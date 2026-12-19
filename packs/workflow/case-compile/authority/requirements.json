@@ -3,8 +3,8 @@
   "requirements": [
     {
       "key": "authority",
-      "name": "authority",
-      "description": "结构及凭证由代码核对，语义由带引文模型判断",
+      "name": "重组规范基线",
+      "description": "结构与来源凭证由程序检查，语义结论由带逐字引文的模型判断",
       "target": "run",
       "required": true,
       "done_rule": "bookkeeping",

@@ -449,9 +449,9 @@ export function selectCurrentRecords(records: readonly CurrentRecord[], scopes: 
   records.forEach((record, index) => {
     const owned = owners.get(record.digest);
     if (!owned?.length) blocked.push({ table: 'records', row: index + 1, name: record.digest,
-      reason: record.available === false ? '当前记录正文不可读取，尚不能核对范围与引用' : record.kind === 'source_artifact' ?
-        '来源原件没有已核对的正式持有范围' : '记录种类、模式或正文没有当前重置范围规则',
-      nextAction: record.available === false ? '恢复该记录的可读取状态后重新预检；不可读取不表示模式不兼容' : '核对当前写入格式并补充明确的范围规则后重试' });
+      reason: record.available === false ? '当前记录正文不可读取，尚不能检查范围与引用' : record.kind === 'source_artifact' ?
+        '来源原件没有已验证的正式持有范围' : '记录种类、模式或正文没有当前重置范围规则',
+      nextAction: record.available === false ? '恢复该记录的可读取状态后重新预检；不可读取不表示模式不兼容' : '检查当前写入格式并补充明确的范围规则后重试' });
     else (owned.every(scope => scopes.has(scope)) ? cleared : retained).push(record.digest);
   });
   records.forEach((record, index) => {
@@ -466,7 +466,7 @@ export function selectCurrentRecords(records: readonly CurrentRecord[], scopes: 
       if (recordKnown && !objectKnown) pending.push({ kind: 'record', digest: field.digest, field: field.field });
       else if (objectKnown && !recordKnown) pending.push({ kind: 'object', digest: field.digest, field: field.field });
       else blocked.push({ scope, table: 'records', row: index + 1, name: record.digest,
-        reason: `正式输入 ${field.field} 的裸摘要目标类型尚未核对`,
+        reason: `正式输入 ${field.field} 的裸摘要目标类型尚未检查`,
         nextAction: '按当前 writer 声明记录、树内容别名或对象引用后重试；不把裸摘要默认当记录' });
     }
     for (let at = 0; at < pending.length; at++) {
@@ -475,13 +475,13 @@ export function selectCurrentRecords(records: readonly CurrentRecord[], scopes: 
       const targetScopes = reference.kind === 'record' ? (target === undefined ? undefined : owners.get(target)) : options.objectScopes?.get(reference.digest);
       const objectKept = reference.kind === 'object' && options.retainedObjects?.has(reference.digest);
       if (!objectKept && (!targetScopes?.length || targetScopes.every(targetScope => scopes.has(targetScope)))) blocked.push({ scope, table: 'records',
-        row: index + 1, name: record.digest, reason: !targetScopes?.length ? `正式引用 ${reference.field} 缺少已核对的目标范围或别名` : `保留记录的正式引用 ${reference.field} 指向所清范围`,
+        row: index + 1, name: record.digest, reason: !targetScopes?.length ? `正式引用 ${reference.field} 缺少已验证的目标范围或别名` : `保留记录的正式引用 ${reference.field} 指向所清范围`,
         nextAction: '补齐引用目标的范围或显式调整所选范围；程序不会扩大清除范围' });
       else if (reference.kind === 'object' && !visitedObjects.has(reference.digest)) {
         visitedObjects.add(reference.digest);
         const edges = options.objectReferences?.get(reference.digest);
         if (!edges) blocked.push({ scope, table: 'records', row: index + 1, name: record.digest,
-          reason: `正式引用 ${reference.field} 的对象内部引用尚未核对`, nextAction: '由当前模式读取器核对该对象的正式引用后重试' });
+          reason: `正式引用 ${reference.field} 的对象内部引用尚未检查`, nextAction: '由当前模式读取器检查该对象的正式引用后重试' });
         else pending.push(...edges);
       }
     }
@@ -501,7 +501,7 @@ export function partitionRunOriginals<T extends { held_by: string }>(rows: reado
   rows.forEach((row, index) => {
     if (keep.has(row.held_by)) retained.push(row);
     else if (clear.has(row.held_by)) cleared.push(row);
-    else blocked.push({ table: 'run_originals', row: index + 1, reason: 'held_by 没有已核对的记录范围', nextAction: '补齐 held_by 正式外键目标后重试' });
+    else blocked.push({ table: 'run_originals', row: index + 1, reason: 'held_by 没有已验证的记录范围', nextAction: '补齐 held_by 正式外键目标后重试' });
   });
   return { retained, cleared, blocked };
 }

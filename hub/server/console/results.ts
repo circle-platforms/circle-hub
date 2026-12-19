@@ -48,7 +48,7 @@ export async function resultPage(ctx: PageContext, runId: string): Promise<PageR
   const authority = html`<p>${link(`/console/runs/${runId}`, '查看任务完整记录（以任务页的记录为准）')}</p>`;
   if (detail.production === null) return { status: 200, body: page(ctx.chrome('生产结果', { active: 'tasks', facts: [link(`/console/runs/${runId}`, '任务'), html`运行 ${technicalCode(runId)}`], hint: PRODUCTION_RESULT_HINT }), html`${sharedRunNotice(ctx,detail.run)}${ruleWithdrawalNotice(detail)}${authority}${missingProductionResult(detail)}`) };
   const commentary=detail.latest!==null&&detail.latest.record!==detail.production.record
-    ? html`${notice(html`另有后续已核对的模型评论，结果记录 ${technicalCode(detail.latest.record)}；任务页在“模型评论（判断）”中单列，不替代本页生产结果。`)}`:'';
+    ? html`${notice(html`另有后续已检查的模型评论，结果记录 ${technicalCode(detail.latest.record)}；任务页在“模型评论（判断）”中单列，不替代本页生产结果。`)}`:'';
   const result = detail.production.result;
   const items = DELIVERY_DISPOSITION.flatMap((partition) => result.partitions[partition].map(item=>({partition,item})));
   const filtered = verdict === undefined ? items : items.filter(({item}) => item.requirements.some((r) => r.layers.some((l) => l.verdict === verdict)));
@@ -76,5 +76,5 @@ export async function resultPage(ctx: PageContext, runId: string): Promise<PageR
 ${definitions([['覆盖', coverageText(result.coverage) ?? '未记录'], ['生产结果记录（start_run 计算）', technicalCode(detail.production.record)]])}
 ${section('跨条目主张（不计入分区）', result.cross_item.length === 0 ? html`${emptyLine(html`没有`)}` : result.cross_item.map(renderClaim))}
 ${filter}<p>筛选后 ${filtered.length} 个；本页 ${Math.min(offset + 1, filtered.length)}–${Math.min(offset + 500, filtered.length)}</p>
-${table(['编号', '名称', '摘要', '分区及原因', '要求项状态、各层终态与主张'], rows, '没有条目')}${nav}`) };
+${table(['编号', '名称', '摘要', '分区及原因', '要求状态、各层终态与主张'], rows, '没有条目')}${nav}`) };
 }

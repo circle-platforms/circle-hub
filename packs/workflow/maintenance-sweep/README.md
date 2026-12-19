@@ -39,7 +39,7 @@ differ. An added path is not an item. A change only in entries of kind `behaviou
 only in the later build is not an item.
 
 `maintenance-sweep.case.command_removed` is blocking. The statement and `data.fix` say：按替代命令改写这条用例，或者停用它.
-`maintenance-sweep.case.command_changed` is advisory. 结论文字写前 3 处字段差异和"另有 M 处"（段落至多 200 字符，保证 2,096 个判定也在输出上限内），全部差异只在运行级详情里各写一份（`note.details` 的 `fields`），判定数据只带原因的详情序号和变更种类。Each difference is `path` (a JSON Pointer), `before` and `after`. A key that is absent on one side is distinct from JSON null: `absent` is
+`maintenance-sweep.case.command_changed` is advisory. 结论文字写前 3 处字段差异和"另有 M 处"（段落最多 200 字符，保证 2,096 个判定也在输出上限内），全部差异只在运行级详情里各写一份（`note.details` 的 `fields`），判定数据只带原因的详情序号和变更种类。Each difference is `path` (a JSON Pointer), `before` and `after`. A key that is absent on one side is distinct from JSON null: `absent` is
 `before` or `after`, and the missing side's value is null. One ground per claim: the item's own location.
 
 `ignore_fields` drops those names at the top level of each definition before the diff. A nested key of the same name is
@@ -157,9 +157,9 @@ A skip is not a pass. The real knowledge reader test uses synthetic cases includ
 
 ## 生成词表与包版本
 
-maintenance-sweep@1.6.1 改用生成词表的类型及包内运行时快照。包内函数的运行时依赖仍只来自包内文件和已允许的依赖。functions/generated/vocabulary.ts 由 tools/gen-contracts.ts 按本包使用的轴生成，带“生成物，勿手改”文件头；它计入 pack.json 摘要。node tools/gen-contracts.ts --check 同时核对这些快照。词表更新导致包内字节变化时，必须升版并重签清单，不复用已发布版本。
+maintenance-sweep@1.6.1 改用生成词表的类型及包内运行时快照。包内函数的运行时依赖仍只来自包内文件和已允许的依赖。functions/generated/vocabulary.ts 由 tools/gen-contracts.ts 按本包使用的轴生成，带“生成物，勿手改”文件头；它计入 pack.json 摘要。node tools/gen-contracts.ts --check 同时检查这些快照。词表更新导致包内字节变化时，必须升版并重签清单，不复用已发布版本。
 
-终审复核：枚举及子集使用 contracts/generated 的生成类型；运行时快照仍由生成器核对，类型调整后已升版重签。
+终审复核：枚举及子集使用 contracts/generated 的生成类型；运行时快照仍由生成器检查，类型调整后已升版重签。
 
 ## Unplaced disclosure decision
 

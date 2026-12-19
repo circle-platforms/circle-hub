@@ -108,7 +108,7 @@ function sentence(settled: Settled, subject: string, both: boolean): string {
     case 'kept':
       if (settled.reason !== undefined) return `${subject}${all}暂未释放（${reasonWords(settled.reason)}）。不再使用时请要求释放。`;
       return settled.asked ? `${subject}${all}按要求保留。` : `${subject}${all}仍保留（不是这次编译预订的）。不再使用时请要求释放。`;
-    default: return `${subject}${settled.state === 'unknown' ? '是否已释放未知' : '没有释放'}：${reasonWords(settled.reason)}。请再要求释放一次，或请管理员核对。`;
+    default: return `${subject}${settled.state === 'unknown' ? '是否已释放未知' : '没有释放'}：${reasonWords(settled.reason)}。请再要求释放一次，或请管理员检查。`;
   }
 }
 const alike = (a: Settled, b: Settled): boolean => a.state === b.state && (a.state === 'released' || a.state === 'released_before' || (a.state === 'kept' && b.state === 'kept' && a.asked === b.asked && a.reason === b.reason));
@@ -124,9 +124,9 @@ export function bookingLines(outcomes: readonly SettledBooking[]): string[] {
 
 /** What the machine part of an answer adds about a booking: the next step for the model, with the run it is about. */
 export function bookingNext(settled: Settled): string[] {
-  if (settled.state === 'kept' && !settled.asked && settled.reason === undefined) return [`预订 ${settled.run} 不是这次编译预订的，没有释放；使用者要求时在重跑时加 --release-booking yes，或按 test-bed 技能的 release 释放`];
-  if (settled.state === 'not_released') return [`预订 ${settled.run} 没有释放（原因见 booking.reason）：按 test-bed 技能的 release 再试一次，仍被拒绝就把原话告诉使用者`];
-  if (settled.state === 'unknown') return [`预订 ${settled.run} 是否已释放未知（原因见 booking.reason）：按 test-bed 技能的 release 再试一次；答复说没有持有这个预订的，不能当成已经释放，把原话告诉使用者，请预订的持有人或管理员核对`];
+  if (settled.state === 'kept' && !settled.asked && settled.reason === undefined) return [`预订 ${settled.run} 不是这次编译预订的，没有释放；用户要求时在重跑时加 \`--release-booking yes\`，或按 test-bed skill 的 release 释放`];
+  if (settled.state === 'not_released') return [`预订 ${settled.run} 没有释放（原因见 booking.reason）：按 test-bed skill 的 release 再试一次，仍被拒绝就把原话告诉用户`];
+  if (settled.state === 'unknown') return [`预订 ${settled.run} 是否已释放未知（原因见 booking.reason）：按 test-bed skill 的 release 再试一次；答复说没有持有这个预订的，不能当成已经释放，把原话告诉用户，请预订的持有人或管理员检查`];
   return [];
 }
 

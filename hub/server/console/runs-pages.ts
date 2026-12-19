@@ -50,8 +50,8 @@ function errorsTable(errors: readonly ProtocolError[]): Html {
 
 export function ruleWithdrawalNotice(detail:Pick<RunDetail,Extract<ValidityStatus,'rule_withdrawn'|'grounds_withdrawn'|'grounds_purged'>> & Pick<RunDetail,'grounds_withdrawn_hidden_count'>):Html{
   const purged=detail.grounds_purged?.length?html`${notice(html`<strong>${uiLabelOf('validity_status','grounds_purged')}</strong>；${PROTOCOL_CODES.GROUNDS_PURGED.when}（${detail.grounds_purged.length} 项来源）。${PROTOCOL_CODES.GROUNDS_PURGED.fix}。`, { attrs: { 'data-grounds-purged': true } })}${detail.grounds_purged.map(row=>technical(code(row.reference),'查看不可用的引用'))}`:html``;
-  const grounds=detail.grounds_withdrawn?.length||detail.grounds_withdrawn_hidden_count?html`${notice(html`<strong>${uiLabelOf('validity_status','grounds_withdrawn')}</strong>；来源当前已撤回，原有核对结果保留。${detail.grounds_withdrawn_hidden_count?`另有 ${detail.grounds_withdrawn_hidden_count} 项来源不可读取。`:''}`)}`:html``;
-  return html`${grounds}${purged}${detail.rule_withdrawn?html`${notice(html`<strong>${uiLabelOf('validity_status','rule_withdrawn')}（版本已退役）</strong>；下列核对结果展示生成时的状态；原摘要、分区和要求项终态保持原样，这是当前读取时的限定。`)}`:html``}`;
+  const grounds=detail.grounds_withdrawn?.length||detail.grounds_withdrawn_hidden_count?html`${notice(html`<strong>${uiLabelOf('validity_status','grounds_withdrawn')}</strong>；来源当前已撤回，原有检查结果保留。${detail.grounds_withdrawn_hidden_count?`另有 ${detail.grounds_withdrawn_hidden_count} 项来源不可读取。`:''}`)}`:html``;
+  return html`${grounds}${purged}${detail.rule_withdrawn?html`${notice(html`<strong>${uiLabelOf('validity_status','rule_withdrawn')}（版本已退役）</strong>；下列检查结果展示生成时的状态；原摘要、分区和要求终态保持原样，这是当前读取时的限定。`)}`:html``}`;
 }
 
 
@@ -135,7 +135,7 @@ async function commentaryHandling(ctx: PageContext, detail: RunDetail, result: N
   const submission = detail.submissions.find(entry => entry.result === result.record);
   const record = submission === undefined ? null : await ctx.deps.records.store.get(submission.record);
   const body = record?.body;
-  if (record?.kind !== 'submission' || !isObject(body) || body.run !== detail.run.run || !Array.isArray(body.items)) return html`${notice(html`缺少对应的模型提交原件；请刷新本页重读，仍缺请管理员按评论结果记录核对原提交。`)}`;
+  if (record?.kind !== 'submission' || !isObject(body) || body.run !== detail.run.run || !Array.isArray(body.items)) return html`${notice(html`缺少对应的模型提交原件；请刷新本页重读，仍缺请管理员按评论结果记录检查原提交。`)}`;
   return table(['条目', '模型处理声明（未经平台验证）', '声明理由'], body.items.filter(isObject).map(item => [code(String(item.item ?? '')),
     isItemHandling(item.handling) ? `模型声明${uiLabelOf('item_handling', item.handling)} ${String(item.item ?? '')}` : '没有可识别的模型处理声明',
     typeof item.reason === 'string' ? item.reason : '未写明']), '没有模型处理声明');
@@ -178,7 +178,7 @@ async function submissionContent(ctx: PageContext, digest: string, runId: string
 
 export function missingProductionResult(detail:RunDetail):Html {
   return html`${notice(html`没有找到 start_run 留下的校验结果记录（缺：submission 等于运行记录摘要的 validation_result）。这次任务开始于 ${detail.run.started_at}；如果任务刚开始，请刷新本页再看。刷新后仍缺，再用同样的输入重新开始一个新任务，使用新的 client_key，避免返回这次的旧任务。`)}
-${detail.latest===null?'':html`${notice(html`已有后续已核对的模型评论，结果记录 ${technicalCode(detail.latest.record)}；任务页在“模型评论（判断）”中单列。这份评论不能补作生产结果。`)}`}`;
+${detail.latest===null?'':html`${notice(html`已有后续已检查的模型评论，结果记录 ${technicalCode(detail.latest.record)}；任务页在“模型评论（判断）”中单列。这份评论不能补作生产结果。`)}`}`;
 }
 
 export function sharedRunNotice(ctx: PageContext, run: RunRecord): Html {
@@ -319,7 +319,7 @@ ${run.criterion_changes?.length?section('判据变更声明',table(['声明 / �
     const calls = await ctx.deps.records.callLog.query(ctx.principal, { runId: run.run, limit: 200, newestFirst: false, cursor:param(ctx,'call_cursor')??null });
     const { process, longest } = await taskWaterfall(ctx, detail, param(ctx, 'call_cursor') === undefined ? calls.items : undefined);
     body = html`${process}
-${box({ title: '核对', meta: `${count(detail.submissions.length)} 次提交`, ...(order === undefined ? {} : { hint: order }) }, submissions, { flush: true, ...(paging === undefined ? {} : { foot: paging }) })}
+${box({ title: '检查', meta: `${count(detail.submissions.length)} 次提交`, ...(order === undefined ? {} : { hint: order }) }, submissions, { flush: true, ...(paging === undefined ? {} : { foot: paging }) })}
 ${box({ title: '调用日志', meta: `${count(calls.items.length)} 次调用` }, callTable(calls.items, ctx.admin, await names(ctx, calls.items), { flush: true }), { flush: true, ...(typeof calls.next === 'string' ? { foot: pager({ next: { href: href(base, { tab: 'process', call_cursor: calls.next }), label: '下一页' } }) } : {}) })}
 ${fold('技术信息', await technicalRecord(ctx, detail, primary, factOnly ? '生产结果记录（start_run 计算）' : '校验结果记录'), { summaryTitle: '供排查和对账使用' })}`;
     return { status: 200, body: page(ctx.chrome('过程', { active: 'tasks', crumbs: [whole, { href: base, label: name }] }), pageLayout(liveModule('task-record', ['task.updated', 'request.updated'], html`<div class="hub-column" data-task-tab="process">${notices}${board(body, [longest])}</div>`, of), { inspector: null })) };

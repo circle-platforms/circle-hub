@@ -43,10 +43,10 @@ export async function openBatchRuns(
   retry?: RetryControl,
 ): Promise<BatchRuns & { batch: number; opened: boolean }> {
   const { open, batch } = input, planRun = String(open.plan_run ?? ''), compile = String(open.recompose_run ?? '');
-  if (!RUN_ID.test(planRun) || !RUN_ID.test(compile) || typeof open.subject !== 'string' || typeof open.product !== 'string' || typeof open.build !== 'string') throw refused('--open 不是 open-compile.ts 写的文件（缺 plan_run、recompose_run、subject、product 或 build）', '传入这次编译的开运行记录');
+  if (!RUN_ID.test(planRun) || !RUN_ID.test(compile) || typeof open.subject !== 'string' || typeof open.product !== 'string' || typeof open.build !== 'string') throw refused('--open 不是 open-compile.ts 写的文件（缺 plan_run、recompose_run、subject、product 或 build）', '传入这次编译的创建运行记录');
   const batches = Array.isArray(open.batches) ? open.batches.filter(isRecord) : [], row = batches.find((one) => one.batch === batch);
   const cases = Array.isArray(row?.cases) ? row.cases.filter((value): value is string => typeof value === 'string') : [];
-  if (!inBatches(open) || batch < 2 || row === undefined || cases.length === 0) throw refused(`--batch ${batch} 没有自己的运行：这次编译${inBatches(open) ? `这一轮的批号是 ${batches.map((one) => String(one.batch)).join('、')}，第 1 批用开运行时的两个运行` : '只有一批'}`, '传第 2 批起、这一轮有的批号');
+  if (!inBatches(open) || batch < 2 || row === undefined || cases.length === 0) throw refused(`--batch ${batch} 没有自己的运行：这次编译${inBatches(open) ? `这一轮的批号是 ${batches.map((one) => String(one.batch)).join('、')}，第 1 批用创建运行时的两个运行` : '只有一批'}`, '传第 2 批起、这一轮有的批号');
   const known = readOpeningBatchRuns(input.openFile), mine = known.get(batch);
   if (mine?.late_run !== undefined) return { ...mine, late_run: mine.late_run, batch, opened: false };
 
@@ -90,8 +90,8 @@ export async function openBatchRuns(
 export async function openBatchRunsToFile(input: { hub: string; bearer: string; openFile: string; batch: number }, connect: (origin: string, bearer: string) => CallTool = hubTools, retry?: RetryControl): Promise<BatchRuns & { batch: number; opened: boolean }> {
   const origin = parseHubOrigin(input.hub), openFile = resolve(input.openFile);
   let open: unknown;
-  try { open = JSON.parse(await readFile(openFile, 'utf8')); } catch { throw refused(`--open ${input.openFile} 读不出 JSON`, '传入这次编译的开运行记录'); }
-  if (!isRecord(open)) throw refused(`--open ${input.openFile} 不是 open-compile.ts 写的文件`, '传入这次编译的开运行记录');
-  if (!Number.isInteger(input.batch)) throw refused('--batch 不是整数批号', '传入要开运行的批号');
+  try { open = JSON.parse(await readFile(openFile, 'utf8')); } catch { throw refused(`--open ${input.openFile} 读不出 JSON`, '传入这次编译的创建运行记录'); }
+  if (!isRecord(open)) throw refused(`--open ${input.openFile} 不是 open-compile.ts 写的文件`, '传入这次编译的创建运行记录');
+  if (!Number.isInteger(input.batch)) throw refused('--batch 不是整数批号', '传入要创建运行的批号');
   return openBatchRuns(connect(origin, input.bearer), { origin, token: input.bearer, open, openFile, batch: input.batch }, retry);
 }

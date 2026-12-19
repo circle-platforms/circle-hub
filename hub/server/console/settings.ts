@@ -50,10 +50,10 @@ export function trustSteps(fingerprint?: string | null): Html {
     : '';
   return fold('HTTPS 证书确认说明（无需手动导入，无需重启）',html`
 ${digest}
-<p>${tooltip('内置自签证书','这个 Hub 使用本机签发的自签 HTTPS 证书；首次在浏览器打开和首次在 Circle 连接各核对并确认一次即可，无需导出或安装 ca.crt，也无需重启浏览器、Circle 或电脑。')}</p>
+<p>${tooltip('内置自签证书','这个 Hub 使用本机签发的自签 HTTPS 证书；首次在浏览器打开和首次在 Circle 连接各检查并确认一次即可，无需导出或安装 ca.crt，也无需重启浏览器、Circle 或电脑。')}</p>
 <ol class="${BASE.meta}">
-<li><b>浏览器首次打开</b>：若提示连接存在证书风险，核对上方的服务器证书 SHA-256 指纹（也可在运行 Hub 的服务器上执行 ${code('circle-hub tls status')} 核对），确认继续访问即可。</li>
-<li><b>Circle 首次连接</b>：直接按下方地址添加或连接，首次连接弹出证书指纹确认时核对后确认信任一次，之后直接连通。</li>
+<li><b>浏览器首次打开</b>：若提示连接存在证书风险，检查上方的服务器证书 SHA-256 指纹（也可在运行 Hub 的服务器上执行 ${code('circle-hub tls status')} 检查），确认继续访问即可。</li>
+<li><b>Circle 首次连接</b>：直接按下方地址添加或连接，首次连接弹出证书指纹确认时检查后确认信任一次，之后直接连通。</li>
 </ol>
 `,{open:true});
 }
@@ -177,7 +177,7 @@ export async function secretsOf(ctx: PageContext, run: ((argv: string[]) => Prom
 async function maskingCard(ctx: PageContext): Promise<{ card: Html | ''; dialogs: CommandDialog[] }> {
   const store = ctx.deps.records.masking;
   if (store === undefined) return { card: '', dialogs: [] };
-  const set = commands.maskSet(), hint = '读业务系统的文本时，命中规则的片段先换成方括号里的文字再保存，被替换的值不保存。表格、压缩包和成员上传的内容不处理。';
+  const set = commands.maskSet(), hint = '读业务系统的文本时，命中规则的片段先换成方括号里的文字再保存，被替换的值不保存。表格、压缩包和用户上传的内容不处理。';
   const add = { foot: html`<a href="#${set.id}">添加规则…</a>` };
   try {
     const { rules } = await store.list(ctx.principal), removals = new Map(rules.map((rule) => [rule.name, commands.maskRemove(rule.name)]));

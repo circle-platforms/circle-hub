@@ -26,7 +26,7 @@ const distributionCache = new Map<string, { at: number; loaded: LoadedForDownloa
 const ABSENCE_NOTE = {
   unknown: '版本不存在',
   unassigned: '版本没有分配给这个用户',
-  uninstalled: '技能包版本没有安装',
+  uninstalled: 'skill 包版本没有安装',
   withdrawn: '版本已退役',
   disabled: '账号已停用',
 } as const;
@@ -132,13 +132,13 @@ export async function handleLocalTools(request: IncomingMessage, response: Serve
               if (original.length !== file.size || sha256Hex(original) !== file.sha256) throw new Error('integrity');
               bundle.push({ path: file.path, bytes: original });
             }
-            status = 200; bytes = packTarGz(bundle); note = '包打包原字节已核对';
+            status = 200; bytes = packTarGz(bundle); note = '包打包原字节已验证';
             headers['content-digest'] = digestHeader(bytes); headers.etag = `"${sha256Hex(bytes)}"`;
             headers['content-type'] = 'application/gzip'; headers.vary = 'accept';
           } else if (path === '' || entry) {
             const original = await readPublishedFile(loaded.pack.directory, path || 'pack.json');
             if (entry ? original.length !== entry.size || sha256Hex(original) !== entry.sha256 : !original.equals(canonical)) throw new Error('integrity');
-            status = 200; bytes = original; note = '原字节已核对';
+            status = 200; bytes = original; note = '原字节已验证';
             headers['content-digest'] = digestHeader(bytes); headers.etag = `"${sha256Hex(bytes)}"`;
             headers['content-type'] = path === '' ? 'application/json' : 'application/octet-stream';
             if (path === '') headers.vary = 'accept';

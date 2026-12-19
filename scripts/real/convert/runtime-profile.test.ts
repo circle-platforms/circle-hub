@@ -100,26 +100,17 @@ test('profile parser refusals disclose safe field pointers and corrective action
   assert.throws(() => checkProfile(bad, manifest, contract), error => error instanceof Error && /\/workbook\/header/.test(error.message) && /--check/.test(error.message) && !error.message.includes('synthetic-private-value'));
 });
 
-test('direct dispatch needs the explicit method review decision independently of complete parameter roles', () => {
+test('direct dispatch with complete parameter roles opens without reviewed:true', () => {
   const { contract, manifest, profile: supplied } = setup();
   const profile = { ...supplied, allowed: supplied.allowed.map(v => ({ object: v.object, method: v.method, parameters: v.parameters })) };
   const draft = draftProfile({ ready: true, device_count: 2 }, manifest, contract, profile);
   const index = draft.allowed.findIndex(v => v.method === 'configure');
   assert.ok(index >= 0);
-  assert.ok(draft.pending.some(p => p.pointer === `/allowed/${index}/reviewed` && p.missing.includes('方法') && p.next.includes('reviewed:true')));
+  assert.ok(!draft.pending.some(p => p.pointer === `/allowed/${index}/reviewed`));
   assert.ok(!Object.hasOwn(draft.allowed[index]!, 'reviewed'));
-  const policy = DISPATCH.dispatches.find(row => row.requires_method_review)!;
-  assert.deepEqual(draft.pending.find(p => p.pointer === `/allowed/${index}/reviewed`), { pointer: `/allowed/${index}/reviewed`, missing: policy.missing, next: policy.next });
-  for (const reviewed of [false, 'true', 1]) {
-    const pending = draftProfile({ ready: true, device_count: 2 }, manifest, contract, { ...profile, allowed: profile.allowed.map(v => ({ ...v, reviewed })) });
-    assert.ok(pending.pending.some(p => p.pointer === `/allowed/${index}/reviewed`));
-  }
-  const reviewed = { ...profile, allowed: profile.allowed.map(v => ({ ...v, reviewed: true })) };
-  const opened = draftProfile({ ready: true, device_count: 2 }, manifest, contract, reviewed);
-  assert.equal((opened.allowed[index] as Record<string, unknown>).reviewed, true);
-  assert.ok(!opened.pending.some(p => p.pointer === `/allowed/${index}/reviewed`));
   const parsed = parseRuntimeContract(contract); assert.ok(parsed.ok);
-  assert.throws(() => checkCoverage(profile, parsed.contract), /reviewed/);
+  assert.doesNotThrow(() => checkCoverage(profile, parsed.contract));
+  const reviewed = { ...profile, allowed: profile.allowed.map(v => ({ ...v, reviewed: true })) };
   assert.doesNotThrow(() => checkCoverage(reviewed, parsed.contract));
 });
 
@@ -141,7 +132,7 @@ test('dispatch role coverage leaves unsupported actions unopened and rejects rol
       assert.throws(() => draftProfile({ ready: true, device_count: 2 }, MANIFEST_DOC, candidate, { allowed: [{ object: 'widget-seat', method: 'configure', parameters: {}, reviewed: true }], unopened: [] }), /没有可核验/);
     } else for (const role of DISPATCH.dispatches.flatMap(v => v.roles)) {
       const chosen = { allowed: [{ object: 'widget-seat', method: 'configure', parameters: { line: role }, reviewed: true }], unopened: [] };
-      if (row.roles.includes(role)) assert.doesNotThrow(() => draftProfile({ ready: true, device_count: 2 }, MANIFEST_DOC, candidate, chosen));
+      if ((row.roles as readonly string[]).includes(role)) assert.doesNotThrow(() => draftProfile({ ready: true, device_count: 2 }, MANIFEST_DOC, candidate, chosen));
       else assert.throws(() => draftProfile({ ready: true, device_count: 2 }, MANIFEST_DOC, candidate, chosen), /parameters\/line/);
     }
   }

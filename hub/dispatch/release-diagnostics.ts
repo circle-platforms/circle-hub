@@ -45,7 +45,7 @@ export class ReleaseDiagnosticError extends Error {
  constructor(message:string,checks:ReleaseCheck[]=[]){super(message);this.checks=checks;}
 }
 export function releaseFailure(error:unknown):ReleaseCheck[]{
- return error instanceof ReleaseDiagnosticError&&error.checks.length?error.checks:[{condition:'release.execution',label:'放行核对未完成，异常内容仅保留摘要',satisfied:null,missing_fact:'放行核对中断，缺少完整条件结果',next_action:'管理员按异常摘要定位故障，恢复读取与核对能力后重跑 job explain-release 和核验',fields:[releaseField('exception',undefined,error instanceof Error?{name:error.name,message:error.message}:error,null)]}];
+ return error instanceof ReleaseDiagnosticError&&error.checks.length?error.checks:[{condition:'release.execution',label:'放行检查未完成，异常内容仅保留摘要',satisfied:null,missing_fact:'放行检查中断，缺少完整条件结果',next_action:'管理员按异常摘要定位故障，恢复读取与检查能力后重跑 job explain-release 和核验',fields:[releaseField('exception',undefined,error instanceof Error?{name:error.name,message:error.message}:error,null)]}];
 }
 /** Structural JSON differences only: names locate mismatches; values are hashed. */
 export function releaseDifferences(field:string,expected:unknown,actual:unknown):ReleaseField[]{

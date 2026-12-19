@@ -17,7 +17,7 @@ export interface SourceMaterial {
 const SOURCE_REFERENCE = /^src:([a-f0-9]{64})(?:\/|$)/;
 
 export function sourceFileName(slot: string, mediaType: unknown, ordinal = 0): string {
-  if (!/^[a-z][a-z0-9_-]*$/.test(slot) || !Number.isSafeInteger(ordinal) || ordinal < 0) failCall('invalid_parameters', '来源槽名或序号不能作为安全文件名', '核对冻结工作流的来源槽声明，使用合法槽名和非负整数序号后重试');
+  if (!/^[a-z][a-z0-9_-]*$/.test(slot) || !Number.isSafeInteger(ordinal) || ordinal < 0) failCall('invalid_parameters', '来源槽名或序号不能作为安全文件名', '检查冻结工作流的来源槽声明，使用合法槽名和非负整数序号后重试');
   const extension = mediaType === 'application/json' ? '.json' : mediaType === 'text/plain' ? '.txt' : mediaType === 'text/markdown' ? '.md' : mediaType === 'application/xml' || mediaType === 'text/xml' ? '.xml' : '';
   return `${slot}${ordinal ? '.' + (ordinal + 1) : ''}${extension}`;
 }

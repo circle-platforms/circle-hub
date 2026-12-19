@@ -103,9 +103,9 @@ test('empty subitems fold but suggestions and source-attributed Hub facts remain
   b.result.partitions.accepted[0].requirements[0].layers=[{layer:'static',verdict:'fail',code:'core.structure.required_empty',attribution:'author_input',anomaly_code:'IEEE1044.SPEC.DEFECT_CONFLICT'}];
   b.result.partitions.accepted[0].requirements[0].claims.push({
     qualifier:{epistemic:'verified',source_role:'subject'},warrant:{producer:'function',id:'structure@1'},
-    statement:{verdict:'fail',code:'core.structure.required_empty',text:'已核对：期望为空'},
+    statement:{verdict:'fail',code:'core.structure.required_empty',text:'已检查：预期结果为空'},
   });
-  const checked=reviewTables(input(small(),[b]));assert.match(checked.markdown,/\| Hub 核对 \|/);assert.match(checked.markdown,/已核对：期望为空/);assert.equal(checked.counts.total.hubChecks,1);
+  const checked=reviewTables(input(small(),[b]));assert.match(checked.markdown,/\| Hub 检查 \|/);assert.match(checked.markdown,/已检查：预期结果为空/);assert.equal(checked.counts.total.hubChecks,1);
   b.result.cross_item.push({...claim('suggestion','补：丙；因为：缺口；期望：成功'),grounds:[ref('c3')]});
   assert.ok(reviewTables(input(small(),[b])).markdown.includes('| 1 | 用例丙'));
 });

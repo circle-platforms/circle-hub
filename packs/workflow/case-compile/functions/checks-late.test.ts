@@ -14,9 +14,9 @@ const waitingSubject = (overlay: Record<string, unknown> | undefined, data: unkn
 
 test('a plan whose late recomposition is not accepted yet waits, and says what, where, what was seen, what is allowed and what next', () => {
   const seen: Record<string, RegExp> = {
-    no_result: new RegExp(`看到：重组运行 ${RECOMPOSE_RUN} 还没有已受理提交（Hub 本次核对时取的，Hub 的答复：合成的 Hub 答复）`),
-    pending: new RegExp(`看到：重组运行 ${RECOMPOSE_RUN} 最近受理的结果 rec:eeeeeeeeeeee… 里这一条的 record 要求项 status 为 pending`),
-    uncovered: /里没有这一条的 record 要求项/,
+    no_result: new RegExp(`看到：重组运行 ${RECOMPOSE_RUN} 还没有已受理提交（Hub 本次检查时取的，Hub 的答复：合成的 Hub 答复）`),
+    pending: new RegExp(`看到：重组运行 ${RECOMPOSE_RUN} 最近受理的结果 rec:eeeeeeeeeeee… 里这一条的 record 要求 status 为 pending`),
+    uncovered: /里没有这一条的 record 要求/,
     partial: /里这一条的记录 status 为 partial/,
   };
   for (const [state, expected] of Object.entries(seen)) {
@@ -28,11 +28,11 @@ test('a plan whose late recomposition is not accepted yet waits, and says what, 
     assert.equal(outcome.reason, 'awaiting_step', state);
     assert.equal(outcome.missing, outcome.statement);
     const text = outcome.statement;
-    assert.ok(text.startsWith(`用例 ${AUTOID} 的重组记录还没有被 Hub 受理，这一条的计划先不核对；`), text);
-    assert.ok(text.includes(`位置：inputs.recomposition_result → 重组运行 ${RECOMPOSE_RUN} 的条目 recompose-item-2（要求项 record）`), text);
+    assert.ok(text.startsWith(`用例 ${AUTOID} 的重组记录还没有被 Hub 受理，这一条的计划先不检查；`), text);
+    assert.ok(text.includes(`位置：inputs.recomposition_result → 重组运行 ${RECOMPOSE_RUN} 的条目 recompose-item-2（要求 record）`), text);
     assert.match(text, expected);
-    assert.ok(text.includes('允许：record 要求项已满足、记录 status 为 pass'), text);
-    assert.ok(text.includes(`下一步：等这一条在重组运行 ${RECOMPOSE_RUN} 单条提交并被受理后，原样重交本计划，不用开新的计划运行；`) && text.includes('open-compile'), text);
+    assert.ok(text.includes('允许：record 要求已满足、记录 status 为 pass'), text);
+    assert.ok(text.includes(`下一步：等这一条在重组运行 ${RECOMPOSE_RUN} 单条提交并被受理后，原样重新提交本计划，不用新建计划运行；`) && text.includes('open-compile'), text);
     assert.deepEqual((outcome.data as any).waiting_for.step, 'recomposition_accepted');
   }
 });

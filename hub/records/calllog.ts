@@ -93,7 +93,7 @@ function previewOf(value: string | null | undefined): string | null {
 function privateReasonOf(text:string):string {
   const scan=scanForCredentials(Buffer.from(text,'utf8'));
   if(scan.findings.length>0)return '该条理由触发凭据扫描，原文未写日志；请管理员在原系统或受限原件中重现并私审';
-  if(!scan.inspected || scan.truncated)return '该条理由未通过日志可记录性检查，原文未写日志；请管理员在原系统重现并核对';
+  if(!scan.inspected || scan.truncated)return '该条理由未通过日志可记录性检查，原文未写日志；请管理员在原系统重现并检查';
   return text;
 }
 

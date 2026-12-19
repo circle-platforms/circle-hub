@@ -38,7 +38,7 @@ function shaped<T>(schema: { safeParse(value: unknown): { success: boolean; data
 export function parseDeclarations(kind: PackKind, files: ReadonlyMap<string, Uint8Array>): PackDeclarations {
   if (kind === 'skill') {
     const method = files.has('workflow.json') ? parseDeclarations('workflow', files) : null;
-    if (method !== null && method.kind !== 'workflow') throw new IntegrityError('技能包方法声明不是工作流');
+    if (method !== null && method.kind !== 'workflow') throw new IntegrityError('skill 包方法声明不是工作流');
     return { kind, skill: shaped(SkillDeclaration, files, 'skill.json'), method };
   }
   if (kind === 'product') return { kind, product: shaped(ProductDeclaration, files, 'product.json') };

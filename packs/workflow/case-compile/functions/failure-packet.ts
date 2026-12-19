@@ -1,0 +1,153 @@
+// failure-packet@1: the material a failure analysis is handed (decision 263). Every part of it is one of four things, and says which:
+// a verbatim excerpt with its file, lines and digest; a reference into the knowledge the run locked; a value computed by a rule from the
+// inputs it lists; a verdict of the device. What a model wrote earlier is in it only as "unconfirmed". What cannot be established is listed
+// under unknown, never guessed. The packet is checked against the files it names before it is handed out (packetProblems), and the
+// conclusion names its evidence by lines, so the passage is taken by the program (evidenceOf).
+//
+// Nothing here is cut to a size of its own choosing. The runner log and the device sessions of a case are given whole (in the 312 logs of
+// the compile this was built on the longest has 382 lines, and a case's sessions together stay under 11,000 characters), and every command
+// the plan sends gets its entry (24 at most there, 15,000 characters together): an analysis that was given part of a file read the rest anyway.
+import { createHash } from 'node:crypto';
+
+export const FAILURE_PACKET_SCHEMA = 'failure-packet@1';
+
+export interface PacketSource { file: string; sha256: string; lines: number }
+export interface PacketExcerpt { id: string; kind: 'verbatim'; source: PacketSource; from_line: number; to_line: number; text: string }
+export interface PacketFailedCheck { id: string; lines: number[]; step: number | null; check: 'expected_text_missing' | 'other'; command: string | null; marker: string; excerpt: string }
+export interface PacketRejection { kind: 'verdict'; source: 'syntax_rejected' | 'execution_refused'; session?: string; command: string; reply?: string[] }
+export interface PacketCommand { id: string; kind: 'reference'; command: string; path: string; text: string }
+export interface PacketRound { round: number; verdict: string; analysis?: { kind: 'unconfirmed'; judged: string; remedy: string } }
+export interface FailurePacket {
+  schema: typeof FAILURE_PACKET_SCHEMA;
+  made_by: { tool: string; pack: string };
+  case: { autoid: string; round: number };
+  run: { verification_run: string; job: string };
+  verdict: { kind: 'verdict'; value: string; from: 'device_report' };
+  checks: { kind: 'computed'; failed: number; declared_failed: number | null; counted_from: string | null };
+  failed_checks: PacketFailedCheck[];
+  /** The device output files of this case in this round, each whole: E1 is the runner log, S1 and on are the device sessions. */
+  excerpts: PacketExcerpt[];
+  rejected: PacketRejection[];
+  plan: { kind: 'verbatim'; source: PacketSource; summary: string } | null;
+  commands: PacketCommand[];
+  same_batch: { kind: 'computed'; rule: 'verdict_not_pass'; of: number; failed: number } | null;
+  rounds: PacketRound[];
+  unknown: string[];
+}
+export interface PacketFile { file: string; text: string }
+export interface FailurePacketInput {
+  pack: string; autoid: string; round: number; verificationRun: string; job: string; verdict: string;
+  log: PacketFile | null;
+  sessions: PacketFile[];
+  rejected: PacketRejection[];
+  plan: { file: string; text: string; summary: string } | null;
+  commands: Array<{ command: string; path: string | null; text: string }>;
+  batch: { of: number; failed: number } | null;
+  rounds: PacketRound[];
+}
+
+export const sha256Text = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
+const linesOf = (text: string): string[] => text.split('\n');
+const whole = (id: string, file: PacketFile): PacketExcerpt => ({ id, kind: 'verbatim', source: { file: file.file, sha256: sha256Text(file.text), lines: linesOf(file.text).length }, from_line: 1, to_line: linesOf(file.text).length, text: file.text });
+
+const FAIL_LINE = /#{2,}\s*Fail Num\s*(\d+)\s*:\s*(.*)$/, STEP_LINE = /#{3,}\s*step\s*(\d+)/i, DECLARED_LINE = /The failed check point num:\s*(\d+)/, COMMAND_LINE = /executes command\s*[:：]?\s*(.+?)\s*$/i;
+/** The failed checks a runner log marks, one per "Fail Num <n>". The runner writes each where it happened and again in its closing list: every line is kept. */
+export function failedChecksOfLog(logText: string): { checks: Array<{ n: number; lines: number[]; step: number | null; command: string | null; marker: string; check: 'expected_text_missing' | 'other' }>; declared: number | null } {
+  const byNumber = new Map<number, { n: number; lines: number[]; step: number | null; command: string | null; marker: string; check: 'expected_text_missing' | 'other' }>();
+  let step: number | null = null, command: string | null = null, declared: number | null = null;
+  linesOf(logText).forEach((text, at) => {
+    const s = STEP_LINE.exec(text); if (s) step = Number(s[1]);
+    const c = COMMAND_LINE.exec(text); if (c) command = c[1]!;
+    const d = DECLARED_LINE.exec(text); if (d) declared = Number(d[1]);
+    const f = FAIL_LINE.exec(text); if (!f) return;
+    const have = byNumber.get(Number(f[1]));
+    if (have) have.lines.push(at + 1); else byNumber.set(Number(f[1]), { n: Number(f[1]), lines: [at + 1], step, command, marker: text.trim(), check: /^fail to find/i.test(f[2]!) ? 'expected_text_missing' : 'other' });
+  });
+  return { checks: [...byNumber.values()].sort((a, b) => a.n - b.n), declared };
+}
+
+export function buildFailurePacket(input: FailurePacketInput): FailurePacket {
+  const excerpts: PacketExcerpt[] = [], unknown: string[] = [], failed_checks: PacketFailedCheck[] = [];
+  let declared: number | null = null;
+  if (input.log) {
+    const found = failedChecksOfLog(input.log.text);
+    declared = found.declared;
+    excerpts.push(whole('E1', input.log));
+    for (const c of found.checks) failed_checks.push({ id: 'F' + c.n, lines: c.lines, step: c.step, check: c.check, command: c.command, marker: c.marker, excerpt: 'E1' });
+    if (declared !== null && declared !== found.checks.length) unknown.push('the log declares ' + declared + ' failed check points and ' + found.checks.length + ' are marked in it');
+  } else unknown.push('no runner log was returned for this case');
+  input.sessions.forEach((s, n) => excerpts.push(whole('S' + (n + 1), s)));
+  const commands: PacketCommand[] = [];
+  for (const c of input.commands) {
+    if (c.path === null) { unknown.push('"' + c.command + '" is not in the command tree this run locked'); continue; }
+    if (!commands.some((have) => have.path === c.path)) commands.push({ id: 'M' + (commands.length + 1), kind: 'reference', command: c.command, path: c.path, text: c.text });
+  }
+  return {
+    schema: FAILURE_PACKET_SCHEMA, made_by: { tool: 'task-brief.ts', pack: input.pack }, case: { autoid: input.autoid, round: input.round },
+    run: { verification_run: input.verificationRun, job: input.job }, verdict: { kind: 'verdict', value: input.verdict, from: 'device_report' },
+    checks: { kind: 'computed', failed: failed_checks.length, declared_failed: declared, counted_from: input.log?.file ?? null },
+    failed_checks, excerpts, rejected: input.rejected,
+    plan: input.plan ? { kind: 'verbatim', source: { file: input.plan.file, sha256: sha256Text(input.plan.text), lines: linesOf(input.plan.text).length }, summary: input.plan.summary } : null,
+    commands, same_batch: input.batch ? { kind: 'computed', rule: 'verdict_not_pass', of: input.batch.of, failed: input.batch.failed } : null,
+    rounds: input.rounds, unknown,
+  };
+}
+
+/** What of a packet does not hold against the files it names; an empty list is a packet that may be handed out. */
+export function packetProblems(packet: FailurePacket, read: (file: string) => string | null): string[] {
+  const problems: string[] = [], ids = new Set<string>();
+  for (const e of packet.excerpts) {
+    if (ids.has(e.id)) problems.push('excerpt ' + e.id + ' is there twice'); ids.add(e.id);
+    const text = read(e.source.file);
+    if (text === null) problems.push('excerpt ' + e.id + ': ' + e.source.file + ' cannot be read');
+    else if (sha256Text(text) !== e.source.sha256 || text !== e.text) problems.push('excerpt ' + e.id + ' is not ' + e.source.file + ' as it is on disk');
+  }
+  for (const f of packet.failed_checks) { const e = packet.excerpts.find((have) => have.id === f.excerpt); if (!e || f.lines.some((line) => line < e.from_line || line > e.to_line)) problems.push('failed check ' + f.id + ' is not inside excerpt ' + f.excerpt); }
+  if (packet.plan) { const text = read(packet.plan.source.file); if (text === null || sha256Text(text) !== packet.plan.source.sha256) problems.push('the plan ' + packet.plan.source.file + ' is not the file the packet was made from'); }
+  return problems;
+}
+
+const numbered = (e: PacketExcerpt): string => linesOf(e.text).map((line, n) => String(e.from_line + n).padStart(5) + '  ' + line).join('\n');
+/** The packet as the sections of a task file. Model-facing, so English; device output, commands and manual text keep the words they have. */
+export function renderFailurePacket(packet: FailurePacket): string {
+  const out: string[] = ['## Material of this failure (failure-packet@1, made by the program)',
+    'Everything below was taken by the program from the files of this round and checked against them. The runner log and the device sessions of this case are given whole, with their line numbers: there is nothing more in those files to read.',
+    '', 'Verdict of the device: ' + packet.verdict.value + '. Failed checks marked in the log: ' + packet.checks.failed + (packet.checks.declared_failed === null ? '' : ' (the log declares ' + packet.checks.declared_failed + ')') + '.'];
+  if (packet.failed_checks.length) out.push('', '### Failed checks', ...packet.failed_checks.map((f) => f.id + '  ' + (f.step === null ? '' : 'step ' + f.step + '  ') + 'kind: ' + f.check + (f.command ? '\n    command: ' + f.command : '') + '\n    marked at line' + (f.lines.length > 1 ? 's ' : ' ') + f.lines.join(', ') + ' of ' + f.excerpt + ': ' + f.marker));
+  if (packet.rejected.length) out.push('', '### Commands the device rejected or refused', ...packet.rejected.map((r) => '- ' + r.source + (r.session ? ' on ' + r.session : '') + ': ' + r.command + (r.reply?.length ? '\n    reply: ' + r.reply.join(' / ') : '')));
+  if (packet.excerpts.length) out.push('', '### Device output', ...packet.excerpts.flatMap((e) => ['', e.id + ' (' + e.source.file + ', ' + e.source.lines + ' lines):', numbered(e)]));
+  if (packet.plan) out.push('', '### The plan that ran (' + packet.plan.source.file + ')', packet.plan.summary);
+  if (packet.commands.length) out.push('', '### Commands (every command the plan sends, from the command tree and manual this run locked)', ...packet.commands.flatMap((c) => ['', c.id + '  ' + c.command, c.text]));
+  if (packet.same_batch) out.push('', '### Same batch', packet.same_batch.failed + ' of the other ' + packet.same_batch.of + ' cases of this batch did not pass either (computed from the verdicts of the batch).');
+  if (packet.rounds.length) out.push('', '### Earlier rounds of this case', ...packet.rounds.map((r) => '- round ' + r.round + ': ' + r.verdict + (r.analysis ? '; analysis then (a model\'s judgment, unconfirmed): ' + r.analysis.judged + ' / ' + r.analysis.remedy : '')));
+  if (packet.unknown.length) out.push('', '### Not established', ...packet.unknown.map((u) => '- ' + u));
+  return out.join('\n');
+}
+
+/** The command entries alone, as a section of a writer's task file. */
+export function renderCommandEntries(commands: readonly PacketCommand[], notInTree: readonly string[]): string {
+  return ['## Commands (looked up by the program in the command tree and manual this run locked)',
+    'These are the entries of every command the plan that ran sends and of those the failure analysis asked to be looked at. Look a command up yourself only when it is not here.',
+    ...commands.flatMap((c) => ['', c.id + '  ' + c.command, c.text]), ...(notInTree.length ? ['', ...notInTree.map((u) => '- ' + u)] : [])].join('\n');
+}
+
+/**
+ * The passage a conclusion names as its evidence: lines of E1, S1 and so on, or lines of one of those files by its path. The program takes
+ * the text. A note carries no terminal control code and what it keeps has to stand in the device output byte for byte, so of the lines named
+ * the longest stretch free of control codes is taken, and where the note has a length it may hold (noteChars, the rule of the note itself),
+ * the whole lines from its start that fit. Naming many lines is no error: nothing is refused for its length.
+ */
+export function evidenceOf(packet: unknown, ref: unknown, noteChars?: number): { text: string } | { problem: string; next: string } {
+  const p = packet as FailurePacket | null, r = ref as { excerpt?: unknown; file?: unknown; from_line?: unknown; to_line?: unknown } | null;
+  if (!p || p.schema !== FAILURE_PACKET_SCHEMA || !Array.isArray(p.excerpts)) return { problem: 'evidence names lines, and this case has no material packet', next: 'hand the evidence back as one passage copied from a device output file of this round' };
+  const names = p.excerpts.map((e) => e.id + ' (' + e.source.file + ', lines 1-' + e.source.lines + ')').join(', ');
+  const e = p.excerpts.find((have) => (typeof r?.file === 'string' ? have.source.file === r.file : have.id === r?.excerpt));
+  if (!e) return { problem: '/evidence names ' + JSON.stringify(r?.file ?? r?.excerpt ?? null) + ', which is not a device output of this case in this round', next: 'name one of: ' + names };
+  const from = r?.from_line, to = r?.to_line, int = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n);
+  if (!int(from) || !int(to) || from < e.from_line || to > e.to_line || to < from) return { problem: '/evidence lines ' + String(from) + '-' + String(to) + ' are not inside ' + e.id, next: 'give from_line and to_line within ' + e.from_line + '-' + e.to_line };
+  const pieces = linesOf(e.text).slice(from - e.from_line, to - e.from_line + 1).join('\n').split(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+/).filter((piece) => /\S/.test(piece));
+  if (!pieces.length) return { problem: '/evidence lines ' + from + '-' + to + ' of ' + e.id + ' hold nothing but control codes', next: 'name lines that carry the text of the failure' };
+  let text = pieces.reduce((longest, piece) => (piece.length > longest.length ? piece : longest)).replace(/^\n+|\n+$/g, '');
+  if (noteChars !== undefined && text.length > noteChars) { const cut = text.lastIndexOf('\n', noteChars); text = cut > 0 ? text.slice(0, cut) : text.slice(0, noteChars); }
+  return { text };
+}

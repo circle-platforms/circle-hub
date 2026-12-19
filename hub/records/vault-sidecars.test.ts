@@ -38,7 +38,7 @@ test('unchanged legacy v1 ciphertext and authenticated sidecars copy to a fresh 
     await cp(join(f.root, 'vault'), join(target, 'vault'), { recursive: true });
     await cp(join(f.root, 'scratch.key'), join(target, 'scratch.key'));
     const copied = new FileVault(join(target, 'vault'), new FileKeyProvider(join(target, 'scratch.key')));
-    const forbidden = new Proxy({}, { get() { throw new Error('不得读取旧记录库或当前记录库'); } });
+    const forbidden = new Proxy({}, { get() { throw new Error('不能读取旧记录库或当前记录库'); } });
     const variables = new RecordVariables({ vault: copied, store: forbidden, database: forbidden, authorizations: forbidden, principals: forbidden, objects: forbidden } as unknown as VariablePorts);
     const [material] = await variables.readSecrets([{ name: 'DEMO_KEY' }]);
     assert.ok(material.value === value);

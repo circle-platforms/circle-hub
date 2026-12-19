@@ -61,7 +61,7 @@ function encodePart(value: string, part: Part, input: string): string {
   let out = '';
   for (const ch of value) {
     const cp = ch.codePointAt(0)!;
-    if (cp >= 0xd800 && cp <= 0xdfff) throw new ReferenceSyntaxError(`含有不成对的代理字符 ${codePointLabel(cp)}，不能写进引用`, input, 0);
+    if (cp >= 0xd800 && cp <= 0xdfff) throw new ReferenceSyntaxError(`含有不成对的代理字符 ${codePointLabel(cp)}，不能写入引用`, input, 0);
     if (mustEncode(ch, part)) {
       for (const byte of ENCODER.encode(ch)) out += `%${hex2(byte)}`;
     } else out += ch;

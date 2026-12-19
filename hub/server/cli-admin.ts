@@ -140,9 +140,9 @@ export async function operatorTokenCommand(session: Session, args: readonly stri
     const {values} = parse(rest, {'confirm-only-operator-token':{type:'boolean'}}, 0);
     const store = await session.tokens();
     if (values['confirm-only-operator-token'] !== true) throw new UsageError('仅删除本地操作令牌文件须加 --confirm-only-operator-token；不会撤销数据库令牌或改动密钥库主密钥');
-    session.out('先停止 Hub 服务并核对旧令牌；删除本地文件不会阻止运行中读取者或撤销旧令牌，恢复后用 token list 和 token revoke 核对并撤销旧令牌');
+    session.out('先停止 Hub 服务并检查旧令牌；删除本地文件不会阻止运行中读取者或撤销旧令牌，恢复后用 token list 和 token revoke 检查并撤销旧令牌');
     session.out(await store.remove() ? '已删除本地操作令牌文件；密钥库主密钥未改动，数据库令牌未撤销' : '本地操作令牌文件本来就不存在；密钥库主密钥未改动');
-    session.out(`下一步：${REISSUE}（有几位管理员时加 --as <管理员>），再核对并撤销旧令牌`);
+    session.out(`下一步：${REISSUE}（有几位管理员时加 --as <管理员>），再检查并撤销旧令牌`);
     return 0;
   }
   if (sub !== 'set') throw new UsageError(`operator-token 的子命令：${OPERATOR_TOKEN_USAGE}`);
@@ -314,10 +314,10 @@ export async function leaseCommand(session: Session, args: readonly string[]): P
     const leases=await session.leases();
     if(sub==='unregister'){
       const outcome=await leases.unregister({prefix,by:viewer.id,admin:true,reason:values.reason});
-      if(!outcome.ok)throw new CliError(outcome.message,'先强制释放，或等它释放；再核对登记');
+      if(!outcome.ok)throw new CliError(outcome.message,'先强制释放，或等它释放；再检查登记');
     }else{
       const owner=await session.user(values.owner!);
-      if(owner.disabled)throw new CliError('不能登记给已停用的用户','先核对用户状态');
+      if(owner.disabled)throw new CliError('不能登记给已停用的用户','先检查用户状态');
       const hub=await session.hub();const prefixes:string[]=[];
       for(const pack of await hub.registry.listPacks())if(pack.kind==='workflow')for(const version of pack.versions){
         const loaded=await hub.workflows.byDigest(version.digest);if(loaded?.workflow.leases)prefixes.push(loaded.workflow.leases.prefix);
@@ -325,7 +325,7 @@ export async function leaseCommand(session: Session, args: readonly string[]): P
       const declared=prefixes.filter(root=>prefix.startsWith(root)&&prefix!==root).sort((a,b)=>b.length-a.length)[0];
       if(!declared)throw new CliError('没有工作流声明这个租约前缀','先发布声明对应租约前缀的工作流，再登记其下的键前缀');
       const outcome=await leases.register({prefix,declaredPrefix:declared,owner:owner.id,by:viewer.id,admin:true,reason:values.reason});
-      if(!outcome.ok)throw new CliError(outcome.message,'核对登记前缀，不要使已有登记互相包含');
+      if(!outcome.ok)throw new CliError(outcome.message,'检查登记前缀，不要使已有登记互相包含');
     }
     session.out(sub==='register'?'已登记 '+prefix:'已注销 '+prefix);
     return 0;
@@ -399,7 +399,7 @@ export async function docCommand(session: Session, args: readonly string[]): Pro
           if (executor?.definition.enabled && executor.definition.manifest_sha256 === put.previous) session.out(staleManifestLine(executor, put.name, put.sha256));
         }
       } catch { unread = true; }
-      if (unread) session.err('注意：有执行器的登记未能核对，请用 circle-hub executor list 核对清单修订');
+      if (unread) session.err('注意：有执行器的登记未能检查，请用 circle-hub executor list 检查清单修订');
     }
     return 0;
   }
@@ -436,27 +436,27 @@ const RECORDS_USAGE='records verify [--kind <记录类型>] [--vault] | records 
 /** The lines of a shape report: per kind what was read, converted, current and refused, then the first refusals by record, digest and reason. */
 export function shapeReportLines(report:ShapeReport):string[]{
   const lines:string[]=[];
-  for(const row of report.counts)lines.push(`${row.kind}：读取 ${row.read}；换算 ${row.converted}；已是现行 ${row.current}；拒绝 ${row.refused}${row.outside?`；另有 ${row.outside} 条是其他格式，不在核对范围`:''}`);
+  for(const row of report.counts)lines.push(`${row.kind}：读取 ${row.read}；换算 ${row.converted}；已是现行 ${row.current}；拒绝 ${row.refused}${row.outside?`；另有 ${row.outside} 条是其他格式，不在检查范围`:''}`);
   for(const row of report.refusals)lines.push(`拒绝：记录 ${row.id}；摘要 ${row.digest}；${row.kind}；${terminalSafe(row.reason)}`);
   if(report.refused>report.refusals.length)lines.push(`另有 ${report.refused-report.refusals.length} 条拒绝没有列出`);
   return lines;
 }
-/** 升级后核对：升级前后改过用词的记录类型，经存储读出（旧记录在这里换算，决定 206），再按现行形状核对；只读，不输出正文。 */
+/** 升级后检查：升级前后改过用词的记录类型，经存储读出（旧记录在这里换算，决定 206），再按现行形状检查；只读，不输出正文。 */
 async function shapeCommand(session:Session,kind:string|undefined,vault:boolean):Promise<number>{
   const known=SHAPE_CHECKS.map(check=>check.kind) as readonly string[];
-  if(kind!==undefined&&!known.includes(kind))throw new UsageError(`--shape 只核对这些记录类型：${known.join('、')}`);
+  if(kind!==undefined&&!known.includes(kind))throw new UsageError(`--shape 只检查这些记录类型：${known.join('、')}`);
   const records=await session.records();
   const report=await verifyShapes(records.store,{...(kind===undefined?{}:{kinds:[kind]}),recompute:(run,result)=>summarizeStored(records.store,run,result)});
   for(const line of shapeReportLines(report))session.out(line);
-  if(report.refused){session.out(`形状核对没有通过：${report.refused} 条记录读不成现行形状；下一步：按上面的记录编号逐条核对（备份恢复，或把摘要交给维护者补换算规则），修好后重跑`);return 1;}
-  session.out('形状核对通过：核对过的记录都能读成现行形状；没有写入任何记录');
+  if(report.refused){session.out(`形状检查未通过：${report.refused} 条记录读不成现行形状；下一步：按上面的记录编号逐条检查（备份恢复，或把摘要交给维护者补换算规则），修好后重跑`);return 1;}
+  session.out('形状检查通过：检查过的记录都能读成现行形状；没有写入任何记录');
   return vault?vaultVerification(session,records):0;
 }
 
 export async function recordsCommand(session:Session,args:readonly string[]):Promise<number> {
   const [sub,...rest]=args;if(sub!=='verify')throw new UsageError(RECORDS_USAGE);
   const {values}=parse(rest,{kind:{type:'string'},as:{type:'string'},vault:{type:'boolean'},shape:{type:'boolean'}},0);
-  const viewer=await session.viewer(values.as);if(!isAdmin(viewer))throw new CliError('只有管理员能核对记录完整性');
+  const viewer=await session.viewer(values.as);if(!isAdmin(viewer))throw new CliError('只有管理员能验证记录完整性');
   if(values.shape)return shapeCommand(session,values.kind,values.vault===true);
   const kind=values.kind ?? 'action';if(!(RECORD_KINDS as readonly string[]).includes(kind))throw new UsageError('记录类型不在生成的协议词表里');
   const records=await session.records();let cursor:string|null=null,total=0,notes=0;
@@ -465,7 +465,7 @@ export async function recordsCommand(session:Session,args:readonly string[]):Pro
     for(const record of page.items){total++;if(record.integrity_note){notes++;if(record.kind==='action')session.out(`记录 ${record.id}；摘要 ${record.digest}；${record.integrity_note}`);}}
     cursor=page.next;
   }while(cursor);
-  session.out(`已核对记录 ${total}；正文不是规范写法、内容与摘要一致 ${notes}`);
+  session.out(`已验证记录 ${total}；正文不是规范写法、内容与摘要一致 ${notes}`);
   return values.vault?vaultVerification(session,records):0;
 }
 
@@ -474,7 +474,7 @@ async function vaultVerification(session:Session,records:RecordsKit):Promise<num
   let result;
   try { result=await records.vault.verify(); } catch {session.out('密钥库核验未知：读取或解密核验未完成；下一步：停写并检查密钥来源和密钥库完整性后重试');return 1;}
   session.out(`密钥库：已核验 ${result.checked} 条；异常 ${result.failed} 项`);
-  if(result.unknown){session.out('密钥库核验未知：没有可核对的密文条目或缺少必要事实；下一步：确认迁移源含密文条目和正确主密钥，停写后重试');return 1;}
+  if(result.unknown){session.out('密钥库核验未知：没有可验证的密文条目或缺少必要事实；下一步：确认迁移源含密文条目和正确主密钥，停写后重试');return 1;}
   if(result.failed){session.out('密钥库核验未通过；下一步：检查备份、密钥及密文条目，停写后重试');return 1;}
   return 0;
 }
@@ -582,7 +582,7 @@ async function recordBotSecretChange(
     const actionLabel = labelOf('bot_secret_action', action);
     throw new CliError(
       `密钥库中的${slotLabel}配置已变更（${actionLabel}），但审计记录写入失败：${messageOf(error)}`,
-      '请检查数据库可用性后核对配置变更记录并补做对应配置操作',
+      '请检查数据库可用性后检查配置变更记录并补做对应配置操作',
     );
   }
 }
@@ -656,7 +656,7 @@ export async function botCommand(session: Session, args: readonly string[]): Pro
     const issuer = values.issuer;
     if (issuer !== undefined && issuer.length === 0) throw new UsageError('--issuer 不能为空');
     const removed = await decided(() => principals.unbindExternalIdentity(admin, target.id, issuer));
-    session.out(removed > 0 ? `已解除成员 ${target.name}（${target.id}）的 ${removed} 项外部身份绑定` : `成员 ${target.name}（${target.id}）当前没有外部身份绑定`);
+    session.out(removed > 0 ? `已解除用户 ${target.name}（${target.id}）的 ${removed} 项外部身份绑定` : `用户 ${target.name}（${target.id}）当前没有外部身份绑定`);
     return 0;
   }
   if (sub === 'scope') {
@@ -669,7 +669,7 @@ export async function botCommand(session: Session, args: readonly string[]): Pro
     // The narrower scope takes the bot from every member who is not enabled one by one: not while one of them works (bot-running.ts).
     const stopped = rest[0] === 'selected' ? await refuseWhileRunning(cancelScene(session.config().dataDir, kit, kit.bot, session.options), { what: 'scope-selected' }) : null;
     await decided(() => kit.bot!.setScope(admin, rest[0] as 'all' | 'selected'));
-    session.out(rest[0] === 'all' ? '已将 Bot 使用范围设为：全部成员可用' : '已将 Bot 使用范围设为：仅已启用成员可用');
+    session.out(rest[0] === 'all' ? '已将 Bot 使用范围设为：全部用户可用' : '已将 Bot 使用范围设为：仅已启用用户可用');
     if (stopped !== null) session.out(stopped.text);
     return 0;
   }
@@ -687,7 +687,7 @@ export async function botCommand(session: Session, args: readonly string[]): Pro
   }
   if (sub === 'member-enable' || sub === 'member-disable') {
     if (rest.length !== 1 || !rest[0]) {
-      throw new UsageError(`bot ${sub} <成员>`);
+      throw new UsageError(`bot ${sub} <用户>`);
     }
     const admin = await session.admin();
     const kit = await session.records();
@@ -698,7 +698,7 @@ export async function botCommand(session: Session, args: readonly string[]): Pro
     // His bot is not cancelled while it runs a task (bot-running.ts); enabling is never refused.
     const stopped = enabled ? null : await refuseWhileRunning(cancelScene(session.config().dataDir, kit, kit.bot, session.options), { what: 'member', member: { id: target.id, name: target.name } });
     await decided(() => kit.bot!.setMemberEnabled(admin, target.id, enabled));
-    session.out(enabled ? `已启用成员 ${target.name}（${target.id}）的 Bot 使用权限` : `已停用成员 ${target.name}（${target.id}）的 Bot 使用权限`);
+    session.out(enabled ? `已启用用户 ${target.name}（${target.id}）的 Bot 使用权限` : `已停用用户 ${target.name}（${target.id}）的 Bot 使用权限`);
     if (stopped !== null) session.out(stopped.text);
     return 0;
   }
@@ -788,7 +788,7 @@ export async function botCommand(session: Session, args: readonly string[]): Pro
     else if (status.state === 'kicked') throw new CliError('这个机器人在别处有了新的连接，这里的连接被断开');
     else if (status.state === 'failed') throw new CliError('连不上企业微信，适配器已放弃重连');
     else if (status.state === 'unanswered') session.out('适配器已接收启用请求');
-    else session.out(`适配器还在连接企业微信（${labelOf('channel_connection_state', status.state)}），稍后在「设置 › 机器人」查看`);
+    else session.out(`适配器还在连接企业微信（${labelOf('channel_connection_state', status.state)}），稍后在“设置 › 机器人”查看`);
     return 0;
   }
   if (sub === 'disable') {

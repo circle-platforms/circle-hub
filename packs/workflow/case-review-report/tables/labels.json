@@ -1,6 +1,6 @@
 {
   "schema": "case-review-report.labels@1",
-  "origin": "处置取自 case-review-verify/slots.schema.json 的 item.verification；严重程度和问题类别取自 case-review/tables/codes.json 的 ranks、findings。Hub 核对名称取自 contracts/codes.json 的 when，以及 case-review/tables/codes.json 的 checks；本表只为已存事实提供显示名称，不新增判断。整体等级次序取自 case-review-verify/slots.schema.json 的 run.final.ranks。",
+  "origin": "处置取自 case-review-verify/slots.schema.json 的 item.verification；严重程度和问题类别取自 case-review/tables/codes.json 的 ranks、findings。Hub 检查名称取自 contracts/codes.json 的 when，以及 case-review/tables/codes.json 的 checks；本表只为已存事实提供显示名称，不新增判断。整体等级次序取自 case-review-verify/slots.schema.json 的 run.final.ranks。",
   "dispositions": [
     {
       "code": "verified",
@@ -128,7 +128,7 @@
     },
     {
       "code": "core.range.out_of_bounds",
-      "label": "数值、前缀或阈值检验不通过"
+      "label": "数值、前缀或阈值检验未通过"
     },
     {
       "code": "core.coverage.shortfall",

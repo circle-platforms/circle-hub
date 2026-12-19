@@ -49,7 +49,7 @@ export function caseText(model:TableModel,index:number,cases:ReadonlySet<number>
   for(const child of source.children){
     if(boundary(child))continue;
     const node=model.nodes[child];
-    if(node.children.length===0)out+='；'+(preconditionPriority!==null&&node.data.priority===preconditionPriority?'前置：':'期望：')+node.text;
+    if(node.children.length===0)out+='；'+(preconditionPriority!==null&&node.data.priority===preconditionPriority?'前置：':'预期结果：')+node.text;
     else out+='；步骤 '+String(++step)+'：'+descendants(child).join(' → ');
   }
   return out;
@@ -162,7 +162,7 @@ export function reviewTables(input:TableInput):TableResult {
     return '【'+[disposition,rank,note.probe===null?'':display(labels.probes,note.probe)].filter(Boolean).map(e).join('·')+'】'+e(note.text);
   };
   const list=(own:readonly Note[],kind:Kind)=>own.filter(note=>note.kind===kind).map(description).join(' ')||'无';
-  const summary=(counts:ReviewCount)=>'用例 '+counts.cases+' 个，有发现的 '+counts.affectedCases+' 个；发现 '+counts.findings+' 条'+(counts.findings?'（'+labels.ranks.filter(rank=>counts.severity[rank.code]>0).map(rank=>rank.label+' '+counts.severity[rank.code]).join('、')+'）':'')+'；Hub 核对 '+counts.hubChecks+' 条；建议 '+counts.suggestions+' 条';
+  const summary=(counts:ReviewCount)=>'用例 '+counts.cases+' 个，有发现的 '+counts.affectedCases+' 个；发现 '+counts.findings+' 条'+(counts.findings?'（'+labels.ranks.filter(rank=>counts.severity[rank.code]>0).map(rank=>rank.label+' '+counts.severity[rank.code]).join('、')+'）':'')+'；Hub 检查 '+counts.hubChecks+' 条；建议 '+counts.suggestions+' 条';
   const nameOf=(group:number):string=>{
     if(group===0)return '（直接在文档根下）';
     const parts:string[]=[];for(let at:number|null=group;at!==null&&at!==0;at=model.nodes[at].parent)parts.unshift(model.nodes[at].text);return parts.join(' › ');
@@ -174,7 +174,7 @@ export function reviewTables(input:TableInput):TableResult {
     '## 用例评审结果：'+escapeTableText(model.nodes[0].text),
     '- 整体结论 '+escapeTableText(input.overall.verdict)+'，等级 '+escapeTableText(input.overall.level??'未声明')+'（Hub 按 '+input.blocks.length+' 块复核结论取最差算出）',
     '- '+summary(counts.total)+'；初评发现被复核推翻 '+counts.total.refuted+' 条',
-    '- 用例原文逐字取自 src:'+digest+'，原文的换行显示为 ↵；发现和建议是复核方（'+escapeTableText(models.join('、')||'结论未声明模型，须补交声明后重新复核')+'）的判断，原样列出，内容未经平台验证；Hub 核对列为已存的字面和目录事实，位置、引文和处置已由 Hub 核对',
+    '- 用例原文逐字取自 src:'+digest+'，原文的换行显示为 ↵；发现和建议是复核方（'+escapeTableText(models.join('、')||'结论未声明模型，须补交声明后重新复核')+'）的判断，原样列出，内容未经平台验证；Hub 检查列为已存的字面和目录事实，位置、引文和处置已由 Hub 检查',
   ];
   const headings:Array<{selector:string;title:string}>=[];
   for(const [ordinal,group] of [...groups.keys()].sort((a,b)=>a-b).entries()){
@@ -182,7 +182,7 @@ export function reviewTables(input:TableInput):TableResult {
     const heading='### '+(ordinal+1)+'. '+escapeTableText(nameOf(group));
     headings.push({selector:model.nodes[group].selector,title:heading});
     if(input.foldEmpty!==false&&!own.some(note=>note.kind!=='refuted')){lines.push('',heading+' —— 用例 '+rows.length+' 个，无发现');continue;}
-    lines.push('',heading,summary(groupCount),'','| 序号 | 用例原文 | Hub 核对 | 评审发现 | 改进建议 |','| --- | --- | --- | --- | --- |');
+    lines.push('',heading,summary(groupCount),'','| 序号 | 用例原文 | Hub 检查 | 评审发现 | 改进建议 |','| --- | --- | --- | --- | --- |');
     for(const [row,index] of rows.entries()){
       const ownRow=own.filter(note=>note.row===index);
       lines.push('| '+(row+1)+' | '+escapeTableText(caseText(model,index,cases,input.preconditionPriority))+' | '+list(ownRow,'hub')+' | '+list(ownRow,'finding')+' | '+list(ownRow,'suggestion')+' |');
@@ -190,10 +190,10 @@ export function reviewTables(input:TableInput):TableResult {
     const sub=own.filter(note=>note.row===null);
     if(sub.some(note=>note.kind!=='refuted'))lines.push('');
     if(sub.some(note=>note.kind==='finding'))lines.push('子项上的发现：'+list(sub,'finding'));
-    if(sub.some(note=>note.kind==='hub'))lines.push('子项上的 Hub 核对：'+list(sub,'hub'));
+    if(sub.some(note=>note.kind==='hub'))lines.push('子项上的 Hub 检查：'+list(sub,'hub'));
     if(sub.some(note=>note.kind==='suggestion'))lines.push('子项上的建议：'+list(sub,'suggestion'));
   }
-  lines.push('','### 跨子项（落在文档或更上层的节点上）','- 发现：'+list(cross,'finding'),'- Hub 核对：'+list(cross,'hub'),'- 建议：'+list(cross,'suggestion'));
+  lines.push('','### 跨子项（落在文档或更上层的节点上）','- 发现：'+list(cross,'finding'),'- Hub 检查：'+list(cross,'hub'),'- 建议：'+list(cross,'suggestion'));
   const markdown=lines.join('\n')+'\n';let search=0;
   const starts=headings.map(heading=>{const start=markdown.indexOf('\n'+heading.title,search)+1;search=start+heading.title.length;return {selector:heading.selector,start};});
   const crossStart=markdown.lastIndexOf('\n### 跨子项')+1;

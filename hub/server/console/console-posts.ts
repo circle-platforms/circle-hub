@@ -66,7 +66,7 @@ export async function handleAuthenticatedConsole(
         const refused = (status: number, line: string) =>
           sendHtml(response, status, page(ctx.chrome('绑定未完成', { active: 'settings' }), errorLine(line)));
         const code = (parsed.get('code') ?? '').trim();
-        if (!BIND_CODE.test(code)) return refused(400, `参数无效：绑定码是 6 位数字，这次填的是「${code.slice(0, 20)}」。`);
+        if (!BIND_CODE.test(code)) return refused(400, `参数无效：绑定码是 6 位数字，这次填的是“${code.slice(0, 20)}”。`);
         const vault = options.deps.records.vault;
         const ways = typeof vault?.has === 'function' ? await bindingState(vault) : null;
         const target = options.bindCodes?.take(principal.id, code) ?? null;
@@ -105,7 +105,7 @@ export async function handleAuthenticatedConsole(
       const sha = url.searchParams.get('sha256') ?? '', artifact = url.searchParams.get('artifact') ?? '';
       const source = Sha256.safeParse(sha).success && Sha256.safeParse(artifact).success ? await options.deps.knowledge.spaces?.source(principal, sha, undefined, 'model', artifact) : null;
       if (!source?.bytes || !(await options.deps.records.artifacts.canRead(principal, source.artifact) || await options.deps.knowledge.spaces!.mayReadSource(principal, sha, undefined, 'model', artifact))) return sendHtml(response, 404, neutralPage(ctx).body);
-      if (source.bytes.length !== source.size || sha256Hex(source.bytes) !== sha) throw new IntegrityError('原文完整性暂不可核对');
+      if (source.bytes.length !== source.size || sha256Hex(source.bytes) !== sha) throw new IntegrityError('原文完整性暂不可验证');
       setCommonHeaders(response); response.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': "attachment; filename=\"original\"; filename*=UTF-8''" + encodeURIComponent(source.artifact.body.name || '原文').replace(/['()*]/g, ch => '%' + ch.charCodeAt(0).toString(16).toUpperCase()), 'content-length': String(source.bytes.length), 'content-security-policy': "default-src 'none'; sandbox; frame-ancestors 'none'", 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }); response.end(source.bytes); return;
     }
     // The stored definition of an executor as a file: the output of `executor show <executor> --json`, for administrators.

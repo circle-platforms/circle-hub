@@ -1,8 +1,8 @@
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
-import { FidelityCallError, fidelityBrief, fidelityJudgmentProblems, fidelityProblems, formatFidelityCallError, isRecord, type FidelityBrief } from '../functions/modules/fidelity-audit/index.ts';
+import { BRIEF_SCHEMA, FidelityCallError, fidelityBrief, fidelityJudgmentProblems, fidelityProblems, formatFidelityCallError, isRecord, type FidelityBrief } from '../functions/modules/fidelity-audit/index.ts';
 
-const USAGE = "用法：node '<技能目录>/tools/fidelity-audit.ts' brief --original <原始用例JSON> --plan <自动化用例JSON> [--item <编号>] --out <简报JSON> | check --file <判断JSON> --brief <简报JSON>";
+const USAGE = "用法：node '<skill目录>/tools/fidelity-audit.ts' brief --original <测试用例JSON> --plan <自动化用例JSON> [--item <编号>] --out <简报JSON> | check --file <判断JSON> --brief <简报JSON>";
 const EXIT_OF = { permission_denied: 77, not_found: 66, occupied: 75, invalid_parameters: 64, temporarily_unavailable: 1 } as const;
 
 function parseOpts(argv: readonly string[]): { subcommand: 'brief' | 'check'; flags: Record<string, string> } {
@@ -21,7 +21,7 @@ async function readJson(pathArg: string | undefined, name: string, cwd: string):
   if (!pathArg) throw new FidelityCallError('invalid_parameters', `缺少必填选项 --${name}`, USAGE);
   let bytes: Buffer;
   try { bytes = await readFile(isAbsolute(pathArg) ? pathArg : resolve(cwd, pathArg)); }
-  catch (e) { const code = (e as NodeJS.ErrnoException)?.code; throw new FidelityCallError(code === 'ENOENT' ? 'not_found' : code === 'EACCES' || code === 'EPERM' ? 'permission_denied' : 'temporarily_unavailable', `读取 --${name}（${pathArg}）失败`, '核对工作目录内的文件路径与权限后重试'); }
+  catch (e) { const code = (e as NodeJS.ErrnoException)?.code; throw new FidelityCallError(code === 'ENOENT' ? 'not_found' : code === 'EACCES' || code === 'EPERM' ? 'permission_denied' : 'temporarily_unavailable', `读取 --${name}（${pathArg}）失败`, '检查工作目录内的文件路径与权限后重试'); }
   try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); }
   catch { throw new FidelityCallError('invalid_parameters', `--${name}（${pathArg}）不是有效 UTF-8 JSON`, '改正 JSON 语法后重试'); }
 }
@@ -43,13 +43,13 @@ export async function runFidelityAuditCli(argv: readonly string[], io: { cwd?: s
     if (subcommand === 'brief') {
       const original = await readJson(flags.original, 'original', cwd), plan = await readJson(flags.plan, 'plan', cwd);
       const brief = fidelityBrief(flags.item?.trim() || (isRecord(original) && typeof original.item === 'string' && original.item) || 'case-1', original, plan);
-      if (!brief) throw new FidelityCallError('invalid_parameters', '原始用例缺少可执行作者步骤（atoms 或 author_steps）', '在 --original 中提供至少一条作者步骤后重试');
+      if (!brief) throw new FidelityCallError('invalid_parameters', '测试用例缺少可执行测试步骤（atoms 或 author_steps）', '在 --original 中提供至少一条测试步骤后重试');
       await writeNewOut(flags.out, cwd, brief);
       out(JSON.stringify({ ok: true, item: brief.item, brief_sha256: brief.brief_sha256, author_steps: brief.author_steps.length, out: flags.out }) + '\n');
       return 0;
     }
     const verdict = await readJson(flags.file, 'file', cwd), briefDoc = await readJson(flags.brief, 'brief', cwd);
-    if (!isRecord(briefDoc) || briefDoc.schema !== 'scenario-fidelity-brief@2' || typeof briefDoc.brief_sha256 !== 'string') throw new FidelityCallError('invalid_parameters', '--brief 不是有效的 scenario-fidelity-brief@2 简报', '传入 brief 子命令生成的简报文件后重试');
+    if (!isRecord(briefDoc) || (briefDoc.schema !== BRIEF_SCHEMA && briefDoc.schema !== 'scenario-fidelity-brief@2') || typeof briefDoc.brief_sha256 !== 'string') throw new FidelityCallError('invalid_parameters', `--brief 不是有效的 ${BRIEF_SCHEMA} 简报`, '传入 brief 子命令生成的简报文件后重试');
     const brief = briefDoc as unknown as FidelityBrief, checked = isRecord(verdict) && 'brief_sha256' in verdict ? fidelityProblems(brief, verdict) : fidelityJudgmentProblems(brief, verdict);
     const ok = !checked.problems.some((p) => p.code === 'fidelity_shape' || p.code === 'fidelity_stale');
     const count = (v: string) => checked.rows.filter((r) => r.verdict === v).length;
@@ -57,7 +57,7 @@ export async function runFidelityAuditCli(argv: readonly string[], io: { cwd?: s
     return ok ? 0 : 1;
   } catch (error) {
     if (error instanceof FidelityCallError) { err(error.message + '\n'); return EXIT_OF[error.category]; }
-    err(formatFidelityCallError('temporarily_unavailable', error instanceof Error ? error.message : '执行失败', '核对输入参数与文件权限后重试') + '\n');
+    err(formatFidelityCallError('temporarily_unavailable', error instanceof Error ? error.message : '执行失败', '检查输入参数与文件权限后重试') + '\n');
     return 1;
   }
 }

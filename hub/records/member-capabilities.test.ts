@@ -8,8 +8,8 @@ import { requestPermissions, withRequestPermissions } from './request-permission
 test('member capabilities union assignments without leaking installed or other-team candidates', async t => {
   const records = await openTestRecords(); t.after(() => records.close());
   const { user: admin } = await records.principals.bootstrapAdmin('管理员');
-  const alice = await records.principals.createUser(admin, '甲成员');
-  const bob = await records.principals.createUser(admin, '乙成员');
+  const alice = await records.principals.createUser(admin, '甲用户');
+  const bob = await records.principals.createUser(admin, '乙用户');
   const one = await records.teams.create(admin, '甲组');
   const two = await records.teams.create(admin, '乙组');
   for (const team of [one, two]) await records.teams.add(admin, team.id, alice.id);
@@ -27,9 +27,9 @@ test('member capabilities union assignments without leaking installed or other-t
     packs: async by => { seen.push(by.id); return [
       { id: 'assigned-workflow', version: '1.0.0', title: '可用工作流', kind: 'workflow' },
       { id: 'unassigned-workflow', version: '1.0.0', title: '同名可读个人工作流', kind: 'workflow', space: bob.id },
-      { id: 'assigned-skill', version: '1.0.0', title: '可用技能', kind: 'skill' },
-      { id: 'generic-skill', version: '1.0.0', title: '全局通用技能', kind: 'skill' },
-      { id: 'hidden-skill', version: '1.0.0', title: '其他团队秘密技能', kind: 'skill' },
+      { id: 'assigned-skill', version: '1.0.0', title: '可用 skill', kind: 'skill' },
+      { id: 'generic-skill', version: '1.0.0', title: '全局通用 skill', kind: 'skill' },
+      { id: 'hidden-skill', version: '1.0.0', title: '其他团队秘密 skill', kind: 'skill' },
     ]; },
     connections: async by => { seen.push(by.id); return [
       { id: 'assigned-resource', name: '已分配连接', systemPack: 'synthetic-system', environment: '合成环境', enabled: true },
@@ -55,14 +55,14 @@ test('member capabilities union assignments without leaking installed or other-t
   const revoked = await memberCapabilities(records, sources, alice);
   assert.deepEqual(revoked.skills.map(item => item.ref), ['generic-skill@1.0.0']);
   assert.deepEqual(revoked.connections, []);
-  const unassigned = await records.principals.createUser(admin, '仅全局技能成员');
+  const unassigned = await records.principals.createUser(admin, '仅全局 skill 用户');
   const genericOnly = await memberCapabilities(records, sources, unassigned);
   assert.deepEqual(genericOnly.teams, []);
   assert.deepEqual(genericOnly.workflows, []);
   assert.equal(genericOnly.unassigned_workflows_count, 2);
   assert.deepEqual(genericOnly.skills.map(item => item.ref), ['generic-skill@1.0.0']);
   assert.ok(genericOnly.denials.some(item => item.reason.includes('工作流') && item.nextAction.includes('加入团队')));
-  assert.equal(genericOnly.denials.some(item => item.reason.includes('技能')), false, 'global skill must not be reported missing');
+  assert.equal(genericOnly.denials.some(item => item.reason.includes('skill')), false, 'global skill must not be reported missing');
   await records.principals.setDisabled(admin, alice.id, true);
   const disabled = await memberCapabilities(records, sources, admin, alice.id);
   assert.equal(disabled.member.enabled, false);

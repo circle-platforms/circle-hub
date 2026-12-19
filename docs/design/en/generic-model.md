@@ -4,7 +4,7 @@ nav_order: 7
 
 # Generic model
 
-The design authority is [contracts/model.json](https://github.com/circle-platforms/circle-hub/blob/main/contracts/model.json): version 107, 74 elements in 11 groups, the vocabulary axes counted live from the generated files, plus classification rules, display rules, format proposals and the decided pending items. This page is a summary. The definitions, fields and rules of the elements are the model's; read them with `tools/show-element.ts`:
+The design authority is [contracts/model.json](https://github.com/circle-platforms/circle-hub/blob/main/contracts/model.json): version 108, 74 elements in 11 groups, the vocabulary axes counted live from the generated files, plus classification rules, display rules, format proposals and the decided pending items. This page is a summary. The definitions, fields and rules of the elements are the model's; read them with `tools/show-element.ts`:
 
 ```sh
 node tools/show-element.ts B01 W06          # definition, fields and rules of elements
@@ -76,7 +76,7 @@ Every vocabulary axis is a closed set (list them all with `node tools/show-eleme
 | `environment_state` | `available`, `in_use`, `frozen`, `deactivated`, `unknown` |
 | `action_kind` | `read`, `trial`, `parse`, `generate`, `read_back`, `validate`, `dispatch`, `classify`, `move_root`, `lease` |
 
-Values and axes may also carry an interface term (`ui`). The console takes words only through `uiLabelOf(axis, code)` and shows the interface term where there is one (for example `quarantined` as “派发结果未确认”, `inconc` as “无结论”, `none` as “未运行”); the text models read keeps the labels. A task's state is shown in three columns, each derived on its own: the run phase, the delivery disposition and the TTCN-3 verdict of the requirements with its non-masking summary; unknown or unconfirmed judgments are never shown as confirmed passed (display rule 20).
+Values and axes may also carry an interface term (`ui`). The console takes words only through `uiLabelOf(axis, code)` and shows the interface term where there is one (for example `quarantined` as “派发结果未确认”, `inconc` as “没有得出结论”, `none` as “未执行”); the text models read keeps the labels. A task's state is shown in three columns, each derived on its own: the run phase, the delivery disposition and the TTCN-3 verdict of the requirements with its non-masking summary; unknown or unconfirmed judgments are never shown as confirmed passed (display rule 20).
 
 Every item lands in exactly one partition of the delivery disposition (accepted, rejected, quarantined, pending): the partitions are pairwise disjoint and their union is the item set; claims across items are listed separately and not counted in the partitions (V05). A requirement has a terminal state only on the layers it declares; other layers read "not applicable" (V03).
 

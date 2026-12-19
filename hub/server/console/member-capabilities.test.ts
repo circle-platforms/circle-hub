@@ -96,7 +96,7 @@ test('the card of the environments says who may book one, and what the member ho
       occupancy: [{ name: '合成成员甲', since: '2026-11-09T02:00:00.000Z', until: '2026-11-09T03:00:00.000Z', mine: true }],
     }],
   })).text;
-  assert.match(html, /谁能预订和上机由工作流的规则决定。/);
+  assert.match(html, /谁能预订和测试执行由工作流的规则决定。/);
   assert.match(html, /本人占用/);
   assert.doesNotMatch(html, /不能做的事/, 'nothing to say, so no card');
   assert.doesNotMatch(html, /已无分配|预览/);
@@ -150,6 +150,7 @@ test('ready=false does not claim proven no environment access', () => {
   })).text;
   assert.match(html, /未知/);
   assert.match(html, /权限端口未就绪/);
+
   assert.doesNotMatch(html, /没有可用的测试环境|无权使用测试环境/);
 });
 

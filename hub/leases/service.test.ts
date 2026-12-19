@@ -450,17 +450,17 @@ test('releaseForUser and transferRegistrations act atomically with guard checks 
     guard: async () => { throw new Error('unfinished remote job'); },
   }), /unfinished remote job/);
   assert.equal((await service.activeForUser(leaver.user)).length, 2, 'guard rejection keeps leases held');
-  const released = await service.releaseForUser({ userId: leaver.user, by: admin.user, reason: '成员停用自动释放' });
+  const released = await service.releaseForUser({ userId: leaver.user, by: admin.user, reason: '用户停用自动释放' });
   assert.equal(released.released, 2);
   assert.deepEqual(released.keys, ['handover/one/a', 'handover/one/b']);
   assert.deepEqual(await service.activeForUser(leaver.user), []);
   assert.deepEqual(await service.ownedPrefixes(leaver.user), ['handover/one/']);
-  assert.deepEqual(await service.transferRegistrations({ from: leaver.user, to: receiver, by: admin.user, reason: '成员离职交接' }), ['handover/one/']);
+  assert.deepEqual(await service.transferRegistrations({ from: leaver.user, to: receiver, by: admin.user, reason: '用户离职交接' }), ['handover/one/']);
   assert.deepEqual(await service.ownedPrefixes(leaver.user), []);
   assert.deepEqual(await service.ownedPrefixes(receiver), ['handover/one/']);
   const actions = await service.actionLog('handover/one/');
-  assert.ok(actions.some((a) => a.op === 'force_release' && a.reason === '成员停用自动释放'));
-  assert.ok(actions.some((a) => a.op === 'register' && a.owner === receiver && a.previous_owner === leaver.user && a.reason === '成员离职交接'));
+  assert.ok(actions.some((a) => a.op === 'force_release' && a.reason === '用户停用自动释放'));
+  assert.ok(actions.some((a) => a.op === 'register' && a.owner === receiver && a.previous_owner === leaver.user && a.reason === '用户离职交接'));
 });
 
 describe('the claim guard: a claim by a non-administrator is asked of the assembly first', () => {
@@ -490,7 +490,7 @@ describe('the claim guard: a claim by a non-administrator is asked of the assemb
   test('an administrator is not asked and not stopped, and the same service refuses the member who is asked', async () => {
     let calls = 0;
     const s = new LeaseService(db, { now: clock('2026-11-28T09:00:00Z'), claimGuard: async () => { calls += 1; return '合成：不给'; } });
-    const byAdmin = await s.register({ prefix: 'guarded/b/', declaredPrefix: 'guarded/', owner: claimant.user, by: 'usr_0123456789abcdefghjkmnpqb2', admin: true, reason: '管理员登记给成员' });
+    const byAdmin = await s.register({ prefix: 'guarded/b/', declaredPrefix: 'guarded/', owner: claimant.user, by: 'usr_0123456789abcdefghjkmnpqb2', admin: true, reason: '管理员登记给用户' });
     assert.ok(byAdmin.ok);
     assert.equal(calls, 0, 'the guard is not asked for an administrator');
     assert.ok(!(await s.register({ ...input, prefix: 'guarded/c/' })).ok);
@@ -502,7 +502,7 @@ describe('the claim guard: a claim by a non-administrator is asked of the assemb
     const s = new LeaseService(db, { now: clock('2026-11-28T09:00:00Z'), claimGuard: async () => { throw new Error('合成：读不到执行器'); } });
     const refused = await s.register({ ...input, prefix: 'guarded/d/' });
     assert.ok(!refused.ok && refused.code === 'LEASE_UNAVAILABLE');
-    assert.match(refused.message, /核对不了/);
+    assert.match(refused.message, /检查不了/);
     assert.ok(!refused.message.includes('读不到执行器'), 'the cause stays out of what the claimant is told');
     assert.equal((await s.registrations('guarded/d/')).length, 0);
   });

@@ -4,7 +4,7 @@
     {
       "key": "review",
       "name": "类型化判据独立复核",
-      "description": "判断判据是否忠实覆盖作者期望；代码只核结构、引文和账号独立性",
+      "description": "判断判据是否忠实覆盖作者预期结果；代码只检查结构、引文和账号独立性",
       "target": "item",
       "required": true,
       "done_rule": "bookkeeping",

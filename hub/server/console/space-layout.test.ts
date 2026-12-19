@@ -46,7 +46,7 @@ test('the memory panel derives directories from memory permissions without query
 });
 test('the bases members built stand with the members and their teams, never among the tabs of the knowledge',async()=>{
  const ctx=(admin:boolean,path:string)=>({admin,principal:{id:'reader'},url:new URL('http://127.0.0.1'+path),chrome:(title:string)=>({title,user:null,csrf:null}),deps:{records:{principals:{list:async()=>[]}},knowledge:{flows:{listAll:async()=>[{},{}]}}}} as unknown as PageContext);
- for(const admin of [true,false])assert.doesNotMatch(String(knowledgeTabs(ctx(admin,'/console/knowledge'))),/成员建的知识库|knowledge\/flows/);
- assert.match(String(await teamTabs(ctx(true,FLOWS_PATH),'flows')),/<a href="\/console\/knowledge\/flows" aria-current="page">成员建的知识库/);
+ for(const admin of [true,false])assert.doesNotMatch(String(knowledgeTabs(ctx(admin,'/console/knowledge'))),/用户建的知识库|knowledge\/flows/);
+ assert.match(String(await teamTabs(ctx(true,FLOWS_PATH),'flows')),/<a href="\/console\/knowledge\/flows" aria-current="page">用户建的知识库/);
  assert.equal((await flowsPage(ctx(false,FLOWS_PATH) as never)).status,404,'a member has no such page');
 });

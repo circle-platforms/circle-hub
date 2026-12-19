@@ -169,7 +169,7 @@ export const rangeInterpreter = defineInterpreter({
     });
     if (outcomes.length === 0) {
       const note = missingNote(missing);
-      outcomes.push(pass(base, `没有需要核对界限的取值${note.text}`, { data: { checked: 0, ...note.data } }));
+      outcomes.push(pass(base, `没有需要检查界限的取值${note.text}`, { data: { checked: 0, ...note.data } }));
     }
     return outcomes;
   },

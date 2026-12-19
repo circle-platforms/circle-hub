@@ -2,7 +2,7 @@
   "id": "duplicate_found",
   "source": "author",
   "check": "duplicate_check",
-  "note": "标题不同，但完整命令参数和期望引文身份相同，按结构反驳",
+  "note": "标题不同，但完整命令参数和预期结果引文身份相同，按结构反驳",
   "subject": {
     "item": "74001",
     "drafts": [

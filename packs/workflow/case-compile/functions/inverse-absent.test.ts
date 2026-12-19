@@ -18,7 +18,7 @@ test('an inverse path the locked tree lacks is unknown and names the product aut
  assert.equal(row.verdict,'inconc');
  assert.match(row.statement,/\/commands\/no\/demo\/pool\/add/);
  assert.match(row.statement,/产品包作者/);
- assert.match(row.statement,/不猜逆操作，也不改用范围更大的清除；先换一种在锁定树里有逐对象逆操作的等价写法，没有这样的写法才照实报告这个缺口/);
+ assert.match(row.statement,/不猜撤销命令，也不改用范围更大的清除；先换一种在锁定树里有逐对象撤销命令的等价写法，没有这样的写法才照实报告这个缺口/);
  assert.ok(!rows.some(value=>value.statement.includes('缺同设备、逆序的清理操作')),JSON.stringify(rows));
 });
 

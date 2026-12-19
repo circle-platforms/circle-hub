@@ -7,7 +7,7 @@ import {formatCapacity,exactBytes,capacityFailure} from '../capacity.ts';
 import type {CapacityUsage} from '../../knowledge/api.ts';
 import type {KnowledgeSpaceKind} from '../../../contracts/generated/vocabulary.ts';
 export const capacitySize=(bytes:number):Html=>fromDesign(tip({ start: true, id: tipId(exactBytes(bytes)), className: 'hub-capacity-value', label: formatCapacity(bytes), text: exactBytes(bytes) }));
-export const capacityScope='用于容量限额计算的内容大小：知识、原文及其版本记录与记忆版本记录；不代表磁盘占用，不包含工作流或技能文件、同步暂存和索引。撤回或停用不释放仍保留的版本记录容量。';
+export const capacityScope='用于容量限额计算的内容大小：知识、原文及其版本记录与记忆版本记录；不代表磁盘占用，不包含工作流或 skill 文件、同步暂存和索引。撤回或停用不释放仍保留的版本记录容量。';
 /**
  * Capacity where it stands on its own (the library's meter): its name, with the scope in the name's tooltip; used of the
  * limit, each size with its exact bytes; the bar; what is left, or past the limit by how much in the failure colour.

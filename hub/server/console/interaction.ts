@@ -188,8 +188,8 @@ export const INTERACTION_SCRIPT = `(() => {
   settleForm(form);form.dataset.liveDirty='true';if(form.querySelector('[data-post-uncertain]'))return;
   const box=document.createElement('div');box.className='hub-stack';box.dataset.postUncertain='';box.setAttribute('role','status');
   const message=document.createElement('p');message.textContent='未能确认保存结果。输入已保留，请先查看当前内容或记录，确认后再继续编辑；不会自动重发。';box.append(message);
-  const current=document.createElement('a');current.href=location.href;current.target='_blank';current.rel='noopener';current.textContent='在新页面核对当前内容';box.append(current);
-  const resume=document.createElement('button');resume.type='button';resume.className='${btnClass()}';resume.dataset.postResume='';resume.textContent='已核对结果，继续编辑';resume.addEventListener('click',()=>{pendingForms.delete(form);form.querySelectorAll('[data-submitter-copy]').forEach(node=>node.remove());box.remove();form.querySelector('input:not([type=hidden]),textarea,select')?.focus();});box.append(resume);form.prepend(box);resume.focus();
+  const current=document.createElement('a');current.href=location.href;current.target='_blank';current.rel='noopener';current.textContent='在新页面检查当前内容';box.append(current);
+  const resume=document.createElement('button');resume.type='button';resume.className='${btnClass()}';resume.dataset.postResume='';resume.textContent='已检查结果，继续编辑';resume.addEventListener('click',()=>{pendingForms.delete(form);form.querySelectorAll('[data-submitter-copy]').forEach(node=>node.remove());box.remove();form.querySelector('input:not([type=hidden]),textarea,select')?.focus();});box.append(resume);form.prepend(box);resume.focus();
  };
  const post = async (form,body,label,old,action) => {
   if(request)request.abort();const own=++sequence;
@@ -227,7 +227,7 @@ export const INTERACTION_SCRIPT = `(() => {
  document.addEventListener('invalid',event => {
   const field = event.target;if (!(field instanceof HTMLElement)) return;
   const container=field.closest('.ch-field')||field.parentElement;let node = container.querySelector('[data-field-error]');if(!node) { node=document.createElement('span');node.className='${FIELD_PARTS.error}';node.dataset.fieldError='';node.id='field-error-'+Math.random().toString(36).slice(2);container.append(node); }
-  node.setAttribute('role','alert');node.textContent=field.validity?.valueMissing?'请填写此项。':'填写格式不正确，请核对字段提示。';field.setAttribute('aria-invalid','true');field.setAttribute('aria-describedby',[...new Set([...(field.getAttribute('aria-describedby')||'').split(' ').filter(Boolean),node.id])].join(' '));
+  node.setAttribute('role','alert');node.textContent=field.validity?.valueMissing?'请填写此项。':'填写格式不正确，请检查字段提示。';field.setAttribute('aria-invalid','true');field.setAttribute('aria-describedby',[...new Set([...(field.getAttribute('aria-describedby')||'').split(' ').filter(Boolean),node.id])].join(' '));
  },true);
  document.addEventListener('input',event => { const field=event.target;if(field.form&&!['checkbox','radio'].includes(field.type))field.form.dataset.liveDirty='true';if(field.matches?.('[aria-invalid="true"]')&&field.validity.valid) { field.removeAttribute('aria-invalid');const node=(field.closest('.ch-field')||field.parentElement).querySelector('[data-field-error]');if(node)node.textContent=''; } });
  window.addEventListener('hashchange',()=>{syncDialog();focusOriginal();focusContents();});

@@ -50,7 +50,7 @@ export async function packsPage(ctx: PageContext, kind: PlaceKind = 'workflow'):
   const body=await spaceLayout(ctx,liveModule('packs',['pack.published'],await packList(ctx,listings,scope,kind)),listings,kind);
   return { status: 200, body: page(ctx.chrome(place.title, {
     active: place.active, hint: packPurpose(kind)+'这里只列出当前账户可用的内容；发布时可传单包或一次带齐依赖的组合包。',
-    actions:html`${button(PERSONAL_PUBLISH,`发布我的${noun}`,{icon:'upload'})}${canPublish?button(operationsPackPath(), '发布到团队', {primary:true,icon:'upload',...(kind==='workflow'?{}:{params:{kind}})}):html`<span title="没有发布权。可以先把我的${noun}分享给指定成员使用；发布权由管理员在团队页设置">${submitButton('发布到团队', { secondary: true, disabled: true })}</span>`}`,
+    actions:html`${button(PERSONAL_PUBLISH,`发布我的${noun === 'skill' ? ' skill' : noun}`,{icon:'upload'})}${canPublish?button(operationsPackPath(), '发布到团队', {primary:true,icon:'upload',...(kind==='workflow'?{}:{params:{kind}})}):html`<span title="没有发布权。可以先把我的${noun === 'skill' ? ' skill' : noun}分享给指定用户使用；发布权由管理员在团队页设置">${submitButton('发布到团队', { secondary: true, disabled: true })}</span>`}`,
   }), body) };
 }
 
@@ -109,7 +109,7 @@ async function packList(ctx:PageContext,listings:readonly PackListing[],scope:Kn
     if(pack.kind!==place||scopeOf(ctx,pack)!==group)continue;
     rows.push({pack,to:href(packPath(pack),{space:pack.space,scope}),group,audience:await usageAudience(ctx,pack),used:tasks?.(pack)??'',state:skillInstallation(pack,installed).label??stateOf(pack)});
   }
-  if(rows.length===0)return box(null,emptyBlock({title:`还没有${noun}`,text:scope===values.personal?`发布我的${noun}后只有本人可用，之后可以分享给成员或发布到团队。`:scope===values.shared?`其他成员分享的${noun}列在这里。`:`发布或分配后列在这里。`},{card:true}));
+  if(rows.length===0)return box(null,emptyBlock({title:`还没有${noun === 'skill' ? ' skill' : noun}`,text:scope===values.personal?`发布我的${noun === 'skill' ? ' skill' : noun}后只有本人可用，之后可以分享给用户或发布到团队。`:scope===values.shared?`其他用户分享的${noun === 'skill' ? ' skill' : noun}列在这里。`:`发布或分配后列在这里。`},{card:true}));
   return box(null,listTable(rows,[
     {head:'名称',min:'sm',cell:({pack,to})=>html`<a href="${to}">${pack.title}</a>`},
     {head:'所属',nowrap:true,cell:({group})=>html`<span data-pack-scope="${group}">${uiLabelOf('knowledge_search_scope',group)}</span>`,skip:!differ(rows,({group})=>group)&&rows[0].group!==values.shared},
@@ -167,7 +167,7 @@ export async function packPage(ctx: PageContext, id: string): Promise<PageResult
     // Installing is the one primary action while this version is not the installed one; uninstalling asks first and says what it changes.
     if (installed.state !== 'none') {
       actions.push(actionLink('#skill-uninstall', '卸载…', 'danger'));
-      dialogs.push(confirmation('skill-uninstall', `卸载${kindTitle}：${pack.title}`, html`<p>卸载后，客户端不再列出这个技能；已有的任务仍按当时冻结的内容复核。</p><p>卸载只收回安装，已发布的版本保留，可以重新安装。</p>`, postForm({ action: '/console/admin/do/pack-uninstall', csrf, stay, fields: html`<input type="hidden" name="pack" value="${pack.id}">`, submit: '卸载', danger: true }), { tone: 'danger' }));
+      dialogs.push(confirmation('skill-uninstall', `卸载${kindTitle}：${pack.title}`, html`<p>卸载后，客户端不再列出这个 skill；已有的任务仍按当时冻结的内容复核。</p><p>卸载只收回安装，已发布的版本保留，可以重新安装。</p>`, postForm({ action: '/console/admin/do/pack-uninstall', csrf, stay, fields: html`<input type="hidden" name="pack" value="${pack.id}">`, submit: '卸载', danger: true }), { tone: 'danger' }));
     }
     if (installed.state !== 'installed') actions.push(postForm({ action: '/console/admin/do/pack-install', csrf, stay, fields: html`<input type="hidden" name="pack" value="${pack.id}@${pack.version}">`, submit: installed.state === 'other' ? '安装这个版本' : '安装', primary: true }));
   }

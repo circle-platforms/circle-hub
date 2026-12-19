@@ -19,7 +19,7 @@ test('identical operation proposals retain one key while distinct proposals on t
   await submit(item);
   await submit(item);
   await submit({...item,statement:'另一条合成观察'});
-  const pitfall={capture,kind:'pitfall',path:item.path,statement:'合成注意事项',phenomenon:'合成状态已显示',suggestion:'核对合成输入',quote:item.quote};
+  const pitfall={capture,kind:'pitfall',path:item.path,statement:'合成注意事项',phenomenon:'合成状态已显示',suggestion:'检查合成输入',quote:item.quote};
   await submit(pitfall);
   await submit(item,'another-synthetic-model');
   await submit({...item,path:'/commands/system/inspect'});

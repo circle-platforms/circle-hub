@@ -14,7 +14,7 @@ export interface MemberEnvironment {
 }
 
 type Occupant = NonNullable<MemberEnvironment['occupancy']>[number];
-const DISABLED_NOTE = '运行环境已停用，请管理员核对后启用';
+const DISABLED_NOTE = '运行环境已停用，请管理员检查后启用';
 
 export class MemberEnvironments {
   readonly records: Pick<RecordsKit, 'authorizations' | 'principals' | 'artifacts'>;
@@ -67,7 +67,7 @@ export class MemberEnvironments {
       const assigned = await this.permission(actor, id);
       if (!ownsAll && !assigned) continue;
       const row: MemberEnvironment = { name: resolved?.target ?? entry.source.target, enabled: entry.source.enabled, assigned: true, can_use: entry.source.enabled, occupancy: null, missing: [] };
-      if (resolved === null) row.missing.push('运行环境的登记里有现在读不出的变量，名字按登记的原文显示；请管理员核对变量后重读');
+      if (resolved === null) row.missing.push('运行环境的登记里有现在读不出的变量，名字按登记的原文显示；请管理员检查变量后重读');
       let occupants: Map<string, Occupant> | null = null;
       try {
         const keys = new Set(resources);
@@ -77,7 +77,7 @@ export class MemberEnvironments {
           const visible = lease.user === viewer.id || isAdmin(viewer) || ownsAll || assigned || registered.some(registration => registration.owner === viewer.id && lease.key.startsWith(registration.prefix));
           const account = visible ? await this.records.principals.get(lease.user) : null;
           found.set([lease.user, lease.run, lease.since, lease.until].join('\0'), {
-            name: account && !account.deleted_at ? account.name : '其他成员',
+            name: account && !account.deleted_at ? account.name : '其他用户',
             since: lease.since, until: lease.until, mine: lease.user === actor.id,
           });
         }

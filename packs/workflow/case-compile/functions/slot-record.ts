@@ -39,7 +39,7 @@ function alternatives(branches:Node[],value:unknown,at:string,out:Collected[],le
 
 function walk(node:unknown,value:unknown,at:string,out:Collected[],lead:(text:string)=>string):void{
  if(!isRecord(node))return;
- for(const key of Object.keys(node))if(!KNOWN.has(key)){out.push({pointer:at,message:`${at} 的模式用了本地读不懂的关键字 ${key}；重新下载本次运行的完整 run.json，核对不了的部分以 Hub 回执为准`});return;}
+ for(const key of Object.keys(node))if(!KNOWN.has(key)){out.push({pointer:at,message:`${at} 的模式用了本地读不懂的关键字 ${key}；重新下载本次运行的完整 run.json，检查不了的部分以 Hub 回执为准`});return;}
  const wrong=(expected:string):void=>{out.push({pointer:at,message:lead(`${at} 要的是${expected}，收到的是${received(value)}`)});};
  if(Array.isArray(node.anyOf)){
   alternatives(node.anyOf.filter(isRecord),value,at,out,lead,wrong);
@@ -71,8 +71,8 @@ function walk(node:unknown,value:unknown,at:string,out:Collected[],lead:(text:st
   if(typeof value!=='string'){wrong('"<string>"');return;}
   const length=[...value].length;
   if(typeof node.minLength==='number'&&length<node.minLength)out.push({pointer:at,message:lead(`${at} 要的是至少 ${node.minLength} 个字符的字符串，收到的是 ${length} 个字符`)});
-  if(typeof node.maxLength==='number'&&length>node.maxLength)out.push({pointer:at,message:lead(`${at} 要的是至多 ${node.maxLength} 个字符的字符串，收到的是 ${length} 个字符`)});
-  if(typeof node.pattern==='string'){let ok=false;try{ok=new RegExp(node.pattern,'u').test(value);}catch{out.push({pointer:at,message:`${at} 的模式用了本地读不懂的正则；核对不了的部分以 Hub 回执为准`});ok=true;}if(!ok)out.push({pointer:at,message:lead(`${at} 的值 ${shown(value.length>200?value.slice(0,200)+'…':value)} 不是声明的写法${typeof node.description==='string'?`：${node.description}`:''}`)});}
+  if(typeof node.maxLength==='number'&&length>node.maxLength)out.push({pointer:at,message:lead(`${at} 要的是最多 ${node.maxLength} 个字符的字符串，收到的是 ${length} 个字符`)});
+  if(typeof node.pattern==='string'){let ok=false;try{ok=new RegExp(node.pattern,'u').test(value);}catch{out.push({pointer:at,message:`${at} 的模式用了本地读不懂的正则；检查不了的部分以 Hub 回执为准`});ok=true;}if(!ok)out.push({pointer:at,message:lead(`${at} 的值 ${shown(value.length>200?value.slice(0,200)+'…':value)} 不是声明的写法${typeof node.description==='string'?`：${node.description}`:''}`)});}
   return;
  }
  if(type==='integer'||type==='number'){
@@ -83,23 +83,23 @@ function walk(node:unknown,value:unknown,at:string,out:Collected[],lead:(text:st
  }
  if(type==='boolean'){if(typeof value!=='boolean')wrong('<boolean>');return;}
  if(type==='null'){if(value!==null)wrong('null');return;}
- if(type!==undefined)out.push({pointer:at,message:`${at} 的模式用了本地读不懂的类型 ${shown(type)}；核对不了的部分以 Hub 回执为准`});
+ if(type!==undefined)out.push({pointer:at,message:`${at} 的模式用了本地读不懂的类型 ${shown(type)}；检查不了的部分以 Hub 回执为准`});
 }
 
 export function slotRecordProblems(schema:unknown,slots:unknown):SlotRecordProblem[]{
- if(!isRecord(schema)||!isRecord(schema.properties))return [{pointer:'/slots',message:'冻结运行没有槽位模式（run.slots.schema），不能核对槽位记录；重新下载本次运行的完整 run.json，不手写冻结输入'}];
+ if(!isRecord(schema)||!isRecord(schema.properties))return [{pointer:'/slots',message:'冻结运行没有槽位模式（run.slots.schema），不能检查槽位记录；重新下载本次运行的完整 run.json，不手写冻结输入'}];
  const declared=Object.keys(schema.properties),out:Collected[]=[];
- if(!isRecord(slots))return [{pointer:'/slots',message:`已处理的条目要给出槽位记录（slots，对象，键是要求项：${declared.join('、')}）或沿用引用（reuse）`}];
+ if(!isRecord(slots))return [{pointer:'/slots',message:`已处理的条目要给出槽位记录（slots，对象，键是要求：${declared.join('、')}）或沿用引用（reuse）`}];
  for(const key of Object.keys(slots))if(!declared.includes(key))out.push({pointer:`/slots/${key}`,message:`槽位里没有 ${key}（可填：${declared.join('、')||'无'}）`});
- const plain=(text:string):string=>`提交的结构不对：${text}`,inData=(text:string):string=>`data 不符合要求项 plan 声明的模式：提交的结构不对：${text}`;
+ const plain=(text:string):string=>`提交的结构不对：${text}`,inData=(text:string):string=>`data 不符合要求 plan 声明的模式：提交的结构不对：${text}`;
  for(const key of declared){
   const requirement=schema.properties[key],value=slots[key];
   if(!isRecord(requirement))continue;
-  if(value===undefined){out.push({pointer:'/slots',message:`缺少要求项 ${key} 的槽位；没有要报告的就写空列表 []`});continue;}
-  if(!Array.isArray(value)){out.push({pointer:`/slots/${key}`,message:`要求项 ${key} 的槽位是陈述的列表`});continue;}
+  if(value===undefined){out.push({pointer:'/slots',message:`缺少要求 ${key} 的槽位；没有要报告的就写空列表 []`});continue;}
+  if(!Array.isArray(value)){out.push({pointer:`/slots/${key}`,message:`要求 ${key} 的槽位是陈述的列表`});continue;}
   const min=typeof requirement.minItems==='number'?requirement.minItems:0,max=typeof requirement.maxItems==='number'?requirement.maxItems:undefined;
-  if(value.length<min)out.push({pointer:`/slots/${key}`,message:`要求项 ${key} 至少要有 ${min} 条陈述，现在 ${value.length} 条`});
-  if(max!==undefined&&value.length>max)out.push({pointer:`/slots/${key}`,message:`要求项 ${key} 最多 ${max} 条陈述，现在 ${value.length} 条`});
+  if(value.length<min)out.push({pointer:`/slots/${key}`,message:`要求 ${key} 至少要有 ${min} 条陈述，现在 ${value.length} 条`});
+  if(max!==undefined&&value.length>max)out.push({pointer:`/slots/${key}`,message:`要求 ${key} 最多 ${max} 条陈述，现在 ${value.length} 条`});
   const claim=isRecord(requirement.items)?requirement.items:null;if(claim===null)continue;
   for(const [index,statement] of value.entries()){
    const at=`/slots/${key}/${index}`,properties=isRecord(claim.properties)?claim.properties:{};

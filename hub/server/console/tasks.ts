@@ -226,7 +226,7 @@ export async function taskSteps(ctx: PageContext, detail: RunDetail, calls: read
   if (primary !== null && primary.result.acceptance === 'accepted' && resultAt !== null) {
     const items = Object.values(primary.result.partitions).flat();
     const all = items.flatMap((item) => item.requirements);
-    steps.push({ name: 'Hub 校验', sub: `${items.length} 个条目 · ${run.requirements.length} 个要求项`, fill: 'fill-group', dot: requirementLook(all).dot, start: resultAt, end: resultAt, point: true, depth: 0, dur: '' });
+    steps.push({ name: 'Hub 校验', sub: `${items.length} 个条目 · ${run.requirements.length} 个要求`, fill: 'fill-group', dot: requirementLook(all).dot, start: resultAt, end: resultAt, point: true, depth: 0, dur: '' });
     for (const requirement of run.requirements) {
       const results = all.filter((r) => r.requirement === requirement.key);
       if (results.length === 0) continue;

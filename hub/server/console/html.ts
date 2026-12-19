@@ -289,7 +289,7 @@ export function secureConsoleResponse(body:Html,policy=CONTENT_SECURITY_POLICY):
  */
 export type NavKey = 'overview' | 'sessions' | 'tasks' | 'knowledge' | 'workflows' | 'skills' | 'connections' | 'records' | 'team' | 'settings' | 'health' | 'bot';
 /** The name of the skills place. The kind it lists keeps its vocabulary name (pack_kind skill). */
-export const SKILLS_PLACE = '技能';
+export const SKILLS_PLACE = 'skill';
 
 export interface PageChrome {
   title: string;

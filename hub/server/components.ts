@@ -51,9 +51,9 @@ export function hostedComponents(deps: Pick<ServerDeps, 'components'>): Readonly
   if (found === undefined) {
     const map = new Map<string, HostedComponent>();
     for (const component of list) {
-      if (typeof component.id !== 'string' || !HOSTED_COMPONENT_ID.test(component.id)) throw new Error(`组件的 id「${String(component.id).slice(0, 80)}」不合要求：只用小写字母、数字和连字符，至多 64 个字符`);
-      if (typeof component.title !== 'string' || component.title.length < 1 || component.title.length > 120) throw new Error(`组件「${component.id}」的名称要 1 到 120 个字符`);
-      if (map.has(component.id)) throw new Error(`两个组件用了同一个 id「${component.id}」`);
+      if (typeof component.id !== 'string' || !HOSTED_COMPONENT_ID.test(component.id)) throw new Error(`组件的 id“${String(component.id).slice(0, 80)}”不合要求：只用小写字母、数字和连字符，最多 64 个字符`);
+      if (typeof component.title !== 'string' || component.title.length < 1 || component.title.length > 120) throw new Error(`组件“${component.id}”的名称要 1 到 120 个字符`);
+      if (map.has(component.id)) throw new Error(`两个组件用了同一个 id“${component.id}”`);
       map.set(component.id, component);
     }
     found = map;
@@ -101,7 +101,7 @@ export async function handleComponent(request: IncomingMessage, response: Server
   const component = hostedComponents(deps).get(id);
   if (component === undefined) {
     request.resume();
-    sendRpcError(response, 404, -32000, `未找到：这个 Hub 没有托管组件「${id}」。请核对发现文档里列出的组件地址。`);
+    sendRpcError(response, 404, -32000, `未找到：这个 Hub 没有托管组件“${id}”。请检查发现文档里列出的组件地址。`);
     return;
   }
   const authorization = request.headers.authorization;

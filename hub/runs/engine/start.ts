@@ -110,7 +110,7 @@ export function requirementSummary(t: RequirementTemplate, ledger?: import('../.
 /** The summary part of a run record, as start_run returns it (the frozen context extras — groups, builds — stay out). */
 export class MissingRulingSummaryError extends RecordsError {
   constructor(record:RunRecord,requirement:string){
-    super(`旧运行的要求项 ${requirement} 缺少锁定任务包的判定声明`,{code:'SOURCE_READ_FAILED',fix:'请管理员从备份恢复该运行锁定的任务包原件，再重新读取或复用运行',detail:{pack_digest:record.pack_digest,requirement}});
+    super(`旧运行的要求 ${requirement} 缺少锁定任务包的判定声明`,{code:'SOURCE_READ_FAILED',fix:'请管理员从备份恢复该运行锁定的任务包原件，再重新读取或复用运行',detail:{pack_digest:record.pack_digest,requirement}});
     this.name='MissingRulingSummaryError';
   }
 }
@@ -274,7 +274,7 @@ export async function grantLeases(
     if(!keys.length || new Set(keys).size!==keys.length || keys.some(key=>!key.startsWith(prefix)))refuse('LEASE_PREFIX','租约键不在声明的前缀下或有重复', '每个键仅写一次，且以前缀 '+prefix+' 开头');
     if(request.op==='register'){
       if(!request.prefix.endsWith('/') || request.prefix===prefix || !/^[a-z0-9][a-z0-9:._/-]{0,199}$/.test(request.prefix))refuse('LEASE_UNAVAILABLE','登记前缀须以 / 结尾并严格在声明前缀下','改用声明前缀下的键前缀');
-      if(registered.some(row=>row.prefix.startsWith(request.prefix)||request.prefix.startsWith(row.prefix)))refuse('LEASE_UNAVAILABLE','这个前缀已经有主人或与已有登记互相包含','请管理员核对登记；不要重复登记');
+      if(registered.some(row=>row.prefix.startsWith(request.prefix)||request.prefix.startsWith(row.prefix)))refuse('LEASE_UNAVAILABLE','这个前缀已经有主人或与已有登记互相包含','请管理员检查登记；不要重复登记');
       if(requests.some(other=>other!==request && other.op==='register' && (other.prefix.startsWith(request.prefix)||request.prefix.startsWith(other.prefix))))refuse('LEASE_UNAVAILABLE','同一请求里的登记前缀不能互相包含','每个互不包含的前缀只登记一次');
       continue;
     }
@@ -289,7 +289,7 @@ export async function grantLeases(
       for(const key of keys){
         if(!await access.canActOnKey(key)){
           const hint=await leaseOwnershipHint(ctx,user,prefix,prefixesForKeysAndBed(prefix,undefined,keys)).catch(()=>null);
-          refuse('LEASE_UNAVAILABLE','这些键不在你登记或获授权使用的范围内'+(hint?'（'+hint+'）':''),(hint?hint+'；':'')+'由主人、获分配成员或管理员带理由强制释放');
+          refuse('LEASE_UNAVAILABLE','这些键不在你登记或获授权使用的范围内'+(hint?'（'+hint+'）':''),(hint?hint+'；':'')+'由主人、获分配用户或管理员带理由强制释放');
         }
         const row=rows.find(r=>r.key===key);
         if(!row||row.released||(row.expires_at!==null&&Date.parse(row.expires_at)<=now.getTime()))refuse('LEASE_UNAVAILABLE','要强制释放的键没有未释放的租约','重新读取当前占用再决定是否释放');
@@ -332,7 +332,7 @@ export async function grantLeases(
       if(request.op==='extend'||request.op==='release'){
         const selected=rows.filter(row=>request.keys.includes(row.key));const holder={user:selected[0]!.user,run:selected[0]!.run};
         const outcome=request.op==='extend'?await service.extend({keys:request.keys,holder,ttlSeconds:request.ttl_seconds,maxTtlSeconds:cap}):await service.release({keys:request.keys,holder});
-        if(!outcome.ok)refuse(outcome.code,outcome.message,'重新读取租约状态并核对血缘');
+        if(!outcome.ok)refuse(outcome.code,outcome.message,'重新读取租约状态并检查血缘');
         done.push(request.op==='extend'?{op:'extend',lease:outcome.lease,keys:request.keys,until:outcome.until}:{op:'release',keys:request.keys,until:outcome.until});
       }
     }
@@ -350,7 +350,7 @@ export async function grantLeases(
           }
         }
         const held=holder===undefined?'':own?'（持有运行 '+holder.run+'，取得于 '+holder.acquired_at+'，是你自己的运行'+(lineage.has(holder.run)?'，在这次运行的前驱谱系里':'')+'）':holderName!==null?'（被 '+holderName+' 的运行 '+holder.run+' 占用，自 '+holder.acquired_at+' 起）':'（持有运行 '+holder.run+'，取得于 '+holder.acquired_at+'）';
-        const fix=outcome.code!=='LEASE_UNAVAILABLE'?'核对租约前缀和期限后重开运行':own?'这个键已在你自己的运行 '+holder!.run+' 名下：计划、核验和派发把 predecessor 写成这个运行（或它的后继），沿用这份租约；要一次取得更多键，先由这个运行的谱系释放，再一起取得':'等持有谱系释放、请授权成员或管理员带理由处置，或改用别的键'+when;
+        const fix=outcome.code!=='LEASE_UNAVAILABLE'?'检查租约前缀和期限后重开运行':own?'这个键已在你自己的运行 '+holder!.run+' 名下：计划、核验和派发把 predecessor 写成这个运行（或它的后继），沿用这份租约；要一次取得更多键，先由这个运行的谱系释放，再一起取得':'等持有谱系释放、请授权用户或管理员带理由处置，或改用别的键'+when;
         refuse(outcome.code,outcome.message+held+when,fix);
       }
       acquired.push(...outcome.keys);done.push({lease:outcome.lease,keys:outcome.keys,until:outcome.until});
@@ -395,7 +395,7 @@ function checkParameters(workflow: LoadedWorkflow, given: Record<string, unknown
     if (p.schema === undefined) continue;
     const compiled = packSchema(p.schema);
     if (!compiled.ok) {
-      errors.push(protocolError('SUBMISSION_SCHEMA_VIOLATION', `任务包为参数 ${p.name} 声明的模式不能在 Hub 里执行，取值无法核对`, { path: pointerOf('parameters', p.name), fix: '请联系任务包作者' }));
+      errors.push(protocolError('SUBMISSION_SCHEMA_VIOLATION', `任务包为参数 ${p.name} 声明的模式不能在 Hub 里执行，取值无法验证`, { path: pointerOf('parameters', p.name), fix: '请联系任务包作者' }));
       continue;
     }
     const checked = compiled.schema.safeParse(given[p.name]);
@@ -524,12 +524,12 @@ async function nameHint(ctx: EngineContext, user: Principal, asked: string, spac
  * the caller, or a pack that is not a workflow pack. A disabled account stays the neutral answer (the identity class).
  */
 async function packMissing(ctx: EngineContext, user: Principal, pack: string, found: LoadedWorkflow | null, space?: string): Promise<Refusal> {
-  const LIST = '当前账户可用的工作流和技能用 list_task_packs 查看';
+  const LIST = '当前账户可用的工作流和 skill 用 list_task_packs 查看';
   const id = pack.includes('@') ? pack.slice(0, pack.indexOf('@')) : pack;
   if (found !== null) {
-    const kindWord = found.pack.kind === 'skill' ? '技能' : found.pack.kind === 'product' ? '产品知识来源' : found.pack.kind === 'system' ? '业务系统接入' : '工作流或技能';
+    const kindWord = found.pack.kind === 'skill' ? 'skill' : found.pack.kind === 'product' ? '产品知识来源' : found.pack.kind === 'system' ? '业务系统接入' : '工作流或 skill';
     const hint = await nameHint(ctx, user, pack, space);
-    return new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION', `${pack} 是${kindWord}，不是可启动的工作流${hint === '' ? '' : `，${hint}`}`, { path: '/pack', fix: LIST })]);
+    return new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION', `${pack} 是${kindWord === 'skill' ? ' ' : ''}${kindWord}，不是可启动的工作流${hint === '' ? '' : `，${hint}`}`, { path: '/pack', fix: LIST })]);
   }
   const absence = await ctx.deps.workflows.absence?.(user, pack, space) ?? null;
   const note = absence === null ? `pack ${pack} is unknown, not assigned to ${user.id}, withdrawn or not a workflow pack` : `pack ${pack} is ${absence} for ${user.id}${space ? ` in space ${space}` : ''}`;
@@ -537,17 +537,17 @@ async function packMissing(ctx: EngineContext, user: Principal, pack: string, fo
   if (space !== undefined && space !== 'team' && space !== user.id) return unavailable('/pack', note);
   if (absence === 'unknown') {
     const hint = await nameHint(ctx, user, pack, space);
-    return new Refusal([protocolError('SOURCE_ABSENT', `Hub 里没有名为「${id}」的工作流或技能${hint === '' ? '' : `，${hint}`}`, { path: '/pack', fix: `请核对名称；${LIST}` })], note);
+    return new Refusal([protocolError('SOURCE_ABSENT', `Hub 里没有名为“${id}”的工作流或 skill${hint === '' ? '' : `，${hint}`}`, { path: '/pack', fix: `请检查名称；${LIST}` })], note);
   }
   if (absence === 'withdrawn') {
-    return new Refusal([protocolError('SOURCE_ABSENT', `Hub 里没有名为「${id}」的工作流或技能的可用版本（已退役）`, { path: '/pack', fix: LIST })], note);
+    return new Refusal([protocolError('SOURCE_ABSENT', `Hub 里没有名为“${id}”的工作流或 skill 的可用版本（已退役）`, { path: '/pack', fix: LIST })], note);
   }
   if (absence === 'unassigned') {
-    return new Refusal([protocolError('SOURCE_NOT_PERMITTED', `当前账户未获授权使用工作流「${id}」`, { path: '/pack', fix: `请联系管理员为该账户或所在团队分配此工作流；${LIST}` })], note);
+    return new Refusal([protocolError('SOURCE_NOT_PERMITTED', `当前账户未获授权使用工作流“${id}”`, { path: '/pack', fix: `请联系管理员为该账户或所在团队分配此工作流；${LIST}` })], note);
   }
   // A skill pack is installed for the whole Hub, never assigned to one user (decision 113).
   if (absence === 'uninstalled') {
-    return new Refusal([protocolError('SOURCE_ABSENT', `Hub 里没有安装技能「${id}」`, { path: '/pack', fix: `请联系管理员安装此技能；${LIST}` })], note);
+    return new Refusal([protocolError('SOURCE_ABSENT', `Hub 里没有安装 skill“${id}”`, { path: '/pack', fix: `请联系管理员安装此 skill；${LIST}` })], note);
   }
   return unavailable('/pack', note);
 }
@@ -583,10 +583,10 @@ async function authorizedStart(
   }
   const contribution=workflow.workflow.contribution;
   if(contribution!==undefined&&(!workflow.slots.item[contribution.slot]||!workflow.requirements.some(r=>r.key===contribution.requirement&&r.target==='item'&&r.accepted_producer==='fact'))){
-    throw await packRefusal(ctx,workflow,at,[protocolError('SUBMISSION_SCHEMA_VIOLATION','任务包缺少回注槽位或对应的逐条目事实核验要求项',{path:'/pack',fix:'请任务包维护人修正 workflow.contribution 的 slot 和 requirement 声明，再重开运行'})]);
+    throw await packRefusal(ctx,workflow,at,[protocolError('SUBMISSION_SCHEMA_VIOLATION','任务包缺少回注槽位或对应的逐条目事实核验要求',{path:'/pack',fix:'请任务包维护人修正 workflow.contribution 的 slot 和 requirement 声明，再重开运行'})]);
   }
   if (mode.host === 'hub' && !isProduction(workflow)) {
-    throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION', '含模型槽位的任务包不能由 Hub 执行（W09 R[3]：常设义务只许确定性函数）', { path: '/pack', fix: '改用只含事实要求项的任务包' })]);
+    throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION', '含模型槽位的任务包不能由 Hub 执行（W09 R[3]：常设义务只许确定性函数）', { path: '/pack', fix: '改用只含事实要求的任务包' })]);
   }
   const unsafe = schemaProblems(workflow);
   if (unsafe.length > 0) throw await packRefusal(ctx,workflow,at,[protocolError('SUBMISSION_SCHEMA_VIOLATION',`任务包声明的 JSON Schema 不能安全执行：${unsafe.join('；')}`,{path:'/pack',fix:'包作者去掉不支持的模式关键字后发布修复版本'})],`pack ${workflow.pack.id}@${workflow.pack.version} declares schemas the engine cannot enforce: ${unsafe.join('; ')}`);
@@ -645,15 +645,15 @@ async function startFresh(
   let skills:import('../../../contracts/src/skills.ts').SkillLock[]=[];
   if(ctx.parsers.freeze){
     try{const frozen=await step('freeze-skills',()=>ctx.parsers.freeze!(dependencies,{principal:user,space:workflow.pack.space}));skills=frozen.skills;ctx={...ctx,parsers:frozen.parsers};}
-    catch(error){throw new Refusal([protocolError('SOURCE_READ_FAILED',error instanceof Error?error.message:'技能包依赖不可读取',{path:'/pack',fix:'管理员安装工作包声明的技能包版本后重试；本次没有开始运行'})]);}
-  }else if(dependencies.length)throw new Refusal([protocolError('SOURCE_READ_FAILED','没有已安装技能包的注册表',{fix:'管理员配置技能包注册表并安装声明依赖后重试'})]);
+    catch(error){throw new Refusal([protocolError('SOURCE_READ_FAILED',error instanceof Error?error.message:'skill 包依赖不可读取',{path:'/pack',fix:'管理员安装工作包声明的 skill 包版本后重试；本次没有开始运行'})]);}
+  }else if(dependencies.length)throw new Refusal([protocolError('SOURCE_READ_FAILED','没有已安装 skill 包的注册表',{fix:'管理员配置 skill 包注册表并安装声明依赖后重试'})]);
   if(!isPersonalSpace(workflow.pack.space)&&skills.some(skill=>skill.space))throw new Refusal([protocolError('TEAM_PARSER_REQUIRED',PROTOCOL_CODES.TEAM_PARSER_REQUIRED.when,{path:'/pack'})]);
   const startedAt = at.toISOString();
   let predecessor: StoredRecord<RunRecord> | null = null;
   if (input.predecessor !== undefined) {
     predecessor = await runById(store, input.predecessor);
     if (predecessor === null || !(workflow.workflow.predecessor_access==='view'?await canViewRun(user,predecessor.body,store):canSeeRun(user, predecessor.body))) {
-      let fix = predecessor === null ? '核对运行号；用你自己的运行或别人分享给你的运行作前序' : '用你自己的运行作前序，或请这个运行的运行者分享给你';
+      let fix = predecessor === null ? '检查运行号；用你自己的运行或别人分享给你的运行作前序' : '用你自己的运行作前序，或请这个运行的运行者分享给你';
       const declaredPrefix = workflow.workflow.leases?.prefix;
       if (predecessor !== null && declaredPrefix !== undefined && ctx.deps.leases !== undefined) {
         const leaseKeys = (predecessor.body.leases ?? []).flatMap((l) => ('keys' in l ? l.keys : 'prefix' in l ? [l.prefix] : []));
@@ -672,7 +672,7 @@ async function startFresh(
       const note = `knowledge_of ${input.knowledge_of} is ${beside === null ? 'unknown' : `not visible to ${user.id}`}`;
       // A run of another account's personal workflow, or one that read its personal content, is not told apart from no run (D05 R[3]), as submit_result answers it.
       if (beside !== null && await recordExistence(store, user.id, beside) === 'neutral') throw unavailable('/knowledge_of', note);
-      throw missing(beside !== null, '/knowledge_of', `运行 ${input.knowledge_of}`, note, beside === null ? '核对运行号' : 'knowledge_of 写你自己的运行');
+      throw missing(beside !== null, '/knowledge_of', `运行 ${input.knowledge_of}`, note, beside === null ? '检查运行号' : 'knowledge_of 写你自己的运行');
     }
   }
   if (workflow.requirements.some(t => t.independent_of !== undefined&&!t.independence_by_account)) {

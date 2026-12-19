@@ -378,7 +378,7 @@ test('S12-6 上机没跑通，原因是原始用例本身有问题：不硬改�
   assert.ok(part.includes('arg2:int 1..60'), '依据二，手册原话：\n' + part);
   assert.ok(m.manual.statement.includes('arg2:int 1..60'), 'Hub 锁定的手册里确有这句');
   assert.ok(part.includes(ATTRIBUTION_UI.author_input), '原因的说法是词表里的：' + ATTRIBUTION_UI.author_input + '\n' + part);
-  assert.match(part, /下一步：由使用者/, '下一步写明由谁做什么：\n' + part);
+  assert.match(part, /下一步：由用户/, '下一步写明由谁做什么：\n' + part);
 });
 
 test('S12-7 上机没跑通，原因是设备的问题：标出来，附上设备输出', T, async () => {
@@ -392,10 +392,10 @@ test('S12-7 上机没跑通，原因是设备的问题：标出来，附上设�
   assert.ok(part.includes('下一步'), '写明下一步：\n' + part);
 });
 
-test('S12-5 原因的六个说法：词表里原因的显示文字，就是所有者定的那六个（缺资料、原始用例的问题、编写模型的问题、临时故障、设备的问题、还没查清）', T, () => {
+test('S12-5 原因的六个说法：词表里原因的显示文字，就是所有者定的那六个（缺资料、测试用例的问题、编写模型的问题、临时故障、设备的问题、还没查清）', T, () => {
   assert.deepEqual(
     Object.values(ATTRIBUTION_UI).sort(),
-    ['缺资料', '原始用例的问题', '编写模型的问题', '临时故障', '设备的问题', '还没查清'].sort(),
+    ['缺资料', '测试用例的问题', '编写模型的问题', '临时故障', '设备的问题', '还没查清'].sort(),
     '词表：' + JSON.stringify(ATTRIBUTION_UI),
   );
 });

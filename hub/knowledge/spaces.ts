@@ -606,7 +606,7 @@ export class KnowledgeSpaces {
   /** Cleared personal dependencies also invalidate indirect team grounds without changing their records. */
   async #clearedGrounds(references:readonly string[],version:SpaceVersion,visiting=new Set<string>(),depth=0):Promise<boolean>{
     const payloads=this.#ctx.records.personalPayloads;if(!payloads)return false;
-    if(depth>64)fail('SPACE_ENTRY_INVALID','依据链超过可核对的深度上限');
+    if(depth>64)fail('SPACE_ENTRY_INVALID','依据链超过可验证的深度上限');
     for(const reference of references){const ref=parseReference(reference);
       if(ref.scheme==='src')for(const source of await this.#ctx.records.store.findMany({key:'knowledge.space.source_hash',values:[ref.sha256],kind:'knowledge_space_source'})){
         if(!version.body.sources.includes(source.digest))continue;
@@ -616,7 +616,7 @@ export class KnowledgeSpaces {
       if(ref.scheme!=='tree')continue;
       if(await payloads.cleared(ref.root))return true;
       if(!ref.entry)continue;
-      if(visiting.has(reference))fail('SPACE_ENTRY_INVALID','依据链存在循环，核对未完成');
+      if(visiting.has(reference))fail('SPACE_ENTRY_INVALID','依据链存在循环，验证未完成');
       const nextVersion=await this.version(ref.root);if(!nextVersion)continue;
       const row=nextVersion.body.entries.find(r=>r.entry===ref.entry&&r.path===ref.path);if(!row)continue;
       const entry=await this.#entry(row);if(!entry)continue;
@@ -627,12 +627,12 @@ export class KnowledgeSpaces {
   }
   /** Follow immutable grounds while checking the current withdrawal projection; no historic body is changed. */
   async #withdrawnGrounds(references: readonly string[], visiting=new Set<string>(),depth=0):Promise<string[]> {
-    if(depth>64)fail('SPACE_ENTRY_INVALID','依据链超过可核对的深度上限');
+    if(depth>64)fail('SPACE_ENTRY_INVALID','依据链超过可验证的深度上限');
     const withdrawn=new Set<string>();
     for(const reference of references){
       let ref;try{ref=parseReference(reference);}catch{continue;}
       if(ref.scheme!=='tree'||!ref.entry)continue;
-      if(visiting.has(reference))fail('SPACE_ENTRY_INVALID','依据链存在循环，核对未完成');
+      if(visiting.has(reference))fail('SPACE_ENTRY_INVALID','依据链存在循环，验证未完成');
       const version=await this.version(ref.root);if(!version)continue;
       const row=version.body.entries.find(row=>row.entry===ref.entry&&row.path===ref.path);if(!row)continue;
       const current=await this.current(version.body.space),state=current?.body.entries.find(row=>row.entry===ref.entry)?.status??row.status;
@@ -1141,7 +1141,7 @@ export class KnowledgeSpaces {
       const code=limited?'SPACE_INDEX_LIMIT':'SOURCE_UNAVAILABLE';
       const label=space===null?'当前可读':space==='team'?labelOf('knowledge_space_kind','team'):labelOf('knowledge_space_kind','personal')+(space===by.id?'':' '+space);
       // Path too in the text: it is the part a reader of the text alone must be told was not searched.
-      warnings.push({code,path,message:`${label}知识索引${path==='/'?'':`（${path}）`}：${limited?error.message:building?'正在后台建立':'当前索引未完成或暂不可用'}；未检索该范围`,fix:limited&&error.fix?error.fix:building?'Hub 正在后台建立这部分索引，你不用操作；稍后从第一页重新搜索即覆盖该范围；一直未完成时由管理员用 circle-hub trace list --name index-knowledge 查看':'稍后从第一页重试；仍不可用时请管理员核对索引'});
+      warnings.push({code,path,message:`${label}知识索引${path==='/'?'':`（${path}）`}：${limited?error.message:building?'正在后台建立':'当前索引未完成或暂不可用'}；未检索该范围`,fix:limited&&error.fix?error.fix:building?'Hub 正在后台建立这部分索引，你不用操作；稍后从第一页重新搜索即覆盖该范围；一直未完成时由管理员用 circle-hub trace list --name index-knowledge 查看':'稍后从第一页重试；仍不可用时请管理员检查索引'});
     };
     const visible=await this.visible(by,scope,(space,error)=>unavailable(space,error));
     const index=this.#ctx.records.spaceIndex;
@@ -1226,7 +1226,7 @@ export class KnowledgeSpaces {
       }
       consumed++;
     }
-    return { matches, next: rows.length > consumed ? this.#next(binding, offset + consumed) : null,...(warnings.length?{warnings:warnings.slice(0,99).concat(warnings.length>99?[{code:'SOURCE_UNAVAILABLE',message:`另有 ${warnings.length-99} 个索引范围未检索`,fix:'稍后从第一页重试；仍不可用时请管理员核对索引'}]:[])}:{}) };
+    return { matches, next: rows.length > consumed ? this.#next(binding, offset + consumed) : null,...(warnings.length?{warnings:warnings.slice(0,99).concat(warnings.length>99?[{code:'SOURCE_UNAVAILABLE',message:`另有 ${warnings.length-99} 个索引范围未检索`,fix:'稍后从第一页重试；仍不可用时请管理员检查索引'}]:[])}:{}) };
   }
   #cursor(cursor: string | null | undefined, binding: string): number {
     if (!cursor)

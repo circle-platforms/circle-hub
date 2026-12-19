@@ -3,14 +3,14 @@
   "checks": [
     {
       "id": "form",
-      "title": "form",
+      "title": "裁定记录结构检查",
       "function": {
         "module": "functions/check.ts"
       },
       "applies": "item",
       "judges": "artifact_under_verification",
       "tier": "blocking",
-      "basis": "Declared structure and exact source identities"
+      "basis": "按声明的结构与精确来源标识检查"
     },
     {
       "id": "quotes",

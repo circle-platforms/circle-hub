@@ -191,7 +191,7 @@ export class LeaseService {
       try {
         refusal = await this.#claimGuard({ prefix, declaredPrefix: input.declaredPrefix, owner: input.owner, by: input.by });
       } catch {
-        return { ok: false, code: 'LEASE_UNAVAILABLE', message: '现在核对不了这个前缀有没有别人的登记，没有登记；稍后再试' };
+        return { ok: false, code: 'LEASE_UNAVAILABLE', message: '现在检查不了这个前缀有没有别人的登记，没有登记；稍后再试' };
       }
       if (refusal !== null) return { ok: false, code: 'LEASE_UNAVAILABLE', message: refusal };
     }
@@ -318,7 +318,7 @@ export class LeaseService {
     tx?: Transaction;
     guard?: (holding: Array<{ key: string; lease: string; run: string }>, tx: Transaction) => Promise<void>;
   }): Promise<{ released: number; keys: string[] }> {
-    if (!input.reason.trim()) throw new Error('释放成员租约须写理由');
+    if (!input.reason.trim()) throw new Error('释放用户租约须写理由');
     if (!isId('usr', input.userId)) return { released: 0, keys: [] };
     return this.#db.transaction(async (tx) => {
       await this.#ownershipLock(tx);
@@ -407,7 +407,7 @@ export class LeaseService {
     const rows = await this.#db.query<Row>('SELECT key, lease_id, token, user_id, run_id, expires_at, released_at FROM leases WHERE key = ANY($1) ORDER BY key', [[...new Set(keys)].sort()],tx);
     return rows.rows.map(row => {
       const fencing = Number(row.token);
-      if (!Number.isSafeInteger(fencing) || fencing < 1) throw new Error('租约围栏不能安全表示，请管理员核对');
+      if (!Number.isSafeInteger(fencing) || fencing < 1) throw new Error('租约围栏不能安全表示，请管理员检查');
       return { key: row.key, lease: row.lease_id, fencing, user: row.user_id, run: row.run_id, released: row.released_at !== null, expires_at: row.expires_at?.toISOString() ?? null };
     });
   }

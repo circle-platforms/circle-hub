@@ -29,7 +29,7 @@ before(async () => {
     version: '1.0.0',
     kind: 'workflow',
     title: '合成私有问答检索',
-    description: '0 要求项无产品版本检索包',
+    description: '0 要求无产品版本检索包',
     files: {
       'workflow.json': {
         schema: 'workflow@1',

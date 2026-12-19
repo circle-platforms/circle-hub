@@ -39,7 +39,7 @@ export function checkLine(line: unknown, mode: string | undefined, spec: HelpSpe
     prefixes.push({ text: words.slice(0, k).join(' '), words: k, next_word: k < words.length ? words[k]! : null });
   }
   const refused = prefixes.find((prefix) => !shape.test(prefix.text));
-  if (refused !== undefined) return refuse(`要问的文字不符合执行器声明的问法形状 ${spec.line_pattern}：${JSON.stringify(refused.text)}`, '改写这一行；形状不对时请管理员核对执行器的问法声明');
+  if (refused !== undefined) return refuse(`要问的文字不符合执行器声明的问法形状 ${spec.line_pattern}：${JSON.stringify(refused.text)}`, '改写这一行；形状不对时请管理员检查执行器的问法声明');
   return { ok: true, asked: { line: words.join(' '), words: words.length, prefixes } };
 }
 

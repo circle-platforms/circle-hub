@@ -72,7 +72,7 @@ export async function inspectCurrentState(session: SqlSession, request: ResetReq
         const value = JSON.parse(Buffer.from(bytes).toString('utf8'));
         const parsed = ResourceId.safeParse(body.object).success ? ResourceRecord.parse(value) : ExecutorSource.parse(value);
         if (ResourceId.safeParse(body.object).success) { const edges = resourceDefinitionReferences(parsed); if (edges === null) throw new Error(); objectReferences.set(body.bound, edges); }
-      } catch { blocked.push({ table: 'records', row: position + 1, reason: '配置定义的当前模式或对象身份不能核对', nextAction: '恢复当前定义对象后重试；程序不会猜测引用' }); }
+      } catch { blocked.push({ table: 'records', row: position + 1, reason: '配置定义的当前模式或对象身份不能验证', nextAction: '恢复当前定义对象后重试；程序不会猜测引用' }); }
     }
   }
   const retainedObjects = new Set(objectScopes.keys());
@@ -101,7 +101,7 @@ export async function inspectCurrentState(session: SqlSession, request: ResetReq
   if (selectedScopes.has('knowledge') || selectedScopes.has('packs')) {
     let occupied = false;
     for (const table of sync) { const [row] = await session.query(`SELECT EXISTS(SELECT 1 FROM ${quoteIdentifier(table)}) AS occupied`); occupied ||= row?.occupied === true; }
-    if (occupied) blocked.push({ table: 'personal_sync_heads', reason: '当前个人同步状态可能共享知识与个人包，尚无已核对的选择性失效方案', nextAction: '选择全部归档初始化，或先完成个人同步保留图的当前模式核对；程序不按账户整批清除' });
+    if (occupied) blocked.push({ table: 'personal_sync_heads', reason: '当前个人同步状态可能共享知识与个人包，尚无已验证的选择性失效方案', nextAction: '选择全部归档初始化，或先完成个人同步保留图的当前模式检查；程序不按账户整批清除' });
   }
   for (const table of tables) if (!TABLE_SCOPES[table] && !RECORD_LINKS[table] && !SYNC_TABLES.includes(table) && !SHARED_TABLES.includes(table)) blocked.push({ table, reason: '当前表没有明确的范围责任，不能部分清除', nextAction: '补充当前表的正式范围规则，或选择全部归档初始化' });
   for (const table of tables) if (TABLE_SCOPES[table]) {
@@ -121,7 +121,7 @@ export async function checkForeignKeySelection(session: SqlSession, state: Curre
     FROM pg_constraint c JOIN pg_namespace n ON n.oid=c.connamespace WHERE c.contype='f' AND n.nspname='public'`);
   for (const key of keys) {
     const child = String(key.child).replace(/^public\./, ''), parent = String(key.parent).replace(/^public\./, '');
-    if (!state.tables.includes(child) || !state.tables.includes(parent)) { state.blocked.push({ table: child, reason: '外键跨越未声明的表边界', nextAction: '核对当前外键后重试' }); continue; }
+    if (!state.tables.includes(child) || !state.tables.includes(parent)) { state.blocked.push({ table: child, reason: '外键跨越未声明的表边界', nextAction: '检查当前外键后重试' }); continue; }
     const parentWhere = condition(parent, state), childWhere = condition(child, state);
     if (parentWhere === 'false') continue;
     const left = key.child_columns as string[], right = key.parent_columns as string[];

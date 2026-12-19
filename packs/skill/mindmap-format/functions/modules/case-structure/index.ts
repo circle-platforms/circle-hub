@@ -90,7 +90,7 @@ export function readMindmapCases(input: { model: unknown; sha256?: string; exter
     const preconditions = children.filter((n: any) => leaf(n) && Number(n?.data?.priority) === POLICY.precondition_priority), body = children.filter((n: any) => !preconditions.includes(n));
     const allLeaves = body.length > 0 && body.every(leaf), allSteps = body.length > 0 && body.every((n: any) => Array.isArray(n?.children) && n.children.length > 0 && n.children.every((i: number) => nodes[i]?.children?.length === 0)), anyStep = body.some((n: any) => !leaf(n));
     let layout = typeof data.compile_layout === 'string' ? data.compile_layout : allLeaves ? POLICY.layouts[0] : allSteps ? POLICY.layouts[1] : anyStep ? POLICY.layouts[2] : null;
-    if (!layout || !POLICY.layouts.includes(layout) || (layout === POLICY.layouts[0] && !allLeaves) || (layout === POLICY.layouts[1] && !allSteps) || (layout === POLICY.layouts[2] && !anyStep)) { missing.push(body.length ? '声明的布局与节点结构不符；作者改 compile_layout 或节点后重读' : '用例节点下没有动作或期望；作者在脑图里补节点后重读'); layout = null; }
+    if (!layout || !POLICY.layouts.includes(layout) || (layout === POLICY.layouts[0] && !allLeaves) || (layout === POLICY.layouts[1] && !allSteps) || (layout === POLICY.layouts[2] && !anyStep)) { missing.push(body.length ? '声明的布局与节点结构不符；作者改 compile_layout 或节点后重读' : '用例节点下没有动作或预期结果；作者在脑图里补节点后重读'); layout = null; }
     const atoms: AuthorAtom[] = [], expectedAtomNodes = new Map<string, { text: string; selector: string | null; declaration?: unknown }>(), sourceRef = (sel: string) => `src:${sha}/kityminder@1/${sel}`;
     const take = (n: any, kind: AuthorAtom['kind'], after: AuthorAtom[]) => {
       const text = typeof n.text === 'string' ? n.text : '', sel = typeof n.selector === 'string' ? n.selector : '';
@@ -118,7 +118,7 @@ export function readMindmapCases(input: { model: unknown; sha256?: string; exter
           if (wholeStep) matches = after;
           if (n.data && Object.hasOwn(n.data, 'step_ref') && typeof n.data.step_ref !== 'string') { matches = []; missing.push('step_ref 必须是声明的文字标识符；作者修正结构字段'); }
           a.after = matches.map((x) => x.id);
-          if (matches.length !== 1 && !wholeStep) missing.push('期望 ' + a.id + ' 缺作者动作定位；作者补 step_ref 或方括号定位后重读');
+          if (matches.length !== 1 && !wholeStep) missing.push('预期结果 ' + a.id + ' 缺作者动作定位；作者补 step_ref 或方括号定位后重读');
         }
         atoms.push(a); out.push(a);
       }
@@ -145,7 +145,7 @@ export function readMindmapCases(input: { model: unknown; sha256?: string; exter
   const dupSet = new Set(structure.cases.filter((c) => c.autoid !== null && structure.cases.filter((o) => o.autoid === c.autoid).length > 1).map((c) => c.autoid!));
   for (const s of structure.cases) {
     if (s.autoid !== null && dupSet.has(s.autoid)) { s.eligible = false; s.missing.push('自动化编号在原件里重复；作者修正编号后重读'); }
-    for (const m of s.missing) structure.unclassified.push({ selector: s.selector, missing: m, next_action: '作者按节点报告补声明后重读；模型不得静默略过' });
+    for (const m of s.missing) structure.unclassified.push({ selector: s.selector, missing: m, next_action: '作者按节点报告补声明后重读；模型不能静默略过' });
   }
   const markedOnly = allCases.filter((c) => c.in_rule && c.tags.length === 0).length, skippedCandidates = rule === 'tagged' ? allCases.filter((c) => !c.in_rule && (c.priority === '2' || c.tags.length > 0)).length : 0;
   const inRuleAll = allCases.filter((c) => c.in_rule), filteredCases = input.autoid !== undefined ? inRuleAll.filter((c) => c.autoid === input.autoid) : inRuleAll, modMap = new Map<number, ReadMindmapModule>();

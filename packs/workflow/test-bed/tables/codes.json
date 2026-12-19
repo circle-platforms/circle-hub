@@ -4,17 +4,17 @@
   "violations": [
     {
       "code": "test-bed.unknown_bed",
-      "when": "自动化测试环境不在当前清单",
-      "fix": "从当前清单选择自动化测试环境"
+      "when": "测试环境不在当前清单",
+      "fix": "从当前清单选择测试环境"
     },
     {
       "code": "test-bed.already_owned",
       "when": "已经有登记或登记前缀互相包含",
-      "fix": "请管理员核对登记"
+      "fix": "请管理员检查登记"
     },
     {
       "code": "test-bed.not_owner",
-      "when": "自动化测试环境不是自己登记的",
+      "when": "测试环境不是自己登记的",
       "fix": "由主人或管理员处置"
     },
     {
@@ -25,17 +25,17 @@
     {
       "code": "test-bed.duration_removed",
       "when": "旧 hours 或 extend 请求",
-      "fix": "自动化测试环境预订不限时长，用完由运行释放"
+      "fix": "测试环境预订不限时长，用完由运行释放"
     },
     {
       "code": "test-bed.no_ownership",
       "when": "缺冻结登记表",
-      "fix": "启用登记视图后重开运行"
+      "fix": "启用登记视图后重新创建运行"
     },
     {
       "code": "test-bed.not_occupied",
       "when": "没有当前占用",
-      "fix": "重新搜索核对"
+      "fix": "重新搜索检查"
     },
     {
       "code": "test-bed.register_mismatch",
@@ -54,8 +54,8 @@
     },
     {
       "code": "test-bed.bad_help",
-      "when": "问设备缺 device 或 line，或设备名在不止一个自动化测试环境里",
-      "fix": "device 写你预订的设备名，line 写要问的命令行；设备名有重复时写上 bed"
+      "when": "问设备缺 device 或 line，或设备名在不止一个测试环境里",
+      "fix": "device 写您预订的设备名，line 写要问的命令行；设备名有重复时写上 bed"
     },
     {
       "code": "test-bed.help_mismatch",
@@ -64,8 +64,8 @@
     },
     {
       "code": "test-bed.bad_read",
-      "when": "读设备缺 device 或 line、带了 mode，或设备名在不止一个自动化测试环境里",
-      "fix": "device 写你预订的设备名，line 写一条只读命令，不带 mode；设备名有重复时写上 bed"
+      "when": "读设备缺 device 或 line、带了 mode，或设备名在不止一个测试环境里",
+      "fix": "device 写您预订的设备名，line 写一条只读命令，不带 mode；设备名有重复时写上 bed"
     },
     {
       "code": "test-bed.read_mismatch",

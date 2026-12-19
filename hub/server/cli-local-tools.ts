@@ -47,7 +47,7 @@ export class LocalToolsError extends Error {
 export function localToolsRefusal(reason: LocalToolsReason): string {
   switch (reason.kind) {
     case 'mismatch':
-      return `本地工具核对未通过；第一处不符 ${reason.path}；重新核对来源和本地目录后重试`;
+      return `本地工具验证未通过；第一处不符 ${reason.path}；重新检查来源和本地目录后重试`;
     case 'digest':
       return '必须给出 --digest <包号>；从控制台工作流页或运行摘要的 pack_digest 抄下包号后再试';
     case 'into':
@@ -59,13 +59,13 @@ export function localToolsRefusal(reason: LocalToolsReason): string {
     case 'unauthorized':
       return '令牌无效或已撤销；重新领取令牌后再试';
     case 'unavailable':
-      return 'Hub 里没有这个版本的本地工具（版本不存在、已退役、技能包没有安装或这个版本没有本地工具）；核对包号后再试';
+      return 'Hub 里没有这个版本的本地工具（版本不存在、已退役、skill 包没有安装或这个版本没有本地工具）；检查包号后再试';
     case 'unassigned': {
       const name = reason.pack && reason.pack.length > 0 ? reason.pack : '该版本';
       return unassignedPackRefusal(name, 'workflow');
     }
     case 'integrity':
-      return `完整性核对未通过；第一处不符 ${reason.path}；重新取这一份后再试`;
+      return `完整性验证未通过；第一处不符 ${reason.path}；重新取这一份后再试`;
     case 'redirect':
       return 'Hub 回答了重定向；只接受回环地址上的直接回答';
     case 'filesystem':
@@ -472,7 +472,7 @@ export async function localToolsCommand(args: readonly string[], io: CliIo, secr
       io.stderr(terminalSafe(error.message));
       return 1;
     }
-    io.stderr(terminalSafe('本地工具核对未通过；出现了没有归类的错误；把这条输出交给管理员'));
+    io.stderr(terminalSafe('本地工具验证未通过；出现了没有归类的错误；把这条输出交给管理员'));
     return 1;
   }
 }

@@ -1,17 +1,17 @@
 {
   "schema": "quality-board.codes@1",
   "origin": "决定：quality-board 任务包按任务页 docs/hub-r4-tasks/quality-board.md 声明的码；任务页写的 quality.* 码不在本包命名空间下，按 Hub 的规则落在 quality-board.* 下",
-  "description": "任务包函数给出的不通过码、拒绝码和警告码；函数代码里的码与这里一致（pack.test.ts 核对）",
+  "description": "任务包函数给出的未通过码、拒绝码和警告码；函数代码里的码与这里一致（pack.test.ts 检查）",
   "violations": [
     {
       "code": "quality-board.missing_expected",
-      "when": "分组的无期望结果用例占比超过上限（max_missing_ratio，默认 0.05；等于不算超过）",
-      "fix": "给这个版本线、模块的用例补上期望结果"
+      "when": "分组的无预期结果用例占比超过上限（max_missing_ratio，默认 0.05；等于不算超过）",
+      "fix": "给这个版本线、模块的用例补上预期结果"
     },
     {
       "code": "quality-board.vague_expected",
-      "when": "分组的只有含糊期望结果的用例占比超过上限（max_vague_ratio，默认 0.05；等于不算超过）",
-      "fix": "按评审逐字引用的期望补充可核对判据，不从词语推断含糊"
+      "when": "分组的只有含糊预期结果的用例占比超过上限（max_vague_ratio，默认 0.05；等于不算超过）",
+      "fix": "按评审逐字引用的预期结果补充可验证判据，不从词语推断含糊"
     },
     {
       "code": "quality-board.negative_share",

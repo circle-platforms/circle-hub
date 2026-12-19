@@ -51,12 +51,12 @@ function walk(node: unknown, value: unknown, pointer: string, out: ShapeIssue[])
     }
   } else if (node.type === 'array' && Array.isArray(value)) {
     if (typeof node.minItems === 'number' && value.length < node.minItems) at(`只有 ${value.length} 项`, `至少 ${node.minItems} 项`);
-    if (typeof node.maxItems === 'number' && value.length > node.maxItems) at(`有 ${value.length} 项`, `至多 ${node.maxItems} 项`);
+    if (typeof node.maxItems === 'number' && value.length > node.maxItems) at(`有 ${value.length} 项`, `最多 ${node.maxItems} 项`);
     if (node.items !== undefined) value.forEach((child, index) => walk(node.items, child, `${pointer}/${index}`, out));
   } else if (node.type === 'string' && typeof value === 'string') {
     const length = [...value].length;
     if (typeof node.minLength === 'number' && length < node.minLength) at(`写的是 ${show(value)}`, `至少 ${node.minLength} 个字符`);
-    if (typeof node.maxLength === 'number' && length > node.maxLength) at(`写了 ${length} 个字符`, `至多 ${node.maxLength} 个字符`);
+    if (typeof node.maxLength === 'number' && length > node.maxLength) at(`写了 ${length} 个字符`, `最多 ${node.maxLength} 个字符`);
     if (typeof node.pattern === 'string' && !new RegExp(node.pattern, 'u').test(value)) at(`写的是 ${show(value)}`, `符合 ${node.pattern}`);
   } else if ((node.type === 'integer' || node.type === 'number') && typeof value === 'number') {
     if (typeof node.minimum === 'number' && value < node.minimum) at(`写的是 ${value}`, `不小于 ${node.minimum}`);

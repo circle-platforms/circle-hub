@@ -8,9 +8,9 @@ import type {Page,Transaction,RecordStore,StoredRecord} from './api.ts';
 export interface CapacityHistory {knowledge:number;memory:number;used:number}
 export interface CapacityUsage extends CapacityHistory {limit:number;remaining:number;over:number}
 export const chargedBytes=(body:unknown)=>Buffer.byteLength(canonicalize(body));
-export function safeBytes(value:bigint):number{if(value<0n||value>BigInt(Number.MAX_SAFE_INTEGER))throw new IntegrityError('容量计量超出精确整数范围，须核对计费记录');return Number(value);}
+export function safeBytes(value:bigint):number{if(value<0n||value>BigInt(Number.MAX_SAFE_INTEGER))throw new IntegrityError('容量计量超出精确整数范围，须检查计费记录');return Number(value);}
 function added(current:readonly string[],previous:readonly string[]){const counts=new Map<string,number>();for(const id of previous)counts.set(id,(counts.get(id)??0)+1);return current.filter(id=>{const count=counts.get(id)??0;if(count){counts.set(id,count-1);return false;}return true;});}
-function invalid():never{throw new IntegrityError('容量计费记录不完整，须恢复完整记录后重新核对');}
+function invalid():never{throw new IntegrityError('容量计费记录不完整，须恢复完整记录后重新验证');}
 /**
  * What one version of a space admitted, in bytes: the version record itself, the entries it adds over its parent and the
  * originals it adds. Every record this rests on is named by its digest (the version, its parent, the entries, the source

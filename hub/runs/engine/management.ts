@@ -22,7 +22,7 @@ export {isAbandonedResult} from './abandoned.ts';
 export async function abandonDecision(ctx:EngineContext,run:string):Promise<StoredRecord<ActionBody>|null>{
   return [...await actionsOf(ctx.deps.records.store,run)].reverse().find(a=>a.body.component===ENGINE_COMPONENT&&a.body.detail.run_disposition==='abandon')??null;
 }
-const unavailable=()=>new RecordsError('运行或管理请求对操作者不可用',{fix:'用运行者本人或管理员的有效令牌，核对本运行的待回答管理处置请求'});
+const unavailable=()=>new RecordsError('运行或管理请求对操作者不可用',{fix:'用运行者本人或管理员的有效令牌，检查本运行的待回答管理处置请求'});
 function checkReason(reason: string): void {
   if(typeof reason!=='string'||!reason.isWellFormed()||!reason.trim()||reason.length>2000)throw new RecordsError('放弃理由必须是 1 到 2000 字符的完整文本',{fix:'给出不含凭据的管理理由后重试'});
   if(!scanForCredentials(canonicalBytes({reason})).clean)throw new RecordsError('放弃理由包含疑似凭据',{fix:'从理由中去掉凭据后重试，不在命令参数里填写秘密'});
@@ -110,7 +110,7 @@ export async function finishAbandon(ctx:EngineContext,stored:StoredRecord<RunRec
   let saved=previous.items[0];let current=true;
   if(!saved){
     const prior=input.prior_result?await ctx.deps.records.store.get<ValidationResult>(input.prior_result):null;
-    if(input.prior_result&&(prior?.kind!=='validation_result'||prior.body.run!==run.run))throw new IntegrityError('管理输入指向的原结果不可核对',{fix:'管理员恢复所指原结果后重放；不补造旧终态'});
+    if(input.prior_result&&(prior?.kind!=='validation_result'||prior.body.run!==run.run))throw new IntegrityError('管理输入指向的原结果不可验证',{fix:'管理员恢复所指原结果后重放；不补造旧终态'});
     const old=prior?.body,counts=old?deliveryCountsOf(old.partitions):null;
     const parts=Object.fromEntries(DELIVERY_DISPOSITION.map(d=>[d,[]])) as unknown as DeliveryDispositions;
     const source=new Map(Object.entries(old?.partitions??{}).flatMap(([partition,items])=>(items as ItemResult[]).map(item=>[item.item,{partition,item}] as const)));

@@ -42,7 +42,7 @@ export class HubReadFailure extends Error {
   readonly reference: string;
   readonly reason: ReadFailureReason;
   readonly attempts: Array<Record<string, unknown>>;
-  constructor(reference: string, reason: ReadFailureReason, attempts: Array<Record<string, unknown>>, message='Hub 来源读取失败，核验未完成', fix='由管理员恢复 Hub 的来源核对能力后原样重交；本次不计修复轮数') {
+  constructor(reference: string, reason: ReadFailureReason, attempts: Array<Record<string, unknown>>, message='Hub 来源读取失败，核验未完成', fix='由管理员恢复 Hub 的来源验证能力后原样重新提交；本次不计修复轮数') {
     super(message);this.fix=fix;
     this.reference = reference; this.reason = reason; this.attempts = [...attempts];
   }

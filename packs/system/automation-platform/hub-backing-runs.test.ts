@@ -208,7 +208,7 @@ test('an instance with no Hub to run anything books by lease rows and says plain
   const owner: CallerIdentity = { user_id: member.id, display_name: member.name, teams: [], is_admin: false };
   const registered = await store.registerAsync(owner, { inventory: inventory('bed-x') });
   assert.ok(registered.ok, registered.text);
-  assert.match(registered.text, /现在还不能上机验证/);
+  assert.match(registered.text, /现在还不能测试执行/);
   assert.equal((registered.data as { on_device_verification: { bound: boolean } }).on_device_verification.bound, false);
   const taken = await store.acquireAsync(owner, { bed_id: 'bed-x' });
   assert.ok(taken.ok, taken.text);

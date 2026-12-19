@@ -35,7 +35,7 @@ test('a retracted feeding record read by its rec: reference is not recovered as 
   assert.equal(await recoverRead(deps, w.user, query, saved, trace, '2035-01-01T00:00:00.000Z'), null, 'a retracted feeding record is not recovered as current');
   const afterRetraction = await client.call('get_nodes', { call_query: { get_nodes: query, trace } });
   assert.equal(afterRetraction.structuredContent.content, undefined);
-  assert.match(JSON.stringify(afterRetraction.structuredContent.call_status), /未能按当前权限或来源状态核对/);
+  assert.match(JSON.stringify(afterRetraction.structuredContent.call_status), /未能按当前权限或来源状态检查/);
   // A new read states the retraction.
   const reread = await client.call('get_nodes', query);
   assert.equal((reread.structuredContent.content as FeedingContent).structure?.feeding_state?.validity, 'invalid');

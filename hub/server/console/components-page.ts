@@ -150,7 +150,7 @@ export async function toolUsage(ctx: Pick<PageContext, 'deps' | 'principal'>, na
 }
 
 /** What a tool declares of itself: whether it only reads, and whether its calls ask the person first. */
-const kindsOf = (tool: DeclaredTool): string[] => [tool.readOnly === true ? '只读' : tool.readOnly === false ? '会改动' : '没有说明会不会改动', ...(tool.asksFirst ? ['先问使用者'] : [])];
+const kindsOf = (tool: DeclaredTool): string[] => [tool.readOnly === true ? '只读' : tool.readOnly === false ? '会改动' : '没有说明会不会改动', ...(tool.asksFirst ? ['先问用户'] : [])];
 
 /** How often a tool was called in the last day, for the end of its row: nothing when nobody called it, unknown when the log cannot be read. */
 function usageText(usage: ReadonlyMap<string, ToolUsage> | null, name: string): string {
@@ -166,7 +166,7 @@ async function toolsCard(ctx: PageContext, row: ComponentRow, title: string, sin
   try {
     listed = await declaredTools(row.component!, ctx.principal);
   } catch (error) {
-    log(`组件页没有读到组件「${row.component!.id}」的工具列表：${error instanceof Error ? error.name : 'Error'}`);
+    log(`组件页没有读到组件“${row.component!.id}”的工具列表：${error instanceof Error ? error.name : 'Error'}`);
     return box({ title }, emptyBlock({ title: '工具列表暂时读不出', text: '原因记在服务日志里。' }, { card: true }));
   }
   if (listed.tools.length === 0) return box({ title }, emptyBlock({ title: '这个组件没有工具' }, { card: true }));
@@ -182,7 +182,7 @@ async function componentPart(ctx: PageContext, row: ComponentRow, shared: { orig
   const title = row.title ?? `第 ${row.place} 个组件`;
   if (row.component === null) return box({ title, tail: chip('没有启动', 'fail') }, html`<p>Hub 的其余部分照常服务。${row.log === null ? '原因记在服务日志里。' : '服务日志里的原因：'}</p>${row.log === null ? '' : technical(techText(row.log), '查看原因')}`);
   const own = await readFacts(row.component, ctx.principal, shared.log);
-  const about = box({ title: '关于这个组件', hint: '成员的客户端连接这个 Hub 时自己加上这个入口，不用手填。' }, html`${facts([...(own ?? []).map((fact) => [fact.label, factValue(fact.value)] as const), ['入口', html`<code>${componentEndpointPath(row.id!)}</code>`]])}${own === null ? html`<p class="${BASE.meta}">组件没有报告自己的情况，原因记在服务日志里。</p>` : ''}${technical(techText(`${row.id}\n${endpointOn(shared.origin, row.id!)}`), '查看编号')}`);
+  const about = box({ title: '关于这个组件', hint: '用户的客户端连接这个 Hub 时自己加上这个入口，不用手填。' }, html`${facts([...(own ?? []).map((fact) => [fact.label, factValue(fact.value)] as const), ['入口', html`<code>${componentEndpointPath(row.id!)}</code>`]])}${own === null ? html`<p class="${BASE.meta}">组件没有报告自己的情况，原因记在服务日志里。</p>` : ''}${technical(techText(`${row.id}\n${endpointOn(shared.origin, row.id!)}`), '查看编号')}`);
   return board(await toolsCard(ctx, row, title, shared.since, shared.log), [about]);
 }
 

@@ -26,9 +26,9 @@ function peer(planned: string, authored: string, replacements: Array<{ case: str
 test('an off-environment address the author wrote is kept and disclosed; the same address made up by the plan is refused', () => {
   const rows = checkAddresses(peer(OFF, OFF));
   assert.equal(rows[0]?.verdict, 'pass', JSON.stringify(rows));
-  assert.match(rows[0]!.statement, new RegExp(`作者在步骤或期望里写的 1 个地址不在本环境可达范围里，照原值保留（同 SyntheticReference：只拒计划自己编的地址，作者写的写进披露），上机时可能连不通：${OFF.replaceAll('.', '\\.')}`));
+  assert.match(rows[0]!.statement, new RegExp(`作者在步骤或预期结果里写的 1 个地址不在本环境可达范围里，照原值保留（同 SyntheticReference：只拒计划自己编的地址，作者写的写入披露），测试执行时可能连不通：${OFF.replaceAll('.', '\\.')}`));
   const refused = checkAddresses(peer(OFF, '203.0.113.9'));
-  assert.ok(refused.some((row) => row.code === 'case-compile.address_off_bed' && /也不是作者在步骤或期望里写的地址/.test(row.statement)), JSON.stringify(refused));
+  assert.ok(refused.some((row) => row.code === 'case-compile.address_off_bed' && /也不是作者在步骤或预期结果里写的地址/.test(row.statement)), JSON.stringify(refused));
 });
 
 // On 2026-12-14 a real compile left 28 cases unwritten for one reason. Each configures a rule whose trigger is a network the author wrote inside a
@@ -41,7 +41,7 @@ test('an address the author wrote in a string parameter or in a sentence is the 
     const rows = said(OFF, text);
     assert.equal(rows[0]?.verdict, 'pass', text + ' ' + JSON.stringify(rows));
     assert.deepEqual((rows[0]!.data as { author_kept?: string[] }).author_kept, [OFF], text);
-    assert.match(rows[0]!.statement, /作者在步骤或期望里写的 1 个地址不在本环境可达范围里，照原值保留/);
+    assert.match(rows[0]!.statement, /作者在步骤或预期结果里写的 1 个地址不在本环境可达范围里，照原值保留/);
   }
   for (const text of [`demo rule "r1" 3 "${OFF}0/32" 2`, `应答里带 1${OFF}`, `应答里带 ${OFF}.5`, `应答里带 64:ff9b::${OFF}`, `主机 ip${OFF}`, `主机 ${OFF}a`, `主机 node1.${OFF}`, `主机 host.${OFF}`, `反查 ${OFF}.in-addr.arpa`, `名字 x_${OFF}`, '应答里带一个外部地址']) {
     assert.ok(said(OFF, text).some((row) => row.code === 'case-compile.address_off_bed'), text);

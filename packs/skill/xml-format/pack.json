@@ -1,15 +1,15 @@
 {
   "schema": "pack@1",
   "id": "xml-format",
-  "version": "1.0.25",
+  "version": "1.0.26",
   "kind": "skill",
   "title": "XML 格式",
   "description": "按原件结构读取通用有序 XML 元素树与命令树，不承担工作角色判断",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "c8e78f21a15fe5db9840c82c7061c5a76274a99ae31409949f43195b10edffba",
-      "size": 476
+      "sha256": "fd5b11415d8d0129248eaa0f390ca8f3e3ac0dfa4838df236a117c2ebdbd0ee1",
+      "size": 637
     },
     {
       "path": "functions/format.ts",
@@ -23,7 +23,7 @@
     },
     {
       "path": "functions/parse.ts",
-      "sha256": "6df4b0b75d981b66fcef8cc999ba5497551131760fd9b42c4d41ab60796191e5",
+      "sha256": "e903d85e97f1cac5ca4e6abef91ccd4c55f994f1dd1949de016f0af06399d044",
       "size": 5745
     },
     {

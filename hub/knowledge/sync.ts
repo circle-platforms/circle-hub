@@ -267,7 +267,7 @@ export async function syncProduct(context: KnowledgeContext, builds: Builds, pro
     return finish();
   }
   if(!dryRun)await saveSyncCheckpoint(context,checkpointKey,loader,{sync,pending,required_builds:[...requiredBases],done:output.done&&pending.length===0});
-  if(!dryRun&&context.feeding)for(const page of await loader.captured()){const receipt=await context.feeding.observeSource(by,page.sha256,{product:productId,sourceRecord:page.artifact,requested:page.id});for(const pending of receipt.pending)report.warnings.push('喂入未核对：'+pending.missing+'；下一步：'+pending.next_action);}
+  if(!dryRun&&context.feeding)for(const page of await loader.captured()){const receipt=await context.feeding.observeSource(by,page.sha256,{product:productId,sourceRecord:page.artifact,requested:page.id});for(const pending of receipt.pending)report.warnings.push('喂入未验证：'+pending.missing+'；下一步：'+pending.next_action);}
   const listingDigest=sha256Hex(canonicalize((await loader.captured()).map(page=>({id:page.id,artifact:page.sha256})).sort((a,b)=>compareText(a.id,b.id))));
   report.plan.done = output.done;
   report.plan.note = output.note === undefined ? null : cutText(output.note, 1000);
@@ -339,11 +339,11 @@ export async function syncProduct(context: KnowledgeContext, builds: Builds, pro
     touchedLines.add(build.line);
     if (build.base !== build.name) {
       const target = planned.get(build.base) ?? (await builds.resolve(productId, build.base));
-      if(target===null&&!dryRun)await requestKnowledgeFact(context,{kind:'repair',subject:`${productId}/${build.base}`,missing:'计划补取后仍未列出别名所需的基础构建',action:'联系产品包作者核对构建站列表和基础构建引用，修正计划后重新同步',inputs:planAction?[`rec:${planAction}`]:[]});
+      if(target===null&&!dryRun)await requestKnowledgeFact(context,{kind:'repair',subject:`${productId}/${build.base}`,missing:'计划补取后仍未列出别名所需的基础构建',action:'联系产品包作者检查构建站列表和基础构建引用，修正计划后重新同步',inputs:planAction?[`rec:${planAction}`]:[]});
       report.builds.push({
         ...base,
         outcome: target===null?'failed':'skipped',
-        reason: target === null ? `别名，基于 ${build.base}；这个基础构建不在计划里，也不在知识库里；下一步：由产品包作者核对构建站列表和基础构建引用，修正计划后重新同步这条版本线（${syncAgain(product, build.line)}）` : `别名，使用 ${build.base} 的树`,
+        reason: target === null ? `别名，基于 ${build.base}；这个基础构建不在计划里，也不在知识库里；下一步：由产品包作者检查构建站列表和基础构建引用，修正计划后重新同步这条版本线（${syncAgain(product, build.line)}）` : `别名，使用 ${build.base} 的树`,
       });
       continue;
     }
@@ -424,7 +424,7 @@ export async function syncProduct(context: KnowledgeContext, builds: Builds, pro
       // The alias fails for its base's reason (issue 31): the base's own row of this sync, else its last recorded failure,
       // passed on with the step that gives the base a root; the alias then uses the base's tree on the same rerun.
       const cause=await aliasBaseCause(context,productId,row,report.builds,syncAgain(product,row.line));
-      row.outcome='failed';row.reason=`基础构建 ${row.base} 没有形成可用根：${cause.fact}；下一步：${cause.next}；已登记核对请求`;
+      row.outcome='failed';row.reason=`基础构建 ${row.base} 没有形成可用根：${cause.fact}；下一步：${cause.next}；已登记检查请求`;
       if(cause.code)row.reason_code=cause.code;
       await requestKnowledgeFact(context,{kind:'repair',subject:`${productId}/${row.base}`,missing:`别名 ${row.name} 依赖的基础构建 ${row.base} 没有可用根：${cutText(cause.fact,500)}`,action:cutText(cause.next,500),inputs:[...(planAction?[`rec:${planAction}`]:[]),...cause.inputs]});
     }
@@ -483,18 +483,18 @@ async function aliasBaseCause(context: KnowledgeContext, product: string, alias:
   const base = rows.find((row) => row.name === alias.base);
   if (base?.outcome === 'failed') return {
     fact: `这次同步里它失败了（${cutText(base.reason, 600)}）`,
-    next: `${base.reason_code === 'SOURCE_ABSENT' ? '构建来源确定没有它要的内容，由产品包作者核对计划给它列出的来源' : '按基础构建那一行的原因修复'}后重新同步这条版本线（${again}），别名随后使用它的树`,
+    next: `${base.reason_code === 'SOURCE_ABSENT' ? '构建来源确定没有它要的内容，由产品包作者检查计划给它列出的来源' : '按基础构建那一行的原因修复'}后重新同步这条版本线（${again}），别名随后使用它的树`,
     ...(base.reason_code === undefined ? {} : { code: base.reason_code }),
     inputs: [],
   };
   if (base?.outcome === 'registered') return {
     fact: '计划没有给它列出可读的来源，只登记了名字',
-    next: `由产品包作者核对计划为什么没给它列出来源（构建站上缺它的命令树时就是来源缺失），修正计划后重新同步这条版本线（${again}）`,
+    next: `由产品包作者检查计划为什么没给它列出来源（构建站上缺它的命令树时就是来源缺失），修正计划后重新同步这条版本线（${again}）`,
     inputs: [],
   };
   if (base !== undefined) return {
     fact: `这次同步对它的结果是“${cutText(base.reason, 600)}”，别名仍解析不到根`,
-    next: `管理员核对别名到基础构建的登记和这条版本线的当前根后重新同步（${again}）`,
+    next: `管理员检查别名到基础构建的登记和这条版本线的当前根后重新同步（${again}）`,
     inputs: [],
   };
   const failure = (await context.store.buildFailures(product, { name: alias.base })).at(-1);
@@ -506,7 +506,7 @@ async function aliasBaseCause(context: KnowledgeContext, product: string, alias:
   };
   return {
     fact: '它不在这次的计划里，知识库里也没有它的根和失败记录',
-    next: `由产品包作者核对构建站列表和计划，让计划列出基础构建，然后重新同步这条版本线（${again}）`,
+    next: `由产品包作者检查构建站列表和计划，让计划列出基础构建，然后重新同步这条版本线（${again}）`,
     inputs: [],
   };
 }
@@ -676,7 +676,7 @@ async function processOwnTree(
       seedling: null,
     });
   }
-  const note = produced.refusedCount > 0 ? `；${produced.refusedCount} 个条目没有通过核对` : '';
+  const note = produced.refusedCount > 0 ? `；${produced.refusedCount} 个条目没有通过检查` : '';
   const skipped = produced.skippedCount > 0 ? `；跳过 ${produced.skippedCount} 份列出的来源（见组成记录）` : '';
   const calls = produced.calls.reused > 0 ? `；生产器调用 ${produced.calls.made} 次，复用 ${produced.calls.reused} 次` : '';
   const placementSkippedEntries = Object.entries(produced.placementSkipped ?? {}).filter(([, count]) => count > 0);

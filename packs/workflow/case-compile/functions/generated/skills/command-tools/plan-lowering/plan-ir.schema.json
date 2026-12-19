@@ -13,7 +13,7 @@
     "text": { "type": "string", "minLength": 1 },
     "address_bindings": {
       "type": "object",
-      "additionalProperties": { "type": "object", "additionalProperties": false, "required": ["role", "family"], "properties": { "role": { "enum": ["dut_interface", "backend_server", "client_host", "leased_ip", "custom"] }, "family": { "enum": ["ipv4", "ipv6"] }, "device": { "type": "string", "minLength": 1 }, "same_subnet_as": { "type": "string", "minLength": 1 }, "exclude_seats": { "type": "array", "items": { "type": "string", "minLength": 1 } }, "literal": { "type": "string", "minLength": 1 }, "author_case_literal": { "type": "string", "minLength": 1 } } }
+      "additionalProperties": { "type": "object", "additionalProperties": false, "required": ["role", "family"], "properties": { "role": { "enum": ["dut_interface", "backend_server", "client_host", "leased_ip", "custom"] }, "family": { "enum": ["ipv4", "ipv6"] }, "device": { "type": "string", "minLength": 1 }, "same_subnet_as": { "type": "string", "minLength": 1 }, "exclude_seats": { "type": "array", "items": { "type": "string", "minLength": 1 } }, "literal": { "type": "string", "minLength": 1 }, "author_case_literal": { "type": "string", "minLength": 1 }, "service": { "type": "object", "additionalProperties": false, "required": ["proto", "port"], "properties": { "proto": { "enum": ["tcp", "udp"] }, "port": { "type": "integer", "minimum": 1, "maximum": 65535 } } } } }
     },
     "cleanup_mode": { "enum": ["auto", "none", "manual"] },
     "manual_cleanup_blocks": {
@@ -30,7 +30,7 @@
     },
     "expects": {
       "type": "array",
-      "items": { "type": "object", "additionalProperties": false, "required": ["after", "locator"], "properties": { "id": { "type": "string", "minLength": 1 }, "op": { "enum": ["not_found"] }, "after": { "type": "integer", "minimum": 1 }, "text": { "type": "string", "minLength": 1 }, "locator": { "$ref": "#/$defs/quoteLocator" }, "basis": { "enum": ["model_judgment"] }, "rationale": { "type": "string", "minLength": 1 } } }
+      "items": { "type": "object", "additionalProperties": false, "required": ["after", "locator"], "properties": { "id": { "type": "string", "minLength": 1 }, "op": { "enum": ["not_found", "equals"] }, "after": { "type": "integer", "minimum": 1 }, "text": { "type": "string", "minLength": 1 }, "locator": { "$ref": "#/$defs/quoteLocator" }, "basis": { "enum": ["model_judgment"] }, "rationale": { "type": "string", "minLength": 1 } } }
     },
     "blocks": {
       "type": "array",

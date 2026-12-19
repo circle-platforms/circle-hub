@@ -116,6 +116,12 @@ describe('scenario 63: a run lists the earlier target verifications of the subje
     assert.equal((await history(now.run, 'not-a-token')).status, 401);
     const all = RunHistoryExport.parse(await (await history(now.run, bed.hub.admin.token)).json());
     assert.deepEqual(all.runs.map((run) => run.run), [theirs.run, second.run, first.run]);
+
+    const nowJob = await job(now, writer, plan2.run, { effective: { at: '2026-11-20T03:00:00.000Z', verdict: 'pass' } });
+    const nowJobs = await fetch(`${bed.hub.url}/run-export/${now.run}/jobs`, { headers: { authorization: `Bearer ${writer.token}` } });
+    assert.equal(nowJobs.status, 200, await nowJobs.clone().text());
+    const exportedNow = await nowJobs.json() as { jobs: Array<{ job: string; outcome: string; rows: Array<{ item: string; verdict: string }> }> };
+    assert.deepEqual(exportedNow.jobs.map((row) => [row.job, row.outcome, row.rows.map((r) => [r.item, r.verdict])]), [[nowJob, 'effective', items(now).map((item) => [item, 'pass'])]]);
   });
 
   test('a subject nothing verified answers an empty list, not an error', async () => {

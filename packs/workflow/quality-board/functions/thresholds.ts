@@ -33,8 +33,8 @@ export function readThresholds(raw: unknown): ThresholdRead {
 type Metric = 'missing' | 'vague' | 'negative';
 
 const METRIC_STATEMENT: Readonly<Record<Metric, string>> = {
-  missing: '无期望结果的用例',
-  vague: '只有含糊期望结果的用例',
+  missing: '无预期结果的用例',
+  vague: '只有含糊预期结果的用例',
   negative: '负面用例',
 };
 
@@ -75,15 +75,15 @@ export function thresholdOutcomes(subject: unknown): CheckOutcome[] {
         continue;
       }
       const unresolvedNegative=fields.ratios.negative.den===0;
-      if(unresolvedNegative)out.push({verdict:'inconc',reason:'missing_input',tier:TIER,item:id,pointer,grounds,missing:'缺少有效作者测试类型声明构成的负向比例分母',statement:'缺少有效测试类型声明，负向比例未核对；下一步作者按发布闭集补 resource，重产知识根后重新运行看板'});
+      if(unresolvedNegative)out.push({verdict:'inconc',reason:'missing_input',tier:TIER,item:id,pointer,grounds,missing:'缺少有效作者测试类型声明构成的负向比例分母',statement:'缺少有效测试类型声明，负向比例未检查；下一步作者按发布闭集补 resource，重产知识根后重新运行看板'});
       const violations = violationsOf(fields, thresholds);
       const noJudgment=fields.ratios.vague.den===0;
-      if(noJudgment)out.push({verdict:'inconc',reason:'missing_input',missing:'分组 '+id+' 的已受理期望质量判断；下一步由运行者补交当前原件的 case-review 期望判断并绑定其 rec: 结果和同根 cases 索引，重新开始看板',statement:'含糊期望阈值未核对：已判断数为 0，没有可用分母；下一步补交评审并重跑',grounds:[...grounds,...(fields.quality?.sources??[])],tier:TIER,item:id,pointer,data:{quality:fields.quality}});
+      if(noJudgment)out.push({verdict:'inconc',reason:'missing_input',missing:'分组 '+id+' 的已受理预期结果质量判断；下一步由运行者补交当前原件的 case-review 预期结果判断并绑定其 rec: 结果和同根 cases 索引，重新开始看板',statement:'含糊预期结果阈值未检查：已判断数为 0，没有可用分母；下一步补交评审并重跑',grounds:[...grounds,...(fields.quality?.sources??[])],tier:TIER,item:id,pointer,data:{quality:fields.quality}});
       if (violations.length === 0) {
         if(noJudgment||unresolvedNegative)continue;
         out.push({
           verdict: 'pass',
-          statement: `阈值内：无期望结果 ${percentOf(fields.counts.missing, fields.counts.cases)} ≤ 上限 ${(thresholds.max_missing_ratio * 100).toFixed(1)}%；含糊期望 ${percentOf(fields.counts.vague, fields.ratios.vague.den)}（已判断分母 ${fields.ratios.vague.den} 个） ≤ 上限 ${(thresholds.max_vague_ratio * 100).toFixed(1)}%；负面用例 ${percentOf(fields.counts.negative, fields.counts.negative_denominator!)} ≥ 下限 ${(thresholds.min_negative_ratio * 100).toFixed(1)}%`,
+          statement: `阈值内：无预期结果 ${percentOf(fields.counts.missing, fields.counts.cases)} ≤ 上限 ${(thresholds.max_missing_ratio * 100).toFixed(1)}%；含糊预期结果 ${percentOf(fields.counts.vague, fields.ratios.vague.den)}（已判断分母 ${fields.ratios.vague.den} 个） ≤ 上限 ${(thresholds.max_vague_ratio * 100).toFixed(1)}%；负面用例 ${percentOf(fields.counts.negative, fields.counts.negative_denominator!)} ≥ 下限 ${(thresholds.min_negative_ratio * 100).toFixed(1)}%`,
           grounds,
           tier: TIER,
           item: id,

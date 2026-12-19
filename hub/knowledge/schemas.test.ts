@@ -34,7 +34,7 @@ const EXAMPLES: Record<string, unknown> = {
     refused_count: 1,
     skipped: [{ producer: 'cases', slot: 'cases', external: 'store:mindmap:7', reason: '读取失败：HTTP 404' }],
     skipped_count: 1,
-    catalogs: [{ id: 'catalog@1', entry_kind: 'definition', producer: 'commands', complete: false, case_sensitive: false, declared_complete: true, members: 1, incomplete_reason: '1 个条目没有通过核对' }],
+    catalogs: [{ id: 'catalog@1', entry_kind: 'definition', producer: 'commands', complete: false, case_sensitive: false, declared_complete: true, members: 1, incomplete_reason: '1 个条目没有通过检查' }],
     counts: { nodes: 4, entries: 1, placed_by_model: 0, unplaced: 1 },
     kinds: { definition: 1, behaviour: 0, case: 0, defect: 0, observation: 0 },
     warnings: [],

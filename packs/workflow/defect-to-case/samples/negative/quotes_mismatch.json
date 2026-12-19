@@ -2,7 +2,7 @@
   "id": "quotes_mismatch",
   "source": "author",
   "check": "grounded_quotes",
-  "note": "期望结果引文与来源文本不符",
+  "note": "预期结果引文与来源文本不符",
   "subject": {
     "item": "74001",
     "quotes": [

@@ -158,7 +158,7 @@ describe('scenario 25: test-bed search, facts and acquire through the real Hub',
     const shortRun = (short.out as { run?: { run?: string } }).run?.run;
     assert.ok(shortRun);
     const shortClaims = await claimsOf(bed, shortRun);
-    assert.ok(shortClaims.some((c) => c.statement.text.includes('bed-b') && c.statement.text.includes('需要 2 台负载均衡，自动化测试环境里有 1 台')), 'bed-b says what it lacks');
+    assert.ok(shortClaims.some((c) => c.statement.text.includes('bed-b') && c.statement.text.includes('需要 2 台负载均衡，测试环境里有 1 台')), 'bed-b says what it lacks');
   });
 
   test('acquire: the lease is granted and frozen; the second user on the same device is refused with the earliest free moment', async () => {
@@ -204,10 +204,10 @@ describe('scenario 25: test-bed search, facts and acquire through the real Hub',
     assert.equal(row.leases![0]!.until,null);
     for(const parameters of [{action:'extend',booking},{action:'acquire',hours:2}]){
       const legacy=await client.call('start_run',{pack:'test-bed',inputs,predecessor:booking,parameters});
-      assert.equal(legacy.isError,true);assert.match(JSON.stringify(legacy.out),/自动化测试环境预订不限时长，用完由运行释放/);
+      assert.equal(legacy.isError,true);assert.match(JSON.stringify(legacy.out),/测试环境预订不限时长，用完由运行释放/);
     }
     const unlinked=await client.call('start_run',{pack:'test-bed',inputs,parameters:{action:'release',booking}});
-    assert.equal(unlinked.isError,true);assert.match(JSON.stringify(unlinked.out),/你没有持有这个预订/);
+    assert.equal(unlinked.isError,true);assert.match(JSON.stringify(unlinked.out),/您没有持有这个预订/);
     const released=await client.call('start_run',{pack:'test-bed',inputs,predecessor:booking,parameters:{action:'release',booking}});
     assert.equal(released.isError,false,released.text);
     assert.ok(!(await bed.hub.leases.view('bed/')).entries.some(r=>r.key==='bed/bed-b/afamx1'));
@@ -301,7 +301,7 @@ describe('scenario 25: test-bed search, facts and acquire through the real Hub',
     });
     assert.equal(dup.isError, true, 'the invalid inventory refuses the call');
     const text = JSON.stringify(dup.out);
-    assert.match(text, /test-bed.manifest_invalid|自动化测试环境清单/);
+    assert.match(text, /test-bed.manifest_invalid|测试环境清单/);
     assert.match(text, /\/beds\/0\/devices\/1\/ipv4\/0/, 'the pointer of the duplicate address is named');
     const outsider = await bed.user('没分配的人', []);
     const outsideClient = await bed.connect(outsider, 'sess-s25-c');
@@ -356,7 +356,7 @@ describe('scenario 25: test-bed search, facts and acquire through the real Hub',
     assert.ok(listing.includes(a.user.name)&&listing.includes(b.user.name)&&listing.includes(booking));
     assert.ok(!listing.includes('lse_')&&!listing.includes('fencing'));
     const refused=await call(cd,{action:'force_release',bed:'owned',reason:'合成未分配第三人要求'});
-    assert.equal(refused.isError,true);assert.match(refused.text,/不是你登记/);
+    assert.equal(refused.isError,true);assert.match(refused.text,/不是您登记/);
     assert.equal((await call(cd,{action:'register',bed:'owned'})).isError,true);
 
     // Script only the already-verified proof port; bytes, principals, predecessor booking and resource enforcement

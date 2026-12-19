@@ -38,7 +38,7 @@ test('a configuration command a runner rule covers needs no inverse, and the con
   assert.deepEqual(verdicts(checkCommandsKnown(value)), ['pass'], JSON.stringify(checkCommandsKnown(value)));
   const [shape] = checkContractShape(value);
   assert.equal(shape?.verdict, 'pass', JSON.stringify(shape));
-  assert.match(shape!.statement, /其中 1 条配置命令由运行器自己的清理收尾，不要求逆命令（规则 fixture\/runner-cleanup-rules@cccccccccccc：自第 2 条用例开始前及整本关闭连接时，按清配对象（widget-seat）上发出的配置命令行逐条比前缀、第一条命中即用；原合约的源文件摘要表里没有这个文件，摘要只是 Hub 侧声明，跳转机上的字节未核对）/);
+  assert.match(shape!.statement, /其中 1 条配置命令由运行器自己的清理收尾，不要求逆命令（规则 fixture\/runner-cleanup-rules@cccccccccccc：自第 2 条用例开始前及整本关闭连接时，按清配对象（widget-seat）上发出的配置命令行逐条比前缀、第一条命中即用；原合约的源文件摘要表里没有这个文件，摘要只是 Hub 侧声明，跳转机上的字节未检查）/);
   assert.match(shape!.statement, /widget-seat 的“demo pool add one 10”（规则 2，fixture\/runner-cleanup-rules 第 9 行，前缀“demo pool”）/);
   const data = (shape as { data?: { runner_cleanup?: { pinned: boolean; covered: unknown[] } } }).data;
   assert.equal(data?.runner_cleanup?.pinned, false);
@@ -48,7 +48,7 @@ test('a configuration command a runner rule covers needs no inverse, and the con
 test('a cleanup step that is no declared inverse says the runner already covers this device, so the step can go', () => {
   const value = declared(fixture(['demo pool add one 10', cleanup('demo lamp dim')]), [{ prefixes: ['demo pool'], line: 12 }]);
   const rows = checkCommandsKnown(value);
-  assert.ok(rows.some((row) => row.verdict === 'fail' && row.statement.includes('清理段含没有对应执行命令的额外配置操作：“demo lamp dim”不是本设备任何配置的声明逆操作；本设备 1 条配置由运行器清理收尾，不用写清理，删掉这步')), JSON.stringify(rows));
+  assert.ok(rows.some((row) => row.verdict === 'fail' && row.statement.includes('清理段含没有对应执行命令的额外配置操作：“demo lamp dim”不是本设备任何配置的声明撤销命令；本设备 1 条配置由执行器清理收尾，不用写清理，删掉这步')), JSON.stringify(rows));
 });
 
 test('a command outside every rule, or on an object the runner does not clear, still needs its inverse', () => {

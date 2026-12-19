@@ -300,16 +300,16 @@ function verifyHint(code: string | null): string {
     case 'PLAINTEXT_REFUSED':
       return '请改用 https:// 地址，或在配置中明确为该角色允许明文 HTTP。';
     case 'LOGIN_FAILED':
-      return '请核对用户名、密码与登录地址（可用公用或个人账号）；同一组失败凭据不会自动重试。';
+      return '请检查用户名、密码与登录地址（可用公用或个人账号）；同一组失败凭据不会自动重试。';
     case 'CREDENTIAL_MISSING':
       return '请填写凭据内容，或先用 circle-hub secret set 设置密钥并通过 --credential 关联。';
     case 'CREDENTIAL_REFUSED':
     case 'SOURCE_LOGIN_EXPIRED':
-      return '请核对凭据内容、摘要规则或账号权限后重试。';
+      return '请检查凭据内容、摘要规则或账号权限后重试。';
     case 'SOURCE_UNREACHABLE':
     case 'SOURCE_TIMEOUT':
     case 'ORIGIN_REFUSED':
-      return '请核对访问地址（协议、主机、端口）、网络连通性与 TLS 证书后重试。';
+      return '请检查访问地址（协议、主机、端口）、网络连通性与 TLS 证书后重试。';
     default:
       return '请根据错误信息修正配置或目标系统状态后再试。';
   }
@@ -578,14 +578,14 @@ export async function verifySystemConnection(options: SystemVerifyOptions, input
     }
     const secretName = named[credential.name];
     if (typeof secretName !== 'string' || secretName.trim() === '') {
-      return fail('CREDENTIAL_MISSING', `连接失败：缺少凭据「${credential.name}」。`, `请先设置密钥并用 --credential ${credential.name}=<密钥名> 关联，或在控制台填写凭据名称与内容后再接入。`);
+      return fail('CREDENTIAL_MISSING', `连接失败：缺少凭据“${credential.name}”。`, `请先设置密钥并用 --credential ${credential.name}=<密钥名> 关联，或在控制台填写凭据名称与内容后再接入。`);
     }
     const validName = VariableName.safeParse(secretName.trim());
     if (!validName.success) {
-      return fail('RESOURCE_INVALID', `连接失败：凭据「${credential.name}」的密钥名称不合法。`);
+      return fail('RESOURCE_INVALID', `连接失败：凭据“${credential.name}”的密钥名称不合法。`);
     }
     if (options.resolveSecret === undefined) {
-      return fail('CREDENTIAL_MISSING', `连接失败：凭据「${credential.name}」关联的密钥 ${validName.data} 无法在当前上下文读取。`);
+      return fail('CREDENTIAL_MISSING', `连接失败：凭据“${credential.name}”关联的密钥 ${validName.data} 无法在当前上下文读取。`);
     }
     let material: { value: string; digest_rule: DigestRule };
     try {
@@ -594,7 +594,7 @@ export async function verifySystemConnection(options: SystemVerifyOptions, input
       const safe = error instanceof ConnectorError || error instanceof VaultReadinessError || error instanceof VariableError
         ? error.message
         : '密钥还没有设置或密钥库不可读';
-      return fail('CREDENTIAL_MISSING', `连接失败：凭据「${credential.name}」的密钥 ${validName.data} 不可用（${safe}）。`, `请先执行 circle-hub secret set --name ${validName.data} 并确认密钥库可用后再接入。`);
+      return fail('CREDENTIAL_MISSING', `连接失败：凭据“${credential.name}”的密钥 ${validName.data} 不可用（${safe}）。`, `请先执行 circle-hub secret set --name ${validName.data} 并确认密钥库可用后再接入。`);
     }
     if (material.digest_rule !== 'plain' && material.digest_rule !== credential.digest) {
       return fail('CREDENTIAL_MISSING', `连接失败：密钥 ${validName.data} 的摘要规则与系统包声明不一致。`, '请改用新的密钥名重新设置并调整摘要规则后接入。');
@@ -637,7 +637,7 @@ export async function verifySystemConnection(options: SystemVerifyOptions, input
         answer.auth.message = failure(error);
       }
       await saveTrialRecord(options.store, safeBy, pack, parsed.data.environment, answer, event);
-      return fail(error.code, `连接失败：角色「${role.name}」${failure(error)}。`, verifyHint(error.code), false, answer);
+      return fail(error.code, `连接失败：角色“${role.name}”${failure(error)}。`, verifyHint(error.code), false, answer);
     }
   }
   await saveTrialRecord(options.store, safeBy, pack, parsed.data.environment, answer, event);

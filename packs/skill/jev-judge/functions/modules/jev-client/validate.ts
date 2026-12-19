@@ -40,7 +40,7 @@ export function isQuestionId(id: unknown): id is string {
 }
 
 function invalid(fact: string): never {
-  throw new JevCallError({ category: '参数无效', code: 'invalid_request', fact, nextAction: '请按技能说明里的题型改正请求后重试' });
+  throw new JevCallError({ category: '参数无效', code: 'invalid_request', fact, nextAction: '请按 skill 说明里的题型改正请求后重试' });
 }
 
 function badResponse(status: number, fact: string): never {

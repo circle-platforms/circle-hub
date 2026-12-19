@@ -216,7 +216,7 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
   return {
     async publishInventory({ owner, environment, manifest }) {
       const document = inventoryDocumentName(environment);
-      if (!DOC_NAME.test(document)) return { ok: false, message: `环境编号 ${environment.slice(0, 40)} 做不成文档名（小写字母、数字和连字符，至多 40 个字符）` };
+      if (!DOC_NAME.test(document)) return { ok: false, message: `环境编号 ${environment.slice(0, 40)} 做不成文档名（小写字母、数字和连字符，最多 40 个字符）` };
       const admin = await administrator();
       if (admin === null) return { ok: false, message: NO_ADMIN };
       const bytes = canonicalBytes(manifest);
@@ -225,11 +225,11 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
         // A different document under this name: ours (an earlier inventory of this environment) is replaced, anybody else's is not.
         const earlier = await deps.records.objects.get(current.sha256);
         if (earlier === null || !isInventoryOf(earlier, environment)) {
-          return { ok: false, message: `文档名 ${document} 已被别的文档占用，不是 Hub 为环境 ${environment} 做的；请换一个环境编号，或请管理员核对这份文档` };
+          return { ok: false, message: `文档名 ${document} 已被别的文档占用，不是 Hub 为环境 ${environment} 做的；请换一个环境编号，或请管理员检查这份文档` };
         }
       }
       try {
-        const put = await deps.docs.put(admin, document, bytes, { fileName: `${document}.json`, note: `成员 ${owner.name} 的环境 ${environment} 的清单，由 Hub 代为发布` });
+        const put = await deps.docs.put(admin, document, bytes, { fileName: `${document}.json`, note: `用户 ${owner.name} 的环境 ${environment} 的清单，由 Hub 代为发布` });
         return { ok: true, document, sha256: put.sha256 };
       } catch (error) {
         if (error instanceof DocsError) return { ok: false, message: error.message };
@@ -326,11 +326,11 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
 
     async program({ endpoint, environment }) {
       const admin = await administrator();
-      if (admin === null) return { ok: false, said: `现在还不能上机验证：${NO_ADMIN}。` };
+      if (admin === null) return { ok: false, said: `现在还不能测试执行：${NO_ADMIN}。` };
       const sources = await deps.executors.sources(admin);
       const named = programsAt(sources, endpoint, environment);
       if (named.length === 0) {
-        return { ok: false, unregistered: true, said: `现在还不能上机验证：Hub 里没有登记地址是 ${endpoint} 的验证程序。缺的是这个验证程序的登记，要管理员来做（登记成停用、不带设备的执行器）。登记好以后重新登记这套环境，Hub 会把它绑上。` };
+        return { ok: false, unregistered: true, said: `现在还不能测试执行：Hub 里没有登记地址是 ${endpoint} 的验证程序。缺的是这个验证程序的登记，要管理员来做（登记成停用、不带设备的执行器）。登记好以后重新登记这套环境，Hub 会把它绑上。` };
       }
       // One address may hold several programs when each proves something else (decision 223): the environment is bound to all of them,
       // and the first stands for them. Two that prove the same thing, or that name different documents for one slot, cannot be told apart.
@@ -342,17 +342,17 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
           slots.set(slot, name);
         }
       }
-      if (!apart) return { ok: false, said: `现在还不能上机验证：Hub 里有 ${named.length} 个验证程序登记在地址 ${endpoint}，不能确定绑哪一个。缺的是管理员只留一个。` };
+      if (!apart) return { ok: false, said: `现在还不能测试执行：Hub 里有 ${named.length} 个验证程序登记在地址 ${endpoint}，不能确定绑哪一个。缺的是管理员只留一个。` };
       const program = named[0]!;
       const taken = sources.find((entry) => entry.source.enabled && entry.source.resources.length > 0 && named.some((one) => programOf(entry.source) === one.id) && entry.source.target !== environment);
       if (taken !== undefined) {
-        return { ok: false, said: '现在还不能上机验证：这个验证程序已经绑给了另一套环境，一个验证程序只绑一套环境。缺的是另一个验证程序，或让那套环境先解除绑定（管理员来做）。' };
+        return { ok: false, said: '现在还不能测试执行：这个验证程序已经绑给了另一套环境，一个验证程序只绑一套环境。缺的是另一个验证程序，或让那套环境先解除绑定（管理员来做）。' };
       }
       const documents: Record<string, Uint8Array> = {};
       for (const [slot, name] of slots) {
         const info = await deps.docs.show(name);
         const bytes = info === null ? null : await deps.records.objects.get(info.sha256);
-        if (bytes === null) return { ok: false, said: `现在还不能上机验证：验证程序登记的文档 ${name}（${slot}）在 Hub 里读不到。缺的是管理员把它发布出来。` };
+        if (bytes === null) return { ok: false, said: `现在还不能测试执行：验证程序登记的文档 ${name}（${slot}）在 Hub 里读不到。缺的是管理员把它发布出来。` };
         documents[slot] = bytes;
       }
       return { ok: true, program: { id: program.id, documents, ...(await reinstallOf(named)) } };
@@ -360,7 +360,7 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
 
     async prepareProgram({ owner, environment, host, devices, origin }) {
       const programs = deps.programs;
-      if (programs === undefined) return { ok: false, said: '这个 Hub 没有可以由成员安装的验证程序。缺的是验证程序的登记，要管理员来做。' };
+      if (programs === undefined) return { ok: false, said: '这个 Hub 没有可以由用户安装的验证程序。缺的是验证程序的登记，要管理员来做。' };
       // One at a time for an environment: two registrations at once get one key and one command.
       return serialized(environment, async () => {
       try {
@@ -374,12 +374,12 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
         const jump = hostOf(host);
         // The Hub knows which machine ran the installation by the address its script was fetched from, which is an IP address: a jump
         // host written as a name could never be matched with it.
-        if (isIP(jump) === 0) return { ok: false, said: '这套环境登记的跳板机不是一个 IP 地址（不带端口）。Hub 按取走安装脚本的来源地址核对安装是在哪台机器上做的，所以这里要写 IP 地址，不写主机名。请把跳板机改成它的 IP 地址后重新登记。' };
+        if (isIP(jump) === 0) return { ok: false, said: '这套环境登记的跳板机不是一个 IP 地址（不带端口）。Hub 按取走安装脚本的来源地址验证安装是在哪台机器上做的，所以这里要写 IP 地址，不写主机名。请把跳板机改成它的 IP 地址后重新登记。' };
         if (isLocal(jump)) return { ok: false, said: '这套环境登记的跳板机是本机或链路本地地址，Hub 不向这类地址安装和调用验证程序。请把跳板机改成它在网络上的地址后重新登记。' };
         // The jump host fetches from the address the member's client reached the Hub by: one that only this machine answers at is of no use to it.
         let reached: string;
         try { reached = hostOf(new URL(origin).hostname); } catch { reached = ''; }
-        if (reached === '' || isLocal(reached)) return { ok: false, said: '成员的客户端是经本机地址连到 Hub 的，跳板机用这个地址够不到 Hub。请让客户端改用 Hub 在网络上的地址连接后重新登记，或请管理员登记验证程序。' };
+        if (reached === '' || isLocal(reached)) return { ok: false, said: '用户的客户端是经本机地址连到 Hub 的，跳板机用这个地址够不到 Hub。请让客户端改用 Hub 在网络上的地址连接后重新登记，或请管理员登记验证程序。' };
         const altered = await alteredFile(kit);
         if (altered !== null) {
           programs.log?.('验证程序安装包 ' + kit.id + ' 的文件 ' + altered + ' 与清单里的摘要不符，没有交给任何人');
@@ -393,7 +393,7 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
         if (await programs.hasSecret(name)) key = (await programs.secrets.readSecrets([{ name }]))[0]!.value;
         else {
           key = randomBytes(32).toString('hex');
-          await programs.secrets.setSecrets(admin, [{ name, value: key }], '成员 ' + owner.name + ' 的环境 ' + environment + ' 的验证程序：Hub 调用它用的密钥，由 Hub 生成');
+          await programs.secrets.setSecrets(admin, [{ name, value: key }], '用户 ' + owner.name + ' 的环境 ' + environment + ' 的验证程序：Hub 调用它用的密钥，由 Hub 生成');
         }
         const facts = {
           PROGRAM_ENVIRONMENT: environment,
@@ -417,7 +417,7 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
 
     async attachProgram({ owner, environment, host, endpoint, certificateSha256 }) {
       const programs = deps.programs;
-      if (programs === undefined) return { ok: false, kind: 'setup', said: '这个 Hub 没有可以由成员安装的验证程序，登记不了。' };
+      if (programs === undefined) return { ok: false, kind: 'setup', said: '这个 Hub 没有可以由用户安装的验证程序，登记不了。' };
       let url: URL;
       try { url = new URL(endpoint); } catch { return { ok: false, kind: 'receipt', said: '安装回执里的地址不是一个网址。请把安装命令输出的最后一行 RECEIPT 原样填进 receipt。' }; }
       if (url.protocol !== 'https:' || url.username !== '' || url.password !== '' || url.search !== '' || url.hash !== '') return { ok: false, kind: 'receipt', said: '安装回执里的地址不是 https 地址，或带了不该有的部分。请把安装命令输出的最后一行 RECEIPT 原样填进 receipt。' };
@@ -447,7 +447,7 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
           const sources = await deps.executors.sources(admin);
           const target = installedProgramTarget(environment);
           const elsewhere = sources.find((entry) => isProgram(entry.source) && sameAddress(entry.source.endpoint, url.href) && entry.source.target !== target);
-          if (elsewhere !== undefined) return { ok: false, kind: 'receipt', said: '这个地址上已经登记着另一个验证程序，一个地址只登记一个。请管理员核对那一个登记，或让这套环境的程序监听另一个端口。' };
+          if (elsewhere !== undefined) return { ok: false, kind: 'receipt', said: '这个地址上已经登记着另一个验证程序，一个地址只登记一个。请管理员检查那一个登记，或让这套环境的程序监听另一个端口。' };
           const reach = programs.reach ?? programReach;
           const port = url.port === '' ? 443 : Number(url.port);
           const certificate = await reach.certificate(at, port);
@@ -455,10 +455,10 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
           if (createHash('sha256').update(certificate).digest('hex') !== certificateSha256) return { ok: false, kind: 'receipt', said: '这个地址上的程序出示的证书不是安装回执里的那一张，Hub 没有向它发送密钥。请重新执行安装命令，把新的 RECEIPT 填进 receipt。' };
           const pem = pemOf(certificate);
           const status = await reach.ping(url.href, pem, key);
-          if (status === null) return { ok: false, kind: 'unreachable', said: 'Hub 读到了这个程序的证书，但用只信任这张证书的连接调用它没有成功。常见的原因是证书不是自签名的，或证书里没有写这台跳板机的地址：这是安装包的问题，请管理员核对；也可能是程序刚好停了，可以再试一次。' };
+          if (status === null) return { ok: false, kind: 'unreachable', said: 'Hub 读到了这个程序的证书，但用只信任这张证书的连接调用它没有成功。常见的原因是证书不是自签名的，或证书里没有写这台跳板机的地址：这是安装包的问题，请管理员检查；也可能是程序刚好停了，可以再试一次。' };
           if (status === 401 || status === 403) return { ok: false, kind: 'receipt', said: '跳板机上的验证程序拒绝了 Hub 为它生成的密钥（答 ' + status + '）：它多半是用一条旧的安装命令装的。请重新登记这套环境取得现在的安装命令，在跳板机上再执行一次。' };
           if (status < 200 || status >= 300) return { ok: false, kind: 'unreachable', said: '跳板机上的验证程序答了 ' + status + '，不是正常应答。请查看安装命令的输出和程序的日志，修正后再把 RECEIPT 填进 receipt。' };
-          const note = '成员 ' + owner.name + ' 的环境 ' + environment + ' 的验证程序，由成员在跳板机上安装、Hub 核对后代为登记';
+          const note = '用户 ' + owner.name + ' 的环境 ' + environment + ' 的验证程序，由用户在跳板机上安装、Hub 验证后代为登记';
           // The kit's first definition and its further ones (decision 223), each a program of its own at this address. The program
           // installed for this environment before, if any, is the one that changes: one environment has one for each thing proved.
           const register = async (definition: Record<string, unknown>): Promise<void> => {
@@ -489,23 +489,23 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
       // One at a time for an environment: a registration repeated at once must not add its executor twice.
       return serialized(environment, async () => {
       const admin = await administrator();
-      if (admin === null) return { ok: false, said: `现在还不能上机验证：${NO_ADMIN}。` };
+      if (admin === null) return { ok: false, said: `现在还不能测试执行：${NO_ADMIN}。` };
       const current = await deps.executors.readSource(program);
-      if (current === null || !isProgram(current.source)) return { ok: false, said: '现在还不能上机验证：这个验证程序的登记刚刚变了，不再是可绑的验证程序。请重新登记这套环境。' };
+      if (current === null || !isProgram(current.source)) return { ok: false, said: '现在还不能测试执行：这个验证程序的登记刚刚变了，不再是可绑的验证程序。请重新登记这套环境。' };
       // What the executor of the environment would still lack to dispatch, said before anything is written.
       const resolved = await deps.executors.get(program);
       const lacking = resolved === null ? ['credential'] : registrationMissing({ ...resolved.definition, manifest_sha256: inventory.sha256, resources: [...resources] });
-      if (lacking.length > 0) return { ok: false, said: `现在还不能上机验证：验证程序的登记还缺 ${lacking.join('、')}，绑上也派发不了。缺的是管理员补齐这个验证程序的登记。` };
-      const note = `成员 ${owner.name} 的环境 ${environment}，由 Hub 代为绑定验证程序`;
+      if (lacking.length > 0) return { ok: false, said: `现在还不能测试执行：验证程序的登记还缺 ${lacking.join('、')}，绑上也派发不了。缺的是管理员补齐这个验证程序的登记。` };
+      const note = `用户 ${owner.name} 的环境 ${environment}，由 Hub 代为绑定验证程序`;
       await registerFurther(admin, environment, current, note);
       const names: Record<string, string> = {};
       for (const [slot, bytes] of Object.entries(documents)) {
         const name = documentCopyName(slot, environment);
-        if (!DOC_NAME.test(name)) return { ok: false, said: `现在还不能上机验证：文档 ${slot} 的副本做不成文档名；请换一个更短的环境编号` };
+        if (!DOC_NAME.test(name)) return { ok: false, said: `现在还不能测试执行：文档 ${slot} 的副本做不成文档名；请换一个更短的环境编号` };
         try {
           await deps.docs.put(admin, name, bytes, { fileName: `${name}.json`, note });
         } catch (error) {
-          if (error instanceof DocsError) return { ok: false, said: `现在还不能上机验证：${error.message}` };
+          if (error instanceof DocsError) return { ok: false, said: `现在还不能测试执行：${error.message}` };
           throw error;
         }
         names[slot] = name;
@@ -514,7 +514,7 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
       const copiesFor = (source: { input_documents?: Record<string, string> }): Record<string, string> => Object.fromEntries(Object.entries(names).filter(([slot]) => Object.hasOwn(source.input_documents ?? {}, slot)));
       const derived = deriveExecutor(current.source, program, { name: environment, devices, resources, manifestSha256: inventory.sha256, documents: copiesFor(current.source) });
       if (!derived.ok) {
-        return { ok: false, said: `现在还不能上机验证：验证程序要核的设备里，环境 ${environment} 没有：${derived.missing.join('、')}。缺的是这些设备登记在环境里，或管理员核对验证程序的配置。` };
+        return { ok: false, said: `现在还不能测试执行：验证程序要核的设备里，环境 ${environment} 没有：${derived.missing.join('、')}。缺的是这些设备登记在环境里，或管理员检查验证程序的配置。` };
       }
       const sources = await deps.executors.sources(admin);
       /** Registers the executor derived from one program for this environment, or changes the one that is there, and gives it to the owner. */
@@ -558,7 +558,7 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
         const admin = await administrator();
         if (admin === null) return { ok: false, said: `${NO_ADMIN}。` };
         const made = (await deps.executors.sources(admin)).filter((entry) => programOf(entry.source) !== null && entry.source.target === environment && entry.source.resources.length > 0);
-        const note = `成员 ${owner.name} 的环境 ${environment} 已注销，由 Hub 代为解除验证程序的绑定`;
+        const note = `用户 ${owner.name} 的环境 ${environment} 已注销，由 Hub 代为解除验证程序的绑定`;
         let revoked = 0;
         for (const entry of made) {
           // Disabled first: should a revocation below fail, what is left is a disabled executor with some of its shares, not an

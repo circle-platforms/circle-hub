@@ -6,7 +6,7 @@ import type { DispatchNote } from '../dispatch/api.ts';
 import { dispatchNoteLine } from './text.ts';
 
 const ending = (note: DispatchNote): string => dispatchNoteLine(note).slice(note.text.replace(/[。；]?$/u, '').length);
-const WORDINGS = ['合成说明甲；下一步：合成步骤', '上机验证没有发出：合成说明乙；下一步：合成步骤'];
+const WORDINGS = ['合成说明甲；下一步：合成步骤', '测试执行没有发出：合成说明乙；下一步：合成步骤'];
 
 test('two wordings of one outcome get one ending, and the three outcomes that did not run on the devices share it', () => {
   const endings = (['not_dispatched', 'target_rejected', 'proven_not_executed'] as const).flatMap((outcome) => WORDINGS.map((text) => ending({ outcome, ended: 'done', frozen: false, text })));

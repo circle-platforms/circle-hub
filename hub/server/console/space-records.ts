@@ -100,7 +100,7 @@ export async function spaceRecords(ctx: PageContext, path: string, user?: string
       const target = body.audience === KnowledgeGranteeSchema.enum.administrators ? uiLabelOf('knowledge_grantee', body.audience) : `${uiLabelOf('knowledge_grantee', body.audience)}：${await ctx.userName(body.member)}`;
       return [when(body.at), await ctx.userName(body.by), 'pack' in body ? code(body.pack) : directory(body.path), target, uiLabelOf('knowledge_grant_action', body.action)];
     }));
-    cards.push(listed(kind.title, ctx.admin ? '本人发出的、收到的和分享给全体管理员的；其他成员之间的不显示。' : '本人发出的和收到的；收回分享不删除记录。', ['时间', '分享人', '内容', '分享给', '操作'], rows, pages.map((page, i) => page.next ? more(sources[i].cursor, page.next, sources[i].label) : '')));
+    cards.push(listed(kind.title, ctx.admin ? '本人发出的、收到的和分享给全体管理员的；其他用户之间的不显示。' : '本人发出的和收到的；收回分享不删除记录。', ['时间', '分享人', '内容', '分享给', '操作'], rows, pages.map((page, i) => page.next ? more(sources[i].cursor, page.next, sources[i].label) : '')));
   }
   const clearedMemo = new Map<string, Promise<boolean>>();
   const isCleared = (root: string) => clearedMemo.get(root) ?? clearedMemo.set(root, personalOriginCleared(ctx, root)).get(root)!;

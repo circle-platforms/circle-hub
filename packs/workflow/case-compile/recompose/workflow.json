@@ -104,7 +104,7 @@
     },
     {
       "name": "scope",
-      "description": "按范围重组时传入，开运行时冻结进运行记录：{\"words\":\"<范围原话>\",\"cases\":[\"<autoid>\",...]}。只为范围内的原始用例投影条目与封批，完整脑图仍下载作上下文；中途改范围须用 start_run 重开重组运行",
+      "description": "按范围重组时传入，创建运行时冻结进运行记录：{\"words\":\"<范围原话>\",\"cases\":[\"<autoid>\",...]}。只为范围内的测试用例投影条目与封批，完整脑图仍下载作上下文；中途改范围须用 start_run 重新创建重组运行",
       "required": false,
       "schema": {
         "type": "object",
@@ -128,7 +128,7 @@
     ]
   },
   "subject": "subject",
-  "item_label": "原始用例",
+  "item_label": "测试用例",
   "projection": {
     "module": "functions/project.ts"
   },

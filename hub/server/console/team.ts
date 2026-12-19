@@ -26,6 +26,7 @@ import { BASE } from 'circle-design/base';
 const EXECUTOR_OBJECT = /^exe_[0-9a-hjkmnp-tv-z]{26}$/;
 const isExecutorObject = (id: string): boolean => EXECUTOR_OBJECT.test(id);
 
+
 export type ConsoleTeam = Team;
 export type ConsoleTeamRow = TeamRow;
 export type ConsoleTeamMember = TeamMember;
@@ -196,7 +197,7 @@ export async function teamDetailPage(ctx: PageContext, teamId: string): Promise<
   const team = await teams.get(ctx.principal, teamId);
   if (!team || team.id === 'team' || team.deleted_at) return neutralPage(ctx);
   const crumbs = [{ href: '/console/team', label: '团队' }];
-  if (!ctx.admin) return { status: 200, body: page(ctx.chrome(team.name, { active: 'team', crumbs }), pageLayout(html`<div class="hub-column" data-team-detail>${box(null, html`<p>${team.name}的成员和分配由管理员管理。</p>`)}</div>`, { inspector: null })) };
+  if (!ctx.admin) return { status: 200, body: page(ctx.chrome(team.name, { active: 'team', crumbs }), pageLayout(html`<div class="hub-column" data-team-detail>${box(null, html`<p>${team.name}的用户和分配由管理员管理。</p>`)}</div>`, { inspector: null })) };
   const [members, assignments, packs, resources, users] = await Promise.all([
     teams.members(ctx.principal, team.id),
     teams.assignments(ctx.principal, team.id),
@@ -256,11 +257,11 @@ export async function teamDetailPage(ctx: PageContext, teamId: string): Promise<
   const dialogs = html`${candidates.length === 0 ? '' : formDialog('add-member', '加入成员', { action: '/console/admin/do/team-add', csrf, stay, submit: '加入', fields: html`${teamFields}${field('成员', selectControl('user', candidates.map((user) => ({ value: user.id, label: user.name })), undefined, { required: true }))}` })}
 ${missing.length === 0 ? '' : formDialog('give-workflows', '分配工作流', { action: '/console/admin/do/pack-assign-team', csrf, stay, submit: '分配', fields: html`${teamFields}${choices('packs', missing.map((pack) => ({ id: pack.id, label: pack.title })))}` })}
 ${missingSystems.length === 0 ? '' : formDialog('give-systems', '分配业务系统', { action: '/console/admin/do/resource-assign', csrf, stay, submit: '分配', fields: html`<input type="hidden" name="audience" value="${RESOURCE_AUDIENCE.team}">${teamFields}${choices('resources', missingSystems.map((row) => ({ id: row.id, label: row.name })))}` })}
-${confirmation('delete-team-detail', '删除团队', html`<p>删除「${team.name}」会一并收回分给它的 ${count(given.length)} 个工作流、${count(systems.length)} 个业务系统${withdrawals.length === 0 ? '' : `、${count(withdrawals.length)} 个运行环境`}。成员的账户不受影响。</p>`, postForm({ action: '/console/admin/do/team-delete', csrf, stay: '/console/team', fields: teamFields, submit: '删除', danger: true }), { tone: 'danger' })}
+${confirmation('delete-team-detail', '删除团队', html`<p>删除“${team.name}”会一并收回分给它的 ${count(given.length)} 个工作流、${count(systems.length)} 个业务系统${withdrawals.length === 0 ? '' : `、${count(withdrawals.length)} 个运行环境`}。成员的账户不受影响。</p>`, postForm({ action: '/console/admin/do/team-delete', csrf, stay: '/console/team', fields: teamFields, submit: '删除', danger: true }), { tone: 'danger' })}
 ${withdrawals.map(({ dialog }) => dialog)}`;
   return {
     status: 200,
-    body: page(ctx.chrome(team.name, { active: 'team', crumbs, facts: [html`${when(team.created_at)} 创建`], actions: html`${actionLink('#delete-team-detail', '删除团队…', 'danger')}${candidates.length === 0 ? '' : actionLink('#add-member', '加入成员…', 'primary')}` }),
+    body: page(ctx.chrome(team.name, { active: 'team', crumbs, facts: [html`${when(team.created_at)} 创建`], actions: html`${actionLink('#delete-team-detail', '删除团队…', 'danger')}${candidates.length === 0 ? '' : actionLink('#add-member', '加入用户…', 'primary')}` }),
       pageLayout(html`<div class="hub-column" data-team-detail>${board(html`${memberCard}${workflowCard}`, [systemCard, environmentCard])}${dialogs}</div>`, { inspector: null })),
   };
 }

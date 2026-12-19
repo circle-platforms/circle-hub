@@ -25,8 +25,8 @@ const productHref=({path}:ProductKnowledge):string=>href('/console/knowledge/spa
 /** What appears in an empty scope, and the one action that fills it (none for a reader who cannot write there). */
 function noEntries(ctx:PageContext,scope:KnowledgeSearchScope,local:boolean):EmptyState{
  const create=emptyAction('/console/knowledge/space','新建',{space:ctx.principal.id,path:'/',edit:'1',scope:'personal'});
- if(scope==='team')return {title:'公共空间还没有知识',text:'成员分享的条目和管理员导入的知识列在这里。',action:ctx.admin?emptyAction('/console/operations/knowledge','导入公共知识'):emptyAction('/console/knowledge','打开我的知识',{scope:'personal'})};
- if(scope==='shared')return {title:'还没有与我共享的知识',text:'其他成员把文件夹分享给我后，其中的条目列在这里。'};
+ if(scope==='team')return {title:'公共空间还没有知识',text:'用户分享的条目和管理员导入的知识列在这里。',action:ctx.admin?emptyAction('/console/operations/knowledge','导入公共知识'):emptyAction('/console/knowledge','打开我的知识',{scope:'personal'})};
+ if(scope==='shared')return {title:'还没有与我共享的知识',text:'其他用户把文件夹分享给我后，其中的条目列在这里。'};
  if(scope==='personal')return {title:'我的知识还没有条目',text:'新建一条知识，或导入文件后从中摘录；每条知识都附带来源。',...(local?{}:{action:create})};
  return {title:'还没有可读的知识',text:'我的、公共空间和别人分享给我的知识都列在这里。',...(local?{}:{action:create})};
 }

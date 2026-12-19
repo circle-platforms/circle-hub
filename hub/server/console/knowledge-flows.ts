@@ -40,7 +40,7 @@ export async function flowsPage(ctx: PageContext): Promise<PageResult> {
     const to = visibility === 'public' ? 'personal' : 'public';
     return actionForm('knowledge-flow-set', ctx.csrf ?? '', html`<input type="hidden" name="flow" value="${id}"><input type="hidden" name="visibility" value="${to}">`, to === 'public' ? '让大家都能用' : '改回只有维护人能用', { inline: true, stay: hereOf(ctx) });
   };
-  const list = flows.length === 0 ? box(null, emptyBlock({ title: '还没有成员建过知识库', text: '成员在客户端里用工作流建好自己的知识库后列在这里；在这里决定谁能用。' }, { card: true })) : box({ title: '成员建的知识库', meta: `${count(flows.length)} 个`, hint: '建好后只有维护人自己能用；设成大家都能用以后，其他人按各自读产品的权限搜得到里面的内容。管理员在这里看不到内容。' }, listTable(flows, [
+  const list = flows.length === 0 ? box(null, emptyBlock({ title: '还没有用户建过知识库', text: '用户在客户端里用工作流建好自己的知识库后列在这里；在这里决定谁能用。' }, { card: true })) : box({ title: '用户建的知识库', meta: `${count(flows.length)} 个`, hint: '建好后只有维护人自己能用；设成大家都能用以后，其他人按各自读产品的权限搜得到里面的内容。管理员在这里看不到内容。' }, listTable(flows, [
     { head: '知识库', min: 'sm', cell: ({ title }) => evidence(title) },
     { head: '维护人', nowrap: true, cell: ({ maintainer }) => names.get(maintainer) ?? '账户已不存在' },
     { head: '内容来自', cell: ({ kind }) => flowKindLabel(kind) },

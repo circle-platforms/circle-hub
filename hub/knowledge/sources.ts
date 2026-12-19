@@ -231,7 +231,7 @@ export class SourceLoader {
     }
     if (found === null) {
       return { ok: false, sha256: source.sha256, reason: rejected === undefined
-        ? `源文件 ${source.sha256}（${source.external}，${source.mediaType}）没有支持此媒体类型的核心解析器；请管理员核对源文件媒体类型后重读`
+        ? `源文件 ${source.sha256}（${source.external}，${source.mediaType}）没有支持此媒体类型的核心解析器；请管理员检查源文件媒体类型后重读`
         : `源文件 ${source.sha256}（${source.external}）被 ${rejected.parser} 拒绝：${rejected.message}${rejected.offset === null ? '' : `（字节 ${rejected.offset}）`}；${rejected.fix}` };
     }
     const parser = parserKey(found.parser);

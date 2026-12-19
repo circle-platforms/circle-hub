@@ -173,7 +173,7 @@ export function summaryOf(item: CaseItem): string {
   if (f.priority !== null) parts.push(`优先级 ${clip(String(f.priority), 6).text}`);
   if (f.steps.length > 0) parts.push(`${f.steps.length} 步`);
   if (f.preconditions.length > 0) parts.push(`前置 ${f.preconditions.length} 条`);
-  parts.push(f.expectedCount === 0 ? '无期望结果' : `期望：${clip(collapseWhitespace(f.expected[0] ?? ''), 64).text}${f.expectedCount > 1 ? `（共 ${f.expectedCount} 条）` : ''}`);
+  parts.push(f.expectedCount === 0 ? '无预期结果' : `预期结果：${clip(collapseWhitespace(f.expected[0] ?? ''), 64).text}${f.expectedCount > 1 ? `（共 ${f.expectedCount} 条）` : ''}`);
   return clip(parts.join('｜'), MAX_SUMMARY).text;
 }
 
@@ -195,7 +195,7 @@ function tooManyFix(model: Model, groups: readonly GroupEntry[], cases: readonly
   const n = cases.length;
   const segments = Math.ceil(n / MAX_ITEMS);
   const head = '每一块单独开始一次评审运行，各块独立初评、独立复核，整体结论取各块中最差的（FAIL 重于 PARTIAL 重于 PASS）。';
-  const slices = `按用例顺序分段：参数 ${sliceText(1, MAX_ITEMS)}，下一段 from ${MAX_ITEMS + 1}，每段至多 ${MAX_ITEMS} 个，共 ${segments} 段${top !== 0 ? '（和这里的 block 一起写）' : ''}。`;
+  const slices = `按用例顺序分段：参数 ${sliceText(1, MAX_ITEMS)}，下一段 from ${MAX_ITEMS + 1}，每段最多 ${MAX_ITEMS} 个，共 ${segments} 段${top !== 0 ? '（和这里的 block 一起写）' : ''}。`;
   const plan = blocksOf(model, groups, cases, top);
   const entry = (b: Listed, note = ''): string => `block=${blockValue(model, b.node)}（${clip(b.label, 16).text}，${b.cases} 例${note}）`;
   const flat = plan.blocks.map((b) => entry(b));
@@ -262,7 +262,7 @@ export function projection(input: unknown): ProjectionOutput {
     return failure('no_case', `参数 block 指定的子树（${clip(collapseWhitespace(model.nodes[top].text), 60).text}）里没有用例`, '换一个有用例的子树，或者去掉 block 参数', warnings, [documentId]);
   }
   const slice = readSlice(parameters.slice);
-  if (typeof slice === 'string') return failure('slice_invalid', `参数 slice 无效：${slice}`, `${where}有 ${inBlock.length} 个用例；slice 写 {"from": 起, "to": 止}，1 ≤ 起 ≤ 止，一段至多 ${MAX_ITEMS} 个`, warnings, [documentId]);
+  if (typeof slice === 'string') return failure('slice_invalid', `参数 slice 无效：${slice}`, `${where}有 ${inBlock.length} 个用例；slice 写 {"from": 起, "to": 止}，1 ≤ 起 ≤ 止，一段最多 ${MAX_ITEMS} 个`, warnings, [documentId]);
   if (slice !== null && slice.from > inBlock.length) {
     return failure('slice_invalid', `参数 slice 从第 ${slice.from} 个用例开始，${where}只有 ${inBlock.length} 个用例`, `slice 的 from 写 1 到 ${inBlock.length} 之间的数`, warnings, [documentId]);
   }

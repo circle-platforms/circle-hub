@@ -60,7 +60,7 @@ test('ensureHubDatabase starts the cluster named by the service environment, nev
     assert.deepEqual(await ensureHubDatabase(env, { warn }), { started: false, created: false });
     assert.equal(warnings.length, 1);
     assert.match(warnings[0]!, new RegExp(`^注意：应用角色 circle_hub 拥有 1 个对象（large object ${lo?.oid}），都是不需授权就能建的对象，Hub 照常启动，但备份和部署会拒绝；处理：`));
-    assert.match(warnings[0]!, /执行「REASSIGN OWNED BY "circle_hub" TO "[^"]+";」$/);
+    assert.match(warnings[0]!, /执行“REASSIGN OWNED BY "circle_hub" TO "[^"]+";”$/);
     assert.doesNotMatch(warnings[0]!, /先停掉服务/);
     await withSession(control.connector, control.target.database, (s) => s.query(`SELECT lo_unlink(${lo?.oid})`));
     assert.deepEqual(await ensureHubDatabase(env, { warn }), { started: false, created: false });

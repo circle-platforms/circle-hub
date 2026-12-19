@@ -46,7 +46,7 @@ function terminalFields(layers: LayerResult[]): Omit<LayerResult, 'missing' | 'e
 }
 
 const TRACE = '0af7651916cd43dd8448eb211c80319c';
-const TITLES: Record<string, string> = { [ITEM.c1]: '设置 3 区浇灌 15 分钟', [ITEM.c2]: '查看分区状态', [ITEM.c3]: '设置 9 区应报错', [ITEM.c4]: '没有期望结果的用例' };
+const TITLES: Record<string, string> = { [ITEM.c1]: '设置 3 区浇灌 15 分钟', [ITEM.c2]: '查看分区状态', [ITEM.c3]: '设置 9 区应报错', [ITEM.c4]: '没有预期结果的用例' };
 const LEVEL = { epistemic: 'model_judgment', statement: '功能点覆盖完整，反向用例偏少', grounds: [], code: 'draft_level', rank: 'P4' };
 
 async function draft(session = 'sess-draft'): Promise<RunSummary> {

@@ -51,7 +51,7 @@ export default function project(input: unknown): Out | Failure {
   const profileSlot = inputs.find((slot) => slot.slot === 'profile');
   const request = inputs.find((slot) => slot.slot === 'request');
   if (inventory === undefined || !isRecord(inventory.model) || typeof inventory.sha256 !== 'string') {
-    return failure('bed-install.no_inventory', '没有自动化测试环境清单', '在 inputs.inventory 里写预订这套环境用的清单 {"external": "doc:doc:<名字>"}：用 list_task_packs 带 booking（预订运行号和本包名）读 booking_documents 里的 manifest', { pointer: '/inputs/inventory' });
+    return failure('bed-install.no_inventory', '没有测试环境清单', '在 inputs.inventory 里写预订这套环境用的清单 {"external": "doc:doc:<名字>"}：用 list_task_packs 带 booking（预订运行号和本包名）读 booking_documents 里的 manifest', { pointer: '/inputs/inventory' });
   }
   const name = docName(profileSlot, 'bed-install-profile');
   if (profileSlot === undefined || typeof profileSlot.sha256 !== 'string' || profileSlot.model === undefined) {
@@ -71,7 +71,7 @@ export default function project(input: unknown): Out | Failure {
   const at = beds.findIndex((entry) => isRecord(entry) && entry.name === bed);
   if (bed === '' || at < 0) {
     const names = beds.flatMap((entry) => (isRecord(entry) && typeof entry.name === 'string' ? [entry.name] : []));
-    return failure('bed-install.bed_unknown', bed === '' ? '没有写要装构建的自动化测试环境' : `清单里没有自动化测试环境 ${bed}`, `inputs.inventory 写预订这套环境用的清单（list_task_packs 带 booking 读 booking_documents 里的 manifest），parameters.bed 写那份清单里的环境名${names.length ? `；这份清单里有 ${names.join('、')}` : ''}`, { pointer: '/parameters/bed', provenance: 'declared', grounds: [`src:${inventory.sha256}/json@1/p/beds`] });
+    return failure('bed-install.bed_unknown', bed === '' ? '没有写要装构建的测试环境' : `清单里没有测试环境 ${bed}`, `inputs.inventory 写预订这套环境用的清单（list_task_packs 带 booking 读 booking_documents 里的 manifest），parameters.bed 写那份清单里的环境名${names.length ? `；这份清单里有 ${names.join('、')}` : ''}`, { pointer: '/parameters/bed', provenance: 'declared', grounds: [`src:${inventory.sha256}/json@1/p/beds`] });
   }
   const entry = beds[at] as Record<string, unknown>;
   const devices = (Array.isArray(entry.devices) ? entry.devices : []).map((device, index) => ({
@@ -82,11 +82,11 @@ export default function project(input: unknown): Out | Failure {
   const targets = devices.filter((device) => table.device_types.includes(device.type));
   const grounds = [`src:${inventory.sha256}/json@1/p/beds/${at}`];
   if (targets.length === 0 || devices.some((device) => device.name === '')) {
-    return failure('bed-install.no_targets', `清单里自动化测试环境 ${bed} 没有${devices.some((device) => device.name === '') ? '完整的设备名' : `类型为 ${table.device_types.join('、')} 的设备`}，没有可装构建的设备`, '请管理员核对清单的设备类型和名字后重新发布', { provenance: 'declared', grounds });
+    return failure('bed-install.no_targets', `清单里测试环境 ${bed} 没有${devices.some((device) => device.name === '') ? '完整的设备名' : `类型为 ${table.device_types.join('、')} 的设备`}，没有可装构建的设备`, '请管理员检查清单的设备类型和名字后重新发布', { provenance: 'declared', grounds });
   }
   const cases = profile.upgrade_cases;
   if (targets.length > cases.length) {
-    return failure('bed-install.too_many_targets', `自动化测试环境 ${bed} 有 ${targets.length} 台要装构建的设备，装构建档案 ${name} 只写了 ${cases.length} 个升级用例`, `请管理员在档案的 upgrade_cases 里按测试框架补齐到 ${targets.length} 个（第 i 台设备用第 i 个），用 circle-hub doc put ${name} <文件> 重新发布后重开运行`, { pointer: '/inputs/profile', provenance: 'declared', grounds: [...grounds, `src:${profileSlot.sha256}/json@1/p/upgrade_cases`] });
+    return failure('bed-install.too_many_targets', `测试环境 ${bed} 有 ${targets.length} 台要装构建的设备，装构建档案 ${name} 只写了 ${cases.length} 个升级用例`, `请管理员在档案的 upgrade_cases 里按测试框架补齐到 ${targets.length} 个（第 i 台设备用第 i 个），用 circle-hub doc put ${name} <文件> 重新发布后重开运行`, { pointer: '/inputs/profile', provenance: 'declared', grounds: [...grounds, `src:${profileSlot.sha256}/json@1/p/upgrade_cases`] });
   }
   const items = targets.map((device, position) => ({
     id: cases[position],

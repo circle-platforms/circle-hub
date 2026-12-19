@@ -108,7 +108,7 @@ function operationQuotes(body:Record<string,any>):Array<Record<string,any>>{
   if(body.schema==='fed-pitfall@1')take(body.quote);
   return out;
 }
-function fail(message:string):never{throw new KnowledgeError(message+'；修正原件或按生成结构修正整份提交后重交，不能猜测补值',{code:'SUBMISSION_SCHEMA_VIOLATION'});}
+function fail(message:string):never{throw new KnowledgeError(message+'；修正原件或按生成结构修正整份提交后重新提交，不能猜测补值',{code:'SUBMISSION_SCHEMA_VIOLATION'});}
 export interface FeedingScope {product?:string|null;root?:string|null;composition?:string|null;run?:string|null;line?:string|null;meta?:Record<string,unknown>|null;metaSource?:string;metaRecord?:string;readManifest?:string;sourceRecord?:string;requested?:string;declaredLine?:string|null;
  /** A re-projection of existing fed records onto a new root: the original record of each object, else the fallback (one of the same capture). */
  reprojection?:{originals:Record<string,string>;fallback:string;grounds:string[]};}
@@ -177,14 +177,14 @@ export class FeedingLayer {
   let found=await this.context.records.artifacts.source(principal,sha,{consumer:'function',...(record?{record}:{})});
   if(!found&&record&&run){const stored=await this.context.runReads.runById(this.context.records.store,run);if(stored&&await this.context.runReads.canViewRun(principal,stored.body,this.context.records.store)&&stored.body.sources.some(binding=>binding.artifact===record&&(!manifest||binding.read_manifest===manifest)&&(()=>{const ref=parseReference(binding.reference);return ref.scheme==='src'&&ref.sha256===sha;})())){const scoped=await this.context.records.artifacts.sourceForRun(principal,sha,run,{consumer:'function',record});if(scoped?.artifact.digest===record)found=scoped;}}
   // Not found or no permission (D05 R[3], decision 112); bytes held in a lower read tier stay the neutral credential answer.
-  if(!found){const existence=disclosedExistence(principal.id,await this.context.records.artifacts.records(sha));if(existence==='neutral')throw new KnowledgeError(`喂入来源读取未完成（${stage}）：原件 ${sha} 对你不可用；核对这条采集记录后重读`,{code:'SOURCE_UNAVAILABLE'});const exists=existence==='exists';throw new KnowledgeError(exists?`喂入来源读取未完成（${stage}）：原件 ${sha}（记录 ${record??'未指定'}）存在，你没有读取权限；请上传者或管理员分享后重读`:`喂入来源读取未完成（${stage}）：Hub 里没有原件 ${sha}（记录 ${record??'未指定'}）；核对这条采集记录后重读`,{code:exists?'SOURCE_NOT_PERMITTED':'SOURCE_ABSENT'});}
+  if(!found){const existence=disclosedExistence(principal.id,await this.context.records.artifacts.records(sha));if(existence==='neutral')throw new KnowledgeError(`喂入来源读取未完成（${stage}）：原件 ${sha} 对你不可用；检查这条采集记录后重读`,{code:'SOURCE_UNAVAILABLE'});const exists=existence==='exists';throw new KnowledgeError(exists?`喂入来源读取未完成（${stage}）：原件 ${sha}（记录 ${record??'未指定'}）存在，你没有读取权限；请上传者或管理员分享后重读`:`喂入来源读取未完成（${stage}）：Hub 里没有原件 ${sha}（记录 ${record??'未指定'}）；检查这条采集记录后重读`,{code:exists?'SOURCE_NOT_PERMITTED':'SOURCE_ABSENT'});}
   if(!found.bytes||found.readTier!=='model_readable')throw new KnowledgeError(`喂入来源读取未完成（${stage}，SOURCE_UNAVAILABLE）：来源保留中或当前不可读；原件 ${sha}，记录 ${record??'未指定'}，当前档位 ${found.readTier}；只保留的来源不会放开，按原对象重新读取得到可读的新记录后重读`,{code:'SOURCE_UNAVAILABLE'});
   return {...found,bytes:found.bytes};
  }
  private async source(principal:Principal,sha:string,record?:string,manifest?:string,stage='input_source',run?:string|null):Promise<Source>{
   const found=await this.sourceAccess(principal,sha,record,manifest,stage,run);
   const parsed=await recognizeAsync(this.context.parsers,found.bytes,found.mediaType);if(!parsed)fail('来源格式不能按已声明解析器读取');
-  let external:ReturnType<typeof parseExternal>;try{external=await this.origin(principal,found.artifact,manifest&&Sha256.safeParse(manifest).success?manifest:undefined);}catch(error){if(!(error instanceof KnowledgeError))throw error;throw new KnowledgeError(`喂入来源读取未完成（${stage}）：读取清单与采集记录未核对；原件 ${sha}，记录 ${record??found.artifact.digest}，清单 ${manifest??'未指定'}；按本次读取重新绑定`,{code:'SOURCE_READ_FAILED'});}
+  let external:ReturnType<typeof parseExternal>;try{external=await this.origin(principal,found.artifact,manifest&&Sha256.safeParse(manifest).success?manifest:undefined);}catch(error){if(!(error instanceof KnowledgeError))throw error;throw new KnowledgeError(`喂入来源读取未完成（${stage}）：读取清单与采集记录未验证；原件 ${sha}，记录 ${record??found.artifact.digest}，清单 ${manifest??'未指定'}；按本次读取重新绑定`,{code:'SOURCE_READ_FAILED'});}
   return {artifact:found.artifact,bytes:found.bytes,parser:parserKey(parsed.parser),model:parsed.document.model,external};
  }
  private async metadataSource(principal:Principal,sha:string,record?:string,manifest?:string):Promise<Source>{const source=await this.source(principal,sha,record,manifest,'metadata');const parser=this.context.parsers.get('json@1');if(!parser)fail('缺 JSON 元数据解析器；管理员恢复后重读');return {...source,parser:'json@1',model:(await parseDocument(parser,source.bytes)).model};}
@@ -205,7 +205,7 @@ export class FeedingLayer {
   const document=cache?.get(cacheKey)??await parseDocument(parser,source.bytes);
   cache?.set(cacheKey,document);
   const fragment=await document.locate(ref.selector);if(!fragment)fail('引文选择器不能解析');
-  if(ref.span){const range=fragment.byteRange??(ref.parser==='json@1'&&ref.selector==='p'?[0,source.bytes.byteLength]:null);if(!range)fail('该解析器没有原始范围；改用生成的 source+selector 逐字引用，不得猜 byte span');const end=ref.span.offset+ref.span.length;if(ref.span.offset<range[0]||end>range[1])fail('引文跨度不在原始片段中');let text:string;try{text=new TextDecoder('utf-8',{fatal:true}).decode(source.bytes.slice(ref.span.offset,end));}catch{fail('引文不是完整 UTF-8 字节');}if(text!==quote.text)fail('引文不是原件逐字内容');}
+  if(ref.span){const range=fragment.byteRange??(ref.parser==='json@1'&&ref.selector==='p'?[0,source.bytes.byteLength]:null);if(!range)fail('该解析器没有原始范围；改用生成的 source+selector 逐字引用，不能猜 byte span');const end=ref.span.offset+ref.span.length;if(ref.span.offset<range[0]||end>range[1])fail('引文跨度不在原始片段中');let text:string;try{text=new TextDecoder('utf-8',{fatal:true}).decode(source.bytes.slice(ref.span.offset,end));}catch{fail('引文不是完整 UTF-8 字节');}if(text!==quote.text)fail('引文不是原件逐字内容');}
   else {const text=ref.range?sliceUtf8(fragment.text,ref.range[0],ref.range[1]):fragment.text;if(text===null||!text.includes(quote.text))fail('引文不是选择器原文的逐字片段');}
  }
 
@@ -220,7 +220,7 @@ export class FeedingLayer {
   const pack=selectedPack===undefined?await this.context.packs.productById(product):selectedPack,fn=pack?.product.feeding?.normalize_line;if(!pack||!fn)return result;
   const seeds:import('../../contracts/src/knowledge.ts').SeedlingBody[]=[];
   for(const pointer of await this.context.records.pointers.list('seedling/'+product+'/')){if(!pointer.target)continue;const direct=await seedlingRecord(this.context,pointer.target);if(direct){seeds.push(direct);continue;}const rows=await this.context.store.all<unknown>({key:INDEX.seedlingRoot,value:product+'/'+pointer.target,kind:'claim'});let selected:import('../../contracts/src/knowledge.ts').SeedlingBody|undefined;for(const row of rows){const parsed=SeedlingBody.safeParse(row.body);if(row.schema==='seedling@1'&&parsed.success&&seedlingName(product,parsed.data.line)===pointer.name)selected=parsed.data;}if(selected)seeds.push(selected);}
-  const canonical=await this.normalizeLines(pack,[...lines,...seeds.map(seed=>seed.line)]);for(const line of lines){const value=canonical.get(line);if(value===null||value===undefined)continue;const candidates=seeds.filter(seed=>canonical.get(seed.line)===value);if(new Set(candidates.map(seed=>seed.root)).size>1)fail('同一规范版本线存在冲突树苗，管理员核对后重试');if(candidates.length)result.set(line,candidates[0]);}
+  const canonical=await this.normalizeLines(pack,[...lines,...seeds.map(seed=>seed.line)]);for(const line of lines){const value=canonical.get(line);if(value===null||value===undefined)continue;const candidates=seeds.filter(seed=>canonical.get(seed.line)===value);if(new Set(candidates.map(seed=>seed.root)).size>1)fail('同一规范版本线存在冲突树苗，管理员检查后重试');if(candidates.length)result.set(line,candidates[0]);}
   return result;
  }
  /** The product pack's canonical form of each version line (null: the pack's syntax does not accept it); one batch, cached. */
@@ -284,7 +284,7 @@ export class FeedingLayer {
    if(row.body.schema==='fed-case@1'){
     const expected=tree&&typeof tree.sha256==='string'?tree.sha256:null;
     const mismatch=(Object.hasOwn(row.body,'command_tree_root')&&row.body.command_tree_root!==expected)||(row.body.commands as Array<Record<string,unknown>>).some(identity=>identity.tree_root!==expected);
-    if(mismatch){if((row.missing?.length??0)>=1000)fail('用例的缺失事实超过上限；缩小原件后重读');row.body.commands=[];row.body.command_tree_root=null;row.body.unparsed_steps=Array.isArray(row.body.steps)?row.body.steps.length:0;row.missing=[...row.missing??[],{missing:'用例命令身份与本次锁定命令树不一致',next_action:'包作者核对锁定命令树及完整身份后重新读取；不把不一致的身份当作已知命令'}];}
+    if(mismatch){if((row.missing?.length??0)>=1000)fail('用例的缺失事实超过上限；缩小原件后重读');row.body.commands=[];row.body.command_tree_root=null;row.body.unparsed_steps=Array.isArray(row.body.steps)?row.body.steps.length:0;row.missing=[...row.missing??[],{missing:'用例命令身份与本次锁定命令树不一致',next_action:'包作者检查锁定命令树及完整身份后重新读取；不把不一致的身份当作已知命令'}];}
    }
   }
 
@@ -463,7 +463,7 @@ export class FeedingLayer {
   // Administrative todo identity may name the verified read request even when its capture pin is broken.
   // This labels the failure; it never substitutes another artifact for the failed read.
   if(!external&&scope.readManifest){const action=await this.context.records.store.get(scope.readManifest);const parsed=action?.kind==='action'&&action.schema==='read-manifest@1'&&action.provenance==='observed'?ReadManifest.safeParse(action.body):null;if(parsed?.success&&(principal.role==='admin'||parsed.data.principal===principal.id)&&parsed.data.artifacts.some(item=>item.sha256===sha))external=parseExternal(parsed.data.external);}
-  const missing=error instanceof Error?error.message:'喂入读取或投影没有完成回执',next='核对本次原件、目录元数据及锁定命令树各自的采集记录和读取身份后，按当前包重读；不把失败缓存当终局';
+  const missing=error instanceof Error?error.message:'喂入读取或投影没有完成回执',next='检查本次原件、目录元数据及锁定命令树各自的采集记录和读取身份后，按当前包重读；不把失败缓存当终局';
   await this.context.records.store.withTransaction(async tx=>{await this.context.records.store.lock('knowledge.feeding.log',tx);await this.usage(principal,sha,scope,tx);await this.todo(principal,{system:external?.system??'capture',document:external?.key??scope.sourceRecord??sha},scope.product??null,missing,next,tx,error instanceof FeedingFunctionFailure?error.detail:undefined);});
   return {objects:[],offset:await this.offset(),pending:[{source:sha,missing,next_action:next}]};
  }
@@ -492,7 +492,7 @@ export class FeedingLayer {
   if(scope.metaSource&&caseSelectors.length)await caseDocument.prefetch?.(caseSelectors);
   const caseFragments=new Map<string,Awaited<ReturnType<ParsedDocument['locate']>>>();
   for(const selector of caseSelectors)caseFragments.set(selector,await caseDocument.locate(selector));
-  for(const row of caseRows){const fragment=caseFragments.get(row.body.node_selector as string);if(row.body.node_selector!==row.selector||row.body.node_parser!==source.parser||!fragment||fragment.selector!==row.selector||typeof row.body.title==='string'&&fragment.text!==row.body.title){delete row.body.node_selector;delete row.body.node_parser;delete row.body.node_key;delete row.body.title;delete row.body.path_labels;row.missing=[...row.missing??[],{missing:'用例节点的选择器或标题不能从本次原件核对',next_action:'包作者核对解析器与节点投影后重新读取；不伪造来源引用'}];}}
+  for(const row of caseRows){const fragment=caseFragments.get(row.body.node_selector as string);if(row.body.node_selector!==row.selector||row.body.node_parser!==source.parser||!fragment||fragment.selector!==row.selector||typeof row.body.title==='string'&&fragment.text!==row.body.title){delete row.body.node_selector;delete row.body.node_parser;delete row.body.node_key;delete row.body.title;delete row.body.path_labels;row.missing=[...row.missing??[],{missing:'用例节点的选择器或标题不能从本次原件验证',next_action:'包作者检查解析器与节点投影后重新读取；不伪造来源引用'}];}}
   const evidenceBySelector=new Map<string,{reference:string;text:string}>();
   let fallback:{reference:string;text:string}|undefined;
   for(const selector of selectors){
@@ -795,7 +795,7 @@ export class FeedingLayer {
   if(locked&&bed&&locked!==bed)return {source:'conflict',run_lock:{build:locked,line},bed_installed:{build:bed,line:null}};
   if(bed)return {source:'bed_installed',build:bed,line};
   if(locked)return {source:'run_lock',build:locked,line};
-  return {source:'undeclared',build:null,line:null,missing:'运行没有锁定构建，预订自动化测试环境时也没有在设备上看到在装构建',next_action:'用锁定了构建的运行重交，或以预订了这台设备的运行作前序再交（预订时 Hub 在设备上看一次装的构建；看不到的原因写在那次预订的结果里）；不要在提交里写版本'};
+  return {source:'undeclared',build:null,line:null,missing:'运行没有锁定构建，预订测试环境时也没有在设备上看到在装构建',next_action:'用锁定了构建的运行重新提交，或以预订了这台设备的运行作前序再交（预订时 Hub 在设备上看一次装的构建；看不到的原因写在那次预订的结果里）；不要在提交里写版本'};
  }
  private async operationArtifact(principal:Principal,bytes:string,runId:string|null,requested?:unknown):Promise<SourceArtifact>{
   const candidates=(await this.context.records.artifacts.records(bytes)).filter(row=>'upload' in row.body.origin&&row.body.provenance_type==='client_captured'&&row.body.author.user!==null&&(row.body.author.user===principal.id||principal.role==='admin'));
@@ -805,9 +805,9 @@ export class FeedingLayer {
     if(typeof binding.artifact!=='string'||requested!==undefined&&binding.artifact!==requested)return false;
     const ref=parseReference(binding.reference);return ref.scheme==='src'&&ref.sha256===bytes;
    })??[];
-   if(bound.length!==1)fail(bound.length>1&&requested===undefined?'同字节原件有多份绑定；从同一次上传回执填写 source.artifact 后重交，不能按摘要猜测':'操作记录必须唯一对应本次运行绑定的上传原件记录；重新绑定本次采集后重交');
+   if(bound.length!==1)fail(bound.length>1&&requested===undefined?'同字节原件有多份绑定；从同一次上传回执填写 source.artifact 后重新提交，不能按摘要猜测':'操作记录必须唯一对应本次运行绑定的上传原件记录；重新绑定本次采集后重新提交');
    const artifact=candidates.find(row=>row.digest===bound[0].artifact);
-   if(!artifact)fail('运行绑定的原件不是当前上传者有权使用的 client_captured 记录；重新上传本次采集后重交');
+   if(!artifact)fail('运行绑定的原件不是当前上传者有权使用的 client_captured 记录；重新上传本次采集后重新提交');
    return artifact;
   }
   const selected=requested===undefined?candidates[0]:candidates.find(row=>row.digest===requested);
@@ -817,7 +817,7 @@ export class FeedingLayer {
  private async completeOperation(principal:Principal,raw:unknown,scope:FeedingScope):Promise<unknown>{
   if(!object(raw)||!operationRecord(raw.schema))return raw;
   for(const key of ['binding','version','build','line','family','by','run','at','object','captured_at_declared','received_at'])if(key in raw){
-   fail(`提交写了 ${key}。操作记录的版本和采集事实只由 Hub 填写；缺的是运行锁定的构建或自动化测试环境在装构建。删掉该字段后重交；这不是终局。`);
+   fail(`提交写了 ${key}。操作记录的版本和采集事实只由 Hub 填写；缺的是运行锁定的构建或测试环境在装构建。删掉该字段后重新提交；这不是终局。`);
   }
   const bytes=object(raw.source)&&raw.source.system==='upload'&&typeof raw.source.bytes==='string'?raw.source.bytes:null;
   if(!bytes)fail('操作记录缺上传原件');
@@ -831,15 +831,15 @@ export class FeedingLayer {
  }
  private async checkOperation(body:Record<string,any>,source:{bytes:Uint8Array;artifact:{body:{provenance_type:string;origin:object}}}):Promise<void>{
   if(source.artifact.body.provenance_type!=='client_captured'||!('upload' in source.artifact.body.origin))fail('操作记录的根据必须是出处为 client_captured 的上传原件；其他出处仍拒收');
-  let text:string;try{text=new TextDecoder('utf-8',{fatal:true}).decode(source.bytes);}catch{fail('上传原件不是完整 UTF-8，引文无法逐字核对；改交文本原件');}
+  let text:string;try{text=new TextDecoder('utf-8',{fatal:true}).decode(source.bytes);}catch{fail('上传原件不是完整 UTF-8，引文无法逐字验证；改交文本原件');}
   const quotes=operationQuotes(body);if(!quotes.length)fail('操作记录缺逐字引文');
-  for(const quote of quotes){const ref=this.quoteRef(quote as never);if(ref.sha!==body.source.bytes)fail('引文必须出自这份上传原件，不能引用别的对象');if(!quoteMatches(text,quote.text))fail('引文没有逐字出自上传原件；改一个字也不收。用原件原文重交');}
+  for(const quote of quotes){const ref=this.quoteRef(quote as never);if(ref.sha!==body.source.bytes)fail('引文必须出自这份上传原件，不能引用别的对象');if(!quoteMatches(text,quote.text))fail('引文没有逐字出自上传原件；改一个字也不收。用原件原文重新提交');}
  }
  async prepare(principal:Principal,raw:unknown,scope:FeedingScope&{classifications?:readonly string[];variables?:readonly {name:string;decision:string}[]}):Promise<Record<string,any>>{
   const filled=await this.completeOperation(principal,raw,scope);
-  const scan=scanContent(new TextEncoder().encode(canonicalize(filled)));if(!scan.inspected||scan.truncated||scan.findings.length)fail('喂入主张没有通过完整凭据防护扫描；管理员核对原件后修正重交');const checked=KnowledgeStructureSchema.safeParse(filled);if(!checked.success)fail('喂入结构不合格：'+checked.error.issues.map(issue=>issue.path.join('/')).join('、'));const body=checked.data as Record<string,any>;
+  const scan=scanContent(new TextEncoder().encode(canonicalize(filled)));if(!scan.inspected||scan.truncated||scan.findings.length)fail('喂入主张没有通过完整凭据防护扫描；管理员检查原件后修正重新提交');const checked=KnowledgeStructureSchema.safeParse(filled);if(!checked.success)fail('喂入结构不合格：'+checked.error.issues.map(issue=>issue.path.join('/')).join('、'));const body=checked.data as Record<string,any>;
   if(body.schema==='version-binding@1')fail('模型不能推断或提交版本绑定；绑定只由原始结构或包声明的用户参数生成');
-  if(body.schema==='usage@1'||body.schema==='feeding-offset@1')fail('使用和冻结序号由 Hub 观察并填写，客户端不得自报');
+  if(body.schema==='usage@1'||body.schema==='feeding-offset@1')fail('使用和冻结序号由 Hub 观察并填写，客户端不能自报');
   if(body.schema==='retraction@1'){if(principal.role!=='admin'||body.by!==principal.id||body.reason.includes('\n')||body.reason.includes('\r'))fail('撤回只允许管理员，并且原因必须是一行');await this.retractionTargets(FeedingRetractionSchema.parse(body));return body;}
   if(!object(body.source)||typeof body.source.bytes!=='string')fail('缺喂入原件');
   const source=await this.originalSource(principal,body,scope);
@@ -921,7 +921,7 @@ export class FeedingLayer {
   if(body.schema==='retraction@1')return {bound:[],natives:[]};
   const source=await this.originalSource(principal,body,scope);const quotes=annotations.flatMap(key=>(body[key]??[]).map((value:any)=>value.quote));
   const seen=await this.natives(body);let native:StoredRecord<ClaimBody>|null=null;for(const row of seen)if(await this.recordVisible(row,principal)){native=row;break;}
-  if(!native&&body.schema!=='fed-note@1'&&!operationRecord(body.schema)){const projected=await this.projection(principal,source,scope),row=projected.rows.find(row=>row.body.object===body.object);if(!row)fail('缺规范内容；重新读取后重交');const stored=await this.context.records.objects.put(new TextEncoder().encode(canonicalize(row.identity)),'application/json');if(stored.sha256!==body.object)fail('规范内容摘要不一致');}
+  if(!native&&body.schema!=='fed-note@1'&&!operationRecord(body.schema)){const projected=await this.projection(principal,source,scope),row=projected.rows.find(row=>row.body.object===body.object);if(!row)fail('缺规范内容；重新读取后重新提交');const stored=await this.context.records.objects.put(new TextEncoder().encode(canonicalize(row.identity)),'application/json');if(stored.sha256!==body.object)fail('规范内容摘要不一致');}
   return {bound:[body.source.bytes,source.artifact.digest,...(native?[native.digest]:[]),...quotes.map(q=>this.quoteRef(q).sha),...(scope.root?[scope.root]:[])],natives:seen.map(row=>row.digest)};
  }
  /** Appends a prepared body with the plan read for it just before the transaction: only the lock and writes on the transaction. */
@@ -969,7 +969,7 @@ export class FeedingLayer {
    const actor=record.body.statement.data?.actor;if(typeof actor!=='string')continue;const user=await this.context.records.principals.get(actor);const tokens=await this.context.records.principals.tokens?.(actor);
    if(user&&!user.disabled&&tokens&&!tokens.some(token=>token.revoked_at!==null))continue;
    const by=this.context.admin;if(!by)continue;
-   await this.context.records.store.withTransaction(async tx=>{await this.todo(by,{system:'feeding-annotation',document:record.digest},null,user?.disabled?'回注账号已停用':tokens?'该账号存在已吊销令牌，需核对这条回注的令牌来源':'回注账号或令牌状态尚未核对','管理员核对后按记录追加 retraction；不自动删除或裁决',tx);});
+   await this.context.records.store.withTransaction(async tx=>{await this.todo(by,{system:'feeding-annotation',document:record.digest},null,user?.disabled?'回注账号已停用':tokens?'该账号存在已吊销令牌，需检查这条回注的令牌来源':'回注账号或令牌状态尚未检查','管理员检查后按记录追加 retraction；不自动删除或裁决',tx);});
   }
  }
 

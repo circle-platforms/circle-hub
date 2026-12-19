@@ -26,9 +26,9 @@ export interface PlumbBatchQuestion {
   instructions?: string; criteria?: Record<string, string> | PlumbCandidate[]; candidates?: PlumbCandidate[]; options?: PlumbCandidate[];
   node?: PlumbMindmapNode; command?: string; commands?: string[] | string; document?: string; definition?: string; metadata?: Record<string, unknown>;
 }
-export interface PlumbBatchAnswer { type?: string; choice?: string; value?: string | number; match?: number; confidence?: number; probabilities?: Record<string, number>; gate?: PlumbGate; status?: '未确认'; decided_by?: '模型'; model_version?: string }
+export interface PlumbBatchAnswer { type?: string; choice?: string; value?: string | number; match?: number; confidence?: number; probabilities?: Record<string, number>; gate?: PlumbGate; status?: 'unconfirmed' | '未确认'; decided_by?: 'model' | '模型'; model_version?: string }
 export interface JevRequest { state: unknown; questions: Record<string, JevQuestion>; model?: string }
-export interface JevResponse { status: '未确认'; decided_by: '模型'; model_version: string; model?: string; answers?: Record<string, JevAnswer>; usage?: { input_tokens?: number; output_tokens?: number } }
+export interface JevResponse { status: 'unconfirmed' | '未确认'; decided_by: 'model' | '模型'; model_version: string; model?: string; answers?: Record<string, JevAnswer>; usage?: { input_tokens?: number; output_tokens?: number } }
 export interface JevTransportRequest { url: string; headers: Record<string, string>; body: string; timeoutMs: number }
 export type JevTransport = (req: JevTransportRequest) => Promise<{ status: number; headers?: Record<string, string>; body: string }>;
 export interface JevAsker { ask(request: JevRequest): Promise<JevResponse>; sent?: () => number }
@@ -67,7 +67,7 @@ export const fidelityInstructions = (step: string): string => `Do the blocks rea
 
 const PLUMB_CATEGORY_TO_CODE: Record<PlumbErrorCategory, CallErrorCode> = { 参数无效: 'invalid_parameters', 无权限: 'permission_denied', 不存在: 'not_found', 已被占用: 'occupied', 暂时不可用: 'temporarily_unavailable' };
 const JEV_CAT_COPY: Partial<Record<CallErrorCode, { prefix: string; next: string }>> = {
-  permission_denied: { prefix: 'Jev 拒绝了密钥', next: '请使用者向管理员重新领取 Jev 密钥，保存为客户端密钥 JEV_API_KEY，再启动 compile-flow；计划不用改' },
+  permission_denied: { prefix: 'Jev 拒绝了密钥', next: '请用户向管理员重新领取 Jev 密钥，保存为客户端密钥 JEV_API_KEY，再启动 compile-flow；计划不用改' },
   temporarily_unavailable: { prefix: 'Jev 暂时不可用', next: '稍后再启动 compile-flow 重试；计划不用改' },
 };
 const JEV_DEFAULT_COPY = { prefix: 'Jev 拒收了这道题', next: '按这条说明缩短题面或改正后重跑' };
@@ -138,7 +138,7 @@ export function parseFlagMap(argv: readonly string[], spec: { booleanFlags?: Rea
     const token = argv[i]!;
     if (!token.startsWith('--')) throw plumbFailure('参数无效', `未识别的参数 ${token}`, `用法：${spec.usage}`);
     const eqIndex = token.indexOf('='), name = eqIndex === -1 ? token : token.slice(0, eqIndex);
-    if (FORBIDDEN_SECRET_FLAGS.has(name)) throw plumbFailure('参数无效', `禁止通过命令行参数 ${name} 传入凭据`, '请改用 --key-stdin（标准输入第一行）或环境变量 PLUMB_API_KEY');
+    if (FORBIDDEN_SECRET_FLAGS.has(name)) throw plumbFailure('参数无效', `不能通过命令行参数 ${name} 传入凭据`, '请改用 --key-stdin（标准输入第一行）或环境变量 PLUMB_API_KEY');
     if (eqIndex !== -1) throw plumbFailure('参数无效', `参数 ${token} 不允许使用 = 连接`, '请改用空格分隔：--选项 值');
     if (boolSet.has(name)) { flags.set(name, true); continue; }
     if (!valSet.has(name)) throw plumbFailure('参数无效', `不支持的参数 ${name}`, `用法：${spec.usage}`);
@@ -179,8 +179,8 @@ const outcomeToAnswers = (outcome: JudgmentOutcome, isJev: boolean): Record<stri
   for (const [qid, entry] of Object.entries(outcome.results)) {
     const gate = gateToPlumb(entry.gate, isJev);
     out[qid] = entry.answer.type === 'noul'
-      ? { type: 'noul', value: entry.answer.noul, match: entry.answer.noul, confidence: entry.answer.confidence ?? entry.answer.noul, probabilities: entry.answer.probabilities, status: '未确认', decided_by: '模型', model_version: mv, gate }
-      : { type: 'choice', choice: entry.answer.choice, value: entry.answer.choice, confidence: entry.answer.confidence, probabilities: entry.answer.probabilities, status: '未确认', decided_by: '模型', model_version: mv, gate };
+      ? { type: 'noul', value: entry.answer.noul, match: entry.answer.noul, confidence: entry.answer.confidence ?? entry.answer.noul, probabilities: entry.answer.probabilities, status: 'unconfirmed', decided_by: 'model', model_version: mv, gate }
+      : { type: 'choice', choice: entry.answer.choice, value: entry.answer.choice, confidence: entry.answer.confidence, probabilities: entry.answer.probabilities, status: 'unconfirmed', decided_by: 'model', model_version: mv, gate };
   }
   return out;
 };
@@ -189,18 +189,18 @@ const toJevQuestionEntry = (id: string, q: PlumbBatchQuestion, fallbackTask?: st
   const task = q.task ?? fallbackTask;
   if (task === 'single_cmd_judge' || task === 'steplist_judge') {
     const context = q.state !== undefined ? q.state : q.node;
-    if (context === undefined) throw new JevJudgeFailure('invalid_parameters', `题目 ${id} 缺少上下文（state 或 node）`, '请检查命令核验为这道题准备的上下文');
+    if (context === undefined) throw new JevJudgeFailure('invalid_parameters', `题目 ${id} 缺少上下文（state 或 node）`, '请检查命令验证为这道题准备的上下文');
     const list = task === 'steplist_judge', commands = Array.isArray(q.commands) ? q.commands : typeof q.commands === 'string' ? q.commands.split(/\r?\n/u).filter(Boolean) : [];
-    if (list ? commands.length === 0 : typeof q.command !== 'string' || !q.command.trim()) throw new JevJudgeFailure('invalid_parameters', `题目 ${id} 没有要判断的命令`, '请检查命令核验为这道题取出的命令');
+    if (list ? commands.length === 0 : typeof q.command !== 'string' || !q.command.trim()) throw new JevJudgeFailure('invalid_parameters', `题目 ${id} 没有要判断的命令`, '请检查命令验证为这道题取出的命令');
     return { state: { context, ...(list ? { commands } : { command: q.command }), ...(q.definition ? { definition: q.definition } : {}) } as JevState, question: { type: 'noul', instructions: list ? LIST_INSTRUCTIONS : SINGLE_INSTRUCTIONS, criteria: COMMAND_CRITERIA } };
   }
   if (task === 'sequence') {
     if (typeof q.state !== 'string' || !q.state) throw new JevJudgeFailure('invalid_parameters', `题目 ${id} 缺少场景保真的题面`, '请检查场景保真为这道题准备的题面');
     const label = isRecord(q.metadata) && typeof q.metadata.author_step === 'string' && q.metadata.author_step ? q.metadata.author_step : String(q.step_n ?? '');
-    if (!label) throw new JevJudgeFailure('invalid_parameters', `题目 ${id} 没有写作者步骤编号`, '请检查场景保真为这道题写的 metadata.author_step 或 step_n');
+    if (!label) throw new JevJudgeFailure('invalid_parameters', `题目 ${id} 没有写测试步骤编号`, '请检查场景保真为这道题写的 metadata.author_step 或 step_n');
     return { state: q.state as JevState, question: { type: 'choice', instructions: fidelityInstructions(label), criteria: FIDELITY_CRITERIA } };
   }
-  throw new JevJudgeFailure('invalid_parameters', `Jev 不支持任务 ${task ?? '（未写）'}`, '只有命令核验和场景保真审计可以问 Jev');
+  throw new JevJudgeFailure('invalid_parameters', `Jev 不支持任务 ${task ?? '（未写）'}`, '只有命令验证和场景保真审计可以问 Jev');
 };
 
 const toPlumbQuestionEntry = (q: PlumbBatchQuestion, fallbackTask?: string): { state: JevState; question: JevQuestion } => {
@@ -251,7 +251,7 @@ export async function createCaseJudge(opts: PlumbCliOptions, io: PlumbToolIo = {
   if (judgeOf(opts) === 'plumb') return { judge: 'plumb', client: await createCasePlumbClient(opts, io) };
   if (!opts.keyStdin) throw plumbFailure('无权限', 'Jev 密钥只从标准输入第一行读入，没有带 --key-stdin', '这个选项由 pipeline.ts 带上，不手写');
   const apiKey = await readFirstLineStdin(io, 'Jev 密钥');
-  if (KEY_PLACEHOLDER.test(apiKey)) throw plumbFailure('无权限', 'Jev 密钥没有展开，标准输入第一行还是占位符', '请使用者把 Jev 密钥保存为客户端密钥 JEV_API_KEY，再启动 compile-flow');
+  if (KEY_PLACEHOLDER.test(apiKey)) throw plumbFailure('无权限', 'Jev 密钥没有展开，标准输入第一行还是占位符', '请用户把 Jev 密钥保存为客户端密钥 JEV_API_KEY，再启动 compile-flow');
   const rejected = new Map<string, JevUnanswered>(), breaker = new EndpointCircuitBreaker();
   let customTransport = io.jevTransport;
   if (io.jev) {

@@ -58,7 +58,7 @@ test('truncated placement without the null row refuses rather than finishing unk
 });
 test('without tags the board metrics and summary stay unchanged', () => {
   const out = items(project());
-  assert.match(out.items[0].summary!, /用例 3 个；无期望结果 3 个（100.0%）/);
+  assert.match(out.items[0].summary!, /用例 3 个；无预期结果 3 个（100.0%）/);
   assert.match(out.items[0].summary!, /已判断 0 个/);
   assert.match(out.items[0].summary!, /有效声明分母 3/);
   assert.equal(out.items[0].fields.coverage, undefined);

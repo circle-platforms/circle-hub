@@ -43,11 +43,11 @@ test('a delivered case with a model-written checkpoint says so: drafted by the m
  const checkpoints={a:modelCheckpointsOf(recordedResult('item-1'),'item-1')};
  const plain=caseConclusion(input(),delivered),text=caseConclusion(input({checkpoints}),delivered);
  assert.ok(text.startsWith(plain),'the sentence after the usual conclusion, which stays as it was');
- for(const word of ['1 项期望在原始用例中没有给出具体取值','检查点由模型拟定','未经独立复核','只说明这些检查点是否命中'])assert.ok(text.includes(word),word+' / '+text);
+ for(const word of ['1 项预期结果在测试用例中没有给出具体取值','检查点由模型拟定','未经独立复核','只说明这些检查点是否命中'])assert.ok(text.includes(word),word+' / '+text);
  assert.doesNotMatch(text.slice(plain.length),/已确认|已复核|通过|满足/);
  const report=deliveryReport(input({checkpoints}));
- assert.match(report,/模型拟定的检查点：原始用例的这些期望没有给出具体取值，检查点由模型拟定，是模型的判断，未经独立复核；上机验证的结果只说明这些检查点是否命中，不说明期望已被确认。/);
- assert.ok(report.includes(`- 期望「${SENTENCE}」：检查点「${LITERAL}」。模型的理由：${RATIONALE}`),report);
+ assert.match(report,/模型拟定的检查点：测试用例的这些预期结果没有给出具体取值，检查点由模型拟定，是模型的判断，未经独立复核；测试执行的结果只说明这些检查点是否命中，不说明预期结果已被确认。/);
+ assert.ok(report.includes(`- 预期结果“${SENTENCE}”：检查点“${LITERAL}”。模型的理由：${RATIONALE}`),report);
  assert.equal(deliveryReport(input({checkpoints:{}})),deliveryReport(input()));assert.doesNotMatch(deliveryReport(input()),/模型拟定/);
 });
 
@@ -63,6 +63,6 @@ test('a case that failed on the bed lists its model-written checkpoints too, so 
  const checkpoints={a:modelCheckpointsOf(recordedResult('item-1'),'item-1')};
  const shared=input({assembly:{cases:[failed],totals:{cases:1},pass:null,unsuccessful:{items:['a'],sources:{a:{plan_run:'run_'+'a'.repeat(26),run:'first'}}}} as never,notes:{cases:{a:{judged:'合成说明',remedy:'合成下一步'}}},files:{pass:null,unsuccessful:{sha256:'b'.repeat(64)}},checkpoints});
  for(const text of [deliveryReport(shared),unsuccessfulReport(shared)]){
-  assert.ok(text.includes('检查点由模型拟定'),text);assert.ok(text.includes(`检查点「${LITERAL}」`),text);assert.ok(text.includes('未经独立复核'));
+  assert.ok(text.includes('检查点由模型拟定'),text);assert.ok(text.includes(`检查点“${LITERAL}”`),text);assert.ok(text.includes('未经独立复核'));
  }
 });

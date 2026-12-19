@@ -547,7 +547,7 @@ export interface CompileBed {
 
 /** The part of a delivery report that is about one original case (its heading to the next heading). */
 export function caseSection(report: string, autoid: string): string {
-  const at = report.indexOf('### 原始用例 ' + autoid);
+  const at = report.indexOf('### 测试用例 ' + autoid);
   if (at < 0) return '';
   const next = report.slice(at + 4).search(/\n#{2,3} /);
   return report.slice(at, next < 0 ? report.length : at + 4 + next);

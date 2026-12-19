@@ -30,7 +30,7 @@ describe('groupBoard', () => {
     const groups = groupBoard(view);
     assert.equal(groups.length, 2);
     const ssl = groups.find((g) => g.id === '10.6.1/SSL')!;
-    // 含糊期望不从 vague_expected 累加；这 13 条都是已声明的布尔负向，所以负向分母等于用例数。
+    // 含糊预期结果不从 vague_expected 累加；这 13 条都是已声明的布尔负向，所以负向分母等于用例数。
     assert.deepEqual(ssl.counts, { cases: 13, missing: 3, vague: 0, negative: 2, negative_denominator: 13, type_unclassified: 0 });
     assert.deepEqual(ssl.ratios, { missing: { num: 3, den: 13 }, vague: { num: 0, den: 0 }, negative: { num: 2, den: 13 } });
     assert.deepEqual(ssl.line, '10.6.1');

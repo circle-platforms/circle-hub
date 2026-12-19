@@ -26,7 +26,7 @@ import { writeNew } from './generated/skills/run-tools/hub-client/index.ts';
 import { briefFile, planCases, verdictFile, type PlanCase } from './fidelity-brief.ts';
 
 const USAGE =
-  'fidelity-plumb --run <运行目录> --plans <plansDir> --briefs <briefsDir> --base-url <url> [--model <id>] [--ca-file <pem>] [--ca-sha256 <hex>] [--cache-dir <dir>] [--no-cache] [--audit-out <jsonl>] [--strict-review] [--judge <plumb|jev>] [--out <summary.json>] [--key-stdin]';
+  'fidelity-plumb --run <run dir> --plans <plansDir> --briefs <briefsDir> --base-url <url> [--model <id>] [--ca-file <pem>] [--ca-sha256 <hex>] [--cache-dir <dir>] [--no-cache] [--audit-out <jsonl>] [--strict-review] [--judge <plumb|jev>] [--out <summary.json>] [--key-stdin]';
 
 const VALUE_FLAGS = new Set(['--run', '--plans', '--briefs', '--out', '--judge', ...SHARED_PLUMB_VALUE_FLAGS]);
 const BOOL_FLAGS = new Set(['--strict-review', ...SHARED_PLUMB_BOOL_FLAGS]);
@@ -48,10 +48,10 @@ function overBudgetStop(waiting: readonly OverBudgetCase[], judgedByPlumb: numbe
     return `${c.file}（步骤 ${shown} token；候选命令块约 ${w.command_blocks}、豁免依据约 ${w.exemptions}，${reduced}；简报 ${c.brief}）`;
   };
   const exceeded = judge === 'jev' ? `超过给 Jev 的题面预算（${JEV_STATE_BUDGET_EST_TOKENS} 个估算 token，取自 InfoTest 给 Jev 题面定的预算，不是实测的服务上限）` : `超过 Plumb 的 ${FIDELITY_MAX_EST_TOKENS} token 上限`;
-  const fact = `${waiting.length} 条自动化用例的保真核对题面${exceeded}，工具不在命令块中间截断，这些用例没有交给 ${name}：${waiting.map(describe).join('；')}${judgedByPlumb > 0 ? `。其余 ${judgedByPlumb} 条已由 ${name} 核对并写入核对目录` : ''}`;
+  const fact = `${waiting.length} 条自动化用例的保真检查题面${exceeded}，工具不在命令块中间截断，这些用例没有交给 ${name}：${waiting.map(describe).join('；')}${judgedByPlumb > 0 ? `。其余 ${judgedByPlumb} 条已由 ${name} 检查并写入检查目录` : ''}`;
   const next = [
-    `这些用例改走独立模型盲审：对上面每份简报运行 node '<技能目录>/tools/task-brief.ts' --role '保真核对' --case '<用例文件名>' --brief '<简报>' --out '<同前缀的 .verdict.json>' --task-file '<任务文件>'，派 fidelity-auditor 写出判断（只用这种单条形式，不要对整个核对目录用 --batch，它会覆盖 ${name} 已写的判断）`,
-    '写完后由 pipeline.ts 并入自动化用例', '也可以缩短这些用例的命令块后重跑本工具',
+    `这些用例改走独立模型盲审：对上面每份简报运行 node '<skill dir>/tools/task-brief.ts' --role 'fidelity' --case '<case file>' --brief '<brief>' --out '<same-prefix .verdict.json>' --task-file '<task file>'，派 fidelity-auditor 写出判断（只用这种单条形式，不要对整个检查目录用 --batch，它会覆盖 ${name} 已写的判断）`,
+    '写完后由 pipeline.ts 并入自动化用例', '也可以缩短这些用例的命令块后重新运行本工具',
   ].join('；');
   return formatPlumbCallError('参数无效', fact, next);
 }
@@ -89,7 +89,7 @@ export async function runFidelityPlumb(argv: readonly string[], io: PlumbToolIo 
       if (saved !== null) {
         const doc = JSON.parse(saved), digest = sha256Hex(stepQueries.map((step) => step.requestSha256).join(','));
         if (doc.model_disclosure?.prompt_version !== promptVersion || doc.model_disclosure?.request_sha256 !== digest) {
-          throw new CallFailure('invalid_parameters', judge === 'jev' ? '已有判断不是 Jev 按本版题目写的（判断方式或题目版本不同）；不能复用另一种判断方式或旧题目的判断' : '已有判断没有绑定本版完整豁免题目；不能复用旧题目的判断', '保留旧文件，改用新的 --briefs 目录重新核对');
+          throw new CallFailure('invalid_parameters', judge === 'jev' ? '已有判断不是 Jev 按本版题目写的（判断方式或题目版本不同）；不能复用另一种判断方式或旧题目的判断' : '已有判断没有绑定本版完整豁免题目；不能复用旧题目的判断', '保留旧文件，改用新的 --briefs 目录重新检查');
         }
         reused.push({ file: planCase.file, item: planCase.item, verdict: resolve(vPath) });
         continue;
@@ -117,7 +117,7 @@ export async function runFidelityPlumb(argv: readonly string[], io: PlumbToolIo 
         if (lacking.length > 0) { noOpinion.push({ file: ctx.planCase.file, item: ctx.planCase.item, steps: lacking.map((sq) => ({ n: ctx.planCase.brief.author_steps[sq.stepIdx]!.n, code: batchRes.unanswered![sq.qid]!.code, reason: batchRes.unanswered![sq.qid]!.reason })) }); continue; }
         const decisions: BoundStepDecision[] = ctx.steps.map((sq) => {
           const itemAns = batchRes.answers[sq.qid];
-          if (!itemAns) throw plumbFailure('暂时不可用', `${judge === 'jev' ? 'Jev' : 'Plumb'} 批量结果缺少步骤 ${sq.qid}`, `请重试 ${judge === 'jev' ? 'Jev' : 'Plumb'} 保真核对`);
+          if (!itemAns) throw plumbFailure('暂时不可用', `${judge === 'jev' ? 'Jev' : 'Plumb'} 批量结果缺少步骤 ${sq.qid}`, `请重试 ${judge === 'jev' ? 'Jev' : 'Plumb'} 保真检查`);
           return mapPlumbSequenceToFidelityRow({ brief: ctx.planCase.brief, authorStep: ctx.planCase.brief.author_steps[sq.stepIdx]!, partitioned: ctx.partitioned, plumb: normalizeJudgeAnswer(itemAns), modelVersion: itemAns.model_version ?? batchRes.model_version ?? '', requestSha256: sq.requestSha256, strictReview, judge });
         });
         const batchDigest = sha256Hex(ctx.steps.map((s) => s.requestSha256).join(','));
@@ -128,7 +128,7 @@ export async function runFidelityPlumb(argv: readonly string[], io: PlumbToolIo 
       }
     }
 
-    const summary = { status: '未确认', decided_by: '模型', judge, model_version: modelVersion ?? null, ...(jevRequests !== null ? { jev_requests: jevRequests } : {}), strict_review: strictReview, checked: cases.length, reused, written, ...(noOpinion.length > 0 ? { jev_no_opinion: noOpinion } : {}), over_budget: overBudget, skipped };
+    const summary = { status: 'unconfirmed', decided_by: 'model', judge, model_version: modelVersion ?? null, ...(jevRequests !== null ? { jev_requests: jevRequests } : {}), strict_review: strictReview, checked: cases.length, reused, written, ...(noOpinion.length > 0 ? { jev_no_opinion: noOpinion } : {}), over_budget: overBudget, skipped };
     const serialized = JSON.stringify(summary, null, 2) + '\n';
     if (outSummary) await writePrivateFile(outSummary, serialized);
     const waiting = overBudget.filter((c) => !c.verdict_present);

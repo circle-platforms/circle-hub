@@ -94,7 +94,7 @@ try {
         if(name==='deletion-preview'){
           assert.match(await evaluate("document.querySelector('#delete-member-confirm pre').textContent"),/--expected-state=/);
           assert.deepEqual(await evaluate("[...document.querySelectorAll('#delete-member-confirm [data-deletion-scope] dt')].map(node=>node.textContent)"),['知识','记忆','原文','来源确认','归档的原文']);
-          assert.equal(await evaluate("document.querySelector('[data-deletion-handover] h3 .ch-tip').firstChild.textContent"),'转给管理员的私人工作流与技能');
+          assert.equal(await evaluate("document.querySelector('[data-deletion-handover] h3 .ch-tip').firstChild.textContent"),'转给管理员的私人工作流与 skill');
           assert.match(await evaluate("document.querySelector('[data-deletion-handover]').innerText"),/合成转移工作流/);
           assert.match(await evaluate("document.querySelector('[data-deletion-handover]').innerText"),/接收人：管理员（执行删除的管理员）/);
           assert.equal(await evaluate("[...document.querySelectorAll('[data-deletion-scope] dt')].every(node=>node.getBoundingClientRect().height<28)"),true,'category names must remain readable on one line');
@@ -103,7 +103,7 @@ try {
         if(name==='deletion-pending'||name==='deletion-complete'){
           const head=await evaluate("(()=>{const root=document.querySelector('[data-inspector-content]'),tag=root.querySelector('.ch-tag'),badge=tag.parentElement.querySelector('.ch-badge');return {tagWidth:tag.getBoundingClientRect().width,rowWidth:tag.parentElement.getBoundingClientRect().width,sameRow:badge?.parentElement===tag.parentElement,status:badge?.textContent,name:root.querySelector('h2')?.textContent,neutral:badge?.classList.contains('ch-badge--pending')};})()");
           assert.equal(head.name,'已删除的成员');assert.equal(head.status,'已删除');assert.equal(head.neutral,true);assert.equal(head.sameRow,true);assert.ok(head.tagWidth>0&&head.tagWidth<head.rowWidth/2,'the member tag must keep its content width');
-          assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-inspector-content] dt')].filter(node=>!node.closest('[data-technical]')).map(node=>node.textContent)"),['成员编号','删除时间']);
+          assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-inspector-content] dt')].filter(node=>!node.closest('[data-technical]')).map(node=>node.textContent)"),['用户编号','删除时间']);
         }
         if(name==='team-list')assert.deepEqual(await evaluate("[...document.querySelectorAll('main tbody tr')].map(row=>[...row.querySelectorAll('td')].map(cell=>cell.textContent)).filter(cells=>cells[0]==='已删除的成员').map(cells=>cells[2])"),['已删除']);
         if(name==='deletion-complete')assert.equal(await evaluate("document.body.innerText.includes('重置密码')"),false);

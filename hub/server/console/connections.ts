@@ -39,7 +39,7 @@ export async function circlesOf(ctx: PageContext): Promise<Circle[]> {
 }
 
 /** The columns of a connected-client list, shared by 连接 and 设置. */
-export const CLIENT_COLUMNS = ['客户端', '成员', '连接方式', '最近使用'] as const;
+export const CLIENT_COLUMNS = ['客户端', '用户', '连接方式', '最近使用'] as const;
 export const noClients = (admin: boolean) => ({ title: '还没有连接过的客户端', text: '客户端连接这个 Hub 后列在这里。', action: admin ? emptyAction('/console/team', '打开团队') : emptyAction('/console/settings?tab=clients#mine', '查看连接配置') });
 /** One connection in the detail column: what it reported and how it connected; where the name came from only in the details. */
 export function clientInspector(item: ConnectedClient): Html {
@@ -88,7 +88,7 @@ export function unassignOccupancyFields(occupancy: HeldOccupancy[] | null): Html
   if (occupancy.length === 0) {
     return html`<p class="${BASE.meta}" data-unassign-occupancy="none">没有读到这个账户或团队成员在这个运行环境上的预订。</p>`;
   }
-  return html`<div data-unassign-occupancy="held"><p>下列运行环境仍被占用；勾选后在收回分配时一并强制释放（本地释放不证明远端已停）。</p>${fieldGrid(occupancy.map((row) => checkbox({ name: 'force_release', value: row.key, label: html`运行环境「${row.environment}」· ${row.holderName} · 自 ${when(row.since)}`, wide: true })))}</div>`;
+  return html`<div data-unassign-occupancy="held"><p>下列运行环境仍被占用；勾选后在收回分配时一并强制释放（本地释放不证明远端已停）。</p>${fieldGrid(occupancy.map((row) => checkbox({ name: 'force_release', value: row.key, label: html`运行环境“${row.environment}”· ${row.holderName} · 自 ${when(row.since)}`, wide: true })))}</div>`;
 }
 
 export type EnvironmentLastCheck = {
@@ -110,7 +110,7 @@ function checkPresentation(check: EnvironmentLastCheck): { text: string; tone: T
 
 export function environmentCheckCell(view: ExecutorView): Html {
   const check = environmentLastCheck(view);
-  if (check === undefined) return html`<span class="${BASE.meta}">尚无核对</span>`;
+  if (check === undefined) return html`<span class="${BASE.meta}">尚无检查</span>`;
   if (check === null) return html`<span class="${BASE.unknown}">未知</span>`;
   const { text, tone } = checkPresentation(check);
   const failed = check.items.filter((item) => item.ok === false).length;
@@ -120,11 +120,11 @@ export function environmentCheckCell(view: ExecutorView): Html {
 
 export function environmentCheckFacts(view: ExecutorView): Array<[string, unknown]> {
   const check = environmentLastCheck(view);
-  if (check === undefined) return [['最近核对', '尚无核对']];
-  if (check === null) return [['最近核对', html`<span class="${BASE.unknown}">未知</span>`]];
+  if (check === undefined) return [['最近检查', '尚无检查']];
+  if (check === null) return [['最近检查', html`<span class="${BASE.unknown}">未知</span>`]];
   const { text, tone } = checkPresentation(check);
   const rows: Array<[string, unknown]> = [
-    ['最近核对', html`${when(check.at)} ${chip(text, tone)}`],
+    ['最近检查', html`${when(check.at)} ${chip(text, tone)}`],
   ];
   for (const item of check.items) {
     const status = item.ok === true ? '已确认' : item.ok === false ? '错误' : '未知';
@@ -337,7 +337,7 @@ async function environmentsPart(ctx: PageContext, executors: readonly ExecutorVi
   const list = box(null, listTable(ordered, [
     { head: '运行环境', min: 'sm', cell: (executor) => html`<a href="${to(executor)}">${executor.target}</a>` },
     { head: '用在', cell: usedBy, skip: ordered.every((executor) => usedBy(executor) === '') },
-    { head: '最近核对', nowrap: true, cell: environmentCheckCell, skip: ordered.every((executor) => environmentLastCheck(executor) === undefined) },
+    { head: '最近检查', nowrap: true, cell: environmentCheckCell, skip: ordered.every((executor) => environmentLastCheck(executor) === undefined) },
     { head: '最近执行', nowrap: true, cell: lastRun, skip: ordered.every((executor) => lastRun(executor) === '') },
     { head: '状态', nowrap: true, cell: (executor) => { const state = environmentState(executor); return chip(state.text, state.tone); } },
   ], { to, selected: ordered.findIndex((executor) => executor.id === environment?.id) }), { flush: true });

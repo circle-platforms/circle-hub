@@ -30,7 +30,7 @@ export type ResetChoice = ResetScope;
 export const RESET_SCOPES: readonly { value: ResetChoice; label: string; clears: string; keeps: string }[] = [
   { value: 'history', label: RESET_SCOPE_LABEL.history, clears: '清掉任务运行、提交、检查结果和调用记录。', keeps: '留下账户、团队、分配、业务系统、执行器、知识和已发布的包。' },
   { value: 'knowledge', label: RESET_SCOPE_LABEL.knowledge, clears: '清掉知识库里的条目、原文、记忆和相关版本记录。', keeps: '留下账户、团队、分配、业务系统、执行器、包和运行历史。' },
-  { value: 'packs', label: RESET_SCOPE_LABEL.packs, clears: '清掉已发布的工作流与技能包及其分配。', keeps: '留下账户、团队、业务系统、执行器、知识和运行历史。' },
+  { value: 'packs', label: RESET_SCOPE_LABEL.packs, clears: '清掉已发布的工作流与 skill 包及其分配。', keeps: '留下账户、团队、业务系统、执行器、知识和运行历史。' },
   { value: 'config', label: RESET_SCOPE_LABEL.config, clears: '清掉账户、团队、分配、业务系统、执行器和普通变量登记。', keeps: '留下知识、已发布的包和运行历史；凭据的加密内容仍在密钥库里，按名字接回。' },
   { value: 'all', label: RESET_ALL_LABEL, clears: '清掉上述全部内容，回到首次设置前的空库。', keeps: '密钥库不动；归档里仍可查看重置前的库。' },
 ];
@@ -52,7 +52,7 @@ export function resetRebuildSection(ctx: PageContext): Html {
   return formDialog('reset-rebuild', '重置', { action: adminDoPath('reset'), csrf: ctx.csrf ?? '', submit: '检查后继续', danger: true, text: ARCHIVE_NOTE,
     fields: html`${field('清掉什么', selectControl('scope', RESET_SCOPES.map((row) => ({ value: row.value, label: `${row.label}：${row.clears.replace(/^清掉|。$/g, '')}`, selected: row.value === selected })), undefined, { required: true }))}
 ${checkbox({ name: 'keep_config', value: '1', checked: keepOn, label: '保留账户和配置', hint: '重置前导出账户、团队、分配、业务系统和执行器，重置后写回；不含凭据明文。数据结构不兼容时导不出来。' })}
-${field('确认', html`<input name="confirm" autocomplete="off" required maxlength="16" placeholder="${RESET_CONFIRM_WORD}">`, `输入「${RESET_CONFIRM_WORD}」`)}` });
+${field('确认', html`<input name="confirm" autocomplete="off" required maxlength="16" placeholder="${RESET_CONFIRM_WORD}">`, `输入“${RESET_CONFIRM_WORD}”`)}` });
 }
 
 export function rebuildNeededBanner(needed: RebuildNeeded): Html {
@@ -109,7 +109,7 @@ function authorizedRebuildBody(context: RebuildConsoleContext): Html {
   });
   const executeForm = actionId === undefined || !context.plan || context.plan.blocked.length ? html`` : postForm({ action: rebuildExecutePath(), csrf: context.csrf, fields: actionField, submit: '确认执行', danger: true });
   const newAction = actionId === undefined ? html`` : postForm({ action: rebuildNewActionPath(), csrf: context.csrf, fields: html``, actions: submitButton('重新选择', { secondary: true }) });
-  const restoreHint = html`<p>若你已有一份部署定义文件（账户、团队、分配、业务系统、执行器和要发布的包），先完成「归档并初始化」，再到运行 Hub 的服务器上执行 ${code('circle-hub apply')}，把定义写回去；凭据仍按名字从密钥库接回。</p>
+  const restoreHint = html`<p>若你已有一份部署定义文件（账户、团队、分配、业务系统、执行器和要发布的包），先完成“归档并初始化”，再到运行 Hub 的服务器上执行 ${code('circle-hub apply')}，把定义写回去；凭据仍按名字从密钥库接回。</p>
 <p class="${BASE.meta}">定义文件的写法见部署说明；本页不上传文件，避免把明文凭据带进浏览器。</p>`;
   return html`${callout('warn', html`<span>${reason}</span>`)}
 ${detail ? html`<p class="${BASE.meta}">${detail}</p>` : ''}
@@ -127,7 +127,7 @@ export function rebuildPageBody(context: RebuildConsoleContext): Html {
     context.authorized
       ? authorizedRebuildBody(context)
       : html`${callout('warn', html`<span>${context.rebuildNeeded?.reason ?? '当前数据与本版本对不上，不能继续按平常方式使用。'}</span>`)}
-<p>请在运行 Hub 的服务器上签发本机维护码后，在此授权。匿名只能看到本页的授权表单和健康检查里的「需要重建」提示，看不到诊断细节。</p>
+<p>请在运行 Hub 的服务器上签发本机维护码后，在此授权。匿名只能看到本页的授权表单和健康检查里的“需要重建”提示，看不到诊断细节。</p>
 ${authorizeForm(context.csrf, context.loginNonce)}
 <p class="${BASE.meta}">也可在本机执行 ${code('circle-hub reset')}。</p>`,
   );

@@ -109,7 +109,7 @@ test('a compile of several batches is at the first batch that has not come back 
 test('the returns of a batch are its newest attempt that reached a device: an older attempt below it, one of an earlier version of the pack included, is not read', async () => {
   world({ cases: [c(0)] });
   mkdirSync('returns-1'); writeFileSync(join('returns-1', 'index.json'), JSON.stringify({ schema: 'device-returns@1', format: 2, jobs: [{ outcome: 'effective', rows: [{ item: autoid(0), verdict: 'no_verdict' }] }] }));
-  await assert.rejects(ask(), /returns-1.*是升级前的包下载的上机返还/, 'alone, the older download is refused as before');
+  await assert.rejects(ask(), /returns-1.*是升级前的包下载的测试执行返还/, 'alone, the older download is refused as before');
   returns('returns-2', [{ item: autoid(0), verdict: 'pass' }]);
   const now = (await ask()).state!.returns;
   assert.deepEqual([now.done, now.all_passed, now.dir], ['returns-2', true, 'returns-3']);

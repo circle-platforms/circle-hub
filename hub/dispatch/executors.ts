@@ -250,7 +250,7 @@ export class ExecutorRegistry {
       const entries:Record<string,string>={};
       for(const source of await this.internalSources()) {
         const resolved=await this.get(source.id,variables);
-        if(!resolved)throw new Error('执行器登记在取快照时改变；请管理员核对配置后重开运行');
+        if(!resolved)throw new Error('执行器登记在取快照时改变；请管理员检查配置后重开运行');
         const object=await this.records.objects.put(canonicalBytes(resolved.definition),'application/json');
         if(object.sha256!==resolved.resolved_digest)throw new Error('执行器规范摘要不一致；请管理员检查对象库后重开运行');
         entries[resolved.id]=object.sha256;
@@ -295,12 +295,12 @@ export class ExecutorRegistry {
       }
       const candidates = [...configurations.values()];
       const matching = candidates.filter(row => row.manifest !== null);
-      if (!matching.length && unresolved) return {code:'SOURCE_READ_FAILED',path:'/booking/run',message:'本次预订没有可用的执行器登记',fix:'请管理员核对执行器登记'};
+      if (!matching.length && unresolved) return {code:'SOURCE_READ_FAILED',path:'/booking/run',message:'本次预订没有可用的执行器登记',fix:'请管理员检查执行器登记'};
       return matching.length ? matching : candidates;
     }
     async list(by: Principal): Promise<RegisteredExecutor[]> { const sources = await this.sources(by); const entries = await Promise.all(sources.map(e => this.get(e.id))); return entries.filter((e): e is RegisteredExecutor => e !== null); }
     async material(id: string, definition: ExecutorDefinition) { const current = await this.readSource(id); if (!current?.source.enabled)
-        throw new ExecutorAccessError('执行器已禁用或不可用；未发请求', '管理员核对源定义并用 executor update 启用后重做原操作'); const name = definition.credential ? secretNameOf(definition.credential) : null; if (!name)
+        throw new ExecutorAccessError('执行器已禁用或不可用；未发请求', '管理员检查源定义并用 executor update 启用后重做原操作'); const name = definition.credential ? secretNameOf(definition.credential) : null; if (!name)
         throw new ExecutorCredentialError(id); try {
         const [m] = await this.records.variables.readSecrets([{ name }]);
         if (m.metadata.digest_rule !== 'plain')
@@ -318,13 +318,13 @@ export class ExecutorRegistry {
     }
     catch(error) {
         if(error instanceof VariableInputError)throw new Error(error.message);
-        throw new Error('执行器源定义无效；核对结构和引用的位置');
+        throw new Error('执行器源定义无效；检查结构和引用的位置');
     } if (!parsed.success)
-        throw new Error('执行器源定义无效：核对端点、固定 CA、引用位置、调用和必需字段'); let bytes: Uint8Array; try {
+        throw new Error('执行器源定义无效：检查端点、固定 CA、引用位置、调用和必需字段'); let bytes: Uint8Array; try {
         bytes = canonicalBytes(maskReferences(parsed.data, () => null));
     }
     catch {
-        throw new Error('执行器源定义不是可规范化的 JSON；核对结构和取值');
+        throw new Error('执行器源定义不是可规范化的 JSON；检查结构和取值');
     } if (scanForCredentials(bytes).findings.length)
         throw new Error('执行器定义不能含凭据原文；请使用 credential 密钥引用'); return structuredClone(parsed.data); }
     private async configure(by: Principal, source: ExecutorSource, migration?: SecretWrite, guard?: UpdateGuard, name?:string, note?: string): Promise<RegisteredExecutor> {

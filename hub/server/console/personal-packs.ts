@@ -32,7 +32,7 @@ export async function personalPublishPage(ctx:PageContext,staging:PackStaging):P
  if(!ctx.deps.registry?.personal)return neutralPage(ctx);
  const stages=staging.list(ctx.principal.id).filter(stage=>stage.space===ctx.principal.id),selected=ctx.url.searchParams.get('stage'),stage=stages.find(stage=>stage.id===selected);
  if(selected&&!stage)return neutralPage(ctx);
- const upload=box({title:'上传',hint:'上传含 pack.json 的 zip；校验通过后暂存 30 分钟，确认发布时再校验一次。我的内容不能请求团队资源、租约或外部操作。'},personalPackForm(ctx,'stage',field('工作流或技能的 zip',html`<input type="file" name="archive" accept=".zip,application/zip" required>`),'上传并校验',true));
+ const upload=box({title:'上传',hint:'上传含 pack.json 的 zip；校验通过后暂存 30 分钟，确认发布时再校验一次。我的内容不能请求团队资源、租约或外部操作。'},personalPackForm(ctx,'stage',field('工作流或 skill的 zip',html`<input type="file" name="archive" accept=".zip,application/zip" required>`),'上传并校验',true));
  const waiting=stages.length===0?'':box({title:'等待发布',meta:`${count(stages.length)} 个`},rowList(stages.map(item=>{const id=html`<input type="hidden" name="stage" value="${item.id}">`;
   return foldedRow({title:item.pack,facts:[`版本 ${item.version}`,html`暂存到 ${when(new Date(item.expires).toISOString())}`],open:item.id===selected,more:html`<div class="${BASE.actions}">${personalPackForm(ctx,'publish',id,'确认发布')}${personalPackForm(ctx,'discard',id,'放弃')}</div>`});}),{label:'等待发布',lined:true,flush:true}),{flush:true});
  return {status:200,body:page(ctx.chrome(`发布我的${uiLabelOf('pack_kind','workflow')}或${uiLabelOf('pack_kind','skill')}`,{active:'workflows',crumbs:[{href:PACK_PLACES.workflow.path,label:PACK_PLACES.workflow.title}],hint:'发布后只有本人可用，之后可以分享给成员；管理员没有默认读权。'}),pageLayout(html`<div class="hub-column">${waiting}${upload}</div>`,{inspector:null}))};

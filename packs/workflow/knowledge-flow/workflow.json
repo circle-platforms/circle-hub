@@ -14,7 +14,7 @@
     {
       "slot": "originals",
       "role": "expected",
-      "description": "可选：定义和切片所依据的原件（src:<sha256>），绑在这里，运行里引用原话时 Hub 按原件核对",
+      "description": "可选：定义和切片所依据的原件（src:<sha256>），绑在这里，运行里引用原话时 Hub 按原件验证",
       "accepts": [
         "text/plain",
         "text/markdown",

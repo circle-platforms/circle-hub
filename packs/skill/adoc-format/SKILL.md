@@ -1,6 +1,6 @@
 ---
 name: adoc-format
-description: 按固定修订号遍历 AsciiDoc 书籍目录并列出全部来源时使用：不解析正文或按产品命名规则猜测，目录写法由产品包声明。
+description: Walk AsciiDoc book directories at a pinned SVN revision and list every child directory and adoc source file using the product pack's declared layout, without parsing body text or guessing product naming rules. Triggers on Chinese phrases like “遍历 adoc 手册目录”, “按固定修订号列出 AsciiDoc 书籍来源”, or “检查手册目录布局”.
 ---
 
 # AsciiDoc 格式目录读取

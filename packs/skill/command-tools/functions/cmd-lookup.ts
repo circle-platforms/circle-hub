@@ -205,14 +205,14 @@ function missLines(source: LookupSource, index: Index, kind: 'param' | 'heads', 
   }
   const missing = index.drift.get(shown) ?? [];
   if (missing.length > 0) {
-    out.push('# 手册有以它为签名行的段落，命令树没有这条命令（核对命令以锁定命令树为准，手册签名行不能代替）：');
+    out.push('# 手册有以它为签名行的段落，命令树没有这条命令（检查命令以锁定命令树为准，手册签名行不能代替）：');
     for (const located of missing.slice(0, 3)) out.push(...blockLines(source, located.node, [located.entry]));
   }
   if (same.length > 0) {
     out.push('# 词相同、顺序不同或多一个词的命令头（命令树里原样记载，不是推荐）：');
     for (const head of same) out.push(`  ${syntaxOf(head.def)}`);
   }
-  out.push("# 下一步：--heads '<命令词前缀>' 列出某个前缀下的命令头；--param '<完整命令词>' 看定义、手册原文窗和逆操作。");
+  out.push("# 下一步：--heads '<命令词前缀>' 列出某个前缀下的命令头；--param '<完整命令词>' 看定义、手册原文窗和撤销命令。");
   out.push(`# 上限：下一词最多列 ${LOOKUP_BOUNDS.nextWords} 个，分支下的命令头最多列 ${LOOKUP_BOUNDS.branchHeads} 条；本次没有截断。`);
   return out;
 }
@@ -267,16 +267,16 @@ function leftOut(source: LookupSource, what: string, all: readonly Located[], cu
 
 function policyLines(source: LookupSource, head: { node: Row; def: Row; words: string[] }): string[] {
   const raw = source.run.command_policy;
-  if (raw === undefined || raw === null) return ['# run.json 里没有产品声明的命令规则（command_policy），不列逆操作和只读命令。'];
+  if (raw === undefined || raw === null) return ['# run.json 里没有产品声明的命令规则（command_policy），不列撤销命令和只读命令。'];
   const policy: CommandPolicy | null = readCommandPolicy(raw);
-  if (policy === null) return ['# run.json 的 command_policy 读不出来（不符合 command-policy@1），不列逆操作和只读命令；只按命令树本身核对语法与定义。'];
+  if (policy === null) return ['# run.json 的 command_policy 读不出来（不符合 command-policy@1），不列撤销命令和只读命令；只按命令树本身检查语法与定义。'];
   const pairs = policy.inverse_alternatives ?? [];
   const out = [`# 产品声明的命令规则（command_policy）：只读前缀 ${policy.read_only.join('、') || '无'}；互逆取值 ${pairs.map((pair) => pair.join('/')).join('、') || '无'}。`];
   const path = String(head.node.path), line = head.words.join(' '), readOnly = policy.read_only.find((prefix) => within(path, prefix));
   const levels = outsideConfigurationLevels(policy, path, head.def);
   for (const secret of policy.credentials ?? []) if (within(path, secret.command_prefix)) out.push(`# 口令位：这条命令的第 ${secret.parameter + 1} 个参数是产品声明的口令位（依据：${secret.source}），带这个参数的命令不发到设备。`);
   if (readOnly !== undefined) out.push(`# 这条命令在产品声明的只读前缀 ${readOnly} 下。`);
-  else if (levels !== null) out.push(`# 这条命令的级别 ${levels.join('、')} 不在产品声明的配置级别里，不需要逆操作。`);
+  else if (levels !== null) out.push(`# 这条命令的级别 ${levels.join('、')} 不在产品声明的配置级别里，不需要撤销命令。`);
   else {
     const siblings = alternativeLines(policy, [line]);
     for (const sibling of siblings) {
@@ -284,17 +284,17 @@ function policyLines(source: LookupSource, head: { node: Row; def: Row; words: s
       const pair = pairs.find((candidate) => candidate.includes(swapped) && head.words.some((w) => candidate.includes(w)));
       const label = `产品声明的互逆取值 ${pair === undefined ? swapped : pair.join('/')}`;
       const partner = headAt(source.tree, sibling);
-      if (partner === null) out.push(`# 逆操作（${label}）：同级的另一条命令 ${sibling} 不在锁定命令树里。`);
-      else out.push(`# 逆操作（${label}：同级的另一条命令 ${sibling}）：`, ...blockLines(source, partner.node, [partner.def]));
+      if (partner === null) out.push(`# 撤销命令（${label}）：同级的另一条命令 ${sibling} 不在锁定命令树里。`);
+      else out.push(`# 撤销命令（${label}：同级的另一条命令 ${sibling}）：`, ...blockLines(source, partner.node, [partner.def]));
     }
     if (siblings.length === 0) {
       const inverse = inverseLine(policy, line), target = inverse === null ? null : headAt(source.tree, inverse);
-      if (inverse === null) out.push('# 逆操作：产品没有为这条命令声明唯一的逆操作规则。');
-      else if (target === null) out.push(`# 逆操作（产品规则：${inverse}）：按这条规则算出的这条命令不在锁定命令树里。`);
-      else out.push(`# 逆操作（产品规则：${inverse}）：`, ...blockLines(source, target.node, [target.def]));
+      if (inverse === null) out.push('# 撤销命令：产品没有为这条命令声明唯一的撤销命令规则。');
+      else if (target === null) out.push(`# 撤销命令（产品规则：${inverse}）：按这条规则算出的这条命令不在锁定命令树里。`);
+      else out.push(`# 撤销命令（产品规则：${inverse}）：`, ...blockLines(source, target.node, [target.def]));
     }
     const enumerated = ((Array.isArray(head.def.data.signatures) ? head.def.data.signatures : []) as Row[]).some((sig) => isRecord(sig) && Array.isArray(sig.params) && (sig.params as Row[]).some((p) => isRecord(p) && Array.isArray(p.values) && p.values.some((v: unknown) => pairs.some((pair) => pair.includes(String(v))))));
-    if (siblings.length > 0 || enumerated) out.push('# 核验认逆操作的顺序：命令的枚举参数取了互逆取值之一时，逆操作是同一条命令取另一个值；命令的末词是互逆取值之一、同级又有另一个取值的命令时，逆操作是那条同级命令；都不是时按前缀规则。');
+    if (siblings.length > 0 || enumerated) out.push('# 校验认撤销命令的顺序：命令的枚举参数取了互逆取值之一时，撤销命令是同一条命令取另一个值；命令的末词是互逆取值之一、同级又有另一个取值的命令时，撤销命令是那条同级命令；都不是时按前缀规则。');
   }
   for (const conf of policy.confirmations ?? []) if (within(path, conf.command_prefix)) out.push(`# 确认提示（产品声明）：提示符 ${conf.prompt}，应答 ${conf.answer}。`);
   return out;
@@ -310,7 +310,7 @@ function uncheckedLines(def: Row): string[] {
       found.set(String(param.name), values);
     }
   }
-  return [...found].map(([name, values]) => `# 参数 ${name} 带有命令树没有解读的约束${values.length ? `（写法 ${values.join('、')}）` : ''}，这一项不由命令树核对。`);
+  return [...found].map(([name, values]) => `# 参数 ${name} 带有命令树没有解读的约束${values.length ? `（写法 ${values.join('、')}）` : ''}，这一项不由命令树检查。`);
 }
 
 const PROMPT = /^\s*[\w.-]+(?:\([\w.-]*\))?[#>]\s*/u;
@@ -366,7 +366,7 @@ function signatureParamLines(def: Row): string[] {
 
 function valueDomainLines(source: LookupSource, head: string): string[] {
   const claims = readValueDomainClaims(source.run.value_domains ?? []).filter((c) => c.commands.includes(head));
-  return claims.length ? [`# 参数取值限制（value_domains，共 ${claims.length} 条）：`, ...claims.flatMap((c) => [`# · 参数 ${c.parameter}：${c.rules.map((r) => RULE_LABELS[r.kind](r)).join('；')}`, `· 引用 ${c.reference}`, c.row])] : [];
+  return claims.length ? [`# 参数取值限制（value_domains，共 ${claims.length} 条）：`, ...claims.flatMap((c) => [`# · 参数 ${c.parameter}：${c.rules.map((r) => RULE_LABELS[r.kind](r)).join('；')}`, `${ENTRY_HEADING}${c.reference}`, c.row])] : [];
 }
 
 export function lookupParam(source: LookupSource, query: string): string {
@@ -378,7 +378,7 @@ export function lookupParam(source: LookupSource, query: string): string {
   const headWords = words.slice(0, found.depth), head = headWords.join(' '), def = definitionsOf(found.node)[0]!;
   const signatures = (found.node.entries as Row[]).filter((e) => formOf(e) === 'signature').map((e) => ({ entry: e, at: sourceLines(e as EntryText) })).sort((a, b) => (a.at === null ? 1 : b.at === null ? -1 : a.at.source < b.at.source ? -1 : a.at.source > b.at.source ? 1 : a.at.from - b.at.from));
   const cuts: string[] = [];
-  const out: string[] = [`# 命令 ${head}：锁定命令树里有这条命令；下面是它的定义、手册原文窗、逆操作和示例。`, '# 条目写法同 knowledge/*.txt：标注行下面到下一个标注行或「# 」行之前是原文，引用照抄标注。'];
+  const out: string[] = [`# 命令 ${head}：锁定命令树里有这条命令；下面是它的定义、手册原文窗、撤销命令和示例。`, '# 条目写法同 knowledge/*.txt：标注行下面到下一个标注行或“# ”行之前是原文，引用照抄标注。'];
   const rest = tokens.slice(found.depth);
   if (rest.length > 0) {
     const next = rest[0]!, below = childNames(found.node), given = `其余 ${rest.length} 个词（${rest.map((t) => t.raw).join(' ')}）`;
@@ -446,7 +446,7 @@ export function lookupHeads(source: LookupSource, prefix: string): string {
   const out: string[] = [heads.length === 0 ? `# 命令树里 ${owner} 之下没有命令头（只有分支）。` : `# 命令头 ${owner}：命令树里共 ${heads.length} 条，${heads.length > shown.length ? `显示前 ${shown.length} 条` : '全部显示'}（含它自己的定义，按命令树顺序）。`];
   for (const head of shown) out.push(syntaxOf(head.def));
   if (heads.length > shown.length) out.push(`# 还有 ${heads.length - shown.length} 条没有列出：用更长的前缀缩小，例如 --heads '${owner} <下一词>'。`);
-  out.push(...nextWordsLines(source.tree, node, owner, { counts: true }), "# 看某条命令的定义、手册原文窗和逆操作：--param '<完整命令词>'。", `# 上限：最多列 ${LOOKUP_BOUNDS.heads} 条命令头；${cuts.length === 0 ? '本次没有截断' : `本次截断：${cuts.join('；')}`}。`);
+  out.push(...nextWordsLines(source.tree, node, owner, { counts: true }), "# 看某条命令的定义、手册原文窗和撤销命令：--param '<完整命令词>'。", `# 上限：最多列 ${LOOKUP_BOUNDS.heads} 条命令头；${cuts.length === 0 ? '本次没有截断' : `本次截断：${cuts.join('；')}`}。`);
   return `${out.join('\n')}\n`;
 }
 
@@ -502,7 +502,7 @@ function outsideConfigurationLevels(policy: CommandPolicy, path: string, def: Ro
 
 function resolveUndo(tree: LockedTree, policy: CommandPolicy | null, path: string, headWords: string[], def: Row, line: string, readOnly: boolean | null, access: string | null = null): VerifyCommandResult['undo'] {
   if (readOnly === true) return { kind: 'none_needed', candidates: [], note: '命中产品声明的只读前缀' };
-  if (policy === null) return { kind: 'unknown', candidates: [], note: '缺少有效 command_policy，无法确定逆操作' };
+  if (policy === null) return { kind: 'unknown', candidates: [], note: '缺少有效 command_policy，无法确定撤销命令' };
   if (access !== null && !writesConfiguration(policy, path, access)) return { kind: 'none_needed', candidates: [], note: `命令级别 ${access} 不在产品声明的配置级别里` };
   const pairs = policy.inverse_alternatives ?? [];
   const headLine = headWords.join(' ');
@@ -525,11 +525,11 @@ function resolveUndo(tree: LockedTree, policy: CommandPolicy | null, path: strin
     return { kind: 'inverse_rule', candidates: [{ line: inverse, in_tree: target !== null, reference: target ? String(target.def.reference) : null }] };
   }
   void path;
-  return { kind: 'unknown', candidates: [], note: '产品未声明对应逆操作规则' };
+  return { kind: 'unknown', candidates: [], note: '产品未声明对应撤销命令规则' };
 }
 
 export function verifyCommands(source: LookupSource, lines: readonly string[]): VerifyCommandResult[] {
-  if (lines.length === 0) throw new CallFailure('invalid_parameters', '待核验命令列表是空的', '至少提供一条待核验命令后重试');
+  if (lines.length === 0) throw new CallFailure('invalid_parameters', '待检查命令列表是空的', '至少提供一条待检查命令后重试');
   const index = indexOf(source.tree);
   const policy = readCommandPolicy(source.run.command_policy);
   const claims = readValueDomainClaims(source.run.value_domains ?? []);
@@ -585,11 +585,11 @@ export function formatVerifyReport(results: readonly VerifyCommandResult[]): str
   const out: string[] = [];
   for (const row of results) {
     if (row.matched) {
-      const undoText = row.undo.kind === 'none_needed' ? (row.read_only === true ? '只读无需逆操作' : `无需逆操作（${row.undo.note ?? ''}）`) : row.undo.candidates.length ? `逆操作：${row.undo.candidates.map((c) => `${c.line}${c.in_tree ? '' : '（不在命令树内）'}`).join(' / ')}` : `逆操作未知（${row.undo.note ?? '无规则'}）`;
-      out.push(`# 核对正确：${row.line}`, `  路径：${row.path}；${undoText}；引用：${row.references.join('、')}`);
+      const undoText = row.undo.kind === 'none_needed' ? (row.read_only === true ? '只读无需撤销命令' : `无需撤销命令（${row.undo.note ?? ''}）`) : row.undo.candidates.length ? `撤销命令：${row.undo.candidates.map((c) => `${c.line}${c.in_tree ? '' : '（不在命令树内）'}`).join(' / ')}` : `撤销命令未知（${row.undo.note ?? '无规则'}）`;
+      out.push(`# 检查通过：${row.line}`, `  路径：${row.path}；${undoText}；引用：${row.references.join('、')}`);
       for (const conf of row.confirmations) out.push(`  确认提示：${conf.prompt} -> ${conf.answer}`);
     } else {
-      out.push(`# 核对未通过（${row.status}）：${row.line}`, `  事实：${row.diagnostic ?? '未通过命令树校验'}`);
+      out.push(`# 检查未通过（${row.status}）：${row.line}`, `  事实：${row.diagnostic ?? '未通过命令树校验'}`);
     }
   }
   return `${out.join('\n')}\n`;
@@ -618,7 +618,7 @@ export interface CommandQaOutput {
 }
 
 const INLINE_PROVENANCE_TAG = /\s*\[(?:src|tree|rec):[0-9a-f]{64}[^\]]*\]/g;
-const HEADING_PROVENANCE_LINE = /^· 引用 (?:tree|src|rec):[0-9a-f]{64}[^\n]*\n?/gm;
+const HEADING_PROVENANCE_LINE = /^· (?:Ref|引用) (?:tree|src|rec):[0-9a-f]{64}[^\n]*\n?/gm;
 const VERIFY_CITATION_TAIL = /；引用：(?:(?:tree|src):[0-9a-f]{64}[^；\n]*、?)+/g;
 
 /** Remove inline provenance tags for clean member-facing responses while keeping full refs separately. */
@@ -651,7 +651,7 @@ export function buildDualTrackAnswer(input: {
   const scopeDesc = input.searchedScope.sources.length > 0 ? input.searchedScope.sources.join('、') : '当前锁定知识树与手册';
   if (input.evidenceStatus === 'not_in_manual') {
     const ver = input.versionLabel?.trim() || `当前锁定版本（${input.searchedScope.tree_root.slice(0, 12)}）`;
-    const disclosure_rule = `${ver} 的现有手册和命令树里没有写这个问题（已检索：${scopeDesc}）。禁止凭经验猜测或编造未在命令树与手册中出现的命令或参数。`;
+    const disclosure_rule = `${ver} 的现有手册和命令树里没有写这个问题（已检索：${scopeDesc}）。不能凭经验猜测或编造未在命令树与手册中出现的命令或参数。`;
     return {
       member_text: `${disclosure_rule}\n\n${clean}`.trim(),
       provenance_refs,
@@ -691,9 +691,9 @@ function extractTextCitations(text: string): CommandQaOutput['references'] {
   let section: 'default' | 'inverse' | 'value_domain' = 'default';
   for (const line of text.split('\n')) {
     if (line.startsWith('# 参数取值限制')) section = 'value_domain';
-    else if (line.startsWith('# 逆操作')) section = 'inverse';
+    else if (line.startsWith('# 撤销命令') || line.startsWith('# 逆操作')) section = 'inverse';
     else if (line.startsWith('# 手册')) section = 'default';
-    const tree = /^· 引用 ((?:tree|src):[0-9a-f]{64}\S+)/.exec(line)?.[1];
+    const tree = /^· (?:Ref|引用) ((?:tree|src):[0-9a-f]{64}\S+)/.exec(line)?.[1];
     if (tree && !seen.has(tree)) {
       seen.add(tree);
       out.push({ reference: tree, kind: section === 'value_domain' ? 'value_domain' : section === 'inverse' ? 'inverse' : tree.includes('/commands/') ? 'definition' : 'manual' });

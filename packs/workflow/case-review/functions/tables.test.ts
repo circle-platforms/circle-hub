@@ -74,10 +74,10 @@ describe('the core tables', () => {
       assert.ok(t.description !== undefined && HAN.test(t.description), name);
       if ((t.tier ?? 'blocking') !== 'blocking') continue;
       assert.ok(t.basis !== undefined && HAN.test(t.basis), `${name} is blocking without a basis`);
-      const named = /^要求项 ([a-z_]+)：/.exec(t.basis);
+      const named = /^要求 ([a-z_]+)：/.exec(t.basis);
       assert.ok(named && requirements.has(named[1]), `${name}: the basis names a requirement of the brief (${t.basis.slice(0, 20)})`);
     }
-    assert.match((table('structure.json') as { basis: string }).basis, /^要求项 literal：/);
+    assert.match((table('structure.json') as { basis: string }).basis, /^要求 literal：/);
   });
 
   it('keep the scan of the case texts advisory and the catalog requirement on the commands the findings cite', () => {
@@ -87,7 +87,7 @@ describe('the core tables', () => {
     assert.equal(scan.negative.tier, 'advisory');
     const claims = table('command-claims.json') as { tier: string; basis: string; claims: { select: string }; commands?: unknown };
     assert.equal(claims.tier, 'blocking');
-    assert.match(claims.basis, /^要求项 catalog：/);
+    assert.match(claims.basis, /^要求 catalog：/);
     assert.equal(claims.claims.select, '$.claims[*]');
     assert.equal(claims.commands, undefined);
     const cited = table('cited-commands.json') as { tier: string; required: boolean; commands: string[]; claims?: unknown; negative: { tier: string; expect: string[] } };

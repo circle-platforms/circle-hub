@@ -142,7 +142,7 @@ export function unavailable(): ProtocolError {
 }
 
 /** The fixes for a knowledge root a caller cannot read, the same in get_nodes and resolve_reference. */
-export const ROOT_ABSENT_FIX = '核对知识根；知识根来自运行或 get_nodes';
+export const ROOT_ABSENT_FIX = '检查知识根；知识根来自运行或 get_nodes';
 export const ROOT_FORBIDDEN_FIX = '请联系管理员为该账户分配绑定这条产品线的工作流；或改读这次运行锁定的构建的手册和命令树';
 
 /** Not found or no permission (D05 R[3], decision 112): `what` as the caller wrote it, e.g. "运行 run_…". */
@@ -150,7 +150,7 @@ export function missingObject(exists: boolean, what: string, fix?: string): Prot
   const gap = /[\x21-\x7e]$/.test(what) ? ' ' : '';
   return exists
     ? { code: 'SOURCE_NOT_PERMITTED', message: `${what}${gap}存在，你没有读取权限`, fix: fix ?? PROTOCOL_CODES.SOURCE_NOT_PERMITTED.fix }
-    : { code: 'SOURCE_ABSENT', message: `Hub 里没有${what}`, fix: fix ?? '核对写法；运行号来自 start_run，知识根来自运行或 get_nodes' };
+    : { code: 'SOURCE_ABSENT', message: `Hub 里没有${what}`, fix: fix ?? '检查写法；运行号来自 start_run，知识根来自运行或 get_nodes' };
 }
 
 /** RFC 6901 JSON Pointer of a zod issue path. */
@@ -691,7 +691,7 @@ const listTaskPacks: Handler = async (deps, call, args) => {
     const detail = await deps.runs.getRun(call.principal, run);
     if (!detail) {
       const stored = await deps.records.store.find({key:'runs.id',value:run,kind:'run',limit:1});
-      if (!stored.items.length) return { answer: errorAnswer('list_task_packs', [{...missingObject(false,`预订运行 ${run}`,'请核对预订编号；编号没有写错时重新预订一次，按那次返回结果里的说明处理'),path:'/booking/run'}]) };
+      if (!stored.items.length) return { answer: errorAnswer('list_task_packs', [{...missingObject(false,`预订运行 ${run}`,'请检查预订编号；编号没有写错时重新预订一次，按那次返回结果里的说明处理'),path:'/booking/run'}]) };
     }
     if (!detail || detail.run.runner !== call.principal.id) {
       call.context.adminNote(`预订 ${run} 存在，当前账户 ${call.principal.id} 未取得本人持有的运行记录`);
@@ -949,7 +949,7 @@ async function storedResult(deps: ServerDeps, call: ToolCall, answer: Answer): P
     if(attempt===1)await new Promise(resolve=>setTimeout(resolve,50));
   }
   const next=new Date((deps.now?.()??new Date()).getTime()+1000).toISOString();
-  if(Array.isArray(answer.errors))answer.errors=[...answer.errors,{code:'SOURCE_RETRYABLE',message:`缺少已存结果的记录引用（提交 ${result.submission}）；两次查询均未取到，下一次重读时间 ${next}`,fix:`到控制台 /console/runs/${result.run} 按提交 ${result.submission} 查看结果；仍缺时请管理员核对结果记录与索引，恢复后重交同一提交读取当前结果`,path:'/result'}];
+  if(Array.isArray(answer.errors))answer.errors=[...answer.errors,{code:'SOURCE_RETRYABLE',message:`缺少已存结果的记录引用（提交 ${result.submission}）；两次查询均未取到，下一次重读时间 ${next}`,fix:`到控制台 /console/runs/${result.run} 按提交 ${result.submission} 查看结果；仍缺时请管理员检查结果记录与索引，恢复后重新提交同一提交读取当前结果`,path:'/result'}];
   return null;
 }
 
@@ -964,7 +964,7 @@ async function searchBases(deps: ServerDeps, call: ToolCall, words: string, scop
     return await flows.search(call.principal, words, scope);
   } catch (error) {
     call.context.adminNote(`the knowledge bases were not searched: ${describeError(error)}`.slice(0, 1000));
-    return { matches: [], warnings: [{ code: 'SOURCE_UNAVAILABLE', path: '/', message: '自建知识库这次没能检索；未检索该范围', fix: '稍后从第一页重试；仍不可用时请管理员核对记录' }] };
+    return { matches: [], warnings: [{ code: 'SOURCE_UNAVAILABLE', path: '/', message: '自建知识库这次没能检索；未检索该范围', fix: '稍后从第一页重试；仍不可用时请管理员检查记录' }] };
   }
 }
 
@@ -1013,17 +1013,17 @@ const getNodes: Handler = async (deps, call, args) => {
       if(cached){
         const restored=await recoverRead(deps,call.principal,original,cached.answer,trace,cached.at);
         if(restored){const {trace:_trace,...answer}=restored;const originalInput=GetNodesInput.safeParse(original);return {answer,text:{cursor:originalInput.success&&originalInput.data.cursor?originalInput.data.cursor:null}};}
-        status.missing='暂存的原回答未能按当前权限或来源状态核对';status.next_action='请管理员核对来源、权限和凭据状态；也可按当前权限重读原引用或路径';
+        status.missing='暂存的原回答未能按当前权限或来源状态检查';status.next_action='请管理员检查来源、权限和凭据状态；也可按当前权限重读原引用或路径';
       }
     }
     return {answer:{call_result:'ok',errors:[],call_status:status}};
   }
   if(input.pack!==undefined){
-    if(input.run!==undefined||input.search!==undefined||input.reference!==undefined||input.root!==undefined||input.paths!==undefined||input.depth!==undefined||input.space!==undefined||input.scope!==undefined)return {answer:errorAnswer('get_nodes',[violation('get_nodes','/pack','读取工作流或通用技能文件时只给 pack、pack_space、file 与 cursor')])};
+    if(input.run!==undefined||input.search!==undefined||input.reference!==undefined||input.root!==undefined||input.paths!==undefined||input.depth!==undefined||input.space!==undefined||input.scope!==undefined)return {answer:errorAnswer('get_nodes',[violation('get_nodes','/pack','读取工作流或通用 skill 文件时只给 pack、pack_space、file 与 cursor')])};
     const space=input.pack_space??'team';
     const bundled = space === 'team' ? findBundledSkill(input.pack) : null;
     if (bundled !== null) {
-      if (input.cursor !== undefined) return { answer: errorAnswer('get_nodes', [violation('get_nodes', '/cursor', '内置技能文件一次读完')]) };
+      if (input.cursor !== undefined) return { answer: errorAnswer('get_nodes', [violation('get_nodes', '/cursor', '内置 skill 文件一次读完')]) };
       const skill_file = bundled.readFile(input.file);
       return skill_file === null
         ? { answer: errorAnswer('get_nodes', [unavailable()]) }
@@ -1071,7 +1071,7 @@ const getNodes: Handler = async (deps, call, args) => {
     const existence = await recordExistence(deps.records.store, call.principal.id, found.items[0] ?? null);
     if (existence === 'neutral') return unavailable();
     const exists = existence === 'exists';
-    return missingObject(exists, `运行 ${run}`, exists ? '读你自己的运行，或请这个运行的运行者分享给你' : '核对运行号；运行号来自 start_run 的回答');
+    return missingObject(exists, `运行 ${run}`, exists ? '读你自己的运行，或请这个运行的运行者分享给你' : '检查运行号；运行号来自 start_run 的回答');
   };
   if (input.reference !== undefined) {
     // A cursor goes with the reference it pages (TextContext.cursor); a subtree read never mixes in.
@@ -1211,7 +1211,7 @@ async function readReference(deps: ServerDeps, call: ToolCall, reference: string
   const spaceVersion=parsed.scheme==='tree'&&parsed.entry&&deps.knowledge.spaces?await deps.knowledge.spaces.version(parsed.root):null;
   const spaceEntry=spaceVersion&&parsed.scheme==='tree'&&parsed.entry?await deps.knowledge.spaces!.entry(call.principal,parsed.root,parsed.path,parsed.entry):null;
   if(spaceVersion&&parsed.scheme==='tree'&&!spaceEntry&&!spaceVersion.body.products.some(m=>parsed.path===m.path||parsed.path.startsWith(m.path+'/')))return {answer:errorAnswer('get_nodes',[unavailable()])};
-  const spaceNote=spaceEntry?'状态 '+labelOf('knowledge_entry_status',spaceEntry.row.status)+(spaceEntry.grounds_withdrawn.length||spaceEntry.grounds_withdrawn_hidden_count?'；'+labelOf('validity_status','grounds_withdrawn'):'')+(spaceEntry.grounds_withdrawn_hidden_count?`；另有 ${spaceEntry.grounds_withdrawn_hidden_count} 项依据不可读取`:'')+(spaceEntry.body.grounds.length?'；已逐条核对引文与路径':'；未提供依据，内容未核验'):null;
+  const spaceNote=spaceEntry?'状态 '+labelOf('knowledge_entry_status',spaceEntry.row.status)+(spaceEntry.grounds_withdrawn.length||spaceEntry.grounds_withdrawn_hidden_count?'；'+labelOf('validity_status','grounds_withdrawn'):'')+(spaceEntry.grounds_withdrawn_hidden_count?`；另有 ${spaceEntry.grounds_withdrawn_hidden_count} 项依据不可读取`:'')+(spaceEntry.body.grounds.length?'；已逐条检查引文与路径':'；未提供依据，内容未核验'):null;
   const recordView=parsed.scheme==='rec'?await deps.records.store.get(parsed.record):null;
   const resultView=recordView?.kind==='validation_result'&&deps.runs.resultState?await deps.runs.resultState(call.principal,recordView.body as import('../../contracts/src/validation.ts').ValidationResult):null;
   // A stored result is read by its reference alone, without the run: its words are those of the workflow of the run it belongs to

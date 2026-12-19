@@ -38,7 +38,7 @@
     },
     {
       "name": "bare_ids",
-      "description": "没有标明类型、也分不出范围的编号怎么读：both（默认，需求和缺陷都读；两种分开编号，都存在时其中一种可能与文档无关，引用前先核对记录的标题；不存在的那种记为不可用）、story、bug、skip（不读）",
+      "description": "没有标明类型、也分不出范围的编号怎么读：both（默认，需求和缺陷都读；两种分开编号，都存在时其中一种可能与文档无关，引用前先检查记录的标题；不存在的那种记为不可用）、story、bug、skip（不读）",
       "required": false,
       "schema": { "enum": ["both", "story", "bug", "skip"] }
     },
@@ -103,7 +103,7 @@
     },
     {
       "name": "slice",
-      "description": "按用例顺序只评审一段：{\"from\": 起, \"to\": 止}，从 1 数，含两端，一段至多 100 个；和 block 一起写时在那个子树里数。分组太大、没有更小的分组或用例不在分组下时用它分段，各段合起来覆盖全部用例",
+      "description": "按用例顺序只评审一段：{\"from\": 起, \"to\": 止}，从 1 数，含两端，一段最多 100 个；和 block 一起写时在那个子树里数。分组太大、没有更小的分组或用例不在分组下时用它分段，各段合起来覆盖全部用例",
       "required": false,
       "schema": {
         "type": "object",
@@ -115,7 +115,7 @@
   ],
   "product": { "catalogs": ["commands@1"] },
   "subject": "subject",
-  "item_label": "原始用例",
+  "item_label": "测试用例",
   "projection": { "module": "functions/projection.ts" },
   "expected_sources": { "module": "functions/expected.ts" }
 }

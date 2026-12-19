@@ -79,7 +79,7 @@ export class PgMemberDeletions {
   if(requested!==undefined&&requested!==null){
    const clean=requested.trim();
    if(!UserId.safeParse(clean).success)throw new ConflictError('接收交接的管理员编号格式不对');
-   if(clean===member)throw new ConflictError('不能将权限和资产交接给正在删除的成员自己');
+   if(clean===member)throw new ConflictError('不能将权限和资产交接给正在删除的用户自己');
    const row=(await this.db.query('SELECT id,name,role,disabled,deleted_at FROM users WHERE id=$1'+(tx?' FOR SHARE':''),[clean],tx)).rows[0];
    if(!row||row.deleted_at||row.disabled||row.role!==PermissionRoleSchema.enum.admin)throw new ConflictError('指定的接收人必须是启用中的管理员');
    return {id:String(row.id),name:String(row.name),source:'explicit'};
@@ -115,13 +115,13 @@ export class PgMemberDeletions {
  async #preview(member:string,tx?:Transaction):Promise<MemberDeletionPreview>{
   const user=(await this.db.query('SELECT * FROM users WHERE id=$1',[member],tx)).rows[0];if(!user||user.deleted_at)throw new AccessError('对象不存在或无权读取');
   if(user.role===PermissionRoleSchema.enum.admin&&!user.disabled&&!(await this.db.query('SELECT 1 FROM users WHERE role=$1 AND NOT disabled AND id<>$2',[PermissionRoleSchema.enum.admin,member],tx)).rowCount)throw new ConflictError('至少须保留一名启用的管理员');
-  if((await this.db.query("SELECT 1 FROM records r JOIN record_index i ON i.digest=r.digest AND i.key='personal.pack.owner' WHERE r.kind='personal_pack_version' AND i.value=$1 AND NOT EXISTS(SELECT 1 FROM personal_record_bindings b WHERE b.record=r.digest) LIMIT 1",[member],tx)).rowCount)throw new ConflictError('私人包清除准备尚未完成，不能删除成员');
+  if((await this.db.query("SELECT 1 FROM records r JOIN record_index i ON i.digest=r.digest AND i.key='personal.pack.owner' WHERE r.kind='personal_pack_version' AND i.value=$1 AND NOT EXISTS(SELECT 1 FROM personal_record_bindings b WHERE b.record=r.digest) LIMIT 1",[member],tx)).rowCount)throw new ConflictError('私人包清除准备尚未完成，不能删除用户');
   const unscoped=await this.db.query(`SELECT 1 FROM records r JOIN record_index i ON i.digest=r.digest AND i.key IN ('artifact.author','artifact.reader') AND i.value=$1
    CROSS JOIN LATERAL (SELECT pg_catalog.replace(r.body,pg_catalog.chr(92)||'u0000',pg_catalog.chr(92)||'u0001')::pg_catalog.jsonb AS b) x
    WHERE r.kind='source_artifact' AND NOT EXISTS(SELECT 1 FROM personal_record_bindings q WHERE q.record=r.digest)
    AND public.hub_capture_owner(x.b)=$1 LIMIT 1`,[member],tx);
-  if(unscoped.rowCount)throw new ConflictError('私人原文清除准备尚未完成，不能删除成员');
-  try{await this.db.query('SELECT hub_check_member_holders($1)',[member],tx);}catch(cause){throw new ConflictError('已有任务的冻结副本无法核对，不能删除成员',{cause});}
+  if(unscoped.rowCount)throw new ConflictError('私人原文清除准备尚未完成，不能删除用户');
+  try{await this.db.query('SELECT hub_check_member_holders($1)',[member],tx);}catch(cause){throw new ConflictError('已有任务的冻结副本无法验证，不能删除用户',{cause});}
   const scope=(await this.db.query('SELECT epoch FROM personal_spaces WHERE owner=$1',[member],tx)).rows[0];
   const records=(await this.db.query(`SELECT b.record,r.kind,CASE WHEN r.kind='personal_pack_version' THEN pg_catalog.convert_from(v.data,'UTF8') END AS pack_body
    FROM personal_record_bindings b JOIN records r ON r.digest=b.record
@@ -161,7 +161,7 @@ export class PgMemberDeletions {
    await this.#admin(by,tx);
    const user=(await this.db.query('SELECT updated_at FROM users WHERE id=$1 FOR UPDATE',[input.member],tx)).rows[0];
    const recipient=await this.#handoverRecipient(input.member,input.handover_to,tx);
-   const current=await this.#withHandover(await this.#preview(input.member,tx),recipient,tx);if(current.state!==input.state||current.epoch!==input.epoch||current.purge_manifest!==input.purge_manifest||canonicalize(current.counts)!==canonicalize(input.counts))throw new ConflictError('成员或清除范围已变化，请重新检查');
+   const current=await this.#withHandover(await this.#preview(input.member,tx),recipient,tx);if(current.state!==input.state||current.epoch!==input.epoch||current.purge_manifest!==input.purge_manifest||canonicalize(current.counts)!==canonicalize(input.counts))throw new ConflictError('用户或清除范围已变化，请重新检查');
    const receipt=MemberDeletionBody.parse({operation_id:input.operation_id,member:input.member,epoch:input.epoch,purge_manifest:input.purge_manifest,counts:input.counts,by:by.id,at:this.now().toISOString()});
    // Step 14 (14-4): hand over personal workflows/skills, team pack ownership, and lease registrations to the target
    // administrator (earliest active admin by default, or explicit --handover-to) and release held leases atomically.
@@ -171,7 +171,7 @@ export class PgMemberDeletions {
     if(this.#authorizations){
      for(const pack of current.handover_assets?.team_packs??await this.#authorizations.ownedPacks(input.member,tx)){
       await this.store.lock('pack.publish:'+pack,tx);
-      await this.#authorizations.transferPackOwnership(by,pack,recipient.id,'成员删除前自动交接包所有者',tx);
+      await this.#authorizations.transferPackOwnership(by,pack,recipient.id,'用户删除前自动交接包所有者',tx);
      }
     }
     if(this.#leaseHandover)await this.#leaseHandover.execute(by,recipient.id,input.member,tx);
@@ -180,10 +180,10 @@ export class PgMemberDeletions {
    // member row fixes that set: a new token needs the member row, a concurrent revocation needs the token row. Each one
    // then gets its token_issuance revocation, naming this operation, in the same transaction (model 38, R01 R[12]).
    const live=(await this.db.query('SELECT id FROM tokens WHERE user_id=$1 AND revoked_at IS NULL ORDER BY id FOR UPDATE',[input.member],tx)).rows.map(row=>String(row.id));
-   try{await this.db.query('SELECT hub_begin_member_deletion($1,$2,$3,$4,$5,$6,$7,$8)',[by.id,input.member,input.epoch,input.operation_id,input.purge_manifest,JSON.stringify(input.counts),receipt.at,user.updated_at],tx);}catch(cause){throw new ConflictError('删除检查未通过；成员、清除范围或存储准备已变化',{cause});}
+   try{await this.db.query('SELECT hub_begin_member_deletion($1,$2,$3,$4,$5,$6,$7,$8)',[by.id,input.member,input.epoch,input.operation_id,input.purge_manifest,JSON.stringify(input.counts),receipt.at,user.updated_at],tx);}catch(cause){throw new ConflictError('删除检查未通过；用户、清除范围或存储准备已变化',{cause});}
    if(live.length){
     const revoked=new Set((await this.db.query('SELECT id FROM tokens WHERE id=ANY($1::text[]) AND revoked_at=$2 AND revoked_by=$3',[live,receipt.at,by.id],tx)).rows.map(row=>String(row.id)));
-    if(revoked.size!==live.length)throw new IntegrityError('删除成员时没有吊销该成员的全部令牌',{detail:{member:input.member}});
+    if(revoked.size!==live.length)throw new IntegrityError('删除用户时没有吊销该用户的全部令牌',{detail:{member:input.member}});
     for(const token of live)await appendTokenIssuance(this.store,{action:TokenActionSchema.enum.revoke,token,user:input.member,by:by.id,at:receipt.at,member_deletion:input.operation_id},tx);
    }
    return receipt;

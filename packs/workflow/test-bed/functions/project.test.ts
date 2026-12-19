@@ -63,7 +63,7 @@ describe('project action search', () => {
     const out2 = project(input({ need: { devices: [{ type: 'load-balancer', count: 1 }, { type: 'client', count: 1 }] } }));
     const b2 = fieldsOf(out2, 'bed-b');
     assert.equal(b2.devices_ok, false);
-    assert.deepEqual(b2.missing, ['需要 1 台负载均衡，自动化测试环境里有 0 台']);
+    assert.deepEqual(b2.missing, ['需要 1 台负载均衡，测试环境里有 0 台']);
     const leased = project(input({ need: { devices: [{ type: 'client', count: 1 }] } }, { leases: [{ key: 'bed/bed-a/client0', until: LATER }] }));
     const a3 = fieldsOf(leased, 'bed-a');
     assert.equal(a3.earliest_free, LATER);
@@ -156,9 +156,9 @@ describe('project action extend and release', () => {
     { key: 'bed/bed-b/client1', until: LATER, mine: false },
   ];
 
-  it("reject retired extend: the lineage-held keys with the extension TTL, devices and addresses named",()=>{const out=project(input({action:'extend',booking:'run_book1',hours:3})) as {error?:{code:string;fix:string}};assert.equal(out.error?.code,'test-bed.duration_removed');assert.match(out.error!.fix,/自动化测试环境预订不限时长/);});
+  it("reject retired extend: the lineage-held keys with the extension TTL, devices and addresses named",()=>{const out=project(input({action:'extend',booking:'run_book1',hours:3})) as {error?:{code:string;fix:string}};assert.equal(out.error?.code,'test-bed.duration_removed');assert.match(out.error!.fix,/测试环境预订不限时长/);});
 
-  it("reject retired extend: hours falls back to need.hours",()=>{const out=project(input({action:'acquire',need:{hours:5}})) as {error?:{code:string;fix:string}};assert.equal(out.error?.code,'test-bed.duration_removed');assert.match(out.error!.fix,/自动化测试环境预订不限时长/);});
+  it("reject retired extend: hours falls back to need.hours",()=>{const out=project(input({action:'acquire',need:{hours:5}})) as {error?:{code:string;fix:string}};assert.equal(out.error?.code,'test-bed.duration_removed');assert.match(out.error!.fix,/测试环境预订不限时长/);});
 
   it('release: the lineage-held keys without a TTL', () => {
     const out = project(input({ action: 'release', booking: 'run_book1' }, { leases: HELD })) as { lease_requests?: unknown[]; items?: Array<{ fields: Record<string, unknown> }> };
@@ -169,7 +169,7 @@ describe('project action extend and release', () => {
   it('refuses honestly when the lineage holds nothing (rows without mine are someone else’s)', () => {
     const out = project(input({ action: 'release', booking: 'run_book1' }, { leases: HELD.map((row) => ({ key: row.key, until: row.until })) })) as { error?: { code: string; message: string } };
     assert.equal(out.error?.code, 'test-bed.not_holder');
-    assert.match(String(out.error?.message), /^你没有持有这个预订/);
+    assert.match(String(out.error?.message), /^您没有持有这个预订/);
     const released = project(input({ action: 'release', booking: 'run_book1' })) as { error?: { code: string } };
     assert.equal(released.error?.code, 'test-bed.not_holder');
   });
@@ -268,10 +268,10 @@ describe('project with observed installs (decision 112)', () => {
     const out = project(input({ need: { ...needBuild, build: 'Rel_FAMX_10_6_1_9' } }, { manifest: DECLARED, observations: OBSERVED })) as { warnings?: Array<{ code: string; message: string }> };
     const warning = out.warnings?.find((row) => row.code === 'test-bed.no_matching_build');
     assert.ok(warning);
-    assert.match(warning.message, /没有任何自动化测试环境最近一次观察到装的是 Rel_FAMX_10_6_1_9/);
+    assert.match(warning.message, /没有任何测试环境最近一次观察到装的是 Rel_FAMX_10_6_1_9/);
     assert.match(warning.message, /最近一次观察到的是别的构建：bed-a\/afamx0 装的是 Rel_FAMX_10_6_1_8（观察于 2026-10-21T12:00:00.000Z）/);
     assert.match(warning.message, /没有观察记录：bed-c\/afamx2/);
-    assert.match(warning.message, /。下一步：要在这个构建上跑：去掉 need.build 整台预订一个设备够用的环境，再用 bed-install 给它装上这个构建（你的运行就能做）；只用环境现有的构建也可以，去掉 need.build 再搜索或预订。没有观察记录的设备，预订时 Hub 会在设备上看一次$/);
+    assert.match(warning.message, /。下一步：要在这个构建上跑：去掉 need.build 整台预订一个设备够用的环境，再用 bed-install 给它装上这个构建（您的运行就能做）；只用环境现有的构建也可以，去掉 need.build 再搜索或预订。没有观察记录的设备，预订时 Hub 会在设备上看一次$/);
     assert.equal(fieldsOf(out, 'bed-a').build_ok, 'mismatch');
     const matched = project(input({ need: needBuild }, { manifest: DECLARED, observations: OBSERVED })) as { warnings?: Array<{ code: string }> };
     assert.equal(matched.warnings?.some((row) => row.code === 'test-bed.no_matching_build'), false);
@@ -312,7 +312,7 @@ describe('project on a bad inventory', () => {
 it('rejects removed duration inputs and projects owner registration without a TTL', () => {
   for(const parameters of [{action:'extend'}, {action:'acquire',hours:1}, {need:{hours:1}}]){
     const out=project(input(parameters)) as {error?:{fix:string}};
-    assert.match(out.error?.fix??'',/自动化测试环境预订不限时长，用完由运行释放/);
+    assert.match(out.error?.fix??'',/测试环境预订不限时长，用完由运行释放/);
   }
   const registered=project(input({action:'register',bed:'bed-a'})) as {lease_requests?:unknown[]};
   assert.deepEqual(registered.lease_requests,[{op:'register',prefix:'bed/bed-a/'}]);

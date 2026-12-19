@@ -2,7 +2,7 @@
   "id": "severity_missing",
   "source": "author",
   "check": "level_consistency",
-  "note": "发现缺严重程度不能核对等级",
+  "note": "发现缺严重程度不能检查等级",
   "subject": {
     "items": [
       {

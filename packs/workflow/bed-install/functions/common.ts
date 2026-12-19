@@ -64,8 +64,8 @@ export function readProfile(model: unknown, schema: string): { ok: true; profile
     if (new Set(value).size !== value.length) problems.push(`${key} 里有重复项`);
     return value.filter((entry): entry is string => typeof entry === 'string');
   };
-  const upgrade_cases = list('upgrade_cases', CASE_ID, '升级用例号（字母、数字和 . _ : -，至多 200 字）');
-  const image_extensions = list('image_extensions', EXTENSION, '不带点的镜像扩展名（字母和数字，至多 16 字）');
+  const upgrade_cases = list('upgrade_cases', CASE_ID, '升级用例号（字母、数字和 . _ : -，最多 200 字）');
+  const image_extensions = list('image_extensions', EXTENSION, '不带点的镜像扩展名（字母和数字，最多 16 字）');
   return problems.length > 0 ? { ok: false, problems } : { ok: true, profile: { upgrade_cases, image_extensions } };
 }
 

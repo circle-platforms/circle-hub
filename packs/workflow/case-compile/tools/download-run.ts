@@ -64,7 +64,7 @@ export async function deviceHistory(input: { origin: string; bearer: string; run
   // A round of rework asks the Hub for nothing and takes what the compile kept; a download that may ask takes it only when it is current.
   if (earlier && (input.reuseOnly || (earlier.status === 'fetched' && await keptReturnsCurrent(earlier)))) { await writeFile(target, bytes(earlier), put); return reportOf(earlier, true); }
   if (input.reuseOnly) {
-    const none = unavailable(`这次编译开始时没有取到上机历史（${kept} 不存在），返工新开的运行不再向 Hub 取`);
+    const none = unavailable(`这次编译开始时没有取到测试执行历史（${kept} 不存在），返工新建的运行不再向 Hub 取`);
     await writeFile(target, bytes(none), put);
     return reportOf(none, false);
   }
@@ -93,11 +93,11 @@ export async function deviceHistory(input: { origin: string; bearer: string; run
     let parsed: unknown = null;
     try { parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(reply)); } catch { parsed = null; }
     answer = parseHubHistory(parsed, input.run);
-    if (answer === null) reason = 'Hub 对历次上机验证的答复不是 run-history@1，没有采用';
+    if (answer === null) reason = 'Hub 对历次测试执行的答复不是 run-history@1，没有采用';
   } catch (error) {
     reason = error instanceof HubReplyError && error.status === 404
-      ? 'Hub 没有历次上机验证的查询接口（答复 404）：这台 Hub 的版本早于这个接口'
-      : `向 Hub 取历次上机验证没有成功：${said(error)}`;
+      ? 'Hub 没有历次测试执行的查询接口（答复 404）：这台 Hub 的版本早于这个接口'
+      : `向 Hub 取历次测试执行没有成功：${said(error)}`;
   }
   if (answer === null) return save(unavailable(reason));
 
@@ -107,14 +107,14 @@ export async function deviceHistory(input: { origin: string; bearer: string; run
     for (let at = next++; at < runs.length; at = next++) {
       const run = runs[at]!.run, dir = join(input.shared, run), shown = relative(process.cwd(), resolve(dir)) || '.';
       if (await currentReturns(dir)) { returns[at] = { run, dir: shown }; continue; }
-      if (spent()) { returns[at] = { run, dir: null, reason: `取上机历史的总时限 ${Math.round(budget / 1000)} 秒已到，这一次的设备输出没有下载` }; continue; }
+      if (spent()) { returns[at] = { run, dir: null, reason: `取测试执行历史的总时限 ${Math.round(budget / 1000)} 秒已到，这一次的设备输出没有下载` }; continue; }
       try {
         const { timing: _timing, ...control } = bounded();
         // What an earlier version, or an interrupted download, left in the directory would make the new files refuse to be written.
         await rm(dir, { recursive: true, force: true });
         await downloadReturns({ origin: input.origin, bearer: input.bearer, run, out: dir }, timing, control);
         returns[at] = { run, dir: shown };
-      } catch (error) { returns[at] = { run, dir: null, reason: spent() ? `取上机历史的总时限 ${Math.round(budget / 1000)} 秒已到，这一次的设备输出没有下载完` : said(error) }; }
+      } catch (error) { returns[at] = { run, dir: null, reason: spent() ? `取测试执行历史的总时限 ${Math.round(budget / 1000)} 秒已到，这一次的设备输出没有下载完` : said(error) }; }
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(control.parallel ?? HISTORY_PARALLEL, runs.length)) }, worker));
@@ -138,7 +138,7 @@ export async function startHistory(input: { hub: string; bearer: string; run: st
   if (!under) {
     await writeFile(marker, JSON.stringify({ run: input.run, started_ms: Date.now() }) + '\n', { mode: 0o600 });
     try { (control.start ?? startSelf)(['--hub', input.hub, '--run', input.run, '--out', input.out, '--history-fetch', 'yes'], input.bearer); }
-    catch (error) { await rm(marker, { force: true }); return { status: 'unavailable_from_hub', runs: 0, downloaded: 0, file: target, reason: `取上机历史的后台进程没有起来：${said(error)}` }; }
+    catch (error) { await rm(marker, { force: true }); return { status: 'unavailable_from_hub', runs: 0, downloaded: 0, file: target, reason: `取测试执行历史的后台进程没有起来：${said(error)}` }; }
   }
   return { status: 'fetching', runs: 0, downloaded: 0, file: target };
 }
@@ -149,7 +149,7 @@ export async function downloadRunToDir(input: { hub: string; bearer: string; run
   if (input.historyFetch !== undefined) {
     let fetched: HistoryReport;
     try { fetched = await deviceHistory({ origin, bearer: input.bearer, run: input.run, out: input.out, shared, reuseOnly: false, replace: true }, retry, history); }
-    catch (error) { fetched = { status: 'unavailable_from_hub', runs: 0, downloaded: 0, file: join(input.out, HISTORY_FILE), reason: `上机历史没有存下来：${said(error)}` }; }
+    catch (error) { fetched = { status: 'unavailable_from_hub', runs: 0, downloaded: 0, file: join(input.out, HISTORY_FILE), reason: `测试执行历史没有存下来：${said(error)}` }; }
     finally { await rm(join(shared, HISTORY_FETCHING_FILE), { force: true }); }
     return { run: input.run, history: fetched };
   }
@@ -158,14 +158,14 @@ export async function downloadRunToDir(input: { hub: string; bearer: string; run
   const runReference = await saveRunReference(origin, input.bearer, input.run, input.out, retry);
   if (late) await writeNewLateFile(input.out, late);
   let briefs = 0, note: string | undefined;
-  try { briefs = (await brief(input.out)).briefs; } catch (error) { note = `脚本编写所需的原始用例和手册未保存。原因${error instanceof Error ? error.message : '还没查清'}；其余原始资料已下载，请从原始资料继续脚本编写`; }
+  try { briefs = (await brief(input.out)).briefs; } catch (error) { note = `脚本编写所需的测试用例和手册未保存。原因${error instanceof Error ? error.message : '还没查清'}；其余原始资料已下载，请从原始资料继续脚本编写`; }
   const historyFile = join(input.out, HISTORY_FILE);
   let historyReport: HistoryReport;
   try {
     historyReport = input.historyReuse !== undefined || history?.inline
       ? await deviceHistory({ origin, bearer: input.bearer, run: input.run, out: input.out, shared, reuseOnly: input.historyReuse !== undefined }, retry, history)
       : await startHistory({ hub: input.hub, bearer: input.bearer, run: input.run, out: input.out, shared }, history);
-  } catch (error) { historyReport = { status: 'unavailable_from_hub', runs: 0, downloaded: 0, file: historyFile, reason: `上机历史没有存下来：${said(error)}` }; }
+  } catch (error) { historyReport = { status: 'unavailable_from_hub', runs: 0, downloaded: 0, file: historyFile, reason: `测试执行历史没有存下来：${said(error)}` }; }
   const lateReport = late ? (() => { const summary = lateSummary(late, null); return { late: { accepted: summary.accepted.length, waiting: summary.waiting.length, note: `${summary.waiting.length} 条用例的重组记录还没被受理；每受理一条，用 refresh-late.ts 重取 late.json 并补写它的编写简报` } }; })() : {};
   return { ...report, ...(runReference ? { run_reference: runReference } : {}), ...lateReport, written: Object.keys(files).length + (runReference ? 1 : 0) + (late ? 1 : 0) + briefs, briefs, ...(note ? { briefs_note: note } : {}), history: historyReport };
 }

@@ -13,7 +13,7 @@ export const knowledgeSpaceKindLabel=(kind:KnowledgeSpaceKind)=>kind==='team'?PU
 const knowledgeTones={verified:'pass',unverified:'plain',withdrawn:'fail',superseded:'incomplete'} satisfies Record<KnowledgeEntryStatus,Tone|'plain'>;
 const memoryTones={enabled:'pass',disabled:'plain',superseded:'incomplete'} satisfies Record<MemoryStatus,Tone|'plain'>;
 /** What the verified status covers, beside the status itself: the quotation and path were checked verbatim; the statement is not thereby a fact (issue 227). */
-export const VERIFIED_SCOPE='已逐字核对来源引文与路径，不代表陈述已获事实确认。';
+export const VERIFIED_SCOPE='已逐字验证来源引文与路径，不代表陈述已获事实确认。';
 export const knowledgeState=(state:KnowledgeEntryStatus)=>{
  const status=chip(uiLabelOf('knowledge_entry_status',state),knowledgeTones[state]);
  return state==='verified'?tooltip(status,VERIFIED_SCOPE):status;
@@ -35,7 +35,7 @@ export const DECLARED_SCOPE='内容由上传的人提供，Hub 没有独立采�
 /** What the team-source status says, apart from who uploaded the original: the confirmation is the uploader's, and it is neither a digital signature nor a copyright transfer. */
 export const ATTRIBUTION_SCOPE={
  unsigned:'上传人尚未确认这份原文可作为团队来源；未确认的上传不会被公共知识接收。与上传人是谁无关。',
- attributed:'上传人已确认这份原文可作为团队来源，全体成员可读。这里的确认不是数字签名，也不转让版权；确认人和时间见下。',
+ attributed:'上传人已确认这份原文可作为团队来源，全体用户可读。这里的确认不是数字签名，也不转让版权；确认人和时间见下。',
 } as const satisfies Record<SourceAttributionStatus,string>;
 export const sourceTypeLabel=(type:ProvenanceType):Html|string=>{const label=uiLabelOf('provenance_type',type);return type==='declared'?tooltip(label,DECLARED_SCOPE):label;};
 export const attributionBadge=(status:SourceAttributionStatus):Html=>tooltip(chip(uiLabelOf('source_attribution_status',status),status==='attributed'?'pass':'plain'),ATTRIBUTION_SCOPE[status]);

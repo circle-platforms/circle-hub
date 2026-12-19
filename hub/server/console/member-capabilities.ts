@@ -26,7 +26,7 @@ export function renderMemberCapabilities(
   const environments = !access.ready ? box({ title: '运行环境' }, html`<p>未知。${access.missing ?? ''}${access.nextAction ? ` ${access.nextAction}` : ''}</p>`)
     : box({ title: '运行环境', hint: '谁能预订和上机由工作流的规则决定。' }, view.environments.length === 0 ? html`<p>还没有分配。</p>` : rowList(view.environments.map((item) => ({ title: item.name, facts: occupancyFacts(item.occupancy) })), { label: '运行环境', lined: true, flush: true }), { flush: view.environments.length > 0 });
   const denials = view.denials.length === 0 ? '' : box({ title: '现在不能做的' }, rowList(view.denials.map((row) => ({ title: row.reason, facts: [row.nextAction] })), { label: '现在不能做的', lined: true, flush: true }), { flush: true });
-  return html`<div data-member-capabilities>${board(html`${packs(uiLabelOf('pack_kind', 'workflow'), view.workflows, 'workflow', '还没有分配工作流。')}${packs(uiLabelOf('pack_kind', 'skill'), view.skills, 'skill', '还没有可用的技能。')}`, [account, systems, environments, denials])}</div>`;
+  return html`<div data-member-capabilities>${board(html`${packs(uiLabelOf('pack_kind', 'workflow'), view.workflows, 'workflow', '还没有分配工作流。')}${packs(uiLabelOf('pack_kind', 'skill'), view.skills, 'skill', '还没有可用的 skill。')}`, [account, systems, environments, denials])}</div>`;
 }
 
 export async function memberCapabilitiesPage(ctx: PageContext): Promise<PageResult> {

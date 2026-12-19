@@ -106,7 +106,7 @@ export function negativeCommands(input:unknown):CheckOutcome[] {
   };
   const found=phrases.filter(matchesHead);
   return found.length ? [{verdict:'pass',statement:'反向用例有目录命令行，参数反驳由目录检查核验',grounds:[],tier:'advisory',...own}]
-    : [{verdict:'fail',code:NEGATIVE_COMMAND_MISSING,statement:'按当前目录的行首解析，反向用例没有可核验命令行；请核对目录范围，将完整非法命令单独成行并写期望反驳后重开评审',grounds:[],tier:'advisory',...own,pointer:'/phrases',data:{path:'/phrases',matched_commands:0,catalog_entries:entries.length,provided_lines:phrases.length}}];
+    : [{verdict:'fail',code:NEGATIVE_COMMAND_MISSING,statement:'按当前目录的行首解析，反向用例没有可核验命令行；请检查目录范围，将完整非法命令单独成行并写预期反驳后重开评审',grounds:[],tier:'advisory',...own,pointer:'/phrases',data:{path:'/phrases',matched_commands:0,catalog_entries:entries.length,provided_lines:phrases.length}}];
 }
 
 /** Literal author-field validation; neither document frequency nor spelling resemblance supplies a declaration. */
@@ -143,7 +143,7 @@ export function levelConsistency(input: unknown): CheckOutcome[] {
     for (const finding of findings) if (isRecord(finding)) ranks.push(finding.rank);
   }
   const worst = worstSeverity(ranks);
-  if (worst !== null && 'invalid' in worst) return [{ verdict: 'fail', code: `${PACK}.severity_missing`, statement: '每条发现都必须有 critical、major 或 minor 的严重程度，才能核对最重发现与等级区间', grounds: [], tier: 'blocking', pointer: '/items' }];
+  if (worst !== null && 'invalid' in worst) return [{ verdict: 'fail', code: `${PACK}.severity_missing`, statement: '每条发现都必须有 critical、major 或 minor 的严重程度，才能检查最重发现与等级区间', grounds: [], tier: 'blocking', pointer: '/items' }];
   const data = { level: numeric, findings: ranks.length, ...(worst !== null && !('invalid' in worst) ? worst : {}) };
   if (worst !== null && !('invalid' in worst) && (numeric < worst.minimum || numeric > worst.maximum)) {
     return [{ verdict: 'fail', code: `${PACK}.level_severity_mismatch`, statement: `最重发现为 ${worst.severity}，等级应在 P${worst.minimum}–P${worst.maximum}；当前为 P${numeric}。只调整到这个区间内的等级，具体等级仍由评审判断`, grounds: [], tier: 'blocking', pointer: `/cross_item/${levels[0].index}/rank`, data }];

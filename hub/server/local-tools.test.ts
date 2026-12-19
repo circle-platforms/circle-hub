@@ -48,9 +48,9 @@ test('no-tool outside traversal encoded-slash and malformed-reference requests h
 test('a version that is unknown, retired or a skill that is not installed says which of the three it is, in one line with its next step', async () => {
   // The words are the ones list_task_packs and start_run use for the same facts; the version is named whole because the answer is about it.
   const cases = [
-    ['absent@10.6.0', '不存在：Hub 里没有名为「absent@10.6.0」的工作流或技能。请核对名称；当前账户可用的工作流和技能用 list_task_packs 查看。', '版本不存在'],
-    ['withdrawn@10.6.0', '不存在：Hub 里没有名为「withdrawn@10.6.0」的工作流或技能的可用版本（已退役）。当前账户可用的工作流和技能用 list_task_packs 查看。', '版本已退役'],
-    ['uninstalled@10.6.0', '不存在：Hub 里没有安装技能「uninstalled@10.6.0」。请联系管理员安装此技能；当前账户可用的工作流和技能用 list_task_packs 查看。', '技能包版本没有安装'],
+    ['absent@10.6.0', '不存在：Hub 里没有名为“absent@10.6.0”的工作流或 skill。请检查名称；当前账户可用的工作流和 skill 用 list_task_packs 查看。', '版本不存在'],
+    ['withdrawn@10.6.0', '不存在：Hub 里没有名为“withdrawn@10.6.0”的工作流或 skill 的可用版本（已退役）。当前账户可用的工作流和 skill 用 list_task_packs 查看。', '版本已退役'],
+    ['uninstalled@10.6.0', '不存在：Hub 里没有安装 skill“uninstalled@10.6.0”。请联系管理员安装此 skill；当前账户可用的工作流和 skill 用 list_task_packs 查看。', 'skill 包版本没有安装'],
   ] as const;
   const bodies = new Set<string>();
   for (const [ref, body, note] of cases) {
@@ -69,7 +69,7 @@ test('a version that is unknown, retired or a skill that is not installed says w
 test('an unassigned version is said to exist and not be assigned, with who can assign it (D05 R[3], decision 113)', async () => {
   const result = await get('/local-tools/unassigned@10.6.0');
   assert.equal(result.status, 403);
-  assert.equal(result.bytes.toString(), '无权限：当前账户未获授权使用工作流「unassigned」。请联系管理员为该账户或所在团队分配此工作流。当前账户可用的工作流和技能用 list_task_packs 查看。\n');
+  assert.equal(result.bytes.toString(), '无权限：当前账户未获授权使用工作流“unassigned”。请联系管理员为该账户或所在团队分配此工作流。当前账户可用的工作流和 skill 用 list_task_packs 查看。\n');
   assert.equal(result.headers['content-digest'], undefined);
   assert.equal(calls.at(-1)?.adminNote, '版本没有分配给这个用户');
 });
@@ -94,7 +94,7 @@ test('admin notes name each refusal while the answer bytes stay the same where t
   const cases = [
     ['/local-tools/absent@10.6.0', '版本不存在', false],
     ['/local-tools/withdrawn@10.6.0', '版本已退役', false],
-    ['/local-tools/uninstalled@10.6.0', '技能包版本没有安装', false],
+    ['/local-tools/uninstalled@10.6.0', 'skill 包版本没有安装', false],
     ['/local-tools/no-tools@10.6.0', '这个版本没有本地工具', true],
     ['/local-tools/fixture-tools@10.6.0/tools/absent.ts', '清单外路径', true],
     ['/local-tools/fixture-tools@10.6.0/../product.json', '路径含 ..', true],
@@ -122,15 +122,15 @@ test('one download reuses the verified open and a later withdrawal is refused fr
   try {
     const blocked = await get('/local-tools/fixture-tools@10.6.0');
     assert.equal(blocked.status, 404);
-    assert.equal(blocked.bytes.toString(), '不存在：Hub 里没有名为「fixture-tools@10.6.0」的工作流或技能的可用版本（已退役）。当前账户可用的工作流和技能用 list_task_packs 查看。\n');
+    assert.equal(blocked.bytes.toString(), '不存在：Hub 里没有名为“fixture-tools@10.6.0”的工作流或 skill 的可用版本（已退役）。当前账户可用的工作流和 skill 用 list_task_packs 查看。\n');
     assert.equal(calls.at(-1)?.adminNote, '版本已退役');
     held = null;
     assert.equal((await get('/local-tools/fixture-tools@10.6.0')).status, 200, 'the open is cached again');
     held = 'uninstalled';
     const removed = await get('/local-tools/fixture-tools@10.6.0/tools/fixture.ts');
     assert.equal(removed.status, 404);
-    assert.equal(removed.bytes.toString(), '不存在：Hub 里没有安装技能「fixture-tools@10.6.0」。请联系管理员安装此技能；当前账户可用的工作流和技能用 list_task_packs 查看。\n');
-    assert.equal(calls.at(-1)?.adminNote, '技能包版本没有安装');
+    assert.equal(removed.bytes.toString(), '不存在：Hub 里没有安装 skill“fixture-tools@10.6.0”。请联系管理员安装此 skill；当前账户可用的工作流和 skill 用 list_task_packs 查看。\n');
+    assert.equal(calls.at(-1)?.adminNote, 'skill 包版本没有安装');
   } finally {
     held = null;
     clearDistributionCache();

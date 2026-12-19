@@ -136,7 +136,7 @@ export function reviewPack(options: ReviewOptions = {}): PackSpec {
         applies: 'item',
         judges: 'artifact_under_verification',
         tier: 'blocking',
-        basis: '要求项 findings：自相矛盾的发现至少是一般等级',
+        basis: '要求 findings：自相矛盾的发现至少是一般等级',
       },
       {
         id: 'findings_grounds',
@@ -144,7 +144,7 @@ export function reviewPack(options: ReviewOptions = {}): PackSpec {
         applies: 'item',
         judges: 'artifact_under_verification',
         tier: 'blocking',
-        basis: '要求项 findings：关于产品行为的发现要有线索以外的根据',
+        basis: '要求 findings：关于产品行为的发现要有线索以外的根据',
       },
       ...(options.fragile ? [{ id: 'fragile', function: { module: `functions/${options.fragile}.ts` }, applies: 'item' as const, judges: 'subject' as const, tier: 'advisory' as const }] : []),
     ],
@@ -184,9 +184,9 @@ export function reviewPack(options: ReviewOptions = {}): PackSpec {
     'tables/structure.json': {
       json: {
         schema: 'structure@1',
-        origin: '决定：合成测试包 toy-review 的 structure 要求项',
+        origin: '决定：合成测试包 toy-review 的 structure 要求',
         tier: 'blocking',
-        basis: '要求项 structure：标题非空、至少一个期望结果、同一路径下标题不重复',
+        basis: '要求 structure：标题非空、至少一个预期结果、同一路径下标题不重复',
         nodes: '$.items[*]',
         item: '/id',
         location: '/location',
@@ -204,9 +204,9 @@ export function reviewPack(options: ReviewOptions = {}): PackSpec {
     'tables/catalog.json': {
       json: {
         schema: 'catalog@1',
-        origin: '决定：合成测试包 toy-review 的 catalog 要求项',
+        origin: '决定：合成测试包 toy-review 的 catalog 要求',
         tier: 'blocking',
-        basis: '要求项 catalog：用例命令解析到锁定构建的目录，参数在范围内',
+        basis: '要求 catalog：用例命令解析到锁定构建的目录，参数在范围内',
         item: '/item',
         location: '/location',
         catalog: 'commands',
@@ -220,7 +220,7 @@ export function reviewPack(options: ReviewOptions = {}): PackSpec {
         schema: 'quote@1',
         origin: '合成：槽位数据深处（data.expected_quote）的引文，边界不解析它',
         tier: 'blocking',
-        basis: '要求项 findings：引文逐字出现在所引片段里（引用只出现在槽位数据里）',
+        basis: '要求 findings：引文逐字出现在所引片段里（引用只出现在槽位数据里）',
         item: '/item',
         quotes: [{ select: '$.slots.findings[*].data.expected_quote', text: '/text', reference: '/reference' }],
       },
@@ -230,7 +230,7 @@ export function reviewPack(options: ReviewOptions = {}): PackSpec {
         schema: 'quote@1',
         origin: '决定：合成测试包 toy-review 的 findings 引文',
         tier: 'blocking',
-        basis: '要求项 findings：引文逐字出现在所引片段里',
+        basis: '要求 findings：引文逐字出现在所引片段里',
         item: '/item',
         quotes: [{ select: '$.slots.findings[*].quotes[*]', text: '/text', reference: '/reference' }],
       },
@@ -240,7 +240,7 @@ export function reviewPack(options: ReviewOptions = {}): PackSpec {
         schema: 'catalog@1',
         origin: '决定：合成测试包 toy-review 的 findings 命令陈述',
         tier: 'blocking',
-        basis: '要求项 findings：关于命令是否存在的陈述与目录一致',
+        basis: '要求 findings：关于命令是否存在的陈述与目录一致',
         item: '/item',
         catalog: 'commands',
         claims: { select: '$.slots.findings[*].commands[*]', command: '/command', present: '/present' },
@@ -307,7 +307,7 @@ export function verifyPack(options: { acceptsDeclared?: boolean } = {}): PackSpe
               applies: 'run',
               judges: 'artifact_under_verification',
               tier: 'blocking',
-              basis: '要求项 verification：PASS 不能同时列出被反驳的发现或新发现',
+              basis: '要求 verification：PASS 不能同时列出被反驳的发现或新发现',
             },
           ],
         } satisfies ChecksFile,
@@ -362,7 +362,7 @@ export function locatePack(): PackSpec {
     version: '1.0.0',
     kind: 'workflow',
     title: '合成用例定位',
-    description: '只含事实要求项的合成包',
+    description: '只含事实要求的合成包',
     files: {
       'workflow.json': {
         json: {
@@ -390,7 +390,7 @@ export function locatePack(): PackSpec {
       'tables/structure.json': {
         json: {
           schema: 'structure@1',
-          origin: '决定：合成测试包 toy-locate 的结构要求项',
+          origin: '决定：合成测试包 toy-locate 的结构要求',
           nodes: '$.items[*]',
           item: '/id',
           location: '/location',

@@ -15,7 +15,7 @@
       },
       "judges": "artifact_under_verification",
       "tier": "blocking",
-      "basis": "核对原始运行器签名、合约启用与本轮允许的交集、显式值和命令拒绝表；不复制默认值；同时核对并披露 contract.cleanup（清配对象上命中其规则的正用步骤免写逆操作，cleanup:true 段禁止放入运行器收尾执行的清理/存盘命令）",
+      "basis": "检查原始执行器签名、合约启用与本轮允许的交集、显式值和命令拒绝表；不复制默认值；同时检查并披露 contract.cleanup（清配对象上命中其规则的正用步骤免写撤销命令，cleanup:true 段不要放入执行器收尾执行的清理/存盘命令）",
       "catalog": "commands@1",
       "catalog_select": {
         "module": "functions/subject.ts",
@@ -24,7 +24,7 @@
     },
     {
       "id": "bed_addresses",
-      "title": "字面地址解析为自动化测试环境地址",
+      "title": "字面地址解析为测试环境地址",
       "function": {
         "module": "functions/checks.ts",
         "export": "checkAddresses"
@@ -36,7 +36,7 @@
       },
       "judges": "artifact_under_verification",
       "tier": "blocking",
-      "basis": "决定 35：本自动化测试环境所有设备接口及本血缘分配地址均可出现；自动化测试环境外原地址经 replacements 换入，掩码、前缀与非地址令牌不当作主机地址",
+      "basis": "决定 35：本测试环境所有设备接口及本血缘分配地址均可出现；测试环境外原地址经 replacements 换入，掩码、前缀与非地址令牌不当作主机地址",
       "catalog": "commands@1",
       "catalog_select": {
         "module": "functions/subject.ts",
@@ -66,7 +66,7 @@
     },
     {
       "id": "expected_sources",
-      "title": "期望结果带有逐字来源",
+      "title": "预期结果带有逐字来源",
       "function": {
         "module": "functions/checks.ts",
         "export": "checkExpectedSources"
@@ -78,7 +78,7 @@
       },
       "judges": "artifact_under_verification",
       "tier": "blocking",
-      "basis": "expected_grounded：quote 有逐字来源；默认 text 出自引文，显式 model_judgment 只核本用例期望节点、after 与取值规则，语义选择以判断为前提；分块计划的类型化判据同样只核引文和取值规则，未绑定独立复核时记为模型判断（状态未确认）",
+      "basis": "expected_grounded：quote 有逐字来源；默认 text 出自引文，显式 model_judgment 只检查本测试用例预期结果节点、after 与取值规则，语义选择以判断为前提；分块计划的类型化判据同样只检查引文和取值规则，未显式绑定 criteria_review 时记为模型判断（状态未确认）并由测试执行裁定",
       "catalog": "commands@1",
       "catalog_select": {
         "module": "functions/subject.ts",
@@ -87,7 +87,7 @@
     },
     {
       "id": "expected_quotes",
-      "title": "期望结果引文逐字核对",
+      "title": "预期结果引文逐字检查",
       "interpreter": "quote@1",
       "table": "tables/quotes.json",
       "applies": "item",
@@ -97,7 +97,7 @@
       },
       "judges": "artifact_under_verification",
       "tier": "blocking",
-      "basis": "要求项 expected_grounded：每个期望结果的引文必须逐字出现在其来源里",
+      "basis": "要求 expected_grounded：每个预期结果的引文必须逐字出现在其来源里",
       "catalog": "commands@1",
       "catalog_select": {
         "module": "functions/subject.ts",
@@ -118,11 +118,11 @@
       },
       "judges": "artifact_under_verification",
       "tier": "blocking",
-      "basis": "要求项 scenario_kept 里不需要审计就能核的一半：作者写的每个动作都要落进计划。本包没有步骤结构层，按计划自己写的编号核：重组记录里每条 kind 为 action 的原句，至少有一个步骤（分块计划是块）的 author_step_refs 写了它的编号，没有的退回编写。只核编号，计划步骤是否真的实现了它由场景保真审计判断"
+      "basis": "要求 scenario_kept 里不需要审计就能检查的一半：作者写的每个动作都要落进计划。本包没有步骤结构层，按计划自己写的编号检查：重组记录里每条 kind 为 action 的原句，至少有一个步骤（分块计划是块）的 author_step_refs 写了它的编号，没有的退回编写。只检查编号，计划步骤是否真的实现了它由场景保真审计判断"
     },
     {
       "id": "scenario_fidelity",
-      "title": "审计判断对得上这份计划，作者场景逐条保住",
+      "title": "审计判断对得上这份计划，作者场景逐条保留",
       "function": {
         "module": "functions/checks.ts",
         "export": "checkScenarioFidelity"
@@ -134,7 +134,7 @@
       },
       "judges": "artifact_under_verification",
       "tier": "blocking",
-      "basis": "要求项 scenario_kept：场景保真审计的判断须针对按同一规则重算的这份计划的简报（摘要相等），每条作者动作原句恰好一行、结论属闭集、判保住的引用计划步骤；改了、没实现、保住却未引用的退回编写"
+      "basis": "要求 scenario_kept：场景保真审计的判断须针对按同一规则重算的这份计划的简报（摘要相等），每条测试步骤原句恰好一行、结论属闭集、判保留的引用计划步骤；改了、没实现、保留却未引用的退回编写"
     },
     {
       "id": "workbook_verified",

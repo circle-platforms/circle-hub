@@ -34,9 +34,9 @@ function memberPage(ctx: PageContext): Html {
 ${field('用户名', html`<input name="name" required autocomplete="off" maxlength="200">`, { hint: '在控制台、记录与客户端中显示' })}
 ${field('角色', selectControl('role', PERMISSION_ROLE.map((value) => ({ value, label: uiLabelOf('permission_role', value) }))), { hint: '管理员可管理团队、接入和发布，并查看其有权访问的管理与审计记录。私人内容仍按分享权限控制。' })}
 ${field('连接方式', selectControl('connect', [{ value: 'password', label: '用户名和密码（MCP 标准连接确认）', selected: true }, { value: 'token', label: '访问令牌' }]), { hint: '客户端不支持 MCP 标准连接确认时选访问令牌' })}
-${field('令牌标签', html`<input name="label" autocomplete="off" maxlength="200" placeholder="办公电脑上的客户端">`, { hint: '选访问令牌时区分同一成员的多个客户端，可留空' })}
-`), '添加成员', { primary: true });
-  return board(box({ title: '成员信息' }, form), [box({ title: '成员怎样连接' }, html`<ol><li>把结果页的配置写进成员的客户端。</li><li>成员发起连接，在打开的登录页用初始密码登录，并改成自己的密码。</li><li>用新密码再登录一次，确认连接。客户端显示设备码时，先核对设备码。</li></ol><p class="${BASE.meta}">忘记密码时在团队页重置。</p>`)]);
+${field('令牌标签', html`<input name="label" autocomplete="off" maxlength="200" placeholder="办公电脑上的客户端">`, { hint: '选访问令牌时区分同一用户的多个客户端，可留空' })}
+`), '添加用户', { primary: true });
+  return board(box({ title: '用户信息' }, form), [box({ title: '成员怎样连接' }, html`<ol><li>把结果页的配置写进成员的客户端。</li><li>成员发起连接，在打开的登录页用初始密码登录，并改成自己的密码。</li><li>用新密码再登录一次，确认连接。客户端显示设备码时，先检查设备码。</li></ol><p class="${BASE.meta}">忘记密码时在团队页重置。</p>`)]);
 }
 
 /** A field's value as the form last had it (the trial brings the form back); credential contents never come back. */
@@ -68,7 +68,7 @@ ${field('系统类型', systems.length === 0 ? selectControl('system_pack', [{ v
 ${field('名称', html`<input name="name" required maxlength="200" value="${prefilled(prefill, 'name')}">`)}
 ${field('环境', selectControl('environment', ENVIRONMENT.map((value) => ({ value, label: uiLabelOf('environment', value), selected: value === prefilled(prefill, 'environment') })), undefined, { required: true }))}
 ${field('谁能用', audienceSelect, { hint: SYSTEM_ADD_AUDIENCE_HINT })}
-${field('团队', teamSelect, { hint: '选「某团队」时填写' })}
+${field('团队', teamSelect, { hint: '选“某团队”时填写' })}
 ${field('访问地址', html`<textarea name="origins" rows="3" required placeholder="api=https://192.0.2.20">${prefilled(prefill, 'origins')}</textarea>`, { hint: '每行 角色=地址；业务系统接入声明的每个角色一行', full: true })}
 ${field('凭据项', html`<textarea name="credentials" rows="2" placeholder="token=DEMO_TOKEN">${prefilled(prefill, 'credentials')}</textarea>`, { hint: '每行 凭据项=凭据名称；内容填在下面，或先在设置的凭据里存好同名的一项', full: true })}
 ${secretRows[0]}
@@ -135,12 +135,12 @@ async function knowledgePage(ctx: PageContext, jobs: JobStore): Promise<Html> {
   // What each enabled product's source imports, by the titles its own producers declare (issue 238).
   const materials = declared.length === 0 ? '' : box({ title: '各产品导入什么' }, html`<div data-product-materials>${rowList(declared.map((handle) => ({ title: handle.product.title, facts: handle.product.producers.length === 0 ? ['没有说明'] : handle.product.producers.map((producer) => producer.title) })), { label: '各产品导入什么', lined: true, flush: true })}</div>`, { flush: true });
   const running = jobs.list(), list = running.length === 0 ? '' : jobsSection(running);
-  const byHand = ctx.deps.knowledge?.spaces ? box({ title: '从原文摘录', hint: '不需要产品来源：管理员填写陈述和文件夹，附上公共空间能读的原文引用，引文逐条核对。' }, html`<p>${link(knowledgeSpacePath(), '导入公共知识条目', { space: 'team', edit: '1' })}</p>`) : '';
+  const byHand = ctx.deps.knowledge?.spaces ? box({ title: '从原文摘录', hint: '不需要产品来源：管理员填写陈述和文件夹，附上公共空间能读的原文引用，引文逐条验证。' }, html`<p>${link(knowledgeSpacePath(), '导入公共知识条目', { space: 'team', edit: '1' })}</p>`) : '';
   return board(html`${box({ title: '从产品来源导入' }, form)}${liveModule('imports', ['import.progress', 'knowledge.published'], list)}`, [materials, byHand]);
 }
 
 const TITLES: Readonly<Record<Operation, { title: string; hint: string; active: 'team' | 'settings' | 'connections' | 'workflows' | 'knowledge' }>> = {
-  member: { title: '添加成员', hint: '初始密码和令牌只在结果页显示一次；首次登录必须修改密码。', active: 'team' },
+  member: { title: '添加用户', hint: '初始密码和令牌只在结果页显示一次；首次登录必须修改密码。', active: 'team' },
   system: { title: '接入业务系统', hint: 'Hub 只读取业务系统，不修改它的数据。接入前会用真实地址试一次，登录失败不重试；凭据加密保存，之后不再显示。', active: 'connections' },
   pack: { title: `发布${uiLabelOf('pack_kind','workflow')}`, hint: '先上传并校验，没有问题再确认发布，成为新版本；相同的内容不重复发布。', active: 'workflows' },
   knowledge: { title: '导入公共知识', hint: '从产品配置好的来源导入，每条都带来源；在后台只读进行，完成后成为该版本线的当前版本。Hub 重启时要重新开始，已导入的保留。', active: 'knowledge' },

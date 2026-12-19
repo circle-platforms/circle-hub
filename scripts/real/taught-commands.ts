@@ -69,11 +69,41 @@ export const TAUGHT_PLACEHOLDERS: Record<string, string> = {
   请求JSON: 'plumb-req.json',
   令牌文件: 'token.txt',
   值: 'synthetic',
+  'merge run id': 'run_syntheticverify',
+  'recompose run id': 'run_syntheticrecomp',
+  'plan run id': 'run_syntheticplan',
+  'booking id': 'run_syntheticbooking',
+  'new dir': 'out dir',
+  'run dir': 'run dir',
+  'plans dir': 'plans dir',
+  'records dir': 'records dir',
+  'audit dir': 'audit dir',
+  'notes.json': 'delivery dir/notes 说明.json',
+  'model': 'synthetic model',
+  'seconds': '30',
+  'session id': 'sess-synthetic',
+  'source SHA-256': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+  'original SHA-256': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+  'Hub MCP URL': '%HUB_URL%',
+  'value': 'synthetic',
+  测试主机名: 'client0',
+  '只读 Linux 命令': 'uname -sr',
+  'host-reads/下相对路径': 'host-reads/env-client0.txt',
+  文件名: 'env-client0',
+  'doc:doc:名字': 'doc:doc:bed-topology',
+  测试环境名: 'bed-a',
 };
 
-const META_QUOTED = "node '<技能目录>/tools/<脚本>.ts' --选项 值";
-const META_BARE = 'node <技能目录>/tools/<脚本>.ts --选项 值';
-const META_QUOTED_VALUE = "node '<技能目录>/tools/<脚本>.ts' --选项 '值'";
+const META_TEMPLATES = new Set([
+  "node '<技能目录>/tools/<脚本>.ts' --选项 值",
+  'node <技能目录>/tools/<脚本>.ts --选项 值',
+  "node '<技能目录>/tools/<脚本>.ts' --选项 '值'",
+  "node '<skill directory>/tools/<script>.ts' --flag 'value'",
+  "node '<skill directory>/tools/<script>.ts' --flag value",
+  'node <skill directory>/tools/<script>.ts --flag value',
+  "node '<skill dir>/tools/<script>.ts' --flag 'value'",
+  "node '<skill_dir>/tools/<script>.ts' --flag 'value'",
+]);
 
 function splitAlternativesOutsideAngles(text: string): string[] {
   const parts: string[] = [];
@@ -129,7 +159,7 @@ export function extractTaughtCommands(markdown: string, sourceLabel: string): Ta
         const span = m[1]!.trim();
         if (!span.startsWith('node ')) continue;
         if (span === 'node -e') continue;
-        const isMetaTemplate = span === META_QUOTED || span === META_BARE || span === META_QUOTED_VALUE;
+        const isMetaTemplate = META_TEMPLATES.has(span);
         out.push({
           source,
           kind: 'inline',
@@ -181,7 +211,9 @@ export function extractTaughtCommands(markdown: string, sourceLabel: string): Ta
 
 export function bindSkillDirectory(command: string, skillDir: string): string {
   const parent = skillDir.replace(/[\\/][^\\/]+[\\/]?$/, '');
-  return command.split('<技能目录>').join(skillDir).replace(/<([A-Za-z0-9._-]+) 技能目录>/g, (_whole, name: string) => `${parent}/${name}`);
+  return command
+    .replace(/<(?:技能目录|skill_dir|skill dir|skill directory)>/g, skillDir)
+    .replace(/<([A-Za-z0-9._-]+) (?:技能目录|skill_dir|skill dir|skill directory)>/g, (_whole, name: string) => `${parent}/${name}`);
 }
 
 function resolvePlaceholderValue(name: string, extra: Record<string, string>): string | null {
@@ -269,7 +301,7 @@ export function instantiateTaughtCommand(entry: TaughtCommand, options: Instanti
   if (entry.isMetaTemplate) return [];
 
   command = bindSkillDirectory(command, options.skillDir);
-  if (command.includes('<技能目录>')) {
+  if (/<(?:技能目录|skill_dir|skill dir|skill directory)>/.test(command)) {
     return [];
   }
 

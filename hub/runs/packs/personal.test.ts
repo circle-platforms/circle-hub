@@ -8,7 +8,7 @@ import { mayUsePersonalPack } from '../../records/api.ts';
 let postgres:TemporaryPostgres;
 before(async()=>{postgres=await startPostgres();});
 after(()=>postgres?.stop());
-const skill=(id='synthetic-personal-skill'):PackDescription=>({id,version:'1.0.0',kind:'skill',title:'合成个人技能',description:'合成步骤，不作验收',files:{'SKILL.md':'# 合成技能\n\n按合成步骤检查。\n','skill.json':{schema:'skill@1',parsers:[]}}});
+const skill=(id='synthetic-personal-skill'):PackDescription=>({id,version:'1.0.0',kind:'skill',title:'合成个人 skill',description:'合成步骤，不作验收',files:{'SKILL.md':'# 合成 skill\n\n按合成步骤检查。\n','skill.json':{schema:'skill@1',parsers:[]}}});
 
 test('personal publication admits only usable skill dependencies and treats absent and private skills alike',async t=>{
  const bed=await openPackTestbed({postgres});t.after(()=>bed.close());const personal=bed.registry.personal!,privateSkill=skill('synthetic-private-dependency');

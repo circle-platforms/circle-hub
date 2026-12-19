@@ -3,8 +3,8 @@
   "requirements": [
     {
       "key": "record",
-      "name": "record",
-      "description": "结构及凭证由代码核对，语义由带引文模型判断",
+      "name": "单条重组记录",
+      "description": "结构与来源凭证由程序检查，语义结论由带逐字引文的模型判断",
       "target": "item",
       "required": true,
       "done_rule": "bookkeeping",
@@ -61,8 +61,8 @@
     },
     {
       "key": "full_set",
-      "name": "full_set",
-      "description": "结构及凭证由代码核对，语义由带引文模型判断",
+      "name": "整批重组封批",
+      "description": "按本次范围检查全部测试用例的重组记录完整归集，结构与凭证由程序检查",
       "target": "run",
       "required": true,
       "done_rule": "bookkeeping",

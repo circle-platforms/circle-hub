@@ -9,7 +9,7 @@ export const QUALIFIER_MARK_LABEL = { 'target_reported': '目标自报', 'report
 export function isQualifierMark(value: unknown): value is QualifierMark { return typeof value === 'string' && (QUALIFIER_MARK as readonly string[]).includes(value); }
 export const VERDICT = ['none', 'pass', 'inconc', 'fail', 'error'] as const;
 export type Verdict = (typeof VERDICT)[number];
-export const VERDICT_LABEL = { 'none': '未运行', 'pass': '通过', 'inconc': '无结论', 'fail': '未通过', 'error': '检查出错' } as const satisfies Record<Verdict, string>;
+export const VERDICT_LABEL = { 'none': '未执行', 'pass': '通过', 'inconc': '没有得出结论', 'fail': '未通过', 'error': '检查出错' } as const satisfies Record<Verdict, string>;
 export function isVerdict(value: unknown): value is Verdict { return typeof value === 'string' && (VERDICT as readonly string[]).includes(value); }
 export const ACCEPTANCE = ['accepted', 'not_accepted'] as const;
 export type Acceptance = (typeof ACCEPTANCE)[number];
@@ -21,15 +21,15 @@ export const ITEM_HANDLING_LABEL = { 'handled': '已处理', 'skipped': '跳过'
 export function isItemHandling(value: unknown): value is ItemHandling { return typeof value === 'string' && (ITEM_HANDLING as readonly string[]).includes(value); }
 export const ATTRIBUTION = ['data_gap', 'author_input', 'producer_error', 'transient', 'target_side', 'unattributed'] as const;
 export type Attribution = (typeof ATTRIBUTION)[number];
-export const ATTRIBUTION_LABEL = { 'data_gap': '缺资料', 'author_input': '原始用例的问题', 'producer_error': '编写模型的问题', 'transient': '临时故障', 'target_side': '设备的问题', 'unattributed': '还没查清' } as const satisfies Record<Attribution, string>;
+export const ATTRIBUTION_LABEL = { 'data_gap': '缺资料', 'author_input': '测试用例的问题', 'producer_error': '编写模型的问题', 'transient': '临时故障', 'target_side': '设备的问题', 'unattributed': '还没查清' } as const satisfies Record<Attribution, string>;
 export function isAttribution(value: unknown): value is Attribution { return typeof value === 'string' && (ATTRIBUTION as readonly string[]).includes(value); }
 export const EXIT_ACTION = ['reread', 'reconcile', 'observe', 'request', 'rerun', 'reevaluate'] as const;
 export type ExitAction = (typeof EXIT_ACTION)[number];
-export const EXIT_ACTION_LABEL = { 'reread': '重读', 'reconcile': '核对', 'observe': '观察', 'request': '发请求', 'rerun': '新修订重跑', 'reevaluate': '重评' } as const satisfies Record<ExitAction, string>;
+export const EXIT_ACTION_LABEL = { 'reread': '重读', 'reconcile': '检查', 'observe': '观察', 'request': '发请求', 'rerun': '新修订重跑', 'reevaluate': '重评' } as const satisfies Record<ExitAction, string>;
 export function isExitAction(value: unknown): value is ExitAction { return typeof value === 'string' && (EXIT_ACTION as readonly string[]).includes(value); }
 export const PRODUCER_KIND = ['function', 'model', 'human'] as const;
 export type ProducerKind = (typeof PRODUCER_KIND)[number];
-export const PRODUCER_KIND_LABEL = { 'function': '程序', 'model': '模型', 'human': '使用者' } as const satisfies Record<ProducerKind, string>;
+export const PRODUCER_KIND_LABEL = { 'function': '程序', 'model': '模型', 'human': '用户' } as const satisfies Record<ProducerKind, string>;
 export function isProducerKind(value: unknown): value is ProducerKind { return typeof value === 'string' && (PRODUCER_KIND as readonly string[]).includes(value); }
 export const CALL_ERROR_CATEGORY = ['invalid_parameters', 'permission_denied', 'not_found', 'occupied', 'temporarily_unavailable'] as const;
 export type CallErrorCategory = (typeof CALL_ERROR_CATEGORY)[number];

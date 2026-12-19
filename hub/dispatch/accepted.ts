@@ -46,7 +46,7 @@ function capped(notes: Noted[], run: string): DispatchNote[] {
   const kept = notes.slice(-(MAX_NOTES - 1));
   return [{ run, text: `这个运行另有 ${notes.length - kept.length} 个更早的作业，这里只列最近 ${kept.length} 个` }, ...whole(kept)];
 }
-const REREAD = '下一步由模型稍后原样重交，读取进展';
+const REREAD = '下一步由模型稍后原样重新提交，读取进展';
 
 async function activeAdmin(records: Pick<RecordsKit, 'principals'>) {
   return (await records.principals.list()).find((p) => isAdmin(p) && !p.disabled);
@@ -86,7 +86,7 @@ function begin(service: DispatchService, run: string): Attempt {
 export async function acceptedDispatch(records: Pick<RecordsKit, 'store' | 'principals'>, service: DispatchService, run: string, ready: boolean, wait = RESERVE_WAIT_MS, caller?: Principal): Promise<DispatchNote[]> {
   const administrative = await callerAdmin(records, service, run, caller);
   const admin = await activeAdmin(records);
-  if (!admin) return ready ? [{ run, text: 'Hub 没有在职管理员负责作业未知结果的处置，没有自动上机验证；等管理员开通账号' }] : [];
+  if (!admin) return ready ? [{ run, text: 'Hub 没有在职管理员负责作业未知结果的处置，没有自动测试执行；等管理员开通账号' }] : [];
   const open = attemptsOf(service);
   const jobs = await readRunJobs(records, service, admin, run, { unbound: true });
   // Every job of the run ended without an effect that could repeat (see `retriable`): a repeat of the ready submission
@@ -97,16 +97,20 @@ export async function acceptedDispatch(records: Pick<RecordsKit, 'store' | 'prin
   const earlier = await Promise.all(jobs.map(job => jobNote(service, job, true, administrative)));
   const answer = (notes: DispatchNote[]) => capped([...earlier, ...notes],run);
   let attempt = open.get(run);
+  if (attempt?.settled && (attempt.reserved || (attempt.settled.started && jobs.some((job) => job.job === attempt!.settled!.status?.job)))) {
+    open.delete(run);
+    attempt = undefined;
+  }
   if (!attempt) { attempt = begin(service, run); open.set(run, attempt); }
   if (!attempt.settled && !attempt.reserved) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([attempt.woken, new Promise<void>((resolve) => { timer = setTimeout(resolve, wait); })]);
     clearTimeout(timer);
   }
-  if (attempt.reserved) { open.delete(run); const { job, executor } = attempt.reserved; return answer([{ job, ...(administrative ? { executor } : {}), ended: null, text: clip(`Hub ${earlier.length ? '已再次' : '已'}按工作流的规定自动开始上机验证；${REREAD}；上机验证结束后，同样的答复里带设备输出的引用`) }]); }
+  if (attempt.reserved) { open.delete(run); const { job, executor } = attempt.reserved; return answer([{ job, ...(administrative ? { executor } : {}), ended: null, text: clip(`Hub ${earlier.length ? '已再次' : '已'}按工作流的规定自动开始测试执行；${REREAD}；测试执行结束后，同样的答复里带设备输出的引用`) }]); }
   const settled = attempt.settled;
-  if (!settled) return answer([{ ended: null, text: `Hub 正在做上机验证前的核对；${REREAD}` }]);
-  if (attempt.uncertain || settled.outcome==='unknown') { const next=administrative?`circle-hub run show ${run} --json`:'不要重新发送或另开运行；联系管理员只读核对原作业';return answer([{outcome:'unknown',missing_facts:[{fact:'本次调用未取得可核对的派发记录',next_action:next}],next_action:next,text:clip(`上机验证状态尚未确认；不要重新发送或另开运行；下一步：${next}`)}]); }
+  if (!settled) return answer([{ ended: null, text: `Hub 正在做测试执行前的检查；${REREAD}` }]);
+  if (attempt.uncertain || settled.outcome==='unknown') { const next=administrative?`circle-hub run show ${run} --json`:'不要重新发送或另开运行；联系管理员只读检查原作业';return answer([{outcome:'unknown',missing_facts:[{fact:'本次调用未取得可验证的派发记录',next_action:next}],next_action:next,text:clip(`测试执行状态尚未确认；不要重新发送或另开运行；下一步：${next}`)}]); }
   open.delete(run);
   // A dispatch that ended before any reservation was refused at the effect boundary (for example without a lease covering
   // the executor's whole target): nothing was sent, so the answer says why instead of reporting a dispatch.
@@ -115,7 +119,7 @@ export async function acceptedDispatch(records: Pick<RecordsKit, 'store' | 'prin
     const job = (await readRunJobs(records, service, admin, run, { unbound: true })).find((row) => row.job === status.job);
     if (job) return answer([await jobNote(service, job, false, administrative)]);
     const diagnostics = statusDiagnostics({ job: status.job, status, ended: null, boundary_refused: false }, administrative);
-    return answer([{ job: status.job, ...diagnostics, text: clip(`上机验证核对尚未完成；${diagnostics.next_action}`) }]);
+    return answer([{ job: status.job, ...diagnostics, text: clip(`测试执行检查尚未完成；${diagnostics.next_action}`) }]);
   }
   const missing = !administrative ? settled.member_missing_facts ?? (settled.checks ? releaseMissingFacts(settled.checks) : []) : [];
   // dispatchAccepted worded its reason for the run's runner. An administrator who reads the run gets the administrator's
@@ -123,10 +127,10 @@ export async function acceptedDispatch(records: Pick<RecordsKit, 'store' | 'prin
   const reason = administrative && settled.executor && settled.checks?.some((check) => check.satisfied !== true)
     ? formatReleaseRefusal({ checks: settled.checks, run, executor: settled.executor, callerIsAdmin: true })
     : settled.reason;
-  const facts = missing.length ? missing : [{fact:settled.error_code==='SOURCE_NOT_PERMITTED'?'运行发起账户没有可采用的测试环境使用授权；请核对有效分配及账户状态':settled.error_code==='SOURCE_UNAVAILABLE'?'本次环境权限尚未核对，缺少可读取的核对事实；请恢复权限检查接线或读取能力':administrative ? clip(reason ?? '上机验证前核对没有通过') : '上机前的放行条件尚未满足，未取得可采用的派发结果',next_action:'核对本次预订和核验结果；需要管理员处理的，联系管理员核对'}];
+  const facts = missing.length ? missing : [{fact:settled.error_code==='SOURCE_NOT_PERMITTED'?'运行发起账户没有可采用的测试环境使用授权；请检查有效分配及账户状态':settled.error_code==='SOURCE_UNAVAILABLE'?'本次环境权限尚未检查，缺少可读取的检查事实；请恢复权限检查接线或读取能力':administrative ? clip(reason ?? '测试执行前检查没有通过') : '测试执行前的放行条件尚未满足，未取得可采用的派发结果',next_action:'检查本次预订和核验结果；需要管理员处理的，联系管理员检查'}];
   const category=invocationCategory(settled);
   const fact=facts.map(row=>row.fact).join('；'),next=[...new Set(facts.map(row=>row.next_action))].join('；');
-  return answer([{ ...(administrative && settled.executor ? { executor: settled.executor } : {}), outcome:'not_dispatched', ...(settled.error_code?{error_code:settled.error_code}:{}), missing_facts:facts,next_action:next,text:clip(category?formatCallError(category,fact,next):'上机验证没有发出：'+fact) }]);
+  return answer([{ ...(administrative && settled.executor ? { executor: settled.executor } : {}), outcome:'not_dispatched', ...(settled.error_code?{error_code:settled.error_code}:{}), missing_facts:facts,next_action:next,text:clip(category?formatCallError(category,fact,next):'测试执行没有发出：'+fact) }]);
 }
 
 /** The run's jobs that have not ended, with their notes, or null: submit_result keeps a different submission from them. */
@@ -138,8 +142,8 @@ export async function runInFlight(records: Pick<RecordsKit, 'store' | 'principal
   return running.length ? { jobs: running.map((job) => job.job), notes: capped(await Promise.all(running.map(job => jobNote(service, job, false, administrative))),run) } : null;
 }
 
-const NO_MORE = '这次运行不会再上机验证：能在产物或预订上改的，改好后开始新的运行；其余等管理员处理';
-const RETRY = '原样重交，Hub 会再试一次';
+const NO_MORE = '这次运行不会再测试执行：能在产物或预订上改的，改好后开始新的运行；其余等管理员处理';
+const RETRY = '原样重新提交，Hub 会再试一次';
 
 /**
  * A job after which a repeat of the same ready submission dispatches again (issue 142): it ended, no administrator has
@@ -159,18 +163,18 @@ function retriable(job: Pick<RunJob, 'status' | 'ended' | 'boundary_refused'>): 
 /** What the runner can do next in the job's state. The administrator's next action (a CLI command) is never forwarded. */
 function nextStep(job: Pick<RunJob, 'status' | 'ended' | 'boundary_refused'>): string {
   const { status } = job;
-  if (job.ended === null) return `上机验证还在进行；${REREAD}`;
-  if (status.decided_by) return '管理员已处置这个作业；要再上机请重新开始上机验证';
+  if (job.ended === null) return `测试执行还在进行；${REREAD}`;
+  if (status.decided_by) return '管理员已处置这个作业；要再次执行请重新开始测试执行';
   if (job.ended === 'unknown' || status.frozen) {
     // The Hub asks the target by the request id where the executor declares a query; what stays unresolved is a request to
     // the named administrator, and only then does the note say it was handed over.
     const due = status.requests?.find((request) => request.deadline !== null)?.deadline;
     const dueText = due ? `（期限 ${toolLocalMinute(due)}）` : '';
     const handling = status.requests?.length ? `已交给管理员处置${dueText}` : `Hub 会按请求号向目标查询，查不清再交给管理员处置`;
-    return `上机验证结果未知：不要重交，也不要另开运行重发，目标可能已经执行过一次；${handling}；之后原样重交读进展`;
+    return `测试执行结果未知：不要重新提交，也不要另开运行重发，目标可能已经执行过一次；${handling}；之后原样重新提交读进展`;
   }
   if (status.report_pending) return `目标报告还没取全，Hub 会自动补读；${REREAD}`;
-  if (status.outcome === 'not_dispatched') return job.boundary_refused ? `按原因补齐（例如预订整个自动化测试环境）后${RETRY}` : status.not_sent ? `什么都没有发到目标；原因消除后${RETRY}` : NO_MORE;
+  if (status.outcome === 'not_dispatched') return job.boundary_refused ? `按原因补齐（例如预订整个测试环境）后${RETRY}` : status.not_sent ? `什么都没有发到目标；原因消除后${RETRY}` : NO_MORE;
   if (status.outcome === 'target_rejected') return `目标没有接收，也没有执行；按拒绝的原因修正后${RETRY}`;
   if (status.outcome === 'proven_not_executed') return `已证明目标没有执行；${RETRY}`;
   if (status.missing_fact) return '部分条目没有判定，缺的事实写在结果引用对应的行里；要管理员补的 Hub 已记下';
@@ -178,7 +182,7 @@ function nextStep(job: Pick<RunJob, 'status' | 'ended' | 'boundary_refused'>): s
 }
 
 function details(status: JobStatus): string[] {
-  const parts = (status.failed_checks ?? []).map((check) => `未通过的核对 ${[check.step, check.seat, check.check].filter(Boolean).join(' ')}：${check.missing_fact}`);
+  const parts = (status.failed_checks ?? []).map((check) => `未通过的检查 ${[check.step, check.seat, check.check].filter(Boolean).join(' ')}：${check.missing_fact}`);
   if (status.failed_conditions?.length) parts.push(`未满足的条件：${status.failed_conditions.map((c) => `${c.pointer} ${c.operator}`).join('、')}`);
   return parts;
 }
@@ -205,21 +209,21 @@ export function runnerNote(job: Pick<RunJob, 'job' | 'status' | 'ended' | 'bound
 export function runnerNoted(job: Pick<RunJob, 'job' | 'status' | 'ended' | 'boundary_refused'>, retried = false, administrative = false): Noted {
   const { status } = job;
   const diagnostics = statusDiagnostics(job, administrative);
-  const state = job.ended === 'done' ? '已结束' : job.ended === 'unknown' ? '上机验证结果未知' : '进行中';
-  const parts = [administrative ? `作业 ${job.job}：${state}（阶段 ${status.phase}）` : `上机验证${state}`, `${labelOf('effect_outcome', status.outcome)}`];
+  const state = job.ended === 'done' ? '已结束' : job.ended === 'unknown' ? '测试执行结果未知' : '进行中';
+  const parts = [administrative ? `作业 ${job.job}：${state}（阶段 ${status.phase}）` : `测试执行${state}`, `${labelOf('effect_outcome', status.outcome)}`];
   if (status.outcome === 'target_rejected' && status.rejection_stage) parts.push(`目标在“${status.rejection_stage}”阶段拒绝`);
   // The id the Hub asks the target about: told only while the answer is missing, where it is what an administrator needs.
   if (administrative && (job.ended === 'unknown' || status.frozen) && status.request_id) parts.push(`请求号 ${status.request_id}`);
   // Before anything is sent the reference holds the pre-dispatch device checks, never results of the cases (decision 116).
   if (status.result) parts.push(status.outcome === 'not_dispatched'
-    ? `上机验证前核对的结论 ${status.result}（逐台设备的版本和接口核对，不是用例在设备上的结果：用例还没有发到设备）`
+    ? `测试执行前检查的结论 ${status.result}（逐台设备的版本和接口检查，不是用例在设备上的结果：用例还没有发到设备）`
     : status.device_return ? `设备返回 ${status.device_return}（逐条结论和没有通过的条目的日志、各设备会话原文，一字未改）；结果引用 ${status.result}`
     : `结果引用 ${status.result}（每个派发条目一行，读它看逐条结论；没有通过的条目在 evidence 里列出目标报告的日志和各设备会话，读它们找原因）`);
   if (administrative && status.reason) parts.push(`原因：${status.reason}`);
   if (administrative) parts.push(...details(status));
   else if (diagnostics.missing_facts.length) parts.push(diagnostics.missing_facts.map(fact => fact.fact).join('；'));
   const next = administrative ? (job.ended === null && !status.frozen && !diagnostics.missing_facts.length ? nextStep(job) : diagnostics.next_action) : job.ended==='unknown'||status.frozen||status.outcome==='unknown' ? nextStep(job) : diagnostics.missing_facts.length && (status.member_missing_facts?.length || status.failed_conditions?.length || status.failed_checks?.length) ? diagnostics.missing_facts.map(fact=>fact.next_action).join('；') : nextStep(job);
-  const action = retried ? '这次重交 Hub 已再试，见后面的条目'+(!administrative && (status.member_missing_facts?.length || status.failed_conditions?.length || status.failed_checks?.length) ? `；${next}` : '') : next;
+  const action = retried ? '这次重新提交 Hub 已再试，见后面的条目'+(!administrative && (status.member_missing_facts?.length || status.failed_conditions?.length || status.failed_checks?.length) ? `；${next}` : '') : next;
   const category = job.ended==='done'&&status.outcome==='not_dispatched'&&!status.frozen ? invocationCategory(status) : null;
   const told = (step: string) => clip(category?formatCallError(category,parts.join('；'),step):[...parts,`下一步：${step}`].join('；'));
   return { job: job.job, ended: job.ended, ...(status.result ? { result: status.result } : {}), ...diagnostics, text: told(action), next: action, pointed: told(category?'下一步同上':'同上') };

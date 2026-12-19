@@ -19,6 +19,8 @@ export function detectCaseHeadingMarkers(headingText: string): string[] {
   if (casePrefix) markers.push(casePrefix[1]);
   const explicitZh = /^(?:用例|条目)\s+([A-Za-z0-9_-]{2,})\b/.exec(headingText.trim());
   if (explicitZh) markers.push(explicitZh[1]);
+  const explicitEn = /^case\s+([A-Za-z0-9_:-]*[\d_:-][A-Za-z0-9_:-]*)\b/i.exec(headingText.trim());
+  if (explicitEn) markers.push(explicitEn[1]);
   const bareIdx = /^(\d{1,3})(?=$|[\s（(\[：:、-])/.exec(headingText.trim());
   if (bareIdx) markers.push(bareIdx[1]);
   return [...new Set(markers)];
@@ -36,15 +38,23 @@ export function extractScopeUserRulings(scopeText: string, caseIds: ReadonlySet<
     const heading = /^#{1,6} +(.+?)\s*$/.exec(line);
     if (heading) {
       const text = heading[1];
-      target = text === '全局' ? fallbackTarget : null;
-      const declared = text.startsWith('用例 ') ? text.slice(3) : text;
+      target = text === '全局' || text === 'Global' ? fallbackTarget : null;
+      const declared = text.startsWith('用例 ') ? text.slice(3) : text.startsWith('Case ') ? text.slice(5) : text;
       for (const id of caseIds) {
-        if (declared === id || declared.startsWith(id + ' ') || declared.startsWith(id + '（') && declared.endsWith('）')) { target = id; break; }
+        if (
+          declared === id ||
+          declared.startsWith(id + ' ') ||
+          (declared.startsWith(id + '（') && declared.endsWith('）')) ||
+          (declared.startsWith(id + '(') && declared.endsWith(')'))
+        ) {
+          target = id;
+          break;
+        }
       }
       continue;
     }
     if (target === null) continue;
-    const marked = /^ {0,3}(?:[-*+] +)?(使用者决定：.+)$/.exec(line);
+    const marked = /^ {0,3}(?:[-*+] +)?((?:User decision: |用户决定：|使用者决定：).+)$/.exec(line);
     if (!marked) continue;
     const ruling = marked[1], key = JSON.stringify([target, ruling]);
     if (!seen.has(key)) { seen.add(key); result.push({target, ruling}); }

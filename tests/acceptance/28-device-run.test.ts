@@ -7,7 +7,7 @@ import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgre
 import { osIsolationAvailable } from '../../hub/rules/api.ts';
 import { recognize } from '../../hub/refs/api.ts';
 import { newId, sha256Hex, type ActionBody } from '../../hub/records/api.ts';
-import { ExecutorDefinition, readRunJobs, staleWarrant, type JobStatus, type DispatchNote } from '../../hub/dispatch/api.ts';
+import { ExecutorDefinition, activeDispatchRuns, readRunJobs, staleWarrant, type JobStatus, type DispatchNote } from '../../hub/dispatch/api.ts';
 import { definition } from '../../hub/dispatch/testing/definition.ts';
 import { startEndpoint } from '../../hub/dispatch/testing/server.ts';
 import { CONTRACT_DOC as BASE_CONTRACT, PROFILE_DOC as BASE_PROFILE, MANIFEST_DOC as BASE_MANIFEST, goodData } from '../../packs/workflow/case-compile/functions/test-support.ts';
@@ -143,7 +143,7 @@ async function verify(p: Awaited<ReturnType<typeof plan>>, index = 0, changed = 
   return { run: second.run!.run, result, ref, sent };
 }
 async function settled(v: { run: string; result: z.infer<typeof SubmitResultOutput> | null }): Promise<JobStatus> {
-  const note = v.result?.dispatch?.[0]; assert.ok(note?.job, JSON.stringify(v.result?.dispatch)); assert.match(note.text, /已按工作流的规定自动开始上机验证/);
+  const note = v.result?.dispatch?.[0]; assert.ok(note?.job, JSON.stringify(v.result?.dispatch)); assert.match(note.text, /已按工作流的规定自动开始测试执行/);
   let read: unknown;
   for (let i = 0; i < 600; i++) {
     const job = (await readRunJobs(bed.hub.records, dispatch(), bed.hub.admin.principal, v.run)).find(row => row.job === note.job); read = job;
@@ -248,9 +248,9 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     const none = await client.call('list_task_packs',args);
     assert.equal(none.isError,true);
     assert.equal(none.out.errors[0].code,'SOURCE_READ_FAILED');
-    assert.equal(none.text.split('供模型引用')[0].trim(),'暂时不可用：本次预订没有可用的执行器登记。请管理员核对执行器登记。');
+    assert.equal(none.text.split('供模型引用')[0].trim(),'暂时不可用：本次预订没有可用的执行器登记。请管理员检查执行器登记。');
     assert.match(none.out.errors[0].message,/执行器登记/);
-    assert.equal(none.out.errors[0].fix,'请管理员核对执行器登记');
+    assert.equal(none.out.errors[0].fix,'请管理员检查执行器登记');
     assert.ok(!none.text.includes(bad.id) && !none.text.includes(key));
   });
 
@@ -514,7 +514,7 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     for (const key of missing) assert.ok(explanation.lease_coverage?.missing_fact?.includes(key),`administrator receives ${key}`);
     assert.equal(note.text.includes(note.job!),false);assert.doesNotMatch(note.text,/boundary_refused/);
     const [earlier, again] = (await client.call('submit_result', v.sent!)).out.dispatch ?? [];
-    assert.equal(earlier?.job, note.job, JSON.stringify(earlier)); assert.match(earlier.text, /^不存在：.*未发出.*预订.*这次重交 Hub 已再试/);
+    assert.equal(earlier?.job, note.job, JSON.stringify(earlier)); assert.match(earlier.text, /^不存在：.*未发出.*预订.*这次重新提交 Hub 已再试/);
     assert.ok(again?.job && again.job !== note.job, JSON.stringify(again)); assert.match(again.text, /^不存在：.*预订/);
     assert.equal(submissions, before);
     await release(partial);
@@ -523,7 +523,7 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     const booked=await booking(),p=await plan(booked),before=submissions;
     const workflows=dispatch().options.workflows,read=workflows.byDigest.bind(workflows);
     const legacy=()=>{workflows.byDigest=async digest=>{const workflow=await read(digest);if(!workflow)return workflow;return {...workflow,readJson:async path=>{const value=await workflow.readJson(path);if(path!=='requirements.json')return value;const {effects,...legacy}=value as Record<string,unknown>;return legacy;}};};};
-    try{const v=await verify(p,0,false,legacy);assert.ok((v.result?.dispatch??[]).every(note=>/^上机验证没有发出/.test(note.text)),JSON.stringify(v.result?.dispatch));assert.equal(submissions,before,'the accepted submission dispatched nothing');
+    try{const v=await verify(p,0,false,legacy);assert.ok((v.result?.dispatch??[]).every(note=>/^测试执行没有发出/.test(note.text)),JSON.stringify(v.result?.dispatch));assert.equal(submissions,before,'the accepted submission dispatched nothing');
       const state=await dispatch().dispatch(bed.hub.admin.principal,v.run,executor);assert.equal(state.outcome,'not_dispatched');const event=(await dispatch().journal.events(state.job)).find(e=>e.body.detail.phase==='boundary_refused')!;assert.equal(event.body.error_code,'EFFECT_NOT_ALLOWED');assert.equal(event.body.detail.boundary_clause,1);assert.equal(submissions,before);}
     finally{workflows.byDigest=read;await release(booked);}
   });
@@ -556,7 +556,7 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
       assert.deepEqual(state.failed_conditions, [{ pointer: '/seats', operator: 'at_least' }], JSON.stringify(state));
       const text = (await client.call('submit_result', v.sent!)).out.dispatch?.[0]?.text ?? '';
       assert.match(text, /已结束/); assert.doesNotMatch(text, /还在进行/);
-      assert.match(text, /核对项目 \/seats.*至少数量/);assert.match(text,/请管理员/);
+      assert.match(text, /检查项目 \/seats.*至少数量/);assert.match(text,/请管理员/);
       assert.equal(text.includes(state.job),false);assert.doesNotMatch(text,/boundary_refused|circle-hub/);
       assert.equal(submissions, before);
     }
@@ -573,7 +573,7 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     assert.equal(refusal.body.error_code,'EFFECT_BUDGET_EXHAUSTED');assert.equal(refusal.body.detail.boundary_clause,4);assert.equal(refusal.body.detail.effect_row,'submit_verified_workbook');
     assert.equal((await dispatch().status(bed.hub.admin.principal,frozen.job)).frozen,true,'a new budget refusal never unfreezes the original effect');
     const whileFrozen=await verify(await plan(booked,1),1);
-    assert.ok(!whileFrozen.result?.dispatch?.some(note=>note.job),JSON.stringify(whileFrozen.result?.dispatch));assert.match(String(whileFrozen.result?.dispatch?.[0]?.text),/上机验证没有发出|没有发出/);
+    assert.ok(!whileFrozen.result?.dispatch?.some(note=>note.job),JSON.stringify(whileFrozen.result?.dispatch));assert.match(String(whileFrozen.result?.dispatch?.[0]?.text),/测试执行没有发出|没有发出/);
     await assert.rejects(dispatch().dispatch(bed.hub.admin.principal,whileFrozen.run,executor),/冻结|占用/);
     assert.equal(submissions,before+1);
     assert.deepEqual(latest.ids, [ids[0]], 'the next authored case has not been dispatched');
@@ -584,5 +584,178 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     const second = await verify(await plan(nextBooking, 1), 1);
     assert.equal((await settled(second)).outcome, 'effective');
     assert.equal(submissions, before + 2); await release(nextBooking);
+  });
+  test('a post-intent unsent dispatch does not spend the effect budget and a repeat submit_result dispatches anew', async t => {
+    const admin = bed.hub.admin.principal, registry = dispatch().registry;
+    const base = await registry.readSource(executor); assert.ok(base);
+    await registry.update(admin, executor, { ...base.source, submit_timeout_ms: 12000 });
+    const put = bed.hub.records.store.put.bind(bed.hub.records.store);
+    let delayed = false;
+    bed.hub.records.store.put = (async (input: any, tx?: any) => {
+      const stored = await put(input, tx);
+      if (!delayed && input.kind === 'action' && input.body?.detail?.phase === 'intent') {
+        delayed = true;
+        await new Promise(resolve => setTimeout(resolve, 12500));
+      }
+      return stored;
+    }) as typeof bed.hub.records.store.put;
+    const booked = await booking();
+    t.after(async () => {
+      bed.hub.records.store.put = put;
+      await registry.update(admin, executor, base.source);
+    });
+    try {
+      const p = await plan(booked); const before = submissions;
+      const first = await verify(p);
+      const unsent = await settled(first);
+      assert.equal(unsent.outcome, 'not_dispatched', JSON.stringify(unsent));
+      assert.equal(unsent.not_sent, true, JSON.stringify(unsent));
+      assert.equal(unsent.frozen, false, JSON.stringify(unsent));
+      assert.equal(submissions, before);
+      const retried = (await client.call('submit_result', first.sent!)).out;
+      const nextNote = retried.dispatch?.find(note => note.job && note.job !== unsent.job);
+      assert.ok(nextNote?.job, JSON.stringify(retried.dispatch));
+      let secondState: JobStatus | undefined;
+      for (let i = 0; i < 600; i++) {
+        const job = (await readRunJobs(bed.hub.records, dispatch(), admin, first.run)).find(row => row.job === nextNote.job);
+        if (job?.ended) { secondState = job.status; break; }
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      assert.ok(secondState);
+      assert.equal(secondState.outcome, 'effective', JSON.stringify(secondState));
+      assert.equal(submissions, before + 1);
+      await resultReport(secondState);
+    } finally {
+      bed.hub.records.store.put = put;
+      await registry.update(admin, executor, base.source);
+      await release(booked);
+    }
+  });
+  test('second dispatch, job poll, and transactional publish check avoid historical reservation and duplicate journal reads', async t => {
+    const booked = await booking();
+    const store = bed.hub.records.store;
+    const origFind = store.find.bind(store);
+    const origFindMany = store.findMany.bind(store);
+    const origExportRun = bed.hub.deps.runs.exportRun?.bind(bed.hub.deps.runs);
+    const origExportJobs = bed.hub.deps.runs.exportJobs?.bind(bed.hub.deps.runs);
+    t.after(() => {
+      store.find = origFind;
+      store.findMany = origFindMany;
+      if (origExportRun) bed.hub.deps.runs.exportRun = origExportRun;
+      if (origExportJobs) bed.hub.deps.runs.exportJobs = origExportJobs;
+    });
+    try {
+      const waitForRelease = async (job: string) => {
+        for (let i = 0; i < 200; i++) {
+          const evs = await dispatch().journal.events(job);
+          if (evs.some(e => e.body.detail.phase === 'release.response' || e.body.detail.phase === 'release')) return;
+          await new Promise(resolve => setTimeout(resolve, 25));
+        }
+      };
+      const first = await verify(await plan(booked, 0), 0);
+      const firstJob = await settled(first);
+      assert.equal(firstJob.outcome, 'effective');
+      await waitForRelease(firstJob.job);
+      // Flush incremental run maintenance so the 60s background timer does not sweep firstJob during second dispatch.
+      await bed.hub.hub.runs.maintain({ incremental: true });
+      await bed.hub.hub.runs.maintain({ incremental: true });
+      // Warm the incremental follower and clear any post-boot dirty jobs before measuring steady-state counts.
+      assert.deepEqual(await dispatch().journal.blockers(executor, 'bed-a', new URL(endpoint.endpoint).origin, MANIFEST_DOC.beds[0].devices.map(d => `bed/bed-a/${d.name}`)), []);
+      await activeDispatchRuns(store);
+
+      let reservationPhaseScans = 0;
+      let exportRunCalls = 0;
+      let exportJobsCalls = 0;
+      const jobJournalReads = new Map<string, number>();
+      const resetCounters = () => {
+        reservationPhaseScans = 0;
+        exportRunCalls = 0;
+        exportJobsCalls = 0;
+        jobJournalReads.clear();
+      };
+      store.find = (async (query: Parameters<typeof origFind>[0], tx?: Parameters<typeof origFind>[1]) => {
+        if (query.key === 'dispatch.phase' && query.value === 'reservation') reservationPhaseScans += 1;
+        return origFind(query, tx);
+      }) as typeof store.find;
+      store.findMany = (async (query: Parameters<typeof origFindMany>[0], tx?: Parameters<typeof origFindMany>[1]) => {
+        if (query.key === 'dispatch.phase' && query.values.includes('reservation')) reservationPhaseScans += 1;
+        if (query.key === 'dispatch.job') {
+          for (const job of query.values) {
+            jobJournalReads.set(job, (jobJournalReads.get(job) ?? 0) + 1);
+          }
+        }
+        return origFindMany(query, tx);
+      }) as typeof store.findMany;
+      if (origExportRun) {
+        bed.hub.deps.runs.exportRun = (async (...args: Parameters<typeof origExportRun>) => {
+          exportRunCalls += 1;
+          return origExportRun(...args);
+        }) as typeof origExportRun;
+      }
+      if (origExportJobs) {
+        bed.hub.deps.runs.exportJobs = (async (...args: Parameters<typeof origExportJobs>) => {
+          exportJobsCalls += 1;
+          return origExportJobs(...args);
+        }) as typeof origExportJobs;
+      }
+
+      // 1. A second device dispatch must not rescan reservation history or re-read the settled first job's journal.
+      const secondPlan = await plan(booked, 1);
+      resetCounters();
+      const second = await verify(secondPlan, 1);
+      const secondJob = await settled(second);
+      assert.equal(secondJob.outcome, 'effective');
+      assert.equal(reservationPhaseScans, 0, 'second dispatch performs zero full dispatch.phase=reservation scans');
+      assert.equal(jobJournalReads.get(firstJob.job) ?? 0, 0, 'second dispatch never re-reads the settled first job journal');
+
+      await waitForRelease(secondJob.job);
+      await bed.hub.hub.runs.maintain({ incremental: true });
+      await bed.hub.hub.runs.maintain({ incremental: true });
+      // 2. Polling /run-export/<run>/jobs reads the run view once (exportJobs only, no exportRun) and the job journal once.
+      resetCounters();
+      const pollResponse = await fetch(`${bed.hub.url}/run-export/${second.run}/jobs`, {
+        headers: { authorization: `Bearer ${bed.reviewer.token}` },
+      });
+      assert.equal(pollResponse.status, 200);
+      const polledBody = await pollResponse.json() as { jobs: Array<{ job: string; outcome: string }> };
+      assert.equal(polledBody.jobs.length, 1);
+      assert.equal(polledBody.jobs[0].job, secondJob.job);
+      assert.equal(reservationPhaseScans, 0, 'poll performs zero full reservation scans');
+      assert.equal(jobJournalReads.get(secondJob.job) ?? 0, 1, 'poll reads the job journal once');
+      assert.equal(jobJournalReads.get(firstJob.job) ?? 0, 0, 'poll never reads another job journal');
+      assert.equal(exportRunCalls, 0, 'poll /jobs skips redundant exportRun view read');
+      assert.equal(exportJobsCalls, 1, 'poll /jobs reads exportJobs once');
+
+      // 3. Transactional activeDispatchRuns avoids historical scans while seeing uncommitted reservations inside tx.
+      await activeDispatchRuns(store);
+      const baseBinding = await dispatch().journal.binding(secondJob.job);
+      resetCounters();
+      const sentinel = new Error('rollback synthetic uncommitted reservation');
+      await assert.rejects(
+        store.withTransaction(async (tx) => {
+          const idleActive = await activeDispatchRuns(store, tx);
+          assert.equal(idleActive.has(second.run), false);
+          assert.equal(reservationPhaseScans, 0, 'transactional activeDispatchRuns performs zero full reservation scans');
+          assert.equal(jobJournalReads.get(firstJob.job) ?? 0, 0);
+          assert.equal(jobJournalReads.get(secondJob.job) ?? 0, 0);
+
+          const uncommitted = { ...baseBinding, job: sha256Hex(newId('job')) };
+          await dispatch().journal.append(uncommitted, 'reservation', 'validate', 'completed', { binding: uncommitted }, [], undefined, tx);
+          const txActive = await activeDispatchRuns(store, tx);
+          assert.deepEqual(txActive.get(second.run), [uncommitted.job], 'transactional activeDispatchRuns observes uncommitted reservations in tx');
+          assert.equal(reservationPhaseScans, 0, 'observing tx delta still avoids full reservation scans');
+          assert.equal(jobJournalReads.get(firstJob.job) ?? 0, 0);
+          assert.equal(jobJournalReads.get(secondJob.job) ?? 0, 0);
+          throw sentinel;
+        }),
+        (err) => err === sentinel,
+      );
+    } finally {
+      store.find = origFind;
+      store.findMany = origFindMany;
+      if (origExportRun) bed.hub.deps.runs.exportRun = origExportRun;
+      if (origExportJobs) bed.hub.deps.runs.exportJobs = origExportJobs;
+      await release(booked);
+    }
   });
 });

@@ -330,7 +330,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
       const requirement=workflow.requirements.find(t=>t.key===declared.requirement)!;
       const catalogs=[...new Set(workflow.checks.filter(base=>requirement.checks.includes(base.id)).flatMap(base=>base.catalog?[base.catalog]:[]))];
       if(catalogs.length===1)check.catalog=catalogs[0];
-      else runtimeCatalogGaps.set(id,{missing:`要求项 ${requirement.key} 的唯一目录绑定（当前 ${catalogs.length} 个）`,next_action:'请运行者联系包作者，在新版本中为该要求项明确唯一目录绑定，发布后重开运行'});
+      else runtimeCatalogGaps.set(id,{missing:`要求 ${requirement.key} 的唯一目录绑定（当前 ${catalogs.length} 个）`,next_action:'请运行者联系包作者，在新版本中为该要求明确唯一目录绑定，发布后重开运行'});
     }
     checks.set(id,check);
   }
@@ -425,7 +425,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
   if (late !== undefined) {
     context.late_inputs = late.inputs;
     overlay = await refreshItems(ctx, run, workflow, late.inputs, { reader: resolveCtx.reader, context, sandbox: sandboxFor('refresh', workflow.workflow.refresh?.module), traceId: input.traceId });
-    if (late.expect !== undefined && overlay.refresh !== late.expect) throw new Error(`重放的晚绑定覆盖与记录不符：记录的覆盖摘要是 ${late.expect ?? '无'}，按记录的引用重算得到 ${overlay.refresh ?? '无'}；请核对冻结的任务包和所引结果记录后重核`);
+    if (late.expect !== undefined && overlay.refresh !== late.expect) throw new Error(`重放的晚绑定覆盖与记录不符：记录的覆盖摘要是 ${late.expect ?? '无'}，按记录的引用重算得到 ${overlay.refresh ?? '无'}；请检查冻结的任务包和所引结果记录后重核`);
     for (const row of late.inputs) if (row.reference !== undefined) baseBound.push(row.reference.slice('rec:'.length));
   }
   const lateFailed = overlay !== null && overlay.refresh === null;
@@ -434,7 +434,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
     const failure = builderFailure(check, overlay?.failure);
     const outcome: CheckOutcome = {
       ...failure,
-      missing: `检查 ${check.id} 用到的开运行后再绑定的前序结果覆盖值；下一步：原样重交，Hub 重新取前序结果并重算`,
+      missing: `检查 ${check.id} 用到的开运行后再绑定的前序结果覆盖值；下一步：原样重新提交，Hub 重新取前序结果并重算`,
       statement: `未知（工作流的刷新函数这次没有给出可用的覆盖值，检查 ${check.id} 没有运行）`,
       data: { ...failure.data, phase: 'refresh', module: workflow.workflow.refresh?.module ?? null },
     };
@@ -795,7 +795,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
       if(o.judgment_sources?.length){
         const declaration=item?entries.get(item)?.entry:undefined;
         const slots=declaration?.handling==='handled'?declaration.slots:null;
-        if(!submission||!item||o.judgment_sources.some(pointer=>{const value=valueAt(slots,pointer);return !isObject(value)||typeof value.text!=='string'||!value.text;}))return bounded(check,{verdict:'inconc',reason:'missing_input',missing:'缺少本条目原始提交中的模型主张节点及声明模型；下一步：包作者修正 judgment_sources 的槽位指针，运行者完整重交',statement:'无法把判断依据绑定到本条目的原始模型提交；先补原始节点再核验',grounds:[],tier:check.tier??'blocking'});
+        if(!submission||!item||o.judgment_sources.some(pointer=>{const value=valueAt(slots,pointer);return !isObject(value)||typeof value.text!=='string'||!value.text;}))return bounded(check,{verdict:'inconc',reason:'missing_input',missing:'缺少本条目原始提交中的模型主张节点及声明模型；下一步：包作者修正 judgment_sources 的槽位指针，运行者完整重新提交',statement:'无法把判断依据绑定到本条目的原始模型提交；先补原始节点再核验',grounds:[],tier:check.tier??'blocking'});
       }
       const outcome = check.reads?.narrow && unreadSources.length && o.verdict === 'pass'
         ? { ...o, verdict: 'inconc' as const, reason: 'missing_input' as const, missing: unreadSources.map(row => `${row.missing_fact}；下一步：${row.next_action}`).join('；'), statement: `读取不完整：${unreadSources.map(row => `${row.missing_fact}；下一步：${row.next_action}`).join('；')}` }
@@ -882,9 +882,9 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
   /** The catalog view one item's selection names; `selected` gives what the selection function answered for it, or throws what stopped it. */
   const selectedView = (check: CheckEntry, key: string, selected: () => Promise<unknown>): Promise<CatalogView|null> => (async()=>{
     const selection=await selected();
-    if(!isObject(selection)||typeof selection.base!=='string'||!Array.isArray(selection.lines)||selection.lines.length>128||selection.lines.some(line=>typeof line!=='string'||Buffer.byteLength(line)>8192))throw new RangeError('目录选择必须声明路径和至多 128 条完整命令，每条至多 8192 字节；拆分计划后重核');
+    if(!isObject(selection)||typeof selection.base!=='string'||!Array.isArray(selection.lines)||selection.lines.length>128||selection.lines.some(line=>typeof line!=='string'||Buffer.byteLength(line)>8192))throw new RangeError('目录选择必须声明路径和最多 128 条完整命令，每条最多 8192 字节；拆分计划后重核');
     return run.root?ctx.deps.knowledge.catalog(run.root,check.catalog!,selection as {base:string;lines:string[]}):null;
-  })().catch(error=>{onError(error,'catalog selection');selectionMissing.set(key,error instanceof RangeError?error.message:error instanceof SandboxError&&error.code==='SANDBOX_UNAVAILABLE'?'缺所选命令目录：Hub 的沙箱这次没能运行目录选择函数（不是目录、计划或包的错），已在服务内重试过；原样重交再核':'缺锁定目录的所选路径；管理员修复目录读取后原样重交，不用整棵目录代替');return null;});
+  })().catch(error=>{onError(error,'catalog selection');selectionMissing.set(key,error instanceof RangeError?error.message:error instanceof SandboxError&&error.code==='SANDBOX_UNAVAILABLE'?'缺所选命令目录：Hub 的沙箱这次没能运行目录选择函数（不是目录、计划或包的错），已在服务内重试过；原样重新提交再核':'缺锁定目录的所选路径；管理员修复目录读取后原样重新提交，不用整棵目录代替');return null;});
   const builderInput = async (it: ItemProjection, check: CheckEntry) => {
     const raw=rawInput(it);
     let view=check.catalog?views.get(check.catalog):null;
@@ -921,7 +921,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
       && record.samples.some(sample=>sample.expect.every(e=>e.verdict==='pass'))
       && record.samples.some(sample=>sample.expect.some(e=>e.verdict==='fail'))
       && record.samples.some(sample=>sample.source_provenance?.outside_author);
-    if(!record.admitted){record.missing=`要求项 ${record.requirement} 的通过正反对照和至少一份作者之外样例的准入证据`;record.next_action='重读外部来源或由其他账号提供样例，补齐正反对照后重交；本次结论以判断为前提';}
+    if(!record.admitted){record.missing=`要求 ${record.requirement} 的通过正反对照和至少一份作者之外样例的准入证据`;record.next_action='重读外部来源或由其他账号提供样例，补齐正反对照后重新提交；本次结论以判断为前提';}
     const bindingGap=runtimeCatalogGaps.get(`@runtime.${index}`);
     if(bindingGap){record.missing=bindingGap.missing;record.next_action=bindingGap.next_action;}
     runtimeAdmission.push(record);
@@ -1216,7 +1216,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
         errors.push({
           code: r.outcome.outcome.code ?? r.outcome.outcome.reason ?? 'check_error',
           message: r.outcome.outcome.missing ?? r.outcome.outcome.statement,
-          fix: runtimeCatalogGaps.get(r.outcome.check)?.next_action ?? (r.outcome.check===ADMISSION_CHECK&&typeof r.outcome.outcome.data?.fix==='string' ? r.outcome.outcome.data.fix : fixOf(r.outcome.outcome.code ?? '', workflow) ?? '按陈述改正后重交'),
+          fix: runtimeCatalogGaps.get(r.outcome.check)?.next_action ?? (r.outcome.check===ADMISSION_CHECK&&typeof r.outcome.outcome.data?.fix==='string' ? r.outcome.outcome.data.fix : fixOf(r.outcome.outcome.code ?? '', workflow) ?? '按陈述改正后重新提交'),
           ...(path !== undefined ? { path } : {}),
           item: it.id,
           requirement: t.key,
@@ -1237,21 +1237,21 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
         if (!isWait(outcome.outcome)) firm.add(t.key);
         if (routed.routed.some(r => r.outcome === outcome)) continue;
         const check=checks.get(outcome.check);
-        errors.push({code:outcome.outcome.reason??'check_error',message:outcome.outcome.missing??outcome.outcome.statement,item:it.id,requirement:t.key,path:check?submissionPointer(it.id,check,outcome.outcome.pointer)??'/items':'/items',rounds_left:roundsLeftOf(t),fix:runtimeCatalogGaps.get(outcome.check)?.next_action??'补齐点名的事实后重交；不能补齐的按具名请求处理'});
+        errors.push({code:outcome.outcome.reason??'check_error',message:outcome.outcome.missing??outcome.outcome.statement,item:it.id,requirement:t.key,path:check?submissionPointer(it.id,check,outcome.outcome.pointer)??'/items':'/items',rounds_left:roundsLeftOf(t),fix:runtimeCatalogGaps.get(outcome.check)?.next_action??'补齐点名的事实后重新提交；不能补齐的按具名请求处理'});
       }
       if (submission!==null&&(handling === 'skipped' || handling === 'not_covered') && (isJudgment(t) || artifactRequirements.has(t.key))) {
         handlingErrorRecorded=true;
         problems.add(t.key);
         firm.add(t.key);
         const reason=entry?.entry.handling==='skipped'?entry.entry.reason:'没有提交这个条目的处理声明';
-        errors.push({code:roundsLeftOf(t)===0?'repair_exhausted':handling==='skipped'?'declared_skip':'not_covered',message:`条目 ${it.id}：${reason}`,item:it.id,requirement:t.key,path:entry?pointerOf('items',entry.index):'/items',rounds_left:roundsLeftOf(t),fix:'用 submit_result 对同一运行重交完整提交；完整的新提交仍可取代本次结果'});
+        errors.push({code:roundsLeftOf(t)===0?'repair_exhausted':handling==='skipped'?'declared_skip':'not_covered',message:`条目 ${it.id}：${reason}`,item:it.id,requirement:t.key,path:entry?pointerOf('items',entry.index):'/items',rounds_left:roundsLeftOf(t),fix:'用 submit_result 对同一运行重新提交完整提交；完整的新提交仍可取代本次结果'});
       }
       // A reject row applies only to a blocking check on the artifact under verification (terminals.ts rowApplies).
       if (routed.action === 'reject' && rejection === null) rejection = routed.lead?.outcome.code ?? null;
     }
     if(entry?.entry.handling==='skipped'&&!handlingErrorRecorded){
       for(const template of itemTemplates){problems.add(template.key);firm.add(template.key);}
-      errors.push({code:'declared_skip',message:`条目 ${it.id} 声明跳过：${entry.entry.reason}；Hub 已照常核对目标事实`,item:it.id,path:pointerOf('items',entry.index),rounds_left:Math.max(0,...itemTemplates.map(roundsLeftOf)),fix:'处理声明不改变 Hub 的目标事实；完整的新提交仍可替代'});
+      errors.push({code:'declared_skip',message:`条目 ${it.id} 声明跳过：${entry.entry.reason}；Hub 已照常检查目标事实`,item:it.id,path:pointerOf('items',entry.index),rounds_left:Math.max(0,...itemTemplates.map(roundsLeftOf)),fix:'处理声明不改变 Hub 的目标事实；完整的新提交仍可替代'});
     }
     waitForRepairs(results,waitingRepairs);
     const notCovered = submission !== null && handling === 'not_covered' && itemTemplates.some(t => t.required && (isJudgment(t) || artifactRequirements.has(t.key)));
@@ -1261,7 +1261,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
       const left = judged.length > 0 ? Math.min(...judged.map(roundsLeftOf)) : 0;
       errors.push({
         code: 'core.coverage.shortfall',
-        message: `提交没有覆盖条目 ${it.id}（${it.label}）：它的各要求项记未完成`,
+        message: `提交没有覆盖条目 ${it.id}（${it.label}）：它的各要求记未完成`,
         fix: CORE_VIOLATION_CODES['core.coverage.shortfall'].fix,
         path: '/items',
         item: it.id,
@@ -1285,7 +1285,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
   const crossBound = [...baseBound, ...itemDigests];
   const cross: Claim[] = [];
   for(const {check,index} of unruledChecks)cross.push(judgmentClaim({
-    requirement:check.requirement,pointer:pointerOf('checks',index),text:`要求项 ${check.requirement} 的 ${check.interpreter} 判定形状未裁定；由包作者在下一版的裁定清单里裁定`,
+    requirement:check.requirement,pointer:pointerOf('checks',index),text:`要求 ${check.requirement} 的 ${check.interpreter} 判定形状未裁定；由包作者在下一版的裁定清单里裁定`,
     data:{requirement:check.requirement,interpreter:check.interpreter},model:submission!.model,
     marks:['decision_shape_unruled'],grounds:[],resolutions:[],bound:[...crossBound,input.submissionDigest,receivedDigest(run).digest],
   }));

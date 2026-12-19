@@ -175,7 +175,7 @@ export const ACTIONS: Record<string, Action> = {
     title: '重置密码',
     back: '/console/team',
     once: true,
-    onceNotice: '初始密码仅显示一次；首次登录必须修改，请交给该账户的使用者。',
+    onceNotice: '初始密码仅显示一次；首次登录必须修改，请交给该账户的用户。',
     build: (form) => fromRegistration('password-reset', form),
   },
   'user-create': {
@@ -198,8 +198,8 @@ export const ACTIONS: Record<string, Action> = {
   'pack-revoke': { title: '撤销发布权', back: PACKS, build: (form) => fromRegistration('pack-revoke', form) },
   'pack-assign': { title: '分配工作流', back: PACKS, build: (form) => fromRegistration('pack-assign', form) },
   'pack-unassign': { title: '取消分配', back: PACKS, build: (form) => fromRegistration('pack-unassign', form) },
-  'pack-install': { title: '安装通用技能', back: '/console/skills', build: (form) => fromRegistration('pack-install', form) },
-  'pack-uninstall': { title: '卸载通用技能', back: '/console/skills', build: (form) => fromRegistration('pack-uninstall', form) },
+  'pack-install': { title: '安装通用 skill', back: '/console/skills', build: (form) => fromRegistration('pack-install', form) },
+  'pack-uninstall': { title: '卸载通用 skill', back: '/console/skills', build: (form) => fromRegistration('pack-uninstall', form) },
   'pack-activate': { title: '启用产品知识来源', back: PACKS, build: (form) => fromRegistration('pack-activate', form) },
   'pack-deactivate': { title: '停用产品知识来源', back: PACKS, build: (form) => fromRegistration('pack-deactivate', form) },
   'executor-disable': { title: '停用执行器', back: RESOURCES, build: (form) => fromRegistration('executor-disable', form) },
@@ -307,7 +307,7 @@ export const ACTIONS: Record<string, Action> = {
     build: (form) => fromRegistration('secret-unset', form),
   },
   'member-add': {
-    title: '添加成员',
+    title: '添加用户',
     back: `${OPERATIONS}/member`,
     once: true,
     build: (form) => {
@@ -359,16 +359,16 @@ export const ACTIONS: Record<string, Action> = {
     },
   },
   'bot-member-enable': {
-    title: '启用成员 Bot 权限',
+    title: '启用用户 Bot 权限',
     back: '/console/bot',
     active: 'bot',
-    build: (form) => ({ argv: ['bot', 'member-enable', word(form, 'user', '成员')] }),
+    build: (form) => ({ argv: ['bot', 'member-enable', word(form, 'user', '用户')] }),
   },
   'bot-member-disable': {
-    title: '停用成员 Bot 权限',
+    title: '停用用户 Bot 权限',
     back: '/console/bot',
     active: 'bot',
-    build: (form) => ({ argv: ['bot', 'member-disable', word(form, 'user', '成员')] }),
+    build: (form) => ({ argv: ['bot', 'member-disable', word(form, 'user', '用户')] }),
   },
   'bot-identity': {
     title: '保存登录应用',
@@ -390,7 +390,7 @@ export const ACTIONS: Record<string, Action> = {
     title: '解除外部身份绑定',
     back: USERS,
     build: (form) => {
-      const user = word(form, 'user', '成员');
+      const user = word(form, 'user', '用户');
       const issuer = form.get('issuer').trim();
       return { argv: ['bot', 'identity-unbind', user, ...(issuer ? ['--issuer', issuer] : [])] };
     },
@@ -526,7 +526,7 @@ export function actionForm(name: string, csrf: string, fields: Html | string, su
   });
 }
 
-const TOKEN_ONCE = '下面的令牌只显示这一次：现在复制，保存到只有使用者能读的地方。离开这页就再也看不到它。';
+const TOKEN_ONCE = '下面的令牌只显示这一次：现在复制，保存到只有用户能读的地方。离开这页就再也看不到它。';
 
 /** The notice of a command whose output holds a token, shown once. */
 function onceNotice(argv: readonly string[]): string | null {
@@ -620,13 +620,13 @@ export async function resultPage(ctx: PageContext, action: Action, runs: Command
   const body = html`${await Promise.all(steps.map(async (step, index) => several
     ? box({ title: `第 ${index + 1} 步`, meta: html`<code>${await displayCommandLine(ctx, step.argv, form)}</code>` }, runLines(step.run, action.once === true ? onceNotice(step.argv) : null))
     : box(null, runLines(step.run, action.once === true ? action.onceNotice ?? TOKEN_ONCE : null))))}`;
-  const trust = ctx.secure ? '首次连接时核对页眉或登录页上的 SHA-256 指纹并确认一次即可，无需手动导入证书。' : '';
+  const trust = ctx.secure ? '首次连接时检查页眉或登录页上的 SHA-256 指纹并确认一次即可，无需手动导入证书。' : '';
   const connected = html`<p>${link('/console/team','查看团队')}</p>`;
   const afterMember = last.code !== 0 || action !== ACTIONS['member-add'] || form === undefined
     ? ''
     : form.get('connect') === 'token'
-      ? box({ title: '写入成员的客户端',hint:'把令牌保存为成员客户端的密钥 CIRCLE_HUB_TOKEN，再按下面 mcpServers 格式的条目填写 MCP 地址。'+trust+'完成连接后可在团队页查看最近使用时间。', meta: '访问令牌' }, html`${commandBlock(circleEntry(originOf(ctx)))}${componentEntriesNote(ctx.deps, originOf(ctx))}${connected}`)
-      : box({ title: '成员的客户端如何连接',hint:'按下面 mcpServers 格式的条目在成员的客户端中填写 MCP 地址。'+trust+'首次连接时，成员在浏览器中用用户名和初始密码登录，修改密码后用新密码重新登录，再确认连接；完成后可在团队页查看。', meta: 'MCP 标准连接确认' }, html`${commandBlock(circleEntry(originOf(ctx), false))}${componentEntriesNote(ctx.deps, originOf(ctx))}${connected}`);
+      ? box({ title: '写入用户的客户端',hint:'把令牌保存为用户客户端的密钥 CIRCLE_HUB_TOKEN，再按下面 mcpServers 格式的条目填写 MCP 地址。'+trust+'完成连接后可在团队页查看最近使用时间。', meta: '访问令牌' }, html`${commandBlock(circleEntry(originOf(ctx)))}${componentEntriesNote(ctx.deps, originOf(ctx))}${connected}`)
+      : box({ title: '用户的客户端如何连接',hint:'按下面 mcpServers 格式的条目在用户的客户端中填写 MCP 地址。'+trust+'首次连接时，用户在浏览器中用用户名和初始密码登录，修改密码后用新密码重新登录，再确认连接；完成后可在团队页查看。', meta: 'MCP 标准连接确认' }, html`${commandBlock(circleEntry(originOf(ctx), false))}${componentEntriesNote(ctx.deps, originOf(ctx))}${connected}`);
   const afterSystem = last.code === 0 && action === ACTIONS['system-add'] && form !== undefined && (form.get('audience') === 'none' || form.get('audience') === '')
     ? box({ title: '使用对象' }, html`<p>还没有分配，暂时谁都不能使用。可在连接页或团队页再分配。</p>`)
     : '';
@@ -878,11 +878,11 @@ export async function publishFollowUp(ctx: PageContext, stage: StagedPack | unde
   const ref = `${stage.pack}@${stage.version}`;
   const kind = stage.kind ?? publishingKind(ctx);
   if (kind === 'skill') {
-    return box({ title: '安装这个版本', hint: '通用技能发布后须安装精确版本后才可用；沿现有全员规则，不按团队隔离。' },
+    return box({ title: '安装这个版本', hint: '通用 skill 发布后须安装精确版本后才可用；沿现有全员规则，不按团队隔离。' },
       registeredActionForm('pack-install', csrf, '立即安装', { values: { pack: ref }, primary: true }));
   }
   if (kind === 'product') {
-    return box({ title: '启用产品知识来源', hint: '启用后可在「导入公共知识」按产品来源导入。' }, html`${
+    return box({ title: '启用产品知识来源', hint: '启用后可在“导入公共知识”按产品来源导入。' }, html`${
       registeredActionForm('pack-activate', csrf, '启用', { values: { pack: stage.pack }, primary: true })
     }<p class="${BASE.meta}">${link('/console/operations/knowledge', '去导入公共知识')}</p>`);
   }
@@ -896,7 +896,7 @@ export async function publishFollowUp(ctx: PageContext, stage: StagedPack | unde
     const teamField = teams.length === 0
       ? html`<p class="${BASE.meta}">尚无团队；请先在团队页新建，再分配这个工作流。</p>`
       : html`${field('团队', selectControl('team', teams.map((row) => ({ value: row.id, label: row.name })), undefined, { required: true }))}<input type="hidden" name="pack" value="${stage.pack}">`;
-    return box({ title: '分配给团队', hint: '启用的管理员默认可用已发布的团队工作流；普通成员须通过团队或成员单独分配后才能使用；下拉显示团队名。' },
+    return box({ title: '分配给团队', hint: '启用的管理员默认可用已发布的团队工作流；普通用户须通过团队或用户单独分配后才能使用；下拉显示团队名。' },
       teams.length === 0 ? teamField : postForm({
         action: '/console/admin/do/pack-assign-team',
         csrf,

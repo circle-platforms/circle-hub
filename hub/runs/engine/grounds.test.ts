@@ -44,7 +44,7 @@ test('record refusal and empty withdrawal qualifiers tolerate an absent optional
 test('a successful quote cannot be reclassified as absent after its grant disappears during admission',async()=>{
   const user={id:runRecord.runner,name:'合成提交者',role:'user' as const},reference='src:'+'a'.repeat(64);
   const run=RunRecord.parse({...runRecord,sources:[],items:[]});
-  const proof={...fixtureClaim,resolutions:[],warrant:{producer:'function',id:'quote@1'},grounds:[reference],statement:{text:'合成已核对引文',verdict:'pass'},validity:{status:'valid',bound:[],premises:[]}};
+  const proof={...fixtureClaim,resolutions:[],warrant:{producer:'function',id:'quote@1'},grounds:[reference],statement:{text:'合成已检查引文',verdict:'pass'},validity:{status:'valid',bound:[],premises:[]}};
   const value=ValidationResult.parse({...accepted,partitions:partitions({}),cross_item:[proof]});
   const ctx={deps:{records:{principals:{get:async()=>user,list:async()=>[user]},store:{find:async()=>({items:[],next:null})},artifacts:{records:async()=>[],canRead:async()=>false}}}} as unknown as EngineContext;
   assert.equal((await groundsAudience(ctx,run,value,{submitter:user}))?.code,'SOURCE_UNAVAILABLE');assert.equal(value.unavailable_references,undefined);

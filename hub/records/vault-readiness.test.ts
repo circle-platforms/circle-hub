@@ -17,7 +17,7 @@ async function fixture(t: TestContext) {
     const vault = new FileVault(join(root, 'vault'), provider);
     await vault.initKey();
     const by = newId('usr'), at = '2026-11-13T08:00:00.000Z';
-    const forbidden = new Proxy({}, { get() { throw new Error('不得从记录库补事实'); } });
+    const forbidden = new Proxy({}, { get() { throw new Error('不能从记录库补事实'); } });
     const variables = new RecordVariables({ vault, store: forbidden, objects: forbidden, database: forbidden, principals: forbidden, authorizations: forbidden } as unknown as VariablePorts);
     const metadata = new FileVault(join(root, 'vault', 'metadata'), provider);
     const raw = async (name: string, value: string, version: number) => {

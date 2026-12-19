@@ -54,7 +54,7 @@
       "codes": [
         {
           "code": "expected_quality",
-          "label": "期望质量判断（布尔 vague 是模型主张，不是脚本事实）"
+          "label": "预期结果质量判断（布尔 vague 是模型主张，不是脚本事实）"
         }
       ],
       "min": 0,

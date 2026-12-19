@@ -28,7 +28,7 @@ test('knowledge empty states reflect the reader and import remains an administra
   const deps={products,knowledge:{}};
   const memberBody=String((await knowledgePage(context(deps))).body);
   const adminBody=String((await knowledgePage(context(deps,true))).body);
-  assert.match(memberBody,/没有可读的公共知识；成员可读分配给自己的工作流所绑定的产品线/);
+  assert.match(memberBody,/没有可读的公共知识；用户可读分配给自己的工作流所绑定的产品线/);
   assert.match(adminBody,/还没有公共知识；公共知识按产品线组织，发布产品知识来源后可在此浏览和导入/);
   for(const body of [memberBody,adminBody]) assert.doesNotMatch(body,/按产品线浏览|版本差异|name="from"|name="to"/);
   assert.doesNotMatch(memberBody,/导入公共知识<\/a>/);

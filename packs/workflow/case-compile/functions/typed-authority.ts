@@ -17,6 +17,7 @@ import {identityOf,identityKey,valueProblem,type Authority,type ValueType} from 
 import type {CommandIdentity} from '../../../../contracts/generated/shared-interfaces.ts';
 import type {Verdict} from '../../../../contracts/generated/vocabulary.ts';
 import {addressKey} from './manifest.ts';
+import {readonlyLinuxProblem} from './readonly-linux.ts';
 export interface AuthorityGap { document: string; pointer: string; message: string; verdict?:Verdict;obligation?:Record<string,unknown>;requested?:CallBoundaryGap['requested'];allowed_calls?:CallBoundaryGap['allowed_calls'];allowed_seats?:string[];step_pointer?:string;requested_output?:string;allowed_output_ids?:string[];expected_output?:string }
 export function replacedIdentity(identity:CommandIdentity,slots:PlanSlots):CommandIdentity {
  const out=structuredClone(identity);for(const p of out.parameters)if(p.parsed.kind==='address'&&(p.parsed.value.kind==='ipv4'||p.parsed.value.kind==='ipv6')){const original=p.parsed.value.value;const replacement=slots.replacements.find(r=>addressKey(r.case)===addressKey(original));if(replacement){p.parsed.value.value=replacement.bed;p.raw=replacement.bed;}}return out;
@@ -28,26 +29,23 @@ export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimePr
  const gaps:AuthorityGap[]=[...blockGaps,...callBoundaryGaps(contract,profile,slots)];const note=(pointer:string,message:string,verdict:Verdict='inconc')=>gaps.push({document:'contract',pointer,message,verdict});
  const resolution=planCommands(contract,profile,slots,catalog);gaps.push(...resolution.problems);gaps.push(...prepareRestores(contract,profile,slots,catalog,resolution.byLine,manifestSha));gaps.push(...blockGraphGaps(contract,profile,slots,catalog,resolution.byLine,services));const knownIds=Array.isArray(known)?known.map(identityOf):known===undefined?[]:null;
  const keys=new Set((knownIds??[]).filter((i):i is CommandIdentity=>i!==null).map(i=>definitionKey(replacedIdentity(i,slots))));
- const usage=new Map<string,{budget:number;count:number}>();
- const effectUse=(a:Authority,at:string)=>{for(const e of a.effects){const row=usage.get(e.id)??{budget:e.budget,count:0};row.count++;row.budget=Math.min(row.budget,e.budget);usage.set(e.id,row);if(row.count>row.budget)note(at,`效果 ${e.id} 的计划调用 ${row.count} 次超过声明预算 ${row.budget} 次`,'fail');}};
  for(const [index,step]of slots.steps.entries()){
   const at=`/steps/${index}`,entry=runtimeMethod(contract,step.object,step.method),allowed=profile.allowed.find(p=>p.object===step.object&&p.method===step.method);
   if(!entry||!allowed)continue;
-  const a=entry.authority;if(!a){note(entry.sourcePointer??at,'缺 runtime-contract@2 的类型、角色闭集、效果表和来源引用；旧合约一律未核对');continue;}
-  effectUse(a,at);
+  const a=entry.authority;if(!a){note(entry.sourcePointer??at,'缺 runtime-contract@2 的类型、角色闭集、效果表和来源引用；旧合约一律未检查');continue;}
   const bound=bindArguments(entry,step,at,new Set(Object.entries(allowed.parameters).filter(([,role])=>role==='executor_return').map(([name])=>name)));for(const problem of bound.problems)note(problem.pointer,problem.message,'fail');
   const omitted=new Set(allowed.unsupplied??[]);
   for(const v of bound.values){if(omitted.has(v.name)){note(v.pointer,`参数 ${v.name} 已声明永不传入`,'fail');continue;}const p=a.parameters[v.name];if(!p){note(v.pointer,`参数 ${v.name} 的原合约类型与角色未声明`);continue;}if(allowed.parameters[v.name]!==p.role){note(v.pointer,`参数 ${v.name} 的配置角色不等于合约闭集声明`,'fail');continue;}
    const kind=p.type.address_kind??p.type.declaration.catalog_type;if((kind==='ipv4'||kind==='ipv6')&&typeof a.roles[p.role]?.bed_member!=='boolean')note(v.pointer,'地址角色缺 bed_member 用途声明');
    const problem=cellInput(step)&&v.pointer===at+'/args/0'?null:valueProblem(p.type,v.value);if(problem)note(v.pointer,problem,'fail');
-   if(p.role==='host_shell'&&!a.effects.some(e=>e.allowed_literals.includes(String(v.value))||hostProgramLine(e.allowed_programs,String(v.value),cellInput(step)&&v.pointer===at+'/args/0')))note(v.pointer,'主机命令既不在合约效果表的完整字面允许集合，也不是声明程序的静态命令','fail');
+   if(p.role==='device_readonly_shell'){const readonlyProblem=readonlyLinuxProblem(String(v.value));if(readonlyProblem)note(v.pointer,readonlyProblem,'fail');}
    if(p.role==='device_cli'){
-    if(knownIds===null||knownIds.some(i=>i===null)){note(v.pointer,'用例声明身份结构未核对；修正 case_index 的明确声明后重核');continue;}
+    if(knownIds===null||knownIds.some(i=>i===null)){note(v.pointer,'用例声明身份结构未检查；修正 case_index 的明确声明后重检');continue;}
     const parsed=resolution.byLine.get(String(v.value));const matches=parsed?[parsed]:[];
     if(matches.length!==1)continue;
     const identity=matches[0];if(step.cleanup!==true&&knownIds.length&&!keys.has(definitionKey(identity)))note(v.pointer,'计划命令与用例明确声明的命令身份不一致（已核显式类型化替换）','fail');
     const destroys=destructiveHit(contract,identity.path);
-    if(destroys!==null)note(v.pointer,`破坏性命令不派发：${identity.path} 命中运行器合约的破坏性命令声明（${destroys}；来源 ${contract.destructive!.source}@${contract.destructive!.sha256.slice(0,12)}，同参考实现的禁令）。自动化测试环境是共享的，用例不重启、不关机、不整机清配；改用对象级的配置和 no 形式收尾`,'fail');
+    if(destroys!==null)note(v.pointer,`破坏性命令不派发：${identity.path} 命中执行器合约的破坏性命令声明（${destroys}；来源 ${contract.destructive!.source}@${contract.destructive!.sha256.slice(0,12)}，同参考实现的禁令）。测试环境是共享的，用例不重启、不关机、不整机清配；改用对象级的配置和 no 形式收尾`,'fail');
     else if(!a.effects.some(e=>e.commands!==undefined?scopeAllows(contract,e,identity.path)&&e.commands.some(i=>!isCommandTemplate(identity)&&identityKey(replacedIdentity(i,slots))===identityKey(identity)):scopeAllows(contract,e,identity.path))){
      const unresolved=isCommandTemplate(identity)&&a.effects.some(effect=>scopeAllows(contract,effect,identity.path)&&effect.commands?.some(candidate=>definitionKey(candidate)===definitionKey(identity)));
      note(v.pointer,unresolved?'效果只允许逐条完整值，单格模板的实际值尚未取得':contract.destructive===undefined?'完整命令身份不在合约声明范围与逐条允许集合的交集；合约也没有破坏性命令声明，设备命令不能按命令树放行':'完整命令身份不在合约声明范围与逐条允许集合的交集',unresolved?'inconc':'fail');
@@ -59,7 +57,7 @@ export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimePr
  for(const [i,expect]of slots.expects.entries()){
   const target=assertionTarget(contract,profile,expect),entry=target?.entry,a=entry?.authority,name=target?Object.keys(target.call.parameters).find(name=>target.call.parameters[name]==='literal_assertion'):null;
   if(!a||!name||!a.parameters[name]){if(!meta||target)note(entry?.sourcePointer??'/entries','断言方法缺类型、角色或效果依据');}
-  else{effectUse(a,`/expects/${i}`);if(a.parameters[name].role!=='literal_assertion')note(`/expects/${i}`,'断言角色不等于原合约声明','fail');if(!expect.register){const problem=valueProblem(a.parameters[name].type,assertionCells(expect,target!).g);if(problem)note(`/expects/${i}/text`,problem,'fail');}if(expect.count!==undefined&&target){const countName=Object.keys(target.call.parameters).find(name=>target.call.parameters[name]==='checkpoint_count');if(countName&&a.parameters[countName]){const problem=valueProblem(a.parameters[countName].type,expect.count);if(problem)note(`/expects/${i}/count`,problem,'fail');}}}
+  else{if(a.parameters[name].role!=='literal_assertion')note(`/expects/${i}`,'断言角色不等于原合约声明','fail');if(!expect.register){const problem=valueProblem(a.parameters[name].type,assertionCells(expect,target!).g);if(problem)note(`/expects/${i}/text`,problem,'fail');}if(expect.count!==undefined&&target){const countName=Object.keys(target.call.parameters).find(name=>target.call.parameters[name]==='checkpoint_count');if(countName&&a.parameters[countName]){const problem=valueProblem(a.parameters[countName].type,expect.count);if(problem)note(`/expects/${i}/count`,problem,'fail');}}}
  }
  const discharged:RunnerCovered[]=[];
  gaps.push(...commandObligations((cleanupOperations(contract,profile,slots,resolution.answers)),slots,catalog,caseTexts,contract.cleanup,discharged));
@@ -78,7 +76,7 @@ export function typedAddressUses(contract:RuntimeContract,profile:RuntimeProfile
  // Flat callers keep their existing boundary; a block carrier must be lowered even when its steps is empty.
  if(slots.blocks?.length){
   const parsed=readSlots(slots);
-  if(!parsed.ok)throw new CallFailure("invalid_parameters", '类型化地址检查需要完整结构计划：'+parsed.problems.map(problem=>problem.pointer+' '+problem.message).join('；'), "按返回的问题位置修正完整 blocks 结构计划，再执行类型化地址核对");
+  if(!parsed.ok)throw new CallFailure("invalid_parameters", '类型化地址检查需要完整结构计划：'+parsed.problems.map(problem=>problem.pointer+' '+problem.message).join('；'), "按返回的问题位置修正完整 blocks 结构计划，再执行类型化地址检查");
   slots=parsed.slots;
  }
  const resolved=planCommands(contract,profile,slots,catalog);
@@ -151,7 +149,7 @@ export function humanGapLocation(document: string, pointer: string): string {
   return parts.length > 2 ? `第 ${block} 块${field}` : `第 ${block} 块`;
  }
  if (parts[0] === 'block_context') {
-  const label: Readonly<Record<string, string>> = { preconditions: '前置声明', causal_links: '因果声明', responders: '应答者声明' };
+  const label: Readonly<Record<string, string>> = { preconditions: '预置条件声明', causal_links: '因果声明', responders: '应答者声明' };
   const index = oneBased(parts[2]);
   if (label[parts[1]] === undefined) return doc;
   return index === null ? `${label[parts[1]]}（${pointer}）` : `${label[parts[1]]}第 ${index} 条（${pointer}）`;
@@ -179,6 +177,6 @@ export function humanGapLocation(document: string, pointer: string): string {
  return doc;
 }
 export const authorityRecovery = (gaps: readonly AuthorityGap[]): string => {
- const repair=gaps.some(gap=>gap.verdict==='fail')?'当前运行者按上述位置和未完成义务补齐作者命令、合法参数及逆序清理，再重新核验；不得改动已冻结的执行器配置来绕过':'当前运行者按上述位置请求产品包、合约或测试环境的管理员补齐相应事实；产品命令规则更新后，由管理员重新生成该构建的手册和命令树，再开新运行';
- return `缺少原合约的类型与效果事实或不符合显式授权：${gaps.map(gap => `${humanGapLocation(gap.document, gap.pointer)}：${gap.message}`).join('；')}。下一步：${repair}；按现行执行器规则核对。不得改动已冻结的执行器配置来绕过。Hub 为缺失事实绑定具名对象与期限；当前不生成或派发自动化用例 Excel。`;
+ const repair=gaps.some(gap=>gap.verdict==='fail')?'当前运行者按上述位置和未完成义务补齐作者命令、合法参数及逆序清理，再重新验证；不能改动已冻结的执行器配置来绕过':'当前运行者按上述位置请求产品包、合约或测试环境的管理员补齐相应事实；产品命令规则更新后，由管理员重新生成该构建的手册和命令树，再新建运行';
+ return `缺少原合约的类型与效果事实或不符合显式授权：${gaps.map(gap => `${humanGapLocation(gap.document, gap.pointer)}：${gap.message}`).join('；')}。下一步：${repair}；按现行执行器规则检查。不能改动已冻结的执行器配置来绕过。Hub 为缺失事实绑定具名对象与期限；当前不生成或派发自动化用例 Excel。`;
 };

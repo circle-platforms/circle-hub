@@ -374,7 +374,7 @@ export async function verifyBackup(dir: string): Promise<BackupManifest> {
   }
   if (problems.length > 0) {
     const shown = problems.slice(0, 5).join('；');
-    throw new PlatformError(`备份 ${dir} 校验不通过：${shown}${problems.length > 5 ? ` 等 ${problems.length} 处` : ''}`, '不要用这份备份恢复');
+    throw new PlatformError(`备份 ${dir} 校验未通过：${shown}${problems.length > 5 ? ` 等 ${problems.length} 处` : ''}`, '不要用这份备份恢复');
   }
   return manifest;
 }

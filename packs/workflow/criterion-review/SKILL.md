@@ -1,6 +1,6 @@
 ---
 name: criterion-review
-description: 由非作者账号复核已提交的判据变更声明与原文引文时使用：必须显式绑定声明与原件引用，不绑定产品线。
+description: Review submitted criterion-change declarations and verbatim source quotations from a non-author account; requires explicitly binding the declaration and expected source references without binding a product line. Triggers on Chinese phrases like “复核判据变更声明”, “非作者复核判据”, “确认判据修改”, or “审批判据变更”.
 ---
 
 # 判据变更声明复核

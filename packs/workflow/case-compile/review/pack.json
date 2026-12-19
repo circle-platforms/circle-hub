@@ -1,25 +1,25 @@
 {
   "schema": "pack@1",
   "id": "case-compile-criterion-review",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "kind": "workflow",
   "title": "编译判据独立复核",
   "description": "由非作者账号复核类型化判据，机械核原声明与逐字引文",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "267b683b93769a328f18a5b526d4e8e9f63eaa3a3008ad59577b8c95428c8473",
-      "size": 988
+      "sha256": "9a036fb336d6ed402e86b554a954b3d6b36979d944ea8111d92e7040452b7005",
+      "size": 1530
     },
     {
       "path": "checks.json",
-      "sha256": "c72b94bccb71e80f732b58cc650883c95b132995d9ebb11ac2248ed48809d494",
-      "size": 457
+      "sha256": "9f597698311eca2fa87e4b5da61edf88cc462eafffeb95bcf256a749cab8f5ab",
+      "size": 463
     },
     {
       "path": "functions/check.ts",
-      "sha256": "412c1c71d39c57d50775c11392acd8a213c141c032a8fe6dbcf193333584683e",
-      "size": 1815
+      "sha256": "f81deb77794bec5779a0853165792916bc7c7781b1852e831c13a1e3cc63b948",
+      "size": 1833
     },
     {
       "path": "functions/project.ts",
@@ -33,8 +33,8 @@
     },
     {
       "path": "requirements.json",
-      "sha256": "87353efb675dbb10707aa569b90e6bf4f49525b3ce7681c402ad2250f7495202",
-      "size": 584
+      "sha256": "97e569f82c74b09c356986ec3cb09b1514d085571d7fd408b9f9a35223e682c6",
+      "size": 593
     },
     {
       "path": "samples/negative/form.json",
@@ -53,8 +53,8 @@
     },
     {
       "path": "tables/criterion.schema.json",
-      "sha256": "917acda6eda632aafec623741b1094556b004fa4be6a909aacc45d473f47f07c",
-      "size": 1364
+      "sha256": "f3e76616f7e5d098ab1162a74874769d04408dd0989c4d33ef7ddda50a2c5713",
+      "size": 1382
     },
     {
       "path": "workflow.json",

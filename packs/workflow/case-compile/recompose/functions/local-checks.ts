@@ -8,7 +8,7 @@ import { shapeIssues } from './record-shape.ts';
 import seal from './seal.ts';
 import { selectCatalog, subject as recordSubject } from './subject.ts';
 import { CallFailure, isRecord } from './text.ts';
-import { isVerdict, type Verdict } from './generated/vocabulary.ts';
+import { isVerdict, labelOf, type Verdict } from './generated/vocabulary.ts';
 const ALLOWS_REASON = { none: false, pass: false, inconc: true, fail: false, error: true } as const satisfies Record<Verdict, boolean>;
 
 type Row = { [key: string]: any };
@@ -23,13 +23,13 @@ export async function readKnowledgeNodes(runDir: string, run: Row): Promise<Know
   const file = join(runDir, 'knowledge', 'nodes.jsonl');
   const info = await lstat(file).catch((error: NodeJS.ErrnoException) => (error.code === 'ENOENT' || error.code === 'ENOTDIR' ? null : Promise.reject(error)));
   if (info === null) {
-    throw new CallFailure('not_found', `找不到命令树 ${file}：Hub 用本次运行锁定的命令树核对改写后的命令，没有它就不是 Hub 看到的同一份输入`, '用 download-run.ts 重新下载完整运行目录（含 knowledge/nodes.jsonl）后，再用 --run 指定它', { path: file });
+    throw new CallFailure('not_found', `找不到命令树 ${file}：Hub 用本次运行锁定的命令树检查改写后的命令，没有它就不是 Hub 看到的同一份输入`, '用 download-run.ts 重新下载完整运行目录（含 knowledge/nodes.jsonl）后，再用 --run 指定它', { path: file });
   }
   if (info.isSymbolicLink() || !info.isFile()) {
     throw new CallFailure('invalid_parameters', `命令树 ${file} 不是普通文件`, '用 download-run.ts 重新下载完整运行目录，不用符号链接或目录代替', { path: file });
   }
   if (info.size > MAX_KNOWLEDGE_BYTES) {
-    throw new CallFailure('invalid_parameters', `命令树 ${file} 超过 512 MiB 上限（实际 ${info.size} 字节）`, '重新下载本次运行的完整命令树；仍超限时请维护者核对运行导出', { path: file });
+    throw new CallFailure('invalid_parameters', `命令树 ${file} 超过 512 MiB 上限（实际 ${info.size} 字节）`, '重新下载本次运行的完整命令树；仍超限时请维护者检查运行导出', { path: file });
   }
   const rows: unknown[] = [];
   try {
@@ -107,8 +107,8 @@ const outcomeShape = (value: unknown): boolean =>
 function outputProblem(outcomes: Row[], pack: string): string | undefined {
   for (const [index, outcome] of outcomes.entries()) {
     const at = `第 ${index + 1} 项`;
-    if (outcome.verdict === 'fail' && outcome.code === undefined) return `${at}是不通过却没有码`;
-    if (outcome.verdict !== 'fail' && outcome.code !== undefined) return `${at}不是不通过却带了码 ${outcome.code}`;
+    if (outcome.verdict === 'fail' && outcome.code === undefined) return `${at}是${labelOf('verdict', 'fail')}却没有码`;
+    if (outcome.verdict !== 'fail' && outcome.code !== undefined) return `${at}不是${labelOf('verdict', 'fail')}却带了码 ${outcome.code}`;
     if (outcome.verdict === 'inconc' && (typeof outcome.missing !== 'string' || !outcome.missing.trim())) return `${at}是未知却没有顶层 missing`;
     if (isVerdict(outcome.verdict) && !ALLOWS_REASON[outcome.verdict] && outcome.reason !== undefined) return `${at}不是未知或出错却带了原因 ${outcome.reason}`;
     if (outcome.code !== undefined) {
@@ -208,7 +208,7 @@ export async function runLocalChecks(input: LocalChecksInput): Promise<LocalChec
   const refused = new Set<string>();
   for (const [key, declaration] of Object.entries(declaredSlots)) {
     if (!isRecord(declaration) || declaration.data === undefined) continue;
-    result.structure.push(`slots.schema.json 里要求项 ${key} 的 data 形状`);
+    result.structure.push(`slots.schema.json 里要求 ${key} 的 data 形状`);
     for (const entry of input.items) {
       for (const [index, claim] of (Array.isArray(entry.slots[key]) ? entry.slots[key] : []).entries()) {
         for (const issue of shapeIssues(declaration.data, claim?.data ?? {})) {
@@ -225,7 +225,7 @@ export async function runLocalChecks(input: LocalChecksInput): Promise<LocalChec
 
   for (const check of declared) {
     if (check.function === undefined) {
-      result.not_run.push({ check: check.id, why: `核心解释器 ${check.interpreter} 只在 Hub 里运行，本地没有它；它核对每段引文是否逐字出现在所引片段里。交给 Hub 的引文只取自下载里冻结的原句，record 检查另核对记录里的原句逐字等于它们` });
+      result.not_run.push({ check: check.id, why: `核心解释器 ${check.interpreter} 只在 Hub 里运行，本地没有它；它检查每段引文是否逐字出现在所引片段里。交给 Hub 的引文只取自下载里冻结的原句，record 检查另检查记录里的原句逐字等于它们` });
       continue;
     }
     const missing = unwired(check);
@@ -263,12 +263,12 @@ export async function runLocalChecks(input: LocalChecksInput): Promise<LocalChec
       result.checks.push(check.id);
     } else if (check.applies === 'run') {
       if (input.complete !== true || refused.size > 0) {
-        result.not_run.push({ check: check.id, why: input.complete !== true ? input.complete : '还有记录没有通过工作流声明的形状检查，整批封批无从核对' });
+        result.not_run.push({ check: check.id, why: input.complete !== true ? input.complete : '还有记录没有通过工作流声明的形状检查，整批封批无从检查' });
         continue;
       }
       const targets = requirements.filter((row) => Array.isArray(row.checks) && row.checks.includes(check.id));
       if (targets.some((row) => row.target === 'item')) {
-        result.not_run.push({ check: check.id, why: '它是对条目要求项的整批检查，本地只核对目标是整批的整批检查' });
+        result.not_run.push({ check: check.id, why: '它是对条目要求的整批检查，本地只检查目标是整批的整批检查' });
         continue;
       }
       const bySlots = new Map(input.items.map((entry) => [entry.item, entry.slots]));
