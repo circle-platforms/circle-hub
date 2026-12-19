@@ -13,10 +13,9 @@ function shapesOf(line: string): string[] {
   return words.length >= 2 ? [words.slice(0, 3).join(' ')] : [];
 }
 
-export function neededShapes(briefText: string, record: unknown): Set<string> {
-  const lines: string[] = [];
-  const section = /^## 重组记录点到的命令[^\n]*\n([\s\S]*?)(?=^## )/m.exec(briefText)?.[1] ?? '';
-  for (const heading of section.matchAll(/^### (.+)$/gm)) lines.push(heading[1]);
+/** What a case needs: the commands its brief cites (their words, as the brief writer hands them over beside the brief) and the prerequisite lines of its recomposition record. */
+export function neededShapes(cited: readonly string[], record: unknown): Set<string> {
+  const lines: string[] = [...cited];
   const states = isRecord(record) && isRecord(record.record) && Array.isArray(record.record.preconditions) ? record.record.preconditions : [];
   for (const state of states) {
     if (!isRecord(state)) continue;

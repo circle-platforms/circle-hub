@@ -23,6 +23,7 @@ import { carryPlansRun } from '../functions/carry-plans.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
 import { extractPriorDeviceRejections, findRepeatedDeviceRejection, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { policyOf } from '../functions/authoring-brief.ts';
+import { readBriefCommands } from './authoring-brief.ts';
 import { writeTaskBrief } from './task-brief.ts';
 import { runCheckPlan } from './check-plan.ts';
 import { envelopeOf, givenBookingOf, hubTools, NotReady, openCompileToFile, openedBooking, releaseBooking, type GivenBooking, type Settled } from './open-compile.ts';
@@ -372,13 +373,11 @@ async function deviceReadReference(state: PipelineState, c: CaseState, gates: Pi
   }
   return [deviceNote, hostNote].filter(Boolean).join('；') || undefined;
 }
-async function siblingReference(state: PipelineState, c: CaseState): Promise<string | undefined> {
+export async function siblingReference(state: PipelineState, c: CaseState): Promise<string | undefined> {
   const text = (path: string) => readFile(path, 'utf8').catch(() => null);
-  const brief = await text(join(state.plan_dir, 'briefs', `${runIndex(c)}.md`));
-  if (brief === null) return undefined;
   let record: unknown = null;
   try { record = JSON.parse((await text(join(state.plan_dir, 'records', `${runIndex(c)}.json`))) ?? 'null'); } catch { record = null; }
-  const needed = neededShapes(brief, record);
+  const needed = neededShapes(await readBriefCommands(state.plan_dir, runIndex(c)), record);
   if (needed.size === 0) return undefined;
   const siblings: SiblingPlan[] = [];
   for (const other of state.cases) {

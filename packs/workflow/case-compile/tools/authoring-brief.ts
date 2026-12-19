@@ -78,6 +78,26 @@ export async function readKnowledge(directory: string): Promise<BriefKnowledge |
   return { root: head.root, nodes, lines, parameters: parameterRows(nodes.values()) };
 }
 
+/**
+ * Beside each brief the writer hands over, as data, the words of the commands that brief cites: briefs/<index>.commands.json.
+ * A program that needs those commands reads this file; it never takes them off the sentences or headings of the brief.
+ */
+export const BRIEF_COMMANDS_SCHEMA = 'brief-commands@1';
+const briefCommandsFile = (directory: string, index: string): string => join(directory, 'briefs', `${index}.commands.json`);
+
+export async function writeBriefCommands(directory: string, index: string, words: readonly string[]): Promise<void> {
+  await mkdir(join(directory, 'briefs'), { recursive: true, mode: 0o700 });
+  await writeFile(briefCommandsFile(directory, index), Buffer.from(JSON.stringify({ schema: BRIEF_COMMANDS_SCHEMA, commands: words }, null, 2) + '\n'), { flag: 'w', mode: 0o600 });
+}
+
+/** The command words a brief cites; none when the brief has no such file (a brief written before it existed) or the file is not this format. */
+export async function readBriefCommands(directory: string, index: string): Promise<string[]> {
+  try {
+    const value: unknown = JSON.parse(await readFile(briefCommandsFile(directory, index), 'utf8'));
+    return isRecord(value) && value.schema === BRIEF_COMMANDS_SCHEMA && Array.isArray(value.commands) ? value.commands.filter((word): word is string => typeof word === 'string') : [];
+  } catch { return []; }
+}
+
 export interface BriefReport { briefs: number; kept: number; without_record: number }
 export async function writeBriefs(directory: string, options: { indices?: readonly string[] } = {}): Promise<BriefReport> {
   const report: BriefReport = { briefs: 0, kept: 0, without_record: 0 };
@@ -114,7 +134,7 @@ export async function writeBriefs(directory: string, options: { indices?: readon
   for (const { index, item } of pending) {
     const brief = authoringBrief(item, index, runKnowledge, policy, bed, runnerCleanup);
     if (!brief) { report.without_record++; continue; }
-    await mkdir(join(directory, 'briefs'), { recursive: true, mode: 0o700 });
+    await writeBriefCommands(directory, index, brief.words);
     await writeFile(join(directory, 'briefs', `${index}.md`), Buffer.from(brief.text), { flag: 'wx', mode: 0o600 });
     await mkdir(join(directory, RECORDS_DIRECTORY), { recursive: true, mode: 0o700 });
     await writeFile(join(directory, RECORDS_DIRECTORY, `${index}.json`), Buffer.from(JSON.stringify(recompositionOf(item) ?? null, null, 2) + '\n'), { flag: 'w', mode: 0o600 });

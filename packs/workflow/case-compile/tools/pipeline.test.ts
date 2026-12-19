@@ -12,7 +12,8 @@ import { BED_DOCS, OTHER_BED_DOCS, bookingRow, compileProjection } from '../test
 import { expandText } from '../functions/length-literals.ts';
 import { buildCaseIdSet, extractCaseDeviceEvidence, parsePriorPlanSnapshot } from '../functions/rework-history.ts';
 import { authoringBrief, policyOf, type BriefKnowledge, type BriefNode } from '../functions/authoring-brief.ts';
-import { agentsAtOnce, JEV_ASK_SPACING_MS, JEV_UNANSWERED_LIMIT, collect, initState, main, next, recordNote, recordStatus, renew, reopen, resume, retry, rework, setAside, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
+import { writeBriefCommands } from './authoring-brief.ts';
+import { agentsAtOnce, JEV_ASK_SPACING_MS, JEV_UNANSWERED_LIMIT, collect, initState, main, next, recordNote, recordStatus, renew, reopen, resume, retry, rework, setAside, siblingReference, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
 
 const ok = (stdout = '{"ok":true}'): ToolRun => ({ code: 0, stdout, stderr: '' });
 const bad = (stderr: string): ToolRun => ({ code: 1, stdout: '', stderr });
@@ -142,7 +143,7 @@ test('a recomposed case is checked before it is submitted, alone, with the token
   assert.ok(t.calls.findIndex((c) => c.tool === 'recompose/check-record.ts') < t.calls.findIndex((c) => c.tool === 'recompose/submit-records.ts'), 'checked before it is submitted');
 });
 
-// The brief of case 00 comes from the writer's own function, over a small command tree.
+// The brief of case 00 and the file of the commands it cites come from the writer's own functions, over a small command tree.
 const READ_POLICY = { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [], inverse_alternatives: [] };
 async function writeReadBrief(): Promise<void> {
   const root = 'a'.repeat(64);
@@ -160,6 +161,7 @@ async function writeReadBrief(): Promise<void> {
   const item = { id: 'doc:00', fields: { title: '合成用例 0', recomposition: { receipt: `rec:${'7'.repeat(64)}`, record: { schema: 'recompose-record@2', test_case_identifier: { id: 'case-0' }, traceability: { source_atoms: [] }, preconditions: [], test_inputs: { actions: [{ atom_id: 'a1', adaptation: { commands: ['widget name "x"', 'widget size 3'], equivalence_refs: [] } }] }, open_issues: [] } } } };
   const brief = authoringBrief(item, '00', knowledge, policyOf(READ_POLICY))!;
   await writeFile(join('plan-run', 'briefs', '00.md'), brief.text);
+  await writeBriefCommands('plan-run', '00', brief.words);
 }
 async function readWorld(onStart: (line: string, out: string) => void) {
   await world(6);
@@ -206,6 +208,21 @@ test('a test bed that offers no read is not asked again once three lines had the
   const note = await w.again({ ...gates(w.run), start: (_skill, _tool, args) => { quiet.push(args.join(' ')); } });
   assert.deepEqual(quiet, [], 'three lines had their time and none was read: the bed offers no read');
   assert.doesNotMatch(note ?? '', /供参考：设备/);
+});
+
+test('a case is told of the ready plans that use the commands its brief cites, the ones that passed on the device first', async () => {
+  await world(4);
+  await writeReadBrief();
+  const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
+  const plan = (...lines: string[]) => JSON.stringify({ slots: { plan: [{ data: { blocks: [], steps: lines.map((line) => ({ object: 'dut0', method: 'cmd_config', args: [line] })) } }] } });
+  for (const [k, device, lines] of [['01', false, ['widget name "q"', 'widget size 4']], ['02', true, ['widget name "r"', 'widget size 5', 'widget on']], ['03', true, ['widget on', 'widget off']]] as const) {
+    await mkdir(join('cases', k, 'plan'), { recursive: true }); await writeFile(join('cases', k, 'plan', `${k}.json`), plan(...lines));
+    const sibling = state.cases.find((c) => c.k === k)!; sibling.stage = 'ready'; sibling.device_passed = device;
+  }
+  const note = (await siblingReference(state, state.cases[0]!))!;
+  const [one, two, three] = ['01', '02', '03'].map((k) => note.indexOf(join('cases', k, 'plan', `${k}.json`)));
+  assert.ok(two >= 0 && two < one, 'both plans that share two commands are named, the one that passed on the device first');
+  assert.equal(three, -1, 'a plan that shares no command is not named');
 });
 
 test('a record the Hub refuses goes back to a recomposer with the Hub words, and stops at the attempt limit (five unless said otherwise)', async () => {

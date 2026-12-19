@@ -7,8 +7,9 @@ import { test } from 'node:test';
 import { authoringBrief, canonicalPath, commandPath, inverseOf, nodeBlock, pairedSibling, parameterRows, planEnvelope, policyOf, referencedPaths } from '../functions/authoring-brief.ts';
 import { ENTRY_HEADING, knowledgeFiles } from '../functions/generated/skills/command-tools/command-check/knowledge-text.ts';
 import * as authoringBriefTool from './authoring-brief.ts';
-import { readKnowledge, writeBriefs } from './authoring-brief.ts';
+import { readBriefCommands, readKnowledge, writeBriefs } from './authoring-brief.ts';
 import { readableLines } from '../functions/device-read-lines.ts';
+import { neededShapes } from '../functions/sibling-reference.ts';
 
 const RUN = 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', ROOT = 'a'.repeat(64), OTHER_ROOT = 'b'.repeat(64);
 const digest = (seed: number) => seed.toString(16).padStart(2, '0').repeat(32);
@@ -266,7 +267,7 @@ test('T6 narrow retrieval & 0-hit regression: catalog-selection + value_domains 
 test('the tool writes one brief per item that carries a record, beside items/ and knowledge/, and never overwrites one', async () => {
   const directory = await downloaded([ITEM, { id: 'doc-1:c-2', fields: { title: '没有重组记录' } }]);
   assert.deepEqual(await writeBriefs(directory), { briefs: 1, kept: 0, without_record: 1 });
-  assert.deepEqual(await readdir(join(directory, 'briefs')), ['00.md']);
+  assert.deepEqual(await readdir(join(directory, 'briefs')), ['00.commands.json', '00.md']);
   const first = await readFile(join(directory, 'briefs', '00.md'), 'utf8');
   assert.deepEqual(await readdir(join(directory, 'records')), ['00.json']);
   const kept = JSON.parse(await readFile(join(directory, 'records', '00.json'), 'utf8'));
@@ -354,7 +355,7 @@ test('writeBriefs supports on-demand indices and skips loading knowledge when ev
   const second = { ...ITEM, id: 'doc-1:c-2', fields: { ...ITEM.fields, title: '第二条' } };
   const directory = await downloaded([ITEM, second]);
   assert.deepEqual(await writeBriefs(directory, { indices: ['01'] }), { briefs: 1, kept: 0, without_record: 0 });
-  assert.deepEqual(await readdir(join(directory, 'briefs')), ['01.md']);
+  assert.deepEqual(await readdir(join(directory, 'briefs')), ['01.commands.json', '01.md']);
 
   await writeFile(join(directory, 'knowledge', 'nodes.jsonl'), '{corrupted');
   assert.deepEqual(await writeBriefs(directory, { indices: ['01'] }), { briefs: 0, kept: 1, without_record: 0 }, 'knowledge is not parsed when all target briefs exist');
@@ -380,10 +381,27 @@ test('readKnowledge, knowledgeFiles and writeBriefs tolerate UTF-8 BOM and Windo
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test('what the pipeline asks of the device is read from the product’s policy: a brief the writer wrote names the commands, the policy of the run says which are read-only', async () => {
+test('the commands a brief cites are handed over beside it as data, the words of its headings in their order; a brief with no such file cites none', async () => {
   const directory = await downloaded([ITEM]);
   assert.equal((await writeBriefs(directory)).briefs, 1);
   const brief = await readFile(join(directory, 'briefs', '00.md'), 'utf8');
+  const cited = await readBriefCommands(directory, '00');
+  assert.deepEqual(cited, ['show widget', 'widget name', 'widget on', 'widget reset', 'widget sync to']);
+  assert.deepEqual(cited, [...brief.matchAll(/^### (.+)$/gm)].map((heading) => heading[1]), 'what the brief says and what the file says are one list');
+  assert.deepEqual(JSON.parse(await readFile(join(directory, 'briefs', '00.commands.json'), 'utf8')), { schema: 'brief-commands@1', commands: cited });
+  assert.deepEqual(await readBriefCommands(directory, '01'), [], 'a brief written before the file existed');
+  await writeFile(join(directory, 'briefs', '01.commands.json'), '{"schema":"something-else@1","commands":["widget on"]}');
+  assert.deepEqual(await readBriefCommands(directory, '01'), [], 'another format');
+  await writeFile(join(directory, 'briefs', '01.commands.json'), '{not json');
+  assert.deepEqual(await readBriefCommands(directory, '01'), []);
+});
+
+test('what the pipeline asks of a brief the writer wrote is read from data: the device reads from the product’s policy, the commands a case needs from the file beside the brief', async () => {
+  const directory = await downloaded([ITEM]);
+  assert.equal((await writeBriefs(directory)).briefs, 1);
+  const brief = await readFile(join(directory, 'briefs', '00.md'), 'utf8');
+  const record = JSON.parse(await readFile(join(directory, 'records', '00.json'), 'utf8'));
   const run = JSON.parse(await readFile(join(directory, 'run.json'), 'utf8'));
   assert.deepEqual(readableLines(brief, policyOf(run.command_policy)!.read_only), ['show widget'], 'the one command under the read-only prefix that takes only an optional parameter');
+  assert.deepEqual([...neededShapes(await readBriefCommands(directory, '00'), record)].sort(), ['show widget', 'widget name', 'widget on', 'widget reset', 'widget sync to']);
 });

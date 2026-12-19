@@ -161,7 +161,7 @@ test('items that carry a recomposition record get their authoring brief with the
   assert.equal(code, 0, stderr);
   const report = JSON.parse(stdout);
   assert.deepEqual([report.briefs, report.written], [2, 16 + 5 + 2]);
-  assert.deepEqual(await readdir(join(out, 'briefs')), ['00.md', '06.md']);
+  assert.deepEqual(await readdir(join(out, 'briefs')), ['00.commands.json', '00.md', '06.commands.json', '06.md'], 'each brief with the file of the commands it cites');
   const brief = await readFile(join(out, 'briefs', '06.md'), 'utf8');
   assert.match(brief, /^# Authoring Brief 06: 合成用例 6\n/);
   assert.ok(brief.includes('## Plan file shell for this test case') && brief.includes('"item": "case-6"'), 'and the envelope of that case’s plan file');
@@ -277,7 +277,7 @@ test('a run with a recomposition bound after its start keeps the late answer as 
   assert.deepEqual(JSON.parse(await readFile(join(out, 'late.json'), 'utf8')), late, 'the Hub\'s answer as it came');
   assert.deepEqual([report.late.accepted, report.late.waiting, report.briefs, report.written], [1, 1, 1, 16 + 5 + 1 + 1]);
   assert.match(report.late.note, /refresh-late\.ts/);
-  assert.deepEqual(await readdir(join(out, 'briefs')), ['00.md'], 'only the case whose record is accepted has a brief; the waiting one gets it from refresh-late');
+  assert.deepEqual(await readdir(join(out, 'briefs')), ['00.commands.json', '00.md'], 'only the case whose record is accepted has a brief; the waiting one gets it from refresh-late');
   assert.ok((await readFile(join(out, 'briefs', '00.md'), 'utf8')).includes(`"record_sha256": "${'f'.repeat(64)}"`), 'the envelope names the record by its digest');
   const forged = await hub({ late: { ...late, run: 'run_01zzzzzzzzzzzzzzzzzzzzzzzz' } }); t.after(forged.close);
   const refused = join(await mkdtemp(join(tmpdir(), 'cc-download-')), 'run');
