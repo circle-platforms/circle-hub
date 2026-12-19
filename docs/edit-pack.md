@@ -4,7 +4,7 @@ nav_order: 7
 
 # 改一个工作流或技能怎么做
 
-这篇说明写给维护工作流（`workflow`）与通用技能（`skill`）的开发者：当你修改了一个包里的规范文档（如 `SKILL.md`）、检查规则或函数模块时，如何正确升版本号、刷新清单摘要、处理跨包 `embeds` 内嵌依赖并让 Hub 在线切换到新版。
+这篇说明写给维护工作流（`workflow`）与通用 skill（`skill`）的开发者：当你修改了一个包里的规范文档（如 `SKILL.md`）、检查规则或函数模块时，如何正确升版本号、刷新清单摘要、处理跨包 `embeds` 内嵌依赖并让 Hub 在线切换到新版。
 
 ---
 
@@ -28,7 +28,7 @@ nav_order: 7
 
 ---
 
-## 二、标准改包七步（以工作流 `sandbox-lease` 或通用技能为例）
+## 二、标准改包七步（以工作流 `sandbox-lease` 或通用 skill为例）
 
 ### 1. 修改目标文件
 
@@ -86,8 +86,8 @@ export CIRCLE_HUB_DATA_DIR=/tmp/ch-demo/d
 
 | 改的是哪类包 | 发布后必须怎么做 |
 |---|---|
-| **工作流（`workflow`）** | 团队/成员分配绑定的是包 ID，新版本发布后已分配的用户新开运行时自动取最新版，无需重复执行 `pack assign`。同一个包同时只有最新发布版本供新运行使用（已开启的旧运行仍按其当时锁定摘要继续读取与完成）。 |
-| **通用技能（`skill`）** | 若该技能已在站点安装，发布更高版本会自动升级安装并在输出说明变更版本；若从未安装过，执行 `./bin/circle-hub pack install <技能ID>@<新版本>`。<br>如果该技能还被某个宿主工作流通过 `embeds` 静态内嵌，继续看下文**第三节**。 |
+| **工作流（`workflow`）** | 团队/用户分配绑定的是包 ID，新版本发布后已分配的用户新开运行时自动取最新版，无需重复执行 `pack assign`。同一个包同时只有最新发布版本供新运行使用（已开启的旧运行仍按其当时锁定摘要继续读取与完成）。 |
+| **通用 skill（`skill`）** | 若该技能已在站点安装，发布更高版本会自动升级安装并在输出说明变更版本；若从未安装过，执行 `./bin/circle-hub pack install <技能ID>@<新版本>`。<br>如果该技能还被某个宿主工作流通过 `embeds` 静态内嵌，继续看下文**第三节**。 |
 | **产品包（`product`）** | 若产品尚未启用，执行 `./bin/circle-hub pack activate <产品ID>`；若生产器或目录规则变更，按需执行 `./bin/circle-hub knowledge sync --product <产品ID>`。 |
 | **系统包（`system`）** | 系统包发布新版后，需将已配置的连接器资源重绑到新版：`./bin/circle-hub resource update <资源ID或名字> --system-pack <系统包ID>`。 |
 
@@ -103,11 +103,11 @@ export CIRCLE_HUB_DATA_DIR=/tmp/ch-demo/d
 
 ---
 
-## 三、特例：修改被工作流 `embeds` 内嵌的通用技能
+## 三、特例：修改被工作流 `embeds` 内嵌的通用 skill
 
-为了保证沙箱内检查函数的依赖彻底自包含、运行零跨包动态解析，工作流可以通过 `pack.json` 中的 `"embeds"` 按**精确版本号**把某个通用技能的纯函数模块内嵌拷贝进自身的 `functions/generated/skills/` 目录。
+为了保证沙箱内检查函数的依赖彻底自包含、运行零跨包动态解析，工作流可以通过 `pack.json` 中的 `"embeds"` 按**精确版本号**把某个通用 skill的纯函数模块内嵌拷贝进自身的 `functions/generated/skills/` 目录。
 
-当你改动了被 `embeds` 引用的通用技能（比如把 `packs/skill/runbook-format` 从 `1.0.1` 升到 `1.0.2`）时，请按以下顺序联动升级：
+当你改动了被 `embeds` 引用的通用 skill（比如把 `packs/skill/runbook-format` 从 `1.0.1` 升到 `1.0.2`）时，请按以下顺序联动升级：
 
 1. **先改技能并刷新技能清单**：
    改好技能源码与 `pack.json` 版本号后，运行：
@@ -120,7 +120,7 @@ export CIRCLE_HUB_DATA_DIR=/tmp/ch-demo/d
    - 同时提升宿主工作流包（及其依赖此技能的子包）的自身版本号，并把 `"embeds"` 里的技能版本改到 `1.0.2`；
    - 若宿主包的样例或表文件里声明了宿主版本，一并同步。
 
-3. **按「刷宿主清单 → 同步内嵌字节 → 重算宿主摘要」顺序执行**：
+3. **按“刷宿主清单 → 同步内嵌字节 → 重算宿主摘要”顺序执行**：
    `gen:contracts` 依据宿主清单里的 `embeds` 复制技能文件字节，因此按三步走：
    ```bash
    # 1) 让宿主 pack.json 先反映新的 embeds 与宿主版本号
@@ -138,7 +138,7 @@ export CIRCLE_HUB_DATA_DIR=/tmp/ch-demo/d
    node tools/gen-contracts.ts --check
    node --test "packs/skill/runbook-format/**/*.test.ts" "packs/workflow/runbook-compile/**/*.test.ts"
    ```
-   发布时把通用技能与宿主工作流一并发布到 Hub（若放在同一 staging 目录批量 `pack publish`，Hub 会自动按依赖拓扑先发布技能再发布宿主工作流）。
+   发布时把通用 skill与宿主工作流一并发布到 Hub（若放在同一 staging 目录批量 `pack publish`，Hub 会自动按依赖拓扑先发布技能再发布宿主工作流）。
 
 ---
 

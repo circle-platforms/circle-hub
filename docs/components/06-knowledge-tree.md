@@ -8,7 +8,7 @@ nav_order: 6
 
 > 核心源码入口：[`hub/knowledge/api.ts`](https://github.com/circle-platforms/circle-hub/blob/main/hub/knowledge/api.ts) · 外部判定形状核验：[`hub/jev/api.ts`](https://github.com/circle-platforms/circle-hub/blob/main/hub/jev/api.ts) · 同步协议：[`同步协议 v1（中文概述）`](../protocols/knowledge-sync-v1.zh-CN.md)
 
-当多个代理在不同时间分析同一条产品线的不同构建版本时，如果把参考文档作为散装文件发给模型，很快就会出现“用 2.3 的手册命令去编 2.4 的变更脚本”的版本错配。Hub 的知识组件（**K01–K05**）把所有事实知识组织为**按「产品线 + 构建版本」锚定的 Merkle 内容寻址知识树**，每一次运行都在开局锁定单一 `root` 摘要。
+当多个代理在不同时间分析同一条产品线的不同构建版本时，如果把参考文档作为散装文件发给模型，很快就会出现“用 2.3 的手册命令去编 2.4 的变更脚本”的版本错配。Hub 的知识组件（**K01–K05**）把所有事实知识组织为**按“产品线 + 构建版本”锚定的 Merkle 内容寻址知识树**，每一次运行都在开局锁定单一 `root` 摘要。
 
 ---
 
@@ -18,8 +18,8 @@ nav_order: 6
    - `tree`（树本身）：按固定分类路径组织的产品权威树（如 `/commands/<cmd>`、`/manual/<topic>`），由**产品包（`packs/product/<id>`）**中的确定性生产器从原始源码、文档或命令目录离线生成（`seedling`）。
    - `observation`（观察层）：运行期或扫描器采集到的观察与条目关联证据。
    - `contribution`（回注层）：经过验证且带有逐字引文的团队回注（如新沉淀的 `pitfall`、`procedure`）。
-2. **「公共空间」与个人空间（`KnowledgeSpaces`）**：
-   - **公共空间**（底层内部标识为 `team`，面向所有用户展示为「公共空间」）：团队共享的已核验知识条目集合，团队本身当前用于工作流与系统资源分配。
+2. **“公共空间”与个人空间（`KnowledgeSpaces`）**：
+   - **公共空间**（底层内部标识为 `team`，面向所有用户展示为“公共空间”）：团队共享的已核验知识条目集合，团队本身当前用于工作流与系统资源分配。
    - **个人空间**（`PersonalKnowledgeSync`）：成员私有的草稿、笔记与记忆同步存储；若要把个人空间内容提交共享给公共空间，必须通过 `SHARE_*` 边界检查（验证依据 `quote` 一致、不含个人凭据或未审查二进制、`SPACE_RESULT_GROUNDS_PRIVATE` 防个人私有依据污染团队产出）。
 
 ---
