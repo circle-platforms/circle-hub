@@ -18,7 +18,8 @@
 //   - a booking made through the test-bed workflow on the same devices is held in the component's listing without a restart;
 //   - a booking of an environment is what holds its devices: an address of its segments that a run still holds, the member's own or somebody
 //     else's, is not a booking, does not make the environment held and gives no booking its number or its time (the record of 2026-12-20: a
-//     compile was started on the number of the run that held an old address, and not on the booking that held the devices)..
+//     compile was started on the number of the run that held an old address, and not on the booking that held the devices); such an
+//     address still stops the environment from being unregistered, and the refusal says that an address is held, not a booking.
 // Synthetic names and addresses only (192.0.2.0/24); no device is read or written.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -498,6 +499,18 @@ describe('scenario 64: the Hub brings up the automation environment component by
     const released = await mine.call('bed/release', { bed_id: 'bed-env' });
     assert.equal(released.isError, false, released.text);
     assert.deepEqual((await heldRows()).map((row) => [row.user, row.run]), [[colleague.user.id, theirs]]);
+    await letGoOfAll();
+  });
+
+  test('an environment of which only an address is held cannot be unregistered, and the refusal says that an address of its segments is held, not a booking', async () => {
+    const stray = await leaveOnlyAnAddress();
+    const refused = await (await door(COMPONENT, owner)).call('bed/unregister', { bed_id: 'bed-env', reason: '合成：这个环境名不用了' });
+    assert.equal(refused.isError, true, refused.text);
+    assert.equal(refused.data.code, 'occupied');
+    assert.doesNotMatch(refused.text, /预订/, 'an address is nobody\'s booking, so none is held and none is waited for');
+    // Nothing was let go and nothing was withdrawn: the address is still the run's, and the name is still the owner's.
+    assert.deepEqual((await heldRows()).map((row) => row.run), [stray]);
+    assert.deepEqual((await current.assembled.leases.registrations('bed/bed-env/')).map((row) => row.owner), [owner.user.id]);
     await letGoOfAll();
   });
 

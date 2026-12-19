@@ -644,10 +644,25 @@ export function createHubAutomationBacking(deps: {
       const environment = bed.inventory.bed_id;
       const prefix = `bed/${environment}/`;
       const registered = async (): Promise<boolean> => (await deps.leases.registrations(prefix)).some((row) => row.prefix === prefix);
+      /**
+       * The row to name when something is held under the environment's name now: a device of it when one is held (a booking), else
+       * whatever else was taken under its name, such as an address of one of its segments, which is nobody's booking and is not told as one.
+       */
+      const holding = async (): Promise<{ since: string; holder: string; booking: boolean } | undefined> => {
+        const rows = await activeBedEntries(environment);
+        const row = rows.find((entry) => holdsDevice(entry.key, environment)) ?? rows[0];
+        return row === undefined ? undefined : { since: row.since, holder: await nameOf(row.user, '另一位用户'), booking: holdsDevice(row.key, environment) };
+      };
       // The leases are asked now, before anything is changed: what the store read at the start of the call may be a moment old.
-      const held = (await activeBedEntries(environment))[0];
+      const held = await holding();
       if (held !== undefined) {
-        return { ok: false, code: 'occupied', message: `已被占用：环境 ${environment} 现在由 ${await nameOf(held.user, '另一位用户')} 自 ${localMinute(held.since)} 起占用，没有注销。请等这份预订释放后再注销。` };
+        return {
+          ok: false,
+          code: 'occupied',
+          message: held.booking
+            ? `已被占用：环境 ${environment} 现在由 ${held.holder} 自 ${localMinute(held.since)} 起占用，没有注销。请等这份预订释放后再注销。`
+            : `已被占用：环境 ${environment} 的网段里有一个地址现在由 ${held.holder} 自 ${localMinute(held.since)} 起占用，没有注销。`,
+        };
       }
       // What the Hub made to verify on its devices goes first. Were the name let go first and this then failed, an enabled executor
       // would be left for a name nobody owns, and only an administrator could end that; this way round, a failure below leaves an
@@ -670,9 +685,11 @@ export function createHubAutomationBacking(deps: {
           const withdrawn = await deps.leases.unregister({ prefix, by: caller.user_id, admin: caller.is_admin, reason });
           // A refusal with the registration gone is no refusal: somebody else withdrew it a moment before, and it is withdrawn.
           if (!withdrawn.ok && (await registered())) {
-            const taken = (await activeBedEntries(environment))[0];
+            const taken = await holding();
             return taken !== undefined
-              ? stopped('occupied', `已被占用：环境 ${environment} 刚被 ${await nameOf(taken.user, '另一位用户')} 占用，登记没有撤掉。${note}请等这份预订释放后再注销一次。`)
+              ? stopped('occupied', taken.booking
+                ? `已被占用：环境 ${environment} 刚被 ${taken.holder} 占用，登记没有撤掉。${note}请等这份预订释放后再注销一次。`
+                : `已被占用：环境 ${environment} 的网段里有一个地址刚被 ${taken.holder} 占用，登记没有撤掉。${note}`)
               : stopped('permission_denied', `无权限：环境 ${environment} 的登记没有撤掉（${withdrawn.message}）。${note}请用 bed/list 检查它现在登记在谁名下。`);
           }
         }
