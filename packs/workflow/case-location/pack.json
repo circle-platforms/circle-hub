@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-location",
-  "version": "1.4.16",
+  "version": "1.4.17",
   "kind": "workflow",
   "dependencies": [
     {

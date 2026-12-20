@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "adoc-format",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "kind": "skill",
   "title": "AsciiDoc 格式",
   "description": "按固定修订号遍历 AsciiDoc 书籍目录并列出整组来源，版本线目录写法由产品包声明，不承担工作角色判断",

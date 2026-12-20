@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "hub-doc",
-  "version": "1.2.11",
+  "version": "1.2.12",
   "kind": "skill",
   "title": "Hub 通用文档",
   "description": "Hub 用户与权限配置、业务系统接入与测试、自动化测试平台使用及环境搭建通用参考指南",

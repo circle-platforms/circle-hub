@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "source-read",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "kind": "workflow",
   "title": "来源原件读取",
   "description": "通用 skill 包：按系统路由读取平台原件（缺陷、需求、构建、脑图、构建页、规格目录清单、手册文件、SVN 文件），零要求，返回原件引用与投影",

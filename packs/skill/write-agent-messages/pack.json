@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "write-agent-messages",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "kind": "skill",
   "title": "模型与用户消息编写规范",
   "description": "编写或审查模型指令、工具回执和用户消息时使用，检查事实、权限以及读者实际看到的内容。",

@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "hub-observability",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "kind": "skill",
   "title": "Hub 调用观测",
   "description": "按账号读取 Hub 会话调用、工具使用和追踪用量",
