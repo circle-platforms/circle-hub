@@ -743,7 +743,7 @@ test('compile-flow starts by its name in the ops profile only, and every command
           const result = await world.run(startArgs({ skill }));
           assert.equal(result.status, 'done', JSON.stringify(result));
           for (const command of world.commands) {
-            const [, tool, subcommand] = /^node '[^']*\/tools\/([a-z-]+\.ts)'(?: ([a-z]+) )?/.exec(command)!;
+            const [, tool, subcommand] = /^node '[^']*\/tools\/([a-z-]+\.ts)'(?: ([a-z-]+) )?/.exec(command)!;
             seen.add(tool === 'pipeline.ts' ? tool + ' ' + subcommand : tool!);
             h.assertAllowed(h.exec(command), profile + ': ' + command.split('\n')[0]);
           }
@@ -751,7 +751,7 @@ test('compile-flow starts by its name in the ops profile only, and every command
         }
         assert.deepEqual([...seen].sort(), [
           'assemble-delivery.ts', 'download-returns.ts', 'download-run.ts', 'open-compile.ts', 'open-merge.ts',
-          'pipeline.ts checkpoint', 'pipeline.ts collect', 'pipeline.ts init', 'pipeline.ts next', 'pipeline.ts note',
+          'pipeline.ts agent-round', 'pipeline.ts checkpoint', 'pipeline.ts collect', 'pipeline.ts init', 'pipeline.ts next', 'pipeline.ts note',
           'pipeline.ts position', 'pipeline.ts reopen', 'pipeline.ts resume', 'pipeline.ts retry', 'pipeline.ts rework', 'task-brief.ts',
         ], profile + ': the replay covers every tool and sub-command the flow runs');
       } finally {
