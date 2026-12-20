@@ -25,9 +25,10 @@ test('the shipped hook consumes Circle event JSON and keeps its turn counter acr
     assert.equal(call('Stop').decision, 'block');
     assert.equal(call('Stop'), null);
     state.returned = 'stopped'; state.stop = { kind: 'no_progress', user_seq: 0 }; write();
-    const workflow = (args: object = {}) => ({ tool_name: 'workflow', tool_input: { name: 'case-compile:compile-flow', args } });
+    const workflow = (args: unknown = {}) => ({ tool_name: 'workflow', tool_input: { name: 'case-compile:compile-flow', args } });
     assert.equal(call('PreToolUse', workflow()).hookSpecificOutput.permissionDecision, 'deny');
     assert.equal(call('PreToolUse', workflow({ stop: true })), null);
+    assert.equal(call('PreToolUse', workflow('{"stop":true}')), null);
     assert.equal(call('UserPromptSubmit'), null);
     assert.equal(call('PreToolUse', workflow()), null);
     assert.equal(JSON.parse(readFileSync(join(cwd, 'agent-hook.json'), 'utf8')).user_seq, 1);
@@ -61,12 +62,16 @@ test('a pending automatic return requires its token until the user sends a new m
       assert.equal(result.status, 0, result.stderr);
       return result.stdout.trim() ? JSON.parse(result.stdout) : null;
     };
-    const pre = (args: object = {}) => call('PreToolUse', { tool_name: 'workflow', tool_input: { name: 'case-compile:compile-flow', args } });
+    const pre = (args: unknown = {}) => call('PreToolUse', { tool_name: 'workflow', tool_input: { name: 'case-compile:compile-flow', args } });
     const start = (more: string[] = []) => spawnSync(process.execPath, [fileURLToPath(new URL('./pipeline.ts', import.meta.url)),
       'agent-round', '--state', 'pipeline.json', '--event', 'start', ...more], { cwd, encoding: 'utf8' });
     assert.equal(pre()?.hookSpecificOutput?.permissionDecision, 'deny');
     assert.equal(pre({ redispatch: 4 })?.hookSpecificOutput?.permissionDecision, 'deny');
     assert.equal(pre({ redispatch: 5 }), null);
+    assert.equal(pre(' {"redispatch":5} '), null);
+    assert.equal(pre('{"stop":"yes"}'), null);
+    for (const malformed of ['{"redispatch":4}', '{"redispatch":"5"}', '{"redispatch":5', '[{"redispatch":5}]', 'null', '5', '{}'])
+      assert.equal(pre(malformed)?.hookSpecificOutput?.permissionDecision, 'deny');
     assert.equal(pre({ stop: true }), null);
     assert.equal(start().status, 65);
     assert.deepEqual(read(), state);
@@ -75,12 +80,16 @@ test('a pending automatic return requires its token until the user sends a new m
     mkdirSync(join(cwd, 'agent-return-claims'));
     writeFileSync(join(cwd, 'agent-return-claims', '5'), '');
     assert.equal(pre({ redispatch: 5 })?.hookSpecificOutput?.permissionDecision, 'deny');
+    assert.equal(pre('{"redispatch":5}')?.hookSpecificOutput?.permissionDecision, 'deny');
     assert.equal(start(['--redispatch', '5']).status, 65);
     assert.equal(start().status, 65);
     assert.deepEqual(read(), state);
 
     assert.equal(call('UserPromptSubmit'), null);
     assert.equal(pre(), null);
+    assert.equal(pre('{}'), null);
+    for (const malformed of ['{"stop":true', '[{"stop":true}]', 'null', '5'])
+      assert.equal(pre(malformed)?.hookSpecificOutput?.permissionDecision, 'deny');
     assert.equal(pre({ redispatch: 5 })?.hookSpecificOutput?.permissionDecision, 'deny');
     const restarted = start();
     assert.equal(restarted.status, 0, restarted.stderr);

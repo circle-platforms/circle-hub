@@ -4,6 +4,10 @@ import { pending, shouldBlockStart, shouldBlockStop } from '../functions/agent-e
 
 const compileName = (value: unknown): boolean => value === 'compile-flow' || value === 'case-compile:compile-flow';
 
+function denyStart(reason: string): void {
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }) + '\n');
+}
+
 // Circle supplies cwd even when the hook command itself starts in a different folder.
 async function main(): Promise<void> {
   const input = JSON.parse(readFileSync(0, 'utf8'));
@@ -34,8 +38,19 @@ async function main(): Promise<void> {
     return;
   }
   if (input.hook_event_name === 'PreToolUse' && input.tool_name === 'workflow' && compileName(input.tool_input?.name)) {
-    const stop = [true, 'true', 'yes'].includes(input.tool_input?.args?.stop);
-    const returnNumber = input.tool_input?.args?.redispatch;
+    // Circle 1.26.0 passes JSON text to PreToolUse unchanged, then decodes it in workflowArgs when starting the job (57c9d411).
+    let args: unknown = input.tool_input?.args;
+    if (typeof args === 'string') {
+      try { args = JSON.parse(args); } catch { /* Invalid text must not supply stop or redispatch. */ }
+    }
+    if (args !== undefined && (args === null || typeof args !== 'object' || Array.isArray(args))) {
+      const received = typeof args === 'string' ? 'text that does not encode a JSON object' : Array.isArray(args) ? 'an array' : args === null ? 'null' : typeof args;
+      denyStart('Starting compile-flow is refused: /args received ' + received + '. Allowed: an object or JSON text encoding an object.');
+      return;
+    }
+    const parameters = args as Record<string, unknown> | undefined;
+    const stop = parameters?.stop === true || parameters?.stop === 'true' || parameters?.stop === 'yes';
+    const returnNumber = parameters?.redispatch;
     if (!shouldBlockStart(state, hook, stop, returnNumber, claimed)) return;
     const received = returnNumber === undefined ? 'missing' : JSON.stringify(returnNumber);
     const reason = state.returned === 'redispatch'
@@ -47,7 +62,7 @@ async function main(): Promise<void> {
         : 'Starting compile-flow is refused: /returned in agent-ends.json is stopped (kind ' + state.stop!.kind +
           ') and no user message has come since (user_seq ' + hook.user_seq + ', at the stop ' + state.stop!.user_seq +
           '). Allowed: a start after a user message, or a call with args.stop true. Tell the user the stop reason in one Chinese line and wait.';
-    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }) + '\n');
+    denyStart(reason);
   }
 }
 
