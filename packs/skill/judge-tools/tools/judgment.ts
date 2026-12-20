@@ -5,15 +5,15 @@ import {
   computeCalibrationStats,
   type JudgeCalibrationRecord,
 } from '../functions/modules/judgment/index.ts';
+import type { CallErrorCategory } from '../functions/modules/judgment/vocabulary.ts';
 
 const MAX_INPUT_BYTES = 16 * 1024 * 1024;
-type CliErrorCategory = 'invalid_parameters' | 'permission_denied' | 'not_found' | 'occupied' | 'temporarily_unavailable';
-const CATEGORY_TEXT: Record<CliErrorCategory, string> = {
+const CATEGORY_TEXT: Record<CallErrorCategory, string> = {
   invalid_parameters: 'Invalid parameters', permission_denied: 'Permission denied', not_found: 'Not found', occupied: 'Occupied', temporarily_unavailable: 'Temporarily unavailable',
 };
 class JudgmentCliError extends Error {
-  readonly category: CliErrorCategory;
-  constructor(category: CliErrorCategory, fact: string, nextAction: string) {
+  readonly category: CallErrorCategory;
+  constructor(category: CallErrorCategory, fact: string, nextAction: string) {
     const f = fact.trim().replace(/[。.]+$/u, ''), n = nextAction.trim().replace(/[。.]+$/u, '');
     super(`${CATEGORY_TEXT[category]}: ${f}. Next: ${n}.`);
     this.name = 'JudgmentCliError';

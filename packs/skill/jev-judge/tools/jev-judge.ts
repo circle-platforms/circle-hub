@@ -4,6 +4,7 @@ import type { FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { redactSecret } from '../functions/generated/skills/run-tools/http-resilience/index.ts';
+import type { CallErrorCategory } from '../functions/generated/vocabulary.ts';
 import { JevClient, parseJevJson, validateJevRequest } from '../functions/modules/jev-client/index.ts';
 import type { JevAnswer, JevRequest, JevResponse, JevTransport } from '../functions/modules/jev-client/index.ts';
 import { MAX_KEY_LENGTH } from '../functions/modules/jev-client/client.ts';
@@ -34,8 +35,7 @@ export interface CliIo {
   sleep?: (ms: number) => Promise<void>;
 }
 
-type CliErrorCategory = 'invalid_parameters' | 'permission_denied' | 'not_found' | 'occupied' | 'temporarily_unavailable';
-const CATEGORY_TEXT: Record<CliErrorCategory, string> = {
+const CATEGORY_TEXT: Record<CallErrorCategory, string> = {
   invalid_parameters: 'Invalid parameters', permission_denied: 'Permission denied', not_found: 'Not found', occupied: 'Occupied', temporarily_unavailable: 'Temporarily unavailable',
 };
 
@@ -55,8 +55,8 @@ const HELP_TEXT = [
 
 /** A refusal in the call-error form: category, fact, next step. */
 class ToolFailure extends Error {
-  readonly category: CliErrorCategory;
-  constructor(category: CliErrorCategory, fact: string, nextAction: string) {
+  readonly category: CallErrorCategory;
+  constructor(category: CallErrorCategory, fact: string, nextAction: string) {
     const f = fact.trim().replace(/[。.]+$/u, ''), n = nextAction.trim().replace(/[。.]+$/u, '');
     super(`${CATEGORY_TEXT[category]}: ${f}. Next: ${n}.`);
     this.name = 'ToolFailure';
