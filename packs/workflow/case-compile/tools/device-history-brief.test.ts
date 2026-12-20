@@ -17,6 +17,8 @@ const digest = (n: number) => n.toString(16).padStart(2, '0').repeat(32);
 const PACK = realpathSync(fileURLToPath(new URL('..', import.meta.url)));
 const WORDS = ['必须', '一定', '不要', '不得', '禁止', '严禁', '务必', '应当', '绝不'];
 const NAME = `${'n'.repeat(249)}.net`;
+// What download-run records for a run whose device output it did not download in time.
+const V3_REASON = "The time limit for fetching test-execution history (240s) was reached, and this run's device output was not downloaded";
 
 function batch(): Buffer {
   const nodes = [
@@ -75,7 +77,7 @@ test('a case verified before gets its entries in the brief and in the writer\'s 
     await returns(work, V2, P2, { verdict: 'pass', sessions: { 'dev-a.txt': ['seat#configure terminal', 'seat(config)#widget on', 'seat(config)#exit', 'seat#show widget', 'on', 'seat#'].join('\n') } });
     await writeFile(join(work, 'plan-run', 'history.json'), JSON.stringify(history(
       [listed(V1, P1, 19, { [CASE]: 'fail', [OTHER]: 'pass' }), listed(V2, P2, 18, { [CASE]: 'pass' }), listed(V3, P2, 17, { [CASE]: 'fail' })],
-      [{ run: V1, dir: join('history', V1) }, { run: V2, dir: join('history', V2) }, { run: V3, dir: null, reason: '取上机历史的总时限 240 秒已到，这一次的设备输出没有下载' }])));
+      [{ run: V1, dir: join('history', V1) }, { run: V2, dir: join('history', V2) }, { run: V3, dir: null, reason: V3_REASON }])));
 
     const written = await writeStructuredBriefs({ runDir: 'plan-run', cwd: work, round: 1, mode: 'initial', caseFilter: CASE });
     const brief = JSON.parse(await readFile(written.json_files[0]!, 'utf8')) as CompileBriefV1;
@@ -88,7 +90,7 @@ test('a case verified before gets its entries in the brief and in the writer\'s 
     assert.deepEqual([prior.entries[1]!.log, prior.entries[1]!.sessions, prior.entries[1]!.device_commands], [join(folder1, 'log.txt'), [join(folder1, 'dev-a.txt'), join(folder1, 'dev-b.txt')], 5], 'the commands typed at a prompt in both sessions');
     assert.deepEqual(prior.entries[1]!.execution_refused, { total: 1, shown: [{ command: `widget record add ${'n'.repeat(62)}…`, reply: 'The synthetic record cannot coexist with another record type / Failed to run the synthetic command' }] });
     assert.deepEqual(prior.entries[1]!.syntax_rejected, { total: 1, shown: [{ command: 'widget sync to seat', token: 'sync' }] });
-    assert.deepEqual([prior.entries[2]!.log, prior.entries[2]!.sessions, prior.entries[2]!.device_commands, prior.entries[2]!.files_missing], [null, [], null, `${DEVICE_OUTPUT_NOT_LOCAL}: 取上机历史的总时限 240 秒已到，这一次的设备输出没有下载`]);
+    assert.deepEqual([prior.entries[2]!.log, prior.entries[2]!.sessions, prior.entries[2]!.device_commands, prior.entries[2]!.files_missing], [null, [], null, `${DEVICE_OUTPUT_NOT_LOCAL}: ${V3_REASON}`]);
     for (const path of [prior.entries[0]!.log!, ...prior.entries[1]!.sessions]) assert.ok((await readFile(join(work, path), 'utf8')).length > 0, `${path} is where the brief says, from the working directory`);
 
     const markdown = await readFile(written.md_files[0]!, 'utf8');
@@ -99,7 +101,7 @@ test('a case verified before gets its entries in the brief and in the writer\'s 
       `- Prior test-execution history (available, 3 entries matched by autoid): ${PRIOR_DEVICE_HISTORY_DISCLAIMER}`,
       `  · [run ${V2} | plan ${P2} | build synthetic-build-7 | ended 2026-11-18T01:30:00.000Z | verdict pass (通过)] run log ${join(folder2, 'log.txt')}; 1 session file(s) in ${folder2}${sep}: dev-a.txt; 4 device command(s) issued in session (full text in log and sessions)`,
       `  · [run ${V1} | plan ${P1} | build synthetic-build-7 | ended 2026-11-19T01:30:00.000Z | verdict fail (未通过)] run log ${join(folder1, 'log.txt')}; 2 session file(s) in ${folder1}${sep}: dev-a.txt, dev-b.txt; 5 device command(s) issued in session (full text in log and sessions); 1 execution refusal(s): "widget record add ${'n'.repeat(62)}…" -> "The synthetic record cannot coexist with another record type / Failed to run the synthetic command"; 1 syntax rejection(s): "widget sync to seat" (at sync)`,
-      `  · [run ${V3} | plan ${P2} | build synthetic-build-7 | ended 2026-11-17T01:30:00.000Z | verdict fail (未通过)] ${DEVICE_OUTPUT_NOT_LOCAL}: 取上机历史的总时限 240 秒已到，这一次的设备输出没有下载`,
+      `  · [run ${V3} | plan ${P2} | build synthetic-build-7 | ended 2026-11-17T01:30:00.000Z | verdict fail (未通过)] ${DEVICE_OUTPUT_NOT_LOCAL}: ${V3_REASON}`,
     ]);
     for (const text of [lines.join('\n'), JSON.stringify(prior)]) { assert.ok(!text.includes(NAME), 'the 253-character name is in the log and the session, not in the brief'); for (const word of WORDS) assert.ok(!text.includes(word), word); }
     assert.ok(Buffer.byteLength(JSON.stringify(prior)) < 4000 && Buffer.byteLength(lines.join('\n')) < 3000, 'three entries stay small');
