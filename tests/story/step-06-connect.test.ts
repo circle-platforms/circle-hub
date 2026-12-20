@@ -479,8 +479,10 @@ test('S06-7 载入新版本时资源的连接验证没有通过：载入照常�
   const packs = await story.circleHub(['pack', 'list']);
   assert.ok(packs.stdout.some((line) => line.startsWith(`plm@${next.version}\t`)), `新版本已经载入：\n${packs.text}`);
   const stayed = await row();
-  assert.equal(stayed?.[1], made, '没换成的资源仍是做它时的版本');
+  assert.equal(stayed?.[1], made, '没换成的资源仍是它原来绑定的版本');
   assert.equal(listedAsActive(await story.circleHub(['resource', 'list']), NAME.plm), true, '仍是启用的');
+  // The load ran in a command of its own, and the server still holds its answer about the pack from the first read for 5 s. Let that lapse, as the
+  // seconds before a member's next read do: otherwise this read is served from it and never reaches the digest the resource was configured with.
   story.later();
   const during = await readPlm(story, member);
   assert.equal(during.isError, false, `资源仍是启用的，成员读到的和以前一样：\n${during.said}`);
