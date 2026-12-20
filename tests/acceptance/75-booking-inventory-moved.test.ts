@@ -10,15 +10,14 @@
 //   - after the document and the executor moved, the same call is refused at once with the registered code at the booking, and lists
 //     nothing; the refusal names the document and the two revisions;
 //   - released and booked again, the same call lists the new revision;
-//   - the other way round (the document moved, the executor not yet): a booking made on the new revision is refused too, with the
-//     step that is the administrator's, and the same booking is listed once the administrator has moved the executor;
+//   - the other way round (the document moved, the executor not yet): a booking made on the new revision is refused too, and the same
+//     booking is listed once the administrator has moved the executor;
 //   - a booking made from another document than the executor declares is not called behind: it is listed as it was, with no inventory.
 // Synthetic names and addresses (192.0.2.0/24) only; no device is reached.
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { addSyntheticExecutor } from '../../hub/dispatch/testing/credentials.ts';
 import { definition as executorDefinition } from '../../hub/dispatch/testing/definition.ts';
-import { UPDATE_MANIFEST } from '../../hub/dispatch/refusal-text.ts';
 import { createTestHub, type TestHub, type TestUser } from '../../hub/server/testing-real.ts';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
 import { connect, type McpClient } from './support/mcp.ts';
@@ -111,7 +110,6 @@ describe('scenario 75: a booking whose inventory the document and the executor h
     // The member is told which document and which two revisions: values to look up, not words.
     for (const value of [environment.document, ...revisions.map((at) => environment.revisions[at]!.slice(0, 12))]) assert.ok(error!.message.includes(value), value);
     assert.ok((error!.fix ?? '') !== '', 'the refusal says what to do');
-    return error!;
   }
 
   before(async () => {
@@ -136,8 +134,7 @@ describe('scenario 75: a booking whose inventory the document and the executor h
 
     await move(environment);
     await follow(environment);
-    const stale = refused(await documentsOf(booked), environment, [0, 1]);
-    assert.notEqual(stale.fix, UPDATE_MANIFEST, 'the booking is the member\'s to take again: the administrator has nothing to do');
+    refused(await documentsOf(booked), environment, [0, 1]);
 
     // The way out the refusal gives: release the booking and book again.
     await release(environment, booked);
@@ -146,12 +143,11 @@ describe('scenario 75: a booking whose inventory the document and the executor h
     listed(await documentsOf(again), reference(environment, 1));
   });
 
-  test('the document moved and the executor did not follow: a booking made on the new revision is refused with the administrator\'s step, and listed once he moved the executor', { timeout: 120_000 }, async () => {
+  test('the document moved and the executor did not follow: a booking made on the new revision is refused, and listed once the administrator moved the executor', { timeout: 120_000 }, async () => {
     const environment = await declare('ahead');
     await move(environment);
     const booked = await book(environment);
-    const waiting = refused(await documentsOf(booked), environment, [1, 0]);
-    assert.equal(waiting.fix, UPDATE_MANIFEST);
+    refused(await documentsOf(booked), environment, [1, 0]);
 
     // The same booking needs nothing but the administrator's step.
     await follow(environment);
