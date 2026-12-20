@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { PRIOR_DEVICE_HISTORY_DISCLAIMER, PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON, validateCompileBrief, type CompileBriefV1 } from '../functions/authoring-brief.ts';
+import { DEVICE_OUTPUT_NOT_LOCAL, PRIOR_DEVICE_HISTORY_DISCLAIMER, PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON, validateCompileBrief, type CompileBriefV1 } from '../functions/authoring-brief.ts';
 import { DEVICE_HISTORY_SCHEMA } from '../functions/device-history.ts';
 import { knowledgeFiles } from '../functions/generated/skills/command-tools/command-check/knowledge-text.ts';
 import { loadPriorDeviceHistory, writeStructuredBriefs } from './authoring-brief.ts';
@@ -88,7 +88,7 @@ test('a case verified before gets its entries in the brief and in the writer\'s 
     assert.deepEqual([prior.entries[1]!.log, prior.entries[1]!.sessions, prior.entries[1]!.device_commands], [join(folder1, 'log.txt'), [join(folder1, 'dev-a.txt'), join(folder1, 'dev-b.txt')], 5], 'the commands typed at a prompt in both sessions');
     assert.deepEqual(prior.entries[1]!.execution_refused, { total: 1, shown: [{ command: `widget record add ${'n'.repeat(62)}…`, reply: 'The synthetic record cannot coexist with another record type / Failed to run the synthetic command' }] });
     assert.deepEqual(prior.entries[1]!.syntax_rejected, { total: 1, shown: [{ command: 'widget sync to seat', token: 'sync' }] });
-    assert.deepEqual([prior.entries[2]!.log, prior.entries[2]!.sessions, prior.entries[2]!.device_commands, prior.entries[2]!.files_missing], [null, [], null, '这次测试执行的设备输出没有下载到本地：取上机历史的总时限 240 秒已到，这一次的设备输出没有下载']);
+    assert.deepEqual([prior.entries[2]!.log, prior.entries[2]!.sessions, prior.entries[2]!.device_commands, prior.entries[2]!.files_missing], [null, [], null, `${DEVICE_OUTPUT_NOT_LOCAL}: 取上机历史的总时限 240 秒已到，这一次的设备输出没有下载`]);
     for (const path of [prior.entries[0]!.log!, ...prior.entries[1]!.sessions]) assert.ok((await readFile(join(work, path), 'utf8')).length > 0, `${path} is where the brief says, from the working directory`);
 
     const markdown = await readFile(written.md_files[0]!, 'utf8');
@@ -99,13 +99,13 @@ test('a case verified before gets its entries in the brief and in the writer\'s 
       `- Prior test-execution history (available, 3 entries matched by autoid): ${PRIOR_DEVICE_HISTORY_DISCLAIMER}`,
       `  · [run ${V2} | plan ${P2} | build synthetic-build-7 | ended 2026-11-18T01:30:00.000Z | verdict pass (通过)] run log ${join(folder2, 'log.txt')}; 1 session file(s) in ${folder2}${sep}: dev-a.txt; 4 device command(s) issued in session (full text in log and sessions)`,
       `  · [run ${V1} | plan ${P1} | build synthetic-build-7 | ended 2026-11-19T01:30:00.000Z | verdict fail (未通过)] run log ${join(folder1, 'log.txt')}; 2 session file(s) in ${folder1}${sep}: dev-a.txt, dev-b.txt; 5 device command(s) issued in session (full text in log and sessions); 1 execution refusal(s): "widget record add ${'n'.repeat(62)}…" -> "The synthetic record cannot coexist with another record type / Failed to run the synthetic command"; 1 syntax rejection(s): "widget sync to seat" (at sync)`,
-      `  · [run ${V3} | plan ${P2} | build synthetic-build-7 | ended 2026-11-17T01:30:00.000Z | verdict fail (未通过)] 这次测试执行的设备输出没有下载到本地：取上机历史的总时限 240 秒已到，这一次的设备输出没有下载`,
+      `  · [run ${V3} | plan ${P2} | build synthetic-build-7 | ended 2026-11-17T01:30:00.000Z | verdict fail (未通过)] ${DEVICE_OUTPUT_NOT_LOCAL}: 取上机历史的总时限 240 秒已到，这一次的设备输出没有下载`,
     ]);
     for (const text of [lines.join('\n'), JSON.stringify(prior)]) { assert.ok(!text.includes(NAME), 'the 253-character name is in the log and the session, not in the brief'); for (const word of WORDS) assert.ok(!text.includes(word), word); }
     assert.ok(Buffer.byteLength(JSON.stringify(prior)) < 4000 && Buffer.byteLength(lines.join('\n')) < 3000, 'three entries stay small');
 
     const other = await loadPriorDeviceHistory(join(work, 'plan-run'), OTHER, work);
-    assert.deepEqual([other.status, other.entries.map((entry) => [entry.verification_run, entry.verdict, entry.log, entry.files_missing])], ['available', [[V1, 'pass', null, '这次测试执行的设备输出没有下载到本地']]], 'the returns hold no row of this case, so only the Hub\'s facts are stated');
+    assert.deepEqual([other.status, other.entries.map((entry) => [entry.verification_run, entry.verdict, entry.log, entry.files_missing])], ['available', [[V1, 'pass', null, DEVICE_OUTPUT_NOT_LOCAL]]], 'the returns hold no row of this case, so only the Hub\'s facts are stated');
   } finally { await rm(work, { recursive: true, force: true }); }
 });
 test('a case nothing verified, a Hub that gave no history and a run downloaded without one are said as they are', async () => {
@@ -131,26 +131,31 @@ test('a case nothing verified, a Hub that gave no history and a run downloaded w
       assert.deepEqual(validateCompileBrief(none.brief, item(CASE)), { ok: true, problems: [] });
     }
     await writeFile(join(run, 'history.json'), '{"schema":"device-returns@1"}');
-    assert.deepEqual([(await briefOf(5)).brief.prior_device_history.status, (await loadPriorDeviceHistory(run, CASE, work)).unavailable_reason], ['unavailable_from_hub', '运行目录里的 history.json 读不出来（不是 device-history@1）。']);
+    assert.equal((await briefOf(5)).brief.prior_device_history.status, 'unavailable_from_hub');
+    const unreadable = (await loadPriorDeviceHistory(run, CASE, work)).unavailable_reason!;
+    assert.ok(unreadable.includes('history.json') && unreadable.includes(DEVICE_HISTORY_SCHEMA), 'the reason names the file and the schema it is not');
     await writeFile(join(run, 'history.json'), JSON.stringify(history([listed(V1, P1, 19, { [CASE]: 'fail' })], [{ run: V1, dir: join('..', 'elsewhere') }])));
     const outside = await loadPriorDeviceHistory(run, CASE, work);
-    assert.deepEqual([outside.status, outside.entries[0]!.log, outside.entries[0]!.files_missing], ['available', null, `设备输出的目录 ${join('..', 'elsewhere')} 不在工作目录里`]);
+    assert.deepEqual([outside.status, outside.entries[0]!.log], ['available', null]);
+    assert.ok(outside.entries[0]!.files_missing!.includes(join('..', 'elsewhere')), 'the entry names the directory that lies outside the working directory');
     for (const text of [absent.lines, old.lines]) for (const word of WORDS) assert.ok(!text.includes(word), word);
   } finally { await rm(work, { recursive: true, force: true }); }
 });
 
-test('a brief whose history has another shape is refused by its check, in words that state what is wrong', async () => {
+test('a brief whose history has another shape is refused by its check, naming each field that is wrong', async () => {
   const work = await workdir();
   try {
     const written = await writeStructuredBriefs({ runDir: 'plan-run', cwd: work, round: 1, mode: 'initial', caseFilter: CASE });
     const brief = JSON.parse(await readFile(written.json_files[0]!, 'utf8')) as CompileBriefV1;
     const problemsOf = (history: unknown) => { const checked = validateCompileBrief({ ...brief, prior_device_history: history }, item(CASE)); return checked.ok ? [] : checked.problems.filter((problem) => problem.includes('prior_device_history')); };
     const base = brief.prior_device_history;
-    assert.deepEqual(problemsOf({ ...base, status: 'available' }), ['prior_device_history.status 为 available 时 entries 至少一条，其余状态 entries 为空']);
-    assert.deepEqual(problemsOf({ ...base, status: 'none_found', entries: [{ verification_run: V1, verdict: 'pass', device_cmds: ['widget on'] }] }), ['prior_device_history.status 为 available 时 entries 至少一条，其余状态 entries 为空', 'prior_device_history.entries[0] 的形状不对：要有 verification_run、verdict、log、sessions、device_commands、execution_refused 和 syntax_rejected']);
-    assert.deepEqual(problemsOf({ ...base, disclaimer: '合成：照旧记录写' }), ['prior_device_history.disclaimer 不是这个版本的说明句']);
-    assert.deepEqual(problemsOf({ ...base, match_key: 'title' }), ['prior_device_history.match_key 只能是 autoid']);
-    assert.deepEqual(problemsOf({ ...base, status: 'guessed' }), ['prior_device_history.status 只能是 unavailable_from_hub、none_found 或 available']);
-    for (const word of WORDS) assert.ok(!problemsOf({ ...base, status: 'available', match_key: 'title', disclaimer: '' }).join('').includes(word), word);
+    // Every problem starts with the path of the field it is about.
+    const fieldsOf = (history: unknown) => problemsOf(history).map((problem) => problem.split(' ')[0]);
+    assert.deepEqual(fieldsOf({ ...base, status: 'available' }), ['prior_device_history.status']);
+    assert.deepEqual(fieldsOf({ ...base, status: 'none_found', entries: [{ verification_run: V1, verdict: 'pass', device_cmds: ['widget on'] }] }), ['prior_device_history.status', 'prior_device_history.entries[0]']);
+    assert.deepEqual(fieldsOf({ ...base, disclaimer: '合成：照旧记录写' }), ['prior_device_history.disclaimer']);
+    assert.deepEqual(fieldsOf({ ...base, match_key: 'title' }), ['prior_device_history.match_key']);
+    assert.deepEqual(fieldsOf({ ...base, status: 'guessed' }), ['prior_device_history.status']);
+    assert.deepEqual(fieldsOf({ ...base, status: 'available', match_key: 'title', disclaimer: '' }), ['prior_device_history.match_key', 'prior_device_history.disclaimer', 'prior_device_history.status']);
   } finally { await rm(work, { recursive: true, force: true }); }
 });

@@ -93,11 +93,11 @@ export async function deviceHistory(input: { origin: string; bearer: string; run
     let parsed: unknown = null;
     try { parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(reply)); } catch { parsed = null; }
     answer = parseHubHistory(parsed, input.run);
-    if (answer === null) reason = 'Hub 对历次测试执行的答复不是 run-history@1，没有采用';
+    if (answer === null) reason = 'The Hub\'s reply about earlier test executions is not run-history@1, so it was not used';
   } catch (error) {
     reason = error instanceof HubReplyError && error.status === 404
-      ? 'Hub 没有历次测试执行的查询接口（答复 404）：这台 Hub 的版本早于这个接口'
-      : `向 Hub 取历次测试执行没有成功：${said(error)}`;
+      ? 'The Hub has no query for earlier test executions (reply 404): this Hub is older than that query'
+      : `Fetching earlier test executions from the Hub did not succeed: ${said(error)}`;
   }
   if (answer === null) return save(unavailable(reason));
 
@@ -107,14 +107,14 @@ export async function deviceHistory(input: { origin: string; bearer: string; run
     for (let at = next++; at < runs.length; at = next++) {
       const run = runs[at]!.run, dir = join(input.shared, run), shown = relative(process.cwd(), resolve(dir)) || '.';
       if (await currentReturns(dir)) { returns[at] = { run, dir: shown }; continue; }
-      if (spent()) { returns[at] = { run, dir: null, reason: `取测试执行历史的总时限 ${Math.round(budget / 1000)} 秒已到，这一次的设备输出没有下载` }; continue; }
+      if (spent()) { returns[at] = { run, dir: null, reason: `The time limit for fetching test-execution history (${Math.round(budget / 1000)}s) was reached, and this run's device output was not downloaded` }; continue; }
       try {
         const { timing: _timing, ...control } = bounded();
         // What an earlier version, or an interrupted download, left in the directory would make the new files refuse to be written.
         await rm(dir, { recursive: true, force: true });
         await downloadReturns({ origin: input.origin, bearer: input.bearer, run, out: dir }, timing, control);
         returns[at] = { run, dir: shown };
-      } catch (error) { returns[at] = { run, dir: null, reason: spent() ? `取测试执行历史的总时限 ${Math.round(budget / 1000)} 秒已到，这一次的设备输出没有下载完` : said(error) }; }
+      } catch (error) { returns[at] = { run, dir: null, reason: spent() ? `The time limit for fetching test-execution history (${Math.round(budget / 1000)}s) was reached, and this run's device output was not downloaded completely` : said(error) }; }
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(control.parallel ?? HISTORY_PARALLEL, runs.length)) }, worker));

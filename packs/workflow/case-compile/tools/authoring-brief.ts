@@ -1,7 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON, RECORDS_DIRECTORY,
+import { DEVICE_OUTPUT_NOT_LOCAL, PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON, RECORDS_DIRECTORY,
   authoringBrief,
   buildCompileBrief,
   canonicalPath,
@@ -145,9 +145,9 @@ export async function writeBriefs(directory: string, options: { indices?: readon
 
 async function localCaseReturns(root: string, dir: string, autoid: string): Promise<{ rows: LocalCaseReturn[]; missing?: string }> {
   const base = resolve(root, dir);
-  if (!isInsideRoot(base, root)) return { rows: [], missing: `设备输出的目录 ${dir} 不在工作目录里` };
+  if (!isInsideRoot(base, root)) return { rows: [], missing: `The device-output directory ${dir} is not inside the working directory` };
   let index: unknown;
-  try { index = JSON.parse(await readFile(join(base, 'index.json'), 'utf8')); } catch { return { rows: [], missing: `${join(dir, 'index.json')} 读不出来` }; }
+  try { index = JSON.parse(await readFile(join(base, 'index.json'), 'utf8')); } catch { return { rows: [], missing: `${join(dir, 'index.json')} cannot be read` }; }
   const rows: LocalCaseReturn[] = [];
   const here = (name: unknown): string | null => (typeof name === 'string' && name && isInsideRoot(resolve(base, name), base) ? join(dir, name) : null);
   for (const job of isRecord(index) && Array.isArray(index.jobs) ? index.jobs.filter(isRecord) : []) {
@@ -178,9 +178,9 @@ export async function loadPriorDeviceHistory(directory: string, autoid: string, 
   try { raw = await readFile(join(directory, HISTORY_FILE), 'utf8'); } catch { return unavailableHistory(PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON); }
   let file: DeviceHistoryFile | null = null, older = false;
   try { const value: unknown = JSON.parse(raw); older = olderHistoryFile(value); file = parseDeviceHistory(value); } catch { file = null; }
-  if (file === null && older) return unavailableHistory(`运行目录里的 ${HISTORY_FILE} 是升级前的包写的（里面的判定词是旧的），这版不读它，也不替它换算；用 download-run 重新取历次测试执行的回传（加 --replace 覆盖这份），再接着做。`);
-  if (file === null) return unavailableHistory(`运行目录里的 ${HISTORY_FILE} 读不出来（不是 device-history@1）。`);
-  if (!autoid) return unavailableHistory('这一条测试用例没有 autoid，对不上此前测试执行的报告行。');
+  if (file === null && older) return unavailableHistory(`${HISTORY_FILE} in the run directory was written by an older pack (its verdict words are the old ones). This version does not read it and does not convert it. Fetch the returns of earlier test executions again with download-run (--replace overwrites this file), then continue.`);
+  if (file === null) return unavailableHistory(`${HISTORY_FILE} in the run directory cannot be read (it is not device-history@1).`);
+  if (!autoid) return unavailableHistory('This test case has no autoid, so it cannot be matched to a row of an earlier test execution.');
   const root = realpathSync(cwd);
   if (file.status !== 'fetched' && file.pending) {
     const kept = resolve(root, file.pending.shared, HISTORY_FILE);
@@ -191,7 +191,7 @@ export async function loadPriorDeviceHistory(directory: string, autoid: string, 
   const held = new Map<string, { rows: LocalCaseReturn[]; missing?: string }>();
   for (const entry of file.returns) {
     held.set(entry.run, entry.dir === null
-      ? { rows: [], missing: `这次测试执行的设备输出没有下载到本地${entry.reason ? `：${entry.reason}` : ''}` }
+      ? { rows: [], missing: `${DEVICE_OUTPUT_NOT_LOCAL}${entry.reason ? `: ${entry.reason}` : ''}` }
       : await localCaseReturns(root, entry.dir, autoid));
   }
   return priorDeviceHistory(file, autoid, (run) => held.get(run) ?? { rows: [] }, PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON);
