@@ -58,9 +58,9 @@ D01 R[10]):
   base URL in a deployment): the login is sent by the login handling only.
 
 Query and body shapes are a subset of JSON Schema 2020-12 in which every object is closed (`additionalProperties: false`),
-every array and string has a maximum, an object may demand a number of members (`minProperties`, at most as many as it
-declares; `required` cannot say "any one of these"), and a `pattern` is one anchored bracket class with one quantifier
-(optionally after a literal prefix), so matching is linear (`SIMPLE_PATTERN`); a top-level member `_method`, `X-HTTP-Method-Override`,
+every array and string has a maximum, an object may demand a number of members (`minProperties`; `required` cannot say
+"any one of these"), and a `pattern` is one anchored bracket class with one quantifier (optionally after a literal
+prefix), so matching is linear (`SIMPLE_PATTERN`); a top-level member `_method`, `X-HTTP-Method-Override`,
 `X-HTTP-Method` or `X-Method-Override` is refused (frameworks turn such requests into other methods). Fixed headers (for
 example `Depth: 1`) may not be credential, framing, hop-by-hop, cross-site, content-coding or range headers, method overrides
 (`X-HTTP-Method-Override`, `X-HTTP-Method`, `X-Method-Override`, `X-Original-Method`), URL rewrites (`X-Original-URL`,
@@ -592,6 +592,6 @@ Shared-stop repair messages retain the actual secret names and the resource id s
 ## 2026-12-20 缺陷列表这类路由：查询至少带几项（`minProperties`）
 
 - 起因：`plm` 的 `bug-list` 路由的七个查询条件都是可选的，“至少一个”只写在说明里，读取从来不发没有条件的请求；连接验证（`resource add`、`resource update`、控制台的尝试连接，以及发布系统包时资源换到新版本之前的验证）却把它当作不要参数的路由，不带条件请求一次，业务系统答整个缺陷列表（不分页）。声明里只有 `required`，说不出“任意一项都行、但不能一项都没有”。
-- 改动：`Shape` 的对象可以写 `minProperties`（JSON Schema 2020-12 的标准关键字，可选；声明的 `properties` 不够多时，发布就被拒绝）。`shapeProblem` 拒绝成员少于它的对象，所以请求发出前的路由检查也拒绝没有条件的请求（`ROUTE_REFUSED`）；`trial.ts` 的 `argumentFree` 把有 `minProperties` 的查询和有必填项的查询一样当作要参数的路由，答复里是既有的原因“尝试读取时没有可用的取值”，不编造参数。`system.v1.schema.json` 只多了这一个可选项。
+- 改动：`Shape` 的对象可以写 `minProperties`（JSON Schema 2020-12 的标准关键字，可选）。`shapeProblem` 拒绝成员少于它的对象，所以请求发出前的路由检查也拒绝没有条件的请求（`ROUTE_REFUSED`）；`trial.ts` 的 `argumentFree` 把有 `minProperties` 的查询和有必填项的查询一样当作要参数的路由，答复里是既有的原因“尝试读取时没有可用的取值”，不编造参数。`system.v1.schema.json` 只多了这一个可选项。
 - 没有做的：试读里不加字节上限或截断读取（没有记录显示别的不要参数的路由造成过问题）；不加按路由跳过的标记；不改字节上限。
 - 发布顺序：先发布认识这个关键字的 Hub，再载入写了它的系统包（`system@1` 的对象是严格的，旧版 Hub 会拒绝 `system.json` 里的 `minProperties`）。

@@ -280,10 +280,7 @@ export const Shape: z.ZodType<Shape> = z.lazy(() =>
         for (const name of s.required ?? []) {
           if (!Object.hasOwn(s.properties ?? {}, name)) ctx.addIssue({ code: 'custom', path: ['required'], message: `${name} is required but not a property` });
         }
-        const declared = Object.keys(s.properties ?? {}).length;
-        if (declared > 64) ctx.addIssue({ code: 'custom', path: ['properties'], message: 'at most 64 properties' });
-        // A shape that demands more members than it declares fits no value, so no request of its route could ever be made.
-        if (s.minProperties !== undefined && s.minProperties > declared) ctx.addIssue({ code: 'custom', path: ['minProperties'], message: 'minProperties exceeds the number of properties' });
+        if (Object.keys(s.properties ?? {}).length > 64) ctx.addIssue({ code: 'custom', path: ['properties'], message: 'at most 64 properties' });
       }),
     z
       .strictObject({
