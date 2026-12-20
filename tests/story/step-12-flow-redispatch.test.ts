@@ -137,15 +137,27 @@ test('S12 失败分析连续两次没有交回结果后保留没有结论的事�
 
 test('S12 第一次审计被客户端拒绝，正在运行的写手仍完成并被记录后才停下', { skip, timeout: 900_000 }, async () => {
   const ids = autoids(3), cases = standardCases(ids);
+  // Circle rejects every call for the missing auditor type. Both sibling writers stay
+  // in flight until the real agent-end command has persisted the first auditor refusal.
+  const missingAgentType = 'case-fidelity:fidelity-auditor';
   const run = await runCompileFlow(bed, {
-    cases, ends: [{ batch: 1, at: 0, stage: 'audit', kind: 'rejected' }], hold: { agent: '编写 01', untilEnd: '审计 00' },
+    cases, missingAgentType, hold: { agents: ['编写 01', '编写 02'], untilRecordedEnd: '审计 00' },
   });
   assert.equal(run.result.status, 'stopped');
   assert.equal(book(run).stop.kind, 'structural');
   const completed = run.agentEnds.indexOf('编写 01'), refusal = run.agentEnds.indexOf('审计 00');
   assert.ok(refusal >= 0 && completed > refusal);
-  const c = state(run).cases.find((one: { autoid: string }) => one.autoid === ids[1]);
-  assert.ok(c.stage === 'auditing' || c.stage === 'ready', JSON.stringify(c).slice(0, 900));
+  assert.ok(run.agentEnds.indexOf('编写 02') > refusal);
+  assert.deepEqual(run.agents.filter(shown => shown.startsWith('审计 ')).map(label), ['审计 00']);
+  const saved = book(run);
+  assert.equal(saved.handbacks[missingAgentType] ?? 0, 0);
+  const refused = endings(run);
+  assert.deepEqual(refused.map(row => [row.label, row.kind]), [['审计 00', 'rejected']]);
+  for (const id of ids.slice(1)) {
+    const c = state(run).cases.find((one: { autoid: string }) => one.autoid === id);
+    assert.ok(c.stage === 'auditing' || c.stage === 'ready', JSON.stringify(c).slice(0, 900));
+    assert.equal(c.attempts.write, 1);
+  }
   assert.deepEqual(run.submissions, []);
 });
 
