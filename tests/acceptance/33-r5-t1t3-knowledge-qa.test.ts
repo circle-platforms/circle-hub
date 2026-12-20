@@ -33,7 +33,7 @@ after(async () => {
   await postgres?.stop().catch(() => undefined);
 });
 
-describe('T1-1 知识问答端到端验收', () => {
+describe("T1-1 end-to-end acceptance of a knowledge question", () => {
   it('reads command nodes via get_nodes and resolves verbatim citations in standalone root mode without a run', async () => {
     const sync = bed.syncs.two;
     assert.ok(sync && sync.builds.length > 0, 'two-name product is synced');

@@ -75,7 +75,7 @@ after(async () => {
   await postgres?.stop().catch(() => undefined);
 });
 
-describe('T1-2 测试脑图评审全链合成版', () => {
+describe("T1-2 the synthetic full chain of a test-mind-map review", () => {
   let draftRun: RunSummary;
   let sameFamilyRun: RunSummary;
   let independentRun: RunSummary;
@@ -281,7 +281,7 @@ describe('T1-2 测试脑图评审全链合成版', () => {
     assert.equal(totalPartitionCount, reportRun.items.length);
   });
 
-  describe('T1-2 反例', () => {
+  describe("T1-2 counterexamples", () => {
     it('counter-example 1: draft claims present command is absent -> core.catalog.membership_contradicted', async () => {
       const run = await startReview(client, {
         product: bed.product.names[0],
@@ -383,7 +383,7 @@ describe('T1-2 测试脑图评审全链合成版', () => {
   });
 });
 
-describe('T1-1 知识问答只给根引用核对（A6）', () => {
+describe("T1-1 a knowledge question is checked only against the root reference (A6)", () => {
   it('resolves citations against root alone and refuses tampered and alien root citations', async () => {
     const sync = bed.syncs.two;
     assert.ok(sync && sync.builds.length > 0);
@@ -460,7 +460,7 @@ describe('T1-1 知识问答只给根引用核对（A6）', () => {
   });
 });
 
-describe('T2-3 / T2-4 / T2-5 / T2-6 平台事实反例与边界', () => {
+describe("T2-3, T2-4, T2-5 and T2-6 counterexamples and boundaries of platform facts", () => {
   it('T2-3 defect-to-case: missing fix statement in defect exits with missing_fix_field request', async () => {
     const res = await client.call('start_run', {
       pack: 'defect-to-case',
@@ -539,7 +539,7 @@ describe('T2-3 / T2-4 / T2-5 / T2-6 平台事实反例与边界', () => {
   });
 });
 
-describe('T3-1 / T3-2 影响视图残缺目录启动期被拒', () => {
+describe("T3-1 and T3-2 an impact view with a broken catalog is refused at start", () => {
   const BUILD_A = 'Rel_FAMX_10_6_1_57';
   const BUILD_B = 'Rel_FAMX_10_6_1_57';
 
@@ -620,7 +620,7 @@ describe('T3-1 / T3-2 影响视图残缺目录启动期被拒', () => {
   });
 });
 
-describe('T2-2 按编号读原件 (source-read) 全部反例', () => {
+describe("T2-2 reading the original by its id (source-read), every counterexample", () => {
   it('counter-example 1: a non-existent ID binds the observation that the system has no such object (D05 R[3])', async () => {
     const res = await client.call('start_run', {
       pack: 'source-read',

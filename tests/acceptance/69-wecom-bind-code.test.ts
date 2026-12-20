@@ -69,7 +69,7 @@ async function liveStream(web: ConsoleClient, events: string): Promise<{ until(n
   };
 }
 
-test('企业微信 API 配置：只填 Bot ID 和 Secret，保存一次就连上，结果页和卡片写「已连上」；适配器拿到的是本部署自己的地址；凭据被拒、被顶掉时写明原因', SLOW, async (t) => {
+test("企业微信 API 配置: only the Bot ID and the Secret are filled, one save connects, and the result page and the card say 「已连上」; the adapter receives this deployment's own address; a refused credential and a connection taken over name the reason", SLOW, async (t) => {
   const { story, adapter } = await openWecomHub(t, { postgres });
   const admin = await story.console();
   const save = async () => {
@@ -98,7 +98,7 @@ test('企业微信 API 配置：只填 Bot ID 和 Secret，保存一次就连上
   assert.match(pageText(kicked.body), /这个机器人在别处有了新的连接，这里的连接被断开/);
 });
 
-test('码由机器人发：没绑定的发件人拿到 6 位码（10 分钟有效，再要还是这个）；成员在个人设置填码，页面实时变成「已绑定」，机器人收到 notify；随后这个发件人的话带着成员的账户到了机器人；变更记录的操作人是成员本人', SLOW, async (t) => {
+test("The bot sends the code: an unbound sender receives a 6-digit code, valid for 10 minutes, and asking again returns the same one; the member types it on personal settings, the page becomes 「已绑定」 at once, and the bot receives notify; that sender's later messages reach the bot with the member's account; the change record names the member", SLOW, async (t) => {
   const { story, host, adapter } = await openWecomHub(t, { postgres });
   await openChannel(story, adapter, { scanApp: false });
   const member = await story.member(A);
@@ -130,7 +130,7 @@ test('码由机器人发：没绑定的发件人拿到 6 位码（10 分钟有�
   assert.ok(changes.some((row) => /绑定/.test(row) && !/解除/.test(row)), '外部身份变更记录里有一行绑定：' + changes.join(' | '));
 });
 
-test('填码被拒：不是 6 位数字（400，写明填的是什么）、码不对或用过（400）、同一账户错满 5 次（429，别的账户不受影响）、已有绑定时再绑（409）', SLOW, async (t) => {
+test("A code entry is refused: not 6 digits (400, naming what was typed), a wrong or used code (400), 5 wrong tries on one account (429, and other accounts are unaffected), and a second bind when one already exists (409)", SLOW, async (t) => {
   const { story, adapter } = await openWecomHub(t, { postgres });
   await openChannel(story, adapter, { scanApp: false });
   const memberA = await story.member(A);
@@ -161,7 +161,7 @@ test('填码被拒：不是 6 位数字（400，写明填的是什么）、码�
   assert.match(pageText(conflict.body), /冲突：这个企业微信账号已绑定别的账户，或这个账户已绑定别的企业微信账号/);
 });
 
-test('有扫码登录应用时两种方式都在；本人解除后可以再绑；之后管理员去掉或加上扫码登录应用，原来方式下的绑定不再算数', SLOW, async (t) => {
+test("With a scan-login application both ways are present; after the member removes the bind they can bind again; once an administrator removes or adds the scan-login application, a bind made the previous way no longer counts", SLOW, async (t) => {
   const { story, adapter } = await openWecomHub(t, { postgres });
   await openChannel(story, adapter);
   const memberA = await story.member(A);
@@ -184,7 +184,7 @@ test('有扫码登录应用时两种方式都在；本人解除后可以再绑�
   assert.ok(codeForm(mineB.html));
 });
 
-test('机器人模型照 Circle 登录：先选服务商、填密钥，宿主列出模型，再选一个，保存后测试连接；密钥不出现在任何页面上；暂存的这一步只能用一次；列不出模型时可以手填', SLOW, async (t) => {
+test("The bot model follows a Circle sign-in: choose a provider, enter the key, the host lists models, choose one, save, then test the connection; the key appears on no page; the staged step can be used once; when no model can be listed, one may be typed", SLOW, async (t) => {
   const { story, host } = await openWecomHub(t, { postgres });
   const admin = await story.console();
   const settings = (await admin.get('/console/bot')).body;
@@ -217,7 +217,7 @@ test('机器人模型照 Circle 登录：先选服务商、填密钥，宿主列
   assert.ok(formTo(failed.body, 'bot-model-save'), '列不出模型时可以手填');
 });
 
-test('机器人宿主没有回答服务商列表时，卡片写明只能手填，手填表单里没有机器人名称和模型系列标识', SLOW, async (t) => {
+test("When the bot host does not answer the provider list, the card says the only way is to type one, and the typed form has neither a bot name nor a model-family id", SLOW, async (t) => {
   const { story, host } = await openWecomHub(t, { postgres });
   host.answerWith('providers', { status: 503, body: { code: 'host_unavailable', message: 'synthetic' } });
   const admin = await story.console();
