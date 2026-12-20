@@ -14,7 +14,7 @@ import { bed, json } from './support/flow-bed.ts';
 
 const skip = COMPILE_SKIP;
 
-test('S12 编译范围的工具：首次创建运行读脑图、按 Circle 同时运行的子代理数切成编译范围；下一个编译范围从首个记录和索引取一切，跟着首个脚本编写运行的知识，读冻结的脑图，用例的序号接着往下排', { skip, timeout: 900_000 }, async () => {
+test('S12 编译范围的工具：首次创建运行读脑图、按 Circle 同时运行的子代理数切成编译范围；下一个编译范围从首个记录和索引取一切，跟着首个脚本编写运行的知识，读冻结的脑图，用例的序号接着往下排', { skip, timeout: 300_000 }, async () => {
   const ids = autoids(5), cases = standardCases(ids);
   const folder = mkdtempSync(join(bed.scratch, 'scopes-'));
   // the card of the user's words, which the main session keeps: no task file is written without it
