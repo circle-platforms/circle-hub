@@ -148,6 +148,11 @@
       "size": 2293
     },
     {
+      "path": "functions/address-position.ts",
+      "sha256": "f60659230d5f33c08e8e5ee22d3c4e1cc41a4bc6e0c14e05db360109d4cc100b",
+      "size": 4113
+    },
+    {
       "path": "functions/addresses.ts",
       "sha256": "a9c74aebcff06f2deeb36756f990a057cec49c4b264e0795934f7153e5b33ae4",
       "size": 2468
@@ -254,8 +259,8 @@
     },
     {
       "path": "functions/checks.ts",
-      "sha256": "f8caf99e2d567683335bbec7586a396c7070a63be97588db8818919d6433925e",
-      "size": 43448
+      "sha256": "9f03f49173124956238dac19ee19d5813b2ad556dd6ef257274ce4704941a2e6",
+      "size": 45176
     },
     {
       "path": "functions/client-cli.ts",
@@ -299,8 +304,8 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "4449d735b4850cd736f49068046a298c151dee28f9f78ec4a89ec99707e10f65",
-      "size": 78331
+      "sha256": "63cc849c491a4e213a5fbd959d3f12de1dabfd851342e6d85456235935c85d7e",
+      "size": 79880
     },
     {
       "path": "functions/device-history.ts",
@@ -339,7 +344,7 @@
     },
     {
       "path": "functions/fidelity-bind.ts",
-      "sha256": "50d3353d520fafe39121c1f26d068e55ffcf030d47c861b3c536356ee41573fd",
+      "sha256": "7503695777e2eaa65cb2ce3d3ba6e4fe7ddef2b370425d761ab166610366764f",
       "size": 8225
     },
     {
@@ -384,8 +389,8 @@
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/core.ts",
-      "sha256": "6bd76c6d2ae1e46672b088d4276f1e050ea44f6cf4a6d742273235d7898b028c",
-      "size": 44681
+      "sha256": "59abbf353a027e485db9bfbdd26b95b6c87d5687a14ff1c2c442307a7b494166",
+      "size": 44823
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/index.ts",
@@ -394,8 +399,8 @@
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/render.ts",
-      "sha256": "5e56c765c392829b94fd784b1cb965ba37cbe32235951dbae2702c022a950f37",
-      "size": 9438
+      "sha256": "a81f36464af2b5b644ca4f8597483b4e87e485d0698a60186d0e4f0389a850f0",
+      "size": 10641
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/vocabulary.ts",
@@ -429,8 +434,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/index.ts",
-      "sha256": "4652851b8b0482f38bae49c5711dd988d9eff36add9bb5c6077010b082f5b806",
-      "size": 41409
+      "sha256": "d666d12aff533b37690917dadf4fbbebd5ec4b035d9b093e2620a24ee40fa803",
+      "size": 46606
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/plan-ir.schema.json",
@@ -594,7 +599,7 @@
     },
     {
       "path": "functions/plumb-cli.ts",
-      "sha256": "1bec9d356f52e176eb4cb10e3103404cdc50bcc8ecb7bbbbc81b04d6ba26b411",
+      "sha256": "d431167216ecc7bc0f15d8d77aaea3377768a554b8fc06d75d3d3e813d2f8fb8",
       "size": 28755
     },
     {
@@ -664,8 +669,8 @@
     },
     {
       "path": "functions/replacement-source.ts",
-      "sha256": "a9166fceeddc53839556feb27de8d307e765218e02db83cc4082a86a3dfffa67",
-      "size": 8557
+      "sha256": "19b19fa74cd023e58204fd2dc56f00d1a00c0e7b377657b73c2c53e2e41dadc9",
+      "size": 8588
     },
     {
       "path": "functions/returns-format.ts",
@@ -1094,8 +1099,8 @@
     },
     {
       "path": "tables/plan-ir-notes.json",
-      "sha256": "77a176d7f5bfd20057fd1a7c7e9919c67ab5a1334571d11951199f4adf42e19c",
-      "size": 6761
+      "sha256": "fc5dd4da4ec4ee9da70d317cc816afccc567a492c07bedca0db483cc296f394c",
+      "size": 6922
     },
     {
       "path": "tables/quotes.json",
@@ -1154,8 +1159,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "16f98a67e30b7b3ec3d4443bd8660011eaab0c33aa0a33772e72c5827a5ac18f",
-      "size": 75306
+      "sha256": "e4ece029af62e3f76867fcbf9af44ce4b0575c781e49f115a6a37fcc8aa0984f",
+      "size": 75592
     },
     {
       "path": "tools/authoring-brief.ts",
@@ -1309,8 +1314,8 @@
     },
     {
       "path": "tools/plan-ir.md",
-      "sha256": "1d0d960704b604d6595e11702477ef3d36cc8f5473fc59ec2087579b08457a02",
-      "size": 9325
+      "sha256": "a28144faf530c653d6f7a38a896837bb7621118eef7fda49c38317152ea96e0f",
+      "size": 9486
     },
     {
       "path": "tools/rework-inputs.ts",

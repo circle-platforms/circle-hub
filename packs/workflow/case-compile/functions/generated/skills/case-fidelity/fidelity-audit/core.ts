@@ -250,7 +250,7 @@ function buildBriefParts(item: string, original: unknown, plan: unknown): BriefP
     expectations: normalized.expectations,
     blocks,
     replacements: Array.isArray(data.replacements) ? data.replacements : [],
-    rebindings: normalized.bindings,
+    rebindings: [...normalized.bindings, ...(isRecord(data.recomposition) && Array.isArray(data.recomposition.rebindings) ? data.recomposition.rebindings.filter(isRecord) : [])],
     literal_lengths: literalLengths(blocks),
     exemptions,
   };

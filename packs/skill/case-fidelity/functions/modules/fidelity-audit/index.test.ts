@@ -116,3 +116,38 @@ test('renderFidelityStepState truncates oldest steps first, folds repeated >=32-
   assert.equal(preBrief.mechanical.exemptions[0]?.origin, 'record.preconditions');
   assert.deepEqual(preBrief.mechanical.exemptions[0]?.prerequisites, ['tree:1111/manual#peer']);
 });
+
+test('the rendered state keeps a declared binding and the author step a command implements', () => {
+  const command = 'show demo peer "http://192.0.2.200/a.txt"';
+  const record = (bindings: unknown[]) => ({
+    schema: 'recompose-record@2',
+    test_objective: { text: '查看对端' },
+    traceability: { source_atoms: [{ id: 'a1', kind: 'action', text: command }, { id: 'e1', kind: 'expectation', text: 'server ready' }] },
+    test_inputs: { actions: [{ atom_id: 'a1', text: command, parameter_bindings: bindings }] },
+  });
+  const plan = (rebindings: unknown[], refs: string[]) => ({
+    steps: [{ object: 'widget-seat', method: 'configure', args: [command], keywords: {}, author_step_refs: refs }],
+    replacements: [],
+    expects: [{ after: 1, text: 'server ready' }],
+    recomposition: { rebindings },
+  });
+  const stateOf = (brief: NonNullable<ReturnType<typeof fidelityBrief>>) => renderFidelityStepState(brief, 0, partitionFidelityBlocks(brief)).state;
+  const declared = fidelityBrief('syn', record([]), plan([{ slot: '192.0.2.200', from: '192.0.2.200', to: '192.0.2.90', source_of_value: 'backend_server' }], ['a1']))!;
+  const none = fidelityBrief('syn', record([]), plan([], ['a1']))!;
+  const licensed = fidelityBrief('syn', record([{ slot: 'server', kind: 'seat_address', seat: 'server', address_family: 'ipv4', original_literal: '192.0.2.200' }]), plan([], ['a1']))!;
+  const declaredState = stateOf(declared), noneState = stateOf(none), licensedState = stateOf(licensed);
+  assert.notEqual(declared.brief_sha256, none.brief_sha256);
+  assert.notEqual(declaredState, noneState);
+  assert.notEqual(licensedState, noneState);
+  assert.match(declaredState, /from=192\.0\.2\.200/);
+  assert.match(declaredState, /to=192\.0\.2\.90/);
+  assert.match(licensedState, /original_literal=192\.0\.2\.200/);
+  assert.equal(noneState.includes('from=192.0.2.200'), false);
+  assert.equal(noneState.includes('original_literal=192.0.2.200'), false);
+  assert.match(declaredState, /show demo peer "http:\/\/192\.0\.2\.200\/a\.txt"/);
+  const other = fidelityBrief('syn', record([]), plan([], ['a2']))!;
+  const otherState = stateOf(other);
+  assert.notEqual(otherState, noneState);
+  assert.match(otherState, /author_step_refs: a2/);
+  assert.match(noneState, /author_step_refs: a1/);
+});

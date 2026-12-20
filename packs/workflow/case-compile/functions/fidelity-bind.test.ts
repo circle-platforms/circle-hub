@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { embedFidelity, fidelityBrief, fidelityJudgmentProblems, fidelityProblems, partitionFidelityBlocks } from './fidelity.ts';
-import { buildFidelityVerdictDocument, mapPlumbSequenceToFidelityRow, mapStepIndices } from './fidelity-bind.ts';
+import { buildFidelityVerdictDocument, fidelityPromptOf, mapPlumbSequenceToFidelityRow, mapStepIndices, PLUMB_FIDELITY_PROMPT } from './fidelity-bind.ts';
+import { renderFidelityStepState } from './fidelity.ts';
 
 const RECORD = {
   schema: 'recompose-record@2',
@@ -110,4 +111,30 @@ test('mapPlumbSequenceToFidelityRow implements Option A1 gate mapping and fail-c
   assert.deepEqual(doc.model_disclosure.review_required_steps, ['2']);
   assert.deepEqual(fidelityJudgmentProblems(brief, doc).problems, []);
   assert.deepEqual(fidelityProblems(brief, embedFidelity(brief, doc)).problems, []);
+});
+
+test('plumb and jev read the rendered state, and the prompt id changes when that state gains bindings', () => {
+  assert.equal(PLUMB_FIDELITY_PROMPT, 'sequence@product-2400-exemptions-v3');
+  assert.equal(fidelityPromptOf('plumb'), PLUMB_FIDELITY_PROMPT);
+  assert.equal(fidelityPromptOf('jev'), 'jev-choice@fidelity-v2');
+  const command = 'show demo peer "http://192.0.2.200/a.txt"';
+  const record = (bindings: unknown[]) => ({
+    schema: 'recompose-record@2', test_case_identifier: { id: 'syn' }, test_objective: { text: '查看对端' },
+    traceability: { source_atoms: [{ id: 'a1', kind: 'action', text: command }] },
+    test_inputs: { actions: [{ atom_id: 'a1', text: command, parameter_bindings: bindings }] },
+  });
+  const plan = (rebindings: unknown[]) => ({
+    steps: [{ object: 'widget-seat', method: 'configure', args: [command], keywords: {}, author_step_refs: ['a1'] }],
+    replacements: [], expects: [{ after: 1, text: 'server ready' }], recomposition: { rebindings },
+  });
+  const declared = fidelityBrief('syn', record([]), plan([{ slot: '192.0.2.200', from: '192.0.2.200', to: '192.0.2.90', source_of_value: 'backend_server' }]))!;
+  const none = fidelityBrief('syn', record([]), plan([]))!;
+  const declaredState = renderFidelityStepState(declared, 0, partitionFidelityBlocks(declared)).state;
+  const noneState = renderFidelityStepState(none, 0, partitionFidelityBlocks(none)).state;
+  assert.notEqual(declaredState, noneState);
+  assert.match(declaredState, /from=192\.0\.2\.200/);
+  assert.match(declaredState, /author_step_refs: a1/);
+  assert.equal(noneState.includes('from=192.0.2.200'), false);
+  assert.equal(declaredState.includes(command), true);
+  assert.equal(noneState.includes(command), true);
 });

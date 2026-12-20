@@ -16,7 +16,7 @@
     "address_bindings.*.same_subnet_as": "Key of another address binding: choose an address on the same subnet",
     "address_bindings.*.exclude_seats": "Exclude these inventory device names from selection",
     "address_bindings.*.literal": "Required when role is custom: literal address (the only place non-inventory addresses can appear)",
-    "address_bindings.*.author_case_literal": "Author's original address from the test case replaced by this binding; setting it records a replacement entry from the author literal to the chosen address",
+    "address_bindings.*.author_case_literal": "Author's original address from the test case that this binding stands for. A replacement entry from the author literal to the chosen address is recorded only when the chosen address differs and a command parameter or keyword uses this binding; a binding that no command parameter uses is not recorded in replacements",
     "address_bindings.*.service": "Optional when role is backend_server: restrict selection to the registered service (proto and port) in the test-environment inventory; rejected if no address or multiple distinct addresses match",
     "address_bindings.*.service.proto": "Service transport protocol",
     "address_bindings.*.service.port": "Service port",
