@@ -10,6 +10,7 @@
 //   4. planUnsuccessfulVolume             unsuccessful_cases.xlsx over all scopes.
 //   5. mergeReportInputs, unwrittenNote   the one report input over all scopes; compositionOf, compositionLines  the lines of its head that say how case.xlsx was made.
 //   6. passVolumeRecord, unsuccessfulVolumeRecord, finalDispatches, sumProgress, mergedPassAudit, finalCases   the fields of delivery.json that come from the scopes.
+//   7. selectionWords, finalSummary       the scope the report names, and the delivery.json of the final delivery made of those fields.
 //
 // Nothing here reads a file, calls the Hub or writes anything. A refusal is a CallFailure whose path is the position of what was refused.
 // The final directory holds case.xlsx, unsuccessful_cases.xlsx and the report files, and no copy of the workbook of a scope: the report says where each executed workbook stays.
