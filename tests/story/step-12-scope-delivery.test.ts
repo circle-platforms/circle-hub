@@ -74,6 +74,10 @@ test('S12 final delivery binds the two previously delivered scopes to their exec
     const receipt = JSON.parse(await readFile(join(final, 'delivery.json'), 'utf8'));
     assert.deepEqual(receipt.pass_volume.composed_of.map((row: { run: string; sha256: string }) => ({ run: row.run, digest: row.sha256 })), submitted);
     assert.equal(receipt.pass_volume.executed_as_whole, false);
+    for (const part of receipt.pass_volume.composed_of) {
+      assert.equal(part.delivery, schedule!.scopes[part.scope - 1].delivery);
+      assert.equal(sha256Hex(await readFile(join(folder, part.delivery, part.file))), part.sha256);
+    }
     assert.equal(receipt.pass_volume.sha256, sha256Hex(await readFile(join(final, 'case.xlsx'))));
     const again = await deliver();
     assert.equal(again.code, 0, again.stderr);

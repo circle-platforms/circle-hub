@@ -23,7 +23,7 @@ const refused = (path: string) => (error: unknown): boolean => error instanceof 
 /** A settled test execution as the Hub reports it: every case passed. */
 const dispatchOf = (k: number, items: string[], over: Partial<Dispatch> = {}): Dispatch => ({ run: RUN(k), job: HEX(String(k)), plan_run: RUN(k + 10), sha256: HEX('abcdef'[k - 1]), items, rows: items.map((item) => ({ item, verdict: 'pass' })), ...over });
 const partOf = (scope: number, dispatch: Dispatch, file = 'case.xlsx', delivery = 'delivery-1', directory = ''): ExecutedPart => ({
-  file, sha256: dispatch.sha256, job: dispatch.job, run: dispatch.run, plan_run: dispatch.plan_run, items: [...dispatch.items], scope, delivery, path: [directory, delivery, file].filter(Boolean).join('/'),
+  file, sha256: dispatch.sha256, job: dispatch.job, run: dispatch.run, plan_run: dispatch.plan_run, items: [...dispatch.items], scope, delivery: [directory, delivery].filter(Boolean).join('/'), path: [directory, delivery, file].filter(Boolean).join('/'),
 });
 const verified = (scope: number, dispatch: Dispatch, directory = ''): VerifiedPart => ({ part: partOf(scope, dispatch, 'case.xlsx', 'delivery-1', directory), dispatch });
 
@@ -64,6 +64,7 @@ test('a scope receipt is read into its executed workbooks, in the form of one wo
   const single = readScopeReceipt(receiptOf([d1]), REF);
   assert.deepEqual(single.parts, [partOf(2, d1, 'case.xlsx', 'delivery-1', 'compile-scopes/2')]);
   assert.equal(single.parts[0].path, 'compile-scopes/2/delivery-1/case.xlsx');
+  assert.equal(single.parts[0].delivery, 'compile-scopes/2/delivery-1');
   const several = readScopeReceipt(receiptOf([d1, d2]), { scope: 1, directory: '', delivery: 'delivery-3' });
   assert.deepEqual(several.parts.map((part) => [part.file, part.path, part.items]), [['case-1.xlsx', 'delivery-3/case-1.xlsx', [A, B]], ['case.xlsx', 'delivery-3/case.xlsx', [C]]]);
   assert.deepEqual(readScopeReceipt(receiptOf([]), REF).parts, []);
@@ -344,6 +345,7 @@ test('pass_volume of the final delivery says what each form is made of, with the
   assert.equal(passVolumeRecord({ kind: 'none' }), null);
   const single = { file: 'case.xlsx', sha256: one.dispatch.sha256, run: one.dispatch.run, job: one.dispatch.job, plan_run: one.dispatch.plan_run, items: [A], executed_as_whole: true, source: { scope: 1, delivery: 'delivery-1', file: 'case.xlsx' } };
   assert.deepEqual(passVolumeRecord({ kind: 'single', part: one }), single);
+  assert.deepEqual(passVolumeRecord({ kind: 'single', part: two })?.source, { scope: 2, delivery: 'compile-scopes/2/delivery-1', file: 'case.xlsx' });
   const placed = [{ autoid: A, channels: [] }];
   assert.deepEqual(passVolumeRecord({ kind: 'single', part: one }, placed), { ...single, moved_tail: placed }, 'the cases the scope placed last are said once they exist');
   const plan = planMergedVolume([first, second], [A, C]);
@@ -352,7 +354,7 @@ test('pass_volume of the final delivery says what each form is made of, with the
     file: 'case.xlsx', sha256: plan.sha256, items: [A, C], executed_as_whole: false,
     composed_of: [
       { scope: 1, delivery: 'delivery-1', file: 'case.xlsx', sha256: one.dispatch.sha256, run: one.dispatch.run, job: one.dispatch.job, plan_run: one.dispatch.plan_run, items: [A] },
-      { scope: 2, delivery: 'delivery-1', file: 'case.xlsx', sha256: two.dispatch.sha256, run: two.dispatch.run, job: two.dispatch.job, plan_run: two.dispatch.plan_run, items: [C] },
+      { scope: 2, delivery: 'compile-scopes/2/delivery-1', file: 'case.xlsx', sha256: two.dispatch.sha256, run: two.dispatch.run, job: two.dispatch.job, plan_run: two.dispatch.plan_run, items: [C] },
     ],
     moved_tail: plan.moved,
   });
@@ -451,6 +453,7 @@ test('delivery.json of the final delivery lists its scopes and says the merged f
   assert.deepEqual(summary.dispatches.map((d: { run: string }) => d.run), [first.verified.dispatch.run, second.verified.dispatch.run], 'the test executions of the scopes, one scope after the other');
   assert.equal(summary.pass_volume.executed_as_whole, false);
   assert.equal(summary.pass_volume.composed_of.length, 2);
+  assert.deepEqual(summary.pass_volume.composed_of.map((row: { scope: number; delivery: string }) => [row.scope, row.delivery]), [[1, scopes[0].delivery], [2, scopes[1].delivery]]);
   assert.equal(summary.in_scope_total, 5);
   assert.deepEqual(summary.cases.map((c: { autoid: string }) => c.autoid), [A, B, C, D, E]);
   assert.equal(summary.unsuccessful_volume.dispatched, false);

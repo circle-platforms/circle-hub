@@ -769,8 +769,8 @@
     },
     {
       "path": "functions/scope-delivery.ts",
-      "sha256": "d258e9f1d45c6703e42f2df087dbc4b15c2d90e0ea07d96758c52584c1e5579d",
-      "size": 47634
+      "sha256": "e62c59a5a02fbfa0f7b2362e6aaf13586f20a2cb2f210ed273b5294b4404ae1f",
+      "size": 47679
     },
     {
       "path": "functions/scope.ts",
@@ -1304,8 +1304,8 @@
     },
     {
       "path": "tools/delivery.md",
-      "sha256": "563da3b532a471a7131b8f03f5c773097939d8700945497f2fd0d9dcdfe9988e",
-      "size": 15499
+      "sha256": "e1a41811a1dc77bdb611bf2b57794a27883c16990310045adb5fede6ab67171a",
+      "size": 15613
     },
     {
       "path": "tools/device-read.cli.json",

@@ -42,7 +42,7 @@ export const relativePath = (...parts: string[]): string => parts.filter((part) 
 export interface ScopeRef { scope: number; directory: string; delivery: string }
 /** One executed workbook as a delivery records it: the file, its digest, and the test execution (verification run and job) that ran exactly those bytes. */
 export interface ExecutedWorkbook { file: string; sha256: string; job: string; run: string; plan_run: string; items: string[] }
-/** An executed workbook of a delivered scope; path is where it is in the work folder. */
+/** An executed workbook of a delivered scope; delivery and path are both relative to the work folder. */
 export interface ExecutedPart extends ExecutedWorkbook { scope: number; delivery: string; path: string }
 export interface ReceiptDispatch { run: string; job: string; plan_run: string; sha256: string; items: string[] }
 export type ReceiptCase = Record<string, unknown> & { autoid: string; status: Status };
@@ -98,7 +98,7 @@ export function readScopeReceipt(value: unknown, ref: ScopeRef): ScopeReceipt {
   const volume = value.pass_volume;
   const workbooks: ExecutedWorkbook[] = volume === null || volume === undefined ? [] : !isRecord(volume) ? bad('里的 pass_volume 不是记录')
     : Array.isArray(volume.workbooks) ? volume.workbooks.map((one) => workbookOf(one, bad)) : [workbookOf(volume, bad)];
-  const parts = workbooks.map((one): ExecutedPart => ({ ...one, scope: ref.scope, delivery: ref.delivery, path: relativePath(ref.directory, ref.delivery, one.file) }));
+  const parts = workbooks.map((one): ExecutedPart => ({ ...one, scope: ref.scope, delivery: relativePath(ref.directory, ref.delivery), path: relativePath(ref.directory, ref.delivery, one.file) }));
   // Catches: a case reported as delivered that no executed workbook holds (case.xlsx would miss it), or a workbook that holds a case the report does not
   // deliver. This is the delivery's one promise, and the same kind of refusal assemble() makes for one delivery (items outside the population).
   const accepted = cases.filter((one) => one.status === 'accepted').map((one) => one.autoid);
