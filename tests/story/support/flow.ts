@@ -237,9 +237,10 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
       const logs = readdirSync(folder, { recursive: true, encoding: 'utf8' }).filter((path) => !path.startsWith('previous-compile-') && path.endsWith(join('cases', autoid, 'log.txt'))).map((path) => join(folder, path));
       const newest = logs.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
       assert.ok(newest, label + '：这条用例有设备输出');
-      const evidence = readFileSync(newest, 'utf8').split('\n').find((line) => line.includes(SAID(autoid)));
-      assert.ok(evidence, label + '：设备输出里有这条用例没有通过的那一行');
-      return { judged: '无结论：设备上这一条的健康检查间隔没有生效（模型的判断，未经确认）', cause: '设备输出里没有看到间隔生效', remedy: '由编写模型改写自动化用例后重新上机', evidence };
+      const at = readFileSync(newest, 'utf8').split('\n').findIndex((line) => line.includes(SAID(autoid)));
+      assert.ok(at >= 0, label + '：设备输出里有这条用例没有通过的那一行');
+      // handed back as a real analysis does since decision 263: the line of the runner log by its number (E1 of the task file), and the program takes the text
+      return { judged: '无结论：设备上这一条的健康检查间隔没有生效（模型的判断，未经确认）', cause: '设备输出里没有看到间隔生效', remedy: '由编写模型改写自动化用例后重新上机', evidence: { excerpt: 'E1', from_line: at + 1, to_line: at + 1 } };
     }
     throw new Error('no script for the subagent ' + label);
   };
