@@ -39,6 +39,7 @@ import { collapseJsonText } from '../functions/length-literals.ts';
 import { chooseSiblings, neededShapes, planCommandLines, siblingNote, type SiblingPlan } from '../functions/sibling-reference.ts';
 import { deviceReadNote, HOST_ENV_PROBE_LINE, HOST_READS_DIRECTORY, hostReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY } from '../functions/device-read-lines.ts';
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
+import { confirmedUnsupported, markedUnsupported } from '../functions/unsupported.ts';
 import { AttributionCallError, CLOSING, culprits, deviceOutputs, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, reportableProse, unjudged, type CaseNote } from '../functions/delivery.ts';
 import { COMPILE_DIRECTORIES, ROUND_PREFIXES, SET_ASIDE_PREFIX, judgedPlanRun, position, roundDirectories, roundUnsentBatches, rowsOfRound } from '../functions/round-position.ts';
 import { getRetrying, readSubmittedFileBytes, type RetryControl } from '../functions/hub-retry.ts';
@@ -1422,6 +1423,29 @@ async function openVolume(state: PipelineState, open: Record<string, unknown>, i
   return { ...step, message, round: n, carried, reworked: [], gave_up: out.filter((c) => c.gave_up).map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) };
 }
 
+/**
+ * The failed cases the device has confirmed what the specification says of (functions/unsupported.ts; the owner's answer of 2026-12-20, item 8): the mark is
+ * read from the recomposition record the Hub accepted, kept as it judged it; the analysis is the note this round kept for the case; the device output is the
+ * one of the case in the round's returns. A case without an accepted note of this round is not one of them and goes to the rework as any other.
+ */
+async function confirmedUnsupportedCases(state: PipelineState, failed: readonly CaseState[], ran: Awaited<ReturnType<typeof deviceRows>>, notesDir: string | undefined): Promise<CaseState[]> {
+  const stopped: CaseState[] = [];
+  if (!notesDir) return stopped;
+  for (const c of failed) {
+    const name = `${c.recompose.index}.json`;
+    const record = await readJson(existsSync(join(acceptedDir(state), name)) ? join(acceptedDir(state), name) : join(state.records_dir, name)).catch(() => null);
+    if (!markedUnsupported(record)) continue;
+    const found = ran.get(c.autoid)!, round = (c.prior?.length ?? 0) + 1;
+    let note: CaseNote | undefined;
+    try {
+      const read = readNotesForModel(JSON.parse(await readFile(join(notesDir, `${c.plan.index}.json`), 'utf8')), [c.autoid]);
+      if (read.round === round && read.cases[c.autoid]?.round === round) note = read.cases[c.autoid];
+    } catch { /* no accepted note of this round for the case */ }
+    if (confirmedUnsupported({ record, verdict: String(found.row.verdict), ran: !found.row.not_executed, note, deviceTexts: await deviceOutputs(found.dir, c.autoid) })) stopped.push(c);
+  }
+  return stopped;
+}
+
 export async function rework(state: PipelineState, open: Record<string, unknown>, returnsDir: string, notesDir: string | undefined, g: Gates): Promise<Reworked> {
   const inPlay = state.cases.filter((c) => c.stage !== 'excluded');
   const unfinished = inPlay.filter((c) => c.stage !== 'ready');
@@ -1464,10 +1488,13 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
       }
     }
   }
+  // A case the specification says is unsupported that the device has confirmed so is not given another round: it leaves the compile with its fact kept, as a conflict with the manual does.
+  const unsupported = state.volume ? [] : await confirmedUnsupportedCases(state, failed, ran, notesDir);
+  const reworkable = failed.filter((c) => !unsupported.includes(c));
   const round = Math.max(1, ...state.cases.map((c) => c.device_rounds ?? 0)) + 1;
   const verdictOf = (c: CaseState) => String(rows.get(c.autoid)!.verdict);
   const verdictLabel = (v: string) => (isVerdict(v) ? vocabLabel('verdict', v) : v);
-  const gaveUp = failed.filter((c) => (c.device_rounds ?? 0) >= MAX_ROUNDS);
+  const gaveUp = reworkable.filter((c) => (c.device_rounds ?? 0) >= MAX_ROUNDS);
   for (const c of gaveUp) c.gave_up = `测试执行 ${c.device_rounds} 轮仍未通过（最后一轮判定：${verdictLabel(verdictOf(c))}）`;
   const done = (message: string): Reworked => ({ ...summary(state, []), message, round, carried: [], reworked: [], gave_up: gaveUp.map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) });
   if (state.volume) {
@@ -1490,10 +1517,10 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     if (!out.length) return done(`这一轮测试执行 ${inPlay.length} 条全部通过${state.cases.length - inPlay.length ? `（另有 ${state.cases.length - inPlay.length} 条不放进自动化用例 Excel）` : ''}，没有要返工的`);
     return openVolume(state, open, inPlay, out, (c) => unsentByCase.has(c.autoid) ? unsentWhy(c) : `测试执行第 ${round - 1} 轮的报告不完整、没有得出结论（判定：${verdictLabel(verdictOf(c))}）`, g, done, true);
   }
-  if (gaveUp.length) return openVolume(state, open, inPlay, [...failed, ...unsentOut], (c) => unsentByCase.has(c.autoid) ? unsentWhy(c) : c.gave_up ?? `测试执行第 ${c.device_rounds} 轮没有通过（判定：${verdictLabel(verdictOf(c))}），同一轮已有条目用完 ${MAX_ROUNDS} 轮，不再开返工轮`, g, done);
+  if (gaveUp.length) return openVolume(state, open, inPlay, [...failed, ...unsentOut], (c) => unsentByCase.has(c.autoid) ? unsentWhy(c) : unsupported.includes(c) ? CLOSING.unsupported : c.gave_up ?? `测试执行第 ${c.device_rounds} 轮没有通过（判定：${verdictLabel(verdictOf(c))}），同一轮已有条目用完 ${MAX_ROUNDS} 轮，不再开返工轮`, g, done);
   let at = round;
   while (existsSync(`rework-${at}`)) at++;
-  const failedForConflict = await Promise.all(failed.map(async (c) => {
+  const failedForConflict = await Promise.all(reworkable.map(async (c) => {
     const batch = ran.get(c.autoid)!, mergeRun = typeof batch.index.run === 'string' ? batch.index.run : null;
     const judged = (mergeRun === null ? null : await judgedPlanRun(dirname(batch.dir), state.plan_run, mergeRun)) ?? state.plan_run;
     return { autoid: c.autoid, index: c.plan.index, round: (c.prior?.length ?? 0) + 1, planRun: judged, returns: batch.index };
@@ -1502,14 +1529,15 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     hub: g.hub, token: g.token, planRun: state.plan_run, notesDir,
     failed: failedForConflict,
   });
-  const conflicts = failed.filter((c) => pending.has(c.autoid));
-  const rewrite = failed.filter((c) => !pending.has(c.autoid));
-  if (!rewrite.length) return openVolume(state, open, inPlay, [...conflicts, ...unsentOut], (c) => unsentByCase.has(c.autoid) ? unsentWhy(c) : CLOSING.author_conflict, g, done);
-  const remaining = reachedInPlay.filter((c) => !pending.has(c.autoid));
+  const conflicts = reworkable.filter((c) => pending.has(c.autoid));
+  const rewrite = reworkable.filter((c) => !pending.has(c.autoid));
+  const closedWhy = (c: CaseState) => unsentByCase.has(c.autoid) ? unsentWhy(c) : unsupported.includes(c) ? CLOSING.unsupported : CLOSING.author_conflict;
+  if (!rewrite.length) return openVolume(state, open, inPlay, [...conflicts, ...unsupported, ...unsentOut], closedWhy, g, done);
+  const remaining = reachedInPlay.filter((c) => !pending.has(c.autoid) && !unsupported.includes(c));
   const base = `rework-${at}`, priorPlans = join(base, 'prior-plans'), ranIn = ran;
   const noticed = new Map<CaseState, string[]>();
-  const nextExcluded = [...state.cases.filter((c) => c.stage === 'excluded'), ...unsentOut, ...conflicts].map((c) => c.autoid);
-  const carryArgs = [...(unsentOut.length || conflicts.length ? ['--exclude', nextExcluded.join(',')] : []), '--rework', rewrite.map((c) => c.autoid).join(',')];
+  const nextExcluded = [...state.cases.filter((c) => c.stage === 'excluded'), ...unsentOut, ...conflicts, ...unsupported].map((c) => c.autoid);
+  const carryArgs = [...(unsentOut.length || conflicts.length || unsupported.length ? ['--exclude', nextExcluded.join(',')] : []), '--rework', rewrite.map((c) => c.autoid).join(',')];
   const { opened, carriedBy } = await stageCarriedRun(state, open, base, nextExcluded, '新的脚本编写运行', remaining, carryArgs, g, async () => {
     await mkdir(priorPlans, { recursive: true });
     // The writer reads the plan that ran with its long names as the length placeholders they were made from: a name read from expanded text is copied by hand, and a hand-copied length goes wrong unnoticed. The other copies keep their bytes.
@@ -1526,6 +1554,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   await switchRun(state, opened.target, opened.planDir, opened.openFile);
   for (const c of unsentOut) exclude(c, unsentWhy(c));
   for (const c of conflicts) exclude(c, CLOSING.author_conflict);
+  for (const c of unsupported) exclude(c, CLOSING.unsupported);
   for (const c of rewrite) {
     const notes = notesDir && existsSync(join(notesDir, `${c.plan.index}.json`)) ? notesDir : undefined;
     const kept = notes ? await readJson(join(notes, `${c.plan.index}.json`)).catch(() => null) : null;
@@ -1539,7 +1568,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   const { carried } = await takeCarried(state, remaining.filter((c) => !rewrite.includes(c)), carriedBy, g, actions);
   await fill(state, g, actions, (c, error) => stop(c, `第 ${round} 轮的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`));
   const step = summary(state, actions);
-  const message = `第 ${round} 轮返工：新开脚本编写运行 ${opened.target}（${opened.openFile}），${carried.length} 条通过的已结转，${rewrite.length} 条没通过的带着上一轮计划和设备回传重新派编写${conflicts.length ? `，${conflicts.length} 条因测试用例与手册冲突移出返工（待作者或用户裁定）` : ''}。${step.message}`;
+  const message = `第 ${round} 轮返工：新开脚本编写运行 ${opened.target}（${opened.openFile}），${carried.length} 条通过的已结转，${rewrite.length} 条没通过的带着上一轮计划和设备回传重新派编写${conflicts.length ? `，${conflicts.length} 条因测试用例与手册冲突移出返工（待作者或用户裁定）` : ''}${unsupported.length ? `，${unsupported.length} 条规格书写明不支持、设备输出与此一致，不再返工（待用户裁定）` : ''}。${step.message}`;
   return { ...step, message, round, carried, reworked: rewrite.map((c) => c.k), gave_up: [] };
 }
 

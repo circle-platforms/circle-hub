@@ -297,7 +297,6 @@ function policyLines(source: LookupSource, head: { node: Row; def: Row; words: s
   const out: string[] = compact ? [] : [`# Policy: read-only [${policy.read_only.join(', ') || 'none'}]; inverse pairs [${pairs.map((pair) => pair.join('/')).join(', ') || 'none'}].`];
   const path = String(head.node.path), line = head.words.join(' '), readOnly = policy.read_only.find((prefix) => within(path, prefix));
   const levels = outsideConfigurationLevels(policy, path, head.def);
-  for (const secret of policy.credentials ?? []) if (within(path, secret.command_prefix)) out.push(`# Password slot: parameter #${secret.parameter + 1} (source: ${secret.source}); not sent to devices.`);
   if (readOnly !== undefined) out.push(`# Read-only under ${readOnly}; no undo needed.`);
   else if (levels !== null) out.push(`# Access level ${levels.join(', ')} is non-configuration; no undo needed.`);
   else {

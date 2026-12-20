@@ -104,11 +104,15 @@ test('a managed command cannot fall back to the global method, another context o
   }
 });
 
-test('a managed method still refuses parameters declared as credentials', () => {
+// The owner's answer of 2026-12-20 (item 8): a parameter the product declares as a credential is written like any other, in a managed method too.
+test('a managed method accepts a command written with a parameter declared as a credential', () => {
   const { input } = fixture();
+  const before = checkCommandsKnown(input).map(row => row.verdict);
   const catalog = input.subject.command_catalog as { policy: Record<string, unknown> };
   catalog.policy = { ...catalog.policy, credentials: [{ command_prefix: '/commands/widget/health/interval', parameter: 0, source: 'synthetic parameter' }] };
-  assert.ok(checkCommandsKnown(input).some(row => row.verdict === 'fail'));
+  const after = checkCommandsKnown(input);
+  assert.deepEqual(after.map(row => row.verdict), before);
+  assert.ok(!after.some(row => row.verdict === 'fail'));
 });
 
 test('an unrelated keyword on the global method is not disclosed as a managed context identifier', () => {

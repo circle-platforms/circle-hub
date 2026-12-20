@@ -30,8 +30,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "ff2fca88a422e48d3b683f703ab5d61b4867fcbf7eff69e54ba3eb6a848a1d00",
-      "size": 16325
+      "sha256": "d268a3d989df9d8afa9baed01dba020f8af5e45c952f1ad5c7d56816e07f4dfb",
+      "size": 16481
     },
     {
       "path": "checks.json",
@@ -60,8 +60,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/command-policy.ts",
-      "sha256": "7a7c084d036c631c4ed260d33da19a61c13e3ec4686d739c17edcc4c4c519ee4",
-      "size": 17300
+      "sha256": "3549fcc4eb5485917cce009044931eb6cc8c56b5dd46f6ebe58c3e5cebb91135",
+      "size": 16213
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/grammar.ts",
@@ -200,8 +200,8 @@
     },
     {
       "path": "slots.schema.json",
-      "sha256": "ce51e96f0114d3703bc2290166e268cfce6854def3aa92d73d48aeedf2b043e7",
-      "size": 32922
+      "sha256": "b5669cf06c7fbc3f223178f3fc27113dd80a90c4a72c605c295986c502eacc2a",
+      "size": 33020
     },
     {
       "path": "tables/codes.json",
@@ -225,8 +225,8 @@
     },
     {
       "path": "tables/recompose-record.schema.json",
-      "sha256": "ad7107da64f76ecc37f2b801b32ab5ec56ae38693ca7413d4d29f030af04116b",
-      "size": 26666
+      "sha256": "b849a350bc04f70e105eaf00c1eb70dd38f4bcc4100d934cb6681a526792a3aa",
+      "size": 26746
     },
     {
       "path": "tools/check-record.cli.json",

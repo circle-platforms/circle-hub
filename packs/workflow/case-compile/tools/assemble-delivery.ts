@@ -637,7 +637,17 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       authored: Object.fromEntries(Object.entries(originals).map(([autoid, original]) => [autoid, authoredWords(original)])),
       ...(await citedStatements(origin, bearer, new Set(Object.values(notes.cases).flatMap((note) => (note.author_conflict ? [note.author_conflict.reference] : []))), [...dispatches, ...unsent].map((d) => d.plan_run), (run) => plans.get(run)?.run.root, sourceRetry)),
     };
-    const closed = closeFailed(assembly.cases, notes, rounds, authored, deviceTexts, conflictGround);
+    // The recomposition record of the plan run that wrote each failed case last: the registered mark of a case the specification says is unsupported is read from it (functions/unsupported.ts).
+    const lateOf = new Map<string, RunLate | null>(), recompositions = new Map<string, unknown>();
+    for (const outcome of assembly.cases.filter((c) => c.status === 'failed')) {
+      const planRun = assembly.unsuccessful?.sources[outcome.autoid]?.plan_run, plan = planRun === undefined ? undefined : plans.get(planRun);
+      const item = plan && Array.isArray(plan.run.items) ? plan.run.items.find((entry) => autoidOf(entry) === outcome.autoid) : undefined;
+      if (planRun === undefined || !isRecord(item)) continue;
+      if (!lateOf.has(planRun)) lateOf.set(planRun, await fetchLate(origin, bearer, planRun, retry));
+      const record = recompositionRecordOf(item, lateOf.get(planRun));
+      if (record !== undefined) recompositions.set(outcome.autoid, record);
+    }
+    const closed = closeFailed(assembly.cases, notes, rounds, authored, deviceTexts, conflictGround, recompositions);
     const facts: Record<string, MissingFact> = {};
     const unrun = closed.cases.filter((c) => c.status !== 'accepted').map((c) => c.autoid);
     const bases = new Map<string, NonNullable<ReturnType<typeof caseBasisOf>>>();
@@ -690,7 +700,6 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const checkpoints: Record<string, ModelCheckpoint[]> = {};
     const rewrites: Record<string, AuthorRewrite[]> = {};
     const unmet: Record<string, string[]> = {}, replaced: Record<string, Array<{ case: string; bed: string }>> = {}, claimed: Record<string, Array<{ case: string; bed: string }>> = {};
-    const lateOf = new Map<string, RunLate | null>();
     const passPlanByItem = new Map<string, string>();
     for (const d of assembly.passRuns ?? (assembly.pass ? [assembly.pass] : [])) for (const item of d.items) passPlanByItem.set(item, d.plan_run);
     for (const outcome of assembly.cases) {
@@ -756,7 +765,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       incomplete: hints.length > 0,
       closings: Object.fromEntries((Object.keys(CLOSING) as Array<keyof typeof CLOSING>).map((closing) => [closing, assembly.cases.filter((c) => c.closing === closing).length])),
       artifacts: input.artifacts,
-      cases: assembly.cases.map((c) => ({ autoid: c.autoid, title: originals[c.autoid]?.title ?? null, status: c.status, label: STATUS[c.status], verdict: caseVerdict(c), disposition: caseDisposition(c), anomaly_classification: caseAnomalyClassification(c, notes), ...(c.closing ? { closing: c.closing, closing_label: CLOSING[c.closing], rounds: c.rounds } : {}), ...(c.missing ? { missing: c.missing } : {}), ...(c.basis ? { basis: c.basis } : {}), ...(notes.cases[c.autoid] ? { model_claims: { ...notes.cases[c.autoid], ...(!c.history.length ? { round: undefined } : {}) } } : {}), ...(c.pending?.length ? { pending: c.pending, reenter: true } : {}), ...(c.not_executed?.length ? { not_executed: c.not_executed } : {}), ...(c.conflict ? { conflict: c.conflict } : {}), ...(userRulings[c.autoid]?.length?{user_rulings:userRulings[c.autoid]}:{}),...(checkpoints[c.autoid]?.length?{model_checkpoints:checkpoints[c.autoid]}:{}), ...(rewrites[c.autoid]?.length ? { model_rewrites: rewrites[c.autoid] } : {}), ...(replaced[c.autoid]?.length ? { address_replacements: replaced[c.autoid] } : {}), ...(claimed[c.autoid]?.length ? { address_claims: claimed[c.autoid] } : {}), ...(unmet[c.autoid]?.length ? { unmet_preconditions: unmet[c.autoid] } : {}), dispatches: c.history.map((h) => ({ run: h.run, job: h.job, verdict: h.verdict, reported_verdict: h.reported_verdict ?? h.verdict, label: terminalLabel(h.verdict), ...(h.report_check ? { report_check: h.report_check } : {}), ...(h.audit ? { audit: h.audit } : {}), ...(h.qualifier ? { qualifier: h.qualifier } : {}), ...(h.accepted_as_fact === undefined ? {} : { accepted_as_fact: h.accepted_as_fact }), ...(h.missing_facts ? { missing_facts: h.missing_facts } : {}), ...(h.missing_fact ? { missing_fact: h.missing_fact } : {}), ...(h.next_action ? { next_action: h.next_action } : {}) })) })),
+      cases: assembly.cases.map((c) => ({ autoid: c.autoid, title: originals[c.autoid]?.title ?? null, status: c.status, label: STATUS[c.status], verdict: caseVerdict(c), disposition: caseDisposition(c), anomaly_classification: caseAnomalyClassification(c, notes), ...(c.closing ? { closing: c.closing, closing_label: CLOSING[c.closing], rounds: c.rounds } : {}), ...(c.missing ? { missing: c.missing } : {}), ...(c.basis ? { basis: c.basis } : {}), ...(notes.cases[c.autoid] ? { model_claims: { ...notes.cases[c.autoid], ...(!c.history.length ? { round: undefined } : {}) } } : {}), ...(c.pending?.length ? { pending: c.pending, reenter: true } : {}), ...(c.not_executed?.length ? { not_executed: c.not_executed } : {}), ...(c.conflict ? { conflict: c.conflict } : {}), ...(c.unsupported ? { unsupported: c.unsupported } : {}), ...(userRulings[c.autoid]?.length?{user_rulings:userRulings[c.autoid]}:{}),...(checkpoints[c.autoid]?.length?{model_checkpoints:checkpoints[c.autoid]}:{}), ...(rewrites[c.autoid]?.length ? { model_rewrites: rewrites[c.autoid] } : {}), ...(replaced[c.autoid]?.length ? { address_replacements: replaced[c.autoid] } : {}), ...(claimed[c.autoid]?.length ? { address_claims: claimed[c.autoid] } : {}), ...(unmet[c.autoid]?.length ? { unmet_preconditions: unmet[c.autoid] } : {}), dispatches: c.history.map((h) => ({ run: h.run, job: h.job, verdict: h.verdict, reported_verdict: h.reported_verdict ?? h.verdict, label: terminalLabel(h.verdict), ...(h.report_check ? { report_check: h.report_check } : {}), ...(h.audit ? { audit: h.audit } : {}), ...(h.qualifier ? { qualifier: h.qualifier } : {}), ...(h.accepted_as_fact === undefined ? {} : { accepted_as_fact: h.accepted_as_fact }), ...(h.missing_facts ? { missing_facts: h.missing_facts } : {}), ...(h.missing_fact ? { missing_fact: h.missing_fact } : {}), ...(h.next_action ? { next_action: h.next_action } : {}) })) })),
     };
     outputs.push({ name: REPORT_FILES.summary, bytes: json(summary) });
 

@@ -49,6 +49,7 @@ Check these four layers in order and stop advancing when an earlier layer explai
 - Never include \`run_*\` IDs, \`tree:\`/\`src:\` references, internal filenames (\`delivery.md\`, \`log.txt\`, \`index.json\`), JSON keys (\`defect_candidate\`, \`author_conflict\`), or English enum tokens (\`hypothesis\`, \`fail\`, \`inconc\`) in \`judged\`, \`cause\`, or \`remedy\`.
 - Record the diagnostic layer order checked, the standard attribution label, disposition and fix direction, and verbatim device evidence excerpts for independent verification.
 - Include concrete untested fixes supported by locked manual text or examples in \`remedy\` (for the next round if rounds remain, or for the user's decision if rounds are exhausted); don't omit a supported hypothesis behind “${labelOf('attribution', 'data_gap')}” or “one attempt left”.
+- If the task file lists a recomposition open issue saying the specification states this function unsupported, and the device's own reply refuses it, hand back attribution \`target_side\` with that reply as the evidence and propose no \`defect_candidate\`.
 - Don't present any failure diagnosis as confirmed fact until a revised test execution confirms it.`,
 };
 

@@ -1211,12 +1211,11 @@ documentation the declaration rests on.
 ]
 ```
 
-A plan writes no value there. A command of a plan that is written with such a parameter is refused by the plan check, which
-names the position and the `source` and does not repeat the value; the same command written without an optional credential
-parameter is not affected. The command lookup and the writer's brief state the declaration with the command. A case that needs
-such a command is not automated, and the other cases of the compile go on. The declaration is product data: this repository's
-`product.json` declares none (the reading is in the skill `command-tools`, the refusal in case-compile's
-`functions/command-obligations.ts`).
+The declaration is a record and nothing reads it (the owner's answer of 2026-12-20, item 8): a command of a plan that is written
+with such a parameter is accepted like any other, the command lookup and the writer's brief say nothing of it, and a case that
+needs such a command is authored and executed as any other case, the model writing the password the case names. Until then
+the plan check refused such a command (decision 235, rule one). The member stays in the contract because product packs published before
+the answer declare it and the policies frozen with their knowledge roots carry it. This repository's `product.json` declares none.
 
 ### The directory walk moved to the adoc-format skill (1.7.47)
 

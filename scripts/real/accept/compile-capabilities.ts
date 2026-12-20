@@ -9,7 +9,7 @@ import { parseReference, treeReference } from '../../../hub/refs/api.ts';
 import { kityminderParser } from '../../../packs/skill/mindmap-format/functions/kityminder.ts';
 import { readMindmapCases } from '../../../packs/workflow/case-compile/functions/generated/skills/mindmap-format/case-structure/index.ts';
 import { commandIdentity, commandLines, compileGrammar, parseCommand, type CommandDefinition } from '../../../packs/workflow/case-compile/functions/generated/skills/command-tools/command-check/grammar.ts';
-import { credentialIn, readCommandPolicy } from '../../../packs/workflow/case-compile/functions/generated/skills/command-tools/command-check/command-policy.ts';
+import { readCommandPolicy, within } from '../../../packs/workflow/case-compile/functions/generated/skills/command-tools/command-check/command-policy.ts';
 import { lockedTree } from '../../../packs/workflow/case-compile/functions/generated/skills/command-tools/command-check/catalog-selection.ts';
 import { parseRuntimeContract, runtimeMethod, scopeAllows } from '../../../packs/workflow/case-compile/functions/runtime-contract.ts';
 import { identityKey, identityOf } from '../../../packs/workflow/case-compile/functions/typed-contract.ts';
@@ -114,6 +114,15 @@ function environment(run: Row, contractValue: unknown, inventory: unknown, profi
     cell_methods_unclassified_candidates: cellUnclassified, cell_method_conflicts: cellConflicts } };
 }
 
+/**
+ * The positions the frozen policy declares as holding a password (command_policy.credentials). The compile no longer reads them (the owner's answer of 2026-12-20, item 8: a command
+ * with a password parameter is neither refused nor rewritten), so a line that carries one is counted in credential_lines as a fact of the declaration and, like every other line,
+ * either as a method candidate or as a line without method evidence.
+ */
+function declaredCredentials(policy: unknown): Array<{ command_prefix: string; parameter: number }> {
+  const rows = isRecord(policy) && Array.isArray(policy.credentials) ? policy.credentials : [];
+  return rows.flatMap(row => isRecord(row) && typeof row.command_prefix === 'string' && typeof row.parameter === 'number' && Number.isSafeInteger(row.parameter) ? [{ command_prefix: row.command_prefix, parameter: row.parameter }] : []);
+}
 async function load(dir: string) {
   check((await lstat(dir)).isDirectory());
   const raw = await bytes(dir, 'run.json'), run = json(raw);
@@ -156,7 +165,7 @@ async function load(dir: string) {
   const bindings = { case_rule_sha256: hash(rule), workflow_sha256: digest(run.pack_digest) ? run.pack_digest : null, product_sha256: hash(run.product), version_sha256: hash(run.version), build_sha256: hash(run.build), root: run.root,
     composition: tree?.composition ?? null, knowledge_body_sha256: knowledge, contract_sha256: contract.digest, inventory_sha256: inventory.digest, profile_sha256: profile.digest,
     runtime_identity: env?.contract.pinned.identity ?? null, policy_sha256: policy && hash(JSON.stringify(policy)) };
-  return { run, runDigest: hash(raw), knowledgeFile, subject, tree, env, policy, rule, bindings } as const;
+  return { run, runDigest: hash(raw), knowledgeFile, subject, tree, env, policy, credentials: declaredCredentials(run.command_policy), rule, bindings } as const;
 }
 
 type Snapshot = Awaited<ReturnType<typeof load>>;
@@ -306,8 +315,8 @@ function summarize(snapshot: Snapshot, selected: Set<string>, docs: Map<string, 
         if (!exact) { n.unknown_action_lines++; continue; }
         n.exact_command_lines++;
         matchedPaths.add(exact.path);
-        if (credentialIn(snapshot.policy, exact)) n.credential_lines++;
-        else if (candidate(snapshot, exact, context.execution_context)) n.method_candidates++;
+        if (snapshot.credentials.some(row => within(exact.path, row.command_prefix) && exact.parameters.some(parameter => parameter.position === row.parameter))) n.credential_lines++;
+        if (candidate(snapshot, exact, context.execution_context)) n.method_candidates++;
         else n.no_method_evidence++;
       }
       const ancestors = [];

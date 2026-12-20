@@ -372,7 +372,7 @@ test('recorded distinct failed versions have bounded conclusions and invalid def
   assert.deepEqual(JSON.parse(closed.stdout).added_runs, [WHOLE, R2, R3]);
   const summary = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8'));
   assert.deepEqual({ closing: summary.cases[1].closing, label: summary.cases[1].closing_label, rounds: summary.cases[1].rounds }, { closing: 'authoring_failure', label: '所记录的验证尚未通过', rounds: 3 });
-  assert.deepEqual(summary.closings, { authoring_failure: 1, device_defect: 0, missing_fact: 1, author_conflict: 0 });
+  assert.deepEqual(summary.closings, { authoring_failure: 1, device_defect: 0, missing_fact: 1, author_conflict: 0, unsupported: 0 });
   assert.match(JSON.parse(closed.stdout).reply, /合成用例 102：测试执行 3 次、写过 3 版自动化用例，都未通过。原因（模型的分析）：合成判断：环境缺前置。/);
   const report = await readFile(join(out, 'delivery_report.md'), 'utf8');
   assert.match(report, /测试用例 990000000000000102 合成用例 102：测试执行 3 次、写过 3 版自动化用例，都未通过。原因（模型的分析）：合成判断：环境缺前置。/);
@@ -467,7 +467,7 @@ test('a case never dispatched closes only on a fact the Hub recorded missing for
   assert.equal(summary.cases[3].status, 'unrun');
   assert.equal(summary.cases[3].closing, 'missing_fact');
   assert.deepEqual(summary.cases[3].missing, { kind: 'data_gap', plan_run: GAP, requirement: 'contract_methods', missing: GAP_WORDS, attributions:['data_gap'], gaps:[{missing:GAP_WORDS,reason:'missing_input',exit:{action:'request',audience:{user:'usr_synthetic'},due:'2026-11-09T00:00:00.000Z',request_kind:'clarification'}}], exit:{action:'request',audience:{user:'usr_synthetic'},due:'2026-11-09T00:00:00.000Z',request_kind:'clarification'} });
-  assert.deepEqual(summary.closings, { authoring_failure: 0, device_defect: 1, missing_fact: 1, author_conflict: 0 });
+  assert.deepEqual(summary.closings, { authoring_failure: 0, device_defect: 1, missing_fact: 1, author_conflict: 0, unsupported: 0 });
   const report = await readFile(join(out, 'delivery_report.md'), 'utf8');
   assert.match(report, /测试用例 990000000000000104 合成意图 4：缺少脚本编写所需的资料，未执行测试。原因：缺资料/);
   assert.ok(report.includes(`**检查结果摘要**：${GAP_WORDS}`));
@@ -533,7 +533,7 @@ test("an author's step against the manual closes a failed case at its first roun
   assert.deepEqual(summary.cases.map((c: { status: string; closing?: string }) => [c.status, c.closing ?? null]), [['accepted', null], ['failed', 'author_conflict'], ['accepted', null], ['unrun', 'author_conflict']]);
   assert.deepEqual([summary.cases[1].closing_label, summary.cases[1].rounds, summary.cases[1].conflict], ['测试步骤与手册冲突（待作者或用户裁定）', 1, CONFLICT]);
   assert.deepEqual([summary.cases[3].rounds ?? null, summary.cases[3].conflict], [null, { ...CONFLICT, author: '合成动作' }]);
-  assert.deepEqual(summary.closings, { authoring_failure: 0, device_defect: 0, missing_fact: 0, author_conflict: 2 });
+  assert.deepEqual(summary.closings, { authoring_failure: 0, device_defect: 0, missing_fact: 0, author_conflict: 2, unsupported: 0 });
   assert.match(JSON.parse(written.stdout).reply, /测试用例 990000000000000102 合成用例 102：测试执行 1 次，测试用例与手册冲突（模型的判断，未经确认）。原因（测试用例的问题）：作者写“合成步骤”，手册写“特殊字符仅支持“\._-””。/);
   const report = await readFile(join(out, 'delivery_report.md'), 'utf8');
   assert.match(report, /测试用例 990000000000000102 合成用例 102：测试执行 1 次，测试用例与手册冲突（模型的判断，未经确认）。原因（测试用例的问题）：作者写“合成步骤”，手册写“特殊字符仅支持“\._-””。/);

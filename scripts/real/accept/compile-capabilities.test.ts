@@ -99,8 +99,10 @@ test('inventory reads the full map, preserves unknowns, and joins only matching 
   assert.equal(one.exact_command_lines, 2);
   assert.equal(one.unknown_action_lines, 3);
   assert.equal(one.method_candidates, 2);
+  assert.equal(one.credential_lines, 0);
   assert.equal(two.credential_lines, 2);
-  assert.equal(two.method_candidates, 0);
+  // The owner's answer of 2026-12-20 (item 8): a position declared as a password sets no line apart, the lines are method candidates as they are without the declaration.
+  assert.equal(two.method_candidates, one.method_candidates);
   for (const secret of ['Private', 'synthetic-product', 'Declared module', 'area-one', ID, NEXT, OTHER, line, base]) assert.ok(!JSON.stringify(all).includes(secret));
 });
 test('a missing declaration does not count as a method, and a mismatched artifact cannot substantiate a snapshot', async t => {

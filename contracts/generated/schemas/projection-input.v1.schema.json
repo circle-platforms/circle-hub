@@ -381,7 +381,7 @@
               }
             },
             "credentials": {
-              "description": "Parameters that hold a password or another secret. A plan writes no value there: a command written with such a parameter is not sent to a device, so a case that needs it is not automated",
+              "description": "Parameters that hold a password or another secret, as the product documentation states them. A record only (the owner's answer of 2026-12-20): no check reads it, and a command written with a value there is accepted like any other",
               "maxItems": 128,
               "type": "array",
               "items": {

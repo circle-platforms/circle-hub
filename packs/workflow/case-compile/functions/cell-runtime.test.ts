@@ -94,6 +94,8 @@ test('selected filenames are single declared arguments, including cleanup, never
     c.entries[1].signatures[0].params = [type];
     c.entries[2].signatures[0].params = [type];
     c.policy.inverse_rules = [{ source_prefix: '/commands/demo/set', inverse_prefix: '/commands/no/demo/set', leading_parameters: 1 }];
+    // The product declares the position as a credential: the owner's answer of 2026-12-20 (item 8) lets such a command be bound like any other.
+    c.policy.credentials = [{ command_prefix: '/commands/demo/set', parameter: 0, source: 'synthetic' }];
     recipe.slots.blocks[2].call.args = ['demo set files/{0}'];
     Object.assign(recipe.slots.blocks[4], { input_register: 'selected', call: { ...recipe.slots.blocks[4].call, args: ['no demo set files/{0}'] } });
   });
@@ -110,6 +112,4 @@ test('selected filenames are single declared arguments, including cleanup, never
   assert.equal(bind(rows.at(-1)!.row)?.rendered, 'no demo set files/Abc.+09');
   selected = 'Abc.+10';
   assert.equal(bind(consumer), null);
-  (o.recipes[0].fields.command_catalog as Record<string, any>).policy.credentials = [{ command_prefix: '/commands/demo/set', parameter: 0, source: 'synthetic' }];
-  assert.equal(createCellRuntime(o), null);
 });

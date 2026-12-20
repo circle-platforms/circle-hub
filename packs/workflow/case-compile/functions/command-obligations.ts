@@ -4,7 +4,7 @@ import type {CommandIdentity} from '../../../../contracts/generated/shared-inter
 import {compileGrammar,commandIdentity,commandLines,commandTokens,type CommandDefinition} from './generated/skills/command-tools/command-check/grammar.ts';
 import {isRecord} from './text.ts';
 import {addressKey} from './manifest.ts';
-import {readCommandPolicy,within,pathSegments,inverseLine,inverseLines,signatureAccess,writesConfiguration,credentialIn,type CommandPolicy} from './generated/skills/command-tools/command-check/command-policy.ts';
+import {readCommandPolicy,within,pathSegments,inverseLine,inverseLines,signatureAccess,writesConfiguration,type CommandPolicy} from './generated/skills/command-tools/command-check/command-policy.ts';
 import {identityOf} from './typed-contract.ts';
 import {commandTemplate,isCommandTemplate,resolvedKey,resolvedLine,type ResolvedCommand} from './cell-commands.ts';
 import {TEXT_PARAMETER_TYPES} from './generated/skills/command-tools/command-check/value-domain.ts';
@@ -139,9 +139,6 @@ function inspect(operations:readonly Operation[],slots:Pick<PlanSlots,'steps'>,r
   if(landed<row.count)note('/steps',`可以改参数，不可以删命令：作者写了命令 ${row.words}（没有写出参数）${row.count} 次，计划里这条命令 ${landed} 次，尚缺 ${row.count-landed} 次；换成别的命令不算`,'fail',{identity:{tree_root:raw.root,path},required_count:row.count,planned_count:landed,missing_count:row.count-landed});
  }
  if(!policy){if(operations.length)note('/command_policy','缺锁定根的产品命令范围与撤销命令声明；下一步：产品包作者声明产品命令范围与撤销命令后，由管理员重新生成该构建的手册和命令树并再检查','inconc');return gaps;}
- // A command written with a parameter the product declares as a credential is not sent to a device (command_policy.credentials,
- // the reference implementation's rule for credential positions). The refusal names the position and does not repeat the value.
- for(const operation of parsed){const secret=credentialIn(policy,operation.identity!);if(secret)note(operation.pointer,`口令位不写入自动化用例：${operation.identity!.path} 的第 ${secret.parameter+1} 个参数是产品声明的口令位（command_policy.credentials；依据：${secret.source}），带这个参数的命令不发到设备。`);}
  const modifies=(identity:Pick<CommandIdentity,'path'|'signature'>)=>writesConfigurationOf(policy,native,identity);
  const selected=[...new Set([...operations.map(operation=>operation.line),...sourceTexts.flatMap(text=>commandLines(text).map(line=>line.text))])];
  const inversesRead=new Set([...selected,...inverseLines(policy,selected)]);
@@ -319,7 +316,7 @@ type Problem={pointer:string;message:string;verdict:Extract<Verdict,'inconc'|'fa
       if(choices.size===1)candidate=choices.values().next().value;
      }
     }
-    proposed.set(operation.pointer,candidate&&modifies(candidate)&&!credentialIn(policy,candidate)?candidate:null);
+    proposed.set(operation.pointer,candidate&&modifies(candidate)?candidate:null);
     continue;
    }
    const problem=inverseProblem(operation,rest[next]);if(problem)note(problem.pointer,problem.message,problem.verdict,problem.obligation);next++;

@@ -9,7 +9,7 @@ import { cellInput, cellTemplate, type CellSelection } from './cell-selection.ts
 import { volumeOrder } from './channels.ts';
 import { commandDefinitions, definitionKey } from './command-obligations.ts';
 import { generateWorkbookSet, type GenerationInput } from './generate.ts';
-import { credentialIn, readCommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
+import { readCommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
 import { commandIdentity, compileGrammar } from './generated/skills/command-tools/command-check/grammar.ts';
 import { readValueDomainClaims } from './generated/skills/command-tools/command-check/value-domain.ts';
 import { pythonTrim } from './generated/skills/runner-workbook/workbook-writer/g-syntax.ts';
@@ -65,13 +65,13 @@ function commandGuard(recipe: GenerationInput, row: ReadExecution, template: str
   const lexer = policy?.lexer, grammarOptions = lexer ? { lexer } : undefined;
   const definitions = commandDefinitions(catalog);
   const expected = commandTemplate(definitions, template, register, contract.cellOutputType, grammarOptions);
-  if (!policy || !expected || credentialIn(policy, expected)) return null;
+  if (!policy || !expected) return null;
   const grammar = compileGrammar(definitions), claims = readValueDomainClaims(catalog.value_domains);
   const authority = runtimeMethod(contract, row.object, row.method)?.authority;
   if (!authority) return null;
   return (value: string, rendered: string) => {
     const actual = identityOf(commandIdentity(grammar, rendered, grammarOptions), lexer);
-    if (!actual || credentialIn(policy, actual) || definitionKey(actual) !== definitionKey(expected) ||
+    if (!actual || definitionKey(actual) !== definitionKey(expected) ||
         actual.parameters.length !== expected.parameters.length || accessRefusal(contract, profile, catalog, actual, row.object, row.method) ||
         valueDomainMessages(actual, claims).length) return false;
     if (!authority.effects.some(effect => effect.roles.includes('device_cli') && scopeAllows(contract, effect, actual.path) &&
