@@ -48,6 +48,7 @@ Before attributing `设备的问题`, rule out syntax mistakes, missing prerequi
 
 - Optional `defect_candidate`: `{repro,expected,actual}`, only when `syntax_rejected` is empty.
 - Optional `author_conflict`: `{"author":"<verbatim test-case sentence>","manual":"<verbatim manual text>","reference":"<manual ref from downloaded files>"}`, only when the test case conflicts with the manual. Verifying quote existence does not prove the model's interpretation is right. A case with `author_conflict` can await author or user ruling regardless of round count or whether test execution ran, and does not run further test execution; don't combine with `defect_candidate`; don't use when the test case intentionally tests invalid input; omit `round` and `evidence` if test execution has not run.
+- A case whose recomposition record carries an `open_issues` row with `specification_unsupported: true` (the specification states its function unsupported) is not reworked after the round in which it failed, and keeps its fact, when the analysis of that round gives `attribution` `target_side` with the device's refusal as `evidence` and no `defect_candidate` or `author_conflict`, and no command of the case was refused with `^`. Without that analysis it is reworked like any other case.
 - Record manual intervention and uncleared device residue in `batch`.
 
 ## 4. Final delivery test execution
