@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { sha256Hex } from '../../../hub/records/api.ts';
-import { compareExecution, matchSourceAtoms, sameSet } from './compile-evidence.ts';
+import { checkBlockExpected } from '../../../packs/workflow/case-compile/functions/block-expected.ts';
+import { blockExpectedTakesRoot, compareExecution, matchSourceAtoms, sameSet } from './compile-evidence.ts';
 
 const binding = { job: 'one', request: 'request', workbook: sha256Hex('book'), items: ['one', 'two'] };
 const runner = { ok: true, complete: false, request_id: binding.request, xlsx_sha256: binding.workbook, cases: [
@@ -41,4 +42,13 @@ test('An identical leaf from a different source or span cannot supply an author 
   assert.ok(!matchSourceAtoms(source, [{ ...quote, quote_ref: 'node2' }]));
   assert.ok(!matchSourceAtoms(source, [{ ...quote, span: [0, 4] }]));
   assert.ok(!matchSourceAtoms(source, []));
+});
+
+test('The call of checkBlockExpected follows the parameters of the code that was loaded', () => {
+  // String(function) of a module whose types Node strips: the head of v0.5.11 to v0.5.16 and the head since decision 260
+  const release = 'function checkBlockExpected(slots          ,nodes        ,evidence        ,root        ,item       )          {\n const meta=blockMeta(slots);if(!meta)return [];';
+  const candidate = 'function checkBlockExpected(slots          ,nodes        ,evidence        ,item       ,undone                           )          {\n const meta=blockMeta(slots);if(!meta)return [];';
+  assert.equal(blockExpectedTakesRoot(release), true);
+  assert.equal(blockExpectedTakesRoot(candidate), false);
+  assert.equal(blockExpectedTakesRoot(String(checkBlockExpected)), false, 'the tree is called with the item as its fourth argument');
 });
