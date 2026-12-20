@@ -101,6 +101,9 @@ test('a part is judged by the Hub: the digest of the delivered file, the cases t
   const job = dispatchOf(1, [A, B]);
   const part = partOf(1, job);
   assert.deepEqual(partProblems(part, job, job.sha256), []);
+  // A job retried with the same workbook must not silently replace the one whose results the scope delivered.
+  assert.deepEqual(partProblems(part, { ...job, job: HEX('e') }, job.sha256), [{ kind: 'binding' }]);
+  assert.deepEqual(partProblems({ ...part, plan_run: RUN(85) }, job, job.sha256), [{ kind: 'binding' }]);
   assert.deepEqual(partProblems(part, job, HEX('f')), [{ kind: 'sha256' }]);
   assert.deepEqual(partProblems({ ...part, items: [A, C] }, job, job.sha256), [{ kind: 'items', extra: [C], missing: [B] }]);
   const failing = { ...job, rows: [{ item: A, verdict: 'pass' }, { item: B, verdict: 'fail' }] };
@@ -132,6 +135,12 @@ test('a part whose plan run does not give the workbook that was executed is refu
   const path = second.verified.part.path;
   const otherJob = { ...second, verified: { ...second.verified, dispatch: { ...second.verified.dispatch, sha256: HEX('f') } } };
   assert.throws(() => planMergedVolume([first, otherJob], [A, B]), refused(path), 'the job ran another file');
+  // The executed digest must name precisely the recipes that the Hub's job reports.
+  const extra = executed(2, 12, [[B, [SHOW]], [C, [SHOW]]], 'compile-scopes/2');
+  extra.verified.dispatch.items = [B];
+  extra.verified.dispatch.rows = [{ item: B, verdict: 'pass' }];
+  extra.verified.part.items = [B];
+  assert.throws(() => planMergedVolume([first, extra], [A, B, C]), refused(path));
   const otherPlan = { ...second, recipes: recipesOf(12, [[B, [SHOW, SHOW]]]) };
   assert.throws(() => planMergedVolume([first, otherPlan], [A, B]), refused(path), 'the plan run gives other recipes');
 });

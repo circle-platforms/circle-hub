@@ -140,6 +140,7 @@ export const MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'tests/story/step-12-flow-skipped.test.ts': 0,
   'tests/story/step-12-flow-unsupported.test.ts': 0,
   'tests/story/step-12-many-cases.test.ts': 0,
+  'tests/story/step-12-scope-delivery.test.ts': 0,
   'tests/story/step-13-again.test.ts': 29,
   'tests/story/step-13-recompile.test.ts': 0,
   'tests/story/step-14-handover.test.ts': 13,

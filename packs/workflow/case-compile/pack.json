@@ -749,8 +749,8 @@
     },
     {
       "path": "functions/scope-delivery.ts",
-      "sha256": "3752ede1544abaeab29813c3ba42187768a62fd163e4dab93e714476693e3ac0",
-      "size": 46948
+      "sha256": "d258e9f1d45c6703e42f2df087dbc4b15c2d90e0ea07d96758c52584c1e5579d",
+      "size": 47634
     },
     {
       "path": "functions/scope.ts",
@@ -1229,8 +1229,8 @@
     },
     {
       "path": "tools/assemble-scopes.ts",
-      "sha256": "9985cf14ebdb3165046c1ce92d74b0c534cd8cc4f6c7a159c21feb9a5d6065e6",
-      "size": 22878
+      "sha256": "0f833b98aed70d86265984e62d7e1e8dddd8715195aac9b2a65ca589b79875bd",
+      "size": 25198
     },
     {
       "path": "tools/authoring-brief.ts",
@@ -1269,8 +1269,8 @@
     },
     {
       "path": "tools/delivery.md",
-      "sha256": "eb9e7f88d9e6de9c26d419ff37a37acdcb48cf63e9149651e7f7d3011b13b96a",
-      "size": 15139
+      "sha256": "7490268d00e49c90bd8e63ab9c958763f12965511746dcc712051b61b00fded8",
+      "size": 15447
     },
     {
       "path": "tools/device-read.cli.json",

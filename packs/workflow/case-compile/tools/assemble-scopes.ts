@@ -12,7 +12,7 @@
 // then written as one workbook that is not executed as a whole (the report says so). What the generator or the Hub refuses is not caught.
 //
 // The command ends at 600 seconds and the reads of a part are long, so what was read of each part is kept in compile-scopes/final-reads: a call that ended early goes on from there.
-// delivery-final is written into a sibling directory and renamed, so a killed call leaves no half-written directory under the final name.
+// delivery-final is written under final-reads and renamed only after a recovery record has been saved, so a killed call can return the original files without overwriting them.
 import { realpathSync } from 'node:fs';
 import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, join, normalize, resolve } from 'node:path';
@@ -74,7 +74,6 @@ async function keep(name: string, value: unknown): Promise<void> {
   const temp = join(KEPT, `${randomUUID()}.tmp`);
   try { await writeFile(temp, JSON.stringify(value), { flag: 'wx', mode: 0o600 }); await rename(temp, join(KEPT, name)); } catch (error) { await rm(temp, { force: true }); throw error; }
 }
-const isDispatch = (value: unknown): value is Dispatch => isRecord(value) && ['run', 'job', 'plan_run', 'sha256'].every((key) => typeof value[key] === 'string') && Array.isArray(value.items) && Array.isArray(value.rows);
 
 const FILE_HINT = '重新交付这个编译范围，或把这份文件恢复成交付时的样子';
 /** A file of a delivery: its bytes, or a refusal naming the scope and the file. */
@@ -91,20 +90,30 @@ const inputsOf = (plan: RunInputs) => ({ run: plan.run, result: plan.result, sub
 /** The report files and the workbooks the delivery directory holds, as the files written into it. */
 interface Output { name: string; bytes: Uint8Array }
 
-/** What an earlier call left under the final name, when it left something: a delivery of this tool that the index never recorded is made again; anything else is not touched. */
-async function clearLeftover(out: string): Promise<void> {
-  if (!(await lstat(out).then(() => true, () => false))) return;
-  const summary = await readFile(join(out, REPORT_FILES.summary), 'utf8').then((text) => JSON.parse(text) as unknown, () => null);
-  if (!isRecord(summary) || summary.schema !== 'case-delivery@1' || !Array.isArray(summary.scopes)) failCall('occupied', `${out} 已经存在，不是这个工具做的最终交付，不覆盖`, '把它移走或改名后重试', { path: out });
-  await rm(out, { recursive: true, force: true });
+/** A completed set of files, before the booking is settled and the final result is recorded in the index. */
+interface PreparedDelivery {
+  index: string;
+  sha256: string;
+  answer: Record<string, unknown> & { files: Record<string, string>; reply: string };
+}
+const PREPARED = 'output.json';
+const outputNames = new Set<string>(['case.xlsx', 'unsuccessful_cases.xlsx', ...WRITTEN_REPORT_FILES]);
+
+function preparedDelivery(value: unknown): PreparedDelivery | null {
+  if (!isRecord(value) || typeof value.index !== 'string' || typeof value.sha256 !== 'string' || !isRecord(value.answer) ||
+      !isRecord(value.answer.files) || typeof value.answer.reply !== 'string') return null;
+  return value as unknown as PreparedDelivery;
 }
 
-/** The answer a call gave before, which a call after it returns again; the delivery directory has to be the one it was recorded with. */
-async function storedAnswer(index: Schedule): Promise<Record<string, unknown>> {
-  const final = index.final!;
-  const bytes = await readFile(join(final.delivery, REPORT_FILES.summary)).catch(() => null);
-  if (bytes === null || sha256(bytes) !== final.sha256) failCall('invalid_parameters', `${join(final.delivery, REPORT_FILES.summary)} 读不到，或与编译记录里登记的最终交付的摘要不同`, '把这份文件恢复成最终交付时的样子', { path: join(final.delivery, REPORT_FILES.summary) });
-  return final.answer;
+/** The final directory is recorded with the digest of every file. Its answer must not claim that changed or missing files are still delivered. */
+async function confirmFiles(directory: string, summaryDigest: string, files: unknown): Promise<void> {
+  if (!isRecord(files) || files[REPORT_FILES.summary] !== summaryDigest) failCall('invalid_parameters', `${directory} 的最终交付记录缺少文件摘要`, '检查编译记录', { path: directory });
+  for (const [name, digest] of Object.entries(files)) {
+    if (!outputNames.has(name) || typeof digest !== 'string') failCall('invalid_parameters', `${directory} 的最终交付记录含无效的文件名或摘要`, '检查编译记录', { path: directory });
+    const path = join(directory, name);
+    const bytes = await readFile(path).catch(() => null);
+    if (bytes === null || sha256(bytes) !== digest) failCall('invalid_parameters', `${path} 读不到，或与编译记录里登记的最终交付的摘要不同`, '把这份文件恢复成最终交付时的样子', { path });
+  }
 }
 
 export async function main(argv: string[], readToken: () => Promise<string> = readTokenFromStdin, now: () => Date = () => new Date(), retry?: RetryControl): Promise<number> {
@@ -124,23 +133,59 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     if (index === null) return failCall('invalid_parameters', `${args.open} 记的编译没有分成几个编译范围`, '只有分了编译范围的编译才做最终交付', { path: '--open' });
     // The record names who judged the compile and which booking it ran on: another compile's record would put another compile's judge into this report and settle another compile's booking.
     if (!isRecord(openRecord) || openRecord.plan_run !== index.first) refuse('--open', basename(args.open), '这次编译开始时的创建运行记录（它写的第一个脚本编写运行是编译记录里的第一个）');
-    if (index.final !== undefined) { process.stdout.write(await answerLine(await storedAnswer(index), 'delivery') + '\n'); return SYSEXITS.EX_OK; }
     const waiting = index.scopes.find((row) => row.delivery === undefined);
     if (waiting !== undefined) return failCall('invalid_parameters', `第 ${waiting.slot + 1} 个编译范围还没有交付，最终交付要等全部编译范围交付以后再做`, '先做完这个编译范围的交付', { path: `${INDEX} scopes[${waiting.slot}]` });
+    const indexDigest = sha256(Buffer.from(JSON.stringify(index)));
+    // What is to be released needs its inventory before anything is written. The flow checkpoint and the earlier final receipt
+    // both record completed releases, which must not be sent again if the user launches the compile again with a new booking.
+    const released = new Set(await releasedBookings(args.state));
+    const recorded = index.final?.answer.bookings;
+    if (Array.isArray(recorded)) for (const one of recorded) {
+      if (isRecord(one) && typeof one.run === 'string' && (one.state === 'released' || one.state === 'released_before')) released.add(one.run);
+    }
+    const decisions = bookings.length ? decide(bookings, { keep: args['keep-booking'] !== undefined, release: args['release-booking'] !== undefined }, released) : [];
+    requireInventories(decisions);
+    const finish = async (prepared: PreparedDelivery): Promise<number> => {
+      const bookingOutcomes = await carryOut(decisions, (run, inventory) => releaseBooking(hubTools(origin, bearer, RELEASE_TIMEOUT_MS), run, inventory), inventoryOrDefault);
+      await recordReleased(args.state, bookingOutcomes.filter(({ settled }) => settled.state === 'released').map(({ settled }) => settled.run)).catch(() => undefined);
+      const answer = {
+        ...prepared.answer,
+        ...(bookingOutcomes.length ? { booking: bookingJson(bookingOutcomes.at(-1)!.settled), bookings: bookingOutcomes.map(({ role, settled }) => ({ role, ...bookingJson(settled) })) } : {}),
+        delivery_reply: prepared.answer.reply,
+        reply: [prepared.answer.reply, ...bookingLines(bookingOutcomes)].join('\n'),
+        message: ['最终交付目录已组好', ...bookingOutcomes.flatMap(({ settled }) => bookingNext(settled))].join('。'),
+      };
+      await saveSchedule(recordFinal(index, { delivery: FINAL_DELIVERY, sha256: prepared.sha256, answer }));
+      await rm(KEPT, { recursive: true, force: true }).catch(() => undefined);
+      process.stdout.write(await answerLine(answer, 'delivery') + '\n');
+      return SYSEXITS.EX_OK;
+    };
+    if (index.final !== undefined) {
+      const { answer, sha256: digest } = index.final;
+      await confirmFiles(index.final.delivery, digest, answer.files);
+      const reply = typeof answer.delivery_reply === 'string' ? answer.delivery_reply : answer.reply;
+      if (!isRecord(answer.files) || typeof reply !== 'string') failCall('invalid_parameters', '最终交付记录缺少文件摘要或答复', '检查编译记录', { path: INDEX });
+      return await finish({ index: indexDigest, sha256: digest, answer: { ...answer, files: answer.files as Record<string, string>, reply } });
+    }
+    // A stop between the rename and the index update leaves a complete directory, with a record saved for precisely this compile.
+    // It can be finished without replacing those files or regenerating anything. An unrelated delivery must never be removed.
+    if (await lstat(out).then(() => true, () => false)) {
+      const prepared = preparedDelivery(await kept(PREPARED));
+      if (prepared === null || prepared.index !== indexDigest) failCall('occupied', `${out} 已经存在，缺少与这次编译对应的交付记录`, '保留已有交付目录', { path: out });
+      await confirmFiles(out, prepared.sha256, prepared.answer.files);
+      return await finish(prepared);
+    }
     const readRetry = downloadRetryControl(args.out, retry);
 
     // What the Hub says of an executed workbook, and of the plan run that wrote it: read once for each, kept for the next call.
     const dispatches = new Map<string, Dispatch>();
-    const settledOf = async (run: string): Promise<Dispatch> => {
-      let known = dispatches.get(run);
+    const settledOf = async (run: string, job: string): Promise<Dispatch> => {
+      const key = sha256(Buffer.from(JSON.stringify([run, job])));
+      let known = dispatches.get(key);
       if (known === undefined) {
-        const earlier = await kept(`dispatch-${run}.json`);
-        known = isDispatch(earlier) && earlier.run === run ? earlier : undefined;
-        if (known === undefined) {
-          known = settledDispatch(run, parseRunJobs(hubDocument(await getRetrying(`${origin}/run-export/${run}/jobs`, bearer, retry)), run));
-          await keep(`dispatch-${run}.json`, known);
-        }
-        dispatches.set(run, known);
+        // Re-read each selected job from the Hub on each merge. A kept local report cannot witness a device pass.
+        known = settledDispatch(run, parseRunJobs(hubDocument(await getRetrying(`${origin}/run-export/${run}/jobs`, bearer, retry)), run).filter((entry) => entry.job === job));
+        dispatches.set(key, known);
       }
       return known;
     };
@@ -148,10 +193,12 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const planOf = async (run: string): Promise<RunInputs> => {
       let known = plans.get(run);
       if (known === undefined) {
-        known = unpackRunInputs(await kept(`plan-${run}.json`)) ?? undefined;
+        const name = `plan-${sha256(Buffer.from(run))}.json`;
+        const earlier = unpackRunInputs(await kept(name));
+        known = earlier !== null && earlier.run.run === run && earlier.submission.run === run && earlier.result.run === run ? earlier : undefined;
         if (known === undefined) {
           known = await fetchRunInputs(origin, bearer, run, readRetry);
-          await keep(`plan-${run}.json`, packRunInputs(known));
+          await keep(name, packRunInputs(known));
         }
         plans.set(run, known);
       }
@@ -181,7 +228,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       scopes.push({ scope, input: readScopeInput(jsonOf(scope, inputPath, inputBytes), ref), dispatches: receipt.dispatches.length });
       listings.push({ scope, cases: row.cases, delivery: row.delivery!, sha256: row.sha256 ?? null, input_sha256: receipt.input.sha256 });
       for (const part of receipt.parts) {
-        const job = await settledOf(part.run);
+        const job = await settledOf(part.run, part.job);
         const bytes = await readDelivered(scope, part.path);
         const problems = partProblems(part, job, sha256(bytes));
         if (problems.length) refusePart(part, problems);
@@ -224,40 +271,31 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const summaryBytes = Buffer.from(JSON.stringify(summary, null, 2) + '\n');
     outputs.push({ name: REPORT_FILES.summary, bytes: summaryBytes });
 
-    // What is to be released needs its inventory before anything is written.
-    const decisions = bookings.length ? decide(bookings, { keep: args['keep-booking'] !== undefined, release: args['release-booking'] !== undefined }, await releasedBookings(args.state)) : [];
-    requireInventories(decisions);
-    await clearLeftover(out);
-    const temp = `${out}.tmp`, files: Record<string, string> = {};
+    const absolute = resolve(out);
+    const temp = join(KEPT, 'output.tmp'), files: Record<string, string> = {};
     await rm(temp, { recursive: true, force: true });
     await mkdir(temp, { recursive: true, mode: 0o700 });
     try {
       for (const { name, bytes } of outputs) { await writeFile(join(temp, name), bytes, { flag: 'wx', mode: 0o600 }); files[name] = sha256(bytes); }
       if (Object.keys(files).sort().join('\n') !== artifacts.slice().sort().join('\n')) failCall('invalid_parameters', '实际写出的文件与报告清单不一致，最终交付没有留下', '请检查各编译范围的交付后重试');
+      const prepared: PreparedDelivery = {
+        index: indexDigest, sha256: sha256(summaryBytes),
+        answer: {
+          out: absolute, totals: input.assembly.totals, progress: summary.progress,
+          scope: summary.scope, in_scope_total: summary.in_scope_total, out_of_scope_total: summary.out_of_scope_total,
+          files,
+          runs: receipts.flatMap((receipt) => receipt.dispatches.map((d) => d.run)),
+          added_runs: receipts.flatMap((receipt) => receipt.addedRuns),
+          cases: input.assembly.cases.map((c) => ({ autoid: c.autoid, title: input.originals[c.autoid]?.title ?? null, status: c.status, label: STATUS[c.status], ...(c.closing ? { closing: c.closing, closing_label: CLOSING[c.closing] } : {}) })),
+          ...(input.clarificationBatch ? { clarification_batch: input.clarificationBatch } : {}),
+          hints: [],
+          reply: replyText(absolute, Object.keys(files), input.assembly.cases, input),
+        },
+      };
+      await keep(PREPARED, prepared);
       await rename(temp, out);
+      return await finish(prepared);
     } catch (error) { await rm(temp, { recursive: true, force: true }); throw error; }
-
-    const absolute = resolve(out);
-    const bookingOutcomes = await carryOut(decisions, (run, inventory) => releaseBooking(hubTools(origin, bearer, RELEASE_TIMEOUT_MS), run, inventory), inventoryOrDefault);
-    // The flow state is told what was released, so that a later call from the same state does not release it again; the delivery stands whether or not this is written.
-    await recordReleased(args.state, bookingOutcomes.filter(({ settled }) => settled.state === 'released').map(({ settled }) => settled.run)).catch(() => undefined);
-    const answer = {
-      out: absolute, totals: input.assembly.totals, progress: summary.progress,
-      scope: summary.scope, in_scope_total: summary.in_scope_total, out_of_scope_total: summary.out_of_scope_total,
-      files,
-      runs: receipts.flatMap((receipt) => receipt.dispatches.map((d) => d.run)),
-      added_runs: receipts.flatMap((receipt) => receipt.addedRuns),
-      cases: input.assembly.cases.map((c) => ({ autoid: c.autoid, title: input.originals[c.autoid]?.title ?? null, status: c.status, label: STATUS[c.status], ...(c.closing ? { closing: c.closing, closing_label: CLOSING[c.closing] } : {}) })),
-      ...(input.clarificationBatch ? { clarification_batch: input.clarificationBatch } : {}),
-      hints: [],
-      ...(bookingOutcomes.length ? { booking: bookingJson(bookingOutcomes.at(-1)!.settled), bookings: bookingOutcomes.map(({ role, settled }) => ({ role, ...bookingJson(settled) })) } : {}),
-      reply: [replyText(absolute, Object.keys(files), input.assembly.cases, input), ...bookingLines(bookingOutcomes)].join('\n'),
-      message: ['最终交付目录已组好', ...bookingOutcomes.flatMap(({ settled }) => bookingNext(settled))].join('。'),
-    };
-    await saveSchedule(recordFinal(index, { delivery: FINAL_DELIVERY, sha256: sha256(summaryBytes), answer }));
-    await rm(KEPT, { recursive: true, force: true }).catch(() => undefined);
-    process.stdout.write(await answerLine(answer, 'delivery') + '\n');
-    return SYSEXITS.EX_OK;
   } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); return clientErrorExitCode(error); }
 }
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = await main(process.argv.slice(2));

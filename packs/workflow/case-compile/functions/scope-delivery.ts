@@ -17,7 +17,6 @@
 // The merged case.xlsx is not executed again. Nothing here handles executed workbooks that cannot be put together or a plan larger than the template, and no row limit is
 // checked: what the generator or satisfiedRecipes refuses is not caught and surfaces as the CallFailure it raises, as in the delivery of one scope. These are the owner's
 // answers of 2026-12-20 17:33: the merged file is not executed again, nothing is built for what cannot be put together, no limit is set now, and no copies are made.
-// Any of those needs a new answer.
 // Decision 260: nothing here is a cap, a window or a count of its own. The checks that a file of a scope has the fields the final step reads (readScopeReceipt, readScopeInput,
 // workbookOf) compare nothing: they name the file instead of letting a TypeError stop the step. Every other refusal and must-be-equal has beside it what goes wrong without it;
 // none of those errors is recorded from a real compile, because the final step has not run on one.
@@ -142,6 +141,7 @@ export function readScopeInput(value: unknown, ref: ScopeRef, name: string = REP
 // ---------------------------------------------------------------------------------------------------------------------------------------------
 
 export type PartProblem =
+  | { kind: 'binding' }
   | { kind: 'sha256' }
   | { kind: 'items'; extra: string[]; missing: string[] }
   | { kind: 'not_passed'; items: string[] };
@@ -153,8 +153,10 @@ export interface VerifiedPart { part: ExecutedPart; dispatch: Dispatch }
  */
 export function partProblems(part: ExecutedPart, job: Dispatch, deliveredSha256: string): PartProblem[] {
   const problems: PartProblem[] = [];
+  // A verification may have more than one job. Its scope report and the final delivery must name the same test execution and plan.
+  if (part.run !== job.run || part.job !== job.job || part.plan_run !== job.plan_run) problems.push({ kind: 'binding' });
   // Catches: a delivered file that is not the one the test execution ran, delivered or merged as if it were.
-  if (deliveredSha256 !== job.sha256) problems.push({ kind: 'sha256' });
+  if (deliveredSha256 !== job.sha256 || part.sha256 !== job.sha256) problems.push({ kind: 'sha256' });
   // Catches: a case the delivery reports as delivered that the executed workbook does not hold (or one it holds and the delivery does not report).
   const extra = part.items.filter((id) => !job.items.includes(id)), missing = job.items.filter((id) => !part.items.includes(id));
   if (extra.length || missing.length) problems.push({ kind: 'items', extra, missing });
@@ -165,7 +167,7 @@ export function partProblems(part: ExecutedPart, job: Dispatch, deliveredSha256:
 }
 
 export function refusePart(part: ExecutedPart, problems: readonly PartProblem[]): never {
-  const said = problems.map((problem) => problem.kind === 'sha256' ? '这份文件不是测试执行用的那一份（摘要不同）'
+  const said = problems.map((problem) => problem.kind === 'binding' ? '这份文件对应的脚本编写或测试执行记录不同' : problem.kind === 'sha256' ? '这份文件不是测试执行用的那一份（摘要不同）'
     : problem.kind === 'items' ? `这份文件的测试用例与测试执行的不一致${problem.extra.length ? `，交付记录多写了 ${problem.extra.join('、')}` : ''}${problem.missing.length ? `，交付记录少写了 ${problem.missing.join('、')}` : ''}`
       : `测试执行里这些测试用例没有通过：${problem.items.join('、')}`);
   return failCall('invalid_parameters', `编译范围 ${part.scope} 的 ${part.path} 与 Hub 的测试执行记录对不上：${said.join('；')}`, '重新交付这个编译范围，或检查这份文件有没有被改动', { path: part.path });
@@ -194,6 +196,10 @@ export function planMergedVolume(parts: readonly PartRecipes[], selection: reado
   for (const { verified: { part, dispatch }, recipes } of parts) {
     // Catches: a part whose plan run, read from the Hub, does not give the workbook that was executed, merged into case.xlsx as if it did. The delivery of one scope refuses the same way.
     if (sha256(generateWorkbookSet([...recipes])) !== dispatch.sha256) failCall('invalid_parameters', `编译范围 ${part.scope} 的 ${part.path}：重新生成的自动化用例 Excel 与测试执行用的文件不一致`, '请维护者检查这次测试执行对应的脚本编写运行', { path: part.path });
+    // As in assemble-delivery's workbook bindings check, the actual workbook and its result must cover the same cases.
+    const items = recipes.map((recipe) => recipe.fields.autoid);
+    const problems = partProblems({ ...part, items }, dispatch, dispatch.sha256);
+    if (problems.length) refusePart(part, problems);
   }
   const place = new Map(selection.map((id, at) => [id, at] as const));
   // A case that is not in the selection goes last: mergeReportInputs refuses a delivered case that is not in it, with the position of its scope, and that is the one check.
