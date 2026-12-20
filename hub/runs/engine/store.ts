@@ -393,6 +393,8 @@ export interface ValidateDetail {
   /** The release that judged (EngineContext.release), when the process has a release record. */
   release?: string;
   production?: boolean;
+  /** The caller had gone (it closed the connection or cancelled) before this action was written: nobody read the answer. */
+  caller_gone?: true;
   [key: string]: unknown;
 }
 

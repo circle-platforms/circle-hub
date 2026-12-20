@@ -1030,6 +1030,7 @@ export function write(root: string, files: Record<string, string>, packFiles: Re
 const USAGE = 'usage: node tools/gen-contracts.ts [--check]\n  --check  write nothing; list every missing, out-of-date or stale contract file and every package vocabulary snapshot';
 
 export const SKILL_PROTOCOL_TARGETS: Readonly<Record<string, readonly string[]>> = {
+  'packs/skill/docx-format': ['SOURCE_UNPARSEABLE', 'REFERENCE_UNRESOLVED'],
   'packs/skill/mindmap-format': ['SOURCE_UNPARSEABLE', 'REFERENCE_UNRESOLVED'],
   'packs/skill/workbook-format': ['SOURCE_UNPARSEABLE', 'REFERENCE_UNRESOLVED'],
   'packs/skill/xml-format': ['SOURCE_UNPARSEABLE', 'REFERENCE_UNRESOLVED'],

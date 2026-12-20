@@ -51,7 +51,6 @@ export { describeError, describeInternalError } from './notes.ts';
 
 /** The call context handed to the services: CallContext plus a way to put the real reason of a neutral answer in the admin note. */
 export interface ServerCallContext extends CallContext {
-  signal?: AbortSignal;
   /** The real reason behind a neutral answer (absent, forbidden, failed): admins see it in the call log, the caller never does. */
   adminNote(reason: string): void;
   traces?: Pick<TraceReader, 'show'>;

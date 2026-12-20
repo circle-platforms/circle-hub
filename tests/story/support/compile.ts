@@ -605,9 +605,9 @@ async function runTool(argv: string[], stdin: string, cwd?: string): Promise<Too
 
 let opening: Promise<CompileBed> | null = null;
 
-/** The one compile bed of this test file; opened on first use, closed by closeCompileBed. */
-export function openCompileBed(): Promise<CompileBed> {
-  opening ??= buildBed();
+/** The one compile bed of this test file; opened on first use, with the clock the first call gives (the real one when it gives none), closed by closeCompileBed. */
+export function openCompileBed(options: { now?: () => Date } = {}): Promise<CompileBed> {
+  opening ??= buildBed(options);
   return opening;
 }
 
@@ -617,7 +617,7 @@ export async function closeCompileBed(): Promise<void> {
   if (open !== null) await (await open.catch(() => null))?.close();
 }
 
-async function buildBed(): Promise<CompileBed> {
+async function buildBed(options: { now?: () => Date }): Promise<CompileBed> {
   const staged = await mkdtemp(join(tmpdir(), 'circle-hub-story-compile-'));
   const product = await twoNameProduct();
   const site = await productSite();
@@ -637,6 +637,7 @@ async function buildBed(): Promise<CompileBed> {
     xmlSkill: true,
     htmlSkill: true,
     requireOsIsolation: true,
+    ...(options.now === undefined ? {} : { now: options.now }),
   });
   let endpoint: Awaited<ReturnType<typeof startEndpoint>> | undefined;
   const moreEndpoints: Array<Awaited<ReturnType<typeof startEndpoint>>> = [];

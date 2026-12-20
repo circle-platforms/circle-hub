@@ -309,6 +309,8 @@ export interface CallAuthority {
 export interface CallContext {
   traceId: string;
   sessionId: string | null;
+  /** Aborted once the caller is gone: it closed the connection or cancelled the request. */
+  signal?: AbortSignal;
   /** Set only by the assembly's restricted run port of a hosted component; the engine lets this call start that one pack unassigned. */
   authority?: CallAuthority;
   /** The real reason behind a neutral answer (absent, forbidden, failed): admins see it in the call log, the caller never does. */
