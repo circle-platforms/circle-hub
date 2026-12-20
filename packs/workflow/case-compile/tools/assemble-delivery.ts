@@ -42,7 +42,7 @@ function options(argv: string[]): Record<string, string> {
   }
   if (values['keep-booking'] !== undefined && values['release-booking'] !== undefined) failExit('invalid_parameters', '--keep-booking 和 --release-booking 不能一起写：一个要保留预订，一个要释放它', '只写其中一个后重试', { exitCode: SYSEXITS.EX_USAGE });
   for (const key of ['keep-booking', 'release-booking']) if (values[key] !== undefined && values[key] !== 'yes') failExit('invalid_parameters', `--${key} 只能写 yes`, `要${key === 'keep-booking' ? '保留' : '释放'}预订就写 --${key} yes，不要就不写这个选项`, { exitCode: SYSEXITS.EX_USAGE });
-  if (values['keep-input'] !== undefined && values['keep-input'] !== 'yes') failExit('invalid_parameters', '--keep-input 只能写 yes', '要在交付目录里留下报告输入（delivery-input.json）就写 --keep-input yes，不要就不写这个选项', { exitCode: SYSEXITS.EX_USAGE });
+  if (values['keep-input'] !== undefined && values['keep-input'] !== 'yes') failExit('invalid_parameters', `--keep-input 收到 ${JSON.stringify(values['keep-input']).slice(0, 40)}，只能写 yes`, '要在交付目录里留下报告输入（delivery-input.json）就写 --keep-input yes，不要就不写这个选项', { exitCode: SYSEXITS.EX_USAGE });
   givenBooking(values);
   return values;
 }

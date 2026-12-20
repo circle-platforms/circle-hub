@@ -52,7 +52,7 @@ function options(argv: string[]): Record<string, string> {
   const missing = Object.entries(OPTIONS).filter(([key, required]) => required && !values[key]).map(([key]) => '--' + key);
   if (missing.length) failExit('invalid_parameters', `缺少参数：${missing.join('、')}。${USAGE}`, NEXT, { exitCode: SYSEXITS.EX_USAGE });
   if (values['keep-booking'] !== undefined && values['release-booking'] !== undefined) failExit('invalid_parameters', '--keep-booking 和 --release-booking 不能一起写：一个要保留预订，一个要释放它', '只写其中一个后重试', { exitCode: SYSEXITS.EX_USAGE });
-  for (const key of ['keep-booking', 'release-booking']) if (values[key] !== undefined && values[key] !== 'yes') failExit('invalid_parameters', `--${key} 只能写 yes`, `要${key === 'keep-booking' ? '保留' : '释放'}预订就写 --${key} yes，不要就不写这个选项`, { exitCode: SYSEXITS.EX_USAGE });
+  for (const key of ['keep-booking', 'release-booking']) if (values[key] !== undefined && values[key] !== 'yes') failExit('invalid_parameters', `--${key} 收到 ${JSON.stringify(values[key]).slice(0, 40)}，只能写 yes`, `要${key === 'keep-booking' ? '保留' : '释放'}预订就写 --${key} yes，不要就不写这个选项`, { exitCode: SYSEXITS.EX_USAGE });
   givenBooking(values);
   return values;
 }
@@ -111,9 +111,9 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
   try {
     const args = options(argv);
     // The index and the final directory are named by the compile (functions/compile-schedule.ts); another name would be a file the compile does not know.
-    if (normalize(args.index) !== INDEX) refuse('--index', args.index, `${INDEX}`);
+    if (normalize(args.index) !== INDEX) refuse('--index', args.index, `“${INDEX}”`);
     const out = normalize(args.out).replace(/\/+$/, '');
-    if (out !== FINAL_DELIVERY) refuse('--out', args.out, FINAL_DELIVERY);
+    if (out !== FINAL_DELIVERY) refuse('--out', args.out, `“${FINAL_DELIVERY}”`);
     const openRecord = parsedPlanFile(`创建运行记录 ${basename(args.open)}`, await readSubmittedFileBytes(args.open, 'open'));
     const judge = openedJudge(openRecord);
     const bookings = bookingsToSettle(openedBooking(openRecord), givenBooking(args));

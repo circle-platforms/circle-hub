@@ -749,8 +749,8 @@
     },
     {
       "path": "functions/scope-delivery.ts",
-      "sha256": "6e8c6b30cdd512ab923010c14a0fc6f579a889b4964168ad1543b1c6765bd80e",
-      "size": 46811
+      "sha256": "3752ede1544abaeab29813c3ba42187768a62fd163e4dab93e714476693e3ac0",
+      "size": 46948
     },
     {
       "path": "functions/scope.ts",
@@ -1219,8 +1219,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "184310396b32f37c886f9771695954357abcf9fbcfdbf5dde25e37ffd07d2d6a",
-      "size": 74289
+      "sha256": "e11e9d50ecf56f2dbae9d503ed9cb8a07586fe6c0d0a3f407677b61be6bae0e0",
+      "size": 74351
     },
     {
       "path": "tools/assemble-scopes.cli.json",
@@ -1229,8 +1229,8 @@
     },
     {
       "path": "tools/assemble-scopes.ts",
-      "sha256": "c9ca877552e6f4c62a3bc7d5910e820d4977e597349d4bf9fffe08a8b5d412e1",
-      "size": 22808
+      "sha256": "9985cf14ebdb3165046c1ce92d74b0c534cd8cc4f6c7a159c21feb9a5d6065e6",
+      "size": 22878
     },
     {
       "path": "tools/authoring-brief.ts",
