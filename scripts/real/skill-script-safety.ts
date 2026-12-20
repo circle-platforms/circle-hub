@@ -38,6 +38,12 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
   reviewer: 'Codex', date: '2026-12-20',
   reason: '最终交付先写入 compile-scopes/final-reads/output.tmp 的新目录并记录全部文件摘要，再将该目录改名为固定相对路径 delivery-final。已有交付先走恢复分支，不删除它，也不创建链接。',
 }, {
+  file: 'packs/workflow/case-compile/functions/compile-schedule.ts',
+  operation: 'rename', call: 'rename(temp, INDEX)',
+  snippetSha256: '9a755ff0a714aee8ad10b40d31c000e887bc3de8a5a7a22152709add9296cc24',
+  reviewer: 'Claude', date: '2026-12-20',
+  reason: '编译范围索引（compile-scopes/index.json）的原子替换：同目录的临时文件刚由本方法用 wx 新建为普通文件，名字是随机编号加 .tmp；rename 只替换这一个索引文件，失败时删除临时文件；不能创建链接，也不改名目录。',
+}, {
   file: 'packs/workflow/case-compile/functions/refresh-late.ts',
   operation: 'rename', call: 'rename(staged, target)',
   snippetSha256: '79411553b8a7a0d246b1675da7ae2137bc60233f25676695ce8d44bb602ddcd6',
@@ -49,6 +55,12 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
   snippetSha256: 'd2890cc44046984363d4ffc72b500de01521879fc23ab465d97d6e832f1d6e56',
   reviewer: 'Claude', date: '2026-11-22',
   reason: '用当前 Node 在后台重跑本脚本自身（同一文件、同一参数），令牌只从标准输入传入，输出丢弃；不经 shell，不运行别的程序。',
+}, {
+  file: 'packs/workflow/case-compile/tools/open-compile.ts',
+  operation: 'node:child_process.spawn', call: "spawn(process.execPath, [tool, 'hub', '--hub', hub, '--subject', subject], { stdio: ['pipe', 'pipe', 'pipe'] })",
+  snippetSha256: 'b0897f09dd15e52c260a8885909a7ff4480e5efe836d72e1aa89c5234345bac1',
+  reviewer: 'Claude', date: '2026-12-20',
+  reason: '用当前 Node 运行已装技能 mindmap-format 的 tools/read-mindmap.ts，读出整份脑图里有哪些测试用例，好把编译切成编译范围；路径由技能目录和字面的技能名、脚本名拼成，参数是子命令 hub、Hub 地址和脑图标识，不经 shell；令牌只从标准输入传入，输出只读成 JSON；这个脚本在 mindmap-format 包的清单扫描里，不运行别的程序。',
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'node:child_process.spawn', call: "spawn(process.execPath, [join(skillsRoot, skill, 'tools', tool), ...args], { stdio: ['pipe', 'pipe', 'pipe'] })",
@@ -82,9 +94,9 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'rename', call: 'rename(name, join(into, name))',
-  snippetSha256: 'b4ef4d66dc41ca7f439ee3e2769dd8f47cde3b17a943ed9cd3e0626edd62f1d7',
+  snippetSha256: '2333ae92f6da3b51b0050d29cefa6c90f3219bc96969a7ee9b3142a48d9f88aa',
   reviewer: 'Claude', date: '2026-12-15',
-  reason: '决定 232 的 set-aside：把工作目录里一份编译自己的文件和目录（开运行记录、状态、检查点、两份下载的运行和按名字、按前缀列出的目录）挪进同一目录下新建的 previous-compile-<n>；名字先规整，绝对路径和以 .. 开头的拒绝，目的地只在当前工作目录里，不删除、不覆盖。2026-12-15 复核（决定 252）：清单多了开运行记录旁各批运行的登记文件和各批的重组记录提交目录，都进同一份规整和拒绝，调用本身没有变。',
+  reason: '决定 232 的 set-aside：把工作目录里一份编译自己的文件和目录（开运行记录、状态、检查点、两份下载的运行和按名字、按前缀列出的目录）挪进同一目录下新建的 previous-compile-<n>；名字先规整，绝对路径和以 .. 开头的拒绝，目的地只在当前工作目录里，不删除、不覆盖。2026-12-15 复核（决定 252）：清单多了开运行记录旁各批运行的登记文件和各批的重组记录提交目录，都进同一份规整和拒绝，调用本身没有变。2026-12-20 复核（并入 wp/claude/fin-p-1220）：清单多了 compile-scopes（分成编译范围的编译把第二个起各范围的文件放在这个目录里，目录存在时整个挪进去），名字照旧先规整，绝对路径和以 .. 开头的拒绝，目的地只在当前工作目录里，调用本身没有变。',
 }, {
   file: 'packs/workflow/knowledge-contribution/tools/jev/lib/local.ts',
   operation: 'rename', call: 'rename(temp,file)',

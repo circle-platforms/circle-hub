@@ -18,7 +18,8 @@ import { SYSEXITS, type SysExitCode } from '../functions/sysexits.ts';
 import { buildCaseIdSet, extractCaseDeviceEvidence, parsePriorPlanSnapshot } from '../functions/rework-history.ts';
 import { authoringBrief, policyOf, type BriefKnowledge, type BriefNode } from '../functions/authoring-brief.ts';
 import { writeBriefCommands } from './authoring-brief.ts';
-import { agentsAtOnce, JEV_ASK_SPACING_MS, JEV_UNANSWERED_LIMIT, collect, initState, main, next, onlyMissingSession, pruneStrayPlanFiles, recordNote, recordStatus, renew, reopen, resume, retry, rework, setAside, siblingReference, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
+import { agentsAtOnce } from '../functions/agents-at-once.ts';
+import { JEV_ASK_SPACING_MS, JEV_UNANSWERED_LIMIT, collect, initState, main, next, onlyMissingSession, pruneStrayPlanFiles, recordNote, recordStatus, renew, reopen, resume, retry, rework, setAside, siblingReference, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
 
 test('a locked session gap must be the only typed problem before the writer retry can stop', () => {
   const missing={document:'profile',pointer:'/execution_contexts',verdict:'inconc',code:'missing_input'};
@@ -1334,7 +1335,8 @@ test('the command line asks for the Plumb address and key only when Plumb is the
   const save = async (file: string, open: Record<string, unknown>) => { const state = await initState('recompose-run', 'plan-run', open, 'synthetic-model'); state.cases[0]!.stage = 'recomposing'; state.cases[0]!.action = { label: '重组 00', subagent_type: 'x', description: 'y' }; writeFileSync(file, JSON.stringify(state)); };
   await save('plumb.json', OPEN); await save('model.json', { ...OPEN, judge: 'model' });
   const refused = await said(['resume', '--state', 'plumb.json', '--hub', 'http://127.0.0.1:9/mcp'], ['synthetic-token-1234']);
-  assert.equal(refused.code, 64); assert.match(refused.err, /缺 --plumb <Plumb地址>（这次编译的判断方式是 Plumb）/);
+  // Decision 266 and M6-open: missing judge inputs are now a configuration failure.
+  assert.equal(refused.code, 78);
   const noKey = await said(['resume', '--state', 'plumb.json', '--hub', 'http://127.0.0.1:9/mcp', '--plumb', 'https://127.0.0.1:9'], ['synthetic-token-1234']);
   assert.equal(noKey.code, 78); assert.match(noKey.err, /Plumb 模型未配置（缺密钥 PLUMB_API_KEY）/);
   const unexpanded = await said(['resume', '--state', 'plumb.json', '--hub', 'http://127.0.0.1:9/mcp', '--plumb', 'https://127.0.0.1:9'], ['synthetic-token-1234', '%PLUMB_API_KEY%', 'synthetic-jev-key']);
@@ -2027,6 +2029,18 @@ test('recordNote and pipeline.ts note validate failure analysis notes against de
     assert.equal(parsed.code, code, JSON.stringify(evidence));
   }
 
+});
+
+test('a conclusion whose judged and remedy name a run or a reference is recorded as it was handed back: the refusal had 34 firings and caught no real error (owner 2026-12-20, item 17; evidence p11-refusal-evidence)', async () => {
+  await world(1);
+  const autoid = stateAutoid(0);
+  const run = 'run_' + '0123456789abcdefghijklmnop', tree = 'tree:' + 'a'.repeat(64), source = 'src:' + 'b'.repeat(64), user = 'usr_' + '0123456789abcdefghijklmnop';
+  const result = { judged: `没有得出结论：历史计划 ${run} 同写法（模型的判断，未经确认）`, cause: '设备回答未知命令', remedy: `请管理员 ${user} 复核 ${source}，引用 ${tree}/commands/curl`, evidence: '% Unknown command: widget init' };
+  const written = await recordNote({ dir: 'notes-ids', autoid, index: '00', round: 1, result });
+  assert.deepEqual([written.note.judged, written.note.remedy], [result.judged, result.remedy], 'the sentences are kept as the analyser wrote them');
+  assert.deepEqual(JSON.parse(readFileSync(written.file, 'utf8')).cases[autoid].remedy, result.remedy);
+  const viaCommand = await runPipe(['note', '--dir', 'notes-ids-cli', '--autoid', autoid, '--index', '00', '--round', '1', '--result', Buffer.from(JSON.stringify(result)).toString('base64')], []);
+  assert.deepEqual([viaCommand.code, viaCommand.err], [0, '']);
 });
 
 function stateAutoid(n: number) { return '99000000000000' + String(1000 + n); }

@@ -31,6 +31,7 @@
       "%JEV_API_KEY%"
     ],
     "position": [],
+    "finish-scope": [],
     "set-aside": [],
     "inputs": [
       "%HUB_TOKEN%"

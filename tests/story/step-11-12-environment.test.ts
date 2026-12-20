@@ -25,7 +25,7 @@ import {
   CONTROL_BED, FREE_ENVIRONMENT, JOINED_SKIP, OWN_ENVIRONMENT, autoids, closeJoined, compileLikeCircle, controlAttempt, openJoined, plainPerson, standardCases,
   type Attempt, type Joined, type Member,
 } from './support/environment-compile.ts';
-import { closeCompileBed, openCompileBed, type CompileBed } from './support/compile.ts';
+import { BED, closeCompileBed, openCompileBed, type CompileBed } from './support/compile.ts';
 import { statesHeld } from './support/platform-beds.ts';
 
 const skip = JOINED_SKIP;
@@ -324,4 +324,33 @@ test('S11-12 没分给他的同事在调用里写上他的名字，或者自称�
   assert.equal(asAdmin.isError, true, '同事在调用里自称管理员，环境就订给他了：' + asAdmin.said);
   assert.deepEqual((await s.holders('bed/' + id + '/')).map((row) => row.holder), [], 'Hub 的租约表里没有人占着这套环境');
   assert.equal((await maker.desk.list()).beds.find((seen) => seen.bed === id)?.holder, null, '组件的列表里它也是空闲的');
+});
+
+// M4, 2026-12-20: the caller released its previous reservation, leaving a later run that held an address only.
+// The booking workflow is used here to reproduce the same set of lease rows on a synthetic bed.
+test('S11-12 开始编译只认持有设备的预订，地址占用不算预订', T, async () => {
+  const previous = await bed.book();
+  assert.equal(previous.answer.isError, false, previous.answer.text);
+  const client = await bed.connect(bed.member);
+  const stray = await client.call('start_run', { pack: 'test-bed', inputs: { inventory: { external: 'doc:doc:bed-topology' } }, predecessor: previous.run, parameters: { action: 'acquire', bed: BED, addresses: { segment: '192.0.2.64/26', count: 1 } } });
+  assert.equal(stray.isError, false, stray.text);
+  const address = stray.out.run!.run;
+  assert.equal((await bed.release(previous.run)).isError, false);
+  const addressStillHeld = async () => (await bed.held()).some(row => row.run === address && row.key.includes('/ip/'));
+  try {
+    assert.ok(await addressStillHeld());
+    const cases = standardCases(autoids(2));
+    const none = await compileLikeCircle(bed, bed.member, cases);
+    assert.deepEqual([none.started.code, none.started.record, none.started.asked], [65, null, false], none.started.said);
+    const current = await bed.book();
+    assert.equal(current.answer.isError, false, current.answer.text);
+    const explicit = await compileLikeCircle(bed, bed.member, cases, { booking: address });
+    assert.deepEqual([explicit.started.code, explicit.started.record, explicit.received], [65, null, 0], explicit.started.said);
+    assert.ok(explicit.started.said.includes(address) && explicit.started.said.includes(current.run));
+    assert.ok(await addressStillHeld());
+    const implicit = await compileLikeCircle(bed, bed.member, cases);
+    assert.deepEqual([implicit.started.code, implicit.started.record?.booking, implicit.started.asked], [0, current.run, false], implicit.started.said);
+    assert.equal(implicit.job?.ended, 'done', stopped(implicit));
+    assert.ok(implicit.job?.rows?.every(row => row.verdict === 'pass'));
+  } finally { await bed.forceRelease('synthetic story cleanup'); }
 });

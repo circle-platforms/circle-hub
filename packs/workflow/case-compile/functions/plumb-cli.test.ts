@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { JudgeCallError } from './generated/skills/judge-tools/judgment/index.ts';
+import { JudgeCallError, tlsVerificationFailure } from './generated/skills/judge-tools/judgment/index.ts';
 import { JevJudgeFailure, parsePlumbGateError, plumbCliFailure, plumbGateErrorResult } from './plumb-cli.ts';
 import { SYSEXITS } from './sysexits.ts';
 
@@ -26,6 +26,13 @@ test('a gate failure names its structured code in the last line and keeps the re
   const plumb = plumbGateErrorResult(new JudgeCallError('permission_denied', 'Authentication failed (key_expired)', '请检查密钥后重试', { status: 401, code: 'invalid_api_key' }), 'plumb');
   assert.deepEqual([plumb.code, code(plumb), plumb.stdout], [SYSEXITS.EX_NOPERM, 'permission_denied', '']);
   assert.ok(plumb.stderr.split('\n')[0]!.includes('key_expired'), 'the words come first');
+  const native = Object.assign(new Error('certificate rejected'), { code: 'SELF_SIGNED_CERT_IN_CHAIN' });
+  for (const failure of [native, new TypeError('fetch failed', { cause: native })]) {
+    const certificate = plumbGateErrorResult(tlsVerificationFailure(failure), 'plumb');
+    assert.deepEqual([certificate.code, code(certificate)], [SYSEXITS.EX_CONFIG, 'permission_denied']);
+  }
+  const connection = new TypeError('fetch failed', { cause: Object.assign(new Error('connection refused'), { code: 'ECONNREFUSED' }) });
+  assert.equal(tlsVerificationFailure(connection), undefined);
   assert.equal(code(plumbGateErrorResult(new JudgeCallError('invalid_parameters', '题目超出上限', '拆分题目', { status: 413 }), 'plumb')), 'invalid_parameters');
   assert.equal(parsePlumbGateError('参数无效：不是门禁的错误\n'), null);
 });

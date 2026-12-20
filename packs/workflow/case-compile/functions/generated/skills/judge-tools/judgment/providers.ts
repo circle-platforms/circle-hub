@@ -63,6 +63,19 @@ export class JudgeCallError extends Error {
   }
 }
 
+/** The native TLS certificate error codes also occur in the cause of a fetch TypeError. The older Plumb transport classified
+ * these in the request's error handler (0abe2caa7a). A refused certificate is a configuration failure at the first gate. */
+export function isTlsVerificationErrorCode(code: unknown): code is string {
+  return typeof code === 'string' && /CERT|TLS|SSL|HOSTNAME|UNABLE_TO_VERIFY|SELF_SIGNED/iu.test(code);
+}
+export function tlsVerificationFailure(error: unknown): JudgeCallError | undefined {
+  if (!(error instanceof Error) || error instanceof JudgeCallError) return undefined;
+  const direct = (error as NodeJS.ErrnoException).code;
+  const cause = error.cause instanceof Error ? (error.cause as NodeJS.ErrnoException).code : undefined;
+  const code = isTlsVerificationErrorCode(direct) ? direct : isTlsVerificationErrorCode(cause) ? cause : undefined;
+  return code === undefined ? undefined : new JudgeCallError('permission_denied', `TLS 证书校验失败（${code}）`, '请确认 --ca-file（或 PLUMB_CA_FILE）与网关主机匹配', { code, cause: error });
+}
+
 export interface ScriptedJudgmentProviderOptions { modelVersion?: string; advisoryOnly?: boolean; handler: (input: JudgeBatchInput) => Promise<JudgmentOutcome> | JudgmentOutcome }
 export class ScriptedJudgmentProvider implements JudgmentProvider {
   readonly id = 'scripted' as const; readonly breakerKey = 'scripted:local'; private readonly options: ScriptedJudgmentProviderOptions;
@@ -190,12 +203,12 @@ export class PlumbJudgmentProvider implements JudgmentProvider {
   private async send(url: string, init: RequestInit, timeoutMs: number, resilience?: JudgmentResilienceGuard): Promise<Response> {
     const baseFetch = this.config.fetch ?? ((this.config.caFile || this.caSha) ? ((u: string | URL | Request, i?: RequestInit) => this.tlsFetch(String(u), i ?? {}, timeoutMs)) : fetch);
     const wrappedFetch = async (u: string | URL | Request, i?: RequestInit): Promise<Response> => {
-      const res = await baseFetch(u, i);
+      const res = await baseFetch(u, i).catch(error => { throw tlsVerificationFailure(error) ?? error; });
       if (res.status !== 503 && res.status !== 429) return res;
       const raw = await res.text();
       try {
-        const p = JSON.parse(raw) as { retryable?: boolean; error?: { type?: string; code?: string; message?: string } };
-        if (p.retryable === false) throw new JudgeCallError('temporarily_unavailable', p.error?.message || `Plumb 判别失败（HTTP ${res.status}）`, '请确认网关状态或联系管理员检查服务状态', { status: res.status, code: p.error?.code ?? p.error?.type ?? '', retryable: false });
+        const p = JSON.parse(raw) as { retryable?: boolean; error?: { type?: string; code?: string; message?: string; retryable?: boolean } };
+        if ((p.error?.retryable ?? p.retryable) === false) throw new JudgeCallError('temporarily_unavailable', p.error?.message || `Plumb 判别失败（HTTP ${res.status}）`, '请确认网关状态或联系管理员检查服务状态', { status: res.status, code: p.error?.code ?? p.error?.type ?? '', retryable: false });
       } catch (err) { if (err instanceof JudgeCallError) throw err; }
       return new Response(raw, { status: res.status, headers: res.headers });
     };

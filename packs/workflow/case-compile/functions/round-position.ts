@@ -32,10 +32,19 @@ export const ROUND_PREFIXES = [PLANS_PREFIX, MERGE_PREFIX, RETURNS_PREFIX, 'rewo
 /** Where a compile that is no longer gone on with is kept, numbered from 1. */
 export const SET_ASIDE_PREFIX = 'previous-compile-';
 
+/** Stops of gates in states saved before the stop kind was recorded. Only the reader of an old state interprets these former heads. */
+export const JEV_KEY_STOP = 'Jev 没有接受密钥，计划没有改：';
+export const JEV_KEY_LOCAL_STOP = 'Jev 密钥没有通过本地检查，没有发出任何请求，计划没有改：';
+export const PLUMB_REFUSED_STOP = 'Plumb 没有接受这次调用，计划没有改：';
+export function judgeRefusedStop(c: { stop_kind?: 'judge_refused'; stopped?: string }): boolean {
+  if (c.stop_kind !== undefined) return c.stop_kind === 'judge_refused';
+  return [JEV_KEY_STOP, JEV_KEY_LOCAL_STOP, PLUMB_REFUSED_STOP].some(head => c.stopped?.startsWith(head));
+}
+
 /** What this module reads of a pipeline state; the types of tools/pipeline.ts satisfy it. */
 export interface CaseView {
   k: string; autoid: string; title: string; plan: { index: string; item: string }; stage: string;
-  stopped?: string; excluded?: string; retried?: string; run_index?: string; device_rounds?: number; review?: string[];
+  stopped?: string; stop_kind?: 'judge_refused'; excluded?: string; retried?: string; run_index?: string; device_rounds?: number; review?: string[];
   prior?: Array<{ plans: string; returns: string; notes?: string }>;
 }
 export interface StateView {
@@ -70,7 +79,7 @@ export interface Position {
     volume: { n: number; result?: 'passed' | 'failed' } | null;
     counts: { cases: number; in_play: number; ready: number; stopped: number; excluded: number; unfinished: number };
     device_rounds: number;
-    stopped: Array<{ k: string; autoid: string; reason: string; retried: boolean }>;
+    stopped: Array<{ k: string; autoid: string; reason: string; retried: boolean; kind?: 'judge_refused' }>;
     /** The registered causes of a failure with their labels: the hand-back of a failure analysis takes one of these codes. */
     attribution_codes: Array<{ code: string; label: string }>;
     /** The cases that are out of the compile, with the reason each was left out. */
@@ -303,13 +312,17 @@ export function namedCases(named: { autoid?: unknown; scope?: unknown; exclude?:
 /**
  * `asks`: what this launch names (its scope file, its one case, the cases it leaves out). A caller that gives `asks` with none of the three names the
  * whole mind map, which is what pipeline.ts position does for a launch without them; a caller that leaves `asks` out is not compared.
+ * `asked`: what the compile was opened for, as namedCases gave it, for a compile cut into scopes: the open record of a scope holds its slice of the cases and
+ * says nothing of what the first launch named, which the first open kept for this (selection.asked of the first record). Without it the record's own is the one.
+ * `dir`: the folder of the scope the paths belong to, relative to the work folder ('' for the work folder itself, the folder of scope 1): the next delivery
+ * is numbered among the deliveries of that folder.
  */
-export async function position(input: { state: string; open: string; recomposeDir: string; planDir: string; asks?: { scope?: string; autoid?: string; exclude?: string } }): Promise<Position> {
+export async function position(input: { state: string; open: string; recomposeDir: string; planDir: string; asks?: { scope?: string; autoid?: string; exclude?: string }; asked?: string; dir?: string }): Promise<Position> {
   const record = await readJson(input.open);
   // A scope file that the open tool would not take tells nothing, and what cannot be told is not taken for changed (decision 232).
   const scope = input.asks?.scope === undefined ? undefined : await readJson(input.asks.scope);
   const told = input.asks !== undefined && (input.asks.scope === undefined || isScopeFile(scope));
-  const other = told && isRecord(record) && namedCases({ autoid: input.asks!.autoid, scope, exclude: input.asks!.exclude }) !== namedCases(record);
+  const other = told && isRecord(record) && namedCases({ autoid: input.asks!.autoid, scope, exclude: input.asks!.exclude }) !== (input.asked ?? namedCases(record));
   const raw = await readJson(input.state);
   const cpRaw = await readJson(join(dirname(input.state), CHECKPOINT_FILE));  const checkpoint = isRecord(cpRaw) && cpRaw.schema === 'compile-checkpoint@1' ? cpRaw : undefined;
   const base = {
@@ -441,14 +454,14 @@ export async function position(input: { state: string; open: string; recomposeDi
       volume: state.volume ? { ...state.volume } : null,
       counts: { cases: state.cases.length, in_play: inPlay.length, ready: count('ready'), stopped: count('stopped'), excluded: count('excluded'), unfinished: state.cases.filter((c) => RUNNING.has(c.stage)).length },
       device_rounds: Math.max(0, ...state.cases.map((c) => c.device_rounds ?? 0)),
-      stopped: state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ k: c.k, autoid: c.autoid, reason: c.stopped ?? '', retried: c.retried === state.plan_run })),
+      stopped: state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ k: c.k, autoid: c.autoid, reason: c.stopped ?? '', retried: c.retried === state.plan_run, ...(judgeRefusedStop(c) ? { kind: 'judge_refused' as const } : {}) })),
       attribution_codes: ATTRIBUTION.map((code) => ({ code, label: labelOf('attribution', code) })),
       excluded: state.cases.filter((c) => c.stage === 'excluded').map((c) => ({ autoid: c.autoid, title: c.title, reason: c.excluded ?? '' })),
       reviewed: inPlay.filter((c) => c.review?.length).map((c) => ({ autoid: c.autoid, notes: c.review! })),
       plans: { dir: join(round, `${PLANS_PREFIX}${(planDirs.at(-1)?.n ?? 0) + 1}`), ...(latestPlanDir ? { latest: latestPlanDir } : {}) },
       merge: { dir: inProgress ? latest!.dir : dirOfBatch(round, MERGE_PREFIX, (latest?.n ?? 0) + 1, at), run, refused, ...(inProgress ? { in_progress: true } : {}), ...(batched ? { batch: at } : {}) },
       merge_runs: everyRun,
-      delivery: { dir: `${DELIVERY_PREFIX}${((await numbered('.', DELIVERY_PREFIX)).at(-1)?.n ?? 0) + 1}` },
+      delivery: { dir: join(input.dir ?? '', `${DELIVERY_PREFIX}${((await numbered(input.dir || '.', DELIVERY_PREFIX)).at(-1)?.n ?? 0) + 1}`) },
       returns: { dir: dirOfBatch(round, RETURNS_PREFIX, (ownAttempts.at(-1)?.n ?? 0) + 1, at), done: done?.dir ?? null, ...(batched ? { batches: { all: batchNumbers.length, back: batchNumbers.filter(isBack).length } } : {}), ...(unsent ? { unsent: true } : {}), ...(unsentFacts.length ? { unsent_facts: unsentFacts } : {}), passed, all_passed: allPassed, rows },
       ...(residueChecks ? { residue_checks: residueChecks } : {}),
       notes: { dir: notesDir, have },

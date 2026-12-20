@@ -213,9 +213,14 @@ async function workFolder(t: TestContext): Promise<void> {
 const sha256Of = (text: string) => createHash('sha256').update(text).digest('hex');
 /** What scope `slot` leaves for finish-scope: its state, and a delivery directory with the delivery.json of assemble-delivery, as far as the schedule reads it. */
 async function leave(slot: number, statuses?: string[], extra?: Record<string, unknown>) {
-  const folder = scopeDirectory(slot), delivery = join(folder, 'delivery-1'), bytes = JSON.stringify(receipt(groups[slot], statuses, extra));
+  const folder = scopeDirectory(slot), delivery = join(folder, 'delivery-1'), listed = receipt(groups[slot], statuses, extra);
+  const workbook = 'synthetic workbook bytes', items = listed.cases.filter(c => c.status === 'accepted').map(c => c.autoid);
+  const pass = { file: 'case.xlsx', sha256: sha256Of(workbook), run: run('verify' + slot), job: 'a'.repeat(64), plan_run: run('plan' + (slot + 1)), items };
+  const totals = { cases: listed.cases.length, ...Object.fromEntries(['accepted', 'failed', 'unsettled', 'unrun'].map(status => [status, listed.cases.filter(c => c.status === status).length])) };
+  const bytes = JSON.stringify({ ...listed, totals, pass_volume: items.length ? pass : null, dispatches: items.length ? [pass] : [] });
   await mkdir(delivery, { recursive: true });
   await writeFile(join(folder, 'pipeline.json'), JSON.stringify(state(groups[slot], 'ready', slot + 1)));
+  if (items.length) await writeFile(join(delivery, 'case.xlsx'), workbook);
   await writeFile(join(delivery, 'delivery.json'), bytes);
   return { open: 'open-compile.json', state: join(folder, 'pipeline.json'), delivery, sha256: sha256Of(bytes) };
 }
@@ -289,6 +294,11 @@ test('finish-scope records the scope that is next in the folder of that scope, a
   await assert.rejects(finishScope(three), refused(first));
   assert.equal(await readFile(INDEX, 'utf8'), recorded);
   await writeFile(first, original);
+  const workbook = join('delivery-1', 'case.xlsx'), delivered = await readFile(workbook);
+  await writeFile(workbook, Buffer.concat([delivered, Buffer.from('changed')]));
+  await assert.rejects(finishScope(three), refused(workbook));
+  assert.equal(await readFile(INDEX, 'utf8'), recorded);
+  await writeFile(workbook, delivered);
   const done = await finishScope(three);
   assert.equal(done.complete, true);
   assert.deepEqual(done.summary?.totals, { cases: 7, accepted: 5, failed: 1, unsettled: 0, unrun: 1 });

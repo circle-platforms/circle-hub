@@ -4,7 +4,7 @@ import { open } from 'node:fs/promises';
 import { type CallErrorCategory as CallErrorCode } from './generated/vocabulary.ts';
 import {
   DEFAULT_JEV_ENDPOINT, evaluateJudgments, JEV_EXACT_VERSION, JevJudgmentProvider, JudgeCallError,
-  PlumbJudgmentProvider, validatePlumbBaseUrl, writeJudgmentPrivateFile,
+  PlumbJudgmentProvider, validatePlumbBaseUrl, writeJudgmentPrivateFile, isTlsVerificationErrorCode,
   type JevAnswer, type JevQuestion, type JevState, type JudgmentGate, type JudgmentOutcome,
 } from './generated/skills/judge-tools/judgment/index.ts';
 import {
@@ -125,7 +125,9 @@ export function jevFailure(error: unknown, secret = ''): unknown {
  * EX_NOPERM, an outage EX_UNAVAILABLE), which the pipeline decides on, and the words for the reader.
  */
 export function plumbCliFailure(error: unknown): { code: number; stdout: string; stderr: string } {
-  const code = error instanceof JudgeCallError ? categoryToSysExit(error.category) : callFailureExitCode(error);
+  const code = error instanceof JudgeCallError
+    ? error.category === 'permission_denied' && isTlsVerificationErrorCode(error.code) ? SYSEXITS.EX_CONFIG : categoryToSysExit(error.category)
+    : callFailureExitCode(error);
   return { code, stdout: '', stderr: formatPlumbCliError(error) + '\n' };
 }
 

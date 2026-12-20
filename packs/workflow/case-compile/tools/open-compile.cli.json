@@ -87,6 +87,14 @@
       "type": "path"
     },
     {
+      "name": "schedule",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "open-compile.json",
+      "type": "path"
+    },
+    {
       "name": "version",
       "required": false,
       "kind": "string",
@@ -228,6 +236,11 @@
           "name": "out",
           "placeholder": "<new file>",
           "optional": false
+        },
+        {
+          "name": "schedule",
+          "placeholder": "open-compile.json",
+          "optional": true
         },
         {
           "name": "version",
