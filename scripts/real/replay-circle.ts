@@ -5,10 +5,10 @@ import { ReplayError, requireFact, sha } from './replay/types.ts';
 export async function main(argv: string[], out: (line: string) => void = console.log): Promise<number> {
   try {
     const [command, ...args] = argv;
-    const allowed: Record<string, string[]> = { capture: ['home', 'session', 'circle-app', 'out', 'guard-context'], inspect: ['bundle', 'source-sha'], reindex: ['bundle', 'out', 'source-sha', 'guard-context'], run: ['bundle', 'circle-app', 'out', 'timeout-ms', 'pace', 'speed', 'source-sha'], compare: ['bundle', 'circle-app', 'out', 'candidate-guard', 'guard-timeout-ms', 'timeout-ms', 'source-sha', 'survey', 'mirror-base', 'replace', 'candidate-entry', 'candidate-settings', 'candidate-skills', 'candidate-protocol', 'mcp-server', 'permission-mode', 'on-failure', 'decision-only', 'candidate-all-cases'] };
+    const allowed: Record<string, string[]> = { capture: ['home', 'session', 'circle-app', 'out', 'guard-context'], inspect: ['bundle', 'source-sha'], reindex: ['bundle', 'out', 'source-sha', 'guard-context'], run: ['bundle', 'circle-app', 'out', 'timeout-ms', 'pace', 'speed', 'source-sha'], compare: ['bundle', 'circle-app', 'out', 'candidate-guard', 'guard-timeout-ms', 'timeout-ms', 'source-sha', 'survey', 'mirror-base', 'replace', 'candidate-entry', 'candidate-settings', 'candidate-skills', 'candidate-protocol', 'mcp-server', 'permission-mode', 'on-failure', 'decision-only', 'candidate-all-cases', 'no-harness'] };
     requireFact(command in allowed, '子命令必须是 capture、inspect、reindex、run 或 compare');
     const values = new Map<string, string>();
-    const flags = new Set(['survey', 'decision-only', 'candidate-all-cases']);
+    const flags = new Set(['survey', 'decision-only', 'candidate-all-cases', 'no-harness']);
     const candidateGuards: string[] = [];
     for (let i = 0; i < args.length; i++) {
       const key = args[i].slice(2);
@@ -43,19 +43,19 @@ export async function main(argv: string[], out: (line: string) => void = console
       return b.gaps.some(g => g.blocking) ? 2 : 0;
     }
     // No time limit unless one is asked for
-    const common = { bundle, app: need('circle-app'), out: need('out'), timeoutMs: values.has('timeout-ms') ? number('timeout-ms', 1) : undefined };
+    const common = { bundle, app: values.has('no-harness') ? values.get('circle-app') : need('circle-app'), out: need('out'), timeoutMs: values.has('timeout-ms') ? number('timeout-ms', 1) : undefined };
     if (command === 'compare') {
-      const protocol = values.get('candidate-protocol') ?? '1.17.0';
-      requireFact(protocol === '1.17.0' || protocol === '1.18', '候选协议只能是 1.17.0 或 1.18');
+      const protocol = values.get('candidate-protocol');
+      requireFact(protocol === undefined || protocol === '1.17.0' || protocol === '1.18', '候选协议只能是 1.17.0 或 1.18');
       const onFailure = values.get('on-failure');
       requireFact(onFailure === undefined || onFailure === 'block' || onFailure === 'continue', '失败处理只能是 block 或 continue');
-      const r = await compareReplay({ ...common, guard: candidateGuards.length ? candidateGuards : undefined, replace: values.get('replace'), candidateEntry: values.get('candidate-entry'), candidateSettings: values.get('candidate-settings'), candidateSkills: values.get('candidate-skills'), protocol, mcpServer: values.get('mcp-server'), permissionMode: values.get('permission-mode'), onFailure, decisionOnly: values.has('decision-only'), allCases: values.has('candidate-all-cases'), guardTimeoutMs: number('guard-timeout-ms', 10000), survey: values.has('survey'), mirrorBase: values.get('mirror-base') });
-      out(JSON.stringify({ status: r.status, mode: r.mode, counts: { compared: r.compared, attempted: r.attempted, matched: r.matched, mismatched: r.mismatched, unknown: r.unknown }, sha256: sha(safeFile(common.out, 'report.json')) }));
+      const r = await compareReplay({ ...common, guard: candidateGuards.length ? candidateGuards : undefined, replace: values.get('replace'), candidateEntry: values.get('candidate-entry'), candidateSettings: values.get('candidate-settings'), candidateSkills: values.get('candidate-skills'), protocol, mcpServer: values.get('mcp-server'), permissionMode: values.get('permission-mode'), onFailure, decisionOnly: values.has('decision-only'), allCases: values.has('candidate-all-cases'), noHarness: values.has('no-harness'), guardTimeoutMs: number('guard-timeout-ms', 10000), survey: values.has('survey'), mirrorBase: values.get('mirror-base') });
+      out(JSON.stringify({ status: r.status, mode: r.mode, harness: r.harness, counts: { compared: r.compared, attempted: r.attempted, matched: r.matched, mismatched: r.mismatched, unknown: r.unknown }, sha256: sha(safeFile(common.out, 'report.json')) }));
       return r.exit;
     }
     const pace = values.get('pace') ?? 'fast';
     requireFact(pace === 'fast' || pace === 'recorded', 'pace 必须是 fast 或 recorded');
-    const r = await runReplay({ ...common, pace, speed: number('speed', 1) });
+    const r = await runReplay({ ...common, app: need('circle-app'), pace, speed: number('speed', 1) });
     out(JSON.stringify({ status: r.status, counts: r.actual, recordedWith: r.coverage.recordedWith, replayedWith: r.coverage.replayedWith, crossVersion: r.coverage.crossVersion, sha256: sha(safeFile(common.out, 'report.json')), missing: r.gaps?.length ?? 0 }));
     return r.exit;
   }

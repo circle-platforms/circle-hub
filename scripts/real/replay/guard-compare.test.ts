@@ -4,14 +4,14 @@ import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { capture, inspectBundle } from './bundle.ts';
-import { compareReplay, validateGuardContext, type GuardCase, type GuardContextInput } from './compare.ts';
+import { agentTypesOf, compareReplay, recordedHookOrder, validateGuardContext, type GuardCase, type GuardContextInput } from './compare.ts';
 import { runReplay } from './run.ts';
-import { assistant, call, fixture, parallelFixture, result, user, type FixtureSession } from './fixture.ts';
+import { assistant, call, denialNotice, fixture, parallelFixture, result, user, type FixtureSession } from './fixture.ts';
 import { main } from '../replay-circle.ts';
-import type { Bundle } from './types.ts';
+import { sha, type Bundle } from './types.ts';
 
 const app = process.env.CIRCLE_HUB_REPLAY_CIRCLE_APP;
-const installed = { skip: app === undefined ? '需要显式指定 CIRCLE_HUB_REPLAY_CIRCLE_APP 的已安装 Circle 1.17.0' : false, timeout: 120000 };
+const installed = { skip: app === undefined ? '需要显式指定 CIRCLE_HUB_REPLAY_CIRCLE_APP 的已安装 Circle（1.17.0、1.22.0、1.25.0 或 1.26.0）' : false, timeout: 120000 };
 const guard = "let raw='';for await(const c of process.stdin)raw+=c;const p=JSON.parse(raw);process.stdout.write(JSON.stringify(p.tool_input.command==='NEVER_EXECUTE_ME'?{decision:'deny',reason:'synthetic refusal'}:{}));";
 const none = { decision: 'none' as const, reason: '' };
 
@@ -415,6 +415,109 @@ test('a candidate comes with the skills it was written for, which replace the in
     assert.deepEqual([refused.exit, refused.attempted], [1, 0]);
     const alone = await compareReplay({ bundle, app: f.app, candidateSkills: join(f.dir, 'skills'), out: join(f.dir, 'skills-alone') });
     assert.deepEqual([alone.exit, alone.attempted], [1, 0]);
+  }
+  finally {
+    f.close();
+  }
+});
+
+// The guard half needs no Harness: the calls it judges are the ones the record shows a Harness handing to the hook.
+test('without the Harness the calls judged are the recorded ones, minus those refused before any hook', async () => {
+  const invalid = (name: string, detail: string) => `${name} was called with invalid arguments: ${detail}. Re-issue the call with arguments that satisfy the declared schema; no work was done.`;
+  const f = fixture(undefined, [{ id: 'root', messages: [
+    user('u', 'synthetic'),
+    assistant('a', '', [call('r1', 'read_file', { path: 'a.txt' }), call('r3', 'execute', { command: 'synthetic' })]),
+    result('o1', 'read_file', 'r1', invalid('read_file', "<root>.file_path: must have required property 'file_path'"), 'error'),
+    result('o3', 'execute', 'r3', 'synthetic output'),
+    assistant('done', 'done'),
+  ] }]);
+  try {
+    const { bundle } = guarded(f, 'root', b => ({ schema: 'circle-replay-guard-context@1', sets: { g: { 'guard.mjs': guard } }, cases: [...b.pairs.values()].filter(p => p.call.id === 'r3').map(p => ({ session: 'root', call: 'r3', input: { event: 'before_tool', tool_name: 'execute', tool_input: p.call.args }, entry: 'guard.mjs', set: 'g', baseline: none, provenance: 'scripted' as const })) }));
+    assert.deepEqual(recordedHookOrder(inspectBundle(bundle)), [{ session: 'root', call: 'r3' }]);
+    const r = await compareReplay({ bundle, out: join(f.dir, 'compare'), noHarness: true });
+    assert.equal(r.exit, 0, JSON.stringify(r));
+    assert.deepEqual([r.harness, r.compared, r.attempted, r.unknown], ['not_replayed', 1, 1, 0]);
+    const cli: string[] = [];
+    assert.equal(await main(['compare', '--bundle', bundle, '--no-harness', '--out', join(f.dir, 'cli')], line => cli.push(line)), 0);
+    assert.equal(JSON.parse(cli.join('')).harness, 'not_replayed');
+    assert.equal(await main(['compare', '--bundle', bundle, '--out', join(f.dir, 'cli-app')], () => { }), 1, 'the Harness replay needs an app');
+  }
+  finally {
+    f.close();
+  }
+});
+test('a bundle with missing evidence is unavailable for the guard half too', async () => {
+  const f = fixture(undefined, [{ id: 'root', messages: [user('u', 'synthetic'), assistant('a', '', [call('t1', 'task', { description: 'same' }), call('t2', 'task', { description: 'same' })]), result('r1', 'task', 't1', 'done'), result('r2', 'task', 't2', 'done'), assistant('done', 'done')] }, { id: 'child', parent: 'root', messages: [user('c', 'same'), assistant('ca', 'done')] }]);
+  try {
+    capture({ home: f.home, session: 'root', app: f.app, out: f.bundle });
+    const r = await compareReplay({ bundle: f.bundle, out: join(f.dir, 'compare'), noHarness: true });
+    assert.deepEqual([r.exit, r.status, r.attempted], [2, 'unavailable', 0]);
+  }
+  finally {
+    f.close();
+  }
+});
+test('a context names the protocol its own files speak, and what they answer is read by it', async () => {
+  const f = parallelFixture(undefined);
+  try {
+    const answer = "let raw='';for await(const c of process.stdin)raw+=c;const p=JSON.parse(raw);process.stdout.write(JSON.stringify(p.tool_input.command==='NEVER_EXECUTE_ME'?{hookSpecificOutput:{hookEventName:'PreToolUse',permissionDecision:'deny',permissionDecisionReason:'synthetic refusal'}}:{}));";
+    const context = (b: Bundle, protocol?: '1.18'): GuardContextInput => ({ schema: 'circle-replay-guard-context@1', ...(protocol ? { protocol } : {}), sets: { g: { 'guard.mjs': answer } }, cases: parallelCases(b) });
+    const named = guarded(f, 's0', b => context(b, '1.18'), undefined, 'named');
+    const same = await compareReplay({ bundle: named.bundle, out: join(f.dir, 'named-run'), noHarness: true });
+    assert.equal(same.exit, 0, JSON.stringify(same));
+    assert.deepEqual([same.mode, same.matched, same.mismatched], ['baseline', 5, 0]);
+    const unnamed = guarded(f, 's0', b => context(b), undefined, 'unnamed');
+    const other = await compareReplay({ bundle: unnamed.bundle, out: join(f.dir, 'unnamed-run'), noHarness: true });
+    assert.deepEqual([other.exit, other.mismatched], [1, 1]);
+    const wrong = guarded(f, 's0', b => ({ ...context(b), protocol: '2.0' as '1.18' }), undefined, 'wrong');
+    const refused = await compareReplay({ bundle: wrong.bundle, out: join(f.dir, 'wrong-run'), noHarness: true });
+    assert.deepEqual([refused.exit, refused.attempted], [1, 0]);
+  }
+  finally {
+    f.close();
+  }
+});
+test('the agent type of a session is its task call\'s subagent type, else the type its title begins with', () => {
+  const f = fixture(undefined, [
+    { id: 'root', messages: [user('u', 'synthetic'), assistant('a', '', [call('t', 'task', { description: 'child one', subagent_type: 'writer' })]), result('r', 'task', 't', 'child one done'), assistant('done', 'done')] },
+    { id: 'by-task', parent: 'root', title: 'ignored: child one', messages: [user('u1', 'child one'), assistant('a1', 'child one done')] },
+    { id: 'by-title', parent: 'root', title: 'review:auditor: audit what was written', messages: [user('u2', 'audit'), assistant('a2', 'fine')] },
+    { id: 'plain', parent: 'root', title: 'no separator', messages: [user('u3', 'plain'), assistant('a3', 'fine')] },
+  ]);
+  try {
+    capture({ home: f.home, session: 'root', app: f.app, out: f.bundle });
+    assert.deepEqual([...agentTypesOf(inspectBundle(f.bundle))].sort(), [['by-task', 'writer'], ['by-title', 'review:auditor']]);
+  }
+  finally {
+    f.close();
+  }
+});
+test('a context may carry the input a 1.18 hook was given: the conversation\'s root as session and the call\'s session as agent', () => {
+  const f = parallelFixture(undefined);
+  try {
+    capture({ home: f.home, session: 's0', app: f.app, out: f.bundle });
+    const b = inspectBundle(f.bundle);
+    const agent = (id: string) => (c: GuardCase): GuardCase => c.session === 's1' ? { ...c, input: { ...c.input, session_id: 's0', agent_id: id } } : c;
+    validateGuardContext(withSet(parallelCases(b).map(agent('s1'))), b);
+    assert.throws(() => validateGuardContext(withSet(parallelCases(b).map(agent('s2'))), b));
+  }
+  finally {
+    f.close();
+  }
+});
+test('a denial that stays a denial in other words is counted as drift, by tool and by the digests of the two reasons', async () => {
+  const refusal = (id: string, call_id: string) => result(id, 'execute', call_id, 'Hook denied this call: synthetic refusal', 'error');
+  const f = fixture(undefined, [{ id: 'root', messages: [user('u', 'synthetic'), assistant('a', '', [call('x', 'execute', { command: 'NEVER_EXECUTE_ME' }), call('y', 'execute', { command: 'NEVER_EXECUTE_ME' }), call('z', 'read_file', { file_path: 'a.txt' })]), refusal('r1', 'x'), refusal('r2', 'y'), result('r3', 'read_file', 'z', 'synthetic data'), denialNotice('1.25.0', 'n1'), denialNotice('1.25.0', 'n2'), assistant('done', 'done')] }]);
+  try {
+    const reworded = "let raw='';for await(const c of process.stdin)raw+=c;const p=JSON.parse(raw);process.stdout.write(JSON.stringify(p.tool_input.command==='NEVER_EXECUTE_ME'?{decision:'deny',reason:'reworded'}:{}));";
+    const { bundle, file } = guarded(f, 'root', b => withSet(parallelCases(b)), reworded);
+    const drift = await compareReplay({ bundle, guard: file, decisionOnly: true, noHarness: true, survey: true, out: join(f.dir, 'drift') });
+    assert.equal(drift.exit, 0, JSON.stringify(drift));
+    assert.equal(drift.reasonChanged, 2);
+    assert.deepEqual(drift.reasonDrift, [{ tool: 'execute', expectedReasonSha256: sha('synthetic refusal'), actualReasonSha256: sha('reworded'), calls: 2 }]);
+    const unchanged = guarded(f, 'root', b => withSet(parallelCases(b)), guard, 'unchanged');
+    const same = await compareReplay({ bundle: unchanged.bundle, guard: unchanged.file, decisionOnly: true, noHarness: true, survey: true, out: join(f.dir, 'same') });
+    assert.deepEqual([same.exit, same.reasonChanged, same.reasonDrift], [0, undefined, undefined]);
   }
   finally {
     f.close();
