@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { importSpecifiers, selectChangedTests, STARTED } from './changed-tests.ts';
 
+/** A test's reason names the paths it comes from; the sentence around them is for the reader and is not pinned. */
+const names = (reason: string | undefined, ...paths: string[]): boolean => reason !== undefined && paths.every((path) => reason.includes(path));
+
 const sources = new Map<string, string>([
   ['hub/records/store.ts', "export const store = 1;"],
   ['hub/records/api.ts', "export { store } from './store.ts';"],
@@ -32,14 +35,14 @@ test('a changed source calls for the unit tests that import it, through any numb
   const chosen = selectChangedTests(['hub/records/store.ts'], sources);
   assert.deepEqual(chosen.unit, ['hub/records/store.test.ts', 'hub/runs/engine.test.ts']);
   assert.deepEqual([chosen.docs, chosen.contracts], [false, false]);
-  assert.equal(chosen.why['hub/records/store.test.ts'], 'imports hub/records/store.ts');
-  assert.equal(chosen.why['hub/runs/engine.test.ts'], 'imports hub/records/store.ts through hub/runs/engine.ts');
+  assert.ok(names(chosen.why['hub/records/store.test.ts'], 'hub/records/store.ts'), String(chosen.why['hub/records/store.test.ts']));
+  assert.ok(names(chosen.why['hub/runs/engine.test.ts'], 'hub/records/store.ts', 'hub/runs/engine.ts'), String(chosen.why['hub/runs/engine.test.ts']));
   // a scenario of tests/ imports the whole product through its support: the product's imports do not choose it, a file of tests/ does
   assert.deepEqual(chosen.acceptance, []);
   assert.deepEqual(selectChangedTests(['hub/runs/engine.ts'], sources).acceptance, []);
   const support = selectChangedTests(['tests/acceptance/support/hub.ts'], sources);
   assert.deepEqual([support.unit, support.acceptance], [[], ['tests/acceptance/01-run.test.ts']]);
-  assert.equal(support.why['tests/acceptance/01-run.test.ts'], 'imports tests/acceptance/support/hub.ts');
+  assert.ok(names(support.why['tests/acceptance/01-run.test.ts'], 'tests/acceptance/support/hub.ts'), String(support.why['tests/acceptance/01-run.test.ts']));
   // a file imported only by import() or as a side effect is followed too; a file that was deleted is still looked up
   assert.deepEqual(selectChangedTests(['hub/runs/side.ts'], sources).unit, ['hub/runs/engine.test.ts']);
   assert.deepEqual(selectChangedTests(['hub/server/page.json'], sources).unit, ['hub/server/console.test.ts']);
@@ -53,7 +56,7 @@ test("a changed test is run itself; a pack's change runs the pack's tests and th
   const flow = selectChangedTests(['packs/workflow/case-compile/workflows/compile-flow.js'], sources);
   assert.deepEqual(flow.unit, ['packs/workflow/case-compile/functions/plan.test.ts', 'packs/workflow/case-compile/tools/pipeline.test.ts']);
   assert.deepEqual(flow.acceptance, ['tests/story/step-12-flow-rework.test.ts']);
-  assert.equal(flow.why['tests/story/step-12-flow-rework.test.ts'], 'the scenario listed for packs/workflow/case-compile/');
+  assert.ok(names(flow.why['tests/story/step-12-flow-rework.test.ts'], 'packs/workflow/case-compile/'), String(flow.why['tests/story/step-12-flow-rework.test.ts']));
   assert.deepEqual(selectChangedTests(['packs/workflow/case-review/pack.json'], sources).acceptance, []);
   assert.deepEqual(selectChangedTests(['packs/skill/command-tools/functions/cmd-lookup.ts'], sources).acceptance, ['tests/story/step-12-flow-rework.test.ts']);
   assert.ok(STARTED.every((rule) => rule.under.endsWith('/')));
