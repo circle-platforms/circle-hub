@@ -308,6 +308,16 @@
       "size": 6959
     },
     {
+      "path": "functions/compile-schedule.ts",
+      "sha256": "158595f72b6fe1f180262719b2954ac2c6c4ee793c18a9238e901d8399dd842f",
+      "size": 23788
+    },
+    {
+      "path": "functions/compile-scopes.ts",
+      "sha256": "9e16cfa7b83fec51639aa873b111dc106a4192acfb6d82cef801892d3940f679",
+      "size": 10439
+    },
+    {
       "path": "functions/contract-lookup.ts",
       "sha256": "2f56e35683bc69511cdec64ea12cff24e07fa98445e67b43a3276840d778ad32",
       "size": 46027
@@ -449,8 +459,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/index.ts",
-      "sha256": "f3ff3d811942ba6dd7fde814c3a29439c0bfb18f20e1a1c1fb8dcb99657420a5",
-      "size": 61724
+      "sha256": "f82957c6e65e9dacde42a139e132429c23db01a09b09978b959a93c5940cec7c",
+      "size": 60762
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/plan-ir.schema.json",
@@ -736,6 +746,11 @@
       "path": "functions/schema.ts",
       "sha256": "b85526de87f177dc3d9d9821998cf4c93e4046e83b38c0ba7ece49add936fd72",
       "size": 3042
+    },
+    {
+      "path": "functions/scope-delivery.ts",
+      "sha256": "6e4592468f7583b8eeff741a5317b7656e2a4666896e3a5ec86a76f924428560",
+      "size": 42549
     },
     {
       "path": "functions/scope.ts",

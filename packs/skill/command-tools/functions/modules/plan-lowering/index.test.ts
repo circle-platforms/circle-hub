@@ -372,7 +372,7 @@ test('service-qualified boundaries fail closed cleanly without bogus undeclared-
   }
 });
 
-test('shared author_case_literal accepts identical target IP and rejects distinct target IPs regardless of variable naming order', () => {
+test('shared author_case_literal accepts an identical target IP, and two distinct target IPs become positional rebindings under either naming order', () => {
   const twoServers = {
     name: 'bed-map',
     devices: [
@@ -407,9 +407,10 @@ test('shared author_case_literal accepts identical target IP and rejects distinc
     assert.deepEqual((same.payload.slots!.plan[0].data as any).replacements, [{ case: '198.51.100.9', bed: '192.0.2.31' }]);
   }
 
-  // Same author_case_literal mapped to two distinct target IPs fails at /address_bindings/late/author_case_literal under both naming orders.
+  // The same author_case_literal bound to two distinct target IPs lowers under both naming orders. Each use is a positional rebinding
+  // and, with two destinations, the address is no one-to-one replacement.
   for (const [left, right] of [['early', 'late'], ['late', 'early']] as const) {
-    const conflict = lowerPlanIr(
+    const split = lowerPlanIr(
       {
         schema: 'plan-ir@1',
         item: 'conflict-target',
@@ -424,11 +425,11 @@ test('shared author_case_literal accepts identical target IP and rejects distinc
       },
       c,
     );
-    assert.equal(conflict.ok, false);
-    if (!conflict.ok) {
-      assert.equal(conflict.problems.length, 1, JSON.stringify(conflict.problems));
-      assert.equal(conflict.problems[0]?.code, 'address_binding_unresolved');
-      assert.equal(conflict.problems[0]?.pointer, '/address_bindings/late/author_case_literal');
+    assert.equal(split.ok, true, JSON.stringify(split));
+    if (split.ok) {
+      const data = split.payload.slots!.plan[0].data as { replacements: unknown; recomposition: { rebindings: unknown } };
+      assert.deepEqual(data.replacements, []);
+      assert.deepEqual(data.recomposition.rebindings, ['192.0.2.31', '192.0.2.32'].map((to, i) => ({ slot: `/steps/${i}/args/0#0`, from: '198.51.100.9', to, source_of_value: 'backend_server' })));
     }
   }
 });
@@ -751,7 +752,7 @@ test('service-qualified lowering supports console and load-balancer hosts, CIDR 
   assert.deepEqual(Object.keys(svcProps).sort(), ['application', 'name', 'port', 'proto']);
 });
 
-test('service-qualified IPv6 deduplicates alternate spellings and shared author_case_literal rejects conflicting target IPs', () => {
+test('service-qualified IPv6 deduplicates alternate spellings and shared author_case_literal accepts an identical target IP', () => {
   const v6Bed = {
     name: 'bed-v6',
     devices: [{
@@ -811,31 +812,6 @@ test('service-qualified IPv6 deduplicates alternate spellings and shared author_
   );
   assert.equal(sameTarget.ok, true, JSON.stringify(sameTarget));
   if (sameTarget.ok) assert.deepEqual((sameTarget.payload.slots!.plan[0].data as any).replacements, [{ case: '198.51.100.9', bed: '192.0.2.31' }]);
-
-  // Same author_case_literal mapped to two distinct target IPs fails deterministically regardless of key order.
-  for (const [left, right] of [['early', 'late'], ['late', 'early']] as const) {
-    const conflict = lowerPlanIr(
-      {
-        schema: 'plan-ir@1',
-        item: 'conflict-target',
-        handling: 'handled',
-        text: 'conflicting literal',
-        address_bindings: {
-          [left]: { role: 'backend_server', family: 'ipv4', device: 'x', author_case_literal: '198.51.100.9' },
-          [right]: { role: 'backend_server', family: 'ipv4', device: 'y', author_case_literal: '198.51.100.9' },
-        },
-        steps: [left, right].map((name) => ({ object: 'host0', method: 'shell', args: [`echo \${addr:${name}}`], keywords: {} })),
-        expects: [{ after: 1, locator: { atom_id: 'a4' } }],
-      },
-      mapCtx,
-    );
-    assert.equal(conflict.ok, false);
-    if (!conflict.ok) {
-      assert.equal(conflict.problems.length, 1, JSON.stringify(conflict.problems));
-      assert.equal(conflict.problems[0]?.code, 'address_binding_unresolved');
-      assert.equal(conflict.problems[0]?.pointer, '/address_bindings/late/author_case_literal');
-    }
-  }
 });
 
 function loweredLine(bindings: Record<string, unknown>, context: PlanLoweringContext, line = 'echo ${addr:anchor} ${addr:server}') {
@@ -1027,6 +1003,22 @@ test('a replacement is recorded only for an executable parameter, and a renamed 
   const kept = loweredLine({ server: { role: 'backend_server', family: 'ipv4' } }, ctx(), 'echo 192.0.2.200');
   assert.deepEqual(evidenceOf(kept).rebindings, []);
   assert.deepEqual(evidenceOf(kept).replacements, []);
+  const pair = (second: string) => ({
+    server: { role: 'backend_server', family: 'ipv4', author_case_literal: author },
+    [second]: { role: 'dut_interface', family: 'ipv4', device: 'dut0', author_case_literal: author },
+  });
+  const line = (second: string) => `echo ${'${addr:server}'} ${'${addr:' + second + '}'}`;
+  const first = evidenceOf(loweredLine(pair('aa'), ctx(), line('aa')));
+  const retry = evidenceOf(loweredLine(pair('aa'), ctx(), line('aa')));
+  const renamed = evidenceOf(loweredLine(pair('zz'), ctx(), line('zz')));
+  assert.deepEqual(retry, first);
+  assert.deepEqual(renamed, first);
+  assert.deepEqual(first.steps, ['echo 192.0.2.90 192.0.2.10']);
+  assert.deepEqual(first.replacements, []);
+  assert.deepEqual(first.rebindings, [
+    { slot: '/steps/0/args/0#0', from: author, to: '192.0.2.90', source_of_value: 'backend_server' },
+    { slot: '/steps/0/args/0#1', from: author, to: '192.0.2.10', source_of_value: 'dut_interface' },
+  ]);
 });
 
 test('a quoted CIDR confirms its address, keeps the prefix, and ignores prose, a query and a bad prefix', () => {
