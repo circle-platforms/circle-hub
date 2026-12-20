@@ -6,8 +6,8 @@
 //                                         their digests with the index first.
 //   2. partProblems, refusePart           an executed workbook against the Hub's own record of its test execution: the Hub is the only witness.
 //   3. regenerate, choosePassVolume,      the pass volume: one merged case.xlsx when the executed workbooks can be generated again under the installed
-//      planMergedVolume, executedWorkbooks pack and put together; else the workbooks as they were executed (the function the delivery of one scope uses
-//                                         for several workbooks); or a stop, when the owner chooses it (WHEN_NOT_MERGEABLE).
+//      planMergedVolume, executedWorkbooks pack and put together; else the workbooks as they were executed (the function the delivery of one scope is to
+//                                         use for several workbooks); or a stop, when the owner chooses it (WHEN_NOT_MERGEABLE).
 //   4. planUnsuccessfulVolume             unsuccessful_cases.xlsx over all scopes.
 //   5. mergeReportInputs, unwrittenNote  the one report input over all scopes; compositionOf, compositionLines, unsuccessfulSkipLine  the lines of its head that say how case.xlsx was made.
 //   6. passVolumeRecord, unsuccessfulVolumeRecord, finalDispatches, sumProgress, mergedPassAudit, finalCases   the fields of delivery.json that come from the scopes.
@@ -133,7 +133,7 @@ export function readScopeInput(value: unknown, ref: ScopeRef, name: string = INP
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------
-// 2. The executed workbooks, as the delivery of one scope and the final delivery both hand them over
+// 2. The executed workbooks, as the final delivery hands them over (the delivery of one scope is to hand them over the same way)
 // ---------------------------------------------------------------------------------------------------------------------------------------------
 
 /** The name of the workbook at index of count in a delivery directory: case-1.xlsx, case-2.xlsx and so on, and the last one case.xlsx (one workbook is case.xlsx). */
@@ -141,9 +141,9 @@ export const executedFileName = (index: number, count: number): string => (index
 
 export type ExecutedWorkbooks = { ok: true; files: Array<{ name: string; bytes: Uint8Array }>; workbooks: ExecutedWorkbook[] } | { ok: false; at: number };
 /**
- * Workbooks delivered as they were executed: their files and their records. The delivery of one scope uses this for a delivery of several workbooks (the
- * bytes it generated again) and the final delivery for workbooks it does not put together (the delivered files); the records are those of the Hub's settled
- * job. at is the first workbook whose bytes are not the ones that job ran.
+ * Workbooks delivered as they were executed: their files and their records. The delivery of one scope is to use this for a delivery of several workbooks (the
+ * bytes it generated again; assemble-delivery.ts names and records them itself for now) and the final delivery for workbooks it does not put together (the
+ * delivered files); the records are those of the Hub's settled job. at is the first workbook whose bytes are not the ones that job ran.
  */
 export function executedWorkbooks(volumes: ReadonlyArray<{ dispatch: Pick<Dispatch, 'run' | 'job' | 'plan_run' | 'sha256' | 'items'>; bytes: Uint8Array }>): ExecutedWorkbooks {
   const files: Array<{ name: string; bytes: Uint8Array }> = [], workbooks: ExecutedWorkbook[] = [];
@@ -197,8 +197,8 @@ export function refusePart(part: ExecutedPart, problems: readonly PartProblem[])
 
 /**
  * What the final step does when the executed workbooks cannot be put together in one file (a conflict, a refusal of the generator, different execution
- * identities, workbooks made under different versions of the pack). The owner's recommendation (question 3 of 2026-12-20) is to deliver the workbooks as they
- * were executed and say why; 'stop' refuses the delivery instead. His answer changes this line only.
+ * identities, workbooks made under different versions of the pack). The design recommends delivering the workbooks as they were executed and saying why; 'stop'
+ * refuses the delivery instead. That is question 3 put to the owner on 2026-12-20, still open: his answer changes this line only.
  */
 export const WHEN_NOT_MERGEABLE: 'deliver_executed_parts' | 'stop' = 'deliver_executed_parts';
 
@@ -240,6 +240,10 @@ export type FallbackReason =
   | { reason: 'refused'; fact: string }
   | { reason: 'identity' }
   | { reason: 'generator' };
+/**
+ * checks: conflicts is the number of command pairs the product documents as forbidden in one workbook (none, or the file is not made); rows_available is the row capacity
+ * of the profile's template, which the generator refuses a file over. The rows the file uses are not counted: only the generator's own row building knows them.
+ */
 export type MergedVolume =
   | { merge: true; bytes: Uint8Array; sha256: string; items: string[]; moved: MovedCase[]; checks: { conflicts: 0; rows_available: number } }
   | { merge: false; reasons: FallbackReason[] };
