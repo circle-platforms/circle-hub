@@ -73,9 +73,11 @@ export function readerNeeded(input: { scope?: ScopeFile; maxItems?: number }): b
 
 /** The digest of the original bytes as the Hub holds them: the mind map before the reader's declared normalization, when the reader normalized it. */
 function sourceOf(report: Record<string, unknown>): string {
-  const original = isRecord(report.normalization) ? report.normalization.before_sha256 : report.source_sha256;
+  const normalization = isRecord(report.normalization) ? report.normalization : undefined;
+  const path = normalization === undefined ? 'report.source_sha256' : 'report.normalization.before_sha256';
+  const original = normalization === undefined ? report.source_sha256 : normalization.before_sha256;
   // Every later slice opens its runs on this reference. The Hub would refuse a malformed one only when slice 2 opens, hours into the compile.
-  if (typeof original !== 'string' || !/^[0-9a-f]{64}$/.test(original)) refuse('report.source_sha256', original, '脑图原件的 64 位十六进制 SHA-256');
+  if (typeof original !== 'string' || !/^[0-9a-f]{64}$/.test(original)) refuse(path, original, '脑图原件的 64 位十六进制 SHA-256');
   return 'src:' + original;
 }
 
@@ -127,7 +129,7 @@ export function compileScopes(input: { report: unknown; scope?: ScopeFile; exclu
   const source = sourceOf(report), { cases: available, skipped } = compilable(report.cases);
   const every = new Set(available);
   const wanted = scope === undefined ? every : named(scope.cases, 'scope.cases', every, '这份脑图里可以编译的用例编号，每个只写一次');
-  const omitted = exclude === undefined || !exclude.length ? new Set<string>() : named(exclude, 'exclude', wanted, '范围里可以编译的用例编号，每个只写一次');
+  const omitted = exclude === undefined || !exclude.length ? new Set<string>() : named(exclude, 'exclude', wanted, '用例范围里可以编译的用例编号，每个只写一次');
   const cases = available.filter((id) => wanted.has(id) && !omitted.has(id));
   // Nothing to cut. The Hub refuses the same compile at the first open (no case it can take; an exclusion that leaves none), and the cut would have no first scope.
   if (!cases.length) return omitted.size ? refuse('exclude', exclude, '不把所选测试用例全部排除的列表') : refuse('report.cases', [], '含至少一条编号唯一、可以编译的测试用例的列表');

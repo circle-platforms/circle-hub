@@ -99,7 +99,7 @@ test('the source is the digest of the original bytes, the reader normalization i
   assert.equal(compileScopes({ report }).source, 'src:' + report.source_sha256);
   const normalized = { ...report, normalization: { before_sha256: original, after_sha256: report.source_sha256, transformations: [] } };
   assert.equal(compileScopes({ report: normalized }).source, 'src:' + original);
-  assert.throws(() => compileScopes({ report: { ...normalized, normalization: { before_sha256: 'A'.repeat(64) } } }), refused('report.source_sha256'));
+  assert.throws(() => compileScopes({ report: { ...normalized, normalization: { before_sha256: 'A'.repeat(64) } } }), refused('report.normalization.before_sha256', 'A'.repeat(64)));
   assert.throws(() => compileScopes({ report: { ...report, source_sha256: 'abc' } }), refused('report.source_sha256', 'abc'));
   assert.throws(() => compileScopes({ report: { ...report, schema: 'other@1' } }), refused('report', 'other@1'));
   assert.throws(() => compileScopes({ report: null }), refused('report'));
