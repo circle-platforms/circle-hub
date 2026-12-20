@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { JudgeCallError, tlsVerificationFailure } from './generated/skills/judge-tools/judgment/index.ts';
+import { JudgeCallError, plumbTransportFailure } from './generated/skills/judge-tools/judgment/index.ts';
 import { JevJudgeFailure, parsePlumbGateError, plumbCliFailure, plumbGateErrorResult } from './plumb-cli.ts';
 import { SYSEXITS } from './sysexits.ts';
 
@@ -28,11 +28,15 @@ test('a gate failure names its structured code in the last line and keeps the re
   assert.ok(plumb.stderr.split('\n')[0]!.includes('key_expired'), 'the words come first');
   const native = Object.assign(new Error('certificate rejected'), { code: 'SELF_SIGNED_CERT_IN_CHAIN' });
   for (const failure of [native, new TypeError('fetch failed', { cause: native })]) {
-    const certificate = plumbGateErrorResult(tlsVerificationFailure(failure), 'plumb');
+    const certificate = plumbGateErrorResult(plumbTransportFailure(failure), 'plumb');
     assert.deepEqual([certificate.code, code(certificate)], [SYSEXITS.EX_CONFIG, 'permission_denied']);
   }
-  const connection = new TypeError('fetch failed', { cause: Object.assign(new Error('connection refused'), { code: 'ECONNREFUSED' }) });
-  assert.equal(tlsVerificationFailure(connection), undefined);
+  for (const nativeCode of ['ECONNREFUSED', 'ERR_TLS_HANDSHAKE_TIMEOUT']) {
+    const connection = new TypeError('fetch failed', { cause: Object.assign(new Error('connection interrupted'), { code: nativeCode }) });
+    const outage = plumbGateErrorResult(plumbTransportFailure(connection), 'plumb');
+    assert.deepEqual([outage.code, code(outage)], [SYSEXITS.EX_UNAVAILABLE, 'temporarily_unavailable']);
+  }
+  assert.equal(plumbTransportFailure(Object.assign(new Error('unsupported protocol'), { code: 'ERR_TLS_INVALID_PROTOCOL_VERSION' })), undefined);
   assert.equal(code(plumbGateErrorResult(new JudgeCallError('invalid_parameters', '题目超出上限', '拆分题目', { status: 413 }), 'plumb')), 'invalid_parameters');
   assert.equal(parsePlumbGateError('参数无效：不是门禁的错误\n'), null);
 });
