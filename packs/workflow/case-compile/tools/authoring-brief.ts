@@ -2,7 +2,7 @@ import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index
 import { realpathSync } from 'node:fs';
 import { lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON, RECORDS_DIRECTORY,
+import { DEVICE_OUTPUT_NOT_LOCAL, PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON, RECORDS_DIRECTORY,
   authoringBrief,
   buildCompileBrief,
   canonicalPath,
@@ -194,7 +194,7 @@ export async function loadPriorDeviceHistory(directory: string, autoid: string, 
   const held = new Map<string, { rows: LocalCaseReturn[]; missing?: string }>();
   for (const entry of file.returns) {
     held.set(entry.run, entry.dir === null
-      ? { rows: [], missing: `Device outputs from this test execution were not downloaded locally${entry.reason ? `: ${entry.reason}` : ''}` }
+      ? { rows: [], missing: `${DEVICE_OUTPUT_NOT_LOCAL}${entry.reason ? `: ${entry.reason}` : ''}` }
       : await localCaseReturns(root, entry.dir, autoid));
   }
   return priorDeviceHistory(file, autoid, (run) => held.get(run) ?? { rows: [] }, PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON);

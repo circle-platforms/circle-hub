@@ -59,7 +59,7 @@ test('unmodified contracts allow an optional redacted credential without assigni
   assert.ok(!Object.hasOwn(draft.allowed.find(v => v.method === 'configure')!.parameters, 'auth_token'));
   assert.ok(draft.unopened.some((v: any) => v.method === 'credential'));
   const supplied = goodData(); supplied.steps[0].keywords.auth_token = 'synthetic-value';
-  // 这份测试合约还不是 runtime-contract@2。形状检查先报未核对，不会把旧合约上的凭据值判成 param_sensitive。
+  // This test contract is not yet runtime-contract@2. The shape check reports it unchecked first, and does not judge a credential value on the old contract as param_sensitive.
   const held = checkContractShape(subjectOf(supplied, { contractDoc: contract, profileDoc: profile }));
   assert.ok(held.some(outcome => outcome.verdict === 'inconc' && outcome.statement.includes('runtime-contract@2')));
   assert.ok(!held.some(outcome => outcome.code === 'case-compile.param_sensitive'));
@@ -73,7 +73,7 @@ test('optional ordinary parameters require either a role or an explicit never-su
   const allowed = profile.allowed.map(v => v.method === 'shell' ? { ...v, unsupplied: ['label'] } : v);
   assert.doesNotThrow(() => checkCoverage({ ...profile, allowed }, parsed.contract));
   const supplied = goodData(); supplied.steps[1].keywords.label = 'synthetic-value';
-  // 同上：旧合约未核对，到不了 param_unassigned。角色缺口仍由上面的 checkCoverage 拒绝。
+  // Same as above: the old contract is unchecked, so the check never reaches param_unassigned. A missing role is still refused by checkCoverage above.
   const held = checkContractShape(subjectOf(supplied, { contractDoc: contract, profileDoc: { ...profile, allowed } }));
   assert.ok(held.some(outcome => outcome.verdict === 'inconc' && outcome.statement.includes('runtime-contract@2')));
   assert.ok(!held.some(outcome => outcome.code === 'case-compile.param_unassigned'));

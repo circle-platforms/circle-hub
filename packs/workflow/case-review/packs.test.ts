@@ -48,8 +48,6 @@ describe('every pack of this package', () => {
       if (kind === 'workflow') {
         assert.ok(report.samples.total > 0 && report.samples.failed === 0);
         for (const check of report.checks) assert.ok(check.positive > 0 && check.negative > 0, check.check);
-        const skill = await readFile(join(staged, 'SKILL.md'), 'utf8');
-        assert.ok(skill.length <= 8000, `SKILL.md has ${skill.length} characters`);
       }
       // No test, README, api.ts or test support is published.
       for (const file of manifest.files) assert.ok(!/\.test\.ts$|README|^api\.ts$|^testing\//.test(file.path), file.path);

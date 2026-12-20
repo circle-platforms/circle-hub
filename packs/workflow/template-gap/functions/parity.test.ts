@@ -20,7 +20,7 @@ const ourTemplate = table('template-v3.json') as { categories: Category[] };
 describe('parity with case-review', () => {
   it('copies the categories of case-review template v3 unchanged except that every one is required', () => {
     assert.deepEqual(ourTemplate.categories, theirTemplate.categories);
-    // 类别对象不再写 required。六个测试类型的必选范围在 template-v3-coverage.json，不在类别上。
+    // A category object no longer says required. The required range of the six test types is in template-v3-coverage.json, not on the category.
     const theirCoverage = JSON.parse(readFileSync(new URL('../../case-review/tables/template-v3-coverage.json', import.meta.url), 'utf8')) as { required: { values: string[] } };
     assert.deepEqual(
       theirCoverage.required.values,
@@ -48,7 +48,7 @@ describe('parity with case-review', () => {
           if (category.count <= category.evidence.length) assert.deepEqual(own.evidence, [...category.evidence].sort().slice(0, MAX_EVIDENCE), category.id);
           else for (const id of own.evidence) assert.ok(theirs.items.some((item) => item.id === id), `${category.id}: ${id}`);
         }
-        // 未声明不算没有某类用例。两包在夹具未逐条声明类型时都不把未见类别写成缺失。
+        // Undeclared is not the same as having no case of a type. When the fixture has not declared a type on each case, neither pack writes an unseen category as missing.
         assert.deepEqual(mine.fields.missing, [], 'template-gap withholds absent categories while cases are unclassified');
         assert.deepEqual(coverage.missing, [], 'case-review withholds absent test types while cases are unclassified');
       });

@@ -44,11 +44,11 @@ const HOW_TO_BIND = { '说明还没有绑定': /绑定/, '说明在个人设置�
 
 // ------------------------------------------------------------------------------------------------------------------ S19-1
 
-// S19-1 还没绑定，就在企业微信里找机器人。
-// 目标：机器人只告诉他怎么绑定：扫码一次。别的不回答。
-// 今天（部分）：今天会回复「当前企业账号尚未绑定机器人或访问权限已停用，请联系管理员处理」。不告诉他怎么绑定。
-// 那句话是 Circle 一侧的适配器说的；Hub 一侧能写的是适配器从 Hub 拿到什么：Hub 的拒绝（403）带着的事实和下一步。
-// 决定 230 以后，绑定除了扫码，还可以在个人设置里填写机器人给的绑定码，所以回答说的是去个人设置绑定。
+// S19-1 He looks for the bot in 企业微信 before binding.
+// Target: the bot only tells him how to bind: scan once. It answers nothing else.
+// Today (partial): the reply is 「当前企业账号尚未绑定机器人或访问权限已停用，请联系管理员处理」. It does not tell him how to bind.
+// That sentence is spoken by the adapter on Circle's side. What the Hub side can write is what the adapter gets from the Hub: the Hub's refusal (403), with the fact and the next step.
+// After decision 230, binding is not only a scan. He can also enter the bind code the bot gives him in personal settings, so the answer says to bind there.
 
 test('S19-1 还没绑定，就在企业微信里找机器人：Hub 的回答（403）只说明怎么绑定——在 Hub 网页的个人设置里绑定；对方说的话没有转给机器人，也没有留下记录', SLOW, async (t) => {
   const { story, host, adapter } = await openWecomHub(t, { postgres });
@@ -101,9 +101,9 @@ test('S19-1 他在 Hub 网页上扫码绑定以后，同一个企业微信账号
 
 // ------------------------------------------------------------------------------------------------------------------ S19-2
 
-// S19-2 管理员还没有开通企业微信这个通道。
-// 目标：他在 Hub 网页上找不到扫码绑定的入口，页面说明要找管理员开通。（授权）
-// 今天（部分）：今天没开通时，成员的设置页上就没有「扫码绑定本人身份」这个按钮，页面也不说明原因。
+// S19-2 The administrator has not opened the 企业微信 channel.
+// Target: he cannot find the scan-to-bind entry on the Hub's web page, and the page says to ask an administrator to open it. (authorization)
+// Today (partial): when it is not open, the member's settings page has no 「扫码绑定本人身份」 button, and the page does not say why.
 
 test('S19-2 管理员还没有开通企业微信这个通道：成员的设置页上没有「扫码绑定本人身份」，页面说明要找管理员开通', SLOW, async (t) => {
   const { story } = await openWecomHub(t, { postgres });
@@ -149,13 +149,13 @@ test('S19-2 成员自己开通不了：普通成员用自己的令牌运行 circ
 
 // ------------------------------------------------------------------------------------------------------------------ S19-3
 
-// S19-3 在企业微信里让机器人编译。
-// 目标：和第 17 步一样，机器人在 192.0.2.90 上做。进度和结果发回企业微信。
-// 今天（不能）：同目标
-// Hub 一侧能写的：他在企业微信里说的话，转给宿主的活和他在 Circle 里让机器人做的一样（同一位成员、他自己的工作区、同样的限制、替他调用 Hub 的凭据），
-// 宿主在 Hub 这台机器上；宿主有进度和结果要说的时候，适配器依次从 Hub 拿到，发给他自己的企业微信账号，平台确认以后回执记在 Hub 上，一条一条都有。
-// 写不了的：宿主真的编译（宿主是 Circle 一侧的进程，这里的宿主是替身，进度和结果是它照着脚本说的）。第 17 步里的几种情况（他关掉电脑、排队、停下、问他问题），
-// Hub 一侧的部分，第 17 步和本文件的 S19-6 里写了；宿主怎么处理它们，Hub 一侧看不到。
+// S19-3 He asks the bot to compile in 企业微信.
+// Target: as in step 17, the bot does the work on 192.0.2.90. Progress and the result are sent back to 企业微信.
+// Today (does not hold): the same target.
+// What the Hub side can write: words he says in 企业微信 become the same work for the host as asking the bot in Circle (the same member, his own workspace, the same limits, a credential for calling the Hub as him).
+// The host is on the Hub's machine. When the host has progress or a result to say, the adapter takes them from the Hub in order, sends them to his own 企业微信 account, and after the platform confirms, the receipt is recorded on the Hub, one by one.
+// What cannot be written: the host actually compiling (the host is a Circle process; the host here is a stand-in, and the progress and result are what it says from the script). The cases in step 17 (he turns the computer off, the queue, stopping, a question for him),
+// on the Hub side, are written in step 17 and in S19-6 of this file. How the host handles them is not visible from the Hub side.
 
 test('S19-3 他在企业微信里让机器人编译，和第 17 步一样在 192.0.2.90 上做：转给宿主的活和他在 Circle 里让机器人做的一样，同一位成员、他自己的工作区（在 Hub 这台机器上）、同样的限制、一个替他调用 Hub 的凭据', SLOW, async (t) => {
   const { story, host, adapter } = await openSessionWecomHub(t, { postgres, packs: ['source-read'] });
@@ -220,13 +220,13 @@ test('S19-3 进度只发给他自己的企业微信账号：宿主把他的进�
 
 // ------------------------------------------------------------------------------------------------------------------ S19-4
 
-// S19-4 在企业微信里发文件给机器人（比如一张脑图）。
-// 目标：机器人收到，放进他的工作区，可以直接拿来编译。
-// 今天（部分）：今天能收文件，有大小和数量的限制；还不能拿来编译。
-// 收文件、放进他自己的空间、大小和数量的限制，已有测试断言了（hub/server/bot-channel.test.ts 的暂存、入站、配额；hub/server/bot-files.test.ts），这里不重写。
-// Hub 一侧能写的：适配器把他发来的文件放进 Hub 的暂存区，再报告这条消息；Hub 把文件放进他自己的空间和他的工作区，宿主在工作区里读得到，内容一字不差；
-// 他在 Circle 里让机器人编译这张脑图，直接引用就行，不用再传一遍；别的成员和管理员读不到、也引用不了。宿主真的拿它编译，是宿主（Circle 一侧）的事，
-// 这里的宿主是替身，它读工作区里的文件，不编译。
+// S19-4 He sends the bot a file in 企业微信 (a mind map, for example).
+// Target: the bot receives it, puts it in his workspace, and can compile from it directly.
+// Today (partial): files can be received, with limits on size and count. They cannot yet be compiled from.
+// Receiving a file, putting it in his own space, and the size and count limits are already asserted (staging, inbound and quota in hub/server/bot-channel.test.ts; hub/server/bot-files.test.ts) and are not rewritten here.
+// What the Hub side can write: the adapter puts the file he sent into the Hub's staging area, then reports the message. The Hub puts the file into his own space and his workspace. The host can read it in the workspace, byte for byte.
+// When he asks the bot in Circle to compile that mind map, a reference is enough; he does not send it again. Another member and an administrator cannot read it or refer to it. The host actually compiling from it is the host's (Circle's).
+// The host here is a stand-in. It reads the file in the workspace and does not compile.
 
 /** The mind map he sends in the chat, and what the adapter tells the Hub about it. */
 const MAP_BYTES = Buffer.from('synthetic mind map: 登录模块 / 支付模块');
@@ -291,9 +291,9 @@ test('S19-4 他在企业微信里发来的脑图只在他自己的空间里：�
 
 // ------------------------------------------------------------------------------------------------------------------ S19-5
 
-// S19-5 企业微信和 Circle 是不是同一个会话。
-// 目标：是同一个机器人、同一个会话。在企业微信里说的话，在 Circle 的「我的机器人」里也能看到，反过来也一样。
-// 今天（部分）：今天在企业微信里说的话，进的是他当前的这个会话，在 Circle 的「我的机器人」里能看到。反过来是不是也会发到企业微信，还没查清。
+// S19-5 Whether 企业微信 and Circle are the same session.
+// Target: the same bot and the same session. Words said in 企业微信 can also be seen in Circle's 「我的机器人」, and the other way round.
+// Today (partial): words said in 企业微信 enter his current session and can be seen in Circle's 「我的机器人」. Whether the other direction is also sent to 企业微信 has not been established.
 
 test('S19-5 企业微信和 Circle 是同一个机器人、同一个会话：他在企业微信里说的话，在 Circle 的「我的机器人」里读得到，机器人的回答也在同一个会话里（今天已有）', SLOW, async (t) => {
   const { story, host, adapter } = await openWecomHub(t, { postgres });
@@ -329,9 +329,9 @@ test('S19-5 另一个成员的企业微信账号说的话，进的是他自己�
   assert.equal(host.calls('inbound').at(-1)?.owner, b.member.user.id);
 });
 
-// S19-5 的反过来：他在 Circle 的「我的机器人」里说的话，在企业微信里也能看到。Hub 一侧能写的：他的 Circle 说一句话，Hub 转给宿主的时候写明他绑定的企业微信账号
-// （没有绑定的成员，写明没有）；宿主照这个，把这句话和机器人的回答排进要发给适配器的队里（宿主的这条规矩是它收到这个账号的原因，替身照做）；适配器依次从 Hub
-// 拿到，发给的是他自己的账号，平台确认以后回执记在 Hub 上。别的账号收不到，没有绑定的成员，话不会发到任何人的企业微信里。
+// The other direction of S19-5: words he says in Circle's 「我的机器人」 can also be seen in 企业微信. What the Hub side can write: when his Circle says a sentence, the Hub names his bound 企业微信 account as it hands the sentence to the host
+// (a member who is not bound is named as having none). The host, from that, queues the sentence and the bot's answer for the adapter (the host has this rule because it received the account; the stand-in follows it). The adapter takes them from the Hub in order
+// and sends them to his own account. After the platform confirms, the receipt is recorded on the Hub. No other account receives them. For a member who is not bound, the words are not sent to anyone's 企业微信.
 test('S19-5 他在 Circle 的「我的机器人」里说的话，在企业微信里也能看到：他说的话和机器人的回答，都发到他自己的企业微信账号，别的账号和没有绑定企业微信的成员收不到', SLOW, async (t) => {
   const { story, host, adapter } = await openSessionWecomHub(t, { postgres });
   await openChannel(story, adapter);
@@ -371,13 +371,11 @@ test('S19-5 他在 Circle 的「我的机器人」里说的话，在企业微信
 
 // ------------------------------------------------------------------------------------------------------------------ S19-6
 
-// S19-6 机器人需要他同意（手动审批时）。
-// 目标：在企业微信里问他，他回复同意或者不同意。
-// 今天（不能）：同目标
-// Hub 一侧能写的：手动审批时，宿主要做的事停下来问他，这条问话发到他的企业微信账号（适配器拿到）；他回复「同意」或「不同意」，适配器照回复告诉 Hub 他对哪一件事
-// 怎么答（「同意」「不同意」这两个词的意思由适配器读，Hub 收到的是他的账号和他的答案）；Hub 按这个账号找到他本人，把他的答案转给宿主，宿主收到才做或者不做。
-// 这个答案只能是他自己给的：别人的企业微信账号、没有绑定的账号、别的成员的 Circle 登录、管理员，都替他答不了；同一件事，他在 Circle 里先答了，企业微信里
-// 后来的不同答案不算数。写不了的：宿主真的执行命令、登录设备（宿主是 Circle 一侧的进程，这里的宿主是替身，它只记下它「做了」哪条命令）。
+// S19-6 The bot needs his consent (when approval is manual).
+// Target: it asks him in 企业微信, and he replies that he consents or that he does not.
+// Today (does not hold): the same target.
+// What the Hub side can write: under manual approval, what the host is about to do stops and asks him, and that question is sent to his 企业微信 account (the adapter receives it). He replies 「同意」 or 「不同意」, and the adapter tells the Hub, from the reply, which matter he answered
+// and how (the adapter reads what those two words mean; the Hub receives his account and his answer). The Hub finds him from that account and hands his answer to the host. The host acts, or does not, only after it receives that. The answer can only be his own: someone else's 企业微信 account, an unbound account, another member's Circle sign-in, and an administrator cannot answer for him. For the same matter, if he already answered in Circle, a later different answer in 企业微信 does not count. What cannot be written: the host actually running a command or signing in to a device (the host is a Circle process; the host here is a stand-in, and it only records which command it "did").
 
 const COMMAND = 'compile.sh --env 192.0.2.40';
 const ASK = 'approve-compile-1';
@@ -469,10 +467,10 @@ test('S19-6 手动审批时，同一件事他在 Circle 里先答了，企业微
   assert.deepEqual(asked.host.ran(asked.member.user.id), [COMMAND], '他的第一个答案算数，没有被改');
 });
 
-// S19-6 的另一半：审批设置是他定的，由 Hub 记着。机器人宿主不在的时候他把审批改成了手动，宿主回来并不知道。页面上写的是：手动审批时，机器人需要他同意的事，在企业微信里问他。
-// 所以宿主回来以后，他在企业微信里让机器人做要同意的事，机器人也要先问他，不能因为宿主不知道他改过设置，就按它自己的默认替他同意。Circle 里发话的那一路，已有测试断言了
-// （step-17 的「他在机器人宿主不在的时候把审批改成手动」）；这里是从企业微信来的那一路，同一个场景里另一个成员在 Circle 里说同样的话，作对照。宿主是替身：它只在 Hub 告诉它手动的时候
-// 才问他，没有告诉它的话，它按它自己的默认（自动）做。
+// The other half of S19-6: the approval setting is his, and the Hub remembers it. He changes approval to manual while the bot host is away, and the host does not know that when it comes back. The page says that, under manual approval, something the bot needs his consent for is asked in 企业微信.
+// So after the host comes back, when he asks the bot in 企业微信 to do something that needs consent, the bot still asks him first. It must not consent for him on its own default just because it did not know he changed the setting. The path that speaks from Circle is already asserted
+// (step 17, changing approval to manual while the bot host is away). This is the path that comes from 企业微信. In the same scene another member says the same words in Circle, as the comparison. The host is a stand-in: it asks him only when the Hub tells it the setting is manual.
+// If it is not told, it acts on its own default (automatic).
 
 /**
  * He opens the bot page (the approval is automatic), the bot host goes away, he may then set the approval to manual, and the host comes back
@@ -532,8 +530,8 @@ test('S19-6 他没有改过审批设置（默认自动）：他在企业微信�
   assert.ok(sent.some((delivery) => delivery.subject === 'wecom-user-a' && delivery.text.includes('帮我编译这张脑图')), '机器人的回答发回他的企业微信：' + JSON.stringify(sent.map((delivery) => delivery.text)));
 });
 
-// S19-6 的另一半：他在企业微信里回复了同意，这个答案却没有送到机器人（宿主这时不在）。机器人没有收到同意，就不能做；他得到的要是没做成，不是做成了；问他的话还在会话里，
-// 宿主回来以后他再回复一次，机器人才做，只做一次。页面没有写他能不能改答案，也没有写同一个答案送两次怎么办，这里不测这两件事。
+// The other half of S19-6: he replies in 企业微信 that he consents, but the answer does not reach the bot (the host is away). The bot did not receive consent, so it cannot act. What he gets must be that it was not done, not that it was. The question stays in the session.
+// After the host comes back he replies once more, and only then does the bot act, once. The page does not say whether he can change an answer, or what sending the same answer twice does, so those two are not tested here.
 
 test('S19-6 他在企业微信里回复了同意，但这个答案没有送到机器人（宿主这时不在）：企业微信一侧得到的不是成功，机器人没有做；宿主回来以后他再回复同意，机器人才做，只做一次，问他的话还在会话里', SLOW, async (t) => {
   const asked = await askedInManualMode(t);
@@ -550,7 +548,7 @@ test('S19-6 他在企业微信里回复了同意，但这个答案没有送到�
   assert.equal(asked.host.handed('decide').length, 1, '宿主只收到一次他的答案');
 });
 
-// S19-6 的另一半：审批设置和同意都是他本人定的，设置在机器人页里设（第 17 步）。企业微信这一路的消息，是适配器照他说的话转给 Hub 的，里面夹带别的字段，不能替他改设置，也不能替他同意。
+// The other half of S19-6: the approval setting and the consent are both his own. The setting is made on the bot page (step 17). A message on the 企业微信 path is what the adapter hands the Hub from his words. Extra fields carried in it cannot change the setting for him, and cannot consent for him.
 test('S19-6 企业微信这一路改不了他定的审批，也替他同意不了：消息里夹带「自动」「同意」的字段，被拒绝或不起作用，他定的手动还在，问他的事还在等他，机器人没有做（授权）', SLOW, async (t) => {
   const asked = await askedInManualMode(t);
   const { story, adapter, host, member, circle, conversation } = asked;
@@ -573,9 +571,9 @@ test('S19-6 企业微信这一路改不了他定的审批，也替他同意不�
 
 // ------------------------------------------------------------------------------------------------------------------ S19-7
 
-// S19-7 他离职，或者换了企业微信账号。
-// 目标：管理员解除绑定。解除以后，这个企业微信账号再找机器人，就不回答了。（授权）
-// 今天（能）：同目标
+// S19-7 He leaves, or he changes his 企业微信 account.
+// Target: an administrator unbinds it. After that, this 企业微信 account gets no answer when it looks for the bot again. (authorization)
+// Today (holds): the same.
 
 /** The channel's door as the platform's adapter uses it for one account: asked if it is bound, and what it says. */
 async function answers(story: Parameters<typeof channelCall>[0], adapter: Parameters<typeof channelCall>[1], subject: string, text: string) {
@@ -637,10 +635,10 @@ test('S19-7 只有管理员能解除：普通成员提交解除别人绑定的�
 
 // ------------------------------------------------------------------------------------------------------------------ S19-8
 
-// S19-8 有人在群里 @ 机器人。
-// 目标：不回答。机器人只在一对一的聊天里工作。
-// 今天（能）：同目标
-// 群里的消息先到平台的适配器（Circle 一侧），由它决定不转给 Hub；Hub 一侧通道入口的消息里根本没有群的位置：带群聊信息的入站消息被当作格式不对拒绝，不会转给机器人。
+// S19-8 Someone mentions the bot in a group.
+// Target: it does not answer. The bot works only in a one-to-one chat.
+// Today (holds): the same.
+// A group message reaches the platform's adapter first (Circle's side), and the adapter decides not to hand it to the Hub. On the Hub side the channel entry has no place for a group: an inbound message that carries group-chat information is refused as the wrong shape and is not handed to the bot.
 
 test('S19-8 有人在群里 @ 机器人：通道入口只认一对一的聊天，带群聊信息的入站消息被拒绝（400），机器人宿主一条也没收到（今天已有）', SLOW, async (t) => {
   const { story, host, adapter } = await openWecomHub(t, { postgres });
@@ -658,9 +656,9 @@ test('S19-8 有人在群里 @ 机器人：通道入口只认一对一的聊天�
 
 // ------------------------------------------------------------------------------------------------------------------ S19-9
 
-// S19-9 企业微信里还没有建好应用和机器人。
-// 目标：这一步要企业微信的管理员先做：建一个扫码用的应用和一个机器人，把参数给 Hub 的管理员。（外部系统）
-// 今天（能）：同目标
-// 建应用和机器人是企业微信管理员在企业微信里做的事，这里写不了。Hub 一侧：参数给了 Hub 的管理员以后，填在哪里，
-// 已有测试断言了（hub/server/cli-admin.test.ts 对控制台机器人页上租户标识、登录应用标识、登录应用密钥、机器人标识、通道机器人密钥的检查）；
-// 没填的时候成员的设置页上没有扫码入口，见 S19-2。
+// S19-9 The application and the bot have not been created in 企业微信 yet.
+// Target: a 企业微信 administrator does this first: create an application for the scan and a bot, and give the parameters to the Hub's administrator. (an external system)
+// Today (holds): the same.
+// Creating the application and the bot is what a 企业微信 administrator does inside 企业微信. This test cannot write that. On the Hub side, where the parameters go after they are given to the Hub's administrator
+// is already asserted (hub/server/cli-admin.test.ts checks the tenant id, the sign-in application id, the sign-in application key, the bot id and the channel bot key on the console's bot page).
+// While they are not filled in, the member's settings page has no scan entry. See S19-2.

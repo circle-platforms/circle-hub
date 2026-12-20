@@ -134,10 +134,10 @@ test('S08-1 Circle 载入 Hub 自带的文档技能，查到确认再回答：�
   const doc = await loadHubDoc(member);
   assert.deepEqual(
     lacks(doc.entry, {
-      '回答前先读文档': /先[^。\n]{0,40}(读|查)/,
-      '用 get_nodes 读文档': /get_nodes/,
-      '文档里没有写的直说没有写': /没有记载|未记载|没有写|没写|未写明/,
-      '不编': /(不得|不要|严禁|禁止|不能)[^。\n]{0,12}(编造|编|猜测|杜撰)/,
+      '回答前先读文档': /Read before answering[\s\S]{0,500}verbatim[\s\S]{0,300}training memory/,
+      '用 get_nodes 读文档': /call `get_nodes`[\s\S]{0,240}references\/[A-Za-z0-9._-]+\.md/,
+      '文档里没有写的直说没有写': /随身文档未记载该项/,
+      '不编': /(invent|fabricate)[\s\S]{0,500}guess/,
     }),
     [],
     '技能的说明没有要求这些。Circle 读到的说明：\n' + doc.entry,

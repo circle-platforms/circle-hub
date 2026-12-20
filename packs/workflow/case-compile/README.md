@@ -22,7 +22,7 @@
 
 默认用 Plumb。选 `--judge jev` 或 `--judge model` 时由 `open-compile.ts` 冻结到 `open-compile.json` 和 `pipeline.json`，整批后续运行沿用。需要密钥的工具（`open-compile.ts`、`pipeline.ts` 的 `resume`/`next`/`rework`/`reopen`）从标准输入按声明读取三行（`%HUB_TOKEN%`、`%PLUMB_API_KEY%`、`%JEV_API_KEY%`）。`delivery_report.md` 开头与 `reply` 写明判断方式。
 
-- **Jev**（`--judge jev`）：使用包内嵌 `judge-tools`（配 `run-tools/http-resilience`）直接请求 TypeSafe（`jev-noul@command-v1`、`jev-choice@fidelity-v1`），预算 `32768` 估算 token；所有结论均属未确认且落 `review` 区（场景保真另存 `*.jev-review.json` 交 `case-fidelity:fidelity-auditor` 盲审，答案摘要缓存在 `*.answers.jsonl` 避免重复计费，拒答记 `jev_no_opinion`）。`Jev` 连续 5 次未答（每次至少间隔 1 分钟）停下等待 `pipeline.ts retry`。
+- **Jev**（`--judge jev`）：使用包内嵌 `judge-tools`（配 `run-tools/http-resilience`）直接请求 TypeSafe（`jev-noul@command-v1`、`jev-choice@fidelity-v2`），预算 `32768` 估算 token；所有结论均属未确认且落 `review` 区（场景保真另存 `*.jev-review.json` 交 `case-fidelity:fidelity-auditor` 盲审，答案摘要缓存在 `*.answers.jsonl` 避免重复计费，拒答记 `jev_no_opinion`）。`Jev` 连续 5 次未答（每次至少间隔 1 分钟）停下等待 `pipeline.ts retry`。
 - **model**（`--judge model`）：命令验证仅做命令树程序检查（`--tree-only`），未覆盖步骤标未知；场景保真直接经 `case-fidelity:fidelity-auditor` 盲审（独立性弱于 Plumb）。
 
 ## 编排：compile-flow

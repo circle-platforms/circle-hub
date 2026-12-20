@@ -34,9 +34,9 @@ export function readFileName(line: string): string {
 
 export function deviceReadNote(device: string, reads: ReadonlyArray<{ line: string; file: string; lines?: number }>, coming: ReadonlyArray<{ line: string; file: string }> = []): string | undefined {
   if (!reads.length && !coming.length) return undefined;
-  const read = reads.map((row) => `“${row.line}”在 ${row.file}${row.lines === undefined ? '' : `（${row.lines} 行）`}`);
-  const asked = coming.map((row) => `“${row.line}”读到后在 ${row.file}`);
-  return `供参考：设备 ${device} 对本条简报里这些只读命令的输出，${[...read, ...asked].join('，')}${asked.length ? '；刚发出读取的，稍后没有这个文件就是没读成' : ''}。读的时候设备上没有用例的配置；这些输出只说明写法和排版，不是预期结果值的依据`;
+  const read = reads.map((row) => `"${row.line}" is in ${row.file}${row.lines === undefined ? '' : ` (${row.lines} ${row.lines === 1 ? 'line' : 'lines'})`}`);
+  const asked = coming.map((row) => `"${row.line}" will be in ${row.file} after the read`);
+  return `For reference: device ${device} output for these read-only commands in this brief, ${[...read, ...asked].join(', ')}${asked.length ? '; a read just sent has no file yet when it did not succeed' : ''}. The device had none of this case's configuration when it was read. The output shows only form and layout. It is not the basis of an expected result value`;
 }
 
 export function hostReadNote(

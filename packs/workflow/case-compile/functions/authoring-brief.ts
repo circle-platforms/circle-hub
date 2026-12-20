@@ -703,6 +703,7 @@ export const PRIOR_DEVICE_HISTORY_DISCLAIMER =
   'Prior test-execution records for this same test case: verbatim device outputs from earlier plans on earlier builds; they show only how the device responded then and are not authoritative for current expected values.';
 export const PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON =
   'history.json is absent from the run directory: prior test-execution records were not fetched from Hub when downloading this run.';
+export const DEVICE_OUTPUT_NOT_LOCAL = 'Device outputs from this test execution were not downloaded locally';
 const priorVerdictLabel = (verdict: string): string => (VERDICT as readonly string[]).includes(verdict) ? ` (${labelOf('verdict', verdict as Verdict)})` : '';
 export const PREREQ_SCAN_REASON =
   'No prerequisites were extracted from recomposition or the product catalog; this does not prove none exist. Check same-build excerpts and cmd-lookup.ts prerequisites/examples before authoring (don\'t read or search raw knowledge/*.txt).';
@@ -1364,7 +1365,7 @@ export function renderPriorDeviceHistoryLines(priorHistory: CompileBriefV1['prio
       const folder = folderOf(entry.sessions[0]!), together = entry.sessions.every((p) => folderOf(p) === folder);
       parts.push(together ? `${entry.sessions.length} session file(s) in ${folder}: ${entry.sessions.map(nameOf).join(', ')}` : `sessions ${entry.sessions.join(', ')}`);
     }
-    if (!entry.log && !entry.sessions.length) parts.push(entry.files_missing ?? 'device outputs from this run were not downloaded locally');
+    if (!entry.log && !entry.sessions.length) parts.push(entry.files_missing ?? DEVICE_OUTPUT_NOT_LOCAL);
     if (entry.device_commands !== null) parts.push(`${entry.device_commands} device command(s) issued in session (full text in log and sessions)`);
     if (entry.execution_refused.total > 0) parts.push(`${entry.execution_refused.total} execution refusal(s)${entry.execution_refused.total > entry.execution_refused.shown.length ? ` (first ${entry.execution_refused.shown.length} shown)` : ''}: ${entry.execution_refused.shown.map((r) => `"${r.command}" -> "${r.reply}"`).join('; ')}`);
     if (entry.syntax_rejected.total > 0) parts.push(`${entry.syntax_rejected.total} syntax rejection(s)${entry.syntax_rejected.total > entry.syntax_rejected.shown.length ? ` (first ${entry.syntax_rejected.shown.length} shown)` : ''}: ${entry.syntax_rejected.shown.map((r) => `"${r.command}"${r.token ? ` (at ${r.token})` : ''}`).join('; ')}`);

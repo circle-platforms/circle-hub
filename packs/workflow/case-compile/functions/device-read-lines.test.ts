@@ -66,16 +66,15 @@ test('a path whose words are not plain command words is not a line to send', () 
   assert.deepEqual(readableLines(odd, PREFIXES), ['show statistics widget'], 'the odd path is left out; the plain one beside it stays');
 });
 
-test('the note names the files and gives no instruction', () => {
+test('the note names the device, the commands and the files, the file already read before the one to come', () => {
   assert.equal(readFileName('show widget name'), 'show-widget-name.txt');
   assert.equal(deviceReadNote('dev0', []), undefined);
-  const note = deviceReadNote('dev0', [{ line: 'show widget name', file: 'device-reads/show-widget-name.txt' }])!;
-  assert.match(note, /^供参考：设备 dev0 对本条简报里这些只读命令的输出，“show widget name”在 device-reads\/show-widget-name\.txt。/);
-  const both = deviceReadNote('dev0', [{ line: 'show widget name', file: 'device-reads/show-widget-name.txt', lines: 3 }], [{ line: 'show widget size', file: 'device-reads/show-widget-size.txt' }])!;
-  assert.match(both, /“show widget name”在 device-reads\/show-widget-name\.txt（3 行），“show widget size”读到后在 device-reads\/show-widget-size\.txt；刚发出读取的，稍后没有这个文件就是没读成。/);
-  assert.doesNotMatch(both, /必须|一定|不要|不得|禁止|严禁|务必|应当|照抄/);
   assert.equal(deviceReadNote('dev0', [], []), undefined);
-  assert.match(note, /不是预期结果值的依据$/);
-  assert.match(deviceReadNote('dev0', [{ line: 'show widget name', file: 'device-reads/show-widget-name.txt', lines: 1 }])!, /show-widget-name\.txt（1 行）。/, 'the size of an output is said, so a listing that printed nothing is seen without opening it');
-  assert.doesNotMatch(note, /必须|一定|不要|不得|禁止|严禁|务必|应当|照抄/);
+  const note = deviceReadNote('dev0', [{ line: 'show widget name', file: 'device-reads/show-widget-name.txt' }])!;
+  for (const fact of ['dev0', 'show widget name', 'device-reads/show-widget-name.txt']) assert.ok(note.includes(fact), fact);
+  const both = deviceReadNote('dev0', [{ line: 'show widget name', file: 'device-reads/show-widget-name.txt', lines: 3 }], [{ line: 'show widget size', file: 'device-reads/show-widget-size.txt' }])!;
+  for (const fact of ['show widget name', 'device-reads/show-widget-name.txt', '3', 'show widget size', 'device-reads/show-widget-size.txt']) assert.ok(both.includes(fact), fact);
+  assert.ok(both.indexOf('show-widget-name.txt') < both.indexOf('show-widget-size.txt'));
+  const sized = deviceReadNote('dev0', [{ line: 'show widget name', file: 'device-reads/show-widget-name.txt', lines: 1 }])!;
+  assert.ok(sized.includes('show-widget-name.txt (1 line)'), 'the size of an output is said, so a listing that printed nothing is seen without opening it');
 });

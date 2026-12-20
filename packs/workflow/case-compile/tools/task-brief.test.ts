@@ -1126,7 +1126,7 @@ test('--run means one thing in task-brief.ts and cmd-lookup.ts: the run director
     assert.ok((await buildTaskBrief({ ...given, runDir: 'plan-run' })).includes('Look up runner contract methods and block kinds offline'));
     let out = '', err = '';
     assert.equal(await lookupMain(['--run', 'plan-run', '--param', 'orbit beacon add'], { out: (text) => { out += text; }, err: (text) => { err += text; }, cwd: workDir }), 0, err);
-    assert.match(out, /^# Command: orbit beacon add/);
+    assert.match(out, /^· Ref tree:\S+\/commands\/orbit\/beacon\/add@/m, 'the lookup found the command in this run directory');
 
     const refused = await buildTaskBrief({ ...given, runDir: 'plan-run/run.json' }).then(() => null, (error: unknown) => error);
     assert.ok(refused instanceof CallFailure && /^--run plan-run\/run\.json 不是普通目录/.test(refused.fact), String(refused));

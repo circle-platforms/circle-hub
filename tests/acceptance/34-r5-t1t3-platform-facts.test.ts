@@ -1,10 +1,10 @@
 // Acceptance test 34: T2 Platform Facts (平台事实)
 // Covers:
-// - T2-1 用例定位 (case-location): 正常定位提取产品、版本线、发布火车、模块、构建候选，反例声明冲突
-// - T2-2 按编号读原件 (source-read): 读各类系统路由原件、检验原件引用、反例编号不存在/路由未声明/空输入
-// - T2-3 缺陷转用例 (defect-to-case): 启动运行对账缺陷修复与索引
-// - T2-4 追溯矩阵 (traceability) & T2-5 需求追溯矩阵 (story-traceability): 缺陷用例对账与需求命中
-// - T2-6 质量看板 (quality-board): 指标分组统计与阈值越界提示档
+// - T2-1 case location (case-location): a normal location yields product, version line, release train, module and build candidates; the counterexample is a declared conflict
+// - T2-2 read an original by id (source-read): read originals on each system route, check the reference, and refuse a missing id, an undeclared route and an empty input
+// - T2-3 defect to case (defect-to-case): a run reconciles a defect fix with the index
+// - T2-4 traceability and T2-5 story traceability: reconcile defect cases, and a requirement hit
+// - T2-6 quality board (quality-board): grouped metrics, and a notice when a threshold is crossed
 //
 // Synthetic fixtures only: product FAMX/FAMY (two-name) and lumen-api (one-name).
 import assert from 'node:assert/strict';
@@ -34,8 +34,8 @@ after(async () => {
   await postgres?.stop().catch(() => undefined);
 });
 
-describe('T2 平台事实端到端验收', () => {
-  describe('T2-1 用例定位 (case-location)', () => {
+describe("T2 end-to-end acceptance of platform facts", () => {
+  describe("T2-1 locating a case (case-location)", () => {
     it('locates mind map document into product line, version, train, module, and build candidates', async () => {
       const res = await client.call('start_run', {
         pack: 'case-location',
@@ -101,7 +101,7 @@ describe('T2 平台事实端到端验收', () => {
     });
   });
 
-  describe('T2-2 按编号读原件 (source-read)', () => {
+  describe("T2-2 reading the original by its id (source-read)", () => {
     it('reads external objects across systems, returns original references src:<sha256>, and supports get_nodes retrieval', async () => {
       const res = await client.call('start_run', {
         pack: 'source-read',
@@ -166,7 +166,7 @@ describe('T2 平台事实端到端验收', () => {
     });
   });
 
-  describe('T2-3 缺陷转用例 (defect-to-case)', () => {
+  describe("T2-3 a defect becomes a case (defect-to-case)", () => {
     it('counter-example: missing repair notes / fix field exits with named clarification request', async () => {
       // plm:bug:31057 has no configured repair_notes/fix_field, which verifies the missing fix notes exit
       const res = await client.call('start_run', {
@@ -186,7 +186,7 @@ describe('T2 平台事实端到端验收', () => {
     });
   });
 
-  describe('T2-4 & T2-5 追溯矩阵 (traceability & story-traceability)', () => {
+  describe("T2-4 and T2-5 traceability matrices (traceability and story-traceability)", () => {
     it('counter-example T2-4: traceability rejects when build defect index has no fixed defects', async () => {
       const res = await client.call('start_run', {
         pack: 'traceability',
@@ -219,7 +219,7 @@ describe('T2 平台事实端到端验收', () => {
     });
   });
 
-  describe('T2-6 质量看板 (quality-board)', () => {
+  describe("T2-6 the quality board (quality-board)", () => {
     it('executes quality-board with facets and placement inputs, reporting remedy when build root has no case entries', async () => {
       const res = await client.call('start_run', {
         pack: 'quality-board',

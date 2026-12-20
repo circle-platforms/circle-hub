@@ -13,7 +13,7 @@ address_bindings: object — Name each test-environment address used in the plan
     same_subnet_as: string (non-empty) — Key of another address binding: choose an address on the same subnet
     exclude_seats: array of string (non-empty) — Exclude these inventory device names from selection
     literal: string (non-empty) — Required when role is custom: literal address (the only place non-inventory addresses can appear)
-    author_case_literal: string (non-empty) — Author's original address from the test case replaced by this binding; setting it records a replacement entry from the author literal to the chosen address
+    author_case_literal: string (non-empty) — Author's original address from the test case that this binding stands for. A replacement entry from the author literal to the chosen address is recorded only when the chosen address differs and a command parameter or keyword uses this binding; a binding that no command parameter uses is not recorded in replacements
     service: object — Optional when role is backend_server: restrict selection to the registered service (proto and port) in the test-environment inventory; rejected if no address or multiple distinct addresses match:
       proto*: "tcp" | "udp" — Service transport protocol
       port*: integer (1..65535) — Service port

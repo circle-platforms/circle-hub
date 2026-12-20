@@ -130,7 +130,7 @@ export async function openWorld(options: WorldOptions = {}): Promise<World> {
   }
 }
 
-// ---------------------------------------------------------------- the 发布 pages: uploading a pack folder
+// ---------------------------------------------------------------- the publish pages: uploading a pack folder
 
 const BOUNDARY = 'synthetic-story-boundary-27182';
 const csrfOf = (body: string): string => /name="csrf" value="([^"]+)"/.exec(body)?.[1] ?? '';

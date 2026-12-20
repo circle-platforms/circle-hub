@@ -187,7 +187,7 @@ describe('commandDiff', () => {
     assert.ok(!diff.modified.includes('/commands/ping/ping'));
     assert.ok(!diff.modified.includes('/commands/ping/status'));
   });
-  test('重载只换顺序不算修改', () => {
+  test("a reload that only reorders is not a modification", () => {
     const reorderEarlier = `<commands>
       <menu name="m">
         <item name="x">

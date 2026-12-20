@@ -29,9 +29,9 @@ import { loadBundle, writeBundle, type Bundle, type BundleRole } from './support
 import { loadThroughConsole, openWorld, uploadPackToConsole, visibleText, type Cli, type World } from './support/s05-14/world.ts';
 
 let world: World;
-/** 管理员甲: loads packs. */
+/** Administrator A loads packs. */
 let adminA: TestUser;
-/** 管理员乙: another administrator. */
+/** Administrator B, another administrator. */
 let adminB: TestUser;
 /** A member who compiles: starts runs of the packs and may leave them unfinished. */
 let compiler: TestUser;

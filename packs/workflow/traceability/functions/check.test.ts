@@ -147,7 +147,7 @@ describe('traceOutcomes', () => {
   });
 
   describe('top five cases statement in pass outcome', () => {
-    it('1 个用例：列出该用例，不写另有', () => {
+    it("one case: that case is listed, and 另有 is not written", () => {
       const defect = defectEntry({ bug: '7021' });
       const kase = caseEntry({ defects: ['7021'], document: '24001', case: 'C-1', title: '单用例测试' });
       const outcome = byItem(traceOutcomes(subjectOf([defect], [kase])), '7021');
@@ -155,7 +155,7 @@ describe('traceOutcomes', () => {
       assert.equal(outcome.statement, '缺陷 7021（发布说明：已修复；缺陷系统：未知（缺陷系统不明，不按编号查 PLM））：1 个已索引用例追溯：24001:C-1 单用例测试');
     });
 
-    it('恰好 5 个用例：列出全部 5 个，不写另有', () => {
+    it("exactly 5 cases: all 5 are listed, and 另有 is not written", () => {
       const defect = defectEntry({ bug: '7022' });
       const cases = [1, 2, 3, 4, 5].map((i) =>
         caseEntry({ defects: ['7022'], document: '24001', case: `C-${i}`, title: `用例 ${i}` }),
@@ -168,7 +168,7 @@ describe('traceOutcomes', () => {
       );
     });
 
-    it('6 个用例：列出前 5 个，末尾写另有 1 个', () => {
+    it("6 cases: the first 5 are listed, and the line ends with 另有 1 个", () => {
       const defect = defectEntry({ bug: '7023' });
       const cases = [1, 2, 3, 4, 5, 6].map((i) =>
         caseEntry({ defects: ['7023'], document: '24001', case: `C-${i}`, title: `用例 ${i}` }),
@@ -181,7 +181,7 @@ describe('traceOutcomes', () => {
       );
     });
 
-    it('标题很长被截短：超过 30 个字符的标题截短到 30 个字符（含省略号）', () => {
+    it("a long title is cut: a title over 30 characters is cut to 30 characters, including the ellipsis", () => {
       const defect = defectEntry({ bug: '7024' });
       const longTitle = '一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十超出部分';
       const kase = caseEntry({ defects: ['7024'], document: '24001', case: 'C-long', title: longTitle });
@@ -193,7 +193,7 @@ describe('traceOutcomes', () => {
       );
     });
 
-    it('顺序：文档号按数值从小到大，同一文档里按用例号字符串升序', () => {
+    it("order: document numbers ascend numerically, and case ids in one document ascend as strings", () => {
       const defect = defectEntry({ bug: '7025' });
       const cases = [
         caseEntry({ defects: ['7025'], document: '24002', case: 'B', title: '文档24002的B' }),

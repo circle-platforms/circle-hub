@@ -30,7 +30,7 @@ function shown(answer: string): Shown[] {
     const body: string[] = [];
     let j = i + 1;
     for (; j < lines.length && !lines[j]!.startsWith('· Ref ') && !lines[j]!.startsWith('# '); j++) body.push(lines[j]!);
-    found.push({ reference: h[1]!, statement: body.join('\n'), source: h[2] ?? null, lines: h[3] ?? null, node, partial: (lines[j] ?? '').startsWith('# (Excerpt:') });
+    found.push({ reference: h[1]!, statement: body.join('\n'), source: h[2] ?? null, lines: h[3] ?? null, node, partial: body.join('\n') !== fixture.statements.get(h[1]!) });
   }
   return found;
 }
@@ -57,6 +57,9 @@ test('heads lists command heads in tree order, self-commands first, respects bou
   assert.equal(bulkQa.bounds.truncated, true);
   assert.deepEqual(bulkQa.bounds.notes, [`heads 60/${BULK}`]);
   noLine(bulk, 'orbit bulk w64 <arg1:string>');
+  assert.ok(BULK > LOOKUP_BOUNDS.heads);
+  assert.equal(lookupCommandQa(source, { mode: 'heads', query: 'orbit bulk' }).bounds.truncated, true);
+  assert.equal(lookupCommandQa(source, { mode: 'heads', query: 'orbit beacon' }).bounds.truncated, false);
   const miss = lookupHeads(source, 'orbit becon');
   assert.match(miss, /^# Not in command tree: orbit becon\.$/m);
   assert.match(miss, /^# Next words under orbit \(6\): beacon, bulk, link, probe, report, sync\.$/m);
@@ -222,7 +225,9 @@ test('verifyCommands and lookupCommandQa validate grammar, value_domains, read_o
 test('08-7 dual-track answers strip inline provenance tags for members and disclose zero-hit searches explicitly', () => {
   const srcRef = `src:${'a'.repeat(64)}/doc@1/n/1`;
   const treeRef = `tree:${'b'.repeat(64)}/manual/section@${'c'.repeat(64)}`;
-  const cleaned = stripInlineProvenanceTags(`设置命令如下 [src:${'a'.repeat(64)}/doc@1]：\n· Ref ${treeRef}\norbit link on [${'rec'.padEnd(3)}:${'d'.repeat(64)}]\n# OK: orbit link on\n  path: /commands/orbit/link/on; undo: none (read-only); refs: ${treeRef}\n# 检查通过：orbit link on\n  路径：/commands/orbit/link/on；只读无需撤销命令；引用：${treeRef}\n`);
+  const report = formatVerifyReport(verifyCommands(source, ['orbit beacon add "b1" fast 3', 'show orbit beacon']));
+  assert.ok(report.includes('tree:'), report);
+  const cleaned = stripInlineProvenanceTags(`设置命令如下 [src:${'a'.repeat(64)}/doc@1]：\n· Ref ${treeRef}\norbit link on [${'rec'.padEnd(3)}:${'d'.repeat(64)}]\n${report}# 检查通过：orbit link on\n  路径：/commands/orbit/link/on；只读无需撤销命令；引用：${treeRef}\n`);
   assert.ok(!cleaned.includes('src:'), cleaned);
   assert.ok(!cleaned.includes('tree:'), cleaned);
   assert.ok(!cleaned.includes('rec:'), cleaned);

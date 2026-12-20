@@ -54,9 +54,9 @@ async function twoComputers(story: StoryHub, member: TestUser): Promise<{ macboo
 
 // ------------------------------------------------------------------------------------------------------------------ S18-1
 
-// S18-1 两台电脑同时开着。
-// 目标：看到的是同一个会话。一边说的话，另一边马上出现。
-// 今天（能）：两台电脑进的是同一个机器人会话。一边说的话，另一边大约 1 秒内出现。
+// S18-1 Two computers are open at once.
+// Target: they see the same session. What is said on one appears on the other at once.
+// Today (holds): both computers enter the same bot session. What is said on one appears on the other within about a second.
 
 test('S18-1 两台电脑同时开着：打开机器人看到的是同一个会话（会话编号相同），Hub 转给宿主的都是同一位成员（今天已有）', SLOW, async (t) => {
   const { story, host } = await openBotHub(t, { postgres });
@@ -91,9 +91,9 @@ test('S18-1 一边说的话，另一边马上出现：电脑甲说一句，电�
 
 // ------------------------------------------------------------------------------------------------------------------ S18-2
 
-// S18-2 新电脑第一次登录。
-// 目标：连上 Hub 就看到机器人和以前所有的会话，不用搬数据。
-// 今天（部分）：登录时同意使用机器人，就能看到机器人和当前这个会话的全部记录。更早的旧会话没有入口。
+// S18-2 A new computer signs in for the first time.
+// Target: connecting to the Hub shows the bot and every earlier session, with nothing to copy across.
+// Today (partial): consenting to the bot at sign-in shows the bot and the whole record of the current session. Older sessions have no entry.
 
 test('S18-2 新电脑第一次登录：连上 Hub 就看到机器人和当前这个会话的全部记录，包括别的电脑上说过的话和机器人中途的提示，不用搬数据（今天已有）', SLOW, async (t) => {
   const { story, host } = await openBotHub(t, { postgres });
@@ -117,9 +117,9 @@ test('S18-2 新电脑第一次登录：连上 Hub 就看到机器人和当前这
   assert.ok(all.body.messages.length >= 5, '两句话、各自的回答和一条进度：' + all.text);
 });
 
-// S18-2 的另一半：更早的旧会话。他在别的电脑上做过的会话（本地 Circle 里的和机器人里的）同步在 Hub 上；新电脑登录以后什么也不用搬，列表里就有。
-// 会话在 Hub 上是加密的，密钥只有他的电脑有。新电脑怎么拿到密钥，页面上没有写，这里不检查：测试里新电脑用同一个密钥，只检查 Hub 给它的
-// 是不是同步上来的原样，解密以后是不是每一句都在。
+// The other half of S18-2: older sessions. Sessions he had on another computer (in local Circle and in the bot) are synced on the Hub. After the new computer signs in, the list has them, with nothing to copy.
+// Sessions on the Hub are encrypted, and only his computers have the key. The page does not say how a new computer gets the key, so that is not checked: the new computer in the test uses the same key, and the check is only that what the Hub gives it
+// is the synced original, and that every sentence is there after it is opened.
 test('S18-2 新电脑第一次登录，连上 Hub 就看到机器人和以前所有的会话，不用搬数据：以前在别的电脑上同步的会话一条不少（不只当前这一个），每个会话的记录完整', SLOW, async (t) => {
   const { story } = await openBotHub(t, { postgres });
   const member = await story.member(A);
@@ -153,9 +153,9 @@ test('S18-2 新电脑第一次登录，连上 Hub 就看到机器人和以前所
   }
 });
 
-// S18-2 的另一半，会话比一次回答装得下的还多：列表一次最多回 200 个，最新的在前，可以按时间收窄。他在旧电脑上同步过 230 个会话，新电脑第一次登录，
-// 用列表能够到的每一个，都要够得到：一个不少，每个会话的记录完整。新电脑怎么够到后面的（这里是一次回答装满了，就按已经拿到的最早时间往前再要一次）
-// 是客户端的事，页面上只说「看到以前所有的会话」。
+// The other half of S18-2, more sessions than one answer can hold: the list returns at most 200 at a time, newest first, and can be narrowed by time. He synced 230 sessions from the old computer. On the new computer's first sign-in,
+// every session the list can reach must be reachable: none missing, and each session's record complete. How the new computer reaches the rest (here, when one answer is full, it asks again from the earliest time it already has)
+// is the client's. The page only says he sees every earlier session.
 test('S18-2 新电脑第一次登录，连上 Hub 就看到机器人和以前所有的会话：以前的会话比一次回答装得下的还多（列表一次最多 200 个），新电脑仍然够得到每一个，一个不少，每个会话的记录完整', SLOW, async (t) => {
   const { story } = await openBotHub(t, { postgres });
   const member = await story.member(A);
@@ -198,8 +198,8 @@ test('S18-2 新电脑第一次登录，连上 Hub 就看到机器人和以前所
   }
 });
 
-// S18-2 的另一半，机器人自己的会话不只当前这一个：他在旧电脑上用机器人开过好几个会话（每次「新会话」一个，旧的还在），新电脑连上 Hub，机器人的会话列表里都有，一个一个打开，
-// 记录完整，也只有他自己的。机器人的会话由宿主（Circle 一侧）保管，Hub 把列表和记录转给他：这里的宿主是替身，保管他的每一个会话（support/bot-sessions.ts），不调用模型。
+// The other half of S18-2, the bot's own sessions are more than the current one: on the old computer he opened several bot sessions (one each time he chose a new session, and the old ones stayed). When the new computer connects to the Hub, the bot's session list has all of them. Opening them one by one
+// shows a complete record, and only his own. The bot's sessions are kept by the host (Circle). The Hub hands him the list and the records. The host here is a stand-in that keeps every session of his (support/bot-sessions.ts) and does not call a model.
 test('S18-2 新电脑第一次登录，连上 Hub 就看到机器人以前所有的会话（不只当前这一个）：每个会话都列得出来，一个一个打得开，记录完整，别的成员的会话不在里面', SLOW, async (t) => {
   const { story } = await openSessionHub(t, { postgres });
   const member = await story.member(A);
@@ -232,14 +232,14 @@ test('S18-2 新电脑第一次登录，连上 Hub 就看到机器人以前所有
 
 // ------------------------------------------------------------------------------------------------------------------ S18-3
 
-// S18-3 在 Windows 10 上。
-// 目标：和 MacBook 上一样。通过机器人编译，不需要他电脑上有编译包。
-// 今天（部分）：Windows 10 上可以装桌面版和机器人聊天，没有见到实测记录。机器人今天不能编译。
-// Hub 分不出电脑是什么系统，也不该分：登录和用机器人的入口对 Windows 和 MacBook 一样（S16-2、S18-1 已经用两台电脑写了）。Windows 上的安装和界面是 Circle 一侧的事，这里写不了。
-// Hub 一侧能写的：一台只有登录令牌、什么包也没有的电脑，让机器人编译，Hub 把活转给 Hub 机器上的宿主，宿主拿到的是他本人的身份、他自己的
-// 工作区和一个替他调用 Hub 的凭据（编译用的工作流在 Hub 上，不在他的电脑上）；进度、结果和交付的文件，这台电脑读得到、下载得到；同样的话
-// 从 MacBook 和从这台电脑说，转给宿主的活一样。Hub 一侧写不了的：一台真的 Windows 10 电脑（这里没有操作系统的区别，两台电脑都只是一个令牌），
-// 和宿主真的做一次编译（宿主是 Circle 一侧的进程，这里的宿主是替身，不调用模型）。
+// S18-3 On Windows 10.
+// Target: the same as on a MacBook. Compiling through the bot does not need a compile pack on his computer.
+// Today (partial): a desktop build can be installed on Windows 10 and can chat with the bot. No measured record of that was seen. The bot cannot compile today.
+// The Hub cannot tell what operating system a computer has, and it should not: sign-in and the bot entry are the same for Windows and a MacBook (S16-2 and S18-1 already use two computers). Installing and the window on Windows are Circle's. This test cannot write that.
+// What the Hub side can write: a computer that has only a sign-in token and no pack asks the bot to compile. The Hub hands the work to the host on the Hub machine. The host receives his own identity, his own
+// workspace and a credential for calling the Hub as him (the compile workflow is on the Hub, not on his computer). Progress, the result and delivered files can be read and downloaded from this computer. The same words
+// said from a MacBook and from this computer become the same work for the host. What the Hub side cannot write: a real Windows 10 computer (there is no operating-system difference here; both computers are only a token),
+// and the host actually compiling once (the host is a Circle process; the host here is a stand-in and does not call a model).
 test('S18-3 Windows 10 上通过机器人编译，不需要他电脑上有编译包：这台电脑只有登录得到的令牌，Hub 把活转给 Hub 这台机器上的宿主，宿主拿到他本人的身份、他自己的工作区，和一个替他调用 Hub 的凭据', SLOW, async (t) => {
   const { story, host } = await openSessionHub(t, { postgres, packs: ['source-read'] });
   const member = await story.member(A, ['source-read']);
@@ -301,8 +301,8 @@ test('S18-3 Windows 10 上通过机器人编译，和 MacBook 上一样，不需
   assert.deepEqual(readOnWindows.body.messages, readOnMacbook.body.messages, '两台电脑读回的是同一个会话');
 });
 
-// S18-3 的另一半：他在 MacBook 上随请求发给机器人的文件（比如一张脑图），换到 Windows 上也读得到。文件放在 Hub 上他自己的空间里，不在哪一台电脑上：从任何一台电脑都能下载，内容一字不差，
-// 别人下载不到。机器人交付的文件，已有测试断言了（S17-7、上一条）。
+// The other half of S18-3: a file he sent the bot with a request on the MacBook (a mind map, for example) can also be read from Windows. The file is in his own space on the Hub, not on one computer: it can be downloaded from any computer, byte for byte,
+// and nobody else can download it. Files the bot delivers are already asserted (S17-7 and the case above).
 test('S18-3 在 MacBook 上随请求发给机器人的文件，换到 Windows 上也下载得到，内容一字不差；别的成员和管理员下载不到', SLOW, async (t) => {
   const { story } = await openSessionHub(t, { postgres });
   const member = await story.member(A);
@@ -326,9 +326,9 @@ test('S18-3 在 MacBook 上随请求发给机器人的文件，换到 Windows �
 
 // ------------------------------------------------------------------------------------------------------------------ S18-4
 
-// S18-4 一台电脑不用了，或者丢了。
-// 目标：他在 Hub 网页上断开这台电脑。会话不受影响，还在 Hub 上。
-// 今天（部分）：成员自己断不了，页面上写的是由管理员断开。会话存在 Hub 上，不受影响。
+// S18-4 A computer is no longer used, or it is lost.
+// Target: he disconnects that computer on the Hub's web page. Sessions are unaffected and stay on the Hub.
+// Today (partial): a member cannot disconnect it himself. The page says an administrator disconnects it. Sessions live on the Hub and are unaffected.
 
 /** One member with two computers, a conversation with words in it and a file in his space; every later step starts from this. */
 async function twoComputersWithWork(story: StoryHub, host: BotHost) {
@@ -393,11 +393,11 @@ test('S18-4 他只能断开自己的电脑：别的成员拿甲页面上的断�
 
 // ------------------------------------------------------------------------------------------------------------------ S18-5
 
-// S18-5 会话很多。
-// 目标：能按时间和脑图找到。
-// 今天（不能）：今天没有会话列表，也不能搜索，界面只显示当前这一个会话。
-// 会话在 Hub 上是加密的，Hub 看不到里面的话，也看不到脑图的名字：电脑同步会话时，在旁边写上时间，和脑图的「标记」（用他的密钥对脑图名字算出来的一串，
-// 同一张脑图总是同一串）。找的时候，电脑用同样的办法算出标记，请 Hub 找。下面的测试里，会话有一百多个，每天一个，几个做过同一张脑图。
+// S18-5 There are many sessions.
+// Target: they can be found by time and by mind map.
+// Today (does not hold): there is no session list and no search. The window shows only the current session.
+// Sessions on the Hub are encrypted. The Hub cannot see the words inside, or the mind map's name. When a computer syncs a session it writes the time beside it, and a mark for the mind map (a string computed from the mind map's name with his key;
+// the same mind map is always the same string). To find one, the computer computes the mark the same way and asks the Hub. In the test below there are more than a hundred sessions, one a day, and several used the same mind map.
 
 /** A member with a computer and 120 sessions, one a day from 2026-06-01 at noon (UTC); the 4th, 58th and 102nd were made on one mind map, the 9th and 58th on another. */
 async function manySessions(story: StoryHub, member: TestUser) {
@@ -486,9 +486,9 @@ test('S18-5 他找到的只会是他自己的会话：别的成员和管理员�
 
 // ------------------------------------------------------------------------------------------------------------------ S18-6
 
-// S18-6 他想让同事看某一次编译的会话。
-// 目标：默认只有他自己能看，管理员也看不到。他可以分享给同事。
-// 今天（不能）：今天机器人的会话只有本人能看，管理员也没有查看的入口，不能分享。
+// S18-6 He wants a colleague to see the session of one compile.
+// Target: by default only he can see it, and an administrator cannot either. He can share it with a colleague.
+// Today (does not hold): today only the person himself can see a bot session. An administrator has no way to open it, and it cannot be shared.
 
 test('S18-6 成员的机器人会话，管理员读不到：管理员用自己的令牌按成员的会话编号读、发、停，都得到不存在；会话和文件都没有被动过（今天已有）', SLOW, async (t) => {
   const { story, host } = await openBotHub(t, { postgres });
@@ -531,8 +531,8 @@ test('S18-6 管理员的各个页面、各条命令的输出、Hub 的日志和�
   assert.deepEqual(await whereItAppears(story, phrase, { named }), [control], '成员说的话（和机器人回答里的同一句）只在他自己读到的会话里，不能出现在管理员能看到的任何地方');
 });
 
-// S18-6 的分享：他可以把某一次编译的会话分享给同事。分享的是他自己选定的一份记录（他的电脑把要给同事看的话整理好，转给 Hub，点名给哪位同事），
-// 不是把加密的原会话打开给人：同事读到的是这一份，原会话同事读不到，管理员也读不到。
+// Sharing in S18-6: he can share the session of one compile with a colleague. What is shared is a record he chose (his computer arranges the words the colleague should see, hands them to the Hub, and names the colleague).
+// It does not open the encrypted original session for someone else. The colleague reads that record. The colleague cannot read the original session, and neither can an administrator.
 
 /** Member A has two sessions on the Hub, a compile session and another one; nothing is shared yet. */
 async function compileSessions(story: StoryHub, member: TestUser) {
@@ -712,10 +712,10 @@ test('S18-6 默认只有他自己能看，管理员也看不到：别的成员�
 
 // ------------------------------------------------------------------------------------------------------------------ S18-7
 
-// S18-7 192.0.2.90 停机或者升级。
-// 目标：这段时间机器人不能用。恢复以后会话都在，没编完的接着编。（物理环境）
-// 今天（部分）：今天重启时，排队中的消息不会执行，会留下一条提示。
-// 机器人宿主是 Circle 一侧的进程，Hub 一侧能写的是：宿主不在的时候成员得到什么，宿主回来以后什么还在。机器所在的物理环境（停机、升级）本身写不了。
+// S18-7 192.0.2.90 stops or is upgraded.
+// Target: the bot cannot be used during that time. After it returns, the sessions are all there, and a compile that had not finished continues. (the physical environment)
+// Today (partial): on a restart, a queued message is not carried out, and one notice is left.
+// The bot host is a Circle process. What the Hub side can write is what the member gets while the host is away, and what is still there when the host comes back. The physical environment of the machine (a stop, an upgrade) cannot be written here.
 
 test('S18-7 宿主停了（192.0.2.90 停机或升级）：成员用机器人得到「暂时不可用」，说明要管理员检查；Hub 本身照常，工具调用和网页不受影响（今天已有）', SLOW, async (t) => {
   const { story, host } = await openBotHub(t, { postgres });
@@ -750,9 +750,9 @@ test('S18-7 宿主恢复以后：会话都在，成员用原来的登录接着�
   assert.equal((await send(story, computer.token, conversation, '恢复以后说的话')).status, 200, '用原来的登录接着用');
 });
 
-// S18-7 的另一半：整台机器（Hub 和宿主）停机，再启动。Hub 一侧能写的：停机期间机器人用不了；启动以后，他同步在 Hub 上的会话一条不少，用原来的
-// 登录接着用；停机时机器人正等着他回答的那件事，Hub 仍然记着，宿主回来以后他在任何一台电脑上回答，机器人收到。宿主真的把停机时做到一半的编译
-// 接着做完，是宿主（Circle 一侧）的事，这里的宿主是替身：它记得停机前的话和它在等的那件事，不调用模型。
+// The other half of S18-7: the whole machine (Hub and host) stops, then starts. What the Hub side can write: the bot cannot be used while it is stopped; after it starts, every session he synced on the Hub is still there, and he continues with the same
+// sign-in. Something the bot was waiting for him to answer when it stopped is still remembered by the Hub. After the host comes back he answers from any computer, and the bot receives it. The host actually finishing a compile that was halfway done at the stop
+// is the host's (Circle's). The host here is a stand-in: it remembers the words from before the stop and the matter it was waiting on, and it does not call a model.
 
 test('S18-7 192.0.2.90 停机或升级以后，会话都在：停机期间机器人用不了，恢复以后他同步的会话一条不少，机器人里的话还在，他用原来的登录接着用', SLOW, async (t) => {
   const { story, host } = await openSessionHub(t, { postgres });
@@ -842,7 +842,7 @@ test('S18-7 192.0.2.90 停机或升级以后，没编完的编译接着编：宿
   assert.deepEqual(down.host.ran(down.member.user.id), [COMMAND], '机器人收到他的回答，接着做了');
 });
 
-// S18-7 的另一半：停机时机器人在等他回答的，不一定是他当前的会话：他后来可能开了新会话。恢复以后「没编完的接着编」，要接着的是等他回答的那个会话里的事。
+// The other half of S18-7: what the bot was waiting for him to answer at the stop is not necessarily his current session. He may have opened a new session since. After recovery, "a compile that had not finished continues" means the matter in the session that was waiting for his answer.
 test('S18-7 停机时在等他回答的是以前的一个会话，不是当前这个：Hub 重新启动、宿主回来以后，他在另一台电脑上回答那个会话里的事，机器人接着做那一件，当前这个会话不受影响', SLOW, async (t) => {
   const { story, host } = await openSessionHub(t, { postgres });
   const member = await story.member(A);
@@ -881,12 +881,12 @@ test('S18-7 停机时在等他回答的是以前的一个会话，不是当前�
 
 // ------------------------------------------------------------------------------------------------------------------ S18-8
 
-// S18-8 上次是在 MacBook 上用本地的 Circle 编的，不是让机器人编的。
-// 目标：一样同步到 Hub。在 Windows 上能看到完整的会话，由 Windows 上 Circle 自己的大模型决定能不能接着做。
-// 今天（不能）：今天本地的会话只存在他自己的电脑上，不同步。
-// Hub 一侧能写的：MacBook 上本地 Circle 做的会话（加密以后）同步到 Hub，记在他自己名下；他在 Windows 上登录，读到完整的会话；Hub 不替 Windows 上的
-// 大模型做决定（同步和读取都不经过机器人宿主，Hub 也不调用模型）；和机器人的会话一样，默认只有他本人能看，管理员只看得到管理员自己的。Hub 一侧写不了的：
-// Windows 上 Circle 自己的大模型读了这个会话以后，能不能接着做。
+// S18-8 The last compile was local Circle on a MacBook, not the bot.
+// Target: it syncs to the Hub the same way. On Windows the whole session can be seen, and whether the work can continue is decided by Circle's own model on Windows.
+// Today (does not hold): a local session exists only on his own computer and does not sync.
+// What the Hub side can write: a session local Circle made on the MacBook syncs to the Hub after encryption, recorded under his name. He signs in on Windows and reads the whole session. The Hub does not decide for the model on Windows
+// (sync and reading do not go through the bot host, and the Hub does not call a model). As with a bot session, by default only he can see it, and an administrator sees only the administrator's own. What the Hub side cannot write:
+// whether Circle's own model on Windows can continue after it has read this session.
 
 test('S18-8 在 MacBook 上用本地 Circle 编的会话也同步到 Hub，在 Windows 上看得到完整的会话：全部本地会话都在，包括接着做了以后又同步的和很长的那一个，每个会话的记录完整', SLOW, async (t) => {
   const { story } = await openSessionHub(t, { postgres });
