@@ -248,8 +248,15 @@ export class RecordArtifacts implements Artifacts {
     this.#options = options;
   }
 
-  /** The upload limit, or for the copy of a record (which only the Hub generates) the record limit with its envelope. */
-  #limitOf(input:IngestInput):number{return input.recordCopy&&'generated'in input.origin?Math.max(this.#options.maxBytes,this.#options.maxRecordCopyBytes??0):this.#options.maxBytes;}
+  /**
+   * The upload limit; for the copy of a record (which only the Hub generates) the record limit with its envelope; for an answer
+   * of a business system (origin `read`) the limit of its route, which the connector read it under.
+   */
+  #limitOf(input:IngestInput):number{
+    if(input.recordCopy&&'generated'in input.origin)return Math.max(this.#options.maxBytes,this.#options.maxRecordCopyBytes??0);
+    if(input.answerLimit!==undefined&&'read'in input.origin)return Math.max(this.#options.maxBytes,input.answerLimit);
+    return this.#options.maxBytes;
+  }
 
   capturePermissionSnapshot(principal: Principal, tx?: Transaction) { return captureRequestPermissions(this.#db,principal,this.#options.now(),tx); }
 
@@ -365,7 +372,7 @@ export class RecordArtifacts implements Artifacts {
       ...('read' in origin ? [{ key: 'artifact.object', value: origin.read.object }] : []),
       ...(author.user === null ? [] : [{ key: 'artifact.author', value: author.user }]),
     ]);
-    await this.#objects.put(bytes, input.mediaType,outer,input.personalOwner,input.accountOwned,input.recordCopy?this.#limitOf(input):undefined);
+    await this.#objects.put(bytes, input.mediaType,outer,input.personalOwner,input.accountOwned,limit>this.#options.maxBytes?limit:undefined);
     return this.#store.withTransaction(async (tx) => {
       await this.#db.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [INGEST_LOCK_SPACE, dedupe], tx);
       const existing = await this.#store.find<SourceArtifactBody>({ key: 'artifact.dedupe', value: dedupe, kind: 'source_artifact', limit: 1 }, tx);

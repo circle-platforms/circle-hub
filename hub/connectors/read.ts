@@ -409,6 +409,8 @@ export class ReadEngine {
           origin: { read: { object: subject.id, resource: runtime.resource.id, action: null } },
           author: { user: null },
           provenanceType: 'observed',
+          // The answer was read under the limit of its route, so that limit is the one it is stored under.
+          answerLimit: exchange.route.max_bytes,
           visibility: echoed ? {admins:true,readers:[],packs:[],shareable:false} : visibility,
           name: `${read.name}/${key}`,
           capturedAt: new Date(exchange.endedAt).toISOString(),

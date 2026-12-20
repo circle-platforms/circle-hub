@@ -546,7 +546,9 @@ and reads no body: its rows select work, and acting on a record stays a verified
 - Defaults: 32 MiB per upload or object (at most 256 MiB), 256 MiB per record body (`CIRCLE_HUB_MAX_RECORD_BYTES`, 64 KiB to
   256 MiB; 16 MiB until 0.5.25, decision 247), request limit at least the base64 size of an upload. Over-limit input is
   refused whole (`LimitError`), never truncated. One object may be larger than an upload: the copy of a record that a run
-  binds as an input (`IngestInput.recordCopy`) is stored up to the record limit and the 64 KiB of fields around the body.
+  binds as an input (`IngestInput.recordCopy`) is stored up to the record limit and the 64 KiB of fields around the body, and
+  an answer of a business system (`IngestInput.answerLimit`, only with the origin `read`) up to the limit of the route it was
+  read under (a route declares at most 256 MiB); the upload limit is the one for what a client sends.
 - Vault values are at most 64 KiB; entry names `^[a-z0-9][a-z0-9._-]{0,99}$`.
 - No leases or fencing tokens yet (`ActionBody.lease` is always null in milestone 1); effect and request records are out of
   scope.

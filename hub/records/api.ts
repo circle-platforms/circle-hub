@@ -570,6 +570,12 @@ export interface IngestInput {
    * limit (and the few fields around the body), not by the upload limit. Never serialized into a source body.
    */
   recordCopy?:boolean;
+  /**
+   * The bytes are an answer of a business system, read under the limit its route declares (the contract allows a route at most
+   * 256 MiB): they are stored up to that limit, not up to the upload limit, which is the one for what a client sends. Only an
+   * origin `read` carries it; on any other origin it is ignored. Never serialized into a source body.
+   */
+  answerLimit?:number;
   /** Internal scope for personal original imports. */
   personalOwner?:string;
   /** Internal non-sync ownership; never serialized into source bodies. */
