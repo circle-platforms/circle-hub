@@ -32,6 +32,7 @@ import { formatUnmatchedClaim, unmatchedClaimDetail, type UnmatchedClaimDetail }
 import { readLateFile, recompositionRecordOf } from '../functions/late.ts';
 import { resolveCwdRoots, resolveInsideCwd, resolveRun } from './workspace-path.ts';
 import { envelopeOf, givenBookingOf, hubTools, NotReady, openCompileToFile, openedBooking, releaseBooking, type GivenBooking, type Settled } from './open-compile.ts';
+import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { CHECKPOINT_FILE, bookingLines, bookingsToSettle, carryOut, decide, holdAll, inventoryOrDefault, isReleased, recordReleased, releasedBookings, unionReleased, type BookingRole, type SettledBooking } from '../functions/booking.ts';
 import { downloadRunToDir } from './download-run.ts';
 import { JEV_STATE_BUDGET_EST_TOKENS, parsePlumbGateError } from '../functions/plumb-cli.ts';
@@ -231,17 +232,6 @@ const nodeOf = (item: Record<string, unknown>) => {
   return tail ? tail[1]! : '';
 };
 
-/**
- * How many subagents work at once. The compile has no number of its own (decision 265): it is the number of agents Circle runs at once for a
- * workflow, its setting CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS (1 to 256), which this tool inherits from the Circle that starts it, and where
- * that is not set Circle's default of 6 (WORKFLOW_AGENTS in Circle's workflows.ts). Circle bounds the agents itself and takes the same
- * setting, so the two agree; a Circle up to 1.24.0, whose default was 16 or two fewer than the processors, runs the 6 it is handed.
- */
-export const CIRCLE_AGENTS_AT_ONCE = 6;
-export function agentsAtOnce(env: Record<string, string | undefined> = process.env): number {
-  const set = Number((env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS ?? '').trim() || Number.NaN);
-  return Number.isInteger(set) && set > 0 && set <= 256 ? set : CIRCLE_AGENTS_AT_ONCE;
-}
 /** A state as it is read: the number of subagents at once is Circle's now, not the one of the launch that wrote the file. */
 const withWidth = (state: PipelineState): PipelineState => { state.width = state.width_given ?? agentsAtOnce(); return state; };
 
