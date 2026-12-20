@@ -16,7 +16,7 @@ The three repositories are versioned separately: circle (the agent), circle-hub 
 | `foundation/circle` | Circle **1.0.4** source baseline, frozen | the source record in `references/README.md` | Source reference only: it is not installed, and its installer is not run; it is not a runtime dependency of hub |
 | circle-packs | see its CHANGELOG | the circle-packs repository | Holds the packs of the retired server (`modules.json`, `product-line/1`, `hub-*/1`), which the redesigned Hub does not read; milestone 1 does not change that repository |
 | Executor gateway | **0.6.12**, released | compile-excel-server releases, bound executor rules and documents | Device indices are retained and host indices follow the device count, with host-name lookup supported by the gateway, which checks host commands against explicit read-only options. Registration and prechecks establish the runtime version on a test environment. The target environment is upgraded after Excel delivery (decision 368) |
-| Compile and dependency packs | `automation-platform` 1.3.2, `case-compile` 3.37.5, `command-tools` 1.2.2, `recompose` 1.5.6, `recompose-authority` and `recompose-adjudication` 1.2.3, `test-bed` 1.5.1 | [CHANGELOG](https://github.com/circle-platforms/circle-hub/blob/main/CHANGELOG.md), the pack manifests | Current manifests. The service release 0.5.36 shipped with case-compile 3.37.3 |
+| Compile and dependency packs | `automation-platform` 1.3.2, `case-compile` 3.37.6, `command-tools` 1.2.2, `recompose` 1.5.6, `recompose-authority` and `recompose-adjudication` 1.2.3, `test-bed` 1.5.1 | [CHANGELOG](https://github.com/circle-platforms/circle-hub/blob/main/CHANGELOG.md), the pack manifests | Current manifests. The service release 0.5.36 shipped with case-compile 3.37.3 |
 | Session replay | Circle Harness **1.17.0, 1.22.0, 1.25.0, 1.26.0** | `scripts/real/replay`, frozen historical material and replay reports | Replay under the recorded version and under a candidate version is reported separately. Real-device results are verified from test execution records (decision 387) |
 
 ## Isolation of pack functions
@@ -58,7 +58,7 @@ Retired and removed at the same time: the console's `/console/packs` (including 
 
 ## History
 
-- 2026-12-21 — `case-compile` 3.37.5 checks the registered partition methods of an older runner when a case leaves the partition unnamed and the choice of identity to the script. Managed sessions still require a registered identity. The Hub service remains at 0.5.36.
+- 2026-12-21 — `case-compile` 3.37.6 checks the registered partition methods of an older runner when a case leaves the partition unnamed and the choice of identity to the script. Managed sessions still require a registered identity. The Hub service remains at 0.5.36.
 
 - 2026-12-21 — The `case-compile` 3.37.4 restart hook accepts Circle 1.26.0 workflow arguments as an object or a JSON string encoding that object. Both forms use the same single-use return number. This update affects the workflow pack. The Hub service remains at 0.5.36.
 
