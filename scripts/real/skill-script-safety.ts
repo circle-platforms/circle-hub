@@ -52,9 +52,9 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'rename', call: "rename(audits, join('cases', c.k, `audit-${c.attempts.write}-${Date.now()}`))",
-  snippetSha256: 'fa4035efa72610f31c4259bf0717762c76e8886cfac5ecbc34c8fe98e3de5d72',
-  reviewer: 'Claude', date: '2026-12-19',
-  reason: '把运行目录下 cases/<两位序号>/audit 改名为同一父目录下的 audit-<次数>-<毫秒>，留存上一版审计；源和目标都是流水线自己建的相对路径，不创建链接，失败即略过。2026-12-19 复核：同类函数内文案统一，并在函数开头加了清理计划目录里多余 .json 文件的调用（只删文件，不改名、不建链接）；rename 调用本身没有变。',
+  snippetSha256: '9e6ec7d9e93439dee6b0fc1646146e32149cb9cd71c94c23c67f17793dbca6b2',
+  reviewer: 'Claude', date: '2026-12-20',
+  reason: '把运行目录下 cases/<两位序号>/audit 改名为同一父目录下的 audit-<次数>-<毫秒>，留存上一版审计；源和目标都是流水线自己建的相对路径，不创建链接，失败即略过。2026-12-19 复核：同类函数内文案统一，并在函数开头加了清理计划目录里多余 .json 文件的调用（只删文件，不改名、不建链接）；rename 调用本身没有变。2026-12-20 复核（并入 wp/claude/fast-regression-1219）：函数末尾改由 taskFor 组装任务，任务多带一个字段 autoid；rename 调用本身没有变。',
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'rename', call: 'rename(join(audits, name), kept(name))',
