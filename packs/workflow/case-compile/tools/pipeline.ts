@@ -1,5 +1,5 @@
-import { CLAIMS_DIR, ENDS_FILE, HOOK_FILE, assignmentKey, durationStop, endedRows, giveUp, handBack, kindOf, pauseOf, pending, permitsRestart, reasonFor, recordEnd, recordWave, sayFor, structuralEnd, type AgentStage, type Assignment, type Returned } from '../functions/agent-ends.ts';
-import { claimReturn, loadEnds, readHook, saveEnds } from '../functions/agent-end-files.ts';
+import { CLAIMS_DIR, ENDS_FILE, HOOK_FILE, assignmentKey, durationStop, endedRows, giveUp, handBack, kindOf, pauseOf, pending, permitsRestart, reasonFor, recordAnalysisRefusal, recordEnd, recordWave, sayFor, shouldBlockStart, structuralEnd, type AgentStage, type Assignment, type Returned } from '../functions/agent-ends.ts';
+import { claimReturn, loadEnds, readHook, returnClaimed, saveEnds } from '../functions/agent-end-files.ts';
 import { evidenceOf } from '../functions/failure-packet.ts';
 import { NOTE_MAX } from '../functions/generated/skills/failure-attribution/attribution/core.ts';
 import { spawn } from 'node:child_process';
@@ -1191,10 +1191,16 @@ async function agentEnd(statePath: string, slot: number, value: unknown, now: ()
   return { n: row.ends.length, kind };
 }
 
-async function agentRound(statePath: string, event: string, token: string | undefined, value: unknown, returned: string | undefined, sleep: (ms: number) => Promise<void>): Promise<unknown> {
+async function agentRound(statePath: string, event: string, token: string | undefined, value: unknown, returned: string | undefined, stopRequested: boolean, sleep: (ms: number) => Promise<void>): Promise<unknown> {
   const path = localStatePath(statePath), ends = await loadEnds();
   if (event === 'start') {
-    const continuing = token !== undefined;
+    const continuing = token !== undefined && !stopRequested;
+    const hook = await readHook().catch(() => ({ user_seq: 0, told_returns: 0 }));
+    if (!continuing && shouldBlockStart(ends, hook, stopRequested)) {
+      const canUseToken = ends.returned === 'redispatch' && !await returnClaimed(ends.returns);
+      const allowed = (canUseToken ? '填写上次工作流 next.args.redispatch 的值 ' + ends.returns + '，或' : '') + '在用户发来新消息后启动，或明确停止编译';
+      throw new CallFailure('invalid_parameters', '--redispatch 未填写，流水线仍处于 ' + ends.returned, allowed);
+    }
     if (continuing && (!/^[1-9][0-9]*$/.test(token) || !permitsRestart(ends, Number(token)))) {
       throw new CallFailure('invalid_parameters', '--redispatch 收到 ' + token, '允许 ' + (ends.returned === 'redispatch' ? ends.returns : '不写这个参数'));
     }
@@ -1223,7 +1229,20 @@ async function agentRound(statePath: string, event: string, token: string | unde
     await saveEnds(ends);
     return { returned };
   }
-  if (event !== 'settle') throw new CallFailure('invalid_parameters', '--event 收到 ' + event, '允许 start、settle、end');
+  if (event === 'analysis-refused') {
+    if (!isRecord(value) || typeof value.label !== 'string' || typeof value.key !== 'string' || typeof value.reason !== 'string' ||
+        typeof value.slot !== 'number' || !Number.isSafeInteger(value.slot) || value.slot < 1)
+      throw new CallFailure('invalid_parameters', '--result 不是一次被拒绝的失败分析结论', '写 label、key、reason、slot 字段');
+    const state = await readJson(path) as PipelineState;
+    const c = state.cases.find(c => c.k === String(value.label).split(' ')[1]);
+    const a = c ? assignmentOf(state, c, 'analysis', value.slot, path) : null;
+    if (!a || a.label !== value.label || assignmentKey(a) !== value.key)
+      throw new CallFailure('invalid_parameters', '--result.key 收到 ' + value.key, '写本次失败分析子代理的 key');
+    const assignment = recordAnalysisRefusal(ends, a, value.reason);
+    await saveEnds(ends);
+    return { assignment, handbacks: ends.handbacks };
+  }
+  if (event !== 'settle') throw new CallFailure('invalid_parameters', '--event 收到 ' + event, '允许 start、settle、analysis-refused、end');
   if (!isRecord(value) || !Array.isArray(value.handbacks) || !Array.isArray(value.stages) || typeof value.progress !== 'number' || !Number.isSafeInteger(value.progress) || value.progress < 0) throw new CallFailure('invalid_parameters', '--result 收到的不是子代理结束状态', '写 handbacks 和 stages 数组');
   for (const row of value.handbacks) {
     if (!isRecord(row) || typeof row.key !== 'string' || typeof row.type !== 'string') throw new CallFailure('invalid_parameters', '--result.handbacks 不是有效的子代理结果', '写 key 和 type');
@@ -1266,6 +1285,7 @@ async function agentRound(statePath: string, event: string, token: string | unde
     return { status: 'continue', assignments: ends.assignments, handbacks: ends.handbacks, changed };
   }
   ends.returned = 'redispatch'; ends.returns += 1;
+  ends.return_user_seq = (await readHook().catch(() => ({ user_seq: 0 }))).user_seq;
   const ended = endedRows(remaining);
   await saveEnds(ends);
   return { status: 'redispatch', token: ends.returns, ended, say: sayFor(ended) };
@@ -2251,8 +2271,9 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       return SYSEXITS.EX_OK;
     }
     if (command === 'agent-round') {
-      const a = parseCliOptions(rest, { state: true, event: true, redispatch: false, result: false, returned: false }, 'pipeline.ts agent-round --state <文件> --event start|settle|end [--redispatch <编号>] [--result <base64>] [--returned <状态>]') as Record<string, string>;
-      process.stdout.write(await answerLine(await agentRound(a.state, a.event, a.redispatch, a.result === undefined ? null : decodeJson(a.result, '子代理结束记录'), a.returned, sleep), command) + '\n');
+      const a = parseCliOptions(rest, { state: true, event: true, redispatch: false, result: false, returned: false, stop: false }, 'pipeline.ts agent-round --state <文件> --event start|settle|analysis-refused|end [--redispatch <编号>] [--result <base64>] [--returned <状态>] [--stop yes]') as Record<string, string>;
+      if (a.stop !== undefined && (a.stop !== 'yes' || a.event !== 'start')) throw new CallFailure('invalid_parameters', '--stop 收到 ' + a.stop, '只允许 agent-round --event start --stop yes，或省略 --stop');
+      process.stdout.write(await answerLine(await agentRound(a.state, a.event, a.redispatch, a.result === undefined ? null : decodeJson(a.result, '子代理结束记录'), a.returned, a.stop === 'yes', sleep), command) + '\n');
       return SYSEXITS.EX_OK;
     }
     if (command === 'init') {

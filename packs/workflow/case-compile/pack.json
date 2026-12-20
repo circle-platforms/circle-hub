@@ -159,13 +159,13 @@
     },
     {
       "path": "functions/agent-end-files.ts",
-      "sha256": "3f4110a4adad60232033c3cb7e2244d179fab74adcfb7b0217a866469c24018b",
-      "size": 2302
+      "sha256": "007492b7b3c6a439e1f61d043f0e54bd195c6a0a14384a5ea19c4a32726885d0",
+      "size": 2557
     },
     {
       "path": "functions/agent-ends.ts",
-      "sha256": "5a44322c63cbcc8876a08bf14967be909260ad2f00e13ec10b6fc5a7d5cea383",
-      "size": 6229
+      "sha256": "ea59ad0e52de9b42d0db34503066e2f98388ea94995970a2f14382563d0d253e",
+      "size": 7433
     },
     {
       "path": "functions/agents-at-once.ts",
@@ -1244,8 +1244,8 @@
     },
     {
       "path": "tools/agent-hook.ts",
-      "sha256": "290d7fe98698a403bc74c50f33cbad15fb499bb95d341480bb1e2ae80c0d9193",
-      "size": 2786
+      "sha256": "947d56d3339e6bfc9d1c510c04d47907aed282546d47cfe3fdc4bde7652a90a1",
+      "size": 3922
     },
     {
       "path": "tools/assemble-delivery.cli.json",
@@ -1409,13 +1409,13 @@
     },
     {
       "path": "tools/pipeline.cli.json",
-      "sha256": "4474a6d98304045447767c6b011ab7287abae2fc38f4ea552df7ad4c3f341aa7",
-      "size": 6795
+      "sha256": "cbe0096e3ac1d826a7d739de555f5a310adf739d926310326dfd9038a6be12ce",
+      "size": 6953
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "e88a179bff34f13a9a2a0796f98c5e8445944d77ea3cf83fa74eeb79063f3aed",
-      "size": 198272
+      "sha256": "12e6e0f0e84d7cbbe10ed3c0d44bc7c7d4679eae55cdfb4235bfff7b97826327",
+      "size": 200300
     },
     {
       "path": "tools/plan-fields.md",
@@ -1474,13 +1474,13 @@
     },
     {
       "path": "workflows/compile-flow.commands.json",
-      "sha256": "127cb1540dfac15309571e1eb06685e9db149e19ebbb048206e486c15bdd5e3e",
-      "size": 9327
+      "sha256": "7fa773b0bb42105df7d660202264c6ed517f5967fa7ac2dfe6c09a73e2c8e7b0",
+      "size": 9347
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "2cae081333507e209f3855361cc5acd2cb1e6cd6a131c7651ad0ecb3ca020276",
-      "size": 75635
+      "sha256": "21e4f1ac2c2268ab2efb8c832e5f2bb7f8417bb9a4d7b3a326b0042ffc839853",
+      "size": 76525
     }
   ]
 }

@@ -333,6 +333,14 @@
       "multiple": false,
       "placeholder": "done",
       "type": "text"
+    },
+    {
+      "name": "stop",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
     }
   ]
 }

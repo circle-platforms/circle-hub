@@ -35,6 +35,8 @@ export interface End {
 
 export interface AgentAssignment extends Assignment {
   ends: End[];
+  /** The reasons why returned analysis conclusions were refused. They count as asks too. */
+  analysis_refusals?: string[];
   open: boolean;
   given_up?: true;
 }
@@ -43,6 +45,8 @@ export interface AgentEnds {
   schema: 'compile-agent-ends@1';
   returned: Returned | null;
   returns: number;
+  /** User-message sequence when the workflow issued its pending automatic return. */
+  return_user_seq?: number;
   waves: number;
   stop: { kind: StopKind; user_seq: number } | null;
   handbacks: Record<string, number>;
@@ -55,7 +59,7 @@ export interface HookState {
 }
 
 export const freshEnds = (): AgentEnds => ({
-  schema: 'compile-agent-ends@1', returned: null, returns: 0, waves: 0, stop: null, handbacks: {}, assignments: {},
+  schema: 'compile-agent-ends@1', returned: null, returns: 0, return_user_seq: 0, waves: 0, stop: null, handbacks: {}, assignments: {},
 });
 export const freshHook = (): HookState => ({ told_returns: 0, user_seq: 0 });
 
@@ -70,7 +74,7 @@ export function kindOf(rejected: boolean, elapsed: number, limit: number | null)
 export function recordEnd(state: AgentEnds, a: Assignment, ended: End): AgentAssignment {
   const key = assignmentKey(a);
   const prior = state.assignments[key];
-  const row: AgentAssignment = { ...a, ends: [...(prior?.ends ?? []), ended], open: true };
+  const row: AgentAssignment = { ...a, ends: [...(prior?.ends ?? []), ended], ...(prior?.analysis_refusals ? { analysis_refusals: prior.analysis_refusals } : {}), open: true };
   state.assignments[key] = row;
   return row;
 }
@@ -96,8 +100,22 @@ export function repeatedDuration(a: AgentAssignment): boolean {
   return last?.kind === 'duration' && before?.kind === 'duration' && last.model === before.model && last.limit_s === before.limit_s;
 }
 
+export function analysisAsks(a: AgentAssignment): number {
+  return a.ends.length + (a.analysis_refusals?.length ?? 0);
+}
+
 export function giveUp(a: AgentAssignment): boolean {
-  return a.stage === 'analysis' ? a.ends.length >= ANALYSIS_END_MAX : repeatedDuration(a);
+  return a.stage === 'analysis' ? analysisAsks(a) >= ANALYSIS_END_MAX : repeatedDuration(a);
+}
+
+export function recordAnalysisRefusal(state: AgentEnds, a: Assignment, reason: string): AgentAssignment {
+  const key = assignmentKey(a), prior = state.assignments[key];
+  const row: AgentAssignment = { ...a, ends: prior?.ends ?? [], analysis_refusals: [...(prior?.analysis_refusals ?? []), reason], open: false };
+  if (giveUp(row)) row.given_up = true;
+  state.assignments[key] = row;
+  handBack(state, key, a.type);
+  state.waves = 0;
+  return row;
 }
 
 export function structuralEnd(state: AgentEnds, rows: AgentAssignment[]): AgentAssignment | undefined {
@@ -151,6 +169,9 @@ export function shouldBlockStop(state: AgentEnds, hook: HookState, running: bool
   return state.returned === 'redispatch' && state.returns > hook.told_returns && !running && !active;
 }
 
-export function shouldBlockStart(state: AgentEnds, hook: HookState, stop: boolean): boolean {
-  return state.returned === 'stopped' && (state.stop?.kind === 'no_progress' || state.stop?.kind === 'structural') && state.stop.user_seq === hook.user_seq && !stop;
+export function shouldBlockStart(state: AgentEnds, hook: HookState, stop: boolean, token?: unknown, claimed = false): boolean {
+  if (stop) return false;
+  if (token !== undefined) return typeof token !== 'number' || !Number.isSafeInteger(token) || !permitsRestart(state, token) || claimed;
+  if (state.returned === 'redispatch') return hook.user_seq <= (state.return_user_seq ?? 0);
+  return state.returned === 'stopped' && (state.stop?.kind === 'no_progress' || state.stop?.kind === 'structural') && hook.user_seq <= state.stop.user_seq;
 }

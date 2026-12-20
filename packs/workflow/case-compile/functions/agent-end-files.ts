@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CLAIMS_DIR, ENDS_FILE, HOOK_FILE, freshEnds, freshHook, type AgentEnds, type HookState } from './agent-ends.ts';
 
@@ -44,6 +44,14 @@ export async function claimReturn(token: number): Promise<boolean> {
     return true;
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    throw err;
+  }
+}
+
+export async function returnClaimed(token: number): Promise<boolean> {
+  try { await stat(join(CLAIMS_DIR, String(token))); return true; }
+  catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw err;
   }
 }

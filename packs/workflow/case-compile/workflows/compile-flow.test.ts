@@ -527,6 +527,29 @@ test('args.agent_timeout_seconds is refused with its position, the value receive
 
 // The main's redispatch and structural refusal now have their own story scenarios (owner decision of 2026-12-20).
 
+
+test('an analysis refusal and an interrupted analysis share the two-ask limit in either order', async () => {
+  const invalid = { judged: '无结论：设备不认这条命令（模型的判断，未经确认）', cause: '设备回答未知命令', remedy: '改用手册里的写法后再上机', evidence: '非原话' };
+  for (const responses of [[invalid, null], [null, invalid]]) {
+    const prompts: string[] = [];
+    const w = await makeWorld({ verdict: n => n === 1 ? 'fail' : 'pass', attributor: call => { prompts.push(call.prompt); return responses[prompts.length - 1]; } });
+    let result = await w.run(startArgs());
+    if (responses[0] === null) {
+      assert.equal(result.status, 'redispatch');
+      result = await w.run((result.next as { args: Record<string, unknown> }).args);
+    }
+    assert.equal(result.status, 'done', String(result.reason));
+    assert.equal(prompts.length, 2);
+    const record = readJson('agent-ends.json');
+    const a = Object.values(record.assignments).find((row: any) => row.stage === 'analysis') as any;
+    assert.equal(a.given_up, true);
+    assert.equal(a.ends.length + a.analysis_refusals.length, 2);
+    assert.equal(typeof a.analysis_refusals[0], 'string');
+    assert.ok(a.analysis_refusals[0].length > 0);
+    if (responses[0] === invalid) assert.ok(prompts[1]!.includes(a.analysis_refusals[0]));
+  }
+});
+
 test('failure analysis notes reject invalid evidence, keep UTF-8/quotes via pipeline.ts note, and assemble hints stop cleanly', async () => {
   const good = { judged: '无结论：设备不认这条命令（模型的判断，未经确认）', cause: '设备回答未知命令', remedy: '改用手册里的写法后再上机', evidence: LOG_LINE };
   const wRetry = await makeWorld({ verdict: (r) => (r < 2 ? 'fail' : 'pass'), attributor: ({ attempt }) => (attempt === 1 ? { ...good, evidence: '非原话' } : good) });
