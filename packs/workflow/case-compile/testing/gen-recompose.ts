@@ -33,9 +33,21 @@ export function recomposeFiles(): { writes: Array<{ path: string; text: string }
   const actionInput = obj({ atom_id: str, text: str, quote_ref: str, span, adaptation, parameter_bindings: array(paramBinding) }, ['atom_id', 'text', 'quote_ref', 'parameter_bindings']);
   const precondition = obj({ id: str, atom_id: str, summary: { type: 'string' }, status: choice(T.precondition_statuses), source_refs: array(str), missing_fact: str, next_action: str, adjudication_state: choice(T.states), adjudicated_by: nullable(str), exit: nullable(exit), conflicts: array(str), conflict_field: str }, ['id', 'summary', 'status', 'source_refs']);
   const postcondition = obj({ action_atom_id: str, policy_expectation: choice(T.postcondition_expectations), source_refs: array(str) }, ['action_atom_id', 'policy_expectation', 'source_refs']);
+  const location = { type: 'integer', minimum: 0 };
+  const claim = {
+    segment: { anyOf: [str, { type: 'null' }, obj({ named: { const: false } })], description: 'Use null for global, a verbatim name for a named segment, or {named:false} for an explicitly cited segment without a name.' },
+    identity: { anyOf: [str, obj({ from_plan: { const: true } })], description: 'Use the exact identity in the path. Use {from_plan:true} only if the source leaves the choice of identity to the script. Omit if uncertain.' },
+    depth: { ...location, description: 'Zero-based depth of the scope quote, starting at the root.' },
+    quote: { ...str, description: 'Entire original path component at depth.' },
+    identity_depth: location,
+    identity_quote: { ...str, description: 'Entire original component at identity_depth when the identity occurs elsewhere.' },
+  };
   const record = obj({
     schema: { const: T.record },
     test_case_identifier: obj({ id: str, source_ref: str, source_path: str, node: str }, ['id', 'source_ref', 'node']),
+    path: array(obj({selector:str, text:{type:'string'}}), 1),
+    execution_context: obj(claim, ['segment','depth','quote']),
+    execution_parts: array(obj({ ...claim, atom_id:str }, ['segment','identity','depth','quote','atom_id']), 2),
     test_objective: obj({ text: str, quote_ref: str, verbatim: { const: true } }),
     traceability: obj({
       source_atoms: array(authorAtom),
@@ -128,6 +140,7 @@ export function recomposeFiles(): { writes: Array<{ path: string; text: string }
     copy(folder, ['functions/text.ts', 'functions/canonical-json.ts', 'functions/schema.ts', 'functions/recompose-evidence.ts']);
   }
   copy('authority', ['functions/recompose-authority.ts', 'tables/recompose-product.schema.json']);
+  copy('recompose', ['functions/execution-context.ts']);
   copy('recompose', [
     'functions/client-cli.ts',
     'functions/source-cache.ts',

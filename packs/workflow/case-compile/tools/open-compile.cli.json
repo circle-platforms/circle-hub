@@ -55,6 +55,14 @@
       "type": "run"
     },
     {
+      "name": "install-run",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<装构建运行号>",
+      "type": "run"
+    },
+    {
       "name": "booking-acquired",
       "required": false,
       "kind": "string",
@@ -199,6 +207,11 @@
         {
           "name": "booking",
           "placeholder": "<test-bed booking id>",
+          "optional": true
+        },
+        {
+          "name": "install-run",
+          "placeholder": "<装构建运行号>",
           "optional": true
         },
         {

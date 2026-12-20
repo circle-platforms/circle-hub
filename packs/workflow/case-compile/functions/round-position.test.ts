@@ -207,3 +207,31 @@ test('deliveredRoundDirectories keeps only the plan runs since renew, while roun
   assert.deepEqual(deliveredRoundDirectories(state), ['renew-1', 'rework-3']);
   assert.deepEqual(deliveredRoundDirectories({ plan_dir: state.plan_dir, plan_history: state.plan_history }), ['.', 'rework-2', 'renew-1', 'rework-3']);
 });
+
+test('a multi-batch round advances past a batch that stays not_dispatched after relaunch resubmit and blames single-case inconc rows with refusal or diagnostic evidence', async () => {
+  const batches = [{ batch: 1, cases: [autoid(0)] }, { batch: 2, cases: [autoid(1)] }, { batch: 3, cases: [autoid(2)] }];
+  world({ cases: [c(0), c(1), c(2)] }, { recompose_run: 'run_01recomposerecompose00', plan_run: PLAN, batches });
+  const merged = (directory: string, run: string) => { mkdirSync(directory); writeFileSync(join(directory, 'open-merge.json'), JSON.stringify({ schema: 'open-merge@1', plan_run: PLAN, merge_run: run, workbook: 'src:x', xlsx: 'x', items: 1 })); };
+  merged('merge-1', MERGE);
+  returns('returns-1', [{ item: autoid(0), verdict: 'inconc', report_check: { resolved: false }, sessions: { 'diag-32.txt': 'j/cases/a/diag-32.txt' }, syntax_rejected: [] }]);
+  merged('merge-1-b2', NEXT);
+  mkdirSync('returns-1-b2');
+  writeFileSync(join('returns-1-b2', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'not_dispatched', ended: 'done', missing_facts: [{ fact: '合成：工程师身份未核实', next_action: '合成：保留未核实' }], rows: [] }] }));
+  // Before relaunch resubmit, batch 2 stops as unsent (Decision 219)
+  const beforeRelaunch = (await ask()).state!;
+  assert.deepEqual([beforeRelaunch.merge.batch, beforeRelaunch.returns.unsent, beforeRelaunch.returns.dir], [2, true, 'returns-2-b2']);
+  // After relaunch_resubmit records returns-2-b2 and returns-2-b2 still comes back not_dispatched, position advances to batch 3
+  writeFileSync('compile-checkpoint.json', JSON.stringify({ schema: 'compile-checkpoint@1', idempotency: {}, refusals: 0, batch_refusals: {}, verified: 0, counted_refusals: [], stopped_unsent: { [NEXT]: 'returns-2-b2' }, relaunch_resubmits: { [NEXT]: 'returns-2-b2' } }));
+  mkdirSync('returns-2-b2');
+  writeFileSync(join('returns-2-b2', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'not_dispatched', ended: 'done', missing_facts: [{ fact: '合成：工程师身份未核实', next_action: '合成：保留未核实' }], rows: [] }] }));
+  const advanced = (await ask()).state!;
+  assert.deepEqual([advanced.merge.batch, advanced.returns.unsent, advanced.returns.done, advanced.returns.batches], [3, undefined, null, { all: 3, back: 2 }]);
+  // Once batch 3 returns, the round completes: batch 1 (inconc + diag-32.txt) is failed=true, batch 2 is not_dispatched (failed=false, output=false), batch 3 passed
+  returns('returns-1-b3', [{ item: autoid(2), verdict: 'pass' }]);
+  const finished = (await ask()).state!;
+  assert.deepEqual([finished.returns.done, finished.returns.batches, finished.returns.passed, finished.returns.all_passed], ['returns-1', { all: 3, back: 3 }, 1, false]);
+  assert.deepEqual(finished.returns.rows.map((r) => [r.autoid, r.verdict, r.failed, r.output]), [
+    [autoid(0), 'inconc', true, true],
+    [autoid(1), 'not_dispatched', false, false],
+  ]);
+});

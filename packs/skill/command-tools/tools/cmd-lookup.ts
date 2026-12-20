@@ -7,9 +7,9 @@ import { lookupCommandQa, type LookupSource } from '../functions/cmd-lookup.ts';
 import { lockedTree } from '../functions/modules/command-check/catalog-selection.ts';
 import { blockPositions, type BlockPosition } from '../functions/modules/command-check/knowledge-text.ts';
 
-const OPTIONS: Record<'run' | 'param' | 'heads' | 'check' | 'commands-file' | 'json', OptionSpec> = {
+const OPTIONS: Record<'run' | 'param' | 'heads' | 'check' | 'commands-file' | 'segment' | 'json', OptionSpec> = {
   run: { required: true }, param: { required: false }, heads: { required: false },
-  check: { required: false }, 'commands-file': { required: false }, json: { required: false, boolean: true },
+  check: { required: false }, 'commands-file': { required: false }, segment: { required: false, boolean: true }, json: { required: false, boolean: true },
 };
 const FORMS = ['param', 'heads', 'check', 'commands-file'] as const;
 const USAGE = "node '<skill目录>/tools/cmd-lookup.ts' --run '<运行目录>' 加 --param '<命令词>'、--heads '<命令词前缀>'、--check '<待检查命令>' 或 --commands-file '<命令列表JSON>' 之一";
@@ -66,7 +66,7 @@ export async function main(argv: string[], io: LookupIo = {}): Promise<number> {
     const { values: args, flags } = parseCliOptions(argv, OPTIONS, USAGE), given = FORMS.filter((name) => args[name] !== undefined);
     if (given.length !== 1) throw new CallFailure('invalid_parameters', given.length === 0 ? '缺少 --param、--heads、--check 或 --commands-file，必须写一个' : '--param、--heads、--check 与 --commands-file 只能写一个', `请按 ${USAGE} 重试`);
     const cwd = resolveCwdRoots(io.cwd), source = await readLookupSource(resolveRun(args.run!, cwd).directory.canonical), form = given[0]!;
-    const request = form === 'param' || form === 'heads' ? ({ mode: form, query: args[form]! } as const) : ({ mode: 'verify', commands: form === 'check' ? [args.check!] : await readCommandsFile(cwd, args['commands-file']!) } as const);
+    const request = form === 'param' || form === 'heads' ? ({ mode: form, query: args[form]! } as const) : ({ mode: 'verify', commands: form === 'check' ? [args.check!] : await readCommandsFile(cwd, args['commands-file']!), ...(flags.has('segment') ? { segmentScope: true } : {}) } as const);
     const result = lookupCommandQa(source, request);
     out(flags.has('json') ? `${JSON.stringify(result, null, 2)}\n` : result.text);
     return 0;

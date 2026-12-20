@@ -37,11 +37,28 @@ export const lockedStatements = (bytes: Uint8Array, run: string, wanted: Readonl
 export const authorConflictProblems = (autoid: string, conflict: AuthorConflict, ground: ConflictGround | undefined, deviceTexts: readonly string[], maxRounds = MAX_ROUNDS): string[] =>
   authorConflictProblemsBase(autoid, conflict, ground, deviceTexts, maxRounds, { sourceHint: '用例重组或脚本编写时的测试用例', manualHint: '脚本编写时使用的手册和命令树' });
 
+export function unexpectedSyntaxRejections(texts: readonly string[]): SyntaxRejection[] {
+  const out: SyntaxRejection[] = [];
+  const seen = new Set<string>();
+  for (const text of texts) {
+    for (const rejection of syntaxRejections(text)) {
+      const key = JSON.stringify([rejection.command, rejection.token ?? null, rejection.prompt ?? null]);
+      if (!seen.has(key)) { seen.add(key); out.push(rejection); }
+    }
+  }
+  return out;
+}
+
 export const STATUS = { accepted: '交付', failed: '测试执行未通过', unsettled: labelOf('verdict', 'inconc'), unrun: '未执行测试' } as const;
 export type Status = keyof typeof STATUS;
 
 export interface NotExecuted { by: { item: string; step: number | null }; reason: string; next_action: string }
-export interface JobRow { report_check?: { mapped_verdict?: string; [key: string]: unknown }; reported_verdict?: string | null; qualifier?: { epistemic: string; marks: string[] }; accepted_as_fact?: boolean; missing_facts?: string[]; missing_fact?: string; next_action?: string; item: string; verdict: string; evidence?: { log?: string; sessions?: Record<string, string> }; audit?: RowAudit; not_executed?: NotExecuted }
+type ContextCheck = {
+  checked: boolean; observed?: string; source: string;
+  progress?: Array<{ item:string; row:number; command_sha256:string; started_sha256:string;
+    sent_sha256?:string; executed_sha256?:string; restored_sha256?:string }>;
+};
+export interface JobRow { execution_contexts?: ContextCheck; report_check?: { mapped_verdict?: string; [key: string]: unknown }; reported_verdict?: string | null; qualifier?: { epistemic: string; marks: string[] }; accepted_as_fact?: boolean; missing_facts?: string[]; missing_fact?: string; next_action?: string; item: string; verdict: string; evidence?: { log?: string; sessions?: Record<string, string> }; audit?: RowAudit; not_executed?: NotExecuted }
 export interface ExportedJob { job: string; verification_run: string; plan_run: string; items: string[]; sha256: string; ended: 'done' | 'unknown' | null; outcome: string; frozen: boolean; result: string | null; device_return: string | null; rows: JobRow[] | null;
   missing_facts?: Array<{ fact: string; next_action: string }>; member_missing_facts?: Array<{ fact: string; next_action: string }>; next_action?: string }
 export function neverReachedBed(run: string, jobs: readonly ExportedJob[]): boolean {
@@ -98,7 +115,7 @@ export function settledDispatch(run: string, jobs: ExportedJob[]): Dispatch {
   return { run, job: job.job, plan_run: job.plan_run, sha256: job.sha256, items: [...job.items], rows };
 }
 
-export interface CaseOutcome { autoid: string; status: Status; history: Array<{ report_check?: JobRow['report_check']; qualifier?: JobRow['qualifier']; accepted_as_fact?: boolean; missing_facts?: string[]; missing_fact?: string; next_action?: string; ordinal: number; run: string; job: string; verdict: string; reported_verdict?: string | null; log?: string; sessions?: Record<string, string>; audit?: RowAudit }>; not_executed?: Array<NotExecuted & { ordinal: number; run: string; job: string; plan_run: string }>; rounds?: number; pending?: string[]; evidence_unverified?: true; unwritten?: true; basis?: CaseBasis; closing?: Closing; missing?: MissingFact; conflict?: AuthorConflict }
+export interface CaseOutcome { autoid: string; status: Status; history: Array<{ execution_contexts?: ContextCheck; report_check?: JobRow['report_check']; qualifier?: JobRow['qualifier']; accepted_as_fact?: boolean; missing_facts?: string[]; missing_fact?: string; next_action?: string; ordinal: number; run: string; job: string; verdict: string; reported_verdict?: string | null; log?: string; sessions?: Record<string, string>; audit?: RowAudit }>; not_executed?: Array<NotExecuted & { ordinal: number; run: string; job: string; plan_run: string }>; rounds?: number; pending?: string[]; evidence_unverified?: true; unwritten?: true; basis?: CaseBasis; closing?: Closing; missing?: MissingFact; conflict?: AuthorConflict }
 export interface MissingFact { kind: 'data_gap' | 'repair_exhausted'; request_kind?: string; plan_run: string; requirement: string; missing: string; attributions?: Attribution[]; gaps?: Array<{ reason?: string; missing: string; exit?: unknown }>; exit?: unknown }
 export interface ClarificationQuestion { autoid: string; title: string; plan_run: string; requirement: string; missing: string; audience?: unknown; exit?: unknown }
 export interface ClarificationBatch { schema: 'clarification-batch@1'; count: number; questions: ClarificationQuestion[] }
@@ -136,7 +153,9 @@ export function assemble(population: string[], dispatches: Dispatch[], options?:
   if (!population.length || new Set(population).size !== population.length) failCall('invalid_parameters', '测试用例清单为空或用例 ID 重复', '请提供同一文档范围内、互不重复的测试执行记录');
   if (new Set(dispatches.map((d) => d.run)).size !== dispatches.length) failCall('invalid_parameters', '--runs 中重复选择了同一次测试执行', '请提供同一文档范围内、互不重复的测试执行记录');
   for (const d of dispatches) for (const item of d.items) if (!population.includes(item)) failCall('invalid_parameters', `测试执行包含不在这份测试用例清单里的测试用例 ${item}`, '请提供同一文档范围内、互不重复的测试执行记录');
-  const passedWhole = (d: Dispatch) => d.rows.length > 0 && d.rows.every((r) => r.verdict === 'pass');
+  const passedWhole = (d: Dispatch) => d.items.length > 0 && d.items.length === d.rows.length &&
+    new Set(d.rows.map(row => row.item)).size === d.items.length &&
+    d.rows.every(row => d.items.includes(row.item) && !row.not_executed && row.verdict === 'pass');
   const holds = (k: number) => dispatches.slice(k + 1).every((later) => later.rows.every((r) => r.not_executed !== undefined || !dispatches[k].items.includes(r.item) || r.verdict === 'pass'));
   const at = dispatches.findLastIndex((d, k) => passedWhole(d) && holds(k));
   let passRuns: Dispatch[] | undefined;
@@ -151,14 +170,17 @@ export function assemble(population: string[], dispatches: Dispatch[], options?:
       const k = dispatches.findLastIndex((d, n) => sound[n] && d.rows.some((r) => r.item === autoid && r.not_executed === undefined && r.verdict === 'pass'));
       if (k >= 0) from.set(autoid, k);
     }
-    const used = [...new Set(from.values())].sort((a, b) => a - b);
-    if (used.length > 1) { passRuns = used.map((k) => dispatches[k]!); pass = passRuns.at(-1)!; accepted = new Set(from.keys()); }
+    // An older volume superseded for just one item cannot be trimmed without changing the verified bytes.
+    const used = dispatches.filter((d,k) => sound[k] && d.items.every(id => from.get(id) === k));
+    passRuns = used.length > 1 ? used : undefined;
+    pass = used.at(-1) ?? null;
+    accepted = new Set(used.flatMap(d => d.items));
   }
   const cases: CaseOutcome[] = population.map((autoid) => {
     const skipped: NonNullable<CaseOutcome['not_executed']> = [];
     const history = dispatches.flatMap((d, k) => d.rows.filter((r) => r.item === autoid).flatMap((r) => {
       if (r.not_executed) { skipped.push({ ordinal: k + 1, run: d.run, job: d.job, plan_run: d.plan_run, ...structuredClone(r.not_executed) }); return []; }
-      return [{ ordinal: k + 1, run: d.run, job: d.job, verdict: r.verdict, ...(r.report_check ? { report_check: structuredClone(r.report_check) } : {}), ...(r.reported_verdict !== undefined ? { reported_verdict: r.reported_verdict } : {}), ...(r.qualifier ? { qualifier: r.qualifier } : {}), ...(r.accepted_as_fact === undefined ? {} : { accepted_as_fact: r.accepted_as_fact }), ...(r.missing_facts ? { missing_facts: r.missing_facts } : {}), ...(r.missing_fact ? { missing_fact: r.missing_fact } : {}), ...(r.next_action ? { next_action: r.next_action } : {}), ...(r.evidence?.log ? { log: r.evidence.log } : {}), ...(r.evidence?.sessions ? { sessions: r.evidence.sessions } : {}), ...(r.audit ? { audit: r.audit } : {}) }];
+      return [{ ordinal: k + 1, run: d.run, job: d.job, verdict: r.verdict, ...(r.execution_contexts ? {execution_contexts:r.execution_contexts} : {}), ...(r.report_check ? { report_check: structuredClone(r.report_check) } : {}), ...(r.reported_verdict !== undefined ? { reported_verdict: r.reported_verdict } : {}), ...(r.qualifier ? { qualifier: r.qualifier } : {}), ...(r.accepted_as_fact === undefined ? {} : { accepted_as_fact: r.accepted_as_fact }), ...(r.missing_facts ? { missing_facts: r.missing_facts } : {}), ...(r.missing_fact ? { missing_fact: r.missing_fact } : {}), ...(r.next_action ? { next_action: r.next_action } : {}), ...(r.evidence?.log ? { log: r.evidence.log } : {}), ...(r.evidence?.sessions ? { sessions: r.evidence.sessions } : {}), ...(r.audit ? { audit: r.audit } : {}) }];
     }));
     const unexecuted = skipped.length ? { not_executed: skipped } : {};
     if (accepted.has(autoid)) return { autoid, status: 'accepted' as const, history, ...unexecuted };
@@ -176,6 +198,29 @@ export function assemble(population: string[], dispatches: Dispatch[], options?:
   const totals = { cases: cases.length, accepted: 0, failed: 0, unsettled: 0, unrun: 0 } as Assembly['totals'];
   for (const c of cases) totals[c.status]++;
   return { cases, pass, ...(passRuns ? { passRuns } : {}), unsuccessful, totals };
+}
+
+/** Counts are by original id. A plan with no dispatch, a runner pass and a confirmed observation are separate facts. */
+export function deliveryEvidence(assembly: Assembly, compiled: Iterable<string>, workbooks: readonly Dispatch[]) {
+  const originals = new Set(assembly.cases.map(c => c.autoid));
+  const generated = new Set([...compiled].filter(id => originals.has(id)));
+  const matching = new Map<string, Dispatch>();
+  for (const book of workbooks) for (const item of book.items) {
+    if (!originals.has(item) || matching.has(item)) failCall('invalid_parameters', '交付工作簿的原始编号重复或超出范围', '逐份核对上机工作簿');
+    matching.set(item, book);
+  }
+  let executed = 0, runnerPassed = 0, confirmed = 0, delivered = 0;
+  for (const c of assembly.cases) {
+    const last = c.history.at(-1);
+    if (c.history.some(row => row.execution_contexts?.progress !== undefined
+        ? row.execution_contexts.progress.some(step => step.sent_sha256)
+        : row.log || Object.keys(row.sessions ?? {}).length)) executed++;
+    if ((last?.reported_verdict ?? last?.verdict) === 'pass') runnerPassed++;
+    if (last?.verdict === 'pass' && last.accepted_as_fact === true && last.qualifier?.epistemic === 'verified' &&
+        (last.log || Object.keys(last.sessions ?? {}).length)) confirmed++;
+    if (c.status === 'accepted' && matching.has(c.autoid)) delivered++;
+  }
+  return { original: originals.size, compiled: generated.size, executed, runner_passed: runnerPassed, confirmed, delivered };
 }
 
 export function auditPasses(dispatches: readonly Dispatch[], hits: ReadonlyMap<string, RowAudit>): Dispatch[] {
@@ -238,7 +283,8 @@ export function closeFailed(cases: CaseOutcome[], notes: Notes, rounds: Record<s
     const evaluate = (): CaseOutcome => {
       const conflict = notes.cases[outcome.autoid]?.author_conflict;
       if (conflict && (outcome.status === 'failed' || outcome.status === 'unsettled')) {
-        const wrong = authorConflictProblems(outcome.autoid, conflict, ground, deviceTexts[outcome.autoid] ?? []);
+        const unexpected = unexpectedSyntaxRejections(deviceTexts[outcome.autoid] ?? []);
+        const wrong = authorConflictProblems(outcome.autoid, conflict, ground, unexpected.length ? (deviceTexts[outcome.autoid] ?? []) : []);
         if (wrong.length) { problems.push(...wrong); return outcome; }
         return { ...outcome, ...(rounds[outcome.autoid] === undefined ? {} : { rounds: rounds[outcome.autoid] }), closing: 'author_conflict' as const, conflict };
       }
@@ -246,7 +292,8 @@ export function closeFailed(cases: CaseOutcome[], notes: Notes, rounds: Record<s
       const used = rounds[outcome.autoid] ?? 0;
       const candidate = notes.cases[outcome.autoid]?.defect_candidate;
       if (candidate) {
-        const refused = syntaxRejectionBlockMessage(outcome.autoid, deviceTexts[outcome.autoid] ?? [], '设备的问题', '声明与设备行为冲突', MAX_ROUNDS);
+        const unexpected = unexpectedSyntaxRejections(deviceTexts[outcome.autoid] ?? []);
+        const refused = unexpected.length ? syntaxRejectionBlockMessage(outcome.autoid, deviceTexts[outcome.autoid] ?? [], '设备的问题', '声明与设备行为冲突', MAX_ROUNDS) : null;
         if (refused) { problems.push(refused); return outcome; }
         const wrong: string[] = [];
         if (!(authored[outcome.autoid] ?? []).some((text) => plain(text).includes(plain(candidate.expected)))) wrong.push('预期结果不是测试用例的原句');
@@ -319,7 +366,16 @@ const SETTLED_VERDICT = { none: false, pass: true, inconc: false, fail: true, er
 export const terminalLabel = (verdict: string): string => labelOf('verdict', isVerdict(verdict) ? verdict : 'inconc');
 function observation(h: CaseOutcome['history'][number]): string {
   const verdict = h.report_check?.mapped_verdict ?? h.reported_verdict ?? h.verdict;
-  if (isVerdict(h.verdict) && SETTLED_VERDICT[h.verdict]) return terminalLabel(verdict);
+  if (h.execution_contexts?.progress) {
+    const last = h.execution_contexts.progress.at(-1);
+    if (!last) return '没有这条用例的受管步骤记录，无结论';
+    const stage = last.sent_sha256
+      ? (last.restored_sha256 ? '命令已发出，已核对会话恢复' : '命令已发出，缺会话恢复记录')
+      : (last.restored_sha256 ? '已核对会话恢复，是否发出命令尚未核实' : '已开始，是否发出命令尚未核实');
+    return '工作簿第 ' + last.row + ' 行' + stage + '，缺完整回执，无结论';
+  }
+  if (isVerdict(h.verdict) && SETTLED_VERDICT[h.verdict]) return h.verdict === verdict ? terminalLabel(verdict)
+    : '执行器报' + terminalLabel(verdict) + '，独立验证' + terminalLabel(h.verdict);
   return verdict === 'pass' ? '执行器报通过，这次结果没有被采用' : verdict === 'fail' ? '执行器报未通过，这次结果没有被采用' : h.verdict === 'error' ? '检查过程出错，没有得出结论' : h.verdict === 'none' ? '未执行，没有得出结论' : '没有得出结论';
 }
 export function timeline(outcome: CaseOutcome, excluded: boolean): string {
@@ -542,7 +598,7 @@ function head(input: ReportInput): string[] {
     ...(input.judge ? [JUDGE_LINES[input.judge]] : []),
     ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
     // Cases verified in several workbooks are delivered in one: the report says how they were verified, and that the one delivered did not run as a whole.
-    pass && input.files.pass ? (passRuns && passRuns.length > 1 ? `自动化用例 Excel case.xlsx：${passCount} 条测试用例，分 ${passRuns.length} 份 Excel 测试执行，每份全部通过；合在一起的这一份没有整份测试执行。` : `自动化用例 Excel case.xlsx：${passCount} 条测试用例，这份 Excel 已测试执行，全部通过。`) : '没有测试执行通过的自动化用例 Excel。',
+    pass && input.files.pass ? (passRuns && passRuns.length > 1 ? `共 ${passCount} 条测试用例。交付的 ${passRuns.length} 份工作簿逐份与测试执行的文件摘要一致。` : `自动化用例 Excel case.xlsx：${passCount} 条测试用例，这份 Excel 已测试执行，全部通过。`) : '没有测试执行通过的自动化用例 Excel。',
     unsuccessful && input.files.unsuccessful ? `自动化用例 Excel unsuccessful_cases.xlsx：${unsuccessful.items.length} 条未通过或没有得出结论的测试用例，各用最后一次写好的自动化用例；这些写法是否执行过见逐条记录，这份 Excel 未执行测试。` : '没有其他自动化用例 Excel。',
   ];
   if (input.build) lines.push(`构建 ${input.build}。`);
@@ -582,7 +638,7 @@ function section(input: ReportInput, outcome: CaseOutcome, level = '##'): string
     ...rewriteLines(input, outcome),
     '', `**发生了什么**：${timeline(outcome, input.excluded.includes(outcome.autoid))}`,
     ...rulings.flatMap(row=>['','**用户已记录的决定（卡片原文）**',...(reportableProse(row.ruling)?fence(row.ruling):['决定原文含内部引用，完整内容见机器资料'])]),
-    ...(input.assembly.unsuccessful?.sources[outcome.autoid] ? ['', executed ? `这份 Excel 里这条的写法已在第 ${executed.ordinal} 次测试执行中执行。` : unexecuted ? `这份 Excel 采用的这份写法在第 ${unexecuted.ordinal} 次测试执行中没有在设备上执行${outcome.history.length ? '；上面的记录来自较早一次实际到设备的测试执行' : '，还没有设备输出'}。` : '这份 Excel 采用最后一次写好的自动化用例；这份写法尚未发到设备，上面的记录来自较早一次实际到设备的测试执行。'] : []),
+    ...(input.files.unsuccessful && input.assembly.unsuccessful?.sources[outcome.autoid] ? ['', executed ? `这份 Excel 里这条的写法已在第 ${executed.ordinal} 次测试执行中执行。` : unexecuted ? `这份 Excel 采用的这份写法在第 ${unexecuted.ordinal} 次测试执行中没有在设备上执行${outcome.history.length ? '；上面的记录来自较早一次实际到设备的测试执行' : '，还没有设备输出'}。` : '这份 Excel 采用最后一次写好的自动化用例；这份写法尚未发到设备，上面的记录来自较早一次实际到设备的测试执行。'] : []),
     ...(input.unsent ?? []).filter((u) => outcome.history.length > 0 && u.items.includes(outcome.autoid)).flatMap((u) => ['', `另有一次测试执行没有发到设备，不算一次测试执行：${reportFacts(u).length ? [...new Set(reportFacts(u).map((m) => publicWords(m.fact)))].join('；') : '原因缺少可读取的记录'}。下一步：${reportFacts(u).length ? [...new Set(reportFacts(u).map((m) => publicWords(m.next_action)))].join('；') : publicWords(u.next_action ?? '联系测试环境管理员检查未发出的原因')}。`]),
     ...(note.judged ? ['', note.absent ? '尚未提供模型说明。' : `**怎么判断的**（模型的失败分析，未经确认）：${prose(note.judged)}`] : []),
     ...(outcome.missing?.missing ? ['', `**检查结果摘要**：${publicWords(outcome.missing.missing)}`] : []),
@@ -687,10 +743,22 @@ export function unsuccessfulReport(input: ReportInput): string {
 type ReturnRowRaw = Record<string, unknown>;
 export function culprits(rows: Iterable<ReturnRowRaw>): Set<string> {
   const named = new Set<string>();
-  for (const row of rows) if (isRecord(row.not_executed) && isRecord(row.not_executed.aborted_by)) named.add(String(row.not_executed.aborted_by.item));
+  for (const row of rows) {
+    if (isRecord(row.not_executed) && isRecord(row.not_executed.aborted_by)) named.add(String(row.not_executed.aborted_by.item));
+    if (
+      row.verdict === 'inconc' &&
+      ((Array.isArray(row.syntax_rejected) && row.syntax_rejected.length > 0) ||
+        (Array.isArray(row.execution_refused) && row.execution_refused.length > 0) ||
+        (isRecord(row.sessions) && Object.keys(row.sessions).some((k) => k.startsWith('diag-'))))
+    ) {
+      named.add(String(row.item));
+    }
+  }
   return named;
 }
-export const unjudged = (row: ReturnRowRaw): boolean => row.verdict === 'none' || (isRecord(row.report_check) && row.report_check.resolved === false);
+export const unjudged = (row: ReturnRowRaw): boolean => row.verdict === 'none' ||
+  (row.verdict === 'inconc' && isRecord(row.execution_contexts) &&
+   (row.execution_contexts.checked === false || row.execution_contexts.observed === 'inconc')) || (isRecord(row.report_check) && row.report_check.resolved === false);
 
 export type { DeliveryDisposition };
 export interface VerdictSummary {

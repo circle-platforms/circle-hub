@@ -1,5 +1,7 @@
 # recompose
 
+1.5.0 保留完整路径引文。未指名的分区和由脚本选择的身份在重组阶段只描述原文范围。会话引用、实际对象和服务登记由编写阶段按本次预订核对。原文含糊时保留缺项。已声明的执行范围仍优先，重组不能覆盖它。
+
 case-compile 用例重组子包，副本由 `../testing/gen-recompose.ts` 生成、`../testing/stage-recompose.ts` stage：
 - `tools/download-run.ts`：下载运行与锁定知识树（带 `run_reference` 时写 `references.json`）。
 - `tools/check-record.ts`：用冻结下载离线自检 `record`、`full_set` 与 `data` 形状（`quote@1` 与未接线检查留在 `hub_checks.not_run`）。
@@ -11,3 +13,7 @@ case-compile 用例重组子包，副本由 `../testing/gen-recompose.ts` 生成
 ```sh
 node --test "packs/workflow/case-compile/recompose/**/*.test.ts"
 ```
+
+## 执行范围
+
+投影的 `path_nodes` 从根到用例逐层保存节点选择器和原文。重组工具将它原样写入 `path`。明确声明的 `execution_context` 沿原路径继承，同一路径上的声明不一致时身份待核实。没有声明时，模型可用 `depth` 和 `quote` 引用原文中的范围，身份来自另一层时另写 `identity_depth`、`identity_quote`。身份没有依据时不产生可执行授权。多个执行部分用 `execution_parts` 分别引用原动作和各自的路径原文。核对引文只能证明来源，具体账号和权限仍要由执行器确认。

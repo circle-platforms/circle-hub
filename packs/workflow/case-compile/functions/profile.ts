@@ -1,17 +1,21 @@
+import { PROTOCOL, initializationDigest, validCertification, type Certification } from './runner-version.ts';
 // The deployment profile selects a subset of the published contract; it cannot invent type, role or effect authority.
 import DISPATCH from '../tables/dispatch-roles.json' with {type:'json'};
 import FORMAT from '../tables/runtime-profile-format.json' with { type: 'json' };
 import { isRecord } from './text.ts';
 import { runtimeMethod, sourceDocument, type RuntimeContract, type RuntimeEntry, type Problem } from './runtime-contract.ts';
 import { readAuthority } from './typed-contract.ts';
-import type { ManifestBed } from './manifest.ts';
+import { addressKey, type ManifestBed } from './manifest.ts';
+import { readManagedSessions, type ManagedSession } from './managed-sessions.ts';
 import { readTemplate, TemplateError } from './generated/skills/runner-workbook/workbook-writer/workbook-template.ts';
 export interface AllowedCall { reviewed?:boolean; object: string; method: string; parameters: Record<string, string>; unsupplied?: string[] }
+export interface ResponderService { name: string; host: string; ip?: string; target_addresses?: string[]; temporary_tls_endpoint?: boolean }
 export interface RuntimeProfile {
   block_model?:boolean;
   synthetic: boolean;
   max_wait_seconds: number | null;
   runtimeVersion: string;
+  certification?: Certification;
   digest: string;
   bed: string;
   device_count: number;
@@ -20,6 +24,8 @@ export interface RuntimeProfile {
   seats: Array<{ object: string; device: string; ordinal: number }>;
   hosts: Array<{ object: string; method: string; device: string; ordinal?:number }>;
   allowed: AllowedCall[];
+  execution_contexts?: ManagedSession[];
+  responder_services?: ReadonlyArray<ResponderService>;
   denied?: { device: string[]; host: string[] };
   /** Calls the deployment declares to run once before the first case of every workbook (cleaning the devices): each an allowed
    *  device call on a seat, with the arguments as they are to be written. Absent means none. */
@@ -79,7 +85,10 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
   }
   const runtime = isRecord(value.runtime) ? value.runtime : {};
   if (runtime.minimum_version !== contract.runtimeVersion) issue('/runtime/minimum_version', '运行时版本与合约不符');
-  for (const key of Object.keys(runtime)) if (key !== 'minimum_version') issue(`/runtime/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`, '多余字段；运行时一节只写 minimum_version');
+  const certified = validCertification(runtime.certification, contract);
+  if ((runtime.certification !== undefined || contract.runtimeVersion === PROTOCOL) && !certified)
+    issue('/runtime/certification', '执行要求缺少与合约一致的运行器认证');
+  for (const key of Object.keys(runtime)) if (key !== 'minimum_version' && key !== 'certification') issue(`/runtime/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`, '多余字段；运行时一节只写 minimum_version 和 certification');
   if (!Number.isSafeInteger(value.device_count) || (value.device_count as number) < 1) issue('/device_count', '缺少只读预检的正整数设备数');
   const bed = beds.find((v) => v.name === value.bed);
   if (!bed) issue('/bed', '配置的测试环境不在清单里');
@@ -95,6 +104,8 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
     try { if (!workbook.autoid_pattern.startsWith('^') || !workbook.autoid_pattern.endsWith('$') || workbook.autoid_pattern.length > 200) throw new Error(); new RegExp(workbook.autoid_pattern, 'u'); } catch { issue('/workbook/autoid_pattern', '用例号形状必须是有首尾锚点的正则表达式，最多 200 字符'); }
   }
   const seats: RuntimeProfile['seats'] = [];
+  const document = sourceDocument(contract);
+  const certification = isRecord(document?.certification) ? document.certification : {};
   const objects = new Set<string>(); const devices = new Set<string>(); const ordinals = new Set<number>();
   if (!Array.isArray(value.seats)) issue('/seats', '没有座位列表');
   for (const [i, raw] of (Array.isArray(value.seats) ? value.seats : []).entries()) {
@@ -108,6 +119,29 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
     if(bed&&Number.isSafeInteger(value.device_count)&&Number(value.device_count)>0&&Number.isSafeInteger(raw.ordinal)&&Number(raw.ordinal)>=capacity)problems.push({pointer:`${at}/ordinal`,message:`框架取不到那台设备，这份自动化用例 Excel 不会执行测试：对象 ${String(raw.object)} 的零基序号 ${String(raw.ordinal)} 超出 ${type??'load-balancer'} 容量 ${capacity}`,fix:'按冻结测试环境清单与预检设备数量修正对象映射后重新编译整份自动化用例 Excel',capacityExceeded:true});
     objects.add(String(raw.object)); devices.add(String(raw.device)); ordinals.add(raw.ordinal as number);
     seats.push({ object: String(raw.object), device: String(raw.device), ordinal: raw.ordinal as number });
+  }
+  // A second execution object can refer to a physical seat only through an explicit binding
+  // in both the runner's contract and this profile. An alias cannot own another alias.
+  const aliases = new Set<string>();
+  if (value.managed_seats !== undefined && !Array.isArray(value.managed_seats)) issue('/managed_seats', '受管对象与物理设备的绑定须为列表');
+  const links = Array.isArray(certification.managed_seats) ? certification.managed_seats.filter(isRecord) : [];
+  for (const [i, link] of (Array.isArray(value.managed_seats) ? value.managed_seats : []).entries()) {
+    const at = '/managed_seats/' + i;
+    if (!isRecord(link) || Object.keys(link).some(key => !['object','seat','ordinal'].includes(key)) ||
+        !oneLine(link.object) || !contract.objects.includes(link.object) || objects.has(link.object) ||
+        !oneLine(link.seat) || aliases.has(link.seat) || !Number.isSafeInteger(link.ordinal)) {
+      issue(at, '受管对象重复、未声明或未指向物理设备');
+      continue;
+    }
+    const physical = seats.find(s => s.object === link.seat && s.ordinal === link.ordinal);
+    const declared = links.filter(row => row.object === link.object);
+    if (!physical || declared.length !== 1 || declared[0]!.seat !== link.seat || declared[0]!.ordinal !== link.ordinal) {
+      issue(at, '受管对象、物理设备及序号与运行器声明不一致');
+      continue;
+    }
+    aliases.add(link.object);
+    objects.add(link.object);
+    seats.push({ ...physical, object: link.object });
   }
   const hosts: RuntimeProfile['hosts'] = [];
   const hostPairs = new Set<string>();
@@ -159,11 +193,16 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
       if (role === 'host_shell' && !hosts.some((v) => v.object === raw.object && v.method === raw.method)) issue(pat, '主机 shell 参数没有匹配的主机方法');
       if (typeof role === 'string') parameters[name] = role;
     }
+    const managed = Object.entries(method?.authority?.parameters ?? {}).filter(([, parameter]) => parameter.role === 'execution_context');
+    const selectors = Object.keys(parameters).filter(name => parameters[name] === 'execution_context');
+    if ((managed.length || selectors.length) && (managed.length !== 1 || managed[0][0] !== 'context' || selectors.length !== 1 || selectors[0] !== 'context' || !Object.values(parameters).includes('device_cli'))) {
+      issue(`${at}/parameters`, '受管设备方法必须在合约和运行环境中以唯一的 context 参数声明 execution_context 角色');
+    }
     allowed.push({ object: String(raw.object), method: String(raw.method), parameters, ...(raw[FORMAT.method_review_field]===true?{reviewed:true}:{}), ...(omitted.names.length?{unsupplied:omitted.names}:{}) });
   }
   if(value.block_model!==undefined&&typeof value.block_model!=='boolean')issue('/block_model','block_model 必须是显式布尔声明');
   const assertions = allowed.filter((v) => Object.values(v.parameters).some((role) => role === 'literal_assertion'));
-  const document=sourceDocument(contract),runnerRuntime=isRecord(document?.runtime)?document.runtime:{},block=isRecord(runnerRuntime.block_model)?runnerRuntime.block_model:{},defaultCall=isRecord(block.default_assertion)?block.default_assertion:{};
+  const runnerRuntime=isRecord(document?.runtime)?document.runtime:{},block=isRecord(runnerRuntime.block_model)?runnerRuntime.block_model:{},defaultCall=isRecord(block.default_assertion)?block.default_assertion:{};
   const defaults=value.block_model===true||assertions.length>1&&isRecord(block.default_assertion)?assertions.filter(call=>call.object===defaultCall.object&&call.method===defaultCall.method):assertions;
   if (defaults.length !== 1) issue('/allowed', '必须配置唯一的字面断言组合，供生成器从 expects 产生断言');
   for (const call of assertions) {
@@ -185,14 +224,73 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
   if (hasWait && (!Number.isSafeInteger(value.max_wait_seconds) || (value.max_wait_seconds as number) < 1)) issue('/max_wait_seconds', '等待角色必须配置明确的正整数秒数上限');
   if(value.denied!==undefined)issue('/denied','拒绝词表已退役；删除该字段，按 runtime-contract@2 的闭集角色、完整命令与效果授权重发');
   const preparation: NonNullable<RuntimeProfile['preparation']> = [];
+  const contexts = readManagedSessions(value.execution_contexts, contract, allowed, issue);
+  for (const alias of aliases) {
+    const routes = contexts.filter(c => c.object === alias);
+    const accepted = Array.isArray(certification.execution_contexts) ? certification.execution_contexts.filter(isRecord) : [];
+    const methods = allowed.filter(call => call.object === alias);
+    if (!methods.length || !routes.length || !methods.every(call => call.parameters.context === 'execution_context' &&
+        routes.some(row => row.method === call.method)) || !routes.every(row => accepted.some(a =>
+          a.object === row.object && a.method === row.method && a.id === row.id && a.segment === row.segment &&
+          a.identity === row.identity && a.channel === row.channel))) {
+      issue('/managed_seats', '受管对象的每个调用都需要与合约一致的身份和通道');
+    }
+  }
   if (value.preparation !== undefined && (!Array.isArray(value.preparation) || value.preparation.length < 1 || value.preparation.length > FORMAT.max_preparation_calls)) issue('/preparation', `测试执行前的调用必须是 1 至 ${FORMAT.max_preparation_calls} 项的列表；没有就不写这个字段`);
   for (const [i, raw] of (Array.isArray(value.preparation) ? value.preparation : []).entries()) {
     const at = `/preparation/${i}`;
     const call = isRecord(raw) ? allowed.find((v) => v.object === raw.object && v.method === raw.method) : undefined;
+    if (call?.parameters.context === 'execution_context') { issue(at, '工作簿的测试执行前调用不能使用用例的受管会话'); continue; }
     if (!isRecord(raw) || Object.keys(raw).some((key) => !['object', 'method', 'args', 'keywords'].includes(key)) || !call || !seats.some((seat) => seat.object === raw.object) || !Object.values(call.parameters).includes('device_cli')) { issue(at, '测试执行前的调用只写 object、method、args 和 keywords，必须是座位对象上带设备命令参数的允许组合'); continue; }
     const keywords = raw.keywords === undefined ? {} : raw.keywords;
     if (!Array.isArray(raw.args) || !raw.args.length || raw.args.some((item) => !oneLine(item)) || !isRecord(keywords) || Object.values(keywords).some((item) => typeof item === 'number' ? !Number.isSafeInteger(item) : !oneLine(item))) { issue(at, '测试执行前的调用的 args 必须是非空的单行文字列表，keywords 的值必须是单行文字或整数'); continue; }
     preparation.push({ object: String(raw.object), method: String(raw.method), args: raw.args as string[], keywords: keywords as Record<string, string | number> });
   }
-  return problems.length ? { ok: false, problems } : { ok: true, profile: { ...(value.block_model!==undefined?{block_model:value.block_model===true}:{}),synthetic: value.synthetic === true, max_wait_seconds: hasWait ? value.max_wait_seconds as number : null, runtimeVersion: contract.runtimeVersion, digest: contract.pinned.identity, bed: String(value.bed), device_count: value.device_count as number, fold_newlines, workbook: workbook as unknown as RuntimeProfile['workbook'], seats, hosts, allowed, ...(preparation.length ? { preparation } : {}), ...(Array.isArray(value.trigger_types) ? { trigger_types: value.trigger_types as string[] } : {}) } };
+  if (isRecord(runtime.certification) && runtime.certification.initialization_sha256 !== undefined &&
+      (!preparation.length || !contexts.length || initializationDigest(preparation) !== runtime.certification.initialization_sha256))
+    issue('/runtime/certification/initialization_sha256', '工作簿初始化声明与受管环境的准备调用不符');
+  const responderServices: ResponderService[] = [];
+  if (value.responder_services !== undefined) {
+    if (!Array.isArray(value.responder_services)) {
+      issue('/responder_services', 'responder_services 必须是列表');
+    } else {
+      const seenNames = new Set<string>();
+      for (const [i, raw] of value.responder_services.entries()) {
+        const at = `/responder_services/${i}`;
+        if (!isRecord(raw) || Object.keys(raw).some((key) => !['name', 'host', 'ip', 'target_addresses', 'temporary_tls_endpoint'].includes(key))) {
+          issue(at, 'responder_services 项只写 name、host 及可选的 ip、target_addresses、temporary_tls_endpoint');
+          continue;
+        }
+        if (typeof raw.name !== 'string' || !/^[a-z][a-z0-9_.-]{0,63}$/.test(raw.name) || seenNames.has(raw.name)) {
+          issue(`${at}/name`, '应答者服务名无效或重复');
+          continue;
+        }
+        if (typeof raw.host !== 'string' || !raw.host || (bed && !bed.devices.some((d) => d.name === raw.host))) {
+          issue(`${at}/host`, '应答者服务的 host 必须是该测试环境清单里的设备名');
+          continue;
+        }
+        if (raw.ip !== undefined && (typeof raw.ip !== 'string' || addressKey(raw.ip) === null)) {
+          issue(`${at}/ip`, '应答者服务的 ip 必须是合法 IPv4 或 IPv6 地址');
+          continue;
+        }
+        if (raw.target_addresses !== undefined && (!Array.isArray(raw.target_addresses) || raw.target_addresses.length < 1 || raw.target_addresses.some((addr) => !oneLine(addr)))) {
+          issue(`${at}/target_addresses`, '应答者服务的 target_addresses 必须是至少 1 项的非空单行文字列表');
+          continue;
+        }
+        if (raw.temporary_tls_endpoint !== undefined && typeof raw.temporary_tls_endpoint !== 'boolean') {
+          issue(`${at}/temporary_tls_endpoint`, '应答者服务的 temporary_tls_endpoint 必须是布尔值');
+          continue;
+        }
+        seenNames.add(raw.name);
+        responderServices.push({
+          name: raw.name,
+          host: raw.host,
+          ...(typeof raw.ip === 'string' ? { ip: raw.ip } : {}),
+          ...(Array.isArray(raw.target_addresses) ? { target_addresses: [...(raw.target_addresses as string[])] } : {}),
+          ...(typeof raw.temporary_tls_endpoint === 'boolean' ? { temporary_tls_endpoint: raw.temporary_tls_endpoint } : {}),
+        });
+      }
+    }
+  }
+  return problems.length ? { ok: false, problems } : { ok: true, profile: { ...(certified ? { certification: runtime.certification as Certification } : {}), ...(value.block_model!==undefined?{block_model:value.block_model===true}:{}),synthetic: value.synthetic === true, max_wait_seconds: hasWait ? value.max_wait_seconds as number : null, runtimeVersion: contract.runtimeVersion, digest: contract.pinned.identity, bed: String(value.bed), device_count: value.device_count as number, fold_newlines, workbook: workbook as unknown as RuntimeProfile['workbook'], seats, hosts, allowed, ...(contexts.length ? { execution_contexts: contexts } : {}), ...(responderServices.length ? { responder_services: responderServices } : {}), ...(preparation.length ? { preparation } : {}), ...(Array.isArray(value.trigger_types) ? { trigger_types: value.trigger_types as string[] } : {}) } };
 }

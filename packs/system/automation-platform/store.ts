@@ -5,6 +5,8 @@ import { formatCallError } from '../../../contracts/generated/protocol.ts';
 import {
   executeResidualCleanupWithRecheck,
   formatAutomationPrecheckReport,
+  verifiedBedChecks,
+  verifiedServices,
   residualReadUnknown,
   runAutoFixStep,
   runAutomationPrecheck,
@@ -19,7 +21,7 @@ import {
 } from './precheck.ts';
 import { interfacesAfter } from './device-readings.ts';
 import { inventoryDocumentOf } from './inventory-document.ts';
-import { listText, localMinute, ownBookingText, ownBookingsText, type OccupancyView, type OwnBooking } from './occupancy-text.ts';
+import { listedServices, listText, localMinute, ownBookingText, ownBookingsText, serviceText, type OccupancyView, type OwnBooking } from './occupancy-text.ts';
 import type { CallErrorCategory, KnowledgeGrantAction } from '../../../contracts/generated/vocabulary.ts';
 import type {
   AutomationBedInventory,
@@ -350,6 +352,7 @@ export class AutomationPlatformStore {
       ips: bed.inventory.devices.map((d) => d.management_ip),
       installed_builds: [...new Set(bed.inventory.devices.map((d) => d.installed_build).filter((b): b is string => typeof b === 'string' && b !== ''))],
       licenses: [...bed.inventory.capabilities.licenses],
+      services: listedServices(bed.inventory.services),
       occupancy: this.#occupancyView(bed, options.own === true ? caller : undefined),
       devices: bed.inventory.devices.map((d) => ({ name: d.name, role: d.role, model: d.model, management_ip: d.management_ip, health: d.health })),
     }));
@@ -372,6 +375,7 @@ export class AutomationPlatformStore {
       device_models?: ReadonlyArray<{ role: string; model: string; count?: number }>;
       licenses?: string[];
       labels?: Record<string, string>;
+      services?: CaseRequirementSpec['services'];
     },
   ) {
     const missingDevices: string[] = [];
@@ -409,14 +413,25 @@ export class AutomationPlatformStore {
     for (const [k, v] of Object.entries(need.labels ?? {})) {
       if (bed.inventory.capabilities.labels[k] !== v) missingLabels.push(`${k}=${v}`);
     }
-    return { missingDevices, missingLicenses, missingLabels, ok: missingDevices.length === 0 && missingLicenses.length === 0 && missingLabels.length === 0 };
+    const missingServices = (need.services ?? []).filter(wanted => !bed.inventory.services?.some(s =>
+      s.name === wanted.name && s.application === wanted.application && (wanted.sha256 === undefined || wanted.sha256 === s.file?.sha256)
+    )).map(s => s.name);
+    return { missingDevices, missingLicenses, missingLabels, missingServices, ok: missingServices.length === 0 && missingDevices.length === 0 && missingLicenses.length === 0 && missingLabels.length === 0 };
   }
 
   #evaluateNeed(bed: StoredBedRecord, need: MatchNeedInput) {
     const spec = this.#checkSpec(bed, need);
     const builds = [...new Set(bed.inventory.devices.map((d) => d.installed_build).filter((b): b is string => typeof b === 'string' && b !== ''))];
-    const buildMatched = !need.target_build || builds.includes(need.target_build);
+    // A list of distinct builds loses the device that is missing a reading or is still on the old build.
+    const buildChecks = need.target_build === undefined ? undefined : bed.inventory.devices
+      .filter((device) => device.dispatch_target)
+      .map(({ name, installed_build }) => ({
+        device: name, installed_build: installed_build || null,
+        matched: installed_build ? installed_build === need.target_build : null,
+      }));
+    const buildMatched = buildChecks === undefined || (buildChecks.length > 0 && buildChecks.every(row => row.matched === true));
     const missingDevicesSet = new Set([...spec.missingDevices, ...spec.missingLabels]);
+    const missingServices = new Set(spec.missingServices);
     const missingLicensesSet = new Set(spec.missingLicenses);
     const allCases = [...(need.cases ?? []), ...(need.case_requirements ?? [])];
     const blockedAutoids: string[] = [];
@@ -427,6 +442,7 @@ export class AutomationPlatformStore {
         compileableAutoids.push(c.autoid);
       } else {
         blockedAutoids.push(c.autoid);
+        for (const service of caseCheck.missingServices) missingServices.add(service);
         for (const d of caseCheck.missingDevices) missingDevicesSet.add(d);
         for (const lb of caseCheck.missingLabels) missingDevicesSet.add(lb);
         for (const lic of caseCheck.missingLicenses) missingLicensesSet.add(lic);
@@ -435,10 +451,12 @@ export class AutomationPlatformStore {
     return {
       builds,
       buildMatched,
+      buildChecks,
       topSpecOk: spec.ok,
       hasCases: allCases.length > 0,
       eligible: spec.ok && buildMatched && blockedAutoids.length === 0,
       missingDevices: [...missingDevicesSet],
+      missingServices: [...missingServices],
       missingLicenses: [...missingLicensesSet],
       blockedAutoids,
       compileableAutoids,
@@ -467,12 +485,15 @@ export class AutomationPlatformStore {
         owner_display: bed.owner.display_name,
         ips: bed.inventory.devices.map((d) => d.management_ip),
         installed_builds: evaluated.builds,
+        ...(evaluated.buildChecks === undefined ? {} : { build_checks: evaluated.buildChecks }),
         licenses: [...bed.inventory.capabilities.licenses],
         capability_labels: { ...bed.inventory.capabilities.labels },
+        services: listedServices(bed.inventory.services),
         eligible: evaluated.eligible,
         occupancy: occ,
         _own: this.#ownBookingsOf(bed, caller),
         _missingDevices: evaluated.missingDevices,
+        _missingServices: evaluated.missingServices,
         _missingLicenses: evaluated.missingLicenses,
         _blockedAutoids: evaluated.blockedAutoids,
         _compileableAutoids: evaluated.compileableAutoids,
@@ -486,18 +507,34 @@ export class AutomationPlatformStore {
     // The bookings the caller already holds are handed back with their numbers: they are not free, and they are what he is to use.
     const ownBookings: OwnBooking[] = beds.flatMap((b) => b._own.map((booking) => ({ bed_id: b.bed_id, booking_id: booking.booking_id, since: booking.since, eligible: b.eligible })));
     const capabilityGaps = beds
-      .filter((b) => b._missingDevices.length > 0 || b._missingLicenses.length > 0 || b._blockedAutoids.length > 0)
+      .filter((b) => b._missingServices.length || b._missingDevices.length > 0 || b._missingLicenses.length > 0 || b._blockedAutoids.length > 0)
       .map((b) => ({
         bed_id: b.bed_id,
         missing_devices: b._missingDevices,
+        ...(b._missingServices.length ? { missing_services: b._missingServices } : {}),
         missing_licenses: b._missingLicenses,
         blocked_autoids: b._blockedAutoids,
         compileable_autoids: b._compileableAutoids,
       }));
 
-    const outBeds = beds.map(({ _own: _o, _missingDevices: _md, _missingLicenses: _ml, _blockedAutoids: _ba, _compileableAutoids: _ca, ...rest }) => rest);
+    const outBeds = beds.map(({ _own: _o, _missingDevices: _md, _missingServices: _ms, _missingLicenses: _ml, _blockedAutoids: _ba, _compileableAutoids: _ca, ...rest }) => rest);
     let summaryText = `匹配到授权环境 ${outBeds.length} 套，其中当前空闲且能力符合 ${availableFree.length} 套`;
     if (ownBookings.length > 0) summaryText += `；${ownBookingsText(ownBookings)}`;
+    if (need.target_build !== undefined) {
+      summaryText += `\n目标构建 ${JSON.stringify(need.target_build)}。以下按登记构建核对，未现场读取。`;
+      for (const bed of outBeds) {
+        const readings = bed.build_checks?.map(row => row.matched === null
+          ? `${row.device} 未登记构建`
+          : `${row.device} 登记为 ${JSON.stringify(row.installed_build)}，${row.matched ? '匹配' : '不匹配'}`);
+        summaryText += `\n${bed.bed_id} ${bed.eligible ? '符合本次需求' : '不符合本次需求'}。${readings?.join('。') || '没有被测设备'}。`;
+      }
+    }
+    const requestedServices = need.services?.length || need.cases?.some(c => c.services?.length) || need.case_requirements?.some(c => c.services?.length);
+    for (const bed of outBeds) {
+      if (bed.services.length || requestedServices) {
+        summaryText += '\n' + bed.bed_id + ' ' + serviceText(bed.services);
+      }
+    }
     const heldByOthers = occupiedBeds.filter((o) => o.held_by_caller !== true);
     if (availableFree.length === 0 && heldByOthers.length > 0) {
       const details = heldByOthers.map((o) => `${o.bed_id} 由 ${o.holder} 自 ${localMinute(o.since)} 起占用（已持续 ${o.duration_seconds} 秒）`).join('；');
@@ -530,6 +567,10 @@ export class AutomationPlatformStore {
       topology_diff_confirmed?: boolean;
     },
   ): PlatformToolResult {
+    if (input.inventory.services?.length) {
+      const checked = inventoryDocumentOf(input.inventory);
+      if (!checked.ok) return { ok: false, code: 'invalid_parameters', text: checked.message };
+    }
     const existing = this.#beds.get(input.inventory.bed_id);
     // How much a refusal says of who holds the environment goes by his assignment: since when is for somebody who may use it, and
     // somebody who may not is told whose it is and who holds it now (D06 R[9]) and no more.
@@ -691,7 +732,12 @@ export class AutomationPlatformStore {
         : !evaluated.eligible;
       if (hasGap) {
         const parts: string[] = [];
-        if (!evaluated.buildMatched && mergedNeed.target_build) parts.push(`缺少目标构建 ${mergedNeed.target_build}`);
+        if (!evaluated.buildMatched && mergedNeed.target_build) {
+          const missing = evaluated.buildChecks?.filter(row => row.matched !== true)
+            .map(row => `${row.device}（登记构建 ${row.installed_build ?? '未知'}）`).join('、');
+          parts.push(`未能确认所有被测设备符合目标构建 ${mergedNeed.target_build}，${missing || '没有被测设备'}`);
+        }
+        if (evaluated.missingServices.length) parts.push('缺少服务或文件声明 ' + evaluated.missingServices.join('、'));
         if (evaluated.missingDevices.length > 0) parts.push(`缺少设备/能力：${evaluated.missingDevices.join('、')}`);
         if (evaluated.missingLicenses.length > 0) parts.push(`缺少许可：${evaluated.missingLicenses.join('、')}`);
         if (evaluated.blockedAutoids.length > 0) parts.push(`受阻用例（${evaluated.blockedAutoids.length} 条）：${evaluated.blockedAutoids.join('、')}`);
@@ -710,6 +756,7 @@ export class AutomationPlatformStore {
             bed_id: input.bed_id,
             ...(own === null ? {} : { booking_id: own.booking_id }),
             missing_devices: evaluated.missingDevices,
+            ...(evaluated.missingServices.length ? { missing_services: evaluated.missingServices } : {}),
             missing_licenses: evaluated.missingLicenses,
             blocked_autoids: evaluated.blockedAutoids,
             compileable_autoids: evaluated.compileableAutoids,
@@ -1121,6 +1168,11 @@ export class AutomationPlatformStore {
     // The check only reads. Somebody's word that the user agreed to a clearing is not an input of it: leftovers stay leftovers until
     // bed/clean has cleared them and read the devices again, so they are never ready on the strength of that word.
     const layer = probe.layer ?? 'pre_compile_19';
+    const read = layer === 'pre_dispatch_bed_6' && this.#backing?.readBed
+      ? await this.#backing.readBed({bed,caller}).catch(() => null) : null;
+    const services = read?.services;
+    const controlled = read?.managed || (layer === 'pre_dispatch_bed_6' && this.#backing?.readBed && bed.occupancy);
+    const bedProbe = controlled ? {target_build: probe.bed_probe?.target_build, ...read?.probe} : probe.bed_probe;
     const engineInput: AutomationPrecheckInput = {
       bed_id: input.bed_id,
       bed,
@@ -1131,8 +1183,9 @@ export class AutomationPlatformStore {
       auto_fix_checks: probe.auto_fix_checks,
       serial_reset_configured: probe.serial_reset_configured,
       check_result_channel: probe.check_result_channel,
-      check_residuals: probe.check_residuals,
-      bed_probe: probe.bed_probe,
+      inventory_reading: read?.inventory,
+      check_residuals: controlled ? undefined : probe.check_residuals,
+      bed_probe: services ? { ...bedProbe, read_service: async service => service.name === undefined ? undefined : services.get(service.name) } : bedProbe,
       workbook_probe: probe.workbook_probe,
       residual_user_confirmed: false,
       per_case_skips: probe.per_case_skips,
@@ -1142,8 +1195,11 @@ export class AutomationPlatformStore {
     const report = await runAutomationPrecheck(engineInput);
     // What this answer tells the member the devices hold is what he can later agree to have cleared; a scan that was not read tells him nothing.
     const scanned = layer !== 'pre_dispatch_workbook_4' && typeof (probe.check_residuals ?? probe.bed_probe?.residual_observations) === 'function' && !residualReadUnknown(report);
-    if (scanned) this.#disclosed.set(memberKey(caller.user_id, input.bed_id), [...report.residual_cleanup.known_ledger_items, ...report.residual_cleanup.foreign_items_to_clear]);
-    const formatted = formatAutomationPrecheckReport(report);
+    if (controlled) this.#disclosed.delete(memberKey(caller.user_id, input.bed_id));
+    else if (scanned) this.#disclosed.set(memberKey(caller.user_id, input.bed_id), [...report.residual_cleanup.known_ledger_items, ...report.residual_cleanup.foreign_items_to_clear]);
+    const verified = services ? verifiedServices(bed.inventory.services ?? [], services) : [];
+    const checked = verifiedBedChecks(read, report);
+    const formatted = formatAutomationPrecheckReport(report, verified, checked);
     const unknownItems = unknownTitles(report.findings);
     const summaryPrefix =
       unknownItems.length > 0
@@ -1158,6 +1214,10 @@ export class AutomationPlatformStore {
       data: {
         ...report,
         formatted,
+        ...(read?.references ? { reading_references: read.references } : {}),
+        ...(read?.inventory ? { inventory_reading: read.inventory } : {}),
+        ...(checked.length ? {verified_bed_checks:checked} : {}),
+        ...(verified.length ? { verified_services: verified } : {}),
       },
     };
   }

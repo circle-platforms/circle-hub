@@ -1,3 +1,5 @@
+import { ExecutionRuntime } from '../../contracts/src/execution-context.ts';
+import { requiredContexts, type RequiredContexts } from './execution-context.ts';
 import {ReleaseTrace,ReleaseDiagnosticError,releaseField,releaseDifferences,type ReleaseCheck} from './release-diagnostics.ts';
 import { documentsByRevision, parseDocId, parseReference } from '../refs/api.ts';
 import type { Principal, RecordsKit } from '../records/api.ts';
@@ -8,6 +10,8 @@ import { at, type ExecutorDefinition } from './definition.ts';
 import { versionsApart } from './warrant-version.ts';
 export type VerificationPort = Pick<RunsService, 'getRun'> & Partial<Pick<RunsService, 'exportRun' | 'exportSuccessors'>>;
 export interface VerifiedInput {
+  execution_contexts?: RequiredContexts;
+  execution_runtime?: ExecutionRuntime;
   judgments?:Claim[];
   /** Content-addressed SHA-256 of canonical `judgments` JSON in `records.objects`, used in stored reservation claims. */
   judgments_sha256?: string;
@@ -99,6 +103,10 @@ export async function inspectInput(by:Principal,id:string,d:ExecutorDefinition,r
  add('proof.plan_run','产物的计划运行等于本运行前驱',hasData?typeof planRun==='string'&&!!planRun&&planRun===detail?.run.predecessor:null,[f('proof.plan_run',detail?.run.predecessor,planRun,hasData?typeof planRun==='string'&&!!planRun&&planRun===detail?.run.predecessor:null)]);
  const shapes:Array<[string,unknown,string,boolean]>=[['sha256',sha256,'sha256',typeof sha256==='string'&&isSha256(sha256)],['items',ids,'unique_nonempty_strings_one_per_item',Array.isArray(ids)&&ids.length>=1&&ids.length===(detail?.run.items.length??-1)&&ids.every(value=>typeof value==='string'&&!!value&&value.length<=200)&&new Set(ids).size===ids.length],['target',target,'string',typeof target==='string'],['manifest_sha256',manifest,'sha256',typeof manifest==='string'&&isSha256(manifest)],['build',build,detail?.run.build===undefined?'nonempty_string_or_absent':'nonempty_string',typeof build==='string'&&!!build||detail?.run.build===undefined&&(build===undefined||build===null)],['generator',generator,'present_nonnull',generator!==undefined&&generator!==null]];
  for(const [key,value,shape,pass] of shapes)add('proof.fields.'+key,'派发身份字段符合声明形状',hasData?pass:null,[f('proof.'+key,shape,value,hasData?pass:null)]);
+ const contexts = requiredContexts(data, ids);
+ const runtime = ExecutionRuntime.optional().safeParse(at(data,'/execution_runtime'));
+ if (!runtime.success || runtime.data) add('proof.execution_runtime','执行器声明了运行版本和资源的预检读数',runtime.success && !!d.execution_precheck,[]);
+ if (contexts !== undefined) add('proof.execution_contexts','执行上下文与执行器的认证和回传声明相符',!!contexts && !!d.result.execution_contexts && !!d.premises.execution_contexts && !!d.result.request_id);
  const requiredDocuments = workflow?.workflow?.inputs.filter(input => input.executor_document).map(input => input.slot) ?? [];
  for (const slot of new Set([...requiredDocuments, ...Object.keys(d.input_documents ?? {})])) {
    const name = d.input_documents?.[slot];
@@ -142,7 +150,7 @@ export async function inspectInput(by:Principal,id:string,d:ExecutorDefinition,r
  const judgments=result?.partitions.accepted.flatMap(item=>item.requirements.filter(requirement=>required.some(template=>template.key===requirement.requirement)).flatMap(requirement=>requirement.claims)).filter(claim=>claim.qualifier.epistemic==='model_judgment'&&claim.warrant.producer==='model'&&claim.statement.data?.judgment_source!==undefined)??[];
  if(judgments.length)add('proof.judgment_premises','模型判断前提绑定到当前提交且仍有效',judgments.every(claim=>claim.validity.status==='valid'&&(!claim.validity.expires_at||Date.parse(claim.validity.expires_at)>now.getTime())&&at(claim.statement.data,'/judgment_source/submission')===result?.submission&&claim.validity.bound.includes(result!.submission)&&claim.statement.data?.model===claim.warrant.id),judgments.flatMap((claim,index)=>[f('proof.judgment_premises.'+index+'.source',result?.submission,at(claim.statement.data,'/judgment_source/submission'),at(claim.statement.data,'/judgment_source/submission')===result?.submission),f('proof.judgment_premises.'+index+'.validity.status','valid',claim.validity.status,claim.validity.status==='valid'),f('proof.judgment_premises.'+index+'.validity.expires_at','after_now_or_absent',claim.validity.expires_at,!claim.validity.expires_at||Date.parse(claim.validity.expires_at)>now.getTime()),f('proof.judgment_premises.'+index+'.validity.bound',result?.submission,claim.validity.bound,!!result&&claim.validity.bound.includes(result.submission)),f('proof.judgment_premises.'+index+'.model',claim.warrant.id,claim.statement.data?.model,claim.statement.data?.model===claim.warrant.id)]));
  if(trace.checks.some(check=>check.satisfied!==true)||!detail||!owner||!result)return {checks:trace.checks};
- return {checks:trace.checks,input:{...(judgments.length?{judgments}:{}),...(buildBase?{build_base:buildBase}:{}),...(detail.run.product?{product:detail.run.product}:{}),...(detail.run.root?{root:detail.run.root}:{}),run:id,plan_run:planRun as string,user:owner.id,lineage:ancestors.at(-1)!,ancestors,item:detail.run.items[0].id,items:ids as string[],sha256:sha256 as string,target:target as string,manifest_sha256:manifest as string,...(typeof build==='string'?{build}:{}),generator,result:detail.latest!.record}};
+ return {checks:trace.checks,input:{...(runtime.success && runtime.data ? {execution_runtime: runtime.data} : {}),...(contexts?{execution_contexts:contexts}:{}),...(judgments.length?{judgments}:{}),...(buildBase?{build_base:buildBase}:{}),...(detail.run.product?{product:detail.run.product}:{}),...(detail.run.root?{root:detail.run.root}:{}),run:id,plan_run:planRun as string,user:owner.id,lineage:ancestors.at(-1)!,ancestors,item:detail.run.items[0].id,items:ids as string[],sha256:sha256 as string,target:target as string,manifest_sha256:manifest as string,...(typeof build==='string'?{build}:{}),generator,result:detail.latest!.record}};
 }
 export async function verifyInput(by:Principal,id:string,d:ExecutorDefinition,records:RecordsKit,runs:VerificationPort,workflows:Pick<WorkflowStore,'byDigest'>,now:Date):Promise<VerifiedInput>{
  const report=await inspectInput(by,id,d,records,runs,workflows,now);

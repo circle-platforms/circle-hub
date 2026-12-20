@@ -528,25 +528,27 @@ function resolveUndo(tree: LockedTree, policy: CommandPolicy | null, path: strin
   return { kind: 'unknown', candidates: [], note: '产品未声明对应撤销命令规则' };
 }
 
-export function verifyCommands(source: LookupSource, lines: readonly string[]): VerifyCommandResult[] {
+export function verifyCommands(source: LookupSource, lines: readonly string[], options?: { segmentScope?: boolean }): VerifyCommandResult[] {
   if (lines.length === 0) throw new CallFailure('invalid_parameters', '待检查命令列表是空的', '至少提供一条待检查命令后重试');
   const index = indexOf(source.tree);
   const policy = readCommandPolicy(source.run.command_policy);
   const claims = readValueDomainClaims(source.run.value_domains ?? []);
+  const grammarOptions = policy?.lexer ? { lexer: policy.lexer, ...(options?.segmentScope ? { segmentScope: true } : {}) } : undefined;
   return lines.map((rawLine) => {
     const line = String(rawLine);
-    const tokens = commandTokens(line);
+    const tokens = commandTokens(line, policy?.lexer);
     if (tokens === null || tokens.length === 0) {
-      return { line, matched: false, status: 'not_command', path: null, signature: null, parameters: [], value_domain_violations: [], read_only: null, undo: { kind: 'unknown', candidates: [] }, confirmations: [], references: [], diagnostic: '不是单行非空命令语法' };
+      const lexState = policy?.lexer ? parseCommandState(index.grammar, line, grammarOptions) : null;
+      return { line, matched: false, status: 'not_command', path: null, signature: null, parameters: [], value_domain_violations: [], read_only: null, undo: { kind: 'unknown', candidates: [] }, confirmations: [], references: [], diagnostic: lexState?.lexer_refusal ?? '不是单行非空命令语法' };
     }
-    const state = parseCommandState(index.grammar, line);
+    const state = parseCommandState(index.grammar, line, grammarOptions);
     if (state.status !== 'parsed' || state.path === null) {
-      return { line, matched: false, status: state.status === 'parameters_unchecked' ? 'parameters_unchecked' : 'not_command', path: null, signature: null, parameters: [], value_domain_violations: [], read_only: null, undo: { kind: 'unknown', candidates: [] }, confirmations: [], references: [], diagnostic: state.missing ?? '未匹配到锁定命令树中的完整命令与参数签名' };
+      return { line, matched: false, status: state.status === 'parameters_unchecked' ? 'parameters_unchecked' : 'not_command', path: null, signature: null, parameters: [], value_domain_violations: [], read_only: null, undo: { kind: 'unknown', candidates: [] }, confirmations: [], references: [], diagnostic: state.lexer_refusal ?? state.missing ?? '未匹配到锁定命令树中的完整命令与参数签名' };
     }
     const node = source.tree.nodes.get(state.path)!;
     const def = definitionsOf(node)[0]!;
     const headWords = (def.data.words as string[]) ?? leadingWords(tokens);
-    const identity = commandIdentity(index.grammar, line);
+    const identity = commandIdentity(index.grammar, line, grammarOptions);
     const parameters: BoundParameterOutput[] = identity
       ? (identity.parameters as Array<{ position: number; name: string; raw: string; type: { catalog_type?: string }; parsed: { value: unknown } }>).map((p) => ({
           position: p.position, name: p.name, raw: p.raw, catalog_type: typeof p.type?.catalog_type === 'string' ? p.type.catalog_type : null,
@@ -704,14 +706,14 @@ function extractTextCitations(text: string): CommandQaOutput['references'] {
 
 export function lookupCommandQa(
   source: LookupSource,
-  request: { mode: 'param' | 'heads' | 'verify'; query?: string; commands?: readonly string[]; searched_scope?: { complete_manual_searched?: boolean; sources?: readonly string[] } },
+  request: { mode: 'param' | 'heads' | 'verify'; query?: string; commands?: readonly string[]; segmentScope?: boolean; searched_scope?: { complete_manual_searched?: boolean; sources?: readonly string[] } },
 ): CommandQaOutput {
   const searched_scope = buildSearchedScope(source, request.searched_scope);
   const versionLabel = typeof source.run.version === 'string' && source.run.version.trim()
     ? `${typeof source.run.product === 'string' && source.run.product.trim() ? `${source.run.product.trim()} ` : ''}${source.run.version.trim()}`
     : undefined;
   if (request.mode === 'verify') {
-    const results = verifyCommands(source, request.commands ?? []);
+    const results = verifyCommands(source, request.commands ?? [], request.segmentScope ? { segmentScope: true } : undefined);
     const allValid = results.every((r) => r.matched);
     const anyTreeHit = results.some((r) => r.path !== null);
     const allTreeHit = results.every((r) => r.path !== null);

@@ -90,6 +90,79 @@ test('a command policy declares the parameters that hold a secret, each paramete
     assert.ok(!CommandPolicy.safeParse({ ...base, credentials: bad }).success, JSON.stringify(bad));
 });
 
+test('a command policy declares global-only prefixes and section paths, without duplicates', () => {
+  const base = { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [] };
+  const valid = {
+    ...base,
+    global_only_prefixes: ['/commands/widget', '/commands/no/widget', '/commands/show/widget'],
+    global_only_sections: [['租户管理', '运行模式']],
+  };
+  assert.deepEqual(CommandPolicy.parse(valid), valid);
+  for (const badPrefixes of [
+    ['/manual/widget'],
+    ['/commands//widget'],
+    ['/commands/widget', '/commands/widget'],
+  ]) {
+    assert.ok(!CommandPolicy.safeParse({ ...base, global_only_prefixes: badPrefixes }).success, JSON.stringify(badPrefixes));
+  }
+  for (const badSections of [
+    [[]],
+    [['']],
+    [['租户管理', '运行模式'], ['租户管理', '运行模式']],
+    [['café'], ['cafe\u0301']],
+  ]) {
+    assert.ok(!CommandPolicy.safeParse({ ...base, global_only_sections: badSections }).success, JSON.stringify(badSections));
+  }
+});
+
+test('a command policy declares session_transition_prefixes, without duplicates', () => {
+  const base = { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [] };
+  const valid = {
+    ...base,
+    session_transition_prefixes: ['/commands/enable', '/commands/config/terminal', '/commands/exit', '/commands/quit', '/commands/switch/user'],
+  };
+  assert.deepEqual(CommandPolicy.parse(valid), valid);
+  for (const badPrefixes of [
+    ['/manual/enable'],
+    ['/commands//enable'],
+    ['/commands/enable', '/commands/enable'],
+  ]) {
+    assert.ok(!CommandPolicy.safeParse({ ...base, session_transition_prefixes: badPrefixes }).success, JSON.stringify(badPrefixes));
+  }
+});
+
+test('a command policy declares product lexical and quoting rules, validating quote chars and regex patterns', () => {
+  const base = { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [] };
+  const lexer = {
+    quote_chars: ['"'] as const,
+    backslash_escape: false,
+    quoted_native_types: ['STRING'],
+    argtracking_native_types: ['IPADDR', 'IPMASK', 'XSTRING'],
+    unquoted_native_patterns: {
+      STRING: { global: '^[A-Za-z0-9.:/_~@-]+$', segment: '^[A-Za-z0-9.:/_~-]+$' },
+      XSTRING: { global: '^[A-Za-z0-9_.:-]+$' },
+    },
+    untracked_unquoted_forbid_patterns: {
+      STRING: ['^[0-9]{1,10}$', '^(?:[0-9]{1,3}\\.){3}[0-9]{1,3}$'],
+    },
+  };
+  assert.deepEqual(CommandPolicy.parse({ ...base, lexer }).lexer, lexer);
+  for (const badLexer of [
+    { quote_chars: [], backslash_escape: false },
+    { quote_chars: ['"', '"'], backslash_escape: false },
+    { quote_chars: ['`'], backslash_escape: false },
+    { quote_chars: ['"'] },
+    { quote_chars: ['"'], backslash_escape: false, extra: true },
+    { quote_chars: ['"'], backslash_escape: false, quoted_native_types: ['STRING', 'STRING'] },
+    { quote_chars: ['"'], backslash_escape: false, argtracking_native_types: ['IPADDR', 'IPADDR'] },
+    { quote_chars: ['"'], backslash_escape: false, unquoted_native_patterns: { STRING: { global: '[unclosed' } } },
+    { quote_chars: ['"'], backslash_escape: false, unquoted_native_patterns: { STRING: { global: '^[a-z]+$', segment: '(bad' } } },
+    { quote_chars: ['"'], backslash_escape: false, untracked_unquoted_forbid_patterns: { STRING: ['[unclosed'] } },
+  ]) {
+    assert.ok(!CommandPolicy.safeParse({ ...base, lexer: badLexer }).success, JSON.stringify(badLexer));
+  }
+});
+
 test('a catalog may be limited to the entries of one declared producer', () => {
   const limited = { ...declaration, catalogs: [{ ...declaration.catalogs[0], producer: 'command-tree' }] };
   assert.ok(ProductDeclaration.safeParse(limited).success);

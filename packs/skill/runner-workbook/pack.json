@@ -23,13 +23,13 @@
     },
     {
       "path": "functions/modules/workbook-writer/workbook-rows.ts",
-      "sha256": "2e962d5d2cebfe622bba757e0b47633716783c296089f461f3482ad09a595103",
-      "size": 6268
+      "sha256": "569c948ac08c742417a3a731f103554076dfa7405a78d7dcee97b9794c723428",
+      "size": 6376
     },
     {
       "path": "functions/modules/workbook-writer/workbook-template.ts",
-      "sha256": "677ee80d4cfb5d2a4ae0afc926bb3f1165233dd2ec0939e9d8d880557f240b99",
-      "size": 9377
+      "sha256": "e010149696ddcd4f49f2a4bae9fdbb30fb46b9916bcd32771793f16a9a4bb6f1",
+      "size": 11464
     },
     {
       "path": "functions/modules/workbook-writer/xlsx-model.ts",

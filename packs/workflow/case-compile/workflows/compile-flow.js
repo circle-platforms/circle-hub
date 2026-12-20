@@ -96,10 +96,11 @@ function parameters() {
   const skill = normalizePath(text('skill', true, true)), judge = text('judge') ?? 'plumb'
   if (!['plumb', 'jev', 'model'].includes(judge)) throw failure(WORD.invalid, 'args.judge 只能写 plumb、jev 或 model', '改写这个参数后再启动 compile-flow')
   const autoid = text('autoid'), scope = text('scope'), exclude = text('exclude')
+  if (!stop && text('install_run') && (!text('booking') || !text('build'))) throw failure(WORD.invalid, 'install_run 缺少对应的预订或目标构建', '同时给出 booking、build 和 install_run')
   if (autoid !== undefined && (scope !== undefined || exclude !== undefined)) throw failure(WORD.invalid, 'args.autoid 只编译单条用例，不能和 args.scope 或 args.exclude 一起写', '删掉冲突的参数后再启动 compile-flow')
   return {
     skill, recompose: normalizePath(text('recompose', false, true) ?? skill.replace(/[^/]+\/?$/, 'recompose')), state: text('state') ?? 'pipeline.json', open: text('open') ?? 'open-compile.json',
-    subject: text('subject', !stop), product: text('product'), build: text('build'), booking: text('booking'), model: text('model') ?? 'circle-session',
+    subject: text('subject', !stop), product: text('product'), build: text('build'), booking: text('booking'), installRun: text('install_run'), model: text('model') ?? 'circle-session',
     version: text('version'), autoid, scope, exclude, spec: text('spec'), contract: text('contract'), inventory: text('inventory'), profile: text('profile'),
     bookingAcquired: given.booking_acquired === true, keepBooking: given.keep_booking === true, releaseBooking: given.release_booking === true, stop,
     judge,
@@ -265,7 +266,7 @@ async function openCompile() {
   phase('创建运行')
   const judge = ctx.judge
   const flags = (list) => list.filter(([, v]) => v !== undefined).map(([k, v]) => '--' + k + ' ' + q(v))
-  const headOpt = flags([['product', ctx.product], ['build', ctx.build], ['booking', ctx.booking]])
+  const headOpt = flags([['product', ctx.product], ['build', ctx.build], ['booking', ctx.booking], ['install-run', ctx.installRun]])
   const tailOpt = flags([['version', ctx.version], ['autoid', ctx.autoid], ['scope', ctx.scope], ['exclude', ctx.exclude], ['spec', ctx.spec], ['contract', ctx.contract], ['inventory', ctx.inventory], ['profile', ctx.profile]])
   const words = [
     HUB, ...(judge === 'plumb' ? ['--plumb %PLUMB_URL%'] : []), '--subject ' + q(ctx.subject), ...headOpt,
@@ -287,7 +288,8 @@ async function openCompile() {
   }
   // This launch did not get to open its compile: no run hangs under its booking and there is nothing to go on with, so a booking it took itself is released,
   // and the next step says that a new one is needed. A stop that leaves the booking where it is says what became of it all the same.
-  const closed = ctx.bookingAcquired && ctx.booking !== undefined && !ctx.keepBooking ? await settleBookings('not_opened') : null
+  const keepForBuild = ctx.installRun !== undefined || (dec?.keep_booking === true && dec.booking === ctx.booking)
+  const closed = !keepForBuild && ctx.bookingAcquired && ctx.booking !== undefined && !ctx.keepBooking ? await settleBookings('not_opened') : null
   if (closed === null) throw toolStop(ran, 'open-compile.ts', '处理这一行说的问题后' + again)
   throw toolStop(ran, 'open-compile.ts', closed.environment_released === true ? REBOOK_NEXT : '处理这一行说的问题后' + again, closed.lines.join(''))
 }
@@ -535,11 +537,12 @@ async function compile() {
         // A launch that names another mind map, or another build, than the folder's compile was opened for asks for that compile: the Hub is not asked. So does one that
         // names other cases once the folder's compile has been delivered; a compile still under way goes on with the cases it was opened for.
         const opened = g.pos.opened.record ?? {}
-        const named = [...(typeof opened.subject === 'string' && opened.subject !== ctx.subject ? ['subject'] : []), ...(ctx.build !== undefined && typeof opened.build === 'string' && !sameBuild(opened.build, ctx.build) ? ['build'] : []), ...(g.pos.opened.other_cases === true && Object.keys(g.cp.idempotency).some((k) => k.startsWith(idemKey('compile', 'deliver', ''))) ? ['scope'] : [])]
+        const named = [...(ctx.installRun !== undefined && ctx.installRun !== opened.install_run ? ['devices'] : []), ...(typeof opened.subject === 'string' && opened.subject !== ctx.subject ? ['subject'] : []), ...(ctx.build !== undefined && typeof opened.build === 'string' && !sameBuild(opened.build, ctx.build) ? ['build'] : []), ...(g.pos.opened.other_cases === true && Object.keys(g.cp.idempotency).some((k) => k.startsWith(idemKey('compile', 'deliver', ''))) ? ['scope'] : [])]
         const asked = named.length ? { changed: named.map((what) => ({ what })), unknown: [] } : await inputsNow()
         // The compile workflow published again is no changed input of the compile: what the folder holds is kept and judged again under it (renew). The recomposition
         // workflow published again still is one: the recomposed cases would have to be judged again in runs of their own, which is not built.
         if (asked.changed.length) { g.changed = asked.changed; return { event: g.pos.state && asked.changed.every((c) => c.what === 'pack' && c.run === g.pos.state.plan_run) ? 'pack_changed' : 'inputs_changed' } }
+        if (opened.install_run && asked.unknown.some(u => u.what === 'devices' || u.what === 'hub')) throw failure(WORD.unavailable, '未能复核安装后的设备构建，保留当前编译与预订', '先恢复 Hub 的设备版本读取通道，再启动 compile-flow')
         if (asked.unknown.length) log('Hub 现在答不出这份编译用的资料有没有更新（' + clip(asked.unknown.map((u) => inputWord(u.what) + (u.reason ? '：' + u.reason : '')).join('；'), 300) + '）：照原样接着做')
       }
       if (!g.pos.state) return { event: 'need_init' }

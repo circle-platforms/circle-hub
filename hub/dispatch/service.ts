@@ -1,5 +1,8 @@
+import { checkedProgress, matchesExecutionReceipt, observationVerdict, runtimeReady } from './execution-context.ts';
+import { ExecutionRuntime } from '../../contracts/src/execution-context.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { currentExecutorDefinition, currentProjection, isAdmin, storedProjectionRows } from '../records/api.ts';
+import { canUseEnvironment, currentExecutorDefinition, currentProjection, isAdmin, storedProjectionRows } from '../records/api.ts';
+import type { RunRecord } from '../../contracts/src/run.ts';
 import type { Heartbeat, LeaseClock, RemoteLease } from './session-types.ts';
 import * as bedOperations from './bed-lifecycle.ts';
 import * as deviceOperations from './devices.ts';
@@ -83,8 +86,12 @@ const fixedForReading = (d:ExecutorDefinition) => {
  return {...fixed,calls};
 };
 const same = (a: unknown, b: unknown) => a !== undefined && b !== undefined && canonicalize(a) === canonicalize(b);
+function certifiedRuntimeOf(d: ExecutorDefinition): ExecutionRuntime | undefined {
+  const parsed = ExecutionRuntime.safeParse(d.precheck_context?.execution_runtime);
+  return parsed.success ? parsed.data : undefined;
+}
 function precheckIssues(events:readonly Event[]):NonNullable<JobStatus['failed_checks']> {
-  return events.filter(e=>e.body.detail.phase==='device_probe' || e.body.detail.phase==='precheck.failure' || e.body.detail.phase==='precheck.evaluated' || /^precheck\.[0-9]+$/.test(String(e.body.detail.phase))).flatMap(e=>{
+  return events.filter(e=>e.body.detail.phase==='device_probe' || e.body.detail.phase==='precheck.execution' || e.body.detail.phase==='precheck.failure' || e.body.detail.phase==='precheck.evaluated' || /^precheck\.[0-9]+$/.test(String(e.body.detail.phase))).flatMap(e=>{
     const d=e.body.detail;if(typeof d.missing_fact!=='string')return [];
     return [{step:typeof d.step==='string'?d.step:String(d.phase),...(typeof d.seat==='string'?{seat:d.seat}:{}),...(typeof d.check==='string'?{check:d.check}:{}),missing_fact:d.missing_fact,next_action:typeof d.next_action==='string'?d.next_action:'管理员检查附加只读来源及期望条件声明，补齐来源与期望事实后再采证'}];
   });
@@ -542,7 +549,11 @@ export class DispatchService {
     }
     if (released.length > 1) { log('release ambiguous', released.map((e) => e.id).join('、')); return { started: false, reason: `有 ${released.length} 个执行器同时满足放行条件，请管理员指定执行器后再测试执行` }; }
     if (!released.length) {
-      if (!candidates.length) return { started: false, reason: '没有为该任务包登记的启用执行器，测试执行没有发出；等管理员登记执行器' };
+      if (!candidates.length) {
+        const fact = `工作流 ${pack} 没有已启用的执行器，本次测试执行没有发出`;
+        const next_action = '请管理员登记或启用覆盖本次预订的执行器，并检查它的使用授权';
+        return { started: false, reason: `${fact}。${next_action}`, member_missing_facts: [{ fact, next_action }], call_error_category: 'temporarily_unavailable' };
+      }
       const runner = await this.options.records.principals.get(detail.run.runner);
       return {
         started: false,
@@ -640,6 +651,7 @@ export class DispatchService {
       if (!held) throw new Error('同一作业的观察仍在进行；请等它结束，或在原进程退出后用 circle-hub job resume 只读继续');
       unlockObservation = held;
       await session.connect();
+      if (input.execution_contexts && !await this.certified(binding,d,session,'execution_contexts')) throw new InputVerificationError('执行器当前版本的执行上下文未经认证');
       remote = await this.acquire(binding, d, session, this.context(binding));
       pulse = this.heartbeat(binding,d,session,remote);stop=pulse.stop;
       const context: Record<string, unknown> = { ...this.context(binding), lease_id: remote.id, lease_token: remote.token, payload_base64: Buffer.from(source?.bytes??[]).toString('base64') };
@@ -648,6 +660,7 @@ export class DispatchService {
       try {
         const precheck = await this.retryRead(binding, session, 'precheck', context, Infinity);
         precheckOk = await this.assessConditions(binding,d.conditions,precheck,context,'precheck.evaluated');
+        if (input.execution_runtime) precheckOk = await this.checkRuntime(binding,d,precheck) && precheckOk;
       } catch (error) {
         precheckError = error;
         const failure = precheckFailure(error, 'precheck');
@@ -717,7 +730,7 @@ export class DispatchService {
       if(!boundary.ok||boundary.checked!==9){const failure=boundary.ok?incompleteEffectBoundary(boundary):boundary;await stop();await this.release(binding,session,remote);return this.boundaryRefused(by,binding,failure);}
       if(multi && !roundAllowed(round, policy)){await stop();await this.release(binding,session,remote);return this.boundaryRefused(by,binding,deny(4,'EFFECT_BUDGET_EXHAUSTED',`第 ${round} 轮超过冻结次数或效果行的重复预算；请开始新修订`,boundary.row));}
       const intentSemantics:{effect_class:EffectClass;retry_safety:RetrySafety;signing:Signing}={effect_class:d.calls.submit.write?.effect_class??'job',retry_safety:d.calls.submit.write?.retry_safety??'unsafe',signing:d.calls.submit.write?.signing??'service_on_behalf'};
-      const precheckSources=[...new Set((await this.journal.events(binding.job)).filter(e=>e.body.detail.phase==='precheck.evaluated' || /^precheck\.[0-9]+$/.test(String(e.body.detail.phase)) || e.body.detail.phase==='device_probe').flatMap(e=>e.body.inputs))];
+      const precheckSources=[...new Set((await this.journal.events(binding.job)).filter(e=>e.body.detail.phase==='precheck.execution' || e.body.detail.phase==='precheck.evaluated' || /^precheck\.[0-9]+$/.test(String(e.body.detail.phase)) || e.body.detail.phase==='device_probe').flatMap(e=>e.body.inputs))];
       const { dispatchItems, reused: reusedItems } = multi
         ? { dispatchItems: [...input.items], reused: [] }
         : await selectDispatchSubset(this.options.records, this.options.runs, this, by, gate.detail.run, input);
@@ -1240,7 +1253,7 @@ export class DispatchService {
     return repaired.definition;
   }
 
-  private context(binding: JobBinding): Record<string, unknown> { return { ...binding.context, job: binding.job, user: binding.user, actor: binding.acting_by ?? binding.initiated_by, build_base:binding.input?.build_base ?? binding.context?.build_base, product:binding.input?.product ?? binding.context?.product, root:binding.input?.root ?? binding.context?.root, target: binding.input?.target ?? binding.context?.target, build: binding.input?.build ?? binding.context?.build, sha256: binding.input?.sha256, items: binding.input?.items, seats: binding.context?.seats ?? (binding.resources.length ? binding.resources.length : undefined), manifest_sha256: binding.input?.manifest_sha256 ?? binding.context?.manifest_sha256 }; }
+  private context(binding: JobBinding): Record<string, unknown> { return { ...binding.context, required_services: binding.input?.execution_runtime?.services.map(s => s.name) ?? [], job: binding.job, user: binding.user, actor: binding.acting_by ?? binding.initiated_by, build_base:binding.input?.build_base ?? binding.context?.build_base, product:binding.input?.product ?? binding.context?.product, root:binding.input?.root ?? binding.context?.root, target: binding.input?.target ?? binding.context?.target, build: binding.input?.build ?? binding.context?.build, sha256: binding.input?.sha256, items: binding.input?.items, seats: binding.context?.seats ?? (binding.resources.length ? binding.resources.length : undefined), manifest_sha256: binding.input?.manifest_sha256 ?? binding.context?.manifest_sha256 }; }
   private async rowEvidence(binding: JobBinding, d: ExecutorDefinition, response: { value: unknown; source: string }, items: readonly string[], stop: RunStop | null = null, deviceDown: DeviceDown | null = null): Promise<{ found: Map<string, { log?: string; sessions?: Record<string, string> }>; returned: Map<string, ReturnedPiece[]> }> {
     const found = new Map<string, { log?: string; sessions?: Record<string, string> }>(), returned = new Map<string, ReturnedPiece[]>();
     if (!d.result.log && !d.result.sessions) return { found, returned };
@@ -1260,10 +1273,12 @@ export class DispatchService {
       if (!object(row)) continue;
       const relay = reported !== 'pass';
       const log = d.result.log ? at(row, d.result.log) : undefined;
-      const sessions = relay && d.result.sessions ? at(row, d.result.sessions) : undefined;
+      // Managed calls need their original output even if the target reports success. The failure relay stays separate.
+      const managed = binding.input?.execution_contexts && Object.hasOwn(binding.input.execution_contexts,id);
+      const sessions = (relay || managed) && d.result.sessions ? at(row, d.result.sessions) : undefined;
       const evidence: { log?: string; sessions?: Record<string, string> } = {};
       if (typeof log === 'string' && log) { const saved = await save(id, '日志', log, 'log.txt', relay); if (saved) evidence.log = saved; }
-      if (object(sessions)) for (const [index, [name, text]] of Object.entries(sessions).entries()) if (typeof text === 'string' && text) { const saved = await save(id, sourceName(name, index), text, sourceName(name, index), relay); if (saved) (evidence.sessions ??= {})[name] = saved; }
+      if (object(sessions)) for (const [index, [name, text]] of Object.entries(sessions).entries()) if (typeof text === 'string' && text) { const saved = await save(id, sourceName(name, index), text, sourceName(name, index), relay); if (saved) (evidence.sessions ??= Object.create(null))[name] = saved; }
       if (evidence.log || evidence.sessions) found.set(id, evidence);
     }
     return { found, returned };
@@ -1437,12 +1452,52 @@ export class DispatchService {
    */
   async observeDevices(by: Principal, run: string, targets: ReadonlyArray<{ inventory: string; device: string; label: string }>): Promise<{ observed: DeviceObservation[]; missing: string | null }> { return deviceOperations.observeDevices.call(this.deviceContext(), by, run, targets); }
 
+  /** An acquisition with no reader has no seat identities to replay. A later registration may supply the
+   * identities, never a build. Require its exact inventory and the original lease of every resource. */
+  async observeLateBooking(by: Principal, booking: RunRecord): Promise<DeviceObservation[] | null> {
+    if (booking.runner !== by.id) return null;
+    const grants = new Map((booking.leases ?? []).flatMap(grant =>
+      grant.op === undefined || grant.op === 'acquire' ? grant.keys.map(key => [key, grant.lease] as const) : []));
+    const eligible: RegisteredExecutor[] = [];
+    for (const entry of await this.registry.probed()) {
+      const d = entry.definition;
+      if (!d.resources.length || !d.resources.every(key => grants.has(key)) ||
+          !booking.sources.some(s => s.reference === 'src:' + d.manifest_sha256) ||
+          !await canUseEnvironment(this.options.records, by, entry.id)) continue;
+      eligible.push(entry);
+    }
+    if (eligible.length !== 1) return null;
+    const entry = eligible[0]!, d = entry.definition, seats = d.probes!.seats;
+    const targets = new Map<string, { label: string }>();
+    for (const seat of seats) {
+      const label = d.target + '/' + seat.seat;
+      if (!d.resources.some(key => key.endsWith('/' + label))) return null;
+      targets.set(d.manifest_sha256 + '#' + seat.manifest.device, { label });
+    }
+    if (!targets.size || targets.size !== seats.length || new Set(seats.map(s => s.seat)).size !== seats.length) return null;
+    const held = async () => {
+      const rows = await this.options.leases.holderSnapshot(d.resources);
+      return rows.length === d.resources.length && leasesLive(rows, this.now().getTime()) &&
+        rows.every(row => row.run === booking.run && row.user === by.id && row.lease === grants.get(row.key)) &&
+        (await this.registry.get(entry.id))?.resolved_digest === entry.resolved_digest &&
+        await canUseEnvironment(this.options.records, by, entry.id) && !(await this.activeLeaseJobs(d.resources)).length;
+    };
+    if (!await held()) return null;
+    this.#bookingReadings.getStore()?.delete(entry.id);
+    const { observed, failed } = await this.observeSeats(by, booking.run, entry, seats, targets);
+    if (failed.length || observed.length !== seats.length || observed.some(row => !row.build) || !await held()) return null;
+    return observed;
+  }
+
   /** The component reads the devices and starts the booking in one call. Only that booking can reuse its readings. */
   withBookingReadings<T>(book: () => Promise<T>): Promise<T> {
     return this.#bookingReadings.run(new Map(), book);
   }
 
   /** What the devices under test of one environment show now, read through the enabled executor that covers it (decision 223); null when they could not be read. */
+  async readTargetServices(by: Principal, target: string, names: string[], scope?: deviceOperations.TargetScope) {
+    return deviceOperations.readTargetServices.call(this.deviceContext(),by,target,names,scope);
+  }
   async readTarget(by: Principal, target: string): Promise<deviceOperations.SeatReading[] | null> { return deviceOperations.readTarget.call(this.deviceContext(), by, target); }
 
   private async observeSeats(by: Principal, run: string, registered: RegisteredExecutor, seats: NonNullable<ExecutorDefinition['probes']>['seats'], targets: ReadonlyMap<string, { label: string }>): Promise<{ observed: DeviceObservation[]; failed: string[] }> { return deviceOperations.observeSeats.call(this.deviceContext(), by, run, registered, seats, targets); }
@@ -1632,6 +1687,8 @@ export class DispatchService {
     await stopHeartbeat();
     if (!options?.execution && await this.effectivelyComplete(binding.job)) return this.status(by, binding.job);
     const leaseInterrupted=options?.execution?(options.execution.lease_interrupted??false):(await this.journal.events(binding.job)).some(e=>e.body.detail.lease_interrupted===true);
+    const contextsCertified = !!input.execution_contexts && await this.certified(binding,d,client,'execution_contexts');
+    const certifiedRuntime = certifiedRuntimeOf(d);
     const ownershipCertified = await this.certified(binding,d,client,'result_ownership');
     const attribution=d.result.ownership;
     const ownershipReported=attribution?at(response.value,attribution.pointer):undefined;
@@ -1642,7 +1699,11 @@ export class DispatchService {
     const ownershipObservation={declared:!!attribution,certified:ownershipCertified,matched:ownershipMatched,consistent:!ownershipConflict,reported:typeof ownershipReported==='string'?ownershipReported:null,reason:ownershipReason===undefined?null:ownershipReason,source:response.source};
     const admin=binding.acting_by ?? binding.initiated_by;
     const ownershipFailure=!attribution?{missing_fact:'执行器尚未声明本次结果的归属字段和唯一归属值',next_action:`请管理员 ${admin} 检查 ${response.source} 并登记 result.ownership 的字段、唯一归属值及原因指针声明；本作业保留无判定，不重新提交`}:!ownershipMatched?{missing_fact:'本结果未报告声明的唯一归属；具体原因见归属观察及原件',next_action:`请管理员 ${admin} 依据 ${response.source} 检查原派发日志、收集器目录和保留证据，恢复归属或登记该版本的能力缺口；本作业保留无判定，不重新提交`}:ownershipConflict?{missing_fact:'本结果的唯一归属值与原因字段相互矛盾，不能采用为归属事实',next_action:`请管理员 ${admin} 依据 ${response.source} 检查目标协议实现及报告归属，修复肯定值与原因的矛盾或登记能力缺口；本作业保留无判定，不重新提交`}:{missing_fact:'本结果的归属值相符，但当前目标版本的归属前提尚未认证',next_action:`请管理员 ${admin} 复核 ${response.source} 的归属证据，为该目标版本登记 result_ownership 认证；认证用于后续核验，本作业保留无判定，不重新提交`};
-    const stop = complete ? null : runStop(response.value, d, checkItems);
+    const progress = contextsCertified && input.execution_contexts && d.result.execution_progress && d.result.request_id &&
+      at(response.value,d.result.request_id) === intent.body.detail.request_id
+      ? checkedProgress(input.execution_contexts, at(response.value,d.result.execution_progress),intent.body.detail.request_id,input.sha256,remoteId)
+      : null;
+    const stop = complete || progress ? null : runStop(response.value, d, checkItems);
     const { found: evidence, returned } = await this.rowEvidence(binding, d, response, checkItems, stop, deviceDown);
     const projected = input.items.map(id => {
       const carriedRow = reusedRows.get(id);
@@ -1652,10 +1713,16 @@ export class DispatchService {
       const resolution=reportOutcome(response.value,d,id,stop,deviceDown),{row,reported}=resolution;
       if(!resolution.check.resolved)try{this.options.adminLog?.({traceId:null,run:binding.input?.run??binding.run??null,what:'result interpretation '+binding.job,detail:JSON.stringify(resolution.check)});}catch{}
       const log = d.result.log ? at(row,d.result.log) : undefined;
-      const disposition = dynamicDisposition(reported,{owned:ownership,request:!!d.result.request_id && at(response.value,d.result.request_id) === intent.body.detail.request_id,remote:same(at(response.value,d.result.id),remoteId),digest:at(response.value,d.result.sha256) === input.sha256,complete:(complete && Array.isArray(rows) && rows.length === checkItems.length) || (deviceDown !== null && resolution.check.resolved && reported !== null),unique:resolution.matches === 1,closed:!!d.result.closing_marker && typeof log === 'string' && log.includes(d.result.closing_marker),device:intent.body.detail.device_identity_proven === true && intent.body.detail.device_lease_digest === digestOfValue([remoteLease.id,remoteLease.token]),continuity:options?.execution?.continuity??(!drift&&!leaseInterrupted)},input.judgments?.length?['conditional_on_judgment']:[]);
+      const expected = input.execution_contexts && Object.hasOwn(input.execution_contexts, id) ? input.execution_contexts[id] : undefined;
+      const receipt = d.result.execution_contexts && at(row, d.result.execution_contexts);
+      const dynamicSources = expected?.every(step => !step.selection || !!evidence.get(id)?.sessions?.[String(step.selection.source_row)]);
+      const checked = expected && !progress && dynamicSources === true && contextsCertified && matchesExecutionReceipt(expected, receipt, intent.body.detail.request_id, input.sha256, id,
+        d.result.sessions ? at(row, d.result.sessions) : undefined, remoteId, certifiedRuntime);
+      const observed = checked && expected?.some(s => s.observations) ? observationVerdict(expected, receipt) : undefined;
+      const disposition = dynamicDisposition(observed === 'fail' ? 'fail' : reported, {...(expected ? { execution_contexts: checked === true, ...(observed ? { observations: observed !== 'inconc' } : {}) } : {}),owned:ownership,request:!!d.result.request_id && at(response.value,d.result.request_id) === intent.body.detail.request_id,remote:same(at(response.value,d.result.id),remoteId),digest:at(response.value,d.result.sha256) === input.sha256,complete:(complete && Array.isArray(rows) && rows.length === checkItems.length) || (deviceDown !== null && resolution.check.resolved && reported !== null),unique:resolution.matches === 1,closed:!!d.result.closing_marker && typeof log === 'string' && log.includes(d.result.closing_marker),device:intent.body.detail.device_identity_proven === true && intent.body.detail.device_lease_digest === digestOfValue([remoteLease.id,remoteLease.token]),continuity:options?.execution?.continuity??(!drift&&!leaseInterrupted)},input.judgments?.length?['conditional_on_judgment']:[]);
       const gaps=disposition.verdict==='inconc'?unmetPremises(disposition.missing_facts,ownershipUnmet(ownershipObservation,ownershipFailure)):[];
       const named=gaps.length?{missing_fact:gaps.map(gap=>gap.missing_fact).join('；'),next_action:gaps.map(gap=>gap.next_action).join('；')}:{missing_fact:'动态完整性事实尚不齐全；见 missing_facts 和下一步',next_action:'管理员按 unmet_premises 补齐所列前提；本结果保留无判定，不重新提交'};
-      return {item:id,reported_verdict:reported,...disposition,report_check:resolution.check,...(evidence.has(id)?{evidence:evidence.get(id)}:{}),...(input.judgments?.length?{judgment_premises:input.judgments}:{}),...(disposition.verdict==='inconc'?{unmet_premises:gaps,...(!resolution.check.resolved?{missing_fact:resolution.check.missing_fact!,next_action:resolution.check.next_action!}:!ownership?ownershipFailure:named)}:{}),limits:disposition.qualifier.marks.map(mark=>labelOf('qualifier_mark',mark))};
+      return {item:id,reported_verdict:reported,...disposition,...(expected ? { execution_contexts: { checked, ...(progress ? {progress:progress.get(id) ?? []} : {}), ...(observed ? { observed } : {}), source: response.source } } : {}),report_check:resolution.check,...(evidence.has(id)?{evidence:evidence.get(id)}:{}),...(input.judgments?.length?{judgment_premises:input.judgments}:{}),...(disposition.verdict==='inconc'?{unmet_premises:gaps,...(!resolution.check.resolved?{missing_fact:resolution.check.missing_fact!,next_action:resolution.check.next_action!}:!ownership?ownershipFailure:named)}:{}),limits:disposition.qualifier.marks.map(mark=>labelOf('qualifier_mark',mark))};
     });
     const savedLogs = Array.isArray(rows) ? rows.flatMap(row=>[
       ...(d.result.log && typeof at(row,d.result.log)==='string' ? [String(at(row,d.result.log))] : []),
@@ -1762,11 +1829,22 @@ export class DispatchService {
     return first !== null && this.now().getTime() >= first + policy.window_seconds * 1000;
   }
 
+  private async checkRuntime(binding: JobBinding, d: ExecutorDefinition, response: { value: unknown; source: string }): Promise<boolean> {
+    const runtime = binding.input?.execution_runtime, path = d.execution_precheck;
+    if (!runtime || !path) return false;
+    const ready = runtimeReady(runtime,at(response.value,path.runtime),at(response.value,path.services),certifiedRuntimeOf(d));
+    await this.journal.append(binding,'precheck.execution','validate','completed',
+      { ready, minimum:runtime.minimum, interface_sha256:runtime.interface_sha256,
+        ...(ready === true ? {} : { missing_fact: ready === false ? '运行器版本、来源或资源读数与工作簿要求不符' : '没有取得完整的运行器和资源读数' }) },[response.source]);
+    return ready === true;
+  }
+
   private async baselineOk(binding: JobBinding, d: ExecutorDefinition, client: RpcClient, remote: RemoteLease): Promise<boolean> {
     const context: Record<string, unknown> = { ...this.context(binding), lease_id: remote.id, lease_token: remote.token };
     try {
       const precheck = await this.retryRead(binding, client, 'precheck', context, Infinity);
       if (!await this.assessConditions(binding, d.conditions, precheck, context, 'precheck.evaluated')) return false;
+      if (binding.input?.execution_runtime && !await this.checkRuntime(binding,d,precheck)) return false;
       if (!await this.extraPrechecks(binding, d, client, context, false)) return false;
       return await this.probeSeats(binding, d, client, context);
     } catch { return false; }
@@ -1835,7 +1913,7 @@ export class DispatchService {
         pulse = this.heartbeat(binding, d, session, remote);
         hold.setStop(pulse.stop);
       }
-      if (policy.baseline_first || policy.fresh_context) {
+      if (policy.baseline_first || policy.fresh_context || args.input.execution_runtime) {
         const ok = await this.baselineOk(binding, d, session, remote);
         if (!ok && policy.baseline_first) { await this.noteRound(binding, { round: next, verdict: 'none', meets: null, reason: 'integrity_unproven' }); continue; }
         if (!ok) throw new Error('设备版本、接口或残留检查有误。管理员查看设备输出后重新检查测试环境');
@@ -1871,6 +1949,7 @@ export class DispatchService {
     if (!this.sameFences(initial, fresh)) throw new EffectBoundaryError(deny(5, 'FENCING_STALE', '派发前围栏已变；请重新证明基线'));
     const currentProof = await verifyInput(by, run, d, this.options.records, this.options.runs, this.options.workflows, this.now());
     if (!same({ ...input, result: null }, { ...currentProof, result: null })) throw new InputVerificationError('只读检查期间这个运行的最新核验结果改变了，没有提交');
+    if (input.execution_contexts && !await this.certified(binding,d,session,'execution_contexts')) throw new InputVerificationError('执行器当前版本的执行上下文未经认证');
     const notAfter = new Date(this.now().getTime() + d.submit_timeout_ms).toISOString();
     const sequence = (await this.options.records.store.findMany({ kind: 'action', key: 'dispatch.lineage', values: [input.lineage] })).filter(event => (event.body as { detail?: { phase?: string } }).detail?.phase === 'intent').length + 1;
     const attempt = 1;

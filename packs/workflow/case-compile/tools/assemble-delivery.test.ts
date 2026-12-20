@@ -1672,6 +1672,58 @@ test('finalNotes omits delivered volume cases, picks latest analysis, falls back
   } finally { process.chdir(cwd); }
 });
 
+test('finalNotes stops at the latest round that ran a case on device instead of reusing a superseded earlier analysis note', async () => {
+  const cwd = process.cwd();
+  const dir = await mkdtemp(join(tmpdir(), 'cc-final-notes-superseded-'));
+  try {
+    process.chdir(dir);
+    const { mkdirSync } = await import('node:fs');
+    const c = (n: number, extra: Record<string, unknown> = {}) => ({ k: '0' + n, autoid: CASES[n]!, title: `合成用例 0${n}`, recompose: { index: '0' + n, item: 'n/r0' + n }, plan: { index: '0' + n, item: 'doc:0' + n }, stage: 'ready', attempts: { recompose: 1, write: 1 }, ...extra });
+    const ret = async (d: string, verdicts: Record<string, string>, texts: Record<string, string>) => {
+      const rows = Object.entries(verdicts).map(([item, verdict]) => ({ item, verdict, log: join('j', 'cases', item, 'log.txt'), sessions: {} }));
+      for (const row of rows) mkdirSync(join(d, 'j', 'cases', row.item), { recursive: true });
+      await Promise.all(rows.map((row) => writeFile(join(d, row.log), texts[row.item] ?? '')));
+      await writeFile(join(d, 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'effective', rows }] }));
+    };
+    await writeFile('open-compile.json', JSON.stringify({ exclude: [] }));
+    await writeFile('pipeline.json', JSON.stringify({
+      schema: 'compile-pipeline@1', plan_run: PLAN2, plan_dir: join('rework-3', 'plan-run'), open: 'open-compile.json',
+      plan_history: [{ run: 'r1', dir: 'plan-run' }, { run: 'r2', dir: join('rework-2', 'plan-run') }],
+      cases: [c(0), c(1), c(2)],
+    }));
+    // Round 2 ran CASES[0] and CASES[1] and saved notes for both.
+    await ret(join('rework-2', 'returns-1'), { [CASES[0]]: 'fail', [CASES[1]]: 'fail', [CASES[2]]: 'pass' }, {
+      [CASES[0]]: 'round-2 old error on 192.0.2.10\n',
+      [CASES[1]]: 'round-2 retained failure on 192.0.2.11\n',
+      [CASES[2]]: 'round-2 ok\n',
+    });
+    mkdirSync(join('rework-2', 'notes'), { recursive: true });
+    await writeFile(join('rework-2', 'notes', '00.json'), JSON.stringify({
+      round: 2,
+      cases: { [CASES[0]]: { round: 2, judged: '无结论：第二轮旧分析', cause: '第二轮旧失败', remedy: '改配置', evidence: 'round-2 old error on 192.0.2.10' } },
+    }));
+    await writeFile(join('rework-2', 'notes', '01.json'), JSON.stringify({
+      round: 2,
+      cases: { [CASES[1]]: { round: 2, judged: '无结论：第二轮仍有效分析', cause: '第二轮未重跑', remedy: '人工核对', evidence: 'round-2 retained failure on 192.0.2.11' } },
+    }));
+    // Round 3 re-ran CASES[0] (without saving rework-3/notes/00.json, e.g. refused note) and CASES[2] (pass),
+    // but did NOT re-run CASES[1].
+    await ret(join('rework-3', 'returns-1'), { [CASES[0]]: 'fail', [CASES[2]]: 'pass' }, {
+      [CASES[0]]: 'round-3 new device output exit_code=67\n',
+      [CASES[2]]: 'round-3 ok\n',
+    });
+    const made = await finalNotes({ state: 'pipeline.json', returns: join('rework-3', 'returns-1') });
+    const byId = new Map(made.undelivered.map((row) => [row.autoid, row.source]));
+    // CASES[0] ran in rework-3 with no rework-3 note: must NOT reuse stale rework-2 note; must fall back to pipeline with rework-3 output.
+    assert.equal(byId.get(CASES[0]), 'pipeline');
+    assert.equal(made.notes.cases[CASES[0]]!.evidence, 'round-3 new device output exit_code=67');
+    assert.ok(!made.notes.cases[CASES[0]]!.judged.includes('第二轮旧分析'));
+    // CASES[1] did NOT run in rework-3: its rework-2 note remains the latest run's analysis and must be preserved.
+    assert.equal(byId.get(CASES[1]), 'analysis');
+    assert.equal(made.notes.cases[CASES[1]]!.evidence, 'round-2 retained failure on 192.0.2.11');
+  } finally { process.chdir(cwd); }
+});
+
 test('Batch 3 12-2 & 12-6: clarification declared_skip batching, common target attribution on 0-pass, and mended supplement merge deliver cleanly', async (t) => {
   // 1) 12-2 (S12-3): declared_skip with request_kind === 'clarification' resolves missingFactOf & emits clarification_batch.
   const clarReq = { status: 'pending', claims: [], layers: [{ layer: 'static', verdict: 'inconc', reason: 'declared_skip', attribution: 'data_gap', exit: { action: 'request', audience: { user: 'usr_synthetic' }, due: '2026-11-09T00:00:00.000Z', request_kind: 'clarification' }, missing: '原始用例有歧义：期望阈值未写明' }] };
@@ -1740,6 +1792,14 @@ test('Batch 3 12-2 & 12-6: clarification declared_skip batching, common target a
   const suppSummary = JSON.parse(await readFile(join(suppOut, 'delivery.json'), 'utf8'));
   assert.deepEqual(suppSummary.pass_volume.runs, [FINAL, SUPP_VER]);
   assert.deepEqual(suppSummary.pass_volume.items, CASES.slice(0, 3));
+  assert.equal(suppSummary.pass_volume.workbooks.length, 2);
+  for (const volume of suppSummary.pass_volume.workbooks) {
+    const bytes = await readFile(join(suppOut, volume.file));
+    assert.equal(sha256(bytes), volume.sha256);
+    assert.equal(volume.sha256, volume.run === FINAL ? sha256(plan2.workbook) : sha256(suppPlan.workbook));
+  }
+  assert.equal(suppSummary.progress.compiled, 3);
+  assert.equal(suppSummary.progress.delivered, 3);
 });
 
 test('assemble-delivery emits junit.xml with 1:1 count parity to delivery.json and redacts secrets / control chars / CDATA breakouts', async (t) => {

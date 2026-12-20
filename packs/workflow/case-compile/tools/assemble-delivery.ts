@@ -7,14 +7,15 @@ import { fileURLToPath } from 'node:url';
 import { SYSEXITS, clientErrorExitCode, failExit } from '../functions/sysexits.ts';
 import { isRecord, failCall, CallFailure, localMinute } from '../functions/text.ts';
 import { answerLine } from '../functions/answer.ts';
+import { citedStatements, planOriginal } from '../functions/rework-conflicts.ts';
 import { checkReturnsFormat } from '../functions/returns-format.ts';
 import { generateWorkbookSet, GENERATOR } from '../functions/generate.ts';
-import { CONFLICT_FIX, conflictText, volumeOrder, volumeProblems, type MovedCase } from '../functions/channels.ts';
-import { assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, deviceOutputs, JUDGE_LINES, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, planDisclosuresOf, rewriteCounts, neverReachedBed, parseSuccessors, reportableProse, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, lockedStatements, parseRunJobs, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type ConflictGround, type Dispatch, type JobRow, type MissingFact, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
+import { volumeOrder, type MovedCase } from '../functions/channels.ts';
+import { deliveryEvidence, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, deviceOutputs, JUDGE_LINES, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, planDisclosuresOf, rewriteCounts, neverReachedBed, parseSuccessors, reportableProse, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type ConflictGround, type Dispatch, type JobRow, type MissingFact, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
 import { DELIVERY_PREFIX, NOTES_DIRECTORY, deliveredRoundDirectories, roundReturns, roundRows, rowsOfRound, type CaseView, type StateView } from '../functions/round-position.ts';
 import { canonicalJson } from '../functions/canonical-json.ts';
 import { HubReplyError, RUN_ID, sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
-import { fetchBytesRetrying, getRetrying, downloadRetryControl, KNOWLEDGE_MAX_BYTES, KNOWLEDGE_TIMEOUT_MS, readSubmittedFileBytes, readTokenFromStdin, requireBearerToken, type RetryControl } from '../functions/hub-retry.ts';
+import { getRetrying, downloadRetryControl, readSubmittedFileBytes, readTokenFromStdin, requireBearerToken, type RetryControl } from '../functions/hub-retry.ts';
 import { fetchRunInputs, getRunExport, type RunInputs } from '../functions/fetch-run.ts';
 import { fetchLate } from '../functions/refresh-late.ts';
 import { recompositionRecordOf, type RunLate } from '../functions/late.ts';
@@ -152,11 +153,6 @@ function frozenScopeOf(run: Record<string, unknown>, label: string): FrozenScope
   return { words: raw.words.trim(), cases: [...(raw.cases as string[])] };
 }
 const canonicalScopeKey = (scope: FrozenScope | null): string => (scope === null ? 'null' : JSON.stringify({ words: scope.words, cases: [...scope.cases].sort() }));
-function planOriginal(item: Record<string, unknown>): Original | null {
-  const f = item.fields;
-  if (!isRecord(f) || typeof f.title !== 'string' || !Array.isArray(f.steps)) return null;
-  return { title: f.title, lines: f.steps.filter(isRecord).map((s) => ({ text: String(s.text ?? ''), expected: Array.isArray(s.expected) ? s.expected.map(String) : [] })) };
-}
 function atomOriginal(item: Record<string, unknown>): { autoid: string; original: Original } | null {
   const f = item.fields;
   if (!isRecord(f) || typeof f.case_id !== 'string' || !Array.isArray(f.atoms)) return null;
@@ -192,7 +188,7 @@ export function replyText(out: string, files: string[], cases: CaseOutcome[], in
     resultLine(input),
     ...(input.judge ? [JUDGE_LINES[input.judge]] : []),
     ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
-    files.includes('case.xlsx') ? `自动化用例 Excel：${at('case.xlsx')}` : '没有生成成功的用例，没有自动化用例 Excel。',
+    ...(files.includes('case.xlsx') ? files.filter(name => /^case(?:-[0-9]+)?\.xlsx$/.test(name)).map(name => `自动化用例 Excel：${at(name)}`) : ['没有生成成功的用例，没有自动化用例 Excel。']),
     ...(others.length ? ['', `失败的 ${others.length} 条：`, ...others.map((outcome) => `- ${caseConclusion(input, outcome, 'cause')}`), ''] : []),
     ...(drafted.length ? [`生成成功的用例里有 ${drafted.length} 条含模型拟定的检查点（共 ${drafted.reduce((sum, count) => sum + count, 0)} 处），建议复核，逐项见交付报告。`] : []),
     ...(rewritten.cases ? [`有 ${rewritten.cases} 条用例含模型改写的步骤（共 ${rewritten.steps} 处），未经作者确认，建议复核，逐项见交付报告。`] : []),
@@ -237,45 +233,6 @@ export function planDigest(plan: RunInputs, autoid: string): string | null {
   const id = isRecord(item) ? item.id : undefined;
   const entry = Array.isArray(plan.submission.items) ? plan.submission.items.find((s) => isRecord(s) && s.item === id) : undefined;
   return isRecord(entry) && id !== undefined && isRecord(entry.slots) && entry.slots.plan !== undefined ? sha256(canonicalJson(withoutAudit(entry.slots))) : null;
-}
-
-class CitationUnavailable extends Error {}
-async function knowledgeBatch(origin: string, bearer: string, run: string, retry?: RetryControl): Promise<Uint8Array> {
-  let bytes: Uint8Array;
-  let digest: string | null;
-  try {
-    ({ bytes, digest } = await fetchBytesRetrying(`${origin}/run-export/${run}/knowledge`, bearer, KNOWLEDGE_MAX_BYTES, {
-      ...retry,
-      timeoutMs: retry?.timeoutMs ?? KNOWLEDGE_TIMEOUT_MS,
-      oversizeMessage: '手册和命令树超过可读取的大小，测试用例与手册冲突的判断尚未检查',
-    }));
-  } catch (error) {
-    throw new CitationUnavailable(error instanceof HubReplyError && error.status === 404
-      ? 'Hub 无法读取脚本编写时使用的手册和命令树，测试用例与手册冲突的判断尚未检查'
-      : '尚未取得可用于逐字检查的手册和命令树，缺少来源读取结果；本次不判断该模型主张真假');
-  }
-  if (!digest || digest !== sha256(bytes)) failCall('temporarily_unavailable', '手册和命令树与保存的原件不一致，测试用例与手册冲突的判断尚未检查', '请维护者按原摘要恢复可信原件，再核验引文');
-  return bytes;
-}
-async function citedStatements(origin: string, bearer: string, cited: ReadonlySet<string>, planRuns: readonly string[], rootOf: (run: string) => unknown, retry?: RetryControl): Promise<{ statements: Map<string, string>; unavailable: Map<string, string> }> {
-  const unavailable = new Map<string, string>();
-  const statements = new Map<string, string>();
-  const roots = new Set([...cited].flatMap((reference) => { const root = /^tree:([0-9a-f]{64})\//.exec(reference)?.[1]; return root ? [root] : []; }));
-  for (const root of roots) {
-    const holder = [...planRuns].reverse().find((run) => rootOf(run) === root);
-    if (!holder) continue;
-    let bytes: Uint8Array;
-    try { bytes = await knowledgeBatch(origin, bearer, holder, retry); }
-    catch (error) {
-      if (!(error instanceof CitationUnavailable)) throw error;
-      for (const reference of cited) if (reference.startsWith(`tree:${root}/`)) unavailable.set(reference, error.message);
-      continue;
-    }
-    const batch = lockedStatements(bytes, holder, cited);
-    if (batch.root !== root) failCall('temporarily_unavailable', `手册和命令树与脚本编写时使用的构建不一致，测试用例与手册冲突的判断尚未检查`, '请维护者检查冻结构建、根身份与原件摘要后重试');
-    for (const [reference, statement] of batch.statements) statements.set(reference, statement);
-  }
-  return { statements, unavailable };
 }
 
 const DELIVERY_NAME = new RegExp(`^${DELIVERY_PREFIX}([0-9]+)$`);
@@ -482,7 +439,8 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
         }
       }
     }
-    const excluded = [...new Set([...plans.values()].flatMap((p) => excludedOf(p.run)))];
+    const compiledIds = new Set([...dispatches, ...unsent].flatMap((d) => d.items));
+    const excluded = [...new Set([...plans.values()].flatMap((p) => excludedOf(p.run)))].filter((id) => !compiledIds.has(id));
     for (const d of [...dispatches, ...unsent]) for (const item of (plans.get(d.plan_run)!.run.items as unknown[]) ?? []) {
       const autoid = autoidOf(item); if (!autoid || !isRecord(item)) continue;
       const original = planOriginal(item); if (original) originals[autoid] = original;
@@ -548,13 +506,14 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     };
     const hits = new Map<string, RowAudit>(), missingOutputs = new Set<string>(); let markerCount: number | null = null, read = 0, wordless = 0;
     for (const d of dispatches) {
-      const { markers, assertions: assertionsOf } = passReviewInputs(inputsOf(plans.get(d.plan_run)!));
-      if (!markers.length) continue;
-      markerCount = Math.max(markerCount ?? 0, markers.length);
+      const { markers, assertions: assertionsOf, unverified, blocks } = passReviewInputs(inputsOf(plans.get(d.plan_run)!));
+      if (markers.length) markerCount = Math.max(markerCount ?? 0, markers.length);
       for (const row of d.rows) {
         if (row.verdict !== 'pass') continue;
+        if (unverified.has(row.item) || !assertionsOf.has(row.item)) { missingOutputs.add(auditKey(d.run, row.item)); continue; }
+        if (!markers.length && !blocks.has(row.item)) continue;
         const text = row.evidence?.log ? await textOf(d.run, row.evidence.log) : null;
-        if (text === null) { wordless++; missingOutputs.add(auditKey(d.run,row.item)); continue; }
+        if (!text) { wordless++; missingOutputs.add(auditKey(d.run,row.item)); continue; }
         read++;
         const hit = failureLine({ 运行日志: text }, markers, assertionsOf.get(row.item) ?? []);
         if (hit) hits.set(auditKey(d.run, row.item), hit);
@@ -562,11 +521,12 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     }
     const audited = auditPasses(dispatches, hits).map(d => ({ ...d, rows: d.rows.map(row => missingOutputs.has(auditKey(d.run, row.item)) ? {
       ...row, reported_verdict: row.verdict, verdict: 'inconc',
-      missing_fact: '缺少已声明执行失败规则所需的完整设备输出，交付资格尚未核验；请从原作业补齐原件后重评',
+      missing_fact: '原始期望或设备输出尚未核实，未计入交付',
     } : row) }));
     dispatches.splice(0, dispatches.length, ...audited);
     const reached = (row: JobRow) => Boolean(row.evidence?.log) || Object.keys(row.evidence?.sessions ?? {}).length > 0;
     for (const [k, d] of dispatches.entries()) {
+      if (d.rows.some(row => row.execution_contexts?.progress !== undefined)) continue;
       const tail = trailingUnreached(d.items, d.rows.map((row) => ({ item: row.item, reached: reached(row) })));
       if (!tail) continue;
       const reference = d.rows.find((row) => row.item === tail.last)?.evidence?.log;
@@ -621,31 +581,18 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const outputs: Array<{ name: string; bytes: Uint8Array }> = [];
     let passFile: { sha256: string } | null = null, unsuccessfulFile: { sha256: string } | null = null;
     let passLast: MovedCase[] = [], unsuccessfulLast: MovedCase[] = [];
-    if (assembly.pass) {
-      if (assembly.passRuns && assembly.passRuns.length > 1) {
-        const byItem = new Map<string, Dispatch>();
-        for (const d of assembly.passRuns) for (const item of d.items) byItem.set(item, d);
-        const passRecipes = inScope.flatMap((autoid) => {
-          const d = byItem.get(autoid);
-          if (!d) return [];
-          const match = recipesOf(plans.get(d.plan_run)!).filter((r) => String(r.fields.autoid) === autoid);
-          if (match.length !== 1) failCall('invalid_parameters', `测试用例 ${autoid} 缺少唯一可交付的自动化用例内容`, '请检查脚本编写与测试执行绑定后重试');
-          return match;
-        });
-        // The workbooks ran apart; put together they are one workbook, and commands the product documents forbid in one workbook are forbidden in it as in any other.
-        const forbidden = volumeProblems(passRecipes);
-        if (forbidden.length) failCall('invalid_parameters', `${forbidden.map(conflictText).join('；')}。未生成自动化用例 Excel。${CONFLICT_FIX}`, '请根据本次核验中的条目、要求和错误位置修正计划，再重新核验和生成工作簿');
-        const bytes = generateWorkbookSet(passRecipes, { merged: true });
-        passLast = volumeOrder(passRecipes).moved;
-        outputs.push({ name: 'case.xlsx', bytes }); passFile = { sha256: sha256(bytes) };
-      } else {
-        const passRecipes = recipesOf(plans.get(assembly.pass.plan_run)!);
-        const bytes = generateWorkbookSet(passRecipes);
-        if (sha256(bytes) !== assembly.pass.sha256) failCall('invalid_parameters', `重新生成的自动化用例 Excel 与测试执行使用的文件不一致；请使用最近一次一起做测试执行且全部正确的自动化用例 Excel`, '请检查运行、范围、产物身份和原始输入，修正后重试');
-        passLast = volumeOrder(passRecipes).moved;
-        outputs.push({ name: 'case.xlsx', bytes }); passFile = { sha256: assembly.pass.sha256 };
-      }
-    }
+    const volumes = assembly.passRuns ?? (assembly.pass ? [assembly.pass] : []);
+    const verifiedWorkbooks = volumes.map((dispatch, index) => {
+      const recipes = recipesOf(plans.get(dispatch.plan_run)!);
+      const bytes = generateWorkbookSet(recipes);
+      if (sha256(bytes) !== dispatch.sha256) failCall('invalid_parameters', '重新生成的工作簿与测试执行使用的文件不一致', '检查原作业与计划绑定');
+      const name = dispatch === assembly.pass ? 'case.xlsx' : 'case-' + (index + 1) + '.xlsx';
+      outputs.push({ name, bytes });
+      passLast.push(...volumeOrder(recipes).moved);
+      return { file: name, sha256: dispatch.sha256, job: dispatch.job, run: dispatch.run, plan_run: dispatch.plan_run, items: dispatch.items };
+    });
+    if (assembly.pass) passFile = { sha256: assembly.pass.sha256 };
+    const progress = deliveryEvidence(assembly, [...workbookBindings.values()].flatMap(binding => binding.autoids), volumes);
     if (assembly.unsuccessful) {
       const { items, sources } = assembly.unsuccessful;
       const recipes = new Map<string, ReturnType<typeof recipesOf>>();
@@ -658,9 +605,12 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
         if (matching.length !== 1) failCall('invalid_parameters', `测试用例 ${autoid} 的最近一次自动化用例缺少唯一可生成的内容`, '请检查原脚本编写结果中的排除、跳过和自动化用例绑定，再重新核验');
         return matching[0];
       });
-      const bytes = generateWorkbookSet(selected, { merged: true });
-      unsuccessfulLast = volumeOrder(selected).moved;
-      outputs.push({ name: 'unsuccessful_cases.xlsx', bytes }); unsuccessfulFile = { sha256: sha256(bytes) };
+      // Historical workbooks keep their separate diagnostic artifact. Never synthesize an unverified managed volume.
+      if (selected.every(r => !r.profile.certification && !r.fields.execution_context)) {
+        const bytes = generateWorkbookSet(selected, { merged: true });
+        unsuccessfulLast = volumeOrder(selected).moved;
+        outputs.push({ name: 'unsuccessful_cases.xlsx', bytes }); unsuccessfulFile = { sha256: sha256(bytes) };
+      }
     }
 
     const logs: ReportInput['logs'] = {};
@@ -711,12 +661,12 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     }
     const basisFor = (outcome: { autoid: string; history: unknown[]; not_executed?: unknown[] }) => {
       const found = bases.get(outcome.autoid); if (!found) return undefined;
-      if (!outcome.history.length && !outcome.not_executed?.length) return found;
+      if (!outcome.history.length && !outcome.not_executed?.length && !unsent.some((u) => u.items.includes(outcome.autoid))) return found;
       const gaps = found.gaps.filter((gap) => gap.requirement !== 'workbook_verified');
       return gaps.length ? { ...found, gaps, attributions: [...new Set(gaps.flatMap((gap) => gap.attribution ? [gap.attribution] : []))] } : undefined;
     };
     // The cases the pipeline stopped and left out before a plan of theirs was accepted: its state file is the record.
-    const unwritten = new Set<string>(isRecord(pipelineState) && Array.isArray(pipelineState.cases) ? pipelineState.cases.flatMap((c) => isRecord(c) && c.stage === 'excluded' && typeof c.autoid === 'string' ? [c.autoid] : []) : []);
+    const unwritten = new Set<string>(isRecord(pipelineState) && Array.isArray(pipelineState.cases) ? pipelineState.cases.flatMap((c) => isRecord(c) && c.stage === 'excluded' && typeof c.autoid === 'string' && !compiledIds.has(c.autoid) ? [c.autoid] : []) : []);
     const settled = closeUnrun(closed.cases.map(outcome => ({ ...outcome, ...(basisFor(outcome) ? { basis: basisFor(outcome) } : {}) })), facts, notes, conflictGround, unwritten);
     assembly.cases = settled.cases.map(outcome => {
       const note = notes.cases[outcome.autoid];
@@ -785,6 +735,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const acceptedItems = assembly.passRuns && assembly.passRuns.length > 1 ? inScope.filter((id) => assembly.cases.some((c) => c.autoid === id && c.status === 'accepted')) : (assembly.pass?.items ?? []);
     const summary = {
       schema: 'case-delivery@1', generator: GENERATOR, name: input.name, generated_at: now().toISOString(), build: input.build, judge, judge_line: JUDGE_LINES[judge], totals: assembly.totals,
+      progress,
       verdict_summary: assemblyVerdictSummary(assembly.cases, input),
       ...(scopeSummary ? {
         scope: { source: 'hub_run_parameters', words: scopeSummary.words, cases: scopeSummary.cases },
@@ -797,8 +748,8 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       ...(repeats ? { repeats: { delivery: repeats.delivery, device_run_started_at: repeats.startedAt } } : {}),
       unsent_runs: unsent,
       pass_audit: { markers: markerCount, read, downgraded: [...hits.entries()].map(([key, hit]) => { const [run, item] = key.split('\u0000'); return { run, item, where: hit.where, line: hit.line }; }), wordless },
-      pass_volume: assembly.pass ? { file: 'case.xlsx', sha256: passFile!.sha256, run: assembly.pass.run, ...(assembly.passRuns && assembly.passRuns.length > 1 ? { runs: assembly.passRuns.map((d) => d.run) } : {}), job: assembly.pass.job, plan_run: assembly.pass.plan_run, items: acceptedItems, ...(passLast.length ? { moved_tail: passLast } : {}) } : null,
-      unsuccessful_volume: assembly.unsuccessful ? { file: 'unsuccessful_cases.xlsx', sha256: unsuccessfulFile!.sha256, items: assembly.unsuccessful.items.map((autoid) => ({ autoid, plan_run: assembly.unsuccessful!.sources[autoid].plan_run, run: assembly.unsuccessful!.sources[autoid].run })), dispatched: false, ...(unsuccessfulLast.length ? { moved_tail: unsuccessfulLast } : {}) } : null,
+      pass_volume: volumes.length > 1 ? { workbooks: verifiedWorkbooks, runs: volumes.map(d => d.run), items: acceptedItems } : assembly.pass ? { file: 'case.xlsx', sha256: passFile!.sha256, run: assembly.pass.run, job: assembly.pass.job, plan_run: assembly.pass.plan_run, items: acceptedItems, ...(passLast.length ? { moved_tail: passLast } : {}) } : null,
+      unsuccessful_volume: assembly.unsuccessful ? { ...(unsuccessfulFile ? {file:'unsuccessful_cases.xlsx',sha256:unsuccessfulFile.sha256} : {}), items: assembly.unsuccessful.items.map((autoid) => ({ autoid, plan_run: assembly.unsuccessful!.sources[autoid].plan_run, run: assembly.unsuccessful!.sources[autoid].run })), dispatched: false, ...(unsuccessfulLast.length ? { moved_tail: unsuccessfulLast } : {}) } : null,
       ...(clarificationBatch ? { clarification_batch: clarificationBatch } : {}),
       hints,
       incomplete: hints.length > 0,
@@ -822,7 +773,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     if (args.state !== undefined) await recordReleased(args.state, bookingOutcomes.filter(({ settled }) => settled.state === 'released').map(({ settled }) => settled.run)).catch(() => undefined);
     process.stdout.write(await answerLine({
       out,
-      totals: assembly.totals,
+      totals: assembly.totals, progress,
       ...(scopeSummary ? { scope: { source: 'hub_run_parameters', words: scopeSummary.words, cases: scopeSummary.cases }, in_scope_total: inScope.length, out_of_scope_total: scopeSummary.outOfScope.length } : {}),
       files,
       runs: dispatches.map((d) => d.run),

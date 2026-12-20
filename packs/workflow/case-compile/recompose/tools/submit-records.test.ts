@@ -33,6 +33,15 @@ async function checkSent(run: { run: string; items: ReturnType<typeof item>[] },
   }
 }
 
+test('the compact record preserves the path quote and does not infer a context from a label', () => {
+  const quote = '合成分区 area-a，身份 role-a';
+  const execution_context = { segment: 'area-a', identity: 'role-a', depth: 1, quote };
+  const projected = item();
+  Object.assign(projected.fields, { path: ['合成', quote, '标题'] });
+  assert.deepEqual(recordFor(projected, { method, execution_context }, 'scripted').execution_context, execution_context);
+  assert.equal(recordFor(projected, { method }, 'scripted').execution_context, undefined);
+});
+
 test('the tool fills what the projection knows, so the model never retypes author text', () => {
   const record = recordFor(item(), { method }, 'scripted');
   assert.equal(record.schema, 'recompose-record@2');

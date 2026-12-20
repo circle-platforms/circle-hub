@@ -44,6 +44,13 @@ export interface PriorDeviceRejection {
    * object and method of a call that sent it, and in a state written by Hub 0.5.34 or earlier, where the pipeline reads it again from the files of the round.
    */
   sent_through?: CallTarget[];
+  /**
+   * For `execution_refused` matched in the prior plan: each matching non-cleanup occurrence's
+   * preceding setup signature sequence (ordered non-cleanup, non-wait, non-read-only-show setup step signatures
+   * before that occurrence, followed by `@<object>|<method>|<context>` of the refused call itself).
+   * Omitted for `syntax_rejected` and legacy checkpoints without prior-plan setup context.
+   */
+  prior_setup?: string[][];
 }
 /** A rejection a plan repeats, with the call of the plan that repeats it. */
 export interface RepeatedDeviceRejection extends PriorDeviceRejection { via?: CallTarget }
@@ -1651,7 +1658,12 @@ export function renderPriorRoundsMarkdown(params: {
   return `${rendered.text.slice(0, Math.max(0, budget - marker.length))}${marker}`;
 }
 
-interface PlanCommand { command: string; cleanup: boolean; author_step_refs: string[]; object: string; method: string }
+const isNonSetupLine = (method: string, expandedLine: string): boolean =>
+  WAIT_ONLY_METHOD.test(method) || /^(?:show|cmd_show)$/i.test(method) || /^show(?:\s|$)/i.test(normWs(expandedLine));
+
+const sameSeq = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((v, i) => v === b[i]);
+
+interface PlanCommand { command: string; cleanup: boolean; author_step_refs: string[]; object: string; method: string; preceding_setup: string[] }
 
 function extractPlanCommandItems(raw: unknown): PlanCommand[] {
   if (!isRecord(raw)) return [];
@@ -1659,10 +1671,39 @@ function extractPlanCommandItems(raw: unknown): PlanCommand[] {
   const plan0 = slots && Array.isArray(slots.plan) && isRecord(slots.plan[0]) ? slots.plan[0] : null;
   const data = plan0 && isRecord(plan0.data) ? plan0.data : raw;
   const items: PlanCommand[] = [];
-  const pushLines = (rawCmd: unknown, cleanup: boolean, refs: string[], call: CallTarget) => {
+  const setupSoFar: string[] = [];
+  const callMeta = (rec: Record<string, unknown>, fallback?: Record<string, unknown>) => {
+    const seat = typeof rec.object === 'string' ? rec.object.trim() : fallback && typeof fallback.object === 'string' ? fallback.object.trim() : '';
+    const method = typeof rec.method === 'string' ? rec.method.trim() : fallback && typeof fallback.method === 'string' ? fallback.method.trim() : '';
+    const kw = isRecord(rec.keywords) ? rec.keywords : fallback && isRecord(fallback.keywords) ? fallback.keywords : null;
+    const context = kw && typeof kw.context === 'string' ? kw.context.trim() : '';
+    return { seat, method, context, targetTag: `@${seat}|${method}|${context}` };
+  };
+  const pushLines = (
+    rawCmd: unknown,
+    cleanup: boolean,
+    refs: string[],
+    call: CallTarget,
+    meta: { seat: string; method: string; context: string; targetTag: string },
+    recordZeroArg: boolean,
+  ) => {
     const list = Array.isArray(rawCmd) ? rawCmd.map(String) : typeof rawCmd === 'string' ? [rawCmd] : [];
+    let pushedCount = 0;
     // A long name stands in a plan as its length placeholder and reaches the device written out: the command is compared as it was sent.
-    for (const line of list) for (const part of line.split(/\r?\n/u)) if (part.trim()) items.push({ command: expandText(part.trim()).text, cleanup, author_step_refs: refs, ...call });
+    for (const line of list) {
+      for (const part of line.split(/\r?\n/u)) {
+        if (!part.trim()) continue;
+        const expanded = expandText(part.trim()).text;
+        items.push({ command: expanded, cleanup, author_step_refs: refs, ...call, preceding_setup: [...setupSoFar, meta.targetTag] });
+        pushedCount++;
+        if (!cleanup && !isNonSetupLine(meta.method, expanded)) {
+          setupSoFar.push(`${meta.seat}|${meta.method}|${meta.context}|${unquoteSimpleTokens(normWs(expanded))}`);
+        }
+      }
+    }
+    if (pushedCount === 0 && recordZeroArg && meta.method && !cleanup && !WAIT_ONLY_METHOD.test(meta.method) && !/^(?:show|cmd_show)$/i.test(meta.method)) {
+      setupSoFar.push(`${meta.seat}|${meta.method}|${meta.context}|`);
+    }
   };
   const refsOf = (r: Record<string, unknown>): string[] => Array.isArray(r.author_step_refs) ? r.author_step_refs.filter((v): v is string => typeof v === 'string' && v.trim().length > 0) : [];
   // The object and the method of a call are its own, else those of the block or step it is part of; empty where the plan does not say them.
@@ -1671,16 +1712,18 @@ function extractPlanCommandItems(raw: unknown): PlanCommand[] {
     return { object: named('object'), method: named('method') };
   };
   for (const b of Array.isArray(data.blocks) ? data.blocks.filter(isRecord) : []) {
-    const cleanup = b.cleanup === true || b.role === 'cleanup', refs = refsOf(b);
-    pushLines(b.commands ?? b.command ?? b.args, cleanup, refs, callOf(b));
+    const cleanup = b.cleanup === true || b.role === 'cleanup' || b.kind === 'CLEANUP', refs = refsOf(b);
+    const hasNested = isRecord(b.call) || (Array.isArray(b.calls) && b.calls.length > 0);
+    pushLines(b.commands ?? b.command ?? b.args, cleanup, refs, callOf(b), callMeta(b), !hasNested);
     // A block of a written plan holds its one call as `call` (object, method, args, keywords): this is the shape the writer produces.
-    if (isRecord(b.call)) pushLines(b.call.commands ?? b.call.command ?? b.call.args, cleanup || b.call.cleanup === true, refsOf(b.call).length ? refsOf(b.call) : refs, callOf(b.call, b));
-    for (const c of Array.isArray(b.calls) ? b.calls.filter(isRecord) : []) pushLines(c.commands ?? c.command ?? c.args, cleanup || c.cleanup === true, refsOf(c).length ? refsOf(c) : refs, callOf(c, b));
+    if (isRecord(b.call)) pushLines(b.call.commands ?? b.call.command ?? b.call.args, cleanup || b.call.cleanup === true, refsOf(b.call).length ? refsOf(b.call) : refs, callOf(b.call, b), callMeta(b.call, b), true);
+    for (const c of Array.isArray(b.calls) ? b.calls.filter(isRecord) : []) pushLines(c.commands ?? c.command ?? c.args, cleanup || c.cleanup === true, refsOf(c).length ? refsOf(c) : refs, callOf(c, b), callMeta(c, b), true);
   }
   for (const s of Array.isArray(data.steps) ? data.steps.filter(isRecord) : []) {
     const cleanup = s.cleanup === true || s.role === 'cleanup', refs = refsOf(s);
-    pushLines(s.commands ?? s.command ?? s.args, cleanup, refs, callOf(s));
-    for (const c of Array.isArray(s.calls) ? s.calls.filter(isRecord) : []) pushLines(c.commands ?? c.command ?? c.args, cleanup || c.cleanup === true, refsOf(c).length ? refsOf(c) : refs, callOf(c, s));
+    const hasNested = Array.isArray(s.calls) && s.calls.length > 0;
+    pushLines(s.commands ?? s.command ?? s.args, cleanup, refs, callOf(s), callMeta(s), !hasNested);
+    for (const c of Array.isArray(s.calls) ? s.calls.filter(isRecord) : []) pushLines(c.commands ?? c.command ?? c.args, cleanup || c.cleanup === true, refsOf(c).length ? refsOf(c) : refs, callOf(c, s), callMeta(c, s), true);
   }
   return items;
 }
@@ -1701,6 +1744,7 @@ export function extractPriorDeviceRejections(params: {
   const ev = extractCaseDeviceEvidence({ round: params.round, returnsIndex: params.returnsIndex, caseIds: params.caseIds, sessionTexts: new Map(), ...(params.logText !== undefined ? { logText: params.logText } : {}) });
   if (!ev) return [];
   const planCmds = extractPlanCommandItems(params.priorPlanRaw);
+  const nonCleanupPlanCmds = planCmds.filter((entry) => !entry.cleanup);
   const sentBy = (cmd: string, allowPrefix: boolean): PlanCommand[] => { const n = normWs(cmd), u = unquoteSimpleTokens(n); return planCmds.filter((entry) => sameCommand(entry, n, u, allowPrefix)); };
   const refsFor = (cmd: string, allowPrefix: boolean): string[] => [...new Set(sentBy(cmd, allowPrefix).flatMap((entry) => entry.author_step_refs))];
   // The calls that sent the command, when the plan that ran names the object and the method of every one of them: with one that does not say, the call
@@ -1709,6 +1753,19 @@ export function extractPriorDeviceRejections(params: {
     const sent = sentBy(cmd, allowPrefix);
     if (!sent.length || sent.some((entry) => !entry.object || !entry.method)) return undefined;
     return [...new Map(sent.map(({ object, method }) => [`${object}\u0000${method}`, { object, method }] as const)).values()];
+  };
+  const setupFor = (normCmd: string): string[][] | undefined => {
+    const u = unquoteSimpleTokens(normCmd);
+    const seqs: string[][] = [];
+    const seenSeq = new Set<string>();
+    for (const entry of nonCleanupPlanCmds) {
+      const en = normWs(entry.command);
+      if (en === normCmd || unquoteSimpleTokens(en) === u) {
+        const sig = JSON.stringify(entry.preceding_setup);
+        if (!seenSeq.has(sig)) { seenSeq.add(sig); seqs.push(entry.preceding_setup); }
+      }
+    }
+    return seqs.length > 0 ? seqs : undefined;
   };
   const out: PriorDeviceRejection[] = [], seen = new Set<string>();
   // An echo the device cut names the command by its beginning only. When exactly one command of the plan that ran begins with it, that is the
@@ -1723,7 +1780,8 @@ export function extractPriorDeviceRejections(params: {
     if (!norm || seen.has(key)) return;
     seen.add(key);
     const calls = callsFor(command, allowPrefix);
-    out.push({ round: params.round, command, normalized_command: norm, source, device_reply: reply, author_step_refs: refsFor(command, allowPrefix), ...(cut ? { echo_cut: true as const } : {}), ...(calls ? { sent_through: calls } : {}) });
+    const priorSetup = source === 'execution_refused' ? setupFor(norm) : undefined;
+    out.push({ round: params.round, command, normalized_command: norm, source, device_reply: reply, author_step_refs: refsFor(command, allowPrefix), ...(cut ? { echo_cut: true as const } : {}), ...(calls ? { sent_through: calls } : {}), ...(priorSetup ? { prior_setup: priorSetup } : {}) });
   };
   for (const sr of ev.syntaxRejected) if (!sr.runner_own) add('syntax_rejected', sr.command, [sr.prompt, sr.command, sr.token ? `语法标记：${sr.token}` : ''].filter(Boolean).join(' '), false);
   for (const er of ev.executionRefused) if (!er.runner_own) add('execution_refused', er.command, [er.prompt, er.command, ...er.reply].filter(Boolean).join(' | '), er.echo_cut === true);
@@ -1742,8 +1800,12 @@ export function findRepeatedDeviceRejection(planRaw: unknown, priorRejections: r
     // a device read an enable-level show command at its config prompt, sent through the partition's enable method; the writer sent the line through the global
     // enable method, which is another call, and the plan was sent back four times as the same command sent again. A record that does not know its call, and a
     // call of the plan that names no object and method, are compared by the command alone.
+    // An execution refusal also depends on the setup that preceded it on the device. On 2026-12-19 a writer moved `ssl host virtual` before `ssl start` after
+    // the device refused `ssl start` for missing host configuration, and comparing the command literal alone rejected the fixed plan five times: a plan whose
+    // preceding setup differs from the one the refusal was recorded with is not the same request. A record without its setup is compared without it.
     const hit = priorRejections.find((r) => (r.normalized_command === n || (r.source !== 'syntax_rejected' && unquoteSimpleTokens(r.normalized_command) === u))
-      && (!r.sent_through?.length || !item.object || !item.method || r.sent_through.some((call) => call.object === item.object && call.method === item.method)));
+      && (!r.sent_through?.length || !item.object || !item.method || r.sent_through.some((call) => call.object === item.object && call.method === item.method))
+      && (r.source === 'syntax_rejected' || !r.prior_setup?.length || r.prior_setup.some((seq) => sameSeq(seq, item.preceding_setup))));
     if (hit) return { ...hit, ...(item.object && item.method ? { via: { object: item.object, method: item.method } } : {}) };
   }
   return null;

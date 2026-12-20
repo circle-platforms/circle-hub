@@ -32,6 +32,189 @@
         "node"
       ]
     },
+    "path": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "selector": {
+            "type": "string",
+            "minLength": 1
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "selector",
+          "text"
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 2048
+    },
+    "execution_context": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "segment": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "named": {
+                  "const": false
+                }
+              },
+              "required": [
+                "named"
+              ]
+            }
+          ],
+          "description": "Use null for global, a verbatim name for a named segment, or {named:false} for an explicitly cited segment without a name."
+        },
+        "identity": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "from_plan": {
+                  "const": true
+                }
+              },
+              "required": [
+                "from_plan"
+              ]
+            }
+          ],
+          "description": "Use the exact identity in the path. Use {from_plan:true} only if the source leaves the choice of identity to the script. Omit if uncertain."
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Zero-based depth of the scope quote, starting at the root."
+        },
+        "quote": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Entire original path component at depth."
+        },
+        "identity_depth": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "identity_quote": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Entire original component at identity_depth when the identity occurs elsewhere."
+        }
+      },
+      "required": [
+        "segment",
+        "depth",
+        "quote"
+      ]
+    },
+    "execution_parts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "segment": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "named": {
+                    "const": false
+                  }
+                },
+                "required": [
+                  "named"
+                ]
+              }
+            ],
+            "description": "Use null for global, a verbatim name for a named segment, or {named:false} for an explicitly cited segment without a name."
+          },
+          "identity": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "from_plan": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "from_plan"
+                ]
+              }
+            ],
+            "description": "Use the exact identity in the path. Use {from_plan:true} only if the source leaves the choice of identity to the script. Omit if uncertain."
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Zero-based depth of the scope quote, starting at the root."
+          },
+          "quote": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Entire original path component at depth."
+          },
+          "identity_depth": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "identity_quote": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Entire original component at identity_depth when the identity occurs elsewhere."
+          },
+          "atom_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "segment",
+          "identity",
+          "depth",
+          "quote",
+          "atom_id"
+        ]
+      },
+      "minItems": 2,
+      "maxItems": 2048
+    },
     "test_objective": {
       "type": "object",
       "additionalProperties": false,

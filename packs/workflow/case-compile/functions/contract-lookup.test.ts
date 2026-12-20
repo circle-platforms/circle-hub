@@ -350,7 +350,7 @@ test('a block kind that is not there is an answer: the kinds and members that st
   const listed = lineWith(all, 'All block kinds (13)');
   for (const row of BLOCKS.kinds) assert.ok(listed.includes(row.enabled ? row.kind : `${row.kind} (disabled)`), row.kind);
   assert.ok(listed.includes('OBSERVE_DIST (disabled)') && !listed.includes('CONFIG (disabled)'));
-  hasLine(all, '# All plan members (10): bucket, steps, expects, replacements, command_identities, block_context, criteria, obligations, recomposition, fidelity.');
+  hasLine(all, '# All plan members (11): bucket, steps, expects, replacements, command_identities, block_context, criteria, obligations, recomposition, fidelity, execution_requirements.');
   hasLine(all, "# Next: run --block '<block kind or plan member>' to inspect its required and optional fields.");
   assert.match(lookupBlock(blockSource(), 'blocks'), /^# blocks not found in frozen plan schema\./m, 'the array of blocks is the kinds, not a member');
 });

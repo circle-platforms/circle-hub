@@ -10,6 +10,12 @@
 
 ## 模型与范围
 
+执行器可以单独声明 `service_probe`。只有一个已启用的读取方、没有在运行的资源冲突作业、远端工具声明为只读且取得租约时，才按服务名读取。本次预检的原件单独保存，服务是否可用不能用来认定运行器合约、设备执行或作业结果已核实。
+
+整套预订的环境检查复用 `execution_precheck` 和 `probes.seats[].residue`。在 `precheck_context.execution_runtime` 登记本环境支持的运行器要求，格式为 `ExecutionRuntime`。服务按清单独立检查。来源、接口、最低版本和上下文按派发时同一规则核对。残留只返回座位和原件引用，任何被测座位缺项时不提供全量扫描结论。正式派发仍独立核对工作簿和所需资源。
+
+执行要求中的 `selection.address_family` 可限定动态取值的地址族。核验方按原始输出与取格规则重算选中的值。声明了地址族时只去掉该值两端的空格和制表符，再核对地址族和实际命令摘要。没有声明时保留选中的原文。选中多行、地址族不符或回执与重算结果不符时，不能确认这次调用。
+
 按 D02、D03、D04、B05、B06、B07、P07、V03 实现。`executor@1`、`write-declaration@1`、`effect@1` 定义在共享合约 resources.ts；本包只保留调用绑定与运行服务。词表类型和标签来自 `contracts/generated`。目标的工具名、代表身份头、字段指针、阶段词、状态词、命令和收尾标记都来自部署的执行器定义；核心不识别任何产品命令或网关专有字段。
 
 开发只使用临时 PostgreSQL、回环 MCP 桩和合成字节；不能据此认证真实目标。真实协议、固定 CA、设备座位、全部物理资源键、版本别名、日志格式及结果保留规则由集成者核验后登记。
@@ -73,6 +79,8 @@
 已受理作业的状态和结果读失败只重读原作业；读不到时追加待恢复动作。未完成作业的恢复和管理员对账可采用当前已授权的观察规则修正，但只在目标、CA、提交参数及物理资源仍绑定原操作时采用，并另记读取定义摘要；不会偷偷改绑原操作。恢复还核实原目标租约，核实不了则记录连续性未证明；不把它当成新提交。未知状态、内容不符仍冻结。管理员可按远端编号只读对账；保持未知不解冻，标记失败须原因，显式接受可能重复副作用才解除风险冻结。旧结局不改。
 
 ## 目标版本前提与一致性采证
+
+预订时一个设备都未能观察到，而后续接入了版本读取通道时，`observeLateBooking` 只采用能由原预订清单和当前账户唯一确定的已启用执行器。读取前后都核对原运行、权限、每项租约及执行器定义，遇到运行中的作业或证据缺失时不提供确认。设备名由执行器的目标和座位确定，并与资源键核对。它不从历史记录补写当前版本，也不改写预订事实。
 
 `premises.request_journal` 和 `premises.result_ownership` 各为 `{version, evidence: [src引用...]}`，默认没有认证。每个会话从 initialize 保存目标版本；只有当前定义的目标、端点和 CA 与原操作相同、版本逐字匹配、证据仍可读且摘要正确，才采用该前提。使用时追加版本、定义摘要和证据引用，便于重算；更新认证不改已冻结的操作定义。
 
@@ -368,9 +376,9 @@ effect@1 随意图、回执、终局与处置追加快照，保存上个快照�
 
 ## 结果字段与可选 sessions
 
-`report` 缺口仅表示声明的结果字段尚未得到通过/未通过映射：先核 `result.complete`，再由 `result.items` 取列表、用每项相对 `item_id` 匹配冻结条目，最后取相对 `item_outcome` 并按 `result.map` 完全相等映射。`sessions` 只收集可选日志，不参与判定；成功用例没有它不会产生缺口。日志中的检查点成功文字也不替代结构结果字段。
+`report` 缺口仅表示声明的结果字段尚未得到通过/未通过映射：先核 `result.complete`，再由 `result.items` 取列表、用每项相对 `item_id` 匹配冻结条目，最后取相对 `item_outcome` 并按 `result.map` 完全相等映射。普通调用的 `sessions` 只收集可选日志，不参与判定；成功用例没有它不会产生缺口。受管动态调用按取值来源的物理行号从本条会话读取原文，核对来源摘要、选值和实际发送的命令，缺少该原文时无法验证。日志中的检查点成功文字也不替代结构结果字段。
 
-每个条目都在结果行里带 `evidence`：按声明的 `result.log` 取出这一条的日志；没有通过的条目再按 `result.sessions` 取出每台设备的会话（参考引擎只给失败用例取会话，所有者 2026-11-09 定回这个做法）。这些各存成一份只对运行者和管理员可见、模型可读的投影原件（生成自原始应答），`evidence.log` 和 `evidence.sessions.<会话名>` 给引用。原始应答本身仍只许函数按引用读字节；每份证据单独做凭据扫描，一份会话被扣留不影响其他会话和结论可读。会话名不是合规的原件名（空、超过 300 字、含控制字符）时原件按位置命名（`session-<序号>.txt`），行里仍用目标报的名字；某一份存不进去时写管理员日志并略过，不让已有回执的作业卡住。这样运行者的模型能读失败用例的设备回显来归因和返工，与参考编译 skill 把非 pass 用例的失败检查点和会话转储交给模型一致；通过条目只存日志，不写进给模型读的设备返回，组交付时按参考引擎的做法扫它的日志，看一条通过是不是建立在被设备拒绝的命令上（参考引擎会把这样的通过改记无判定）。证据是目标自报，不是 Hub 的判定。
+每个条目都在结果行里带 `evidence`：按声明的 `result.log` 取出这一条的日志；普通调用仅在没有通过时按 `result.sessions` 读取会话，参考引擎只给失败用例取会话，所有者 2026-11-09 定回这个做法；已声明受管执行要求的调用在执行器报告通过时也保存会话引用，原有的失败回传范围不变。这些各存成一份只对运行者和管理员可见、模型可读的投影原件（生成自原始应答），`evidence.log` 和 `evidence.sessions.<会话名>` 给引用。原始应答本身仍只许函数按引用读字节；每份证据单独做凭据扫描，一份会话被扣留不影响其他会话和结论可读。会话名不是合规的原件名（空、超过 300 字、含控制字符）时原件按位置命名（`session-<序号>.txt`），行里仍用目标报的名字；某一份存不进去时写管理员日志并略过，不让已有回执的作业卡住。这样运行者的模型能读失败用例的设备回显来归因和返工，与参考编译 skill 把非 pass 用例的失败检查点和会话转储交给模型一致；通过条目只存日志，不写进给模型读的设备返回，组交付时按参考引擎的做法扫它的日志，看一条通过是不是建立在被设备拒绝的命令上（参考引擎会把这样的通过改记无判定）。证据是目标自报，不是 Hub 的判定。
 
 对明确声明的 `cases=[{case_id, result:"pass", log, log_stale:false}]` 形状，条目指针为 `items:"/cases"`、`item_id:"/case_id"`、`item_outcome:"/result"`，并需显式声明 `map:{pass:"pass",fail:"fail"}`。后两项相对列表元素，不应写成响应根路径。其他身份、摘要、请求和完整性字段仍按各执行器定义核验。
 
@@ -436,3 +444,11 @@ The round, result and terminal events of the journal are records of kind `action
 未执行的意图不占效果预算（2026-12-19）：`effect-gate.ts` 的 `budget` 在统计 `dispatch.effect_row` 意图时，排除已经以 `not_dispatched` 且 `submit_invoked === false`、`target_rejected` 或 `proven_not_executed` 终结且未冻结、未经管理员处置的作业（`intentConsumesBudget`），与 `service.ts` 和 `accepted.ts` 对同运行可重试作业的判断一致；进行中、已生效、未知冻结或已处置的意图照常计入。`accepted.ts` 在重试分支清掉已结束且已落库的旧 `Attempt`，避免返回旧作业编号；`dispatchAccepted` 与 `explainRelease` 在单次候选执行器只读筛选内共享一份 `getRun` 缓存，`dispatch` 本体仍直读存储重核。
 
 按追加游标增量跟随派发预订（2026-12-19）：`read-runs.ts` 的 `runReservations` 在非事务读且存储提供 `appendHorizon`/`appended`/`getMany` 时，按每个 `RecordStore` 实例串行初始化一次全量预订扫描并通过 `openAppendCursor`/`readAppended` 只补读此后新追加的 `dispatch.phase = 'reservation'` 记录（仍经 `getMany` 核验正文）；内存只保留 `slimReservationBinding` 裁剪后的运行绑定字段（去掉大体积判断载荷），避免多次 `/run-export/<运行>/jobs` 或历史读取反复全扫全部历史预订记录；带事务或不可跟随的存储仍直接全量扫描。
+
+### Session evidence
+
+For a workbook with scoped rows the workflow supplies the requirements in its verified artifact claim. Dispatch requires a certification for the executor version and a receipt pointer. It keeps the reported verdict and checks the request, SHA-256, case, ordered physical rows, commands, selected and consumed value digests, and the observations before, during and after execution. The executor must independently read and validate the source row and register value. A matching pair of hashes alone cannot prove that the selection was correct. Old reports without these observations cannot certify a scoped execution.
+
+An executor with an execution-runtime claim declares the runtime and services response pointers under `execution_precheck`. The registered precheck call can bind `required_services` to the frozen list of names. Missing readings remain unknown and prevent submission. A certified interface alone does not attest an implementation. The precheck and the per-job receipt must use a version and source digest listed in the locked profile. A dynamic command is re-evaluated from this item's original output, indexed by source row in the declared sessions map, using the frozen selection and command template. The projection keeps the runner's verdict separate from the observation comparison. Missing, duplicate or mismatched evidence cannot support a pass.
+
+The verified workbook fixes a digest for each public object, method, context, scope, identity and channel tuple it uses. The installed runner reports these digests during precheck. A missing binding blocks submission. The optional `result.execution_progress` points to a root record bound to the job, request and workbook. Its rows must be a prefix in physical order. Only the last row can be incomplete. A restoration can be recorded after a failed attempt without proof of a send. Progress never replaces the final receipt or supplies a terminal verdict.

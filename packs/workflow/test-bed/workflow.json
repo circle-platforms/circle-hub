@@ -52,6 +52,7 @@
               "additionalProperties": false
             }
           },
+          "services": { "type": "array", "items": { "type": "string", "minLength": 1 }, "maxItems": 128 },
           "build": { "type": "string", "minLength": 1 }
         }
       }

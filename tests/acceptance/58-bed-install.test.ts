@@ -7,6 +7,11 @@ import { after, before, beforeEach, describe, test } from 'node:test';
 import type { z } from 'zod';
 import BED_INSTALL_PACK from '../../packs/workflow/bed-install/pack.json' with { type: 'json' };
 import PROFILE from '../../packs/workflow/bed-install/examples/bed-install-profile.json' with { type: 'json' };
+import { installBinding, verifiedInstallJob, verifyInstalledBuild } from '../../packs/workflow/case-compile/functions/install-readiness.ts';
+import { hubRunReader, hubInputsReader, openCompileToFile } from '../../packs/workflow/case-compile/tools/open-compile.ts';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { addSyntheticExecutor } from '../../hub/dispatch/testing/credentials.ts';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
 import { osIsolationAvailable } from '../../hub/rules/api.ts';
@@ -33,6 +38,7 @@ let postgres: TemporaryPostgres | undefined; let opened: TestHub | undefined;
 let bed: { hub: TestHub; product: ProductPack; site: ProductSite; user: TestUser }; let client: McpClient;
 let endpoint: Awaited<ReturnType<typeof startEndpoint>>;
 let sent: Buffer[] = [];
+let runningBuild: string | undefined;
 let latest: { request: string; key: string; digest: string; ids: string[]; submitted: string } | undefined;
 const dispatch = () => { assert.ok(bed.hub.hub.dispatch); return bed.hub.hub.dispatch; };
 
@@ -87,7 +93,7 @@ before(async () => {
     if (name === 'inspect_slot') return { build: bed.site.RELEASED, seats: MANIFEST_DOC.beds[0].devices.length, reachable: true };
     if (name === 'inspect_seat') {
       const device = MANIFEST_DOC.beds[0].devices[Number(args.seat)]; assert.ok(device);
-      return { output: args.command === 'inspect version' ? `version: ${bed.site.RELEASED}` : device.interfaces.map((address) => `address: ${address}`).join('\n') };
+      return { output: args.command === 'inspect version' ? `version: ${runningBuild ?? bed.site.RELEASED}` : device.interfaces.map((address) => `address: ${address}`).join('\n') };
     }
     if (name === 'send_blob') {
       const payload = Buffer.from(String(args.blob), 'base64'); sent.push(payload);
@@ -96,7 +102,7 @@ before(async () => {
       return { request: latest.request, ok: true, key: latest.key, digest: latest.digest, ids: latest.ids };
     }
     if (name === 'inspect_blob') return { state: 'ended', exit: 0 };
-    if (name === 'read_blob') return { ...latest, rows: latest!.ids.map((id) => ({ id, outcome: 'good', log: `synthetic upgrade ${id}\n${FINISH} 1` })), complete: true };
+    if (name === 'read_blob') return { ...latest, ownership: 'staging_directory', rows: latest!.ids.map((id) => ({ id, stale: false, outcome: 'good', log: `synthetic upgrade ${id}\n${FINISH} 1` })), complete: true };
     return {};
   });
   const raw = definition(endpoint.endpoint);
@@ -114,11 +120,80 @@ before(async () => {
 });
 after(async () => { await client?.close(); await endpoint?.close(); await opened?.close(); await postgres?.stop(); });
 beforeEach(async () => {
-  sent = []; latest = undefined;
+  sent = []; latest = undefined; runningBuild = undefined;
   if (!skip && bed) { const keys = (await bed.hub.leases.view('bed/')).entries.map((entry) => entry.key); if (keys.length) await bed.hub.leases.forceRelease({ keys, by: bed.hub.admin.principal.id, reason: '合成测试之间的隔离清理' }); }
 });
 
 describe('scenario 58: installing a build on a whole booked bed from the published install profile (decisions 117, 144)', { skip }, () => {
+  test('a booking made before its reader was enabled gets a fresh build without inventing its baseline', async () => {
+    const registry = dispatch().registry, admin = bed.hub.admin.principal;
+    const installer = (await registry.sources(admin)).find(row => row.source.proof.package === 'bed-install')!;
+    const readNow = hubInputsReader(bed.hub.url, bed.user.token);
+    await registry.disable(admin, installer.id);
+    try {
+      const booking = await wholeBed();
+      const empty = await readNow(booking);
+      assert.equal((empty?.devices as { changed: unknown }).changed, null);
+      await registry.update(admin, installer.id, installer.source);
+      const attempt = await install(booking, { ...REQUEST, attempt: 91 });
+      await settled(attempt.run, attempt.result.dispatch?.[0]);
+      const record = await hubRunReader(bed.hub.url, bed.user.token)(attempt.run);
+      const binding = installBinding(attempt.run, booking, TARGET, record);
+      const prior = await readNow(booking);
+      assert.throws(() => verifyInstalledBuild(binding, prior));
+      runningBuild = TARGET;
+      const fresh = await readNow(booking);
+      verifyInstalledBuild(binding, fresh);
+      const devices = fresh?.devices as { changed: unknown; sealed: unknown; now: Array<{ reference: string }> };
+      assert.equal(devices.sealed, null);
+      assert.equal(devices.changed, null);
+      assert.ok(devices.now.length >= 2 && devices.now.every(d => /^src:[0-9a-f]{64}$/.test(d.reference)));
+      assert.equal(sent.length, 1);
+      const keys = (await bed.hub.leases.view('bed/')).entries.map(entry => entry.key);
+      await bed.hub.leases.forceRelease({ keys: keys.filter(key => key.endsWith('/console0')), by: admin.id, reason: '合成测试释放一台辅助设备' });
+      const released = await readNow(booking);
+      assert.throws(() => verifyInstalledBuild(binding, released));
+    } finally {
+      await registry.update(admin, installer.id, installer.source);
+    }
+  });
+
+  test('an accepted request with no enabled installer never reserves a job, even on replay', async (t) => {
+    const booking = await wholeBed();
+    const registry = dispatch().registry, admin = bed.hub.admin.principal;
+    const installer = (await registry.sources(admin)).find(row => row.source.proof.package === 'bed-install')!;
+    await registry.disable(admin, installer.id);
+    try {
+      const available = await client.call('list_task_packs', { booking: { run: booking, workflow: 'bed-install' } });
+      assert.deepEqual(available.out.booking_documents, []);
+      const run = await install(booking, { ...REQUEST, attempt: 3 });
+      const again = await client.call('submit_result', run.submission);
+      for (const response of [run.result, again.out]) {
+        assert.equal(response.acceptance, 'accepted');
+        assert.equal(response.dispatch?.length, 1);
+        assert.equal(response.dispatch[0].job, undefined);
+        assert.match(response.dispatch[0].text, /bed-install/);
+        assert.ok(!response.dispatch[0].text.includes(installer.id));
+      }
+      assert.deepEqual(await readRunJobs(bed.hub.records, dispatch(), admin, run.run), []);
+      const dir = mkdtempSync(join(tmpdir(), 'install-handoff-'));
+      t.after(() => rmSync(dir, {recursive: true, force: true}));
+      const out = join(dir, 'open-compile.json');
+      for (const options of [{}, { build: TARGET }, { build: TARGET, installRun: run.run }]) {
+        await assert.rejects(openCompileToFile({
+          hub: bed.hub.url + '/mcp', bearer: bed.user.token, booking, ...options,
+          subject: 'agile:mindmap:990001', judge: 'model', out,
+        }), /bed-install/);
+        assert.equal(existsSync(out), false);
+      }
+      const next = await bed.hub.hub.runs.exportSuccessors?.(bed.user.principal, booking);
+      assert.deepEqual(next?.successors.map(s => s.run), [run.run]);
+      assert.equal(sent.length, 0);
+    } finally {
+      await registry.update(admin, installer.id, installer.source);
+    }
+  });
+
   test('the accepted install run is dispatched once by the Hub with the uploaded request bytes, one verdict row per profile upgrade case', async () => {
     const booking = await wholeBed();
     const run = await install(booking);
@@ -136,6 +211,49 @@ describe('scenario 58: installing a build on a whole booked bed from the publish
     // Repeating the same submission reads the job; it never installs again.
     const again = (await client.call('submit_result', run.submission)).out as z.infer<typeof SubmitResultOutput>;
     assert.equal(again.dispatch?.[0].job, note!.job); assert.equal(sent.length, 1);
+    const readRun = hubRunReader(bed.hub.url, bed.user.token);
+    const binding = installBinding(run.run, booking, TARGET, await readRun(run.run));
+    const records = await fetch(`${bed.hub.url}/run-export/${run.run}/jobs`, { headers: { authorization: 'Bearer ' + bed.user.token } });
+    assert.equal(records.status, 200);
+    const listed = await records.json();
+    assert.ok(listed.jobs[0].rows.every((row: { verdict: string; reported_verdict: string }) => row.verdict === 'inconc' && row.reported_verdict === 'pass'));
+    assert.throws(() => verifiedInstallJob(binding, listed), 'an unowned result does not prove installation');
+  });
+
+  test('a verified install requires a fresh target build on every booked device before continuing', async () => {
+    const registry = dispatch().registry, admin = bed.hub.admin.principal;
+    const installer = (await registry.sources(admin)).find(row => row.source.proof.package === 'bed-install')!;
+    const receipt = await bed.hub.records.artifacts.ingest({
+      bytes: bytes({ synthetic: 'owned per job' }), mediaType: 'application/json',
+      origin: { upload: { session: 'synthetic' } }, author: { user: admin.id }, provenanceType: 'declared',
+      visibility: { readers: [admin.id], admins: true, packs: [], shareable: false },
+    });
+    await registry.update(admin, installer.id, {
+      ...installer.source,
+      premises: { result_ownership: { version: '1', evidence: [`src:${receipt.body.sha256}`] } },
+      result: { ...installer.source.result, ownership: { pointer: '/ownership', value: 'staging_directory', reason: '/ownership_reason' }, log_stale: '/stale' },
+    });
+    try {
+      const booking = await wholeBed();
+      const run = await install(booking, { ...REQUEST, attempt: 4 });
+      const note = run.result.dispatch?.[0];
+      const state = await settled(run.run, note);
+      assert.equal(state.outcome, 'effective');
+      const binding = installBinding(run.run, booking, TARGET, await hubRunReader(bed.hub.url, bed.user.token)(run.run));
+      const reply = await fetch(`${bed.hub.url}/run-export/${run.run}/jobs`, { headers: { authorization: `Bearer ${bed.user.token}` } });
+      assert.equal(reply.status, 200);
+      const listed = await reply.json();
+      assert.equal(verifiedInstallJob(binding, listed), note!.job);
+      const readNow = hubInputsReader(bed.hub.url, bed.user.token);
+      const old = await readNow(booking);
+      assert.throws(() => verifyInstalledBuild(binding, old));
+      runningBuild = TARGET;
+      const current = await readNow(booking);
+      verifyInstalledBuild(binding, current);
+      assert.equal(sent.length, 1, 'reading the installed version must not cause another installation');
+    } finally {
+      await registry.update(admin, installer.id, installer.source);
+    }
   });
 
   test('the same request bytes are not installed twice; a retry is a new request with its attempt', async () => {
