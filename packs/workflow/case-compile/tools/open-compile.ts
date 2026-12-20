@@ -16,7 +16,12 @@ const compact = <T extends Record<string, unknown>>(obj: T) => Object.fromEntrie
 
 export class NotReady extends Error {
   readonly exitCode: SysExitCode;
-  constructor(message: string, exitCode: SysExitCode = SYSEXITS.EX_UNAVAILABLE) { super(message); this.exitCode = exitCode; }
+  readonly code?: string;
+  constructor(message: string, exitCode: SysExitCode = SYSEXITS.EX_UNAVAILABLE, code?: string) {
+    super(message);
+    this.exitCode = exitCode;
+    if (code !== undefined) this.code = code;
+  }
 }
 class BookingRefusal extends CallFailure {}
 type DecisionOption = { booking?: string; product?: string; label: string };
@@ -230,7 +235,7 @@ const listFailure = (answer: ToolAnswer) => {
 // reports its own state is its own business. Until 2026-12-18 a compile also asked Plumb for its status and read the model list of the answer: Plumb 0.6.0 reported a
 // ready service in other fields, and no compile with the default judge could be opened.
 export const plumbProblems = (plumb: { key: string }): string[] => (plumb.key === '' || PLUMB_KEY_PLACEHOLDER.test(plumb.key) ? ['Plumb 模型未配置（缺密钥 PLUMB_API_KEY）'] : []);
-export const jevProblems = (jev: { key: string }): string[] => (jev.key === '' || PLUMB_KEY_PLACEHOLDER.test(jev.key) ? ["标准输入第三行没有 Jev 密钥；命令末尾写 <<'EOF'，依次 %HUB_TOKEN%、%PLUMB_API_KEY%、%JEV_API_KEY%，最后一行 EOF；还没有 Jev 密钥时向管理员申请，保存为客户端密钥 JEV_API_KEY 后重跑"] : []);
+export const jevProblems = (jev: { key: string }): string[] => (jev.key === '' || PLUMB_KEY_PLACEHOLDER.test(jev.key) ? ['Jev 服务未配置（缺密钥 JEV_API_KEY）；向管理员申请并保存为客户端密钥 JEV_API_KEY 后重跑'] : []);
 async function checkReadiness(packs: Array<Record<string, unknown>>, skillsRoot: string, plumb?: PlumbJudge, jev?: { key: string }): Promise<void> {
   const workflow: string[] = [];
   for (const pack of ['recompose', 'case-compile']) {
@@ -242,7 +247,7 @@ async function checkReadiness(packs: Array<Record<string, unknown>>, skillsRoot:
   }
   const plumbCheck = plumb ? plumbProblems(plumb) : [], jevCheck = jev ? jevProblems(jev) : [], problems = [...workflow, ...plumbCheck, ...jevCheck];
   if (!problems.length) return;
-  throw new NotReady(problems.join('；另：'), workflow.length ? SYSEXITS.EX_UNAVAILABLE : SYSEXITS.EX_CONFIG);
+  throw new NotReady(problems.join('；另：'), workflow.length ? SYSEXITS.EX_UNAVAILABLE : SYSEXITS.EX_CONFIG, workflow.length ? 'not_ready' : 'missing_key');
 }
 function bookingDocuments(value: unknown, options: OpenOptions, bookingRun?: Record<string, unknown> | null, environments: readonly string[] = []): CompileDocuments {
   if (value === undefined) {
@@ -260,7 +265,7 @@ function bookingDocuments(value: unknown, options: OpenOptions, bookingRun?: Rec
   }
   if (!Array.isArray(value) || !value.length) throw new BookingRefusal('temporarily_unavailable', '没有找到覆盖本次预订资源的启用执行器', '请确认预订仍有效，并请管理员检查执行器登记');
   if (value.length !== 1) throw new BookingRefusal('temporarily_unavailable', '覆盖本次预订的执行器声明了不同的文档', '请管理员检查这些登记后再开编译');
-  const row = value[0], labels = { contract: '执行器规则', inventory: '设备清单', profile: '运行环境配置' };
+  const row = value[0], labels = { contract: '执行器规则', inventory: '设备清单', profile: '测试环境配置' };
   // A member's model cannot register the documents of an executor: the refusal names the environment and says who does what where, in the words of the command the administrator runs.
   const unregistered = (['contract', 'profile'] as const).filter((slot) => typeof row?.inputs?.[slot] !== 'string');
   if (unregistered.length) throw new BookingRefusal('temporarily_unavailable', `${environments.length ? `测试环境 ${environments.join('、')}` : '这次预订的测试环境'}的执行器没有登记${unregistered.map((slot) => labels[slot]).join('和')}的文档`, '请管理员在 Hub 所在的机器上运行 circle-hub executor documents <执行器> contract=<文档名> profile=<文档名>（<执行器> 写覆盖这套测试环境的执行器的名字），或在控制台的“连接”页填写，再开编译');
@@ -669,7 +674,7 @@ export async function preflightAutomationEnvironment(
     return {
       ready: false,
       reason: 'no_authorized_environments',
-      message: '未找到当前账号可用的测试环境（09-1）：可选择接入现成指定地址环境（11-1）、查阅 hub-doc references/env-build-guide.md 从头搭建，或请管理员分配已有环境。',
+      message: '未找到当前账号可用的测试环境：可选择接入指定地址的现有测试环境、按搭建指南新建测试环境，或请管理员分配已有测试环境。',
     };
   }
 
@@ -699,7 +704,7 @@ export async function preflightAutomationEnvironment(
           ready: false,
           reason: 'all_occupied',
           occupied_beds: occupiedList,
-          message: `可用测试环境当前均被占用（无排队）：${desc}。可等待释放、经用户确认强放或另接环境。`,
+          message: `可用测试环境当前均被占用（无排队）：${desc}。可等待释放、经用户确认强制释放或另接测试环境。`,
         };
       }
       return {
@@ -726,7 +731,7 @@ export async function preflightAutomationEnvironment(
         reason: 'rules_identity_mismatch',
         selected_bed_id: selectedBedId,
         recheck,
-        message: `环境 ${selectedBedId} 开编前重核发现网关规则身份（rules_identity）或设备拓扑变化，请确认更新后再开编。`,
+        message: `测试环境 ${selectedBedId} 编译前重新检查发现网关规则或设备拓扑变化，请确认更新后再编译。`,
       };
     }
   }
@@ -750,8 +755,8 @@ export async function preflightAutomationEnvironment(
     ready: true,
     selected_bed_id: selectedBedId,
     ...(own !== undefined
-      ? { selection_mode: 'own_booking' as const, booking_id: own.booking_id, message: `当前账户已预订着符合需求的环境 ${selectedBedId}（自 ${minuteOf(own.since)} 起）：沿用这份预订，不再订别的环境，也不用问用户；已通过开编前核验` }
-      : { selection_mode: 'model_auto_select' as const, message: `已自动选定空闲环境 ${selectedBedId} 并通过开编前核验` }),
+      ? { selection_mode: 'own_booking' as const, booking_id: own.booking_id, message: `当前账户已预订着符合需求的环境 ${selectedBedId}（自 ${minuteOf(own.since)} 起）：沿用这份预订，不再订别的环境，也不用问用户；已通过编译前检查` }
+      : { selection_mode: 'model_auto_select' as const, message: `已自动选定空闲环境 ${selectedBedId} 并通过编译前检查` }),
     ...(precheck ? { precheck } : {}),
     ...(recheck ? { recheck } : {}),
   };
@@ -771,13 +776,18 @@ export async function main(argv: string[], readStdin: () => Promise<string[]> = 
     const lines = await readStdin(), bearer = await requireBearerToken(async () => lines[0] ?? ''), scope = args.scope ? scopeFrom(args.scope) : undefined;
     const { opened, record, judge } = await openCompileToFile({ hub: args.hub!, bearer, plumbUrl: args.plumb, plumbKey: lines[1] ?? '', jevKey: lines[2] ?? '', judge: args.judge as 'plumb' | 'jev' | 'model' | undefined, subject: args.subject!, product: args.product, build: args.build, booking: args.booking, bookingAcquired: args['booking-acquired'] === 'yes', bookingFallback: args['booking-fallback'] === 'yes', out: args.out!, version: args.version, autoid: args.autoid, scope, exclude, contract: args.contract, inventory: args.inventory, profile: args.profile, reuse, spec }, connect, skillsRoot, readRun, wait);
     const batchWords = `，预计共约 ${opened.estimatedMinutes} 分钟${opened.batches.length > 1 ? `（超过单批上限，自动分 ${opened.batches.length} 批）` : ''}`;
-    process.stdout.write(`就绪：用例重组运行 ${opened.recomposeRun}、脚本编写运行 ${opened.planRun}，共 ${opened.items} 条用例${batchWords}${judge === 'model' ? '；判断方式 model：这次不经 Plumb，命令核验只做命令树的程序检查，场景保真由独立盲审判断，结论都要在最后报告里照实写' : judge === 'jev' ? '；判断方式 jev：命令核验和场景保真由 Jev（TypeSafe 的线上判断服务）判断，测试用例的步骤、写出的命令和手册片段会发到 TypeSafe；Jev 的回答是模型的判断，未经确认，一律只作参考、逐条进复核，结论都要在最后报告里照实写' : ''}\n${JSON.stringify(record)}\n`);
+    const readySignal = { schema: 'open-compile-ready@1', recompose_run: opened.recomposeRun, plan_run: opened.planRun };
+    process.stdout.write(`就绪：用例重组运行 ${opened.recomposeRun}、脚本编写运行 ${opened.planRun}，共 ${opened.items} 条用例${batchWords}${judge === 'model' ? '；判断方式 model：这次不经 Plumb，命令验证只做命令树的程序检查，场景保真由独立盲审判断，结论都要在最后报告里照实写' : judge === 'jev' ? '；判断方式 jev：命令验证和场景保真由 Jev（TypeSafe 的线上判断服务）判断，测试用例的步骤、写出的命令和手册片段会发到 TypeSafe；Jev 的回答是模型的判断，未经确认，一律只作参考、逐条进复核，结论都要在最后报告里照实写' : ''}\n${JSON.stringify(record)}\n${JSON.stringify(readySignal)}\n`);
     return SYSEXITS.EX_OK;
   } catch (error) {
     if (error instanceof OpenDecision) { process.stdout.write(`${formatCallError(new CallFailure('invalid_parameters', error.payload.question, error.payload.pass_back))}\n${JSON.stringify(error.payload)}\n`); return SYSEXITS.EX_DATAERR; }
     // The Hub is still reading: the first line is the one the flow reads and the payload is the last, as for a decision. Nothing was written to --out, so the same command can be run again.
     if (error instanceof OpenWait) { process.stdout.write(`暂时不可用：${error.message}\n${JSON.stringify(error.payload)}\n`); return error.exitCode; }
     const words = error instanceof NotReady ? error.message : `创建运行工具出错：${error instanceof Error ? error.message : String(error)}`;
+    if (error instanceof NotReady && error.code) {
+      process.stdout.write(`无法编译：${words}\n${JSON.stringify({ schema: 'open-compile-error@1', code: error.code, message: error.message })}\n`);
+      return error.exitCode;
+    }
     process.stdout.write(`${error instanceof BookingRefusal ? formatCallError(error) : '无法编译：' + words}\n`);
     return error instanceof NotReady ? error.exitCode : clientErrorExitCode(error);
   }

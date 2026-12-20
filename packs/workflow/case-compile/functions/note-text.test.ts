@@ -11,8 +11,8 @@ function refusal(note: Record<string, unknown>): CallFailure {
   return assert.fail('the note was accepted');
 }
 const NEXT_MISSING = '请按交付说明提供模型说明文件并保留原句';
-const NEXT_LONG = '只引用说明问题的那一段，逐字复制，不改写';
-const NEXT_CONTROL = '去掉这个字符后重试；引用设备输出时逐字复制，制表符照原样保留';
+const NEXT_LONG = '请只引用说明问题的那一段原文';
+const NEXT_CONTROL = '去掉该控制字符后重试（制表符按原样保留）';
 // A line of a name server's answer: the fields are apart by tabs, and the device prints them as they are.
 const LINE = 'www.example.invalid.\t300\tIN\tA\t192.0.2.10';
 const DEVICE = `;; ANSWER SECTION:\n${LINE}\n;; Query time: 1 msec\n`;
@@ -27,7 +27,7 @@ test('a quote with a tab that is a verbatim part of the device text is kept as i
 
 test('the same quote with the tabs written as spaces is not what the device printed, and the verbatim check says so in its own sentence', () => {
   const spaced = readNotes({ cases: { c1: { ...NOTE, evidence: LINE.replace(/\t/g, ' ') } } }, ['c1']);
-  assert.deepEqual(evidenceProblems(spaced, { c1: [DEVICE] }), ['用例 c1 的设备输出不是最近一次测试执行的原话；逐字复制，不改写、不拼接']);
+  assert.deepEqual(evidenceProblems(spaced, { c1: [DEVICE] }), ['用例 c1 附带的设备输出引文与最近一次测试执行记录不一致']);
   const four = readNotes({ cases: { c1: { ...NOTE, evidence: LINE.replace(/\t/g, '    ') } } }, ['c1']);
   assert.equal(evidenceProblems(four, { c1: [DEVICE] }).length, 1, 'a tab is not folded into any number of spaces');
 });

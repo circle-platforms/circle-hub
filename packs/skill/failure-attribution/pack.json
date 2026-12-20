@@ -13,18 +13,18 @@
     },
     {
       "path": "agents/failure-attributor.md",
-      "sha256": "b323a34baf09490c13ccc4de47566fda24075709c827cf0b2c4c0aa519e23421",
-      "size": 7745
+      "sha256": "e8ad65c9db2d65edbb09d04f4ff79db398147312702f369f4811b9990535fa4a",
+      "size": 8167
     },
     {
       "path": "functions/modules/attribution/agent.ts",
-      "sha256": "7efa0c79364645d2956e3e62f62bed1ced037123c65e28e20a3353c9f8169f1b",
-      "size": 8860
+      "sha256": "a051ae520fb283134c7a28891c67b2fed2ecce7d15f3a944d14c55e4067abe31",
+      "size": 9320
     },
     {
       "path": "functions/modules/attribution/core.ts",
-      "sha256": "25e53c7f65f5155ec0c0e6ad2561b97afefefaaede79e427e965e56bd34c32dc",
-      "size": 23487
+      "sha256": "2053e308d62160a86e213e5b85262b27848c0e3275e347ed583e7ffc697f7eca",
+      "size": 27251
     },
     {
       "path": "functions/modules/attribution/index.ts",
@@ -58,8 +58,8 @@
     },
     {
       "path": "tools/attribute-failure.ts",
-      "sha256": "eceea72dbcba15ff16fb2dcf34d01e522a398d4e29982d47ce9aefef86e245d8",
-      "size": 6075
+      "sha256": "66aeb007c0d9fc13bcb7d60e93bac8646d6605b7ea7723938cbe322c8510bc47",
+      "size": 6201
     }
   ]
 }

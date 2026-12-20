@@ -244,7 +244,7 @@ test('08-4 parseXmindBytes supports legacy XMind 8 content.xml via saxes', () =>
 });
 
 test('08-4 parseXmindBytes enforces ZIP header, path-traversal guard, entry count, and bomb limits', () => {
-  assert.throws(() => parseXmindBytes(enc('not-a-zip')), { name: 'MindmapCallError', message: /^参数无效：/ });
+  assert.throws(() => parseXmindBytes(enc('not-a-zip')), { name: 'MindmapCallError', message: /^Invalid parameters: / });
   assert.throws(() => parseXmindBytes(new Uint8Array(MAX_XMIND_ZIP_BYTES + 1)), { name: 'MindmapCallError', message: /上限/ });
 
   const traversalZip = zipSync({ '../evil.json': enc('{}'), 'content.json': enc('[{"rootTopic":{"id":"r","title":"t"}}]') });
@@ -308,11 +308,11 @@ test('08-4 parseMarkdownMindmap and readWorkspaceMindmaps scan safely without es
 
   await assert.rejects(() => readWorkspaceMindmaps({ workspaceRoot: dir, workspacePath: '../outside' }), {
     name: 'MindmapCallError',
-    message: /^无权限：/,
+    message: /^Permission denied: /,
   });
   await assert.rejects(() => readWorkspaceMindmaps({ workspaceRoot: dir, workspacePath: 'workspace/escape.md' }), {
     name: 'MindmapCallError',
-    message: /^无权限：/,
+    message: /^Permission denied: /,
   });
 
   const outFile = join(dir, 'ws-out.json');

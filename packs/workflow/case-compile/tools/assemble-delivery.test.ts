@@ -233,16 +233,16 @@ test('cases that last failed in different dispatches go into the unsuccessful vo
   const recipe = (inputs: ReturnType<typeof planRun>, plan: string, autoid: string) => satisfiedRecipes({ run: inputs.record, result: inputs.result, submission: inputs.submission, contract, profile, inventory }).find((r) => r.fields.autoid === autoid && r.plan_run === plan)!;
   assert.deepEqual(await readFile(join(out, 'unsuccessful_cases.xlsx')), Buffer.from(generateWorkbookSet([recipe(plan1, PLAN1, CASES[1]), recipe(plan3, PLAN3, CASES[2])], { merged: true })));
   assert.deepEqual(await readFile(join(out, 'case.xlsx')), Buffer.from(plan4.workbook));
-  assert.match(await readFile(join(out, 'delivery_report.md'), 'utf8'), /各用最后一次写好的自动化用例；这些写法是否执行过见逐条记录，这份 Excel 未执行测试。/);
+  assert.match(await readFile(join(out, 'delivery_report.md'), 'utf8'), /各用最后一次写好的自动化用例；这些写法是否执行过见逐条记录，这份 Excel 未经测试执行。/);
 });
 
 test('a merged workbook names every plan run and refuses cases of another contract; the default stays one plan run', () => {
   const [a, b] = [planRun(PLAN1, [CASES[0]], []), planRun(PLAN2, [CASES[1]], [])].map((p) => satisfiedRecipes({ run: p.record, result: p.result, submission: p.submission, contract, profile, inventory })[0]);
-  assert.throws(() => generateWorkbookSet([a, b]), /共用同一合约、配置、计划运行/);
+  assert.throws(() => generateWorkbookSet([a, b]), /共用同一执行器规则、配置、计划运行/);
   assert.ok(generateWorkbookSet([a, b], { merged: true }).length > 0);
   assert.deepEqual(generateWorkbookSet([a]), generateWorkbookSet([a], { merged: true }));
   const other = { ...b, profile: { ...b.profile, device_count: b.profile.device_count + 1 } };
-  assert.throws(() => generateWorkbookSet([a, other], { merged: true }), /共用同一合约、配置/);
+  assert.throws(() => generateWorkbookSet([a, other], { merged: true }), /共用同一执行器规则、配置/);
 });
 
 test('later verification updates whole-volume eligibility and preserves other reported passes as pending', async (t) => {
@@ -281,10 +281,10 @@ test('the verification runs the model left out are found in the Hub lineage, and
   assert.deepEqual(printed.runs, [WHOLE, FINAL]);
   assert.deepEqual(printed.added_runs, [WHOLE]);
   const replyLines = printed.reply.split('\n');
-  assert.deepEqual(replyLines.slice(0, 5), ['原始脑图共 4 条用例：生成成功 2 条，失败 2 条。', '判断方式：Plumb', `自动化用例 Excel：${join(out,'case.xlsx')}`, '', '失败的 2 条：']);
+  assert.deepEqual(replyLines.slice(0, 5), ['测试脑图共 4 条测试用例：生成成功 2 条，失败 2 条。', '判断方式：Plumb', `自动化用例 Excel：${join(out,'case.xlsx')}`, '', '失败的 2 条：']);
   assert.equal(replyLines[5], '- 测试用例 990000000000000102 合成用例 102：测试执行 1 次，测试用例的预期结果与设备输出不一致（模型的判断，未经确认）。原因：预期结果“合成期望”，设备实际输出“第 3 步断言没有命中”。');
   assert.match(replyLines[6], /^- 测试用例 990000000000000104 合成意图 4：缺少脚本编写所需的资料，未执行测试。原因：缺资料，缺少：.+。模型的分析：合成判断：缺事实。$/);
-  assert.deepEqual(replyLines.slice(7), ['', `失败用例的详细说明：${join(out,'unsuccessful_cases.md')}`, `失败用例的 Excel（这份 Excel 没有测试执行）：${join(out,'unsuccessful_cases.xlsx')}`, `交付报告：${join(out,'delivery_report.md')}`]);
+  assert.deepEqual(replyLines.slice(7), ['', `失败用例的详细说明：${join(out,'unsuccessful_cases.md')}`, `失败用例的 Excel（未经测试执行）：${join(out,'unsuccessful_cases.xlsx')}`, `交付报告：${join(out,'delivery_report.md')}`]);
   assert.doesNotMatch(printed.reply, /合成用例 101|合成用例 103|状态未|判断正确|判断错误|决定者|目标自报|设备自报|不升级观察性质|Hub|运行器|下一步/);
   assert.deepEqual([printed.hints, printed.message], [[], '交付目录已组好'], 'the answer names the next step: the reply is the closing answer');
   assert.match(await readFile(join(out, 'delivery_report.md'), 'utf8'), /原因：缺资料.*下一步：由用户处理具名请求，期限 2026-11-09 09:00/);
@@ -313,13 +313,13 @@ test("a case not delivered that went to the bed is explained with the device's o
   assert.equal(missing.code, 65, missing.stderr);
   assert.match(JSON.parse(missing.stdout).hints[0].next_action,/一个文件/);
   const missingSummary = JSON.parse(await readFile(join(dir,'a','delivery.json'),'utf8'));
-  assert.ok(missingSummary.cases[1].pending.some((fact:string) => fact.includes('说明缺少设备输出')));
+  assert.ok(missingSummary.cases[1].pending.some((fact:string) => fact.includes('未附带最近一次测试执行的设备输出引文')));
   assert.equal(missingSummary.cases[1].closing,undefined);
   assert.equal(missingSummary.cases[0].status,'accepted');
   const invented = await run(h, await notes({ ...NOTES, [CASES[1]]: { judged: '合成判断', remedy: '合成修法', evidence: '设备说一切正常' } }), join(dir, 'b'));
   assert.equal(invented.code, 65, invented.stderr);
   const inventedSummary = JSON.parse(await readFile(join(dir,'b','delivery.json'),'utf8'));
-  assert.ok(inventedSummary.cases[1].pending.some((fact:string) => /不是最近一次(?:上机验证|测试执行)的原话/.test(fact)));
+  assert.ok(inventedSummary.cases[1].pending.some((fact:string) => fact.includes('附带的设备输出引文与最近一次测试执行记录不一致')));
   assert.equal(inventedSummary.cases[1].closing,undefined);
   assert.match(await readFile(join(dir,'b','delivery_report.md'),'utf8'), /模型提出的设备输出.*逐字检查未通过/);
   const out = join(dir, 'c');
@@ -357,7 +357,7 @@ test('recorded distinct failed versions have bounded conclusions and invalid def
   assert.deepEqual(JSON.parse(unquoted.stdout).hints, []);
   const unquotedSummary=JSON.parse(await readFile(join(dir,'b','delivery.json'),'utf8'));
   assert.equal(unquotedSummary.cases[1].closing,undefined);
-  assert.ok(unquotedSummary.cases[1].pending.some((fact:string)=>fact.includes('预期结果不是测试用例的原句；设备输出不是最近一次测试执行的原话')));
+  assert.ok(unquotedSummary.cases[1].pending.some((fact:string)=>fact.includes('拟判设备的问题，但模型提交的预期结果引文与测试用例原句不一致、设备输出引文与最近一次测试执行记录不一致，该缺陷候选未经确认')));
   assert.match((await run(once, await notes({ ...NOTES, [CASES[1]]: { ...NOTES[CASES[1]], defect_candidate: { repro: '合成复现' } } }), join(dir, 'c'))).stderr, /判断设备的问题时，请只写复现步骤、(?:原始用例期望|测试用例预期结果)原句和设备输出三项/);
 
   const rerun = await hub(undefined, undefined, { [AGAIN]: [job('g', AGAIN, PLAN1, CASES.slice(0, 3), plan1.workbook, ['pass', 'fail', 'pass'])] }, {}, [WHOLE, AGAIN, FINAL]); t.after(rerun.close);
@@ -551,8 +551,8 @@ test('invalid conflict quotes or unavailable citations remain case-local while w
   const note = (conflict: unknown) => notes({ ...NOTES, [CASES[1]]: { judged: '合成判断', remedy: '合成取舍', evidence: '第 3 步断言没有命中', author_conflict: conflict } });
   const served = await hub(); t.after(served.close);
   const refusals: Array<[string, unknown, RegExp]> = [
-    ['manual', { ...CONFLICT, manual: '特殊字符仅支持“._-:”' }, /用例 990000000000000102 判断(?:原始用例|测试用例)的问题时，手册引文不是所选手册的原话；逐字复制，不改写、不拼接/],
-    ['author', { ...CONFLICT, author: '作者没写过这一句' }, /用例 990000000000000102 判断(?:原始用例|测试用例)的问题时，(?:原始用例|测试用例)引文不是标题、步骤或(?:期望|预期结果)的原句；逐字复制/],
+    ['manual', { ...CONFLICT, manual: '特殊字符仅支持“._-:”' }, /用例 990000000000000102 拟判测试用例的问题，但手册引文不是所选手册的原话，该冲突声明未通过逐字检查/],
+    ['author', { ...CONFLICT, author: '作者没写过这一句' }, /用例 990000000000000102 拟判测试用例的问题，但测试用例引文不是标题、步骤或预期结果的原句，该冲突声明未通过逐字检查/],
     ['entry', { ...CONFLICT, reference: `tree:${ROOT}/manual/guide/gone@${'3'.repeat(64)}` }, /所选手册不属于脚本编写时使用的手册和命令树，请使用同一构建的手册和命令树/],
     ['root', { ...CONFLICT, reference: `tree:${'d'.repeat(64)}/manual/guide/names@${'1'.repeat(64)}` }, /所选手册不属于脚本编写时使用的手册和命令树/],
   ];
@@ -695,7 +695,7 @@ test('assemble-delivery uses matching frozen Hub parameters.scope and discloses 
   assert.deepEqual(payload.totals, { cases: 2, accepted: 1, failed: 1, unsettled: 0, unrun: 0 });
   assert.equal(payload.in_scope_total, 2);
   assert.equal(payload.out_of_scope_total, 2);
-  assert.match(payload.reply, /^原始脑图共 4 条用例，本次范围 2 条：生成成功 1 条，失败 1 条；其余 2 条不在本次范围内。\n/);
+  assert.match(payload.reply, /^测试脑图共 4 条测试用例，本次范围 2 条：生成成功 1 条，失败 1 条；其余 2 条不在本次范围内。\n/);
   const summary = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8'));
   assert.equal(summary.scope.source, 'hub_run_parameters');
   assert.equal(summary.scope.words, '只做 101 和 102 两条核心场景');
@@ -731,7 +731,7 @@ test('assemble-delivery takes a later plan run of the same frozen scope that lea
   const payload = JSON.parse(done.stdout);
   assert.deepEqual(payload.totals, { cases: 2, accepted: 1, failed: 1, unsettled: 0, unrun: 0 });
   assert.deepEqual([payload.in_scope_total, payload.out_of_scope_total], [2, 2]);
-  assert.match(payload.reply, /^原始脑图共 4 条用例，本次范围 2 条：生成成功 1 条，失败 1 条；其余 2 条不在本次范围内。\n/);
+  assert.match(payload.reply, /^测试脑图共 4 条测试用例，本次范围 2 条：生成成功 1 条，失败 1 条；其余 2 条不在本次范围内。\n/);
   const summary = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8'));
   assert.deepEqual([summary.scope.words, summary.scope.cases], [scope.words, scope.cases], 'the scope of the delivery is the frozen one, whole');
 });
@@ -1628,7 +1628,7 @@ test('a tab inside a quote of the device output goes through the delivery as it 
   assert.equal(rejected.code, 65, rejected.stderr);
   const unverified = JSON.parse(await readFile(join(forgedDir, 'delivery.json'), 'utf8')).cases[1];
   assert.equal(unverified.closing, undefined);
-  assert.ok(unverified.pending.some((fact: string) => /设备输出不是最近一次(?:上机验证|测试执行)的原话/.test(fact)));
+  assert.ok(unverified.pending.some((fact: string) => fact.includes('附带的设备输出引文与最近一次测试执行记录不一致')));
 
 });
 

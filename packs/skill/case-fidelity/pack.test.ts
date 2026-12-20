@@ -58,7 +58,7 @@ test('case-fidelity manifest, schemas, role spec, and caller-agnostic isolation 
     });
     assert.equal(cliCheck.declarations, 1);
     assert.equal(await runFidelityAuditCli(['check', '--file', 'missing.json', '--brief', 'audit.brief.json'], { cwd: work, out: () => {}, err: (s) => { err = s; } }), 66);
-    assert.match(err, /^不存在：.*。下一步：/);
+    assert.match(err, /^Not found: .*\. Next: /);
     assert.equal(brief.brief_sha256.length, 64);
   } finally {
     await rm(temp, { recursive: true, force: true });

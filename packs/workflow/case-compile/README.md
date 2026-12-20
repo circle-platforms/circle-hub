@@ -70,7 +70,7 @@
 
 ## 包外需要、发布与测试
 
-- `functions/manifest.ts` 暂留 `test-bed` 清单精简副本，待包间共享模块后合并；`functions/quote.ts`（配 `quote-width.ts` Unicode 17.0.0 表）在沙箱执行 `quote@1` 并用 `hub/rules/quote-vectors.json` 对拍；`tables/runtime-contract-format.json` 与运行器同步。
+- `functions/manifest.ts` 暂留 `test-bed` 清单精简副本，待包间共享模块后合并；`functions/quote.ts`（配 `quote-width.ts` Unicode 17.0.0 表）在沙箱执行 `quote@1` 并用 `hub/rules/quote-vectors.json` 对拍；`tables/runtime-contract-format.json` 与执行器同步。
 - `pack.json` 及派生文件（`agents/*.md`、`tools/case-writers/extension.ts` 提示块、分块与重组 schema、`tools/plan-fields.md`、`tools/plan-ir.md` 与样例工作簿）均由 `node packs/workflow/case-compile/pack-files.ts --write` 维护（`--check` 校验、`--stage` 暂存）；测试只用合成数据，沙箱无系统网络隔离时跳过、跳过不算通过：`node --test "packs/workflow/case-compile/**/*.test.ts"`、`npx tsc --noEmit -p .`。
 
 ## 工作目录中的旧版本文件（模型 97）

@@ -40,7 +40,7 @@ Hub 的主交互面是一个标准 **Streamable HTTP MCP 服务器**（默认路
 
 ## 三、Demo 交互时序：用六工具跑通变更规程编译
 
-下面的时序展示了客户端代理如何仅靠这 6 个工具，完成「变更需求单 → 意图规整 → 变更规程编译」全过程：
+下面的时序展示了客户端代理如何仅靠这 6 个工具，完成“变更需求单 → 意图规整 → 变更规程编译”全过程：
 
 ```mermaid
 sequenceDiagram
@@ -76,7 +76,7 @@ sequenceDiagram
 
 1. **关注 `submit_result` 的载荷粒度**：`submit_result` 要求严格匹配 `workflow.json` 定义的槽位 JSON Schema（非法格式直接返回 `SUBMISSION_SCHEMA_VIOLATION` 且不受理）。当单批编译包含多个复杂条目时，可在工作流开启 `incremental_submissions: true`，分条递交，避免单次工具调用 JSON 过大触发模型输出截断。
 2. **主动处理 `resolve_reference` 分页与 `feeding_pending`**：知识树或大结果集可能一次只返回第一页，必须严格照返回里给出的续读指针或参考路径继续读取，禁止自己截断或臆测未读页内容。
-3. **声明模型身份（`model_identity`）**：涉及评审或独立盲审的工作流依赖 `model_identity: { model_id, model_family_id }` 判定作者与审校者是否异构（如 `judge_not_author` 与 `model_family_declared`）；未显式声明时将无法通过独立性门禁。
+3. **声明模型身份（`model_identity`）**：涉及评审或独立盲审的工作流依赖 `model_identity: { model_id, model_family_id }` 判定作者与复核者是否异构（如 `judge_not_author` 与 `model_family_declared`）；未显式声明时将无法通过独立性门禁。
 
 ---
 

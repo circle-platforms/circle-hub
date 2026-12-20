@@ -41,15 +41,15 @@
 
 ---
 
-## 三、搜索、自主选床与预订规则（`test-bed`）
+## 三、搜索、自主选择测试环境与预订规则（`test-bed`）
 
-### 1. 请求与选床原则
+### 1. 请求与环境选择原则
 
 - 预订请求为 `start_run({ pack: "test-bed", inputs: { inventory: { external: "doc:doc:bed-topology" } }, parameters: { action: "acquire", bed: "<环境名>", need: { devices: [...], build: "<可选构建名>" }, addresses: { segment: "<可选网段>", count: 2 } } })`。
-- `need.devices` 每项必须写成 `{ type, count }`，**不要把设备名写进 `need.devices`**；若后续要跑 `bed-install` 或 `case-compile` 整台环境，必须按清单把全部设备类型及数量写全。
+- `need.devices` 每项必须写成 `{ type, count }`，**不要把设备名写进 `need.devices`**；若后续要跑 `bed-install` 或 `case-compile` 整套环境，必须按清单把全部设备类型及数量写全。
 - **存在多套空闲合适环境时**：模型应综合“完全空闲、所需设备余量合理、在装构建一致优先”直接选定最合适的一套发出 `acquire`，避免不必要的反复询问。
 - **不限时长、不设排队**：`hours`、`need.hours`、`extend` 均已移除；预订成功即由本次运行谱系持有，直到显式 `release` 或 `force_release`。
-- **目标构建不存在现成匹配时**：`search` 会给出 `unknown` 总结（例如没有设备最近一次观察到目标构建）。此时应去掉 `need.build`，整台 `acquire` 一套设备规格够用的环境，再以该预订为 `predecessor` 调用 `bed-install` 安装目标构建。
+- **目标构建不存在现成匹配时**：`search` 会给出 `unknown` 总结（例如没有设备最近一次观察到目标构建）。此时应去掉 `need.build`，整套 `acquire` 一套设备规格够用的环境，再以该预订为 `predecessor` 调用 `bed-install` 安装目标构建。
 
 ### 2. 被他人占用与“不动他人”红线
 
@@ -69,9 +69,9 @@
 
 ## 五、构建升级（`bed-install`）与释放 / 强制释放
 
-### 1. 给整台预订环境安装构建（`bed-install`）
+### 1. 给整套预订环境安装构建（`bed-install`）
 
-- 必须以 `test-bed` 整台 `acquire` 的运行号为 `predecessor`；`start_run` 不写 `product` 和 `build`（写了就是要求设备现在装的正是这个构建，对不上不派发）。`inputs.inventory` 写这次预订用的清单：`list_task_packs` 带 `booking`（`{"run":"<预订运行号>","workflow":"bed-install"}`），把 `booking_documents` 里的 `manifest` 原样写成 `{"external":"<manifest>"}`。
+- 必须以 `test-bed` 整套 `acquire` 的运行号为 `predecessor`；`start_run` 不写 `product` 和 `build`（写了就是要求设备现在装的正是这个构建，对不上不派发）。`inputs.inventory` 写这次预订用的清单：`list_task_packs` 带 `booking`（`{"run":"<预订运行号>","workflow":"bed-install"}`），把 `booking_documents` 里的 `manifest` 原样写成 `{"external":"<manifest>"}`。
 - 升级前先通过 `source-read` 读构建站（`buildsite:listing:index` → 版本线导航页 → 列表页）获取对应构建条目的镜像文件名，不能要求用户手填镜像名；然后上传 `{"schema":"bed-install@1","build":"<目标构建>","image":"<镜像文件名>"}` 到 `inputs.request`（重复安装须递增 `"attempt"`）。
 - `submit_result` 完成后只读进展，不要猜测已自动装好；若升级某一步失败，按作业返回日志与回显照实写明失败步骤、设备名、未排除本地操作等事实，未用只读探测实测到原版本号前，不能声称环境已自动回滚。
 

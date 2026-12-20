@@ -58,15 +58,15 @@ test('what the model judged replaces only the atom it names', () => {
 
 test('a candidate never signs, and an atom the case does not have is refused', () => {
   assert.equal(recordFor(item(), { method, candidates: [{ ref: 'x', signing_authority: true }] }, 'scripted').traceability.candidates[0].signing_authority, false);
-  assert.throws(() => recordFor(item(), { method, preconditions: [{ atom_id: 'a9', adjudication_state: 'conflict' }] }, 'scripted'), /没有这条原句/);
-  assert.throws(() => recordFor(item(), { method, slots: [{ atom_id: 'a1' }] }, 'scripted'), /预期结果不是这条测试用例的原句/);
-  assert.throws(() => recordFor(item(), {}, 'scripted'), /缺少用例重组的方法/);
+  assert.throws(() => recordFor(item(), { method, preconditions: [{ atom_id: 'a9', adjudication_state: 'conflict' }] }, 'scripted'), /preconditions atom_id does not exist/);
+  assert.throws(() => recordFor(item(), { method, slots: [{ atom_id: 'a1' }] }, 'scripted'), /slots atom_id is not an expectation atom/);
+  assert.throws(() => recordFor(item(), {}, 'scripted'), /missing top-level "method"/);
 });
 
 test('a submission covers every frozen case, and only those', async () => {
   const run = { run: 'run_x', items: [item('one'), item('two')] };
-  assert.throws(() => submissionFor(run, [{ item: 'one', method }], 'scripted'), /还有 1 条测试用例没有重组后的用例/);
-  assert.throws(() => submissionFor(run, [{ item: 'one', method }, { item: 'two', method }, { item: 'three', method }], 'scripted'), /不属于本次用例重组的测试用例/);
+  assert.throws(() => submissionFor(run, [{ item: 'one', method }], 'scripted'), /Missing recomposed records for 1 test case\(s\)/);
+  assert.throws(() => submissionFor(run, [{ item: 'one', method }, { item: 'two', method }, { item: 'three', method }], 'scripted'), /does not belong to this recomposition run/);
   const sent = submissionFor(run, [{ item: 'one', method }, { item: 'two', method }], 'scripted');
   await checkSent(run, sent, 'pass');
   assert.equal(sent.items.length, 2);
@@ -150,7 +150,7 @@ test('submit-records main retries GET /run and explicit non-execution 503 on sub
   assert.deepEqual(calls[0], calls[1]);
   await checkSent(runPayload.run, calls[1]!, 'pass');
   assert.deepEqual(pauses1, [4_000, 2_000]);
-  assert.match(out1.join(''), /1 条重组后的用例已交给 Hub 检查/);
+  assert.match(out1.join(''), /Submitted 1 recomposed record to Hub/);
 
   for (const mode of ['ambiguous-503', 'reset'] as const) {
     let failPosts = 0;
@@ -188,7 +188,7 @@ test('H1/H3/H4: submit-records checks empty stdin, names --records and offending
   const runCaptureHere = runCapture;
   assert.throws(
     () => recordFor(item(), {}, 'scripted'),
-    (error: Error) => /缺少用例重组的方法/.test(error.message) && /\bmethod\b/.test(error.message) && /declared/.test(error.message),
+    (error: Error) => /missing top-level "method"/.test(error.message) && /\bmethod\b/.test(error.message) && /declared/.test(error.message),
   );
   assert.throws(
     () => recordFor(item(), { method: { kind: 'bogus', text: 'x', sources: [], basis: 'y' } }, 'scripted'),
@@ -196,11 +196,11 @@ test('H1/H3/H4: submit-records checks empty stdin, names --records and offending
   );
   assert.throws(
     () => recordFor(item(), { schema: 'recompose-record@2', test_case_identifier: { id: 'ORBIT-1' }, expected_results: { method } }, 'scripted'),
-    /精简格式.*recompose-record@2/,
+    /compact shape.*recompose-record@2/,
   );
   assert.throws(
     () => recordFor(item(), { method, handling: 'handled' }, 'scripted'),
-    /精简格式.*handling/,
+    /compact shape.*handling/,
   );
 
   const dirBadJson = await mkdtemp(join(tmpdir(), 'cc-rec-bad-'));
@@ -223,13 +223,13 @@ test('H1/H3/H4: submit-records checks empty stdin, names --records and offending
   await writeFile(join(dirFullSchema, '00.json'), JSON.stringify({ item: 'n/case', schema: 'recompose-record@2', expected_results: { method } }));
   const fullRes = await runCapture(['--hub', 'http://127.0.0.1:1/mcp', '--run', 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', '--model', 'scripted', '--records', dirFullSchema], 'synthetic-token-1234');
   assert.equal(fullRes.code, 1);
-  assert.match(fullRes.err, /00\.json.*精简格式/);
+  assert.match(fullRes.err, /00\.json.*compact shape/);
 
   const dirHandling = await mkdtemp(join(tmpdir(), 'cc-rec-wrap-'));
   await writeFile(join(dirHandling, '00.json'), JSON.stringify({ item: 'n/case', method, handling: 'handled' }));
   const handlingRes = await runCapture(['--hub', 'http://127.0.0.1:1/mcp', '--run', 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', '--model', 'scripted', '--records', dirHandling], 'synthetic-token-1234');
   assert.equal(handlingRes.code, 1);
-  assert.match(handlingRes.err, /00\.json.*精简格式.*handling/);
+  assert.match(handlingRes.err, /00\.json.*compact shape.*handling/);
 
   const dirValid = await mkdtemp(join(tmpdir(), 'cc-rec-empty-tok-'));
   await writeFile(join(dirValid, '00.json'), JSON.stringify({ item: 'n/case', method }));
@@ -241,13 +241,13 @@ test('H1/H3/H4: submit-records checks empty stdin, names --records and offending
 
 test('a partial submission covers the cases written so far while preserving frozen item slots; a whole one still refuses a missing case', async () => {
   const run = { run: 'run_x', items: [item('one'), item('two'), item('three')] };
-  assert.throws(() => submissionFor(run, [{ item: 'one', method }], 'scripted'), /还有 2 条测试用例没有重组后的用例/);
+  assert.throws(() => submissionFor(run, [{ item: 'one', method }], 'scripted'), /Missing recomposed records for 2 test case\(s\)/);
   const sent = submissionFor(run, [{ item: 'one', method }], 'scripted', true);
   await checkSent(run, sent, 'inconc');
   assert.deepEqual(sent.items.map((row: any) => [row.item, row.slots.record.length]), [['one', 1], ['two', 0], ['three', 0]]);
   const sentTwo = submissionFor(run, [{ item: 'one', method }, { item: 'two', method }], 'scripted', true);
   assert.deepEqual(sentTwo.items.map((row: any) => [row.item, row.slots.record.length]), [['one', 1], ['two', 1], ['three', 0]]);
-  assert.throws(() => submissionFor(run, [{ item: 'four', method }], 'scripted', true), /不属于本次用例重组的测试用例/);
+  assert.throws(() => submissionFor(run, [{ item: 'four', method }], 'scripted', true), /does not belong to this recomposition run/);
 });
 
 test('parallel per-case submissions take turns, each reading the directory inside the lock, so the later one holds every record', async () => {

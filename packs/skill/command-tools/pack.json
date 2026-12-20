@@ -13,13 +13,13 @@
     },
     {
       "path": "functions/call-error.ts",
-      "sha256": "e9b29a20b1e898c0ef84200a30e5f32fdca50899cfc171c0f9ef5f3b2ce8b4d5",
-      "size": 8375
+      "sha256": "dfc6a83e13f535d4ba59e8c06517df53cc543e111711967caf3d88405dcea989",
+      "size": 8288
     },
     {
       "path": "functions/cmd-lookup.ts",
-      "sha256": "681632ccd046763b36d7fa64637e0ed4557cd236556f15f90eaaf9fd98d5120d",
-      "size": 52848
+      "sha256": "8171bc8fa3da73d386284a214bce4ac14e89e31c78fb74fcebc85cee82cfafd9",
+      "size": 49537
     },
     {
       "path": "functions/generated/vocabulary.ts",
@@ -28,8 +28,8 @@
     },
     {
       "path": "functions/modules/command-check/catalog-selection.ts",
-      "sha256": "4f4cefd37e65482213ade31570d87d5b1ebd283a4e82a686dcd5babe50683ac0",
-      "size": 5224
+      "sha256": "c7393b8f76b295eef11d571c878363cb096caf92595f9e2867459ea59206c29c",
+      "size": 5250
     },
     {
       "path": "functions/modules/command-check/command-policy.ts",
@@ -53,8 +53,8 @@
     },
     {
       "path": "functions/modules/plan-lowering/index.ts",
-      "sha256": "644198d3aa4e480a415d67987c1d094851ce15ada0196b0ba584746a1bdd702a",
-      "size": 36823
+      "sha256": "c2daa8883ecb2405617d11902ad992ea6d792aa4f661768c6ac65f7ccf558fc9",
+      "size": 36889
     },
     {
       "path": "functions/modules/plan-lowering/plan-ir.schema.json",
@@ -83,8 +83,8 @@
     },
     {
       "path": "tools/cmd-lookup.ts",
-      "sha256": "b25690de5f2a55d90d3fa5c8a0d812602c4d51f9000e31d7ae8efc2df1125f69",
-      "size": 6200
+      "sha256": "bb4eb4c65f4604b7f6d5e27e9ccd6f13ad8e72ae65fee7a330cbbad984066b98",
+      "size": 6131
     }
   ]
 }

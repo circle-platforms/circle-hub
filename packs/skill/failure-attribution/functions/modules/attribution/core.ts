@@ -48,27 +48,33 @@ export interface AuthorConflict { author: string; manual: string; reference: str
 export interface CaseNote { attribution?: Attribution; absent?: true; judged: string; remedy: string; cause?: string; round?: number; evidence?: string; defect_candidate?: DefectCandidate; author_conflict?: AuthorConflict }
 export interface Notes { round?: number; batch?: string; cases: Record<string, CaseNote> }
 export interface ConflictGround { authored: Readonly<Record<string, readonly string[]>>; statements: ReadonlyMap<string, string>; unavailable?: ReadonlyMap<string, string> }
-export interface ReadNotesOptions { guideHint?: string; nextHint?: string }
+export type AttributionAudience = 'model' | 'user';
+export interface ReadNotesOptions { guideHint?: string; nextHint?: string; audience?: AttributionAudience }
+export interface EvidenceProblemsOptions { audience?: AttributionAudience }
+
+const CATEGORY_TEXT: Record<CallErrorCategory, string> = {
+  invalid_parameters: 'Invalid parameters', permission_denied: 'Permission denied', not_found: 'Not found', occupied: 'Occupied', temporarily_unavailable: 'Temporarily unavailable',
+};
 
 export class AttributionCallError extends Error {
   readonly category: CallErrorCategory;
   readonly fact: string;
   readonly next_action: string;
-  constructor(category: CallErrorCategory, fact: string, next_action: string) {
-    super(formatAttributionCallError(category, fact, next_action));
+  constructor(category: CallErrorCategory, fact: string, next_action: string, audience: AttributionAudience = 'model') {
+    super(formatAttributionCallError(category, fact, next_action, audience));
     this.category = category;
     this.fact = fact;
     this.next_action = next_action;
   }
 }
 
-export function formatAttributionCallError(category: CallErrorCategory, fact: string, nextAction: string): string {
+export function formatAttributionCallError(category: CallErrorCategory, fact: string, nextAction: string, audience: AttributionAudience = 'model'): string {
   const f = fact.trim().replace(/[。.]+$/u, ''), n = nextAction.trim().replace(/[。.]+$/u, '');
-  return `${labelOf('call_error_category', category)}：${f}。下一步：${n}。`;
+  return audience === 'user' ? `${labelOf('call_error_category', category)}：${f}。下一步：${n}。` : `${CATEGORY_TEXT[category]}: ${f}. Next: ${n}.`;
 }
 
-function failCall(category: CallErrorCategory, fact: string, next: string): never {
-  throw new AttributionCallError(category, fact, next);
+function failCall(category: CallErrorCategory, fact: string, next: string, audience: AttributionAudience = 'user'): never {
+  throw new AttributionCallError(category, fact, next, audience);
 }
 
 // A normal CRLF has the LF display spelling. Keep a run of CRs before LF intact: reading and later
@@ -210,11 +216,25 @@ export async function deviceOutputs(returnsDir: string, autoid: string): Promise
 }
 
 export function readNotes(value: unknown, undelivered: string[], opts: ReadNotesOptions = {}): Notes {
-  const guideHint = opts.guideHint ?? '分析工具说明', nextHint = opts.nextHint ?? '请按分析说明提供模型说明文件并保留原句';
-  if (!isRecord(value) || !isRecord(value.cases) || Object.keys(value).some((k) => k !== 'cases' && k !== 'batch' && k !== 'round')) return failCall('invalid_parameters', `说明文件请按测试用例分别写结论、下一步和设备输出，格式见${guideHint}`, nextHint);
+  const audience: AttributionAudience = opts.audience ?? 'user';
+  const model = audience === 'model';
+  const guideHint = opts.guideHint ?? (model ? 'the analysis tool specification' : '分析工具说明');
+  const nextHint = opts.nextHint ?? (model ? 'Fix the notes JSON to match the schema and retry' : '请按分析说明提供模型说明文件并保留原句');
+  function fail(category: CallErrorCategory, fact: string, next: string): never {
+    failCall(category, fact, next, audience);
+  }
+  if (!isRecord(value) || !isRecord(value.cases) || Object.keys(value).some((k) => k !== 'cases' && k !== 'batch' && k !== 'round')) {
+    return fail('invalid_parameters', model ? `Notes must be an object with cases (and optional batch, round); see ${guideHint}` : `说明文件请按测试用例分别写结论、下一步和设备输出，格式见${guideHint}`, nextHint);
+  }
   const rawCases = value.cases;
   const parseRound = (v: unknown, where: string): number => {
-    if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) return failCall('invalid_parameters', `${where} 的轮次（round）须是大于等于 1 的整数`, '没有到过设备的条目不写 round，有测试执行记录时填写对应的正整数轮次');
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) {
+      return fail(
+        'invalid_parameters',
+        model ? `${where}.round must be a positive integer (>= 1)` : `${where} 的轮次（round）须是大于等于 1 的整数`,
+        model ? 'Omit round if never executed on a device, or pass the positive integer round number' : '没有到过设备的条目不写 round，有测试执行记录时填写对应的正整数轮次',
+      );
+    }
     return v;
   };
   const readText = (v: unknown, where: string, deviceOutput = false): string => {
@@ -222,10 +242,23 @@ export function readNotes(value: unknown, undelivered: string[], opts: ReadNotes
     // Edge CRs do not count toward the length limit. Try a trailing run only at its first CR so an
     // interior run is not searched again from each character.
     const said = deviceOutput ? quoteText(given).replace(/^\r+|(?<!\r)\r+$/g, '') : given.replace(/\r/g, '');
-    if (!said.trim()) return failCall('invalid_parameters', `${where}没有写`, nextHint);
-    if (said.length > NOTE_MAX) return failCall('invalid_parameters', `${where}有 ${said.length} 字，上限 ${NOTE_MAX} 字`, '只引用说明问题的那一段，逐字复制，不改写');
+    if (!said.trim()) return fail('invalid_parameters', model ? `${where} is empty` : `${where}没有写`, nextHint);
+    if (said.length > NOTE_MAX) {
+      return fail(
+        'invalid_parameters',
+        model ? `${where} has ${said.length} characters (limit: ${NOTE_MAX})` : `${where}有 ${said.length} 字，上限 ${NOTE_MAX} 字`,
+        model ? 'Keep only the relevant excerpt verbatim within the character limit' : '请只引用说明问题的那一段原文',
+      );
+    }
     const control = given.search(NOTE_CONTROL);
-    if (control >= 0) return failCall('invalid_parameters', `${where}的第 ${control + 1} 个字符是控制字符 U+${given.charCodeAt(control).toString(16).toUpperCase().padStart(4, '0')}，这里只能有换行和制表符`, '去掉这个字符后重试；引用设备输出时逐字复制，制表符照原样保留');
+    if (control >= 0) {
+      const code = given.charCodeAt(control).toString(16).toUpperCase().padStart(4, '0');
+      return fail(
+        'invalid_parameters',
+        model ? `${where} contains control character U+${code} at offset ${control + 1} (only newlines and tabs are allowed)` : `${where}的第 ${control + 1} 个字符是控制字符 U+${code}，这里只能有换行和制表符`,
+        model ? 'Remove that control character and retry; preserve tabs verbatim in device excerpts' : '去掉该控制字符后重试（制表符按原样保留）',
+      );
+    }
     return said.trim();
   };
   // The cause is shown on one line: a line break in it is written as a space. It is not held to 200 characters and one line any more:
@@ -233,38 +266,91 @@ export function readNotes(value: unknown, undelivered: string[], opts: ReadNotes
   // The length every field of a note may have applies to it as to the others.
   const oneLine = (v: unknown, where: string): string => readText(v, where).replace(/\s*\n\s*/g, ' ');
   const keys = Object.keys(rawCases), missing = undelivered.filter((a) => !keys.includes(a)), extra = keys.filter((a) => !undelivered.includes(a));
-  if (extra.length) return failCall('invalid_parameters', `说明要恰好覆盖没有交付的用例：${missing.length ? `缺 ${missing.join('、')}` : ''}${missing.length && extra.length ? '；' : ''}${extra.length ? `多了 ${extra.join('、')}（交付的用例不写说明）` : ''}`, nextHint);
+  if (extra.length) {
+    return fail(
+      'invalid_parameters',
+      model
+        ? `cases keys must cover only undelivered items${missing.length ? ` (missing: ${missing.join(', ')})` : ''}${extra.length ? ` (unexpected: ${extra.join(', ')})` : ''}`
+        : `说明要恰好覆盖没有交付的用例：${missing.length ? `缺 ${missing.join('、')}` : ''}${missing.length && extra.length ? '；' : ''}${extra.length ? `多了 ${extra.join('、')}（交付的用例不写说明）` : ''}`,
+      nextHint,
+    );
+  }
   const cases: Record<string, CaseNote> = {};
   for (const autoid of undelivered) {
     const note = rawCases[autoid];
     if (note === undefined) { cases[autoid] = { judged: '尚未提供模型说明', remedy: '尚未提供模型建议', absent: true }; continue; }
-    if (!isRecord(note) || Object.keys(note).some((k) => !['judged', 'remedy', 'cause', 'round', 'evidence', 'defect_candidate', 'author_conflict', 'attribution'].includes(k))) failCall('invalid_parameters', `用例 ${autoid} 的说明请只写结论、下一步、可选的一句话原因 cause、可选轮次 round、设备输出，以及判断设备问题或测试用例问题所需的原文`, nextHint);
+    if (!isRecord(note) || Object.keys(note).some((k) => !['judged', 'remedy', 'cause', 'round', 'evidence', 'defect_candidate', 'author_conflict', 'attribution'].includes(k))) {
+      fail(
+        'invalid_parameters',
+        model ? `cases.${autoid} only allows keys: judged, remedy, cause, round, evidence, defect_candidate, author_conflict, attribution` : `用例 ${autoid} 的说明请只写结论、下一步、可选的一句话原因 cause、可选轮次 round、设备输出，以及判断设备问题或测试用例问题所需的原文`,
+        nextHint,
+      );
+    }
     // The refusal names what was received and every value allowed: a cause written as its label is corrected in one try.
-    if (note.attribution !== undefined && !isAttribution(note.attribution)) failCall('invalid_parameters', `用例 ${autoid} 的 attribution 收到“${String(note.attribution).slice(0, 40)}”，不是已登记的原因代码；可用的代码：${ATTRIBUTION.map((code) => `${code}（${labelOf('attribution', code)}）`).join('、')}`, '把 attribution 改成上面的一个代码后重新提交；拿不准时不写这一项');
+    if (note.attribution !== undefined && !isAttribution(note.attribution)) {
+      fail(
+        'invalid_parameters',
+        model
+          ? `cases.${autoid}.attribution received "${String(note.attribution).slice(0, 40)}"; allowed codes: ${ATTRIBUTION.map((code) => `${code} (${labelOf('attribution', code)})`).join(', ')}`
+          : `用例 ${autoid} 的 attribution 收到“${String(note.attribution).slice(0, 40)}”，不是已登记的原因代码；可用的代码：${ATTRIBUTION.map((code) => `${code}（${labelOf('attribution', code)}）`).join('、')}`,
+        model ? 'Set attribution to one of the allowed codes above, or omit it if uncertain' : '把 attribution 改成上面的一个代码后重新提交；拿不准时不写这一项',
+      );
+    }
     const candidate = note.defect_candidate, conflict = note.author_conflict;
-    if (candidate !== undefined && (!isRecord(candidate) || Object.keys(candidate).sort().join() !== 'actual,expected,repro')) failCall('invalid_parameters', `用例 ${autoid} 判断设备的问题时，请只写复现步骤、测试用例预期结果原句和设备输出三项`, nextHint);
-    if (conflict !== undefined && (!isRecord(conflict) || Object.keys(conflict).sort().join() !== 'author,manual,reference')) failCall('invalid_parameters', `用例 ${autoid} 判断测试用例的问题时，请只写测试用例原句、手册原话和对应的手册三项`, nextHint);
-    if (candidate !== undefined && conflict !== undefined) failCall('invalid_parameters', `用例 ${autoid} 不能同时判断为设备的问题和测试用例的问题；手册排除这个取值时请检查测试用例，手册支持这个取值时请检查设备输出`, nextHint);
+    if (candidate !== undefined && (!isRecord(candidate) || Object.keys(candidate).sort().join() !== 'actual,expected,repro')) {
+      fail(
+        'invalid_parameters',
+        model ? `cases.${autoid}.defect_candidate must contain exactly: repro, expected, actual` : `用例 ${autoid} 判断设备的问题时，请只写复现步骤、测试用例预期结果原句和设备输出三项`,
+        nextHint,
+      );
+    }
+    if (conflict !== undefined && (!isRecord(conflict) || Object.keys(conflict).sort().join() !== 'author,manual,reference')) {
+      fail(
+        'invalid_parameters',
+        model ? `cases.${autoid}.author_conflict must contain exactly: author, manual, reference` : `用例 ${autoid} 判断测试用例的问题时，请只写测试用例原句、手册原话和对应的手册三项`,
+        nextHint,
+      );
+    }
+    if (candidate !== undefined && conflict !== undefined) {
+      fail(
+        'invalid_parameters',
+        model ? `cases.${autoid} cannot set both defect_candidate and author_conflict` : `用例 ${autoid} 不能同时判断为设备的问题和测试用例的问题；手册排除这个取值时请检查测试用例，手册支持这个取值时请检查设备输出`,
+        nextHint,
+      );
+    }
     cases[autoid] = {
-      judged: readText(note.judged, `用例 ${autoid} 的结论`), remedy: readText(note.remedy, `用例 ${autoid} 的下一步`),
+      judged: readText(note.judged, model ? `cases.${autoid}.judged` : `用例 ${autoid} 的结论`),
+      remedy: readText(note.remedy, model ? `cases.${autoid}.remedy` : `用例 ${autoid} 的下一步`),
       ...(isAttribution(note.attribution) ? { attribution: note.attribution } : {}),
-      ...(note.cause === undefined ? {} : { cause: oneLine(note.cause, `用例 ${autoid} 的一句话原因`) }),
-      ...(note.round === undefined ? {} : { round: parseRound(note.round, `用例 ${autoid}`) }),
-      ...(note.evidence === undefined ? {} : { evidence: readText(note.evidence, `用例 ${autoid} 的设备输出`, true) }),
-      ...(isRecord(candidate) ? { defect_candidate: { repro: readText(candidate.repro, `用例 ${autoid} 的复现步骤`), expected: readText(candidate.expected, `用例 ${autoid} 的预期结果原句`), actual: readText(candidate.actual, `用例 ${autoid} 的设备输出`, true) } } : {}),
-      ...(isRecord(conflict) ? { author_conflict: { author: readText(conflict.author, `用例 ${autoid} 的测试用例原句`), manual: readText(conflict.manual, `用例 ${autoid} 的手册原话`), reference: readText(conflict.reference, `用例 ${autoid} 对应的手册`) } } : {}),
+      ...(note.cause === undefined ? {} : { cause: oneLine(note.cause, model ? `cases.${autoid}.cause` : `用例 ${autoid} 的一句话原因`) }),
+      ...(note.round === undefined ? {} : { round: parseRound(note.round, model ? `cases.${autoid}` : `用例 ${autoid}`) }),
+      ...(note.evidence === undefined ? {} : { evidence: readText(note.evidence, model ? `cases.${autoid}.evidence` : `用例 ${autoid} 的设备输出`, true) }),
+      ...(isRecord(candidate) ? { defect_candidate: { repro: readText(candidate.repro, model ? `cases.${autoid}.defect_candidate.repro` : `用例 ${autoid} 的复现步骤`), expected: readText(candidate.expected, model ? `cases.${autoid}.defect_candidate.expected` : `用例 ${autoid} 的预期结果原句`), actual: readText(candidate.actual, model ? `cases.${autoid}.defect_candidate.actual` : `用例 ${autoid} 的设备输出`, true) } } : {}),
+      ...(isRecord(conflict) ? { author_conflict: { author: readText(conflict.author, model ? `cases.${autoid}.author_conflict.author` : `用例 ${autoid} 的测试用例原句`), manual: readText(conflict.manual, model ? `cases.${autoid}.author_conflict.manual` : `用例 ${autoid} 的手册原话`), reference: readText(conflict.reference, model ? `cases.${autoid}.author_conflict.reference` : `用例 ${autoid} 对应的手册`) } } : {}),
     };
   }
-  return { ...(value.round === undefined ? {} : { round: parseRound(value.round, '说明文件') }), ...(value.batch === undefined ? {} : { batch: readText(value.batch, '补充说明') }), cases };
+  return {
+    ...(value.round === undefined ? {} : { round: parseRound(value.round, model ? 'notes' : '说明文件') }),
+    ...(value.batch === undefined ? {} : { batch: readText(value.batch, model ? 'notes.batch' : '补充说明') }),
+    cases,
+  };
 }
 
-export function evidenceProblems(notes: Notes, deviceTexts: Record<string, string[]>): string[] {
+export function evidenceProblems(notes: Notes, deviceTexts: Record<string, string[]>, opts: EvidenceProblemsOptions = {}): string[] {
+  const model = opts.audience === 'model';
   const problems: string[] = [];
   for (const [autoid, texts] of Object.entries(deviceTexts)) {
     if (!texts.length) continue;
     const ev = notes.cases[autoid]?.evidence;
-    if (ev === undefined) problems.push(`用例 ${autoid} 已做测试执行，但说明缺少设备输出；请逐字复制最近一次测试执行说明错误的那段设备输出`);
-    else if (!texts.some((text) => deviceQuoteMatches(text, ev))) problems.push(`用例 ${autoid} 的设备输出不是最近一次测试执行的原话；逐字复制，不改写、不拼接`);
+    if (ev === undefined) {
+      problems.push(model
+        ? `Case ${autoid} ran on the device, but evidence is missing; copy the relevant verbatim excerpt from the latest test execution output.`
+        : `用例 ${autoid} 已做测试执行，但未附带最近一次测试执行的设备输出引文`);
+    } else if (!texts.some((text) => deviceQuoteMatches(text, ev))) {
+      problems.push(model
+        ? `Case ${autoid} evidence does not match the latest test execution output verbatim; copy a contiguous excerpt without editing or joining.`
+        : `用例 ${autoid} 附带的设备输出引文与最近一次测试执行记录不一致`);
+    }
   }
   return problems;
 }
@@ -294,7 +380,7 @@ export function authorConflictProblems(autoid: string, conflict: AuthorConflict,
     if (statement === undefined) wrong.push(ground?.unavailable?.get(conflict.reference) ?? `所选手册不属于${opts.manualHint ?? '本次检查时使用的手册和命令树'}，请使用同一构建的手册和命令树`);
     else if (!quoteMatches(plain(statement), plain(conflict.manual))) wrong.push('手册引文不是所选手册的原话');
   }
-  return wrong.length ? [`用例 ${autoid} 判断测试用例的问题时，${wrong.join('；')}；逐字复制，不改写、不拼接`] : [];
+  return wrong.length ? [`用例 ${autoid} 拟判测试用例的问题，但${wrong.join('；')}，该冲突声明未通过逐字检查`] : [];
 }
 
 export function lockedStatements(bytes: Uint8Array, run: string, wanted: ReadonlySet<string>, ownerHint = '本次检查'): { root: string; statements: Map<string, string> } {

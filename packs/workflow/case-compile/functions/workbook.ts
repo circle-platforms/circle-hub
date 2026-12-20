@@ -44,11 +44,11 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
   let template: WorkbookTemplate;
   try { template = readTemplate(book); } catch (error) { if (error instanceof TemplateError) return { ok: false, problems: [{ rule: 'template', pointer: '/profile/workbook/template', message: error.message }] }; throw error; }
   const headerRow = template.headerRow;
-  if (JSON.stringify(model.members.map((v) => v.name).sort()) !== JSON.stringify(template.members.map((v) => v.name).sort())) issue('members', '/members', '成员必须恰好是运行器模板的部件');
+  if (JSON.stringify(model.members.map((v) => v.name).sort()) !== JSON.stringify(template.members.map((v) => v.name).sort())) issue('members', '/members', '成员必须恰好是执行器模板的部件');
   if(model.nulRemoved>0)issue('subset','/nulRemoved','解析移除了 NUL，不属于生成器原字节子集');
   const relation='http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
   const relationKey = (value: { source: string; id: string; type: string; target: string }) => JSON.stringify([value.source, value.id, value.type, value.target]);
-  if (JSON.stringify(model.relationships.map(relationKey).sort()) !== JSON.stringify(template.relationships.map(relationKey).sort())) issue('subset', '/relationships', '部件的关系与运行器模板不一致');
+  if (JSON.stringify(model.relationships.map(relationKey).sort()) !== JSON.stringify(template.relationships.map(relationKey).sort())) issue('subset', '/relationships', '部件的关系与执行器模板不一致');
   if (model.sharedStrings.length || model.relationships.some((v) => v.external || v.type.endsWith('/sharedStrings'))) issue('subset', '/relationships', '不接受共享字符串或外部关系');
   if (model.sheets.length !== 1) issue('sheets', '/sheets', '只接受一张工作表');
   const sheet = model.sheets[0]; if (!sheet) return { ok: false, problems };
@@ -72,11 +72,11 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
   }
   const grid = (number: number) => values.get(number) ?? Array<string>(9).fill('');
   const headers = [...values].filter(([, cells]) => JSON.stringify(cells) === JSON.stringify(book.header));
-  if (headers.length !== 1 || headers[0][0] !== headerRow) issue('header', '/sheets/0', `必须恰好一个九列表头，且在运行器模板的第 ${headerRow} 行`);
+  if (headers.length !== 1 || headers[0][0] !== headerRow) issue('header', '/sheets/0', `必须恰好一个九列表头，且在执行器模板的第 ${headerRow} 行`);
   const identities = [...values].filter(([, cells]) => cells[0] === book.identity_marker);
   if (identities.length !== 1 || identities[0][0] !== 1) issue('identity', '/sheets/0', '必须恰好一行身份标记，位于表头上方');
   const identity = grid(1);
-  if (identity[1] !== recipe.contract.runtimeVersion || identity[2] !== recipe.contract.pinned.identity || identity[3] || identity[4]) issue('identity', '/sheets/0/rows/0', '运行时/合约身份不符，或认证请求 D/E 格不为空');
+  if (identity[1] !== recipe.contract.runtimeVersion || identity[2] !== recipe.contract.pinned.identity || identity[3] || identity[4]) issue('identity', '/sheets/0/rows/0', '运行时/执行器规则身份不符，或认证请求 D/E 格不为空');
   if (identity[FORMAT.identity_generator_column - 1] !== FORMAT.generator) issue('generator', '/sheets/0/rows/0', '工作簿生成器版本与本运行锁定包的生成器版本不符');
   if (identity[FORMAT.identity_recipe_column - 1] !== recipeDigest(set.map((value, k) => caseRecipe({ ...value, generator: FORMAT.generator }, plans[k])))) issue('recipe', '/sheets/0/rows/0', '工作簿没有绑定当前完整槽位、来源字段及配置');
   const reference = `'${book.sheet.replaceAll("'", "''")}'!$A$${headerRow}:$I$${headerRow}`;
@@ -133,7 +133,7 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
         }
       }
       const execution = { row: number, object, method, ...decoded, assertion,...(block?{h,i:variable}:{}) }; executions.push(execution); executionByRow.set(number, execution);
-    } catch (error) { issue('G', at, error instanceof Error ? error.message : 'G 无法按运行器规则读取'); }
+    } catch (error) { issue('G', at, error instanceof Error ? error.message : 'G 无法按执行器规则读取'); }
   }
   const cases = [...values].filter(([number, cells]) => number > headerRow && number < expectedLast && cells[0] !== '');
   if (cases.length !== set.length || cases.some(([number, cells], k) => number !== starts[k] || cells[0] !== set[k].fields.autoid || !new RegExp(book.autoid_pattern, 'u').test(cells[0]) || !cells[4]) || new Set(set.map((value) => value.fields.autoid)).size !== set.length) issue('autoid', '/sheets/0', set.length === 1 ? '必须只有一个测试用例 ID，与测试用例一致，第一步执行内容不能为空' : '每条自动化用例的测试用例 ID 必须依次填写且互不重复，第一步执行内容不能为空，用例之间不能夹入其他测试用例 ID');
@@ -142,7 +142,7 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
   const prepared = k === 0 && preparation.length > 0;
   if (prepared) for (const [j, call] of preparation.entries()) {
     const actual = executionByRow.get(row); const cells = grid(row);
-    if (!actual || actual.assertion || actual.object !== call.object || actual.method !== call.method || canonicalJson(actual.args) !== canonicalJson(call.args) || canonicalJson(actual.keywords) !== canonicalJson(call.keywords) || cells[2] !== String(FORMAT.preparation_statement + j) || cells[1] !== (j === 0 ? FORMAT.case_priority : '') || cells[3] !== FORMAT.preparation_description || cells[7] !== '' || cells[8] !== '') issue('preparation', `/sheets/0/rows/${row - 1}`, '第一条自动化用例开头的测试执行前调用与运行环境配置声明的不一致');
+    if (!actual || actual.assertion || actual.object !== call.object || actual.method !== call.method || canonicalJson(actual.args) !== canonicalJson(call.args) || canonicalJson(actual.keywords) !== canonicalJson(call.keywords) || cells[2] !== String(FORMAT.preparation_statement + j) || cells[1] !== (j === 0 ? FORMAT.case_priority : '') || cells[3] !== FORMAT.preparation_description || cells[7] !== '' || cells[8] !== '') issue('preparation', `/sheets/0/rows/${row - 1}`, '第一条自动化用例开头的测试执行前调用与测试环境配置声明的不一致');
     row++;
   }
   for (const [i, step] of plan.steps.entries()) {

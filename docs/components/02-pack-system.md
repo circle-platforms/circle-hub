@@ -12,14 +12,14 @@ nav_order: 2
 
 ---
 
-## 一、内容的四个「家」与四类归属（C01 / C02）
+## 一、内容的四个“家”与四类归属（C01 / C02）
 
 开发新功能前，首先对照通用模型（[通用模型](../design/generic-model.md)）确认每份内容该放进核心还是任务包，以及放入哪一类包：
 
 | 包类型 | 目录前缀 | 归属类（C02） | 放什么内容（C01） | 生效与分配方式 |
 |---|---|---|---|---|
 | **工作流包**（`workflow`） | `packs/workflow/<id>` | 工作流专用 | 场景入口、`workflow.json`、`requirements.json`、`slots.schema.json`、场景校验 `functions/*.ts`、客户端 `tools/*.ts` 与 `SKILL.md` | 管理员 `pack assign` 授权给指定成员或团队；**发布新版本后，新运行自动取最新版** |
-| **通用技能包**（`skill`） | `packs/skill/<id>` | 通用方法 | 可跨工作流复用的解析器、检查算法、本地格式化/校验工具（如 `xml-format`、`runbook-format`） | `pack publish` 后可用 `pack install <id>@<ver>` 启用；可被工作流通过 `embeds` **按精确版本号静态内嵌** |
+| **通用 skill包**（`skill`） | `packs/skill/<id>` | 通用方法 | 可跨工作流复用的解析器、检查算法、本地格式化/校验工具（如 `xml-format`、`runbook-format`） | `pack publish` 后可用 `pack install <id>@<ver>` 启用；可被工作流通过 `embeds` **按精确版本号静态内嵌** |
 | **产品包**（`product`） | `packs/product/<id>` | 产品专用知识 | 某产品线各版本的知识树生产器（命令行语法树、手册分段生产器、参数域与清洗规则） | 管理员 `pack activate <id>` 激活，随后执行 `knowledge sync --product <id>` 同步生成知识树根 |
 | **系统包**（`system`） | `packs/system/<id>` | 外部系统适配器 | 对接外部系统的只读 HTTP 路由声明与响应投影函数（绝不包含主机地址与密钥） | 由管理员建资源（`resource add/update --system-pack <id>`）注入真实端点与 Vault 凭据引用 |
 

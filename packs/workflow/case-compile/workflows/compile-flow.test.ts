@@ -62,7 +62,7 @@ test('workflow metadata, VM determinism, generated vocabulary labels, and comman
   assert.deepEqual([words[1], words[2], words[3], words[4], words[5]], ['invalid_parameters', 'not_found', 'permission_denied', 'occupied', 'temporarily_unavailable'].map((c) => labelOf('call_error_category', c as any)));
   assert.deepEqual([COMMANDS_DECL.schema, COMMANDS_DECL.workflow, COMMANDS_DECL.commands.length >= 16], ['workflow-commands@1', 'compile-flow', true]);
   const tool = (name: string) => readFileSync(new URL('../tools/' + name, import.meta.url), 'utf8');
-  for (const [n, p] of [['download-returns.ts', '测试执行还没有结束'], ['open-compile.ts', '就绪：'], ['open-compile.ts', 'open-compile-wait@1'], ['open-compile.ts', "const WAIT_NOTE = '等待：'"]] as const) assert.ok(tool(n).includes(p), n + ': ' + p);
+  for (const [n, p] of [['download-returns.ts', '测试执行还没有结束'], ['open-compile.ts', 'open-compile-ready@1'], ['open-compile.ts', 'open-compile-error@1'], ['open-compile.ts', 'open-compile-wait@1'], ['open-compile.ts', "const WAIT_NOTE = '等待：'"]] as const) assert.ok(tool(n).includes(p), n + ': ' + p);
 });
 
 test('native Windows skill paths are accepted and command entry paths use portable separators', async () => {

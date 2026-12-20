@@ -50,7 +50,7 @@ mkdir -p "$CIRCLE_HUB_DATA_DIR"
 ./bin/circle-hub apply docs/examples/quickstart-deployment.json
 ```
 
-相同项会跳过；有差异只列字段路径、不覆盖，并返回非零退出码。若管理员还没有发布权，发布前会自动授予（不必先 `pack grant-publish`）。`knowledgeSync: []` 表示明确无知识同步目标，避免「尚未声明」提示。
+相同项会跳过；有差异只列字段路径、不覆盖，并返回非零退出码。若管理员还没有发布权，发布前会自动授予（不必先 `pack grant-publish`）。`knowledgeSync: []` 表示明确无知识同步目标，避免“尚未声明”提示。
 
 该文件的完整内容如下（须与 `docs/examples/quickstart-deployment.json` 字节一致）：
 
@@ -92,7 +92,7 @@ mkdir -p "$CIRCLE_HUB_DATA_DIR"
 | `documents` | 命名文档：`bytesBase64` / `size` / `sha256` 必须一致；引用为 `doc:doc:<name>` |
 | `knowledgeSync` | 可选；无目标时写 `[]` |
 
-从已有实例迁到新机：在源实例 `circle-hub export` 得到定义（**不含**密钥与令牌、packs 通常**无** `directory`）；在新机 `init-admin` 后为每个要发布的包装上 `directory`，再 `apply`；成员密码仍须另办：`apply` 建出的账户没有密码，它为每个这样的账户打印一行，写明用 `circle-hub user password-reset <用户>` 设初始密码，或用 `circle-hub token issue <用户>` 签发令牌。
+从已有实例迁到新机：在源实例 `circle-hub export` 得到定义（**不含**密钥与令牌、packs 通常**无** `directory`）；在新机 `init-admin` 后为每个要发布的包装上 `directory`，再 `apply`；用户密码仍须另办：`apply` 建出的账户没有密码，它为每个这样的账户打印一行，写明用 `circle-hub user password-reset <用户>` 设初始密码，或用 `circle-hub token issue <用户>` 签发令牌。
 
 清零或重建后的正式三步：`reset --scope all` → `init-admin` → `apply`（清空账户且未 `--keep-config` 时不得在 `reset` 上同时带 `--definition`）。详见[重置和重建](reset.md)。
 
@@ -195,7 +195,7 @@ chmod -R u+w /tmp/ch-quickstart/d && rm -rf /tmp/ch-quickstart
 
 | 包类型 | 发布命令 | 发布后必须做的生效动作 |
 |---|---|---|
-| 通用技能（`skill`） | `./bin/circle-hub pack publish packs/skill/mindmap-format --stage` | 第一次：`./bin/circle-hub pack install mindmap-format@…`；已经安装的技能，发布更高的版本时安装随之换到新版本 |
+| 通用 skill（`skill`） | `./bin/circle-hub pack publish packs/skill/mindmap-format --stage` | 第一次：`./bin/circle-hub pack install mindmap-format@…`；已经安装的技能，发布更高的版本时安装随之换到新版本 |
 | 产品知识来源（`product`） | `./bin/circle-hub pack publish packs/product/famx --stage` | `./bin/circle-hub pack activate famx` |
 | 业务系统接入（`system`） | `./bin/circle-hub pack publish packs/system/plm --stage` | 实例化资源、写入密钥并 `resource assign` |
 
@@ -220,6 +220,6 @@ printf '%s\n' '<合成口令>' | ./bin/circle-hub secret set --name SYNTH_PLM_PA
 ## 下一步阅读
 
 - 按平台组件开发工作流、检查规则、知识树与托管组件：[组件开发指南](components/README.md)
-- 需要重置数据、保留配置重建或处理「需要重建」：[重置和重建](reset.md)
-- 需要修改工作流或通用技能并重新上线：[改一个工作流或技能怎么做](edit-pack.md)
+- 需要重置数据、保留配置重建或处理“需要重建”：[重置和重建](reset.md)
+- 需要修改工作流或通用 skill并重新上线：[改一个工作流或技能怎么做](edit-pack.md)
 - 跨机部署到 Linux 系统级服务：[Linux 单机迁移与运行](hub-linux-deploy.md)

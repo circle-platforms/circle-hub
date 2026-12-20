@@ -30,7 +30,7 @@ Hub 协议只承认以内容哈希为根的三大类引用字符串，所有语�
 
 ## 二、确定性解析器与 `resolve_reference`
 
-`hub/refs` 内置了零 AI 参与的确定性解析器注册表（[`createDefaultRegistry`](https://github.com/circle-platforms/circle-hub/blob/main/hub/refs/api.ts#L50) 等），并在通用技能包里提供更多专用格式解析器（如结构化标记语言、压缩容器归档等）：
+`hub/refs` 内置了零 AI 参与的确定性解析器注册表（[`createDefaultRegistry`](https://github.com/circle-platforms/circle-hub/blob/main/hub/refs/api.ts#L50) 等），并在通用 skill包里提供更多专用格式解析器（如结构化标记语言、压缩容器归档等）：
 
 - **解析状态（`resolution` 轴）**：任何时候调用 [`resolveReference`](https://github.com/circle-platforms/circle-hub/blob/main/hub/refs/api.ts#L57) 只会得到三个明确状态之一：
   1. `resolved`：唯一命中所指片段；
@@ -42,14 +42,14 @@ Hub 协议只承认以内容哈希为根的三大类引用字符串，所有语�
 
 ## 三、用 `quote@1` 杜绝幻觉：逐字原句核验
 
-模型在提交计划或声明结论时，光给一个 `reference` 还不够——如果模型给了真引用却故意瞎编旁边说明文字（`text`），人工复核或后续审校就会被误导。因此 Hub 在边界上对每个 `{ reference, text }` 组合运行 [`verifyQuote`](https://github.com/circle-platforms/circle-hub/blob/main/hub/refs/api.ts#L57) 与 `quote@1`：
+模型在提交计划或声明结论时，光给一个 `reference` 还不够——如果模型给了真引用却故意瞎编旁边说明文字（`text`），人工复核或后续复核就会被误导。因此 Hub 在边界上对每个 `{ reference, text }` 组合运行 [`verifyQuote`](https://github.com/circle-platforms/circle-hub/blob/main/hub/refs/api.ts#L57) 与 `quote@1`：
 
 - 提交前，代理先调 MCP 工具 `resolve_reference` 把 `{ text: "<引用>", expect: "<引文>" }` 发给 Hub 试探；
 - 正式 `submit_result` 时，Hub **在边界上用冻结运行输入重跑一遍读取与空白归一化匹配**（[`quoteMatches`](https://github.com/circle-platforms/circle-hub/blob/main/hub/refs/api.ts#L54)）。只要实际提取出的片段原文与模型声称的 `quote.text` 对不上，立刻以 `QUOTE_MISMATCH` 拒收。
 
 ### Demo：在 `runbook-compile` 中挂载三重溯源引用
 
-下面是一条符合 `runbook-compile` 规范的变更计划片段，演示一条「启用 HTTPS 监听」动作如何同时把需求原件、手册前置与下游断言串联成可核验的证据链：
+下面是一条符合 `runbook-compile` 规范的变更计划片段，演示一条“启用 HTTPS 监听”动作如何同时把需求原件、手册前置与下游断言串联成可核验的证据链：
 
 ```json
 {

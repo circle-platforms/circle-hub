@@ -39,7 +39,7 @@ For negative requirements (absent / no residue / no longer present), don't searc
 ## 3. Writing per-case notes
 
 <reply_template>
-未交付用例写 ID、标题和结论（只用“通过”、“未通过”、“没有得出结论”；模型判断标注未经确认；原因取生成词表或写“还没查清”，配一句话的 `cause`、`remedy` 与逐字连续单一文件 `evidence`，不拼文件、不泄内部号）。
+For each undelivered test case, write its ID, title, and conclusion in natural Chinese (use only “通过”, “未通过”, or “没有得出结论”; label model judgments as unconfirmed; choose cause from the generated vocabulary or “还没查清”; pair a one-sentence `cause`, `remedy`, and a verbatim contiguous single-file `evidence` excerpt without splicing files or leaking internal IDs).
 </reply_template>
 
 Before attributing `设备的问题`, rule out syntax mistakes, missing prerequisites, and rejected commands. If the test case asks for a value excluded by the manual, attribute `测试用例的问题` rather than `设备的问题`.

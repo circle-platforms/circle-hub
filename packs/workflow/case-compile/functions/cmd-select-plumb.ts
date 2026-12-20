@@ -15,7 +15,8 @@ import {
   createCasePlumbClient,
   extractPlumbCliOptions,
   formatPlumbCallError,
-  formatPlumbCliError,
+  plumbGateErrorResult,
+  plumbGatePayloadError,
   normalizeJudgeAnswer,
   parseFlagMap,
   plumbFailure,
@@ -27,6 +28,7 @@ import {
   type PlumbMindmapNode,
   type PlumbToolIo,
 } from './plumb-cli.ts';
+import { SYSEXITS } from './sysexits.ts';
 import { isRecord } from './text.ts';
 import { loadRunStructuredContext, readKnowledge } from '../tools/authoring-brief.ts';
 import { resolveRunDirectory } from '../tools/workspace-path.ts';
@@ -422,7 +424,7 @@ export async function runCmdSelectPlumb(
             candidates: [] as Array<{ command: string; path: string; definition: string; summary: string }>,
             selected: null,
             none_selected: true,
-            note: '未召回相关候选命令',
+            note: 'No candidate commands recalled',
             confidence: null,
             probabilities: null,
             gate: null,
@@ -436,11 +438,11 @@ export async function runCmdSelectPlumb(
         }
         const fr = step.finalResult!;
         const note = fr.rejected
-          ? '[Plumb choice 落入 reject 区]'
+          ? '[Plumb choice: reject]'
           : fr.reviewRequired
-            ? '[需人工复核：Plumb choice 落入 review 区]'
+            ? '[Review required: Plumb choice in review zone]'
             : fr.noneSelected
-              ? 'Plumb 选择“都不是”，请编写模型结合手册全文检索'
+              ? 'Plumb selected none; search the locked manual'
               : null;
         return {
           step_index: step.stepIndex,
@@ -514,18 +516,15 @@ export async function runCmdSelectPlumb(
       await writePrivateFile(outSummary, serialized);
     }
     if (strictFailures.length > 0) {
-      return {
-        code: 1,
-        stdout: serialized,
-        stderr: formatPlumbCallError(
-          '参数无效',
-          `--strict-review 下发现落入 review/reject 区的命令选择：${strictFailures.join('；')}`,
-          '请人工复核候选结果或改写测试步骤后重新运行',
-        ) + '\n',
-      };
+      const msg = formatPlumbCallError(
+        '参数无效',
+        `--strict-review 下发现落入 review/reject 区的命令选择：${strictFailures.join('；')}`,
+        '请人工复核候选结果或改写测试步骤后重新运行',
+      );
+      return plumbGatePayloadError('invalid_parameters', SYSEXITS.EX_DATAERR, msg, serialized);
     }
     return { code: 0, stdout: serialized, stderr: '' };
   } catch (error) {
-    return { code: 1, stdout: '', stderr: formatPlumbCliError(error) + '\n' };
+    return plumbGateErrorResult(error);
   }
 }

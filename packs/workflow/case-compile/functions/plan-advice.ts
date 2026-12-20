@@ -41,13 +41,13 @@ export function planAdvice(input: PlanAdviceInput): string[] {
     const configured = device.filter((row) => row.addresses.has(address));
     if (configured.length === 0) {
       const elsewhere = (input.siblings ?? []).filter((sibling) => sibling.device.some((line) => addressesOf(line).includes(address))).slice(0, 2);
-      say('address ' + address, `主机命令访问 ${address}；本条的设备命令里没有出现这个地址。设备在每条用例开始前会被清理${elsewhere.length ? `。同一次编译里已过全部关口的计划 ${elsewhere.map((sibling) => sibling.path).join('、')} 的设备命令里有这个地址` : ''}`);
+      say('address ' + address, `Host command accesses ${address}, which does not appear in any device command of this plan; devices are reset before each case${elsewhere.length ? `. Ready plans in this compile containing ${address}: ${elsewhere.map((sibling) => sibling.path).join(', ')}` : ''}.`);
       continue;
     }
     for (const row of configured) for (const { prefix, pair } of switchesOf(row.words, input)) {
       if (isSet(prefix, pair)) continue;
       const name = prefix.join(' ');
-      say('switch ' + name, `主机命令访问 ${address}，这个地址由“${row.words.join(' ')}”配置；本条没有执行“${name} ${pair[0]}”或“${name} ${pair[1]}”，命令树里这两条是“${name}”这组命令的开关。设备在每条用例开始前会被清理`);
+      say('switch ' + name, `Host command accesses ${address} (configured by "${row.words.join(' ')}"); this plan runs neither "${name} ${pair[0]}" nor "${name} ${pair[1]}" (toggle pair for "${name}" in the command tree). Devices are reset before each case.`);
     }
   }
   const longHost = input.other
@@ -78,7 +78,7 @@ export function callStrings(slots: PlanSlots, record: Record<string, unknown>): 
 }
 
 const PLACES_SHOWN = 6;
-const placesOf = (places: readonly string[]): string => (places.length > PLACES_SHOWN ? `${places.slice(0, PLACES_SHOWN).join('、')} 等共 ${places.length} 处` : places.join('、'));
+const placesOf = (places: readonly string[]): string => (places.length > PLACES_SHOWN ? `${places.slice(0, PLACES_SHOWN).join(', ')} (${places.length} total)` : places.join(', '));
 
 /**
  * One line for every group of long names that share their fixed parts and differ in length: two names that were meant to be
@@ -103,6 +103,6 @@ export function lengthAdvice(strings: readonly PlanString[]): string[] {
   }
   return [...groups.values()].filter((lengths) => lengths.size > 1).map((lengths) => {
     const rows = [...lengths.entries()].sort((a, b) => a[0] - b[0]);
-    return `固定部分相同的定长名字有 ${rows.length} 种长度：${rows.map(([length, row]) => `${length} 字符（${row.placeholder}）用在 ${placesOf(row.places)}`).join('；')}；本意是同一个名字就用同一个定长占位；本意不同就保留`;
+    return `Fixed-length names with identical fixed parts appear in ${rows.length} lengths: ${rows.map(([length, row]) => `${length} chars (${row.placeholder}) at ${placesOf(row.places)}`).join('; ')}. Use one placeholder if they name the same object, or keep them distinct if intentional.`;
   });
 }

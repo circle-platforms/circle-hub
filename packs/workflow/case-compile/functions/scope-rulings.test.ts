@@ -22,7 +22,7 @@ test('scope decisions refresh cached brief derivations without mutating sealed f
   const prev = structuredClone(current);
   prev.task.user_rulings = [{ source: 'scope.md', target: 'case-a', ruling: '用户决定：旧记录' }];
   assert.deepEqual(withScopeUserRulings(prev, []).task.user_rulings, []);
-  assert.throws(()=>withScopeUserRulings(brief,[{target:'case-b',ruling:'用户决定：其他用例'}]),/未绑定本条/);
+  assert.throws(()=>withScopeUserRulings(brief,[{target:'case-b',ruling:'用户决定：其他用例'}]),/not bound to this case ID/);
 });
 test('scope headings are declared syntax, never global keywords, ID substrings or quoted evidence', () => {
   const text = '## 全局其他文字\n使用者决定：不属于全局声明\n## Global extra\nUser decision: not global\n## 用例 case-ab\n使用者决定：不属于case-a\n## Case case-ab\nUser decision: not case-a\n## case-a（显示标题）\n```text\n使用者决定：这是引用\n用户决定：这是引用\nUser decision: fenced quote\n```\n使用者决定：这是明确记录\n### 未声明的标题\n使用者决定：没有明确归属\n';

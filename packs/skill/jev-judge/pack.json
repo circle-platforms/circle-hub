@@ -85,13 +85,13 @@
     },
     {
       "path": "tools/jev-judge.cli.json",
-      "sha256": "6d641aaa78cb61cf3f0cf881ac6bb7e0e95bd5805899b22b33125e2e579eab7e",
-      "size": 965
+      "sha256": "a6a7365aecb575b602969a32b87f1e4d3735e63b7e0f333a143d901303749089",
+      "size": 961
     },
     {
       "path": "tools/jev-judge.ts",
-      "sha256": "a26a43b416866266e04e9414a05b54ba78ed4b9bd91b56eee3e234d663accb1b",
-      "size": 16276
+      "sha256": "0df69d509e53d9f208898f7c597ae0919c8695a1a948967517ddc43a61e383d5",
+      "size": 16284
     }
   ]
 }

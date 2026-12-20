@@ -28,7 +28,7 @@ test('--method, --methods and --block answer from run sources, slots.schema and 
   try {
     const method = await run(['--run', runDir, '--method', 'widget-host.shell'], dir);
     assert.equal(method.code, 0, method.stderr);
-    assert.equal(method.stdout.split('\n')[0], '# Method widget-host.shell: enabled in contract and opened in profile; usable in plans.');
+    assert.equal(method.stdout.split('\n')[0], '# Method widget-host.shell [usable]');
     const sources = JSON.parse(await readFile(join(dir, 'plan-run', 'sources.json'), 'utf8')) as Array<{ slot: string; sha256: string }>;
     assert.ok(method.stdout.includes(`(src:${sources.find((r) => r.slot === 'contract')!.sha256}/json@1/p/entries/`));
     for (const literal of hostLiterals().slice(0, 40)) assert.ok(method.stdout.split('\n').includes(literal));
@@ -78,11 +78,11 @@ test('--method without manifest and tampered/invalid inputs enforce closed error
   await refuse({ tamper: 'contract' }, ['--method', 'widget-seat.configure'], /^参数无效：来源文件与清单摘要不一致/);
   await refuse({ tamper: 'profile' }, ['--methods', 'widget-seat'], /^参数无效：来源文件与清单摘要不一致/);
   await refuse({}, ['--method', 'widget-seat.configure'], /^不存在：.*sources[\\/]contract\.json/, (d) => rm(join(d, 'plan-run', 'sources', 'contract.json')));
-  await refuse({ withoutSlots: true }, ['--block', 'CONFIG'], /^参数无效：run\.json 里没有冻结的 slots\.schema/);
-  await refuse({}, ['--method', 'nothing'], /^参数无效：--method 的值要写成 <object>\.<method>/);
-  await refuse({}, ['--methods', 'widget-seat.configure'], /^参数无效：--methods 的值是一个对象名/);
-  await refuse({}, ['--block', 'CAP TURE'], /^参数无效：--block 的值是一个块种类名/);
-  await refuse({}, ['--method', 'widget-seat.configure'], /^参数无效：.*冻结合约/, async (d) => {
+  await refuse({ withoutSlots: true }, ['--block', 'CONFIG'], /^参数无效：run\.json is missing frozen slots\.schema/);
+  await refuse({}, ['--method', 'nothing'], /^参数无效：--method expects <object>\.<method>/);
+  await refuse({}, ['--methods', 'widget-seat.configure'], /^参数无效：--methods expects a contract object name/);
+  await refuse({}, ['--block', 'CAP TURE'], /^参数无效：--block expects a block kind or plan member name/);
+  await refuse({}, ['--method', 'widget-seat.configure'], /^参数无效：.*not a valid frozen contract/, async (d) => {
     const bytes = Buffer.from(JSON.stringify({ not: 'a contract' })), digest = createHash('sha256').update(bytes).digest('hex');
     await writeFile(join(d, 'plan-run', 'sources', 'contract.json'), bytes);
     const m = JSON.parse(await readFile(join(d, 'plan-run', 'sources.json'), 'utf8')) as Array<{ slot: string; sha256: string; reference: string }>;

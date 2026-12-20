@@ -20,29 +20,29 @@ test('a plan whose item is the case number is told the item ids of the run and w
   const result=check(plan(AUTOIDS[1]!));
   assert.equal(result.ok,false);assert.equal(result.structure_ok,true,'the plan\'s own structure is fine; only the run does not know it');assert.equal(result.authority_checked,false);
   const own=result.problems.filter(row=>row.pointer==='/item'||row.pointer==='/run');assert.equal(own.length,1,JSON.stringify(result.problems));
-  has(own[0]!.message,JSON.stringify(AUTOIDS[1]!),...IDS.map(id=>JSON.stringify(id)),'run_synthetic_plan','/item','下一步');
-  assert.ok(own[0]!.message.indexOf(IDS[1]!)>=0&&own[0]!.message.includes('用例号'),own[0]!.message);
+  has(own[0]!.message,JSON.stringify(AUTOIDS[1]!),...IDS.map(id=>JSON.stringify(id)),'run_synthetic_plan','/item','Next:');
+  assert.ok(own[0]!.message.indexOf(IDS[1]!)>=0&&own[0]!.message.includes('autoid'),own[0]!.message);
   assert.equal(own[0]!.pointer,'/item');
 });
 
 test('a plan whose item is in no run item is told the closed set and no guess about which one it meant', () => {
   const result=check(plan('doc:nowhere'));
   const own=result.problems.filter(row=>row.pointer==='/item');assert.equal(own.length,1,JSON.stringify(result.problems));
-  has(own[0]!.message,JSON.stringify('doc:nowhere'),...IDS.map(id=>JSON.stringify(id)),'下一步');
-  assert.ok(!own[0]!.message.includes('用例号'),own[0]!.message);
+  has(own[0]!.message,JSON.stringify('doc:nowhere'),...IDS.map(id=>JSON.stringify(id)),'Next:');
+  assert.ok(!own[0]!.message.includes('autoid'),own[0]!.message);
 });
 
 test('a long set of run items is listed up to a limit and counted', () => {
   const many=Array.from({length:30},(_,index)=>({id:`syn:item-${String(index).padStart(2,'0')}`,label:'合成',location:QUOTE.reference,fields:{}}));
   const own=check(plan('doc:nowhere'),run({items:many})).problems.filter(row=>row.pointer==='/item');assert.equal(own.length,1);
-  has(own[0]!.message,'syn:item-00','共 30 个');assert.ok(!own[0]!.message.includes('syn:item-29'),own[0]!.message);
+  has(own[0]!.message,'syn:item-00','30 total');assert.ok(!own[0]!.message.includes('syn:item-29'),own[0]!.message);
 });
 
 test('a frozen run with no case-compile group says which groups and which pack it is, and that it is the wrong run', () => {
   const frozen=run({groups:[{kind:'recompose-scope@1'}]});frozen.pack='recompose@1.2.10';frozen.run='run_synthetic_recompose';
   const result=check(plan(IDS[0]!),frozen);
   assert.equal(result.ok,false);const own=result.problems.filter(row=>row.pointer==='/run');assert.equal(own.length,1,JSON.stringify(result.problems));
-  has(own[0]!.message,'run_synthetic_recompose','recompose@1.2.10','recompose-scope@1','case-compile','下一步');
+  has(own[0]!.message,'run_synthetic_recompose','recompose@1.2.10','recompose-scope@1','case-compile','Next:');
 });
 
 test('two case-compile groups are counted', () => {

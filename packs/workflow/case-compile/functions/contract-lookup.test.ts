@@ -20,7 +20,7 @@ const refused = (call: () => unknown, check: (error: CallFailure) => boolean, la
 
 test('a usable method says so, then its signature, the G, H and I columns as the contract states them, and where it implements', () => {
   const answer = lookupMethod(source, 'widget-seat.configure');
-  assert.equal(lines(answer)[0], '# Method widget-seat.configure: enabled in contract and opened in profile; usable in plans.');
+  assert.equal(lines(answer)[0], '# Method widget-seat.configure [usable]');
   hasLine(answer, '# Object widget-seat: type WidgetSeat, contract status enabled.');
   hasLine(answer, '# Signature: (line, auth_token=<redacted>); required: line, optional: auth_token.');
   hasLine(answer, '# Dispatch: direct_method_call; implementation fixture.configure (fixture/runtime.py line 21).');
@@ -60,7 +60,7 @@ test('a host method states unrestricted single-line balanced Linux root shell ru
   const shown = lines(answer).filter((line) => line.startsWith('probe @192.0.2.90 name'));
   assert.deepEqual(shown, all.slice(0, CONTRACT_BOUNDS.literals));
   hasLine(answer, `#     ${LITERALS - CONTRACT_BOUNDS.literals} more omitted: see sources/contract.json /effects/effect_1/allowed_literals from #${CONTRACT_BOUNDS.literals + 1}.`);
-  assert.match(lines(answer).at(-2)!, new RegExp(`truncated: .*allowed_literals: ${LITERALS}, showing ${CONTRACT_BOUNDS.literals}`));
+  assert.match(lines(answer).at(-2)!, new RegExp(`^# Truncated: .*allowed_literals: ${LITERALS}, showing ${CONTRACT_BOUNDS.literals}\\.$`));
   hasLine(answer, '#   Effect effect_1: no per-plan call cap (contract recorded budget 10); roles host_shell, credential, runner_option.');
 
   const unrestricted = contractFixture();
@@ -96,7 +96,7 @@ test('the seat of a device object and of a host method come from the profile and
 
 test('a method of the contract that the profile did not open says so, with the reason the profile records and the way it cites it', () => {
   const answer = lookupMethod(source, 'widget-seat.spare');
-  assert.equal(lines(answer)[0], '# Method widget-seat.spare: enabled in contract but not opened in this profile; Hub rejects plans calling it.');
+  assert.equal(lines(answer)[0], '# Method widget-seat.spare [unopened in profile]');
   hasLine(answer, '# Not opened in this profile (sources/profile.json /unopened/0):');
   hasLine(answer, '#   param line: synthetic: the method is not reviewed; reason: synthetic: the integrator has not read the method; next: synthetic: review it and open it in the next publication');
   hasLine(answer, "# Signature: (line, key='cert/a.pem'); required: line, optional: key.");
@@ -109,22 +109,22 @@ test('a method of the contract that the profile did not open says so, with the r
 
 test('a certification candidate the contract does not promote is not an enabled method for the Hub, and one it promotes is usable and says why', () => {
   const candidate = lookupMethod(source, 'widget-seat.candidate');
-  assert.equal(lines(candidate)[0], '# Method widget-seat.candidate: certification_candidate not promoted in contract; Hub rejects plans calling it.');
+  assert.equal(lines(candidate)[0], '# Method widget-seat.candidate [unpromoted candidate]');
   hasLine(candidate, '# Status authority: project_policy:excel-authoring-v1');
   noLine(candidate, 'Promoted certification candidate');
   const promoted = lookupMethod(source, 'widget-seat.promoted');
-  assert.equal(lines(promoted)[0], '# Method widget-seat.promoted: enabled in contract and opened in profile; usable in plans.');
+  assert.equal(lines(promoted)[0], '# Method widget-seat.promoted [usable]');
   hasLine(promoted, `# Promoted certification candidate (promotions #1, device_receipt_set:${'e'.repeat(64)}): the final release replay is the dispatch of a workbook that uses it`);
 });
 
 test('a disabled method and an internal one say which, with the reasons the contract records, and send the writer to the object\'s open methods', () => {
   const disabled = lookupMethod(source, 'widget-disabled.cycle');
-  assert.equal(lines(disabled)[0], '# Method widget-disabled.cycle: disabled in contract; cannot be used in plans.');
+  assert.equal(lines(disabled)[0], '# Method widget-disabled.cycle [disabled]');
   hasLine(disabled, '# Object widget-disabled: type WidgetSeat, contract status disabled: synthetic unavailable object.');
   hasLine(disabled, '# Status authority: project_policy:excel-authoring-v1; synthetic unavailable object');
-  hasLine(disabled, "# Next: run --methods 'widget-disabled' to list usable methods on this object; fulfill the requirement using an opened method and note the mapping in the plan.");
+  hasLine(disabled, "# Next: run --methods 'widget-disabled' to pick an opened method.");
   const internal = lookupMethod(source, 'widget-seat.hidden');
-  assert.equal(lines(internal)[0], '# Method widget-seat.hidden: marked internal in contract; cannot be used in plans.');
+  assert.equal(lines(internal)[0], '# Method widget-seat.hidden [internal]');
   noLine(internal, 'Column G');
 });
 
@@ -164,7 +164,7 @@ test('the access levels the contract says a method\'s prompt refuses are told wi
 test('what the lookup calls usable is exactly what the Hub\'s own call boundary lets a plan call, for every method of the contract', () => {
   let usable = 0;
   for (const row of fixture.contract.entries as Array<{ e: string; f: string }>) {
-    const said = lines(lookupMethod(source, `${row.e}.${row.f}`))[0]!.endsWith('enabled in contract and opened in profile; usable in plans.');
+    const said = lines(lookupMethod(source, `${row.e}.${row.f}`))[0]!.endsWith('[usable]');
     const gaps = callBoundaryGaps(source.contract, source.profile, { bucket: 'bed-a', blocks: [], steps: [{ object: row.e, method: row.f, args: ['x'], keywords: {} }], expects: [], replacements: [] } as unknown as PlanSlots);
     assert.equal(gaps.length === 0, said, `${row.e}.${row.f}: the lookup says ${said ? 'usable' : 'not usable'}, the Hub's boundary says ${gaps.length === 0 ? 'allowed' : gaps[0]!.message}`);
     if (said) usable++;
@@ -179,18 +179,18 @@ test('a method that is not there is an answer: the objects it could be on, or th
   hasLine(unknownObject, '# Contract objects (6): widget-seat, widget-host, widget-check, widget-clock, widget-disabled, widget-bulk.');
   const unknownMethod = lookupMethod(source, 'widget-seat.conf');
   assert.match(unknownMethod, /^# Object widget-seat has no method conf\./m);
-  hasLine(unknownMethod, '# Methods starting with conf: widget-seat.configure (usable in plan).');
+  hasLine(unknownMethod, '# Methods starting with conf: widget-seat.configure (usable).');
   const none = lookupMethod(source, 'widget-seat.zzz');
   hasLine(none, '# Methods starting with zzz: none.');
   hasLine(none, "# Next: run --methods 'widget-seat' to list usable methods on this object.");
   hasLine(lookupMethod(source, 'widget-seat.Configure'), '# Method names are case-sensitive: contract has configure, got Configure.');
-  hasLine(lookupMethod(source, 'widget-seat.c'), '# Methods starting with c: widget-seat.configure (usable in plan), widget-seat.candidate (certification candidate, not promoted), widget-seat.credential (enabled in contract, not opened in profile).');
+  hasLine(lookupMethod(source, 'widget-seat.c'), '# Methods starting with c: widget-seat.configure (usable), widget-seat.candidate (unpromoted candidate), widget-seat.credential (unopened in profile).');
   hasLine(lookupMethod(source, 'widget-seat.h'), '# Methods starting with h: widget-seat.hidden (internal).');
   hasLine(lookupMethod(source, 'widget-disabled.c'), '# Methods starting with c: widget-disabled.cycle (disabled).');
 });
 
 test('a value without the object is told by the objects that have a method of that name, and refused when no name matches', () => {
-  hasLine(lookupMethod(source, 'configure'), '# configure is not in <object>.<method> form; method configure exists on: widget-seat (usable in plan).');
+  hasLine(lookupMethod(source, 'configure'), '# configure is not in <object>.<method> form; method configure exists on: widget-seat (usable).');
   hasLine(lookupMethod(source, 'widget-seat'), "# widget-seat is a contract object (expected <object>.<method>); run --methods 'widget-seat' to list its methods.");
   refused(() => lookupMethod(source, 'nothing'), (error) => /<object>\.<method>/.test(error.fact) && /--method '<object>\.<method>'/.test(error.next_action));
   for (const bad of ['', ' ', 'a b.c', '.configure', 'widget-seat.', "widget-seat.'x'", 'a\nb.c']) refused(() => lookupMethod(source, bad), () => true, JSON.stringify(bad));
@@ -200,14 +200,14 @@ test('methods lists the methods of an object by what the contract and the profil
   const answer = lookupMethods(source, 'widget-seat');
   assert.equal(lines(answer)[0], '# Object widget-seat: type WidgetSeat, contract status enabled.');
   hasLine(answer, '# Seat: object widget-seat maps to bed bed-a device dut0 (ordinal 0, load-balancer); addresses 192.0.2.10/26, 192.0.2.74/26, 2001:db8:1::10/64.');
-  hasLine(answer, '# Contract defines 7 method(s) on widget-seat: 6 enabled, 0 disabled, 1 internal. Breakdown of 6 enabled method(s):');
-  hasLine(answer, '# Usable in plan (enabled in contract and opened in profile, 3):');
+  hasLine(answer, '# Methods on widget-seat: 7 total (6 enabled, 0 disabled, 1 internal).');
+  hasLine(answer, '# Usable (3):');
   hasLine(answer, 'widget-seat.configure (line, auth_token=<redacted>)  [direct_method_call]');
   assert.ok(lines(answer).some((line) => line.startsWith('widget-seat.table_cell (output, *conditions, column, header=0)')));
-  hasLine(answer, '# Enabled in contract, not opened in profile (2; Hub rejects calls):');
+  hasLine(answer, '# Unopened in profile (2; rejected by Hub):');
   assert.ok(lines(answer).some((line) => line.startsWith('widget-seat.spare ') && line.endsWith('  —  synthetic: the integrator has not read the method')));
   assert.ok(lines(answer).some((line) => line.startsWith('widget-seat.credential ') && line.endsWith('  —  no reason recorded in profile')));
-  hasLine(answer, '# Certification candidates, not promoted (1; Hub rejects calls):');
+  hasLine(answer, '# Unpromoted candidates (1; rejected by Hub):');
   assert.ok(lines(answer).some((line) => line.startsWith('widget-seat.candidate ')));
   noLine(answer, 'widget-seat.hidden');
   hasLine(answer, "# 0 disabled and 1 internal method(s) omitted; run --method 'widget-seat.<method>' to inspect one.");
@@ -222,7 +222,7 @@ test('methods of a host object, a disabled object and a name the contract does n
   hasLine(host, 'widget-host.shell (command, *, timeout=10)  [cmd_primitive]');
   const disabled = lookupMethods(source, 'widget-disabled');
   hasLine(disabled, '# Object widget-disabled: type WidgetSeat, contract status disabled: synthetic unavailable object.');
-  hasLine(disabled, '# Contract defines 1 method(s) on widget-disabled: 0 enabled, 1 disabled, 0 internal. Breakdown of 0 enabled method(s):');
+  hasLine(disabled, '# Methods on widget-disabled: 1 total (0 enabled, 1 disabled, 0 internal).');
   hasLine(disabled, '# No enabled methods: this object has no usable methods in this profile.');
   const unknown = lookupMethods(source, 'widget-');
   assert.match(unknown, /^# Object widget- not found in contract\./m);
@@ -237,21 +237,22 @@ test('methods never lists more than its bound of a group, says how many there ar
   const listed = lines(answer).filter((line) => /^widget-bulk\.c\d\d /.test(line));
   assert.equal(listed.length, CONTRACT_BOUNDS.methods);
   assert.equal(CONTRACT_BOUNDS.methods, 60);
-  hasLine(answer, `# Certification candidates, not promoted (${BULK_METHODS} total, first ${CONTRACT_BOUNDS.methods} shown; Hub rejects calls):`);
+  hasLine(answer, `# Unpromoted candidates (${BULK_METHODS} total, first ${CONTRACT_BOUNDS.methods} shown; rejected by Hub):`);
   hasLine(answer, `# ${BULK_METHODS - CONTRACT_BOUNDS.methods} more omitted: search by prefix with --method 'widget-bulk.c6'.`);
-  assert.match(lines(answer).at(-2)!, new RegExp(`truncated: .*certification candidates: ${BULK_METHODS}, showing ${CONTRACT_BOUNDS.methods}`));
+  assert.match(lines(answer).at(-2)!, new RegExp(`^# Truncated: .*certification candidates: ${BULK_METHODS}, showing ${CONTRACT_BOUNDS.methods}\\.$`));
   noLine(answer, 'widget-bulk.c64 ');
   const near = lookupMethod(source, 'widget-bulk.c');
   const nearLine = lines(near).find((line) => line.startsWith('# Methods starting with c: '))!;
   assert.equal(nearLine.match(/widget-bulk\.c\d\d/g)?.length, CONTRACT_BOUNDS.near);
   assert.equal(CONTRACT_BOUNDS.near, 12);
   assert.ok(nearLine.includes(` (${BULK_METHODS} total, first ${CONTRACT_BOUNDS.near} shown)`), nearLine);
-  assert.match(lines(near).at(-2)!, new RegExp(`truncated: .*${BULK_METHODS} names, showing ${CONTRACT_BOUNDS.near}`));
+  assert.match(lines(near).at(-2)!, new RegExp(`^# Truncated: .*${BULK_METHODS} names, showing ${CONTRACT_BOUNDS.near}\\.$`));
 });
 
-test('every answer states its bounds and whether it cut anything, and is the same every time', () => {
+test('every untruncated answer omits the truncation footer and is the same every time', () => {
   for (const answer of [lookupMethod(source, 'widget-seat.configure'), lookupMethods(source, 'widget-seat'), lookupMethod(source, 'widget-seat.zzz'), lookupMethod(source, 'nothing.here'), lookupMethod(source, 'widget-seat.hidden')]) {
-    assert.match(lines(answer).at(-2)!, /^# Limits: .*no truncation\.$/);
+    noLine(answer, '# Limits:');
+    noLine(answer, '# Truncated:');
   }
   for (const call of [() => lookupMethod(source, 'widget-seat.configure'), () => lookupMethods(source, 'widget-seat'), () => lookupMethod(source, 'widget-host.shell')]) assert.equal(call(), call());
 });
@@ -335,7 +336,7 @@ test('an example is shown when the pack has one, as the one line of the block, a
   const clipped = lines(long).find((line) => line.startsWith('{"kind":"CONFIG"'))!;
   assert.equal(clipped.length, CONTRACT_BOUNDS.exampleChars);
   assert.ok(clipped.endsWith('…'));
-  assert.match(lines(long).at(-2)!, new RegExp(`truncated: example: ${JSON.stringify(big).length} chars, showing ${CONTRACT_BOUNDS.exampleChars}`));
+  assert.match(lines(long).at(-2)!, new RegExp(`^# Truncated: example: ${JSON.stringify(big).length} chars, showing ${CONTRACT_BOUNDS.exampleChars}\\.$`));
 });
 
 test('a block kind that is not there is an answer: the kinds and members that start the same, or all of them with whether the table enables them', () => {
@@ -380,7 +381,8 @@ test('a plan member lists the fields of what it holds as a kind does, and the cl
   assert.ok(lineWith(steps, '#   precondition_source: ').includes('object'));
   for (const member of ['steps', 'expects', 'replacements', 'command_identities', 'block_context', 'criteria', 'obligations', 'recomposition', 'fidelity', 'bucket']) {
     const answer = lookupBlock(blockSource(), member);
-    assert.match(lines(answer).at(-2)!, /^# Limits: .*no truncation\.$/, member);
+    noLine(answer, '# Limits:');
+    noLine(answer, '# Truncated:');
     assert.equal(answer, lookupBlock(blockSource(), member), member);
     noLine(answer, '# Example (synthetic sample');
     noLine(answer, '# No synthetic example for this block kind');
@@ -388,14 +390,15 @@ test('a plan member lists the fields of what it holds as a kind does, and the cl
 });
 
 test('a frozen run without the block schema is refused with what is missing and what to do', () => {
-  refused(() => lookupBlock(blockSource({ schema: { type: 'object' } }), 'CONFIG'), (error) => /plan/.test(error.fact) && /重新下载/.test(error.next_action));
+  refused(() => lookupBlock(blockSource({ schema: { type: 'object' } }), 'CONFIG'), (error) => /plan/.test(error.fact) && /Re-download/.test(error.next_action));
   for (const bad of ['', 'CAP TURE', 'a.b', "x'y"]) refused(() => lookupBlock(blockSource(), bad), () => true, JSON.stringify(bad));
 });
 
-test('every block answer states its bounds and whether it cut anything, and is the same every time', () => {
+test('every untruncated block answer omits the truncation footer and is the same every time', () => {
   for (const kind of BLOCKS.kinds.map((row) => row.kind).concat(['CAPT', 'NOPE'])) {
     const answer = lookupBlock(blockSource(), kind);
-    assert.match(lines(answer).at(-2)!, /^# Limits: .*no truncation\.$/, kind);
+    noLine(answer, '# Limits:');
+    noLine(answer, '# Truncated:');
     assert.equal(answer, lookupBlock(blockSource(), kind), kind);
   }
 });

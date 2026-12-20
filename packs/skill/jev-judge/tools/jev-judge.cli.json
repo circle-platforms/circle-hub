@@ -12,7 +12,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<请求JSON>",
+      "placeholder": "<request_json>",
       "type": "path"
     },
     {
@@ -20,7 +20,7 @@
       "required": true,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<输出目录>",
+      "placeholder": "<out_dir>",
       "type": "path"
     },
     {
@@ -28,7 +28,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<模型>",
+      "placeholder": "<model>",
       "type": "text"
     },
     {
