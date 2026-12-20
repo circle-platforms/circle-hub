@@ -1880,6 +1880,8 @@ test('recordNote and pipeline.ts note validate failure analysis notes against de
   assert.equal(badB64.code, 64); assert.match(badB64.err, /^Invalid parameters:/); assert.doesNotMatch(badB64.err, /[\u4e00-\u9fff]/);
   const badRound = await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '0', '--result', b64], []);
   assert.equal(badRound.code, 64); assert.match(badRound.err, /^Invalid parameters:/); assert.doesNotMatch(badRound.err, /[\u4e00-\u9fff]/);
+  const badAttribution = await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '1', '--result', Buffer.from(JSON.stringify({ ...result, attribution: 'nonsense' })).toString('base64')], []);
+  assert.equal(badAttribution.code, 65); assert.match(badAttribution.err, /^Invalid parameters: cases\.\S+\.attribution received "nonsense"; allowed codes: /);
   await writeFile(join(returnsDir, 'j', 'cases', autoid, 's.txt'), 'progress 10%\rprogress 100%\r\nready');
   for (const [evidence, code] of [['progress 10%progress 100%', 65], ['progress 10%\rprogress 100%', 0], ['progress 100%\nready', 0]] as const) {
     const input = Buffer.from(JSON.stringify({ ...result, evidence })).toString('base64');
