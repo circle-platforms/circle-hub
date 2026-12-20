@@ -308,6 +308,16 @@
       "size": 6959
     },
     {
+      "path": "functions/compile-schedule.ts",
+      "sha256": "158595f72b6fe1f180262719b2954ac2c6c4ee793c18a9238e901d8399dd842f",
+      "size": 23788
+    },
+    {
+      "path": "functions/compile-scopes.ts",
+      "sha256": "9e16cfa7b83fec51639aa873b111dc106a4192acfb6d82cef801892d3940f679",
+      "size": 10439
+    },
+    {
       "path": "functions/contract-lookup.ts",
       "sha256": "2f56e35683bc69511cdec64ea12cff24e07fa98445e67b43a3276840d778ad32",
       "size": 46027
@@ -624,8 +634,8 @@
     },
     {
       "path": "functions/plumb-cli.ts",
-      "sha256": "bc66652f8a510edde084cfee0a197bbf9125492a432149b9adffad85ab30d665",
-      "size": 31320
+      "sha256": "8e167ffac3b0dd4a560e4a910209801427a6aa723c30aea3891852e039c79bc2",
+      "size": 31216
     },
     {
       "path": "functions/profile.ts",
@@ -654,8 +664,8 @@
     },
     {
       "path": "functions/readonly-linux.ts",
-      "sha256": "c93a04726c7b17575118c87021125291fe4a1b019917db242a602f17a06a08c3",
-      "size": 20879
+      "sha256": "35c3eb808842e5f14985991fe2e846b13b374ffc319cb99ae70bd3f40f677168",
+      "size": 22235
     },
     {
       "path": "functions/recompose-authority.ts",
@@ -736,6 +746,11 @@
       "path": "functions/schema.ts",
       "sha256": "b85526de87f177dc3d9d9821998cf4c93e4046e83b38c0ba7ece49add936fd72",
       "size": 3042
+    },
+    {
+      "path": "functions/scope-delivery.ts",
+      "sha256": "6e4592468f7583b8eeff741a5317b7656e2a4666896e3a5ec86a76f924428560",
+      "size": 42549
     },
     {
       "path": "functions/scope.ts",

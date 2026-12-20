@@ -44,6 +44,11 @@
       "size": 12097
     },
     {
+      "path": "functions/generated/vocabulary.ts",
+      "sha256": "a96992e0d84b6d7a213ec446c2694f90aaeca5dde7eafd19e309b3112ec25630",
+      "size": 322
+    },
+    {
       "path": "functions/modules/jev-client/client.ts",
       "sha256": "543359f206d388297a785eaa85ee98821c42e6c56bce6486007f1935ee8be8aa",
       "size": 17733
@@ -90,8 +95,8 @@
     },
     {
       "path": "tools/jev-judge.ts",
-      "sha256": "0df69d509e53d9f208898f7c597ae0919c8695a1a948967517ddc43a61e383d5",
-      "size": 16284
+      "sha256": "dbe33d2aaba4c2a306ebc061791c3d3dc7817d290880c2373eb01699fa2389f8",
+      "size": 16243
     }
   ]
 }
