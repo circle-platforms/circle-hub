@@ -154,8 +154,8 @@ export interface SystemFollow {
   /**
    * The enabled resources it left on a version that does not work, because it could not move them (its check or its update
    * refused) or because they name a higher version that no longer works: reads through each fail until an administrator acts. A
-   * resource it could not move whose own version still works goes on reading through it (B04 R[1]): its line says so and it is not
-   * counted. A disabled resource is named and not counted: nothing reads through it.
+   * resource it could not move whose own version still works goes on reading through it (B04 R[1]): its line says why it stayed and
+   * what to run, and it is not counted. A disabled resource is named and not counted: nothing reads through it.
    */
   left: number;
 }
@@ -170,7 +170,7 @@ export interface SystemFollow {
  * a disabled one is not moved (nothing reads through it, and the publication sends no login for it): it is named with the two
  * commands that get it onto the version in use, the update, which a disabled resource has and which leaves it disabled, and
  * the enabling. A resource that names the version just published or a higher one that still works is left without a word;
- * one that names a higher version that no longer works (a lower version was published again) is said, and never lowered by
+ * one that names a higher version that no longer works (the version was withdrawn) is said, and never lowered by
  * itself. The number of enabled resources left on a version that does not work is what the command's exit code answers for.
  */
 export async function followSystem(resources: Pick<ResourceAdmin, 'listResources' | 'describe' | 'verifyConnection' | 'updateResource'>, by: Principal, version: { id: string; version: string; kind: string }): Promise<SystemFollow> {

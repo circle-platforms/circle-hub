@@ -241,14 +241,14 @@ test('a resource that names the version just published, a higher one that still 
   assert.deepEqual(untouched, { lines: [], left: 0 });
   assert.deepEqual(f.calls, [['list']]);
   assert.deepEqual((await followSystem(resourceAdmin([]).admin, BY, SYSTEM)).lines, [], 'no resource');
-  // A resource that names a higher version no longer works once a lower one is the version in use (a version published again after a higher one): that is said, and nothing is lowered by itself.
-  const rolledBack = resourceAdmin([row(FIRST, '合成甲', 'demo-system@1.2.0', { binding_error: gone('demo-system@1.2.0') })]);
-  const stuck = await followSystem(rolledBack.admin, BY, SYSTEM);
+  // A resource that names a higher version that no longer works (the version was withdrawn) is said, and nothing is lowered by itself.
+  const withdrawnHigher = resourceAdmin([row(FIRST, '合成甲', 'demo-system@1.2.0', { binding_error: gone('demo-system@1.2.0') })]);
+  const stuck = await followSystem(withdrawnHigher.admin, BY, SYSTEM);
   assert.equal(stuck.left, 1, 'an enabled resource on a higher version that no longer works is left unreadable too');
   assert.deepEqual(stuck.lines, [
     '资源 合成甲（环境 测试）：业务系统接入是更高的版本 demo-system@1.2.0，没有换成 demo-system@1.1.0；系统包 demo-system@1.2.0 不可用（未发布、已撤回或已退役），在换成 demo-system@1.1.0 以前，经这个资源的读取都会失败。要换成 demo-system@1.1.0，执行 circle-hub resource update \'合成甲\' --system-pack demo-system@1.1.0',
   ]);
-  assert.deepEqual(rolledBack.calls, [['list']]);
+  assert.deepEqual(withdrawnHigher.calls, [['list']]);
   // What cannot be read is the caller's to say: the publication stands and one line names what was not checked (cli-pack).
   await assert.rejects(followSystem({ listResources: async () => { throw new Error('synthetic listing failure'); } } as unknown as Pick<ResourceAdmin, 'listResources' | 'describe' | 'verifyConnection' | 'updateResource'>, BY, SYSTEM), /synthetic listing failure/);
 });
