@@ -61,8 +61,10 @@ export interface FlowOptions {
   resumeArgs?: Record<string, unknown>;
   /** Refuse a real command before it runs in this scope, as when a client loses its connection. */
   interrupt?: { scope: number; tool: string; command?: string; afterDeviceSubmission?: boolean };
-  /** Let a running agent finish only after another agent has ended. */
-  hold?: { agent: string; untilEnd: string };
+  /** Circle rejects every attempt to dispatch this type before an agent starts. */
+  missingAgentType?: string;
+  /** Let these running agents finish only after the pipeline has recorded an agent end. */
+  hold?: { agents: string[]; untilRecordedEnd: string };
   /** An explicit stop by the user. */
   stop?: boolean;
 }
@@ -227,7 +229,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
   const commands: FlowRun['commands'] = [], agents: string[] = [], cited = new Set<string>();
   const agentCalls: FlowRun['agentCalls'] = [], agentEnds: string[] = [];
   const handbacks = new Set<string>(), handbackWaiters = new Map<string, Array<() => void>>();
-  const endWaiters = new Map<string, Array<() => void>>();
+  const recordedEnds = new Set<string>(), endWaiters = new Map<string, Array<() => void>>();
   function waitFor(table: Map<string, Array<() => void>>, label: string): Promise<void> {
     return new Promise(resolve => table.set(label, [...(table.get(label) ?? []), resolve]));
   }
@@ -272,6 +274,15 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
           handbacks.add(finished);
           releaseWaiters(handbackWaiters, finished);
         }
+        // A successful agent-end command has persisted the end before releasing the held agents.
+        // Use its encoded result rather than the human-facing command label.
+        const recorded = command.includes('/tools/pipeline.ts') && command.includes(' agent-end ')
+          ? /--result '?([A-Za-z0-9+/=]+)'?/.exec(command)?.[1] : undefined;
+        if (code === 0 && recorded) {
+          const label = JSON.parse(Buffer.from(recorded, 'base64').toString('utf8')).label as string;
+          recordedEnds.add(label);
+          releaseWaiters(endWaiters, label);
+        }
         if (TIMINGS) appendFileSync(TIMINGS, JSON.stringify({ label: opts.label ?? '', ms: Date.now() - began, tool: (/tools\/([a-z-]+)\.ts/.exec(command) ?? [])[1] ?? 'other' }) + '\n');
         done({ code, output: (handedBack(out) + tail).trimEnd() });
       };
@@ -288,7 +299,13 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
     const shown = opts.label ?? '';
     const [kind, k] = shown.split(' ') as [string, string];
     const label = kind + ' ' + k;
-    if (options.hold?.agent === label && !agentEnds.includes(options.hold.untilEnd)) await waitFor(endWaiters, options.hold.untilEnd);
+    if (options.hold?.agents.includes(label) && !recordedEnds.has(options.hold.untilRecordedEnd)) {
+      await waitFor(endWaiters, options.hold.untilRecordedEnd);
+    }
+    if (options.missingAgentType !== undefined && opts.agentType === options.missingAgentType) {
+      // Circle checks the type before starting the agent (runtime.workflowAgentType).
+      throw new AgentEnded(`agentType ${opts.agentType} is not a subagent this session has; /agents lists them`);
+    }
     const ended = options.ends?.find(one => one.stage === AGENT_STAGES[kind] && idOf(one) === caseOf(k).autoid && (failures.get(one) ?? 0) < (one.times ?? 1));
     if (ended) {
       failures.set(ended, (failures.get(ended) ?? 0) + 1);
@@ -391,7 +408,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
     agents.push(label);
     agentCalls.push({ label, ...(opts.model === undefined ? {} : { model: opts.model }), ...(opts.maxDurationMs === undefined ? {} : { maxDurationMs: opts.maxDurationMs }) });
     try { return await scriptedAgent(prompt, opts); }
-    finally { const short = label.split(' ').slice(0, 2).join(' '); agentEnds.push(short); releaseWaiters(endWaiters, short); }
+    finally { agentEnds.push(label.split(' ').slice(0, 2).join(' ')); }
   };
 
   // the workflow script as the client loads it: one async function of what Circle gives it
