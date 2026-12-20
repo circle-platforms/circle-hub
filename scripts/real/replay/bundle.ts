@@ -524,8 +524,10 @@ export function inspectBundle(directory: string): Bundle {
   const events = safeFile(directory, 'events.jsonl').toString().trim().split('\n').map(line => JSON.parse(line)) as Event[];
   const stored = JSON.parse(safeFile(directory, 'gaps.json').toString()) as Gap[];
   // The indexes are derived from the rows. Those of the current rules must equal what the rows derive now; those of
-  // earlier rules (the first version recorded no rule version) may differ only because the rules did, and say so.
-  if (canonical(events) !== canonical(graph.events) || canonical(stored.filter(g => g.blocking !== undefined)) !== canonical(graph.gaps)) {
+  // earlier rules (the first version recorded no rule version) may differ only because the rules did, and say so. A gap
+  // is its registered fields: the text beside them is for the reader and may be reworded without making an index old.
+  const registered = (list: Gap[]) => canonical(list.map(g => ({ kind: g.kind, session: g.session, event: g.event, blocking: g.blocking })));
+  if (canonical(events) !== canonical(graph.events) || registered(stored.filter(g => g.blocking !== undefined)) !== registered(graph.gaps)) {
     requireFact(source.graph !== GRAPH_VERSION, '事件索引与来源图不符');
     throw new ReplayError('回放包的索引来自旧版绑定规则', 2, { graph: source.graph ?? 1, next: '用 reindex 子命令生成新包（原包不变）' });
   }

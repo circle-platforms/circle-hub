@@ -328,6 +328,25 @@ test('an index of earlier rules that the current rules derive unchanged is read 
     f.close();
   }
 });
+test('the gaps of an index are compared by their registered fields: another text beside them does not make it old', () => {
+  const f = workflowFixture(undefined);
+  try {
+    capture({ home: f.home, session: 'root', app: f.app, out: f.bundle });
+    const file = join(f.bundle, 'gaps.json');
+    const gaps = JSON.parse(readFileSync(file, 'utf8')).map((g: { fact: string; next: string; blocking?: boolean }) => g.blocking === undefined ? g : { ...g, fact: 'another text', next: 'another text' });
+    const raw = JSON.stringify(gaps);
+    writeFileSync(file, raw);
+    const source = JSON.parse(readFileSync(join(f.bundle, 'source.json'), 'utf8'));
+    source.indexHashes['gaps.json'] = sha(raw);
+    writeFileSync(join(f.bundle, 'source.json'), JSON.stringify(source));
+    const b = inspectBundle(f.bundle);
+    assert.ok(b.gaps.some(g => g.kind === 'offloaded_projection' && g.fact !== 'another text'), 'the gaps a bundle shows are the ones its rows derive now');
+    assert.equal(gaps.find((g: { kind?: string }) => g.kind === 'offloaded_projection').fact, 'another text');
+  }
+  finally {
+    f.close();
+  }
+});
 test('an index of the current rules that the rows do not derive is corrupt, not old', () => {
   const f = workflowFixture(undefined);
   try {
