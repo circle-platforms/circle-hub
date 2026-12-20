@@ -140,7 +140,7 @@ test('a version that binds documents to the executor takes along only the execut
 const SYSTEM = { id: 'demo-system', version: '1.1.0', kind: 'system' };
 const FIRST = 'res_01aaaaaaaaaaaaaaaaaaaaaaaa', SECOND = 'res_01bbbbbbbbbbbbbbbbbbbbbbbb', THIRD = 'res_01cccccccccccccccccccccccc';
 type Row = { id: string; name: string; system_pack: string; environment: string; enabled: boolean; binding_error?: { code: string; message: string; fix: string } };
-/** What the resource listing says of a resource whose system pack version was replaced by a newer one. */
+/** What the resource listing says of a resource whose system pack version is withdrawn or no longer held by the Hub. */
 const gone = (ref: string) => ({ code: 'PACK_UNAVAILABLE', message: `系统包 ${ref} 不可用（未发布、已撤回或已退役）`, fix: '缺少绑定原包的核验结果；请管理员恢复原包或重新配置该资源' });
 const row = (id: string, name: string, system_pack: string, extra: Partial<Row> = {}): Row => ({ id, name, system_pack, environment: 'test', enabled: true, ...extra });
 const checked = (login: boolean) => ({ ok: true, reason: null, hint: null, code: null, stopped: false, report: { auth: { kind: 'login_token', sent: login, ok: login } } });
@@ -186,24 +186,25 @@ test('the enabled resources made from an older version of a system pack move to 
   assert.deepEqual((await followSystem(open.admin, BY, SYSTEM)).lines, ['资源 合成甲（环境 测试）：业务系统接入由 demo-system@1.0.0 换成 demo-system@1.1.0（换之前做了连接验证：没有登录）']);
 });
 
-test('a resource whose connection check fails stays on its version: one check, no update, the reason, that reads through it fail, and the command to run after the correction', async () => {
+test('a resource whose connection check fails stays on its version: one check, no update, the reason, that reads through it fail where its version no longer works, and the command to run after the correction', async () => {
   const refusing = resourceAdmin([row(FIRST, '合成甲', 'demo-system@1.0.0', { binding_error: gone('demo-system@1.0.0') })], {
     verify: () => ({ ok: false, reason: '连接失败：登录失败（信封码 1005）。', hint: HINT, code: 'LOGIN_FAILED', stopped: true, report: null }),
   });
   const refused = await followSystem(refusing.admin, BY, SYSTEM);
-  assert.equal(refused.left, 1, 'the resource that could not move is counted: the exit code of the publication answers for it');
+  assert.equal(refused.left, 1, 'the resource that could not move and whose version no longer works is counted: the exit code of the publication answers for it');
   assert.deepEqual(refused.lines, [
     '资源 合成甲（环境 测试）：业务系统接入仍是 demo-system@1.0.0，没有换成 demo-system@1.1.0：连接失败：登录失败（信封码 1005）（处理：请核对用户名、密码与登录地址（可用公用或个人账号）；同一组失败凭据不会自动重试）；系统包 demo-system@1.0.0 不可用（未发布、已撤回或已退役），在换成 demo-system@1.1.0 以前，经这个资源的读取都会失败。改正后执行 circle-hub resource update \'合成甲\' --system-pack demo-system@1.1.0',
   ]);
   assert.deepEqual(refusing.calls.map((call) => call[0]), ['list', 'describe', 'verify'], 'a failed login is not sent again and nothing is saved');
   // The update itself can refuse (the new version needs what the resource does not have); a name two resources share is not a command, so the number takes its place.
+  // Only the resource whose own version no longer works is counted: the other goes on reading through the version it was configured with (B04 R[1]).
   const unfit = resourceAdmin([
     row(FIRST, 'demo-ascii', 'demo-system@1.0.0', { binding_error: gone('demo-system@1.0.0') }),
     row(SECOND, '合成同名', 'demo-system@1.0.0'),
     row(THIRD, '合成同名', 'demo-system@1.1.0', { environment: 'shared' }),
   ], { update: () => { throw new ConnectorError('RESOURCE_INVALID', '凭据项 token 缺少密钥名字：用 --credential <凭据项>=<密钥名>'); } });
   const unmoved = await followSystem(unfit.admin, BY, SYSTEM);
-  assert.equal(unmoved.left, 2, 'each resource whose update refused is counted, the one with a name another shares too');
+  assert.equal(unmoved.left, 1, 'the resource whose version no longer works is counted; the one that still reads through its own version is not, whether or not another resource shares its name');
   assert.deepEqual(unmoved.lines, [
     '资源 demo-ascii（环境 测试）：业务系统接入仍是 demo-system@1.0.0，没有换成 demo-system@1.1.0：凭据项 token 缺少密钥名字：用 --credential <凭据项>=<密钥名>；系统包 demo-system@1.0.0 不可用（未发布、已撤回或已退役），在换成 demo-system@1.1.0 以前，经这个资源的读取都会失败。改正后执行 circle-hub resource update demo-ascii --system-pack demo-system@1.1.0',
     `资源 合成同名（环境 测试）：业务系统接入仍是 demo-system@1.0.0，没有换成 demo-system@1.1.0：凭据项 token 缺少密钥名字：用 --credential <凭据项>=<密钥名>。改正后执行 circle-hub resource update ${SECOND} --system-pack demo-system@1.1.0`,
@@ -240,14 +241,14 @@ test('a resource that names the version just published, a higher one that still 
   assert.deepEqual(untouched, { lines: [], left: 0 });
   assert.deepEqual(f.calls, [['list']]);
   assert.deepEqual((await followSystem(resourceAdmin([]).admin, BY, SYSTEM)).lines, [], 'no resource');
-  // A resource that names a higher version no longer works once a lower one is the version in use (a version published again after a higher one): that is said, and nothing is lowered by itself.
-  const rolledBack = resourceAdmin([row(FIRST, '合成甲', 'demo-system@1.2.0', { binding_error: gone('demo-system@1.2.0') })]);
-  const stuck = await followSystem(rolledBack.admin, BY, SYSTEM);
+  // A resource that names a higher version that no longer works (the version was withdrawn) is said, and nothing is lowered by itself.
+  const withdrawnHigher = resourceAdmin([row(FIRST, '合成甲', 'demo-system@1.2.0', { binding_error: gone('demo-system@1.2.0') })]);
+  const stuck = await followSystem(withdrawnHigher.admin, BY, SYSTEM);
   assert.equal(stuck.left, 1, 'an enabled resource on a higher version that no longer works is left unreadable too');
   assert.deepEqual(stuck.lines, [
     '资源 合成甲（环境 测试）：业务系统接入是更高的版本 demo-system@1.2.0，没有换成 demo-system@1.1.0；系统包 demo-system@1.2.0 不可用（未发布、已撤回或已退役），在换成 demo-system@1.1.0 以前，经这个资源的读取都会失败。要换成 demo-system@1.1.0，执行 circle-hub resource update \'合成甲\' --system-pack demo-system@1.1.0',
   ]);
-  assert.deepEqual(rolledBack.calls, [['list']]);
+  assert.deepEqual(withdrawnHigher.calls, [['list']]);
   // What cannot be read is the caller's to say: the publication stands and one line names what was not checked (cli-pack).
   await assert.rejects(followSystem({ listResources: async () => { throw new Error('synthetic listing failure'); } } as unknown as Pick<ResourceAdmin, 'listResources' | 'describe' | 'verifyConnection' | 'updateResource'>, BY, SYSTEM), /synthetic listing failure/);
 });

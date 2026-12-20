@@ -188,7 +188,9 @@ artifact under verification, W02 F[7]), `publish.author_samples_only`.
    lines bound by the assigned workflow packs (`product.id`, else every active product pack offering every required catalog),
    and every active line for admins. `PackCatalogPort` lists for a user the newest usable version of each assigned workflow
    pack, for an admin every published version with owner, digest, withdrawal, samples by source, assignments (workflow
-   packs) and `active` (true for the version in use of an active product pack).
+   packs) and `active` (true for the version in use of an active product pack). `PacksPort.packByDigest` gives the content of any
+   version ever published, a withdrawn one with `withdrawn: true`: the system pack a resource was configured with goes on running
+   through it after a newer version replaced it, until the resource is moved or that version is withdrawn (B04 R[1]).
 9. **LoadedWorkflow** gets its own copies of the declarations (parsed once per digest from verified objects); `readJson`
    reads only a file the manifest lists (or `pack.json`), as a regular file of the extracted tree, and checks its SHA-256 on
    every read: not in the pack or not JSON is `PackFileError`, a changed file `IntegrityError`.
