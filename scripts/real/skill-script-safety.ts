@@ -26,18 +26,6 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
   reviewer: 'Claude', date: '2026-12-15',
   reason: '临时文件由本方法用 wx 新建为普通文件，路径是目标文件名加进程号后缀，与目标同目录；rename 只作这一个登记文件的原子替换，失败时删除临时文件；不能创建链接，也不改名目录。',
 }, {
-  file: 'packs/workflow/case-compile/tools/assemble-scopes.ts',
-  operation: 'rename', call: 'rename(temp, join(KEPT, name))',
-  snippetSha256: '57fafea8fcb288a4c1f0e86f247f6d5e58683cfa5f902737977ef24b7dc4c19f',
-  reviewer: 'Codex', date: '2026-12-20',
-  reason: '编译范围最终交付的恢复记录保存在 compile-scopes/final-reads 内。源文件由函数以随机文件名和 wx 模式创建，目标名固定或由运行编号摘要计算，rename 只做同目录文件替换。',
-}, {
-  file: 'packs/workflow/case-compile/tools/assemble-scopes.ts',
-  operation: 'rename', call: 'rename(temp, out)',
-  snippetSha256: 'b4a456cd86623ef3dc4cbf9222239d8119721ebedf5a97de1495a5f4a20cbd5a',
-  reviewer: 'Codex', date: '2026-12-20',
-  reason: '最终交付先写入 compile-scopes/final-reads/output.tmp 的新目录并记录全部文件摘要，再将该目录改名为固定相对路径 delivery-final。已有交付先走恢复分支，不删除它，也不创建链接。',
-}, {
   file: 'packs/workflow/case-compile/functions/compile-schedule.ts',
   operation: 'rename', call: 'rename(temp, INDEX)',
   snippetSha256: '9a755ff0a714aee8ad10b40d31c000e887bc3de8a5a7a22152709add9296cc24',
@@ -49,6 +37,18 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
   snippetSha256: '79411553b8a7a0d246b1675da7ae2137bc60233f25676695ce8d44bb602ddcd6',
   reviewer: 'Claude', date: '2026-11-22',
   reason: '临时文件由本方法用 wx 新建为普通文件，rename 只作同目录文件原子替换，失败时删除临时文件；不能创建链接。',
+}, {
+  file: 'packs/workflow/case-compile/tools/assemble-scopes.ts',
+  operation: 'rename', call: 'rename(temp, join(KEPT, name))',
+  snippetSha256: '57fafea8fcb288a4c1f0e86f247f6d5e58683cfa5f902737977ef24b7dc4c19f',
+  reviewer: 'Codex', date: '2026-12-20',
+  reason: '编译范围最终交付的恢复记录保存在 compile-scopes/final-reads 内。源文件由函数以随机文件名和 wx 模式创建，目标名固定或由运行编号摘要计算，rename 只做同目录文件替换。',
+}, {
+  file: 'packs/workflow/case-compile/tools/assemble-scopes.ts',
+  operation: 'rename', call: 'rename(temp, out)',
+  snippetSha256: 'b4a456cd86623ef3dc4cbf9222239d8119721ebedf5a97de1495a5f4a20cbd5a',
+  reviewer: 'Codex', date: '2026-12-20',
+  reason: '最终交付先写入 compile-scopes/final-reads/output.tmp 的新目录并记录全部文件摘要，再将该目录改名为固定相对路径 delivery-final。已有交付先走恢复分支，不删除它，也不创建链接。',
 }, {
   file: 'packs/workflow/case-compile/tools/download-run.ts',
   operation: 'node:child_process.spawn', call: "spawn(process.execPath, [fileURLToPath(import.meta.url), ...argv], { detached: true, stdio: ['pipe', 'ignore', 'ignore'] })",
