@@ -62,6 +62,8 @@ export interface Systems {
   plm: StubServer;
   /** Defect numbers the PLM answers with HTTP 403 to the Hub's account (it holds them back from that account). */
   refused: Set<string>;
+  /** Paths the PLM answers with HTTP 503 while they are in this set: the service does not answer them at this moment (and does again when they are taken out). */
+  unavailable: Set<string>;
   close(): Promise<void>;
 }
 
@@ -69,7 +71,9 @@ export async function startSystems(): Promise<Systems> {
   const agile = await startAgileStub(agileFixture(MIND_MAP, { username: ACCOUNT, password: PASSWORD.agile }));
   const plmLogin = await startAgileStub(agileFixture(MIND_MAP, { username: ACCOUNT, password: PASSWORD.plm }));
   const refused = new Set<string>();
+  const unavailable = new Set<string>();
   const plm = await startStub((request) => {
+    if (unavailable.has(request.path)) return { status: 503, headers: { 'content-type': 'text/html' }, body: '<html><body>503 Service Unavailable</body></html>' };
     const accepted = plmLogin.tokens.has(request.headers.authorization ?? '');
     if (accepted && request.method === 'POST' && request.path === '/plmquery/bug/detail/') {
       const wanted = (request.json as { bug_ids?: unknown } | undefined)?.bug_ids;
@@ -82,7 +86,7 @@ export async function startSystems(): Promise<Systems> {
     }
     return plmReply(request, (token) => plmLogin.tokens.has(token));
   });
-  return { agile, plmLogin, plm, refused, close: async () => void (await Promise.allSettled([agile.close(), plmLogin.close(), plm.close()])) };
+  return { agile, plmLogin, plm, refused, unavailable, close: async () => void (await Promise.allSettled([agile.close(), plmLogin.close(), plm.close()])) };
 }
 
 /** A loopback address nothing listens on: a connection to it is refused at once. */
@@ -119,6 +123,12 @@ export interface StoryHub {
   mcp(user: Pick<TestUser, 'token'>): Promise<McpClient>;
   /** The number the Hub gives a business system (the `resource assign` command takes it), found by the name it was given. */
   resourceId(name: string): Promise<string>;
+  /**
+   * Lets what the Hub remembers of a pack for a few seconds (the answer of a pack reference) lapse, as the passing of those seconds does
+   * before a member reads later. The commands of a story run in the Hub's own process, where a command and the read right after it share
+   * that memory; a command line of a real Hub runs in a process of its own and a member's read comes later.
+   */
+  later(): void;
   close(): Promise<void>;
 }
 
@@ -204,6 +214,9 @@ export async function openStoryHub(options: StoryHubOptions): Promise<StoryHub> 
       const found = (await hub.deps.resources.list(hub.admin.principal)).find((row) => row.name === name);
       if (found === undefined) throw new Error(`Hub 里没有叫 ${name} 的业务系统`);
       return found.id;
+    },
+    later() {
+      hub.hub.connectors.refresh();
     },
     async close() {
       for (const client of clients) await client.close().catch(() => undefined);

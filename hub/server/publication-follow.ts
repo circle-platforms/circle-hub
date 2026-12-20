@@ -152,18 +152,19 @@ export interface SystemFollow {
   /** One line for each resource that moved, or that did not and why; it says nothing of a resource that needed nothing. */
   lines: string[];
   /**
-   * The enabled resources it left on a version that is not the one in use because it could not move them (its check or its update
-   * refused), or because they name a higher version that no longer works: reads through each fail until an administrator
-   * acts. A disabled resource is named and not counted: nothing reads through it.
+   * The enabled resources it left on a version that does not work, because it could not move them (its check or its update
+   * refused) or because they name a higher version that no longer works: reads through each fail until an administrator acts. A
+   * resource it could not move whose own version still works goes on reading through it (B04 R[1]): its line says so and it is not
+   * counted. A disabled resource is named and not counted: nothing reads through it.
    */
   left: number;
 }
 
 /**
- * The resources of a system pack follow the version just published. A resource names the exact version it was made from and
- * a new version replaces the old one, so every read through a resource left on the old version fails ("系统包 … 不可用")
- * until an administrator ran `resource update` for it. Each enabled resource that names an older version of the pack is
- * moved by the call `circle-hub resource update <资源> --system-pack <pack>@<version>` makes (updateResourceChecked): the
+ * The resources of a system pack follow the version just published. A resource names the exact version it was made from. A new
+ * version replaces the old one as the version in use, and a resource left on the old one goes on reading through the content it
+ * was configured with until it is moved or that version is withdrawn (B04 R[1]); this moves it. Each enabled resource that names
+ * an older version of the pack is moved by the call `circle-hub resource update <资源> --system-pack <pack>@<version>` makes (updateResourceChecked): the
  * connection check with the addresses and secrets the resource already has, which logs in at most once and never sends a
  * failed login again, and then the update. A resource whose check or update refuses stays as it is and its line says why;
  * a disabled one is not moved (nothing reads through it, and the publication sends no login for it): it is named with the two
@@ -211,7 +212,8 @@ export async function followSystem(resources: Pick<ResourceAdmin, 'listResources
       const report = done.verified?.report ?? null;
       lines.push(`${head}：业务系统接入由 ${from} 换成 ${done.record.system_pack}${report === null ? '' : `（换之前做了连接验证：${report.auth.sent ? '登录 1 次' : '没有登录'}）`}`);
     } catch (error) {
-      left += 1;
+      // A resource that stays on a version that still works goes on reading through it: the line says what to run, the exit code is not for it.
+      if (row.binding_error !== undefined) left += 1;
       lines.push(`${head}：业务系统接入仍是 ${from}，没有换成 ${to}：${reasonOf(error)}${unavailable === null ? '' : `；${unavailable}`}。改正后执行 ${update}`);
     }
   }

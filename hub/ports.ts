@@ -74,6 +74,8 @@ export interface PackHandle {
   digest: string;
   kind: PackKind;
   directory: string;
+  /** Set by `packByDigest` alone, on the content of a version that was withdrawn: what a record was bound to can still be read from it, and it is never run. */
+  withdrawn?: true;
 }
 
 /** A product pack with its validated product.json. */
@@ -87,9 +89,10 @@ export interface PacksPort {
   pack(ref: string): Promise<PackHandle | null>;
   /**
    * The published pack whose content has this digest, whether or not its version is still the one in use: only the version in
-   * use resolves by name, and what a record was bound to is still what that content declares. For reading what a binding
-   * declared (the read types of the system pack a resource was configured with), never for running the pack. Null when the
-   * Hub holds no pack of this digest.
+   * use resolves by name, and what a record was bound to is still what that content declares. A resource that was configured
+   * with a system pack goes on reading through that content after a newer version replaced it, until it is moved or its version
+   * is withdrawn (B04 R[1]); the handle of a withdrawn version has `withdrawn: true`, can be read for what it declared and is
+   * never run. Null when the Hub holds no pack of this digest.
    */
   packByDigest?(digest: string): Promise<PackHandle | null>;
   /** The latest published product pack that declares this name (case-insensitive, any of its names). */

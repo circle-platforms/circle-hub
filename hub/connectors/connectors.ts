@@ -176,11 +176,24 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
     },
   });
 
-  /** The profile of the exact pack version a resource binds; other published content under that version is not used. */
+  /**
+   * The profile of the exact pack content a resource binds; other published content under that version is not used. Only the
+   * version in use resolves by name. When a newer one has replaced the version the resource names, the resource goes on reading
+   * through the content it was configured with, found by its digest, until it is moved or that version is withdrawn (B04 R[1]).
+   */
   async function loadBound(state: ResourceState): Promise<LoadedProfile> {
-    const loaded = await profiles.load(state.resource.system_pack);
-    if (loaded.pack.digest !== state.resource.system_pack_digest) {
-      throw new ConnectorError('PACK_UNAVAILABLE', `系统包 ${state.resource.system_pack} 现在的内容与资源配置绑定的不同；需要管理员重新配置`, { detail: { pack: state.resource.system_pack } });
+    const { system_pack: ref, system_pack_digest: digest } = state.resource;
+    let loaded: LoadedProfile;
+    try {
+      loaded = await profiles.load(ref);
+    } catch (error) {
+      if (!(error instanceof ConnectorError) || error.code !== 'PACK_UNAVAILABLE') throw error;
+      const replaced = await profiles.loadByDigest(digest);
+      if (replaced === null) throw error;
+      return replaced;
+    }
+    if (loaded.pack.digest !== digest) {
+      throw new ConnectorError('PACK_UNAVAILABLE', `系统包 ${ref} 现在的内容与资源配置绑定的不同；需要管理员重新配置`, { detail: { pack: ref } });
     }
     return loaded;
   }

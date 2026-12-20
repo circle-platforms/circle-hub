@@ -81,8 +81,8 @@ projection (`project`); `max_requests` (default 50, at most 1000) and `max_bytes
 ## How a read works
 
 1. **Resolution.** `reader.read('system:type:key[@revision]', ctx)` finds the enabled resources whose system pack (the exact
-   version and digest the configuration binds, loaded through `PacksPort`, kind `system`, validated) declares the type: none
-   or several is a failure; one is used.
+   version and digest the configuration binds, loaded through `PacksPort`, kind `system`, validated; by name while that version
+   is the one in use, by its digest after a newer one replaced it) declares the type: none or several is a failure; one is used.
 2. **Planning.** The planner gets `{round, external, args, settings, responses, reads}` (`settings` are the resource's
    non-secret deployment values; responses carry status, media type, size, digest, ETag, `json` or `text`, the parser model,
    and the route-space path, never a URL, a header or a credential). It answers `{requests, reads?, done, original?}`; a
@@ -170,6 +170,11 @@ enabling grants the last definition again. Only admins decide (the account is re
 - **Exact pack binding (B04 R[1]).** `addResource` resolves `system_pack: 'id'` to the version published now and records
   that version and its digest; reads use exactly that content (another digest under that version is not used:
   PACK_UNAVAILABLE). A newer version takes effect only through `updateResource` (`system_pack: 'id'` binds the latest then).
+  Only the version in use resolves by name. After a newer one replaced the version a resource names, the resource goes on
+  reading through the content of its own digest until it is moved or that version is withdrawn (B04 R[1]): `loadBound`
+  asks `ProfileCache.loadByDigest` (`PacksPort.packByDigest`; a withdrawn version's handle has `withdrawn` and is unavailable, as
+  an unpublished one is) when the name no longer resolves, and the read manifest names the version it ran through. Adding,
+  updating and enabling still resolve by name, so a disabled resource on a replaced version is updated first (below).
 - **Updates:** named material is never deleted when a definition reference or digest rule changes; another definition may need it. Legacy entries removed from a definition are deleted after the new decision commits. Administrator-approved destination changes follow the current definition without resetting material; explicit migration writes named material to the independent vault and records the configuration audit. Comparison uses the credential wire rule; a matching legacy digest preserves an existing plain named value for other definitions. Migration also enforces current/previous retention. A post-commit cleanup failure is reported as committed, with the exact repeat-update action; repeating it clears the unused legacy entry without creating another secret version.
 - `resetLogin(by,id)` resets the shared credential-version stop and the per-resource session; failure to remove a session is reported to the administrator without a path.
 - The retired `setCredential(s)` API is removed. Synthetic fixtures use `testing/credentials.ts`, which explicitly creates names and writes them through records' named-secret API. Named-secret commands may run before any definition exists; definitions bind by name when configured.
@@ -303,8 +308,8 @@ The named-variable sections above supersede older review notes below that mentio
   the object again stores a new readable record. The registry ignores the `resource_config` acceptances recorded
   before (`scan:<sha256>`): only objects that are resource ids are resources.
 - Envelope codes are compared by their text (`1000` and `"1000"` match).
-- The profile cache keeps a pack reference for 5 s; call `connectors.refresh()` after a withdrawal to see it at once (a new
-  publication changes nothing until an admin binds it). The resource list is cached for 5 s (`resourceCacheMs`).
+- The profile cache keeps a pack reference, and the handle of a content digest, for 5 s; call `connectors.refresh()` after a
+  withdrawal to see it at once (a new publication changes nothing until an admin binds it). The resource list is cached for 5 s (`resourceCacheMs`).
 - Two resources of different system packs log in separately even when they share an account (each keeps its own token and
   stop), so a wrong shared password is tried once per resource before both stop.
 - A login timeout shorter than the connection timeout of the runtime (10 s) makes an unreachable host look like a lost

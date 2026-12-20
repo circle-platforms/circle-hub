@@ -85,6 +85,7 @@ function storyOver(world: World): StoryHub {
       if (found === undefined) throw new Error('Hub 里没有叫 ' + name + ' 的业务系统');
       return found.id;
     },
+    later: () => hub.hub.connectors.refresh(),
     close: () => world.close(),
   };
 }
