@@ -72,7 +72,7 @@
       },
       "response": "json",
       "envelope": true,
-      "max_bytes": 33554432,
+      "max_bytes": 134217728,
       "timeout_ms": 60000,
       "read": true,
       "description": "一份脑图文档：data 是再编码一次的 KityMinder JSON 字符串"

@@ -37,7 +37,7 @@
       },
       "response": "xml",
       "parse": "xml@1",
-      "max_bytes": 33554432,
+      "max_bytes": 134217728,
       "timeout_ms": 60000,
       "read": true,
       "description": "读取目录修订号"
@@ -64,7 +64,7 @@
       },
       "response": "xml",
       "parse": "xml@1",
-      "max_bytes": 33554432,
+      "max_bytes": 134217728,
       "timeout_ms": 60000,
       "read": true,
       "description": "按修订号列出目录"
@@ -93,7 +93,7 @@
         ".md": "text/markdown",
         ".txt": "text/plain"
       },
-      "max_bytes": 33554432,
+      "max_bytes": 134217728,
       "timeout_ms": 60000,
       "read": true,
       "description": "按修订号读取文件"
