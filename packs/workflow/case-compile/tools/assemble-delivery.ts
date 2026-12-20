@@ -11,7 +11,7 @@ import { authoredWords, citedStatements, planOriginal } from '../functions/rewor
 import { checkReturnsFormat } from '../functions/returns-format.ts';
 import { generateWorkbookSet, GENERATOR } from '../functions/generate.ts';
 import { volumeOrder, type MovedCase } from '../functions/channels.ts';
-import { deliveryEvidence, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, deviceOutputs, JUDGE_LINES, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, planDisclosuresOf, rewriteCounts, neverReachedBed, parseSuccessors, reportableProse, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type ConflictGround, type Dispatch, type JobRow, type MissingFact, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
+import { deliveryEvidence, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, deviceOutputs, JUDGE_LINES, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, planDisclosuresOf, rewriteCounts, neverReachedBed, parseSuccessors, reportableProse, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, WRITTEN_REPORT_FILES, keptInputBytes, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type ConflictGround, type Dispatch, type JobRow, type MissingFact, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
 import { DELIVERY_PREFIX, NOTES_DIRECTORY, deliveredRoundDirectories, roundReturns, roundRows, rowsOfRound, type CaseView, type StateView } from '../functions/round-position.ts';
 import { canonicalJson } from '../functions/canonical-json.ts';
 import { HubReplyError, RUN_ID, sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
@@ -25,22 +25,24 @@ import { parsedPlanFile } from './submit-plans.ts';
 import { givenBookingOf, hubTools, NotReady, openedBooking, refusalWords, releaseBooking, type GivenBooking } from './open-compile.ts';
 import { bookingJson, bookingLines, bookingNext, bookingsToSettle, carryOut, decide, inventoryOrDefault, recordReleased, releasedBookings, requireInventories } from '../functions/booking.ts';
 
-const OPTIONS = { hub: true, runs: true, notes: false, state: false, returns: false, out: true, open: true, recompose: false, name: false, 'keep-booking': false, 'release-booking': false, booking: false, 'booking-acquired': false } as const;
-const BOOKING_OPTIONS = '；预订另有可选的 --keep-booking yes（保留）和 --release-booking yes（释放），不能一起写；--booking 写这次启动给的预订，--booking-acquired yes 说它是这次启动自己预订的：它不是 --open 的创建运行记录里的那份时，记录里的那份（编译实际测试执行用的）和它都要处理，各按谁预订的来释放，保留和释放的要求对两份都算';
+const OPTIONS = { hub: true, runs: true, notes: false, state: false, returns: false, out: true, open: true, recompose: false, name: false, 'keep-input': false, 'keep-booking': false, 'release-booking': false, booking: false, 'booking-acquired': false } as const;
+export const BOOKING_OPTIONS = '；预订另有可选的 --keep-booking yes（保留）和 --release-booking yes（释放），不能一起写；--booking 写这次启动给的预订，--booking-acquired yes 说它是这次启动自己预订的：它不是 --open 的创建运行记录里的那份时，记录里的那份（编译实际测试执行用的）和它都要处理，各按谁预订的来释放，保留和释放的要求对两份都算';
+const OPTION_NOTES = `${BOOKING_OPTIONS}；--keep-input yes（可选）在交付目录里另存这次交付用的报告输入 delivery-input.json`;
 function options(argv: string[]): Record<string, string> {
   const values: Record<string, string> = {};
   for (let i = 0; i < argv.length; i += 2) {
     const key = argv[i]?.startsWith('--') ? argv[i].slice(2) : '';
-    if (!Object.hasOwn(OPTIONS, key) || !argv[i + 1] || Object.hasOwn(values, key)) failExit('invalid_parameters', `参数写法：--hub --runs --notes --out --open 必填，--recompose --name 可选，每个只写一次${BOOKING_OPTIONS}`, '请使用 --hub、--runs、--notes、--out 和 --open 的合法写法重试', { exitCode: SYSEXITS.EX_USAGE });
+    if (!Object.hasOwn(OPTIONS, key) || !argv[i + 1] || Object.hasOwn(values, key)) failExit('invalid_parameters', `参数写法：--hub --runs --notes --out --open 必填，--recompose --name 可选，每个只写一次${OPTION_NOTES}`, '请使用 --hub、--runs、--notes、--out 和 --open 的合法写法重试', { exitCode: SYSEXITS.EX_USAGE });
     values[key] = argv[i + 1];
   }
   const missing = Object.entries(OPTIONS).filter(([key, required]) => required && !values[key]).map(([key]) => '--' + key);
   if (!values.notes && !values.state) missing.push('--notes');
   if (missing.length) {
-    failExit('invalid_parameters', `缺少参数：${missing.join('、')}${missing.includes('--notes') ? '（--notes 为模型手写的说明 JSON 文件路径）' : ''}${missing.includes('--open') ? '（--open 为这一轮用的创建运行记录，pipeline.json 的 open）' : ''}。参数写法：--hub --runs --notes --out --open 必填，--recompose --name 可选，每个只写一次${BOOKING_OPTIONS}`, '请使用 --hub、--runs、--notes、--out 和 --open 的合法写法重试', { exitCode: SYSEXITS.EX_USAGE });
+    failExit('invalid_parameters', `缺少参数：${missing.join('、')}${missing.includes('--notes') ? '（--notes 为模型手写的说明 JSON 文件路径）' : ''}${missing.includes('--open') ? '（--open 为这一轮用的创建运行记录，pipeline.json 的 open）' : ''}。参数写法：--hub --runs --notes --out --open 必填，--recompose --name 可选，每个只写一次${OPTION_NOTES}`, '请使用 --hub、--runs、--notes、--out 和 --open 的合法写法重试', { exitCode: SYSEXITS.EX_USAGE });
   }
   if (values['keep-booking'] !== undefined && values['release-booking'] !== undefined) failExit('invalid_parameters', '--keep-booking 和 --release-booking 不能一起写：一个要保留预订，一个要释放它', '只写其中一个后重试', { exitCode: SYSEXITS.EX_USAGE });
   for (const key of ['keep-booking', 'release-booking']) if (values[key] !== undefined && values[key] !== 'yes') failExit('invalid_parameters', `--${key} 只能写 yes`, `要${key === 'keep-booking' ? '保留' : '释放'}预订就写 --${key} yes，不要就不写这个选项`, { exitCode: SYSEXITS.EX_USAGE });
+  if (values['keep-input'] !== undefined && values['keep-input'] !== 'yes') failExit('invalid_parameters', '--keep-input 只能写 yes', '要在交付目录里留下报告输入（delivery-input.json）就写 --keep-input yes，不要就不写这个选项', { exitCode: SYSEXITS.EX_USAGE });
   givenBooking(values);
   return values;
 }
@@ -136,7 +138,7 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
   return { notes: { cases: Object.fromEntries(candidates.map((row) => [row.autoid, row.note])) }, accepted, undelivered: candidates.map((row) => ({ autoid: row.autoid, source: row.source })) };
 }
 const json = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + '\n');
-function hubDocument(bytes: Uint8Array): unknown {
+export function hubDocument(bytes: Uint8Array): unknown {
   try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); }
   catch { failCall('temporarily_unavailable', 'Hub 元数据不是完整的 UTF-8 JSON，尚未据此生成结论', '请维护者恢复原运行完整的元数据后重试'); }
 }
@@ -188,7 +190,7 @@ export function replyText(out: string, files: string[], cases: CaseOutcome[], in
     resultLine(input),
     ...(input.judge ? [JUDGE_LINES[input.judge]] : []),
     ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
-    ...(files.includes('case.xlsx') ? files.filter(name => /^case(?:-[0-9]+)?\.xlsx$/.test(name)).map(name => `自动化用例 Excel：${at(name)}`) : ['没有生成成功的用例，没有自动化用例 Excel。']),
+    ...(files.includes('case.xlsx') ? [...files.filter(name => /^case(?:-[0-9]+)?\.xlsx$/.test(name)).map(name => `自动化用例 Excel：${at(name)}`), ...(input.composedHead ? [input.composedHead[0]] : [])] : ['没有生成成功的用例，没有自动化用例 Excel。']),
     ...(others.length ? ['', `失败的 ${others.length} 条：`, ...others.map((outcome) => `- ${caseConclusion(input, outcome, 'cause')}`), ''] : []),
     ...(drafted.length ? [`生成成功的用例里有 ${drafted.length} 条含模型拟定的检查点（共 ${drafted.reduce((sum, count) => sum + count, 0)} 处），建议复核，逐项见交付报告。`] : []),
     ...(rewritten.cases ? [`有 ${rewritten.cases} 条用例含模型改写的步骤（共 ${rewritten.steps} 处），未经作者确认，建议复核，逐项见交付报告。`] : []),
@@ -270,7 +272,7 @@ async function repeatedDelivery(out: string, dispatches: readonly Dispatch[], st
   return null;
 }
 
-const RELEASE_TIMEOUT_MS = 60_000;
+export const RELEASE_TIMEOUT_MS = 60_000;
 
 export async function main(argv: string[], readToken: () => Promise<string> = readTokenFromStdin, now: () => Date = () => new Date(), retry?: RetryControl): Promise<number> {
   let outDirectory: string | undefined;
@@ -736,7 +738,9 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       : undefined;
     const repeats = await repeatedDelivery(args.out, dispatches, started);
     const input: ReportInput = { judge, ...(repeats ? { repeats } : {}), ...(Object.keys(userRulings).length?{userRulings}:{}),...(Object.keys(checkpoints).length?{checkpoints}:{}),...(Object.keys(rewrites).length ? { rewrites } : {}),...(Object.keys(replaced).length ? { replacements: replaced } : {}),...(Object.keys(claimed).length ? { claims: claimed } : {}),...(Object.keys(unmet).length ? { unmet } : {}),...(clarificationBatch ? { clarificationBatch } : {}),unsent, name: args.name ?? basename(resolve(args.out)), generatedAt: localMinute(now()), build: typeof lastPlan.build === 'string' ? lastPlan.build : null, assembly, notes, originals, excluded, files: { pass: passFile, unsuccessful: unsuccessfulFile }, logs, passAudit: { markers: markerCount, read, downgraded: hits.size, wordless }, placedLast: { pass: passLast, unsuccessful: unsuccessfulLast }, ...(scopeSummary ? { scope: scopeSummary } : {}) };
-    input.artifacts = [...outputs.map(output => output.name), ...Object.values(REPORT_FILES)];
+    // delivery-input.json is the report input as it is now, with the artifacts it will be listed with: a final step over several scopes reads it back (assemble-scopes.ts).
+    input.artifacts = [...outputs.map(output => output.name), ...WRITTEN_REPORT_FILES, ...(args['keep-input'] === undefined ? [] : [REPORT_FILES.input])];
+    const keptInput = args['keep-input'] === undefined ? null : keptInputBytes(input);
     outputs.push(
       { name: REPORT_FILES.report, bytes: Buffer.from(deliveryReport(input)) },
       { name: REPORT_FILES.unsuccessful, bytes: Buffer.from(unsuccessfulReport(input)) },
@@ -761,6 +765,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       pass_volume: volumes.length > 1 ? { workbooks: verifiedWorkbooks, runs: volumes.map(d => d.run), items: acceptedItems } : assembly.pass ? { file: 'case.xlsx', sha256: passFile!.sha256, run: assembly.pass.run, job: assembly.pass.job, plan_run: assembly.pass.plan_run, items: acceptedItems, ...(passLast.length ? { moved_tail: passLast } : {}) } : null,
       unsuccessful_volume: assembly.unsuccessful ? { ...(unsuccessfulFile ? {file:'unsuccessful_cases.xlsx',sha256:unsuccessfulFile.sha256} : {}), items: assembly.unsuccessful.items.map((autoid) => ({ autoid, plan_run: assembly.unsuccessful!.sources[autoid].plan_run, run: assembly.unsuccessful!.sources[autoid].run })), dispatched: false, ...(unsuccessfulLast.length ? { moved_tail: unsuccessfulLast } : {}) } : null,
       ...(clarificationBatch ? { clarification_batch: clarificationBatch } : {}),
+      ...(keptInput === null ? {} : { input: { file: REPORT_FILES.input, sha256: sha256(keptInput) } }),
       hints,
       incomplete: hints.length > 0,
       closings: Object.fromEntries((Object.keys(CLOSING) as Array<keyof typeof CLOSING>).map((closing) => [closing, assembly.cases.filter((c) => c.closing === closing).length])),
@@ -768,6 +773,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       cases: assembly.cases.map((c) => ({ autoid: c.autoid, title: originals[c.autoid]?.title ?? null, status: c.status, label: STATUS[c.status], verdict: caseVerdict(c), disposition: caseDisposition(c), anomaly_classification: caseAnomalyClassification(c, notes), ...(c.closing ? { closing: c.closing, closing_label: CLOSING[c.closing], rounds: c.rounds } : {}), ...(c.missing ? { missing: c.missing } : {}), ...(c.basis ? { basis: c.basis } : {}), ...(notes.cases[c.autoid] ? { model_claims: { ...notes.cases[c.autoid], ...(!c.history.length ? { round: undefined } : {}) } } : {}), ...(c.pending?.length ? { pending: c.pending, reenter: true } : {}), ...(c.not_executed?.length ? { not_executed: c.not_executed } : {}), ...(c.conflict ? { conflict: c.conflict } : {}), ...(c.unsupported ? { unsupported: c.unsupported } : {}), ...(userRulings[c.autoid]?.length?{user_rulings:userRulings[c.autoid]}:{}),...(checkpoints[c.autoid]?.length?{model_checkpoints:checkpoints[c.autoid]}:{}), ...(rewrites[c.autoid]?.length ? { model_rewrites: rewrites[c.autoid] } : {}), ...(replaced[c.autoid]?.length ? { address_replacements: replaced[c.autoid] } : {}), ...(claimed[c.autoid]?.length ? { address_claims: claimed[c.autoid] } : {}), ...(unmet[c.autoid]?.length ? { unmet_preconditions: unmet[c.autoid] } : {}), dispatches: c.history.map((h) => ({ run: h.run, job: h.job, verdict: h.verdict, reported_verdict: h.reported_verdict ?? h.verdict, label: terminalLabel(h.verdict), ...(h.report_check ? { report_check: h.report_check } : {}), ...(h.audit ? { audit: h.audit } : {}), ...(h.qualifier ? { qualifier: h.qualifier } : {}), ...(h.accepted_as_fact === undefined ? {} : { accepted_as_fact: h.accepted_as_fact }), ...(h.missing_facts ? { missing_facts: h.missing_facts } : {}), ...(h.missing_fact ? { missing_fact: h.missing_fact } : {}), ...(h.next_action ? { next_action: h.next_action } : {}) })) })),
     };
     outputs.push({ name: REPORT_FILES.summary, bytes: json(summary) });
+    if (keptInput !== null) outputs.push({ name: REPORT_FILES.input, bytes: keptInput });
 
     // What the flow state already records as released is not asked of the Hub again; what is still to be released needs its inventory before anything is written.
     const decisions = bookings.length && !hints.length ? decide(bookings, { keep: args['keep-booking'] !== undefined, release: args['release-booking'] !== undefined }, await releasedBookings(args.state)) : [];

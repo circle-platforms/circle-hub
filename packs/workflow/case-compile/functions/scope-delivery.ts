@@ -22,16 +22,14 @@
 // none of those errors is recorded from a real compile, because the final step has not run on one.
 import { volumeOrder, type MovedCase } from './channels.ts';
 import {
-  REPORT_FILES, STATUS, caseAnomalyClassification, caseDisposition, caseVerdict,
+  CLOSING, JUDGE_LINES, REPORT_FILES, STATUS, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict,
   type Assembly, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type Dispatch, type JudgeMode, type Original, type OutOfScopeCase,
   type ReportInput, type ScopeSummary, type Status,
 } from './delivery.ts';
-import { generateWorkbookSet, type GenerationInput } from './generate.ts';
+import { GENERATOR, generateWorkbookSet, type GenerationInput } from './generate.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { failCall, isRecord } from './text.ts';
 
-/** The name delivery-input.json will have as REPORT_FILES.input (assemble-delivery.ts --keep-input yes). */
-const INPUT_NAME = 'delivery-input.json';
 /** The workbook names the delivery of a scope holds: case.xlsx, or for several workbooks case-1.xlsx and so on with the last one case.xlsx (assemble-delivery.ts names them). */
 const WORKBOOK_NAME = /^case(?:-[1-9][0-9]*)?\.xlsx$/;
 export const relativePath = (...parts: string[]): string => parts.filter((part) => part !== '').join('/');
@@ -61,6 +59,8 @@ export interface ScopeReceipt {
   /** The cases placed last in the one workbook of a delivery of one workbook (pass_volume.moved_tail); a delivery of several does not record them. */
   passMoved: MovedCase[];
   unsuccessful: UnsuccessfulReceipt | null;
+  /** The report input the delivery kept (delivery-input.json) and its digest, which the delivery wrote into delivery.json; null for a delivery that did not keep it. */
+  input: { file: string; sha256: string } | null;
   progress: Progress;
   passAudit: PassAuditRecord;
   addedRuns: string[];
@@ -114,17 +114,19 @@ export function readScopeReceipt(value: unknown, ref: ScopeRef): ScopeReceipt {
       ...(Array.isArray(lost.moved_tail) ? { moved_tail: lost.moved_tail as MovedCase[] } : {}),
     };
   }
+  const kept = value.input;
+  if (kept !== undefined && (!isRecord(kept) || kept.file !== REPORT_FILES.input || typeof kept.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(kept.sha256))) return bad('里的 input 不是报告输入的文件名和摘要');
   const progress = Object.fromEntries(PROGRESS.map((key) => [key, isRecord(value.progress) && natural(value.progress[key]) ? value.progress[key] : 0])) as Progress;
   const audit = isRecord(value.pass_audit) ? value.pass_audit : {};
   const passAudit: PassAuditRecord = { markers: natural(audit.markers) ? audit.markers : null, read: natural(audit.read) ? audit.read : 0, downgraded: Array.isArray(audit.downgraded) ? audit.downgraded.filter(isRecord) : [], wordless: natural(audit.wordless) ? audit.wordless : 0 };
   return {
-    ref, totals: value.totals as unknown as Assembly['totals'], cases, dispatches: value.dispatches as ReceiptDispatch[], parts, passMoved: isRecord(volume) && Array.isArray(volume.moved_tail) ? volume.moved_tail as MovedCase[] : [], unsuccessful, progress, passAudit,
+    ref, totals: value.totals as unknown as Assembly['totals'], cases, dispatches: value.dispatches as ReceiptDispatch[], parts, passMoved: isRecord(volume) && Array.isArray(volume.moved_tail) ? volume.moved_tail as MovedCase[] : [], unsuccessful, input: kept === undefined ? null : { file: REPORT_FILES.input, sha256: (kept as { sha256: string }).sha256 }, progress, passAudit,
     addedRuns: strings(value.added_runs) ? [...value.added_runs] : [], unsentRuns: Array.isArray(value.unsent_runs) ? [...value.unsent_runs] : [],
   };
 }
 
 /** The delivery-input.json of a delivered scope: the report input that scope's delivery was made from. */
-export function readScopeInput(value: unknown, ref: ScopeRef, name: string = INPUT_NAME): ReportInput {
+export function readScopeInput(value: unknown, ref: ScopeRef, name: string = REPORT_FILES.input): ReportInput {
   const file = relativePath(ref.directory, ref.delivery, name);
   const bad = (what: string): never => failCall('invalid_parameters', `编译范围 ${ref.scope} 的 ${file} ${what}`, '重新交付这个编译范围，或把这份文件恢复成交付时的样子', { path: file });
   // Catches: a file that is not a report input, which would stop the final step with a TypeError instead of naming the scope.
@@ -261,10 +263,7 @@ export interface MergeArguments {
   placed: { pass?: readonly MovedCase[]; unsuccessful: readonly MovedCase[] };
   composedHead?: string[];
 }
-type Claims = Record<string, Array<{ case: string; bed: string }>>;
-/** The fields of ReportInput, and the ones that lines not merged yet add (claims: the address-claims line; composedHead: the lines of compositionLines). */
-type PlannedInput = ReportInput & { claims?: Claims; composedHead?: string[] };
-type Field = keyof PlannedInput;
+type Field = keyof ReportInput;
 
 const isDelivered = (scope: DeliveredScope | UnwrittenScope): scope is DeliveredScope => 'input' in scope;
 const tally = (cases: readonly CaseOutcome[], status: Status): number => cases.filter((outcome) => outcome.status === status).length;
@@ -306,7 +305,7 @@ interface Context {
  * One rule for each field of the report input. It is a record over the keys of the type, so a field added to ReportInput does not compile until it is decided
  * here how the values of the scopes become one: a field that was forgotten would be dropped from the final report without a word.
  */
-const RULES: { [K in Field]-?: (context: Context) => PlannedInput[K] } = {
+const RULES: { [K in Field]-?: (context: Context) => ReportInput[K] } = {
   name: (c) => c.args.name,
   generatedAt: (c) => c.args.generatedAt,
   build: (c) => c.args.build,
@@ -331,7 +330,7 @@ const RULES: { [K in Field]-?: (context: Context) => PlannedInput[K] } = {
   checkpoints: (c) => unionPer(c.inputs, (input) => input.checkpoints),
   rewrites: (c) => unionPer(c.inputs, (input) => input.rewrites),
   replacements: (c) => unionPer(c.inputs, (input) => input.replacements),
-  claims: (c) => unionPer(c.inputs, (input) => (input as PlannedInput).claims),
+  claims: (c) => unionPer(c.inputs, (input) => input.claims),
   unmet: (c) => unionPer(c.inputs, (input) => input.unmet),
   clarificationBatch: (c) => {
     const place = new Map(c.args.selection.cases.map((id, at) => [id, at] as const));
@@ -495,4 +494,55 @@ export function finalCases(input: ReportInput, receipts: readonly ScopeReceipt[]
     // (mergeReportInputs): the report would say the 2nd where delivery.json says 1.
     return outcome.not_executed?.length ? { ...own, not_executed: outcome.not_executed } : own;
   });
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------
+// 7. The scope the final report names, and the delivery.json of the final delivery
+// ---------------------------------------------------------------------------------------------------------------------------------------------
+
+/** The scope the final report names: the words of the member's scope file, or, without one, the whole selection said plainly. */
+export const selectionWords = (index: { words?: string; cases: readonly string[]; scopes: readonly unknown[] }): string =>
+  index.words ?? `所选的 ${index.cases.length} 条测试用例，按脑图顺序分成 ${index.scopes.length} 个编译范围`;
+
+/** One scope as the final delivery.json lists it: where its delivery is and the digests of the two files read from it. No delivery: every case of the scope ended without a written plan. */
+export interface ScopeListing { scope: number; cases: readonly string[]; delivery: string | null; sha256: string | null; input_sha256: string | null; reasons?: readonly string[] }
+
+/**
+ * The delivery.json of the final delivery (case-delivery@1, with the fields `scopes`, `pass_volume.composed_of` and `executed_as_whole` that a delivery of one scope does
+ * not have). Totals, progress, dispatches and cases come from the scopes' own receipts and the one report input, not from anything counted here: a case is in the
+ * totals once, with the status the report gives it. hints is empty and incomplete false because the final step is made only from deliveries that were finished.
+ */
+export function finalSummary(args: { input: ReportInput; judge: JudgeMode; generatedAt: string; receipts: readonly ScopeReceipt[]; scopes: readonly ScopeListing[]; choice: PassVolumeChoice; written: UnsuccessfulFile | null }): Record<string, unknown> {
+  const { input, receipts, scopes, choice, written } = args;
+  // mergeReportInputs always gives the report input its scope: the whole selection.
+  const scope = input.scope!;
+  const scopeOf = new Map(scopes.flatMap((row) => row.cases.map((autoid) => [autoid, row.scope] as const)));
+  const moved = choice.kind === 'single' ? receipts.find((receipt) => receipt.ref.scope === choice.part.part.scope)?.passMoved ?? [] : [];
+  return {
+    schema: 'case-delivery@1', generator: GENERATOR, name: input.name, generated_at: args.generatedAt, build: input.build, judge: args.judge, judge_line: JUDGE_LINES[args.judge],
+    totals: input.assembly.totals,
+    progress: sumProgress(receipts, scopes.filter((row) => row.delivery === null).reduce((n, row) => n + row.cases.length, 0)),
+    verdict_summary: assemblyVerdictSummary(input.assembly.cases, input),
+    scope: { source: 'compile_scopes', words: scope.words, cases: scope.cases },
+    in_scope_total: scope.cases.length,
+    out_of_scope_total: scope.outOfScope.length,
+    out_of_scope: scope.outOfScope,
+    scopes: scopes.map((row) => ({
+      scope: row.scope, cases: [...row.cases], delivery: row.delivery, sha256: row.sha256,
+      ...(row.input_sha256 === null ? {} : { input_sha256: row.input_sha256 }),
+      ...(row.delivery === null ? { unwritten: true, reasons: [...(row.reasons ?? [])] } : {}),
+    })),
+    dispatches: finalDispatches(receipts).map((d) => ({ run: d.run, job: d.job, plan_run: d.plan_run, sha256: d.sha256, items: d.items })),
+    added_runs: receipts.flatMap((receipt) => receipt.addedRuns),
+    unsent_runs: receipts.flatMap((receipt) => receipt.unsentRuns),
+    pass_audit: mergedPassAudit(receipts),
+    pass_volume: passVolumeRecord(choice, moved),
+    unsuccessful_volume: unsuccessfulVolumeRecord(input, scopeOf, written),
+    ...(input.clarificationBatch ? { clarification_batch: input.clarificationBatch } : {}),
+    hints: [],
+    incomplete: false,
+    closings: Object.fromEntries((Object.keys(CLOSING) as Array<keyof typeof CLOSING>).map((closing) => [closing, input.assembly.cases.filter((c) => c.closing === closing).length])),
+    artifacts: input.artifacts,
+    cases: finalCases(input, receipts),
+  };
 }

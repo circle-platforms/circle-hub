@@ -509,6 +509,11 @@ export interface ReportInput {
   unmet?: Record<string, string[]>;
   clarificationBatch?: ClarificationBatch;
   repeats?: Repeats;
+  /**
+   * The lines of the head that say how case.xlsx was made when it is put together from several executed workbooks (the final step of a compile cut into
+   * scopes, compositionLines of scope-delivery.ts). They stand in place of the line of a workbook that ran as a whole, which would be untrue of the merged file.
+   */
+  composedHead?: string[];
 }
 const title = (input: ReportInput, autoid: string) => input.originals[autoid]?.title || '标题未知';
 export function closingCounts(cases: CaseOutcome[]): string {
@@ -621,7 +626,7 @@ function head(input: ReportInput): string[] {
     ...(input.scope ? [`本次范围：${input.scope.words}`] : []),
     ...(input.judge ? [JUDGE_LINES[input.judge]] : []),
     ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
-    pass && input.files.pass ? (passRuns && passRuns.length > 1 ? `共 ${passCount} 条测试用例。交付的 ${passRuns.length} 份工作簿逐份与测试执行的文件摘要一致。` : `自动化用例 Excel case.xlsx：${passCount} 条测试用例，这份 Excel 已测试执行，全部通过。`) : '没有测试执行通过的自动化用例 Excel。',
+    ...(pass && input.files.pass ? input.composedHead ?? [passRuns && passRuns.length > 1 ? `共 ${passCount} 条测试用例。交付的 ${passRuns.length} 份工作簿逐份与测试执行的文件摘要一致。` : `自动化用例 Excel case.xlsx：${passCount} 条测试用例，这份 Excel 已测试执行，全部通过。`] : ['没有测试执行通过的自动化用例 Excel。']),
     unsuccessful && input.files.unsuccessful ? `自动化用例 Excel unsuccessful_cases.xlsx：${unsuccessful.items.length} 条未通过或没有得出结论的测试用例，各用最后一次写好的自动化用例；这些写法是否执行过见逐条记录，这份 Excel 未经测试执行。` : '没有其他自动化用例 Excel。',
   ];
   if (input.build) lines.push(`构建 ${input.build}。`);
@@ -691,7 +696,14 @@ export function closingHints(cases: CaseOutcome[], notes: Notes, unsent: readonl
   });
 }
 
-export const REPORT_FILES = { report: 'delivery_report.md', unsuccessful: 'unsuccessful_cases.md', summary: 'delivery.json', junit: 'junit.xml' } as const;
+export const REPORT_FILES = { report: 'delivery_report.md', unsuccessful: 'unsuccessful_cases.md', summary: 'delivery.json', junit: 'junit.xml', input: 'delivery-input.json' } as const;
+/**
+ * The report files every delivery writes. delivery-input.json, the report input the delivery was made from, is written only when the delivery is asked to keep it
+ * (assemble-delivery.ts --keep-input yes): the final step of a compile cut into scopes reads it, and no other delivery has a use for it.
+ */
+export const WRITTEN_REPORT_FILES = [REPORT_FILES.report, REPORT_FILES.unsuccessful, REPORT_FILES.summary, REPORT_FILES.junit] as const;
+/** The bytes of delivery-input.json: the report input as the delivery had it, written once so that the digest of what was written can stand beside it in delivery.json. */
+export const keptInputBytes = (input: ReportInput): Uint8Array => Buffer.from(JSON.stringify(input) + '\n');
 
 export function deliveryReport(input: ReportInput): string {
   const lines = [`# 交付报告 — ${input.name}`, `> 生成 ${input.generatedAt}`, '', ...head(input)];
@@ -735,7 +747,7 @@ export function deliveryReport(input: ReportInput): string {
       lines.push(`- 测试用例 ${omitted.autoid} ${omitted.title || '标题未知'}`);
     }
   }
-  const names = input.artifacts ?? [...(input.files.pass ? ['case.xlsx'] : []), ...(input.files.unsuccessful ? ['unsuccessful_cases.xlsx'] : []), ...Object.values(REPORT_FILES)];
+  const names = input.artifacts ?? [...(input.files.pass ? ['case.xlsx'] : []), ...(input.files.unsuccessful ? ['unsuccessful_cases.xlsx'] : []), ...WRITTEN_REPORT_FILES];
   lines.push('', '---', `交付物：${names.join('、')}。`);
   return lines.join('\n') + '\n';
 }

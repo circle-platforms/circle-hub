@@ -13,7 +13,7 @@ import { CONTRACT_DOC, MANIFEST_DOC, PROFILE_DOC } from '../functions/test-suppo
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 import { planRunFixture } from '../testing/plan-run.ts';
 import { satisfiedRecipes } from '../functions/generate-workbook.ts';
-import { lineageKeyOf, main, planDigest, finalNotes } from './assemble-delivery.ts';
+import { lineageKeyOf, main, planDigest, finalNotes, replyText } from './assemble-delivery.ts';
 import { assemble, assemblyVerdictSummary, caseAnomalyClassification, junitXmlReport, readNotes, repeatsLine, timeline } from '../functions/delivery.ts';
 import { ATTRIBUTION, labelOf } from '../functions/generated/vocabulary.ts';
 
@@ -2055,4 +2055,13 @@ test('finalNotes quotes the output of the round that ran a case when the newest 
   } finally {
     process.chdir(cwd);
   }
+});
+
+test('the reply puts the first line of a composed head under the path of case.xlsx, and says nothing more of one that ran as a whole', () => {
+  const cases = [{ autoid: CASES[0], status: 'accepted' as const, history: [] }];
+  const input = { name: 'delivery-final', generatedAt: '2026-12-20 12:00', build: null, assembly: { cases, pass: null, unsuccessful: null, totals: { cases: 1, accepted: 1, failed: 0, unsettled: 0, unrun: 0 } }, notes: { cases: {} }, originals: {}, excluded: [], files: { pass: { sha256: 'a'.repeat(64) }, unsuccessful: null }, logs: {}, composedHead: ['the line that says how case.xlsx was made', 'a later line'] };
+  const lines = replyText('/out', ['case.xlsx', 'delivery_report.md'], cases, input).split('\n');
+  assert.equal(lines[lines.indexOf('自动化用例 Excel：/out/case.xlsx') + 1], 'the line that says how case.xlsx was made');
+  assert.ok(!lines.includes('a later line'), 'the reply carries the first line only; the rest is in the report');
+  assert.ok(!replyText('/out', ['case.xlsx', 'delivery_report.md'], cases, { ...input, composedHead: undefined }).includes('the line that says how'));
 });

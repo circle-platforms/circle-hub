@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AUTOIDS, recipe } from '../testing/channels.ts';
 import { volumeOrder } from './channels.ts';
-import { deliveryReport, junitXmlReport, unsuccessfulReport, type CaseOutcome, type Dispatch, type ReportInput, type Status } from './delivery.ts';
+import { deliveryReport, junitXmlReport, keptInputBytes, unsuccessfulReport, type CaseOutcome, type Dispatch, type ReportInput, type Status } from './delivery.ts';
 import { GenerationError, generateWorkbookSet, type GenerationInput } from './generate.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import {
-  MERGED_FIELDS, choosePassVolume, compositionLines, compositionOf, finalCases, finalDispatches, isManaged,
+  MERGED_FIELDS, choosePassVolume, compositionLines, compositionOf, finalCases, finalDispatches, finalSummary, isManaged,
   mergeReportInputs, mergedPassAudit, partProblems, passVolumeRecord, planMergedVolume, planUnsuccessfulVolume, readScopeInput, readScopeReceipt,
-  refusePart, sumProgress, unsuccessfulVolumeRecord, unwrittenNote, type ExecutedPart,
+  refusePart, selectionWords, sumProgress, unsuccessfulVolumeRecord, unwrittenNote, type ExecutedPart,
   type PartRecipes, type PassVolumeChoice, type ScopeRef, type VerifiedPart,
 } from './scope-delivery.ts';
 import { CallFailure } from './text.ts';
@@ -177,7 +177,7 @@ test('the unsuccessful volume is the last written case of each scope, in the ord
 // ---------------------------------------------------------------------------------------------------------------------------------------------
 const history = (ordinal: number, verdict: string, k: number): CaseOutcome['history'][number] => ({ ordinal, run: RUN(k), job: HEX(String(k)), verdict });
 const outcomeOf = (autoid: string, status: Status, rows: CaseOutcome['history'], extra: Partial<CaseOutcome> = {}): CaseOutcome => ({ autoid, status, history: rows, ...extra });
-type Input = ReportInput & { claims?: Record<string, Array<{ case: string; bed: string }>>; composedHead?: string[] };
+type Input = ReportInput;
 const PASS = dispatchOf(1, [A]), PASS_C = dispatchOf(3, [C]);
 const rowsOf = (cases: CaseOutcome[]) => ({ cases: cases.length, accepted: cases.filter((c) => c.status === 'accepted').length, failed: cases.filter((c) => c.status === 'failed').length, unsettled: 0, unrun: 0 });
 const titles = Object.fromEntries([A, B, C, D, E, X].map((id) => [id, `T-${id.slice(-2)}`]));
@@ -258,7 +258,7 @@ test('one scope merged alone reads as it did in its own delivery: the same repor
 test('the report input a scope kept is read back as it was, and one that is not a report input is refused with the position of the file', () => {
   const { one } = scenario();
   const ref = { scope: 1, directory: '', delivery: 'delivery-1' };
-  assert.deepEqual(readScopeInput(JSON.parse(JSON.stringify(one)), ref), one);
+  assert.deepEqual(readScopeInput(JSON.parse(Buffer.from(keptInputBytes(one)).toString('utf8')), ref), one, 'what a delivery writes as delivery-input.json is what the final step reads');
   for (const bad of [{ ...one, notes: 3 }, { ...one, assembly: { cases: [{ autoid: A }] } }, { ...one, assembly: { cases: [{ autoid: A, status: 'accepted' }] } }, { ...one, files: undefined }, { ...one, excluded: [1] }, null]) assert.throws(() => readScopeInput(bad, ref), refused('delivery-1/delivery-input.json'));
 });
 
@@ -388,4 +388,63 @@ test('the note of a case that was never written carries the reason the pipeline 
   assert.deepEqual(Object.keys(note).sort(), ['cause', 'judged', 'remedy']);
   for (const text of Object.values(note)) assert.ok(typeof text === 'string' && !/run_[a-z0-9]{26}|src:[0-9a-f]{64}|\n/.test(text));
   assert.notDeepEqual(unwrittenNote(''), unwrittenNote('另一个原因'), 'a reason that was not recorded is not another reason');
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------
+test('the receipt names the report input the scope kept and its digest, or says it kept none', () => {
+  const d = dispatchOf(1, [A]);
+  const kept = { file: 'delivery-input.json', sha256: HEX('a') };
+  assert.deepEqual(readScopeReceipt(receiptOf([d], { input: kept }), REF).input, kept);
+  assert.equal(readScopeReceipt(receiptOf([d]), REF).input, null, 'a delivery made without --keep-input');
+  for (const bad of [{ file: 'delivery_report.md', sha256: HEX('a') }, { file: 'delivery-input.json', sha256: 'abc' }, 'delivery-input.json', null]) assert.throws(() => readScopeReceipt(receiptOf([d], { input: bad }), REF), refused(RECEIPT_PATH));
+});
+
+test('the head of a merged case.xlsx stands in place of the line of a workbook that ran as a whole', () => {
+  const { args } = scenario();
+  const merged = mergeReportInputs(args), plain = { ...merged, composedHead: undefined };
+  const said = deliveryReport(merged), unsaid = deliveryReport(plain);
+  assert.ok(said.includes(args.composedHead[0]));
+  assert.ok(!unsaid.includes(args.composedHead[0]));
+  assert.equal(said.split('\n').length - unsaid.split('\n').length, args.composedHead.length - 1, 'one line of the head is replaced by the composed lines');
+  const none = mergeReportInputs({ ...args, parts: [], files: { pass: null, unsuccessful: null }, composedHead: undefined });
+  assert.ok(!deliveryReport(none).includes(args.composedHead[0]), 'with no case.xlsx there is no line about how it was made');
+});
+
+test('the scope the final report names is the words of the scope file, or the whole selection said with its counts', () => {
+  const index = { cases: [A, B, C], scopes: [1, 2] };
+  assert.equal(selectionWords({ ...index, words: 'the words of the member' }), 'the words of the member');
+  const said = selectionWords(index);
+  assert.ok(said.includes('3') && said.includes('2'));
+});
+
+test('delivery.json of the final delivery lists its scopes and says the merged file did not run as a whole; nothing in it is counted again', () => {
+  const { args, reason } = scenario();
+  const first = executed(1, 11, [[A, [SHOW]]]), second = executed(2, 12, [[C, [SHOW]]], 'compile-scopes/2');
+  const choice: PassVolumeChoice = { kind: 'merged', parts: [first.verified, second.verified], merged: planMergedVolume([first, second], [A, C]) };
+  const input = mergeReportInputs({ ...args, parts: [first.verified.dispatch, second.verified.dispatch], composedHead: compositionLines(compositionOf(choice)!) });
+  const receipts = [
+    readScopeReceipt(receiptOf([first.verified.dispatch], { cases: [{ autoid: A, status: 'accepted' }, { autoid: B, status: 'failed' }] }), { scope: 1, directory: '', delivery: 'delivery-1' }),
+    readScopeReceipt(receiptOf([second.verified.dispatch], { cases: [{ autoid: C, status: 'accepted' }, { autoid: D, status: 'failed' }] }), REF),
+  ];
+  const scopes = [
+    { scope: 1, cases: [A, B], delivery: 'delivery-1', sha256: HEX('1'), input_sha256: HEX('2') },
+    { scope: 2, cases: [C, D], delivery: 'compile-scopes/2/delivery-1', sha256: HEX('3'), input_sha256: HEX('4') },
+    { scope: 3, cases: [E], delivery: null, sha256: null, input_sha256: null, reasons: [reason] },
+  ];
+  const summary = finalSummary({ input, judge: 'plumb', generatedAt: '2026-12-20T03:00:00.000Z', receipts, scopes, choice, written: null }) as Record<string, any>;
+  assert.equal(summary.schema, 'case-delivery@1');
+  assert.deepEqual([summary.hints, summary.incomplete], [[], false]);
+  assert.deepEqual(summary.totals, input.assembly.totals, 'the totals are the report\'s, counted once over the whole selection');
+  assert.deepEqual(summary.scopes.map((row: { scope: number; delivery: string | null; unwritten?: true }) => [row.scope, row.delivery, row.unwritten]), [[1, 'delivery-1', undefined], [2, 'compile-scopes/2/delivery-1', undefined], [3, null, true]]);
+  assert.equal(summary.scopes[2].reasons.length, 1);
+  assert.equal(summary.scopes[0].input_sha256, HEX('2'));
+  assert.equal('input_sha256' in summary.scopes[2], false);
+  assert.deepEqual(summary.dispatches.map((d: { run: string }) => d.run), [first.verified.dispatch.run, second.verified.dispatch.run], 'the test executions of the scopes, one scope after the other');
+  assert.equal(summary.pass_volume.executed_as_whole, false);
+  assert.equal(summary.pass_volume.composed_of.length, 2);
+  assert.equal(summary.in_scope_total, 5);
+  assert.deepEqual(summary.cases.map((c: { autoid: string }) => c.autoid), [A, B, C, D, E]);
+  assert.equal(summary.unsuccessful_volume.dispatched, false);
+  assert.deepEqual(summary.unsuccessful_volume.items.map((row: { autoid: string; scope: number | null }) => [row.autoid, row.scope]), [[B, 1], [D, 2]]);
+  assert.deepEqual(summary.artifacts, input.artifacts);
 });
