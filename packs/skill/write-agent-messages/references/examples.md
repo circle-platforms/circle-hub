@@ -95,4 +95,3 @@ A jump host with no external network is not a formal device run. Circle may use 
 | A glance is not enough. | Rewrite it against those differences. Do not stop after reading them. |
 | A jump host may use its own ssh. With no external network, Circle uses ssh and scp from the user's machine, then checks the installed version. | When that jump host has no external network and the program cannot be installed there, Circle connects with ssh and copies the program from the user's computer onto the jump host with scp, then installs it and checks the version. |
 | 正式编译与测试执行仅经 Hub 触发，不要绕过 Hub 用终端直连被测设备 | A formal compile and a test execution run only through the Hub. Do not bypass the Hub by opening a terminal straight to the device under test. |
-

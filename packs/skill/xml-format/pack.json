@@ -8,8 +8,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "39758b6c3a91a81d5e6e6a2667789cfbc1199d4ae006bb97e50a4348fa048197",
-      "size": 724
+      "sha256": "ad7d520cb8f7cff0d8f5c1f30b9d22d5ad41dca46dd6419d4d6c2706cb6d74db",
+      "size": 725
     },
     {
       "path": "functions/format.ts",

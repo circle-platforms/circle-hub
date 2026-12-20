@@ -8,8 +8,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "54d6aad8d13caffb53d1ef42fbb48d8bf2e5810d8a28cbf9e760729aeaf0c529",
-      "size": 828
+      "sha256": "0bf38c91729f36fcb3f10377c65023402d993cd1e3fb812c49d393b9c278e424",
+      "size": 829
     },
     {
       "path": "functions/modules/workbook-writer/format.json",
