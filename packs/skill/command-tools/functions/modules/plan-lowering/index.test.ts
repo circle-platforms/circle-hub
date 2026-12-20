@@ -929,6 +929,21 @@ test('same_subnet_as meets a service-qualified backend from either side of the r
   refused(loweredLine({ vip: dut, backend: { ...backend(82), same_subnet_as: 'vip' } }, context, line));
 });
 
+test('a service address inside two nested inventory subnets meets a relationship on the wider one, from either side', () => {
+  const context = ctx();
+  context.bed!.devices.push(
+    { name: 'edge0', type: 'load-balancer', ipv4: [{ family: 'ipv4', address: '192.0.2.200', value: 0xc00002c8n, prefix: 24, subnet: '192.0.2.0/24' }], ipv6: [] },
+    { name: 'console0', type: 'console', ipv4: [], ipv6: [] },
+  );
+  context.bed!.services = [{ host: 'console0', ip: '192.0.2.30', proto: 'tcp', port: 9001 }];
+  const vip = { role: 'dut_interface', family: 'ipv4', device: 'edge0' };
+  const line = 'echo ${addr:vip} ${addr:target}';
+  for (const target of [{ role: 'backend_server', family: 'ipv4', service: { proto: 'tcp', port: 9001 } }, { role: 'backend_server', family: 'ipv4', device: 'console0' }]) {
+    assert.equal(lineOf(loweredLine({ vip, target: { ...target, same_subnet_as: 'vip' } }, context, line)), 'echo 192.0.2.200 192.0.2.30');
+    assert.equal(lineOf(loweredLine({ vip: { ...vip, same_subnet_as: 'target' }, target }, context, line)), 'echo 192.0.2.200 192.0.2.30');
+  }
+});
+
 function evidenceOf(out: ReturnType<typeof loweredLine>): { steps: string[]; replacements: unknown; rebindings: unknown } {
   assert.equal(out.ok, true, JSON.stringify(out));
   if (!out.ok) return { steps: [], replacements: [], rebindings: [] };

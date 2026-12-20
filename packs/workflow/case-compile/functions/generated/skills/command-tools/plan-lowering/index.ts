@@ -292,8 +292,11 @@ function serviceSelectorProblem(key: string, spec: AddressBindingSpec): PlanLowe
   return null;
 }
 
-/** The registered addresses a service-qualified backend_server binding can take (on the one subnet when reqSubnet is given): one entry per distinct address, in address order. */
-function serviceInterfaces(spec: AddressBindingSpec, ctx: PlanLoweringContext, reqSubnet: string | null): Array<{ ip: string; subnet: string | null; value: bigint }> {
+/**
+ * The registered addresses a service-qualified backend_server binding can take (on the one subnet when reqSubnet is given): one entry per distinct address, in address order.
+ * With `every`, one entry for each subnet an address can be read on, so that a relationship to another binding can meet it on any of them.
+ */
+function serviceInterfaces(spec: AddressBindingSpec, ctx: PlanLoweringContext, reqSubnet: string | null, every = false): Array<{ ip: string; subnet: string | null; value: bigint }> {
   const svcSpec = spec.service!;
   const excluded = new Set(spec.exclude_seats ?? []);
   const byKey = new Map<string, { ip: string; subnet: string | null; value: bigint }>();
@@ -302,11 +305,13 @@ function serviceInterfaces(spec: AddressBindingSpec, ctx: PlanLoweringContext, r
     if (svcSpec.name !== undefined && svc.name !== svcSpec.name) continue;
     if (svcSpec.application !== undefined && svc.application !== svcSpec.application) continue;
     if (excluded.has(svc.host) || (spec.device && svc.host !== spec.device)) continue;
-    const ep = ctx.bed ? resolveServiceEndpoint(svc, spec.family, reqSubnet, ctx.bed) : null;
-    if (!ep) continue;
-    const prev = byKey.get(ep.key);
-    if (!prev || (prev.subnet === null && ep.subnet !== null) || (prev.subnet === ep.subnet && ep.ip < prev.ip)) {
-      byKey.set(ep.key, { ip: ep.ip, subnet: ep.subnet, value: ep.value });
+    if (!ctx.bed) continue;
+    const readings = every ? serviceEndpoints(svc, spec.family, ctx.bed) : [resolveServiceEndpoint(svc, spec.family, reqSubnet, ctx.bed)].filter((ep): ep is ServiceEndpoint => ep !== null);
+    for (const ep of readings) {
+      const slot = every ? `${ep.key}|${ep.subnet}` : ep.key, prev = byKey.get(slot);
+      if (!prev || (prev.subnet === null && ep.subnet !== null) || (prev.subnet === ep.subnet && ep.ip < prev.ip)) {
+        byKey.set(slot, { ip: ep.ip, subnet: ep.subnet, value: ep.value });
+      }
     }
   }
   return [...byKey.values()].sort((a, b) => (a.value < b.value ? -1 : a.value > b.value ? 1 : 0));
@@ -321,7 +326,7 @@ function serviceInterfaces(spec: AddressBindingSpec, ctx: PlanLoweringContext, r
  * A service on a host that is not a server comes after every other candidate.
  */
 function addressCandidates(spec: AddressBindingSpec, ctx: PlanLoweringContext, seatOrdinal: ReadonlyMap<string, number>): AddressCandidate[] {
-  if (spec.service !== undefined) return spec.role === 'backend_server' && serviceSelectorProblem('', spec) === null ? serviceInterfaces(spec, ctx, null).map(({ ip, subnet }) => ({ ip, subnet })) : [];
+  if (spec.service !== undefined) return spec.role === 'backend_server' && serviceSelectorProblem('', spec) === null ? serviceInterfaces(spec, ctx, null, true).map(({ ip, subnet }) => ({ ip, subnet })) : [];
   const bedIfaces = ctx.bed?.devices.flatMap((dev) => [...dev.ipv4, ...dev.ipv6]) ?? [];
   if (spec.role === 'custom') {
     const parsed = spec.literal && !isRfc3849Literal(spec.literal) ? addressKeyOf(spec.literal) : null;
@@ -361,7 +366,7 @@ function addressCandidates(spec: AddressBindingSpec, ctx: PlanLoweringContext, s
 /**
  * One pass over same_subnet_as. A component with a single root shares the intersection of its proved subnets.
  * The root's existing candidate order picks that subnet. A cycle has no root and is left to the dependency loop.
- * A component that shares no proved subnet keeps the first candidate of its root, and the bindings that depend on it get none: each of them is refused for want of an address on that subnet, and a service-qualified one is refused at its service (pickServiceAddress).
+ * A component that shares no proved subnet gets no choice here: the dependency loop resolves it one binding after another and refuses the first binding that has no address on the subnet of the one before, or has no subnet to share.
  * A binding alone keeps its first candidate, including a custom literal whose subnet cannot be proved.
  */
 function sameSubnetChoices(bindings: Record<string, AddressBindingSpec>, candidates: ReadonlyMap<string, AddressCandidate[]>): Map<string, AddressCandidate | null> {
@@ -397,7 +402,8 @@ function sameSubnetChoices(bindings: Record<string, AddressBindingSpec>, candida
       else for (const subnet of [...shared]) if (!mine.has(subnet)) shared.delete(subnet);
     }
     const chosen = (candidates.get(root) ?? []).find((cand) => cand.subnet !== null && shared!.has(cand.subnet));
-    for (const key of members) choice.set(key, chosen ? (candidates.get(key) ?? []).find((cand) => cand.subnet === chosen.subnet) ?? null : key === root ? (candidates.get(root)?.[0] ?? null) : null);
+    if (!chosen) continue;
+    for (const key of members) choice.set(key, (candidates.get(key) ?? []).find((cand) => cand.subnet === chosen.subnet) ?? null);
   }
   return choice;
 }
@@ -407,6 +413,7 @@ function pickServiceAddress(
   spec: AddressBindingSpec,
   reqSubnet: string | null,
   ctx: PlanLoweringContext,
+  unproved = false,
 ): { ok: true; pick: { ip: string; subnet: string | null } } | { ok: false; problem: PlanLoweringProblem } {
   const svcSpec = spec.service!;
   const pointer = `/address_bindings/${key}/service`;
@@ -422,7 +429,7 @@ function pickServiceAddress(
   }
   const malformed = serviceSelectorProblem(key, spec);
   if (malformed !== null) return { ok: false, problem: malformed };
-  const distinct = serviceInterfaces(spec, ctx, reqSubnet);
+  const distinct = unproved ? [] : serviceInterfaces(spec, ctx, reqSubnet);
   const qualifiers = [
     ...(spec.device ? [`device=${spec.device}`] : []),
     `${svcSpec.proto}/${svcSpec.port}`,
@@ -470,13 +477,16 @@ function resolveAddressBindings(bindings: Record<string, AddressBindingSpec> | u
       if (spec.same_subnet_as && !resolved.has(spec.same_subnet_as)) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}/same_subnet_as`, message: `same_subnet_as target ${spec.same_subnet_as} is undeclared or cyclic` });
       else {
         const reqSubnet = spec.same_subnet_as ? resolved.get(spec.same_subnet_as)!.subnet : null;
+        // The inventory proves no subnet for the address of the binding this one has to share a subnet with, so there is none to share.
+        const unproved = spec.same_subnet_as !== undefined && reqSubnet === null;
         let pick: AddressCandidate | null = null;
         if (spec.service !== undefined) {
-          const svcRes = pickServiceAddress(key, spec, reqSubnet, ctx);
+          // The subnet the component agreed on is the one a service with no required subnet takes, when the service can be read on several.
+          const svcRes = pickServiceAddress(key, spec, reqSubnet ?? choice.get(key)?.subnet ?? null, ctx, unproved);
           if (!svcRes.ok) problems.push(svcRes.problem);
           else pick = svcRes.pick;
         } else {
-          const chosen = choice.get(key) ?? null;
+          const chosen = choice.has(key) ? (choice.get(key) ?? null) : unproved ? null : (candidates.get(key)?.find((candidate) => reqSubnet === null || candidate.subnet === reqSubnet) ?? null);
           if (chosen && (reqSubnet === null || chosen.subnet === reqSubnet)) pick = chosen;
           else problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}`, message: `SOURCE_ABSENT: no available test-environment address for ${spec.role}/${spec.family}${reqSubnet ? ` (subnet ${reqSubnet})` : ''}` });
         }
