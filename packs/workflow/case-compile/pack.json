@@ -1279,8 +1279,8 @@
     },
     {
       "path": "tools/open-compile.ts",
-      "sha256": "268b946ed5cfe163db9e260502fa8b4687b105306e4998e467006ddd6c2ba88b",
-      "size": 74179
+      "sha256": "6ead2020ec2e45af238621a8a973710f42edc24bc72d93769fb317e920596ac8",
+      "size": 74545
     },
     {
       "path": "tools/open-merge.cli.json",
