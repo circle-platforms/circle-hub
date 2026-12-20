@@ -109,6 +109,7 @@ export const MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'tests/acceptance/T7-4-publish-governance.test.ts': 75,
   'tests/acceptance/T7-6-unknown-census.test.ts': 62,
   'tests/acceptance/T8-1-second-product.test.ts': 97,
+  'tests/acceptance/compile-delivery-report.test.ts': 0,
   'tests/acceptance/coverage-paths.test.ts': 0,
   'tests/acceptance/oracle/differential.test.ts': 0,
   'tests/acceptance/oracle/oracle.test.ts': 0,
