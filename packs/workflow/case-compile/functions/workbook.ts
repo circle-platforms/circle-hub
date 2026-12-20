@@ -22,7 +22,7 @@ import { parseProfile, allowedCall } from './profile.ts';
 import { bindArguments } from './binding.ts';
 import { checkContractShape, checkAddresses, checkExpectedSources } from './checks.ts';
 import { generateWorkbookSet, caseRecipe, recipeDigest, pathCell, describedRun, type GenerationInput, type GenerationFields } from './generate.ts';
-import { CONFLICT_FIX, conflictText, movedText, volumeOrder, volumeProblems } from './channels.ts';
+import { movedText, volumeOrder } from './channels.ts';
 import { readTemplate, TemplateError, type WorkbookTemplate } from './generated/skills/runner-workbook/workbook-writer/workbook-template.ts';
 import { isRecord, markers, readObjectByRef, type Outcome, opened } from './text.ts';
 export interface WorkbookProblem { rule: string; pointer: string; message: string }
@@ -318,8 +318,6 @@ export default function check(input: unknown): Outcome[] {
     }
   }
   try {
-    const forbidden = volumeProblems(recipes).filter((row) => [...row.side_a, ...row.side_b].some((placed) => placed.autoid === fields.autoid));
-    if (forbidden.length) return [{ verdict: 'fail', code: 'case-compile.combination_forbidden', statement: `${forbidden.map(conflictText).join('；')}。${CONFLICT_FIX}。这份自动化用例 Excel 未做测试执行，尚未向设备发送命令${qualifier}`, grounds, tier: 'blocking', ...(item ? { item } : {}), pointer: '/data', data: { conflicts: forbidden } }];
     const read = readWorkbook(raw.model, recipes); if (!read.ok) return read.problems.map((v) => fail(`${v.message}；下一步由编写模型改好自动化用例，重新生成自动化用例 Excel 后继续脚本合并`, `/workbook/model${v.pointer}`)[0]);
     const regenerated = generateWorkbookSet(recipes);
     if (typeof raw.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(raw.sha256) || hash(regenerated) !== raw.sha256) return fail('自动化用例 Excel 与重新生成的文件不一致，请重新生成并上传后继续脚本合并');

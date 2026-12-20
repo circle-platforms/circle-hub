@@ -50,7 +50,7 @@ export const CommandPolicy=z.strictObject({
   side_a:z.array(PolicyCommand).min(1).max(64),
   side_b:z.array(PolicyCommand).min(1).max(64),
   source:PolicySource,
- })).max(16).optional().describe('Pairs of command sets the product documentation forbids on one device together: a volume holding a command of side A and a command of side B, in one case or in two, is refused'),
+ })).max(16).optional().describe('Pairs of command sets the product documentation forbids on one device together, as the documentation states them. A record only (the owner\'s answer of 2026-12-20): no check reads it, and a volume that holds a command of each side is accepted like any other'),
  configuration_access:z.array(z.string().min(1).max(64).regex(/^\S+$/)).min(1).max(16).optional().describe('The access levels (access.name of a locked command-tree signature) whose commands write configuration and owe a declared inverse or a runner cleanup; a command whose signature declares another level owes none. Absent: every command outside read_only owes one'),
  credentials:z.array(z.strictObject({
   command_prefix:CommandPrefix,

@@ -162,7 +162,7 @@
           }
         },
         "forbidden_combinations": {
-          "description": "Pairs of command sets the product documentation forbids on one device together: a volume holding a command of side A and a command of side B, in one case or in two, is refused",
+          "description": "Pairs of command sets the product documentation forbids on one device together, as the documentation states them. A record only (the owner's answer of 2026-12-20): no check reads it, and a volume that holds a command of each side is accepted like any other",
           "maxItems": 16,
           "type": "array",
           "items": {
