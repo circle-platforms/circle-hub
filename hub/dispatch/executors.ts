@@ -2,7 +2,7 @@ import { programOf } from './environment-binding.ts';
 import { currentExecutorDefinition, isAdmin, RecordsError } from '../records/api.ts';
 import type { WorkflowInput } from '../../contracts/src/pack.ts';
 import { packWarrant } from './warrant-version.ts';
-import { docPointerName, parseDocId } from '../refs/api.ts';
+import { docPointerName, documentRevisions, parseDocId } from '../refs/api.ts';
 import type { RunRecord } from '../../contracts/src/run.ts';
 import type { BookingDocuments } from '../../contracts/src/tools.ts';
 import type { ProtocolError } from '../../contracts/src/common.ts';
@@ -13,6 +13,7 @@ import { Journal, isDone, isFrozen } from './journal.ts';
 import { ExecutorDefinition } from './definition.ts';
 import { ExecutorStableName } from '../../contracts/api.ts';
 import { ExecutorNames } from './executor-names.ts';
+import { UPDATE_MANIFEST } from './refusal-text.ts';
 import { ExecutorSource, resolveExecutor, checkedReferences } from './source.ts';
 export { ExecutorSource } from './source.ts';
 export interface ExecutorBinding {
@@ -87,6 +88,38 @@ async function assertUnused(store: RecordStore, tx: Transaction, id: string, gua
         throw new Error(`执行器身份或资源仍被作业 ${blocked.join('、')} 占用；先 circle-hub job dispose ${blocked[0]} … 完成具名处置`);
 }
 type WorkflowInputsReader = (ref: string) => Promise<readonly Pick<WorkflowInput, 'slot' | 'executor_document'>[] | null>;
+
+/**
+ * A booking freezes the inventory document it was made from, as one revision, in the run that took it; an executor declares the
+ * digest of its inventory. When no source of the booking carries the declared digest the two may still be revisions of one named
+ * document, and which of them is behind decides who can put it right: `booking` when the declared digest is the document's current
+ * revision (the booking is released and taken again), `executor` when the booking holds the current revision and the declared digest
+ * is an older revision of the same document (the administrator registers the executor on the current one). Anything else is not this
+ * state and is left as it was. The error the two comparisons catch is the recorded one (2026-12-20): a booking taken on one revision of the
+ * inventory document, then the document and its executor moved to the next; the compile read the booking's own old inventory and was
+ * refused at dispatch (proof.executor_identity), after all its work.
+ */
+interface BookingBehind { side: 'booking' | 'executor'; document: string; booked: string; declared: string }
+async function bookingBehind(records: Pick<RecordsKit, 'pointers'>, sources: RunRecord['sources'], declared: string): Promise<BookingBehind | null> {
+    const frozen = sources.flatMap(bound => {
+        const doc = bound.external ? parseDocId(bound.external) : null;
+        return doc?.sha256 && bound.reference === 'src:' + doc.sha256 ? [{ name: doc.name, sha256: doc.sha256 }] : [];
+    });
+    for (const { name, sha256 } of frozen) {
+        const head = await records.pointers.get(docPointerName(name));
+        if (head === null) continue;
+        if (head.target === declared) return { side: 'booking', document: name, booked: sha256, declared };
+        if (head.target === sha256 && (await documentRevisions(records.pointers, name)).has(declared)) return { side: 'executor', document: name, booked: sha256, declared };
+    }
+    return null;
+}
+/** What a client that asks for the documents of a booking is told when the booking and the executor are on two revisions of one document: the read failure of the booking, naming the document and both revisions. */
+function bookingBehindRefusal(behind: BookingBehind): ProtocolError {
+    const booked = behind.booked.slice(0, 12), declared = behind.declared.slice(0, 12);
+    return behind.side === 'booking'
+        ? { code: 'SOURCE_READ_FAILED', path: '/booking/run', message: `这次预订用的是测试环境清单“${behind.document}”的旧修订 ${booked}，执行器登记的是现行修订 ${declared}`, fix: '请释放这次预订，重新预订这套测试环境，再用新预订重新开始' }
+        : { code: 'SOURCE_READ_FAILED', path: '/booking/run', message: `这次预订用的是测试环境清单“${behind.document}”的现行修订 ${booked}，执行器登记的还是旧修订 ${declared}`, fix: UPDATE_MANIFEST };
+}
 
 export class ExecutorRegistry {
     readonly records: RecordsKit;
@@ -268,6 +301,8 @@ export class ExecutorRegistry {
         && h.lease === grants.get(h.key) && (h.expires_at === null || Date.parse(h.expires_at) > now.getTime())).map(h => h.key));
       if (!keys.size) return noLease;
       const configurations = new Map<string, BookingDocuments>();
+      // The inventory digests the executors that cover this booking declare, in the order of their registrations.
+      const declared = new Set<string>();
       let unresolved = false;
       for (const entry of await this.internalSources()) {
         const source = entry.source;
@@ -281,6 +316,7 @@ export class ExecutorRegistry {
           adminNote(`执行器 ${entry.id} 缺少可用的解析后定义：${error instanceof Error ? error.message : '解析失败'}${variables.length ? '；引用的普通变量 '+[...new Set(variables)].join('、') : ''}`);
           continue;
         }
+        if (typeof definition.manifest_sha256 === 'string' && definition.manifest_sha256 !== '') declared.add(definition.manifest_sha256);
         const originals = new Set(booking.sources.flatMap(bound => {
           const doc = bound.external ? parseDocId(bound.external) : null;
           return doc?.sha256 && doc.sha256 === definition.manifest_sha256 && bound.reference === 'src:' + doc.sha256 ? [bound.external!] : [];
@@ -296,6 +332,12 @@ export class ExecutorRegistry {
       const candidates = [...configurations.values()];
       const matching = candidates.filter(row => row.manifest !== null);
       if (!matching.length && unresolved) return {code:'SOURCE_READ_FAILED',path:'/booking/run',message:'本次预订没有可用的执行器登记',fix:'请管理员检查执行器登记'};
+      // No executor declares the inventory the booking froze: when that is another revision of the same document, the client is told now
+      // and not by the refusal of the dispatch that comes after the work done on the old inventory.
+      if (!matching.length) for (const digest of declared) {
+        const behind = await bookingBehind(this.records, booking.sources, digest);
+        if (behind !== null) return bookingBehindRefusal(behind);
+      }
       return matching.length ? matching : candidates;
     }
     async list(by: Principal): Promise<RegisteredExecutor[]> { const sources = await this.sources(by); const entries = await Promise.all(sources.map(e => this.get(e.id))); return entries.filter((e): e is RegisteredExecutor => e !== null); }
