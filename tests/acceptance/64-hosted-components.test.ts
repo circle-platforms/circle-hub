@@ -15,7 +15,11 @@
 //   - an administrator finds the member's calls in the call log;
 //   - the credential the Hub hands the member's bot host works at the component as that member, who sees only what is shared with him,
 //     books as himself and leaves his own line in the trail, and a changed credential is a 401;
-//   - a booking made through the test-bed workflow on the same devices is held in the component's listing without a restart.
+//   - a booking made through the test-bed workflow on the same devices is held in the component's listing without a restart;
+//   - a booking of an environment is what holds its devices: an address of its segments that a run still holds, the member's own or somebody
+//     else's, is not a booking, does not make the environment held and gives no booking its number or its time (the record of 2026-12-20: a
+//     compile was started on the number of the run that held an old address, and not on the booking that held the devices); such an
+//     address still stops the environment from being unregistered, and the refusal says that an address is held, not a booking.
 // Synthetic names and addresses only (192.0.2.0/24); no device is read or written.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -368,6 +372,146 @@ describe('scenario 64: the Hub brings up the automation environment component by
     assert.deepEqual(await leaseRows(), []);
     assert.equal((await bedsOf(owner)).find((bed) => bed.bed_id === 'bed-env')?.occupancy, null);
     assert.equal((await (await door(COMPONENT, owner)).call('bed/acquire', { bed_id: 'bed-env' })).isError, false);
+  });
+
+  // ---------------------------------------------------------------- what a booking of an environment is (the record of 2026-12-20)
+
+  /** The lease rows under bed-env as the Hub that is running now reads them. */
+  const heldRows = async () => (await leaseRows()).filter((row) => row.key.startsWith('bed/bed-env/'));
+  /** An administrator lets go of whatever is held, so that a test starts from nothing held. */
+  const letGoOfAll = async (): Promise<void> => {
+    const keys = (await leaseRows()).map((row) => row.key);
+    if (keys.length > 0) await current.assembled.leases.forceRelease({ keys, by: first.admin.principal.id, reason: '合成：下一个测试从没有占用开始' });
+    assert.deepEqual(await leaseRows(), []);
+  };
+  let ownerMayStartRuns = false;
+  /** The owner is given the booking workflow and the executor that covers the environment, as the colleague was, so that he can start a run of it himself. */
+  const letTheOwnerStartRuns = async (): Promise<void> => {
+    if (ownerMayStartRuns) return;
+    const running = current.assembled;
+    const executor = (await running.dispatch!.registry.sources(first.admin.principal)).find((entry) => entry.source.target === 'bed-env' && entry.source.resources.length > 0)!;
+    await running.registry.assign(first.admin.principal, owner.user.id, 'test-bed');
+    await first.records.authorizations.assignResource(first.admin.principal, executor.id, owner.user.id);
+    ownerMayStartRuns = true;
+  };
+  /** A run of the booking workflow that takes what 'parameters' ask of bed-env, started as a member's Circle starts it, on the Hub's own endpoint. */
+  const takenThrough = async (who: TestUser, parameters: Record<string, unknown>, predecessor?: string): Promise<string> => {
+    const started = await (await door('/mcp', who)).call('start_run', { pack: 'test-bed', inputs: { inventory: { external: 'doc:doc:bed-topology' } }, ...(predecessor === undefined ? {} : { predecessor }), parameters: { action: 'acquire', bed: 'bed-env', ...parameters } });
+    assert.equal(started.isError, false, JSON.stringify(started.data.errors));
+    return String(started.data.run.run);
+  };
+  const BOTH_DEVICES = { need: { devices: [{ type: 'load-balancer', count: 1 }, { type: 'client', count: 1 }] } };
+  const ONE_ADDRESS = { addresses: { segment: '192.0.2.64/26', count: 1 } };
+  const ADDRESS_KEY = /^bed\/bed-env\/ip\/192\.0\.2\.\d+$/;
+  type Occupancy = { holder: string; since: string; held_by_caller?: boolean; booking_id?: string } | null;
+  const occupancyOf = async (who: TestUser): Promise<Occupancy | undefined> => ((await bedsOf(who)) as Array<{ bed_id: string; occupancy: Occupancy }>).find((bed) => bed.bed_id === 'bed-env')?.occupancy;
+  const matched = async (who: TestUser) => (await (await door(COMPONENT, who)).call('bed/match', {})).data;
+  const ownBookingNumbers = async (who: TestUser): Promise<string[]> => (await matched(who)).own_bookings.map((own: { booking_id: string }) => own.booking_id);
+  /**
+   * What the owner's own session ended with on 2026-12-20: his booking of the environment was let go through the component, which ends the
+   * rows of that run, and one address of the environment's segment that a later run of that booking's lineage had taken stays held. The run
+   * that holds the address is returned.
+   */
+  const leaveOnlyAnAddress = async (): Promise<string> => {
+    await letGoOfAll();
+    await letTheOwnerStartRuns();
+    const mine = await door(COMPONENT, owner);
+    const booked = await mine.call('bed/acquire', { bed_id: 'bed-env' });
+    assert.equal(booked.isError, false, booked.text);
+    const stray = await takenThrough(owner, ONE_ADDRESS, String(booked.data.booking_id));
+    assert.equal((await mine.call('bed/release', { bed_id: 'bed-env' })).isError, false);
+    const rows = await heldRows();
+    assert.deepEqual(rows.map((row) => [row.user, row.run]), [[owner.user.id, stray]], 'only the address is held now, by the later run');
+    assert.match(rows[0]!.key, ADDRESS_KEY);
+    return stray;
+  };
+
+  test('an address of the environment that an older run of the member still holds is not his booking of it: bed/match, bed/list and bed/release go by the run that holds the devices', async () => {
+    const stray = await leaveOnlyAnAddress();
+    const devices = await takenThrough(owner, BOTH_DEVICES);
+    const rows = await heldRows();
+    const address = rows.find((row) => row.run === stray)!;
+    const taken = rows.filter((row) => row.run === devices);
+    assert.deepEqual(taken.map((row) => row.key).sort(), ['bed/bed-env/afamx0', 'bed/bed-env/client0'], 'the new booking holds the devices');
+    assert.ok(address.since < taken[0]!.since, 'the address is older than the booking of the devices: it is the earliest row the leases hold under the environment');
+    // The booking he holds is the one that holds the devices, with its time; the older address gives it neither its number nor its time.
+    assert.deepEqual((await matched(owner)).own_bookings, [{ bed_id: 'bed-env', booking_id: devices, since: taken[0]!.since, eligible: true }]);
+    const mine = await occupancyOf(owner);
+    assert.deepEqual([mine?.holder, mine?.held_by_caller, mine?.booking_id, mine?.since], [owner.user.name, true, devices, taken[0]!.since]);
+    // A colleague is told who holds the environment, and since when its devices are held, not since when an address is.
+    const seen = await occupancyOf(colleague);
+    assert.deepEqual([seen?.holder, seen?.held_by_caller, seen?.booking_id, seen?.since], [owner.user.name, false, undefined, taken[0]!.since]);
+    // Letting go of his booking lets go of the devices, and of nothing the booking does not hold.
+    const released = await (await door(COMPONENT, owner)).call('bed/release', { bed_id: 'bed-env' });
+    assert.equal(released.isError, false, released.text);
+    assert.ok(released.text.includes(devices), released.text);
+    assert.deepEqual((await heldRows()).map((row) => row.run), [stray], 'the devices are free and the address is as it was');
+  });
+
+  test('while only an address of the environment is held, nobody holds the environment: it is free, the member who holds the address has no booking, and taking it books the devices anew', async () => {
+    const stray = await leaveOnlyAnAddress();
+    for (const who of [owner, colleague]) assert.equal(await occupancyOf(who), null, who.user.name);
+    const seen = await matched(owner);
+    assert.deepEqual([seen.own_bookings, seen.occupied_beds], [[], []]);
+    assert.equal(seen.available_count, (await bedsOf(owner)).length, 'the environment with an address held counts as free, as the one nobody holds anything of does');
+    const again = await (await door(COMPONENT, owner)).call('bed/acquire', { bed_id: 'bed-env' });
+    assert.equal(again.isError, false, again.text);
+    assert.equal(again.data.already_held, undefined, 'an address is not a booking that is handed back');
+    const booking = String(again.data.booking_id);
+    assert.notEqual(booking, stray);
+    const rows = await heldRows();
+    assert.deepEqual(rows.filter((row) => row.run === booking).map((row) => row.key).sort(), ['bed/bed-env/afamx0', 'bed/bed-env/client0'], 'the devices are held by the new booking');
+    assert.equal(rows.filter((row) => row.run === stray).length, 1, 'and the address by the run that held it');
+    assert.deepEqual(await ownBookingNumbers(owner), [booking]);
+    assert.equal((await (await door(COMPONENT, owner)).call('bed/release', { bed_id: 'bed-env' })).isError, false);
+  });
+
+  test('a member who holds devices of the environment under two bookings of his own is handed both', async () => {
+    await letGoOfAll();
+    const lowest = await takenThrough(colleague, { need: { devices: [{ type: 'load-balancer', count: 1 }] } });
+    const next = await takenThrough(colleague, { need: { devices: [{ type: 'client', count: 1 }] } });
+    const rows = await heldRows();
+    const since = (run: string) => rows.find((row) => row.run === run)!.since;
+    assert.deepEqual((await matched(colleague)).own_bookings, [
+      { bed_id: 'bed-env', booking_id: lowest, since: since(lowest), eligible: true },
+      { bed_id: 'bed-env', booking_id: next, since: since(next), eligible: true },
+    ]);
+    // The owner, who holds none of it, is handed none of it.
+    assert.deepEqual((await matched(owner)).own_bookings, []);
+    await letGoOfAll();
+  });
+
+  test('an address of the environment that somebody else holds neither hides the booking of the member who holds its devices nor stops him from letting it go', async () => {
+    await letGoOfAll();
+    const theirs = await takenThrough(colleague, ONE_ADDRESS);
+    const mine = await door(COMPONENT, owner);
+    // Nobody holds the environment: he is not told that somebody does, and he books it.
+    assert.equal(await occupancyOf(owner), null);
+    const booked = await mine.call('bed/acquire', { bed_id: 'bed-env' });
+    assert.equal(booked.isError, false, booked.text);
+    const booking = String(booked.data.booking_id);
+    // The address is older than his booking, and the booking is his; the colleague, whose address it is, is told who holds the environment.
+    assert.deepEqual(await ownBookingNumbers(owner), [booking]);
+    const seen = await occupancyOf(colleague);
+    assert.deepEqual([seen?.holder, seen?.held_by_caller, seen?.booking_id], [owner.user.name, false, undefined]);
+    assert.deepEqual((await matched(colleague)).own_bookings, [], 'an address is nobody\'s booking, not even its holder\'s');
+    // The address is the colleague's and stays his: letting go of the booking is the owner's, and it ends his rows only.
+    const released = await mine.call('bed/release', { bed_id: 'bed-env' });
+    assert.equal(released.isError, false, released.text);
+    assert.deepEqual((await heldRows()).map((row) => [row.user, row.run]), [[colleague.user.id, theirs]]);
+    await letGoOfAll();
+  });
+
+  test('an environment of which only an address is held cannot be unregistered, and the refusal says that an address of its segments is held, not a booking', async () => {
+    const stray = await leaveOnlyAnAddress();
+    const refused = await (await door(COMPONENT, owner)).call('bed/unregister', { bed_id: 'bed-env', reason: '合成：这个环境名不用了' });
+    assert.equal(refused.isError, true, refused.text);
+    assert.equal(refused.data.code, 'occupied');
+    assert.doesNotMatch(refused.text, /预订/, 'an address is nobody\'s booking, so none is held and none is waited for');
+    // Nothing was let go and nothing was withdrawn: the address is still the run's, and the name is still the owner's.
+    assert.deepEqual((await heldRows()).map((row) => row.run), [stray]);
+    assert.deepEqual((await current.assembled.leases.registrations('bed/bed-env/')).map((row) => row.owner), [owner.user.id]);
+    await letGoOfAll();
   });
 
   test('a client that was given only the component\'s address signs in there by the standard authorization, and the token it gets calls the component', async () => {

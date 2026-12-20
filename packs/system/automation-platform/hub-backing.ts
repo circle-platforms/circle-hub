@@ -7,7 +7,9 @@ import { isId, newId, sha256Hex, type Page, type Principal, type RecordInput, ty
 import type { LeaseService } from '../../../hub/leases/api.ts';
 import type { DispatchService } from '../../../hub/dispatch/api.ts';
 import type { HostedEnvironments, HostedRuns, KnownEnvironment, RunGrant } from '../../../hub/ports.ts';
+import { bedDeviceKey } from '../../workflow/test-bed/functions/bed-key.ts';
 import { adaptDocuments } from './environment-documents.ts';
+import { bookingsOf, holdsDevice } from './lease-bookings.ts';
 import { localMinute } from './occupancy-text.ts';
 import { DEVICE_NAME, ENVIRONMENT_NAME, inventoryDocumentOf } from './inventory-document.ts';
 import type { AutomationPlatformBacking, BedAuditEntry, BedLeaseState, BedVerification, CallerIdentity, OnboardingProgressRecord, StoredBedRecord } from './types.ts';
@@ -122,8 +124,9 @@ export function createHubAutomationBacking(deps: {
   now?: () => Date;
 }): AutomationPlatformBacking {
   const nowIso = () => (deps.now?.() ?? new Date()).toISOString();
-  const deviceKeysOf = (bed: StoredBedRecord): string[] => bed.inventory.devices.map((d) => `bed/${bed.inventory.bed_id}/${d.name}`);
+  const deviceKeysOf = (bed: StoredBedRecord): string[] => bed.inventory.devices.map((d) => bedDeviceKey(bed.inventory.bed_id, d.name));
   const heldUnder = <T extends { key: string }>(entries: readonly T[], bedId: string): T[] => entries.filter((entry) => entry.key === `bed/${bedId}` || entry.key.startsWith(`bed/${bedId}/`));
+  /** Every row the leases hold under the environment: its devices and anything else taken under its name, such as an address of its segments. */
   const activeBedEntries = async (bedId: string) => heldUnder((await deps.leases.view('bed/', true)).entries, bedId);
 
   /** The name of an account as the people who use the environment know it; the one given when the account cannot be read. */
@@ -292,8 +295,12 @@ export function createHubAutomationBacking(deps: {
     const out: BedLeaseState[] = [];
     for (const { bed_id: bedId, owner_id: knownOwner } of beds) {
       const registered = registrations.find((row) => row.prefix === `bed/${bedId}/`);
-      const held = heldUnder(view.entries, bedId).sort((a, b) => a.since.localeCompare(b.since) || a.key.localeCompare(b.key));
-      const first = held[0];
+      // Who holds the environment is who holds its devices: each run that does is a booking of it, and the earliest booking is the holder.
+      // A row of another kind under the prefix (an address of one of its segments) is nobody's booking, however old it is.
+      const bookings: Array<NonNullable<BedLeaseState['occupancy']>> = [];
+      for (const booking of bookingsOf(heldUnder(view.entries, bedId), bedId)) {
+        bookings.push({ holder_id: booking.user ?? 'usr_unknown', holder_display: await nameOf(booking.user, '占用用户', names), since: booking.since, booking_id: booking.run });
+      }
       const covering = coveredBy(known, bedId);
       const ownerId = registered?.owner ?? knownOwner;
       out.push({
@@ -303,12 +310,8 @@ export function createHubAutomationBacking(deps: {
         owner: registered === undefined || registered.owner === knownOwner ? null : { user_id: registered.owner, display_name: await nameOf(registered.owner, registered.owner, names) },
         // The name of an environment a Hub account registered is in the leases for as long as it is registered: no registration, not registered.
         ...(registered === undefined && knownOwner !== undefined && isId('usr', knownOwner) ? { unregistered: true as const } : {}),
-        occupancy: first === undefined ? null : {
-          holder_id: first.user ?? 'usr_unknown',
-          holder_display: await nameOf(first.user, '占用用户', names),
-          since: first.since,
-          booking_id: first.run,
-        },
+        occupancy: bookings[0] ?? null,
+        bookings,
       });
     }
     return out;
@@ -336,6 +339,8 @@ export function createHubAutomationBacking(deps: {
         const bed = beds.find((one) => one.inventory.bed_id === state.bed_id)!;
         if (state.unregistered === true) unregistered.add(state.bed_id);
         bed.occupancy = state.occupancy;
+        if (state.bookings === undefined) delete bed.bookings;
+        else bed.bookings = state.bookings;
         if (state.owner !== null) bed.owner = state.owner;
       }
       // Unregistered while this Hub was not looking (an administrator's command, then a restart): written down now, so that a later
@@ -423,6 +428,7 @@ export function createHubAutomationBacking(deps: {
       // of dispatch when needed, so they are not written down here.
       const saved = structuredClone(bed);
       saved.occupancy = null;
+      delete saved.bookings;
       saved.active_remote_jobs = [];
       const bedId = bed.inventory.bed_id;
       await deps.records.store.withTransaction(async (tx) => {
@@ -503,7 +509,8 @@ export function createHubAutomationBacking(deps: {
     },
 
     async onAcquire({ bed, caller }): Promise<{ ok: true; bookingId?: string } | { ok: false; code?: CallErrorCategory; message: string }> {
-      const existing = await activeBedEntries(bed.inventory.bed_id);
+      // The environment is taken when its devices are: an address of its segments that somebody holds is no reason to refuse the booking.
+      const existing = (await activeBedEntries(bed.inventory.bed_id)).filter((entry) => holdsDevice(entry.key, bed.inventory.bed_id));
       if (existing.length > 0) {
         const first = existing[0]!;
         const holder = await nameOf(first.user, '另一位用户');
@@ -570,7 +577,7 @@ export function createHubAutomationBacking(deps: {
         }
       }
       if (!isId('usr', caller.user_id)) return { ok: true };
-      const others = active.filter((entry) => entry.user !== undefined && entry.user !== caller.user_id);
+      const others = active.filter((entry) => holdsDevice(entry.key, bed.inventory.bed_id) && entry.user !== undefined && entry.user !== caller.user_id);
       if (others.length > 0) {
         const holder = await nameOf(others[0]!.user, '另一位用户');
         return { ok: false, code: 'permission_denied', message: `无权限：环境 ${bed.inventory.bed_id} 的预订由 ${holder} 持有，释放只能由持有人做。确要接管，请用 bed/force_release：先向用户说明谁占着、占了多久，取得确认后再释放。` };
@@ -637,10 +644,25 @@ export function createHubAutomationBacking(deps: {
       const environment = bed.inventory.bed_id;
       const prefix = `bed/${environment}/`;
       const registered = async (): Promise<boolean> => (await deps.leases.registrations(prefix)).some((row) => row.prefix === prefix);
+      /**
+       * The row to name when something is held under the environment's name now: a device of it when one is held (a booking), else
+       * whatever else was taken under its name, such as an address of one of its segments, which is nobody's booking and is not told as one.
+       */
+      const holding = async (): Promise<{ since: string; holder: string; booking: boolean } | undefined> => {
+        const rows = await activeBedEntries(environment);
+        const row = rows.find((entry) => holdsDevice(entry.key, environment)) ?? rows[0];
+        return row === undefined ? undefined : { since: row.since, holder: await nameOf(row.user, '另一位用户'), booking: holdsDevice(row.key, environment) };
+      };
       // The leases are asked now, before anything is changed: what the store read at the start of the call may be a moment old.
-      const held = (await activeBedEntries(environment))[0];
+      const held = await holding();
       if (held !== undefined) {
-        return { ok: false, code: 'occupied', message: `已被占用：环境 ${environment} 现在由 ${await nameOf(held.user, '另一位用户')} 自 ${localMinute(held.since)} 起占用，没有注销。请等这份预订释放后再注销。` };
+        return {
+          ok: false,
+          code: 'occupied',
+          message: held.booking
+            ? `已被占用：环境 ${environment} 现在由 ${held.holder} 自 ${localMinute(held.since)} 起占用，没有注销。请等这份预订释放后再注销。`
+            : `已被占用：环境 ${environment} 的网段里有一个地址现在由 ${held.holder} 自 ${localMinute(held.since)} 起占用，没有注销。`,
+        };
       }
       // What the Hub made to verify on its devices goes first. Were the name let go first and this then failed, an enabled executor
       // would be left for a name nobody owns, and only an administrator could end that; this way round, a failure below leaves an
@@ -663,9 +685,11 @@ export function createHubAutomationBacking(deps: {
           const withdrawn = await deps.leases.unregister({ prefix, by: caller.user_id, admin: caller.is_admin, reason });
           // A refusal with the registration gone is no refusal: somebody else withdrew it a moment before, and it is withdrawn.
           if (!withdrawn.ok && (await registered())) {
-            const taken = (await activeBedEntries(environment))[0];
+            const taken = await holding();
             return taken !== undefined
-              ? stopped('occupied', `已被占用：环境 ${environment} 刚被 ${await nameOf(taken.user, '另一位用户')} 占用，登记没有撤掉。${note}请等这份预订释放后再注销一次。`)
+              ? stopped('occupied', taken.booking
+                ? `已被占用：环境 ${environment} 刚被 ${taken.holder} 占用，登记没有撤掉。${note}请等这份预订释放后再注销一次。`
+                : `已被占用：环境 ${environment} 的网段里有一个地址刚被 ${taken.holder} 占用，登记没有撤掉。${note}`)
               : stopped('permission_denied', `无权限：环境 ${environment} 的登记没有撤掉（${withdrawn.message}）。${note}请用 bed/list 检查它现在登记在谁名下。`);
           }
         }

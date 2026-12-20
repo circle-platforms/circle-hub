@@ -4,6 +4,8 @@ import { isAcceptance, type Acceptance } from './generated/vocabulary.ts';
 import { expandText, expandValue } from './length-literals.ts';
 import { PLAN_IR_SCHEMA_VERSION } from './plan-ir.ts';
 import { CallFailure, isRecord, wrapProseLine } from './text.ts';
+import { commandTokens } from './generated/skills/command-tools/command-check/grammar.ts';
+import { selectedCatalog, type LockedTree } from './generated/skills/command-tools/command-check/catalog-selection.ts';
 
 export const SESSION_RETAINED_CHARS = 12_000;
 export const SESSION_RETENTION_NEAR_CHARS = 11_000;
@@ -25,6 +27,8 @@ export interface PriorPlanSnapshot { item: string; planRun?: string; handling: s
 export interface PlanDiffSummary { fromRound: number; toRound: number; handlingChanged?: { from: string; to: string }; replacementsChanged?: { from: number; to: number }; added: string[]; removed: string[]; modified: string[]; unchanged: boolean; lines: string[] }
 export interface SyntaxRejectionItem { session?: string; command: string; token?: string; prompt?: string; runner_own?: true; unlogged?: true }
 export interface ExecutionRefusalItem { session?: string; command: string; prompt: string; reply: string[]; echo_cut?: true; runner_own?: true; unlogged?: true }
+/** The call a command goes through: the object and the method of the plan's step or block. */
+export interface CallTarget { object: string; method: string }
 export interface PriorDeviceRejection {
   round: number;
   command: string;
@@ -34,7 +38,15 @@ export interface PriorDeviceRejection {
   author_step_refs: string[];
   /** The device cut its echo of the command short: `command` holds the beginning it echoed, and `normalized_command` the whole command when the plan that ran had exactly one that begins so. */
   echo_cut?: true;
+  /**
+   * The calls of the plan that ran which sent the command. The device takes a line at the prompt the method of the call leaves the session at, so the same
+   * text through another call is another request, and a plan that sends it so does not repeat the rejection. Absent where the plan that ran does not name the
+   * object and method of a call that sent it, and in a state written by Hub 0.5.34 or earlier, where the pipeline reads it again from the files of the round.
+   */
+  sent_through?: CallTarget[];
 }
+/** A rejection a plan repeats, with the call of the plan that repeats it. */
+export interface RepeatedDeviceRejection extends PriorDeviceRejection { via?: CallTarget }
 export interface GateRefusalItem { round: number; source: 'hub_gate' | 'local_check'; code: string; path: string; message: string; fix: string }
 export interface PriorAttributionItem {
   round: number | null; roundRecorded?: boolean; sourceFile: string; confidence: 'hypothesis'; judged: string; remedy: string;
@@ -1639,32 +1651,45 @@ export function renderPriorRoundsMarkdown(params: {
   return `${rendered.text.slice(0, Math.max(0, budget - marker.length))}${marker}`;
 }
 
-function extractPlanCommandItems(raw: unknown): Array<{ command: string; cleanup: boolean; author_step_refs: string[] }> {
+interface PlanCommand { command: string; cleanup: boolean; author_step_refs: string[]; object: string; method: string }
+
+function extractPlanCommandItems(raw: unknown): PlanCommand[] {
   if (!isRecord(raw)) return [];
   const slots = isRecord(raw.slots) ? raw.slots : null;
   const plan0 = slots && Array.isArray(slots.plan) && isRecord(slots.plan[0]) ? slots.plan[0] : null;
   const data = plan0 && isRecord(plan0.data) ? plan0.data : raw;
-  const items: Array<{ command: string; cleanup: boolean; author_step_refs: string[] }> = [];
-  const pushLines = (rawCmd: unknown, cleanup: boolean, refs: string[]) => {
+  const items: PlanCommand[] = [];
+  const pushLines = (rawCmd: unknown, cleanup: boolean, refs: string[], call: CallTarget) => {
     const list = Array.isArray(rawCmd) ? rawCmd.map(String) : typeof rawCmd === 'string' ? [rawCmd] : [];
     // A long name stands in a plan as its length placeholder and reaches the device written out: the command is compared as it was sent.
-    for (const line of list) for (const part of line.split(/\r?\n/u)) if (part.trim()) items.push({ command: expandText(part.trim()).text, cleanup, author_step_refs: refs });
+    for (const line of list) for (const part of line.split(/\r?\n/u)) if (part.trim()) items.push({ command: expandText(part.trim()).text, cleanup, author_step_refs: refs, ...call });
   };
   const refsOf = (r: Record<string, unknown>): string[] => Array.isArray(r.author_step_refs) ? r.author_step_refs.filter((v): v is string => typeof v === 'string' && v.trim().length > 0) : [];
+  // The object and the method of a call are its own, else those of the block or step it is part of; empty where the plan does not say them.
+  const callOf = (own: Record<string, unknown>, outer?: Record<string, unknown>): CallTarget => {
+    const named = (key: 'object' | 'method'): string => [own, outer].map((record) => (typeof record?.[key] === 'string' ? (record[key] as string).trim() : '')).find(Boolean) ?? '';
+    return { object: named('object'), method: named('method') };
+  };
   for (const b of Array.isArray(data.blocks) ? data.blocks.filter(isRecord) : []) {
     const cleanup = b.cleanup === true || b.role === 'cleanup', refs = refsOf(b);
-    pushLines(b.commands ?? b.command ?? b.args, cleanup, refs);
+    pushLines(b.commands ?? b.command ?? b.args, cleanup, refs, callOf(b));
     // A block of a written plan holds its one call as `call` (object, method, args, keywords): this is the shape the writer produces.
-    if (isRecord(b.call)) pushLines(b.call.commands ?? b.call.command ?? b.call.args, cleanup || b.call.cleanup === true, refsOf(b.call).length ? refsOf(b.call) : refs);
-    for (const c of Array.isArray(b.calls) ? b.calls.filter(isRecord) : []) pushLines(c.commands ?? c.command ?? c.args, cleanup || c.cleanup === true, refsOf(c).length ? refsOf(c) : refs);
+    if (isRecord(b.call)) pushLines(b.call.commands ?? b.call.command ?? b.call.args, cleanup || b.call.cleanup === true, refsOf(b.call).length ? refsOf(b.call) : refs, callOf(b.call, b));
+    for (const c of Array.isArray(b.calls) ? b.calls.filter(isRecord) : []) pushLines(c.commands ?? c.command ?? c.args, cleanup || c.cleanup === true, refsOf(c).length ? refsOf(c) : refs, callOf(c, b));
   }
   for (const s of Array.isArray(data.steps) ? data.steps.filter(isRecord) : []) {
     const cleanup = s.cleanup === true || s.role === 'cleanup', refs = refsOf(s);
-    pushLines(s.commands ?? s.command ?? s.args, cleanup, refs);
-    for (const c of Array.isArray(s.calls) ? s.calls.filter(isRecord) : []) pushLines(c.commands ?? c.command ?? c.args, cleanup || c.cleanup === true, refsOf(c).length ? refsOf(c) : refs);
+    pushLines(s.commands ?? s.command ?? s.args, cleanup, refs, callOf(s));
+    for (const c of Array.isArray(s.calls) ? s.calls.filter(isRecord) : []) pushLines(c.commands ?? c.command ?? c.args, cleanup || c.cleanup === true, refsOf(c).length ? refsOf(c) : refs, callOf(c, s));
   }
   return items;
 }
+
+/** Whether a command of a plan is the one a rejection names: the same words, quotes around a plain word aside, or, for a cut echo, the one it begins. */
+const sameCommand = (entry: PlanCommand, n: string, u: string, allowPrefix: boolean): boolean => {
+  const en = normWs(entry.command);
+  return en === n || unquoteSimpleTokens(en) === u || (allowPrefix && n.length >= 16 && en.startsWith(n));
+};
 
 export function extractPriorDeviceRejections(params: {
   returnsIndex: unknown;
@@ -1676,13 +1701,14 @@ export function extractPriorDeviceRejections(params: {
   const ev = extractCaseDeviceEvidence({ round: params.round, returnsIndex: params.returnsIndex, caseIds: params.caseIds, sessionTexts: new Map(), ...(params.logText !== undefined ? { logText: params.logText } : {}) });
   if (!ev) return [];
   const planCmds = extractPlanCommandItems(params.priorPlanRaw);
-  const refsFor = (cmd: string, allowPrefix: boolean): string[] => {
-    const n = normWs(cmd), u = unquoteSimpleTokens(n), refs = new Set<string>();
-    for (const entry of planCmds) {
-      const en = normWs(entry.command), eu = unquoteSimpleTokens(en);
-      if (en === n || eu === u || (allowPrefix && n.length >= 16 && en.startsWith(n))) for (const r of entry.author_step_refs) refs.add(r);
-    }
-    return [...refs];
+  const sentBy = (cmd: string, allowPrefix: boolean): PlanCommand[] => { const n = normWs(cmd), u = unquoteSimpleTokens(n); return planCmds.filter((entry) => sameCommand(entry, n, u, allowPrefix)); };
+  const refsFor = (cmd: string, allowPrefix: boolean): string[] => [...new Set(sentBy(cmd, allowPrefix).flatMap((entry) => entry.author_step_refs))];
+  // The calls that sent the command, when the plan that ran names the object and the method of every one of them: with one that does not say, the call
+  // the device refused is not known and the rejection is compared by its command alone.
+  const callsFor = (cmd: string, allowPrefix: boolean): CallTarget[] | undefined => {
+    const sent = sentBy(cmd, allowPrefix);
+    if (!sent.length || sent.some((entry) => !entry.object || !entry.method)) return undefined;
+    return [...new Map(sent.map(({ object, method }) => [`${object}\u0000${method}`, { object, method }] as const)).values()];
   };
   const out: PriorDeviceRejection[] = [], seen = new Set<string>();
   // An echo the device cut names the command by its beginning only. When exactly one command of the plan that ran begins with it, that is the
@@ -1696,14 +1722,15 @@ export function extractPriorDeviceRejections(params: {
     const echoed = normWs(command), cut = allowPrefix && source === 'execution_refused', norm = cut ? sentWhole(echoed) ?? echoed : echoed, key = `${params.round}:${source}:${norm}`;
     if (!norm || seen.has(key)) return;
     seen.add(key);
-    out.push({ round: params.round, command, normalized_command: norm, source, device_reply: reply, author_step_refs: refsFor(command, allowPrefix), ...(cut ? { echo_cut: true as const } : {}) });
+    const calls = callsFor(command, allowPrefix);
+    out.push({ round: params.round, command, normalized_command: norm, source, device_reply: reply, author_step_refs: refsFor(command, allowPrefix), ...(cut ? { echo_cut: true as const } : {}), ...(calls ? { sent_through: calls } : {}) });
   };
   for (const sr of ev.syntaxRejected) if (!sr.runner_own) add('syntax_rejected', sr.command, [sr.prompt, sr.command, sr.token ? `语法标记：${sr.token}` : ''].filter(Boolean).join(' '), false);
   for (const er of ev.executionRefused) if (!er.runner_own) add('execution_refused', er.command, [er.prompt, er.command, ...er.reply].filter(Boolean).join(' | '), er.echo_cut === true);
   return out;
 }
 
-export function findRepeatedDeviceRejection(planRaw: unknown, priorRejections: readonly PriorDeviceRejection[]): PriorDeviceRejection | null {
+export function findRepeatedDeviceRejection(planRaw: unknown, priorRejections: readonly PriorDeviceRejection[]): RepeatedDeviceRejection | null {
   if (!priorRejections.length) return null;
   const cmds = extractPlanCommandItems(planRaw).filter((item) => !item.cleanup);
   for (const item of cmds) {
@@ -1711,8 +1738,49 @@ export function findRepeatedDeviceRejection(planRaw: unknown, priorRejections: r
     // What the device refused at execution is what the command says, and quotes around a plain word do not change that. A syntax rejection is about how the
     // command is written: with the word it marked in quotes the device's parser reads another command. On 2026-12-15 a device marked `*.com` in a command sent
     // as the author wrote it; the writer put it in quotes, as the commands of the cases that had passed did, and was told five times that nothing had changed.
-    const hit = priorRejections.find((r) => r.normalized_command === n || (r.source !== 'syntax_rejected' && unquoteSimpleTokens(r.normalized_command) === u));
-    if (hit) return hit;
+    // Either refusal is also about the call that sent the command: the method leaves the session at a prompt and the device takes the line there. On 2026-12-20
+    // a device read an enable-level show command at its config prompt, sent through the partition's enable method; the writer sent the line through the global
+    // enable method, which is another call, and the plan was sent back four times as the same command sent again. A record that does not know its call, and a
+    // call of the plan that names no object and method, are compared by the command alone.
+    const hit = priorRejections.find((r) => (r.normalized_command === n || (r.source !== 'syntax_rejected' && unquoteSimpleTokens(r.normalized_command) === u))
+      && (!r.sent_through?.length || !item.object || !item.method || r.sent_through.some((call) => call.object === item.object && call.method === item.method)));
+    if (hit) return { ...hit, ...(item.object && item.method ? { via: { object: item.object, method: item.method } } : {}) };
   }
   return null;
+}
+
+/**
+ * The access levels (`CLI_LEVEL_*`) the locked command tree gives a command: those of the signatures of the deepest entry whose words the command begins
+ * with. None where the tree does not know the command.
+ */
+export function commandLevels(tree: LockedTree, command: string): string[] {
+  const tokens = commandTokens(command);
+  const selected = tokens ? selectedCatalog(tree, { base: '/commands', lines: [command] }, { allowMissingSignatures: true }) : null;
+  if (!tokens || !selected || !('entries' in selected)) return [];
+  const fits = selected.entries.filter((entry) => (entry.words as string[]).every((word, at) => tokens[at]?.value === word && !tokens[at]!.quoted));
+  const deepest = Math.max(0, ...fits.map((entry) => (entry.words as string[]).length));
+  const levels = new Set<string>();
+  for (const entry of fits) if ((entry.words as string[]).length === deepest) for (const signature of entry.signatures as unknown[]) if (isRecord(signature) && isRecord(signature.access) && typeof signature.access.name === 'string') levels.add(signature.access.name);
+  return [...levels];
+}
+
+/** The call the gate names: the one of the plan, when the rejection is known to have been of that call. */
+const namedCall = (hit: RepeatedDeviceRejection): string | null => (hit.sent_through?.length && hit.via ? `${hit.via.object}.${hit.via.method}` : null);
+
+/** What the writer is told when its plan sends again a command the device rejected through the same call (model-facing). */
+export function repeatedRejectionNote(hit: RepeatedDeviceRejection, levels: readonly string[]): string {
+  const call = namedCall(hit);
+  return [
+    `Round ${hit.round}: the device rejected "${hit.command}"${call ? ` sent through ${call}` : ''} (device reply: ${hit.device_reply})`,
+    ...(levels.length ? [`The command tree lists the command at level ${levels.join(' / ')}`] : []),
+    `This plan sends it ${call ? `through ${call} ` : ''}again`,
+  ].join('. ');
+}
+
+/** The same fact for the person who reads why the case stopped. */
+export function repeatedRejectionReason(hit: RepeatedDeviceRejection, levels: readonly string[]): string {
+  const call = namedCall(hit), level = levels.length ? `；命令树里它的级别是 ${levels.join('、')}` : '';
+  return call
+    ? `重复第 ${hit.round} 轮已遭设备拒收的命令“${hit.command}”，仍经 ${call} 下发（设备回复：${hit.device_reply}）${level}；命令和下发方法都没有改，禁止直接重发`
+    : `重复第 ${hit.round} 轮已遭设备拒收的命令“${hit.command}”（设备回复：${hit.device_reply}）${level}；禁止未改写命令直接重发`;
 }

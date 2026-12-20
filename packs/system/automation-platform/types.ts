@@ -129,7 +129,14 @@ export interface StoredBedRecord {
   shared_users: string[];
   shared_teams: string[];
   rules_identity_sha256: string | null;
+  /** Who holds the environment: the holder of its earliest booking, as the leases say it when they are read (never saved). */
   occupancy: { holder_id: string; holder_display: string; since: string; booking_id: string } | null;
+  /**
+   * Every booking of the environment, earliest first, as the leases say it when they are read (never saved): one for each run that holds
+   * devices of it (`lease-bookings.ts`), the first being `occupancy`. Absent where only who holds the environment is known; its one
+   * booking is then `occupancy`.
+   */
+  bookings?: Array<NonNullable<StoredBedRecord['occupancy']>>;
   active_remote_jobs: string[];
   foreign_activity: string[];
   residual_items: string[];
@@ -171,8 +178,10 @@ export interface BedLeaseState {
    * (sharing it through the component is that assignment). Absent when no enabled executor covers it: the store's own shares stand.
    */
   assigned?: { users: string[]; teams: string[]; everyone: boolean };
-  /** The holder of the earliest lease row under the environment's prefix; null when no row is held. */
+  /** The holder of the earliest booking of the environment (a booking is what holds its devices, `lease-bookings.ts`); null when none is held. */
   occupancy: StoredBedRecord['occupancy'];
+  /** Every booking of the environment, earliest first, the first being `occupancy`. */
+  bookings?: StoredBedRecord['bookings'];
   /** The owner the lease registration of the environment's prefix names when it is not the one the store knows (a hand-over of a deleted member's environments does that); null otherwise. */
   owner: { user_id: string; display_name: string } | null;
   /**

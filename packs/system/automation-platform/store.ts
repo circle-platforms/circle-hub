@@ -221,6 +221,8 @@ export class AutomationPlatformStore {
           continue;
         }
         bed.occupancy = state.occupancy === null ? null : { ...state.occupancy };
+        if (state.bookings === undefined) delete bed.bookings;
+        else bed.bookings = state.bookings.map((booking) => ({ ...booking }));
         if (backing.activeJobs !== undefined) bed.active_remote_jobs = [];
         if (state.owner !== null) bed.owner = { ...state.owner };
         // Where an executor covers it, whom it is given to is who it is shared with; the owner uses it as its owner.
@@ -313,10 +315,18 @@ export class AutomationPlatformStore {
 
   /**
    * Whether the caller holds the environment: its live booking, as the leases say it (read when the tool was asked for), is his own. An
-   * environment whose lease rows are held by several members at once counts as held by the holder of the earliest of them, as everywhere here.
+   * environment whose devices are held under several bookings at once counts as held by the holder of the earliest of them, as everywhere here.
    */
   #holdsBooking(bed: StoredBedRecord, caller: CallerIdentity): boolean {
     return bed.occupancy !== null && bed.occupancy.holder_id === caller.user_id;
+  }
+
+  /**
+   * The bookings of the environment that are the caller's own, earliest first: each run of his that holds devices of it, whoever holds the
+   * rest. A member who holds it under two runs holds two bookings, and neither is picked for him.
+   */
+  #ownBookingsOf(bed: StoredBedRecord, caller: CallerIdentity): Array<NonNullable<StoredBedRecord['occupancy']>> {
+    return (bed.bookings ?? (bed.occupancy === null ? [] : [bed.occupancy])).filter((booking) => booking.holder_id === caller.user_id);
   }
 
   #recordAudit(action: BedAuditEntry['action'], bedId: string, actorId: string, detail: Record<string, unknown>): BedAuditEntry {
@@ -461,6 +471,7 @@ export class AutomationPlatformStore {
         capability_labels: { ...bed.inventory.capabilities.labels },
         eligible: evaluated.eligible,
         occupancy: occ,
+        _own: this.#ownBookingsOf(bed, caller),
         _missingDevices: evaluated.missingDevices,
         _missingLicenses: evaluated.missingLicenses,
         _blockedAutoids: evaluated.blockedAutoids,
@@ -473,9 +484,7 @@ export class AutomationPlatformStore {
       .filter((b) => b.occupancy !== null)
       .map((b) => ({ bed_id: b.bed_id, ...b.occupancy! }));
     // The bookings the caller already holds are handed back with their numbers: they are not free, and they are what he is to use.
-    const ownBookings: OwnBooking[] = beds.flatMap((b) =>
-      b.occupancy?.held_by_caller === true && b.occupancy.booking_id !== undefined ? [{ bed_id: b.bed_id, booking_id: b.occupancy.booking_id, since: b.occupancy.since, eligible: b.eligible }] : [],
-    );
+    const ownBookings: OwnBooking[] = beds.flatMap((b) => b._own.map((booking) => ({ bed_id: b.bed_id, booking_id: booking.booking_id, since: booking.since, eligible: b.eligible })));
     const capabilityGaps = beds
       .filter((b) => b._missingDevices.length > 0 || b._missingLicenses.length > 0 || b._blockedAutoids.length > 0)
       .map((b) => ({
@@ -486,7 +495,7 @@ export class AutomationPlatformStore {
         compileable_autoids: b._compileableAutoids,
       }));
 
-    const outBeds = beds.map(({ _missingDevices: _md, _missingLicenses: _ml, _blockedAutoids: _ba, _compileableAutoids: _ca, ...rest }) => rest);
+    const outBeds = beds.map(({ _own: _o, _missingDevices: _md, _missingLicenses: _ml, _blockedAutoids: _ba, _compileableAutoids: _ca, ...rest }) => rest);
     let summaryText = `匹配到授权环境 ${outBeds.length} 套，其中当前空闲且能力符合 ${availableFree.length} 套`;
     if (ownBookings.length > 0) summaryText += `；${ownBookingsText(ownBookings)}`;
     const heldByOthers = occupiedBeds.filter((o) => o.held_by_caller !== true);
