@@ -92,7 +92,7 @@ test('a helper counts only when it skips by itself, and each host reads only its
 test('the Linux shards together run every selected file once', () => {
   for (const kind of ['unit', 'acceptance'] as const) {
     const all = guardedTestFiles('linux')[kind];
-    for (const total of [2, 3]) {
+    for (const total of [2, 3, 6]) {
       const slices = Array.from({ length: total }, (_, i) => guardedShardFiles('linux', kind, { index: i + 1, total }));
       assert.deepEqual(slices.flat().sort(), all, `${kind} in ${total} slices`);
       for (const slice of slices) assert.ok(slice.length > 0, `no empty ${kind} slice of ${total}`);
@@ -101,15 +101,20 @@ test('the Linux shards together run every selected file once', () => {
   }
 });
 
-test('the two Linux slices of each kind stay balanced, and every measured file is in the Linux run', () => {
+test('the Linux slices stay balanced and each isolation acceptance file has a timing', () => {
   const linux = guardedTestFiles('linux');
   for (const kind of ['unit', 'acceptance'] as const) {
     const acceptance = new Set(acceptanceFiles());
     for (const file of Object.keys(GUARDED_MEASURED_SECONDS)) {
       if (acceptance.has(file) === (kind === 'acceptance')) assert.ok(linux[kind].includes(file), `${file} is a Linux ${kind} file`);
     }
-    const loads = [1, 2].map((index) => guardedShardFiles('linux', kind, { index, total: 2 }).reduce((sum, file) => sum + guardedSeconds(kind, file), 0));
-    assert.ok(Math.max(...loads) <= Math.min(...loads) * 1.2, `balanced ${kind} slices: ${loads.join(', ')}`);
+    if (kind === 'acceptance') {
+      for (const file of linux.acceptance) assert.ok(GUARDED_MEASURED_SECONDS[file]! > 0, file);
+    }
+    for (const total of kind === 'unit' ? [2] : [2, 6]) {
+      const loads = Array.from({ length: total }, (_, i) => guardedShardFiles('linux', kind, { index: i + 1, total }).reduce((sum, file) => sum + guardedSeconds(kind, file), 0));
+      assert.ok(Math.max(...loads) <= Math.min(...loads) * 1.2, `balanced ${kind} slices: ${loads.join(', ')}`);
+    }
   }
 });
 
