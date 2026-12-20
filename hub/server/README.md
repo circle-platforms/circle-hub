@@ -379,7 +379,7 @@ Every tool call:
    result's run and submission digest. A missing or failed lookup is retried once; each miss records a private `defect.result_lookup_miss metric=1` event. Exhaustion preserves the receipt and result, adds a structured SOURCE_RETRYABLE diagnostic naming the missing reference, next retry time and console/admin recovery, and never charges a repair round.
    Without `runsDetail` start_run uses `RunsService.startRun` and the texts name the console page instead of records.
 
-   The **word for an item** (`TextContext.itemLabel`): the answers name the items of a run (the `CASE-0 …` lines, `没有需要核对的…`, `…尚未读全`, the next steps) with the word the workflow the run froze declares in `workflow.json` `item_label` (W01 calls an item 条目, the word used when a workflow declares none). The server reads it with `WorkflowStore.byDigest(run.pack_digest, run.pack_space)` for the run the call names, and, for a stored result read by its reference alone, from the run that result belongs to (`readReference`); the word of a version is read once per workflow store, a published version never changing; a version that cannot be loaded again leaves the default and the answer is never refused for it. Still written 原始用例 in `text.ts` because they speak of original cases, not of the items of the run: the count of the cases a review report holds (`itemSummary`, the `review_counts` of `case-review-report`), the caveat that device words are no basis for the expected result of an original case, and the note on memory. The vocabulary's own label `author_input` → 「原始用例的问题」 is not ours to change, and the `original_cases` member of the references block is read by `case-compile`, so it keeps its name.
+   The **word for an item** (`TextContext.itemLabel`): the answers name the items of a run (the `CASE-0 …` lines, `没有需要核对的…`, `…尚未读全`, the next steps) with the word the workflow the run froze declares in `workflow.json` `item_label` (W01 calls an item 条目, the word used when a workflow declares none). The server reads it with `WorkflowStore.byDigest(run.pack_digest, run.pack_space)` for the run the call names, and, for a stored result read by its reference alone, from the run that result belongs to (`readReference`); the word of a version is read once per workflow store, a published version never changing; a version that cannot be loaded again leaves the default and the answer is never refused for it. Still written 原始用例 in `text.ts` because they speak of original cases, not of the items of the run: the count of the cases a review report holds (`itemSummary`, the `review_counts` of `case-review-report`), the caveat that device words are no basis for the expected result of an original case, and the note on memory. The vocabulary's own label `author_input` → “原始用例的问题” is not ours to change, and the `original_cases` member of the references block is read by `case-compile`, so it keeps its name.
 
    The **member's sentences** (`member-prose.ts`): in the sentences the Hub writes for a member (refusals and their next steps, the statements of conclusions and claims, dispatch notes, notes, warnings and what the Hub did) no identifier of its own stands: an entity id (`run_…`), a reference with its selector, a bare SHA-256 and a pointer into a record. A refusal that named one says which kind of object it was (`这次运行`, `这份原件`, `这条记录`). An administrator reads the sentence whole. What a reader quotes from a source (evidence, manual text, device output, source texts) is never touched, and `structuredContent`, the references block (`供模型引用`) and the call log keep every identifier. Short digests of twelve characters, the lease keys of a test environment and the stage names of an administrator's dispatch note are not shapes the contracts register, so they stay where a pack or the dispatch package wrote them.
 
@@ -1127,7 +1127,7 @@ pages and tools described elsewhere in this README are what exists.
     passed through the Hub is not known to it until his computer, or a message of his chat account, has the host report on the conversation; an answer
     to it that names no conversation is refused until then. The words "同意" or "不同意" typed as text in a message with no `interaction` are words to the host;
     the Hub does not read them.
-27. **A member's bot is not cancelled while it runs a task** (`bot-running.ts`, `cli-admin.ts`; the owner's decision of 2026-11-29, 「成员的机器人在跑的时候不允许取消」; widened by decision 28).
+27. **A member's bot is not cancelled while it runs a task** (`bot-running.ts`, `cli-admin.ts`; the owner's decision of 2026-11-29, “成员的机器人在跑的时候不允许取消”; widened by decision 28).
     The three commands that take a bot away from members ask the host before they write anything: `bot member-disable <member>`, `bot scope selected`
     (every member who is not enabled one by one loses the bot) and `bot disable` (the model connection, so every member loses it). The console's forms run
     these commands (decision 122), so the command line and the console refuse alike and the answer is the same. Not refused: `member-enable` and
@@ -1140,48 +1140,48 @@ pages and tools described elsewhere in this README are what exists.
     decides whether a task runs; it only dates one. A request that is queued and one that waits for his decision count as running.
     (2) **A bot at work.** The action is refused before anything is written, and the host is told nothing but the question: `ConflictError` with `BOT_CONFLICT`,
     printed in the CLI's two lines (the category word and a sentence of fact after 错误：, the next step after 处理：; together the call error of
-    `call-error-category.ts`): 「已被占用：成员 X 的机器人正在运行任务，Hub 最近一次记下它在运行是 <time>，这次操作会取消它。」「请等任务结束后再试；成员自己可以停止他的任务，停止后就可以取消。」
+    `call-error-category.ts`): “已被占用：成员 X 的机器人正在运行任务，Hub 最近一次记下它在运行是 <time>，这次操作会取消它。”“请等任务结束后再试；成员自己可以停止他的任务，停止后就可以取消。”
     A member the action would not take the bot from is not named (one enabled one by one under the narrower scope, one already switched off, an account stopped or
     deleted); several who work are named in one answer, in the order of their ids.
     (3) **Since when.** The Hub keeps no time at which a request began: `updated_at` of a conversation is rewritten by every report. So the time is the latest time
-    the Hub recorded one of his conversations as at work, said as that, and the answer says when it recorded none (「没有记下它是什么时候开始运行的」). The exact start
+    the Hub recorded one of his conversations as at work, said as that, and the answer says when it recorded none (“没有记下它是什么时候开始运行的”). The exact start
     is the host's to say (decision 28); a column the Hub writes when the status changes would be a migration of `records`, which this package does not make.
     (4) **When the Hub cannot tell.** A host that is there and gives no usable answer (an error, no list of members, an answer that is no JSON, a runtime folder
     the Hub does not trust) leaves it not knowing: `RecordsError` with `BOT_UPSTREAM_UNAVAILABLE`, nothing is taken away, and the answer names the missing fact and
-    the next step (「暂时不可用：机器人宿主没有回答 Hub 的提问：…」「请管理员检查机器人宿主…」). A host older than decision 24 answers the question with an error, so with such a
+    the next step (“暂时不可用：机器人宿主没有回答 Hub 的提问：…”“请管理员检查机器人宿主…”). A host older than decision 24 answers the question with an error, so with such a
     host none of these commands can be done until it is updated.
     (5) **No host.** With no runtime folder or socket (`socketAbsent` of `callBot`) nothing can run a task, as `bot-renewal.ts` already reads it, and the commands go on as
     before: otherwise an administrator could not withdraw a bot from a host that is down. A socket nobody answers on is read the same way since decision 28. Limits: the
     check and the write are two steps, and a member can send his message between them (the task then runs on with the bot cancelled, as it did before); the command and
     the member door share no lock.
 28. **The rule of decision 27 holds for seven actions, the host may say since when, and a socket nobody answers on is a host that is stopped** (`bot-running.ts`,
-    `reset/bot-work.ts`, `cli-admin.ts`, `cli.ts`, `personal-bot.ts`; the owner's ruling of 2026-11-30, the section 「机器人」 of the open items of issue 381; the integrator records
+    `reset/bot-work.ts`, `cli-admin.ts`, `cli.ts`, `personal-bot.ts`; the owner's ruling of 2026-11-30, the section “机器人” of the open items of issue 381; the integrator records
     it in `docs/hub-r4-progress.md`).
     (1) **Four more actions.** `bot set`: the model connection is replaced under every member's bot, so every member who has the bot and works is named, as for `bot disable`;
     the first connection has no bot under it, so the host is not asked then. `user disable` and `user delete --confirm`: his account goes and the credential his bot acts
     with ends at once, so the member whose bot works, and only he (`ownerOfBot`: the check is skipped for an account stopped or deleted already, which keeps a retry of a
     deletion that began going on). The check of `user delete` (no `--confirm`) changes nothing and is not held back. `reset`: the Hub is stopped, so every member the host
-    names holds it back, whether the bot is enabled for him or not and whatever scope is chosen (his name from the database when it can be read, 「一位 Hub 里找不到账号的成员」 when it
-    cannot). The question is asked in `previewReset`, which the console's preview, `resetData` and the worker all call, so the console's plan says 「当前不能执行：…」 with the
+    names holds it back, whether the bot is enabled for him or not and whatever scope is chosen (his name from the database when it can be read, “一位 Hub 里找不到账号的成员” when it
+    cannot). The question is asked in `previewReset`, which the console's preview, `resetData` and the worker all call, so the console's plan says “当前不能执行：…” with the
     refusal and its next step; `resetData` asks again after the backup and before the service is stopped, since the backup takes a while. Both come out as `ResetBlocked`
     (a stage of the reset turns what it throws into `ResetFailure`, so `resetData` throws the refusal itself, as it does for a definition file it cannot read); a
     reset that was refused has stopped nothing, archived nothing and left no journal of a stop. A runtime folder the Hub does not trust is a host it cannot ask, for a reset as
     for the other commands: the fixture of the reset test that made one by hand now makes it private. Each action has its own words for what it would do to the bot and for the
-    next step (`wordingOf`): 「这次操作会换掉它正在用的模型连接」「这次操作会停用他的账号，机器人用的凭据随之失效」「这次操作会永久删除他的账号，…」「这次重置会先停掉 Hub，它用的凭据随之失效」, and
-    「请等任务结束后再试；成员自己可以停止他的任务，停止后就可以换模型连接 / 停用账号 / 删除账号 / 重置」. The built-in commands (`user …`) print a `RecordsError` as its message
+    next step (`wordingOf`): “这次操作会换掉它正在用的模型连接”“这次操作会停用他的账号，机器人用的凭据随之失效”“这次操作会永久删除他的账号，…”“这次重置会先停掉 Hub，它用的凭据随之失效”, and
+    “请等任务结束后再试；成员自己可以停止他的任务，停止后就可以换模型连接 / 停用账号 / 删除账号 / 重置”. The built-in commands (`user …`) print a `RecordsError` as its message
     alone, so `refuseWhileBotRuns` of `cli-admin.ts` hands them the refusal as a `CliError` that carries its next step.
     (2) **Since when.** The answer of the host to `working` may carry, beside `members`, `since`: a table from member id to the instant (ISO 8601, UTC, ending in `Z`) at which his
-    earliest request that is still queued or running began. The Hub believes a valid instant for a member the host named and nothing else, and then says 「它从 <time> 开始运行」
+    earliest request that is still queued or running began. The Hub believes a valid instant for a member the host named and nothing else, and then says “它从 <time> 开始运行”
     instead of the latest time it recorded (`askWhoWorks`, `sinceOf`). **Needs from Circle's bot host** (`RemoteBot.working()` of `src/remote_bot.ts`, answered by
     `remote_bot_service.ts`): `since` in the answer to `working`, from the time the host accepted the request (the `at` of the member's message of that request in its own
     record, or the time it was queued), the earliest of the member's live requests; `members` stays a list of ids, so an older Hub reads the answer as before and a newer Hub
     reads an older host's answer without `since`. Until the host sends it the refusals date the task as decision 27 did. A start the Hub could keep itself would be a column
     of `bot_conversation_states` written when the status changes (a migration of `records`, with the compatibility lines that come with one); it is not built here.
     (3) **A socket nobody answers on.** `callBot` says `timedOut` when its limit (`BOT_CALL_TIMEOUT_MS`, 20 seconds, unchanged) ran out, beside `connectionRefused` for a socket
-    nobody listens on. Both are `taken-as-stopped` in `askWhoWorks`: the action goes on, and the answer ends with the host's words 「机器人宿主没有回答 Hub 的提问（<套接字还在，但没有进程在听 | 没有按时回答>），
-    Hub 把它当作已经停止，照常做了这次操作。宿主应该在运行时，请检查并重启宿主进程。」 (a line of stdout; stderr when the answer is JSON; the notice of a reset's report). No runtime folder or
+    nobody listens on. Both are `taken-as-stopped` in `askWhoWorks`: the action goes on, and the answer ends with the host's words “机器人宿主没有回答 Hub 的提问（<套接字还在，但没有进程在听 | 没有按时回答>），
+    Hub 把它当作已经停止，照常做了这次操作。宿主应该在运行时，请检查并重启宿主进程。” (a line of stdout; stderr when the answer is JSON; the notice of a reset's report). No runtime folder or
     socket stays silent, and what else goes wrong with a host that is there (a reset connection, an answer that is no JSON, an error, a folder not trusted) is still not knowing and
-    still refuses; the words for those no longer say 「或它没有按时回答」, which a time-out never reaches now: 「没有连上它，或它的回答不能用」. Limit: a host that is alive and too busy to
+    still refuses; the words for those no longer say “或它没有按时回答”, which a time-out never reaches now: “没有连上它，或它的回答不能用”. Limit: a host that is alive and too busy to
     answer within the limit is taken as stopped; that is the ruling, and the limit is the one `callBot` always had. `AdminCommandOptions.botHostTimeoutMs` is for tests, which
     use a short one with a host that takes the call and says nothing.
 29. **A channel runs without a scan-login application; the bot gives an unbound person a code they type on the console** (`personal-bot.ts`
@@ -1201,10 +1201,10 @@ pages and tools described elsewhere in this README are what exists.
     issued under the issuer the channel uses now, and the adapter is asked to tell the sender (`notify` frame, best effort). A malformed
     code is 400 with what was typed, a wrong, expired or used one 400, five wrong ones from one account in ten minutes 429, another binding
     in the way 409. The 企业微信 card is a live module (`member.identity`, read from `member-external-identity@1` records, sent to the member alone).
-    **Connecting.** The console's 「保存」 runs `bot channel-set` then `bot channel-start`; the channel profile's `hub` is optional, and
+    **Connecting.** The console's “保存” runs `bot channel-set` then `bot channel-start`; the channel profile's `hub` is optional, and
     without it `refreshChannel` picks the first HTTPS origin this deployment declares, else a loopback one. `channel-start` asks the adapter's
     `status` frame (500 ms apart, 15 s at most) while it is still connecting, then answers by what it says: connected, refused (exit 1, with the
-    errcode), kicked (exit 1), failed (exit 1), unanswered (an older adapter: 「适配器已接收启用请求」 as before), or still connecting. The card shows the state the adapter reports
+    errcode), kicked (exit 1), failed (exit 1), unanswered (an older adapter: “适配器已接收启用请求” as before), or still connecting. The card shows the state the adapter reports
     (`channel_connection_state`, asked with a 1-second limit while the page is drawn). **Needs from Circle's WeCom adapter** (`apps/wecom`):
     accept a `configure` without `identity`; ask for `bind-code` after an unbound refusal and tell the person; answer `status` and `notify`.
 30. **The model is chosen as Circle's login does, from what the bot host lists** (`personal-bot.ts` `hostProviders`, `hostModels`;

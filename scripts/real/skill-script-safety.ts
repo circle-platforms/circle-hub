@@ -58,9 +58,9 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'rename', call: 'rename(join(audits, name), kept(name))',
-  snippetSha256: '20e8fee16b6693e23973124cdcec0426e6ad96c00532510b3ce01c7e158dfb1c',
-  reviewer: 'Claude', date: '2026-12-19',
-  reason: '在同一审计目录里把列出的 *.verdict.json 改名为 *.plumb-review.json（判断方式为 Jev 时 *.jev-review.json）；kept 只把文件名后缀换成这两个之一，源和目标都在 audits 目录里，不出目录，不创建链接。2026-12-19 复核（合并决定 264 与术语统一）：盲审由当场派出改为等空位再派，仅同类函数内文案统一，调用本身没有变。',
+  snippetSha256: 'f75a683448e264965e0406ad4df368a18bb9acac9ee92a65361adb81ba6070d7',
+  reviewer: 'Claude', date: '2026-12-20',
+  reason: '在同一审计目录里把列出的 *.verdict.json 改名为 *.plumb-review.json（判断方式为 Jev 时 *.jev-review.json）；kept 只把文件名后缀换成这两个之一，源和目标都在 audits 目录里，不出目录，不创建链接。2026-12-19 复核（合并决定 264 与术语统一）：盲审由当场派出改为等空位再派，仅同类函数内文案统一，调用本身没有变。2026-12-20 复核（并入术语整改）：同一函数里给用户看的停下原因与给写手看的重试说明分成两份，门禁的失败按结构化的错误码判断，调用本身没有变。',
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'rename', call: 'rename(temporary, path)',

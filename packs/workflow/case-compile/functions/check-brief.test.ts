@@ -231,7 +231,7 @@ test('writeStructuredBriefs generates compile-brief@1 round-1 & round-2 JSON + M
         priorPlans: 'plans-r1',
         returns: 'returns-mismatch',
       }),
-      /不属于同一次运行/,
+      /from different runs/,
     );
 
     await assert.rejects(

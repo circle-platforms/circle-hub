@@ -8,8 +8,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "991a9134cf87517054ac82fcca53f655473758ab44215cdd419ac10bc705cd3e",
-      "size": 6530
+      "sha256": "bcebae01575c9b0a6f3fb99305c7bbdac04382e2d3fb8985f8c797f387e9147c",
+      "size": 7020
     },
     {
       "path": "references/authoring-packs.md",
@@ -23,8 +23,8 @@
     },
     {
       "path": "references/automation-platform-guide.md",
-      "sha256": "353b640e5dbed822bd6c29939f811ed0eb45924cbd04284ce235092f6774b994",
-      "size": 28541
+      "sha256": "8a52054c8454c023befea6bb63a706bc71d69b71de1c501c1cd7e0fe058e9d69",
+      "size": 28559
     },
     {
       "path": "references/env-build-guide.md",

@@ -13,7 +13,7 @@ import { answerStatuses } from '../functions/answer-statuses.ts';
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
 import { buildFidelityBriefs } from '../functions/fidelity-brief.ts';
 import { applyFidelityBriefs } from '../functions/fidelity-apply.ts';
-import { isAttribution, type Attribution } from '../functions/generated/vocabulary.ts';
+import { ATTRIBUTION, isAttribution, isVerdict, labelOf as vocabLabel, type Attribution } from '../functions/generated/vocabulary.ts';
 import { runCmdVerifyPlumb } from '../functions/cmd-verify-plumb.ts';
 import { runFidelityPlumb } from '../functions/fidelity-plumb.ts';
 import { refreshLateDir } from '../functions/refresh-late.ts';
@@ -29,12 +29,12 @@ import { downloadedTree, runCheckPlan } from './check-plan.ts';
 import { envelopeOf, givenBookingOf, hubTools, NotReady, openCompileToFile, openedBooking, releaseBooking, type GivenBooking, type Settled } from './open-compile.ts';
 import { CHECKPOINT_FILE, bookingLines, bookingsToSettle, carryOut, decide, holdAll, inventoryOrDefault, isReleased, recordReleased, releasedBookings, unionReleased, type BookingRole, type SettledBooking } from '../functions/booking.ts';
 import { downloadRunToDir } from './download-run.ts';
-import { JEV_LOG_FAILED, JEV_STATE_BUDGET_EST_TOKENS } from '../functions/plumb-cli.ts';
+import { JEV_STATE_BUDGET_EST_TOKENS, parsePlumbGateError } from '../functions/plumb-cli.ts';
 import { collapseJsonText } from '../functions/length-literals.ts';
 import { chooseSiblings, neededShapes, planCommandLines, siblingNote, type SiblingPlan } from '../functions/sibling-reference.ts';
 import { deviceReadNote, HOST_ENV_PROBE_LINE, HOST_READS_DIRECTORY, hostReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY } from '../functions/device-read-lines.ts';
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
-import { culprits, deviceOutputs, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, parseRunJobs, parseSuccessors, ranJob, readNotes, reportableProse, unjudged, type CaseNote } from '../functions/delivery.ts';
+import { AttributionCallError, culprits, deviceOutputs, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, reportableProse, unjudged, type CaseNote } from '../functions/delivery.ts';
 import { COMPILE_DIRECTORIES, ROUND_PREFIXES, SET_ASIDE_PREFIX, judgedPlanRun, position, roundDirectories, rowsOfRound } from '../functions/round-position.ts';
 import { getRetrying, type RetryControl } from '../functions/hub-retry.ts';
 import { RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
@@ -388,22 +388,30 @@ export async function siblingReference(state: PipelineState, c: CaseState): Prom
   return siblingNote(chooseSiblings(needed, siblings));
 }
 const noteFor = (c: CaseState, note?: string) => {
-  const failed = note ?? (c.carry ? `停下前最后一次没有通过：${c.carry}` : '');
+  const failed = note ?? (c.carry ? `Prior stop note: ${c.carry}` : '');
   delete c.carry;
-  const decision = c.decision ? (/^(?:(?:模型|用户|使用者)决定[：:]|(?:Model|User) decision:\s*)/.test(c.decision) ? c.decision : `重做这一条的依据：${c.decision}`) : '';
-  return [decision, failed].filter(Boolean).join('；').slice(0, 2 * NOTE_CHARS) || undefined;
+  const decision = c.decision ? (/^(?:(?:模型|用户|使用者)决定[：:]|(?:Model|User) decision:\s*)/.test(c.decision) ? c.decision : `Rework basis: ${c.decision}`) : '';
+  return [decision, failed].filter(Boolean).join('; ').slice(0, 2 * NOTE_CHARS) || undefined;
 };
 const runIndex = (c: CaseState) => c.run_index ?? c.plan.index;
 function stop(c: CaseState, reason: string) { c.stage = 'stopped'; c.stopped = reason.slice(0, NOTE_CHARS); delete c.pending; }
-// The tool's own failure line is the first thing on its standard error. A report, a plan or a case title that says the same words is no outage
-// of a service, and the same holds for a refusal that quotes them.
-export const unavailable = (run: ToolRun) => run.code !== 0 && (run.code === SYSEXITS.EX_UNAVAILABLE || /^暂时不可用：/u.test(run.stderr.trim()));
+const gateError = (run: ToolRun) => (run.code !== 0 ? parsePlumbGateError(run.stderr) : null);
+const gateText = (run: ToolRun) => { const err = gateError(run); return (err ? err.message : words(run)).slice(0, NOTE_CHARS); };
+// A gate says an outage in a structured error (plumb-gate-error@1) and the tools of this pack in their exit class (SYSEXITS). submit-records of the recomposition pack exits 1
+// for every failure: its failure line, the first thing on its standard error, is the only place that says the Hub is down. A report, a plan or a case title that says
+// the same words is no outage of a service, and the same holds for a refusal that quotes them.
+export const unavailable = (run: ToolRun) => {
+  if (run.code === 0) return false;
+  const err = gateError(run);
+  if (err) return err.code === 'temporarily_unavailable';
+  return run.code === SYSEXITS.EX_UNAVAILABLE || /^暂时不可用：/u.test(run.stderr.trim());
+};
 function wait(c: CaseState, reason: string): null { c.pending = reason.slice(0, NOTE_CHARS); return null; }
 const sha256File = async (path: string) => createHash('sha256').update(await readFile(path)).digest('hex');
 const PLUMB_WAKE_SECONDS = 240;
 // The user chose judge=model for this compile: Plumb is not asked. The program's command tree check stands alone and the
 // scenario audit goes to the blind auditor; every case says so in its review notes, which collect hands to the final report.
-const MODEL_JUDGE_NOTE = '判断方式：这次按用户选定的方式不经 Plumb。命令核验只做了命令树的程序检查；场景保真由独立盲审（通用模型）判断，状态未确认，由测试执行的设备输出裁定';
+const MODEL_JUDGE_NOTE = '判断方式：这次按用户选定的方式不经 Plumb。命令验证只做了命令树的程序检查；场景保真由独立盲审（通用模型）判断，状态未确认，由测试执行的设备输出裁定';
 function noteOnce(c: CaseState, note: string): void { if (!c.review?.includes(note)) (c.review ??= []).push(note); }
 function unsettledCommands(verified: ToolRun): number {
   try { const value: unknown = JSON.parse(verified.stdout); return isRecord(value) && typeof value.review_required_count === 'number' ? value.review_required_count : 0; } catch { return 0; }
@@ -412,21 +420,21 @@ function unsettledCommands(verified: ToolRun): number {
 function noCommandChecked(verified: ToolRun): { skipped: boolean } | null {
   try { const value: unknown = JSON.parse(verified.stdout); return isRecord(value) && value.steps_checked === 0 ? { skipped: value.checked === 0 } : null; } catch { return null; }
 }
-const STDIN_LINES = '标准输入要三行：第一行 %HUB_TOKEN%、第二行 %PLUMB_API_KEY%、第三行 %JEV_API_KEY%';
+const MISSING_HUB_TOKEN = '缺 Hub 令牌（HUB_TOKEN）';
 const KEY_PLACEHOLDER = /^%[A-Z][A-Z0-9_]*%$/;
 // What each judge needs of this call: Plumb its address and key, Jev its key (a placeholder the client did not expand is no key), the model nothing.
 function needJudge(state: PipelineState, plumb: string | undefined, plumbKey: string | undefined, jevKey: string | undefined): void {
   if (state.judge === 'model') return;
   if (state.judge === 'jev') {
-    if (!jevKey || KEY_PLACEHOLDER.test(jevKey)) throw new ExitFailure('permission_denied', '缺 Jev 密钥：标准输入第三行要是 %JEV_API_KEY% 展开后的密钥（这次编译的判断方式是 Jev）', '还没有 Jev 密钥时向管理员申请，保存为客户端密钥 JEV_API_KEY 后再启动 compile-flow', { exitCode: SYSEXITS.EX_CONFIG });
+    if (!jevKey || KEY_PLACEHOLDER.test(jevKey)) throw new ExitFailure('permission_denied', 'Jev 服务未配置（缺密钥 JEV_API_KEY）', '向管理员申请并保存为客户端密钥 JEV_API_KEY 后再启动 compile-flow', { exitCode: SYSEXITS.EX_CONFIG });
     return;
   }
   if (!plumb) throw new ExitFailure('invalid_parameters', '缺 --plumb <Plumb地址>（这次编译的判断方式是 Plumb）', '传入 --plumb <Plumb地址> 后重试', { exitCode: SYSEXITS.EX_USAGE });
-  if (!plumbKey || KEY_PLACEHOLDER.test(plumbKey)) throw new ExitFailure('permission_denied', '缺 Plumb 密钥：标准输入第二行要是 %PLUMB_API_KEY% 展开后的密钥，现在它是客户端没有展开的占位符或空行（这次编译的判断方式是 Plumb）', '还没有 Plumb 密钥时向管理员申请，保存为客户端密钥 PLUMB_API_KEY 后再启动 compile-flow', { exitCode: SYSEXITS.EX_CONFIG });
+  if (!plumbKey || KEY_PLACEHOLDER.test(plumbKey)) throw new ExitFailure('permission_denied', 'Plumb 模型未配置（缺密钥 PLUMB_API_KEY）', '向管理员申请并保存为客户端密钥 PLUMB_API_KEY 后再启动 compile-flow', { exitCode: SYSEXITS.EX_CONFIG });
 }
 // The user chose Jev for this compile (Jev's answers are 未确认 advice: nothing passes or fails on one). The same two gates run with the
 // Jev judge, without a wake, and every case says so in its review notes.
-const JEV_JUDGE_NOTE = '判断方式：这次按用户选定的方式由 Jev（TypeSafe 的线上判断服务）判断命令核验和场景保真，这条用例的测试用例步骤、写出的命令和手册片段发给 TypeSafe（从第一次问 Jev 起）；Jev 的回答是模型的判断，未经确认，一律只作参考，不放行也不拒绝：命令核验每一步标需人工复核，命令树检查未通过的照样挡住；场景保真逐条交独立盲审，由测试执行的设备输出裁定';
+const JEV_JUDGE_NOTE = '判断方式：这次按用户选定的方式由 Jev（TypeSafe 的线上判断服务）判断命令验证和场景保真，这条用例的测试用例步骤、写出的命令和手册片段发给 TypeSafe（从第一次问 Jev 起）；Jev 的回答是模型的判断，未经确认，一律只作参考，不放行也不拒绝：命令验证每一步标需人工复核，命令树检查未通过的照样挡住；场景保真逐条交独立盲审，由测试执行的设备输出裁定';
 const JEV_KEY_STOP = 'Jev 没有接受密钥，计划没有改：';
 // A key the client itself finds unusable (empty, too long, characters it does not allow) was never sent: that is not a refusal by the service.
 const JEV_KEY_LOCAL_STOP = 'Jev 密钥没有通过本地检查，没有发出任何请求，计划没有改：';
@@ -447,7 +455,7 @@ function localSecond(ms: number): string {
 const JEV_SILENCE_STOP = '暂时不可用：Jev 连续 ';
 // What Jev said the last time, as the fact the client reported: without the category word, the service's name for itself and the next steps.
 function lastReason(run: ToolRun): string {
-  const fact = words(run).replace(/^暂时不可用：/u, '').split('。')[0] ?? '';
+  const fact = gateText(run).replace(/^暂时不可用：/u, '').split('。')[0] ?? '';
   return (fact.replace(/^Jev 暂时不可用（[^）]*）：/u, '').trim() || '没有说明原因').slice(0, 200);
 }
 const jevSilence = (times: number, run: ToolRun): string => `${JEV_SILENCE_STOP}${times} 次没有给出答复（${lastReason(run)}）。稍后对这条用例执行 retry（每次脚本编写运行里只能执行一次），或者换一种判断方式重新开编译。`;
@@ -455,15 +463,26 @@ const jevSilence = (times: number, run: ToolRun): string => `${JEV_SILENCE_STOP}
 // placeholder in the place of each of the others, which a tool already takes for no key. A stored key of a judge this compile does not use goes nowhere.
 const standardInput = (state: PipelineState, g: Gates): string => `${g.token}\n${state.judge === undefined ? g.plumbKey : '%PLUMB_API_KEY%'}\n${state.judge === 'jev' ? g.jevKey : '%JEV_API_KEY%'}\n`;
 const jevGate = (g: Gates, tool: string, args: string[]): Promise<ToolRun> => g.run('case-compile', tool, [...args, '--judge', 'jev', '--key-stdin'], `${g.jevKey}\n`);
-const keyRefused = (run: ToolRun): boolean => run.code !== 0 && /^无权限：Jev /.test(words(run));
-const keyUnusable = (run: ToolRun): boolean => run.code !== 0 && /^无权限：Jev 密钥照现在的写法用不了/.test(words(run));
+const keyRefused = (run: ToolRun): boolean => {
+  if (run.code === 0) return false;
+  const err = gateError(run);
+  if (err) return err.code === 'jev_key_refused' || err.code === 'jev_key_unusable';
+  return run.code === SYSEXITS.EX_NOPERM;
+};
+const keyUnusable = (run: ToolRun): boolean => gateError(run)?.code === 'jev_key_unusable';
 // A call the judge's service refused: the exit class of the tool says so (EX_NOPERM), not the words of its failure line.
 const callRefused = (run: ToolRun): boolean => run.code === SYSEXITS.EX_NOPERM;
 // What the failure line states before its first full stop, without the next steps it goes on to give.
-const factOf = (run: ToolRun): string => words(run).split('。')[0]!.trim();
-// The tool says in its own failure line that the request log could not be written, whatever the category word before it (the client words it as a
+const factOf = (run: ToolRun): string => gateText(run).split('。')[0]!.trim();
+// The tool names in its structured error that the request log could not be written, whatever the category of the failure (the client words it as a
 // refusal before it sends and as an outage after it was answered).
-const logFailed = (run: ToolRun): boolean => run.code !== 0 && new RegExp(`^(?:参数无效|暂时不可用)：${JEV_LOG_FAILED}`, 'u').test(run.stderr.trim());
+const logFailed = (run: ToolRun): boolean => gateError(run)?.code === 'jev_log_failed';
+const invalidGateParams = (run: ToolRun): boolean => {
+  if (run.code === 0) return false;
+  const err = gateError(run);
+  if (err) return err.code === 'invalid_parameters';
+  return run.code === SYSEXITS.EX_USAGE || run.code === SYSEXITS.EX_DATAERR;
+};
 // The units of the command check that Jev's service turned down are in its report, one step each; the steps of the audit that it turned down are in its summary.
 function commandsWithoutJev(run: ToolRun): { count: number; reason: string; undecided: number } | null {
   try {
@@ -603,10 +622,10 @@ async function promoteAccepted(state: PipelineState, envelope: Record<string, un
 
 async function recomposeEnded(state: PipelineState, c: CaseState, g: Gates, finished: boolean): Promise<Action | null> {
   const record = join(state.records_dir, `${c.recompose.index}.json`);
-  const again = async (reason: string) => c.attempts.recompose >= state.max_attempts ? (stop(c, `用例重组 ${c.attempts.recompose} 次仍未通过：${reason}`), null) : dispatchRecompose(state, c, g, `上一次没有通过：${reason}`);
-  if (!existsSync(record)) return finished ? again(`没有写出 ${record}`) : null;
+  const again = async (reason: string, forWriter = reason) => c.attempts.recompose >= state.max_attempts ? (stop(c, `用例重组 ${c.attempts.recompose} 次仍未通过：${reason}`), null) : dispatchRecompose(state, c, g, `Previous attempt failed: ${forWriter}`);
+  if (!existsSync(record)) return finished ? again(`没有写出 ${record}`, `Did not write ${record}`) : null;
   const checked = await g.run('recompose', 'check-record.ts', ['--file', record, '--run', state.recompose_dir]);
-  if (checked.code !== 0 && !onlyUnknown(checked)) return again(`本地重组自检没有通过：${words(checked)}`);
+  if (checked.code !== 0 && !onlyUnknown(checked)) return again(`本地重组自检没有通过：${words(checked)}`, `Local recomposition check failed: ${words(checked)}`);
   const unopened = await openBatchOf(state, c, g);
   if (unopened !== null) {
     if (unavailable(unopened)) return wait(c, `Hub 暂时开不出第 ${c.batch} 批的运行：${words(unopened)}`);
@@ -615,10 +634,10 @@ async function recomposeEnded(state: PipelineState, c: CaseState, g: Gates, fini
   const sent = await submitCase(state, c, g);
   if (unavailable(sent)) return wait(c, `Hub 暂时收不到这一条的重组记录：${words(sent)}`);
   const answer = await hubAnswer(sent);
-  if (!answer) return again(`submit-records 没有交上去：${words(sent) || '没有输出'}`);
+  if (!answer) return again(`submit-records 没有交上去：${words(sent) || '没有输出'}`, `submit-records did not submit: ${words(sent) || 'no output'}`);
   await promoteAccepted(state, answer);
   const status = recordStatus(answer, c.recompose.item);
-  if (!status.satisfied) return again(`Hub 检查这一条没有通过：${status.seen}${checked.code !== 0 ? `；本地自检另有读不到的引用：${words(checked)}` : ''}`);
+  if (!status.satisfied) return again(`Hub 检查这一条没有通过：${status.seen}${checked.code !== 0 ? `；本地自检另有读不到的引用：${words(checked)}` : ''}`, `Hub check failed: ${status.seen}${checked.code !== 0 ? `; local check also found unreadable refs: ${words(checked)}` : ''}`);
   c.record_accepted = true; delete c.pending;
   await keepAccepted(state, c);
   // Decision 264: the case waits for a writer; fill gives the place it leaves to a case that is not recomposed yet, when there is one.
@@ -668,13 +687,13 @@ async function treeLevels(planDir: string, command: string): Promise<string[]> {
 
 async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished: boolean): Promise<Action | null> {
   const plans = join('cases', c.k, 'plan'), plan = join(plans, `${c.plan.index}.json`), audits = join('cases', c.k, 'audit');
-  // A plan sent back to its writer is a new plan: whatever Jev's silence had counted for the old one is gone. The writer reads `forWriter` (English), the person who is told why the case stopped reads `reason`.
-  const again = async (reason: string, forWriter = reason) => { jevAnswered(c); return c.attempts.write >= state.max_attempts ? (stop(c, `脚本编写 ${c.attempts.write} 次仍未通过：${reason}`), null) : dispatchWrite(state, c, g, `上一次没有通过：${forWriter}`); };
-  if (!existsSync(plan)) return finished ? again(`没有写出 ${plan}`) : null;
+  // A plan sent back to its writer is a new plan: whatever Jev's silence had counted for the old one is gone. The writer reads `forWriter` (English), the person who is told why the case stopped reads `reason` (Chinese).
+  const again = async (reason: string, forWriter = reason) => { jevAnswered(c); return c.attempts.write >= state.max_attempts ? (stop(c, `脚本编写 ${c.attempts.write} 次仍未通过：${reason}`), null) : dispatchWrite(state, c, g, `Previous attempt failed: ${forWriter}`); };
+  if (!existsSync(plan)) return finished ? again(`没有写出 ${plan}`, `Did not write ${plan}`) : null;
   // Remove stray sibling *.json scratch files before directory-scanning gates (cmd-verify-plumb.ts --plans).
   await pruneStrayPlanFiles(plans, `${c.plan.index}.json`);
   const checked = await g.run('case-compile', 'check-plan.ts', ['--file', plan, '--run', state.plan_dir]);
-  if (checked.code !== 0) return again(`计划自检没有通过：${words(checked)}`);
+  if (checked.code !== 0) return again(`计划自检没有通过：${words(checked)}`, `Local plan check failed: ${words(checked)}`);
   // Decision 227: a plan its writer declared skipped is not handed to the merge, where it refused the merge of every case. The case stops with
   // the writer's reason, is written once more, and is left out of the next plan run if it stops again; the other cases go on.
   const declared = await readJson(plan).catch(() => null);
@@ -689,23 +708,23 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   }
   if (state.judge === 'model') {
     const treeOnly = await g.run('case-compile', 'cmd-verify-plumb.ts', ['--plans', plans, '--run', state.plan_dir, '--tree-only']);
-    if (treeOnly.code !== 0) return again(`命令核验没有通过：${words(treeOnly)}`);
+    if (treeOnly.code !== 0) return again(`命令验证没有通过：${gateText(treeOnly)}`, `Command verification failed: ${gateText(treeOnly)}`);
     noteOnce(c, MODEL_JUDGE_NOTE);
     // Each note is written once for a plan version, however often a later gate sends the case through this check again.
     const unsettled = unsettledCommands(treeOnly);
-    if (unsettled) noteOnce(c, `命令核验：第 ${c.attempts.write} 版计划有 ${unsettled} 步命令树检查没有得出结论，这次不经 Plumb，这些步骤没有判断，状态未知；下一步由用户对照同构建的手册和命令树复核`);
+    if (unsettled) noteOnce(c, `命令验证：第 ${c.attempts.write} 版计划有 ${unsettled} 步命令树检查没有得出结论，这次不经 Plumb，这些步骤没有判断，状态未知；下一步由用户对照同构建的手册和命令树复核`);
     const bare = noCommandChecked(treeOnly);
-    if (bare) noteOnce(c, `命令核验：第 ${c.attempts.write} 版计划没有检查任何命令（${bare.skipped ? '计划标为跳过' : '计划里没有一步下发设备命令'}），命令树检查一步也没有做，这次不经 Plumb，状态未知；下一步由用户确认这条用例本来就不下发设备命令`);
+    if (bare) noteOnce(c, `命令验证：第 ${c.attempts.write} 版计划没有检查任何命令（${bare.skipped ? '计划标为跳过' : '计划里没有一步下发设备命令'}），命令树检查一步也没有做，这次不经 Plumb，状态未知；下一步由用户确认这条用例本来就不下发设备命令`);
     await mkdir(audits, { recursive: true });
     const briefed = await g.run('case-compile', 'fidelity-brief.ts', ['--run', state.plan_dir, '--plans', plans, '--out', audits]);
-    if (briefed.code !== 0) return again(`场景保真简报没有生成：${words(briefed)}`);
+    if (briefed.code !== 0) return again(`场景保真简报没有生成：${words(briefed)}`, `Failed to generate scenario fidelity brief: ${words(briefed)}`);
     return auditApplied(state, c, g, false);
   }
   if (state.judge === 'jev') {
     await mkdir(audits, { recursive: true });
     // Said before the first request of the case is made, whatever comes of the gates: from here on the text of the case is on its way to TypeSafe.
     noteOnce(c, JEV_JUDGE_NOTE);
-    const stopWith = (head: string) => (what: string, run: ToolRun): null => { stop(c, `${head}${what}：${words(run)}`); return null; };
+    const stopWith = (head: string) => (what: string, run: ToolRun): null => { stop(c, `${head}${what}：${gateText(run)}`); return null; };
     const stopKey = stopWith(JEV_KEY_STOP), stopLocalKey = stopWith(JEV_KEY_LOCAL_STOP), logStopped = stopWith(JEV_LOG_STOP);
     const stopped = (what: string, run: ToolRun): null => (keyUnusable(run) ? stopLocalKey(what, run) : stopKey(what, run));
     // One count for the whole pass of the two gates: the command check answering does not start it over when the audit is then left unanswered,
@@ -715,18 +734,18 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
       if (times >= JEV_UNANSWERED_LIMIT) { delete c.jev_not_before; stop(c, jevSilence(times, run)); return null; }
       // Not asked again before the spacing has passed, counted from the moment this ask came back: retryWaiting leaves the case alone till then.
       const until = c.jev_not_before = (g.now ?? Date.now)() + JEV_ASK_SPACING_MS;
-      return wait(c, `${what}暂时做不了：${words(run).slice(0, 1200)}（Jev 连续第 ${times} 次没有答复；${localSecond(until)} 之前不再问；满 ${JEV_UNANSWERED_LIMIT} 次这条用例停下）`);
+      return wait(c, `${what}暂时做不了：${gateText(run).slice(0, 1200)}（Jev 连续第 ${times} 次没有答复；${localSecond(until)} 之前不再问；满 ${JEV_UNANSWERED_LIMIT} 次这条用例停下）`);
     };
     const checked = await jevGate(g, 'cmd-verify-plumb.ts', ['--plans', plans, '--run', state.plan_dir, '--audit-out', join(audits, 'jev-commands.jsonl')]);
     // A request log that cannot be written is neither an outage of Jev nor a fault of the plan: the case stops, its plan as it is.
-    if (logFailed(checked)) { jevAnswered(c); return logStopped('命令核验', checked); }
-    if (unavailable(checked)) return unanswered('命令核验', checked);
-    if (keyRefused(checked)) { jevAnswered(c); return stopped('命令核验', checked); }
+    if (logFailed(checked)) { jevAnswered(c); return logStopped('命令验证', checked); }
+    if (unavailable(checked)) return unanswered('命令验证', checked);
+    if (keyRefused(checked)) { jevAnswered(c); return stopped('命令验证', checked); }
     const withoutJev = commandsWithoutJev(checked);
-    if (withoutJev) noteOnce(c, `命令核验：第 ${c.attempts.write} 版计划有 ${withoutJev.count} 步 Jev 没有给出答复（${withoutJev.reason}），这些步骤只有命令树检查的结论，没有 Jev 的判断`);
-    if (checked.code !== 0) return again(`命令核验没有通过：${words(checked)}`);
+    if (withoutJev) noteOnce(c, `命令验证：第 ${c.attempts.write} 版计划有 ${withoutJev.count} 步 Jev 没有给出答复（${withoutJev.reason}），这些步骤只有命令树检查的结论，没有 Jev 的判断`);
+    if (checked.code !== 0) return again(`命令验证没有通过：${gateText(checked)}`, `Command verification failed: ${gateText(checked)}`);
     const advised = unsettledCommands(checked) - (withoutJev?.undecided ?? 0);
-    if (advised > 0) noteOnce(c, `命令核验：第 ${c.attempts.write} 版计划有 ${advised} 步命令由 Jev 判断，一律只作参考，报告里每一步标需人工复核并带 Jev 给的概率；命令树检查未通过的已经挡住`);
+    if (advised > 0) noteOnce(c, `命令验证：第 ${c.attempts.write} 版计划有 ${advised} 步命令由 Jev 判断，一律只作参考，报告里每一步标需人工复核并带 Jev 给的概率；命令树检查未通过的已经挡住`);
     const audited = await jevGate(g, 'fidelity-plumb.ts', ['--run', state.plan_dir, '--plans', plans, '--briefs', audits]);
     if (logFailed(audited)) { jevAnswered(c); return logStopped('场景保真审计', audited); }
     if (unavailable(audited)) return unanswered('场景保真审计', audited);
@@ -738,23 +757,23 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
     if (overBudget) noteOnce(c, `场景保真：第 ${c.attempts.write} 版计划的题面约 ${overBudget.largest} 个估算 token，超过给 Jev 的题面预算（${JEV_STATE_BUDGET_EST_TOKENS}），没有问 Jev；这条用例整个交独立盲审给出结论`);
     if (audited.code !== 0) {
       if ((await pendingBriefs(audits)).length) return auditDue(c);
-      if (/^参数无效/.test(words(audited))) return again(`场景保真审计做不了：${words(audited)}`);
-      stop(c, `场景保真审计没有做完（Jev）：${words(audited)}`); return null;
+      if (invalidGateParams(audited)) return again(`场景保真审计做不了：${gateText(audited)}`, `Scenario fidelity audit failed: ${gateText(audited)}`);
+      stop(c, `场景保真审计没有做完（Jev）：${gateText(audited)}`); return null;
     }
     return auditApplied(state, c, g, false);
   }
   const verified = await plumbGate(g, 'cmd-verify-plumb.ts', ['--plans', plans, '--run', state.plan_dir, '--base-url', g.plumb, '--key-stdin']);
-  if (unavailable(verified)) return wait(c, `命令核验暂时做不了：${words(verified)}`);
-  if (callRefused(verified)) return plumbRefused(c, '命令核验', verified);
-  if (verified.code !== 0) return again(`命令核验没有通过：${words(verified)}`);
+  if (unavailable(verified)) return wait(c, `命令验证暂时做不了：${gateText(verified)}`);
+  if (callRefused(verified)) return plumbRefused(c, '命令验证', verified);
+  if (verified.code !== 0) return again(`命令验证没有通过：${gateText(verified)}`, `Command verification failed: ${gateText(verified)}`);
   await mkdir(audits, { recursive: true });
   const audited = await plumbGate(g, 'fidelity-plumb.ts', ['--run', state.plan_dir, '--plans', plans, '--briefs', audits, '--base-url', g.plumb, '--key-stdin']);
-  if (unavailable(audited)) return wait(c, `场景保真审计暂时做不了：${words(audited)}`);
+  if (unavailable(audited)) return wait(c, `场景保真审计暂时做不了：${gateText(audited)}`);
   if (callRefused(audited)) return plumbRefused(c, '场景保真审计', audited);
   if (audited.code !== 0) {
     if ((await pendingBriefs(audits)).length) return auditDue(c);
-    if (/^参数无效/.test(words(audited))) return again(`场景保真审计做不了：${words(audited)}`);
-    stop(c, `场景保真审计没有做完（Plumb）：${words(audited)}`); return null;
+    if (invalidGateParams(audited)) return again(`场景保真审计做不了：${gateText(audited)}`, `Scenario fidelity audit failed: ${gateText(audited)}`);
+    stop(c, `场景保真审计没有做完（Plumb）：${gateText(audited)}`); return null;
   }
   return auditApplied(state, c, g, false);
 }
@@ -797,16 +816,37 @@ export function auditRefusal(applied: ToolRun): string {
   } catch { return ''; }
 }
 
+export function auditRefusalForModel(applied: ToolRun): string {
+  try {
+    const value = JSON.parse(applied.stdout.slice(applied.stdout.indexOf('{'), applied.stdout.lastIndexOf('}') + 1));
+    if (!isRecord(value) || value.ready !== false) return '';
+    const attention = Array.isArray(value.attention) ? value.attention.filter(isRecord) : [];
+    const fromAttention = attention.map((row) => (typeof row.model_message === 'string' ? row.model_message.trim() : '')).filter(Boolean);
+    if (fromAttention.length) return fromAttention.join('; ');
+    const rows = Array.isArray(value.rows) ? value.rows.filter(isRecord) : [];
+    const fromRows = rows.flatMap((row) => {
+      const n = String(row.n ?? '');
+      const rationale = String(row.rationale ?? '');
+      if (row.verdict === 'changed') return [`Step ${n} marked changed by fidelity auditor: review cited evidence, preserve test case constraints, revise the plan, or stop with verified obstacle. Auditor rationale: ${rationale}`];
+      if (row.verdict === 'unrealized') return [`Step ${n} has no implementing plan step: add plan steps implementing it or stop with verified obstacle. Auditor rationale: ${rationale}`];
+      if (row.verdict === 'preserved' && (!Array.isArray(row.step_indices) || row.step_indices.length === 0)) return [`Step ${n} marked preserved without step_indices; every preserved step requires step_indices.`];
+      return [];
+    });
+    if (fromRows.length) return fromRows.join('; ');
+    return attention.map((row) => String(row.message ?? '')).filter(Boolean).join('; ') || 'Fidelity verdict was not merged';
+  } catch { return ''; }
+}
+
 async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'> & Partial<Gates>, afterAudit: boolean): Promise<Action | null> {
   const plans = join('cases', c.k, 'plan'), plan = join(plans, `${c.plan.index}.json`), audits = join('cases', c.k, 'audit');
-  const again = async (reason: string) => c.attempts.write >= state.max_attempts ? (stop(c, `脚本编写 ${c.attempts.write} 次仍未通过：${reason}`), null) : dispatchWrite(state, c, g, `上一次没有通过：${reason}`);
+  const again = async (userReason: string, modelReason: string = userReason) => c.attempts.write >= state.max_attempts ? (stop(c, `脚本编写 ${c.attempts.write} 次仍未通过：${userReason}`), null) : dispatchWrite(state, c, g, `Previous attempt failed: ${modelReason}`);
   if ((await pendingBriefs(audits)).length) {
     if (!afterAudit) return auditDue(c);
     if ((c.audits ?? 0) >= state.max_attempts) { stop(c, `保真盲审 ${c.audits} 次都没有写出判断`); return null; }
     return auditDue(c);
   }
   const applied = await g.run('case-compile', 'fidelity-apply.ts', ['--run', state.plan_dir, '--plans', plans, '--briefs', audits]);
-  if (applied.code !== 0) return again(`场景保真审计没有通过：${words(applied)}`);
+  if (applied.code !== 0) return again(`场景保真审计没有通过：${words(applied)}`, `Scenario fidelity audit failed: ${words(applied)}`);
   const refused = auditRefusal(applied);
   if (refused) {
     const unsure = await reviewZoneVerdicts(audits);
@@ -817,7 +857,10 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
       return auditDue(c);
     }
     // Decision 218: a plan that changed what the original case demands goes back to its writer; the flow does not stop to ask a person.
-    return again(`场景保真审计没有通过：${refused}。落实预置条件状态句的每条预置条件命令都要带 precondition_source（手册逐字引文）并挂在那条测试步骤上，保真检查才按有来源的预置条件豁免`);
+    return again(
+      `场景保真审计没有通过：${refused}。落实预置条件状态句的每条预置条件命令都要带 precondition_source（手册逐字引文）并挂在那条测试步骤上，保真检查才按有来源的预置条件豁免`,
+      `Scenario fidelity audit failed: ${auditRefusalForModel(applied)}. Every prerequisite command realizing a precondition state clause requires precondition_source (verbatim manual quote) linked to that test step to qualify for sourced-precondition exemption`,
+    );
   }
   const kept = join('cases', c.k, 'ready', `${c.plan.index}.json`);
   await mkdir(join('cases', c.k, 'ready'), { recursive: true });
@@ -948,8 +991,8 @@ export async function retry(state: PipelineState, which: string, decision: strin
   // runs again (with the new key, or when Jev answers), and its count of unanswered asks starts over.
   const kept = existsSync(join('cases', c.k, 'plan', `${c.plan.index}.json`));
   const atKey = ((c.stopped ?? '').startsWith(JEV_KEY_STOP) || (c.stopped ?? '').startsWith(JEV_KEY_LOCAL_STOP)) && kept, atSilence = (c.stopped ?? '').startsWith(JEV_SILENCE_STOP) && kept, atLog = (c.stopped ?? '').startsWith(JEV_LOG_STOP) && kept, atPlumb = (c.stopped ?? '').startsWith(PLUMB_REFUSED_STOP) && kept;
-  c.decision = decision.trim().slice(0, NOTE_CHARS); c.carry = waitedForRuling ? '上一版计划改了测试用例要求的做法，场景保真审计没有通过；照测试用例的要求重写，不改作者的条件' : c.stopped; delete c.stopped; c.regated = false; c.retried = state.plan_run; jevAnswered(c);
-  if (atKey || atSilence || atLog || atPlumb) { delete c.carry; c.stage = 'writing'; c.pending = atPlumb ? 'Plumb 再试一次：命令核验和场景保真审计重做，计划没有改' : atKey ? 'Jev 的密钥已换过：命令核验和场景保真审计重做，计划没有改' : atLog ? 'Jev 的请求记录已能写：命令核验和场景保真审计重做，计划没有改' : 'Jev 再问一次：命令核验和场景保真审计重做，计划没有改'; return summary(state, []); }
+  c.decision = decision.trim().slice(0, NOTE_CHARS); c.carry = waitedForRuling ? 'Previous plan altered a test case requirement and failed scenario fidelity audit; rewrite to match the test case without altering author conditions.' : c.stopped; delete c.stopped; c.regated = false; c.retried = state.plan_run; jevAnswered(c);
+  if (atKey || atSilence || atLog || atPlumb) { delete c.carry; c.stage = 'writing'; c.pending = atPlumb ? 'Plumb 再试一次：命令验证和场景保真审计重做，计划没有改' : atKey ? 'Jev 的密钥已换过：命令验证和场景保真审计重做，计划没有改' : atLog ? 'Jev 的请求记录已能写：命令验证和场景保真审计重做，计划没有改' : 'Jev 再问一次：命令验证和场景保真审计重做，计划没有改'; return summary(state, []); }
   const actions: Action[] = [];
   if (atAudit) {
     const action = await auditApplied(state, c, g, false);
@@ -1170,10 +1213,11 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     }
   }
   const round = Math.max(1, ...state.cases.map((c) => c.device_rounds ?? 0)) + 1;
-  const gaveUp = failed.filter((c) => (c.device_rounds ?? 0) >= MAX_ROUNDS);
-  for (const c of gaveUp) c.gave_up = `测试执行 ${c.device_rounds} 轮仍未通过（最后一轮判定 ${String(rows.get(c.autoid)!.verdict)}）`;
-  const done = (message: string): Reworked => ({ ...summary(state, []), message, round, carried: [], reworked: [], gave_up: gaveUp.map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) });
   const verdictOf = (c: CaseState) => String(rows.get(c.autoid)!.verdict);
+  const verdictLabel = (v: string) => (isVerdict(v) ? vocabLabel('verdict', v) : v);
+  const gaveUp = failed.filter((c) => (c.device_rounds ?? 0) >= MAX_ROUNDS);
+  for (const c of gaveUp) c.gave_up = `测试执行 ${c.device_rounds} 轮仍未通过（最后一轮判定：${verdictLabel(verdictOf(c))}）`;
+  const done = (message: string): Reworked => ({ ...summary(state, []), message, round, carried: [], reworked: [], gave_up: gaveUp.map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) });
   if (state.volume) {
     const notPassed = inPlay.filter((c) => verdictOf(c) !== 'pass');
     if (!notPassed.length) {
@@ -1185,14 +1229,14 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
       return done(`第 ${state.volume.n} 次交付用的测试执行仍有 ${notPassed.length} 条没有通过（${notPassed.map((c) => c.k).join('、')}），测试执行到此为止：没有整份检查正确的交付用自动化用例 Excel`);
     }
     const out = failed.length ? failed : notPassed, verified = state.volume.n;
-    return openVolume(state, open, inPlay, out, (c) => `交付用的测试执行第 ${verified} 次${failed.length ? '没有通过' : '的报告不完整、没有得出结论'}（判定 ${verdictOf(c)}）`, g, done, !failed.length);
+    return openVolume(state, open, inPlay, out, (c) => `交付用的测试执行第 ${verified} 次${failed.length ? '没有通过' : '的报告不完整、没有得出结论'}（判定：${verdictLabel(verdictOf(c))}）`, g, done, !failed.length);
   }
   if (!failed.length) {
     const unsettled = inPlay.filter((c) => verdictOf(c) !== 'pass');
     if (!unsettled.length) return done(`这一轮测试执行 ${inPlay.length} 条全部通过${state.cases.length - inPlay.length ? `（另有 ${state.cases.length - inPlay.length} 条不放进自动化用例 Excel）` : ''}，没有要返工的`);
-    return openVolume(state, open, inPlay, unsettled, (c) => `测试执行第 ${round - 1} 轮的报告不完整、没有得出结论（判定 ${verdictOf(c)}）`, g, done, true);
+    return openVolume(state, open, inPlay, unsettled, (c) => `测试执行第 ${round - 1} 轮的报告不完整、没有得出结论（判定：${verdictLabel(verdictOf(c))}）`, g, done, true);
   }
-  if (gaveUp.length) return openVolume(state, open, inPlay, failed, (c) => c.gave_up ?? `测试执行第 ${c.device_rounds} 轮没有通过（判定 ${verdictOf(c)}），同一轮已有条目用完 ${MAX_ROUNDS} 轮，不再开返工轮`, g, done);
+  if (gaveUp.length) return openVolume(state, open, inPlay, failed, (c) => c.gave_up ?? `测试执行第 ${c.device_rounds} 轮没有通过（判定：${verdictLabel(verdictOf(c))}），同一轮已有条目用完 ${MAX_ROUNDS} 轮，不再开返工轮`, g, done);
   let at = round;
   while (existsSync(`rework-${at}`)) at++;
   const base = `rework-${at}`, priorPlans = join(base, 'prior-plans'), ranIn = ran;
@@ -1218,7 +1262,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     (c.prior ??= []).push({ plans: priorPlans, returns: ran.get(c.autoid)!.dir, ...(notes ? { notes } : {}), ...(isAttribution(cause) ? { attribution: cause } : {}) });
     c.stage = 'accepted'; c.attempts.write = 0; delete c.ready_sha256; delete c.pending;
     const facts = noticed.get(c) ?? [];
-    c.carry = `测试执行第 ${c.device_rounds} 轮没有通过（判定 ${String(rows.get(c.autoid)!.verdict)}）；这一轮跑的计划、设备回传和失败分析见任务文件${facts.length ? `。这份计划自检时看到的事实：${facts.join('；')}` : ''}`.slice(0, NOTE_CHARS);
+    c.carry = `Device test execution round ${c.device_rounds} did not pass (verdict: ${String(rows.get(c.autoid)!.verdict)}); see the task file for this round's plan, device returns, and failure analysis${facts.length ? `. Plan check observations: ${facts.join('; ')}` : ''}`.slice(0, NOTE_CHARS);
   }
   const actions: Action[] = [];
   const { carried } = await takeCarried(state, inPlay.filter((c) => !failed.includes(c)), carriedBy, g, actions);
@@ -1263,7 +1307,7 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   const { opened, carriedBy } = await stageCarriedRun(state, open, base, excluded, '新的脚本编写运行', members, carryArgs, g);
   await switchRun(state, opened.target, opened.planDir, opened.openFile);
   for (const c of out) exclude(c, why(c));
-  for (const [c, words] of refused) { c.decision = `Hub 在脚本合并运行里的原话：${words}`.slice(0, NOTE_CHARS); c.stage = 'accepted'; c.attempts.write = 0; delete c.ready_sha256; delete c.pending; }
+  for (const [c, words] of refused) { c.decision = `Hub merge refusal: ${words}`.slice(0, NOTE_CHARS); c.stage = 'accepted'; c.attempts.write = 0; delete c.ready_sha256; delete c.pending; }
   const actions: Action[] = [];
   const { carried, regated } = await takeCarried(state, members.filter((c) => !refused.has(c)), carriedBy, g, actions);
   await fill(state, g, actions, (c, error) => stop(c, `重新创建运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`));
@@ -1408,10 +1452,19 @@ export async function compileInputs(input: { statePath: string; openPath: string
   return out;
 }
 
+/** A refusal of the failure analysis' conclusion: the analysing model reads it in English, so it carries its own text beside the registered category. */
+class NoteValidationError extends ExitFailure {
+  readonly english: string;
+  constructor(fact: string, nextAction: string, exitCode: SysExitCode = SYSEXITS.EX_DATAERR) {
+    super('invalid_parameters', fact, nextAction, { exitCode });
+    this.english = `Invalid parameters: ${fact}${nextAction ? ` Next: ${nextAction}` : ''}`;
+  }
+}
+
 export async function recordNote(input: { dir: string; autoid: string; index: string; round: number; result: unknown; returns?: string }): Promise<{ file: string; note: CaseNote }> {
-  if (!/^[0-9]{1,4}$/.test(input.index)) throw new CallFailure('invalid_parameters', '--index 不是计划序号', '写状态文件里的计划序号（如 00）');
-  if (!Number.isInteger(input.round) || input.round < 1) throw new CallFailure('invalid_parameters', '--round 要写大于等于 1 的整数', '写这次测试执行是这条用例的第几轮');
-  if (!isRecord(input.result)) throw new CallFailure('invalid_parameters', '失败分析的结论不是一个对象', '按交付说明的字段交回：judged、remedy，可带 cause、evidence、attribution、defect_candidate、author_conflict');
+  if (!/^[0-9]{1,4}$/.test(input.index)) throw new NoteValidationError(`Invalid --index "${String(input.index).slice(0, 40)}": expected a 1-4 digit plan index.`, 'Pass the plan index from pipeline state (e.g. 00).', SYSEXITS.EX_USAGE);
+  if (!Number.isInteger(input.round) || input.round < 1) throw new NoteValidationError(`Invalid --round "${String(input.round)}": expected an integer >= 1.`, 'Pass the 1-based test execution round.', SYSEXITS.EX_USAGE);
+  if (!isRecord(input.result)) throw new NoteValidationError('Conclusion must be a JSON object.', 'Return judged, remedy, and optional cause, evidence, attribution, defect_candidate, author_conflict.');
   // Decision 263. The conclusion names its evidence (lines of an excerpt of the task file, or of a device output file of the case) and the program
   // takes the text from the material packet of this analysis, so what is kept is the device's own words. Two fields are not part of the note:
   // the commands the next writing round should be given, and what was read besides the task file; they are kept beside the packet.
@@ -1419,14 +1472,15 @@ export async function recordNote(input: { dir: string; autoid: string; index: st
   if (isRecord(given.evidence)) {
     const packet: unknown = await readFile(join(dirname(input.dir), 'analysis', `${input.index}.packet.json`), 'utf8').then((text) => JSON.parse(text)).catch(() => null);
     const got = evidenceOf(packet, given.evidence, NOTE_MAX);
-    if ('problem' in got) throw new CallFailure('invalid_parameters', got.problem, got.next);
+    if ('problem' in got) throw new NoteValidationError(got.problem, got.next);
     given.evidence = got.text;
   }
-  const note = readNotes({ cases: { [input.autoid]: { ...given, round: input.round } } }, [input.autoid]).cases[input.autoid]!;
-  if (!reportableProse(note.judged) || !reportableProse(note.remedy)) throw new CallFailure('invalid_parameters', `用例 ${input.autoid} 的结论或下一步含内部引用（运行号、来源引用）`, 'judged 和 remedy 改写成人能阅读的解释，运行号和来源引用不要写入');
+  let note: CaseNote;
+  try { note = readNotesForModel({ cases: { [input.autoid]: { ...given, round: input.round } } }, [input.autoid]).cases[input.autoid]!; } catch (error) { throw error instanceof AttributionCallError ? new NoteValidationError(error.fact, error.next_action) : error; }
+  if (!reportableProse(note.judged) || !reportableProse(note.remedy)) throw new NoteValidationError(`Field judged or remedy for case ${input.autoid} contains internal IDs or references (run_*, usr_*, exe_*, tree:..., src:..., rec:...).`, 'Rewrite judged and remedy in plain user-facing Chinese without internal IDs or references.');
   if (input.returns !== undefined) {
-    const problems = evidenceProblems({ cases: { [input.autoid]: note } }, { [input.autoid]: await deviceOutputs(input.returns, input.autoid) });
-    if (problems.length) throw new CallFailure('invalid_parameters', problems.join('；'), '从这条用例最近一次测试执行的 log.txt 或一份设备会话里，连续复制一段原句交回 evidence');
+    const problems = evidenceProblems({ cases: { [input.autoid]: note } }, { [input.autoid]: await deviceOutputs(input.returns, input.autoid) }, { audience: 'model' });
+    if (problems.length) throw new NoteValidationError(problems.join('; '), 'Hand back, as evidence, one contiguous passage copied from the log.txt or one device session of the latest test execution of this case.');
   }
   await mkdir(input.dir, { recursive: true });
   if (Array.isArray(commandsToCheck) || Array.isArray(readBeyond)) {
@@ -1668,13 +1722,13 @@ export async function readStdinLines(): Promise<string[]> {
   return lines;
 }
 
-const NOTE_USAGE = 'pipeline.ts note --dir <目录> --autoid <autoid> --index <序号> --round <轮次> --result <base64> [--returns <回传目录>]';
+const NOTE_USAGE = 'pipeline.ts note --dir <dir> --autoid <autoid> --index <index> --round <round> --result <base64> [--returns <returns_dir>]';
 
 export async function main(argv: string[], readStdin = readStdinLines, run?: RunTool, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), now: () => number = Date.now): Promise<number> {
   const [command, ...rest] = argv, tools = run ?? defaultRunner(skillsRoot), starts = run ? undefined : startTool(skillsRoot);
   const serviceState = async (a: Record<string, string>) => {
     const [token, plumbKey, jevKey] = await readStdin();
-    if (!token) throw new ExitFailure('permission_denied', STDIN_LINES, '从标准输入传入展开后的 %HUB_TOKEN%、%PLUMB_API_KEY%、%JEV_API_KEY%', { exitCode: SYSEXITS.EX_CONFIG });
+    if (!token) throw new ExitFailure('permission_denied', MISSING_HUB_TOKEN, '配置客户端密钥 HUB_TOKEN 后重试', { exitCode: SYSEXITS.EX_CONFIG });
     const state = withWidth((await readJson(a.state!)) as PipelineState);
     needJudge(state, a.plumb, plumbKey, jevKey);
     return { state, gates: { run: tools, hub: a.hub!, plumb: a.plumb ?? '', token, plumbKey: plumbKey ?? '', jevKey: jevKey ?? '', start: starts, now } };
@@ -1748,14 +1802,17 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
     if (command === 'inputs') {
       const a = parseCliOptions(rest, { state: true, open: true, hub: true }, 'pipeline.ts inputs --state <文件> --open <open-compile 文件> --hub <MCP地址>') as Record<string, string>;
       const [token] = await readStdin();
-      if (!token) throw new ExitFailure('permission_denied', '标准输入第一行必须传 %HUB_TOKEN%', '从标准输入传入展开后的 %HUB_TOKEN% 后重试', { exitCode: SYSEXITS.EX_CONFIG });
+      if (!token) throw new ExitFailure('permission_denied', MISSING_HUB_TOKEN, '配置客户端密钥 HUB_TOKEN 后重试', { exitCode: SYSEXITS.EX_CONFIG });
       process.stdout.write(JSON.stringify(await compileInputs({ statePath: a.state, openPath: a.open, hub: a.hub, token })) + '\n');
       return SYSEXITS.EX_OK;
     }
     if (command === 'note') {
       const a = parseCliOptions(rest, { dir: true, autoid: true, index: true, round: true, result: true, returns: false }, NOTE_USAGE) as Record<string, string>;
-      if (!/^[1-9][0-9]{0,2}$/.test(a.round)) throw new ExitFailure('invalid_parameters', '--round 要写大于等于 1 的整数', `请按 ${NOTE_USAGE} 重试`, { exitCode: SYSEXITS.EX_USAGE });
-      const written = await recordNote({ dir: a.dir, autoid: a.autoid, index: a.index, round: Number(a.round), result: decodeJson(a.result, '失败分析的结论整个'), ...(a.returns === undefined ? {} : { returns: a.returns }) });
+      if (!/^[1-9][0-9]{0,2}$/.test(a.round)) throw new NoteValidationError(`Invalid --round "${a.round}": expected an integer >= 1.`, `Usage: ${NOTE_USAGE}`, SYSEXITS.EX_USAGE);
+      let decoded: unknown;
+      try { decoded = JSON.parse(Buffer.from(a.result, 'base64').toString('utf8')) as unknown; }
+      catch { throw new NoteValidationError('--result is not valid base64-encoded JSON.', 'Encode the conclusion JSON object as base64.', SYSEXITS.EX_USAGE); }
+      const written = await recordNote({ dir: a.dir, autoid: a.autoid, index: a.index, round: Number(a.round), result: decoded, ...(a.returns === undefined ? {} : { returns: a.returns }) });
       process.stdout.write(JSON.stringify({ written: written.file, autoid: a.autoid, round: Number(a.round) }) + '\n');
       return SYSEXITS.EX_OK;
     }
@@ -1783,7 +1840,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       const booking = givenBookingOf(a);
       if ('problem' in booking) throw new ExitFailure('invalid_parameters', booking.problem, booking.fix, { exitCode: SYSEXITS.EX_USAGE });
       const [token] = await readStdin();
-      if (!token) throw new ExitFailure('permission_denied', '标准输入第一行必须传 %HUB_TOKEN%', '从标准输入传入展开后的 %HUB_TOKEN% 后重试', { exitCode: SYSEXITS.EX_CONFIG });
+      if (!token) throw new ExitFailure('permission_denied', MISSING_HUB_TOKEN, '配置客户端密钥 HUB_TOKEN 后重试', { exitCode: SYSEXITS.EX_CONFIG });
       const closing = { statePath: a.state!, hub: a.hub!, openPath: a.open, runs: splitCsv(a.runs), keepBooking: a['keep-booking'] === 'yes', releaseBooking: a['release-booking'] === 'yes', ...(booking.given ? { booking: booking.given } : {}), token };
       const out = a.end === undefined ? await stopCompile(closing) : await settleCompile({ ...closing, end: a.end as SettleEnd });
       process.stdout.write(JSON.stringify(out) + '\n');
@@ -1796,6 +1853,10 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
     }
     throw new ExitFailure('invalid_parameters', '子命令只有 init、resume、next、collect、retry、rework、reopen、renew、position、inputs、set-aside、note、checkpoint、stop、answer', '请使用合法子命令重试', { exitCode: SYSEXITS.EX_USAGE });
   } catch (error) {
+    if (error instanceof NoteValidationError) {
+      process.stderr.write(error.english + '\n');
+      return error.exitCode!;
+    }
     const code = error instanceof NotReady ? error.exitCode : clientErrorExitCode(error);
     process.stderr.write(formatClientCallError(error) + '\n');
     return code;

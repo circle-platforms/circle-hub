@@ -6,7 +6,7 @@ import {slotRecordProblems} from './slot-record.ts';
 import {selectedCatalog,type LockedTree,type SelectedCatalog} from './generated/skills/command-tools/command-check/catalog-selection.ts';
 import {isRecord,type Outcome} from './text.ts';
 import {overlayOf,type RunLate} from './late.ts';
-import {PLAN_DATA,listed,refusalText,shownValue} from './refusal-form.ts';
+import {LISTED_LIMIT,PLAN_DATA,shownValue} from './refusal-form.ts';
 import {frozenQuoteView,quoteVerdicts} from './quote-sources.ts';
 import type {QuotePlaces} from './subject.ts';
 import type {Verdict} from '../../../../contracts/generated/vocabulary.ts';
@@ -15,7 +15,7 @@ const MODULES:Record<string,Record<string,unknown>>={'functions/checks.ts':check
 const LOCAL_INTERPRETER='quote@1';
 const PLACES_OF:Record<string,string>={quoteSubject:'quotePlaces'};
 export const LATER_STAGE:Readonly<Record<string,string>>={
- scenario_fidelity:'场景保真审计在计划写完后由流水线内部计算简报、审计并把判断写入 data.fidelity；submit-plans 发送前用同一个 fidelityProblems 函数复核',
+ scenario_fidelity:'Scenario fidelity audit runs after plan authoring via the pipeline and writes data.fidelity; submit-plans re-verifies with fidelityProblems before submission',
 };
 export interface HubCheckCoverage {
  check:string;requirements:string[];ran:boolean;
@@ -32,42 +32,34 @@ function selectionOf(check:typeof CHECKS.checks[number]):((input:unknown)=>unkno
 const requirementsOf=(check:string):string[]=>REQUIREMENTS.requirements.filter(row=>(row.checks as string[]).includes(check)).map(row=>row.key);
 export function notRunReason(check:typeof CHECKS.checks[number]):string|null{
  if(LATER_STAGE[check.id]!==undefined)return LATER_STAGE[check.id];
- if(check.applies!=='item')return '这条检查针对整个运行，不针对单个计划';
+ if(check.applies!=='item')return 'This check applies to the whole run, not a single plan';
  const fn=(check as {function?:{module:string;export?:string}}).function,subject=(check as {subject?:{module:string;export:string}}).subject;
  if('interpreter' in check&&check.interpreter!==undefined){
-  if(check.interpreter!==LOCAL_INTERPRETER)return `核心解释器 ${String(check.interpreter)} 只在 Hub 里运行，本地没有它`;
+  if(check.interpreter!==LOCAL_INTERPRETER)return `Core interpreter ${String(check.interpreter)} runs only on Hub and is unavailable locally`;
   const places=subject===undefined?undefined:PLACES_OF[subject.export];
-  if(subject===undefined||places===undefined||MODULES[subject.module]?.[subject.export]===undefined||MODULES[subject.module]?.[places]===undefined)return `本地没有载入 ${check.interpreter} 的条目取材函数`;
-  if('catalog' in check&&selectionOf(check)===undefined)return '这条检查读命令目录但没有声明目录选择函数；Hub 读整棵目录，本地不重放这种读法';
+  if(subject===undefined||places===undefined||MODULES[subject.module]?.[subject.export]===undefined||MODULES[subject.module]?.[places]===undefined)return `Local runner has no subject builder loaded for ${check.interpreter}`;
+  if('catalog' in check&&selectionOf(check)===undefined)return 'This check reads the command catalog without a catalog selector; Hub reads the full catalog and local checks do not replay it';
   return null;
  }
- if(fn===undefined||subject===undefined)return '这条检查没有声明包内函数或条目取材函数';
- if(subject.export==='workbookSubject')return '这条检查验证上传的工作簿；计划阶段还没有工作簿';
- if(MODULES[fn.module]?.[fn.export??'default']===undefined||MODULES[subject.module]?.[subject.export]===undefined)return `本地没有载入 ${fn.module}（${fn.export??'default'}）`;
- if('catalog' in check&&selectionOf(check)===undefined)return '这条检查读命令目录但没有声明目录选择函数；Hub 读整棵目录，本地不重放这种读法';
+ if(fn===undefined||subject===undefined)return 'This check declares no pack function or subject builder';
+ if(subject.export==='workbookSubject')return 'This check verifies the uploaded workbook, which does not exist at the plan stage';
+ if(MODULES[fn.module]?.[fn.export??'default']===undefined||MODULES[subject.module]?.[subject.export]===undefined)return `Local runner has not loaded ${fn.module} (${fn.export??'default'})`;
+ if('catalog' in check&&selectionOf(check)===undefined)return 'This check reads the command catalog without a catalog selector; Hub reads the full catalog and local checks do not replay it';
  return null;
 }
 const stripData=(pointer:string):string=>pointer==='/data'?'':pointer.startsWith('/data/')?pointer.slice('/data'.length):pointer;
 const canonical=(value:unknown):string=>JSON.stringify(value,(_key,inner)=>isRecord(inner)?Object.fromEntries(Object.entries(inner).sort(([a],[b])=>a<b?-1:a>b?1:0)):inner);
+const enList=(values:readonly string[],limit:number=LISTED_LIMIT):string=>!values.length?'none':values.slice(0,limit).join(', ')+(values.length>limit?`... (${values.length} total)`:'');
 
 export function frozenRunProblem(run:unknown,item:string|null):BoundaryProblem{
- if(!isRecord(run))return {pointer:'/run',message:refusalText({what:'--run 读到的不是冻结运行',place:'--run',seen:'顶层不是 JSON 对象',next:'--run 指向本次计划运行下载的运行目录（目录里的 run.json 是冻结运行），不是计划、判断或别的 JSON；重新下载，不手写'})};
+ if(!isRecord(run))return {pointer:'/run',message:'--run did not resolve to a frozen run (at --run; got non-object JSON). Next: point --run to the downloaded plan-authoring run directory containing run.json, not a plan or verdict file; re-download instead of hand-editing.'};
  const groups=Array.isArray(run.groups)?run.groups.filter(isRecord):[],cases=groups.filter(group=>group.kind==='case-compile');
- const named=`运行 ${String(run.run)}（工作流 ${String(run.pack)}）`;
- if(cases.length!==1)return {pointer:'/run',message:refusalText({
-  what:'冻结运行里的 case-compile 组不是恰好一个',place:'--run',
-  seen:`${named}有 ${cases.length} 个 case-compile 组，它的组是 ${groups.length?listed(groups.map(group=>String(group.kind))):'没有'}`,
-  allowed:['恰好 1 个 kind 为 case-compile 的组'],
-  next:'--run 指向本次脚本编写（plan）运行下载的运行目录，不是用例重组或别的运行的；换成脚本编写运行下载的运行目录再检',
- })};
+ const named=`run ${String(run.run)} (${String(run.pack)})`;
+ if(cases.length!==1)return {pointer:'/run',message:`Frozen run lacks a unique case-compile group (at --run; got ${named} with ${cases.length} case-compile group(s), groups: ${groups.length?enList(groups.map(group=>String(group.kind))):'none'}; allowed: exactly 1 group with kind "case-compile"). Next: point --run to the downloaded plan-authoring run directory, not a recomposition or other run.`};
  const rows=Array.isArray(run.items)?run.items.filter(isRecord):[],ids=rows.map(row=>String(row.id));
  const numbered=item===null?undefined:rows.find(row=>isRecord(row.fields)&&row.fields.autoid===item);
- return {pointer:'/item',message:refusalText({
-  what:'计划的 item 不是冻结运行里的条目',place:'/item',seen:shownValue(item??undefined),
-  allowed:ids.map(shownValue),
-  also:[`${named}共有 ${ids.length} 个条目，id 在 run.json 的 items[].id，也是条目文件 items/<序号>.json 里的 id`],
-  next:numbered!==undefined?`把 /item 改成 ${shownValue(numbered.id)}：计划里写的 ${shownValue(item)} 是它的用例号（fields.autoid），item 要写条目 id`:ids.length?'把 /item 改成允许的条目 id 之一':'这份冻结运行里没有条目；重新下载本次计划运行，--run 指向它的运行目录',
- })};
+ const next=numbered!==undefined?`set /item to ${shownValue(numbered.id)}: ${shownValue(item)} is its case autoid (fields.autoid), not the item id`:ids.length?'set /item to one of the allowed item ids':'re-download the plan-authoring run and point --run to its directory';
+ return {pointer:'/item',message:`Plan item is not in the frozen run (at /item; got ${item===null?'missing':shownValue(item)}; allowed: ${enList(ids.map(shownValue))}). ${named} has ${ids.length} item(s) in run.json items[].id (matching items/<n>.json id). Next: ${next}.`};
 }
 
 export function frozenContext(run:Record<string,unknown>,late?:RunLate|null):Record<string,unknown>{
@@ -87,15 +79,15 @@ export function problemsOf(outcome:Outcome):BoundaryProblem[]{
 }
 
 function quoteCheck(found:QuotePlaces,run:Record<string,unknown>,tree:LockedTree|undefined):{rows:BoundaryProblem[];coverage:Pick<HubCheckCoverage,'ran'|'why'|'problems'|'unread'>}{
- if(found.kind==='blocked')return {rows:[],coverage:{ran:false,why:`运行前提检查 contract_shape 驳回了这份计划（${listed(found.blocked.map(row=>`${row.pointer}（${row.code}）`),3)}），Hub 在这些驳回改好前不检查引文；先改运行前提`}};
- if(found.kind==='gap')return {rows:[],coverage:{ran:false,why:`运行前提检查还缺“${String(found.missing)}”，Hub 在补齐前不检查引文`}};
- if(found.kind==='unreadable')return {rows:[],coverage:{ran:false,why:'计划槽位、冻结的合约或清单读不出，没有可核的引文；先改结构，或重新下载本次运行'}};
+ if(found.kind==='blocked')return {rows:[],coverage:{ran:false,why:`contract_shape rejected this plan (${enList(found.blocked.map(row=>`${row.pointer} (${row.code})`),3)}); Hub skips quote checks until prerequisites pass`}};
+ if(found.kind==='gap')return {rows:[],coverage:{ran:false,why:`Missing prerequisite "${String(found.missing)}"; Hub skips quote checks until resolved`}};
+ if(found.kind==='unreadable')return {rows:[],coverage:{ran:false,why:'Plan slots, frozen contract, or inventory unreadable; fix structure or re-download the run'}};
  const done=quoteVerdicts(found.item,found.places,frozenQuoteView(run,tree));
  const rows=done.outcomes.filter(outcome=>outcome.verdict!=='pass').flatMap(problemsOf);
- const unread=done.unread.map(row=>({pointer:row.frozen===true?`冻结条目的 ${row.place}`:`${PLAN_DATA}${row.place}`,reference:row.reference,why:row.why}));
- const reasons=listed([...new Set(unread.map(row=>row.why))],3);
+ const unread=done.unread.map(row=>({pointer:row.frozen===true?`frozen item ${row.place}`:`${PLAN_DATA}${row.place}`,reference:row.reference,why:row.why}));
+ const reasons=enList([...new Set(unread.map(row=>row.why))],3);
  const decided=found.places.length-unread.length;
- return {rows,coverage:{ran:decided>0||found.places.length===0,problems:rows.length,...(unread.length?{why:`${decided>0?`其中 ${unread.length} 条`:`这 ${unread.length} 条`}引文的原文本地读不到（${reasons}），${decided>0?'这几条':'它们'}以提交回执为准`,unread}:{})}};
+ return {rows,coverage:{ran:decided>0||found.places.length===0,problems:rows.length,...(unread.length?{why:`${unread.length} quote(s) unreadable locally (${reasons}); deferred to Hub submission receipt`,unread}:{})}};
 }
 
 export function planBoundary(input:{run:Record<string,unknown>;item:string;slots:unknown;catalog?:LockedTree;checks?:readonly string[];late?:RunLate|null;objects?:Readonly<Record<string,unknown>>}):BoundaryResult{
@@ -116,8 +108,8 @@ export function planBoundary(input:{run:Record<string,unknown>;item:string;slots
   if(input.checks!==undefined&&!input.checks.includes(check.id))continue;
   const why=notRunReason(check),requirements=requirementsOf(check.id);
   if(why!==null){coverage.push({check:check.id,requirements,ran:false,why});continue;}
-  if(structure.length){coverage.push({check:check.id,requirements,ran:false,why:'条目的槽位记录有结构问题时 Hub 不跑任何检查；先改结构'});continue;}
-  if(!isRecord(item)){coverage.push({check:check.id,requirements,ran:false,why:'冻结运行里没有这个条目'});continue;}
+  if(structure.length){coverage.push({check:check.id,requirements,ran:false,why:'Hub skips item checks while slot-record structure has errors; fix structure first'});continue;}
+  if(!isRecord(item)){coverage.push({check:check.id,requirements,ran:false,why:'Item is not present in the frozen run'});continue;}
   const fn=(check as unknown as {function:{module:string;export?:string}}).function,subject=(check as unknown as {subject:{module:string;export:string}}).subject;
   if('interpreter' in check){
    try{
@@ -128,8 +120,8 @@ export function planBoundary(input:{run:Record<string,unknown>;item:string;slots
     for(const row of done.rows)add(row);
     coverage.push({check:check.id,requirements,...done.coverage});
    }catch(error){
-    add({code:'check_error',pointer:'',message:`检查 ${check.id} 在本地无法运行：${error instanceof Error?error.message:String(error)}`,verdict:'inconc'});
-    coverage.push({check:check.id,requirements,ran:false,why:'本地运行时出错'});
+    add({code:'check_error',pointer:'',message:`Check ${check.id} failed to run locally: ${error instanceof Error?error.message:String(error)}`,verdict:'inconc'});
+    coverage.push({check:check.id,requirements,ran:false,why:'Local execution error'});
    }
    continue;
   }
@@ -140,8 +132,8 @@ export function planBoundary(input:{run:Record<string,unknown>;item:string;slots
    const built=(MODULES[subject.module][subject.export] as (value:unknown)=>unknown)(raw);
    outcomes=(MODULES[fn.module][fn.export??'default'] as (value:unknown)=>Outcome[])({check:check.id,subject:built,context:{run:input.run.run,requirement:requirements[0],pack:'case-compile',sets:{}},sources:{},unread_sources:[],...(input.objects!==undefined?{objects:input.objects}:{})});
   }catch(error){
-   add({code:'check_error',pointer:'',message:`检查 ${check.id} 在本地无法运行：${error instanceof Error?error.message:String(error)}`,verdict:'inconc'});
-   coverage.push({check:check.id,requirements,ran:false,why:'本地运行时出错'});continue;
+   add({code:'check_error',pointer:'',message:`Check ${check.id} failed to run locally: ${error instanceof Error?error.message:String(error)}`,verdict:'inconc'});
+   coverage.push({check:check.id,requirements,ran:false,why:'Local execution error'});continue;
   }
   const rows=outcomes.filter(outcome=>outcome.verdict!=='pass').flatMap(problemsOf);
   for(const row of rows)add(row);

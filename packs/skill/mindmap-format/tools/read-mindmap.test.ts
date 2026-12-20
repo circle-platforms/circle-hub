@@ -14,9 +14,9 @@ const sha = (v: Uint8Array | string) => createHash('sha256').update(v).digest('h
 test('normalizeMindmap preserves KityMinder export bytes and long autoid literals', () => {
   const head = Buffer.concat([Buffer.from([0xef, 0xbf, 0xbf, 0xef, 0xbb, 0xbf]), Buffer.from('[{"data":{"id":"fixture","autoid":990000000000000031},"children":[]}]')]);
   const res = normalizeMindmap(head);
-  assert.deepEqual(res.transformations, ['删除 KityMinder 导出文件头 U+FFFF U+FEFF', '单元素数组改为 root 对象，元素原文不重写']);
+  assert.deepEqual(res.transformations, ['Removed KityMinder export header U+FFFF U+FEFF', 'Unwrapped single-element array into root object without rewriting element text']);
   assert.equal(Buffer.from(res.bytes).toString(), '{"root":{"data":{"id":"fixture","autoid":990000000000000031},"children":[]}}');
-  for (const bad of ['[]', '[{},{}]', '\ufeff\uffff[{"data":{},"children":[]}]', '{"root":null}']) assert.throws(() => normalizeMindmap(Buffer.from(bad)), { name: 'MindmapCallError', message: /^参数无效：/ });
+  for (const bad of ['[]', '[{},{}]', '\ufeff\uffff[{"data":{},"children":[]}]', '{"root":null}']) assert.throws(() => normalizeMindmap(Buffer.from(bad)), { name: 'MindmapCallError', message: /^Invalid parameters: / });
 });
 
 test('read-mindmap CLI reads local exports standalone and refuses missing/occupied paths cleanly', async (t) => {
@@ -29,8 +29,8 @@ test('read-mindmap CLI reads local exports standalone and refuses missing/occupi
   const summary = JSON.parse(ok.stdout), report = JSON.parse(await readFile(out, 'utf8'));
   assert.deepEqual([summary.before_sha256, summary.after_sha256, report.schema, report.modules.length, report.cases.length], [sha(raw), sha(await readFile(norm)), 'mindmap-read@1', 1, 1]);
   assert.equal(report.modules[0].cases, 1);
-  assert.equal(spawnSync(process.execPath, ['packs/skill/mindmap-format/tools/read-mindmap.ts', 'file', '--source', join(dir, 'none.json')], { encoding: 'utf8' }).stderr.startsWith('不存在：'), true);
-  assert.equal(spawnSync(process.execPath, ['packs/skill/mindmap-format/tools/read-mindmap.ts', 'file', '--source', src, '--out', out], { encoding: 'utf8' }).stderr.startsWith('已被占用：'), true);
+  assert.equal(spawnSync(process.execPath, ['packs/skill/mindmap-format/tools/read-mindmap.ts', 'file', '--source', join(dir, 'none.json')], { encoding: 'utf8' }).stderr.startsWith('Not found: '), true);
+  assert.equal(spawnSync(process.execPath, ['packs/skill/mindmap-format/tools/read-mindmap.ts', 'file', '--source', src, '--out', out], { encoding: 'utf8' }).stderr.startsWith('Occupied: '), true);
 });
 
 test('read-mindmap hub mode reads via source-read, verifies sha256, and translates remote refusals', async (t) => {
@@ -53,7 +53,7 @@ test('read-mindmap hub mode reads via source-read, verifies sha256, and translat
   const hub = `http://127.0.0.1:${(srv.address() as any).port}/mcp`;
   const report = await readMindmapFromHub({ hub, bearer: 'tok', subject: 'agile:mindmap:888' });
   assert.equal(report.document_id, '888'); assert.equal(report.modules[0].cases, 1);
-  await assert.rejects(readMindmapFromHub({ hub, bearer: 'tok', subject: 'agile:mindmap:404' }), { name: 'MindmapCallError', message: /^不存在：/ });
+  await assert.rejects(readMindmapFromHub({ hub, bearer: 'tok', subject: 'agile:mindmap:404' }), { name: 'MindmapCallError', message: /^Not found: / });
   assert.equal(await main(['hub', '--hub', hub, '--id', '888'], async () => '%HUB_TOKEN%'), 1);
 });
 

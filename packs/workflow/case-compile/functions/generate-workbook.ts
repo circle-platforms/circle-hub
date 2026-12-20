@@ -117,7 +117,7 @@ export async function generateWorkbookFile(input: {
   const runPath = run.file.lexical, directory = run.directory.lexical;
   const hasManifest = await lstat(join(directory, 'sources.json')).then(() => true, (error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return false; throw error; });
   const overrides = { contract: input.contractPath, profile: input.profilePath, inventory: input.inventoryPath };
-  if (hasManifest && (['contract', 'profile', 'inventory'] as const).some(slot => overrides[slot] !== undefined)) throw new CallFailure('invalid_parameters', '本次下载已有来源清单，不能另指三份来源文件', '去掉覆盖来源参数，按 sources.json 的已核验指针读取本次来源');
+  if (hasManifest && (['contract', 'profile', 'inventory'] as const).some(slot => overrides[slot] !== undefined)) throw new CallFailure('invalid_parameters', '本次下载已有来源清单，不能另指三份来源文件', '去掉覆盖来源参数，按 sources.json 的已检查指针读取本次来源');
   const sourceBytes = (slot: 'contract' | 'profile' | 'inventory') => { const path = overrides[slot]; return !hasManifest && path !== undefined ? readSubmittedFileBytes(path, slot) : readSourceBytes(directory, slot); };
   const [runBytes, result, submission, contract, profile, inventory] = await Promise.all([readRunFileBytes(runPath, 'run'), readRunFileBytes(input.resultPath, 'result'), readRunFileBytes(input.submissionPath, 'submission'), sourceBytes('contract'), sourceBytes('profile'), sourceBytes('inventory')]);
   const recipes = satisfiedRecipes({ run: parseSubmittedJson('run', runPath, runBytes, '重新检查后生成工作簿'), result: parseSubmittedJson('result', input.resultPath, result, '重新检查后生成工作簿'), submission: parseSubmittedJson('submission', input.submissionPath, submission, '重新检查后生成工作簿'), contract, profile, inventory });

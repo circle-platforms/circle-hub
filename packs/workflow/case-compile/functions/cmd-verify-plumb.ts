@@ -17,7 +17,8 @@ import {
   createCaseJudge,
   extractPlumbCliOptions,
   formatPlumbCallError,
-  plumbCliFailure,
+  plumbGateErrorResult,
+  plumbGatePayloadError,
   judgeOf,
   normalizeJudgeAnswer,
   parseFlagMap,
@@ -37,6 +38,7 @@ import {
 import { parseProfile, type RuntimeProfile } from './profile.ts';
 import { parseRuntimeContract, type RuntimeContract } from './runtime-contract.ts';
 import { readSlots, type PlanStep } from './slots.ts';
+import { SYSEXITS } from './sysexits.ts';
 import { isRecord } from './text.ts';
 import { readCommandPolicy, type CommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
 import { loadRunStructuredContext, readKnowledge } from '../tools/authoring-brief.ts';
@@ -366,6 +368,7 @@ export async function runCmdVerifyPlumb(
   argv: readonly string[],
   io: PlumbToolIo = {},
 ): Promise<{ code: number; stdout: string; stderr: string }> {
+  let activeJudge: JudgeName | undefined;
   try {
     const parsed = parseFlagMap(argv, { booleanFlags: BOOL_FLAGS, valueFlags: VALUE_FLAGS, usage: USAGE });
     if (parsed.help) return { code: 0, stdout: `${USAGE}\n${RULES}\n`, stderr: '' };
@@ -395,6 +398,7 @@ export async function runCmdVerifyPlumb(
     const treeOnly = parsed.flags.get('--tree-only') === true;
     const plumbOptions = extractPlumbCliOptions(parsed.flags);
     const judge: JudgeName = judgeOf(plumbOptions);
+    activeJudge = judge;
     if (treeOnly && plumbOptions.judge !== undefined) throw plumbFailure('参数无效', '--tree-only 不问任何判断服务，不能同时写 --judge', '去掉其中一个');
     const outPath = strOpt('--out');
 
@@ -778,18 +782,15 @@ export async function runCmdVerifyPlumb(
         causes.plumb > 0 ? '只有 Plumb 判断的命令要么修正，要么带上 --run 的冻结运行目录（run.json 与 knowledge/nodes.jsonl）让命令树检查能运行：命令树检查通过的命令，Plumb 拒绝也只标需人工复核' : '',
         causes.strict > 0 ? '--strict-review 把需人工复核也当阻断，去掉它则由人复核这些步骤' : '',
       ].filter(Boolean);
-      return {
-        code: 1,
-        stdout: serialized,
-        stderr: formatPlumbCallError(
-          '参数无效',
-          `${treeOnly ? '' : judge === 'jev' ? 'Jev ' : 'Plumb '}命令验证未通过（阻断 ${blockedItems.length} 处）：${blockedItems.join('；')}`,
-          `请${next.join('；')}，再重新运行 cmd-verify-plumb.ts`,
-        ) + '\n',
-      };
+      const msg = formatPlumbCallError(
+        '参数无效',
+        `${treeOnly ? '' : judge === 'jev' ? 'Jev ' : 'Plumb '}命令验证未通过（阻断 ${blockedItems.length} 处）：${blockedItems.join('；')}`,
+        `请${next.join('；')}，再重新运行 cmd-verify-plumb.ts`,
+      );
+      return plumbGatePayloadError('invalid_parameters', SYSEXITS.EX_DATAERR, msg, serialized);
     }
     return { code: 0, stdout: serialized, stderr: '' };
   } catch (error) {
-    return plumbCliFailure(error);
+    return plumbGateErrorResult(error, activeJudge);
   }
 }

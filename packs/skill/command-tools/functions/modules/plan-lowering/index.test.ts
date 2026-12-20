@@ -57,6 +57,8 @@ test('assertNoLoweredLiterals rejects RFC 3849 literals, bed IPs, runtime fields
   assert.deepEqual(assertNoLoweredLiterals({ ...base, bucket: 'bed-a', scope_root: ROOT, steps: [{ object: 'seat0', method: 'command', args: ['widget vip 192.0.2.10'], keywords: {} }], expects: [{ after: 1, quote: { reference: QUOTE_REF, text: 'x' }, locator: { atom_id: 'a4' } }] }, { bed: c.bed, policy: c.policy }).map((p) => p.code).sort(),
     ['forbidden_bed_literal', 'forbidden_quote_literal', 'forbidden_runtime_metadata', 'forbidden_runtime_metadata']);
   assert.ok(assertNoLoweredLiterals(base, { bed: c.bed }).some((p) => p.code === 'forbidden_rfc3849_literal'));
+  const manualCleanupProblems = assertNoLoweredLiterals({ schema: 'plan-ir@1', item: 'i1', handling: 'handled', text: 'm', cleanup_mode: 'auto', steps: [{ object: 'seat0', method: 'command', args: ['widget health pool1 5'], keywords: {}, cleanup: true }], expects: [] });
+  assert.deepEqual(manualCleanupProblems.map((p) => [p.code, p.message]), [['forbidden_manual_cleanup', 'cleanup_mode is auto/none; omit per-step cleanup fields']]);
   assert.ok(assertNoLoweredLiterals({ schema: 'plan-ir@1', item: 'i1', handling: 'handled', text: 'm', cleanup_mode: 'manual', steps: [{ id: 's1', object: 'seat0', method: 'command', args: ['widget health pool1 5'], keywords: {} }], expects: [], manual_cleanup_blocks: [{ step_or_block_id: 's1', call: { object: 'seat0', method: 'command', args: ['no widget health pool1'], keywords: {} }, reason: 'x', rationale: 'y' }] }, { policy: c.policy }).some((p) => p.code === 'manual_cleanup_not_allowed'));
 });
 

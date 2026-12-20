@@ -42,7 +42,7 @@ test('without the claim the three older closings keep their rules: the cap at th
 
 test('each quote is checked on its own and a claim that does not stand names what to copy again, closing nothing', () => {
   const cases: Array<[string, AuthorConflict, RegExp]> = [
-    ['an author sentence the case never had', { ...CONFLICT, author: '作者没写过这一句' }, /测试用例引文不是标题、步骤或预期结果的原句；逐字复制，不改写、不拼接$/],
+    ['an author sentence the case never had', { ...CONFLICT, author: '作者没写过这一句' }, /测试用例引文不是标题、步骤或预期结果的原句，该冲突声明未通过逐字检查$/],
     ['a reference outside the locked root', { ...CONFLICT, reference: `tree:${ROOT}/manual/guide/gone@${'3'.repeat(64)}` }, /所选手册不属于脚本编写时使用的手册和命令树，请使用同一构建的手册和命令树/],
     ['a statement the cited entry does not hold', { ...CONFLICT, manual: '特殊字符仅支持“._-:”' }, /手册引文不是所选手册的原话/],
     ['the statement of another entry', { ...CONFLICT, reference: OTHER }, /手册引文不是所选手册的原话/],
@@ -53,10 +53,10 @@ test('each quote is checked on its own and a claim that does not stand names wha
     assert.equal(closed.cases[0].closing, undefined, name);
     assert.equal(closed.cases[0].pending!.length, 1, name);
     assert.match(closed.cases[0].pending![0], expected, name);
-    assert.ok(closed.cases[0].pending![0].startsWith('用例 c1 判断测试用例的问题时，'), name);
+    assert.ok(closed.cases[0].pending![0].startsWith('用例 c1 拟判测试用例的问题，但'), name);
   }
   const both = close(failed('c1'), { cases: { c1: note({ author_conflict: { ...CONFLICT, author: '作者没写过这一句', manual: '手册没写过这一句' } }) } }, 1);
-  assert.match(both.cases[0].pending![0], /测试用例引文不是标题、步骤或预期结果的原句；手册引文不是所选手册的原话；逐字复制/);
+  assert.match(both.cases[0].pending![0], /测试用例引文不是标题、步骤或预期结果的原句；手册引文不是所选手册的原话，该冲突声明未通过逐字检查/);
   assert.deepEqual(authorConflictProblems('c1', CONFLICT, { authored: { c1: WORDS.map((line) => line.replace(' ', ' \r')) }, statements: new Map([[ENTRY, MANUAL.replace('特殊字符', '特殊\r字符')]]) }, []), []);
   assert.match(close(failed('c1'), { cases: { c1: note({ author_conflict: CONFLICT }) } }, 1, [SEEN], { authored: {}, statements: new Map() }).cases[0].pending![0], /这条(?:测试用例|原始用例)的原文取不到，请补齐用例重组或脚本编写时的测试用例；所选手册不属于/);
   assert.match(closeFailed([failed('c1')], { cases: { c1: note({ author_conflict: CONFLICT }) } }, { c1: 1 }, {}, { c1: [SEEN] }).cases[0].pending![0], /取不到/);
@@ -81,7 +81,7 @@ test('a case never sent to the bed closes on the claim too, after the Hub’s ow
   assert.equal(closeUnrun([unrun], { c3: fact }, notes, GROUND).cases[0].closing, 'missing_fact', 'what the Hub recorded keeps its place');
   const stale = closeUnrun([unrun], {}, { cases: { c3: note({ author_conflict: { ...CONFLICT, manual: '手册没写过这一句' } }) } }, GROUND);
   assert.equal(stale.cases[0].closing, undefined);
-  assert.match(stale.cases[0].pending![0], /^用例 c3 判断测试用例的问题时，手册引文不是所选手册的原话；逐字复制/);
+  assert.match(stale.cases[0].pending![0], /^用例 c3 拟判测试用例的问题，但手册引文不是所选手册的原话，该冲突声明未通过逐字检查/);
   const none = closeUnrun([unrun], {}, { cases: { c3: note() } }, GROUND);
   assert.match(none.cases[0].pending![0], /^没有取得可核验的计划结论或具名缺失事实出口$/);
   assert.equal(closeUnrun([unrun], {}).cases[0].pending!.length, 1, 'the callers that pass no notes keep working');

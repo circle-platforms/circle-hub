@@ -19,7 +19,7 @@ nav_order: 9
 1. **独立挂载路径**：每个扩展组件暴露为标准 MCP 端点 **`/components/<id>/mcp`**，拥有自己的工具集合，**绝不能混入 `/mcp` 主网关的六个核心工具之中**。
 2. **唯一的组装边界**：[`hub/server/assemble/components.ts`](https://github.com/circle-platforms/circle-hub/blob/main/hub/server/assemble/components.ts) 是整个核心代码树里唯一允许声明已安装托管组件列表（`INSTALLED_COMPONENTS`）的地方（例如仓库内置的 [`packs/system/automation-platform/api.ts`](https://github.com/circle-platforms/circle-hub/blob/main/packs/system/automation-platform/api.ts)）。`hub/server` 本体只通过接口启动清单上的工厂。
 3. **最小运行时授权（`RunGrant`）**：如果组件需要代表成员发起特定 Hub 工作流运行，它必须在导出声明里明示 `grant`；未声明 `grant` 的组件只能拿到一个空运行端口（`createComponentRuns`），无法越权触发任何其他工作流。
-4. **容错与可发现性**：`startComponents` 顺序启动各个组件，单个组件启动失败只会写入操作员日志并保留 Hub 主体照常服务；客户端可通过服务端发现文档发现可用组件，管理员可在控制台「组件」页或终端查看状态：
+4. **容错与可发现性**：`startComponents` 顺序启动各个组件，单个组件启动失败只会写入操作员日志并保留 Hub 主体照常服务；客户端可通过服务端发现文档发现可用组件，管理员可在控制台“组件”页或终端查看状态：
 
 ```bash
 ./bin/circle-hub component list

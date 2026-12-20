@@ -35,7 +35,7 @@ import {
   resolveRunDirectory,
 } from './workspace-path.ts';
 
-const parsed = (name: string, text: string): unknown => { try { return JSON.parse(text); } catch { throw new CallFailure("invalid_parameters", `${name} 不是完整的 JSON`, "重新下载该运行对应的完整 JSON 原件，再按原文件名生成简报"); } };
+const parsed = (name: string, text: string): unknown => { try { return JSON.parse(text); } catch { throw new CallFailure("invalid_parameters", `${name} is not valid JSON`, "Re-download the complete JSON for this run and regenerate the brief"); } };
 
 const parameterOf = (data: unknown): { parameter?: { commands: string[]; name: string } } => {
   const stated = isRecord(data) && isRecord(data.parameter) ? data.parameter : null;
@@ -47,10 +47,10 @@ export async function readKnowledge(directory: string): Promise<BriefKnowledge |
   let raw: string;
   try { raw = await readFile(join(directory, 'knowledge', 'nodes.jsonl'), 'utf8'); } catch (error) { if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null; throw error; }
   const [head, ...rows] = raw.replace(/^\uFEFF/, '').split(/\r?\n/).filter((line) => line.length > 0).map((line) => parsed('knowledge/nodes.jsonl', line));
-  if (!isRecord(head) || head.schema !== 'run-knowledge@1' || typeof head.root !== 'string') throw new CallFailure("invalid_parameters", 'knowledge/nodes.jsonl 不是运行下载写的手册和命令树', "重新下载该运行的知识根，保留 run-knowledge@1 首行及锁定 root");
+  if (!isRecord(head) || head.schema !== 'run-knowledge@1' || typeof head.root !== 'string') throw new CallFailure("invalid_parameters", 'knowledge/nodes.jsonl is not a downloaded run knowledge tree', "Re-download the run knowledge root with the run-knowledge@1 header and locked root");
   const nodes = new Map<string, BriefNode>();
   for (const row of rows) {
-    if (!isRecord(row) || typeof row.path !== 'string' || !Array.isArray(row.children) || !Array.isArray(row.entries)) throw new CallFailure("invalid_parameters", 'knowledge/nodes.jsonl 里有不合式的节点', "重新下载完整知识根；每个节点须有 path、children 数组和 entries 数组");
+    if (!isRecord(row) || typeof row.path !== 'string' || !Array.isArray(row.children) || !Array.isArray(row.entries)) throw new CallFailure("invalid_parameters", 'knowledge/nodes.jsonl contains a malformed node', "Re-download the complete knowledge root; each node requires path, children[], and entries[]");
     nodes.set(canonicalPath(row.path), {
       path: row.path,
       children: row.children.filter(isRecord).map((child) => ({ name: String(child.name), path: String(child.path) })),
@@ -145,9 +145,9 @@ export async function writeBriefs(directory: string, options: { indices?: readon
 
 async function localCaseReturns(root: string, dir: string, autoid: string): Promise<{ rows: LocalCaseReturn[]; missing?: string }> {
   const base = resolve(root, dir);
-  if (!isInsideRoot(base, root)) return { rows: [], missing: `设备输出的目录 ${dir} 不在工作目录里` };
+  if (!isInsideRoot(base, root)) return { rows: [], missing: `Device output directory ${dir} is outside the work directory` };
   let index: unknown;
-  try { index = JSON.parse(await readFile(join(base, 'index.json'), 'utf8')); } catch { return { rows: [], missing: `${join(dir, 'index.json')} 读不出来` }; }
+  try { index = JSON.parse(await readFile(join(base, 'index.json'), 'utf8')); } catch { return { rows: [], missing: `Cannot read ${join(dir, 'index.json')}` }; }
   const rows: LocalCaseReturn[] = [];
   const here = (name: unknown): string | null => (typeof name === 'string' && name && isInsideRoot(resolve(base, name), base) ? join(dir, name) : null);
   for (const job of isRecord(index) && Array.isArray(index.jobs) ? index.jobs.filter(isRecord) : []) {
@@ -178,9 +178,9 @@ export async function loadPriorDeviceHistory(directory: string, autoid: string, 
   try { raw = await readFile(join(directory, HISTORY_FILE), 'utf8'); } catch { return unavailableHistory(PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON); }
   let file: DeviceHistoryFile | null = null, older = false;
   try { const value: unknown = JSON.parse(raw); older = olderHistoryFile(value); file = parseDeviceHistory(value); } catch { file = null; }
-  if (file === null && older) return unavailableHistory(`运行目录里的 ${HISTORY_FILE} 是升级前的包写的（里面的判定词是旧的），这版不读它，也不替它换算；用 download-run 重新取历次测试执行的回传（加 --replace 覆盖这份），再接着做。`);
-  if (file === null) return unavailableHistory(`运行目录里的 ${HISTORY_FILE} 读不出来（不是 device-history@1）。`);
-  if (!autoid) return unavailableHistory('这一条测试用例没有 autoid，对不上此前测试执行的报告行。');
+  if (file === null && older) return unavailableHistory(`${HISTORY_FILE} in the run directory was written by an older pack version (legacy verdict terms) and is not read or converted; re-fetch prior test-execution returns with download-run --replace and continue.`);
+  if (file === null) return unavailableHistory(`Cannot read ${HISTORY_FILE} in the run directory (not device-history@1).`);
+  if (!autoid) return unavailableHistory('This test case has no autoid to match prior test-execution report rows.');
   const root = realpathSync(cwd);
   if (file.status !== 'fetched' && file.pending) {
     const kept = resolve(root, file.pending.shared, HISTORY_FILE);
@@ -191,7 +191,7 @@ export async function loadPriorDeviceHistory(directory: string, autoid: string, 
   const held = new Map<string, { rows: LocalCaseReturn[]; missing?: string }>();
   for (const entry of file.returns) {
     held.set(entry.run, entry.dir === null
-      ? { rows: [], missing: `这次测试执行的设备输出没有下载到本地${entry.reason ? `：${entry.reason}` : ''}` }
+      ? { rows: [], missing: `Device outputs from this test execution were not downloaded locally${entry.reason ? `: ${entry.reason}` : ''}` }
       : await localCaseReturns(root, entry.dir, autoid));
   }
   return priorDeviceHistory(file, autoid, (run) => held.get(run) ?? { rows: [] }, PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON);
@@ -448,16 +448,16 @@ export async function writeStructuredBriefs(options: WriteStructuredBriefsOption
   const directory = runResolved.canonical;
   const ctx = await loadRunStructuredContext(directory);
   if (!ctx) {
-    throw new CallFailure("not_found", '运行目录中没有 knowledge/nodes.jsonl，无法生成结构化编写简报', "先下载该运行的知识根到 knowledge/nodes.jsonl，再生成结构化简报");
+    throw new CallFailure("not_found", 'knowledge/nodes.jsonl is missing in the run directory; cannot generate structured authoring brief', "Download the run knowledge root to knowledge/nodes.jsonl, then retry");
   }
 
   const round = options.round ?? 1;
   if (!Number.isInteger(round) || round < 1) {
-    throw new CallFailure("invalid_parameters", `--round 必须为正整数（收到 ${round}）`, "把 --round 改为大于等于 1 的整数；第 1 轮不传上一轮历史");
+    throw new CallFailure("invalid_parameters", `--round expects a positive integer (got ${round})`, "Set --round to an integer >= 1; omit prior history on round 1");
   }
   const mode: CompileBriefMode = options.mode ?? (round > 1 ? 'rework_device' : 'initial');
   if (!VALID_MODES.has(mode)) {
-    throw new CallFailure("invalid_parameters", `--mode 必须是 initial|rework_gate|rework_device|fidelity_fix`, "把 --mode 明确写为 initial、rework_gate、rework_device 或 fidelity_fix 之一");
+    throw new CallFailure("invalid_parameters", '--mode expects initial|rework_gate|rework_device|fidelity_fix', "Set --mode to initial, rework_gate, rework_device, or fidelity_fix");
   }
 
   const outRel = options.briefOut ? resolveInsideCwd(cwd, options.briefOut, '--brief-out').relative : join(runResolved.relative, 'briefs');
@@ -480,8 +480,8 @@ export async function writeStructuredBriefs(options: WriteStructuredBriefsOption
   if (scopeInfo) {
     const scope = resolveExistingFileInsideCwd(cwd, 'scope.md', '--scope');
     const bytes = await readFile(scope.canonical);
-    if (bytes.length > 16_384 || bytes.includes(0)) throw new CallFailure('invalid_parameters','scope.md 超过16384字节或包含空字节','提供有效且在大小范围内的用户范围原文后重试');
-    try {scopeText = new TextDecoder('utf-8',{fatal:true}).decode(bytes);} catch {throw new CallFailure('invalid_parameters','scope.md 不是完整UTF-8','恢复范围原件后重试');}
+    if (bytes.length > 16_384 || bytes.includes(0)) throw new CallFailure('invalid_parameters', 'scope.md exceeds 16384 bytes or contains NUL bytes', 'Provide valid user verbatim scope within the size limit and retry');
+    try {scopeText = new TextDecoder('utf-8',{fatal:true}).decode(bytes);} catch {throw new CallFailure('invalid_parameters', 'scope.md is not valid UTF-8', 'Restore valid UTF-8 scope.md and retry');}
   }
 
   const caseFilter = options.caseFilter?.trim();

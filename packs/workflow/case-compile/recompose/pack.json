@@ -30,12 +30,12 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "49896c8478f1b3bdbc0af02e372c5545ce3438413b86a7dc2bc013dbe3dbd1cc",
-      "size": 15373
+      "sha256": "ffa8079e608e1e36ee4518e01838e82b43a3479b32bc64b1e97de413e71cdf1e",
+      "size": 15480
     },
     {
       "path": "checks.json",
-      "sha256": "1e3396d0dbe13946955ae19ca86bedf7e4302a4b343d88c3e0f149eee48080c2",
+      "sha256": "7f56dd4d4afc9e7bf508c746eb567a1b382321b5fb9c07b5d142adcef3d27f8e",
       "size": 1336
     },
     {
@@ -50,8 +50,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/catalog-selection.ts",
-      "sha256": "4f4cefd37e65482213ade31570d87d5b1ebd283a4e82a686dcd5babe50683ac0",
-      "size": 5224
+      "sha256": "c7393b8f76b295eef11d571c878363cb096caf92595f9e2867459ea59206c29c",
+      "size": 5250
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/command-policy.ts",
@@ -105,8 +105,8 @@
     },
     {
       "path": "functions/local-checks.ts",
-      "sha256": "a65b60aa9ad96d88db6678d567ac1523a4edb503c8cbd48ad84eaea447ffd6cc",
-      "size": 17055
+      "sha256": "4cff0313ee7d8fce1f765b5ba4e394e989e0063bf1ddb30b2ab797b2f4a83eb2",
+      "size": 16661
     },
     {
       "path": "functions/project.ts",
@@ -230,8 +230,8 @@
     },
     {
       "path": "tools/check-record.ts",
-      "sha256": "5de3ff094dabe53eee1bbbcea6fbf25500acad9d9272e69360c971c42483a544",
-      "size": 12722
+      "sha256": "c1be7e405705c60a629ad80d20c7ad8faff2e40290ed9a27bc3ad167c176558e",
+      "size": 12008
     },
     {
       "path": "tools/download-run.cli.json",
@@ -240,8 +240,8 @@
     },
     {
       "path": "tools/download-run.ts",
-      "sha256": "b02200bd731af81554bb7986000e522a2496d8a485562f3b3f7e35ef6ed3fe21",
-      "size": 2726
+      "sha256": "6521c8cbeaba5c935c9e9019a1ee3a1d9f9d37604d7cb0fbe60eb5b3e52d49e3",
+      "size": 2668
     },
     {
       "path": "tools/submit-records.cli.json",
@@ -250,8 +250,8 @@
     },
     {
       "path": "tools/submit-records.ts",
-      "sha256": "0fe7171897eb8206821e57229f6e6dceb3b15ec0f8481118a9afbd72df183f30",
-      "size": 18535
+      "sha256": "681afb75391904f9aa0d04c021009f31874c88f62a31c901732ee55aa5e49766",
+      "size": 17765
     },
     {
       "path": "workflow.json",

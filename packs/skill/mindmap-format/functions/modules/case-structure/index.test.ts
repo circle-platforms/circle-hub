@@ -45,5 +45,5 @@ test('readMindmapCases unifies module counts, case rules, imprecise/malformed au
   assert.equal(tagged.candidates, 1);
   assert.equal(documentIdOf(null, { id: 'm1' }, rootDocumentId(m)), 'm1');
   assert.match(rootDocumentId({ nodes: [{ text: '无号树', data: {}, children: [] }] }), /^tree-[0-9a-f]{64}$/);
-  assert.throws(() => normalizeMindmap(Buffer.from('[]')), { name: 'MindmapCallError', message: /^参数无效：/ });
+  assert.throws(() => normalizeMindmap(Buffer.from('[]')), { name: 'MindmapCallError', message: /^Invalid parameters: / });
 });

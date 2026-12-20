@@ -56,7 +56,7 @@ test('the checks of the Hub that need no upload run here: addresses, commands an
 
 test('without the frozen run only the shape is checked and the answer says so',()=>{
  const result=checkPlanObject('plan.json',flatPlan(),undefined);
- assert.equal(result.ok,false);assert.equal(result.authority_checked,false);assert.deepEqual(result.problems.map(row=>row.code),['missing_input']);assert.match(result.disclosure!,/冻结/);
+ assert.equal(result.ok,false);assert.equal(result.authority_checked,false);assert.deepEqual(result.problems.map(row=>row.code),['missing_input']);assert.match(result.disclosure!,/frozen run/);
 });
 
 test('a frozen run without the slot schema is refused instead of passing the plan unchecked',()=>{

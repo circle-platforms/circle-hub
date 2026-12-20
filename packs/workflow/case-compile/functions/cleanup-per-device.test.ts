@@ -51,7 +51,7 @@ test('with the runner covering both devices, an explicit inverse on the second d
   supported(value);
   const [shape] = checkContractShape(value);
   assert.equal(shape?.verdict, 'pass', JSON.stringify(shape));
-  assert.doesNotMatch(shape!.statement, /由运行器自己的清理收尾/, 'the declared switch inverse must run in the case before runner clearing');
+  assert.doesNotMatch(shape!.statement, /由执行器自己的清理收尾/, 'the declared switch inverse must run in the case before runner clearing');
   assert.doesNotMatch(shape!.statement, /demo pool add/, 'the case undid both pool entries itself');
 });
 

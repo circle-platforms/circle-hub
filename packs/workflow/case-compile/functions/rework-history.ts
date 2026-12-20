@@ -171,7 +171,7 @@ export function buildCaseIdSet(caseRef: string, item?: unknown): Set<string> {
 
 function resolvePlanDataObject(
   raw: unknown,
-  sourceLabel = '上一轮计划',
+  sourceLabel = 'prior plan',
 ): {
   item: string;
   planRun?: string;
@@ -180,10 +180,10 @@ function resolvePlanDataObject(
   data: Record<string, unknown>;
 } {
   if (!isRecord(raw)) {
-    throw new CallFailure("invalid_parameters", `${sourceLabel} 不是合法的单条测试用例计划 JSON 对象（应为 { item, handling, slots: { plan: [{ data: { steps|blocks } }] } } 或单条 data 对象）`, "提供单条计划对象，写成 {item,handling,slots:{plan:[{data:{steps或blocks}}]}} 或单条 data 对象");
+    throw new CallFailure("invalid_parameters", `${sourceLabel} is not a valid single-case plan JSON object (expected { item, handling, slots: { plan: [{ data: { steps|blocks } }] } } or a single data object)`, "Provide a single-case plan object with {item, handling, slots: {plan: [{data: {steps|blocks}}]}} or a single data object");
   }
   if (Array.isArray(raw.items)) {
-    throw new CallFailure("invalid_parameters", `${sourceLabel} 是整批 submission.json（含 items 数组），--prior-plans 需要单条测试用例的计划 JSON（如 plans/01.json）或 plans/ 目录，不能直接传入整批 submission.json`, "把 --prior-plans 指向 plans/<序号>.json 或 plans/ 目录，不传包含 items 数组的整批提交");
+    throw new CallFailure("invalid_parameters", `${sourceLabel} is a batch submission.json (has items[]); --prior-plans requires a single-case plan JSON (e.g. plans/01.json) or plans/ directory`, "Point --prior-plans to plans/<index>.json or a plans/ directory instead of a batch submission.json");
   }
   const planRun =
     typeof raw.plan_run === 'string' && raw.plan_run.trim()
@@ -209,7 +209,7 @@ function resolvePlanDataObject(
   if (isRecord(raw.slots) && Array.isArray(raw.slots.plan) && raw.slots.plan.length > 0 && isRecord(raw.slots.plan[0])) {
     const stmt = raw.slots.plan[0];
     if (!isRecord(stmt.data) || (!Array.isArray(stmt.data.steps) && !Array.isArray(stmt.data.blocks) && handling !== 'skipped')) {
-      throw new CallFailure("invalid_parameters", `${sourceLabel} 的 slots.plan[0].data 缺少 steps 或 blocks 数组`, "为这条计划补齐 slots.plan[0].data.steps 或 blocks 数组，再读取上一轮计划");
+      throw new CallFailure("invalid_parameters", `${sourceLabel} slots.plan[0].data is missing steps or blocks array`, "Add steps[] or blocks[] to slots.plan[0].data, then retry");
     }
     return {
       item,
@@ -246,7 +246,7 @@ function resolvePlanDataObject(
       data: raw,
     };
   }
-  throw new CallFailure("invalid_parameters", `${sourceLabel} 不是合法的单条测试用例计划 JSON（应为含 slots.plan[0].data.steps/blocks 的 plans/<序号>.json 或计划目录）`, "提供含 slots.plan[0].data.steps 或 blocks 的单条计划文件，或指向该计划所在目录");
+  throw new CallFailure("invalid_parameters", `${sourceLabel} is not a valid single-case plan JSON (expected slots.plan[0].data.steps or blocks)`, "Provide a single-case plan file with slots.plan[0].data.steps or blocks, or its directory");
 }
 
 function blockCommandText(block: Record<string, unknown>): string {
@@ -276,11 +276,11 @@ const asText = (value: unknown): string => (typeof value === 'string' ? value : 
 export function parsePriorPlanSnapshot(
   raw: unknown,
   caseIds: ReadonlySet<string>,
-  sourceLabel = '上一轮计划',
+  sourceLabel = 'prior plan',
 ): PriorPlanSnapshot {
   const { item, planRun, handling, text, data } = resolvePlanDataObject(raw, sourceLabel);
   if (item && caseIds.size > 0 && !caseIds.has(item)) {
-    throw new CallFailure("invalid_parameters", `${sourceLabel} 属于测试用例 ${item}，与当前任务目标（${[...caseIds][0]}）不一致。不能混入其他测试用例计划`, "选择当前测试用例 item 对应的单条计划文件，不混入其他用例的历史");
+    throw new CallFailure("invalid_parameters", `${sourceLabel} belongs to case ${item}, not target case ${[...caseIds][0]}; cannot mix another case's plan`, "Select the single-case plan file for this item without mixing other cases");
   }
 
   const replacementsCount = Array.isArray(data.replacements) ? data.replacements.length : 0;
@@ -711,7 +711,7 @@ export function extractCaseDeviceEvidence(params: {
   if (params.priorPlan && (params.priorPlan.steps.length > 0 || params.priorPlan.blocks.length > 0)) {
     const jobPlanRun = typeof matchedJob.plan_run === 'string' ? matchedJob.plan_run.trim() : '';
     if (params.priorPlan.planRun && jobPlanRun && params.priorPlan.planRun !== jobPlanRun) {
-      throw new CallFailure("invalid_parameters", `传入的上一轮计划与设备回传不属于同一次运行（plan_run 不一致：${params.priorPlan.planRun} != ${jobPlanRun}），拒绝生成失配简报`, "成对选择同一 plan_run 的上一轮计划和设备回传后重新生成简报");
+      throw new CallFailure("invalid_parameters", `Prior plan and device returns are from different runs (plan_run mismatch: ${params.priorPlan.planRun} != ${jobPlanRun})`, "Pair the prior plan and device returns from the same plan_run and regenerate the brief");
     }
     const sameRun = Boolean(params.priorPlan.planRun && jobPlanRun && params.priorPlan.planRun === jobPlanRun);
     if (!sameRun) {
@@ -722,13 +722,13 @@ export function extractCaseDeviceEvidence(params: {
     const planCmdsUnq = planCmdsNorm.map(unquoteSimpleTokens);
 
     for (const sr of syntaxRejected) if (!sr.runner_own && !commandMatchesPlanSet(sr.command, planCmdsNorm, planCmdsUnq, true)) {
-      throw new CallFailure("invalid_parameters", `传入的上一轮计划（--prior-plans）与设备回传（--prior-returns）不属于同一次运行（syntax_rejected 命令“${sr.command}”不在该计划步骤中），拒绝生成简报`, "按 syntax_rejected 所属运行重新选择 --prior-plans 和 --prior-returns，保留原始命令和计划");
+      throw new CallFailure("invalid_parameters", `Prior plan (--prior-plans) and device returns (--prior-returns) are from different runs (syntax_rejected command "${sr.command}" not in plan steps)`, "Pair --prior-plans and --prior-returns from the same run");
     }
     for (const er of executionRefused) if (!er.runner_own && !commandMatchesPlanSet(er.command, planCmdsNorm, planCmdsUnq, er.echo_cut === true)) {
-      throw new CallFailure("invalid_parameters", `传入的上一轮计划（--prior-plans）与设备回传（--prior-returns）不属于同一次运行（execution_refused 命令“${er.command}”不在该计划步骤中），拒绝生成简报`, "按 execution_refused 所属运行重新选择 --prior-plans 和 --prior-returns，保留原始命令和计划");
+      throw new CallFailure("invalid_parameters", `Prior plan (--prior-plans) and device returns (--prior-returns) are from different runs (execution_refused command "${er.command}" not in plan steps)`, "Pair --prior-plans and --prior-returns from the same run");
     }
     for (const lc of extractExecutedLogCommands(logText)) if (!commandMatchesPlanSet(lc, planCmdsNorm, planCmdsUnq, false)) {
-      throw new CallFailure("invalid_parameters", `传入的上一轮计划（--prior-plans）与设备回传（--prior-returns）不属于同一次运行（log.txt 执行命令“${lc}”不在该计划步骤中），拒绝生成简报`, "检查 log.txt 所属运行，成对提供该次执行的原始计划与设备回传");
+      throw new CallFailure("invalid_parameters", `Prior plan (--prior-plans) and device returns (--prior-returns) are from different runs (log.txt command "${lc}" not in plan steps)`, "Pair --prior-plans and --prior-returns from the same run");
     }
     if (planCmdsNorm.length > 0 && hasSavedSessions && ![...params.sessionTexts.values()].some((e) => e.text.length >= SESSION_RETENTION_NEAR_CHARS)) {
       const matchedAny = planCmdsNorm.some((cmd) => [...sessionRawLines.values()].some((raw) => findCommandCandidatesInSession(raw, cmd, planCmdsNorm).length > 0));
@@ -741,7 +741,7 @@ export function extractCaseDeviceEvidence(params: {
             if (info.body.length >= 3 && !leavesMode && !ownMark(info.body).runner_own) otherPromptedCmds.push(info.body);
           });
         }
-        if (otherPromptedCmds.length > 0) throw new CallFailure("invalid_parameters", `传入的上一轮计划（--prior-plans）与设备回传（--prior-returns）不属于同一次运行（未截断设备会话未命中任何计划命令，却执行了“${otherPromptedCmds[0]}”等其他命令），拒绝生成简报`, "检查设备会话所属运行，提供与上一轮计划对应的未截断回传，不改写原始命令");
+        if (otherPromptedCmds.length > 0) throw new CallFailure("invalid_parameters", `Prior plan (--prior-plans) and device returns (--prior-returns) are from different runs (untruncated device session matched no plan commands, executed "${otherPromptedCmds[0]}")`, "Pair --prior-plans with the matching device returns");
       }
     }
     }
@@ -1054,7 +1054,7 @@ const matchesItemIdentifier = (candidate: unknown, caseIds: ReadonlySet<string>)
   typeof candidate !== 'string' || !candidate.trim() ? null : caseIds.size === 0 ? true : caseIds.has(candidate.trim());
 const truncateAnswerField = (value: string, maxChars: number): string => {
   const clean = value.replace(/\r/g, '').trim();
-  return clean.length <= maxChars ? clean : `${clean.slice(0, maxChars)}…（已截断 ${clean.length - maxChars} 字符）`;
+  return clean.length <= maxChars ? clean : `${clean.slice(0, maxChars)}... (truncated ${clean.length - maxChars} chars)`;
 };
 
 function cleanPunctuationRuns(text: string): string {
@@ -1257,7 +1257,7 @@ function extractCompactGateErrorsFromObject(
           acceptErrorRecord({
             item,
             code: code ?? 'GATE_REFUSAL',
-            message: typeof entry.message === 'string' ? entry.message : `${partitionKey ?? 'partition'} 未受理`,
+            message: typeof entry.message === 'string' ? entry.message : `${partitionKey ?? 'partition'} not accepted`,
             fix: typeof entry.fix === 'string' ? entry.fix : '',
           });
         }
@@ -1725,7 +1725,7 @@ export function extractPriorDeviceRejections(params: {
     const calls = callsFor(command, allowPrefix);
     out.push({ round: params.round, command, normalized_command: norm, source, device_reply: reply, author_step_refs: refsFor(command, allowPrefix), ...(cut ? { echo_cut: true as const } : {}), ...(calls ? { sent_through: calls } : {}) });
   };
-  for (const sr of ev.syntaxRejected) if (!sr.runner_own) add('syntax_rejected', sr.command, [sr.prompt, sr.command, sr.token ? `语法标记：${sr.token}` : ''].filter(Boolean).join(' '), false);
+  for (const sr of ev.syntaxRejected) if (!sr.runner_own) add('syntax_rejected', sr.command, [sr.prompt, sr.command, sr.token ? `caret at: ${sr.token}` : ''].filter(Boolean).join(' '), false);
   for (const er of ev.executionRefused) if (!er.runner_own) add('execution_refused', er.command, [er.prompt, er.command, ...er.reply].filter(Boolean).join(' | '), er.echo_cut === true);
   return out;
 }

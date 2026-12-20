@@ -62,7 +62,7 @@ test('workflow metadata, VM determinism, generated vocabulary labels, and comman
   assert.deepEqual([words[1], words[2], words[3], words[4], words[5]], ['invalid_parameters', 'not_found', 'permission_denied', 'occupied', 'temporarily_unavailable'].map((c) => labelOf('call_error_category', c as any)));
   assert.deepEqual([COMMANDS_DECL.schema, COMMANDS_DECL.workflow, COMMANDS_DECL.commands.length >= 16], ['workflow-commands@1', 'compile-flow', true]);
   const tool = (name: string) => readFileSync(new URL('../tools/' + name, import.meta.url), 'utf8');
-  for (const [n, p] of [['download-returns.ts', '测试执行还没有结束'], ['open-compile.ts', '就绪：'], ['open-compile.ts', 'open-compile-wait@1'], ['open-compile.ts', "const WAIT_NOTE = '等待：'"]] as const) assert.ok(tool(n).includes(p), n + ': ' + p);
+  for (const [n, p] of [['download-returns.ts', '测试执行还没有结束'], ['open-compile.ts', 'open-compile-ready@1'], ['open-compile.ts', 'open-compile-error@1'], ['open-compile.ts', 'open-compile-wait@1'], ['open-compile.ts', "const WAIT_NOTE = '等待：'"]] as const) assert.ok(tool(n).includes(p), n + ': ' + p);
 });
 
 test('native Windows skill paths are accepted and command entry paths use portable separators', async () => {
@@ -357,6 +357,17 @@ test('a launch that finds the plans of this returns directory already resubmitte
   mark = world.commands.length;
   const done = await world.run(startArgs());
   assert.deepEqual([done.status, ranTool(world.commands.slice(mark), 'submit-plans.ts'), world.resubmits.length], ['done', 0, 1], 'it only waits on, and sends nothing again');
+});
+
+test('a Hub that could not be polled until the end of a wait slice is an outage that counts, and the third one in a row stops the wait: it is not tests that are still running', async () => {
+  // download-returns.ts ends a slice with exit 75 when the tests are still running and with exit 69 when the Hub did not answer its polls; both print an operation that is not done.
+  const fact = 'Hub 不可达（ECONNREFUSED），已等待 420 秒并尝试 8 次仍未恢复';
+  const outage = (run: string) => ({ code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：' + fact + '。请待 Hub 恢复后用同一命令继续等待。\n' + JSON.stringify({ name: 'operations/device-run/' + run, done: false, metadata: { schema: 'device-returns-operation@1', run, waited_seconds: 420, ended: ['running'] }, error: { code: SYSEXITS.EX_UNAVAILABLE, message: fact } }) });
+  const world = await makeWorld({ intercept: (tool, argv) => (tool === 'download-returns.ts' ? outage(argv[argv.indexOf('--run') + 1]!) : undefined) });
+  const stopped = await world.run(startArgs());
+  assert.equal(stopped.status, 'stopped');
+  assert.equal(world.commands.filter((c) => toolOf(c) === 'download-returns.ts').length, 3);
+  assert.ok(String(stopped.reason).includes(fact), 'the stop says what the tool said');
 });
 
 test('deterministic read-only device-read.ts runs automatically for cleanup probes on aborted/failing or residue runs', async () => {

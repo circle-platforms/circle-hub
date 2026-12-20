@@ -54,7 +54,7 @@ const REFUSALS_MAX = 2, ANALYSIS_TRIES = 2, GRAPH_STEPS_MAX = 256, RECOMPOSE_DIR
 const WORD = { invalid: '参数无效', missing: '不存在', denied: '无权限', occupied: '已被占用', unavailable: '暂时不可用' }
 const CATEGORY_PREFIX = /^(参数无效|无权限|不存在|已被占用|暂时不可用)：/u
 const RETRY_NOTE = 'Automatic retry: see the last failure reason before stopping in the task file.'
-const HAND_BACK = 'Hand the conclusion back as structured output: judged, cause, remedy and evidence are required. judged, cause and remedy are sentences in Chinese for the user\'s report: no file path, run id, digest or excerpt id in them. evidence names lines of an excerpt of the task file (or of one device output file it lists); do not copy the text. Give defect_candidate or author_conflict only when the task file allows it, and attribution only as one of the listed codes, left out when unsure.'
+const HAND_BACK = 'Hand the conclusion back as structured output: judged, cause, remedy and evidence are required. judged, cause and remedy are sentences in Chinese for the user\'s report, written with the canonical terms (通过/未通过/没有得出结论, 测试环境, 测试用例, 测试执行, 执行器) and curved quotes “”; judged says that it is the model\'s judgment and not confirmed, as in （模型的判断，未经确认）. Leave out of them internal IDs (run_*, usr_*, exe_*), references (tree:..., src:..., rec:...), file paths and names (delivery.md, log.txt, index.json), digests, excerpt ids, JSON field names (defect_candidate, author_conflict) and English enum words (hypothesis, fail, inconc). evidence names lines of an excerpt of the task file (or of one device output file it lists); do not copy the text. Give defect_candidate or author_conflict only when the task file allows it, and attribution only as one of the listed codes, left out when unsure.'
 const again = '再启动 compile-flow（参数不变），它从状态接着做'
 const DELIVERY_NEXT = '逐条补齐后' + again + '；交付会写入新的目录，已写出的这个目录不代表收尾完成，测试环境的预订也还没有释放'
 
@@ -281,7 +281,7 @@ async function openCompile() {
     ran = await sh(command, '创建运行：等 Hub 读完资料')
   }
   const line = firstLine(ran.output), dec = lastJson(ran.output)
-  if (ran.code === EX.OK && line.startsWith('就绪：')) { log(line); return }
+  if (ran.code === EX.OK && dec?.schema === 'open-compile-ready@1') { log(line); return }
   if (ran.code !== EX.OK && dec?.schema === 'open-compile-decision@1') {
     throw new Stop({ status: 'needs_decision', question: dec.question, options: dec.options, pass_back: dec.pass_back })
   }
@@ -303,8 +303,8 @@ async function mergeSegmented(g, s, plansDir, outDir = s.merge.dir, batchNo = un
         g.cp.idempotency[idemKey(s.plan_run, 'open_merge', outDir + ':' + stepName)] = String(meta.merge_run ?? stepName)
         g.dirty = true; log('合并进度：' + stepName + (meta.next_step ? ' → ' + meta.next_step : '')); continue
       }
-      if ((op && op.done === true && op.response) || line.startsWith('合并通过：')) {
-        const res = op?.response ?? op
+      if (op && op.done === true && op.response) {
+        const res = op.response
         g.cp.idempotency[idemKey(s.plan_run, 'open_merge', outDir)] = String(res?.merge_run ?? 'done')
         g.dirty = true; log(res?.merge_run ? ('合并通过：脚本合并运行 ' + res.merge_run) : line); return null
       }
@@ -323,8 +323,9 @@ async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir) {
     const op = lastJson(ran.output), line = firstLine(ran.output)
     if (ran.code === EX.OK && op) return op.done === true && op.response && typeof op.response === 'object' ? op.response : op
     const fatal = ran.rejected || ran.timedOut || [EX.USAGE, EX.DATAERR, EX.NOPERM, EX.CONFIG, EX.SOFTWARE].includes(ran.code)
-    const sliceIncomplete = ran.code === EX.TEMPFAIL || (!fatal && ((op && op.done === false) || line === '' || /还没有结束/.test(line)))
-    if (ran.code === EX.UNAVAILABLE && !(op && op.done === false && /还没有结束/.test(String(op.error?.message ?? line)))) {
+    // The exit class says which it is: 75 the tests are still running, 69 the Hub did not answer the polls. Both print an operation that is not done.
+    const sliceIncomplete = ran.code === EX.TEMPFAIL || (!fatal && Boolean(op && op.done === false))
+    if (ran.code === EX.UNAVAILABLE) {
       if (++unavailable > 2) throw toolStop(ran, 'download-returns.ts', again)
     } else if (!sliceIncomplete) throw toolStop(ran, 'download-returns.ts', again)
     else unavailable = 0
@@ -343,15 +344,15 @@ async function resubmitPlans(s, label) {
 const ANALYSIS = {
   type: 'object', additionalProperties: false,
   properties: {
-    judged: { type: 'string', description: 'The conclusion for this case and its cause, in one or two sentences, as the model judgment it is (not confirmed). Use the conclusion words the task file names.' },
-    cause: { type: 'string', description: 'How the device answered and where that differs from the expectation, in one sentence.' },
-    remedy: { type: 'string', description: 'What happens next and who does it. When the manual or an example supports a hypothesis that has not been tried yet, name it here.' },
+    judged: { type: 'string', description: 'The conclusion for this case and its cause, in one or two Chinese sentences for the user\'s report, as the model judgment it is (not confirmed): say so in the sentence, as in （模型的判断，未经确认）. Use the conclusion words the task file names (通过, 未通过, 没有得出结论) and the canonical terms 测试环境, 测试用例, 测试执行, 执行器, with curved quotes “”. Leave out internal IDs (run_*, usr_*, exe_*), references (tree:..., src:..., rec:...), file names (delivery.md, log.txt, index.json), JSON field names (defect_candidate, author_conflict) and English enum words (hypothesis, fail, inconc).' },
+    cause: { type: 'string', description: 'How the device answered and where that differs from the expectation, in one Chinese sentence for the user\'s report. Use the canonical terms and curved quotes “”; leave out internal IDs, references, file names, JSON field names and English enum words.' },
+    remedy: { type: 'string', description: 'What happens next and who does it, in Chinese for the user\'s report. When the manual or an example supports a hypothesis that has not been tried yet, name it here. Use the canonical terms and curved quotes “”; leave out internal IDs, references, file names, JSON field names and English enum words.' },
     evidence: { type: 'object', additionalProperties: false, description: 'The passage that shows the failure, named and not copied: an excerpt of the task file by its id, or one device output file of this case by its path, with the first and last line (at most 30 lines). The program takes the text.', properties: { excerpt: { type: 'string', description: 'The id of an excerpt of the task file, such as E1 or S2.' }, file: { type: 'string', description: 'Instead of excerpt: the path of a device output file the task file lists.' }, from_line: { type: 'integer' }, to_line: { type: 'integer' } }, required: ['from_line', 'to_line'] },
     commands_to_check: { type: 'array', items: { type: 'string' }, description: 'Optional. Commands the next writing round should have the manual entry of, each as it is typed, without its values.' },
     read_beyond_packet: { type: 'array', items: { type: 'string' }, description: 'Optional. The files read besides the task file, when its material was not enough.' },
     attribution: { type: 'string', description: 'Optional. The registered code of the cause. Leave it out when unsure.' },
-    defect_candidate: { type: 'object', additionalProperties: false, description: 'Optional, only when the device itself is suspected and the task file allows it.', properties: { repro: { type: 'string' }, expected: { type: 'string', description: 'Copied verbatim from the original case.' }, actual: { type: 'string', description: 'Copied verbatim from the device output.' } }, required: ['repro', 'expected', 'actual'] },
-    author_conflict: { type: 'object', additionalProperties: false, description: 'Optional, only when the original case and the manual of the same build contradict each other.', properties: { author: { type: 'string', description: 'Copied verbatim from the original case.' }, manual: { type: 'string', description: 'Copied verbatim from the manual.' }, reference: { type: 'string', description: 'The manual reference line of the downloaded files.' } }, required: ['author', 'manual', 'reference'] },
+    defect_candidate: { type: 'object', additionalProperties: false, description: 'Optional, only when the device itself is suspected and the task file allows it.', properties: { repro: { type: 'string', description: 'User-facing Chinese reproduction steps using canonical terms.' }, expected: { type: 'string', description: 'Copied verbatim from the test case.' }, actual: { type: 'string', description: 'Copied verbatim from the device output.' } }, required: ['repro', 'expected', 'actual'] },
+    author_conflict: { type: 'object', additionalProperties: false, description: 'Optional, only when the test case and the manual of the same build contradict each other.', properties: { author: { type: 'string', description: 'Copied verbatim from the test case.' }, manual: { type: 'string', description: 'Copied verbatim from the manual.' }, reference: { type: 'string', description: 'The manual reference line of the downloaded files.' } }, required: ['author', 'manual', 'reference'] },
   },
   required: ['judged', 'cause', 'remedy', 'evidence'],
 }
@@ -389,13 +390,13 @@ async function analyze(g, s, rows) {
       // a call the client fails (the subagent ended without its conclusion) is that case's own: the next attempt asks it again with a brief of its own
       try { answer = await agent(prompt + '\n\n' + HAND_BACK + (earlier === undefined ? '' : '\nYour previous conclusion was not accepted: ' + earlier + '. Fix it and hand back again.'), { agentType: 'failure-attribution:failure-attributor', label: '失败分析 ' + r.k, phase: '失败分析', schema: analysisSchema(s.attribution_codes) }) } catch (error) { unmade ??= { label: '失败分析 ' + r.k, refused: saidBy(error) }; told.delete(r.index); return }
       answered += 1
-      if (answer === null || typeof answer !== 'object') { told.set(r.index, '没有收到结构化的结论'); return }
+      if (answer === null || typeof answer !== 'object') { told.set(r.index, 'No structured conclusion object was returned'); return }
       noting = noting.then(async () => {
         try {
           const ran = await sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
           if (ran.code === EX.OK) { kept.add(r.index); g.cp.idempotency[idemKey(s.round_dir, 'note', r.index + ':' + (r.prior.length + 1))] = r.autoid; g.dirty = true }
           else told.set(r.index, clip(firstLine(ran.output), 600))
-        } catch (error) { told.set(r.index, '结论没有记下：' + clip(saidBy(error), 300)) }
+        } catch (error) { told.set(r.index, 'Failed to record conclusion: ' + clip(saidBy(error), 300)) }
       })
       await noting
     }
@@ -526,7 +527,7 @@ async function compile() {
     async load_position(g) {
       g.pos = await readPosition()
       if (!g.cpSynced) { g.cp = normalizeCheckpoint(g.pos.checkpoint) ?? emptyCheckpoint(); g.cpSynced = true }
-      if (!g.pos.scope_card) throw failure(WORD.missing, '工作目录里没有 scope.md（用户的范围原话）', '请主会话先写好 scope.md（首行 # User verbatim scope (recorded by main session) 或 # 用户原话，由主会话记录，正文逐字抄录范围）后' + again)
+      if (!g.pos.scope_card) throw failure(WORD.missing, '工作目录里没有 scope.md（用户的范围原话）', '请主会话先写好 scope.md（首行 # User verbatim scope (recorded by main session)，正文逐字抄录范围）后' + again)
       const first = !g.inputsAsked
       g.inputsAsked = true
       if (!g.pos.opened.exists) return { event: 'need_open' }
@@ -602,7 +603,7 @@ async function compile() {
         await countRefusal(g, null, refused.line, s.merge.batch)
         for (const item of new Set(refused.cases.map((r) => String(r.item)))) {
           const words = refused.cases.filter((r) => String(r.item) === item).map((r) => r.words).join('；')
-          await pipeline('retry --state ' + q(ctx.state) + ' --case ' + q(item) + ' --note ' + q(safe('Hub 在脚本编写运行里的原话：' + words)), '退回 ' + item)
+          await pipeline('retry --state ' + q(ctx.state) + ' --case ' + q(item) + ' --note ' + q(safe('Hub plan-run refusal: ' + words)), '退回 ' + item)
         }
         return { event: 'next' }
       }

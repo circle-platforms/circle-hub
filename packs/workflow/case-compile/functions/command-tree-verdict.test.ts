@@ -99,7 +99,7 @@ test('a check that could not run says why and speaks for no step',()=>{
  }
  const broken=flatSlots();delete (broken.plan[0] as Record<string,unknown>).text;
  const refused=commandTreeCheck({run:baseFlat.run,item:'doc:case-1',slots:broken,catalog:flatTree,objects:baseFlat.objects});
- assert.equal(refused.ran,false);assert.match(refused.why!,/槽位/);
+ assert.equal(refused.ran,false);assert.match(refused.why!,/slot-record/);
 });
 
 test('a contract without typed authority leaves the commands undetermined instead of accepting them',()=>{

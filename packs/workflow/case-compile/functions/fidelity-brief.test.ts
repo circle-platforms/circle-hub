@@ -68,7 +68,7 @@ test('the brief is computed from the expanded plan the Hub will receive, with th
   const { code, stdout, stderr } = await w.runBrief();
   assert.equal(code, 0, stderr);
   const printed = JSON.parse(stdout);
-  assert.deepEqual(printed.skipped, [{ file: '01.json', reason: '缺少用例重组时的测试步骤，尚未检查自动化用例' }]);
+  assert.deepEqual(printed.skipped, [{ file: '01.json', reason: 'Missing recomposition test steps; plan not audited yet' }]);
   assert.equal(printed.briefs.length, 1);
   assert.equal(printed.briefs[0].state, 'unknown');
   assert.deepEqual(printed.to_audit, [printed.briefs[0].brief]);

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { labelOf, type CallErrorCategory } from './vocabulary.ts';
+import type { CallErrorCategory } from './vocabulary.ts';
 
 export const FIDELITY_VERDICTS = ['preserved', 'changed', 'unrealized'] as const;
 export type FidelityVerdict = typeof FIDELITY_VERDICTS[number];
@@ -22,18 +22,22 @@ export class FidelityCallError extends Error {
   }
 }
 
+const CATEGORY_TEXT: Record<CallErrorCategory, string> = {
+  invalid_parameters: 'Invalid parameters', permission_denied: 'Permission denied', not_found: 'Not found', occupied: 'Occupied', temporarily_unavailable: 'Temporarily unavailable',
+};
+
 export function formatFidelityCallError(category: CallErrorCategory, fact: string, nextAction: string): string {
   const f = fact.trim().replace(/[。.]+$/u, ''), n = nextAction.trim().replace(/[。.]+$/u, '');
-  return `${labelOf('call_error_category', category)}：${f}。下一步：${n}。`;
+  return `${CATEGORY_TEXT[category]}: ${f}. Next: ${n}.`;
 }
 
 export function canonicalJson(value: unknown, depth = 0): string {
-  if (depth > 1000) throw new FidelityCallError('invalid_parameters', 'JSON 嵌套过深', '提供嵌套不超过 1000 层的完整 JSON 后重试');
+  if (depth > 1000) throw new FidelityCallError('invalid_parameters', 'JSON nesting exceeds 1000 levels', 'Provide complete JSON nested at most 1000 levels deep');
   if (value === null || typeof value === 'boolean') return JSON.stringify(value);
-  if (typeof value === 'string') { if (!value.isWellFormed()) throw new FidelityCallError('invalid_parameters', 'JSON 含无效 Unicode', '提供无未配对代理字符的原始 JSON 后重试'); return JSON.stringify(value); }
-  if (typeof value === 'number') { if (!Number.isFinite(value)) throw new FidelityCallError('invalid_parameters', 'JSON 含非有限数字', '提供有限 JSON 数值后重试'); return JSON.stringify(value); }
+  if (typeof value === 'string') { if (!value.isWellFormed()) throw new FidelityCallError('invalid_parameters', 'JSON contains invalid Unicode (unpaired surrogate)', 'Provide the original JSON without unpaired surrogates'); return JSON.stringify(value); }
+  if (typeof value === 'number') { if (!Number.isFinite(value)) throw new FidelityCallError('invalid_parameters', 'JSON contains a non-finite number', 'Provide finite JSON numbers only'); return JSON.stringify(value); }
   if (Array.isArray(value)) return `[${value.map((v) => canonicalJson(v, depth + 1)).join(',')}]`;
-  if (typeof value !== 'object') throw new FidelityCallError('invalid_parameters', '输入不是完整 JSON', '提供合法 JSON 值');
+  if (typeof value !== 'object') throw new FidelityCallError('invalid_parameters', 'Input is not complete JSON', 'Provide a valid JSON value');
   return `{${Object.keys(value).sort().map((k) => `${canonicalJson(k)}:${canonicalJson((value as Record<string, unknown>)[k], depth + 1)}`).join(',')}}`;
 }
 
@@ -45,7 +49,7 @@ const AUDIT_RULES = [
   'Grounded precondition steps and paired undo cleanups are exempted from changed (added_precondition exemption): author_steps and test_inputs.actions[].adaptation are not a step whitelist. If an added setup step (global switches, listener prerequisites, symmetric local/peer configuration, or dependent objects required for the author command to succeed on the device) or its paired cleanup:true undo step has a matching ground in mechanical.exemptions — origin "record.preconditions" (missing/unmet preconditions and source_refs registered during recomposition) or origin "plan.precondition_source" / "block_context.preconditions" (Hub-checked verbatim quotes from locked knowledge/ manuals or examples requiring that setup) — or is the paired cleanup:true undo step for an authorized setup or author step, mark it preserved whenever the target under test, action under test, constraints, and negative ("precondition absent") scenario stay intact. Don\'t mark changed just because the plan adds grounded setup or cleanup steps. Added steps without a relevant mechanical.exemptions ground still receive changed.',
   'For adapted steps, count the adaptation as preserved when the realized scenario is equivalent to the author\'s original wording. Setup values, resource names, and observation tools are author choices rather than deviations. Don\'t judge assertion values, expected values, criterion types, or device pass/fail outcomes (see policy.not_judged). mechanical.status "unavailable" means no structural mechanical diff ran, so judge every step independently together with mechanical.exemptions.',
   'Don\'t count long string lengths by eye: literal_lengths lists every literal of 32 or more characters appearing in blocks with its tool-measured character count (and per-label counts when it contains dots). Treat literal_lengths as the length authority.',
-  'Return one JSON object with exactly two keys: steps (one row per author step {"n","verdict","step_indices","rationale"} where n copies author_steps[].n, verdict is preserved, changed, or unrealized, step_indices uses only blocks[].index values, and rationale cites only the author text, plan blocks, and mechanical.exemptions in this brief) and disclosure (a Chinese summary paragraph for users stating which steps were preserved, noting any authorized precondition exemptions and paired cleanups, and explaining which steps changed or were unrealized and why). Don\'t attach any other keys.',
+  'Return one JSON object with exactly two keys: steps (one row per author step {"n","verdict","step_indices","rationale"} where n copies author_steps[].n, verdict is preserved, changed, or unrealized, step_indices uses only blocks[].index values, and rationale cites only the author text, plan blocks, and mechanical.exemptions in this brief) and disclosure (read by Chinese end users: write one natural Chinese paragraph stating which steps were preserved, noting any authorized precondition exemptions and paired cleanups, and explaining which steps changed or were unrealized and why; use the canonical terms 测试环境, 测试用例, 测试执行 and curved quotes “”; don\'t include run_* IDs, tree:/src: references, internal JSON field names, file names, or English verdict words such as preserved/changed/unrealized). Don\'t attach any other keys.',
 ] as const;
 
 // Exact v2 payload text used solely to recompute scenario-fidelity-brief@2 SHA-256 digests for recorded submissions.

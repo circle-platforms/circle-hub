@@ -11,7 +11,7 @@ import {
   CircuitOpenError, EndpointCircuitBreaker, fetchWithResilience,
   formatCallError as formatHttpCallError, redactSecret, sha256Hex, stableStringify,
 } from './generated/skills/run-tools/http-resilience/index.ts';
-import { callFailureExitCode, categoryToSysExit } from './sysexits.ts';
+import { callFailureExitCode, categoryToSysExit, SYSEXITS, type SysExitCode } from './sysexits.ts';
 import { CallFailure, formatCallError, isRecord } from './text.ts';
 
 export { DEFAULT_JEV_ENDPOINT, JEV_EXACT_VERSION, sha256Hex, stableStringify, writeJudgmentPrivateFile as writePrivateFile };
@@ -134,6 +134,61 @@ export function formatPlumbCliError(error: unknown): string {
   if (error instanceof JudgeCallError || error instanceof CircuitOpenError) return error.message;
   if (error instanceof Error && /^(?:参数无效|无权限|不存在|已被占用|暂时不可用)：/u.test(error.message)) return error.message;
   return formatCallError(error);
+}
+
+export type PlumbGateErrorCode =
+  | 'jev_key_refused'
+  | 'jev_key_unusable'
+  | 'jev_log_failed'
+  | 'temporarily_unavailable'
+  | 'invalid_parameters'
+  | 'permission_denied'
+  | 'not_found'
+  | 'occupied'
+  | 'internal_error';
+
+export interface PlumbGateErrorPayload {
+  schema: 'plumb-gate-error@1';
+  code: PlumbGateErrorCode;
+  message: string;
+}
+
+export function plumbGatePayloadError(
+  code: PlumbGateErrorCode,
+  exitCode: SysExitCode,
+  message: string,
+  stdout = '',
+): { code: number; stdout: string; stderr: string } {
+  const payload: PlumbGateErrorPayload = { schema: 'plumb-gate-error@1', code, message };
+  return { code: exitCode, stdout, stderr: `${message}\n${JSON.stringify(payload)}\n` };
+}
+
+/**
+ * The structured form of a failure of a gate: the code the pipeline decides on, beside the words. The exit class is the one plumbCliFailure gives; the
+ * code names what only the failure itself tells (a Jev key the service refused or turned down before sending, a request log that could not be written).
+ */
+export function plumbGateErrorResult(error: unknown, judge?: JudgeName): { code: number; stdout: string; stderr: string } {
+  const failed = plumbCliFailure(error), category = error instanceof CallFailure || error instanceof JudgeCallError ? error.category : error instanceof CircuitOpenError ? 'temporarily_unavailable' : null;
+  const jevCode = error instanceof JevJudgeFailure || error instanceof JudgeCallError ? error.code : null;
+  const code: PlumbGateErrorCode =
+    jevCode === 'audit_failed' ? 'jev_log_failed'
+      : jevCode === 'invalid_key' ? 'jev_key_unusable'
+        : category === 'permission_denied' ? (judge === 'jev' || error instanceof JevJudgeFailure ? 'jev_key_refused' : 'permission_denied')
+          : category === 'temporarily_unavailable' || category === 'invalid_parameters' || category === 'not_found' || category === 'occupied' ? category
+            : 'internal_error';
+  return plumbGatePayloadError(code, failed.code as SysExitCode, failed.stderr.trimEnd());
+}
+
+export function parsePlumbGateError(stderr: string): PlumbGateErrorPayload | null {
+  const line = stderr.split(/\r?\n/u).map((l) => l.trim()).findLast((l) => l.startsWith('{'));
+  if (!line) return null;
+  try {
+    const parsed: unknown = JSON.parse(line);
+    if (isRecord(parsed) && parsed.schema === 'plumb-gate-error@1' && typeof parsed.code === 'string' && typeof parsed.message === 'string') {
+      return parsed as unknown as PlumbGateErrorPayload;
+    }
+  } catch { /* ignore */ }
+  return null;
 }
 
 const MAX_STDIN_BYTES = 64 * 1024, FORBIDDEN_SECRET_FLAGS = new Set(['--api-key', '--token', '--claim-code']), KEY_PLACEHOLDER = /^%[A-Z][A-Z0-9_]*%$/u;
