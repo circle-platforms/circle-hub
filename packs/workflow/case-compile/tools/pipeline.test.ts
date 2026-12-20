@@ -10,6 +10,7 @@ import { main as openCompile } from './open-compile.ts';
 import { makeSkills } from '../testing/tool-skills.ts';
 import { BED_DOCS, OTHER_BED_DOCS, bookingRow, compileProjection } from '../testing/tool-projection.ts';
 import { expandText } from '../functions/length-literals.ts';
+import { ATTRIBUTION } from '../functions/generated/vocabulary.ts';
 import { plumbGatePayloadError, type PlumbGateErrorCode } from '../functions/plumb-cli.ts';
 import { SYSEXITS, type SysExitCode } from '../functions/sysexits.ts';
 import { buildCaseIdSet, extractCaseDeviceEvidence, parsePriorPlanSnapshot } from '../functions/rework-history.ts';
@@ -1881,7 +1882,8 @@ test('recordNote and pipeline.ts note validate failure analysis notes against de
   const badRound = await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '0', '--result', b64], []);
   assert.equal(badRound.code, 64); assert.match(badRound.err, /^Invalid parameters:/); assert.doesNotMatch(badRound.err, /[\u4e00-\u9fff]/);
   const badAttribution = await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '1', '--result', Buffer.from(JSON.stringify({ ...result, attribution: 'nonsense' })).toString('base64')], []);
-  assert.equal(badAttribution.code, 65); assert.match(badAttribution.err, /^Invalid parameters: cases\.\S+\.attribution received "nonsense"; allowed codes: /);
+  assert.equal(badAttribution.code, 65);
+  for (const part of ['attribution', '"nonsense"', ...ATTRIBUTION]) assert.ok(badAttribution.err.includes(part), `the refusal names the position, the value received and every code allowed: ${part}`);
   await writeFile(join(returnsDir, 'j', 'cases', autoid, 's.txt'), 'progress 10%\rprogress 100%\r\nready');
   for (const [evidence, code] of [['progress 10%progress 100%', 65], ['progress 10%\rprogress 100%', 0], ['progress 100%\nready', 0]] as const) {
     const input = Buffer.from(JSON.stringify({ ...result, evidence })).toString('base64');
