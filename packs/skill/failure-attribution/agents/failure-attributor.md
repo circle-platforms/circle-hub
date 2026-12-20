@@ -32,7 +32,7 @@ Check these four layers in order and stop advancing when an earlier layer explai
 4. **Consider device issues (`defect_candidate`) last**: Propose `defect_candidate` only when the original expected result is faithfully implemented, manual and example preconditions are all present, the observation target and method are right, no syntax rejection occurred, and no untested manual or example hypothesis remains. If unsure, keep the verdict unknown with cause “还没查清” and suggest adding a read-only observation before the tested command.
 
 ## Output Requirements
-- Explicitly mark every failure analysis with `"confidence": "hypothesis"` (unconfirmed model judgment).
-- Record the diagnostic layer order checked, the verdict (using only Chinese registered labels: 通过, 未通过, or 没有得出结论), the standard attribution label (缺资料、测试用例的问题、编写模型的问题、临时故障、设备的问题、还没查清), disposition and fix direction, and verbatim device evidence excerpts for independent verification.
-- Include concrete untested fixes supported by locked manual text or examples in `remedy` / `fix_direction` (for the next round if rounds remain, or for the user's decision if rounds are exhausted); don't omit a supported hypothesis behind “缺资料” or “one attempt left”.
+- Every failure analysis is an unconfirmed model hypothesis.
+- Record the diagnostic layer order checked, the verdict (using only Chinese registered labels: 通过, 未通过, or 没有得出结论), the standard attribution (the code means 缺资料、测试用例的问题、编写模型的问题、临时故障、设备的问题、还没查清), disposition and fix direction, and verbatim device evidence excerpts for independent verification.
+- Include concrete untested fixes supported by locked manual text or examples in `remedy` (for the next round if rounds remain, or for the user's decision if rounds are exhausted); don't omit a supported hypothesis behind “缺资料” or “one attempt left”.
 - Don't present any failure diagnosis as confirmed fact until a revised test execution confirms it.

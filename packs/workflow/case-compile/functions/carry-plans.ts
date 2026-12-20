@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { canonicalJson } from './canonical-json.ts';
-import { fidelityBrief, fidelityProblems, fidelityJudgmentProblems } from './fidelity.ts';
+import { fidelityScope, fidelityBrief, fidelityProblems, fidelityJudgmentProblems } from './fidelity.ts';
 import { RUN_ID } from './generated/skills/run-tools/hub-client/index.ts';
 import { planDataOf } from './subject.ts';
 import { overlayOf, readLateFile, recompositionRecordOf } from './late.ts';
@@ -59,6 +59,7 @@ interface RunItemEntry {
 
 interface ParsedRun {
   run: string;
+  groups: unknown;
   product: string | null;
   build: string | null;
   scopeCases: Set<string> | null;
@@ -148,6 +149,7 @@ async function readRunRecord(cwd: ResolvedCwd, dirRel: string, label: string): P
   }
   return {
     run: raw.run,
+    groups: raw.groups,
     product: optionalStringField(raw, 'product'),
     build: optionalStringField(raw, 'build'),
     scopeCases,
@@ -176,6 +178,8 @@ function recompositionOf(item: RunItemEntry): unknown {
 function itemSpecEqual(source: RunItemEntry, target: RunItemEntry): boolean {
   return (
     canonicalJson(recompositionOf(source) ?? null) === canonicalJson(recompositionOf(target) ?? null) &&
+    canonicalJson(source.fields.execution_context ?? null) === canonicalJson(target.fields.execution_context ?? null) &&
+    canonicalJson(source.fields.path ?? null) === canonicalJson(target.fields.path ?? null) &&
     canonicalJson(source.fields.steps ?? null) === canonicalJson(target.fields.steps ?? null) &&
     canonicalJson(source.fields.expected_nodes ?? null) === canonicalJson(target.fields.expected_nodes ?? null)
   );
@@ -440,7 +444,7 @@ export async function carryPlansRun(input: CarryPlansOptions, io: CarryIo = {}):
 
       const data = planDataOf(parsed);
       const cleanData = cloneWithoutFidelity(data);
-      const brief = fidelityBrief(targetItem.id, recompositionOf(targetItem), cleanData);
+      const brief = fidelityBrief(targetItem.id, recompositionOf(targetItem), cleanData, fidelityScope(targetItem.fields, targetRun));
       if (brief === null) {
         const hadStrayFidelity = isRecord(data) && data.fidelity !== undefined;
         const outBytes = hadStrayFidelity ? stripFidelityFromPlan(parsed) : rawBytes;

@@ -9,7 +9,7 @@ import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as fidelityApi from '../functions/fidelity.ts';
-import { fidelityBrief, fidelityProblems, type FidelityCode, type FidelityProblem } from '../functions/fidelity.ts';
+import { fidelityScope, type FidelityScope, fidelityBrief, fidelityProblems, type FidelityCode, type FidelityProblem } from '../functions/fidelity.ts';
 import { describeExpansions, expandValue } from '../functions/length-literals.ts';
 import { isPlanIr, lowerIrPlansForSubmit } from '../functions/plan-ir.ts';
 import { planDataOf } from '../functions/subject.ts';
@@ -61,7 +61,7 @@ export async function expandPlanFiles(directory: string): Promise<string[]> {
   return lines;
 }
 
-export interface HeldRunItem { label: string; recomposition: unknown }
+export interface HeldRunItem { label: string; recomposition: unknown; scope?: FidelityScope }
 const LOCAL_FIDELITY_BLOCKS = new Set<FidelityCode>(['fidelity_missing', 'fidelity_stale', 'fidelity_shape']);
 
 export function localFidelityBlocks(
@@ -76,7 +76,7 @@ export function localFidelityBlocks(
     if (!info) continue;
     const data = planDataOf(record);
     const { fidelity, ...plan } = isRecord(data) ? data : {};
-    const brief = fidelityBrief(id, info.recomposition, plan);
+    const brief = fidelityBrief(id, info.recomposition, plan, info.scope);
     if (!brief) continue;
     const { problems } = fidelityProblems(brief, fidelity);
     for (const problem of problems) {
@@ -156,12 +156,12 @@ async function runItems(
 ): Promise<{ held: Map<string, HeldRunItem>; packVersion: string | null }> {
   const value: unknown = JSON.parse(new TextDecoder('utf-8').decode(await getRetrying(`${origin}/run-export/${run}/run`, bearer, retry)));
   if (!isRecord(value) || value.schema !== 'run-export@1' || !isRecord(value.run) || value.run.run !== run || !Array.isArray(value.run.items)) throw new CallFailure('invalid_parameters', 'Hub 返回的测试用例不完整或与本次脚本编写不符', "请依据本次错误的位置和说明修正计划或参数，再重试 submit-plans.ts");
-  const late = await fetchLate(origin, bearer, run, retry);
+  const late = await fetchLate(origin, bearer, run, retry), frozen = value.run;
   const held = new Map(value.run.items.filter(isRecord).map((item) => {
     const fields = isRecord(item.fields) ? item.fields : {};
     const label = [fields.autoid, fields.title].filter((text) => typeof text === 'string' && text).join(' ') || '编号和标题未知';
     const recomposition = recompositionRecordOf(item, late);
-    return [String(item.id), { label, recomposition }];
+    return [String(item.id), { label, recomposition, scope: fidelityScope(fields, frozen) }];
   }));
   return { held, packVersion: parseRunPackVersion(value.run.pack) };
 }

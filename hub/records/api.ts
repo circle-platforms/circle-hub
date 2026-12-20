@@ -65,7 +65,7 @@ export { textPreview, stripNul } from './text.ts';
 export { maskedForDisplay, FileKeyProvider, FileVault } from './vault.ts';
 export { sharedWith, runIsSharedWith, productionShareKey, productionShareBinding } from './authorizations.ts';
 export { personalPackKey, personalPackGrants, mayUsePersonalPack } from './personal-packs.ts';
-export { withRequestPermissions, requestRead } from './request-permissions.ts';
+export { withRequestPermissions, withoutRequestReads, requestRead } from './request-permissions.ts';
 export type { RequestPermissions } from './request-permissions.ts';
 export { WHOLE_HUB, RECORD_SCHEMAS, SOURCE_ABSENCE_GENERATOR, SOURCE_PENDING_REVIEW_GENERATOR, artifactShareKey, scanAcceptanceKey } from './constants.ts';
 /** The list() and find() cursor that continues after an append position (RecordStore.watermark or position). */
@@ -699,6 +699,8 @@ export interface VaultVerification {
   failed: number;
   /** No entry could be verified or a required verification fact was unavailable. */
   unknown: boolean;
+  /** Separate counts per named secret, when the scan encountered named ciphertext or metadata. */
+  named?: { matched: number; failed: number };
 }
 
 export type VaultSecretMetadata = import('../../contracts/src/variables.ts').SecretRecord;

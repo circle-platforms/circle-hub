@@ -14,11 +14,11 @@ const list = (value: unknown): Row[] => Array.isArray(value) ? value as Row[] : 
 
 const onward = (atom: string) => ({ action: '进入编写', object: atom, owner: '编写模型', due: '编写提交之前' });
 
-const ALLOWED_RECOMPOSE_FILE_KEYS = new Set(['item', 'method', 'slots', 'preconditions', 'adapted', 'parameter_bindings', 'postconditions', 'open_issues', 'intent', 'expectation', 'candidates']);
+const ALLOWED_RECOMPOSE_FILE_KEYS = new Set(['item', 'method', 'slots', 'preconditions', 'adapted', 'parameter_bindings', 'postconditions', 'open_issues', 'intent', 'expectation', 'candidates', 'execution_context']);
 const FULL_SCHEMA_KEYS = new Set(['schema', 'test_case_identifier', 'test_objective', 'traceability', 'test_inputs', 'expected_results', 'case', 'contract', 'atoms', 'expectation_slots', 'coverage', 'ledgers', 'sources']);
 const RECOMPOSE_METHOD_KINDS: readonly string[] = RECOMPOSE_FORMAT.method_kinds;
 const LITE_SHAPE_HINT =
-  '{"item":"<下载文件中的 id>","method":{"kind":"declared|recomposed|missing","text":"怎么验证","sources":["<引用>"],"basis":"为什么这样验证"}}（可选字段仅 slots/preconditions/adapted/parameter_bindings/postconditions/open_issues），不要写完整 schema 字段或 "handling"';
+  `{"item":"<下载文件中的 id>","method":{"kind":"declared|recomposed|missing","text":"怎么验证","sources":["<引用>"],"basis":"为什么这样验证"}}（可选字段 ${[...ALLOWED_RECOMPOSE_FILE_KEYS].slice(2).join('/')}），不要写完整 schema 字段或 "handling"`;
 
 export function assertValidRecomposeShape(value: unknown, contextLabel: string, requireItem: boolean): Row {
   if (!isRecord(value)) {
@@ -117,6 +117,7 @@ export function recordFor(item: Row, file: Row, model: string): Row {
   const reqRefs = [...new Set([...list(file.method?.sources).filter((v: unknown): v is string => typeof v === 'string'), ...slots.flatMap((s) => list(s.evidence_refs) as unknown as string[])])];
   return {
     schema: 'recompose-record@2',
+    ...(file.execution_context !== undefined ? { execution_context: file.execution_context } : {}),
     test_case_identifier: { id: fields.case_id, source_ref: fields.source_ref, node: fields.node },
     test_objective: quote(atom(file.intent) ?? atoms.find((a) => a.kind === 'intent') ?? actionAtoms[0]),
     traceability: {

@@ -35,10 +35,11 @@ export class OpenWait extends NotReady {
 export interface ToolAnswer { failed: boolean; text: string; envelope: Record<string, unknown> | null }
 export type CallTool = (name: string, args: Record<string, unknown>) => Promise<ToolAnswer>;
 export type ReadRun = (runId: string) => Promise<Record<string, unknown> | null>;
+type ReadInputs = (runId: string, workflow?: string) => Promise<Record<string, unknown> | null>;
 export interface PlumbJudge { url: string; key: string }
 export interface OpenOptions { subject: string; product?: string; build?: string; booking?: string; bookingFallback?: boolean; version?: string; autoid?: string; scope?: { words: string; cases: string[] }; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string }; spec?: SpecBinding[];
   /** What the Hub answers about the booking now (/run-export/<booking>/inputs): its devices read at this moment. Absent, or answering nothing, the build is the one the Hub kept from the booking. */
-  inputsNow?: ReadRun }
+  inputsNow?: ReadInputs }
 /**
  * A specification bound to the recomposition of a compile (decision 229): the manual-store file, the requirement number that ties it to
  * the mind map, and one verbatim line of each that carries that number. The model proposes it; open-compile checks the quotes against
@@ -79,11 +80,31 @@ export function specBindingProblems(binding: SpecBinding, index: number, texts: 
     else if (!holds(quote, text)) out.push(`${at}的 ${field} 里没有完整的需求号 ${number}`);
   };
   check(binding.spec_quote, texts.spec, 'spec_quote', `规格书 ${binding.file} `);
-  check(binding.subject_quote, texts.subject, 'subject_quote', '脑图');
+  // The Hub can return KityMinder JSON with escaped node text. Check a passage within its
+  // own node so neither escape digits nor neighbouring nodes can complete a requirement.
+  let subject = texts.subject;
+  if (subject !== null) {
+    let parsed: unknown;
+    try { parsed = JSON.parse(subject); } catch { /* The source can also be plain text. */ }
+    if (isRecord(parsed) && isRecord(parsed.root)) {
+      const pending = [parsed.root];
+      subject = '';
+      while (pending.length) {
+        const node = pending.pop()!;
+        const text = isRecord(node.data) ? node.data.text : undefined;
+        if (typeof text === 'string' && text.includes(binding.subject_quote)) {
+          subject = text;
+          if (holds(binding.subject_quote, text)) break;
+        }
+        if (Array.isArray(node.children)) for (const child of node.children) if (isRecord(child)) pending.push(child);
+      }
+    }
+  }
+  check(binding.subject_quote, subject, 'subject_quote', '脑图');
   return out;
 }
 export interface CompileBatch { batch: number; total: number; count: number; cases: string[] }
-export interface Opened { booking: string; product: string; build: string; version?: string; documents: CompileDocuments; recomposeRun: string; recomposeRecord: string; planRun: string; planRecord: string | null; items: number; batches: CompileBatch[]; /** Whether the batches are the ones the Hub's record of the plan run names (the record was read). */ batchesRead: boolean; estimatedMinutes: number }
+export interface Opened { booking: string; product: string; build: string; version?: string; documents: CompileDocuments; recomposeRun: string; recomposeRecord: string; planRun: string; planRecord: string | null; items: number; batches: CompileBatch[]; /** Whether the batches are the ones the Hub's record of the plan run names (the record was read). */ batchesRead: boolean }
 /**
  * The machine-readable part of an answer of the Hub that was kept as text (a saved answer file, the output of a tool that printed the answer):
  * the JSON after the last heading of the block the Hub writes for the model. `marked` refuses a text without that heading, for a file that
@@ -112,9 +133,10 @@ export function hubTools(origin: string, bearer: string, timeoutMs = CALL_TIMEOU
   };
 }
 /** The Hub's answer about a run's inputs as they are now; null where the Hub has no such answer, the run is not the caller's, or it cannot be asked. */
-export function hubInputsReader(origin: string, bearer: string): ReadRun {
-  return async (runId) => {
-    try { const parsed = JSON.parse(Buffer.from(await hubGet(`${origin}/run-export/${encodeURIComponent(runId)}/inputs`, bearer)).toString('utf8')); return isRecord(parsed) && parsed.schema === 'run-inputs@1' ? parsed : null; }
+export function hubInputsReader(origin: string, bearer: string): ReadInputs {
+  return async (runId, workflow) => {
+    const query = workflow === undefined ? '' : '?workflow=' + encodeURIComponent(workflow);
+    try { const parsed = JSON.parse(Buffer.from(await hubGet(`${origin}/run-export/${encodeURIComponent(runId)}/inputs${query}`, bearer)).toString('utf8')); return isRecord(parsed) && parsed.schema === 'run-inputs@1' && parsed.run === runId ? parsed : null; }
     catch { return null; }
   };
 }
@@ -400,7 +422,22 @@ export async function resolveCompileContext(call: CallTool, options: OpenOptions
   if (options.autoid !== undefined && (options.scope !== undefined || options.exclude?.length)) throw new NotReady('--autoid 只编译单条用例，不能和 --scope 或 --exclude 一起用', SYSEXITS.EX_USAGE);
   const docOptions = fellBack ? { ...options, contract: undefined, inventory: undefined, profile: undefined } : options;
   const needsRun = docOptions.build === undefined || (docOptions.inventory === undefined && Array.isArray(listedAnswer.envelope?.booking_documents) && !(isRecord(listedAnswer.envelope.booking_documents[0]) && typeof listedAnswer.envelope.booking_documents[0].manifest === 'string'));
-  const bookingRun = needsRun ? await readRun(booking) : null, documents = bookingDocuments(listedAnswer.envelope?.booking_documents, docOptions, bookingRun, [...(activeBookingsOf(listedAnswer.envelope).get(booking)?.beds ?? [])]), build = options.build ?? buildReadNow(await options.inputsNow?.(booking) ?? null) ?? resolveBookedBuild(booking, listedAnswer.envelope, bookingRun);
+  const bookingRun = needsRun ? await readRun(booking) : null;
+  const bindings = listedAnswer.envelope?.booking_documents;
+  const documents = bookingDocuments(bindings, docOptions, bookingRun, [...(activeBookingsOf(listedAnswer.envelope).get(booking)?.beds ?? [])]);
+  const identity = Array.isArray(bindings) ? bindings[0]?.document_identity : undefined;
+  const current = identity !== undefined || options.build === undefined
+    ? await options.inputsNow?.(booking, identity === undefined ? undefined : 'case-compile') ?? null : null;
+  if (identity !== undefined) {
+    const reading = current?.document_identity;
+    if (!isRecord(identity) || typeof identity.slot !== 'string' || !Object.hasOwn(documents, identity.slot)
+        || !isRecord(reading) || reading.slot !== identity.slot || reading.document !== documents[identity.slot as keyof CompileDocuments]
+        || typeof reading.matched !== 'boolean' || typeof reading.reference !== 'string' || !/^src:[0-9a-f]{64}$/.test(reading.reference)) {
+      throw new NotReady('未取得本次预订和绑定文档的执行器规则身份检查结果，未开编译');
+    }
+    if (!reading.matched) throw new NotReady('执行器报告的规则身份与本次预订绑定的文档不一致，未开编译', SYSEXITS.EX_DATAERR);
+  }
+  const build = options.build ?? buildReadNow(current) ?? resolveBookedBuild(booking, listedAnswer.envelope, bookingRun);
   const reuseRun = options.reuse !== undefined && options.product === undefined ? await readRun(options.reuse.run) : null, { product, version, undecided } = await resolveProductAndVersion(call, packs, options, reuseRun);
   return { booking, ...(product !== undefined ? { product } : {}), build, ...(version ? { version } : {}), documents, ...(undecided ? { undecided } : {}) };
 }
@@ -511,10 +548,7 @@ export async function openCompile(call: CallTool, options: OpenOptions, skillsRo
   const batches: CompileBatch[] = Array.isArray(planGroup?.batches)
     ? (planGroup.batches as CompileBatch[])
     : [{ batch: 1, total: 1, count: itemCount, cases: planItems.map((item) => (isRecord(item) && isRecord(item.fields) && typeof item.fields.autoid === 'string' ? item.fields.autoid : '')).filter(Boolean) }];
-  const estimatedMinutes = typeof planGroup?.estimated_minutes === 'number' && Number.isFinite(planGroup.estimated_minutes)
-    ? planGroup.estimated_minutes
-    : Math.max(1, Math.ceil(itemCount * 0.5));
-  return { booking, product, build, ...(version ? { version } : {}), documents, recomposeRun: String(recomposeRun.run), recomposeRecord, planRun: String(planRun.run), planRecord: typeof plan.envelope?.record === 'string' ? plan.envelope.record : null, items: itemCount, batches, batchesRead: frozen !== null, estimatedMinutes };
+  return { booking, product, build, ...(version ? { version } : {}), documents, recomposeRun: String(recomposeRun.run), recomposeRecord, planRun: String(planRun.run), planRecord: typeof plan.envelope?.record === 'string' ? plan.envelope.record : null, items: itemCount, batches, batchesRead: frozen !== null };
 }
 
 function scopeFrom(path: string | undefined): OpenOptions['scope'] {
@@ -544,7 +578,7 @@ export async function openCompileToFile(input: { hub: string; bearer: string; pl
   // Against a Hub the batches have to be the Hub's: a compile that guessed them would merge other batches than the Hub judges, and find out after every case is written.
   if (connect === hubTools && !opened.batchesRead) throw new NotReady(`脚本编写运行 ${opened.planRun} 已经开出，但读不到它的记录，不知道这些用例分几批，创建运行记录没有写。重跑本工具`, SYSEXITS.EX_UNAVAILABLE);
   const bookingAcquired = Boolean(input.bookingAcquired) && (input.booking === undefined || opened.booking === input.booking);
-  const record = compact({ schema: 'open-compile@1', ready: true, subject: input.subject, product: opened.product, build: opened.build, booking: opened.booking, booking_acquired: bookingAcquired || undefined, recompose_run: opened.recomposeRun, recompose_record: opened.recomposeRecord, plan_run: opened.planRun, plan_record: opened.planRecord, items: opened.items, estimated_minutes: opened.estimatedMinutes, batches: opened.batches, version: opened.version, ...opened.documents, autoid, scope: input.scope, exclude: opts.exclude, spec: opts.spec?.map((binding) => binding.file), judge: judge === 'model' || judge === 'jev' ? judge : undefined });
+  const record = compact({ schema: 'open-compile@1', ready: true, subject: input.subject, product: opened.product, build: opened.build, booking: opened.booking, booking_acquired: bookingAcquired || undefined, recompose_run: opened.recomposeRun, recompose_record: opened.recomposeRecord, plan_run: opened.planRun, plan_record: opened.planRecord, items: opened.items, batches: opened.batches, version: opened.version, ...opened.documents, autoid, scope: input.scope, exclude: opts.exclude, spec: opts.spec?.map((binding) => binding.file), judge: judge === 'model' || judge === 'jev' ? judge : undefined });
   await writeFile(resolve(input.out), JSON.stringify(record, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   return { opened, record, judge };
 }
@@ -770,7 +804,7 @@ export async function main(argv: string[], readStdin: () => Promise<string[]> = 
     const spec = args.spec ? parseSpecBindings(await readFile(resolve(args.spec), 'utf8').catch(() => { throw new NotReady(`--spec 文件 ${args.spec} 读不到`, SYSEXITS.EX_USAGE); })) : undefined;
     const lines = await readStdin(), bearer = await requireBearerToken(async () => lines[0] ?? ''), scope = args.scope ? scopeFrom(args.scope) : undefined;
     const { opened, record, judge } = await openCompileToFile({ hub: args.hub!, bearer, plumbUrl: args.plumb, plumbKey: lines[1] ?? '', jevKey: lines[2] ?? '', judge: args.judge as 'plumb' | 'jev' | 'model' | undefined, subject: args.subject!, product: args.product, build: args.build, booking: args.booking, bookingAcquired: args['booking-acquired'] === 'yes', bookingFallback: args['booking-fallback'] === 'yes', out: args.out!, version: args.version, autoid: args.autoid, scope, exclude, contract: args.contract, inventory: args.inventory, profile: args.profile, reuse, spec }, connect, skillsRoot, readRun, wait);
-    const batchWords = `，预计共约 ${opened.estimatedMinutes} 分钟${opened.batches.length > 1 ? `（超过单批上限，自动分 ${opened.batches.length} 批）` : ''}`;
+    const batchWords = `，预计时长未知${opened.batches.length > 1 ? `（超过单批上限，自动分 ${opened.batches.length} 批）` : ''}`;
     process.stdout.write(`就绪：用例重组运行 ${opened.recomposeRun}、脚本编写运行 ${opened.planRun}，共 ${opened.items} 条用例${batchWords}${judge === 'model' ? '；判断方式 model：这次不经 Plumb，命令核验只做命令树的程序检查，场景保真由独立盲审判断，结论都要在最后报告里照实写' : judge === 'jev' ? '；判断方式 jev：命令核验和场景保真由 Jev（TypeSafe 的线上判断服务）判断，测试用例的步骤、写出的命令和手册片段会发到 TypeSafe；Jev 的回答是模型的判断，未经确认，一律只作参考、逐条进复核，结论都要在最后报告里照实写' : ''}\n${JSON.stringify(record)}\n`);
     return SYSEXITS.EX_OK;
   } catch (error) {

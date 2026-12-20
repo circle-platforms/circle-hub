@@ -104,7 +104,7 @@ test('the hook allows exactly the six Hub tools and the todo list and denies eve
       assert.equal(decide(JSON.stringify({ tool_name: `mcp__${SERVER_NAME}__${t}` })), 'deny', `no event:${t}`);
     }
     for (const t of INTERNAL_TOOLS_ALLOWED) assert.equal(decide(JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: t })), 'allow', t);
-    for (const t of ['bash', 'webfetch', 'websearch', 'write_file', 'read_file', `mcp__${SERVER_NAME}__other`, 'mcp__hubx__start_run', 'hub_start_run']) {
+    for (const t of ['bash', 'webfetch', 'websearch', 'write_file', 'read_file', 'structured_output', `mcp__${SERVER_NAME}__other`, 'mcp__hubx__start_run', 'hub_start_run']) {
       assert.equal(decide(JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: t })), 'deny', t);
     }
     assert.equal(decide('not json'), 'deny');

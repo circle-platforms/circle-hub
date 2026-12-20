@@ -28,7 +28,7 @@ export interface OwnBooking {
   bed_id: string;
   booking_id: string;
   since: string;
-  /** Whether the environment fits what the match was asked for. */
+  /** Whether the booking fits what the match was asked for. */
   eligible: boolean;
 }
 
@@ -38,8 +38,11 @@ export function ownBookingText(bed: string, bookingId: string, since: string): s
 }
 
 /** What bed/match says of the bookings the caller already holds: the number, since when, and whether the environment fits. */
-export function ownBookingsText(own: readonly OwnBooking[]): string {
-  const told = own.map((one) => `${one.bed_id}（预订号 ${one.booking_id}，自 ${localMinute(one.since)} 起，${one.eligible ? '能力符合，直接沿用这份预订，不用再订' : '但能力不符合这次的需求'}）`);
+export function ownBookingsText(own: readonly OwnBooking[], leaseOnly?: ReadonlySet<string>): string {
+  const told = own.map((one) => {
+    const fit = leaseOnly?.has(one.booking_id) ? '这份预订只占着设备，编译和测试执行用不了它' : one.eligible ? '能力符合，直接沿用这份预订，不用再订' : '但能力不符合这次的需求';
+    return `${one.bed_id}（预订号 ${one.booking_id}，自 ${localMinute(one.since)} 起，${fit}）`;
+  });
   return `当前账户已预订着：${told.join('；')}`;
 }
 

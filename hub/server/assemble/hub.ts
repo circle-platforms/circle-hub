@@ -367,6 +367,18 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
     // The console's read-only view of dispatch: the registry and readRunJobs recheck the administrator themselves.
     dispatch: {
       ...(dispatch && leases ? { bookingDocuments: (by, booking, workflow, adminNote) => executorRegistry.bookingDocuments(by, booking, workflow, leases, now?.() ?? new Date(), adminNote) } : {}),
+      async bookingIdentity(by, booking, workflow) {
+        if (!dispatch || (await workflows.forUser(by, workflow, 'team'))?.manifest.kind !== 'workflow') return null;
+        const detail = await runs.getRun(by, booking);
+        if (!detail || detail.run.runner !== by.id) return null;
+        return dispatch.bookingIdentity(by, detail.run, workflow, async (document) => {
+          const result = await docs.reader.read(document, { principal: by, run: booking, purpose: 'precheck' });
+          if (!result.ok) return null;
+          const original = result.artifacts.find((one) => one.name === 'original')?.artifact;
+          if (!original) return null;
+          return (await records.artifacts.source(by, original.body.sha256, { consumer: 'function', record: original.digest }))?.bytes ?? null;
+        });
+      },
       ...(dispatch && leases ? { readiness: createEnvironmentReadiness(records, new ExecutorRegistry(records), dispatch, leases, (actor, id) => canUseEnvironment(records, actor, id), now) } : {}),
       executors: async (by) => {
         const views: ExecutorView[] = [];

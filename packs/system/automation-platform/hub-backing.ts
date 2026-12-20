@@ -3,7 +3,7 @@
 // (whether a job still runs on a lease) and its access tokens (who is calling). Beside it the test-bed workflow books the same
 // devices under the same keys (bed/<bed>/<device>), so a lease taken there is a lease here.
 import { LeaseOpSchema, type CallErrorCategory } from '../../../contracts/generated/vocabulary.ts';
-import { isId, newId, sha256Hex, type Page, type Principal, type RecordInput, type RecordsKit, type StoredRecord, type User } from '../../../hub/records/api.ts';
+import { isId, newId, RecordsError, sha256Hex, type Page, type Principal, type RecordInput, type RecordsKit, type StoredRecord, type User } from '../../../hub/records/api.ts';
 import type { LeaseService } from '../../../hub/leases/api.ts';
 import type { DispatchService } from '../../../hub/dispatch/api.ts';
 import type { HostedEnvironments, HostedRuns, KnownEnvironment, RunGrant } from '../../../hub/ports.ts';
@@ -260,6 +260,24 @@ export function createHubAutomationBacking(deps: {
     const holder = await principalOf(held.user);
     if (holder === null || await deps.runs.getRun(holder, held.run) !== null) return '';
     return ` 注意：这套环境现在的预订 ${held.run} 是绑定之前做的，它只占着设备，编译和测试执行用不了它；先用 bed/release 释放，再用 bed/acquire 重新预订。`;
+  };
+
+  // A workflow may already hold the leases while its run is being written. Only the component's completed acquire
+  // under this number establishes a lease-only booking. Later registration and binding may have added more entries.
+  const acquiredHere = async (bed: string, user: string, run: string, since: string): Promise<boolean> => {
+    let cursor: string | null = null;
+    do {
+      const page: Page<StoredRecord<{ detail?: { audit?: BedAuditEntry } }>> = await deps.records.store.find({
+        kind: 'action', key: AUDIT_KEY, value: bed, newestFirst: true, limit: 20, cursor,
+      });
+      for (const record of page.items) {
+        if (record.created_at < since) return false;
+        const entry = record.body.detail?.audit;
+        if (entry?.action === 'acquire' && entry.bed_id === bed && entry.actor_id === user && entry.detail.booking_id === run) return true;
+      }
+      cursor = page.next;
+    } while (cursor !== null);
+    return false;
   };
 
   /** What a run the engine refused says to the member, in the words of the category it belongs to. */
@@ -565,6 +583,29 @@ export function createHubAutomationBacking(deps: {
       // An environment no enabled executor covers is held by lease rows by design: there is nothing to say until it is bound.
       if (bed.known === undefined && !isBound(coveredBy(await knownNow(), bed.inventory.bed_id))) return '';
       return bookedBeforeBinding(bed.inventory.bed_id);
+    },
+
+    async leaseOnlyBookings(caller, bookings, forCases) {
+      const found = new Set<string>();
+      if (!deps.runs) return found;
+      const indexed = await deps.records.store.firstDigests({ kind: 'run', key: 'runs.id', values: bookings.map((one) => one.booking_id) });
+      const absent = bookings.filter((one) => !indexed.has(one.booking_id));
+      if (!absent.length) return found;
+      const known = await knownNow();
+      const holder = await principalOf(caller.user_id);
+      if (!holder) throw new RecordsError('当前账户不可用', { code: 'SOURCE_UNAVAILABLE' });
+      for (const { bed_id, booking_id, since } of absent) {
+        const bound = isBound(coveredBy(known, bed_id));
+        if (!bound && !forCases) continue;
+        const completed = await acquiredHere(bed_id, caller.user_id, booking_id, since);
+        if (await deps.runs.getRun(holder, booking_id) !== null) continue;
+        const live = await activeBedEntries(bed_id);
+        if (!completed || !live.some((row) => row.user === caller.user_id && row.run === booking_id && row.since === since)) {
+          throw new RecordsError('预订状态暂时无法检查', { code: 'SOURCE_UNAVAILABLE' });
+        }
+        found.add(booking_id);
+      }
+      return found;
     },
 
     async onRelease({ bed, caller, bookingId }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }> {

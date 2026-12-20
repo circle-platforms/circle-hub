@@ -7,6 +7,8 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { SYSEXITS } from '../functions/sysexits.ts';
+import { COMMAND_CATALOG, QUOTE } from '../functions/test-support.ts';
+import { caseGroup, frozenRun, writeDownload } from './frozen-run.ts';
 import { finalNotes } from '../tools/assemble-delivery.ts';
 import { main as pipelineMain, type RunTool, type ToolRun } from '../tools/pipeline.ts';
 import { readOpeningBatchRuns, writeBatchRuns } from '../functions/batch-runs.ts';
@@ -27,6 +29,23 @@ const planRunOf = (n: number): string => 'run_01planplanplanplanplan' + two(n);
 const mergeRunOf = (n: number): string => 'run_01mergemergemergemerge' + two(n);
 const batchPlanRunOf = (n: number): string => 'run_01batchplanbatchplanba' + two(n);
 
+/** A downloaded plan run of `count` cases that a writer's draft is checked against. */
+export async function draftRun(run: string, count = 1) {
+  const group = caseGroup();
+  const items = Array.from({ length: count }, (_, n) => ({
+    id: 'doc:' + two(n), label: '合成', location: QUOTE.reference,
+    fields: { autoid: autoidOf(n), node: 'n/' + two(n), expected_nodes: [QUOTE] },
+  }));
+  await writeDownload('plan-run', frozenRun({ run, items, groups: [group.group], sources: group.sources,
+    root: COMMAND_CATALOG.root, command_policy: COMMAND_CATALOG.policy }), COMMAND_CATALOG, group.objects);
+}
+
+export const draftPlan = (index: string, interval = 60) => JSON.stringify({
+  schema: 'plan-ir@1', item: 'doc:' + index, handling: 'handled', text: '合成草稿',
+  steps: [{ object: 'widget-seat', method: 'configure', args: ['widget health interval ' + interval], keywords: {} }],
+  expects: [{ after: 1, locator: { reference: QUOTE.reference, span: [0, QUOTE.text.length] } }],
+}, null, 2) + '\r\n';
+
 export interface Out { code: number; output: string }
 export interface Options {
   cases?: number; batchSize?: number; hubUrl?: string; verdict?: (run: number, autoid: string) => string; slices?: number | ((run: number) => number); card?: boolean;
@@ -34,10 +53,10 @@ export interface Options {
   cleanupProbe?: { device: string; bed?: string; command: string };
   intercept?: (tool: string, words: string[], count: number) => Out | Promise<Out | undefined> | undefined;
   gate?: (tool: string, args: string[]) => ToolRun | undefined;
-  writes?: (label: string, start: number) => boolean; ends?: (label: string, start: number) => boolean;
+  writes?: (label: string, start: number) => boolean; ends?: (label: string, start: number, options: { prompt: string; model?: string }) => boolean | Promise<boolean>;
   /** What Circle says when it has no subagent of this type: the call is refused, it does not run and fail. */
   refuses?: (agentType: string, label: string) => string | undefined;
-  attributor?: (call: { prompt: string; autoid: string; run: number; attempt: number }) => unknown;
+  attributor?: (call: { prompt: string; autoid: string; run: number; attempt: number; schema: object }) => unknown;
   assemble?: (call: { words: string[]; notes: Record<string, unknown> }) => { out: string; code: number };
   submitPlans?: (call: { run: string; model: string; plans: string }) => Out | undefined;
   openDecision?: (argv: string[]) => Out | undefined;
@@ -53,6 +72,8 @@ export async function makeWorld(options: Options = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'compile-flow-'));
   process.chdir(dir);
   const count = options.cases ?? 1;
+  // Downloads keep all item indices at one width. A pipeline label still has a minimum width of two.
+  const indexOf = (n: number) => two(n).padStart(String(count - 1).length, '0');
   const commands: string[] = [], labels: string[] = [], logs: string[] = [], phases: string[] = [], pipelineCalls: string[] = [], tasks: Array<{ words: string[] }> = [], started: string[] = [], pauses: number[] = [];
   const merges = new Map<string, { plan: string; cases: string[] }>(), delivered: Array<{ notes: Record<string, unknown>; words: string[] }> = [];
   const resubmits: Array<{ run: string; model: string; plans: string }> = [], deviceReads: Array<{ booking: string; device: string; line: string; out: string; bed?: string; inventory?: string }> = [];
@@ -77,7 +98,7 @@ export async function makeWorld(options: Options = {}) {
   const downloadRun = async (out: string, run: string, kind: 'recompose' | 'plan') => {
     await mkdir(join(out, 'items'), { recursive: true }); await mkdir(join(out, 'briefs'), { recursive: true });
     for (let n = 0; n < count; n++) {
-      const i = two(n);
+      const i = indexOf(n);
       if (kind === 'recompose') await writeJson(join(out, 'items', i + '.json'), { id: 'n/r' + i, fields: { case_id: autoidOf(n), node: 'n/' + i } });
       else { await writeJson(join(out, 'items', i + '.json'), { id: 'doc:' + i, fields: { autoid: autoidOf(n), title: '合成用例 ' + i }, location: { selector: 'n/' + i } }); await writeFile(join(out, 'briefs', i + '.md'), '合成简报'); }
     }
@@ -88,7 +109,7 @@ export async function makeWorld(options: Options = {}) {
     await writeJson(join(out, 'run.json'), { run, sources: Object.entries(DOCS).map(([slot, external]) => ({ slot, external, reference: 'src:' + external.split('@')[1] })) });
   };
 
-  const recordsAnswer = ok('合成答复\n供模型引用\n' + JSON.stringify({ call_result: 'ok', acceptance: 'accepted', result: { partitions: { accepted: Array.from({ length: count }, (_, n) => ({ item: 'n/r' + two(n), requirements: [{ requirement: 'record', status: 'satisfied', claims: [] }] })) } } }));
+  const recordsAnswer = ok('合成答复\n供模型引用\n' + JSON.stringify({ call_result: 'ok', acceptance: 'accepted', result: { partitions: { accepted: Array.from({ length: count }, (_, n) => ({ item: 'n/r' + indexOf(n), requirements: [{ requirement: 'record', status: 'satisfied', claims: [] }] })) } } }));
   const inner: RunTool = async (skill, tool, args) => {
     const word = (name: string) => at(args, name)!;
     pipelineCalls.push(skill + '/' + tool + ' ' + args.join(' '));
@@ -224,14 +245,21 @@ export async function makeWorld(options: Options = {}) {
           const resp = { outcomes: { not_dispatched: refused }, missing_facts: facts, message: '有 ' + refused + ' 个上机验证作业没有发到设备，不算一轮上机，也不返工', run, out, jobs: refused, ended: facts.map(() => 'done'), verdicts: {} };
           return { code: 0, output: lroOut(op, true, { schema: 'device-returns-operation@1', run, out, jobs: refused, ended: resp.ended, outcomes: resp.outcomes }, 'response', resp) };
         }
-        const runNumber = ++deviceRuns.n, folder = 'a'.repeat(12), rows = merge.cases.map((autoid) => ({ item: autoid, verdict: options.verdict?.(runNumber, autoid) ?? 'pass', log: join(folder, 'cases', autoid, 'log.txt'), sessions: { dut0: join(folder, 'cases', autoid, 'session-1.txt') } }));
+        const runNumber = ++deviceRuns.n, folder = 'a'.repeat(12), rows = merge.cases.map((autoid) => ({ item: autoid, verdict: options.verdict?.(runNumber, autoid) ?? 'pass', log: join(folder, 'cases', autoid, 'log.txt'), sessions: { 'dut0.txt': join(folder, 'cases', autoid, 'dut0.txt') } }));
+        const job = folder + String(runNumber).padStart(52, '0'), sha256 = 'c'.repeat(64);
+        const log = '步骤 1：widget init\n' + LOG_LINE + '\n运行 ' + runNumber + '\n';
+        const session = 'dut0# widget init\n' + LOG_LINE + '\n';
+        const source = (text: string) => 'src:' + createHash('sha256').update(text).digest('hex');
         for (const row of rows) {
           await mkdir(join(out, folder, 'cases', row.item), { recursive: true });
-          await writeFile(join(out, row.log), '步骤 1：widget init\n' + LOG_LINE + '\n运行 ' + runNumber + '\n');
-          await writeFile(join(out, row.sessions.dut0), 'dut0# widget init\n' + LOG_LINE + '\n');
+          await writeFile(join(out, row.log), log);
+          await writeFile(join(out, row.sessions['dut0.txt']), session);
         }
+        const sealed = rows.map(({ item, verdict }) => ({ item, verdict, evidence: { log: source(log), sessions: { 'dut0.txt': source(session) } } }));
+        const binding = { job, plan_run: merge.plan, ended: 'done', outcome: 'effective' };
+        await writeJson(join(out, 'jobs.json'), { schema: 'run-jobs@1', run, jobs: [{ ...binding, verification_run: run, items: merge.cases, sha256, frozen: false, rows: sealed }] });
         const aborted = options.abortedRun ? { by: { item: merge.cases[0], step: 1 }, reason: '运行器断开', next_action: '核对设备残留后重试' } : undefined;
-        await writeJson(join(out, 'index.json'), { schema: 'device-returns@1', format: RETURNS_FORMAT, run, jobs: [{ outcome: 'effective', missing_facts: [], job: folder + 'bbbb', plan_run: merge.plan, ended: 'done', ...(aborted ? { aborted } : {}), rows }] });
+        await writeJson(join(out, 'index.json'), { schema: 'device-returns@1', format: RETURNS_FORMAT, run, jobs: [{ ...binding, workbook_sha256: sha256, missing_facts: [], ...(aborted ? { aborted } : {}), rows }] });
         const verdicts: Record<string, number> = {}; for (const row of rows) verdicts[row.verdict] = (verdicts[row.verdict] ?? 0) + 1;
         const resp = { outcomes: { effective: 1 }, missing_facts: [], run, out, jobs: 1, ended: ['done'], verdicts, files: rows.length * 2 + 2, withheld: [], syntax_rejected: 0, execution_refused: 0 };
         return { code: 0, output: lroOut(op, true, { schema: 'device-returns-operation@1', run, out, jobs: 1, ended: ['done'], outcomes: resp.outcomes }, 'response', resp) };
@@ -262,14 +290,14 @@ export async function makeWorld(options: Options = {}) {
     } finally { inCommand = false; }
   };
 
-  const agent = async (prompt: string, opts: { agentType?: string; label?: string; phase?: string; schema?: object }): Promise<unknown> => {
+  const agent = async (prompt: string, opts: { agentType?: string; label?: string; phase?: string; schema?: object; model?: string }): Promise<unknown> => {
     const label = opts.label!;
     const refusal = options.refuses?.(opts.agentType ?? '', label);
     if (refusal !== undefined) throw new Error(refusal);
     if (opts.agentType === 'failure-attribution:failure-attributor') {
       const autoid = autoidOf(Number(label.split(' ')[1])), attempt = tally('analysis ' + autoid + ' run ' + deviceRuns.n);
       started.push(label); assert.ok(opts.schema, 'the answer of the failure analysis comes through a schema');
-      return options.attributor?.({ prompt, autoid, run: deviceRuns.n, attempt }) ?? { judged: '无结论：设备不认这条命令（模型的判断，未经确认）', cause: '设备回答未知命令，命令写法与设备不符', remedy: '改用手册里的写法后再上机', evidence: LOG_LINE };
+      return options.attributor?.({ prompt, autoid, run: deviceRuns.n, attempt, schema: opts.schema }) ?? { judged: '无结论：设备不认这条命令（模型的判断，未经确认）', cause: '设备回答未知命令，命令写法与设备不符', remedy: '改用手册里的写法后再上机', evidence: LOG_LINE };
     }
     const [kind, k] = label.split(' ') as [string, string];
     assert.equal(opts.agentType, kind === '重组' ? 'case-compile:compile-recomposer' : kind === '编写' ? 'case-compile:compile-writer' : 'case-fidelity:fidelity-auditor');
@@ -277,10 +305,11 @@ export async function makeWorld(options: Options = {}) {
     const start = started.filter((name) => name === label).length;
     working++; most = Math.max(most, working);
     await new Promise((done) => setTimeout(done, 1));
-    if (!(options.ends?.(label, start) ?? true)) { working--; return null; }
+    if (!(await (options.ends?.(label, start, { ...opts, prompt }) ?? true))) { working--; return null; }
     if (!(options.writes?.(label, start) ?? true)) { working--; return 'done'; }
-    if (kind === '重组') { await mkdir('records', { recursive: true }); await writeFile(join('records', k + '.json'), '{}'); }
-    else if (kind === '编写') { await mkdir(join('cases', k, 'plan'), { recursive: true }); await writeFile(join('cases', k, 'plan', k + '.json'), JSON.stringify(planOf(k, 'written'))); }
+    const index = indexOf(Number(k));
+    if (kind === '重组') { await mkdir('records', { recursive: true }); await writeFile(join('records', index + '.json'), '{}'); }
+    else if (kind === '编写') { await mkdir(join('cases', k, 'plan'), { recursive: true }); await writeFile(join('cases', k, 'plan', index + '.json'), JSON.stringify(planOf(index, 'written'))); }
     working--; return 'done';
   };
 

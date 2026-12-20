@@ -1,3 +1,4 @@
+import type { AuthoredContext } from './execution-context.ts';
 import {blockReviewIdentity} from './block-review-identity.ts';
 import {assertionTarget,assertionCells} from './block-runtime.ts';
 import {blockMeta,sourcePlan} from './blocks.ts';
@@ -19,7 +20,7 @@ import { volumeOrder } from './channels.ts';
 export const GENERATOR = FORMAT.generator;
 export { PATH_SEPARATOR, pathCell, stepDescription };
 export const describedRun = (planRun: string, build: string): string => formatDescribedRun(GENERATOR, planRun, build);
-export interface GenerationFields {source_atoms?:unknown;bed_services?:unknown;manifest_sha256?:string;criteria_review?:unknown;expected_nodes?:unknown; command_catalog?:unknown;command_identities?:unknown; autoid: string; title: string; path?: string[]; priority?: string | null; steps: Array<{ text: string }> }
+export interface GenerationFields extends AuthoredContext {source_atoms?:unknown;bed_services?:unknown;manifest_sha256?:string;criteria_review?:unknown;expected_nodes?:unknown; command_catalog?:unknown;command_identities?:unknown; autoid: string; title: string; path?: string[]; priority?: string | null; steps: Array<{ text: string }> }
 export interface GenerationInput { slots: PlanSlots; fields: GenerationFields; contract: RuntimeContract; profile: RuntimeProfile; plan_run: string; build: string; generator?: string }
 export class GenerationError extends CallFailure { readonly rule: string; readonly pointer: string; constructor(pointer: string, message: string, rule = 'generation') { super('invalid_parameters', `${pointer}：${message}`, rule === 'xstring_escape' ? `按 ${pointer} 检查原文字符；使用不含 _xNNNN_ 转义外观序列的原文，无法保持原意时交来源维护者检查` : `按 ${pointer} 所列生成约束修正对应输入；来源资料不满足时请来源维护者补齐，重新检查后再生成`, { path: pointer }); this.name = 'GenerationError'; this.pointer = pointer; this.rule = rule; } }
 const reject = (at: string, message: string): never => { throw new GenerationError(at, message); };
@@ -30,7 +31,7 @@ export function gOptions(object: string, method: string, contract: RuntimeContra
 /** The canonical recipe of one case: everything its rows are generated from. */
 export function caseRecipe(input: GenerationInput, slots: PlanSlots): unknown {
   const { fields, contract, profile } = input;
-  return { slots:sourcePlan(slots), fields: { ...(fields.source_atoms!==undefined?{source_atoms:fields.source_atoms}:{}),expected_nodes:selectedExpectedNodes(fields.expected_nodes,slots)??null,command_catalog:fields.command_catalog??null,command_identities:fields.command_identities??null,autoid: fields.autoid, title: fields.title, path: fields.path ?? null, priority: fields.priority ?? null,...(blockMeta(slots)?{bed_services:fields.bed_services??null,manifest_sha256:fields.manifest_sha256??null,criteria_review:blockReviewIdentity(fields.criteria_review)}:{}), steps: fields.steps.map((v) => ({ text: v.text })) }, contract: { runtimeVersion: contract.runtimeVersion, digest: contract.pinned.identity }, profile, plan_run: input.plan_run, build: input.build, generator: GENERATOR };
+  return { slots:sourcePlan(slots), fields: { ...(fields.execution_context!==undefined?{execution_context:fields.execution_context}:{}),...(fields.source_atoms!==undefined?{source_atoms:fields.source_atoms}:{}),expected_nodes:selectedExpectedNodes(fields.expected_nodes,slots)??null,command_catalog:fields.command_catalog??null,command_identities:fields.command_identities??null,autoid: fields.autoid, title: fields.title, path: fields.path ?? null, priority: fields.priority ?? null,...(blockMeta(slots)?{bed_services:fields.bed_services??null,manifest_sha256:fields.manifest_sha256??null,criteria_review:blockReviewIdentity(fields.criteria_review)}:{}), steps: fields.steps.map((v) => ({ text: v.text })) }, contract: { runtimeVersion: contract.runtimeVersion, digest: contract.pinned.identity }, profile, plan_run: input.plan_run, build: input.build, generator: GENERATOR };
 }
 /** The identity row's recipe digest: one case keeps its own recipe, several cases the ordered list of their recipes. */
 export function recipeDigest(recipes: unknown[]): string {
@@ -88,7 +89,7 @@ function preparationRows(input: GenerationInput, slots: PlanSlots): WorkbookStep
 }
 function buildCaseInput(input: GenerationInput, slots: PlanSlots, at: (pointer: string) => string): WorkbookCaseRowsInput {
   const { fields, contract, profile } = input;
-  const gaps = typedAuthorityGaps(contract, profile, slots,fields.command_identities,fields.command_catalog,authorTexts(fields),fields.manifest_sha256,fields.bed_services);
+  const gaps = typedAuthorityGaps(contract, profile, slots,fields.command_identities,fields.command_catalog,authorTexts(fields),fields.manifest_sha256,fields.bed_services,undefined,fields.execution_context);
   if (gaps.length) reject(at('/contract'), authorityRecovery(gaps));
   if (slots.bucket !== profile.bed || typeof fields.autoid !== 'string' || !new RegExp(profile.workbook.autoid_pattern, 'u').test(fields.autoid)) reject(at('/fields/autoid'), '测试环境或 autoid 与已验证输入不符');
   if (typeof fields.title !== 'string' || !fields.title || !Array.isArray(fields.steps) || fields.steps.some((v) => typeof v.text !== 'string')) reject(at('/fields'), '缺少条目标题或步骤原文');

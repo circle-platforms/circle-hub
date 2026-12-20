@@ -1,5 +1,6 @@
+import { recordSha256 } from '../functions/recomposition.ts';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { link, mkdtemp, mkdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -8,6 +9,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { main as openCompile } from './open-compile.ts';
 import { makeSkills } from '../testing/tool-skills.ts';
+import { draftPlan, draftRun } from '../testing/flow-bench.ts';
 import { BED_DOCS, OTHER_BED_DOCS, bookingRow, compileProjection } from '../testing/tool-projection.ts';
 import { expandText } from '../functions/length-literals.ts';
 import { buildCaseIdSet, extractCaseDeviceEvidence, parsePriorPlanSnapshot } from '../functions/rework-history.ts';
@@ -112,6 +114,89 @@ test('resume lists the task of every running case, the one a gate just dispatche
   delete state.cases[2]!.pending;
   delete state.cases[1]!.action;
   await assert.rejects(resume(state, gates(t.run)), /这份状态没有记下 重组 01 派出的任务：不能接着派，从 init 重新开始/);
+});
+
+test('only an explicitly reassigned writer gets a checked, private copy of new bytes for its own run and attempt', async () => {
+  await world(2);
+  await draftRun(OPEN.plan_run, 2);
+  const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
+  const c = state.cases[0]!, dir = 'cases/17', target = dir + '/plan/00.json';
+  c.stage = 'accepted'; c.k = '17'; c.run_index = '01';
+  await mkdir(dir + '/plan', { recursive: true });
+  await writeFile(target, draftPlan('00'));
+  const t = tools(() => undefined), g = gates(t.run);
+  const first = await resume(state, g), before = structuredClone(state), calls = t.calls.length;
+  assert.deepEqual((await resume(state, g, '17')), first, 'the previous round left this file in place');
+  const other = (fields: object) => JSON.stringify({ ...JSON.parse(draftPlan('00')), ...fields });
+  for (const invalid of ['{', draftPlan('01'), draftPlan('00', 99999999), other({ run: 'run_other' }), other({ steps: [null] }), other({ handling: 'skipped', reason: '合成' })]) {
+    await writeFile(target, invalid);
+    assert.equal((await resume(state, g, '17')).drafts, undefined);
+  }
+  const bytes = draftPlan('00', 61), copy = dir + '/draft-' + createHash('sha256').update(bytes).digest('hex') + '.json';
+  await writeFile(target, bytes);
+  assert.deepEqual(await resume(state, g), first, 'ordinary resume cannot say which agents are still working');
+  const legacy = structuredClone(state); delete legacy.cases[0]!.writer_input;
+  const stale = structuredClone(state); stale.cases[0]!.attempts.write++;
+  for (const other of [legacy, stale, { ...state, plan_run: 'run_other' }]) assert.equal((await resume(other, g, 'all')).drafts, undefined);
+  await draftRun('run_other', 2);
+  assert.equal((await resume(state, g, '17')).drafts, undefined);
+  await draftRun(OPEN.plan_run, 2);
+  assert.deepEqual(readdirSync(dir), ['plan']);
+  const kept = await resume(state, g, '17'), info = await stat(copy);
+  assert.deepEqual(kept, { ...first, drafts: { '编写 17': copy } });
+  assert.equal(info.mode & 0o777, 0o400);
+  assert.equal(readFileSync(copy, 'utf8'), bytes);
+  assert.deepEqual(await resume(state, g, 'all'), kept);
+  assert.equal((await stat(copy)).ino, info.ino);
+  assert.deepEqual(readdirSync(dir + '/plan'), ['00.json']);
+  assert.ok(!existsSync(dir + '/ready'));
+  assert.deepEqual(state, before);
+  assert.equal(t.calls.length, calls);
+  await writeFile('pipeline.json', JSON.stringify(state));
+  const args = ['resume', '--state', 'pipeline.json', '--hub', g.hub, '--plumb', g.plumb, '--case'];
+  for (const values of [[], [''], ['01'], ['19'], ['17,17'], ['17,'], ['17', '--case', '17']]) {
+    const rejected = await runPipe([...args, ...values], [g.token, g.plumbKey], t.run);
+    assert.notEqual(rejected.code, 0, JSON.stringify(values));
+    assert.match(rejected.err, /--case/);
+  }
+});
+
+test('a writer cannot archive through a linked target or overwrite a preexisting digest path', async () => {
+  const root = await world(1);
+  await draftRun(OPEN.plan_run);
+  const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
+  const g = gates(tools(() => undefined).run), dir = 'cases/00', target = dir + '/plan/00.json';
+  state.cases[0]!.stage = 'accepted';
+  await resume(state, g);
+  const bytes = draftPlan('00'), copy = dir + '/draft-' + createHash('sha256').update(bytes).digest('hex') + '.json';
+  await mkdir(dir + '/plan', { recursive: true });
+  await writeFile('unrelated.json', bytes, { mode: 0o600 });
+  for (const make of [link, symlink]) {
+    await make(join(root, 'unrelated.json'), target);
+    await assert.rejects(resume(state, g, '00'));
+    assert.ok(!existsSync(copy));
+    await rm(target);
+  }
+  await writeFile(target, bytes);
+  await rename(dir + '/plan', 'other-case');
+  await symlink(join(root, 'other-case'), dir + '/plan');
+  await assert.rejects(resume(state, g, '00'));
+  await rm(dir + '/plan');
+  await rename('other-case', dir + '/plan');
+  for (const make of [link, symlink]) {
+    await make(join(root, 'unrelated.json'), copy);
+    await assert.rejects(resume(state, g, '00'));
+    await rm(copy);
+  }
+  await writeFile(copy, 'untouched', { mode: 0o600 });
+  await assert.rejects(resume(state, g, '00'), { code: 'EEXIST' });
+  assert.equal(readFileSync(copy, 'utf8'), 'untouched');
+  assert.equal(readFileSync(target, 'utf8'), bytes);
+  const unsafe = structuredClone(state);
+  unsafe.cases[0]!.stage = 'accepted';
+  unsafe.cases[0]!.run_index = '00';
+  unsafe.cases[0]!.plan.index = '../00';
+  await assert.rejects(resume(unsafe, g));
 });
 
 test('init pairs the cases of a compile run that binds its recomposition after the start, in the shape the Hub exports them', async () => {
@@ -1930,6 +2015,10 @@ test('T8.1 and decision 218: a plan that repeats a command the device refused go
       mkdirSync(join(dir, 'items'), { recursive: true }); mkdirSync(join(dir, 'briefs'), { recursive: true });
       writeFileSync(join(dir, 'items', '00.json'), JSON.stringify({ id: 'doc:00', fields: { autoid, title: '合成 00' } }));
       writeFileSync(join(dir, 'briefs', '00.md'), '合成简报');
+      const record = { status: 'pass', test_case_identifier: { id: autoid, source_ref: 'subject' },
+        test_inputs: { actions: [{ adaptation: { commands: ['widget bad cmd'] } }] } };
+      mkdirSync(join(dir, 'records'), { recursive: true });
+      writeFileSync(join(dir, 'records', '00.json'), JSON.stringify({ record, record_sha256: recordSha256(record), source: 'subject', run: OPEN.recompose_run }));
       writeFileSync(join(dir, 'run.json'), JSON.stringify({ run: out[out.indexOf('--run') + 1]!, sources }));
     }
     if (tool === 'carry-plans.ts') return ok(JSON.stringify({ schema: 'carry-plans@1', carried: [], needs_recheck: [], skipped: { rework: [autoid] } }));
@@ -1962,6 +2051,9 @@ test('T8.1 and decision 218: a plan that repeats a command the device refused go
   assert.equal(state.cases[0]!.prior!.at(-1)!.attribution, 'producer_error', 'the cause the kept analysis registered stays with the round');
   assert.equal(state.cases[0]!.prior_rejections?.length, 1);
   assert.deepEqual(state.cases[0]!.prior_rejections![0]!.author_step_refs, ['1']);
+
+  const writing = t.calls.findLast(c => c.tool === 'case-compile/task-brief.ts')!.args;
+  assert.ok(writing[writing.indexOf('--note') + 1]!.includes('/record/test_inputs/actions/0/adaptation/commands/0'));
 
   // Repeating the rejected command in round 2 short-circuits BEFORE judge gates without touching device_rounds
   const gatesBefore = gateCalls;

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   authorStepCoverage, briefDigestV2, embedFidelity, estimateTokens, FIDELITY_MAX_EST_TOKENS, fidelityBrief, fidelityJudgmentProblems,
-  fidelityProblems, formatBlockForFidelity, literalLengths, partitionFidelityBlocks, renderFidelityStepState,
+  fidelityProblems, formatBlockForFidelity, isFidelityBrief, literalLengths, partitionFidelityBlocks, renderFidelityStepState,
   shortenRepeatedLiterals, unknownAuthorStepRefs, uncoveredAuthorStepText, validateModelDisclosure, validateModelJudgment,
 } from './index.ts';
 
@@ -46,6 +46,70 @@ test('fidelityBrief handles both human-written standalone cases and structured r
   assert.deepEqual(cov.uncovered.map((s) => s.n), ['s2']);
   assert.match(uncoveredAuthorStepText(human, cov, cov.uncovered[0]!), /author_step_refs/);
   assert.equal(fidelityBrief('empty', { author_steps: [] }, {}), null);
+});
+
+test('an action chosen as the objective cannot hide a constraint in the authored title', () => {
+  const record = structuredClone(RECORD);
+  record.test_objective.text = record.test_inputs.actions[0]!.text;
+  const withoutTitle = fidelityBrief('doc:1', record, {})!;
+  assert.equal(withoutTitle.intent, record.test_objective.text);
+  const title = { kind: 'intent', id: 'title', text: '合成'.repeat(500) + '限定区域' };
+  record.traceability.source_atoms.unshift(title);
+  const brief = fidelityBrief('doc:1', record, {})!;
+  assert.equal(brief.intent, title.text);
+  assert.deepEqual(brief.author_steps, withoutTitle.author_steps);
+  assert.notEqual(brief.brief_sha256, withoutTitle.brief_sha256);
+  const blocks = partitionFidelityBlocks(brief);
+  const full = renderFidelityStepState(brief, 0, blocks);
+  assert.ok(!full.overBudget && full.state.includes(title.text));
+  const tight = renderFidelityStepState(brief, 0, blocks, full.estTokensAfter - 1);
+  assert.ok(tight.overBudget && tight.state.includes(title.text));
+});
+
+test('the path, the cited unmet condition and the runtime value chain survive a limited audit budget', () => {
+  const path = ['合成', '上级标题下的条件', '取表格中选定的值'];
+  const quote = { reference: 'src:synthetic', text: '原始条件' };
+  const pre = { state: 'unmet', for: 'use', established_by: [], quote, missing: 'writer hypothesis', next_action: 'writer suggestion' };
+  const blocks = [
+    { kind: 'CAPTURE', id: 'read', register: 'table_text', call: { object: 'dut', method: 'show', args: ['show table'] } },
+    { kind: 'SELECT_CELL', id: 'cell', from: 'table_text', register: 'selected', column: 2, select: { row: 3 }, table: { columns: 2 } },
+    { kind: 'STEP', id: 'use', call: { object: 'dut', method: 'set', args: ['set {}'] }, input_register: 'selected' },
+  ];
+  const plan = { blocks, block_context: { preconditions: [pre] } };
+  const brief = fidelityBrief('test', RECORD, plan, { path })!;
+  assert.deepEqual(brief.mechanical.unmet, [{ for: 'use', established_by: [], quote }]);
+  assert.deepEqual(brief.mechanical.exemptions, []);
+  assert.ok(!JSON.stringify(brief).includes('writer'));
+  const sample = fidelityBrief('test', RECORD, { blocks: [{ kind: 'STEP', id: 'use', call: { object: 'dut', method: 'set', args: ['set 10'] } }], block_context: plan.block_context }, { path })!;
+  assert.notEqual(sample.brief_sha256, brief.brief_sha256);
+  const rendered = renderFidelityStepState(brief, 1, partitionFidelityBlocks(brief), 1);
+  assert.ok(rendered.overBudget && rendered.state.includes(JSON.stringify(path)) && rendered.state.includes(JSON.stringify(quote)));
+  for (const value of ['table_text', 'selected', 'set {}', JSON.stringify({ row: 3 }), JSON.stringify({ columns: 2 })])
+    assert.ok(rendered.state.includes(value), value);
+});
+
+test('a condition after a long prefix changes the audit and survives the sequence budget', () => {
+  const prefix = '长'.repeat(2000), observed = prefix + '使用本次返回的值', literal = prefix + '使用固定示例';
+  const make = (value: string) => [
+    { intent: value, author_steps: [value], expectations: [value] },
+    { traceability: { source_atoms: [{ kind: 'action', id: 'a1', text: value }, { kind: 'expectation', id: 'e1', text: value }] } },
+    { test_inputs: { actions: [{ atom_id: 'a1', text: value, adaptation: { adapted_text: literal } }] }, expected_results: { statement: { text: value } } },
+  ].map(original => fidelityBrief('case', original, {})!);
+  const changed = make(literal);
+  for (const [i, brief] of make(observed).entries()) {
+    assert.equal(brief.author_steps[0].author_text ?? brief.author_steps[0].text, observed);
+    assert.equal(brief.expectations[0].text, observed);
+    assert.notEqual(brief.brief_sha256, changed[i].brief_sha256);
+    const rendered = renderFidelityStepState(brief, 0, partitionFidelityBlocks(brief));
+    assert.ok(rendered.overBudget && rendered.state.includes(observed));
+  }
+});
+
+test('a stored digest is checked against the actual review material, independent of JSON key order', () => {
+  const brief = fidelityBrief('case', RECORD, { steps: [{ method: 'show', args: ['show table'] }] })!;
+  assert.ok(isFidelityBrief(Object.fromEntries(Object.entries(brief).reverse())));
+  for (const changed of [{ intent: 'different' }, { author_steps: [] }, { rules: [] }, { blocks: [] }, { brief_sha256: '0'.repeat(64) }])
+    assert.equal(isFidelityBrief({ ...brief, ...changed }), false);
 });
 
 test('fidelityBrief populates exemptions, guards unknown refs/shapes/stale digests, and validates metadata', () => {

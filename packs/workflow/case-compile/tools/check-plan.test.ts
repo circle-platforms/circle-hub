@@ -251,6 +251,9 @@ test('verdict mode checks .verdict.json standalone and against --brief for fidel
     assert.equal(standaloneOk.code, 0, standaloneOk.stderr);
     const pairedOk = await runCli(['--file', okVerdictPath, '--brief', briefPath]);
     assert.equal(pairedOk.code, 0, pairedOk.stderr);
+    await writeFile(briefPath, JSON.stringify({ ...brief, intent: '替换后的标题' }));
+    assert.notEqual((await runCli(['--file', okVerdictPath, '--brief', briefPath])).code, 0);
+    await writeFile(briefPath, JSON.stringify(brief));
 
     const extraPath = join(dir, 'extra.verdict.json');
     await writeFile(extraPath, JSON.stringify({ ...validVerdict, extra: true }));

@@ -14,7 +14,7 @@
       "name": "method",
       "required": false,
       "kind": "string",
-      "multiple": false,
+      "multiple": true,
       "placeholder": "<object>.<method>",
       "type": "text"
     },
@@ -22,7 +22,7 @@
       "name": "methods",
       "required": false,
       "kind": "string",
-      "multiple": false,
+      "multiple": true,
       "placeholder": "<object>",
       "type": "text"
     },

@@ -1,11 +1,50 @@
+import { isRecord } from './text.ts';
+import { validContext, type AuthoredContext } from './execution-context.ts';
+import { managedSession, type ManagedSession } from './managed-sessions.ts';
 import { PLAN_DATA } from './refusal-form.ts';
 import {
-  fidelityProblems as genericFidelityProblems,
+  fidelityBrief as genericFidelityBrief, fidelityProblems as genericFidelityProblems,
   uncoveredAuthorStepText as genericUncoveredAuthorStepText,
   type AuthorStep, type AuthorStepCoverage, type FidelityBrief,
 } from './generated/skills/case-fidelity/fidelity-audit/index.ts';
 
 export * from './generated/skills/case-fidelity/fidelity-audit/index.ts';
+
+/** Only the immutable item supplies the path, including for a late recomposition. */
+export function authorPath(fields: unknown): string[] | undefined {
+  const path = isRecord(fields) ? fields.path : undefined;
+  return Array.isArray(path) && path.length && path.every(node => typeof node === 'string') ? path : undefined;
+}
+
+export interface FidelityScope extends AuthoredContext {
+  path?: string[];
+  execution_contexts?: readonly ManagedSession[];
+}
+
+export function fidelityScope(fields: unknown, run?: unknown): FidelityScope {
+  const context = isRecord(fields) ? fields.execution_context : undefined;
+  const groups = isRecord(run) && Array.isArray(run.groups) ? run.groups : [];
+  const group = groups.find(row => isRecord(row) && row.kind === 'case-compile');
+  return {
+    path: authorPath(fields),
+    ...(context !== undefined ? { execution_context: validContext(context) ? context : null } : {}),
+    ...(Array.isArray(group?.execution_contexts) ? { execution_contexts: group.execution_contexts } : {}),
+  };
+}
+
+// Only the sessions selected by actual calls enter the audit. A claim in the recomposition is not an author's declaration.
+export function fidelityBrief(item: string, original: unknown, plan: unknown, scope: FidelityScope = {}): FidelityBrief | null {
+  const data = isRecord(plan) ? plan : {};
+  const blocks = Array.isArray(data.blocks) && data.blocks.length ? data.blocks : Array.isArray(data.steps) ? data.steps : [];
+  const sessions = new Map<number, { segment: string; identity: string }>();
+  for (const [i, block] of blocks.filter(isRecord).entries()) {
+    const call = isRecord(block.call) ? block.call : block;
+    if (typeof call.object !== 'string' || typeof call.method !== 'string' || !isRecord(call.keywords) || typeof call.keywords.context !== 'string') continue;
+    const session = managedSession(scope, call.object, call.method, call.keywords.context);
+    if (session) sessions.set(i + 1, { segment: session.segment, identity: session.identity });
+  }
+  return genericFidelityBrief(item, original, plan, { path: scope.path, declared: scope.execution_context, sessions });
+}
 
 export function uncoveredAuthorStepText(brief: FidelityBrief, coverage: AuthorStepCoverage, step: AuthorStep): string {
   return genericUncoveredAuthorStepText(brief, coverage, step, {

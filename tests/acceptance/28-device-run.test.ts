@@ -6,13 +6,13 @@ import { after, before, beforeEach, describe, test } from 'node:test';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
 import { osIsolationAvailable } from '../../hub/rules/api.ts';
 import { recognize } from '../../hub/refs/api.ts';
-import { newId, sha256Hex, type ActionBody } from '../../hub/records/api.ts';
+import { createPool, Database, newId, scopedRecordStore, sha256Hex, withReadScope, withRequestPermissions, type ActionBody } from '../../hub/records/api.ts';
 import { ExecutorDefinition, activeDispatchRuns, readRunJobs, staleWarrant, type JobStatus, type DispatchNote } from '../../hub/dispatch/api.ts';
 import { definition } from '../../hub/dispatch/testing/definition.ts';
 import { startEndpoint } from '../../hub/dispatch/testing/server.ts';
 import { CONTRACT_DOC as BASE_CONTRACT, PROFILE_DOC as BASE_PROFILE, MANIFEST_DOC as BASE_MANIFEST, goodData } from '../../packs/workflow/case-compile/functions/test-support.ts';
 import { templateDocument } from '../../packs/workflow/case-compile/testing/template.ts';
-import { runtimeDigest, stripAdditions, contractCanonical } from '../../packs/workflow/case-compile/functions/runtime-contract.ts';
+import { runtimeDigest, stripAdditions, contractCanonical, interfaceDigest } from '../../packs/workflow/case-compile/functions/runtime-contract.ts';
 import {compileGrammar, commandIdentity} from '../../packs/workflow/case-compile/functions/generated/skills/command-tools/command-check/grammar.ts';
 import { entry } from '../../packs/workflow/case-compile/testing/runtime.ts';
 import { satisfiedRecipe } from '../../packs/workflow/case-compile/tools/generate-workbook.ts';
@@ -29,7 +29,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stage } from '../../packs/workflow/case-compile/pack-files.ts';
 import { CallFailure } from '../../packs/workflow/case-compile/functions/text.ts';
-import { hubTools, openCompile } from '../../packs/workflow/case-compile/tools/open-compile.ts';
+import { hubInputsReader, hubTools, NotReady, openCompile } from '../../packs/workflow/case-compile/tools/open-compile.ts';
 import { stageRecompose } from '../../packs/workflow/case-compile/testing/stage-recompose.ts';
 import { attachRecompositionFields } from '../../packs/workflow/case-compile/testing/recompose-hub-helper.ts';
 import { recordFor } from '../../packs/workflow/case-compile/recompose/tools/submit-records.ts';
@@ -64,6 +64,7 @@ let opened: TestHub | undefined;
 let executor: string;
 const itemIds = new Map<string, string>();
 let lose = false; let mismatch = false; let aliasEcho = false; let submissions = 0; let releases = 0;
+let reportedIdentity: string | undefined;
 let latest: { request:string; key: string; digest: string; ids: string[]; submitted: string; payload: Buffer };
 const dispatch = () => { assert.ok(bed.hub.hub.dispatch); return bed.hub.hub.dispatch; };
 const startInputs = () => ({ subject: { reference: subject }, contract: { external: 'doc:doc:runner-contract' }, profile: { external: 'doc:doc:runtime-profile' }, inventory: { external: 'doc:doc:bed-topology' } });
@@ -126,7 +127,7 @@ async function plan(booked: string, index = 0, repair = false) {
   const payload = await readFile(output); assert.equal(receipt.sha256, sha256Hex(payload));
   return { input, run, recipe, sent, payload };
 }
-async function verify(p: Awaited<ReturnType<typeof plan>>, index = 0, changed = false, beforeSubmit: () => void = () => {}) {
+async function verify(p: Awaited<ReturnType<typeof plan>>, index = 0, changed = false, beforeSubmit: () => void | Promise<void> = () => {}) {
   const payload = Buffer.from(p.payload);
   if (changed) { const at = payload.indexOf('pool-a'); assert.ok(at >= 0); payload[at + 5] = 'b'.charCodeAt(0); assert.equal(payload.filter((v, i) => v !== p.payload[i]).length, 1); }
   if (changed) {
@@ -137,7 +138,7 @@ async function verify(p: Awaited<ReturnType<typeof plan>>, index = 0, changed = 
   const ref = await client.upload(payload, 'synthetic.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   const input = { ...p.input, predecessor: p.run, parameters: { autoid: ids[index], plan_run: p.run }, inputs: { ...startInputs(), workbook: { reference: ref } } };
   const second = await start(input);
-  beforeSubmit();
+  await beforeSubmit();
   const sent = submission(second.run!.run, index);
   const result = (await client.call('submit_result', sent)).out;
   return { run: second.run!.run, result, ref, sent };
@@ -158,6 +159,43 @@ async function resultReport(state: JobStatus) {
   assert.ok(source?.bytes); const report = JSON.parse(Buffer.from(source.bytes).toString());
   assert.ok(reportLines(report).length > 0); assert.equal(batchQualifications([report]).length, 1);
   return report;
+}
+
+async function checkReplayInputs(run: string, source: string) {
+  const records = bed.hub.records, reader = bed.reviewer.principal;
+  const latest = (await bed.hub.hub.runs.getRun(reader, run))?.latest;
+  const recheck = dispatch().options.recheckChecks;
+  assert.ok(latest && recheck);
+  const replay = () => recheck({ run, submission: latest.result.submission, result: latest.record, checks: ['dispatch_policy'] });
+  const db = new Database(createPool({ ...postgres.config, database: records.database.database }));
+  try {
+    // Simulate damage to an exact input in the temporary cluster while the initiating request still holds a verified copy.
+    const original = (await db.query('SELECT body FROM records WHERE digest=$1', [source])).rows[0].body;
+    const replace = (body: unknown) => db.transaction(async tx => {
+      await db.query("SET LOCAL session_replication_role = 'replica'", [], tx);
+      assert.equal((await db.query('UPDATE records SET body=$1 WHERE digest=$2', [body, source], tx)).rowCount, 1);
+    });
+    await withReadScope(async () => {
+      const caller = scopedRecordStore(records.store);
+      assert.ok(await caller.get(source));
+      const passed = await replay();
+      assert.ok(passed.dispatch_policy.length && passed.dispatch_policy.every(check => check.verdict === 'pass'));
+      await replace('{}');
+      try {
+        assert.ok(await caller.get(source));
+        await assert.rejects(replay(), { reference: `rec:${source}`, reason: 'check_error' });
+      } finally { await replace(original); }
+      assert.deepEqual(await replay(), passed);
+    });
+  } finally { await db.end(); }
+  await withRequestPermissions(records.artifacts, reader, async () => {
+    const disable = (disabled: boolean) => records.principals.setDisabled(bed.hub.admin.principal, reader.id, disabled);
+    await disable(true);
+    try {
+      assert.equal((await records.principals.get(reader.id))?.disabled, false);
+      await assert.rejects(replay());
+    } finally { await disable(false); }
+  });
 }
 
 before(async () => {
@@ -189,10 +227,11 @@ before(async () => {
   client = await connect(bed.hub, bed.reviewer.token);
   for (const [id, value] of [['runner-contract', CONTRACT_DOC], ['runtime-profile', PROFILE_DOC], ['bed-topology', MANIFEST_DOC]] as const) await bed.hub.hub.docs.put(bed.hub.admin.principal, id, bytes(value), { fileName: `${id}.json` });
   subject = await client.upload(original, 'synthetic-cases.json');
-  endpoint = await startEndpoint([...definition('x').allowed_tools,'inspect_seat'], async (name, args, response) => {
+  endpoint = await startEndpoint([...definition('x').allowed_tools,'inspect_seat','inspect_rules'], async (name, args, response) => {
     if (name === 'open_slot' || name === 'touch_slot') return { ok: true, ticket: 'synthetic-ticket', token: 'synthetic-fence', ttl: 60000 };
     if (name === 'close_slot') { releases++; return { ok: true }; }
-    if (name === 'inspect_slot') return { build: bed.site.RELEASED, seats: mismatch ? 1 : PROFILE_DOC.device_count, reachable: true };
+    if (name === 'inspect_slot') return { build: bed.site.RELEASED, seats: mismatch ? 1 : PROFILE_DOC.device_count, reachable: true, interface_sha256: reportedIdentity };
+    if (name === 'inspect_rules') return { ready: true, runtime: { pin: reportedIdentity } };
     if(name==='inspect_seat'){const device=MANIFEST_DOC.beds[0].devices[Number(args.seat)];assert.ok(device);return {output:args.command==='inspect version'?`version: ${aliasEcho ? bed.site.ALIAS : bed.site.RELEASED}`:device.interfaces.map(address=>`address: ${address}`).join('\n')};}
     if (name === 'send_blob') {
       submissions++; const payload = Buffer.from(String(args.blob), 'base64');
@@ -225,6 +264,101 @@ after(async () => { await client?.close(); await endpoint?.close(); await opened
 beforeEach(async () => { aliasEcho = false; if (!skip && bed) { const keys = (await bed.hub.leases.view('bed/')).entries.map(e => e.key); if (keys.length) await bed.hub.leases.forceRelease({ keys, by: bed.hub.admin.principal.id, reason: '合成测试失败后的隔离清理' }); } });
 
 describe('scenario 28: published documents to real Hub workbook dispatch and release', { skip }, () => {
+  test('a primary precheck compares the reported interface with the registered input document, independent of the build digest', async t => {
+    const admin = bed.hub.admin.principal, registry = dispatch().registry;
+    const original = await registry.readSource(executor);
+    assert.ok(original);
+    const digest = interfaceDigest(stripAdditions(CONTRACT_DOC)!);
+    assert.notEqual(digest, CONTRACT_DOC.original.contract_sha256);
+    const contract = { ...CONTRACT_DOC, original: { ...CONTRACT_DOC.original, interface_sha256: digest } };
+    contract.contract_sha256 = runtimeDigest(contract);
+    await bed.hub.hub.docs.put(admin, 'demo-rules', bytes(contract), { fileName: 'demo-rules.json' });
+    await registry.update(admin, executor, {
+      ...original.source, input_documents: { ...original.source.input_documents, contract: 'demo-rules' },
+      precheck_context: { ...original.source.precheck_context, document_identity: { slot: 'contract', expected: '/original/interface_sha256', observed: '/interface_sha256' } },
+    });
+    t.after(async () => { reportedIdentity = undefined; await registry.update(admin, executor, original.source); });
+    const held = await booking(), read = hubInputsReader(bed.hub.url, bed.reviewer.token);
+    const check = async () => (await read(held, 'case-compile'))?.document_identity as { matched: boolean | null; reference: string };
+    reportedIdentity = CONTRACT_DOC.original.contract_sha256;
+    assert.equal((await check()).matched, false);
+    reportedIdentity = digest;
+    const checked = await check();
+    assert.equal(checked.matched, true);
+    assert.match(checked.reference, /^src:[0-9a-f]{64}$/);
+    await release(held);
+  });
+
+  test('a booking reads the declared rule identity before a compile and again before dispatch under the same booking', async t => {
+    const admin = bed.hub.admin.principal, registry = dispatch().registry;
+    const original = await registry.readSource(executor);
+    assert.ok(original && endpoint);
+    const calls = endpoint.calls;
+    const reads = () => calls.filter(c => c.method === 'tools/call' && c.params.name === 'inspect_rules');
+    const rule = { slot: 'contract', expected: '/original/contract_sha256', observed: '/runtime/pin', read_index: 1 };
+    const precheck = { tool: 'inspect_rules', arguments: { ticket: { $value: 'lease_id' } }, conditions: [{ pointer: '/ready', equals: true }] };
+    await registry.update(admin, executor, {
+      ...original.source, allowed_tools: [...original.source.allowed_tools, precheck.tool], precheck_reads: [precheck],
+      precheck_context: { ...original.source.precheck_context, document_identity: rule },
+    });
+    t.after(async () => { reportedIdentity = undefined; await registry.update(admin, executor, original.source); });
+    const held = await booking();
+    const declared = await client.call('list_task_packs', { booking: { run: held, workflow: 'case-compile' } });
+    const documents = declared.out.booking_documents![0]!;
+    assert.deepEqual(documents.document_identity, { slot: 'contract' });
+    const origin = new URL(bed.hub.url).origin;
+    const read = hubInputsReader(origin, bed.reviewer.token);
+    const other = await bed.hub.createUser('合成规则读取者');
+    await bed.hub.assignPack(other.principal, 'case-compile');
+    assert.equal(await hubInputsReader(origin, other.token)(held, 'case-compile'), null);
+    assert.equal(await read(held, 'unassigned-workflow'), null);
+    assert.equal(reads().length, 0, 'listing, a different member and an unavailable workflow made no precheck call');
+
+    const call = hubTools(origin, bed.reviewer.token);
+    let opened = 0;
+    const options = { subject, product: bed.product.names[0], build: bed.site.RELEASED, booking: held, inputsNow: read };
+    const begin = () => openCompile(async (name, args) => {
+      if (name === 'start_run') opened++;
+      return call(name, args);
+    }, options, staged);
+    const incomplete = (await read(held, 'case-compile'))?.document_identity as { matched: boolean | null } | undefined;
+    assert.equal(incomplete?.matched, null);
+    await assert.rejects(begin(), NotReady);
+    reportedIdentity = 'e'.repeat(64);
+    await assert.rejects(begin(), NotReady);
+    assert.equal(opened, 0, 'neither a missing reading nor a mismatch started the recomposition or plan');
+
+    reportedIdentity = CONTRACT_DOC.original.contract_sha256;
+    const ready = await begin();
+    assert.equal(ready.documents.contract, documents.inputs.contract);
+    assert.equal(opened, 2);
+    assert.deepEqual(reads().map(c => c.params.arguments), Array(4).fill({ ticket: 'synthetic-ticket' }), 'the gateway did not receive the expected value');
+    const before = submissions;
+    const good = await settled(await verify(await plan(held, 1), 1));
+    assert.equal(good.outcome, 'effective');
+    assert.equal(submissions, before + 1);
+    const p = await plan(held);
+    // The document moves together with the gateway after the run was sealed. They agree now, but this workbook belongs to the previous revision.
+    t.after(async () => { await bed.hub.hub.docs.put(admin, 'runner-contract', bytes(CONTRACT_DOC), { fileName: 'runner-contract.json' }); });
+    const verification = await verify(p, 0, false, async () => {
+      const replacement = { ...stripAdditions(CONTRACT_DOC)!, revision: 2, contract_sha256: '' };
+      replacement.contract_sha256 = runtimeDigest(replacement);
+      reportedIdentity = replacement.contract_sha256;
+      const newer = { ...CONTRACT_DOC, revision: 2, original: { contract_sha256: reportedIdentity, sha256: sha256Hex(contractCanonical(replacement)) } };
+      newer.contract_sha256 = runtimeDigest(newer);
+      await bed.hub.hub.docs.put(admin, 'runner-contract', bytes(newer), { fileName: 'runner-contract.json' });
+    });
+    const job = await settled(verification);
+    assert.equal(job.outcome, 'not_dispatched');
+    assert.equal(submissions, before + 1, 'the gateway changed its pin after the compile started');
+    const proof = (await dispatch().journal.events(job.job)).find(event => event.body.detail.document_identity);
+    assert.ok(proof && proof.body.inputs.includes('src:' + documents.inputs.contract!.split('@')[1]));
+    assert.equal((proof.body.detail.document_identity as { matched: boolean }).matched, false);
+    assert.ok(proof.body.inputs.includes((proof.body.detail.document_identity as { reference: string }).reference));
+    await release(held);
+    assert.equal(await read(held, 'case-compile'), null);
+    assert.equal(reads().length, 6);
+  });
   test('booking lookup skips an unreadable registration, records its reason privately and refuses when none can be resolved', async t => {
     const admin = bed.hub.admin.principal, registry = dispatch().registry;
     const held = await booking(), args = {booking:{run:held,workflow:'case-compile'}};
@@ -494,7 +628,147 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     const again = (await client.call('submit_result', sent)).out; assert.equal(again.dispatch?.[0]?.job, state.job); assert.equal(submissions, before + 1);
     aliasEcho = false;
     await release(booked);
+    await checkReplayInputs(verification.run!.run, recompResultRec.digest);
+    assert.equal(submissions, before + 1);
   });
+  test('accepted dispatch skips only provably unrelated manifests after a release and retains ordered refusals', async t => {
+    const service = dispatch(), registry = service.registry, admin = bed.hub.admin.principal;
+    const original = await registry.readSource(executor);
+    assert.ok(original);
+    const added: string[] = [], before = submissions;
+    const add = async (manifest: string | null, warrant = original.source.proof.warrant_id) => {
+      const entry = await registry.add(admin, { ...original.source, manifest_sha256: manifest, proof: { ...original.source.proof, warrant_id: warrant } });
+      added.push(entry.id);
+      return entry.id;
+    };
+    t.after(async () => {
+      for (const id of added) await registry.disable(admin, id);
+      await registry.update(admin, executor, original.source);
+    });
+    const held = await booking();
+    const writing = await plan(held);
+    const duplicate = await add(sha256Hex(bytes(MANIFEST_DOC)));
+    const v = await verify(writing);
+    assert.equal(v.result?.acceptance, 'accepted');
+    assert.equal(submissions, before);
+    const inspect = async (afterList?: () => Promise<void>) => {
+      const get = service.options.runs.getRun, list = registry.list, explain = service.explainRelease;
+      const explained: string[] = [];
+      if (afterList) registry.list = async by => {
+        const entries = await list.call(registry, by);
+        await afterList();
+        return entries;
+      };
+      service.explainRelease = async (...args) => {
+        explained.push(args[2]);
+        return explain.apply(service, args);
+      };
+      let reads = 0;
+      service.options.runs.getRun = async (...args) => {
+        reads++;
+        return get.apply(service.options.runs, args);
+      };
+      try {
+        const result = await service.dispatchAccepted(v.run);
+        return { result, reads, explained };
+      } finally {
+        service.options.runs.getRun = get;
+        service.explainRelease = explain;
+        registry.list = list;
+      }
+    };
+
+    // Both valid executors must still be counted. An extra mismatching manifest cannot authorize a third.
+    const pair = await inspect();
+    assert.equal(pair.result.started, false);
+    assert.equal(pair.result.executor, undefined);
+    const unrelated = await add('b'.repeat(64));
+    await add('c'.repeat(64));
+    const many = await inspect();
+    assert.deepEqual(many.result, pair.result);
+    assert.equal(many.reads, pair.reads, 'unrelated manifests add no run or lineage reads');
+
+    const variable = 'DEMO_DISPATCH_MANIFEST', reference = '${var:' + variable + '}', wrong = '1'.repeat(64);
+    const setManifest = async (digest: string) => {
+      await bed.hub.records.variables.setVariable(admin, variable, digest, 'synthetic inventory');
+    };
+    await setManifest(wrong);
+    const dynamic = await add(reference), other = await add(reference);
+    const stable = await inspect();
+    assert.deepEqual(stable.result, pair.result);
+    assert.equal(stable.reads, pair.reads, 'unchanged variable manifests add no run or lineage reads');
+    assert.deepEqual(stable.explained, pair.explained);
+    await registry.disable(admin, other);
+
+    // Both registration and resolved definition are byte-identical after this change.
+    const changed = await inspect(async () => {
+      await setManifest('2'.repeat(64));
+      await setManifest(wrong);
+    });
+    assert.ok(changed.explained.includes(dynamic));
+    assert.ok(changed.reads > pair.reads);
+    try {
+      const revoked = await inspect(async () => {
+        await bed.hub.records.variables.unset(admin, 'var', variable, 'synthetic withdrawal');
+      });
+      assert.ok(revoked.explained.includes(dynamic));
+      assert.deepEqual(revoked.result, pair.result);
+    } finally { await setManifest(wrong); }
+    // The resolver can still read an expired decision. It is insufficient for exclusion.
+    const auth = bed.hub.records.authorizations;
+    const config = await auth.resourceConfig('var:' + variable);
+    assert.ok(config?.body.bound);
+    const { permission, subject, object, bound } = config.body;
+    await auth.grant(admin, { permission, subject, object, bound, expiresAt: '2000-01-01T00:00:00.000Z' });
+    try {
+      const expired = await inspect();
+      assert.ok(expired.explained.includes(dynamic));
+      assert.ok(expired.reads > pair.reads);
+    } finally { await auth.configureResource(admin, object, bound, 'synthetic renewal'); }
+
+    const missing = await add(null);
+    const withMissing = await inspect();
+    assert.ok(withMissing.reads > pair.reads, 'no digest leaves the full checks in place');
+    const noWarrant = await add('d'.repeat(64), null);
+    assert.ok((await inspect()).reads > withMissing.reads, 'no designated proof still takes the diagnostic path');
+    await registry.disable(admin, missing);
+    await registry.disable(admin, noWarrant);
+    await registry.disable(admin, duplicate);
+
+    // The registration that no longer matches its listing must be inspected again.
+    const updated = await inspect(async () => {
+      await registry.update(admin, unrelated, original.source);
+    });
+    assert.deepEqual(updated.result, pair.result);
+    assert.equal(submissions, before);
+    await registry.update(admin, unrelated, { ...original.source, manifest_sha256: 'b'.repeat(64) });
+
+    const matching = await inspect(() => setManifest(sha256Hex(bytes(MANIFEST_DOC))));
+    assert.ok(matching.explained.includes(dynamic));
+    assert.deepEqual(matching.result, pair.result);
+    assert.equal(submissions, before);
+    await setManifest(wrong);
+
+    // With no release, all the diagnostics remain, including the first executor among equal ranks.
+    await registry.update(admin, executor, { ...original.source, manifest_sha256: 'e'.repeat(64) });
+    const first = (await registry.list(admin)).find(row => row.definition.enabled && row.definition.proof.package === 'case-compile')!;
+    const declined = await inspect();
+    assert.ok(declined.explained.includes(dynamic));
+    assert.equal(declined.result.started, false);
+    assert.equal(declined.result.executor, first.id);
+    assert.ok(declined.reads > pair.reads);
+    const explanation = await service.explainRelease(admin, v.run, first.id);
+    assert.deepEqual(declined.result.checks, [...explanation.checks, ...explanation.rows.filter(row => row.applicable).flatMap(row => row.checks)]);
+    assert.equal(submissions, before);
+    await registry.update(admin, executor, original.source);
+    const sent = await service.dispatchAccepted(v.run);
+    assert.equal(sent.started, true);
+    assert.equal(sent.executor, executor);
+    assert.equal(sent.status?.outcome, 'effective');
+    assert.equal(submissions, before + 1);
+    await release(held);
+  });
+
   test('a booking of part of the bed dispatches nothing and the runner is told why', async () => {
     const partial = (await start({ pack: 'test-bed', inputs: { inventory: startInputs().inventory }, parameters: { action: 'acquire', bed: 'bed-a', need: { devices: [{ type: 'load-balancer', count: 1 }] } } })).run!.run;
     assert.ok((await bed.hub.leases.view('bed/')).entries.length > 0);
@@ -518,6 +792,32 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     assert.ok(again?.job && again.job !== note.job, JSON.stringify(again)); assert.match(again.text, /^不存在：.*预订/);
     assert.equal(submissions, before);
     await release(partial);
+  });
+  test('recovering a disconnected receipt reports an unsent job without retrying it until the next explicit submission', async () => {
+    const partial = (await start({ pack: 'test-bed', inputs: { inventory: startInputs().inventory }, parameters: { action: 'acquire', bed: 'bed-a', need: { devices: [{ type: 'load-balancer', count: 1 }] } } })).run!.run;
+    const before = submissions, runs = bed.hub.deps.runs, submit = runs.submitResult;
+    try {
+      const verified = await verify(await plan(partial), 0, false, () => {
+        runs.submitResult = (who, args, context) => {
+          runs.submitResult = submit;
+          return submit.call(runs, who, args, { ...context, signal: AbortSignal.abort() });
+        };
+      });
+      const first = verified.result!.dispatch?.[0];
+      assert.ok(first?.job);
+      const read = await client.call('submit_result', verified.sent!);
+      assert.equal(read.out.record, verified.result!.record);
+      assert.deepEqual(read.out.dispatch?.map(note => note.job), [first.job]);
+      const retried = await client.call('submit_result', verified.sent!);
+      const jobs = retried.out.dispatch?.map(note => note.job);
+      assert.equal(jobs?.length, 2);
+      assert.equal(jobs?.[0], first.job);
+      assert.ok(jobs?.[1] && jobs[1] !== first.job);
+      assert.equal(submissions, before);
+    } finally {
+      runs.submitResult = submit;
+      await release(partial);
+    }
   });
   test('a frozen workflow without its allowed effect row cannot submit a verified workbook',async()=>{
     const booked=await booking(),p=await plan(booked),before=submissions;
@@ -567,6 +867,8 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     const first = await verify(p, 0, false, () => { lose = true; });
     const frozen = await settled(first); lose = false;
     assert.equal(frozen.outcome, 'unknown'); assert.equal(frozen.frozen, true); assert.match(frozen.next_action!, /管理员/);
+    const runs = bed.hub.hub.runs, admin = bed.hub.admin.principal;
+    await runs.stopMaintenance();
     const budgetRefused=await dispatch().dispatch(bed.hub.admin.principal,first.run,executor);
     assert.equal(budgetRefused.outcome,'not_dispatched');
     const refusal=(await dispatch().journal.events(budgetRefused.job)).find(event=>event.body.detail.phase==='boundary_refused')!;
@@ -577,8 +879,26 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     await assert.rejects(dispatch().dispatch(bed.hub.admin.principal,whileFrozen.run,executor),/冻结|占用/);
     assert.equal(submissions,before+1);
     assert.deepEqual(latest.ids, [ids[0]], 'the next authored case has not been dispatched');
+    const observations = async (run: string) => (await bed.hub.records.store.findMany<ActionBody>({ kind: 'action', key: INDEX.actionRun, values: [run] }))
+      .filter(event => event.body.detail.reconciled_job === frozen.job).length;
+    const requests = async (run: string) => (await runs.listRequests!(admin, run, { waiting: true })).filter(request => request.job === frozen.job && request.kind === 'disposition');
+    await runs.maintain({ incremental: true });
+    const afterRead = (await dispatch().status(admin, frozen.job)).events;
+    await runs.maintain({ incremental: true });
+    await runs.maintain();
+    assert.deepEqual([await observations(first.run), await observations(p.run)], [1, 0], 'only the verification run queries the shared job');
+    assert.equal((await dispatch().status(admin, frozen.job)).events, afterRead, 'unchanged observations do not produce a new request every pass');
+    for (const run of [first.run, p.run]) {
+      assert.equal((await requests(run)).length, 1);
+      assert.ok((await readRunJobs(bed.hub.records, dispatch(), admin, run)).some(job => job.job === frozen.job && job.status.frozen));
+    }
     const recovered = await dispatch().dispose(bed.hub.admin.principal, frozen.job, { choice: 'reconcile', remote_id: latest.key });
     assert.equal(recovered.frozen, false); assert.equal(recovered.outcome, 'effective'); assert.equal(submissions, before + 1); await resultReport(recovered);
+    await runs.maintain();
+    for (const run of [first.run, p.run]) {
+      assert.equal((await requests(run)).length, 0);
+      assert.ok((await readRunJobs(bed.hub.records, dispatch(), admin, run)).some(job => job.job === recovered.job && job.status.outcome === 'effective'));
+    }
     await release(booked);
     const nextBooking = await booking(); assert.notEqual(nextBooking, booked);
     const second = await verify(await plan(nextBooking, 1), 1);

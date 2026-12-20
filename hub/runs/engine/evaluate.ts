@@ -1007,7 +1007,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
     const outcomes:Record<string,CheckOutcome[]>={};
     for(const check of used) {
       const whole=runOutcomes.get(check.id);
-      outcomes[check.id]=whole?[...whole.loose,...[...whole.own.values()].flat()]:[...(itemOutcomes.get(check.id)?.entries()??[])].flatMap(([item,rows])=>rows.map(row=>({...row,item:row.item??item})));
+      outcomes[check.id]=whole?[...whole.loose,...[...whole.own.values()].flat()]:items.flatMap(({id})=>(itemOutcomes.get(check.id)?.get(id)??[]).map(row=>({...row,item:row.item??id})));
     }
     return {outcomes,retryAttempts};
   }

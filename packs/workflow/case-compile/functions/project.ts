@@ -1,3 +1,5 @@
+import { executionContextsOf } from './execution-context.ts';
+import { verifiedContext } from './managed-sessions.ts';
 import { createHash } from 'node:crypto';
 import { readMindmapCases, type CaseRule, type ReadMindmapCase } from './generated/skills/mindmap-format/case-structure/index.ts';
 import {admittedRecomposition, recompositionProblem} from './recomposition.ts';
@@ -240,6 +242,7 @@ export function projectItems(input: unknown): unknown {
   }
   const skipped = skippedParts.length > 0 ? `；${skippedParts.join('；')}` : '';
   const proofOf = (selector: string | null | undefined) => recompositionRequested && !lateResult ? admittedRecomposition(recompositionRun, recompositionResult, context, 'src:' + sha256, selector ?? '') : null;
+  const contextOf = executionContextsOf(subject.model);
   const items = selected.map((found, idx) => ({
     id: `${documentId}:${found.duplicate_node_id && found.selector ? found.selector : found.id}`,
     label: found.title.slice(0, MAX_TITLE),
@@ -264,6 +267,7 @@ export function projectItems(input: unknown): unknown {
       recomposition_late:lateResult?{slot:'recomposition_result',run:lateResult.run,source:'src:'+sha256,node:found.selector??''}:undefined,
       projection_unknowns:found.projection_unknowns,
       source_atoms:found.source_atoms,
+      ...contextOf(found.node),
       title: found.title,
       path: found.path,
       tags: found.tags,
@@ -291,7 +295,7 @@ export function projectItems(input: unknown): unknown {
       const catalogs = requirement('commands_known').filter((claim: any) => claim.statement.verdict === 'pass' && isRecord(claim.statement.data) && Object.hasOwn(claim.statement.data, 'command_catalog'));
       if (plans.length !== 1 || catalogs.length !== 1) return refusal('workbook_context', `计划运行没有受理用例 ${item.fields.autoid} 的唯一计划和命令目录回执`, '先在计划运行里让每个用例的计划要求都满足并被受理，再在 inputs.plan_result 填 {"run":"<该运行号>"}', [], '/inputs/plan_result');
       const data = (catalogs[0] as any).statement.data;
-      planSet.push({ item: item.id, fields: { autoid: item.fields.autoid, title: item.fields.title, path: item.fields.path, priority: item.fields.priority, steps: item.fields.steps.map((step: { text: string }) => ({ text: step.text })), source_atoms: item.fields.source_atoms, expected_nodes: item.fields.expected_nodes }, plan: (plans[0] as any).statement.data, command_catalog: data.command_catalog ?? null, ...(item.fields.command_identities !== undefined ? { command_identities: item.fields.command_identities } : {}) });
+      planSet.push({ item: item.id, fields: { ...verifiedContext(item.fields.execution_context, data.execution_context), autoid: item.fields.autoid, title: item.fields.title, path: item.fields.path, priority: item.fields.priority, steps: item.fields.steps.map((step: { text: string }) => ({ text: step.text })), source_atoms: item.fields.source_atoms, expected_nodes: item.fields.expected_nodes }, plan: (plans[0] as any).statement.data, command_catalog: data.command_catalog ?? null, ...(item.fields.command_identities !== undefined ? { command_identities: item.fields.command_identities } : {}) });
     }
     if (frozenScope && (accepted.partitions.accepted as unknown[]).length !== items.length) {
       return refusal('workbook_context', `本次脚本合并运行选出 ${items.length} 条用例，所检查的脚本编写运行受理了 ${(accepted.partitions.accepted as unknown[]).length} 条，两次运行的 parameters.scope 或 parameters.exclude 不一致`, '脚本合并运行与脚本编写运行必须传入相同的 parameters.scope 和 parameters.exclude；若需更换范围，请重新用 start_run 开启新的脚本编写运行', [], excluded.size ? '/parameters' : '/parameters/scope');
@@ -299,8 +303,7 @@ export function projectItems(input: unknown): unknown {
   }
   const batchSize = DISPATCH.max_items;
   const batches = batchesMeta;
-  const estimatedMinutes = Math.max(1, Math.ceil(fullSelectedCount * 0.5));
-  const batchNote = batches.length > 1 ? `；超过单批上限 ${batchSize} 条，自动分 ${batches.length} 批（每批最多 ${batchSize} 条），预计共约 ${estimatedMinutes} 分钟` : '';
+  const batchNote = batches.length > 1 ? `；超过单批上限 ${batchSize} 条，自动分 ${batches.length} 批（每批最多 ${batchSize} 条）` : '';
   const scopeNote = frozenScope ? `（按创建运行 scope 纳入 ${items.length} 条${excluded.size ? `，scope 里另有 ${excluded.size} 条由 exclude 排除` : ''}，另有 ${outOfScopeCases.length} 条未纳入本次范围）` : '';
   const message = `文档 ${documentId} 选出 ${items.length} 个用例（${read.rule_summary}）${scopeNote}${skipped}${batchNote}。配置声明决定检查依据：${profileRead.profile.synthetic ? '按合成合约检查' : '按发布的执行器合约检查'}，身份 ${contractRead.contract.pinned.identity.slice(0, 12)}；不证明在真实设备上跑得通。`;
   const docRef = (slot: Slot, fallback: string): string => {
@@ -325,10 +328,10 @@ export function projectItems(input: unknown): unknown {
         profile: docRef(profileSlot, 'profile'),
         manifest_sha256: typeof inventorySlot.sha256 === 'string' ? inventorySlot.sha256 : '',
         bed: profileRead.profile.bed,
+        ...(profileRead.profile.execution_contexts ? { execution_contexts: profileRead.profile.execution_contexts } : {}),
         workbook: workbook ? { model: compactModel(readWorkbookModel(workbook.model)!), sha256: workbook.sha256, source: `src:${workbook.sha256}` } : null,
         generation: { plan_run: parameters.plan_run ?? null, build: context.build ?? null, generator: WORKBOOK_FORMAT.generator },
         plan_set: planSet,
-        estimated_minutes: estimatedMinutes,
         batches,
         leases: { now: typeof frozenLeases.now === 'string' ? frozenLeases.now : new Date(0).toISOString(), entries: Array.isArray(frozenLeases.entries) ? frozenLeases.entries : [] },
         case_rule: rule,

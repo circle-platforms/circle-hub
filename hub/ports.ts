@@ -309,6 +309,8 @@ export interface CallAuthority {
 export interface CallContext {
   traceId: string;
   sessionId: string | null;
+  /** Aborted once the caller is gone: it closed the connection or cancelled the request. */
+  signal?: AbortSignal;
   /** Set only by the assembly's restricted run port of a hosted component; the engine lets this call start that one pack unassigned. */
   authority?: CallAuthority;
   /** The real reason behind a neutral answer (absent, forbidden, failed): admins see it in the call log, the caller never does. */
@@ -434,7 +436,7 @@ export interface RunsService {
   requestReadable?(user:Principal,request:import('./requests/api.ts').RequestBody):Promise<boolean>;
   /** `result: false` answers the run alone: the accepted result and its submission are not read and come back null. */
   exportRun?(user: Principal, run: string, options?: { result?: boolean }): Promise<{ run: RunDetail['run']; run_reference: string; accepted_result_reference: string | null; result: ValidationResult | null; submission: unknown | null } | null>;
-  exportJobs?(user: Principal, run: string): Promise<{ run: string; jobs: ExportedJob[] } | null>;
+  exportJobs?(user: Principal, run: string, options?: { version: 2 }): Promise<{ run: string; jobs: Array<ExportedJob & { ended_at?: string | null }> } | null>;
   exportSuccessors?(user: Principal, run: string): Promise<{ run: string; successors: ExportedSuccessor[] } | null>;
   exportInputs?(user: Principal, run: string): Promise<RunInputsNow | null>;
   exportHistory?(user: Principal, run: string, options?: { limit?: number }): Promise<import('../contracts/src/run.ts').RunHistoryExport | null>;

@@ -1,5 +1,6 @@
 import { makeFailurePacket, type FailurePacketBuilt } from './failure-packet-inputs.ts';
 import { renderCommandEntries } from '../functions/failure-packet.ts';
+import { fidelityScope } from '../functions/fidelity.ts';
 import { withScopeUserRulings } from '../functions/authoring-brief.ts';
 import { formatClientCallError } from '../functions/client-cli.ts';
 import { readSourceManifest } from '../functions/source-materials.ts';
@@ -14,7 +15,7 @@ import {
   type CompileBriefV1,
 } from '../functions/authoring-brief.ts';
 import { buildCaseIdSet, type PriorAttributionItem } from '../functions/rework-history.ts';
-import { withLate } from '../functions/late.ts';
+import { checkFrozenItem, withLate } from '../functions/late.ts';
 import { detectCaseHeadingMarkers, escapeRegExp, extractScopeUserRulings } from '../functions/scope.ts';
 import {
   renderTaskBrief,
@@ -332,7 +333,7 @@ async function maybeReadSiblingItem(
 
   const idxMatch = /^(\d+)(?:\.round-\d+)?\.(?:md|json)$/.exec(basename(briefRelative));
   const parentDir = dirname(briefRelative);
-  if (idxMatch && basename(parentDir) === 'briefs') {
+  if (idxMatch && (basename(parentDir) === 'briefs' || basename(parentDir) === 'items')) {
     const runDir = dirname(parentDir);
     const candidateRel = join(runDir, 'items', `${idxMatch[1]}.json`);
     try {
@@ -556,6 +557,15 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
   const runCtx = role.key === 'plan' || role.key === 'attribute'
     ? await resolveOptionalRunContext(cwd, options, briefPath)
     : null;
+  const allowAllScope = role.key === 'recompose' && /^(?:all|全部|整份|整批)$/i.test(caseRef);
+  if (role.key === 'recompose' && !allowAllScope && options.runDir !== undefined) {
+    const dir = resolveRunDirectory(options.runDir, cwd);
+    const frozen = resolveExistingFileInsideCwd(cwd, join(dir.relative, 'run.json'), '--run');
+    const run = parsedPlanFile(frozen.relative, await readFile(frozen.canonical));
+    checkFrozenItem(isRecord(run) ? run.items : undefined, readItem, options.itemPath ?? briefPath);
+  } else if (role.key === 'plan' || readItem !== undefined) {
+    checkFrozenItem(runCtx?.frozenItems, readItem, options.itemPath ?? briefPath);
+  }
   const siblingItem = withLate(readItem, runCtx?.late ?? null);
   if (siblingItem !== readItem) for (const id of buildCaseIdSet('', siblingItem)) caseIds.add(id);
 
@@ -642,7 +652,6 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
 
   if (compileBrief && role.key !== 'fidelity') compileBrief = withScopeUserRulings(compileBrief, extractScopeUserRulings(rawScopeText, new Set([compileBrief.identity.item_id, compileBrief.identity.autoid, compileBrief.materials.original_case.recomposition.case_id]), compileBrief.identity.autoid || compileBrief.identity.item_id), scopeResolved.relative);
 
-  const allowAllScope = role.key === 'recompose' && /^(?:all|全部|整份|整批)$/i.test(caseRef);
   const scopeText = extractCaseScopeText(rawScopeText, caseRef, caseIds, {
     allowAll: allowAllScope,
     scopeRelative: scopeResolved.relative,
@@ -655,8 +664,10 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
   const irRunDir = role.key === 'plan' ? (frozenRunDir ?? runCtx?.directory) : undefined;
   const irSchemaSummary = irRunDir ? await summarizeRunPlanSchema(irRunDir) : null;
   const hostRead = role.key === 'plan' ? await resolveHostReadConfig(cwd, options, irRunDir, compileBrief) : undefined;
+  const scope = role.key === 'fidelity' ? undefined : fidelityScope(siblingFields);
   let brief = renderTaskBrief({
     ...(caseTitle === undefined ? {} : { caseTitle }),
+    casePath: scope?.path, executionContext: scope?.execution_context,
     role,
     ...(frozenRunDir === undefined ? {} : { frozenRunDir }),
     ...(irSchemaSummary ? { irSchemaSummary } : {}),

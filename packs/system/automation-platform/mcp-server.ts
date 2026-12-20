@@ -61,7 +61,7 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
   {
     name: 'bed/match',
     description:
-      'Match authorized test environments against required devices, licenses, labels, and cases (09-2/09-4). A booking the caller already holds is handed back (own_bookings, with its booking id and whether the environment fits): he uses it and books no other environment for the same work.',
+      'Match authorized test environments against required devices, licenses, labels, and cases (09-2/09-4). The beds list reports capability. Use an existing booking only when its own_bookings entry is eligible.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -400,7 +400,7 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
           ? MatchNeedInputSchema.safeParse({ ...(needParsed.data), case_requirements: args.case_requirements })
           : needParsed;
         if (!combined.success) return mcpReply(argumentRefusal('', combined.error, { case_requirements: args.case_requirements }));
-        return mcpReply(deps.store.match(caller, combined.data));
+        return mcpReply(await deps.store.matchAsync(caller, combined.data));
       }
 
       if (name === 'bed/register') {

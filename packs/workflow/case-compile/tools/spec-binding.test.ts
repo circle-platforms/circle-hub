@@ -26,3 +26,14 @@ test('the --spec file is a list of one to three bindings of a manual or document
   for (const bad of ['{', '[]', JSON.stringify([1, 2, 3, 4].map(() => binding())), JSON.stringify([binding({ file: 'agile:mindmap:1' })]), JSON.stringify([binding({ requirement: '12a' })]), JSON.stringify([{ file: 'manual:file:x' }])])
     assert.throws(() => parseSpecBindings(bad), bad);
 });
+
+test('a requirement is read in a single decoded mind map node, even when the source uses JSON escapes', () => {
+  const subject = String.raw`{"root":{"data":{"text":"Root"},"children":[{"data":{"text":"\u5408\u6210\u9700\u6c42 12345 \u5408\u6210\u529f\u80fd"}}]}}`;
+  const check = (text: string) => specBindingProblems(binding(), 0, { spec: SPEC, subject: text });
+  assert.deepEqual(check(subject), []);
+  assert.equal(check(subject.replace('12345', '123456')).length, 1);
+  assert.equal(check(subject.replace('12345', '1234 5')).length, 1);
+  assert.equal(check(subject.replace('12345', '12345\\u0036')).length, 1);
+  assert.equal(check(subject.replace('"children"', '"unrelated"')).length, 1);
+  assert.equal(check(subject.replace(' 12345 ', ' "}},{"data":{"text":"12345 ')).length, 1);
+});

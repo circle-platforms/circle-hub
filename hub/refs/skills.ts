@@ -234,10 +234,14 @@ function parserOf(opened:OpenedPack,row:SkillDeclaration['parsers'][number],opti
 
 export function createSkillParserRegistry(options:SkillParserOptions):ParserRegistry {
   const {registry,records}=options;let current=createDefaultRegistry();
-  const load=async(locks:readonly SkillLock[]):Promise<ParserRegistry>=>{
+  // installedSkills already opened and verified each shared pack. Only the current freeze may use
+  // that result. Historical locks, personal grants and actual parsing still open the exact digest.
+  const openLock=async(lock:SkillLock,installed?:ReadonlyMap<string,OpenedPack>)=>
+    lock.space?registry.personal?.open(lock.space,lock.digest):installed?installed.get(lock.digest):registry.open(lock.digest);
+  const load=async(locks:readonly SkillLock[],installed?:ReadonlyMap<string,OpenedPack>):Promise<ParserRegistry>=>{
     SkillLocks.parse(locks);const parsed:Parser[]=[];
-    for(const lock of locks){const opened=await (lock.space?registry.personal?.open(lock.space,lock.digest):registry.open(lock.digest));
-      if(!opened||opened.info.id!==lock.pack||opened.info.version!==lock.version||opened.declarations.kind!=='skill')throw missing(`冻结 skill 包 ${lock.pack}@${lock.version}（摘要 ${lock.digest}）不可读取`);
+    for(const lock of locks){const opened=await openLock(lock,installed);
+      if(!opened||opened.info.id!==lock.pack||opened.info.version!==lock.version||opened.info.digest!==lock.digest||opened.declarations.kind!=='skill')throw missing(`冻结 skill 包 ${lock.pack}@${lock.version}（摘要 ${lock.digest}）不可读取`);
       for(const row of opened.declarations.skill.parsers)parsed.push(parserOf(opened,row,options));
     }
     // Installed format parsers precede the generic transitional JSON parser. Duplicate parser@version is refused.
@@ -249,6 +253,7 @@ export function createSkillParserRegistry(options:SkillParserOptions):ParserRegi
   };
   const freeze=async(dependencies:readonly SkillDependency[],context?:{principal:Principal;space?:string})=>{
     const available=await registry.installedSkills();
+    const installed=new Map(available.map(opened=>[opened.info.digest,opened]));
     const skills:SkillLock[]=available.map(pack=>({pack:pack.info.id,version:pack.info.version,digest:pack.info.digest}));
     const resolved=new Set<string>();
     const pending=dependencies.map(dep=>({dep,scope:context?.space&&context.space!=='team'?context.space:undefined}));
@@ -270,18 +275,18 @@ export function createSkillParserRegistry(options:SkillParserOptions):ParserRegi
       if(!prior)skills.push(chosen);
       if(skills.length>64)throw missing('冻结的通用 skill 超过 64 个，不能开始运行');
       if(resolved.has(key))continue;resolved.add(key);
-      const opened=chosen.space?await registry.personal?.open(chosen.space,chosen.digest):await registry.open(chosen.digest);
+      const opened=await openLock(chosen,installed);
       for(const nested of opened?.info.manifest.dependencies??[])pending.push({dep:nested,scope:chosen.space});
     }
     for(const lock of skills){
-      const opened=lock.space?await registry.personal?.open(lock.space,lock.digest):await registry.open(lock.digest);
+      const opened=await openLock(lock,installed);
       for(const dep of opened?.info.manifest.dependencies??[]){
         const scope=dep.space??lock.space;
         const match=skills.some(value=>value.pack===dep.pack&&(value.space===scope||!dep.space&&!value.space)&&(dep.version===undefined||dep.version===value.version));
         if(!match)throw missing(`通用 skill ${lock.pack} 缺少已锁定依赖 ${dep.pack}`);
       }
     }
-    return {skills,parsers:await load(skills)};
+    return {skills,parsers:await load(skills,installed)};
   };
   const facade:ParserRegistry={register:parser=>current.register(parser),get:key=>current.get(key),forMediaType:type=>current.forMediaType(type),list:()=>current.list(),
     refresh:async()=>{current=(await freeze([])).parsers;},freeze,

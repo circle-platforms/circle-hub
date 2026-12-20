@@ -4,6 +4,21 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- Recheck the inputs of a dispatch with the permissions of the caller now, and share verified reads only while one evaluation is prepared.
+- Retain verified drafts by content digest when resuming interrupted script writers (`pipeline.ts resume --case`). The writer still checks the plan and submits it to the regular review process.
+- Send an assignment that gave nothing back again with the next model of `args.retry_models`, after `args.retry_delay_seconds`, once the finished work of the others is saved.
+- Check several inline commands or look up several methods in one call, and reuse the verified input bytes within one workbook generation or one method lookup.
+- Batch permission checks for live knowledge views within each request.
+- Read one frozen command catalog for several parameter or prefix queries, with ordered results and explicit omissions.
+- Skip repeated release diagnostics for unrelated manifests after confirming a matching executor, and trace commands the device rejected to their positions in the frozen recomposition.
+- Point writers to every repeated device rejection during the local check of a revised plan, scoped to the call that sent the command.
+- Generate only the cleanup still needed after replaying authored operations, and point generated cleanup errors back to the plan. Preserve unknown device readings and detect missing authenticated metadata when verifying a restored vault.
+- Bind operations to registered execution identities, and verify the document identity an executor reports before writing and dispatch. Add optional job completion timestamps to the run export for delivery counts.
+- Match each completed booking to its run before recommending it for a compile. Read specification quotes in decoded mind map nodes so JSON escapes cannot be mistaken for digits of the requirement number.
+- Rework uses a documented conflict between the author's step and the manual only after the source quotes and the device output were checked, and leaves that case to the author. Recomposition checks every original action and statement type.
+- Check a locked build on every seat before dispatch or automatic cleanup. An authorized submitter can read back a current result recorded after a disconnection without dispatching the same job again.
+- Say that the duration of a compile is unknown when the number of batches is the only evidence.
+
 ## 0.5.35 - 2026-12-20
 
 - Let the resource of the defect and requirement system follow its system pack again, by giving the six read routes of the `plm` system pack a limit of 128 MiB (decision 269; `plm` 1.3.13; the Hub core is unchanged). On 2026-12-20, after 0.5.34 was deployed, the pack load published 41 packs. Before a resource moves to the new version of its pack, the Hub verifies its connection with the address and keys the resource already has, by requesting every route that needs no argument. The resources of two system packs passed and moved; the resource of the defect and requirement system did not: `bug-list` of `plm` takes only optional conditions, so it was requested with none, and the answer was larger than the 16 MiB `max_bytes` of the route (the route does not page, so the answer to a request with no condition is presumably the whole defect list; its real size was not recorded). The Hub stopped reading (`RESPONSE_TOO_LARGE`), the verification failed at `bug-list`, and the resource stayed on `plm` 1.3.11, which is no longer available, so every read through it failed. In `plm` 1.3.13 `products`, `builds`, `build-detail`, `bug-detail`, `bug-list` and `story-detail` have a `max_bytes` of 134,217,728 bytes (128 MiB), where the product list had 4 MiB and the other five 16 MiB; 128 MiB is the figure the owner gave on 2026-12-14 for a limit that stopped a compile: at least 128 MB (decision 247). The routes, their parameters, the login limit and the read functions are unchanged.

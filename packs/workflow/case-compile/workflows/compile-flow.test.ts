@@ -1,16 +1,18 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { labelOf } from '../functions/generated/vocabulary.ts';
-import { MAX_ROUNDS, MAX_VOLUMES } from '../functions/delivery.ts';
+import { MAX_ROUNDS, MAX_VOLUMES, readNotes } from '../functions/delivery.ts';
 import { SYSEXITS } from '../functions/sysexits.ts';
 import { lookupFixture, writeLookupDownload } from '../testing/lookup-fixture.ts';
 import { commandApproved, commandSegments } from '../testing/circle-approval.ts';
 import { renderTaskBrief, SUBAGENT_ROLES } from '../functions/subagent-roles.ts';
-import { autoidOf, BOOKING, LOG_LINE, makeWorld, RECOMPOSE_RUN, SECRETS, SKILL, startArgs, type Options } from '../testing/flow-bench.ts';
+import { autoidOf, BOOKING, draftPlan, draftRun, LOG_LINE, makeWorld, RECOMPOSE_RUN, SECRETS, SKILL, startArgs, type Options } from '../testing/flow-bench.ts';
+import { runCheckPlan } from '../tools/check-plan.ts';
 
 const SOURCE = readFileSync(new URL('./compile-flow.js', import.meta.url), 'utf8');
 const COMMANDS_DECL = JSON.parse(readFileSync(new URL('./compile-flow.commands.json', import.meta.url), 'utf8')) as {
@@ -166,8 +168,8 @@ test('three device rounds end-to-end: segmented merge, pipeline.ts note, --state
     const label = word(command, '--finished');
     assert.ok(commandLine(command).includes(`--finished ${quote(label)}`), command);
   }
-  assert.equal(at('open-compile.ts'), withStdin(`node ${quote(run('open-compile.ts'))} --hub %HUB_URL% --plumb %PLUMB_URL% --subject ${quote('agile:mindmap:900001')} --product ${quote('widget')} --build ${quote('Fixture_Build_A')} --booking ${quote(BOOKING)} --booking-acquired yes --out ${quote('open-compile.json')}`, THREE));
-  assert.equal(at('download-returns.ts', 0), withStdin(`node ${quote(run('download-returns.ts'))} --hub %HUB_URL% --run ${quote('run_01mergemergemergemerge01')} --out ${quote('returns-1')} --wait 420`, ONE));
+  assert.equal(at('open-compile.ts'), withStdin(`node ${quote(run('open-compile.ts'))} --hub %HUB_URL% --plumb %PLUMB_URL% --subject ${quote('agile:mindmap:900001')} --product ${quote('widget')} --build ${quote('Fixture_Build_A')} --booking ${quote(BOOKING)} --booking-acquired yes --out ${quote('open-compile.json')} --schedule ${quote('open-compile.json')}`, THREE));
+  assert.equal(at('download-returns.ts', 0), withStdin(`node ${quote(run('download-returns.ts'))} --hub %HUB_URL% --run ${quote('run_01mergemergemergemerge0001')} --out ${quote('returns-1')} --wait 420`, ONE));
   assert.equal(at('download-returns.ts', 0), at('download-returns.ts', 1));
   const analysisBrief = world.commands.find((command) => toolOf(command) === 'task-brief.ts')!;
   assert.equal(word(analysisBrief, '--role'), 'attribution');
@@ -220,6 +222,15 @@ test('args validation rejects malformed inputs and conflicting autoid/scope befo
     const world = await makeWorld({}), result = await world.run(startArgs(given));
     assert.equal(result.status, 'stopped'); assert.match(String(result.reason), CATEGORY_RE); assert.match(String(result.reason), pattern); assert.deepEqual(world.commands, []);
   }
+  const invalid = await makeWorld({});
+  for (const [name, values] of [['width', [0, 21, 1.5, '2', null]], ['retry_delay_seconds', [-1, 301, 1.5, '10', null]]] as const) {
+    for (const value of values) {
+      const result = await invalid.run(startArgs({ [name]: value }));
+      assert.equal(result.status, 'stopped');
+      assert.ok(String(result.reason).includes('args.' + name));
+    }
+  }
+  assert.deepEqual(invalid.commands, []);
   const minimal = { skill: SKILL, subject: 'agile:mindmap:900001' };
   const autoWorld = await makeWorld({}), autoDone = await autoWorld.run(minimal);
   assertMatchesWorkflowCommands(autoWorld.commands);
@@ -256,7 +267,7 @@ test('segmented open-merge crash before and after start_merge_run resumes idempo
   assert.equal((await mid.run(startArgs())).status, 'done');
   const resumed = mid.commands.slice(mark);
   assert.ok(!resumed.some((c) => c.includes(' collect ')), 'reuses already collected plans');
-  assert.deepEqual([resumed.filter((c) => toolOf(c) === 'open-merge.ts').length, word(resumed.find((c) => toolOf(c) === 'open-merge.ts')!, '--out'), mid.merges.size, readJson('compile-checkpoint.json').idempotency['run_01planplanplanplanplan01:open_merge:merge-1']], [1, 'merge-1', 1, 'run_01mergemergemergemerge01']);
+  assert.deepEqual([resumed.filter((c) => toolOf(c) === 'open-merge.ts').length, word(resumed.find((c) => toolOf(c) === 'open-merge.ts')!, '--out'), mid.merges.size, readJson('compile-checkpoint.json').idempotency['run_01planplanplanplanplan0001:open_merge:merge-1']], [1, 'merge-1', 1, 'run_01mergemergemergemerge0001']);
 });
 
 test('decision 219: a dispatch the Hub did not send stops the flow with the reasons it gave, whatever their wording, and nothing is sent again until the flow is started again', async () => {
@@ -396,9 +407,142 @@ test('wait slices, plan/merge refusals, writeLoop outages/retries, and Circle ex
   const badAgent = await makeWorld({ cases: 3, ends: () => false }), rBad = await badAgent.run(startArgs());
   assert.deepEqual([rBad.status, badAgent.pauses], ['stopped', [60, 120, 180, 240, 300]]);
 
+  const seen: Array<[string, string | undefined]> = [];
+  const recovery = await makeWorld({ cases: 1, ends: (label, turn, options) => {
+    seen.push([label, options.model]);
+    return !label.startsWith('编写') || turn === 3;
+  } });
+  const recovered = await recovery.run(startArgs({ retry_models: ['alternate-a', 'alternate-b'] }));
+  assert.equal(recovered.status, 'done');
+  assert.deepEqual(seen.filter(([label]) => label.startsWith('编写')).map(([, model]) => model), [undefined, 'alternate-a', 'alternate-b']);
+  assert.ok(seen.filter(([label]) => !label.startsWith('编写')).every(([,model]) => model === undefined));
+  assert.equal(recovery.merges.size, 1);
+  assert.deepEqual(recovery.pauses, []);
+
   let dlCalls = 0;
   const retryDl = await makeWorld({ intercept: (tool) => (tool === 'download-run.ts' && ++dlCalls === 1 ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：503 Service Unavailable' } : undefined) });
   assert.deepEqual([(await retryDl.run(startArgs())).status, dlCalls], ['done', 3]);
+});
+
+const savedDraft = (k: string, interval = 60) => 'cases/' + k + '/draft-' + createHash('sha256').update(draftPlan(k, interval)).digest('hex') + '.json';
+const writeDraft = (k: string, interval = 60) => {
+  mkdirSync('cases/' + k + '/plan', { recursive: true });
+  const file = 'cases/' + k + '/plan/' + k + '.json';
+  writeFileSync(file, draftPlan(k, interval));
+  return file;
+};
+
+test('an interrupted writer gets its exact draft on immediate retry and restart without completing the assignment', async () => {
+  const seen: Array<string | undefined> = [];
+  const final = JSON.stringify({ ...JSON.parse(draftPlan('00', 61)), text: '合成修订计划' });
+  const world = await makeWorld({
+    writes: label => label !== '编写 00',
+    async intercept(tool, words) {
+      if (tool === 'pipeline.ts' && words[0] === 'init') await draftRun(readJson('open-compile.json').plan_run);
+      return undefined;
+    },
+    async ends(label, turn, { model, prompt }) {
+      if (label !== '编写 00') return true;
+      seen.push(model);
+      if (turn > 1) {
+        const n = turn === 2 ? 60 : 61, path = savedDraft('00', n);
+        assert.ok(prompt.includes(path));
+        assert.equal(readFileSync(path, 'utf8'), draftPlan('00', n));
+        assert.ok(!existsSync('cases/00/ready'));
+      }
+      const file = turn === 3 ? 'cases/00/plan/00.json' : writeDraft('00', turn === 1 ? 60 : 61);
+      if (turn === 3) writeFileSync(file, final);
+      const check = await runCheckPlan(['--file', file, '--run', 'plan-run']);
+      assert.equal(check.code, 0, check.stderr);
+      assert.equal(JSON.parse(check.stdout).ok, true);
+      return turn === 3;
+    },
+  });
+  const args = startArgs({ retry_models: ['alternate'] });
+  assert.equal((await world.run(args)).status, 'stopped');
+  assert.deepEqual(seen, [undefined, 'alternate']);
+  assert.deepEqual([world.merges.size, world.deviceRuns.n, world.delivered.length], [0, 0, 0]);
+  const saved = readJson('pipeline.json').cases[0];
+  assert.deepEqual([saved.stage, saved.attempts.write, saved.ready_sha256], ['writing', 1, undefined]);
+  assert.ok(!saved.action.description.includes(savedDraft('00')));
+  assert.equal(world.pipelineCalls.filter(c => c.includes('check-plan.ts')).length, 0);
+  const done = await world.run(args);
+  assert.equal(done.status, 'done', String(done.reason));
+  assert.deepEqual(seen, [undefined, 'alternate', undefined]);
+  assert.equal(readFileSync(savedDraft('00'), 'utf8'), draftPlan('00'));
+  assert.equal(readFileSync(savedDraft('00', 61), 'utf8'), draftPlan('00', 61));
+  assert.equal(readFileSync('cases/00/ready/00.json', 'utf8'), final);
+  for (const gate of ['check-plan.ts', 'cmd-verify-plumb.ts', 'fidelity-plumb.ts', 'fidelity-apply.ts'])
+    assert.equal(world.pipelineCalls.filter(c => c.includes(gate)).length, 1, gate);
+  assert.deepEqual([world.merges.size, world.deviceRuns.n, world.delivered.length], [1, 1, 1]);
+  assertMatchesWorkflowCommands(world.commands);
+});
+
+test('the default pause hands the retry the refreshed prompt', async () => {
+  const world = await makeWorld({
+    async ends(label, turn, { prompt }) {
+      if (label !== '编写 00') return true;
+      if (turn === 1) {
+        await draftRun(readJson('pipeline.json').plan_run);
+        writeDraft('00');
+        return false;
+      }
+      assert.ok(prompt.includes(savedDraft('00')));
+      assert.equal(readFileSync(savedDraft('00'), 'utf8'), draftPlan('00'));
+      return true;
+    },
+  });
+  const result = await world.run(startArgs());
+  assert.equal(result.status, 'done', String(result.reason));
+  assert.deepEqual(world.pauses, [60]);
+  assert.equal(readJson('pipeline.json').cases[0].attempts.write, 1);
+});
+
+
+test('an assignment that did not run is sent again with the next model after the pause, once the subagents that were running have been handled', async () => {
+  const attempts: Array<[string, string | undefined]> = [];
+  const world = await makeWorld({
+    cases: 3,
+    ends(label, turn, { model }) {
+      attempts.push([label, model]);
+      return !(label === '重组 00' && turn === 1);
+    },
+  });
+  const result = await world.run(startArgs({ retry_models: ['alternate'], retry_delay_seconds: 17 }));
+  assert.equal(result.status, 'done', String(result.reason));
+  assertMatchesWorkflowCommands(world.commands);
+  assert.deepEqual(attempts.filter(([, model]) => model), [['重组 00', 'alternate']]);
+  assert.deepEqual(world.pauses, [17], 'the pause is taken once, when it is sent again');
+  assert.equal(world.started.filter((label) => label === '重组 00').length, 2);
+  assert.equal(world.started.filter((label) => label === '重组 01' || label === '重组 02').length, 2, 'the others were not sent again');
+  for (const row of readJson('pipeline.json').cases) assert.deepEqual(row.attempts, { recompose: 1, write: 1 });
+});
+
+test('exhausting args.retry_models leaves the writer pending in the state and the next launch carries on from it', async () => {
+  let available = false;
+  const world = await makeWorld({ cases: 1, ends: (label) => available || label !== '编写 00' });
+  const stopped = await world.run(startArgs({ retry_models: ['alternate'], retry_delay_seconds: 300 }));
+  assert.deepEqual([stopped.status, world.pauses, world.started.filter((label) => label === '编写 00').length], ['stopped', [300], 2]);
+  const pending = readJson('pipeline.json').cases[0];
+  assert.deepEqual([pending.stage, pending.attempts], ['writing', { recompose: 1, write: 1 }]);
+  available = true;
+  assert.equal((await world.run(startArgs())).status, 'done');
+  assert.equal(world.started.filter((label) => label === '编写 00').length, 3);
+});
+
+test('args.retry_models and args.retry_delay_seconds are refused with their position, the value received and the values allowed', async () => {
+  for (const [args, said] of [
+    [{ retry_models: 'alternate' }, /args\.retry_models 收到 alternate，要写成模型名的数组/],
+    [{ retry_models: ['alternate', ' padded'] }, /args\.retry_models\[1\] 收到  padded，每项要写成非空/],
+    [{ retry_models: [''] }, /args\.retry_models\[0\]/],
+    [{ retry_delay_seconds: 301 }, /args\.retry_delay_seconds 收到 301，允许 0 到 300 的整数/],
+    [{ retry_delay_seconds: 1.5 }, /args\.retry_delay_seconds 收到 1\.5/],
+  ] as const) {
+    const world = await makeWorld();
+    const result = await world.run(startArgs(args));
+    assert.equal(result.status, 'stopped');
+    assert.match(String(result.reason), said);
+  }
 });
 
 test('a subagent that did not run while others are running does not hold the loop: the others are handled without a wait and it is sent again when one of them has ended', async () => {
@@ -420,7 +564,7 @@ test('a subagent that did not run while others are running does not hold the loo
 test('a subagent this Circle does not have stops the flow at once and names the skill that brings it; it is not asked again like a subagent that ran and gave nothing', async () => {
   const said = (type: string) => `agentType ${type} is not a subagent this session has; /agents lists them`;
   // The loop that dispatches the recomposer, the writer and the auditor treats each the same way; the bench dispatches the first two.
-  const noWriter = await makeWorld({ refuses: (type) => (type === 'case-compile:compile-writer' ? said(type) : undefined) }), stopped = await noWriter.run(startArgs());
+  const noWriter = await makeWorld({ refuses: (type) => (type === 'case-compile:compile-writer' ? said(type) : undefined) }), stopped = await noWriter.run(startArgs({ retry_models: ['alternate'], retry_delay_seconds: 30 }));
   assert.equal(stopped.status, 'stopped'); assert.match(String(stopped.reason), CATEGORY_RE);
   assert.ok(String(stopped.reason).startsWith('不存在：这台 Circle 派不出子代理 case-compile:compile-writer（编写 00）：' + said('case-compile:compile-writer') + '。这个子代理由 skill case-compile 提供：'), String(stopped.reason));
   assert.match(String(stopped.reason), /Hub 上安装这个 skill 以后.*Circle 连上 Hub 会自己把它装到本机；装好后再启动 compile-flow/);
@@ -433,11 +577,54 @@ test('a subagent this Circle does not have stops the flow at once and names the 
   assert.match(String(second.reason), /由 skill failure-attribution 提供/);
 });
 
+test('a refused analyst leaves every accepted sibling note available on resume', async () => {
+  let unavailable = true;
+  const world = await makeWorld({
+    cases: 2, verdict: round => round === 1 ? 'fail' : 'pass',
+    refuses: (type, label) => unavailable && type === 'failure-attribution:failure-attributor' && label === '失败分析 00' ? 'unavailable' : undefined,
+  });
+  assert.equal((await world.run(startArgs())).status, 'stopped');
+  assert.equal(existsSync(join('notes', '00.json')), false);
+  const first = readFileSync(join('notes', '01.json'));
+  assert.equal(JSON.parse(first.toString()).cases[autoidOf(1)].evidence, LOG_LINE);
+  unavailable = false;
+  assert.equal((await world.run(startArgs())).status, 'done');
+  assert.equal(world.started.filter(label => label === '失败分析 01').length, 1);
+  assert.deepEqual(readFileSync(join('notes', '01.json')), first);
+  assert.equal(world.merges.size, 2);
+});
+
 test('failure analysis notes reject invalid evidence, keep UTF-8/quotes via pipeline.ts note, and assemble hints stop cleanly', async () => {
   const good = { judged: '无结论：设备不认这条命令（模型的判断，未经确认）', cause: '设备回答未知命令', remedy: '改用手册里的写法后再上机', evidence: LOG_LINE };
-  const wRetry = await makeWorld({ verdict: (r) => (r < 2 ? 'fail' : 'pass'), attributor: ({ attempt }) => (attempt === 1 ? { ...good, evidence: '非原话' } : good) });
-  assert.deepEqual([(await wRetry.run(startArgs())).status, wRetry.commands.filter((c) => c.includes(' note ')).length], ['done', 2]);
+  const selected = await makeWorld({
+    verdict: r => r === 1 ? 'fail' : 'pass',
+    attributor: ({ autoid }) => ({ ...good, evidence: { source: join('a'.repeat(12), 'cases', autoid, 'dut0.txt'), first_line: 1, last_line: 2 } }),
+  });
+  assert.equal((await selected.run(startArgs())).status, 'done');
+  assert.equal(selected.commands.filter(c => c.includes(' note ')).length, 1);
+  assert.deepEqual(readJson(join('notes', '00.json')).cases[autoidOf(0)], { ...good, evidence: 'dut0# widget init\n' + LOG_LINE, round: 1 });
 
+  const calls: Array<{ prompt: string; schema: object }> = [];
+  const wRetry = await makeWorld({
+    verdict: (r) => (r < 2 ? 'fail' : 'pass'),
+    attributor: ({ autoid, prompt, attempt, schema }) => {
+      calls.push({ prompt, schema });
+      return attempt === 1 ? { ...good, evidence: '非原话' } :
+        { ...good, evidence: { source: join('a'.repeat(12), 'cases', autoid, 'dut0.txt'), first_line: 1, last_line: 2 } };
+    },
+  });
+  assert.deepEqual([(await wRetry.run(startArgs({ retry_models: ['alternate'], retry_delay_seconds: 30 }))).status, wRetry.commands.filter((c) => c.includes(' note ')).length], ['done', 2]);
+
+  assert.deepEqual(wRetry.pauses, []);
+  const replies = calls.map(c => JSON.parse(JSON.stringify(c.schema)).properties.evidence);
+  assert.equal(replies[0].anyOf[1].type, 'string');
+  assert.equal(replies[1].type, 'object');
+  assert.deepEqual(replies[1].required, ['source', 'first_line', 'last_line']);
+  const names = ['log.txt', 'dut0.txt'].map(name => join('a'.repeat(12), 'cases', autoidOf(0), name));
+  assert.deepEqual(replies[1].properties.source.enum, names);
+  for (const name of names) assert.ok(calls[1].prompt.includes(name));
+  assert.ok(!JSON.stringify(calls).includes(LOG_LINE));
+  assert.equal(readJson(join('notes', '00.json')).cases[autoidOf(0)].evidence, 'dut0# widget init\n' + LOG_LINE);
   const odd = { judged: '无结论：含\'单引号\'"双引号"\\斜杠😀\n换行\t制表', cause: 'it\'s 😀', remedy: '$HOME `echo` %HUB_TOKEN%', evidence: LOG_LINE };
   const wOdd = await makeWorld({ verdict: (r) => (r < 2 ? 'fail' : 'pass'), attributor: () => odd });
   assert.equal((await wOdd.run(startArgs())).status, 'done');
@@ -485,6 +672,14 @@ test('Batch 3 09-6, 12-2 & 12-5: multi-batch compile, clarification_batch forwar
   assert.deepEqual(resBatch.clarification_batch, clarBatch);
   assert.equal(wBatch.merges.size, 3);
   assert.equal(word(wBatch.commands.find((c) => c.includes('assemble-delivery.ts'))!, '--runs').split(',').length, 3);
+  const merged = [...wBatch.merges.keys()];
+  const downloads = wBatch.commands.filter((c) => toolOf(c) === 'download-returns.ts');
+  assert.deepEqual(downloads.map((c) => word(c, '--run')), merged);
+  for (const [i, command] of downloads.entries()) {
+    const later = wBatch.commands.findIndex((c) => toolOf(c) === 'open-merge.ts' && word(c, '--batch') === String(i + 2));
+    if (i + 1 < merged.length) assert.ok(wBatch.commands.indexOf(command) < later, 'the next workbook waits for the previous device run');
+  }
+  assert.equal(readJson('compile-checkpoint.json').verified, 1, 'three batches make one device round');
 
   // 2) Explicit stop via args.stop keeps booking when remote job active, and auto-releases when remote job ended
   const { createServer } = await import('node:http');

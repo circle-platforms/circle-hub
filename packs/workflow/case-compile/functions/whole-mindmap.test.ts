@@ -229,15 +229,16 @@ test('two block-plan cases that both capture into baseline verify, and a registe
   assert.ok(!moved.ok && moved.problems.some((problem) => problem.rule === 'register' && /寄存器未先捕获/.test(problem.message)), JSON.stringify(moved));
 });
 
-test('more cases than one dispatch takes are split into batches with an estimate, a plan run given a batch number takes that batch alone, and a bound workbook still refuses above max_items', () => {
+test('more cases than one dispatch takes are split into batches without an unmeasured estimate, a plan run given a batch number takes that batch alone, and a bound workbook still refuses above max_items', () => {
   const cases = (n: number) => parsed(Array.from({ length: n }, (_, k) => ({ ...caseOne, id: `case-${k}`, autoid: String(990000000000000100n + BigInt(k)) })));
-  const large = project(recomposedStartInput(cases(100))) as { error?: { code: string }; items: unknown[]; groups: Array<{ message: string; batches: Array<{ batch: number; count: number }>; estimated_minutes: number }> };
+  const large = project(recomposedStartInput(cases(100))) as { error?: { code: string }; items: unknown[]; groups: Array<{ message: string; batches: Array<{ batch: number; count: number; cases: string[] }>; estimated_minutes?: number }> };
   assert.equal(large.error, undefined, JSON.stringify(large.error));
   assert.equal(large.items.length, 100);
   const size = DISPATCH.max_items, batches = Math.ceil(100 / size);
   assert.deepEqual(large.groups[0].batches.map((b) => [b.batch, b.count]), Array.from({ length: batches }, (_, k) => [k + 1, Math.min(size, 100 - k * size)]));
-  assert.ok(large.groups[0].estimated_minutes >= 1);
-  assert.match(large.groups[0].message, new RegExp(`自动分 ${batches} 批.*预计共约`));
+  assert.equal(large.groups[0].estimated_minutes, undefined);
+  assert.match(large.groups[0].message, new RegExp(`自动分 ${batches} 批`));
+  assert.deepEqual(large.groups[0].batches.flatMap((b) => b.cases), Array.from({ length: 100 }, (_, k) => String(990000000000000100n + BigInt(k))));
   // Decision 241: each batch is judged in a plan run of its own, so a run without a workbook takes a batch number too and holds that batch's cases alone.
   const second = project(recomposedStartInput(cases(100), { batch: 2 })) as unknown as { error?: { code: string }; items: Array<{ fields: { autoid: string } }>; groups: Array<{ batches: Array<{ batch: number; cases: string[] }> }> };
   assert.equal(second.error, undefined, JSON.stringify(second.error));

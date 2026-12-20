@@ -92,13 +92,22 @@ function text(name, required = false, path = false) {
   return value
 }
 function parameters() {
+  // A model name of another account would be refused by the service, so only names given by the user are used, in the order given, one for each new attempt of an assignment.
+  const retries = given.retry_models ?? []
+  if (!Array.isArray(retries)) throw failure(WORD.invalid, 'args.retry_models 收到 ' + clip(String(retries), 80) + '，要写成模型名的数组', '改写这个参数后再启动 compile-flow')
+  for (const [i, name] of retries.entries()) {
+    if (typeof name !== 'string' || !name.trim() || name !== name.trim() || /[\r\n]/.test(name)) throw failure(WORD.invalid, 'args.retry_models[' + i + '] 收到 ' + clip(String(name), 80) + '，每项要写成非空、不含换行、首尾没有空格的模型名', '改写这个参数后再启动 compile-flow')
+  }
+  // The wait goes through the pipeline's own pause, which takes 0 to 300 seconds.
+  const retryDelay = given.retry_delay_seconds ?? 0
+  if (!Number.isSafeInteger(retryDelay) || retryDelay < 0 || retryDelay > 300) throw failure(WORD.invalid, 'args.retry_delay_seconds 收到 ' + clip(String(retryDelay), 40) + '，允许 0 到 300 的整数（秒）', '改写这个参数后再启动 compile-flow')
   const stop = given.stop === true || given.stop === 'yes' || given.stop === 'true'
   const skill = normalizePath(text('skill', true, true)), judge = text('judge') ?? 'plumb'
   if (!['plumb', 'jev', 'model'].includes(judge)) throw failure(WORD.invalid, 'args.judge 只能写 plumb、jev 或 model', '改写这个参数后再启动 compile-flow')
   const autoid = text('autoid'), scope = text('scope'), exclude = text('exclude')
   if (autoid !== undefined && (scope !== undefined || exclude !== undefined)) throw failure(WORD.invalid, 'args.autoid 只编译单条用例，不能和 args.scope 或 args.exclude 一起写', '删掉冲突的参数后再启动 compile-flow')
   return {
-    skill, recompose: normalizePath(text('recompose', false, true) ?? skill.replace(/[^/]+\/?$/, 'recompose')), state: text('state') ?? 'pipeline.json', open: text('open') ?? 'open-compile.json',
+    retries, retryDelay, skill, recompose: normalizePath(text('recompose', false, true) ?? skill.replace(/[^/]+\/?$/, 'recompose')), state: text('state') ?? 'pipeline.json', open: text('open') ?? 'open-compile.json',
     subject: text('subject', !stop), product: text('product'), build: text('build'), booking: text('booking'), model: text('model') ?? 'circle-session',
     version: text('version'), autoid, scope, exclude, spec: text('spec'), contract: text('contract'), inventory: text('inventory'), profile: text('profile'),
     bookingAcquired: given.booking_acquired === true, keepBooking: given.keep_booking === true, releaseBooking: given.release_booking === true, stop,
@@ -220,30 +229,60 @@ async function writeLoop(judge) {
   const stateArg = '--state ' + q(ctx.state), run = (words, label) => pipeline(words, label, judge), running = new Map()
   // A call Circle refuses to make (it has no subagent of that type) is not a service fault: asking again cannot help, so the
   // loop ends at once and says which skill brings the subagent. A subagent that ran and gave nothing is asked again.
-  const launch = (action) => running.set(action.label, agent(action.description, { agentType: action.subagent_type, label: action.label, phase: action.label.split(' ')[0] }).then((v) => ({ action, byItself: v !== null && v !== undefined }), (error) => ({ action, byItself: false, refused: saidBy(error) })))
-  const start = (step) => { for (const action of step.actions ?? []) if (!running.has(action.label)) launch(action); return step }
-  let step = start(await run('resume ' + stateArg, 'resume')), broken = 0, interrupted, unmade
+  // With args.retry_models an assignment that gave nothing is asked again with the next model of the list, after args.retry_delay_seconds.
+  // A writer is asked again through `resume --case`, which hands back the checked draft its interrupted run left in its file (step.drafts).
+  const tries = new Map()
+  const tried = (action) => { const row = tries.get(action.label); return row !== undefined && row.action.description === action.description && row.action.subagent_type === action.subagent_type ? row.retry : 0 }
+  const writer = (action) => action.subagent_type === 'case-compile:compile-writer'
+  const reassign = (actions) => {
+    const cases = actions.filter(writer).map((action) => action.label.split(' ')[1])
+    return cases.length ? ' --case ' + q(safe(cases.join(','))) : ''
+  }
+  const launch = (action, draft) => {
+    if (running.has(action.label)) return
+    const retry = tried(action)
+    if (retry) log(action.label + ' 没有交回结果，使用 ' + ctx.retries[retry - 1] + ' 重试')
+    const prompt = action.description + (draft ? '\nNo writing result has been recorded for this case in this round yet. After reading the task file, read the draft copy at ' + draft + ', check its commands and assertions yourself, then write the result to the original target and run the self-check.' : '')
+    running.set(action.label, agent(prompt, { ...(retry > 0 ? { model: ctx.retries[retry - 1] } : {}), agentType: action.subagent_type, label: action.label, phase: action.label.split(' ')[0] }).then((v) => ({ action, byItself: v !== null && v !== undefined, retry }), (error) => ({ action, byItself: false, refused: saidBy(error) })))
+  }
+  // resume gives the task of every case that is at work: the ones that wait for an agent (held) are left out unless they are named.
+  const start = (step, skip = []) => { for (const action of step.actions ?? []) if (!running.has(action.label) && !skip.includes(action.label)) launch(action, step.drafts?.[action.label]); return step }
+  let step = start(await run('resume ' + stateArg + ' --case all', 'resume')), broken = 0, interrupted, unmade
   // A subagent that did not run while others are running waits here: the loop goes on with the others and sends it again when one of them has ended by itself.
   // The loop used to stand still for each of them, up to five minutes, with the work the others had finished unhandled (a real compile: 34 of its first 56 minutes).
   // Only when nothing else runs does the loop wait, and then send again every one that did not run; six such waits in a row end it.
   const held = []
   for (let pauses = 0; ; ) {
     if (running.size) {
-      const { action, byItself, refused } = await Promise.race([...running.values()])
+      const { action, byItself, refused, retry } = await Promise.race([...running.values()])
       const label = action.label
       if (refused !== undefined) { unmade = { action, refused }; break }
       if (!byItself) {
         running.delete(label)
+        if (retry < ctx.retries.length) tries.set(label, { action, retry: retry + 1 })
         if (running.size) { held.push(action); continue }
+        const everyone = [action, ...held]
+        if (retry < ctx.retries.length) {
+          held.length = 0
+          step = start(await run('resume ' + stateArg + reassign(everyone) + (ctx.retryDelay ? ' --pause ' + ctx.retryDelay : ''), label + ' 没有交回结果，换 ' + ctx.retries[retry] + ' 重试'))
+          continue
+        }
+        // The models the user listed are all used: the assignment stays pending in the state and another launch picks it up.
+        if (retry) { interrupted = '子代理换完 args.retry_models 里的模型仍没有交回结果（模型服务出错，或被停下），流水线状态没有动，没有一条用例为此耗次数'; break }
         if (++broken >= 6) { interrupted = '子代理连续 ' + broken + ' 次没有跑成（模型服务出错，或被停下），流水线状态没有动，没有一条用例为此耗次数'; break }
         // resume gives the task of every case that is at work, so start sends again this one and those that waited
         held.length = 0
-        step = start(await run('resume ' + stateArg + ' --pause ' + Math.min(60 * broken, 300), label + ' 没有跑成，稍后再派'))
+        step = start(await run('resume ' + stateArg + reassign(everyone) + ' --pause ' + Math.min(60 * broken, 300), label + ' 没有跑成，稍后再派'))
         continue
       }
-      broken = 0; running.delete(label)
+      broken = 0; running.delete(label); tries.delete(label)
       step = start(await run('next ' + stateArg + ' --finished ' + q(label), '处理 ' + label + ' 的结果'))
-      if (held.length) launch(held.shift())
+      if (held.length) {
+        // With args.retry_models the ones that waited are sent again together after one pause; without it, one at a time as each subagent that has ended makes room.
+        const again = ctx.retries.length ? held.splice(0) : [held.shift()]
+        const switched = ctx.retryDelay && again.some((one) => tries.has(one.label))
+        step = start(await run('resume ' + stateArg + reassign(again) + (switched ? ' --pause ' + ctx.retryDelay : ''), '再派 ' + again.map((one) => one.label).join('、')), held.map((one) => one.label))
+      }
       pauses = 0; continue
     }
     const waiting = (step.waiting ?? []).length
@@ -387,7 +426,7 @@ async function analyze(g, s, rows) {
       const earlier = told.get(r.index)
       let answer
       // a call the client fails (the subagent ended without its conclusion) is that case's own: the next attempt asks it again with a brief of its own
-      try { answer = await agent(prompt + '\n\n' + HAND_BACK + (earlier === undefined ? '' : '\nYour previous conclusion was not accepted: ' + earlier + '. Fix it and hand back again.'), { agentType: 'failure-attribution:failure-attributor', label: '失败分析 ' + r.k, phase: '失败分析', schema: analysisSchema(s.attribution_codes) }) } catch (error) { unmade ??= { label: '失败分析 ' + r.k, refused: saidBy(error) }; told.delete(r.index); return }
+      try { answer = await agent(prompt + '\n\n' + HAND_BACK + (earlier === undefined ? '' : '\nYour previous conclusion was not accepted: ' + earlier + '. Fix it and hand back again.'), { ...(earlier !== undefined && ctx.retries[attempt - 2] ? { model: ctx.retries[attempt - 2] } : {}), agentType: 'failure-attribution:failure-attributor', label: '失败分析 ' + r.k, phase: '失败分析', schema: analysisSchema(s.attribution_codes) }) } catch (error) { unmade ??= { label: '失败分析 ' + r.k, refused: saidBy(error) }; told.delete(r.index); return }
       answered += 1
       if (answer === null || typeof answer !== 'object') { told.set(r.index, '没有收到结构化的结论'); return }
       noting = noting.then(async () => {

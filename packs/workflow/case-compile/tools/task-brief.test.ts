@@ -47,6 +47,27 @@ test('single-source roles drive both bundled agents/*.md and rendered task brief
     await mkdir(join(workDir, 'returns'), { recursive: true });
     await writeFile(join(workDir, 'returns', 'index.json'), '{"jobs":[]}', 'utf8');
 
+    const path = ['原始文档', '上级范围', '同名标题'];
+    await mkdir(join(workDir, 'items'));
+    await writeFile(join(workDir, 'items', '01.json'), JSON.stringify({ id: 'n/0/1', fields: { case_id: 'case-101', path } }));
+    const recomposeBrief = await buildTaskBrief({
+      role: 'recompose', caseRef: 'case-101', briefPath: 'items/01.json', outPath: 'records/01.json', cwd: workDir, packRoot: packDir,
+    });
+    assert.ok(recomposeBrief.includes(JSON.stringify(path)));
+    const runDir = 'compile-scopes/2/recompose-run';
+    const itemFile = join(runDir, 'items/0.json');
+    const original = { id: 'n/0/1', fields: { case_id: 'case-101', path, execution_context: { segment: 'area-a', identity: 'reader-a' } } };
+    await mkdir(join(workDir, runDir, 'items'), { recursive: true });
+    await writeFile(join(workDir, runDir, 'run.json'), JSON.stringify({ items: [original] }));
+    const task = () => buildTaskBrief({ role: 'recompose', caseRef: 'case-101', briefPath: itemFile, runDir, outPath: 'records/0.json', cwd: workDir, packRoot: packDir });
+    await writeFile(join(workDir, itemFile), JSON.stringify(original));
+    assert.ok((await task()).includes(JSON.stringify(original.fields.execution_context)));
+    for (const delta of [{ path: path.slice(1) }, { execution_context: undefined }, { execution_context: { segment: 'area-b', identity: 'reader-b' } }]) {
+      await writeFile(join(workDir, itemFile), JSON.stringify({ ...original, fields: { ...original.fields, ...delta } }));
+      await assert.rejects(task(), CallFailure);
+    }
+    await writeFile(join(workDir, 'items', '01.json'), JSON.stringify({ id: 'doc:c1', fields: { autoid: 'case-101', path } }));
+
     const writerRole = SUBAGENT_ROLES.find((r) => r.key === 'plan')!;
     const writerBrief = await buildTaskBrief({
       role: '脚本编写',
@@ -57,6 +78,7 @@ test('single-source roles drive both bundled agents/*.md and rendered task brief
       packRoot: packDir,
       note: '先查前置配置',
     });
+    assert.ok(writerBrief.includes(JSON.stringify(path)));
     assert.ok(!writerBrief.includes("已知缺陷"));
     assert.ok(!writerBrief.includes('general-purpose'));
     assert.ok(!writerBrief.includes('Circle 1.17.0'));

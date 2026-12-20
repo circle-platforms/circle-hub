@@ -1,3 +1,5 @@
+import { sameContext } from './execution-context.ts';
+import { requiredContext, type ManagedSession } from './managed-sessions.ts';
 import { recompositionOf, recompositionRecordOf } from './late.ts';
 import { createHash } from 'node:crypto';
 import type { BedFacts } from './bed.ts';
@@ -375,7 +377,7 @@ function commandExtrasLines(cmd: Pick<NamedCommandEntry, 'parameter_bounds' | 'v
 }
 
 export const RECORDS_DIRECTORY = 'records';
-export function authoringBrief(item: unknown, index: string, knowledge: BriefKnowledge, policy: BriefPolicy | null, bed: string | null = null, runnerCleanup: RunnerCleanup | null = null): AuthoringBrief | null {
+export function authoringBrief(item: unknown, index: string, knowledge: BriefKnowledge, policy: BriefPolicy | null, bed: string | null = null, runnerCleanup: RunnerCleanup | null = null, sessions: readonly ManagedSession[] = []): AuthoringBrief | null {
   const fields = isRecord(item) && isRecord(item.fields) ? item.fields : null;
   const recomposition = fields ? recompositionOf(item) ?? null : null;
   const record = recomposition && isRecord(recomposition.record) ? recomposition.record : null;
@@ -392,6 +394,11 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
     '',
     'For actions disabled in the runner contract, implement the requirement using enabled same-build device methods and explain the mapping; when expects/criterion uses model_judgment, match verbatim device output and state rationale. Fixed-length placeholders ({{domain:N|prefix|suffix}}, {{name:N|prefix|suffix}}) expand deterministically during self-check and submit; capture runtime-generated values via CAPTURE / SELECT_CELL and reference with {} instead of guessing.',
   ];
+  const context = requiredContext(fields.execution_context, recomposition);
+  if (context) {
+    const calls = sessions.filter(session => sameContext(context, session)).map(({ object, method, id }) => ({ object, method, keywords: { context: id } }));
+    out.push(`${fields.execution_context ? 'Execution scope declared by the author' : 'Execution scope proposed by the recomposition model'}: ${JSON.stringify(context)}`, `Calls of the runtime profile that match this scope: ${JSON.stringify(calls)}`);
+  }
   if (policy) out.push(`Product command policy (run.json command_policy): read-only prefixes ${policy.read_only.join(', ') || 'none'}; mutually inverse pairs ${policy.inverse_alternatives.map((pair) => pair.join('/')).join(', ') || 'none'}.`
     + (policy.inverse_alternatives.length ? ' Undo precedence: if an enum parameter takes one member of a mutually inverse pair, undo uses the other value on the same command; if the final command word is one member and a sibling command holds the other, undo uses the sibling command; otherwise apply prefix rules.' : ''));
   else out.push('run.json has no product command_policy; undo rules and read-only forms are omitted below.');

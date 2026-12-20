@@ -23,6 +23,7 @@ export const CASE_COMPILE_CLI_HELPERS: ReadonlySet<string> = new Set([
   'tools/case-writers/extension.ts',
   'tools/rework-inputs.ts',
   'tools/failure-packet-inputs.ts',
+  'tools/rework-check.ts',
 ]);
 
 function fileBytes(root: string, rel: string): Buffer {

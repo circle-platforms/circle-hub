@@ -393,6 +393,8 @@ export interface ValidateDetail {
   /** The release that judged (EngineContext.release), when the process has a release record. */
   release?: string;
   production?: boolean;
+  /** Account whose connection was already gone at validation time. */
+  disconnected_submitter?: string;
   [key: string]: unknown;
 }
 

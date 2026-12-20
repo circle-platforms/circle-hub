@@ -2,7 +2,7 @@ import { CallFailure, isRecord } from './text.ts';
 import { planStateOf } from './plan-state.ts';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { fidelityBrief, unknownAuthorStepRefs, type FidelityBrief } from './fidelity.ts';
+import { fidelityScope, fidelityBrief, unknownAuthorStepRefs, type FidelityBrief } from './fidelity.ts';
 import { expandValue } from './length-literals.ts';
 import { isPlanIr, resolvePlanWithRunDir } from './plan-ir.ts';
 import { planDataOf } from './subject.ts';
@@ -42,7 +42,7 @@ export async function planCases(runDirectory: string, plans: string): Promise<{ 
     }
     const data = planDataOf(value);
     const { fidelity: _judged, ...plan } = isRecord(data) ? data : {};
-    const brief = fidelityBrief(String(value.item), recompositionRecordOf(item, late), plan);
+    const brief = fidelityBrief(String(value.item), recompositionRecordOf(item, late), plan, fidelityScope(item.fields, run));
     if (!brief) { skipped.push({ file, reason: '缺少用例重组时的测试步骤，尚未检查自动化用例' }); continue; }
     const unknownRefs = unknownAuthorStepRefs(brief, plan);
     if (unknownRefs.length) refused.push(`${file}（${value.item}）：${unknownRefs.map((r) => `${r.pointer} 写的是 "${r.value}"`).join('；')}；本条测试步骤编号：${brief.author_steps.map((step) => step.n).join('、')}`);
