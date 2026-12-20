@@ -51,7 +51,7 @@ export type StateView = { plan_run: string; recompose_run: string; cases: Array<
 /** A case as its scope's delivery.json lists it. */
 export type ReceiptCase = { autoid: string; title: string | null; status: Status; label: string };
 export type ActiveScope = { slot: number; dir: string; number: number; total: number; complete: boolean; offset: number; scope: Scope };
-export type ScopeSummary = { totals: { cases: number } & Record<Status, number>; reply: string; delivery: string; files: string[]; cases: ReceiptCase[] };
+export type ScheduleSummary = { totals: { cases: number } & Record<Status, number>; reply: string; delivery: string; files: string[]; cases: ReceiptCase[] };
 
 const isStrings = (value: unknown): value is string[] => Array.isArray(value) && value.every((one) => typeof one === 'string');
 const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((one, n) => one === b[n]);
@@ -235,7 +235,7 @@ export function receiptCases(cases: readonly string[], value: unknown, path: str
 }
 
 async function readReceipt(row: Entry): Promise<ReceiptCase[]> {
-  const path = join(row.delivery!, 'delivery.json'), bytes = await readFile(path);
+  const path = join(row.delivery!, REPORT_FILES.summary), bytes = await readFile(path);
   // The digest was noted when the delivery was made (finish-scope takes it from the answer of assemble-delivery). A delivery.json that differs now is not the one the scope's result was counted from.
   if (sha256(bytes) !== row.sha256) failCall('invalid_parameters', `${path} 的摘要与交付时记下的摘要不同`, '用这个编译范围做完的交付目录重试', { path });
   return receiptCases(row.cases, JSON.parse(bytes.toString('utf8')), path);
@@ -245,7 +245,7 @@ async function readReceipt(row: Entry): Promise<ReceiptCase[]> {
  * Say where the compile stands from the deliveries made so far: how the cases of the finished scopes ended, which are not delivered and why, and
  * where each scope's delivery is. `receipts` holds the cases of every scope that has a delivery directory, by slot.
  */
-export function summarize(index: Schedule, receipts: ReadonlyMap<number, readonly ReceiptCase[]>): ScopeSummary {
+export function summarize(index: Schedule, receipts: ReadonlyMap<number, readonly ReceiptCase[]>): ScheduleSummary {
   const results: Array<ReceiptCase & { cause?: string }> = [];
   for (const row of index.scopes) {
     if (row.delivery === undefined) continue;
@@ -254,7 +254,7 @@ export function summarize(index: Schedule, receipts: ReadonlyMap<number, readonl
       continue;
     }
     const listed = receipts.get(row.slot);
-    if (listed === undefined) throw new Error(`第 ${row.slot + 1} 个编译范围已有交付目录，调用者没有给出它的 delivery.json 里的测试用例`);
+    if (listed === undefined) throw new Error(`第 ${row.slot + 1} 个编译范围已有交付目录，调用者没有给出它的 ${REPORT_FILES.summary} 里的测试用例`);
     results.push(...listed);
   }
   const totals = { cases: index.cases.length, accepted: 0, failed: 0, unsettled: 0, unrun: 0 };
@@ -270,7 +270,7 @@ export function summarize(index: Schedule, receipts: ReadonlyMap<number, readonl
   return { totals, reply, delivery: SCOPES, files: ['index.json'], cases: results.map(({ autoid, title, status, label }) => ({ autoid, title, status, label })) };
 }
 
-export async function scopeSummary(index: Schedule): Promise<ScopeSummary> {
+export async function scopeSummary(index: Schedule): Promise<ScheduleSummary> {
   const receipts = new Map<number, ReceiptCase[]>();
   for (const row of index.scopes) if (typeof row.delivery === 'string') receipts.set(row.slot, await readReceipt(row));
   return summarize(index, receipts);
@@ -286,7 +286,7 @@ function isState(value: unknown): value is StateView {
  * delivery directory the way assemble-delivery was given it (relative to the work folder) and `sha256` the digest of its delivery.json that it
  * answered; both, or neither for a scope that ended with every case excluded. The delivery has to be a finished one and to be what the digest says before it is recorded.
  */
-export async function finishScope(input: { open: string; state: string; delivery?: string; sha256?: string }): Promise<{ complete: boolean; summary?: ScopeSummary }> {
+export async function finishScope(input: { open: string; state: string; delivery?: string; sha256?: string }): Promise<{ complete: boolean; summary?: ScheduleSummary }> {
   const index = await readSchedule(input.open);
   // A plain compile has one scope and no index: there is nothing here to record a delivery in.
   if (index === null) return failCall('invalid_parameters', `${input.open} 记的编译没有分成几个编译范围`, '只有分了编译范围的编译才登记交付', { path: '--open' });
