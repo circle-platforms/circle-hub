@@ -49,6 +49,22 @@ export async function fetchRunInputs(origin: string, bearer: string, run: string
   const accepted_result_reference = typeof exported.accepted_result_reference === 'string' && exported.accepted_result_reference ? exported.accepted_result_reference : exported.accepted_result_reference === null ? null : undefined;
   return { materials, run: exported.run, result: exported.result, submission: exported.submission, originals, ...(run_reference !== undefined ? { run_reference } : {}), ...(accepted_result_reference !== undefined ? { accepted_result_reference } : {}) };
 }
+/**
+ * A run's inputs as one JSON value that reads back as they were: the three originals are bytes, so they are written as base64. A tool that reads many runs (the final
+ * step of a compile cut into scopes, assemble-scopes.ts) keeps what it read of each, so that a call that ended before it was done does not read them again.
+ */
+export const packRunInputs = (inputs: RunInputs): unknown => ({ ...inputs, originals: Object.fromEntries(SLOTS.map((slot) => [slot, Buffer.from(inputs.originals[slot]).toString('base64')])) });
+/** The inputs a packRunInputs value stands for, or null when the value is not one (a file that was cut short, or written by something else). */
+export function unpackRunInputs(value: unknown): RunInputs | null {
+  if (!isRecord(value) || !isRecord(value.run) || !isRecord(value.result) || !isRecord(value.submission) || !isRecord(value.originals)) return null;
+  const originals = {} as RunInputs['originals'];
+  for (const slot of SLOTS) {
+    const text = value.originals[slot];
+    if (typeof text !== 'string') return null;
+    originals[slot] = Buffer.from(text, 'base64');
+  }
+  return { ...(value as unknown as RunInputs), originals };
+}
 export async function fetchRunToDir(
   input: { origin: string; bearer: string; run: string; out: string },
   retry?: RetryControl,
