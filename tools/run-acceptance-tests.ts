@@ -99,6 +99,8 @@ export const MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'tests/acceptance/72-run-inputs-now.test.ts': 12,
   // Not measured on the runner yet: 38 s on macOS, taken at 1.8 times as the files on the same support run there.
   'tests/acceptance/73-recheck-documents.test.ts': 70,
+  // Not measured on the runner yet: 25 s on macOS (17 to 30 s on a shared machine), taken at 1.8 times as the files on the same support run there.
+  'tests/acceptance/75-booking-inventory-moved.test.ts': 45,
   'tests/acceptance/T7-1-independent-review.test.ts': 78,
   'tests/acceptance/T7-4-publish-governance.test.ts': 75,
   'tests/acceptance/T7-6-unknown-census.test.ts': 62,
