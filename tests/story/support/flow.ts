@@ -23,7 +23,11 @@ import { GOOD_EXPECTED, GOOD_STEP, mindmapOf, type CaseSpec, type CompileBed, ty
 
 /** A case that the devices fail: the one at `at` (from 0) of batch `batch` (from 1), in its first `rounds` device rounds of this launch. */
 export interface CasePlace { scope?: number; batch: number; at: number }
-export interface DeviceFailure extends CasePlace { rounds: number }
+export interface DeviceFailure extends CasePlace {
+  rounds: number;
+  /** A recorded CLI syntax rejection. The next writer changes the method, optionally repeating the rejected call once first. */
+  rejected?: 'change_call' | 'repeat_then_change';
+}
 type AgentStage = 'recompose' | 'write' | 'audit' | 'analysis';
 const AGENT_STAGES: Record<string, AgentStage> = { '重组': 'recompose', '编写': 'write', '审计': 'audit', '失败分析': 'analysis' };
 export interface AgentFailure extends CasePlace {
@@ -199,7 +203,16 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
     // Each new scope has its own open record. Resolve its positions only when that record exists.
     for (const place of options.fail ?? []) {
       const id = idOf(place);
-      if (id) { failing.set(id, place.rounds); bed.gateway.behaviour.log.set(id, SAID(id)); }
+      if (id) {
+        failing.set(id, place.rounds);
+        bed.gateway.behaviour.log.set(id, SAID(id));
+        if (place.rejected !== undefined) {
+          const command = options.cases.find(one => one.autoid === id)?.step ?? GOOD_STEP;
+          // A prompt, echoed command and caret under the last token are the recorded device shape of M8.
+          const session = ['DEMO(config)#' + command, command, ' '.repeat(command.lastIndexOf(' ') + 1) + '^', 'DEMO(config)#'].join('\n');
+          (bed.gateway.behaviour.sessions ??= new Map()).set(id, { 'dut0.txt': session });
+        }
+      }
     }
     for (const id of refusedByDevice()) { failing.set(id, Number.MAX_SAFE_INTEGER); bed.gateway.behaviour.log.set(id, SAID(id)); }
   };
@@ -312,6 +325,8 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
       assert.ok(proof, label + '：工作目录里有这条用例的重组');
       const data: any = goodData(), step = spec.step ?? GOOD_STEP;
       data.steps[0].args = [step];
+      const rejection = options.fail?.find(one => one.rejected !== undefined && idOf(one) === c.autoid)?.rejected;
+      if (rejection && c.prior?.length && (rejection === 'change_call' || c.attempts.write > 1)) data.steps[0].method = 'inspect';
       data.steps.push({ object: 'widget-seat', method: 'configure', args: ['no ' + step.split(' ').slice(0, -1).join(' ')], keywords: {}, cleanup: true });
       const expectation = (proof.record?.traceability?.source_atoms ?? []).find((a: any) => a.kind === 'expectation');
       data.expects[0].text = spec.expected ?? GOOD_EXPECTED;
@@ -354,6 +369,10 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
       assert.ok(at >= 0, label + '：设备输出里有这条用例没有通过的那一行');
       // handed back as a real analysis does since decision 263: the line of the runner log by its number (E1 of the task file), and the program takes the text
       const refused = refusedByDevice().has(autoid);
+      if (options.fail?.some(one => one.rejected !== undefined && idOf(one) === autoid)) return {
+        judged: '设备拒绝了这一次命令调用（模型的判断，未经确认）', cause: '编写时选用的设备调用不符合命令的进入方式',
+        remedy: '重新编写该设备调用，保持原命令与检查目标', attribution: 'producer_error', evidence: { excerpt: 'E1', from_line: at + 1, to_line: at + 1 },
+      };
       if (refused) return { judged: '设备明确拒绝了这项功能，与规格书的说明一致（模型的判断，未经确认）', cause: '设备输出里这项功能被拒绝', remedy: '由用户对照规格书和设备输出裁定这条测试用例是否保留', attribution: 'target_side', evidence: { excerpt: 'E1', from_line: at + 1, to_line: at + 1 } };
       return { judged: '无结论：设备上这一条的健康检查间隔没有生效（模型的判断，未经确认）', cause: '设备输出里没有看到间隔生效', remedy: '由编写模型改写自动化用例后重新上机', evidence: { excerpt: 'E1', from_line: at + 1, to_line: at + 1 } };
     }
