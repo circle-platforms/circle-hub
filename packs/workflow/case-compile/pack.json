@@ -479,8 +479,8 @@
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/agent.ts",
-      "sha256": "950b3af5ab3a11c1aced7f5eee6db9e40d8f3c4c1e35dbf2fa58ab6e74e39287",
-      "size": 9557
+      "sha256": "8ef225766704ccbe649bbc7a24c2e68f2957661fd7092500b20726718e107264",
+      "size": 9434
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/core.ts",
@@ -724,8 +724,8 @@
     },
     {
       "path": "functions/rework-conflicts.ts",
-      "sha256": "daa8e9efb7f2e4ef1c0b5b8f5c68f00360b2fb9c0ec8f0fab55275f5fa36439a",
-      "size": 10351
+      "sha256": "eebef9d7df10b57f1eef71df8e7aada642536dda647887baf9ae4f3e9d776857",
+      "size": 10190
     },
     {
       "path": "functions/rework-history.ts",
@@ -1229,8 +1229,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "e11e9d50ecf56f2dbae9d503ed9cb8a07586fe6c0d0a3f407677b61be6bae0e0",
-      "size": 74351
+      "sha256": "9913429ade614358a25c3c989bc76f40916d8cf1a7ea8e24b465794413a42a57",
+      "size": 74334
     },
     {
       "path": "tools/assemble-scopes.cli.json",
@@ -1279,8 +1279,8 @@
     },
     {
       "path": "tools/delivery.md",
-      "sha256": "7490268d00e49c90bd8e63ab9c958763f12965511746dcc712051b61b00fded8",
-      "size": 15447
+      "sha256": "563da3b532a471a7131b8f03f5c773097939d8700945497f2fd0d9dcdfe9988e",
+      "size": 15499
     },
     {
       "path": "tools/device-read.cli.json",
