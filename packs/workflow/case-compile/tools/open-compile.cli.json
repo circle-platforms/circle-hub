@@ -59,7 +59,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<装构建运行号>",
+      "placeholder": "<install run id>",
       "type": "run"
     },
     {
@@ -211,7 +211,7 @@
         },
         {
           "name": "install-run",
-          "placeholder": "<装构建运行号>",
+          "placeholder": "<install run id>",
           "optional": true
         },
         {

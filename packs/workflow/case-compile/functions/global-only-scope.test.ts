@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { authoringBrief, buildCompileBrief, policyOf, renderBedFactsLines, renderCompileBriefMd, type BriefKnowledge } from './authoring-brief.ts';
+import { authoringBrief, buildCompileBrief, PREREQ_PARTIAL_RECOMPOSE_REASON, policyOf, renderBedFactsLines, renderCompileBriefMd, type BriefKnowledge } from './authoring-brief.ts';
 import { bedFacts } from './bed.ts';
 import { checkCommandsKnown, checkContractShape } from './checks.ts';
 import { generateWorkbook } from './generate.ts';
@@ -308,6 +308,8 @@ test('brief discloses factual managed auth_ref behavior without leaking secret r
   const bedText = renderBedFactsLines(brief.materials.bed_facts).join('\n');
   assert.ok(!bedText.includes(endpoint.auth_ref), 'raw auth_ref must never be disclosed');
   assert.ok(bedText.includes(':password') && bedText.includes('user:password'), 'factual auth behavior is disclosed for authenticated services');
+  assert.equal(brief.materials.prerequisites.scan_reason, PREREQ_PARTIAL_RECOMPOSE_REASON, 'the prerequisite note that tells prerequisites already met by the run environment from the others is carried');
+  assert.ok(md.includes(PREREQ_PARTIAL_RECOMPOSE_REASON), 'the rendered brief shows that note');
 
   // Unauthenticated services do not emit the managed-credential note.
   const plainFacts = bedFacts({

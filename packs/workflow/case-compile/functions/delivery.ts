@@ -37,18 +37,6 @@ export const lockedStatements = (bytes: Uint8Array, run: string, wanted: Readonl
 export const authorConflictProblems = (autoid: string, conflict: AuthorConflict, ground: ConflictGround | undefined, deviceTexts: readonly string[], maxRounds = MAX_ROUNDS): string[] =>
   authorConflictProblemsBase(autoid, conflict, ground, deviceTexts, maxRounds, { sourceHint: '用例重组或脚本编写时的测试用例', manualHint: '脚本编写时使用的手册和命令树' });
 
-export function unexpectedSyntaxRejections(texts: readonly string[]): SyntaxRejection[] {
-  const out: SyntaxRejection[] = [];
-  const seen = new Set<string>();
-  for (const text of texts) {
-    for (const rejection of syntaxRejections(text)) {
-      const key = JSON.stringify([rejection.command, rejection.token ?? null, rejection.prompt ?? null]);
-      if (!seen.has(key)) { seen.add(key); out.push(rejection); }
-    }
-  }
-  return out;
-}
-
 export const STATUS = { accepted: '交付', failed: '测试执行未通过', unsettled: labelOf('verdict', 'inconc'), unrun: '未执行测试' } as const;
 export type Status = keyof typeof STATUS;
 
@@ -206,7 +194,7 @@ export function deliveryEvidence(assembly: Assembly, compiled: Iterable<string>,
   const generated = new Set([...compiled].filter(id => originals.has(id)));
   const matching = new Map<string, Dispatch>();
   for (const book of workbooks) for (const item of book.items) {
-    if (!originals.has(item) || matching.has(item)) failCall('invalid_parameters', '交付工作簿的原始编号重复或超出范围', '逐份核对上机工作簿');
+    if (!originals.has(item) || matching.has(item)) failCall('invalid_parameters', '交付工作簿的原始编号重复或超出范围', '逐份核对测试执行的工作簿');
     matching.set(item, book);
   }
   let executed = 0, runnerPassed = 0, confirmed = 0, delivered = 0;
@@ -283,8 +271,7 @@ export function closeFailed(cases: CaseOutcome[], notes: Notes, rounds: Record<s
     const evaluate = (): CaseOutcome => {
       const conflict = notes.cases[outcome.autoid]?.author_conflict;
       if (conflict && (outcome.status === 'failed' || outcome.status === 'unsettled')) {
-        const unexpected = unexpectedSyntaxRejections(deviceTexts[outcome.autoid] ?? []);
-        const wrong = authorConflictProblems(outcome.autoid, conflict, ground, unexpected.length ? (deviceTexts[outcome.autoid] ?? []) : []);
+        const wrong = authorConflictProblems(outcome.autoid, conflict, ground, deviceTexts[outcome.autoid] ?? []);
         if (wrong.length) { problems.push(...wrong); return outcome; }
         return { ...outcome, ...(rounds[outcome.autoid] === undefined ? {} : { rounds: rounds[outcome.autoid] }), closing: 'author_conflict' as const, conflict };
       }
@@ -292,8 +279,7 @@ export function closeFailed(cases: CaseOutcome[], notes: Notes, rounds: Record<s
       const used = rounds[outcome.autoid] ?? 0;
       const candidate = notes.cases[outcome.autoid]?.defect_candidate;
       if (candidate) {
-        const unexpected = unexpectedSyntaxRejections(deviceTexts[outcome.autoid] ?? []);
-        const refused = unexpected.length ? syntaxRejectionBlockMessage(outcome.autoid, deviceTexts[outcome.autoid] ?? [], '设备的问题', '声明与设备行为冲突', MAX_ROUNDS) : null;
+        const refused = syntaxRejectionBlockMessage(outcome.autoid, deviceTexts[outcome.autoid] ?? [], '设备的问题', '声明与设备行为冲突', MAX_ROUNDS);
         if (refused) { problems.push(refused); return outcome; }
         const wrong: string[] = [];
         if (!(authored[outcome.autoid] ?? []).some((text) => plain(text).includes(plain(candidate.expected)))) wrong.push('预期结果不是测试用例的原句');
@@ -597,7 +583,6 @@ function head(input: ReportInput): string[] {
     ...(input.scope ? [`本次范围：${input.scope.words}`] : []),
     ...(input.judge ? [JUDGE_LINES[input.judge]] : []),
     ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
-    // Cases verified in several workbooks are delivered in one: the report says how they were verified, and that the one delivered did not run as a whole.
     pass && input.files.pass ? (passRuns && passRuns.length > 1 ? `共 ${passCount} 条测试用例。交付的 ${passRuns.length} 份工作簿逐份与测试执行的文件摘要一致。` : `自动化用例 Excel case.xlsx：${passCount} 条测试用例，这份 Excel 已测试执行，全部通过。`) : '没有测试执行通过的自动化用例 Excel。',
     unsuccessful && input.files.unsuccessful ? `自动化用例 Excel unsuccessful_cases.xlsx：${unsuccessful.items.length} 条未通过或没有得出结论的测试用例，各用最后一次写好的自动化用例；这些写法是否执行过见逐条记录，这份 Excel 未执行测试。` : '没有其他自动化用例 Excel。',
   ];

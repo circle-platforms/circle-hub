@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { closeFailed, executionRefusals, syntaxRejections, unexpectedSyntaxRejections, type CaseOutcome } from './delivery.ts';
+import { closeFailed, executionRefusals, syntaxRejections, type CaseOutcome } from './delivery.ts';
 import { sessionCommandCount } from './device-history.ts';
 
 const TYPED_AT_THE_WRONG_PROMPT = ['seat(config)#widget leave', '', 'seat#widget sync to peer-b', '', 'widget sync to peer-b ', '^', '', 'seat#widget sync rollback peer-b', '', 'widget sync rollback peer-b ', '^', 'seat#widget enter', ''].join('\n');
@@ -62,14 +62,7 @@ test('a prompt with the role beside the host name is a prompt: the command typed
   assert.deepEqual(executionRefusals('[RUNNER_READ_TIMEOUT] expected=\'#\' timeout=120\nFailed to execute the command\n', ['Failed to execute the command']), [], 'a bracketed marker of the runner followed by text is no prompt');
 });
 
-test('a lone-caret rejection of a command the plan sent is flagged once per command, and a regex caret is not one', () => {
-  const flagged = unexpectedSyntaxRejections([TYPED_AT_THE_WRONG_PROMPT]);
-  assert.equal(flagged.length, 2);
-  assert.equal(flagged[0]!.command, 'widget sync to peer-b');
-  assert.equal(unexpectedSyntaxRejections([TYPED_AT_THE_WRONG_PROMPT, TYPED_AT_THE_WRONG_PROMPT]).length, 2, 'the same rejection read twice is one rejection');
-
-  // Regex containing ^/api/ is NOT a lone caret rejection frame.
+test('a caret inside a regex the plan sent is not a rejection frame', () => {
   const regexSession = ['seat(config)#widget route match ^/api/', 'pattern saved: ^/api/', 'seat(config)#'].join('\n');
   assert.deepEqual(syntaxRejections(regexSession), []);
-  assert.deepEqual(unexpectedSyntaxRejections([regexSession]), []);
 });

@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import { parseHubOrigin } from './client-cli.ts';
 import {
   authorConflictProblems, evidenceProblems, lockedStatements, parseRunJobs, readNotes, reportableProse, settledDispatch,
-  unexpectedSyntaxRejections,
   type AuthorConflict, type CaseNote, type Dispatch, type Original,
 } from './delivery.ts';
 import { HubReplyError, RUN_ID, sha256 } from './generated/skills/run-tools/hub-client/index.ts';
@@ -103,8 +102,7 @@ export function conflictForReview(claim: Claim, plan: Record<string, unknown>, s
   const original = own.length === 1 ? planOriginal(own[0]) : null;
   if (!original || evidenceProblems({ cases: { [autoid]: note } }, { [autoid]: [...texts] }).length) return false;
   const authored = authoredWords(original);
-  const unexpected = unexpectedSyntaxRejections(texts);
-  return !authorConflictProblems(autoid, note.author_conflict, { authored: { [autoid]: authored }, statements }, unexpected.length ? texts : []).length;
+  return !authorConflictProblems(autoid, note.author_conflict, { authored: { [autoid]: authored }, statements }, texts).length;
 }
 
 /** Read only for claims that could change this round. A missing or unverifiable source leaves the case in normal rework. */
