@@ -689,7 +689,6 @@ export function closingHints(cases: CaseOutcome[], notes: Notes, unsent: readonl
     // environment booked until somebody corrected a quotation). The case is not closed by that claim, and the report shows the claim as the
     // model's, not verified, which it did already.
     if (outcome.evidence_unverified) hints.push({ autoid: outcome.autoid, missing: '设备引文未通过逐字检查', next_action: '只选最近一次到过设备的一个文件，连续复制一段原句，不拼接不同文件', legal_form: JSON.stringify({ evidence: '<同一个设备文件内连续的一段原句>' }) });
-    if (note && (!reportableProse(note.judged) || !reportableProse(note.remedy))) hints.push({ autoid: outcome.autoid, missing: '用户说明含内部引用', next_action: 'judged/remedy 改写为人能阅读的解释；运行号、来源引用和文件路径留在机器资料中', legal_form: JSON.stringify({ judged: '说明现象、判断及其限制', remedy: '说明由谁补齐什么' }) });
     return hints;
   });
 }
