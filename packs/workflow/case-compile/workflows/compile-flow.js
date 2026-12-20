@@ -271,7 +271,7 @@ async function settleAgents(stages) {
   return settled
 }
 async function startRound() {
-  const opened = await pipeline('agent-round --state ' + q(rootState()) + ' --event start' + (ctx.redispatch === undefined ? '' : ' --redispatch ' + ctx.redispatch), '打开子代理轮次')
+  const opened = await pipeline('agent-round --state ' + q(rootState()) + ' --event start' + (ctx.redispatch === undefined || ctx.stop ? '' : ' --redispatch ' + ctx.redispatch) + (ctx.stop ? ' --stop yes' : ''), '打开子代理轮次')
   roundStarted = true
   ctx.continuing = opened.continuing
   assignmentHistory = opened.assignments
@@ -457,6 +457,12 @@ const analysisSchema = (codes) => (Array.isArray(codes) && codes.length
 async function analyze(g, s, rows) {
   phase('失败分析')
   const kept = new Set(), told = new Map(), attempts = new Map(), endedHere = new Set(), ASK = 'failure-attribution:failure-attributor'
+  for (const r of rows) {
+    const history = assignmentHistory[keyForAnalysis(s, r)]
+    if (!history) continue
+    attempts.set(r.index, history.ends.length + (history.analysis_refusals?.length ?? 0))
+    if (history.analysis_refusals?.length) told.set(r.index, history.analysis_refusals.at(-1))
+  }
   let noting = Promise.resolve(), blocked = false, startedAny = false
   for (;;) {
     const todo = rows.filter((r) => (attempts.get(r.index) ?? 0) < ANALYSIS_TRIES && !kept.has(r.index) && !endedHere.has(r.index) && !assignmentHistory[keyForAnalysis(s, r)]?.given_up && !g.cp.idempotency[idemKey(s.round_dir, 'note', r.index + ':' + (r.prior.length + 1))])
@@ -492,15 +498,26 @@ async function analyze(g, s, rows) {
         await noting
         return false
       }
-      noteHandBack(result.key, ASK)
-      blocked = false
-      if (typeof answer !== 'object') { told.set(r.index, 'No structured conclusion object was returned'); return true }
       noting = noting.then(async () => {
-        try {
-          const ran = await sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
-          if (ran.code === EX.OK) { kept.add(r.index); g.cp.idempotency[idemKey(s.round_dir, 'note', r.index + ':' + (r.prior.length + 1))] = r.autoid; g.dirty = true }
-          else told.set(r.index, clip(firstLine(ran.output), 600))
-        } catch (error) { told.set(r.index, 'Failed to record conclusion: ' + clip(saidBy(error), 300)) }
+        let refusal
+        if (typeof answer !== 'object') refusal = 'No structured conclusion object was returned'
+        else {
+          try {
+            const ran = await sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
+            if (ran.code === EX.OK) { kept.add(r.index); g.cp.idempotency[idemKey(s.round_dir, 'note', r.index + ':' + (r.prior.length + 1))] = r.autoid; g.dirty = true }
+            else refusal = clip(firstLine(ran.output), 600)
+          } catch (error) { refusal = 'Failed to record conclusion: ' + clip(saidBy(error), 300) }
+        }
+        if (refusal !== undefined) {
+          const recorded = await pipeline('agent-round --state ' + q(ctx.state) + ' --event analysis-refused --result ' + base64(JSON.stringify({
+            label: '失败分析 ' + r.k, key: result.key, reason: refusal, slot: ctx.scopeSlot ?? 1,
+          })), '记录未收下的失败分析 ' + r.k)
+          assignmentHistory[result.key] = recorded.assignment
+          handbackHistory = recorded.handbacks
+          launchHandbacks += 1
+          told.set(r.index, refusal)
+        } else noteHandBack(result.key, ASK)
+        blocked = false
       })
       await noting
       return true

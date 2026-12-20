@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  assignmentKey, endedRows, freshEnds, freshHook, giveUp, handBack, kindOf, pauseOf, pending, permitsRestart, recordEnd, recordWave,
+  assignmentKey, endedRows, freshEnds, freshHook, giveUp, handBack, kindOf, pauseOf, pending, permitsRestart, recordAnalysisRefusal, recordEnd, recordWave,
   shouldBlockStart, shouldBlockStop, structuralEnd, type Assignment, type End,
 } from './agent-ends.ts';
 
@@ -85,4 +85,20 @@ test('the restart guard blocks only a program-bound stop in the current user tur
   assert.equal(shouldBlockStart(state, hook, false), false);
   state.stop = null;
   assert.equal(shouldBlockStart(state, hook, false), false);
+});
+
+test('a returned analysis refused by its note gate counts before or after an interrupted call', () => {
+  const a = { ...assignment, stage: 'analysis' as const, type: 'failure-attribution:failure-attributor' };
+  const state = freshEnds();
+  assert.equal(giveUp(recordAnalysisRefusal(state, a, 'synthetic rejected evidence')), false);
+  const later = recordEnd(state, a, none);
+  assert.equal(giveUp(later), true);
+  assert.deepEqual(later.analysis_refusals, ['synthetic rejected evidence']);
+
+  const restarted = freshEnds();
+  assert.equal(giveUp(recordEnd(restarted, a, none)), false);
+  const refused = recordAnalysisRefusal(restarted, a, 'synthetic rejected evidence');
+  assert.equal(refused.given_up, true);
+  assert.equal(refused.open, false);
+  assert.equal(refused.ends.length, 1);
 });

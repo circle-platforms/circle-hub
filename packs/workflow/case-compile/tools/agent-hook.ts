@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { readEnds, readHook, saveHook } from '../functions/agent-end-files.ts';
+import { readEnds, readHook, returnClaimed, saveHook } from '../functions/agent-end-files.ts';
 import { pending, shouldBlockStart, shouldBlockStop } from '../functions/agent-ends.ts';
 
 const compileName = (value: unknown): boolean => value === 'compile-flow' || value === 'case-compile:compile-flow';
@@ -17,6 +17,7 @@ async function main(): Promise<void> {
     await saveHook(hook);
     return;
   }
+  const claimed = state.returned === 'redispatch' && await returnClaimed(state.returns);
   if (input.hook_event_name === 'Stop') {
     const jobs = Array.isArray(input.background_tasks) ? input.background_tasks : [];
     const running = jobs.some((job: { type?: unknown; name?: unknown; status?: unknown }) => job?.type === 'workflow' &&
@@ -26,16 +27,26 @@ async function main(): Promise<void> {
     await saveHook(hook);
     const rows = pending(state);
     const reason = 'Ending the turn is refused once: /returned in agent-ends.json is redispatch (return ' + state.returns +
-      '; ' + rows.length + ' subagents ended without a result) and no compile-flow job is running. Allowed: a running compile-flow job or /returned null, done or stopped. Start case-compile:compile-flow again with next.args of the last result. If the user asked to pause, say that the compile stays paused and its state is kept.';
+      '; ' + rows.length + ' subagents ended without a result) and no compile-flow job is running. ' +
+      (claimed ? 'The return token was already claimed by a start. Its outcome is unknown. Do not consume it again; report the interrupted start and wait for a user message before starting afresh.' :
+        'Allowed: a running compile-flow job or /returned null, done or stopped. Start case-compile:compile-flow again with next.args of the last result. If the user asked to pause, say that the compile stays paused and its state is kept.');
     process.stdout.write(JSON.stringify({ decision: 'block', reason }) + '\n');
     return;
   }
   if (input.hook_event_name === 'PreToolUse' && input.tool_name === 'workflow' && compileName(input.tool_input?.name)) {
     const stop = [true, 'true', 'yes'].includes(input.tool_input?.args?.stop);
-    if (!shouldBlockStart(state, hook, stop)) return;
-    const reason = 'Starting compile-flow is refused: /returned in agent-ends.json is stopped (kind ' + state.stop!.kind +
-      ') and no user message has come since (user_seq ' + hook.user_seq + ', at the stop ' + state.stop!.user_seq +
-      '). Allowed: a start after a user message, or a call with args.stop true. Tell the user the stop reason in one Chinese line and wait.';
+    const token = input.tool_input?.args?.redispatch;
+    if (!shouldBlockStart(state, hook, stop, token, claimed)) return;
+    const received = token === undefined ? 'missing' : JSON.stringify(token);
+    const reason = state.returned === 'redispatch'
+      ? 'Starting compile-flow is refused: /args/redispatch received ' + received + '. ' +
+        (claimed ? 'Return ' + state.returns + ' was already claimed by a start. Allowed: a new start without redispatch after a user message, or args.stop true.' :
+          'Allowed: token ' + state.returns + ' from next.args, a new start without redispatch after a user message, or args.stop true.')
+      : token !== undefined
+        ? 'Starting compile-flow is refused: /args/redispatch received ' + received + ', and no return is pending. Allowed: omit redispatch for a new start after a user message, or args.stop true.'
+        : 'Starting compile-flow is refused: /returned in agent-ends.json is stopped (kind ' + state.stop!.kind +
+          ') and no user message has come since (user_seq ' + hook.user_seq + ', at the stop ' + state.stop!.user_seq +
+          '). Allowed: a start after a user message, or a call with args.stop true. Tell the user the stop reason in one Chinese line and wait.';
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }) + '\n');
   }
 }
