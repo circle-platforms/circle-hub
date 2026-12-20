@@ -75,12 +75,21 @@ function transitional(result:ValidationResult):boolean{
 
 const sameLate = (a: unknown, b: readonly LateInputRow[] | null): boolean => canonicalize(a ?? null) === canonicalize(b ?? null);
 
-async function resultForObserver(ctx: EngineContext, run: string, submission: string, session: string | null, model: string | null, late: readonly LateInputRow[] | null = null): Promise<ValidationResult | null> {
+/** A stored result the same submission reads instead of a new validation; unread names the result when nobody has read it yet. */
+interface StoredAnswer { body: ValidationResult; unread: string | null }
+
+async function resultForObserver(ctx: EngineContext, run: string, submission: string, session: string | null, model: string | null, late: readonly LateInputRow[] | null = null): Promise<StoredAnswer | null> {
   const store = ctx.deps.records.store;
+  // Results a caller that was still there has read back since they were written, and whether a later validation of this
+  // same submission has been passed over on the way down.
+  const read = new Set<string>();
+  let newer = false;
   for (const action of (await actionsOf(store, run)).reverse()) {
-    if (action.body.action !== 'validate' || !isObject(action.body.detail) || action.body.detail.production === true) continue;
+    if (!isObject(action.body.detail) || action.body.detail.production === true) continue;
     const detail = action.body.detail;
     if (detail.submission !== submission || typeof detail.result !== 'string') continue;
+    if (action.body.action === 'read_back') { if (detail.caller_gone !== true) read.add(detail.result); continue; }
+    if (action.body.action !== 'validate') continue;
     const priorSession = detail.session === null || typeof detail.session === 'string' ? detail.session : undefined;
     const priorModel = detail.model === null || typeof detail.model === 'string' ? detail.model : undefined;
     if (priorSession === undefined || priorModel === undefined || priorSession !== session || priorModel !== model) continue;
@@ -98,8 +107,11 @@ async function resultForObserver(ctx: EngineContext, run: string, submission: st
       ctx.log({traceId:null,run,what:'submit_result',detail:`the stored refusal of submission ${submission} was given by release ${judgedBy??'(none recorded)'}; release ${ctx.release} judges it again`});
       return null;
     }
-    if(transitional(record.body))continue;
-    return record.body;
+    if(!transitional(record.body))return {body:record.body,unread:null};
+    // An unsettled result is worked out again when its submission comes back. The one exception is the newest result of the
+    // submission when nobody has read it: its caller had gone before it was written, and no caller has read it back since.
+    if(!newer&&detail.caller_gone===true&&!read.has(detail.result))return {body:record.body,unread:detail.result};
+    newer=true;
   }
   return null;
 }
@@ -239,7 +251,16 @@ async function submitLocked(ctx: EngineContext, user: Principal, args: Record<st
   const useCached=eligible&&(sessionNow!==null||frozenWorkflow!==undefined&&frozenWorkflow!==null&&frozenWorkflow.requirements.every(t=>t.independent_of===undefined));
   const late = await resolveLateInputs(ctx, run);
   const repeat = !useCached ? null : await resultForObserver(ctx, run.run, received.digest, sessionNow, modelNow, late);
-  if(repeat!==null){const refusal=repeat.acceptance==='accepted'?await groundsAudience(ctx,run,repeat,{recorded:true,submitter:user}):null;return refusal?{call_result:'error',acceptance:'not_accepted',errors:[refusal]}:withDispatch(ctx, run, answerOf(repeat), call.traceId, user);}
+  if(repeat!==null){
+    const refusal=repeat.body.acceptance==='accepted'?await groundsAudience(ctx,run,repeat.body,{recorded:true,submitter:user}):null;
+    // A result nobody had read is read here once: the reading is recorded, and the submission that comes after it is validated
+    // again. One this reader may not have is validated again now.
+    if(repeat.unread===null)return refusal?{call_result:'error',acceptance:'not_accepted',errors:[refusal]}:withDispatch(ctx, run, answerOf(repeat.body), call.traceId, user);
+    if(refusal===null){
+      await putAction(store,{action:'read_back',run:run.run,inputs:[recReference(repeat.unread)],startedAt,endedAt:ctx.now().toISOString(),acceptance:null,codes:[],detail:{submission:received.digest,session:sessionNow,model:modelNow,result:repeat.unread,...(call.signal?.aborted===true?{caller_gone:true}:{})}});
+      return withDispatch(ctx, run, answerOf(repeat.body), call.traceId, user);
+    }
+  }
   const previous=useCached?await resultFor(store,run.run,received.digest):null;
   if (useCached && effective !== null && previous !== null && previous.body.acceptance==='accepted' && !transitional(previous.body) && sameLate(previous.body.locks.late?.inputs, late) && (previous.body.contributions !== undefined || (frozenWorkflow??await ctx.deps.workflows.byDigest(run.pack_digest,run.pack_space))?.workflow.contribution !== undefined)) {const refusal=await groundsAudience(ctx,run,previous.body,{recorded:true,submitter:user});return refusal?{call_result:'error',acceptance:'not_accepted',errors:[refusal]}:withDispatch(ctx, run, answerOf(previous.body), call.traceId, user);}
 
@@ -255,7 +276,7 @@ async function submitLocked(ctx: EngineContext, user: Principal, args: Record<st
       acceptance: input.acceptance,
       result: input.actionResult, errorCode: input.errorCode,
       codes: input.codes,
-      detail: { submission: received.digest, session, model, ...(input.extra?.refusal === 'session_missing' ? {} : {repair: input.repair}), result: input.result, ...(late !== null ? { late } : {}), ...(ctx.release !== null ? { release: ctx.release } : {}), ...(input.extra ?? {}) },
+      detail: { submission: received.digest, session, model, ...(input.extra?.refusal === 'session_missing' ? {} : {repair: input.repair}), result: input.result, ...(late !== null ? { late } : {}), ...(ctx.release !== null ? { release: ctx.release } : {}), ...(input.extra ?? {}), ...(call.signal?.aborted === true ? { caller_gone: true } : {}) },
       submissionRecord: record.digest,
     });
 
