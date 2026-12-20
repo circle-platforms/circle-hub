@@ -16,7 +16,7 @@
 | `foundation/circle` | Circle **1.0.4** 源基线，冻结 | `references/README.md` 的来源记录 | 只是源码参考，不装、不跑它的安装器；不是 hub 的运行依赖 |
 | circle-packs | 见其 CHANGELOG | circle-packs 仓库 | 存放已退役服务器用的包（`modules.json`、`product-line/1`、`hub-*/1`），重建后的 Hub 不读取它们；第一个里程碑不改这个仓库 |
 | 执行器网关 | **0.6.12**，已发布 | compile-excel-server 的发布记录、绑定的执行器规则与文档 | 设备编号维持原值，主机编号随设备数量，网关支持主机名查询，并按明确的只读选项检查主机命令。测试环境中实际运行的程序版本由登记与预检确认，本轮目标环境在 Excel 交付后再升级（决定 368） |
-| 编译及依赖包 | `automation-platform` 1.3.2、`case-compile` 3.37.2、`command-tools` 1.2.2、`recompose` 1.5.6、`recompose-authority` 与 `recompose-adjudication` 1.2.3、`test-bed` 1.5.1 | [CHANGELOG](https://github.com/circle-platforms/circle-hub/blob/main/CHANGELOG.md)、各包的发布清单 | 本轮集成候选的目标版本，发布时以清单为准。共 44 个包内容有变更或依赖版本需同步 |
+| 编译及依赖包 | `automation-platform` 1.3.2、`case-compile` 3.37.3、`command-tools` 1.2.2、`recompose` 1.5.6、`recompose-authority` 与 `recompose-adjudication` 1.2.3、`test-bed` 1.5.1 | [CHANGELOG](https://github.com/circle-platforms/circle-hub/blob/main/CHANGELOG.md)、各包的发布清单 | 本轮集成候选的目标版本，发布时以清单为准。共 44 个包内容有变更或依赖版本需同步 |
 | 会话回放 | Circle Harness **1.17.0、1.22.0、1.25.0、1.26.0** | `scripts/real/replay`、冻结的历史资料及回放报告 | 匹配记录版本及候选版本的回放结果分别记录。真实设备结果仍用测试执行记录验证（决定 387） |
 
 ## 包函数的隔离

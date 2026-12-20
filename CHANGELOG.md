@@ -42,7 +42,7 @@ The release plan raises 44 changed packs above their previously used versions. R
 - Product: `famx` 1.7.55.
 - System: `agile-platform` 1.2.7, `automation-platform` 1.3.2, `manual-store` 1.0.9, `openkm` 1.1.1, `plm` 1.3.14, `svn` 1.2.2.
 - Skill: `adoc-format` 1.0.4, `case-fidelity` 1.1.1, `command-tools` 1.2.2, `docx-format` 1.0.1, `failure-attribution` 1.0.7, `html-format` 1.0.26, `hub-doc` 1.2.12, `hub-observability` 1.0.2, `jev-judge` 1.0.4, `judge-tools` 1.0.4, `mindmap-format` 1.0.31, `plumb` 1.0.8, `runner-workbook` 1.1.1, `workbook-format` 1.0.27, `write-agent-messages` 1.0.3, `xml-format` 1.0.27.
-- Workflow: `bed-install` 1.0.9, `recompose-adjudication` 1.2.3, `recompose-authority` 1.2.3, `case-compile` 3.37.2, `recompose` 1.5.6, `case-location` 1.4.17, `case-review-report` 2.0.15, `case-review-verify` 1.1.18, `case-review` 1.1.33, `criterion-review` 1.0.8, `defect-to-case` 1.6.30, `knowledge-contribution` 1.3.28, `knowledge-flow` 1.1.2, `maintenance-sweep` 1.8.18, `quality-board` 2.0.16, `regression-scope` 1.8.17, `source-read` 0.1.13, `story-traceability` 1.0.23, `template-gap` 1.2.28, `test-bed` 1.5.1, `traceability` 1.0.17.
+- Workflow: `bed-install` 1.0.9, `recompose-adjudication` 1.2.3, `recompose-authority` 1.2.3, `case-compile` 3.37.3, `recompose` 1.5.6, `case-location` 1.4.17, `case-review-report` 2.0.15, `case-review-verify` 1.1.18, `case-review` 1.1.33, `criterion-review` 1.0.8, `defect-to-case` 1.6.30, `knowledge-contribution` 1.3.28, `knowledge-flow` 1.1.2, `maintenance-sweep` 1.8.18, `quality-board` 2.0.16, `regression-scope` 1.8.17, `source-read` 0.1.13, `story-traceability` 1.0.23, `template-gap` 1.2.28, `test-bed` 1.5.1, `traceability` 1.0.17.
 
 ## 0.5.35 - 2026-12-20
 
