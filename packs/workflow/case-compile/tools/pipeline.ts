@@ -43,6 +43,7 @@ import { chooseSiblings, neededShapes, planCommandLines, siblingNote, type Sibli
 import { deviceReadNote, HOST_ENV_PROBE_LINE, HOST_READS_DIRECTORY, hostReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY } from '../functions/device-read-lines.ts';
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { confirmedUnsupported, markedUnsupported } from '../functions/unsupported.ts';
+import { recordedSessionSyntaxRejected } from '../functions/session-rejections.ts';
 import { AttributionCallError, CLOSING, culprits, deviceOutputs, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, type CaseNote } from '../functions/delivery.ts';
 import { COMPILE_DIRECTORIES, ROUND_PREFIXES, SET_ASIDE_PREFIX, judgedPlanRun, position, roundDirectories, roundUnsentBatches, rowsOfRound, judgeRefusedStop, JEV_KEY_STOP, JEV_KEY_LOCAL_STOP, PLUMB_REFUSED_STOP } from '../functions/round-position.ts';
 import { SCOPES, FINAL_DELIVERY, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
@@ -1569,7 +1570,9 @@ async function confirmedUnsupportedCases(state: PipelineState, failed: readonly 
       const read = readNotesForModel(JSON.parse(await readFile(join(notesDir, `${c.plan.index}.json`), 'utf8')), [c.autoid]);
       if (read.round === round && read.cases[c.autoid]?.round === round) note = read.cases[c.autoid];
     } catch { /* no accepted note of this round for the case */ }
-    if (confirmedUnsupported({ record, verdict: String(found.row.verdict), ran: !found.row.not_executed, note, deviceTexts: await deviceOutputs(found.dir, c.autoid) })) stopped.push(c);
+    const deviceTexts = await deviceOutputs(found.dir, c.autoid);
+    const syntaxRejected = recordedSessionSyntaxRejected(found.row, deviceTexts.length);
+    if (confirmedUnsupported({ record, verdict: String(found.row.verdict), ran: !found.row.not_executed, note, deviceTexts, syntaxRejected })) stopped.push(c);
   }
   return stopped;
 }

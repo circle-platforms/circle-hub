@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ATTRIBUTION } from './generated/vocabulary.ts';
 import type { CaseNote } from './generated/skills/failure-attribution/attribution/index.ts';
+import { hostDevices, sessionSyntaxRejected } from './session-rejections.ts';
 import { confirmedUnsupported, markedUnsupported, statedUnsupported, unsupportedRows, type UnsupportedCase } from './unsupported.ts';
 
 // A case the specification says is unsupported (the owner's answer of 2026-12-20, item 8). The mark is a field of the recomposition record,
@@ -36,6 +37,20 @@ test('what the marked rows say is kept for a report, once each, whatever its wor
 
 test('the device confirms what the specification says when the case ran and failed and the analysis attributes it to the target with evidence of the device output', () => {
   assert.equal(confirmedUnsupported(base()), true);
+});
+
+test('a host traceback does not overrule the device sessions that establish the refusal', () => {
+  const traceback = 'host# python3 probe.py\n  File "probe.py", line 1\n    misspelled source\n    ^\nSyntaxError: invalid syntax';
+  const profile = Buffer.from(JSON.stringify({ hosts: [{ device: 'host' }] }));
+  const hosts = hostDevices(profile);
+  const sessions = [{ name: 'host.txt', text: traceback }, { name: 'device.txt', text: REFUSAL }];
+  const syntaxRejected = sessionSyntaxRejected(sessions, hosts);
+  assert.equal(syntaxRejected, false);
+  const deviceTexts = sessions.map(s => s.text);
+  assert.equal(confirmedUnsupported(base({ deviceTexts, syntaxRejected })), true);
+  assert.equal(confirmedUnsupported(base({ deviceTexts })), false, 'older callers retain the text check');
+  const rejected = sessionSyntaxRejected([...sessions, { name: 'other-device.txt', text: 'device#widget health intervall 10\n                  ^' }], hosts);
+  assert.equal(confirmedUnsupported(base({ deviceTexts, syntaxRejected: rejected })), false);
 });
 
 test('each registered condition is needed', () => {

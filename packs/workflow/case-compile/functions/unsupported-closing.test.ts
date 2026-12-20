@@ -38,6 +38,14 @@ test('without the mark, the cause, the failure or an evidence that stands, the c
   assert.equal(plain(outcome(), notes(), ['APV(config)#widget health intervall 10\n                    ^\n' + DEVICE]), undefined, 'a command the device refused with a caret');
 });
 
+test('the delivery uses the session classification and retains the failed verdict', () => {
+  const texts = { c1: [DEVICE, 'host# python3 probe.py\n    misspelled source\n    ^'] };
+  const record = new Map([['c1', marked]]);
+  const rejected = (syntaxRejected: boolean) => closeFailed([outcome()], notes(), { c1: 1 }, {}, texts, undefined, record, new Map([['c1', syntaxRejected]])).cases[0];
+  assert.deepEqual([rejected(false).closing, rejected(false).status, caseDisposition(rejected(false))], ['unsupported', 'failed', 'rejected']);
+  assert.equal(rejected(true).closing, undefined);
+});
+
 test('the report states the fact with the device words and the recorded statement, as a model judgment', () => {
   const closed = close(outcome(), notes()).cases[0], given = notes(), input = reportOf(closed, given);
   const text = caseConclusion(input, closed);

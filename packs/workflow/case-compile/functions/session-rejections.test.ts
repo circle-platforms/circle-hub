@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { hostDevices, isHostSession, sessionRejections } from './session-rejections.ts';
+import { hostDevices, isHostSession, recordedSessionSyntaxRejected, sessionRejections, sessionSyntaxRejected } from './session-rejections.ts';
 
 // The recorded misreadings (2026-11-18, 11-19 and 2026-12-20, three of the 65 cases with a listed rejection): a host's shell printed a Python
 // traceback, which names the source line and puts a caret under it, and the line was listed as a command the device refused. Names, paths and
@@ -31,4 +31,18 @@ test('the session of a host carries the name of its device, whatever the case of
   assert.ok(!isHostSession('seat_192.0.2.10.txt', hosts));
   assert.ok(!isHostSession('server1.txt.bak', hosts), 'only the whole name of a session file');
   assert.deepEqual([...hostDevices(profile([{ object: 'x', method: 'cmd' }, 'server', { device: '' }, { device: 7 }]))], [], 'a row without a device name registers nothing');
+});
+
+test('a negative session classification is known only when the named sessions were read', () => {
+  const hosts = hostDevices(profile(HOSTS));
+  const host = { name: 'server1.txt', text: TRACEBACK }, device = { name: 'seat.txt', text: 'seat#show widget\nready\nseat#' };
+  assert.equal(sessionSyntaxRejected([host, device], hosts), false);
+  assert.equal(sessionSyntaxRejected([host, { ...device, text: null }], hosts), undefined);
+  assert.equal(sessionSyntaxRejected([host, { ...device, text: DEVICE }, { name: 'other-device.txt', text: null }], hosts), true);
+  const row = { sessions: { 'server1.txt': 'server1.txt', 'seat.txt': 'seat.txt' }, syntax_rejected: [], log: 'log.txt' };
+  assert.equal(recordedSessionSyntaxRejected(row, 3), false);
+  assert.equal(recordedSessionSyntaxRejected(row, 2), undefined);
+  assert.equal(recordedSessionSyntaxRejected({ ...row, syntax_rejected: undefined }, 3), undefined);
+  assert.equal(recordedSessionSyntaxRejected({ ...row, sessions: { 'server1.txt': 'server1.txt', 'seat.txt': null } }, 2), undefined);
+  assert.equal(recordedSessionSyntaxRejected({ ...row, syntax_rejected: [{ command: 'widget sync' }] }, 2), true);
 });
