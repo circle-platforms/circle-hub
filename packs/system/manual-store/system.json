@@ -47,7 +47,7 @@
         }
       },
       "response": "text",
-      "max_bytes": 33554432,
+      "max_bytes": 134217728,
       "timeout_ms": 120000,
       "read": true,
       "description": "读一个文件（Markdown 等文本）"

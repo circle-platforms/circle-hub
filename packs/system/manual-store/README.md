@@ -18,7 +18,7 @@ entry therefore never fails the whole read (the connectors refuse
 an off-origin link with `ORIGIN_REFUSED`, which ends a read).
 
 Profile: role `manual-store`, auth `none`, routes `list` (`PROPFIND /{dir*}/` with `Depth: 1`, xml@1) and `file`
-(`GET /{path*}`, text up to 32 MiB); no write route. No product name is written in the pack: folder and file names come
+(`GET /{path*}`, text up to 128 MiB); no write route. No product name is written in the pack: folder and file names come
 from the resource settings. The synthetic store in `tests/fixtures/manual-store` holds an invented feature whose two spec
 files the fixtures name (`SPEC_SEARCH_FILES`) so a test can assert that a listing holds them and the distractors that share
 some of their terms alike: the terms decide nothing.
