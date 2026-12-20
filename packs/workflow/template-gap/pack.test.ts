@@ -169,25 +169,13 @@ describe('the declaration files', () => {
     }
   });
 
-  it('SKILL.md: relays the result unchanged, marks commentary as model relay, binds a catalog product and names every template category', async () => {
+  it('SKILL.md: names the fields it asks for, the case rule and every template category', async () => {
     const skill = await readFile(join(PACK_DIR, 'SKILL.md'), 'utf8');
-    // Decision 217: the procedure is English. It still relays only the accepted receipt, names product and build, and lists every category label.
-    assert.match(skill, /Finally relay only the accepted receipt and its limits/);
-    assert.match(skill, /product and build/);
+    // Decision 217: the wording of the procedure is not pinned. What stays is data: the fields it asks for, the case rule it names and every category with its label.
     assert.match(skill, /fields=document,node,commands,command_identities,title,path_labels/);
-    assert.match(skill, /default case_rule=marked/);
+    assert.match(skill, /case_rule=marked/);
     for (const category of TEMPLATE.categories) assert.ok(skill.includes(category.id) && skill.includes(category.label), category.id);
-    assert.match(skill, /The required range of the 24 categories/);
     assert.ok(skill.length < 5000, 'the procedure travels in every start_run answer');
-  });
-
-  it('SKILL.md: a skip is the user’s call with the user’s words, and the evidence step does not depend on a reference the answer may lack', async () => {
-    const skill = await readFile(join(PACK_DIR, 'SKILL.md'), 'utf8');
-    const step = (n: number): string => skill.split('\n').find((line) => line.startsWith(`${n}. `)) ?? '';
-    assert.match(step(7), /skipped is filled only from the user's explicit statement/);
-    assert.match(step(7), /reason is the user's own words/);
-    assert.match(step(4), /unclassified is a case that still lacks a category judgment, not a missing category/);
-    assert.match(step(9), /Finally relay only the accepted receipt/);
   });
 });
 

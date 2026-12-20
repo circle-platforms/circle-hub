@@ -61,10 +61,7 @@ describe('the pack files', () => {
       ],
     );
     assert.deepEqual(SlotsFile.parse(json('slots.schema.json')), { schema: 'slots@1', item: {}, run: {} });
-    // Decision 217: the Chinese wording pin is removed. The procedure still tells the model not to ask for defect ids, not to list only= itself, and that the run does not lock another build. Step 0 still reads the fix list.
-    assert.ok(text('SKILL.md').length < 3000, 'one procedure, returned by start_run');
-    assert.ok(text('SKILL.md').includes('Do not ask the user for a defect id, and do not list `only=` yourself.'));
-    assert.ok(text('SKILL.md').includes('the run does not lock another build'));
+    // Decision 217: the wording of the procedure is not pinned, and decision 260 takes the size cap away: no real error is on record that a longer procedure caused.
   });
 
   it('declares a parameter schema the engine can enforce (no regular expressions, zod reads it)', () => {

@@ -17,10 +17,10 @@ test('restore guards are derived from the locked recipe without mutating the aut
   const restored = valid.executions.find(row => row.method === 'restore_checked');
   assert.equal(restored?.keywords.root, input.fields.command_catalog.root);
   assert.deepEqual(input.slots, before);
-  for (const changed of [{manifest_sha256: '0'.repeat(64)}, {command_catalog: undefined}]) {
+  for (const [changed, rule] of [[{manifest_sha256: '0'.repeat(64)}, 'step'], [{command_catalog: undefined}, 'restore']] as const) {
     const result = readWorkbook(model, {...input, fields: {...input.fields, ...changed}});
     assert.ok(!result.ok);
-    assert.ok(result.problems.some(problem => problem.rule === 'step' || problem.rule === 'restore'));
+    assert.ok(result.problems.some(problem => problem.rule === rule), `${Object.keys(changed)[0]}: ${JSON.stringify(result.problems.map(problem => problem.rule))}`);
   }
 });
 for(const corruption of ['expected-register','actual-register','captured-twice','operator','restore-target','unknown-input'])test('independent row reading rejects '+corruption,()=>{
