@@ -67,7 +67,7 @@ test('a range that ends past the export is cut at its end, and one without an en
 test('a range that is not one range inside the export is 416 with the length of the export, and nothing that a client could take for a piece', () => {
   const refused = [
     `bytes=${exported.length}-`, `bytes=${exported.length + 100}-${exported.length + 200}`, `bytes=${'9'.repeat(40)}-`,
-    'bytes=5-4', 'bytes=-10', 'bytes=0-1,5-9', 'bytes=0-1, 5-9', 'items=0-9', 'bytes=', 'bytes=-', 'bytes=a-b', 'bytes=0--1', 'bytes 0-9', '',
+    'bytes=5-4', 'bytes=-10', 'bytes=0-1,5-9', 'bytes=0-1, 5-9', 'items=0-9', 'xbytes=0-9', 'bytes=', 'bytes=-', 'bytes=a-b', 'bytes=0--1', 'bytes 0-9', '',
   ];
   for (const range of refused) {
     const reply = exportRange(exported, range);
