@@ -576,8 +576,8 @@ const EDGES = {
   load_position: { need_open: 'open_compile', need_init: 'download_and_init', route: 'route_round', inputs_changed: 'set_aside', pack_changed: 'renew' },
   set_aside: NEXT_SELF, renew: NEXT_SELF,
   open_compile: { opened: 'load_position' }, download_and_init: { initialized: 'load_position' },
-  route_round: { write_cases: 'write_cases', retry_stopped: 'retry_stopped', reopen_stopped: 'reopen_stopped', reopen_refused: 'reopen_refused', merge_step: 'merge_step', wait_returns: 'wait_returns', residue_check: 'residue_check', handle_unsent: 'handle_unsent', relaunch_resubmit: 'relaunch_resubmit', analyze_and_rework: 'analyze_and_rework', deliver: 'deliver' },
-  write_cases: NEXT_SELF, retry_stopped: NEXT_SELF, reopen_stopped: NEXT_SELF, reopen_refused: NEXT_SELF, merge_step: NEXT_SELF, wait_returns: NEXT_SELF, residue_check: NEXT_SELF, handle_unsent: NEXT_SELF, relaunch_resubmit: NEXT_SELF, analyze_and_rework: NEXT_SELF, deliver: {},
+  route_round: { write_cases: 'write_cases', retry_judge: 'retry_judge', retry_stopped: 'retry_stopped', reopen_stopped: 'reopen_stopped', reopen_refused: 'reopen_refused', merge_step: 'merge_step', wait_returns: 'wait_returns', residue_check: 'residue_check', handle_unsent: 'handle_unsent', relaunch_resubmit: 'relaunch_resubmit', analyze_and_rework: 'analyze_and_rework', deliver: 'deliver' },
+  write_cases: NEXT_SELF, retry_judge: NEXT_SELF, retry_stopped: NEXT_SELF, reopen_stopped: NEXT_SELF, reopen_refused: NEXT_SELF, merge_step: NEXT_SELF, wait_returns: NEXT_SELF, residue_check: NEXT_SELF, handle_unsent: NEXT_SELF, relaunch_resubmit: NEXT_SELF, analyze_and_rework: NEXT_SELF, deliver: {},
 }
 
 const setAsideWords = () => 'set-aside --state ' + q(ctx.state) + ' --open ' + q(ctx.open) + ' --recompose-run ' + q(RECOMPOSE_DIR) + ' --plan-run ' + q(PLAN_DIR)
@@ -599,7 +599,7 @@ async function inputsNow() {
 async function compile() {
   if (ctx.stop) return stopCompile()
   phase('创建运行')
-  const state = { pos: null, cp: null, cpSynced: false, dirty: false, lastMark: '', lastUnsent: null, inputsAsked: false, changed: [] }
+  const state = { pos: null, cp: null, cpSynced: false, dirty: false, lastMark: '', lastUnsent: null, inputsAsked: false, changed: [], retryJudge: [] }
   const nodes = {
     async load_position(g) {
       g.pos = await readPosition()
@@ -623,6 +623,7 @@ async function compile() {
       }
       if (!g.pos.state) return { event: 'need_init' }
       const s = g.pos.state
+      if (first) g.retryJudge = s.stopped.filter(r => r.kind === 'judge_refused').map(r => r.k)
       const mark = JSON.stringify([s.plan_run, s.counts, s.merge, s.returns, s.volume, s.notes, s.stopped, g.cp.relaunch_resubmits, g.cp.stopped_unsent, Object.keys(g.cp.idempotency).filter((k) => k.includes(':residue_check:'))])
       if (mark === g.lastMark) throw failure(WORD.unavailable, '上一步没有让状态往前走', '请维护者看一眼状态文件（' + ctx.state + '）；' + again)
       g.lastMark = mark; return { event: 'route' }
@@ -654,7 +655,14 @@ async function compile() {
     },
     async route_round(g) {
       const s = g.pos.state
+      if (g.retryJudge.length) return { event: 'retry_judge' }
       if (s.counts.unfinished > 0) return { event: 'write_cases' }
+      const refusedJudge = s.stopped.find(r => r.kind === 'judge_refused')
+      if (refusedJudge) {
+        // The judge's refusal is a failed call, independent of the plan. A later launch tries the gates of the kept plan again.
+        await saveCheckpoint(g.cp); g.dirty = false
+        throw failure(WORD.denied, refusedJudge.reason, '修复判定服务的配置后' + again)
+      }
       if (s.stopped.some((r) => !r.retried)) return { event: 'retry_stopped' }
       if (s.stopped.length) return { event: 'reopen_stopped' }
       if (s.counts.ready === 0) return { event: 'deliver' }
@@ -669,6 +677,11 @@ async function compile() {
       return { event: s.returns.all_passed || s.volume?.result ? 'deliver' : 'analyze_and_rework' }
     },
     async write_cases(g) { await writeLoop(g.pos.state.judge); return { event: 'next' } },
+    async retry_judge(g) {
+      for (const k of g.retryJudge) await pipeline('retry --state ' + q(ctx.state) + ' --case ' + q(k) + ' --note ' + q('Retry the gates on relaunch with the kept plan.'), '重试判定 ' + k)
+      g.retryJudge = []
+      return { event: 'next' }
+    },
     async retry_stopped(g) { for (const r of g.pos.state.stopped.filter((x) => !x.retried)) await pipeline('retry --state ' + q(ctx.state) + ' --case ' + q(r.k) + ' --note ' + q(RETRY_NOTE), '重做 ' + r.k); return { event: 'next' } },
     async reopen_stopped(g) { const s = g.pos.state; await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open), '排除停下的用例，新建运行', s.judge); return { event: 'next' } },
     async reopen_refused(g) { const s = g.pos.state; if (!g.cp.counted_refusals.includes(s.merge.refused)) await countRefusal(g, s.merge.refused, s.merge.refused, s.merge.batch); await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --refused ' + q(s.merge.refused), '合并被拒，新建运行', s.judge); return { event: 'next' } },

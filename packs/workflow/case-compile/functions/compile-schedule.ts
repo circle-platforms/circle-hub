@@ -8,8 +8,8 @@
 //   delivery-final/                                                            the delivery over all scopes (the final step; its answer is kept in the index)
 // The index is written whole, through a temporary file and a rename, so a launch killed on the way leaves the old one or the new one.
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { constants, existsSync } from 'node:fs';
+import { mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, join, normalize } from 'node:path';
 import { refuse, scopeWords, type Cut, type Scope, type ScopeFile, type Skipped } from './compile-scopes.ts';
 import { REPORT_FILES, STATUS, type Status } from './delivery.ts';
@@ -249,7 +249,22 @@ async function readReceipt(row: Entry): Promise<ReceiptCase[]> {
   const path = join(row.delivery!, REPORT_FILES.summary), bytes = await readFile(path);
   // The digest was noted when the delivery was made (finish-scope takes it from the answer of assemble-delivery). A delivery.json that differs now is not the one the scope's result was counted from.
   if (sha256(bytes) !== row.sha256) failCall('invalid_parameters', `${path} 的摘要与交付时记下的摘要不同`, '用这个编译范围做完的交付目录重试', { path });
-  return receiptCases(row.cases, JSON.parse(bytes.toString('utf8')), path);
+  const value: unknown = JSON.parse(bytes.toString('utf8'));
+  const cases = receiptCases(row.cases, value, path);
+  // 56b580e921: a delivered workbook was changed and a repeat of position counted it as delivered. The file and dispatch it is
+  // bound to are checked here, as in the old scope reader. The final tool independently verifies the same tuple against the Hub.
+  const { readScopeReceipt } = await import('./scope-delivery.ts');
+  const receipt = readScopeReceipt(value, { scope: row.slot + 1, directory: '', delivery: row.delivery! });
+  for (const part of receipt.parts) {
+    const dispatched = receipt.dispatches.some(d => d.run === part.run && d.job === part.job && d.plan_run === part.plan_run && d.sha256 === part.sha256 && same(d.items, part.items));
+    if (!dispatched) failCall('invalid_parameters', `${path} 里的自动化用例 Excel 与执行记录对不上`, '用这个编译范围做完的交付目录重试', { path });
+    const file = await open(part.path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      if (!(await file.stat()).isFile() || sha256(await file.readFile()) !== part.sha256)
+        failCall('invalid_parameters', `${part.path} 的摘要与交付时记下的摘要不同`, '用这个编译范围做完的交付目录重试', { path: part.path });
+    } finally { await file.close(); }
+  }
+  return cases;
 }
 
 /**

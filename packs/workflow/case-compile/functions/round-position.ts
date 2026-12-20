@@ -32,10 +32,19 @@ export const ROUND_PREFIXES = [PLANS_PREFIX, MERGE_PREFIX, RETURNS_PREFIX, 'rewo
 /** Where a compile that is no longer gone on with is kept, numbered from 1. */
 export const SET_ASIDE_PREFIX = 'previous-compile-';
 
+/** Stops of gates in states saved before the stop kind was recorded. Only the reader of an old state interprets these former heads. */
+export const JEV_KEY_STOP = 'Jev 没有接受密钥，计划没有改：';
+export const JEV_KEY_LOCAL_STOP = 'Jev 密钥没有通过本地检查，没有发出任何请求，计划没有改：';
+export const PLUMB_REFUSED_STOP = 'Plumb 没有接受这次调用，计划没有改：';
+export function judgeRefusedStop(c: { stop_kind?: 'judge_refused'; stopped?: string }): boolean {
+  if (c.stop_kind !== undefined) return c.stop_kind === 'judge_refused';
+  return [JEV_KEY_STOP, JEV_KEY_LOCAL_STOP, PLUMB_REFUSED_STOP].some(head => c.stopped?.startsWith(head));
+}
+
 /** What this module reads of a pipeline state; the types of tools/pipeline.ts satisfy it. */
 export interface CaseView {
   k: string; autoid: string; title: string; plan: { index: string; item: string }; stage: string;
-  stopped?: string; excluded?: string; retried?: string; run_index?: string; device_rounds?: number; review?: string[];
+  stopped?: string; stop_kind?: 'judge_refused'; excluded?: string; retried?: string; run_index?: string; device_rounds?: number; review?: string[];
   prior?: Array<{ plans: string; returns: string; notes?: string }>;
 }
 export interface StateView {
@@ -70,7 +79,7 @@ export interface Position {
     volume: { n: number; result?: 'passed' | 'failed' } | null;
     counts: { cases: number; in_play: number; ready: number; stopped: number; excluded: number; unfinished: number };
     device_rounds: number;
-    stopped: Array<{ k: string; autoid: string; reason: string; retried: boolean }>;
+    stopped: Array<{ k: string; autoid: string; reason: string; retried: boolean; kind?: 'judge_refused' }>;
     /** The registered causes of a failure with their labels: the hand-back of a failure analysis takes one of these codes. */
     attribution_codes: Array<{ code: string; label: string }>;
     /** The cases that are out of the compile, with the reason each was left out. */
@@ -445,7 +454,7 @@ export async function position(input: { state: string; open: string; recomposeDi
       volume: state.volume ? { ...state.volume } : null,
       counts: { cases: state.cases.length, in_play: inPlay.length, ready: count('ready'), stopped: count('stopped'), excluded: count('excluded'), unfinished: state.cases.filter((c) => RUNNING.has(c.stage)).length },
       device_rounds: Math.max(0, ...state.cases.map((c) => c.device_rounds ?? 0)),
-      stopped: state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ k: c.k, autoid: c.autoid, reason: c.stopped ?? '', retried: c.retried === state.plan_run })),
+      stopped: state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ k: c.k, autoid: c.autoid, reason: c.stopped ?? '', retried: c.retried === state.plan_run, ...(judgeRefusedStop(c) ? { kind: 'judge_refused' as const } : {}) })),
       attribution_codes: ATTRIBUTION.map((code) => ({ code, label: labelOf('attribution', code) })),
       excluded: state.cases.filter((c) => c.stage === 'excluded').map((c) => ({ autoid: c.autoid, title: c.title, reason: c.excluded ?? '' })),
       reviewed: inPlay.filter((c) => c.review?.length).map((c) => ({ autoid: c.autoid, notes: c.review! })),

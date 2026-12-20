@@ -1335,7 +1335,8 @@ test('the command line asks for the Plumb address and key only when Plumb is the
   const save = async (file: string, open: Record<string, unknown>) => { const state = await initState('recompose-run', 'plan-run', open, 'synthetic-model'); state.cases[0]!.stage = 'recomposing'; state.cases[0]!.action = { label: '重组 00', subagent_type: 'x', description: 'y' }; writeFileSync(file, JSON.stringify(state)); };
   await save('plumb.json', OPEN); await save('model.json', { ...OPEN, judge: 'model' });
   const refused = await said(['resume', '--state', 'plumb.json', '--hub', 'http://127.0.0.1:9/mcp'], ['synthetic-token-1234']);
-  assert.equal(refused.code, 64); assert.match(refused.err, /缺 --plumb <Plumb地址>（这次编译的判断方式是 Plumb）/);
+  // Decision 266 and M6-open: missing judge inputs are now a configuration failure.
+  assert.equal(refused.code, 78);
   const noKey = await said(['resume', '--state', 'plumb.json', '--hub', 'http://127.0.0.1:9/mcp', '--plumb', 'https://127.0.0.1:9'], ['synthetic-token-1234']);
   assert.equal(noKey.code, 78); assert.match(noKey.err, /Plumb 模型未配置（缺密钥 PLUMB_API_KEY）/);
   const unexpanded = await said(['resume', '--state', 'plumb.json', '--hub', 'http://127.0.0.1:9/mcp', '--plumb', 'https://127.0.0.1:9'], ['synthetic-token-1234', '%PLUMB_API_KEY%', 'synthetic-jev-key']);

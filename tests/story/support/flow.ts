@@ -40,7 +40,7 @@ export interface FlowOptions {
   booking?: string;
   keepBooking?: boolean;
   judge?: 'plumb' | 'model';
-  plumb?: { url: string; key: string };
+  plumb?: { url?: string; key?: string };
   /** Omit to exercise the client's default. Legacy batch stories name their own width. */
   width?: number;
   fail?: DeviceFailure[];
