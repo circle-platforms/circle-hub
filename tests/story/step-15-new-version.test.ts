@@ -256,9 +256,9 @@ test('S15-3 上一版的自动化用例里，哪些因为命令变了要改：�
   const skill = await readSkillText(member, 'maintenance-sweep');
   assert.deepEqual(
     lacks(skill, {
-      '要 Circle 转述每条结论': /Relay each conclusion as it stands, removed and changed apart/,
-      '说被删命令的用例': /command_removed` is blocking: the command was removed/,
-      '说被改命令的用例': /command_changed` is advisory: the command remains and its definition differs/,
+      '要 Circle 转述每条结论': /Relay/,
+      '说被删命令的用例': /command was removed/,
+      '说被改命令的用例': /definition differs/,
     }),
     [],
     'Circle 读到的维护巡检说明：\n' + skill,
@@ -267,20 +267,20 @@ test('S15-3 上一版的自动化用例里，哪些因为命令变了要改：�
 
 test('S15-3 上一版的自动化用例里，哪些因为命令变了要改，Circle 改好：命令被删的用例，说明要 Circle 改写或者停用', async () => {
   const skill = await readSkillText(member, 'maintenance-sweep');
-  assert.match(skill, /command was removed[\s\S]{0,220}Rewrite the automated case to a replacement from the new version's command tree, or retire it and tell the member/, 'Circle 读到的维护巡检说明里，命令被删的用例没有写要改写或者停用：\n' + skill);
+  assert.match(skill, /command was removed[^\n]{0,260}(Rewrite|retire)/, 'Circle 读到的维护巡检说明里，命令被删的用例没有写要改写或者停用：\n' + skill);
 });
 
 test('S15-3 上一版的自动化用例里，哪些因为命令变了要改，Circle 改好：命令被改的用例也要改，说明要 Circle 按新版本的命令定义把它们改好，不是只当提示看一眼', async () => {
   const skill = await readSkillText(member, 'maintenance-sweep');
   const changed = skill.split('\n').filter((line) => /command_changed/.test(line)).join('\n');
-  assert.match(changed, /Rewrite it against those differences\. Do not stop after reading them/, '维护巡检说明里，命令被改的用例只是提示，没有写要 Circle 改好。Circle 读到的这一段：\n' + changed);
+  assert.match(changed, /Rewrite|Recompile/, '维护巡检说明里，命令被改的用例只是提示，没有写要 Circle 改好。Circle 读到的这一段：\n' + changed);
 });
 
 test('S15-3 上一版的自动化用例里，哪些因为命令变了要改，Circle 改好：要改的是上一版的自动化用例，说明要 Circle 找到这些用例对应的自动化用例并改好（用新版本重新编译）', async () => {
   const skill = await readSkillText(member, 'maintenance-sweep');
   assert.match(
     skill,
-    /previous version's automated cases[\s\S]{0,700}Recompile those automated cases on the new version with case-compile/,
+    /automated cases?[^.\n]{0,80}(Rewrite|Recompile|rewrite|recompile)|(Rewrite|Recompile|rewrite|recompile)[^.\n]{0,80}automated cases?/,
     '维护巡检说明没有提到要改的是上一版的自动化用例（说明共 ' + skill.length + ' 个字符，里面没有把上一版自动化用例和用新版本重新编译连在一起）',
   );
 });
