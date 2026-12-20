@@ -1799,7 +1799,7 @@ export class AutomationPlatformStore {
       return {
         ok: false,
         code: done.code ?? 'occupied',
-        text: ended.length > 0 ? `已释放当前账户名下的地址 ${named}。${done.message}` : done.message,
+        text: ended.length > 0 ? `${done.message}（已释放的地址：${named}）` : done.message,
         ...(ended.length > 0 ? { data: { released_addresses: ended } } : {}),
       };
     }

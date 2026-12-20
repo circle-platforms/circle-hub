@@ -32,6 +32,7 @@ import { UnauthorizedError, type OAuthClientProvider } from '@modelcontextprotoc
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
+import { labelOf } from '../../contracts/generated/vocabulary.ts';
 import { KnowledgeSyncDiscovery } from '../../contracts/src/sync.ts';
 import { addSyntheticExecutor } from '../../hub/dispatch/testing/credentials.ts';
 import { definition as bookingExecutorDefinition } from '../../hub/dispatch/testing/definition.ts';
@@ -593,6 +594,7 @@ describe('scenario 64: the Hub brings up the automation environment component by
     try {
       const stopped = await (await door(COMPONENT, owner)).call('bed/release', { bed_id: 'bed-env' });
       assert.equal(stopped.isError, true, stopped.text);
+      assert.ok(stopped.text.startsWith(labelOf('call_error_category', stopped.data.code)), 'a refusal begins with the word of its category, whatever else it says: ' + stopped.text);
       assert.deepEqual(stopped.data.released_addresses, [addressOf(rows.find((row) => row.run === stray)!)], 'the address that ended is named');
       assert.deepEqual((await heldRows()).map((row) => row.run), [second], 'the address of the run that was refused is still held');
     } finally {
