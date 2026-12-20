@@ -9,7 +9,7 @@ import {blockGraphGaps,captureLifecycleGaps} from './block-checks.ts';
 import {blockRuntimeGaps,assertionTarget,assertionCells,runtimeBlocks} from './block-runtime.ts';
 import {prepareRestores} from './block-restore.ts';
 import {commandObligations,definitionKey,type RunnerCovered} from './command-obligations.ts';
-import {planCommands} from './plan-commands.ts';
+import {deviceCommandLines,planCommands} from './plan-commands.ts';
 import {readCommandPolicy} from './generated/skills/command-tools/command-check/command-policy.ts';
 // One authority boundary is shared by checks, generation, workbook verification and dispatch.
 import { destructiveHit, runtimeMethod, scopeAllows, type RuntimeContract } from './runtime-contract.ts';
@@ -32,7 +32,7 @@ export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimePr
  const resolution=planCommands(contract,profile,slots,catalog,executionContext);
  const lexer=readCommandPolicy(isRecord(catalog)?catalog.policy:undefined)?.lexer;
  const gaps:AuthorityGap[]=[...blockGaps,...callBoundaryGaps(contract,profile,slots),...executionContextGaps(profile,slots.steps,executionContext,{contract,bedServices:services,executionRequirements:slots.execution_requirements,globalOnlyStepIndexes:resolution.globalOnlyStepIndexes}),...captureLifecycleGaps(contract,profile,slots)];const note=(pointer:string,message:string,verdict:Verdict='inconc')=>gaps.push({document:'contract',pointer,message,verdict});
- gaps.push(...resolution.problems);gaps.push(...prepareRestores(contract,profile,slots,catalog,resolution.byLine,manifestSha));gaps.push(...blockGraphGaps(contract,profile,slots,catalog,resolution.byLine,services));const knownIds=Array.isArray(known)?known.map(item=>identityOf(item,lexer)):known===undefined?[]:null;
+ gaps.push(...resolution.problems);gaps.push(...prepareRestores(contract,profile,slots,catalog,resolution.byPointer,manifestSha));gaps.push(...blockGraphGaps(contract,profile,slots,catalog,resolution.byPointer,services));const knownIds=Array.isArray(known)?known.map(item=>identityOf(item,lexer)):known===undefined?[]:null;
  const keys=new Set((knownIds??[]).filter((i):i is CommandIdentity=>i!==null).map(i=>definitionKey(replacedIdentity(i,slots))));
  for(const [index,step]of slots.steps.entries()){
   const at=`/steps/${index}`,entry=runtimeMethod(contract,step.object,step.method),allowed=profile.allowed.find(p=>p.object===step.object&&p.method===step.method);
@@ -46,7 +46,7 @@ export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimePr
    if(p.role==='device_readonly_shell'){const readonlyProblem=readonlyLinuxProblem(String(v.value));if(readonlyProblem)note(v.pointer,readonlyProblem,'fail');}
    if(p.role==='device_cli'){
     if(knownIds===null||knownIds.some(i=>i===null)){note(v.pointer,'用例声明身份结构未检查；修正 case_index 的明确声明后重检');continue;}
-    const parsed=resolution.byLine.get(String(v.value));const matches=parsed?[parsed]:[];
+    const parsed=resolution.byPointer.get(v.pointer)?.identity;const matches=parsed?[parsed]:[];
     if(matches.length!==1)continue;
     const identity=matches[0];if(step.cleanup!==true&&knownIds.length&&!keys.has(definitionKey(identity)))note(v.pointer,'计划命令与用例明确声明的命令身份不一致（已核显式类型化替换）','fail');
     const destroys=destructiveHit(contract,identity.path);
@@ -65,11 +65,11 @@ export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimePr
   else{if(a.parameters[name].role!=='literal_assertion')note(`/expects/${i}`,'断言角色不等于原合约声明','fail');if(!expect.register){const problem=valueProblem(a.parameters[name].type,assertionCells(expect,target!).g);if(problem)note(`/expects/${i}/text`,problem,'fail');}if(expect.count!==undefined&&target){const countName=Object.keys(target.call.parameters).find(name=>target.call.parameters[name]==='checkpoint_count');if(countName&&a.parameters[countName]){const problem=valueProblem(a.parameters[countName].type,expect.count);if(problem)note(`/expects/${i}/count`,problem,'fail');}}}
  }
  const discharged:RunnerCovered[]=[];
- gaps.push(...commandObligations((cleanupOperations(contract,profile,slots,resolution.answers)),slots,catalog,caseTexts,contract.cleanup,discharged,undefined,contract.cellOutputType));
+ gaps.push(...commandObligations((cleanupOperations(contract,profile,slots,resolution.answers)),slots,catalog,caseTexts,contract.cleanup,discharged,undefined,contract.cellOutputType,resolution.byPointer));
  covered?.push(...discharged.map(row=>({...row,pointer:blockPointer(slots,row.pointer)})));
  return gaps.map(gap=>({...gap,pointer:blockPointer(slots,gap.pointer)}));
 }
-export function cleanupOperations(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,answers:ReadonlySet<number>){return slots.steps.flatMap((step,index)=>{if(answers.has(index))return [];const entry=runtimeMethod(contract,step.object,step.method),allowed=profile.allowed.find(call=>call.object===step.object&&call.method===step.method);if(!entry||!allowed)return [];return bindArguments(entry,step,`/steps/${index}`).values.filter(value=>allowed.parameters[value.name]==='device_cli'&&typeof value.value==='string').map(value=>({line:String(value.value),pointer:value.pointer,object:step.object,cleanup:step.cleanup===true,...(cellInput(step)&&value.pointer.endsWith('/args/0')?{input_register:step.input_register}:{})}));});}
+export function cleanupOperations(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,answers:ReadonlySet<number>){return deviceCommandLines(contract,profile,slots,answers).map(({line,pointer,object,stepIndex,input_register})=>({line,pointer,object,cleanup:slots.steps[stepIndex].cleanup===true,...(input_register!==undefined?{input_register}:{})}));}
 function commandRole(a:Authority,i:Pick<CommandIdentity,'signature'>,position:number,native?:string):string|null {
  const declared=a.effects.flatMap(e=>e.command_roles.filter(b=>b.signature===i.signature&&b.position===position).map(b=>b.role));
  if(native&&a.roles[native]&&a.effects.some(e=>e.roles.includes(native)))declared.push(native);
@@ -90,21 +90,22 @@ function bpfAddresses(text:string):Array<{value:string;kind:'ipv4'|'ipv6'}>{
 }
 export interface AddressUse {value:string|number|null;kind:string;bed_member:boolean|undefined;pointer:string;input_register?:string}
 /** Typed address positions; a command address whose position has no declared role is checked like an environment member, where the author's own addresses are kept and disclosed (decisions 114, 115). */
-export function typedAddressUses(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,catalog?:unknown):AddressUse[]{
+export function typedAddressUses(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,catalog?:unknown,executionContext?:VerifiedScope|null):AddressUse[]{
  // Flat callers keep their existing boundary; a block carrier must be lowered even when its steps is empty.
  if(slots.blocks?.length){
   const parsed=readSlots(slots);
   if(!parsed.ok)throw new CallFailure("invalid_parameters", '类型化地址检查需要完整结构计划：'+parsed.problems.map(problem=>problem.pointer+' '+problem.message).join('；'), "按返回的问题位置修正完整 blocks 结构计划，再执行类型化地址检查");
   slots=parsed.slots;
  }
- const resolved=planCommands(contract,profile,slots,catalog);
+ const resolved=planCommands(contract,profile,slots,catalog,executionContext);
  const uses:AddressUse[]=[];
  const put=(type:ValueType,value:string|number,a:Authority,role:string,pointer:string)=>{const kind=type.address_kind??type.declaration.catalog_type;if(kind==='ipv4'||kind==='ipv6'||kind==='mask'||kind==='ipv4_prefix'||kind==='ipv6_prefix')uses.push({value,kind,bed_member:a.roles[role]?.bed_member,pointer});};
  const deferred=(kind:string,member:boolean|undefined,pointer:string,register:string)=>{if(member!==false)uses.push({value:null,kind,bed_member:member,pointer,input_register:register});};
  const entries=isRecord(catalog)?Array.isArray(catalog.authority_entries)?catalog.authority_entries:Array.isArray(catalog.entries)?catalog.entries:[]:[];
  for(const [index,step]of slots.steps.entries()){
   const entry=runtimeMethod(contract,step.object,step.method),a=entry?.authority;if(!entry||!a)continue;
-  for(const v of bindArguments(entry,step,blockMeta(slots)&&step.origin?'/data'+step.origin:`/data/steps/${index}`).values){
+  const at=blockMeta(slots)&&step.origin?'/data'+step.origin:`/data/steps/${index}`;
+  for(const v of bindArguments(entry,step,at).values){
    const param=a.parameters[v.name];if(!param)continue;
    const input=cellInput(step)&&v.pointer.endsWith('/args/0'),kind=param.type.address_kind??param.type.declaration.catalog_type;
    if(!input)put(param.type,v.value,a,param.role,v.pointer);
@@ -119,7 +120,7 @@ export function typedAddressUses(contract:RuntimeContract,profile:RuntimeProfile
     for(const addr of bpfAddresses(v.value))uses.push({value:addr.value,kind:addr.kind,bed_member:member,pointer:v.pointer});
    }
    if(param.role==='device_cli'){
-    const identity=resolved.byLine.get(String(v.value));if(!identity)continue;
+    const identity=resolved.byPointer.get(`/steps/${index}`+v.pointer.slice(at.length))?.identity;if(!identity)continue;
     for(const parameter of identity.parameters){
      const role=commandRole(a,identity,parameter.position,parameter.role?.name),member=role?a.roles[role]?.bed_member:true,pointer=v.pointer+'/command_parameters/'+parameter.position;
      if(parameter.parsed.kind==='address')uses.push({value:parameter.parsed.value.value,kind:parameter.parsed.value.kind,bed_member:member,pointer});

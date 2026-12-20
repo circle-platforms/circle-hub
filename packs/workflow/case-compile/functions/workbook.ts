@@ -46,7 +46,7 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
     if (!slots.ok) return { ok: false, problems: [{ rule: 'slots', pointer: '/slots', message: '自动化用例不完整' }] };
     if (blockMeta(slots.slots) && slots.slots.steps.some((step) => step.restore_for !== undefined)) {
       const resolved = planCommands(recipe.contract, recipe.profile, slots.slots, recipe.fields.command_catalog, recipe.fields.execution_context);
-      const gaps = prepareRestores(recipe.contract, recipe.profile, slots.slots, recipe.fields.command_catalog, resolved.byLine, recipe.fields.manifest_sha256);
+      const gaps = prepareRestores(recipe.contract, recipe.profile, slots.slots, recipe.fields.command_catalog, resolved.byPointer, recipe.fields.manifest_sha256);
       if (gaps.length) return { ok: false, problems: gaps.map((gap) => ({ rule: 'restore', pointer: gap.pointer, message: gap.message })) };
     }
     if (slots.slots.steps.some(step => step.cell_input)) {
