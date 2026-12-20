@@ -520,6 +520,10 @@ test('a denial that stays a denial in other words is counted as drift, by tool a
     assert.equal(drift.exit, 0, JSON.stringify(drift));
     assert.equal(drift.reasonChanged, 2);
     assert.deepEqual(drift.reasonDrift, [{ tool: 'execute', expectedReasonSha256: sha('synthetic refusal'), actualReasonSha256: sha('reworded'), calls: 2 }]);
+    const outside = "import fs from 'node:fs';let raw='';for await(const c of process.stdin)raw+=c;const p=JSON.parse(raw);try{fs.readFileSync('/etc/hosts','utf8')}catch{}process.stdout.write(JSON.stringify(p.tool_input.command==='NEVER_EXECUTE_ME'?{decision:'deny',reason:'reworded after a read outside'}:{}));";
+    const read = guarded(f, 'root', b => withSet(parallelCases(b)), outside, 'outside');
+    const afterRead = await compareReplay({ bundle: read.bundle, guard: read.file, decisionOnly: true, noHarness: true, survey: true, out: join(f.dir, 'outside-run') });
+    assert.deepEqual([afterRead.exit, afterRead.matched, afterRead.reasonChanged, afterRead.reasonDrift], [0, 3, undefined, undefined], 'a refusal reworded after a read outside the sandbox is not drift');
     const unchanged = guarded(f, 'root', b => withSet(parallelCases(b)), guard, 'unchanged');
     const same = await compareReplay({ bundle: unchanged.bundle, guard: unchanged.file, decisionOnly: true, noHarness: true, survey: true, out: join(f.dir, 'same') });
     assert.deepEqual([same.exit, same.reasonChanged, same.reasonDrift], [0, undefined, undefined]);

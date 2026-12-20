@@ -422,7 +422,8 @@ export async function compareReplay(options: CompareOptions): Promise<CompareRep
             record.actualKind = kindOf(run.decision);
           }
           const same = byKind ? record.actualKind === record.expectedKind : run.decision === c.baseline.decision && reason === c.baseline.reason;
-          if (same && byKind && record.expectedKind === 'deny' && reason !== c.baseline.reason)
+          // After a read outside the sandbox the words of a refusal can differ for that reason alone (a path that exists here and not there)
+          if (same && byKind && record.expectedKind === 'deny' && reason !== c.baseline.reason && !run.outsideReads.length)
             record.reasonChanged = true;
           record.outcome = same ? 'match' : run.outsideReads.length ? 'unknown' : 'mismatch';
           if (!same && run.outsideReads.length)
