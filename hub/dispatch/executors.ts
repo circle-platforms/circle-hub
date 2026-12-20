@@ -105,8 +105,6 @@ async function bookingBehind(records: Pick<RecordsKit, 'pointers'>, sources: Run
         const doc = bound.external ? parseDocId(bound.external) : null;
         return doc?.sha256 && bound.reference === 'src:' + doc.sha256 ? [{ name: doc.name, sha256: doc.sha256 }] : [];
     });
-    // A booking is matched to an executor by the digest alone: one that froze the declared bytes, under any name, is not behind.
-    if (frozen.some(doc => doc.sha256 === declared)) return null;
     for (const { name, sha256 } of frozen) {
         const head = await records.pointers.get(docPointerName(name));
         if (head === null) continue;
