@@ -1319,8 +1319,8 @@
     },
     {
       "path": "tools/install-build.md",
-      "sha256": "6da707a0723863f9220c931ada6add59149190d2a56dafed2753020a1f7770c7",
-      "size": 1743
+      "sha256": "2c3f1af7a07533da9ad76a92209083e0cb940e551908016a29c10fff04017354",
+      "size": 1598
     },
     {
       "path": "tools/judge-stats.cli.json",
