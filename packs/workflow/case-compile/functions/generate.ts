@@ -1,6 +1,6 @@
 import { coversOriginals, executionSheet, expectationsOf, observationFor, type UsedCall } from './runner-version.ts';
 import { readTemplate } from './generated/skills/runner-workbook/workbook-writer/workbook-template.ts';
-import type { AuthoredContext } from './execution-context.ts';
+import { isPartitionRoute, type VerifiedContext } from './partition-route.ts';
 import {blockReviewIdentity} from './block-review-identity.ts';
 import {assertionTarget,assertionCells,runtimeBlocks} from './block-runtime.ts';
 import {blockMeta,sourcePlan} from './blocks.ts';
@@ -22,7 +22,7 @@ import { volumeOrder } from './channels.ts';
 export const GENERATOR = FORMAT.generator;
 export { PATH_SEPARATOR, pathCell, stepDescription };
 export const describedRun = (planRun: string, build: string): string => formatDescribedRun(GENERATOR, planRun, build);
-export interface GenerationFields extends AuthoredContext {source_atoms?:unknown;bed_services?:unknown;manifest_sha256?:string;criteria_review?:unknown;expected_nodes?:unknown; command_catalog?:unknown;command_identities?:unknown; autoid: string; title: string; path?: string[]; priority?: string | null; steps: Array<{ text: string }> }
+export interface GenerationFields extends VerifiedContext {source_atoms?:unknown;bed_services?:unknown;manifest_sha256?:string;criteria_review?:unknown;expected_nodes?:unknown; command_catalog?:unknown;command_identities?:unknown; autoid: string; title: string; path?: string[]; priority?: string | null; steps: Array<{ text: string }> }
 export interface GenerationInput { slots: PlanSlots; fields: GenerationFields; contract: RuntimeContract; profile: RuntimeProfile; plan_run: string; build: string; generator?: string }
 export class GenerationError extends CallFailure { readonly rule: string; readonly pointer: string; constructor(pointer: string, message: string, rule = 'generation') { super('invalid_parameters', `${pointer}：${message}`, rule === 'xstring_escape' ? `按 ${pointer} 检查原文字符；使用不含 _xNNNN_ 转义外观序列的原文，无法保持原意时交来源维护者检查` : `按 ${pointer} 所列生成约束修正对应输入；来源资料不满足时请来源维护者补齐，重新检查后再生成`, { path: pointer }); this.name = 'GenerationError'; this.pointer = pointer; this.rule = rule; } }
 const reject = (at: string, message: string): never => { throw new GenerationError(at, message); };
@@ -46,7 +46,9 @@ export function executionVolumes(inputs: GenerationInput[]): GenerationInput[][]
   for (const input of inputs) {
     const scope = input.fields.execution_context;
     if (scope === null) return reject('/context', '执行身份尚未核实');
-    const identities = scope === undefined ? [] : (Array.isArray(scope) ? scope : [scope])
+    // A partition method selects its route within one case. It has no workbook-wide
+    // identity. The recipe digest still covers the route and every call that uses it.
+    const identities = scope === undefined || isPartitionRoute(scope) ? [] : (Array.isArray(scope) ? scope : [scope])
       .map(context => canonicalJson([context.segment, context.identity]));
     // A block submission has no linear steps until it is decoded. Split it on the same
     // resources as its verified recipe, before placing any case in a workbook.

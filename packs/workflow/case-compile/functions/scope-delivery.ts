@@ -20,6 +20,7 @@
 // Decision 260: nothing here is a cap, a window or a count of its own. The checks that a file of a scope has the fields the final step reads (readScopeReceipt, readScopeInput,
 // workbookOf) compare nothing: they name the file instead of letting a TypeError stop the step. Every other refusal and must-be-equal has beside it what goes wrong without it;
 // none of those errors is recorded from a real compile, because the final step has not run on one.
+import { isPartitionRoute } from './partition-route.ts';
 import { volumeOrder, type MovedCase } from './channels.ts';
 import {
   CLOSING, JUDGE_LINES, REPORT_FILES, STATUS, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict,
@@ -178,7 +179,7 @@ export function refusePart(part: ExecutedPart, problems: readonly PartProblem[])
 // ---------------------------------------------------------------------------------------------------------------------------------------------
 
 /** Whether the recipe belongs to a managed execution: its workbook is checked step by step by the executor. The unsuccessful volume of a delivery has no file for one (assemble-delivery.ts). */
-export const isManaged = (recipe: Pick<GenerationInput, 'profile' | 'fields'>): boolean => Boolean(recipe.profile.certification) || Boolean(recipe.fields.execution_context);
+export const isManaged = (recipe: Pick<GenerationInput, 'profile' | 'fields'>): boolean => Boolean(recipe.profile.certification) || (Boolean(recipe.fields.execution_context) && !isPartitionRoute(recipe.fields.execution_context));
 
 /** An executed workbook of a delivered scope with the recipes of the plan run that the Hub's job names (satisfiedRecipes of that plan run, under the installed pack). */
 export interface PartRecipes { verified: VerifiedPart; recipes: readonly GenerationInput[] }

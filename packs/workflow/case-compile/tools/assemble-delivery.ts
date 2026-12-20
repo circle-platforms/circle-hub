@@ -9,6 +9,7 @@ import { isRecord, failCall, CallFailure, localMinute } from '../functions/text.
 import { answerLine } from '../functions/answer.ts';
 import { authoredWords, citedStatements, planOriginal } from '../functions/rework-conflicts.ts';
 import { checkReturnsFormat } from '../functions/returns-format.ts';
+import { isManaged } from '../functions/scope-delivery.ts';
 import { generateWorkbookSet, GENERATOR } from '../functions/generate.ts';
 import { hostDevices, sessionSyntaxRejected } from '../functions/session-rejections.ts';
 import { volumeOrder, type MovedCase } from '../functions/channels.ts';
@@ -609,7 +610,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
         return matching[0];
       });
       // Historical workbooks keep their separate diagnostic artifact. Never synthesize an unverified managed volume.
-      if (selected.every(r => !r.profile.certification && !r.fields.execution_context)) {
+      if (!selected.some(isManaged)) {
         const bytes = generateWorkbookSet(selected, { merged: true });
         unsuccessfulLast = volumeOrder(selected).moved;
         outputs.push({ name: 'unsuccessful_cases.xlsx', bytes }); unsuccessfulFile = { sha256: sha256(bytes) };

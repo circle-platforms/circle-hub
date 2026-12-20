@@ -90,7 +90,7 @@ function typedPrerequisites(s: CheckSubject, slots: PlanSlots, covered?: RunnerC
   // Model identity proposals belong to commands_known, not shared contract prerequisites.
   const plan=withoutModelIdentities(slots);
   const localCovered = covered ?? [];
-  const gaps = typedAuthorityGaps(s.contract!, s.profile!, plan,s.command_identities,s.command_catalog,s.case_texts,s.manifest_sha256,s.bed_services,localCovered,requiredContext(s.execution_context,s.recomposition,s.profile?.execution_contexts,plan.steps,{profile:s.profile!,bedServices:s.bed_services,executionRequirements:plan.execution_requirements}));
+  const gaps = typedAuthorityGaps(s.contract!, s.profile!, plan,s.command_identities,s.command_catalog,s.case_texts,s.manifest_sha256,s.bed_services,localCovered,requiredContext(s.execution_context,s.recomposition,s.profile?.execution_contexts,plan.steps,{contract:s.contract!,profile:s.profile!,bedServices:s.bed_services,executionRequirements:plan.execution_requirements}));
   if (!gaps.length) return null;
   const cleanup = s.contract!.cleanup;
   const cleanupText = runnerCleanupText(s.contract!, localCovered);
@@ -421,7 +421,7 @@ export function checkCommandsKnown(input:unknown):Outcome[]{
  const s=subjectOf(input),missing=prerequisites(s);if(missing)return missing;const read=slotsOf(s);if(read.errors)return read.errors;
  const covered:RunnerCovered[]=[];
  const gaps=typedPrerequisites(s,read.slots,covered);if(gaps)return gaps;
- const context = requiredContext(s.execution_context,s.recomposition,s.profile?.execution_contexts,read.slots.steps,{profile:s.profile!,bedServices:s.bed_services,executionRequirements:read.slots.execution_requirements});
+ const context = requiredContext(s.execution_context,s.recomposition,s.profile?.execution_contexts,read.slots.steps,{contract:s.contract!,profile:s.profile!,bedServices:s.bed_services,executionRequirements:read.slots.execution_requirements});
  const resolved=planCommands(s.contract!,s.profile!,read.slots,s.command_catalog,context);
  const declarations=resolved.problems.filter(problem=>problem.pointer==='/command_identities');
  if(declarations.length)return declarations.map(problem=>refute(s,'slots_invalid',problem.message+'；删除可选 command_identities，由 Hub 从 steps 解析；或按 Hub 回执修正声明','/data/command_identities'));
