@@ -658,7 +658,7 @@ async function afterDevice(rows: (autoids: string[]) => unknown[], options: { co
   await writeFile(join('returns-1', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'effective', rows: rows(state.cases.map((c) => c.autoid)) }] }));
   const sources = Object.entries(OTHER_BED_DOCS).map(([slot, external]) => ({ slot, external, reference: 'src:' + external.split('@')[1] }));
   await writeFile(join(state.plan_dir, 'run.json'), JSON.stringify({ run: state.plan_run, sources }));
-  let opens = 0;
+  let opens = 0, latestRun: Record<string, unknown> | null = null;
   const uncarried: string[] = [];
   const root = await makeSkills({ 'case-compile': '3.22.0', recompose: '1.3.0' });
   const project = compileProjection(options.originalAutoids ?? state.cases.map(c => c.autoid));
@@ -673,10 +673,15 @@ async function afterDevice(rows: (autoids: string[]) => unknown[], options: { co
           if (name === 'list_task_packs') return { failed: false, text: '', envelope: { booking_documents: [bookingRow(options.bookingDocuments?.() ?? OTHER_BED_DOCS)], packs: [{ id: 'case-compile', version: '3.22.0' }, { id: 'recompose', version: '1.3.0' }] } };
           assert.equal(name, 'start_run');
           assert.equal(params.pack, 'case-compile');
+          assert.equal(params.predecessor, args.includes('--previous-plan') ? state.plan_run : at('--booking'));
           const items = project(params);
           opens++;
-          return { failed: false, text: '', envelope: { run: { run: opens === 1 ? NEXT_PLAN : `run_01planplanplanplanplan0${opens}`, items } } };
-        }, root);
+          latestRun = { run: opens === 1 ? NEXT_PLAN : `run_01planplanplanplanplan0${opens}`, items };
+          return { failed: false, text: '', envelope: { run: latestRun } };
+        }, root, async id => id === state.plan_run ? {
+          run: id, pack: 'case-compile@3.22.0', predecessor: at('--booking'), lease_context: [{ mine: true, run: at('--booking') }],
+          sources: [...sources, { slot: 'recomposition_run', reference: at('--recompose-record') }],
+        } : latestRun?.run === id ? latestRun : null);
         return { code, stdout, stderr: '' };
       } finally {
         process.stdout.write = write;

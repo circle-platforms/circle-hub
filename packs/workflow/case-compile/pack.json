@@ -1389,13 +1389,13 @@
     },
     {
       "path": "tools/open-compile.cli.json",
-      "sha256": "57d76c08943578712601b62119a6f0ddafa3a64b3fb202fcb8b05ba8e6a1bfcd",
-      "size": 6611
+      "sha256": "4a7a145e14e3e1e82ca6728dd0b02e8e3831825ede616b630da3be08e6933e19",
+      "size": 6931
     },
     {
       "path": "tools/open-compile.ts",
-      "sha256": "c254d58d6aab4bf7f2c2c526c2ff460c058761815d3459f4762a8a8ffa54d47c",
-      "size": 94363
+      "sha256": "238673b85a01c4a6d99564aa7f98e87e2b6198d61a68be53529fda073f6b10e8",
+      "size": 96936
     },
     {
       "path": "tools/open-merge.cli.json",
@@ -1414,8 +1414,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "12e6e0f0e84d7cbbe10ed3c0d44bc7c7d4679eae55cdfb4235bfff7b97826327",
-      "size": 200300
+      "sha256": "c6ee9b3f8b19bb0cad6f24af9b7041c7ff8c5782dbebb15e542edaddb4d3ab50",
+      "size": 200727
     },
     {
       "path": "tools/plan-fields.md",

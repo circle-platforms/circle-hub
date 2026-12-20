@@ -191,7 +191,7 @@ function defaultRunner(skillsRoot: string): RunTool {
       if (tool === 'open-compile.ts') {
         const j = val('--judge'), scopePath = val('--scope'), exclude = splitCsv(val('--exclude')), reuseRun = val('--recompose-run'), reuseRec = val('--recompose-record');
         const scope = scopePath !== undefined ? JSON.parse(await readFile(resolve(scopePath), 'utf8')) as { words: string; cases: string[] } : undefined;
-        const res = await openCompileToFile({ hub: val('--hub')!, bearer: lines[0] ?? '', plumbUrl: val('--plumb'), plumbKey: lines[1] ?? '', jevKey: lines[2] ?? '', judge: j === 'jev' || j === 'model' ? j : 'plumb', subject: val('--subject')!, product: val('--product')!, build: val('--build')!, booking: val('--booking')!, installRun: val('--install-run'), bookingAcquired: val('--booking-acquired') === 'yes', bookingFallback: val('--booking-fallback') === 'yes', out: val('--out')!, ...pickOpts(args, { version: 'version', autoid: 'autoid', contract: 'contract', inventory: 'inventory', profile: 'profile' }), ...(scope ? { scope } : {}), ...(exclude ? { exclude } : {}), ...(reuseRun && reuseRec ? { reuse: { run: reuseRun, record: reuseRec } } : {}) }, undefined, skillsRoot);
+        const res = await openCompileToFile({ hub: val('--hub')!, bearer: lines[0] ?? '', plumbUrl: val('--plumb'), plumbKey: lines[1] ?? '', jevKey: lines[2] ?? '', judge: j === 'jev' || j === 'model' ? j : 'plumb', subject: val('--subject')!, product: val('--product')!, build: val('--build')!, booking: val('--booking')!, installRun: val('--install-run'), bookingAcquired: val('--booking-acquired') === 'yes', bookingFallback: val('--booking-fallback') === 'yes', previousPlan: val('--previous-plan'), out: val('--out')!, ...pickOpts(args, { version: 'version', autoid: 'autoid', contract: 'contract', inventory: 'inventory', profile: 'profile' }), ...(scope ? { scope } : {}), ...(exclude ? { exclude } : {}), ...(reuseRun && reuseRec ? { reuse: { run: reuseRun, record: reuseRec } } : {}) }, undefined, skillsRoot);
         return { code: 0, stdout: JSON.stringify(res.record) + '\n', stderr: '' };
       }
       throw new CallFailure('invalid_parameters', `未知内部工具 ${tool}`, '请检查流水线调用的工具名');
@@ -1424,7 +1424,7 @@ function stepFailure(what: string, run: ToolRun): CallFailure {
   return new ExitFailure(code === SYSEXITS.EX_UNAVAILABLE ? 'temporarily_unavailable' : code === SYSEXITS.EX_NOPERM || code === SYSEXITS.EX_CONFIG ? 'permission_denied' : code === SYSEXITS.EX_TEMPFAIL ? 'occupied' : 'invalid_parameters', `${what}：${words(run) || '没有输出'}`, '按错误信息处理后重试', { exitCode: code });
 }
 
-async function newPlanRun(state: PipelineState, open: Record<string, unknown>, base: string, exclude: string[], what: string, g: Gates, anew?: { exclude: string[]; booking?: string; bookingAcquired?: boolean }): Promise<{ target: string; planDir: string; openFile: string; booking?: string }> {
+async function newPlanRun(state: PipelineState, open: Record<string, unknown>, base: string, exclude: string[], what: string, g: Gates, anew?: { exclude: string[]; booking?: string; bookingAcquired?: boolean }, previousPlan?: string): Promise<{ target: string; planDir: string; openFile: string; booking?: string }> {
   const planDir = join(base, 'plan-run'), openFile = join(base, 'open-compile.json'), scopeFile = join(base, 'compile-scope.json');
   const autoid = recordedAutoid(open);
   // anew (renew): the cases the open record leaves out were left out by the flow under the pack before; only the launch's own stay out.
@@ -1433,7 +1433,7 @@ async function newPlanRun(state: PipelineState, open: Record<string, unknown>, b
   if (scope) { await mkdir(base, { recursive: true }); await writeFile(scopeFile, JSON.stringify(scope, null, 2) + '\n'); }
   const anotherBooking = anew?.booking !== undefined && anew.booking !== open.booking;
   const names = anotherBooking ? (typeof open.version === 'string' && open.version ? ['--version', open.version] : []) : recordedNames(open);
-  const opened = await g.run('case-compile', 'open-compile.ts', ['--hub', g.hub, ...(state.judge === 'model' || state.judge === 'jev' ? ['--judge', state.judge] : ['--plumb', g.plumb]), '--subject', subjectOf(open), '--product', String(open.product), '--build', String(open.build), ...(anew?.booking !== undefined ? ['--booking', anew.booking, ...(anew.bookingAcquired ? ['--booking-acquired', 'yes'] : [])] : ['--booking', String(open.booking), ...(typeof open.install_run === 'string' ? ['--install-run', open.install_run] : []), ...recordedBooking(open), ...(anew ? ['--booking-fallback', 'yes'] : [])]), ...names, ...(autoid ? ['--autoid', autoid] : [...(scope ? ['--scope', scopeFile] : []), ...(left.length ? ['--exclude', left.join(',')] : [])]), '--recompose-run', String(open.recompose_run), '--recompose-record', String(open.recompose_record), '--out', openFile], standardInput(state, g));
+  const opened = await g.run('case-compile', 'open-compile.ts', ['--hub', g.hub, ...(state.judge === 'model' || state.judge === 'jev' ? ['--judge', state.judge] : ['--plumb', g.plumb]), '--subject', subjectOf(open), '--product', String(open.product), '--build', String(open.build), ...(anew?.booking !== undefined ? ['--booking', anew.booking, ...(anew.bookingAcquired ? ['--booking-acquired', 'yes'] : [])] : ['--booking', String(open.booking), ...(typeof open.install_run === 'string' ? ['--install-run', open.install_run] : []), ...recordedBooking(open), ...(anew ? ['--booking-fallback', 'yes'] : [])]), ...names, ...(autoid ? ['--autoid', autoid] : [...(scope ? ['--scope', scopeFile] : []), ...(left.length ? ['--exclude', left.join(',')] : [])]), '--recompose-run', String(open.recompose_run), '--recompose-record', String(open.recompose_record), ...(previousPlan === undefined ? [] : ['--previous-plan', previousPlan]), '--out', openFile], standardInput(state, g));
   if (opened.code !== 0 || !existsSync(openFile)) throw stepFailure(`${what}没有开成`, opened);
   const newOpen = (await readJson(openFile)) as Record<string, unknown>;
   const target = String(newOpen.plan_run ?? '');
@@ -1537,11 +1537,11 @@ const exclude = (c: CaseState, why: string) => { c.stage = 'excluded'; c.exclude
 
 async function stageCarriedRun(
   state: PipelineState, open: Record<string, unknown>, base: string, exclude: string[], label: string,
-  members: CaseState[], carryArgs: string[], g: Gates, prepareExtra?: () => Promise<void>,
+  members: CaseState[], carryArgs: string[], g: Gates, prepareExtra?: () => Promise<void>, previousPlan?: string,
 ): Promise<{ opened: { target: string; planDir: string; openFile: string }; carriedBy: Carried }> {
   await mkdir(base, { recursive: true });
   try {
-    const opened = await newPlanRun(state, open, base, exclude, label, g);
+    const opened = await newPlanRun(state, open, base, exclude, label, g, undefined, previousPlan);
     await mkdir(join(base, 'source-plans'), { recursive: true });
     for (const c of members) await copyFile(join('cases', c.k, 'ready', `${c.plan.index}.json`), join(base, 'source-plans', `${c.plan.index}.json`));
     if (prepareExtra) await prepareExtra();
@@ -1755,7 +1755,9 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   while (existsSync(join(workRoot(state), `reopen-${n}`))) n++;
   const base = join(workRoot(state), `reopen-${n}`), excluded = [...state.cases.filter((c) => c.stage === 'excluded'), ...out].map((c) => c.autoid);
   const carryArgs = [...(excluded.length ? ['--exclude', excluded.join(',')] : []), ...(refused.size ? ['--rework', [...refused.keys()].map((c) => c.autoid).join(',')] : [])];
-  const { opened, carriedBy } = await stageCarriedRun(state, open, base, excluded, '新的脚本编写运行', members, carryArgs, g);
+  // Reopening after a write or gate stopped replaces a possibly unsubmitted plan. Name its successor while the
+  // booking still stands, so an ended compile does not keep its workflow pack active (M16, 2026-12-20).
+  const { opened, carriedBy } = await stageCarriedRun(state, open, base, excluded, '新的脚本编写运行', members, carryArgs, g, undefined, state.plan_run);
   await switchRun(state, opened.target, opened.planDir, opened.openFile);
   for (const c of out) exclude(c, why(c));
   for (const [c, words] of refused) { c.decision = `Hub merge refusal: ${words}`.slice(0, NOTE_CHARS); c.stage = 'accepted'; c.attempts.write = 0; delete c.ready_sha256; delete c.pending; }

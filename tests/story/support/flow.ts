@@ -48,7 +48,7 @@ export interface FlowOptions {
   /** Omit to exercise the client's default. Legacy batch stories name their own width. */
   width?: number;
   fail?: DeviceFailure[];
-  skip?: { cases: string[]; reason: string };
+  skip?: { cases: string[]; reason: string; afterDeviceFailure?: boolean };
   weight?: { record?: number; plan?: number };
   slip?: CasePlace & { times: number };
   revision?: { batch: number };
@@ -146,7 +146,8 @@ const heavy = (bytes = 0): string => '；核对预期输出'.repeat(Math.ceil(by
  * Launches the workflow once in a member's work folder, as the member's client does, and gives what it returned. `only` names
  * the cases of the mind map to compile (a scope file, as the main session writes one); without it the launch asks for all of them.
  * `folder` is a folder an earlier launch worked in, `booking` the booking a compile still under way holds, `skip` the cases whose writer
- * declares them skipped and the reason it gives, `weight` the bytes of text every recomposition record and every plan carries on top of the
+ * declares them skipped and the reason it gives (only after a device failure when afterDeviceFailure is set),
+ * `keepBooking` keeps this booking through delivery, `weight` the bytes of text every recomposition record and every plan carries on top of the
  * standard one (the scripted ones are a few hundred bytes; those of a real mind map are tens of kilobytes each), `slip` the case (named like a
  * device failure) whose failure analyst ends without handing its conclusion back, the first `times` times it is asked in this launch (the client then fails that call),
  * `revision` the batch at whose first recomposition the product's command tree gets a newer revision and the Hub reads it (the runs of the batches before it are
@@ -325,7 +326,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
       const spec = options.cases.find((one) => one.autoid === item.fields?.autoid);
       assert.ok(spec, label + '：这条用例在脑图里');
       // a writer that declares the case skipped, each time it is asked, with the reason it gives
-      if (options.skip?.cases.includes(String(spec.autoid))) { put(join('cases', k, 'plan', c.plan.index + '.json'), { item: item.id, handling: 'skipped', reason: options.skip.reason }); return 'done'; }
+      if (options.skip?.cases.includes(String(spec.autoid)) && (!options.skip.afterDeviceFailure || (c.prior?.length ?? 0) > 0)) { put(join('cases', k, 'plan', c.plan.index + '.json'), { item: item.id, handling: 'skipped', reason: options.skip.reason }); return 'done'; }
       const late = join(folder, st.plan_dir, 'late.json');
       const proof: any = item.fields?.recomposition ?? (existsSync(late) ? json(late).items?.find((row: any) => row.id === item.id)?.late?.recomposition : undefined);
       assert.ok(proof, label + '：工作目录里有这条用例的重组');

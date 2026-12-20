@@ -17,6 +17,8 @@ export const LOCAL_ACCEPTANCE_SECONDS: Readonly<Record<string, number>> = {
   'tests/story/step-12-flow-skipped.test.ts': 182.275000,
   'tests/story/step-12-flow-republish.test.ts': 145.255000,
   'tests/story/step-12-flow-revision.test.ts': 134.733000,
+  // The M16 delivery and opener retry cases measured individually on macOS (2026-12-20), combined for local ordering.
+  'tests/story/step-12-flow-reopen-lease.test.ts': 116.356000,
   'tests/story/step-12-flow-resume.test.ts': 97.754000,
   'tests/story/step-12-compile.test.ts': 893.983525,
   'tests/acceptance/26-review-report.test.ts': 146.689060,
