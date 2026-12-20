@@ -4,13 +4,13 @@ import { test } from 'node:test';
 import { SkillDeclaration } from '../../../../contracts/src/pack.ts';
 import { zipSync, strToU8 } from 'fflate';
 import { docxParser } from './docx.ts';
-import { ParseSyntaxError } from './format.ts';
+import { ParseLimitError, ParseSyntaxError } from './format.ts';
 import parseWire, { locate as locateWire } from './parse.ts';
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 
-function docx(body: string, options: { styles?: string; prefix?: string; extra?: Record<string, Uint8Array> } = {}): Uint8Array {
+function docx(body: string, options: { styles?: string; prefix?: string; extra?: Record<string, Uint8Array>; stored?: boolean } = {}): Uint8Array {
   const prefix = options.prefix ?? 'w';
   const files: Record<string, Uint8Array> = {
     '[Content_Types].xml': strToU8('<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>'),
@@ -22,7 +22,7 @@ function docx(body: string, options: { styles?: string; prefix?: string; extra?:
     files['word/_rels/document.xml.rels'] = strToU8(`<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/styles" Target="styles.xml"/></Relationships>`);
     files['word/styles.xml'] = strToU8(`<?xml version="1.0" encoding="UTF-8"?><w:styles xmlns:w="${W}">${options.styles}</w:styles>`);
   }
-  return zipSync(files);
+  return zipSync(files, options.stored ? { level: 0 } : {});
 }
 
 const p = (text: string, pPr = ''): string => `<w:p>${pPr}<w:r><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
@@ -59,6 +59,16 @@ test('docx@1 leaves media members compressed and unread', () => {
   const media = zipSync({ 'big.bin': new Uint8Array(10 * 1024 * 1024) }, { level: 9 });
   const document = docxParser.parse(docx(p('正文'), { extra: { 'word/media/image1.png': media, 'word/media/zeros.bin': new Uint8Array(10 * 1024 * 1024) } }));
   assert.deepEqual(document.model.paragraphs.map((row) => row.text), ['正文']);
+});
+
+test('docx@1 reads a package above the 16 MiB it was first limited to, and refuses one above its size limit', () => {
+  const media = (mib: number) => ({ 'word/media/image1.bin': new Uint8Array(mib * 1024 * 1024).map((_, at) => (at * 7) % 251) });
+  const large = docx(p('正文'), { extra: media(20), stored: true });
+  assert.ok(large.length > 16 * 1024 * 1024);
+  assert.deepEqual(docxParser.parse(large).model.paragraphs.map((row) => row.text), ['正文']);
+  const larger = docx(p('正文'), { extra: media(65), stored: true });
+  assert.ok(larger.length > docxParser.limits.maxBytes);
+  assert.throws(() => docxParser.parse(larger), ParseLimitError);
 });
 
 test('docx@1 refuses bytes that are not a WordprocessingML package', () => {

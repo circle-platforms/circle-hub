@@ -9,8 +9,13 @@ import { MAX_SELECTOR_LENGTH, selectorOf, trySelectorSegments } from './selector
 import { xmlParser, type XmlElement } from './xml.ts';
 
 const KEY = 'docx@1';
-/** Hard container caps. Parser options may lower input size, but cannot raise these security limits. */
-export const DOCX_ZIP_LIMITS = Object.freeze({ maxBytes: 16 * 1024 * 1024, maxMembers: 4096, maxPartBytes: 32 * 1024 * 1024, maxRatio: 200 });
+/**
+ * Hard container caps. Parser options may lower input size, but cannot raise these security limits. The input cap is the most a
+ * skill may declare (contracts/src/pack.ts, 64 MiB), which is 85.3 MiB as Base64 in the 96 MiB of input of a parse call
+ * (hub/refs/skills.ts). A package above about 48 MiB is parsed and bound but cannot be cited: the Hub's document cache counts a
+ * parsed package as about four times its size against 192 MiB (hub/refs/resolve.ts, hub/refs/README.md), whatever is declared here.
+ */
+export const DOCX_ZIP_LIMITS = Object.freeze({ maxBytes: 64 * 1024 * 1024, maxMembers: 4096, maxPartBytes: 32 * 1024 * 1024, maxRatio: 200 });
 /** Conservative full-model JSON budget, leaving room under the sandbox's 32 MiB bound-input cap. */
 export const DOCX_MODEL_BYTE_LIMIT = 16 * 1024 * 1024;
 const LIMITS: Readonly<ParseLimits> = { maxBytes: DOCX_ZIP_LIMITS.maxBytes, maxDepth: 256, maxNodes: 1_000_000, maxAttributes: 1024 };

@@ -298,8 +298,9 @@ The named-variable sections above supersede older review notes below that mentio
 
 ## Limits
 
-- Stored objects are capped by the records limit (default 32 MiB): a larger answer fails with STORE_FAILED even when its
-  route allows more; it is never truncated.
+- An answer is stored up to the limit of its route (`max_bytes`, at most 256 MiB), not only up to the records limit for
+  uploads (default 32 MiB): a larger answer fails with RESPONSE_TOO_LARGE and is never truncated. What a function derives
+  from an answer (its content and meta) is a generated original and keeps the upload limit.
 - The sandbox input is bounded (96 MiB default for the functions here): a planner that keeps many large answers across
   rounds fails with FUNCTION_FAILED.
 - At most 200 generated inputs are recorded on a derived artifact (the manifest lists every answer).

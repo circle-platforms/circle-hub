@@ -105,6 +105,8 @@ export const MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'tests/acceptance/76-booking-inventory-moved.test.ts': 45,
   // Not measured on the runner yet: 47 s on macOS, taken at 1.8 times as the files on the same support run there.
   'tests/acceptance/77-unread-result.test.ts': 85,
+  // Needs the pack sandbox (the DOCX parse), so it skips on the Ubuntu runner and runs in the Linux isolation jobs: 11 s on macOS.
+  'tests/acceptance/78-large-original.test.ts': 0,
   'tests/acceptance/T7-1-independent-review.test.ts': 78,
   'tests/acceptance/T7-4-publish-governance.test.ts': 75,
   'tests/acceptance/T7-6-unknown-census.test.ts': 62,

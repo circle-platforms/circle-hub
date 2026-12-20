@@ -7,7 +7,7 @@ manual store's README).
 
 | Read | Gives |
 | --- | --- |
-| `openkm:file:<path>` | one original by its path below the base, kept byte for byte (route `file` answers `bytes`, up to 32 MiB). Its media type is the one the server declares; when the server declares none or `application/octet-stream`, the extension decides (`.docx`, `.docm`, `.doc`, `.pdf`, `.pptx`, `.ppt`, `.xlsx`, `.xls`, `.md`, `.txt`). An installed format skill pack whose parser takes that media type parses it (`docx-format` for DOCX); other originals are stored and not parsed. With `settings.folders` (directories below the base, for example `["DEV_DOCS", "QA_DOCS"]`) a path outside them is refused before any request |
+| `openkm:file:<path>` | one original by its path below the base, kept byte for byte (route `file` answers `bytes`, up to 128 MiB, the owner's size limit of 2026-12-14; the Hub stores an answer up to the limit of its route). Its media type is the one the server declares; when the server declares none or `application/octet-stream`, the extension decides (`.docx`, `.docm`, `.doc`, `.pdf`, `.pptx`, `.ppt`, `.xlsx`, `.xls`, `.md`, `.txt`). An installed format skill pack whose parser takes that media type parses it (`docx-format` for DOCX); other originals are stored and not parsed. With `settings.folders` (directories below the base, for example `["DEV_DOCS", "QA_DOCS"]`) a path outside them is refused before any request |
 | `openkm:spec-search:<terms>`, `openkm:qa-search:<terms>`, `openkm:spec-list:configured` | the same listings as `manual:` (below) |
 
 The manuals' `cli` and `app` reads are not offered: the library holds originals, and the manuals are read from the Markdown

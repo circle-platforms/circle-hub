@@ -353,14 +353,19 @@
       "size": 804
     },
     {
+      "path": "functions/export-bytes.ts",
+      "sha256": "132e25f0aead3dd17efa3982b02b591ad6f9af9aeda6c360b5b70f3eefec8ae7",
+      "size": 5128
+    },
+    {
       "path": "functions/failure-packet.ts",
       "sha256": "56404cf9056c8d3dfd82c365da47089d6077a8716ffdc38f5ab60ffffeb97cd9",
       "size": 14493
     },
     {
       "path": "functions/fetch-run.ts",
-      "sha256": "a4759c2224fc77020b2d9c6197c21d555d75f34b9ed79603d6666912f51f442f",
-      "size": 8661
+      "sha256": "d878d0f51ecb6a2c85aaaa88a7513d2af31885bf6740bdaab8e664807a983d56",
+      "size": 8136
     },
     {
       "path": "functions/fidelity-apply.ts",

@@ -244,14 +244,20 @@ onDiagnostic? }`. It never rejects for anything a reference or a stored source c
   What stops a large document is memory. In a measurement on the Ubuntu runner under Linux isolation, a macOS-15
   runner and a development Mac (#86), each skill's synthetic documents of 2 to 16 MiB either parsed within 2.1 s or
   were stopped within 4.3 s: by the memory limit from 2 to 8.5 MB depending on their shape, or by the parser's own
-  `maxSelectorChars`. The skills declare `maxBytes` of 16 MiB, which these shapes therefore do not reach.
+  `maxSelectorChars`. The skills declare `maxBytes` of 16 MiB (`docx-format`: 64 MiB, the most a skill may declare), which
+  these shapes therefore do not reach.
   Neither the parse memory nor `maxBytes` was changed for that (2026-10-29). The Hub's own document cache budget above
   would refuse most such documents anyway: the resource test's two XML shapes retain an estimated 35 and 54 times their
   input, so the budget ends at about 3.5 to 5.5 MB of them. A lower `maxBytes` would refuse lighter documents that parse
   today, such as 8.5 MB of text-heavy XML, while a 2 MiB block of links still runs out of memory: what a parse needs
   follows a document's structure, not its size. A document that the memory or output limit stops is answered like one
   over the cache budget (`sandboxReadDiagnostic` in `sandbox-diagnostic.ts`): rereading it as it is fails again, so the
-  source maintainer splits it, or the parser maintainer makes the parser need less.
+  source maintainer splits it, or the parser maintainer makes the parser need less. The budget also ends a DOCX far below
+  its declared 64 MiB: the document of a skill parser counts the Base64 text of its original at two bytes a character,
+  adds its parsed structure and scales the sum by 1.5 (`hydrate` in `skills.ts`), so an original counts as about four
+  times its size and the 192 MiB are reached at about 48 MiB. Measured on a development Mac on 2026-12-20 with a package
+  of one media member: 47 MiB is cited; 48 MiB and 63 MiB are bound by `start_run` and then refused by `get_nodes`
+  (`SANDBOX_OUTPUT_TOO_LARGE`, limit `document_cache_bytes`); 66 MiB is refused by `start_run` at the declared limit.
 
 ## Decisions and deviations from the brief
 

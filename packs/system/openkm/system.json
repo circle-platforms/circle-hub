@@ -55,7 +55,7 @@
         }
       },
       "response": "bytes",
-      "max_bytes": 33554432,
+      "max_bytes": 134217728,
       "timeout_ms": 120000,
       "read": true,
       "description": "按字节读一个原件文件",
