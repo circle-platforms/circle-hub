@@ -2006,3 +2006,45 @@ test('finalNotes does not inherit an older round failure analysis once a newer r
     process.chdir(cwd);
   }
 });
+
+test('finalNotes quotes the output of the round that ran a case when the newest round holds only the row of the case that an earlier case kept from running', async () => {
+  const cwd = process.cwd();
+  const dir = await mkdtemp(join(tmpdir(), 'cc-final-notes-not-executed-row-'));
+  process.chdir(dir);
+  try {
+    const { mkdirSync } = await import('node:fs');
+    const c = (n: number, extra: Record<string, unknown> = {}) => ({ k: '0' + n, autoid: CASES[n]!, title: `合成用例 0${n}`, recompose: { index: '0' + n, item: 'n/r0' + n }, plan: { index: '0' + n, item: 'doc:0' + n }, stage: 'ready', attempts: { recompose: 1, write: 1 }, ...extra });
+    await writeFile('open-compile.json', JSON.stringify({}));
+    mkdirSync(join('returns-1', 'job01', CASES[1]), { recursive: true });
+    await writeFile(join('returns-1', 'job01', CASES[1], 'log.txt'), 'ROUND1_RAN_LINE\n');
+    await writeFile(join('returns-1', 'index.json'), JSON.stringify({
+      schema: 'device-returns@1',
+      jobs: [{ outcome: 'effective', rows: [{ item: CASES[0], verdict: 'pass' }, { item: CASES[1], verdict: 'fail', log: join('job01', CASES[1], 'log.txt') }] }],
+    }));
+    // Round 2: the first case failed and the runner aborted the workbook, so the second case did not run. The downloader writes its row
+    // as verdict none with not_executed, no log and no sessions, and assembly leaves such a row out of the history of the case.
+    mkdirSync(join('rework-1', 'returns-2', 'job02', CASES[0]), { recursive: true });
+    await writeFile(join('rework-1', 'returns-2', 'job02', CASES[0], 'log.txt'), 'ROUND2_ABORT_LINE\n');
+    await writeFile(join('rework-1', 'returns-2', 'index.json'), JSON.stringify({
+      schema: 'device-returns@1',
+      jobs: [{ outcome: 'effective', rows: [
+        { item: CASES[0], verdict: 'fail', log: join('job02', CASES[0], 'log.txt'), sessions: {} },
+        { item: CASES[1], verdict: 'none', not_executed: { reason: '合成：前一条测试用例中止了整份自动化用例 Excel', next_action: '合成：修正前一条后重新测试执行', aborted_by: { item: CASES[0], step: 3 } }, log: null, sessions: {} },
+      ] }],
+    }));
+    await writeFile('pipeline.json', JSON.stringify({
+      schema: 'compile-pipeline@1',
+      plan_run: PLAN2,
+      plan_dir: join('rework-1', 'plan-run'),
+      plan_history: [{ run: PLAN1, dir: 'plan-run' }, { run: PLAN2, dir: join('rework-1', 'plan-run') }],
+      open: 'open-compile.json',
+      cases: [c(0), c(1)],
+    }));
+    const made = await finalNotes({ state: 'pipeline.json', returns: join('rework-1', 'returns-2') });
+    assert.equal(made.undelivered.find((row) => row.autoid === CASES[1])?.source, 'pipeline');
+    assert.equal(made.notes.cases[CASES[0]]!.evidence, 'ROUND2_ABORT_LINE', 'the case that aborted the workbook is quoted from round 2');
+    assert.equal(made.notes.cases[CASES[1]]!.evidence, 'ROUND1_RAN_LINE', 'the case ran once, in round 1: its note quotes that output, which assembly checks against the last test execution of the case');
+  } finally {
+    process.chdir(cwd);
+  }
+});
