@@ -775,3 +775,20 @@ test('a quoted CIDR confirms its address, keeps the prefix, and ignores prose, a
   assert.equal(lineOf(broken), 'echo "2001:db8::90/129"');
   assert.deepEqual(evidenceOf(broken).replacements, []);
 });
+
+test('an invalid service selector is refused where it is wrong, and nothing else of the binding is echoed', () => {
+  const target = { role: 'backend_server', family: 'ipv4', service: { proto: 'tcp', port: 80 } };
+  for (const [change, field] of [
+    [{ family: 'other' }, 'family'],
+    [{ service: null }, 'service'],
+    [{ service: { proto: 'tcp', port: 80, other: 'unrelated-value' } }, 'service'],
+    [{ service: { proto: 'other', port: 80 } }, 'service/proto'],
+    [{ service: { proto: 'tcp', port: 65536 } }, 'service/port'],
+  ] as const) {
+    const out = loweredLine({ target: { ...target, ...change } }, ctx(), 'echo ${addr:target}');
+    assert.equal(out.ok, false, field);
+    if (out.ok) continue;
+    assert.deepEqual(out.problems.map((problem) => problem.pointer), [`/address_bindings/target/${field}`]);
+    assert.ok(!JSON.stringify(out).includes('unrelated-value'));
+  }
+});

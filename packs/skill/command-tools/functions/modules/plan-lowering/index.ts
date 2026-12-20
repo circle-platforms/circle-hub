@@ -200,6 +200,17 @@ function soleInterfaceSubnet(ifaces: readonly LoweringIface[], family: AddressFa
 
 type AddressCandidate = { ip: string; subnet: string | null };
 
+/** A malformed service selector is refused where it is wrong, with the value received and the values allowed. Nothing else of the binding is echoed. */
+function serviceSelectorProblem(key: string, spec: AddressBindingSpec): PlanLoweringProblem | null {
+  const refuse = (field: string, message: string): PlanLoweringProblem => ({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}/${field}`, message });
+  if (spec.family !== 'ipv4' && spec.family !== 'ipv6') return refuse('family', `family 收到 ${JSON.stringify(spec.family)}，只接受 ipv4 或 ipv6`);
+  const selector: unknown = spec.service;
+  if (!isRecord(selector) || Object.keys(selector).some((name) => name !== 'proto' && name !== 'port')) return refuse('service', 'service 只接受 proto 和 port 两个字段');
+  if (selector.proto !== 'tcp' && selector.proto !== 'udp') return refuse('service/proto', `service/proto 收到 ${JSON.stringify(selector.proto)}，只接受 tcp 或 udp`);
+  if (!Number.isInteger(selector.port) || (selector.port as number) < 1 || (selector.port as number) > 65535) return refuse('service/port', `service/port 收到 ${JSON.stringify(selector.port)}，只接受 1 到 65535 的整数`);
+  return null;
+}
+
 /** The registered interface addresses a service-qualified backend_server binding can take (on the one subnet when reqSubnet is given): one entry per distinct address, in address order. */
 function serviceInterfaces(spec: AddressBindingSpec, ctx: PlanLoweringContext, reqSubnet: string | null): Array<{ ip: string; subnet: string; value: bigint }> {
   const svcSpec = spec.service!;
@@ -229,7 +240,7 @@ function serviceInterfaces(spec: AddressBindingSpec, ctx: PlanLoweringContext, r
  * Each binding is listed once; the same_subnet_as choice below does not list it again.
  */
 function addressCandidates(spec: AddressBindingSpec, ctx: PlanLoweringContext, seatOrdinal: ReadonlyMap<string, number>): AddressCandidate[] {
-  if (spec.service !== undefined) return spec.role === 'backend_server' ? serviceInterfaces(spec, ctx, null).map(({ ip, subnet }) => ({ ip, subnet })) : [];
+  if (spec.service !== undefined) return spec.role === 'backend_server' && serviceSelectorProblem('', spec) === null ? serviceInterfaces(spec, ctx, null).map(({ ip, subnet }) => ({ ip, subnet })) : [];
   const bedIfaces = ctx.bed?.devices.flatMap((dev) => [...dev.ipv4, ...dev.ipv6]) ?? [];
   if (spec.role === 'custom') {
     const parsed = spec.literal && !isRfc3849Literal(spec.literal) ? addressKeyOf(spec.literal) : null;
@@ -330,6 +341,8 @@ function pickServiceAddress(
       },
     };
   }
+  const malformed = serviceSelectorProblem(key, spec);
+  if (malformed !== null) return { ok: false, problem: malformed };
   const distinct = serviceInterfaces(spec, ctx, reqSubnet);
   const prefix = spec.device ? `${spec.device} ` : '';
   if (distinct.length === 0) {

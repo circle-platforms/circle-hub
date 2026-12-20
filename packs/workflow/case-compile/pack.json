@@ -434,8 +434,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/index.ts",
-      "sha256": "30294f11708207e8ccf724578602859b7aad64895c228f1ddea9ded4b8199ce7",
-      "size": 50066
+      "sha256": "fe007cf6b498e3026e8247effb04b5be2edfca7a57edea47f305badce4da4261",
+      "size": 51458
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/plan-ir.schema.json",
