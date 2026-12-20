@@ -539,8 +539,8 @@ export interface CompositionInput {
 /**
  * The lines of the head of the report that say how case.xlsx was made when it comes from several executed workbooks, in place of the line of a workbook that
  * ran as a whole. None for fewer than two parts: then the report says, as for any delivery, that the one Excel was tested (and unsuccessfulSkipLine is what is
- * left to say). The lines carry no run number and no digest. The merged file is said not to have been executed as a whole, and its order and preparation are said to differ from those of the executed
- * files; it is not said to have been read back, because it was not.
+ * left to say). The lines carry no run number and no digest. The merged file is said not to have been executed as a whole, and its order and preparation are
+ * said to differ from those of the executed files; it is not said to have been read back, because it was not.
  */
 export function compositionLines(input: CompositionInput): string[] {
   if (input.parts.length < 2) return [];
