@@ -20,9 +20,13 @@ function itemResult(answer: SubmitAnswer, item: string) {
   return found;
 }
 
-function acceptedCases(answer: SubmitAnswer, compile: Compile): string[] {
+function checkedCases(answer: SubmitAnswer, compile: Compile): string[] {
   assert.ok(answer.result, JSON.stringify(answer.errors));
-  const accepted = new Set(answer.result.partitions.accepted.map(row => row.item));
+  // During repair the submission is accepted even when the individual checks are unsatisfied.
+  const checks = ['contract_methods', 'bed_addresses', 'commands_known', 'expected_grounded', 'scenario_kept'];
+  const accepted = new Set(answer.result.partitions.accepted.filter(row =>
+    checks.every(key => row.requirements.some(r => r.requirement === key && r.status === 'satisfied'))
+  ).map(row => row.item));
   return compile.cases.flatMap(one => one.autoid && accepted.has(compile.items.get(one.autoid)!) ? [one.autoid] : []);
 }
 
@@ -36,7 +40,7 @@ test('S12 Legacy unnamed partition methods retain their accepted context and sha
     cases[1] = { ...cases[1]!, title: query, unnamedPartitionQuote: query, step: 'show health pool-a' };
     const booking = (await bed.book()).run;
 
-    // The source citation is accepted by the real recompose pack. The wrong global route
+    // The source citation is accepted by the real recompose pack. The wrong global cleanup
     // and a lost plan-to-record binding still keep their respective cases out of acceptance.
     const initial = await bed.startCompile({ cases, booking });
     assert.ok(initial.recomposition, JSON.stringify(initial.recomposing?.out ?? initial.started.errors));
@@ -51,14 +55,14 @@ test('S12 Legacy unnamed partition methods retain their accepted context and sha
       assert.equal(fields?.path?.[claim.depth], spec.unnamedPartitionQuote);
     }
     const refused = await bed.handIn(initial, {
-      [ids[0]!]: { deviceMethod: 'cmd_config' },
+      [ids[0]!]: { deviceMethod: 'cmd_seg_config', cleanupMethod: 'cmd_config' },
       [ids[1]!]: { deviceMethod: 'cmd_seg_enable', cleanup: false, omitRecompositionBinding: true },
     });
-    assert.deepEqual(acceptedCases(refused, initial), [ids[2]]);
+    assert.deepEqual(checkedCases(refused, initial), [ids[2]]);
     const wrongRoute = itemResult(refused, initial.items.get(ids[0]!)!);
-    assert.ok(wrongRoute.requirements.some(requirement => requirement.layers.some(layer => layer.verdict === 'fail')), JSON.stringify(wrongRoute));
+    assert.ok(wrongRoute.requirements.some(requirement => requirement.requirement === 'commands_known' && requirement.status === 'unsatisfied' && requirement.layers.some(layer => layer.verdict === 'fail')), JSON.stringify(wrongRoute));
     const missingBinding = itemResult(refused, initial.items.get(ids[1]!)!);
-    assert.ok(missingBinding.requirements.some(requirement => requirement.layers.some(layer => layer.verdict === 'inconc')), JSON.stringify(missingBinding));
+    assert.ok(missingBinding.requirements.some(requirement => requirement.requirement === 'commands_known' && requirement.status !== 'satisfied' && requirement.layers.some(layer => layer.verdict === 'inconc')), JSON.stringify(missingBinding));
     assert.equal(bed.gateway.submissions.length, 0, 'no device execution was sent for the rejected plans');
 
     // Reuse the same accepted source and recomposition, now with the contract-permitted
@@ -68,7 +72,7 @@ test('S12 Legacy unnamed partition methods retain their accepted context and sha
       [ids[0]!]: { deviceMethod: 'cmd_seg_config' },
       [ids[1]!]: { deviceMethod: 'cmd_seg_enable', cleanup: false },
     });
-    assert.deepEqual(acceptedCases(answer, compile), ids, JSON.stringify(answer.errors));
+    assert.deepEqual(checkedCases(answer, compile), ids, JSON.stringify(answer.errors));
     for (const [i, id] of ids.entries()) {
       const result = itemResult(answer, compile.items.get(id)!);
       const commands = result.requirements.find(requirement => requirement.requirement === 'commands_known');

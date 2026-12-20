@@ -345,6 +345,7 @@ export interface PlanChoice {
   skip?: { missing: string; reason?: string };
   /** Choose a device method permitted by the frozen environment. Cleanup uses the same method. */
   deviceMethod?: string;
+  cleanupMethod?: string;
   /** Deliberately lose the plan's binding to the accepted recomposition. */
   omitRecompositionBinding?: boolean;
   /** false: the plan writes no cleanup step (default: it undoes its step with the same command behind a "no"). */
@@ -785,7 +786,7 @@ async function buildBed(options: BedOptions): Promise<CompileBed> {
       data.steps[0].args = [step];
       if (choice?.deviceMethod !== undefined) data.steps[0].method = choice.deviceMethod;
       // the case undoes what it configured: the same command without its last word (the value), behind a "no"
-      if (choice?.cleanup !== false) data.steps.push({ object: 'widget-seat', method: choice?.deviceMethod ?? 'configure', args: ['no ' + step.split(' ').slice(0, -1).join(' ')], keywords: {}, cleanup: true });
+      if (choice?.cleanup !== false) data.steps.push({ object: 'widget-seat', method: choice?.cleanupMethod ?? choice?.deviceMethod ?? 'configure', args: ['no ' + step.split(' ').slice(0, -1).join(' ')], keywords: {}, cleanup: true });
       data.expects[0].text = spec.expected ?? GOOD_EXPECTED;
       data.expects[0].quote = { reference: 'src:' + sha256Hex(original) + '/kityminder@1/n/expected-' + spec.key, text: spec.expected ?? GOOD_EXPECTED };
       return { text: '合成计划', quotes: [data.expects[0].quote], data };
