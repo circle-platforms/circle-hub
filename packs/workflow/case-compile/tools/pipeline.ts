@@ -114,6 +114,8 @@ export function spawnTool(skillsRoot: string): RunTool {
     child.stdout.on('data', (c) => { stdout += c; }); child.stderr.on('data', (c) => { stderr += c; });
     child.on('error', (error) => done({ code: 1, stdout, stderr: stderr + error.message }));
     child.on('close', (code) => done({ code: code ?? 1, stdout, stderr }));
+    // A tool that ends before it has read its input is judged by its exit code and its output, not by the failed write.
+    child.stdin.on('error', () => undefined);
     child.stdin.end(stdin ?? '');
   });
 }

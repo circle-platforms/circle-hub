@@ -40,9 +40,9 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'node:child_process.spawn', call: "spawn(process.execPath, [join(skillsRoot, skill, 'tools', tool), ...args], { stdio: ['pipe', 'pipe', 'pipe'] })",
-  snippetSha256: 'fa5afc83cc2f2cd64aedbdf44691b04df9e7d7e4075862ec7680f2a0320b6942',
-  reviewer: 'Claude', date: '2026-11-22',
-  reason: '用当前 Node 运行已装技能 tools 目录里的脚本；调用方只传字面的技能名（case-compile、recompose、plumb）和脚本名，这些脚本都在各自技能包的清单扫描里；令牌和密钥只从标准输入传入，不经 shell。',
+  snippetSha256: 'db92333897ef4e415081a10a54406e5e6a5533158dea896b89d0cc702e0bd7a4',
+  reviewer: 'Claude', date: '2026-12-20',
+  reason: '用当前 Node 运行已装技能 tools 目录里的脚本；调用方只传字面的技能名（case-compile、recompose、plumb）和脚本名，这些脚本都在各自技能包的清单扫描里；令牌和密钥只从标准输入传入，不经 shell。2026-12-20 复核：给子进程的标准输入加了错误处理，子进程在读完输入前结束时只以它自己的退出码和输出为准，不再让流水线进程因写入错误结束；运行的程序、参数和传入的输入都没有变。',
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'node:child_process.spawn', call: "spawn(process.execPath, [join(skillsRoot, skill, 'tools', tool), ...args], { detached: true, stdio: ['pipe', 'ignore', 'ignore'] })",
