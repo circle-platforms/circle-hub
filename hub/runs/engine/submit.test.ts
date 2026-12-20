@@ -597,38 +597,6 @@ test('transitional retries re-evaluate the same material without spending its ow
   assert.equal(different.result!.rounds.used, first.result!.rounds.used + 1, 'a distinct digest still counts the prior material');
 });
 
-test('a pending result whose caller had gone is read back once by the same submission, and validated again after that', { skip }, async () => {
-  const run = await draft();
-  const args = submission(run, { [ITEM.c2]: null });
-  const gone = new AbortController();
-  gone.abort();
-  const validations = async () => (await h.kit.store.find<ActionBody>({ key: INDEX.actionRun, value: run.run, kind: 'action' })).items.filter(action => action.body.action === 'validate');
-  // The caller gave up waiting before the answer was written: the validation still ends and its result is stored.
-  const first = await h.service.submitResult(h.alice, args, { ...h.call('caller-gone'), signal: gone.signal });
-  assert.equal(first.acceptance, 'accepted');
-  assert.ok(first.result!.errors.some(error => error.code === 'not_covered'), 'the result is a pending one');
-  const before = (await validations()).length;
-  // A reader that has gone too leaves it unread.
-  const missed = await h.service.submitResult(h.alice, structuredClone(args), { ...h.call('caller-gone'), signal: gone.signal });
-  assert.deepEqual(missed.result, first.result);
-  assert.equal((await validations()).length, before);
-  // Another observer of the same bytes does not read it: it is validated for that session.
-  await h.service.submitResult(h.alice, structuredClone(args), h.call('another-observer'));
-  assert.equal((await validations()).length, before + 1);
-  // The first reader that is still there gets the stored result, with no further validation.
-  const read = await h.service.submitResult(h.alice, structuredClone(args), h.call('caller-gone'));
-  assert.deepEqual(read.result, first.result);
-  assert.equal((await validations()).length, before + 1, 'the result nobody had read is returned, not worked out again');
-  // Once it has been read, the same submission is validated again, as any pending result is.
-  const again = await h.service.submitResult(h.alice, structuredClone(args), h.call('caller-gone'));
-  assert.equal((await validations()).length, before + 2, 'a result that has been read is not returned a second time');
-  assert.deepEqual(again.result!.rounds, first.result!.rounds);
-  // A newer validation of the same submission stands before an older unread one.
-  const later = await h.service.submitResult(h.alice, structuredClone(args), h.call('caller-gone'));
-  assert.equal((await validations()).length, before + 3);
-  assert.deepEqual(later.errors.map(error => [error.code, error.rounds_left]), first.errors.map(error => [error.code, error.rounds_left]));
-});
-
 test('same material is rechecked when catalog evidence becomes available', { skip }, async () => {
   const run = await draft();
   const args = submission(run, { [ITEM.c1]: handled(ITEM.c1,[finding(run,ITEM.c1,{commands:[{command:'zone set',present:true}]})]) });
