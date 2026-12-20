@@ -112,12 +112,14 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     }
     if (found) { candidates.push(found); continue; }
     if (!c) { candidates.push({ autoid, source: 'excluded', note: { judged: '没有得出结论：用户要求这次先不编译这条测试用例，没有测试执行。', remedy: '由用户决定什么时候补编。' } }); continue; }
+    // The evidence of a note is checked against the device output of the latest dispatch of the case, so it is read from the newest round that ran the case
+    // and from no older one: when that round kept no output for it, the case has no evidence and no line of an earlier round stands in for it.
     let texts: string[] = [];
     for (const round of rounds) {
       const ran = (await rowsInRound(round)).get(autoid);
       if (!ran) continue;
       texts = await deviceOutputs(ran.dir, autoid);
-      if (texts.length) break;
+      break;
     }
     if (!texts.length) { candidates.push({ autoid, source: 'pipeline', note: neverRanNote(c) }); continue; }
     const passed = byCase.get(autoid)?.verdict === 'pass';
