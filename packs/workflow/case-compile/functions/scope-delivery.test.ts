@@ -196,6 +196,17 @@ test('two commands the product documents as forbidden in one workbook, in differ
   assert.deepEqual(reason.conflicts[0].side_a[0].commands, [BOOT_ON]);
 });
 
+test('the reason of a conflict names the cases and the commands of both sides: that is what tells a reader which workbooks cannot be one', () => {
+  const [conflict, ...others] = volumeProblems([recipe(A, [BOOT_ON]), recipe(B, [RELOAD])]);
+  assert.ok(conflict && !others.length);
+  assert.deepEqual([conflict.side_a.map((one) => one.autoid), conflict.side_b.map((one) => one.autoid)], [[A], [B]]);
+  const text = reasonText({ reason: 'conflict', conflicts: [conflict] });
+  for (const side of [...conflict.side_a, ...conflict.side_b]) {
+    assert.ok(text.includes(side.autoid), side.autoid);
+    for (const command of side.commands) assert.ok(text.includes(command), command);
+  }
+});
+
 test('workbooks of another execution identity, build or managed execution are never put together', () => {
   const first = regeneration(1, [[A, [SHOW]]]);
   const otherBuild: Regeneration = { ok: true, executed: true, recipes: recipesOf(regeneration(2, [[B, [SHOW]]])).map((one) => ({ ...one, build: 'Other_Build' })) };
@@ -347,7 +358,7 @@ test('the report input a scope kept is read back as it was, and one that is not 
   const { one } = scenario();
   const ref = { scope: 1, directory: '', delivery: 'delivery-1' };
   assert.deepEqual(readScopeInput(JSON.parse(JSON.stringify(one)), ref), one);
-  for (const bad of [{ ...one, notes: 3 }, { ...one, assembly: { cases: [{ autoid: A }] } }, { ...one, files: undefined }, { ...one, excluded: [1] }, null]) assert.throws(() => readScopeInput(bad, ref), refused('delivery-1/delivery-input.json'));
+  for (const bad of [{ ...one, notes: 3 }, { ...one, assembly: { cases: [{ autoid: A }] } }, { ...one, assembly: { cases: [{ autoid: A, status: 'accepted' }] } }, { ...one, files: undefined }, { ...one, excluded: [1] }, null]) assert.throws(() => readScopeInput(bad, ref), refused('delivery-1/delivery-input.json'));
 });
 
 test('the reports are made from the one input like from any other: every case is in the junit file, and the cases that did not pass are in both reports', () => {
@@ -499,7 +510,7 @@ test('what delivery.json takes from the scopes: the dispatches in scope order, t
   assert.deepEqual(cases[3].not_executed, merged.assembly.cases[3].not_executed, 'a test execution that did not run has one number: the one the report gives it');
   assert.deepEqual((cases[3].not_executed as Array<{ ordinal: number }>).map((row) => row.ordinal), [FAILED_NOT_RUN.ordinal + 2], 'the two test executions of the first scope come before it');
   assert.equal(cases[3].dispatches, second.cases[1].dispatches, 'the rest of a delivered case stays as its scope wrote it');
-  assert.deepEqual([cases[4].autoid, cases[4].status, cases[4].verdict, cases[4].dispatches], [E, 'unrun', 'none', []]);
+  assert.deepEqual([cases[4].autoid, cases[4].status, cases[4].verdict, cases[4].dispatches, cases[4].title], [E, 'unrun', 'none', [], titles[E]], 'the case that was never written keeps its title');
   const lost = unsuccessfulVolumeRecord(merged, new Map([[B, 1], [D, 2]]), null);
   assert.deepEqual(lost, { items: [{ autoid: B, plan_run: RUN(21), run: RUN(1), scope: 1 }, { autoid: D, plan_run: RUN(22), run: RUN(2), scope: 2 }], dispatched: false });
   const written = planUnsuccessfulVolume([{ autoid: B, plan_run: RUN(21) }], new Map([[RUN(21), regeneration(21, [[B, [SHOW]]])]]));
