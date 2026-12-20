@@ -248,7 +248,7 @@ export function simplePatternProblem(pattern: string): string | null {
 }
 
 export type Shape =
-  | { type: 'object'; properties?: Record<string, Shape>; required?: string[]; additionalProperties: false; description?: string }
+  | { type: 'object'; properties?: Record<string, Shape>; required?: string[]; minProperties?: number; additionalProperties: false; description?: string }
   | { type: 'array'; items: Shape; minItems?: number; maxItems: number; description?: string }
   | { type: 'string'; minLength?: number; maxLength: number; pattern?: string; enum?: string[]; const?: string; description?: string }
   | { type: 'integer'; minimum?: number; maximum?: number; enum?: number[]; description?: string }
@@ -262,7 +262,8 @@ const SafeNumber = z.number().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_
 
 /**
  * Shape of a query (an object of strings) or a JSON body, written in a subset of JSON Schema 2020-12: every object closed
- * (`additionalProperties: false`), every array and string bounded (`maxItems`, `maxLength`), patterns linear (SIMPLE_PATTERN).
+ * (`additionalProperties: false`), every array and string bounded (`maxItems`, `maxLength`), patterns linear (SIMPLE_PATTERN). An
+ * object may demand a number of members (`minProperties`), which `required` cannot say when any one of several optional members will do.
  */
 export const Shape: z.ZodType<Shape> = z.lazy(() =>
   z.union([
@@ -271,6 +272,7 @@ export const Shape: z.ZodType<Shape> = z.lazy(() =>
         type: z.literal('object'),
         properties: z.record(PropertyName, Shape).optional(),
         required: z.array(PropertyName).max(64).optional(),
+        minProperties: SMALL_INT.optional(),
         additionalProperties: z.literal(false),
         description: Description.optional(),
       })

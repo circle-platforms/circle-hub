@@ -10,12 +10,18 @@
 // and fail until it is built. A fact the goal names is asserted by the words the goal uses.
 // Run: TZ=UTC node --test --test-concurrency=1 tests/story/step-06-connect.test.ts
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { TrialRecord } from '../../hub/connectors/api.ts';
+import { signPack } from '../../hub/runs/packs/testing/builder.ts';
+import { REPOSITORY_PACKS, stagePack } from '../../hub/server/testing-real.ts';
 import type { TemporaryPostgres } from '../../hub/testing/postgres.ts';
 import { startPostgres } from '../../hub/testing/postgres.ts';
 import {
-  ACCOUNT, NAME, PASSWORD, closedOrigin, connectAgile, connectPlm, lacks, listedAsActive, openStory, plmOrigins, pressSystem, readAgile, readPlm,
-  resourceAdd, setSecrets, tableRows, type StoryHub, type SystemFormFields, type Systems,
+  ACCOUNT, LISTED_OWNER, NAME, PASSWORD, closedOrigin, connectAgile, connectPlm, lacks, listedAsActive, openStory, plmOrigins, pressSystem, readAgile,
+  readPlm, readPlmList, resourceAdd, resourceRows, setSecrets, tableRows, type StoryHub, type SystemFormFields, type Systems,
 } from './support/story-hub.ts';
 import { ENTRY_TEXT, adapterExample, below, connectAdapter, documented, installAdapter, loadHubDoc, manifestPaths, openAdapter, readThroughCircle, runDocumented, signFiles } from './support/hub-doc.ts';
 
@@ -362,4 +368,75 @@ test('S06-5 装到 Hub 上以后和已有的系统一样用（成员读）：成
   assert.notEqual(told.slot, null, '成员读不到：' + told.said);
   assert.equal(told.isError, false, told.said);
   assert.ok(told.content.includes(ENTRY_TEXT), '成员读到的原件里要有那个系统里的内容：\n' + told.content);
+});
+
+// ------------------------------------------------------------------------------------------------------------------ S06-6
+
+// S06-6, a check of a connection asks only what a read can ask. The defect list of the PLM does not page, and each of its conditions is
+// optional, but a read always gives at least one: asked with none, the real service answered with a list larger than the route allowed,
+// and the check that moves a resource to a newer version of the pack failed on it. The pack says in its declaration of the route that
+// the query has at least one member, and the Hub's checks (circle-hub resource add, the console's 尝试连接, and the check that runs when
+// a newer version of the pack is loaded) do not make up a request that the pack never makes. The next version of the pack is the
+// repository's own pack with its version raised, so the declaration tried here is the one the repository ships.
+
+/** The repository's plm pack as the next version of itself: its files copied to a scratch folder, the version raised by one, the manifest signed again. */
+async function nextPlmVersion(t: { after(fn: () => Promise<void>): void }): Promise<{ dir: string; version: string }> {
+  const scratch = await mkdtemp(join(tmpdir(), 'circle-hub-story-plm-'));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const staged = await stagePack(join(REPOSITORY_PACKS, 'system', 'plm'), scratch);
+  const [major, minor, patch] = (JSON.parse(await readFile(join(staged, 'pack.json'), 'utf8')) as { version: string }).version.split('.').map(Number);
+  const version = `${major}.${minor}.${patch + 1}`;
+  await signPack(staged, { version });
+  return { dir: staged, version };
+}
+
+/** The records the Hub keeps of its checks of a connection (one for each, 尝试读取), oldest first. */
+async function trialReports(story: StoryHub): Promise<TrialRecord[]> {
+  const found = await story.hub.records.store.find({ kind: 'action', key: 'action.kind', value: 'trial' });
+  return found.items.map((record) => TrialRecord.parse(record.body));
+}
+
+test('S06-6 连接验证不替 PLM 拟出一次没有条件的缺陷列表请求：添加、尝试连接和载入新版本时的验证都没有要整个缺陷列表，资源照常换到新版本，成员读得到', { timeout: 180_000 }, async (t) => {
+  const { story, systems } = await openStory(t, { postgres });
+  const asked = (path: string) => systems.plm.requests.filter((request) => request.method === 'GET' && request.path === path);
+
+  // 1. The administrator connects the system.
+  await connectPlm(story, systems);
+  const afterAdd = asked('/plmquery/product/all/').length;
+  assert.ok(afterAdd >= 1, '添加时 Hub 要做连接验证：向 PLM 读了产品列表');
+
+  // 2. He presses 尝试连接 on the console.
+  const tried = await pressSystem(await story.console(), 'tryConnect', plmForm(plmOrigins(systems)));
+  assert.equal(tried.status, 200);
+  const afterTry = asked('/plmquery/product/all/').length;
+  assert.ok(afterTry > afterAdd, '尝试连接要向 PLM 读产品列表');
+
+  // 3. He loads the next version of the pack: the Hub checks the connection with the addresses and keys the resource has, and moves it.
+  const next = await nextPlmVersion(t);
+  const loaded = await story.circleHub(['pack', 'publish', next.dir]);
+  assert.equal(loaded.code, 0, `载入新版本应当成功，没有资源留在旧版本上：\n${loaded.text}`);
+  assert.ok(asked('/plmquery/product/all/').length > afterTry, '换版本之前 Hub 要做连接验证：向 PLM 读产品列表');
+
+  // The three checks did not ask the system for its defect list without a condition, and each one's record says the route was not tried.
+  const everything = asked('/plmquery/bug/').filter((request) => Object.keys(request.query).length === 0);
+  assert.equal(everything.length, 0, '三次验证里 Hub 向 PLM 要了没有条件的缺陷列表，应答是整个缺陷列表');
+  const reports = await trialReports(story);
+  assert.ok(reports.length >= 3, `添加、尝试连接和换版本各留一条尝试读取的记录，实际 ${reports.length} 条`);
+  for (const report of reports) {
+    const list = report.routes.find((route) => route.route === 'bug-list');
+    assert.equal(list?.tried, false, '缺陷列表这一条路由要写成没有尝试');
+    const products = report.routes.find((route) => route.route === 'products');
+    assert.deepEqual([products?.tried, products?.ok], [true, true], '产品列表不要条件，验证用它证明登录和凭据有效');
+  }
+
+  // The resource names the new version and is in use, and a member reads through it: one defect, and the list with a condition.
+  const listing = await story.circleHub(['resource', 'list']);
+  assert.equal(resourceRows(listing).find((cells) => cells[0] === NAME.plm)?.[1], `plm@${next.version}`, '资源已经换到新版本');
+  assert.equal(listedAsActive(listing, NAME.plm), true, '换了版本的资源仍是启用的');
+  const member = await story.member('synthetic-member-a', ['source-read']);
+  const told = await readPlm(story, member);
+  assert.equal(told.isError, false, told.said);
+  const list = await readPlmList(story, member, `assignedTo=${LISTED_OWNER}`);
+  assert.equal(list.isError, false, list.said);
+  assert.deepEqual(asked('/plmquery/bug/').map((request) => request.query), [{ assignedTo: LISTED_OWNER }], '成员读缺陷列表，带着条件发出，只发一次');
 });

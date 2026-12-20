@@ -142,6 +142,9 @@ test('shapes are closed and bounded, and their patterns linear', () => {
   assert.equal(ok({ type: 'string' }), false, 'an unbounded string');
   assert.equal(ok({ type: 'string', maxLength: 5, minLength: 6 }), false);
   assert.equal(ok({ type: 'object', properties: {}, required: ['x'], additionalProperties: false }), false, 'required but not a property');
+  const member = { type: 'string', maxLength: 3 };
+  assert.equal(ok({ type: 'object', properties: { a: member, b: member }, minProperties: 1, additionalProperties: false }), true, 'at least one member');
+  assert.equal(ok({ type: 'object', properties: { a: member }, minProperties: -1, additionalProperties: false }), false, 'a count of members is not negative');
   assert.equal(ok({ type: 'string', maxLength: 9, pattern: '^[0-9]{1,9}$' }), true);
   assert.equal(ok({ type: 'string', maxLength: 9, pattern: '(a+)+$' }), false);
   assert.equal(ok({ anyOf: [{ type: 'integer' }, { type: 'string', maxLength: 3 }] }), true);
