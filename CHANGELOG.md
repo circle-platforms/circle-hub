@@ -19,6 +19,7 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 - Check a locked build on every seat before dispatch or automatic cleanup. An authorized submitter can read back a current result recorded after a disconnection without dispatching the same job again.
 - Say that the duration of a compile is unknown when the number of batches is the only evidence.
 - Hand in the recompositions that have ended together: the workflow checks and keeps the record of each recomposer that ended at the same time (`pipeline.ts next --defer yes`) and hands the records of a batch in once, in the run of the batch, instead of once for each case; a restart hands in only what was kept.
+- Let the user limit the total time of one agent with `args.agent_timeout_seconds` (passed to Circle as `maxDurationMs`; no default; a Circle that does not take the option ignores it).
 
 ## 0.5.35 - 2026-12-20
 

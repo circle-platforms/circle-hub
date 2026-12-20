@@ -537,6 +537,28 @@ test('args.retry_models and args.retry_delay_seconds are refused with their posi
   }
 });
 
+test('args.agent_timeout_seconds reaches every agent call, the failure analysis included, as maxDurationMs in milliseconds, and without it no call carries a limit', async () => {
+  const limits = async (args: Record<string, unknown>) => {
+    const seen = new Set<number | undefined>(), analysed = new Set<number | undefined>();
+    const world = await makeWorld({ ...failFirstTwo, ends: (_label, _turn, options) => { seen.add(options.maxDurationMs); return true; }, attributor: (call) => { analysed.add(call.maxDurationMs); return undefined; } });
+    assert.equal((await world.run(startArgs(args))).status, 'done');
+    return { seen: [...seen], analysed: [...analysed] };
+  };
+  assert.deepEqual(await limits({ agent_timeout_seconds: 73 }), { seen: [73_000], analysed: [73_000] });
+  assert.deepEqual(await limits({}), { seen: [undefined], analysed: [undefined] });
+});
+
+test('args.agent_timeout_seconds is refused with its position, the value received and the values allowed, before any tool runs', async () => {
+  for (const [value, received] of [[0, '0'], [1.5, '1.5'], ['60', '60'], [2147484, '2147484'], [-3, '-3']] as const) {
+    const world = await makeWorld();
+    const result = await world.run(startArgs({ agent_timeout_seconds: value }));
+    assert.equal(result.status, 'stopped');
+    const reason = String(result.reason);
+    for (const part of ['args.agent_timeout_seconds', received, '2147483']) assert.ok(reason.includes(part), reason);
+    assert.deepEqual(world.commands, []);
+  }
+});
+
 test('a subagent that did not run while others are running does not hold the loop: the others are handled without a wait and it is sent again when one of them has ended', async () => {
   // The three recomposers are sent together before the result of any is taken, and the one that does not run ends before the two that write a file:
   // whenever its end is taken, another is still running. (A later subagent could be the last one left on a crowded runner, and would then be waited for.)

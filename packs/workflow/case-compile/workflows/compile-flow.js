@@ -50,6 +50,8 @@ export const meta = {
 
 const EX = { OK: 0, USAGE: 64, DATAERR: 65, UNAVAILABLE: 69, SOFTWARE: 70, TEMPFAIL: 75, NOPERM: 77, CONFIG: 78 }
 const LIMIT = 600, MERGE_SUBMIT_WAIT = 480, MERGE_STEPS_MAX = 8, WAIT_SLICE = 420, WAIT_SLICES = 12, OPEN_WAITS = 8
+// The longest an agent may take, in whole seconds, that Circle takes as maxDurationMs (at most 2147483647 milliseconds): args.agent_timeout_seconds is passed on as given and has no default.
+const AGENT_SECONDS_MAX = 2147483
 const REFUSALS_MAX = 2, ANALYSIS_TRIES = 2, GRAPH_STEPS_MAX = 256, RECOMPOSE_DIR = 'recompose-run', PLAN_DIR = 'plan-run'
 const WORD = { invalid: '参数无效', missing: '不存在', denied: '无权限', occupied: '已被占用', unavailable: '暂时不可用' }
 const CATEGORY_PREFIX = /^(参数无效|无权限|不存在|已被占用|暂时不可用)：/u
@@ -101,13 +103,16 @@ function parameters() {
   // The wait goes through the pipeline's own pause, which takes 0 to 300 seconds.
   const retryDelay = given.retry_delay_seconds ?? 0
   if (!Number.isSafeInteger(retryDelay) || retryDelay < 0 || retryDelay > 300) throw failure(WORD.invalid, 'args.retry_delay_seconds 收到 ' + clip(String(retryDelay), 40) + '，允许 0 到 300 的整数（秒）', '改写这个参数后再启动 compile-flow')
+  // The time one agent may take in all is limited only when the user gives it; Circle 1.26.0 and later stop the agent then (maxDurationMs), and it counts as an agent that gave nothing back.
+  const agentSeconds = given.agent_timeout_seconds ?? undefined
+  if (agentSeconds !== undefined && (!Number.isSafeInteger(agentSeconds) || agentSeconds < 1 || agentSeconds > AGENT_SECONDS_MAX)) throw failure(WORD.invalid, 'args.agent_timeout_seconds 收到 ' + clip(String(agentSeconds), 40) + '，允许 1 到 ' + AGENT_SECONDS_MAX + ' 的整数（秒）', '改写这个参数后再启动 compile-flow')
   const stop = given.stop === true || given.stop === 'yes' || given.stop === 'true'
   const skill = normalizePath(text('skill', true, true)), judge = text('judge') ?? 'plumb'
   if (!['plumb', 'jev', 'model'].includes(judge)) throw failure(WORD.invalid, 'args.judge 只能写 plumb、jev 或 model', '改写这个参数后再启动 compile-flow')
   const autoid = text('autoid'), scope = text('scope'), exclude = text('exclude')
   if (autoid !== undefined && (scope !== undefined || exclude !== undefined)) throw failure(WORD.invalid, 'args.autoid 只编译单条用例，不能和 args.scope 或 args.exclude 一起写', '删掉冲突的参数后再启动 compile-flow')
   return {
-    retries, retryDelay, skill, recompose: normalizePath(text('recompose', false, true) ?? skill.replace(/[^/]+\/?$/, 'recompose')), state: text('state') ?? 'pipeline.json', open: text('open') ?? 'open-compile.json',
+    retries, retryDelay, agentLimit: agentSeconds === undefined ? undefined : agentSeconds * 1000, skill, recompose: normalizePath(text('recompose', false, true) ?? skill.replace(/[^/]+\/?$/, 'recompose')), state: text('state') ?? 'pipeline.json', open: text('open') ?? 'open-compile.json',
     subject: text('subject', !stop), product: text('product'), build: text('build'), booking: text('booking'), model: text('model') ?? 'circle-session',
     version: text('version'), autoid, scope, exclude, spec: text('spec'), contract: text('contract'), inventory: text('inventory'), profile: text('profile'),
     bookingAcquired: given.booking_acquired === true, keepBooking: given.keep_booking === true, releaseBooking: given.release_booking === true, stop,
@@ -245,7 +250,7 @@ async function writeLoop(judge) {
     const retry = tried(action)
     if (retry) log(action.label + ' 没有交回结果，使用 ' + ctx.retries[retry - 1] + ' 重试')
     const prompt = action.description + (draft ? '\nNo writing result has been recorded for this case in this round yet. After reading the task file, read the draft copy at ' + draft + ', check its commands and assertions yourself, then write the result to the original target and run the self-check.' : '')
-    running.set(action.label, agent(prompt, { ...(retry > 0 ? { model: ctx.retries[retry - 1] } : {}), agentType: action.subagent_type, label: action.label, phase: action.label.split(' ')[0] }).then((v) => {
+    running.set(action.label, agent(prompt, { ...(ctx.agentLimit !== undefined ? { maxDurationMs: ctx.agentLimit } : {}), ...(retry > 0 ? { model: ctx.retries[retry - 1] } : {}), agentType: action.subagent_type, label: action.label, phase: action.label.split(' ')[0] }).then((v) => {
       const byItself = v !== null && v !== undefined
       if (byItself && action.subagent_type === 'case-compile:compile-recomposer') composed.add(action)
       return { action, byItself, retry }
@@ -438,7 +443,7 @@ async function analyze(g, s, rows) {
       const earlier = told.get(r.index)
       let answer
       // a call the client fails (the subagent ended without its conclusion) is that case's own: the next attempt asks it again with a brief of its own
-      try { answer = await agent(prompt + '\n\n' + HAND_BACK + (earlier === undefined ? '' : '\nYour previous conclusion was not accepted: ' + earlier + '. Fix it and hand back again.'), { ...(earlier !== undefined && ctx.retries[attempt - 2] ? { model: ctx.retries[attempt - 2] } : {}), agentType: 'failure-attribution:failure-attributor', label: '失败分析 ' + r.k, phase: '失败分析', schema: analysisSchema(s.attribution_codes) }) } catch (error) { unmade ??= { label: '失败分析 ' + r.k, refused: saidBy(error) }; told.delete(r.index); return }
+      try { answer = await agent(prompt + '\n\n' + HAND_BACK + (earlier === undefined ? '' : '\nYour previous conclusion was not accepted: ' + earlier + '. Fix it and hand back again.'), { ...(ctx.agentLimit !== undefined ? { maxDurationMs: ctx.agentLimit } : {}), ...(earlier !== undefined && ctx.retries[attempt - 2] ? { model: ctx.retries[attempt - 2] } : {}), agentType: 'failure-attribution:failure-attributor', label: '失败分析 ' + r.k, phase: '失败分析', schema: analysisSchema(s.attribution_codes) }) } catch (error) { unmade ??= { label: '失败分析 ' + r.k, refused: saidBy(error) }; told.delete(r.index); return }
       answered += 1
       if (answer === null || typeof answer !== 'object') { told.set(r.index, '没有收到结构化的结论'); return }
       noting = noting.then(async () => {
