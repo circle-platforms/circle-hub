@@ -237,6 +237,15 @@ test('the pass volume is nothing, the one workbook as it ran, the merged file, o
   assert.ok(reasonText({ reason: 'generator' }).length > 0 && reasonText({ reason: 'identity' }).length > 0 && reasonText({ reason: 'refused', fact: '' }).length > 0);
 });
 
+test('what the generator refused is said without the position that opens its sentence and without its advice, in the reason and in the line of the unsuccessful volume', () => {
+  const fact = '/rows：这是它说的原因；这是给一份完整脑图的建议';
+  const said = [reasonText({ reason: 'refused', fact }), unsuccessfulSkipLine({ count: 1, skipped: { file: false, why: 'refused', fact } }) ?? ''];
+  for (const text of said) {
+    assert.ok(text.includes('这是它说的原因'), 'the generator\'s own fact is kept');
+    assert.ok(!text.includes('/rows') && !text.includes('这是给一份完整脑图的建议'), 'neither its position nor its advice is');
+  }
+});
+
 test('the unsuccessful volume is the last written case of each scope, in the order given, or no file and the reason', () => {
   const p1 = regeneration(1, [[B, [SHOW]], [X, [SHOW]]]), p2 = regeneration(2, [[D, [STORE]]]);
   const sources = [{ autoid: B, plan_run: RUN(1) }, { autoid: D, plan_run: RUN(2) }];

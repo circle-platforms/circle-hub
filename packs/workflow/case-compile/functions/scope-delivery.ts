@@ -203,6 +203,11 @@ export const WHEN_NOT_MERGEABLE: 'deliver_executed_parts' | 'stop' = 'deliver_ex
 const REFERENCES = /(?:run|usr|exe)_[a-z0-9]{26}\b|(?:src|rec):[a-f0-9]{64}|tree:[a-f0-9]{64}(?:\/[^\s，；。]+)?/gu;
 /** A text of the machine as one line that a person can read: no record numbers (the reports of a delivery carry none), the same scrub as plainWords in assemble-delivery.ts. */
 const plain = (text: string): string => text.replace(REFERENCES, '（对应记录见机器资料）').replace(/\s+/g, ' ').trim();
+/**
+ * What the generator refused, as a report says it: its sentence without the position that opens it ('/rows：') and without the advice after its first '；', which is
+ * meant for a mind map that is still in one piece (this one has been cut into scopes already).
+ */
+const refusedWhat = (fact: string): string => plain(fact.replace(/^\/[^\s：]*：/u, '').split('；')[0]) || '没有给出原因';
 
 /** Whether the recipe belongs to a managed execution: its workbook is checked step by step by the executor and is never synthesized for another set of cases. */
 export const isManaged = (recipe: Pick<GenerationInput, 'profile' | 'fields'>): boolean => Boolean(recipe.profile.certification) || Boolean(recipe.fields.execution_context);
@@ -308,7 +313,7 @@ export function choosePassVolume(parts: readonly VerifiedPart[], planMerge: () =
 export function reasonText(reason: FallbackReason): string {
   switch (reason.reason) {
     case 'conflict': return `合在一起的话，${reason.conflicts.map(conflictText).join('；')}`;
-    case 'refused': return `生成工具没有写出合在一起的自动化用例 Excel（${plain(reason.fact) || '没有给出原因'}）`;
+    case 'refused': return `生成工具没有写出合在一起的自动化用例 Excel（${refusedWhat(reason.fact)}）`;
     case 'identity': return '这些测试用例的执行身份、资源要求、构建、执行器规则或测试环境配置不全相同，不能放进同一份自动化用例 Excel';
     case 'generator': return '这几份不是用同一版生成工具做的（编译进行中发布了新版本），较早的几份在现在的版本下不能重新生成，合在一起的内容对不上测试执行用的文件';
   }
@@ -542,10 +547,11 @@ export function compositionLines(input: CompositionInput): string[] {
     ? `自动化用例 Excel case.xlsx：${total} 条测试用例，由 ${input.parts.length} 份各自测试执行过的自动化用例 Excel 合在一起生成。这 ${input.parts.length} 份都已在测试环境上测试执行，全部通过；合在一起的这份本身没有整份测试执行。`
     : `自动化用例 Excel：${total} 条测试用例，没有合成一份，按测试执行过的 ${input.parts.length} 份分别交付（${names}），每份都已在测试环境上测试执行，全部通过。`];
   if (!merged) for (const reason of input.reasons ?? []) lines.push(`没有合成一份的原因：${reasonText(reason)}。`);
-  for (const part of input.parts) lines.push(`- 编译范围 ${part.scope}：${part.items.length} 条，全部通过，测试执行用的 Excel 在 ${part.path}${merged ? '' : `，交付目录里是 ${part.file}`}。`);
+  for (const part of input.parts) lines.push(`- 编译范围 ${part.scope}：${part.items.length} 条，全部通过，测试执行用的 Excel 在工作目录里的 ${part.path}${merged ? '' : `，交付目录里是 ${part.file}`}。`);
   if (merged) lines.push(
     '合在一起的每条测试用例，用的是测试执行时的那份自动化用例：各份已重新生成，与测试执行用的文件一致；合在一起的这份已检查，没有产品文档声明不能一起使用的命令。',
-    '合在一起的这份按生成顺序排列测试用例，测试环境的准备步骤只在开头做一次，与测试执行用的各份不是逐行相同；前面的用例留下的状态，在合并后的顺序里对后面的用例的影响，可能与测试执行时不同。',
+    '合在一起的这份按脑图里的顺序排列测试用例，命令会留下用例结束后仍未清除的配置的测试用例排在最后。',
+    '测试环境的准备步骤只在开头做一次，与测试执行用的各份不是逐行相同；前面的用例留下的状态，在合并后的顺序里对后面的用例的影响，可能与测试执行时不同。',
   );
   const note = unsuccessfulSkipLine(input.unsuccessful);
   if (note) lines.push(note);
@@ -560,7 +566,7 @@ export function compositionLines(input: CompositionInput): string[] {
 export function unsuccessfulSkipLine(unsuccessful: CompositionInput['unsuccessful']): string | null {
   const skipped = unsuccessful?.skipped;
   if (!unsuccessful || !skipped || skipped.why === 'managed') return null;
-  return `没有通过的 ${unsuccessful.count} 条测试用例没有生成自动化用例 Excel：${skipped.why === 'generator' ? '它们的脚本编写用的是另一版生成工具，现在的版本不能重新生成' : `生成工具没有写出（${plain(skipped.fact) || '没有给出原因'}）`}。`;
+  return `没有通过的 ${unsuccessful.count} 条测试用例没有生成自动化用例 Excel：${skipped.why === 'generator' ? '它们的脚本编写用的是另一版生成工具，现在的版本不能重新生成' : `生成工具没有写出（${refusedWhat(skipped.fact)}）`}。`;
 }
 
 /**
