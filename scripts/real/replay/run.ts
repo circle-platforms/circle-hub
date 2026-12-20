@@ -23,7 +23,8 @@ export async function runReplay(options: {
         return; finished = true; clearTimeout(timer); void worker.terminate().then(() => resolve(result));
     };
     const failed = (fact: string, exit: number, detail: Record<string, unknown> = {}) => ({ schema: 'circle-replay-report@1', status: exit === 2 ? 'unavailable' : 'different', exit, expected: b.counts, actual: null, gaps: b.gaps, coverage: { harness: 'worker_failure' }, firstDifference: { fact, ...detail } } as ReplayReport);
-    const timer = setTimeout(() => complete(failed('回放达到注入的运行限额，未证明完成', 2)), options.timeoutMs ?? 120000);
+    // No limit unless one is injected: a replay of a long compile runs for minutes, and a fixed default stopped it
+    const timer = options.timeoutMs === undefined ? undefined : setTimeout(() => complete(failed('回放达到注入的运行限额，未证明完成', 2)), options.timeoutMs);
     worker.once('message', result => complete(result?.schema === 'circle-replay-report@1' ? result : failed('回放线程没有交付完整报告', result?.exit === 2 ? 2 : 1)));
     worker.once('error', error => complete(failed('回放线程异常', 1, { errorSha256: sha(error.message) })));
     worker.once('exit', code => {
@@ -40,6 +41,7 @@ export async function runReplay(options: {
     delete report.trace;
   }
   writePrivate(out, 'report.json', JSON.stringify(report, null, 2) + '\n');
-  writePrivate(out, 'summary.txt', `状态：${report.status}\n消息：${report.actual?.messages ?? '未知'}\n调用：${report.actual?.calls ?? '未知'}\n报告摘要：${sha(canonical(report))}\n`);
+  const circle = report.coverage.replayedWith ? `Circle：记录 ${report.coverage.recordedWith}，回放 ${report.coverage.replayedWith}${report.coverage.crossVersion ? '（跨版本）' : ''}\n` : '';
+  writePrivate(out, 'summary.txt', `状态：${report.status}\n${circle}消息：${report.actual?.messages ?? '未知'}\n调用：${report.actual?.calls ?? '未知'}\n报告摘要：${sha(canonical(report))}\n`);
   return report;
 }

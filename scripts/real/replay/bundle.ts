@@ -60,6 +60,44 @@ export function appFingerprint(app: string): {
     files['package-lock.json'] = sha(safeFile(app, 'package-lock.json'));
   return { version, files };
 }
+export interface ReleaseIdentity {
+  commit: string;
+  files: number;
+}
+/**
+ * What the release says about an installed app. A release lists the sha256 of every file it ships in the release.json
+ * beside its app folder. Undefined when there is none (an app that was built, not installed). Refused (exit 2): a listed
+ * file that differs or is missing, or a file of the app that the release does not list.
+ */
+export function releaseIdentity(app: string, fingerprint: { version: string; files: Record<string, string> }): ReleaseIdentity | undefined {
+  const where = resolve(app);
+  const root = dirname(where);
+  if (basename(where) !== 'app' || !existsSync(join(root, 'release.json')))
+    return undefined;
+  const release = JSON.parse(safeFile(root, 'release.json').toString()) as { schema?: string; version?: string; commit?: string; files?: Record<string, { sha256?: string }> };
+  const unusable = (fact: string, detail: Record<string, unknown> = {}) => new ReplayError(fact, 2, { replayedWith: fingerprint.version, ...detail });
+  if (release.schema !== 'circle-release/v1' || release.version !== fingerprint.version || typeof release.commit !== 'string' || !release.files || typeof release.files !== 'object')
+    throw unusable('release.json 的格式或版本与应用不符');
+  let files = 0;
+  for (const [name, entry] of Object.entries(release.files)) {
+    if (!name.startsWith('app/'))
+      continue;
+    let bytes: Buffer;
+    try {
+      bytes = safeFile(root, name);
+    }
+    catch {
+      throw unusable('release.json 列出的应用文件缺失', { file: name });
+    }
+    if (typeof entry?.sha256 !== 'string' || sha(bytes) !== entry.sha256)
+      throw unusable('应用文件与 release.json 不符', { file: name });
+    files++;
+  }
+  for (const name of Object.keys(fingerprint.files))
+    if (!release.files[`app/${name}`])
+      throw unusable('应用里有 release.json 没有列出的文件', { file: `app/${name}` });
+  return { commit: release.commit, files };
+}
 function messageOf(bytes: Buffer): Message {
   let m: Message;
   try {

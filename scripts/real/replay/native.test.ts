@@ -5,9 +5,9 @@ import { join } from 'node:path';
 import { capture, inspectBundle } from './bundle.ts';
 import { runReplay } from './run.ts';
 import { compareReplay, type GuardContextInput } from './compare.ts';
-import { assistant, call, fixture, parallelFixture, result, user } from './fixture.ts';
+import { assistant, call, fixture, parallelFixture, result, user, workflowFixture } from './fixture.ts';
 const app = process.env.CIRCLE_HUB_REPLAY_CIRCLE_APP;
-const installed = { skip: app === undefined ? '需要显式指定 CIRCLE_HUB_REPLAY_CIRCLE_APP 的已安装 Circle 1.17.0' : false, timeout: 120000 };
+const installed = { skip: app === undefined ? '需要显式指定 CIRCLE_HUB_REPLAY_CIRCLE_APP 的已安装 Circle（1.17.0、1.22.0、1.25.0 或 1.26.0）' : false, timeout: 120000 };
 test('installed Harness replays concurrent children, errors, hooks and host messages without executing commands', installed, async () => {
   const f = parallelFixture(app);
   try {
@@ -51,6 +51,26 @@ test('background completion follows its start and can resume a stopped turn', in
     assert.equal(r.exit, 0, JSON.stringify(r));
     assert.equal(r.actual!.background, 1);
     assert.equal(r.actual!.responses, 3);
+  }
+  finally {
+    f.close();
+  }
+});
+test('installed Harness replays the agents of a workflow: structured output, denials alike, requests never answered, offloaded output', installed, async () => {
+  const f = workflowFixture(app);
+  try {
+    capture({ home: f.home, session: 'root', app: f.app, out: f.bundle });
+    const b = inspectBundle(f.bundle);
+    assert.deepEqual(b.gaps.filter(g => g.blocking), []);
+    const r = await runReplay({ bundle: f.bundle, app: f.app, out: join(f.dir, 'out') });
+    assert.equal(r.exit, 0, JSON.stringify(r));
+    assert.deepEqual(r.actual, { messages: b.counts.messages, calls: b.counts.calls, responses: b.counts.responses, denials: 2, sessions: 6, background: 1, errors: b.counts.errors });
+    assert.equal(r.coverage.workflowChildren, 5);
+    assert.deepEqual(r.coverage.unansweredRequests, [{ session: 'agent-3', after: 'tool_result' }, { session: 'agent-4', after: 'user_message' }]);
+    assert.equal(r.coverage.shadowProjectedRequests, 1);
+    assert.deepEqual([r.coverage.recordedWith, r.coverage.replayedWith, r.coverage.sameAppFiles, r.coverage.crossVersion], [r.coverage.replayedWith, r.coverage.replayedWith, true, false]);
+    const again = await runReplay({ bundle: f.bundle, app: f.app, out: join(f.dir, 'again') });
+    assert.equal(again.semanticSha256, r.semanticSha256);
   }
   finally {
     f.close();

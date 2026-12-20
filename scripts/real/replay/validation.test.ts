@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { capture, compile, inspectBundle } from './bundle.ts';
+import { appFingerprint, capture, compile, inspectBundle, releaseIdentity } from './bundle.ts';
 import { assistant, call, denialNotice, fixture, jobNotice, parallelFixture, result, user, workflowFixture, workflowStarted, type FixtureSession } from './fixture.ts';
+import { runReplay } from './run.ts';
 import { main } from '../replay-circle.ts';
 import { canonical, GRAPH_VERSION, keyOf, ReplayError, sha, type Message } from './types.ts';
 test('swapping child results cannot preserve a complete runnable graph', () => {
@@ -341,6 +343,60 @@ test('an index of the current rules that the rows do not derive is corrupt, not 
     assert.throws(() => inspectBundle(f.bundle), (e: unknown) => e instanceof ReplayError && e.exit === 1);
   }
   finally {
+    f.close();
+  }
+});
+
+// What a release says about an app. An installed app has a release.json beside it that lists the hash of each file.
+function release(version: string) {
+  const dir = mkdtempSync(join(tmpdir(), 'circle-replay-release-'));
+  const app = join(dir, 'app');
+  mkdirSync(join(app, 'dist'), { recursive: true });
+  writeFileSync(join(app, 'package.json'), JSON.stringify({ version }));
+  writeFileSync(join(app, 'dist', 'harness.js'), 'export class Harness {}');
+  const list = (extra: Record<string, unknown> = {}) => {
+    const files = Object.fromEntries(Object.entries(appFingerprint(app).files).map(([name, sha256]) => [`app/${name}`, { sha256 }]));
+    writeFileSync(join(dir, 'release.json'), JSON.stringify({ schema: 'circle-release/v1', version, commit: 'c'.repeat(40), files, ...extra }));
+  };
+  return { dir, app, list, close: () => rmSync(dir, { recursive: true, force: true }) };
+}
+test('an app is a release when its release.json lists every file it holds, with the hash it has', () => {
+  const r = release('1.26.0');
+  try {
+    assert.equal(releaseIdentity(r.app, appFingerprint(r.app)), undefined);
+    r.list();
+    assert.deepEqual(releaseIdentity(r.app, appFingerprint(r.app)), { commit: 'c'.repeat(40), files: 2 });
+    writeFileSync(join(r.app, 'dist', 'extra.js'), 'export {}');
+    assert.throws(() => releaseIdentity(r.app, appFingerprint(r.app)), (e: unknown) => e instanceof ReplayError && e.exit === 2);
+    rmSync(join(r.app, 'dist', 'extra.js'));
+    writeFileSync(join(r.app, 'dist', 'harness.js'), 'export class Harness { changed() {} }');
+    assert.throws(() => releaseIdentity(r.app, appFingerprint(r.app)), (e: unknown) => e instanceof ReplayError && e.exit === 2);
+    r.list({ version: '1.25.0' });
+    assert.throws(() => releaseIdentity(r.app, appFingerprint(r.app)), (e: unknown) => e instanceof ReplayError && e.exit === 2);
+  }
+  finally {
+    r.close();
+  }
+});
+test('a replay is refused before any code of the app runs unless the app is the recorded one or a verified release, and it says which version it ran under', async () => {
+  const f = fixture(undefined, [{ id: 'root', messages: [user('u', 'synthetic'), assistant('done', 'done')] }]);
+  const r = release('1.26.0');
+  try {
+    capture({ home: f.home, session: 'root', app: f.app, out: f.bundle });
+    const refused = await runReplay({ bundle: f.bundle, app: r.app, out: join(f.dir, 'refused') });
+    assert.equal(refused.exit, 2);
+    assert.equal(refused.coverage.replayedWith, '1.26.0');
+    assert.equal(refused.coverage.recordedWith, '1.17.0');
+    assert.equal(refused.actual!.messages, 0);
+    r.list();
+    const identified = await runReplay({ bundle: f.bundle, app: r.app, out: join(f.dir, 'identified') });
+    assert.equal(identified.exit, 2, 'the stub app has no harness to run');
+    assert.deepEqual(identified.coverage.appIdentity, { by: 'release.json', commit: 'c'.repeat(40), files: 2 });
+    assert.equal(identified.coverage.crossVersion, true);
+    assert.equal(typeof identified.firstDifference!.module, 'string');
+  }
+  finally {
+    r.close();
     f.close();
   }
 });

@@ -181,6 +181,16 @@ export function requireFact(condition: unknown, message: string, detail: Record<
     throw new ReplayError(message, 1, detail);
 }
 export const deniedLine = 'Hook denied this call:';
+/**
+ * The Circle versions the replay adapter has been checked against, and where they differ: the hook event a Harness asks
+ * its HookRunner about. Every other version is refused before any module of it is loaded.
+ */
+export const ADAPTERS: Readonly<Record<string, { hooks: 'before_tool' | 'PreToolUse' }>> = {
+  '1.17.0': { hooks: 'before_tool' },
+  '1.22.0': { hooks: 'PreToolUse' },
+  '1.25.0': { hooks: 'PreToolUse' },
+  '1.26.0': { hooks: 'PreToolUse' },
+};
 export const invalidArgumentsLine = ' was called with invalid arguments: ';
 export const refusedBeforeHook = (call: { name: string }, result: Message): boolean => result.status === 'error' && result.content.startsWith(call.name + invalidArgumentsLine);
 const BACKGROUND_START = /^In background: (j[1-9][0-9]*) · /;

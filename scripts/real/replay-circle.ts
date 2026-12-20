@@ -42,7 +42,8 @@ export async function main(argv: string[], out: (line: string) => void = console
       out(JSON.stringify({ counts: b.counts, bound: b.bound, graph: b.source.graph ?? 1, sha256: sha(safeFile(bundle, 'source.json')), guardContext: Boolean(b.source.indexHashes['guard-contexts.json']), missing: b.gaps.map(g => ({ fact: g.fact, next: g.next, ...(g.kind ? { kind: g.kind } : {}), blocking: g.blocking ?? false })) }));
       return b.gaps.some(g => g.blocking) ? 2 : 0;
     }
-    const common = { bundle, app: need('circle-app'), out: need('out'), timeoutMs: number('timeout-ms', 120000) };
+    // No time limit unless one is asked for
+    const common = { bundle, app: need('circle-app'), out: need('out'), timeoutMs: values.has('timeout-ms') ? number('timeout-ms', 1) : undefined };
     if (command === 'compare') {
       const protocol = values.get('candidate-protocol') ?? '1.17.0';
       requireFact(protocol === '1.17.0' || protocol === '1.18', '候选协议只能是 1.17.0 或 1.18');
@@ -55,7 +56,7 @@ export async function main(argv: string[], out: (line: string) => void = console
     const pace = values.get('pace') ?? 'fast';
     requireFact(pace === 'fast' || pace === 'recorded', 'pace 必须是 fast 或 recorded');
     const r = await runReplay({ ...common, pace, speed: number('speed', 1) });
-    out(JSON.stringify({ status: r.status, counts: r.actual, sha256: sha(safeFile(common.out, 'report.json')), missing: r.gaps?.length ?? 0 }));
+    out(JSON.stringify({ status: r.status, counts: r.actual, recordedWith: r.coverage.recordedWith, replayedWith: r.coverage.replayedWith, crossVersion: r.coverage.crossVersion, sha256: sha(safeFile(common.out, 'report.json')), missing: r.gaps?.length ?? 0 }));
     return r.exit;
   }
   catch (error) {
