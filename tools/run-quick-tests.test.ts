@@ -14,6 +14,8 @@ import {
   quickCommandSteps,
   quickUnitConcurrency,
   quickUnitFiles,
+  namedTests,
+  parseQuickArguments,
 } from './run-quick-tests.ts';
 import type { QuickCategoryId } from './run-quick-tests.ts';
 
@@ -91,4 +93,17 @@ test('CLI supports --list and --dry-run without running PostgreSQL and rejects i
   const bad = spawnSync(process.execPath, ['tools/run-quick-tests.ts', '--unknown'], { cwd: ROOT, encoding: 'utf8', env });
   assert.equal(bad.status, 2);
   assert.match(bad.stderr, /用法：/);
+});
+
+test('the command line asks for the fixed checks, the tests of a change, or named test files', () => {
+  assert.deepEqual(parseQuickArguments([]), { kind: 'fixed', list: false, dryRun: false });
+  assert.deepEqual(parseQuickArguments(['--list']), { kind: 'fixed', list: true, dryRun: false });
+  assert.deepEqual(parseQuickArguments(['--dry-run']), { kind: 'fixed', list: false, dryRun: true });
+  assert.deepEqual(parseQuickArguments(['--changed']), { kind: 'changed', dryRun: false });
+  assert.deepEqual(parseQuickArguments(['--changed', 'origin/main', '--dry-run']), { kind: 'changed', base: 'origin/main', dryRun: true });
+  assert.deepEqual(parseQuickArguments(['--dry-run', 'tests/story/a.test.ts', 'hub/runs/b.test.ts']), { kind: 'named', files: ['tests/story/a.test.ts', 'hub/runs/b.test.ts'], dryRun: true });
+  for (const refused of [['--list', '--dry-run'], ['--dry-run', '--dry-run'], ['--changed', 'a', 'b'], ['--changed', '--list'], ['--bogus'], ['hub/runs/engine.ts'], ['tests/story/a.test.ts', '--list']])
+    assert.equal(parseQuickArguments(refused), undefined, refused.join(' '));
+  const named = namedTests(['tests/story/a.test.ts', 'hub/runs/b.test.ts']);
+  assert.deepEqual([named.unit, named.acceptance, named.docs, named.contracts], [['hub/runs/b.test.ts'], ['tests/story/a.test.ts'], false, false]);
 });

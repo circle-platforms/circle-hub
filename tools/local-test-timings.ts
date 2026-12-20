@@ -5,6 +5,19 @@ export const LOCAL_UNIT_SECONDS: Readonly<Record<string, number>> = {
 };
 
 export const LOCAL_ACCEPTANCE_SECONDS: Readonly<Record<string, number>> = {
+  // The stories of the whole compile flow, eight side by side (2026-12-19): the acceptance run starts with the slowest, and
+  // without these it took them for files of no time and started them last.
+  'tests/story/step-12-flow-republish-delivered.test.ts': 601.198000,
+  'tests/story/step-12-flow-analysis-width.test.ts': 482.177000,
+  'tests/story/step-12-flow-analysis-retry.test.ts': 334.494000,
+  'tests/story/step-12-flow-large.test.ts': 322.170000,
+  'tests/story/step-12-flow-rework.test.ts': 296.583000,
+  'tests/story/step-12-flow-roots.test.ts': 282.419000,
+  'tests/story/step-12-flow-relaunch.test.ts': 207.919000,
+  'tests/story/step-12-flow-skipped.test.ts': 182.275000,
+  'tests/story/step-12-flow-republish.test.ts': 145.255000,
+  'tests/story/step-12-flow-revision.test.ts': 134.733000,
+  'tests/story/step-12-flow-resume.test.ts': 97.754000,
   'tests/acceptance/26-review-report.test.ts': 146.689060,
   'tests/acceptance/28-device-run.test.ts': 126.383504,
   'tests/acceptance/oracle/differential.test.ts': 109.581998,

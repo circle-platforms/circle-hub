@@ -119,7 +119,17 @@ export const MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'tests/story/step-11-onboard.test.ts': 103,
   'tests/story/step-12-batches.test.ts': 0,
   'tests/story/step-12-compile.test.ts': 0,
-  'tests/story/step-12-flow.test.ts': 0,
+  'tests/story/step-12-flow-analysis-retry.test.ts': 0,
+  'tests/story/step-12-flow-analysis-width.test.ts': 0,
+  'tests/story/step-12-flow-large.test.ts': 0,
+  'tests/story/step-12-flow-relaunch.test.ts': 0,
+  'tests/story/step-12-flow-republish-delivered.test.ts': 0,
+  'tests/story/step-12-flow-republish.test.ts': 0,
+  'tests/story/step-12-flow-resume.test.ts': 0,
+  'tests/story/step-12-flow-revision.test.ts': 0,
+  'tests/story/step-12-flow-rework.test.ts': 0,
+  'tests/story/step-12-flow-roots.test.ts': 0,
+  'tests/story/step-12-flow-skipped.test.ts': 0,
   'tests/story/step-12-many-cases.test.ts': 0,
   'tests/story/step-13-again.test.ts': 29,
   'tests/story/step-13-recompile.test.ts': 0,
@@ -138,6 +148,11 @@ export function acceptanceFiles(): string[] {
 
 export function expectedSeconds(file: string): number {
   return MEASURED_SECONDS[file] ?? DEFAULT_SECONDS;
+}
+
+/** How many files of tests/ run side by side on one shared PostgreSQL. */
+export function sharedConcurrency(): number {
+  return Math.max(2, Math.min(8, availableParallelism() - 1));
 }
 
 export function acceptanceArguments(files: readonly string[], report?: string, concurrency = 1): string[] {
@@ -159,7 +174,7 @@ export async function runAcceptanceTests(shard: Shard | undefined, report?: stri
   process.on('SIGINT', forward);
   process.on('SIGTERM', forward);
   try {
-    const concurrency = shard === undefined ? Math.max(2, Math.min(8, availableParallelism() - 1)) : 1;
+    const concurrency = shard === undefined ? sharedConcurrency() : 1;
     if (shard === undefined) {
       const began = performance.now();
       postgres = await startSharedPostgres();

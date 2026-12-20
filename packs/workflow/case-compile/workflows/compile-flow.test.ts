@@ -190,9 +190,16 @@ test('decision 264: the places go stage by stage: with eight cases and six place
   const world = await makeWorld({ cases: 8 }), result = await world.run(startArgs());
   assert.equal(result.status, 'done', JSON.stringify(result));
   const firstWriter = world.started.findIndex((label) => label.startsWith('编写 '));
-  assert.deepEqual(world.started.slice(0, firstWriter).sort(), Array.from({ length: 8 }, (_, n) => '重组 0' + n));
+  // a subagent's name is its stage and its case's number, then the mind map's id of the case
+  assert.deepEqual(world.started.slice(0, firstWriter).sort(), Array.from({ length: 8 }, (_, n) => '重组 0' + n + ' · ' + autoidOf(n)));
   assert.equal(world.started.filter((label) => label.startsWith('编写 ')).length, 8);
   assert.equal(world.most(), 6);
+  // the total the flow last said for a stage is the number of subagents the stage was sent: the client counts its progress against it
+  assert.deepEqual(world.totals, Object.fromEntries(['重组', '编写', '审计'].map((stage) => [stage, world.started.filter((label) => label.startsWith(stage + ' ')).length])), JSON.stringify(world.totals));
+  assert.equal(world.totals.编写, 8);
+  // saying a stage's total enters that stage, so the loop goes back to its own before it runs a command
+  const said = world.phases.slice(world.phases.indexOf('编写'), world.phases.indexOf('合并'));
+  assert.equal(said.at(-1), '编写', JSON.stringify(said));
 });
 
 test('max device rounds, delivery volume exclusion, and single-case --autoid forwarding work accurately', async () => {
@@ -404,17 +411,18 @@ test('wait slices, plan/merge refusals, writeLoop outages/retries, and Circle ex
 test('a subagent that did not run while others are running does not hold the loop: the others are handled without a wait and it is sent again when one of them has ended', async () => {
   // The three recomposers are sent together before the result of any is taken, and the one that does not run ends before the two that write a file:
   // whenever its end is taken, another is still running. (A later subagent could be the last one left on a crowded runner, and would then be waited for.)
-  const w = await makeWorld({ cases: 3, ends: (label, start) => !(label === '重组 01' && start === 1) });
+  const one = '重组 01 · ' + autoidOf(1), zero = '重组 00 · ' + autoidOf(0);
+  const w = await makeWorld({ cases: 3, ends: (label, start) => !(label === one && start === 1) });
   assert.equal((await w.run(startArgs())).status, 'done');
   assert.deepEqual(w.pauses, [], 'no wait: the other subagents were running');
-  assert.equal(w.started.filter((label) => label === '重组 01').length, 2, 'the one that did not run is sent again');
+  assert.equal(w.started.filter((label) => label === one).length, 2, 'the one that did not run is sent again');
   assert.ok(!w.labels.some((label) => label.includes('没有跑成')), 'the loop did not stand still for it');
-  const again = w.started.lastIndexOf('重组 01'), handledFirst = w.labels.findIndex((label) => /^处理 重组 0[02] 的结果$/.test(label));
+  const again = w.started.lastIndexOf(one), handledFirst = w.labels.findIndex((label) => /^处理 重组 0[02] 的结果$/.test(label));
   assert.ok(again > 2 && handledFirst >= 0, 'another subagent ended and was handled, and only then was it sent again');
 
   // alone, it is waited for as before: nothing else can tell that the service answers
-  const alone = await makeWorld({ cases: 1, ends: (label, start) => !(label === '重组 00' && start === 1) });
-  assert.deepEqual([(await alone.run(startArgs())).status, alone.pauses, alone.started.filter((label) => label === '重组 00').length], ['done', [60], 2]);
+  const alone = await makeWorld({ cases: 1, ends: (label, start) => !(label === zero && start === 1) });
+  assert.deepEqual([(await alone.run(startArgs())).status, alone.pauses, alone.started.filter((label) => label === zero).length], ['done', [60], 2]);
 });
 
 test('a subagent this Circle does not have stops the flow at once and names the skill that brings it; it is not asked again like a subagent that ran and gave nothing', async () => {
@@ -560,7 +568,7 @@ test('a compile of several batches reworks a case that failed in a later batch: 
   assert.deepEqual(sent('case-compile/open-batch.ts').map((call) => flag(call, '--batch')), ['2', '3']);
   assert.deepEqual(distinct(sent('recompose/submit-records.ts').map((call) => flag(call, '--run') + ' ' + flag(call, '--records'))), [RECOMPOSE_RUN + ' records-submit', 'run_01batchrecomposebatch02 records-submit-b2', 'run_01batchrecomposebatch03 records-submit-b3'].sort());
   // the plan run opened for the rework takes in what the plan run of each later batch holds (the bench has the briefs from the
-  // download, so no writer asks for one here: tests/story/step-12-flow.test.ts has the writers read them from the Hub)
+  // download, so no writer asks for one here: the stories of tests/story/step-12-flow-*.test.ts have the writers read them from the Hub)
   const reworked = sent('case-compile/refresh-late.ts').filter((call) => flag(call, '--item') === null && flag(call, '--from') !== null);
   assert.deepEqual([distinct(reworked.map((call) => String(flag(call, '--from')))), new Set(reworked.map((call) => flag(call, '--dir'))).size], [['run_01batchplanbatchplan002', 'run_01batchplanbatchplan003'], 1]);
 });
