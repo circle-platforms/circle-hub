@@ -414,7 +414,7 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
     if (id === undefined && !available) return undefined;
     const found = (available ?? []).filter(s => s.id === id);
     if (found.length === 1) return found[0];
-    problems.push({ code: 'invalid_ir', pointer: pointer + '/keywords/context', message: `收到 context=${JSON.stringify(id)}，${object}.${method} 允许的执行上下文为 ${JSON.stringify((available ?? []).map(s => s.id))}` });
+    problems.push({ code: 'invalid_ir', pointer: pointer + '/keywords/context', message: `received context=${JSON.stringify(id)}; ${object}.${method} allows the execution contexts ${JSON.stringify((available ?? []).map(s => s.id))}` });
   };
   type Cleanup = { id: string; object: string; line: string; method: string; refs?: string[]; input_register?: string; session?: Session };
   const cleanupKeywords = (c: Cleanup) => c.session ? { context: c.session.id } : {};
@@ -431,7 +431,7 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
         if (source || choices || call.keywords?.context !== undefined) {
           const same = (choices ?? []).filter(s => source && s.object === source.object && s.segment === source.segment && s.identity === source.identity);
           if (targets.length !== 1 || same.length !== 1 || (call.keywords?.context !== undefined && call.keywords.context !== same[0].id)) {
-            problems.push({ code: 'manual_cleanup_not_allowed', pointer: ptr + '/keywords/context', message: `收到 context=${JSON.stringify(call.keywords?.context)}，与原操作同一设备、分区和身份的执行上下文为 ${JSON.stringify(same.map(s => s.id))}` });
+            problems.push({ code: 'manual_cleanup_not_allowed', pointer: ptr + '/keywords/context', message: `received context=${JSON.stringify(call.keywords?.context)}; the execution context of the same device, segment and identity as the original operation is ${JSON.stringify(same.map(s => s.id))}` });
             continue;
           }
           session = same[0];

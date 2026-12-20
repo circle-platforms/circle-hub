@@ -346,7 +346,7 @@ function formatProblemError(
     .slice(0, 5)
     .map((p) => {
       const source = p.cleanup_origin;
-      const origin = source ? `（自动清理来自原计划块 ${source.source_block_id} 的 ${source.source_pointer}）` : '';
+      const origin = source ? ` (automatic cleanup of plan block ${source.source_block_id} at ${source.source_pointer})` : '';
       return p.pointer ? `${p.pointer}${origin}: ${p.message}` : p.message;
     })
     .join('；');

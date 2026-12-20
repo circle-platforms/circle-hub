@@ -35,9 +35,9 @@ export function verifiedContext(authored: unknown, approved: unknown): AuthoredC
 
 export function executionContextGaps(profile: RuntimeProfile, steps: readonly PlanStep[], required: ExecutionContext | null | undefined): AuthorityGap[] {
   const missing = (message: string): AuthorityGap[] => [{ document: 'profile', pointer: '/execution_contexts', message, verdict: 'inconc' }];
-  if (required !== undefined && !validContext(required)) return missing('测试用例的执行上下文不完整或有冲突');
+  if (required !== undefined && !validContext(required)) return missing('the execution context of the test case is incomplete or in conflict');
   const choices = required && profile.execution_contexts?.filter(row => sameContext(row, required));
-  if (required && !choices?.length) return missing('运行环境没有声明与用例分区和身份一致的受管会话');
+  if (required && !choices?.length) return missing('the runtime profile declares no managed session whose segment and identity match the test case');
   const gaps: AuthorityGap[] = [];
   let execution = false;
   for (const [i, step] of steps.entries()) {
@@ -46,15 +46,15 @@ export function executionContextGaps(profile: RuntimeProfile, steps: readonly Pl
     if (!step.cleanup) execution = true;
     const managed = call.parameters.context === 'execution_context';
     if (!required && !managed) continue;
-    if (!required) return missing('受管会话缺测试用例的执行上下文声明或已检查的重组依据');
+    if (!required) return missing('a managed session is used, but the test case has no execution-context declaration and no checked recomposition basis for one');
     const context = managed ? step.keywords.context : undefined;
     const session = managed && managedSession(profile, step.object, step.method, context);
     if (session && sameContext(session, required)) continue;
     const allowed = (choices ?? []).map(s => `${s.object}.${s.method} context=${s.id}`);
     gaps.push({ document: 'profile', pointer: `/steps/${i}/${managed ? 'keywords/context' : 'method'}`, verdict: 'fail',
-      message: `执行上下文不符，收到 ${step.object}.${step.method}${managed ? ' context=' + shownValue(context) : ''}，允许 ${listed(allowed)}` });
+      message: `the execution context does not match: received ${step.object}.${step.method}${managed ? ' context=' + shownValue(context) : ''}, allowed ${listed(allowed)}` });
   }
-  if (required && !execution) return missing('计划没有在该执行上下文下执行的设备命令');
+  if (required && !execution) return missing('the plan has no device command that runs under that execution context');
   return gaps;
 }
 

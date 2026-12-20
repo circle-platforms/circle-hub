@@ -291,7 +291,7 @@ export function checkRecomposition(input: any): any[] {
         const original = Array.isArray(fields.path) ? fields.path[depth] : undefined;
         if (fields.execution_context !== undefined || !validContext({ segment, identity }) || original !== quote ||
             !quote.includes(segment) || !quote.includes(identity))
-            bad('quote_not_verbatim', 'execution_context 仅用于原件没有声明执行范围的用例。depth 从 0 起，quote 须逐字等于该层路径原文，并包含分区和身份两个标识', '/record/0/data/execution_context');
+            bad('quote_not_verbatim', 'execution_context is only for a case whose original declares no execution scope. depth counts from 0; quote must equal the text of that path level verbatim and contain both the segment and the identity', '/record/0/data/execution_context');
     }
     if (fields.missing?.length)
         inconc(fields.missing.join('；'), '作者');
