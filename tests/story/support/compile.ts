@@ -31,6 +31,7 @@ import { IDENTITY, PACK_DIR, stage } from '../../../packs/workflow/case-compile/
 import { followWorkflow } from '../../../hub/server/publication-follow.ts';
 import { stageRecompose } from '../../../packs/workflow/case-compile/testing/stage-recompose.ts';
 import { entry } from '../../../packs/workflow/case-compile/testing/runtime.ts';
+import { signTypedRuntime } from '../../../packs/workflow/case-compile/testing/typed-fixtures.ts';
 import { templateDocument } from '../../../packs/workflow/case-compile/testing/template.ts';
 import { attachRecompositionFields } from '../../../packs/workflow/case-compile/testing/recompose-hub-helper.ts';
 import { recordFor } from '../../../packs/workflow/case-compile/recompose/tools/submit-records.ts';
@@ -106,6 +107,8 @@ export interface CaseSpec {
   title?: string;
   step?: string;
   expected?: string;
+  /** The verbatim path node in which the source leaves the partition identity to the script. */
+  unnamedPartitionQuote?: string;
 }
 
 /** The command line every standard case configures: in the command tree of the synthetic product, in range. */
@@ -340,6 +343,10 @@ export interface PlanChoice {
   step?: string;
   /** Skip the case: the plan declares it cannot be compiled, and says what is missing. */
   skip?: { missing: string; reason?: string };
+  /** Choose a device method permitted by the frozen environment. Cleanup uses the same method. */
+  deviceMethod?: string;
+  /** Deliberately lose the plan's binding to the accepted recomposition. */
+  omitRecompositionBinding?: boolean;
   /** false: the plan writes no cleanup step (default: it undoes its step with the same command behind a "no"). */
   cleanup?: false;
 }
@@ -609,7 +616,9 @@ async function runTool(argv: string[], stdin: string, cwd?: string): Promise<Too
 let opening: Promise<CompileBed> | null = null;
 
 /** The one compile bed of this test file; opened on first use, with the clock the first call gives (the real one when it gives none), closed by closeCompileBed. */
-export function openCompileBed(options: { now?: () => Date } = {}): Promise<CompileBed> {
+interface BedOptions { now?: () => Date; legacyPartitionMethods?: boolean }
+
+export function openCompileBed(options: BedOptions = {}): Promise<CompileBed> {
   opening ??= buildBed(options);
   return opening;
 }
@@ -620,7 +629,7 @@ export async function closeCompileBed(): Promise<void> {
   if (open !== null) await (await open.catch(() => null))?.close();
 }
 
-async function buildBed(options: { now?: () => Date }): Promise<CompileBed> {
+async function buildBed(options: BedOptions): Promise<CompileBed> {
   const staged = await mkdtemp(join(tmpdir(), 'circle-hub-story-compile-'));
   const product = await twoNameProduct();
   const site = await productSite();
@@ -665,13 +674,34 @@ async function buildBed(options: { now?: () => Date }): Promise<CompileBed> {
     assert.ok(catalog);
     const grammar = compileGrammar(catalog.entries().map((one) => ({ path: '/commands/' + one.words.map(encodeURIComponent).join('/'), words: one.words, signatures: one.signatures })));
     const identities = lines.map((text) => { const found = commandIdentity(grammar, text); assert.ok(found, text); return found; });
-    delete (CONTRACT_DOC.effects.effect_0 as { commands?: unknown }).commands;
-    CONTRACT_DOC.effects.effect_0.command_scope = ['/commands/widget', '/commands/no/widget', '/commands/relay', '/commands/no/relay'];
-    CONTRACT_DOC.roles.bed_address = { source: BASE_CONTRACT.effects.effect_0.source, bed_member: true } as never;
-    CONTRACT_DOC.effects.effect_0.roles.push('bed_address');
-    CONTRACT_DOC.effects.effect_0.command_roles = [1, 3].map((index) => ({ signature: identities[index].signature, position: 0, role: 'bed_address' })) as never;
-    CONTRACT_DOC.contract_sha256 = runtimeDigest(CONTRACT_DOC);
-    for (const [id, value] of [['runner-contract', CONTRACT_DOC], ['runtime-profile', PROFILE_DOC], ['bed-topology', MANIFEST_DOC]] as const) await hub.hub.docs.put(admin.principal, id, bytes(value), { fileName: id + '.json' });
+    let contractDoc = structuredClone(CONTRACT_DOC);
+    const profileDoc = structuredClone(PROFILE_DOC);
+    if (options.legacyPartitionMethods) {
+      // The old runner has per-call partition primitives, with no managed session or context parameter.
+      const configure = contractDoc.entries.find(row => row.e === 'widget-seat' && row.f === 'configure')!;
+      assert.ok(configure.typed_authority && 'line' in configure.typed_authority.parameters);
+      for (const method of ['cmd_seg_config', 'cmd_seg_enable', 'cmd_config', 'cmd_enable']) {
+        contractDoc.entries.push({
+          ...entry('widget-seat', method, [{ name: 'line', kind: 'positional_only', required: true, default: null }]),
+          dispatch: 'cmd_primitive',
+          typed_authority: {
+            source: configure.typed_authority.source,
+            parameters: { line: structuredClone(configure.typed_authority.parameters.line) },
+            effects: [...configure.typed_authority.effects],
+          },
+        });
+        profileDoc.allowed.push({ object: 'widget-seat', method, parameters: { line: 'device_cli' }, reviewed: true });
+      }
+      contractDoc = signTypedRuntime(contractDoc);
+      profileDoc.workbook.template = templateDocument(BASE_PROFILE.workbook, BASE_PROFILE.runtime.minimum_version, contractDoc.original.contract_sha256, undefined, STORY_TEMPLATE_LAST_ROW);
+    }
+    delete (contractDoc.effects.effect_0 as { commands?: unknown }).commands;
+    contractDoc.effects.effect_0.command_scope = ['/commands/widget', '/commands/no/widget', '/commands/relay', '/commands/no/relay', ...(options.legacyPartitionMethods ? ['/commands/show'] : [])];
+    contractDoc.roles.bed_address = { source: BASE_CONTRACT.effects.effect_0.source, bed_member: true } as never;
+    contractDoc.effects.effect_0.roles.push('bed_address');
+    contractDoc.effects.effect_0.command_roles = [1, 3].map((index) => ({ signature: identities[index].signature, position: 0, role: 'bed_address' })) as never;
+    contractDoc.contract_sha256 = runtimeDigest(contractDoc);
+    for (const [id, value] of [['runner-contract', contractDoc], ['runtime-profile', profileDoc], ['bed-topology', MANIFEST_DOC]] as const) await hub.hub.docs.put(admin.principal, id, bytes(value), { fileName: id + '.json' });
 
     const member = await world.person('synthetic-member-a');
     const other = await world.person('synthetic-member-b');
@@ -753,8 +783,9 @@ async function buildBed(options: { now?: () => Date }): Promise<CompileBed> {
       if (environment !== undefined) data.bucket = environment;
       const step = choice?.step ?? spec.step ?? GOOD_STEP;
       data.steps[0].args = [step];
+      if (choice?.deviceMethod !== undefined) data.steps[0].method = choice.deviceMethod;
       // the case undoes what it configured: the same command without its last word (the value), behind a "no"
-      if (choice?.cleanup !== false) data.steps.push({ object: 'widget-seat', method: 'configure', args: ['no ' + step.split(' ').slice(0, -1).join(' ')], keywords: {}, cleanup: true });
+      if (choice?.cleanup !== false) data.steps.push({ object: 'widget-seat', method: choice?.deviceMethod ?? 'configure', args: ['no ' + step.split(' ').slice(0, -1).join(' ')], keywords: {}, cleanup: true });
       data.expects[0].text = spec.expected ?? GOOD_EXPECTED;
       data.expects[0].quote = { reference: 'src:' + sha256Hex(original) + '/kityminder@1/n/expected-' + spec.key, text: spec.expected ?? GOOD_EXPECTED };
       return { text: '合成计划', quotes: [data.expects[0].quote], data };
@@ -771,6 +802,7 @@ async function buildBed(options: { now?: () => Date }): Promise<CompileBed> {
         }
         const plan = planOf(spec, compile.original, choice, compile.options.environment);
         if (compile.recomposition !== undefined) attachRecompositionFields(item, compile.recomposition.resultRef, plan.data);
+        if (choice?.omitRecompositionBinding) delete plan.data.recomposition;
         return { item: item.id, handling: 'handled', context: sha256Hex('context of ' + item.id + ' ' + JSON.stringify(plan.data)), slots: { plan: [plan] } };
       }),
     });
@@ -837,7 +869,16 @@ async function buildBed(options: { now?: () => Date }): Promise<CompileBed> {
               model: 'synthetic-scripted-model',
               items: recomposing.out.run!.items.map((item) => {
                 const atoms = Array.isArray((item.fields as Record<string, unknown>).atoms) ? ((item.fields as Record<string, unknown>).atoms as Array<{ reference?: string }>) : [];
-                const data = recordFor(item as never, { method: { kind: 'declared', text: '配置健康检查命令后核对预期输出', sources: [atoms[0]?.reference ?? item.location], basis: '作者步骤已给出可执行命令和预期输出' } }, 'synthetic-scripted-model');
+                const fields = item.fields as Record<string, unknown>;
+                const quote = options.cases.find(one => one.autoid === fields.case_id)?.unnamedPartitionQuote;
+                let executionContext: { segment: { named: false }; identity: { from_plan: true }; depth: number; quote: string } | undefined;
+                if (quote !== undefined) {
+                  assert.ok(Array.isArray(fields.path));
+                  const depth = fields.path.indexOf(quote);
+                  assert.ok(depth >= 0, 'the recomposition cites the original partition path node');
+                  executionContext = { segment: { named: false }, identity: { from_plan: true }, depth, quote };
+                }
+                const data = recordFor(item as never, { method: { kind: 'declared', text: '配置健康检查命令后核对预期输出', sources: [atoms[0]?.reference ?? item.location], basis: '作者步骤已给出可执行命令和预期输出' }, ...(executionContext === undefined ? {} : { execution_context: executionContext }) }, 'synthetic-scripted-model');
                 return { item: item.id, handling: 'handled', context: sha256Hex('recomposition context of ' + item.id + ' ' + JSON.stringify(data.traceability?.source_atoms)), slots: { record: [{ text: '合成重组判断', quotes: ((data.traceability?.source_atoms ?? []) as Array<{ quote_ref: string; text: string }>).map((one) => ({ reference: one.quote_ref, text: one.text })), data }] } };
               }),
             });
