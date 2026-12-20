@@ -41,7 +41,7 @@ import { deviceReadNote, HOST_ENV_PROBE_LINE, HOST_READS_DIRECTORY, hostReadNote
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { CLOSING, culprits, deviceOutputs, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, parseRunJobs, parseSuccessors, ranJob, readNotes, reportableProse, unjudged, type CaseNote } from '../functions/delivery.ts';
 import { COMPILE_DIRECTORIES, ROUND_PREFIXES, SET_ASIDE_PREFIX, judgedPlanRun, position, roundDirectories, rowsOfRound } from '../functions/round-position.ts';
-import { getRetrying, type RetryControl } from '../functions/hub-retry.ts';
+import { getRetrying, readSubmittedFileBytes, type RetryControl } from '../functions/hub-retry.ts';
 import { MAX_BYTES, RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 
 export type Stage = 'queued' | 'recomposing' | 'accepted' | 'writing' | 'auditing' | 'ready' | 'stopped' | 'excluded';
@@ -54,6 +54,8 @@ export interface CaseState {
   /** The batch the case is in, for a compile of more than one batch: from the second batch on its recomposition goes to the batch's own runs (functions/batch-runs.ts). */
   batch?: number;
   record_accepted?: boolean; regated?: boolean;
+  /** The checked bytes of a recomposer that has ended, kept until the records of its batch are handed in together (`next --defer yes`, then one `next` without it). */
+  deferred_record?: { sha256: string; local?: string };
   decision?: string;
   retried?: string;
   run_index?: string;
@@ -281,7 +283,7 @@ async function hostReadsOf(planDir: string, open: Record<string, unknown>): Prom
 }
 
 export type StartTool = (skill: string, tool: string, args: string[], stdin?: string) => void;
-export interface Gates { run: RunTool; hub: string; plumb: string; token: string; plumbKey: string; jevKey: string; start?: StartTool; /** The pipeline's clock, in milliseconds (Date.now unless a test gives its own). */ now?: () => number }
+export interface Gates { run: RunTool; hub: string; plumb: string; token: string; plumbKey: string; jevKey: string; start?: StartTool; /** Writes the state file now, so that a restart sees the hand-in that is about to be made (set by the command line only). */ save?: () => Promise<void>; /** The pipeline's clock, in milliseconds (Date.now unless a test gives its own). */ now?: () => number }
 
 async function dispatchRecompose(state: PipelineState, c: CaseState, gates: Pick<Gates, 'run'>, note?: string): Promise<Action> {
   c.stage = 'recomposing'; c.attempts.recompose += 1; note = noteFor(c, note); delete c.pending;
@@ -659,12 +661,16 @@ async function openBatchOf(state: PipelineState, c: CaseState, g: Gates): Promis
   return opened.code === 0 && batchRunsOf(state, c) !== null ? null : opened;
 }
 
-async function submitCase(state: PipelineState, c: CaseState, g: Gates): Promise<ToolRun> {
-  // One hand-in carries every accepted case of the same recomposition run: of the case's batch, when the batch has a run of its own.
-  const own = batchRunsOf(state, c);
+const deferredFile = (state: PipelineState, c: CaseState) => join(submitDir(state), 'deferred', `${c.recompose.index}.json`);
+
+/** One hand-in of the records of cases of one batch. A case given with bytes is handed in with those bytes (the ones its check saw), any other with its record file. */
+async function submitCases(state: PipelineState, cases: ReadonlyMap<CaseState, Buffer | undefined>, g: Gates): Promise<ToolRun> {
+  const first = cases.keys().next().value!;
+  // One hand-in carries every accepted case of the same recomposition run: of the cases' batch, when the batch has a run of its own.
+  const own = batchRunsOf(state, first);
   // A case of a later batch is never handed in to the run the compile was opened with: the batch's plans are judged against the batch's own run.
-  if (handInBatch(c) > 1 && own === null) throw new Error(`batch ${handInBatch(c)} has no runs of its own yet (open-batch.ts opens them before a case of the batch is handed in)`);
-  const dir = submitDir(state, c), run = own?.recompose_run ?? state.recompose_run, together = (row: CaseState) => handInBatch(row) === handInBatch(c);
+  if (handInBatch(first) > 1 && own === null) throw new Error(`batch ${handInBatch(first)} has no runs of its own yet (open-batch.ts opens them before a case of the batch is handed in)`);
+  const dir = submitDir(state, first), run = own?.recompose_run ?? state.recompose_run, together = (row: CaseState) => handInBatch(row) === handInBatch(first);
   await mkdir(dir, { recursive: true });
   for (const n of await readdir(dir)) if (n.endsWith('.json')) await rm(join(dir, n));
   const take = async (row: CaseState, accepted = false) => {
@@ -672,7 +678,7 @@ async function submitCase(state: PipelineState, c: CaseState, g: Gates): Promise
     const from = accepted && existsSync(kept) ? kept : join(state.records_dir, name);
     if (existsSync(from)) await copyFile(from, join(dir, name));
   };
-  for (const row of state.cases) if (row !== c && recordAccepted(row) && together(row)) await take(row, true);
+  for (const row of state.cases) if (!cases.has(row) && recordAccepted(row) && together(row)) await take(row, true);
   for (const row of state.cases.filter((one) => toolFailure(one) && together(one))) {
     row.regated = true;
     const record = join(state.records_dir, `${row.recompose.index}.json`);
@@ -680,7 +686,10 @@ async function submitCase(state: PipelineState, c: CaseState, g: Gates): Promise
     const checked = await g.run('recompose', 'check-record.ts', ['--file', record, '--run', state.recompose_dir]);
     if (checked.code === 0 || onlyUnknown(checked)) await take(row);
   }
-  await take(c);
+  for (const [c, bytes] of cases) {
+    if (bytes) await writeFile(join(dir, `${c.recompose.index}.json`), bytes, { flag: 'wx', mode: 0o600 });
+    else await take(c);
+  }
   return g.run('recompose', 'submit-records.ts', ['--hub', g.hub, '--run', run, '--model', state.model, '--records', dir, '--partial', 'yes'], `${g.token}\n`);
 }
 
@@ -690,29 +699,98 @@ async function promoteAccepted(state: PipelineState, envelope: Record<string, un
     if (c.stage === 'stopped' && c.attempts.write === 0 && existsSync(join(state.records_dir, `${c.recompose.index}.json`)) && recordStatus(envelope, c.recompose.item).satisfied) { c.stage = 'accepted'; c.record_accepted = true; delete c.stopped; await keepAccepted(state, c); }
 }
 
-async function recomposeEnded(state: PipelineState, c: CaseState, g: Gates, finished: boolean): Promise<Action | null> {
-  const record = join(state.records_dir, `${c.recompose.index}.json`);
-  const again = async (reason: string) => c.attempts.recompose >= state.max_attempts ? (stop(c, `用例重组 ${c.attempts.recompose} 次仍未通过：${reason}`), null) : dispatchRecompose(state, c, g, `上一次没有通过：${reason}`);
-  if (!existsSync(record)) return finished ? again(`没有写出 ${record}`) : null;
-  const checked = await g.run('recompose', 'check-record.ts', ['--file', record, '--run', state.recompose_dir]);
-  if (checked.code !== 0 && !onlyUnknown(checked)) return again(`本地重组自检没有通过：${words(checked)}`);
-  const unopened = await openBatchOf(state, c, g);
+async function recomposeAgain(state: PipelineState, c: CaseState, g: Gates, reason: string): Promise<Action | null> {
+  if (c.attempts.recompose >= state.max_attempts) { stop(c, `用例重组 ${c.attempts.recompose} 次仍未通过：${reason}`); return null; }
+  return dispatchRecompose(state, c, g, `上一次没有通过：${reason}`);
+}
+
+/** Hands in the records of cases of one batch together and settles each of them by what the Hub answered for it. */
+async function submitRecomposed(state: PipelineState, cases: ReadonlyMap<CaseState, Buffer | undefined>, g: Gates, actions: Action[], local?: string): Promise<void> {
+  const unopened = await openBatchOf(state, cases.keys().next().value!, g);
   if (unopened !== null) {
-    if (unavailable(unopened)) return wait(c, `Hub 暂时开不出第 ${c.batch} 批的运行：${words(unopened)}`);
-    stop(c, `第 ${c.batch} 批的用例重组运行和脚本编写运行没有开成：${words(unopened) || '没有输出'}`); return null;
+    for (const c of cases.keys()) {
+      if (unavailable(unopened)) wait(c, `Hub 暂时开不出第 ${c.batch} 批的运行：${words(unopened)}`);
+      else { delete c.deferred_record; stop(c, `第 ${c.batch} 批的用例重组运行和脚本编写运行没有开成：${words(unopened) || '没有输出'}`); }
+    }
+    return;
   }
-  const sent = await submitCase(state, c, g);
-  if (unavailable(sent)) return wait(c, `Hub 暂时收不到这一条的重组记录：${words(sent)}`);
+  const sent = await submitCases(state, cases, g);
+  if (unavailable(sent)) {
+    for (const c of cases.keys()) wait(c, `Hub 暂时收不到这一条的重组记录：${words(sent)}`);
+    return;
+  }
   const answer = await hubAnswer(sent);
-  if (!answer) return again(`submit-records 没有交上去：${words(sent) || '没有输出'}`);
   await promoteAccepted(state, answer);
-  const status = recordStatus(answer, c.recompose.item);
-  if (!status.satisfied) return again(`Hub 检查这一条没有通过：${status.seen}${checked.code !== 0 ? `；本地自检另有读不到的引用：${words(checked)}` : ''}`);
-  c.record_accepted = true; delete c.pending;
-  await keepAccepted(state, c);
-  // Decision 264: the case waits for a writer; fill gives the place it leaves to a case that is not recomposed yet, when there is one.
-  c.stage = 'accepted';
-  return null;
+  for (const c of cases.keys()) {
+    const uncertain = c.deferred_record?.local ?? local;
+    delete c.deferred_record;
+    const status = recordStatus(answer, c.recompose.item);
+    if (!status.satisfied) {
+      const reason = answer ? `Hub 检查这一条没有通过：${status.seen}${uncertain ? `；本地自检另有读不到的引用：${uncertain}` : ''}` : `submit-records 没有交上去：${words(sent) || '没有输出'}`;
+      const action = await recomposeAgain(state, c, g, reason);
+      if (action) actions.push(action);
+      continue;
+    }
+    c.record_accepted = true; delete c.pending;
+    await keepAccepted(state, c);
+    // Decision 264: the case waits for a writer; fill gives the place it leaves to a case that is not recomposed yet, when there is one.
+    c.stage = 'accepted';
+  }
+}
+
+/**
+ * A recomposer that has ended is handed in now (defer false), or only checked and its bytes kept (defer true) until the others that ended are handed in with it:
+ * one hand-in for the records of a batch instead of one for each case. The bytes the check saw are the bytes handed in; the file may be rewritten meanwhile.
+ */
+async function recomposeEnded(state: PipelineState, c: CaseState, g: Gates, finished: boolean, defer = false): Promise<Action | null> {
+  const record = join(state.records_dir, `${c.recompose.index}.json`);
+  if (!existsSync(record)) return finished ? recomposeAgain(state, c, g, `没有写出 ${record}`) : null;
+  let file = record, snapshot: Buffer | undefined;
+  if (defer) {
+    file = deferredFile(state, c);
+    try { snapshot = await readSubmittedFileBytes(record, 'file'); }
+    catch (error) { if (!(error instanceof CallFailure)) throw error; return recomposeAgain(state, c, g, `本地重组自检没有通过：${error.fact}`); }
+    await mkdir(dirname(file), { recursive: true });
+    await rm(file, { force: true });
+    await writeFile(file, snapshot, { flag: 'wx', mode: 0o600 });
+  }
+  const checked = await g.run('recompose', 'check-record.ts', ['--file', file, '--run', state.recompose_dir]);
+  if (checked.code !== 0 && !onlyUnknown(checked)) return recomposeAgain(state, c, g, `本地重组自检没有通过：${words(checked)}`);
+  const local = checked.code !== 0 ? words(checked) : undefined;
+  if (snapshot) {
+    // A file valid for another case of the run must not stand in for this case's record, or it displaces that case's own record in the hand-in.
+    let item: unknown;
+    try { item = (JSON.parse(snapshot.toString('utf8')) as { item?: unknown } | null)?.item; } catch { return recomposeAgain(state, c, g, `${record} 不是合法的 JSON`); }
+    if (item !== undefined && item !== c.recompose.item) return recomposeAgain(state, c, g, `${record} 的 item 收到 ${String(item)}，应为 ${c.recompose.item}`);
+    c.deferred_record = { sha256: digestOf(snapshot), ...(local ? { local } : {}) };
+    return null;
+  }
+  const actions: Action[] = [];
+  await submitRecomposed(state, new Map([[c, undefined]]), g, actions, local);
+  return actions[0] ?? null;
+}
+
+/** Hands in what `next --defer yes` kept, one hand-in for each batch; a file that no longer has the checked bytes sends its case back to its recomposer. */
+async function flushRecomposed(state: PipelineState, g: Gates, actions: Action[]): Promise<void> {
+  const batches = new Map<number, Map<CaseState, Buffer>>();
+  for (const c of state.cases) {
+    if (c.stage !== 'recomposing' || !c.deferred_record) continue;
+    const file = deferredFile(state, c), bytes = await readSubmittedFileBytes(file, 'file').catch(() => null);
+    if (bytes && digestOf(bytes) === c.deferred_record.sha256) {
+      if (!batches.has(handInBatch(c))) batches.set(handInBatch(c), new Map());
+      batches.get(handInBatch(c))!.set(c, bytes);
+      continue;
+    }
+    delete c.deferred_record;
+    const action = await recomposeAgain(state, c, g, `${file} 不再是重组自检时的那份文件`);
+    if (action) actions.push(action);
+  }
+  for (const frozen of batches.values()) {
+    // A restart on either side of the Hub call finds the kept bytes, or what the Hub answered for each of them.
+    await g.save?.();
+    await submitRecomposed(state, frozen, g, actions);
+    await g.save?.();
+  }
 }
 
 async function toWriter(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'> & Partial<Gates>): Promise<Action | null> {
@@ -920,7 +998,7 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
 async function retryWaiting(state: PipelineState, current: CaseState | null, g: Gates, actions: Action[]): Promise<void> {
   let tried = 0;
   for (const row of state.cases) {
-    if (row === current || !row.pending || tried >= 2 || !RUNNING.includes(row.stage)) continue;
+    if (row === current || row.deferred_record || !row.pending || tried >= 2 || !RUNNING.includes(row.stage)) continue;
     // A case Jev left unanswered is not asked before its time: an early pass neither asks nor counts, nor uses up one of this call's two tries.
     if (row.jev_not_before !== undefined && (g.now ?? Date.now)() < row.jev_not_before) continue;
     tried++;
@@ -988,15 +1066,23 @@ function advanceGate(state: PipelineState, c: CaseState, g: Gates, finished: boo
   return auditApplied(state, c, g, true);
 }
 
-export async function next(state: PipelineState, finished: string, g: Gates): Promise<Step> {
+/**
+ * A finished subagent's label. With defer a recomposer that ended is only checked and its bytes kept: the workflow gives the labels of the recomposers that ended
+ * together, all but the last with defer, and the last label without it hands the records of every batch in once (and what the others kept with it).
+ */
+export async function next(state: PipelineState, finished: string, g: Gates, defer = false): Promise<Step> {
   const match = /^(重组|编写|审计) (\d+)$/.exec(finished.trim());
   if (!match) throw new ExitFailure('invalid_parameters', `--finished 写派发时的标签，形如“重组 03”“编写 03”或“审计 03”（看到 ${finished.slice(0, 40)}）`, '传入正确标签后重试', { exitCode: SYSEXITS.EX_USAGE });
   const c = state.cases.find((row) => row.k === match[2]);
   const expected: Stage = match[1] === '重组' ? 'recomposing' : match[1] === '编写' ? 'writing' : 'auditing';
-  if (!c || c.stage !== expected) throw new CallFailure('invalid_parameters', `标签 ${finished} 对不上：${c ? `这一条现在是 ${c.stage}` : '没有这一条'}`, '检查状态文件里的阶段和序号后重试');
+  if (!c || c.stage !== expected || c.deferred_record) throw new CallFailure('invalid_parameters', `标签 ${finished} 对不上：${c ? `这一条现在是 ${c.stage}${c.deferred_record ? '，它的重组记录已经收下' : ''}` : '没有这一条'}`, '检查状态文件里的阶段和序号后重试');
+  if (defer && expected !== 'recomposing') throw new CallFailure('invalid_parameters', `--defer yes 收到 --finished ${finished}，只适用于重组标签`, '写重组标签（如“重组 03”），或不写 --defer');
   const actions: Action[] = [];
-  const action = await advanceGate(state, c, g, true);
+  const grouped = defer || state.cases.some((row) => row.deferred_record);
+  const action = grouped && expected === 'recomposing' ? await recomposeEnded(state, c, g, true, true) : await advanceGate(state, c, g, true);
   if (action) actions.push(action);
+  if (defer) return summary(state, actions);
+  if (grouped) await flushRecomposed(state, g, actions);
   await retryWaiting(state, c, g, actions);
   for (const answer of await latestAnswers(state)) await promoteAccepted(state, answer);
   await fill(state, g, actions);
@@ -1014,6 +1100,8 @@ export async function resume(state: PipelineState, g: Gates, reassign?: string):
   const fresh: Action[] = [];
   // An explicit retry of a writer only needs the existing assignments and their local files.
   if (reassign === undefined || reassign === 'all') {
+    // A launch that ended between `next --defer yes` and the hand-in finds the kept bytes here and hands in only those.
+    await flushRecomposed(state, g, fresh);
     await retryWaiting(state, null, g, fresh);
     for (const answer of await latestAnswers(state)) await promoteAccepted(state, answer);
     await fill(state, g, fresh);
@@ -1796,7 +1884,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
     if (!token) throw new ExitFailure('permission_denied', STDIN_LINES, '从标准输入传入展开后的 %HUB_TOKEN%、%PLUMB_API_KEY%、%JEV_API_KEY%', { exitCode: SYSEXITS.EX_CONFIG });
     const state = withWidth((await readJson(a.state!)) as PipelineState);
     needJudge(state, a.plumb, plumbKey, jevKey);
-    return { state, gates: { run: tools, hub: a.hub!, plumb: a.plumb ?? '', token, plumbKey: plumbKey ?? '', jevKey: jevKey ?? '', start: starts, now } };
+    return { state, gates: { run: tools, hub: a.hub!, plumb: a.plumb ?? '', token, plumbKey: plumbKey ?? '', jevKey: jevKey ?? '', start: starts, save: () => saveState(a.state!, state), now } };
   };
   const decodeJson = (raw: string, what: string) => {
     try { return JSON.parse(Buffer.from(raw, 'base64').toString('utf8')) as unknown; }
@@ -1825,9 +1913,10 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       return reply(a.state, state, await resume(state, gates, a.case));
     }
     if (command === 'next') {
-      const a = parseCliOptions(rest, { state: true, finished: true, hub: true, plumb: false }, "pipeline.ts next --state <文件> --finished '<标签>' --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
+      const a = parseCliOptions(rest, { state: true, finished: true, hub: true, plumb: false, defer: false }, "pipeline.ts next --state <文件> --finished '<标签>' [--defer yes] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
+      if (a.defer !== undefined && a.defer !== 'yes') throw new CallFailure('invalid_parameters', `--defer 收到 ${a.defer.slice(0, 40)}，只能写 yes`, '写 --defer yes，或不写这个选项');
       const { state, gates } = await serviceState(a);
-      return reply(a.state, state, await next(state, a.finished, gates));
+      return reply(a.state, state, await next(state, a.finished, gates, a.defer === 'yes'));
     }
     if (command === 'collect') {
       const a = parseCliOptions(rest, { state: true, out: true }, 'pipeline.ts collect --state <文件> --out <计划目录>') as Record<string, string>;

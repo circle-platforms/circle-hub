@@ -232,6 +232,8 @@ async function writeLoop(judge) {
   // With args.retry_models an assignment that gave nothing is asked again with the next model of the list, after args.retry_delay_seconds.
   // A writer is asked again through `resume --case`, which hands back the checked draft its interrupted run left in its file (step.drafts).
   const tries = new Map()
+  // The recomposers that ended by themselves and are not handled yet: their records are handed in together (see below).
+  const composed = new Set()
   const tried = (action) => { const row = tries.get(action.label); return row !== undefined && row.action.description === action.description && row.action.subagent_type === action.subagent_type ? row.retry : 0 }
   const writer = (action) => action.subagent_type === 'case-compile:compile-writer'
   const reassign = (actions) => {
@@ -243,7 +245,11 @@ async function writeLoop(judge) {
     const retry = tried(action)
     if (retry) log(action.label + ' 没有交回结果，使用 ' + ctx.retries[retry - 1] + ' 重试')
     const prompt = action.description + (draft ? '\nNo writing result has been recorded for this case in this round yet. After reading the task file, read the draft copy at ' + draft + ', check its commands and assertions yourself, then write the result to the original target and run the self-check.' : '')
-    running.set(action.label, agent(prompt, { ...(retry > 0 ? { model: ctx.retries[retry - 1] } : {}), agentType: action.subagent_type, label: action.label, phase: action.label.split(' ')[0] }).then((v) => ({ action, byItself: v !== null && v !== undefined, retry }), (error) => ({ action, byItself: false, refused: saidBy(error) })))
+    running.set(action.label, agent(prompt, { ...(retry > 0 ? { model: ctx.retries[retry - 1] } : {}), agentType: action.subagent_type, label: action.label, phase: action.label.split(' ')[0] }).then((v) => {
+      const byItself = v !== null && v !== undefined
+      if (byItself && action.subagent_type === 'case-compile:compile-recomposer') composed.add(action)
+      return { action, byItself, retry }
+    }, (error) => ({ action, byItself: false, refused: saidBy(error) })))
   }
   // resume gives the task of every case that is at work: the ones that wait for an agent (held) are left out unless they are named.
   const start = (step, skip = []) => { for (const action of step.actions ?? []) if (!running.has(action.label) && !skip.includes(action.label)) launch(action, step.drafts?.[action.label]); return step }
@@ -275,8 +281,14 @@ async function writeLoop(judge) {
         step = start(await run('resume ' + stateArg + reassign(everyone) + ' --pause ' + Math.min(60 * broken, 300), label + ' 没有跑成，稍后再派'))
         continue
       }
-      broken = 0; running.delete(label); tries.delete(label)
-      step = start(await run('next ' + stateArg + ' --finished ' + q(label), '处理 ' + label + ' 的结果'))
+      // The recomposers that have ended by themselves by now are handled in one go: all but the last with --defer yes, which only checks and keeps the record, and the last without it,
+      // which hands the records in once for each batch (one hand-in for a batch that would have had one for each case). Only completions already seen are taken: nothing waits for another agent, no label is taken twice.
+      broken = 0
+      const finished = composed.has(action) ? [...composed] : [action]
+      for (const [i, done] of finished.entries()) {
+        composed.delete(done); running.delete(done.label); tries.delete(done.label)
+        step = start(await run('next ' + stateArg + ' --finished ' + q(done.label) + (i + 1 < finished.length ? ' --defer yes' : ''), '处理 ' + done.label + ' 的结果'))
+      }
       if (held.length) {
         // With args.retry_models the ones that waited are sent again together after one pause; without it, one at a time as each subagent that has ended makes room.
         const again = ctx.retries.length ? held.splice(0) : [held.shift()]

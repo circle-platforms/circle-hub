@@ -100,6 +100,14 @@
       "type": "text"
     },
     {
+      "name": "defer",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
+    },
+    {
       "name": "hub",
       "required": false,
       "kind": "string",
