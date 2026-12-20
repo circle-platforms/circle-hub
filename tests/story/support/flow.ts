@@ -95,14 +95,15 @@ const heavy = (bytes = 0): string => '；核对预期输出'.repeat(Math.ceil(by
  * Launches the workflow once in a member's work folder, as the member's client does, and gives what it returned. `only` names
  * the cases of the mind map to compile (a scope file, as the main session writes one); without it the launch asks for all of them.
  * `folder` is a folder an earlier launch worked in, `booking` the booking a compile still under way holds, `skip` the cases whose writer
- * declares them skipped and the reason it gives, `weight` the bytes of text every recomposition record and every plan carries on top of the
+ * declares them skipped and the reason it gives (only after a device failure when afterDeviceFailure is set),
+ * `keepBooking` keeps this booking through delivery, `weight` the bytes of text every recomposition record and every plan carries on top of the
  * standard one (the scripted ones are a few hundred bytes; those of a real mind map are tens of kilobytes each), `slip` the case (named like a
  * device failure) whose failure analyst ends without handing its conclusion back, the first `times` times it is asked in this launch (the client then fails that call),
  * `revision` the batch at whose first recomposition the product's command tree gets a newer revision and the Hub reads it (the runs of the batches before it are
  * open by then, those of this batch are not), `unsupported` the cases (named like a device failure) the specification says are unsupported: their recomposition record says so
  * in the registered field, the devices refuse them in every round, and the failure analysis hands back that the target refuses (target_side) with the line the device said.
  */
-export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec[]; only?: string[]; folder?: string; booking?: string; fail?: DeviceFailure[]; skip?: { cases: string[]; reason: string }; weight?: { record?: number; plan?: number }; slip?: { batch: number; at: number; times: number }; revision?: { batch: number }; unsupported?: Array<{ batch: number; at: number }> }): Promise<FlowRun> {
+export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec[]; only?: string[]; folder?: string; booking?: string; fail?: DeviceFailure[]; skip?: { cases: string[]; reason: string; afterDeviceFailure?: boolean }; keepBooking?: boolean; weight?: { record?: number; plan?: number }; slip?: { batch: number; at: number; times: number }; revision?: { batch: number }; unsupported?: Array<{ batch: number; at: number }> }): Promise<FlowRun> {
   const folder = options.folder ?? mkdtempSync(join(bed.scratch, 'flow-'));
   const skill = join(bed.scratch, 'case-compile'), commandTools = join(bed.scratch, 'command-tools');
   // the member's machine has the skills side by side; the bed stages the workflow and its recompose pack, the command skill comes from the repository
@@ -205,7 +206,7 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
       const spec = options.cases.find((one) => one.autoid === item.fields?.autoid);
       assert.ok(spec, label + '：这条用例在脑图里');
       // a writer that declares the case skipped, each time it is asked, with the reason it gives
-      if (options.skip?.cases.includes(String(spec.autoid))) { put(join('cases', k, 'plan', c.plan.index + '.json'), { item: item.id, handling: 'skipped', reason: options.skip.reason }); return 'done'; }
+      if (options.skip?.cases.includes(String(spec.autoid)) && (!options.skip.afterDeviceFailure || (c.prior?.length ?? 0) > 0)) { put(join('cases', k, 'plan', c.plan.index + '.json'), { item: item.id, handling: 'skipped', reason: options.skip.reason }); return 'done'; }
       const late = join(folder, st.plan_dir, 'late.json');
       const proof: any = item.fields?.recomposition ?? (existsSync(late) ? json(late).items?.find((row: any) => row.id === item.id)?.late?.recomposition : undefined);
       assert.ok(proof, label + '：工作目录里有这条用例的重组');
@@ -262,7 +263,7 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
   // the workflow script as the client loads it: one async function of what Circle gives it
   const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (...names: string[]) => (...values: unknown[]) => Promise<unknown>;
   const body = new AsyncFunction('agent', 'execute', 'args', 'log', 'phase', readFileSync(join(skill, 'workflows', 'compile-flow.js'), 'utf8').replace(/^export const meta = /, 'const meta = '));
-  const args = { skill, subject, product: bed.product.names[0], build: bed.site.RELEASED, booking, booking_acquired: true, judge: 'model', model: 'synthetic-scripted-model', ...(scopeFile ? { scope: scopeFile } : {}) };
+  const args = { skill, subject, product: bed.product.names[0], build: bed.site.RELEASED, booking, booking_acquired: true, ...(options.keepBooking ? { keep_booking: true } : {}), judge: 'model', model: 'synthetic-scripted-model', ...(scopeFile ? { scope: scopeFile } : {}) };
   const flowBegan = Date.now();
   const totals: Record<string, number> = {};
   const phase = (title: string, options?: { total?: number }): void => { if (options?.total !== undefined) totals[title] = options.total; };
