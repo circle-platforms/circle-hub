@@ -94,9 +94,6 @@ export const GUARDED_MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'tests/acceptance/43-r5-t4-3-change.test.ts': 45,
   'tests/acceptance/44-r5-t5-1-webui.test.ts': 76,
   'tests/acceptance/oracle/differential.test.ts': 147,
-  // Initial local macOS timing, until the first Linux isolation run.
-  'tests/acceptance/compile-delivery-report.test.ts': 75,
-  'tests/story/step-12-scopes.test.ts': 258,
 };
 
 export function guardedSeconds(kind: Kind, file: string): number {

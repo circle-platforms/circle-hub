@@ -196,7 +196,10 @@ test('a writer cannot archive through a linked target or overwrite a preexisting
   unsafe.cases[0]!.stage = 'accepted';
   unsafe.cases[0]!.run_index = '00';
   unsafe.cases[0]!.plan.index = '../00';
-  await assert.rejects(resume(unsafe, g));
+  // The case whose writer task cannot be made stops with the reason, and the pipeline goes on with the others.
+  await resume(unsafe, g);
+  assert.equal(unsafe.cases[0]!.stage, 'stopped');
+  assert.match(unsafe.cases[0]!.stopped!, /编写任务没有生成：.*编写目标/);
 });
 
 test('init pairs the cases of a compile run that binds its recomposition after the start, in the shape the Hub exports them', async () => {

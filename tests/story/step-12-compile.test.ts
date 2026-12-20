@@ -20,6 +20,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import { ATTRIBUTION_UI } from '../../contracts/generated/vocabulary.ts';
 import { requestHttp } from '../acceptance/support/console.ts';
 import { coreModel } from '../../packs/workflow/case-compile/testing/workbook-model.ts';
+import DISPATCH from '../../packs/workflow/case-compile/policies/dispatch.json' with { type: 'json' };
 import {
   COMPILE_SKIP, GOOD_EXPECTED, GOOD_STEP, OUT_OF_RANGE, PREPARATION, REQUEST_STEP, SPEC_PAGE, UNKNOWN_COMMAND, autoids, batchPart, caseSection, clarificationsOf, closeCompileBed, openCompileBed, sectionsHolding, standardCases, waitUntil,
   type Compile, type CompileBed, type Delivery, type Job, type Stopped, type SubmitAnswer, type Verification,
@@ -1189,7 +1190,8 @@ test('S09-7 上百条原始用例开编译时给出完整批次，没有耗时�
     assert.equal(opened.code, 0, (opened.stdout + opened.stderr).slice(0, 600));
     assert.equal(opened.record?.items, ids.length);
     assert.deepEqual(opened.record?.batches?.flatMap(b => b.cases), ids);
-    assert.deepEqual(opened.record?.batches?.map(b => b.count), [64, 36]);
+    const size = DISPATCH.max_items;
+    assert.deepEqual(opened.record?.batches?.map(b => b.count), Array.from({ length: Math.ceil(ids.length / size) }, (_, k) => Math.min(size, ids.length - k * size)));
     assert.equal(opened.record?.estimated_minutes, undefined);
     assert.match(opened.stdout, /预计时长未知/);
     assert.doesNotMatch(opened.stdout, /预计[^\n]{0,40}?\d+\s*(分钟|小时)/);

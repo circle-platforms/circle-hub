@@ -29,6 +29,10 @@
 
 - **输入与返回**：`args` 传 `skill`、`subject`（`product`、`build`、`booking`、`model` 可选；`model` 默认沿用当前会话模型；另支持 `autoid`、`scope`、`exclude`、`judge`、`booking_acquired`/`keep_booking`/`release_booking` 等；`autoid` 与 `scope`/`exclude` 互斥）。只返回一个 JSON：`done`、`needs_decision`（有效 `booking` 或产品多选）或 `stopped`（`<类别词>：<事实>。<下一步>。`）。
 - **幂等与断点恢复**：每步通过 `pipeline.ts position` 读文件路由下一节点：缺 `scope.md` 立即 `stopped`；编写循环并发上限 6，模型出错自动重派、服务等待以 `--pause` 推进。
+- **备用模型与等待**：`args.retry_models` 是按顺序使用的备用模型名（每项非空、单行、首尾没有空格，默认为空）。子代理没有交回结果时，同一项任务换下一个备用模型重新派发；`args.retry_delay_seconds`（0 到 300，默认 0，与 `pipeline.ts resume --pause` 同一范围）决定重派前等多久，其他子代理在等待期间交回的结果先记下。备用模型用完仍没有结果，工作流停下并保留状态，再启动时只补做还没完成的任务。失败分析被拒收后重问时也用下一个备用模型。
+- **编写草稿**：重派编写代理前，工作流运行 `pipeline.ts resume --case <序号列表或 all>`。编写目标文件的内容与派发时不同，且通过本地检查（结构、冻结的权限、此前设备拒收过的命令）时，副本按摘要存为 `cases/<序号>/draft-<摘要>.json`（只读），回复的 `drafts` 给出路径并写入新任务的提示。草稿不替代编写、审计、测试执行和交付的检查；旧状态没有编写前的记录时不认定草稿归属。
+- **执行上下文**：脑图的 `data.execution_context` 同时给出分区和身份，可从祖先节点继承。运行环境的 `execution_contexts` 逐项登记对象、方法、分区和身份的组合。没有匹配项时该要求仍然保留，不能换用全局会话。工作簿中的上下文标识由执行端解析，回执按实际工作簿、用例和行号检查。
+- **作者与手册冲突**：失败分析提出测试用例与手册冲突时，返工前按同一条用例检查冻结的原句、手册引用和最近作业的设备输出。证据齐全的冲突留待作者或用户裁定，不计为通过，也不再改写；无法检查的仍按原返工规则处理。
 - **合并限制**：同一 `plan_run` 尚未进入 `merge_run` 前 Hub 拒收的计划，随 Hub 原话 `retry` 退回重新提交；脚本合并运行已开出而被拒则取代旧运行：合并被拒、测试执行返工和排除停下的条目都新建脚本编写运行（`reopen`、`rework` + `functions/carry-plans.ts`），不要把改过的计划直接交进 `merge_run`。拒绝合计最多 2 次。`open-merge.ts` 每段一步落盘 `merge-state.json`，中断后可在同一 `merge-<n>` 安全续跑。
 - **工具回答的长度（决定 246）**：客户端只把一条命令输出的前 80,000 字节交给工作流（Circle 1.22.0）。流水线各子命令和 `assemble-delivery.ts` 的回答由 `functions/answer.ts` 的 `answerLine` 打印：一行不超过 60,000 字节的照原样；更长的切成每段都不超过这个长度的几段，写入工作目录的 `tool-answers/<名字>.<段号>.json`，打印 `answer-parts@1`。工作流的 `whole` 认出它，用 `pipeline.ts answer --file tool-answers/<名字> --part <n>` 逐段读回再拼起来。同名的回答每次重写，不累积。故事的宿主（`tests/story/support/flow.ts`）按同一个 80,000 字节截断输出。
 - **作者写的地址（决定 115、245）**：计划里不在测试环境上的地址，命令树从作者命令里解析成地址参数的，和作者在这条用例的步骤或预期结果里写过的（`functions/command-obligations.ts` 的 `writtenAddresses`，按地址的值比），都照原值保留并披露；别的才以 `address_off_bed` 拒绝。“查询发不到目标”和替换的来源只认前一种。

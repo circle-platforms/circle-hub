@@ -92,7 +92,7 @@ test('--method without manifest and tampered/invalid inputs enforce closed error
   });
 });
 
-test('eight queries keep each single result in order, including duplicates, with the same source reads as one', async t => {
+test('several queries keep each single result in order, including duplicates, with the same source reads as one', async t => {
   const { dir, run: runDir } = await contractDownload();
   const opens = t.mock.method(fs, 'open'), reads = t.mock.method(fs, 'readFile');
   syncBuiltinESMExports();
@@ -134,12 +134,15 @@ test('invalid members return their refusal in place and leave later results avai
   }
 });
 
-test('a ninth query, mixed forms, repeated singletons and malformed arguments refuse the entire call', async t => {
+test('mixed forms, repeated singletons and malformed arguments refuse the entire call, and the number of queries is not limited', async t => {
   const { dir, run: runDir } = await contractDownload();
   t.after(() => rm(dir, { recursive: true, force: true }));
   const method = ['--method', 'widget-seat.configure'], methods = ['--methods', 'widget-seat'], block = ['--block', 'CONFIG'];
+  const many = await run(['--run', runDir, ...Array(9).fill(method).flat()], dir);
+  assert.equal(many.code, 0, many.stderr);
+  assert.equal(many.stdout.split('\n').filter(line => /^\[\d+\/9 --method\]$/.test(line)).length, 9);
   for (const args of [
-    Array(9).fill(method).flat(), Array(9).fill(methods).flat(), [...method, ...methods], [...method, ...block],
+    [...method, ...methods], [...method, ...block],
     [...methods, ...block], [...block, ...block], [...method, '--run', runDir], [...method, '--method'],
     [...methods, '--methods', '--methods', 'widget-host'], [...methods, '--methods=widget-host'],
     [...method, '--other', 'widget-host'], [...method, 'widget-host.shell'], [],

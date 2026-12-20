@@ -706,7 +706,8 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
       await setManifest(wrong);
     });
     assert.ok(changed.explained.includes(dynamic));
-    assert.ok(changed.reads > pair.reads);
+    // The run reads of one dispatch are shared by its candidates, so a candidate that is checked in full adds no read of the run.
+    assert.ok(changed.explained.length > pair.explained.length, 'a changed decision leaves the candidate to the full check');
     try {
       const revoked = await inspect(async () => {
         await bed.hub.records.variables.unset(admin, 'var', variable, 'synthetic withdrawal');
@@ -723,14 +724,14 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     try {
       const expired = await inspect();
       assert.ok(expired.explained.includes(dynamic));
-      assert.ok(expired.reads > pair.reads);
+      assert.ok(expired.explained.length > pair.explained.length);
     } finally { await auth.configureResource(admin, object, bound, 'synthetic renewal'); }
 
     const missing = await add(null);
     const withMissing = await inspect();
-    assert.ok(withMissing.reads > pair.reads, 'no digest leaves the full checks in place');
+    assert.ok(withMissing.explained.length > pair.explained.length, 'no digest leaves the full checks in place');
     const noWarrant = await add('d'.repeat(64), null);
-    assert.ok((await inspect()).reads > withMissing.reads, 'no designated proof still takes the diagnostic path');
+    assert.ok((await inspect()).explained.length > withMissing.explained.length, 'no designated proof still takes the diagnostic path');
     await registry.disable(admin, missing);
     await registry.disable(admin, noWarrant);
     await registry.disable(admin, duplicate);
@@ -756,7 +757,7 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     assert.ok(declined.explained.includes(dynamic));
     assert.equal(declined.result.started, false);
     assert.equal(declined.result.executor, first.id);
-    assert.ok(declined.reads > pair.reads);
+    assert.ok(declined.explained.length > pair.explained.length);
     const explanation = await service.explainRelease(admin, v.run, first.id);
     assert.deepEqual(declined.result.checks, [...explanation.checks, ...explanation.rows.filter(row => row.applicable).flatMap(row => row.checks)]);
     assert.equal(submissions, before);
