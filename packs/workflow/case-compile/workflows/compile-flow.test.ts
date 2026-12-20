@@ -168,7 +168,7 @@ test('three device rounds end-to-end: segmented merge, pipeline.ts note, --state
     const label = word(command, '--finished');
     assert.ok(commandLine(command).includes(`--finished ${quote(label)}`), command);
   }
-  assert.equal(at('open-compile.ts'), withStdin(`node ${quote(run('open-compile.ts'))} --hub %HUB_URL% --plumb %PLUMB_URL% --subject ${quote('agile:mindmap:900001')} --product ${quote('widget')} --build ${quote('Fixture_Build_A')} --booking ${quote(BOOKING)} --booking-acquired yes --out ${quote('open-compile.json')}`, THREE));
+  assert.equal(at('open-compile.ts'), withStdin(`node ${quote(run('open-compile.ts'))} --hub %HUB_URL% --plumb %PLUMB_URL% --subject ${quote('agile:mindmap:900001')} --product ${quote('widget')} --build ${quote('Fixture_Build_A')} --booking ${quote(BOOKING)} --booking-acquired yes --out ${quote('open-compile.json')} --schedule ${quote('open-compile.json')}`, THREE));
   assert.equal(at('download-returns.ts', 0), withStdin(`node ${quote(run('download-returns.ts'))} --hub %HUB_URL% --run ${quote('run_01mergemergemergemerge01')} --out ${quote('returns-1')} --wait 420`, ONE));
   assert.equal(at('download-returns.ts', 0), at('download-returns.ts', 1));
   const analysisBrief = world.commands.find((command) => toolOf(command) === 'task-brief.ts')!;

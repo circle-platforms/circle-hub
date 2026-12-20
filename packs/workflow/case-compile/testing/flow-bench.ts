@@ -309,7 +309,8 @@ export async function makeWorld(options: Options = {}) {
     if (!(await (options.ends?.(label, start, { ...opts, prompt }) ?? true))) { working--; return null; }
     if (!(options.writes?.(label, start) ?? true)) { working--; return 'done'; }
     const index = indexOf(Number(k));
-    if (kind === '重组') { await mkdir('records', { recursive: true }); await writeFile(join('records', index + '.json'), '{}'); }
+    // The bench schedules answers in launch order unless ends() delays one. Do not let filesystem callback order schedule batch 3 ahead of 2.
+    if (kind === '重组') { mkdirSync('records', { recursive: true }); writeFileSync(join('records', index + '.json'), '{}'); }
     else if (kind === '编写') { await mkdir(join('cases', k, 'plan'), { recursive: true }); await writeFile(join('cases', k, 'plan', index + '.json'), JSON.stringify(planOf(index, 'written'))); }
     working--; return 'done';
   };

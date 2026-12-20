@@ -1739,8 +1739,9 @@ export interface CompileInputs { schema: 'compile-inputs@1'; changed: Array<{ ru
 export function inputRuns(input: { open: unknown; state: unknown; index?: Schedule }): { asked: Array<{ run: string; pack: boolean }>; delivered: string[] } {
   const { open, state, index } = input, asked = new Map<string, boolean>();
   const add = (run: unknown, pack: boolean): void => { if (typeof run === 'string' && RUN_ID.test(run)) asked.set(run, pack || asked.get(run) === true); };
-  add(isRecord(open) ? open.recompose_run : null, true);
-  add(isRecord(state) ? state.plan_run : isRecord(open) ? open.plan_run : null, true);
+  // Once every scope is recorded even the last one is no longer active. Renewing just that plan would orphan its new run.
+  add(isRecord(open) ? open.recompose_run : null, !index?.complete);
+  add(isRecord(state) ? state.plan_run : isRecord(open) ? open.plan_run : null, !index?.complete);
   const delivered: string[] = [];
   if (index !== undefined) {
     const first = index.scopes[0]!;
@@ -2054,7 +2055,7 @@ export async function closingPaths(paths: { state: string; open?: string }): Pro
 }
 
 /** What a launch sees of a compile cut into scopes beside the position of the scope that is next: where that scope is, and how far the compile is. */
-export interface ScheduleView { number: number; total: number; state: string; open: string; planDir: string; recomposeDir: string; dir: string; complete: boolean; summary?: Awaited<ReturnType<typeof scopeSummary>>; final?: unknown }
+export interface ScheduleView { number: number; total: number; state: string; open: string; planDir: string; recomposeDir: string; dir: string; complete: boolean; summary?: Awaited<ReturnType<typeof scopeSummary>>; nothing_delivered?: boolean; final?: unknown }
 
 /**
  * Where the compile of the work folder stands (functions/round-position.ts) given the paths of its first scope, which are the ones a launch always has. A compile cut into
@@ -2062,14 +2063,22 @@ export interface ScheduleView { number: number; total: number; state: string; op
  * What the launch names is compared with what the first launch named (selection.asked), and only once the compile is delivered, the final step recorded: a compile that is
  * not delivered is gone on with whatever the launch names (decision 244).
  */
-export async function positionOf(root: { state: string; open: string; recomposeDir: string; planDir: string }, asks: { scope?: string; autoid?: string; exclude?: string }): Promise<Awaited<ReturnType<typeof position>> & { schedule?: ScheduleView }> {
+type LaunchPosition = Awaited<ReturnType<typeof position>> & { schedule?: ScheduleView; launch?: { subject: string; build: string; booking: string; install_run?: string } };
+export async function positionOf(root: { state: string; open: string; recomposeDir: string; planDir: string }, asks: { scope?: string; autoid?: string; exclude?: string }): Promise<LaunchPosition> {
   const index = await readSchedule(root.open);
   if (index === null) return position({ ...root, asks });
-  const now = activeScope(index), paths = scopePaths(index, root), selection = (await readJson(root.open) as { selection?: { asked?: unknown } }).selection;
-  const current: Awaited<ReturnType<typeof position>> & { schedule?: ScheduleView } = await position({ ...paths, dir: now.dir, ...(index.final === undefined ? {} : { asks }), ...(typeof selection?.asked === 'string' ? { asked: selection.asked } : {}) });
+  const now = activeScope(index), paths = scopePaths(index, root);
+  const first = await readJson(root.open) as { selection?: { asked?: unknown }; install_run?: string };
+  const empty = now.complete && index.scopes.every(row => row.delivery === null);
+  const current: LaunchPosition = await position({ ...paths, dir: now.dir, ...(index.final || empty ? { asks } : {}), ...(typeof first.selection?.asked === 'string' ? { asked: first.selection.asked } : {}) });
+  if (empty && index.final === undefined && !(isRecord(current.checkpoint?.idempotency) && current.checkpoint.idempotency['compile:deliver:nothing'] === 'done')) delete current.opened.other_cases;
+  // There may be no open file at the next position yet. A new launch still has to compare its arguments with the original request.
+  current.launch = { subject: index.subject, build: index.build, booking: index.booking, ...(first.install_run ? { install_run: first.install_run } : {}) };
   // The first record holds every case of the selection and how it was cut: the position says where the scope is, and the index is where that is read.
   if (current.opened.record !== null) delete current.opened.record.selection;
-  current.schedule = { number: now.number, total: now.total, state: paths.state, open: paths.open, planDir: paths.planDir, recomposeDir: paths.recomposeDir, dir: now.dir, complete: now.complete, ...(now.complete ? { summary: await scopeSummary(index) } : {}), ...(index.final === undefined ? {} : { final: index.final }) };
+  current.schedule = { number: now.number, total: now.total, state: paths.state, open: paths.open, planDir: paths.planDir, recomposeDir: paths.recomposeDir, dir: now.dir, complete: now.complete,
+    ...(now.complete ? { summary: await scopeSummary(index), nothing_delivered: empty } : {}),
+    ...(index.final === undefined ? {} : { final: index.final }) };
   return current;
 }
 
