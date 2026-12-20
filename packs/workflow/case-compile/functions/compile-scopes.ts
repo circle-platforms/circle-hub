@@ -27,7 +27,7 @@ export const DEFAULT_SCOPE_CASES: number = DISPATCH.max_items;
 const SHOWN_CHARS = 100;
 const shown = (value: unknown): string => (typeof value === 'number' ? String(value) : JSON.stringify(value)?.slice(0, SHOWN_CHARS) ?? '未指定');
 /** A refused parameter is answered with its position, the value received and the allowed values. */
-function refuse(path: string, received: unknown, allowed: string): never {
+export function refuse(path: string, received: unknown, allowed: string): never {
   return failCall('invalid_parameters', `${path} 收到 ${shown(received)}`, `${path} 只能是${allowed}`, { path });
 }
 

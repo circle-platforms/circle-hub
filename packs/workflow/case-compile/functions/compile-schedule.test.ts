@@ -14,8 +14,9 @@ const open = { subject: 'agile:mindmap:900001', product: 'widget', build: 'A', b
 const root = { open: 'open-compile.json', state: 'pipeline.json', planDir: 'plan-run', recomposeDir: 'recompose-run' };
 const digest = (letter: string) => letter.repeat(64);
 const state = (of: string[], stage = 'ready', n = 1) => ({ plan_run: run('plan' + n), recompose_run: run('recompose' + n), cases: of.map((autoid) => ({ autoid, stage })) });
-/** A refusal is a structured one: the position is a field, so nothing here depends on the words. */
-const refused = (path: string) => (error: unknown) => error instanceof CallFailure && error.category === 'invalid_parameters' && error.path === path;
+/** A refusal is a structured one: the position is a field and the value received is in the fact, so nothing here depends on the words. */
+const refused = (path: string, received?: string) => (error: unknown) => error instanceof CallFailure && error.category === 'invalid_parameters' && error.path === path &&
+  (received === undefined || error.fact.includes(received));
 /** The scope that is next is delivered the way the flow does it: its own state, a delivery directory in its own folder. */
 function finish(index: Schedule): Schedule {
   const { slot, scope } = activeScope(index);
@@ -103,12 +104,13 @@ test('a delivery is recorded only for the scope that is next, from its own state
   assert.throws(() => recordDelivery(index, state(groups[1]), good), refused('--state'));
   assert.throws(() => recordDelivery(index, state(groups[0].toReversed()), good), refused('--state'));
   assert.throws(() => recordDelivery(index, state(groups[0].slice(1)), good), refused('--state'));
-  assert.throws(() => recordDelivery(second, state(groups[1]), { path: 'delivery-1', sha256: digest('b') }), refused('scopes[1].delivery'));
-  assert.throws(() => recordDelivery(index, state(groups[0]), { path: 'compile-scopes/2/delivery-1', sha256: digest('a') }), refused('scopes[0].delivery'));
-  for (const path of [FINAL_DELIVERY, 'delivery-0', 'delivery-01', 'delivery-1/', './delivery-1', '../delivery-1', '/delivery-1', 'delivery-x', 'deliver-1', '']) {
-    assert.throws(() => recordDelivery(index, state(groups[0]), { path, sha256: digest('a') }), refused('scopes[0].delivery'), path);
+  // The directory and the digest come in as --out and --result, so a wrong one is refused as that argument, with the value received.
+  assert.throws(() => recordDelivery(second, state(groups[1]), { path: 'delivery-1', sha256: digest('b') }), refused('--out', 'delivery-1'));
+  assert.throws(() => recordDelivery(index, state(groups[0]), { path: 'compile-scopes/2/delivery-1', sha256: digest('a') }), refused('--out', 'compile-scopes/2/delivery-1'));
+  for (const path of [FINAL_DELIVERY, 'delivery-0', 'delivery-01', 'delivery-1/', './delivery-1', '../delivery-1', '/delivery-1', '/work/folder/delivery-1', 'delivery-x', 'deliver-1', '']) {
+    assert.throws(() => recordDelivery(index, state(groups[0]), { path, sha256: digest('a') }), refused('--out', path), path);
   }
-  for (const sha256 of ['', 'a'.repeat(63), 'A'.repeat(64), 'g'.repeat(64)]) assert.throws(() => recordDelivery(index, state(groups[0]), { path: 'delivery-1', sha256 }), refused('scopes[0].delivery'), sha256);
+  for (const sha256 of ['', 'a'.repeat(63), 'A'.repeat(64), 'g'.repeat(64)]) assert.throws(() => recordDelivery(index, state(groups[0]), { path: 'delivery-1', sha256 }), refused('--result', sha256), sha256);
 });
 
 test('an index that does not add up is refused where it is read', () => {

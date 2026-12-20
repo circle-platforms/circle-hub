@@ -11,8 +11,8 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, join, normalize } from 'node:path';
-import { scopeWords, type Cut, type Scope, type ScopeFile, type Skipped } from './compile-scopes.ts';
-import { STATUS, type Status } from './delivery.ts';
+import { refuse, scopeWords, type Cut, type Scope, type ScopeFile, type Skipped } from './compile-scopes.ts';
+import { REPORT_FILES, STATUS, type Status } from './delivery.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { failCall, isRecord } from './text.ts';
 
@@ -58,6 +58,8 @@ const same = (a: readonly string[], b: readonly string[]): boolean => a.length =
 
 /** The folder of a scope, relative to the work folder: scope 1 stays in the work folder itself. */
 export const scopeDirectory = (slot: number): string => (slot === 0 ? '' : join(SCOPES, String(slot + 1)));
+/** Whether `path` is delivery-N in the folder of scope `slot`, written the one way: the final step reads each delivery from the path recorded in the index. */
+const isOwnDelivery = (slot: number, path: unknown): path is string => typeof path === 'string' && path === join(scopeDirectory(slot), basename(path)) && DELIVERY.test(basename(path));
 /** The files of a scope that has a folder of its own (scope 2 and on), by the names every compile uses. */
 export function scopeFiles(slot: number): Paths {
   const dir = scopeDirectory(slot);
@@ -116,8 +118,7 @@ export function validateSchedule(value: unknown): asserts value is Schedule {
       if (row.unwritten !== true || row.sha256 !== null || !isStrings(row.reasons) || row.reasons.length !== row.cases.length || row.reasons.some((reason) => !reason)) broken(at, '没有交付，却缺每条测试用例的原因');
     } else {
       // The final step reads each delivery from the path recorded here, so the path has to be this scope's own.
-      const name = typeof row.delivery === 'string' ? row.delivery : '';
-      if (name !== join(scopeDirectory(i), basename(name)) || !DELIVERY.test(basename(name)) || typeof row.sha256 !== 'string' || !DIGEST.test(row.sha256) || row.unwritten !== undefined) broken(`${at}.delivery`, '不是这个编译范围自己的交付目录和摘要');
+      if (!isOwnDelivery(i, row.delivery) || typeof row.sha256 !== 'string' || !DIGEST.test(row.sha256) || row.unwritten !== undefined) broken(`${at}.delivery`, '不是这个编译范围自己的交付目录和摘要');
     }
   }
   if (!same(flat, value.cases)) broken('scopes', '各编译范围的测试用例合起来不是 cases');
@@ -196,6 +197,9 @@ export function recordDelivery(index: Schedule, state: StateView, delivery?: { p
     row.unwritten = true;
     row.reasons = state.cases.map((c) => c.excluded || '没有通过测试执行');
   } else {
+    // These are the arguments --out and --result of the call. A wrong one is refused as that argument, and never reaches the index, where it would read as a file somebody edited.
+    if (!isOwnDelivery(at, delivery.path)) refuse('--out', delivery.path, `第 ${at + 1} 个编译范围自己的交付目录，相对工作目录写成 ${join(scopeDirectory(at), 'delivery-N')}（N 是不带前导 0 的正整数）`);
+    if (!DIGEST.test(delivery.sha256)) refuse('--result', delivery.sha256, `交付目录里 ${REPORT_FILES.summary} 的 64 位小写十六进制 SHA-256`);
     row.delivery = delivery.path;
     row.sha256 = delivery.sha256;
   }
@@ -232,8 +236,8 @@ export function receiptCases(cases: readonly string[], value: unknown, path: str
 
 async function readReceipt(row: Entry): Promise<ReceiptCase[]> {
   const path = join(row.delivery!, 'delivery.json'), bytes = await readFile(path);
-  // The digest was taken when the delivery was recorded. A delivery.json that differs now is not the one the scope's result was counted from.
-  if (sha256(bytes) !== row.sha256) failCall('invalid_parameters', `${path} 与登记时的摘要不一致，交付目录登记以后被改过`, '用这个编译范围做完的交付目录重试', { path });
+  // The digest was noted when the delivery was made (finish-scope takes it from the answer of assemble-delivery). A delivery.json that differs now is not the one the scope's result was counted from.
+  if (sha256(bytes) !== row.sha256) failCall('invalid_parameters', `${path} 的摘要与交付时记下的摘要不同`, '用这个编译范围做完的交付目录重试', { path });
   return receiptCases(row.cases, JSON.parse(bytes.toString('utf8')), path);
 }
 
