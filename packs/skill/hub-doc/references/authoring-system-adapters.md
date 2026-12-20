@@ -24,7 +24,7 @@
 - **`routes`（`RouteDeclaration`）**：
   - `method` 仅允许 **`GET`**、**`POST`**、**`PROPFIND`**。
   - **关键安全约束**：凡是用 **`POST`** 执行的只读查询接口，`path` **必须是字面常量路径，不能包含 `{name}` 或 `{name*}` 参数**，防止路径参数注入写操作前缀；只有 `GET`/`PROPFIND` 允许带模板参数。
-  - **`params` / `query` / `body`**：须用封闭 JSON Schema 子集声明（`object` 必须写 `"additionalProperties": false`，`string` 必写 `maxLength`，`array` 必写 `maxItems`；`object` 可写 `minProperties`，要求至少带几项）；若带有 `{name*}` 通配段落的角色同时携带凭据，必须给该参数配线性正则 `pattern`（如 `^[A-Za-z0-9_.-]+$`）。禁止任何方法覆写字段（如 `_method`、`x-http-method-override`）及由传输层管理的保留请求头（如 `cookie`、`host`、`x-forwarded-*` 等）。查询的条件各自可选、但至少要带一个时（如不分页的列表），在查询的 `object` 上写 `"minProperties": 1`：连接验证和尝试连接不会替这样的路由发没有条件的请求。
+  - **`params` / `query` / `body`**：须用封闭 JSON Schema 子集声明（`object` 必须写 `"additionalProperties": false`，`string` 必写 `maxLength`，`array` 必写 `maxItems`；`object` 可写 `minProperties`，要求至少带几项）；若带有 `{name*}` 通配段落的角色同时携带凭据，必须给该参数配线性正则 `pattern`（如 `^[A-Za-z0-9_.-]+$`）。禁止任何方法覆写字段（如 `_method`、`x-http-method-override`）及由传输层管理的保留请求头（如 `cookie`、`host`、`x-forwarded-*` 等）。
   - **`response` 与上限**：声明 `json` / `text` / `xml` / `html` / `bytes` 之一与必填 `max_bytes`（上限 `268435456` 即 256 MiB；响应超出即以 `RESPONSE_TOO_LARGE` 中止读取，**绝不静默截断**）。按需加 `timeout_ms`、`pagination: { max_pages }`、`redirects: { same_origin: true, max_hops }`（未声明跳转或跨源跳转一律触发 `SOURCE_REDIRECT_REFUSED` 拒绝跟随）、`envelope`（`true`/`false`/`"when_present"`）与 `keep`（JSON Pointer 列表）。
 
 ### 2. 三类认证策略与 `D01 R[9]` 单次登录保护（`auth`）
