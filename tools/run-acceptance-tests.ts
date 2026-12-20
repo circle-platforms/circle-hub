@@ -143,6 +143,7 @@ export const MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'tests/story/step-12-flow-unsupported.test.ts': 0,
   'tests/story/step-12-judge.test.ts': 50,
   'tests/story/step-12-many-cases.test.ts': 0,
+  // The compile stories require OS isolation. Their local run times are in local-test-timings.ts.
   'tests/story/step-12-scope-delivery.test.ts': 0,
   'tests/story/step-12-scopes-tools.test.ts': 0,
   'tests/story/step-12-rework.test.ts': 76,

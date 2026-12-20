@@ -9,7 +9,6 @@ export const LOCAL_ACCEPTANCE_SECONDS: Readonly<Record<string, number>> = {
   // without these it took them for files of no time and started them last.
   'tests/story/step-12-flow-republish-delivered.test.ts': 601.198000,
   'tests/story/step-12-flow-analysis-width.test.ts': 482.177000,
-  'tests/story/step-12-flow-analysis-retry.test.ts': 334.494000,
   'tests/story/step-12-flow-large.test.ts': 322.170000,
   'tests/story/step-12-flow-rework.test.ts': 296.583000,
   'tests/story/step-12-flow-roots.test.ts': 282.419000,
@@ -17,6 +16,15 @@ export const LOCAL_ACCEPTANCE_SECONDS: Readonly<Record<string, number>> = {
   'tests/story/step-12-flow-skipped.test.ts': 182.275000,
   'tests/story/step-12-flow-republish.test.ts': 145.255000,
   'tests/story/step-12-flow-revision.test.ts': 134.733000,
+  // Scope workflows, judge recovery and intervention stories measured on macOS, 2026-12-20 to 21.
+  'tests/story/step-12-flow-redispatch.test.ts': 1482.755255,
+  'tests/story/step-12-scopes.test.ts': 575.936863,
+  'tests/story/step-12-scope-delivery.test.ts': 61.327974,
+  'tests/story/step-12-scopes-tools.test.ts': 69,
+  'tests/story/step-12-flow-unsupported.test.ts': 125.955388,
+  'tests/story/step-12-judge.test.ts': 50.449782,
+  'tests/story/step-12-rework.test.ts': 75.842803,
+  'tests/story/step-13-registration.test.ts': 47.581726,
   // The M16 delivery and opener retry cases measured individually on macOS (2026-12-20), combined for local ordering.
   'tests/story/step-12-flow-reopen-lease.test.ts': 116.356000,
   'tests/story/step-12-flow-resume.test.ts': 97.754000,
