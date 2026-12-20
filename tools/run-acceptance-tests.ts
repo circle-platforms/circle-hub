@@ -104,7 +104,7 @@ export const MEASURED_SECONDS: Readonly<Record<string, number>> = {
   // Not measured on the runner yet: 25 s on macOS (17 to 30 s on a shared machine), taken at 1.8 times as the files on the same support run there.
   'tests/acceptance/76-booking-inventory-moved.test.ts': 45,
   // Not measured on the runner yet: 47 s on macOS, taken at 1.8 times as the files on the same support run there.
-  'tests/acceptance/75-unread-result.test.ts': 85,
+  'tests/acceptance/77-unread-result.test.ts': 85,
   'tests/acceptance/T7-1-independent-review.test.ts': 78,
   'tests/acceptance/T7-4-publish-governance.test.ts': 75,
   'tests/acceptance/T7-6-unknown-census.test.ts': 62,

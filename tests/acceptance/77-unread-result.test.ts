@@ -12,7 +12,7 @@ import { openBed, type Bed } from './support/hub.ts';
 import type { McpClient } from './support/mcp.ts';
 import { draft, startReview } from './support/review.ts';
 
-const SESSION = 'sess-s75-unread-result';
+const SESSION = 'sess-s77-unread-result';
 let postgres: TemporaryPostgres;
 let bed: Bed;
 let client: McpClient;
