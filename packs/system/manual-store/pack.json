@@ -8,13 +8,13 @@
   "files": [
     {
       "path": "functions/webdav.ts",
-      "sha256": "703c63e5001101f87f465badb9aa02e986d275bff95e1f82fafef4e64fc3ee3d",
-      "size": 28153
+      "sha256": "901f1a69416f15faf3ba19c158614e68a105090ab470033c5bd1f9ebee81c27b",
+      "size": 29303
     },
     {
       "path": "system.json",
-      "sha256": "8d9374f6b9cbc990595d21d015c298fde16a6433c8c7f00d3d0c9122d5a70c01",
-      "size": 5756
+      "sha256": "d566d2ac84b66047f4058354a43a90e3d085e765856ac2f1771820a072d163b8",
+      "size": 5804
     }
   ]
 }
