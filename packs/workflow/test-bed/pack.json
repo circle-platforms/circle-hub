@@ -88,8 +88,8 @@
     },
     {
       "path": "functions/manifest.ts",
-      "sha256": "022871bd9d421514e8e4b446301c5061dd7de270fc1b0cdfeb70a59ec18c689b",
-      "size": 26523
+      "sha256": "98398ca55caefddd3d2db61b0bfac9784b7ddbc7b0aabd62efd0fbf778b4f8e5",
+      "size": 26517
     },
     {
       "path": "functions/match.ts",
@@ -238,8 +238,8 @@
     },
     {
       "path": "workflow.json",
-      "sha256": "7a1348e40e43fc0249571025ef4a5557ddf380fb8bd18807d858c8dcc33fa067",
-      "size": 5658
+      "sha256": "d83341b55104c97632b3e002ba2b1168c5823a74c6c89a1b868bc65f6d5c7d45",
+      "size": 5641
     }
   ]
 }

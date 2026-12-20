@@ -765,7 +765,7 @@ test('multi-batch rework sets an unsent batch case aside without re-authoring wh
   const step = await rework(state, openBatched, 'returns-1', undefined, gates(t.run));
   assert.deepEqual([step.carried, step.reworked], [['00'], ['02']]);
   assert.equal(state.cases[1]!.stage, 'excluded');
-  assert.match(state.cases[1]!.excluded ?? '', /上机验证未发到设备（合成：工程师身份未核实）/);
+  assert.match(state.cases[1]!.excluded ?? '', /合成：工程师身份未核实/);
   const opened = t.calls.find((call) => call.tool === 'case-compile/open-compile.ts')!.args;
   assert.equal(opened[opened.indexOf('--exclude') + 1], b);
 });

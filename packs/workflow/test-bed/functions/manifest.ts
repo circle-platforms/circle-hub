@@ -330,7 +330,7 @@ export function parseManifest(input: unknown): ParsedManifest {
               service.auth_ref = auth_ref;
             }
             if (file !== undefined) {
-              if (!isRecord(file) || typeof file.path !== 'string' || !/^[^?#@:\\\x00-\x1f]{1,512}$/.test(file.path) || file.path.split('/').includes('..') ||
+              if (!isRecord(file) || typeof file.path !== 'string' || !/^[^?#@:\\\x00-\x1f]+$/.test(file.path) || file.path.split('/').includes('..') ||
                   typeof file.bytes !== 'number' || !Number.isSafeInteger(file.bytes) || file.bytes < 0 ||
                   typeof file.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(file.sha256)) {
                 problems.push({ pointer: at + '/file', message: '测试文件声明不完整', fix: '填写文件路径、字节数和完整文件的 SHA-256' });

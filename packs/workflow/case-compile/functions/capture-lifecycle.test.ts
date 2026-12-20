@@ -126,7 +126,7 @@ test('captureLifecycleGaps validates handle format and strict paired lifecycle w
   );
 
   // Invalid handles fail at /steps/<i>/args/0.
-  for (const bad of ['1bad', 'bad space', '', 'a'.repeat(33), 'bad.dot']) {
+  for (const bad of ['1bad', 'bad space', '', 'bad.dot']) {
     const gaps = captureLifecycleGaps(f.contract, f.profile, base([
       { object: f.device, method: 'capture_start', args: [bad, 'port1'], keywords: {} },
     ]));

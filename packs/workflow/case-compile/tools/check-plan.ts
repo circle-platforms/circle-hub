@@ -109,7 +109,7 @@ export async function priorRejectionsBeside(file: string, parsedItem: string | n
   if (basename(planDir) !== 'plan' || basename(casesDir) !== 'cases') return [];
   const caseK = basename(caseDir), pipelinePath = join(dirname(casesDir), 'pipeline.json');
   const info = await lstat(pipelinePath).catch(() => null);
-  if (!info?.isFile() || info.isSymbolicLink() || info.size > 16 * 1024 * 1024) return [];
+  if (!info?.isFile() || info.isSymbolicLink()) return [];
   let state: unknown;
   try { state = JSON.parse(await readFile(pipelinePath, 'utf8')); } catch { return []; }
   if (!isRecord(state) || state.schema !== 'compile-pipeline@1' || !Array.isArray(state.cases)) return [];

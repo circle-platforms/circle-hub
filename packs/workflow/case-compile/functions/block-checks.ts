@@ -12,7 +12,7 @@ import {readCommandPolicy} from './generated/skills/command-tools/command-check/
 import {commandDefinitions,writesConfigurationOf} from './command-obligations.ts';
 import type {CommandIdentity} from '../../../../contracts/generated/shared-interfaces.ts';
 const MAX_LISTED=32;
-const CAPTURE_HANDLE_RE=/^[A-Za-z][A-Za-z0-9_-]{0,31}$/;
+const CAPTURE_HANDLE_RE=/^[A-Za-z][A-Za-z0-9_-]*$/;
 const quoted=(value:unknown):string=>JSON.stringify(value)??String(value);
 /** Structurally validates paired capture_start / capture_stop steps across any object whose contract/profile enables them. */
 export function captureLifecycleGaps(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots):AuthorityGap[]{
@@ -27,7 +27,7 @@ export function captureLifecycleGaps(contract:RuntimeContract,profile:RuntimePro
     document:'contract',
     pointer:step.args.length>0?`/steps/${index}/args/0`:`/steps/${index}`,
     verdict:'fail',
-    message:`抓包方法 ${step.object}.${step.method} 的 handle 收到 ${shownValue(rawHandle)}，允许匹配 ^[A-Za-z][A-Za-z0-9_-]{0,31}$ 的标识符`,
+    message:`抓包方法 ${step.object}.${step.method} 的 handle 收到 ${shownValue(rawHandle)}，允许匹配 ^[A-Za-z][A-Za-z0-9_-]*$ 的标识符`,
    });
    continue;
   }

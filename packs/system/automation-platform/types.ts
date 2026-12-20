@@ -40,7 +40,7 @@ export const BedServiceSchema = z.strictObject({
   port: z.number().int().min(0).max(65535).describe('listening port of the service, 1 to 65535; zero only for a local file'),
   auth_ref: z.string().regex(/^vault:[a-zA-Z0-9_.-]{1,100}$/).optional().describe('Executor-local credential reference only'),
   file: z.strictObject({
-    path: z.string().min(1).max(512).regex(/^[^?#@:\\\x00-\x1f]+$/).refine(v => !v.split('/').includes('..')),
+    path: z.string().min(1).regex(/^[^?#@:\\\x00-\x1f]+$/).refine(v => !v.split('/').includes('..')),
     bytes: z.number().int().nonnegative(),
     sha256: z.string().regex(/^[a-f0-9]{64}$/),
   }).optional(),

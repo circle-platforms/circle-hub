@@ -108,7 +108,7 @@ export function policyOf(value: unknown): BriefPolicy | null {
     ? value.global_only_prefixes.filter((prefix): prefix is string => typeof prefix === 'string' && Boolean(pathSegments(prefix)))
     : [];
   const globalOnlySections = Array.isArray(value.global_only_sections)
-    ? value.global_only_sections.filter((sp): sp is string[] => Array.isArray(sp) && sp.length >= 1 && sp.length <= 16 && sp.every((part) => typeof part === 'string' && part.length >= 1 && part.length <= 64 && !/[\r\n]/.test(part))).map((sp) => [...sp])
+    ? value.global_only_sections.filter((sp): sp is string[] => Array.isArray(sp) && sp.length >= 1 && sp.every((part) => typeof part === 'string' && part.length >= 1 && !/[\r\n]/.test(part))).map((sp) => [...sp])
     : [];
   return {
     inverse_rules: rules,

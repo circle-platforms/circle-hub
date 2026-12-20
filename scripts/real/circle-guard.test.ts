@@ -664,7 +664,7 @@ test('cmd-lookup and contract-lookup are declared tools: writer commands pass bo
       h.assertRefused3(h.exec(`node ${lookup} --run plan-run --guess orbit`), /没有 --guess 选项/);
       h.assertRefused3(h.exec(`node ${lookup} --run plan-run --param 'orbit' <<'EOF'\n%HUB_TOKEN%\nEOF`), /声明不读标准输入/);
       h.assertRefused3(h.exec(`node tools/cmd-lookup.ts --run plan-run --param 'orbit'`), /脚本路径/);
-      assert.match(h.allowedText(), /^\| command-tools\/tools\/cmd-lookup\.ts \| `node '<技能目录>\/tools\/cmd-lookup\.ts' --run '<run_dir>' \[--param '<command_words>'\] \[--heads '<command_prefix>'\] \[--check '<command_to_check>'\] \[--commands-file '<commands_json>'\] \[--json\]` \|$/m);
+      assert.match(h.allowedText(), /^\| command-tools\/tools\/cmd-lookup\.ts \| `node '<技能目录>\/tools\/cmd-lookup\.ts' --run '<run_dir>' \[--param '<command_words>'\] \[--heads '<command_prefix>'\] \[--check '<command_to_check>'\] \[--commands-file '<commands_json>'\] \[--segment\] \[--json\]` \|$/m);
       assert.match(h.allowedText(), /^\| case-compile\/tools\/contract-lookup\.ts \| `node '<技能目录>\/tools\/contract-lookup\.ts' --run '<run dir>' \[--method '<object>\.<method>'\] \[--methods '<object>'\] \[--block '<block kind>'\]` \|$/m);
       assert.match(h.allowedText(), /^\| case-compile\/tools\/host-read\.ts \| `node '<技能目录>\/tools\/host-read\.ts' --hub %HUB_URL% --booking '<test-bed 预订号>' --inventory '<doc:doc:名字>' --host '<测试主机名>' --line '<只读 Linux 命令>' --out '<host-reads\/下相对路径>' \[--bed '<测试环境名>'\] <<'EOF' ⏎ %HUB_TOKEN% ⏎ EOF` \|$/m);
 
