@@ -1060,17 +1060,32 @@ describe('automation-platform: an item is fine only on a reading, and the whole 
     assert.equal(report.ready, false);
   });
 
-  test('layer 2: a mismatch of the build or of the rules states the reading and carries no next step, and the report lists a finding without one up to its evidence', async () => {
-    const { bed } = storeWithBed();
+  test('layer 2: a problem reading of a named service states the reading and carries no next step, and the report lists each finding up to its step or else up to its evidence', async () => {
+    const reference = 'src:' + 'a'.repeat(64);
+    const store = new AutomationPlatformStore();
+    store.register(OWNER, {
+      inventory: makeBed({
+        services: [
+          { name: 'input', application: 'file', proto: 'local', host: 'lb0', ip: '192.0.2.20', port: 0, file: { path: '/sample.txt', bytes: 320, sha256: 'b'.repeat(64) } },
+          { name: 'peer', application: 'telnet', proto: 'tcp', host: 'client0', ip: '192.0.2.10', port: 1024 },
+        ],
+      }),
+      rules_identity_sha256: 'a'.repeat(64),
+    });
     const report = await runAutomationPrecheck({
       bed_id: 'bed-precheck-1',
-      bed,
+      bed: store.getRaw('bed-precheck-1')!,
       layer: 'pre_dispatch_bed_6',
-      bed_probe: { target_build: 'Rel_SYN_9_9', free_ip_pool: [], executor_rules_match: false, observed_rules_identity_sha256: 'b'.repeat(64) },
+      bed_probe: {
+        target_build: 'Rel_SYN_9_9', free_ip_pool: [], executor_rules_match: false, observed_rules_identity_sha256: 'b'.repeat(64),
+        // The device refuses the protocol of the local file, and the network service does not answer.
+        read_service: async (service) => service.proto === 'local' ? { ok: false, available: false, rejectedProtocols: ['file'], reference } : { available: false, reference },
+      },
       check_residuals: async () => [],
     });
     const problems = report.findings.filter((f) => f.severity === '严重问题');
-    assert.deepEqual(problems.filter((f) => f.next_action === '').map((f) => f.key).sort(), ['bed_device_build', 'bed_executor_rules_match']);
+    assert.deepEqual(problems.filter((f) => f.next_action === '').map((f) => f.key), ['bed_service', 'bed_service']);
+    assert.ok(problems.some((f) => f.next_action !== ''), 'the other problems of the same report carry a step');
     const lines = formatAutomationPrecheckReport(report).split('\n');
     for (const finding of problems) {
       const line = lines.find((one) => one.includes(finding.evidence));

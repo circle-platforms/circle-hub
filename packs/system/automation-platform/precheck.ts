@@ -705,7 +705,7 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
           evidence: ok
             ? `设备 ${dev.name} 登记的版本（${dev.installed_build}）与要测的版本一致。本项只比对登记值，未重新读取设备版本`
             : `设备 ${dev.name} 登记的版本是 ${dev.installed_build}，要测的是 ${expected}。本项只比对登记值，未重新读取设备版本`,
-          next_action: ok ? '无需处理' : '',
+          next_action: ok ? '无需处理' : `调用 bed/upgrade 将设备 ${dev.name} 升级到 ${expected} 后再测试执行`,
         });
       }
     }
@@ -795,7 +795,7 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
           : input.inventory_reading && input.inventory_reading.booked !== input.inventory_reading.registered
             ? `预订使用的清单 ${input.inventory_reading.booked} 与当前登记的清单 ${input.inventory_reading.registered} 不同`
             : '执行器规则与登记的设备清单不匹配',
-        next_action: rulesMatch ? '无需处理' : '',
+        next_action: rulesMatch ? '无需处理' : '调用 bed/match 或调整范围至匹配设备后再行派发',
       });
     }
 
