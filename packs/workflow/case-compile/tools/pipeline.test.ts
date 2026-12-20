@@ -2029,6 +2029,18 @@ test('recordNote and pipeline.ts note validate failure analysis notes against de
 
 });
 
+test('a conclusion whose judged and remedy name a run or a reference is recorded as it was handed back: the refusal had 34 firings and caught no real error (owner 2026-12-20, item 17; evidence p11-refusal-evidence)', async () => {
+  await world(1);
+  const autoid = stateAutoid(0);
+  const run = 'run_' + '0123456789abcdefghijklmnop', tree = 'tree:' + 'a'.repeat(64), source = 'src:' + 'b'.repeat(64), user = 'usr_' + '0123456789abcdefghijklmnop';
+  const result = { judged: `没有得出结论：历史计划 ${run} 同写法（模型的判断，未经确认）`, cause: '设备回答未知命令', remedy: `请管理员 ${user} 复核 ${source}，引用 ${tree}/commands/curl`, evidence: '% Unknown command: widget init' };
+  const written = await recordNote({ dir: 'notes-ids', autoid, index: '00', round: 1, result });
+  assert.deepEqual([written.note.judged, written.note.remedy], [result.judged, result.remedy], 'the sentences are kept as the analyser wrote them');
+  assert.deepEqual(JSON.parse(readFileSync(written.file, 'utf8')).cases[autoid].remedy, result.remedy);
+  const viaCommand = await runPipe(['note', '--dir', 'notes-ids-cli', '--autoid', autoid, '--index', '00', '--round', '1', '--result', Buffer.from(JSON.stringify(result)).toString('base64')], []);
+  assert.deepEqual([viaCommand.code, viaCommand.err], [0, '']);
+});
+
 function stateAutoid(n: number) { return '99000000000000' + String(1000 + n); }
 
 test('rework forwards --autoid for single-case compiles and rejects conflicting scope/exclude', async () => {
