@@ -43,7 +43,7 @@ export function installBinding(run: string, booking: string, build: string, reco
 /** An accepted submission, a terminal job and all device verdicts are three distinct facts. */
 export function verifiedInstallJob(binding: InstallBinding, answer: unknown): string {
   const jobs = parseRunJobs(answer, binding.run).filter(j => j.verification_run === binding.run);
-  const next = '先核对原装构建运行的派发和设备回执，未查明前不要重发安装请求';
+  const next = '核对原装构建运行的派发和设备回执';
   if (jobs.length === 0) failCall('temporarily_unavailable', '装构建运行没有可核对的派发作业，不能确认设备已经升级', next);
   if (jobs.some(j => j.ended !== 'done' || j.frozen)) failCall('temporarily_unavailable', '装构建作业未结束或结果尚未确认', next);
   const effective = jobs.filter(job => job.outcome !== 'not_dispatched');
@@ -93,6 +93,6 @@ export function verifyInstalledBuild(binding: InstallBinding, fresh: Record<stri
       /^src:[a-f0-9]{64}$/.test(row.reference) && typeof row.observed_at === 'string' && Number.isFinite(Date.parse(row.observed_at)));
   if (fresh?.run !== binding.booking || fresh.schema !== 'run-inputs@1' || !isRecord(devices) || devices.reason ||
       (!late && typeof devices.changed !== 'boolean') || missing.length || !uniqueNames(labels) || labels.some(label => !booked.has(label))) {
-    failCall('temporarily_unavailable', `安装后未能确认${(missing.length ? missing : binding.targets).join('、')} 均已运行目标构建 ${binding.build}`, '核对原预订的设备版本读取通道和实际构建，再启动编译');
+    failCall('temporarily_unavailable', `安装后未能确认${(missing.length ? missing : binding.targets).join('、')} 均已运行目标构建 ${binding.build}`, '核对原预订的设备版本读取通道和实际构建');
   }
 }

@@ -175,7 +175,7 @@ export function serviceFinding(service: NamedBedService, reading?: ServiceReadin
     return { key, title_zh: titleForPrecheckKey(key), owner_component: 'automation_platform', device: service.host,
       severity: '严重问题', remediation_kind: 'human_action',
       evidence: identity + fact + '。本机文件状态未核实。' + reading.reference,
-      next_action: '核对设备客户端的协议支持' };
+      next_action: '' };
   }
   if (!reading || !/^src:[0-9a-f]{64}$/.test(reading.reference) || typeof reading.available !== 'boolean' ||
       (reading.available && service.auth_ref && typeof reading.authenticated !== 'boolean') ||
@@ -190,7 +190,7 @@ export function serviceFinding(service: NamedBedService, reading?: ServiceReadin
   return { key, title_zh: titleForPrecheckKey(key), owner_component: 'automation_platform', device: service.host,
     severity: problem ? '严重问题' : '正常', remediation_kind: problem ? 'human_action' : 'notify_only',
     evidence: identity + ' ' + (problem ?? '读数与登记一致') + ' ' + reading.reference,
-    next_action: problem ? '核对环境登记和对端服务' : '' };
+    next_action: '' };
 }
 
 export interface BedLayer2Probe {
@@ -705,7 +705,7 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
           evidence: ok
             ? `设备 ${dev.name} 登记的版本（${dev.installed_build}）与要测的版本一致。本项只比对登记值，未重新读取设备版本`
             : `设备 ${dev.name} 登记的版本是 ${dev.installed_build}，要测的是 ${expected}。本项只比对登记值，未重新读取设备版本`,
-          next_action: ok ? '无需处理' : `用 bed/recheck 检查 ${dev.name} 的当前构建，并检查已有安装作业的结果`,
+          next_action: ok ? '无需处理' : '',
         });
       }
     }
@@ -795,7 +795,7 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
           : input.inventory_reading && input.inventory_reading.booked !== input.inventory_reading.registered
             ? `预订使用的清单 ${input.inventory_reading.booked} 与当前登记的清单 ${input.inventory_reading.registered} 不同`
             : '执行器规则与登记的设备清单不匹配',
-        next_action: rulesMatch ? '无需处理' : '核对原预订和当前执行器绑定的清单',
+        next_action: rulesMatch ? '无需处理' : '',
       });
     }
 
@@ -1097,7 +1097,7 @@ export function formatAutomationPrecheckReport(report: EnvironmentPrecheckReport
   for (const f of report.findings) {
     if (f.severity === '正常' && !f.unknown_from_checker_error) continue;
     const where = f.device ? ` | ${f.device}` : '';
-    lines.push(`- [${f.severity}${where}] ${f.title_zh}：${f.evidence}。下一步：${f.next_action}`);
+    lines.push(`- [${f.severity}${where}] ${f.title_zh}：${f.evidence}。${f.next_action ? `下一步：${f.next_action}` : ''}`);
   }
   if (report.residual_cleanup.detected) {
     const all = [...report.residual_cleanup.known_ledger_items, ...report.residual_cleanup.foreign_items_to_clear];

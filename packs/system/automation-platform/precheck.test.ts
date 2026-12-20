@@ -1060,6 +1060,25 @@ describe('automation-platform: an item is fine only on a reading, and the whole 
     assert.equal(report.ready, false);
   });
 
+  test('layer 2: a mismatch of the build or of the rules states the reading and carries no next step, and the report lists a finding without one up to its evidence', async () => {
+    const { bed } = storeWithBed();
+    const report = await runAutomationPrecheck({
+      bed_id: 'bed-precheck-1',
+      bed,
+      layer: 'pre_dispatch_bed_6',
+      bed_probe: { target_build: 'Rel_SYN_9_9', free_ip_pool: [], executor_rules_match: false, observed_rules_identity_sha256: 'b'.repeat(64) },
+      check_residuals: async () => [],
+    });
+    const problems = report.findings.filter((f) => f.severity === '严重问题');
+    assert.deepEqual(problems.filter((f) => f.next_action === '').map((f) => f.key).sort(), ['bed_device_build', 'bed_executor_rules_match']);
+    const lines = formatAutomationPrecheckReport(report).split('\n');
+    for (const finding of problems) {
+      const line = lines.find((one) => one.includes(finding.evidence));
+      assert.ok(line !== undefined, finding.key);
+      assert.ok(line.endsWith(finding.next_action === '' ? finding.evidence + '。' : finding.next_action), finding.key + ': ' + line);
+    }
+  });
+
   test('layer 2: the identity the gateway shows has nothing to be set against when neither the registration nor the call carries the one that is needed: unknown, with what is missing', async () => {
     const store = new AutomationPlatformStore();
     store.register(OWNER, { inventory: makeBed() });

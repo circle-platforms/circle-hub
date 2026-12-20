@@ -596,7 +596,7 @@ export class DispatchService {
     if (!released.length) {
       if (!candidates.length) {
         const fact = `工作流 ${pack} 没有已启用的执行器，本次测试执行没有发出`;
-        const next_action = '请管理员登记或启用覆盖本次预订的执行器，并检查它的使用授权';
+        const next_action = '等管理员登记执行器';
         return { started: false, reason: `${fact}。${next_action}`, member_missing_facts: [{ fact, next_action }], call_error_category: 'temporarily_unavailable' };
       }
       const runner = await this.options.records.principals.get(detail.run.runner);
