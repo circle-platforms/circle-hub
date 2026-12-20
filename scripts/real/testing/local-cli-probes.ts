@@ -197,6 +197,8 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
       complete: { status: 0, stdout: line({ actions: [], running: [], ready: ['00'], stopped: [], queued: 0, all_done: true, message: '就绪 1 条', pending: { recompose: 0, write: 0, audit: 0 } }), stderr: '' },
       empty: { status: 78, stdout: '' },
     },
+    { argv: ['agent-round', '--state', 'pipeline.json', '--event', 'start'], cwd: dirs.resume, subcommand: 'agent-round', stdinValues: [], complete: { status: 0, stderr: '' } },
+    { argv: ['agent-end', '--state', 'pipeline.json', '--slot', '1', '--result', 'e30='], cwd: dirs.resume, subcommand: 'agent-end', stdinValues: [], complete: { status: 65, stdout: '' } },
     { argv: ['position', '--state', 'pipeline.json', '--open', 'open-compile.json'], cwd: dirs.resume, subcommand: 'position', stdinValues: [], complete: { status: 0, stderr: '' } },
     { argv: ['collect', '--state', 'pipeline.json', '--out', 'plans'], cwd: dirs.collect, subcommand: 'collect', stdinValues: [], complete: { status: 0, stdout: line({ copied: 1, stopped: [{ autoid: autoid(1), reason: STOPPED }], not_done: [] }), stderr: '' } },
     { argv: ['retry', '--state', 'pipeline.json', '--case', '00', '--note', '合成决定：按手册改写'], cwd: dirs.retry, subcommand: 'retry', stdinValues: [], complete: { status: 0, stderr: '' } },
@@ -231,6 +233,7 @@ export async function buildLocalCliProbes(stagedCaseDir: string, workRoot: strin
   const caseCompile: Record<string, CliProbe[]> = {};
   for (const [tool, spec] of Object.entries(invocations)) caseCompile[tool] = [{ argv: spec.argv, cwd: spec.cwd ?? workRoot, subcommand: null, stdinValues: [], complete: { status: 0 } }];
   for (const form of [['--methods', 'widget-seat'], ['--block', 'CAPTURE_COMPARE']]) caseCompile['tools/contract-lookup.ts']!.push({ argv: ['--run', 'contract-run', ...form], cwd: invocations['tools/contract-lookup.ts']!.cwd ?? workRoot, subcommand: null, stdinValues: [], complete: { status: 0 } });
+  caseCompile['tools/agent-hook.ts'] = [{ argv: [], cwd: workRoot, subcommand: null, stdinValues: [], complete: { status: 0, stdout: '', stderr: '' } }];
   caseCompile['tools/pipeline.ts'] = await pipelineProbes(workRoot);
   const mergeDir = join(workRoot, 'open-merge');
   await mkdir(join(mergeDir, 'plans'), { recursive: true });

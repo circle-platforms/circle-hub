@@ -103,7 +103,7 @@ test('init queues every case paired by node and starts six recomposers; the seve
   assert.equal(step.queued, 2);
   const asked = async (): Promise<{ actions: Array<{ label: string; subagent_type: string; description: string }>; queued: number }> => {
     const lines: string[] = []; process.stdout.write = ((s: string) => { lines.push(s); return true; }) as typeof process.stdout.write;
-    try { assert.equal(await main(['resume', '--state', 'pipeline.json', '--hub', 'http://127.0.0.1:9/mcp', '--plumb', 'https://127.0.0.1:9'], async () => ['synthetic-token-1234', 'synthetic-plumb-key'], t.run), 0, lines.join('')); } finally { process.stdout.write = w; }
+    try { assert.equal(await main(['resume', '--state', 'pipeline.json', '--hub', 'http://127.0.0.1:9/mcp', '--plumb', 'https://127.0.0.1:9'], async () => ['synthetic-token-1234', 'synthetic-plumb-key'], t.run, undefined, () => 1234), 0, lines.join('')); } finally { process.stdout.write = w; }
     return JSON.parse(lines.join(''));
   };
   const first = await asked();
@@ -143,7 +143,7 @@ test('only an explicitly reassigned writer gets a checked, private copy of new b
   c.stage = 'accepted'; c.k = '17'; c.run_index = '01';
   await mkdir(dir + '/plan', { recursive: true });
   await writeFile(target, draftPlan('00'));
-  const t = tools(() => undefined), g = gates(t.run);
+  const t = tools(() => undefined), g = { ...gates(t.run), now: () => 1234 };
   const first = await resume(state, g), before = structuredClone(state), calls = t.calls.length;
   assert.deepEqual((await resume(state, g, '17')), first, 'the previous round left this file in place');
   const other = (fields: object) => JSON.stringify({ ...JSON.parse(draftPlan('00')), ...fields });

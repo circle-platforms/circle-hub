@@ -1,13 +1,15 @@
 export const meta = {
   name: 'compile-flow',
-  description: 'Compile a test mind map into an automated test workbook and run test execution through delivery: open runs, dispatch recomposition and plan-authoring subagents, merge plans, wait on test execution, analyze failures for rework, assemble delivery, and return done, needs_decision, or stopped.',
-  whenToUse: 'case-compile: start once after writing scope.md and obtaining a test-bed booking (only subject and optional scope are needed; model defaults to the current Circle session model and the run opener derives the rest). On needs_decision, ask the user and restart with the chosen answer; on stopped, follow its next step.',
+  description: 'Compile a test mind map into an automated test workbook and run test execution through delivery: open runs, dispatch recomposition and plan-authoring subagents, merge plans, wait on test execution, analyze failures for rework, assemble delivery, and return done, needs_decision, redispatch or stopped.',
+  whenToUse: 'case-compile: start once after writing scope.md and obtaining a test-bed booking (only subject and optional scope are needed; model defaults to the current Circle session model and the run opener derives the rest). On needs_decision, ask the user and restart with the chosen answer; on redispatch, send say and restart with next.args unchanged; on stopped, follow its next step.',
   phases: [{ title: '创建运行' }, { title: '重组' }, { title: '编写' }, { title: '审计' }, { title: '合并' }, { title: '测试执行' }, { title: '失败分析' }, { title: '交付' }],
   commands: [
     'node */tools/open-compile.ts *',
     'node */tools/download-run.ts *',
     'node */tools/pipeline.ts position *',
     'node */tools/pipeline.ts finish-scope *',
+    'node */tools/pipeline.ts agent-round *',
+    'node */tools/pipeline.ts agent-end *',
     'node */tools/pipeline.ts answer *',
     'node */tools/pipeline.ts set-aside *',
     'node */tools/pipeline.ts inputs *',
@@ -73,8 +75,6 @@ const tail = (next) => (next === null ? '' : sentence(next))
 const failure = (word, fact, next, between = '') => new Stop({ status: 'stopped', reason: word + '：' + sentence(fact) + between + tail(next) })
 const clip = (t, n) => (t.length > n ? t.slice(0, n - 1) + '…' : t)
 const saidBy = (error) => String(error !== null && typeof error === 'object' && typeof error.message === 'string' ? error.message : error).split('\n')[0].trim()
-// The subagent types of this flow are `<skill>:<agent>`: the skill before the colon is what a Circle must have installed.
-const missingAgent = (type, label, said) => failure(WORD.missing, '这台 Circle 派不出子代理 ' + type + '（' + label + '）：' + clip(said, 200), '这个子代理由 skill ' + String(type).split(':')[0] + ' 提供：Hub 上安装这个 skill 以后（发布依赖它的工作流时 Hub 会一并安装），Circle 连上 Hub 会自己把它装到本机；装好后' + again)
 const windowsPath = (value) => typeof value === 'string' && (/^[A-Za-z]:[\\/]/.test(value) || value.includes('\\'))
 const windows = () => windowsPath(ctx.skill)
 const normalizePath = (value) => windowsPath(value) ? value.replaceAll('\\', '/').replace(/\/+$/, '') : value.replace(/\/+$/, '')
@@ -105,9 +105,8 @@ function parameters() {
   for (const [i, name] of retries.entries()) {
     if (typeof name !== 'string' || !name.trim() || name !== name.trim() || /[\r\n]/.test(name)) throw failure(WORD.invalid, 'args.retry_models[' + i + '] 收到 ' + clip(String(name), 80) + '，每项要写成非空、不含换行、首尾没有空格的模型名', '改写这个参数后再启动 compile-flow')
   }
-  // The wait goes through the pipeline's own pause, which takes 0 to 300 seconds.
-  const retryDelay = given.retry_delay_seconds ?? 0
-  if (!Number.isSafeInteger(retryDelay) || retryDelay < 0 || retryDelay > 300) throw failure(WORD.invalid, 'args.retry_delay_seconds 收到 ' + clip(String(retryDelay), 40) + '，允许 0 到 300 的整数（秒）', '改写这个参数后再启动 compile-flow')
+  const redispatch = given.redispatch
+  if (redispatch !== undefined && (!Number.isSafeInteger(redispatch) || redispatch < 1)) throw failure(WORD.invalid, 'args.redispatch 收到 ' + String(redispatch) + '，允许上次流程 next.args.redispatch 给出的正整数', null)
   // The time one agent may take in all is limited only when the user gives it; Circle 1.26.0 and later stop the agent then (maxDurationMs), and it counts as an agent that gave nothing back.
   const agentSeconds = given.agent_timeout_seconds ?? undefined
   if (agentSeconds !== undefined && (!Number.isSafeInteger(agentSeconds) || agentSeconds < 1 || agentSeconds > AGENT_SECONDS_MAX)) throw failure(WORD.invalid, 'args.agent_timeout_seconds 收到 ' + clip(String(agentSeconds), 40) + '，允许 1 到 ' + AGENT_SECONDS_MAX + ' 的整数（秒）', '改写这个参数后再启动 compile-flow')
@@ -118,7 +117,7 @@ function parameters() {
   if (!stop && text('install_run') && (!text('booking') || !text('build'))) throw failure(WORD.invalid, 'install_run 缺少对应的预订或目标构建', '同时给出 booking、build 和 install_run')
   if (autoid !== undefined && (scope !== undefined || exclude !== undefined)) throw failure(WORD.invalid, 'args.autoid 只编译单条用例，不能和 args.scope 或 args.exclude 一起写', '删掉冲突的参数后再启动 compile-flow')
   return {
-    retries, retryDelay, agentLimit: agentSeconds === undefined ? undefined : agentSeconds * 1000, skill, recompose: normalizePath(text('recompose', false, true) ?? skill.replace(/[^/]+\/?$/, 'recompose')), state: text('state') ?? 'pipeline.json', open: text('open') ?? 'open-compile.json',
+    retries, redispatch, scopeSlot: 1, agentLimit: agentSeconds === undefined ? undefined : agentSeconds * 1000, skill, recompose: normalizePath(text('recompose', false, true) ?? skill.replace(/[^/]+\/?$/, 'recompose')), state: text('state') ?? 'pipeline.json', open: text('open') ?? 'open-compile.json',
     subject: text('subject', !stop), product: text('product'), build: text('build'), booking: text('booking'), installRun: text('install_run'), model: text('model') ?? 'circle-session',
     version: text('version'), autoid, scope, exclude, spec: text('spec'), contract: text('contract'), inventory: text('inventory'), profile: text('profile'),
     bookingAcquired: given.booking_acquired === true, keepBooking: given.keep_booking === true, releaseBooking: given.release_booking === true, stop,
@@ -240,6 +239,56 @@ async function runStateGraph({ initialNode, state, nodes, edges, onTransition, m
   throw failure(WORD.unavailable, '工作流状态图超过最大步数 ' + limit + ' 仍未结束', again)
 }
 
+// The durable agent-end record belongs to the whole compile, even when ctx names a later scope.
+let assignmentHistory = {}, handbackHistory = {}, handedBack = [], launchHandbacks = 0, roundStarted = false
+const rootState = () => given.state ?? 'pipeline.json'
+const keyForAnalysis = (s, r) => JSON.stringify([s.plan_run, r.k, 'analysis', r.prior.length + 1, r.prior.length + 1, null])
+const noteHandBack = (key, type) => {
+  handedBack.push({ key, type })
+  launchHandbacks += 1
+  if (assignmentHistory[key]) assignmentHistory[key].open = false
+}
+const knownType = (type) => (handbackHistory[type] ?? 0) > 0 || handedBack.some(row => row.type === type)
+function chosenModel(key, fallback = undefined) {
+  const n = assignmentHistory[key]?.open ? assignmentHistory[key].ends.length : 0
+  return (n ? ctx.retries[n - 1] : undefined) ?? fallback
+}
+async function invokeAgent(prompt, options, key, started, fallback) {
+  const model = chosenModel(key, fallback)
+  try {
+    const value = await agent(prompt, { ...options, ...(ctx.agentLimit !== undefined ? { maxDurationMs: ctx.agentLimit } : {}), ...(model === undefined ? {} : { model }) })
+    return { value, key, started, model: model ?? 'circle-session' }
+  } catch (error) {
+    return { value: null, key, started, model: model ?? 'circle-session', refused: saidBy(error) }
+  }
+}
+async function recordAgentEnd(label, result) {
+  return pipeline('agent-end --state ' + q(ctx.state) + ' --slot ' + (ctx.scopeSlot ?? 1) + ' --result ' + base64(JSON.stringify({
+    label, key: result.key, model: result.model, started: result.started, task_file: result.taskFile, limit_s: ctx.agentLimit === undefined ? null : ctx.agentLimit / 1000,
+    rejected: result.refused !== undefined, ...(result.refused === undefined ? {} : { said: result.refused }),
+  })), '记录子代理结束 ' + label)
+}
+async function settleAgents(stages) {
+  const settled = await pipeline('agent-round --state ' + q(ctx.state) + ' --event settle --result ' + base64(JSON.stringify({ stages, handbacks: handedBack, progress: launchHandbacks })), '检查子代理结束状态')
+  handedBack = []
+  if (settled.status === 'redispatch') throw new Stop({ status: 'redispatch', say: settled.say, ended: settled.ended, next: { start: 'case-compile:compile-flow', args: { ...given, redispatch: settled.token } } })
+  if (settled.status === 'stopped') throw new Stop({ status: 'stopped', kind: settled.kind, ended: settled.ended, reason: (settled.kind === 'structural' ? WORD.missing : WORD.unavailable) + '：' + settled.reason })
+  assignmentHistory = settled.assignments
+  handbackHistory = settled.handbacks
+  return settled
+}
+async function startRound() {
+  const opened = await pipeline('agent-round --state ' + q(rootState()) + ' --event start' + (ctx.redispatch === undefined ? '' : ' --redispatch ' + ctx.redispatch), '打开子代理轮次')
+  roundStarted = true
+  ctx.continuing = opened.continuing
+  assignmentHistory = opened.assignments
+  handbackHistory = opened.handbacks
+}
+async function endRound(result) {
+  if (roundStarted) await pipeline('agent-round --state ' + q(rootState()) + ' --event end --returned ' + result.status, '结束子代理轮次')
+  return result
+}
+
 async function writeLoop(judge) {
   phase('编写')
   const stateArg = '--state ' + q(ctx.state), run = (words, label) => pipeline(words, label, judge), running = new Map()
@@ -255,86 +304,54 @@ async function writeLoop(judge) {
     }
     if (last !== undefined && last !== '编写') phase('编写')
   }
-  // A call Circle refuses to make (it has no subagent of that type) is not a service fault: asking again cannot help, so the
-  // loop ends at once and says which skill brings the subagent. A subagent that ran and gave nothing is asked again.
-  // With args.retry_models an assignment that gave nothing is asked again with the next model of the list, after args.retry_delay_seconds.
-  // A writer is asked again through `resume --case`, which hands back the checked draft its interrupted run left in its file (step.drafts).
-  const tries = new Map()
-  // The recomposers that ended by themselves and are not handled yet: their records are handed in together (see below).
-  const composed = new Set()
-  const tried = (action) => { const row = tries.get(action.label); return row !== undefined && row.action.description === action.description && row.action.subagent_type === action.subagent_type ? row.retry : 0 }
-  const writer = (action) => action.subagent_type === 'case-compile:compile-writer'
-  const reassign = (actions) => {
-    const cases = actions.filter(writer).map((action) => action.label.split(' ')[1])
-    return cases.length ? ' --case ' + q(safe(cases.join(','))) : ''
-  }
+  const composed = new Set(), endedHere = new Set(), blockedTypes = new Set()
   const launch = (action, draft) => {
-    if (running.has(action.label)) return
-    const retry = tried(action)
-    if (retry) log(action.label + ' 没有交回结果，使用 ' + ctx.retries[retry - 1] + ' 重试')
+    if (running.has(action.label) || endedHere.has(action.label) || blockedTypes.has(action.subagent_type)) return
     const stage = action.label.split(' ')[0]
     if (stage in SENT) SENT[stage] += 1
     const prompt = action.description + (draft ? '\nNo writing result has been recorded for this case in this round yet. After reading the task file, read the draft copy at ' + draft + ', check its commands and assertions yourself, then write the result to the original target and run the self-check.' : '')
-    running.set(action.label, agent(prompt, { ...(ctx.agentLimit !== undefined ? { maxDurationMs: ctx.agentLimit } : {}), ...(retry > 0 ? { model: ctx.retries[retry - 1] } : {}), agentType: action.subagent_type, label: shown(action.label, action.autoid), phase: stage }).then((v) => {
-      const byItself = v !== null && v !== undefined
+    running.set(action.label, invokeAgent(prompt, { agentType: action.subagent_type, label: shown(action.label, action.autoid), phase: stage }, action.key, action.at).then(result => {
+      const byItself = result.value !== null && result.value !== undefined
       if (byItself && action.subagent_type === 'case-compile:compile-recomposer') composed.add(action)
-      return { action, byItself, retry }
-    }, (error) => ({ action, byItself: false, refused: saidBy(error) })))
+      return { action, ...result, byItself }
+    }))
   }
-  // resume gives the task of every case that is at work: the ones that wait for an agent (held) are left out unless they are named.
-  const start = (step, skip = []) => { for (const action of step.actions ?? []) if (!running.has(action.label) && !skip.includes(action.label)) launch(action, step.drafts?.[action.label]); totals(step); return step }
-  let step = start(await run('resume ' + stateArg + ' --case all', 'resume')), broken = 0, interrupted, unmade
-  // A subagent that did not run while others are running waits here: the loop goes on with the others and sends it again when one of them has ended by itself.
-  // The loop used to stand still for each of them, up to five minutes, with the work the others had finished unhandled (a real compile: 34 of its first 56 minutes).
-  // Only when nothing else runs does the loop wait, and then send again every one that did not run; six such waits in a row end it.
-  const held = []
-  for (let pauses = 0; ; ) {
+  const start = (step) => { for (const action of step.actions ?? []) launch(action, step.drafts?.[action.label]); totals(step); return step }
+  let step = start(await run('resume ' + stateArg + ' --case all', 'resume')), pauses = 0
+  for (;;) {
     if (running.size) {
-      const { action, byItself, refused, retry } = await Promise.race([...running.values()])
-      const label = action.label
-      if (refused !== undefined) { unmade = { action, refused }; break }
+      const result = await Promise.race([...running.values()]), { action, byItself, refused } = result
+      running.delete(action.label)
       if (!byItself) {
-        running.delete(label)
-        if (retry < ctx.retries.length) tries.set(label, { action, retry: retry + 1 })
-        if (running.size) { held.push(action); continue }
-        const everyone = [action, ...held]
-        if (retry < ctx.retries.length) {
-          held.length = 0
-          step = start(await run('resume ' + stateArg + reassign(everyone) + (ctx.retryDelay ? ' --pause ' + ctx.retryDelay : ''), label + ' 没有交回结果，换 ' + ctx.retries[retry] + ' 重试'))
-          continue
-        }
-        // The models the user listed are all used: the assignment stays pending in the state and another launch picks it up.
-        if (retry) { interrupted = '子代理换完 args.retry_models 里的模型仍没有交回结果（模型服务出错，或被停下），流水线状态没有动，没有一条用例为此耗次数'; break }
-        if (++broken >= 6) { interrupted = '子代理连续 ' + broken + ' 次没有跑成（模型服务出错，或被停下），流水线状态没有动，没有一条用例为此耗次数'; break }
-        // resume gives the task of every case that is at work, so start sends again this one and those that waited
-        held.length = 0
-        step = start(await run('resume ' + stateArg + reassign(everyone) + ' --pause ' + Math.min(60 * broken, 300), label + ' 没有跑成，稍后再派'))
+        endedHere.add(action.label)
+        if (refused !== undefined && !knownType(action.subagent_type)) blockedTypes.add(action.subagent_type)
+        await recordAgentEnd(action.label, result)
+        // Decision 242: an end frees capacity but sends nothing until another agent hands back its work.
         continue
       }
-      // The recomposers that have ended by themselves by now are handled in one go: all but the last with --defer yes, which only checks and keeps the record, and the last without it,
-      // which hands the records in once for each batch (one hand-in for a batch that would have had one for each case). Only completions already seen are taken: nothing waits for another agent, no label is taken twice.
-      broken = 0
       const finished = composed.has(action) ? [...composed] : [action]
       for (const [i, done] of finished.entries()) {
-        composed.delete(done); running.delete(done.label); tries.delete(done.label)
+        composed.delete(done); running.delete(done.label)
+        noteHandBack(done.key, done.subagent_type)
+        blockedTypes.delete(done.subagent_type)
         step = start(await run('next ' + stateArg + ' --finished ' + q(done.label) + (i + 1 < finished.length ? ' --defer yes' : ''), '处理 ' + done.label + ' 的结果'))
       }
-      if (held.length) {
-        // With args.retry_models the ones that waited are sent again together after one pause; without it, one at a time as each subagent that has ended makes room.
-        const again = ctx.retries.length ? held.splice(0) : [held.shift()]
-        const switched = ctx.retryDelay && again.some((one) => tries.has(one.label))
-        step = start(await run('resume ' + stateArg + reassign(again) + (switched ? ' --pause ' + ctx.retryDelay : ''), '再派 ' + again.map((one) => one.label).join('、')), held.map((one) => one.label))
-      }
-      pauses = 0; continue
+      pauses = 0
+      continue
+    }
+    if (endedHere.size) {
+      const settled = await settleAgents(['recompose', 'write', 'audit'])
+      // A duration give-up stops that case. There may be new work to fill that place.
+      endedHere.clear()
+      if (settled.changed) { step = start(await run('resume ' + stateArg, 'resume')); continue }
     }
     const waiting = (step.waiting ?? []).length
     if ((!waiting && !(step.running ?? []).length) || ++pauses > 40) break
     step = start(await run('resume ' + stateArg + (waiting ? ' --pause 60' : ''), waiting ? '等服务恢复' : 'resume'))
   }
-  if (unmade) throw missingAgent(unmade.action.subagent_type, unmade.action.label, unmade.refused)
+  if (handedBack.length) await settleAgents(['recompose', 'write', 'audit'])
   const { actions, ...result } = step
-  log(interrupted ?? '编写循环结束：就绪 ' + result.ready.length + ' 条，停下 ' + result.stopped.length + ' 条')
-  if (interrupted) throw failure(WORD.unavailable, interrupted, '服务恢复后' + again)
+  log('编写循环结束：就绪 ' + result.ready.length + ' 条，停下 ' + result.stopped.length + ' 条')
   if (!result.all_done) {
     const reasons = (result.waiting ?? []).map((r) => r.label + '：' + clip(String(r.reason), 160)).join('；')
     throw failure(WORD.unavailable, (result.waiting ?? []).length + ' 条用例的关口在等服务恢复，等了一阵仍没有好（' + reasons + '）', '稍后' + again)
@@ -448,19 +465,20 @@ const analysisSchema = (codes) => (Array.isArray(codes) && codes.length
 
 async function analyze(g, s, rows) {
   phase('失败分析')
-  const kept = new Set(), told = new Map()
-  let noting = Promise.resolve(), answered = 0, unmade
-  for (let attempt = 1; attempt <= ANALYSIS_TRIES; attempt++) {
-    const todo = rows.filter((r) => !kept.has(r.index) && !g.cp.idempotency[idemKey(s.round_dir, 'note', r.index + ':' + (r.prior.length + 1))])
+  const kept = new Set(), told = new Map(), attempts = new Map(), endedHere = new Set(), ASK = 'failure-attribution:failure-attributor'
+  let noting = Promise.resolve(), blocked = false, startedAny = false
+  for (;;) {
+    const todo = rows.filter((r) => (attempts.get(r.index) ?? 0) < ANALYSIS_TRIES && !kept.has(r.index) && !endedHere.has(r.index) && !assignmentHistory[keyForAnalysis(s, r)]?.given_up && !g.cp.idempotency[idemKey(s.round_dir, 'note', r.index + ':' + (r.prior.length + 1))])
     if (!todo.length) break
     const tasks = []
     for (const r of todo) {
-      const n = r.prior.length + 1
+      const n = r.prior.length + 1, attempt = (attempts.get(r.index) ?? 0) + 1
+      const taskFile = 'tasks/analysis/' + r.k + '-' + n + '-' + attempt + '.md'
       const hist = n === 1 ? '' : ' --round ' + n + ' --prior-plans ' + q(r.prior.map((p) => p.plans).join(',')) + ' --prior-returns ' + q(r.prior.map((p) => p.returns).join(',')) + (r.prior.every((p) => p.notes) ? ' --prior-notes ' + q(r.prior.map((p) => p.notes).join(',')) : '')
       const note = 'Plan executed this round: cases/' + r.k + '/ready/' + r.index + '.json; device returns directory: ' + r.returns + ' (index: index.json)'
-      const made = await sh(nodeCmd('task-brief.ts') + ' --role attribution --case ' + q(r.autoid) + ' --brief ' + q(r.log ? r.returns + '/' + r.log : r.returns) + ' --out ' + q(within(s.round_dir, 'analysis/' + r.index + '.json')) + ' --task-file ' + q('tasks/analysis/' + r.k + '-' + n + '-' + attempt + '.md') + ' --run ' + q(s.plan_dir) + ' --item ' + q(r.item_file) + hist + ' --note ' + q(safe(note)), '派失败分析 ' + r.k)
+      const made = await sh(nodeCmd('task-brief.ts') + ' --role attribution --case ' + q(r.autoid) + ' --brief ' + q(r.log ? r.returns + '/' + r.log : r.returns) + ' --out ' + q(within(s.round_dir, 'analysis/' + r.index + '.json')) + ' --task-file ' + q(taskFile) + ' --run ' + q(s.plan_dir) + ' --item ' + q(r.item_file) + hist + ' --note ' + q(safe(note)), '派失败分析 ' + r.k)
       if (made.code !== EX.OK || firstLine(made.output) === '') throw toolStop(made, 'task-brief.ts', again)
-      tasks.push({ row: r, prompt: made.output.trim() })
+      tasks.push({ row: r, prompt: made.output.trim(), taskFile })
     }
     SENT.失败分析 += tasks.length
     phase('失败分析', { total: SENT.失败分析 })
@@ -470,13 +488,22 @@ async function analyze(g, s, rows) {
     // reference engine bounds its attributors. All of them at once went past what the model service gives an account in a minute: on 2026-12-16 it
     // refused 46 of 53, Circle ends an agent the service refuses, and those cases went to the rework without an analysis.
     const waiting = [...tasks], atOnce = Math.max(1, Math.min(Number(s.width) || 1, waiting.length))
-    const analyseOne = async ({ row: r, prompt }) => {
-      const earlier = told.get(r.index)
-      let answer
-      // a call the client fails (the subagent ended without its conclusion) is that case's own: the next attempt asks it again with a brief of its own
-      try { answer = await agent(prompt + '\n\n' + HAND_BACK + (earlier === undefined ? '' : '\nYour previous conclusion was not accepted: ' + earlier + '. Fix it and hand back again.'), { ...(ctx.agentLimit !== undefined ? { maxDurationMs: ctx.agentLimit } : {}), ...(earlier !== undefined && ctx.retries[attempt - 2] ? { model: ctx.retries[attempt - 2] } : {}), agentType: 'failure-attribution:failure-attributor', label: shown('失败分析 ' + r.k, r.autoid), phase: '失败分析', schema: analysisSchema(s.attribution_codes) }) } catch (error) { unmade ??= { label: '失败分析 ' + r.k, refused: saidBy(error) }; told.delete(r.index); return }
-      answered += 1
-      if (answer === null || typeof answer !== 'object') { told.set(r.index, 'No structured conclusion object was returned'); return }
+    const analyseOne = async ({ row: r, prompt, taskFile }) => {
+      const earlier = told.get(r.index), attempt = (attempts.get(r.index) ?? 0) + 1
+      attempts.set(r.index, attempt)
+      const result = await invokeAgent(prompt + '\n\n' + HAND_BACK + (earlier === undefined ? '' : '\nYour previous conclusion was not accepted: ' + earlier + '. Fix it and hand back again.'), { agentType: ASK, label: shown('失败分析 ' + r.k, r.autoid), phase: '失败分析', schema: analysisSchema(s.attribution_codes) }, keyForAnalysis(s, r), null, earlier !== undefined ? ctx.retries[attempt - 2] : undefined)
+      result.taskFile = taskFile
+      const answer = result.value
+      if (answer === null || answer === undefined) {
+        endedHere.add(r.index)
+        if (result.refused !== undefined && !knownType(ASK)) blocked = true
+        noting = noting.then(() => recordAgentEnd('失败分析 ' + r.k, result))
+        await noting
+        return false
+      }
+      noteHandBack(result.key, ASK)
+      blocked = false
+      if (typeof answer !== 'object') { told.set(r.index, 'No structured conclusion object was returned'); return true }
       noting = noting.then(async () => {
         try {
           const ran = await sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
@@ -485,12 +512,21 @@ async function analyze(g, s, rows) {
         } catch (error) { told.set(r.index, 'Failed to record conclusion: ' + clip(saidBy(error), 300)) }
       })
       await noting
+      return true
     }
-    await Promise.all(Array.from({ length: atOnce }, async () => { for (let task = waiting.shift(); task !== undefined; task = waiting.shift()) await analyseOne(task) }))
+    startedAny = true
+    await Promise.all(Array.from({ length: atOnce }, async () => {
+      for (let task = waiting.shift(); task !== undefined; task = waiting.shift()) {
+        if (!await analyseOne(task) || blocked) break
+      }
+    }))
+    if (endedHere.size) {
+      if (g.dirty) { await saveCheckpoint(g.cp); g.dirty = false }
+      await settleAgents(['analysis'])
+      // More conclusions can be requested only if the ended assignments have been given up.
+    }
   }
-  // A subagent Circle cannot make answers for no case at all, in no attempt. Where a call of this launch came back, or a case of this compile has an analysis from this
-  // round or an earlier one, the subagent is there, and the cases that got no conclusion are told below like any other.
-  if (unmade && answered === 0 && kept.size === 0 && s.notes.have.length === 0 && !rows.some((r) => r.prior.some((p) => p.notes))) throw missingAgent('failure-attribution:failure-attributor', unmade.label, unmade.refused)
+  if (startedAny && handedBack.length) await settleAgents(['analysis'])
   const left = rows.filter((r) => !kept.has(r.index) && !s.notes.have.includes(r.index)).map((r) => r.k)
   log('失败分析：' + kept.size + ' 条已记下' + (left.length ? '；' + left.join('、') + ' 没有得到可收下的结论，交付说明里只写流水线记下的事实' : ''))
   return kept.size
@@ -643,11 +679,16 @@ async function compile() {
         // names other cases once the folder's compile has been delivered; a compile still under way goes on with the cases it was opened for.
         const opened = g.pos.launch ?? g.pos.opened.record ?? {}
         const named = [...(ctx.installRun !== undefined && ctx.installRun !== opened.install_run ? ['devices'] : []), ...(typeof opened.subject === 'string' && opened.subject !== ctx.subject ? ['subject'] : []), ...(ctx.build !== undefined && typeof opened.build === 'string' && !sameBuild(opened.build, ctx.build) ? ['build'] : []), ...(g.pos.opened.other_cases === true && (ctx.part?.final || Object.keys(g.cp.idempotency).some((k) => k.startsWith(idemKey('compile', 'deliver', '')))) ? ['scope'] : [])]
-        const asked = named.length ? { changed: named.map((what) => ({ what })), unknown: [] } : await inputsNow()
+        const asked = ctx.continuing ? await inputsNow() : named.length ? { changed: named.map((what) => ({ what })), unknown: [] } : await inputsNow()
+        if (ctx.continuing) {
+          const other = asked.changed.filter(c => c.what !== 'pack' || c.run !== g.pos.state?.plan_run)
+          if (other.length) log('主代理重派沿用已经打开的编译资料（' + [...new Set(other.map(c => inputWord(c.what)))].join('、') + '）')
+          asked.changed = asked.changed.filter(c => c.what === 'pack' && c.run === g.pos.state?.plan_run)
+        }
         // The compile workflow published again is no changed input of the compile: what the folder holds is kept and judged again under it (renew). The recomposition
         // workflow published again still is one: the recomposed cases would have to be judged again in runs of their own, which is not built.
         if (asked.changed.length) { g.changed = asked.changed; return { event: g.pos.state && asked.changed.every((c) => c.what === 'pack' && c.run === g.pos.state.plan_run) ? 'pack_changed' : 'inputs_changed' } }
-        if (opened.install_run && asked.unknown.some(u => u.what === 'devices' || u.what === 'hub')) throw failure(WORD.unavailable, '未能复核安装后的设备构建，保留当前编译与预订', '恢复 Hub 的设备版本读取通道')
+        if (!ctx.continuing && opened.install_run && asked.unknown.some(u => u.what === 'devices' || u.what === 'hub')) throw failure(WORD.unavailable, '未能复核安装后的设备构建，保留当前编译与预订', '恢复 Hub 的设备版本读取通道')
         if (asked.unknown.length) log('Hub 现在答不出这份编译用的资料有没有更新（' + clip(asked.unknown.map((u) => inputWord(u.what) + (u.reason ? '：' + u.reason : '')).join('；'), 300) + '）：照原样接着做')
       }
       if (ctx.part?.complete) {
@@ -670,6 +711,7 @@ async function compile() {
     async set_aside(g) {
       const moved = await pipeline(setAsideWords(), '收起上一次的编译')
       log('这个目录里上一次编译用的资料已经更新（' + [...new Set(g.changed.map((c) => inputWord(c.what)))].join('、') + '）：它的文件已收进 ' + moved.into + '，这次从头重新编译')
+      assignmentHistory = {}; handbackHistory = {}; handedBack = []; launchHandbacks = 0
       ctx = root; g.cp = emptyCheckpoint(); g.dirty = false; g.lastMark = ''
       return { event: 'next' }
     },
@@ -818,9 +860,10 @@ async function compile() {
   })
 }
 
-try { root = parameters(); ctx = root; return await compile() }
-catch (error) {
-  const result = error instanceof Stop ? error.result : { status: 'stopped', reason: WORD.unavailable + '：' + sentence(String(error?.message ?? error)) + sentence(again) }
-  const done = ctx?.part?.complete ? ctx.part.total : (ctx?.part?.number ?? 1) - 1
-  return done > 0 ? { ...result, completed_scopes: done, partial_delivery: SCHEDULE } : result
-}
+let outcome
+try { root = parameters(); ctx = root; await startRound(); outcome = await compile() }
+catch (error) { outcome = error instanceof Stop ? error.result : { status: 'stopped', reason: WORD.unavailable + '：' + sentence(String(error?.message ?? error)) + sentence(again) } }
+const done = ctx?.part?.complete ? ctx.part.total : (ctx?.part?.number ?? 1) - 1
+if (outcome.status !== 'done' && done > 0) outcome = { ...outcome, completed_scopes: done, partial_delivery: SCHEDULE }
+try { return await endRound(outcome) }
+catch (error) { return error instanceof Stop ? error.result : { status: 'stopped', reason: WORD.unavailable + '：' + sentence(saidBy(error)) + sentence(again) } }

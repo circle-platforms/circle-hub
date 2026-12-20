@@ -1,7 +1,9 @@
+import { CLAIMS_DIR, ENDS_FILE, HOOK_FILE, assignmentKey, durationStop, endedRows, giveUp, handBack, kindOf, pauseOf, pending, permitsRestart, reasonFor, recordEnd, recordWave, sayFor, structuralEnd, type AgentStage, type Assignment, type Returned } from '../functions/agent-ends.ts';
+import { claimReturn, loadEnds, readHook, saveEnds } from '../functions/agent-end-files.ts';
 import { evidenceOf } from '../functions/failure-packet.ts';
 import { NOTE_MAX } from '../functions/generated/skills/failure-attribution/attribution/core.ts';
 import { spawn } from 'node:child_process';
-import { copyFile, mkdir, open, readFile, readdir, writeFile, rename, rm } from 'node:fs/promises';
+import { copyFile, mkdir, open, readFile, readdir, writeFile, rename, rm, stat } from 'node:fs/promises';
 import { constants, existsSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, normalize, resolve } from 'node:path';
@@ -73,6 +75,8 @@ export interface CaseState {
   excluded?: string;
   action?: Action;
   pending?: string;
+  /** Ended without a hand-back in this job. Only a later launch can assign it again. */
+  ended?: true;
   ready_sha256?: string;
   audits?: number;
   /** The blind audit of the case is due and no subagent has been given it yet (stage 'auditing'): fill gives it a place after the cases that wait for a recomposition or for a writer. */
@@ -101,7 +105,7 @@ export interface PipelineState {
   host_reads?: { booking: string; inventory: string; bed?: string; hosts: string[]; files: Record<string, string>; asked: Record<string, number> };
 }
 /** `autoid`: the mind map's id of the case the task is for; a display names the subagent by it. */
-export interface Action { label: string; subagent_type: string; description: string; autoid?: string }
+export interface Action { label: string; subagent_type: string; description: string; autoid?: string; key?: string; at?: number }
 export interface Step {
   actions: Action[]; running: string[]; ready: string[]; stopped: Array<{ label: string; reason: string; retried?: true }>; queued: number; all_done: boolean; message: string;
   /** By stage, the cases that will still be handed a task of that stage: those not there yet. The tasks in `actions` and those at work are not counted. */
@@ -490,7 +494,7 @@ const noteFor = (c: CaseState, note?: string) => {
 };
 const runIndex = (c: CaseState) => c.run_index ?? c.plan.index;
 function stop(c: CaseState, reason: string, kind?: CaseState['stop_kind']) {
-  c.stage = 'stopped'; c.stopped = reason.slice(0, NOTE_CHARS); delete c.pending;
+  c.stage = 'stopped'; c.stopped = reason.slice(0, NOTE_CHARS); delete c.pending; delete c.ended;
   if (kind === undefined) delete c.stop_kind; else c.stop_kind = kind;
 }
 const gateError = (run: ToolRun) => (run.code !== 0 ? parsePlumbGateError(run.stderr) : null);
@@ -1075,7 +1079,7 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
 async function retryWaiting(state: PipelineState, current: CaseState | null, g: Gates, actions: Action[]): Promise<void> {
   let tried = 0;
   for (const row of state.cases) {
-    if (row === current || row.deferred_record || !row.pending || tried >= 2 || !RUNNING.includes(row.stage)) continue;
+    if (row === current || row.ended || row.deferred_record || !row.pending || tried >= 2 || !RUNNING.includes(row.stage)) continue;
     // A case Jev left unanswered is not asked before its time: an early pass neither asks nor counts, nor uses up one of this call's two tries.
     if (row.jev_not_before !== undefined && (g.now ?? Date.now)() < row.jev_not_before) continue;
     tried++;
@@ -1088,7 +1092,7 @@ async function retryWaiting(state: PipelineState, current: CaseState | null, g: 
 // writer, then to one whose blind audit is due. Until then a place a recomposition left went to that case's own writer, so the cases went through in groups of the width.
 async function fill(state: PipelineState, g: Pick<Gates, 'run'> & Partial<Gates>, actions: Action[], failed?: (c: CaseState, error: unknown) => void): Promise<void> {
   if (state.host_reads && g.start && g.hub && g.token) await hostReadReference(state, g).catch(() => undefined);
-  const running = () => state.cases.filter((c) => RUNNING.includes(c.stage) && !auditWaits(c)).length;
+  const running = () => state.cases.filter((c) => RUNNING.includes(c.stage) && !c.ended && !auditWaits(c)).length;
   for (const c of state.cases) {
     if (running() >= state.width) break;
     if (c.stage === 'queued') actions.push(await dispatchRecompose(state, c, g));
@@ -1110,13 +1114,20 @@ async function fill(state: PipelineState, g: Pick<Gates, 'run'> & Partial<Gates>
 
 const taskNotMade = (c: CaseState, error: unknown): void => stop(c, `编写任务没有生成：${error instanceof Error ? error.message : String(error)}`);
 
-export function summary(state: PipelineState, actions: Action[]): Step {
-  const running = state.cases.filter((c) => RUNNING.includes(c.stage) && !auditWaits(c)).map((c) => label(c.stage === 'recomposing' ? 'recompose' : c.stage === 'writing' ? 'write' : 'audit', c.k));
+export function summary(state: PipelineState, actions: Action[], now: () => number = Date.now): Step {
+  actions = actions.map(action => {
+    const c = state.cases.find(row => row.action?.label === action.label);
+    if (!c) return action;
+    const stage = agentStageOf(c.stage);
+    if (stage === null) return action;
+    return { ...action, key: assignmentKey(assignmentOf(state, c, stage, 1, 'pipeline.json')), at: now() };
+  });
+  const running = state.cases.filter((c) => RUNNING.includes(c.stage) && !c.ended && !auditWaits(c)).map((c) => label(c.stage === 'recomposing' ? 'recompose' : c.stage === 'writing' ? 'write' : 'audit', c.k));
   const ready = state.cases.filter((c) => c.stage === 'ready').map((c) => c.k);
   const stopped = state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.stopped ?? '', ...(c.retried === state.plan_run ? { retried: true as const } : {}) }));
   const queued = state.cases.filter((c) => c.stage === 'queued' || c.stage === 'accepted' || auditWaits(c)).length;
   const excluded = state.cases.filter((c) => c.stage === 'excluded').map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.excluded ?? '' }));
-  const allDone = !running.length && !queued && !actions.length;
+  const allDone = !running.length && !queued && !actions.length && !state.cases.some(c => c.ended);
   // A case is handed its stages in order, so one that has not reached a stage will still be handed it
   const before = (...stages: Stage[]) => state.cases.filter((c) => stages.includes(c.stage)).length;
   const pending = { recompose: before('queued'), write: before('queued', 'recomposing', 'accepted'), audit: before('queued', 'recomposing', 'accepted', 'writing') + state.cases.filter(auditWaits).length };
@@ -1140,6 +1151,125 @@ async function saveState(path: string, state: PipelineState) {
   await rename(temporary, path);
 }
 
+const agentStageOf = (stage: Stage): AgentStage | null => stage === 'recomposing' ? 'recompose' : stage === 'writing' ? 'write' : stage === 'auditing' ? 'audit' : null;
+const ANALYST = 'failure-attribution:failure-attributor';
+function assignmentOf(state: PipelineState, c: CaseState, stage: AgentStage, slot: number, statePath: string): Assignment {
+  const round = (c.prior?.length ?? 0) + 1;
+  const attempt = stage === 'recompose' ? c.attempts.recompose : stage === 'write' ? c.attempts.write : stage === 'audit' ? (c.audits ?? 0) : round;
+  return { plan_run: state.plan_run, case: c.k, scope: slot, stage, attempt, round, retried: stage === 'analysis' ? null : c.retried ?? null,
+    label: stage === 'analysis' ? '失败分析 ' + c.k : label(stage, c.k), type: stage === 'analysis' ? ANALYST : c.action!.subagent_type, state: statePath };
+}
+
+function localStatePath(path: string): string {
+  const name = normalize(path);
+  if (isAbsolute(name) || name === '.' || name.split(/[\\/]/)[0] === '..') throw new CallFailure('invalid_parameters', '--state 收到 ' + path, '写工作目录里的状态文件相对路径');
+  return name;
+}
+
+async function agentEnd(statePath: string, slot: number, value: unknown, now: () => number): Promise<unknown> {
+  if (!isRecord(value) || typeof value.label !== 'string' || typeof value.key !== 'string' || typeof value.model !== 'string' ||
+      (value.started !== null && (typeof value.started !== 'number' || !Number.isFinite(value.started))) || typeof value.rejected !== 'boolean' ||
+      (value.limit_s !== null && (typeof value.limit_s !== 'number' || !Number.isFinite(value.limit_s) || value.limit_s <= 0))) {
+    throw new CallFailure('invalid_parameters', '--result 没有给出完整的子代理结束状态', '写 label、key、model、started、limit_s 和 rejected 字段');
+  }
+  const path = localStatePath(statePath), state = await readJson(path) as PipelineState;
+  const c = state.cases.find(c => c.k === String(value.label).split(' ')[1]);
+  const stage = String(value.label).startsWith('失败分析 ') ? 'analysis' : c && agentStageOf(c.stage);
+  if (!c || !stage || (stage !== 'analysis' && !c.action)) throw new CallFailure('invalid_parameters', '--result.label 收到 ' + value.label, '写本次流水线的子代理标签');
+  const a = assignmentOf(state, c, stage, slot, path);
+  if (a.label !== value.label || assignmentKey(a) !== value.key) throw new CallFailure('invalid_parameters', '--result.key 收到 ' + value.key, '写本次子代理的 key');
+  let started = value.started as number | null;
+  if (stage === 'analysis' && typeof value.task_file === 'string' && value.task_file.startsWith('tasks/analysis/') &&
+      /^tasks\/analysis\/\d+-\d+-\d+\.md$/.test(value.task_file)) started = (await stat(value.task_file)).mtimeMs;
+  if (started === null) throw new CallFailure('invalid_parameters', '--result.started 没有本次子代理的开始时间', '给出本次任务的时间或失败分析的任务文件');
+  const elapsed_s = Math.max(0, (now() - started) / 1000), limit_s = value.limit_s as number | null;
+  const ends = await loadEnds(), kind = kindOf(value.rejected, elapsed_s, limit_s);
+  const row = recordEnd(ends, a, { kind, model: value.model, elapsed_s, limit_s, ...(typeof value.said === 'string' ? { said: value.said.slice(0, 200) } : {}) });
+  await saveEnds(ends);
+  if (stage !== 'analysis') { c.ended = true; await saveState(path, state); }
+  return { n: row.ends.length, kind };
+}
+
+async function agentRound(statePath: string, event: string, token: string | undefined, value: unknown, returned: string | undefined, sleep: (ms: number) => Promise<void>): Promise<unknown> {
+  const path = localStatePath(statePath), ends = await loadEnds();
+  if (event === 'start') {
+    const continuing = token !== undefined;
+    if (continuing && (!/^[1-9][0-9]*$/.test(token) || !permitsRestart(ends, Number(token)))) {
+      throw new CallFailure('invalid_parameters', '--redispatch 收到 ' + token, '允许 ' + (ends.returned === 'redispatch' ? ends.returns : '不写这个参数'));
+    }
+    if (continuing && !await claimReturn(Number(token))) throw new CallFailure('invalid_parameters', '--redispatch 收到 ' + token + '，已经启动过一次', '等待该工作流结束，或使用用户要求的新启动');
+    const pause = continuing ? pauseOf(ends.waves) : 0;
+    if (!continuing) ends.waves = 0;
+    ends.returned = null;
+    ends.stop = null;
+    await saveEnds(ends);
+    const paths = new Set([path, ...pending(ends).map(a => a.state)]);
+    for (const name of paths) {
+      const local = localStatePath(name);
+      if (!existsSync(local)) continue;
+      const state = await readJson(local) as PipelineState;
+      if (!state.cases.some(c => c.ended)) continue;
+      for (const c of state.cases) delete c.ended;
+      await saveState(local, state);
+    }
+    if (pause) await sleep(pause * 1000);
+    return { continuing, pause, assignments: ends.assignments, handbacks: ends.handbacks };
+  }
+  if (event === 'end') {
+    if (!['redispatch', 'stopped', 'done', 'needs_decision'].includes(returned ?? '')) throw new CallFailure('invalid_parameters', '--returned 收到 ' + returned, '允许 redispatch、stopped、done、needs_decision');
+    ends.returned = returned as Returned;
+    if (returned !== 'stopped') ends.stop = null;
+    await saveEnds(ends);
+    return { returned };
+  }
+  if (event !== 'settle') throw new CallFailure('invalid_parameters', '--event 收到 ' + event, '允许 start、settle、end');
+  if (!isRecord(value) || !Array.isArray(value.handbacks) || !Array.isArray(value.stages) || typeof value.progress !== 'number' || !Number.isSafeInteger(value.progress) || value.progress < 0) throw new CallFailure('invalid_parameters', '--result 收到的不是子代理结束状态', '写 handbacks 和 stages 数组');
+  for (const row of value.handbacks) {
+    if (!isRecord(row) || typeof row.key !== 'string' || typeof row.type !== 'string') throw new CallFailure('invalid_parameters', '--result.handbacks 不是有效的子代理结果', '写 key 和 type');
+    handBack(ends, row.key, row.type);
+  }
+  const state = await readJson(path) as PipelineState;
+  const stages = value.stages as unknown[];
+  const candidates = pending(ends).filter(a => a.state === path && stages.includes(a.stage));
+  const rows = candidates.filter(a => a.plan_run === state.plan_run && state.cases.some(c => c.k === a.case &&
+    (a.stage === 'analysis' ? a.round === (c.prior?.length ?? 0) + 1 : !!c.ended && agentStageOf(c.stage) === a.stage && assignmentKey(assignmentOf(state, c, a.stage, a.scope, path)) === assignmentKey(a))));
+  for (const obsolete of candidates.filter(a => !rows.includes(a))) obsolete.open = false;
+  if (rows.length === 0) {
+    if (value.handbacks.length) ends.waves = 0;
+    await saveEnds(ends);
+    return { status: 'continue', assignments: ends.assignments, handbacks: ends.handbacks };
+  }
+  const structural = structuralEnd(ends, rows);
+  const empty = recordWave(ends, value.progress);
+  const kind = structural ? 'structural' : empty ? 'no_progress' : null;
+  if (kind) {
+    const ended = endedRows(rows);
+    ends.returned = 'stopped';
+    ends.stop = { kind, user_seq: (await readHook().catch(() => ({ user_seq: 0 }))).user_seq };
+    await saveEnds(ends);
+    return { status: 'stopped', kind, ended, reason: reasonFor(kind, ends, ended, structural) };
+  }
+  let changed = false;
+  for (const row of rows.filter(giveUp)) {
+    row.given_up = true;
+    row.open = false;
+    if (row.stage === 'write') {
+      const c = state.cases.find(c => c.k === row.case)!;
+      stop(c, durationStop(row)); changed = true;
+    }
+  }
+  if (changed) await saveState(path, state);
+  const remaining = rows.filter(row => row.open);
+  if (!remaining.length) {
+    await saveEnds(ends);
+    return { status: 'continue', assignments: ends.assignments, handbacks: ends.handbacks, changed };
+  }
+  ends.returned = 'redispatch'; ends.returns += 1;
+  const ended = endedRows(remaining);
+  await saveEnds(ends);
+  return { status: 'redispatch', token: ends.returns, ended, say: sayFor(ended) };
+}
+
 function advanceGate(state: PipelineState, c: CaseState, g: Gates, finished: boolean): Promise<Action | null> {
   if (c.stage === 'recomposing') return recomposeEnded(state, c, g, finished);
   if (c.stage === 'writing') return writeEnded(state, c, g, finished);
@@ -1155,25 +1285,25 @@ export async function next(state: PipelineState, finished: string, g: Gates, def
   if (!match) throw new ExitFailure('invalid_parameters', `--finished 写派发时的标签，形如“重组 03”“编写 03”或“审计 03”（看到 ${finished.slice(0, 40)}）`, '传入正确标签后重试', { exitCode: SYSEXITS.EX_USAGE });
   const c = state.cases.find((row) => row.k === match[2]);
   const expected: Stage = match[1] === '重组' ? 'recomposing' : match[1] === '编写' ? 'writing' : 'auditing';
-  if (!c || c.stage !== expected || c.deferred_record) throw new CallFailure('invalid_parameters', `标签 ${finished} 对不上：${c ? `这一条现在是 ${c.stage}${c.deferred_record ? '，它的重组记录已经收下' : ''}` : '没有这一条'}`, '检查状态文件里的阶段和序号后重试');
+  if (!c || c.ended || c.stage !== expected || c.deferred_record) throw new CallFailure('invalid_parameters', `标签 ${finished} 对不上：${c ? `这一条现在是 ${c.stage}${c.deferred_record ? '，它的重组记录已经收下' : ''}` : '没有这一条'}`, '检查状态文件里的阶段和序号后重试');
   if (defer && expected !== 'recomposing') throw new CallFailure('invalid_parameters', `--defer yes 收到 --finished ${finished}，只适用于重组标签`, '写重组标签（如“重组 03”），或不写 --defer');
   const actions: Action[] = [];
   const grouped = defer || state.cases.some((row) => row.deferred_record);
   const action = grouped && expected === 'recomposing' ? await recomposeEnded(state, c, g, true, true) : await advanceGate(state, c, g, true);
   if (action) actions.push(action);
-  if (defer) return summary(state, actions);
+  if (defer) return summary(state, actions, g.now);
   if (grouped) await flushRecomposed(state, g, actions);
   await retryWaiting(state, c, g, actions);
   for (const answer of await latestAnswers(state)) await promoteAccepted(state, answer);
   await fill(state, g, actions);
-  return summary(state, actions);
+  return summary(state, actions, g.now);
 }
 
 const labelOf = (c: CaseState) => label(c.stage === 'recomposing' ? 'recompose' : c.stage === 'writing' ? 'write' : 'audit', c.k);
 
 export async function resume(state: PipelineState, g: Gates, reassign?: string): Promise<Step> {
   // A plain status read can overlap active writers. Only the workflow knows which assignments it will relaunch.
-  const writers = state.cases.filter((c) => c.stage === 'writing' && !c.pending);
+  const writers = state.cases.filter((c) => c.stage === 'writing' && !c.pending && !c.ended);
   const selected = reassign === 'all' ? writers.map((c) => c.k) : reassign?.split(',') ?? [];
   if (new Set(selected).size !== selected.length || selected.some((k) => !/^\d+$/.test(k) || !writers.some((c) => c.k === k)))
     throw new CallFailure('invalid_parameters', `resume --case 收到 ${JSON.stringify(reassign)}`, `只允许 all 或本次重派的编写序号（${writers.map((c) => c.k).join('、') || '无'}），多个序号用逗号分隔，不能重复`);
@@ -1186,10 +1316,10 @@ export async function resume(state: PipelineState, g: Gates, reassign?: string):
     for (const answer of await latestAnswers(state)) await promoteAccepted(state, answer);
     await fill(state, g, fresh);
   }
-  const running = state.cases.filter((c) => RUNNING.includes(c.stage) && !c.pending && !auditWaits(c));
+  const running = state.cases.filter((c) => RUNNING.includes(c.stage) && !c.pending && !c.ended && !auditWaits(c));
   const lost = running.filter((c) => c.action?.label !== labelOf(c));
   if (lost.length) throw new CallFailure('invalid_parameters', `这份状态没有记下 ${lost.map(labelOf).join('、')} 派出的任务：不能接着派，从 init 重新开始`, '用 pipeline.ts init 重新建状态文件后重试');
-  const step = summary(state, running.map((c) => c.action!));
+  const step = summary(state, running.map((c) => c.action!), g.now);
   for (const c of running) {
     if (!selected.includes(c.k) || fresh.includes(c.action!)) continue;
     const draft = await keepDraft(state, c);
@@ -1714,7 +1844,7 @@ export async function setAside(input: { state: string; open: string; recomposeDi
   // move with that index to preserve its relative references. Deliveries from other launches stay where they were made.
   const schedule = existsSync(SCOPES) ? await readSchedule(input.open) : null;
   const firstDelivery = schedule?.scopes[0]?.delivery;
-  const named = [...(schedule !== null ? [SCOPES, FINAL_DELIVERY, ...(typeof firstDelivery === 'string' ? [firstDelivery] : [])] : []), input.open, batchRunsPath(input.open), input.state, join(dirname(input.state), CHECKPOINT_FILE), input.recomposeDir, input.planDir, records, `${records}-submit`, ...batchSubmits, `${records}-accepted`, ...COMPILE_DIRECTORIES, ...rounds].map((name) => normalize(name).replace(/\/+$/, ''));
+  const named = [ENDS_FILE, HOOK_FILE, CLAIMS_DIR, ...(schedule !== null ? [SCOPES, FINAL_DELIVERY, ...(typeof firstDelivery === 'string' ? [firstDelivery] : [])] : []), input.open, batchRunsPath(input.open), input.state, join(dirname(input.state), CHECKPOINT_FILE), input.recomposeDir, input.planDir, records, `${records}-submit`, ...batchSubmits, `${records}-accepted`, ...COMPILE_DIRECTORIES, ...rounds].map((name) => normalize(name).replace(/\/+$/, ''));
   const outside = named.find((name) => isAbsolute(name) || name === '.' || name.split(/[\\/]/)[0] === '..');
   if (outside !== undefined) throw new CallFailure('invalid_parameters', `${outside} 不在工作目录里`, '--state、--open、--recompose-run 和 --plan-run 写工作目录里的相对路径');
   const present = [...new Set(named)].filter((name) => existsSync(name));
@@ -2094,7 +2224,7 @@ export async function readStdinLines(): Promise<string[]> {
 
 const NOTE_USAGE = 'pipeline.ts note --dir <dir> --autoid <autoid> --index <index> --round <round> --result <base64> [--returns <returns_dir>]';
 
-export async function main(argv: string[], readStdin = readStdinLines, run?: RunTool, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), now: () => number = Date.now): Promise<number> {
+export async function main(argv: string[], readStdin = readStdinLines, run?: RunTool, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), now: () => number = Date.now, sleep: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms))): Promise<number> {
   const [command, ...rest] = argv, tools = run ?? defaultRunner(skillsRoot), starts = run ? undefined : startTool(skillsRoot);
   const serviceState = async (a: Record<string, string>) => {
     const [token, plumbKey, jevKey] = await readStdin();
@@ -2110,6 +2240,18 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
   // Every answer that grows with the number of cases goes through answerLine: longer than a client hands back, it is kept in parts (functions/answer.ts).
   const reply = async (path: string, state: PipelineState, out: unknown) => { await saveState(path, state); process.stdout.write(await answerLine(out, command) + '\n'); return SYSEXITS.EX_OK; };
   try {
+    if (command === 'agent-end') {
+      const a = parseCliOptions(rest, { state: true, slot: true, result: true }, 'pipeline.ts agent-end --state <文件> --slot <编译范围> --result <base64>') as Record<string, string>;
+      const slot = Number(a.slot);
+      if (!Number.isSafeInteger(slot) || slot < 1) throw new CallFailure('invalid_parameters', '--slot 收到 ' + a.slot, '写编译范围的正整数编号');
+      process.stdout.write(await answerLine(await agentEnd(a.state, slot, decodeJson(a.result, '子代理结束记录'), now), command) + '\n');
+      return SYSEXITS.EX_OK;
+    }
+    if (command === 'agent-round') {
+      const a = parseCliOptions(rest, { state: true, event: true, redispatch: false, result: false, returned: false }, 'pipeline.ts agent-round --state <文件> --event start|settle|end [--redispatch <编号>] [--result <base64>] [--returned <状态>]') as Record<string, string>;
+      process.stdout.write(await answerLine(await agentRound(a.state, a.event, a.redispatch, a.result === undefined ? null : decodeJson(a.result, '子代理结束记录'), a.returned, sleep), command) + '\n');
+      return SYSEXITS.EX_OK;
+    }
     if (command === 'init') {
       const a = parseCliOptions(rest, { 'recompose-run': true, 'plan-run': true, open: true, model: true, state: true, width: false }, 'pipeline.ts init --recompose-run <目录> --plan-run <目录> --open open-compile.json --model <模型> --state <新文件>') as Record<string, string>;
       if (existsSync(a.state)) throw new ExitFailure('occupied', `--state ${a.state} 已经存在，不覆盖`, '使用新文件名或从已有状态恢复', { exitCode: SYSEXITS.EX_TEMPFAIL });
@@ -2228,7 +2370,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       process.stdout.write(await answerPart(a.file, a.part) + '\n');
       return SYSEXITS.EX_OK;
     }
-    throw new ExitFailure('invalid_parameters', '子命令只有 init、resume、next、collect、retry、rework、reopen、renew、position、finish-scope、inputs、set-aside、note、checkpoint、stop、answer', '请使用合法子命令重试', { exitCode: SYSEXITS.EX_USAGE });
+    throw new ExitFailure('invalid_parameters', '子命令只有 agent-round、agent-end、init、resume、next、collect、retry、rework、reopen、renew、position、finish-scope、inputs、set-aside、note、checkpoint、stop、answer', '请使用合法子命令重试', { exitCode: SYSEXITS.EX_USAGE });
   } catch (error) {
     if (error instanceof NoteValidationError) {
       process.stderr.write(error.english + '\n');

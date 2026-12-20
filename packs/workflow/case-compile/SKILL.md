@@ -1,6 +1,7 @@
 ---
 name: case-compile
 description: Compile a test mind map into an automated test workbook and delivery report via the case-compile workflow, covering recomposition, plan authoring, Hub verification, test execution, and failure rework. Triggers on Chinese phrases like “编译自动化用例”, “把脑图编成自动化用例”, “生成自动化用例 Excel”, or “把测试用例编成自动化脚本”.
+hooks: {"Stop":[{"hooks":[{"type":"command","command":"node","args":["${CIRCLE_SKILL_DIR}/tools/agent-hook.ts"],"timeout":10}]}],"UserPromptSubmit":[{"hooks":[{"type":"command","command":"node","args":["${CIRCLE_SKILL_DIR}/tools/agent-hook.ts"],"timeout":10}]}],"PreToolUse":[{"matcher":"workflow","hooks":[{"type":"command","command":"node","args":["${CIRCLE_SKILL_DIR}/tools/agent-hook.ts"],"timeout":10}]}]}
 ---
 
 # Case Compile
@@ -36,12 +37,7 @@ workflow({"name":"case-compile:compile-flow","args":{"skill":"<skill directory>"
 
 Only `subject` (or `src:`) is required; the opener derives `booking`, `build`, `product`/`version`, `inventory`/`contract`/`profile` (`model` defaults to current session model), pausing with `needs_decision` only when multiple bookings or products conflict.
 
-Pass `booking_acquired:true` only when this compile created the booking (kept across rework, auto-released on full delivery or empty exit with release noted in reply; user bookings are never auto-released). Restarting in the same work directory with another booking handles both per their `booking_acquired` flags without double release; already-delivered execution results aren't re-run and the reply names the reused delivery. Optional args: `autoid`/`scope`/`exclude`, `spec`, `keep_booking:true`, `release_booking:true`, `model`, `retry_models`/`retry_delay_seconds`/`agent_timeout_seconds`, and `needs_decision` fill-ins (`booking`/`product`/`build`/`version`/`contract`/`inventory`/`profile`). Manual release (only if user asks): `{"pack":"test-bed","inputs":{"inventory":{"external":"doc:doc:bed-topology"}},"predecessor":"<booking>","parameters":{"action":"release","booking":"<same booking>"}}`. Runs in background; don't poll—read `Result` on completion.
-
-Restarting in the same work directory checks Hub for input updates:
-- Only `case-compile` pack updated: keep files, open a new authoring run on the new version, carry plans verbatim for Hub re-verification, restore paused/excluded cases, and re-run test execution for every case.
-- Any other input updated (mind map, spec, manual/command tree, product pack) or `subject`/`build` differs: move prior files to `previous-compile-<n>` (delivery untouched) and recompile from scratch.
-- Nothing changed: resume in place. When `build` is omitted, Hub observes the booked devices' build, so changing the build triggers a fresh compile.
+Pass `booking_acquired:true` only when this compile created the booking (kept across rework, auto-released on full delivery or empty exit with release noted in reply; user bookings are never auto-released). Optional args: `autoid`/`scope`/`exclude`, `spec`, `keep_booking`, `release_booking`, `model`, `retry_models`, `agent_timeout_seconds`. Runs in background; read `Result` on completion. Read `tools/restart.md` for a restart or booking release.
 
 If the mind map cites a requirement ID, check `manual:spec-list:configured` via `source-read`, read candidate `manual:file:<path>`, match the header ID, write `spec.json` (`[{"file":"manual:file:<path>","requirement":"<id>","spec_quote":"<spec line>","subject_quote":"<mindmap segment>"}]`, up to 3), and pass `spec: "spec.json"`; omit if unmatched.
 
@@ -52,6 +48,7 @@ Default judge is Plumb. Pass `"judge":"jev"` or `"judge":"model"` only on explic
 ## 3. Handling results
 
 - `needs_decision`: Present `question` and `options[].label` verbatim without choosing; restart with chosen `booking`/`product` per `pass_back` keeping other args unchanged.
+- `redispatch`: Send `say` as one line, then start `compile-flow` again with `next.args` unchanged. Do not ask the user.
 - `stopped`: Relay `reason` verbatim without analyzing, asking questions, or retrying with altered args. Restart with its specified args once resolved (rebook first if released).
 - `done`: Send `reply` verbatim (counts, Excel path, one line per failure, report path, booking result) without extra tables or per-case repeats; if judge isn't Plumb, include `reviewed` notes. Empty `delivery` means no case reached execution and `reply` states why.
 
