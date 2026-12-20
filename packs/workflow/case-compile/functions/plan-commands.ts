@@ -8,7 +8,7 @@ import {commandTemplate,isCommandTemplate,resolvedKey,templateLexerRefusal,type 
 import {refusedAccess,runtimeMethod,type RuntimeContract} from './runtime-contract.ts';
 import {runtimeBlocks} from './block-runtime.ts';
 import {blockPointer} from './blocks.ts';
-import type {ExecutionScope} from './execution-context.ts';
+import {isPartitionRoute,legacyCall,type PartitionRoute,type VerifiedScope} from './partition-route.ts';
 import {managedSession} from './managed-sessions.ts';
 import type {RuntimeProfile} from './profile.ts';
 import type {PlanSlots,PlanStep} from './slots.ts';
@@ -88,8 +88,9 @@ function entrySectionPaths(catalog:CommandCatalog,path:string):string[][]{
  }
  return out;
 }
-function stepSegment(profile:RuntimeProfile,step:PlanStep|undefined,executionContext:ExecutionScope|null|undefined):string|null{
+function stepSegment(contract:RuntimeContract,profile:RuntimeProfile,step:PlanStep|undefined,executionContext:VerifiedScope|null|undefined):string|PartitionRoute['segment']|null{
  if(!step)return null;
+ if(isPartitionRoute(executionContext))return legacyCall(contract,profile,step)?.partition===true?executionContext.segment:null;
  const call=profile.allowed.find(row=>row.object===step.object&&row.method===step.method);
  if(call?.parameters.context==='execution_context'){
   const session=managedSession(profile,step.object,step.method,step.keywords.context);
@@ -103,11 +104,11 @@ function stepSegment(profile:RuntimeProfile,step:PlanStep|undefined,executionCon
  }
  return executionContext.segment;
 }
-export function globalOnlyRefusal(policy:CommandPolicy|null,catalog:CommandCatalog,identity:Pick<ResolvedCommand,'path'>,line:string,segment:string):string|null{
+export function globalOnlyRefusal(policy:CommandPolicy|null,catalog:CommandCatalog,identity:Pick<ResolvedCommand,'path'>,line:string,segment:string|PartitionRoute['segment']):string|null{
  const hit=isGlobalOnlyCommand(policy,identity.path,entrySectionPaths(catalog,identity.path));
  if(!hit)return null;
  const matched=hit.kind==='prefix'?`global_only_prefixes（${hit.prefix}）`:`global_only_sections（${hit.section_path.join(' / ')}）`;
- return `命令“${line}”在 segment=${segment} 会话中不允许执行：命中产品规则 ${matched}，仅允许在 segment=null 会话执行`;
+ return `命令“${line}”在 ${typeof segment==='string'?'segment='+segment:'未指名分区'} 会话中不允许执行：命中产品规则 ${matched}，仅允许在 segment=null 会话执行`;
 }
 function isManagedExecutionStep(profile:RuntimeProfile,step:PlanStep|undefined):boolean{
  if(!step)return false;
@@ -135,7 +136,7 @@ export function valueDomainMessages(identity:Pick<ResolvedCommand,'path'|'parame
   return `命令“${command}”的参数 ${refusal.parameter} 的取值“${clip(refusal.value,80)}”不符合手册对这个参数的说明。状态未确认，判断错误。原因还没查清，${told}。下一步由编写模型改成符合手册说明的取值；认为手册解读有误时，请管理员检查。证据是上述手册原句，决定者是模型`;
  });
 }
-export function planCommands(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,raw:unknown,executionContext?:ExecutionScope|null):{identities:CommandIdentity[];templates:ResolvedCommand[];byLine:Map<string,ResolvedCommand>;problems:CommandProblem[];sessionTransitionProblems:CommandProblem[];catalog:CommandCatalog|null;answers:Set<number>;globalOnlyStepIndexes:Set<number>}{
+export function planCommands(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,raw:unknown,executionContext?:VerifiedScope|null):{identities:CommandIdentity[];templates:ResolvedCommand[];byLine:Map<string,ResolvedCommand>;problems:CommandProblem[];sessionTransitionProblems:CommandProblem[];catalog:CommandCatalog|null;answers:Set<number>;globalOnlyStepIndexes:Set<number>}{
  const policy=readCommandPolicy(isRecord(raw)?raw.policy:undefined);
  const lexer=policy?.lexer;
  const dialogue=confirmationSteps(contract,profile,slots,policy);
@@ -154,11 +155,11 @@ export function planCommands(contract:RuntimeContract,profile:RuntimeProfile,slo
  }
  const grammar=compileGrammar(definitions);
  for(const {line,pointer,object,method,input_register,stepIndex}of lines){if(catalog.covered_lines&&!catalog.covered_lines.includes(line)){note(pointer,'目录回执未覆盖这条完整计划命令；重新核验计划以取得锁定目录依据');continue;}
-  const seg=stepSegment(profile,slots.steps[stepIndex],executionContext);
+  const seg=stepSegment(contract,profile,slots.steps[stepIndex],executionContext);
   const grammarOptions=lexer?{lexer,segmentScope:seg!==null}:undefined;
   const state=parseCommandState(grammar,line,grammarOptions) as {status:CommandParseStatus;missing?:string;lexer_refusal?:string},parsed=commandIdentity(grammar,line,grammarOptions),identity=input_register?commandTemplate(definitions,line,input_register,contract.cellOutputType,grammarOptions):parsed?identityOf(parsed,lexer):null;
   const methodRefusal=deviceMethodRefusal(contract,profile,object,method);if(methodRefusal)note(pointer,methodRefusal,'fail');
-  if(identity){byLine.set(line,identity);if(isCommandTemplate(identity))allTemplates.push(identity);const refusal=methodRefusal?null:accessRefusal(contract,profile,catalog,identity,object,method);if(refusal)note(pointer,refusal,'fail');if(isManagedExecutionStep(profile,slots.steps[stepIndex])){const transitionRefusal=sessionTransitionRefusal(policy,identity,line,object,method,blockPointer(slots,pointer));if(transitionRefusal){const issue:CommandProblem={document:'catalog',pointer,message:transitionRefusal,verdict:'fail'};problems.push(issue);sessionTransitionProblems.push(issue);}}if(isGlobalOnlyCommand(policy,identity.path,entrySectionPaths(catalog,identity.path))!==null&&policy?.read_only.some(prefix=>within(identity.path,prefix))){globalOnlyStepIndexes.add(stepIndex);if(answers.has(stepIndex+1))globalOnlyStepIndexes.add(stepIndex+1);}if(seg!==null){const scopeRefusal=globalOnlyRefusal(policy,catalog,identity,line,seg);if(scopeRefusal)note(pointer,scopeRefusal,'fail');}for(const message of valueDomainMessages({...identity,parameters:identity.parameters.filter((parameter):parameter is CommandIdentity['parameters'][number]=>parameter.parsed.kind!=='runtime_cell')},claims))note(pointer,message,'fail');}
+  if(identity){byLine.set(line,identity);if(isCommandTemplate(identity))allTemplates.push(identity);const refusal=methodRefusal?null:accessRefusal(contract,profile,catalog,identity,object,method);if(refusal)note(pointer,refusal,'fail');if(isManagedExecutionStep(profile,slots.steps[stepIndex])||isPartitionRoute(executionContext)){const transitionRefusal=sessionTransitionRefusal(policy,identity,line,object,method,blockPointer(slots,pointer));if(transitionRefusal){const issue:CommandProblem={document:'catalog',pointer,message:transitionRefusal,verdict:'fail'};problems.push(issue);sessionTransitionProblems.push(issue);}}if(isGlobalOnlyCommand(policy,identity.path,entrySectionPaths(catalog,identity.path))!==null&&policy?.read_only.some(prefix=>within(identity.path,prefix))){globalOnlyStepIndexes.add(stepIndex);if(answers.has(stepIndex+1))globalOnlyStepIndexes.add(stepIndex+1);}if(seg!==null){const scopeRefusal=globalOnlyRefusal(policy,catalog,identity,line,seg);if(scopeRefusal)note(pointer,scopeRefusal,'fail');}for(const message of valueDomainMessages({...identity,parameters:identity.parameters.filter((parameter):parameter is CommandIdentity['parameters'][number]=>parameter.parsed.kind!=='runtime_cell')},claims))note(pointer,message,'fail');}
   else if(state.status==='parameters_unchecked'||state.status==='parsed')note(pointer,state.missing??'完整签名缺类型、原始声明或唯一身份；下一步由目录生产器补结构声明后重核');
   else {
    const lexerRefusal=state.lexer_refusal??(input_register?templateLexerRefusal(definitions,line,input_register,contract.cellOutputType,grammarOptions):null);
