@@ -298,6 +298,8 @@ export async function finishScope(input: { open: string; state: string; delivery
   const path = input.delivery === undefined ? undefined : normalize(input.delivery).replace(/\/+$/, '');
   const next = recordDelivery(index, state, path === undefined ? undefined : { path, sha256: input.sha256! });
   if (path !== undefined) await readReceipt(next.scopes[index.scopes.findIndex((row) => row.delivery === undefined)]!);
+  // The summary reads every earlier delivery again. It is made before the index is saved: a delivery that cannot be read leaves the index as it was, and the call can be made again.
+  const summary = next.complete ? await scopeSummary(next) : undefined;
   await saveSchedule(next);
-  return { complete: next.complete, ...(next.complete ? { summary: await scopeSummary(next) } : {}) };
+  return { complete: next.complete, ...(summary === undefined ? {} : { summary }) };
 }

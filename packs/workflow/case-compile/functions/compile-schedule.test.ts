@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { link, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { compileScopes } from './compile-scopes.ts';
-import { activeScope, FINAL_DELIVERY, initialSchedule, receiptCases, recordDelivery, recordFinal, SCOPES, scopeDirectory, scopePaths, selectionOf, summarize, validateSchedule, type Final, type Schedule, type Selection } from './compile-schedule.ts';
+import { activeScope, FINAL_DELIVERY, finishScope, INDEX, initialSchedule, readSchedule, receiptCases, recordDelivery, recordFinal, saveSchedule, SCOPES, scopeDirectory, scopePaths, selectionOf, summarize, validateSchedule, type Final, type Schedule, type Selection } from './compile-schedule.ts';
 import { STATUS } from './delivery.ts';
 import { CallFailure } from './text.ts';
 
@@ -198,4 +201,96 @@ test('the summary counts the cases of the finished scopes, names each case that 
   const everything = finishAll(initialSchedule(open, selection)), all = new Map(groups.map((group, slot) => [slot, receiptCases(group, receipt(group), 'p')] as const));
   assert.deepEqual(summarize(everything, all).totals, { cases: 7, accepted: 7, failed: 0, unsettled: 0, unrun: 0 });
   assert.throws(() => summarize(everything, new Map([...all].slice(1))), Error);
+});
+
+// What is written to files: the index, and finish-scope, which reads the states and the deliveries of the scopes. The files of a compile are named from
+// the folder the flow runs in, so these tests run in a work folder of their own and leave the folder they found.
+async function workFolder(t: TestContext): Promise<void> {
+  const before = process.cwd(), dir = await mkdtemp(join(tmpdir(), 'compile-schedule-'));
+  process.chdir(dir);
+  t.after(async () => { process.chdir(before); await rm(dir, { recursive: true, force: true }); });
+}
+const sha256Of = (text: string) => createHash('sha256').update(text).digest('hex');
+/** What scope `slot` leaves for finish-scope: its state, and a delivery directory with the delivery.json of assemble-delivery, as far as the schedule reads it. */
+async function leave(slot: number, statuses?: string[], extra?: Record<string, unknown>) {
+  const folder = scopeDirectory(slot), delivery = join(folder, 'delivery-1'), bytes = JSON.stringify(receipt(groups[slot], statuses, extra));
+  await mkdir(delivery, { recursive: true });
+  await writeFile(join(folder, 'pipeline.json'), JSON.stringify(state(groups[slot], 'ready', slot + 1)));
+  await writeFile(join(delivery, 'delivery.json'), bytes);
+  return { open: 'open-compile.json', state: join(folder, 'pipeline.json'), delivery, sha256: sha256Of(bytes) };
+}
+
+test('the index is replaced whole, refused when it does not add up, and rebuilt from the record of a compile killed before the index was written', async (t) => {
+  await workFolder(t);
+  const record = 'open-compile.json', index = initialSchedule(open, selection);
+  assert.equal(await readSchedule(record), null, 'there is no record');
+  await writeFile(record, JSON.stringify(open));
+  assert.equal(await readSchedule(record), null, 'a record written before the cut has no selection: a plain compile');
+  await writeFile(record, JSON.stringify({ ...open, selection: { ...selection, groups: [cases] } }));
+  assert.equal(await readSchedule(record), null, 'a selection of one scope is a plain compile');
+  await writeFile(record, JSON.stringify({ ...open, selection }));
+  assert.deepEqual(await readSchedule(record), index, 'the record is written first: a launch killed before the index was written is rebuilt from the record');
+
+  const delivered = finish(index);
+  await saveSchedule(index);
+  await saveSchedule(delivered);
+  assert.deepEqual(await readSchedule(record), delivered, 'the index that was saved is read, not one rebuilt from the record');
+  assert.deepEqual(await readdir(SCOPES), ['index.json']);
+
+  const saved = await readFile(INDEX, 'utf8');
+  await assert.rejects(saveSchedule({ ...structuredClone(delivered), complete: true }), refused('complete'));
+  assert.equal(await readFile(INDEX, 'utf8'), saved, 'an index that does not add up is not saved over the one that does');
+  assert.deepEqual(await readdir(SCOPES), ['index.json']);
+  // The old file is replaced and not written into, so what a launch killed while writing leaves is the old index or the new one, never half of either.
+  await link(INDEX, 'held.json');
+  await saveSchedule(finish(delivered));
+  assert.equal(await readFile('held.json', 'utf8'), saved);
+  assert.notEqual(await readFile(INDEX, 'utf8'), saved);
+
+  await writeFile(INDEX, JSON.stringify({ ...delivered, schema: 'compile-scopes@2' }));
+  await assert.rejects(readSchedule(record), refused('schema'));
+});
+
+test('finish-scope records the scope that is next in the folder of that scope, and a call it refuses changes nothing', async (t) => {
+  await workFolder(t);
+  await writeFile('open-compile.json', JSON.stringify({ ...open, selection }));
+  const one = await leave(0, ['accepted', 'failed', 'unrun']);
+  assert.deepEqual(await finishScope(one), { complete: false });
+  assert.deepEqual((await readSchedule(one.open))!.scopes[0], { slot: 0, cases: groups[0], plan_run: run('plan1'), recompose_run: run('recompose1'), delivery: 'delivery-1', sha256: one.sha256 });
+
+  const two = await leave(1), unfinished = JSON.stringify(receipt(groups[1], undefined, { incomplete: true }));
+  await mkdir(join(scopeDirectory(1), 'delivery-2'));
+  await writeFile(join(scopeDirectory(1), 'delivery-2', 'delivery.json'), unfinished);
+  await writeFile('plain.json', JSON.stringify({ ...open, selection: { ...selection, groups: [cases] } }));
+  await writeFile('excluded.json', JSON.stringify(state(groups[1], 'excluded', 2)));
+  const before = await readFile(INDEX, 'utf8');
+  const refusals: Array<[string, Parameters<typeof finishScope>[0], (error: unknown) => boolean]> = [
+    ['--out without --result', { ...two, sha256: undefined }, refused('--result')],
+    ['--result without --out, for a scope with nothing to deliver', { open: two.open, state: 'excluded.json', sha256: two.sha256 }, refused('--out')],
+    ['a delivery directory given as an absolute path', { ...two, delivery: '/work/compile/compile-scopes/2/delivery-1' }, refused('--out', '/work/compile/compile-scopes/2/delivery-1')],
+    ['the delivery directory of another scope', { ...two, delivery: 'delivery-1' }, refused('--out', 'delivery-1')],
+    ['a digest that is not the digest of delivery.json', { ...two, sha256: 'f'.repeat(64) }, refused(join(two.delivery, 'delivery.json'))],
+    ['a delivery.json that is not a finished delivery', { ...two, delivery: join(scopeDirectory(1), 'delivery-2'), sha256: sha256Of(unfinished) }, refused(join(scopeDirectory(1), 'delivery-2', 'delivery.json'))],
+    ['a compile that has no scopes', { ...two, open: 'plain.json' }, refused('--open')],
+  ];
+  for (const [label, call, expected] of refusals) {
+    await assert.rejects(finishScope(call), expected, label);
+    assert.equal(await readFile(INDEX, 'utf8'), before, label + ': the index is as it was');
+  }
+
+  assert.deepEqual(await finishScope({ ...two, delivery: './' + two.delivery + '/' }), { complete: false });
+  const second = (await readSchedule(one.open))!.scopes[1];
+  assert.deepEqual([second.delivery, second.sha256, second.plan_run], ['compile-scopes/2/delivery-1', two.sha256, run('plan2')]);
+
+  // A delivery that was changed after it was made cannot be counted: the last scope is not recorded, and the call can be made again once the delivery is whole.
+  const three = await leave(2), recorded = await readFile(INDEX, 'utf8');
+  const first = join('delivery-1', 'delivery.json'), original = await readFile(first, 'utf8');
+  await writeFile(first, original.replace('合成用例 1', '合成用例 一'));
+  await assert.rejects(finishScope(three), refused(first));
+  assert.equal(await readFile(INDEX, 'utf8'), recorded);
+  await writeFile(first, original);
+  const done = await finishScope(three);
+  assert.equal(done.complete, true);
+  assert.deepEqual(done.summary?.totals, { cases: 7, accepted: 5, failed: 1, unsettled: 0, unrun: 1 });
+  assert.equal((await readSchedule(one.open))!.complete, true);
 });
