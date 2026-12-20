@@ -22,6 +22,13 @@ test('only a claim recorded for this failure and this round can leave rework for
   assert.ok(claim);
   const attributed = (attribution: string) => conflictClaim(planRun, failure, { ...raw, cases: { [autoid]: { ...note, attribution } } });
   assert.ok(attributed('author_input'));
+  // The owner's final-stage decisions keep the model's claim available for evidence checks despite
+  // syntax rejection and internal references in its prose. Quotes and the job identity still decide.
+  const held = { ...index, jobs: [{ ...attempt, rows: [{ ...returned, syntax_rejected: [{ command: 'widget interval' }] }] }] };
+  const cited = { ...raw, cases: { [autoid]: { ...note, judged: '来自 ' + planRun, remedy: '核对 ' + reference } } };
+  const from = conflictClaim(planRun, { ...failure, returns: held }, cited);
+  assert.ok(from);
+  assert.equal(conflictForReview(from, plan, statements, [evidence]), true);
   assert.equal(attributed('target_side'), null);
   assert.equal(attributed('unattributed'), null);
   assert.equal(conflictClaim(planRun, failure, { ...raw, cases: { [autoid]: { ...note, attribution: 'author_input', author_conflict: undefined } } }), null);
@@ -34,7 +41,6 @@ test('only a claim recorded for this failure and this round can leave rework for
     { ...attempt, rows: [{ ...returned, item: 'other' }] },
     { ...attempt, rows: [{ ...returned, verdict: 'inconc' }] },
     { ...attempt, rows: [{ ...returned, verdict: 'pass' }] },
-    { ...attempt, rows: [{ ...returned, syntax_rejected: [{ command: 'widget interval' }] }] },
     { ...attempt, rows: [returned, returned] },
     { ...attempt, outcome: 'not_dispatched', rows: [] },
     { ...attempt, ended: 'unknown' },

@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseHubOrigin } from './client-cli.ts';
 import {
-  authorConflictProblems, evidenceProblems, lockedStatements, parseRunJobs, readNotes, reportableProse, settledDispatch,
+  authorConflictProblems, evidenceProblems, lockedStatements, parseRunJobs, readNotes, settledDispatch,
   type AuthorConflict, type CaseNote, type Dispatch, type Original,
 } from './delivery.ts';
 import { HubReplyError, RUN_ID, sha256 } from './generated/skills/run-tools/hub-client/index.ts';
@@ -76,9 +76,9 @@ export function conflictClaim(defaultPlanRun: string, failed: FailedCase, raw: u
   if (!isRecord(job) || job.plan_run !== planRun || typeof job.job !== 'string' || typeof job.workbook_sha256 !== 'string' ||
       job.outcome !== 'effective' || job.ended !== 'done' || !Array.isArray(job.rows)) return null;
   const rows = job.rows.filter(isRecord).filter((row) => row.item === autoid);
-  if (rows.length !== 1 || rows[0].verdict !== 'fail' || rows[0].not_executed || (Array.isArray(rows[0].syntax_rejected) && rows[0].syntax_rejected.length)) return null;
+  if (rows.length !== 1 || rows[0].verdict !== 'fail' || rows[0].not_executed) return null;
   const notes = readNotes(raw, [autoid]), note = notes.cases[autoid];
-  if (notes.round !== round || note.round !== round || !note.author_conflict || !note.evidence || !reportableProse(note.judged) || !reportableProse(note.remedy)) return null;
+  if (notes.round !== round || note.round !== round || !note.author_conflict || !note.evidence) return null;
   if (note.attribution !== undefined && note.attribution !== 'author_input') return null;
   return { autoid, mergeRun: returns.run, planRun, job: job.job, workbook: job.workbook_sha256, note: { ...note, author_conflict: note.author_conflict } };
 }
