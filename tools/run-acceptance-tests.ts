@@ -111,7 +111,7 @@ export const MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'tests/story/step-02-rebuild.test.ts': 0,
   'tests/story/step-03-members.test.ts': 19,
   'tests/story/step-04-login.test.ts': 34,
-  'tests/story/step-06-connect.test.ts': 87,
+  'tests/story/step-06-connect.test.ts': 93,
   'tests/story/step-08-own-knowledge.test.ts': 74,
   'tests/story/step-08-questions.test.ts': 281,
   'tests/story/step-10-build.test.ts': 5,

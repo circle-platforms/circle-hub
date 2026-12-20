@@ -219,6 +219,7 @@
             "pattern": "^[0-9 :T-]{10,19}$"
           }
         },
+        "minProperties": 1,
         "additionalProperties": false
       },
       "response": "json",

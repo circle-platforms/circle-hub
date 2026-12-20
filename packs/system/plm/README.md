@@ -93,6 +93,12 @@ A regression feeds this actual projection into story-traceability instead of man
 
 原件保存服务端完整的原始应答（带信封时原件保存整个信封，裸数组时保存数组），构建数组是其中的 `data`。`chooseProduct` 读取产品列表时同样支持信封（`json.data`）与裸数组。
 
+## 1.3.14：缺陷列表的查询至少带一个条件
+
+路由 `bug-list` 的查询写了 `"minProperties": 1`：七个条件各自可选，但至少要有一个。这一点原来只写在路由的说明和读法 `plm:bug-list:<条件>` 里（读法函数拒绝空条件，读取从不发没有条件的请求），声明里说不出来，所以 Hub 的连接验证把这条路由当成不要参数的路由，不带条件请求一次，业务系统的应答是整个缺陷列表（不分页）。现在验证不再请求它：尝试读取的结果里这条路由写“没有尝试”，产品列表（`products`）仍用来证明登录和凭据有效。请求、路由、字节上限和读法函数没有变。
+
+先发布认识 `minProperties` 的 Hub，再载入这个版本：`system@1` 的对象是严格的，旧版 Hub 会拒绝 `system.json` 里的这个关键字。
+
 ## 1.3.13：读路由的字节上限提到 128 MiB
 
 `products`、`builds`、`build-detail`、`bug-detail`、`bug-list`、`story-detail` 六条读路由的 `max_bytes` 都是 134,217,728 字节（128 MiB）；原来产品列表是 4 MiB，其余五条是 16 MiB。登录接口的 65,536 字节、路由、参数和读法函数没有变。128 MiB 依据决定 247：所有者 2026-12-14 要求把那次拦住整份编译的 16 MiB 读取上限至少改到 128 MB。
