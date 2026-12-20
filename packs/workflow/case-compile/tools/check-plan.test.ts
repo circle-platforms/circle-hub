@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fidelityBrief } from '../functions/fidelity.ts';
-import { main } from './check-plan.ts';
+import { main, priorRejectionsBeside } from './check-plan.ts';
 
 async function runCli(argv: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   const out: string[] = [];
@@ -718,7 +718,7 @@ test('check-plan enforces prior_rejections from beside pipeline.json, invalidate
     assert.equal(rejected.code, 1, rejected.stdout);
     const rejOut = JSON.parse(rejected.stdout);
     assert.equal(rejOut.ok, false);
-    assert.ok(rejOut.problems.some((p: { code?: string; message: string }) => p.code === 'repeated_device_rejection' && p.message.includes('widget health interval 60') && p.message.includes('禁止未改写命令直接重发')));
+    assert.ok(rejOut.problems.some((p: { code?: string; message: string }) => p.code === 'repeated_device_rejection' && p.message.includes('widget health interval 60') && p.message.includes('widget-seat.configure')));
 
     // 3. Reordering a setup step BEFORE the refused command changes preceding setup -> allowed!
     const reordered = structuredClone(planObj);
@@ -736,5 +736,22 @@ test('check-plan enforces prior_rejections from beside pipeline.json, invalidate
     const allowedTargetSide = await runCli(['--file', planFile, '--run', runDir]);
     assert.equal(allowedTargetSide.code, 0, allowedTargetSide.stderr + allowedTargetSide.stdout);
     assert.equal(JSON.parse(allowedTargetSide.stdout).ok, true);
+
+    // Scope writers use global case directories. Read the state of the scope that owns the frozen run, and recover
+    // a rejection from the same round's files if the earlier checkpoint did not have the sent_through field.
+    await writePipeline('producer_error');
+    const priorState = JSON.parse(await readFile(pipelinePath, 'utf8'));
+    const scope = join(dir, 'compile-scopes', '2'), laterRun = join(scope, 'rework-2', 'plan-run');
+    await mkdir(laterRun, { recursive: true });
+    await writeFile(join(scope, 'pipeline.json'), JSON.stringify(priorState));
+    await writePipeline('target_side');
+    assert.deepEqual(await priorRejectionsBeside(planFile, 'doc:c', laterRun), priorRejections);
+    for (const row of priorState.cases[0].prior_rejections) delete row.sent_through;
+    await writeFile(join(scope, 'pipeline.json'), JSON.stringify(priorState));
+    await mkdir(join(dir, 'rework-2', 'prior-plans'), { recursive: true });
+    await mkdir(join(dir, 'returns-1'), { recursive: true });
+    await writeFile(join(dir, 'rework-2', 'prior-plans', '03.json'), JSON.stringify(planObj));
+    await writeFile(join(dir, 'returns-1', 'index.json'), JSON.stringify(returnsIndex));
+    assert.deepEqual(await priorRejectionsBeside(planFile, 'doc:c', laterRun), priorRejections);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

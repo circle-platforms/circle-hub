@@ -12,7 +12,7 @@ import { planStateOf } from '../functions/plan-state.ts';
 import { blockPositions, type BlockPosition } from '../functions/generated/skills/command-tools/command-check/knowledge-text.ts';
 import { readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { lstat, readdir, readFile, stat } from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { writeOwnedRegularFile } from '../functions/source-cache.ts';
@@ -26,10 +26,12 @@ import { planDataOf } from '../functions/subject.ts';
 import { assertNoLoweredLiterals, isPlanIr, lowerPlanIrRecord, type PlanReviewFlag } from '../functions/plan-ir.ts';
 import { isRecord, parseCliOptions, readObjectByRef } from '../functions/text.ts';
 import { parsedPlanFile } from './submit-plans.ts';
-import { resolveRun } from './workspace-path.ts';
+import { resolveCwdRoots, resolveExistingFileInsideCwd, resolveRun } from './workspace-path.ts';
 import { LATE_FILE, readLateFile, recompositionRecordOf, type RunLate } from '../functions/late.ts';
 import { fidelityScope, fidelityBrief, fidelityJudgmentProblems, isFidelityBrief, unknownAuthorStepRefs } from '../functions/fidelity.ts';
-import { findRepeatedDeviceRejection, repeatedRejectionReason, type PriorDeviceRejection } from '../functions/rework-history.ts';
+import { commandLevels, extractPriorDeviceRejections, findRepeatedDeviceRejection, repeatedRejectionReason, type CallTarget, type PriorDeviceRejection } from '../functions/rework-history.ts';
+import { checkReturnsFormat } from '../functions/returns-format.ts';
+import { SCOPES } from '../functions/compile-schedule.ts';
 import type {Verdict} from '../../../../contracts/generated/vocabulary.ts';
 
 const OPTIONS: Record<string, boolean> = { file: true, brief: false, run: false };
@@ -100,10 +102,40 @@ export function readyPlansBeside(file: string): Array<{ path: string; text: stri
   return found;
 }
 
-export async function priorRejectionsBeside(file: string, parsedItem: string | null): Promise<PriorDeviceRejection[]> {
+/** Recover the calls of a rejection written before 50f2408a6a from its own case's kept plan and device returns.
+ * Both the writer's self-check and the pipeline use this reader. An unreadable round keeps the original command-only comparison. */
+export async function recoverPriorRejectionCalls(recorded: readonly PriorDeviceRejection[], prior: readonly Record<string, unknown>[],
+  caseIds: ReadonlySet<string>, planIndex: string, root = process.cwd()): Promise<PriorDeviceRejection[]> {
+  if (recorded.every(row => row.sent_through) || !/^\d+$/.test(planIndex)) return [...recorded];
+  const cwd = resolveCwdRoots(root), again: PriorDeviceRejection[] = [];
+  for (const [at, row] of prior.entries()) {
+    if (typeof row.plans !== 'string' || typeof row.returns !== 'string') continue;
+    try {
+      const plan = resolveExistingFileInsideCwd(cwd, join(row.plans, planIndex + '.json'), '--prior-plans').canonical;
+      const returned = resolveExistingFileInsideCwd(cwd, join(row.returns, 'index.json'), '--prior-returns').canonical;
+      const returnsIndex: unknown = JSON.parse(await readFile(returned, 'utf8'));
+      checkReturnsFormat(returnsIndex, returned);
+      again.push(...extractPriorDeviceRejections({ returnsIndex, caseIds, priorPlanRaw: JSON.parse(await readFile(plan, 'utf8')), round: at + 1 }));
+    } catch { /* No recovered call without the round's own files. */ }
+  }
+  return recorded.map(row => {
+    if (row.sent_through) return row;
+    const calls = new Map<string, CallTarget>();
+    for (const same of again) if (same.source === row.source && same.normalized_command === row.normalized_command)
+      for (const call of same.sent_through ?? []) calls.set(`${call.object}\u0000${call.method}`, call);
+    return calls.size ? { ...row, sent_through: [...calls.values()] } : row;
+  });
+}
+
+export async function priorRejectionsBeside(file: string, parsedItem: string | null, runDir?: string): Promise<PriorDeviceRejection[]> {
   const planDir = dirname(resolve(file)), caseDir = dirname(planDir), casesDir = dirname(caseDir);
   if (basename(planDir) !== 'plan' || basename(casesDir) !== 'cases') return [];
-  const caseK = basename(caseDir), pipelinePath = join(dirname(casesDir), 'pipeline.json');
+  const caseK = basename(caseDir), root = realpathSync(dirname(casesDir));
+  // A later scope's writers still write under the shared cases/<k>/plan. Its frozen run directory tells which scope
+  // holds that case's state; the first scope's pipeline must not supply or omit the prior rejections of the later case.
+  const parts = runDir === undefined ? [] : relative(root, realpathSync(runDir)).split('/');
+  const scope = parts[0] === SCOPES && /^[1-9][0-9]*$/.test(parts[1] ?? '') && Number(parts[1]) >= 2 ? join(SCOPES, parts[1]!) : '';
+  const pipelinePath = join(root, scope, 'pipeline.json');
   const info = await lstat(pipelinePath).catch(() => null);
   if (!info?.isFile() || info.isSymbolicLink()) return [];
   let state: unknown;
@@ -126,6 +158,8 @@ export async function priorRejectionsBeside(file: string, parsedItem: string | n
     if (typeof r.round !== 'number' || typeof r.command !== 'string' || typeof r.normalized_command !== 'string' || typeof r.device_reply !== 'string') continue;
     if (r.source !== 'syntax_rejected' && r.source !== 'execution_refused') continue;
     const refs = Array.isArray(r.author_step_refs) ? r.author_step_refs.filter((v): v is string => typeof v === 'string') : [];
+    const calls = Array.isArray(r.sent_through) && r.sent_through.length > 0 && r.sent_through.every(call => isRecord(call) && typeof call.object === 'string' && call.object !== '' && typeof call.method === 'string' && call.method !== '')
+      ? r.sent_through.map(call => ({ object: call.object as string, method: call.method as string })) : undefined;
     const priorSetup = Array.isArray(r.prior_setup) && r.prior_setup.every((seq) => Array.isArray(seq) && seq.every((s) => typeof s === 'string'))
       ? (r.prior_setup as string[][])
       : undefined;
@@ -137,10 +171,13 @@ export async function priorRejectionsBeside(file: string, parsedItem: string | n
       device_reply: r.device_reply,
       author_step_refs: refs,
       ...(r.echo_cut === true ? { echo_cut: true as const } : {}),
+      ...(calls ? { sent_through: calls } : {}),
       ...(priorSetup ? { prior_setup: priorSetup } : {}),
     });
   }
-  return out;
+  const planIndex = isRecord(target.plan) && typeof target.plan.index === 'string' ? target.plan.index : '';
+  const caseIds = new Set([target.autoid, isRecord(target.plan) ? target.plan.item : null, isRecord(target.recompose) ? target.recompose.item : null].filter((value): value is string => typeof value === 'string' && value !== ''));
+  return recoverPriorRejectionCalls(out, prior, caseIds, planIndex, root);
 }
 
 // Automatic cleanup appends CONFIG blocks with ids derived from the source block ids. The inverse rules can skip
@@ -274,7 +311,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
         code: 'repeated_device_rejection',
         verdict: 'fail',
         pointer: checked.ok && checked.slots.blocks.length > 0 ? '/slots/plan/0/data/blocks' : '/slots/plan/0/data/steps',
-        message: repeatedRejectionReason(hit, []),
+        message: repeatedRejectionReason(hit, catalog ? commandLevels(catalog, hit.normalized_command) : []),
       });
     }
   }
@@ -475,7 +512,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
           });
           continue;
         }
-        const itemPrior = await priorRejectionsBeside(fullPath, isRecord(parsed) && typeof parsed.item === 'string' && parsed.item.trim() ? parsed.item.trim() : null);
+        const itemPrior = await priorRejectionsBeside(fullPath, isRecord(parsed) && typeof parsed.item === 'string' && parsed.item.trim() ? parsed.item.trim() : null, frozen?.directory.lexical);
         const res = checkPlanObject(name, parsed, run, catalog, late, [], objects, itemPrior);
         if (res.item) {
           const earlier = seenItems.get(res.item);
@@ -610,7 +647,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
 
     const ready = readyPlansBeside(args.file);
     const parsedItem = isRecord(parsed) && typeof parsed.item === 'string' && parsed.item.trim() ? parsed.item.trim() : null;
-    const priorRejections = await priorRejectionsBeside(args.file, parsedItem);
+    const priorRejections = await priorRejectionsBeside(args.file, parsedItem, frozen?.directory.lexical);
     let cachePath: string | null = null, cacheKey: string | null = null;
     if (frozen !== undefined && runBytes !== undefined) {
       const kDir = join(frozen.directory.lexical, 'knowledge');

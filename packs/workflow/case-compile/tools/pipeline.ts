@@ -23,13 +23,13 @@ import { batchOfCase, batchRunsPath, readBatchRuns, readOpeningBatchRuns, writeB
 import { openBatchRunsToFile } from '../functions/open-batch.ts';
 import { carryPlansRun } from '../functions/carry-plans.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
-import { commandLevels, extractPriorDeviceRejections, findRepeatedDeviceRejection, rejectedAdaptations, repeatedRejectionNote, repeatedRejectionReason, type CallTarget, type PriorDeviceRejection } from '../functions/rework-history.ts';
+import { commandLevels, extractPriorDeviceRejections, findRepeatedDeviceRejection, rejectedAdaptations, repeatedRejectionNote, repeatedRejectionReason, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { reworkConflicts } from '../functions/rework-conflicts.ts';
 import { readOwnedRegularFile } from '../functions/source-cache.ts';
 import { policyOf } from '../functions/authoring-brief.ts';
 import { readBriefCommands } from './authoring-brief.ts';
 import { writeTaskBrief } from './task-brief.ts';
-import { checkPlanObject, downloadedTree, frozenConfig, loadRunObjects, priorRejectionsBeside, runCheckPlan } from './check-plan.ts';
+import { checkPlanObject, downloadedTree, frozenConfig, loadRunObjects, priorRejectionsBeside, recoverPriorRejectionCalls, runCheckPlan } from './check-plan.ts';
 import { formatUnmatchedClaim, unmatchedClaimDetail, type UnmatchedClaimDetail } from '../functions/managed-sessions.ts';
 import { readLateFile, recompositionRecordOf } from '../functions/late.ts';
 import { resolveCwdRoots, resolveInsideCwd, resolveRun } from './workspace-path.ts';
@@ -361,7 +361,7 @@ async function keepDraft(state: PipelineState, c: CaseState): Promise<string | u
   if (items.length !== 1 || autoidOf(items[0]!) !== c.autoid) return;
   const dir = frozen.directory.canonical;
   const tree = await downloadedTree(dir, run), late = readLateFile(dir, state.plan_run), objects = await loadRunObjects(dir, run);
-  const prior = await priorRejectionsBeside(path, c.plan.item);
+  const prior = await priorRejectionsBeside(path, c.plan.item, dir);
   try {
     const checked = checkPlanObject(path, plan, run, tree, late, [], objects, prior);
     if (!checked.ok || !checked.structure_ok || !checked.authority_checked) return;
@@ -865,20 +865,10 @@ async function toWriter(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'
  * it now, so that a compile under way is judged by the rule of one begun now. What cannot be read stays as recorded and is compared by its command alone.
  */
 async function rejectionsWithCalls(c: CaseState): Promise<PriorDeviceRejection[]> {
-  const recorded = c.prior_rejections ?? [];
-  if (recorded.every((r) => r.sent_through)) return recorded;
-  const caseIds = new Set([c.autoid, c.plan.item, c.recompose.item].filter(Boolean)), again: PriorDeviceRejection[] = [];
-  for (const [at, p] of (c.prior ?? []).entries()) {
-    const ran = (await deviceRows(p.returns).catch(() => null))?.get(c.autoid), plan = await readJson(join(p.plans, `${c.plan.index}.json`)).catch(() => null);
-    if (ran && plan) again.push(...extractPriorDeviceRejections({ returnsIndex: ran.index, caseIds, priorPlanRaw: plan, round: at + 1 }));
-  }
-  return recorded.map((r) => {
-    if (r.sent_through) return r;
-    const calls = new Map<string, CallTarget>();
-    for (const same of again) if (same.source === r.source && same.normalized_command === r.normalized_command) for (const call of same.sent_through ?? []) calls.set(`${call.object}\u0000${call.method}`, call);
-    return calls.size ? { ...r, sent_through: [...calls.values()] } : r;
-  });
+  return recoverPriorRejectionCalls(c.prior_rejections ?? [], c.prior ?? [],
+    new Set([c.autoid, c.plan.item, c.recompose.item].filter(Boolean)), c.plan.index);
 }
+
 /** The levels the locked command tree of the plan run gives a command; none where the run keeps no tree or does not know the command. */
 async function treeLevels(planDir: string, command: string): Promise<string[]> {
   try {
