@@ -52,7 +52,7 @@ describe('the pack files', () => {
     const checks = ChecksFile.parse(json('checks.json')).checks;
     assert.deepEqual(checks, [{ id: 'bed', title: '测试环境结论复核', function: { module: 'functions/check-bed.ts' }, applies: 'run', subject: { module: 'functions/subject.ts' }, judges: 'subject', tier: 'advisory' }]);
     assert.deepEqual(SlotsFile.parse(json('slots.schema.json')), { schema: 'slots@1', item: {}, run: {} });
-    assert.ok(/\p{Script=Han}/u.test(text('SKILL.md')) && text('SKILL.md').includes('Hub 记录里空闲（未排除本地操作）'), 'the qualifier is in the procedure');
+    assert.ok(text('SKILL.md').includes('Hub 记录里空闲（未排除本地操作）'), 'the qualifier is in the procedure');
   });
 
   it('has positive and negative samples of the bed check, all in the publish-check shapes and passing the check', async () => {

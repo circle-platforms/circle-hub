@@ -3,35 +3,35 @@ name: knowledge-contribution
 description: Contribute locally confirmed observations, procedures, pitfalls, relations, or applicability claims to the Hub knowledge layer so Hub can verify verbatim quotations and tree placement against the locked root without altering originals or roots. Triggers on Chinese phrases like “知识回注”, “把观察和步骤回注到知识库”, “提交常见误区到知识层”, or “补充知识条目和适用条件”.
 ---
 
-# 知识回注
+# Contribute a checked reading
 
-只在客户端整合 skill 已决定把本地解读作为事实回注时使用。候选留在客户端一侧，本包不接候选，也不调用模型。
+Use this only after the client has decided to contribute a local reading as a fact. Candidates stay on the client. This pack does not accept a candidate and does not call a model.
 
-喂入是自动的：凡在运行里经 Hub 读到的用例、缺陷、构建、规格都由程序按来源 schema 填进喂入层，不是客户端的动作；客户端只经回注补程序填不了的语义（分类、关系、适用条件、更正、版本声明），每条带逐字引文。运行中不问人：缺事实按具名请求补证或把该条标为 skipped，不向人提问。结构契约随包下发（tables/knowledge-structure.json），get_nodes 根路径也返回它；喂入层不改树、不进根摘要。
+The feed is automatic. Cases, defects, builds and specifications read through the Hub are filled by the program from the source schema. The client contributes only the semantics the program cannot fill (a class, a relation, an applicability condition, a correction, a version declaration), each with a verbatim quotation. Do not ask a person during the run. A missing fact is a named request for evidence, or that item is skipped. The structure contract ships with the pack (tables/knowledge-structure.json) and is also at the get_nodes root. The feed does not change the tree and does not enter the root digest.
 
-1. 用 JSON 清单标识本次工作，items 各带 id、title。上传清单，按 examples/start-run.json 开独立运行；在 start_run 顶层写已确认的 product，并按目标范围写 version 或 build（已知构建时明确写 build），不写进 parameters。检查回执里的 product、build 和 root 与目标一致；目标或根缺失时记未知，向来源维护者补齐目标后再开运行，不猜测。非管理员产品读者从 get_nodes 复制 tree:<root><path>[@entry] 引用，不绑定 originals；根原件只允许管理员读取。管理员确有可读 src: 原文时才另行绑定 originals，所有引用仍受锁定根约束。
-2. 每项只交一条 contribution，code 使用分类、归位提议、声明、关系、版本声明对应的生成词表值；text 写整合后的陈述，data 按 examples/submit-result.json 带 root、path、source。版本声明（version_declaration）是人对某对象版本线的声明：object 引用、line、以及支撑它的来源结构逐字引文；Hub 记声明人和运行，来源结构绑定仍优先展示。
-3. source 的 reference 必须读得到，quote 逐字引原文。非管理员继续使用 get_nodes 返回的 tree:<root><path>[@entry]，不绑定 originals；不要尝试用根的 src: 原件绕过权限。只收锁定根里已有的、可追溯 Hub 原件；不要把清单或会话当作知识根据。只有会话说法须负责人署名，本版没有署名通道。
-4. 关系另外带 relation.kind 和 relation.other（同样是 reference、quote）。same_subject 仅表示同一议题，不表示内容等价；contradicts 记录矛盾关系；covers 记录覆盖关系（如构建覆盖缺陷）。三者都不修改任一方。矛盾和覆盖在视图里单列，不进版本差。
-5. 不提交来源类型、依据等级、适用条件或置信分数。Hub 从实际来源检查并保留，不接受模型提升等级或扩展适用范围。
-6. 检查回执的回注条数、记录引用和未入层原因。结构、引用、引文边界错误按说明修正并回读来源后重新提交。待署名、未入根、个人来源、血缘缺失等只影响该条：补齐事实；当前不能补齐就把本条标为 skipped 并写明原因，提交其余条目。不能以未知结束这项工作，也不能把未入层算成已经回注。
-7. 陈述和两端引文不带明文凭据；扫描未通过时清理文字，凭据留在客户端本地。关系双方须是两个不同的原文片段。记录转述不能替代原文；改用锁定根中的 src: 或 tree:。同摘要重新提交只取原回执，修正内容或更新 notes 后才会重新核验。
+1. Identify the work with a JSON list, each item having id and title. Upload it and open a separate run as examples/start-run.json. Write the confirmed product at the top level of start_run, and write version or build for the target range (write build when the build is known). Do not put them in parameters. Check product, build and root on the receipt against the target. When the target or the root is missing, record unknown, ask the source maintainer to fill the target, and open the run again. Do not guess. A non-administrator copies `tree:<root><path>[@entry]` from get_nodes and does not bind originals. Only an administrator may read the root original. Bind originals only when that administrator can read the `src:` text. Every reference stays inside the locked root.
+2. Each item submits one contribution. code is the generated vocabulary value for the class, the placement proposal, the assertion, the relation or the version declaration. text is the integrated statement. data carries root, path and source as in examples/submit-result.json. A version_declaration is a person's statement of an object's line: object reference, line, and a verbatim quotation of the source structure that supports it. The Hub records who declared it and the run. The bound source structure is still what is shown first.
+3. source.reference must be readable, and quote is verbatim. A non-administrator keeps using the tree: reference from get_nodes and does not bind originals. Do not use the root `src:` to get around a permission. Accept only what is already in the locked root and traces to a Hub original. Do not treat the list or the session as a ground. A session-only statement needs a responsible signature. This version has no signature channel.
+4. A relation also has relation.kind and relation.other (reference and quote). same_subject is the same topic, not the same content. contradicts records a contradiction. covers records coverage, such as a build covering a defect. None of the three changes either side. Contradictions and coverage are listed apart and stay out of the version diff.
+5. Do not submit a source type, a basis rank, an applicability condition or a confidence score. The Hub checks them from the actual source and keeps them. It does not accept a model raising the rank or widening the scope.
+6. Read the receipt: how many contributions, the record references, and why one did not enter. Fix a structure, reference or quotation-boundary error and reread the source before submitting again. A waiting signature, a row that did not enter the root, a personal source, or a missing lineage affects only that row. Fill the fact. If it cannot be filled now, mark that item skipped and say why, and submit the others. Do not end the work as unknown, and do not count a row that did not enter as contributed.
+7. The statement and both quotations carry no plaintext credential. When the scan fails, clean the text. The credential stays on the client. The two sides of a relation are two different fragments. A paraphrase does not replace the original. Use `src:` or `tree:` in the locked root. Resubmitting the same digest returns the original receipt. A changed body or updated notes is checked again.
 
-## 操作记录
+## Operation records
 
-整合 skill 提交客户端做过的事时仍用本包，不要新开通道。
+An integration skill still uses this pack to submit what the client did. Do not open another channel.
 
-1. 工具后钩子先把原始输出上传为原件，出处必须是 `client_captured`。不要把会话里人的说法、模型转述或连接器读到的原文改标成这个出处。
-2. 回注条目的 `code` 用 `assertion`。`text` 写这件事。`data.feeding` 选一种：`fed-observation@1` 写 `action` 和 `result` 引文；`fed-procedure@1` 写 `goal` 和带引文的 `steps`；`fed-pitfall@1` 写 `phenomenon`、`suggestion` 和引文。`source` 指向同一份上传原件。
-3. 引文逐字复制上传原件，选择器用 `src:<摘要>/text@1/l/1` 这种带解析器的引用。改一个字会被拒绝。
-4. 不要填写版本、构建、对象摘要、上传者、运行号、时间或租约。Hub 只从本次运行锁定的构建，或预订测试环境时在设备上看到的在装构建取值（清单里写的在装构建不用）；没有就记未声明。提交里自己写版本会被拒绝。可选 `device` 取自测试环境清单，`bed` 与采集清单 `targets.bed` / `bed_id` 对齐，二者只是声明。运行或它接续的预订冻结了清单时，Hub 按清单检查二者：只有一个测试环境含该设备时补上 `bed`，同名设备在几个测试环境里就要写明 `bed`。记录只写设备和测试环境，不写租约；预订、租约和释放归 test-bed 包。device/bed 只收字符串，不能含当前 Hub 令牌或其他凭据形状。
-5. 和已有条目矛盾时用 `contradicts` 记下双方，不要判哪边为真。需要撤回时由管理员追加撤回，不要改旧记录。
-6. 这三类对产品读者可见，但读不到原件的人看不到条目。它们的等级按决定 73 是声明，不拿去当核验、评分或放行的证据。
+1. The after-tool hook uploads the raw output as an original. The origin must be `client_captured`. Do not relabel a person's words, a model paraphrase, or a connector's original as that origin.
+2. The contribution `code` is `assertion`. `text` states what was done. `data.feeding` is one of: `fed-observation@1` with `action` and a `result` quotation; `fed-procedure@1` with `goal` and quoted `steps`; `fed-pitfall@1` with `phenomenon`, `suggestion` and a quotation. `source` points at that same upload.
+3. Copy the quotation from the uploaded original. The selector is a reference such as `src:<摘要>/text@1/l/1`. One changed character is refused.
+4. Do not fill version, build, object digest, uploader, run id, time or lease. The Hub takes the build this run locked, or the build seen on the device when the automated test environment was booked. The build written in the list is not used. If there is none, it records the version as undeclared. A version written in the submission is refused. Optional `device` comes from the environment list. `bed` lines up with `targets.bed` / `bed_id`. Both are declarations only. When the run, or the booking it continues, froze the list, the Hub checks them against that list. If only one environment contains the device, it fills `bed`. The same device name in several environments must name `bed`. The record names the device and the environment, not the lease. Booking, lease and release belong to test-bed. device and bed are strings and must not contain the current Hub token or another credential shape.
+5. A contradiction with an existing entry is recorded with `contradicts`. Do not decide which side is true. A withdrawal is an administrator's later record. Do not change the old record.
+6. These three are visible to a product reader, and a person who cannot read the original does not see the entry. By decision 73 their rank is a declaration. Do not use them as evidence for a check, a score or a release.
 
-客户端实现位于 `tools/operation-capture`，安装说明见其 SKILL.md。必须先由用户为本会话开启共享；未加载 skill 或未开启时不采集。独立令牌文件权限为 0600，不能使用模型自报的出处或版本代替。客户端目前只支持 macOS 和 Linux。
+The client implementation is `tools/operation-capture`. Its SKILL.md says how to install it. The user must turn sharing on for this session. Do not capture when the skill is not loaded or sharing is off. The separate token file is mode 0600. Do not replace the origin or the version with what the model reports. The client supports macOS and Linux.
 
-回注入层不改树、不改根摘要。原文和关系只提供可追溯根据，Hub 的确定性核验不证明整合陈述的语义为真。
+A contribution does not change the tree or the root digest. The original and the relation are a traceable ground. The Hub's check does not prove the integrated statement true.
 
-归位提议可以用客户端的 jev skill 做；Hub 只核路径和引文，不看概率。skill 在 tools/jev，由客户端装进 skill 目录后使用（通用安装根 ~/.agents/skills/），密钥只在客户端一侧。
+A placement proposal may use the client jev skill. The Hub checks the path and the quotation, not the probability. The skill is tools/jev, installed by the client (the shared install root is ~/.agents/skills/). The key stays on the client.
 
-适用条件只交 applicability_claim 的生成结构。value 严格取冻结闭集/数值声明，逐字引用原条件和章节路径；期望身份的 span 是原始字节位置。author 声明与模型判断分别展示，不改写生产器值，不把 null 当无条件。回注受理仅说明引用、路径、闭集及身份成立，语义仍为判断；冲突留给独立复核。缺原件/原包/闭集时按具名请求补证，不能用现值替换冻结版本。
+An applicability condition is only the generated applicability_claim shape. value is taken strictly from the frozen closed set or numeric declaration, with a verbatim quotation of the condition and the section path. The expected identity's span is the original byte position. An author declaration and a model judgment are shown separately. Do not rewrite a producer value, and do not treat null as unconditional. Acceptance means the reference, the path, the closed set and the identity hold. The meaning remains a judgment. A conflict is left to an independent check. A missing original, pack or closed set is a named request for evidence. Do not replace a frozen version with the current value.

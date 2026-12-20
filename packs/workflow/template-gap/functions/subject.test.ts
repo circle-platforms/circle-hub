@@ -56,7 +56,7 @@ describe('coverageSubject', () => {
         const item = itemOf(variant, { external: 'agile:mindmap:900001' }, { skipped });
         const bound = bind(variant, { external: 'agile:mindmap:900001' });
         const [outcome] = coverageCheck({ subject: { item: item.id, document: item.fields.document, location: LOCATION, case_rule: item.fields.case_rule, scope_complete: item.fields.scope_complete, skipped, source: { sha256: bound.sha256, model: bound.model } } });
-        // 还有未分类用例时不判缺类别，检查是未知。分类完成才按 missing 支持或反驳。
+        // While some cases are unclassified, a missing category is not judged. The check is unknown. Only after classification does missing support or refute.
         const want = item.fields.classification_status !== 'classified' || item.fields.scope_complete !== true ? 'inconc' : item.fields.missing.length === 0 ? 'pass' : 'fail';
         assert.equal(outcome.verdict, want, `variant ${n}`);
         if (want === 'fail') assert.deepEqual(outcome.data?.missing, item.fields.missing, `variant ${n}`);
@@ -66,7 +66,7 @@ describe('coverageSubject', () => {
     // README deviation 5), so only Functional is shown (along with the untagged candidate case which shows no category).
     const last = projectDocuments(projectionInput([bind(withoutCategory(doc, 'compatibility'))]));
     assert.ok(!('error' in last));
-    // 剩下的节点没有 category_ids，整份未分类，missing 是空的，不把其余 23 类记成缺口。
+    // The remaining nodes have no category_ids. The whole document is unclassified, missing is empty, and the other 23 categories are not recorded as gaps.
     assert.deepEqual([last.items[0].fields.caseCount, last.items[0].fields.missing], [2, []]);
   });
 

@@ -8,8 +8,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "572cd51dfee1c82b772b824252efe7fe1bebbafa575a9f926f408d68d082cec8",
-      "size": 11120
+      "sha256": "6860ea0826eb5eef8c99a2ba0f93b3bdd7f395cf3e3a199b8b866bbbd26e05bd",
+      "size": 8244
     },
     {
       "path": "checks.json",
@@ -188,8 +188,8 @@
     },
     {
       "path": "slots.schema.json",
-      "sha256": "260f5e2d07750f85727b2a16ad697f3a7ad87cad1b76afb618569cdcf809151b",
-      "size": 3035
+      "sha256": "ead3d791e280326fa3981d7be4bf7d340dff9792f84dd19a0615a01a9d092ee7",
+      "size": 3161
     },
     {
       "path": "tables/case-structure-rules.json",

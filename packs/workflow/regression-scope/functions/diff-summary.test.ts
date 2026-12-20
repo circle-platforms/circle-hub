@@ -1,6 +1,6 @@
-// 命令差总结：uncovered_changes 检查先给出一条事实结论，按路径列出整个命令差（变更种类、后一构建用例数；删除的路径
-// 注明不进范围），依据是影响视图。条目再多、被截掉多少，这条跨条目结论都排在条目前面看得到：合成 30 条变更路径、
-// 2,000 个用例时列全 30 条，单条不超过 6,000 个字符；超过 200 条路径时写“另有 M 条”，完整的表在运行级详情里。
+// Command-diff summary: the uncovered_changes check states one fact first and lists the whole command diff by path (kind of change, case count on the next build; a deleted path
+// is marked out of scope), grounded on the impact view. However many items are cut off, that cross-item conclusion stays visible ahead of them: a synthetic 30 changed paths
+// and 2,000 cases still lists all 30, and one line stays within 6,000 characters. Past 200 paths it says how many more there are. The full table is in the run-level detail.
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { checkOutcomes } from './check.ts';
@@ -24,18 +24,18 @@ interface SummaryOutcome {
   data?: { [key: string]: unknown };
 }
 
-/** 经投影和主体搭建走一遍，取 uncovered_changes 的第一条结论（命令差总结）。 */
+/** Project and build the subject, then take the first uncovered_changes outcome (the command-diff summary). */
 function summarize(model: unknown, parameters: unknown = {}): { summary: SummaryOutcome; outcomes: SummaryOutcome[]; projected: { [key: string]: unknown } } {
   const projected = projectItems(input(model, parameters)) as { items: unknown[]; groups: unknown[] };
   const subject = buildSubject({ items: projected.items, context: { groups: projected.groups } });
   const outcomes = checkOutcomes('uncovered_changes', subject) as SummaryOutcome[];
   const summary = outcomes[0];
   assert.equal(summary.verdict, 'pass', JSON.stringify(outcomes));
-  assert.equal(summary.item, undefined, '命令差总结是跨条目结论');
+  assert.equal(summary.item, undefined, 'the command-diff summary is a cross-item conclusion');
   return { summary, outcomes, projected };
 }
 
-/** 合成 paths 条变更路径（新增、修改、删除轮着来），每条未被删除的路径挂 pathCases 个后一构建用例。 */
+/** Build `paths` changed paths (added, modified, deleted in turn). Each path that was not deleted carries `pathCases` cases from the next build. */
 function diffView(paths: number, pathCases: number, priorityOf: (n: number) => number = () => 1) {
   const changes = [];
   let n = 0;
@@ -56,7 +56,7 @@ function diffView(paths: number, pathCases: number, priorityOf: (n: number) => n
 
 describe('命令差总结（跨条目结论）', () => {
   it('30 条变更路径、2,000 个用例：列全 30 条，单条在 6,000 个字符以内', () => {
-    // 30 条路径：新增、修改各 10 条（各 67 个用例，共 2,010 个），删除 10 条。
+    // 30 paths: 10 added and 10 modified (67 cases each, 2,010 in all) and 10 deleted.
     const { summary } = summarize(diffView(30, 67));
     assert.ok(summary.statement.startsWith('命令差共 30 条（路径、变更种类、后一构建用例数）：'), summary.statement.slice(0, 120));
     const lines = summary.statement.split('\n').slice(1);
@@ -75,7 +75,7 @@ describe('命令差总结（跨条目结论）', () => {
   });
 
   it('用例数取自运行级详情，不受优先级筛选影响', () => {
-    // 只有一半用例是优先级 1，筛选后条目减半，总结里的用例数照旧。
+    // Only half the cases are priority 1. After the filter the items are halved. The case count in the summary stays as it was.
     const { summary, projected } = summarize(diffView(3, 4, (n) => (n % 2 === 0 ? 1 : 2)), { priorities: [1] });
     const items = projected.items as unknown[];
     assert.equal(items.length, 4, '筛选后只剩优先级 1 的用例');
@@ -101,7 +101,7 @@ describe('命令差总结（跨条目结论）', () => {
   });
 
   it('31 条真实形状的路径：每条陈述不超过 1,400 个字符，所有路径按序都在', () => {
-    // 照真实形状：31 条变更路径，路径长 30 到 50 个字符（新增 14、删除 11、修改 6）。
+    // The recorded shape: 31 changed paths, each 30 to 50 characters (14 added, 11 deleted, 6 modified).
     const shapes = [...Array(14).fill('added' as const), ...Array(11).fill('removed' as const), ...Array(6).fill('modified' as const)];
     const changes = shapes.map((change, i) => {
       const tag = `c${String(i).padStart(2, '0')}`;

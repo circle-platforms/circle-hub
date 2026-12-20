@@ -1,7 +1,16 @@
 import { commandTokens } from './generated/skills/command-tools/command-check/grammar.ts';
-import { addressKey } from './manifest.ts';
+import { addressKey, parseInterface } from './manifest.ts';
 
 const WHOLE_URL = /^(https?:\/\/)(\[[^\]]+\]|[^\/?#:]+)(:\d+)?(\/.*)?$/;
+
+/** Address of one command token that is itself address/prefix. The prefix stays on the token; only the address is confirmed. */
+function cidrAddress(token: string): string | null {
+  for (const family of ['ipv4', 'ipv6'] as const) {
+    const parsed = parseInterface(family, token);
+    if (parsed) return parsed.address;
+  }
+  return null;
+}
 
 /** Host of one command token that is itself an http(s) URL. A URL inside a larger token is not a host. */
 function wholeUrlHost(token: string): string | null {
@@ -17,16 +26,32 @@ function wholeUrlHost(token: string): string | null {
   return addressKey(host) ? host : null;
 }
 
-/** Addresses at a confirmed command position. The lexer is the shared command tokenizer; prose is not scanned. */
-export function confirmedAddresses(text: string): string[] {
+/** One command token that is itself an address, a whole URL, or an address/prefix. */
+function addressOfToken(token: string): string | null {
+  const host = wholeUrlHost(token);
+  if (host) return host;
+  if (token.includes('://')) return null;
+  if (addressKey(token)) return token;
+  return cidrAddress(token);
+}
+
+/** Confirmed addresses in token order, one entry per token. An occurrence index selects from this list. */
+export function confirmedAddressList(text: string): string[] {
   const tokens = commandTokens(text);
   if (!tokens) return [];
   const found: string[] = [];
-  const seen = new Set<string>();
   for (const token of tokens) {
-    const host = wholeUrlHost(token.value);
-    const value = host ?? (token.value.includes('://') ? null : addressKey(token.value) ? token.value : null);
-    if (!value) continue;
+    const value = addressOfToken(token.value);
+    if (value && addressKey(value)) found.push(value);
+  }
+  return found;
+}
+
+/** Addresses at a confirmed command position. The lexer is the shared command tokenizer; prose is not scanned. */
+export function confirmedAddresses(text: string): string[] {
+  const found: string[] = [];
+  const seen = new Set<string>();
+  for (const value of confirmedAddressList(text)) {
     const key = addressKey(value);
     if (!key || seen.has(key)) continue;
     seen.add(key);
@@ -60,10 +85,27 @@ function parameterText(data: { steps?: unknown; blocks?: unknown; manual_cleanup
   return typeof cur === 'string' ? cur : null;
 }
 
-/** The rebinding slot names an executable parameter whose confirmed address is `to`. Any other slot is not a use. */
+const OCCURRENCE = /#(\d+)$/;
+
+/** The slot names an executable parameter, whether or not the value there is the recorded address. */
+export function positionalSlot(slot: string): boolean {
+  const parts = slot.replace(OCCURRENCE, '').split('/').filter((part) => part.length > 0);
+  return EXECUTABLE.test(parts.join('/'));
+}
+
+/**
+ * The rebinding slot names an executable parameter whose confirmed address is `to`.
+ * `#n` selects the nth confirmed address in that parameter. A match anywhere else in the plan is not this position.
+ * A slot that does not name a parameter is not a use.
+ */
 export function parameterConfirms(data: { steps?: unknown; blocks?: unknown; manual_cleanup_blocks?: unknown }, slot: string, to: string): boolean {
   const text = parameterText(data, slot);
-  return text !== null && confirmedAddresses(text).some((value) => sameAddress(value, to));
+  if (text === null) return false;
+  const found = confirmedAddressList(text);
+  const nth = OCCURRENCE.exec(slot);
+  if (!nth) return found.some((value) => sameAddress(value, to));
+  const at = Number(nth[1]);
+  return found[at] !== undefined && sameAddress(found[at], to);
 }
 
 export function executableParameterTexts(data: { steps?: unknown; blocks?: unknown }): string[] {

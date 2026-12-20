@@ -3,6 +3,6 @@ name: xml-format
 description: Read and parse ordered XML element trees and command trees into canonical XPath-style selectors, position fragments, and verbatim quotations without assigning business roles. Triggers on Chinese phrases like “解析 XML 元素树”, “提取命令树结构”, or “按选择器定位 XML 片段”.
 ---
 
-# XML 格式读取
+# XML read
 
-提供通用有序 XML 元素树原文结构、XPath 风格规范选择器与位置片段，不承担工作角色判断。由管理员安装；工作包声明依赖并在运行中锁定包摘要。格式不成立返回结构化解析失败，不猜测、不分类正文。
+Gives the original structure of a general ordered XML element tree, XPath-style canonical selectors and position spans. It does not judge a work role. An administrator installs it. A work pack declares the dependency and the run locks the pack digest. A format that does not hold returns a structured parse failure. It does not guess and it does not classify the body.

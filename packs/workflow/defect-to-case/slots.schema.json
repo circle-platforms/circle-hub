@@ -32,7 +32,7 @@
                 },
                 "identity": {
                   "type": "object",
-                  "description": "不要填写。Hub 从命令目录解析 CommandIdentity，并用它的完整路径作去重读取键"
+                  "description": "Do not fill this in. The Hub parses CommandIdentity from the command catalog and uses its full path as the deduplication key."
                 },
                 "note": {
                   "type": "string"
@@ -64,17 +64,17 @@
                   "properties": {
                     "text": {
                       "type": "string",
-                      "description": "修复说明或手册里的逐字原文"
+                      "description": "Verbatim text from the fix note or the manual."
                     },
                     "reference": {
                       "type": "string",
-                      "description": "resolve_reference 给出的 src:摘要/解析器@主版本/片段路径。不要另写 digest、sha256、span 或 byte_span；Hub 据此推出 ExpectedQuoteIdentity"
+                      "description": "The src:digest/parser@major/fragment path that resolve_reference returned. Do not also write digest, sha256, span or byte_span. The Hub derives ExpectedQuoteIdentity from it."
                     }
                   }
                 },
                 "identity": {
                   "type": "object",
-                  "description": "不要填写。Hub 从 quote.reference 和原件字节推出 ExpectedQuoteIdentity"
+                  "description": "Do not fill this in. The Hub derives ExpectedQuoteIdentity from quote.reference and the original bytes."
                 },
                 "after": {
                   "type": "integer",
@@ -85,7 +85,7 @@
           },
           "tags": {
             "type": "array",
-            "description": "旧字段仅保留原文，不作为类型声明；请在 resource 写发布闭集的精确标签"
+            "description": "The old field keeps the original text only. It is not a type declaration. Write the exact tag from the published closed set in resource."
           },
           "resource": {
             "type": "array"
@@ -94,7 +94,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 200,
-            "description": "稳定草稿 id；按结构字段连接，不解析标题或 statement"
+            "description": "A stable draft id. Join it from the structural fields. Do not parse the title or the statement."
           }
         }
       }

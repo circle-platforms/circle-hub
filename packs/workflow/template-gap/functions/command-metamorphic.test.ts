@@ -36,7 +36,7 @@ test('permuting cases and index entries leaves item and conclusion bytes unchang
       copy.fields.case_resources.sort((a, b) => a.case < b.case ? -1 : a.case > b.case ? 1 : 0);
       return JSON.stringify(copy);
     };
-    // visit 和 resource 列表跟着文档顺序。类别、摘要和命令结论不跟着变。
+    // The visit and resource lists follow document order. Categories, the summary and command conclusions do not.
     assert.equal(stable(actual.item), stable(expected.item));
     assert.equal(actual.item.summary, expected.item.summary);
     assert.equal(JSON.stringify(actual.outcomes), JSON.stringify(expected.outcomes));

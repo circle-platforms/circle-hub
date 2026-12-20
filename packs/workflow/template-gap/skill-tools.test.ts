@@ -9,7 +9,7 @@ test('the skill uses available Hub tools and requests the command-tree identity'
   assert.ok(text.includes('start_run'));
   const fields = 'fields=document,node,commands,command_identities,title,path_labels,object,command_tree_root';
   assert.equal(text.split(fields).length - 1, 2);
-  assert.ok(text.includes('投影可能在后台继续'));
+  assert.ok(text.includes('The projection may continue in the background'));
 });
 
 test('the skill says when it applies and names only what the installed packs have: shipped tables, and tools with the options they declare', () => {

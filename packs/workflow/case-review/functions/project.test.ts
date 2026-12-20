@@ -169,7 +169,7 @@ describe('projection of the review fixture (default: caseRule marked)', () => {
   });
 
   it('marks negative cases by the canonical tag and keeps the tags as written', () => {
-    // 反向只认闭集精确原文 negative。Negative、负向不再折成反向，标签原文仍保留。
+    // A negative is only the closed-set text negative. Negative and 负向 are not folded into it. The tag text is kept.
     assert.deepEqual(
       items.filter((item) => item.fields.negative).map((item) => item.fields.title),
       [
@@ -576,7 +576,7 @@ describe('identity, location and hostile structure', () => {
     assert.equal(fields.expected.length, LIMITS.maxList);
     assert.equal(fields.expectedCount, 300);
     assert.equal(fields.tags.length, LIMITS.maxList);
-    // T0 这类标签不在闭集里，负向未声明，是 null，不是 false。
+    // A label such as T0 is not in the closed set. Negative is undeclared, so the value is null, not false.
     assert.equal(fields.negative, null);
     assert.ok(out.items[0].label.length <= LIMITS.maxLabel);
     const codes = out.warnings.map((warning) => warning.code);

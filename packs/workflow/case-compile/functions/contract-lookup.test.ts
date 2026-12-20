@@ -388,7 +388,7 @@ test('a plan member lists the fields of what it holds as a kind does, and the cl
 });
 
 test('a frozen run without the block schema is refused with what is missing and what to do', () => {
-  refused(() => lookupBlock(blockSource({ schema: { type: 'object' } }), 'CONFIG'), (error) => /plan/.test(error.fact) && /重新下载/.test(error.next_action));
+  refused(() => lookupBlock(blockSource({ schema: { type: 'object' } }), 'CONFIG'), (error) => /plan/.test(error.fact) && /Download/.test(error.next_action));
   for (const bad of ['', 'CAP TURE', 'a.b', "x'y"]) refused(() => lookupBlock(blockSource(), bad), () => true, JSON.stringify(bad));
 });
 

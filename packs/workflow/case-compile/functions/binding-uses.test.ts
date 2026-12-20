@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { parameterConfirms } from './address-position.ts';
 import { planDisclosuresOf } from './delivery.ts';
 import { lowerPlanIrRecord } from './plan-ir.ts';
 import { authoredCaseTexts } from './subject.ts';
@@ -213,4 +214,80 @@ test('a URL host change is reported only where that position shows it', () => {
   const proseDisclosure = planDisclosuresOf({ items: [prose] }, 'syn');
   assert.deepEqual(proseDisclosure.replacements, []);
   assert.deepEqual(proseDisclosure.claims, [{ case: A, bed: '192.0.2.90' }]);
+});
+
+test('a positional rebinding is confirmed only at the parameter occurrence it names', () => {
+  const action = command(A, true);
+  const server = { role: 'backend_server', family: 'ipv4', author_case_literal: A };
+  const host = world(action, true, true);
+  const lowered = lowerPlanIrRecord(plan([command('${addr:server}', true)], { server }), { run: host.run, item: frozenItem(host.run), catalog: host.catalog, objects: host.objects });
+  assert.equal(lowered.ok, true, JSON.stringify(lowered));
+  if (!lowered.ok) return;
+  type Row = { slot: string; from: string; to: string; source_of_value?: string };
+  type Item = { slots: { plan: Array<{ data: { steps: Array<{ args: string[] }>; recomposition: { rebindings: Row[] } } }> } };
+  const positive = structuredClone(lowered.value) as unknown as Item;
+  const data = positive.slots.plan[0]!.data;
+  assert.equal(data.steps[0]!.args[0], command('192.0.2.90', true));
+  assert.equal(data.recomposition.rebindings.find((row) => row.to === '192.0.2.90')?.slot, '/steps/0/args/0#0');
+  const applied = (item: Item) => planDisclosuresOf({ items: [item] }, 'syn').replacements;
+  const hasBed = (rows: Array<{ bed: string }>, bed: string) => rows.some((row) => row.bed === bed);
+  assert.deepEqual(applied(positive), [{ case: A, bed: '192.0.2.90' }]);
+  assert.equal(checkPlanObject('located.json', positive, host.run, host.catalog, null, [], host.objects).ok, true);
+  const legacy = structuredClone(positive);
+  legacy.slots.plan[0]!.data.recomposition.rebindings.push({ slot: A, from: A, to: '192.0.2.90', source_of_value: 'backend_server' });
+  assert.equal(checkPlanObject('legacy-slot.json', legacy, host.run, host.catalog, null, [], host.objects).ok, true);
+
+  const coordinate = (line: string, index: number) => {
+    const lowered = lowerPlanIrRecord(plan([`show demo peer ${line}`], { server }), { run: host.run, item: frozenItem(host.run), catalog: host.catalog, objects: host.objects });
+    assert.equal(lowered.ok, true, JSON.stringify(lowered));
+    if (!lowered.ok) return;
+    const item = structuredClone(lowered.value) as unknown as Item;
+    const body = item.slots.plan[0]!.data;
+    const slot = `/steps/0/args/0#${index}`;
+    assert.equal(body.recomposition.rebindings.find((row) => row.to === '192.0.2.90')?.slot, slot, line);
+    assert.equal(parameterConfirms(body, slot, '192.0.2.90'), true, line);
+    assert.equal(hasBed(applied(item), '192.0.2.90'), true, line);
+    const checked = checkPlanObject('coordinate.json', item, host.run, host.catalog, null, [], host.objects);
+    assert.equal(codes(checked).includes('case-compile.replacement_invalid'), false, JSON.stringify(checked.problems));
+    const moved = structuredClone(item);
+    const named = moved.slots.plan[0]!.data.recomposition.rebindings.find((row) => row.to === '192.0.2.90');
+    assert.ok(named);
+    named.slot = `/steps/0/args/0#${index === 0 ? 1 : index - 1}`;
+    assert.equal(parameterConfirms(moved.slots.plan[0]!.data, named.slot, '192.0.2.90'), false, line);
+    assert.equal(hasBed(applied(moved), '192.0.2.90'), false, line);
+    if (index > 0) {
+      const swapped = structuredClone(item);
+      const arg = swapped.slots.plan[0]!.data.steps[0]!.args[0] ?? '';
+      swapped.slots.plan[0]!.data.steps[0]!.args[0] = arg.replace('192.0.2.205', '\0').replace('192.0.2.90', '192.0.2.205').replace('\0', '192.0.2.90');
+      assert.equal(parameterConfirms(swapped.slots.plan[0]!.data, slot, '192.0.2.90'), false, line);
+      assert.equal(hasBed(applied(swapped), '192.0.2.90'), false, line);
+    }
+  };
+  coordinate('192.0.2.205 ${addr:server}', 1);
+  coordinate('http://192.0.2.205/ ${addr:server}', 1);
+  coordinate('http://x/?a=${addr:server} ${addr:server}', 0);
+});
+test('a quoted CIDR at the command confirms that address, keeps the prefix, and is not refused', () => {
+  const server = { role: 'backend_server', family: 'ipv4', author_case_literal: A };
+  const host = world(command(A, true), true, true);
+  const ir = plan([`show demo peer "\${addr:server}/32"`], { server });
+  const checked = checkPlanObject('cidr.json', ir, host.run, host.catalog, null, [], host.objects);
+  assert.equal(checked.ok, true, JSON.stringify(checked.problems));
+  const lowered = lowerPlanIrRecord(ir, { run: host.run, item: frozenItem(host.run), catalog: host.catalog, objects: host.objects });
+  assert.equal(lowered.ok, true, JSON.stringify(lowered));
+  if (!lowered.ok) return;
+  const data = lowered.value.slots!.plan[0].data as { steps: Array<{ args: string[] }>; replacements: unknown; expects: Array<{ text: string }>; recomposition: { rebindings: unknown } };
+  assert.equal(data.steps[0]!.args[0], 'show demo peer "192.0.2.90/32"');
+  assert.equal(data.expects[0]!.text, quote);
+  assert.deepEqual(data.replacements, [{ case: A, bed: '192.0.2.90' }]);
+  const raw = structuredClone(lowered.value) as unknown as { slots: { plan: Array<{ data: { steps: Array<{ args: string[] }>; replacements: unknown; expects: Array<{ text: string }>; recomposition: { rebindings: unknown } } }> } };
+  raw.slots.plan[0]!.data.steps[0]!.args[0] = 'show demo peer "192.0.2.90/32"';
+  raw.slots.plan[0]!.data.replacements = [{ case: A, bed: '192.0.2.90' }];
+  raw.slots.plan[0]!.data.recomposition.rebindings = [];
+  raw.slots.plan[0]!.data.expects[0]!.text = quote;
+  const rawChecked = checkPlanObject('cidr-raw.json', raw, host.run, host.catalog, null, [], host.objects);
+  assert.equal(rawChecked.ok, true, JSON.stringify(rawChecked.problems));
+  assert.equal(raw.slots.plan[0]!.data.steps[0]!.args[0], 'show demo peer "192.0.2.90/32"');
+  assert.equal(raw.slots.plan[0]!.data.expects[0]!.text, quote);
+  assert.deepEqual(planDisclosuresOf({ items: [raw] }, 'syn').replacements, [{ case: A, bed: '192.0.2.90' }]);
 });

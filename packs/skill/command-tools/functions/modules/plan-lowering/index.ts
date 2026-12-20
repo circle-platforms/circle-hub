@@ -429,31 +429,96 @@ function tokenCovering(text: string, index: number, length: number): string | nu
   return null;
 }
 
-/** A placeholder is an address use only when its command token is that placeholder, or one URL whose host is that placeholder. */
-function isAddressPosition(text: string, index: number, length: number): boolean {
+/** The token is exactly placeholder/prefix, and the prefix is inside 0..32 or 0..128 for this family. Same acceptance as manifest.parseInterface. */
+function cidrHolds(token: string, placeholder: string, family: 'ipv4' | 'ipv6'): boolean {
+  const slash = token.indexOf('/');
+  if (slash < 0 || token.slice(0, slash) !== placeholder || token.includes('/', slash + 1)) return false;
+  const prefixText = token.slice(slash + 1);
+  if (!/^\d{1,3}$/.test(prefixText)) return false;
+  const prefix = Number(prefixText);
+  const bits = family === 'ipv4' ? 32 : 128;
+  return Number.isInteger(prefix) && prefix >= 0 && prefix <= bits;
+}
+
+/** A placeholder is an address use when its command token is that placeholder, one URL whose host is that placeholder, or one CIDR whose address is that placeholder. */
+function isAddressPosition(text: string, index: number, length: number, family: 'ipv4' | 'ipv6'): boolean {
   const token = tokenCovering(text, index, length);
   if (token === null) return false;
   const placeholder = text.slice(index, index + length);
   if (token === placeholder) return true;
   const match = WHOLE_URL.exec(token);
-  if (!match) return false;
-  let host = match[2] ?? '';
-  if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1);
-  return host === placeholder;
+  if (match) {
+    let host = match[2] ?? '';
+    if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1);
+    return host === placeholder;
+  }
+  return cidrHolds(token, placeholder, family);
+}
+
+/** A token that is already an address, a whole URL, or an address/prefix. A placeholder is not one: it is counted only when it occupies an address position. */
+function fixedAddress(token: string): string | null {
+  const match = WHOLE_URL.exec(token);
+  if (match) {
+    let host = match[2] ?? '';
+    if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1);
+    if (!addressKeyOf(host)) return null;
+    try {
+      const url = new URL(token);
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+      const parsed = url.hostname.startsWith('[') && url.hostname.endsWith(']') ? url.hostname.slice(1, -1) : url.hostname;
+      if (parsed !== host) return null;
+    } catch { return null; }
+    return host;
+  }
+  if (token.includes('://')) return null;
+  if (addressKeyOf(token)) return token;
+  const slash = token.indexOf('/');
+  if (slash < 0 || token.includes('/', slash + 1)) return null;
+  const address = token.slice(0, slash), prefixText = token.slice(slash + 1), parsed = addressKeyOf(address);
+  if (!parsed || !/^\d{1,3}$/.test(prefixText)) return null;
+  const prefix = Number(prefixText), bits = parsed.family === 'ipv4' ? 32 : 128;
+  return Number.isInteger(prefix) && prefix >= 0 && prefix <= bits ? address : null;
+}
+
+/**
+ * Index of an address-position placeholder among address occurrences in this parameter.
+ * An occurrence is a fixed address token or an earlier placeholder that itself occupies an address position, in token order.
+ * A placeholder that is only a query value is not an occurrence. This is the index the lowered text's confirmed addresses use.
+ */
+function addressOccurrenceIndex(text: string, offset: number, resolved: ReadonlyMap<string, { ip: string }>): number {
+  let count = 0;
+  COMMAND_TOKEN.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = COMMAND_TOKEN.exec(text))) {
+    const start = match.index, raw = match[0], end = start + raw.length;
+    if (start >= offset) break;
+    const value = match[1] ?? (match[2] !== undefined ? match[2].replace(/\\(["\\])/g, '$1') : match[3] ?? '');
+    const placeholders = [...raw.matchAll(/\$\{addr:([a-zA-Z0-9_]+)\}/g)];
+    let symbolic = 0;
+    for (const found of placeholders) {
+      const at = start + found.index;
+      if (at >= offset) break;
+      const family = addressKeyOf(resolved.get(found[1] ?? '')?.ip ?? '')?.family;
+      if (family && isAddressPosition(text, at, found[0].length, family)) symbolic += 1;
+    }
+    if (symbolic > 0) count += symbolic;
+    else if (end <= offset && fixedAddress(value)) count += 1;
+    if (end > offset) break;
+  }
+  return count;
 }
 
 /** Expand every `${addr:key}` the walker already visits. Record a use only for an address position in an executable parameter. */
 function substituteAddressTokens<T>(value: T, resolved: ReadonlyMap<string, { ip: string }>, declared: ReadonlySet<string>, pointer: string, problems: PlanLoweringProblem[], uses: AddressUse[]): T {
   if (typeof value === 'string') {
-    let nth = 0;
     return value.replace(/\$\{addr:([a-zA-Z0-9_]+)\}/g, (match, k: string, offset: number) => {
       const ip = resolved.get(k)?.ip;
       if (!ip) {
         if (!declared.has(k)) problems.push({ code: 'address_binding_unresolved', pointer, message: `未声明的地址占位符 \${addr:${k}}` });
         return match;
       }
-      if (isExecutableParameter(pointer) && isAddressPosition(value, offset, match.length)) uses.push({ key: k, pointer, nth, ip });
-      nth += 1;
+      const family = addressKeyOf(ip)?.family;
+      if (family && isExecutableParameter(pointer) && isAddressPosition(value, offset, match.length, family)) uses.push({ key: k, pointer, nth: addressOccurrenceIndex(value, offset, resolved), ip });
       return ip;
     }) as unknown as T;
   }

@@ -27,7 +27,7 @@ export const CONTRACT_BOUNDS = {
   kinds: 40,
 } as const;
 
-const RETRY = '重新下载本次运行完整的 run.json、sources.json 和 sources/，不拼接其他运行的文件';
+const RETRY = 'Download this run\'s complete run.json, sources.json and sources/ again. Do not splice in files from another run';
 
 export interface SourceFile { file: string; reference: string | null }
 export interface MethodSource {
@@ -42,11 +42,11 @@ const firstProblem = (problems: readonly Problem[]): string => (problems[0] === 
 
 export function methodSourceOf(documents: { contract: unknown; profile: unknown; inventory: unknown }, files: MethodSource['files']): MethodSource {
   const contract = parseRuntimeContract(documents.contract);
-  if (!contract.ok) throw new CallFailure('invalid_parameters', `${files.contract.file} 不是有效的冻结合约：${firstProblem(contract.problems)}`, RETRY);
+  if (!contract.ok) throw new CallFailure('invalid_parameters', `${files.contract.file} is not a valid frozen contract: ${firstProblem(contract.problems)}`, RETRY);
   const manifest = parseManifest(documents.inventory);
-  if (!manifest.ok) throw new CallFailure('invalid_parameters', `${files.inventory.file} 不是有效的测试环境清单：${firstProblem(manifest.problems)}`, RETRY);
+  if (!manifest.ok) throw new CallFailure('invalid_parameters', `${files.inventory.file} is not a valid test environment manifest: ${firstProblem(manifest.problems)}`, RETRY);
   const profile = parseProfile(documents.profile, contract.contract, manifest.beds);
-  if (!profile.ok) throw new CallFailure('invalid_parameters', `${files.profile.file} 不是和冻结合约、清单一致的运行环境配置：${firstProblem(profile.problems)}`, RETRY);
+  if (!profile.ok) throw new CallFailure('invalid_parameters', `${files.profile.file} is not a runtime profile consistent with the frozen contract and the manifest: ${firstProblem(profile.problems)}`, RETRY);
   return { contract: contract.contract, profile: profile.profile, profileDoc: documents.profile as Row, beds: manifest.beds, files };
 }
 
@@ -307,14 +307,14 @@ export function lookupMethod(source: MethodSource, query: string): string {
   const text = query.trim();
   const index = indexOf(source);
   const cuts = new Cuts();
-  const usage = "写法：--method '<object>.<method>'";
-  if (text === '' || /\s/u.test(text) || /['"`]/.test(text) || text.startsWith('.') || text.endsWith('.')) throw new CallFailure('invalid_parameters', `--method 的值要写成 <object>.<method>，不含空白和引号（现在是 ${JSON.stringify(query)}）`, usage);
+  const usage = "Form: --method '<object>.<method>'";
+  if (text === '' || /\s/u.test(text) || /['"`]/.test(text) || text.startsWith('.') || text.endsWith('.')) throw new CallFailure('invalid_parameters', `--method must be <object>.<method>, with no space and no quote (received ${JSON.stringify(query)})`, usage);
   const dot = text.indexOf('.');
   if (dot < 0) {
     const named = index.byMethod.get(text);
     if (named !== undefined) return `${[`# ${text} is not in <object>.<method> form; method ${text} exists on: ${list(named.map((row) => `${row.object} (${TAG[row.state]})`))}.`, "# Next: run --method '<object>.<method>' to inspect one.", limits(cuts, METHOD_LIMITS)].join('\n')}\n`;
     if (index.byName.has(text)) return `${[`# ${text} is a contract object (expected <object>.<method>); run --methods '${text}' to list its methods.`, limits(cuts, METHOD_LIMITS)].join('\n')}\n`;
-    throw new CallFailure('invalid_parameters', `--method 的值要写成 <object>.<method>（${JSON.stringify(text)} 没有点，它既不是合约里的对象，也不是任何对象的方法名）`, usage);
+    throw new CallFailure('invalid_parameters', `--method must be <object>.<method> (${JSON.stringify(text)} has no dot, and it is neither an object in the contract nor a method name on any object)`, usage);
   }
   const objectName = text.slice(0, dot), methodName = text.slice(dot + 1);
   const object = index.byName.get(objectName);
@@ -417,7 +417,7 @@ const commonPrefix = (words: readonly string[]): string => {
 
 export function lookupMethods(source: MethodSource, name: string): string {
   const text = name.trim();
-  if (text === '' || !WORD.test(text)) throw new CallFailure('invalid_parameters', `--methods 的值是一个对象名，不含点、空白和引号（现在是 ${JSON.stringify(name)}）`, "写法：--methods '<object>'");
+  if (text === '' || !WORD.test(text)) throw new CallFailure('invalid_parameters', `--methods takes one object name, with no dot, space, or quote (received ${JSON.stringify(name)})`, "Form: --methods '<object>'");
   const index = indexOf(source);
   const cuts = new Cuts();
   const object = index.byName.get(text);
@@ -549,7 +549,7 @@ function planOf(schema: unknown): { arms: Map<string, Row>; members: Map<string,
   const at = (node: unknown, ...path: string[]): unknown => path.reduce<unknown>((current, key) => (isRecord(current) ? current[key] : undefined), node);
   const data = at(schema, 'properties', 'plan', 'items', 'properties', 'data');
   const arms = at(data, 'properties', 'blocks', 'items', 'anyOf');
-  if (!Array.isArray(arms) || !isRecord(at(data, 'properties'))) throw new CallFailure('invalid_parameters', 'run.json 里冻结的 slots.schema 没有 plan 的块种类定义（properties.plan.items.properties.data.properties.blocks.items.anyOf）', '重新下载本次运行完整的 run.json；只有 case-compile 的脚本编写运行有这份定义');
+  if (!Array.isArray(arms) || !isRecord(at(data, 'properties'))) throw new CallFailure('invalid_parameters', 'The slots.schema frozen in run.json has no block-kind definition for plan (properties.plan.items.properties.data.properties.blocks.items.anyOf)', 'Download this run\'s complete run.json again. Only a case-compile script-writing run has this definition');
   const kinds = new Map<string, Row>();
   for (const arm of arms) { const kind = isRecord(arm) ? at(arm, 'properties', 'kind', 'const') : undefined; if (typeof kind === 'string' && isRecord(arm)) kinds.set(kind, arm); }
   const members = new Map<string, Row>();
@@ -560,7 +560,7 @@ function planOf(schema: unknown): { arms: Map<string, Row>; members: Map<string,
 
 export function lookupBlock(source: BlockSource, query: string): string {
   const typed = query.trim();
-  if (!KIND.test(typed)) throw new CallFailure('invalid_parameters', `--block 的值是一个块种类名或计划成员名（字母、数字、下划线；现在是 ${JSON.stringify(query)}）`, "写法：--block '<block kind>'，例如 --block 'CAPTURE_COMPARE' 或 --block 'block_context'");
+  if (!KIND.test(typed)) throw new CallFailure('invalid_parameters', `--block is a block-kind name or a plan-member name (letters, digits, underscore; received ${JSON.stringify(query)})`, "Form: --block '<block kind>', for example --block 'CAPTURE_COMPARE', or --block 'block_context'");
   const { arms, members, required: planRequired } = planOf(source.schema);
   const rows = (Array.isArray(source.table.kinds) ? source.table.kinds : []).filter(isRecord) as Row[];
   const declared = (kind: string): Row | undefined => rows.find((row) => row.kind === kind);

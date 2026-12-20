@@ -51,7 +51,7 @@ describe('the synthetic document', () => {
     assert.deepEqual(CATEGORIES.slice(0, 6), [...TEST_TYPES]);
     for (const id of CATEGORIES) {
       const left = goldOf(withoutCategory(doc, id), DOC);
-      // 无标签的标记节点单独声明了 functional。删掉 functional 用例之后，这一类还在。
+      // An unmarked marker node declared functional on its own. After the functional cases are removed, that category is still there.
       const gone = id === 'functional' ? [] : [id];
       assert.deepEqual(CATEGORIES.filter((c) => (left.byCategory.get(c) ?? []).length === 0), gone, `removing every case of ${id} leaves the others shown`);
     }
@@ -70,7 +70,7 @@ describe('projectDocuments', () => {
     assert.equal(item.label, '小部件探测 测试用例', 'the label is the listed title with white space collapsed');
     assert.equal(item.fields.title, ' 小部件探测  测试用例 ', 'the title field keeps the title as listed');
     assert.deepEqual(item.fields.path, ['示例产品', '030：示例测试项目', '101：2.1.0', '模块']);
-    // 分类状态、resource 原文和标签表是后来写进条目的，和类别计数分开。
+    // Classification state, the resource text and the tag table were written onto the item later, apart from the category counts.
     assert.deepEqual(Object.keys(item.fields), ['document', 'title', 'path', 'caseCount', 'untagged', 'case_rule', 'marked_only', 'data', 'categories', 'classifications', 'classification_status', 'unclassified', 'scope_complete', 'case_resources', 'tag_table', 'tag_undeclared_cases', 'command_coverage', 'missing', 'skipped']);
     assert.deepEqual(item.fields.skipped, []);
     assertGold(item.fields, doc, 'base');
@@ -115,7 +115,7 @@ describe('projectDocuments', () => {
         assertGold(gone.fields, without, `without ${category}`);
         const fact = gone.fields.categories.find((c) => c.id === category)!;
         if (category === 'functional') {
-          // 无标签标记节点的 category_ids 仍是 functional，删光功能用例也不会让它消失。
+          // An unmarked marker node still has category_ids functional. Removing every functional case does not make it disappear.
           assert.deepEqual([fact.present, fact.count, fact.evidence], [true, 1, [`${DOC}:v99unez89wsx`]]);
           assert.ok(!gone.fields.missing.includes('functional'));
           assert.match(gone.summary, /24 个模板类别都已覆盖/);
@@ -146,7 +146,7 @@ describe('projectDocuments', () => {
       for (const seed of [1, 2, 3, 42, 2026]) {
         const order = shuffled(base, seed);
         assert.notDeepEqual(bytesOf(order), bytesOf(base), `seed ${seed} changes the order`);
-        // 分类和 resource 按文档顺序走，visit 会变。类别计数、缺失和摘要不随顺序变。
+        // Classification and resource follow document order, so visit changes. Category counts, what is missing and the summary do not.
         assert.equal(report(order).summary, expected.summary, `seed ${seed}`);
         assert.deepEqual(report(order).fields.categories, expected.fields.categories, `seed ${seed}`);
         assert.deepEqual(report(order).fields.missing, expected.fields.missing, `seed ${seed}`);
@@ -161,7 +161,7 @@ describe('projectDocuments', () => {
     it('limits (README deviations 6 and 7): numbered copies follow the document order and uploads their bytes; presence, counts and summaries do not', () => {
       const km = (...cases: unknown[]) => new TextEncoder().encode(JSON.stringify({ root: { data: { id: 'r', text: '根' }, children: cases }, template: 'right', theme: 'classic', version: '1.4.43' }));
       const kase = (id: string | null, text: string, category: string) => ({ data: { ...(id === null ? {} : { id }), text, priority: 2, category_ids: [category] }, children: [{ data: { id: `${id ?? text}e`, text: '期望' }, children: [] }] });
-      // 类别只认 category_ids。两个同号用例按文档顺序编号，对调之后编号跟着走。
+      // A category is only category_ids. Two cases with the same number are numbered in document order, and swapping them moves the numbers.
       const a = kase('dup', '老->新 升级', 'upgrade_old_to_new');
       const b = kase('dup', 'query pool', 'command_query');
       const first = itemOf(km(a, b), { external: external() });
@@ -306,7 +306,7 @@ describe('projectDocuments', () => {
           version: '1.4.43',
         }),
       );
-    // 一万多条未分类用例的分类清单超过输出上限。缺类别的说法要等分类完成，不能靠把文档放大来列出。
+    // The classification list of more than ten thousand unclassified cases exceeds the output limit. Saying a category is missing waits until classification finishes. Making the document larger does not list them.
     const huge = projectDocuments(projectionInput([bind(km(12_345, 6_789), { external: external() })]));
     assert.ok('error' in huge && huge.error.code === 'template-gap.too_large');
     const one = itemOf(km(1, 0), { external: external() });
@@ -413,7 +413,7 @@ describe('totality', () => {
     assert.ok(!('error' in shared));
     assert.equal(shared.items[0].fields.caseCount, 1);
     assert.ok(shared.warnings.some((w) => w.code === 'template-gap.tag_not_text'));
-    // 标题里的命令文字不再当成类别。这条用例没有 category_ids，command_add 计数是 0。
+    // Command words in a title are not a category. This case has no category_ids, so the command_add count is 0.
     assert.equal(shared.items[0].fields.categories.find((c) => c.id === 'command_add')?.count, 0);
   });
 

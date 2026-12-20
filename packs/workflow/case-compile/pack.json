@@ -149,8 +149,8 @@
     },
     {
       "path": "functions/address-position.ts",
-      "sha256": "f60659230d5f33c08e8e5ee22d3c4e1cc41a4bc6e0c14e05db360109d4cc100b",
-      "size": 4113
+      "sha256": "404bdb68656b81fd4572ad9c63c423f597646571bf002d2409708186465e4d1f",
+      "size": 5645
     },
     {
       "path": "functions/addresses.ts",
@@ -259,8 +259,8 @@
     },
     {
       "path": "functions/checks.ts",
-      "sha256": "7cada0e88e2f024f9b20055a6ef686063939905a44604aac32df6f59c33e733d",
-      "size": 44988
+      "sha256": "9a0578c9b1af8dc0eda4036c2ed7a1e609711840fb4955794f8de9b0a24266bf",
+      "size": 45178
     },
     {
       "path": "functions/client-cli.ts",
@@ -299,13 +299,13 @@
     },
     {
       "path": "functions/contract-lookup.ts",
-      "sha256": "dccd79040962a2ab118e7f18be286e838d83adb817fb69c64faa21c737ea3e9e",
-      "size": 47617
+      "sha256": "581ddec6ae5acbe6abcb23852023447816a16c7311a0d9d88626c6174114baa5",
+      "size": 47631
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "63cc849c491a4e213a5fbd959d3f12de1dabfd851342e6d85456235935c85d7e",
-      "size": 79880
+      "sha256": "f95b0308b58aeb3128a4bff92cf91772739cb0f1fba2517703b05c836cbc814e",
+      "size": 80565
     },
     {
       "path": "functions/device-history.ts",
@@ -434,8 +434,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/index.ts",
-      "sha256": "d666d12aff533b37690917dadf4fbbebd5ec4b035d9b093e2620a24ee40fa803",
-      "size": 46606
+      "sha256": "30294f11708207e8ccf724578602859b7aad64895c228f1ddea9ded4b8199ce7",
+      "size": 50066
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/plan-ir.schema.json",
@@ -884,7 +884,7 @@
     },
     {
       "path": "samples/negative/typed-scenario_fidelity.json",
-      "sha256": "16d5f4b37cffb99518152ad58f9d1f6aeef1873a26e9329ebba41782b2b262c2",
+      "sha256": "210e47649a01227eb22642a155046833255b7e7cd8fa97ae90ca2663c22185d0",
       "size": 26329
     },
     {
@@ -1019,7 +1019,7 @@
     },
     {
       "path": "samples/positive/typed-scenario_fidelity.json",
-      "sha256": "06df4d25dae5af4ec6e53d006e03b8033d13e1fac1eabdb6a7e90a3b1fe13426",
+      "sha256": "6e5c553947eb76acb29b7e3a08555a96bf977b87bdb134609714d015aeded776",
       "size": 26284
     },
     {
@@ -1194,8 +1194,8 @@
     },
     {
       "path": "tools/contract-lookup.ts",
-      "sha256": "c081282a5cf1a9839f7d5668103847dab42845df0855e1aa16085e14471e579e",
-      "size": 6380
+      "sha256": "39b75481f26d141995c614b8d72a604154d6935d86031756c542298e45d8ed85",
+      "size": 6412
     },
     {
       "path": "tools/delivery.md",

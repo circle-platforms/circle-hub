@@ -45,8 +45,8 @@ function block(spec: Block): Record<string, unknown> {
       ? {}
       : {
           cross_item: [
-            // 存储的真实形状：模型的结论主张 pointer 在顶层、code/rank 在 statement 里；Hub 的事实主张可能排在它
-            // 前面，所以按 pointer 对照；Hub 的 final 事实主张带 requirement、pointer 和 statement.verdict。
+            // Stored shape: a model conclusion has pointer at the top and code/rank inside statement. A Hub fact may be placed before it,
+            // so the two are matched by pointer. A Hub final fact carries requirement, pointer and statement.verdict.
             { qualifier:{epistemic:'model_judgment'},warrant:{producer:'model',id:'synthetic-verifier@1',independence:'model_family_declared'},statement: { code: spec.verdict, rank: spec.level, text: '结论' }, grounds: [], pointer: '/cross_item/0', requirement: 'final' },
             { requirement: 'final', pointer: '/cross_item/0', statement: { verdict: spec.hub ?? 'pass', text: '与处置一致', data: {} }, grounds: [] },
           ],

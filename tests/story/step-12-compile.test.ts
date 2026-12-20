@@ -248,7 +248,7 @@ test('S12-4 有轮数上限：一直改不对，到了上限这一条被标成�
   assert.equal(last.errors.find((one) => one.item === compile.items.get(a))?.rounds_left, 0, '提示里剩下的次数是 0');
 });
 
-// ================================================================ S12-4 续: a command that leaves no configuration (decision 226)
+// ================================================================ S12-4 continued: a command that leaves no configuration (decision 226)
 test('S12-4 续 不留下配置的命令（级别不在产品声明的配置级别里）不写清理也被接受；配置级别的命令不写清理仍是错误', T, async () => {
   const [a, b] = autoids(2);
   const booked = await bed.book();

@@ -12,7 +12,7 @@ describe('readFacetView', () => {
     const bound = boundView('facets', { ...base(), skipped: 2, notes: ['有来源没读'] });
     const read = readFacetView(bound, 'facets');
     assert.ok(read.ok);
-    // 现行必填是 line、module、has_expected、negative、test_type_status；默认视图仍可带 vague_expected，只是不再当判断。
+    // The required fields are line, module, has_expected, negative and test_type_status. The default view may still carry vague_expected; it is no longer a judgment.
     assert.deepEqual(read.view.by, BY);
     assert.equal(read.view.rows.length, 1);
     assert.deepEqual([read.view.total, read.view.skipped, read.view.truncated], [10, 2, false]);

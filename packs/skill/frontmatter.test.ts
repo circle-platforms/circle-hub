@@ -57,6 +57,7 @@ function unwrapYamlScalar(raw: string): string {
 }
 
 test('every skill a client loads names itself and gives a bilingual English-purpose + Chinese-trigger description', () => {
+  const seen = new Set<string>();
   for (const [path, name] of SKILLS) {
     const text = readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
     const head = /^---\nname: ([^\n]+)\ndescription: ([^\n]+)\n---\n/.exec(text);
@@ -69,5 +70,7 @@ test('every skill a client loads names itself and gives a bilingual English-purp
     assert.ok(description.length <= 1024, `${path}: description length <= 1024 (got ${description.length})`);
     assert.ok(text.split('\n').length < 500, `${path}: < 500 lines`);
     assert.doesNotMatch(text, /(?<!\\)\$[0-9]/, `${path}: escape literal $<digit>`);
+    assert.equal(seen.has(description), false, `${path}: description is used by another skill`);
+    seen.add(description);
   }
 });

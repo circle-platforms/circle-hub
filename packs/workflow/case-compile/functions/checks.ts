@@ -12,7 +12,7 @@ import {lineProfile,planProblems,planConflictText,PLAN_CONFLICT_FIX} from './cha
 import { typedAuthorityGaps, authorityRecovery, typedAddressUses } from './typed-authority.ts';
 import { authoredAddressTexts, writtenAddresses, type RunnerCovered } from './command-obligations.ts';
 import { licensedAddressTexts, replacementSourceText } from './replacement-source.ts';
-import { parameterConfirms } from './address-position.ts';
+import { parameterConfirms, positionalSlot } from './address-position.ts';
 // Verify authored plans against original runner identities, runtime profile, manifest, and frozen lineage addresses.
 import { quoteMatches } from './quote.ts';
 import { encodeG, GSyntaxError } from './generated/skills/runner-workbook/workbook-writer/g-syntax.ts';
@@ -205,10 +205,11 @@ export function checkAddresses(input: unknown): Outcome[] {
     if(source&&target)checked.add(`${source}\0${target}`);
   }
   for(const [i,row] of (slots.recomposition?.rebindings??[]).entries()){
+    const at='/data/recomposition/rebindings/'+i;
+    if(positionalSlot(row.slot)&&!useMeasured(slots,row)){out.push(refute(s,'replacement_invalid','记录指向的参数位置上不是声明换成的地址',at));continue;}
     if(!useMeasured(slots,row))continue;
     const source=addressKey(row.from),target=addressKey(row.to);
     if(source&&target&&checked.has(`${source}\0${target}`))continue;
-    const at='/data/recomposition/rebindings/'+i;
     if(source&&target&&source!==target&&(slots.recomposition?.rebindings??[]).some((other,j)=>j!==i&&useMeasured(slots,other)&&addressKey(other.from)===target))out.push(refute(s,'replacement_invalid','替换映射不能形成链或环',at));
     refuseUse(row.from,row.to,at,`${PLAN_DATA}/recomposition/rebindings/${i}`);
   }

@@ -212,7 +212,7 @@ describe('the pack functions', () => {
         .split('\n')
         .filter((line) => !line.trimStart().startsWith('//') && !line.trimStart().startsWith('*') && !line.trimStart().startsWith('/**'))
         .join('\n')
-        // `export type X = import('./x.ts').X` 是类型查询，编译后没有运行时 import()。
+        // `export type X = import('./x.ts').X` is a type query. After compile there is no runtime import().
         .replace(/^export type .*import\([^)]*\).*$/gm, '');
       for (const match of code.matchAll(/^\s*import\s+(type\s+)?[^'"]*from\s+'([^']+)'/gm)) {
         if (match[1] === undefined && !(name === 'template-coverage.ts' && match[2] === '../tables/template-v3-coverage.json')) assert.match(match[2], /^\.\/(?:[a-z-]+\.ts|generated\/vocabulary\.ts)$/, `${name} imports ${match[2]} at run time`);
@@ -221,7 +221,7 @@ describe('the pack functions', () => {
         assert.ok(!forbidden.test(code), `${name} uses ${forbidden}`);
       }
       const namedEntry = /export default [A-Za-z][A-Za-z0-9]*\s*;?\s*$/m.test(code) && /function [A-Za-z][A-Za-z0-9]*\(input:unknown\)/.test(code);
-      // expected-quality 用具名函数再默认导出，参数仍是 unknown。沙箱调用的是这个默认导出。
+      // expected-quality is a named function that is also the default export. The parameter stays unknown. The sandbox calls that default export.
       if (!['types.ts', 'common.ts', 'text.ts', 'levels.ts', 'review-scope.ts'].includes(name)) assert.ok(/export default function \(input: unknown\): unknown/.test(code) || namedEntry, name);
     }
   });
