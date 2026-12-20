@@ -73,10 +73,10 @@ export function guardedTestFiles(host: Host): Record<Kind, string[]> {
 }
 
 /**
- * Worker seconds of a file's tests under Linux isolation on the Ubuntu runner (run 40814823913: the unit files at concurrency 2,
- * the acceptance files one at a time), for the unit files of 12 s or more and every acceptance file. A file not listed takes
- * the default of its kind. Only the balance of the slices depends on these numbers; a stale entry makes a slice slower, never
- * drops a file.
+ * Unit weights are worker seconds from Linux isolation run 40814823913. Both acceptance shards in run 50661376689
+ * timed out before reaching all the new compile stories. Use the completed Linux file times from that run where
+ * available, otherwise the larger of the last Linux run (50568476141) and the full macOS run of 1b2f66c84a.
+ * Times only affect placement. The source guards still select every file, including the ones that need a real sandbox.
  */
 export const GUARDED_MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'hub/knowledge/feeding-bounds.test.ts': 26,
@@ -86,14 +86,44 @@ export const GUARDED_MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'hub/runs/engine/verify.test.ts': 41,
   'packs/skill/xml-format/functions/resource.test.ts': 16,
   'packs/workflow/case-review/packs.test.ts': 24,
-  'tests/acceptance/28-device-run.test.ts': 133,
-  'tests/acceptance/28-jev-skill.test.ts': 163,
-  'tests/acceptance/30-shared-results.test.ts': 39,
-  'tests/acceptance/37-operation-capture.test.ts': 41,
-  'tests/acceptance/42-r5-t4-2-operations.test.ts': 121,
-  'tests/acceptance/43-r5-t4-3-change.test.ts': 45,
-  'tests/acceptance/44-r5-t5-1-webui.test.ts': 76,
-  'tests/acceptance/oracle/differential.test.ts': 147,
+  'tests/acceptance/28-device-run.test.ts': 839,
+  'tests/acceptance/28-jev-skill.test.ts': 204,
+  'tests/acceptance/30-shared-results.test.ts': 74,
+  'tests/acceptance/37-operation-capture.test.ts': 49,
+  'tests/acceptance/42-r5-t4-2-operations.test.ts': 139,
+  'tests/acceptance/43-r5-t4-3-change.test.ts': 142,
+  'tests/acceptance/44-r5-t5-1-webui.test.ts': 169,
+  'tests/acceptance/48-knowledge-console-memory.test.ts': 7,
+  'tests/acceptance/57-operation-distinct-intents.test.ts': 50,
+  'tests/acceptance/58-bed-install.test.ts': 109,
+  'tests/acceptance/62-late-binding.test.ts': 18,
+  'tests/acceptance/65-member-environment.test.ts': 202,
+  'tests/acceptance/78-large-original.test.ts': 9,
+  'tests/acceptance/compile-delivery-report.test.ts': 144,
+  'tests/acceptance/oracle/differential.test.ts': 179,
+  'tests/story/step-12-batches.test.ts': 293,
+  'tests/story/step-12-compile.test.ts': 1114,
+  'tests/story/step-12-flow-analysis-width.test.ts': 540,
+  'tests/story/step-12-flow-large.test.ts': 234,
+  'tests/story/step-12-flow-redispatch.test.ts': 1619,
+  'tests/story/step-12-flow-relaunch.test.ts': 164,
+  'tests/story/step-12-flow-reopen-lease.test.ts': 132,
+  'tests/story/step-12-flow-republish-delivered.test.ts': 614,
+  'tests/story/step-12-flow-republish.test.ts': 109,
+  'tests/story/step-12-flow-resume.test.ts': 72,
+  'tests/story/step-12-flow-revision.test.ts': 90,
+  'tests/story/step-12-flow-rework.test.ts': 282,
+  'tests/story/step-12-flow-roots.test.ts': 279,
+  'tests/story/step-12-flow-skipped.test.ts': 127,
+  'tests/story/step-12-flow-unsupported.test.ts': 187,
+  'tests/story/step-12-judge.test.ts': 93,
+  'tests/story/step-12-many-cases.test.ts': 40,
+  'tests/story/step-12-rework.test.ts': 112,
+  'tests/story/step-12-scope-delivery.test.ts': 117,
+  'tests/story/step-12-scopes-tools.test.ts': 61,
+  'tests/story/step-12-scopes.test.ts': 831,
+  'tests/story/step-13-recompile.test.ts': 173,
+  'tests/story/step-13-registration.test.ts': 92,
 };
 
 export function guardedSeconds(kind: Kind, file: string): number {
