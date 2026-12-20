@@ -13,8 +13,8 @@
     },
     {
       "path": "functions/docx.ts",
-      "sha256": "53c10624d8a296b60e0fd6597bda1214a48355bd377f9c9cc592a0e50fad3a7e",
-      "size": 21359
+      "sha256": "e9ca1b1c12855b9d536c2f21e1f74291453d31ab509f07a86cd27b29aa50080c",
+      "size": 21617
     },
     {
       "path": "functions/format.ts",
@@ -48,7 +48,7 @@
     },
     {
       "path": "skill.json",
-      "sha256": "96e172e1ff1013c586b45bd972e94114a1e7394852b5bd0d082e7bcd22d73a20",
+      "sha256": "5930524a4b87a45aec52ad6b970f31867b33e6f17fc56e86ad0b9e5dd0640db4",
       "size": 589
     }
   ]
