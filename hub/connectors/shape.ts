@@ -46,12 +46,14 @@ export function shapeProblem(shape: Shape, value: unknown, at = '', depth = 0): 
     case 'object': {
       if (!isPlainObject(value)) return `${where}: not an object`;
       const properties = shape.properties ?? {};
-      for (const key of Object.keys(value)) {
+      const members = Object.keys(value);
+      for (const key of members) {
         if (!Object.hasOwn(properties, key)) return `${pointer(at, key)}: not an allowed member`;
       }
       for (const key of shape.required ?? []) {
         if (!Object.hasOwn(value, key)) return `${pointer(at, key)}: required`;
       }
+      if (shape.minProperties !== undefined && members.length < shape.minProperties) return `${where}: has ${members.length} members, at least ${shape.minProperties} required`;
       for (const [key, inner] of Object.entries(properties)) {
         if (!Object.hasOwn(value, key)) continue;
         const problem = shapeProblem(inner, value[key], pointer(at, key), depth + 1);

@@ -4,10 +4,10 @@
 // leaves its digest, never its values, in TRIAL_LOGIN_STOPS. The configuration is checked by the rules of a saved resource (resource@1 and the
 // pack's roles and credentials). The login exchange, when the pack declares one, is sent at most once and never repeated
 // after a failure; those values remain stopped, after a restart too, until an administrator explicitly clears that stop, since an
-// account may lock after repeated failures. Then every route a request can be made on without arguments (a literal path, no required
-// query member, no body) is requested once, in the declared order, with the credential where its role carries it, until
-// TRIAL_ROUTES routes or TRIAL_DEADLINE_MS; the answer is interpreted as a read interprets it (status, envelope, JSON) and
-// dropped. A redirect is never followed: on a route declared with same-origin hops its result is unknown, on any other it
+// account may lock after repeated failures. Then every route a request can be made on without arguments (a literal path, no body,
+// a query with no required member and no minimum of members, `minProperties`) is requested once, in the declared order, with the
+// credential where its role carries it, until TRIAL_ROUTES routes or TRIAL_DEADLINE_MS; the answer is interpreted as a read
+// interprets it (status, envelope, JSON) and dropped. A redirect is never followed: on a route declared with same-origin hops its result is unknown, on any other it
 // is the refusal a read meets. A route that needs arguments is reported as not tried: no argument is invented. The report names routes, statuses, codes, sizes and times, never a body,
 // a header value, a host or a credential; the admin log events pass the redactor.
 import { createHash } from 'node:crypto';
@@ -211,12 +211,12 @@ function failure(error: ConnectorError): string {
   return parts.length > 0 ? `${base}（${parts.join('，')}）` : base;
 }
 
-/** Whether a request can be made on `route` without arguments: a literal path, no required query member, no body. */
+/** Whether a request can be made on `route` without arguments: a literal path, no body, a query with no required member and no minimum of members (`minProperties`). */
 function argumentFree(route: RouteDeclaration): string | null {
   if (/\{[^}]+\}/.test(route.path)) return '路径含参数，尝试读取时没有可用的取值';
   if (route.body !== undefined) return '需要请求体，尝试读取时没有可用的取值';
-  const query = route.query as { required?: readonly string[] } | undefined;
-  if (query !== undefined && (query.required ?? []).length > 0) return '需要查询参数，尝试读取时没有可用的取值';
+  const query = route.query as { required?: readonly string[]; minProperties?: number } | undefined;
+  if (query !== undefined && ((query.required ?? []).length > 0 || (query.minProperties ?? 0) > 0)) return '需要查询参数，尝试读取时没有可用的取值';
   return null;
 }
 

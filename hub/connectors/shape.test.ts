@@ -23,6 +23,21 @@ test('objects are closed, required members present', () => {
   assert.match(shapeProblem(ids, JSON.parse('{"bug_ids":[1],"__proto__":{"x":1}}')) ?? '', /__proto__: not an allowed member/);
 });
 
+test('an object that must have at least some members is refused when it has fewer', () => {
+  // A list route whose conditions are all optional but which is only ever asked with one: no condition at all is not a valid request.
+  const conditions: Shape = {
+    type: 'object',
+    properties: { product: { type: 'string', maxLength: 9 }, status: { type: 'string', maxLength: 8 } },
+    minProperties: 1,
+    additionalProperties: false,
+  };
+  assert.notEqual(shapeProblem(conditions, {}), null, 'no member');
+  assert.equal(shapeProblem(conditions, { status: 'active' }), null, 'one member is enough');
+  assert.equal(shapeProblem(conditions, { product: '28', status: 'active' }), null);
+  assert.equal(shapeProblem({ ...conditions, minProperties: 0 }, {}), null, 'zero asks for nothing');
+  assert.equal(shapeProblem({ type: 'object', properties: { a: { type: 'null' } }, additionalProperties: false }, {}), null, 'without minProperties an empty object is as valid as before');
+});
+
 test('arrays, strings, numbers, enums, const, anyOf', () => {
   assert.match(shapeProblem(ids, { bug_ids: [] }) ?? '', /fewer than 1/);
   assert.match(shapeProblem(ids, { bug_ids: Array.from({ length: 101 }, (_, i) => i + 1) }) ?? '', /more than 100/);
