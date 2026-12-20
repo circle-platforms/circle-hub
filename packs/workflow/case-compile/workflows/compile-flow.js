@@ -221,8 +221,6 @@ async function runStateGraph({ initialNode, state, nodes, edges, onTransition, m
 async function writeLoop(judge) {
   phase('编写')
   const stateArg = '--state ' + q(ctx.state), run = (words, label) => pipeline(words, label, judge), running = new Map()
-  // A call Circle refuses to make (it has no subagent of that type) is not a service fault: asking again cannot help, so the
-  // loop ends at once and says which skill brings the subagent. A subagent that ran and gave nothing is asked again.
   // What Circle shows of the loop. A subagent's name is its stage and the case's number, then the mind map's id of the case. A stage's
   // total is the subagents sent for it so far and the cases that have not reached it: said again only when it changes, and since saying
   // it enters that stage, the loop goes back to its own.
@@ -235,6 +233,8 @@ async function writeLoop(judge) {
     }
     if (last !== undefined && last !== '编写') phase('编写')
   }
+  // A call Circle refuses to make (it has no subagent of that type) is not a service fault: asking again cannot help, so the
+  // loop ends at once and says which skill brings the subagent. A subagent that ran and gave nothing is asked again.
   const launch = (action) => {
     const stage = action.label.split(' ')[0]
     if (stage in SENT) SENT[stage] += 1
@@ -396,13 +396,13 @@ async function analyze(g, s, rows) {
       if (made.code !== EX.OK || firstLine(made.output) === '') throw toolStop(made, 'task-brief.ts', again)
       tasks.push({ row: r, prompt: made.output.trim() })
     }
+    SENT.失败分析 += tasks.length
+    phase('失败分析', { total: SENT.失败分析 })
     // A conclusion is noted as soon as its subagent hands it back, one note at a time: a launch that ends before the others have answered keeps what was noted, and the
     // next one analyses the rest. On 2026-12-15 one subagent of 122 ended without its conclusion, the launch ended, and the next one analysed all 122 again.
     // No more analyses at a time than the pipeline has subagents at work at a time (the position names the number), as the writers are and as the
     // reference engine bounds its attributors. All of them at once went past what the model service gives an account in a minute: on 2026-12-16 it
     // refused 46 of 53, Circle ends an agent the service refuses, and those cases went to the rework without an analysis.
-    SENT.失败分析 += tasks.length
-    phase('失败分析', { total: SENT.失败分析 })
     const waiting = [...tasks], atOnce = Math.max(1, Math.min(Number(s.width) || 1, waiting.length))
     const analyseOne = async ({ row: r, prompt }) => {
       const earlier = told.get(r.index)
