@@ -207,17 +207,20 @@ const plain = (text: string): string => text.replace(REFERENCES, '（对应记�
 /** Whether the recipe belongs to a managed execution: its workbook is checked step by step by the executor and is never synthesized for another set of cases. */
 export const isManaged = (recipe: Pick<GenerationInput, 'profile' | 'fields'>): boolean => Boolean(recipe.profile.certification) || Boolean(recipe.fields.execution_context);
 
-export type Regeneration = { ok: true; recipes: readonly GenerationInput[] } | { ok: false; why: 'generator' | 'refused'; fact: string };
+/** executed: the bytes generated from the recipes were compared with the digest of the executed workbook and are the same; false when no digest was given. */
+export type Regeneration = { ok: true; recipes: readonly GenerationInput[]; executed: boolean } | { ok: false; why: 'generator' | 'refused'; fact: string };
 /**
- * Whether the plan run of an executed workbook can be generated again under the installed pack, and gives the executed bytes when a digest is given.
+ * Whether the plan run of an executed workbook can be generated again under the installed pack and, when its digest is given, gives the executed bytes (executed).
  * A plan run made under another version of the pack is refused by satisfiedRecipes (GENERATOR_MISMATCH): decision 261 lets a compile go on across a pack
  * publish, and real compiles did. That, and a generator that does not give the executed bytes, are 'generator'; any other refusal of the generator is 'refused'.
+ * recipesOf reads the plan run of the Hub's settled test execution (dispatch.plan_run), not the one the delivery.json of the scope names: the final step trusts only the
+ * Hub, and another plan run gives other bytes, which this tells as 'generator'.
  */
 export function regenerate(recipesOf: () => readonly GenerationInput[], executedSha256?: string): Regeneration {
   try {
     const recipes = recipesOf();
     if (executedSha256 !== undefined && sha256(generateWorkbookSet([...recipes])) !== executedSha256) return { ok: false, why: 'generator', fact: '' };
-    return { ok: true, recipes };
+    return { ok: true, recipes, executed: executedSha256 !== undefined };
   } catch (error) {
     if (!(error instanceof CallFailure)) throw error;
     return { ok: false, why: error.fact === GENERATOR_MISMATCH ? 'generator' : 'refused', fact: error.fact };
@@ -251,6 +254,9 @@ const failures = (parts: ReadonlyArray<Extract<Regeneration, { ok: false }>>): F
  * only the generator's own row building knows them).
  */
 export function planMergedVolume(parts: readonly Regeneration[], selection: readonly string[]): MergedVolume {
+  // Catches: a part that regenerate did not compare with the digest of its executed workbook (called without one) taken as proof that the merged file is made of the
+  // executed workbooks. That is a defect of the caller, not a state of a delivery, so it is no reason for the report and no CallFailure.
+  if (parts.some((part) => part.ok && !part.executed)) throw new TypeError('planMergedVolume needs parts that regenerate compared with the digest of their executed workbook');
   const broken = parts.filter((part): part is Extract<Regeneration, { ok: false }> => !part.ok);
   if (broken.length) return { merge: false, reasons: failures(broken) };
   const place = new Map(selection.map((id, at) => [id, at] as const));

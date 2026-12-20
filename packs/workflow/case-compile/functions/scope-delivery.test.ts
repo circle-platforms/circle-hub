@@ -29,7 +29,7 @@ const partOf = (scope: number, dispatch: Dispatch, file = 'case.xlsx', delivery 
 const verified = (scope: number, dispatch: Dispatch, directory = ''): VerifiedPart => ({ part: partOf(scope, dispatch, 'case.xlsx', 'delivery-1', directory), dispatch });
 
 /** The recipes of one executed workbook: cases of one plan run. */
-const regeneration = (plan: number, cases: Array<[string, string[]]>): Regeneration => ({ ok: true, recipes: cases.map(([autoid, lines]) => ({ ...recipe(autoid, lines), plan_run: RUN(plan) })) });
+const regeneration = (plan: number, cases: Array<[string, string[]]>): Regeneration => ({ ok: true, executed: true, recipes: cases.map(([autoid, lines]) => ({ ...recipe(autoid, lines), plan_run: RUN(plan) })) });
 const recipesOf = (read: Regeneration): GenerationInput[] => (read.ok ? [...read.recipes] : []);
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------
@@ -139,8 +139,8 @@ test('a part is judged by the Hub: the digest of the delivered file, the cases t
 test('whether an executed workbook can be generated again is decided from the recipes and the refusal, never from a message', () => {
   const recipes = [recipe(A, [SHOW])];
   const executed = sha256(generateWorkbookSet(recipes));
-  assert.deepEqual(regenerate(() => recipes, executed), { ok: true, recipes });
-  assert.deepEqual(regenerate(() => recipes), { ok: true, recipes }, 'no executed digest: the recipes alone');
+  assert.deepEqual(regenerate(() => recipes, executed), { ok: true, recipes, executed: true });
+  assert.deepEqual(regenerate(() => recipes), { ok: true, recipes, executed: false }, 'no executed digest: the recipes alone, and not said to be the executed ones');
   const changed = regenerate(() => recipes, HEX('0'));
   assert.ok(!changed.ok && changed.why === 'generator', 'the installed generator does not give the executed bytes');
   const old = regenerate(() => { throw new CallFailure('invalid_parameters', GENERATOR_MISMATCH, '先装上现在发布的版本'); }, executed);
@@ -173,6 +173,14 @@ test('executed workbooks are not put together when a part cannot be generated ag
   assert.deepEqual(planMergedVolume([old, other], [A, B]), { merge: false, reasons: [{ reason: 'generator' }, { reason: 'refused', fact: '另一个原因' }] });
 });
 
+test('a part that was never compared with the digest of its executed workbook is not put together: that is a defect of the caller, not a state of a delivery', () => {
+  const recipes = [{ ...recipe(B, [SHOW]), plan_run: RUN(2) }];
+  const compared = regenerate(() => recipes, sha256(generateWorkbookSet(recipes))), alone = regenerate(() => recipes);
+  assert.ok(compared.ok && compared.executed && alone.ok && !alone.executed);
+  assert.ok(planMergedVolume([regeneration(1, [[A, [SHOW]]]), compared], [A, B]).merge);
+  assert.throws(() => planMergedVolume([regeneration(1, [[A, [SHOW]]]), alone], [A, B]), TypeError);
+});
+
 test('two commands the product documents as forbidden in one workbook, in different scopes, keep the workbooks apart and name both cases', () => {
   const first = regeneration(1, [[A, [BOOT_ON]]]), second = regeneration(2, [[B, [RELOAD]]]);
   assert.deepEqual(volumeProblems(recipesOf(first)), []);
@@ -190,12 +198,12 @@ test('two commands the product documents as forbidden in one workbook, in differ
 
 test('workbooks of another execution identity, build or managed execution are never put together', () => {
   const first = regeneration(1, [[A, [SHOW]]]);
-  const otherBuild: Regeneration = { ok: true, recipes: recipesOf(regeneration(2, [[B, [SHOW]]])).map((one) => ({ ...one, build: 'Other_Build' })) };
+  const otherBuild: Regeneration = { ok: true, executed: true, recipes: recipesOf(regeneration(2, [[B, [SHOW]]])).map((one) => ({ ...one, build: 'Other_Build' })) };
   assert.deepEqual(planMergedVolume([first, otherBuild], [A, B]), { merge: false, reasons: [{ reason: 'identity' }] });
-  const managed: Regeneration = { ok: true, recipes: recipesOf(regeneration(2, [[B, [SHOW]]])).map((one) => ({ ...one, fields: { ...one.fields, execution_context: { segment: null, identity: 'unit-a' } } })) };
+  const managed: Regeneration = { ok: true, executed: true, recipes: recipesOf(regeneration(2, [[B, [SHOW]]])).map((one) => ({ ...one, fields: { ...one.fields, execution_context: { segment: null, identity: 'unit-a' } } })) };
   assert.ok(isManaged(recipesOf(managed)[0]) && !isManaged(recipesOf(first)[0]));
   assert.deepEqual(planMergedVolume([first, managed], [A, B]), { merge: false, reasons: [{ reason: 'identity' }] });
-  const alike: Regeneration = { ok: true, recipes: recipesOf(regeneration(3, [[C, [SHOW]]])).map((one) => ({ ...one, fields: { ...one.fields, execution_context: { segment: null, identity: 'unit-a' } } })) };
+  const alike: Regeneration = { ok: true, executed: true, recipes: recipesOf(regeneration(3, [[C, [SHOW]]])).map((one) => ({ ...one, fields: { ...one.fields, execution_context: { segment: null, identity: 'unit-a' } } })) };
   assert.deepEqual(planMergedVolume([managed, alike], [B, C]), { merge: false, reasons: [{ reason: 'identity' }] }, 'a managed workbook is not put together even with cases of the same identity');
 });
 
@@ -240,7 +248,7 @@ test('the unsuccessful volume is the last written case of each scope, in the ord
   assert.deepEqual(made.moved, volumeOrder(chosen).moved);
   const old: Regeneration = { ok: false, why: 'generator', fact: GENERATOR_MISMATCH };
   assert.deepEqual(planUnsuccessfulVolume(sources, new Map([[RUN(1), p1], [RUN(2), old]])), { file: false, why: 'generator', fact: GENERATOR_MISMATCH });
-  const managed: Regeneration = { ok: true, recipes: recipesOf(p2).map((one) => ({ ...one, fields: { ...one.fields, execution_context: { segment: null, identity: 'unit-a' } } })) };
+  const managed: Regeneration = { ok: true, executed: false, recipes: recipesOf(p2).map((one) => ({ ...one, fields: { ...one.fields, execution_context: { segment: null, identity: 'unit-a' } } })) };
   assert.deepEqual(planUnsuccessfulVolume(sources, new Map([[RUN(1), p1], [RUN(2), managed]])), { file: false, why: 'managed', fact: '' });
   assert.throws(() => planUnsuccessfulVolume(sources, new Map([[RUN(1), p1]])), refused(`/cases/${D}`), 'a plan run that nobody generated again');
   assert.throws(() => planUnsuccessfulVolume([{ autoid: A, plan_run: RUN(1) }], new Map([[RUN(1), p1]])), refused(`/cases/${A}`), 'no recipe of the case in its plan run');
