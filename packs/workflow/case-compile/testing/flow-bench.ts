@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { SYSEXITS } from '../functions/sysexits.ts';
 import { COMMAND_CATALOG, QUOTE } from '../functions/test-support.ts';
 import { caseGroup, frozenRun, writeDownload } from './frozen-run.ts';
@@ -169,7 +169,7 @@ export async function makeWorld(options: Options = {}) {
       if (tool === 'pipeline.ts') {
         const pause = argv.indexOf('--pause');
         if (pause >= 0) { pauses.push(Number(argv[pause + 1])); now += Number(argv[pause + 1]) * 1000; argv.splice(pause, 2); }
-        return await capturing(() => pipelineMain(argv.map(expand), async () => stdin, inner, undefined, () => now));
+        return await capturing(() => pipelineMain(argv.map(expand), async () => stdin, inner, undefined, () => now, async ms => { pauses.push(ms / 1000); now += ms; }));
       }
       if (tool === 'open-compile.ts') {
         const out = at(argv, '--out')!, decided = options.openDecision?.(argv);
@@ -278,7 +278,7 @@ export async function makeWorld(options: Options = {}) {
         await writeJson(call.out, { device: call.device, line: call.line, clean: true });
         return { code: 0, output: JSON.stringify({ read: true, file: call.out, line: call.line, device: call.device, lines: 1, chars: 20, truncated: false }) };
       }
-      if (tool === 'task-brief.ts') { tasks.push({ words: argv }); return { code: 0, output: '派发提示 ' + at(argv, '--role') + ' ' + at(argv, '--case') }; }
+      if (tool === 'task-brief.ts') { tasks.push({ words: argv }); const path = at(argv, '--task-file'); if (path) { await mkdir(dirname(path), { recursive: true }); await writeFile(path, 'synthetic'); } return { code: 0, output: '派发提示 ' + at(argv, '--role') + ' ' + at(argv, '--case') }; }
       if (tool === 'assemble-delivery.ts') {
         const notes = at(argv, '--notes') ? (JSON.parse(readFileSync(at(argv, '--notes')!, 'utf8')) as Record<string, unknown>) : (await finalNotes({ state: at(argv, '--state')!, ...(at(argv, '--returns') ? { returns: at(argv, '--returns') } : {}) })).notes as unknown as Record<string, unknown>;
         delivered.push({ notes, words: argv });

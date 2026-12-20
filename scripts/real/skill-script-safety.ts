@@ -20,6 +20,12 @@ export interface ScriptAudit { files: number; issues: ScriptIssue[]; reviewed: C
 
 /** Only this source fragment was reviewed; no filesystem operation is exempt as a whole. */
 export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
+  file: 'packs/workflow/case-compile/functions/agent-end-files.ts',
+  operation: 'rename', call: 'rename(temp, path)',
+  snippetSha256: '4da23e7cf15f4a091c3b0327149482c45ec959990a1df11d631c1d2ae3edc4d7',
+  reviewer: 'Codex', date: '2026-12-20',
+  reason: '子代理结束记录与 Hook 状态各由自己的方法写入固定文件名，临时文件位于同一工作目录；rename 仅作原子替换。',
+}, {
   file: 'packs/workflow/case-compile/functions/batch-runs.ts',
   operation: 'rename', call: 'rename(staged, path)',
   snippetSha256: '37cb2f5370fd078966df0ba77b761bdf98a0de6273406784751e1510450d83c9',
@@ -82,9 +88,9 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'rename', call: 'rename(name, join(into, name))',
-  snippetSha256: '2333ae92f6da3b51b0050d29cefa6c90f3219bc96969a7ee9b3142a48d9f88aa',
+  snippetSha256: '9950d2a79362cd3a46d259b1b92a14aa983f62a72c81231146ad547818da3211',
   reviewer: 'Claude', date: '2026-12-15',
-  reason: '决定 232 的 set-aside：把工作目录里一份编译自己的文件和目录（开运行记录、状态、检查点、两份下载的运行和按名字、按前缀列出的目录）挪进同一目录下新建的 previous-compile-<n>；名字先规整，绝对路径和以 .. 开头的拒绝，目的地只在当前工作目录里，不删除、不覆盖。2026-12-15 复核（决定 252）：清单多了开运行记录旁各批运行的登记文件和各批的重组记录提交目录，都进同一份规整和拒绝，调用本身没有变。2026-12-20 复核（并入 wp/claude/fin-p-1220）：清单多了 compile-scopes（分成编译范围的编译把第二个起各范围的文件放在这个目录里，目录存在时整个挪进去），名字照旧先规整，绝对路径和以 .. 开头的拒绝，目的地只在当前工作目录里，调用本身没有变。',
+  reason: '决定 232 的 set-aside：把工作目录里一份编译自己的文件和目录（开运行记录、状态、检查点、两份下载的运行和按名字、按前缀列出的目录）挪进同一目录下新建的 previous-compile-<n>；名字先规整，绝对路径和以 .. 开头的拒绝，目的地只在当前工作目录里，不删除、不覆盖。2026-12-15 复核（决定 252）：清单多了开运行记录旁各批运行的登记文件和各批的重组记录提交目录，都进同一份规整和拒绝，调用本身没有变。2026-12-20 复核（并入 wp/claude/fin-p-1220）：清单多了 compile-scopes（分成编译范围的编译把第二个起各范围的文件放在这个目录里，目录存在时整个挪进去），名字照旧先规整，绝对路径和以 .. 开头的拒绝，目的地只在当前工作目录里，调用本身没有变。2026-12-20 复核：两个重派状态文件、重派令牌登记目录的固定名称也随编译收起。',
 }, {
   file: 'packs/workflow/knowledge-contribution/tools/jev/lib/local.ts',
   operation: 'rename', call: 'rename(temp,file)',
