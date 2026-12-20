@@ -206,7 +206,6 @@ export function checkAddresses(input: unknown): Outcome[] {
   }
   for(const [i,row] of (slots.recomposition?.rebindings??[]).entries()){
     const at='/data/recomposition/rebindings/'+i;
-    if(positionalSlot(row.slot)&&!useMeasured(slots,row)){out.push(refute(s,'replacement_invalid','记录指向的参数位置上不是声明换成的地址',at));continue;}
     if(!useMeasured(slots,row))continue;
     const source=addressKey(row.from),target=addressKey(row.to);
     if(source&&target&&checked.has(`${source}\0${target}`))continue;

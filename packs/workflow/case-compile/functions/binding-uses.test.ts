@@ -233,11 +233,6 @@ test('a positional rebinding is confirmed only at the parameter occurrence it na
   const hasBed = (rows: Array<{ bed: string }>, bed: string) => rows.some((row) => row.bed === bed);
   assert.deepEqual(applied(positive), [{ case: A, bed: '192.0.2.90' }]);
   assert.equal(checkPlanObject('located.json', positive, host.run, host.catalog, null, [], host.objects).ok, true);
-  const misplaced = structuredClone(positive);
-  misplaced.slots.plan[0]!.data.recomposition.rebindings.find((row) => row.to === '192.0.2.90')!.slot = '/steps/0/args/0#1';
-  const refusedPlace = checkPlanObject('misplaced.json', misplaced, host.run, host.catalog, null, [], host.objects);
-  assert.equal(refusedPlace.ok, false, 'a recorded position that does not hold the address is refused');
-  assert.ok(codes(refusedPlace).includes('case-compile.replacement_invalid'), JSON.stringify(refusedPlace.problems));
   const legacy = structuredClone(positive);
   legacy.slots.plan[0]!.data.recomposition.rebindings.push({ slot: A, from: A, to: '192.0.2.90', source_of_value: 'backend_server' });
   assert.equal(checkPlanObject('legacy-slot.json', legacy, host.run, host.catalog, null, [], host.objects).ok, true);

@@ -200,14 +200,18 @@ function soleInterfaceSubnet(ifaces: readonly LoweringIface[], family: AddressFa
 
 type AddressCandidate = { ip: string; subnet: string | null };
 
-/** A malformed service selector is refused where it is wrong, with the value received and the values allowed. Nothing else of the binding is echoed. */
+/**
+ * A malformed service selector is refused where it is wrong, with the value received and the values allowed. Nothing else of the binding is echoed.
+ * The error it catches: a selector that is null or has another shape reached the inventory scan and threw a TypeError (reproduced with
+ * lowerPlanIr called directly, service: null), which the writer cannot read; here it is answered at the field.
+ */
 function serviceSelectorProblem(key: string, spec: AddressBindingSpec): PlanLoweringProblem | null {
   const refuse = (field: string, message: string): PlanLoweringProblem => ({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}/${field}`, message });
-  if (spec.family !== 'ipv4' && spec.family !== 'ipv6') return refuse('family', `family 收到 ${JSON.stringify(spec.family)}，只接受 ipv4 或 ipv6`);
+  if (spec.family !== 'ipv4' && spec.family !== 'ipv6') return refuse('family', `family received ${JSON.stringify(spec.family)}; allowed: ipv4 or ipv6`);
   const selector: unknown = spec.service;
-  if (!isRecord(selector) || Object.keys(selector).some((name) => name !== 'proto' && name !== 'port')) return refuse('service', 'service 只接受 proto 和 port 两个字段');
-  if (selector.proto !== 'tcp' && selector.proto !== 'udp') return refuse('service/proto', `service/proto 收到 ${JSON.stringify(selector.proto)}，只接受 tcp 或 udp`);
-  if (!Number.isInteger(selector.port) || (selector.port as number) < 1 || (selector.port as number) > 65535) return refuse('service/port', `service/port 收到 ${JSON.stringify(selector.port)}，只接受 1 到 65535 的整数`);
+  if (!isRecord(selector) || Object.keys(selector).some((name) => name !== 'proto' && name !== 'port')) return refuse('service', 'service takes an object with the fields proto and port only');
+  if (selector.proto !== 'tcp' && selector.proto !== 'udp') return refuse('service/proto', `service/proto received ${JSON.stringify(selector.proto)}; allowed: tcp or udp`);
+  if (!Number.isInteger(selector.port) || (selector.port as number) < 1 || (selector.port as number) > 65535) return refuse('service/port', `service/port received ${JSON.stringify(selector.port)}; allowed: an integer from 1 to 65535`);
   return null;
 }
 
