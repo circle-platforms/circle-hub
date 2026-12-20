@@ -192,6 +192,8 @@ async function main() {
   }
 }
 if (import.meta.main) await main().catch(error => {
-  console.error('回放未完成', error instanceof Error ? sha256Hex(error.message) : null);
+  // The operator runs this over recorded material on the operator's own disk, and what is printed stays there. A digest of the message hid the cause of three red
+  // runs on 2026-12-20, so the error is printed as it is, with its stack.
+  console.error('回放未完成', error instanceof Error ? error.stack ?? error.message : String(error));
   process.exitCode = 4;
 });
