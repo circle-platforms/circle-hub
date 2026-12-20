@@ -233,6 +233,11 @@ test('a positional rebinding is confirmed only at the parameter occurrence it na
   const hasBed = (rows: Array<{ bed: string }>, bed: string) => rows.some((row) => row.bed === bed);
   assert.deepEqual(applied(positive), [{ case: A, bed: '192.0.2.90' }]);
   assert.equal(checkPlanObject('located.json', positive, host.run, host.catalog, null, [], host.objects).ok, true);
+  const misplaced = structuredClone(positive);
+  misplaced.slots.plan[0]!.data.recomposition.rebindings.find((row) => row.to === '192.0.2.90')!.slot = '/steps/0/args/0#1';
+  const refusedPlace = checkPlanObject('misplaced.json', misplaced, host.run, host.catalog, null, [], host.objects);
+  assert.equal(refusedPlace.ok, false, 'a recorded position that does not hold the address is refused');
+  assert.ok(codes(refusedPlace).includes('case-compile.replacement_invalid'), JSON.stringify(refusedPlace.problems));
   const legacy = structuredClone(positive);
   legacy.slots.plan[0]!.data.recomposition.rebindings.push({ slot: A, from: A, to: '192.0.2.90', source_of_value: 'backend_server' });
   assert.equal(checkPlanObject('legacy-slot.json', legacy, host.run, host.catalog, null, [], host.objects).ok, true);
@@ -267,6 +272,20 @@ test('a positional rebinding is confirmed only at the parameter occurrence it na
   coordinate('http://192.0.2.205/ ${addr:server}', 1);
   coordinate('http://x/?a=${addr:server} ${addr:server}', 0);
 });
+test('two author addresses that end at one bed address stay positional rebindings and are not offered as one-to-one replacements', () => {
+  const B = '192.0.2.201';
+  const first = { role: 'backend_server', family: 'ipv4', author_case_literal: A }, second = { role: 'backend_server', family: 'ipv4', author_case_literal: B };
+  const host = world(command(A, true), true, true);
+  const lowered = lowerPlanIrRecord(plan([command('${addr:one}', true), command('${addr:two}', true)], { one: first, two: second }), { run: host.run, item: frozenItem(host.run), catalog: host.catalog, objects: host.objects });
+  assert.equal(lowered.ok, true, JSON.stringify(lowered));
+  if (!lowered.ok) return;
+  const data = lowered.value.slots!.plan[0].data as { steps: Array<{ args: string[] }>; replacements: unknown; recomposition: { rebindings: Array<{ slot: string; from: string; to: string }> } };
+  assert.deepEqual(data.steps.map((step) => step.args[0]), [command('192.0.2.90', true), command('192.0.2.90', true)], 'both bindings end at the one bed address');
+  assert.deepEqual(data.recomposition.rebindings.map((row) => [row.slot, row.from, row.to]), [['/steps/0/args/0#0', A, '192.0.2.90'], ['/steps/1/args/0#0', B, '192.0.2.90']], 'each use stays a positional rebinding');
+  assert.deepEqual(data.replacements, [], 'two sources and one target is not a one-to-one pair');
+  assert.deepEqual(planDisclosuresOf({ items: [lowered.value] }, 'syn').replacements, [{ case: A, bed: '192.0.2.90' }, { case: B, bed: '192.0.2.90' }], 'the report still names each change that the commands show at its position');
+});
+
 test('a quoted CIDR at the command confirms that address, keeps the prefix, and is not refused', () => {
   const server = { role: 'backend_server', family: 'ipv4', author_case_literal: A };
   const host = world(command(A, true), true, true);
