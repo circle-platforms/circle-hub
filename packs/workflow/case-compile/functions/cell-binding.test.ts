@@ -53,7 +53,7 @@ test('a filename selected at runtime stays bound in the device operation, its de
   assert.equal(readWorkbook(model, input).ok, false);
 });
 
-test('template binding retains the actual declared type and refuses uncertain, ambiguous and credential positions', () => {
+test('template binding retains the actual declared type and refuses uncertain and ambiguous positions, and does not refuse a position declared as a credential', () => {
   const f = cellFixture();
   const def = { ...f.catalog.entries[1], path: '/commands/demo/set' };
   const template = () => commandTemplate([def], 'demo set {}', 'selected');
@@ -61,8 +61,10 @@ test('template binding retains the actual declared type and refuses uncertain, a
   assert.equal(position.type.catalog_type, 'int');
   assert.equal(position.parsed.kind, 'runtime_cell');
   const c = f.catalog.policy as Record<string, unknown>;
+  const before = checkContractShape(f.subject(cellPlan())).map(r => r.verdict);
   c.credentials = [{ command_prefix: def.path, parameter: 0, source: 'synthetic credential position' }];
-  assert.ok(checkContractShape(f.subject(cellPlan())).some(r => r.verdict === 'fail'));
+  assert.ok(before.every(verdict => verdict !== 'fail'), 'the plan passes without the declaration');
+  assert.deepEqual(checkContractShape(f.subject(cellPlan())).map(r => r.verdict), before, 'the declaration changes no verdict (the owner\'s answer of 2026-12-20, item 8)');
   const param = def.signatures[0].params[0] as Record<string, unknown>;
   param.unchecked_constraints = ['synthetic'];
   assert.equal(template(), null);

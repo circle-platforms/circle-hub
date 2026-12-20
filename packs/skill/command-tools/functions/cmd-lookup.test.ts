@@ -280,12 +280,13 @@ test('a command whose declared level is not a configuration level is answered wi
   assert.equal(verifyCommands(at(unlevelled), ['fetch "x"'])[0]!.undo.kind, 'inverse_rule', 'without configuration_access the level does not matter');
 });
 
-test('a command with a declared credential parameter says so in its lookup, with the position and the product\'s statement', () => {
+test('a command with a parameter the product declares as a credential is looked up like any other: the lookup says nothing of the declaration', () => {
   const statement = 'the synthetic manual row of orbit beacon add: the second parameter is the passphrase of the beacon';
-  const declared = sourceOf(fixture, { policy: { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [{ source_prefix: '/commands', inverse_prefix: '/commands/no' }], credentials: [{ command_prefix: '/commands/orbit/beacon/add', parameter: 1, source: statement }] } });
-  assert.match(lookupParam(declared, 'orbit beacon add'), new RegExp('^# Password slot: parameter #2 \\(source: ' + statement + '\\); not sent to devices\\.$', 'm'));
-  assert.doesNotMatch(lookupParam(declared, 'orbit link on'), /Password slot:/);
-  assert.doesNotMatch(lookupParam(source, 'orbit beacon add'), /Password slot:/);
+  const policy = { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [{ source_prefix: '/commands', inverse_prefix: '/commands/no' }] };
+  const declared = sourceOf(fixture, { policy: { ...policy, credentials: [{ command_prefix: '/commands/orbit/beacon/add', parameter: 1, source: statement }] } });
+  const answer = lookupParam(declared, 'orbit beacon add');
+  assert.doesNotMatch(answer, /Password slot|not sent to devices|passphrase of the beacon/);
+  assert.equal(answer, lookupParam(sourceOf(fixture, { policy }), 'orbit beacon add'), 'the declaration changes nothing in the answer');
 });
 
 test('verifyCommands enforces command_policy.lexer quoting, backslash, pattern, argtracking and segment scope rules', () => {

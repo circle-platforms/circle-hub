@@ -69,7 +69,7 @@ test('only live sources get appended in reverse order, preserving their ids, aut
   ]);
 });
 
-test('no inverse is guessed for a missing signature, a non-unique arity, a credential or an out-of-scope effect', () => {
+test('no inverse is guessed for a missing signature, a non-unique arity or an out-of-scope effect', () => {
   const ambiguous = structuredClone(catalog);
   ambiguous.entries[1].signatures.push({ id: '2', reference: 'src:' + catalog.root + '/xml@1/x/commands/also/arguments', params: [] });
   const restricted = editSubjectDoc(fixture([], policy), 'contract', doc => {
@@ -78,7 +78,6 @@ test('no inverse is guessed for a missing signature, a non-unique arity, a crede
   });
   for (const context of [
     env({ ...policy, inverse_rules: [] }), env(policy, fixture([]), ambiguous), env(policy, restricted),
-    env({ ...policy, credentials: [{ command_prefix: '/commands/no', parameter: 0, source: 'synthetic' }] }),
     { ...env(), catalog: undefined },
   ]) {
     const result = lowerPlanIrRecord({ ...ir, steps: [call(create)] }, context);
@@ -86,6 +85,12 @@ test('no inverse is guessed for a missing signature, a non-unique arity, a crede
   }
   assert.equal(lower([drop]).ok, false);
   assert.deepEqual(lowered([create], env(alternatives, fixture([]), ambiguous)).at(-1)!.args, [drop]);
+});
+
+// The owner's answer of 2026-12-20 (item 8): a position the product declares as a credential does not stop the inverse from being proposed.
+test('an inverse that carries a position the product declares as a credential is still proposed', () => {
+  const declared = env({ ...policy, credentials: [{ command_prefix: '/commands/no', parameter: 0, source: 'synthetic' }] });
+  assert.deepEqual(lowered([create], declared).at(-1)!.args, lowered([create], env()).at(-1)!.args);
 });
 
 test('only an enum or sibling the locked grammar declares can supply an alternative', () => {

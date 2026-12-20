@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { alternativeLines, caseProfile, commandCounts, credentialIn, inverseLine, inverseLines, isGlobalOnlyCommand, isSessionTransitionCommand, readCommandPolicy, signatureAccess, volumeConflicts, volumeOrder, writesConfiguration, type CommandPolicy, type ParsedCommand } from './command-policy.ts';
+import { alternativeLines, caseProfile, commandCounts, inverseLine, inverseLines, isGlobalOnlyCommand, isSessionTransitionCommand, readCommandPolicy, signatureAccess, volumeConflicts, volumeOrder, writesConfiguration, type CommandPolicy, type ParsedCommand } from './command-policy.ts';
 
 const base = { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [] };
 const declared = {
@@ -168,20 +168,15 @@ test('signatureAccess reads one level across the signatures published under one 
   assert.equal(signatureAccess([sig('r2', 'DEMO_LEVEL_ENABLE')], 'r1'), null, 'another reference');
 });
 
-test('credentials names the parameters that hold a secret: a command written with one carries it, the same command without it does not', () => {
+// The owner's answer of 2026-12-20 (item 8): a command written with a password parameter is neither refused nor rewritten. A policy that
+// declares credentials (product packs published before the answer do, and their frozen policies still carry the member) is read like any
+// other, and nothing of the declaration is interpreted: the reader neither validates its rows nor offers a way to ask whether a command carries one.
+test('a policy that declares credentials is still read, the declaration is not interpreted', () => {
   const declared = { command_prefix: '/commands/demo/login', parameter: 1, source: 'the manual row of demo login: secret is the password of the account' };
   const policy = readCommandPolicy({ ...base, credentials: [declared] }) as CommandPolicy;
-  assert.ok(policy);
-  const command = (path: string, positions: number[]): ParsedCommand => ({ path, parameters: positions.map((position) => ({ position })) });
-  assert.deepEqual(credentialIn(policy, command('/commands/demo/login', [0, 1])), declared);
-  assert.equal(credentialIn(policy, command('/commands/demo/login', [0])), null, 'the command written without the parameter');
-  assert.equal(credentialIn(policy, command('/commands/demo/loginx', [0, 1])), null, 'a path is compared by whole segments');
-  assert.equal(credentialIn(policy, command('/commands/demo/pool/add', [0, 1])), null, 'another command');
-  assert.equal(credentialIn(readCommandPolicy(base) as CommandPolicy, command('/commands/demo/login', [0, 1])), null, 'no declaration');
-  assert.equal(credentialIn(null, command('/commands/demo/login', [0, 1])), null, 'no policy');
-  for (const bad of ['x', [{ ...declared, command_prefix: 'demo login' }], [{ ...declared, parameter: -1 }], [{ ...declared, parameter: 1.5 }], [{ ...declared, parameter: 256 }], [{ command_prefix: declared.command_prefix, parameter: 1 }], [{ ...declared, source: 'two\nlines' }], [{ ...declared, source: '' }], [{ ...declared, extra: true }], [declared, { ...declared, source: 'the same parameter again' }]])
-    assert.equal(readCommandPolicy({ ...base, credentials: bad }), null, JSON.stringify(bad));
-  assert.ok(readCommandPolicy({ ...base, credentials: [declared, { ...declared, parameter: 2 }] }), 'two parameters of one command');
+  assert.ok(policy, 'the member is an accepted key');
+  assert.equal(readCommandPolicy({ ...base, credentials: [declared, { ...declared, parameter: 2 }] })?.read_only[0], '/commands/show');
+  assert.equal(readCommandPolicy({ ...base, unknown_member: true }), null, 'another unknown member is still refused');
 });
 
 test('global_only_prefixes and global_only_sections validate their shape and match commands by whole path segments or section prefixes', () => {

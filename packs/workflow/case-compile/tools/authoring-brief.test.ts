@@ -154,9 +154,9 @@ test('a brief holds the commands the record names with their entries word for wo
   assert.deepEqual(brief.others, ['/manual/guide/two%20words', '/manual/guide/whole%20chapter']);
   assert.deepEqual(brief.missing, ['/commands/widget/gone']);
   const text = brief.text;
+  // The owner's answer of 2026-12-20 (item 8): the brief says nothing of a position the product declares as a credential.
   const withCred = authoringBrief(ITEM, '00', knowledge, policyOf({ ...POLICY, credentials: [{ command_prefix: '/commands/widget/name', parameter: 1, source: 'synthetic manual' }] }))!;
-  assert.ok(withCred.text.includes('Password slot: parameter #2 of this command is a product-declared credential slot (source: synthetic manual);'));
-  assert.ok(!withCred.text.includes('口令位'));
+  assert.equal(withCred.text, text);
   assert.match(text, /^# Authoring Brief 00: 合成用例\n/);
   assert.match(text, /facts only, no judgments, not a plan/);
   assert.ok(text.includes(`Item doc-1:c-1; locked root ${ROOT}.`));

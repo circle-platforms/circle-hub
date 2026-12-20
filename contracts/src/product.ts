@@ -56,7 +56,7 @@ export const CommandPolicy=z.strictObject({
   command_prefix:CommandPrefix,
   parameter:z.number().int().min(0).max(255).describe('The zero-based position, in the signature, of the parameter that holds the secret'),
   source:PolicySource,
- })).max(128).optional().describe('Parameters that hold a password or another secret. A plan writes no value there: a command written with such a parameter is not sent to a device, so a case that needs it is not automated'),
+ })).max(128).optional().describe('Parameters that hold a password or another secret, as the product documentation states them. A record only (the owner\'s answer of 2026-12-20): no check reads it, and a command written with a value there is accepted like any other'),
  global_only_prefixes:z.array(CommandPrefix).optional().describe('Command-tree prefixes that exist only in the global (non-segment) execution scope and are refused in a named segment session'),
  global_only_sections:z.array(z.array(z.string().min(1)).min(1)).optional().describe('Documentation section-path prefixes whose commands exist only in the global (non-segment) execution scope and are refused in a named segment session'),
  session_transition_prefixes:z.array(CommandPrefix).optional().describe('Command-tree prefixes that switch CLI session mode or user identity and are refused on runner-managed execution_context sessions'),
