@@ -7,6 +7,7 @@ export const meta = {
     'node */tools/open-compile.ts *',
     'node */tools/download-run.ts *',
     'node */tools/pipeline.ts position *',
+    'node */tools/pipeline.ts finish-scope *',
     'node */tools/pipeline.ts answer *',
     'node */tools/pipeline.ts set-aside *',
     'node */tools/pipeline.ts inputs *',
@@ -28,6 +29,7 @@ export const meta = {
     'node */tools/host-read.ts *',
     'node */tools/task-brief.ts *',
     'node */tools/assemble-delivery.ts *',
+    'node */tools/assemble-scopes.ts *',
     'node */tools/check-plan.ts --file *',
     'node */tools/check-record.ts --file *',
     'node */tools/cmd-lookup.ts --run *',
@@ -123,7 +125,9 @@ function parameters() {
     judge,
   }
 }
-let ctx
+// Keep launch arguments separate from the paths of the active scope. A restart always starts by reading the root.
+let root, ctx
+const SCHEDULE = 'compile-scopes/index.json'
 
 const nodeCmd = (name) => 'node ' + q(ctx.skill + '/tools/' + name)
 const stdinKeys = (keys) => windows()
@@ -195,8 +199,10 @@ async function pipeline(words, label, judge) {
 }
 async function readPosition() {
   const names = [['scope', ctx.scope], ['autoid', ctx.autoid], ['exclude', ctx.exclude]].filter(([, v]) => v !== undefined).map(([k, v]) => ' --' + k + ' ' + q(v)).join('')
-  const value = await pipeline('position --state ' + q(ctx.state) + ' --open ' + q(ctx.open) + ' --recompose-run ' + q(RECOMPOSE_DIR) + ' --plan-run ' + q(PLAN_DIR) + names, '读状态')
+  const value = await pipeline('position --state ' + q(root.state) + ' --open ' + q(root.open) + ' --recompose-run ' + q(RECOMPOSE_DIR) + ' --plan-run ' + q(PLAN_DIR) + names, '读状态')
   if (value.schema !== 'compile-position@1') throw failure(WORD.unavailable, 'pipeline.ts position 的答复不是 compile-position@1', again)
+  const part = value.schedule
+  ctx = part ? { ...root, part, scopeSlot: part.number, state: part.state, open: part.open } : root
   return value
 }
 
@@ -216,11 +222,12 @@ function normalizeCheckpoint(raw) {
 const saveCheckpoint = (cp) => pipeline('checkpoint --state ' + q(ctx.state) + ' --result ' + base64(JSON.stringify(cp)), '写检查点')
 
 async function runStateGraph({ initialNode, state, nodes, edges, onTransition, maxSteps = GRAPH_STEPS_MAX }) {
-  let node = initialNode
-  for (let steps = 0; steps < maxSteps; steps++) {
+  let node = initialNode, limit = maxSteps
+  for (let steps = 0; steps < limit; steps++) {
     const handler = nodes[node]
     if (typeof handler !== 'function') throw failure(WORD.unavailable, '工作流状态图缺少节点 ' + node, again)
     const out = await handler(state)
+    if (state.pos?.schedule) limit = Math.max(limit, maxSteps * state.pos.schedule.total)
     if (out && out.terminal !== undefined) {
       if (onTransition) await onTransition(state, node, 'done', null)
       return out.terminal
@@ -230,7 +237,7 @@ async function runStateGraph({ initialNode, state, nodes, edges, onTransition, m
     if (onTransition) await onTransition(state, node, out.event, nextNode)
     node = nextNode
   }
-  throw failure(WORD.unavailable, '工作流状态图超过最大步数 ' + maxSteps + ' 仍未结束', again)
+  throw failure(WORD.unavailable, '工作流状态图超过最大步数 ' + limit + ' 仍未结束', again)
 }
 
 async function writeLoop(judge) {
@@ -339,11 +346,13 @@ async function openCompile() {
   phase('创建运行')
   const judge = ctx.judge
   const flags = (list) => list.filter(([, v]) => v !== undefined).map(([k, v]) => '--' + k + ' ' + q(v))
-  const headOpt = flags([['product', ctx.product], ['build', ctx.build], ['booking', ctx.booking], ['install-run', ctx.installRun]])
-  const tailOpt = flags([['version', ctx.version], ['autoid', ctx.autoid], ['scope', ctx.scope], ['exclude', ctx.exclude], ['spec', ctx.spec], ['contract', ctx.contract], ['inventory', ctx.inventory], ['profile', ctx.profile]])
+  // Later opens use the selection, specification and booking sealed on the first open, even if a launch file has changed since.
+  const headOpt = ctx.part ? [] : flags([['product', ctx.product], ['build', ctx.build], ['booking', ctx.booking], ['install-run', ctx.installRun]])
+  const tailOpt = ctx.part ? [] : flags([['version', ctx.version], ['autoid', ctx.autoid], ['scope', ctx.scope], ['exclude', ctx.exclude], ['spec', ctx.spec], ['contract', ctx.contract], ['inventory', ctx.inventory], ['profile', ctx.profile]])
   const words = [
     HUB, ...(judge === 'plumb' ? ['--plumb %PLUMB_URL%'] : []), '--subject ' + q(ctx.subject), ...headOpt,
-    ...(ctx.bookingAcquired ? ['--booking-acquired yes'] : []), '--out ' + q(ctx.open), ...tailOpt,
+    ...(!ctx.part && ctx.bookingAcquired ? ['--booking-acquired yes'] : []), '--out ' + q(ctx.open), ...tailOpt,
+    ...(!ctx.part && ctx.autoid ? [] : ['--schedule ' + q(root.open)]),
     ...(judge === 'plumb' ? [] : ['--judge ' + judge]),
   ]
   const command = nodeCmd('open-compile.ts') + ' ' + words.join(' ') + ' ' + THREE()
@@ -362,7 +371,7 @@ async function openCompile() {
   // This launch did not get to open its compile: no run hangs under its booking and there is nothing to go on with, so a booking it took itself is released,
   // and the next step says that a new one is needed. A stop that leaves the booking where it is says what became of it all the same.
   const keepForBuild = ctx.installRun !== undefined || (dec?.keep_booking === true && dec.booking === ctx.booking)
-  const closed = !keepForBuild && ctx.bookingAcquired && ctx.booking !== undefined && !ctx.keepBooking ? await settleBookings('not_opened') : null
+  const closed = !ctx.part && !keepForBuild && ctx.bookingAcquired && ctx.booking !== undefined && !ctx.keepBooking ? await settleBookings('not_opened') : null
   if (closed === null) throw toolStop(ran, 'open-compile.ts', '处理这一行说的问题后' + again)
   throw toolStop(ran, 'open-compile.ts', closed.environment_released === true ? REBOOK_NEXT : '处理这一行说的问题后' + again, closed.lines.join(''))
 }
@@ -496,7 +505,7 @@ const launchBooking = (recorded) => (ctx.booking !== undefined && ctx.booking !=
 // The end of a launch that delivers nothing: pipeline.ts stop --end releases the bookings that are this compile's own (the one it ran on and the one this launch was given,
 // each only when whoever made it was the compile), leaves the user's own, and says in sentences what became of them. When it does not answer, the user is told that
 // what became of the booking is not known.
-const settleWords = (end) => ['stop --state ' + q(ctx.state), HUB, '--open ' + q(ctx.open), '--end ' + end, ...launchBooking(undefined), ...(ctx.keepBooking ? ['--keep-booking yes'] : end === 'nothing_delivered' && ctx.releaseBooking ? ['--release-booking yes'] : [])]
+const settleWords = (end) => ['stop --state ' + q(root.state), HUB, '--open ' + q(root.open), '--end ' + end, ...launchBooking(undefined), ...(ctx.keepBooking ? ['--keep-booking yes'] : end === 'nothing_delivered' && ctx.releaseBooking ? ['--release-booking yes'] : [])]
 async function settleBookings(end) {
   const ran = await sh(nodeCmd('pipeline.ts') + ' ' + settleWords(end).join(' ') + ' ' + ONE(), '处理测试环境的预订'), value = lastJson(ran.output)
   if (ran.code === EX.OK && value !== null && Array.isArray(value.lines)) { log(String(value.message ?? '已处理测试环境的预订')); return value }
@@ -509,14 +518,15 @@ async function deliver(pos) {
   phase('交付')
   const s = pos.state, rec = pos.opened?.record
   const allRuns = [...new Set(s.merge_runs ?? [])]
-  const given = launchBooking(rec?.booking)
+  const given = ctx.part ? [] : launchBooking(rec?.booking)
   if (given.length) log('这次启动给的预订不是创建运行记录里的那份：交付后两份预订都处理，各按它是不是这次编译自己预订的来释放')
-  const words = [HUB, '--runs ' + q(allRuns.join(',')), '--recompose ' + q(s.recompose_run), '--state ' + q(ctx.state), ...(s.returns.done ? ['--returns ' + q(s.returns.done)] : []), '--open ' + q(s.open), '--out ' + q(s.delivery.dir), ...given, ...(ctx.keepBooking ? ['--keep-booking yes'] : ctx.releaseBooking ? ['--release-booking yes'] : [])]
+  const words = [HUB, '--runs ' + q(allRuns.join(',')), '--recompose ' + q(s.recompose_run), '--state ' + q(ctx.state), ...(s.returns.done ? ['--returns ' + q(s.returns.done)] : []), '--open ' + q(s.open), '--out ' + q(s.delivery.dir), ...given, ...(ctx.part ? ['--keep-input yes', '--keep-booking yes'] : ctx.keepBooking ? ['--keep-booking yes'] : ctx.releaseBooking ? ['--release-booking yes'] : [])]
   const ran = await sh(nodeCmd('assemble-delivery.ts') + ' ' + words.join(' ') + ' ' + ONE(), '组交付目录'), value = await whole(ran, '组交付目录')
   if (value !== null && Array.isArray(value.hints)) {
     if (ran.code === EX.OK && value.hints.length === 0) {
       log(String(value.message ?? '交付目录已组好'))
       return {
+        ...(ctx.part ? { receipt: value.files?.['delivery.json'] } : {}),
         status: 'done', delivery: value.out, reply: value.reply, totals: value.totals, files: Object.keys(value.files ?? {}), cases: value.cases, booking: value.booking, judge: s.judge, reviewed: s.reviewed, excluded: s.excluded,
         ...(Array.isArray(value.bookings) ? { bookings: value.bookings } : {}),
         ...(value.clarification_batch ? { clarification_batch: value.clarification_batch } : {}),
@@ -528,6 +538,25 @@ async function deliver(pos) {
     throw new Stop({ status: 'stopped', reason: sentence(WORD.unavailable + '：交付目录还缺 ' + value.hints.length + ' 项（' + clip(shown, 600) + '）') + sentence(DELIVERY_NEXT + (value.hints[0]?.next_action ? '；第一项的下一步：' + value.hints[0].next_action : '')), hints: value.hints, delivery: value.out })
   }
   throw toolStop(ran, 'assemble-delivery.ts', again)
+}
+
+// A complete index is a restart point: no device dispatch, not even when the last attempt stopped during final assembly.
+async function assembleScopes(pos) {
+  phase('交付')
+  const { summary, nothing_delivered } = pos.schedule
+  const details = { judge: pos.state?.judge ?? ctx.judge, reviewed: summary.reviewed ?? [], excluded: summary.excluded ?? [] }
+  if (nothing_delivered) {
+    const closed = await settleBookings('nothing_delivered')
+    return { ...details, status: 'done', delivery: null, files: [], cases: summary.cases, totals: summary.totals,
+      reply: [summary.reply, ...closed.lines].join('\n'), booking: closed.booking, bookings: closed.bookings }
+  }
+  const words = [HUB, '--index ' + q(SCHEDULE), '--open ' + q(root.open), '--state ' + q(root.state), '--out ' + q('delivery-final'),
+    ...launchBooking(pos.opened.record?.booking), ...(root.keepBooking ? ['--keep-booking yes'] : root.releaseBooking ? ['--release-booking yes'] : [])]
+  const ran = await sh(nodeCmd('assemble-scopes.ts') + ' ' + words.join(' ') + ' ' + ONE(), '合并各编译范围的交付')
+  const value = await whole(ran, '合并各编译范围的交付')
+  if (ran.code !== EX.OK || !value?.out || value.hints?.length !== 0) throw toolStop(ran, 'assemble-scopes.ts', again)
+  return { ...details, status: 'done', delivery: value.out, reply: value.reply, totals: value.totals, files: Object.keys(value.files), cases: value.cases,
+    booking: value.booking, ...(value.bookings ? { bookings: value.bookings } : {}), ...(value.clarification_batch ? { clarification_batch: value.clarification_batch } : {}) }
 }
 
 async function stopCompile() {
@@ -577,10 +606,10 @@ const EDGES = {
   set_aside: NEXT_SELF, renew: NEXT_SELF,
   open_compile: { opened: 'load_position' }, download_and_init: { initialized: 'load_position' },
   route_round: { write_cases: 'write_cases', retry_stopped: 'retry_stopped', reopen_stopped: 'reopen_stopped', reopen_refused: 'reopen_refused', merge_step: 'merge_step', wait_returns: 'wait_returns', residue_check: 'residue_check', handle_unsent: 'handle_unsent', relaunch_resubmit: 'relaunch_resubmit', analyze_and_rework: 'analyze_and_rework', deliver: 'deliver' },
-  write_cases: NEXT_SELF, retry_stopped: NEXT_SELF, reopen_stopped: NEXT_SELF, reopen_refused: NEXT_SELF, merge_step: NEXT_SELF, wait_returns: NEXT_SELF, residue_check: NEXT_SELF, handle_unsent: NEXT_SELF, relaunch_resubmit: NEXT_SELF, analyze_and_rework: NEXT_SELF, deliver: {},
+  write_cases: NEXT_SELF, retry_stopped: NEXT_SELF, reopen_stopped: NEXT_SELF, reopen_refused: NEXT_SELF, merge_step: NEXT_SELF, wait_returns: NEXT_SELF, residue_check: NEXT_SELF, handle_unsent: NEXT_SELF, relaunch_resubmit: NEXT_SELF, analyze_and_rework: NEXT_SELF, deliver: NEXT_SELF,
 }
 
-const setAsideWords = () => 'set-aside --state ' + q(ctx.state) + ' --open ' + q(ctx.open) + ' --recompose-run ' + q(RECOMPOSE_DIR) + ' --plan-run ' + q(PLAN_DIR)
+const setAsideWords = () => 'set-aside --state ' + q(root.state) + ' --open ' + q(root.open) + ' --recompose-run ' + q(RECOMPOSE_DIR) + ' --plan-run ' + q(PLAN_DIR)
 
 // Decision 232. A compile is made from what its runs sealed when they were opened: the mind map and the specification as they read then, the manuals and the command tree of the
 // build, the product pack and the workflow pack. A launch that finds a compile in the work folder asks the Hub, once, whether a run opened now would seal the same; where it would
@@ -591,7 +620,8 @@ const INPUT_WORDS = { pack: '工作流包', knowledge: '手册和命令树', sub
 const sameBuild = (a, b) => String(a).toLowerCase().replace(/_/g, '.') === String(b).toLowerCase().replace(/_/g, '.')
 const inputWord = (what) => INPUT_WORDS[what] ?? (String(what).startsWith('source:') ? (INPUT_WORDS[String(what).slice(7)] ?? '绑定的资料（' + String(what).slice(7) + '）') : String(what))
 async function inputsNow() {
-  const ran = await sh(nodeCmd('pipeline.ts') + ' inputs --state ' + q(ctx.state) + ' ' + HUB + ' --open ' + q(ctx.open) + ' ' + ONE(), '检查资料有没有更新'), value = lastJson(ran.output)
+  const ran = await sh(nodeCmd('pipeline.ts') + ' inputs --state ' + q(root.state) + ' ' + HUB + ' --open ' + q(root.open) + ' ' + ONE(), '检查资料有没有更新'), value = lastJson(ran.output)
+  if (ctx.part && ran.code !== EX.OK) throw toolStop(ran, 'pipeline.ts inputs', again)
   if (ran.code === EX.OK && value !== null && Array.isArray(value.changed) && Array.isArray(value.unknown)) return value
   return { changed: [], unknown: [{ what: 'hub', reason: clip(firstLine(ran.output) || '检查工具没有给出结果（退出码 ' + ran.code + '）', 200) }] }
 }
@@ -607,13 +637,12 @@ async function compile() {
       if (!g.pos.scope_card) throw failure(WORD.missing, '工作目录里没有 scope.md（用户的范围原话）', '请主会话先写好 scope.md（首行 # User verbatim scope (recorded by main session)，正文逐字抄录范围）后' + again)
       const first = !g.inputsAsked
       g.inputsAsked = true
-      if (!g.pos.opened.exists) return { event: 'need_open' }
-      if (first) {
+      if (first && (g.pos.opened.exists || ctx.part)) {
         // Every launch asks, a compile that waits for the devices too (decision 236): one left waiting when its pack was replaced went on with the old round at each launch and could not compile again.
         // A launch that names another mind map, or another build, than the folder's compile was opened for asks for that compile: the Hub is not asked. So does one that
         // names other cases once the folder's compile has been delivered; a compile still under way goes on with the cases it was opened for.
-        const opened = g.pos.opened.record ?? {}
-        const named = [...(ctx.installRun !== undefined && ctx.installRun !== opened.install_run ? ['devices'] : []), ...(typeof opened.subject === 'string' && opened.subject !== ctx.subject ? ['subject'] : []), ...(ctx.build !== undefined && typeof opened.build === 'string' && !sameBuild(opened.build, ctx.build) ? ['build'] : []), ...(g.pos.opened.other_cases === true && Object.keys(g.cp.idempotency).some((k) => k.startsWith(idemKey('compile', 'deliver', ''))) ? ['scope'] : [])]
+        const opened = g.pos.launch ?? g.pos.opened.record ?? {}
+        const named = [...(ctx.installRun !== undefined && ctx.installRun !== opened.install_run ? ['devices'] : []), ...(typeof opened.subject === 'string' && opened.subject !== ctx.subject ? ['subject'] : []), ...(ctx.build !== undefined && typeof opened.build === 'string' && !sameBuild(opened.build, ctx.build) ? ['build'] : []), ...(g.pos.opened.other_cases === true && (ctx.part?.final || Object.keys(g.cp.idempotency).some((k) => k.startsWith(idemKey('compile', 'deliver', '')))) ? ['scope'] : [])]
         const asked = named.length ? { changed: named.map((what) => ({ what })), unknown: [] } : await inputsNow()
         // The compile workflow published again is no changed input of the compile: what the folder holds is kept and judged again under it (renew). The recomposition
         // workflow published again still is one: the recomposed cases would have to be judged again in runs of their own, which is not built.
@@ -621,6 +650,16 @@ async function compile() {
         if (opened.install_run && asked.unknown.some(u => u.what === 'devices' || u.what === 'hub')) throw failure(WORD.unavailable, '未能复核安装后的设备构建，保留当前编译与预订', '先恢复 Hub 的设备版本读取通道，再启动 compile-flow')
         if (asked.unknown.length) log('Hub 现在答不出这份编译用的资料有没有更新（' + clip(asked.unknown.map((u) => inputWord(u.what) + (u.reason ? '：' + u.reason : '')).join('；'), 300) + '）：照原样接着做')
       }
+      if (ctx.part?.complete) {
+        const terminal = await assembleScopes(g.pos)
+        if (ctx.part.nothing_delivered) {
+          g.cp.idempotency[idemKey('compile', 'deliver', 'nothing')] = 'done'
+          g.cp.node = 'deliver'
+          await saveCheckpoint(g.cp)
+        }
+        return { terminal }
+      }
+      if (!g.pos.opened.exists) return { event: 'need_open' }
       if (!g.pos.state) return { event: 'need_init' }
       const s = g.pos.state
       const mark = JSON.stringify([s.plan_run, s.counts, s.merge, s.returns, s.volume, s.notes, s.stopped, g.cp.relaunch_resubmits, g.cp.stopped_unsent, Object.keys(g.cp.idempotency).filter((k) => k.includes(':residue_check:'))])
@@ -630,7 +669,7 @@ async function compile() {
     async set_aside(g) {
       const moved = await pipeline(setAsideWords(), '收起上一次的编译')
       log('这个目录里上一次编译用的资料已经更新（' + [...new Set(g.changed.map((c) => inputWord(c.what)))].join('、') + '）：它的文件已收进 ' + moved.into + '，这次从头重新编译')
-      g.cp = emptyCheckpoint(); g.dirty = false; g.lastMark = ''
+      ctx = root; g.cp = emptyCheckpoint(); g.dirty = false; g.lastMark = ''
       return { event: 'next' }
     },
     // Decision 261: the compile goes on under the pack that is installed now. A plan run is opened anew, every plan that was ready is carried into it
@@ -647,9 +686,9 @@ async function compile() {
     async download_and_init(g) {
       const r = g.pos.opened.record
       if (r === null || typeof r.recompose_run !== 'string' || typeof r.plan_run !== 'string') throw failure(WORD.invalid, ctx.open + ' 读不出 open-compile.ts 写的记录', '检查这个文件，不手改；它不是这次编译的就另给一个 args.open 名字后' + again)
-      if (!g.pos.downloads.recompose) { const ran = await runTransient('node ' + q(ctx.recompose + '/tools/download-run.ts') + ' ' + HUB + ' --run ' + q(r.recompose_run) + ' --out ' + q(RECOMPOSE_DIR) + ' ' + ONE(), '下载重组运行'); if (ran.code !== EX.OK) throw toolStop(ran, 'download-run.ts', again) }
-      if (!g.pos.downloads.plan) { const ran = await runTransient(nodeCmd('download-run.ts') + ' ' + HUB + ' --run ' + q(r.plan_run) + ' --out ' + q(PLAN_DIR) + ' ' + ONE(), '下载脚本编写运行'); if (ran.code !== EX.OK) throw toolStop(ran, 'download-run.ts', again) }
-      await pipeline('init --recompose-run ' + q(RECOMPOSE_DIR) + ' --plan-run ' + q(PLAN_DIR) + ' --open ' + q(ctx.open) + ' --model ' + q(ctx.model) + ' --state ' + q(ctx.state), '开流水线')
+      if (!g.pos.downloads.recompose) { const ran = await runTransient('node ' + q(ctx.recompose + '/tools/download-run.ts') + ' ' + HUB + ' --run ' + q(r.recompose_run) + ' --out ' + q(ctx.part?.recomposeDir ?? RECOMPOSE_DIR) + ' ' + ONE(), '下载重组运行'); if (ran.code !== EX.OK) throw toolStop(ran, 'download-run.ts', again) }
+      if (!g.pos.downloads.plan) { const ran = await runTransient(nodeCmd('download-run.ts') + ' ' + HUB + ' --run ' + q(r.plan_run) + ' --out ' + q(ctx.part?.planDir ?? PLAN_DIR) + ' ' + ONE(), '下载脚本编写运行'); if (ran.code !== EX.OK) throw toolStop(ran, 'download-run.ts', again) }
+      await pipeline('init --recompose-run ' + q(ctx.part?.recomposeDir ?? RECOMPOSE_DIR) + ' --plan-run ' + q(ctx.part?.planDir ?? PLAN_DIR) + ' --open ' + q(ctx.open) + ' --model ' + q(ctx.model) + ' --state ' + q(ctx.state), '开流水线')
       g.cp.idempotency[idemKey(r.plan_run, 'init', '1')] = ctx.state; g.dirty = true; return { event: 'initialized' }
     },
     async route_round(g) {
@@ -748,10 +787,16 @@ async function compile() {
     },
     async deliver(g) {
       const s = g.pos.state
-      if (s.counts.ready === 0 && s.merge_runs.length === 0) return { terminal: await nothingDelivered(g.pos) }
-      const result = await deliver(g.pos)
-      g.cp.idempotency[idemKey('compile', 'deliver', s.delivery.dir)] = 'done'; g.cp.node = 'deliver'; g.dirty = false; await saveCheckpoint(g.cp)
-      return { terminal: result }
+      const empty = s.counts.ready === 0 && s.merge_runs.length === 0
+      if (empty && !ctx.part) return { terminal: await nothingDelivered(g.pos) }
+      const result = empty ? null : await deliver(g.pos)
+      if (result) {
+        g.cp.idempotency[idemKey('compile', 'deliver', s.delivery.dir)] = 'done'; g.cp.node = 'deliver'; g.dirty = false; await saveCheckpoint(g.cp)
+      }
+      if (!ctx.part) return { terminal: result }
+      await pipeline('finish-scope --state ' + q(ctx.state) + ' --open ' + q(root.open) + (empty ? '' : ' --out ' + q(s.delivery.dir) + ' --result ' + q(result.receipt)), '登记编译范围的交付')
+      g.cpSynced = false; g.dirty = false; g.lastMark = ''; g.lastUnsent = null
+      return { event: 'next' }
     },
   }
   return runStateGraph({
@@ -760,5 +805,9 @@ async function compile() {
   })
 }
 
-try { ctx = parameters(); return await compile() }
-catch (error) { return error instanceof Stop ? error.result : { status: 'stopped', reason: WORD.unavailable + '：' + sentence(String(error?.message ?? error)) + sentence(again) } }
+try { root = parameters(); ctx = root; return await compile() }
+catch (error) {
+  const result = error instanceof Stop ? error.result : { status: 'stopped', reason: WORD.unavailable + '：' + sentence(String(error?.message ?? error)) + sentence(again) }
+  const done = ctx?.part?.complete ? ctx.part.total : (ctx?.part?.number ?? 1) - 1
+  return done > 0 ? { ...result, completed_scopes: done, partial_delivery: SCHEDULE } : result
+}

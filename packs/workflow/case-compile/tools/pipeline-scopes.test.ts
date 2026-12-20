@@ -66,6 +66,10 @@ test('the runs a launch asks the Hub about: the scope that is next in full, the 
   // every delivered scope's plan run is read for access, once
   const three = delivered(delivered(index, 0, 'delivery-1'), 1, 'compile-scopes/2/delivery-1');
   assert.deepEqual(inputRuns({ open: { recompose_run: run('recompose3'), plan_run: run('plan3') }, state: null, index: three }).delivered, [run('plan1'), run('plan2')]);
+  const complete = { ...delivered(three, 2, 'compile-scopes/3/delivery-1'), complete: true };
+  const closed = inputRuns({ open: { recompose_run: run('recompose3'), plan_run: run('plan3') }, state: null, index: complete });
+  assert.deepEqual(closed.delivered, [run('plan1'), run('plan2'), run('plan3')]);
+  assert.ok(closed.asked.length > 0 && closed.asked.every(row => !row.pack));
 });
 
 test('the folder the rounds of a compile are kept in is the folder of its first plan run: the work folder for scope 1, the folder of the scope for the others', () => {
@@ -105,10 +109,11 @@ test('finish-scope records the scope that is next, the next one is then read at 
 
   const one = await finish(0);
   assert.deepEqual([one.code, JSON.parse(one.output)], [0, { complete: false }]);
-  assert.deepEqual((await readSchedule('open-compile.json'))!.scopes[0], { slot: 0, cases: index.scopes[0]!.cases, plan_run: run('plan1'), recompose_run: run('recompose1'), delivery: null, sha256: null, unwritten: true, reasons: ['合成原因：没有写出计划', '合成原因：没有写出计划'] });
+  assert.deepEqual((await readSchedule('open-compile.json'))!.scopes[0], { slot: 0, cases: index.scopes[0]!.cases, plan_run: run('plan1'), recompose_run: run('recompose1'), delivery: null, sha256: null, unwritten: true, excluded: index.scopes[0]!.cases.map(autoid => ({ autoid, title: '合成用例', reason: '合成原因：没有写出计划' })), reasons: ['合成原因：没有写出计划', '合成原因：没有写出计划'] });
   const second = await positionOf(root, {});
   assert.deepEqual(second.schedule, { number: 2, total: 3, state: join('compile-scopes', '2', 'pipeline.json'), open: join('compile-scopes', '2', 'open-compile.json'), planDir: join('compile-scopes', '2', 'plan-run'), recomposeDir: join('compile-scopes', '2', 'recompose-run'), dir: join('compile-scopes', '2'), complete: false });
   assert.deepEqual([second.opened.exists, second.state], [false, null], 'the scope is not opened yet');
+  assert.deepEqual(second.launch, { subject: index.subject, build: index.build, booking: index.booking });
   assert.deepEqual(await closingPaths({ state: 'pipeline.json', open: 'open-compile.json' }), { state: 'pipeline.json', open: 'open-compile.json' }, 'a scope that is not opened has nothing running: the stop is about the work folder');
 
   scopeWork(index, 1, 'ready');
@@ -136,8 +141,11 @@ test('the compile is delivered when its final step is recorded: only then is a l
   assert.deepEqual(JSON.parse(last.output).complete, true);
   assert.equal(typeof JSON.parse(last.output).summary.reply, 'string', 'a compile that is complete says where it stands');
   const done = await positionOf(root, { scope: other(index.cases.slice(0, 1)) });
+  assert.equal(done.schedule!.nothing_delivered, true);
   assert.deepEqual([done.schedule!.complete, done.schedule!.number, done.schedule!.final, done.opened.other_cases], [true, 2, undefined, undefined], 'not delivered yet: the compile goes on whatever the launch names');
   const full = (await readSchedule('open-compile.json'))!;
+  put(join('compile-scopes', '2', 'compile-checkpoint.json'), { schema: 'compile-checkpoint@1', idempotency: { 'compile:deliver:nothing': 'done' } });
+  assert.equal((await positionOf(root, { scope: other(index.cases.slice(0, 1)) })).opened.other_cases, true, 'after the settlement of an all-excluded compile a new selection starts over');
   await saveSchedule(recordFinal(full, { delivery: 'delivery-final', sha256: 'f'.repeat(64), answer: { status: 'done' } }));
   const delivered = await positionOf(root, { scope: other(index.cases.slice(0, 1)) });
   assert.deepEqual([delivered.schedule!.final !== undefined, delivered.opened.other_cases], [true, true], 'delivered: a launch that names other cases is another compile');

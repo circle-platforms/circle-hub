@@ -29,7 +29,11 @@ const DELIVERY = /^delivery-[1-9][0-9]*$/, DIGEST = /^[0-9a-f]{64}$/;
  * the first slice, so a later launch is compared with this (decision 244) and not with the slice.
  */
 export type Selection = { source: string; words?: string; cases: string[]; excluded: string[]; groups: string[][]; skipped: Skipped; asked?: string };
-export type Entry = {
+type ScopeNotes = {
+  reviewed: Array<{ autoid: string; notes: string[] }>;
+  excluded: Array<{ autoid: string; title: string; reason: string }>;
+};
+export type Entry = Partial<ScopeNotes> & {
   slot: number; cases: string[];
   /** The scope's two runs, taken from its state when its delivery is recorded. */
   plan_run?: string; recompose_run?: string;
@@ -51,11 +55,11 @@ export type Schedule = {
 };
 export type Paths = { open: string; state: string; planDir: string; recomposeDir: string };
 /** The part of a pipeline state that a delivery is recorded from. */
-export type StateView = { plan_run: string; recompose_run: string; cases: Array<{ autoid: string; stage: string; excluded?: string }> };
+export type StateView = { plan_run: string; recompose_run: string; cases: Array<{ autoid: string; stage: string; title?: string; excluded?: string; review?: string[] }> };
 /** A case as its scope's delivery.json lists it. */
 export type ReceiptCase = { autoid: string; title: string | null; status: Status; label: string };
 export type ActiveScope = { slot: number; dir: string; number: number; total: number; complete: boolean; offset: number; scope: Scope };
-export type ScheduleSummary = { totals: { cases: number } & Record<Status, number>; reply: string; delivery: string; files: string[]; cases: ReceiptCase[] };
+export type ScheduleSummary = ScopeNotes & { totals: { cases: number } & Record<Status, number>; reply: string; delivery: string; files: string[]; cases: ReceiptCase[] };
 
 const isStrings = (value: unknown): value is string[] => Array.isArray(value) && value.every((one) => typeof one === 'string');
 const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((one, n) => one === b[n]);
@@ -199,6 +203,11 @@ export function recordDelivery(index: Schedule, state: StateView, delivery?: { p
   if (!same(state.cases.map((c) => c.autoid), row.cases)) failCall('invalid_parameters', `--state 里的测试用例不是第 ${at + 1} 个编译范围的`, '--state 写这个编译范围自己的 pipeline.json', { path: '--state' });
   row.plan_run = state.plan_run;
   row.recompose_run = state.recompose_run;
+  // The last scope's state alone cannot supply the review notes and exclusions for the whole selection on a restart.
+  const reviewed = state.cases.flatMap(c => c.stage !== 'excluded' && c.review?.length ? [{ autoid: c.autoid, notes: [...c.review] }] : []);
+  const excluded = state.cases.filter(c => c.stage === 'excluded').map(c => ({ autoid: c.autoid, title: c.title ?? '', reason: c.excluded ?? '' }));
+  if (reviewed.length) row.reviewed = reviewed;
+  if (excluded.length) row.excluded = excluded;
   if (delivery === undefined) {
     // Without a delivery only a scope whose cases all ended excluded may be recorded. A case still in play would otherwise leave the compile without a word.
     const live = state.cases.filter((c) => c.stage !== 'excluded').length;
@@ -278,7 +287,8 @@ export function summarize(index: Schedule, receipts: ReadonlyMap<number, readonl
     ...results.filter((one) => one.status !== 'accepted').map((one) => `- 测试用例 ${one.autoid}${one.title ? ' ' + one.title : ''}：${one.label}${one.cause ? '，' + one.cause : ''}`),
     `各编译范围的交付记录：${INDEX}`,
   ].join('\n');
-  return { totals, reply, delivery: SCOPES, files: ['index.json'], cases: results.map(({ autoid, title, status, label }) => ({ autoid, title, status, label })) };
+  return { totals, reply, delivery: SCOPES, files: ['index.json'], cases: results.map(({ autoid, title, status, label }) => ({ autoid, title, status, label })),
+    reviewed: index.scopes.flatMap(row => row.reviewed ?? []), excluded: index.scopes.flatMap(row => row.excluded ?? []) };
 }
 
 export async function scopeSummary(index: Schedule): Promise<ScheduleSummary> {

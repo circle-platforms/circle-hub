@@ -186,6 +186,15 @@ test('a delivery.json counts for a scope only when it is a finished delivery of 
   wrong({ ...receipt(groups[0]), cases: [...receipt(groups[0]).cases.slice(0, 2), null] });
 });
 
+test('review notes and exclusions from earlier scopes survive a restart until final delivery', () => {
+  const first = state(groups[0], 'ready', 1);
+  const mixed = first.cases.map((row, i) => i === 0 ? { ...row, review: ['review'] } : i === 1 ? { ...row, stage: 'excluded', title: 'second', excluded: 'reason' } : row);
+  const index = recordDelivery(initialSchedule(open, selection), { ...first, cases: mixed }, { path: 'delivery-1', sha256: digest('a') });
+  const summary = summarize(JSON.parse(JSON.stringify(index)), new Map([[0, receiptCases(groups[0], receipt(groups[0], ['accepted', 'unrun', 'failed']), 'delivery-1/delivery.json')]]));
+  assert.deepEqual(summary.reviewed, [{ autoid: groups[0][0], notes: ['review'] }]);
+  assert.deepEqual(summary.excluded, [{ autoid: groups[0][1], title: 'second', reason: 'reason' }]);
+});
+
 test('the summary counts the cases of the finished scopes, names each case that was not delivered, and says where each delivery is', () => {
   let index = finish(initialSchedule(open, selection));
   index = recordDelivery(index, { ...state(groups[1], 'excluded', 2), cases: groups[1].map((autoid, n) => ({ autoid, stage: 'excluded', excluded: `计划写不出来 ${n}` })) });
