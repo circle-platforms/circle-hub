@@ -48,7 +48,7 @@ test('S12 主代理重派未交回结果、被拒和超时的子代理，其他�
   const opened = await runCompileFlow(bed, { cases, width: 8, interrupt: { scope: 1, tool: 'download-run.ts' } });
   assert.deepEqual([opened.result.status, opened.agents], ['stopped', []]);
   const first = await runCompileFlow(bed, {
-    cases, folder: opened.folder, booking: opened.booking, width: 3, agentTimeoutSeconds: 3, retryModels: ['synthetic-retry-model'],
+    cases, folder: opened.folder, booking: opened.booking, width: 3, agentTimeoutSeconds: 30, retryModels: ['synthetic-retry-model'],
     ends: [
       { batch: 1, at: 1, stage: 'recompose', kind: 'rejected', afterHandback: '重组 00' },
       { batch: 1, at: 2, stage: 'write', kind: 'none' },
@@ -67,8 +67,8 @@ test('S12 主代理重派未交回结果、被拒和超时的子代理，其他�
     assert.equal(first.agents.map(label).filter(one => one === row.label).length, 1);
   }
   const duration = ended.find(one => one.kind === 'duration')!;
-  assert.equal(duration.limit_s, 3);
-  assert.ok(duration.elapsed_s >= 3);
+  assert.equal(duration.limit_s, 30);
+  assert.ok(duration.elapsed_s >= 30);
   assert.deepEqual(pending.cases.filter((one: { stage: string }) => one.stage === 'ready').map((one: { autoid: string }) => one.autoid), ids.filter((_id, i) => ![1, 2, 3].includes(i)));
   assert.deepEqual(first.submissions, []);
 
@@ -155,7 +155,9 @@ test('S12 相同模型两次脚本编写超时被登记，同轮其他用例仍�
   assert.equal(assignment.given_up, true);
   assert.deepEqual(assignment.ends.map(one => [one.kind, one.model, one.limit_s]), [['duration', 'circle-session', 1], ['duration', 'circle-session', 1]]);
   assert.equal(second.result.status, 'done');
-  assert.ok((second.result.totals as { accepted: number }).accepted >= 2);
+  assert.deepEqual(second.result.totals, all(3));
+  assert.deepEqual(second.agents.filter(shown => shown.startsWith('编写 ') && shown.endsWith(ids[0]!)).length, 2, '新一轮重试的编写任务通过');
+  assert.deepEqual(second.submissions, [3]);
 });
 
 test('S12 程序请求的重启沿用已封存的输入，新的命令树不会让其丢掉已完成的工作', { skip, timeout: 1_200_000 }, async () => {
@@ -165,9 +167,17 @@ test('S12 程序请求的重启沿用已封存的输入，新的命令树不会�
   const sealed = state(first).plan_run;
   const roots = await bed.newerKnowledge();
   assert.notEqual(roots.before, roots.after);
+  assert.equal((await bed.inputsNow(sealed)).knowledge?.changed, true);
   const second = await restart(first, { cases });
   assert.deepEqual([second.result.status, second.result.totals], ['done', all(3)]);
   assert.equal(state(second).plan_run, sealed);
   assert.equal(existsSync(join(first.folder, 'previous-compile-1')), false);
   assert.ok(second.agents.every(shown => shown.endsWith(ids[0]!)));
+});
+
+test('S12 主代理按令牌重启后，在读取位置时中断，Hook 不再把前一次返回当成待处理的重派', { skip, timeout: 900_000 }, async () => {
+  const ids = autoids(2), cases = standardCases(ids);
+  const first = await runCompileFlow(bed, { cases, ends: [{ batch: 1, at: 0, stage: 'recompose', kind: 'none' }] });
+  const second = await restart(first, { cases, interrupt: { scope: 1, tool: 'pipeline.ts', command: ' position ' } });
+  assert.deepEqual([second.result.status, book(second).returned, second.agents, stopHook(second)], ['stopped', 'stopped', [], null]);
 });
