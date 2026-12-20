@@ -55,6 +55,11 @@ async function runIsActive(
   heldLeases?: HeldLeases,
 ): Promise<boolean> {
   if (dispatchActive.has(run.body.run)) return true;
+  // A run past its submission deadline is not active whatever else is recorded of it, and the deadline is in the record at hand: it is
+  // asked before anything about the run is read. The load of 41 packs took 76 minutes (2026-12-20); each of its checks read the
+  // records (results, actions, successors) of every old run that had used the pack.
+  // Historical RunRecord fixtures without submission_due cannot represent active live compiles without an open dispatch job.
+  if (run.body.submission_due === undefined || Date.parse(run.body.submission_due) <= now.getTime()) return false;
   const results = await allPages((cursor) =>
     store.find<ValidationResult>({ kind: 'validation_result', key: 'runs.result.run', value: run.body.run, newestFirst: true, limit: 50, cursor }, tx),
   );
@@ -70,8 +75,6 @@ async function runIsActive(
   // stopped (and released its environment) must not keep the fixed pack from being published (decision 204).
   const own = ownLeaseRows(run.body);
   if (own.length > 0 && heldLeases !== undefined && !(await heldLeases(own))) return false;
-  // Historical RunRecord fixtures without submission_due cannot represent active live compiles without an open dispatch job.
-  if (run.body.submission_due === undefined || Date.parse(run.body.submission_due) <= now.getTime()) return false;
   return true;
 }
 
@@ -92,7 +95,9 @@ export async function findActiveCompile(
   for (const row of direct) {
     if (isTeamRun(row.body) && !seen.has(row.body.run)) seen.set(row.body.run, row);
   }
-  if (kind !== 'workflow') {
+  // A run names its workflow (read above through the index), the skills it locked and the product pack it froze, and no system pack:
+  // listing every run for a system pack can find no compile.
+  if (kind !== 'workflow' && kind !== 'system') {
     const allRuns = await allPages((cursor) => records.store.list<RunRecord>({ kind: 'run', newestFirst: true, limit: 500, cursor }, tx));
     for (const row of allRuns) {
       if (!seen.has(row.body.run) && runUsesTeamPack(row.body, packId, kind, currentDigest)) seen.set(row.body.run, row);
