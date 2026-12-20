@@ -193,11 +193,14 @@ test('checking a publication reads nothing of a run past its deadline, and still
     ['the skill', [join(next, SKILL)]],
     ['the workflow', [join(next, FLOW)]],
   ] as const) {
-    const refusal = (await publish(...argv)).result;
+    const { result: refusal, reads } = await publish(...argv);
     const text = said(refusal);
     assert.equal(refusal.code, 1, `${what} is refused while a run is inside its deadline:\n${text}`);
     assert.ok(text.includes('publish.compiling'), `${what}: the refusal is the one for a pack someone compiles with:\n${text}`);
     assert.ok(text.includes(live) && text.includes(member.user.name), `${what}: the refusal names the run and who compiles:\n${text}`);
+    // The control of the zero counts above: a read under these keys is counted where it does happen.
+    assert.ok(count(reads, ACTIONS) > 0, `${what}: the actions of a run inside its deadline are read`);
+    assert.ok(count(reads, SUCCESSORS) > 0, `${what}: the successors of a run inside its deadline are read`);
   }
   assert.deepEqual(await inUse(), [`${FLOW}@1.0.2`], 'a refused load changes nothing');
   assert.equal(await latest(SKILL), '1.0.2');
