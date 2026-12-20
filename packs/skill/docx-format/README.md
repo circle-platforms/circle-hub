@@ -15,4 +15,8 @@
 
 ## 限制
 
-原件超过 64 MiB 时返回 `maxBytes` 解析失败：64 MiB 是契约允许一个 skill 声明的最大值，沙箱输入以 Base64 传递（上限 96 MiB，64 MiB 的原件占 85.3 MiB）。原件仍按字节保存，只是不能按段落引用。2026-12-20 在开发机上实测：只含一个 64 MiB 媒体成员的 DOCX 包解析 0.3 秒完成，70 MiB 的包被沙箱的内存限制拒绝；接近上限的包读不读得了，还取决于它的结构，由沙箱的限制决定（`hub/refs/README.md`，Skill parser limits）。旧版二进制 `.doc` 不是 ZIP 容器，不由本包解析。
+声明的原件上限是 64 MiB，这是契约允许一个 skill 声明的最大值；更大的原件，`start_run` 返回 `maxBytes` 解析失败。
+
+原件超过约 48 MiB 时，`start_run` 能绑定它，`get_nodes` 引用段落却被拒绝（`SANDBOX_OUTPUT_TOO_LARGE`，限额 `document_cache_bytes`）：Hub 的文档缓存预算是 192 MiB（`hub/refs/resolve.ts`），一个解析过的 DOCX 按原件大小的约 4 倍计入（`hub/refs/README.md`，Skill parser limits）。2026-12-20 在开发机上用只含一个媒体成员的 DOCX 实测：47 MiB 可以引用；48 MiB 和 63 MiB 能绑定，引用被拒绝；66 MiB 在 `start_run` 被 `maxBytes` 拒绝。
+
+两种情况下原件都已按字节保存，只是不能按段落引用。旧版二进制 `.doc` 不是 ZIP 容器，不由本包解析。

@@ -13,8 +13,8 @@
     },
     {
       "path": "functions/docx.ts",
-      "sha256": "e9ca1b1c12855b9d536c2f21e1f74291453d31ab509f07a86cd27b29aa50080c",
-      "size": 21617
+      "sha256": "54bf71b31130227ef7faf8b690c199136b8c402fc43d3ca8c1fa7c453cd26146",
+      "size": 21774
     },
     {
       "path": "functions/format.ts",
