@@ -165,7 +165,7 @@ interface Locked {
   compile: Compile;
   refused: { verification: Verification; job: Job };
   after: { job: Job; sends: number };
-  unreachable: { job: Job };
+  unreachable: { job: Job; sends: number; recovered: Job; recoveredSends: number };
 }
 let lockedStory: Promise<Locked> | null = null;
 function locked(): Promise<Locked> {
@@ -189,7 +189,15 @@ function locked(): Promise<Locked> {
       const another = await bed.startCompile({ cases, booking: booked.run, autoid: cases[1].autoid });
       await bed.handIn(another);
       bed.gateway.behaviour.down = true;
-      const unreachable = { job: await bed.settle(await bed.verify(another)) };
+      const beforeDown = bed.gateway.submissions.length;
+      const downVerification = await bed.verify(another);
+      const downJob = await bed.settle(downVerification);
+      const sends = bed.gateway.submissions.length - beforeDown;
+      // M1: the service restarts and the member resumes the verification it never received.
+      bed.gateway.behaviour.down = false;
+      const beforeRestart = bed.gateway.submissions.length;
+      await bed.progress(downVerification);
+      const unreachable = { job: downJob, sends, recovered: await bed.settle(downVerification), recoveredSends: bed.gateway.submissions.length - beforeRestart };
       return { compile, refused, after: afterwards, unreachable };
     } finally {
       bed.gateway.behaviour.down = false;
@@ -215,4 +223,16 @@ test('S13-6 他更新了密码以后继续：还是同一次上机验证，不�
   const s = await locked();
   assert.equal(s.after.job.outcome, 'effective', '更新以后接着做完了：' + s.after.job.outcome);
   assert.equal(s.after.sends, 1, '发到设备上一次');
+});
+
+
+// M1, 2026-12-20: the gateway service stopped and was restarted. The story exercises the Hub's recovery path; the service unit itself
+// is tested in the gateway repository.
+test('S13-6 跳板机服务恢复后继续同一次测试执行', T, async () => {
+  const { unreachable } = await locked();
+  assert.deepEqual([unreachable.job.outcome, unreachable.sends], ['not_dispatched', 0]);
+  assert.deepEqual([unreachable.recovered.outcome, unreachable.recoveredSends], ['effective', 1]);
+  assert.equal(unreachable.recovered.verification_run, unreachable.job.verification_run);
+  assert.equal(unreachable.recovered.plan_run, unreachable.job.plan_run);
+  assert.equal(unreachable.recovered.rows?.[0]?.verdict, 'pass');
 });
