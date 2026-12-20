@@ -1,6 +1,7 @@
 import type { Certification } from './runner-version.ts';
 import { actorFromPlan, sameContext, unnamedSegment } from './execution-context.ts';
 import { matchesClaim, requiredContext, type ManagedSession } from './managed-sessions.ts';
+import { isPartitionRoute } from './partition-route.ts';
 import type { ResponderService, RuntimeProfile } from './profile.ts';
 import { recompositionOf, recompositionRecordOf } from './late.ts';
 import { createHash } from 'node:crypto';
@@ -485,6 +486,7 @@ function executionFacts(fields:Record<string,unknown>, recomposition:unknown, se
       .filter(key => row[key] !== undefined).map(key => [key,row[key]])));
   const deferred = fields.execution_context === undefined && claims.some(row => actorFromPlan(row.identity) || unnamedSegment(row.segment));
   const calls = sessions.flatMap(session => {
+    if (isPartitionRoute(scope)) return [];
     if (scope ? !(Array.isArray(scope) ? scope : [scope]).some(part => sameContext(part, session))
       : !deferred || !claims.some(row => matchesClaim(row, session))) return [];
     const {object,method,id,channel} = session;
