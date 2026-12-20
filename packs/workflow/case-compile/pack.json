@@ -459,8 +459,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/index.ts",
-      "sha256": "f3ff3d811942ba6dd7fde814c3a29439c0bfb18f20e1a1c1fb8dcb99657420a5",
-      "size": 61724
+      "sha256": "f82957c6e65e9dacde42a139e132429c23db01a09b09978b959a93c5940cec7c",
+      "size": 60762
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/plan-ir.schema.json",
@@ -579,8 +579,8 @@
     },
     {
       "path": "functions/install-readiness.ts",
-      "sha256": "96953f7b5dc3625518fcbc8b892b59d9dbd3bf2f8f312b2f8f6c53850c85ab1b",
-      "size": 7329
+      "sha256": "171e3ee60ba716f2b67026e0658c2156bab8b3c2f25683a0562384a20bb79f88",
+      "size": 7269
     },
     {
       "path": "functions/late.ts",
@@ -1324,8 +1324,8 @@
     },
     {
       "path": "tools/install-build.md",
-      "sha256": "6da707a0723863f9220c931ada6add59149190d2a56dafed2753020a1f7770c7",
-      "size": 1743
+      "sha256": "2c3f1af7a07533da9ad76a92209083e0cb940e551908016a29c10fff04017354",
+      "size": 1598
     },
     {
       "path": "tools/judge-stats.cli.json",
@@ -1344,8 +1344,8 @@
     },
     {
       "path": "tools/open-compile.ts",
-      "sha256": "3b4ad72b8872fa8e46e93e372d8501c08f94ea69a5900daae583ecca6bdb0ff9",
-      "size": 83465
+      "sha256": "4b891587b7e37094a234cc30ee93d3869dd4b45f87a09a6db80f38cd9df779fd",
+      "size": 83332
     },
     {
       "path": "tools/open-merge.cli.json",
@@ -1419,8 +1419,8 @@
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "9a58894b15f8af5883df9572d861ec8e85db88987f51f3030d60c21153be9588",
-      "size": 71152
+      "sha256": "b5fa3025cc0d6d76c9660a7e4af9c25fa6fea33a81b9a71e30e720e528e3e7c1",
+      "size": 71124
     }
   ]
 }

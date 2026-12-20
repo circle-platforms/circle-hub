@@ -463,8 +463,6 @@ function pickServiceAddress(
 function resolveAddressBindings(bindings: Record<string, AddressBindingSpec> | undefined, ctx: PlanLoweringContext) {
   const resolved = new Map<string, { ip: string; subnet: string | null }>(), problems: PlanLoweringProblem[] = [];
   if (!bindings) return { resolved, problems };
-  // The one target each author address is bound to: an author address cannot be bound to two different targets.
-  const targetOfLiteral = new Map<string, string>();
   const seatOrdinal = new Map((ctx.profile?.seats ?? []).map((s) => [s.device, s.ordinal]));
   const candidates = new Map(Object.keys(bindings).map((key) => [key, addressCandidates(bindings[key]!, ctx, seatOrdinal)]));
   const choice = sameSubnetChoices(bindings, candidates);
@@ -490,23 +488,7 @@ function resolveAddressBindings(bindings: Record<string, AddressBindingSpec> | u
           if (chosen && (reqSubnet === null || chosen.subnet === reqSubnet)) pick = chosen;
           else problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}`, message: `SOURCE_ABSENT: no available test-environment address for ${spec.role}/${spec.family}${reqSubnet ? ` (subnet ${reqSubnet})` : ''}` });
         }
-        if (pick) {
-          resolved.set(key, pick);
-          if (spec.author_case_literal) {
-            const ak = addressKeyOf(spec.author_case_literal), bk = addressKeyOf(pick.ip);
-            if (ak && bk && ak.family === bk.family) {
-              const existing = targetOfLiteral.get(ak.key);
-              if (existing === undefined) targetOfLiteral.set(ak.key, pick.ip);
-              else if (addressKeyOf(existing)?.key !== bk.key) {
-                problems.push({
-                  code: 'address_binding_unresolved',
-                  pointer: `/address_bindings/${key}/author_case_literal`,
-                  message: `同一作者原地址 ${spec.author_case_literal} 不能同时映射到两个不同目标地址（${existing} 与 ${pick.ip}）`,
-                });
-              }
-            }
-          }
-        }
+        if (pick) resolved.set(key, pick);
       }
       remaining.delete(key); progressed = true;
     }

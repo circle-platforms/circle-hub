@@ -422,7 +422,7 @@ async function requireInstaller(call: CallTool, booking: string) {
   if (install.failed) throw listFailure(install);
   const docs = install.envelope?.booking_documents;
   if (Array.isArray(docs) && !docs.length) {
-    throw new BookingRefusal('temporarily_unavailable', '没有覆盖本次预订的已启用装构建执行器，未能确认版本切换', '请管理员为该环境核对 bed-install 执行器的登记和使用授权');
+    throw new BookingRefusal('temporarily_unavailable', '没有覆盖本次预订的已启用装构建执行器，未能确认版本切换', '等管理员登记执行器');
   }
   if (!Array.isArray(docs) || docs.length !== 1 || !isRecord(docs[0]) || typeof docs[0].manifest !== 'string') {
     throw new BookingRefusal('temporarily_unavailable', '本次预订没有唯一可用的装构建执行器清单', '请管理员核对 bed-install 执行器的清单和预订覆盖范围');
@@ -470,14 +470,14 @@ async function checkTargetBuild(call: CallTool, options: OpenOptions, booking: s
   const fresh = await options.inputsNow(booking);
   if (!isRecord(fresh?.devices)) {
     if (Array.isArray(listed.envelope?.booking_documents) && !listed.envelope.booking_documents.length) {
-      throw new BookingRefusal('temporarily_unavailable', '没有覆盖本次预订的已启用用例执行器，未取得设备构建读数', '请管理员核对用例执行器和版本读取通道');
+      throw new BookingRefusal('temporarily_unavailable', '没有覆盖本次预订的已启用用例执行器，未取得设备构建读数', '等管理员登记执行器');
     }
-    throw new BookingRefusal('temporarily_unavailable', '无法确认预订设备当前的构建', '请核对预订和设备读取通道，不能用请求的构建代替回读');
+    throw new BookingRefusal('temporarily_unavailable', '无法确认预订设备当前的构建', '请核对预订和设备读取通道');
   }
   const rows = fresh.devices.now;
   if (!Array.isArray(rows) || !rows.length || fresh.devices.reason || fresh.devices.changed === null ||
       rows.some(row => !isRecord(row) || !held?.devices.has(String(row.label)) || typeof row.build !== 'string' || !row.build)) {
-    throw new BookingRefusal('temporarily_unavailable', '未读到本次预订下所有被测设备的构建', '核对设备读取通道，再启动编译');
+    throw new BookingRefusal('temporarily_unavailable', '未读到本次预订下所有被测设备的构建', '核对设备读取通道');
   }
   if (rows.every(row => sameBuild(row.build, build))) return;
   await requireInstaller(call, booking);
