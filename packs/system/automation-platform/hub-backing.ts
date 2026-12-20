@@ -282,12 +282,17 @@ export function createHubAutomationBacking(deps: {
     return false;
   };
 
-  /** What a run the engine refused says to the member, in the words of the category it belongs to. */
-  const refusedByRun = async (bedId: string, errors: ReadonlyArray<{ code: string; message: string; fix?: string }> | undefined, what: string): Promise<{ ok: false; code: CallErrorCategory; message: string }> => {
+  /**
+   * What a run the engine refused says to the member, in the words of the category it belongs to. A refusal of a lease names who holds the
+   * environment unless `namesHolder` is false: a run that lets go of the member's own rows stops for a lease it cannot end for the run it
+   * names, and the first row under the environment can be his own, so no other holder is why it stopped.
+   */
+  const refusedByRun = async (bedId: string, errors: ReadonlyArray<{ code: string; message: string; fix?: string }> | undefined, what: string, namesHolder = true): Promise<{ ok: false; code: CallErrorCategory; message: string }> => {
     const first = errors?.[0];
     const said = first === undefined ? '没有说明原因' : `${first.message}${first.fix === undefined || first.fix === '' ? '' : `。${first.fix}`}`;
     switch (first?.code) {
       case 'LEASE_UNAVAILABLE': {
+        if (!namesHolder) return { ok: false, code: 'occupied', message: `已被占用：环境 ${bedId} ${what}没有成功：${said}` };
         // The member is told who holds it, as the component always told him.
         const holding = (await activeBedEntries(bedId))[0];
         const holder = holding === undefined ? null : await nameOf(holding.user, '另一位用户');
@@ -729,46 +734,45 @@ export function createHubAutomationBacking(deps: {
       const prefix = `bed/${environment}/ip/`;
       // His own rows of this kind, as the leases say now: an address that another member holds is not his to let go, and stays.
       const mine = async () => (await activeBedEntries(environment)).filter((row) => row.key.startsWith(prefix) && row.user === caller.user_id);
-      const before = await mine();
-      const wanted = before.filter((row) => bookingId === undefined || row.run === bookingId).sort((a, b) => a.since.localeCompare(b.since) || a.key.localeCompare(b.key));
+      const held = await mine();
+      const wanted = held.filter((row) => bookingId === undefined || row.run === bookingId).sort((a, b) => a.since.localeCompare(b.since) || a.key.localeCompare(b.key));
       if (wanted.length === 0) return { ok: true, addresses: [] };
-      // The booking workflow's release ends whatever the lineage of the run it names holds, which can be more than that run's rows, so
-      // a job on any address of his stops it.
+      // As the release of a booking is (`onRelease`), it is refused while a job runs on any row it looks at: here all his addresses of the
+      // environment, not only the named run's.
       if (deps.dispatch) {
-        const activeJobs = await deps.dispatch.activeLeaseJobs(before.map((row) => row.key));
+        const activeJobs = await deps.dispatch.activeLeaseJobs(held.map((row) => row.key));
         if (activeJobs.length > 0) return unfinishedJobs(environment, activeJobs);
       }
       const member = await principalOf(caller.user_id);
       if (member === null) return { ok: false, code: 'permission_denied', message: '无权限：你的账号现在不能释放环境' };
-      // What ended, read back from the leases: the addresses of his that are held no more, the rows an earlier release of the lineage ended included.
-      const ended = async (): Promise<string[]> => {
-        const left = new Set((await mine()).map((row) => row.key));
-        return before.filter((row) => !left.has(row.key)).map((row) => row.key.slice(prefix.length));
-      };
-      const stopped = async (refusal: { ok: false; code?: CallErrorCategory; message: string }) => ({ ...refusal, addresses: await ended() });
+      const runs = deps.runs;
+      if (runs === undefined) return { ok: false, code: 'temporarily_unavailable', message: '暂时不可用：这里没有接到 Hub 的运行，开不了释放运行。' };
+      const inventory = await inventoryOf(bed);
+      if (!inventory.ok) return inventory;
+      // What this call ended: the addresses that went when a release run of its own was over, read back from the leases. An address that
+      // another call of his let go meanwhile (a retry that overlapped this one) is not this call's to claim.
+      const ended: string[] = [];
       // One release for each run that holds an address of his, the earliest first.
       for (const run of [...new Set(wanted.map((row) => row.run))]) {
         const keys = (await mine()).filter((row) => row.run === run).map((row) => row.key);
         if (keys.length === 0) continue;
-        const booked = deps.runs === undefined ? null : await deps.runs.getRun(member, run);
-        if (booked === null) {
-          // A row no run of the booking workflow holds (one from before bookings were runs, or a run of another workflow): the row is what there is to let go.
-          const res = await deps.leases.release({ keys, holder: { user: caller.user_id, run } });
-          if (!res.ok && res.code !== 'LEASE_NO_ROW') return stopped({ ok: false, code: 'permission_denied', message: `无权限：环境 ${environment} 的租约释放没有成功（${res.message}）。请重新查看谁占着。` });
-          continue;
-        }
-        const inventory = await inventoryOf(bed);
-        if (!inventory.ok) return stopped(inventory);
         // Let go through the lineage of the run that holds the address: the release run names it as its booking and its predecessor.
-        const started = await deps.runs!.startRun(member, {
+        const started = await runs.startRun(member, {
           pack: COMPONENT_RUN_GRANT.pack,
           inputs: { inventory: { external: `doc:doc:${inventory.document}` } },
           predecessor: run,
           parameters: { action: 'release', booking: run },
         });
-        if (started.call_result !== 'ok') return stopped(await refusedByRun(environment, started.errors, '释放'));
+        const left = new Set((await mine()).map((row) => row.key));
+        const gone = keys.filter((key) => !left.has(key));
+        if (started.call_result !== 'ok') {
+          // Refused with every row of the run let go meanwhile: another call of his ended them first, so nothing is left to do and nothing failed.
+          if (gone.length === keys.length) continue;
+          return { ...(await refusedByRun(environment, started.errors, '释放', false)), addresses: ended };
+        }
+        ended.push(...gone.map((key) => key.slice(prefix.length)));
       }
-      return { ok: true, addresses: await ended() };
+      return { ok: true, addresses: ended };
     },
 
     async onForceRelease({ bed, caller, reason }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }> {

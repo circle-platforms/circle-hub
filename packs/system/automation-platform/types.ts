@@ -301,7 +301,8 @@ export interface AutomationPlatformBacking {
    * when addresses are asked for) that the caller holds himself. Asked when nobody holds the environment, so that the caller has no booking
    * of it: an address is no booking, and the release of a booking does not end an address that a later run of its lineage took. With
    * `bookingId` only the addresses that run holds. Never another member's row, and not while a job still runs on them. `addresses` are the
-   * ones that ended, as they are written in the key: where it stopped halfway, those that had ended by then.
+   * ones that a release run of this call ended, as they are written in the key (what another call let go meanwhile is not among them):
+   * where it stopped halfway, those that had ended by then.
    */
   onReleaseAddresses?(input: { bed: StoredBedRecord; caller: CallerIdentity; bookingId?: string }): Promise<
     | { ok: true; addresses: string[] }

@@ -20,9 +20,9 @@
 //     else's, is not a booking, does not make the environment held and gives no booking its number or its time (the record of 2026-12-20: a
 //     compile was started on the number of the run that held an old address, and not on the booking that held the devices); such an
 //     address still stops the environment from being unregistered, and the refusal says that an address is held, not a booking.
-//   - a member who holds only addresses of an environment, and no booking of it, lets them go with bed/release: by the booking workflow's release run
-//     (for a row no run holds, through the lease service), his own rows only, with a run number only that run's, never while a job runs on them,
-//     and what ended is named even when the call stops after some of the addresses.
+//   - a member who holds only addresses of an environment, while nobody holds a booking of it, lets them go with bed/release: by the booking
+//     workflow's release run, his own rows only, with a run number only that run's, never while a job runs on them; what ended is named
+//     even when the call stops after some of the addresses, and what an overlapping call of his let go is not claimed by this one.
 // Synthetic names and addresses only (192.0.2.0/24); no device is read or written.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -40,7 +40,6 @@ import { createApp } from '../../hub/server/app.ts';
 import { assembleHub, type AssembledHub } from '../../hub/server/assemble/hub.ts';
 import { chatPath, setBotProfile } from '../../hub/server/personal-bot.ts';
 import { SYNTHETIC_CONSOLE_PASSWORD } from '../../hub/server/testing.ts';
-import { newId } from '../../hub/records/api.ts';
 import { createTestHub, type TestHub, type TestUser } from '../../hub/server/testing-real.ts';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
 import { AUTOMATION_PLATFORM_TOOL_DEFINITIONS } from '../../packs/system/automation-platform/api.ts';
@@ -607,16 +606,57 @@ describe('scenario 64: the Hub brings up the automation environment component by
     assert.deepEqual(await heldRows(), []);
   });
 
-  test('an address that no run holds, a row from before bookings were runs, is let go the same way and without a run', async () => {
-    await letGoOfAll();
-    const run = newId('run');
-    const taken = await current.assembled.leases.acquire({ keys: ['bed/bed-env/ip/192.0.2.99'], prefix: 'bed/', holder: { user: owner.user.id, run } });
-    assert.equal(taken.ok, true);
-    const released = await (await door(COMPONENT, owner)).call('bed/release', { bed_id: 'bed-env' });
-    assert.equal(released.isError, false, released.text);
-    assert.deepEqual(released.data.released_addresses, ['192.0.2.99']);
+  test('a call of his that finds its address already let go by an overlapping call of his is not told that it let it go, and adds nothing to what was done', async () => {
+    const stray = await leaveOnlyAnAddress();
+    const address = addressOf((await heldRows())[0]!);
+    const runs = current.assembled.runs;
+    const real = runs.startRun;
+    const done = (await trail('bed-env')).length;
+    let retried = false;
+    let retry: Answer | undefined;
+    // While the call is about to start its release run, another call of his (a client's retry) is carried through: the retry lets the
+    // address go, and the call that was about to find it finds it gone.
+    runs.startRun = async (user, input, context) => {
+      if (!retried && input.parameters?.action === 'release') {
+        retried = true;
+        retry = await (await door(COMPONENT, owner)).call('bed/release', { bed_id: 'bed-env' });
+      }
+      return real(user, input, context);
+    };
+    let call: Answer;
+    try {
+      call = await (await door(COMPONENT, owner)).call('bed/release', { bed_id: 'bed-env' });
+    } finally {
+      runs.startRun = real;
+    }
+    assert.ok(retry, 'the retry was carried through');
+    assert.equal(retry.isError, false, retry.text);
+    assert.deepEqual(retry.data.released_addresses, [address], 'the retry let it go');
+    assert.equal(call.isError, false, call.text);
+    assert.equal(call.data.released, false);
+    assert.equal(call.data.released_addresses, undefined, 'the call that found it gone claims nothing');
     assert.deepEqual(await heldRows(), []);
-    assert.deepEqual(await startedFrom(run), []);
+    assert.deepEqual((await startedFrom(stray)).map((body) => body.parameters.action), ['release'], 'one release run, the retry\'s');
+    assert.deepEqual((await trail('bed-env')).slice(done).map((entry) => [entry.action, entry.actor_id]), [['release_addresses', owner.user.id]], 'the address was let go once and is in what was done once');
+  });
+
+  test('a run named by booking_id whose predecessor still holds an address of his is refused without naming a holder and lets go of nothing; the call without it lets go of both', async () => {
+    await letGoOfAll();
+    await letTheOwnerStartRuns();
+    const earlier = await takenThrough(owner, ONE_ADDRESS);
+    const later = await takenThrough(owner, ONE_ADDRESS, earlier);
+    const mine = await door(COMPONENT, owner);
+    const refused = await mine.call('bed/release', { bed_id: 'bed-env', booking_id: later });
+    assert.equal(refused.isError, true, refused.text);
+    assert.equal(refused.data.code, 'occupied');
+    assert.doesNotMatch(refused.text, new RegExp(owner.user.name), 'nobody else holds anything: the answer does not say that somebody just took it');
+    assert.equal(refused.data.released_addresses, undefined);
+    assert.deepEqual((await heldRows()).map((row) => row.run).sort(), [earlier, later].sort(), 'nothing was let go');
+    // Without a run number it goes earliest first, and the later run holds nothing but its own address by then.
+    const rest = await mine.call('bed/release', { bed_id: 'bed-env' });
+    assert.equal(rest.isError, false, rest.text);
+    assert.equal(rest.data.released_addresses.length, 2);
+    assert.deepEqual(await heldRows(), []);
   });
 
   test('a client that was given only the component\'s address signs in there by the standard authorization, and the token it gets calls the component', async () => {
