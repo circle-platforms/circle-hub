@@ -56,8 +56,8 @@ async function runIsActive(
 ): Promise<boolean> {
   if (dispatchActive.has(run.body.run)) return true;
   // A run past its submission deadline is not active whatever else is recorded of it, and the deadline is in the record at hand: it is
-  // asked before anything about the run is read. The load of 41 packs took 76 minutes (2026-12-20); each of its checks read the
-  // records (results, actions, successors) of every old run that had used the pack.
+  // asked before anything about the run is read (its results, its actions, its successors), because a check meets every old run that
+  // had used the pack.
   // Historical RunRecord fixtures without submission_due cannot represent active live compiles without an open dispatch job.
   if (run.body.submission_due === undefined || Date.parse(run.body.submission_due) <= now.getTime()) return false;
   const results = await allPages((cursor) =>

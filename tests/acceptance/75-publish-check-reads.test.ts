@@ -1,9 +1,8 @@
 // The check of a publication asks whether someone is compiling with the pack (story S05-5): the load is refused and says who. A run
 // past its submission deadline is over whatever else it holds, and the deadline is a field of the run record the check already has
-// in hand, so the check must read nothing more of such a run: not its results, its actions or its successors. The load of 41 packs
-// took 76 minutes on 2026-12-20 while every check read the results of every run that had used the pack, and listed all runs for a
-// skill, a product pack and a system pack (no run names a system pack); a folder of packs is checked, then checked again as it is
-// published.
+// in hand, so the check must read nothing more of such a run: not its results, its actions or its successors. In the load of 41
+// packs on 2026-12-20 every check read the results of every run that had used the pack, and listed all runs for a skill, a product
+// pack and a system pack (no run names a system pack); a folder of packs is checked, then checked again as it is published.
 //
 // The case rebuilds that shape on synthetic packs: a workflow that needs a skill, with runs that ended and runs that were left open,
 // all past their deadline; then a folder with a new version of the workflow, of a system pack, of a product pack and of the skill,
