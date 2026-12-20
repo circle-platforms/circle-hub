@@ -359,6 +359,17 @@ test('a launch that finds the plans of this returns directory already resubmitte
   assert.deepEqual([done.status, ranTool(world.commands.slice(mark), 'submit-plans.ts'), world.resubmits.length], ['done', 0, 1], 'it only waits on, and sends nothing again');
 });
 
+test('a Hub that could not be polled until the end of a wait slice is an outage that counts, and the third one in a row stops the wait: it is not tests that are still running', async () => {
+  // download-returns.ts ends a slice with exit 75 when the tests are still running and with exit 69 when the Hub did not answer its polls; both print an operation that is not done.
+  const fact = 'Hub 不可达（ECONNREFUSED），已等待 420 秒并尝试 8 次仍未恢复';
+  const outage = (run: string) => ({ code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：' + fact + '。请待 Hub 恢复后用同一命令继续等待。\n' + JSON.stringify({ name: 'operations/device-run/' + run, done: false, metadata: { schema: 'device-returns-operation@1', run, waited_seconds: 420, ended: ['running'] }, error: { code: SYSEXITS.EX_UNAVAILABLE, message: fact } }) });
+  const world = await makeWorld({ intercept: (tool, argv) => (tool === 'download-returns.ts' ? outage(argv[argv.indexOf('--run') + 1]!) : undefined) });
+  const stopped = await world.run(startArgs());
+  assert.equal(stopped.status, 'stopped');
+  assert.equal(world.commands.filter((c) => toolOf(c) === 'download-returns.ts').length, 3);
+  assert.ok(String(stopped.reason).includes(fact), 'the stop says what the tool said');
+});
+
 test('deterministic read-only device-read.ts runs automatically for cleanup probes on aborted/failing or residue runs', async () => {
   const probe = { device: 'dev0', bed: 'bed-a', command: 'show widget residue' };
   const w1 = await makeWorld({ cleanupProbe: probe, abortedRun: true, verdict: (r) => (r < 2 ? 'fail' : 'pass') }), r1 = await w1.run(startArgs());

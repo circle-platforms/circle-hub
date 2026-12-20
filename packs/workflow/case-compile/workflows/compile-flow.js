@@ -323,8 +323,9 @@ async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir) {
     const op = lastJson(ran.output), line = firstLine(ran.output)
     if (ran.code === EX.OK && op) return op.done === true && op.response && typeof op.response === 'object' ? op.response : op
     const fatal = ran.rejected || ran.timedOut || [EX.USAGE, EX.DATAERR, EX.NOPERM, EX.CONFIG, EX.SOFTWARE].includes(ran.code)
+    // The exit class says which it is: 75 the tests are still running, 69 the Hub did not answer the polls. Both print an operation that is not done.
     const sliceIncomplete = ran.code === EX.TEMPFAIL || (!fatal && Boolean(op && op.done === false))
-    if (ran.code === EX.UNAVAILABLE && !(op && op.done === false)) {
+    if (ran.code === EX.UNAVAILABLE) {
       if (++unavailable > 2) throw toolStop(ran, 'download-returns.ts', again)
     } else if (!sliceIncomplete) throw toolStop(ran, 'download-returns.ts', again)
     else unavailable = 0
