@@ -61,7 +61,7 @@ test('from the second on a scope has a folder of its own, and a case is keyed by
 test('the words a scope is opened with are the same when the cut makes them and when the index gives them back', () => {
   const report = { schema: 'mindmap-read@1', source_sha256: 'e'.repeat(64), cases: cases.map((autoid) => ({ autoid, excluded: [] })) };
   for (const scope of [undefined, { words: '我的范围', cases }]) {
-    const cut = compileScopes({ report, scope, exclude: [cases[1]], maxItems: 3 });
+    const cut = compileScopes({ report, scope, exclude: [cases[1]], size: 3 });
     const frozen = selectionOf(cut, { scope, exclude: [cases[1]] });
     assert.deepEqual([frozen.cases, frozen.excluded, frozen.groups, frozen.source, frozen.words], [cut.cases, [cases[1]], cut.scopes.map((one) => one.cases), cut.source, scope?.words]);
     let index = initialSchedule(open, frozen);

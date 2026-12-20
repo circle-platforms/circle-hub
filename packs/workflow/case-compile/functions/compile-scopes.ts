@@ -2,9 +2,13 @@
 // `size` cases. Each slice is a complete compile of its own (its runs, test execution, rework and delivery) and functions/compile-schedule.ts keeps
 // them in compile-scopes/index.json. A selection that fits one slice is a plain compile and has no index.
 //
+// `size` is the number of subagents that Circle runs at once for a workflow. This pack has no number of its own for it: nothing in this file has a default
+// for it or reads Circle's setting. The calling tool passes it in, taken from Circle where the tool runs (agentsAtOnce, decision 265: Circle's setting
+// CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS in the environment Circle starts the tool in, else Circle's own default). A workflow script cannot read it,
+// which is why the tool that cuts reads it.
+//
 // What is cut is the caller's selection, never the mind map's bytes: the slices name cases, and every run of every slice is opened on the same frozen
 // `src:` reference of the original bytes (`source`), so a mind map uploaded again while the compile goes on cannot mix two versions.
-import DISPATCH from '../policies/dispatch.json' with { type: 'json' };
 import { failCall, isRecord } from './text.ts';
 
 /** The member's scope file (open-compile.ts --scope): the words and the cases the member named. */
@@ -15,14 +19,6 @@ export type Scope = { words: string; cases: string[] };
 export type Skipped = { duplicates: string[]; unnumbered: number };
 export type Cut = { source: string; cases: string[]; skipped: Skipped; scopes: Scope[] };
 
-/**
- * How many cases a slice holds when the member gives no max_items: what one test execution holds (policies/dispatch.json). A test execution runs
- * at most 2,400 s and a case takes 22 to 41 s there (decision 241 facts 4 and 5), so 24 cases are about 1,000 s, and a slice of that size is one
- * batch of the batch code (unless the Hub also splits it by execution identity or resource, functions/project.ts). The owner's answer to the
- * default size (question 1 of 2026-12-20) changes only this constant.
- */
-export const DEFAULT_SCOPE_CASES: number = DISPATCH.max_items;
-
 // A refusal echoes the value it received so the reader can recognise it. Without a clip, an exclude list of a thousand ids would bury the refusal.
 const SHOWN_CHARS = 100;
 const shown = (value: unknown): string => (typeof value === 'number' ? String(value) : JSON.stringify(value)?.slice(0, SHOWN_CHARS) ?? '未指定');
@@ -32,19 +28,19 @@ export function refuse(path: string, received: unknown, allowed: string): never 
 }
 
 /**
- * The number of cases a slice holds. There is no upper bound: a member's max_items above what one test execution holds gives a slice of several
- * batches, which the batch code of one compile handles (functions/project.ts cuts them). A value that is not a positive whole number would cut
- * nothing (0) or never end (negative, fractional), which is why it is refused here and not later.
+ * The size of a scope as the caller passes it: a positive whole number, with no default and no upper bound (above what one test execution holds,
+ * policies/dispatch.json, a scope is several batches, which the batch code of one compile cuts, functions/project.ts). It comes from Circle through the
+ * calling program and not from a person, so a wrong one is a fault of the program, thrown as one and not refused as a parameter. It is checked because
+ * 0 and a negative size never end (slices without end), a fractional size cuts slices of uneven length, and NaN or no size cuts one empty slice, which selects nothing.
  */
-export function scopeSize(maxItems?: number): number {
-  if (maxItems === undefined) return DEFAULT_SCOPE_CASES;
-  if (!Number.isSafeInteger(maxItems) || maxItems < 1) refuse('max_items', maxItems, '大于 0 的整数');
-  return maxItems;
+function sizeOf(size: unknown): number {
+  if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 1) throw new Error(`The size of a scope is the number of subagents Circle runs at once, a positive whole number; this call gave ${String(size)}`);
+  return size;
 }
 
-/** Fill the items in order, `size` to a slice, the last slice taking what is left: 75 items at 24 are 24, 24, 24, 3. */
+/** Fill the items in order, `size` to a slice, the last slice taking what is left: 75 items at 6 are twelve slices of 6 and one of 3. */
 export function cutScopes<T>(items: readonly T[], size: number): T[][] {
-  const each = scopeSize(size);
+  const each = sizeOf(size);
   const slices: T[][] = [];
   for (let at = 0; at < items.length; at += each) slices.push(items.slice(at, at + each));
   return slices;
@@ -66,8 +62,8 @@ export function scopeWords(input: { words?: string; number: number; total: numbe
  * holds is one slice whatever the mind map holds, so the compile stays plain and the reader (a run of its own, which the member needs
  * source-read for) is not started. A compile of one case (autoid) or of a reused recomposition never reaches the cut.
  */
-export function readerNeeded(input: { scope?: ScopeFile; maxItems?: number }): boolean {
-  const size = scopeSize(input.maxItems);
+export function readerNeeded(input: { scope?: ScopeFile; size: number }): boolean {
+  const size = sizeOf(input.size);
   return input.scope === undefined || input.scope.cases.length > size;
 }
 
@@ -120,10 +116,10 @@ function named(ids: unknown, path: string, from: ReadonlySet<string>, allowed: s
 /**
  * Select the cases of a compile and cut them into slices. `report` is the mindmap-read@1 answer of the reader for the whole mind map. The
  * selection is every compilable case, or the cases of the member's scope file, less the member's exclude list, in mind-map order whatever the
- * order of the lists. The slices are filled in order, `maxItems` (else DEFAULT_SCOPE_CASES) to a slice, the last taking the rest.
+ * order of the lists. The slices are filled in order, `size` cases to a slice, the last taking the rest.
  */
-export function compileScopes(input: { report: unknown; scope?: ScopeFile; exclude?: readonly string[]; maxItems?: number }): Cut {
-  const { report, scope, exclude } = input, size = scopeSize(input.maxItems);
+export function compileScopes(input: { report: unknown; scope?: ScopeFile; exclude?: readonly string[]; size: number }): Cut {
+  const { report, scope, exclude } = input, size = sizeOf(input.size);
   // The reader's answer is the only source of the case list. Anything else (the output of a failed read) would select nothing, quietly.
   if (!isRecord(report) || report.schema !== 'mindmap-read@1' || !Array.isArray(report.cases)) refuse('report', isRecord(report) ? report.schema : report, '读取脑图得到的 mindmap-read@1 结果');
   const source = sourceOf(report), { cases: available, skipped } = compilable(report.cases);
