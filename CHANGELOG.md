@@ -4,6 +4,8 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- With `case-compile` 3.37.4 the restart hook reads a workflow's arguments in both forms supported by Circle 1.26.0, an object or a JSON string encoding the object. The same single-use return number and stop checks apply to both forms.
+
 ## 0.5.36 - 2026-12-21
 
 ### Hub and contracts
