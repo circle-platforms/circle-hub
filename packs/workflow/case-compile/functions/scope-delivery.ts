@@ -13,7 +13,9 @@
 //   6. passVolumeRecord, unsuccessfulVolumeRecord, finalDispatches, sumProgress, mergedPassAudit, finalCases   the fields of delivery.json that come from the scopes.
 //
 // Nothing here reads a file, calls the Hub or writes anything. A refusal is a CallFailure whose path is the position of what was refused.
-// Decision 260: a refusal or a must-be-equal written here has beside it the real error it catches.
+// Decision 260: nothing here is a cap, a window or a count of its own. The checks that a file of a scope has the fields the final step reads (readScopeReceipt, readScopeInput,
+// workbookOf) compare nothing: they name the file instead of letting a TypeError stop the step. Every other refusal and must-be-equal has beside it what goes wrong without it;
+// none of those errors is recorded from a real compile, because the final step has not run on one.
 import { conflictText, volumeOrder, volumeProblems, type ConflictRow, type MovedCase } from './channels.ts';
 import {
   REPORT_FILES, STATUS, caseAnomalyClassification, caseDisposition, caseVerdict,
@@ -266,10 +268,8 @@ export function planMergedVolume(parts: readonly Regeneration[], selection: read
   if (broken.length) return { merge: false, reasons: failures(broken) };
   const place = new Map(selection.map((id, at) => [id, at] as const));
   const recipes = parts.flatMap((part) => (part.ok ? [...part.recipes] : []));
-  // Catches: a case outside the compile's selection written into case.xlsx.
-  const stray = recipes.find((recipe) => !place.has(recipe.fields.autoid));
-  if (stray) return failCall('invalid_parameters', `测试用例 ${stray.fields.autoid} 不在这次编译选定的测试用例里，不能写入合在一起的自动化用例 Excel`, '检查各编译范围的交付记录是否属于这次编译', { path: `/cases/${stray.fields.autoid}` });
-  const ordered = recipes.sort((a, b) => place.get(a.fields.autoid)! - place.get(b.fields.autoid)!);
+  // A case that is not in the selection goes last: mergeReportInputs refuses a delivered case that is not in it, with the position of its scope, and that is the one check.
+  const ordered = recipes.sort((a, b) => (place.get(a.fields.autoid) ?? selection.length) - (place.get(b.fields.autoid) ?? selection.length));
   // A managed workbook is never synthesized for another set of cases (the rule the unsuccessful volume of one delivery already follows).
   if (ordered.some(isManaged)) return { merge: false, reasons: [{ reason: 'identity' }] };
   try {

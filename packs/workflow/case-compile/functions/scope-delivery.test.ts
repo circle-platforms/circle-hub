@@ -217,7 +217,6 @@ test('a refusal of the generator keeps the workbooks apart with its reason: the 
     assert.deepEqual(plan.reasons.map((reason) => reason.reason), ['refused']);
     assert.ok(plan.reasons[0].reason === 'refused' && plan.reasons[0].fact.length > 0, 'the refusal of the generator is kept for the report');
   }
-  assert.throws(() => planMergedVolume([regeneration(1, [[A, [SHOW]]])], [B]), refused(`/cases/${A}`));
 });
 
 test('the pass volume is nothing, the one workbook as it ran, the merged file, or what the policy says when it cannot be made', () => {
