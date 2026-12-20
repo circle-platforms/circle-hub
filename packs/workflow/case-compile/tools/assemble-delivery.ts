@@ -754,7 +754,12 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       ...(repeats ? { repeats: { delivery: repeats.delivery, device_run_started_at: repeats.startedAt } } : {}),
       unsent_runs: unsent,
       pass_audit: { markers: markerCount, read, downgraded: [...hits.entries()].map(([key, hit]) => { const [run, item] = key.split('\u0000'); return { run, item, where: hit.where, line: hit.line }; }), wordless },
-      pass_volume: assembly.pass ? { file: 'case.xlsx', sha256: passFile!.sha256, run: assembly.pass.run, ...(assembly.passRuns && assembly.passRuns.length > 1 ? { runs: assembly.passRuns.map((d) => d.run) } : {}), job: assembly.pass.job, plan_run: assembly.pass.plan_run, items: acceptedItems, ...(passLast.length ? { moved_tail: passLast } : {}) } : null,
+      // A file made from several verifications did not run as one file (decision 241, change 4): it names those runs and no job as its own, as the unsuccessful file does.
+      pass_volume: assembly.pass
+        ? (assembly.passRuns && assembly.passRuns.length > 1
+          ? { file: 'case.xlsx', sha256: passFile!.sha256, dispatched: false, runs: assembly.passRuns.map((d) => d.run), items: acceptedItems, ...(passLast.length ? { moved_tail: passLast } : {}) }
+          : { file: 'case.xlsx', sha256: passFile!.sha256, run: assembly.pass.run, job: assembly.pass.job, plan_run: assembly.pass.plan_run, items: acceptedItems, ...(passLast.length ? { moved_tail: passLast } : {}) })
+        : null,
       unsuccessful_volume: assembly.unsuccessful ? { file: 'unsuccessful_cases.xlsx', sha256: unsuccessfulFile!.sha256, items: assembly.unsuccessful.items.map((autoid) => ({ autoid, plan_run: assembly.unsuccessful!.sources[autoid].plan_run, run: assembly.unsuccessful!.sources[autoid].run })), dispatched: false, ...(unsuccessfulLast.length ? { moved_tail: unsuccessfulLast } : {}) } : null,
       ...(clarificationBatch ? { clarification_batch: clarificationBatch } : {}),
       hints,

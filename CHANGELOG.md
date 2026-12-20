@@ -20,6 +20,7 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 - Say that the duration of a compile is unknown when the number of batches is the only evidence.
 - Hand in the recompositions that have ended together: the workflow checks and keeps the record of each recomposer that ended at the same time (`pipeline.ts next --defer yes`) and hands the records of a batch in once, in the run of the batch, instead of once for each case; a restart hands in only what was kept.
 - Let the user limit the total time of one agent with `args.agent_timeout_seconds` (passed to Circle as `maxDurationMs`; no default; a Circle that does not take the option ignores it).
+- Say in `delivery.json` that a `case.xlsx` made from several verifications did not run as one file: its `pass_volume` names the runs it was made from and no job of its own.
 
 ## 0.5.35 - 2026-12-20
 
