@@ -136,16 +136,7 @@ export function formatPlumbCliError(error: unknown): string {
   return formatCallError(error);
 }
 
-export type PlumbGateErrorCode =
-  | 'jev_key_refused'
-  | 'jev_key_unusable'
-  | 'jev_log_failed'
-  | 'temporarily_unavailable'
-  | 'invalid_parameters'
-  | 'permission_denied'
-  | 'not_found'
-  | 'occupied'
-  | 'internal_error';
+export type PlumbGateErrorCode = 'jev_key_refused' | 'jev_key_unusable' | 'jev_log_failed' | CallErrorCode | 'internal_error';
 
 export interface PlumbGateErrorPayload {
   schema: 'plumb-gate-error@1';

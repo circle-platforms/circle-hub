@@ -20,6 +20,9 @@
 //     else's, is not a booking, does not make the environment held and gives no booking its number or its time (the record of 2026-12-20: a
 //     compile was started on the number of the run that held an old address, and not on the booking that held the devices); such an
 //     address still stops the environment from being unregistered, and the refusal says that an address is held, not a booking.
+//   - a member who holds only addresses of an environment, while nobody holds a booking of it, lets them go with bed/release: by the booking
+//     workflow's release run, his own rows only, with a run number only that run's, never while a job runs on them; what ended is named
+//     even when the call stops after some of the addresses, and what an overlapping call of his let go is not claimed by this one.
 // Synthetic names and addresses only (192.0.2.0/24); no device is read or written.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -29,6 +32,7 @@ import { UnauthorizedError, type OAuthClientProvider } from '@modelcontextprotoc
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
+import { labelOf } from '../../contracts/generated/vocabulary.ts';
 import { KnowledgeSyncDiscovery } from '../../contracts/src/sync.ts';
 import { addSyntheticExecutor } from '../../hub/dispatch/testing/credentials.ts';
 import { definition as bookingExecutorDefinition } from '../../hub/dispatch/testing/definition.ts';
@@ -512,6 +516,147 @@ describe('scenario 64: the Hub brings up the automation environment component by
     assert.deepEqual((await heldRows()).map((row) => row.run), [stray]);
     assert.deepEqual((await current.assembled.leases.registrations('bed/bed-env/')).map((row) => row.owner), [owner.user.id]);
     await letGoOfAll();
+  });
+
+  // ---------------------------------------------------------------- letting go of an address that no booking holds (decision 269, the owner's answer of 2026-12-20)
+
+  /** The address a held row stands for: what follows bed/bed-env/ip/ in its key. */
+  const addressOf = (row: { key: string }): string => row.key.slice('bed/bed-env/ip/'.length);
+  /** The runs the Hub's records say were started with this run as their predecessor: what let go of a run's rows is one of them. */
+  const startedFrom = async (run: string) =>
+    (await first.records.store.find<{ pack: string; parameters: Record<string, unknown> }>({ kind: 'run', key: 'runs.predecessor', value: run, limit: 20 })).items.map((record) => record.body);
+
+  test('a member who holds only addresses of the environment lets them go with bed/release: by the booking workflow\'s release run, his own rows only, and with a run number only that run\'s', async () => {
+    const stray = await leaveOnlyAnAddress();
+    const second = await takenThrough(owner, ONE_ADDRESS);
+    const theirs = await takenThrough(colleague, ONE_ADDRESS);
+    const rows = await heldRows();
+    assert.deepEqual(rows.map((row) => row.run).sort(), [stray, second, theirs].sort(), 'two addresses of the owner, one of the colleague');
+    const addressOfRun = (run: string): string => addressOf(rows.find((row) => row.run === run)!);
+    const mine = await door(COMPONENT, owner);
+    assert.equal(await occupancyOf(owner), null, 'no booking is held: the environment is free');
+    // The run he names: only the address that run holds.
+    const one = await mine.call('bed/release', { bed_id: 'bed-env', booking_id: second });
+    assert.equal(one.isError, false, one.text);
+    assert.deepEqual(one.data.released_addresses, [addressOfRun(second)]);
+    assert.deepEqual((await heldRows()).map((row) => row.run).sort(), [stray, theirs].sort());
+    // No number: what is left of his own. The colleague's address is not his and stays.
+    const rest = await mine.call('bed/release', { bed_id: 'bed-env' });
+    assert.equal(rest.isError, false, rest.text);
+    assert.deepEqual(rest.data.released_addresses, [addressOfRun(stray)]);
+    assert.deepEqual((await heldRows()).map((row) => [row.user, row.run]), [[colleague.user.id, theirs]]);
+    // Each was let go by a run of the booking workflow that names the run holding the address as its booking and its predecessor.
+    for (const run of [stray, second]) {
+      assert.deepEqual((await startedFrom(run)).map((body) => [body.pack.split('@')[0], body.parameters.action, body.parameters.booking]), [['test-bed', 'release', run]]);
+    }
+    assert.deepEqual(await startedFrom(theirs), [], 'nothing was started for the address that is not his');
+    // What was done is in the trail, as his: one entry for each call that let something go.
+    assert.deepEqual((await trail('bed-env')).slice(-2).map((entry) => [entry.action, entry.actor_id]), [['release_addresses', owner.user.id], ['release_addresses', owner.user.id]]);
+    // Nothing of his is held now: the same call is the free answer it was, and lets go of nothing.
+    const again = await mine.call('bed/release', { bed_id: 'bed-env' });
+    assert.equal(again.isError, false, again.text);
+    assert.equal(again.data.released, false);
+    assert.equal(again.data.released_addresses, undefined);
+    assert.deepEqual((await heldRows()).map((row) => row.run), [theirs]);
+    await letGoOfAll();
+  });
+
+  test('while a job still runs on an address, bed/release does not let it go', async () => {
+    const stray = await leaveOnlyAnAddress();
+    const dispatch = current.assembled.dispatch!;
+    const real = dispatch.activeLeaseJobs;
+    dispatch.activeLeaseJobs = async (keys) => keys.map((key) => ({ key, job: 'job_synthetic_unfinished' }));
+    try {
+      const refused = await (await door(COMPONENT, owner)).call('bed/release', { bed_id: 'bed-env' });
+      assert.equal(refused.isError, true, refused.text);
+      assert.equal(refused.data.code, 'occupied');
+      assert.deepEqual((await heldRows()).map((row) => row.run), [stray], 'the address is still held');
+      assert.deepEqual(await startedFrom(stray), [], 'and no run was started to let it go');
+    } finally {
+      dispatch.activeLeaseJobs = real;
+    }
+    const released = await (await door(COMPONENT, owner)).call('bed/release', { bed_id: 'bed-env' });
+    assert.equal(released.isError, false, released.text);
+    assert.deepEqual(await heldRows(), [], 'once no job runs on it, the same call lets it go');
+  });
+
+  test('when the release stops after one address of his has ended, the answer says which ended, the other stays held, and the same call lets it go later', async () => {
+    const stray = await leaveOnlyAnAddress();
+    const second = await takenThrough(owner, ONE_ADDRESS);
+    const rows = await heldRows();
+    const runs = current.assembled.runs;
+    const real = runs.startRun;
+    let releases = 0;
+    // The second release run of the call is refused, as the engine refuses a run it cannot start.
+    runs.startRun = async (user, input, context) =>
+      input.parameters?.action === 'release' && ++releases === 2 ? { call_result: 'error', errors: [{ code: 'SOURCE_UNAVAILABLE', message: '合成：这一次放不掉' }] } : real(user, input, context);
+    try {
+      const stopped = await (await door(COMPONENT, owner)).call('bed/release', { bed_id: 'bed-env' });
+      assert.equal(stopped.isError, true, stopped.text);
+      assert.ok(stopped.text.startsWith(labelOf('call_error_category', stopped.data.code)), 'a refusal begins with the word of its category, whatever else it says: ' + stopped.text);
+      assert.deepEqual(stopped.data.released_addresses, [addressOf(rows.find((row) => row.run === stray)!)], 'the address that ended is named');
+      assert.deepEqual((await heldRows()).map((row) => row.run), [second], 'the address of the run that was refused is still held');
+    } finally {
+      runs.startRun = real;
+    }
+    assert.deepEqual((await trail('bed-env')).slice(-1).map((entry) => [entry.action, entry.actor_id]), [['release_addresses', owner.user.id]], 'what ended is in what was done');
+    const rest = await (await door(COMPONENT, owner)).call('bed/release', { bed_id: 'bed-env' });
+    assert.equal(rest.isError, false, rest.text);
+    assert.deepEqual(rest.data.released_addresses, [addressOf(rows.find((row) => row.run === second)!)]);
+    assert.deepEqual(await heldRows(), []);
+  });
+
+  test('a call of his that finds its address already let go by an overlapping call of his is not told that it let it go, and adds nothing to what was done', async () => {
+    const stray = await leaveOnlyAnAddress();
+    const address = addressOf((await heldRows())[0]!);
+    const runs = current.assembled.runs;
+    const real = runs.startRun;
+    const done = (await trail('bed-env')).length;
+    let retried = false;
+    let retry: Answer | undefined;
+    // While the call is about to start its release run, another call of his (a client's retry) is carried through: the retry lets the
+    // address go, and the call that was about to find it finds it gone.
+    runs.startRun = async (user, input, context) => {
+      if (!retried && input.parameters?.action === 'release') {
+        retried = true;
+        retry = await (await door(COMPONENT, owner)).call('bed/release', { bed_id: 'bed-env' });
+      }
+      return real(user, input, context);
+    };
+    let call: Answer;
+    try {
+      call = await (await door(COMPONENT, owner)).call('bed/release', { bed_id: 'bed-env' });
+    } finally {
+      runs.startRun = real;
+    }
+    assert.ok(retry, 'the retry was carried through');
+    assert.equal(retry.isError, false, retry.text);
+    assert.deepEqual(retry.data.released_addresses, [address], 'the retry let it go');
+    assert.equal(call.isError, false, call.text);
+    assert.equal(call.data.released, false);
+    assert.equal(call.data.released_addresses, undefined, 'the call that found it gone claims nothing');
+    assert.deepEqual(await heldRows(), []);
+    assert.deepEqual((await startedFrom(stray)).map((body) => body.parameters.action), ['release'], 'one release run, the retry\'s');
+    assert.deepEqual((await trail('bed-env')).slice(done).map((entry) => [entry.action, entry.actor_id]), [['release_addresses', owner.user.id]], 'the address was let go once and is in what was done once');
+  });
+
+  test('a run named by booking_id whose predecessor still holds an address of his is refused without naming a holder and lets go of nothing; the call without it lets go of both', async () => {
+    await letGoOfAll();
+    await letTheOwnerStartRuns();
+    const earlier = await takenThrough(owner, ONE_ADDRESS);
+    const later = await takenThrough(owner, ONE_ADDRESS, earlier);
+    const mine = await door(COMPONENT, owner);
+    const refused = await mine.call('bed/release', { bed_id: 'bed-env', booking_id: later });
+    assert.equal(refused.isError, true, refused.text);
+    assert.equal(refused.data.code, 'occupied');
+    assert.doesNotMatch(refused.text, new RegExp(owner.user.name), 'nobody else holds anything: the answer does not say that somebody just took it');
+    assert.equal(refused.data.released_addresses, undefined);
+    assert.deepEqual((await heldRows()).map((row) => row.run).sort(), [earlier, later].sort(), 'nothing was let go');
+    // Without a run number it goes earliest first, and the later run holds nothing but its own address by then.
+    const rest = await mine.call('bed/release', { bed_id: 'bed-env' });
+    assert.equal(rest.isError, false, rest.text);
+    assert.equal(rest.data.released_addresses.length, 2);
+    assert.deepEqual(await heldRows(), []);
   });
 
   test('a client that was given only the component\'s address signs in there by the standard authorization, and the token it gets calls the component', async () => {

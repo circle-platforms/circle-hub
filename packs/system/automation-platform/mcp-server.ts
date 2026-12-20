@@ -145,7 +145,8 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
   },
   {
     name: 'bed/release',
-    description: 'Release an automation bed booking when no active remote jobs remain.',
+    description:
+      "Release the caller's own booking of an environment; refused while a remote job still runs on it. When nobody holds a booking of the environment (it shows as free) but the caller still holds addresses of its network segments (an address is no booking), this lets those addresses go instead, refused in the same way while a remote job runs on them, and names them in released_addresses. Another member's booking or address is not released by this tool.",
     inputSchema: {
       type: 'object',
       additionalProperties: false,

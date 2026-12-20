@@ -639,8 +639,8 @@
     },
     {
       "path": "functions/plumb-cli.ts",
-      "sha256": "bc66652f8a510edde084cfee0a197bbf9125492a432149b9adffad85ab30d665",
-      "size": 31320
+      "sha256": "8e167ffac3b0dd4a560e4a910209801427a6aa723c30aea3891852e039c79bc2",
+      "size": 31216
     },
     {
       "path": "functions/profile.ts",
@@ -669,8 +669,8 @@
     },
     {
       "path": "functions/readonly-linux.ts",
-      "sha256": "c93a04726c7b17575118c87021125291fe4a1b019917db242a602f17a06a08c3",
-      "size": 20879
+      "sha256": "c5cb695707c54671f3e28b031d4bd22a7bdb2635500de3e4f55a6997b65097b5",
+      "size": 22364
     },
     {
       "path": "functions/recompose-authority.ts",
