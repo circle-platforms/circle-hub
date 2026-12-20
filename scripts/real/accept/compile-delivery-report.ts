@@ -14,7 +14,8 @@
 //                     case.xlsx, which was not executed as a whole, or the one-workbook form of a scope delivery when the compile had one part.
 // Everything counted is proved by the Hub, never by the local files alone: the Hub's job for each workbook must be settled, effective and all passed, and carry the end time and the
 // executor's evidence. The local clock is not a signed delivery receipt, so a delivery counts only when its own time and the Hub's job end both fall inside the range, and the rolling
-// day needs both inside one day. --devices is how you say which test environments are physical: a JSON array of {origin, product, operation_definition_sha256, profile_sha256,
+// day needs both inside one day. A workbook is one test execution however many deliveries list it: the final delivery lists again the workbooks of the scope deliveries, so each is proved
+// once and its delivery time is the earliest delivery that holds it (the final delivery's own time counts only for a workbook that no scope delivery given here holds). --devices is how you say which test environments are physical: a JSON array of {origin, product, operation_definition_sha256, profile_sha256,
 // inventory_sha256} (origin includes the port). The executor digest is the one the Hub sealed at dispatch; a declaration never overrides a synthetic profile.
 // It prints Chinese lines for a person and exits 1 when something that can be mended was left uncounted (the lines say what and where); a delivery outside the range or a repeat is not one.
 import { parseArgs } from 'node:util';
