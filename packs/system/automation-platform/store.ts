@@ -463,7 +463,14 @@ export class AutomationPlatformStore {
     };
   }
 
-  match(caller: CallerIdentity, need: MatchNeedInput = {}): PlatformToolResult {
+  async matchAsync(caller: CallerIdentity, need: MatchNeedInput = {}): Promise<PlatformToolResult> {
+    const own = [...this.#beds.values()].flatMap((bed) => this.isAuthorized(bed, caller)
+      ? this.#ownBookingsOf(bed, caller).map((booking) => ({ bed_id: bed.inventory.bed_id, booking_id: booking.booking_id, since: booking.since })) : []);
+    const leaseOnly = own.length ? await this.#backing?.leaseOnlyBookings?.(caller, own, need.cases !== undefined || need.case_requirements !== undefined) : undefined;
+    return this.match(caller, need, leaseOnly);
+  }
+
+  match(caller: CallerIdentity, need: MatchNeedInput = {}, leaseOnly?: ReadonlySet<string>): PlatformToolResult {
     const accessible = [...this.#beds.values()]
       .filter((bed) => this.isAuthorized(bed, caller))
       .sort((a, b) => a.inventory.bed_id.localeCompare(b.inventory.bed_id));
@@ -505,7 +512,8 @@ export class AutomationPlatformStore {
       .filter((b) => b.occupancy !== null)
       .map((b) => ({ bed_id: b.bed_id, ...b.occupancy! }));
     // The bookings the caller already holds are handed back with their numbers: they are not free, and they are what he is to use.
-    const ownBookings: OwnBooking[] = beds.flatMap((b) => b._own.map((booking) => ({ bed_id: b.bed_id, booking_id: booking.booking_id, since: booking.since, eligible: b.eligible })));
+    // The devices can fit even when their booking has no run for a compile to use.
+    const ownBookings: OwnBooking[] = beds.flatMap((b) => b._own.map((booking) => ({ bed_id: b.bed_id, booking_id: booking.booking_id, since: booking.since, eligible: b.eligible && !leaseOnly?.has(booking.booking_id) })));
     const capabilityGaps = beds
       .filter((b) => b._missingServices.length || b._missingDevices.length > 0 || b._missingLicenses.length > 0 || b._blockedAutoids.length > 0)
       .map((b) => ({
@@ -519,7 +527,7 @@ export class AutomationPlatformStore {
 
     const outBeds = beds.map(({ _own: _o, _missingDevices: _md, _missingServices: _ms, _missingLicenses: _ml, _blockedAutoids: _ba, _compileableAutoids: _ca, ...rest }) => rest);
     let summaryText = `匹配到授权环境 ${outBeds.length} 套，其中当前空闲且能力符合 ${availableFree.length} 套`;
-    if (ownBookings.length > 0) summaryText += `；${ownBookingsText(ownBookings)}`;
+    if (ownBookings.length > 0) summaryText += `；${ownBookingsText(ownBookings, leaseOnly)}`;
     if (need.target_build !== undefined) {
       summaryText += `\n目标构建 ${JSON.stringify(need.target_build)}。以下按登记构建核对，未现场读取。`;
       for (const bed of outBeds) {

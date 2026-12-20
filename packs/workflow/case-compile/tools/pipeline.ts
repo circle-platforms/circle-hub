@@ -1,8 +1,8 @@
 import { evidenceOf } from '../functions/failure-packet.ts';
 import { NOTE_MAX } from '../functions/generated/skills/failure-attribution/attribution/core.ts';
 import { spawn } from 'node:child_process';
-import { copyFile, mkdir, readFile, readdir, writeFile, rename, rm } from 'node:fs/promises';
-import { existsSync, realpathSync } from 'node:fs';
+import { copyFile, mkdir, open, readFile, readdir, writeFile, rename, rm } from 'node:fs/promises';
+import { constants, existsSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,13 +21,16 @@ import { batchOfCase, batchRunsPath, readBatchRuns, readOpeningBatchRuns, writeB
 import { openBatchRunsToFile } from '../functions/open-batch.ts';
 import { carryPlansRun } from '../functions/carry-plans.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
-import { commandLevels, extractPriorDeviceRejections, findRepeatedDeviceRejection, repeatedRejectionNote, repeatedRejectionReason, type CallTarget, type PriorDeviceRejection } from '../functions/rework-history.ts';
+import { commandLevels, extractPriorDeviceRejections, findRepeatedDeviceRejection, rejectedAdaptations, repeatedRejectionNote, repeatedRejectionReason, type CallTarget, type PriorDeviceRejection } from '../functions/rework-history.ts';
+import { reworkConflicts } from '../functions/rework-conflicts.ts';
+import { readOwnedRegularFile } from '../functions/source-cache.ts';
 import { policyOf } from '../functions/authoring-brief.ts';
 import { readBriefCommands } from './authoring-brief.ts';
 import { writeTaskBrief } from './task-brief.ts';
-import { downloadedTree, frozenConfig, loadRunObjects, runCheckPlan } from './check-plan.ts';
+import { checkPlanObject, downloadedTree, frozenConfig, loadRunObjects, priorRejectionsBeside, runCheckPlan } from './check-plan.ts';
 import { formatUnmatchedClaim, unmatchedClaimDetail, type UnmatchedClaimDetail } from '../functions/managed-sessions.ts';
 import { readLateFile, recompositionRecordOf } from '../functions/late.ts';
+import { resolveCwdRoots, resolveInsideCwd, resolveRun } from './workspace-path.ts';
 import { envelopeOf, givenBookingOf, hubTools, NotReady, openCompileToFile, openedBooking, releaseBooking, type GivenBooking, type Settled } from './open-compile.ts';
 import { CHECKPOINT_FILE, bookingLines, bookingsToSettle, carryOut, decide, holdAll, inventoryOrDefault, isReleased, recordReleased, releasedBookings, unionReleased, type BookingRole, type SettledBooking } from '../functions/booking.ts';
 import { downloadRunToDir } from './download-run.ts';
@@ -36,11 +39,10 @@ import { collapseJsonText } from '../functions/length-literals.ts';
 import { chooseSiblings, neededShapes, planCommandLines, siblingNote, type SiblingPlan } from '../functions/sibling-reference.ts';
 import { deviceReadNote, HOST_ENV_PROBE_LINE, HOST_READS_DIRECTORY, hostReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY } from '../functions/device-read-lines.ts';
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
-import { reworkConflicts } from '../functions/rework-conflicts.ts';
 import { AttributionCallError, CLOSING, culprits, deviceOutputs, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, reportableProse, unjudged, type CaseNote } from '../functions/delivery.ts';
 import { COMPILE_DIRECTORIES, ROUND_PREFIXES, SET_ASIDE_PREFIX, judgedPlanRun, position, roundDirectories, roundUnsentBatches, rowsOfRound } from '../functions/round-position.ts';
-import { getRetrying, type RetryControl } from '../functions/hub-retry.ts';
-import { RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
+import { getRetrying, readSubmittedFileBytes, type RetryControl } from '../functions/hub-retry.ts';
+import { MAX_BYTES, RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 
 export type Stage = 'queued' | 'recomposing' | 'accepted' | 'writing' | 'auditing' | 'ready' | 'stopped' | 'excluded';
 export interface CaseState {
@@ -52,6 +54,8 @@ export interface CaseState {
   /** The batch the case is in, for a compile of more than one batch: from the second batch on its recomposition goes to the batch's own runs (functions/batch-runs.ts). */
   batch?: number;
   record_accepted?: boolean; regated?: boolean;
+  /** The checked bytes of a recomposer that has ended, kept until the records of its batch are handed in together (`next --defer yes`, then one `next` without it). */
+  deferred_record?: { sha256: string; local?: string };
   decision?: string;
   retried?: string;
   run_index?: string;
@@ -60,6 +64,8 @@ export interface CaseState {
   /** One entry a device round: its plans, its returns, the failure note kept for it and the cause that note registered. */
   prior?: Array<{ plans: string; returns: string; notes?: string; attribution?: Attribution }>;
   prior_rejections?: PriorDeviceRejection[];
+  /** What the plan file held when the writer was dispatched (null: nothing yet), so that a draft the writer left behind can be told from the plan it started with. */
+  writer_input?: { binding: string; sha256: string | null };
   gave_up?: string;
   excluded?: string;
   action?: Action;
@@ -97,6 +103,8 @@ export interface Step {
   actions: Action[]; running: string[]; ready: string[]; stopped: Array<{ label: string; reason: string; retried?: true }>; queued: number; all_done: boolean; message: string;
   /** By stage, the cases that will still be handed a task of that stage: those not there yet. The tasks in `actions` and those at work are not counted. */
   pending: { recompose: number; write: number; audit: number };
+  /** A checked draft kept for a writer that is dispatched again: the label of the assignment and the copy's path. */
+  drafts?: Record<string, string>;
   waiting?: Array<{ label: string; reason: string }>;
   excluded?: Array<{ label: string; reason: string }>;
 }
@@ -281,7 +289,7 @@ async function hostReadsOf(planDir: string, open: Record<string, unknown>): Prom
 }
 
 export type StartTool = (skill: string, tool: string, args: string[], stdin?: string) => void;
-export interface Gates { run: RunTool; hub: string; plumb: string; token: string; plumbKey: string; jevKey: string; start?: StartTool; /** The pipeline's clock, in milliseconds (Date.now unless a test gives its own). */ now?: () => number }
+export interface Gates { run: RunTool; hub: string; plumb: string; token: string; plumbKey: string; jevKey: string; start?: StartTool; /** Writes the state file now, so that a restart sees the hand-in that is about to be made (set by the command line only). */ save?: () => Promise<void>; /** The pipeline's clock, in milliseconds (Date.now unless a test gives its own). */ now?: () => number }
 
 async function dispatchRecompose(state: PipelineState, c: CaseState, gates: Pick<Gates, 'run'>, note?: string): Promise<Action> {
   c.stage = 'recomposing'; c.attempts.recompose += 1; note = noteFor(c, note); delete c.pending;
@@ -295,7 +303,75 @@ export async function pruneStrayPlanFiles(plansDir: string, expectedFile: string
     if (name.endsWith('.json') && name !== expectedFile) await rm(join(plansDir, name), { force: true }).catch(() => undefined);
   }
 }
+const digestOf = (data: string | Uint8Array): string => createHash('sha256').update(data).digest('hex');
+const decodeOutput = (bytes: Uint8Array): string => new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+
+function writerFile(c: CaseState): string {
+  const path = `cases/${c.k}/plan/${c.plan.index}.json`;
+  if (!/^cases\/\d+\/plan\/\d+\.json$/.test(path)) throw new CallFailure('invalid_parameters', `--state 里的编写目标为 ${path}`, '用例序号和计划序号只能是数字');
+  const file = resolveInsideCwd(resolveCwdRoots(), path, '--state');
+  if (file.lexical !== file.canonical) throw new CallFailure('invalid_parameters', `--state 里的编写目标 ${path} 经过符号链接`, '编写目标须为工作目录内的普通文件，路径中不能有符号链接');
+  return path;
+}
+
+async function writerBytes(path: string): Promise<Buffer | null> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((e: NodeJS.ErrnoException) => {
+    if (e.code !== 'ENOENT') throw e;
+  });
+  if (!file) return null;
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || info.nlink !== 1 || info.uid !== process.getuid!() || (info.mode & 0o022) || info.size > MAX_BYTES)
+      throw new CallFailure('invalid_parameters', `--state 里的编写目标 ${path} 不符合文件要求`, '目标须为当前用户独有写权限的普通文件，只有一个硬链接，大小不超过 Hub 客户端读取文件的上限');
+    return await file.readFile();
+  } finally { await file.close(); }
+}
+
+const writerBinding = (state: PipelineState, c: CaseState, sha256: string | null) => digestOf(JSON.stringify([
+  process.cwd(), state.plan_dir, state.plan_run, state.recompose_run, c.k, c.autoid, c.plan.item, c.plan.index, runIndex(c),
+  c.attempts.write, c.prior?.length ?? 0, c.retried, c.action?.description, sha256,
+]));
+
+/**
+ * What a writer left in its plan file before it was dispatched again, kept as a copy when the file is a new plan that passes the local checks:
+ * the structure, the frozen authority and the commands a device refused in an earlier round. The normal gates still run on what the next writer returns.
+ */
+async function keepDraft(state: PipelineState, c: CaseState): Promise<string | undefined> {
+  const before = c.writer_input;
+  if (!before || (before.sha256 !== null && !/^[a-f0-9]{64}$/.test(before.sha256)) ||
+      c.action?.subagent_type !== WRITER || before.binding !== writerBinding(state, c, before.sha256)) return;
+  const path = writerFile(c), bytes = await writerBytes(path);
+  if (!bytes) return;
+  const sha256 = digestOf(bytes);
+  if (sha256 === before.sha256) return;
+  let plan: unknown;
+  try { plan = JSON.parse(decodeOutput(bytes)); } catch { return; }
+  if (!isRecord(plan) || plan.item !== c.plan.item || plan.handling !== 'handled' ||
+      (plan.run !== undefined && plan.run !== state.plan_run)) return;
+  const frozen = resolveRun(state.plan_dir, resolveCwdRoots());
+  if (frozen.file.lexical !== frozen.file.canonical) return;
+  const run = await readJson(frozen.file.lexical);
+  if (!isRecord(run) || run.run !== state.plan_run || !Array.isArray(run.items)) return;
+  const items = run.items.filter(isRecord).filter(item => item.id === c.plan.item);
+  if (items.length !== 1 || autoidOf(items[0]!) !== c.autoid) return;
+  const dir = frozen.directory.canonical;
+  const tree = await downloadedTree(dir, run), late = readLateFile(dir, state.plan_run), objects = await loadRunObjects(dir, run);
+  const prior = await priorRejectionsBeside(path, c.plan.item);
+  try {
+    const checked = checkPlanObject(path, plan, run, tree, late, [], objects, prior);
+    if (!checked.ok || !checked.structure_ok || !checked.authority_checked) return;
+  } catch { return; }
+  const copy = join('cases', c.k, `draft-${sha256}.json`);
+  const target = resolveInsideCwd(resolveCwdRoots(), copy, '--state');
+  if (target.lexical !== target.canonical) throw new CallFailure('invalid_parameters', `草稿副本 ${copy} 经过符号链接`, '草稿副本须为本条用例目录里的普通文件');
+  try { await writeFile(copy, bytes, { flag: 'wx', mode: 0o400 }); }
+  catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST' || !(await readOwnedRegularFile(copy, MAX_BYTES))?.equals(bytes)) throw e;
+  }
+  return copy;
+}
 async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gates, 'run'> & Partial<Gates>, note?: string): Promise<Action> {
+  const file = writerFile(c);
   await pruneStrayPlanFiles(join('cases', c.k, 'plan'), `${c.plan.index}.json`);
   const audits = join('cases', c.k, 'audit');
   if (existsSync(audits)) await rename(audits, join('cases', c.k, `audit-${c.attempts.write}-${Date.now()}`)).catch(() => undefined);
@@ -307,7 +383,10 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   const task = join('tasks', 'write', prior.length ? `${c.k}-r${prior.length + 1}-${c.attempts.write}.md` : `${c.k}-${c.attempts.write}.md`);
   const brief = await gates.run('case-compile', 'task-brief.ts', ['--role', 'write', '--case', c.autoid, '--brief', join(state.plan_dir, 'briefs', `${runIndex(c)}.md`), '--out', join('cases', c.k, 'plan', `${c.plan.index}.json`), '--task-file', task, '--run', state.plan_dir, ...history, ...(note ? ['--note', note] : [])]);
   if (brief.code !== 0) throw new Error(`生成编写任务失败（${c.autoid}）：${words(brief)}`);
-  return (c.action = taskFor(c, 'write', WRITER, brief.stdout.trim()));
+  const before = await writerBytes(file), sha256 = before ? digestOf(before) : null;
+  c.action = taskFor(c, 'write', WRITER, brief.stdout.trim());
+  c.writer_input = { binding: writerBinding(state, c, sha256), sha256 };
+  return c.action;
 }
 const READS_PER_COMPILE = 40, READ_WAIT_MS = 180_000, READ_MISSES_END = 3;
 async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'> & Partial<Gates>): Promise<string | undefined> {
@@ -386,15 +465,22 @@ export async function siblingReference(state: PipelineState, c: CaseState): Prom
   const text = (path: string) => readFile(path, 'utf8').catch(() => null);
   let record: unknown = null;
   try { record = JSON.parse((await text(join(state.plan_dir, 'records', `${runIndex(c)}.json`))) ?? 'null'); } catch { record = null; }
+  // A rejected command that traces to an adapted command of the frozen recomposition is named by its position, so the writer need not guess where it came from.
+  const latest = c.prior?.at(-1);
+  const origins = latest && latest.attribution !== 'target_side' && c.prior_rejections?.length
+    ? rejectedAdaptations(record, state.recompose_run, c.autoid, c.prior_rejections) : [];
+  const origin = origins.length
+    ? `The recomposition record ${join(state.plan_dir, 'records', runIndex(c) + '.json')} holds ${origins.length} adapted command(s) that match a command the device rejected: ${origins.map((o) => `${o.pointer} (round ${o.round})`).join(', ')}`
+    : undefined;
   const needed = neededShapes(await readBriefCommands(state.plan_dir, runIndex(c)), record);
-  if (needed.size === 0) return undefined;
+  if (needed.size === 0) return origin;
   const siblings: SiblingPlan[] = [];
   for (const other of state.cases) {
     if (other === c || other.stage !== 'ready') continue;
     const path = join('cases', other.k, 'plan', `${other.plan.index}.json`);
     try { siblings.push({ path, lines: planCommandLines(JSON.parse((await text(path)) ?? 'null')), devicePassed: other.device_passed === true }); } catch { }
   }
-  return siblingNote(chooseSiblings(needed, siblings));
+  return [origin, siblingNote(chooseSiblings(needed, siblings))].filter(Boolean).join('；') || undefined;
 }
 const noteFor = (c: CaseState, note?: string) => {
   const failed = note ?? (c.carry ? `Prior stop note: ${c.carry}` : '');
@@ -598,12 +684,16 @@ async function openBatchOf(state: PipelineState, c: CaseState, g: Gates): Promis
   return opened.code === 0 && batchRunsOf(state, c) !== null ? null : opened;
 }
 
-async function submitCase(state: PipelineState, c: CaseState, g: Gates): Promise<ToolRun> {
-  // One hand-in carries every accepted case of the same recomposition run: of the case's batch, when the batch has a run of its own.
-  const own = batchRunsOf(state, c);
+const deferredFile = (state: PipelineState, c: CaseState) => join(submitDir(state), 'deferred', `${c.recompose.index}.json`);
+
+/** One hand-in of the records of cases of one batch. A case given with bytes is handed in with those bytes (the ones its check saw), any other with its record file. */
+async function submitCases(state: PipelineState, cases: ReadonlyMap<CaseState, Buffer | undefined>, g: Gates): Promise<ToolRun> {
+  const first = cases.keys().next().value!;
+  // One hand-in carries every accepted case of the same recomposition run: of the cases' batch, when the batch has a run of its own.
+  const own = batchRunsOf(state, first);
   // A case of a later batch is never handed in to the run the compile was opened with: the batch's plans are judged against the batch's own run.
-  if (handInBatch(c) > 1 && own === null) throw new Error(`batch ${handInBatch(c)} has no runs of its own yet (open-batch.ts opens them before a case of the batch is handed in)`);
-  const dir = submitDir(state, c), run = own?.recompose_run ?? state.recompose_run, together = (row: CaseState) => handInBatch(row) === handInBatch(c);
+  if (handInBatch(first) > 1 && own === null) throw new Error(`batch ${handInBatch(first)} has no runs of its own yet (open-batch.ts opens them before a case of the batch is handed in)`);
+  const dir = submitDir(state, first), run = own?.recompose_run ?? state.recompose_run, together = (row: CaseState) => handInBatch(row) === handInBatch(first);
   await mkdir(dir, { recursive: true });
   for (const n of await readdir(dir)) if (n.endsWith('.json')) await rm(join(dir, n));
   const take = async (row: CaseState, accepted = false) => {
@@ -611,7 +701,7 @@ async function submitCase(state: PipelineState, c: CaseState, g: Gates): Promise
     const from = accepted && existsSync(kept) ? kept : join(state.records_dir, name);
     if (existsSync(from)) await copyFile(from, join(dir, name));
   };
-  for (const row of state.cases) if (row !== c && recordAccepted(row) && together(row)) await take(row, true);
+  for (const row of state.cases) if (!cases.has(row) && recordAccepted(row) && together(row)) await take(row, true);
   for (const row of state.cases.filter((one) => toolFailure(one) && together(one))) {
     row.regated = true;
     const record = join(state.records_dir, `${row.recompose.index}.json`);
@@ -619,7 +709,10 @@ async function submitCase(state: PipelineState, c: CaseState, g: Gates): Promise
     const checked = await g.run('recompose', 'check-record.ts', ['--file', record, '--run', state.recompose_dir]);
     if (checked.code === 0 || onlyUnknown(checked)) await take(row);
   }
-  await take(c);
+  for (const [c, bytes] of cases) {
+    if (bytes) await writeFile(join(dir, `${c.recompose.index}.json`), bytes, { flag: 'wx', mode: 0o600 });
+    else await take(c);
+  }
   return g.run('recompose', 'submit-records.ts', ['--hub', g.hub, '--run', run, '--model', state.model, '--records', dir, '--partial', 'yes'], `${g.token}\n`);
 }
 
@@ -652,33 +745,103 @@ export function onlyMissingSession(result: ToolRun): boolean {
       p.document === 'profile' && p.pointer === '/execution_contexts' && p.verdict === 'inconc' && p.code === 'missing_input');
 }
 
-async function recomposeEnded(state: PipelineState, c: CaseState, g: Gates, finished: boolean): Promise<Action | null> {
-  const record = join(state.records_dir, `${c.recompose.index}.json`);
-  const again = async (reason: string, forWriter = reason) => c.attempts.recompose >= state.max_attempts ? (stop(c, `用例重组 ${c.attempts.recompose} 次仍未通过：${reason}`), null) : dispatchRecompose(state, c, g, `Previous attempt failed: ${forWriter}`);
-  if (!existsSync(record)) return finished ? again(`没有写出 ${record}`, `Did not write ${record}`) : null;
-  const checked = await g.run('recompose', 'check-record.ts', ['--file', record, '--run', state.recompose_dir]);
-  if (checked.code !== 0 && !onlyUnknown(checked)) return again(`本地重组自检没有通过：${words(checked)}`, `Local recomposition check failed: ${words(checked)}`);
-  if (c.attempts.recompose === 1 && state.max_attempts > 1 && !c.record_accepted) {
-    const detail = await incompatibleScope(state, c, record);
-    if (detail) return again(formatUnmatchedClaim(detail));
-  }
-  const unopened = await openBatchOf(state, c, g);
+async function recomposeAgain(state: PipelineState, c: CaseState, g: Gates, reason: string, forWriter = reason): Promise<Action | null> {
+  if (c.attempts.recompose >= state.max_attempts) { stop(c, `用例重组 ${c.attempts.recompose} 次仍未通过：${reason}`); return null; }
+  return dispatchRecompose(state, c, g, `Previous attempt failed: ${forWriter}`);
+}
+
+/** Hands in the records of cases of one batch together and settles each of them by what the Hub answered for it. */
+async function submitRecomposed(state: PipelineState, cases: ReadonlyMap<CaseState, Buffer | undefined>, g: Gates, actions: Action[], local?: string): Promise<void> {
+  const unopened = await openBatchOf(state, cases.keys().next().value!, g);
   if (unopened !== null) {
-    if (unavailable(unopened)) return wait(c, `Hub 暂时开不出第 ${c.batch} 批的运行：${words(unopened)}`);
-    stop(c, `第 ${c.batch} 批的用例重组运行和脚本编写运行没有开成：${words(unopened) || '没有输出'}`); return null;
+    for (const c of cases.keys()) {
+      if (unavailable(unopened)) wait(c, `Hub 暂时开不出第 ${c.batch} 批的运行：${words(unopened)}`);
+      else { delete c.deferred_record; stop(c, `第 ${c.batch} 批的用例重组运行和脚本编写运行没有开成：${words(unopened) || '没有输出'}`); }
+    }
+    return;
   }
-  const sent = await submitCase(state, c, g);
-  if (unavailable(sent)) return wait(c, `Hub 暂时收不到这一条的重组记录：${words(sent)}`);
+  const sent = await submitCases(state, cases, g);
+  if (unavailable(sent)) {
+    for (const c of cases.keys()) wait(c, `Hub 暂时收不到这一条的重组记录：${words(sent)}`);
+    return;
+  }
   const answer = await hubAnswer(sent);
-  if (!answer) return again(`submit-records 没有交上去：${words(sent) || '没有输出'}`, `submit-records did not submit: ${words(sent) || 'no output'}`);
   await promoteAccepted(state, answer);
-  const status = recordStatus(answer, c.recompose.item);
-  if (!status.satisfied) return again(`Hub 检查这一条没有通过：${status.seen}${checked.code !== 0 ? `；本地自检另有读不到的引用：${words(checked)}` : ''}`, `Hub check failed: ${status.seen}${checked.code !== 0 ? `; local check also found unreadable refs: ${words(checked)}` : ''}`);
-  c.record_accepted = true; delete c.pending;
-  await keepAccepted(state, c);
-  // Decision 264: the case waits for a writer; fill gives the place it leaves to a case that is not recomposed yet, when there is one.
-  c.stage = 'accepted';
-  return null;
+  for (const c of cases.keys()) {
+    const uncertain = c.deferred_record?.local ?? local;
+    delete c.deferred_record;
+    const status = recordStatus(answer, c.recompose.item);
+    if (!status.satisfied) {
+      const reason = answer ? `Hub 检查这一条没有通过：${status.seen}${uncertain ? `；本地自检另有读不到的引用：${uncertain}` : ''}` : `submit-records 没有交上去：${words(sent) || '没有输出'}`;
+      const forWriter = answer ? `Hub check failed: ${status.seen}${uncertain ? `; local check also found unreadable refs: ${uncertain}` : ''}` : `submit-records did not submit: ${words(sent) || 'no output'}`;
+      const action = await recomposeAgain(state, c, g, reason, forWriter);
+      if (action) actions.push(action);
+      continue;
+    }
+    c.record_accepted = true; delete c.pending;
+    await keepAccepted(state, c);
+    // Decision 264: the case waits for a writer; fill gives the place it leaves to a case that is not recomposed yet, when there is one.
+    c.stage = 'accepted';
+  }
+}
+
+/**
+ * A recomposer that has ended is handed in now (defer false), or only checked and its bytes kept (defer true) until the others that ended are handed in with it:
+ * one hand-in for the records of a batch instead of one for each case. The bytes the check saw are the bytes handed in; the file may be rewritten meanwhile.
+ */
+async function recomposeEnded(state: PipelineState, c: CaseState, g: Gates, finished: boolean, defer = false): Promise<Action | null> {
+  const record = join(state.records_dir, `${c.recompose.index}.json`);
+  if (!existsSync(record)) return finished ? recomposeAgain(state, c, g, `没有写出 ${record}`, `Did not write ${record}`) : null;
+  let file = record, snapshot: Buffer | undefined;
+  if (defer) {
+    file = deferredFile(state, c);
+    try { snapshot = await readSubmittedFileBytes(record, 'file'); }
+    catch (error) { if (!(error instanceof CallFailure)) throw error; return recomposeAgain(state, c, g, `本地重组自检没有通过：${error.fact}`, `Local recomposition check failed: ${error.fact}`); }
+    await mkdir(dirname(file), { recursive: true });
+    await rm(file, { force: true });
+    await writeFile(file, snapshot, { flag: 'wx', mode: 0o600 });
+  }
+  const checked = await g.run('recompose', 'check-record.ts', ['--file', file, '--run', state.recompose_dir]);
+  if (checked.code !== 0 && !onlyUnknown(checked)) return recomposeAgain(state, c, g, `本地重组自检没有通过：${words(checked)}`, `Local recomposition check failed: ${words(checked)}`);
+  const local = checked.code !== 0 ? words(checked) : undefined;
+  if (c.attempts.recompose === 1 && state.max_attempts > 1 && !c.record_accepted) {
+    const detail = await incompatibleScope(state, c, file);
+    if (detail) return recomposeAgain(state, c, g, formatUnmatchedClaim(detail));
+  }
+  if (snapshot) {
+    // A file valid for another case of the run must not stand in for this case's record, or it displaces that case's own record in the hand-in.
+    let item: unknown;
+    try { item = (JSON.parse(snapshot.toString('utf8')) as { item?: unknown } | null)?.item; } catch { return recomposeAgain(state, c, g, `${record} 不是合法的 JSON`, `${record} is not valid JSON`); }
+    if (item !== undefined && item !== c.recompose.item) return recomposeAgain(state, c, g, `${record} 的 item 收到 ${String(item)}，应为 ${c.recompose.item}`, `item in ${record} is ${String(item)}, expected ${c.recompose.item}`);
+    c.deferred_record = { sha256: digestOf(snapshot), ...(local ? { local } : {}) };
+    return null;
+  }
+  const actions: Action[] = [];
+  await submitRecomposed(state, new Map([[c, undefined]]), g, actions, local);
+  return actions[0] ?? null;
+}
+
+/** Hands in what `next --defer yes` kept, one hand-in for each batch; a file that no longer has the checked bytes sends its case back to its recomposer. */
+async function flushRecomposed(state: PipelineState, g: Gates, actions: Action[]): Promise<void> {
+  const batches = new Map<number, Map<CaseState, Buffer>>();
+  for (const c of state.cases) {
+    if (c.stage !== 'recomposing' || !c.deferred_record) continue;
+    const file = deferredFile(state, c), bytes = await readSubmittedFileBytes(file, 'file').catch(() => null);
+    if (bytes && digestOf(bytes) === c.deferred_record.sha256) {
+      if (!batches.has(handInBatch(c))) batches.set(handInBatch(c), new Map());
+      batches.get(handInBatch(c))!.set(c, bytes);
+      continue;
+    }
+    delete c.deferred_record;
+    const action = await recomposeAgain(state, c, g, `${file} 不再是重组自检时的那份文件`, `${file} is no longer the file the local check read`);
+    if (action) actions.push(action);
+  }
+  for (const frozen of batches.values()) {
+    // A restart on either side of the Hub call finds the kept bytes, or what the Hub answered for each of them.
+    await g.save?.();
+    await submitRecomposed(state, frozen, g, actions);
+    await g.save?.();
+  }
 }
 
 async function toWriter(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'> & Partial<Gates>): Promise<Action | null> {
@@ -722,6 +885,7 @@ async function treeLevels(planDir: string, command: string): Promise<string[]> {
 }
 
 async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished: boolean): Promise<Action | null> {
+  delete c.writer_input;
   const plans = join('cases', c.k, 'plan'), plan = join(plans, `${c.plan.index}.json`), audits = join('cases', c.k, 'audit');
   // A plan sent back to its writer is a new plan: whatever Jev's silence had counted for the old one is gone. The writer reads `forWriter` (English), the person who is told why the case stopped reads `reason` (Chinese).
   const again = async (reason: string, forWriter = reason) => { jevAnswered(c); return c.attempts.write >= state.max_attempts ? (stop(c, `脚本编写 ${c.attempts.write} 次仍未通过：${reason}`), null) : dispatchWrite(state, c, g, `Previous attempt failed: ${forWriter}`); };
@@ -913,7 +1077,7 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
 async function retryWaiting(state: PipelineState, current: CaseState | null, g: Gates, actions: Action[]): Promise<void> {
   let tried = 0;
   for (const row of state.cases) {
-    if (row === current || !row.pending || tried >= 2 || !RUNNING.includes(row.stage)) continue;
+    if (row === current || row.deferred_record || !row.pending || tried >= 2 || !RUNNING.includes(row.stage)) continue;
     // A case Jev left unanswered is not asked before its time: an early pass neither asks nor counts, nor uses up one of this call's two tries.
     if (row.jev_not_before !== undefined && (g.now ?? Date.now)() < row.jev_not_before) continue;
     tried++;
@@ -984,15 +1148,23 @@ function advanceGate(state: PipelineState, c: CaseState, g: Gates, finished: boo
   return auditApplied(state, c, g, true);
 }
 
-export async function next(state: PipelineState, finished: string, g: Gates): Promise<Step> {
+/**
+ * A finished subagent's label. With defer a recomposer that ended is only checked and its bytes kept: the workflow gives the labels of the recomposers that ended
+ * together, all but the last with defer, and the last label without it hands the records of every batch in once (and what the others kept with it).
+ */
+export async function next(state: PipelineState, finished: string, g: Gates, defer = false): Promise<Step> {
   const match = /^(重组|编写|审计) (\d+)$/.exec(finished.trim());
   if (!match) throw new ExitFailure('invalid_parameters', `--finished 写派发时的标签，形如“重组 03”“编写 03”或“审计 03”（看到 ${finished.slice(0, 40)}）`, '传入正确标签后重试', { exitCode: SYSEXITS.EX_USAGE });
   const c = state.cases.find((row) => row.k === match[2]);
   const expected: Stage = match[1] === '重组' ? 'recomposing' : match[1] === '编写' ? 'writing' : 'auditing';
-  if (!c || c.stage !== expected) throw new CallFailure('invalid_parameters', `标签 ${finished} 对不上：${c ? `这一条现在是 ${c.stage}` : '没有这一条'}`, '检查状态文件里的阶段和序号后重试');
+  if (!c || c.stage !== expected || c.deferred_record) throw new CallFailure('invalid_parameters', `标签 ${finished} 对不上：${c ? `这一条现在是 ${c.stage}${c.deferred_record ? '，它的重组记录已经收下' : ''}` : '没有这一条'}`, '检查状态文件里的阶段和序号后重试');
+  if (defer && expected !== 'recomposing') throw new CallFailure('invalid_parameters', `--defer yes 收到 --finished ${finished}，只适用于重组标签`, '写重组标签（如“重组 03”），或不写 --defer');
   const actions: Action[] = [];
-  const action = await advanceGate(state, c, g, true);
+  const grouped = defer || state.cases.some((row) => row.deferred_record);
+  const action = grouped && expected === 'recomposing' ? await recomposeEnded(state, c, g, true, true) : await advanceGate(state, c, g, true);
   if (action) actions.push(action);
+  if (defer) return summary(state, actions);
+  if (grouped) await flushRecomposed(state, g, actions);
   await retryWaiting(state, c, g, actions);
   for (const answer of await latestAnswers(state)) await promoteAccepted(state, answer);
   await fill(state, g, actions);
@@ -1001,15 +1173,31 @@ export async function next(state: PipelineState, finished: string, g: Gates): Pr
 
 const labelOf = (c: CaseState) => label(c.stage === 'recomposing' ? 'recompose' : c.stage === 'writing' ? 'write' : 'audit', c.k);
 
-export async function resume(state: PipelineState, g: Gates): Promise<Step> {
+export async function resume(state: PipelineState, g: Gates, reassign?: string): Promise<Step> {
+  // A plain status read can overlap active writers. Only the workflow knows which assignments it will relaunch.
+  const writers = state.cases.filter((c) => c.stage === 'writing' && !c.pending);
+  const selected = reassign === 'all' ? writers.map((c) => c.k) : reassign?.split(',') ?? [];
+  if (new Set(selected).size !== selected.length || selected.some((k) => !/^\d+$/.test(k) || !writers.some((c) => c.k === k)))
+    throw new CallFailure('invalid_parameters', `resume --case 收到 ${JSON.stringify(reassign)}`, `只允许 all 或本次重派的编写序号（${writers.map((c) => c.k).join('、') || '无'}），多个序号用逗号分隔，不能重复`);
   const fresh: Action[] = [];
-  await retryWaiting(state, null, g, fresh);
-  for (const answer of await latestAnswers(state)) await promoteAccepted(state, answer);
-  await fill(state, g, fresh);
+  // An explicit retry of a writer only needs the existing assignments and their local files.
+  if (reassign === undefined || reassign === 'all') {
+    // A launch that ended between `next --defer yes` and the hand-in finds the kept bytes here and hands in only those.
+    await flushRecomposed(state, g, fresh);
+    await retryWaiting(state, null, g, fresh);
+    for (const answer of await latestAnswers(state)) await promoteAccepted(state, answer);
+    await fill(state, g, fresh);
+  }
   const running = state.cases.filter((c) => RUNNING.includes(c.stage) && !c.pending && !auditWaits(c));
   const lost = running.filter((c) => c.action?.label !== labelOf(c));
   if (lost.length) throw new CallFailure('invalid_parameters', `这份状态没有记下 ${lost.map(labelOf).join('、')} 派出的任务：不能接着派，从 init 重新开始`, '用 pipeline.ts init 重新建状态文件后重试');
-  return summary(state, running.map((c) => c.action!));
+  const step = summary(state, running.map((c) => c.action!));
+  for (const c of running) {
+    if (!selected.includes(c.k) || fresh.includes(c.action!)) continue;
+    const draft = await keepDraft(state, c);
+    if (draft) (step.drafts ??= {})[c.action!.label] = draft;
+  }
+  return step;
 }
 
 export async function retry(state: PipelineState, which: string, decision: string, g: Pick<Gates, 'run'> & Partial<Gates>): Promise<Step> {
@@ -1814,7 +2002,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
     if (!token) throw new ExitFailure('permission_denied', MISSING_HUB_TOKEN, '配置客户端密钥 HUB_TOKEN 后重试', { exitCode: SYSEXITS.EX_CONFIG });
     const state = withWidth((await readJson(a.state!)) as PipelineState);
     needJudge(state, a.plumb, plumbKey, jevKey);
-    return { state, gates: { run: tools, hub: a.hub!, plumb: a.plumb ?? '', token, plumbKey: plumbKey ?? '', jevKey: jevKey ?? '', start: starts, now } };
+    return { state, gates: { run: tools, hub: a.hub!, plumb: a.plumb ?? '', token, plumbKey: plumbKey ?? '', jevKey: jevKey ?? '', start: starts, save: () => saveState(a.state!, state), now } };
   };
   const decodeJson = (raw: string, what: string) => {
     try { return JSON.parse(Buffer.from(raw, 'base64').toString('utf8')) as unknown; }
@@ -1835,17 +2023,18 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       return reply(a.state, state, summary(state, actions));
     }
     if (command === 'resume') {
-      const a = parseCliOptions(rest, { state: true, hub: true, plumb: false, pause: false }, 'pipeline.ts resume --state <文件> --hub <MCP地址> --plumb <Plumb地址> [--pause <秒>]') as Record<string, string>;
+      const a = parseCliOptions(rest, { state: true, hub: true, plumb: false, pause: false, case: false }, 'pipeline.ts resume --state <文件> --hub <MCP地址> --plumb <Plumb地址> [--pause <秒>] [--case <重派的编写序号列表或 all>]') as Record<string, string>;
       const pause = a.pause === undefined ? 0 : Number(a.pause);
       if (!Number.isInteger(pause) || pause < 0 || pause > 300) throw new ExitFailure('invalid_parameters', '--pause 写 0 到 300 的整数（先等这么多秒再看）', '修改 --pause 后重试', { exitCode: SYSEXITS.EX_USAGE });
       const { state, gates } = await serviceState(a);
       if (pause) await new Promise((done) => setTimeout(done, pause * 1000));
-      return reply(a.state, state, await resume(state, gates));
+      return reply(a.state, state, await resume(state, gates, a.case));
     }
     if (command === 'next') {
-      const a = parseCliOptions(rest, { state: true, finished: true, hub: true, plumb: false }, "pipeline.ts next --state <文件> --finished '<标签>' --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
+      const a = parseCliOptions(rest, { state: true, finished: true, hub: true, plumb: false, defer: false }, "pipeline.ts next --state <文件> --finished '<标签>' [--defer yes] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
+      if (a.defer !== undefined && a.defer !== 'yes') throw new CallFailure('invalid_parameters', `--defer 收到 ${a.defer.slice(0, 40)}，只能写 yes`, '写 --defer yes，或不写这个选项');
       const { state, gates } = await serviceState(a);
-      return reply(a.state, state, await next(state, a.finished, gates));
+      return reply(a.state, state, await next(state, a.finished, gates, a.defer === 'yes'));
     }
     if (command === 'collect') {
       const a = parseCliOptions(rest, { state: true, out: true }, 'pipeline.ts collect --state <文件> --out <计划目录>') as Record<string, string>;

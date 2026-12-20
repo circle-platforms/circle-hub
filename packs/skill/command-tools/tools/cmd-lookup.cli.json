@@ -3,15 +3,16 @@
   "stdin": [],
   "options": [
     { "name": "run", "required": true, "kind": "string", "multiple": false, "placeholder": "<run_dir>", "type": "path" },
-    { "name": "param", "required": false, "kind": "string", "multiple": false, "placeholder": "<command_words>", "type": "text" },
-    { "name": "heads", "required": false, "kind": "string", "multiple": false, "placeholder": "<command_prefix>", "type": "text" },
-    { "name": "check", "required": false, "kind": "string", "multiple": false, "placeholder": "<command_to_check>", "type": "text" },
+    { "name": "param", "required": false, "kind": "string", "multiple": true, "placeholder": "<command_words>", "type": "text" },
+    { "name": "heads", "required": false, "kind": "string", "multiple": true, "placeholder": "<command_prefix>", "type": "text" },
+    { "name": "check", "required": false, "kind": "string", "multiple": true, "placeholder": "<command_to_check>", "type": "text" },
     { "name": "commands-file", "required": false, "kind": "string", "multiple": false, "placeholder": "<commands_json>", "type": "path" },
     { "name": "segment", "required": false, "kind": "boolean", "multiple": false, "placeholder": null, "type": "text" },
     { "name": "json", "required": false, "kind": "boolean", "multiple": false, "placeholder": null, "type": "text" }
   ],
   "forms": [
     { "positional": null, "pairs": [{ "name": "run", "placeholder": "<run_dir>", "optional": false }, { "name": "param", "placeholder": "<command_words>", "optional": false }, { "name": "json", "placeholder": null, "optional": true }] },
+    { "positional": null, "pairs": [{ "name": "run", "placeholder": "<run_dir>", "optional": false }, { "name": "param", "placeholder": "<command_words>", "optional": false }, { "name": "heads", "placeholder": "<command_prefix>", "optional": false }, { "name": "json", "placeholder": null, "optional": true }] },
     { "positional": null, "pairs": [{ "name": "run", "placeholder": "<run_dir>", "optional": false }, { "name": "heads", "placeholder": "<command_prefix>", "optional": false }, { "name": "json", "placeholder": null, "optional": true }] },
     { "positional": null, "pairs": [{ "name": "run", "placeholder": "<run_dir>", "optional": false }, { "name": "check", "placeholder": "<command_to_check>", "optional": false }, { "name": "segment", "placeholder": null, "optional": true }, { "name": "json", "placeholder": null, "optional": true }] },
     { "positional": null, "pairs": [{ "name": "run", "placeholder": "<run_dir>", "optional": false }, { "name": "commands-file", "placeholder": "<commands_json>", "optional": false }, { "name": "segment", "placeholder": null, "optional": true }, { "name": "json", "placeholder": null, "optional": true }] }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
-import { artifactShareKey, requestRead, retireReadScope, withRequestPermissions } from './api.ts';
+import { artifactShareKey, requestRead, retireReadScope, withReadScope, withRequestPermissions, withoutRequestReads } from './api.ts';
 import { openTestRecords } from '../testing/records.ts';
 import { sourceReader } from '../runs/engine/readers.ts';
 
@@ -25,6 +25,12 @@ test('two sources use the start-of-request shares even when both are revoked bef
       assert.equal(Buffer.from((await sources.read(b.body.sha256,identity))!.bytes!).toString(), 'synthetic second');
       assert.equal(Buffer.from((await sources.read(a.body.sha256,identity))!.bytes!).toString(), 'synthetic first');
       assert.ok(await sources.read(a.body.sha256,identity)); assert.equal(accesses,2,'the source read is shared inside this request');
+      await withReadScope(async () => {
+        const read = () => kit.artifacts.source(reader,a.body.sha256,{consumer:'function'});
+        assert.ok((await read())?.bytes);
+        assert.equal(await withoutRequestReads(read),null,'a separate operation sees the revocation despite both inherited caches');
+        assert.ok((await read())?.bytes,'the initiating request retains its original permission');
+      });
       const next = await withRequestPermissions(kit.artifacts,owner,async () => kit.artifacts.source(owner,a.body.sha256,{consumer:'model'}));
       assert.ok(next?.bytes, 'another principal never uses this reader snapshot');
     });

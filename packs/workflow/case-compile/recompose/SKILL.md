@@ -79,6 +79,7 @@ Write one file per test case using **only the compact machine shape below** (`su
 ```
 
 ```text
+execution_context (optional): propose it only when `fields` has none and the text of the same level of `fields.path` names a partition and an identity: `{"segment":"<partition id>","identity":"<non-secret identity label>","depth":0,"quote":"<the whole text of fields.path[depth]>"}`. `depth` counts from the root at 0 and both identifiers are copied verbatim from the quote. The proposal grants no access.
 method.kind: declared=method stated in test case; recomposed=moved from elsewhere in source; missing=absent (requires open_issues)
 knowledge_location: has_verification_knowledge=expected result is verifiable; recomposable_from_elsewhere=basis elsewhere (fill evidence_refs); genuinely_missing=missing basis (fill proposal)
 preconditions.adjudication_state: underdetermined=ambiguous wording; missing_prerequisite=missing prerequisite (fill source_refs); settled=decision recorded

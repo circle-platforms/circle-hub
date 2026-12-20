@@ -154,6 +154,12 @@ Data directory (all directories 0700): `objects/ab/<sha256>` (files 0400), `vaul
 (0600), `logs/calls-YYYY-MM-DD.jsonl` (0600; `CIRCLE_HUB_LOG_DIR` can move it). A backup needs the database, `objects/`,
 `vault/` and the vault key (a private file under `<data root>/keys` on every platform, decision 137, which backups leave out: it is moved only with `circle-hub key export --confirm | circle-hub key import`).
 
+With writers stopped, `records verify --vault` authenticates the files and separately checks the named secrets against
+their authenticated metadata. A retained version needs its exact sealed entry, ciphertext digest and character count.
+Each name counts once, including when several files lack the same metadata. A revoked name with no retained ciphertext
+can still have valid metadata. Opaque entries such as session state are counted only as files. The verifier reports
+counts, never creates a key check and leaves any recovery to a separate operation.
+
 Record kinds and schemas this package writes: `source_artifact@1`, `action@1` (validate refusals, `move_root`),
 `authorization@1`, `call_log@1`. Their body shapes are the TypeScript types in `api.ts` (`SourceArtifactBody`,
 `ActionBody`, `AuthorizationBody`, `CallLogEntry`). Index keys this package uses: `artifact.*`, `authz.*`, `pointer.name`,

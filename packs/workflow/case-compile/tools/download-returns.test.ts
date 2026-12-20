@@ -263,12 +263,14 @@ const running = () => { const answer = jobs(); return { ...answer, jobs: answer.
 const undispatched = { schema: 'run-jobs@1', run: RUN, jobs: [] };
 
 test('--wait reads the job list until every job of the run has ended, through a failed read, and then writes the returns', async (t) => {
-  const answers: unknown[] = [running(), null, running(), jobs()];
+  const pending = running();
+  Object.assign(pending.jobs[0], { ended: 'unknown', outcome: 'unknown', frozen: true });
+  const answers: unknown[] = [running(), null, running(), pending, jobs()];
   const h = await hub(() => answers.length > 1 ? answers.shift() : answers[0], [deviceReturn, log, session, held]); t.after(h.close);
   const out = join(await mkdtemp(join(tmpdir(), 'cc-returns-')), 'returns'), time = clock();
   const done = await run(h.url, out, ['--wait', '3600'], time);
   assert.equal(done.code, 0, done.stderr);
-  assert.deepEqual(time.pauses, [1_000, 2_000, 4_000], 'the next read after a second, then after twice as long each time; the read the Hub failed is tried again');
+  assert.deepEqual(time.pauses, [1_000, 2_000, 4_000, 8_000], 'the next read after a second, then after twice as long each time; the read the Hub failed and the receipt that is still unknown are tried again, and an unknown receipt is never saved as a device round');
   assert.match(done.stderr, /等待测试执行结束，最多 3600 秒/);
   const summary = JSON.parse(done.stdout).response;
   assert.deepEqual([summary.jobs, summary.ended, summary.verdicts], [1, ['done'], { fail: 1, pass: 1 }]);
@@ -284,6 +286,13 @@ test('--wait gives up at its limit, and sooner when the run shows no job at all,
   assert.deepEqual([JSON.parse(slow.stdout).done, JSON.parse(slow.stdout).error.code], [false, 75]);
   assert.match(slow.stderr, /等了 50 秒，测试执行还没有结束，设备输出尚未保存。用同一命令继续等待/);
   assert.deepEqual(late.pauses, [1_000, 2_000, 4_000, 8_000, 16_000, 19_000], 'the pauses double, and the last one ends at the limit');
+  const pending = running();
+  Object.assign(pending.jobs[0], { ended: 'unknown', outcome: 'unknown', frozen: true });
+  const frozen = await hub(pending, []); t.after(frozen.close);
+  const unresolved = await run(frozen.url, join(dir, 'frozen'), ['--wait', '50'], clock());
+  assert.equal(unresolved.code, 75);
+  assert.deepEqual(JSON.parse(unresolved.stdout).metadata.ended, ['unknown']);
+  await assert.rejects(readFile(join(dir, 'frozen', 'index.json')), { code: 'ENOENT' });
   const none = await hub(undispatched, []); t.after(none.close);
   const idle = clock(), absent = await run(none.url, join(dir, 'b'), ['--wait', '3600'], idle);
   assert.equal(absent.code, 75);

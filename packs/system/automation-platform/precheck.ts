@@ -368,7 +368,9 @@ function normalizeBedFindings(bed: StoredBedRecord | undefined, secrets: Readonl
   const out: PrecheckFinding[] = [];
   if (!bed) return out;
   for (const dev of bed.inventory.devices) {
-    if (dev.health !== 'healthy') {
+    if (dev.health === 'unknown') {
+      out.push(unreadFinding('device_health', '没有设备健康状态读数', '检查设备健康状态后重跑预检查', dev.name));
+    } else if (dev.health !== 'healthy') {
       out.push({
         key: 'device_health',
         title_zh: titleForPrecheckKey('device_health'),
@@ -688,7 +690,7 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
     } else {
       for (const dev of targetDevices) {
         const expected = probe.target_build;
-        if (!dev.installed_build) {
+        if (!dev.installed_build?.trim()) {
           findings.push(unreadFinding('bed_device_build', `设备 ${dev.name} 没有登记构建`, '用 bed/recheck 复核当前构建', dev.name));
           continue;
         }

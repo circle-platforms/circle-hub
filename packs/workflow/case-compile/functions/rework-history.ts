@@ -1,6 +1,8 @@
+import { recordSha256 } from './recomposition.ts';
 import { recompositionRecordOf } from './late.ts';
 import { failureLine, LEADING_PROMPT, LOG_STAMP, MAX_ROUNDS, type RowAudit } from './delivery.ts';
 import { isAcceptance, type Acceptance } from './generated/vocabulary.ts';
+import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { expandText, expandValue } from './length-literals.ts';
 import { PLAN_IR_SCHEMA_VERSION } from './plan-ir.ts';
 import { CallFailure, isRecord, wrapProseLine } from './text.ts';
@@ -168,7 +170,8 @@ export function buildCaseIdSet(caseRef: string, item?: unknown): Set<string> {
   if (isRecord(item)) {
     if (typeof item.id === 'string' && item.id.trim()) ids.add(item.id.trim());
     if (isRecord(item.fields)) {
-      if (typeof item.fields.autoid === 'string' && item.fields.autoid.trim()) ids.add(item.fields.autoid.trim());
+      const autoid = item.fields.autoid ?? item.fields.case_id;
+      if (typeof autoid === 'string' && autoid.trim()) ids.add(autoid.trim());
       const rec = recompositionRecordOf(item);
       if (rec && isRecord(rec.test_case_identifier) && typeof rec.test_case_identifier.id === 'string' && rec.test_case_identifier.id.trim()) ids.add(rec.test_case_identifier.id.trim());
     }
@@ -1786,6 +1789,33 @@ export function extractPriorDeviceRejections(params: {
   for (const sr of ev.syntaxRejected) if (!sr.runner_own) add('syntax_rejected', sr.command, [sr.prompt, sr.command, sr.token ? `caret at: ${sr.token}` : ''].filter(Boolean).join(' '), false);
   for (const er of ev.executionRefused) if (!er.runner_own) add('execution_refused', er.command, [er.prompt, er.command, ...er.reply].filter(Boolean).join(' | '), er.echo_cut === true);
   return out;
+}
+
+// Keep only the equality key of the full command, never the device reply or a truncated prefix.
+export const rejectionDigest = (command: string): string => sha256(unquoteSimpleTokens(command));
+
+// Report only positions from this case's frozen recomposition, never a command or its reply.
+export function rejectedAdaptations(proof: unknown, run: string, autoid: string, prior: readonly PriorDeviceRejection[]) {
+  const origins: { pointer: string; round: number }[] = [];
+  if (!prior.length || !isRecord(proof) || proof.run !== run || !isRecord(proof.record)) return origins;
+  const record = proof.record, id = record.test_case_identifier, inputs = record.test_inputs;
+  if (record.status !== 'pass' || !isRecord(id) || id.id !== autoid || typeof proof.source !== 'string' ||
+      id.source_ref !== proof.source || !isRecord(inputs) || !Array.isArray(inputs.actions) ||
+      proof.record_sha256 !== recordSha256(record)) return origins;
+  const seen = new Map<string, number>();
+  for (const r of prior) {
+    if (r.echo_cut || !r.normalized_command || !Number.isSafeInteger(r.round) || r.round < 1) continue;
+    seen.set(rejectionDigest(r.normalized_command), r.round);
+  }
+  for (const [i, action] of inputs.actions.entries()) {
+    if (!isRecord(action) || !isRecord(action.adaptation) || !Array.isArray(action.adaptation.commands)) continue;
+    for (const [j, line] of action.adaptation.commands.entries()) {
+      if (typeof line !== 'string') continue;
+      const round = seen.get(rejectionDigest(line));
+      if (round !== undefined) origins.push({ pointer: '/record/test_inputs/actions/' + i + '/adaptation/commands/' + j, round });
+    }
+  }
+  return origins;
 }
 
 export function findRepeatedDeviceRejection(planRaw: unknown, priorRejections: readonly PriorDeviceRejection[]): RepeatedDeviceRejection | null {

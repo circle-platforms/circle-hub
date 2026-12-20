@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
@@ -10,7 +11,8 @@ import { SYSEXITS } from '../functions/sysexits.ts';
 import { lookupFixture, writeLookupDownload } from '../testing/lookup-fixture.ts';
 import { commandApproved, commandSegments } from '../testing/circle-approval.ts';
 import { renderTaskBrief, SUBAGENT_ROLES } from '../functions/subagent-roles.ts';
-import { autoidOf, BOOKING, LOG_LINE, makeWorld, RECOMPOSE_RUN, SECRETS, SKILL, startArgs, type Options } from '../testing/flow-bench.ts';
+import { autoidOf, BOOKING, draftPlan, draftRun, LOG_LINE, makeWorld, RECOMPOSE_RUN, SECRETS, SKILL, startArgs, type Options } from '../testing/flow-bench.ts';
+import { runCheckPlan } from '../tools/check-plan.ts';
 
 const SOURCE = readFileSync(new URL('./compile-flow.js', import.meta.url), 'utf8');
 const COMMANDS_DECL = JSON.parse(readFileSync(new URL('./compile-flow.commands.json', import.meta.url), 'utf8')) as {
@@ -414,9 +416,167 @@ test('wait slices, plan/merge refusals, writeLoop outages/retries, and Circle ex
   const badAgent = await makeWorld({ cases: 3, ends: () => false }), rBad = await badAgent.run(startArgs());
   assert.deepEqual([rBad.status, badAgent.pauses], ['stopped', [60, 120, 180, 240, 300]]);
 
+  const seen: Array<[string, string | undefined]> = [];
+  const recovery = await makeWorld({ cases: 1, ends: (label, turn, options) => {
+    seen.push([label, options.model]);
+    return !label.startsWith('编写') || turn === 3;
+  } });
+  const recovered = await recovery.run(startArgs({ retry_models: ['alternate-a', 'alternate-b'] }));
+  assert.equal(recovered.status, 'done');
+  assert.deepEqual(seen.filter(([label]) => label.startsWith('编写')).map(([, model]) => model), [undefined, 'alternate-a', 'alternate-b']);
+  assert.ok(seen.filter(([label]) => !label.startsWith('编写')).every(([,model]) => model === undefined));
+  assert.equal(recovery.merges.size, 1);
+  assert.deepEqual(recovery.pauses, []);
+
+
   let dlCalls = 0;
   const retryDl = await makeWorld({ intercept: (tool) => (tool === 'download-run.ts' && ++dlCalls === 1 ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：503 Service Unavailable' } : undefined) });
   assert.deepEqual([(await retryDl.run(startArgs())).status, dlCalls], ['done', 3]);
+});
+
+// A subagent's name is its stage and number followed by the mind map's id of its case.
+const writer0 = '编写 00 · ' + autoidOf(0), recompose0 = '重组 00 · ' + autoidOf(0);
+const savedDraft = (k: string, interval = 60) => 'cases/' + k + '/draft-' + createHash('sha256').update(draftPlan(k, interval)).digest('hex') + '.json';
+const writeDraft = (k: string, interval = 60) => {
+  mkdirSync('cases/' + k + '/plan', { recursive: true });
+  const file = 'cases/' + k + '/plan/' + k + '.json';
+  writeFileSync(file, draftPlan(k, interval));
+  return file;
+};
+
+test('an interrupted writer gets its exact draft on immediate retry and restart without completing the assignment', async () => {
+  const seen: Array<string | undefined> = [];
+  const final = JSON.stringify({ ...JSON.parse(draftPlan('00', 61)), text: '合成修订计划' });
+  const world = await makeWorld({
+    writes: label => label !== writer0,
+    async intercept(tool, words) {
+      if (tool === 'pipeline.ts' && words[0] === 'init') await draftRun(readJson('open-compile.json').plan_run);
+      return undefined;
+    },
+    async ends(label, turn, { model, prompt }) {
+      if (label !== writer0) return true;
+      seen.push(model);
+      if (turn > 1) {
+        const n = turn === 2 ? 60 : 61, path = savedDraft('00', n);
+        assert.ok(prompt.includes(path));
+        assert.equal(readFileSync(path, 'utf8'), draftPlan('00', n));
+        assert.ok(!existsSync('cases/00/ready'));
+      }
+      const file = turn === 3 ? 'cases/00/plan/00.json' : writeDraft('00', turn === 1 ? 60 : 61);
+      if (turn === 3) writeFileSync(file, final);
+      const check = await runCheckPlan(['--file', file, '--run', 'plan-run']);
+      assert.equal(check.code, 0, check.stderr);
+      assert.equal(JSON.parse(check.stdout).ok, true);
+      return turn === 3;
+    },
+  });
+  const args = startArgs({ retry_models: ['alternate'] });
+  assert.equal((await world.run(args)).status, 'stopped');
+  assert.deepEqual(seen, [undefined, 'alternate']);
+  assert.deepEqual([world.merges.size, world.deviceRuns.n, world.delivered.length], [0, 0, 0]);
+  const saved = readJson('pipeline.json').cases[0];
+  assert.deepEqual([saved.stage, saved.attempts.write, saved.ready_sha256], ['writing', 1, undefined]);
+  assert.ok(!saved.action.description.includes(savedDraft('00')));
+  assert.equal(world.pipelineCalls.filter(c => c.includes('check-plan.ts')).length, 0);
+  const done = await world.run(args);
+  assert.equal(done.status, 'done', String(done.reason));
+  assert.deepEqual(seen, [undefined, 'alternate', undefined]);
+  assert.equal(readFileSync(savedDraft('00'), 'utf8'), draftPlan('00'));
+  assert.equal(readFileSync(savedDraft('00', 61), 'utf8'), draftPlan('00', 61));
+  assert.equal(readFileSync('cases/00/ready/00.json', 'utf8'), final);
+  for (const gate of ['check-plan.ts', 'cmd-verify-plumb.ts', 'fidelity-plumb.ts', 'fidelity-apply.ts'])
+    assert.equal(world.pipelineCalls.filter(c => c.includes(gate)).length, 1, gate);
+  assert.deepEqual([world.merges.size, world.deviceRuns.n, world.delivered.length], [1, 1, 1]);
+  assertMatchesWorkflowCommands(world.commands);
+});
+
+test('the default pause hands the retry the refreshed prompt', async () => {
+  const world = await makeWorld({
+    async ends(label, turn, { prompt }) {
+      if (label !== writer0) return true;
+      if (turn === 1) {
+        await draftRun(readJson('pipeline.json').plan_run);
+        writeDraft('00');
+        return false;
+      }
+      assert.ok(prompt.includes(savedDraft('00')));
+      assert.equal(readFileSync(savedDraft('00'), 'utf8'), draftPlan('00'));
+      return true;
+    },
+  });
+  const result = await world.run(startArgs());
+  assert.equal(result.status, 'done', String(result.reason));
+  assert.deepEqual(world.pauses, [60]);
+  assert.equal(readJson('pipeline.json').cases[0].attempts.write, 1);
+});
+
+
+test('an assignment that did not run is sent again with the next model after the pause, once the subagents that were running have been handled', async () => {
+  const attempts: Array<[string, string | undefined]> = [];
+  const world = await makeWorld({
+    cases: 3,
+    ends(label, turn, { model }) {
+      attempts.push([label, model]);
+      return !(label === recompose0 && turn === 1);
+    },
+  });
+  const result = await world.run(startArgs({ retry_models: ['alternate'], retry_delay_seconds: 17 }));
+  assert.equal(result.status, 'done', String(result.reason));
+  assertMatchesWorkflowCommands(world.commands);
+  assert.deepEqual(attempts.filter(([, model]) => model), [[recompose0, 'alternate']]);
+  assert.deepEqual(world.pauses, [17], 'the pause is taken once, when it is sent again');
+  assert.equal(world.started.filter((label) => label === recompose0).length, 2);
+  assert.equal(world.started.filter((label) => label.startsWith('重组 01 ') || label.startsWith('重组 02 ')).length, 2, 'the others were not sent again');
+  for (const row of readJson('pipeline.json').cases) assert.deepEqual(row.attempts, { recompose: 1, write: 1 });
+});
+
+test('exhausting args.retry_models leaves the writer pending in the state and the next launch carries on from it', async () => {
+  let available = false;
+  const world = await makeWorld({ cases: 1, ends: (label) => available || label !== writer0 });
+  const stopped = await world.run(startArgs({ retry_models: ['alternate'], retry_delay_seconds: 300 }));
+  assert.deepEqual([stopped.status, world.pauses, world.started.filter((label) => label === writer0).length], ['stopped', [300], 2]);
+  const pending = readJson('pipeline.json').cases[0];
+  assert.deepEqual([pending.stage, pending.attempts], ['writing', { recompose: 1, write: 1 }]);
+  available = true;
+  assert.equal((await world.run(startArgs())).status, 'done');
+  assert.equal(world.started.filter((label) => label === writer0).length, 3);
+});
+
+test('args.retry_models and args.retry_delay_seconds are refused with their position, the value received and the values allowed', async () => {
+  for (const [args, said] of [
+    [{ retry_models: 'alternate' }, /args\.retry_models 收到 alternate，要写成模型名的数组/],
+    [{ retry_models: ['alternate', ' padded'] }, /args\.retry_models\[1\] 收到  padded，每项要写成非空/],
+    [{ retry_models: [''] }, /args\.retry_models\[0\]/],
+    [{ retry_delay_seconds: 301 }, /args\.retry_delay_seconds 收到 301，允许 0 到 300 的整数/],
+    [{ retry_delay_seconds: 1.5 }, /args\.retry_delay_seconds 收到 1\.5/],
+  ] as const) {
+    const world = await makeWorld();
+    const result = await world.run(startArgs(args));
+    assert.equal(result.status, 'stopped');
+    assert.match(String(result.reason), said);
+  }
+});
+
+test('args.agent_timeout_seconds reaches every agent call, the failure analysis included, as maxDurationMs in milliseconds, and without it no call carries a limit', async () => {
+  const limits = async (args: Record<string, unknown>) => {
+    const seen = new Set<number | undefined>(), analysed = new Set<number | undefined>();
+    const world = await makeWorld({ ...failFirstTwo, ends: (_label, _turn, options) => { seen.add(options.maxDurationMs); return true; }, attributor: (call) => { analysed.add(call.maxDurationMs); return undefined; } });
+    assert.equal((await world.run(startArgs(args))).status, 'done');
+    return { seen: [...seen], analysed: [...analysed] };
+  };
+  assert.deepEqual(await limits({ agent_timeout_seconds: 73 }), { seen: [73_000], analysed: [73_000] });
+  assert.deepEqual(await limits({}), { seen: [undefined], analysed: [undefined] });
+});
+
+test('args.agent_timeout_seconds is refused with its position, the value received and the values allowed, before any tool runs', async () => {
+  for (const [value, received] of [[0, '0'], [1.5, '1.5'], ['60', '60'], [2147484, '2147484'], [-3, '-3']] as const) {
+    const world = await makeWorld();
+    const result = await world.run(startArgs({ agent_timeout_seconds: value }));
+    assert.equal(result.status, 'stopped');
+    const reason = String(result.reason);
+    for (const part of ['args.agent_timeout_seconds', received, '2147483']) assert.ok(reason.includes(part), reason);
+    assert.deepEqual(world.commands, []);
+  }
 });
 
 test('a subagent that did not run while others are running does not hold the loop: the others are handled without a wait and it is sent again when one of them has ended', async () => {

@@ -286,14 +286,14 @@ export function checkRecomposition(input: any): any[] {
     if (record.schema !== T.record || caseId?.source_ref !== fields.source_ref || caseId?.node !== fields.node || caseId?.id !== fields.case_id)
         bad('quote_not_verbatim', '产物没有绑定实际作者用例身份');
     if (fields.path_nodes !== undefined && canonicalJson(record.path ?? null) !== canonicalJson(fields.path_nodes))
-        bad('quote_not_verbatim', '重组记录的节点路径与原件不符', '/record/0/data/path');
-    if (fields.execution_context === null) inconc('原件执行身份有冲突或缺失');
+        bad('quote_not_verbatim', 'The node path of the recomposition record does not match the original', '/record/0/data/path');
+    if (fields.execution_context === null) inconc('The execution identity of the original is in conflict or missing');
     if (record.execution_context !== undefined) {
         const claim = record.execution_context;
-        if (claim.identity === undefined) inconc('执行范围已有引文，缺少执行身份');
+        if (claim.identity === undefined) inconc('The execution scope has a quote but no execution identity');
         if (fields.execution_context !== undefined || record.execution_parts !== undefined ||
             !citesContext(fields.path, claim))
-            bad('quote_not_verbatim', '执行范围及身份须引用对应深度的路径原文，不能改写作者声明', '/record/0/data/execution_context');
+            bad('quote_not_verbatim', 'The execution scope and identity must quote the path text of the matching depth verbatim; the declaration of the author cannot be rewritten', '/record/0/data/execution_context');
     }
     if (record.execution_parts !== undefined) {
         const seen = new Set<string>();
@@ -301,7 +301,7 @@ export function checkRecomposition(input: any): any[] {
             const key = JSON.stringify([part.atom_id, part.segment, part.identity]);
             if (fields.execution_context !== undefined || seen.has(key) || !atoms.some(a => a.id === part.atom_id && a.kind === 'action') ||
                 !citesContext(fields.path, part))
-                bad('quote_not_verbatim', '执行部分须绑定本条动作和各自的路径引文', '/record/0/data/execution_parts');
+                bad('quote_not_verbatim', 'Each execution part must bind an action of this case and quote its own path text', '/record/0/data/execution_parts');
             seen.add(key);
         }
     }
@@ -315,8 +315,8 @@ export function checkRecomposition(input: any): any[] {
         bad('atom_dropped', '用例原句全集不等于结构投影', {}, { expected: ids });
     for (const atom of atoms) {
         const row = declared.find((a: any) => a.id === atom.id);
-        if (!row || row.text !== atom.text || row.quote_ref !== atom.reference || canonicalJson(row.span) !== canonicalJson([atom.start, atom.end]))
-            bad('quote_not_verbatim', '溯源原句表必须逐字等于投影的用例原句及位置');
+        if (!row || row.kind !== atom.kind || row.text !== atom.text || row.quote_ref !== atom.reference || canonicalJson(row.span) !== canonicalJson([atom.start, atom.end]))
+            bad('quote_not_verbatim', '溯源原句的类型、原文和位置须与投影一致');
     }
     const obj = record.test_objective, expStmt = record.expected_results?.statement;
     if (!object(obj) || obj.verbatim !== true || !atoms.some(a => (a.kind === 'action' || a.kind === 'intent') && a.text === obj.text && a.reference === obj.quote_ref))
@@ -334,7 +334,11 @@ export function checkRecomposition(input: any): any[] {
         inconc('缺方法来源和具名声明位置', '重组模型');
     const actions: any[] = Array.isArray(record.test_inputs?.actions) ? record.test_inputs.actions : [];
     const actionAtoms = atoms.filter(a => a.kind === 'action');
-    if (actions.length !== actionAtoms.length || actions.some(a => !actionAtoms.some(src => src.id === a.atom_id && src.text === a.text && src.reference === a.quote_ref)))
+    const actionByAtom = new Map(actions.map(a => [a.atom_id, a]));
+    if (actions.length !== actionAtoms.length || actionAtoms.some(src => {
+        const action = actionByAtom.get(src.id);
+        return !action || action.text !== src.text || action.quote_ref !== src.reference;
+    }))
         bad('quote_not_verbatim', 'test_inputs.actions 必须逐条对应作者动作原句，不能增删或改写原句');
     const coverage = trace.coverage ?? {}, mapped = object(coverage.mapped) ? coverage.mapped : {}, unmapped = Array.isArray(coverage.unmapped) ? coverage.unmapped : [], slots: any[] = Array.isArray(record.expected_results?.slots) ? record.expected_results.slots : [];
     if (canonicalJson(key(coverage.author_atoms)) !== canonicalJson(key(ids)) || canonicalJson(key([...Object.keys(mapped), ...unmapped])) !== canonicalJson(key(ids)) || new Set([...Object.keys(mapped), ...unmapped]).size !== ids.length)

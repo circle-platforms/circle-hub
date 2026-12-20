@@ -304,6 +304,17 @@ test('PreToolUse schema, case-insensitive/custom mcpServers key, agent_id subage
       assertPreDenied(callPre({ tool_name: 'mcp__hubx__start_run', tool_input: {} }), /不在这个配置放行的工具里/, `${profile}: mcp__hubx__ deny`);
       assertPreDenied(callPre({ tool_name: 'hub_start_run', tool_input: {} }), /ALLOWED\.md/, `${profile}: flat hub_start_run deny`);
 
+      const analysis = {
+        agent_id: 'sub_agent_01', agent_type: 'failure-attribution:failure-attributor',
+        tool_input: { judged: '合成结论', cause: '合成原因', remedy: '合成处理', evidence: '合成原文' },
+      };
+      const handback = callPre({ ...analysis, tool_name: 'structured_output' });
+      if (profile === 'ops') assertPreAllowed(handback, 'the workflow agent returns its analysis');
+      else assert.equal(handback.hookSpecificOutput?.permissionDecision, 'deny');
+      for (const tool_name of ['structured_output_fake', 'mcp__Hub__structured_output']) {
+        assert.equal(callPre({ ...analysis, tool_name }).hookSpecificOutput?.permissionDecision, 'deny', tool_name);
+      }
+
       const emptyAgentRes = callPre({ tool_name: 'question', tool_input: { questions: [] }, agent_id: '' });
       const subAgentRes = callPre({ tool_name: 'question', tool_input: { questions: [] }, agent_id: 'sub_agent_01' });
       if (profile === 'ops') {
@@ -620,7 +631,7 @@ test('a compile that Plumb does not judge: its commands keep the three standard 
       h.assertRefused3(h.exec(`node ${open} ${head} <<'EOF'\n%HUB_TOKEN%\n%PLUMB_API_KEY%\n%JEV_API_KEY%\n%JEV_API_KEY%\nEOF`), /声明依次读 3 行/);
       h.assertRefused3(h.exec(`node ${open} ${head} <<'EOF'\n%HUB_TOKEN%\n%PLUMB_API_KEY%\n12345\nEOF`), /here-doc 写了 "12345"，每行只能写允许的客户端占位符/);
 
-      for (const command of ["resume --state 'pipeline.json'", "next --state 'pipeline.json' --finished '编写 00'"]) h.assertAllowed(h.exec(`node ${pipeline} ${command} --hub %HUB_URL% ${three}`), `${profile}: ${command.split(' ')[0]} without --plumb`);
+      for (const command of ["resume --state 'pipeline.json'", "next --state 'pipeline.json' --finished '编写 00'", "next --state 'pipeline.json' --finished '重组 00' --defer yes"]) h.assertAllowed(h.exec(`node ${pipeline} ${command} --hub %HUB_URL% ${three}`), `${profile}: ${command.split(' ')[0]} without --plumb`);
       h.assertAllowed(h.exec(`node ${pipeline} rework --state 'pipeline.json' --open open-compile.json --returns returns-1 --hub %HUB_URL% ${three}`), `${profile}: rework without --plumb`);
       h.assertAllowed(h.exec(`node ${pipeline} reopen --state 'pipeline.json' --open open-compile.json --hub %HUB_URL% ${three}`), `${profile}: reopen without --plumb`);
       h.assertRefused3(h.exec(`node ${pipeline} resume --state 'pipeline.json' --hub %HUB_URL% <<'EOF'\n%HUB_TOKEN%\nEOF`), declared);
@@ -652,9 +663,16 @@ test('cmd-lookup and contract-lookup are declared tools: writer commands pass bo
       h.assertAllowed(h.exec(check[0]!.slice(1, -1)), `${profile}: the printed check command`);
       h.assertAllowed(h.exec(`node ${lookup} --run plan-run --param 'orbit beacon add "b1" fast 3'`), `${profile}: a command with quoted arguments inside one single-quoted word`);
       h.assertAllowed(h.exec(`node ${lookup} --run plan-run --heads 'orbit beacon'`), `${profile}: heads`);
+      h.assertAllowed(h.exec(`node ${lookup} --run plan-run --param 'orbit beacon add' --heads 'orbit' --param 'orbit link' --heads 'orbit beacon'`), `${profile}: mixed lookups`);
+      h.assertRefused3(h.exec(`node ${lookup} --run plan-run --param 'orbit link' --run other --heads 'orbit'`), /--run 写了两次/);
       h.assertAllowed(h.exec(`node ${lookup} --run plan-run --check 'orbit link on' --json`), `${profile}: check json`);
+      h.assertAllowed(h.exec(`node ${lookup} --run plan-run --check 'orbit link on' --check 'orbit link off' --json`), `${profile}: repeat checks`);
+      h.assertRefused3(h.exec(`node ${lookup} --run plan-run --check 'orbit link on' --run other --check 'orbit link off'`), /--run 写了两次/);
       h.assertAllowed(h.exec(`node ${contractLookup} --run plan-run --method 'routera.cmd'`), `${profile}: method`);
       h.assertAllowed(h.exec(`node ${contractLookup} --run plan-run --methods 'APV_0'`), `${profile}: methods`);
+      h.assertAllowed(h.exec(`node ${contractLookup} --run plan-run --method 'widget-seat.configure' --method 'widget-host.shell'`), `${profile}: repeat method`);
+      h.assertAllowed(h.exec(`node ${contractLookup} --run plan-run --methods 'widget-seat' --methods 'widget-host'`), `${profile}: repeat methods`);
+      h.assertRefused3(h.exec(`node ${contractLookup} --run plan-run --block 'CAPTURE_COMPARE' --block 'CAPTURE_COMPARE'`), /--block 写了两次/);
       h.assertAllowed(h.exec(`node ${contractLookup} --run plan-run --block 'CAPTURE_COMPARE'`), `${profile}: block`);
       h.assertRefused3(h.exec(`node ${contractLookup} --run plan-run --method=routera.cmd`), /不认“=”/);
       h.assertRefused3(h.exec(`node ${contractLookup} --run plan-run --block 'CONFIG' <<'EOF'\n%HUB_TOKEN%\nEOF`), /声明不读标准输入/);

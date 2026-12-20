@@ -1,5 +1,5 @@
 import type { DispatchNote } from '../../dispatch/api.ts';
-import {groundParses,groundsAudience,groundsOf} from './grounds.ts';
+import {groundParses,groundsAudience,groundsOf,resultReadableBy,runReadableBy} from './grounds.ts';
 
 import {firstDeclarationGrowth,unknownOnlyRequirement} from './incremental.ts';
 import {effectiveSubmission,submissionOrigin,type EffectiveSubmission} from './independence.ts';
@@ -92,8 +92,9 @@ async function resultForObserver(ctx: EngineContext, run: string, submission: st
     if (action.body.action !== 'validate') continue;
     const priorSession = detail.session === null || typeof detail.session === 'string' ? detail.session : undefined;
     const priorModel = detail.model === null || typeof detail.model === 'string' ? detail.model : undefined;
-    if (priorSession === undefined || priorModel === undefined || priorSession !== session || priorModel !== model) continue;
-    if (!sameLate(detail.late, late)) continue;
+    // A validation another observer or another set of late inputs got is passed over, and it is newer than every result below it.
+    if (priorSession === undefined || priorModel === undefined || priorSession !== session || priorModel !== model) { newer = true; continue; }
+    if (!sameLate(detail.late, late)) { newer = true; continue; }
     const record = await store.get<ValidationResult>(detail.result);
     if (record === null || record.kind !== 'validation_result') continue;
     // Authorization can change without changing the submission. Re-evaluate a prior audience refusal.
@@ -107,7 +108,16 @@ async function resultForObserver(ctx: EngineContext, run: string, submission: st
       ctx.log({traceId:null,run,what:'submit_result',detail:`the stored refusal of submission ${submission} was given by release ${judgedBy??'(none recorded)'}; release ${ctx.release} judges it again`});
       return null;
     }
-    if(!transitional(record.body))return {body:record.body,unread:null};
+    if(!transitional(record.body)){
+      // An accepted result whose caller had gone before it was written, and that no caller has read since, is read back once while it is still the newest result of the
+      // run: another session or a background check can already have replaced it, even when the bytes of the submission are the same.
+      if(!newer&&record.body.acceptance==='accepted'&&detail.caller_gone===true&&!read.has(detail.result)){
+        const query={key:INDEX.resultRun,value:run,kind:'validation_result',limit:1,newestFirst:true} as const;
+        const current=store.findDigests?(await store.findDigests(query)).items[0]:(await store.find(query)).items[0]?.digest;
+        if(current===record.digest)return {body:record.body,unread:detail.result};
+      }
+      return {body:record.body,unread:null};
+    }
     // An unsettled result is worked out again when its submission comes back. The one exception is the newest result of the
     // submission when nobody has read it: its caller had gone before it was written, and no caller has read it back since.
     if(!newer&&detail.caller_gone===true&&!read.has(detail.result))return {body:record.body,unread:detail.result};
@@ -257,8 +267,15 @@ async function submitLocked(ctx: EngineContext, user: Principal, args: Record<st
     // again. One this reader may not have is validated again now.
     if(repeat.unread===null)return refusal?{call_result:'error',acceptance:'not_accepted',errors:[refusal]}:withDispatch(ctx, run, answerOf(repeat.body), call.traceId, user);
     if(refusal===null){
+      // The result was written while its caller was gone: the reader's access is read again now, not taken from the start of the call.
+      const reader = await ctx.deps.records.principals.get(user.id);
+      if (!reader || !canSeeRun(reader, run) || !await runReadableBy(ctx, reader, run) || !await resultReadableBy(ctx, run, repeat.body, reader) || !await criterionReviewVisible(ctx, reader, run)) {
+        return { call_result: 'error', acceptance: 'not_accepted', errors: [unavailableError()] };
+      }
       await putAction(store,{action:'read_back',run:run.run,inputs:[recReference(repeat.unread)],startedAt,endedAt:ctx.now().toISOString(),acceptance:null,codes:[],detail:{submission:received.digest,session:sessionNow,model:modelNow,result:repeat.unread,...(call.signal?.aborted===true?{caller_gone:true}:{})}});
-      return withDispatch(ctx, run, answerOf(repeat.body), call.traceId, user);
+      // The record is named here: looking up the submission again could name a validation that came after it.
+      // A reading is not an explicit submission: it reports the jobs the run has and does not dispatch again.
+      return { ...(await withDispatch(ctx, run, answerOf(repeat.body), call.traceId, reader, true)), record: recReference(repeat.unread) };
     }
   }
   const previous=useCached?await resultFor(store,run.run,received.digest):null;
@@ -413,7 +430,7 @@ async function submitLocked(ctx: EngineContext, user: Principal, args: Record<st
  * for it. An accepted answer whose result is ready lets the Hub dispatch when the run has no job yet; a repeat of the same
  * submission reads the jobs' progress. Ready is every item accepted without error with every release requirement of the
  * hub_template rows that the item lists satisfied, so a run whose artifact is not verified yet (a plan run) does not try. */
-async function withDispatch(ctx: EngineContext, run: RunRecord, answer: SubmitAnswer, traceId: string | null, user: Principal): Promise<SubmitAnswer> {
+async function withDispatch(ctx: EngineContext, run: RunRecord, answer: SubmitAnswer, traceId: string | null, user: Principal, readOnly = false): Promise<SubmitAnswer> {
   if (answer.acceptance !== 'accepted' || !answer.result || !ctx.deps.dispatch?.accepted) return answer;
   const workflow = await ctx.deps.workflows.byDigest(run.pack_digest);
   const rows = workflow?.effects?.filter((row) => row.trigger === 'hub_template') ?? [];
@@ -423,7 +440,7 @@ async function withDispatch(ctx: EngineContext, run: RunRecord, answer: SubmitAn
   const released = result.partitions.accepted.every((item) => item.requirements.every((row) => !release.has(row.requirement) || row.status === 'satisfied'));
   const ready = result.errors.length === 0 && Object.entries(result.partitions).every(([key, list]) => key === 'accepted' || list.length === 0) && result.partitions.accepted.length === run.items.length && released;
   try {
-    const notes = await ctx.deps.dispatch.accepted(run.run, ready, user);
+    const notes = await ctx.deps.dispatch.accepted(run.run, !readOnly && ready, user);
     return notes.length ? { ...answer, dispatch: notes } : answer;
   } catch (error) {
     ctx.log({ traceId, run: run.run, what: 'hub dispatch', detail: describe(error) });

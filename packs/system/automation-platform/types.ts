@@ -293,6 +293,8 @@ export interface AutomationPlatformBacking {
    * now and that booking was taken before, so that it names no run. Without it he would book again, get the same number and be refused again.
    */
   heldBookingNote?(input: { bed: StoredBedRecord }): Promise<string>;
+  /** Completed bookings of this member that hold the environment by lease rows alone, by booking number. */
+  leaseOnlyBookings?(caller: CallerIdentity, bookings: ReadonlyArray<{ bed_id: string; booking_id: string; since: string }>, forCases: boolean): Promise<ReadonlySet<string>>;
   onRelease?(input: { bed: StoredBedRecord; caller: CallerIdentity; bookingId: string }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }>;
   onForceRelease?(input: { bed: StoredBedRecord; caller: CallerIdentity; reason: string }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }>;
   /**

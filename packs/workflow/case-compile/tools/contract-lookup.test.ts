@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import fs, { mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import BLOCKS from '../tables/blocks-format.json' with { type: 'json' };
@@ -89,4 +90,80 @@ test('--method without manifest and tampered/invalid inputs enforce closed error
     for (const row of m) if (row.slot === 'contract') { row.sha256 = digest; row.reference = `src:${digest}`; }
     await writeFile(join(d, 'plan-run', 'sources.json'), JSON.stringify(m));
   });
+});
+
+test('several queries keep each single result in order, including duplicates, with the same source reads as one', async t => {
+  const { dir, run: runDir } = await contractDownload();
+  const opens = t.mock.method(fs, 'open'), reads = t.mock.method(fs, 'readFile');
+  syncBuiltinESMExports();
+  t.after(async () => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const files = () => [...opens.mock.calls, ...reads.mock.calls].map(call => basename(String(call.arguments[0]))).sort();
+  for (const [flag, first, second] of [['--method', 'widget-seat.configure', 'widget-seat.spare'], ['--methods', 'widget-seat', 'widget-host']]) {
+    opens.mock.resetCalls(); reads.mock.resetCalls();
+    const a = await run(['--run', runDir, flag, first], dir);
+    const one = files();
+    assert.equal(one.filter(file => file === 'run.json').length, 1);
+    for (const file of ['sources.json', 'contract.json', 'profile.json', 'inventory.json']) assert.equal(one.filter(name => name === file).length, 1);
+    const b = await run(['--run', runDir, flag, second], dir);
+    assert.equal(a.code, 0); assert.equal(b.code, 0);
+    opens.mock.resetCalls(); reads.mock.resetCalls();
+    const queries = [second, first, first, second, second, first, second, first];
+    const batch = await run(['--run', runDir, ...queries.flatMap(value => [flag, value])], dir);
+    assert.deepEqual(files(), one);
+    assert.equal(batch.code, 0, batch.stderr);
+    assert.equal(batch.stderr, '');
+    assert.equal(batch.stdout, queries.map((value, i) => `[${i + 1}/8 ${flag}]\n${value === first ? a.stdout : b.stdout}`).join(''));
+  }
+});
+
+test('invalid members return their refusal in place and leave later results available', async t => {
+  const { dir, run: runDir } = await contractDownload({ withoutManifest: true });
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  for (const [flag, good, bad] of [['--method', 'widget-seat.conf', 'nothing'], ['--methods', 'widget-seat', 'widget-seat.configure']]) {
+    const single = await run(['--run', runDir, flag, good], dir);
+    const refused = await run(['--run', runDir, flag, bad], dir);
+    assert.equal(single.code, 0); assert.equal(refused.code, 1);
+    const batch = await run([flag, good, '--run', runDir, flag, bad, flag, good], dir);
+    assert.equal(batch.code, 1);
+    assert.equal(batch.stderr, '');
+    assert.equal(batch.stdout, `[1/3 ${flag}]\n${single.stdout}[2/3 ${flag}]\n${refused.stderr}[3/3 ${flag}]\n${single.stdout}`);
+  }
+});
+
+test('mixed forms, repeated singletons and malformed arguments refuse the entire call, and the number of queries is not limited', async t => {
+  const { dir, run: runDir } = await contractDownload();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const method = ['--method', 'widget-seat.configure'], methods = ['--methods', 'widget-seat'], block = ['--block', 'CONFIG'];
+  const many = await run(['--run', runDir, ...Array(9).fill(method).flat()], dir);
+  assert.equal(many.code, 0, many.stderr);
+  assert.equal(many.stdout.split('\n').filter(line => /^\[\d+\/9 --method\]$/.test(line)).length, 9);
+  for (const args of [
+    [...method, ...methods], [...method, ...block],
+    [...methods, ...block], [...block, ...block], [...method, '--run', runDir], [...method, '--method'],
+    [...methods, '--methods', '--methods', 'widget-host'], [...methods, '--methods=widget-host'],
+    [...method, '--other', 'widget-host'], [...method, 'widget-host.shell'], [],
+  ]) {
+    const result = await run(['--run', runDir, ...args], dir);
+    assert.equal(result.code, 1, args.join(' '));
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /^参数无效：/);
+  }
+});
+
+test('a tampered or linked common source blocks every query before output', async t => {
+  const { dir, run: runDir } = await contractDownload({ tamper: 'inventory' });
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const argv = ['--run', runDir, '--methods', 'widget-seat', '--methods', 'widget-host'];
+  const changed = await run(argv, dir);
+  assert.equal(changed.code, 1); assert.equal(changed.stdout, ''); assert.match(changed.stderr, /^参数无效：/);
+  await writeContractDownload(join(dir, runDir));
+  const file = join(dir, runDir, 'sources', 'contract.json'), outside = join(dir, 'contract.json');
+  await rename(file, outside);
+  await symlink(outside, file);
+  const linked = await run(argv, dir);
+  assert.equal(linked.code, 1); assert.equal(linked.stdout, ''); assert.match(linked.stderr, /^参数无效：/);
 });

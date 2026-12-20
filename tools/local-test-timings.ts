@@ -18,6 +18,7 @@ export const LOCAL_ACCEPTANCE_SECONDS: Readonly<Record<string, number>> = {
   'tests/story/step-12-flow-republish.test.ts': 145.255000,
   'tests/story/step-12-flow-revision.test.ts': 134.733000,
   'tests/story/step-12-flow-resume.test.ts': 97.754000,
+  'tests/story/step-12-compile.test.ts': 893.983525,
   'tests/acceptance/26-review-report.test.ts': 146.689060,
   'tests/acceptance/28-device-run.test.ts': 126.383504,
   'tests/acceptance/oracle/differential.test.ts': 109.581998,

@@ -128,8 +128,8 @@
     },
     {
       "path": "tools/read-mindmap.ts",
-      "sha256": "f40bc5baa572553620fc0c10c718a0c39c0bd17e2e900197681fee9d1652e558",
-      "size": 13623
+      "sha256": "0af5ffc60a60f3cc16436253647de63caabcbc9e49592ee49fcb02eb42457733",
+      "size": 15284
     },
     {
       "path": "tools/workspace-scan.ts",

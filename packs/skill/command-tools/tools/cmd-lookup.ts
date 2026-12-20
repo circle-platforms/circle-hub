@@ -3,17 +3,36 @@ import { lstat, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CallFailure, formatCallError, isRecord, parseCliOptions, resolveCwdRoots, resolveExistingInsideCwd, resolveRun, RUN_DOWNLOAD_AGAIN, type OptionSpec } from '../functions/call-error.ts';
-import { lookupCommandQa, type LookupSource } from '../functions/cmd-lookup.ts';
+import { lookupBatch, lookupCommandQa, type LookupRequest, type LookupSource } from '../functions/cmd-lookup.ts';
 import { lockedTree } from '../functions/modules/command-check/catalog-selection.ts';
 import { blockPositions, type BlockPosition } from '../functions/modules/command-check/knowledge-text.ts';
 
 const OPTIONS: Record<'run' | 'param' | 'heads' | 'check' | 'commands-file' | 'segment' | 'json', OptionSpec> = {
-  run: { required: true }, param: { required: false }, heads: { required: false },
-  check: { required: false }, 'commands-file': { required: false }, segment: { required: false, boolean: true }, json: { required: false, boolean: true },
+  run: { required: true }, param: { required: false, multiple: true }, heads: { required: false, multiple: true },
+  check: { required: false, multiple: true }, 'commands-file': { required: false }, segment: { required: false, boolean: true }, json: { required: false, boolean: true },
 };
 const FORMS = ['param', 'heads', 'check', 'commands-file'] as const;
-const USAGE = "node '<skill dir>/tools/cmd-lookup.ts' --run '<run dir>' with one of --param '<command words>', --heads '<prefix>', --check '<command>', or --commands-file '<commands.json>'";
+const USAGE = "node '<skill dir>/tools/cmd-lookup.ts' --run '<run dir>' with --param '<command words>' or --heads '<command prefix>' (repeatable, may be mixed), or alone with --check '<command>' (repeatable) or --commands-file '<commands.json>'";
 export interface LookupIo { out?: (text: string) => void; err?: (text: string) => void; cwd?: string }
+
+export function parseLookupArgs(argv: readonly string[]) {
+  const { values: args, flags, repeated } = parseCliOptions(argv, OPTIONS, USAGE);
+  const given = FORMS.filter((name) => args[name] !== undefined);
+  if (!given.length) throw new CallFailure('invalid_parameters', 'Missing one of --param, --heads, --check, or --commands-file', `Usage: ${USAGE}`);
+  if (given.length > 1 && (args.check !== undefined || args['commands-file'] !== undefined)) {
+    throw new CallFailure('invalid_parameters', `Options that cannot be mixed: ${given.map(name => '--' + name).join(', ')}`, `Usage: ${USAGE}`);
+  }
+  const common = { run: args.run!, json: flags.has('json'), ...(flags.has('segment') ? { segment: true } : {}) };
+  if (args['commands-file'] !== undefined) return { ...common, file: args['commands-file'] };
+  if (args.check !== undefined) {
+    const commands = repeated.map(({ value }) => value);
+    const empty = commands.indexOf('');
+    if (empty >= 0) throw new CallFailure('invalid_parameters', `--check item ${empty + 1} is an empty string`, 'Put one non-empty command after every --check');
+    return { ...common, commands };
+  }
+  const requests: LookupRequest[] = repeated.flatMap(({ key, value }) => key === 'param' || key === 'heads' ? [{ mode: key, query: value }] : []);
+  return { ...common, requests };
+}
 
 async function knowledgeFile(directory: string, name: string): Promise<Buffer | null> {
   const path = join(directory, 'knowledge', name);
@@ -31,7 +50,7 @@ const parseJson = (bytes: Uint8Array, label: string, next = RUN_DOWNLOAD_AGAIN):
   catch (error) { throw error instanceof CallFailure ? error : new CallFailure('invalid_parameters', `${label} is not valid JSON`, next); }
 };
 
-export async function readLookupSource(directory: string): Promise<LookupSource> {
+export async function readLookupSource(directory: string, withPositions = true): Promise<LookupSource> {
   const run = parseJson(await readFile(join(directory, 'run.json')), 'run.json');
   if (!isRecord(run) || typeof run.run !== 'string' || typeof run.root !== 'string') throw new CallFailure('invalid_parameters', 'run.json is missing run or root', RUN_DOWNLOAD_AGAIN);
   const nodes = await knowledgeFile(directory, 'nodes.jsonl');
@@ -41,6 +60,7 @@ export async function readLookupSource(directory: string): Promise<LookupSource>
   catch (error) { throw error instanceof CallFailure ? error : new CallFailure('invalid_parameters', 'knowledge/nodes.jsonl is not line-delimited JSON', RUN_DOWNLOAD_AGAIN); }
   const tree = lockedTree(rows, { run: run.run, root: run.root });
   if (typeof tree === 'string') throw new CallFailure('invalid_parameters', tree, RUN_DOWNLOAD_AGAIN);
+  if (!withPositions) return { tree, run: run as unknown as LookupSource['run'] };
   const blocks = new Map<string, BlockPosition>();
   for (const name of ['commands.txt', 'manual.txt']) {
     const text = await knowledgeFile(directory, name);
@@ -63,12 +83,17 @@ async function readCommandsFile(cwd: ReturnType<typeof resolveCwdRoots>, fileArg
 export async function main(argv: string[], io: LookupIo = {}): Promise<number> {
   const out = io.out ?? ((text: string) => { process.stdout.write(text); }), err = io.err ?? ((text: string) => { process.stderr.write(text); });
   try {
-    const { values: args, flags } = parseCliOptions(argv, OPTIONS, USAGE), given = FORMS.filter((name) => args[name] !== undefined);
-    if (given.length !== 1) throw new CallFailure('invalid_parameters', given.length === 0 ? 'Missing one of --param, --heads, --check, or --commands-file' : 'Specify only one of --param, --heads, --check, or --commands-file', `Usage: ${USAGE}`);
-    const cwd = resolveCwdRoots(io.cwd), source = await readLookupSource(resolveRun(args.run!, cwd).directory.canonical), form = given[0]!;
-    const request = form === 'param' || form === 'heads' ? ({ mode: form, query: args[form]! } as const) : ({ mode: 'verify', commands: form === 'check' ? [args.check!] : await readCommandsFile(cwd, args['commands-file']!), ...(flags.has('segment') ? { segmentScope: true } : {}) } as const);
-    const result = lookupCommandQa(source, request);
-    out(flags.has('json') ? `${JSON.stringify(result, null, 2)}\n` : result.text);
+    const args = parseLookupArgs(argv), cwd = resolveCwdRoots(io.cwd);
+    const withPositions = !('requests' in args) || args.requests.length < 2 || args.json;
+    const source = await readLookupSource(resolveRun(args.run, cwd).directory.canonical, withPositions);
+    if ('requests' in args) {
+      const batch = lookupBatch(source, args.requests, args.json);
+      out(batch.text);
+      return batch.failed ? 1 : 0;
+    }
+    const commands = 'file' in args ? await readCommandsFile(cwd, args.file) : args.commands;
+    const result = lookupCommandQa(source, { mode: 'verify', commands, ...(args.segment ? { segmentScope: true } : {}) });
+    out(args.json ? `${JSON.stringify(result, null, 2)}\n` : result.text);
     return 0;
   } catch (error) { err(formatCallError(error) + '\n'); return 1; }
 }

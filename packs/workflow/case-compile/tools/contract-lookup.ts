@@ -4,13 +4,13 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { formatClientCallError } from '../functions/client-cli.ts';
 import { lookupBlock, lookupMethod, lookupMethods, methodSourceOf, type BlockExample, type BlockSource, type MethodSource, type SourceFile } from '../functions/contract-lookup.ts';
-import { readSourceBytes, readSourceManifest, type SourceMaterial } from '../functions/source-materials.ts';
+import { readManifestSlots, readSourceBytes } from '../functions/source-materials.ts';
 import { CallFailure, isRecord, parseCliOptions } from '../functions/text.ts';
 import BLOCKS from '../tables/blocks-format.json' with { type: 'json' };
 import { resolveCwdRoots, resolveRun } from './workspace-path.ts';
 
 const OPTIONS: Record<string, boolean> = { run: true, method: false, methods: false, block: false }, FORMS = ['method', 'methods', 'block'] as const;
-const USAGE = "node '<skill dir>/tools/contract-lookup.ts' --run '<run dir>' with one of --method '<object>.<method>', --methods '<object>', or --block '<block kind>'";
+const USAGE = "node '<skill dir>/tools/contract-lookup.ts' --run '<run dir>' with one of --method '<object>.<method>', --methods '<object>', or --block '<block kind>'; --method and --methods may be repeated";
 const RETRY_SOURCES = 'Re-download this run with tools/download-run.ts keeping run.json, sources.json, and sources/ in the same directory';
 export interface ContractLookupIo { out?: (text: string) => void; err?: (text: string) => void; cwd?: string }
 const missing = (e: unknown): e is NodeJS.ErrnoException => e instanceof Error && ((e as NodeJS.ErrnoException).code === 'ENOENT' || (e as NodeJS.ErrnoException).code === 'ENOTDIR');
@@ -27,13 +27,13 @@ async function readRun(directory: string): Promise<{ [key: string]: unknown }> {
 export async function readMethodSource(directory: string): Promise<MethodSource> {
   await readRun(directory);
   const info = await lstat(join(directory, 'sources.json')).catch((e: NodeJS.ErrnoException) => (missing(e) ? null : Promise.reject(e)));
-  let manifest: SourceMaterial[] | null = null;
+  const slots = ['contract', 'profile', 'inventory'];
   const documents: { [slot: string]: unknown } = {}, files: { [slot: string]: SourceFile } = {};
   try {
-    if (info !== null) manifest = await readSourceManifest(directory);
-    for (const slot of ['contract', 'profile', 'inventory']) {
-      const row = manifest?.find((c) => c.slot === slot);
-      documents[slot] = parseJson(await readSourceBytes(directory, slot), `source ${slot}`);
+    const verified = info === null ? null : await readManifestSlots(directory, slots);
+    for (const slot of slots) {
+      const row = verified?.get(slot);
+      documents[slot] = parseJson(row?.bytes ?? await readSourceBytes(directory, slot), `source ${slot}`);
       files[slot] = { file: row?.file ?? `${slot}.json`, reference: row?.reference ?? null };
     }
   } catch (e) {
@@ -57,15 +57,49 @@ export async function readBlockSource(directory: string): Promise<BlockSource> {
   if (!isRecord(slots) || !isRecord(slots.schema)) throw new CallFailure('invalid_parameters', 'run.json is missing frozen slots.schema; cannot look up block kinds', RETRY_SOURCES);
   return { schema: slots.schema, schemaSha256: typeof slots.sha256 === 'string' ? slots.sha256 : null, table: BLOCKS as unknown as Record<string, unknown>, example: sampleOf };
 }
+function parseLookup(argv: string[]) {
+  const singles: string[] = [];
+  const queries: Record<typeof FORMS[number], string[]> = { method: [], methods: [], block: [] };
+  for (let i = 0; i < argv.length; i += 2) {
+    const flag = argv[i], value = argv[i + 1];
+    if (flag !== '--method' && flag !== '--methods') {
+      singles.push(...argv.slice(i, i + 2));
+      continue;
+    }
+    const items = flag === '--method' ? queries.method : queries.methods;
+    if (value === undefined || value.startsWith('--')) throw new CallFailure('invalid_parameters', `${flag} item ${items.length + 1} has no value (${value === undefined ? 'nothing follows it' : 'received ' + JSON.stringify(value)})`, USAGE);
+    items.push(value);
+  }
+  const args = parseCliOptions(singles, OPTIONS, USAGE);
+  if (args.block !== undefined) queries.block.push(args.block);
+  const given = FORMS.filter((name) => queries[name].length > 0);
+  if (given.length !== 1) throw new CallFailure('invalid_parameters', given.length === 0 ? 'Missing --method, --methods, or --block; pass exactly one' : `Pass only one of --method, --methods, or --block (received ${given.map(name => '--' + name).join(', ')})`, `Use ${USAGE}`);
+  const form = given[0]!, values = queries[form];
+  return { directory: args.run!, form, values };
+}
 export async function main(argv: string[], io: ContractLookupIo = {}): Promise<number> {
   const out = io.out ?? ((t: string) => { process.stdout.write(t); }), err = io.err ?? ((t: string) => { process.stderr.write(t); });
   try {
-    const args = parseCliOptions(argv, OPTIONS, USAGE), given = FORMS.filter((name) => args[name] !== undefined);
-    if (given.length !== 1) throw new CallFailure('invalid_parameters', given.length === 0 ? 'Missing --method, --methods, or --block; pass exactly one' : 'Pass only one of --method, --methods, or --block', `Use ${USAGE}`);
-    const run = resolveRun(args.run!, resolveCwdRoots(io.cwd), RETRY_SOURCES), form = given[0]!;
-    if (form === 'block') out(lookupBlock(await readBlockSource(run.directory.canonical), args.block!));
-    else { const src = await readMethodSource(run.directory.canonical); out(form === 'method' ? lookupMethod(src, args.method!) : lookupMethods(src, args.methods!)); }
-    return 0;
+    const { directory, form, values } = parseLookup(argv);
+    const run = resolveRun(directory, resolveCwdRoots(io.cwd), RETRY_SOURCES);
+    if (form === 'block') {
+      out(lookupBlock(await readBlockSource(run.directory.canonical), values[0]!));
+      return 0;
+    }
+    const source = await readMethodSource(run.directory.canonical);
+    const lookup = form === 'method' ? lookupMethod : lookupMethods;
+    let failed = false;
+    for (const [i, value] of values.entries()) {
+      let text: string;
+      try { text = lookup(source, value); }
+      catch (error) {
+        if (values.length === 1 || !(error instanceof CallFailure)) throw error;
+        failed = true;
+        text = formatClientCallError(error) + '\n';
+      }
+      out(values.length === 1 ? text : `[${i + 1}/${values.length} --${form}]\n${text}`);
+    }
+    return failed ? 1 : 0;
   } catch (error) { err(formatClientCallError(error) + '\n'); return 1; }
 }
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = await main(process.argv.slice(2));

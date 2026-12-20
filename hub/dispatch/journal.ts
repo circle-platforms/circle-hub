@@ -172,5 +172,12 @@ export function isDone(events: readonly Event[]): boolean { return events.some(e
 export const eventOf = (events: readonly Event[], phase: string) => [...events].reverse().find(e => e.body.detail.phase === phase);
 export const digestOfValue = (value: unknown) => sha256Hex(canonicalBytes(value));
 
-/** A recovered observation supplies identity without inventing a historical receipt. */
-export function receiptOf(events:readonly Event[]):Event|undefined {return eventOf(events,'receipt') ?? [...events].reverse().find(e=>e.body.detail.phase==='reconciled' && e.body.detail.acceptance==='accepted' && e.body.detail.remote_id!==undefined);}
+/** An earlier round's receipt cannot identify the latest intent, even when the payload is unchanged. */
+export function receiptOf(events: readonly Event[]): Event | undefined {
+  const intent = events.findLastIndex(e => e.body.detail.phase === 'intent' || e.body.detail.phase === 'probe_intent');
+  return events.findLast((event, index) => {
+    const detail = event.body.detail;
+    return index > intent && (detail.phase === 'receipt' ||
+      (detail.phase === 'reconciled' && detail.acceptance === 'accepted' && detail.remote_id !== undefined));
+  });
+}

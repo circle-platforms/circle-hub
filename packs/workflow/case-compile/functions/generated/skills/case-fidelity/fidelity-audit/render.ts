@@ -58,6 +58,10 @@ export const partitionFidelityBlocks = (brief: FidelityBrief): PartitionedFideli
 export function formatBlockForFidelity(block: Record<string, unknown>): string {
   const index = typeof block.index === 'number' ? block.index : '?', kind = str(block.kind) || 'STEP', host = blockHost(block) || 'device';
   const tags = [kind, `host=${host}`, ...(block.cleanup === true ? ['cleanup=true'] : []), ...(typeof block.save_as === 'string' && block.save_as ? [`save_as=${block.save_as}`] : []), ...(typeof block.input_register === 'string' && block.input_register ? [`input=${block.input_register}`] : [])];
+  if (isRecord(block.call) && typeof block.call.method === 'string') tags.push(`method=${block.call.method}`);
+  for (const field of ['id', 'execution_context', 'register', 'from', 'table', 'column', 'select']) {
+    if (block[field] !== undefined) tags.push(`${field}=${JSON.stringify(block[field])}`);
+  }
   const lines = [`block[${index}] (${tags.join(', ')})`, ...blockCommandLines(block).map((c) => `  ${c}`)];
   const kw = isRecord(block.keywords) ? block.keywords : isRecord(block.call) && isRecord(block.call.keywords) ? block.call.keywords : null;
   if (kw && Object.keys(kw).length > 0) lines.push(`  keywords: ${JSON.stringify(kw)}`);
@@ -124,7 +128,10 @@ export function renderFidelityStepState(brief: FidelityBrief, stepIndex: number,
   if (cur.adapted_commands?.length) curLines.push(`Adapted commands: ${cur.adapted_commands.join(' ; ')}`);
   if (brief.expectations.length) curLines.push(`Expectations: ${brief.expectations.map((e) => `${e.expectation_id}:${e.text}`).join(' | ')}`);
   const currentSec = curLines.join('\n'), bindingSec = bindingLines(brief), blockHead = `[Candidate command blocks]\n${partitioned.candidateBlocks.map(formatBlockForFidelity).join('\n')}`;
-  const exemptionSec = `[Precondition exemption rule]\n${brief.rules[2]}\n\n[mechanical.exemptions raw grounds; verify relevance and negative-case constraints]\n${JSON.stringify(brief.mechanical.exemptions)}`;
+  const exemptionSec = [`[Precondition exemption rule]\n${brief.rules[2]}`, brief.rules[3],
+    `[mechanical.exemptions raw grounds; verify relevance and negative-case constraints]\n${JSON.stringify(brief.mechanical.exemptions)}`,
+    ...(brief.mechanical.unmet ? [`[mechanical.unmet]\n${JSON.stringify(brief.mechanical.unmet)}`] : []),
+  ].join('\n\n');
   const join = (xs: readonly string[]) => xs.filter((p) => p.length > 0).join('\n\n');
   const rungs: Array<{ header: string; prior: string }> = [
     { header: headerSec, prior: priorSteps.length ? `[Prior steps]\n${priorSteps.map((s) => `${s.n}. ${s.text}`).join('\n')}` : '' },
@@ -132,7 +139,7 @@ export function renderFidelityStepState(brief: FidelityBrief, stepIndex: number,
       header: headerSec,
       prior: `[Prior steps]\n(${idx + 1} earlier steps omitted)\n${priorSteps.slice(idx + 1).map((s) => `${s.n}. ${s.text}`).join('\n')}`,
     })),
-    { header: headerSec, prior: '' }, { header: '', prior: '' },
+    { header: headerSec, prior: '' },
   ];
   const plainText = (r: { header: string; prior: string }) => join([r.header, r.prior, currentSec, bindingSec, `${blockHead}\n\n${exemptionSec}`]);
   const reducedText = (r: { header: string; prior: string }) => {

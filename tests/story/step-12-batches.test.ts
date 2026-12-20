@@ -11,11 +11,13 @@
 //
 // Run: TZ=UTC node --test --test-concurrency=1 tests/story/step-12-batches.test.ts
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import DISPATCH from '../../packs/workflow/case-compile/policies/dispatch.json' with { type: 'json' };
 import { COMPILE_SKIP, autoids, closeCompileBed, lastJsonLine, openCompileBed, standardCases, type Compile, type CompileBed } from './support/compile.ts';
+import { readBatchRuns } from '../../packs/workflow/case-compile/functions/batch-runs.ts';
+import type { PipelineState, Step } from '../../packs/workflow/case-compile/tools/pipeline.ts';
 
 const skip = COMPILE_SKIP;
 let bed: CompileBed;
@@ -71,6 +73,71 @@ async function returnsOf(folder: string, merged: Merged): Promise<{ verdicts: Re
   }
   throw new Error('the devices did not answer for batch ' + merged.batch);
 }
+
+test('S12 batches: recomposers that ended are handed in together, once for each batch, in the run of their batch; the ones still at work are not handed in, and a restart hands in only what was kept', { skip, timeout: 900_000 }, async () => {
+  const booked = await bed.book();
+  try {
+    const opened = await bed.openByTool({ cases: standardCases(autoids(CASES)), booking: booked.run });
+    assert.equal(opened.code, 0, opened.stdout + opened.stderr);
+    const first = opened.record as unknown as { recompose_run: string; plan_run: string };
+    const hub = ['--hub', '%HUB_URL%'];
+    const command = async (tool: string, argv: string[]) => {
+      const ran = await bed.inFolder(opened.folder, tool, argv, bed.member);
+      assert.equal(ran.code, 0, ran.stdout + ran.stderr);
+      return lastJsonLine(ran.stdout) as unknown;
+    };
+    await writeFile(join(opened.folder, 'scope.md'), '# 用户原话\n\n整份脑图。\n');
+    for (const [name, id] of [['recompose-run', first.recompose_run], ['plan-run', first.plan_run]]) await command('download-run.ts', [...hub, '--run', id, '--out', name]);
+    const where = ['--state', 'pipeline.json'];
+    // Every recomposer is at work from the start, the last two of them in the second batch.
+    await command('pipeline.ts', ['init', ...where, '--recompose-run', 'recompose-run', '--plan-run', 'plan-run', '--open', 'open-compile.json', '--model', 'synthetic-scripted-model', '--width', String(CASES)]);
+    const state = JSON.parse(await readFile(join(opened.folder, 'pipeline.json'), 'utf8')) as PipelineState;
+    assert.deepEqual(state.cases.map((c) => c.batch ?? 1), state.cases.map((_, n) => (n < DISPATCH.max_items ? 1 : 2)));
+    await mkdir(join(opened.folder, 'records'), { recursive: true });
+    const kept: string[] = [];
+    const write = async (n: number): Promise<string> => {
+      const c = state.cases[n];
+      const item = JSON.parse(await readFile(join(opened.folder, 'recompose-run', 'items', c.recompose.index + '.json'), 'utf8'));
+      const content = JSON.stringify({ item: c.recompose.item, method: { kind: 'declared', text: '配置健康检查命令后核对预期输出', sources: [item.fields.atoms[0].reference], basis: '作者步骤已给出可执行命令和预期输出' } });
+      await writeFile(join(opened.folder, 'records', c.recompose.index + '.json'), content);
+      kept[n] = content;
+      return c.recompose.index + '.json';
+    };
+    const second = state.cases.length - 1;
+    /** The hand-ins a run has had, oldest first, each as the items that carried a record. */
+    const handedIn = async (run: string) => (await bed.world.hub.records.store.find({ key: 'runs.submission.run', value: run, kind: 'submission' })).items
+      .map((s) => (s.body as { items: Array<{ item: string; slots: { record: unknown[] } }> }).items.filter((row) => row.slots.record.length > 0).map((row) => row.item))
+      .sort((a, b) => a.length - b.length);
+    const finish = async (n: number, defer = false): Promise<Step> => command('pipeline.ts', ['next', ...where, ...hub, '--finished', '重组 ' + state.cases[n].k, ...(defer ? ['--defer', 'yes'] : [])]) as Promise<Step>;
+    const resume = async (): Promise<Step> => command('pipeline.ts', ['resume', ...where, ...hub]) as Promise<Step>;
+    const record = (n: number) => state.cases[n].recompose.item;
+
+    const firstFile = await write(0);
+    await write(second - 1); await write(second); await write(3);
+    // The ones that ended are only checked and kept: nothing is handed in, and no place is given while they wait for the others.
+    assert.deepEqual((await finish(0, true)).actions, []);
+    assert.deepEqual((await finish(second - 1, true)).actions, []);
+    assert.deepEqual(await handedIn(first.recompose_run), []);
+    // A record file that is written again after the check changes nothing of what is handed in.
+    await writeFile(join(opened.folder, 'records', firstFile), '{}');
+    // The last one ends without defer: the kept ones go in with it, a hand-in for the first batch and one for the second, the second in a run of its own that is opened now.
+    const together = await finish(second);
+    assert.deepEqual(together.actions.map((a) => a.label), ['编写 00', '编写 ' + state.cases[second - 1].k, '编写 ' + state.cases[second].k]);
+    assert.deepEqual(await handedIn(first.recompose_run), [[record(0)]]);
+    const own = readBatchRuns(join(opened.folder, 'open-compile.json')).get(2)!.recompose_run;
+    assert.deepEqual(await handedIn(own), [[record(second - 1), record(second)]]);
+    assert.equal(await readFile(join(opened.folder, 'records-accepted', firstFile), 'utf8'), kept[0], 'what the Hub judged is what was kept');
+
+    // A launch that ends between the check and the hand-in finds the kept record and hands in only that one; the case that was not finished (3) is not handed in.
+    await write(1);
+    assert.deepEqual((await finish(1, true)).actions, []);
+    assert.deepEqual((await resume()).actions.map((a) => a.label).filter((label) => label.startsWith('编写')).sort(), ['编写 00', '编写 01', '编写 ' + state.cases[second - 1].k, '编写 ' + state.cases[second].k].sort());
+    assert.deepEqual(await handedIn(first.recompose_run), [[record(0)], [record(0), record(1)]]);
+    assert.deepEqual(await handedIn(own), [[record(second - 1), record(second)]]);
+  } finally {
+    await bed.release(booked.run);
+  }
+});
 
 test('S12 batches: the tool that opens a compile takes the batches from the Hub\'s record of the plan run', { skip, timeout: 300_000 }, async () => {
   const booked = await bed.book();

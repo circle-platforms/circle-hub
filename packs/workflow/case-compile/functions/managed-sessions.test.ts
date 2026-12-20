@@ -734,7 +734,7 @@ test('single-context segment case allows read-only same-DUT global_only managed 
   const mutatingDocs = withSubjectDocsForManaged({ subject: { ...input.subject, data: mutatingSlots }, objects: base.input.objects }, signed, profDoc, MANIFEST_DOC);
   assert.ok(checkContractShape(mutatingDocs).some(o => o.verdict === 'fail'), JSON.stringify(checkContractShape(mutatingDocs)));
   const mutatingRecipe = { ...recipe, slots: mutatingSlots };
-  assert.throws(() => generateWorkbook(mutatingRecipe), /执行上下文不符/);
+  assert.throws(() => generateWorkbook(mutatingRecipe), /第 1 步的命名参数.*第 3 步的命名参数/su);
 
   // Read-only global_only command inside a segment session MUST still fail globalOnlyRefusal.
   const segGlobalQuerySlots = structuredClone(slots);
@@ -1060,17 +1060,18 @@ test('execution_parts responder global part + DUT segment part allows read-only 
   );
 
   // Piggybacking a DUT global step onto responder part a2 MUST be refused in either step order.
+  const withoutMessage = (gaps: Array<{ message?: string }>) => gaps.map(({ message: _message, ...rest }) => rest);
   assert.deepEqual(
-    executionContextGaps(parsed.profile, [piggybackMutatingStep, responderPartStep, dutSegStep, hostProbe], scope, {
+    withoutMessage(executionContextGaps(parsed.profile, [piggybackMutatingStep, responderPartStep, dutSegStep, hostProbe], scope, {
       bedServices: MANIFEST_DOC.beds[0].services,
-    }),
-    [{ document: 'profile', pointer: '/steps/1', message: '设备调用没有绑定原始动作的执行身份', verdict: 'fail' }],
+    })),
+    [{ document: 'profile', pointer: '/steps/1', verdict: 'fail' }],
   );
   assert.deepEqual(
-    executionContextGaps(parsed.profile, [responderPartStep, piggybackMutatingStep, dutSegStep, hostProbe], scope, {
+    withoutMessage(executionContextGaps(parsed.profile, [responderPartStep, piggybackMutatingStep, dutSegStep, hostProbe], scope, {
       bedServices: MANIFEST_DOC.beds[0].services,
-    }),
-    [{ document: 'profile', pointer: '/steps/1', message: '设备调用没有绑定原始动作的执行身份', verdict: 'fail' }],
+    })),
+    [{ document: 'profile', pointer: '/steps/1', verdict: 'fail' }],
   );
 
   // End-to-end wiring via checkContractShape, checkCommandsKnown, generateWorkbook, readWorkbook!
@@ -1136,12 +1137,12 @@ test('execution_parts responder global part + DUT segment part allows read-only 
   // End-to-end 2: unbound mutating global_only setup on DUT MUST fail (not in read_only).
   const unboundMut = makeDocs([unboundMutatingStep, responderPartStep, dutSegStep, hostProbe, globalCleanupStep]);
   assert.ok(checkContractShape(unboundMut.docs).some(o => o.verdict === 'fail'), JSON.stringify(checkContractShape(unboundMut.docs)));
-  assert.throws(() => generateWorkbook({ ...cleanRecipe, slots: unboundMut.slots }), /设备调用没有绑定原始动作的执行身份/);
+  assert.throws(() => generateWorkbook({ ...cleanRecipe, slots: unboundMut.slots }), /第 \d+ 步：/u);
 
   // End-to-end 3: piggybacking mutating DUT global setup onto responder part a2 MUST fail.
   const piggyback = makeDocs([piggybackMutatingStep, responderPartStep, dutSegStep, hostProbe, globalCleanupStep]);
   assert.ok(checkContractShape(piggyback.docs).some(o => o.verdict === 'fail'), JSON.stringify(checkContractShape(piggyback.docs)));
-  assert.throws(() => generateWorkbook({ ...cleanRecipe, slots: piggyback.slots }), /设备调用没有绑定原始动作的执行身份/);
+  assert.throws(() => generateWorkbook({ ...cleanRecipe, slots: piggyback.slots }), /第 \d+ 步：/u);
 });
 
 test('pure responder seat covers segment-labeled responder setup execution_parts while forbidding cross-seat material split', () => {

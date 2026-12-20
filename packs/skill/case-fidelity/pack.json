@@ -23,8 +23,8 @@
     },
     {
       "path": "functions/modules/fidelity-audit/core.ts",
-      "sha256": "c61cc94889fc03468f485c4b758e67996e31e8d3d4afdd75f48b93cc7f46b307",
-      "size": 45357
+      "sha256": "498255e0ab2718871cd2455dde02ea2686b08e3d2e4f7b7032689b7bbaa094fe",
+      "size": 49248
     },
     {
       "path": "functions/modules/fidelity-audit/index.ts",
@@ -33,8 +33,8 @@
     },
     {
       "path": "functions/modules/fidelity-audit/render.ts",
-      "sha256": "a81f36464af2b5b644ca4f8597483b4e87e485d0698a60186d0e4f0389a850f0",
-      "size": 10641
+      "sha256": "ef6ff55a015812a7f207bbfc659f2e9260033c168cff32d918c6d47e692d14e9",
+      "size": 11067
     },
     {
       "path": "functions/modules/fidelity-audit/vocabulary.ts",
@@ -68,8 +68,8 @@
     },
     {
       "path": "tools/fidelity-audit.ts",
-      "sha256": "9330f6f8fbaaf4687a0231ae221207c508accd29485a22dee22dd711b4497174",
-      "size": 5883
+      "sha256": "74ae4fe1af5c2bb694890a26702f43219722d3e8f294b0657901e4bae271aad4",
+      "size": 5701
     }
   ]
 }

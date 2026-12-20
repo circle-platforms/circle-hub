@@ -9,7 +9,7 @@ import type { AuthorizationBody, AuthorizationRecord, Principal, User, Transacti
 import { iso, type Database } from './db.ts';
 import { digestOf } from './digest.ts';
 import { verifiedRecord } from './store.ts';
-import { readScopeValue, withReadRetirement } from './read-scope.ts';
+import { readScopeValue, withoutReadScope, withReadRetirement } from './read-scope.ts';
 
 export class RequestPermissions {
   active = true;
@@ -75,6 +75,11 @@ export class RequestPermissions {
 }
 
 const storage = new AsyncLocalStorage<RequestPermissions>();
+/** A separate operation must not inherit the initiating request's permissions, sources or record lookups. */
+export function withoutRequestReads<T>(work: () => T): T {
+  return withoutReadScope(() => storage.exit(work));
+}
+
 export function requestPermissions(user: string): RequestPermissions | null {
   const snapshot = storage.getStore();
   return snapshot?.active && snapshot.principalId === user ? snapshot : null;

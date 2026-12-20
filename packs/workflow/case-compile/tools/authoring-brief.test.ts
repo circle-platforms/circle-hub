@@ -303,6 +303,10 @@ test('the tool writes one brief per item that carries a record, beside items/ an
   assert.deepEqual(await writeBriefs(directory), { briefs: 0, kept: 1, without_record: 1 });
   assert.equal(await readFile(join(directory, 'briefs', '00.md'), 'utf8'), '写手自己的批注', 'left as it is');
   assert.equal('main' in authoringBriefTool, false);
+  const originals = { run: RUN, items: [ITEM] };
+  await writeFile(join(directory, 'run.json'), JSON.stringify(originals));
+  await writeFile(join(directory, 'items', '00.json'), JSON.stringify({ ...ITEM, late: { recomposition: { record: { execution_context: { identity: 'other' } } } } }));
+  await assert.rejects(writeBriefs(directory, { indices: ['00'] }), { category: 'invalid_parameters' });
 });
 
 test('a run that brought no knowledge root gets no briefs and no briefs directory', async () => {

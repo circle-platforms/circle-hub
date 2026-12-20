@@ -944,6 +944,47 @@ describe('automation-platform bed/precheck and bed/clean: unknown when unread, a
 // ---------------------------------------------------------------------------------------------------------------- an item is fine only on a reading
 
 describe('automation-platform: an item is fine only on a reading, and the whole list is accounted for (rule 9; S11-1)', () => {
+  test('unobserved health blocks readiness without reporting a confirmed device fault', async () => {
+    const { bed } = storeWithBed();
+    const target = bed.inventory.devices[0]!;
+    const run = () => runAutomationPrecheck({ bed_id: bed.inventory.bed_id, bed, layer: 'pre_dispatch_bed_6', bed_probe: FOUR_READINGS, check_residuals: async () => [] });
+    target.health = 'unknown';
+    const unknown = await run();
+    assert.equal(unknown.ready, false);
+    assert.deepEqual(unknown.findings.filter(f => f.unknown_from_checker_error).map(f => [f.key, f.device]), [['device_health', target.name]]);
+    for (const health of ['degraded', 'unreachable'] as const) {
+      target.health = health;
+      const fault = await run();
+      assert.equal(fault.ready, false);
+      const finding = fault.findings.find(f => f.key === 'device_health' && f.device === target.name);
+      assert.equal(finding?.severity, '严重问题');
+      assert.ok(!finding?.unknown_from_checker_error);
+    }
+    target.health = 'healthy';
+    assert.equal((await run()).ready, true);
+  });
+
+  test('an absent installed build stays unknown while a known mismatch still blocks dispatch', async () => {
+    const { bed } = storeWithBed();
+    const target = bed.inventory.devices[0]!;
+    const run = () => runAutomationPrecheck({ bed_id: bed.inventory.bed_id, bed, layer: 'pre_dispatch_bed_6', bed_probe: FOUR_READINGS, check_residuals: async () => [] });
+    for (const value of [undefined, '', ' ']) {
+      if (value === undefined) delete target.installed_build;
+      else target.installed_build = value;
+      const unknown = await run();
+      assert.equal(unknown.ready, false);
+      assert.deepEqual(unknown.findings.filter(f => f.unknown_from_checker_error).map(f => [f.key, f.device]), [['bed_device_build', target.name]]);
+    }
+    target.installed_build = 'Rel_SYN_OLD';
+    const mismatch = await run();
+    assert.equal(mismatch.ready, false);
+    const finding = mismatch.findings.find(f => f.key === 'bed_device_build' && f.device === target.name);
+    assert.equal(finding?.severity, '严重问题');
+    assert.ok(!finding?.unknown_from_checker_error);
+    target.installed_build = FOUR_READINGS.target_build;
+    assert.equal((await run()).ready, true);
+  });
+
   test('layer 2: the four items that are set against a reading are unknown when the call carries nothing to compare, each by name with what is missing and the next step that can be carried out; the interface addresses are read from the registration', async () => {
     const { bed } = storeWithBed();
     const report = await runAutomationPrecheck({ bed_id: 'bed-precheck-1', bed, layer: 'pre_dispatch_bed_6', check_residuals: async () => [] });

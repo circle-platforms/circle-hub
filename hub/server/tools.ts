@@ -929,7 +929,9 @@ const submitResult: Handler = async (deps, call, args) => {
   const run = args.run;
   if (typeof run === 'string' && RunId.safeParse(run).success) call.state.runId = run;
   const answer = { ...((await deps.runs.submitResult(call.principal, args, call.context)) as Answer) };
-  const record = await storedResult(deps, call, answer);
+  // A read-back already resolved the exact record with current permissions under the submission lock.
+  // Looking up the same submission again could name a subsequent validation of it instead.
+  const record = typeof answer.record === 'string' ? answer.record : await storedResult(deps, call, answer);
   return { answer: { ...answer, ...(record === null ? {} : { record }) }, text: { record } };
 };
 

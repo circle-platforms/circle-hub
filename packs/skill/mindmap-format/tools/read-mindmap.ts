@@ -65,17 +65,38 @@ export async function readMindmapBytes(
 const envelopeOf = (text: string): Record<string, unknown> | null => { const at = text.lastIndexOf('供模型引用'), start = text.indexOf('{', at < 0 ? 0 : at); if (start < 0) return null; try { const v = JSON.parse(text.slice(start)); return isRecord(v) ? v : null; } catch { return null; } };
 const hubHttpCategory = (s: number): CallCategory => (s === 401 || s === 403 ? 'permission_denied' : s === 404 || s === 410 ? 'not_found' : s === 409 || s === 423 ? 'occupied' : s === 400 || s === 422 ? 'invalid_parameters' : 'temporarily_unavailable');
 
+// get_nodes can return a rendered text or a restricted view. Only the exact bytes of an authorized full source may be parsed.
+export function uploadedMindmapBytes(reference: string, content: unknown): Uint8Array {
+  if (!isRecord(content) || content.readable !== true || content.read_tier !== 'model_readable' || typeof content.text !== 'string') {
+    throw new MindmapCallError('temporarily_unavailable', 'The full text of the referenced mind map was not obtained', 'Check the source reference and the read permission, then retry');
+  }
+  const bytes = Buffer.from(content.text, 'utf8');
+  if (content.reference !== reference || content.sha256 !== sha256(bytes) || reference !== 'src:' + content.sha256) {
+    throw new MindmapCallError('temporarily_unavailable', 'The downloaded source bytes do not match the digest in the reference', 'Read the source again and check the transfer');
+  }
+  return bytes;
+}
+
 export async function readMindmapFromHub(input: { hub: string; bearer: string; subject: string; rule?: CaseRule; depths?: number[]; autoidPattern?: string; autoid?: string }, fetchFn: typeof fetch = fetch) {
-  const origin = parseHubOrigin(input.hub), slotInput = input.subject.startsWith('src:') ? { reference: input.subject } : { external: input.subject };
+  const origin = parseHubOrigin(input.hub), uploaded = input.subject.startsWith('src:');
+  if (uploaded && !/^src:[0-9a-f]{64}$/.test(input.subject)) throw new MindmapCallError('invalid_parameters', `--subject received ${input.subject.slice(0, 90)}; an uploaded mind map needs the full source reference`, 'Use src: followed by the 64 lowercase hexadecimal digits of the digest');
+  const params = uploaded
+    ? { name: 'get_nodes', arguments: { reference: input.subject } }
+    : { name: 'start_run', arguments: { pack: 'source-read', inputs: { mindmap: { external: input.subject } } } };
   let reply: Response, body: string;
-  try { reply = await fetchFn(`${origin}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${input.bearer}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'start_run', arguments: { pack: 'source-read', inputs: { mindmap: slotInput } } } }), signal: AbortSignal.timeout(TIMEOUT_MS) }); body = await reply.text(); }
+  try { reply = await fetchFn(`${origin}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${input.bearer}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params }), signal: AbortSignal.timeout(TIMEOUT_MS) }); body = await reply.text(); }
   catch (error) { throw new MindmapCallError('temporarily_unavailable', `Failed to connect to Hub (${error instanceof Error ? error.message.slice(0, 120) : 'unknown error'})`, 'Check --hub and network reachability and retry'); }
   if (!reply.ok) throw new MindmapCallError(hubHttpCategory(reply.status), `Hub returned HTTP ${reply.status}: ${body.trim().slice(0, 200)}`, 'Check the token and request parameters and retry');
   let rpc: unknown; try { rpc = JSON.parse(body); } catch { throw new MindmapCallError('temporarily_unavailable', 'Hub response is not valid JSON', 'Check the --hub service status and retry'); }
-  const res = isRecord(rpc) && isRecord(rpc.result) ? rpc.result : null, text = (Array.isArray(res?.content) ? res.content : []).flatMap((p) => (isRecord(p) && typeof p.text === 'string' ? [p.text] : [])).join('\n'), env = envelopeOf(text);
-  if (res?.isError === true) {
+  const res = isRecord(rpc) && isRecord(rpc.result) ? rpc.result : null, text = (Array.isArray(res?.content) ? res.content : []).flatMap((p) => (isRecord(p) && typeof p.text === 'string' ? [p.text] : [])).join('\n');
+  const env = isRecord(res?.structuredContent) ? res.structuredContent : uploaded ? null : envelopeOf(text);
+  if (res?.isError === true || env?.call_result === 'error') {
     const err = Array.isArray(env?.errors) ? env.errors.find(isRecord) : undefined;
     throw new MindmapCallError(err?.code === 'SOURCE_NOT_PERMITTED' ? 'permission_denied' : err?.code === 'SOURCE_ABSENT' ? 'not_found' : err?.code === 'INVALID_ARGUMENT' ? 'invalid_parameters' : 'temporarily_unavailable', String(err?.message ?? text.split('\n')[0] ?? 'Failed to read mindmap'), String(err?.fix ?? 'Check the document ID, resource status, and read permissions and retry'));
+  }
+  if (uploaded) {
+    const bytes = uploadedMindmapBytes(input.subject, env?.call_result === 'ok' ? env.content : null);
+    return readMindmapBytes(bytes, { format: 'kityminder', rule: input.rule, depths: input.depths, autoidPattern: input.autoidPattern, autoid: input.autoid });
   }
   const run = isRecord(env?.run) ? env.run : null, runId = typeof run?.run === 'string' ? run.run : null, sources = Array.isArray(run?.sources) ? run.sources.filter(isRecord) : [];
   const bound = sources.find((s) => s.slot === 'mindmap' && typeof s.reference === 'string') ?? sources.find((s) => typeof s.reference === 'string' && s.reference.startsWith('src:'));

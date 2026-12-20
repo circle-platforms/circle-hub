@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { fidelityJudgmentProblems, embedFidelity, type FidelityRow } from './fidelity.ts';
+import { fidelityJudgmentProblems, isFidelityBrief, embedFidelity, type FidelityRow } from './fidelity.ts';
 import { isRecord } from './text.ts';
 import { briefFile, planCases, verdictFile } from './fidelity-brief.ts';
 import { parsedPlanFile } from '../tools/submit-plans.ts';
@@ -34,9 +34,13 @@ export async function applyFidelityBriefs(input: { run: string; plans: string; b
   const merged: Array<Record<string, unknown>> = [], attention: Array<{ file: string; state: string; message: string; model_message?: string }> = [], rows: FidelityApplyRow[] = [];
   for (const { file, base, value, brief, wasIr } of cases) {
     const note = (state: string, message: string, modelMessage?: string) => attention.push({ file, state, message, ...(modelMessage ? { model_message: modelMessage } : {}) });
-    let stored: unknown = null;
-    try { stored = JSON.parse(await readFile(briefFile(input.briefs, base, brief.brief_sha256), 'utf8')); } catch { }
-    if (!isRecord(stored) || stored.brief_sha256 !== brief.brief_sha256) { note('未知', '原因缺资料。自动化用例已更改，或尚未生成检查资料；下一步由编写模型重新生成检查资料，交给独立模型检查，再合并检查结果', 'Fidelity brief is missing or stale after plan edits; regenerate the brief and re-run the independent fidelity audit.'); continue; }
+    const source = briefFile(input.briefs, base, brief.brief_sha256);
+    let current = false;
+    try {
+      const stored = parsedPlanFile(basename(source), await readFile(source));
+      current = isFidelityBrief(stored) && stored.brief_sha256 === brief.brief_sha256;
+    } catch { }
+    if (!current) { note('未知', '原因缺资料。自动化用例已更改，或尚未生成检查资料；下一步由编写模型重新生成检查资料，交给独立模型检查，再合并检查结果', 'Fidelity brief is missing or stale after plan edits; regenerate the brief and re-run the independent fidelity audit.'); continue; }
     const verdictPath = verdictFile(input.briefs, base, brief.brief_sha256), verdictName = basename(verdictPath);
     let bytes: Uint8Array;
     try { bytes = await readFile(verdictPath); } catch { note('未知', '原因缺资料。尚未取得自动化用例的检查结果；下一步交给独立模型检查', 'Fidelity verdict file is missing; run the independent fidelity audit first.'); continue; }

@@ -30,8 +30,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "68af362f999b7b47518692c39e908d4eccbce7e2670d01f05cc8a0fec6f17f5a",
-      "size": 15919
+      "sha256": "ff2fca88a422e48d3b683f703ab5d61b4867fcbf7eff69e54ba3eb6a848a1d00",
+      "size": 16325
     },
     {
       "path": "checks.json",
@@ -120,8 +120,8 @@
     },
     {
       "path": "functions/recompose-check.ts",
-      "sha256": "871af879fc49e06e12fab01000151c5a75cb533750d372b1a513de7de1d510b7",
-      "size": 42194
+      "sha256": "f967b085abc09baf349d6731358f4c2777ade0f07ac64907f811f309469d7aba",
+      "size": 42477
     },
     {
       "path": "functions/recompose-evidence.ts",
@@ -145,13 +145,13 @@
     },
     {
       "path": "functions/source-cache.ts",
-      "sha256": "8ca83aeb5a74b1bc4f37802d1fa68b33c7c2e1e7dad53f4008e179a7a4ae4d25",
-      "size": 8888
+      "sha256": "dddb52859ede5cc0b3a95cbacd6d035dc68c9a7a294b3aaa7f90f30c76f52375",
+      "size": 8937
     },
     {
       "path": "functions/source-materials.ts",
-      "sha256": "b2fb5bd45ca7ee60b7b97f1ecd69ddaf7efef06b129dc6c86f61686173c6ff3a",
-      "size": 8091
+      "sha256": "053b4cd13dbd673f7263c818ec194515d7f32138a527981d8fb7c3003b611b0b",
+      "size": 9302
     },
     {
       "path": "functions/subject.ts",

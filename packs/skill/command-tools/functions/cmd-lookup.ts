@@ -1,5 +1,5 @@
 import type { CommandParseStatus } from '../../../../contracts/generated/vocabulary.ts';
-import { CallFailure, clip, isRecord } from './call-error.ts';
+import { CallFailure, clip, formatCallError, isRecord } from './call-error.ts';
 import { alternativeLines, inverseLine, readCommandPolicy, signatureAccess, within, writesConfiguration, type CommandPolicy } from './modules/command-check/command-policy.ts';
 import { commandIdentity, commandTokens, compileGrammar, parseCommandState, type CommandDefinition, type CommandGrammar } from './modules/command-check/grammar.ts';
 import type { LockedTree } from './modules/command-check/catalog-selection.ts';
@@ -288,13 +288,13 @@ function leftOut(source: LookupSource, what: string, all: readonly Located[], cu
   return [`# Omitted ${cut.hidden.length} entries: ${where}.`];
 }
 
-function policyLines(source: LookupSource, head: { node: Row; def: Row; words: string[] }, addRef: RefCollector): string[] {
+function policyLines(source: LookupSource, head: { node: Row; def: Row; words: string[] }, addRef: RefCollector, compact = false): string[] {
   const raw = source.run.command_policy;
   if (raw === undefined || raw === null) return ['# Policy: none in run.json; undo/read-only omitted.'];
   const policy: CommandPolicy | null = readCommandPolicy(raw);
   if (policy === null) return ['# Policy: invalid command_policy in run.json; undo/read-only omitted.'];
   const pairs = policy.inverse_alternatives ?? [];
-  const out = [`# Policy: read-only [${policy.read_only.join(', ') || 'none'}]; inverse pairs [${pairs.map((pair) => pair.join('/')).join(', ') || 'none'}].`];
+  const out: string[] = compact ? [] : [`# Policy: read-only [${policy.read_only.join(', ') || 'none'}]; inverse pairs [${pairs.map((pair) => pair.join('/')).join(', ') || 'none'}].`];
   const path = String(head.node.path), line = head.words.join(' '), readOnly = policy.read_only.find((prefix) => within(path, prefix));
   const levels = outsideConfigurationLevels(policy, path, head.def);
   for (const secret of policy.credentials ?? []) if (within(path, secret.command_prefix)) out.push(`# Password slot: parameter #${secret.parameter + 1} (source: ${secret.source}); not sent to devices.`);
@@ -317,6 +317,7 @@ function policyLines(source: LookupSource, head: { node: Row; def: Row; words: s
       else { out.push(`# Undo (rule: ${inverse}):`, ...blockLines(source, target.node, [target.def])); addRef(String(target.def.reference), 'inverse'); }
     }
     const enumerated = ((Array.isArray(head.def.data.signatures) ? head.def.data.signatures : []) as Row[]).some((sig) => isRecord(sig) && Array.isArray(sig.params) && (sig.params as Row[]).some((p) => isRecord(p) && Array.isArray(p.values) && p.values.some((v: unknown) => pairs.some((pair) => pair.includes(String(v))))));
+    if (compact && enumerated) out.push(`# Inverse enum values ${pairs.map(pair => pair.join('/')).join(', ')}`);
     if (siblings.length > 0 || enumerated) out.push('# Undo precedence: inverse enum value on same command > inverse sibling command > prefix rule.');
   }
   for (const conf of policy.confirmations ?? []) if (within(path, conf.command_prefix)) out.push(`# Confirm: ${conf.prompt} -> ${conf.answer}`);
@@ -811,4 +812,78 @@ export function lookupCommandQa(
     member_text: dual.member_text,
     text,
   };
+}
+
+export interface LookupRequest { mode: 'param' | 'heads'; query: string }
+
+// Work only from the locked commands subtree. In particular, a miss here says nothing about presence in a manual.
+function lookupSummary(source: LookupSource, { mode, query }: LookupRequest): string {
+  const tokens = tokensOf(query, '--' + mode, usage('--' + mode, '<command words>'));
+  const words = leadingWords(tokens);
+  if (!words.length || (mode === 'heads' && words.length !== tokens.length)) {
+    throw new CallFailure('invalid_parameters', `--${mode} needs command words`, usage('--' + mode, '<command words>'));
+  }
+  const walk = walkWords(source.tree, words), head = deepestHead(walk);
+  const lines: string[] = [];
+  let clipped = false;
+  const syntax = (def: Row) => {
+    const first = String(def.statement).split('\n', 1)[0]!;
+    if (first.length > LOOKUP_BOUNDS.syntaxChars) clipped = true;
+    return syntaxOf(def);
+  };
+  if (mode === 'heads' && walk.stopped === null) {
+    const node = walk.nodes.at(-1)!, heads = subtreeHeads(source.tree, node);
+    if (!heads.length) return 'No command head under this prefix; the manual was not read.';
+    const shown = heads.slice(0, LOOKUP_BOUNDS.branchHeads);
+    lines.push(`${words.join(' ')}: ${heads.length} command heads${shown.length < heads.length ? ', first ' + shown.length + ' listed' : ''}`, ...shown.map(h => syntax(h.def)));
+  } else if (mode === 'param' && head) {
+    const def = definitionsOf(head.node)[0]!, kept = words.slice(0, head.depth);
+    lines.push(syntax(def), '· Ref ' + def.reference);
+    if (head.depth !== tokens.length) lines.push(`Only the first ${head.depth} command words matched; the later parameters were not checked.`);
+    if (def.data.signatures.length > LOOKUP_BOUNDS.signatures) lines.push(`${def.data.signatures.length} signatures; the parameter ranges of the first ${LOOKUP_BOUNDS.signatures} are listed.`);
+    lines.push(...uncheckedLines(def), ...signatureParamLines(def), ...valueDomainLines(source, kept.join(' '), () => {}),
+      ...policyLines(source, { node: head.node, def, words: kept }, () => {}, true));
+  } else {
+    const reached = walk.nodes.at(-1);
+    if (!reached) return 'The command tree has no match; the manual was not read.';
+    const names = childNames(reached);
+    return `The command tree has no match; the manual was not read. Reached ${reached.path}; ${names.length} next words, ${Math.min(names.length, LOOKUP_BOUNDS.branchHeads)} listed: ${list(names.slice(0, LOOKUP_BOUNDS.branchHeads))}`;
+  }
+  if (clipped) lines.push(`Syntax lines are cut at ${LOOKUP_BOUNDS.syntaxChars} characters.`);
+  return lines.join('\n');
+}
+
+/** Reserve space for a visible result or refusal for every argument. Never split a reference or a JSON record. */
+export function lookupBatch(source: LookupSource, requests: readonly LookupRequest[], json = false): { text: string; failed: boolean } {
+  const count = requests.length, limit = LOOKUP_BOUNDS.windowChars;
+  if (!count) throw new CallFailure('invalid_parameters', 'No query was received', 'Pass --param or --heads on the same line');
+  if (count === 1) {
+    const one = lookupCommandQa(source, requests[0]!);
+    return { text: json ? JSON.stringify(one, null, 2) + '\n' : one.text, failed: false };
+  }
+  const prefix = json ? '[' : `# Locked command tree ${source.tree.root}: ${count} summaries; look up one item alone for the full evidence.\n`;
+  const suffix = json ? ']\n' : `\n# End of the summaries: ${count} items.\n`;
+  const separator = json ? ',' : '\n';
+  const labels = requests.map((r, i) => `[${i + 1}/${count} --${r.mode}]`);
+  const note = `This batch holds at most ${limit} characters and the full result of this item does not fit, so it is left out; look it up alone.`;
+  const rows = requests.map(({mode}, i) => json
+    ? JSON.stringify({ position: i + 1, mode, bounds: { truncated: true, notes: [note] } })
+    : labels[i] + ' ' + note);
+  let remaining = limit - prefix.length - suffix.length - rows.join(separator).length, failed = false;
+  for (const [i, request] of requests.entries()) {
+    let row: string;
+    try {
+      row = json ? JSON.stringify(lookupCommandQa(source, request)) : labels[i] + ' ' + lookupSummary(source, request);
+    } catch (error) {
+      if (!(error instanceof CallFailure)) throw error;
+      failed = true;
+      row = json ? JSON.stringify({ position: i + 1, mode: request.mode, error: { category: error.category, fact: error.fact, next_action: error.next_action } })
+        : labels[i] + ' ' + formatCallError(error);
+    }
+    const delta = row.length - rows[i]!.length;
+    if (delta > remaining) { failed = true; continue; }
+    rows[i] = row;
+    remaining -= delta;
+  }
+  return { text: prefix + rows.join(separator) + suffix, failed };
 }

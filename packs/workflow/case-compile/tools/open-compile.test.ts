@@ -56,7 +56,7 @@ test('ready: both runs open in order, the plan run binds the recompose run after
   assert.deepEqual(plan.inputs.recomposition_result, { run: RECOMPOSE }, 'bound by run id: the Hub binds its result after the start');
   assert.deepEqual([plan.inputs.contract, plan.inputs.inventory, plan.inputs.profile], [BED_DOCS.contract, BED_DOCS.inventory, BED_DOCS.profile].map((external) => ({ external })));
   const written = await read('open-compile.json');
-  assert.deepEqual([written.ready, written.plan_run, written.recompose_run, written.estimated_minutes], [true, PLAN, RECOMPOSE, 1]);
+  assert.deepEqual([written.ready, written.plan_run, written.recompose_run, written.estimated_minutes], [true, PLAN, RECOMPOSE, undefined]);
   assert.deepEqual(written.batches, [{ batch: 1, total: 1, count: 2, cases: SCOPED_REOPEN.scope.cases }]);
 });
 

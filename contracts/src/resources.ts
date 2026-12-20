@@ -1109,7 +1109,14 @@ const base = z.strictObject({
     call,
     services: pointer.refine(v => v !== '').describe('Registered service readings obtained under the gateway lease, without a job or a runtime attestation.'),
   }).optional(),
-  precheck_context: z.record(z.string(), z.unknown()).default({}),
+  precheck_context: z.object({
+    document_identity: z.strictObject({
+      slot: z.string().regex(/^[a-z][a-z0-9_]*$/).describe('The executor document slot to check'),
+      read_index: z.number().int().min(0).max(20).optional().describe('Zero or absent for calls.precheck. One selects the first entry of precheck_reads.'),
+      expected: pointer.describe('JSON pointer to the declared SHA-256 identity in the bound document'),
+      observed: pointer.describe('JSON pointer to the independent SHA-256 identity in the precheck response'),
+    }).optional(),
+  }).catchall(z.unknown()).default({}),
   resources: z.array(z.string().regex(/^[a-z0-9][a-z0-9:._/-]{0,199}$/)).max(100).default([]),
   max_run_ms: z.number().int().min(1).max(86400000), max_bytes: z.number().int().min(256).max(8388608).default(4194304),
   clock_skew_ms:z.number().int().min(0).max(600000).default(0),
@@ -1136,6 +1143,13 @@ const base = z.strictObject({
   proof: z.strictObject({ package: z.string().regex(/^[a-z][a-z0-9-]{0,99}$/), manifest_sha256: pointer, requirement: z.string().min(1), warrant_id: z.string().min(1).max(300).nullable().default(null), slot: z.string().min(1).max(100), plan_run: pointer, sha256: pointer, items: pointer, target: pointer, build: pointer, generator: pointer }),
 });
 const definition=base.superRefine((d, ctx) => {
+  const identity = d.precheck_context.document_identity;
+  if (identity && (identity.read_index ?? 0) > d.precheck_reads.length) {
+    ctx.addIssue({ code: 'custom', path: ['precheck_context', 'document_identity', 'read_index'], message: `收到 ${identity.read_index}，只能写 0 到 ${d.precheck_reads.length} 之间的整数` });
+  }
+  if (identity && (!Object.hasOwn(d.input_documents ?? {}, identity.slot) || identity.slot === d.proof.slot)) {
+    ctx.addIssue({ code: 'custom', path: ['precheck_context', 'document_identity', 'slot'], message: `收到 ${identity.slot}，只能写 input_documents 已登记的输入槽，不能用待核验产物槽` });
+  }
   if(d.calls.submit.write) {
     const w=d.calls.submit.write;
     if(w.effect_class!=='job')ctx.addIssue({code:'custom',path:['calls','submit','write','effect_class'],message:'执行器只能声明作业'});

@@ -2,7 +2,7 @@ import { CallFailure, isRecord } from './text.ts';
 import { planStateOf } from './plan-state.ts';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { fidelityBrief, unknownAuthorStepRefs, type FidelityBrief } from './fidelity.ts';
+import { fidelityScope, fidelityBrief, unknownAuthorStepRefs, type FidelityBrief } from './fidelity.ts';
 import { expandValue } from './length-literals.ts';
 import { isPlanIr, resolvePlanWithRunDir } from './plan-ir.ts';
 import { planDataOf } from './subject.ts';
@@ -42,7 +42,7 @@ export async function planCases(runDirectory: string, plans: string): Promise<{ 
     }
     const data = planDataOf(value);
     const { fidelity: _judged, ...plan } = isRecord(data) ? data : {};
-    const brief = fidelityBrief(String(value.item), recompositionRecordOf(item, late), plan);
+    const brief = fidelityBrief(String(value.item), recompositionRecordOf(item, late), plan, fidelityScope(item.fields, run));
     if (!brief) { skipped.push({ file, reason: 'Missing recomposition test steps; plan not audited yet' }); continue; }
     const unknownRefs = unknownAuthorStepRefs(brief, plan);
     if (unknownRefs.length) refused.push(`${file} (${value.item}): ${unknownRefs.map((r) => `${r.pointer} has "${r.value}"`).join('; ')}; valid step IDs: ${brief.author_steps.map((step) => step.n).join(', ')}`);
