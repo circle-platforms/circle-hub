@@ -210,6 +210,11 @@ test('guard-offline B/C: virtual readOnly files, ALLOWED.md access, shell altern
     hOps.assertRefused3(hOps.exec('sleep 601'), /1 到 600/);
     hOps.assertRefused3(hOps.exec("sleep 10 <<'EOF'\n%HUB_TOKEN%\nEOF"), /不读标准输入/);
     hSkills.assertRefused3(hSkills.exec('sleep 10'), /只放行技能目录里的脚本/);
+
+    // Workflow subagents invoked with a schema return their JSON result via Circle's built-in structured_output tool.
+    hOps.assertAllowed(hOps.call('structured_output', { judged: true, cause: 'synthetic', remedy: 'synthetic', evidence: [] }));
+    hSkills.assertRefused3(hSkills.call('structured_output', { judged: true }), /不在这个配置放行/);
+    assert.match(hOps.allowedText(), /\bstructured_output\b/);
   } finally {
     hOps.close();
     hSkills.close();
@@ -659,7 +664,7 @@ test('cmd-lookup and contract-lookup are declared tools: writer commands pass bo
       h.assertRefused3(h.exec(`node ${lookup} --run plan-run --guess orbit`), /没有 --guess 选项/);
       h.assertRefused3(h.exec(`node ${lookup} --run plan-run --param 'orbit' <<'EOF'\n%HUB_TOKEN%\nEOF`), /声明不读标准输入/);
       h.assertRefused3(h.exec(`node tools/cmd-lookup.ts --run plan-run --param 'orbit'`), /脚本路径/);
-      assert.match(h.allowedText(), /^\| command-tools\/tools\/cmd-lookup\.ts \| `node '<技能目录>\/tools\/cmd-lookup\.ts' --run '<run_dir>' \[--param '<command_words>'\] \[--heads '<command_prefix>'\] \[--check '<command_to_check>'\] \[--commands-file '<commands_json>'\] \[--json\]` \|$/m);
+      assert.match(h.allowedText(), /^\| command-tools\/tools\/cmd-lookup\.ts \| `node '<技能目录>\/tools\/cmd-lookup\.ts' --run '<run_dir>' \[--param '<command_words>'\] \[--heads '<command_prefix>'\] \[--check '<command_to_check>'\] \[--commands-file '<commands_json>'\] \[--segment\] \[--json\]` \|$/m);
       assert.match(h.allowedText(), /^\| case-compile\/tools\/contract-lookup\.ts \| `node '<技能目录>\/tools\/contract-lookup\.ts' --run '<run dir>' \[--method '<object>\.<method>'\] \[--methods '<object>'\] \[--block '<block kind>'\]` \|$/m);
       assert.match(h.allowedText(), /^\| case-compile\/tools\/host-read\.ts \| `node '<技能目录>\/tools\/host-read\.ts' --hub %HUB_URL% --booking '<test-bed 预订号>' --inventory '<doc:doc:名字>' --host '<测试主机名>' --line '<只读 Linux 命令>' --out '<host-reads\/下相对路径>' \[--bed '<测试环境名>'\] <<'EOF' ⏎ %HUB_TOKEN% ⏎ EOF` \|$/m);
 

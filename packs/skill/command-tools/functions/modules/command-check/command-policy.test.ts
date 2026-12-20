@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { alternativeLines, caseProfile, commandCounts, credentialIn, inverseLines, readCommandPolicy, signatureAccess, volumeConflicts, volumeOrder, writesConfiguration, type CommandPolicy, type ParsedCommand } from './command-policy.ts';
+import { alternativeLines, caseProfile, commandCounts, credentialIn, inverseLine, inverseLines, isGlobalOnlyCommand, isSessionTransitionCommand, readCommandPolicy, signatureAccess, volumeConflicts, volumeOrder, writesConfiguration, type CommandPolicy, type ParsedCommand } from './command-policy.ts';
 
 const base = { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [] };
 const declared = {
@@ -182,4 +182,119 @@ test('credentials names the parameters that hold a secret: a command written wit
   for (const bad of ['x', [{ ...declared, command_prefix: 'demo login' }], [{ ...declared, parameter: -1 }], [{ ...declared, parameter: 1.5 }], [{ ...declared, parameter: 256 }], [{ command_prefix: declared.command_prefix, parameter: 1 }], [{ ...declared, source: 'two\nlines' }], [{ ...declared, source: '' }], [{ ...declared, extra: true }], [declared, { ...declared, source: 'the same parameter again' }]])
     assert.equal(readCommandPolicy({ ...base, credentials: bad }), null, JSON.stringify(bad));
   assert.ok(readCommandPolicy({ ...base, credentials: [declared, { ...declared, parameter: 2 }] }), 'two parameters of one command');
+});
+
+test('global_only_prefixes and global_only_sections validate their shape and match commands by whole path segments or section prefixes', () => {
+  const scoped = readCommandPolicy({
+    ...base,
+    global_only_prefixes: ['/commands/widget', '/commands/no/widget', '/commands/show/widget'],
+    global_only_sections: [['租户管理', '运行模式']],
+  }) as CommandPolicy;
+  assert.ok(scoped);
+  assert.deepEqual(isGlobalOnlyCommand(scoped, '/commands/widget/enable'), { kind: 'prefix', prefix: '/commands/widget' });
+  assert.deepEqual(isGlobalOnlyCommand(scoped, '/commands/no/widget/mode'), { kind: 'prefix', prefix: '/commands/no/widget' });
+  assert.deepEqual(isGlobalOnlyCommand(scoped, '/commands/show/widget'), { kind: 'prefix', prefix: '/commands/show/widget' });
+  assert.equal(isGlobalOnlyCommand(scoped, '/commands/show/current/widget'), null, 'must match from prefix start, not substring');
+  assert.equal(isGlobalOnlyCommand(scoped, '/commands/widgetx/enable'), null, 'must match whole segments');
+  assert.deepEqual(
+    isGlobalOnlyCommand(scoped, '/commands/demo/mode', [['租户管理', '运行模式']]),
+    { kind: 'section', section_path: ['租户管理', '运行模式'] },
+  );
+  assert.deepEqual(
+    isGlobalOnlyCommand(scoped, '/commands/demo/mode', [['其他章节'], ['租户管理', '运行模式', '全局开关']]),
+    { kind: 'section', section_path: ['租户管理', '运行模式'] },
+  );
+  assert.equal(isGlobalOnlyCommand(scoped, '/commands/demo/mode', [['租户管理']]), null, 'shorter section path does not match deeper rule');
+  assert.equal(isGlobalOnlyCommand(scoped, '/commands/demo/mode', [['租户管理', '其他模式']]), null);
+  assert.equal(isGlobalOnlyCommand(null, '/commands/widget', [['租户管理', '运行模式']]), null);
+  assert.equal(isGlobalOnlyCommand(undefined, '/commands/widget', [['租户管理', '运行模式']]), null);
+
+  // NFC normalization on section matching.
+  const nfcPolicy = readCommandPolicy({ ...base, global_only_sections: [['café']] }) as CommandPolicy;
+  assert.deepEqual(isGlobalOnlyCommand(nfcPolicy, '/commands/demo/a', [['cafe\u0301', 'sub']]), { kind: 'section', section_path: ['café'] });
+
+  // Validation failures.
+  for (const badPrefixes of [
+    'not-array',
+    ['/manual/widget'],
+    ['/commands//widget'],
+    ['/commands/widget', '/commands/widget'],
+  ]) {
+    assert.equal(readCommandPolicy({ ...base, global_only_prefixes: badPrefixes }), null, JSON.stringify(badPrefixes));
+  }
+  for (const badSections of [
+    'not-array',
+    [[]],
+    [['']],
+    [[123]],
+    [['租户管理', '运行模式'], ['租户管理', '运行模式']],
+    [['café'], ['cafe\u0301']],
+  ]) {
+    assert.equal(readCommandPolicy({ ...base, global_only_sections: badSections }), null, JSON.stringify(badSections));
+  }
+});
+
+test('command-policy lexer validates shapes and regexes and governs inverseLine tokenization', () => {
+  const lexer = {
+    quote_chars: ['"'] as Array<'"' | "'">,
+    backslash_escape: false,
+    quoted_native_types: ['STRING'],
+    argtracking_native_types: ['IPADDR', 'IPMASK', 'XSTRING'],
+    unquoted_native_patterns: {
+      STRING: { global: '^[A-Za-z0-9.:/_~@-]+$', segment: '^[A-Za-z0-9.:/_~-]+$' },
+      XSTRING: { global: '^[A-Za-z0-9_.:-]+$' },
+    },
+    untracked_unquoted_forbid_patterns: {
+      STRING: ['^[0-9]{1,10}$', '^(?:[0-9]{1,3}\\.){3}[0-9]{1,3}$'],
+    },
+  };
+  const parsed = readCommandPolicy({
+    ...base,
+    inverse_rules: [{ source_prefix: '/commands', inverse_prefix: '/commands/no' }],
+    lexer,
+  });
+  assert.ok(parsed);
+  assert.deepEqual(parsed.lexer, lexer);
+  assert.equal(inverseLine(parsed, 'demo regex "p1" "\\.jpg$"'), 'no demo regex "p1" "\\.jpg$"');
+  assert.equal(inverseLine(parsed, "demo regex 'p1'"), null);
+  for (const bad of [
+    'bad',
+    { quote_chars: [], backslash_escape: false },
+    { quote_chars: ['"', '"'], backslash_escape: false },
+    { quote_chars: ['`'], backslash_escape: false },
+    { quote_chars: ['"'] },
+    { quote_chars: ['"'], backslash_escape: false, unknown: 1 },
+    { quote_chars: ['"'], backslash_escape: false, quoted_native_types: ['STRING', 'STRING'] },
+    { quote_chars: ['"'], backslash_escape: false, unquoted_native_patterns: { STRING: { global: '[invalid' } } },
+    { quote_chars: ['"'], backslash_escape: false, unquoted_native_patterns: { STRING: { global: '^a$', extra: 'x' } } },
+    { quote_chars: ['"'], backslash_escape: false, untracked_unquoted_forbid_patterns: { STRING: ['[invalid'] } },
+  ]) {
+    assert.equal(readCommandPolicy({ ...base, lexer: bad }), null, JSON.stringify(bad));
+  }
+});
+
+test('session_transition_prefixes validates its shape and matches commands by whole path segments', () => {
+  const policy = readCommandPolicy({
+    ...base,
+    session_transition_prefixes: ['/commands/enable', '/commands/config/terminal', '/commands/exit', '/commands/quit', '/commands/switch/user'],
+  }) as CommandPolicy;
+  assert.ok(policy);
+  assert.equal(isSessionTransitionCommand(policy, '/commands/enable'), '/commands/enable');
+  assert.equal(isSessionTransitionCommand(policy, '/commands/config/terminal'), '/commands/config/terminal');
+  assert.equal(isSessionTransitionCommand(policy, '/commands/exit'), '/commands/exit');
+  assert.equal(isSessionTransitionCommand(policy, '/commands/quit'), '/commands/quit');
+  assert.equal(isSessionTransitionCommand(policy, '/commands/switch/user'), '/commands/switch/user');
+  assert.equal(isSessionTransitionCommand(policy, '/commands/config/timeout'), null);
+  assert.equal(isSessionTransitionCommand(policy, '/commands/switch/weblink'), null);
+  assert.equal(isSessionTransitionCommand(policy, '/commands/enablex'), null);
+  assert.equal(isSessionTransitionCommand(readCommandPolicy(base), '/commands/enable'), null);
+  assert.equal(isSessionTransitionCommand(null, '/commands/enable'), null);
+  for (const bad of [
+    'not-array',
+    ['/manual/enable'],
+    ['/commands//enable'],
+    ['/commands/enable', '/commands/enable'],
+  ]) {
+    assert.equal(readCommandPolicy({ ...base, session_transition_prefixes: bad }), null, JSON.stringify(bad));
+  }
 });

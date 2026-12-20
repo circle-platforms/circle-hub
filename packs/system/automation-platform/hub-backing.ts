@@ -3,7 +3,8 @@
 // (whether a job still runs on a lease) and its access tokens (who is calling). Beside it the test-bed workflow books the same
 // devices under the same keys (bed/<bed>/<device>), so a lease taken there is a lease here.
 import { LeaseOpSchema, type CallErrorCategory } from '../../../contracts/generated/vocabulary.ts';
-import { isId, newId, sha256Hex, type Page, type Principal, type RecordInput, type RecordsKit, type StoredRecord, type User } from '../../../hub/records/api.ts';
+import { canonicalBytes, isId, newId, sha256Hex, type Page, type Principal, type RecordInput, type RecordsKit, type StoredRecord, type User } from '../../../hub/records/api.ts';
+import { addressCandidates, compareBooking, type BedReadings } from './bed-readings.ts';
 import type { LeaseService } from '../../../hub/leases/api.ts';
 import type { DispatchService } from '../../../hub/dispatch/api.ts';
 import type { HostedEnvironments, HostedRuns, KnownEnvironment, RunGrant } from '../../../hub/ports.ts';
@@ -12,6 +13,7 @@ import { adaptDocuments } from './environment-documents.ts';
 import { bookingsOf, holdsDevice } from './lease-bookings.ts';
 import { localMinute } from './occupancy-text.ts';
 import { DEVICE_NAME, ENVIRONMENT_NAME, inventoryDocumentOf } from './inventory-document.ts';
+import { isNamedService, rejectedProtocols } from './types.ts';
 import type { AutomationPlatformBacking, BedAuditEntry, BedLeaseState, BedVerification, CallerIdentity, OnboardingProgressRecord, StoredBedRecord } from './types.ts';
 
 /**
@@ -113,7 +115,7 @@ export function createHubTokenCallerResolver(
 export function createHubAutomationBacking(deps: {
   records: Pick<RecordsKit, 'store' | 'principals' | 'authorizations' | 'teams'>;
   leases: Pick<LeaseService, 'register' | 'unregister' | 'acquire' | 'release' | 'forceRelease' | 'registrations' | 'view'>;
-  dispatch?: Pick<DispatchService, 'activeLeaseJobs'> & Partial<Pick<DispatchService, 'readTarget' | 'withBookingReadings'>>;
+  dispatch?: Pick<DispatchService, 'activeLeaseJobs'> & Partial<Pick<DispatchService, 'readTarget' | 'readTargetServices' | 'withBookingReadings'>>;
   /**
    * The runs the component may start on a member's behalf (COMPONENT_RUN_GRANT): taking, releasing and force-releasing an environment. A
    * component the Hub hosts is always handed it; an instance of its own, with no Hub to run anything, is not, and takes what it takes by lease rows.
@@ -550,6 +552,73 @@ export function createHubAutomationBacking(deps: {
       });
       if (started.call_result !== 'ok' || started.run === undefined) return refusedByRun(bed.inventory.bed_id, started.errors, '预订');
       return { ok: true, bookingId: started.run.run };
+    },
+
+    async readBed({ bed, caller }) {
+      const readings = new Map<string,import('./precheck.ts').ServiceReading>();
+      const read: BedReadings = { services: readings, probe: {} };
+      const services = (bed.inventory.services ?? []).filter(isNamedService);
+      const principal = await principalOf(caller.user_id);
+      if (!principal || bed.known !== undefined || !deps.dispatch?.readTargetServices) return read;
+      const inventory = inventoryDocumentOf(bed.inventory);
+      if (!inventory.ok) return read;
+      const id = bed.inventory.bed_id;
+      const leases = await activeBedEntries(id);
+      const resources = deviceKeysOf(bed);
+      const holding = leases.find(row => row.user === principal.id && resources.includes(row.key));
+      const held = holding && resources.every(key => leases.some(r => r.key === key && r.user === principal.id && r.run === holding.run));
+      if (leases.length && !held) return { ...read, managed: true };
+      const targets = bed.inventory.devices.flatMap((device, index) =>
+        device.dispatch_target ? [{seat: device.name, device: '/beds/0/devices/' + index}] : []);
+      const manifest = sha256Hex(canonicalBytes(inventory.manifest));
+      if (held && holding) {
+        read.managed = true;
+        const booking = await deps.runs?.getRun(principal, holding.run);
+        if (booking?.run.runner === principal.id && booking.run.run === holding.run)
+          read.inventory = compareBooking(booking.run.sources, manifest);
+        if (read.inventory && read.inventory.booked !== read.inventory.registered) read.probe.executor_rules_match = false;
+      }
+      const scope = read.inventory?.booked === 'src:' + manifest ? { manifest, targets, resources } : undefined;
+      if (scope) read.probe.free_ip_pool = addressCandidates(inventory, targets.map(t => t.seat), leases);
+      const result = await deps.dispatch.readTargetServices(principal,id,services.map(s => s.name),scope).catch(() => null);
+      if (!result) return read;
+      if (scope && 'coverage' in result && result.coverage === false) read.probe.executor_rules_match = false;
+      if (!result.reference) return read;
+      if (scope && 'check' in result) {
+        read.probe.executor_rules_match = result.check ?? undefined;
+        read.probe.expected_rules_identity_sha256 = bed.rules_identity_sha256 ?? result.pin;
+        read.probe.observed_rules_identity_sha256 = result.observed;
+        const scan = result.scan;
+        if (scan) read.probe.residual_observations = async () => scan.map(row => ({ device: row.seat, foreign_items: row.leftovers }));
+        read.references = { response: result.reference, residuals: (scan ?? []).map(({seat, references}) => ({seat, references})) };
+      }
+      for (const service of services) {
+        const rows = result.rows.filter((value): value is Record<string,unknown> => value !== null && typeof value === 'object' &&
+          'name' in value && value.name === service.name);
+        if (rows.length !== 1) continue;
+        const row = rows[0];
+        const binding = [service.host,service.ip,service.port,service.application,service.auth_ref ?? null,service.file?.path ?? null];
+        if (row.binding_sha256 !== sha256Hex(JSON.stringify(binding)) || row.registered === false) continue;
+        if (row.client_rejection !== undefined) {
+          const refused = rejectedProtocols(service, row);
+          if (refused) readings.set(service.name, { reference: result.reference, available: false, ok: false, rejectedProtocols: refused });
+          continue;
+        }
+        if (service.proto === 'local' && row.source_device === service.host && row.client_supports_protocol === false &&
+            row.ok === false && row.available === null && Array.isArray(row.client_protocols) && row.client_protocols.length > 0 &&
+            row.client_protocols.every(p => typeof p === 'string' && /^[a-z0-9]{1,32}$/.test(p)) && !row.client_protocols.includes(service.application)) {
+          readings.set(service.name, { reference: result.reference, available: null, ok: false, clientProtocols: row.client_protocols });
+          continue;
+        }
+        if (typeof row.available !== 'boolean' || typeof row.ok !== 'boolean') continue;
+        const file = row.file as Record<string,unknown> | undefined;
+        readings.set(service.name, {available:row.available,reference:result.reference,ok:row.ok,
+          ...(typeof row.authenticated === 'boolean' ? {authenticated:row.authenticated} : {}),
+          ...(row.status === 404 && service.file ? {absent:true} : {}),
+          ...(file && typeof file.bytes === 'number' && typeof file.sha256 === 'string'
+            ? {file:{bytes:file.bytes,sha256:file.sha256}} : {})});
+      }
+      return read;
     },
 
     async readDevices({ bed, caller }) {

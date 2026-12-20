@@ -1,9 +1,31 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { RpcClient } from './transport.ts';
+import { InvocationDefinitionError, RpcClient } from './transport.ts';
 import { ExecutorDefinition } from './definition.ts';
 import { definition } from './testing/definition.ts';
 import { startEndpoint } from './testing/server.ts';
+
+test('a standalone service reading cannot use a write tool, lose its lease or carry job bytes', async t => {
+  const entry = definition('http://127.0.0.1:1');
+  const probe = { tool: 'inspect_slot', arguments: {
+    ticket: { $value: 'lease_id' }, token: { $value: 'lease_token' }, services: { $value: 'required_services' },
+  } };
+  const service = (call: unknown) => ({ ...entry, service_probe: { call, services: '/readings' } });
+  const parsed = ExecutorDefinition.parse(service(probe));
+  assert.ok(!parsed.execution_precheck);
+  for (const call of [
+    { ...probe, tool: 'send_blob' }, { ...probe, tool: 'unregistered' },
+    { ...probe, arguments: { ...probe.arguments, ticket: null } },
+    { ...probe, arguments: { ...probe.arguments, token: null } },
+    { ...probe, arguments: { ...probe.arguments, services: [] } },
+    { ...probe, arguments: { ...probe.arguments, payload: { $value: 'payload_base64' } } },
+  ]) assert.equal(ExecutorDefinition.safeParse(service(call)).success, false);
+  const server = await startEndpoint(entry.allowed_tools, () => ({ ok: true }));
+  t.after(() => server.close());
+  const client = new RpcClient({ ...parsed, endpoint: server.endpoint }, 'synthetic-key', 'test', async () => 'src:' + 'a'.repeat(64));
+  await assert.rejects(client.connect(), InvocationDefinitionError);
+  assert.ok(server.calls.every(call => call.method !== 'tools/call'));
+});
 
 test('tools are checked before calling, extra management tools are never called, and originals are stored before interpretation', async t => {
   const server = await startEndpoint([...definition('x').allowed_tools, 'synthetic_admin_reset'], () => ({ ok: true, echo: 'Bearer synthetic-secret' }));

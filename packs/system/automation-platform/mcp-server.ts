@@ -1,5 +1,6 @@
 // Standard Streamable HTTP MCP server & client + Hub read-only HTTP routes for automation-platform (06-1).
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
+import { readFileSync } from 'node:fs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -319,9 +320,22 @@ function mcpReply(result: PlatformToolResult) {
       structuredContent: { ok: false, code: result.code, message: result.text, ...(result.data ?? {}) },
     };
   }
+  const content = [{ type: 'text' as const, text: result.text }];
+  const references = new Map<string, Set<string>>();
+  const add = (ref: string, name: string) => {
+    const names = references.get(ref) ?? new Set<string>();
+    names.add(name);
+    references.set(ref,names);
+  };
+  if (Array.isArray(result.data.verified_services))
+    for (const row of result.data.verified_services) add(row.reference, row.name);
+  if (Array.isArray(result.data.verified_bed_checks))
+    for (const row of result.data.verified_bed_checks) for (const ref of row.references) add(ref, row.title_zh);
+  if (references.size) content.push({ type: 'text', text: '供模型引用\n' + [...references].map(
+    ([ref,names]) => [...names].join('、')+' '+ref).join('\n') });
   return {
     isError: false,
-    content: [{ type: 'text' as const, text: result.text }],
+    content,
     structuredContent: { ok: true, ...result.data },
   };
 }
@@ -353,7 +367,9 @@ async function authenticateRequest(req: IncomingMessage, deps: AutomationServerD
   return null;
 }
 
-export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, info = { name: 'automation-platform', version: '1.0.0' }): Server {
+const manifest = JSON.parse(readFileSync(new URL('./pack.json', import.meta.url), 'utf8')) as { id: string; version: string };
+
+export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, info = { name: manifest.id, version: manifest.version }): Server {
   const server = new Server(info, { capabilities: { tools: {} } });
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({

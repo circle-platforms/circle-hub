@@ -30,7 +30,7 @@ export interface RunnerCleanup { source: string; sha256: string; objects: string
 export interface DestructiveCommands { source: string; sha256: string; exact: string[]; prefixes: string[]; segments: string[] }
 export interface FailureMarkers { source: string; sha256: string; lines: string[] }
 export interface RefusedAccess { source: string; sha256: string; rows: Array<{ object: string; method: string; access: string[] }> }
-export interface RuntimeContract { runtimeVersion: string; digest: string; pinned: PinnedIdentity; objects: string[]; enabled: RuntimeEntry[]; cleanup?: RunnerCleanup; destructive?: DestructiveCommands; failureMarkers?: FailureMarkers; refusedAccess?: RefusedAccess }
+export interface RuntimeContract { cellOutputType?: 'ipv4'|'ipv6'; runtimeVersion: string; digest: string; pinned: PinnedIdentity; objects: string[]; enabled: RuntimeEntry[]; cleanup?: RunnerCleanup; destructive?: DestructiveCommands; failureMarkers?: FailureMarkers; refusedAccess?: RefusedAccess }
 export function refusedAccess(contract: RuntimeContract, object: string, method: string): string[] {
   return contract.refusedAccess?.rows.find((row) => row.object === object && row.method === method)?.access ?? [];
 }
@@ -157,6 +157,10 @@ export function parseRuntimeContract(value: unknown, expected?: { runtimeVersion
   if (value.schema !== FORMAT.contract_schema && value.schema !== 'runtime-contract@2') issue('/schema', '不是执行器原始函数规则 schema');
   if (value.complete !== true) issue('/complete', '执行器规则没有声明完整');
   const runtime = isRecord(value.runtime) ? value.runtime : {};
+  if (runtime.cell_output_type !== undefined && (value.schema !== 'runtime-contract@2' ||
+      (runtime.cell_output_type !== 'ipv4' && runtime.cell_output_type !== 'ipv6'))) {
+    issue('/runtime/cell_output_type', '取格类型须由类型化的执行器规则声明为 ipv4 或 ipv6');
+  }
   for (const field of ['minimum_version', 'runner_source']) if (!nonempty(runtime[field])) issue(`/runtime/${field}`, '缺少运行时标识或源文件名');
   if (typeof runtime.runner_sha256 !== 'string' || !SHA.test(runtime.runner_sha256)) issue('/runtime/runner_sha256', '源文件摘要写法无效');
   if (typeof runtime.found_times_supported !== 'boolean') issue('/runtime/found_times_supported', '能力标志不是布尔值');
@@ -344,7 +348,7 @@ export function parseRuntimeContract(value: unknown, expected?: { runtimeVersion
   if (expected && (expected.digest !== pinned.identity || expected.runtimeVersion !== runtime.minimum_version)) issue('/runtime', '执行器规则身份与测试环境配置的预期值不一致');
   for (const [k, row] of (refused?.rows ?? []).entries()) if (!enabled.some((entry) => entry.object === row.object && entry.method === row.method)) issue(`/refused_access/rows/${k}`, '这一行写的对象方法不是执行器规则启用的组合');
   if (problems.length) return { ok: false, problems };
-  const contract: RuntimeContract = { digest, runtimeVersion: String(runtime.minimum_version), pinned, objects: [...objects.keys()], enabled, ...(cleanup ? { cleanup } : {}), ...(destructive ? { destructive } : {}), ...(failureMarkers ? { failureMarkers } : {}), ...(refused ? { refusedAccess: refused } : {}) };
+  const contract: RuntimeContract = { ...(runtime.cell_output_type === 'ipv4' || runtime.cell_output_type === 'ipv6' ? {cellOutputType:runtime.cell_output_type} : {}), digest, runtimeVersion: String(runtime.minimum_version), pinned, objects: [...objects.keys()], enabled, ...(cleanup ? { cleanup } : {}), ...(destructive ? { destructive } : {}), ...(failureMarkers ? { failureMarkers } : {}), ...(refused ? { refusedAccess: refused } : {}) };
   sourceDocuments.set(contract, value);
   return { ok: true, contract };
 }

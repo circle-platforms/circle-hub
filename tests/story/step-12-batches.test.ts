@@ -82,7 +82,7 @@ test('S12 batches: the tool that opens a compile takes the batches from the Hub\
   assert.deepEqual(record.batches, (await bed.runRecord(record.plan_run) as { groups: Array<{ batches: Batch[] }> }).groups[0].batches);
 });
 
-test('S12 batches: a mind map of more cases than a batch holds is judged and verified a batch at a time, each in runs of its own, and delivered as one Excel', { skip, timeout: 900_000 }, async () => {
+test('S12 batches: a mind map of more cases than a batch holds is judged and verified a batch at a time, each in runs of its own, and delivered byte for byte per verified workbook', { skip, timeout: 900_000 }, async () => {
   const booked = await bed.book();
   const compile = await bed.startCompile({ cases: standardCases(autoids(CASES)), booking: booked.run });
   assert.ok(compile.recomposition, 'the recomposition of the whole mind map was accepted');
@@ -102,9 +102,15 @@ test('S12 batches: a mind map of more cases than a batch holds is judged and ver
   assert.equal(delivery.code, 0, delivery.stderr + JSON.stringify(delivery.out));
   assert.deepEqual(delivery.summary?.totals, { cases: CASES, accepted: CASES, failed: 0, unsettled: 0, unrun: 0 });
   assert.ok(delivery.files.includes('case.xlsx') && !delivery.files.includes('unsuccessful_cases.xlsx'), delivery.files.join(' '));
-  // The report says how the one Excel was verified: its cases ran in two workbooks, and the one delivered did not run as a whole.
-  assert.match(delivery.report ?? '', new RegExp(CASES + ' 条测试用例，分 2 份 Excel 测试执行，每份全部通过；合在一起的这一份没有整份测试执行'));
-  assert.doesNotMatch(delivery.report ?? '', /这份 Excel 已测试执行/);
+  const volumes = (delivery.summary?.pass_volume as { workbooks: Array<{ file: string; run: string; items: string[] }> }).workbooks;
+  assert.equal(volumes.length, merged.length);
+  assert.equal(new Set(volumes.map(v => v.file)).size, merged.length);
+  for (const one of merged) {
+    const volume = volumes.find(v => v.run === one.mergeRun)!;
+    assert.deepEqual([...volume.items].sort(), [...batches[one.batch - 1].cases].sort());
+    const mergedPath = join(folder, one.batch === 1 ? 'merge-1' : 'merge-1-b' + one.batch, 'case.xlsx');
+    assert.deepEqual(await readFile(join(delivery.dir, volume.file)), await readFile(mergedPath));
+  }
 });
 
 test('S12 batches: a batch whose Excel did not pass as a whole delivers none of its cases, and the batch that passed is delivered as it ran', { skip, timeout: 900_000 }, async () => {

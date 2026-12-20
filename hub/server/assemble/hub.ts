@@ -293,6 +293,7 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
         if (!dispatch) throw new Error('设备观察端口未就绪，请管理员检查装配');
         return dispatch.observeDevices(user, run, targets);
       },
+      observeLateBooking: async (user, booking) => dispatch ? dispatch.observeLateBooking(user, booking) : null,
       ask: async (user, run, targets) => {
         if (!dispatch) throw new Error('设备观察端口未就绪，请管理员检查装配');
         return dispatch.askDevices(user, run, targets);

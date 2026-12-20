@@ -233,3 +233,7 @@ fidelity: object:
     request_sha256: same as plan.data.fidelity.steps[].model_judgment.request_sha256
     prompt_version: string (non-empty, maxLength 128)
     review_required_steps: array (maxItems 256) of string (non-empty, maxLength 64)
+execution_requirements: array (minItems 1), items:
+  after*: integer (1..)
+  expectation*: string (non-empty)
+  criterion*: string (non-empty)

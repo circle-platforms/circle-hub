@@ -287,3 +287,101 @@ test('a command with a declared credential parameter says so in its lookup, with
   assert.doesNotMatch(lookupParam(declared, 'orbit link on'), /Password slot:/);
   assert.doesNotMatch(lookupParam(source, 'orbit beacon add'), /Password slot:/);
 });
+
+test('verifyCommands enforces command_policy.lexer quoting, backslash, pattern, argtracking and segment scope rules', () => {
+  const root = fixture.root;
+  const nt = (name: string, id: string) => ({ name, declaration: `src:${root}/xml@1/x/${id}`, grammar: 'synthetic-tree@1' });
+  const def = (words: string[], params: unknown[], id: string) => ({
+    entry: id.repeat(64),
+    kind: 'definition',
+    statement: words.join(' '),
+    reference: `tree:${root}/commands/${words.join('/')}@${id.repeat(64)}`,
+    data: { words, signatures: [{ id: '1', params, reference: `src:${root}/xml@1/x/${words.join('_')}/arguments` }] },
+  });
+  const tree = lockedTree([
+    { schema: 'run-knowledge@1', run: fixture.run, root, nodes: 7, entries: 4 },
+    { path: '/', reference: `tree:${root}/`, name: '', children: [{ name: 'commands', path: '/commands' }], entries: [] },
+    { path: '/commands', reference: `tree:${root}/commands`, name: 'commands', children: [{ name: 'demo', path: '/commands/demo' }], entries: [] },
+    { path: '/commands/demo', reference: `tree:${root}/commands/demo`, name: 'demo', children: [
+      { name: 'real', path: '/commands/demo/real' },
+      { name: 'tag', path: '/commands/demo/tag' },
+      { name: 'regex', path: '/commands/demo/regex' },
+      { name: 'xitem', path: '/commands/demo/xitem' },
+    ], entries: [] },
+    { path: '/commands/demo/real', reference: `tree:${root}/commands/demo/real`, name: 'real', children: [], entries: [
+      def(['demo', 'real'], [
+        { name: 'name', type: 'string', native_type: nt('STRING', 'n') },
+        { name: 'ip', type: 'ipv4', native_type: nt('IPADDR', 'i') },
+        { name: 'port', type: 'port', native_type: nt('U16', 'p') },
+      ], '1'),
+    ] },
+    { path: '/commands/demo/tag', reference: `tree:${root}/commands/demo/tag`, name: 'tag', children: [], entries: [
+      def(['demo', 'tag'], [
+        { name: 'key', type: 'string', native_type: nt('STRING', 'k') },
+        { name: 'val', type: 'string', native_type: nt('STRING', 'v') },
+      ], '2'),
+    ] },
+    { path: '/commands/demo/regex', reference: `tree:${root}/commands/demo/regex`, name: 'regex', children: [], entries: [
+      def(['demo', 'regex'], [
+        { name: 'name', type: 'string', native_type: nt('STRING', 'rn') },
+        { name: 'pat', type: 'string', native_type: nt('STRING', 'rp') },
+      ], '3'),
+    ] },
+    { path: '/commands/demo/xitem', reference: `tree:${root}/commands/demo/xitem`, name: 'xitem', children: [], entries: [
+      def(['demo', 'xitem'], [
+        { name: 'token', type: 'string', native_type: nt('XSTRING', 'xt') },
+      ], '4'),
+    ] },
+  ], { run: fixture.run, root });
+  assert.notEqual(typeof tree, 'string');
+  const lexer = {
+    quote_chars: ['"'],
+    backslash_escape: false,
+    quoted_native_types: ['STRING'],
+    argtracking_native_types: ['IPADDR', 'IPMASK', 'XSTRING'],
+    unquoted_native_patterns: {
+      STRING: { global: '^[A-Za-z0-9.:/_~@-]+$', segment: '^[A-Za-z0-9.:/_~-]+$' },
+      XSTRING: { global: '^[A-Za-z0-9_.:-]+$' },
+    },
+    untracked_unquoted_forbid_patterns: {
+      STRING: ['^[0-9]{1,10}$', '^(?:[0-9]{1,3}\\.){3}[0-9]{1,3}$'],
+    },
+  };
+  const policy = { schema: 'command-policy@1', read_only: [], inverse_rules: [], lexer };
+  const lexSource: LookupSource = { tree: tree as LookupSource['tree'], run: { run: fixture.run, root, command_policy: policy } };
+
+  const [quotedIp, validReal, literalBackslash, badEscape, singleQuoted, untrackedNum, quotedNum, trackedNum, quotedX, segAtGlobal] = verifyCommands(lexSource, [
+    'demo real "r1" "192.0.2.10" 8080',
+    'demo real "r1" 192.0.2.10 8080',
+    'demo regex "p1" "\\.jpg$"',
+    'demo regex "p1" "a\\"b"',
+    "demo regex 'p1' \"\\.jpg$\"",
+    'demo tag key1 12345',
+    'demo tag key1 "12345"',
+    'demo real 12345 192.0.2.10 8080',
+    'demo xitem "abc"',
+    'demo tag user@dom ok',
+  ]);
+  assert.equal(quotedIp!.matched, false);
+  assert.match(quotedIp!.diagnostic ?? '', /第 2 个参数 ip.*IPADDR.*不允许加引号/);
+  assert.equal(validReal!.matched, true);
+  assert.equal(literalBackslash!.matched, true);
+  assert.equal(literalBackslash!.parameters[1]?.value, '\\.jpg$');
+  assert.equal(badEscape!.matched, false);
+  assert.match(badEscape!.diagnostic ?? '', /backslash_escape=false/);
+  assert.equal(singleQuoted!.matched, false);
+  assert.match(singleQuoted!.diagnostic ?? '', /禁止使用引号 '/);
+  assert.equal(untrackedNum!.matched, false);
+  assert.match(untrackedNum!.diagnostic ?? '', /"12345"/);
+  assert.equal(quotedNum!.matched, true);
+  assert.equal(trackedNum!.matched, true, 'signature with IPADDR enables argtracking');
+  assert.equal(quotedX!.matched, false);
+  assert.match(quotedX!.diagnostic ?? '', /XSTRING.*不允许加引号/);
+  assert.equal(segAtGlobal!.matched, true, '@ allowed unquoted in global scope');
+
+  // Segment scope forbids unquoted @ on STRING, while quoted "..." is accepted.
+  const [segUnquoted, segQuoted] = verifyCommands(lexSource, ['demo tag user@dom ok', 'demo tag "user@dom" ok'], { segmentScope: true });
+  assert.equal(segUnquoted!.matched, false);
+  assert.match(segUnquoted!.diagnostic ?? '', /分区范围/);
+  assert.equal(segQuoted!.matched, true);
+});

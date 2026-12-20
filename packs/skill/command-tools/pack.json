@@ -18,8 +18,8 @@
     },
     {
       "path": "functions/cmd-lookup.ts",
-      "sha256": "8171bc8fa3da73d386284a214bce4ac14e89e31c78fb74fcebc85cee82cfafd9",
-      "size": 49537
+      "sha256": "ff7c8402087dfd984c74084d15b2706dcd1176623fee0dd6acecdd5db797d076",
+      "size": 49993
     },
     {
       "path": "functions/generated/vocabulary.ts",
@@ -28,18 +28,18 @@
     },
     {
       "path": "functions/modules/command-check/catalog-selection.ts",
-      "sha256": "c7393b8f76b295eef11d571c878363cb096caf92595f9e2867459ea59206c29c",
-      "size": 5250
+      "sha256": "36404dfbd5a989076de82d4faa1d8c02627a2ec0f0014a273a946edad1544e41",
+      "size": 7277
     },
     {
       "path": "functions/modules/command-check/command-policy.ts",
-      "sha256": "915f11876716194923761c55e7bb3b9aae3b4919eba9b1716aaec077f6e1e743",
-      "size": 12610
+      "sha256": "7a7c084d036c631c4ed260d33da19a61c13e3ec4686d739c17edcc4c4c519ee4",
+      "size": 17300
     },
     {
       "path": "functions/modules/command-check/grammar.ts",
-      "sha256": "2dd2b0f59cbdb827737d1c61bf1056f7e2bb1135b1d28b91cce5af737e2939b7",
-      "size": 11347
+      "sha256": "a015fe1ba99b2206240c0eaf82ae8e239324c69f19cc8641518f419044f77f27",
+      "size": 19927
     },
     {
       "path": "functions/modules/command-check/knowledge-text.ts",
@@ -53,13 +53,13 @@
     },
     {
       "path": "functions/modules/plan-lowering/index.ts",
-      "sha256": "c2daa8883ecb2405617d11902ad992ea6d792aa4f661768c6ac65f7ccf558fc9",
-      "size": 36889
+      "sha256": "4e7eb625a7c65985016dfa6bf5552f6afde0c7a171970fc807f5e01b9ca0de0a",
+      "size": 45400
     },
     {
       "path": "functions/modules/plan-lowering/plan-ir.schema.json",
-      "sha256": "17961b31d50befe99578194b8c752f0ee1305932990656e2f410fe5b64ff8489",
-      "size": 7946
+      "sha256": "c01fdb33369118abda42ad1b2d31d88b06715013d55ada7532c757cb3fab27f4",
+      "size": 8352
     },
     {
       "path": "skill.json",
@@ -78,13 +78,13 @@
     },
     {
       "path": "tools/cmd-lookup.cli.json",
-      "sha256": "4271cc894720fb777b57933f7689da0388746f941528238b7ef4a643c80e0b53",
-      "size": 1820
+      "sha256": "57cbb29c1eb304846214b32f3fe4506afcda042074929d59feceb97acfbc7b35",
+      "size": 2065
     },
     {
       "path": "tools/cmd-lookup.ts",
-      "sha256": "bb4eb4c65f4604b7f6d5e27e9ccd6f13ad8e72ae65fee7a330cbbad984066b98",
-      "size": 6131
+      "sha256": "b8e2ad53f3776c2d385e2284a99fa2b5ec0acbc99aa2b4708e0c95b7510b0da6",
+      "size": 6245
     }
   ]
 }

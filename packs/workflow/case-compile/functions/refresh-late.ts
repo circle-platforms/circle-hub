@@ -104,6 +104,8 @@ export async function refreshLateDir(
   const late = mergeLate(before, input.run, exported);
   await replaceLateFile(directory, late);
   const summary = lateSummary(late, before);
+  const changedIndices = summary.changed.length ? await indicesForItems(directory, new Set(summary.changed)) : [];
+  for (const idx of changedIndices) await rm(join(directory, 'briefs', `${idx}.md`), { force: true });
   const targetIndices = input.indices?.length
     ? [...new Set(input.indices)]
     : await indicesForItems(directory, new Set(input.items?.length ? input.items : summary.accepted));

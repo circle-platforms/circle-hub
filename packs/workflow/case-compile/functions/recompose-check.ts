@@ -5,6 +5,7 @@ import { authorityOf, reviewedAtom, acceptedPair, object } from './recompose-evi
 import { compileGrammar, commandIdentity, commandTokens, parseCommandState, type CommandDefinition, type CommandGrammar } from './generated/skills/command-tools/command-check/grammar.ts';
 import type { AuthorAtom } from './generated/skills/mindmap-format/case-structure/index.ts';
 import SHAPE from '../tables/recompose-record.schema.json' with { type: 'json' };
+import { citesContext } from './execution-context.ts';
 import { schema } from './schema.ts';
 import CODES from '../tables/recompose-codes.json' with { type: 'json' };
 const text = (v: any) => typeof v === 'string' && v.length > 0;
@@ -284,6 +285,26 @@ export function checkRecomposition(input: any): any[] {
     const caseId = record.test_case_identifier;
     if (record.schema !== T.record || caseId?.source_ref !== fields.source_ref || caseId?.node !== fields.node || caseId?.id !== fields.case_id)
         bad('quote_not_verbatim', '产物没有绑定实际作者用例身份');
+    if (fields.path_nodes !== undefined && canonicalJson(record.path ?? null) !== canonicalJson(fields.path_nodes))
+        bad('quote_not_verbatim', '重组记录的节点路径与原件不符', '/record/0/data/path');
+    if (fields.execution_context === null) inconc('原件执行身份有冲突或缺失');
+    if (record.execution_context !== undefined) {
+        const claim = record.execution_context;
+        if (claim.identity === undefined) inconc('执行范围已有引文，缺少执行身份');
+        if (fields.execution_context !== undefined || record.execution_parts !== undefined ||
+            !citesContext(fields.path, claim))
+            bad('quote_not_verbatim', '执行范围及身份须引用对应深度的路径原文，不能改写作者声明', '/record/0/data/execution_context');
+    }
+    if (record.execution_parts !== undefined) {
+        const seen = new Set<string>();
+        for (const part of record.execution_parts) {
+            const key = JSON.stringify([part.atom_id, part.segment, part.identity]);
+            if (fields.execution_context !== undefined || seen.has(key) || !atoms.some(a => a.id === part.atom_id && a.kind === 'action') ||
+                !citesContext(fields.path, part))
+                bad('quote_not_verbatim', '执行部分须绑定本条动作和各自的路径引文', '/record/0/data/execution_parts');
+            seen.add(key);
+        }
+    }
     if (fields.missing?.length)
         inconc(fields.missing.join('；'), '作者');
     if (!atoms.length)

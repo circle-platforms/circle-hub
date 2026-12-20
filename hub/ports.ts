@@ -391,7 +391,7 @@ export interface RunInputsNow {
   /** Each source the run read from an external system, read again without the revision it was read at. */
   sources: Array<{ slot: string | null; external: string; changed: boolean | null }>;
   /** The build on the devices the booking of the run's lineage holds, read from the devices now; `sealed` is the build the run is locked to (for a booking, the build seen when it was taken). Null for a run with no booking. */
-  devices: { sealed: string | null; now: Array<{ label: string; build: string | null; base: string | null }>; changed: boolean | null; reason?: string } | null;
+  devices: { sealed: string | null; now: Array<{ label: string; build: string | null; base: string | null; reference?: string; observed_at?: string }>; changed: boolean | null; reason?: string } | null;
 }
 export interface ExportedSuccessor { run: string; pack: string; started_at: string; predecessor: string | null; parameters: Record<string, unknown>; sources: Array<{ slot: string | null; reference: string }> }
 export interface ExportedJob {
@@ -404,6 +404,8 @@ export interface ExportedJob {
     qualifier?: { epistemic: import('../contracts/generated/vocabulary.ts').Epistemic; marks: import('../contracts/generated/vocabulary.ts').QualifierMark[] };
     accepted_as_fact?: false; missing_facts?: string[]; missing_fact?: string; next_action?: string;
     code?: string;
+    reported_verdict?: import('../contracts/generated/vocabulary.ts').Verdict | null;
+    execution_contexts?: import('../contracts/src/execution-context.ts').ExecutionCheck;
     report_check?: { condition: string; pointer: string; declared_pointer: string; resolved: boolean; present: boolean; actual_sha256: string; result_definition_sha256: string; mapped_verdict?: import('../contracts/generated/vocabulary.ts').Verdict; missing_fact?: string; next_action?: string };
     evidence?: { log?: string; sessions?: Record<string, string> };
   }> | null;
@@ -775,8 +777,8 @@ export interface HostedRuns {
 export interface HostedComponentDeps {
   records: Pick<RecordsKit, 'store' | 'principals' | 'teams' | 'authorizations'>;
   leases: Pick<LeaseService, 'register' | 'unregister' | 'acquire' | 'release' | 'forceRelease' | 'registrations' | 'view'>;
-  /** Whether a job still runs on a lease, and what the devices under test of an environment show now (a reading: nothing is dispatched). */
-  dispatch: Pick<DispatchService, 'activeLeaseJobs'> & Partial<Pick<DispatchService, 'readTarget' | 'withBookingReadings'>>;
+  /** Active jobs and leased reads of the devices and registered services, without submitting a job. */
+  dispatch: Pick<DispatchService, 'activeLeaseJobs'> & Partial<Pick<DispatchService, 'readTarget' | 'readTargetServices' | 'withBookingReadings'>>;
   /** Runs, as far as the component's grant reaches and no further: a component without a grant is handed a port that starts nothing. */
   runs: HostedRuns;
   /** The documents the Hub writes for a member's environment. */

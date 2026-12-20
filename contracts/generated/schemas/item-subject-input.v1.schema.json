@@ -464,6 +464,122 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "global_only_prefixes": {
+              "description": "Command-tree prefixes that exist only in the global (non-segment) execution scope and are refused in a named segment session",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 8192,
+                "pattern": "^\\/(?:(?:[^%/@\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+(?:\\/(?:[^%/@\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+)*)?$",
+                "description": "Knowledge tree path in canonical text, as the Hub writes it (percent escapes kept verbatim); / is the root"
+              }
+            },
+            "global_only_sections": {
+              "description": "Documentation section-path prefixes whose commands exist only in the global (non-segment) execution scope and are refused in a named segment session",
+              "type": "array",
+              "items": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "session_transition_prefixes": {
+              "description": "Command-tree prefixes that switch CLI session mode or user identity and are refused on runner-managed execution_context sessions",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 8192,
+                "pattern": "^\\/(?:(?:[^%/@\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+(?:\\/(?:[^%/@\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+)*)?$",
+                "description": "Knowledge tree path in canonical text, as the Hub writes it (percent escapes kept verbatim); / is the root"
+              }
+            },
+            "lexer": {
+              "description": "Product CLI lexical and quoting rules enforced on locked command-tree signatures",
+              "type": "object",
+              "properties": {
+                "quote_chars": {
+                  "minItems": 1,
+                  "maxItems": 2,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "\"",
+                      "'"
+                    ]
+                  },
+                  "description": "Quote characters that open and close quoted arguments in this product CLI"
+                },
+                "backslash_escape": {
+                  "type": "boolean",
+                  "description": "Whether backslash inside quotes escapes the following quote or backslash character"
+                },
+                "quoted_native_types": {
+                  "description": "Native parameter type names (native_type.name) that accept quoted arguments; absent permits quotes on any type",
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "argtracking_native_types": {
+                  "description": "Native parameter type names whose presence in a signature enables CLI argument tracking",
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "unquoted_native_patterns": {
+                  "description": "Per-native-type full-value regex patterns allowed for unquoted tokens in global and optional segment scopes",
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "additionalProperties": {
+                    "type": "object",
+                    "properties": {
+                      "global": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "segment": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "global"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "untracked_unquoted_forbid_patterns": {
+                  "description": "Per-native-type regex patterns forbidden when unquoted in signatures without any argtracking_native_types parameter",
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "additionalProperties": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              },
+              "required": [
+                "quote_chars",
+                "backslash_escape"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [

@@ -61,3 +61,8 @@ test('a prompt with the role beside the host name is a prompt: the command typed
   assert.equal(sessionCommandCount(session.replaceAll(ROLE, 'seat')), 3, 'the same session on a plain prompt counts the same');
   assert.deepEqual(executionRefusals('[RUNNER_READ_TIMEOUT] expected=\'#\' timeout=120\nFailed to execute the command\n', ['Failed to execute the command']), [], 'a bracketed marker of the runner followed by text is no prompt');
 });
+
+test('a caret inside a regex the plan sent is not a rejection frame', () => {
+  const regexSession = ['seat(config)#widget route match ^/api/', 'pattern saved: ^/api/', 'seat(config)#'].join('\n');
+  assert.deepEqual(syntaxRejections(regexSession), []);
+});

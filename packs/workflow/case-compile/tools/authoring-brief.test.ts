@@ -99,6 +99,25 @@ async function downloaded(items: unknown[], policy: unknown = POLICY): Promise<s
   return directory;
 }
 
+test('the writer sees only calls for the original declaration or the admitted claim, never the other session', () => {
+  const knowledge = { root: ROOT, nodes: new Map(), lines: new Map() };
+  const declared = { segment: 'area-alpha', identity: 'writer-alpha' };
+  const allowed = { ...declared, id: 'allowed-1', object: 'device', method: 'scoped' };
+  const other = { ...allowed, identity: 'other-identity', id: 'forbidden-2' };
+  const render = (fields: unknown) => authoringBrief({ ...ITEM, fields }, '00', knowledge, null, null, null, [allowed, other])!.text;
+  const claim = { ...declared, quote: 'area-alpha writer-alpha', depth: 0 };
+  const claimed = { ...ITEM.fields, path: [claim.quote], recomposition: { ...ITEM.fields.recomposition, record: { ...ITEM.fields.recomposition.record, execution_context: claim } } };
+  for (const fields of [{ ...ITEM.fields, execution_context: declared }, claimed]) {
+    const brief = render(fields);
+    assert.ok(brief.includes(JSON.stringify({ object: allowed.object, method: allowed.method, keywords: { context: allowed.id } })));
+    assert.ok(!brief.includes(other.identity) && !brief.includes(other.id));
+  }
+  for (const fields of [ITEM.fields, { ...claimed, execution_context: null }]) {
+    const brief = render(fields);
+    assert.ok(!brief.includes(allowed.id) && !brief.includes(other.id));
+  }
+});
+
 test('the tree paths a record references are read off its strings: whole references, and ones written with their entry inside a sentence', () => {
   assert.deepEqual(referencedPaths(ITEM.fields.recomposition, ROOT).sort(), ['/commands/show/widget', '/commands/widget/gone', '/commands/widget/name', '/manual/guide/two%20words', '/manual/guide/whole%20chapter']);
   assert.deepEqual(referencedPaths(ITEM.fields.recomposition, OTHER_ROOT), ['/commands/widget/off'], 'another root is another tree');
@@ -405,4 +424,59 @@ test('what the pipeline asks of a brief the writer wrote is read from data: the 
   const run = JSON.parse(await readFile(join(directory, 'run.json'), 'utf8'));
   assert.deepEqual(readableLines(brief, policyOf(run.command_policy)!.read_only), ['show widget'], 'the one command under the read-only prefix that takes only an optional parameter');
   assert.deepEqual([...neededShapes(await readBriefCommands(directory, '00'), record)].sort(), ['show widget', 'widget name', 'widget on', 'widget reset', 'widget sync to']);
+});
+
+test('the writer sees separate registered resources on the same listener and can select a named session only within the claimed scope',async()=>{
+  const {buildCompileBrief,validateCompileBrief,renderBedFactsLines}=await import('../functions/authoring-brief.ts');
+  const {bedFacts}=await import('../functions/bed.ts');
+  const original={segment:{named:false},quote:'partition tests',depth:1,identity:{from_plan:true}};
+  const record={...ITEM.fields.recomposition.record,execution_context:original};
+  const item={...ITEM,fields:{...ITEM.fields,path:['root',original.quote,'test'],recomposition:{...ITEM.fields.recomposition,record}}};
+  const endpoint={host:'sample',ip:'192.0.2.19',proto:'tcp' as const,port:1200,auth_ref:'vault:example'};
+  const file={path:'/sample',bytes:5,sha256:'3'.repeat(64)};
+  const environment=bedFacts({name:'sandbox',devices:[],reserved:[],services:[
+    {...endpoint,name:'first',application:'protocol-one',file},
+    {...endpoint,name:'second',application:'protocol-two',file},
+    {host:endpoint.host,ip:endpoint.ip,proto:'local',port:0,name:'local',application:'file',file},
+  ]});
+  assert.equal(environment.backends.length,1);
+  const inside={segment:'area-b',identity:'reader',id:'read-b',object:'fixture',method:'read'};
+  const global={...inside,id:'other',segment:null};
+  const input={item,index:'00',knowledge:{root:ROOT,nodes:new Map(),lines:new Map()},policy:null,bedFacts:environment,sessions:[inside,global]};
+  const brief=buildCompileBrief(input)!;
+  const facts=brief.materials.bed_facts;
+  assert.deepEqual(facts.services?.map(s=>[s.name,s.authentication]),[['first',true],['second',true],['local',false]]);
+  assert.deepEqual(facts.services?.[1]?.file,file);
+  assert.ok(!JSON.stringify(facts).includes(endpoint.auth_ref));
+  assert.ok(!renderBedFactsLines(facts).join('').includes(endpoint.auth_ref));
+  assert.deepEqual(brief.materials.original_case.execution?.calls?.map(v=>v.keywords.context),[inside.id]);
+  assert.equal(brief.materials.original_case.execution?.scope,null);
+  assert.deepEqual(validateCompileBrief(brief,item),{ok:true,problems:[]});
+  const conflicting=buildCompileBrief({...input,item:{...item,fields:{...item.fields,execution_context:null}}})!;
+  assert.deepEqual(conflicting.materials.original_case.execution?.calls,[]);
+});
+
+test('the structured writer keeps ancestor scope and only certified choices across a rework',async()=>{
+  const {buildCompileBrief,validateCompileBrief,renderSupplementaryDisclosureLines} = await import('../functions/authoring-brief.ts');
+  const {PROTOCOL}=await import('../functions/runner-version.ts');
+  const path=['root','area-b','test'];
+  const record={...ITEM.fields.recomposition.record,execution_context:{segment:'area-b',quote:path[1],depth:1}};
+  const item={...ITEM,fields:{...ITEM.fields,path,recomposition:{...ITEM.fields.recomposition,record}}};
+  const permitted={segment:'area-b',identity:'reader',id:'seat-b',object:'fixture',method:'read',channel:'console'};
+  const unrelated={...permitted,id:'seat-a',segment:'area-a'};
+  const context={item,index:'00',knowledge:{root:ROOT,nodes:new Map(),lines:new Map()},policy:null};
+  const unresolved=buildCompileBrief(context)!;
+  assert.deepEqual(unresolved.materials.original_case.execution?.claims,[record.execution_context]);
+  assert.equal(unresolved.materials.original_case.execution?.scope,null);
+  const minimum='20260101-1', observation={id:'length@1',resource:'sample',minimum,equals:{bytes:10}};
+  const brief=buildCompileBrief({...context,mode:'rework_device',round:2,sessions:[unrelated,permitted],certification:{
+    protocol:PROTOCOL,interface_sha256:ROOT,runners:{[minimum]:ROOT},minimum,recovery:minimum,
+    methods:[{object:'fixture',method:'read',parameters:{timeout:minimum},minimum,contexts:{'seat-b':minimum},observations:[observation]}],
+  }})!;
+  const execution=brief.materials.original_case.execution!;
+  assert.deepEqual(execution.path,path);
+  assert.deepEqual(execution.calls?.map(c=>c.keywords.context),['seat-b']);
+  assert.deepEqual(execution.calls?.[0].observations,[observation]);
+  assert.ok(!renderSupplementaryDisclosureLines(brief).join('').includes(unrelated.id));
+  assert.ok(!validateCompileBrief(brief,{...item,fields:{...item.fields,path:['other']}}).ok);
 });

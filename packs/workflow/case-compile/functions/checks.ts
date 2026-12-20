@@ -1,3 +1,5 @@
+import { coversOriginals, observationFor } from './runner-version.ts';
+import { requiredContext } from './managed-sessions.ts';
 import {recompositionGaps} from './recomposition.ts';
 import {refusalText} from './refusal-form.ts';
 import {checkBlockExpected} from './block-expected.ts';
@@ -5,6 +7,8 @@ import {commandEchoIsolated} from './block-runtime.ts';
 import BLOCK_TABLE from '../tables/blocks-format.json' with {type:'json'};
 import {configuredExpectedSources} from './flat-expected.ts';
 import {blockMeta,blockPointer,withoutModelIdentities} from './blocks.ts';
+import {runtimeBlocks} from './block-runtime.ts';
+import {readCommandPolicy} from './generated/skills/command-tools/command-check/command-policy.ts';
 import {cellInput} from './cell-selection.ts';
 import {labelOf} from './generated/vocabulary.ts';
 import {planCommands,deviceCommandLines} from './plan-commands.ts';
@@ -28,14 +32,14 @@ import {identityOf} from './typed-contract.ts';
 import { replacedQuote } from './addresses.ts';
 import { citedCriterion, type FrozenItemCriterion } from './subject.ts';
 import { authorStepCoverage, fidelityBrief, fidelityProblems, uncoveredAuthorStepText, type FidelityBrief } from './fidelity.ts';
-interface CheckSubject {projection_unknowns?:string[];recomposition_requested?:boolean;recomposition?:any;recomposition_problem?:string;recomposition_waiting?:Record<string,unknown>;recomposition_late?:Record<string,unknown>;bed_services?:unknown;manifest_sha256?:string;criteria_review?:unknown;expected_nodes?:unknown; command_catalog?:unknown;command_identities?:unknown; item: string; location: string | null; data: unknown; contract: RuntimeContract | null; profile: RuntimeProfile | null; beds: ManifestBed[]; leases: LeaseRow[]; now: string; case_texts: string[]; criteria: FrozenItemCriterion[]; problems: Array<{ capacityExceeded?:boolean; document: string; pointer: string; message: string }> }
+interface CheckSubject {projection_unknowns?:string[];recomposition_requested?:boolean;recomposition?:any;recomposition_problem?:string;recomposition_waiting?:Record<string,unknown>;recomposition_late?:Record<string,unknown>;bed_services?:unknown;manifest_sha256?:string;criteria_review?:unknown;expected_nodes?:unknown; command_catalog?:unknown;command_identities?:unknown; execution_context?:unknown; item: string; location: string | null; data: unknown; contract: RuntimeContract | null; profile: RuntimeProfile | null; beds: ManifestBed[]; leases: LeaseRow[]; now: string; case_texts: string[]; criteria: FrozenItemCriterion[]; problems: Array<{ capacityExceeded?:boolean; document: string; pointer: string; message: string }> }
 function subjectOf(input: unknown): CheckSubject {
   const raw = isRecord(input) && isRecord(input.subject) ? input.subject : {};
   const objects = isRecord(input) ? input.objects : undefined;
   const contract = parseRuntimeContract(readObjectByRef(objects, raw.contract)); const manifest = parseManifest(readObjectByRef(objects, raw.manifest));
   const profile = contract.ok && manifest.ok ? parseProfile(readObjectByRef(objects, raw.profile), contract.contract, manifest.beds) : null;
   const problems = [...(!contract.ok ? contract.problems.map((v) => ({ document: 'contract', pointer: v.pointer, message: v.message })) : []), ...(!manifest.ok ? manifest.problems.map((v) => ({ document: 'inventory', pointer: v.pointer, message: v.message })) : []), ...(profile && !profile.ok ? profile.problems.map((v) => ({ document: 'profile', pointer: v.pointer, message: v.message,...(v.capacityExceeded?{capacityExceeded:true}:{}) })) : [])];
-  return {projection_unknowns:raw.projection_unknowns as string[],recomposition_requested:raw.recomposition_requested===true,recomposition:raw.recomposition,recomposition_problem:typeof raw.recomposition_problem==='string'?raw.recomposition_problem:undefined,...(isRecord(raw.recomposition_waiting)?{recomposition_waiting:raw.recomposition_waiting}:{}),...(isRecord(raw.recomposition_late)?{recomposition_late:raw.recomposition_late}:{}),bed_services:raw.bed_services,manifest_sha256:typeof raw.manifest_sha256==='string'?raw.manifest_sha256:undefined,criteria_review:raw.criteria_review, expected_nodes:raw.expected_nodes,command_catalog:opened(raw.command_catalog),command_identities:raw.command_identities,problems, criteria: Array.isArray(raw.criteria) ? raw.criteria as FrozenItemCriterion[] : [], case_texts: Array.isArray(raw.case_texts) ? raw.case_texts.filter((v): v is string => typeof v === 'string') : [], item: typeof raw.item === 'string' ? raw.item : '', location: typeof raw.location === 'string' ? raw.location : null, data: raw.data, contract: contract.ok ? contract.contract : null, profile: profile?.ok ? profile.profile : null, beds: manifest.ok ? manifest.beds : [], leases: Array.isArray(raw.leases) ? raw.leases as LeaseRow[] : [], now: typeof raw.now === 'string' ? raw.now : new Date(0).toISOString() };
+  return {projection_unknowns:raw.projection_unknowns as string[],recomposition_requested:raw.recomposition_requested===true,recomposition:raw.recomposition,recomposition_problem:typeof raw.recomposition_problem==='string'?raw.recomposition_problem:undefined,...(isRecord(raw.recomposition_waiting)?{recomposition_waiting:raw.recomposition_waiting}:{}),...(isRecord(raw.recomposition_late)?{recomposition_late:raw.recomposition_late}:{}),bed_services:raw.bed_services,manifest_sha256:typeof raw.manifest_sha256==='string'?raw.manifest_sha256:undefined,criteria_review:raw.criteria_review, expected_nodes:raw.expected_nodes,command_catalog:opened(raw.command_catalog),command_identities:raw.command_identities,execution_context:raw.execution_context,problems, criteria: Array.isArray(raw.criteria) ? raw.criteria as FrozenItemCriterion[] : [], case_texts: Array.isArray(raw.case_texts) ? raw.case_texts.filter((v): v is string => typeof v === 'string') : [], item: typeof raw.item === 'string' ? raw.item : '', location: typeof raw.location === 'string' ? raw.location : null, data: raw.data, contract: contract.ok ? contract.contract : null, profile: profile?.ok ? profile.profile : null, beds: manifest.ok ? manifest.beds : [], leases: Array.isArray(raw.leases) ? raw.leases as LeaseRow[] : [], now: typeof raw.now === 'string' ? raw.now : new Date(0).toISOString() };
 }
 const TIER = 'blocking' as const;
 function support(s: CheckSubject, statement: string, data?: Record<string, unknown>): Outcome { return { verdict: 'pass', statement: statement + markers(s.profile?.synthetic === true, s.contract ?? undefined), grounds: s.location ? [s.location] : [], tier: TIER, item: s.item, ...(data ? { data } : {}) }; }
@@ -82,7 +86,7 @@ function typedPrerequisites(s: CheckSubject, slots: PlanSlots, covered?: RunnerC
   // Model identity proposals belong to commands_known, not shared contract prerequisites.
   const plan=withoutModelIdentities(slots);
   const localCovered = covered ?? [];
-  const gaps = typedAuthorityGaps(s.contract!, s.profile!, plan,s.command_identities,s.command_catalog,s.case_texts,s.manifest_sha256,s.bed_services,localCovered);
+  const gaps = typedAuthorityGaps(s.contract!, s.profile!, plan,s.command_identities,s.command_catalog,s.case_texts,s.manifest_sha256,s.bed_services,localCovered,requiredContext(s.execution_context,s.recomposition,s.profile?.execution_contexts,plan.steps,{profile:s.profile!,bedServices:s.bed_services,executionRequirements:plan.execution_requirements}));
   if (!gaps.length) return null;
   const cleanup = s.contract!.cleanup;
   const cleanupText = runnerCleanupText(s.contract!, localCovered);
@@ -128,6 +132,7 @@ export function checkContractShape(input: unknown): Outcome[] {
   const read = slotsOf(s); if (read.errors) return read.errors;
   const covered: RunnerCovered[] = [];
   const unverified = typedPrerequisites(s, read.slots, covered); if (unverified) return unverified;
+  const catalogLexer = readCommandPolicy(isRecord(s.command_catalog) ? s.command_catalog.policy : undefined)?.lexer;
   const out: Outcome[] = [];
   for (const [i, step] of read.slots.steps.entries()) {
     const at = `/data/steps/${i}`; const beforeStep=out.length;
@@ -143,7 +148,7 @@ export function checkContractShape(input: unknown): Outcome[] {
       if (!Object.hasOwn(allowed.parameters, v.name)) { out.push(refute(s, 'param_unassigned', `参数 ${v.name} 在已开放组合中没有角色；去掉该参数或换用配置已开放的组合。集成者补角色后重新发布、新建运行`, v.pointer)); continue; }
       if ((role === 'device_cli' || role === 'host_shell' || role === 'device_readonly_shell') && typeof v.value !== 'string') { out.push(refute(s, 'param_value', '命令角色必须是单行文字', v.pointer)); continue; }
       if (role === 'wait' && (v.pointer.includes('/keywords/') && Object.values(allowed.parameters).every((role) => role === 'wait') || !/^[0-9]+$/.test(String(v.value)) || !Number.isSafeInteger(Number(v.value)) || Number(v.value) < 1 || s.profile!.max_wait_seconds === null || Number(v.value) > s.profile!.max_wait_seconds)) out.push(refute(s, 'wait_value', '等待值必须是配置上限内的正整数 ASCII 秒数；改为明确时长', v.pointer));
-      if ((role === 'device_cli' || role === 'host_shell' || role === 'device_readonly_shell') && !hasBalancedCommandText(String(v.value)) && !bound.problems.some((problem) => problem.code === 'param_value' && problem.pointer === v.pointer)) out.push(refute(s, 'param_value', '声明为命令的值须符合原文 POSIX 子集：引号成对且不能以反斜杠结尾；不正规化字形', v.pointer));
+      if ((role === 'device_cli' || role === 'host_shell' || role === 'device_readonly_shell') && !hasBalancedCommandText(String(v.value), role === 'device_cli' ? catalogLexer : undefined) && !bound.problems.some((problem) => problem.code === 'param_value' && problem.pointer === v.pointer)) out.push(refute(s, 'param_value', '声明为命令的值须符合原文 POSIX 子集：引号成对且不能以反斜杠结尾；不正规化字形', v.pointer));
       if (role === 'device_readonly_shell') {
         const roProblem = readonlyLinuxProblem(String(v.value));
         if (roProblem) out.push(refute(s, 'param_value', roProblem, v.pointer));
@@ -164,6 +169,7 @@ export function checkAddresses(input: unknown): Outcome[] {
   const out:Outcome[]=[];
   const uses=typedAddressUses(s.contract!,s.profile!,slots,s.command_catalog);
   const sourceIdentities=Array.isArray(s.command_identities)?s.command_identities:[];
+  const catalogLexer=readCommandPolicy(isRecord(s.command_catalog)?s.command_catalog.policy:undefined)?.lexer;
   // The author's own addresses (decision 115, as SyntheticReference): parsed from the case's command lines by the locked tree.
   const authoredTexts=authoredAddressTexts(s.command_catalog,Array.isArray(s.case_texts)?s.case_texts as string[]:[]);
   const authored=new Set(authoredTexts.keys());
@@ -173,10 +179,10 @@ export function checkAddresses(input: unknown): Outcome[] {
   const authorWrote=(value:string):boolean=>{const key=addressKey(value);return key!==null&&(authored.has(key)||written.has(key));};
   // Decision 228: an author's address the recomposition licensed for rebinding may be replaced too, wherever the command carries it.
   const licensedTexts=licensedAddressTexts(isRecord(s.recomposition)&&isRecord(s.recomposition.record)?s.recomposition.record:s.recomposition,Array.isArray(s.case_texts)?s.case_texts as string[]:[]);
-  const sourceValues=new Set([...sourceIdentities.flatMap(raw=>{const i=identityOf(raw);return i?i.parameters.flatMap(p=>p.parsed.kind==='address'&&(p.parsed.value.kind==='ipv4'||p.parsed.value.kind==='ipv6')?[addressKey(p.parsed.value.value)]:[]):[];}),...authored,...licensedTexts.keys()]);
+  const sourceValues=new Set([...sourceIdentities.flatMap(raw=>{const i=identityOf(raw,catalogLexer);return i?i.parameters.flatMap(p=>p.parsed.kind==='address'&&(p.parsed.value.kind==='ipv4'||p.parsed.value.kind==='ipv6')?[addressKey(p.parsed.value.value)]:[]):[];}),...authored,...licensedTexts.keys()]);
   const allowedSources=():string[]=>{
     const texts=new Map<string,string>();
-    for(const raw of sourceIdentities){const i=identityOf(raw);if(i)for(const p of i.parameters)if(p.parsed.kind==='address'&&(p.parsed.value.kind==='ipv4'||p.parsed.value.kind==='ipv6')){const written=String(p.parsed.value.value),key=addressKey(written);if(key&&!texts.has(key))texts.set(key,written);}}
+    for(const raw of sourceIdentities){const i=identityOf(raw,catalogLexer);if(i)for(const p of i.parameters)if(p.parsed.kind==='address'&&(p.parsed.value.kind==='ipv4'||p.parsed.value.kind==='ipv6')){const written=String(p.parsed.value.value),key=addressKey(written);if(key&&!texts.has(key))texts.set(key,written);}}
     for(const [key,written] of authoredTexts)if(!texts.has(key))texts.set(key,written);
     for(const [key,written] of licensedTexts)if(!texts.has(key))texts.set(key,written);
     return [...texts.values()];
@@ -223,6 +229,65 @@ export function checkAddresses(input: unknown): Outcome[] {
       }
     }
   }
+  const extractStepIps = (step: { args: unknown[]; keywords?: Record<string, unknown> }): Array<{ ip: string; key: string; pointerSuffix: string }> => {
+    const found: Array<{ ip: string; key: string; pointerSuffix: string }> = [];
+    const scanText = (text: string, suffix: string) => {
+      for (const m of text.matchAll(/(?<![0-9.])\d{1,3}(?:\.\d{1,3}){3}(?![0-9.])/g)) {
+        const key = addressKey(m[0]);
+        if (key) found.push({ ip: m[0], key, pointerSuffix: suffix });
+      }
+      for (const m of text.matchAll(/\[([0-9a-fA-F:.]+)\]/g)) {
+        const key = addressKey(m[1]!);
+        if (key) found.push({ ip: m[1]!, key, pointerSuffix: suffix });
+      }
+    };
+    step.args.forEach((v, idx) => { if (typeof v === 'string' && v) scanText(v, `args/${idx}`); });
+    for (const [k, v] of Object.entries(step.keywords ?? {})) if (typeof v === 'string' && v) scanText(v, `keywords/${k}`);
+    return found;
+  };
+  const bedServiceRows = Array.isArray(s.bed_services) ? s.bed_services.filter(isRecord) : [];
+  const seatDeviceOf = (object: string): string | undefined => s.profile!.seats.find((seat) => seat.object === object)?.device;
+  for (const req of slots.execution_requirements ?? []) {
+    const step = slots.steps[req.after - 1];
+    if (!step || step.input_register) continue;
+    const rule = observationFor(s.profile!, step, req.criterion);
+    if (!rule?.resource || rule.equals?.nat_readback_matches === true) continue;
+    const svc = bedServiceRows.find((row) => row.name === rule.resource);
+    if (!svc || svc.proto === 'local') continue;
+    const allowedMap = new Map<string, string>();
+    const rawTargets = [
+      ...(typeof svc.ip === 'string' ? [svc.ip] : []),
+      ...(Array.isArray(svc.target_addresses) ? svc.target_addresses.filter((v): v is string => typeof v === 'string') : []),
+    ];
+    for (const addr of rawTargets) {
+      const k = addressKey(addr);
+      if (k && !allowedMap.has(k)) allowedMap.set(k, addr);
+    }
+    if (!allowedMap.size) continue;
+    const stepPtr = blockMeta(slots) && step.origin ? '/data' + step.origin : `/data/steps/${req.after - 1}`;
+    const stepIps = extractStepIps(step);
+    for (const hit of stepIps) {
+      if (!allowedMap.has(hit.key) && !authorWrote(hit.ip)) {
+        out.push(refute(s, 'param_value', `位置 ${stepPtr}/${hit.pointerSuffix}：步骤绑定判据 ${req.criterion}（服务 ${String(svc.name)}），收到目标地址 ${hit.ip}，允许 ${[...allowedMap.values()].join('、')}`, `${stepPtr}/${hit.pointerSuffix}`));
+      }
+    }
+    if ((svc.provisioned_in_task === true || svc.temporary_tls_endpoint === true) && typeof svc.host === 'string') {
+      const configuredVips = new Map<string, string>();
+      for (const prev of slots.steps.slice(0, req.after - 1)) {
+        if (prev.cleanup || seatDeviceOf(prev.object) !== svc.host) continue;
+        for (const hit of extractStepIps(prev)) {
+          if (allowedMap.has(hit.key) && !configuredVips.has(hit.key)) configuredVips.set(hit.key, hit.ip);
+        }
+      }
+      if (configuredVips.size > 0) {
+        for (const hit of stepIps) {
+          if (allowedMap.has(hit.key) && !configuredVips.has(hit.key)) {
+            out.push(refute(s, 'param_value', `位置 ${stepPtr}/${hit.pointerSuffix}：应答主机 ${svc.host} 前置步骤已配置地址 ${[...configuredVips.values()].join('、')}，但请求收到 ${hit.ip}，允许 ${[...configuredVips.values()].join('、')}`, `${stepPtr}/${hit.pointerSuffix}`));
+          }
+        }
+      }
+    }
+  }
   const disclosed=kept.length?`；作者在步骤或预期结果里写的 ${kept.length} 个地址不在本环境可达范围里，照原值保留（同 SyntheticReference：只拒计划自己编的地址，作者写的写入披露），测试执行时可能连不通：${kept.join('、')}`:'';
   return out.length?out:[support(s,uses.length+' 个声明地址/掩码/前缀位置已按类型、用途和冻结范围检查；普通文字不扫描'+disclosed+(slots.steps.some(cellInput)?'；单格回填位置的实际值在测试执行时取得':''),{typed_positions:uses,replacements:slots.replacements,author_kept:kept})];
 }
@@ -247,7 +312,20 @@ export function checkExpectedSources(input: unknown): Outcome[] {
   const read = slotsOf(s); if (read.errors) return read.errors;
   const unverified = typedPrerequisites(s, read.slots); if (unverified) return unverified;
   const slots = read.slots; const out: Outcome[] = [];
-  if(blockMeta(slots)){const echoed=assertionsInCommand(s,slots);const judged=checkBlockExpected(slots,s.expected_nodes,s.criteria_review,s.item);return echoed.length?[...echoed,...judged.filter(o=>o.verdict!=='pass')]:judged;}
+  if (slots.execution_requirements) {
+    if (!coversOriginals(slots, s.profile!, s.expected_nodes,s.bed_services)) return [refute(s, 'expect_without_source', '执行要求未逐项绑定原始期望、已认证判据和受管步骤', '/data/execution_requirements')];
+    return [support(s, '原始期望与已登记的观察判据逐项对应，执行结果尚未核对', { execution_requirements: slots.execution_requirements })];
+  }
+  if (blockMeta(slots)) {
+    const echoed = assertionsInCommand(s, slots);
+    let configured: ReturnType<typeof configuredExpectedSources> | undefined;
+    const undone = () => {
+      configured ??= configuredExpectedSources(s.contract!, s.profile!, slots, s.command_catalog);
+      return configured.problems.length ? [] : configured.sources;
+    };
+    const judged = checkBlockExpected(slots, s.expected_nodes, s.criteria_review, s.item, undone);
+    return echoed.length ? [...echoed, ...judged.filter(o => o.verdict !== 'pass')] : judged;
+  }
   if (!slots.expects.length) return [refute(s, 'expect_without_source', '至少一条预期结果必须带逐字来源并指明它判断的步骤', '/data/expects')];
   const byCriterion: Array<{ at: number; criterion: FrozenItemCriterion }> = [];
   const configured:Array<{at:number;source:ReturnType<typeof configuredExpectedSources>['sources'][number]}>=[];
@@ -297,7 +375,8 @@ export function checkExpectedSources(input: unknown): Outcome[] {
     }
     }
     const step = slots.steps[expect.after - 1]; const allowed = step ? allowedCall(s.profile!, step.object, step.method) : null;
-    if (!allowed || !Object.values(allowed.parameters).some((role) => role === 'device_cli' || role === 'host_shell' || role === 'device_readonly_shell')) out.push(refute(s, 'expect_after', 'after 必须指向设备命令行或主机 shell 步骤，不能指向等待或断言步骤', `${pointer}/after`));
+    const rawOutput = step && Array.isArray(runtimeBlocks(s.contract!)?.output_methods) && runtimeBlocks(s.contract!)!.output_methods.some((row: unknown) => isRecord(row) && row.object === step.object && row.method === step.method && row.output === 'raw_text');
+    if (!allowed || (!rawOutput && !Object.values(allowed.parameters).some((role) => role === 'device_cli' || role === 'host_shell' || role === 'device_readonly_shell'))) out.push(refute(s, 'expect_after', 'after 必须指向设备命令行、主机 shell 或已声明原文输出方法步骤，不能指向等待或断言步骤', `${pointer}/after`));
   }
   out.push(...assertionsInCommand(s, slots));
   if (out.length) return out;
@@ -317,7 +396,8 @@ export function checkCommandsKnown(input:unknown):Outcome[]{
  const s=subjectOf(input),missing=prerequisites(s);if(missing)return missing;const read=slotsOf(s);if(read.errors)return read.errors;
  const covered:RunnerCovered[]=[];
  const gaps=typedPrerequisites(s,read.slots,covered);if(gaps)return gaps;
- const resolved=planCommands(s.contract!,s.profile!,read.slots,s.command_catalog);
+ const context = requiredContext(s.execution_context,s.recomposition,s.profile?.execution_contexts,read.slots.steps,{profile:s.profile!,bedServices:s.bed_services,executionRequirements:read.slots.execution_requirements});
+ const resolved=planCommands(s.contract!,s.profile!,read.slots,s.command_catalog,context);
  const declarations=resolved.problems.filter(problem=>problem.pointer==='/command_identities');
  if(declarations.length)return declarations.map(problem=>refute(s,'slots_invalid',problem.message+'；删除可选 command_identities，由 Hub 从 steps 解析；或按 Hub 回执修正声明','/data/command_identities'));
  const rows=planProblems(lineProfile(s.command_catalog,resolved.byLine));
@@ -325,7 +405,7 @@ export function checkCommandsKnown(input:unknown):Outcome[]{
   const sent=deviceCommandLines(s.contract!,s.profile!,read.slots,resolved.answers),where=sent.find(row=>row.line===rows[0].b[0]);
   return [refute(s,'combination_forbidden',`${rows.map(planConflictText).join('；')}。${PLAN_CONFLICT_FIX}`,'/data'+(where?blockPointer(read.slots,where.pointer):'/steps'),{conflicts:rows})];
  }
- return [support(s,resolved.templates.length?'设备命令的静态部分与单格回填位置已按锁定目录检查；单格实际值在测试执行时取得':'所有设备命令均由锁定目录完整解析，已核用例声明（如有）、类型与效果授权',{command_identities:resolved.identities,...(resolved.templates.length?{command_templates:resolved.templates}:{}),command_catalog:resolved.catalog})];
+ return [support(s,resolved.templates.length?'设备命令的静态部分与单格回填位置已按锁定目录检查；单格实际值在测试执行时取得':'所有设备命令均由锁定目录完整解析，已核用例声明（如有）、类型与效果授权',{command_identities:resolved.identities,...(resolved.templates.length?{command_templates:resolved.templates}:{}),command_catalog:resolved.catalog,...(context ? {execution_context: context} : {})})];
 }
 function briefOf(s: CheckSubject): { brief: FidelityBrief | null; plan: Record<string, unknown>; fidelity: unknown } {
   const frozen = isRecord(s.recomposition) && isRecord(s.recomposition.record) ? s.recomposition.record : s.recomposition;

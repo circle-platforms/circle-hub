@@ -1,5 +1,17 @@
 # automation-platform
 
+1.3.1 在预检正文保留已核对的地址候选、登记范围内的残留扫描、清单匹配和运行器来源。原件引用按摘要合并。缺读数时不列入 `verified_bed_checks`，也不会从调用者的补充说明中提取已核对项目。其他问题仍可阻止整套环境放行。
+
+1.3.0 在成员持有同一份整套预订时，按清单和有效租约从每个被测网段取一个未占用候选。候选只代表预订系统可分配，未探测网段上未登记的使用者。清单摘要、资源键、被测设备与执行器座位需一一对应。预检按执行器登记的版本、接口、来源和身份绑定核对网关读数，并对每台被测设备逐项读已登记的残留表。未声明、读取不完整或工具未标为只读时不推断干净。服务与运行器读数来自同一次租约，原件引用见 `reading_references`。预检不执行清理，引用不能用于批准清理。
+
+1.2.2 在网关取得完整响应且摘要与来源声明一致时，把设备在本机文件读取中明确拒绝的协议列在预检回复中。设备、服务绑定、回显摘要不符或读取被截断时保留未知。一次设备拒绝不改变其他服务的独立读数，也不说明文件是否存在。
+
+1.2.1 通过 MCP 握手报告随组件安装的包名与版本。派发前环境预检在正文里列出网关本次核对过的服务。读取结果含设备、协议和适用的认证、文件证据，供模型引用的部分按原件合并。只有网关读取到、与登记相符的服务能出现在 `verified_services`。成员补充的检查项与设备用例结果不进入这份列表。
+
+1.2.0 在环境列表和匹配结果中列出已登记的服务、对应设备、文件和是否需要认证。登记信息不证明服务当前可用。验证程序可按租约只读核对服务。核对项包括协议响应、认证结果和文件长度与摘要。设备本机文件用 `local` 和端口 0，不能拿跳板机上的同名文件证明设备能读到。设备声明的协议列表、服务端的响应和用例的执行结果分别保留。
+
+With a requested `target_build`, `bed/match` and `bed/acquire` check every dispatch target in the registered inventory. A single matching device cannot qualify a mixed bed, even for a held booking or a partial case selection. The optional per-bed `build_checks` in the match answer lists the device, registered build and whether it matches. A missing value has `matched: null` and prevents selection. Auxiliary hosts do not participate. Use the read-only checks to distinguish a registration from an actual device observation.
+
 Generic 5th platform (`system@1` system pack + Streamable HTTP MCP Server) for managing test beds (`06-1`, `09-2`, `09-4`, `11-2`, `11-3`, `11-4`, `13-2`, `14-1`–`14-3`, `09-3` collaboration).
 
 - **Home (C01)**: `resource` (`system`)
@@ -79,3 +91,11 @@ The owner's rule of 2026-12-04, after a member's compile of four hours was refus
 node packs/system/automation-platform/api.ts check
 node --test packs/system/automation-platform/*.test.ts
 ```
+
+## Service registration and availability
+
+A member can register named services on the interfaces of the environment. Each service has a unique name, an application protocol, a host device, an interface IP, a transport and a port. The optional `auth_ref` identifies an executor-local credential. A file has a path, a byte count and the SHA-256 of the whole file. The component passes the declaration to the booking inventory. The runtime profile contains no credential values.
+
+`bed/match` and individual case requirements match a service name, application and optional file digest. `test-bed` includes the host in the booking when `need.services` names the service. A match describes the registration. The pre-dispatch check needs an executor reading for that service, including authentication and the whole file where applicable. The hosted component has no live reader yet. Its finding stays unknown and blocks readiness. A member's JSON cannot supply a reading function.
+
+命名服务登记区分传输协议、应用协议和执行器本地认证引用。文件登记含路径、长度和 SHA-256。匹配和预订只核对声明，派发还需要执行器提供本次读取的证据。缺少服务读数、认证结果或文件校验时不能据此认定环境就绪。测试环境的占用、租约、授权条件不变。

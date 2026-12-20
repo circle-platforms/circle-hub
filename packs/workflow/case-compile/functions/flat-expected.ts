@@ -10,6 +10,6 @@ export function configuredExpectedSources(contract:RuntimeContract,profile:Runti
  if(resolved.problems.length)return {sources:[],problems:resolved.problems};
  const operations=deviceCommandLines(contract,profile,slots,resolved.answers).map(operation=>({...operation,cleanup:slots.steps[Number(operation.pointer.split('/')[2])].cleanup===true}));
  const sources:UndoneConfiguration[]=[];
- const problems=commandObligations(operations,slots,catalog,[],contract.cleanup,undefined,sources);
+ const problems=commandObligations(operations,slots,catalog,[],contract.cleanup,undefined,sources,contract.cellOutputType);
  return {sources,problems};
 }

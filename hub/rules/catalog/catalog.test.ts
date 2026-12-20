@@ -321,11 +321,14 @@ describe('catalog view', () => {
 
   it('overloads given as separate entries of one head become one entry', () => {
     const view = createCatalogView([
-      { words: ['x', 'set'], signatures: [{ params: [p('a', 'int')] }], reference: `tree:${ROOT}/x/set` },
-      { words: ['X', 'SET'], signatures: [{ params: [p('a', 'ipv4')] }], reference: `tree:${ROOT}/x/set` },
+      { words: ['x', 'set'], signatures: [{ params: [p('a', 'int')] }], reference: `tree:${ROOT}/x/set`, section_paths: [['租户管理', '运行模式'], ['cafe\u0301']] },
+      { words: ['X', 'SET'], signatures: [{ params: [p('a', 'ipv4')] }], reference: `tree:${ROOT}/x/set`, section_paths: [['café'], ['基础配置']] },
+      { words: ['x', 'empty'], signatures: [], reference: `tree:${ROOT}/x/empty`, section_paths: [] },
     ]);
-    assert.equal(view.size, 1);
+    assert.equal(view.size, 2);
     assert.equal(view.get(['x', 'set'])?.signatures.length, 2);
+    assert.deepEqual(view.get(['x', 'set'])?.section_paths, [['café'], ['基础配置'], ['租户管理', '运行模式']]);
+    assert.equal(Object.hasOwn(view.get(['x', 'empty'])!, 'section_paths'), false);
   });
 
   it('rejects entries that are not catalog-entry@1', () => {

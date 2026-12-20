@@ -234,6 +234,18 @@
     "summary": {
       "description": "Descriptive text; descriptive content is excluded when an impact view compares catalog members by syntax",
       "type": "string"
+    },
+    "section_paths": {
+      "description": "Documentation section paths attached to the node in the locked knowledge tree; excluded when an impact view compares catalog members by syntax",
+      "type": "array",
+      "items": {
+        "minItems": 1,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
     }
   },
   "required": [

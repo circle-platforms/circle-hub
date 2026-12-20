@@ -1,4 +1,5 @@
 import {pathSegments} from './generated/skills/command-tools/command-check/command-policy.ts';
+import {commandTokens,type CommandLexer} from './generated/skills/command-tools/command-check/grammar.ts';
 // runtime-contract@2 declarations are policy inputs, never inferences from names or prose.
 import {schema} from './schema.ts';
 import TYPE from '../tables/declared-type.schema.json' with {type:'json'};
@@ -15,12 +16,12 @@ export interface HostProgram {program:string;addressPrefix?:string}
 export interface Effect {id:string;source:string;roles:string[];budget:number;commands?:CommandIdentity[];command_scope?:string[];allowed_literals:string[];allowed_programs?:HostProgram[];command_roles:Array<{signature:string;position:number;role:string}>}
 export interface Authority {source:string;parameters:Record<string,{type:ValueType;role:string}>;roles:Record<string,RoleDeclaration>;effects:Effect[]}
 const ground=(name:string,value:unknown):value is string=>Role.safeParse({name,declaration:value}).success;
-export function identityOf(value:unknown):CommandIdentity|null {
+export function identityOf(value:unknown,lexer?:CommandLexer):CommandIdentity|null {
  const read=Identity.safeParse(value);if(!read.success)return null;
  const identity=read.data as CommandIdentity;
  const root=identity.signature.startsWith('src:')?identity.signature.slice(4).split('/')[0]:identity.signature.startsWith('tree:')?identity.signature.slice(5).split('/')[0]:null;
  if(root!==identity.tree_root||new Set(identity.parameters.map(p=>p.position)).size!==identity.parameters.length)return null;
- for(const p of identity.parameters){const decoded=argumentValue(p.raw);if(decoded===null)return null;const parsed=p.parsed;
+ for(const p of identity.parameters){const decoded=argumentValue(p.raw,lexer);if(decoded===null)return null;const parsed=p.parsed;
   if(parsed.kind==='address'){if(String(parsed.value.value)!==decoded)return null;}
   else if(parsed.kind==='int'||parsed.kind==='number'){if(!/^-?[0-9]+$/.test(decoded)||Number(decoded)!==parsed.value)return null;}
   else if(parsed.kind==='boolean'){if(decoded!==(parsed.value?'true':'false'))return null;}
@@ -29,8 +30,9 @@ export function identityOf(value:unknown):CommandIdentity|null {
  return identity;
 }
 /** One complete argument of the declared SP/HT, quote/backslash grammar. */
-function argumentValue(raw:string):string|null {
+function argumentValue(raw:string,lexer?:CommandLexer):string|null {
  if(!raw.length||/[\r\n\u0000]/.test(raw))return null;
+ if(lexer){const tokens=commandTokens(raw,lexer);return tokens?.length===1&&tokens[0].raw===raw?tokens[0].value:null;}
  if(raw[0]!=="'"&&raw[0]!=='"')return /[ \t]/.test(raw)?null:raw;
  const quote=raw[0];let value='';for(let at=1;at<raw.length;at++){const c=raw[at];if(c===quote)return at===raw.length-1?value:null;if(c==='\\'){if(raw[at+1]!==quote&&raw[at+1]!=='\\')return null;value+=raw[++at];}else value+=c;}return null;
 }
@@ -54,7 +56,7 @@ export function readAuthority(contract:Record<string,unknown>,entry:Record<strin
  }
  const effects:Record<string,Effect>={};for(const [id,row]of Object.entries(contract.effects)){if(!isRecord(row)||!ground(id,row.source)||!Array.isArray(row.roles)||row.roles.some(r=>typeof r!=='string'||!roles[r])||!Number.isSafeInteger(row.budget)||Number(row.budget)<0)return null;
   if(row.commands!==undefined&&!Array.isArray(row.commands))return null;
-  const commands=Array.isArray(row.commands)?row.commands.map(identityOf):undefined;if(commands?.some(i=>i===null))return null;
+  const commands=Array.isArray(row.commands)?row.commands.map(item=>identityOf(item)):undefined;if(commands?.some(i=>i===null))return null;
   const command_scope=row.command_scope;if(command_scope!==undefined&&(!Array.isArray(command_scope)||command_scope.some(path=>!pathSegments(path))||new Set(command_scope).size!==command_scope.length))return null;
   const allowed_literals=row.allowed_literals??[];if(!Array.isArray(allowed_literals)||allowed_literals.some(v=>typeof v!=='string'))return null;
   const allowed_programs=row.allowed_programs;if(allowed_programs!==undefined&&(!Array.isArray(allowed_programs)||allowed_programs.some(v=>!isRecord(v)||Object.keys(v).some(key=>key!=='program'&&key!=='address_prefix')||typeof v.program!=='string'||!/^[a-z][a-z0-9._-]*$/.test(v.program)||v.address_prefix!==undefined&&(typeof v.address_prefix!=='string'||!v.address_prefix.length))))return null;
