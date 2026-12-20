@@ -397,12 +397,14 @@ const runIndex = (c: CaseState) => c.run_index ?? c.plan.index;
 function stop(c: CaseState, reason: string) { c.stage = 'stopped'; c.stopped = reason.slice(0, NOTE_CHARS); delete c.pending; }
 const gateError = (run: ToolRun) => (run.code !== 0 ? parsePlumbGateError(run.stderr) : null);
 const gateText = (run: ToolRun) => { const err = gateError(run); return (err ? err.message : words(run)).slice(0, NOTE_CHARS); };
-// Structured gate errors (plumb-gate-error@1) and SYSEXITS distinguish outages from refusals without matching prose.
+// A gate says an outage in a structured error (plumb-gate-error@1) and the tools of this pack in their exit class (SYSEXITS). submit-records of the recomposition pack exits 1
+// for every failure: its failure line, the first thing on its standard error, is the only place that says the Hub is down. A report, a plan or a case title that says
+// the same words is no outage of a service, and the same holds for a refusal that quotes them.
 export const unavailable = (run: ToolRun) => {
   if (run.code === 0) return false;
   const err = gateError(run);
   if (err) return err.code === 'temporarily_unavailable';
-  return run.code === SYSEXITS.EX_UNAVAILABLE;
+  return run.code === SYSEXITS.EX_UNAVAILABLE || /^暂时不可用：/u.test(run.stderr.trim());
 };
 function wait(c: CaseState, reason: string): null { c.pending = reason.slice(0, NOTE_CHARS); return null; }
 const sha256File = async (path: string) => createHash('sha256').update(await readFile(path)).digest('hex');

@@ -110,7 +110,7 @@ test('resume lists the task of every running case, the one a gate just dispatche
   assert.equal(again.actions[0]!.description, '派发提示 write 990000000000001000');
   assert.equal(again.all_done, false);
   state.cases[2]!.pending = '合成：Hub 暂时收不到';
-  const withWaiting = await resume(state, gates(tools(() => gateErr('temporarily_unavailable', '暂时不可用：合成')).run));
+  const withWaiting = await resume(state, gates(tools(() => bad('暂时不可用：合成')).run));
   assert.ok(!withWaiting.actions.some((a) => a.label === '重组 02'));
   assert.deepEqual(withWaiting.waiting?.map((w) => w.label), ['重组 02']);
   delete state.cases[2]!.pending;
@@ -337,6 +337,22 @@ test('when submit-records does not get the record to the Hub its own words go to
   await next(state, '重组 00', gates(t.run));
   const note = t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts').at(-1)!.args;
   assert.match(note[note.indexOf('--note') + 1]!, /submit-records did not submit: 参数无效：--records 目录下的 07\.json/);
+});
+
+test('when the Hub is down at the hand-in of a recomposition record the case waits, costs no attempt, and goes on when the Hub answers again', async () => {
+  await world(1);
+  // submit-records reports every failure with exit 1: an outage shows only in the category word the formatter writes first.
+  let down = true;
+  const t = tools((tool) => tool === 'submit-records.ts' ? (down ? bad('暂时不可用：Hub 暂时不可用（HTTP 503）。稍后重试同一请求。') : accepted('n/r00')) : undefined);
+  const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
+  const c = state.cases[0]!;
+  c.stage = 'recomposing'; c.attempts.recompose = 1;
+  await writeFile(join('records', '00.json'), '{}');
+  const waiting = await next(state, '重组 00', gates(t.run));
+  assert.deepEqual([waiting.actions.length, waiting.waiting?.map((w) => w.label), c.attempts.recompose, c.stage], [0, ['重组 00'], 1, 'recomposing']);
+  down = false;
+  const back = await resume(state, gates(t.run));
+  assert.deepEqual([back.actions.map((a) => a.label), c.attempts.recompose, c.pending], [['编写 00'], 1, undefined]);
 });
 
 test('retry starts a stopped case again with the user\'s decision in every later task, and refuses a case that is not stopped', async () => {
@@ -1639,8 +1655,8 @@ test('the words 暂时不可用 inside a tool\'s report, a refusal or a case tit
     const quoted = await next(state, '编写 00', g(t.run));
     assert.deepEqual([quoted.actions.map((a) => a.label), c.attempts.write, c.pending, c.jev_unanswered, woken()], [['编写 00'], 3, undefined, undefined, 0], judge);
 
-    // The tool's own structured failure is an outage: the case waits, and Plumb is woken where Plumb is the judge.
-    said = gateErr('temporarily_unavailable', '暂时不可用：服务这会儿答不了');
+    // The tool's own failure line is an outage: the case waits, and Plumb is woken where Plumb is the judge.
+    said = bad('暂时不可用：服务这会儿答不了');
     c.stage = 'writing';
     const outage = await next(state, '编写 00', g(t.run));
     assert.deepEqual([outage.actions.length, outage.waiting?.map((w) => w.label), c.attempts.write, c.jev_unanswered, woken()], [0, ['编写 00'], 3, judge === 'jev' ? 1 : undefined, judge === 'jev' ? 0 : 1], judge);
