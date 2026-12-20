@@ -29,6 +29,20 @@ test('the mirror prefix has the length of the recorded one and maps whole direct
     s.close();
   }
 });
+test('a quote the guard cut inside the private prefix comes back as the same start of the recorded prefix, and nothing else is touched', () => {
+  const s = scratch();
+  try {
+    const from = prefixFor(s.dir);
+    const mirror = createMirror(from, s.dir);
+    const shown = `ran '${mirror.to.slice(0, 20)}…" and ${mirror.to}/x and '${mirror.to.slice(0, 3)}…`;
+    assert.equal(fromMirror(shown, mirror), `ran '${from.slice(0, 20)}…" and ${from}/x and '${from.slice(0, 3)}…`);
+    for (const untouched of [`x${mirror.to.slice(0, 20)}…`, `'${mirror.to.slice(0, 20)} goes on`, `'${mirror.to.slice(0, 20)}x…`])
+      assert.equal(fromMirror(untouched, mirror), untouched);
+  }
+  finally {
+    s.close();
+  }
+});
 test('a recorded prefix without room for random characters, or with unplain characters, is refused', () => {
   const s = scratch();
   try {

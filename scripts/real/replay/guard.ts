@@ -53,7 +53,25 @@ export function toMirror<T>(value: T, mirror: Mirror): T {
   const walk = (item: unknown): unknown => typeof item === 'string' ? item.replace(pattern, () => mirror.to) : Array.isArray(item) ? item.map(walk) : item && typeof item === 'object' ? Object.fromEntries(Object.entries(item).map(([key, entry]) => [key, walk(entry)])) : item;
   return walk(value) as T;
 }
-export const fromMirror = (text: string, mirror: Mirror): string => text.split(mirror.to).join(mirror.from);
+/**
+ * The guard's words in the recorded form: the private prefix is the recorded one again. A guard that quotes a long command cuts
+ * it at a fixed length and ends the quote with "…"; where it cut inside the prefix the text shows the start of the private
+ * prefix, and the record shows the same start of the recorded one (both have the same length), so that start is mapped too.
+ */
+export function fromMirror(text: string, mirror: Mirror): string {
+  const whole = text.split(mirror.to).join(mirror.from);
+  let result = '', at = 0;
+  for (let cut = whole.indexOf('…'); cut >= 0; cut = whole.indexOf('…', cut + 1)) {
+    let k = Math.min(mirror.to.length - 1, cut - at);
+    while (k > 0 && !(whole.startsWith(mirror.to.slice(0, k), cut - k) && !/[A-Za-z0-9._/-]/.test(whole[cut - k - 1] ?? ' ')))
+      k--;
+    if (k > 0) {
+      result += whole.slice(at, cut - k) + mirror.from.slice(0, k);
+      at = cut;
+    }
+  }
+  return result + whole.slice(at);
+}
 
 export interface SandboxOptions {
   files: Record<string, GuardFile>;
