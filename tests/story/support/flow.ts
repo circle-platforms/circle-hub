@@ -19,7 +19,7 @@ import { dirname, join } from 'node:path';
 import { sha256Hex } from '../../../hub/records/api.ts';
 import { goodData } from '../../../packs/workflow/case-compile/functions/test-support.ts';
 import { attachRecompositionFields } from '../../../packs/workflow/case-compile/testing/recompose-hub-helper.ts';
-import { GOOD_EXPECTED, GOOD_STEP, mindmapOf, type CaseSpec, type CompileBed, type Submission } from './compile.ts';
+import { GOOD_EXPECTED, GOOD_STEP, mindmapOf, waitUntil, type CaseSpec, type CompileBed, type Submission } from './compile.ts';
 
 /** A case that the devices fail: the one at `at` (from 0) of batch `batch` (from 1), in its first `rounds` device rounds of this launch. */
 export interface CasePlace { scope?: number; batch: number; at: number }
@@ -56,7 +56,7 @@ export interface FlowOptions {
   /** A workflow restart requested by the program uses the same arguments, unedited. */
   resumeArgs?: Record<string, unknown>;
   /** Refuse a real command before it runs in this scope, as when a client loses its connection. */
-  interrupt?: { scope: number; tool: string; command?: string };
+  interrupt?: { scope: number; tool: string; command?: string; afterDeviceSubmission?: boolean };
   /** Let a running agent finish only after another agent has ended. */
   hold?: { agent: string; untilEnd: string };
   /** An explicit stop by the user. */
@@ -232,6 +232,12 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
     chooseFailing();
     const interruption = options.interrupt;
     if (interruption && currentScope() === interruption.scope && command.includes('/tools/' + interruption.tool) && (!interruption.command || command.includes(interruption.command))) {
+      if (interruption.afterDeviceSubmission) {
+        // start_run creates the merge before the Hub's dispatch worker sends the workbook.
+        // Let that independent worker finish sending before losing the client's read of the returns.
+        const cases = schedule()?.scopes[interruption.scope - 1]?.cases ?? options.cases.map(one => one.autoid);
+        await waitUntil(() => sent().some(one => one.ids.some(id => cases.includes(id))), 'the current scope has reached the story gateway');
+      }
       commands.push({ label: opts.label ?? '', code: 70 });
       return { code: 70, output: 'Synthetic client interruption' };
     }

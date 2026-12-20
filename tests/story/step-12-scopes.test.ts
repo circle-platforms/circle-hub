@@ -95,7 +95,7 @@ test('S12 编译范围各自测试执行与失败分析，含反复失败和返�
 // the next one: b9cba5d692 and e4b1f50508. It also checks a different subsequent selection.
 test('S12 第二个编译范围等待设备输出时中断，恢复只读回传，先前的交付原件保留', { skip, timeout: 1_200_000 }, async () => {
   const ids = autoids(5), cases = standardCases(ids);
-  const first = await runCompileFlow(bed, { cases, width: 2, interrupt: { scope: 2, tool: 'download-returns.ts' } });
+  const first = await runCompileFlow(bed, { cases, width: 2, interrupt: { scope: 2, tool: 'download-returns.ts', afterDeviceSubmission: true } });
   assert.equal(first.result.status, 'stopped');
   const before = index(first);
   assert.equal(before.complete, false);
