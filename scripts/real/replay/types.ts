@@ -43,6 +43,8 @@ export interface ContextRow {
 export interface SessionRow {
   id: string;
   parent_id: string | null;
+  /** Circle's session title: the agent type, ': ', then the start of the prompt, for a session a task or a workflow agent started. Absent in captures made before it was kept. */
+  title?: string;
   workspace: string;
   head: string | null;
   created: number;
@@ -61,9 +63,28 @@ export interface Event {
   payloadRef: string;
   derivation: string;
 }
+/**
+ * Registered code of a missing fact the graph binder derives. A program decides on this code; the Chinese text beside
+ * it is for the reader. Gaps noted while capturing (an unlocated file, the missing request bytes) carry no code.
+ */
+export type GapKind =
+  | 'child_unbound'
+  | 'child_ambiguous'
+  | 'child_outlives_job'
+  | 'child_registry_conflict'
+  | 'task_result_text'
+  | 'hook_notice_unbound'
+  | 'background_start'
+  | 'background_notice'
+  | 'background_unfinished'
+  | 'offloaded_projection'
+  | 'summary_projection'
+  | 'attachments'
+  | 'interrupted';
 export interface Gap {
   fact: string;
   next: string;
+  kind?: GapKind;
   session?: string;
   event?: string;
   blocking?: boolean;
@@ -75,9 +96,25 @@ export interface ToolPair {
   result: RecordRow;
   message: Message;
   denied?: Message['hook'];
+  /** The child session of a `task` call. */
   child?: string;
+  /** The child sessions of a `workflow` call: its agents, bound by the window of its job or by the run folder. */
+  children?: string[];
   job?: string;
 }
+/** What a workflow run folder (run.json) registers: the session that started the run, its job and the session of each agent. */
+export interface WorkflowRunBinding {
+  run: string;
+  session: string;
+  job: string;
+  agents: { index: number; session: string }[];
+}
+export interface WorkflowRuns {
+  schema: 'circle-replay-workflow-runs@1';
+  runs: WorkflowRunBinding[];
+}
+/** Version of the rules that derive events and gaps from the recorded rows. A bundle made under another version is re-indexed, not read. */
+export const GRAPH_VERSION = 2;
 export interface Source {
   schema: 'circle-replay-source@1';
   root: string;
@@ -90,6 +127,10 @@ export interface Source {
   };
   home: string;
   workspaces: string[];
+  /** Version of the binding rules the indexes were derived with; absent in the bundles of the first version. */
+  graph?: number;
+  /** Set by `reindex`: the bundle it was derived from. */
+  reindexed?: { from: string; graph: number };
   indexHashes: Record<string, string>;
   rowsSha256: string;
   artifacts: {
@@ -107,6 +148,8 @@ export interface Bundle {
   gaps: Gap[];
   paths: Map<string, RecordRow[]>;
   pairs: Map<string, ToolPair>;
+  /** How the child sessions were bound: by a `task` call, by the window of a workflow job, by the run folder's registration. */
+  bound: { task: number; workflow: number; registered: number };
   counts: {
     sessions: number;
     messages: number;
@@ -140,6 +183,28 @@ export function requireFact(condition: unknown, message: string, detail: Record<
 export const deniedLine = 'Hook denied this call:';
 export const invalidArgumentsLine = ' was called with invalid arguments: ';
 export const refusedBeforeHook = (call: { name: string }, result: Message): boolean => result.status === 'error' && result.content.startsWith(call.name + invalidArgumentsLine);
+const BACKGROUND_START = /^In background: (j[1-9][0-9]*) · /;
+const BACKGROUND_START_LINE = /^In background: (j[1-9][0-9]*) · /gm;
+/**
+ * The job a call started. An `execute` with background set says so at the start of its result; a `workflow` call says
+ * it on a line of its own (Circle writes the run, the script and then that line). Undefined: the call started no job.
+ * `unclear`: it did, but its result does not name exactly one.
+ */
+export function startedJob(pair: Pick<ToolPair, 'call' | 'message'>): { job: string } | { unclear: true } | undefined {
+  if (pair.message.status !== 'success')
+    return undefined;
+  if (pair.call.name === 'execute' && pair.call.args.background === true) {
+    const job = BACKGROUND_START.exec(pair.message.content)?.[1];
+    return job ? { job } : { unclear: true };
+  }
+  if (pair.call.name === 'workflow') {
+    const jobs = [...pair.message.content.matchAll(BACKGROUND_START_LINE)].map(m => m[1]);
+    if (!jobs.length)
+      return undefined;
+    return jobs.length === 1 ? { job: jobs[0] } : { unclear: true };
+  }
+  return undefined;
+}
 export function backgroundIds(message: Message): string[] {
   if (message.internal !== 'job_notice' || !message.content.startsWith('<system-reminder data-source="circle-jobs">\n') || typeof message.display !== 'string')
     return [];
