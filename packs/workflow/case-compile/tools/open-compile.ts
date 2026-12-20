@@ -59,7 +59,7 @@ export type CallTool = (name: string, args: Record<string, unknown>) => Promise<
 export type ReadRun = (runId: string) => Promise<Record<string, unknown> | null>;
 type ReadInputs = (runId: string, workflow?: string) => Promise<Record<string, unknown> | null>;
 export interface PlumbJudge { url: string; key: string }
-export interface OpenOptions { subject: string; product?: string; build?: string; booking?: string; bookingFallback?: boolean; installRun?: string; version?: string; autoid?: string; scope?: { words: string; cases: string[] }; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string }; spec?: SpecBinding[];
+export interface OpenOptions { subject: string; source?: string; product?: string; build?: string; booking?: string; bookingFallback?: boolean; installRun?: string; version?: string; autoid?: string; scope?: { words: string; cases: string[] }; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string }; spec?: SpecBinding[];
   /**
    * The open of a scope after the first of a compile cut into scopes: every run of it is opened on the frozen mind map (`source`, a src: reference) and the
    * recomposition run follows the first plan run of the compile for its knowledge (`knowledgeOf`, decision 258); `spec` is the specification files the first
@@ -282,12 +282,18 @@ const runOf = (answer: ToolAnswer) => (isRecord(answer.envelope?.run) && typeof 
 const parseBedDevice = (key: string) => { const p = key.split('/'); return p.length === 3 && p[0] === 'bed' && p[1] && p[2] ? { bed: p[1], device: p[2], label: `${p[1]}/${p[2]}` } : null; };
 const listFailure = (answer: ToolAnswer) => {
   const err = Array.isArray(answer.envelope?.errors) ? answer.envelope.errors.find(isRecord) : undefined;
-  return new BookingRefusal(err?.code === 'SOURCE_NOT_PERMITTED' ? 'permission_denied' : err?.code === 'SOURCE_ABSENT' ? 'not_found' : 'temporarily_unavailable', String(err?.message ?? '未能读取当前账户预订的工作流文档'), String(err?.fix ?? '请检查预订编号和工作流分配'));
+  return new BookingRefusal(err?.code === 'SOURCE_NOT_PERMITTED' ? 'permission_denied' : err?.code === 'SOURCE_ABSENT' ? 'not_found' : err?.code === 'SOURCE_READ_FAILED' && err.path === '/booking/run' ? 'invalid_parameters' : 'temporarily_unavailable', String(err?.message ?? '未能读取当前账户预订的工作流文档'), String(err?.fix ?? '请检查预订编号和工作流分配'));
 };
-// A judging service requires only its key on stdin (Plumb on line 2, Jev on line 3), decision 262: whether it answers is found where a judgment is asked of it, and how it
+// A judging service needs its configured inputs (Plumb's address and key on line 2, Jev's key on line 3), decision 262: whether it answers is found where a judgment is asked of it, and how it
 // reports its own state is its own business. Until 2026-12-18 a compile also asked Plumb for its status and read the model list of the answer: Plumb 0.6.0 reported a
 // ready service in other fields, and no compile with the default judge could be opened.
-export const plumbProblems = (plumb: { key: string }): string[] => (plumb.key === '' || PLUMB_KEY_PLACEHOLDER.test(plumb.key) ? ['Plumb 模型未配置（缺密钥 PLUMB_API_KEY）'] : []);
+export function plumbProblems(plumb: { url?: string; key?: string }): string[] {
+  const missing = [
+    ...(!plumb.key?.trim() || PLUMB_KEY_PLACEHOLDER.test(plumb.key) ? ['缺密钥 PLUMB_API_KEY'] : []),
+    ...(!plumb.url?.trim() || PLUMB_KEY_PLACEHOLDER.test(plumb.url) ? ['缺地址 PLUMB_URL'] : []),
+  ];
+  return missing.length ? [`Plumb 模型未配置（${missing.join('、')}）`] : [];
+}
 export const jevProblems = (jev: { key: string }): string[] => (jev.key === '' || PLUMB_KEY_PLACEHOLDER.test(jev.key) ? ['Jev 服务未配置（缺密钥 JEV_API_KEY）；向管理员申请并保存为客户端密钥 JEV_API_KEY 后重跑'] : []);
 async function checkReadiness(packs: Array<Record<string, unknown>>, skillsRoot: string, plumb?: PlumbJudge, jev?: { key: string }): Promise<void> {
   const workflow: string[] = [];
@@ -335,19 +341,30 @@ function bookingDocuments(value: unknown, options: OpenOptions, bookingRun?: Rec
   };
   return { contract: read('contract'), inventory: read('inventory'), profile: read('profile') };
 }
-function activeBookingsOf(envelope: Record<string, unknown> | null) {
-  const byRun = new Map<string, { beds: Set<string>; devices: Set<string> }>(), ctx = isRecord(envelope?.context) ? envelope.context : null;
+function ownBedRows(envelope: Record<string, unknown> | null): Array<{ run: string; key: string }> {
+  const rows: Array<{ run: string; key: string }> = [], ctx = isRecord(envelope?.context) ? envelope.context : null;
   for (const lease of Array.isArray(ctx?.leases) ? ctx.leases.filter(isRecord) : []) if (typeof lease.prefix !== 'string' || lease.prefix.startsWith('bed/')) {
     for (const row of Array.isArray(lease.held) ? lease.held.filter(isRecord) : []) {
       if (row.mine !== true || typeof row.run !== 'string' || !RUN_ID.test(row.run) || typeof row.key !== 'string' || !row.key.startsWith('bed/')) continue;
       if (typeof row.until === 'string' && Number.isFinite(Date.parse(row.until)) && Date.parse(row.until) <= Date.now()) continue;
-      const g = byRun.get(row.run) ?? { beds: new Set<string>(), devices: new Set<string>() }, dev = parseBedDevice(row.key);
-      if (dev) { g.beds.add(dev.bed); g.devices.add(dev.label); } else if (row.key.split('/')[1]) g.beds.add(row.key.split('/')[1]!);
-      byRun.set(row.run, g);
+      rows.push({ run: row.run, key: row.key });
     }
+  }
+  return rows;
+}
+function activeBookingsOf(envelope: Record<string, unknown> | null) {
+  const byRun = new Map<string, { beds: Set<string>; devices: Set<string> }>();
+  for (const row of ownBedRows(envelope)) {
+    const dev = parseBedDevice(row.key), bed = dev?.bed ?? /^bed\/([^/]+)$/.exec(row.key)?.[1];
+    if (!bed) continue;
+    const g = byRun.get(row.run) ?? { beds: new Set<string>(), devices: new Set<string>() };
+    g.beds.add(bed);
+    if (dev) g.devices.add(dev.label);
+    byRun.set(row.run, g);
   }
   return byRun;
 }
+
 const observationMap = (envelope: Record<string, unknown> | null) => new Map(
   (isRecord(envelope?.context) && Array.isArray(envelope.context.observations) ? envelope.context.observations.filter(isRecord) : [])
     .filter((r) => typeof r.label === 'string' && typeof r.build === 'string' && r.build)
@@ -412,7 +429,7 @@ async function resolveProductAndVersion(call: CallTool, packs: Array<Record<stri
   let candidates = cc.length && rc.length ? cc.filter((p) => rc.includes(p)) : (cc.length ? cc : rc);
   if (!candidates.length) candidates = [...new Set(packs.filter((p) => p.kind === 'product' && typeof p.id === 'string').map((p) => String(p.id)))];
   for (const id of candidates) { const p = packs.find((row) => row.kind === 'product' && row.id === id); aliases.set(id, [id, ...(typeof p?.title === 'string' ? [p.title] : []), ...(Array.isArray(p?.names) ? p.names.filter((x): x is string => typeof x === 'string') : [])]); }
-  const hint = await readSubjectBinding(call, options.subject, packs), version = options.version ?? hint.version ?? reuseVer;
+  const hint = await readSubjectBinding(call, options.later?.source ?? options.source ?? options.subject, packs), version = options.version ?? hint.version ?? reuseVer;
   if (hint.boundProduct) {
     if (candidates.length && !candidates.includes(hint.boundProduct)) throw new BookingRefusal('permission_denied', `脑图来源绑定产品 ${hint.boundProduct}，当前账户名下未分配该产品线的工作流`, '请联系管理员为账户或团队分配对应产品线后重试');
     return { product: hint.boundProduct, version };
@@ -503,7 +520,7 @@ export async function resolveCompileContext(call: CallTool, options: OpenOptions
     if (overview.failed) throw listFailure(overview);
     const active = activeBookingsOf(overview.envelope);
     if (!active.size) { await checkReadiness(Array.isArray(overview.envelope?.packs) ? overview.envelope.packs.filter(isRecord) : [], skillsRoot); throw new BookingRefusal('not_found', '当前账户名下没有生效的测试环境预订', '请先用 test-bed 预订一套测试环境，或在启动时写明预订号'); }
-    if (active.size > 1) { const obs = observationMap(overview.envelope); throw new OpenDecision('booking', '当前账户同时持有多个有效测试环境预订，请选择这次编译用哪一个', [...active.entries()].map(([run, g]) => { const builds = [...new Set([...g.devices].map((d) => obs.get(d)?.build).filter((b): b is string => Boolean(b)))]; return { booking: run, label: `环境 ${g.beds.size ? [...g.beds].join('、') : run}（${g.devices.size ? `${g.devices.size} 台设备（${[...g.devices].join('、')}）` : '已持有预订'}${builds.length ? `；构建 ${builds.join('、')}` : ''}）— ${run}` }; }), '把用户选的预订编号写成 booking，其余参数不变，再启动 compile-flow'); }
+    if (active.size > 1) { const obs = observationMap(overview.envelope); throw new OpenDecision('booking', '当前账户同时持有多个有效测试环境预订，请选择这次编译用哪一个', [...active.entries()].map(([run, g]) => { const builds = [...new Set([...g.devices].map((d) => obs.get(d)?.build).filter((b): b is string => Boolean(b)))]; return { booking: run, label: `环境 ${g.beds.size ? [...g.beds].join('、') : run}（${g.devices.size ? `${g.devices.size} 台设备（${[...g.devices].join('、')}）` : '整套环境'}${builds.length ? `；构建 ${builds.join('、')}` : ''}）— ${run}` }; }), '把用户选的预订编号写成 booking，其余参数不变，再启动 compile-flow'); }
     return [...active.keys()][0]!;
   };
   let booking = options.booking;
@@ -520,6 +537,14 @@ export async function resolveCompileContext(call: CallTool, options: OpenOptions
     listedAnswer = await call('list_task_packs', { booking: { run: booking, workflow: 'case-compile' } });
   }
   if (listedAnswer.failed) throw listFailure(listedAnswer);
+  if (Array.isArray(listedAnswer.envelope?.booking_documents) && !listedAnswer.envelope.booking_documents.length) {
+    const active = activeBookingsOf(listedAnswer.envelope);
+    const addressRows = ownBedRows(listedAnswer.envelope).filter(row => row.run === booking);
+    if (addressRows.length && !active.has(booking)) {
+      const beds = [...new Set(addressRows.map(row => row.key.split('/')[1]!).filter(Boolean))];
+      throw new BookingRefusal('invalid_parameters', `--booking 收到 ${booking}，只占着测试环境 ${beds.join('、')} 的资源，没有占设备`, active.size ? `可填持有设备的预订 ${[...active.keys()].join('、')}` : '当前没有持有设备的预订，请先预订测试环境');
+    }
+  }
   const packs = Array.isArray(listedAnswer.envelope?.packs) ? listedAnswer.envelope.packs.filter(isRecord) : [];
   let installation: InstallReceipt | undefined;
   try { installation = await checkTargetBuild(call, options, booking, listedAnswer, readRun); }
@@ -613,15 +638,15 @@ export async function openCompile(call: CallTool, options: OpenOptions, skillsRo
   // Not known yet when the tool could not tell the line: the first run the Hub opens names it, and the later calls use that.
   let product = context.product;
   const top = () => compact({ product, build, version });
-  // A scope after the first reads the mind map the first open froze, and not what the launch's subject names now.
-  const runSubject = options.later?.source ?? options.subject;
+  // Every scope reads the same bytes the cut of the selection read. The launch's subject remains the name in the open record.
+  const runSubject = options.later?.source ?? options.source ?? options.subject;
   const recomposeParameters = options.autoid !== undefined ? { scope: { words: `单条测试用例 ${options.autoid}`, cases: [options.autoid] } } : (options.scope ? { scope: options.scope } : {});
   const parameters = compact({ autoid: options.autoid, scope: options.scope });
   let recomposeRun: Record<string, unknown>, recomposeRecord: string;
   if (options.reuse && options.spec?.length) throw new NotReady('--spec 只在开新的用例重组时绑定；沿用已有重组（--recompose-run）时不写 --spec', SYSEXITS.EX_USAGE);
   if (options.reuse) { recomposeRun = { run: options.reuse.run }; recomposeRecord = options.reuse.record; }
   else {
-    if (options.spec?.length) await checkSpecs(call, options.subject, options.spec);
+    if (options.spec?.length) await checkSpecs(call, runSubject, options.spec);
     const evidence = options.spec?.length ? options.spec.map((binding) => binding.file) : options.later?.spec ?? [];
     const recompose = await startRun({ pack: 'recompose', ...top(), ...(options.later ? { knowledge_of: options.later.knowledgeOf } : {}), inputs: { subject: subjectInput(runSubject), ...(evidence.length ? { evidence: evidence.map((file) => ({ external: file })) } : {}) }, ...(Object.keys(recomposeParameters).length ? { parameters: recomposeParameters } : {}) });
     if (product === undefined && lineUnsettled(recompose)) throw productDecision(undecided ?? []);
@@ -688,7 +713,7 @@ export async function openCompileToFile(input: { hub: string; bearer: string; pl
   /** The open of a scope after the first: what it follows, and how many cases of the selection come before it. */
   later?: NonNullable<OpenOptions['later']> & { offset: number } }, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), readRun?: ReadRun, wait?: WaitOptions): Promise<{ opened: Opened; record: Record<string, unknown>; judge?: string }> {
   const { origin, judge, autoid } = validateOpenInput(input), reader = readRun ?? (connect === hubTools ? hubRunReader(origin, input.bearer) : undefined);
-  const opts: OpenOptions = compact({ subject: input.subject, product: input.product, build: input.build, booking: input.booking, installRun: input.installRun, bookingFallback: input.bookingFallback || undefined, version: input.version, autoid, scope: input.scope, exclude: input.exclude?.length ? input.exclude : undefined, contract: input.contract, inventory: input.inventory, profile: input.profile, reuse: input.reuse, spec: input.spec?.length ? input.spec : undefined, later: input.later === undefined ? undefined : { source: input.later.source, knowledgeOf: input.later.knowledgeOf, spec: input.later.spec }, inputsNow: connect === hubTools ? hubInputsReader(origin, input.bearer) : undefined,
+  const opts: OpenOptions = compact({ subject: input.subject, source: input.source, product: input.product, build: input.build, booking: input.booking, installRun: input.installRun, bookingFallback: input.bookingFallback || undefined, version: input.version, autoid, scope: input.scope, exclude: input.exclude?.length ? input.exclude : undefined, contract: input.contract, inventory: input.inventory, profile: input.profile, reuse: input.reuse, spec: input.spec?.length ? input.spec : undefined, later: input.later === undefined ? undefined : { source: input.later.source, knowledgeOf: input.later.knowledgeOf, spec: input.later.spec }, inputsNow: connect === hubTools ? hubInputsReader(origin, input.bearer) : undefined,
     readSuccessors: connect === hubTools ? async (id: string) => JSON.parse(Buffer.from(await hubGet(`${origin}/run-export/${encodeURIComponent(id)}/successors`, input.bearer)).toString('utf8')) : undefined,
     readJobs: connect === hubTools ? async (id: string) => JSON.parse(Buffer.from(await hubGet(`${origin}/run-export/${encodeURIComponent(id)}/jobs`, input.bearer)).toString('utf8')) : undefined,
   }) as OpenOptions;

@@ -102,7 +102,7 @@ const heavy = (bytes = 0): string => '；核对预期输出'.repeat(Math.ceil(by
  * open by then, those of this batch are not), `unsupported` the cases (named like a device failure) the specification says are unsupported: their recomposition record says so
  * in the registered field, the devices refuse them in every round, and the failure analysis hands back that the target refuses (target_side) with the line the device said.
  */
-export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec[]; only?: string[]; folder?: string; booking?: string; fail?: DeviceFailure[]; skip?: { cases: string[]; reason: string }; weight?: { record?: number; plan?: number }; slip?: { batch: number; at: number; times: number }; revision?: { batch: number }; unsupported?: Array<{ batch: number; at: number }> }): Promise<FlowRun> {
+export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec[]; only?: string[]; folder?: string; booking?: string; fail?: DeviceFailure[]; skip?: { cases: string[]; reason: string }; weight?: { record?: number; plan?: number }; slip?: { batch: number; at: number; times: number }; revision?: { batch: number }; unsupported?: Array<{ batch: number; at: number }>; judge?: 'plumb' | 'model'; plumb?: { url?: string; key?: string }; keepBooking?: boolean }): Promise<FlowRun> {
   const folder = options.folder ?? mkdtempSync(join(bed.scratch, 'flow-'));
   const skill = join(bed.scratch, 'case-compile'), commandTools = join(bed.scratch, 'command-tools');
   // the member's machine has the skills side by side; the bed stages the workflow and its recompose pack, the command skill comes from the repository
@@ -155,7 +155,7 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
   const commands: FlowRun['commands'] = [], agents: string[] = [], cited = new Set<string>();
   let analysing = 0, mostAnalysing = 0;
   let roots: FlowRun['roots'], revising: Promise<NonNullable<FlowRun['roots']>> | undefined;
-  const expand = (command: string): string => command.replaceAll('%HUB_URL%', hubUrl).replaceAll('%HUB_TOKEN%', token).replaceAll('%PLUMB_URL%', 'http://127.0.0.1:9');
+  const expand = (command: string): string => command.replaceAll('%HUB_URL%', hubUrl).replaceAll('%HUB_TOKEN%', token).replaceAll('%PLUMB_URL%', options.plumb?.url ?? '%PLUMB_URL%').replaceAll('%PLUMB_API_KEY%', options.plumb?.key ?? '%PLUMB_API_KEY%');
   const execute = async (command: string, opts: { timeout?: number; label?: string } = {}): Promise<{ code: number; output: string }> => {
     chooseFailing();
     const began = Date.now();
@@ -262,7 +262,7 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
   // the workflow script as the client loads it: one async function of what Circle gives it
   const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (...names: string[]) => (...values: unknown[]) => Promise<unknown>;
   const body = new AsyncFunction('agent', 'execute', 'args', 'log', 'phase', readFileSync(join(skill, 'workflows', 'compile-flow.js'), 'utf8').replace(/^export const meta = /, 'const meta = '));
-  const args = { skill, subject, product: bed.product.names[0], build: bed.site.RELEASED, booking, booking_acquired: true, judge: 'model', model: 'synthetic-scripted-model', ...(scopeFile ? { scope: scopeFile } : {}) };
+  const args = { skill, subject, product: bed.product.names[0], build: bed.site.RELEASED, booking, booking_acquired: true, ...(options.keepBooking ? { keep_booking: true } : {}), judge: options.judge ?? 'model', model: 'synthetic-scripted-model', ...(scopeFile ? { scope: scopeFile } : {}) };
   const flowBegan = Date.now();
   const totals: Record<string, number> = {};
   const phase = (title: string, options?: { total?: number }): void => { if (options?.total !== undefined) totals[title] = options.total; };

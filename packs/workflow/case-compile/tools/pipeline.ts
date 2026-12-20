@@ -31,7 +31,7 @@ import { checkPlanObject, downloadedTree, frozenConfig, loadRunObjects, priorRej
 import { formatUnmatchedClaim, unmatchedClaimDetail, type UnmatchedClaimDetail } from '../functions/managed-sessions.ts';
 import { readLateFile, recompositionRecordOf } from '../functions/late.ts';
 import { resolveCwdRoots, resolveInsideCwd, resolveRun } from './workspace-path.ts';
-import { envelopeOf, givenBookingOf, hubTools, NotReady, openCompileToFile, openedBooking, releaseBooking, type GivenBooking, type Settled } from './open-compile.ts';
+import { envelopeOf, givenBookingOf, hubTools, NotReady, openCompileToFile, openedBooking, releaseBooking, plumbProblems, type GivenBooking, type Settled } from './open-compile.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { CHECKPOINT_FILE, bookingLines, bookingsToSettle, carryOut, decide, holdAll, inventoryOrDefault, isReleased, recordReleased, releasedBookings, unionReleased, type BookingRole, type SettledBooking } from '../functions/booking.ts';
 import { downloadRunToDir } from './download-run.ts';
@@ -42,8 +42,8 @@ import { deviceReadNote, HOST_ENV_PROBE_LINE, HOST_READS_DIRECTORY, hostReadNote
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { confirmedUnsupported, markedUnsupported } from '../functions/unsupported.ts';
 import { AttributionCallError, CLOSING, culprits, deviceOutputs, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, type CaseNote } from '../functions/delivery.ts';
-import { COMPILE_DIRECTORIES, ROUND_PREFIXES, SET_ASIDE_PREFIX, judgedPlanRun, position, roundDirectories, roundUnsentBatches, rowsOfRound } from '../functions/round-position.ts';
-import { SCOPES, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
+import { COMPILE_DIRECTORIES, ROUND_PREFIXES, SET_ASIDE_PREFIX, judgedPlanRun, position, roundDirectories, roundUnsentBatches, rowsOfRound, judgeRefusedStop, JEV_KEY_STOP, JEV_KEY_LOCAL_STOP, PLUMB_REFUSED_STOP } from '../functions/round-position.ts';
+import { SCOPES, FINAL_DELIVERY, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
 import { getRetrying, readSubmittedFileBytes, type RetryControl } from '../functions/hub-retry.ts';
 import { MAX_BYTES, RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 
@@ -52,7 +52,7 @@ export interface CaseState {
   k: string; autoid: string; title: string;
   recompose: { index: string; item: string }; plan: { index: string; item: string };
   stage: Stage; attempts: { recompose: number; write: number };
-  stopped?: string; review?: string[];
+  stopped?: string; stop_kind?: 'judge_refused'; review?: string[];
   device_passed?: boolean;
   /** The batch the case is in, for a compile of more than one batch: from the second batch on its recomposition goes to the batch's own runs (functions/batch-runs.ts). */
   batch?: number;
@@ -489,7 +489,10 @@ const noteFor = (c: CaseState, note?: string) => {
   return [decision, failed].filter(Boolean).join('; ').slice(0, 2 * NOTE_CHARS) || undefined;
 };
 const runIndex = (c: CaseState) => c.run_index ?? c.plan.index;
-function stop(c: CaseState, reason: string) { c.stage = 'stopped'; c.stopped = reason.slice(0, NOTE_CHARS); delete c.pending; }
+function stop(c: CaseState, reason: string, kind?: CaseState['stop_kind']) {
+  c.stage = 'stopped'; c.stopped = reason.slice(0, NOTE_CHARS); delete c.pending;
+  if (kind === undefined) delete c.stop_kind; else c.stop_kind = kind;
+}
 const gateError = (run: ToolRun) => (run.code !== 0 ? parsePlumbGateError(run.stderr) : null);
 const gateText = (run: ToolRun) => { const err = gateError(run); return (err ? err.message : words(run)).slice(0, NOTE_CHARS); };
 // A gate says an outage in a structured error (plumb-gate-error@1) and the tools of this pack in their exit class (SYSEXITS). submit-records of the recomposition pack exits 1
@@ -524,18 +527,13 @@ function needJudge(state: PipelineState, plumb: string | undefined, plumbKey: st
     if (!jevKey || KEY_PLACEHOLDER.test(jevKey)) throw new ExitFailure('permission_denied', 'Jev 服务未配置（缺密钥 JEV_API_KEY）', '向管理员申请并保存为客户端密钥 JEV_API_KEY 后再启动 compile-flow', { exitCode: SYSEXITS.EX_CONFIG });
     return;
   }
-  if (!plumb) throw new ExitFailure('invalid_parameters', '缺 --plumb <Plumb地址>（这次编译的判断方式是 Plumb）', '传入 --plumb <Plumb地址> 后重试', { exitCode: SYSEXITS.EX_USAGE });
-  if (!plumbKey || KEY_PLACEHOLDER.test(plumbKey)) throw new ExitFailure('permission_denied', 'Plumb 模型未配置（缺密钥 PLUMB_API_KEY）', '向管理员申请并保存为客户端密钥 PLUMB_API_KEY 后再启动 compile-flow', { exitCode: SYSEXITS.EX_CONFIG });
+  const problems = plumbProblems({ url: plumb, key: plumbKey });
+  if (problems.length) throw new ExitFailure('permission_denied', problems.join('；'), '补齐 Plumb 配置后再启动 compile-flow', { exitCode: SYSEXITS.EX_CONFIG });
 }
 // The user chose Jev for this compile (Jev's answers are 未确认 advice: nothing passes or fails on one). The same two gates run with the
 // Jev judge, without a wake, and every case says so in its review notes.
 const JEV_JUDGE_NOTE = '判断方式：这次按用户选定的方式由 Jev（TypeSafe 的线上判断服务）判断命令验证和场景保真，这条用例的测试用例步骤、写出的命令和手册片段发给 TypeSafe（从第一次问 Jev 起）；Jev 的回答是模型的判断，未经确认，一律只作参考，不放行也不拒绝：命令验证每一步标需人工复核，命令树检查未通过的照样挡住；场景保真逐条交独立盲审，由测试执行的设备输出裁定';
-const JEV_KEY_STOP = 'Jev 没有接受密钥，计划没有改：';
-// A key the client itself finds unusable (empty, too long, characters it does not allow) was never sent: that is not a refusal by the service.
-const JEV_KEY_LOCAL_STOP = 'Jev 密钥没有通过本地检查，没有发出任何请求，计划没有改：';
 const JEV_LOG_STOP = 'Jev 的请求记录没有写成，计划没有改：';
-// Plumb refused the call (its key, the certificate or the address it is reached at). The plan is not at fault, so no attempt is spent on it.
-const PLUMB_REFUSED_STOP = 'Plumb 没有接受这次调用，计划没有改：';
 // Jev bills every request, and one that timed out or lost its connection may have been billed already, so waiting for it is capped and spaced.
 // A case that Jev left unanswered this many times in a row stops, and between two asks of the same case at least this long passes, whoever
 // would ask (a resume, or the next gate of another case: with several cases in parallel that happens all the time). Plumb's waiting is neither.
@@ -565,8 +563,8 @@ const keyRefused = (run: ToolRun): boolean => {
   return run.code === SYSEXITS.EX_NOPERM;
 };
 const keyUnusable = (run: ToolRun): boolean => gateError(run)?.code === 'jev_key_unusable';
-// A call the judge's service refused: the exit class of the tool says so (EX_NOPERM), not the words of its failure line.
-const callRefused = (run: ToolRun): boolean => run.code === SYSEXITS.EX_NOPERM;
+// A refusal of the judge call (EX_NOPERM) or certificate configuration (EX_CONFIG), as the tool classifies it.
+const callRefused = (run: ToolRun): boolean => run.code === SYSEXITS.EX_NOPERM || run.code === SYSEXITS.EX_CONFIG;
 // What the failure line states before its first full stop, without the next steps it goes on to give.
 const factOf = (run: ToolRun): string => gateText(run).split('。')[0]!.trim();
 // The tool names in its structured error that the request log could not be written, whatever the category of the failure (the client words it as a
@@ -615,7 +613,7 @@ function reviewNote(state: PipelineState, c: CaseState, kept: string): string {
     ? `场景保真：第 ${c.attempts.write} 版计划的 Jev 判断（未确认）一律只作参考，逐条交独立盲审；本次无人值守，由独立盲审给出结论（Jev 的原判断保存在 ${kept}）`
     : `场景保真：第 ${c.attempts.write} 版计划里有 Plumb 拿不准、标为“待人工复核”的步骤；本次无人值守，改由独立盲审给出结论（Plumb 的原判断保存在 ${kept}）`;
 }
-function plumbRefused(c: CaseState, what: string, run: ToolRun): null { stop(c, `${PLUMB_REFUSED_STOP}${what}：${factOf(run)}`); return null; }
+function plumbRefused(c: CaseState, what: string, run: ToolRun): null { stop(c, `${PLUMB_REFUSED_STOP}${what}：${factOf(run)}`, 'judge_refused'); return null; }
 async function plumbGate(g: Gates, tool: string, args: string[]): Promise<ToolRun> {
   const first = await g.run('case-compile', tool, args, `${g.plumbKey}\n`);
   if (!unavailable(first)) return first;
@@ -720,7 +718,7 @@ async function promoteAccepted(state: PipelineState, envelope: Record<string, un
   if (!envelope) return;
   for (const c of state.cases) {
     const draft = join(state.records_dir, `${c.recompose.index}.json`);
-    if (c.stage === 'stopped' && c.attempts.write === 0 && existsSync(draft) && recordStatus(envelope, c.recompose.item).satisfied && !(await incompatibleScope(state, c, draft))) { c.stage = 'accepted'; c.record_accepted = true; delete c.stopped; await keepAccepted(state, c); }
+    if (c.stage === 'stopped' && c.attempts.write === 0 && existsSync(draft) && recordStatus(envelope, c.recompose.item).satisfied && !(await incompatibleScope(state, c, draft))) { c.stage = 'accepted'; c.record_accepted = true; delete c.stopped; delete c.stop_kind; await keepAccepted(state, c); }
   }
 }
 
@@ -928,8 +926,8 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
     await mkdir(audits, { recursive: true });
     // Said before the first request of the case is made, whatever comes of the gates: from here on the text of the case is on its way to TypeSafe.
     noteOnce(c, JEV_JUDGE_NOTE);
-    const stopWith = (head: string) => (what: string, run: ToolRun): null => { stop(c, `${head}${what}：${gateText(run)}`); return null; };
-    const stopKey = stopWith(JEV_KEY_STOP), stopLocalKey = stopWith(JEV_KEY_LOCAL_STOP), logStopped = stopWith(JEV_LOG_STOP);
+    const stopWith = (head: string, kind?: CaseState['stop_kind']) => (what: string, run: ToolRun): null => { stop(c, `${head}${what}：${gateText(run)}`, kind); return null; };
+    const stopKey = stopWith(JEV_KEY_STOP, 'judge_refused'), stopLocalKey = stopWith(JEV_KEY_LOCAL_STOP, 'judge_refused'), logStopped = stopWith(JEV_LOG_STOP);
     const stopped = (what: string, run: ToolRun): null => (keyUnusable(run) ? stopLocalKey(what, run) : stopKey(what, run));
     // One count for the whole pass of the two gates: the command check answering does not start it over when the audit is then left unanswered,
     // since the next pass asks the commands again. Any other end of a pass (a refusal, a stop, a plan sent back, both answers) does.
@@ -1205,7 +1203,7 @@ export async function retry(state: PipelineState, which: string, decision: strin
   if (!c) throw new ExitFailure('invalid_parameters', `--case 写状态文件里的序号、autoid 或 Hub 答复里的 item（看到 ${which.slice(0, 40)}）`, '传入状态文件里的条目编号后重试', { exitCode: SYSEXITS.EX_USAGE });
   if (c.stage === 'excluded') throw new CallFailure('invalid_parameters', `${c.k} 不在交付用的自动化用例 Excel 里（${c.excluded ?? '没有通过测试执行'}），不再重写；它照实进报告`, '继续后续步骤');
   if (c.stage !== 'stopped' && c.stage !== 'ready') throw new CallFailure('invalid_parameters', `${c.k} 现在是 ${c.stage}，子代理还在做；只有停下的和已就绪的条目能 retry`, '等待当前步骤结束后再试');
-  if (c.stage === 'stopped' && c.retried === state.plan_run) throw new CallFailure('invalid_parameters', `${c.k} 在这次脚本编写运行里 retry 过一次又停下，不再 retry`, '等待其余条目结束后由 reopen 排除这一条');
+  if (c.stage === 'stopped' && c.retried === state.plan_run && !judgeRefusedStop(c)) throw new CallFailure('invalid_parameters', `${c.k} 在这次脚本编写运行里 retry 过一次又停下，不再 retry`, '等待其余条目结束后由 reopen 排除这一条');
   if (!decision.trim()) throw new ExitFailure('invalid_parameters', '--note 写对这一条的决定或 Hub 退回它的原话', '补充 --note 内容后重试', { exitCode: SYSEXITS.EX_USAGE });
   // A state written before decision 218 may hold a case that waited for a person's ruling. Nobody rules any more: it is retried as any stopped
   // case, and its writer is told what the audit found instead of being promised a ruling.
@@ -1221,9 +1219,9 @@ export async function retry(state: PipelineState, which: string, decision: strin
   // A case that Jev's refused key, Jev's silence, a request log that could not be written or a call Plumb refused stopped has a plan that is not at fault: it goes back to its gates, which the next resume
   // runs again (with the new key, or when Jev answers), and its count of unanswered asks starts over.
   const kept = existsSync(join('cases', c.k, 'plan', `${c.plan.index}.json`));
-  const atKey = ((c.stopped ?? '').startsWith(JEV_KEY_STOP) || (c.stopped ?? '').startsWith(JEV_KEY_LOCAL_STOP)) && kept, atSilence = (c.stopped ?? '').startsWith(JEV_SILENCE_STOP) && kept, atLog = (c.stopped ?? '').startsWith(JEV_LOG_STOP) && kept, atPlumb = (c.stopped ?? '').startsWith(PLUMB_REFUSED_STOP) && kept;
+  const atKey = state.judge === 'jev' && judgeRefusedStop(c) && kept, atSilence = (c.stopped ?? '').startsWith(JEV_SILENCE_STOP) && kept, atLog = (c.stopped ?? '').startsWith(JEV_LOG_STOP) && kept, atPlumb = state.judge === undefined && judgeRefusedStop(c) && kept;
   const scopeMismatch = c.record_accepted ? await incompatibleScope(state, c) : undefined;
-  c.decision = decision.trim().slice(0, NOTE_CHARS); c.carry = scopeMismatch ? formatUnmatchedClaim(scopeMismatch) : waitedForRuling ? 'Previous plan altered a test case requirement and failed scenario fidelity audit; rewrite to match the test case without altering author conditions.' : c.stopped; delete c.stopped; c.regated = false; c.retried = state.plan_run; jevAnswered(c);
+  c.decision = decision.trim().slice(0, NOTE_CHARS); c.carry = scopeMismatch ? formatUnmatchedClaim(scopeMismatch) : waitedForRuling ? 'Previous plan altered a test case requirement and failed scenario fidelity audit; rewrite to match the test case without altering author conditions.' : c.stopped; delete c.stopped; delete c.stop_kind; c.regated = false; c.retried = state.plan_run; jevAnswered(c);
   if (atKey || atSilence || atLog || atPlumb) { delete c.carry; c.stage = 'writing'; c.pending = atPlumb ? 'Plumb 再试一次：命令验证和场景保真审计重做，计划没有改' : atKey ? 'Jev 的密钥已换过：命令验证和场景保真审计重做，计划没有改' : atLog ? 'Jev 的请求记录已能写：命令验证和场景保真审计重做，计划没有改' : 'Jev 再问一次：命令验证和场景保真审计重做，计划没有改'; return summary(state, []); }
   const actions: Action[] = [];
   if (atAudit) {
@@ -1629,7 +1627,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   for (const c of state.cases) {
     if (c.stage === 'stopped' || c.stage === 'excluded') {
       // its verdict was the earlier pack's: the reason and the retry mark go with it, and it has its tries again
-      delete c.stopped; delete c.excluded; delete c.retried; delete c.decision; delete c.regated;
+      delete c.stopped; delete c.stop_kind; delete c.excluded; delete c.retried; delete c.decision; delete c.regated;
       c.stage = existsSync(ready(c)) ? 'ready' : c.record_accepted ? 'accepted' : 'queued';
       c.attempts = { recompose: c.record_accepted ? c.attempts.recompose : 0, write: 0 };
       back.push(c);
@@ -1712,7 +1710,7 @@ export async function setAside(input: { state: string; open: string; recomposeDi
   const beside = dirname(records), submitted = `${basename(records)}-submit-b`;
   const batchSubmits = (await readdir(beside).catch(() => [] as string[])).filter((name) => name.startsWith(submitted) && /^[1-9][0-9]*$/.test(name.slice(submitted.length))).map((name) => join(beside, name));
   // A compile cut into scopes keeps every scope after the first in compile-scopes/, with the index of its deliveries: it goes along whole.
-  const named = [...(existsSync(SCOPES) ? [SCOPES] : []), input.open, batchRunsPath(input.open), input.state, join(dirname(input.state), CHECKPOINT_FILE), input.recomposeDir, input.planDir, records, `${records}-submit`, ...batchSubmits, `${records}-accepted`, ...COMPILE_DIRECTORIES, ...rounds].map((name) => normalize(name).replace(/\/+$/, ''));
+  const named = [...(existsSync(SCOPES) ? [SCOPES, FINAL_DELIVERY] : []), input.open, batchRunsPath(input.open), input.state, join(dirname(input.state), CHECKPOINT_FILE), input.recomposeDir, input.planDir, records, `${records}-submit`, ...batchSubmits, `${records}-accepted`, ...COMPILE_DIRECTORIES, ...rounds].map((name) => normalize(name).replace(/\/+$/, ''));
   const outside = named.find((name) => isAbsolute(name) || name === '.' || name.split(/[\\/]/)[0] === '..');
   if (outside !== undefined) throw new CallFailure('invalid_parameters', `${outside} 不在工作目录里`, '--state、--open、--recompose-run 和 --plan-run 写工作目录里的相对路径');
   const present = [...new Set(named)].filter((name) => existsSync(name));
@@ -1757,6 +1755,7 @@ export function inputRuns(input: { open: unknown; state: unknown; index?: Schedu
 export async function compileInputs(input: { statePath: string; openPath: string; hub: string; token: string }, retry?: RetryControl): Promise<CompileInputs> {
   const root = await readJson(input.openPath).catch(() => null);
   const index = isRecord(root) && isRecord(root.selection) ? await readSchedule(input.openPath) : null;
+  if (index !== null) await scopeSummary(index);
   const here = index === null ? { open: input.openPath, state: input.statePath } : scopePaths(index, { open: input.openPath, state: input.statePath, planDir: '', recomposeDir: '' });
   const open = await readJson(here.open).catch(() => null), state = await readJson(here.state).catch(() => null);
   const { asked, delivered } = inputRuns({ open, state, ...(index === null ? {} : { index }) });
