@@ -1758,6 +1758,10 @@ export class AutomationPlatformStore {
     const made = this.#audit.slice(mark);
     if (!out.ok) return out;
     const bed = this.#beds.get(input.bed_id)!;
+    if (prevOcc === null) {
+      const letGo = await this.#letGoOfAddresses(caller, input);
+      if (letGo !== null) return letGo;
+    }
     if (prevOcc && this.#backing?.onRelease) {
       let released: Awaited<ReturnType<NonNullable<AutomationPlatformBacking['onRelease']>>>;
       try {
@@ -1776,6 +1780,35 @@ export class AutomationPlatformStore {
     await this.#saveHolder(bed);
     await this.#keepAudit(made);
     return out;
+  }
+
+  /**
+   * Nobody holds the environment, so the caller holds no booking of it. What he may still hold are addresses of its segments: no booking
+   * owns them and the release of a booking does not end one that a later run took, so the environment shows free while they stay held.
+   * They are his own to let go. Null when he holds none, or when nothing here knows addresses: the answer is then the free one.
+   */
+  async #letGoOfAddresses(caller: CallerIdentity, input: Parameters<AutomationPlatformStore['release']>[1]): Promise<PlatformToolResult | null> {
+    const bed = this.#beds.get(input.bed_id);
+    if (bed === undefined || this.#backing?.onReleaseAddresses === undefined) return null;
+    const done = await this.#backing.onReleaseAddresses({ bed, caller, ...(input.booking_id === undefined ? {} : { bookingId: input.booking_id }) });
+    const ended = done.addresses ?? [];
+    // What ended is in what was done even when the call stopped before the rest: it cannot be taken back.
+    if (ended.length > 0) await this.#keepAudit([this.#recordAudit('release_addresses', input.bed_id, caller.user_id, { addresses: ended })]);
+    const named = ended.join('、');
+    if (!done.ok) {
+      return {
+        ok: false,
+        code: done.code ?? 'occupied',
+        text: ended.length > 0 ? `已释放当前账户名下的地址 ${named}。${done.message}` : done.message,
+        ...(ended.length > 0 ? { data: { released_addresses: ended } } : {}),
+      };
+    }
+    if (ended.length === 0) return null;
+    return {
+      ok: true,
+      text: `环境 ${input.bed_id} 没有预订；已释放当前账户名下这套环境的 ${ended.length} 个地址：${named}`,
+      data: { bed_id: input.bed_id, released: false, released_addresses: ended },
+    };
   }
 
   async forceReleaseAsync(

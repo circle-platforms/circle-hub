@@ -300,6 +300,13 @@ export function createHubAutomationBacking(deps: {
     }
   };
 
+  /** What a release is told while a job still runs on a lease it would end: the lease stays held, since letting it go stops no job on a device. */
+  const unfinishedJobs = (bedId: string, jobs: ReadonlyArray<{ job: string }>): { ok: false; code: CallErrorCategory; message: string } => ({
+    ok: false,
+    code: 'occupied',
+    message: `已被占用：环境 ${bedId} 仍有未终态远端作业（${jobs.map((a) => a.job).join('、')}），本地释放停不了设备上的作业。请先等作业结束，或查清作业状态后再释放。`,
+  });
+
   /**
    * The newest saved state of an environment that is not registered any more: one that holds no environment, so that a start reads
    * nothing back for the name until it is registered through the component again.
@@ -682,9 +689,7 @@ export function createHubAutomationBacking(deps: {
       const keys = [...new Set([...deviceKeysOf(bed), ...active.map((e) => e.key)])];
       if (deps.dispatch) {
         const activeJobs = await deps.dispatch.activeLeaseJobs(keys);
-        if (activeJobs.length > 0) {
-          return { ok: false, code: 'occupied', message: `已被占用：环境 ${bed.inventory.bed_id} 仍有未终态远端作业（${activeJobs.map((a) => a.job).join('、')}），本地释放停不了设备上的作业。请先等作业结束，或查清作业状态后再释放。` };
-        }
+        if (activeJobs.length > 0) return unfinishedJobs(bed.inventory.bed_id, activeJobs);
       }
       if (!isId('usr', caller.user_id)) return { ok: true };
       const others = active.filter((entry) => holdsDevice(entry.key, bed.inventory.bed_id) && entry.user !== undefined && entry.user !== caller.user_id);
@@ -715,6 +720,55 @@ export function createHubAutomationBacking(deps: {
         parameters: { action: 'release', booking: bookingId },
       });
       return started.call_result === 'ok' ? { ok: true } : refusedByRun(bed.inventory.bed_id, started.errors, '释放');
+    },
+
+    async onReleaseAddresses({ bed, caller, bookingId }): Promise<{ ok: true; addresses: string[] } | { ok: false; code?: CallErrorCategory; message: string; addresses?: string[] }> {
+      // An identity that is no account of the Hub holds nothing in it.
+      if (!isId('usr', caller.user_id)) return { ok: true, addresses: [] };
+      const environment = bed.inventory.bed_id;
+      const prefix = `bed/${environment}/ip/`;
+      // His own rows of this kind, as the leases say now: an address that another member holds is not his to let go, and stays.
+      const mine = async () => (await activeBedEntries(environment)).filter((row) => row.key.startsWith(prefix) && row.user === caller.user_id);
+      const before = await mine();
+      const wanted = before.filter((row) => bookingId === undefined || row.run === bookingId).sort((a, b) => a.since.localeCompare(b.since) || a.key.localeCompare(b.key));
+      if (wanted.length === 0) return { ok: true, addresses: [] };
+      // The booking workflow's release ends whatever the lineage of the run it names holds, which can be more than that run's rows, so
+      // a job on any address of his stops it.
+      if (deps.dispatch) {
+        const activeJobs = await deps.dispatch.activeLeaseJobs(before.map((row) => row.key));
+        if (activeJobs.length > 0) return unfinishedJobs(environment, activeJobs);
+      }
+      const member = await principalOf(caller.user_id);
+      if (member === null) return { ok: false, code: 'permission_denied', message: '无权限：你的账号现在不能释放环境' };
+      // What ended, read back from the leases: the addresses of his that are held no more, the rows an earlier release of the lineage ended included.
+      const ended = async (): Promise<string[]> => {
+        const left = new Set((await mine()).map((row) => row.key));
+        return before.filter((row) => !left.has(row.key)).map((row) => row.key.slice(prefix.length));
+      };
+      const stopped = async (refusal: { ok: false; code?: CallErrorCategory; message: string }) => ({ ...refusal, addresses: await ended() });
+      // One release for each run that holds an address of his, the earliest first.
+      for (const run of [...new Set(wanted.map((row) => row.run))]) {
+        const keys = (await mine()).filter((row) => row.run === run).map((row) => row.key);
+        if (keys.length === 0) continue;
+        const booked = deps.runs === undefined ? null : await deps.runs.getRun(member, run);
+        if (booked === null) {
+          // A row no run of the booking workflow holds (one from before bookings were runs, or a run of another workflow): the row is what there is to let go.
+          const res = await deps.leases.release({ keys, holder: { user: caller.user_id, run } });
+          if (!res.ok && res.code !== 'LEASE_NO_ROW') return stopped({ ok: false, code: 'permission_denied', message: `无权限：环境 ${environment} 的租约释放没有成功（${res.message}）。请重新查看谁占着。` });
+          continue;
+        }
+        const inventory = await inventoryOf(bed);
+        if (!inventory.ok) return stopped(inventory);
+        // Let go through the lineage of the run that holds the address: the release run names it as its booking and its predecessor.
+        const started = await deps.runs!.startRun(member, {
+          pack: COMPONENT_RUN_GRANT.pack,
+          inputs: { inventory: { external: `doc:doc:${inventory.document}` } },
+          predecessor: run,
+          parameters: { action: 'release', booking: run },
+        });
+        if (started.call_result !== 'ok') return stopped(await refusedByRun(environment, started.errors, '释放'));
+      }
+      return { ok: true, addresses: await ended() };
     },
 
     async onForceRelease({ bed, caller, reason }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }> {

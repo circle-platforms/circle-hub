@@ -187,7 +187,7 @@ export interface StoredBedRecord {
   known?: { document: string | null };
 }
 
-export type BedAuditAction = Extract<LeaseOp, 'register' | 'unregister' | 'acquire' | 'release' | 'force_release'> | 'share' | 'recheck' | 'upgrade' | 'clean' | 'repair' | 'onboarding_progress';
+export type BedAuditAction = Extract<LeaseOp, 'register' | 'unregister' | 'acquire' | 'release' | 'force_release'> | 'release_addresses' | 'share' | 'recheck' | 'upgrade' | 'clean' | 'repair' | 'onboarding_progress';
 
 export interface BedAuditEntry {
   at: string;
@@ -296,6 +296,17 @@ export interface AutomationPlatformBacking {
   /** Completed bookings of this member that hold the environment by lease rows alone, by booking number. */
   leaseOnlyBookings?(caller: CallerIdentity, bookings: ReadonlyArray<{ bed_id: string; booking_id: string; since: string }>, forCases: boolean): Promise<ReadonlySet<string>>;
   onRelease?(input: { bed: StoredBedRecord; caller: CallerIdentity; bookingId: string }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }>;
+  /**
+   * Lets go of the addresses of the environment's segments (`bed/<bed>/ip/<address>`, which the booking workflow takes beside the devices
+   * when addresses are asked for) that the caller holds himself. Asked when nobody holds the environment, so that the caller has no booking
+   * of it: an address is no booking, and the release of a booking does not end an address that a later run of its lineage took. With
+   * `bookingId` only the addresses that run holds. Never another member's row, and not while a job still runs on them. `addresses` are the
+   * ones that ended, as they are written in the key: where it stopped halfway, those that had ended by then.
+   */
+  onReleaseAddresses?(input: { bed: StoredBedRecord; caller: CallerIdentity; bookingId?: string }): Promise<
+    | { ok: true; addresses: string[] }
+    | { ok: false; code?: CallErrorCategory; message: string; addresses?: string[] }
+  >;
   onForceRelease?(input: { bed: StoredBedRecord; caller: CallerIdentity; reason: string }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }>;
   /**
    * Takes the environment out of the Hub: what was made to verify on its devices is dissolved and the registration of its name is
