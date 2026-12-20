@@ -15,7 +15,12 @@ const skip = COMPILE_SKIP;
 test('S12 整条流程：九条第一轮没有通过，同时在做的失败分析不超过流水线的并发数；其中三条每一轮都没有通过，最后一轮之后放下，其余的重新上机验证后交付', { skip, timeout: 1_500_000 }, async () => {
   const size = DISPATCH.max_items, count = size + 2, never = 9;
   const fail = [...Array.from({ length: 8 }, (_, at) => ({ batch: 1, at, rounds: at < 2 ? never : 1 })), { batch: 2, at: 0, rounds: never }];
-  const ran = await runCompileFlow(bed, { cases: standardCases(autoids(count)), fail });
+  // The size of a scope is frozen when it is opened. An interrupted client is restarted with six subagents.
+  // This preserves the original scenario of more failed cases than the available places.
+  const cases = standardCases(autoids(count));
+  const opened = await runCompileFlow(bed, { cases, width: count, interrupt: { scope: 1, tool: 'download-run.ts' } });
+  assert.deepEqual([opened.result.status, opened.agents, opened.submissions], ['stopped', [], []]);
+  const ran = await runCompileFlow(bed, { cases, width: 6, folder: opened.folder, booking: opened.booking, fail });
   const failedCommands = ran.commands.filter((one) => one.code !== 0);
   assert.deepEqual([ran.result.status, failedCommands], ['done', []], '一次启动走到交付，没有一条命令失败：' + JSON.stringify([ran.result.reason ?? ran.result.totals, failedCommands]).slice(0, 2000));
   const width = json(join(ran.folder, 'pipeline.json')).width as number;

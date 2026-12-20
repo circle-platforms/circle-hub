@@ -15,13 +15,13 @@ const skip = COMPILE_SKIP;
 test('S12 整条流程：两批的编译交付以后（一条每一轮都没有通过、被放下），工作流包发布了新版本之后再启动，不收起：所有就绪的计划原样带进新开的运行，两批各自重新合并、重新上机验证，放下的那条也交付', { skip, timeout: 2_400_000 }, async () => {
   const size = DISPATCH.max_items, count = size + 2, never = 9;
   const cases = standardCases(autoids(count));
-  const first = await runCompileFlow(bed, { cases, fail: [{ batch: 1, at: 0, rounds: never }, { batch: 2, at: 0, rounds: 1 }] });
+  const first = await runCompileFlow(bed, { cases, width: count, fail: [{ batch: 1, at: 0, rounds: never }, { batch: 2, at: 0, rounds: 1 }] });
   assert.deepEqual([first.result.status, first.result.totals], ['done', { cases: count, accepted: count - 1, failed: 1, unsettled: 0, unrun: 0 }], '第一次启动交付，一条放下：' + JSON.stringify(first.result.reason ?? first.result.totals).slice(0, 1500));
   assert.deepEqual(await bed.held(), [], '交付以后测试环境已释放');
   const before = json(join(first.folder, 'pipeline.json')) as { plan_run: string; plan_history: Array<{ dir: string }> };
 
   await bed.newerPack();
-  const second = await runCompileFlow(bed, { cases, folder: first.folder, fail: [{ batch: 1, at: 1, rounds: 1 }] });
+  const second = await runCompileFlow(bed, { cases, width: count, folder: first.folder, fail: [{ batch: 1, at: 1, rounds: 1 }] });
   const failedCommands = second.commands.filter((one) => one.code !== 0);
   assert.deepEqual([second.result.status, failedCommands], ['done', []], '接着做完：' + JSON.stringify([second.result.reason ?? second.result.totals, failedCommands]).slice(0, 2000));
   assert.deepEqual([second.result.totals, second.submissions], [{ cases: count, accepted: count, failed: 0, unsettled: 0, unrun: 0 }, [size, 2, size, 2]], '每条用例都交付，第一轮失败一条后返工一轮，两批各上机两次');
