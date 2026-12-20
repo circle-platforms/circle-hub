@@ -674,8 +674,8 @@
     },
     {
       "path": "functions/readonly-linux.ts",
-      "sha256": "c5cb695707c54671f3e28b031d4bd22a7bdb2635500de3e4f55a6997b65097b5",
-      "size": 22364
+      "sha256": "ddc2759d10d366d74eb6bac597a844ccf1a18573c490d1155b47b29185e74b00",
+      "size": 25496
     },
     {
       "path": "functions/recompose-authority.ts",
