@@ -3,7 +3,7 @@
 // same shape: a Python traceback names the source line and puts a caret under it, and the line was listed as a command the device refused (three
 // recorded, the last one in the rehearsal of 2026-12-20). The kind of a session is registered by the run, not read from its lines: the frozen profile
 // lists the host shells of the test environment (profile.hosts, each with the device it runs on), and the executor names the session of a host after that
-// device ('server231.txt' for the device server231, 'RouterB.txt' for routerb). A session of a registered host is not read for device rejections. A session
+// device ('server1.txt' for the device server1, 'HostB.txt' for hostb). A session of a registered host is not read for device rejections. A session
 // no host is registered for is read as before, so a profile that cannot be read changes nothing.
 import { syntaxRejections, type SyntaxRejection } from './delivery.ts';
 import { isRecord } from './text.ts';
