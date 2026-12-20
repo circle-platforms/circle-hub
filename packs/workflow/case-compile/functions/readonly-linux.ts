@@ -45,6 +45,18 @@ const SPECIAL_READONLY = new Set([
   'openssl',
 ]);
 
+/**
+ * Options of the otherwise plain reading programs that act on the host: ss -K/--kill destroys sockets, file -C/--compile writes a compiled
+ * magic file, df --sync flushes the file systems. The jump-host gateway, the last gate, refuses the same ones (gateway/tools.py
+ * _RO_ACTING_OPTIONS, its release 0.6.9), so that a line this check passes is not refused there. A GNU long option may be cut to any prefix
+ * that is still unique, so every prefix of these long options is refused with it.
+ */
+const ACTING_OPTIONS = new Map<string, { short: string; long: string }>([
+  ['ss', { short: 'K', long: 'kill' }],
+  ['file', { short: 'C', long: 'compile' }],
+  ['df', { short: '', long: 'sync' }],
+]);
+
 const IP_LEADING_FLAGS = new Set([
   '-4',
   '-6',
@@ -657,12 +669,27 @@ function arpProblem(args: string[]): string | null {
   return null;
 }
 
+function actingOptionProblem(bin: string, args: string[]): string | null {
+  const acting = ACTING_OPTIONS.get(bin);
+  if (acting === undefined) return null;
+  for (const arg of args) {
+    if (arg === '--') break;
+    if (arg.startsWith('--')) {
+      const name = arg.slice(2).split('=')[0]!;
+      if (name !== '' && acting.long.startsWith(name)) return `${bin} option acts on the host instead of reading it: ${arg}`;
+    } else if (arg.startsWith('-') && acting.short !== '' && arg.slice(1).includes(acting.short)) {
+      return `${bin} option acts on the host instead of reading it: ${arg}`;
+    }
+  }
+  return null;
+}
+
 function segmentProblem(segment: string[]): string | null {
   const [bin, ...args] = segment;
   if (!bin) return '只读 Linux 命令段缺少可执行程序名';
   if (bin.includes('=')) return `只读 Linux 命令禁止环境变量赋值前缀 ${bin}`;
   if (bin.includes('/')) return `只读 Linux 命令必须使用白名单内的裸命令名（不允许路径 ${bin}）`;
-  if (SIMPLE_READONLY.has(bin)) return null;
+  if (SIMPLE_READONLY.has(bin)) return actingOptionProblem(bin, args);
   if (!SPECIAL_READONLY.has(bin)) {
     return `命令 ${bin} 不在只读 Linux 命令白名单中`;
   }
