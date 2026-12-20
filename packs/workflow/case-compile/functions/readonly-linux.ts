@@ -731,7 +731,8 @@ function segmentProblem(segment: string[]): string | null {
 
 /**
  * Deterministic read-only Linux shell validator shared by `device_readonly_shell` plan checks and `tools/host-read.ts`.
- * Returns null when the command is an allowed single-line balanced read-only command/pipeline, or a Chinese refusal reason.
+ * Returns null when the command is an allowed single-line balanced read-only command/pipeline, or a refusal reason: in Chinese, except
+ * that the options which act on the host (see `ACTING_OPTIONS`) are refused in English, in the words of the gateway.
  */
 export function readonlyLinuxProblem(cmd: string): string | null {
   if (typeof cmd !== 'string') return '只读 Linux 命令必须是字符串';
