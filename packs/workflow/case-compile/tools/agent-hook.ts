@@ -35,14 +35,14 @@ async function main(): Promise<void> {
   }
   if (input.hook_event_name === 'PreToolUse' && input.tool_name === 'workflow' && compileName(input.tool_input?.name)) {
     const stop = [true, 'true', 'yes'].includes(input.tool_input?.args?.stop);
-    const token = input.tool_input?.args?.redispatch;
-    if (!shouldBlockStart(state, hook, stop, token, claimed)) return;
-    const received = token === undefined ? 'missing' : JSON.stringify(token);
+    const returnNumber = input.tool_input?.args?.redispatch;
+    if (!shouldBlockStart(state, hook, stop, returnNumber, claimed)) return;
+    const received = returnNumber === undefined ? 'missing' : JSON.stringify(returnNumber);
     const reason = state.returned === 'redispatch'
       ? 'Starting compile-flow is refused: /args/redispatch received ' + received + '. ' +
         (claimed ? 'Return ' + state.returns + ' was already claimed by a start. Allowed: a new start without redispatch after a user message, or args.stop true.' :
           'Allowed: token ' + state.returns + ' from next.args, a new start without redispatch after a user message, or args.stop true.')
-      : token !== undefined
+      : returnNumber !== undefined
         ? 'Starting compile-flow is refused: /args/redispatch received ' + received + ', and no return is pending. Allowed: omit redispatch for a new start after a user message, or args.stop true.'
         : 'Starting compile-flow is refused: /returned in agent-ends.json is stopped (kind ' + state.stop!.kind +
           ') and no user message has come since (user_seq ' + hook.user_seq + ', at the stop ' + state.stop!.user_seq +

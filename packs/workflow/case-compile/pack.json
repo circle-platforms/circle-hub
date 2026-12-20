@@ -1244,8 +1244,8 @@
     },
     {
       "path": "tools/agent-hook.ts",
-      "sha256": "947d56d3339e6bfc9d1c510c04d47907aed282546d47cfe3fdc4bde7652a90a1",
-      "size": 3922
+      "sha256": "bd8cd6e4830e893613735c543bfb330c47973298e3da8cb46404d63545ddbf9d",
+      "size": 3957
     },
     {
       "path": "tools/assemble-delivery.cli.json",
