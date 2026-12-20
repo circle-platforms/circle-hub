@@ -55,3 +55,13 @@ export function matchSourceAtoms(atoms: SourceAtom[], cited: CitedAtom[]): boole
       c.span.length === 2 && a.start === c.span[0] && a.end === c.span[1];
   });
 }
+
+/**
+ * Whether the checkBlockExpected that was loaded still takes the root of the run as its fourth parameter. The releases up to v0.5.16 do, as
+ * (slots, nodes, evidence, root, item); commit 59597df445 (decision 260) took the root out, and the candidate is (slots, nodes, evidence, item, undone?).
+ * A compile replay calls a release and the candidate with the same inputs, so the call follows the parameters of the function it loaded. `source` is
+ * String(function): Node keeps the parameter names when it strips the types.
+ */
+export function blockExpectedTakesRoot(source: string): boolean {
+  return /^\s*function\s+checkBlockExpected\s*\([^)]*\broot\b/.test(source);
+}
