@@ -23,8 +23,12 @@ export const FINAL_DELIVERY = 'delivery-final';
 const SCHEMA = 'compile-scopes@1';
 const DELIVERY = /^delivery-[1-9][0-9]*$/, DIGEST = /^[0-9a-f]{64}$/;
 
-/** What the first open freezes in the compile's record (open-compile.json, `selection`). The record carries more beside it that this module does not read. */
-export type Selection = { source: string; words?: string; cases: string[]; excluded: string[]; groups: string[][]; skipped: Skipped };
+/**
+ * What the first open freezes in the compile's record (open-compile.json, `selection`). The record carries more beside it that this module does not read.
+ * `asked` is what the first launch named (its scope file, its exclusions), as namedCases of functions/round-position.ts gives it: the record's own `scope` is
+ * the first slice, so a later launch is compared with this (decision 244) and not with the slice.
+ */
+export type Selection = { source: string; words?: string; cases: string[]; excluded: string[]; groups: string[][]; skipped: Skipped; asked?: string };
 export type Entry = {
   slot: number; cases: string[];
   /** The scope's two runs, taken from its state when its delivery is recorded. */
@@ -70,9 +74,16 @@ function broken(path: string, what: string): never {
   return failCall('invalid_parameters', `${INDEX} 的 ${path} ${what}`, `${INDEX} 由流水线写，不手改`, { path });
 }
 
+/**
+ * The mind map a run of the compile is opened on. A compile cut into scopes freezes the bytes of the mind map at its first open (its records name them as
+ * `source`), so that every later run of every scope reads the same version, whatever is uploaded again meanwhile; any other compile opens its runs on the subject
+ * the launch gave.
+ */
+export const subjectOf = (open: Record<string, unknown>): string => (typeof open.source === 'string' && open.source !== '' ? open.source : String(open.subject));
+
 /** The cut as the compile's record freezes it. The member's exclude list is kept as the member gave it. */
-export function selectionOf(cut: Cut, input: { scope?: ScopeFile; exclude?: readonly string[] }): Selection {
-  return { source: cut.source, ...(input.scope === undefined ? {} : { words: input.scope.words }), cases: cut.cases, excluded: [...(input.exclude ?? [])], groups: cut.scopes.map((one) => one.cases), skipped: cut.skipped };
+export function selectionOf(cut: Cut, input: { scope?: ScopeFile; exclude?: readonly string[]; asked?: string }): Selection {
+  return { source: cut.source, ...(input.scope === undefined ? {} : { words: input.scope.words }), cases: cut.cases, excluded: [...(input.exclude ?? [])], groups: cut.scopes.map((one) => one.cases), skipped: cut.skipped, ...(input.asked === undefined ? {} : { asked: input.asked }) };
 }
 
 /** The index of a compile that was just opened: every scope waits. `open` is the compile's record as open-compile.ts wrote it, `selection` the cut it froze there. */

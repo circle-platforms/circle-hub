@@ -43,6 +43,7 @@ import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { confirmedUnsupported, markedUnsupported } from '../functions/unsupported.ts';
 import { AttributionCallError, CLOSING, culprits, deviceOutputs, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, type CaseNote } from '../functions/delivery.ts';
 import { COMPILE_DIRECTORIES, ROUND_PREFIXES, SET_ASIDE_PREFIX, judgedPlanRun, position, roundDirectories, roundUnsentBatches, rowsOfRound } from '../functions/round-position.ts';
+import { SCOPES, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
 import { getRetrying, readSubmittedFileBytes, type RetryControl } from '../functions/hub-retry.ts';
 import { MAX_BYTES, RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 
@@ -234,21 +235,29 @@ const nodeOf = (item: Record<string, unknown>) => {
 
 /** A state as it is read: the number of subagents at once is Circle's now, not the one of the launch that wrote the file. */
 const withWidth = (state: PipelineState): PipelineState => { state.width = state.width_given ?? agentsAtOnce(); return state; };
+/**
+ * The folder the rounds of this compile are kept in (its rework-, reopen-, renew- and deliver- directories, and what it reads from the devices): the work folder
+ * for a compile that is not cut into scopes and for scope 1, the folder of the scope (compile-scopes/<n>) for the others. It is the folder of the first plan run.
+ */
+export const workRoot = (state: Pick<PipelineState, 'plan_dir' | 'plan_history'>): string => dirname(state.plan_history?.[0]?.dir ?? state.plan_dir);
 
 export async function initState(recomposeDir: string, planDir: string, open: Record<string, unknown>, model: string, width?: number, maxAttempts = 5): Promise<PipelineState> {
   const recompose = await itemFiles(recomposeDir), plan = await itemFiles(planDir);
   if (typeof open.recompose_run !== 'string' || typeof open.plan_run !== 'string') throw new Error('open-compile.json 里没有 recompose_run 和 plan_run；先跑 open-compile.ts');
   const cases: CaseState[] = [];
+  // A scope of a compile cut into scopes keys its cases by their place in the whole selection (its record says how many cases come before it), so that the
+  // work folder's cases/<k>, tasks/<k> and the labels of the subagents are one case's own and never another scope's.
+  const offset = typeof open.scope_offset === 'number' ? open.scope_offset : 0;
   for (const [n, p] of plan.entries()) {
     const node = nodeOf(p.value);
     const r = recompose.find((row) => nodeOf(row.value) === node);
     if (!r) throw new Error(`脚本编写运行的条目 ${String(p.value.id)}（节点 ${node}）在重组运行里找不到同一节点；两个运行不是同一份脑图，重跑 open-compile.ts`);
-    cases.push({ k: String(n).padStart(2, '0'), autoid: autoidOf(p.value) || autoidOf(r.value), title: String(fieldsOf(p.value).title ?? p.value.label ?? ''), recompose: { index: r.index, item: String(r.value.id) }, plan: { index: p.index, item: String(p.value.id) }, stage: 'queued', attempts: { recompose: 0, write: 0 } });
+    cases.push({ k: String(n + offset).padStart(2, '0'), autoid: autoidOf(p.value) || autoidOf(r.value), title: String(fieldsOf(p.value).title ?? p.value.label ?? ''), recompose: { index: r.index, item: String(r.value.id) }, plan: { index: p.index, item: String(p.value.id) }, stage: 'queued', attempts: { recompose: 0, write: 0 } });
   }
   for (const c of cases) { const batch = batchOfCase(open, c.autoid); if (batch !== null) c.batch = batch; }
   const reads = await deviceReadsOf(planDir, open);
   const hostReads = await hostReadsOf(planDir, open);
-  return { schema: 'compile-pipeline@1', width: width ?? agentsAtOnce(), ...(width === undefined ? {} : { width_given: width }), max_attempts: maxAttempts, model, recompose_run: open.recompose_run, plan_run: open.plan_run, recompose_dir: recomposeDir, plan_dir: planDir, records_dir: 'records', cases, ...(open.judge === 'model' || open.judge === 'jev' ? { judge: open.judge } : {}), ...(reads ? { device_reads: reads } : {}), ...(hostReads ? { host_reads: hostReads } : {}) };
+  return { schema: 'compile-pipeline@1', width: width ?? agentsAtOnce(), ...(width === undefined ? {} : { width_given: width }), max_attempts: maxAttempts, model, recompose_run: open.recompose_run, plan_run: open.plan_run, recompose_dir: recomposeDir, plan_dir: planDir, records_dir: join(dirname(planDir), 'records'), cases, ...(open.judge === 'model' || open.judge === 'jev' ? { judge: open.judge } : {}), ...(reads ? { device_reads: reads } : {}), ...(hostReads ? { host_reads: hostReads } : {}) };
 }
 async function deviceReadsOf(planDir: string, open: Record<string, unknown>): Promise<PipelineState['device_reads']> {
   if (typeof open.booking !== 'string' || !open.booking || typeof open.inventory !== 'string' || !open.inventory) return undefined;
@@ -381,7 +390,7 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
 }
 const READS_PER_COMPILE = 40, READ_WAIT_MS = 180_000, READ_MISSES_END = 3;
 async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'> & Partial<Gates>): Promise<string | undefined> {
-  const reads = state.host_reads;
+  const reads = state.host_reads, hostReads = join(workRoot(state), HOST_READS_DIRECTORY);
   const now = Date.now();
   const have: Array<{ host: string; file: string; lines: number }> = [];
   const coming: Array<{ host: string; file: string }> = [];
@@ -394,9 +403,9 @@ async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'>
       const kept = reads.files[host];
       if (kept === undefined) {
         if (none || !gates.start || !gates.hub || !gates.token) continue;
-        const target = join(HOST_READS_DIRECTORY, `env-${readFileName(host)}`);
+        const target = join(hostReads, `env-${readFileName(host)}`);
         try {
-          await mkdir(HOST_READS_DIRECTORY, { recursive: true });
+          await mkdir(hostReads, { recursive: true });
           await rm(target, { force: true });
           gates.start('case-compile', 'host-read.ts', ['--hub', gates.hub, '--booking', reads.booking, '--inventory', reads.inventory, '--host', host, '--line', HOST_ENV_PROBE_LINE, '--out', target, ...(reads.bed ? ['--bed', reads.bed] : [])], `${gates.token}\n`);
           reads.files[host] = target; asked[host] = now; coming.push({ host, file: target }); seenFiles.add(target);
@@ -409,9 +418,9 @@ async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'>
       else if (now - (asked[host] ?? 0) <= READ_WAIT_MS) coming.push({ host, file: kept });
     }
   }
-  const extra = (await readdir(HOST_READS_DIRECTORY).catch(() => [] as string[])).filter((name) => name.endsWith('.txt')).sort();
+  const extra = (await readdir(hostReads).catch(() => [] as string[])).filter((name) => name.endsWith('.txt')).sort();
   for (const name of extra) {
-    const file = join(HOST_READS_DIRECTORY, name);
+    const file = join(hostReads, name);
     if (seenFiles.has(file)) continue;
     const text = await readFile(file, 'utf8').catch(() => null);
     if (text === null) continue;
@@ -437,8 +446,8 @@ async function deviceReadReference(state: PipelineState, c: CaseState, gates: Pi
         const kept = reads.lines[line];
         if (kept === undefined) {
           if (none || !gates.start || !gates.hub || !gates.token || Object.keys(reads.lines).length >= READS_PER_COMPILE) continue;
-          const target = join(READS_DIRECTORY, readFileName(line));
-          await mkdir(READS_DIRECTORY, { recursive: true }); await rm(target, { force: true });
+          const target = join(workRoot(state), READS_DIRECTORY, readFileName(line));
+          await mkdir(dirname(target), { recursive: true }); await rm(target, { force: true });
           gates.start('case-compile', 'device-read.ts', ['--hub', gates.hub, '--booking', reads.booking, '--inventory', reads.inventory, '--device', reads.device, '--line', line, '--out', target, ...(reads.bed ? ['--bed', reads.bed] : [])], `${gates.token}\n`);
           reads.lines[line] = target; asked[line] = now; coming.push({ line, file: target });
           continue;
@@ -1274,7 +1283,7 @@ async function newPlanRun(state: PipelineState, open: Record<string, unknown>, b
   if (scope) { await mkdir(base, { recursive: true }); await writeFile(scopeFile, JSON.stringify(scope, null, 2) + '\n'); }
   const anotherBooking = anew?.booking !== undefined && anew.booking !== open.booking;
   const names = anotherBooking ? (typeof open.version === 'string' && open.version ? ['--version', open.version] : []) : recordedNames(open);
-  const opened = await g.run('case-compile', 'open-compile.ts', ['--hub', g.hub, ...(state.judge === 'model' || state.judge === 'jev' ? ['--judge', state.judge] : ['--plumb', g.plumb]), '--subject', String(open.subject), '--product', String(open.product), '--build', String(open.build), ...(anew?.booking !== undefined ? ['--booking', anew.booking, ...(anew.bookingAcquired ? ['--booking-acquired', 'yes'] : [])] : ['--booking', String(open.booking), ...(typeof open.install_run === 'string' ? ['--install-run', open.install_run] : []), ...recordedBooking(open), ...(anew ? ['--booking-fallback', 'yes'] : [])]), ...names, ...(autoid ? ['--autoid', autoid] : [...(scope ? ['--scope', scopeFile] : []), ...(left.length ? ['--exclude', left.join(',')] : [])]), '--recompose-run', String(open.recompose_run), '--recompose-record', String(open.recompose_record), '--out', openFile], standardInput(state, g));
+  const opened = await g.run('case-compile', 'open-compile.ts', ['--hub', g.hub, ...(state.judge === 'model' || state.judge === 'jev' ? ['--judge', state.judge] : ['--plumb', g.plumb]), '--subject', subjectOf(open), '--product', String(open.product), '--build', String(open.build), ...(anew?.booking !== undefined ? ['--booking', anew.booking, ...(anew.bookingAcquired ? ['--booking-acquired', 'yes'] : [])] : ['--booking', String(open.booking), ...(typeof open.install_run === 'string' ? ['--install-run', open.install_run] : []), ...recordedBooking(open), ...(anew ? ['--booking-fallback', 'yes'] : [])]), ...names, ...(autoid ? ['--autoid', autoid] : [...(scope ? ['--scope', scopeFile] : []), ...(left.length ? ['--exclude', left.join(',')] : [])]), '--recompose-run', String(open.recompose_run), '--recompose-record', String(open.recompose_record), '--out', openFile], standardInput(state, g));
   if (opened.code !== 0 || !existsSync(openFile)) throw stepFailure(`${what}没有开成`, opened);
   const newOpen = (await readJson(openFile)) as Record<string, unknown>;
   const target = String(newOpen.plan_run ?? '');
@@ -1399,8 +1408,8 @@ async function openVolume(state: PipelineState, open: Record<string, unknown>, i
   // The directory is the first that is free, as a rework and a reopen take theirs: a compile that went on under a newer pack has the volumes of the pack before.
   const n = (state.volume?.n ?? 0) + 1;
   let at = n;
-  while (existsSync(`deliver-${at}`)) at++;
-  const base = `deliver-${at}`;
+  while (existsSync(join(workRoot(state), `deliver-${at}`))) at++;
+  const base = join(workRoot(state), `deliver-${at}`);
   const excluded = [...state.cases.filter((c) => c.stage === 'excluded'), ...out].map((c) => c.autoid);
   const { opened, carriedBy } = await stageCarriedRun(state, open, base, excluded, '交付用的测试执行的脚本编写运行', members, ['--exclude', excluded.join(',')], g);
   await switchRun(state, opened.target, opened.planDir, opened.openFile);
@@ -1509,7 +1518,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   }
   if (gaveUp.length) return openVolume(state, open, inPlay, [...failed, ...unsentOut], (c) => unsentByCase.has(c.autoid) ? unsentWhy(c) : unsupported.includes(c) ? CLOSING.unsupported : c.gave_up ?? `测试执行第 ${c.device_rounds} 轮没有通过（判定：${verdictLabel(verdictOf(c))}），同一轮已有条目用完 ${MAX_ROUNDS} 轮，不再开返工轮`, g, done);
   let at = round;
-  while (existsSync(`rework-${at}`)) at++;
+  while (existsSync(join(workRoot(state), `rework-${at}`))) at++;
   const failedForConflict = await Promise.all(reworkable.map(async (c) => {
     const batch = ran.get(c.autoid)!, mergeRun = typeof batch.index.run === 'string' ? batch.index.run : null;
     const judged = (mergeRun === null ? null : await judgedPlanRun(dirname(batch.dir), state.plan_run, mergeRun)) ?? state.plan_run;
@@ -1524,7 +1533,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   const closedWhy = (c: CaseState) => unsentByCase.has(c.autoid) ? unsentWhy(c) : unsupported.includes(c) ? CLOSING.unsupported : CLOSING.author_conflict;
   if (!rewrite.length) return openVolume(state, open, inPlay, [...conflicts, ...unsupported, ...unsentOut], closedWhy, g, done);
   const remaining = reachedInPlay.filter((c) => !pending.has(c.autoid) && !unsupported.includes(c));
-  const base = `rework-${at}`, priorPlans = join(base, 'prior-plans'), ranIn = ran;
+  const base = join(workRoot(state), `rework-${at}`), priorPlans = join(base, 'prior-plans'), ranIn = ran;
   const noticed = new Map<CaseState, string[]>();
   const nextExcluded = [...state.cases.filter((c) => c.stage === 'excluded'), ...unsentOut, ...conflicts, ...unsupported].map((c) => c.autoid);
   const carryArgs = [...(unsentOut.length || conflicts.length || unsupported.length ? ['--exclude', nextExcluded.join(',')] : []), '--rework', rewrite.map((c) => c.autoid).join(',')];
@@ -1591,8 +1600,8 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
     return { ...summary(state, []), message: `retry 后又停下的 ${out.length} 条（${out.map((c) => c.k).join('、')}）不进这次编译，没有就绪的计划可以合并` };
   }
   let n = 1;
-  while (existsSync(`reopen-${n}`)) n++;
-  const base = `reopen-${n}`, excluded = [...state.cases.filter((c) => c.stage === 'excluded'), ...out].map((c) => c.autoid);
+  while (existsSync(join(workRoot(state), `reopen-${n}`))) n++;
+  const base = join(workRoot(state), `reopen-${n}`), excluded = [...state.cases.filter((c) => c.stage === 'excluded'), ...out].map((c) => c.autoid);
   const carryArgs = [...(excluded.length ? ['--exclude', excluded.join(',')] : []), ...(refused.size ? ['--rework', [...refused.keys()].map((c) => c.autoid).join(',')] : [])];
   const { opened, carriedBy } = await stageCarriedRun(state, open, base, excluded, '新的脚本编写运行', members, carryArgs, g);
   await switchRun(state, opened.target, opened.planDir, opened.openFile);
@@ -1646,8 +1655,8 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     bySource.set(dir, [...(bySource.get(dir) ?? []), c]);
   }
   let n = 1;
-  while (existsSync(`renew-${n}`)) n++;
-  const base = `renew-${n}`;
+  while (existsSync(join(workRoot(state), `renew-${n}`))) n++;
+  const base = join(workRoot(state), `renew-${n}`);
   await mkdir(base, { recursive: true });
   let opened: { target: string; planDir: string; openFile: string; booking?: string };
   const carriedBy: Carried = new Map();
@@ -1702,7 +1711,8 @@ export async function setAside(input: { state: string; open: string; recomposeDi
   // What a compile of several batches keeps for the batches that have runs of their own: their register beside the open record, and the records handed in to each.
   const beside = dirname(records), submitted = `${basename(records)}-submit-b`;
   const batchSubmits = (await readdir(beside).catch(() => [] as string[])).filter((name) => name.startsWith(submitted) && /^[1-9][0-9]*$/.test(name.slice(submitted.length))).map((name) => join(beside, name));
-  const named = [input.open, batchRunsPath(input.open), input.state, join(dirname(input.state), CHECKPOINT_FILE), input.recomposeDir, input.planDir, records, `${records}-submit`, ...batchSubmits, `${records}-accepted`, ...COMPILE_DIRECTORIES, ...rounds].map((name) => normalize(name).replace(/\/+$/, ''));
+  // A compile cut into scopes keeps every scope after the first in compile-scopes/, with the index of its deliveries: it goes along whole.
+  const named = [...(existsSync(SCOPES) ? [SCOPES] : []), input.open, batchRunsPath(input.open), input.state, join(dirname(input.state), CHECKPOINT_FILE), input.recomposeDir, input.planDir, records, `${records}-submit`, ...batchSubmits, `${records}-accepted`, ...COMPILE_DIRECTORIES, ...rounds].map((name) => normalize(name).replace(/\/+$/, ''));
   const outside = named.find((name) => isAbsolute(name) || name === '.' || name.split(/[\\/]/)[0] === '..');
   if (outside !== undefined) throw new CallFailure('invalid_parameters', `${outside} 不在工作目录里`, '--state、--open、--recompose-run 和 --plan-run 写工作目录里的相对路径');
   const present = [...new Set(named)].filter((name) => existsSync(name));
@@ -1718,15 +1728,40 @@ export async function setAside(input: { state: string; open: string; recomposeDi
 const KEPT_REVISIONS = new Set(['contract', 'inventory', 'profile']);
 export interface CompileInputs { schema: 'compile-inputs@1'; changed: Array<{ run: string; what: string }>; unknown: Array<{ run: string; what: string; reason?: string }> }
 /**
+ * Which runs a launch asks the Hub about, and what of each counts. A compile's own runs are the recomposition run and the plan run its state is at: all that
+ * they sealed counts. A compile cut into scopes passes the runs of the scope that is next the same way, and asks about those of its first scope when that is
+ * delivered: the mind map and the specification the later scopes follow, and the build on the devices. For those everything but the workflow pack counts, since
+ * a pack published since is the business of the scope that is at work (decision 261). The plan run of every delivered scope is read for access alone: the
+ * final step reads them all.
+ */
+export function inputRuns(input: { open: unknown; state: unknown; index?: Schedule }): { asked: Array<{ run: string; pack: boolean }>; delivered: string[] } {
+  const { open, state, index } = input, asked = new Map<string, boolean>();
+  const add = (run: unknown, pack: boolean): void => { if (typeof run === 'string' && RUN_ID.test(run)) asked.set(run, pack || asked.get(run) === true); };
+  add(isRecord(open) ? open.recompose_run : null, true);
+  add(isRecord(state) ? state.plan_run : isRecord(open) ? open.plan_run : null, true);
+  const delivered: string[] = [];
+  if (index !== undefined) {
+    const first = index.scopes[0]!;
+    if (first.delivery !== undefined) { add(first.recompose_run, false); add(first.plan_run, false); }
+    for (const row of index.scopes) if (typeof row.delivery === 'string' && row.plan_run !== undefined && !delivered.includes(row.plan_run)) delivered.push(row.plan_run);
+  }
+  return { asked: [...asked].map(([run, pack]) => ({ run, pack })), delivered };
+}
+/**
  * Whether the runs of this folder's compile would seal the same inputs if they were opened now (decision 232). The Hub answers for each run
  * (/run-export/<run>/inputs); what counts for a compile is decided here: its workflow pack, its knowledge (one that is being read again has
  * changed originals), and every source but the bed's documents. What the Hub cannot tell, or a Hub that has no such answer, is unknown, not changed.
+ * `openPath` and `statePath` are those of the work folder (scope 1); a compile cut into scopes answers for the scope that is next (inputRuns), and when
+ * nothing has changed reads every delivered scope's plan run once more, so that a run the final step could not read is found now and not at the end.
  */
 export async function compileInputs(input: { statePath: string; openPath: string; hub: string; token: string }, retry?: RetryControl): Promise<CompileInputs> {
-  const open = await readJson(input.openPath).catch(() => null), state = await readJson(input.statePath).catch(() => null);
-  const runs = [...new Set([isRecord(open) ? open.recompose_run : null, isRecord(state) ? state.plan_run : isRecord(open) ? open.plan_run : null].filter((run): run is string => typeof run === 'string' && RUN_ID.test(run)))];
+  const root = await readJson(input.openPath).catch(() => null);
+  const index = isRecord(root) && isRecord(root.selection) ? await readSchedule(input.openPath) : null;
+  const here = index === null ? { open: input.openPath, state: input.statePath } : scopePaths(index, { open: input.openPath, state: input.statePath, planDir: '', recomposeDir: '' });
+  const open = await readJson(here.open).catch(() => null), state = await readJson(here.state).catch(() => null);
+  const { asked, delivered } = inputRuns({ open, state, ...(index === null ? {} : { index }) });
   const origin = parseHubOrigin(input.hub), out: CompileInputs = { schema: 'compile-inputs@1', changed: [], unknown: [] };
-  for (const run of runs) {
+  for (const { run, pack } of asked) {
     let answer: unknown;
     try { answer = JSON.parse(new TextDecoder('utf-8').decode(await getRetrying(`${origin}/run-export/${encodeURIComponent(run)}/inputs`, input.token, retry))); }
     catch (error) { out.unknown.push({ run, what: 'hub', reason: (error instanceof Error ? error.message : String(error)).split('\n')[0]!.slice(0, 200) }); continue; }
@@ -1736,9 +1771,12 @@ export async function compileInputs(input: { statePath: string; openPath: string
       if (row.changed === true || row.pending === true) out.changed.push({ run, what });
       else if (row.changed !== false) out.unknown.push({ run, what, ...(typeof row.reason === 'string' ? { reason: row.reason.slice(0, 200) } : {}) });
     };
-    tell('pack', answer.pack); tell('knowledge', answer.knowledge); tell('devices', answer.devices);
+    if (pack) tell('pack', answer.pack);
+    tell('knowledge', answer.knowledge); tell('devices', answer.devices);
     for (const source of Array.isArray(answer.sources) ? answer.sources : []) if (isRecord(source) && typeof source.slot === 'string' && !KEPT_REVISIONS.has(source.slot)) tell(`source:${source.slot}`, source);
   }
+  // Whatever of this fails is the Hub's own error, said as it is: the compile cannot be assembled without these runs.
+  if (!out.changed.length) for (const run of delivered) await getRetrying(`${origin}/run-export/${encodeURIComponent(run)}/run`, input.token, retry);
   return out;
 }
 
@@ -2001,6 +2039,37 @@ export async function settleCompile(input: ClosingInput & { end: SettleEnd }, de
   };
 }
 
+/**
+ * The state and the open record a stop is about. A stop is asked with the paths of the work folder; a compile cut into scopes is at its scope that is next, and its
+ * jobs, its checkpoint and its booking are that scope's. A scope that is not opened yet has nothing running: the paths of the work folder stand then.
+ */
+export async function closingPaths(paths: { state: string; open?: string }): Promise<{ state: string; open?: string }> {
+  const index = paths.open === undefined ? null : await readSchedule(paths.open);
+  if (index === null) return paths;
+  const at = scopePaths(index, { open: paths.open!, state: paths.state, planDir: '', recomposeDir: '' });
+  return existsSync(at.open) ? { state: at.state, open: at.open } : paths;
+}
+
+/** What a launch sees of a compile cut into scopes beside the position of the scope that is next: where that scope is, and how far the compile is. */
+export interface ScheduleView { number: number; total: number; state: string; open: string; planDir: string; recomposeDir: string; dir: string; complete: boolean; summary?: Awaited<ReturnType<typeof scopeSummary>>; final?: unknown }
+
+/**
+ * Where the compile of the work folder stands (functions/round-position.ts) given the paths of its first scope, which are the ones a launch always has. A compile cut into
+ * scopes (compile-scopes/index.json) is read at the scope that is next, the first without a delivery, with the paths of that scope and the answer of the schedule beside it.
+ * What the launch names is compared with what the first launch named (selection.asked), and only once the compile is delivered, the final step recorded: a compile that is
+ * not delivered is gone on with whatever the launch names (decision 244).
+ */
+export async function positionOf(root: { state: string; open: string; recomposeDir: string; planDir: string }, asks: { scope?: string; autoid?: string; exclude?: string }): Promise<Awaited<ReturnType<typeof position>> & { schedule?: ScheduleView }> {
+  const index = await readSchedule(root.open);
+  if (index === null) return position({ ...root, asks });
+  const now = activeScope(index), paths = scopePaths(index, root), selection = (await readJson(root.open) as { selection?: { asked?: unknown } }).selection;
+  const current: Awaited<ReturnType<typeof position>> & { schedule?: ScheduleView } = await position({ ...paths, dir: now.dir, ...(index.final === undefined ? {} : { asks }), ...(typeof selection?.asked === 'string' ? { asked: selection.asked } : {}) });
+  // The first record holds every case of the selection and how it was cut: the position says where the scope is, and the index is where that is read.
+  if (current.opened.record !== null) delete current.opened.record.selection;
+  current.schedule = { number: now.number, total: now.total, state: paths.state, open: paths.open, planDir: paths.planDir, recomposeDir: paths.recomposeDir, dir: now.dir, complete: now.complete, ...(now.complete ? { summary: await scopeSummary(index) } : {}), ...(index.final === undefined ? {} : { final: index.final }) };
+  return current;
+}
+
 // The three stdin lines are read by position (token, Plumb key, Jev key): a blank line stays a line, so a key that expands to
 // nothing is "no key" and does not move the next one up.
 export async function readStdinLines(): Promise<string[]> {
@@ -2081,7 +2150,12 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
     }
     if (command === 'position') {
       const a = parseCliOptions(rest, { state: true, open: true, 'recompose-run': false, 'plan-run': false, scope: false, autoid: false, exclude: false }, 'pipeline.ts position --state <文件> --open <open-compile 文件> [--recompose-run <目录>] [--plan-run <目录>] [--scope <范围文件>] [--autoid <autoid>] [--exclude <autoid,...>]') as Record<string, string | undefined>;
-      process.stdout.write(await answerLine(await position({ state: a.state!, open: a.open!, recomposeDir: a['recompose-run'] ?? 'recompose-run', planDir: a['plan-run'] ?? 'plan-run', asks: { scope: a.scope, autoid: a.autoid, exclude: a.exclude } }), 'position') + '\n');
+      process.stdout.write(await answerLine(await positionOf({ state: a.state!, open: a.open!, recomposeDir: a['recompose-run'] ?? 'recompose-run', planDir: a['plan-run'] ?? 'plan-run' }, { scope: a.scope, autoid: a.autoid, exclude: a.exclude }), 'position') + '\n');
+      return SYSEXITS.EX_OK;
+    }
+    if (command === 'finish-scope') {
+      const a = parseCliOptions(rest, { state: true, open: true, out: false, result: false }, 'pipeline.ts finish-scope --state <这个编译范围的状态文件> --open <工作目录里首个 open-compile 文件> [--out <交付目录> --result <交付目录里 delivery.json 的摘要>]') as Record<string, string | undefined>;
+      process.stdout.write(await answerLine(await finishScope({ state: a.state!, open: a.open!, delivery: a.out, sha256: a.result }), 'finish-scope') + '\n');
       return SYSEXITS.EX_OK;
     }
     if (command === 'set-aside') {
@@ -2131,6 +2205,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       if ('problem' in booking) throw new ExitFailure('invalid_parameters', booking.problem, booking.fix, { exitCode: SYSEXITS.EX_USAGE });
       const [token] = await readStdin();
       if (!token) throw new ExitFailure('permission_denied', MISSING_HUB_TOKEN, '配置客户端密钥 HUB_TOKEN 后重试', { exitCode: SYSEXITS.EX_CONFIG });
+      if (a.end === undefined) Object.assign(a, await closingPaths({ state: a.state!, open: a.open }));
       const closing = { statePath: a.state!, hub: a.hub!, openPath: a.open, runs: splitCsv(a.runs), keepBooking: a['keep-booking'] === 'yes', releaseBooking: a['release-booking'] === 'yes', ...(booking.given ? { booking: booking.given } : {}), token };
       const out = a.end === undefined ? await stopCompile(closing) : await settleCompile({ ...closing, end: a.end as SettleEnd });
       process.stdout.write(JSON.stringify(out) + '\n');
@@ -2141,7 +2216,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       process.stdout.write(await answerPart(a.file, a.part) + '\n');
       return SYSEXITS.EX_OK;
     }
-    throw new ExitFailure('invalid_parameters', '子命令只有 init、resume、next、collect、retry、rework、reopen、renew、position、inputs、set-aside、note、checkpoint、stop、answer', '请使用合法子命令重试', { exitCode: SYSEXITS.EX_USAGE });
+    throw new ExitFailure('invalid_parameters', '子命令只有 init、resume、next、collect、retry、rework、reopen、renew、position、finish-scope、inputs、set-aside、note、checkpoint、stop、answer', '请使用合法子命令重试', { exitCode: SYSEXITS.EX_USAGE });
   } catch (error) {
     if (error instanceof NoteValidationError) {
       process.stderr.write(error.english + '\n');

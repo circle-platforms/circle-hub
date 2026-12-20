@@ -193,6 +193,23 @@ test('a launch is compared with the compile by the cases it names: the order, a 
   assert.deepEqual([await said('--scope', 'same.json'), await said('--scope', 'other.json'), await said(), await said('--scope', 'same.json', '--exclude', b), await said('--autoid', a)], [undefined, true, true, true, true]);
 });
 
+test('a compile cut into scopes is compared with what its first launch named and not with the slice its record holds, and its next delivery is numbered in the folder of its scope', async () => {
+  const [a, b, third] = [autoid(0), autoid(1), autoid(2)];
+  // the record of a scope holds its slice (a, b) of the three cases the first launch asked for
+  world(null, { recompose_run: 'run_01recomposerecompose00', plan_run: PLAN, scope: { words: '第 1 个编译范围', cases: [a, b] } });
+  const asked = namedCases({});
+  const against = async (named: { scope?: string; exclude?: string }, ask?: string) => (await position({ state: 'pipeline.json', open: 'open-compile.json', recomposeDir: 'recompose-run', planDir: 'plan-run', asks: named, ...(ask === undefined ? {} : { asked: ask }) })).opened.other_cases;
+  writeFileSync('slice.json', JSON.stringify({ words: '这一份', cases: [a, b] }));
+  assert.deepEqual([await against({}), await against({ scope: 'slice.json' })], [true, undefined], 'without the first launch to go by, the slice is what the compile was opened for');
+  assert.deepEqual([await against({}, asked), await against({ scope: 'slice.json' }, asked), await against({ exclude: third }, asked)], [undefined, true, true], 'with it, a launch that names the whole mind map is the same compile');
+  // deliveries are numbered among the deliveries of the folder of the scope the paths belong to
+  mkdirSync('delivery-1'); mkdirSync(join('compile-scopes', '2', 'delivery-1'), { recursive: true }); mkdirSync(join('compile-scopes', '2', 'delivery-2'));
+  mkdirSync('delivery-final');
+  writeFileSync('pipeline.json', JSON.stringify({ schema: 'compile-pipeline@1', width: 6, max_attempts: 5, model: 'synthetic-model', recompose_run: 'run_01recomposerecompose00', plan_run: PLAN, recompose_dir: 'recompose-run', plan_dir: 'plan-run', records_dir: 'records', open: 'open-compile.json', cases: [c(0)] }));
+  const next = async (dir?: string) => (await position({ state: 'pipeline.json', open: 'open-compile.json', recomposeDir: 'recompose-run', planDir: 'plan-run', ...(dir === undefined ? {} : { dir }) })).state!.delivery.dir;
+  assert.deepEqual([await next(), await next(''), await next(join('compile-scopes', '2')), await next(join('compile-scopes', '3'))], ['delivery-2', 'delivery-2', join('compile-scopes', '2', 'delivery-3'), join('compile-scopes', '3', 'delivery-1')]);
+});
+
 test('deliveredRoundDirectories keeps only the plan runs since renew, while roundDirectories keeps every plan run', () => {
   const state = {
     plan_dir: join('rework-3', 'plan-run'),

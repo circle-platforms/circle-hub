@@ -303,13 +303,17 @@ export function namedCases(named: { autoid?: unknown; scope?: unknown; exclude?:
 /**
  * `asks`: what this launch names (its scope file, its one case, the cases it leaves out). A caller that gives `asks` with none of the three names the
  * whole mind map, which is what pipeline.ts position does for a launch without them; a caller that leaves `asks` out is not compared.
+ * `asked`: what the compile was opened for, as namedCases gave it, for a compile cut into scopes: the open record of a scope holds its slice of the cases and
+ * says nothing of what the first launch named, which the first open kept for this (selection.asked of the first record). Without it the record's own is the one.
+ * `dir`: the folder of the scope the paths belong to, relative to the work folder ('' for the work folder itself, the folder of scope 1): the next delivery
+ * is numbered among the deliveries of that folder.
  */
-export async function position(input: { state: string; open: string; recomposeDir: string; planDir: string; asks?: { scope?: string; autoid?: string; exclude?: string } }): Promise<Position> {
+export async function position(input: { state: string; open: string; recomposeDir: string; planDir: string; asks?: { scope?: string; autoid?: string; exclude?: string }; asked?: string; dir?: string }): Promise<Position> {
   const record = await readJson(input.open);
   // A scope file that the open tool would not take tells nothing, and what cannot be told is not taken for changed (decision 232).
   const scope = input.asks?.scope === undefined ? undefined : await readJson(input.asks.scope);
   const told = input.asks !== undefined && (input.asks.scope === undefined || isScopeFile(scope));
-  const other = told && isRecord(record) && namedCases({ autoid: input.asks!.autoid, scope, exclude: input.asks!.exclude }) !== namedCases(record);
+  const other = told && isRecord(record) && namedCases({ autoid: input.asks!.autoid, scope, exclude: input.asks!.exclude }) !== (input.asked ?? namedCases(record));
   const raw = await readJson(input.state);
   const cpRaw = await readJson(join(dirname(input.state), CHECKPOINT_FILE));  const checkpoint = isRecord(cpRaw) && cpRaw.schema === 'compile-checkpoint@1' ? cpRaw : undefined;
   const base = {
@@ -448,7 +452,7 @@ export async function position(input: { state: string; open: string; recomposeDi
       plans: { dir: join(round, `${PLANS_PREFIX}${(planDirs.at(-1)?.n ?? 0) + 1}`), ...(latestPlanDir ? { latest: latestPlanDir } : {}) },
       merge: { dir: inProgress ? latest!.dir : dirOfBatch(round, MERGE_PREFIX, (latest?.n ?? 0) + 1, at), run, refused, ...(inProgress ? { in_progress: true } : {}), ...(batched ? { batch: at } : {}) },
       merge_runs: everyRun,
-      delivery: { dir: `${DELIVERY_PREFIX}${((await numbered('.', DELIVERY_PREFIX)).at(-1)?.n ?? 0) + 1}` },
+      delivery: { dir: join(input.dir ?? '', `${DELIVERY_PREFIX}${((await numbered(input.dir || '.', DELIVERY_PREFIX)).at(-1)?.n ?? 0) + 1}`) },
       returns: { dir: dirOfBatch(round, RETURNS_PREFIX, (ownAttempts.at(-1)?.n ?? 0) + 1, at), done: done?.dir ?? null, ...(batched ? { batches: { all: batchNumbers.length, back: batchNumbers.filter(isBack).length } } : {}), ...(unsent ? { unsent: true } : {}), ...(unsentFacts.length ? { unsent_facts: unsentFacts } : {}), passed, all_passed: allPassed, rows },
       ...(residueChecks ? { residue_checks: residueChecks } : {}),
       notes: { dir: notesDir, have },
