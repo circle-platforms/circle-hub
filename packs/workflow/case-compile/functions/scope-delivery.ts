@@ -604,12 +604,22 @@ export function mergedPassAudit(receipts: readonly ScopeReceipt[]): PassAuditRec
   const markers = receipts.flatMap((receipt) => (receipt.passAudit.markers === null ? [] : [receipt.passAudit.markers]));
   return { markers: markers.length ? Math.max(...markers) : null, read: receipts.reduce((n, r) => n + r.passAudit.read, 0), downgraded: receipts.flatMap((r) => r.passAudit.downgraded), wordless: receipts.reduce((n, r) => n + r.passAudit.wordless, 0) };
 }
-/** The cases of delivery.json: those the scopes delivered, verbatim; those of scopes that were never written, built as a delivery builds a case that did not run. */
+/**
+ * The cases of delivery.json: those the scopes delivered as they wrote them, except for the number of a test execution that did not run (not_executed is the only field
+ * of a delivered case that carries one), which is the number the report gives it across the scopes; those of scopes that were never written, built as a delivery builds
+ * a case that did not run.
+ */
 export function finalCases(input: ReportInput, receipts: readonly ScopeReceipt[]): Array<Record<string, unknown>> {
   const delivered = new Map(receipts.flatMap((receipt) => receipt.cases.map((one) => [one.autoid, one as Record<string, unknown>] as const)));
-  return input.assembly.cases.map((outcome) => delivered.get(outcome.autoid) ?? ({
-    autoid: outcome.autoid, title: input.originals[outcome.autoid]?.title ?? null, status: outcome.status, label: STATUS[outcome.status], verdict: caseVerdict(outcome), disposition: caseDisposition(outcome),
-    anomaly_classification: caseAnomalyClassification(outcome, input.notes),
-    ...(input.notes.cases[outcome.autoid] ? { model_claims: { ...input.notes.cases[outcome.autoid] } } : {}), dispatches: [],
-  }));
+  return input.assembly.cases.map((outcome) => {
+    const own = delivered.get(outcome.autoid);
+    if (!own) return {
+      autoid: outcome.autoid, title: input.originals[outcome.autoid]?.title ?? null, status: outcome.status, label: STATUS[outcome.status], verdict: caseVerdict(outcome), disposition: caseDisposition(outcome),
+      anomaly_classification: caseAnomalyClassification(outcome, input.notes),
+      ...(input.notes.cases[outcome.autoid] ? { model_claims: { ...input.notes.cases[outcome.autoid] } } : {}), dispatches: [],
+    };
+    // Catches: one test execution with two numbers. A delivered case carries the number its scope gave it, and the report numbers the same execution across the scopes
+    // (mergeReportInputs): the report would say the 2nd where delivery.json says 1.
+    return outcome.not_executed?.length ? { ...own, not_executed: outcome.not_executed } : own;
+  });
 }

@@ -463,7 +463,7 @@ test('the head is made from what the pass volume turned out to be: lines for sev
 test('what delivery.json takes from the scopes: the dispatches in scope order, the progress and the audit added up, the cases verbatim', () => {
   const { args } = scenario();
   const first = readScopeReceipt(receiptOf([PASS], { cases: [{ autoid: A, status: 'accepted' }, { autoid: B, status: 'failed' }] }), { scope: 1, directory: '', delivery: 'delivery-1' });
-  const second = readScopeReceipt(receiptOf([PASS_C], { cases: [{ autoid: C, status: 'accepted' }, { autoid: D, status: 'failed' }], pass_audit: { markers: null, read: 1, downgraded: [], wordless: 2 } }), REF);
+  const second = readScopeReceipt(receiptOf([PASS_C], { cases: [{ autoid: C, status: 'accepted' }, { autoid: D, status: 'failed', not_executed: [FAILED_NOT_RUN], dispatches: [{ run: RUN(4), job: HEX('4'), verdict: 'fail' }] }], pass_audit: { markers: null, read: 1, downgraded: [], wordless: 2 } }), REF);
   const receipts = [first, second];
   assert.deepEqual(finalDispatches(receipts).map((d) => d.run), [PASS.run, PASS_C.run]);
   assert.deepEqual(sumProgress(receipts, 1), { original: 2 + 2 + 1, compiled: 4, executed: 4, runner_passed: 2, confirmed: 2, delivered: 2 }, 'the case that was never written counts as a case and nothing else');
@@ -472,6 +472,10 @@ test('what delivery.json takes from the scopes: the dispatches in scope order, t
   const cases = finalCases(merged, receipts);
   assert.equal(cases.length, 5);
   assert.equal(cases[0], first.cases[0], 'a delivered case is carried as its scope wrote it');
+  assert.deepEqual(second.cases[1].not_executed, [FAILED_NOT_RUN], 'the receipt of the scope is not changed');
+  assert.deepEqual(cases[3].not_executed, merged.assembly.cases[3].not_executed, 'a test execution that did not run has one number: the one the report gives it');
+  assert.deepEqual((cases[3].not_executed as Array<{ ordinal: number }>).map((row) => row.ordinal), [FAILED_NOT_RUN.ordinal + 2], 'the two test executions of the first scope come before it');
+  assert.equal(cases[3].dispatches, second.cases[1].dispatches, 'the rest of a delivered case stays as its scope wrote it');
   assert.deepEqual([cases[4].autoid, cases[4].status, cases[4].verdict, cases[4].dispatches], [E, 'unrun', 'none', []]);
   const lost = unsuccessfulVolumeRecord(merged, new Map([[B, 1], [D, 2]]), null);
   assert.deepEqual(lost, { items: [{ autoid: B, plan_run: RUN(21), run: RUN(1), scope: 1 }, { autoid: D, plan_run: RUN(22), run: RUN(2), scope: 2 }], dispatched: false });
