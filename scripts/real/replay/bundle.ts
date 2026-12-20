@@ -206,8 +206,6 @@ export function compile(sessions: SessionRow[], messages: Map<string, Message>, 
         b++;
       const block = chain.slice(a + 1, b);
       const notices = block.filter(row => messages.get(row.ref)!.hook?.kind === 'denied');
-      if (!notices.length)
-        continue;
       const batch = callsOf.get(chain[a].id) ?? [];
       const groups = new Map<string, { notices: RecordRow[]; results: ToolPair[] }>();
       const groupOf = (tool: string | undefined, reason: string) => {
@@ -222,15 +220,13 @@ export function compile(sessions: SessionRow[], messages: Map<string, Message>, 
         groupOf(h.tool, h.reason || 'hook denied').notices.push(row);
       }
       for (const p of batch)
-        if (p.message.content.startsWith(`${deniedLine} `)) {
-          const group = groups.get(JSON.stringify([p.message.name, p.message.content.slice(deniedLine.length + 1)]));
-          if (group)
-            group.results.push(p);
-        }
+        if (p.message.status === 'error' && p.message.content.startsWith(`${deniedLine} `))
+          groupOf(p.message.name, p.message.content.slice(deniedLine.length + 1)).results.push(p);
       for (const group of groups.values()) {
         const hooks = new Set(group.notices.map(row => canonical(messages.get(row.ref)!.hook)));
         if (group.results.length !== group.notices.length || hooks.size !== 1) {
-          for (const row of group.notices)
+          const witnesses = group.notices.length ? group.notices : group.results.map(p => p.result);
+          for (const row of witnesses)
             gaps.push({ fact: 'Hook 通知缺少唯一结果绑定', next: '提供明确调用身份或版本化批次关系', kind: 'hook_notice_unbound', session: s.id, event: row.id, blocking: true });
           continue;
         }

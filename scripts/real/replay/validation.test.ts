@@ -122,6 +122,8 @@ test('denials alike bind as a multiset: twin notices are interchangeable, whethe
 });
 test('a denial count that does not match, or twins that differ, stay missing evidence', async () => {
   const cases: [string, Message[], Message[]][] = [
+    ['one result, no notice', [refused('r1', 'x')], []],
+    ['a denial without its matching notice', [refused('r1', 'x'), refused('r2', 'y', 'another reason')], [denialNotice('1.25.0', 'n1', twin)]],
     ['two results, one notice', [refused('r1', 'x'), refused('r2', 'y')], [denialNotice('1.25.0', 'n1', twin)]],
     ['one result, two notices', [refused('r1', 'x')], [denialNotice('1.25.0', 'n1', twin), denialNotice('1.25.0', 'n2', twin)]],
     ['twin results, notices of two hooks', [refused('r1', 'x'), refused('r2', 'y')], [denialNotice('1.25.0', 'n1', twin), denialNotice('1.25.0', 'n2', { ...twin, name: 'another hook' })]],
