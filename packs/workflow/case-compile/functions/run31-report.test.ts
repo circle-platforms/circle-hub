@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { assemble, unsentOf, caseConclusion, deliveryReport, unsuccessfulReport, type CaseOutcome, type Dispatch, type ReportInput } from './delivery.ts';
+import { assemble, unsentOf, caseConclusion, closingHints, deliveryReport, unsuccessfulReport, type CaseOutcome, type Dispatch, type ReportInput } from './delivery.ts';
 import { markers, reportStatement } from './text.ts';
 
 const before = process.env.TZ;
@@ -52,6 +52,14 @@ test('run31 reports omit technical provenance while upstream statements and sour
 test('run31 does not print internal references from model prose as a user explanation', () => {
   const outcome: CaseOutcome = { autoid: 'a', status: 'unrun', history: [], pending: ['没有取得具名结论'] };
   const input = inputOf(outcome); input.notes.cases.a.judged = '据 run_' + 'a'.repeat(26) + ' 和 src:' + 'b'.repeat(64) + ' 判断';
+  assert.doesNotMatch(deliveryReport(input), /run_[a-z0-9]{26}|src:[a-f0-9]{64}/);
+});
+// The refusal of a conclusion that holds an internal identifier, and its twin hint at delivery, fired 34 times from 2026-11-29 to 2026-12-19 and none was a real
+// error (evidence of the owner's question of 2026-12-20, item 17). The report already shows such a sentence as a fixed one, so the delivery is not held back for it.
+test('a model note that holds an internal reference does not hold the delivery back, and the report still does not print it', () => {
+  const outcome: CaseOutcome = { autoid: 'a', status: 'unrun', history: [], unwritten: true };
+  const input = inputOf(outcome); input.notes.cases.a.judged = '据 run_' + 'a'.repeat(26) + ' 判断'; input.notes.cases.a.remedy = '见 src:' + 'b'.repeat(64);
+  assert.deepEqual(closingHints([outcome], input.notes), []);
   assert.doesNotMatch(deliveryReport(input), /run_[a-z0-9]{26}|src:[a-f0-9]{64}/);
 });
 test('run31 identifies which actual device attempt a log belongs to without exposing its job identity', () => {

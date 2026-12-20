@@ -58,11 +58,33 @@ export const partitionFidelityBlocks = (brief: FidelityBrief): PartitionedFideli
 export function formatBlockForFidelity(block: Record<string, unknown>): string {
   const index = typeof block.index === 'number' ? block.index : '?', kind = str(block.kind) || 'STEP', host = blockHost(block) || 'device';
   const tags = [kind, `host=${host}`, ...(block.cleanup === true ? ['cleanup=true'] : []), ...(typeof block.save_as === 'string' && block.save_as ? [`save_as=${block.save_as}`] : []), ...(typeof block.input_register === 'string' && block.input_register ? [`input=${block.input_register}`] : [])];
+  if (isRecord(block.call) && typeof block.call.method === 'string') tags.push(`method=${block.call.method}`);
+  for (const field of ['id', 'execution_context', 'register', 'from', 'table', 'column', 'select']) {
+    if (block[field] !== undefined) tags.push(`${field}=${JSON.stringify(block[field])}`);
+  }
   const lines = [`block[${index}] (${tags.join(', ')})`, ...blockCommandLines(block).map((c) => `  ${c}`)];
   const kw = isRecord(block.keywords) ? block.keywords : isRecord(block.call) && isRecord(block.call.keywords) ? block.call.keywords : null;
   if (kw && Object.keys(kw).length > 0) lines.push(`  keywords: ${JSON.stringify(kw)}`);
   for (const a of blockAsserts(block)) lines.push(`  assert: ${a}`);
+  const refs = Array.isArray(block.author_step_refs) ? block.author_step_refs.filter((v): v is string => typeof v === 'string' && v.length > 0) : [];
+  if (refs.length) lines.push(`  author_step_refs: ${refs.join(' ')}`);
   return lines.join('\n');
+}
+
+/** Facts already on the brief: a record binding, a plan rebinding, and an applied replacement. Empty when there are none. */
+export function bindingLines(brief: FidelityBrief): string {
+  if (!brief.rebindings.length && !brief.replacements.length) return '';
+  const lines = ['[Address bindings]'];
+  const fields = ['slot', 'kind', 'seat', 'address_family', 'original_literal', 'from', 'to', 'source_of_value'];
+  for (const row of brief.rebindings) {
+    if (!isRecord(row)) continue;
+    const shown = fields.flatMap((key) => (typeof row[key] === 'string' && row[key] ? [`${key}=${row[key]}`] : []));
+    if (shown.length) lines.push(shown.join(' '));
+  }
+  for (const row of brief.replacements) {
+    if (isRecord(row) && typeof row.case === 'string' && typeof row.bed === 'string') lines.push(`replacement case=${row.case} bed=${row.bed}`);
+  }
+  return lines.length > 1 ? lines.join('\n') : '';
 }
 
 export function shortenRepeatedLiterals(segments: readonly string[]): { segments: string[]; legend: string; substitutions: LiteralSubstitution[] } {
@@ -105,8 +127,11 @@ export function renderFidelityStepState(brief: FidelityBrief, stepIndex: number,
   if (cur.author_text && cur.author_text !== cur.text) curLines.push(`Original author wording: ${cur.author_text}`);
   if (cur.adapted_commands?.length) curLines.push(`Adapted commands: ${cur.adapted_commands.join(' ; ')}`);
   if (brief.expectations.length) curLines.push(`Expectations: ${brief.expectations.map((e) => `${e.expectation_id}:${e.text}`).join(' | ')}`);
-  const currentSec = curLines.join('\n'), blockHead = `[Candidate command blocks]\n${partitioned.candidateBlocks.map(formatBlockForFidelity).join('\n')}`;
-  const exemptionSec = `[Precondition exemption rule]\n${brief.rules[2]}\n\n[mechanical.exemptions raw grounds; verify relevance and negative-case constraints]\n${JSON.stringify(brief.mechanical.exemptions)}`;
+  const currentSec = curLines.join('\n'), bindingSec = bindingLines(brief), blockHead = `[Candidate command blocks]\n${partitioned.candidateBlocks.map(formatBlockForFidelity).join('\n')}`;
+  const exemptionSec = [`[Precondition exemption rule]\n${brief.rules[2]}`, brief.rules[3],
+    `[mechanical.exemptions raw grounds; verify relevance and negative-case constraints]\n${JSON.stringify(brief.mechanical.exemptions)}`,
+    ...(brief.mechanical.unmet ? [`[mechanical.unmet]\n${JSON.stringify(brief.mechanical.unmet)}`] : []),
+  ].join('\n\n');
   const join = (xs: readonly string[]) => xs.filter((p) => p.length > 0).join('\n\n');
   const rungs: Array<{ header: string; prior: string }> = [
     { header: headerSec, prior: priorSteps.length ? `[Prior steps]\n${priorSteps.map((s) => `${s.n}. ${s.text}`).join('\n')}` : '' },
@@ -114,12 +139,12 @@ export function renderFidelityStepState(brief: FidelityBrief, stepIndex: number,
       header: headerSec,
       prior: `[Prior steps]\n(${idx + 1} earlier steps omitted)\n${priorSteps.slice(idx + 1).map((s) => `${s.n}. ${s.text}`).join('\n')}`,
     })),
-    { header: headerSec, prior: '' }, { header: '', prior: '' },
+    { header: headerSec, prior: '' },
   ];
-  const plainText = (r: { header: string; prior: string }) => join([r.header, r.prior, currentSec, `${blockHead}\n\n${exemptionSec}`]);
+  const plainText = (r: { header: string; prior: string }) => join([r.header, r.prior, currentSec, bindingSec, `${blockHead}\n\n${exemptionSec}`]);
   const reducedText = (r: { header: string; prior: string }) => {
-    const out = shortenRepeatedLiterals([r.header, r.prior, currentSec, blockHead]);
-    return { text: join([out.segments[0]!, out.segments[1]!, out.segments[2]!, out.legend, `${out.segments[3]!}\n\n${exemptionSec}`]), substitutions: out.substitutions };
+    const out = shortenRepeatedLiterals([r.header, r.prior, currentSec, bindingSec, blockHead]);
+    return { text: join([out.segments[0]!, out.segments[1]!, out.segments[2]!, out.segments[3]!, out.legend, `${out.segments[4]!}\n\n${exemptionSec}`]), substitutions: out.substitutions };
   };
   const estTokensBefore = estimateTokens(plainText(rungs[0]!));
   for (const [i, rung] of rungs.entries()) {

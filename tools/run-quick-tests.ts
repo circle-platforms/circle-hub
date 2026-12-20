@@ -5,7 +5,10 @@ import { availableParallelism } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { TemporaryPostgres } from '../hub/testing/postgres.ts';
+import { changedPaths, defaultBase, readSources, selectChangedTests, type ChangedTests } from './changed-tests.ts';
+import { LOCAL_ACCEPTANCE_SECONDS } from './local-test-timings.ts';
 import { slowestFirst, usesCoverage } from './ordered-test-runner.ts';
+import { expectedSeconds, sharedConcurrency } from './run-acceptance-tests.ts';
 import { compileCacheDirectory, exitOf, localUnitSeconds, sharedEnv, startSharedPostgres, stringEnv, testArguments } from './run-unit-tests.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -349,25 +352,129 @@ export async function runQuickTests(options: QuickRunOptions = {}): Promise<numb
   }
 }
 
+/** The tests named on the command line, as a choice: those of tests/ run as acceptance, the others as unit tests. */
+export function namedTests(files: readonly string[]): ChangedTests {
+  return {
+    unit: files.filter((file) => !file.startsWith('tests/')),
+    acceptance: files.filter((file) => file.startsWith('tests/')),
+    docs: false,
+    contracts: false,
+    why: Object.fromEntries(files.map((file) => [file, 'named'])),
+  };
+}
+
+const acceptanceSeconds = (file: string): number => LOCAL_ACCEPTANCE_SECONDS[file] ?? expectedSeconds(file);
+
+function chosenPlan(chosen: ChangedTests, changed: readonly string[] | undefined): string {
+  const lines: string[] = [];
+  if (changed) lines.push(`改动的路径 ${changed.length} 个`);
+  for (const [title, files] of [['单测', chosen.unit], ['验收和故事', chosen.acceptance]] as const) {
+    lines.push(`${title}: ${files.length} 个文件`);
+    for (const file of files) lines.push(`  ${file} — ${chosen.why[file] ?? ''}`);
+  }
+  if (chosen.contracts) lines.push('合约: gen-contracts --check');
+  if (chosen.docs) lines.push('文档检查: .github/checks/*.test.ts');
+  return `${lines.join('\n')}\n`;
+}
+
+/**
+ * Runs a choice of tests: the contracts check and the docs checks where the choice names them, the types always, then the
+ * unit tests and the files of tests/ on one shared PostgreSQL, the files of tests/ as many side by side as the acceptance
+ * run has them. Resolves to the first stage's code that is not zero.
+ */
+export async function runChosenTests(chosen: ChangedTests, options: { dryRun?: boolean; changed?: readonly string[] } = {}): Promise<number> {
+  process.stdout.write(chosenPlan(chosen, options.changed));
+  if (options.dryRun) return 0;
+  const wallBegan = Date.now();
+  const children: ChildProcess[] = [];
+  const stopChildren = (): void => {
+    for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill('SIGINT');
+  };
+  process.once('SIGINT', stopChildren);
+  process.once('SIGTERM', stopChildren);
+  const results: QuickStageResult[] = [];
+  let postgres: TemporaryPostgres | undefined;
+  let compileCache: string | undefined;
+  const summary = (): number => {
+    process.stderr.write('\n=== test:quick 汇总 ===\n');
+    for (const result of results) process.stderr.write(`  ${result.code === 0 ? 'PASS' : 'FAIL'} | ${result.seconds.toFixed(2)}s | ${result.label}\n`);
+    process.stderr.write(`  总计墙钟耗时: ${((Date.now() - wallBegan) / 1000).toFixed(2)}s\n`);
+    return results.find((result) => result.code !== 0)?.code ?? 0;
+  };
+  try {
+    const baseEnv = stringEnv();
+    if (chosen.contracts) {
+      results.push(await timedStage('合约生成物一致性校验', () => runSpawned(['tools/gen-contracts.ts', '--check'], baseEnv, children)));
+      if (results.at(-1)!.code !== 0) return summary();
+    }
+    results.push(await timedStage('TypeScript 类型检查', async () => {
+      const root = await runSpawned([TSC_ENTRY, '--noEmit'], baseEnv, children);
+      return root !== 0 || !chosen.docs ? root : runSpawned([TSC_ENTRY, '--noEmit', '-p', '.github/checks'], baseEnv, children);
+    }));
+    if (results.at(-1)!.code !== 0) return summary();
+    if (chosen.unit.length || chosen.acceptance.length) {
+      compileCache = await compileCacheDirectory('circle-hub-quick-compile-');
+      postgres = await startSharedPostgres();
+      const laneEnv: NodeJS.ProcessEnv = { ...sharedEnv(postgres), ...(compileCache ? { NODE_COMPILE_CACHE: compileCache } : {}) };
+      if (chosen.unit.length) {
+        const files = slowestFirst(chosen.unit, localUnitSeconds), concurrency = quickUnitConcurrency(files.length);
+        results.push(await timedStage(`单元测试（${files.length} 文件，concurrency=${concurrency}）`, () => runSpawned(testArguments(files, concurrency, undefined, !usesCoverage()), laneEnv, children)));
+      }
+      if (chosen.acceptance.length) {
+        const files = slowestFirst(chosen.acceptance, acceptanceSeconds), concurrency = Math.min(sharedConcurrency(), files.length);
+        results.push(await timedStage(`验收和故事（${files.length} 文件，concurrency=${concurrency}）`, () => runSpawned(testArguments(files, concurrency, undefined, !usesCoverage()), laneEnv, children)));
+      }
+    }
+    if (chosen.docs) results.push(await timedStage('文档检查', () => runSpawned(['--test', '.github/checks/*.test.ts'], baseEnv, children)));
+    return summary();
+  } finally {
+    process.off('SIGINT', stopChildren);
+    process.off('SIGTERM', stopChildren);
+    try {
+      await postgres?.stop();
+    } finally {
+      if (compileCache) await rm(compileCache, { recursive: true, force: true });
+    }
+  }
+}
+
+export type QuickCommand =
+  | { kind: 'fixed'; list: boolean; dryRun: boolean }
+  | { kind: 'changed'; base?: string; dryRun: boolean }
+  | { kind: 'named'; files: string[]; dryRun: boolean };
+
+/** What the command line asks for; undefined when it is none of the three uses. */
+export function parseQuickArguments(args: readonly string[]): QuickCommand | undefined {
+  const dryRun = args.includes('--dry-run'), rest = args.filter((arg) => arg !== '--dry-run');
+  if (args.filter((arg) => arg === '--dry-run').length > 1) return undefined;
+  if (!rest.length) return { kind: 'fixed', list: false, dryRun };
+  if (rest.length === 1 && rest[0] === '--list') return dryRun ? undefined : { kind: 'fixed', list: true, dryRun: false };
+  if (rest[0] === '--changed') {
+    if (rest.length > 2 || rest[1]?.startsWith('-')) return undefined;
+    return { kind: 'changed', ...(rest[1] ? { base: rest[1] } : {}), dryRun };
+  }
+  return rest.every((arg) => arg.endsWith('.test.ts') && !arg.startsWith('-')) ? { kind: 'named', files: [...rest], dryRun } : undefined;
+}
+
+const USAGE = [
+  '用法：node tools/run-quick-tests.ts [--list|--dry-run]              固定的一组快速检查',
+  '      node tools/run-quick-tests.ts --changed [<基线提交>] [--dry-run]  这次改动牵涉到的测试（基线缺省为离开 origin/main 的地方）',
+  '      node tools/run-quick-tests.ts <测试文件>… [--dry-run]            指名的测试文件，共用一个 PostgreSQL 并行跑',
+].join('\n');
+
 const isMain = process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
 if (isMain) {
-  const args = process.argv.slice(2);
-  const valid = args.every((arg) => arg === '--list' || arg === '--dry-run');
-  if (!valid || args.length > 1) {
-    process.stderr.write('用法：node tools/run-quick-tests.ts [--list|--dry-run]\n');
+  const command = parseQuickArguments(process.argv.slice(2));
+  const ended = (code: number): void => { process.exitCode = code; };
+  const failed = (error: unknown): void => { process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`); process.exitCode = 2; };
+  if (!command) {
+    process.stderr.write(USAGE + '\n');
     process.exitCode = 2;
-  } else {
-    runQuickTests({
-      list: args.includes('--list'),
-      dryRun: args.includes('--dry-run'),
-    }).then(
-      (code) => {
-        process.exitCode = code;
-      },
-      (error: unknown) => {
-        process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-        process.exitCode = 2;
-      },
-    );
-  }
+  } else if (command.kind === 'changed') {
+    try {
+      const changed = changedPaths(command.base ?? defaultBase(ROOT), ROOT);
+      runChosenTests(selectChangedTests(changed, readSources(ROOT)), { dryRun: command.dryRun, changed }).then(ended, failed);
+    } catch (error) { failed(error); }
+  } else if (command.kind === 'named') runChosenTests(namedTests(command.files), { dryRun: command.dryRun }).then(ended, failed);
+  else runQuickTests({ list: command.list, dryRun: command.dryRun }).then(ended, failed);
 }

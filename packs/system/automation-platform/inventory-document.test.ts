@@ -133,3 +133,114 @@ test('a service whose host is missing or whose ip is not on that host is refused
     services: [{ host: 'client_0', ip: '192.0.2.80', proto: 'tcp', port: 70000 }],
   })).success, false);
 });
+
+test('a service declaration follows its registered interface through search and acquisition', async () => {
+  const { acquirePlan, readParameters } = await import('../../workflow/test-bed/functions/conclude.ts');
+  const { AutomationBedInventorySchema } = await import('./types.ts');
+  const service = { name: 'files', host: 'client_0', ip: '192.0.2.80', proto: 'tcp' as const, port: 8443,
+    application: 'https', auth_ref: 'vault:client', file: { path: '/blob', bytes: 8_000_000_000, sha256: 'a'.repeat(64) } };
+  const checked = AutomationBedInventorySchema.parse(inventory({ services: [service] }));
+  const made = inventoryDocumentOf(checked);
+  assert.ok(made.ok);
+  const parsed = parseManifest(made.manifest);
+  assert.ok(parsed.ok);
+  assert.deepEqual(parsed.beds[0].services, [service]);
+  const wanted = readParameters({ action: 'acquire', need: { services: ['files'] } });
+  assert.ok('need' in wanted);
+  const take = (services: string[]) => acquirePlan(parsed.beds, { devices: [], services }, null, null, {},
+    '2026-02-01T00:00:00Z', { installed: {}, builds: {} });
+  const acquired = take(wanted.need.services!);
+  assert.ok(acquired.ok);
+  assert.deepEqual(acquired.plan.devices, ['client_0']);
+  assert.equal(take(['missing']).ok, false);
+  assert.equal(inventoryDocumentOf(inventory({ services: [{...service, ip: '192.0.2.11'}] })).ok, false);
+  assert.equal(inventoryDocumentOf(inventory({ services: [service, service] })).ok, false);
+  assert.equal(AutomationBedInventorySchema.safeParse(inventory({ services: [{...service, auth_ref:'embedded'}] })).success, false);
+  assert.equal(AutomationBedInventorySchema.safeParse(inventory({ services: [{...service, file: {...service.file, path: '../file'}}] })).success, false);
+});
+
+test('local file bindings have no network endpoint and sibling listeners on the same interface survive', async () => {
+  const { AutomationBedInventorySchema } = await import('./types.ts');
+  const { bedFacts } = await import('../../workflow/test-bed/functions/facts.ts');
+  const file = { path: '/sample.txt', bytes: 320, sha256: 'b'.repeat(64) };
+  const local = { name: 'input', application: 'file', proto: 'local' as const, host: 'lb0', ip: '192.0.2.10', port: 0, file };
+  const socket = { name: 'peer', application: 'telnet', proto: 'tcp' as const, host: 'client_0', ip: '192.0.2.80', port: 1024 };
+  const source = inventory({ services: [local, socket, { ...socket, name: 'archive', port: 1025, application: 'scp', auth_ref: 'vault:synthetic', file }] });
+  const made = inventoryDocumentOf(AutomationBedInventorySchema.parse(source));
+  assert.ok(made.ok);
+  const parsed = parseManifest(made.manifest);
+  assert.ok(parsed.ok);
+  assert.deepEqual(parsed.beds[0].services,source.services);
+  assert.deepEqual(bedFacts(parsed.beds[0]).backends.map(b => b.service).sort(), ['client_0:1024/tcp','client_0:1025/tcp']);
+  for (const patch of [{ port: 20 }, { proto: 'tcp' }, { application: 'http' }, { auth_ref: 'vault:test' },
+    { file: undefined }, { file: { ...file, path: 'relative' } }, { file: { ...file, path: '//outside' } }]) {
+    const bad = { ...local, ...patch };
+    assert.ok(!AutomationBedInventorySchema.safeParse({ ...source, services: [bad] }).success);
+    assert.ok(!parseManifest({ ...made.manifest, beds: [{ ...made.manifest.beds[0], services: [bad] }] }).ok);
+  }
+  const { serviceFinding } = await import('./precheck.ts');
+  const reading = { reference: 'src:' + 'a'.repeat(64), available: null, ok: false, clientProtocols: ['http'] };
+  assert.equal(serviceFinding(local, reading).severity, '严重问题');
+  assert.equal(serviceFinding(local, { ...reading, clientProtocols: ['file'] }).unknown_from_checker_error, true);
+  assert.equal(serviceFinding(socket, { ...reading, available: true }).severity, '严重问题');
+});
+
+test('a declared endpoint alone cannot attest to authentication, transfer size or content', async () => {
+  const { serviceFinding } = await import('./precheck.ts');
+  const file = { path: '/blob', bytes: 8192, sha256: 'a'.repeat(64) };
+  const service = { name: 'files', application: 'sftp', host: 'client_0', ip: '192.0.2.80', port: 22, proto: 'tcp' as const, auth_ref: 'vault:client', file };
+  const reading = { reference: 'src:' + 'b'.repeat(64), available: true, authenticated: true, file };
+  assert.equal(serviceFinding(service).unknown_from_checker_error, true);
+  assert.equal(serviceFinding(service, { ...reading, file: undefined }).unknown_from_checker_error, true);
+  assert.equal(serviceFinding(service, { ...reading, reference: '' }).unknown_from_checker_error, true);
+  for (const change of [{ available: false }, { authenticated: false }, { file: { ...file, bytes: 8191 } }, { file: { ...file, sha256: 'c'.repeat(64) } }]) {
+    const actual = serviceFinding(service, { ...reading, ...change });
+    assert.equal(actual.severity, '严重问题');
+    assert.ok(!actual.unknown_from_checker_error);
+  }
+  assert.equal(serviceFinding(service, reading).severity, '正常');
+});
+
+test('a device refusing a protocol is distinct from an absent file and a failed network service', async () => {
+  const { rejectedProtocols } = await import('./types.ts');
+  const { serviceFinding, verifiedServices } = await import('./precheck.ts');
+  const file = { path: '/fixture', bytes: 120, sha256: 'a'.repeat(64) };
+  const service = { name: 'sample', host: 'dut', ip: '192.0.2.1', application: 'file', proto: 'local' as const, port: 0, file };
+  const declaration = { source: 'src:' + 'b'.repeat(64), response_sha256: 'd'.repeat(64), applications: ['alternate','file'] };
+  const reply = { ok: false, available: false, client_read: true, source_device: 'dut', file_read: true,
+    file_truncated: false, file_syntax_error: false, file_command_sha256: 'c'.repeat(64),
+    client_rejection: declaration, response_sha256: declaration.response_sha256 };
+  const protocols = rejectedProtocols(service,reply);
+  assert.deepEqual(protocols,declaration.applications);
+  const actual = { reference: 'src:'+'f'.repeat(64), ok: false, available: false, rejectedProtocols: protocols };
+  const finding = serviceFinding(service,actual);
+  assert.equal(finding.severity,'严重问题');
+  assert.ok(finding.evidence.includes('alternate') && finding.evidence.includes(actual.reference));
+  assert.deepEqual(verifiedServices([service],new Map([[service.name, actual]])),[]);
+  for (const patch of [
+    { file }, { source_device:'other' }, { file_syntax_error:true }, { file_truncated:true }, { file_read:false },
+    { available:true }, { ok:true }, { response_sha256:'f'.repeat(64) }, { file_command_sha256:'' },
+    { client_rejection:{...declaration, applications:['other']} }, { client_rejection:{...declaration, source:''} },
+  ]) assert.equal(rejectedProtocols(service,{ ...reply, ...patch }),undefined);
+  assert.equal(rejectedProtocols({...service,proto:'tcp',port:22},reply),undefined);
+});
+
+test('a client reading text sees the services actually verified, without credentials or injected successes', async () => {
+  const { verifiedServices, formatAutomationPrecheckReport, runAutomationPrecheck, serviceFinding } = await import('./precheck.ts');
+  const file = { path: '/sample', bytes: 73, sha256: '7'.repeat(64) };
+  const origin = { name: 'archive', application: 'scp', host: 'peer', ip: '192.0.2.13', proto: 'tcp' as const,
+    port: 2122, file, auth_ref: 'vault:synthetic-transfer' };
+  const peer = { ...origin, name: 'peerfiles', application: 'sftp' };
+  const observed = { reference: 'src:' + '1'.repeat(64), ok: true, authenticated: true, available: true, file };
+  const forged = serviceFinding(peer, observed);
+  const check = await runAutomationPrecheck({ bed_id: 'bed-x', layer: 'pre_dispatch_bed_6', extra_findings: [forged] });
+  for (const patch of [{ ok: false }, { available: false }, { reference: '' }, { authenticated: false },
+      { file: { ...file, bytes: 99 } }, { file: { ...file, sha256: '6'.repeat(64) } }]) {
+    const listed = verifiedServices([origin, peer], new Map([['archive', observed], ['peerfiles', { ...observed, ...patch }]]));
+    assert.deepEqual(listed, [{ name: origin.name, host: origin.host, application: origin.application,
+      authenticated: true, file: { bytes: file.bytes, sha256: file.sha256 }, reference: observed.reference }]);
+    const text = formatAutomationPrecheckReport(check, listed);
+    assert.ok(text.includes(origin.name) && text.includes(String(file.bytes)));
+    assert.ok(!text.includes(origin.auth_ref) && !text.includes(peer.name));
+  }
+});

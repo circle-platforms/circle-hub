@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   authorStepCoverage, briefDigestV2, embedFidelity, estimateTokens, FIDELITY_MAX_EST_TOKENS, fidelityBrief, fidelityJudgmentProblems,
-  fidelityProblems, formatBlockForFidelity, literalLengths, partitionFidelityBlocks, renderFidelityStepState,
+  fidelityProblems, formatBlockForFidelity, isFidelityBrief, literalLengths, partitionFidelityBlocks, renderFidelityStepState,
   shortenRepeatedLiterals, unknownAuthorStepRefs, uncoveredAuthorStepText, validateModelDisclosure, validateModelJudgment,
 } from './index.ts';
 
@@ -46,6 +46,70 @@ test('fidelityBrief handles both human-written standalone cases and structured r
   assert.deepEqual(cov.uncovered.map((s) => s.n), ['s2']);
   assert.match(uncoveredAuthorStepText(human, cov, cov.uncovered[0]!), /author_step_refs/);
   assert.equal(fidelityBrief('empty', { author_steps: [] }, {}), null);
+});
+
+test('an action chosen as the objective cannot hide a constraint in the authored title', () => {
+  const record = structuredClone(RECORD);
+  record.test_objective.text = record.test_inputs.actions[0]!.text;
+  const withoutTitle = fidelityBrief('doc:1', record, {})!;
+  assert.equal(withoutTitle.intent, record.test_objective.text);
+  const title = { kind: 'intent', id: 'title', text: '合成'.repeat(500) + '限定区域' };
+  record.traceability.source_atoms.unshift(title);
+  const brief = fidelityBrief('doc:1', record, {})!;
+  assert.equal(brief.intent, title.text);
+  assert.deepEqual(brief.author_steps, withoutTitle.author_steps);
+  assert.notEqual(brief.brief_sha256, withoutTitle.brief_sha256);
+  const blocks = partitionFidelityBlocks(brief);
+  const full = renderFidelityStepState(brief, 0, blocks);
+  assert.ok(!full.overBudget && full.state.includes(title.text));
+  const tight = renderFidelityStepState(brief, 0, blocks, full.estTokensAfter - 1);
+  assert.ok(tight.overBudget && tight.state.includes(title.text));
+});
+
+test('the path, the cited unmet condition and the runtime value chain survive a limited audit budget', () => {
+  const path = ['合成', '上级标题下的条件', '取表格中选定的值'];
+  const quote = { reference: 'src:synthetic', text: '原始条件' };
+  const pre = { state: 'unmet', for: 'use', established_by: [], quote, missing: 'writer hypothesis', next_action: 'writer suggestion' };
+  const blocks = [
+    { kind: 'CAPTURE', id: 'read', register: 'table_text', call: { object: 'dut', method: 'show', args: ['show table'] } },
+    { kind: 'SELECT_CELL', id: 'cell', from: 'table_text', register: 'selected', column: 2, select: { row: 3 }, table: { columns: 2 } },
+    { kind: 'STEP', id: 'use', call: { object: 'dut', method: 'set', args: ['set {}'] }, input_register: 'selected' },
+  ];
+  const plan = { blocks, block_context: { preconditions: [pre] } };
+  const brief = fidelityBrief('test', RECORD, plan, { path })!;
+  assert.deepEqual(brief.mechanical.unmet, [{ for: 'use', established_by: [], quote }]);
+  assert.deepEqual(brief.mechanical.exemptions, []);
+  assert.ok(!JSON.stringify(brief).includes('writer'));
+  const sample = fidelityBrief('test', RECORD, { blocks: [{ kind: 'STEP', id: 'use', call: { object: 'dut', method: 'set', args: ['set 10'] } }], block_context: plan.block_context }, { path })!;
+  assert.notEqual(sample.brief_sha256, brief.brief_sha256);
+  const rendered = renderFidelityStepState(brief, 1, partitionFidelityBlocks(brief), 1);
+  assert.ok(rendered.overBudget && rendered.state.includes(JSON.stringify(path)) && rendered.state.includes(JSON.stringify(quote)));
+  for (const value of ['table_text', 'selected', 'set {}', JSON.stringify({ row: 3 }), JSON.stringify({ columns: 2 })])
+    assert.ok(rendered.state.includes(value), value);
+});
+
+test('a condition after a long prefix changes the audit and survives the sequence budget', () => {
+  const prefix = '长'.repeat(2000), observed = prefix + '使用本次返回的值', literal = prefix + '使用固定示例';
+  const make = (value: string) => [
+    { intent: value, author_steps: [value], expectations: [value] },
+    { traceability: { source_atoms: [{ kind: 'action', id: 'a1', text: value }, { kind: 'expectation', id: 'e1', text: value }] } },
+    { test_inputs: { actions: [{ atom_id: 'a1', text: value, adaptation: { adapted_text: literal } }] }, expected_results: { statement: { text: value } } },
+  ].map(original => fidelityBrief('case', original, {})!);
+  const changed = make(literal);
+  for (const [i, brief] of make(observed).entries()) {
+    assert.equal(brief.author_steps[0].author_text ?? brief.author_steps[0].text, observed);
+    assert.equal(brief.expectations[0].text, observed);
+    assert.notEqual(brief.brief_sha256, changed[i].brief_sha256);
+    const rendered = renderFidelityStepState(brief, 0, partitionFidelityBlocks(brief));
+    assert.ok(rendered.overBudget && rendered.state.includes(observed));
+  }
+});
+
+test('a stored digest is checked against the actual review material, independent of JSON key order', () => {
+  const brief = fidelityBrief('case', RECORD, { steps: [{ method: 'show', args: ['show table'] }] })!;
+  assert.ok(isFidelityBrief(Object.fromEntries(Object.entries(brief).reverse())));
+  for (const changed of [{ intent: 'different' }, { author_steps: [] }, { rules: [] }, { blocks: [] }, { brief_sha256: '0'.repeat(64) }])
+    assert.equal(isFidelityBrief({ ...brief, ...changed }), false);
 });
 
 test('fidelityBrief populates exemptions, guards unknown refs/shapes/stale digests, and validates metadata', () => {
@@ -115,4 +179,39 @@ test('renderFidelityStepState truncates oldest steps first, folds repeated >=32-
   const preBrief = fidelityBrief('doc:pre', recWithPre, { steps: [{ object: 'dut0', method: 'cmd_config', args: ['widget peer'], keywords: {} }] })!;
   assert.equal(preBrief.mechanical.exemptions[0]?.origin, 'record.preconditions');
   assert.deepEqual(preBrief.mechanical.exemptions[0]?.prerequisites, ['tree:1111/manual#peer']);
+});
+
+test('the rendered state keeps a declared binding and the author step a command implements', () => {
+  const command = 'show demo peer "http://192.0.2.200/a.txt"';
+  const record = (bindings: unknown[]) => ({
+    schema: 'recompose-record@2',
+    test_objective: { text: '查看对端' },
+    traceability: { source_atoms: [{ id: 'a1', kind: 'action', text: command }, { id: 'e1', kind: 'expectation', text: 'server ready' }] },
+    test_inputs: { actions: [{ atom_id: 'a1', text: command, parameter_bindings: bindings }] },
+  });
+  const plan = (rebindings: unknown[], refs: string[]) => ({
+    steps: [{ object: 'widget-seat', method: 'configure', args: [command], keywords: {}, author_step_refs: refs }],
+    replacements: [],
+    expects: [{ after: 1, text: 'server ready' }],
+    recomposition: { rebindings },
+  });
+  const stateOf = (brief: NonNullable<ReturnType<typeof fidelityBrief>>) => renderFidelityStepState(brief, 0, partitionFidelityBlocks(brief)).state;
+  const declared = fidelityBrief('syn', record([]), plan([{ slot: '192.0.2.200', from: '192.0.2.200', to: '192.0.2.90', source_of_value: 'backend_server' }], ['a1']))!;
+  const none = fidelityBrief('syn', record([]), plan([], ['a1']))!;
+  const licensed = fidelityBrief('syn', record([{ slot: 'server', kind: 'seat_address', seat: 'server', address_family: 'ipv4', original_literal: '192.0.2.200' }]), plan([], ['a1']))!;
+  const declaredState = stateOf(declared), noneState = stateOf(none), licensedState = stateOf(licensed);
+  assert.notEqual(declared.brief_sha256, none.brief_sha256);
+  assert.notEqual(declaredState, noneState);
+  assert.notEqual(licensedState, noneState);
+  assert.match(declaredState, /from=192\.0\.2\.200/);
+  assert.match(declaredState, /to=192\.0\.2\.90/);
+  assert.match(licensedState, /original_literal=192\.0\.2\.200/);
+  assert.equal(noneState.includes('from=192.0.2.200'), false);
+  assert.equal(noneState.includes('original_literal=192.0.2.200'), false);
+  assert.match(declaredState, /show demo peer "http:\/\/192\.0\.2\.200\/a\.txt"/);
+  const other = fidelityBrief('syn', record([]), plan([], ['a2']))!;
+  const otherState = stateOf(other);
+  assert.notEqual(otherState, noneState);
+  assert.match(otherState, /author_step_refs: a2/);
+  assert.match(noneState, /author_step_refs: a1/);
 });

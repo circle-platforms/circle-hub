@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "jev-judge",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "kind": "skill",
   "title": "Jev 判断客户端",
   "description": "客户端侧的 TypeSafe Jev 判断：供把 Jev 作为判断器的工作流内嵌的客户端模块，和只在集成者已放行的主目录里用的命令行；请求只发往固定地址，密钥只从标准输入收，超时的请求不重发，不代 Hub 调用模型。",
@@ -15,8 +15,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "b77b6c3cb8c57178bd9f6c86a52e490fdf797891abdbf25d1a11069ff6c3a776",
-      "size": 1817
+      "sha256": "7f76a94e3cf1e0d91bfe5edd92706b4c6210d3999aee92a8225a3e826ba690d6",
+      "size": 2104
     },
     {
       "path": "examples/choice-command-select.json",
@@ -42,6 +42,11 @@
       "path": "functions/generated/skills/run-tools/http-resilience/index.ts",
       "sha256": "65de3decf5a1b9d0bfd846e1de8c1a528cbcb90546ea28b751db69221b40df2d",
       "size": 12097
+    },
+    {
+      "path": "functions/generated/vocabulary.ts",
+      "sha256": "a96992e0d84b6d7a213ec446c2694f90aaeca5dde7eafd19e309b3112ec25630",
+      "size": 322
     },
     {
       "path": "functions/modules/jev-client/client.ts",
@@ -85,13 +90,13 @@
     },
     {
       "path": "tools/jev-judge.cli.json",
-      "sha256": "6d641aaa78cb61cf3f0cf881ac6bb7e0e95bd5805899b22b33125e2e579eab7e",
-      "size": 965
+      "sha256": "a6a7365aecb575b602969a32b87f1e4d3735e63b7e0f333a143d901303749089",
+      "size": 961
     },
     {
       "path": "tools/jev-judge.ts",
-      "sha256": "a26a43b416866266e04e9414a05b54ba78ed4b9bd91b56eee3e234d663accb1b",
-      "size": 16276
+      "sha256": "dbe33d2aaba4c2a306ebc061791c3d3dc7817d290880c2373eb01699fa2389f8",
+      "size": 16243
     }
   ]
 }

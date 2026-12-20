@@ -2,8 +2,9 @@ import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { backgroundIds, canonical, keyOf, refusedBeforeHook, ReplayError, requireFact, sha, type Bundle, type Gap, type Message, type SessionRow, type ToolPair } from './types.ts';
-import { appFingerprint } from './bundle.ts';
+import { createHash } from 'node:crypto';
+import { ADAPTERS, backgroundIds, canonical, keyOf, refusedBeforeHook, ReplayError, requireFact, sha, type Bundle, type Gap, type Message, type SessionRow, type ToolPair } from './types.ts';
+import { appFingerprint, releaseIdentity } from './bundle.ts';
 export interface ReplayReport {
   schema: 'circle-replay-report@1';
   status: 'complete' | 'different' | 'unavailable';
@@ -44,11 +45,22 @@ export async function play(bundle: Bundle, app: string, options: PlayOptions = {
   const trace: Record<string, unknown>[] = [];
   const report: ReplayReport = { schema: 'circle-replay-report@1', status: 'unavailable', exit: 2, expected: bundle.counts, actual, trace, gaps: [...bundle.gaps], coverage: { harness: 'not_started', model: 'recorded', tools: 'recorded_boundaries', policy: 'synthetic_allow_for_inert_tools', originalRequests: 'unavailable', originalToolSchemas: 'unavailable', nativeCircleRuntime: false } };
   const scratch = mkdtempSync(join(tmpdir(), 'circle-replay-run-'));
-  let store: any;
+  let store: any, shadowStore: any;
   try {
-    if (bundle.source.appVersion !== '1.17.0') throw new ReplayError('回放适配器不支持此 Circle 版本', 2);
+    if (!ADAPTERS[bundle.source.appVersion])
+      throw new ReplayError('回放适配器不支持记录所用的 Circle 版本', 2, { recordedWith: bundle.source.appVersion, allowed: Object.keys(ADAPTERS) });
     const actualApp = appFingerprint(app);
-    requireFact(canonical(actualApp.files) === canonical(bundle.source.appFiles), 'Circle 应用摘要与捕获版本不符');
+    const adapter = ADAPTERS[actualApp.version];
+    if (!adapter)
+      throw new ReplayError('回放适配器不支持这个应用的 Circle 版本', 2, { replayedWith: actualApp.version, allowed: Object.keys(ADAPTERS) });
+    // The app is the one the session was recorded with (its files hash as captured), or a release whose release.json
+    // lists every file it holds. A replay under another version is allowed and says so.
+    Object.assign(report.coverage, { recordedWith: bundle.source.appVersion, replayedWith: actualApp.version, crossVersion: bundle.source.appVersion !== actualApp.version });
+    const sameApp = canonical(actualApp.files) === canonical(bundle.source.appFiles);
+    const release = releaseIdentity(app, actualApp);
+    if (!sameApp && !release)
+      throw new ReplayError('应用既没有 release.json，文件摘要也与捕获时不同，无法确认它是哪个 Circle', 2, { replayedWith: actualApp.version });
+    Object.assign(report.coverage, { sameAppFiles: sameApp, appIdentity: release ? { by: 'release.json', commit: release.commit, files: release.files } : { by: 'captured_files', files: Object.keys(actualApp.files).length } });
     if (bundle.gaps.some(g => g.blocking))
       throw new ReplayError('回放缺少必要边界证据', 2);
     const [{ Harness }, { CheckpointStore }, { ContextManager }, { HookRunner }, { Sandbox }, { buildTools }, { EventBus }, { emptyUsage }, { orderModeToolResults }, { prepareToolCall }, { pruneMessages }] = await Promise.all(['harness', 'checkpoint_store', 'context_middleware', 'hooks', 'sandbox', 'tools', 'events', 'types', 'tool_history', 'tool_call_compat', 'middleware/tool_result_prune'].map(name => moduleAt(app, name)));
@@ -57,12 +69,25 @@ export async function play(bundle: Bundle, app: string, options: PlayOptions = {
     mkdirSync(work, { mode: 0o700 });
     store = new CheckpointStore(home);
     const projector = new ContextManager(store, join(scratch, 'project'));
+    // The request of a session whose context state offloads tool output is the app's own projection of the recorded
+    // messages under the recorded state, made in a store of its own (the recorded message ids are the state's keys).
+    const shadowHome = join(scratch, 'shadow-home');
+    mkdirSync(shadowHome, { mode: 0o700 });
+    shadowStore = new CheckpointStore(shadowHome);
+    const shadowProjector = new ContextManager(shadowStore, join(scratch, 'project-shadow'));
+    const shadowIds = new Map<string, string>();
+    let shadowed = 0, workflowChildren = 0;
     const metadata = new Map<string, any>(buildTools(new Sandbox(work, join(scratch, 'project'))).map((t: any) => [t.name, t]));
     const sessions = new Map(bundle.sessions.map(s => [s.id, s]));
     const actualIds = new Map<string, string>(), messageMap = new Map<string, string>();
     const done = new Set<string>(), runs = new Map<string, Promise<void>>();
     const alignedCounts = new Map<string, number>();
     const events = new Map(bundle.events.map(e => [e.id, e]));
+    const callsByAssistant = new Map<string, ToolPair[]>(), callsBySession = new Map<string, ToolPair[]>();
+    for (const p of bundle.pairs.values()) {
+      callsByAssistant.set(p.assistant, [...(callsByAssistant.get(p.assistant) ?? []), p]);
+      callsBySession.set(p.session, [...(callsBySession.get(p.session) ?? []), p]);
+    }
     const started = new Set<string>(), hooked = new Set<string>();
     const currentAssistant = new Map<string, string>();
     const invocationOrder: {
@@ -78,6 +103,11 @@ export async function play(bundle: Bundle, app: string, options: PlayOptions = {
     const observedCalls = new Set<string>();
     const jobs = new Set<string>(), fileStates = new Map<string, string>();
     const contextGaps = new Set<string>();
+    // A recorded session may end where a request was sent and never answered (it failed, or the run was cut off): the
+    // request is checked like any other, then fails, and the session ends there.
+    const failedAtEnd = new Set<string>();
+    const unanswered: { session: string; after: string }[] = [];
+    report.coverage.unansweredRequests = unanswered;
     let fatal: ReplayError | undefined;
     const mark = (sid: string, rowId: string) => {
       const event = events.get(rowId)!; for (const dep of event.dependsOn)
@@ -160,7 +190,7 @@ export async function play(bundle: Bundle, app: string, options: PlayOptions = {
       }
     };
     const selectedPair = (s: SessionRow, name: string, args: unknown, used: Set<string>, tools: any[]) => {
-      const matches = [...bundle.pairs.values()].filter(p => p.session === s.id && p.assistant === currentAssistant.get(s.id) && p.call.name === name && !used.has(keyOf(s.id, p.call.id)) && canonical(normalizeArgs(p, tools)) === canonical(args));
+      const matches = (callsByAssistant.get(currentAssistant.get(s.id) ?? '') ?? []).filter(p => p.session === s.id && p.call.name === name && !used.has(keyOf(s.id, p.call.id)) && canonical(normalizeArgs(p, tools)) === canonical(args));
       requireFact(matches.length > 0, '没有对应的历史工具调用', { session: s.id });
       if (matches.length > 1 && new Set(matches.map(p => canonical(p.denied ?? null))).size > 1)
         throw new ReplayError('同批相同参数的 Hook 决定无法唯一绑定', 2);
@@ -201,7 +231,7 @@ export async function play(bundle: Bundle, app: string, options: PlayOptions = {
         const session = store.create(work, 'scripted-replay', 'replay', undefined, s.parent_id ? actualIds.get(s.parent_id) : undefined);
         actualIds.set(sid, session.id);
         let tools: any[] = [];
-        const callPairs = [...bundle.pairs.values()].filter(p => p.session === sid);
+        const callPairs = callsBySession.get(sid) ?? [];
         const names = [...new Set(callPairs.map(p => p.call.name))];
         tools = names.filter(name => !callPairs.filter(p => p.call.name === name).every(p => p.message.status === 'error' && p.message.content === `tool is not available: ${name}`)).map(name => {
           const meta = metadata.get(name);
@@ -224,12 +254,22 @@ export async function play(bundle: Bundle, app: string, options: PlayOptions = {
                   const child = sessions.get(p.child)!;
                   align(child);
                 }
+                // The agents of a workflow run while its job does; the call itself returned at once, and its job's notice
+                // waits for them (the graph makes each child's last event a dependency of the notice).
+                for (const childId of p.children ?? []) {
+                  await runSession(childId);
+                  align(sessions.get(childId)!);
+                  workflowChildren++;
+                }
                 if (p.job) {
                   jobs.add(keyOf(sid, p.job));
                 }
                 fileEffect(s, p);
                 if (p.message.status === 'error')
                   throw new Error(p.message.content);
+                // Circle's runtime ends the turn of a workflow agent that hands back its result, once the schema took the call
+                if (name === 'structured_output' && typeof h?.endTurnAfterCalls === 'function')
+                  h.endTurnAfterCalls();
                 return p.message.content;
               }
               catch (error) {
@@ -240,23 +280,28 @@ export async function play(bundle: Bundle, app: string, options: PlayOptions = {
             }
           };
         });
-        const loaded = { hooks: [], errors: [], projectIgnored: false, projectChanged: [] };
+        const loaded = { hooks: [], errors: [], notes: [], untrusted: false, disabled: false, projectIgnored: false, projectChanged: [] };
         const hooks = new HookRunner(loaded, { workspace: work, home });
+        // The one event a Harness of this version asks its hooks about before a call, and the whole batch it wants back
+        const gate = adapter.hooks;
+        const none = () => ({ decision: 'none', reason: '', userMessage: '', blocked: false, changedBy: [], conflict: [], context: '', suppressOriginalPrompt: false, interrupt: false, outcomes: [], notices: [] as unknown[] });
+        if (gate === 'PreToolUse')
+          hooks.has = (event: string) => event === gate;
         hooks.run = async (request: any) => {
-          if (request.event !== 'before_tool')
-            return { decision: 'none', reason: '', context: '', outcomes: [], notices: [] };
+          if (request.event !== gate)
+            return none();
           if (fatal)
             throw fatal;
           align(s);
           const p = selectedPair(s, request.toolName, request.toolInput, hooked, tools);
           if (refusedBeforeHook(p.call, p.message))
-            return { decision: 'none', reason: '', context: '', outcomes: [], notices: [] };
+            return none();
           hookOrder.push({ session: sid, call: p.call.id });
           if (p.denied) {
             actual.denials++;
-            return { decision: 'deny', reason: p.denied.reason ?? '', context: '', outcomes: [], notices: [p.denied] };
+            return { ...none(), decision: 'deny', reason: p.denied.reason ?? '', notices: [p.denied] };
           }
-          return { decision: 'none', reason: '', context: '', outcomes: [], notices: [] };
+          return none();
         };
         const model = {
           model: 'scripted-replay', sideRequests: false, contextWindow: 1000000000, complete: async (request: any) => {
@@ -265,16 +310,40 @@ export async function play(bundle: Bundle, app: string, options: PlayOptions = {
             appendHost(s);
             const n = align(s);
             const expected = path[n];
-            requireFact(expected, '出现超出来源的模型请求', { session: sid });
-            const m = bundle.messages.get(expected.ref)!;
-            requireFact(m.role === 'assistant', '来源下一条不是模型响应', { session: sid, event: expected.id });
+            const last = bundle.messages.get(path[n - 1]?.ref ?? '');
+            // Past the end of the record only a request that was never answered is expected: the last message is the user's
+            // or a tool's result. A turn that ended on its own (the result of structured_output) makes no further request.
+            if (expected)
+              requireFact(bundle.messages.get(expected.ref)!.role === 'assistant', '来源下一条不是模型响应', { session: sid, event: expected.id });
+            else
+              requireFact(last && (last.role === 'user' || (last.role === 'tool' && !(last.name === 'structured_output' && last.status === 'success'))), '出现超出来源的模型请求', { session: sid });
+            const m = expected ? bundle.messages.get(expected.ref)! : undefined;
             const original = bundle.paths.get(s.id)!.slice(0, n).map(row => bundle.messages.get(row.ref)!);
-            const projected = orderModeToolResults(pruneMessages(structuredClone(original), sourceState(s, n)));
+            const st = sourceState(s, n);
+            let projected: Message[];
+            if (st.offloaded && Object.keys(st.offloaded as object).length) {
+              let shadow = shadowIds.get(sid);
+              if (!shadow)
+                shadowIds.set(sid, shadow = shadowStore.create(work, 'scripted-replay', 'shadow').id as string);
+              const have = shadowStore.messages(shadow).length;
+              if (have < original.length)
+                shadowStore.append(shadow, structuredClone(original.slice(have)));
+              shadowStore.setContextState(shadow, { ...st, subagentSessionIds: [] });
+              projected = orderModeToolResults(shadowProjector.project(shadow));
+              shadowed++;
+            }
+            else
+              projected = orderModeToolResults(pruneMessages(structuredClone(original), st));
             const frame: Message[] = request.messages;
             const sourceActual = projected.map((v: Message) => semantic(v));
             if (canonical(sourceActual) !== canonical(frame.map(semantic)))
-              failDifference(sid, expected.id, sourceActual, frame.map(semantic));
-            trace.push({ event: expected.id, session: sid, kind: 'request_projection', expectedSha256: sha(canonical(sourceActual)), actualSha256: sha(canonical(frame.map(semantic))) });
+              failDifference(sid, (expected ?? path[n - 1]).id, sourceActual, frame.map(semantic));
+            trace.push({ event: (expected ?? path[n - 1]).id, session: sid, kind: expected ? 'request_projection' : 'request_unanswered', expectedSha256: sha(canonical(sourceActual)), actualSha256: sha(canonical(frame.map(semantic))) });
+            if (!expected) {
+              failedAtEnd.add(sid);
+              unanswered.push({ session: sid, after: last!.role === 'tool' ? 'tool_result' : 'user_message' });
+              throw new Error('the recorded session ends without an answer to this request');
+            }
             currentAssistant.set(sid, expected.id);
             actual.responses++;
             if (options.pace === 'recorded') {
@@ -283,7 +352,7 @@ export async function play(bundle: Bundle, app: string, options: PlayOptions = {
               if (delay)
                 await new Promise(resolve => setTimeout(resolve, delay));
             }
-            const copy = structuredClone(m);
+            const copy = structuredClone(m!);
             delete copy.usage;
             delete copy.cost;
             delete copy.provider_content;
@@ -319,15 +388,23 @@ export async function play(bundle: Bundle, app: string, options: PlayOptions = {
           requireFact(n > previous, '回放没有消费新事件');
           previous = n;
           const m = bundle.messages.get(path[n].ref)!;
-          if (m.role === 'user' && !m.internal)
-            await h.run(m.content, m.display);
-          else if (m.role === 'assistant')
-            await h.run();
-          else
-            throw new ReplayError('会话边界无法推进', 2, { session: sid, event: path[n].id });
+          try {
+            if (m.role === 'user' && !m.internal)
+              await h.run(m.content, m.display);
+            else if (m.role === 'assistant')
+              await h.run();
+            else
+              throw new ReplayError('会话边界无法推进', 2, { session: sid, event: path[n].id });
+          }
+          catch (error) {
+            if (!failedAtEnd.has(sid))
+              throw error;
+          }
           if (fatal)
             throw fatal;
           align(s);
+          if (failedAtEnd.has(sid))
+            break;
         }
       };
       const promise = execute();
@@ -342,12 +419,19 @@ export async function play(bundle: Bundle, app: string, options: PlayOptions = {
     requireFact(actual.denials === bundle.counts.denials && actual.background === bundle.counts.background, 'Hook 或后台事件计数不符');
     report.status = 'complete';
     report.exit = 0;
-    report.coverage.harness = 'installed_circle_1.17.0';
+    report.coverage.harness = `installed_circle_${actualApp.version}`;
     report.coverage.fileEffects = { knownVersions: fileStates.size, unknownEdits: contextGaps.size };
-    const actualSemantic = bundle.sessions.map(s => ({ session: s.id, messages: (store.messages(actualIds.get(s.id)) as Message[]).map(semantic) }));
-    const expectedSemantic = bundle.sessions.map(s => ({ session: s.id, messages: bundle.paths.get(s.id)!.map(row => semantic(bundle.messages.get(row.ref)!)) }));
-    requireFact(canonical(actualSemantic) === canonical(expectedSemantic), '最终完整历史与来源不符');
-    report.semanticSha256 = sha(canonical(actualSemantic));
+    report.coverage.workflowChildren = workflowChildren;
+    report.coverage.shadowProjectedRequests = shadowed;
+    // The whole history, one session at a time; the digest is that of the canonical list, hashed as it is built
+    const digest = createHash('sha256').update('[');
+    bundle.sessions.forEach((s, i) => {
+      const replayed = canonical({ session: s.id, messages: (store.messages(actualIds.get(s.id)) as Message[]).map(semantic) });
+      const recorded = canonical({ session: s.id, messages: bundle.paths.get(s.id)!.map(row => semantic(bundle.messages.get(row.ref)!)) });
+      requireFact(replayed === recorded, '最终完整历史与来源不符', { session: s.id });
+      digest.update((i ? ',' : '') + replayed);
+    });
+    report.semanticSha256 = digest.update(']').digest('hex');
   }
   catch (error) {
     const e = error instanceof ReplayError ? error : new ReplayError('回放运行异常', 1, { errorSha256: sha(error instanceof Error ? error.message : String(error)) });
@@ -358,6 +442,7 @@ export async function play(bundle: Bundle, app: string, options: PlayOptions = {
   finally {
     try {
       store?.close();
+      shadowStore?.close();
     }
     finally {
       rmSync(scratch, { recursive: true, force: true });

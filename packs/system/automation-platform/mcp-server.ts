@@ -1,5 +1,6 @@
 // Standard Streamable HTTP MCP server & client + Hub read-only HTTP routes for automation-platform (06-1).
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
+import { readFileSync } from 'node:fs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -61,7 +62,7 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
   {
     name: 'bed/match',
     description:
-      'Match authorized test environments against required devices, licenses, labels, and cases (09-2/09-4). A booking the caller already holds is handed back (own_bookings, with its booking id and whether the environment fits): he uses it and books no other environment for the same work.',
+      'Match authorized test environments against required devices, licenses, labels, and cases (09-2/09-4). The beds list reports capability. Use an existing booking only when its own_bookings entry is eligible.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -144,7 +145,8 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
   },
   {
     name: 'bed/release',
-    description: 'Release an automation bed booking when no active remote jobs remain.',
+    description:
+      "Release the caller's own booking of an environment; refused while a remote job still runs on it. When nobody holds a booking of the environment (it shows as free) but the caller still holds addresses of its network segments (an address is no booking), this lets those addresses go instead, refused in the same way while a remote job runs on them, and names them in released_addresses. Another member's booking or address is not released by this tool.",
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -319,9 +321,22 @@ function mcpReply(result: PlatformToolResult) {
       structuredContent: { ok: false, code: result.code, message: result.text, ...(result.data ?? {}) },
     };
   }
+  const content = [{ type: 'text' as const, text: result.text }];
+  const references = new Map<string, Set<string>>();
+  const add = (ref: string, name: string) => {
+    const names = references.get(ref) ?? new Set<string>();
+    names.add(name);
+    references.set(ref,names);
+  };
+  if (Array.isArray(result.data.verified_services))
+    for (const row of result.data.verified_services) add(row.reference, row.name);
+  if (Array.isArray(result.data.verified_bed_checks))
+    for (const row of result.data.verified_bed_checks) for (const ref of row.references) add(ref, row.title_zh);
+  if (references.size) content.push({ type: 'text', text: '供模型引用\n' + [...references].map(
+    ([ref,names]) => [...names].join('、')+' '+ref).join('\n') });
   return {
     isError: false,
-    content: [{ type: 'text' as const, text: result.text }],
+    content,
     structuredContent: { ok: true, ...result.data },
   };
 }
@@ -353,7 +368,9 @@ async function authenticateRequest(req: IncomingMessage, deps: AutomationServerD
   return null;
 }
 
-export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, info = { name: 'automation-platform', version: '1.0.0' }): Server {
+const manifest = JSON.parse(readFileSync(new URL('./pack.json', import.meta.url), 'utf8')) as { id: string; version: string };
+
+export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, info = { name: manifest.id, version: manifest.version }): Server {
   const server = new Server(info, { capabilities: { tools: {} } });
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
@@ -400,7 +417,7 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
           ? MatchNeedInputSchema.safeParse({ ...(needParsed.data), case_requirements: args.case_requirements })
           : needParsed;
         if (!combined.success) return mcpReply(argumentRefusal('', combined.error, { case_requirements: args.case_requirements }));
-        return mcpReply(deps.store.match(caller, combined.data));
+        return mcpReply(await deps.store.matchAsync(caller, combined.data));
       }
 
       if (name === 'bed/register') {

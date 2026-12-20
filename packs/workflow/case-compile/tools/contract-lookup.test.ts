@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import fs, { mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import BLOCKS from '../tables/blocks-format.json' with { type: 'json' };
@@ -28,7 +29,7 @@ test('--method, --methods and --block answer from run sources, slots.schema and 
   try {
     const method = await run(['--run', runDir, '--method', 'widget-host.shell'], dir);
     assert.equal(method.code, 0, method.stderr);
-    assert.equal(method.stdout.split('\n')[0], '# Method widget-host.shell: enabled in contract and opened in profile; usable in plans.');
+    assert.equal(method.stdout.split('\n')[0], '# Method widget-host.shell [usable]');
     const sources = JSON.parse(await readFile(join(dir, 'plan-run', 'sources.json'), 'utf8')) as Array<{ slot: string; sha256: string }>;
     assert.ok(method.stdout.includes(`(src:${sources.find((r) => r.slot === 'contract')!.sha256}/json@1/p/entries/`));
     for (const literal of hostLiterals().slice(0, 40)) assert.ok(method.stdout.split('\n').includes(literal));
@@ -78,15 +79,91 @@ test('--method without manifest and tampered/invalid inputs enforce closed error
   await refuse({ tamper: 'contract' }, ['--method', 'widget-seat.configure'], /^参数无效：来源文件与清单摘要不一致/);
   await refuse({ tamper: 'profile' }, ['--methods', 'widget-seat'], /^参数无效：来源文件与清单摘要不一致/);
   await refuse({}, ['--method', 'widget-seat.configure'], /^不存在：.*sources[\\/]contract\.json/, (d) => rm(join(d, 'plan-run', 'sources', 'contract.json')));
-  await refuse({ withoutSlots: true }, ['--block', 'CONFIG'], /^参数无效：run\.json 里没有冻结的 slots\.schema/);
-  await refuse({}, ['--method', 'nothing'], /^参数无效：--method 的值要写成 <object>\.<method>/);
-  await refuse({}, ['--methods', 'widget-seat.configure'], /^参数无效：--methods 的值是一个对象名/);
-  await refuse({}, ['--block', 'CAP TURE'], /^参数无效：--block 的值是一个块种类名/);
-  await refuse({}, ['--method', 'widget-seat.configure'], /^参数无效：.*冻结合约/, async (d) => {
+  await refuse({ withoutSlots: true }, ['--block', 'CONFIG'], /^参数无效：run\.json is missing frozen slots\.schema/);
+  await refuse({}, ['--method', 'nothing'], /^参数无效：--method expects <object>\.<method>/);
+  await refuse({}, ['--methods', 'widget-seat.configure'], /^参数无效：--methods expects a contract object name/);
+  await refuse({}, ['--block', 'CAP TURE'], /^参数无效：--block expects a block kind or plan member name/);
+  await refuse({}, ['--method', 'widget-seat.configure'], /^参数无效：.*not a valid frozen contract/, async (d) => {
     const bytes = Buffer.from(JSON.stringify({ not: 'a contract' })), digest = createHash('sha256').update(bytes).digest('hex');
     await writeFile(join(d, 'plan-run', 'sources', 'contract.json'), bytes);
     const m = JSON.parse(await readFile(join(d, 'plan-run', 'sources.json'), 'utf8')) as Array<{ slot: string; sha256: string; reference: string }>;
     for (const row of m) if (row.slot === 'contract') { row.sha256 = digest; row.reference = `src:${digest}`; }
     await writeFile(join(d, 'plan-run', 'sources.json'), JSON.stringify(m));
   });
+});
+
+test('several queries keep each single result in order, including duplicates, with the same source reads as one', async t => {
+  const { dir, run: runDir } = await contractDownload();
+  const opens = t.mock.method(fs, 'open'), reads = t.mock.method(fs, 'readFile');
+  syncBuiltinESMExports();
+  t.after(async () => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const files = () => [...opens.mock.calls, ...reads.mock.calls].map(call => basename(String(call.arguments[0]))).sort();
+  for (const [flag, first, second] of [['--method', 'widget-seat.configure', 'widget-seat.spare'], ['--methods', 'widget-seat', 'widget-host']]) {
+    opens.mock.resetCalls(); reads.mock.resetCalls();
+    const a = await run(['--run', runDir, flag, first], dir);
+    const one = files();
+    assert.equal(one.filter(file => file === 'run.json').length, 1);
+    for (const file of ['sources.json', 'contract.json', 'profile.json', 'inventory.json']) assert.equal(one.filter(name => name === file).length, 1);
+    const b = await run(['--run', runDir, flag, second], dir);
+    assert.equal(a.code, 0); assert.equal(b.code, 0);
+    opens.mock.resetCalls(); reads.mock.resetCalls();
+    const queries = [second, first, first, second, second, first, second, first];
+    const batch = await run(['--run', runDir, ...queries.flatMap(value => [flag, value])], dir);
+    assert.deepEqual(files(), one);
+    assert.equal(batch.code, 0, batch.stderr);
+    assert.equal(batch.stderr, '');
+    assert.equal(batch.stdout, queries.map((value, i) => `[${i + 1}/8 ${flag}]\n${value === first ? a.stdout : b.stdout}`).join(''));
+  }
+});
+
+test('invalid members return their refusal in place and leave later results available', async t => {
+  const { dir, run: runDir } = await contractDownload({ withoutManifest: true });
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  for (const [flag, good, bad] of [['--method', 'widget-seat.conf', 'nothing'], ['--methods', 'widget-seat', 'widget-seat.configure']]) {
+    const single = await run(['--run', runDir, flag, good], dir);
+    const refused = await run(['--run', runDir, flag, bad], dir);
+    assert.equal(single.code, 0); assert.equal(refused.code, 1);
+    const batch = await run([flag, good, '--run', runDir, flag, bad, flag, good], dir);
+    assert.equal(batch.code, 1);
+    assert.equal(batch.stderr, '');
+    assert.equal(batch.stdout, `[1/3 ${flag}]\n${single.stdout}[2/3 ${flag}]\n${refused.stderr}[3/3 ${flag}]\n${single.stdout}`);
+  }
+});
+
+test('mixed forms, repeated singletons and malformed arguments refuse the entire call, and the number of queries is not limited', async t => {
+  const { dir, run: runDir } = await contractDownload();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const method = ['--method', 'widget-seat.configure'], methods = ['--methods', 'widget-seat'], block = ['--block', 'CONFIG'];
+  const many = await run(['--run', runDir, ...Array(9).fill(method).flat()], dir);
+  assert.equal(many.code, 0, many.stderr);
+  assert.equal(many.stdout.split('\n').filter(line => /^\[\d+\/9 --method\]$/.test(line)).length, 9);
+  for (const args of [
+    [...method, ...methods], [...method, ...block],
+    [...methods, ...block], [...block, ...block], [...method, '--run', runDir], [...method, '--method'],
+    [...methods, '--methods', '--methods', 'widget-host'], [...methods, '--methods=widget-host'],
+    [...method, '--other', 'widget-host'], [...method, 'widget-host.shell'], [],
+  ]) {
+    const result = await run(['--run', runDir, ...args], dir);
+    assert.equal(result.code, 1, args.join(' '));
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /^参数无效：/);
+  }
+});
+
+test('a tampered or linked common source blocks every query before output', async t => {
+  const { dir, run: runDir } = await contractDownload({ tamper: 'inventory' });
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const argv = ['--run', runDir, '--methods', 'widget-seat', '--methods', 'widget-host'];
+  const changed = await run(argv, dir);
+  assert.equal(changed.code, 1); assert.equal(changed.stdout, ''); assert.match(changed.stderr, /^参数无效：/);
+  await writeContractDownload(join(dir, runDir));
+  const file = join(dir, runDir, 'sources', 'contract.json'), outside = join(dir, 'contract.json');
+  await rename(file, outside);
+  await symlink(outside, file);
+  const linked = await run(argv, dir);
+  assert.equal(linked.code, 1); assert.equal(linked.stdout, ''); assert.match(linked.stderr, /^参数无效：/);
 });

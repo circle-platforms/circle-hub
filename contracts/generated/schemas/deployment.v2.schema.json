@@ -314,6 +314,31 @@
                 "default": {},
                 "type": "object",
                 "properties": {
+                  "execution_contexts": {
+                    "description": "The target version enforces scoped identity, validates runtime arguments and reports entry, execution and restoration from its own observations.",
+                    "type": "object",
+                    "properties": {
+                      "version": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "evidence": {
+                        "minItems": 1,
+                        "maxItems": 20,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^src:[a-f0-9]{64}$"
+                        }
+                      }
+                    },
+                    "required": [
+                      "version",
+                      "evidence"
+                    ],
+                    "additionalProperties": false
+                  },
                   "request_journal": {
                     "type": "object",
                     "properties": {
@@ -503,11 +528,106 @@
                   "maxLength": 1000
                 }
               },
+              "execution_precheck": {
+                "type": "object",
+                "properties": {
+                  "runtime": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "description": "Pointer to verified protocol, version, interface and implementation digests."
+                  },
+                  "services": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "description": "Pointer to current readings of the registered services used by this job."
+                  }
+                },
+                "required": [
+                  "runtime",
+                  "services"
+                ],
+                "additionalProperties": false
+              },
+              "service_probe": {
+                "type": "object",
+                "properties": {
+                  "call": {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "arguments": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "additionalProperties": {}
+                      },
+                      "timeout_ms": {
+                        "default": 30000,
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 600000
+                      }
+                    },
+                    "required": [
+                      "tool",
+                      "arguments",
+                      "timeout_ms"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "services": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "description": "Registered service readings obtained under the gateway lease, without a job or a runtime attestation."
+                  }
+                },
+                "required": [
+                  "call",
+                  "services"
+                ],
+                "additionalProperties": false
+              },
               "precheck_context": {
                 "default": {},
                 "type": "object",
-                "propertyNames": {
-                  "type": "string"
+                "properties": {
+                  "document_identity": {
+                    "type": "object",
+                    "properties": {
+                      "slot": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]*$",
+                        "description": "The executor document slot to check"
+                      },
+                      "read_index": {
+                        "description": "Zero or absent for calls.precheck. One selects the first entry of precheck_reads.",
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 20
+                      },
+                      "expected": {
+                        "type": "string",
+                        "maxLength": 500,
+                        "description": "JSON pointer to the declared SHA-256 identity in the bound document"
+                      },
+                      "observed": {
+                        "type": "string",
+                        "maxLength": 500,
+                        "description": "JSON pointer to the independent SHA-256 identity in the precheck response"
+                      }
+                    },
+                    "required": [
+                      "slot",
+                      "expected",
+                      "observed"
+                    ],
+                    "additionalProperties": false
+                  }
                 },
                 "additionalProperties": {}
               },
@@ -1343,6 +1463,16 @@
               "result": {
                 "type": "object",
                 "properties": {
+                  "execution_progress": {
+                    "description": "Response pointer to an incomplete, task-bound sequence of managed steps. Never a final receipt.",
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "execution_contexts": {
+                    "description": "Per-item pointer to the execution receipt for managed sessions.",
+                    "type": "string",
+                    "maxLength": 500
+                  },
                   "ownership": {
                     "type": "object",
                     "properties": {

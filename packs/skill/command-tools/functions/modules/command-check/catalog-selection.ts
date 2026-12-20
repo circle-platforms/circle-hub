@@ -13,13 +13,47 @@ const TOO_MANY_ENTRIES = '所选路径超过 512 个目录条目；拆分计划�
 const TOO_MANY_BYTES = '所选目录超过 1 MiB；拆分计划后重核';
 const isRecord = (v: unknown): v is Row => typeof v === 'object' && v !== null && !Array.isArray(v);
 const validSigs = (v: unknown): v is Row[] => Array.isArray(v) && !v.some((s) => !isRecord(s) || !Array.isArray(s.params) || Object.keys(s).some((k) => !['id', 'params', 'reference', 'access'].includes(k)));
+const compareSectionPath = (a: readonly string[], b: readonly string[]): number => {
+  const len = Math.min(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    if (a[i]! < b[i]!) return -1;
+    if (a[i]! > b[i]!) return 1;
+  }
+  return a.length - b.length;
+};
+function extractSectionPaths(datas: readonly unknown[]): string[][] {
+  const unique = new Map<string, string[]>();
+  for (const data of datas) {
+    if (!isRecord(data)) continue;
+    const raw = data.section_path;
+    if (!Array.isArray(raw) || raw.length === 0) continue;
+    if (!raw.every((s): s is string => typeof s === 'string' && s.length >= 1)) continue;
+    const norm = raw.map((s) => s.normalize('NFC'));
+    if (!norm.every((s) => s.length >= 1)) continue;
+    const key = JSON.stringify(norm);
+    if (!unique.has(key)) unique.set(key, norm);
+  }
+  return [...unique.values()].sort(compareSectionPath);
+}
+function mergeSectionPaths(...lists: Array<readonly (readonly string[])[] | undefined>): string[][] {
+  const unique = new Map<string, string[]>();
+  for (const list of lists) {
+    if (!list) continue;
+    for (const sp of list) {
+      const norm = sp.map((s) => s.normalize('NFC'));
+      const key = JSON.stringify(norm);
+      if (!unique.has(key)) unique.set(key, norm);
+    }
+  }
+  return [...unique.values()].sort(compareSectionPath);
+}
 
 export function lockedTree(rows: readonly unknown[], run: { run: unknown; root: string }): LockedTree | string {
   const [head, ...nodes] = rows;
-  if (!isRecord(head) || head.schema !== 'run-knowledge@1' || head.run !== run.run || head.root !== run.root || head.nodes !== nodes.length) return '命令树下载与冻结运行或节点计数不一致';
+  if (!isRecord(head) || head.schema !== 'run-knowledge@1' || head.run !== run.run || head.root !== run.root || head.nodes !== nodes.length) return 'Command tree download does not match the frozen run, root, or node count';
   const byPath = new Map<string, Row>();
   for (const node of nodes) {
-    if (!isRecord(node) || typeof node.path !== 'string' || !Array.isArray(node.children) || !Array.isArray(node.entries)) return '命令树下载里有不合式的节点';
+    if (!isRecord(node) || typeof node.path !== 'string' || !Array.isArray(node.children) || !Array.isArray(node.entries)) return 'Command tree download contains a malformed node';
     byPath.set(node.path, node);
   }
   return { root: run.root, complete: false, nodes: byPath };
@@ -38,7 +72,7 @@ export function selectedCatalog(tree: LockedTree, selection: unknown, options: S
     || selection.lines.some((line) => typeof line !== 'string' || Buffer.byteLength(line) > 8192)) return { missing: SELECTION_LIMIT };
   const start = tree.nodes.get(selection.base), visited = new Set<string>(), passed = new Set<string>();
   for (const line of new Set(selection.lines as string[])) {
-    const tokens = commandTokens(line);
+    const tokens = commandTokens(line) ?? commandTokens(line, { quote_chars: ['"', "'"], backslash_escape: false });
     if (!tokens) continue;
     if (tokens.length > 128) return { missing: TOO_MANY_WORDS };
     let current = start;
@@ -54,23 +88,33 @@ export function selectedCatalog(tree: LockedTree, selection: unknown, options: S
       if (Array.isArray(next.entries) && next.entries.length > 0) passed.add(next.path);
     }
   }
-  const selected = new Map<string, NonNullable<ReturnType<typeof catalogEntry>>>(); let bytes = 0;
+  const selected = new Map<string, NonNullable<ReturnType<typeof catalogEntry>> & { section_paths?: string[][] }>(); let bytes = 0;
   for (const path of passed) {
-    const kept = (tree.nodes.get(path)!.entries as Row[]).filter((row) => row.kind === 'definition');
+    const allEntries = tree.nodes.get(path)!.entries as Row[];
+    const kept = allEntries.filter((row) => row.kind === 'definition');
     if (selected.size + kept.length > 512) return { missing: TOO_MANY_ENTRIES };
+    const sectionPaths = extractSectionPaths(allEntries.map((row) => row.data));
     for (const row of kept) {
       const entry = catalogEntry(row, Boolean(options.allowMissingSignatures));
       if (entry === null) continue;
-      bytes += Buffer.byteLength(JSON.stringify(entry));
+      const full = sectionPaths.length > 0 ? { ...entry, section_paths: sectionPaths } : entry;
+      bytes += Buffer.byteLength(JSON.stringify(full));
       if (bytes > 1024 * 1024) return { missing: TOO_MANY_BYTES };
-      selected.set(`${path}@${row.entry}`, entry);
+      selected.set(`${path}@${row.entry}`, full);
     }
   }
   const merged = new Map<string, Row>();
   for (const entry of selected.values()) {
     const words = entry.words.map((w) => w.normalize('NFC')), key = words.join('\0'), same = merged.get(key);
-    if (same) same.signatures.push(...entry.signatures);
-    else merged.set(key, { ...entry, words, signatures: [...entry.signatures] });
+    if (same) {
+      same.signatures.push(...entry.signatures);
+      const sectionPaths = mergeSectionPaths(same.section_paths, entry.section_paths);
+      if (sectionPaths.length > 0) same.section_paths = sectionPaths;
+    } else {
+      const { section_paths: rawSectionPaths, ...rest } = entry;
+      const sectionPaths = mergeSectionPaths(rawSectionPaths);
+      merged.set(key, { ...rest, words, signatures: [...entry.signatures], ...(sectionPaths.length > 0 ? { section_paths: sectionPaths } : {}) });
+    }
   }
   const head = (e: Row) => (e.words as string[]).join(' ');
   return { entries: [...merged.values()].sort((a, b) => (head(a) < head(b) ? -1 : head(a) > head(b) ? 1 : 0)) };

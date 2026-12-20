@@ -117,7 +117,8 @@ export function changedPacks(base: string, root = ROOT): string[] {
   // Report a moved file as deletion plus addition so both pack manifests get refreshed.
   const changed = git(['diff', '--name-only', '-z', '--no-ext-diff', '--no-renames', base, '--', 'packs/'], root);
   const untracked = git(['ls-files', '--others', '--exclude-standard', '-z', '--', 'packs/'], root);
-  return packsOfPaths((changed + untracked).split('\0').filter(Boolean));
+  // A directory under packs/ without a pack.json is not a pack (packs/system/testing holds the stores the system packs' tests read).
+  return packsOfPaths((changed + untracked).split('\0').filter(Boolean)).filter((directory) => existsSync(resolve(root, directory, 'pack.json')));
 }
 
 export function versionWarning(before: string | null, after: string): boolean {

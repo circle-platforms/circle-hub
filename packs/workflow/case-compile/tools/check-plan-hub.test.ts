@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {checkPlanObject} from './check-plan.ts';
+import {attachCleanupOrigins,checkPlanObject} from './check-plan.ts';
+import {lowerPlanIrRecord} from '../functions/plan-ir.ts';
 import {caseGroup,frozenRun} from '../testing/frozen-run.ts';
 import {lockedTreeOf,type FlatCatalog} from '../testing/locked-tree.ts';
 import {cellFixture,cellPlan,fixture,plan as blockPlan,call as blockCall,assertion,quote as blockQuote} from '../testing/blocks.ts';
@@ -56,7 +57,7 @@ test('the checks of the Hub that need no upload run here: addresses, commands an
 
 test('without the frozen run only the shape is checked and the answer says so',()=>{
  const result=checkPlanObject('plan.json',flatPlan(),undefined);
- assert.equal(result.ok,false);assert.equal(result.authority_checked,false);assert.deepEqual(result.problems.map(row=>row.code),['missing_input']);assert.match(result.disclosure!,/冻结/);
+ assert.equal(result.ok,false);assert.equal(result.authority_checked,false);assert.deepEqual(result.problems.map(row=>row.code),['missing_input']);assert.match(result.disclosure!,/frozen run/);
 });
 
 test('a frozen run without the slot schema is refused instead of passing the plan unchecked',()=>{
@@ -83,6 +84,62 @@ test('a responder output that is a saved name is refused here with the observati
  const result=check(blockItem(data),built.run,f.catalog,built.objects);
  const own=result.problems.find(row=>row.pointer==='/block_context/responders/0/output')!;assert.ok(own,JSON.stringify(result.problems));
  assert.ok(own.message.includes('"show_raw"')&&own.message.includes('应填块 id b_show')&&own.message.includes('b_probe'),own.message);
+});
+
+test('automatic cleanup failures identify their source IR blocks while keeping the original code and generated location', () => {
+  const f = fixture(), cg = caseGroup({ contract: f.contractDoc, profile: f.profileDoc, manifest: f.inventory });
+  const item = { id: 'synthetic-case', fields: f.fields };
+  const policy = { ...f.catalog.policy, inverse_alternatives: [], inverse_rules: [{ source_prefix: '/commands/demo', inverse_prefix: '/commands/no/demo', leading_parameters: 1 }] };
+  const run = frozenRun({ groups: [cg.group], sources: cg.sources, items: [item], root: f.catalog.root, command_policy: policy });
+  // Only two of the four inverses exceed the narrower range of the cleanup method.
+  const integer = f.catalog.entries[1].signatures[0].params[0] as Record<string, unknown>;
+  f.catalog.entries[2].signatures[0].params = [{ ...integer, maximum: 10 }];
+  const locator = { reference: blockQuote().reference };
+  const { quote: _, ...checkRow } = assertion('verify', 'last');
+  const writes = new Map([[0,'first'],[5,'second'],[7,'third'],[14,'fourth']]);
+  const blocks = Array.from({ length: 16 }, (_, i) => {
+    const id = writes.get(i);
+    if (id) return { kind: 'CONFIG', id, call: blockCall(i === 5 || i === 14 ? 'demo set 20' : 'demo set 5'), description: 'private-source-description' };
+    if (i === 15) return { kind: 'OBSERVE_ASSERT', id: 'last', call: blockCall(), assertions: [{ ...checkRow, locator }] };
+    return { kind: 'OBSERVE_ONLY', id: 'read_' + i, call: blockCall() };
+  });
+  const { block_context, obligations } = blockPlan(blocks);
+  block_context!.causal_links = [...writes.values()].map(from => ({ from, to: 'last', locator }));
+  const ir = { schema: 'plan-ir@1', item: item.id, handling: 'handled', blocks, block_context, obligations };
+  for (const complete of [true, false]) {
+    const catalog = { ...f.catalog, complete };
+    // A new compile refuses an invalid inverse at its source, before emitting any cleanup.
+    const blocked = check(ir, run, catalog, cg.objects);
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.counts, null);
+    assert.deepEqual(blocked.problems.map(p => [p.code, p.pointer]), [
+      ['cleanup_inverse_unknown', '/blocks/14'], ['cleanup_inverse_unknown', '/blocks/5'],
+    ]);
+
+    // Recheck an existing 20-block plan against the narrower grammar. Its generated blocks
+    // still need the original locations even though a new compile would no longer emit them.
+    const prior = structuredClone(catalog);
+    prior.entries[2].signatures[0].params = [{ ...integer }];
+    const accepted = check(ir, run, prior, cg.objects);
+    assert.equal(accepted.ok, true);
+    assert.equal(accepted.counts?.blocks, 20);
+    assert.equal(accepted.counts?.cleanup_steps, 4);
+    const lowered = lowerPlanIrRecord(ir, { run, item, catalog: lockedTreeOf(prior), objects: cg.objects });
+    assert.ok(lowered.ok);
+    const result = check(lowered.value, run, catalog, cg.objects);
+    attachCleanupOrigins(ir, lowered.value.slots!.plan[0].data, result.problems);
+    assert.equal(result.ok, false);
+    assert.equal(result.counts?.blocks, 20);
+    assert.equal(result.counts?.cleanup_steps, 4);
+    assert.deepEqual(result.problems.map(({ pointer, code, verdict, cleanup_origin }) => ({ pointer, code, verdict, cleanup_origin })),
+      [[16,14],[18,5]].map(([generated, source]) => {
+        const pointer = `/blocks/${generated}/call/args/0`;
+        return { pointer, code: complete ? 'case-compile.method_forbidden' : 'missing_input', verdict: complete ? 'fail' : 'inconc',
+          cleanup_origin: { source_block_id: writes.get(source), source_pointer: `/blocks/${source}/call/args/0`, generated_pointer: pointer } };
+      }));
+    const direct = check(lowered.value, run, catalog, cg.objects);
+    assert.deepEqual(result.problems.map(({ cleanup_origin, ...problem }) => problem), direct.problems);
+  }
 });
 
 test('the writer is told that the claim of a plan carries a text, the field run 33 left out',()=>{

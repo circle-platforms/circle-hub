@@ -2,12 +2,15 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   BASE_IR_SCHEMA, PLAN_IR_SCHEMA_VERSION, assertNoLoweredLiterals, lowerPlanIr, specializePlanIrSchema,
-  type LoweredPlanPayload, type LoweringBed, type LoweringContract, type LoweringPolicy, type LoweringProfile,
+  type LoweredPlanPayload, type LoweringBed, type LoweringContract, type LoweringProfile,
   type PlanLoweringContext, type PlanLoweringProblem, type PlanReviewFlag,
 } from './generated/skills/command-tools/plan-lowering/index.ts';
-import { readCommandPolicy, signatureAccess, writesConfiguration, type CommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
+import { inverseLines, readCommandPolicy, signatureAccess, writesConfiguration, type CommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
 import { commandIdentity, compileGrammar } from './generated/skills/command-tools/command-check/grammar.ts';
-import { commandDefinitions } from './command-obligations.ts';
+import { commandTemplate, isCommandTemplate, resolvedLine, type ResolvedCommand } from './cell-commands.ts';
+import { identityKey } from './typed-contract.ts';
+import { accessRefusal, type CommandCatalog } from './plan-commands.ts';
+import { commandDefinitions, proposedInverses, type Operation } from './command-obligations.ts';
 import { HubReplyError, sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { lockedTree, selectedCatalog, type LockedTree } from './generated/skills/command-tools/command-check/catalog-selection.ts';
 import { fetchBytesRetrying, getRetrying, KNOWLEDGE_MAX_BYTES, MAX_BYTES, type RetryControl } from './hub-retry.ts';
@@ -16,9 +19,9 @@ import { fetchLate } from './refresh-late.ts';
 import { expandValue } from './length-literals.ts';
 import { readLateFile, recompositionOf, recompositionRecordOf, type RunLate } from './late.ts';
 import { parseManifest } from './manifest.ts';
-import { parseProfile } from './profile.ts';
+import { allowedCall, parseProfile, type RuntimeProfile } from './profile.ts';
 import { frozenSourceTexts } from './quote-sources.ts';
-import { parseRuntimeContract } from './runtime-contract.ts';
+import { parseRuntimeContract, runtimeMethod, scopeAllows, type RuntimeContract } from './runtime-contract.ts';
 import { loadRunObjects } from './source-materials.ts';
 import { CallFailure, isRecord, objectRefSha256, readObjectByRef } from './text.ts';
 
@@ -50,7 +53,7 @@ export function collectKnowledgeTexts(run: Record<string, unknown>, catalog?: Lo
   return texts;
 }
 
-function resolveGroupInputs(run: Record<string, unknown>, objects?: Readonly<Record<string, unknown>>) {
+export function resolveGroupInputs(run: Record<string, unknown>, objects?: Readonly<Record<string, unknown>>) {
   const groups = (Array.isArray(run.groups) ? run.groups : []).filter((g) => isRecord(g) && g.kind === 'case-compile');
   const group = groups.length === 1 ? groups[0] as Record<string, unknown> : null;
   if (!group) return null;
@@ -62,22 +65,58 @@ function resolveGroupInputs(run: Record<string, unknown>, objects?: Readonly<Rec
 
 /** Whether a device line writes configuration, when the product declares its configuration access levels: the line is parsed against the
  * locked catalog and its signature's declared level decides. A line the catalog cannot place counts as writing. */
-export function configuringLine(policy: CommandPolicy | null, catalog: LockedTree | undefined): ((line: string) => boolean) | undefined {
+export function configuringLine(policy: CommandPolicy | null, catalog: LockedTree | undefined): PlanLoweringContext['configures'] {
   if (!policy?.configuration_access || !catalog) return undefined;
-  return (line) => {
+  return (line, register) => {
     const selected = selectedCatalog(catalog, { base: '/commands', lines: [line] });
     if (!('entries' in selected)) return true;
     const definitions = commandDefinitions({ root: catalog.root, entries: selected.entries });
-    const identity = commandIdentity(compileGrammar(definitions), line);
+    const identity = register ? commandTemplate(definitions, line, register) : commandIdentity(compileGrammar(definitions), line);
     if (!identity) return true;
     const signatures = definitions.filter((definition) => definition.path === identity.path).flatMap((definition) => definition.signatures);
     return writesConfiguration(policy, identity.path, signatureAccess(signatures, String(identity.signature)));
   };
 }
 
+/** Replay only the original operations. Different managed identities can never discharge one another's cleanup. */
+export function requiredInverses(policy: CommandPolicy | null, catalog: LockedTree | undefined, contract: RuntimeContract, profile: RuntimeProfile): NonNullable<PlanLoweringContext['requiredInverses']> {
+  return entries => {
+    const unresolved = () => new Map(entries.map(e => [e.ptr, null]));
+    if (!policy || !catalog) return unresolved();
+    const lines = [...new Set(entries.map(e => e.line))];
+    const selected = selectedCatalog(catalog, { base: '/commands', lines: [...lines, ...inverseLines(policy, lines)] });
+    if (!('entries' in selected)) return unresolved();
+    const groups = new Map<string, Operation[]>();
+    for (const e of entries) {
+      const key = JSON.stringify([e.object, e.session?.segment, e.session?.identity]);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key)!.push({ object: e.object, line: e.line, input_register: e.input_register, pointer: e.ptr, cleanup: false });
+    }
+    const proposed = new Map<string, ResolvedCommand | null>();
+    const raw = { ...selected, root: catalog.root, complete: catalog.complete, policy } as CommandCatalog;
+    for (const ops of groups.values()) {
+      for (const [ptr, inverse] of proposedInverses(ops, raw, contract.cleanup, contract.cellOutputType)) proposed.set(ptr, inverse);
+    }
+    const required = new Map<string, string | null>();
+    for (const { object, method, ptr } of entries) {
+      const candidate = proposed.get(ptr);
+      if (candidate === undefined) continue;
+      const target = runtimeMethod(contract, object, method);
+      const first = target?.parameters.find(p => p.kind === 'positional_only' || p.kind === 'positional_or_keyword');
+      const permitted = candidate && first && !first.redacted && allowedCall(profile, object, method)?.parameters[first.name] === 'device_cli'
+        && target?.authority?.parameters[first.name]?.role === 'device_cli'
+        && !accessRefusal(contract, profile, raw, candidate, object, method)
+        && target.authority.effects.some(effect => effect.budget > 0 && effect.roles.includes('device_cli') && scopeAllows(contract, effect, candidate.path)
+          && (!effect.commands || (!isCommandTemplate(candidate) && effect.commands.some(c => identityKey(c) === identityKey(candidate)))));
+      required.set(ptr, permitted && candidate ? resolvedLine(candidate) : null);
+    }
+    return required;
+  };
+}
+
 export function buildLoweringContext(params: { run: Record<string, unknown>; item?: Record<string, unknown>; catalog?: LockedTree; late?: RunLate | null; objects?: Readonly<Record<string, unknown>> }): { ctx?: PlanLoweringContext; problems: PlanLoweringProblem[] } {
   const { run, item, catalog, late, objects } = params, g = resolveGroupInputs(run, objects);
-  if (!g) return { problems: [{ code: 'missing_input', pointer: isRecord(run.groups) || Array.isArray(run.groups) ? '/run/groups' : '', message: '缺少唯一的 case-compile 组或冻结合约/清单/配置，无法下沉计划 IR' }] };
+  if (!g) return { problems: [{ code: 'missing_input', pointer: isRecord(run.groups) || Array.isArray(run.groups) ? '/run/groups' : '', message: 'Missing a unique case-compile group or frozen contract/inventory/profile; cannot lower plan-ir@1' }] };
   const bed = g.beds.find((b) => b.name === g.profile.bed), leases = isRecord(g.group.leases) ? g.group.leases : {};
   const recomp = item ? recompositionOf(item, late) : undefined, rec = item ? recompositionRecordOf(item, late) : undefined;
   const rawAtoms = isRecord(item?.fields) && Array.isArray(item!.fields.atoms) ? item!.fields.atoms : isRecord(rec) && isRecord(rec.traceability) && Array.isArray(rec.traceability.source_atoms) ? rec.traceability.source_atoms : [];
@@ -88,7 +127,7 @@ export function buildLoweringContext(params: { run: Record<string, unknown>; ite
   }));
   const expectedSlots = isRecord(rec) && isRecord(rec.expected_results) && Array.isArray(rec.expected_results.slots) ? rec.expected_results.slots.filter(isRecord).map((s) => String(s.slot_id ?? '')).filter(Boolean) : undefined;
   const caseId = isRecord(rec) && isRecord(rec.test_case_identifier) && typeof rec.test_case_identifier.id === 'string' ? rec.test_case_identifier.id : '';
-  const configures = configuringLine(readCommandPolicy(run.command_policy), catalog);
+  const policy = readCommandPolicy(run.command_policy);
   return {
     problems: [],
     ctx: {
@@ -98,8 +137,8 @@ export function buildLoweringContext(params: { run: Record<string, unknown>; ite
       now: typeof leases.now === 'string' ? leases.now : undefined,
       knowledgeTexts: collectKnowledgeTexts(run, catalog), atoms,
       ...(recomp && typeof recomp.receipt === 'string' ? { recomposition: { receipt: recomp.receipt, ...(recomp.late === true && typeof recomp.record_sha256 === 'string' ? { record_sha256: recomp.record_sha256 } : {}), case_id: caseId, expected_slots: expectedSlots } } : {}),
-      policy: readCommandPolicy(run.command_policy) as LoweringPolicy | null, runnerCleanup: g.contract.cleanup, catalogPaths: catalogPathsOf(catalog),
-      ...(configures ? { configures } : {}),
+      policy, runnerCleanup: g.contract.cleanup, catalogPaths: catalogPathsOf(catalog),
+      requiredInverses: requiredInverses(policy, catalog?.root === run.root ? catalog : undefined, g.contract, g.profile),
     },
   };
 }
@@ -112,10 +151,32 @@ export function specializePlanSchemaForRun(run: unknown, objects?: Readonly<Reco
   return specializePlanIrSchema(BASE_IR_SCHEMA as Record<string, unknown>, g.profile as LoweringProfile, { enabled: g.contract.enabled, ...(bm ? { block_model: bm as LoweringContract['block_model'] } : {}) });
 }
 
+// A structured observation uses its source reference as the stable assertion id. Never replace a submitted binding.
+export function bindObservationSlots(parsed: Record<string, unknown>, record: unknown): Record<string, unknown> {
+  if (parsed.slot_bindings !== undefined || !Array.isArray(parsed.execution_requirements) || !isRecord(record) ||
+      !isRecord(record.expected_results) || !Array.isArray(record.expected_results.slots) ||
+      !isRecord(record.traceability) || !Array.isArray(record.traceability.source_atoms)) return parsed;
+  const rules = parsed.execution_requirements.filter(isRecord);
+  const atoms = record.traceability.source_atoms.filter(isRecord);
+  const used = new Set<string>();
+  const slots = [];
+  for (const slot of record.expected_results.slots) {
+    if (!isRecord(slot) || typeof slot.slot_id !== 'string') return parsed;
+    const sources = atoms.filter(a => a.id === slot.atom_id && a.kind === 'expectation');
+    const reference = sources[0]?.quote_ref;
+    if (sources.length !== 1 || typeof reference !== 'string' || !reference || used.has(reference)) return parsed;
+    const matches = rules.filter(r => r.expectation === reference);
+    if (matches.length !== 1 || (slot.criterion_id !== undefined && slot.criterion_id !== matches[0]!.criterion)) return parsed;
+    slots.push({slot:slot.slot_id, assertions:[reference]});
+    used.add(reference);
+  }
+  return slots.length ? {...parsed,slot_bindings:slots} : parsed;
+}
+
 export function lowerPlanIrRecord(parsed: Record<string, unknown>, params: { run: Record<string, unknown>; item?: Record<string, unknown>; catalog?: LockedTree; late?: RunLate | null; objects?: Readonly<Record<string, unknown>> }): { ok: true; value: LoweredPlanPayload; review_flags: PlanReviewFlag[] } | { ok: false; problems: PlanLoweringProblem[] } {
   const built = buildLoweringContext(params);
   if (!built.ctx) return { ok: false, problems: built.problems };
-  const lowered = lowerPlanIr(parsed, built.ctx);
+  const lowered = lowerPlanIr(bindObservationSlots(parsed, recompositionRecordOf(params.item, params.late)), built.ctx);
   return lowered.ok ? { ok: true, value: lowered.payload, review_flags: lowered.review_flags } : lowered;
 }
 
@@ -130,7 +191,7 @@ const parseLockedNodes = (text: string, run: Record<string, unknown>): LockedTre
 
 export async function lowerIrPlansForSubmit(origin: string, bearer: string, runId: string, items: Record<string, unknown>[], retry?: RetryControl): Promise<void> {
   const rawRun = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await getRetrying(`${origin}/run-export/${runId}/run`, bearer, retry)));
-  if (!isRecord(rawRun) || rawRun.schema !== 'run-export@1' || !isRecord(rawRun.run)) throw new CallFailure('invalid_parameters', 'Hub 返回的运行导出不完整，无法下沉 plan-ir@1', '请重试 submit-plans.ts');
+  if (!isRecord(rawRun) || rawRun.schema !== 'run-export@1' || !isRecord(rawRun.run)) throw new CallFailure('invalid_parameters', 'Incomplete run export from Hub; cannot lower plan-ir@1', 'Retry submit-plans.ts');
   const runRecord = rawRun.run, late = await fetchLate(origin, bearer, runId, retry);
   let catalog: LockedTree | undefined;
   try {
@@ -161,10 +222,10 @@ export async function lowerIrPlansForSubmit(origin: string, bearer: string, runI
     const raw = items[i]!;
     if (!isPlanIr(raw)) continue;
     let expandedIr: unknown = raw;
-    try { expandedIr = expandValue(raw).value; } catch (error) { throw new CallFailure('invalid_parameters', `${String(raw.item)}：${error instanceof Error ? error.message : '长度占位无法展开'}`, '请修正计划 IR 后重试 submit-plans.ts'); }
+    try { expandedIr = expandValue(raw).value; } catch (error) { throw new CallFailure('invalid_parameters', `${String(raw.item)}: ${error instanceof Error ? error.message : 'Unable to expand length placeholder'}`, 'Fix the plan IR and retry submit-plans.ts'); }
     if (!isRecord(expandedIr)) continue;
     const item = runItems.find((r) => r.id === expandedIr.item), lowered = lowerPlanIrRecord(expandedIr, { run: runRecord, ...(item ? { item } : {}), catalog, late, objects });
-    if (!lowered.ok) throw new CallFailure('invalid_parameters', `${String(expandedIr.item)}：${lowered.problems.map((p) => p.message).join('；')}`, '请修正计划 IR 后重试 submit-plans.ts');
+    if (!lowered.ok) throw new CallFailure('invalid_parameters', `${String(expandedIr.item)}: ${lowered.problems.map((p) => p.message).join('; ')}`, 'Fix the plan IR and retry submit-plans.ts');
     items[i] = lowered.value as unknown as Record<string, unknown>;
   }
 }
@@ -194,9 +255,9 @@ export async function summarizeRunPlanSchema(runDirectory: string): Promise<stri
     const enumOf = (k: unknown) => (isRecord(k) && Array.isArray(k.enum) ? (k.enum as string[]).join('/') : '');
     const ops = enumOf(bProps.op), rels = enumOf(bProps.relation), fmts = enumOf(isRecord(bProps.table) && isRecord(bProps.table.properties) ? bProps.table.properties.format : null);
     return [
-      `- 本运行特化 \`plan-ir@1\`（严格枚举，禁止手写 \`bucket\`/\`recomposition\`/\`scope_root\`/\`quote.text\`/RFC 3849/清单 IP）：`,
-      ...(calls.length ? [`  · 允许 call(${calls.length}): ${calls.join('、')}`] : []),
-      ...(ops || rels || fmts ? [`  · 允许枚举：${ops ? `op=[${ops}] ` : ''}${rels ? `relation=[${rels}] ` : ''}${fmts ? `table.format=[${fmts}]` : ''}`] : []),
+      `- Run-specialized \`plan-ir@1\` (strict enums; omit lowered fields \`bucket\`/\`recomposition\`/\`scope_root\`/\`quote.text\`, RFC 3849, and raw inventory IPs):`,
+      ...(calls.length ? [`  · Allowed calls (${calls.length}): ${calls.join(', ')}`] : []),
+      ...(ops || rels || fmts ? [`  · Allowed enums: ${[ops ? `op=[${ops}]` : '', rels ? `relation=[${rels}]` : '', fmts ? `table.format=[${fmts}]` : ''].filter(Boolean).join(' ')}`] : []),
     ].join('\n');
   } catch { return null; }
 }

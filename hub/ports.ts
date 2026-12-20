@@ -74,6 +74,8 @@ export interface PackHandle {
   digest: string;
   kind: PackKind;
   directory: string;
+  /** Set by `packByDigest` alone, on the content of a version that was withdrawn: what a record was bound to can still be read from it, and it is never run. */
+  withdrawn?: true;
 }
 
 /** A product pack with its validated product.json. */
@@ -87,9 +89,10 @@ export interface PacksPort {
   pack(ref: string): Promise<PackHandle | null>;
   /**
    * The published pack whose content has this digest, whether or not its version is still the one in use: only the version in
-   * use resolves by name, and what a record was bound to is still what that content declares. For reading what a binding
-   * declared (the read types of the system pack a resource was configured with), never for running the pack. Null when the
-   * Hub holds no pack of this digest.
+   * use resolves by name, and what a record was bound to is still what that content declares. A resource that was configured
+   * with a system pack goes on reading through that content after a newer version replaced it, until it is moved or its version
+   * is withdrawn (B04 R[1]); the handle of a withdrawn version has `withdrawn: true`, can be read for what it declared and is
+   * never run. Null when the Hub holds no pack of this digest.
    */
   packByDigest?(digest: string): Promise<PackHandle | null>;
   /** The latest published product pack that declares this name (case-insensitive, any of its names). */
@@ -309,6 +312,8 @@ export interface CallAuthority {
 export interface CallContext {
   traceId: string;
   sessionId: string | null;
+  /** Aborted once the caller is gone: it closed the connection or cancelled the request. */
+  signal?: AbortSignal;
   /** Set only by the assembly's restricted run port of a hosted component; the engine lets this call start that one pack unassigned. */
   authority?: CallAuthority;
   /** The real reason behind a neutral answer (absent, forbidden, failed): admins see it in the call log, the caller never does. */
@@ -389,7 +394,7 @@ export interface RunInputsNow {
   /** Each source the run read from an external system, read again without the revision it was read at. */
   sources: Array<{ slot: string | null; external: string; changed: boolean | null }>;
   /** The build on the devices the booking of the run's lineage holds, read from the devices now; `sealed` is the build the run is locked to (for a booking, the build seen when it was taken). Null for a run with no booking. */
-  devices: { sealed: string | null; now: Array<{ label: string; build: string | null; base: string | null }>; changed: boolean | null; reason?: string } | null;
+  devices: { sealed: string | null; now: Array<{ label: string; build: string | null; base: string | null; reference?: string; observed_at?: string }>; changed: boolean | null; reason?: string } | null;
 }
 export interface ExportedSuccessor { run: string; pack: string; started_at: string; predecessor: string | null; parameters: Record<string, unknown>; sources: Array<{ slot: string | null; reference: string }> }
 export interface ExportedJob {
@@ -402,6 +407,8 @@ export interface ExportedJob {
     qualifier?: { epistemic: import('../contracts/generated/vocabulary.ts').Epistemic; marks: import('../contracts/generated/vocabulary.ts').QualifierMark[] };
     accepted_as_fact?: false; missing_facts?: string[]; missing_fact?: string; next_action?: string;
     code?: string;
+    reported_verdict?: import('../contracts/generated/vocabulary.ts').Verdict | null;
+    execution_contexts?: import('../contracts/src/execution-context.ts').ExecutionCheck;
     report_check?: { condition: string; pointer: string; declared_pointer: string; resolved: boolean; present: boolean; actual_sha256: string; result_definition_sha256: string; mapped_verdict?: import('../contracts/generated/vocabulary.ts').Verdict; missing_fact?: string; next_action?: string };
     evidence?: { log?: string; sessions?: Record<string, string> };
   }> | null;
@@ -434,7 +441,7 @@ export interface RunsService {
   requestReadable?(user:Principal,request:import('./requests/api.ts').RequestBody):Promise<boolean>;
   /** `result: false` answers the run alone: the accepted result and its submission are not read and come back null. */
   exportRun?(user: Principal, run: string, options?: { result?: boolean }): Promise<{ run: RunDetail['run']; run_reference: string; accepted_result_reference: string | null; result: ValidationResult | null; submission: unknown | null } | null>;
-  exportJobs?(user: Principal, run: string): Promise<{ run: string; jobs: ExportedJob[] } | null>;
+  exportJobs?(user: Principal, run: string, options?: { version: 2 }): Promise<{ run: string; jobs: Array<ExportedJob & { ended_at?: string | null }> } | null>;
   exportSuccessors?(user: Principal, run: string): Promise<{ run: string; successors: ExportedSuccessor[] } | null>;
   exportInputs?(user: Principal, run: string): Promise<RunInputsNow | null>;
   exportHistory?(user: Principal, run: string, options?: { limit?: number }): Promise<import('../contracts/src/run.ts').RunHistoryExport | null>;
@@ -773,8 +780,8 @@ export interface HostedRuns {
 export interface HostedComponentDeps {
   records: Pick<RecordsKit, 'store' | 'principals' | 'teams' | 'authorizations'>;
   leases: Pick<LeaseService, 'register' | 'unregister' | 'acquire' | 'release' | 'forceRelease' | 'registrations' | 'view'>;
-  /** Whether a job still runs on a lease, and what the devices under test of an environment show now (a reading: nothing is dispatched). */
-  dispatch: Pick<DispatchService, 'activeLeaseJobs'> & Partial<Pick<DispatchService, 'readTarget' | 'withBookingReadings'>>;
+  /** Active jobs and leased reads of the devices and registered services, without submitting a job. */
+  dispatch: Pick<DispatchService, 'activeLeaseJobs'> & Partial<Pick<DispatchService, 'readTarget' | 'readTargetServices' | 'withBookingReadings'>>;
   /** Runs, as far as the component's grant reaches and no further: a component without a grant is handed a port that starts nothing. */
   runs: HostedRuns;
   /** The documents the Hub writes for a member's environment. */

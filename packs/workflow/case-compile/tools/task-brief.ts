@@ -1,5 +1,6 @@
 import { makeFailurePacket, type FailurePacketBuilt } from './failure-packet-inputs.ts';
 import { renderCommandEntries } from '../functions/failure-packet.ts';
+import { fidelityScope } from '../functions/fidelity.ts';
 import { withScopeUserRulings } from '../functions/authoring-brief.ts';
 import { formatClientCallError } from '../functions/client-cli.ts';
 import { readSourceManifest } from '../functions/source-materials.ts';
@@ -14,7 +15,7 @@ import {
   type CompileBriefV1,
 } from '../functions/authoring-brief.ts';
 import { buildCaseIdSet, type PriorAttributionItem } from '../functions/rework-history.ts';
-import { withLate } from '../functions/late.ts';
+import { checkFrozenItem, withLate } from '../functions/late.ts';
 import { detectCaseHeadingMarkers, escapeRegExp, extractScopeUserRulings } from '../functions/scope.ts';
 import {
   renderTaskBrief,
@@ -75,8 +76,8 @@ const MAX_SCOPE_BYTES = 16_384;
 export const VERBATIM_LINE_DISCLOSURE_THRESHOLD = 1_800;
 const MAX_DISCLOSED_LONG_LINES = 50;
 const DEFAULT_PACK_ROOT = realpathSync(resolve(fileURLToPath(new URL('..', import.meta.url))));
-const FIDELITY_BLIND_ERROR = '参数无效：保真检查（fidelity-auditor）必须严格盲审，不能传入 --brief-json、--run 或 --prior-* 历史参数';
-const BLIND_NEXT = '请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts';
+const FIDELITY_BLIND_ERROR = 'fidelity-auditor runs blind: --brief-json, --run, and --prior-* are disallowed';
+const RETRY_NEXT = 'Check role, workspace paths, and options, then retry task-brief.ts';
 
 export interface BuildTaskBriefOptions {
   role: string;
@@ -122,13 +123,13 @@ function parseRoundNumber(raw: number | string | undefined): number {
   if (raw === undefined) return 1;
   if (typeof raw === 'number') {
     if (!Number.isInteger(raw) || raw < 1) {
-      throw new CallFailure('invalid_parameters', `参数无效：--round 必须是正整数（收到 ${raw}）`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+      throw new CallFailure('invalid_parameters', `--round expects a positive integer (got ${raw})`, RETRY_NEXT);
     }
     return raw;
   }
   const trimmed = raw.trim();
   if (!/^[1-9][0-9]{0,2}$/.test(trimmed)) {
-    throw new CallFailure('invalid_parameters', `参数无效：--round 必须是正整数（收到 ${raw}）`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+    throw new CallFailure('invalid_parameters', `--round expects a positive integer (got ${raw})`, RETRY_NEXT);
   }
   return Number(trimmed);
 }
@@ -220,17 +221,17 @@ export function extractCaseScopeText(
 
   if (!hasMeaningfulScopeText(kept)) {
     const label = options.scopeRelative ?? DEFAULT_SCOPE;
-    throw new CallFailure('invalid_parameters', `参数无效：范围文件 ${label} 按用例分节后，未找到当前用例 ${caseRef} 所属章节或全局正文（命中单用例分节 ${keptCaseSections} 个）`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+    throw new CallFailure('invalid_parameters', `Scope file ${label} is split by case, with no section for ${caseRef} or global text (matched ${keptCaseSections} case section(s))`, RETRY_NEXT);
   }
   return kept.join('\n').replace(/\n{3,}/g, '\n\n');
 }
 
 function readVerifiedScopeText(scopeBytes: Buffer, scopeRelative: string): string {
   if (scopeBytes.byteLength > MAX_SCOPE_BYTES) {
-    throw new CallFailure('invalid_parameters', `参数无效：范围文件 ${scopeRelative} 超过 ${MAX_SCOPE_BYTES} 字节上限（实际 ${scopeBytes.byteLength} 字节）。请精简为用户原话后重试`, BLIND_NEXT);
+    throw new CallFailure('invalid_parameters', `Scope file ${scopeRelative} exceeds ${MAX_SCOPE_BYTES} bytes (got ${scopeBytes.byteLength}); trim to user verbatim scope`, RETRY_NEXT);
   }
   if (scopeBytes.includes(0)) {
-    throw new CallFailure('invalid_parameters', `参数无效：范围文件 ${scopeRelative} 包含空字节，不是有效 UTF-8 文本。请改写纯文本范围文件后重试`, BLIND_NEXT);
+    throw new CallFailure('invalid_parameters', `Scope file ${scopeRelative} contains NUL bytes and is not valid UTF-8 text; rewrite as plain text`, RETRY_NEXT);
   }
   const text = scopeBytes.toString('utf8');
   const meaningful = text
@@ -239,7 +240,7 @@ function readVerifiedScopeText(scopeBytes: Buffer, scopeRelative: string): strin
     .map((line) => line.trim())
     .filter((line) => line.length > 0 && !/^#{1,6}(?:\s|$)/.test(line));
   if (!meaningful.length) {
-    throw new CallFailure('invalid_parameters', `参数无效：范围文件 ${scopeRelative} 为空或只有标题，缺少用户原话。请先逐字写入用户的范围原话后再派发`, BLIND_NEXT);
+    throw new CallFailure('invalid_parameters', `Scope file ${scopeRelative} is empty or headings-only; write user verbatim scope first`, RETRY_NEXT);
   }
   return text;
 }
@@ -247,7 +248,7 @@ function readVerifiedScopeText(scopeBytes: Buffer, scopeRelative: string): strin
 function resolveRelativeTarget(cwdRoot: ReturnType<typeof resolveCwdRoots>, value: string, flag: string, hint: string): string {
   const resolved = resolveInsideCwd(cwdRoot, value, flag, hint);
   if (resolved.relative === '.') {
-    throw new CallFailure('invalid_parameters', `参数无效：${flag} 必须指向工作目录下的具体文件或子路径（${hint}）。请修改参数后重试`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+    throw new CallFailure('invalid_parameters', `${flag} requires a file or subpath inside the work directory (${hint})`, RETRY_NEXT);
   }
   return resolved.relative;
 }
@@ -272,21 +273,21 @@ async function assertExistingBriefPath(
     } catch {
       entries = null;
     }
-    const kindLabel = roleKey === 'attribute' ? '路径' : '文件';
+    const kindLabel = roleKey === 'attribute' ? 'path' : 'file';
     if (entries !== null) {
       const listing = entries.length
-        ? entries.slice(0, 10).join('、') + (entries.length > 10 ? ` 等 ${entries.length} 项` : '')
-        : '目录为空';
-      throw new CallFailure('not_found', `不存在：找不到 --brief ${kindLabel} ${briefRelative}（目录 ${parentRel} 下实际有：${listing}）。请先等待前置下载或生成完成，并用 ls 检查真实文件名（如总数不足 10 条时为 0.md 而非 00.md）后再调用 task-brief`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+        ? entries.slice(0, 10).join(', ') + (entries.length > 10 ? ` (+${entries.length - 10} more, ${entries.length} total)` : '')
+        : 'empty directory';
+      throw new CallFailure('not_found', `--brief ${kindLabel} not found: ${briefRelative} (${parentRel} contains: ${listing}). Wait for prior generation and check exact filenames (e.g. 0.md when <10 cases)`, RETRY_NEXT);
     }
-    throw new CallFailure('not_found', `不存在：找不到 --brief ${kindLabel} ${briefRelative}（所在目录 ${parentRel} 尚未生成）。请先完成前置 download-run / fidelity-brief / download-returns 步骤并确认文件落盘后再派发`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+    throw new CallFailure('not_found', `--brief ${kindLabel} not found: ${briefRelative} (directory ${parentRel} does not exist yet). Run download-run / fidelity-brief / download-returns first`, RETRY_NEXT);
   }
   if (stat.isSymbolicLink()) {
-    throw new CallFailure('invalid_parameters', `参数无效：--brief 路径 ${briefRelative} 不能是符号链接`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+    throw new CallFailure('invalid_parameters', `--brief path ${briefRelative} cannot be a symlink`, RETRY_NEXT);
   }
   if (stat.isDirectory()) {
     if (roleKey !== 'attribute') {
-      throw new CallFailure('invalid_parameters', `参数无效：--brief 路径 ${briefRelative} 是目录，必须指向具体文件（如 briefs/0.md）。请检查文件路径后重试`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+      throw new CallFailure('invalid_parameters', `--brief path ${briefRelative} is a directory; pass a file path (e.g. briefs/0.md)`, RETRY_NEXT);
     }
     resolveExistingDirInsideCwd(cwd, briefRelative, '--brief');
     return;
@@ -302,13 +303,13 @@ async function assertValidOutPath(
   const resolved = resolveInsideCwd(cwd, outRelative, '--out');
   const existing = await lstat(resolved.canonical).catch(() => null);
   if (existing?.isSymbolicLink()) {
-    throw new CallFailure('invalid_parameters', `参数无效：--out 路径 ${outRelative} 不能是符号链接`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+    throw new CallFailure('invalid_parameters', `--out path ${outRelative} cannot be a symlink`, RETRY_NEXT);
   }
   if (existing?.isDirectory()) {
-    throw new CallFailure('invalid_parameters', `参数无效：--out 指向了已存在的目录 ${outRelative}，必须写具体输出文件路径（如 plans/0.json）。请补充文件名后重试`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+    throw new CallFailure('invalid_parameters', `--out points to existing directory ${outRelative}; pass a file path (e.g. plans/0.json)`, RETRY_NEXT);
   }
   if ((role.key === 'recompose' || role.key === 'plan' || role.key === 'fidelity') && !outRelative.endsWith('.json')) {
-    throw new CallFailure('invalid_parameters', `参数无效：${role.stageLabel} 的 --out 必须是 .json 文件路径（当前收到 ${outRelative}，如 plans/0.json），不要只写目录名`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+    throw new CallFailure('invalid_parameters', `--out for ${role.stageName} requires a .json file path (got ${outRelative}, e.g. plans/0.json)`, RETRY_NEXT);
   }
 }
 
@@ -325,14 +326,14 @@ async function maybeReadSiblingItem(
     const item = parsedPlanFile(resolved.relative, await readFile(resolved.canonical));
     const itemIds = buildCaseIdSet('', item);
     if (itemIds.size > 0 && ![...baseIds].some((id) => itemIds.has(id))) {
-      throw new CallFailure('invalid_parameters', `参数无效：--item ${resolved.relative} 不属于目标用例 ${caseRef}`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+      throw new CallFailure('invalid_parameters', `--item ${resolved.relative} does not belong to case ${caseRef}`, RETRY_NEXT);
     }
     return { item, caseIds: buildCaseIdSet(caseRef, item) };
   }
 
   const idxMatch = /^(\d+)(?:\.round-\d+)?\.(?:md|json)$/.exec(basename(briefRelative));
   const parentDir = dirname(briefRelative);
-  if (idxMatch && basename(parentDir) === 'briefs') {
+  if (idxMatch && (basename(parentDir) === 'briefs' || basename(parentDir) === 'items')) {
     const runDir = dirname(parentDir);
     const candidateRel = join(runDir, 'items', `${idxMatch[1]}.json`);
     try {
@@ -371,16 +372,16 @@ async function loadValidatedCompileBrief(
   const resolved = resolveExistingFileInsideCwd(cwd, briefJsonArg, '--brief-json');
   const raw = parsedPlanFile(resolved.relative, await readFile(resolved.canonical));
   if (!isRecord(raw) || raw.schema !== COMPILE_BRIEF_SCHEMA) {
-    throw new CallFailure('invalid_parameters', `参数无效：${resolved.relative} 不是 ${COMPILE_BRIEF_SCHEMA} 结构化简报`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+    throw new CallFailure('invalid_parameters', `${resolved.relative} is not a ${COMPILE_BRIEF_SCHEMA} structured brief`, RETRY_NEXT);
   }
   const checked = validateCompileBrief(raw, expectedItem);
   if (!checked.ok) {
-    throw new CallFailure('invalid_parameters', `参数无效：结构化简报 ${resolved.relative} 校验未通过：${checked.problems.join('；')}`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+    throw new CallFailure('invalid_parameters', `Structured brief ${resolved.relative} failed validation: ${checked.problems.join('; ')}`, RETRY_NEXT);
   }
   const brief = raw as unknown as CompileBriefV1;
   const briefIds = [brief.identity.item_id, brief.identity.autoid].filter((v) => v.length > 0);
   if (caseIds.size > 0 && briefIds.length > 0 && !briefIds.some((id) => caseIds.has(id))) {
-    throw new CallFailure('invalid_parameters', `参数无效：结构化简报 ${resolved.relative} 属于用例 ${briefIds[0]}，与 --case 不一致`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+    throw new CallFailure('invalid_parameters', `Structured brief ${resolved.relative} belongs to case ${briefIds[0]}, not --case`, RETRY_NEXT);
   }
   return brief;
 }
@@ -405,7 +406,7 @@ function inferItemIndex(
 async function resolveOptionalRunContext(cwd: ResolvedCwd, options: BuildTaskBriefOptions, briefRelative: string): Promise<RunStructuredContext | null> {
   if (options.runDir !== undefined) {
     const resolved = resolveRunDirectory(options.runDir, cwd), ctx = await loadRunStructuredContext(resolved.canonical);
-    if (!ctx) throw new CallFailure('not_found', `不存在：--run 目录 ${resolved.relative} 中缺少 knowledge/nodes.jsonl，无法加载结构化简报上下文`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+    if (!ctx) throw new CallFailure('not_found', `--run directory ${resolved.relative} is missing knowledge/nodes.jsonl; cannot load structured brief context`, RETRY_NEXT);
     return ctx;
   }
   const candidateDirs: string[] = [], briefParent = dirname(briefRelative);
@@ -495,7 +496,7 @@ async function readVerifiedRoleReferences(packReal: string, role: SubagentRoleSp
   const resolved: ResolvedRoleReference[] = [];
   for (const ref of role.referenceFiles) {
     const fullPath = join(packReal, ref.relPath), st = await lstat(fullPath).catch(() => null);
-    if (!st || !st.isFile() || st.isSymbolicLink()) throw new Error(`不存在：找不到 skill 包参考文件 ${ref.relPath}（目标路径 ${fullPath}）。请重新安装或检查 skill 包目录后再派发`);
+    if (!st || !st.isFile() || st.isSymbolicLink()) throw new Error(`Missing skill reference file ${ref.relPath} (at ${fullPath}); reinstall or check the skill directory`);
     await readFile(fullPath, 'utf8');
     resolved.push({ label: ref.label, relPath: ref.relPath, fullPath, size: st.size });
   }
@@ -516,14 +517,14 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
 }> {
   const role = resolveSubagentRole(options.role);
   if (!role) {
-    throw new CallFailure('invalid_parameters', `参数无效：未知子代理角色 ${options.role}。可用角色为 recompose（用例重组）、write（脚本编写）、fidelity（保真检查）、attribution（失败分析）`, BLIND_NEXT);
+    throw new CallFailure('invalid_parameters', `Unknown subagent role ${options.role}; valid roles: recompose, write, fidelity, attribution`, RETRY_NEXT);
   }
   const caseRef = options.caseRef.trim();
   if (!caseRef || /[\0\r\n]/.test(options.caseRef)) {
-    throw new CallFailure('invalid_parameters', '参数无效：--case 必须为非空单行用例或范围标识。请检查后重试', "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+    throw new CallFailure('invalid_parameters', '--case expects a non-empty single-line case or scope identifier', RETRY_NEXT);
   }
   if (options.note !== undefined && /[\0]/.test(options.note)) {
-    throw new CallFailure('invalid_parameters', '参数无效：--note 不能包含空字节。请修改补充说明后重试', "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+    throw new CallFailure('invalid_parameters', '--note cannot contain NUL bytes', RETRY_NEXT);
   }
 
   const hasExplicitPriorArgs =
@@ -532,19 +533,19 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
     || options.priorAnswers !== undefined
     || options.priorNotes !== undefined;
   if (role.key === 'fidelity' && (options.briefJsonPath !== undefined || options.runDir !== undefined || hasExplicitPriorArgs)) {
-    throw new CallFailure('invalid_parameters', FIDELITY_BLIND_ERROR, BLIND_NEXT);
+    throw new CallFailure('invalid_parameters', FIDELITY_BLIND_ERROR, RETRY_NEXT);
   }
 
   let round = parseRoundNumber(options.round);
   const cwd = resolveCwdRoots(options.cwd);
   const packReal = realpathSync(options.packRoot ?? DEFAULT_PACK_ROOT);
-  const briefPath = resolveRelativeTarget(cwd, options.briefPath, '--brief', '如 briefs/01.md');
-  const outPath = resolveRelativeTarget(cwd, options.outPath, '--out', '如 plans/01.json');
+  const briefPath = resolveRelativeTarget(cwd, options.briefPath, '--brief', 'e.g. briefs/01.md');
+  const outPath = resolveRelativeTarget(cwd, options.outPath, '--out', 'e.g. plans/01.json');
   const scopeResolved = resolveExistingFileInsideCwd(
     cwd,
     options.scopePath ?? DEFAULT_SCOPE,
     '--scope',
-    '请主会话先在当前工作目录创建 scope.md 并逐字写入用户的范围原话后重试',
+    'Create scope.md in the work directory with user verbatim scope first',
   );
   const scopeBytes = await readFile(scopeResolved.canonical);
   const rawScopeText = readVerifiedScopeText(scopeBytes, scopeResolved.relative);
@@ -556,6 +557,15 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
   const runCtx = role.key === 'plan' || role.key === 'attribute'
     ? await resolveOptionalRunContext(cwd, options, briefPath)
     : null;
+  const allowAllScope = role.key === 'recompose' && /^(?:all|全部|整份|整批)$/i.test(caseRef);
+  if (role.key === 'recompose' && !allowAllScope && options.runDir !== undefined) {
+    const dir = resolveRunDirectory(options.runDir, cwd);
+    const frozen = resolveExistingFileInsideCwd(cwd, join(dir.relative, 'run.json'), '--run');
+    const run = parsedPlanFile(frozen.relative, await readFile(frozen.canonical));
+    checkFrozenItem(isRecord(run) ? run.items : undefined, readItem, options.itemPath ?? briefPath);
+  } else if (role.key === 'plan' || readItem !== undefined) {
+    checkFrozenItem(runCtx?.frozenItems, readItem, options.itemPath ?? briefPath);
+  }
   const siblingItem = withLate(readItem, runCtx?.late ?? null);
   if (siblingItem !== readItem) for (const id of buildCaseIdSet('', siblingItem)) caseIds.add(id);
 
@@ -588,7 +598,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
 
   if (hasExplicitPriorArgs) {
     if (options.round === undefined) {
-      throw new CallFailure('invalid_parameters', '参数无效：传入 --prior-plans/--prior-returns/--prior-answers/--prior-notes 时必须同时指定 --round <2|3|...>', "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+      throw new CallFailure('invalid_parameters', 'Passing --prior-plans/--prior-returns/--prior-answers/--prior-notes requires --round <2|3|...>', RETRY_NEXT);
     }
     const markers = compileBrief?.materials.bed_facts.execution_failure_markers ?? runCtx?.failureMarkers;
     const loaded = await loadCasePriorRounds({
@@ -607,7 +617,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
   }
 
   if (round >= 2 && (role.key === 'plan' || role.key === 'attribute') && (!priorRounds || priorRounds.length === 0) && !unrecordedAttribution) {
-    throw new CallFailure('invalid_parameters', `参数无效：第 ${round} 轮 ${role.stageLabel} 必须提供上一轮计划、测试执行回传或机械规则/失败分析历史（--brief-json 或 --prior-plans/--prior-returns/--prior-answers/--prior-notes），不能无历史重派`, BLIND_NEXT);
+    throw new CallFailure('invalid_parameters', `Round ${round} ${role.stageName} requires prior history (--brief-json or --prior-plans/--prior-returns/--prior-answers/--prior-notes); cannot dispatch without history`, RETRY_NEXT);
   }
 
   if (!compileBrief && runCtx && siblingItem !== undefined && (role.key === 'plan' || role.key === 'attribute')) {
@@ -642,7 +652,6 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
 
   if (compileBrief && role.key !== 'fidelity') compileBrief = withScopeUserRulings(compileBrief, extractScopeUserRulings(rawScopeText, new Set([compileBrief.identity.item_id, compileBrief.identity.autoid, compileBrief.materials.original_case.recomposition.case_id]), compileBrief.identity.autoid || compileBrief.identity.item_id), scopeResolved.relative);
 
-  const allowAllScope = role.key === 'recompose' && /^(?:all|全部|整份|整批)$/i.test(caseRef);
   const scopeText = extractCaseScopeText(rawScopeText, caseRef, caseIds, {
     allowAll: allowAllScope,
     scopeRelative: scopeResolved.relative,
@@ -655,8 +664,10 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
   const irRunDir = role.key === 'plan' ? (frozenRunDir ?? runCtx?.directory) : undefined;
   const irSchemaSummary = irRunDir ? await summarizeRunPlanSchema(irRunDir) : null;
   const hostRead = role.key === 'plan' ? await resolveHostReadConfig(cwd, options, irRunDir, compileBrief) : undefined;
+  const scope = role.key === 'fidelity' ? undefined : fidelityScope(siblingFields);
   let brief = renderTaskBrief({
     ...(caseTitle === undefined ? {} : { caseTitle }),
+    casePath: scope?.path, executionContext: scope?.execution_context,
     role,
     ...(frozenRunDir === undefined ? {} : { frozenRunDir }),
     ...(irSchemaSummary ? { irSchemaSummary } : {}),
@@ -732,18 +743,18 @@ async function assertValidTaskFilePath(
   taskFileArg: string,
   protectedPaths: readonly (string | undefined)[],
 ): Promise<{ relative: string; canonical: string }> {
-  const resolved = resolveInsideCwd(cwd, taskFileArg, '--task-file', '如 briefs/0.task.md');
+  const resolved = resolveInsideCwd(cwd, taskFileArg, '--task-file', 'e.g. briefs/0.task.md');
   if (resolved.relative === '.') {
-    throw new CallFailure('invalid_parameters', '参数无效：--task-file 必须指向工作目录下的具体 .md 文件（如 briefs/0.task.md）。请修改参数后重试', "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+    throw new CallFailure('invalid_parameters', '--task-file requires a .md file path inside the work directory (e.g. briefs/0.task.md)', RETRY_NEXT);
   }
   let probePath = resolved.lexical;
   while (probePath !== cwd.canonical && probePath !== cwd.lexical) {
     const st = await lstat(probePath).catch(() => null);
     if (st?.isSymbolicLink()) {
-      throw new CallFailure('invalid_parameters', `参数无效：--task-file 路径包含符号链接 ${probePath.slice(probePath.lastIndexOf('/') + 1)}`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+      throw new CallFailure('invalid_parameters', `--task-file path contains symlink ${probePath.slice(probePath.lastIndexOf('/') + 1)}`, RETRY_NEXT);
     }
     if (probePath === resolved.lexical && st?.isDirectory()) {
-      throw new CallFailure('invalid_parameters', `参数无效：--task-file 指向了已存在的目录 ${resolved.relative}，必须写具体 .md 文件路径`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+      throw new CallFailure('invalid_parameters', `--task-file points to existing directory ${resolved.relative}; pass a .md file path`, RETRY_NEXT);
     }
     const parent = dirname(probePath);
     if (parent === probePath) break;
@@ -751,7 +762,7 @@ async function assertValidTaskFilePath(
   }
   const rel = resolved.relative;
   if (!rel.endsWith('.md')) {
-    throw new CallFailure('invalid_parameters', `参数无效：--task-file 必须是 .md 文件路径（当前收到 ${rel}，如 briefs/0.task.md）`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+    throw new CallFailure('invalid_parameters', `--task-file requires a .md file path (got ${rel}, e.g. briefs/0.task.md)`, RETRY_NEXT);
   }
   const normalizedProtected = new Set(
     protectedPaths
@@ -759,7 +770,7 @@ async function assertValidTaskFilePath(
       .map((p) => resolveInsideCwd(cwd, p, '--task-file').relative),
   );
   if (normalizedProtected.has(rel)) {
-    throw new CallFailure('invalid_parameters', `参数无效：--task-file 路径 ${rel} 不能与输入、范围或目标输出文件相同`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+    throw new CallFailure('invalid_parameters', `--task-file path ${rel} cannot collide with brief, scope, or output path`, RETRY_NEXT);
   }
   return resolved;
 }
@@ -880,7 +891,7 @@ function optionalTaskField(entry: Record<string, unknown>, key: string): string 
   const val = entry[key];
   if (val === undefined) return undefined;
   if (typeof val !== 'string' || !val.trim()) {
-    throw new CallFailure('invalid_parameters', `参数无效：批量任务项字段 ${key} 必须是非空字符串。请修改批量清单后重试`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+    throw new CallFailure('invalid_parameters', `Batch item field ${key} expects a non-empty string`, RETRY_NEXT);
   }
   return val;
 }
@@ -892,17 +903,17 @@ async function resolveBatchItems(
 ): Promise<WriteTaskBriefOptions[]> {
   const role = resolveSubagentRole(args.role!);
   if (!role) {
-    throw new CallFailure('invalid_parameters', `参数无效：未知子代理角色 ${args.role}。可用：recompose、write、fidelity、attribution`, BLIND_NEXT);
+    throw new CallFailure('invalid_parameters', `Unknown subagent role ${args.role}; valid roles: recompose, write, fidelity, attribution`, RETRY_NEXT);
   }
   const batchTarget = resolveInsideCwd(cwd, args.batch!, '--batch');
   const st = await lstat(batchTarget.lexical).catch((err: NodeJS.ErrnoException) => {
     if (err.code === 'ENOENT') {
-      throw new CallFailure('not_found', `不存在：找不到 --batch 路径 ${args.batch}。请检查路径并确认文件或目录已生成后重试`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+      throw new CallFailure('not_found', `--batch path not found: ${args.batch}`, RETRY_NEXT);
     }
     throw err;
   });
   if (st.isSymbolicLink()) {
-    throw new CallFailure('invalid_parameters', `参数无效：--batch 路径 ${args.batch} 不能是符号链接。请改用工作目录内的真实路径后重试`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+    throw new CallFailure('invalid_parameters', `--batch path ${args.batch} cannot be a symlink`, RETRY_NEXT);
   }
 
   const baseDefaults = {
@@ -916,27 +927,27 @@ async function resolveBatchItems(
 
   if (st.isDirectory()) {
     if (role.key !== 'fidelity') {
-      throw new CallFailure('invalid_parameters', '参数无效：目录形式的 --batch 目前仅支持保真检查（--role fidelity，扫描 *.brief.json）；脚本编写/重组请传入批量任务清单 JSON', BLIND_NEXT);
+      throw new CallFailure('invalid_parameters', 'Directory --batch is supported only for --role fidelity (scanning *.brief.json); pass a batch manifest JSON for write/recompose', RETRY_NEXT);
     }
     if (!args['task-dir']) {
-      throw new CallFailure('invalid_parameters', '参数无效：使用目录形式的 --batch 时必须同时指定 --task-dir <检查任务目录>', BLIND_NEXT);
+      throw new CallFailure('invalid_parameters', 'Directory --batch requires --task-dir <audit task dir>', RETRY_NEXT);
     }
     if (args.run !== undefined || args['brief-json'] !== undefined || args['prior-plans'] !== undefined || args['prior-returns'] !== undefined || args['prior-answers'] !== undefined || args['prior-notes'] !== undefined) {
-      throw new CallFailure('invalid_parameters', FIDELITY_BLIND_ERROR, BLIND_NEXT);
+      throw new CallFailure('invalid_parameters', FIDELITY_BLIND_ERROR, RETRY_NEXT);
     }
     const batchDir = resolveExistingDirInsideCwd(cwd, args.batch!, '--batch');
     const taskDir = resolveInsideCwd(cwd, args['task-dir'], '--task-dir');
     const outDir = args['out-dir'] ? resolveInsideCwd(cwd, args['out-dir'], '--out-dir') : batchDir;
     const files = (await readdir(batchDir.canonical)).filter((n) => n.endsWith('.brief.json')).sort();
     if (!files.length) {
-      throw new CallFailure('not_found', `不存在：--batch 目录 ${batchDir.relative} 下没有 .brief.json 文件。请先运行 fidelity-brief.ts 生成检查目录后再试`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+      throw new CallFailure('not_found', `No .brief.json files in --batch directory ${batchDir.relative}; run fidelity-brief.ts first`, RETRY_NEXT);
     }
     const jobs: WriteTaskBriefOptions[] = [];
     for (const fileName of files) {
       const briefFile = resolveExistingFileInsideCwd(cwd, join(batchDir.relative, fileName), '--batch');
       const parsed = parsedPlanFile(fileName, await readFile(briefFile.canonical));
       if (!isRecord(parsed)) {
-        throw new CallFailure('invalid_parameters', `参数无效：${briefFile.relative} 不是合法的 JSON 对象。请检查并重新生成该 .brief.json 后重试`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+        throw new CallFailure('invalid_parameters', `${briefFile.relative} is not a valid JSON object; regenerate the .brief.json file`, RETRY_NEXT);
       }
       const stem = fileName.slice(0, -'.brief.json'.length);
       const caseStem = stem.replace(/\.[0-9a-f]{8}$/, '');
@@ -959,7 +970,7 @@ async function resolveBatchItems(
   }
 
   if (!st.isFile()) {
-    throw new CallFailure('invalid_parameters', `参数无效：--batch ${args.batch} 必须是普通 JSON 文件或保真检查目录。请检查 --batch 路径后重试`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+    throw new CallFailure('invalid_parameters', `--batch ${args.batch} requires a regular JSON file or fidelity audit directory`, RETRY_NEXT);
   }
   const batchFile = resolveExistingFileInsideCwd(cwd, args.batch!, '--batch');
   const parsed = parsedPlanFile(basename(batchFile.canonical), await readFile(batchFile.canonical));
@@ -971,14 +982,14 @@ async function resolveBatchItems(
     rawTasks = parsed.tasks;
     if (isRecord(parsed.defaults)) fileDefaults = parsed.defaults;
   } else {
-    throw new CallFailure('invalid_parameters', `参数无效：--batch 清单 ${batchFile.relative} 必须是任务数组或含 tasks 数组的对象。请修改清单格式后重试`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+    throw new CallFailure('invalid_parameters', `--batch manifest ${batchFile.relative} expects a task array or object with a tasks array`, RETRY_NEXT);
   }
   if (!rawTasks.length) {
-    throw new CallFailure('invalid_parameters', `参数无效：--batch 清单 ${batchFile.relative} 为空。请至少填入一项任务后重试`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+    throw new CallFailure('invalid_parameters', `--batch manifest ${batchFile.relative} is empty; add at least one task`, RETRY_NEXT);
   }
   return rawTasks.map((entry, idx) => {
     if (!isRecord(entry)) {
-      throw new CallFailure('invalid_parameters', `参数无效：--batch 第 ${idx + 1} 项必须是对象。请修改批量清单后重试`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+      throw new CallFailure('invalid_parameters', `--batch item #${idx + 1} expects a JSON object`, RETRY_NEXT);
     }
     const merged: Record<string, unknown> = { ...fileDefaults, ...entry };
     const caseRef = optionalTaskField(merged, 'case');
@@ -986,7 +997,7 @@ async function resolveBatchItems(
     const outPath = optionalTaskField(merged, 'out');
     const taskFilePath = optionalTaskField(merged, 'task_file');
     if (!caseRef || !briefPath || !outPath || !taskFilePath) {
-      throw new CallFailure('invalid_parameters', `参数无效：--batch 第 ${idx + 1} 项必须包含 case、brief、out、task_file 字段。请补齐必填字段后重试`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+      throw new CallFailure('invalid_parameters', `--batch item #${idx + 1} requires case, brief, out, and task_file fields`, RETRY_NEXT);
     }
     const roundRaw = merged.round;
     const round =
@@ -1044,7 +1055,7 @@ export async function main(argv: string[]): Promise<number> {
     const args = parseCliOptions(argv, OPTIONS, USAGE);
     if (args.batch !== undefined) {
       if (args.case !== undefined || args.brief !== undefined || args.out !== undefined || args['task-file'] !== undefined) {
-        throw new CallFailure('invalid_parameters', '参数无效：--batch 模式不能同时传入单条参数 --case/--brief/--out/--task-file', "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+        throw new CallFailure('invalid_parameters', '--batch cannot be combined with single-task options --case/--brief/--out/--task-file', RETRY_NEXT);
       }
       const cwd = resolveCwdRoots();
       const jobSpecs = await resolveBatchItems(args, cwd, DEFAULT_PACK_ROOT);
@@ -1053,7 +1064,7 @@ export async function main(argv: string[]): Promise<number> {
       for (const spec of jobSpecs) {
         const staged = await stageTaskBrief(spec);
         if (seenTaskFiles.has(staged.canonical)) {
-          throw new CallFailure('invalid_parameters', `参数无效：批量任务中存在重复的目标任务文件 ${staged.result.taskFile}`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+          throw new CallFailure('invalid_parameters', `Duplicate --task-file target in batch: ${staged.result.taskFile}`, RETRY_NEXT);
         }
         seenTaskFiles.add(staged.canonical);
         stagedList.push(staged);
@@ -1088,11 +1099,11 @@ export async function main(argv: string[]): Promise<number> {
     }
 
     if (args['task-dir'] !== undefined || args['out-dir'] !== undefined) {
-      throw new CallFailure('invalid_parameters', '参数无效：--task-dir 与 --out-dir 只能配合 --batch 使用', "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+      throw new CallFailure('invalid_parameters', '--task-dir and --out-dir require --batch', RETRY_NEXT);
     }
     const missingSingle = (['case', 'brief', 'out', 'task-file'] as const).filter((k) => !args[k]);
     if (missingSingle.length) {
-      throw new CallFailure('invalid_parameters', `参数无效：缺少 ${missingSingle.map((k) => '--' + k).join('、')}。用法：${USAGE}`, "请检查当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+      throw new CallFailure('invalid_parameters', `Missing ${missingSingle.map((k) => '--' + k).join(', ')}. Usage: ${USAGE}`, RETRY_NEXT);
     }
 
     const written = await writeTaskBrief({

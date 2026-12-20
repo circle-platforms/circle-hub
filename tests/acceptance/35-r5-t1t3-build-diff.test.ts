@@ -1,7 +1,7 @@
 // Acceptance test 35: T3 Build Differences (构建差异)
 // Covers:
-// - T3-1 回归范围 (regression-scope): 双构建影响差集、命令差集与用例语法解析（非关键词）
-// - T3-2 维护巡检 (maintenance-sweep): 双构建命令巡检、已删除命令记阻断、定义差异记提示
+// - T3-1 regression scope (regression-scope): the impact difference of two builds, the command difference, and case syntax that is not a keyword
+// - T3-2 maintenance sweep (maintenance-sweep): a command sweep of two builds, a deleted command is blocking, a definition difference is a notice
 //
 // Synthetic fixtures only: product FAMX/FAMY (two-name) and lumen-api (one-name).
 import assert from 'node:assert/strict';
@@ -30,11 +30,11 @@ after(async () => {
   await postgres?.stop().catch(() => undefined);
 });
 
-describe('T3 构建差异端到端验收', () => {
+describe("T3 end-to-end acceptance of a build difference", () => {
   const BUILD_A = 'Rel_FAMX_10_6_1_57';
   const BUILD_B = 'Rel_FAMX_10_6_1_57';
 
-  describe('T3-1 回归范围 (regression-scope)', () => {
+  describe("T3-1 the regression scope (regression-scope)", () => {
     it('computes regression scope between builds based on syntactic command definition changes', async () => {
       const res = await client.call('start_run', {
         pack: 'regression-scope',
@@ -82,7 +82,7 @@ describe('T3 构建差异端到端验收', () => {
     });
   });
 
-  describe('T3-2 维护巡检 (maintenance-sweep)', () => {
+  describe("T3-2 the maintenance sweep (maintenance-sweep)", () => {
     it('executes maintenance-sweep between builds, producing structured definition comparisons', async () => {
       const res = await client.call('start_run', {
         pack: 'maintenance-sweep',

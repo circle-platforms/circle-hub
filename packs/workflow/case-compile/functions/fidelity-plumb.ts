@@ -1,3 +1,4 @@
+import { SYSEXITS } from './sysexits.ts';
 import { CallFailure } from './text.ts';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,8 @@ import {
   createCaseJudge,
   extractPlumbCliOptions,
   formatPlumbCallError,
-  plumbCliFailure,
+  plumbGateErrorResult,
+  plumbGatePayloadError,
   JEV_STATE_BUDGET_EST_TOKENS,
   judgeOf,
   normalizeJudgeAnswer,
@@ -57,6 +59,7 @@ function overBudgetStop(waiting: readonly OverBudgetCase[], judgedByPlumb: numbe
 }
 
 export async function runFidelityPlumb(argv: readonly string[], io: PlumbToolIo = {}): Promise<{ code: number; stdout: string; stderr: string }> {
+  let activeJudge: JudgeName | undefined;
   try {
     const parsed = parseFlagMap(argv, { booleanFlags: BOOL_FLAGS, valueFlags: VALUE_FLAGS, usage: USAGE });
     if (parsed.help) return { code: 0, stdout: `${USAGE}\n`, stderr: '' };
@@ -68,6 +71,7 @@ export async function runFidelityPlumb(argv: readonly string[], io: PlumbToolIo 
     const runDirectory = getReq('--run'), plansDir = getReq('--plans'), briefsDir = getReq('--briefs');
     const outSummary = typeof parsed.flags.get('--out') === 'string' ? (parsed.flags.get('--out') as string).trim() : '';
     const plumbOptions = extractPlumbCliOptions(parsed.flags), judge = judgeOf(plumbOptions);
+    activeJudge = judge;
     // Jev answers only advise: a review gate never releases a step, so every Jev step goes to blind audit.
     const strictReview = parsed.flags.get('--strict-review') === true || judge === 'jev';
     const promptVersion = fidelityPromptOf(judge), stateBudget = stateBudgetOf(judge);
@@ -132,8 +136,8 @@ export async function runFidelityPlumb(argv: readonly string[], io: PlumbToolIo 
     const serialized = JSON.stringify(summary, null, 2) + '\n';
     if (outSummary) await writePrivateFile(outSummary, serialized);
     const waiting = overBudget.filter((c) => !c.verdict_present);
-    return waiting.length > 0 ? { code: 1, stdout: serialized, stderr: overBudgetStop(waiting, written.length + reused.length, judge) + '\n' } : { code: 0, stdout: serialized, stderr: '' };
+    return waiting.length > 0 ? plumbGatePayloadError('invalid_parameters', SYSEXITS.EX_DATAERR, overBudgetStop(waiting, written.length + reused.length, judge), serialized) : { code: 0, stdout: serialized, stderr: '' };
   } catch (error) {
-    return plumbCliFailure(error);
+    return plumbGateErrorResult(error, activeJudge);
   }
 }

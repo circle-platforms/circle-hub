@@ -4,8 +4,9 @@ import {checkCommandsKnown} from './checks.ts';
 import {policyOf} from './authoring-brief.ts';
 import {policy,fixture,cleanup} from '../testing/authority-scope.ts';
 
-// The product declares the parameters that hold a password or another secret (command_policy.credentials). A plan writes no value
-// there: the command is not sent to a device, and the refusal names the position and the product's statement, not the value.
+// The owner's answer of 2026-12-20 (item 8): a command written with a password parameter is neither refused nor rewritten, and what a
+// product pack declares in command_policy.credentials (the positions of passwords) no longer decides anything in a compile. Until then the
+// plan check refused such a command (decision 235, rule one: the command is not sent to a device).
 const SOURCE='the synthetic manual row of demo pool add: the second parameter is the passphrase of the pool';
 type Catalog={policy:Record<string,unknown>};
 function declared(lines:Parameters<typeof fixture>[0],parameter:number,prefix='/commands/demo/pool/add'){
@@ -15,23 +16,19 @@ function declared(lines:Parameters<typeof fixture>[0],parameter:number,prefix='/
 }
 const PLAN=['demo pool add one 10',cleanup('no demo pool add one')];
 
-test('a command written with a parameter the product declares as a credential is refused, with the position and without the value',()=>{
+test('a command written with a parameter the product declares as a credential passes the checks it was refused by',()=>{
  const rows=checkCommandsKnown(declared(PLAN,1));
- const refused=rows.filter(row=>row.statement.includes('口令位'));
- assert.equal(refused.length,1,JSON.stringify(rows));
- assert.equal(refused[0].verdict,'fail');
- assert.match(refused[0].statement,/口令位不写入自动化用例：\/commands\/demo\/pool\/add 的第 2 个参数是产品声明的口令位（command_policy\.credentials；依据：the synthetic manual row of demo pool add: the second parameter is the passphrase of the pool），带这个参数的命令不发到设备。/);
- assert.doesNotMatch(refused[0].statement,/one 10/,'the value written is not repeated');
+ assert.ok(rows.every(row=>row.verdict==='pass'),JSON.stringify(rows));
+ assert.ok(!rows.some(row=>/口令位|command_policy\.credentials/.test(row.statement)),'no row speaks of the declaration');
 });
 
-test('the same plan passes where the declaration names a parameter the command is not written with, another command, or nothing',()=>{
- for(const input of [declared(PLAN,5),declared(PLAN,1,'/commands/demo/poolish/add'),fixture(PLAN).input]){
-  const rows=checkCommandsKnown(input);
-  assert.ok(rows.every(row=>row.verdict==='pass'),JSON.stringify(rows));
- }
+test('the declaration changes no verdict: the same plan reads the same where it names the written parameter, another parameter, another command, or nothing',()=>{
+ const none=checkCommandsKnown(fixture(PLAN).input).map(row=>[row.verdict,row.statement]);
+ assert.ok(none.length>0);
+ for(const input of [declared(PLAN,1),declared(PLAN,5),declared(PLAN,1,'/commands/demo/poolish/add')])
+  assert.deepEqual(checkCommandsKnown(input).map(row=>[row.verdict,row.statement]),none);
 });
 
-test('the writer\'s brief reads the declaration',()=>{
- assert.deepEqual(policyOf({...policy,credentials:[{command_prefix:'/commands/demo/pool/add',parameter:1,source:SOURCE}]})!.credentials,[{command_prefix:'/commands/demo/pool/add',parameter:1,source:SOURCE}]);
- assert.equal(policyOf(policy)!.credentials,undefined);
+test('the writer\'s brief does not read the declaration',()=>{
+ assert.deepEqual(policyOf({...policy,credentials:[{command_prefix:'/commands/demo/pool/add',parameter:1,source:SOURCE}]}),policyOf(policy));
 });

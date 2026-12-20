@@ -28,6 +28,8 @@ export const UNIT_PATTERNS = [
   'contracts/**/*.test.ts',
   'hub/**/*.test.ts',
   'packs/**/*.test.ts',
+  'scripts/real/accept/compile-capabilities.test.ts',
+  'scripts/real/accept/number-mindmap-copy.test.ts',
   'scripts/real/circle-guard.test.ts',
   'scripts/real/circle-home.test.ts',
   'scripts/real/guard-preflight.test.ts',
@@ -41,6 +43,7 @@ export const UNIT_PATTERNS = [
   'scripts/real/verify-tool-cli.test.ts',
 
   'tools/gen-contracts*.test.ts',
+  'tools/changed-tests.test.ts',
   'tools/run-acceptance-tests.test.ts',
   'tools/run-guarded-tests.test.ts',
   'tools/run-quick-tests.test.ts',

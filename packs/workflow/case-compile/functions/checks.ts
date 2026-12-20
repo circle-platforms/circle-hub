@@ -1,17 +1,21 @@
+import { coversOriginals, observationFor } from './runner-version.ts';
+import { requiredContext } from './managed-sessions.ts';
 import {recompositionGaps} from './recomposition.ts';
-import {refusalText} from './refusal-form.ts';
+import {PLAN_DATA, refusalText} from './refusal-form.ts';
 import {checkBlockExpected} from './block-expected.ts';
 import {commandEchoIsolated} from './block-runtime.ts';
 import BLOCK_TABLE from '../tables/blocks-format.json' with {type:'json'};
 import {configuredExpectedSources} from './flat-expected.ts';
-import {blockMeta,blockPointer,withoutModelIdentities} from './blocks.ts';
+import {blockMeta,withoutModelIdentities} from './blocks.ts';
+import {runtimeBlocks} from './block-runtime.ts';
+import {readCommandPolicy} from './generated/skills/command-tools/command-check/command-policy.ts';
 import {cellInput} from './cell-selection.ts';
 import {labelOf} from './generated/vocabulary.ts';
-import {planCommands,deviceCommandLines} from './plan-commands.ts';
-import {lineProfile,planProblems,planConflictText,PLAN_CONFLICT_FIX} from './channels.ts';
+import {planCommands} from './plan-commands.ts';
 import { typedAuthorityGaps, authorityRecovery, typedAddressUses } from './typed-authority.ts';
 import { authoredAddressTexts, writtenAddresses, type RunnerCovered } from './command-obligations.ts';
 import { licensedAddressTexts, replacementSourceText } from './replacement-source.ts';
+import { parameterConfirms, positionalSlot } from './address-position.ts';
 // Verify authored plans against original runner identities, runtime profile, manifest, and frozen lineage addresses.
 import { quoteMatches } from './quote.ts';
 import { encodeG, GSyntaxError } from './generated/skills/runner-workbook/workbook-writer/g-syntax.ts';
@@ -27,15 +31,19 @@ import { readonlyLinuxProblem } from './readonly-linux.ts';
 import {identityOf} from './typed-contract.ts';
 import { replacedQuote } from './addresses.ts';
 import { citedCriterion, type FrozenItemCriterion } from './subject.ts';
-import { authorStepCoverage, fidelityBrief, fidelityProblems, uncoveredAuthorStepText, type FidelityBrief } from './fidelity.ts';
-interface CheckSubject {projection_unknowns?:string[];recomposition_requested?:boolean;recomposition?:any;recomposition_problem?:string;recomposition_waiting?:Record<string,unknown>;recomposition_late?:Record<string,unknown>;bed_services?:unknown;manifest_sha256?:string;criteria_review?:unknown;expected_nodes?:unknown; command_catalog?:unknown;command_identities?:unknown; item: string; location: string | null; data: unknown; contract: RuntimeContract | null; profile: RuntimeProfile | null; beds: ManifestBed[]; leases: LeaseRow[]; now: string; case_texts: string[]; criteria: FrozenItemCriterion[]; problems: Array<{ capacityExceeded?:boolean; document: string; pointer: string; message: string }> }
+import { authorPath, authorStepCoverage, fidelityBrief, fidelityScope, fidelityProblems, uncoveredAuthorStepText, type FidelityBrief } from './fidelity.ts';
+interface CheckSubject {
+  path?: string[];
+  projection_unknowns?:string[];recomposition_requested?:boolean;recomposition?:any;recomposition_problem?:string;recomposition_waiting?:Record<string,unknown>;recomposition_late?:Record<string,unknown>;bed_services?:unknown;manifest_sha256?:string;criteria_review?:unknown;expected_nodes?:unknown; command_catalog?:unknown;command_identities?:unknown; execution_context?:unknown; item: string; location: string | null; data: unknown; contract: RuntimeContract | null; profile: RuntimeProfile | null; beds: ManifestBed[]; leases: LeaseRow[]; now: string; case_texts: string[]; criteria: FrozenItemCriterion[]; problems: Array<{ capacityExceeded?:boolean; document: string; pointer: string; message: string }> }
 function subjectOf(input: unknown): CheckSubject {
   const raw = isRecord(input) && isRecord(input.subject) ? input.subject : {};
   const objects = isRecord(input) ? input.objects : undefined;
   const contract = parseRuntimeContract(readObjectByRef(objects, raw.contract)); const manifest = parseManifest(readObjectByRef(objects, raw.manifest));
   const profile = contract.ok && manifest.ok ? parseProfile(readObjectByRef(objects, raw.profile), contract.contract, manifest.beds) : null;
   const problems = [...(!contract.ok ? contract.problems.map((v) => ({ document: 'contract', pointer: v.pointer, message: v.message })) : []), ...(!manifest.ok ? manifest.problems.map((v) => ({ document: 'inventory', pointer: v.pointer, message: v.message })) : []), ...(profile && !profile.ok ? profile.problems.map((v) => ({ document: 'profile', pointer: v.pointer, message: v.message,...(v.capacityExceeded?{capacityExceeded:true}:{}) })) : [])];
-  return {projection_unknowns:raw.projection_unknowns as string[],recomposition_requested:raw.recomposition_requested===true,recomposition:raw.recomposition,recomposition_problem:typeof raw.recomposition_problem==='string'?raw.recomposition_problem:undefined,...(isRecord(raw.recomposition_waiting)?{recomposition_waiting:raw.recomposition_waiting}:{}),...(isRecord(raw.recomposition_late)?{recomposition_late:raw.recomposition_late}:{}),bed_services:raw.bed_services,manifest_sha256:typeof raw.manifest_sha256==='string'?raw.manifest_sha256:undefined,criteria_review:raw.criteria_review, expected_nodes:raw.expected_nodes,command_catalog:opened(raw.command_catalog),command_identities:raw.command_identities,problems, criteria: Array.isArray(raw.criteria) ? raw.criteria as FrozenItemCriterion[] : [], case_texts: Array.isArray(raw.case_texts) ? raw.case_texts.filter((v): v is string => typeof v === 'string') : [], item: typeof raw.item === 'string' ? raw.item : '', location: typeof raw.location === 'string' ? raw.location : null, data: raw.data, contract: contract.ok ? contract.contract : null, profile: profile?.ok ? profile.profile : null, beds: manifest.ok ? manifest.beds : [], leases: Array.isArray(raw.leases) ? raw.leases as LeaseRow[] : [], now: typeof raw.now === 'string' ? raw.now : new Date(0).toISOString() };
+  return {
+    path: authorPath(raw),
+    projection_unknowns:raw.projection_unknowns as string[],recomposition_requested:raw.recomposition_requested===true,recomposition:raw.recomposition,recomposition_problem:typeof raw.recomposition_problem==='string'?raw.recomposition_problem:undefined,...(isRecord(raw.recomposition_waiting)?{recomposition_waiting:raw.recomposition_waiting}:{}),...(isRecord(raw.recomposition_late)?{recomposition_late:raw.recomposition_late}:{}),bed_services:raw.bed_services,manifest_sha256:typeof raw.manifest_sha256==='string'?raw.manifest_sha256:undefined,criteria_review:raw.criteria_review, expected_nodes:raw.expected_nodes,command_catalog:opened(raw.command_catalog),command_identities:raw.command_identities,execution_context:raw.execution_context,problems, criteria: Array.isArray(raw.criteria) ? raw.criteria as FrozenItemCriterion[] : [], case_texts: Array.isArray(raw.case_texts) ? raw.case_texts.filter((v): v is string => typeof v === 'string') : [], item: typeof raw.item === 'string' ? raw.item : '', location: typeof raw.location === 'string' ? raw.location : null, data: raw.data, contract: contract.ok ? contract.contract : null, profile: profile?.ok ? profile.profile : null, beds: manifest.ok ? manifest.beds : [], leases: Array.isArray(raw.leases) ? raw.leases as LeaseRow[] : [], now: typeof raw.now === 'string' ? raw.now : new Date(0).toISOString() };
 }
 const TIER = 'blocking' as const;
 function support(s: CheckSubject, statement: string, data?: Record<string, unknown>): Outcome { return { verdict: 'pass', statement: statement + markers(s.profile?.synthetic === true, s.contract ?? undefined), grounds: s.location ? [s.location] : [], tier: TIER, item: s.item, ...(data ? { data } : {}) }; }
@@ -44,7 +52,7 @@ function prerequisites(s: CheckSubject): Outcome[] | null {
   if (s.problems.some(problem=>problem.capacityExceeded))return s.problems.filter(problem=>problem.capacityExceeded).map(problem=>refute(s,'bed_unknown',problem.message,'/profile'+problem.pointer));
   if (s.contract && s.profile) return null;
   const details = s.problems.map((v) => `${v.document}${v.pointer}：${v.message}`);
-  const statement = `这一条在等某一步：冻结输入无法重算，缺少可核验的 ${[...new Set(s.problems.map((v) => v.document))].join('、')}；等管理员按这些文档和指针修复并重新绑定后，开始新运行重算。${details.slice(0, 5).join('；')}；在等的那一步完成之前不证明在真实设备上跑得通。`;
+  const statement = `这一条在等某一步：冻结输入无法重算，缺少可检查的 ${[...new Set(s.problems.map((v) => v.document))].join('、')}；等管理员按这些文档和指针修复并重新绑定后，开始新运行重算。${details.slice(0, 5).join('；')}；在等的那一步完成之前不证明在真实设备上跑得通。`;
   return [{ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (statement), reason: 'missing_input', statement, grounds: [], tier: TIER, item: s.item, data: { problems: s.problems, waiting_for: { step: '管理员按这些文档和指针修复并重新绑定，开始新运行', documents: [...new Set(s.problems.map((v) => v.document))] } } }];
 }
 function slotsOf(s: CheckSubject): { slots: PlanSlots; errors: null } | { slots: null; errors: Outcome[] } {
@@ -82,7 +90,7 @@ function typedPrerequisites(s: CheckSubject, slots: PlanSlots, covered?: RunnerC
   // Model identity proposals belong to commands_known, not shared contract prerequisites.
   const plan=withoutModelIdentities(slots);
   const localCovered = covered ?? [];
-  const gaps = typedAuthorityGaps(s.contract!, s.profile!, plan,s.command_identities,s.command_catalog,s.case_texts,s.manifest_sha256,s.bed_services,localCovered);
+  const gaps = typedAuthorityGaps(s.contract!, s.profile!, plan,s.command_identities,s.command_catalog,s.case_texts,s.manifest_sha256,s.bed_services,localCovered,requiredContext(s.execution_context,s.recomposition,s.profile?.execution_contexts,plan.steps,{profile:s.profile!,bedServices:s.bed_services,executionRequirements:plan.execution_requirements}));
   if (!gaps.length) return null;
   const cleanup = s.contract!.cleanup;
   const cleanupText = runnerCleanupText(s.contract!, localCovered);
@@ -111,28 +119,29 @@ function runnerCleanupText(contract: RuntimeContract, covered: readonly RunnerCo
   const c = contract.cleanup;
   if (!c || covered.length === 0) return '';
   const listed = covered.slice(0, 5).map((row) => `${row.object} 的“${row.line}”（规则 ${row.rule + 1}${row.source_line !== null ? `，${c.source} 第 ${row.source_line} 行` : ''}，前缀“${row.prefix}”${row.clears?.length ? `，触发 ${row.clears.map((cmd) => `“${cmd}”`).join('、')}` : ''}）`).join('、');
-  const pinned = c.pinned ? '原合约的源文件摘要表记了同一摘要' : '原合约的源文件摘要表里没有这个文件，摘要只是 Hub 侧声明，跳转机上的字节未检查';
+  const pinned = c.pinned ? '原执行器规则的源文件摘要表记了同一摘要' : '原执行器规则的源文件摘要表里没有这个文件，摘要只是 Hub 侧声明，跳转机上的字节未检查';
   const tailText = c.order?.tail.length ? `；${c.order.tail.map((t) => `“${t}”`).join('、')} 放在收尾末尾` : '';
   const beforeText = c.order?.before.length ? `；顺序约束：${c.order.before.map(([a, b]) => `“${a}”先于“${b}”`).join('、')}` : '';
-  return `；其中 ${covered.length} 条配置命令由运行器自己的清理收尾，不要求逆命令（规则 ${c.source}@${c.sha256.slice(0, 12)}：自第 2 条用例开始前及整本关闭连接时，按清配对象（${c.objects.join('、')}）上发出的配置命令行逐条比前缀、第一条命中即用${tailText}${beforeText}；${pinned}）：${listed}${covered.length > 5 ? ` 等 ${covered.length} 条` : ''}`;
+  return `；其中 ${covered.length} 条配置命令由执行器自己的清理收尾，不要求逆命令（规则 ${c.source}@${c.sha256.slice(0, 12)}：自第 2 条用例开始前及整本关闭连接时，按清配对象（${c.objects.join('、')}）上发出的配置命令行逐条比前缀、第一条命中即用${tailText}${beforeText}；${pinned}）：${listed}${covered.length > 5 ? ` 等 ${covered.length} 条` : ''}`;
 }
 /** How device commands are authorised (decision 114): by the locked command tree except the declared destructive commands. */
 function destructiveText(contract: RuntimeContract): string {
   const d = contract.destructive;
   if (!d) return '';
   const parts = [d.exact.length ? `命令 ${d.exact.join('、')}` : '', d.prefixes.length ? `${d.prefixes.join('、')} 及其下的命令` : '', d.segments.length ? `路径里带 ${d.segments.join('、')} 的命令` : ''].filter(Boolean).join('；');
-  return `；设备命令按锁定命令树放行，只拒运行器合约声明的破坏性命令（${d.source}@${d.sha256.slice(0, 12)}，同参考实现的禁令：${parts}）`;
+  return `；设备命令按锁定命令树放行，只拒执行器规则声明的破坏性命令（${d.source}@${d.sha256.slice(0, 12)}，同参考实现的禁令：${parts}）`;
 }
 export function checkContractShape(input: unknown): Outcome[] {
   const s = subjectOf(input); const missing = prerequisites(s); if (missing) return missing;
   const read = slotsOf(s); if (read.errors) return read.errors;
   const covered: RunnerCovered[] = [];
   const unverified = typedPrerequisites(s, read.slots, covered); if (unverified) return unverified;
+  const catalogLexer = readCommandPolicy(isRecord(s.command_catalog) ? s.command_catalog.policy : undefined)?.lexer;
   const out: Outcome[] = [];
   for (const [i, step] of read.slots.steps.entries()) {
     const at = `/data/steps/${i}`; const beforeStep=out.length;
     const method = runtimeMethod(s.contract!, step.object, step.method);
-    if (!method) { out.push(refute(s, 'method_forbidden', `第 ${i + 1} 步不是合约启用的组合`, at)); continue; }
+    if (!method) { out.push(refute(s, 'method_forbidden', `第 ${i + 1} 步不是执行器规则启用的组合`, at)); continue; }
     const allowed=allowedCall(s.profile!,step.object,step.method);if(!allowed){out.push(refute(s,'method_not_allowed','该启用组合当前未开；换用配置已开放的组合。扩展角色须由集成者另写一页、重新发布后新建运行',at,{unassigned_parameters:method.parameters.map(p=>p.name)}));continue;}
     if (Object.values(allowed.parameters).some((role) => role === 'literal_assertion')) { out.push(refute(s, 'assertion_in_steps', '断言写入 expects，带引文和 after', at)); continue; }
     const bound = bindArguments(method, step, at);
@@ -143,7 +152,7 @@ export function checkContractShape(input: unknown): Outcome[] {
       if (!Object.hasOwn(allowed.parameters, v.name)) { out.push(refute(s, 'param_unassigned', `参数 ${v.name} 在已开放组合中没有角色；去掉该参数或换用配置已开放的组合。集成者补角色后重新发布、新建运行`, v.pointer)); continue; }
       if ((role === 'device_cli' || role === 'host_shell' || role === 'device_readonly_shell') && typeof v.value !== 'string') { out.push(refute(s, 'param_value', '命令角色必须是单行文字', v.pointer)); continue; }
       if (role === 'wait' && (v.pointer.includes('/keywords/') && Object.values(allowed.parameters).every((role) => role === 'wait') || !/^[0-9]+$/.test(String(v.value)) || !Number.isSafeInteger(Number(v.value)) || Number(v.value) < 1 || s.profile!.max_wait_seconds === null || Number(v.value) > s.profile!.max_wait_seconds)) out.push(refute(s, 'wait_value', '等待值必须是配置上限内的正整数 ASCII 秒数；改为明确时长', v.pointer));
-      if ((role === 'device_cli' || role === 'host_shell' || role === 'device_readonly_shell') && !hasBalancedCommandText(String(v.value)) && !bound.problems.some((problem) => problem.code === 'param_value' && problem.pointer === v.pointer)) out.push(refute(s, 'param_value', '声明为命令的值须符合原文 POSIX 子集：引号成对且不能以反斜杠结尾；不正规化字形', v.pointer));
+      if ((role === 'device_cli' || role === 'host_shell' || role === 'device_readonly_shell') && !hasBalancedCommandText(String(v.value), role === 'device_cli' ? catalogLexer : undefined) && !bound.problems.some((problem) => problem.code === 'param_value' && problem.pointer === v.pointer)) out.push(refute(s, 'param_value', '声明为命令的值须符合原文 POSIX 子集：引号成对且不能以反斜杠结尾；不正规化字形', v.pointer));
       if (role === 'device_readonly_shell') {
         const roProblem = readonlyLinuxProblem(String(v.value));
         if (roProblem) out.push(refute(s, 'param_value', roProblem, v.pointer));
@@ -152,7 +161,10 @@ export function checkContractShape(input: unknown): Outcome[] {
     if(out.length===beforeStep)try { encodeG(step,gOptions(step.object,step.method,s.contract!,s.profile!)); } catch(error) { if(error instanceof GSyntaxError)out.push(refute(s,'param_value',`G 写法 ${error.rule}：${error.message}；修正该步骤后自动重核`,at+'/G')); else throw error; }
   }
   const cleanup = s.contract!.cleanup;
-  return out.length ? out : [support(s, `${read.slots.steps.length} 步调用符合启用合约，${read.slots.steps.some(cellInput)?'参数角色、签名和单格回填格式已检查；单格实际值在测试执行时取得':'参数角色、签名和值规则均已检查'}${runnerCleanupText(s.contract!, covered)}${destructiveText(s.contract!)}`, { runtime_version: s.contract!.runtimeVersion, contract_sha256: s.contract!.pinned.identity, ...(cleanup && covered.length ? { runner_cleanup: { source: cleanup.source, sha256: cleanup.sha256, pinned: cleanup.pinned, ...(cleanup.order ? { order: cleanup.order } : {}), covered } } : {}) })];
+  return out.length ? out : [support(s, `${read.slots.steps.length} 步调用符合启用的执行器规则，${read.slots.steps.some(cellInput)?'参数角色、签名和单格回填格式已检查；单格实际值在测试执行时取得':'参数角色、签名和值规则均已检查'}${runnerCleanupText(s.contract!, covered)}${destructiveText(s.contract!)}`, { runtime_version: s.contract!.runtimeVersion, contract_sha256: s.contract!.pinned.identity, ...(cleanup && covered.length ? { runner_cleanup: { source: cleanup.source, sha256: cleanup.sha256, pinned: cleanup.pinned, ...(cleanup.order ? { order: cleanup.order } : {}), covered } } : {}) })];
+}
+function useMeasured(slots: PlanSlots, row: { slot: string; to: string }): boolean {
+  return parameterConfirms(slots, row.slot, row.to);
 }
 export function checkAddresses(input: unknown): Outcome[] {
   const s = subjectOf(input); const missing = prerequisites(s); if (missing) return missing;
@@ -160,10 +172,11 @@ export function checkAddresses(input: unknown): Outcome[] {
   const unverified = typedPrerequisites(s, read.slots); if (unverified) return unverified;
   const slots = read.slots; const bed = s.beds.find((v) => v.name === slots.bucket);
   const triggerTypes = triggerTypesOf(s.profile!.trigger_types);
-  if (!bed || bed.name !== s.profile!.bed) return [refute(s, 'bed_unknown', 'bucket 必须是运行环境配置选定的清单测试环境', '/data/bucket')];
+  if (!bed || bed.name !== s.profile!.bed) return [refute(s, 'bed_unknown', 'bucket 必须是测试环境配置选定的清单测试环境', '/data/bucket')];
   const out:Outcome[]=[];
   const uses=typedAddressUses(s.contract!,s.profile!,slots,s.command_catalog);
   const sourceIdentities=Array.isArray(s.command_identities)?s.command_identities:[];
+  const catalogLexer=readCommandPolicy(isRecord(s.command_catalog)?s.command_catalog.policy:undefined)?.lexer;
   // The author's own addresses (decision 115, as SyntheticReference): parsed from the case's command lines by the locked tree.
   const authoredTexts=authoredAddressTexts(s.command_catalog,Array.isArray(s.case_texts)?s.case_texts as string[]:[]);
   const authored=new Set(authoredTexts.keys());
@@ -173,24 +186,40 @@ export function checkAddresses(input: unknown): Outcome[] {
   const authorWrote=(value:string):boolean=>{const key=addressKey(value);return key!==null&&(authored.has(key)||written.has(key));};
   // Decision 228: an author's address the recomposition licensed for rebinding may be replaced too, wherever the command carries it.
   const licensedTexts=licensedAddressTexts(isRecord(s.recomposition)&&isRecord(s.recomposition.record)?s.recomposition.record:s.recomposition,Array.isArray(s.case_texts)?s.case_texts as string[]:[]);
-  const sourceValues=new Set([...sourceIdentities.flatMap(raw=>{const i=identityOf(raw);return i?i.parameters.flatMap(p=>p.parsed.kind==='address'&&(p.parsed.value.kind==='ipv4'||p.parsed.value.kind==='ipv6')?[addressKey(p.parsed.value.value)]:[]):[];}),...authored,...licensedTexts.keys()]);
+  const sourceValues=new Set([...sourceIdentities.flatMap(raw=>{const i=identityOf(raw,catalogLexer);return i?i.parameters.flatMap(p=>p.parsed.kind==='address'&&(p.parsed.value.kind==='ipv4'||p.parsed.value.kind==='ipv6')?[addressKey(p.parsed.value.value)]:[]):[];}),...authored,...licensedTexts.keys()]);
   const allowedSources=():string[]=>{
     const texts=new Map<string,string>();
-    for(const raw of sourceIdentities){const i=identityOf(raw);if(i)for(const p of i.parameters)if(p.parsed.kind==='address'&&(p.parsed.value.kind==='ipv4'||p.parsed.value.kind==='ipv6')){const written=String(p.parsed.value.value),key=addressKey(written);if(key&&!texts.has(key))texts.set(key,written);}}
+    for(const raw of sourceIdentities){const i=identityOf(raw,catalogLexer);if(i)for(const p of i.parameters)if(p.parsed.kind==='address'&&(p.parsed.value.kind==='ipv4'||p.parsed.value.kind==='ipv6')){const written=String(p.parsed.value.value),key=addressKey(written);if(key&&!texts.has(key))texts.set(key,written);}}
     for(const [key,written] of authoredTexts)if(!texts.has(key))texts.set(key,written);
     for(const [key,written] of licensedTexts)if(!texts.has(key))texts.set(key,written);
     return [...texts.values()];
   };
   const kept:string[]=[];
   const from=new Set<string>(),to=new Set<string>();
+  const record=isRecord(s.recomposition)&&isRecord(s.recomposition.record)?s.recomposition.record:s.recomposition;
+  const refuseUse=(fromText:string,toText:string,at:string,place:string)=>{
+    const source=addressKey(fromText),target=addressKey(toText);
+    if(!source||!target||source.split(':')[0]!==target.split(':')[0]){out.push(refute(s,'replacement_invalid','替换必须是同一声明地址族的一一对应数值映射',at));return;}
+    if(!sourceValues.has(source))out.push(refute(s,'replacement_invalid',replacementSourceText({replacement:{case:fromText,bed:toText},index:0,allowed:allowedSources(),record,catalog:s.command_catalog,place}),at));
+    if(readAddress(bed,s.leases,s.now,toText).kind==='off_bed')out.push(refute(s,'address_off_bed','环境不可达，这份自动化用例 Excel 不会执行测试。该地址不在任何设备接口所在网段，也不是本血缘租约地址。下一步：换用有触发设备的网段里的接口地址，或先取得本血缘租约后再编译',at));
+    else if(inBlindSegment(bed,toText,triggerTypes))out.push(refute(s,'environment_unreachable','环境不可达，这份自动化用例 Excel 不会执行测试。该地址落在没有触发设备的盲网段。下一步：把计划地址改到有触发设备的网段，或在该网段补一台触发设备后重新冻结清单再编译',at));
+  };
+  const checked=new Set<string>();
   for(const [i,replacement]of slots.replacements.entries()){
     const source=addressKey(replacement.case),target=addressKey(replacement.bed),at='/data/replacements/'+i;
     if(!source||!target||from.has(source)||to.has(target)||source.split(':')[0]!==target.split(':')[0])out.push(refute(s,'replacement_invalid','替换必须是同一声明地址族的一一对应数值映射',at));
-    if(source&&!sourceValues.has(source))out.push(refute(s,'replacement_invalid',replacementSourceText({replacement,index:i,allowed:allowedSources(),record:isRecord(s.recomposition)&&isRecord(s.recomposition.record)?s.recomposition.record:s.recomposition,catalog:s.command_catalog}),at));
     if(source&&target&&source!==target&&slots.replacements.some((other,j)=>j!==i&&addressKey(other.case)===target))out.push(refute(s,'replacement_invalid','替换映射不能形成链或环',at));
     if(source)from.add(source);if(target)to.add(target);
-    if(readAddress(bed,s.leases,s.now,replacement.bed).kind==='off_bed')out.push(refute(s,'address_off_bed','环境不可达，这份自动化用例 Excel 不会执行测试。该地址不在任何设备接口所在网段，也不是本血缘租约地址。下一步：换用有触发设备的网段里的接口地址，或先取得本血缘租约后再编译',at));
-    else if(inBlindSegment(bed,replacement.bed,triggerTypes))out.push(refute(s,'environment_unreachable','环境不可达，这份自动化用例 Excel 不会执行测试。该地址落在没有触发设备的盲网段。下一步：把计划地址改到有触发设备的网段，或在该网段补一台触发设备后重新冻结清单再编译',at));
+    refuseUse(replacement.case,replacement.bed,at,`${PLAN_DATA}/replacements/${i}`);
+    if(source&&target)checked.add(`${source}\0${target}`);
+  }
+  for(const [i,row] of (slots.recomposition?.rebindings??[]).entries()){
+    const at='/data/recomposition/rebindings/'+i;
+    if(!useMeasured(slots,row))continue;
+    const source=addressKey(row.from),target=addressKey(row.to);
+    if(source&&target&&checked.has(`${source}\0${target}`))continue;
+    if(source&&target&&source!==target&&(slots.recomposition?.rebindings??[]).some((other,j)=>j!==i&&useMeasured(slots,other)&&addressKey(other.from)===target))out.push(refute(s,'replacement_invalid','替换映射不能形成链或环',at));
+    refuseUse(row.from,row.to,at,`${PLAN_DATA}/recomposition/rebindings/${i}`);
   }
   for(const use of uses){
     if(use.value===null){
@@ -200,7 +229,9 @@ export function checkAddresses(input: unknown): Outcome[] {
     if(use.kind!=='ipv4'&&use.kind!=='ipv6')continue;
     // A role that says the address is not on the environment is not checked; a missing use is checked like a member (decision 115).
     if(use.bed_member===false)continue;
-    const value=String(use.value);if(slots.replacements.some(r=>addressKey(r.case)===addressKey(value)&&addressKey(r.case)!==addressKey(r.bed)))out.push(refute(s,'replacement_missing','声明地址位置仍保留替换前的值',use.pointer));
+    const value=String(use.value),key=addressKey(value);
+    const declared=key!==null&&(slots.replacements.some(r=>addressKey(r.case)===key&&addressKey(r.case)!==addressKey(r.bed))||(slots.recomposition?.rebindings??[]).some(r=>addressKey(r.from)===key&&addressKey(r.from)!==addressKey(r.to)));
+    if(declared)out.push(refute(s,'replacement_missing','声明地址位置仍保留替换前的值',use.pointer));
     const off=readAddress(bed,s.leases,s.now,value).kind==='off_bed',blind=!off&&inBlindSegment(bed,value,triggerTypes);
     if(!off&&!blind)continue;
     // As the reference implementation does: an address the author wrote is kept and disclosed; only one the plan made up is refused.
@@ -223,6 +254,65 @@ export function checkAddresses(input: unknown): Outcome[] {
       }
     }
   }
+  const extractStepIps = (step: { args: unknown[]; keywords?: Record<string, unknown> }): Array<{ ip: string; key: string; pointerSuffix: string }> => {
+    const found: Array<{ ip: string; key: string; pointerSuffix: string }> = [];
+    const scanText = (text: string, suffix: string) => {
+      for (const m of text.matchAll(/(?<![0-9.])\d{1,3}(?:\.\d{1,3}){3}(?![0-9.])/g)) {
+        const key = addressKey(m[0]);
+        if (key) found.push({ ip: m[0], key, pointerSuffix: suffix });
+      }
+      for (const m of text.matchAll(/\[([0-9a-fA-F:.]+)\]/g)) {
+        const key = addressKey(m[1]!);
+        if (key) found.push({ ip: m[1]!, key, pointerSuffix: suffix });
+      }
+    };
+    step.args.forEach((v, idx) => { if (typeof v === 'string' && v) scanText(v, `args/${idx}`); });
+    for (const [k, v] of Object.entries(step.keywords ?? {})) if (typeof v === 'string' && v) scanText(v, `keywords/${k}`);
+    return found;
+  };
+  const bedServiceRows = Array.isArray(s.bed_services) ? s.bed_services.filter(isRecord) : [];
+  const seatDeviceOf = (object: string): string | undefined => s.profile!.seats.find((seat) => seat.object === object)?.device;
+  for (const req of slots.execution_requirements ?? []) {
+    const step = slots.steps[req.after - 1];
+    if (!step || step.input_register) continue;
+    const rule = observationFor(s.profile!, step, req.criterion);
+    if (!rule?.resource || rule.equals?.nat_readback_matches === true) continue;
+    const svc = bedServiceRows.find((row) => row.name === rule.resource);
+    if (!svc || svc.proto === 'local') continue;
+    const allowedMap = new Map<string, string>();
+    const rawTargets = [
+      ...(typeof svc.ip === 'string' ? [svc.ip] : []),
+      ...(Array.isArray(svc.target_addresses) ? svc.target_addresses.filter((v): v is string => typeof v === 'string') : []),
+    ];
+    for (const addr of rawTargets) {
+      const k = addressKey(addr);
+      if (k && !allowedMap.has(k)) allowedMap.set(k, addr);
+    }
+    if (!allowedMap.size) continue;
+    const stepPtr = blockMeta(slots) && step.origin ? '/data' + step.origin : `/data/steps/${req.after - 1}`;
+    const stepIps = extractStepIps(step);
+    for (const hit of stepIps) {
+      if (!allowedMap.has(hit.key) && !authorWrote(hit.ip)) {
+        out.push(refute(s, 'param_value', `位置 ${stepPtr}/${hit.pointerSuffix}：步骤绑定判据 ${req.criterion}（服务 ${String(svc.name)}），收到目标地址 ${hit.ip}，允许 ${[...allowedMap.values()].join('、')}`, `${stepPtr}/${hit.pointerSuffix}`));
+      }
+    }
+    if ((svc.provisioned_in_task === true || svc.temporary_tls_endpoint === true) && typeof svc.host === 'string') {
+      const configuredVips = new Map<string, string>();
+      for (const prev of slots.steps.slice(0, req.after - 1)) {
+        if (prev.cleanup || seatDeviceOf(prev.object) !== svc.host) continue;
+        for (const hit of extractStepIps(prev)) {
+          if (allowedMap.has(hit.key) && !configuredVips.has(hit.key)) configuredVips.set(hit.key, hit.ip);
+        }
+      }
+      if (configuredVips.size > 0) {
+        for (const hit of stepIps) {
+          if (allowedMap.has(hit.key) && !configuredVips.has(hit.key)) {
+            out.push(refute(s, 'param_value', `位置 ${stepPtr}/${hit.pointerSuffix}：应答主机 ${svc.host} 前置步骤已配置地址 ${[...configuredVips.values()].join('、')}，但请求收到 ${hit.ip}，允许 ${[...configuredVips.values()].join('、')}`, `${stepPtr}/${hit.pointerSuffix}`));
+          }
+        }
+      }
+    }
+  }
   const disclosed=kept.length?`；作者在步骤或预期结果里写的 ${kept.length} 个地址不在本环境可达范围里，照原值保留（同 SyntheticReference：只拒计划自己编的地址，作者写的写入披露），测试执行时可能连不通：${kept.join('、')}`:'';
   return out.length?out:[support(s,uses.length+' 个声明地址/掩码/前缀位置已按类型、用途和冻结范围检查；普通文字不扫描'+disclosed+(slots.steps.some(cellInput)?'；单格回填位置的实际值在测试执行时取得':''),{typed_positions:uses,replacements:slots.replacements,author_kept:kept})];
 }
@@ -237,7 +327,7 @@ function assertionsInCommand(s: CheckSubject, slots: PlanSlots): Outcome[] {
     const command = [...step.args.map(String), ...Object.values(step.keywords ?? {}).map(String)];
     if (!command.some((text) => text.includes(expect.text))) continue;
     const pointer = blockMeta(slots) && expect.origin ? '/data' + expect.origin : `/data/expects/${i}`;
-    out.push(refute(s, 'assertion_in_command', `断言文字“${expect.text.length > 80 ? expect.text.slice(0, 80) + '…' : expect.text}”就在它读取的第 ${expect.after} 步命令里；运行器读取的输出以命令回显开头，这条断言无论设备回什么都能找到（找不到型则必然失败），分不出成败。下一步：改成只会出现在设备输出数据行里的文字（计数、状态值、应答记录等），或换一条不含该文字的观察命令`, `${pointer}/text`));
+    out.push(refute(s, 'assertion_in_command', `断言文字“${expect.text.length > 80 ? expect.text.slice(0, 80) + '…' : expect.text}”就在它读取的第 ${expect.after} 步命令里；执行器读取的输出以命令回显开头，这条断言无论设备回什么都能找到（找不到型则必然失败），分不出成败。下一步：改成只会出现在设备输出数据行里的文字（计数、状态值、应答记录等），或换一条不含该文字的观察命令`, `${pointer}/text`));
   }
   return out;
 }
@@ -247,7 +337,20 @@ export function checkExpectedSources(input: unknown): Outcome[] {
   const read = slotsOf(s); if (read.errors) return read.errors;
   const unverified = typedPrerequisites(s, read.slots); if (unverified) return unverified;
   const slots = read.slots; const out: Outcome[] = [];
-  if(blockMeta(slots)){const echoed=assertionsInCommand(s,slots);const judged=checkBlockExpected(slots,s.expected_nodes,s.criteria_review,s.item);return echoed.length?[...echoed,...judged.filter(o=>o.verdict!=='pass')]:judged;}
+  if (slots.execution_requirements) {
+    if (!coversOriginals(slots, s.profile!, s.expected_nodes,s.bed_services)) return [refute(s, 'expect_without_source', '执行要求未逐项绑定原始期望、已认证判据和受管步骤', '/data/execution_requirements')];
+    return [support(s, '原始期望与已登记的观察判据逐项对应，执行结果尚未核对', { execution_requirements: slots.execution_requirements })];
+  }
+  if (blockMeta(slots)) {
+    const echoed = assertionsInCommand(s, slots);
+    let configured: ReturnType<typeof configuredExpectedSources> | undefined;
+    const undone = () => {
+      configured ??= configuredExpectedSources(s.contract!, s.profile!, slots, s.command_catalog);
+      return configured.problems.length ? [] : configured.sources;
+    };
+    const judged = checkBlockExpected(slots, s.expected_nodes, s.criteria_review, s.item, undone);
+    return echoed.length ? [...echoed, ...judged.filter(o => o.verdict !== 'pass')] : judged;
+  }
   if (!slots.expects.length) return [refute(s, 'expect_without_source', '至少一条预期结果必须带逐字来源并指明它判断的步骤', '/data/expects')];
   const byCriterion: Array<{ at: number; criterion: FrozenItemCriterion }> = [];
   const configured:Array<{at:number;source:ReturnType<typeof configuredExpectedSources>['sources'][number]}>=[];
@@ -293,11 +396,12 @@ export function checkExpectedSources(input: unknown): Outcome[] {
       // frozen bytes to compare with. The scheme of a declared reference decides this, never a word in any text.
       out.push(refute(s, 'expect_not_in_criterion', `预期结果引用记录 ${expect.quote.reference}，但本次运行没有冻结这条已受理判据声明；缺的事实：本运行冻结的声明；下一步：由作者以外的账号复核接受该声明后以本运行为前驱开新修订，或改回逐字出自预期来源的引文`, `${pointer}/quote/reference`));
     } else if (!quoteMatches(replacedQuote(expect.quote.text, slots.replacements), expect.text)) {
-      out.push(refute(s, 'expect_not_in_quote', '预期结果必须逐字来自原引文；普通断言文字不做地址扫描或隐式替换，请保留原文或先补结构化断言合约', `${pointer}/text`));
+      out.push(refute(s, 'expect_not_in_quote', '预期结果必须逐字来自原引文；普通断言文字不做地址扫描或隐式替换，请保留原文或先补结构化断言的执行器规则', `${pointer}/text`));
     }
     }
     const step = slots.steps[expect.after - 1]; const allowed = step ? allowedCall(s.profile!, step.object, step.method) : null;
-    if (!allowed || !Object.values(allowed.parameters).some((role) => role === 'device_cli' || role === 'host_shell' || role === 'device_readonly_shell')) out.push(refute(s, 'expect_after', 'after 必须指向设备命令行或主机 shell 步骤，不能指向等待或断言步骤', `${pointer}/after`));
+    const rawOutput = step && Array.isArray(runtimeBlocks(s.contract!)?.output_methods) && runtimeBlocks(s.contract!)!.output_methods.some((row: unknown) => isRecord(row) && row.object === step.object && row.method === step.method && row.output === 'raw_text');
+    if (!allowed || (!rawOutput && !Object.values(allowed.parameters).some((role) => role === 'device_cli' || role === 'host_shell' || role === 'device_readonly_shell'))) out.push(refute(s, 'expect_after', 'after 必须指向设备命令行、主机 shell 或已声明原文输出方法步骤，不能指向等待或断言步骤', `${pointer}/after`));
   }
   out.push(...assertionsInCommand(s, slots));
   if (out.length) return out;
@@ -309,7 +413,7 @@ export function checkExpectedSources(input: unknown): Outcome[] {
     : `${slots.expects.length} 个预期结果都有逐字来源：${slots.expects.length - byCriterion.length} 条出自替换后引文，${byCriterion.length} 条逐字取自冻结的已受理判据声明（${accepted.map((row) => `声明 ${row.declaration}，复核 ${row.review}，复核人 ${row.reviewer}，预期结果 ${row.expects.map((at) => at + 1).join('/')} 条`).join('；')}）；新判据的引文在本次运行边界上另行逐字检查`;
   const configuredData=configured.length?{configured_expectations:configured.map(row=>({expect:row.at+1,configured_step:row.source.configured+1,inverse_step:row.source.inverse+1,object:row.source.object}))}:{};
   const judgments=slots.expects.flatMap((expect,index)=>expect.basis==='model_judgment'?[{index,...expect}]:[]);
-  if(judgments.length){const result=support(s,`${judgments.length} 条模型主张的来源引文、步骤与取值规则已核验：${labelOf('expectation_basis','model_judgment')}，${labelOf('qualifier_mark','conditional_on_judgment')}；Hub 不判断所选文字是否正确`,{model_expectations:judgments,replacements:slots.replacements,...(accepted.length?{accepted_criteria:accepted}:{}),...configuredData});result.grounds=[...new Set([...result.grounds,...judgments.map(expect=>expect.quote.reference)])];result.judgment_sources=judgments.map(expect=>`/plan/0/data/expects/${expect.index}`);return [result];}
+  if(judgments.length){const result=support(s,`${judgments.length} 条模型主张的来源引文、步骤与取值规则已检查：${labelOf('expectation_basis','model_judgment')}，${labelOf('qualifier_mark','conditional_on_judgment')}；Hub 不判断所选文字是否正确`,{model_expectations:judgments,replacements:slots.replacements,...(accepted.length?{accepted_criteria:accepted}:{}),...configuredData});result.grounds=[...new Set([...result.grounds,...judgments.map(expect=>expect.quote.reference)])];result.judgment_sources=judgments.map(expect=>`/plan/0/data/expects/${expect.index}`);return [result];}
   return [support(s, told, { replacements: slots.replacements, ...(accepted.length ? { accepted_criteria: accepted } : {}),...configuredData })];
 }
 
@@ -317,20 +421,16 @@ export function checkCommandsKnown(input:unknown):Outcome[]{
  const s=subjectOf(input),missing=prerequisites(s);if(missing)return missing;const read=slotsOf(s);if(read.errors)return read.errors;
  const covered:RunnerCovered[]=[];
  const gaps=typedPrerequisites(s,read.slots,covered);if(gaps)return gaps;
- const resolved=planCommands(s.contract!,s.profile!,read.slots,s.command_catalog);
+ const context = requiredContext(s.execution_context,s.recomposition,s.profile?.execution_contexts,read.slots.steps,{profile:s.profile!,bedServices:s.bed_services,executionRequirements:read.slots.execution_requirements});
+ const resolved=planCommands(s.contract!,s.profile!,read.slots,s.command_catalog,context);
  const declarations=resolved.problems.filter(problem=>problem.pointer==='/command_identities');
  if(declarations.length)return declarations.map(problem=>refute(s,'slots_invalid',problem.message+'；删除可选 command_identities，由 Hub 从 steps 解析；或按 Hub 回执修正声明','/data/command_identities'));
- const rows=planProblems(lineProfile(s.command_catalog,resolved.byLine));
- if(rows.length){
-  const sent=deviceCommandLines(s.contract!,s.profile!,read.slots,resolved.answers),where=sent.find(row=>row.line===rows[0].b[0]);
-  return [refute(s,'combination_forbidden',`${rows.map(planConflictText).join('；')}。${PLAN_CONFLICT_FIX}`,'/data'+(where?blockPointer(read.slots,where.pointer):'/steps'),{conflicts:rows})];
- }
- return [support(s,resolved.templates.length?'设备命令的静态部分与单格回填位置已按锁定目录检查；单格实际值在测试执行时取得':'所有设备命令均由锁定目录完整解析，已核用例声明（如有）、类型与效果授权',{command_identities:resolved.identities,...(resolved.templates.length?{command_templates:resolved.templates}:{}),command_catalog:resolved.catalog})];
+ return [support(s,resolved.templates.length?'设备命令的静态部分与单格回填位置已按锁定目录检查；单格实际值在测试执行时取得':'所有设备命令均由锁定目录完整解析，已核用例声明（如有）、类型与效果授权',{command_identities:resolved.identities,...(resolved.templates.length?{command_templates:resolved.templates}:{}),command_catalog:resolved.catalog,...(context ? {execution_context: context} : {})})];
 }
 function briefOf(s: CheckSubject): { brief: FidelityBrief | null; plan: Record<string, unknown>; fidelity: unknown } {
   const frozen = isRecord(s.recomposition) && isRecord(s.recomposition.record) ? s.recomposition.record : s.recomposition;
   const { fidelity, ...plan } = isRecord(s.data) ? s.data : {};
-  return { brief: fidelityBrief(s.item, frozen, plan), plan, fidelity };
+  return { brief: fidelityBrief(s.item, frozen, plan, { ...fidelityScope(s), execution_contexts: s.profile?.execution_contexts }), plan, fidelity };
 }
 export function checkAuthorStepCoverage(input: unknown): Outcome[] {
   const s = subjectOf(input); const missing = prerequisites(s); if (missing) return missing;

@@ -31,6 +31,7 @@
       "%JEV_API_KEY%"
     ],
     "position": [],
+    "finish-scope": [],
     "set-aside": [],
     "inputs": [
       "%HUB_TOKEN%"
@@ -40,7 +41,9 @@
     "stop": [
       "%HUB_TOKEN%"
     ],
-    "answer": []
+    "answer": [],
+    "agent-round": [],
+    "agent-end": []
   },
   "options": [
     {
@@ -97,6 +100,14 @@
       "kind": "string",
       "multiple": false,
       "placeholder": "<tag>",
+      "type": "text"
+    },
+    {
+      "name": "defer",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
       "type": "text"
     },
     {
@@ -290,6 +301,46 @@
       "multiple": false,
       "placeholder": "1",
       "type": "int"
+    },
+    {
+      "name": "slot",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "1",
+      "type": "int"
+    },
+    {
+      "name": "redispatch",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "1",
+      "type": "int"
+    },
+    {
+      "name": "event",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "start",
+      "type": "text"
+    },
+    {
+      "name": "returned",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "done",
+      "type": "text"
+    },
+    {
+      "name": "stop",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
     }
   ]
 }

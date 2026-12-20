@@ -1,3 +1,4 @@
+import { recordSha256 } from './recomposition.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
@@ -12,6 +13,7 @@ import {
   commandLevels,
   extractPriorDeviceRejections,
   findRepeatedDeviceRejection,
+  rejectedAdaptations,
   MISSING_EVIDENCE_CAVEAT,
   MISSING_STEP_NOT_FOUND_MSG,
   MISSING_STEP_TRUNCATION_MSG,
@@ -76,7 +78,7 @@ test('plan snapshots refuse cross-case files and compute crisp chronological dif
 
   assert.throws(
     () => parsePriorPlanSnapshot(makePlan(OTHER_CASE_ID, 'show widget', 'show widget', 'ok'), ids, 'plans-r1/01.json'),
-    /不能混入其他测试用例计划/,
+    /cannot mix another case's plan/,
   );
 });
 
@@ -391,7 +393,7 @@ test('D2 & Section 6: short missing steps cite not-found (not 12,000 truncation)
   const nearEv = extractCaseDeviceEvidence({ round: 1, returnsIndex: rDoc, caseIds: ids, sessionTexts: sess(near12kBody), logText: null, logPath: null, priorPlan: plan })!;
   assert.equal(nearEv.stepExcerpts[0]!.missingNotice, MISSING_STEP_TRUNCATION_MSG);
 
-  assert.throws(() => extractCaseDeviceEvidence({ round: 1, returnsIndex: returnsDoc('run_01bbbbbbbbbbbbbbbbbbbbbbbb', { item: CASE_ID, verdict: 'fail', sessions: { 'dut0.txt': 'dut0.txt' } }), caseIds: ids, sessionTexts: sess('demo#unrelated cmd\nok\ndemo#\n'), logText: null, logPath: null, priorPlan: plan }), /不属于同一次运行/);
+  assert.throws(() => extractCaseDeviceEvidence({ round: 1, returnsIndex: returnsDoc('run_01bbbbbbbbbbbbbbbbbbbbbbbb', { item: CASE_ID, verdict: 'fail', sessions: { 'dut0.txt': 'dut0.txt' } }), caseIds: ids, sessionTexts: sess('demo#unrelated cmd\nok\ndemo#\n'), logText: null, logPath: null, priorPlan: plan }), /from different runs/);
 });
 
 test('the commands a runner types by itself, a mode switch or one its log shows outside the steps, do not make a session look like another run\'s', () => {
@@ -408,10 +410,10 @@ test('the commands a runner types by itself, a mode switch or one its log shows 
   });
   assert.ok(extractCaseDeviceEvidence(given('demo#widget enter\ndemo(config)#widget leave\ndemo#\n', null)), 'a line after which the prompt changes switched the mode');
   assert.ok(extractCaseDeviceEvidence(given('demo#widget enter\ndemo(config)#exit\n', null)), 'a last line after which the session ends left it');
-  assert.throws(() => extractCaseDeviceEvidence(given('demo#widget wipe all\nok\n', null)), /不属于同一次运行（未截断设备会话未命中任何计划命令，却执行了“widget wipe all”等其他命令）/, 'a last command that printed output is still a command of the session');
+  assert.throws(() => extractCaseDeviceEvidence(given('demo#widget wipe all\nok\n', null)), /from different runs \(untruncated device session matched no plan commands, executed "widget wipe all"\)/, 'a last command that printed output is still a command of the session');
   const log = ['2026-01-01 00:00:01 192.0.2.10 - sends command in config: widget wipe all', '2026-01-01 00:00:02 #######   step1: 合成步骤一', '2026-01-01 00:00:02 192.0.2.10 - sends command in config: widget setup-early'].join('\n');
   assert.ok(extractCaseDeviceEvidence(given('demo#widget wipe all\nok\ndemo#\n', log)), 'the log shows the runner sent it before the first step');
-  assert.throws(() => extractCaseDeviceEvidence(given('demo#widget wipe all\nok\ndemo#\n', null)), /不属于同一次运行（未截断设备会话未命中任何计划命令，却执行了“widget wipe all”等其他命令）/, 'without the log nothing says the runner sent it');
+  assert.throws(() => extractCaseDeviceEvidence(given('demo#widget wipe all\nok\ndemo#\n', null)), /from different runs \(untruncated device session matched no plan commands, executed "widget wipe all"\)/, 'without the log nothing says the runner sent it');
 });
 
 test('a refused command the runner sent by itself, outside the announced steps, is shown as the runner\'s and is not held against the pair of plan and returns', () => {
@@ -435,9 +437,9 @@ test('a refused command the runner sent by itself, outside the announced steps, 
   const evidence = extractCaseDeviceEvidence(given({ syntax_rejected: [{ session: 'dut0.txt', command: 'widget wipe all', token: 'wipe', prompt: 'demo#' }], execution_refused: [{ session: 'dut0.txt', command: 'widget wipe peers', prompt: 'demo(config)#', reply: ['Failed to execute the command'] }] }, log))!;
   assert.deepEqual(evidence.syntaxRejected.map((item) => [item.command, item.runner_own]), [['widget wipe all', true]]);
   assert.deepEqual(evidence.executionRefused.map((item) => [item.command, item.runner_own]), [['widget wipe peers', true]]);
-  assert.throws(() => extractCaseDeviceEvidence(given({ syntax_rejected: [{ session: 'dut0.txt', command: 'widget wipe all', token: 'wipe', prompt: 'demo#' }] }, null)), /不属于同一次运行（syntax_rejected 命令“widget wipe all”不在该计划步骤中）/);
+  assert.throws(() => extractCaseDeviceEvidence(given({ syntax_rejected: [{ session: 'dut0.txt', command: 'widget wipe all', token: 'wipe', prompt: 'demo#' }] }, null)), /from different runs \(syntax_rejected command "widget wipe all" not in plan steps\)/);
   const otherPlan = log.replace('sends command in enable: show widget summary', 'sends command in config: widget from another plan');
-  assert.throws(() => extractCaseDeviceEvidence(given({ syntax_rejected: [{ session: 'dut0.txt', command: 'widget from another plan', token: 'from', prompt: 'demo#' }] }, otherPlan)), /不属于同一次运行（syntax_rejected 命令“widget from another plan”不在该计划步骤中）/);
+  assert.throws(() => extractCaseDeviceEvidence(given({ syntax_rejected: [{ session: 'dut0.txt', command: 'widget from another plan', token: 'from', prompt: 'demo#' }] }, otherPlan)), /from different runs \(syntax_rejected command "widget from another plan" not in plan steps\)/);
   const beneath = extractCaseDeviceEvidence(given({ execution_refused: [{ session: 'dut0.txt', command: 'widget enter', prompt: 'demo#', reply: ['Someone else holds it.', 'Failed to execute the command'] }], syntax_rejected: [{ session: 'dut0.txt', command: 'widget setup-early', token: 'widget', prompt: 'demo#' }] }, log))!;
   assert.deepEqual(beneath.executionRefused.map((item) => [item.command, item.runner_own, item.unlogged]), [['widget enter', true, true]]);
   assert.deepEqual(beneath.syntaxRejected.map((item) => [item.command, item.runner_own, item.unlogged]), [['widget setup-early', undefined, undefined]], 'a step\'s own command stays the plan\'s');
@@ -446,8 +448,8 @@ test('a refused command the runner sent by itself, outside the announced steps, 
   const job = (run: string, row: Record<string, unknown>) => ({ ...given(row, null), returnsIndex: { schema: 'device-returns@1', run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', jobs: [{ job: 'e'.repeat(64), plan_run: run, rows: [{ item: CASE_ID, verdict: 'fail', sessions: { 'dut0.txt': 'dut0.txt' }, ...row }] }] } });
   const unexplained = { syntax_rejected: [{ session: 'dut0.txt', command: 'widget nobody accounts for', token: 'nobody', prompt: 'demo#' }] };
   assert.ok(extractCaseDeviceEvidence({ ...job('run_01cccccccccccccccccccccccc', unexplained), priorPlan: ran('run_01cccccccccccccccccccccccc') }));
-  assert.throws(() => extractCaseDeviceEvidence({ ...job('run_01dddddddddddddddddddddddd', unexplained), priorPlan: ran('run_01cccccccccccccccccccccccc') }), /不属于同一次运行（plan_run 不一致：run_01cccccccccccccccccccccccc != run_01dddddddddddddddddddddddd）/);
-  assert.throws(() => extractCaseDeviceEvidence(job('run_01cccccccccccccccccccccccc', unexplained)), /不属于同一次运行（syntax_rejected 命令“widget nobody accounts for”不在该计划步骤中）/, 'a plan that does not say its run is still guessed');
+  assert.throws(() => extractCaseDeviceEvidence({ ...job('run_01dddddddddddddddddddddddd', unexplained), priorPlan: ran('run_01cccccccccccccccccccccccc') }), /from different runs \(plan_run mismatch: run_01cccccccccccccccccccccccc != run_01dddddddddddddddddddddddd\)/);
+  assert.throws(() => extractCaseDeviceEvidence(job('run_01cccccccccccccccccccccccc', unexplained)), /from different runs \(syntax_rejected command "widget nobody accounts for" not in plan steps\)/, 'a plan that does not say its run is still guessed');
   const twice = log.replace('widget wipe all', 'widget setup-early');
   assert.ok(!runnerOwnLogCommands(twice).has('widget setup-early'));
 });
@@ -905,4 +907,105 @@ test('the level the locked command tree gives a command is read from the deepest
   assert.deepEqual(commandLevels(tree, 'widget add "w1"'), ['CLI_LEVEL_CONFIG', 'CLI_LEVEL_ENGINEER'], 'the arguments after the words of the command are not looked up, and every level of its signatures is told');
   assert.deepEqual(commandLevels(tree, 'show widget unknown'), [], 'a command the tree does not hold has no level');
   assert.deepEqual(commandLevels(tree, 'show "widget" stats'), [], 'a word in quotes is an argument, not a word of the command');
+});
+
+test('an execution_refused command is allowed once its preceding setup sequence changes, while unchanged setup or read-only padding and syntax_rejected stay blocked', () => {
+  // Exact shape of real compile #08 (2026-12-19): R1 ran `ssl start "https-vs1"` before `ssl host virtual`,
+  // device refused with `Host "https-vs1" isn't configured`; R2 moved `slb`/`ssl host virtual` before `ssl start`.
+  const makeStepsPlan = (steps: Array<Record<string, unknown>>) => ({
+    item: 'doc:03',
+    handling: 'handled',
+    slots: { plan: [{ data: { blocks: [], steps, expects: [] } }] },
+  });
+  const sImportKey = { object: 'APV_1', method: 'importKey', args: ['https-vs1', 'cert/1024rsa.key'], keywords: {} };
+  const sImportCert = { object: 'APV_1', method: 'importCert', args: ['https-vs1', 'cert/1024rsa.crt'], keywords: {} };
+  const sSlbVs = { object: 'APV_1', method: 'cmd_config', args: ['slb virtual https "https-vs1" 192.0.2.71 443'], keywords: { context: 'global.config' }, author_step_refs: ['a2'] };
+  const sSlbRs = { object: 'APV_1', method: 'cmd_config', args: ['slb real http "http-rs1" 192.0.2.90 18080 0 none'], keywords: { context: 'global.config' }, author_step_refs: ['a2'] };
+  const sSlbPol = { object: 'APV_1', method: 'cmd_config', args: ['slb policy static "https-vs1" "http-rs1"'], keywords: { context: 'global.config' }, author_step_refs: ['a2'] };
+  const sSslHost = { object: 'APV_1', method: 'cmd_config', args: ['ssl host virtual "https-vs1" "https-vs1"'], keywords: { context: 'global.config' }, author_step_refs: ['a2'] };
+  const sSslStart = { object: 'APV_1', method: 'cmd_config', args: ['ssl start "https-vs1"'], keywords: { context: 'global.config' } };
+  const sCurl = { object: 'APV_0', method: 'cmd_enable', args: ['curl "https://192.0.2.71/b.txt -kv"'], keywords: { context: 'global.enable', timeout: 120 }, author_step_refs: ['a3'] };
+  const sCleanup = { object: 'APV_1', method: 'cmd_config', args: ['ssl stop "https-vs1"'], keywords: { context: 'global.config' }, cleanup: true };
+
+  const r1Plan = makeStepsPlan([sImportKey, sImportCert, sSslStart, sSlbVs, sSlbRs, sSlbPol, sSslHost, sCurl, sCleanup]);
+  const r1Returns = {
+    schema: 'device-returns@1',
+    jobs: [{
+      job: 'd'.repeat(64),
+      outcome: 'effective',
+      rows: [{
+        item: CASE_ID,
+        verdict: 'fail',
+        syntax_rejected: [],
+        execution_refused: [{ session: 'APV_1.txt', prompt: '[APV](config)#', command: 'ssl start "https-vs1"', reply: ['Host "https-vs1" isn\'t configured', 'Failed to execute the command'] }],
+      }],
+    }],
+  };
+
+  const prior = extractPriorDeviceRejections({ returnsIndex: r1Returns, caseIds: new Set([CASE_ID]), priorPlanRaw: r1Plan, round: 1 });
+  assert.equal(prior.length, 1);
+  assert.equal(prior[0]!.prior_setup?.length, 1);
+
+  // R2a: identical preceding setup (only changing a step AFTER ssl start) -> still blocked
+  const r2OnlyAfterChanged = makeStepsPlan([sImportKey, sImportCert, sSslStart, sSlbVs, sSlbRs, sSlbPol, sSslHost, { ...sCurl, keywords: { context: 'global.enable', timeout: 60 } }, sCleanup]);
+  assert.equal(findRepeatedDeviceRejection(r2OnlyAfterChanged, prior)?.round, 1, 'changing only steps after execution_refused is still a repeat');
+
+  // R2a2: inserting read-only show or sleep before ssl start -> still blocked
+  const r2Padding = makeStepsPlan([
+    sImportKey,
+    sImportCert,
+    { object: 'APV_1', method: 'cmd_config', args: ['show ssl host'], keywords: { context: 'global.config' } },
+    { object: 'APV_1', method: 'sleep', args: ['2'], keywords: {} },
+    sSslStart,
+    sSlbVs, sSlbRs, sSlbPol, sSslHost, sCurl, sCleanup,
+  ]);
+  assert.equal(findRepeatedDeviceRejection(r2Padding, prior)?.round, 1, 'read-only show or wait padding does not count as changed setup');
+
+  // R2b: moving slb + ssl host virtual BEFORE ssl start -> allowed!
+  const r2Reordered = makeStepsPlan([sImportKey, sImportCert, sSlbVs, sSlbRs, sSlbPol, sSslHost, sSslStart, sCurl, sCleanup]);
+  assert.equal(findRepeatedDeviceRejection(r2Reordered, prior), null, 'reordering preceding setup steps before execution_refused is allowed');
+
+  // R2c: changing execution context or seat on the refused step itself -> allowed
+  const r2OtherContext = makeStepsPlan([sImportKey, sImportCert, { ...sSslStart, keywords: { context: 'segment.seg0.config' } }, sCleanup]);
+  assert.equal(findRepeatedDeviceRejection(r2OtherContext, prior), null, 'running execution_refused in a different context is allowed');
+
+  // Legacy prior_rejection without prior_setup stays backward-compatible (blocks by command literal)
+  const legacyPrior = [{ ...prior[0]!, prior_setup: undefined }];
+  assert.equal(findRepeatedDeviceRejection(r2Reordered, legacyPrior)?.round, 1, 'legacy checkpoints without prior_setup fall back to command matching');
+
+  // syntax_rejected remains blocked even when preceding setup steps change
+  const syntaxReturns = {
+    schema: 'device-returns@1',
+    jobs: [{
+      job: 'e'.repeat(64),
+      outcome: 'effective',
+      rows: [{
+        item: CASE_ID,
+        verdict: 'fail',
+        syntax_rejected: [{ session: 'APV_1.txt', prompt: '[APV](config)#', command: 'ssl start "https-vs1"', token: 'start' }],
+        execution_refused: [],
+      }],
+    }],
+  };
+  const syntaxPrior = extractPriorDeviceRejections({ returnsIndex: syntaxReturns, caseIds: new Set([CASE_ID]), priorPlanRaw: r1Plan, round: 1 });
+  assert.equal(syntaxPrior[0]!.prior_setup, undefined);
+  assert.equal(findRepeatedDeviceRejection(r2Reordered, syntaxPrior)?.round, 1, 'syntax_rejected is still blocked regardless of preceding setup changes');
+});
+
+test('rejected adaptation positions are confined to the same frozen record and full commands', () => {
+  const record = { status: 'pass', test_case_identifier: { id: 'case-1', source_ref: 'subject' },
+    test_inputs: { actions: [{ text: 'widget bad cmd' }, { adaptation: { commands: [
+      'widget bad cmd', 'widget bad cmd more', 'widget other', 'widget "bad" cmd',
+    ] } }] } };
+  const proof = { run: 'r', source: 'subject', record, record_sha256: recordSha256(record) };
+  const rejected = { command: 'widget bad cmd', normalized_command: 'widget bad cmd', source: 'syntax_rejected' as const, device_reply: 'reply', round: 1, author_step_refs: [] };
+  assert.deepEqual(rejectedAdaptations(proof, 'r', 'case-1', [rejected]), [
+    { pointer: '/record/test_inputs/actions/1/adaptation/commands/0', round: 1 },
+    { pointer: '/record/test_inputs/actions/1/adaptation/commands/3', round: 1 },
+  ]);
+  for (const altered of [null, { ...proof, run: 'other' }, { ...proof, source: 'other' }, { ...proof, record_sha256: '0'.repeat(64) }]) {
+    assert.deepEqual(rejectedAdaptations(altered, 'r', 'case-1', [rejected]), []);
+  }
+  assert.deepEqual(rejectedAdaptations(proof, 'r', 'case-2', [rejected]), []);
+  assert.deepEqual(rejectedAdaptations(proof, 'r', 'case-1', [{ ...rejected, echo_cut: true }]), []);
 });

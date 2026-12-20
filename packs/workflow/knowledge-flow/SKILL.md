@@ -3,39 +3,39 @@ name: knowledge-flow
 description: Create a personal knowledge base, register an R&D spec or SVN path as a declared version supplement, ingest client-side RAG chunks and embeddings, or record a manual-fallback decision when official docs are absent. Triggers on Chinese phrases like “自建知识库”, “把 spec 或 SVN 设为补充来源”, “写入 RAG 切片和向量”, or “记下等文档发布还是强行继续的选择”.
 ---
 
-# 自建知识库（knowledge-flow）
+# A user's own knowledge base (knowledge-flow)
 
-这个工作流只有一个输入：`subject`，一份 JSON 文档。Hub 在开始运行（start_run）时登记它，登记的是**开运行的这个账户自己的**知识库：不用管理员先同步，也不用再提交结果；运行照常用 submit_result 收尾。Hub 不调用任何模型，只检查和保存。
+This workflow has one input: `subject`, a JSON document. The Hub registers it when the run starts (`start_run`). What is registered is the knowledge base of the account that started the run. An administrator does not sync it first, and no result has to be submitted for the registration. The run still ends with `submit_result`, as usual. The Hub calls no model. It only checks and stores.
 
-## 建一个知识库
+## Creating a knowledge base
 
-1. 把定义（`knowledge-flow@1`）用 upload_file 上传，引用写进 `subject`；定义里用到的文档先上传，引用写进定义的来源；同样的引用也可以绑在 `originals`，运行里引用原话时用得到。
-2. **谁开运行谁维护**：定义里的 `maintainer` 必须是开运行的账户自己；写了别人，整次运行被拒绝，什么也不建。已有的知识库标识被别人用着，也不能占用或改它。
-3. 五种来源（`source.kind`），由用户决定：
-   - `mcp_platform`：直接用已连接的系统里现有的内容和结构，只写位置（`locators`），内容不存进 Hub，每次用到时按读的人自己的权限去读。
-   - `rag`：切块和向量化由您这一边（Circle 或机器人）做，Hub 不调用模型；先建库，再用这个工作流写入 `rag-ingest-batch@1`（切片的原件、字节范围、原文摘要、向量），Hub 验证每一段在原件里的位置和摘要后保存。
-   - `plain_text`：上传的纯文本、Markdown 或 ADoc 原件。
-   - `circle_memory`：用户明确选定的 Circle 记忆，导出成一份原件后上传，再挂上。
-   - `external_kb`：外部知识库的资源和集合，只读。
-4. 回答会写明：知识库的标识和标题、来源、谁维护、现在谁能用。
+1. Upload the definition (`knowledge-flow@1`) with `upload_file`, and write the reference into `subject`. Upload a document the definition uses first, and write that reference into the definition's source. The same reference may also be bound on `originals`, which is what a quotation of the original words uses during the run.
+2. The account that starts the run is the maintainer. `maintainer` in the definition must be that account. Written as someone else, the whole run is refused and nothing is created. A knowledge-base id someone else already uses cannot be taken or changed.
+3. Five sources (`source.kind`), chosen by the user:
+   - `mcp_platform`: use the content and the structure that already exist in a connected system. Write only the position (`locators`). The content is not stored in the Hub. Each use reads it under the reader's own permission.
+   - `rag`: slicing and embedding are done on this side (Circle, or the bot). The Hub calls no model. Create the base first, then write `rag-ingest-batch@1` with this workflow (the slice's original, the byte range, the digest of the original text, the vector). The Hub checks that each span sits in the original and that the digest matches, then stores it.
+   - `plain_text`: an uploaded plain-text, Markdown or AsciiDoc original.
+   - `circle_memory`: Circle memory the user explicitly chose, exported as one original, uploaded, then attached.
+   - `external_kb`: a resource and a collection of an external knowledge base, read-only.
+4. The answer states the knowledge base's id and title, the source, who maintains it, and who can use it now.
 
-## 谁能用
+## Who can use it
 
-- 建好的知识库**只有维护人自己**读得到、列得出、问得到，管理员也不例外；管理员只看得到它存在、谁维护。
-- 定义里的 `visibility: public` 只是申请。设成**通用**要管理员决定（`circle-hub knowledge flow-set <标识> public`，或控制台）；通用以后，大家按各自读产品的权限用它。
-- 维护人的账户停用后，他的通用知识库暂停给别人用。
+- A knowledge base that was just created can be read, listed and asked only by its maintainer. An administrator is not an exception. An administrator can see only that it exists and who maintains it.
+- `visibility: public` in the definition is only a request. Making it 通用 is an administrator's decision (`circle-hub knowledge flow-set <id> public`, or the console). After that, each person uses it under that person's own permission to read the product.
+- When the maintainer's account is disabled, that maintainer's public knowledge bases stop being available to other people.
 
-## 怎么问
+## How to ask
 
-- 在 Circle 里和别的知识一样问：get_nodes 带 `search`（按词）和 `scope`，找得到自己的和通用的知识库里含这些词的段落；`mcp_platform` 和 `external_kb` 的知识库内容在系统里，按词检索不读它，回答里会写明没有检索。
-- `resources/list` 列出能读的知识库（`circle-flow://<标识>`），`resources/read` 读它的定义。
-- 回答里不带出处编码；段落的引用在“供模型引用”里。引用原话要逐字，Hub 按原件验证；手册里没有写的就说没有写，不编。
+- Ask in Circle as with any other knowledge: `get_nodes` with `search` (by words) and `scope` finds the passages, in one's own knowledge bases and in the public ones, that contain those words. The content of an `mcp_platform` or `external_kb` knowledge base stays in that system. A word search does not read it, and the answer says it was not searched.
+- `resources/list` lists the knowledge bases that can be read (`circle-flow://<id>`). `resources/read` reads the definition.
+- The answer does not carry a source code. A passage's reference is in “供模型引用”. A quotation of the original words is verbatim. The Hub checks it against the original. What the manual does not write is said as not written. Do not invent it.
 
-## 新版本没有手册时
+## When a new version has no manual
 
-start_run 锁定的版本在文档服务器上没有手册时，Hub 的回答会说明是哪个版本、查过哪里，让用户选择：
+When the version locked by `start_run` has no manual on the document server, the Hub's answer says which version and where it looked, and the user chooses:
 
-1. **等文档发布**：先不用这个版本。
-2. **强行继续**：把研发的 spec 文档、SVN 等设成知识库的来源，定义里写上 `product_scope`（产品）和 `version_line`（版本线），`provenance_grade` 写 `declared_supplement`；这个知识库挂到那个版本的知识上，只有设它的用户读那个版本时带着它，标明是自己设的补充来源，不是正式发布的手册。
+1. Wait for the document release: do not use this version yet.
+2. Continue anyway: set a development spec, SVN, or a similar document as a source of the knowledge base. The definition writes `product_scope` (the product) and `version_line` (the version line), and `provenance_grade` is `declared_supplement`. This knowledge base is attached to that version's knowledge. Only the user who set it carries it when reading that version. It is marked as a supplementary source that user set. It is not the published manual.
 
-用户的选择可以用 `manual-fallback-decision@1` 记下（`wait_for_docs` 或 `force_continue_with_declared_sources`，强行继续要挂上至少一份来源）。
+The user's choice can be recorded as `manual-fallback-decision@1` (`wait_for_docs`, or `force_continue_with_declared_sources`; continuing anyway attaches at least one source).

@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync, statSync } from 'node:fs';
+import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { backgroundIds, canonical, deniedLine, keyOf, ReplayError, requireFact, sha, type Bundle, type ContextRow, type Event, type Gap, type Message, type RecordRow, type SessionRow, type Source, type ToolPair } from './types.ts';
+import { backgroundIds, canonical, deniedLine, GRAPH_VERSION, keyOf, ReplayError, requireFact, sha, startedJob, type Bundle, type ContextRow, type Event, type Gap, type GapKind, type Message, type RecordRow, type SessionRow, type Source, type ToolPair, type WorkflowRunBinding, type WorkflowRuns } from './types.ts';
 export function safeFile(root: string, rel: string): Buffer {
   requireFact(!isAbsolute(rel) && rel.split(/[\\/]/).every(p => p !== '' && p !== '.' && p !== '..'), '文件引用无效');
   let at = resolve(root);
@@ -60,6 +60,44 @@ export function appFingerprint(app: string): {
     files['package-lock.json'] = sha(safeFile(app, 'package-lock.json'));
   return { version, files };
 }
+export interface ReleaseIdentity {
+  commit: string;
+  files: number;
+}
+/**
+ * What the release says about an installed app. A release lists the sha256 of every file it ships in the release.json
+ * beside its app folder. Undefined when there is none (an app that was built, not installed). Refused (exit 2): a listed
+ * file that differs or is missing, or a file of the app that the release does not list.
+ */
+export function releaseIdentity(app: string, fingerprint: { version: string; files: Record<string, string> }): ReleaseIdentity | undefined {
+  const where = resolve(app);
+  const root = dirname(where);
+  if (basename(where) !== 'app' || !existsSync(join(root, 'release.json')))
+    return undefined;
+  const release = JSON.parse(safeFile(root, 'release.json').toString()) as { schema?: string; version?: string; commit?: string; files?: Record<string, { sha256?: string }> };
+  const unusable = (fact: string, detail: Record<string, unknown> = {}) => new ReplayError(fact, 2, { replayedWith: fingerprint.version, ...detail });
+  if (release.schema !== 'circle-release/v1' || release.version !== fingerprint.version || typeof release.commit !== 'string' || !release.files || typeof release.files !== 'object')
+    throw unusable('release.json 的格式或版本与应用不符');
+  let files = 0;
+  for (const [name, entry] of Object.entries(release.files)) {
+    if (!name.startsWith('app/'))
+      continue;
+    let bytes: Buffer;
+    try {
+      bytes = safeFile(root, name);
+    }
+    catch {
+      throw unusable('release.json 列出的应用文件缺失', { file: name });
+    }
+    if (typeof entry?.sha256 !== 'string' || sha(bytes) !== entry.sha256)
+      throw unusable('应用文件与 release.json 不符', { file: name });
+    files++;
+  }
+  for (const name of Object.keys(fingerprint.files))
+    if (!release.files[`app/${name}`])
+      throw unusable('应用里有 release.json 没有列出的文件', { file: `app/${name}` });
+  return { commit: release.commit, files };
+}
 function messageOf(bytes: Buffer): Message {
   let m: Message;
   try {
@@ -73,7 +111,16 @@ function messageOf(bytes: Buffer): Message {
     requireFact(Array.isArray(m.tool_calls) && m.tool_calls.every(c => typeof c.id === 'string' && typeof c.name === 'string' && c.args && typeof c.args === 'object' && !Array.isArray(c.args)), '工具调用结构无效');
   return m;
 }
-export function compile(sessions: SessionRow[], messages: Map<string, Message>, root: string): Pick<Bundle, 'paths' | 'pairs' | 'counts'> & {
+/** A workflow job from the line that starts it to the notice that ends it: the stretch in which its agents' sessions are created. */
+interface JobWindow {
+  pair: ToolPair;
+  job: string;
+  start: number;
+  end: number;
+  notice: RecordRow;
+}
+const unboundNext = '提供明确的父调用与子会话身份绑定';
+export function compile(sessions: SessionRow[], messages: Map<string, Message>, root: string, registered: WorkflowRunBinding[] = []): Pick<Bundle, 'paths' | 'pairs' | 'counts' | 'bound'> & {
   events: Event[];
   gaps: Gap[];
 } {
@@ -81,6 +128,7 @@ export function compile(sessions: SessionRow[], messages: Map<string, Message>, 
   const bySession = new Map(sessions.map(s => [s.id, s]));
   requireFact(bySession.has(root), '根会话缺失');
   const paths = new Map<string, RecordRow[]>(), pairs = new Map<string, ToolPair>(), events: Event[] = [], gaps: Gap[] = [];
+  const callsOf = new Map<string, ToolPair[]>(), tasksOf = new Map<string, ToolPair[]>();
   const allIds = new Set<string>();
   let branches = 0;
   for (const s of sessions) {
@@ -125,7 +173,11 @@ export function compile(sessions: SessionRow[], messages: Map<string, Message>, 
         for (const c of m.tool_calls ?? []) {
           const key = keyOf(s.id, c.id);
           requireFact(!pairs.has(key), '工具调用 ID 重复');
-          pairs.set(key, { session: s.id, assistant: r.id, call: c, result: r, message: m });
+          const pair: ToolPair = { session: s.id, assistant: r.id, call: c, result: r, message: m };
+          pairs.set(key, pair);
+          callsOf.set(r.id, [...(callsOf.get(r.id) ?? []), pair]);
+          if (c.name === 'task')
+            tasksOf.set(s.id, [...(tasksOf.get(s.id) ?? []), pair]);
         }
       }
       if (m.role === 'tool') {
@@ -141,6 +193,10 @@ export function compile(sessions: SessionRow[], messages: Map<string, Message>, 
     for (const pair of pairs.values())
       if (pair.session === s.id)
         requireFact(resultKeys.has(keyOf(s.id, pair.call.id)), '工具调用缺少结果');
+    // A denial: the result carries the fixed line and the reason, and the Harness saves one notice per denied call after the
+    // batch's results. Notices and results are matched as a multiset of (tool, reason): calls that were denied alike are
+    // interchangeable, so the notice a result gets among them does not matter. Circle 1.22 and later write such twins
+    // (9 pairs of identical denials in one batch of the 1.22.0 compile capture).
     for (let a = 0; a < chain.length; a++) {
       const am = messages.get(chain[a].ref)!;
       if (am.role !== 'assistant')
@@ -149,82 +205,161 @@ export function compile(sessions: SessionRow[], messages: Map<string, Message>, 
       while (b < chain.length && messages.get(chain[b].ref)!.role !== 'assistant')
         b++;
       const block = chain.slice(a + 1, b);
-      for (const row of block) {
-        const notice = messages.get(row.ref)!;
-        if (notice.hook?.kind !== 'denied')
-          continue;
-        const h = notice.hook;
-        const hits = [...pairs.values()].filter(p => p.session === s.id && p.assistant === chain[a].id && p.message.name === h.tool && p.message.content === `${deniedLine} ${h.reason || 'hook denied'}`);
-        if (hits.length !== 1 || hits[0].denied) {
-          gaps.push({ fact: 'Hook 通知缺少唯一结果绑定', next: '提供明确调用身份或版本化批次关系', session: s.id, event: row.id, blocking: true });
+      const notices = block.filter(row => messages.get(row.ref)!.hook?.kind === 'denied');
+      const batch = callsOf.get(chain[a].id) ?? [];
+      const groups = new Map<string, { notices: RecordRow[]; results: ToolPair[] }>();
+      const groupOf = (tool: string | undefined, reason: string) => {
+        const key = JSON.stringify([tool, reason]);
+        let group = groups.get(key);
+        if (!group)
+          groups.set(key, group = { notices: [], results: [] });
+        return group;
+      };
+      for (const row of notices) {
+        const h = messages.get(row.ref)!.hook!;
+        groupOf(h.tool, h.reason || 'hook denied').notices.push(row);
+      }
+      for (const p of batch)
+        if (p.message.status === 'error' && p.message.content.startsWith(`${deniedLine} `))
+          groupOf(p.message.name, p.message.content.slice(deniedLine.length + 1)).results.push(p);
+      for (const group of groups.values()) {
+        const hooks = new Set(group.notices.map(row => canonical(messages.get(row.ref)!.hook)));
+        if (group.results.length !== group.notices.length || hooks.size !== 1) {
+          const witnesses = group.notices.length ? group.notices : group.results.map(p => p.result);
+          for (const row of witnesses)
+            gaps.push({ fact: 'Hook 通知缺少唯一结果绑定', next: '提供明确调用身份或版本化批次关系', kind: 'hook_notice_unbound', session: s.id, event: row.id, blocking: true });
           continue;
         }
-        hits[0].denied = h;
-        requireFact(block.findIndex(r => r.id === hits[0].result.id) < block.findIndex(r => r.id === row.id), 'Hook 通知先于工具结果');
+        group.results.forEach((p, i) => {
+          p.denied = messages.get(group.notices[i].ref)!.hook;
+          requireFact(block.findIndex(r => r.id === p.result.id) < block.findIndex(r => r.id === group.notices[i].id), 'Hook 通知先于工具结果');
+        });
       }
     }
     for (const c of s.contexts) {
       requireFact(rows.has(c.checkpoint) && c.state && typeof c.state === 'object' && !Array.isArray(c.state), '上下文状态缺少来源 checkpoint');
+      // Offloaded tool output is projected by the app's own projector; the player checks each request of such a session
+      // against that projection of the recorded messages. A summary has no such check yet.
       if (c.state.offloaded && Object.keys(c.state.offloaded as object).length)
-        gaps.push({ fact: '包含尚未支持的外置上下文投影', next: '提供对应外置字节与版本适配器', session: s.id, blocking: true });
+        gaps.push({ fact: '外置上下文的请求帧只能与已安装应用对来源消息的投影相比，没有原请求字节', next: '仅核验与应用自带投影一致', kind: 'offloaded_projection', session: s.id, event: c.checkpoint, blocking: false });
       if (c.state.summary)
-        gaps.push({ fact: '包含尚未支持的摘要投影', next: '为对应版本提供摘要回放适配器', session: s.id, blocking: true });
+        gaps.push({ fact: '包含尚未支持的摘要投影', next: '为对应版本提供摘要回放适配器', kind: 'summary_projection', session: s.id, blocking: true });
     }
   }
-  const used = new Set<string>();
-  for (const child of sessions.filter(s => s.id !== root)) {
-    const input = messages.get(paths.get(child.id)?.[0]?.ref ?? '');
-    const matches = [...pairs.values()].filter(p => p.session === child.parent_id && p.call.name === 'task' && typeof p.call.args.description === 'string' && p.call.args.description.length > 0 && input?.content.includes(p.call.args.description));
-    if (matches.length !== 1 || used.has(keyOf(matches[0].session, matches[0].call.id))) {
-      gaps.push({ fact: '子会话与 task 缺少唯一绑定', next: '提供明确的父调用与子会话身份绑定', session: child.id, blocking: true });
-      continue;
-    }
-    const pair = matches[0];
-    pair.child = child.id;
-    used.add(keyOf(pair.session, pair.call.id));
-    const first = events.find(e => e.id === paths.get(child.id)![0].id)!;
-    first.dependsOn.push(pair.assistant);
-    const result = events.find(e => e.id === pair.result.id)!;
-    const last = paths.get(child.id)!.at(-1);
-    if (last)
-      result.dependsOn.push(last.id);
-    const text = [...paths.get(child.id)!].reverse().map(r => messages.get(r.ref)!).find(m => m.role === 'assistant')?.content;
-    if (!text || !pair.message.content.includes(text))
-      gaps.push({ fact: '父 task 结果没有包含子会话最终文本', next: '核对 task 包装或补齐子会话终态', session: child.id, blocking: true });
-  }
+  const eventById = new Map(events.map(e => [e.id, e]));
+  // Jobs: a start (an execute with background set, or a workflow call) and the notice that ends it. A workflow job is a
+  // window, from its start result to its notice, in which its agents' sessions are created.
+  const starts = new Map<string, Map<string, ToolPair>>();
+  const windows: JobWindow[] = [];
   for (const s of sessions) {
     const jobs = new Map<string, ToolPair>();
+    const mine = new Map<string, ToolPair>();
+    starts.set(s.id, mine);
     for (const row of paths.get(s.id)!) {
       const m = messages.get(row.ref)!;
       if (m.role === 'tool') {
         const p = pairs.get(keyOf(s.id, m.tool_call_id!))!;
-        if (p.call.name === 'execute' && p.call.args.background === true && m.status === 'success') {
-          const id = /^In background: (j[1-9][0-9]*) · /.exec(m.content)?.[1];
-          if (!id || jobs.has(id))
-            gaps.push({ fact: '后台启动缺少唯一任务身份', next: '提供结构化任务身份', event: row.id, blocking: true });
+        const start = startedJob(p);
+        if (start) {
+          if (!('job' in start) || jobs.has(start.job) || mine.has(start.job))
+            gaps.push({ fact: '后台启动缺少唯一任务身份', next: '提供结构化任务身份', kind: 'background_start', event: row.id, blocking: true });
           else {
-            p.job = id;
-            jobs.set(id, p);
+            p.job = start.job;
+            jobs.set(start.job, p);
+            mine.set(start.job, p);
           }
         }
       }
       if (m.internal === 'job_notice') {
         const ids = backgroundIds(m);
         if (!ids.length)
-          gaps.push({ fact: '后台完成通知身份格式未知', next: '提供固定版本的宿主通知适配器', event: row.id, blocking: true });
+          gaps.push({ fact: '后台完成通知身份格式未知', next: '提供固定版本的宿主通知适配器', kind: 'background_notice', event: row.id, blocking: true });
         for (const id of ids) {
           const p = jobs.get(id);
           if (!p)
-            gaps.push({ fact: '后台完成通知缺少启动绑定', next: '提供原始后台启动结果', event: row.id, blocking: true });
+            gaps.push({ fact: '后台完成通知缺少启动绑定', next: '提供原始后台启动结果', kind: 'background_notice', event: row.id, blocking: true });
           else {
-            events.find(e => e.id === row.id)!.dependsOn.push(p.result.id);
+            eventById.get(row.id)!.dependsOn.push(p.result.id);
             jobs.delete(id);
+            if (p.call.name === 'workflow')
+              windows.push({ pair: p, job: id, start: p.result.created, end: row.created, notice: row });
           }
         }
       }
     }
     for (const p of jobs.values())
-      gaps.push({ fact: '后台任务缺少完成通知', next: '捕获完整任务边界', event: p.result.id, blocking: true });
+      gaps.push({ fact: '后台任务缺少完成通知', next: '捕获完整任务边界', kind: 'background_unfinished', event: p.result.id, blocking: true });
+  }
+  // Children. A task call owns the child whose first message holds its description. Circle 1.22 and later run every
+  // workflow agent as a task of the runtime without a task call, so such a child is bound to the workflow job whose window
+  // holds its creation, when exactly one does and the child ends before the job's notice. The run folder's registration
+  // (the agent's session in run.json) binds by identity where it is given. A child that no rule binds stays a named gap.
+  const registry = new Map<string, WorkflowRunBinding>();
+  for (const run of registered)
+    for (const agent of run.agents) {
+      requireFact(!registry.has(agent.session), '同一子会话被多个运行登记');
+      registry.set(agent.session, run);
+    }
+  const windowsOf = new Map<string, JobWindow[]>();
+  for (const w of windows)
+    windowsOf.set(w.pair.session, [...(windowsOf.get(w.pair.session) ?? []), w]);
+  const used = new Set<string>();
+  const bound = { task: 0, workflow: 0, registered: 0 };
+  const attach = (child: SessionRow, pair: ToolPair) => {
+    const path = paths.get(child.id)!;
+    (pair.children ??= []).push(child.id);
+    eventById.get(path[0].id)!.dependsOn.push(pair.assistant);
+    const w = windows.find(x => x.pair === pair);
+    if (w)
+      eventById.get(w.notice.id)!.dependsOn.push(path.at(-1)!.id);
+    bound.workflow++;
+  };
+  for (const child of sessions.filter(s => s.id !== root)) {
+    const path = paths.get(child.id)!;
+    const gap = (kind: GapKind, fact: string, next = unboundNext) => gaps.push({ fact, next, kind, session: child.id, blocking: true });
+    if (!path.length) {
+      gap('child_unbound', '子会话没有任何 checkpoint');
+      continue;
+    }
+    const registration = registry.get(child.id);
+    if (registration) {
+      const pair = starts.get(registration.session)?.get(registration.job);
+      const inside = (windowsOf.get(child.parent_id ?? '') ?? []).filter(w => path[0].created >= w.start && path[0].created <= w.end);
+      if (child.parent_id !== registration.session || pair?.call.name !== 'workflow' || (inside.length === 1 && inside[0].pair !== pair))
+        gap('child_registry_conflict', '运行目录登记的子会话与记录不符（父会话、任务编号或工作流窗口）');
+      else {
+        attach(child, pair);
+        bound.registered++;
+      }
+      continue;
+    }
+    const input = messages.get(path[0].ref);
+    const matches = (tasksOf.get(child.parent_id ?? '') ?? []).filter(p => typeof p.call.args.description === 'string' && p.call.args.description.length > 0 && input?.content.includes(p.call.args.description));
+    if (matches.length > 1 || (matches.length === 1 && used.has(keyOf(matches[0].session, matches[0].call.id)))) {
+      gap('child_ambiguous', '子会话与 task 缺少唯一绑定');
+      continue;
+    }
+    if (matches.length === 1) {
+      const pair = matches[0];
+      pair.child = child.id;
+      used.add(keyOf(pair.session, pair.call.id));
+      eventById.get(path[0].id)!.dependsOn.push(pair.assistant);
+      eventById.get(pair.result.id)!.dependsOn.push(path.at(-1)!.id);
+      const text = [...path].reverse().map(r => messages.get(r.ref)!).find(m => m.role === 'assistant')?.content;
+      if (!text || !pair.message.content.includes(text))
+        gap('task_result_text', '父 task 结果没有包含子会话最终文本', '核对 task 包装或补齐子会话终态');
+      bound.task++;
+      continue;
+    }
+    const inside = (windowsOf.get(child.parent_id ?? '') ?? []).filter(w => path[0].created >= w.start && path[0].created <= w.end);
+    if (inside.length > 1)
+      gap('child_ambiguous', '子会话落在多个工作流窗口内');
+    else if (!inside.length)
+      gap('child_unbound', '子会话既没有对应的 task 调用，也不在任何工作流窗口内');
+    else if (path.at(-1)!.created > inside[0].end)
+      gap('child_outlives_job', '子会话在其工作流任务的完成通知之后才结束');
+    else
+      attach(child, inside[0].pair);
   }
   const indegree = new Map(events.map(e => [e.id, e.dependsOn.length]));
   const children = new Map<string, string[]>();
@@ -251,10 +386,10 @@ export function compile(sessions: SessionRow[], messages: Map<string, Message>, 
   requireFact(done.size === events.length, '事件依赖断开或存在环');
   const active = [...paths.values()].flat().map(r => messages.get(r.ref)!);
   if (active.some(m => Array.isArray(m.attachments) && m.attachments.length > 0))
-    gaps.push({ fact: '此版本不支持附件回放', next: '提供附件字节及投影适配器', blocking: true });
+    gaps.push({ fact: '此版本不支持附件回放', next: '提供附件字节及投影适配器', kind: 'attachments', blocking: true });
   if (active.some(m => m.interrupted === true))
-    gaps.push({ fact: '记录包含中断响应', next: '提供中断与恢复事件适配器', blocking: true });
-  return { paths, pairs, events, gaps, counts: { sessions: sessions.length, messages: active.length, calls: pairs.size, responses: active.filter(m => m.role === 'assistant').length, errors: [...pairs.values()].filter(p => p.message.status === 'error').length, denials: active.filter(m => m.hook?.kind === 'denied').length, branches, contexts: sessions.reduce((n, s) => n + s.contexts.length, 0), background: [...pairs.values()].filter(p => p.job).length } };
+    gaps.push({ fact: '记录包含中断响应', next: '提供中断与恢复事件适配器', kind: 'interrupted', blocking: true });
+  return { paths, pairs, events, gaps, bound, counts: { sessions: sessions.length, messages: active.length, calls: pairs.size, responses: active.filter(m => m.role === 'assistant').length, errors: [...pairs.values()].filter(p => p.message.status === 'error').length, denials: active.filter(m => m.hook?.kind === 'denied').length, branches, contexts: sessions.reduce((n, s) => n + s.contexts.length, 0), background: [...pairs.values()].filter(p => p.job).length } };
 }
 export function capture(options: {
   home: string;
@@ -270,7 +405,7 @@ export function capture(options: {
   const blobs = new Map<string, Buffer>();
   try {
     db.exec('BEGIN');
-    const rows = db.prepare('WITH RECURSIVE selected(id) AS(SELECT id FROM sessions WHERE id=? UNION SELECT s.id FROM sessions s JOIN selected t ON s.parent_id=t.id) SELECT s.id,s.parent_id,s.workspace,s.head,s.created,s.updated FROM sessions s JOIN selected t ON t.id=s.id ORDER BY s.created,s.id').all(options.session);
+    const rows = db.prepare('WITH RECURSIVE selected(id) AS(SELECT id FROM sessions WHERE id=? UNION SELECT s.id FROM sessions s JOIN selected t ON s.parent_id=t.id) SELECT s.id,s.parent_id,s.title,s.workspace,s.head,s.created,s.updated FROM sessions s JOIN selected t ON t.id=s.id ORDER BY s.created,s.id').all(options.session);
     const hasContexts = Boolean(db.prepare("select 1 from sqlite_master where type='table' and name='context_versions'").get());
     for (const value of rows) {
       const s = value as unknown as Omit<SessionRow, 'records' | 'contexts'>;
@@ -329,19 +464,22 @@ export function capture(options: {
   for (const [ref, bytes] of blobs)
     writePrivate(out, `blobs/${ref}`, bytes);
   const indexes = { 'sessions.json': JSON.stringify(sessions), 'events.jsonl': graph.events.map(e => JSON.stringify(e)).join('\n') + '\n', 'gaps.json': JSON.stringify(gaps) };
-  if (options.guardContext) {
-    const raw = readFileSync(options.guardContext);
-    const context = JSON.parse(raw.toString());
-    const { schema, cases } = context;
-    requireFact(schema === 'circle-replay-guard-context@1' && Array.isArray(cases), '守卫上下文格式无效');
-    (indexes as Record<string, string>)['guard-contexts.json'] = raw.toString();
-  }
+  if (options.guardContext)
+    (indexes as Record<string, string>)['guard-contexts.json'] = guardContextText(options.guardContext);
   for (const [file, content] of Object.entries(indexes))
     writePrivate(out, file, content);
-  const source: Source = { schema: 'circle-replay-source@1', root: options.session, captured: new Date().toISOString(), home, workspaces: [...new Set(sessions.map(s => s.workspace))], appVersion: app.version, appFiles: app.files, captureNode: { version: process.version, sha256: sha(readFileSync(process.execPath)) }, indexHashes: Object.fromEntries(Object.entries(indexes).map(([file, data]) => [file, sha(data)])), rowsSha256: sha(canonical(sessions)), artifacts };
+  const source: Source = { schema: 'circle-replay-source@1', root: options.session, captured: new Date().toISOString(), home, workspaces: [...new Set(sessions.map(s => s.workspace))], graph: GRAPH_VERSION, appVersion: app.version, appFiles: app.files, captureNode: { version: process.version, sha256: sha(readFileSync(process.execPath)) }, indexHashes: Object.fromEntries(Object.entries(indexes).map(([file, data]) => [file, sha(data)])), rowsSha256: sha(canonical(sessions)), artifacts };
   writePrivate(out, 'source.json', JSON.stringify(source, null, 2) + '\n');
 }
-export function inspectBundle(directory: string): Bundle {
+/** The text of a guard context file, once it is known to be one. */
+function guardContextText(file: string): string {
+  const raw = readFileSync(file).toString();
+  const { schema, cases } = JSON.parse(raw);
+  requireFact(schema === 'circle-replay-guard-context@1' && Array.isArray(cases), '守卫上下文格式无效');
+  return raw;
+}
+/** The rows of a bundle and the bytes behind them, every one checked against its digest; the derived indexes are not read. */
+function readRows(directory: string): { source: Source; sessions: SessionRow[]; messages: Map<string, Message>; runs?: WorkflowRuns } {
   const source = JSON.parse(safeFile(directory, 'source.json').toString()) as Source;
   requireFact(source.schema === 'circle-replay-source@1', '回放包版本不支持');
   for (const file of ['sessions.json', 'events.jsonl', 'gaps.json'])
@@ -369,11 +507,66 @@ export function inspectBundle(directory: string): Bundle {
       continue;
     requireFact(/^[a-f0-9]{64}$/.test(a.ref) && sha(safeFile(directory, `blobs/${a.ref}`)) === a.ref, '引用文件摘要不符');
   }
-  const graph = compile(sessions, messages, source.root);
+  let runs: WorkflowRuns | undefined;
+  if (source.indexHashes['workflow-runs.json']) {
+    runs = JSON.parse(safeFile(directory, 'workflow-runs.json').toString()) as WorkflowRuns;
+    requireFact(runs.schema === 'circle-replay-workflow-runs@1' && Array.isArray(runs.runs) && runs.runs.every(r => typeof r.run === 'string' && typeof r.session === 'string' && /^j[1-9][0-9]*$/.test(r.job) && Array.isArray(r.agents) && r.agents.every(a => Number.isInteger(a.index) && typeof a.session === 'string')), '工作流运行登记格式无效');
+  }
+  return { source, sessions, messages, runs };
+}
+export function inspectBundle(directory: string): Bundle {
+  const { source, sessions, messages, runs } = readRows(directory);
+  const graph = compile(sessions, messages, source.root, runs?.runs);
   const events = safeFile(directory, 'events.jsonl').toString().trim().split('\n').map(line => JSON.parse(line)) as Event[];
-  requireFact(canonical(events) === canonical(graph.events), '事件索引与来源图不符');
-  const gaps = JSON.parse(safeFile(directory, 'gaps.json').toString()) as Gap[];
-  for (const gap of graph.gaps)
-    requireFact(gaps.some(g => canonical(g) === canonical(gap)), '派生缺口被遗漏');
-  return { directory: resolve(directory), source, sessions, messages, events, gaps, paths: graph.paths, pairs: graph.pairs, counts: graph.counts };
+  const stored = JSON.parse(safeFile(directory, 'gaps.json').toString()) as Gap[];
+  // The indexes are derived from the rows. Those of the current rules must equal what the rows derive now; those of
+  // earlier rules (the first version recorded no rule version) may differ only because the rules did, and say so. A gap
+  // is its registered fields: the text beside them is for the reader and may be reworded without making an index old.
+  const registered = (list: Gap[]) => canonical(list.map(g => ({ kind: g.kind, session: g.session, event: g.event, blocking: g.blocking })));
+  if (canonical(events) !== canonical(graph.events) || registered(stored.filter(g => g.blocking !== undefined)) !== registered(graph.gaps)) {
+    requireFact(source.graph !== GRAPH_VERSION, '事件索引与来源图不符');
+    throw new ReplayError('回放包的索引来自旧版绑定规则', 2, { graph: source.graph ?? 1, next: '用 reindex 子命令生成新包（原包不变）' });
+  }
+  return { directory: resolve(directory), source, sessions, messages, events: graph.events, gaps: [...graph.gaps, ...stored.filter(g => g.blocking === undefined)], paths: graph.paths, pairs: graph.pairs, bound: graph.bound, counts: graph.counts };
+}
+/**
+ * Writes a new bundle with the same rows and bytes and the indexes the current binding rules derive from them. The old
+ * bundle stays as it is; blobs are linked (or copied across file systems), so the new one costs no space on the same disk.
+ * Capture-time gaps are kept; an operator's guard context can be attached.
+ */
+export function reindex(options: { bundle: string; out: string; guardContext?: string }): void {
+  const directory = resolve(options.bundle);
+  const { source, sessions, messages, runs } = readRows(directory);
+  const graph = compile(sessions, messages, source.root, runs?.runs);
+  const stored = JSON.parse(safeFile(directory, 'gaps.json').toString()) as Gap[];
+  const out = privateDirectory(options.out, [directory, source.home, ...source.workspaces]);
+  mkdirSync(join(out, 'blobs'), { mode: 0o700 });
+  const refs = new Set<string>();
+  for (const s of sessions) {
+    for (const r of s.records)
+      refs.add(r.ref);
+    for (const c of s.contexts)
+      refs.add(c.ref);
+  }
+  for (const a of source.artifacts)
+    if (a.ref)
+      refs.add(a.ref);
+  for (const ref of refs) {
+    try {
+      linkSync(join(directory, 'blobs', ref), join(out, 'blobs', ref));
+    }
+    catch {
+      writePrivate(out, `blobs/${ref}`, safeFile(directory, `blobs/${ref}`));
+    }
+  }
+  const indexes: Record<string, string | Uint8Array> = { 'sessions.json': safeFile(directory, 'sessions.json'), 'events.jsonl': graph.events.map(e => JSON.stringify(e)).join('\n') + '\n', 'gaps.json': JSON.stringify([...graph.gaps, ...stored.filter(g => g.blocking === undefined)]) };
+  for (const file of ['guard-contexts.json', 'workflow-runs.json'])
+    if (source.indexHashes[file])
+      indexes[file] = safeFile(directory, file);
+  if (options.guardContext)
+    indexes['guard-contexts.json'] = guardContextText(options.guardContext);
+  for (const [file, content] of Object.entries(indexes))
+    writePrivate(out, file, content);
+  const next: Source = { ...source, graph: GRAPH_VERSION, reindexed: { from: sha(safeFile(directory, 'source.json')), graph: source.graph ?? 1 }, indexHashes: Object.fromEntries(Object.entries(indexes).map(([file, data]) => [file, sha(data)])) };
+  writePrivate(out, 'source.json', JSON.stringify(next, null, 2) + '\n');
 }

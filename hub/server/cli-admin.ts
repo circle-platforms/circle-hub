@@ -441,7 +441,7 @@ export function shapeReportLines(report:ShapeReport):string[]{
   if(report.refused>report.refusals.length)lines.push(`另有 ${report.refused-report.refusals.length} 条拒绝没有列出`);
   return lines;
 }
-/** 升级后检查：升级前后改过用词的记录类型，经存储读出（旧记录在这里换算，决定 206），再按现行形状检查；只读，不输出正文。 */
+/** Post-upgrade check: record types whose wording changed are read back from storage (old records are converted here, decision 206) and checked against the current shape. Read-only; the body is not printed. */
 async function shapeCommand(session:Session,kind:string|undefined,vault:boolean):Promise<number>{
   const known=SHAPE_CHECKS.map(check=>check.kind) as readonly string[];
   if(kind!==undefined&&!known.includes(kind))throw new UsageError(`--shape 只检查这些记录类型：${known.join('、')}`);
@@ -474,9 +474,10 @@ async function vaultVerification(session:Session,records:RecordsKit):Promise<num
   let result;
   try { result=await records.vault.verify(); } catch {session.out('密钥库核验未知：读取或解密核验未完成；下一步：停写并检查密钥来源和密钥库完整性后重试');return 1;}
   session.out(`密钥库：已核验 ${result.checked} 条；异常 ${result.failed} 项`);
+  if(result.named)session.out(`命名密钥与认证元数据相符 ${result.named.matched} 项，异常 ${result.named.failed} 项`);
   if(result.unknown){session.out('密钥库核验未知：没有可验证的密文条目或缺少必要事实；下一步：确认迁移源含密文条目和正确主密钥，停写后重试');return 1;}
   if(result.failed){session.out('密钥库核验未通过；下一步：检查备份、密钥及密文条目，停写后重试');return 1;}
-  return 0;
+  return result.named?.failed ? 1 : 0;
 }
 
 // ---------------------------------------------------------------- sharing (B04, R02): a read capability only

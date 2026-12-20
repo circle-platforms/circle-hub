@@ -99,11 +99,21 @@ export const MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'tests/acceptance/72-run-inputs-now.test.ts': 12,
   // Not measured on the runner yet: 38 s on macOS, taken at 1.8 times as the files on the same support run there.
   'tests/acceptance/73-recheck-documents.test.ts': 70,
+  // Not measured on the runner yet: 20 s on macOS (under a load average near 40), taken at 1.8 times that.
+  'tests/acceptance/75-publish-check-reads.test.ts': 36,
+  // Not measured on the runner yet: 25 s on macOS (17 to 30 s on a shared machine), taken at 1.8 times as the files on the same support run there.
+  'tests/acceptance/76-booking-inventory-moved.test.ts': 45,
+  // Not measured on the runner yet: 47 s on macOS, taken at 1.8 times as the files on the same support run there.
+  'tests/acceptance/77-unread-result.test.ts': 85,
+  // Needs the pack sandbox (the DOCX parse), so it skips on the Ubuntu runner and runs in the Linux isolation jobs: 11 s on macOS.
+  'tests/acceptance/78-large-original.test.ts': 0,
   'tests/acceptance/T7-1-independent-review.test.ts': 78,
   'tests/acceptance/T7-4-publish-governance.test.ts': 75,
   'tests/acceptance/T7-6-unknown-census.test.ts': 62,
   'tests/acceptance/T8-1-second-product.test.ts': 97,
+  'tests/acceptance/compile-delivery-report.test.ts': 0,
   'tests/acceptance/coverage-paths.test.ts': 0,
+  'tests/acceptance/managed-execution.test.ts': 8,
   'tests/acceptance/oracle/differential.test.ts': 0,
   'tests/acceptance/oracle/oracle.test.ts': 0,
   'tests/story/step-01-version.test.ts': 5,
@@ -119,9 +129,28 @@ export const MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'tests/story/step-11-onboard.test.ts': 103,
   'tests/story/step-12-batches.test.ts': 0,
   'tests/story/step-12-compile.test.ts': 0,
-  'tests/story/step-12-flow.test.ts': 0,
+  'tests/story/step-12-flow-analysis-width.test.ts': 0,
+  'tests/story/step-12-flow-large.test.ts': 0,
+  'tests/story/step-12-flow-relaunch.test.ts': 0,
+  'tests/story/step-12-flow-reopen-lease.test.ts': 0,
+  'tests/story/step-12-flow-republish-delivered.test.ts': 0,
+  'tests/story/step-12-flow-republish.test.ts': 0,
+  'tests/story/step-12-flow-resume.test.ts': 0,
+  'tests/story/step-12-flow-revision.test.ts': 0,
+  'tests/story/step-12-flow-rework.test.ts': 0,
+  'tests/story/step-12-flow-roots.test.ts': 0,
+  'tests/story/step-12-flow-skipped.test.ts': 0,
+  'tests/story/step-12-flow-unsupported.test.ts': 0,
+  'tests/story/step-12-judge.test.ts': 50,
   'tests/story/step-12-many-cases.test.ts': 0,
+  // The compile stories require OS isolation. Their local run times are in local-test-timings.ts.
+  'tests/story/step-12-scope-delivery.test.ts': 0,
+  'tests/story/step-12-scopes-tools.test.ts': 0,
+  'tests/story/step-12-rework.test.ts': 76,
+  'tests/story/step-12-scopes.test.ts': 0,
+  'tests/story/step-12-flow-redispatch.test.ts': 0,
   'tests/story/step-13-again.test.ts': 29,
+  'tests/story/step-13-registration.test.ts': 48,
   'tests/story/step-13-recompile.test.ts': 0,
   'tests/story/step-14-handover.test.ts': 13,
   'tests/story/step-14-sharing.test.ts': 226,
@@ -138,6 +167,11 @@ export function acceptanceFiles(): string[] {
 
 export function expectedSeconds(file: string): number {
   return MEASURED_SECONDS[file] ?? DEFAULT_SECONDS;
+}
+
+/** How many files of tests/ run side by side on one shared PostgreSQL. */
+export function sharedConcurrency(): number {
+  return Math.max(2, Math.min(8, availableParallelism() - 1));
 }
 
 export function acceptanceArguments(files: readonly string[], report?: string, concurrency = 1): string[] {
@@ -159,7 +193,7 @@ export async function runAcceptanceTests(shard: Shard | undefined, report?: stri
   process.on('SIGINT', forward);
   process.on('SIGTERM', forward);
   try {
-    const concurrency = shard === undefined ? Math.max(2, Math.min(8, availableParallelism() - 1)) : 1;
+    const concurrency = shard === undefined ? sharedConcurrency() : 1;
     if (shard === undefined) {
       const began = performance.now();
       postgres = await startSharedPostgres();

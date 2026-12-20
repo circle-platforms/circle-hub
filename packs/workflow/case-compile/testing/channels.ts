@@ -10,7 +10,6 @@ import { signTypedRuntime } from './typed-fixtures.ts';
 export const ROOT = 'e'.repeat(64);
 export const DISK = 'Synthetic manual 4.2: a stored file stays on the unit after the runner cleans up';
 export const PEER = 'Synthetic manual 7.1: a push also writes the peer unit\'s saved configuration';
-export const BOOT = 'Synthetic manual 7.3: switch the boot sync off before a reload or a push';
 export const policy = {
   schema: 'command-policy@1',
   read_only: ['/commands/show', '/commands/demo'],
@@ -19,9 +18,6 @@ export const policy = {
     { id: 'disk', commands: [{ prefix: '/commands/demo/store' }], source: DISK },
     { id: 'peer', commands: [{ prefix: '/commands/demo/mirror/push' }, { prefix: '/commands/demo/link/rank', with_parameter: 3 }], source: PEER },
   ],
-  forbidden_combinations: [
-    { id: 'boot_reload', side_a: [{ prefix: '/commands/demo/mirror/boot/on' }], side_b: [{ prefix: '/commands/demo/reload' }, { prefix: '/commands/demo/mirror/push' }], source: BOOT },
-  ],
 };
 export const plainPolicy = { schema: 'command-policy@1', read_only: policy.read_only, inverse_rules: [] };
 
@@ -29,9 +25,6 @@ const specs: Array<{ words: string[]; types: Array<string | { type: string; opti
   { words: ['demo', 'store', 'memory'], types: [] },
   { words: ['demo', 'store', 'file'], types: ['string'] },
   { words: ['demo', 'mirror', 'push'], types: ['string'] },
-  { words: ['demo', 'mirror', 'boot', 'on'], types: [] },
-  { words: ['demo', 'mirror', 'boot', 'off'], types: [] },
-  { words: ['demo', 'reload', 'file'], types: ['string'] },
   { words: ['demo', 'link', 'rank'], types: ['string', 'int', 'int', { type: 'string', optional: true }] },
   { words: ['demo', 'pool', 'list'], types: [] },
   { words: ['show', 'pool'], types: [] },

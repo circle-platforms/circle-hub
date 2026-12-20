@@ -9,7 +9,7 @@ has_children: true
 
 Circle Hub 是一个面向上层编码代理与 MCP 客户端（如 [Circle](https://circle-platforms.github.io/circle/)、Claude Code 等）的**通用验证与任务编排平台**。它的核心设计铁律只有一句话：**客户端侧的模型负责理解、推理与内容生成；Hub 在服务端边界只做确定性规则重算、原句核验、知识树锁定与只读记录留痕，从不调用任何模型，也从不替模型生成内容。**
 
-本指南面向在 Hub 上研发**工作流包（Workflow）**、**通用技能包（Skill）**、**产品知识包（Product）**、**只读系统适配器（System）**及**托管扩展组件（Component）**的开发者，按平台内 **9 个核心组件单元**展开说明，并给出 `hub/*` 核心包的源码入口。
+本指南面向在 Hub 上研发**工作流包（Workflow）**、**通用 skill包（Skill）**、**产品知识包（Product）**、**只读系统适配器（System）**及**托管扩展组件（Component）**的开发者，按平台内 **9 个核心组件单元**展开说明，并给出 `hub/*` 核心包的源码入口。
 
 ---
 
@@ -33,7 +33,7 @@ flowchart LR
   Lease --> Records
 ```
 
-Hub 内核（`hub/` 下 15 个 TypeScript 包，Node >= 24 直接以类型擦除运行）遵守严格的有向无环依赖边界（由 [`.github/checks/package-edges.json`](https://github.com/circle-platforms/circle-hub/blob/main/.github/checks/package-edges.json) 强制门禁，所有跨包调用必须走 `api.ts` 或 `hub/config/index.ts`）。核心内核**禁止出现任何特定产品名、命令名或业务流程词汇**——所有领域知识与研发流程均以「任务包」形式插拔扩展。
+Hub 内核（`hub/` 下 15 个 TypeScript 包，Node >= 24 直接以类型擦除运行）遵守严格的有向无环依赖边界（由 [`.github/checks/package-edges.json`](https://github.com/circle-platforms/circle-hub/blob/main/.github/checks/package-edges.json) 强制门禁，所有跨包调用必须走 `api.ts` 或 `hub/config/index.ts`）。核心内核**禁止出现任何特定产品名、命令名或业务流程词汇**——所有领域知识与研发流程均以“任务包”形式插拔扩展。
 
 ### 九大组件单元与源码映射
 
@@ -53,7 +53,7 @@ Hub 内核（`hub/` 下 15 个 TypeScript 包，Node >= 24 直接以类型擦除
 
 ## 二、贯穿示例：基础设施变更规程编译（Runbook Compile）
 
-为了把 9 个组件串成一条真实可感的开发路径，本系列文档统一使用**「把一份人工编写的网关变更说明，经 Hub 核验编译为可执行变更包」**作为贯穿 Demo：
+为了把 9 个组件串成一条真实可感的开发路径，本系列文档统一使用**“把一份人工编写的网关变更说明，经 Hub 核验编译为可执行变更包”**作为贯穿 Demo：
 
 1. **输入需求单（`change-spec.json`）**：开发者上传原始变更需求单，取得 `src:<sha256>` 内容寻址引用，或通过只读连接器 `ticket-tracker` 从外部工单系统拉取。
 2. **第一阶段 `spec-normalize`（意图规整）**：代理把自然语言变更描述拆解为原子动作与预期状态，每句原话必须绑定回 `src:...` 引用，由 Hub 核对 `quote@1` 逐字一致后签发 `rec:<receipt>`。

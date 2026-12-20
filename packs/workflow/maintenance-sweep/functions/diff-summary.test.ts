@@ -1,7 +1,7 @@
-// 命令差总结：command_unchanged 检查先给出一条事实结论，按路径列出整个命令差（变更种类、前一构建用例数；新增的路径
-// 不是维护项，注明不进范围），依据是影响视图。条目再多、被截掉多少，这条跨条目结论都排在条目前面看得到：合成 30 条
-// 变更路径、2,000 个用例时列全 30 条，单条不超过 6,000 个字符；超过 200 条路径时写“另有 M 条”，完整的表在运行级
-// 详情里（note.diff，整个命令差；note.details 仍只列维护路径的字段差异）。
+// Command-diff summary: the command_unchanged check states one fact first and lists the whole command diff by path (kind of change, case count on the previous build; an added path
+// is not a maintenance item and is marked out of scope), grounded on the impact view. However many items are cut off, that cross-item conclusion stays visible ahead of them: a synthetic 30
+// changed paths and 2,000 cases still lists all 30, and one line stays within 6,000 characters. Past 200 paths it says how many more there are. The full table is in the run-level
+// detail (note.diff is the whole command diff; note.details still lists field differences only for maintenance paths).
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { checkOutcomes } from './check.ts';
@@ -25,18 +25,18 @@ interface SummaryOutcome {
   data?: { [key: string]: unknown };
 }
 
-/** 经投影和主体搭建走一遍，取 command_unchanged 的第一条结论（命令差总结）。 */
+/** Project and build the subject, then take the first command_unchanged outcome (the command-diff summary). */
 function summarize(model: unknown, parameters: unknown = {}): { summary: SummaryOutcome; outcomes: SummaryOutcome[]; projected: { [key: string]: unknown } } {
   const projected = projectItems(input(model, parameters)) as { items: unknown[]; groups: unknown[] };
   const subject = buildSubject({ items: projected.items, context: { groups: projected.groups } });
   const outcomes = checkOutcomes('command_unchanged', subject) as SummaryOutcome[];
   const summary = outcomes[0];
   assert.equal(summary.verdict, 'pass', JSON.stringify(outcomes));
-  assert.equal(summary.item, undefined, '命令差总结是跨条目结论');
+  assert.equal(summary.item, undefined, 'the command-diff summary is a cross-item conclusion');
   return { summary, outcomes, projected };
 }
 
-/** 合成 paths 条变更路径（新增、修改、删除轮着来），修改和删除的路径挂 pathCases 个前一构建用例。 */
+/** Build `paths` changed paths (added, modified, deleted in turn). Each modified or deleted path carries `pathCases` cases from the previous build. */
 function diffView(paths: number, pathCases: number) {
   const changes = [];
   let n = 0;
@@ -61,9 +61,9 @@ function diffView(paths: number, pathCases: number) {
   return buildImpact(changes);
 }
 
-describe('命令差总结（跨条目结论）', () => {
-  it('30 条变更路径、2,000 个前一构建用例：列全 30 条，单条在 6,000 个字符以内', () => {
-    // 30 条路径：修改、删除各 10 条（各 67 个前一构建用例，共 2,010 个），新增 10 条。
+describe("command-difference summary (one conclusion across items)", () => {
+  it("30 changed paths and 2,000 cases of the previous build: all 30 are listed, and the statement stays within 6,000 characters", () => {
+    // 30 paths: 10 modified and 10 deleted (67 cases each from the previous build, 2,010 in all) and 10 added.
     const { summary } = summarize(diffView(30, 67));
     assert.ok(summary.statement.startsWith('命令差共 30 条（路径、变更种类、前一构建用例数）：'), summary.statement.slice(0, 120));
     const lines = summary.statement.split('\n').slice(1);
@@ -81,13 +81,13 @@ describe('命令差总结（跨条目结论）', () => {
     assert.deepEqual(summary.data, { changed_paths: 30, listed: 30 });
   });
 
-  it('没有字段差异的修改路径也在命令差里（不是维护项，但不隐去）', () => {
+  it("a changed path with no field difference stays in the command difference: it is not a maintenance item, and it is not hidden", () => {
     const view = buildImpact([{ path: '/commands/same', change: 'modified', before: [{ name: 'same', help: '相同' }], after: [{ name: 'same', help: '相同' }] }]);
     const { summary } = summarize(view);
     assert.ok(summary.statement.includes('- /commands/same 修改 0 条'), summary.statement);
   });
 
-  it('超过 200 条路径：写前 200 行和“另有 M 条”，合计照写', () => {
+  it("more than 200 paths: the first 200 lines and “另有 M 条” are written, and the total is still stated", () => {
     const { outcomes } = summarize(diffView(210, 1));
     const summaries = outcomes.filter((o) => o.statement.startsWith('命令差共'));
     assert.ok(summaries[0].statement.startsWith('命令差共 210 条（第 1 部分，共 '), summaries[0].statement.slice(0, 80));
@@ -98,8 +98,8 @@ describe('命令差总结（跨条目结论）', () => {
     assert.deepEqual(summaries[0].data, { changed_paths: 210, listed: 200, part: 1, parts: summaries.length });
   });
 
-  it('31 条真实形状的路径：每条陈述不超过 1,400 个字符，所有路径按序都在', () => {
-    // 照真实形状：31 条变更路径，路径长 30 到 50 个字符（新增 14、删除 11、修改 6）。
+  it("31 paths in the recorded shape: each statement stays within 1,400 characters, and every path is present in order", () => {
+    // The recorded shape: 31 changed paths, each 30 to 50 characters (14 added, 11 deleted, 6 modified).
     const shapes = [...Array(14).fill('added' as const), ...Array(11).fill('removed' as const), ...Array(6).fill('modified' as const)];
     const changes = shapes.map((change, i) => {
       const tag = `c${String(i).padStart(2, '0')}`;
@@ -129,13 +129,13 @@ describe('命令差总结（跨条目结论）', () => {
     assert.deepEqual(summaries[0].data, { changed_paths: 31, listed: 31, part: 1, parts: summaries.length });
   });
 
-  it('没有变更路径：命令差为 0 条', () => {
+  it("no changed path: the command difference is 0", () => {
     const { summary } = summarize(buildImpact([]));
     assert.equal(summary.statement, '命令差共 0 条：两个构建的命令定义没有差异。');
     assert.deepEqual(summary.data, { changed_paths: 0, listed: 0 });
   });
 
-  it('影响视图被截断：合计写全部，说明列出的只是一部分', () => {
+  it("a truncated impact view: the total states the whole set, and the note says the list is only part of it", () => {
     const view = buildImpact([{ path: '/commands/drop', change: 'removed', before: [{ name: 'drop' }], from: [{ document: 'doc-1', node: 'n1', title: '删除上的用例', priority: 1 }] }], { truncated: true, changedPaths: 80 });
     const { summary } = summarize(view);
     assert.ok(summary.statement.startsWith('命令差共 80 条（影响视图被截断，这 1 条是列出的部分；'), summary.statement);

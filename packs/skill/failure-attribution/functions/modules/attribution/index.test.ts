@@ -56,8 +56,7 @@ test('readNotes, evidenceProblems, authorConflictProblems, and lockedStatements 
   ].join('\n') + '\n');
   const found = lockedStatements(batch, 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', new Set([ENTRY]));
   assert.equal(found.statements.get(ENTRY), '名称禁止冒号字符');
-  assert.deepEqual(authorConflictProblems('c1', { author: '配置含冒号名称', manual: '名称禁止冒号字符', reference: ENTRY }, { authored: { c1: ['配置含冒号名称'] }, statements: found.statements }, []), []);
-  assert.equal(authorConflictProblems('c1', { author: '配置含冒号名称', manual: '名称禁止冒号字符', reference: ENTRY }, { authored: { c1: ['配置含冒号名称'] }, statements: found.statements }, [TYPED_AT_WRONG_PROMPT]).length, 1);
+  assert.deepEqual(authorConflictProblems('c1', { author: '配置含冒号名称', manual: '名称禁止冒号字符', reference: ENTRY }, { authored: { c1: ['配置含冒号名称'] }, statements: found.statements }), []);
 
   for (const [attr, entry] of Object.entries(CONTRACT_IEEE1044)) {
     const k = attr as keyof typeof ATTRIBUTION_TO_IEEE1044;
@@ -73,4 +72,11 @@ test('a cause written as its label is refused with the value received and every 
   assert.throws(() => readNotes({ cases: { c1: { ...NOTE, attribution: '设备的问题' } } }, ['c1']), (e: unknown) => e instanceof AttributionCallError && e.category === 'invalid_parameters'
     && e.fact.includes('收到“设备的问题”') && ['data_gap', 'author_input', 'producer_error', 'transient', 'target_side（设备的问题）', 'unattributed'].every((word) => e.fact.includes(word)));
   assert.equal(readNotes({ cases: { c1: { ...NOTE, attribution: 'target_side' } } }, ['c1']).cases.c1!.attribution, 'target_side');
+  assert.throws(
+    () => readNotes({ cases: { c1: { ...NOTE, attribution: '设备的问题' } } }, ['c1'], { audience: 'model' }),
+    (e: unknown) => e instanceof AttributionCallError && e.category === 'invalid_parameters' && /^Invalid parameters: /.test(e.message) && e.fact.includes('cases.c1.attribution received "设备的问题"') && e.fact.includes('target_side'),
+  );
+  const modelProblems = evidenceProblems(readNotes({ cases: { c1: { ...NOTE, evidence: 'wrong line' } } }, ['c1'], { audience: 'model' }), { c1: [LINE] }, { audience: 'model' });
+  assert.equal(modelProblems.length, 1);
+  assert.match(modelProblems[0]!, /^Case c1 evidence does not match/);
 });

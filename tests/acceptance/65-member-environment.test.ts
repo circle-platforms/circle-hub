@@ -40,6 +40,7 @@ import { INDEX } from '../../hub/runs/engine/store.ts';
 import { ownBookingText } from '../../packs/system/automation-platform/occupancy-text.ts';
 import { createHubAutomationBacking } from '../../packs/system/automation-platform/hub-backing.ts';
 import { createAuthority } from '../../hub/platform/tls.ts';
+import { newId } from '../../hub/records/api.ts';
 import type { ProgramReach } from '../../hub/dispatch/api.ts';
 import type { HostedEnvironments } from '../../hub/ports.ts';
 import { createHostedEnvironments } from '../../hub/server/assemble/environments.ts';
@@ -580,6 +581,19 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     const early = await mine.call('bed/acquire', { bed_id: KIT_ENVIRONMENT });
     assert.equal(early.isError, false, early.text);
     assert.equal((await hub().records.store.find({ key: INDEX.runId, value: String(early.data.booking_id), kind: 'run', limit: 1 })).items.length, 0);
+    const fit = async (bookingId: string, eligible: boolean, args: Record<string, unknown> = {}) => {
+      const matched = await mine.call('bed/match', args);
+      assert.equal(matched.isError, false, matched.text);
+      const own = matched.data.own_bookings.find((one: { bed_id: string }) => one.bed_id === KIT_ENVIRONMENT);
+      const environment = matched.data.beds.find((one: { bed_id: string }) => one.bed_id === KIT_ENVIRONMENT);
+      assert.equal(environment.eligible, true, 'the devices fit regardless of the booking');
+      assert.equal(environment.occupancy.booking_id, bookingId);
+      assert.deepEqual([own.booking_id, own.eligible], [bookingId, eligible], matched.text);
+    };
+    await fit(early.data.booking_id, true);
+    const cases = { case_requirements: [{ autoid: 'synthetic', devices: { 'load-balancer': 1 } }] };
+    await fit(early.data.booking_id, false, cases);
+    await fit(early.data.booking_id, false, { need: { cases: cases.case_requirements } });
 
     // The command and the receipt: the Hub's own functions over this Hub's records, vault, documents, leases and executor registry. The Hub is reached
     // at an address of the documentation range, the program answers behind a certificate of its own, and the jump host is the machine the script was
@@ -651,6 +665,18 @@ describe('scenario 65: a member\'s environment is one environment for the compon
 
     // Told by the Hub that the early booking names no run, a model books again. It gets its own booking back, the same number, and with it what
     // the binding answer said of that booking (a compile cannot use it, and how to book again) instead of being sent round in a circle.
+    await fit(early.data.booking_id, false);
+    await fit(early.data.booking_id, false, cases);
+    const other = await (await door(colleague)).call('bed/match', cases);
+    assert.ok(!JSON.stringify(other).includes(early.data.booking_id));
+    assert.ok(!JSON.stringify(other).includes(KIT_ENVIRONMENT));
+    const share = { bed_id: KIT_ENVIRONMENT, target_kind: 'user', target_id: colleague.user.name };
+    assert.equal((await mine.call('bed/share', { ...share, op: 'grant' })).isError, false);
+    const shared = await (await door(colleague)).call('bed/match', cases);
+    assert.equal(shared.isError, false, shared.text);
+    assert.equal(shared.data.beds.find((one: { bed_id: string }) => one.bed_id === KIT_ENVIRONMENT).occupancy.held_by_caller, false);
+    assert.ok(!JSON.stringify(shared).includes(early.data.booking_id));
+    assert.equal((await mine.call('bed/share', { ...share, op: 'revoke' })).isError, false);
     const sameAgain = await mine.call('bed/acquire', { bed_id: KIT_ENVIRONMENT });
     assert.equal(sameAgain.isError, false, sameAgain.text);
     assert.deepEqual([sameAgain.data.already_held, sameAgain.data.booking_id], [true, early.data.booking_id]);
@@ -664,7 +690,20 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     const run = await runRecord(String(taken.data.booking_id));
     assert.equal(run.runner, maker.user.id);
     assert.match(run.pack, /^test-bed@/);
+    await fit(taken.data.booking_id, true, cases);
     assert.equal((await mine.call('bed/release', { bed_id: KIT_ENVIRONMENT })).isError, false);
+
+    // A workflow can have its leases already while the run is still being written. The earlier acquire belongs to another booking.
+    const pending = { user: maker.user.id, run: newId('run') };
+    const keys = executor!.source.resources;
+    assert.equal((await hub().leases.acquire({ keys, prefix: 'bed/', holder: pending })).ok, true);
+    try {
+      const unknown = await mine.call('bed/match', cases);
+      assert.equal(unknown.data.code, 'temporarily_unavailable');
+      assert.equal(unknown.data.own_bookings, undefined);
+    } finally {
+      assert.equal((await hub().leases.release({ keys, holder: pending })).ok, true);
+    }
 
     // Registered again: bound again, no second installation, no second program, no second executor, and the program was not called again.
     const again = await mine.call('bed/register', { inventory: written });

@@ -8,6 +8,24 @@ The console retains the four-worker page bound and discards full claims even thr
 ## Check source accounting
 
 Each evaluation owns its byte/reference budget and shares only the process-wide read concurrency gate. Repeated reads of one exact reference charge its maximum observed text size once, including across items and checks; larger later reads add only the difference. Different fragments retain different accounting, and other evaluations do not inherit consumed bytes. Limits refuse excess instead of returning a successful empty source. Unit controls cover repeated large sources, growing/shrinking reads, distinct fragments, independent evaluations and a total-byte overflow; case-compile has a separate four-case/large-contract whole-workbook engine regression. These synthetic observations are not deployed or real-source evidence.
+
+## Reads before an external effect
+
+Each P11 replay is an independent operation. The Hub can continue dispatching after the call that started the job
+has returned. `recheckEffectChecks` leaves the initiating request's permission and record caches intact for that
+request (decision 82), then reads the run, the selected accepted result and the current reader afresh. For a submitted
+result, only scope construction, exact reference resolution and author lookup share verified record reads. This scope
+ends before `evaluate` checks permissions and sources again, records narrow reads or starts background projections.
+The next policy check repeats the process, even when it names the same result and check.
+
+In a local comparison against `b80aaafb0e`, scenario 28 used eight synthetic items in one workbook and a temporary
+PostgreSQL cluster. Each variant replayed the same inputs at preflight and at both checks before dispatch. The outcomes
+matched in full. Calls to `Database.query` in those three replays changed from 133, 434 and 434 to 226 each. The first
+replay previously inherited the caller's permissions. Across all three, repeated calls with identical SQL and arguments
+within a replay fell from 762 to 405. Total returned string length fell from 27,643,801 to 9,755,634 UTF-16 code units.
+These counts exclude separate background traces and transaction control. Elapsed time varied in both directions across
+two runs. The comparison establishes a reduction in database work only for these inputs. Device throughput remains unmeasured.
+
 ## Summary history reads
 
 A summary reads validation candidates newest-first one body at a time, stopping at the accepted technical head, and reads production candidates separately through the existing run/submission index. The selected management head and current-ground permissions remain the same as full detail: a hidden technical head never falls back to an older success, while production retains its existing last-readable ordering. Every candidate still comes through the integrity-checked records port. The regression inserts large unrelated history and counts exact loaded bodies and bytes rather than measuring wall-clock speed. `getRunSummary` itself still reads result bodies; the statistics of a list read the verified summary records instead (above), and the run records are still read whole. Full task detail is not paginated beyond its submission window; rejected or unreadable candidate chains may still require successive reads.
@@ -508,7 +526,8 @@ real temporary records, including the bytes actually delivered to the sandboxed 
 Checks that use the same pure subject builder previously started another isolated process for each check, even when
 its function and JSON input were identical. The bounded sandbox pool then spent slots rebuilding the same item or run
 subject. The run-keyed submission lock remains unchanged: different runs enter independently, and identical submissions
-of one run return an existing settled receipt without another validation action. Transitional receipts are rechecked.
+of one run return an existing settled receipt without another validation action. Transitional receipts are rechecked,
+except the one nobody has read (see "Only settled results are cached" below).
 
 Each evaluation of one submission and locked pack version now creates a separate subject-builder scope for the whole run
 and a short-lived scope for each item. A scope keys by function identity and SHA-256 of the exact JSON input bytes. It
@@ -531,7 +550,8 @@ Transient check-function and subject-builder attempts run through the sandbox's 
 store their retry_attempts, including the first transient failure and the recovery or final failure, with a generated action_kind operation and component@version,
 module and item where applicable, generated reasons, durations and 50/100 ms backoff. Successful first calls do not enlarge this
 retry log. Production start actions and submitted-result actions both retain it. The per-evaluation subject cache
-shares successful construction and exhausted transient failures, and replay of a completed identical submission creates no new attempt or action.
+shares successful construction and exhausted transient failures, and replay of a completed identical submission creates no new attempt or action
+(reading back a transitional result nobody had read appends its one `read_back` action).
 Exhausted sandbox errors now use the named exits and durable requests described below.
 
 Bound check sources are re-read at most three times after unavailable/failed reads, with 50/100 ms backoff; the validation
@@ -751,7 +771,9 @@ a held source is tried once for each request, source and set of evidence it was 
 permits one more try), and the result and the proof of a dispatch job are written once for each state of the job (outcome,
 frozen, ended, result reference, disposition), never for each line its journal gains while it runs. A scheduled round leaves
 a job whose journal grew since its last visit to the observer that is writing it (`MaintenanceMemory.watching`), and takes it
-over once for each length the journal then stands at. An expired run with no accepted submission gets
+over once for each length the journal then stands at. A job shared with a plan run is resumed only by its
+verification run, so the two observers cannot keep waking each other by appending more journal entries. Both
+runs still project the job and track their own disposition requests. An expired run with no accepted submission gets
 one append-only Hub delivery containing every frozen item as not-covered/incomplete and a named disposition request.
 A late full submission remains possible. Old runs without deadlines are not assigned invented historical deadlines: a
 named disposition request asks their runner to open a dated successor. The console shows deadline and delivery state.
@@ -807,6 +829,16 @@ merging. Pack functions still must declare their own missing fact and do not rec
 Run-level unknown facts also enter errors with their cross-item path and remaining rounds, and produce B07 requests;
 there is no `data.missing` alias. Shared request storage is exposed by `hub/requests/api.ts` for the dependent tasks.
 Only settled results are cached: a repeated transitional submission is checked again and can resolve against new facts.
+One result that has not been read is returned all the same: the newest one of a submission whose caller had gone before it
+was written (the caller closed the connection or cancelled; its validate action records `caller_gone`), as long as nobody
+has read it and no later validation of the submission, by any observer, stands above it. It is a transitional result, or an
+accepted settled result that is still the newest result of the run (another session or a background check can already have
+replaced it). The same submission, session and model read it back once, the reading is recorded as a `read_back` action of
+the run, and the submission after that is checked again as before. A validation that outlasts the wait of its caller is
+thus not repeated for the caller's retry; a reader that has gone too leaves the result unread for the next one. The reader's access to the run,
+the result and the criterion review is read again at the reading, the receipt names the record that was read back, and the
+reading only reports the jobs the run has: it does not dispatch again, and the next explicit submission follows the usual
+recheck and dispatch rules.
 Legacy missing exits are reported as “出口未写”, with separate named repair requests; re-evaluation appends a new result.
 
 Administrative abandonment is permanent for that run: new submissions are kept verbatim and refused with
@@ -1261,7 +1293,7 @@ On 2026-12-16 the plans of a batch were refused under the rule decision 255 repl
 
 ### Decision 257: runs that were continued, roots that moved only in reference material
 
-`dependence.ts` holds two questions the maintenance asks before it writes a request to a runner. `continuedWithResult` follows the runs opened with this one as predecessor, of the same runner, directly or through runs that took no accepted submission either; when one of them has an accepted result, `expireRun` neither delivers the run as not covered nor writes the disposition request of W06 R[4]. `sameDependedKnowledge` is the comparison of decision 254 that `inputsNowOf` used inline (same product pack, a workflow bound to catalogs, no bound view of the knowledge, every bound catalog the same by its members' syntax); `rootUpdateRequest` asks it with the run's own workflow and the product pack published now, and writes no rerun request when it answers true. Requests written before stay; a run continued only after its deadline keeps the request it got. Checked by acceptance scenario 74 and by the reference-revision story of `tests/story/step-12-flow.test.ts`.
+`dependence.ts` holds two questions the maintenance asks before it writes a request to a runner. `continuedWithResult` follows the runs opened with this one as predecessor, of the same runner, directly or through runs that took no accepted submission either; when one of them has an accepted result, `expireRun` neither delivers the run as not covered nor writes the disposition request of W06 R[4]. `sameDependedKnowledge` is the comparison of decision 254 that `inputsNowOf` used inline (same product pack, a workflow bound to catalogs, no bound view of the knowledge, every bound catalog the same by its members' syntax); `rootUpdateRequest` asks it with the run's own workflow and the product pack published now, and writes no rerun request when it answers true. Requests written before stay; a run continued only after its deadline keeps the request it got. Checked by acceptance scenario 74 and by the reference-revision story of `tests/story/step-12-flow-revision.test.ts`.
 
 ## A run opened beside another: knowledge_of (decisions 258 and 260, model 107)
 

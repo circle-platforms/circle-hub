@@ -154,7 +154,7 @@ export async function selectDispatchSubset(
   input: VerifiedInput,
 ): Promise<{ dispatchItems: string[]; reused: ReusedVerificationItem[] }> {
   const full = { dispatchItems: [...input.items], reused: [] as ReusedVerificationItem[] };
-  if (verificationRun.parameters?.exclude !== undefined) return full;
+  if (input.execution_contexts || verificationRun.parameters?.exclude !== undefined) return full;
   if (!runs.exportRun || !runs.exportSuccessors) return full;
 
   const currPlan = await runs.exportRun(by, input.plan_run);

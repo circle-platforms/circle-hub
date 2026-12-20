@@ -136,10 +136,17 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
   const row = (n: number, stage: string, attempts: { recompose: number; write: number }, extra: Record<string, unknown> = {}) => ({ k: k(n), autoid: autoid(n), title: `合成用例 ${k(n)}`, recompose: { index: k(n), item: `n/r${k(n)}` }, plan: { index: k(n), item: `doc:${k(n)}` }, stage, attempts, ...extra });
   const state = (cases: unknown[]) => JSON.stringify({ schema: 'compile-pipeline@1', width: 6, max_attempts: 3, model: 'synthetic-model', recompose_run: RUN_ID, plan_run: RUN_ID_2, recompose_dir: 'recompose-run', plan_dir: 'plan-run', records_dir: 'records', cases });
   const STOPPED = '脚本编写 3 次仍未通过：合成停下原因';
-  const dirs = { init: join(base, 'init'), resume: join(base, 'resume'), next: join(base, 'next'), collect: join(base, 'collect'), retry: join(base, 'retry'), rework: join(base, 'rework'), reopen: join(base, 'reopen'), renew: join(base, 'renew'), note: join(base, 'note'), checkpoint: join(base, 'checkpoint'), stop: join(base, 'stop'), aside: join(base, 'aside'), answer: join(base, 'answer') };
-  for (const run of ['recompose-run', 'plan-run']) await mkdir(join(dirs.init, run, 'items'), { recursive: true });
-  await writeFile(join(dirs.init, 'recompose-run', 'items', '00.json'), JSON.stringify({ id: 'n/r00', fields: { case_id: autoid(0), node: 'n/00' } }));
-  await writeFile(join(dirs.init, 'plan-run', 'items', '00.json'), JSON.stringify({ id: 'doc:00', fields: { autoid: autoid(0), title: '合成用例 00' }, location: { selector: 'n/00' } }));
+  const dirs = { init: join(base, 'init'), resume: join(base, 'resume'), next: join(base, 'next'), collect: join(base, 'collect'), retry: join(base, 'retry'), rework: join(base, 'rework'), reopen: join(base, 'reopen'), renew: join(base, 'renew'), note: join(base, 'note'), checkpoint: join(base, 'checkpoint'), stop: join(base, 'stop'), aside: join(base, 'aside'), answer: join(base, 'answer'), scope: join(base, 'scope') };
+  const initial = [
+    { directory: 'recompose-run', run: RUN_ID, item: { id: 'n/r00', fields: { case_id: autoid(0), node: 'n/00' } } },
+    { directory: 'plan-run', run: RUN_ID_2, item: { id: 'doc:00', fields: { autoid: autoid(0), title: '合成用例 00' }, location: { selector: 'n/00' } } },
+  ];
+  for (const { directory, run, item } of initial) {
+    const path = join(dirs.init, directory);
+    await mkdir(join(path, 'items'), { recursive: true });
+    await writeFile(join(path, 'items', '00.json'), JSON.stringify(item));
+    await writeFile(join(path, 'run.json'), JSON.stringify({ run, items: [item] }));
+  }
   await writeFile(join(dirs.init, 'open-compile.json'), JSON.stringify({ schema: 'open-compile@1', ready: true, ...frozenDocuments, recompose_run: RUN_ID, plan_run: RUN_ID_2 }));
   await writeFile(join(dirs.init, 'scope.md'), `整份合成脑图，共 1 条用例（${autoid(0)}）。\n`);
   await cp(dirs.init, dirs.retry, { recursive: true });
@@ -169,6 +176,12 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
   await writeFile(join(dirs.answer, 'tool-answers', 'position.1.json'), JSON.stringify(ANSWER_PART) + '\n');
   await mkdir(dirs.stop, { recursive: true });
   await mkdir(dirs.aside, { recursive: true });
+  // A compile cut into two scopes whose first scope ended with its one case left out: finish-scope records it without a delivery and the second scope is next.
+  const cut = { source: 'src:' + 'd'.repeat(64), cases: [autoid(0), autoid(1)], excluded: [], groups: [[autoid(0)], [autoid(1)]], skipped: { duplicates: [], unnumbered: 0 } };
+  await mkdir(join(dirs.scope, 'compile-scopes'), { recursive: true });
+  await writeFile(join(dirs.scope, 'open-compile.json'), JSON.stringify({ schema: 'open-compile@1', ready: true, ...frozenDocuments, subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', booking: RUN_ID, recompose_run: RUN_ID, recompose_record: 'rec:' + 'a'.repeat(64), plan_run: RUN_ID_2, selection: cut }));
+  await writeFile(join(dirs.scope, 'compile-scopes', 'index.json'), JSON.stringify({ schema: 'compile-scopes@1', subject: 'agile:mindmap:900001', source: cut.source, product: 'widget', build: 'Fixture_Build_A', booking: RUN_ID, first: RUN_ID_2, cases: cut.cases, excluded: [], skipped: cut.skipped, scopes: cut.groups.map((group, slot) => ({ slot, cases: group })), complete: false }));
+  await writeFile(join(dirs.scope, 'pipeline.json'), state([row(0, 'excluded', { recompose: 1, write: 3 }, { excluded: '合成原因：没有写出计划' })]));
   const line = (value: unknown) => JSON.stringify(value) + '\n';
   const notePayload = Buffer.from(JSON.stringify({ judged: '无结论：设备不认这条命令（模型的判断，未经确认）', cause: '设备回答未知命令', remedy: '改用手册里的写法后再上机', evidence: '% Unknown command: widget init' })).toString('base64');
   const cpPayload = Buffer.from(JSON.stringify({ schema: 'compile-checkpoint@1', node: 'write_cases', idempotency: {}, refusals: 0, verified: 0, counted_refusals: [], resubmitted_merges: {} })).toString('base64');
@@ -176,14 +189,16 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
     { argv: ['init', '--recompose-run', 'recompose-run', '--plan-run', 'plan-run', '--open', 'open-compile.json', '--model', 'synthetic-model', '--state', 'pipeline.json'], cwd: dirs.init, subcommand: 'init', stdinValues: [], complete: { status: 0, stderr: '' } },
     {
       argv: ['next', '--state', 'pipeline.json', '--finished', '编写 00', '--hub', 'https://hub.example.invalid/mcp', '--plumb', 'https://plumb.example.invalid'], cwd: dirs.next, subcommand: 'next', stdinValues: ['synthetic-hub-token', 'synthetic-plumb-key', 'synthetic-jev-key'],
-      complete: { status: 0, stdout: line({ actions: [], running: [], ready: [], stopped: [{ label: `00 ${autoid(0)}`, reason: '脚本编写 3 次仍未通过：没有写出 cases/00/plan/00.json' }], queued: 0, all_done: true, message: '就绪 0 条，停下 1 条' }), stderr: '' },
+      complete: { status: 0, stdout: line({ actions: [], running: [], ready: [], stopped: [{ label: `00 ${autoid(0)}`, reason: '脚本编写 3 次仍未通过：没有写出 cases/00/plan/00.json' }], queued: 0, all_done: true, message: '就绪 0 条，停下 1 条', pending: { recompose: 0, write: 0, audit: 0 } }), stderr: '' },
       empty: { status: 78, stdout: '' },
     },
     {
       argv: ['resume', '--state', 'pipeline.json', '--hub', 'https://hub.example.invalid/mcp', '--plumb', 'https://plumb.example.invalid'], cwd: dirs.resume, subcommand: 'resume', stdinValues: ['synthetic-hub-token', 'synthetic-plumb-key', 'synthetic-jev-key'],
-      complete: { status: 0, stdout: line({ actions: [], running: [], ready: ['00'], stopped: [], queued: 0, all_done: true, message: '就绪 1 条' }), stderr: '' },
+      complete: { status: 0, stdout: line({ actions: [], running: [], ready: ['00'], stopped: [], queued: 0, all_done: true, message: '就绪 1 条', pending: { recompose: 0, write: 0, audit: 0 } }), stderr: '' },
       empty: { status: 78, stdout: '' },
     },
+    { argv: ['agent-round', '--state', 'pipeline.json', '--event', 'start'], cwd: dirs.resume, subcommand: 'agent-round', stdinValues: [], complete: { status: 0, stderr: '' } },
+    { argv: ['agent-end', '--state', 'pipeline.json', '--slot', '1', '--result', 'e30='], cwd: dirs.resume, subcommand: 'agent-end', stdinValues: [], complete: { status: 65, stdout: '' } },
     { argv: ['position', '--state', 'pipeline.json', '--open', 'open-compile.json'], cwd: dirs.resume, subcommand: 'position', stdinValues: [], complete: { status: 0, stderr: '' } },
     { argv: ['collect', '--state', 'pipeline.json', '--out', 'plans'], cwd: dirs.collect, subcommand: 'collect', stdinValues: [], complete: { status: 0, stdout: line({ copied: 1, stopped: [{ autoid: autoid(1), reason: STOPPED }], not_done: [] }), stderr: '' } },
     { argv: ['retry', '--state', 'pipeline.json', '--case', '00', '--note', '合成决定：按手册改写'], cwd: dirs.retry, subcommand: 'retry', stdinValues: [], complete: { status: 0, stderr: '' } },
@@ -194,7 +209,7 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
     },
     {
       argv: ['reopen', '--state', 'pipeline.json', '--open', 'open-compile.json', '--hub', 'https://hub.example.invalid/mcp', '--plumb', 'https://plumb.example.invalid'], cwd: dirs.reopen, subcommand: 'reopen', stdinValues: ['synthetic-hub-token', 'synthetic-plumb-key', 'synthetic-jev-key'],
-      complete: { status: 0, stdout: line({ actions: [], running: [], ready: [], stopped: [], queued: 0, all_done: true, message: `retry 后又停下的 1 条（00）不进这次编译，没有就绪的计划可以合并`, excluded: [{ label: `00 ${autoid(0)}`, reason: `retry 后仍停下：${STOPPED}` }] }), stderr: '' },
+      complete: { status: 0, stdout: line({ actions: [], running: [], ready: [], stopped: [], queued: 0, all_done: true, message: `retry 后又停下的 1 条（00）不进这次编译，没有就绪的计划可以合并`, pending: { recompose: 0, write: 0, audit: 0 }, excluded: [{ label: `00 ${autoid(0)}`, reason: `retry 后仍停下：${STOPPED}` }] }), stderr: '' },
       empty: { status: 78, stdout: '' },
     },
     {
@@ -207,6 +222,7 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
     { argv: ['stop', '--state', 'pipeline.json', '--hub', 'https://hub.example.invalid/mcp'], cwd: dirs.stop, subcommand: 'stop', stdinValues: ['synthetic-hub-token'], complete: { status: 0, stderr: '' }, empty: { status: 78, stdout: '' } },
     // A folder that holds no compile: nothing is asked of the Hub and nothing moves.
     { argv: ['inputs', '--state', 'pipeline.json', '--open', 'open-compile.json', '--hub', 'https://hub.example.invalid/mcp'], cwd: dirs.aside, subcommand: 'inputs', stdinValues: ['synthetic-hub-token'], complete: { status: 0, stdout: line({ schema: 'compile-inputs@1', changed: [], unknown: [] }), stderr: '' }, empty: { status: 78, stdout: '' } },
+    { argv: ['finish-scope', '--state', 'pipeline.json', '--open', 'open-compile.json'], cwd: dirs.scope, subcommand: 'finish-scope', stdinValues: [], complete: { status: 0, stdout: line({ complete: false }), stderr: '' } },
     { argv: ['set-aside', '--state', 'pipeline.json', '--open', 'open-compile.json'], cwd: dirs.aside, subcommand: 'set-aside', stdinValues: [], complete: { status: 0, stdout: line({ schema: 'compile-set-aside@1', into: null, moved: [] }), stderr: '' } },
     { argv: ['answer', '--file', 'tool-answers/position', '--part', '1'], cwd: dirs.answer, subcommand: 'answer', stdinValues: [], complete: { status: 0, stdout: line(ANSWER_PART), stderr: '' } },
   ];
@@ -217,6 +233,7 @@ export async function buildLocalCliProbes(stagedCaseDir: string, workRoot: strin
   const caseCompile: Record<string, CliProbe[]> = {};
   for (const [tool, spec] of Object.entries(invocations)) caseCompile[tool] = [{ argv: spec.argv, cwd: spec.cwd ?? workRoot, subcommand: null, stdinValues: [], complete: { status: 0 } }];
   for (const form of [['--methods', 'widget-seat'], ['--block', 'CAPTURE_COMPARE']]) caseCompile['tools/contract-lookup.ts']!.push({ argv: ['--run', 'contract-run', ...form], cwd: invocations['tools/contract-lookup.ts']!.cwd ?? workRoot, subcommand: null, stdinValues: [], complete: { status: 0 } });
+  caseCompile['tools/agent-hook.ts'] = [{ argv: [], cwd: workRoot, subcommand: null, stdinValues: [], complete: { status: 0, stdout: '', stderr: '' } }];
   caseCompile['tools/pipeline.ts'] = await pipelineProbes(workRoot);
   const mergeDir = join(workRoot, 'open-merge');
   await mkdir(join(mergeDir, 'plans'), { recursive: true });

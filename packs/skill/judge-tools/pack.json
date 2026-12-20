@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "judge-tools",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "kind": "skill",
   "title": "统一判断与标定统计",
   "description": "通用模型判断接口与标定统计：对齐 hub/jev 题型与记录结构，强制未标定题型只作参考，按合成或真实记录只读计算精确率、召回率、F1 与 Cohen's κ，不代 Hub 调用模型。",
@@ -35,8 +35,8 @@
     },
     {
       "path": "functions/modules/judgment/providers.ts",
-      "sha256": "b7259310b98980bd92f2dcdda3bad488bb7148588232936f8e99717a9915073d",
-      "size": 37173
+      "sha256": "04621bae63ac0489180e077e9f98e02af2d7e36372149f11967b35776383c48d",
+      "size": 40101
     },
     {
       "path": "functions/modules/judgment/types.ts",
@@ -80,8 +80,8 @@
     },
     {
       "path": "tools/judgment.ts",
-      "sha256": "6e3db12ebd0ea8157ec4ca483cf7b1f3e3ab07a6b74375b60996ceb2d6c993df",
-      "size": 4453
+      "sha256": "2e16a010eeeb27d60c122929fa80877c683109fac1a5185a1183866410ff5b4c",
+      "size": 5098
     }
   ]
 }

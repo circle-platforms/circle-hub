@@ -106,7 +106,7 @@ describe('the case rule (unified default marked, tagged switch)', () => {
 
   it('keeps tags as written (text only) and reports tags that are not text', () => {
     const { cases, warnings } = casesIn(node('r', '根', {}, kase('c1', '用例', ['[Function', 7, null, { x: 1 }, true])));
-    // 标签只留原文里的字符串。数字、布尔、空值和对象都算不是文字，不再转成 "7" 或 "true"。
+    // A tag keeps only a string from the original. A number, a boolean, null and an object are not text, and are not turned into "7" or "true".
     assert.deepEqual(cases[0].tags, ['[Function']);
     assert.deepEqual(warnings.find((w) => w.code === 'template-gap.tag_not_text')?.data, { count: 4 });
   });

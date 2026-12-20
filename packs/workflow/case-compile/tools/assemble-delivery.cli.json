@@ -79,6 +79,14 @@
       "type": "path"
     },
     {
+      "name": "keep-input",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
+    },
+    {
       "name": "keep-booking",
       "required": false,
       "kind": "string",

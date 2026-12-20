@@ -45,6 +45,28 @@ export const foldWord = (word: string): string => word.normalize('NFC').toLowerC
 const sameWords = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((w, i) => w === b[i] || w.normalize('NFC') === b[i].normalize('NFC'));
 
+const compareSectionPath = (a: readonly string[], b: readonly string[]): number => {
+  const len = Math.min(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    if (a[i]! < b[i]!) return -1;
+    if (a[i]! > b[i]!) return 1;
+  }
+  return a.length - b.length;
+};
+
+function mergeSectionPaths(...lists: Array<readonly (readonly string[])[] | undefined>): string[][] {
+  const unique = new Map<string, string[]>();
+  for (const list of lists) {
+    if (!list) continue;
+    for (const sp of list) {
+      const norm = sp.map((s) => s.normalize('NFC'));
+      const key = JSON.stringify(norm);
+      if (!unique.has(key)) unique.set(key, norm);
+    }
+  }
+  return [...unique.values()].sort(compareSectionPath);
+}
+
 class MemoryCatalog implements CatalogView {
   readonly reference?: string;
   readonly complete: boolean;
@@ -74,8 +96,17 @@ class MemoryCatalog implements CatalogView {
       const same = node.entries.find((e) => (this.caseSensitive ? sameWords(e.words, entry.words) : true));
       if (same) {
         same.signatures.push(...entry.signatures.map((s) => ({ ...s })));
+        const sectionPaths = mergeSectionPaths(same.section_paths, entry.section_paths);
+        if (sectionPaths.length > 0) same.section_paths = sectionPaths;
       } else {
-        const copy: CatalogEntry = { ...entry, words: [...entry.words], signatures: entry.signatures.map((s) => ({ ...s })) };
+        const { section_paths: rawSectionPaths, ...rest } = entry;
+        const sectionPaths = mergeSectionPaths(rawSectionPaths);
+        const copy: CatalogEntry = {
+          ...rest,
+          words: [...entry.words],
+          signatures: entry.signatures.map((s) => ({ ...s })),
+          ...(sectionPaths.length > 0 ? { section_paths: sectionPaths } : {}),
+        };
         node.entries.push(copy);
         merged.push(copy);
       }
@@ -179,7 +210,7 @@ export interface CatalogSpec {
   root: string;
   complete?: boolean;
   caseSensitive?: boolean;
-  entries: { head: string; signatures?: (CatalogSignature['params'] | CatalogSignature)[]; reference?: string; summary?: string }[];
+  entries: { head: string; signatures?: (CatalogSignature['params'] | CatalogSignature)[]; reference?: string; summary?: string; section_paths?: string[][] }[];
 }
 
 export function buildCatalog(spec: CatalogSpec): CatalogView {
@@ -187,7 +218,7 @@ export function buildCatalog(spec: CatalogSpec): CatalogView {
     const words = e.head.split(/\s+/).filter(Boolean);
     const signatures = (e.signatures ?? []).map((s, i): CatalogSignature => (Array.isArray(s) ? { id: `${words.join(' ')}#${i + 1}`, params: s } : s));
     const reference = e.reference ?? `tree:${spec.root}/${words.map((w) => encodeURIComponent(w)).join('/')}`;
-    return { words, signatures, reference, ...(e.summary ? { summary: e.summary } : {}) };
+    return { words, signatures, reference, ...(e.summary ? { summary: e.summary } : {}), ...(e.section_paths?.length ? { section_paths: e.section_paths } : {}) };
   });
   return createCatalogView(entries, { reference: `tree:${spec.root}/`, complete: spec.complete ?? true, caseSensitive: spec.caseSensitive });
 }

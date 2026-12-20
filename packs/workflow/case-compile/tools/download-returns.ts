@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs';
 import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { culprits, executionRefusals, failed, failureLine, parseRunJobs, ranJob, syntaxRejections, unexecutedRows, unjudged, workbookAbort, type ExecutionRefusal, type ReachRow, type RowAudit, type SyntaxRejection } from '../functions/delivery.ts';
+import { culprits, executionRefusals, failed, failureLine, parseRunJobs, ranJob, settledDispatch, neverReachedBed, unexecutedRows, unjudged, workbookAbort, type ExecutionRefusal, type ReachRow, type RowAudit, type SyntaxRejection } from '../functions/delivery.ts';
 import { HubReplyError, RUN_ID, sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import {
   DEFAULT_TIMING,
@@ -25,6 +25,7 @@ import { CallFailure, failCall, isRecord, parseCliOptions } from '../functions/t
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
 import { fetchRunInputs } from '../functions/fetch-run.ts';
 import { contractFailureMarkers, passReviewInputs } from '../functions/generate-workbook.ts';
+import { hostDevices, sessionRejections } from '../functions/session-rejections.ts';
 
 function roundStatus(round: { unsent: number; ended: boolean; rows: readonly Record<string, unknown>[] }): string | null {
   if (!round.rows.length) return round.unsent ? `有 ${round.unsent} 个测试执行作业没有发到设备，不算一轮测试执行，也不返工：按 missing_facts 的原因和下一步处理` : null;
@@ -38,9 +39,17 @@ function roundStatus(round: { unsent: number; ended: boolean; rows: readonly Rec
 
 const SOURCE = /^src:([0-9a-f]{64})$/;
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/;
+const NO_HOSTS: ReadonlySet<string> = new Set();
 const json = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + '\n');
 const OPTIONS: Record<string, boolean> = { hub: true, run: true, out: true, wait: false };
-export const WAIT_MAX_SECONDS = 86_400, POLL_MS = 20_000, UNDISPATCHED_MS = 300_000;
+export const WAIT_MAX_SECONDS = 86_400, POLL_MS = 20_000, FIRST_POLL_MS = 1_000, UNDISPATCHED_MS = 300_000;
+/**
+ * How long to wait before reading the job list again when the Hub names no interval: a second, then twice the wait before, up to
+ * POLL_MS. A run that ends soon is read soon. With a flat POLL_MS each of the four waits of the story's whole flow took 20 s for a
+ * run that had ended within seven: 82 of the 264 s of that story (measured 2026-12-19). A run of minutes is read four more times
+ * in its first half minute and every POLL_MS after that, as before.
+ */
+export const pollPauseMs = (asked: number): number => Math.min(POLL_MS, FIRST_POLL_MS * 2 ** asked);
 /**
  * The mark of how an index.json is written, beside its schema. Returns are kept on disk (the history of earlier device runs) and a later
  * download reuses them; a directory whose index lacks this mark or holds another was written by an earlier version of this tool, whose rows
@@ -109,6 +118,8 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
     let pollIntervalSeconds: number | undefined = pendingRetryAfterMs !== null ? Math.ceil(pendingRetryAfterMs / 1000) : undefined;
     if (wait) {
       let zeroRetryAfterCount = 0;
+      // the reads so far that the Hub named no interval for
+      let unhinted = 0;
       let pollAttempts = 1;
       let lastPollFailure: { reason: string; status?: number; code?: string } | null = null;
       const inProgressMeta = (elapsedMs: number) => ({
@@ -119,9 +130,10 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         ...(pollIntervalSeconds !== undefined ? { poll_interval_seconds: pollIntervalSeconds } : {}),
       });
       process.stderr.write(`等待测试执行结束，最多 ${wait} 秒；结束后保存设备输出\n`);
+      // A frozen receipt can still be reconciled by the Hub. Poll this run without creating another attempt directory.
       while (
         !jobs.length ||
-        jobs.some((job) => job.ended === null) ||
+        jobs.some((job) => job.ended !== 'done' || job.frozen) ||
         (pendingRetryAfterMs !== null && jobs.every((job) => job.outcome === 'not_dispatched'))
       ) {
         const now = timing.now();
@@ -160,7 +172,9 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
           }
         } else {
           zeroRetryAfterCount = 0;
-          nextPause = Math.min(POLL_MS, remainingWait);
+          // a run that shows no job is given up at its own limit, so the pause ends there
+          const untilGivenUp = jobs.length ? remainingWait : Math.min(UNDISPATCHED_MS, wait * 1000) - (now - started);
+          nextPause = Math.min(pollPauseMs(unhinted++), remainingWait, untilGivenUp);
         }
         await timing.pause(nextPause);
         pendingRetryAfterMs = null;
@@ -194,6 +208,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
       }
     }
     if (!jobs.length) failExit('temporarily_unavailable', '尚未开始测试执行', '--run 使用已开始测试执行的编号后重试', { exitCode: SYSEXITS.EX_TEMPFAIL });
+    if (wait && !ranJob(jobs) && !neverReachedBed(args.run, jobs)) settledDispatch(args.run, jobs);
     const outputs: Array<{ name: string; bytes: Uint8Array }> = [{ name: 'jobs.json', bytes: json(listed) }];
     const withheld: string[] = [];
     const piece = async (reference: string | null | undefined, name: string): Promise<string | null> => {
@@ -210,14 +225,17 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
     let refused = 0, unexecuted = 0, unreached = 0, aborted = 0;
     // What the returns of one plan run are read with: the failure markers of its own contract, and, when its recipes can be computed,
     // the assertions of its cases for re-reading a pass. A string is the reason nothing could be read.
-    type PlanReview = { markers: string[]; assertions: Map<string, string[]> } | { markers: string[]; assertions: null; recipesFact: string };
+    type PlanReview = ReturnType<typeof passReviewInputs> | { markers: string[]; assertions: null; recipesFact: string; blocks: Set<string> };
     const reviews = new Map<string, PlanReview | string>();
     const titles = new Map<string, Map<string, string>>();
+    // The host shells the plan run's frozen profile registers: their sessions are not read for the commands a device refused with a caret.
+    const hostsOf = new Map<string, ReadonlySet<string>>();
     const reviewOf = async (planRun: string): Promise<PlanReview | string> => {
       if (!reviews.has(planRun)) {
         let plan: Awaited<ReturnType<typeof fetchRunInputs>> | undefined;
         try {
           plan = await fetchRunInputs(origin, bearer, planRun, readRetry);
+          hostsOf.set(planRun, hostDevices(plan.originals.profile));
           titles.set(planRun, new Map((Array.isArray(plan.run.items) ? plan.run.items : []).flatMap((item) => isRecord(item) && isRecord(item.fields) && typeof item.fields.autoid === 'string' && typeof item.fields.title === 'string' ? [[item.fields.autoid, item.fields.title] as const] : [])));
           reviews.set(planRun, passReviewInputs({ run: plan.run, result: plan.result, submission: plan.submission, contract: plan.originals.contract, profile: plan.originals.profile, inventory: plan.originals.inventory }));
         }
@@ -226,7 +244,13 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
           // Which commands the device refused needs only the markers of this run's own contract, a source the run bound and the Hub checked
           // by digest, and the device sessions. Only re-reading a pass needs the recipes, which another version of this tool cannot compute.
           const markers = plan === undefined ? [] : contractFailureMarkers(plan.originals.contract);
-          reviews.set(planRun, markers.length ? { markers, assertions: null, recipesFact: fact } : fact);
+          const blocks = new Set<string>();
+          if (Array.isArray(plan?.submission.items) && Array.isArray(plan?.run.items)) {
+            const ids = new Set(plan.submission.items.filter(row => Array.isArray(row.slots?.plan?.[0]?.data?.blocks) &&
+              row.slots.plan[0].data.blocks.length).map(row => row.item));
+            for (const item of plan.run.items) if (ids.has(item.id)) blocks.add(item.fields.autoid);
+          }
+          reviews.set(planRun, markers.length || blocks.size ? { markers, assertions: null, recipesFact: fact, blocks } : fact);
         }
       }
       return reviews.get(planRun)!;
@@ -257,17 +281,22 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
           if (!bytes) passReview.wordless++;
           else { passReview.read++; dropped = failureLine({ 运行日志: new TextDecoder().decode(bytes) }, review.markers, review.assertions.get(row.item) ?? []); if (dropped) passReview.downgraded++; }
         }
-        const verdict = dropped ? 'inconc' : row.verdict;
+        const unverified = row.verdict === 'pass' && review && typeof review !== 'string' &&
+          (review.blocks.has(row.item) && (!log || !review.assertions) ||
+           review.assertions !== null && (!review.assertions.has(row.item) || review.unverified.has(row.item)));
+        if (unverified && !dropped) passReview.downgraded++;
+        const verdict = dropped || unverified ? 'inconc' : row.verdict;
         const sessions: Record<string, string | null> = {};
         for (const [k, [name, reference]] of Object.entries(row.evidence?.sessions ?? {}).entries()) {
           const file = SAFE_NAME.test(name) && name !== 'log.txt' ? name : `session-${k + 1}.txt`;
           sessions[name] = await piece(reference, join(folder, 'cases', row.item, file));
         }
-        const rejected: Array<SyntaxRejection & { session: string }> = [];
+        const read: Array<{ name: string; text: string }> = [];
         for (const [name, file] of Object.entries(sessions)) {
           const bytes = file === null ? undefined : outputs.find((output) => output.name === file)?.bytes;
-          if (bytes) for (const rejection of syntaxRejections(new TextDecoder().decode(bytes))) rejected.push({ session: name, ...rejection });
+          if (bytes) read.push({ name, text: new TextDecoder().decode(bytes) });
         }
+        const rejected: Array<SyntaxRejection & { session: string }> = sessionRejections(read, hostsOf.get(job.plan_run) ?? NO_HOSTS);
         refused += rejected.length;
         const markers = review && typeof review !== 'string' ? review.markers : null;
         const failed: Array<ExecutionRefusal & { session: string }> = [];
@@ -278,12 +307,15 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         unexecuted += failed.length;
         const logBytes = log === null ? undefined : outputs.find((output) => output.name === log)?.bytes;
         built.push({
-          entry: { item: row.item, verdict, ...(row.report_check ? { report_check: row.report_check } : {}), ...(dropped ? { runner_verdict: row.verdict, pass_review: dropped } : {}), log, sessions, ...(Object.keys(sessions).length ? { syntax_rejected: rejected, ...(markers?.length ? { execution_refused: failed } : {}) } : {}) },
+          entry: { item: row.item, verdict, ...(row.report_check ? { report_check: row.report_check } : {}), ...(row.execution_contexts ? { execution_contexts:row.execution_contexts } : {}),
+            ...(row.reported_verdict !== undefined && (row.execution_contexts || row.reported_verdict !== verdict) ? {runner_verdict:row.reported_verdict} :
+              dropped || unverified ? {runner_verdict:row.verdict} : {}), ...(dropped ? { pass_review: dropped } : {}), ...(unverified ? { missing_fact: '原始期望尚未核实' } : {}), log, sessions, ...(Object.keys(sessions).length ? { syntax_rejected: rejected, ...(markers?.length ? { execution_refused: failed } : {}) } : {}) },
           reach: { item: row.item, reached: Boolean(row.evidence?.log) || Object.keys(row.evidence?.sessions ?? {}).length > 0, log: logBytes ? new TextDecoder().decode(logBytes) : null },
         });
       }
       const titleOf = (item: string) => titles.get(job.plan_run)?.get(item);
-      const stopped = unexecutedRows(job.items, built.map(({ reach }) => reach), titleOf);
+      const stopped = job.rows?.some(row => row.execution_contexts?.progress !== undefined)
+        ? new Map<string, import('../functions/delivery.ts').NotExecuted>() : unexecutedRows(job.items, built.map(({ reach }) => reach), titleOf);
       const abort = workbookAbort(stopped, titleOf);
       if (abort) aborted++;
       for (const { entry } of built) {

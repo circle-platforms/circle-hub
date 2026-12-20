@@ -1,6 +1,6 @@
 {
   "name": "circle-hub",
-  "version": "0.5.35",
+  "version": "0.5.36",
   "private": true,
   "description": "circle-hub: the team hub for Circle - task packs, verified results and a knowledge tree over standard MCP",
   "type": "module",
@@ -30,16 +30,16 @@
     "@modelcontextprotocol/sdk": "1.32.2",
     "circle-design": "https://github.com/circle-platforms/circle-design/releases/download/v0.23.0/circle-design-0.23.0.tgz",
     "exceljs": "4.4.0",
-    "fflate": "0.8.3",
+    "fflate": "0.8.4",
     "parse5": "8.1.1",
     "pg": "8.23.1",
-    "read-excel-file": "9.3.20",
+    "read-excel-file": "9.3.26",
     "saxes": "6.0.0",
     "typescript": "6.0.3",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/node": "24.19.4",
+    "@types/node": "24.19.5",
     "@types/pg": "8.23.1",
     "embedded-postgres": "18.4.0-beta.17"
   },

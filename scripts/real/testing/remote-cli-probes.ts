@@ -6,13 +6,14 @@ import { fileURLToPath } from 'node:url';
 import { knowledgeFiles } from '../../../packs/workflow/case-compile/functions/generated/skills/run-tools/hub-client/index.ts';
 import type { CliProbe } from '../verify-tool-cli.ts';
 
-export const REMOTE_CASE_COMPILE_TOOLS = ['tools/assemble-delivery.ts', 'tools/download-returns.ts', 'tools/download-run.ts', 'tools/fetch-run.ts', 'tools/submit-plans.ts'] as const;
+export const REMOTE_CASE_COMPILE_TOOLS = ['tools/assemble-delivery.ts', 'tools/assemble-scopes.ts', 'tools/download-returns.ts', 'tools/download-run.ts', 'tools/fetch-run.ts', 'tools/submit-plans.ts'] as const;
 export const REMOTE_RECOMPOSE_TOOLS = ['tools/download-run.ts', 'tools/submit-records.ts'] as const;
 const RUN = 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', PLAN = 'run_01bbbbbbbbbbbbbbbbbbbbbbbb', EMPTY = 'run_01cccccccccccccccccccccccc';
 const LATE = 'run_01dddddddddddddddddddddddd', LATE_RECOMPOSE = 'run_01eeeeeeeeeeeeeeeeeeeeeeee';
 export const EMPTY_TOKEN_STDERR = "参数无效：标准输入里没有令牌（标准输入为空，常见原因是 node 命令行与 <<'EOF' 之间多打了换行或漏了 <<'EOF'）。请把 node 命令行与 <<'EOF' 写在同一行（空格隔开，切勿在 <<'EOF' 前换行），下一行只写 %HUB_TOKEN%，再一行只写 EOF。\n";
 export const OPEN_EMPTY_STDOUT = "无法编译：创建运行工具出错：标准输入里没有令牌（标准输入为空，常见原因是 node 命令行与 <<'EOF' 之间多打了换行或漏了 <<'EOF'）\n";
 export const NO_DISPATCH_STDERR = '暂时不可用：尚未执行测试，或设备输出缺少逐条结论；--runs 请只选择已结束的测试执行。请读取原作业的进展，取得完整且未冻结的逐条结果后重试。\n';
+export const NOT_CUT_STDERR = '参数无效：opened.json 记的编译没有分成几个编译范围。只有分了编译范围的编译才做最终交付。位置：--open。\n';
 export interface RemoteCliReceipt { method: string; path: string; authorized: boolean }
 export interface RemoteCliProbes {
   caseCompile: Record<string, CliProbe[]>;
@@ -129,6 +130,7 @@ export async function buildRemoteCliProbes(stagedCaseDir: string, stagedRecompos
   return {
     caseCompile: {
       'tools/assemble-delivery.ts': probe(['--hub', origin + '/mcp', '--runs', EMPTY, '--notes', notes, '--out', join(workRoot, 'delivery'), '--open', opened], { status: 69, stdout: '', stderr: NO_DISPATCH_STDERR }),
+      'tools/assemble-scopes.ts': probe(['--hub', origin + '/mcp', '--index', 'compile-scopes/index.json', '--open', 'opened.json', '--state', 'pipeline.json', '--out', 'delivery-final'], { status: 65, stdout: '', stderr: NOT_CUT_STDERR }),
       'tools/download-returns.ts': probe(['--hub', origin + '/mcp', '--run', RUN, '--out', join(workRoot, 'returns')]),
       'tools/download-run.ts': probe(['--hub', origin + '/mcp', '--run', RUN, '--out', join(workRoot, 'compile-download')]),
       'tools/fetch-run.ts': probe(['--hub', origin + '/mcp', '--run', RUN, '--out', join(workRoot, 'fetched')]),

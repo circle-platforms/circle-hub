@@ -10,12 +10,19 @@
 // and fail until it is built. A fact the goal names is asserted by the words the goal uses.
 // Run: TZ=UTC node --test --test-concurrency=1 tests/story/step-06-connect.test.ts
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { ReadManifest } from '../../contracts/src/resources.ts';
+import { TrialRecord } from '../../hub/connectors/api.ts';
+import { signPack } from '../../hub/runs/packs/testing/builder.ts';
+import { REPOSITORY_PACKS, stagePack } from '../../hub/server/testing-real.ts';
 import type { TemporaryPostgres } from '../../hub/testing/postgres.ts';
 import { startPostgres } from '../../hub/testing/postgres.ts';
 import {
-  ACCOUNT, NAME, PASSWORD, closedOrigin, connectAgile, connectPlm, lacks, listedAsActive, openStory, plmOrigins, pressSystem, readAgile, readPlm,
-  resourceAdd, setSecrets, tableRows, type StoryHub, type SystemFormFields, type Systems,
+  ACCOUNT, LISTED_OWNER, NAME, PASSWORD, closedOrigin, connectAgile, connectPlm, lacks, listedAsActive, openStory, plmOrigins, pressSystem, readAgile,
+  readPlm, readPlmList, resourceAdd, resourceRows, setSecrets, tableRows, type StoryHub, type SystemFormFields, type Systems,
 } from './support/story-hub.ts';
 import { ENTRY_TEXT, adapterExample, below, connectAdapter, documented, installAdapter, loadHubDoc, manifestPaths, openAdapter, readThroughCircle, runDocumented, signFiles } from './support/hub-doc.ts';
 
@@ -362,4 +369,148 @@ test('S06-5 装到 Hub 上以后和已有的系统一样用（成员读）：成
   assert.notEqual(told.slot, null, '成员读不到：' + told.said);
   assert.equal(told.isError, false, told.said);
   assert.ok(told.content.includes(ENTRY_TEXT), '成员读到的原件里要有那个系统里的内容：\n' + told.content);
+});
+
+// ------------------------------------------------------------------------------------------------------------------ S06-6
+
+// S06-6, a check of a connection asks only what a read can ask. The defect list of the PLM does not page, and each of its conditions is
+// optional, but a read always gives at least one: asked with none, the real service answered with a list larger than the route allowed,
+// and the check that moves a resource to a newer version of the pack failed on it. The pack says in its declaration of the route that
+// the query has at least one member, and the Hub's checks (circle-hub resource add, the console's 尝试连接, and the check that runs when
+// a newer version of the pack is loaded) do not make up a request that the pack never makes. The next version of the pack is the
+// repository's own pack with its version raised, so the declaration tried here is the one the repository ships.
+
+/** The repository's plm pack as the next version of itself: its files copied to a scratch folder, the version raised by one, the manifest signed again. */
+async function nextPlmVersion(t: { after(fn: () => Promise<void>): void }): Promise<{ dir: string; version: string }> {
+  const scratch = await mkdtemp(join(tmpdir(), 'circle-hub-story-plm-'));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const staged = await stagePack(join(REPOSITORY_PACKS, 'system', 'plm'), scratch);
+  const [major, minor, patch] = (JSON.parse(await readFile(join(staged, 'pack.json'), 'utf8')) as { version: string }).version.split('.').map(Number);
+  const version = `${major}.${minor}.${patch + 1}`;
+  await signPack(staged, { version });
+  return { dir: staged, version };
+}
+
+/** The records the Hub keeps of its checks of a connection (one for each, 尝试读取), oldest first. */
+async function trialReports(story: StoryHub): Promise<TrialRecord[]> {
+  const found = await story.hub.records.store.find({ kind: 'action', key: 'action.kind', value: 'trial' });
+  return found.items.map((record) => TrialRecord.parse(record.body));
+}
+
+test('S06-6 连接验证不替 PLM 拟出一次没有条件的缺陷列表请求：添加、尝试连接和载入新版本时的验证都没有要整个缺陷列表，资源照常换到新版本，成员读得到', { timeout: 180_000 }, async (t) => {
+  const { story, systems } = await openStory(t, { postgres });
+  const asked = (path: string) => systems.plm.requests.filter((request) => request.method === 'GET' && request.path === path);
+
+  // 1. The administrator connects the system.
+  await connectPlm(story, systems);
+  const afterAdd = asked('/plmquery/product/all/').length;
+  assert.ok(afterAdd >= 1, '添加时 Hub 要做连接验证：向 PLM 读了产品列表');
+
+  // 2. He presses 尝试连接 on the console.
+  const tried = await pressSystem(await story.console(), 'tryConnect', plmForm(plmOrigins(systems)));
+  assert.equal(tried.status, 200);
+  const afterTry = asked('/plmquery/product/all/').length;
+  assert.ok(afterTry > afterAdd, '尝试连接要向 PLM 读产品列表');
+
+  // 3. He loads the next version of the pack: the Hub checks the connection with the addresses and keys the resource has, and moves it.
+  const next = await nextPlmVersion(t);
+  const loaded = await story.circleHub(['pack', 'publish', next.dir]);
+  assert.equal(loaded.code, 0, `载入新版本应当成功，没有资源留在旧版本上：\n${loaded.text}`);
+  assert.ok(asked('/plmquery/product/all/').length > afterTry, '换版本之前 Hub 要做连接验证：向 PLM 读产品列表');
+
+  // The three checks did not ask the system for its defect list without a condition, and each one's record says the route was not tried.
+  const everything = asked('/plmquery/bug/').filter((request) => Object.keys(request.query).length === 0);
+  assert.equal(everything.length, 0, '三次验证里 Hub 向 PLM 要了没有条件的缺陷列表，应答是整个缺陷列表');
+  const reports = await trialReports(story);
+  assert.ok(reports.length >= 3, `添加、尝试连接和换版本各留一条尝试读取的记录，实际 ${reports.length} 条`);
+  for (const report of reports) {
+    const list = report.routes.find((route) => route.route === 'bug-list');
+    assert.equal(list?.tried, false, '缺陷列表这一条路由要写成没有尝试');
+    const products = report.routes.find((route) => route.route === 'products');
+    assert.deepEqual([products?.tried, products?.ok], [true, true], '产品列表不要条件，验证用它证明登录和凭据有效');
+  }
+
+  // The resource names the new version and is in use, and a member reads through it: one defect, and the list with a condition.
+  const listing = await story.circleHub(['resource', 'list']);
+  assert.equal(resourceRows(listing).find((cells) => cells[0] === NAME.plm)?.[1], `plm@${next.version}`, '资源已经换到新版本');
+  assert.equal(listedAsActive(listing, NAME.plm), true, '换了版本的资源仍是启用的');
+  const member = await story.member('synthetic-member-a', ['source-read']);
+  const told = await readPlm(story, member);
+  assert.equal(told.isError, false, told.said);
+  const list = await readPlmList(story, member, `assignedTo=${LISTED_OWNER}`);
+  assert.equal(list.isError, false, list.said);
+  assert.deepEqual(asked('/plmquery/bug/').map((request) => request.query), [{ assignedTo: LISTED_OWNER }], '成员读缺陷列表，带着条件发出，只发一次');
+});
+
+// ------------------------------------------------------------------------------------------------------------------ S06-7
+
+// S06-7, a load does not take away what members read through. A resource names the version of the system pack it was made from. When
+// a newer version is loaded the Hub moves the resource to it after a connection check with the addresses and keys the resource has;
+// when that check cannot pass (the system does not answer at this moment, a password was changed) the resource stays where it is, and
+// until it is moved, or the version it names is withdrawn, it goes on reading through the content it was configured with (B04 R[1]).
+// On 2026-12-20 the resource that reads the PLM stayed on the version before a load, and every read through it failed until the next
+// version was loaded.
+
+/** The versions of a system pack the reads through a resource ran through, in the order the reads were made: the manifest of a read names the pack it ran in. */
+async function readThrough(story: StoryHub, resource: string): Promise<string[]> {
+  const found = await story.hub.records.store.find({ kind: 'action', key: 'connectors.resource', value: resource });
+  return found.items.map((record) => ReadManifest.parse(record.body)).map((manifest) => `${manifest.system_pack.id}@${manifest.system_pack.version}`);
+}
+
+test('S06-7 载入新版本时资源的连接验证没有通过：载入照常完成，资源仍是旧版本、仍是启用的，成员读到的和以前一样；旧版本被撤回以后读不到，原因消除后再载入，资源换到新版本，读取经新版本', { timeout: 240_000 }, async (t) => {
+  const { story, systems } = await openStory(t, { postgres });
+  const products = '/plmquery/product/all/';
+  const asked = () => systems.plm.requests.filter((request) => request.method === 'GET' && request.path === products).length;
+  const row = async () => resourceRows(await story.circleHub(['resource', 'list'])).find((cells) => cells[0] === NAME.plm);
+  await connectPlm(story, systems);
+  const resource = await story.resourceId(NAME.plm);
+  const member = await story.member('synthetic-member-a', ['source-read']);
+  const made = (await row())?.[1] ?? '';
+  assert.match(made, /^plm@/, '准备：资源是用 plm 的一个版本做的');
+  const before = await readPlm(story, member);
+  assert.equal(before.isError, false, before.said);
+
+  // 1. The system does not answer the check of the next version: the load is done, the resource is still on the version it was made from.
+  systems.unavailable.add(products);
+  const checked = asked();
+  const next = await nextPlmVersion(t);
+  const loaded = await story.circleHub(['pack', 'publish', next.dir]);
+  assert.ok(asked() > checked, '换版本之前 Hub 要做连接验证：向 PLM 读产品列表，PLM 没有答');
+  const packs = await story.circleHub(['pack', 'list']);
+  assert.ok(packs.stdout.some((line) => line.startsWith(`plm@${next.version}\t`)), `新版本已经载入：\n${packs.text}`);
+  const stayed = await row();
+  assert.equal(stayed?.[1], made, '没换成的资源仍是它原来绑定的版本');
+  assert.equal(listedAsActive(await story.circleHub(['resource', 'list']), NAME.plm), true, '仍是启用的');
+  // The load ran in a command of its own, and the server still holds its answer about the pack from the first read for 5 s. Let that lapse, as the
+  // seconds before a member's next read do: otherwise this read is served from it and never reaches the digest the resource was configured with.
+  story.later();
+  const during = await readPlm(story, member);
+  assert.equal(during.isError, false, `资源仍是启用的，成员读到的和以前一样：\n${during.said}`);
+  assert.deepEqual(await readThrough(story, resource), [made, made], '两次读取都经过资源做成时的版本');
+  assert.ok(loaded.text.includes(NAME.plm), `输出里要写明这个没换成的资源：\n${loaded.text}`);
+  assert.equal(loaded.code, 0, `资源还读得到，命令不以退出码 1 结束：\n${loaded.text}`);
+
+  // 2. The version the resource was made from is withdrawn. No command withdraws a version (there is no retire command): the decision is
+  // recorded as the acceptance tests of withdrawal record it. Reads through the resource stop, and no read goes through that version.
+  const records = story.hub.records;
+  await records.authorizations.revoke(story.admin.principal, { permission: 'publish', subject: (await records.authorizations.ownerOf('plm'))!, object: made, note: '故事测试：撤回旧版本' });
+  story.later();
+  const withdrawn = await readPlm(story, member);
+  assert.equal(withdrawn.isError, true, `旧版本撤回以后，经这个资源读不到：\n${withdrawn.said}`);
+  assert.deepEqual(await readThrough(story, resource), [made, made], '撤回以后没有再经旧版本读');
+  // The folder is loaded again while the system still does not answer: the resource is now left on a version that does not work, and the
+  // command says so by its exit code.
+  const stranded = await story.circleHub(['pack', 'publish', next.dir]);
+  assert.ok(stranded.text.includes(NAME.plm), `输出里要写明这个没换成的资源：\n${stranded.text}`);
+  assert.equal(stranded.code, 1, `资源停在读不了的版本上，发布已经完成，命令以退出码 1 结束：\n${stranded.text}`);
+
+  // 3. The system answers again and the administrator loads the same folder: the resource moves to the new version, and reads go through it.
+  systems.unavailable.delete(products);
+  const again = await story.circleHub(['pack', 'publish', next.dir]);
+  assert.equal(again.code, 0, `原因消除以后再载入应当成功，资源换到新版本：\n${again.text}`);
+  assert.equal((await row())?.[1], `plm@${next.version}`, '资源换到了新版本');
+  assert.equal(listedAsActive(await story.circleHub(['resource', 'list']), NAME.plm), true, '换了版本的资源仍是启用的');
+  const after = await readPlm(story, member);
+  assert.equal(after.isError, false, after.said);
+  assert.deepEqual(await readThrough(story, resource), [made, made, `plm@${next.version}`], '换版本以后的读取经新版本');
 });

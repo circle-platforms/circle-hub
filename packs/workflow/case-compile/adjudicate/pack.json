@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "recompose-adjudication",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "kind": "workflow",
   "title": "重组分歧裁定",
   "description": "由独立账号依据冻结原件与 Hub 记录裁定用例重组中的分歧或未知项，检查裁定结构与逐字引文，不猜测替代答案",
@@ -43,8 +43,8 @@
     },
     {
       "path": "functions/recompose-evidence.ts",
-      "sha256": "abfee84dea277d2b3c5a4b25c1984d8d0198c341ca5eb197d84a04cf15baf70d",
-      "size": 5386
+      "sha256": "717792e1228e82b7fd0bae869414df0c30815fe826a2c2eea776d6a6d821e5d9",
+      "size": 5519
     },
     {
       "path": "functions/schema.ts",

@@ -11,10 +11,10 @@ export function parseModel(bytes: Uint8Array) {
 
 async function main() {
   const { values } = parseArgs({ options: { source: { type: 'string' }, out: { type: 'string' } }, strict: true });
-  if (!values.source || !values.out) throw new Error('用法：parse-model.ts --source <source_file> --out <model_json>');
+  if (!values.source || !values.out) throw new Error('Usage: parse-model.ts --source <source_file> --out <model_json>');
   const parsed = parseModel(await readFile(values.source));
   await writeFile(values.out, JSON.stringify(parsed), { flag: 'wx', mode: 0o600 });
-  console.log(`已解析 ${parsed.model.nodes.length} 个节点；原件摘要 ${parsed.source_sha256}`);
+  console.log(`Parsed ${parsed.model.nodes.length} nodes; source_sha256: ${parsed.source_sha256}`);
 }
 
-if (import.meta.main) main().catch(() => { console.error('脑图解析未完成；检查原件和本地文件后重试'); process.exitCode = 1; });
+if (import.meta.main) main().catch((error) => { console.error(`Mindmap parsing failed: ${error instanceof Error ? error.message : String(error)}. Next: check the source file and output path and retry.`); process.exitCode = 1; });

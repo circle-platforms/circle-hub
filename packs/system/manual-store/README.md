@@ -5,7 +5,7 @@ documents; reads only.
 
 | Read | Gives |
 | --- | --- |
-| `manual:file:<path>` | one file by its path below the base |
+| `manual:file:<path>` | one file by its path below the base; with `settings.folders` (directories below the base) a path outside them is refused before any request |
 | `manual:cli:<line>`, `manual:app:<line>` | the CLI or application manual of a version line: the subfolder of `settings.cli_folder` (default `cli`) or `settings.app_folder` (`app`) whose name ends in the line's numbers (`rel_x_10_7_1` is line 10.7.1), file `settings.cli_file` (`cli_cn/cli_cn.md`) or `settings.app_file`; content `text/markdown` without NUL bytes (the original keeps them), meta `{title, line, folder, nul_removed}`. The key may also be a longer version or a name ending in one (a build): the store keeps one manual per line, so it is read under the nearest line it begins with that has a subfolder (`x-10.7.1.433` under 10.7.1, else 10.7); the note says which line was read and meta carries `asked` |
 | `manual:spec-search:<terms joined by +>` | `settings.spec_folders` (default `["spec"]`) listed once each with PROPFIND Depth 1, and the members listed in name order: keyword retrieval is retired (owner ruling U19/U20, 2026-10-24), so no file name is scored, no file is chosen by a term and none is read here; the terms are disclosed as unused (`meta.terms`, `meta.terms_used: false`, `meta.selection: "retired"`). The derived content (Markdown) names the members, the missing fact (which source this run is about) and the next step (`manual:file:<path>` declared by the author, or a candidate a model proposes with a verbatim quote the Hub verifies). A folder whose listing did not arrive makes the read incomplete |
 | `manual:qa-search:<terms joined by +>` | the same listing over the test strategy documents (`settings.qa_folder`, default `qa`); the workflows bind it with role hint (evidence group d) |
@@ -18,7 +18,7 @@ entry therefore never fails the whole read (the connectors refuse
 an off-origin link with `ORIGIN_REFUSED`, which ends a read).
 
 Profile: role `manual-store`, auth `none`, routes `list` (`PROPFIND /{dir*}/` with `Depth: 1`, xml@1) and `file`
-(`GET /{path*}`, text up to 32 MiB); no write route. No product name is written in the pack: folder and file names come
+(`GET /{path*}`, text up to 128 MiB); no write route. No product name is written in the pack: folder and file names come
 from the resource settings. The synthetic store in `tests/fixtures/manual-store` holds an invented feature whose two spec
 files the fixtures name (`SPEC_SEARCH_FILES`) so a test can assert that a listing holds them and the distractors that share
 some of their terms alike: the terms decide nothing.

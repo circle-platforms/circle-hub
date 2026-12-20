@@ -14,7 +14,7 @@ import {KnowledgeStructureSchema,FeedingRetractionSchema,type FeedingRetraction,
 import type {FeedingQuote as QuoteEvidence} from '../../contracts/generated/shared-interfaces.ts';
 import {parseReference,parserKey,parseDocument,quoteMatches,recognizeAsync,sliceUtf8,type ParsedDocument} from '../refs/api.ts';
 import {parseExternal} from '../connectors/api.ts';
-import {SOURCE_ABSENCE_GENERATOR,SOURCE_PENDING_REVIEW_GENERATOR,canonicalize,disclosedExistence,sha256Hex,scanContent,type IndexedRecord,type Principal,type RecordKind,type Transaction,type StoredRecord,type SourceArtifact} from '../records/api.ts';
+import {SOURCE_ABSENCE_GENERATOR,SOURCE_PENDING_REVIEW_GENERATOR,canonicalize,disclosedExistence,sha256Hex,scanContent,withRequestPermissions,type IndexedRecord,type Principal,type RecordKind,type Transaction,type StoredRecord,type SourceArtifact} from '../records/api.ts';
 import type {ActionResult,BindingStatus} from '../../contracts/generated/vocabulary.ts';
 import {callPackFunction,callPackFunctionBatch} from '../rules/api.ts';
 import {background} from '../telemetry/api.ts';
@@ -36,7 +36,7 @@ const BATCH=1000;
 const RUN_RECORD_ID=/^run_[0-9a-hjkmnp-tv-z]{26}$/;
 
 /**
- * One permission evaluation over many feeding records: a frozen cut, a node page or a run's usages. Every check of
+ * One permission evaluation over many feeding records: a cut, a node page or a run's usages. Every check of
  * recordVisible, the binding proofs and the usage runs is still made per record; only the reads are grouped and the decisions
  * that do not depend on the record (the account, a product, a capture's read tier, a run's visibility) are made once. A
  * session never outlives the call that opened it, so each request still decides on the permissions it captured at its start.
@@ -695,7 +695,7 @@ export class FeedingLayer {
   return groups;
  }
  /**
-  * Frozen cuts batch immutable index facts but still check every record's present-day read permission: one by one, or with a
+  * Cuts batch immutable index facts but still check every record's present-day read permission: one by one, or with a
   * session as one grouped evaluation (recordsVisible) with the same answer per record.
   */
  private async frozenEntries(principal:Principal,product:string,through:number,select?:(body:Record<string,any>)=>boolean,session?:Visibility,nodes?:{root:string;paths:readonly string[]}):Promise<FeedingView[]>{
@@ -937,7 +937,16 @@ export class FeedingLayer {
  async admit(principal:Principal,payload:readonly unknown[],scope:FeedingScope&{classifications?:readonly string[]}):Promise<string[]>{const bodies:Record<string,any>[]=[];for(const raw of payload)bodies.push(await this.prepare(principal,raw,scope));const plans:AppendPlan[]=[];for(const body of bodies)plans.push(await this.planAppend(principal,body,scope));return this.context.records.store.withTransaction(async tx=>{const refs=[];for(const [index,body] of bodies.entries())refs.push(await this.appendPrepared(principal,body,plans[index]!,scope,'client-declared-model',tx));return refs;});}
  async frozenOffset(run:string):Promise<number|null>{const row=(await this.context.records.store.find<FeedingOffset>({key:'knowledge.feeding.offset',value:run,kind:'claim',limit:1})).items[0];return row?.body.offset??null;}
  async cut(product:string,offset:number|null,principal?:Principal):Promise<FeedingCut|null>{
-  if(!principal)return null;const ceiling=offset??Number.MAX_SAFE_INTEGER,batched=offset!==null&&Boolean(this.context.records.store.findIndexed),session=batched?this.visibility(principal):undefined,entries=batched?await this.frozenEntries(principal,product,ceiling,undefined,session):await this.entries(principal,product,ceiling);
+  if(!principal)return null;
+  const {store,artifacts}=this.context.records;
+  if(!store.findIndexed||offset===null&&!artifacts.capturePermissionSnapshot)return this.readCut(product,offset,principal);
+  const grouped=()=>this.readCut(product,offset,principal,this.visibility(principal));
+  // A live view exported by the CLI has no enclosing tool call to capture this reader's permissions.
+  return offset===null?withRequestPermissions(artifacts,principal,grouped):grouped();
+ }
+ private async readCut(product:string,offset:number|null,principal:Principal,session?:Visibility):Promise<FeedingCut|null>{
+  const ceiling=offset??Number.MAX_SAFE_INTEGER;
+  const entries=session?await this.frozenEntries(principal,product,ceiling,undefined,session):await this.entries(principal,product,ceiling);
   const objects=new Map<string,KnowledgeStructureObject>(),casesByRoot:NonNullable<FeedingCut['casesByRoot']>=new Map(),builds:NonNullable<FeedingCut['builds']>=[],bindings=new Map<string,VersionBinding[]>(),retracted=new Set<string>(),contradicted=new Set<string>(),usages:FeedingUsage[]=[];
   for(const entry of entries){if(entry.validity==='invalid'){retracted.add(entry.body.object);continue;}const old=objects.get(entry.body.object);const relations=[...old?.relations??[],...entry.body.relations??[]];objects.set(entry.body.object,{...old,...entry.body,relations} as KnowledgeStructureObject);if(entry.body.schema==='fed-case@1'&&(entry.body.root===null||typeof entry.body.root==='string')&&entry.claim.warrant.producer==='function'){const cases=casesByRoot.get(entry.body.root)??new Map(),sources=cases.get(entry.body.object)??new Map();const source=object(entry.body.source)?entry.body.source:{},key=canonicalize({source,node:entry.body.node_key??source.element??null,external:entry.claim.statement.data?.external??null});sources.set(key,{body:entry.body,record:entry.record,position:entry.offset});cases.set(entry.body.object,sources);casesByRoot.set(entry.body.root,cases);}
    if(entry.body.schema==='fed-build@1'&&Array.isArray(entry.body.fixed_bugs)&&entry.body.fixed_bugs.length&&entry.claim.warrant.producer==='function'){const external=entry.claim.statement.data?.external;builds.push({body:entry.body as KnowledgeStructureObject,record:entry.record,position:entry.offset,external:typeof external==='string'?external:null});}}

@@ -54,6 +54,13 @@ test('a history file the previous version wrote is named as one', async t => {
   t.after(() => rm(directory, { recursive: true, force: true }));
   await writeFile(join(directory, 'history.json'), JSON.stringify(older));
   const prior = await loadPriorDeviceHistory(directory, '1001', directory);
-  assert.match(JSON.stringify(prior), /history\.json 是升级前的包写的/);
-  assert.match(JSON.stringify(prior), /download-run 重新取历次测试执行的回传/);
+  assert.equal(prior.status, 'unavailable_from_hub');
+  assert.deepEqual(prior.entries, []);
+  assert.ok(prior.unavailable_reason?.includes('history.json') && prior.unavailable_reason.includes('download-run'), 'it names the file and the tool that fetches it again');
+  const unreadable = await mkdtemp(join(tmpdir(), 'unreadable-history-'));
+  t.after(() => rm(unreadable, { recursive: true, force: true }));
+  await writeFile(join(unreadable, 'history.json'), JSON.stringify({ schema: 'something-else' }));
+  const other = await loadPriorDeviceHistory(unreadable, '1001', unreadable);
+  assert.equal(other.status, 'unavailable_from_hub');
+  assert.notEqual(other.unavailable_reason, prior.unavailable_reason, 'a file an older pack wrote is told apart from one that cannot be read at all');
 });

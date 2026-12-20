@@ -12,6 +12,9 @@ import { ITEM, casesBytes, consumePack, consumeSubmission, stagePack, stageSubmi
 import { writePack } from '../../hub/runs/engine/testing/packs.ts';
 import { createTestHub, type TestHub, type TestUser } from '../../hub/server/testing-real.ts';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
+import { getRunExport } from '../../packs/workflow/case-compile/functions/fetch-run.ts';
+import { MAX_BYTES } from '../../packs/workflow/case-compile/functions/hub-retry.ts';
+import { CallFailure } from '../../packs/workflow/case-compile/functions/text.ts';
 import { checkAnswer, connect, type McpClient } from './support/mcp.ts';
 import { itemStatusesOf } from '../../contracts/src/tools.ts';
 import type { ToolCallResult } from '../../hub/server/testing-real.ts';
@@ -127,4 +130,131 @@ test('a consumer run binds a stage run after the start and follows its accepted 
   await hub.hub.runs.maintain();
   await hub.hub.runs.maintain({ incremental: true });
   assert.equal(await hub.records.store.watermark!(), written);
+});
+
+test('new late input takes precedence over a pending receipt after a disconnect', { skip }, async () => {
+  const cases = await client.upload(casesBytes(), 'synthetic-cases.json');
+  const stage = await client.call('start_run', { pack: 'toy-stage', inputs: { cases: { reference: cases } } });
+  const stageRun = stage.out.run!.run;
+  const consume = await client.call('start_run', { pack: 'toy-consume', inputs: { cases: { reference: cases }, stage: { run: stageRun } } });
+  const run = consume.out.run!.run, args = consumeSubmission(run);
+  const first = await client.call('submit_result', stageSubmission(stageRun, [ITEM.one]));
+  const lost = await hub.hub.runs.submitResult(writer.principal, args, {
+    traceId: '1'.repeat(32), sessionId: 'sess-late-62', signal: AbortSignal.abort(),
+  });
+  assert.equal(lost.result?.locks.late?.inputs[0].reference, first.out.record);
+  assert.equal(plan(lost.result!, ITEM.two).status, 'pending');
+  const second = await client.call('submit_result', stageSubmission(stageRun, [ITEM.one, ITEM.two]));
+  const recovered = await client.call('submit_result', args);
+  assert.notEqual(second.out.record, first.out.record);
+  assert.equal(recovered.out.result?.locks.late?.inputs[0].reference, second.out.record);
+  assert.equal(plan(recovered.out.result!, ITEM.two).status, 'satisfied');
+  assert.equal(recovered.out.result?.rounds.used, 0);
+});
+
+test('a run export above one reply is read in ranges bound to one result and is never joined from two results', { skip, timeout: 180_000 }, async () => {
+  const cases = await client.upload(casesBytes(), 'synthetic-cases.json');
+  const started = await client.call('start_run', { pack: 'toy-stage', inputs: { cases: { reference: cases } } });
+  const run = started.out.run!.run, url = `${hub.url}/run-export/${run}`;
+  const first = stageSubmission(run, [ITEM.one, ITEM.two]);
+  // The submission and the validation result both hold the text: each fits in a record, the export of both is above 16 MiB.
+  first.items[0].slots.record[0].text = '文'.repeat(4 * 1024 * 1024);
+  const submitted = await hub.hub.runs.submitResult(writer.principal, first, { traceId: '2'.repeat(32), sessionId: 'sess-late-62' });
+  assert.equal(submitted.acceptance, 'accepted', JSON.stringify(submitted.errors));
+  const get = (token: string, extra: Record<string, string> = {}, method = 'GET') => fetch(url, { method, headers: { authorization: `Bearer ${token}`, ...extra } });
+  // The result of the last run-export request of this run in the Hub's call log: the registered field, never the note.
+  const logged = async () => (await hub.records.callLog.query(hub.admin.principal, { runId: run, tool: 'run-export', limit: 1, newestFirst: true })).items[0].call_result;
+  const whole = await get(writer.token);
+  assert.equal(whole.status, 200);
+  assert.equal(await logged(), 'ok');
+  const original = Buffer.from(await whole.arrayBuffer());
+  assert.ok(original.length > MAX_BYTES);
+  const hash = createHash('sha256').update(original).digest('hex');
+
+  // The reader that every caller of the whole export goes through: two pieces, each after the first bound to the ETag of the first.
+  // What the fetch passed in sees is recorded and judged outside: an exception thrown inside it would be read as a failed request.
+  const seen: Array<{ status: number; cache: string | null; etag: string | null; ifMatch: string | null; range: string | null }> = [];
+  const read = await getRunExport(hub.url, writer.token, run, { fetch: async (address, init) => {
+    const response = await fetch(address, init);
+    seen.push({ status: response.status, cache: response.headers.get('cache-control'), etag: response.headers.get('etag'), ifMatch: new Headers(init?.headers).get('if-match'), range: response.headers.get('content-range') });
+    return response;
+  } });
+  assert.deepEqual(seen, [
+    { status: 206, cache: 'no-store', etag: `"${hash}"`, ifMatch: null, range: `bytes 0-${MAX_BYTES - 1}/${original.length}` },
+    { status: 206, cache: 'no-store', etag: `"${hash}"`, ifMatch: `"${hash}"`, range: `bytes ${MAX_BYTES}-${original.length - 1}/${original.length}` },
+  ]);
+  assert.ok(original.equals(read));
+  assert.equal(await logged(), 'ok', 'a piece is a successful read');
+
+  // A Hub that does not know ranges answers the whole export with 200: it is read whole, above the 16 MiB of one reply.
+  assert.ok(original.equals(await getRunExport(hub.url, writer.token, run, { fetch: () => get(writer.token) })));
+  // Every header of a piece is needed to check it.
+  for (const header of ['content-range', 'content-digest', 'repr-digest', 'etag']) {
+    await assert.rejects(getRunExport(hub.url, writer.token, run, { fetch: async (address, init) => {
+      const reply = await fetch(address, init);
+      const headers = new Headers(reply.headers);
+      headers.delete(header);
+      return new Response(reply.body, { status: reply.status, headers });
+    } }), CallFailure, header);
+  }
+
+  // A range is for the reader of the run, and only the complete export answers it.
+  const more = { range: `bytes=${MAX_BYTES}-`, 'if-match': `"${hash}"` };
+  const outsider = await hub.createUser('无关用户');
+  const refused = await get(outsider.token, more);
+  assert.equal(refused.status, 404);
+  assert.equal(refused.headers.get('content-range'), null);
+  assert.equal(refused.headers.get('etag'), null);
+  assert.equal(await logged(), 'error');
+  const head = await get(writer.token, { range: 'bytes=0-9' }, 'HEAD');
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get('content-range'), null);
+  const record = await fetch(`${url}/run`, { headers: { authorization: `Bearer ${writer.token}`, range: 'bytes=0-9' } });
+  assert.equal(record.status, 200);
+  assert.equal(record.headers.get('content-range'), null);
+  const bare = await client.call('start_run', { pack: 'toy-stage', inputs: { cases: { reference: cases } } });
+  const unanswered = await fetch(`${hub.url}/run-export/${bare.out.run!.run}`, { headers: { authorization: `Bearer ${writer.token}`, range: 'bytes=0-9' } });
+  assert.equal(unanswered.status, 409);
+  assert.equal(unanswered.headers.get('content-range'), null);
+
+  // A Hub that did not judge If-Match could answer the second piece from another export: the reader checks the ETag of each piece itself.
+  const answered: Array<{ status: number; etag: string | null }> = [];
+  let replaced: string | undefined;
+  await assert.rejects(getRunExport(hub.url, writer.token, run, { fetch: async (address, init) => {
+    const headers = new Headers(init?.headers);
+    if (answered.length === 1) {
+      const other = stageSubmission(run, [ITEM.one, ITEM.two]);
+      other.items[0].slots.record[0].text = '字'.repeat(4 * 1024 * 1024 + 7);
+      replaced = (await hub.hub.runs.submitResult(writer.principal, other, { traceId: '3'.repeat(32), sessionId: 'sess-late-62' })).acceptance;
+      headers.delete('if-match');
+    }
+    const response = await fetch(address, { ...init, headers });
+    answered.push({ status: response.status, etag: response.headers.get('etag') });
+    return response;
+  } }), CallFailure);
+  assert.equal(replaced, 'accepted');
+  assert.deepEqual(answered.map((row) => row.status), [206, 206]);
+  assert.notEqual(answered[1].etag, answered[0].etag);
+
+  // A result accepted between two pieces: the second request still holds the ETag of the first piece, the Hub answers 412 and the read refuses.
+  const between: Array<{ range: string | null; status: number }> = [];
+  let changed: string | undefined;
+  await assert.rejects(getRunExport(hub.url, writer.token, run, { fetch: async (address, init) => {
+    if (between.length === 1) changed = (await client.call('submit_result', stageSubmission(run, [ITEM.one, ITEM.two], '新的重组记录'))).out.acceptance;
+    const response = await fetch(address, init);
+    between.push({ range: new Headers(init?.headers).get('range'), status: response.status });
+    return response;
+  } }), CallFailure);
+  assert.equal(changed, 'accepted');
+  assert.deepEqual(between, [{ range: `bytes=0-${MAX_BYTES - 1}`, status: 206 }, { range: `bytes=${MAX_BYTES}-${2 * MAX_BYTES - 1}`, status: 412 }], 'no third request and no splice');
+  assert.equal(await logged(), 'error');
+  assert.equal((await get(writer.token, more)).status, 412);
+  // The new export is shorter than the start of the old second piece.
+  const past = await get(writer.token, { range: more.range });
+  assert.equal(past.status, 416);
+  assert.match(past.headers.get('content-range') ?? '', /^bytes \*\/\d+$/);
+  assert.equal(await logged(), 'error');
+  const now = Buffer.from(await (await get(writer.token)).arrayBuffer());
+  assert.ok(now.length < MAX_BYTES);
+  assert.ok(now.equals(await getRunExport(hub.url, writer.token, run)), 'the new export is one piece');
 });

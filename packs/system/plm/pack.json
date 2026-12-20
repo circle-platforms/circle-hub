@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "plm",
-  "version": "1.3.13",
+  "version": "1.3.14",
   "kind": "system",
   "title": "PLM 查询服务（系统包）",
   "description": "PLM 查询服务的只读系统包：缺陷、需求、产品和构建；读路由逐条列出，没有写路由",
@@ -13,8 +13,8 @@
     },
     {
       "path": "system.json",
-      "sha256": "2039506b28e2d72d9a0a71abf3f4387c4f0479c80b0acc1c9fd005157cade5d1",
-      "size": 11880
+      "sha256": "c16873e09ab174f020c5481c8171a459683968f179598759c20e991935dac6e0",
+      "size": 11908
     }
   ]
 }

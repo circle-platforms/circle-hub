@@ -12,15 +12,62 @@
 // and an audit that finds every step kept: it says nothing of what a model writes or of the gates that judge it.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { activeScope, type Schedule } from '../../../packs/workflow/case-compile/functions/compile-schedule.ts';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync, appendFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { sha256Hex } from '../../../hub/records/api.ts';
 import { goodData } from '../../../packs/workflow/case-compile/functions/test-support.ts';
 import { attachRecompositionFields } from '../../../packs/workflow/case-compile/testing/recompose-hub-helper.ts';
-import { GOOD_EXPECTED, GOOD_STEP, mindmapOf, type CaseSpec, type CompileBed } from './compile.ts';
+import { GOOD_EXPECTED, GOOD_STEP, mindmapOf, waitUntil, type CaseSpec, type CompileBed, type Submission } from './compile.ts';
 
 /** A case that the devices fail: the one at `at` (from 0) of batch `batch` (from 1), in its first `rounds` device rounds of this launch. */
-export interface DeviceFailure { batch: number; at: number; rounds: number }
+export interface CasePlace { scope?: number; batch: number; at: number }
+export interface DeviceFailure extends CasePlace {
+  rounds: number;
+  /** A recorded CLI syntax rejection. The next writer changes the method, optionally repeating the rejected call once first. */
+  rejected?: 'change_call' | 'repeat_then_change';
+}
+type AgentStage = 'recompose' | 'write' | 'audit' | 'analysis';
+const AGENT_STAGES: Record<string, AgentStage> = { '重组': 'recompose', '编写': 'write', '审计': 'audit', '失败分析': 'analysis' };
+export interface AgentFailure extends CasePlace {
+  stage: AgentStage;
+  kind: 'none' | 'duration' | 'rejected';
+  times?: number;
+  /** Wait for another subagent's result to have been recorded by the pipeline before ending. */
+  afterHandback?: string;
+}
+export interface FlowOptions {
+  cases: CaseSpec[];
+  only?: string[];
+  folder?: string;
+  booking?: string;
+  keepBooking?: boolean;
+  judge?: 'plumb' | 'model';
+  plumb?: { url?: string; key?: string };
+  /** Omit to exercise the client's default. Legacy batch stories name their own width. */
+  width?: number;
+  fail?: DeviceFailure[];
+  skip?: { cases: string[]; reason: string; afterDeviceFailure?: boolean };
+  weight?: { record?: number; plan?: number };
+  slip?: CasePlace & { times: number };
+  revision?: { batch: number };
+  unsupported?: CasePlace[];
+  ends?: AgentFailure[];
+  /** A time-limited agent is stopped by Circle at its maxDurationMs; tests supply this parameter. */
+  agentTimeoutSeconds?: number;
+  retryModels?: string[];
+  /** A workflow restart requested by the program uses the same arguments, unedited. */
+  resumeArgs?: Record<string, unknown>;
+  /** Refuse a real command before it runs in this scope, as when a client loses its connection. */
+  interrupt?: { scope: number; tool: string; command?: string; afterDeviceSubmission?: boolean };
+  /** Circle rejects every attempt to dispatch this type before an agent starts. */
+  missingAgentType?: string;
+  /** Let these running agents finish only after the pipeline has recorded an agent end. */
+  hold?: { agents: string[]; untilRecordedEnd: string };
+  /** An explicit stop by the user. */
+  stop?: boolean;
+}
 export interface FlowRun {
   /** The member's work folder. */
   folder: string;
@@ -32,6 +79,15 @@ export interface FlowRun {
   commands: Array<{ label: string; code: number }>;
   /** The label of every subagent the workflow started. */
   agents: string[];
+  /** What the workflow handed the agent interface and in which order those agents ended. */
+  agentCalls: Array<{ label: string; model?: string; maxDurationMs?: number }>;
+  agentEnds: string[];
+  /** The gateway's exact submissions in this launch (the original file bytes). */
+  sent: Submission[];
+  args: Record<string, unknown>;
+  schedule?: Schedule;
+  /** By stage, the number of subagents the workflow last said the stage will run (`phase(title, { total })`). */
+  totals: Record<string, number>;
   /** The number of cases in each submission the devices got during this launch, in order. */
   submissions: number[];
   /** The original cases the devices failed during this launch. */
@@ -44,6 +100,14 @@ export interface FlowRun {
   cited: string[];
 }
 
+/**
+ * Every command of the flow starts a Node process, most of them one that starts others, and each loads the pack's tools afresh: the
+ * story's whole flow runs 148 commands. Node's compile cache keeps what it made of a module for the next process (215 ms for a start
+ * without it, 133 ms with it, measured 2026-12-19). One folder for every story of the machine: a module is cached by its content.
+ */
+const COMPILE_CACHE = process.env.NODE_COMPILE_CACHE ?? join(tmpdir(), 'circle-hub-story-compile-cache');
+/** `STORY_TIMINGS=<file>`: one JSON line per command of the flow (its label, its tool, its milliseconds) and one for the flow, to see where a slow story spends its time. */
+const TIMINGS = process.env.STORY_TIMINGS;
 const SAID = (id: string): string => 'synthetic interval was not applied on pool-a ' + id;
 /** What the client hands a workflow of a command's output: its first 80,000 bytes, then a line that says where the rest is (Circle 1.22.0). */
 const HANDED_BACK = 80_000;
@@ -84,31 +148,39 @@ const heavy = (bytes = 0): string => '；核对预期输出'.repeat(Math.ceil(by
  * Launches the workflow once in a member's work folder, as the member's client does, and gives what it returned. `only` names
  * the cases of the mind map to compile (a scope file, as the main session writes one); without it the launch asks for all of them.
  * `folder` is a folder an earlier launch worked in, `booking` the booking a compile still under way holds, `skip` the cases whose writer
- * declares them skipped and the reason it gives, `weight` the bytes of text every recomposition record and every plan carries on top of the
+ * declares them skipped and the reason it gives (only after a device failure when afterDeviceFailure is set),
+ * `keepBooking` keeps this booking through delivery, `weight` the bytes of text every recomposition record and every plan carries on top of the
  * standard one (the scripted ones are a few hundred bytes; those of a real mind map are tens of kilobytes each), `slip` the case (named like a
  * device failure) whose failure analyst ends without handing its conclusion back, the first `times` times it is asked in this launch (the client then fails that call),
  * `revision` the batch at whose first recomposition the product's command tree gets a newer revision and the Hub reads it (the runs of the batches before it are
- * open by then, those of this batch are not).
+ * open by then, those of this batch are not), `unsupported` the cases (named like a device failure) the specification says are unsupported: their recomposition record says so
+ * in the registered field, the devices refuse them in every round, and the failure analysis hands back that the target refuses (target_side) with the line the device said.
  */
-export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec[]; only?: string[]; folder?: string; booking?: string; fail?: DeviceFailure[]; skip?: { cases: string[]; reason: string }; weight?: { record?: number; plan?: number }; slip?: { batch: number; at: number; times: number }; revision?: { batch: number } }): Promise<FlowRun> {
+export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Promise<FlowRun> {
   const folder = options.folder ?? mkdtempSync(join(bed.scratch, 'flow-'));
   const skill = join(bed.scratch, 'case-compile'), commandTools = join(bed.scratch, 'command-tools');
   // the member's machine has the skills side by side; the bed stages the workflow and its recompose pack, the command skill comes from the repository
   if (!existsSync(commandTools)) cpSync(join(import.meta.dirname, '..', '..', '..', 'packs', 'skill', 'command-tools'), commandTools, { recursive: true });
+  const reader = join(bed.scratch, 'mindmap-format');
+  if (!existsSync(reader)) cpSync(join(import.meta.dirname, '..', '..', '..', 'packs', 'skill', 'mindmap-format'), reader, { recursive: true });
   const original = mindmapOf(options.cases), token = bed.member.token, hubUrl = bed.world.hub.mcpUrl;
   // the member's words, kept as the main session keeps them: a later launch in the same folder adds its words below the earlier ones
   const words = options.only ? `把这份合成脑图里的这 ${options.only.length} 条用例编成自动化用例并上机验证：${options.only.join('、')}` : '把这份合成脑图的全部用例编成自动化用例并上机验证。';
   const card = join(folder, 'scope.md');
-  writeFileSync(card, (existsSync(card) ? readFileSync(card, 'utf8') : '# 使用者原话，由主会话记录\n') + '\n' + words + '\n');
-  const scopeFile = options.only ? `scope-${readdirSync(folder).filter((name) => /^scope-\d+\.json$/.test(name)).length + 1}.json` : undefined;
+  if (!options.resumeArgs) writeFileSync(card, (existsSync(card) ? readFileSync(card, 'utf8') : '# 使用者原话，由主会话记录\n') + '\n' + words + '\n');
+  const scopeFile = !options.resumeArgs && options.only ? `scope-${readdirSync(folder).filter((name) => /^scope-\d+\.json$/.test(name)).length + 1}.json` : undefined;
   if (scopeFile) writeFileSync(join(folder, scopeFile), JSON.stringify({ words, cases: options.only }));
-  const subject = await (await bed.connect(bed.member)).upload(original, 'synthetic-cases.json');
+  const subject = options.resumeArgs ? String(options.resumeArgs.subject) : await (await bed.connect(bed.member)).upload(original, 'synthetic-cases.json');
   // a launch that goes on with a compile still under way gives the booking that compile holds
-  const booking = options.booking ?? await (async () => { const booked = await bed.book(); assert.equal(booked.answer.isError, false, '预订：' + booked.answer.text); return booked.run; })();
+  const booking = (options.resumeArgs ? String(options.resumeArgs.booking) : options.booking) ?? await (async () => { const booked = await bed.book(); assert.equal(booked.answer.isError, false, '预订：' + booked.answer.text); return booked.run; })();
 
   // The devices: a case named to fail does so each time it is sent, for its first rounds of this launch; the batches are known once the compile is open.
   const sentBefore = bed.gateway.submissions.length, sent = () => bed.gateway.submissions.slice(sentBefore);
   const failing = new Map<string, number>(), failed = new Set<string>();
+  const indexFile = join(folder, 'compile-scopes', 'index.json');
+  const schedule = (): Schedule | undefined => existsSync(indexFile) ? json(indexFile) : undefined;
+  const currentScope = (): number => { const index = schedule(); return index ? activeScope(index).number : 1; };
+  const scopeFolder = (scope: number) => scope === 1 ? folder : join(folder, 'compile-scopes', String(scope));
   class ByRound extends Map<string, 'good' | 'bad'> {
     override get(id: string): 'good' | 'bad' | undefined {
       const rounds = failing.get(id);
@@ -119,12 +191,33 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
     }
   }
   bed.gateway.behaviour.verdict = new ByRound();
+  const idOf = (place: CasePlace): string | undefined => {
+    const path = join(scopeFolder(place.scope ?? 1), 'open-compile.json');
+    if (!existsSync(path)) return undefined;
+    const batches = json(path).batches as Array<{ batch: number; cases: string[] }> | undefined;
+    if (!Array.isArray(batches)) return undefined;
+    const id = batches.find((batch) => batch.batch === place.batch)?.cases[place.at];
+    assert.ok(id, 'case position in the story: ' + JSON.stringify(place));
+    return id;
+  };
+  /** The cases the specification says are unsupported: the devices refuse them in every round. */
+  const refusedByDevice = (): Set<string> => new Set((options.unsupported ?? []).flatMap(place => idOf(place) ?? []));
   const chooseFailing = (): void => {
-    if (failing.size || !options.fail?.length || !existsSync(join(folder, 'open-compile.json'))) return;
-    const batches = json(join(folder, 'open-compile.json')).batches as Array<{ batch: number; cases: string[] }> | undefined;
-    if (!Array.isArray(batches)) return;
-    const chosen = options.fail.map((one) => { const id = batches.find((b) => b.batch === one.batch)?.cases[one.at]; assert.ok(id, `第 ${one.batch} 批没有第 ${one.at} 条用例`); return [id, one.rounds] as const; });
-    for (const [id, rounds] of chosen) { failing.set(id, rounds); bed.gateway.behaviour.log.set(id, SAID(id)); }
+    // Each new scope has its own open record. Resolve its positions only when that record exists.
+    for (const place of options.fail ?? []) {
+      const id = idOf(place);
+      if (id) {
+        failing.set(id, place.rounds);
+        bed.gateway.behaviour.log.set(id, SAID(id));
+        if (place.rejected !== undefined) {
+          const command = options.cases.find(one => one.autoid === id)?.step ?? GOOD_STEP;
+          // A prompt, echoed command and caret under the last token are the recorded device shape of M8.
+          const session = ['DEMO(config)#' + command, command, ' '.repeat(command.lastIndexOf(' ') + 1) + '^', 'DEMO(config)#'].join('\n');
+          (bed.gateway.behaviour.sessions ??= new Map()).set(id, { 'dut0.txt': session });
+        }
+      }
+    }
+    for (const id of refusedByDevice()) { failing.set(id, Number.MAX_SAFE_INTEGER); bed.gateway.behaviour.log.set(id, SAID(id)); }
   };
 
   // What a stand-in throws is this story's own failure. The workflow would report it as a tool or a subagent that did not run, so the
@@ -134,14 +227,40 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
   const slipped = new Map<string, number>();
 
   const commands: FlowRun['commands'] = [], agents: string[] = [], cited = new Set<string>();
+  const agentCalls: FlowRun['agentCalls'] = [], agentEnds: string[] = [];
+  const handbacks = new Set<string>(), handbackWaiters = new Map<string, Array<() => void>>();
+  const recordedEnds = new Set<string>(), endWaiters = new Map<string, Array<() => void>>();
+  function waitFor(table: Map<string, Array<() => void>>, label: string): Promise<void> {
+    return new Promise(resolve => table.set(label, [...(table.get(label) ?? []), resolve]));
+  }
+  function releaseWaiters(table: Map<string, Array<() => void>>, label: string): void {
+    for (const resolve of table.get(label) ?? []) resolve();
+    table.delete(label);
+  }
+  const failures = new Map<AgentFailure, number>();
+  const env: NodeJS.ProcessEnv = { ...process.env, TZ: 'UTC', NODE_COMPILE_CACHE: COMPILE_CACHE };
+  delete env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS;
+  if (options.width !== undefined) env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS = String(options.width);
   let analysing = 0, mostAnalysing = 0;
   let roots: FlowRun['roots'], revising: Promise<NonNullable<FlowRun['roots']>> | undefined;
-  const expand = (command: string): string => command.replaceAll('%HUB_URL%', hubUrl).replaceAll('%HUB_TOKEN%', token).replaceAll('%PLUMB_URL%', 'http://127.0.0.1:9');
+  const expand = (command: string): string => command.replaceAll('%HUB_URL%', hubUrl).replaceAll('%HUB_TOKEN%', token).replaceAll('%PLUMB_URL%', options.plumb?.url ?? '%PLUMB_URL%').replaceAll('%PLUMB_API_KEY%', options.plumb?.key ?? '%PLUMB_API_KEY%');
   const execute = async (command: string, opts: { timeout?: number; label?: string } = {}): Promise<{ code: number; output: string }> => {
     chooseFailing();
+    const interruption = options.interrupt;
+    if (interruption && currentScope() === interruption.scope && command.includes('/tools/' + interruption.tool) && (!interruption.command || command.includes(interruption.command))) {
+      if (interruption.afterDeviceSubmission) {
+        // start_run creates the merge before the Hub's dispatch worker sends the workbook.
+        // Let that independent worker finish sending before losing the client's read of the returns.
+        const cases = schedule()?.scopes[interruption.scope - 1]?.cases ?? options.cases.map(one => one.autoid);
+        await waitUntil(() => sent().some(one => one.ids.some(id => cases.includes(id))), 'the current scope has reached the story gateway');
+      }
+      commands.push({ label: opts.label ?? '', code: 70 });
+      return { code: 70, output: 'Synthetic client interruption' };
+    }
+    const began = Date.now();
     return new Promise((done) => {
       // a process group of its own: at its limit the command ends with the tools it started
-      const child = spawn('/bin/sh', ['-c', 'exec 2>&1\n' + expand(command) + '\n'], { cwd: folder, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, TZ: 'UTC' }, detached: true });
+      const child = spawn('/bin/sh', ['-c', 'exec 2>&1\n' + expand(command) + '\n'], { cwd: folder, stdio: ['ignore', 'pipe', 'ignore'], env, detached: true });
       let out = '', timedOut = false, ended = false;
       child.stdout.setEncoding('utf8');
       child.stdout.on('data', (chunk: string) => { out += chunk; });
@@ -150,6 +269,21 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
         if (ended) return;
         ended = true; clearTimeout(timer);
         commands.push({ label: opts.label ?? '', code });
+        const finished = /--finished '([^']+)'/.exec(command)?.[1];
+        if (code === 0 && finished) {
+          handbacks.add(finished);
+          releaseWaiters(handbackWaiters, finished);
+        }
+        // A successful agent-end command has persisted the end before releasing the held agents.
+        // Use its encoded result rather than the human-facing command label.
+        const recorded = command.includes('/tools/pipeline.ts') && command.includes(' agent-end ')
+          ? /--result '?([A-Za-z0-9+/=]+)'?/.exec(command)?.[1] : undefined;
+        if (code === 0 && recorded) {
+          const label = JSON.parse(Buffer.from(recorded, 'base64').toString('utf8')).label as string;
+          recordedEnds.add(label);
+          releaseWaiters(endWaiters, label);
+        }
+        if (TIMINGS) appendFileSync(TIMINGS, JSON.stringify({ label: opts.label ?? '', ms: Date.now() - began, tool: (/tools\/([a-z-]+)\.ts/.exec(command) ?? [])[1] ?? 'other' }) + '\n');
         done({ code, output: (handedBack(out) + tail).trimEnd() });
       };
       child.on('error', (error) => end(127, '\n' + String(error)));
@@ -158,20 +292,49 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
   };
 
   // The scripted subagents write where the pipeline reads: the record, the plan and the verdicts of a case have their places in the state.
-  const state = (): any => json(join(folder, 'pipeline.json'));
+  const state = (): any => json(join(scopeFolder(currentScope()), 'pipeline.json'));
   const caseOf = (k: string): any => { const found = state().cases.find((one: any) => one.k === k); assert.ok(found, '状态里有用例 ' + k); return found; };
   const put = (path: string, value: unknown): void => { mkdirSync(dirname(join(folder, path)), { recursive: true }); writeFileSync(join(folder, path), JSON.stringify(value)); };
-  const agent = async (_prompt: string, opts: { agentType?: string; label?: string } = {}): Promise<unknown> => {
-    const label = opts.label ?? '';
-    agents.push(label);
-    const [kind, k] = label.split(' ') as [string, string];
+  const scriptedAgent = async (_prompt: string, opts: { agentType?: string; label?: string; model?: string; maxDurationMs?: number } = {}): Promise<unknown> => {
+    const shown = opts.label ?? '';
+    const [kind, k] = shown.split(' ') as [string, string];
+    const label = kind + ' ' + k;
+    if (options.hold?.agents.includes(label) && !recordedEnds.has(options.hold.untilRecordedEnd)) {
+      await waitFor(endWaiters, options.hold.untilRecordedEnd);
+    }
+    if (options.missingAgentType !== undefined && opts.agentType === options.missingAgentType) {
+      // Circle checks the type before starting the agent (runtime.workflowAgentType).
+      throw new AgentEnded(`agentType ${opts.agentType} is not a subagent this session has; /agents lists them`);
+    }
+    const ended = options.ends?.find(one => one.stage === AGENT_STAGES[kind] && idOf(one) === caseOf(k).autoid && (failures.get(one) ?? 0) < (one.times ?? 1));
+    if (ended) {
+      failures.set(ended, (failures.get(ended) ?? 0) + 1);
+      if (ended.afterHandback && !handbacks.has(ended.afterHandback)) await waitFor(handbackWaiters, ended.afterHandback);
+      // A real writer may leave an unfinished draft when its call ends. The workflow must not accept it.
+      if (kind === '编写') {
+        const c = caseOf(k), path = join(folder, 'cases', k, 'plan', c.plan.index + '.json');
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, '{"item":');
+      }
+      if (ended.kind === 'duration') {
+        assert.ok(opts.maxDurationMs && opts.maxDurationMs > 0);
+        await new Promise(resolve => setTimeout(resolve, opts.maxDurationMs));
+        return null;
+      }
+      if (ended.kind === 'rejected') throw new AgentEnded('agent stalled on all 6 attempts');
+      return null;
+    }
     if (kind === '重组') {
       // the subagents of a batch are asked side by side: the revision happens once, and each of them goes on when it is read
       if (options.revision !== undefined && caseOf(k).batch === options.revision.batch) roots = await (revising ??= bed.newerKnowledge());
       // the lite record the story's recomposition is made from (compile.ts startCompile)
       const c = caseOf(k), st = state(), item = json(join(folder, st.recompose_dir, 'items', c.recompose.index + '.json'));
       const atoms = Array.isArray(item.fields?.atoms) ? item.fields.atoms : [];
-      put(join(st.records_dir, c.recompose.index + '.json'), { item: item.id, method: { kind: 'declared', text: '配置健康检查命令后核对预期输出' + heavy(options.weight?.record), sources: [atoms[0]?.reference ?? item.location], basis: '作者步骤已给出可执行命令和预期输出' } });
+      put(join(st.records_dir, c.recompose.index + '.json'), {
+        item: item.id, method: { kind: 'declared', text: '配置健康检查命令后核对预期输出' + heavy(options.weight?.record), sources: [atoms[0]?.reference ?? item.location], basis: '作者步骤已给出可执行命令和预期输出' },
+        // what a recomposer writes when the specification says the function is unsupported: the words of the specification in a row of the registered shape
+        ...(refusedByDevice().has(String(c.autoid)) ? { open_issues: [{ missing: '合成规格书写明：这个组件不支持健康检查间隔', next_action: '按作者原样编写，测试执行时由设备输出确认', audience: '编写模型', due: '脚本编写之前', specification_unsupported: true }] } : {}),
+      });
       return 'done';
     }
     if (kind === '编写') {
@@ -180,12 +343,14 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
       const spec = options.cases.find((one) => one.autoid === item.fields?.autoid);
       assert.ok(spec, label + '：这条用例在脑图里');
       // a writer that declares the case skipped, each time it is asked, with the reason it gives
-      if (options.skip?.cases.includes(String(spec.autoid))) { put(join('cases', k, 'plan', c.plan.index + '.json'), { item: item.id, handling: 'skipped', reason: options.skip.reason }); return 'done'; }
+      if (options.skip?.cases.includes(String(spec.autoid)) && (!options.skip.afterDeviceFailure || (c.prior?.length ?? 0) > 0)) { put(join('cases', k, 'plan', c.plan.index + '.json'), { item: item.id, handling: 'skipped', reason: options.skip.reason }); return 'done'; }
       const late = join(folder, st.plan_dir, 'late.json');
       const proof: any = item.fields?.recomposition ?? (existsSync(late) ? json(late).items?.find((row: any) => row.id === item.id)?.late?.recomposition : undefined);
       assert.ok(proof, label + '：工作目录里有这条用例的重组');
       const data: any = goodData(), step = spec.step ?? GOOD_STEP;
       data.steps[0].args = [step];
+      const rejection = options.fail?.find(one => one.rejected !== undefined && idOf(one) === c.autoid)?.rejected;
+      if (rejection && c.prior?.length && (rejection === 'change_call' || c.attempts.write > 1)) data.steps[0].method = 'inspect';
       data.steps.push({ object: 'widget-seat', method: 'configure', args: ['no ' + step.split(' ').slice(0, -1).join(' ')], keywords: {}, cleanup: true });
       const expectation = (proof.record?.traceability?.source_atoms ?? []).find((a: any) => a.kind === 'expectation');
       data.expects[0].text = spec.expected ?? GOOD_EXPECTED;
@@ -219,23 +384,47 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
       // the device output of the case's last run, where the returns of a round keep it: the evidence is the line the device said, word for word
       const autoid = String(caseOf(k).autoid);
       // what the client says when a subagent with a schema ends without its structured output (Circle 1.22.0)
-      const slipping = options.slip === undefined ? undefined : (json(join(folder, 'open-compile.json')).batches as Array<{ batch: number; cases: string[] }>).find((b) => b.batch === options.slip!.batch)?.cases[options.slip.at];
+      const slipping = options.slip === undefined ? undefined : idOf(options.slip);
       if (slipping === autoid && (slipped.get(autoid) ?? 0) < options.slip!.times) { slipped.set(autoid, (slipped.get(autoid) ?? 0) + 1); throw new AgentEnded("the agent's output did not fit its schema after 1 try: it ended without calling structured_output"); }
       const logs = readdirSync(folder, { recursive: true, encoding: 'utf8' }).filter((path) => !path.startsWith('previous-compile-') && path.endsWith(join('cases', autoid, 'log.txt'))).map((path) => join(folder, path));
       const newest = logs.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
       assert.ok(newest, label + '：这条用例有设备输出');
-      const evidence = readFileSync(newest, 'utf8').split('\n').find((line) => line.includes(SAID(autoid)));
-      assert.ok(evidence, label + '：设备输出里有这条用例没有通过的那一行');
-      return { judged: '无结论：设备上这一条的健康检查间隔没有生效（模型的判断，未经确认）', cause: '设备输出里没有看到间隔生效', remedy: '由编写模型改写自动化用例后重新上机', evidence };
+      const at = readFileSync(newest, 'utf8').split('\n').findIndex((line) => line.includes(SAID(autoid)));
+      assert.ok(at >= 0, label + '：设备输出里有这条用例没有通过的那一行');
+      // handed back as a real analysis does since decision 263: the line of the runner log by its number (E1 of the task file), and the program takes the text
+      const refused = refusedByDevice().has(autoid);
+      if (options.fail?.some(one => one.rejected !== undefined && idOf(one) === autoid)) return {
+        judged: '设备拒绝了这一次命令调用（模型的判断，未经确认）', cause: '编写时选用的设备调用不符合命令的进入方式',
+        remedy: '重新编写该设备调用，保持原命令与检查目标', attribution: 'producer_error', evidence: { excerpt: 'E1', from_line: at + 1, to_line: at + 1 },
+      };
+      if (refused) return { judged: '设备明确拒绝了这项功能，与规格书的说明一致（模型的判断，未经确认）', cause: '设备输出里这项功能被拒绝', remedy: '由用户对照规格书和设备输出裁定这条测试用例是否保留', attribution: 'target_side', evidence: { excerpt: 'E1', from_line: at + 1, to_line: at + 1 } };
+      return { judged: '无结论：设备上这一条的健康检查间隔没有生效（模型的判断，未经确认）', cause: '设备输出里没有看到间隔生效', remedy: '由编写模型改写自动化用例后重新上机', evidence: { excerpt: 'E1', from_line: at + 1, to_line: at + 1 } };
     }
     throw new Error('no script for the subagent ' + label);
+  };
+
+  const agent = async (prompt: string, opts: { agentType?: string; label?: string; model?: string; maxDurationMs?: number } = {}): Promise<unknown> => {
+    const label = opts.label ?? '';
+    agents.push(label);
+    agentCalls.push({ label, ...(opts.model === undefined ? {} : { model: opts.model }), ...(opts.maxDurationMs === undefined ? {} : { maxDurationMs: opts.maxDurationMs }) });
+    try { return await scriptedAgent(prompt, opts); }
+    finally { agentEnds.push(label.split(' ').slice(0, 2).join(' ')); }
   };
 
   // the workflow script as the client loads it: one async function of what Circle gives it
   const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (...names: string[]) => (...values: unknown[]) => Promise<unknown>;
   const body = new AsyncFunction('agent', 'execute', 'args', 'log', 'phase', readFileSync(join(skill, 'workflows', 'compile-flow.js'), 'utf8').replace(/^export const meta = /, 'const meta = '));
-  const args = { skill, subject, product: bed.product.names[0], build: bed.site.RELEASED, booking, booking_acquired: true, judge: 'model', model: 'synthetic-scripted-model', ...(scopeFile ? { scope: scopeFile } : {}) };
-  const result = (await body(guarded(agent), guarded(execute), args, () => undefined, () => undefined)) as Record<string, unknown>;
+  const args = options.resumeArgs ?? { skill, subject, product: bed.product.names[0], build: bed.site.RELEASED, booking, booking_acquired: true,
+    judge: options.judge ?? 'model', model: 'synthetic-scripted-model', ...(scopeFile ? { scope: scopeFile } : {}),
+    ...(options.keepBooking ? { keep_booking: true } : {}), ...(options.stop ? { stop: true } : {}),
+    ...(options.agentTimeoutSeconds === undefined ? {} : { agent_timeout_seconds: options.agentTimeoutSeconds }),
+    ...(options.retryModels === undefined ? {} : { retry_models: options.retryModels }),
+  };
+  const flowBegan = Date.now();
+  const totals: Record<string, number> = {};
+  const phase = (title: string, options?: { total?: number }): void => { if (options?.total !== undefined) totals[title] = options.total; };
+  const result = (await body(guarded(agent), guarded(execute), args, () => undefined, phase)) as Record<string, unknown>;
+  if (TIMINGS) appendFileSync(TIMINGS, JSON.stringify({ label: 'FLOW', ms: Date.now() - flowBegan, agents: agents.length }) + '\n');
   if (broken !== undefined) throw broken;
-  return { folder, booking, result, commands, agents, submissions: sent().map((one) => one.ids.length), failed: [...failed], analysing: mostAnalysing, ...(roots === undefined ? {} : { roots }), cited: [...cited] };
+  return { folder, booking, result, args, commands, agents, agentCalls, agentEnds, sent: sent(), schedule: schedule(), totals, submissions: sent().map((one) => one.ids.length), failed: [...failed], analysing: mostAnalysing, ...(roots === undefined ? {} : { roots }), cited: [...cited] };
 }

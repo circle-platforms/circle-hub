@@ -1,10 +1,14 @@
+import type { Certification } from './runner-version.ts';
+import { actorFromPlan, sameContext, unnamedSegment } from './execution-context.ts';
+import { matchesClaim, requiredContext, type ManagedSession } from './managed-sessions.ts';
+import type { ResponderService, RuntimeProfile } from './profile.ts';
 import { recompositionOf, recompositionRecordOf } from './late.ts';
 import { createHash } from 'node:crypto';
 import type { BedFacts } from './bed.ts';
 import type { RunnerCleanup } from './runtime-contract.ts';
 import { canonicalJson } from './canonical-json.ts';
 import { selectedCatalog, type LockedTree } from './generated/skills/command-tools/command-check/catalog-selection.ts';
-import { within } from './generated/skills/command-tools/command-check/command-policy.ts';
+import { isGlobalOnlyCommand, pathSegments, within, type CommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
 import { entryLines, nodeLines } from './generated/skills/command-tools/command-check/knowledge-text.ts';
 import { readValueDomainClaims, type ValueDomainClaim } from './generated/skills/command-tools/command-check/value-domain.ts';
 import { VERDICT, labelOf, type Verdict } from './generated/vocabulary.ts';
@@ -23,7 +27,7 @@ import { isRecord, wrapProseLine, CallFailure } from './text.ts';
 import { SCOPE_RULINGS_ORIGIN } from './scope.ts';
 
 export interface BriefNode { path: string; children: Array<{ name: string; path: string }>; entries: Array<{ kind?: string; statement: string; reference: string; applicability?: string; fragments?: string[]; parameter?: { commands: string[]; name: string }; data?: Record<string, unknown> }> }
-export interface BriefPolicy { inverse_rules: Array<{ source_prefix: string; inverse_prefix: string; leading_parameters?: number }>; inverse_alternatives: string[][]; read_only: string[]; configuration_access?: string[]; credentials?: Array<{ command_prefix: string; parameter: number; source: string }> }
+export interface BriefPolicy { inverse_rules: Array<{ source_prefix: string; inverse_prefix: string; leading_parameters?: number }>; inverse_alternatives: string[][]; read_only: string[]; configuration_access?: string[]; global_only_prefixes?: string[]; global_only_sections?: string[][] }
 export interface BriefParameter { name: string; statement: string; reference: string }
 export interface BriefKnowledge { root: string; nodes: Map<string, BriefNode>; lines: Map<string, { file: string; line: number; count: number }>; parameters?: Map<string, BriefParameter[]>; valueDomains?: readonly unknown[] }
 
@@ -98,9 +102,101 @@ export function policyOf(value: unknown): BriefPolicy | null {
     .map((rule) => ({ source_prefix: rule.source_prefix as string, inverse_prefix: rule.inverse_prefix as string, ...(typeof rule.leading_parameters === 'number' ? { leading_parameters: rule.leading_parameters } : {}) }));
   const pairs = Array.isArray(value.inverse_alternatives) ? value.inverse_alternatives.filter((pair): pair is string[] => Array.isArray(pair) && pair.every((member) => typeof member === 'string')) : [];
   const levels = Array.isArray(value.configuration_access) ? value.configuration_access.filter((level): level is string => typeof level === 'string') : null;
-  const secrets = (Array.isArray(value.credentials) ? value.credentials : []).filter(isRecord).filter((row) => typeof row.command_prefix === 'string' && typeof row.parameter === 'number' && typeof row.source === 'string')
-    .map((row) => ({ command_prefix: row.command_prefix as string, parameter: row.parameter as number, source: row.source as string }));
-  return { inverse_rules: rules, inverse_alternatives: pairs, read_only: value.read_only.filter((prefix): prefix is string => typeof prefix === 'string'), ...(levels?.length ? { configuration_access: levels } : {}), ...(secrets.length ? { credentials: secrets } : {}) };
+  const globalOnlyPrefixes = Array.isArray(value.global_only_prefixes)
+    ? value.global_only_prefixes.filter((prefix): prefix is string => typeof prefix === 'string' && Boolean(pathSegments(prefix)))
+    : [];
+  const globalOnlySections = Array.isArray(value.global_only_sections)
+    ? value.global_only_sections.filter((sp): sp is string[] => Array.isArray(sp) && sp.length >= 1 && sp.every((part) => typeof part === 'string' && part.length >= 1 && !/[\r\n]/.test(part))).map((sp) => [...sp])
+    : [];
+  return {
+    inverse_rules: rules,
+    inverse_alternatives: pairs,
+    read_only: value.read_only.filter((prefix): prefix is string => typeof prefix === 'string'),
+    ...(levels?.length ? { configuration_access: levels } : {}),
+    ...(globalOnlyPrefixes.length ? { global_only_prefixes: globalOnlyPrefixes } : {}),
+    ...(globalOnlySections.length ? { global_only_sections: globalOnlySections } : {}),
+  };
+}
+
+function nodeSectionPaths(node: BriefNode | undefined): string[][] {
+  if (!node) return [];
+  const out: string[][] = [];
+  const seen = new Set<string>();
+  const add = (candidate: unknown): void => {
+    if (!Array.isArray(candidate) || !candidate.length || !candidate.every((s): s is string => typeof s === 'string' && s.length > 0)) return;
+    const norm = candidate.map((s) => s.normalize('NFC'));
+    const key = JSON.stringify(norm);
+    if (!seen.has(key)) { seen.add(key); out.push(norm); }
+  };
+  for (const entry of node.entries) {
+    if (!isRecord(entry.data)) continue;
+    add(entry.data.section_path);
+    if (Array.isArray(entry.data.section_paths)) for (const sp of entry.data.section_paths) add(sp);
+  }
+  return out;
+}
+
+function policyForGlobalCheck(policy: BriefPolicy | null): CommandPolicy | null {
+  if (!policy || (!policy.global_only_prefixes?.length && !policy.global_only_sections?.length)) return null;
+  return {
+    schema: 'command-policy@1',
+    read_only: policy.read_only,
+    inverse_rules: policy.inverse_rules,
+    ...(policy.global_only_prefixes ? { global_only_prefixes: policy.global_only_prefixes } : {}),
+    ...(policy.global_only_sections ? { global_only_sections: policy.global_only_sections } : {}),
+  };
+}
+
+function isGlobalOnlyInBrief(policy: BriefPolicy | null, knowledge: BriefKnowledge, path: string): boolean {
+  const full = policyForGlobalCheck(policy);
+  if (!full) return false;
+  const canonical = canonicalPath(path);
+  return isGlobalOnlyCommand(full, canonical, nodeSectionPaths(knowledge.nodes.get(canonical))) !== null;
+}
+
+function isSegmentScoped(execution: ReturnType<typeof executionFacts>, authoredExecutionContext?: unknown): boolean {
+  if (!execution || authoredExecutionContext === null) return false;
+  const scope = execution.scope;
+  if (Array.isArray(scope)) return scope.length > 0 && scope.every((part) => part.segment !== null);
+  if (scope) return scope.segment !== null;
+  if (execution.claims.length > 0) {
+    return execution.claims.every((claim) => unnamedSegment(claim.segment) || (typeof claim.segment === 'string' && claim.segment.length > 0));
+  }
+  return false;
+}
+
+function candidateCommandPath(knowledge: BriefKnowledge, candidate: { command: string; path: string }): string | null {
+  if (candidate.path) {
+    const c = canonicalPath(candidate.path);
+    if (within(c, COMMANDS)) return c;
+  }
+  return commandPath(knowledge, candidate.command);
+}
+
+function filterGlobalOnlyPlumbCandidates(
+  plumb: PlumbBriefCandidates,
+  policy: BriefPolicy | null,
+  knowledge: BriefKnowledge,
+): PlumbBriefCandidates {
+  if (!policyForGlobalCheck(policy)) return plumb;
+  return {
+    ...plumb,
+    steps: plumb.steps.map((step) => {
+      const candidates = step.candidates.filter((c) => {
+        const p = candidateCommandPath(knowledge, c);
+        return !p || !isGlobalOnlyInBrief(policy, knowledge, p);
+      });
+      const selectedPath = step.selected ? candidateCommandPath(knowledge, step.selected) : null;
+      const selectedFiltered = Boolean(selectedPath && isGlobalOnlyInBrief(policy, knowledge, selectedPath));
+      const selected = selectedFiltered ? null : step.selected;
+      return {
+        ...step,
+        selected,
+        candidates,
+        ...(selectedFiltered ? { none_selected: candidates.length === 0 ? true : step.none_selected } : {}),
+      };
+    }),
+  };
 }
 
 /** The access levels of a command node's signatures when the product declares configuration levels and every signature states a level
@@ -284,6 +380,7 @@ export function buildNamedCommandEntry(
   knowledge: BriefKnowledge,
   policy: BriefPolicy | null,
   runnerCleanup: RunnerCleanup | null | undefined,
+  options: { excludeGlobalOnly?: boolean } = {},
 ): NamedCommandEntry {
   const node = knowledge.nodes.get(path)!, cmdWords = words(path);
   const parameters = [...(knowledge.parameters?.get(cmdWords) ?? [])];
@@ -327,7 +424,9 @@ export function buildNamedCommandEntry(
       }
       for (const prefix of policy.read_only) {
         const form = readOnlyForm(knowledge, canonicalPath(prefix), path);
-        if (form) readOnlyForms.push({ prefix, node_block: nodeBlock(form) });
+        if (form && !(options.excludeGlobalOnly && isGlobalOnlyInBrief(policy, knowledge, form.path))) {
+          readOnlyForms.push({ prefix, node_block: nodeBlock(form) });
+        }
       }
     }
   } else if (runnerHit) {
@@ -339,7 +438,7 @@ export function buildNamedCommandEntry(
   }
   const parent = knowledge.nodes.get(path.slice(0, path.lastIndexOf('/')));
   const siblings = (parent?.children ?? [])
-    .filter((child) => canonicalPath(child.path) !== path)
+    .filter((child) => canonicalPath(child.path) !== path && !(options.excludeGlobalOnly && isGlobalOnlyInBrief(policy, knowledge, canonicalPath(child.path))))
     .map((child) => knowledge.nodes.get(canonicalPath(child.path)))
     .filter((sibling): sibling is BriefNode => sibling !== undefined);
   return {
@@ -375,12 +474,166 @@ function commandExtrasLines(cmd: Pick<NamedCommandEntry, 'parameter_bounds' | 'v
 }
 
 export const RECORDS_DIRECTORY = 'records';
-export function authoringBrief(item: unknown, index: string, knowledge: BriefKnowledge, policy: BriefPolicy | null, bed: string | null = null, runnerCleanup: RunnerCleanup | null = null): AuthoringBrief | null {
+// Both writer formats use the same frozen path, scope and method declarations.
+function executionFacts(fields:Record<string,unknown>, recomposition:unknown, sessions:readonly ManagedSession[], cert?:Certification) {
+  const scope = requiredContext(fields.execution_context, recomposition, sessions);
+  const path = Array.isArray(fields.path) && fields.path.every(t => typeof t === 'string') ? [...fields.path] as string[] : [];
+  const record = isRecord(recomposition) && isRecord(recomposition.record) ? recomposition.record : {};
+  const citations = Array.isArray(record.execution_parts) ? record.execution_parts : [record.execution_context];
+  const claims = citations.filter(isRecord).map(row => Object.fromEntries(
+    ['atom_id','segment','depth','quote','identity','identity_depth','identity_quote']
+      .filter(key => row[key] !== undefined).map(key => [key,row[key]])));
+  const deferred = fields.execution_context === undefined && claims.some(row => actorFromPlan(row.identity) || unnamedSegment(row.segment));
+  const calls = sessions.flatMap(session => {
+    if (scope ? !(Array.isArray(scope) ? scope : [scope]).some(part => sameContext(part, session))
+      : !deferred || !claims.some(row => matchesClaim(row, session))) return [];
+    const {object,method,id,channel} = session;
+    const approved = cert?.methods.find(m => m.object === object && m.method === method);
+    if (cert && (!approved || !Object.hasOwn(approved.contexts,id))) return [];
+    return [{object,method,keywords:{context:id},...(deferred ? { segment:session.segment,identity:session.identity } : {}),...(channel ? {channel} : {}),
+      ...(approved ? {parameters:Object.keys(approved.parameters),observations:approved.observations} : {})}];
+  });
+  if (!path.length && !claims.length && scope === undefined && !sessions.length) return;
+  return {path,claims,...(scope !== undefined || sessions.length ? {scope:scope ?? null,calls} : {})};
+}
+
+function executionLines(facts:ReturnType<typeof executionFacts>) {
+  if (!facts) return [];
+  const lines = facts.path.length ? ['Path of the original test case ' + JSON.stringify(facts.path)] : [];
+  if (facts.claims.length) lines.push('Scope quotes in the recomposition ' + JSON.stringify(facts.claims));
+  if (facts.scope === null) lines.push(facts.calls?.length ? 'Managed calls the script selects from the original scope ' + JSON.stringify(facts.calls) : 'The execution identity of the original test case is not yet confirmed.');
+  if (facts.scope) lines.push('Execution scope ' + JSON.stringify(facts.scope), 'Calls in the run environment that match this scope ' + JSON.stringify(facts.calls));
+  return lines;
+}
+
+export interface ResponderBriefFact {
+  name: string;
+  host: string;
+  seat_objects: string[];
+  ip?: string;
+  target_addresses?: string[];
+  temporary_tls_endpoint?: boolean;
+  calls?: Array<{ object: string; method: string; keywords: { context: string }; segment: string | null; identity: string }>;
+}
+
+export function captureObjectsOf(allowed?: ReadonlyArray<{ object: string; method: string }>): string[] {
+  if (!allowed?.length) return [];
+  const methods = new Map<string, Set<string>>();
+  for (const call of allowed) {
+    const set = methods.get(call.object) ?? new Set<string>();
+    set.add(call.method);
+    methods.set(call.object, set);
+  }
+  return [...methods.entries()]
+    .filter(([, set]) => set.has('capture_start') && set.has('capture_stop'))
+    .map(([object]) => object)
+    .sort();
+}
+
+function captureLines(captureObjects?: readonly string[]): string[] {
+  if (!captureObjects?.length) return [];
+  return [
+    `Capture methods (objects ${captureObjects.join(', ')} allow the paired capture_start / capture_stop): call capture_start(handle, interface, bpf='', *, count=..., timeout=..., flags='') before sending the traffic and capture_stop(handle, *, wait=0) after it, which ends the capture and returns the capture text (it can be written to a column H register and asserted or cut into a cell through check_point); never send an interactive capture CLI command through cmd_enable.`,
+  ];
+}
+
+function responderServiceFacts(params: {
+  services?: BedFacts['services'];
+  responderServices?: ReadonlyArray<ResponderService>;
+  seats?: RuntimeProfile['seats'];
+  sessions?: readonly ManagedSession[];
+  execution?: ReturnType<typeof executionFacts>;
+}): ResponderBriefFact[] {
+  const byName = new Map<string, { name: string; host: string; ip?: string; target_addresses?: string[]; temporary_tls_endpoint?: boolean }>();
+  for (const svc of params.services ?? []) {
+    if (svc.provisioned_in_task !== true && svc.temporary_tls_endpoint !== true) continue;
+    byName.set(svc.name, {
+      name: svc.name,
+      host: svc.host,
+      ...(svc.ip ? { ip: svc.ip } : {}),
+      ...(svc.target_addresses?.length ? { target_addresses: [...svc.target_addresses] } : {}),
+      ...(svc.temporary_tls_endpoint ? { temporary_tls_endpoint: true } : {}),
+    });
+  }
+  for (const svc of params.responderServices ?? []) {
+    const existing = byName.get(svc.name);
+    const bedMatch = (params.services ?? []).find((row) => row.name === svc.name);
+    const ip = svc.ip ?? existing?.ip ?? bedMatch?.ip;
+    const targetAddresses = svc.target_addresses ?? existing?.target_addresses ?? bedMatch?.target_addresses;
+    const tempTls = svc.temporary_tls_endpoint ?? existing?.temporary_tls_endpoint;
+    byName.set(svc.name, {
+      name: svc.name,
+      host: svc.host,
+      ...(ip ? { ip } : {}),
+      ...(targetAddresses?.length ? { target_addresses: [...targetAddresses] } : {}),
+      ...(tempTls !== undefined ? { temporary_tls_endpoint: tempTls } : {}),
+    });
+  }
+  if (!byName.size) return [];
+  const seats = params.seats ?? [];
+  const seatDeviceOf = (object: string): string | undefined => seats.find((s) => s.object === object)?.device;
+  const dutDevices = new Set<string>(
+    (params.execution?.calls ?? []).map((call) => seatDeviceOf(call.object)).filter((d): d is string => Boolean(d)),
+  );
+  const out: ResponderBriefFact[] = [];
+  for (const svc of [...byName.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+    if (dutDevices.has(svc.host)) continue;
+    const seatObjects = [...new Set(seats.filter((s) => s.device === svc.host).map((s) => s.object))].sort();
+    const calls = (params.sessions ?? [])
+      .filter((s) => seatObjects.includes(s.object))
+      .map((s) => ({ object: s.object, method: s.method, keywords: { context: s.id }, segment: s.segment, identity: s.identity }));
+    out.push({
+      name: svc.name,
+      host: svc.host,
+      seat_objects: seatObjects,
+      ...(svc.ip ? { ip: svc.ip } : {}),
+      ...(svc.target_addresses?.length ? { target_addresses: svc.target_addresses } : {}),
+      ...(svc.temporary_tls_endpoint !== undefined ? { temporary_tls_endpoint: svc.temporary_tls_endpoint } : {}),
+      ...(calls.length ? { calls } : {}),
+    });
+  }
+  return out;
+}
+
+function responderServiceLines(responders?: readonly ResponderBriefFact[]): string[] {
+  if (!responders?.length) return [];
+  return [
+    'Responder services of this task (hosted on a seat other than the main seat under test; configure these services and their proxy, TLS and certificate settings in the managed session of the matching responder seat, not on the main seat under test):',
+    ...responders.map((row) => {
+      const seatText = row.seat_objects.length ? `seat ${row.seat_objects.join(', ')}` : 'no seat object mapped';
+      const addrs = [...(row.ip ? [row.ip] : []), ...(row.target_addresses ?? [])];
+      const addrText = addrs.length ? `; address ${[...new Set(addrs)].join(', ')}` : '';
+      const callsText = row.calls?.length ? `; managed calls ${row.calls.map((c) => `${c.object}.${c.method}(context=${c.keywords.context})`).join(', ')}` : '';
+      return `  · service ${row.name}: hosted on device ${row.host} (${seatText}${addrText}${callsText})`;
+    }),
+  ];
+}
+
+function serviceLines(services: BedFacts['services']) {
+  if (!services?.length) return [];
+  const hasAuth = services.some((row) => row.authentication);
+  return [
+    hasAuth
+      ? 'Services and files registered in the inventory (availability is checked by the precheck; for a service with authentication=true the executor injects managed credentials when the target matches the exact address and port of that service and the command carries no :password, and an explicitly written user:password is sent as written)'
+      : 'Services and files registered in the inventory (availability is checked by the precheck)',
+    ...services.map((row) => JSON.stringify(row)),
+  ];
+}
+
+export function authoringBrief(item: unknown, index: string, knowledge: BriefKnowledge, policy: BriefPolicy | null, bed: string | null = null, runnerCleanup: RunnerCleanup | null = null, sessions: readonly ManagedSession[] = [], certification?: Certification, services?: BedFacts['services'], options?: { allowedCalls?: ReadonlyArray<{ object: string; method: string }>; responderServices?: ReadonlyArray<ResponderService>; seats?: RuntimeProfile['seats'] }): AuthoringBrief | null {
   const fields = isRecord(item) && isRecord(item.fields) ? item.fields : null;
   const recomposition = fields ? recompositionOf(item) ?? null : null;
   const record = recomposition && isRecord(recomposition.record) ? recomposition.record : null;
   if (!isRecord(item) || !fields || !record) return null;
-  const { commands, others, missing } = collectKnowledgeSets(recomposition!, record, knowledge);
+  const execution = executionFacts(fields, recomposition, sessions, certification);
+  const captureObjects = captureObjectsOf(options?.allowedCalls);
+  const responders = responderServiceFacts({ services, responderServices: options?.responderServices, seats: options?.seats, sessions, execution });
+  const segmentScoped = isSegmentScoped(execution, fields.execution_context);
+  const collected = collectKnowledgeSets(recomposition!, record, knowledge);
+  const commands = segmentScoped
+    ? collected.commands.filter((path) => !isGlobalOnlyInBrief(policy, knowledge, path))
+    : collected.commands;
+  const { others, missing } = collected;
   const shown = new Set<string>();
   const dedup = (path: string, lines: string[]): string[] => { const c = canonicalPath(path); if (shown.has(c)) return [`(entries for ${path} already shown above)`]; shown.add(c); return lines; };
   const out: string[] = [
@@ -390,8 +643,9 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
     '',
     `Item ${String(item.id ?? '')}; locked root ${knowledge.root}.`,
     '',
-    'For actions disabled in the runner contract, implement the requirement using enabled same-build device methods and explain the mapping; when expects/criterion uses model_judgment, match verbatim device output and state rationale. Fixed-length placeholders ({{domain:N|prefix|suffix}}, {{name:N|prefix|suffix}}) expand deterministically during self-check and submit; capture runtime-generated values via CAPTURE / SELECT_CELL and reference with {} instead of guessing.',
+    'Device methods must keep the call style and execution identity of the original test case; when expects/criterion uses model_judgment, match verbatim device output and state rationale. Fixed-length placeholders ({{domain:N|prefix|suffix}}, {{name:N|prefix|suffix}}) expand deterministically during self-check and submit; capture runtime-generated values via CAPTURE / SELECT_CELL and reference with {} instead of guessing.',
   ];
+  out.push(...executionLines(execution), ...serviceLines(services), ...responderServiceLines(responders), ...captureLines(captureObjects));
   if (policy) out.push(`Product command policy (run.json command_policy): read-only prefixes ${policy.read_only.join(', ') || 'none'}; mutually inverse pairs ${policy.inverse_alternatives.map((pair) => pair.join('/')).join(', ') || 'none'}.`
     + (policy.inverse_alternatives.length ? ' Undo precedence: if an enum parameter takes one member of a mutually inverse pair, undo uses the other value on the same command; if the final command word is one member and a sibling command holds the other, undo uses the sibling command; otherwise apply prefix rules.' : ''));
   else out.push('run.json has no product command_policy; undo rules and read-only forms are omitted below.');
@@ -400,10 +654,9 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
   if (!commands.length) out.push('', 'Recomposition cited no command-tree entries; query syntax with cmd-lookup.ts --heads \'<prefix>\' and --param \'<command words>\' instead of searching raw knowledge/ files.');
   const commandWords: string[] = [];
   for (const path of commands) {
-    const cmd = buildNamedCommandEntry(path, knowledge, policy, runnerCleanup);
+    const cmd = buildNamedCommandEntry(path, knowledge, policy, runnerCleanup, { excludeGlobalOnly: segmentScoped });
     commandWords.push(cmd.words);
     out.push('', `### ${cmd.words}`, ...dedup(path, cmd.node_block), ...commandExtrasLines(cmd));
-    for (const secret of policy?.credentials ?? []) if (within(path, secret.command_prefix)) out.push(`Password slot (口令位): parameter #${secret.parameter + 1} of this command is a product-declared credential slot (source: ${secret.source}); don't send commands using this parameter to devices.`);
     const invLabel = cmd.inverse.kind === 'read_only' || cmd.inverse.kind === 'not_configuration' ? cmd.inverse.detail
       : cmd.inverse.kind === 'runner_cleanup' ? `Executor tail cleanup (no manual cleanup:true): ${cmd.inverse.detail}`
       : cmd.inverse.kind === 'none_declared' ? cmd.inverse.detail
@@ -446,10 +699,11 @@ export const PRIOR_DEVICE_HISTORY_DISCLAIMER =
   'Prior test-execution records for this same test case: verbatim device outputs from earlier plans on earlier builds; they show only how the device responded then and are not authoritative for current expected values.';
 export const PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON =
   'history.json is absent from the run directory: prior test-execution records were not fetched from Hub when downloading this run.';
+export const DEVICE_OUTPUT_NOT_LOCAL = 'Device outputs from this test execution were not downloaded locally';
 const priorVerdictLabel = (verdict: string): string => (VERDICT as readonly string[]).includes(verdict) ? ` (${labelOf('verdict', verdict as Verdict)})` : '';
 export const PREREQ_SCAN_REASON =
   'No prerequisites were extracted from recomposition or the product catalog; this does not prove none exist. Check same-build excerpts and cmd-lookup.ts prerequisites/examples before authoring (don\'t read or search raw knowledge/*.txt).';
-export const PREREQ_PARTIAL_RECOMPOSE_REASON = 'Known prerequisites below came from record.preconditions; none were extracted from the product catalog, so verify other prerequisites via pre-selected excerpts and cmd-lookup.ts.';
+export const PREREQ_PARTIAL_RECOMPOSE_REASON = 'Known prerequisites below came from record.preconditions (a prerequisite already met by a bound execution context or by a service registered in the inventory is provided by the run environment; don\'t add probe commands without assertions for it); none were extracted from the product catalog, so verify other prerequisites via pre-selected excerpts and cmd-lookup.ts.';
 export const PREREQ_STATES_UNREADABLE_REASON =
   'Cannot read record.preconditions (expected an array); this does not mean no prerequisites exist. Inspect the recomposition record shape before authoring.';
 export const RECOMPOSE_STATES_ORIGIN = 'record.preconditions' as const;
@@ -499,7 +753,7 @@ export interface CompileBriefV1 {
   identity: { autoid: string; item_id: string; index: string; title: string; product: string; version: string; build: string; run: string; knowledge_root: string; round: number; attempt_limit: number; remaining_attempts: number; created_at: string };
   task: { mode: CompileBriefMode; target_plan_path: string; plan_exists: boolean; final_attempt: boolean; vary_form_required: boolean; directives: string[]; user_rulings: Array<{ source: string; target: string; ruling: string; from_scope?: true }>; exclusions: string[] };
   materials: {
-    original_case: { items_file: string; atoms: CompileBriefAtom[]; recomposition: { receipt: string; case_id: string; equivalence_notes: string[]; unresolved_unknowns: string[]; expectation_slots: Array<{ slot: string; quote_ref: string; text: string }> } };
+    original_case: { execution?: ReturnType<typeof executionFacts>; items_file: string; atoms: CompileBriefAtom[]; recomposition: { receipt: string; case_id: string; equivalence_notes: string[]; unresolved_unknowns: string[]; expectation_slots: Array<{ slot: string; quote_ref: string; text: string }> } };
     commands_and_manual: {
       policy_present: boolean; declared_policy: BriefPolicy | null;
       runner_cleanup?: { source: string; sha256: string; objects: string[]; rule_count: number; order?: RunnerCleanup['order'] };
@@ -509,6 +763,9 @@ export interface CompileBriefV1 {
     };
     prerequisites: { status: 'extracted' | 'partial_recompose_only' | 'none_declared_or_found_in_recompose' | 'recompose_states_unreadable'; from_recompose_states: Array<{ atom: string; reason: string; prerequisites: string[]; state: string; origin: typeof RECOMPOSE_STATES_ORIGIN }>; from_product_catalog: string[]; ancestor_command_hints: string[]; manual_scan_required: boolean; scan_reason: string };
     bed_facts: { bed_name: string | null; facts_status: 'extracted_from_frozen_manifest' | 'manifest_unavailable'; segments: BedFacts['segments']; listeners: BedFacts['listeners']; blind: BedFacts['blind']; backends: BedFacts['backends']; unknowns: BedFacts['unknowns']; trigger_types: string[]; forbidden_combinations: string[];
+      services?: BedFacts['services'];
+      responder_services?: ResponderBriefFact[];
+      capture_objects?: string[];
       execution_failure_markers: string[];
       plan_envelope: Record<string, unknown> | null;
     };
@@ -607,6 +864,11 @@ export interface BuildCompileBriefInput {
   forbiddenCombinations?: readonly string[];
   executionFailureMarkers?: readonly string[];
   runnerCleanup?: RunnerCleanup | null;
+  sessions?: readonly ManagedSession[];
+  certification?: Certification;
+  allowedCalls?: ReadonlyArray<{ object: string; method: string }>;
+  responderServices?: ReadonlyArray<ResponderService>;
+  seats?: RuntimeProfile['seats'];
   round?: number;
   attemptLimit?: number;
   mode?: CompileBriefMode;
@@ -657,6 +919,16 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
   const record = recomposition && isRecord(recomposition.record) ? recomposition.record : null;
   if (!isRecord(input.item) || !fields || !record) return null;
 
+  const execution = executionFacts(fields,recomposition,input.sessions ?? [],input.certification);
+  const captureObjects = captureObjectsOf(input.allowedCalls);
+  const responderBriefServices = responderServiceFacts({
+    services: input.bedFacts?.services,
+    responderServices: input.responderServices,
+    seats: input.seats,
+    sessions: input.sessions,
+    execution,
+  });
+  const segmentScoped = isSegmentScoped(execution, fields.execution_context);
   const round = input.round ?? 1;
   const attemptLimit = input.attemptLimit ?? MAX_ROUNDS;
   const mode: CompileBriefMode = input.mode ?? (round > 1 ? 'rework_device' : 'initial');
@@ -669,14 +941,21 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
     unrecordedAttribution: unrecordedAttr,
   });
 
-  const extraCommands = (input.plumbCandidates?.steps ?? []).flatMap((s) => [
+  const policy = input.policy;
+  const filteredPlumbCandidates = segmentScoped && input.plumbCandidates
+    ? filterGlobalOnlyPlumbCandidates(input.plumbCandidates, policy, input.knowledge)
+    : input.plumbCandidates;
+  const extraCommands = (filteredPlumbCandidates?.steps ?? []).flatMap((s) => [
     ...(s.selected?.command ? [s.selected.command] : []),
     ...s.candidates.map((c) => c.command),
   ]);
-  const { commands, others, missing } = collectKnowledgeSets(recomposition!, record, input.knowledge, extraCommands);
-  const policy = input.policy;
+  const collected = collectKnowledgeSets(recomposition!, record, input.knowledge, extraCommands);
+  const commands = segmentScoped
+    ? collected.commands.filter((path) => !isGlobalOnlyInBrief(policy, input.knowledge, path))
+    : collected.commands;
+  const { others, missing } = collected;
 
-  const namedCommands = commands.map((path) => buildNamedCommandEntry(path, input.knowledge, policy, input.runnerCleanup));
+  const namedCommands = commands.map((path) => buildNamedCommandEntry(path, input.knowledge, policy, input.runnerCleanup, { excludeGlobalOnly: segmentScoped }));
 
   let quotedCount = 0;
   const referencedOtherNodes = others.map((path) => {
@@ -807,6 +1086,7 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
     },
     materials: {
       original_case: {
+        ...(execution ? {execution} : {}),
         items_file: `items/${input.index}.json`,
         atoms: extractOriginalAtoms(input.item),
         recomposition: {
@@ -834,7 +1114,7 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
         named_commands: namedCommands,
         referenced_other_nodes: referencedOtherNodes,
         missing_paths: missing.map((p) => decodeURI(p)),
-        ...(input.plumbCandidates ? { plumb_candidates: input.plumbCandidates } : {}),
+        ...(filteredPlumbCandidates ? { plumb_candidates: filteredPlumbCandidates } : {}),
       },
       prerequisites: prerequisitesBlock,
       bed_facts: {
@@ -844,6 +1124,9 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
         listeners: input.bedFacts?.listeners ?? [],
         blind: input.bedFacts?.blind ?? [],
         backends: input.bedFacts?.backends ?? [],
+        ...(input.bedFacts?.services ? { services: input.bedFacts.services } : {}),
+        ...(responderBriefServices.length ? { responder_services: responderBriefServices } : {}),
+        ...(captureObjects.length ? { capture_objects: captureObjects } : {}),
         unknowns: input.bedFacts?.unknowns ?? [],
         trigger_types: [...(input.triggerTypes ?? [])],
         forbidden_combinations: [...(input.forbiddenCombinations ?? [])],
@@ -895,12 +1178,12 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
 
 export function validateCompileBrief(value: unknown, expectedItem?: unknown): { ok: boolean; problems: string[] } {
   const problems: string[] = [];
-  if (!isRecord(value)) return { ok: false, problems: ['简报不是 JSON 对象'] };
-  for (const key of Object.keys(value)) if (!KNOWN_TOP_KEYS.has(key)) problems.push(`发现未声明的顶层字段：${key}`);
-  if (value.schema !== COMPILE_BRIEF_SCHEMA) problems.push(`schema 必须为 ${COMPILE_BRIEF_SCHEMA}`);
+  if (!isRecord(value)) return { ok: false, problems: ['Brief is not a JSON object'] };
+  for (const key of Object.keys(value)) if (!KNOWN_TOP_KEYS.has(key)) problems.push(`Undeclared top-level field: ${key}`);
+  if (value.schema !== COMPILE_BRIEF_SCHEMA) problems.push(`schema expects ${COMPILE_BRIEF_SCHEMA}`);
 
   const serializedBytes = Buffer.byteLength(JSON.stringify(value), 'utf8');
-  if (serializedBytes > COMPILE_BRIEF_MAX_BYTES) problems.push(`简报体积 ${serializedBytes} 字节超过上限 ${COMPILE_BRIEF_MAX_BYTES} 字节`);
+  if (serializedBytes > COMPILE_BRIEF_MAX_BYTES) problems.push(`Brief size ${serializedBytes} bytes exceeds cap ${COMPILE_BRIEF_MAX_BYTES} bytes`);
 
   const identity = isRecord(value.identity) ? value.identity : null;
   const task = isRecord(value.task) ? value.task : null;
@@ -908,33 +1191,40 @@ export function validateCompileBrief(value: unknown, expectedItem?: unknown): { 
   const priorHistory = isRecord(value.prior_device_history) ? value.prior_device_history : null;
   const roundHistory = isRecord(value.round_history) ? value.round_history : null;
   if (!identity || !task || !materials || !priorHistory || !roundHistory) {
-    problems.push('缺少核心顶层区块（identity/task/materials/prior_device_history/round_history）');
+    problems.push('Missing required top-level section(s) (identity/task/materials/prior_device_history/round_history)');
     return { ok: false, problems };
   }
 
   const round = typeof identity.round === 'number' ? identity.round : -1;
   const limit = typeof identity.attempt_limit === 'number' ? identity.attempt_limit : -1;
   const remaining = typeof identity.remaining_attempts === 'number' ? identity.remaining_attempts : -1;
-  if (!Number.isInteger(round) || round < 1) problems.push('identity.round 必须为正整数');
-  if (!Number.isInteger(limit) || limit < 1) problems.push('identity.attempt_limit 必须为正整数');
-  if (round >= 1 && limit >= 1 && remaining !== Math.max(0, limit - round)) problems.push('identity.remaining_attempts 必须等于 max(0, attempt_limit - round)');
+  if (!Number.isInteger(round) || round < 1) problems.push('identity.round expects a positive integer');
+  if (!Number.isInteger(limit) || limit < 1) problems.push('identity.attempt_limit expects a positive integer');
+  if (round >= 1 && limit >= 1 && remaining !== Math.max(0, limit - round)) problems.push('identity.remaining_attempts does not equal max(0, attempt_limit - round)');
 
-  if (typeof value.brief_sha256 !== 'string') problems.push('缺少 brief_sha256');
+  if (typeof value.brief_sha256 !== 'string') problems.push('Missing brief_sha256');
   else {
-    try { if (value.brief_sha256 !== computeCompileBriefSha256(value as unknown as CompileBriefV1)) problems.push('brief_sha256 与规范序列化摘要不一致（简报可能已陈旧或被手工修改）'); }
-    catch { problems.push('brief_sha256 计算失败：简报包含非法 JSON 值'); }
+    try { if (value.brief_sha256 !== computeCompileBriefSha256(value as unknown as CompileBriefV1)) problems.push('brief_sha256 does not match canonical digest (brief may be stale or hand-edited)'); }
+    catch { problems.push('brief_sha256 calculation failed: brief contains invalid JSON value'); }
   }
 
   const orig = isRecord(materials.original_case) ? materials.original_case : null;
   const atoms = orig && Array.isArray(orig.atoms) ? orig.atoms : null;
-  if (!atoms) problems.push('materials.original_case.atoms 必须是数组');
+  if (!atoms) problems.push('materials.original_case.atoms expects an array');
   else if (expectedItem !== undefined) {
     const expectedAtoms = extractOriginalAtoms(expectedItem);
-    if (atoms.length !== expectedAtoms.length) problems.push(`original_case.atoms 条数（${atoms.length}）与原始条目不一致（期望 ${expectedAtoms.length}）`);
+    if (isRecord(expectedItem) && isRecord(expectedItem.fields)) {
+      const basis = executionFacts(expectedItem.fields,recompositionOf(expectedItem),[]);
+      const actual = isRecord(orig?.execution) ? orig.execution : {};
+      if (canonicalJson(actual.path ?? []) !== canonicalJson(basis?.path ?? []) ||
+          canonicalJson(actual.claims ?? []) !== canonicalJson(basis?.claims ?? []))
+        problems.push('original_case.execution does not match the source item path or recomposition quotes');
+    }
+    if (atoms.length !== expectedAtoms.length) problems.push(`original_case.atoms count (${atoms.length}) does not match source item (${expectedAtoms.length})`);
     else {
       for (let i = 0; i < expectedAtoms.length; i++) {
         const a = isRecord(atoms[i]) ? atoms[i] : {};
-        if (a.text !== expectedAtoms[i].text || a.quote_ref !== expectedAtoms[i].quote_ref) { problems.push(`original_case.atoms[${i}] 与原始条目原文或引用不一致`); break; }
+        if (a.text !== expectedAtoms[i].text || a.quote_ref !== expectedAtoms[i].quote_ref) { problems.push(`original_case.atoms[${i}] does not match source item text or quote_ref`); break; }
       }
     }
   }
@@ -944,73 +1234,73 @@ export function validateCompileBrief(value: unknown, expectedItem?: unknown): { 
   if (cmdManual) {
     for (const nc of Array.isArray(cmdManual.named_commands) ? cmdManual.named_commands : []) {
       if (!isRecord(nc)) continue;
-      if (isRecord(nc.sibling_syntaxes) && Array.isArray(nc.sibling_syntaxes.shown) && nc.sibling_syntaxes.shown.length > SIBLINGS) problems.push(`sibling_syntaxes.shown 超过 ${SIBLINGS} 条上限`);
+      if (isRecord(nc.sibling_syntaxes) && Array.isArray(nc.sibling_syntaxes.shown) && nc.sibling_syntaxes.shown.length > SIBLINGS) problems.push(`sibling_syntaxes.shown exceeds ${SIBLINGS}-item cap`);
       if (rootHex && Array.isArray(nc.node_block) && nc.node_block.some((line) => typeof line === 'string' && (line.includes('Ref tree:') || line.includes('引用 tree:')) && !line.includes(`tree:${rootHex}/`))) {
-        problems.push(`命令节点引用未锚定当前 knowledge_root ${rootHex}`);
+        problems.push(`Command node reference is not anchored to knowledge_root ${rootHex}`);
       }
     }
     const includedOthers = (Array.isArray(cmdManual.referenced_other_nodes) ? cmdManual.referenced_other_nodes : []).filter((n) => isRecord(n) && n.included === true);
-    if (includedOthers.length > QUOTED_BLOCKS) problems.push(`referenced_other_nodes included 条数超过 ${QUOTED_BLOCKS}`);
-    for (const n of includedOthers) if (isRecord(n) && Array.isArray(n.node_block) && Buffer.byteLength(n.node_block.join('\n')) > QUOTED_BYTES) problems.push(`referenced_other_nodes 单块字节数超过 ${QUOTED_BYTES}`);
+    if (includedOthers.length > QUOTED_BLOCKS) problems.push(`referenced_other_nodes included count exceeds ${QUOTED_BLOCKS}`);
+    for (const n of includedOthers) if (isRecord(n) && Array.isArray(n.node_block) && Buffer.byteLength(n.node_block.join('\n')) > QUOTED_BYTES) problems.push(`referenced_other_nodes block exceeds ${QUOTED_BYTES} bytes`);
     if (cmdManual.plumb_candidates !== undefined) {
       const pc = isRecord(cmdManual.plumb_candidates) ? cmdManual.plumb_candidates : null;
-      if (!pc || (pc.status !== 'unconfirmed' && pc.status !== '未确认') || (pc.decided_by !== 'model' && pc.decided_by !== '模型') || !Array.isArray(pc.steps)) problems.push('commands_and_manual.plumb_candidates 必须标明 status=unconfirmed、decided_by=model 且含 steps 数组');
+      if (!pc || (pc.status !== 'unconfirmed' && pc.status !== '未确认') || (pc.decided_by !== 'model' && pc.decided_by !== '模型') || !Array.isArray(pc.steps)) problems.push('commands_and_manual.plumb_candidates requires status=unconfirmed, decided_by=model, and steps[]');
     }
   }
 
   const prereqs = isRecord(materials.prerequisites) ? materials.prerequisites : null;
-  if (!prereqs) problems.push('缺少 materials.prerequisites');
+  if (!prereqs) problems.push('Missing materials.prerequisites');
   else {
     const hasRecomp = Array.isArray(prereqs.from_recompose_states) && prereqs.from_recompose_states.length > 0;
     const hasCatalog = Array.isArray(prereqs.from_product_catalog) && prereqs.from_product_catalog.length > 0;
     if (!hasRecomp && !hasCatalog) {
       if (prereqs.status === 'recompose_states_unreadable') {
-        if (prereqs.manual_scan_required !== true || typeof prereqs.scan_reason !== 'string' || !prereqs.scan_reason.includes('preconditions')) problems.push('读不到 preconditions 时 prerequisites.status 必须为 recompose_states_unreadable，且 scan_reason 须写明该路径');
-      } else if (prereqs.status !== 'none_declared_or_found_in_recompose' || prereqs.manual_scan_required !== true) problems.push('前置为空时 prerequisites.status 必须为 none_declared_or_found_in_recompose 且 manual_scan_required === true');
+        if (prereqs.manual_scan_required !== true || typeof prereqs.scan_reason !== 'string' || !prereqs.scan_reason.includes('preconditions')) problems.push('If preconditions is unreadable, prerequisites.status requires recompose_states_unreadable and scan_reason naming preconditions');
+      } else if (prereqs.status !== 'none_declared_or_found_in_recompose' || prereqs.manual_scan_required !== true) problems.push('If prerequisites are empty, prerequisites.status requires none_declared_or_found_in_recompose and manual_scan_required === true');
     }
-    if (hasRecomp && !hasCatalog && (prereqs.status !== 'partial_recompose_only' || prereqs.manual_scan_required !== true)) problems.push('仅重组前置要求 partial_recompose_only 且仍须检查手册');
-    if (hasCatalog && prereqs.status !== 'extracted') problems.push('已提取产品目录前置要求 extracted');
+    if (hasRecomp && !hasCatalog && (prereqs.status !== 'partial_recompose_only' || prereqs.manual_scan_required !== true)) problems.push('If only recomposition prerequisites exist, prerequisites.status requires partial_recompose_only and manual_scan_required === true');
+    if (hasCatalog && prereqs.status !== 'extracted') problems.push('If product-catalog prerequisites exist, prerequisites.status requires extracted');
   }
 
   const entries = Array.isArray(priorHistory.entries) ? priorHistory.entries : null;
-  if (!entries || entries.length > 6) problems.push('prior_device_history.entries 要是不超过 6 条的数组');
-  if (priorHistory.match_key !== 'autoid') problems.push('prior_device_history.match_key 只能是 autoid');
-  if (priorHistory.disclaimer !== PRIOR_DEVICE_HISTORY_DISCLAIMER) problems.push('prior_device_history.disclaimer 不是这个版本的说明句');
-  if (!['unavailable_from_hub', 'none_found', 'available'].includes(String(priorHistory.status))) problems.push('prior_device_history.status 只能是 unavailable_from_hub、none_found 或 available');
-  if (entries && (entries.length === 0) !== (priorHistory.status !== 'available')) problems.push('prior_device_history.status 为 available 时 entries 至少一条，其余状态 entries 为空');
+  if (!entries || entries.length > 6) problems.push('prior_device_history.entries expects an array of at most 6 items');
+  if (priorHistory.match_key !== 'autoid') problems.push('prior_device_history.match_key expects autoid');
+  if (priorHistory.disclaimer !== PRIOR_DEVICE_HISTORY_DISCLAIMER) problems.push('prior_device_history.disclaimer does not match current version');
+  if (!['unavailable_from_hub', 'none_found', 'available'].includes(String(priorHistory.status))) problems.push('prior_device_history.status expects unavailable_from_hub, none_found, or available');
+  if (entries && (entries.length === 0) !== (priorHistory.status !== 'available')) problems.push('prior_device_history.entries requires >= 1 item when status is available, and 0 items otherwise');
   const counted = (v: unknown): boolean => isRecord(v) && Number.isInteger(v.total) && Array.isArray(v.shown) && v.shown.every((r) => isRecord(r) && typeof r.command === 'string');
   for (const [at, entry] of (entries ?? []).entries()) {
     if (!isRecord(entry) || typeof entry.verification_run !== 'string' || typeof entry.verdict !== 'string' || !(entry.log === null || typeof entry.log === 'string') || !Array.isArray(entry.sessions) || !entry.sessions.every((name) => typeof name === 'string')
       || !(entry.device_commands === null || Number.isInteger(entry.device_commands)) || !counted(entry.execution_refused) || !counted(entry.syntax_rejected)) {
-      problems.push(`prior_device_history.entries[${at}] 的形状不对：要有 verification_run、verdict、log、sessions、device_commands、execution_refused 和 syntax_rejected`);
+      problems.push(`prior_device_history.entries[${at}] has invalid shape: requires verification_run, verdict, log, sessions, device_commands, execution_refused, and syntax_rejected`);
     }
-    if (isRecord(entry) && entry.passed_commands !== undefined && !(isRecord(entry.passed_commands) && Number.isInteger(entry.passed_commands.total) && Array.isArray(entry.passed_commands.shown) && entry.passed_commands.shown.every((line) => typeof line === 'string'))) problems.push(`prior_device_history.entries[${at}].passed_commands 要有整数 total 和字符串数组 shown`);
+    if (isRecord(entry) && entry.passed_commands !== undefined && !(isRecord(entry.passed_commands) && Number.isInteger(entry.passed_commands.total) && Array.isArray(entry.passed_commands.shown) && entry.passed_commands.shown.every((line) => typeof line === 'string'))) problems.push(`prior_device_history.entries[${at}].passed_commands requires integer total and string[] shown`);
   }
 
   if (isRecord(roundHistory.device_evidence)) {
     const tail = typeof roundHistory.device_evidence.inline_tail === 'string' ? roundHistory.device_evidence.inline_tail : '';
     const anomalies = Array.isArray(roundHistory.device_evidence.anomaly_lines) ? roundHistory.device_evidence.anomaly_lines : [];
-    if (tail.length > INLINE_TAIL_CHARS) problems.push(`device_evidence.inline_tail 超过 ${INLINE_TAIL_CHARS} 字符上限`);
-    if (anomalies.length > MAX_ANOMALY_LINES) problems.push(`device_evidence.anomaly_lines 超过 ${MAX_ANOMALY_LINES} 条上限`);
+    if (tail.length > INLINE_TAIL_CHARS) problems.push(`device_evidence.inline_tail exceeds ${INLINE_TAIL_CHARS}-char cap`);
+    if (anomalies.length > MAX_ANOMALY_LINES) problems.push(`device_evidence.anomaly_lines exceeds ${MAX_ANOMALY_LINES}-line cap`);
   }
   for (const key of ['prior_attribution', 'unrecorded_attribution'] as const) {
     const attr = roundHistory[key];
-    if (isRecord(attr) && attr.confidence !== 'hypothesis') problems.push(`round_history.${key}.confidence 必须严格为 hypothesis`);
+    if (isRecord(attr) && attr.confidence !== 'hypothesis') problems.push(`round_history.${key}.confidence expects hypothesis`);
   }
 
   if (round > 1 && (task.mode === 'rework_device' || task.mode === 'rework_gate')) {
-    if (roundHistory.status !== 'has_prior_rounds') problems.push('第 2 轮及以上返工时 round_history.status 不能为 first_round_no_history');
+    if (roundHistory.status !== 'has_prior_rounds') problems.push('On round 2+ rework, round_history.status cannot be first_round_no_history');
     const gateCount = Array.isArray(roundHistory.gate_refusals) ? roundHistory.gate_refusals.length : 0;
     const roundsList = Array.isArray(roundHistory.rounds) ? roundHistory.rounds : [];
     const hasUnrecorded = isRecord(roundHistory.unrecorded_attribution);
-    if (gateCount === 0 && roundHistory.device_evidence === null && roundsList.length === 0 && !hasUnrecorded) problems.push('第 2 轮及以上返工简报至少应包含上一轮机械规则未受理、设备证据、历轮计划或未记录轮次失败分析之一');
+    if (gateCount === 0 && roundHistory.device_evidence === null && roundsList.length === 0 && !hasUnrecorded) problems.push('Round 2+ rework brief requires at least one of prior gate refusals, device evidence, prior rounds, or unrecorded attribution');
     const streak = isRecord(roundHistory.streak) ? roundHistory.streak : null;
     const repeatedCodes = Array.isArray(roundHistory.repeated_gate_codes) ? roundHistory.repeated_gate_codes.length : 0;
     const hasFrozen =
       roundsList.some((r) => isRecord(r) && isRecord(r.attribution) && r.attribution.disposition === 'frozen') ||
       (isRecord(roundHistory.unrecorded_attribution) && roundHistory.unrecorded_attribution.disposition === 'frozen');
     if ((repeatedCodes > 0 || hasFrozen || streak?.varyFormRequired === true) && task.vary_form_required !== true) {
-      problems.push('机械规则连续同码未受理或失败分析已冻结时 task.vary_form_required 必须为 true');
+      problems.push('If a gate code repeats or attribution is frozen, task.vary_form_required requires true');
     }
   }
 
@@ -1029,7 +1319,7 @@ function mergeScopeRulings(existing: CompileBriefV1['task']['user_rulings'], rul
   const result = [...existing];
   for (const row of rulings) {
     const prefix = matchUserDecisionPrefix(row.ruling);
-    if (!targets.has(row.target) || prefix === null || !row.ruling.slice(prefix.length).trim()) throw new CallFailure('invalid_parameters', 'scope.md 的裁定未绑定本条身份或明确记录标记', '按本条完整标识和明确记录标记修正后重试');
+    if (!targets.has(row.target) || prefix === null || !row.ruling.slice(prefix.length).trim()) throw new CallFailure('invalid_parameters', 'Ruling from scope.md is not bound to this case ID or lacks a user-decision prefix', 'Fix the case ID and user-decision prefix in scope.md, then retry');
     if (!result.some(old => old.target === row.target && old.ruling === row.ruling)) result.push({source,...row,from_scope:true});
   }
   return result;
@@ -1071,7 +1361,7 @@ export function renderPriorDeviceHistoryLines(priorHistory: CompileBriefV1['prio
       const folder = folderOf(entry.sessions[0]!), together = entry.sessions.every((p) => folderOf(p) === folder);
       parts.push(together ? `${entry.sessions.length} session file(s) in ${folder}: ${entry.sessions.map(nameOf).join(', ')}` : `sessions ${entry.sessions.join(', ')}`);
     }
-    if (!entry.log && !entry.sessions.length) parts.push(entry.files_missing ?? 'device outputs from this run were not downloaded locally');
+    if (!entry.log && !entry.sessions.length) parts.push(entry.files_missing ?? DEVICE_OUTPUT_NOT_LOCAL);
     if (entry.device_commands !== null) parts.push(`${entry.device_commands} device command(s) issued in session (full text in log and sessions)`);
     if (entry.execution_refused.total > 0) parts.push(`${entry.execution_refused.total} execution refusal(s)${entry.execution_refused.total > entry.execution_refused.shown.length ? ` (first ${entry.execution_refused.shown.length} shown)` : ''}: ${entry.execution_refused.shown.map((r) => `"${r.command}" -> "${r.reply}"`).join('; ')}`);
     if (entry.syntax_rejected.total > 0) parts.push(`${entry.syntax_rejected.total} syntax rejection(s)${entry.syntax_rejected.total > entry.syntax_rejected.shown.length ? ` (first ${entry.syntax_rejected.shown.length} shown)` : ''}: ${entry.syntax_rejected.shown.map((r) => `"${r.command}"${r.token ? ` (at ${r.token})` : ''}`).join('; ')}`);
@@ -1099,6 +1389,8 @@ export function renderBedFactsLines(bf: CompileBriefV1['materials']['bed_facts']
     out.push(...wrapProseLine('  · Backend services/servers (backends): ', bf.backends.map((b) => `${b.device}@${b.address}${b.service ? `(${b.service})` : ''}`).join(', ') || 'none'));
     if (bf.unknowns.length > 0) out.push(...wrapProseLine('  · Devices with unknown interfaces (unknowns): ', bf.unknowns.map((u) => `${u.device} (${u.reason})`).join('; ')));
   }
+  if (bf.facts_status === 'extracted_from_frozen_manifest') out.push(...serviceLines(bf.services));
+  out.push(...responderServiceLines(bf.responder_services), ...captureLines(bf.capture_objects));
   if (bf.trigger_types.length > 0) out.push(...wrapProseLine('  · Trigger device types (trigger_types): ', bf.trigger_types.join(', ')));
   if (bf.forbidden_combinations.length > 0) out.push(...wrapProseLine('  · Disallowed combinations (forbidden_combinations): ', bf.forbidden_combinations.join('; ')));
   if (bf.execution_failure_markers.length > 0) out.push(...wrapProseLine('  · Declared execution failure markers: ', bf.execution_failure_markers.join(' | ')));
@@ -1107,6 +1399,7 @@ export function renderBedFactsLines(bf: CompileBriefV1['materials']['bed_facts']
 
 export function renderSupplementaryDisclosureLines(brief: CompileBriefV1): string[] {
   const out: string[] = [];
+  out.push(...executionLines(brief.materials.original_case.execution));
   const { unresolved_unknowns: unknowns, equivalence_notes: eqNotes } = brief.materials.original_case.recomposition;
   if (unknowns.length > 0) {
     out.push(`- Unresolved recomposition open issues (unresolved_unknowns, ${unknowns.length}):`);
@@ -1216,7 +1509,8 @@ export function renderCompileBriefMd(brief: CompileBriefV1): string {
 
   if (materials.bed_facts.plan_envelope) {
     out.push('', '## Plan file shell for this test case', '', '```json', JSON.stringify(materials.bed_facts.plan_envelope, null, 2), '```');
-    const irSlots = materials.original_case.recomposition.expectation_slots.map((s) => ({ slot: s.slot, assertions: [] }));
+    const structured = materials.original_case.execution?.calls?.some(call => call.observations?.length);
+    const irSlots = structured ? [] : materials.original_case.recomposition.expectation_slots.map((s) => ({ slot: s.slot, assertions: [] }));
     const irEnv = { schema: 'plan-ir@1', item: brief.identity.item_id, handling: 'handled', text: '', address_bindings: {}, cleanup_mode: 'auto', ...(irSlots.length ? { slot_bindings: irSlots } : {}), steps: [], expects: [] };
     out.push('', '### Plan IR input template (lowered to the shell above by check-plan / pipeline)', '', '```json', JSON.stringify(irEnv, null, 2), '```');
   }

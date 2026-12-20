@@ -152,3 +152,68 @@ test('JSON-looking secret text remains opaque value text and is never treated as
     assert.ok(index.versions.every((row: any) => !('value' in row) && !('value' in row.metadata)));
     assert.ok((await f.vault.getText(index.versions[0].sealed_entry)) === value);
 });
+
+test('verification counts orphaned names separately from authenticated files and writes no key checks', async t => {
+    const { vault, root, sealed } = await fixture(t);
+    const value = secret();
+    const current = await sealed('PRIVATE_NAME', value, 2, true, 'a');
+    await vault.put('redaction.dictionary', new Uint8Array([255, 0, 254]));
+    const path = join(root, 'vault');
+    await rm(join(path, 'key-check'));
+    const orphan = await vault.verify();
+    assert.deepEqual(orphan, { checked: 2, failed: 0, unknown: false, named: { matched: 0, failed: 1 } });
+    await assert.rejects(readFile(join(path, 'key-check')), { code: 'ENOENT' });
+    await vault.writeSecretMetadata({ name: current.metadata.name, versions: [current] });
+    await rm(join(path, 'key-check'));
+    await rm(join(path, 'metadata', 'key-check'));
+    const files = [join(path, current.sealed_entry + '.sealed'), join(path, 'metadata', current.metadata.entry + '.sealed')];
+    const before = await Promise.all(files.map(file => readFile(file)));
+    assert.deepEqual(await vault.verify(), { checked: 3, failed: 0, unknown: false, named: { matched: 1, failed: 0 } });
+    assert.deepEqual(await Promise.all(files.map(file => readFile(file))), before);
+    for (const dir of [path, join(path, 'metadata')]) await assert.rejects(readFile(join(dir, 'key-check')), { code: 'ENOENT' });
+    await sealed('PRIVATE_NAME', secret(), 3, true, 'b');
+    await sealed('OTHER_NAME', secret(), 1, true, 'c');
+    await sealed('OTHER_NAME', secret(), 2, true, 'd');
+    assert.deepEqual(await vault.verify(), { checked: 6, failed: 0, unknown: false, named: { matched: 0, failed: 2 } });
+});
+
+test('verification refuses a changed or missing retained cipher and malformed authenticated metadata', async t => {
+    const { vault, root, sealed, provider } = await fixture(t);
+    const old = await sealed('PRIVATE_KEY', secret(), 2, false, 'b');
+    const current = await sealed('PRIVATE_KEY', secret(), 3, true, 'c');
+    const metadata = { name: current.metadata.name, versions: [old, current] };
+    await vault.writeSecretMetadata(metadata);
+    const dir = join(root, 'vault');
+    const sidecars = new FileVault(join(dir, 'metadata'), provider);
+    const check = async (matched: number, failed: number) => {
+        const result = await vault.verify();
+        assert.equal(result.failed, 0, 'each file still authenticates');
+        assert.deepEqual(result.named, { matched, failed });
+    };
+    await check(1, 0);
+    await sidecars.put(current.metadata.entry, JSON.stringify({ ...metadata, versions: [old, { ...current, current: false }] }));
+    await check(0, 1);
+    await sidecars.put(current.metadata.entry, JSON.stringify({ ...metadata, versions: [old, { ...current, metadata: { ...current.metadata, length: 1 } }] }));
+    await check(0, 1);
+    await vault.writeSecretMetadata(metadata);
+    await vault.put(old.sealed_entry, secret());
+    await check(0, 1);
+    await rm(join(dir, old.sealed_entry + '.sealed'));
+    await check(0, 1);
+    await writeFile(join(dir, 'metadata', current.metadata.entry + '.sealed'), 'invalid');
+    const tampered = await vault.verify();
+    assert.equal(tampered.failed, 1);
+    assert.deepEqual(tampered.named, { matched: 0, failed: 1 });
+});
+
+test('verification respects rotation, revocation and same-name recovery archives', async t => {
+    const { vault, by, at, sealed } = await fixture(t);
+    await sealed('ROTATED', secret(), 1, true, 'a');
+    const set = (name: string) => vault.putSecret({ name, value: secret(), digest_rule: 'plain', set_by: by, set_at: at });
+    assert.ok((await set('ROTATED')).archive);
+    await set('ROTATED');
+    await set('ROTATED');
+    await set('REVOKED');
+    await vault.unsetSecret('REVOKED', by, at);
+    assert.deepEqual(await vault.verify(), { checked: 4, failed: 0, unknown: false, named: { matched: 2, failed: 0 } });
+});

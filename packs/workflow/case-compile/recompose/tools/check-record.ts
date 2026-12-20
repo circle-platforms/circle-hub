@@ -11,13 +11,13 @@ import { assertValidRecomposeShape, itemSubmission, submissionFor } from './subm
 import type { Verdict } from '../../../../../contracts/generated/vocabulary.ts';
 
 const OPTIONS: Record<string, boolean> = { file: true, run: false };
-const USAGE = 'node <skill目录>/tools/check-record.ts --file <重组记录JSON或目录> [--run <运行目录>]';
+const USAGE = 'node <skill dir>/tools/check-record.ts --file <record JSON or dir> [--run <run dir>]';
 const HELP_TEXT = [
-  `用法：${USAGE}`,
+  `Usage: ${USAGE}`,
   '',
-  '用途：在 submit-records.ts 前离线检查重组记录：合法 UTF-8 JSON、符合单一精简格式（拒绝完整 recompose-record@2 结构、缺 item/method 或同 item 重复）。',
-  '必带 --run <运行目录>（下载的运行目录，含 run.json 和 knowledge/nodes.jsonl）：再检查原始条目覆盖完整性，并用同一份冻结的运行和锁定命令树、同一批检查函数（本包 checks.json 里的 record、full_set）按 Hub 的方式检查每条记录，Hub 会拒绝的问题这里同样报出，措辞相同。',
-  '不带 --run 只检查形状，结果里 hub_checks.ran 为 false：Hub 的检查没有跑，不能当作 Hub 会接受。',
+  'Offline check before submit-records.ts: validates UTF-8 JSON and compact record shape (rejects full recompose-record@2 shape, missing item/method, or duplicate item).',
+  'With --run <run dir> (downloaded dir containing run.json and knowledge/nodes.jsonl): checks full item coverage and runs Hub pack checks (record, full_set) against the frozen run and locked command tree.',
+  'Without --run: checks shape only (hub_checks.ran is false); passing shape check does not confirm Hub acceptance.',
 ].join('\n');
 
 export interface RecordProblem {
@@ -64,23 +64,23 @@ export interface CheckRecordReport {
 type RunRow = { [key: string]: any };
 interface FrozenRun { run: RunRow; nodes: KnowledgeNodes }
 
-const ASSUMED = ['产品声明的命令目录是否完整：下载里没有这条声明，本地按完整检查；若锁定根没有声明完整，Hub 会另外指出缺口'];
+const ASSUMED = ['Catalog completeness: not in run download, assumed complete locally; if the locked root is incomplete, Hub reports the gap separately'];
 
-const RUN_DIRECTORY_FORM = "--run '<运行目录>'（放 run.json 的目录，不是 run.json 文件）";
+const RUN_DIRECTORY_FORM = "--run '<run dir>' (directory containing run.json, not run.json itself)";
 
 async function loadFrozenRun(runDir: string): Promise<FrozenRun> {
   const dirStat = await lstat(runDir).catch((error) => { if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null; throw error; });
   if (!dirStat) {
-    throw new CallFailure("not_found", `找不到 --run 运行目录 ${runDir}。请确认目录存在或先运行 download-run.ts`, "先用 download-run.ts 保存完整运行目录，再用 --run 指定该目录", { legal_form: RUN_DIRECTORY_FORM });
+    throw new CallFailure("not_found", `--run directory not found: ${runDir}`, "Download the run directory with download-run.ts, then pass it to --run", { legal_form: RUN_DIRECTORY_FORM });
   }
   if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
-    throw new CallFailure("invalid_parameters", `--run 路径 ${runDir} 必须是普通目录`, "把 --run 指向包含 run.json 的真实普通目录，不使用符号链接", { legal_form: RUN_DIRECTORY_FORM });
+    throw new CallFailure("invalid_parameters", `--run path ${runDir} is not a regular directory`, "Pass a regular directory containing run.json (no symlink) to --run", { legal_form: RUN_DIRECTORY_FORM });
   }
   const runJsonPath = join(runDir, 'run.json');
   const bytes = await readSubmittedFileBytes(runJsonPath, 'run');
   const parsed = parseSubmittedJson('run', 'run.json', bytes, '重新下载运行目录');
   if (!isRecord(parsed) || !Array.isArray(parsed.items)) {
-    throw new CallFailure("invalid_parameters", '--run 目录下的 run.json 缺少 items 数组。请重新运行 download-run.ts 后重试', "重新下载该运行的完整 run.json，保留 items 数组后自检");
+    throw new CallFailure("invalid_parameters", 'run.json in --run directory is missing items array', "Re-download full run.json with download-run.ts and re-check");
   }
   return { run: parsed as RunRow, nodes: await readKnowledgeNodes(runDir, parsed) };
 }
@@ -94,9 +94,9 @@ function writeProblemStderr(
   const detail = problems
     .slice(0, 5)
     .map((p) => (p.file ? `${p.file}: ${p.message}` : p.message))
-    .join('；');
-  const suffix = problems.length > 5 ? `（另有 ${problems.length - 5} 处见 stdout）` : '';
-  process.stderr.write(formatClientCallError(new CallFailure(category, `${summary}（${detail}${suffix}）`, nextStep)) + '\n');
+    .join('; ');
+  const suffix = problems.length > 5 ? ` (+${problems.length - 5} more in stdout)` : '';
+  process.stderr.write(formatClientCallError(new CallFailure(category, `${summary} (${detail}${suffix})`, nextStep)) + '\n');
 }
 
 function problemOf(file: string | undefined, { check, item, outcome }: CheckedOutcome): RecordProblem {
@@ -132,13 +132,13 @@ async function checkFile(name: string, path: string, label: string, frozen: Froz
     methodKind = validated.method.kind as string;
     const earlier = seen?.get(itemId);
     if (earlier !== undefined) {
-      problems.push({ code: 'duplicate_item', file: name, message: `${earlier} 和 ${name} 是同一个条目 ${itemId}；每个条目只留一个文件` });
+      problems.push({ code: 'duplicate_item', file: name, message: `${earlier} and ${name} share item ${itemId}; keep one file per item` });
     } else {
       seen?.set(itemId, name);
       if (frozen !== null) {
         const matched = (frozen.run.items as RunRow[]).find((it) => it.id === itemId);
         if (!matched) {
-          problems.push({ file: name, message: `条目 ${itemId} 不属于 --run ${frozen.run.run ?? ''} 的本次测试用例` });
+          problems.push({ file: name, message: `Item ${itemId} is not in --run ${frozen.run.run ?? ''}` });
         } else {
           const built = itemSubmission(matched, validated, 'check-record');
           row = validated;
@@ -155,43 +155,43 @@ async function checkFile(name: string, path: string, label: string, frozen: Froz
 export async function checkRecordTarget(options: { file: string; run?: string }): Promise<CheckRecordReport> {
   const targetStat = await lstat(options.file).catch((error) => { if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null; throw error; });
   if (!targetStat) {
-    throw new CallFailure("not_found", `找不到 --file 路径 ${options.file}。请先写入重组记录 JSON 文件或目录后再自检`, "先写入本次重组记录，再用 --file 指定存在的 JSON 文件或目录");
+    throw new CallFailure("not_found", `--file path not found: ${options.file}`, "Write the recomposed record JSON or directory first, then pass it to --file");
   }
   if (targetStat.isSymbolicLink()) {
-    throw new CallFailure("invalid_parameters", `--file 路径 ${options.file} 不能是符号链接。请改用真实文件或目录后再自检`, "把 --file 指向真实普通文件或目录，不使用符号链接");
+    throw new CallFailure("invalid_parameters", `--file path ${options.file} is a symlink`, "Pass a regular file or directory (no symlink) to --file");
   }
   const frozen = options.run !== undefined ? await loadFrozenRun(options.run) : null;
   const directory = targetStat.isDirectory();
   if (!directory && !targetStat.isFile()) {
-    throw new CallFailure("invalid_parameters", `--file 路径 ${options.file} 必须是普通 .json 文件或目录`, "把 --file 指向普通 .json 文件或含重组记录 JSON 的目录");
+    throw new CallFailure("invalid_parameters", `--file path ${options.file} is not a regular .json file or directory`, "Pass a regular .json file or directory of recomposed records to --file");
   }
 
   let names: string[];
   if (directory) {
     names = (await readdir(options.file)).filter((name) => name.endsWith('.json')).sort();
     if (names.length === 0) {
-      throw new CallFailure("not_found", `--file 目录 ${options.file} 里没有 .json 文件。请先写入重组记录文件后再自检`, "在 --file 目录中为每条测试用例写一个 .json 重组记录后重新自检");
+      throw new CallFailure("not_found", `No .json files in --file directory ${options.file}`, "Write one .json recomposed record per test case in --file directory, then re-check");
     }
   } else {
     names = [basename(options.file)];
   }
   const seen = directory ? new Map<string, string>() : null;
   const files: CheckedFile[] = [];
-  for (const name of names) files.push(await checkFile(name, directory ? join(options.file, name) : options.file, directory ? `--file 目录下的 ${name}` : `重组记录 ${name}`, frozen, seen));
+  for (const name of names) files.push(await checkFile(name, directory ? join(options.file, name) : options.file, directory ? `--file/${name}` : `record ${name}`, frozen, seen));
 
   const dirProblems: RecordProblem[] = [];
-  let hub: CheckRecordReport['hub_checks'] = { ran: false, why: '没有 --run：只检查了单一精简格式；Hub 的重组检查没有运行，不能当作 Hub 会接受。下一步：用 --run <运行目录> 重检', structure: [], checks: [], not_run: [], assumed: [] };
+  let hub: CheckRecordReport['hub_checks'] = { ran: false, why: 'Without --run: checked compact shape only; Hub checks did not run and acceptance is unconfirmed. Re-run with --run <run dir>', structure: [], checks: [], not_run: [], assumed: [] };
   if (frozen !== null) {
     let complete: true | string;
-    if (!directory) complete = '单个文件只检查这一条；整批封批要用目录模式检查';
-    else if (files.some((file) => !file.entry.ok)) complete = '还有文件没有通过上面的检查，整批封批无从检查';
+    if (!directory) complete = 'Single-file mode checks one item only; use directory mode for batch closure check';
+    else if (files.some((file) => !file.entry.ok)) complete = 'Earlier file checks failed; skipped batch closure check';
     else {
       complete = true;
       try {
         submissionFor(frozen.run, files.map((file) => file.row!), 'check-record');
       } catch (error) {
         dirProblems.push({ message: error instanceof Error ? error.message : String(error) });
-        complete = '还有测试用例没有重组后的用例，整批封批无从检查';
+        complete = 'Missing recomposed records for some test cases; skipped batch closure check';
       }
     }
     const result = await runLocalChecks({ run: frozen.run, nodes: frozen.nodes, items: files.flatMap((file) => (file.submitted ? [file.submitted] : [])), complete });
@@ -242,12 +242,12 @@ export async function main(argv: string[]): Promise<number> {
       writeProblemStderr(
         onlyDuplicate ? 'occupied' : 'invalid_parameters',
         onlyDuplicate
-          ? `目录 ${args.file} 中有多个文件使用了同一条目 item`
-          : `${report.mode === 'directory' ? `目录 ${args.file}` : `文件 ${args.file}`} 未通过重组记录自检`,
+          ? `Multiple files in ${args.file} share the same item`
+          : `Recomposed record check failed for ${report.mode} ${args.file}`,
         report.problems,
         onlyDuplicate
-          ? '请为每条测试用例只保留一个文件后再提交'
-          : '请按问题点名的位置和值修改对应文件后重新自检',
+          ? 'Keep one file per test case, then re-check'
+          : 'Fix each reported location and value, then re-check',
       );
       return 1;
     }

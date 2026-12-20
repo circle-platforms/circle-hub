@@ -55,6 +55,14 @@
       "type": "run"
     },
     {
+      "name": "install-run",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<install run id>",
+      "type": "run"
+    },
+    {
       "name": "booking-acquired",
       "required": false,
       "kind": "string",
@@ -76,6 +84,14 @@
       "kind": "string",
       "multiple": false,
       "placeholder": "<new file>",
+      "type": "path"
+    },
+    {
+      "name": "schedule",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "open-compile.json",
       "type": "path"
     },
     {
@@ -151,6 +167,14 @@
       "type": "text"
     },
     {
+      "name": "previous-plan",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<replaced plan run id>",
+      "type": "text"
+    },
+    {
       "name": "spec",
       "required": false,
       "kind": "string",
@@ -202,6 +226,11 @@
           "optional": true
         },
         {
+          "name": "install-run",
+          "placeholder": "<install run id>",
+          "optional": true
+        },
+        {
           "name": "booking-acquired",
           "placeholder": "yes",
           "optional": true
@@ -215,6 +244,11 @@
           "name": "out",
           "placeholder": "<new file>",
           "optional": false
+        },
+        {
+          "name": "schedule",
+          "placeholder": "open-compile.json",
+          "optional": true
         },
         {
           "name": "version",
@@ -259,6 +293,11 @@
         {
           "name": "recompose-record",
           "placeholder": "<rec:ref>",
+          "optional": true
+        },
+        {
+          "name": "previous-plan",
+          "placeholder": "<replaced plan run id>",
           "optional": true
         },
         {

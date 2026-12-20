@@ -35,7 +35,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
           cache: npm
@@ -48,7 +48,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
           cache: npm
@@ -74,7 +74,7 @@ jobs:
       UNIT_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
           cache: npm
@@ -142,7 +142,7 @@ jobs:
       ACCEPTANCE_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
           cache: npm
@@ -190,22 +190,28 @@ jobs:
     # The merge queue and main only: a pull request runs the fast jobs.
     if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Both 30-minute acceptance slices timed out in run 50661376689. The six slices weigh about
+    # 27 minutes each. Some of the new sandbox stories used 1.7 times their local worker time on Linux.
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
         include:
           - { suite: unit, shard: 1/2 }
           - { suite: unit, shard: 2/2 }
-          - { suite: acceptance, shard: 1/2 }
-          - { suite: acceptance, shard: 2/2 }
+          - { suite: acceptance, shard: 1/6 }
+          - { suite: acceptance, shard: 2/6 }
+          - { suite: acceptance, shard: 3/6 }
+          - { suite: acceptance, shard: 4/6 }
+          - { suite: acceptance, shard: 5/6 }
+          - { suite: acceptance, shard: 6/6 }
     env:
       GUARDED_SHARD: ${{ matrix.shard }}
       # Every sandbox attempt that ends SANDBOX_UNAVAILABLE names its reason in the log (hub/rules/README.md, #96).
       HUB_SANDBOX_DIAGNOSTICS: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
           cache: npm
@@ -273,7 +279,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
           cache: npm
@@ -292,7 +298,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
       - run: npm run verify:references

@@ -1,5 +1,8 @@
+import { coversOriginals, executionSheet, expectationsOf, observationFor, type UsedCall } from './runner-version.ts';
+import { readTemplate } from './generated/skills/runner-workbook/workbook-writer/workbook-template.ts';
+import type { AuthoredContext } from './execution-context.ts';
 import {blockReviewIdentity} from './block-review-identity.ts';
-import {assertionTarget,assertionCells} from './block-runtime.ts';
+import {assertionTarget,assertionCells,runtimeBlocks} from './block-runtime.ts';
 import {blockMeta,sourcePlan} from './blocks.ts';
 import {authorTexts} from './generated/skills/command-tools/command-check/command-policy.ts';
 import {selectedExpectedNodes} from './expected-nodes.ts';
@@ -7,7 +10,7 @@ import { typedAuthorityGaps, authorityRecovery } from './typed-authority.ts';
 // Client deterministic generator, also called solely for byte recomputation by the Hub verifier. Node built-ins only.
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './canonical-json.ts';
-import { CallFailure } from './text.ts';
+import { CallFailure, isRecord } from './text.ts';
 import FORMAT from '../tables/workbook-format.json' with { type: 'json' };
 import { readSlots, type PlanSlots } from './slots.ts';
 import { allowedCall, type RuntimeProfile } from './profile.ts';
@@ -19,7 +22,7 @@ import { volumeOrder } from './channels.ts';
 export const GENERATOR = FORMAT.generator;
 export { PATH_SEPARATOR, pathCell, stepDescription };
 export const describedRun = (planRun: string, build: string): string => formatDescribedRun(GENERATOR, planRun, build);
-export interface GenerationFields {source_atoms?:unknown;bed_services?:unknown;manifest_sha256?:string;criteria_review?:unknown;expected_nodes?:unknown; command_catalog?:unknown;command_identities?:unknown; autoid: string; title: string; path?: string[]; priority?: string | null; steps: Array<{ text: string }> }
+export interface GenerationFields extends AuthoredContext {source_atoms?:unknown;bed_services?:unknown;manifest_sha256?:string;criteria_review?:unknown;expected_nodes?:unknown; command_catalog?:unknown;command_identities?:unknown; autoid: string; title: string; path?: string[]; priority?: string | null; steps: Array<{ text: string }> }
 export interface GenerationInput { slots: PlanSlots; fields: GenerationFields; contract: RuntimeContract; profile: RuntimeProfile; plan_run: string; build: string; generator?: string }
 export class GenerationError extends CallFailure { readonly rule: string; readonly pointer: string; constructor(pointer: string, message: string, rule = 'generation') { super('invalid_parameters', `${pointer}：${message}`, rule === 'xstring_escape' ? `按 ${pointer} 检查原文字符；使用不含 _xNNNN_ 转义外观序列的原文，无法保持原意时交来源维护者检查` : `按 ${pointer} 所列生成约束修正对应输入；来源资料不满足时请来源维护者补齐，重新检查后再生成`, { path: pointer }); this.name = 'GenerationError'; this.pointer = pointer; this.rule = rule; } }
 const reject = (at: string, message: string): never => { throw new GenerationError(at, message); };
@@ -30,36 +33,85 @@ export function gOptions(object: string, method: string, contract: RuntimeContra
 /** The canonical recipe of one case: everything its rows are generated from. */
 export function caseRecipe(input: GenerationInput, slots: PlanSlots): unknown {
   const { fields, contract, profile } = input;
-  return { slots:sourcePlan(slots), fields: { ...(fields.source_atoms!==undefined?{source_atoms:fields.source_atoms}:{}),expected_nodes:selectedExpectedNodes(fields.expected_nodes,slots)??null,command_catalog:fields.command_catalog??null,command_identities:fields.command_identities??null,autoid: fields.autoid, title: fields.title, path: fields.path ?? null, priority: fields.priority ?? null,...(blockMeta(slots)?{bed_services:fields.bed_services??null,manifest_sha256:fields.manifest_sha256??null,criteria_review:blockReviewIdentity(fields.criteria_review)}:{}), steps: fields.steps.map((v) => ({ text: v.text })) }, contract: { runtimeVersion: contract.runtimeVersion, digest: contract.pinned.identity }, profile, plan_run: input.plan_run, build: input.build, generator: GENERATOR };
+  return { slots:sourcePlan(slots), fields: { ...(fields.execution_context!==undefined?{execution_context:fields.execution_context}:{}),...(fields.source_atoms!==undefined?{source_atoms:fields.source_atoms}:{}),expected_nodes:selectedExpectedNodes(fields.expected_nodes,slots)??null,command_catalog:fields.command_catalog??null,command_identities:fields.command_identities??null,autoid: fields.autoid, title: fields.title, path: fields.path ?? null, priority: fields.priority ?? null,...(blockMeta(slots)?{bed_services:fields.bed_services??null,manifest_sha256:fields.manifest_sha256??null,criteria_review:blockReviewIdentity(fields.criteria_review)}:{}), steps: fields.steps.map((v) => ({ text: v.text })) }, contract: { runtimeVersion: contract.runtimeVersion, digest: contract.pinned.identity }, profile, plan_run: input.plan_run, build: input.build, generator: GENERATOR };
 }
 /** The identity row's recipe digest: one case keeps its own recipe, several cases the ordered list of their recipes. */
 export function recipeDigest(recipes: unknown[]): string {
   return createHash('sha256').update(canonicalJson(recipes.length === 1 ? recipes[0] : { cases: recipes }), 'utf8').digest('hex');
 }
+/** Keep one author's multi-part case together. Distinct identity sets need separate workbooks. */
+export function executionVolumes(inputs: GenerationInput[]): GenerationInput[][] {
+  const groups = new Map<string, GenerationInput[]>();
+  const volumes: GenerationInput[][] = [];
+  for (const input of inputs) {
+    const scope = input.fields.execution_context;
+    if (scope === null) return reject('/context', '执行身份尚未核实');
+    const identities = scope === undefined ? [] : (Array.isArray(scope) ? scope : [scope])
+      .map(context => canonicalJson([context.segment, context.identity]));
+    // A block submission has no linear steps until it is decoded. Split it on the same
+    // resources as its verified recipe, before placing any case in a workbook.
+    const decoded = readSlots(input.slots);
+    if (!decoded.ok) return reject('/slots', decoded.problems[0].message);
+    const resources = decoded.slots.execution_requirements?.map(r => {
+      const step = decoded.slots.steps[r.after - 1];
+      return step && observationFor(input.profile,step,r.criterion)?.resource;
+    }).filter(Boolean) ?? [];
+    const key = canonicalJson([input.build, input.contract.pinned.identity, input.profile,
+      [...new Set(identities)].sort(), [...new Set(resources)].sort()]);
+    let group = groups.get(key);
+    if (!group) {
+      group = [];
+      groups.set(key, group);
+      volumes.push(group);
+    }
+    group.push(input);
+  }
+  return volumes;
+}
 /** Rows are constructed only here; the independent workbook reader does not call this routine to interpret input. */
 export function generateWorkbook(input: GenerationInput): Uint8Array { return generateWorkbookSet([input]); }
 export function generateWorkbookSet(given: GenerationInput[], options: { merged?: boolean } = {}): Uint8Array {
-  if (!given.length) reject('/cases', '至少一个已核验用例才可生成');
+  if (!given.length) reject('/cases', '至少一个已检查用例才可生成');
   const inputs = volumeOrder(given).ordered;
   const first = inputs[0]; const { contract, profile } = first; const many = inputs.length > 1;
   const at = (k: number, pointer: string) => many ? `/cases/${given.indexOf(inputs[k])}${pointer}` : pointer;
-  for (const [k, input] of inputs.entries()) if (input.contract.pinned.identity !== contract.pinned.identity || input.contract.runtimeVersion !== contract.runtimeVersion || canonicalJson(input.profile) !== canonicalJson(profile) || (!options.merged && input.plan_run !== first.plan_run) || input.build !== first.build || input.generator !== first.generator) reject(at(k, '/context'), '同一份工作簿的用例必须共用同一合约、配置、计划运行、构建和生成器');
+  for (const [k, input] of inputs.entries()) if (input.contract.pinned.identity !== contract.pinned.identity || input.contract.runtimeVersion !== contract.runtimeVersion || canonicalJson(input.profile) !== canonicalJson(profile) || (!options.merged && input.plan_run !== first.plan_run) || input.build !== first.build || input.generator !== first.generator) reject(at(k, '/context'), '同一份工作簿的用例必须共用同一执行器规则、配置、计划运行、构建和生成器');
+  if (executionVolumes(given).length !== 1) reject('/context', '同一份工作簿的执行身份或资源要求不一致');
   if (new Set(inputs.map((input) => input.fields.autoid)).size !== inputs.length) reject('/cases', '同一份工作簿里的 autoid 重复');
   if (first.generator !== undefined && first.generator !== GENERATOR) reject('/generator', '生成器版本与当前包版本不符');
   const planRuns = [...new Set(inputs.map((input) => input.plan_run))];
   if (planRuns.some((run) => !run || !run.startsWith('run_') || /[\r\n]/.test(run)) || !first.build || /[\r\n]/.test(first.build)) reject('/context', '缺少已满足的计划运行号或锁定构建');
-  if (contract.pinned.identity !== profile.digest || contract.runtimeVersion !== profile.runtimeVersion) reject('/identity', '合约身份与配置不符');
+  if (contract.pinned.identity !== profile.digest || contract.runtimeVersion !== profile.runtimeVersion) reject('/identity', '执行器规则身份与配置不符');
   if(profile.seats.some(seat=>!Number.isSafeInteger(seat.ordinal)||seat.ordinal<0||seat.ordinal>=profile.device_count))reject('/profile/seats','框架取不到那台设备，这份自动化用例 Excel 不会执行测试：对象序号超出冻结预检容量');
   const plans: PlanSlots[] = inputs.map((input, k) => { const read = readSlots(input.slots); if (!read.ok) reject(at(k, '/slots'), read.problems[0].pointer + ' ' + read.problems[0].message); return read.ok ? read.slots : input.slots; });
   const digest = recipeDigest(inputs.map((input, k) => caseRecipe(input, plans[k])));
   const cases = inputs.map((input, k) => buildCaseInput(input, plans[k], (pointer) => at(k, pointer)));
   const preparation = preparationRows(first, plans[0]);
-  if (preparation.length) cases[0] = { ...cases[0], preparation: { statementStart: FORMAT.preparation_statement, steps: preparation } };
+  if (preparation.length && !profile.certification?.initialization_sha256) cases[0] = { ...cases[0], preparation: { statementStart: FORMAT.preparation_statement, steps: preparation } };
+  const used: UsedCall[] = [];
+  if (profile.certification) {
+    let row = readTemplate(profile.workbook).headerRow + 2;
+    for (const [k, plan] of plans.entries()) {
+      const { autoid, expected_nodes } = inputs[k].fields;
+      if (!k) for (const call of profile.preparation ?? []) used.push({ ...call, autoid, row: profile.certification.initialization_sha256 ? 0 : row++, initialization: true, expectations: [] });
+      for (const [index, step] of plan.steps.entries()) {
+        used.push({ ...step, autoid, row: row++, expectations: expectationsOf(plan, index, profile, expected_nodes) });
+        for (const check of cases[k].steps[index].assertions) used.push({
+          object: check.object, method: check.method, args: [check.g], keywords: {}, autoid, row: row++,
+          checkpoint: true, expectations: [], save_as: check.h, input_register: check.i,
+        });
+      }
+      row++;
+    }
+  }
+  const requirements = profile.certification && executionSheet(profile.certification,contract,used);
+  if (requirements === null) reject('/runtime/certification', '工作簿使用了未认证的方法、参数或运行能力');
   const column = (number: number) => String.fromCharCode(64 + number);
   try {
     return renderWorkbookXlsx({
       book: profile.workbook,
-      identity: { B: contract.runtimeVersion, C: contract.pinned.identity, [column(FORMAT.identity_generator_column)]: GENERATOR, [column(FORMAT.identity_recipe_column)]: digest },
+      requirements: requirements?.rows,
+      identity: { ...(requirements ? { H: requirements.minimum } : {}), B: profile.certification?.protocol ?? contract.runtimeVersion, C: contract.pinned.identity, [column(FORMAT.identity_generator_column)]: GENERATOR, [column(FORMAT.identity_recipe_column)]: digest },
       description: describedRun(planRuns.join('、'), first.build),
       cases,
       maxRows: FORMAT.max_rows,
@@ -77,7 +129,7 @@ function preparationRows(input: GenerationInput, slots: PlanSlots): WorkbookStep
   return (profile.preparation ?? []).map((call, i) => {
     const at = `/profile/preparation/${i}`;
     const method = runtimeMethod(contract, call.object, call.method); const allowed = allowedCall(profile, call.object, call.method);
-    if (!method || !allowed) return reject(at, '测试执行前的调用必须是合约启用且配置了参数角色的调用');
+    if (!method || !allowed) return reject(at, '测试执行前的调用必须是执行器规则启用且配置了参数角色的调用');
     const bound = bindArguments(method, call, at); if (bound.problems.length) reject(bound.problems[0].pointer, bound.problems[0].message);
     for (const value of bound.values) if ((allowed.unsupplied ?? []).includes(value.name) || !Object.hasOwn(allowed.parameters, value.name) || ['executor_return', 'literal_assertion', 'wait'].includes(allowed.parameters[value.name])) reject(value.pointer, '测试执行前的调用只能填写配置了角色的设备命令和执行器选项参数');
     const seat = profile.seats.find((v) => v.object === call.object);
@@ -88,17 +140,17 @@ function preparationRows(input: GenerationInput, slots: PlanSlots): WorkbookStep
 }
 function buildCaseInput(input: GenerationInput, slots: PlanSlots, at: (pointer: string) => string): WorkbookCaseRowsInput {
   const { fields, contract, profile } = input;
-  const gaps = typedAuthorityGaps(contract, profile, slots,fields.command_identities,fields.command_catalog,authorTexts(fields),fields.manifest_sha256,fields.bed_services);
+  const gaps = typedAuthorityGaps(contract, profile, slots,fields.command_identities,fields.command_catalog,authorTexts(fields),fields.manifest_sha256,fields.bed_services,undefined,fields.execution_context);
   if (gaps.length) reject(at('/contract'), authorityRecovery(gaps));
   if (slots.bucket !== profile.bed || typeof fields.autoid !== 'string' || !new RegExp(profile.workbook.autoid_pattern, 'u').test(fields.autoid)) reject(at('/fields/autoid'), '测试环境或 autoid 与已验证输入不符');
   if (typeof fields.title !== 'string' || !fields.title || !Array.isArray(fields.steps) || fields.steps.some((v) => typeof v.text !== 'string')) reject(at('/fields'), '缺少条目标题或步骤原文');
   const path = pathCell(fields.path); if (path === null || fields.path!.at(-1) !== fields.title) reject(at('/fields/path'), '缺少用例在脑图里的层级路径（从根到本用例的节点原文），或路径末尾不是本用例标题；重新开始运行以取得当前投影');
-  if (!slots.expects.length) reject(at('/expects'), '至少一条溯源预期结果才可生成');
+  if (slots.execution_requirements ? !coversOriginals(slots,profile,fields.expected_nodes,fields.bed_services) : !slots.expects.length) reject(at('/expects'), '至少一条溯源预期结果才可生成');
   const includeBlockCols = Boolean(blockMeta(slots));
   const steps: WorkbookStepRow[] = [];
   for (const [i, step] of slots.steps.entries()) {
     const method = runtimeMethod(contract, step.object, step.method); const allowed = allowedCall(profile, step.object, step.method);
-    if (!method) reject(at(`/steps/${i}`), '步骤必须是合约启用的调用');
+    if (!method) reject(at(`/steps/${i}`), '步骤必须是执行器规则启用的调用');
     if (!allowed) reject(at(`/steps/${i}`), '启用调用缺少参数角色配置，请先在配置里给参数定角色');
     if (Object.values(allowed!.parameters).some((v) => v === 'literal_assertion')) reject(at(`/steps/${i}`), '断言只写入 expects，不能直接写在 steps');
     const bound = bindArguments(method!, step, at(`/steps/${i}`), new Set(Object.entries(allowed!.parameters).filter(([, role]) => role === 'executor_return').map(([name]) => name))); if (bound.problems.length) reject(bound.problems[0].pointer, bound.problems[0].message);
@@ -113,7 +165,8 @@ function buildCaseInput(input: GenerationInput, slots: PlanSlots, at: (pointer: 
     let g: string; try { g = encodeG(step, gOptions(step.object, step.method, contract, profile)); } catch (e) { return reject(at(`/steps/${i}/G`), e instanceof Error ? e.message : 'G 无法往返'); }
     const assertions = [];
     for (const [k, expect] of slots.expects.entries()) if (expect.after === i + 1) {
-      if (!blockMeta(slots)&&!Object.values(allowed!.parameters).some((v) => v === 'device_cli' || v === 'host_shell' || v === 'device_readonly_shell')) reject(at(`/expects/${k}/after`), '预期结果不能跟在等待或断言之后');
+      const rawOutput = Array.isArray(runtimeBlocks(contract)?.output_methods) && runtimeBlocks(contract)!.output_methods.some((row: unknown) => isRecord(row) && row.object === step.object && row.method === step.method && row.output === 'raw_text');
+      if (!blockMeta(slots)&&!rawOutput&&!Object.values(allowed!.parameters).some((v) => v === 'device_cli' || v === 'host_shell' || v === 'device_readonly_shell')) reject(at(`/expects/${k}/after`), '预期结果不能跟在等待或断言之后');
       if (!expect.register&&!hasSingleLineValue(expect.text)) reject(at(`/expects/${k}/text`), '断言必须是有效单行原文，没有边缘空白、公式前缀或占位符');
       const target=assertionTarget(contract,profile,expect);if(!target)reject(at(`/expects/${k}`),'缺断言方法声明');
       const assertionSeat=profile.seats.find(value=>value.object===target!.call.object);

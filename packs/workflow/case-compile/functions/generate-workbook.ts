@@ -1,5 +1,9 @@
+import { coversOriginals } from './runner-version.ts';
+import { checkBlockExpected } from './block-expected.ts';
+import { configuredExpectedSources } from './flat-expected.ts';
+import { verifiedContext } from './managed-sessions.ts';
 import { CallFailure, isRecord } from './text.ts';
-import { readSourceBytes } from './source-materials.ts';
+import { readManifestSlots, readSourceBytes } from './source-materials.ts';
 import { planStateOf } from './plan-state.ts';
 import {blockReviewSources} from './block-review-identity.ts';
 import {selectedExpectedNodes} from './expected-nodes.ts';
@@ -13,7 +17,7 @@ import { parseManifest } from './manifest.ts';
 import { parseProfile } from './profile.ts';
 import { readSlots } from './slots.ts';
 import { generateWorkbookSet, GENERATOR, type GenerationInput } from './generate.ts';
-import { CONFLICT_FIX, conflictText, movedText, volumeOrder, volumeProblems, type MovedCase } from './channels.ts';
+import { movedText, volumeOrder, type MovedCase } from './channels.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { readSubmittedFileBytes, parseSubmittedJson } from './hub-retry.ts';
 import { readRunFileBytes } from './fetch-run.ts';
@@ -78,8 +82,8 @@ export function satisfiedRecipes(input: { run: unknown; result: unknown; submiss
   const fields = record(item.fields, '缺少测试用例');
   if (typeof fields.autoid !== 'string' || typeof fields.title !== 'string' || !Array.isArray(fields.steps) || fields.steps.some((v) => !isRecord(v) || typeof v.text !== 'string') || fields.priority !== null && typeof fields.priority !== 'string') throw new CallFailure('invalid_parameters', '测试用例没有编号、标题、优先级或步骤原句', "请根据本次验证中的条目、要求和错误位置修正计划，再重新验证和生成工作簿");
   if (typeof run.build !== 'string' || !run.build) throw new CallFailure('invalid_parameters', '脚本编写缺少构建号', "请根据本次验证中的条目、要求和错误位置修正计划，再重新验证和生成工作簿");
-  const commandClaims=itemResult.requirements.filter((value:unknown)=>isRecord(value)&&value.requirement==='commands_known').flatMap((value:unknown)=>isRecord(value)&&Array.isArray(value.claims)?value.claims:[]);const command=commandClaims.find((value:unknown)=>isRecord(value)&&isRecord(value.statement)&&value.statement.verdict==='pass'&&isRecord(value.statement.data)&&isRecord(value.statement.data.command_catalog));const parsedCommand=isRecord(command)&&isRecord(command.statement)&&isRecord(command.statement.data)?command.statement.data.command_catalog:undefined;if(!isRecord(parsedCommand)||parsedCommand.root!==run.root)throw new CallFailure('invalid_parameters', '缺少当前构建的手册和命令树检查结果；请先重新检查自动化用例再下载', "请根据本次验证中的条目、要求和错误位置修正计划，再重新验证和生成工作簿");
-  return { slots: plan.slots, fields: {source_atoms:fields.source_atoms,bed_services:inventory.beds.find(bed=>bed.name===profile.profile.bed)?.services,manifest_sha256:sha256(input.inventory),criteria_review:(Array.isArray(run.groups)?run.groups:[]).find((value:unknown)=>isRecord(value)&&value.kind==='case-compile')?.criteria_review??blockReviewSources(run.sources),expected_nodes:selectedExpectedNodes(fields.expected_nodes,plan.slots), command_catalog:parsedCommand,command_identities:fields.command_identities,autoid: fields.autoid, title: fields.title, ...(Array.isArray(fields.path) ? { path: fields.path as string[] } : {}), priority: fields.priority, steps: fields.steps as Array<{ text: string }> }, contract: contract.contract, profile: profile.profile, plan_run: run.run as string, build: run.build as string, generator: GENERATOR };
+  const commandClaims=itemResult.requirements.filter((value:unknown)=>isRecord(value)&&value.requirement==='commands_known').flatMap((value:unknown)=>isRecord(value)&&Array.isArray(value.claims)?value.claims:[]);const command=commandClaims.find((value:unknown)=>isRecord(value)&&isRecord(value.statement)&&value.statement.verdict==='pass'&&isRecord(value.statement.data)&&isRecord(value.statement.data.command_catalog));const verified=isRecord(command)&&isRecord(command.statement)&&isRecord(command.statement.data)?command.statement.data:undefined;const parsedCommand=verified?.command_catalog;if(!isRecord(parsedCommand)||parsedCommand.root!==run.root)throw new CallFailure('invalid_parameters', '缺少当前构建的手册和命令树检查结果；请先重新检查自动化用例再下载', "请根据本次验证中的条目、要求和错误位置修正计划，再重新验证和生成工作簿");
+  return { slots: plan.slots, fields: {...verifiedContext(fields.execution_context,verified?.execution_context),source_atoms:fields.source_atoms,bed_services:inventory.beds.find(bed=>bed.name===profile.profile.bed)?.services,manifest_sha256:sha256(input.inventory),criteria_review:(Array.isArray(run.groups)?run.groups:[]).find((value:unknown)=>isRecord(value)&&value.kind==='case-compile')?.criteria_review??blockReviewSources(run.sources),expected_nodes:selectedExpectedNodes(fields.expected_nodes,plan.slots), command_catalog:parsedCommand,command_identities:fields.command_identities,autoid: fields.autoid, title: fields.title, ...(Array.isArray(fields.path) ? { path: fields.path as string[] } : {}), priority: fields.priority, steps: fields.steps as Array<{ text: string }> }, contract: contract.contract, profile: profile.profile, plan_run: run.run as string, build: run.build as string, generator: GENERATOR };
   });
 }
 /**
@@ -91,10 +95,25 @@ export function contractFailureMarkers(contract: Uint8Array): string[] {
   return [];
 }
 /** Re-reading a pass needs the recipes of the run, so it throws when they cannot be computed (another tool version, a plan not verified). */
-export function passReviewInputs(input: Parameters<typeof satisfiedRecipes>[0]): { markers: string[]; assertions: Map<string, string[]> } {
-  const markers = contractFailureMarkers(input.contract);
-  if (!markers.length) return { markers, assertions: new Map() };
-  return { markers, assertions: new Map(satisfiedRecipes(input).map((recipe) => [String(recipe.fields.autoid), recipe.slots.expects.map((expect) => expect.text).filter((text): text is string => typeof text === 'string' && text.length > 0)])) };
+export function reviewRecipes(recipes: GenerationInput[]) {
+  const assertions = new Map<string, string[]>(), unverified = new Set<string>(), blocks = new Set<string>();
+  for (const { slots, fields, contract, profile } of recipes) {
+    const item = fields.autoid;
+    const checks = checkBlockExpected(slots, fields.expected_nodes, fields.criteria_review, item, () => {
+      const result = configuredExpectedSources(contract, profile, slots, fields.command_catalog);
+      return result.problems.length ? [] : result.sources;
+    });
+    if (slots.blocks.length) blocks.add(item);
+    if (slots.execution_requirements ? !coversOriginals(slots, profile, fields.expected_nodes, fields.bed_services)
+        : checks.some(check => check.verdict !== 'pass')) unverified.add(item);
+    // A string the plan explicitly excludes cannot excuse that string in a failure response.
+    assertions.set(item, slots.expects.filter(check => check.operator !== 'not_found' && check.op !== 'not_found')
+      .map(check => check.text).filter(text => typeof text === 'string' && text.length > 0));
+  }
+  return { assertions, unverified, blocks };
+}
+export function passReviewInputs(input: Parameters<typeof satisfiedRecipes>[0]) {
+  return { markers: contractFailureMarkers(input.contract), ...reviewRecipes(satisfiedRecipes(input)) };
 }
 export interface GeneratedWorkbookResult {
   sha256: string;
@@ -117,12 +136,15 @@ export async function generateWorkbookFile(input: {
   const runPath = run.file.lexical, directory = run.directory.lexical;
   const hasManifest = await lstat(join(directory, 'sources.json')).then(() => true, (error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return false; throw error; });
   const overrides = { contract: input.contractPath, profile: input.profilePath, inventory: input.inventoryPath };
-  if (hasManifest && (['contract', 'profile', 'inventory'] as const).some(slot => overrides[slot] !== undefined)) throw new CallFailure('invalid_parameters', '本次下载已有来源清单，不能另指三份来源文件', '去掉覆盖来源参数，按 sources.json 的已核验指针读取本次来源');
-  const sourceBytes = (slot: 'contract' | 'profile' | 'inventory') => { const path = overrides[slot]; return !hasManifest && path !== undefined ? readSubmittedFileBytes(path, slot) : readSourceBytes(directory, slot); };
+  if (hasManifest && (['contract', 'profile', 'inventory'] as const).some(slot => overrides[slot] !== undefined)) throw new CallFailure('invalid_parameters', '本次下载已有来源清单，不能另指三份来源文件', '去掉覆盖来源参数，按 sources.json 的已检查指针读取本次来源');
+  const sources = hasManifest ? readManifestSlots(directory, Object.keys(overrides)) : null;
+  const sourceBytes = async (slot: 'contract' | 'profile' | 'inventory') => {
+    if (sources) return (await sources).get(slot)!.bytes;
+    const path = overrides[slot];
+    return path !== undefined ? readSubmittedFileBytes(path, slot) : readSourceBytes(directory, slot);
+  };
   const [runBytes, result, submission, contract, profile, inventory] = await Promise.all([readRunFileBytes(runPath, 'run'), readRunFileBytes(input.resultPath, 'result'), readRunFileBytes(input.submissionPath, 'submission'), sourceBytes('contract'), sourceBytes('profile'), sourceBytes('inventory')]);
   const recipes = satisfiedRecipes({ run: parseSubmittedJson('run', runPath, runBytes, '重新检查后生成工作簿'), result: parseSubmittedJson('result', input.resultPath, result, '重新检查后生成工作簿'), submission: parseSubmittedJson('submission', input.submissionPath, submission, '重新检查后生成工作簿'), contract, profile, inventory });
-  const forbidden = volumeProblems(recipes);
-  if (forbidden.length) throw new CallFailure('invalid_parameters', `${forbidden.map(conflictText).join('；')}。未生成自动化用例 Excel。${CONFLICT_FIX}`, "请根据本次验证中的条目、要求和错误位置修正计划，再重新验证和生成工作簿");
   const bytes = generateWorkbookSet(recipes);
   await writeFile(input.outPath, bytes, { flag: 'wx', mode: 0o600 });
   const moved = volumeOrder(recipes).moved, titles = new Map(recipes.map((recipe) => [recipe.fields.autoid, recipe.fields.title] as const));

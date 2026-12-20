@@ -10,6 +10,12 @@
 
 ## 模型与范围
 
+执行器可以单独声明 `service_probe`。只有一个已启用的读取方、没有在运行的资源冲突作业、远端工具声明为只读且取得租约时，才按服务名读取。本次预检的原件单独保存，服务是否可用不能用来认定执行器规则、设备执行或作业结果已核实。
+
+整套预订的环境检查复用 `execution_precheck` 和 `probes.seats[].residue`。在 `precheck_context.execution_runtime` 登记本环境支持的执行器要求，格式为 `ExecutionRuntime`。服务按清单独立检查。来源、接口、最低版本和上下文按派发时同一规则核对。残留只返回座位和原件引用，任何被测座位缺项时不提供全量扫描结论。正式派发仍独立核对工作簿和所需资源。
+
+执行要求中的 `selection.address_family` 可限定动态取值的地址族。检查方按原始输出与取格规则重算选中的值。声明了地址族时只去掉该值两端的空格和制表符，再核对地址族和实际命令摘要。没有声明时保留选中的原文。选中多行、地址族不符或回执与重算结果不符时，不能确认这次调用。
+
 按 D02、D03、D04、B05、B06、B07、P07、V03 实现。`executor@1`、`write-declaration@1`、`effect@1` 定义在共享合约 resources.ts；本包只保留调用绑定与运行服务。词表类型和标签来自 `contracts/generated`。目标的工具名、代表身份头、字段指针、阶段词、状态词、命令和收尾标记都来自部署的执行器定义；核心不识别任何产品命令或网关专有字段。
 
 开发只使用临时 PostgreSQL、回环 MCP 桩和合成字节；不能据此认证真实目标。真实协议、固定 CA、设备座位、全部物理资源键、版本别名、日志格式及结果保留规则由集成者核验后登记。
@@ -58,7 +64,7 @@
 
 ## 请求记录、拒绝与恢复
 
-`receipt.stage/reached_device/stages` 声明拒绝字段和阶段映射。只有明确映射到 `target_rejected`、受理字段表示拒收、是否触达字段严格为 JSON `false`，并且该会话版本的请求记录前提有效时，才记“目标拒绝”、释放目标租约并解除冻结。其他情况保留未知及原件，明确缺什么和管理员的下一步，不能重新提交。
+`receipt.stage/reached_device/stages` 声明拒绝字段和阶段映射。只有明确映射到 `target_rejected`、受理字段表示拒收、是否触达字段严格为 JSON `false`，并且该会话版本的请求记录前提有效时，才记“目标拒绝”、释放目标租约并解除冻结。拒收回复可以省略工作内容摘要或条目清单。回复里只要有其中一项，就必须与本次投递相符。使用请求日志协议时，收到拒收回复时的执行器登记仍须支持该会话版本。其他情况保留未知及原件。
 
 `reconciliation` 声明 found、state、request_id、sha256、id、stage、reached_device 及日志身份/主体指针和状态映射。gateway_time、gc_before、journal_since 及结果 submitted_at 等时间仅作记录，不参与受理、负面证明或管理员对账；旧 clock_skew_ms 也不再放宽或限制结果。pending_states 仍按登记值完全相等识别并按 Hub 自己的有界窗口重读。
 
@@ -66,7 +72,7 @@
 
 1. 活命令自动等到 notAfter，再按原请求号只读查询；已退出进程用 `job resume` 走同一路径。可安全重读的查询失败自动重读最多三次；只有下文显式认证的重试类允许一次同键重发。
 2. 查到已发出的正面记录，且请求、摘要、远端编号相符，reached_device 严格为 JSON true，就追加回读回执，继续状态和结果读取。正面记录不要求负面证明的认证。处理中尚无开始标记时的 null 只表示缺开始事实，不转换成 false，也不凭状态映射或编号代替开始标记；明确 pending 的状态继续自动查询，超过窗口请原操作者检查处理进程。
-3. 查到明确未触达的拒收或未启动记录，只有当前版本请求记录前提有效时才采用。
+3. 查到明确未触达的拒收或未启动记录，须检查原请求号、摘要、日志身份和主体，投递与查询会话的请求日志前提认证都有效时才采用。
 4. 查无记录一律不能凭跨机器时间顺序证明未执行：可能有在途请求或已回收记录。保持未知、冻结和原件，按原请求明确拒收/未启动的记录或管理员具名处置解决；绝不重新提交新请求。
 5. 状态、身份、摘要或保留边界不足，或者连续三次读取失败，保留冻结，指向原件和管理员恢复/对账动作。没有源记录的“没找到”从来不是未执行证明。
 
@@ -74,13 +80,38 @@
 
 ## 目标版本前提与一致性采证
 
+预订时一个设备都未能观察到，而后续接入了版本读取通道时，`observeLateBooking` 只采用能由原预订清单和当前账户唯一确定的已启用执行器。读取前后都核对原运行、权限、每项租约及执行器定义，遇到运行中的作业或证据缺失时不提供确认。设备名由执行器的目标和座位确定，并与资源键核对。它不从历史记录补写当前版本，也不改写预订事实。
+
 `premises.request_journal` 和 `premises.result_ownership` 各为 `{version, evidence: [src引用...]}`，默认没有认证。每个会话从 initialize 保存目标版本；只有当前定义的目标、端点和 CA 与原操作相同、版本逐字匹配、证据仍可读且摘要正确，才采用该前提。使用时追加版本、定义摘要和证据引用，便于重算；更新认证不改已冻结的操作定义。
 
-请求协议的声明增加 `reconciliation.protocol_versions`（管理员确认支持该协议的精确版本列表）、`reconciliation.identity` 和 `receipt.identity`。两处 identity 均为 `{epoch, since, subject}` 三个 JSON 指针：部署分别指向查询和投递回答中的日志身份、可靠记账起点、完整解析主体；since 沿用 time_scale_ms。字段位置可以不同，核心不固定目标的字段名。投递前在已取得的同一远端租约、同一 MCP 会话及代表身份下，按将要投递的请求号查询一次；只接收尚不存在且边界完整的回答。身份、完整主体、发送会话版本及查询/initialize 原件引用随意图冻结；投递回答和后续查询都须逐字对应。日志重建、主体或起点改变、字段缺失时保留未决，请具名管理员人工检查原投递事实、原日志及调用身份，不重复提交。
+核验产物中的 `execution_contexts` 按条目和物理行指定执行身份。派发和读取结果分别检查当前执行器版本的 `premises.execution_contexts` 认证。执行器用 `result.execution_contexts` 指向逐条回执。回执绑定请求、工作簿、条目、物理行和命令摘要，并逐行记录初始、进入、执行和复原时的身份。受管行不沿用上一轮的记录。认证缺失时不能派发，执行后证据不全或不符时保留原始报告并记为无法判定。
 
-旧定义仍可读，缺少上述声明时不能开始新的请求协议投递。旧意图没有投递前快照或发送会话的协议支持事实时，升级后的查询会话不能追认；查空不产生未执行证明。conformance 仍只做四次协议调用，同时核各次日志身份、记账起点和主体的一致性，不自动认证。
+请求协议的声明增加 `reconciliation.protocol_versions`（管理员确认支持该协议的精确版本列表）、`reconciliation.identity` 和 `receipt.identity`。两处 identity 均为 `{epoch, since, subject}` 三个 JSON 指针：部署分别指向查询和投递回答中的日志身份、可靠记账起点、完整解析主体；since 沿用 time_scale_ms。字段位置可以不同，核心不固定目标的字段名。每轮投递前在已取得的同一远端租约、同一 MCP 会话及代表身份下，按将要投递的请求号查询一次；只接收尚不存在且边界完整的回答。身份、完整主体、发送会话版本及查询/initialize 原件引用随意图冻结；投递回答和后续查询都须逐字对应。日志重建、主体或起点改变、字段缺失时保留未决，请具名管理员人工检查原投递事实、原日志及调用身份，不重复提交。
+
+多轮共用同一作业时，每次查回只采用本轮意图之后的回执。前轮已有执行记录的，后轮拒收不会使前轮重新获得投递资格。
+
+旧定义仍可读，缺少上述声明时不能开始新的请求协议投递。旧意图没有投递前快照或发送会话的协议支持事实时，升级后的查询会话不能追认。查空不产生未执行证明。`job conformance` 只做查空采证，不能证明拒收或去重。原作业仍冻结时，同一目标不能另开采证作业。管理员按目标版本和受限审计原件检查请求记录认证，更新登记后用 `job resume` 只读检查原作业。
 
 `conformance: {expected_stage, payloads}` 只保留为历史定义的兼容字段。当前采证只读，不外发探测字节；完整前提认证须由管理员登记受限审计证据，见下文 P11 与一致性采证。
+
+## 检查执行器使用的规则身份
+
+执行器可以在 `precheck_context.document_identity` 指定一份已登记输入文档里的接口身份，和网关在只读预检中独立报告的身份。以下声明使用附加读取的第一项，字段名仅供合成示例。
+
+```json
+{
+  "slot": "contract",
+  "expected": "/original/interface_sha256",
+  "observed": "/runtime/interface_sha256",
+  "read_index": 1
+}
+```
+
+`slot` 必须是 `input_documents` 的输入槽，不能是待核验产物槽。`expected` 和 `observed` 分别是文档和预检答复内的 JSON 指针。`read_index` 缺省或 0 选 `calls.precheck`，1 到附加读取总数依次选 `precheck_reads`。网关须从自己实际使用的规则中取得接口身份。两个值都须为 64 个小写十六进制字符。文档文件摘要只用于检查原件。
+
+`list_task_packs` 只列出要检查的槽位。预订人可用 `GET /run-export/<预订运行>/inputs?workflow=<工作流>` 让 Hub 按该预订在目标租约下问一次网关。调用者须能用这个工作流，预订仍覆盖执行器的资源且清单一致。Hub 通过命名文档读取规则按预订人的权限读原件，记录两份依据。`document_identity.matched` 为 true 表示两个身份相同，false 表示不同，null 表示缺少检查依据。未声明此项的执行器保持原行为。
+
+实际派发时 Hub 在该作业的预检中重新检查，文档取核验运行冻结的修订。已声明检查而身份不同或缺失时不提交作业。即使预检时两个身份相同，运行对原文档和产物的核验仍然照常进行。
 
 ## 逐座位只读探测
 
@@ -125,9 +156,11 @@ version 的单个提取值须逐字等于锁定构建的名字、基础名或知
 
 **读一套环境的设备现在显示什么（`readTarget`，决定 223）。** 托管组件在用户预订自己的环境之前、以及重新检查时问这一项：在一个目标租约里对目标名等于环境名的启用执行器逐座位读 version 和 interfaces 两行，回每个座位读到的构建（恰好一个值，否则为空）、地址（规范化后的 IP 集合，不带前缀长度）和原始响应的引用；不比较、不判断、不派发，读到的拿去做什么由调用方定。没有以这套环境为目标、带探针的启用执行器时回空（没有可读的通道，不记日志）；环境上有作业没结束或目标不应答时回空，原因进管理员日志。一行回显里提取不到值时，那一项为空：这是没有读到，不是设备没有地址。读到的版本留两分钟（`RecentReadings`，按执行器）：紧接着的预订要看设备的构建时（`observeSeats`），这次读数里每个座位的版本行都有，就用它记设备观察，不再连一次目标（缺了某个座位时预订自己再读一遍）；这次读取时目标没有应答，预订也不再等第二次，直接说没能连上。 预订前读到的回显只在同一次预订调用内复用；独立的重新检查和下一次预订各读自己的设备。
 
-独立 precheck 和实际 dispatch 都在各自同一个目标租约里逐座位执行。可重读的失败自动重读三次；明确拒绝未匹配安全重读声明时立即停止后续探测。仍未取得必要原件时记未发出；实际值、期望和原始回显只进运行用户及管理员可读的源文件，动作说明给座位、version/interfaces、缺什么和下一步。全部通过后还会重读当前核验支持事实，过期或内容改变时不写意图；写意图时绑定这次新读取的核验记录。实际派发不能复用以前一次独立 precheck 的结果；它能复用的只有预订时保存的版本原始响应（下一段）。
+独立 precheck 和实际 dispatch 各自在同一个目标租约里逐座位执行。可重读的失败最多尝试三次。明确拒绝未匹配安全重读声明时立即停止后续探测。仍未取得必要原件时记未发出。实际值、期望和原始回显只进运行用户及管理员可读的源文件，动作说明给座位、version/interfaces、缺什么和下一步。全部通过后还会重读当前核验支持事实，过期或内容改变时不写意图。写意图时绑定这次新读取的核验记录。实际派发不能复用以前一次独立 precheck 的结果。
 
-预订取得后，Hub 读各座位的版本，把设备的原始响应连同执行器解析后定义的摘要、当时持有的租约（`lease_generation`）和观察时间记在预订运行名下（索引 `dispatch.booking_probe`，按运行、执行器、清单、设备）。同一运行血缘里的作业在下面全部成立时不再逐台调用版本探针：读回这份原件、校验摘要、照常判定，`device_probe` 事件写 `reused_booking_run` 和 `reused_observed_at`，预检报告列出沿用的预订，设备的最新观察不改写成当前时间。条件：执行器解析后定义和清单与预订观察时相同，预订时观察过这个执行器的全部座位，现在持有的租约仍是观察时的那几个且未释放未过期（释放后重订会换租约），原件完整。任何一项不成立，或读回的版本与锁定构建不符，就回退到逐座位读设备，不混用不同预订的证据。接口和残留是作业可能改变的设备状态，每个作业都自己读；独立 precheck 不带运行血缘，也自己读。远端租约、当前核验支持事实、最终围栏、前状态、请求查空和效果边界仍逐作业执行。
+预订取得后，Hub 读各座位的版本，把设备的原始响应连同执行器解析后定义的摘要、当时持有的租约（`lease_generation`）和观察时间记在预订运行名下（索引 `dispatch.booking_probe`，按运行、执行器、清单、设备）。预订期间设备也可能在 Hub 之外换构建。运行锁定了构建时，每个作业派发前都在本次目标租约下逐座位重读版本，核对锁定构建及其别名。没有读到唯一匹配的构建就不派发。
+
+未锁定构建时，同一运行血缘里的作业可以沿用预订时的版本读数。执行器解析后定义和清单须与预订观察时相同，预订时观察过这个执行器的全部座位，现在持有的租约仍是观察时的那几个且未释放未过期，原件完整。Hub 读回原件、校验摘要，`device_probe` 事件写 `reused_booking_run` 和 `reused_observed_at`，预检报告列出沿用的预订，设备的最新观察不改写成当前时间。条件不满足时逐座位读设备。接口和残留由每个作业自己读。独立 precheck 不带运行血缘，也自己读。远端租约、当前核验支持事实、最终围栏、前状态、请求查空和效果边界仍逐作业执行。
 
 **残留探测（可选）。** 座位可以再声明 `residue`：一组只读命令，回答里不该有任何前一个用例留在设备上的状态（对应参考编译 skill 开工前的床态体检：只读 show 命令取自数据，回答里有内容就是发现）。没有声明的座位只有 version 和 interfaces，读法和以前完全一样：解析后的定义里不会多出任何键，已登记执行器的摘要不变。合成示例，写在上面那个座位里：
 
@@ -147,9 +180,9 @@ version 的单个提取值须逐字等于锁定构建的名字、基础名或知
 
 判定：回答里没有文字、有失败行，或者没有残留行也没有收尾行，都是“没读到”，既不当作干净，也不当作残留；有残留行就是残留，即使回答被截断，设备已经打印出来的内容本身就是证据；没有残留行且有收尾行，才是空的、床干净。读取本身失败（目标明确拒绝，或连续三次不可用）同样是“没读到”，沿用上面的重读和停止规则：明确拒绝立即停止后续设备登录。
 
-预检、实际派发和后续轮次的基线检查读同一份声明：同一个租约里逐座位先读 version、interfaces，再按声明的顺序读残留命令。一个座位或一条命令出了发现不影响别的继续读，一次预检把要清理的设备列全。后续轮次的基线检查未通过时，该轮照原规则记为没有运行（integrity_unproven）。任何发现都使检查未通过：独立预检记 `readonly_verified=false`，实际派发在写意图之前停下，结局 `not_dispatched`，不提交，租约归还。动作说明只有固定文字：座位、命令、缺什么和下一步，不含设备回显的任何一行；命中的行和读到的原件只进运行用户及管理员可读的源文件（评估原件的 `actual`，和 version、interfaces 的评估原件同一处）。下一步是管理员检查并清掉该座位设备上的残留，用 `circle-hub job precheck --executor <编号>` 复核后重新派发（没有写意图，同一个核验运行可以再派发）；Hub 不执行清理命令。读到的若只是设备每次都会打印的行，用 `executor update` 把它补进该命令的 `header_patterns`。残留探测不依赖登记基线，也不替代下文 `bed_state` 的跑前、跑后对比，两者可以同时声明。
+预检、实际派发和后续轮次的基线检查读同一份声明。锁定构建时先检查所有座位的 version 和 interfaces，再按声明顺序读残留命令。没有锁定构建时按座位逐一检查。发现残留后继续读其他座位。独立预检和后续轮次的基线检查都不清理。实际派发前，只有前置检查通过、同一执行器或资源最近一次派发意图的用户是当前用户时，Hub 才会尝试清理并重读。锁定构建的作业还要求所有座位的构建和接口都已检查通过。
 
-和参考编译 skill 的差别：它对自己能证明的残留自动清理，只对不是自己留下的残留询问，Hub 不执行清理命令，所以任何发现都停下来交给管理员；它把空回显和几种失败回显写在代码里，这里改成管理员在 `closing` 和 `failure_patterns` 里声明；它的表头模式不分大小写、只匹配行首，这里是整行、区分大小写；它在读取失败时隔一秒复探一次，这里沿用 version、interfaces 的重读（只对工具和传输层的失败，不看回答的文字）。
+仍有残留或未能确认干净时，独立预检记 `readonly_verified=false`，实际派发在写意图前停下，结局为 `not_dispatched`，归还目标租约。后续轮次的基线检查未通过时，该轮照原规则记为没有运行（`integrity_unproven`）。动作说明不含设备回显，命中的行和读到的原件只进运行用户及管理员可读的源文件。残留探测和下文 `bed_state` 的跑前、跑后对比可以同时声明。
 
 ## 按写手的请求问设备（问号查询）
 
@@ -344,7 +377,7 @@ effect@1 随意图、回执、终局与处置追加快照，保存上个快照�
 
 诊断复用实际放行的条件函数，不连接执行器、不加载密钥、不调用参数政策重放、不预留资源、不写意图或作业记录。退出码 0 表示至少一条适用效果行的第 3 款条件满足；退出码 1 表示仍有未满足或未检查条件。每行的效果行身份也只给摘要。
 
-另有一条不属于第 3 款、但派发在放行之后必然检查的条件 `lease.coverage`（同一谱系持有执行器声明的全部资源键，且租约覆盖整个派发窗口）。它与派发共用同一个判断（`DispatchService.coverage`），只读租约持有记录；缺键时 `missing_fact` 直接写出缺哪几把键（这是管理员专用的诊断，键名是管理员登记的执行器资源，不是字段原文）和共声明几把，`next_action` 说明执行器的目标是这些键所在的整个测试环境、要在本运行的预订谱系里整台预订。前提尚未检查通过或读不到租约记录时它是 null（未知，不当作通过）。它作为单独的字段 `lease_coverage` 返回，不并入 `checks`，顶层 `satisfied` 仍只表示第 3 款放行条件满足：`dispatchAccepted` 用它挑选执行器，随后由派发自己在租约边界拒绝并向执行人写明“Hub 没有派发”的原因，这条路径不能因为诊断变严而消失。命令行在 `放行条件满足` 之后另打一行 `租约覆盖`，只有放行条件满足且租约覆盖为 true 时退出码才是 0，所以不再出现“诊断通过而派发被拒”的静默情形。test-bed 在预订时提示“派发需整台预订”并提供整台预订，尚未做（#36 的第二部分）。
+另有一条不属于第 3 款、但派发在放行之后必然检查的条件 `lease.coverage`（同一谱系持有执行器声明的全部资源键，且租约覆盖整个派发窗口）。它与派发共用同一个判断（`DispatchService.coverage`），只读租约持有记录；缺键时 `missing_fact` 直接写出缺哪几把键（这是管理员专用的诊断，键名是管理员登记的执行器资源，不是字段原文）和共声明几把，`next_action` 说明执行器的目标是这些键所在的整个测试环境、要在本运行的预订谱系里整套预订。前提尚未检查通过或读不到租约记录时它是 null（未知，不当作通过）。它作为单独的字段 `lease_coverage` 返回，不并入 `checks`，顶层 `satisfied` 仍只表示第 3 款放行条件满足：`dispatchAccepted` 用它挑选执行器，随后由派发自己在租约边界拒绝并向执行人写明“Hub 没有派发”的原因，这条路径不能因为诊断变严而消失。命令行在 `放行条件满足` 之后另打一行 `租约覆盖`，只有放行条件满足且租约覆盖为 true 时退出码才是 0，所以不再出现“诊断通过而派发被拒”的静默情形。test-bed 在预订时提示“派发需整套预订”并提供整套预订，尚未做（#36 的第二部分）。
 
 同一个工作流登记了几个启用的执行器、又都不放行时，`dispatchAccepted` 告诉运行者的是离这次运行最近的那个执行器的条件（`refusalRankOf`）：先看身份条件，成立的在前（它声明的正是这次核验的测试环境和清单），没有判定的其次，判错的最后（它声明的是另一个测试环境或清单）；同一档里清单绑定在这次运行上的在前，其余按登记顺序。此前一律取登记在最前面的那个，为第二个测试环境核验的运行会被告知测试环境不一致。核验函数版本不一致时，给管理员的理由写出两个版本和要执行的 `executor warrant`（新版本要求的输入槽文档要跟着登记时，再执行 `executor documents`），给用户的理由写哪一侧落后、由谁处理（`refusal-text.ts`）。`dispatchAccepted` 的理由按运行者的角色措辞；管理员读一个用户的运行时，`acceptedDispatch` 用同一组条件按管理员的写法重写。
 
@@ -368,15 +401,15 @@ effect@1 随意图、回执、终局与处置追加快照，保存上个快照�
 
 ## 结果字段与可选 sessions
 
-`report` 缺口仅表示声明的结果字段尚未得到通过/未通过映射：先核 `result.complete`，再由 `result.items` 取列表、用每项相对 `item_id` 匹配冻结条目，最后取相对 `item_outcome` 并按 `result.map` 完全相等映射。`sessions` 只收集可选日志，不参与判定；成功用例没有它不会产生缺口。日志中的检查点成功文字也不替代结构结果字段。
+`report` 缺口仅表示声明的结果字段尚未得到通过/未通过映射：先核 `result.complete`，再由 `result.items` 取列表、用每项相对 `item_id` 匹配冻结条目，最后取相对 `item_outcome` 并按 `result.map` 完全相等映射。普通调用的 `sessions` 只收集可选日志，不参与判定；成功用例没有它不会产生缺口。受管动态调用按取值来源的物理行号从本条会话读取原文，核对来源摘要、选值和实际发送的命令，缺少该原文时无法验证。日志中的检查点成功文字也不替代结构结果字段。
 
-每个条目都在结果行里带 `evidence`：按声明的 `result.log` 取出这一条的日志；没有通过的条目再按 `result.sessions` 取出每台设备的会话（参考引擎只给失败用例取会话，所有者 2026-11-09 定回这个做法）。这些各存成一份只对运行者和管理员可见、模型可读的投影原件（生成自原始应答），`evidence.log` 和 `evidence.sessions.<会话名>` 给引用。原始应答本身仍只许函数按引用读字节；每份证据单独做凭据扫描，一份会话被扣留不影响其他会话和结论可读。会话名不是合规的原件名（空、超过 300 字、含控制字符）时原件按位置命名（`session-<序号>.txt`），行里仍用目标报的名字；某一份存不进去时写管理员日志并略过，不让已有回执的作业卡住。这样运行者的模型能读失败用例的设备回显来归因和返工，与参考编译 skill 把非 pass 用例的失败检查点和会话转储交给模型一致；通过条目只存日志，不写进给模型读的设备返回，组交付时按参考引擎的做法扫它的日志，看一条通过是不是建立在被设备拒绝的命令上（参考引擎会把这样的通过改记无判定）。证据是目标自报，不是 Hub 的判定。
+每个条目都在结果行里带 `evidence`：按声明的 `result.log` 取出这一条的日志；普通调用仅在没有通过时按 `result.sessions` 读取会话，参考引擎只给失败用例取会话，所有者 2026-11-09 定回这个做法；已声明受管执行要求的调用在执行器报告通过时也保存会话引用，原有的失败回传范围不变。这些各存成一份只对运行者和管理员可见、模型可读的投影原件（生成自原始应答），`evidence.log` 和 `evidence.sessions.<会话名>` 给引用。原始应答本身仍只许函数按引用读字节；每份证据单独做凭据扫描，一份会话被扣留不影响其他会话和结论可读。会话名不是合规的原件名（空、超过 300 字、含控制字符）时原件按位置命名（`session-<序号>.txt`），行里仍用目标报的名字；某一份存不进去时写管理员日志并略过，不让已有回执的作业卡住。这样运行者的模型能读失败用例的设备回显来归因和返工，与参考编译 skill 把非 pass 用例的失败检查点和会话转储交给模型一致；通过条目只存日志，不写进给模型读的设备返回，组交付时按参考引擎的做法扫它的日志，看一条通过是不是建立在被设备拒绝的命令上（参考引擎会把这样的通过改记无判定）。证据是目标自报，不是 Hub 的判定。
 
 对明确声明的 `cases=[{case_id, result:"pass", log, log_stale:false}]` 形状，条目指针为 `items:"/cases"`、`item_id:"/case_id"`、`item_outcome:"/result"`，并需显式声明 `map:{pass:"pass",fail:"fail"}`。后两项相对列表元素，不应写成响应根路径。其他身份、摘要、请求和完整性字段仍按各执行器定义核验。
 
 每条判定的 `report_check` 保留实际组合指针、声明的相对指针、存在性、完全相等映射结果、值摘要和 result 定义摘要。缺失时给出具体字段和修正只读定义后 resume 的出口；作业说明、管理员日志及 Hub 回注也保留该原因。只读定义修复沿用旧作业的写入身份，不重新提交 submit，不从常用字段名、大小写变体或 sessions 猜结果。
 
-结果完整字段不为 true 时，`report_check` 先看执行是否在某个条目处结束（`report-outcome.ts` 的 `runStop`，只读执行器声明的字段，不读日志里的文字）：按作业条目的顺序，报告里有结果、日志或会话的条目（只认执行器声明了的那几种）是从第一条起连续的一段，最后一条之后的每个条目都什么也没有，就是执行在最后一条处结束，其后的条目不会再来，补读和 job resume 都只会再读到同一份不完整的报告。这时每个条目的 `missing_fact` 在原来那句之后写执行在哪个条目处结束（声明了收尾标记而该条日志没有时一并写明）和其后几条什么也没有，`next_action` 是同一句：读那个条目的日志找出执行在那里结束的原因，处理后另开一次测试执行，不必等也不必 resume，也不重新提交这次测试执行。作业的 `complete` 记录、作业状态里的 next_action 和运行记录里的缺失事实都取自这些行，随之改变（`complete` 记录里相同的缺失事实只写一次）；`condition`、指针、存在性、摘要、missing_facts 和各条判定与原来一样，只改这两句话。每份结果只读一次列表（`service.ts` 在逐条检查前算出 `runStop`，传给每个条目的检查）。其他形状不下结论，仍写“原件未齐时稍后 job resume”，因为报告可能还在来：每个条目都到过、一个也没到过、最后到过的条目之前有缺口（不是一条接一条跑下去停住的样子）、有条目在列表里不是恰好一次、作业只有一个条目。执行为什么在那里结束（运行器的异常、被中止、床上的问题）Hub 不判断，也不认任何运行器的日志格式；认得运行器自己的异常报告的是用它的工作流包的下载工具（case-compile 的 `download-returns.ts` 在 `index.json` 的作业条目里另写 `aborted`，给出那个条目和步骤号）。给用户看的提交答复里“目标报告还没取全，Hub 会自动补读”和管理员诊断顶层的 `circle-hub job resume` 按 `report_pending` 写，没有随之改变。
+结果完整字段不为 true 时，`report_check` 先看执行是否在某个条目处结束（`report-outcome.ts` 的 `runStop`，只读执行器声明的字段，不读日志里的文字）：按作业条目的顺序，报告里有结果、日志或会话的条目（只认执行器声明了的那几种）是从第一条起连续的一段，最后一条之后的每个条目都什么也没有，就是执行在最后一条处结束，其后的条目不会再来，补读和 job resume 都只会再读到同一份不完整的报告。这时每个条目的 `missing_fact` 在原来那句之后写执行在哪个条目处结束（声明了收尾标记而该条日志没有时一并写明）和其后几条什么也没有，`next_action` 是同一句：读那个条目的日志找出执行在那里结束的原因，处理后另开一次测试执行，不必等也不必 resume，也不重新提交这次测试执行。作业的 `complete` 记录、作业状态里的 next_action 和运行记录里的缺失事实都取自这些行，随之改变（`complete` 记录里相同的缺失事实只写一次）；`condition`、指针、存在性、摘要、missing_facts 和各条判定与原来一样，只改这两句话。每份结果只读一次列表（`service.ts` 在逐条检查前算出 `runStop`，传给每个条目的检查）。其他形状不下结论，仍写“原件未齐时稍后 job resume”，因为报告可能还在来：每个条目都到过、一个也没到过、最后到过的条目之前有缺口（不是一条接一条跑下去停住的样子）、有条目在列表里不是恰好一次、作业只有一个条目。执行为什么在那里结束（执行器的异常、被中止、床上的问题）Hub 不判断，也不认任何执行器的日志格式；认得执行器自己的异常报告的是用它的工作流包的下载工具（case-compile 的 `download-returns.ts` 在 `index.json` 的作业条目里另写 `aborted`，给出那个条目和步骤号）。给用户看的提交答复里“目标报告还没取全，Hub 会自动补读”和管理员诊断顶层的 `circle-hub job resume` 按 `report_pending` 写，没有随之改变。
 
 ## 序号派发与本机截止（gw-no-wallclock / hub-dispatch-seq）
 
@@ -436,3 +469,11 @@ The round, result and terminal events of the journal are records of kind `action
 未执行的意图不占效果预算（2026-12-19）：`effect-gate.ts` 的 `budget` 在统计 `dispatch.effect_row` 意图时，排除已经以 `not_dispatched` 且 `submit_invoked === false`、`target_rejected` 或 `proven_not_executed` 终结且未冻结、未经管理员处置的作业（`intentConsumesBudget`），与 `service.ts` 和 `accepted.ts` 对同运行可重试作业的判断一致；进行中、已生效、未知冻结或已处置的意图照常计入。`accepted.ts` 在重试分支清掉已结束且已落库的旧 `Attempt`，避免返回旧作业编号；`dispatchAccepted` 与 `explainRelease` 在单次候选执行器只读筛选内共享一份 `getRun` 缓存，`dispatch` 本体仍直读存储重核。
 
 按追加游标增量跟随派发预订（2026-12-19）：`read-runs.ts` 的 `runReservations` 在非事务读且存储提供 `appendHorizon`/`appended`/`getMany` 时，按每个 `RecordStore` 实例串行初始化一次全量预订扫描并通过 `openAppendCursor`/`readAppended` 只补读此后新追加的 `dispatch.phase = 'reservation'` 记录（仍经 `getMany` 核验正文）；内存只保留 `slimReservationBinding` 裁剪后的运行绑定字段（去掉大体积判断载荷），避免多次 `/run-export/<运行>/jobs` 或历史读取反复全扫全部历史预订记录；带事务或不可跟随的存储仍直接全量扫描。
+
+### Session evidence
+
+For a workbook with scoped rows the workflow supplies the requirements in its verified artifact claim. Dispatch requires a certification for the executor version and a receipt pointer. It keeps the reported verdict and checks the request, SHA-256, case, ordered physical rows, commands, selected and consumed value digests, and the observations before, during and after execution. The executor must independently read and validate the source row and register value. A matching pair of hashes alone cannot prove that the selection was correct. Old reports without these observations cannot certify a scoped execution.
+
+An executor with an execution-runtime claim declares the runtime and services response pointers under `execution_precheck`. The registered precheck call can bind `required_services` to the frozen list of names. Missing readings remain unknown and prevent submission. A certified interface alone does not attest an implementation. The precheck and the per-job receipt must use a version and source digest listed in the locked profile. A dynamic command is re-evaluated from this item's original output, indexed by source row in the declared sessions map, using the frozen selection and command template. The projection keeps the runner's verdict separate from the observation comparison. Missing, duplicate or mismatched evidence cannot support a pass.
+
+The verified workbook fixes a digest for each public object, method, context, scope, identity and channel tuple it uses. The installed runner reports these digests during precheck. A missing binding blocks submission. The optional `result.execution_progress` points to a root record bound to the job, request and workbook. Its rows must be a prefix in physical order. Only the last row can be incomplete. A restoration can be recorded after a failed attempt without proof of a send. Progress never replaces the final receipt or supplies a terminal verdict.

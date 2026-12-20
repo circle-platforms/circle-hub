@@ -15,7 +15,7 @@ import { coreModel } from '../testing/workbook-model.ts';
 import { AUTOIDS, ROOT, contractDoc, profileDoc, recipe } from '../testing/channels.ts';
 
 const [A, B, C] = AUTOIDS;
-const SHOW = 'show pool', STORE = 'demo store file backup', BOOT_ON = 'demo mirror boot on', RELOAD = 'demo reload file backup';
+const SHOW = 'show pool', STORE = 'demo store file backup';
 const PLAN_RUN = 'run_00000000000000000000000000';
 
 function planRunFiles(recipes: GenerationInput[]) {
@@ -58,24 +58,6 @@ test('the client generator writes the cases that leave state behind last and nam
   assert.ok(read.ok, JSON.stringify(read)); if (read.ok) assert.deepEqual(read.autoids, [B, C, A]);
   const plain = await generate([recipe(B, [SHOW]), recipe(C, [SHOW])]);
   assert.deepEqual(Object.keys(plain.printed).sort(), ['bytes', 'generator', 'sha256']);
-});
-
-test('the client generator refuses a volume with both sides of a forbidden combination and writes nothing', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'volume-order-refuse-'));
-  try {
-    const paths: Record<string, string> = {};
-    for (const [key, value] of Object.entries(planRunFiles([recipe(A, [BOOT_ON]), recipe(B, [SHOW]), recipe(C, [RELOAD])]))) { const p = join(dir, `${key}.json`); writeFileSync(p, value instanceof Uint8Array ? value : JSON.stringify(value)); paths[key] = key === 'run' ? dir : p; }
-    const out = join(dir, 'case.xlsx');
-    await assert.rejects(
-      generateWorkbookFile({ runDir: paths.run!, resultPath: paths.result!, submissionPath: paths.submission!, outPath: out, contractPath: paths.contract, profilePath: paths.profile, inventoryPath: paths.inventory }),
-      (error: any) => {
-        for (const part of ['同一份自动化用例 Excel 中有产品文档声明不能一起使用的命令', A, C, BOOT_ON, RELOAD, '未生成自动化用例 Excel', '请用户决定是否修改测试用例']) assert.ok(error.fact.includes(part), part);
-        assert.ok(!error.fact.includes(B), 'a case on neither side is not named');
-        return error.category === 'invalid_parameters';
-      },
-    );
-    assert.equal(existsSync(out), false);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('the delivery report declares the cases placed last in each volume', () => {

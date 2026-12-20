@@ -30,7 +30,7 @@ export interface RunnerCleanup { source: string; sha256: string; objects: string
 export interface DestructiveCommands { source: string; sha256: string; exact: string[]; prefixes: string[]; segments: string[] }
 export interface FailureMarkers { source: string; sha256: string; lines: string[] }
 export interface RefusedAccess { source: string; sha256: string; rows: Array<{ object: string; method: string; access: string[] }> }
-export interface RuntimeContract { runtimeVersion: string; digest: string; pinned: PinnedIdentity; objects: string[]; enabled: RuntimeEntry[]; cleanup?: RunnerCleanup; destructive?: DestructiveCommands; failureMarkers?: FailureMarkers; refusedAccess?: RefusedAccess }
+export interface RuntimeContract { cellOutputType?: 'ipv4'|'ipv6'; runtimeVersion: string; digest: string; pinned: PinnedIdentity; objects: string[]; enabled: RuntimeEntry[]; cleanup?: RunnerCleanup; destructive?: DestructiveCommands; failureMarkers?: FailureMarkers; refusedAccess?: RefusedAccess }
 export function refusedAccess(contract: RuntimeContract, object: string, method: string): string[] {
   return contract.refusedAccess?.rows.find((row) => row.object === object && row.method === method)?.access ?? [];
 }
@@ -67,16 +67,16 @@ const nonempty = (value: unknown): value is string => typeof value === 'string' 
 
 /** Python-compatible sorted compact JSON, with UTF-8 text preserved. Unsafe numbers cannot prove original identity. */
 export function contractCanonical(value: unknown): string {
-  if (typeof value === 'string' && /[\uD800-\uDFFF]/u.test(value)) throw new Error('合约文字含未配对的代理字符，无法按 UTF-8 重算');
+  if (typeof value === 'string' && /[\uD800-\uDFFF]/u.test(value)) throw new Error('执行器规则文字含未配对的代理字符，无法按 UTF-8 重算');
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
   if (typeof value === 'number') {
-    if (!Number.isSafeInteger(value)) throw new Error('合约数字必须是可精确表示的整数');
+    if (!Number.isSafeInteger(value)) throw new Error('执行器规则数字必须是可精确表示的整数');
     return JSON.stringify(value);
   }
   if (Array.isArray(value)) return `[${value.map(contractCanonical).join(',')}]`;
-  if (!isRecord(value)) throw new Error('合约含有不是 JSON 的值');
+  if (!isRecord(value)) throw new Error('执行器规则含有不是 JSON 的值');
   return `{${Object.keys(value).sort().map((key) => {
-    if (/[\uD800-\uDFFF]/.test(key)) throw new Error('合约键含有 BMP 以外或未配对的字符');
+    if (/[\uD800-\uDFFF]/.test(key)) throw new Error('执行器规则键含有 BMP 以外或未配对的字符');
     return `${JSON.stringify(key)}:${contractCanonical(value[key])}`;
   }).join(',')}}`;
 }
@@ -142,8 +142,8 @@ export function interfaceDigest(original: Record<string, unknown>): string {
 /** Whole-document refusal: no unknown format value can silently remove an unsafe entry from the integrity check. */
 export function parseRuntimeContract(value: unknown, expected?: { runtimeVersion: string; digest: string }): ParsedRuntimeContract {
   const problems: Problem[] = [];
-  const issue = (at: string, message: string) => problems.push({ pointer: at, message, fix: '按运行器原始函数合约格式改正并重算身份；管理员重新发布合约和匹配的运行环境配置' });
-  if (!isRecord(value)) return { ok: false, problems: [{ pointer: '', message: '运行器合约不是对象', fix: '绑定发布的原格式运行器合约' }] };
+  const issue = (at: string, message: string) => problems.push({ pointer: at, message, fix: '按执行器原始函数规则格式改正并重算身份；管理员重新发布执行器规则和匹配的测试环境配置' });
+  if (!isRecord(value)) return { ok: false, problems: [{ pointer: '', message: '执行器规则不是对象', fix: '绑定发布的原格式执行器规则' }] };
   const inspect = (v: unknown, at: string): void => {
     if (typeof v === 'string' && /[\uD800-\uDFFF]/u.test(v)) issue(at, '文字含有未配对的代理字符，无法按 UTF-8 重算');
     if (typeof v === 'number' && !Number.isSafeInteger(v)) issue(at, '数字不是可精确表示的整数');
@@ -154,16 +154,20 @@ export function parseRuntimeContract(value: unknown, expected?: { runtimeVersion
     }
   };
   inspect(value, '');
-  if (value.schema !== FORMAT.contract_schema && value.schema !== 'runtime-contract@2') issue('/schema', '不是运行器原始函数合约 schema');
-  if (value.complete !== true) issue('/complete', '合约没有声明完整');
+  if (value.schema !== FORMAT.contract_schema && value.schema !== 'runtime-contract@2') issue('/schema', '不是执行器原始函数规则 schema');
+  if (value.complete !== true) issue('/complete', '执行器规则没有声明完整');
   const runtime = isRecord(value.runtime) ? value.runtime : {};
+  if (runtime.cell_output_type !== undefined && (value.schema !== 'runtime-contract@2' ||
+      (runtime.cell_output_type !== 'ipv4' && runtime.cell_output_type !== 'ipv6'))) {
+    issue('/runtime/cell_output_type', '取格类型须由类型化的执行器规则声明为 ipv4 或 ipv6');
+  }
   for (const field of ['minimum_version', 'runner_source']) if (!nonempty(runtime[field])) issue(`/runtime/${field}`, '缺少运行时标识或源文件名');
   if (typeof runtime.runner_sha256 !== 'string' || !SHA.test(runtime.runner_sha256)) issue('/runtime/runner_sha256', '源文件摘要写法无效');
   if (typeof runtime.found_times_supported !== 'boolean') issue('/runtime/found_times_supported', '能力标志不是布尔值');
   if (!isRecord(value.source_hashes)) issue('/source_hashes', '缺少源文件摘要表');
   else for (const [path, digest] of Object.entries(value.source_hashes)) if (!path || typeof digest !== 'string' || !SHA.test(digest)) issue(`/source_hashes/${pointer(path)}`, '源文件摘要写法无效');
   if (!isRecord(value.atlas_snapshot)) issue('/atlas_snapshot', '缺少快照元数据');
-  if (!(Array.isArray(value.execute_actions) || isRecord(value.execute_actions))) issue('/execute_actions', '缺少原格式动作注册表（仅核身份完整性，角色覆盖另按包声明表核验）');
+  if (!(Array.isArray(value.execute_actions) || isRecord(value.execute_actions))) issue('/execute_actions', '缺少原格式动作注册表（仅核身份完整性，角色覆盖另按包声明表检查）');
   if (!isRecord(value.certification) || value.certification.schema !== FORMAT.certification_schema || !Number.isSafeInteger(value.certification.receipt_count) || (value.certification.receipt_count as number) < 0) issue('/certification', '认证集合形状无效');
   const objects = new Map<string, string>();
   if (!Array.isArray(value.objects)) issue('/objects', '没有对象列表');
@@ -213,11 +217,11 @@ export function parseRuntimeContract(value: unknown, expected?: { runtimeVersion
       || !Array.isArray(c.objects) || c.objects.length === 0 || c.objects.length > 16 || c.objects.some((o) => !nonempty(o)) || new Set(c.objects).size !== c.objects.length
       || (c.order !== undefined && !validOrder(c.order))
       || rules.length === 0 || rules.length > 512 || !rules.every(validRule)) {
-      issue('/cleanup', '运行器清理声明只能是 runtime-contract@2 里的 source、sha256、objects（1–16 个对象）、可选 order（rule_match/tail/before）和 rules（1–512 条，每条 1–16 个单行前缀，可带 clears、源码行号和显式只读 probe）');
+      issue('/cleanup', '执行器清理声明只能是 runtime-contract@2 里的 source、sha256、objects（1–16 个对象）、可选 order（rule_match/tail/before）和 rules（1–512 条，每条 1–16 个单行前缀，可带 clears、源码行号和显式只读 probe）');
     } else {
-      for (const [k, o] of (c.objects as string[]).entries()) if (!objects.has(o)) issue(`/cleanup/objects/${k}`, '清理声明的对象不在合约对象列表里');
+      for (const [k, o] of (c.objects as string[]).entries()) if (!objects.has(o)) issue(`/cleanup/objects/${k}`, '清理声明的对象不在执行器规则对象列表里');
       const recorded = isRecord(value.source_hashes) ? value.source_hashes[c.source as string] : undefined;
-      if (recorded !== undefined && recorded !== c.sha256) issue('/cleanup/sha256', '清理源文件摘要与原合约源文件摘要表记的不同');
+      if (recorded !== undefined && recorded !== c.sha256) issue('/cleanup/sha256', '清理源文件摘要与原执行器规则源文件摘要表记的不同');
       const order = c.order !== undefined ? { rule_match: 'first_hit' as const, tail: [...(c.order as RunnerCleanupOrder).tail], before: (c.order as RunnerCleanupOrder).before.map(([a, b]): [string, string] => [a, b]) } : undefined;
       cleanup = {
         source: String(c.source),
@@ -311,40 +315,40 @@ export function parseRuntimeContract(value: unknown, expected?: { runtimeVersion
     if (typeof signature.text !== 'string') issue(`${at}/signature/text`, '签名说明不是文字');
     const promotion = promotions.get(pair);
     if (promotion) {
-      if (entry.certification_candidate !== true || entry.status !== 'enabled' || entry.status_authority !== promotion.status_authority) issue(`/promotions/${promotion.index}`, '推广的条目不是已启用的认证候选，或认证依据与原合约记录不同');
+      if (entry.certification_candidate !== true || entry.status !== 'enabled' || entry.status_authority !== promotion.status_authority) issue(`/promotions/${promotion.index}`, '推广的条目不是已启用的认证候选，或认证依据与原执行器规则记录不同');
       else if (!isRecord(entry.typed_authority)) issue(`/promotions/${promotion.index}`, '推广的认证候选必须带 runtime-contract@2 的类型权限');
       else promotedPairs.add(pair);
     }
     if (entry.status === 'enabled' && (entry.certification_candidate !== true || promotedPairs.has(pair))) enabled.push({ object: String(entry.e), method: String(entry.f), dispatch: String(entry.dispatch), parameters, sourcePointer: at, authority: readAuthority(value,entry,parameters.map(p=>p.name)) });
   }
-  for (const [key, promotion] of promotions) if (!pairs.has(key)) issue(`/promotions/${promotion.index}`, '推广的对象和方法在合约里不存在');
+  for (const [key, promotion] of promotions) if (!pairs.has(key)) issue(`/promotions/${promotion.index}`, '推广的对象和方法在执行器规则里不存在');
   let digest = '';
   try { digest = runtimeDigest(value); } catch { /* Precise numeric/key problems were already listed above. */ }
-  if (typeof value.contract_sha256 !== 'string' || !SHA.test(value.contract_sha256)) issue('/contract_sha256', '声明的合约摘要无效');
-  else if (digest !== value.contract_sha256) issue('/contract_sha256', '重算合约摘要与声明值不一致');
+  if (typeof value.contract_sha256 !== 'string' || !SHA.test(value.contract_sha256)) issue('/contract_sha256', '声明的执行器规则摘要无效');
+  else if (digest !== value.contract_sha256) issue('/contract_sha256', '重算执行器规则摘要与声明值不一致');
   let pinned: PinnedIdentity = { identity: digest, build: digest, bytes: null };
   if (value.schema === 'runtime-contract@2') {
     const original = isRecord(value.original) ? value.original : null;
     if (original === null || typeof original.contract_sha256 !== 'string' || !SHA.test(original.contract_sha256) || typeof original.sha256 !== 'string' || !SHA.test(original.sha256)) {
-      issue('/original', 'runtime-contract@2 必须显式带原合约的规范身份与字节摘要');
+      issue('/original', 'runtime-contract@2 必须显式带原执行器规则的规范身份与字节摘要');
     } else {
       const recovered = stripAdditions(value);
       let recoveredDigest = '';
       try { recoveredDigest = recovered === null ? '' : runtimeDigest(recovered); } catch { /* listed below as a mismatch */ }
-      if (recoveredDigest !== original.contract_sha256) issue('/original', '去掉 @2 增补后恢复不出原合约的规范身份');
+      if (recoveredDigest !== original.contract_sha256) issue('/original', '去掉 @2 增补后恢复不出原执行器规则的规范身份');
       pinned = { identity: original.contract_sha256, build: original.contract_sha256, bytes: original.sha256 };
       if (original.interface_sha256 !== undefined) {
         let recomputed = '';
         try { recomputed = recovered === null ? '' : interfaceDigest(recovered); } catch { }
-        if (typeof original.interface_sha256 !== 'string' || !SHA.test(original.interface_sha256) || recomputed !== original.interface_sha256) issue('/original/interface_sha256', '声明的接口身份与按原合约重算的不一致');
+        if (typeof original.interface_sha256 !== 'string' || !SHA.test(original.interface_sha256) || recomputed !== original.interface_sha256) issue('/original/interface_sha256', '声明的接口身份与按原执行器规则重算的不一致');
         else pinned = { identity: original.interface_sha256, build: original.contract_sha256, bytes: original.sha256 };
       }
     }
   }
-  if (expected && (expected.digest !== pinned.identity || expected.runtimeVersion !== runtime.minimum_version)) issue('/runtime', '合约身份与运行环境配置的预期值不一致');
-  for (const [k, row] of (refused?.rows ?? []).entries()) if (!enabled.some((entry) => entry.object === row.object && entry.method === row.method)) issue(`/refused_access/rows/${k}`, '这一行写的对象方法不是合约启用的组合');
+  if (expected && (expected.digest !== pinned.identity || expected.runtimeVersion !== runtime.minimum_version)) issue('/runtime', '执行器规则身份与测试环境配置的预期值不一致');
+  for (const [k, row] of (refused?.rows ?? []).entries()) if (!enabled.some((entry) => entry.object === row.object && entry.method === row.method)) issue(`/refused_access/rows/${k}`, '这一行写的对象方法不是执行器规则启用的组合');
   if (problems.length) return { ok: false, problems };
-  const contract: RuntimeContract = { digest, runtimeVersion: String(runtime.minimum_version), pinned, objects: [...objects.keys()], enabled, ...(cleanup ? { cleanup } : {}), ...(destructive ? { destructive } : {}), ...(failureMarkers ? { failureMarkers } : {}), ...(refused ? { refusedAccess: refused } : {}) };
+  const contract: RuntimeContract = { ...(runtime.cell_output_type === 'ipv4' || runtime.cell_output_type === 'ipv6' ? {cellOutputType:runtime.cell_output_type} : {}), digest, runtimeVersion: String(runtime.minimum_version), pinned, objects: [...objects.keys()], enabled, ...(cleanup ? { cleanup } : {}), ...(destructive ? { destructive } : {}), ...(failureMarkers ? { failureMarkers } : {}), ...(refused ? { refusedAccess: refused } : {}) };
   sourceDocuments.set(contract, value);
   return { ok: true, contract };
 }

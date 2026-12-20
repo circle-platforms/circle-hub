@@ -2,7 +2,7 @@
 // (a fenced protocol marker, an exact scope with the source parser's own section path and `descendants: true`, and the
 // conditions themselves, each value inside the closed deployment vocabularies); reading them out of prose was retired, so
 // the counts are of structural declarations and of what those declarations hand down, and the statistics line says
-// 结构声明 rather than the retired 直接抽取.
+// A declared structure, rather than the retired direct extraction.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { produceManualEntries } from './manual.ts';

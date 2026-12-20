@@ -1,0 +1,112 @@
+{
+  "schema": "tool-cli@2",
+  "stdin": [
+    "%HUB_TOKEN%"
+  ],
+  "options": [
+    {
+      "name": "hub",
+      "required": true,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "%HUB_URL%",
+      "type": "hub"
+    },
+    {
+      "name": "index",
+      "required": true,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "compile-scopes/index.json",
+      "type": "path"
+    },
+    {
+      "name": "open",
+      "required": true,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "open-compile.json",
+      "type": "path"
+    },
+    {
+      "name": "state",
+      "required": true,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "pipeline.json",
+      "type": "path"
+    },
+    {
+      "name": "out",
+      "required": true,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "delivery-final",
+      "type": "path"
+    },
+    {
+      "name": "keep-booking",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
+    },
+    {
+      "name": "release-booking",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
+    },
+    {
+      "name": "booking",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<test-bed booking id>",
+      "type": "run"
+    },
+    {
+      "name": "booking-acquired",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
+    }
+  ],
+  "forms": [
+    {
+      "positional": null,
+      "pairs": [
+        {
+          "name": "hub",
+          "placeholder": "%HUB_URL%",
+          "optional": false
+        },
+        {
+          "name": "index",
+          "placeholder": "compile-scopes/index.json",
+          "optional": false
+        },
+        {
+          "name": "open",
+          "placeholder": "open-compile.json",
+          "optional": false
+        },
+        {
+          "name": "state",
+          "placeholder": "pipeline.json",
+          "optional": false
+        },
+        {
+          "name": "out",
+          "placeholder": "delivery-final",
+          "optional": false
+        }
+      ]
+    }
+  ]
+}

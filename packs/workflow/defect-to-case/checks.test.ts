@@ -66,7 +66,7 @@ describe('hand-built drafts and checks coverage', () => {
   });
 
   it('3. refuses an expected result with no quotation, quote at case level, or quote missing reference', () => {
-    // 缺 quote
+    // missing quote
     const noQuote = {
       ...makeGoodDraft(),
       expected: [{ text: '无引文的结果', quote: undefined as never }],
@@ -79,7 +79,7 @@ describe('hand-built drafts and checks coverage', () => {
     assert.ok(out1[0].statement.includes('"reference":'));
     assert.equal(out1[0].pointer, '/slots/cases/0/data/expected/0/quote');
 
-    // quote 放在用例一级
+    // quote sits on the case, not on an expectation
     const quoteAtCaseLevel = {
       ...makeGoodDraft(),
       expected: [{ text: '引文放在用例一级' }],
@@ -106,7 +106,7 @@ describe('hand-built drafts and checks coverage', () => {
     assert.ok(out2[0].statement.includes('"reference":'));
     assert.equal(out2[0].pointer, '/slots/cases/0/data/expected/0/quote');
 
-    // quote 缺 reference
+    // quote has no reference
     const quoteMissingRef = {
       ...makeGoodDraft(),
       expected: [
@@ -124,7 +124,7 @@ describe('hand-built drafts and checks coverage', () => {
     assert.ok(out3[0].statement.includes('"reference":'));
     assert.equal(out3[0].pointer, '/slots/cases/0/data/expected/0/quote');
 
-    // 多个期望结果中的第二个缺 quote
+    // the second of several expectations has no quote
     const secondMissing = {
       ...makeGoodDraft(),
       expected: [

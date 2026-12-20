@@ -1,10 +1,14 @@
+import { checkedProgress, matchesExecutionReceipt, observationVerdict, runtimeReady } from './execution-context.ts';
+import { ExecutionRuntime } from '../../contracts/src/execution-context.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { currentExecutorDefinition, currentProjection, isAdmin, storedProjectionRows } from '../records/api.ts';
+import { canUseEnvironment, currentExecutorDefinition, currentProjection, isAdmin, storedProjectionRows } from '../records/api.ts';
+import type { RunRecord } from '../../contracts/src/run.ts';
 import type { Heartbeat, LeaseClock, RemoteLease } from './session-types.ts';
 import * as bedOperations from './bed-lifecycle.ts';
 import * as deviceOperations from './devices.ts';
 import * as baselineOperations from './baselines.ts';
 import { environmentOf, runBound } from './precheck-context.ts';
+import { identityDocument, recordIdentity, type DocumentIdentityReading } from './document-identity.ts';
 import { parseDeviceDown, reportOutcome, runStop, type DeviceDown, type RunStop } from './report-outcome.ts';
 import { REPORT_READ_ATTEMPTS, REPORT_READ_WINDOW_MS, reportPending, reportReadDelay, trustedStatus } from './report-read.ts';
 import { releaseDigest, releaseField, releaseFailure, type ReleaseCheck } from './release-diagnostics.ts';
@@ -83,8 +87,12 @@ const fixedForReading = (d:ExecutorDefinition) => {
  return {...fixed,calls};
 };
 const same = (a: unknown, b: unknown) => a !== undefined && b !== undefined && canonicalize(a) === canonicalize(b);
+function certifiedRuntimeOf(d: ExecutorDefinition): ExecutionRuntime | undefined {
+  const parsed = ExecutionRuntime.safeParse(d.precheck_context?.execution_runtime);
+  return parsed.success ? parsed.data : undefined;
+}
 function precheckIssues(events:readonly Event[]):NonNullable<JobStatus['failed_checks']> {
-  return events.filter(e=>e.body.detail.phase==='device_probe' || e.body.detail.phase==='precheck.failure' || e.body.detail.phase==='precheck.evaluated' || /^precheck\.[0-9]+$/.test(String(e.body.detail.phase))).flatMap(e=>{
+  return events.filter(e=>e.body.detail.phase==='device_probe' || e.body.detail.phase==='precheck.execution' || e.body.detail.phase==='precheck.failure' || e.body.detail.phase==='precheck.evaluated' || /^precheck\.[0-9]+$/.test(String(e.body.detail.phase))).flatMap(e=>{
     const d=e.body.detail;if(typeof d.missing_fact!=='string')return [];
     return [{step:typeof d.step==='string'?d.step:String(d.phase),...(typeof d.seat==='string'?{seat:d.seat}:{}),...(typeof d.check==='string'?{check:d.check}:{}),missing_fact:d.missing_fact,next_action:typeof d.next_action==='string'?d.next_action:'管理员检查附加只读来源及期望条件声明，补齐来源与期望事实后再采证'}];
   });
@@ -136,12 +144,13 @@ function releaseChecksOf(explanation: { checks: ReleaseCheck[]; rows: Array<{ ap
   return [...explanation.checks, ...explanation.rows.filter((row) => row.applicable).flatMap((row) => row.checks)];
 }
 /** Digests of the sources a run binds (`src:` references only). */
-function boundSourceDigests(sources: ReadonlyArray<{ reference: string }> | undefined): Set<string> {
+function boundSourceDigests(sources: ReadonlyArray<{ reference: string }> | undefined) {
   const digests = new Set<string>();
+  let complete = true;
   for (const source of sources ?? []) {
-    try { const ref = parseReference(source.reference); if (ref.scheme === 'src') digests.add(ref.sha256); } catch { /* not a reference: it binds nothing */ }
+    try { const ref = parseReference(source.reference); if (ref.scheme === 'src') digests.add(ref.sha256); } catch { complete = false; }
   }
-  return digests;
+  return { digests, complete };
 }
 /**
  * How near a refusing executor is to a run, lower being nearer. The identity condition decides first: held, the executor
@@ -182,9 +191,12 @@ export class DispatchService {
     options?.onEvents?.(events);
     const modelPremises = await this.journal.hydrateJudgments(events.find(event=>event.body.detail.phase==='reservation')?.body.detail.binding as JobBinding|undefined);
     const probeIntent=eventOf(events,'probe_intent');
-    const missingReceipt = !events.some(e => e.body.detail.done === true && (probeIntent && e.body.detail.effect_accounted===true || retrySafeOutcome(e.body.detail.outcome) || e.body.detail.outcome==='not_dispatched' && e.body.detail.submit_invoked===false)) && !!(eventOf(events, 'intent') ?? probeIntent) && !receiptOf(events) && !events.some(e => e.body.detail.unfreeze === true);
     const unknown = isFrozen(events); const result = projectedResult(events); const end = eventOf(events, 'complete')??eventOf(events,'boundary_refused');
     const intent = eventOf(events, 'intent'); const receipt = receiptOf(events);
+    const unsentRound = !receipt && end?.body.detail.outcome === 'effective' && intent && typeof intent.body.detail.round === 'number' &&
+      events.slice(events.indexOf(intent) + 1).some(({body: {detail}}) => detail.phase === 'round' && detail.round === intent.body.detail.round &&
+        detail.not_started === true && detail.outcome === 'not_dispatched' && detail.submit_invoked === false);
+    const missingReceipt = !events.some(e => e.body.detail.done === true && (probeIntent && e.body.detail.effect_accounted===true || retrySafeOutcome(e.body.detail.outcome) || e.body.detail.outcome==='not_dispatched' && e.body.detail.submit_invoked===false)) && !!(intent ?? probeIntent) && !receipt && !unsentRound && !events.some(e => e.body.detail.unfreeze === true);
     // The stage word of a certified rejection is the target's own: handed on only when it is a short plain word.
     const stage=[...events].reverse().find(e=>e.body.detail.phase==='rejection')?.body.detail.stage;
     const rejectionStage=typeof stage==='string'&&/^[\p{L}\p{N}_. -]{1,64}$/u.test(stage)?stage:undefined;
@@ -225,7 +237,7 @@ export class DispatchService {
     const deviceReturn=projectedResult(events)?.body.detail.device_return;
     const category=end?.body.detail.call_error_category;
     return { job,...(category===null||isCallErrorCategory(category)?{call_error_category:category}:{}),...(end?.body.detail.submission_verified===true?{submission_verified:true}:{}),...(booking?{booking}:{}),...((end?.body.error_code??roundRefusal?.body.error_code)?{error_code:end?.body.error_code??roundRefusal?.body.error_code}:{}),...(memberFacts.length?{member_missing_facts:memberFacts}:{}),...(typeof deviceReturn==='string'?{device_return:deviceReturn}:{}),...(pendingReport?{report_pending:true}:{}),...(modelPremises?.length?{qualifier_marks:['conditional_on_judgment' as const]}:{}),...(adminRelease?{admin_release:adminRelease}:{}),...(adminReleaseMissing?{admin_release_missing:true}:{}),...(rounds.length?{rounds}:{}),...(unprobed?.length?{unprobed_devices:unprobed}:{}),...(failedChecks.length?{failed_checks:failedChecks}:{}),...(unjudged.length?{unjudged}:{}),...(failedConditions.length?{failed_conditions:failedConditions}:{}),requests:openRequests(events).map(e=>({id:e.digest,question_sha256:typeof e.body.detail.question_sha256==='string'?e.body.detail.question_sha256:null,deadline:typeof e.body.detail.deadline==='string'?e.body.detail.deadline:null})),marks,...(isDisposition(choice)?{disposition:choice}:{}),...(typeof decision?.body.detail.decided_by==='string'?{decided_by:decision.body.detail.decided_by}:{}),...(typeof decision?.body.detail.decided_at==='string'?{decided_at:decision.body.detail.decided_at}:{}), ...(typeof end?.body.detail.public_reason === 'string' ? {reason:end.body.detail.public_reason} : {}),...(typeof intent?.body.detail.request_id==='string'?{request_id:intent.body.detail.request_id}:{}),...(rejectionStage!==undefined?{rejection_stage:rejectionStage}:{}),...((end?.body.detail.phase==='complete'||end?.body.detail.correctable===true)&&end.body.detail.outcome==='not_dispatched'&&end.body.detail.submit_invoked===false?{not_sent:true}:{}), phase: String(events.at(-1)!.body.detail.phase),
-      outcome: riskDisposed ? 'unknown' : end?.body.detail.outcome==='not_dispatched' && end.body.detail.submit_invoked===false ? 'not_dispatched' : end && retrySafeOutcome(end.body.detail.outcome) ? end.body.detail.outcome as EffectOutcome : unknown || missingReceipt || (intent && !receipt) ? 'unknown' : end?.body.detail.outcome === 'not_dispatched' ? 'not_dispatched' : end ? 'effective' : intent ? 'issued' : 'not_dispatched',
+      outcome: riskDisposed ? 'unknown' : end?.body.detail.outcome==='not_dispatched' && end.body.detail.submit_invoked===false ? 'not_dispatched' : end && retrySafeOutcome(end.body.detail.outcome) ? end.body.detail.outcome as EffectOutcome : unknown || missingReceipt || (intent && !receipt && !unsentRound) ? 'unknown' : end?.body.detail.outcome === 'not_dispatched' ? 'not_dispatched' : end ? 'effective' : intent ? 'issued' : 'not_dispatched',
       frozen: unknown || missingReceipt, ...(typeof result?.body.detail.reference === 'string' ? { result: result.body.detail.reference } : {}), events: events.length, ...(gap||missingFact ? { missing_fact:[missingFact,gap?.missing_fact].filter(Boolean).join('；') } : {}),
       ...(gap?{next_action:String(gap.next_action)}:pendingReport&&!unknown&&!missingReceipt?{next_action:typeof end?.body.detail.next_action==='string'?end.body.detail.next_action:`circle-hub job resume ${job}；只读补报告，不重新提交`}:riskDisposed ? {next_action:'处置已完成，原效果保留未知；后续作业须重新核验与授权，不能将原请求当作未执行重新提交'} : unknown || missingReceipt ? { next_action: typeof uncertainty?.body.detail.next_action==='string'?uncertainty.body.detail.next_action:`circle-hub job resume ${job}；只读原请求，不重新提交` } : typeof end?.body.detail.next_action === 'string' ? { next_action: end.body.detail.next_action } : !isDone(events) ? { next_action: `circle-hub job resume ${job}` } : {}) };
   }
@@ -441,7 +453,7 @@ export class DispatchService {
       stop = this.heartbeat(binding, d, client, lease).stop;
       const context = { ...this.context(binding), lease_id: lease.id, lease_token: lease.token };
       stage='precheck';
-      try { const response = await this.retryRead(binding, client, 'precheck', context, Infinity); verified = await this.assessConditions(binding,d.conditions,response,context,'precheck.evaluated'); } catch(error) { verified = false;const failure=precheckFailure(error,stage);publicReason=failure.missing_fact;await this.journal.append(binding,'precheck.failure','validate','completed',{step:stage,...failure}); }
+      try { const response = await this.retryRead(binding, client, 'precheck', context, Infinity); verified = await this.assessPrecheck(binding,d,response,context); } catch(error) { verified = false;const failure=precheckFailure(error,stage);publicReason=failure.missing_fact;await this.journal.append(binding,'precheck.failure','validate','completed',{step:stage,...failure}); }
       const extra = await this.extraPrechecks(binding, d, client, context, true);
       stage='probe';const probed = await this.probeSeats(binding,d,client,context);
       verified = verified && extra && probed;
@@ -524,12 +536,52 @@ export class DispatchService {
     let refusalRank = Number.POSITIVE_INFINITY;
     // When every candidate refuses, the runner is told the conditions of the nearest (refusalRankOf); the registry order
     // decides only among equals.
-    const bound = boundSourceDigests(detail.run.sources);
+    const { digests, complete } = boundSourceDigests(detail.run.sources);
     const candidateRuns = this.memoizedRuns({ by: admin, id: run, detail });
+    const bound = (entry: RegisteredExecutor) => entry.definition.manifest_sha256 !== null && digests.has(entry.definition.manifest_sha256);
+    const unrelated = (entry: RegisteredExecutor) => {
+      const d = entry.definition;
+      if (d.manifest_sha256 === null || !d.proof.warrant_id || !d.proof.manifest_sha256 || bound(entry)) return false;
+      return entry.source.manifest_sha256 === d.manifest_sha256 || entry.variables.some(use =>
+        use.at === entry.id + '#/manifest_sha256' && entry.source.manifest_sha256 === '${var:' + use.name + '}');
+    };
+    const unchanged = async (entry: RegisteredExecutor) => {
+      const current = await this.registry.get(entry.id);
+      if (!current?.definition.enabled || current.digest !== entry.digest || current.resolved_digest !== entry.resolved_digest ||
+          !same(current.variables, entry.variables)) return false;
+      if (!current.variables.length) return true;
+      // Equal resolved bytes alone cannot prove the same decisions are still active.
+      const key = 'executor.' + entry.id;
+      const active = await this.options.records.authorizations.resourceConfigs([key, ...current.variables.map(use => 'var:' + use.name)]);
+      return active.get(key)?.body.bound === current.digest &&
+        current.variables.every(use => active.get('var:' + use.name)?.digest === use.decision);
+    };
+    // inspectInput requires both proof.bound_sources and proof.executor_identity. An unbound manifest
+    // cannot satisfy both. Only a fully satisfied alternative makes its refusal irrelevant.
+    type Explanation = Awaited<ReturnType<DispatchService['explainRelease']>>;
+    const inspected = new Map<RegisteredExecutor, { explanation: Explanation } | { error: unknown }>();
+    let matched = false;
+    if (complete && detail.run.run === run && detail.latest?.result.run === run &&
+        detail.latest.result.acceptance === 'accepted' && candidates.some(unrelated)) {
+      for (const candidate of candidates) if (bound(candidate)) {
+        try {
+          const explanation = await this.explainRelease(admin, run, candidate.id, candidateRuns);
+          inspected.set(candidate, { explanation });
+          if (explanation.satisfied) matched = true;
+        } catch (error) { inspected.set(candidate, { error }); }
+      }
+    }
     for (const candidate of candidates) {
-      const manifestBound = typeof candidate.definition.manifest_sha256 === 'string' && bound.has(candidate.definition.manifest_sha256);
+      const manifestBound = bound(candidate);
       try {
-        const explanation = await this.explainRelease(admin, run, candidate.id, candidateRuns);
+        const prior = inspected.get(candidate);
+        if (prior && 'error' in prior) throw prior.error;
+        if (matched && unrelated(candidate)) {
+          // A changed registration may now match. Leave missing or unreadable evidence to the full check.
+          await this.registry.admin(admin);
+          if (await unchanged(candidate).catch(() => false)) continue;
+        }
+        const explanation = prior?.explanation ?? await this.explainRelease(admin, run, candidate.id, candidateRuns);
         if (explanation.satisfied) { released.push(candidate); continue; }
         const checks = releaseChecksOf(explanation), rank = refusalRankOf(checks, manifestBound);
         if (rank < refusalRank) { refusalRank = rank; refusalChecks = checks; refusalExecutor = candidate.id; }
@@ -542,7 +594,11 @@ export class DispatchService {
     }
     if (released.length > 1) { log('release ambiguous', released.map((e) => e.id).join('、')); return { started: false, reason: `有 ${released.length} 个执行器同时满足放行条件，请管理员指定执行器后再测试执行` }; }
     if (!released.length) {
-      if (!candidates.length) return { started: false, reason: '没有为该任务包登记的启用执行器，测试执行没有发出；等管理员登记执行器' };
+      if (!candidates.length) {
+        const fact = `工作流 ${pack} 没有已启用的执行器，本次测试执行没有发出`;
+        const next_action = '等管理员登记执行器';
+        return { started: false, reason: `${fact}。${next_action}`, member_missing_facts: [{ fact, next_action }], call_error_category: 'temporarily_unavailable' };
+      }
       const runner = await this.options.records.principals.get(detail.run.runner);
       return {
         started: false,
@@ -640,6 +696,7 @@ export class DispatchService {
       if (!held) throw new Error('同一作业的观察仍在进行；请等它结束，或在原进程退出后用 circle-hub job resume 只读继续');
       unlockObservation = held;
       await session.connect();
+      if (input.execution_contexts && !await this.certified(binding,d,session,'execution_contexts')) throw new InputVerificationError('执行器当前版本的执行上下文未经认证');
       remote = await this.acquire(binding, d, session, this.context(binding));
       pulse = this.heartbeat(binding,d,session,remote);stop=pulse.stop;
       const context: Record<string, unknown> = { ...this.context(binding), lease_id: remote.id, lease_token: remote.token, payload_base64: Buffer.from(source?.bytes??[]).toString('base64') };
@@ -647,7 +704,8 @@ export class DispatchService {
       let precheckOk = false;
       try {
         const precheck = await this.retryRead(binding, session, 'precheck', context, Infinity);
-        precheckOk = await this.assessConditions(binding,d.conditions,precheck,context,'precheck.evaluated');
+        precheckOk = await this.assessPrecheck(binding,d,precheck,context);
+        if (input.execution_runtime) precheckOk = await this.checkRuntime(binding,d,precheck) && precheckOk;
       } catch (error) {
         precheckError = error;
         const failure = precheckFailure(error, 'precheck');
@@ -657,7 +715,7 @@ export class DispatchService {
       let probeError: unknown;
       let deviceIdentity = false;
       try {
-        deviceIdentity = await this.probeSeats(binding,d,session,context,true);
+        deviceIdentity = await this.probeSeats(binding,d,session,context,precheckOk && extraOk);
       } catch (error) {
         probeError = error;
         const failure = precheckFailure(error, 'probe');
@@ -683,20 +741,7 @@ export class DispatchService {
       const key = attempts.length ? String(attempts[0].body.detail.intent_key) : digestOfValue([input.lineage, input.item, d.proof.slot, multi ? round : sequence]);
       context.request_id = `${key}:${attempt}`; context.not_after = notAfter;
       context.sequence_scope = binding.executor; context.dispatch_sequence = await this.journal.nextDispatchSequence(binding);
-      let requestSnapshot:Record<string,unknown>={};let requestSources:string[]=[];
-      if(d.reconciliation) {
-        const r=d.reconciliation;
-        if(!r.identity || !d.receipt.identity)throw new PrecheckFactError('缺少查询或投递回答的日志身份字段声明','管理员检查目标协议，补齐查询与投递回答的身份、起点及主体字段声明后重新派发；尚未提交');
-        if(!session.serverVersion || !r.protocol_versions.includes(session.serverVersion))throw new PrecheckFactError('投递会话版本未登记请求协议支持','管理员检查发送会话版本及协议证据，登记该版本支持或更换受支持版本后重新派发；尚未提交');
-        const response=await this.retryRead(binding,session,'query',context,Infinity);
-        const identity=requestIdentity(response.value,r.identity,r.time_scale_ms);
-        if(at(response.value,r.found)!==false || !identity) {
-          throw new PrecheckFactError('投递前缺少本请求号的查空记录或可靠日志身份与主体','管理员检查日志身份及主体声明后重新派发；尚未提交，时间只作记录');
-        }
-        const initialization=eventOf(await this.journal.events(binding.job),'initialize.response');
-        requestSnapshot={request_identity:identity,request_protocol_version:session.serverVersion,request_protocol_verified:true};requestSources=[...new Set([response.source,...(initialization?.body.inputs??[])])];
-        await this.journal.append(binding,'request_identity','validate','completed',requestSnapshot,requestSources);
-      }
+      const { requestSnapshot, requestSources } = await this.snapshotRequest(binding, d, session, context);
       let beforeState:{bound:boolean;sha256:string|null;reference:string|null}={bound:false,sha256:null,reference:null};
       const readBeforeState=async()=>{
         const declaration=d.calls.submit.write?.before_state;if(!declaration)return;
@@ -717,7 +762,7 @@ export class DispatchService {
       if(!boundary.ok||boundary.checked!==9){const failure=boundary.ok?incompleteEffectBoundary(boundary):boundary;await stop();await this.release(binding,session,remote);return this.boundaryRefused(by,binding,failure);}
       if(multi && !roundAllowed(round, policy)){await stop();await this.release(binding,session,remote);return this.boundaryRefused(by,binding,deny(4,'EFFECT_BUDGET_EXHAUSTED',`第 ${round} 轮超过冻结次数或效果行的重复预算；请开始新修订`,boundary.row));}
       const intentSemantics:{effect_class:EffectClass;retry_safety:RetrySafety;signing:Signing}={effect_class:d.calls.submit.write?.effect_class??'job',retry_safety:d.calls.submit.write?.retry_safety??'unsafe',signing:d.calls.submit.write?.signing??'service_on_behalf'};
-      const precheckSources=[...new Set((await this.journal.events(binding.job)).filter(e=>e.body.detail.phase==='precheck.evaluated' || /^precheck\.[0-9]+$/.test(String(e.body.detail.phase)) || e.body.detail.phase==='device_probe').flatMap(e=>e.body.inputs))];
+      const precheckSources=[...new Set((await this.journal.events(binding.job)).filter(e=>e.body.detail.phase==='precheck.execution' || e.body.detail.phase==='precheck.evaluated' || /^precheck\.[0-9]+$/.test(String(e.body.detail.phase)) || e.body.detail.phase==='device_probe').flatMap(e=>e.body.inputs))];
       const { dispatchItems, reused: reusedItems } = multi
         ? { dispatchItems: [...input.items], reused: [] }
         : await selectDispatchSubset(this.options.records, this.options.runs, this, by, gate.detail.run, input);
@@ -774,7 +819,10 @@ export class DispatchService {
       } finally { process.off('SIGINT', ignore); process.off('SIGTERM', ignore); process.off('SIGHUP',ignore); }
       const accepted = !answer.tool_error && mapped(d.receipt.map, at(answer.value, d.receipt.acceptance)) === 'accepted';
       const remoteId = at(answer.value, d.receipt.id);
-      if (d.receipt.request_id && at(answer.value, d.receipt.request_id) !== context.request_id) {
+      // A direct refusal need not echo the payload. A contradictory echo cannot discharge this intent.
+      const digest = at(answer.value, d.receipt.sha256), items = at(answer.value, d.receipt.items);
+      const contradiction = !accepted && ((digest !== undefined && digest !== input.sha256) || (items !== undefined && !same(items, dispatchItems)));
+      if (contradiction || (d.receipt.request_id && at(answer.value, d.receipt.request_id) !== context.request_id)) {
         await this.unknown(binding, '回执请求身份与意图不符；须按原请求记录检查，不能重新提交', [answer.source], { observed_outcome: 'read_back_mismatch' }); return this.status(by, binding.job);
       }
       if(requestSnapshot.request_identity && !sameRequestIdentity(requestSnapshot.request_identity,requestIdentity(answer.value,d.receipt.identity,d.reconciliation?.time_scale_ms))) {
@@ -787,8 +835,8 @@ export class DispatchService {
       if ((typeof remoteId !== 'string' && typeof remoteId !== 'number') || (typeof remoteId === 'number' && !Number.isSafeInteger(remoteId)) || !String(remoteId) || String(remoteId).length > 512 || String(remoteId).includes('[已隐藏]')) {
         await this.unknown(binding, '已受理但缺少可用的远端作业身份；请管理员从审计找出编号', [answer.source]); return await this.status(by, binding.job);
       }
-      if (at(answer.value, d.receipt.sha256) !== input.sha256 || !same(at(answer.value, d.receipt.items), dispatchItems)) {
-        await this.unknown(binding, '已受理但回执内容不符；请管理员检查原作业', [answer.source], { observed_outcome: 'read_back_mismatch', differences: { sha256: at(answer.value, d.receipt.sha256) !== input.sha256, items: !same(at(answer.value, d.receipt.items), dispatchItems) } });
+      if (digest !== input.sha256 || !same(items, dispatchItems)) {
+        await this.unknown(binding, '已受理但回执内容不符；请管理员检查原作业', [answer.source], { observed_outcome: 'read_back_mismatch', differences: { sha256: digest !== input.sha256, items: !same(items, dispatchItems) } });
         return await this.status(by, binding.job);
       }
       await this.journal.append(binding, 'receipt', 'read', 'completed', { remote_id: remoteId, acceptance: 'accepted', outcome: 'issued' }, [answer.source]);
@@ -962,7 +1010,7 @@ export class DispatchService {
     await this.answerRequests(binding,'dispose','validate','completed',{disposition:'reconcile',decided_by:by.id,decided_at:this.now().toISOString(),unfreeze:true,remote_id:remoteId,effect_mark:'disposed',identity_matched:true,digest_matched:true,timestamps_record_only:true},[state.source,result.source],requestRefs);
     await this.answerRequests(binding,'reconciled','read_back','completed',{remote_id:remoteId,reconciled:true,acceptance:'accepted'},[result.source]);
     const stop=this.heartbeat(binding,d,client,originalLease).stop;
-    try{return await this.observe(by,binding,d,client,remoteId,intent.body.detail.fences as unknown as HolderSnapshot[],stop);}
+    try{return await this.observe(by,binding,d,client,remoteId,intent.body.detail.fences as unknown as HolderSnapshot[],stop,typeof intent.body.detail.round === 'number' ? {round:intent.body.detail.round} : undefined);}
     catch{await this.pendingRead(binding);return this.status(by,job);}
     finally{await stop();}
   }
@@ -982,6 +1030,25 @@ export class DispatchService {
       if(mapped(d.lease.map,at(reply.value,d.lease.acceptance))!=='accepted')throw new Error('原租约未核实');
     }catch{await this.journal.append(binding,'heartbeat','lease','error',{op:'extend' satisfies LeaseOp,lease_interrupted:true,missing_fact:'原目标租约已无法核实连续性；动态层不能据此判定',next_action:'继续只读原作业，并检查原租约和设备观察，不重新提交'});}
   }
+  /** The request identifier changes on each round. Only the pre-submit query of this request binds that round. */
+  private async snapshotRequest(binding: JobBinding, d: ExecutorDefinition, session: RpcClient, context: Record<string, unknown>) {
+    let requestSnapshot:Record<string,unknown>={};let requestSources:string[]=[];
+    if(d.reconciliation) {
+      const r=d.reconciliation;
+      if(!r.identity || !d.receipt.identity)throw new PrecheckFactError('缺少查询或投递回答的日志身份字段声明','管理员检查目标协议，补齐查询与投递回答的身份、起点及主体字段声明后重新派发；尚未提交');
+      if(!session.serverVersion || !r.protocol_versions.includes(session.serverVersion))throw new PrecheckFactError('投递会话版本未登记请求协议支持','管理员检查发送会话版本及协议证据，登记该版本支持或更换受支持版本后重新派发；尚未提交');
+      const response=await this.retryRead(binding,session,'query',context,Infinity);
+      const identity=requestIdentity(response.value,r.identity,r.time_scale_ms);
+      if(at(response.value,r.found)!==false || !identity) {
+        throw new PrecheckFactError('投递前缺少本请求号的查空记录或可靠日志身份与主体','管理员检查日志身份及主体声明后重新派发；尚未提交，时间只作记录');
+      }
+      const initialization=eventOf(await this.journal.events(binding.job),'initialize.response');
+      requestSnapshot={request_identity:identity,request_protocol_version:session.serverVersion,request_protocol_verified:true};requestSources=[...new Set([response.source,...(initialization?.body.inputs??[])])];
+      await this.journal.append(binding,'request_identity','validate','completed',requestSnapshot,requestSources);
+    }
+    return { requestSnapshot, requestSources };
+  }
+
   private async reconcileRequest(by: Principal, binding: JobBinding, d: ExecutorDefinition, client: RpcClient, stop: () => Promise<void>): Promise<JobStatus> {
     const intent = eventOf(await this.journal.events(binding.job),'intent')!;
     const lease = intent.body.detail.remote_lease as unknown as RemoteLease;
@@ -1015,7 +1082,7 @@ export class DispatchService {
     if (found === true && identity && reported === 'issued' && at(value,r.reached_device)===true && this.opaque(at(value,r.id)) && (!knownIdentity || same(knownIdentity.body.detail.remote_id,at(value,r.id)))) {
       await this.answerRequests(binding,'reconciled','read_back','completed',{remote_id:at(value,r.id),acceptance:'accepted',outcome:'issued',unfreeze:true,reconciled:true},[response.source]);
       await this.checkContinuity(binding,d,client,lease);
-      try { return await this.observe(by,binding,d,client,at(value,r.id),intent.body.detail.fences as unknown as HolderSnapshot[],stop); }
+      try { return await this.observe(by,binding,d,client,at(value,r.id),intent.body.detail.fences as unknown as HolderSnapshot[],stop,typeof intent.body.detail.round === 'number' ? {round:intent.body.detail.round} : undefined); }
       catch { await this.pendingRead(binding); return this.status(by,binding.job); }
     }
     const queryCertified = await this.certified(binding,d,client,'request_journal');
@@ -1051,7 +1118,7 @@ export class DispatchService {
     if(found===false) missing.push('原请求查空不证明未执行；可能仍有在途请求或已回收记录，需原请求明确未启动的事实');
     if(!queryCertified)missing.push('当前查询会话版本的请求记录前提未认证');
     if(!deliveryCertified)missing.push('发送会话版本的请求记录前提未认证，或协议支持已撤销');
-    await this.unknown(binding,missing.join('；') || '缺少可终结原请求的执行记录，请检查状态映射与原件',[response.source],{next_action:!identityBound?`请管理员 ${binding.acting_by ?? binding.initiated_by} 人工检查原投递事实、原日志和发送会话版本；不能重新提交`:!certified?`请管理员 ${binding.acting_by ?? binding.initiated_by} 运行 circle-hub job conformance --executor ${binding.executor} 采证并登记目标版本，再运行 circle-hub job resume ${binding.job}`:`请管理员 ${binding.acting_by ?? binding.initiated_by} 检查本次查账原件和字段映射，修复后运行 circle-hub job resume ${binding.job}；不能重新提交`});
+    await this.unknown(binding,missing.join('；') || '缺少可终结原请求的执行记录，请检查状态映射与原件',[response.source],{next_action:!identityBound?`请管理员 ${binding.acting_by ?? binding.initiated_by} 人工检查原投递事实、原日志和发送会话版本；不能重新提交`:!certified?`请管理员 ${binding.acting_by ?? binding.initiated_by} 按目标版本和受限审计证据检查执行器 ${binding.executor} 的协议支持与请求记录认证，再运行 circle-hub job resume ${binding.job}`:`请管理员 ${binding.acting_by ?? binding.initiated_by} 检查本次查账原件和字段映射，修复后运行 circle-hub job resume ${binding.job}；不能重新提交`});
     return this.status(by,binding.job);
   }
 
@@ -1107,7 +1174,8 @@ export class DispatchService {
     if (!current || current.definition.target !== d.target || current.definition.endpoint !== d.endpoint || current.definition.ca !== d.ca) return reject('本次认证绑定的目标或连接声明已经改变','联系管理员检查当前目标声明与认证，再只读检查原作业；不要重新发送');
     const proof = current.definition.premises[premise];
     const version=delivery?delivery.version:client.serverVersion;
-    if (!proof || typeof version!=='string' || proof.version !== version || delivery && version!==client.serverVersion || delivery && !current.definition.reconciliation?.protocol_versions.includes(version)) return reject('本次目标版本缺少匹配的前提认证','联系管理员检查本次目标版本及前提认证，再只读检查原作业；不要重新发送');
+    const requiresProtocol = delivery !== undefined || (premise === 'request_journal' && d.reconciliation !== undefined);
+    if (!proof || typeof version!=='string' || proof.version !== version || delivery && version!==client.serverVersion || requiresProtocol && !current.definition.reconciliation?.protocol_versions.includes(version)) return reject('本次目标版本缺少匹配的前提认证','联系管理员检查本次目标版本及前提认证，再只读检查原作业；不要重新发送');
     const by = await this.options.records.principals.get(binding.acting_by ?? binding.initiated_by);
     if (!by || by.disabled) return reject('本次认证证据缺少有效的读取主体','联系管理员恢复合法的证据读取主体后只读检查原作业；不要重新发送');
     for (const ref of proof.evidence) {
@@ -1240,7 +1308,7 @@ export class DispatchService {
     return repaired.definition;
   }
 
-  private context(binding: JobBinding): Record<string, unknown> { return { ...binding.context, job: binding.job, user: binding.user, actor: binding.acting_by ?? binding.initiated_by, build_base:binding.input?.build_base ?? binding.context?.build_base, product:binding.input?.product ?? binding.context?.product, root:binding.input?.root ?? binding.context?.root, target: binding.input?.target ?? binding.context?.target, build: binding.input?.build ?? binding.context?.build, sha256: binding.input?.sha256, items: binding.input?.items, seats: binding.context?.seats ?? (binding.resources.length ? binding.resources.length : undefined), manifest_sha256: binding.input?.manifest_sha256 ?? binding.context?.manifest_sha256 }; }
+  private context(binding: JobBinding): Record<string, unknown> { return { ...binding.context, required_services: binding.input?.execution_runtime?.services.map(s => s.name) ?? [], job: binding.job, user: binding.user, actor: binding.acting_by ?? binding.initiated_by, build_base:binding.input?.build_base ?? binding.context?.build_base, product:binding.input?.product ?? binding.context?.product, root:binding.input?.root ?? binding.context?.root, target: binding.input?.target ?? binding.context?.target, build: binding.input?.build ?? binding.context?.build, sha256: binding.input?.sha256, items: binding.input?.items, seats: binding.context?.seats ?? (binding.resources.length ? binding.resources.length : undefined), manifest_sha256: binding.input?.manifest_sha256 ?? binding.context?.manifest_sha256 }; }
   private async rowEvidence(binding: JobBinding, d: ExecutorDefinition, response: { value: unknown; source: string }, items: readonly string[], stop: RunStop | null = null, deviceDown: DeviceDown | null = null): Promise<{ found: Map<string, { log?: string; sessions?: Record<string, string> }>; returned: Map<string, ReturnedPiece[]> }> {
     const found = new Map<string, { log?: string; sessions?: Record<string, string> }>(), returned = new Map<string, ReturnedPiece[]>();
     if (!d.result.log && !d.result.sessions) return { found, returned };
@@ -1260,10 +1328,12 @@ export class DispatchService {
       if (!object(row)) continue;
       const relay = reported !== 'pass';
       const log = d.result.log ? at(row, d.result.log) : undefined;
-      const sessions = relay && d.result.sessions ? at(row, d.result.sessions) : undefined;
+      // Managed calls need their original output even if the target reports success. The failure relay stays separate.
+      const managed = binding.input?.execution_contexts && Object.hasOwn(binding.input.execution_contexts,id);
+      const sessions = (relay || managed) && d.result.sessions ? at(row, d.result.sessions) : undefined;
       const evidence: { log?: string; sessions?: Record<string, string> } = {};
       if (typeof log === 'string' && log) { const saved = await save(id, '日志', log, 'log.txt', relay); if (saved) evidence.log = saved; }
-      if (object(sessions)) for (const [index, [name, text]] of Object.entries(sessions).entries()) if (typeof text === 'string' && text) { const saved = await save(id, sourceName(name, index), text, sourceName(name, index), relay); if (saved) (evidence.sessions ??= {})[name] = saved; }
+      if (object(sessions)) for (const [index, [name, text]] of Object.entries(sessions).entries()) if (typeof text === 'string' && text) { const saved = await save(id, sourceName(name, index), text, sourceName(name, index), relay); if (saved) (evidence.sessions ??= Object.create(null))[name] = saved; }
       if (evidence.log || evidence.sessions) found.set(id, evidence);
     }
     return { found, returned };
@@ -1330,6 +1400,15 @@ export class DispatchService {
     await this.journal.append(binding, 'acquire', 'lease', 'completed', { op:'acquire' satisfies LeaseOp,remote_lease: lease }, [response.source]);this.#leaseClocks.set(lease,{...started,ttl:lease.ttl}); return lease;
   }
   private opaque(value: unknown): boolean { return (typeof value === 'string' && !/[\x00-\x1f\x7f-\x9f]/.test(value) && value.length > 0 && value.length <= 4096 && !value.includes('[已隐藏]')) || (typeof value === 'number' && Number.isSafeInteger(value)); }
+  private async assessPrecheck(binding: JobBinding, d: ExecutorDefinition, response: Exchange, context: Record<string, unknown>, index = 0): Promise<boolean> {
+    const conditions = index ? d.precheck_reads[index - 1]!.conditions : d.conditions;
+    const ok = await this.assessConditions(binding, conditions, response, context, index ? `precheck.${index}` : 'precheck.evaluated');
+    const rule = d.precheck_context.document_identity;
+    if (!rule || (rule.read_index ?? 0) !== index) return ok;
+    const original = await identityDocument(this.options.records, binding, d.input_documents![rule.slot]!);
+    const reading = await recordIdentity(this.journal, binding, rule, original, response);
+    return ok && reading.matched === true;
+  }
   private async assessConditions(binding:JobBinding,conditions:ExecutorDefinition['conditions'],response:Exchange,context:Record<string,unknown>,phase:string):Promise<boolean> {
     const checks=conditions.map(c=>{
       const operator=Object.hasOwn(c,'equals')?'equals':c.at_least!==undefined?'at_least':'sha256';
@@ -1392,7 +1471,8 @@ export class DispatchService {
     return assessProbes(this.options.records,this.options.knowledge,binding,d,client,context,this.journal,this.sleep,observed,await this.bookingReplay(binding,d),cleanSeat);
   }
   private async bookingReplay(binding: JobBinding, d: ExecutorDefinition): Promise<{ ancestors: readonly string[]; leases: string } | undefined> {
-    if (!binding.input) return undefined;
+    // A held lease does not prevent a build change outside the Hub. Check a locked build on the devices for this job.
+    if (!binding.input || binding.input.build !== undefined) return undefined;
     try {
       const rows = await this.options.leases.holderSnapshot(d.resources);
       return leasesLive(rows, this.now().getTime()) ? { ancestors: binding.input.ancestors, leases: leaseGeneration(rows) } : undefined;
@@ -1437,13 +1517,92 @@ export class DispatchService {
    */
   async observeDevices(by: Principal, run: string, targets: ReadonlyArray<{ inventory: string; device: string; label: string }>): Promise<{ observed: DeviceObservation[]; missing: string | null }> { return deviceOperations.observeDevices.call(this.deviceContext(), by, run, targets); }
 
+  /** An acquisition with no reader has no seat identities to replay. A later registration may supply the
+   * identities, never a build. Require its exact inventory and the original lease of every resource. */
+  async observeLateBooking(by: Principal, booking: RunRecord): Promise<DeviceObservation[] | null> {
+    if (booking.runner !== by.id) return null;
+    const grants = new Map((booking.leases ?? []).flatMap(grant =>
+      grant.op === undefined || grant.op === 'acquire' ? grant.keys.map(key => [key, grant.lease] as const) : []));
+    const eligible: RegisteredExecutor[] = [];
+    for (const entry of await this.registry.probed()) {
+      const d = entry.definition;
+      if (!d.resources.length || !d.resources.every(key => grants.has(key)) ||
+          !booking.sources.some(s => s.reference === 'src:' + d.manifest_sha256) ||
+          !await canUseEnvironment(this.options.records, by, entry.id)) continue;
+      eligible.push(entry);
+    }
+    if (eligible.length !== 1) return null;
+    const entry = eligible[0]!, d = entry.definition, seats = d.probes!.seats;
+    const targets = new Map<string, { label: string }>();
+    for (const seat of seats) {
+      const label = d.target + '/' + seat.seat;
+      if (!d.resources.some(key => key.endsWith('/' + label))) return null;
+      targets.set(d.manifest_sha256 + '#' + seat.manifest.device, { label });
+    }
+    if (!targets.size || targets.size !== seats.length || new Set(seats.map(s => s.seat)).size !== seats.length) return null;
+    const held = async () => {
+      const rows = await this.options.leases.holderSnapshot(d.resources);
+      return rows.length === d.resources.length && leasesLive(rows, this.now().getTime()) &&
+        rows.every(row => row.run === booking.run && row.user === by.id && row.lease === grants.get(row.key)) &&
+        (await this.registry.get(entry.id))?.resolved_digest === entry.resolved_digest &&
+        await canUseEnvironment(this.options.records, by, entry.id) && !(await this.activeLeaseJobs(d.resources)).length;
+    };
+    if (!await held()) return null;
+    this.#bookingReadings.getStore()?.delete(entry.id);
+    const { observed, failed } = await this.observeSeats(by, booking.run, entry, seats, targets);
+    if (failed.length || observed.length !== seats.length || observed.some(row => !row.build) || !await held()) return null;
+    return observed;
+  }
+
   /** The component reads the devices and starts the booking in one call. Only that booking can reuse its readings. */
   withBookingReadings<T>(book: () => Promise<T>): Promise<T> {
     return this.#bookingReadings.run(new Map(), book);
   }
 
   /** What the devices under test of one environment show now, read through the enabled executor that covers it (decision 223); null when they could not be read. */
+  async readTargetServices(by: Principal, target: string, names: string[], scope?: deviceOperations.TargetScope) {
+    return deviceOperations.readTargetServices.call(this.deviceContext(),by,target,names,scope);
+  }
   async readTarget(by: Principal, target: string): Promise<deviceOperations.SeatReading[] | null> { return deviceOperations.readTarget.call(this.deviceContext(), by, target); }
+  /** A booking can ask only its own executor, under the same resource grants used to select its documents. */
+  async bookingIdentity(by: Principal, booking: RunRecord, workflow: string, read: (document: string) => Promise<Uint8Array | null>): Promise<DocumentIdentityReading | null> {
+    const log = (detail: string) => this.options.adminLog?.({ traceId: null, run: booking.run, what: 'booking precheck', detail: this.redactor.maskText(detail).slice(0, 1000) });
+    const lookup = async () => {
+      const found = await this.registry.bookingExecutors(by, booking, workflow, this.options.leases, this.now(), log);
+      return Array.isArray(found) && found.length === 1 && found[0]!.documents.manifest !== null ? found[0]! : null;
+    };
+    const selected = await lookup();
+    if (!selected) return null;
+    const { executor, documents } = selected;
+    const d = executor.definition, rule = d.precheck_context.document_identity;
+    if (!rule) return null;
+    const document = documents.inputs[rule.slot];
+    if (!document) return null;
+    const unknown = { slot: rule.slot, document, matched: null };
+    try {
+      const bytes = await read(document);
+      if (!bytes) return unknown;
+      return await this.queued(executor.id, async () => {
+        const current = await lookup();
+        if (current?.executor.resolved_digest !== executor.resolved_digest || current.documents.inputs[rule.slot] !== document) return null;
+        if ((await this.activeLeaseJobs(d.resources)).length) return null;
+        await this.assertNoSecrets(d);
+        await this.options.records.objects.put(canonicalBytes(d), 'application/json');
+        const binding = { ...deviceOperations.probeBinding(by, executor), run: booking.run };
+        return deviceOperations.withLease(this.deviceContext(), binding, d, async (client, leased) => {
+          const context = await leased();
+          const reply = rule.read_index ? await this.extraRead(binding, client, context, rule.read_index - 1)
+            : await this.retryRead(binding, client, 'precheck', context, Infinity);
+          const after = await lookup();
+          if (after?.executor.resolved_digest !== executor.resolved_digest || after.documents.inputs[rule.slot] !== document) return null;
+          return recordIdentity(this.journal, binding, rule, { document, bytes }, reply);
+        });
+      });
+    } catch (error) {
+      log(error instanceof Error ? error.name : 'identity unavailable');
+      return unknown;
+    }
+  }
 
   private async observeSeats(by: Principal, run: string, registered: RegisteredExecutor, seats: NonNullable<ExecutorDefinition['probes']>['seats'], targets: ReadonlyMap<string, { label: string }>): Promise<{ observed: DeviceObservation[]; failed: string[] }> { return deviceOperations.observeSeats.call(this.deviceContext(), by, run, registered, seats, targets); }
   async askDevices(by: Principal, run: string, targets: ReadonlyArray<DeviceHelpTarget>): Promise<DeviceHelpResult[]> { return deviceOperations.askDevices.call(this.deviceContext(), by, run, targets); }
@@ -1510,18 +1669,24 @@ export class DispatchService {
 
   /** Post-terminal snapshot. Pass/fail stays as reported; only the shared-bed limit moves. */
   private async finishBed(binding: JobBinding, d: ExecutorDefinition, client: RpcClient, context: Record<string, unknown>): Promise<BedReport | null> { return bedOperations.finishBed.call(this.bedContext(), binding, d, client, context); }
+  private async extraRead(binding: JobBinding, client: RpcClient, context: Record<string, unknown>, index: number): Promise<Exchange> {
+    for (let attempt = 1; ; attempt++) {
+      try { return await client.precheckRead(index, context); }
+      catch (error) {
+        const retry = canRetryRead(error, client.definition, context) && attempt < 3;
+        await this.journal.append(binding, `precheck.${index + 1}.retry`, 'read', 'error', { attempt, next_action: retry ? '自动重读该来源，未提交' : '修复读取声明、权限或存储后重跑预检，未提交' });
+        if (!retry) throw error;
+        await this.sleep(client.definition.poll_ms);
+      }
+    }
+  }
   private async extraPrechecks(binding: JobBinding, d: ExecutorDefinition, client: RpcClient, context: Record<string, unknown>, collectAll: boolean): Promise<boolean> {
     let verified = true;
     for (const [index, check] of d.precheck_reads.entries()) {
       let ok = false;
       try {
-        let reply: Exchange | undefined;
-        for(let attempt=1;attempt<=3;attempt++) {
-          try{reply=await client.precheckRead(index,context);break;}
-          catch(error){const retry=canRetryRead(error,d,context);await this.journal.append(binding,`precheck.${index+1}.retry`,'read','error',{attempt,next_action:retry && attempt<3?'自动重读该来源，未提交':'修复读取声明、权限或存储后重跑预检，未提交'});if(!retry)break;if(attempt<3)await this.sleep(d.poll_ms);}
-        }
-        if(!reply)throw new Error('只读来源连续三次读取失败');
-        ok = await this.assessConditions(binding,check.conditions,reply,context,`precheck.${index+1}`);
+        const reply = await this.extraRead(binding, client, context, index);
+        ok = await this.assessPrecheck(binding, d, reply, context, index + 1);
         await this.journal.append(binding, `precheck.${index + 1}`, 'validate', 'completed', { matched: check.conditions.length ? ok : null, ...(check.conditions.length ? {} : { missing_fact: '只读原件已取得，但尚未登记期望条件；请转换检查后 update' }), started_at: reply.started_at, ended_at: reply.received_at }, [reply.source]);
       } catch { await this.journal.append(binding, `precheck.${index + 1}`, 'read', 'error', {step:`precheck.${index+1}`,missing_fact:`第 ${index+1} 个附加读取没有完整且可保存的应答或期望输入`,next_action:'管理员检查该附加来源的受限原件、权限、读取参数及本地存储，恢复缺失应答并登记期望条件后再采证'}); }
       verified = verified && ok;
@@ -1632,6 +1797,8 @@ export class DispatchService {
     await stopHeartbeat();
     if (!options?.execution && await this.effectivelyComplete(binding.job)) return this.status(by, binding.job);
     const leaseInterrupted=options?.execution?(options.execution.lease_interrupted??false):(await this.journal.events(binding.job)).some(e=>e.body.detail.lease_interrupted===true);
+    const contextsCertified = !!input.execution_contexts && await this.certified(binding,d,client,'execution_contexts');
+    const certifiedRuntime = certifiedRuntimeOf(d);
     const ownershipCertified = await this.certified(binding,d,client,'result_ownership');
     const attribution=d.result.ownership;
     const ownershipReported=attribution?at(response.value,attribution.pointer):undefined;
@@ -1642,7 +1809,11 @@ export class DispatchService {
     const ownershipObservation={declared:!!attribution,certified:ownershipCertified,matched:ownershipMatched,consistent:!ownershipConflict,reported:typeof ownershipReported==='string'?ownershipReported:null,reason:ownershipReason===undefined?null:ownershipReason,source:response.source};
     const admin=binding.acting_by ?? binding.initiated_by;
     const ownershipFailure=!attribution?{missing_fact:'执行器尚未声明本次结果的归属字段和唯一归属值',next_action:`请管理员 ${admin} 检查 ${response.source} 并登记 result.ownership 的字段、唯一归属值及原因指针声明；本作业保留无判定，不重新提交`}:!ownershipMatched?{missing_fact:'本结果未报告声明的唯一归属；具体原因见归属观察及原件',next_action:`请管理员 ${admin} 依据 ${response.source} 检查原派发日志、收集器目录和保留证据，恢复归属或登记该版本的能力缺口；本作业保留无判定，不重新提交`}:ownershipConflict?{missing_fact:'本结果的唯一归属值与原因字段相互矛盾，不能采用为归属事实',next_action:`请管理员 ${admin} 依据 ${response.source} 检查目标协议实现及报告归属，修复肯定值与原因的矛盾或登记能力缺口；本作业保留无判定，不重新提交`}:{missing_fact:'本结果的归属值相符，但当前目标版本的归属前提尚未认证',next_action:`请管理员 ${admin} 复核 ${response.source} 的归属证据，为该目标版本登记 result_ownership 认证；认证用于后续核验，本作业保留无判定，不重新提交`};
-    const stop = complete ? null : runStop(response.value, d, checkItems);
+    const progress = contextsCertified && input.execution_contexts && d.result.execution_progress && d.result.request_id &&
+      at(response.value,d.result.request_id) === intent.body.detail.request_id
+      ? checkedProgress(input.execution_contexts, at(response.value,d.result.execution_progress),intent.body.detail.request_id,input.sha256,remoteId)
+      : null;
+    const stop = complete || progress ? null : runStop(response.value, d, checkItems);
     const { found: evidence, returned } = await this.rowEvidence(binding, d, response, checkItems, stop, deviceDown);
     const projected = input.items.map(id => {
       const carriedRow = reusedRows.get(id);
@@ -1652,10 +1823,16 @@ export class DispatchService {
       const resolution=reportOutcome(response.value,d,id,stop,deviceDown),{row,reported}=resolution;
       if(!resolution.check.resolved)try{this.options.adminLog?.({traceId:null,run:binding.input?.run??binding.run??null,what:'result interpretation '+binding.job,detail:JSON.stringify(resolution.check)});}catch{}
       const log = d.result.log ? at(row,d.result.log) : undefined;
-      const disposition = dynamicDisposition(reported,{owned:ownership,request:!!d.result.request_id && at(response.value,d.result.request_id) === intent.body.detail.request_id,remote:same(at(response.value,d.result.id),remoteId),digest:at(response.value,d.result.sha256) === input.sha256,complete:(complete && Array.isArray(rows) && rows.length === checkItems.length) || (deviceDown !== null && resolution.check.resolved && reported !== null),unique:resolution.matches === 1,closed:!!d.result.closing_marker && typeof log === 'string' && log.includes(d.result.closing_marker),device:intent.body.detail.device_identity_proven === true && intent.body.detail.device_lease_digest === digestOfValue([remoteLease.id,remoteLease.token]),continuity:options?.execution?.continuity??(!drift&&!leaseInterrupted)},input.judgments?.length?['conditional_on_judgment']:[]);
+      const expected = input.execution_contexts && Object.hasOwn(input.execution_contexts, id) ? input.execution_contexts[id] : undefined;
+      const receipt = d.result.execution_contexts && at(row, d.result.execution_contexts);
+      const dynamicSources = expected?.every(step => !step.selection || !!evidence.get(id)?.sessions?.[String(step.selection.source_row)]);
+      const checked = expected && !progress && dynamicSources === true && contextsCertified && matchesExecutionReceipt(expected, receipt, intent.body.detail.request_id, input.sha256, id,
+        d.result.sessions ? at(row, d.result.sessions) : undefined, remoteId, certifiedRuntime);
+      const observed = checked && expected?.some(s => s.observations) ? observationVerdict(expected, receipt) : undefined;
+      const disposition = dynamicDisposition(observed === 'fail' ? 'fail' : reported, {...(expected ? { execution_contexts: checked === true, ...(observed ? { observations: observed !== 'inconc' } : {}) } : {}),owned:ownership,request:!!d.result.request_id && at(response.value,d.result.request_id) === intent.body.detail.request_id,remote:same(at(response.value,d.result.id),remoteId),digest:at(response.value,d.result.sha256) === input.sha256,complete:(complete && Array.isArray(rows) && rows.length === checkItems.length) || (deviceDown !== null && resolution.check.resolved && reported !== null),unique:resolution.matches === 1,closed:!!d.result.closing_marker && typeof log === 'string' && log.includes(d.result.closing_marker),device:intent.body.detail.device_identity_proven === true && intent.body.detail.device_lease_digest === digestOfValue([remoteLease.id,remoteLease.token]),continuity:options?.execution?.continuity??(!drift&&!leaseInterrupted)},input.judgments?.length?['conditional_on_judgment']:[]);
       const gaps=disposition.verdict==='inconc'?unmetPremises(disposition.missing_facts,ownershipUnmet(ownershipObservation,ownershipFailure)):[];
       const named=gaps.length?{missing_fact:gaps.map(gap=>gap.missing_fact).join('；'),next_action:gaps.map(gap=>gap.next_action).join('；')}:{missing_fact:'动态完整性事实尚不齐全；见 missing_facts 和下一步',next_action:'管理员按 unmet_premises 补齐所列前提；本结果保留无判定，不重新提交'};
-      return {item:id,reported_verdict:reported,...disposition,report_check:resolution.check,...(evidence.has(id)?{evidence:evidence.get(id)}:{}),...(input.judgments?.length?{judgment_premises:input.judgments}:{}),...(disposition.verdict==='inconc'?{unmet_premises:gaps,...(!resolution.check.resolved?{missing_fact:resolution.check.missing_fact!,next_action:resolution.check.next_action!}:!ownership?ownershipFailure:named)}:{}),limits:disposition.qualifier.marks.map(mark=>labelOf('qualifier_mark',mark))};
+      return {item:id,reported_verdict:reported,...disposition,...(expected ? { execution_contexts: { checked, ...(progress ? {progress:progress.get(id) ?? []} : {}), ...(observed ? { observed } : {}), source: response.source } } : {}),report_check:resolution.check,...(evidence.has(id)?{evidence:evidence.get(id)}:{}),...(input.judgments?.length?{judgment_premises:input.judgments}:{}),...(disposition.verdict==='inconc'?{unmet_premises:gaps,...(!resolution.check.resolved?{missing_fact:resolution.check.missing_fact!,next_action:resolution.check.next_action!}:!ownership?ownershipFailure:named)}:{}),limits:disposition.qualifier.marks.map(mark=>labelOf('qualifier_mark',mark))};
     });
     const savedLogs = Array.isArray(rows) ? rows.flatMap(row=>[
       ...(d.result.log && typeof at(row,d.result.log)==='string' ? [String(at(row,d.result.log))] : []),
@@ -1697,7 +1874,9 @@ export class DispatchService {
         const end = eventOf(events, 'complete');
         if(projectedResult(events)?.body.detail.report_pending===true)throw new Error(`原轮次报告待补齐；circle-hub job resume ${String(prior.body.detail.job)}；不能重新提交`);
         const observation=roundRecords(events).find(event=>event.body.detail.round===next);
-        if (end && !isFrozen(events) && end.body.detail.outcome === 'effective' && observation?.body.detail.not_started!==true) succeeded = true;
+        // A negative receipt for a later intent in this job says nothing about an earlier execution.
+        if (end && !isFrozen(events) && observation?.body.detail.not_started !== true &&
+            (end.body.detail.outcome === 'effective' || observation?.body.detail.outcome === 'effective')) succeeded = true;
       }
       if (!succeeded) return next;
     }
@@ -1762,11 +1941,22 @@ export class DispatchService {
     return first !== null && this.now().getTime() >= first + policy.window_seconds * 1000;
   }
 
+  private async checkRuntime(binding: JobBinding, d: ExecutorDefinition, response: { value: unknown; source: string }): Promise<boolean> {
+    const runtime = binding.input?.execution_runtime, path = d.execution_precheck;
+    if (!runtime || !path) return false;
+    const ready = runtimeReady(runtime,at(response.value,path.runtime),at(response.value,path.services),certifiedRuntimeOf(d));
+    await this.journal.append(binding,'precheck.execution','validate','completed',
+      { ready, minimum:runtime.minimum, interface_sha256:runtime.interface_sha256,
+        ...(ready === true ? {} : { missing_fact: ready === false ? '运行器版本、来源或资源读数与工作簿要求不符' : '没有取得完整的运行器和资源读数' }) },[response.source]);
+    return ready === true;
+  }
+
   private async baselineOk(binding: JobBinding, d: ExecutorDefinition, client: RpcClient, remote: RemoteLease): Promise<boolean> {
     const context: Record<string, unknown> = { ...this.context(binding), lease_id: remote.id, lease_token: remote.token };
     try {
       const precheck = await this.retryRead(binding, client, 'precheck', context, Infinity);
-      if (!await this.assessConditions(binding, d.conditions, precheck, context, 'precheck.evaluated')) return false;
+      if (!await this.assessPrecheck(binding, d, precheck, context)) return false;
+      if (binding.input?.execution_runtime && !await this.checkRuntime(binding,d,precheck)) return false;
       if (!await this.extraPrechecks(binding, d, client, context, false)) return false;
       return await this.probeSeats(binding, d, client, context);
     } catch { return false; }
@@ -1835,7 +2025,7 @@ export class DispatchService {
         pulse = this.heartbeat(binding, d, session, remote);
         hold.setStop(pulse.stop);
       }
-      if (policy.baseline_first || policy.fresh_context) {
+      if (policy.baseline_first || policy.fresh_context || args.input.execution_runtime) {
         const ok = await this.baselineOk(binding, d, session, remote);
         if (!ok && policy.baseline_first) { await this.noteRound(binding, { round: next, verdict: 'none', meets: null, reason: 'integrity_unproven' }); continue; }
         if (!ok) throw new Error('设备版本、接口或残留检查有误。管理员查看设备输出后重新检查测试环境');
@@ -1871,12 +2061,16 @@ export class DispatchService {
     if (!this.sameFences(initial, fresh)) throw new EffectBoundaryError(deny(5, 'FENCING_STALE', '派发前围栏已变；请重新证明基线'));
     const currentProof = await verifyInput(by, run, d, this.options.records, this.options.runs, this.options.workflows, this.now());
     if (!same({ ...input, result: null }, { ...currentProof, result: null })) throw new InputVerificationError('只读检查期间这个运行的最新核验结果改变了，没有提交');
+    if (input.execution_contexts && !await this.certified(binding,d,session,'execution_contexts')) throw new InputVerificationError('执行器当前版本的执行上下文未经认证');
     const notAfter = new Date(this.now().getTime() + d.submit_timeout_ms).toISOString();
     const sequence = (await this.options.records.store.findMany({ kind: 'action', key: 'dispatch.lineage', values: [input.lineage] })).filter(event => (event.body as { detail?: { phase?: string } }).detail?.phase === 'intent').length + 1;
     const attempt = 1;
     const key = digestOfValue([input.lineage, input.item, d.proof.slot, round]);
     context.request_id = `${key}:${attempt}`; context.not_after = notAfter;
-      context.sequence_scope = binding.executor; context.dispatch_sequence = await this.journal.nextDispatchSequence(binding);
+    context.sequence_scope = binding.executor; context.dispatch_sequence = await this.journal.nextDispatchSequence(binding);
+    let request;
+    try { request = await this.snapshotRequest(binding, d, session, context); }
+    catch (error) { return deny(3, 'EFFECT_RELEASE_UNMET', precheckFailure(error, 'precheck').missing_fact); }
     const finalBoundary = { ...gate.context,
       lease: async () => { if (!pulse.held()) return { ok: false as const, code: 'LEASE_EXPIRED', message: '目标租约心跳或确认时效中断；请恢复租约并重证基线' }; const current = await this.options.leases.holderSnapshot(d.resources); return this.sameFences(initial, current) ? { ok: true as const } : { ok: false as const, code: 'FENCING_STALE', message: 'Hub 围栏改变；请重证基线后开新修订' }; },
       content: async proof => !!source?.bytes && !!source.mediaType && proof.sha256 === input.sha256 && verifiedContent(source.bytes, input.sha256, source.mediaType),
@@ -1897,9 +2091,9 @@ export class DispatchService {
         if (!permitted.created) throw new Error('作业已经恢复或关闭，不能再提交');
         const ordinal = await this.journal.append(binding, 'sequence', 'validate', 'completed', { sequence }, [], `dispatch.sequence:${input.lineage}:${sequence}`, tx);
         if (!ordinal.created) throw new Error('血缘次序已由另一派发占用；未提交');
-        const intent = await this.journal.append(binding, 'intent', 'dispatch', 'completed', { effect_row: boundary.row.id, effect_duration_ms: d.max_run_ms, intent_key: key, verification_result: currentProof.result, request_id: context.request_id, dispatch_sequence:context.dispatch_sequence,sequence_scope:context.sequence_scope, device_identity_proven: !!d.probes && deviceIdentity, device_lease_digest: digestOfValue([context.lease_id, context.lease_token]), attempt, round, not_after: notAfter, sequence, action_digest: actionDigest,
+        const intent = await this.journal.append(binding, 'intent', 'dispatch', 'completed', { effect_row: boundary.row.id, effect_duration_ms: d.max_run_ms, intent_key: key, verification_result: currentProof.result, request_id: context.request_id, dispatch_sequence:context.dispatch_sequence,sequence_scope:context.sequence_scope, ...request.requestSnapshot, device_identity_proven: !!d.probes && deviceIdentity, device_lease_digest: digestOfValue([context.lease_id, context.lease_token]), attempt, round, not_after: notAfter, sequence, action_digest: actionDigest,
           dispatch_binding_digest: digestOfValue([input.run, input.item, input.sha256, fresh, remote]), target_key: binding.target_key, ...intentSemantics, on_behalf_of: input.user,
-          before_state_bound: false, before_state: { bound: false, sha256: null, reference: null }, fences: fresh, remote_lease: remote, window: { from: this.now().toISOString(), to: notAfter } }, [`src:${input.sha256}`, `rec:${currentProof.result}`], bytesKey(input.sha256, round, attempt, true,input.lineage), tx);
+          before_state_bound: false, before_state: { bound: false, sha256: null, reference: null }, fences: fresh, remote_lease: remote, window: { from: this.now().toISOString(), to: notAfter } }, [`src:${input.sha256}`, `rec:${currentProof.result}`, ...request.requestSources], bytesKey(input.sha256, round, attempt, true,input.lineage), tx);
         if (!intent.created) throw new Error('这份字节已经写过意图；未重复提交');
       });
     } catch (error) {
@@ -1916,7 +2110,11 @@ export class DispatchService {
     } finally { process.off('SIGINT', ignore); process.off('SIGTERM', ignore); process.off('SIGHUP', ignore); }
     const accepted = !answer.tool_error && mapped(d.receipt.map, at(answer.value, d.receipt.acceptance)) === 'accepted';
     const remoteId = at(answer.value, d.receipt.id);
-    if (!accepted || ((typeof remoteId !== 'string' && typeof remoteId !== 'number') || !String(remoteId)) || at(answer.value, d.receipt.sha256) !== input.sha256 || !same(at(answer.value, d.receipt.items), input.items)) {
+    const identity = request.requestSnapshot.request_identity;
+    if (!accepted || !this.opaque(remoteId) || String(remoteId).length > 512 ||
+        (d.receipt.request_id && at(answer.value, d.receipt.request_id) !== context.request_id) ||
+        (identity && !sameRequestIdentity(identity, requestIdentity(answer.value, d.receipt.identity, d.reconciliation?.time_scale_ms))) ||
+        at(answer.value, d.receipt.sha256) !== input.sha256 || !same(at(answer.value, d.receipt.items), input.items)) {
       await this.unknown(binding, '后续轮次没有完整可信回执；须按原请求记录检查，不能重新提交', [answer.source]); return this.status(by, binding.job);
     }
     await this.journal.append(binding, 'receipt', 'read', 'completed', { remote_id: remoteId, acceptance: 'accepted', outcome: 'issued', round }, [answer.source]);

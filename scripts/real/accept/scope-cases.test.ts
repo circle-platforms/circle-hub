@@ -1,8 +1,8 @@
 // Synthetic tests for scripts/real/accept/scope-cases.ts (acceptance gap 6b, scope-cases):
-//   - 两个根、三类路径的小例子：同一用例挂在两条变更路径下只算一个；挂在没变的路径下的不进期望；删除路径上的只进巡检
-//   - 分页拼接
-//   - 输入不全的判定（游标未取全、条目缺少 data）
-//   - 比较的正反例与 50 条上限截断
+//   - A small example of two roots and three path kinds: one case on two changed paths counts once; a case on an unchanged path is not expected; a case on a deleted path goes only to the sweep
+//   - Pages joined together
+//   - A verdict when the input is incomplete (the cursor was not read to the end, or an item has no data)
+//   - A match, a mismatch, and the cut at 50
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -38,7 +38,7 @@ describe('scope-cases evaluation', () => {
     }
   });
 
-  test('两个根、三类路径的小例子：去重、未变更排除、删除仅巡检', () => {
+  test("a small example of two roots and three path kinds: duplicates drop, unchanged paths are excluded, and a deletion is inspection only", () => {
     const diff: CommandDiff = {
       added: ['/commands/sys/add'],
       modified: ['/commands/sys/mod'],
@@ -129,7 +129,7 @@ describe('scope-cases evaluation', () => {
     assert.equal(report.maintenance.equal, true);
   });
 
-  test('分页拼接：跨多行应答的游标翻页拼接完整', () => {
+  test("paging joins a cursor that continues across several reply lines into the full text", () => {
     const diff: CommandDiff = {
       added: ['/commands/page1'],
       modified: ['/commands/page2'],
@@ -159,7 +159,7 @@ describe('scope-cases evaluation', () => {
     assert.deepEqual([...extracted.cases].sort(), ['d:1', 'd:2']);
   });
 
-  test('输入不全的判定：游标未取全与条目缺少 data', () => {
+  test("an incomplete input is recognized when the cursor was not read to the end, or an item has no data", () => {
     // Case 1: Unfinished cursor
     const unfinLines = [
       JSON.stringify({
@@ -208,7 +208,7 @@ describe('scope-cases evaluation', () => {
     assert.match(rendered, /判定：输入不全/);
   });
 
-  test('比较的正反例与 50 条上限截断', () => {
+  test("comparisons that match and that do not, and the cut at 50", () => {
     const expected = new Set(['c1', 'c2', 'c3']);
     const actualMatching = new Set(['c1', 'c2', 'c3']);
     const compMatch = compareCaseSets(expected, actualMatching);

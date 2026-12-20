@@ -51,6 +51,10 @@ describe('table shapes', () => {
   it('unknown keys are refused (closed schemas, C04 R[0])', () => {
     const entry = { words: ['a'], signatures: [], reference: `tree:${'e'.repeat(64)}/a` };
     assert.ok(CatalogEntry.safeParse(entry).success);
+    assert.ok(CatalogEntry.safeParse({ ...entry, section_paths: [['租户管理', '运行模式']] }).success);
+    for (const bad of [[[]], [['']]]) {
+      assert.equal(CatalogEntry.safeParse({ ...entry, section_paths: bad }).success, false, JSON.stringify(bad));
+    }
     assert.equal(CatalogEntry.safeParse({ ...entry, extra: 1 }).success, false);
     const outcome = { verdict: 'pass', statement: '通过', grounds: [], tier: 'blocking' };
     assert.ok(CheckOutcome.safeParse(outcome).success);

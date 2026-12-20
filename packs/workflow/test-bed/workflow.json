@@ -52,6 +52,7 @@
               "additionalProperties": false
             }
           },
+          "services": { "type": "array", "items": { "type": "string", "minLength": 1 } },
           "build": { "type": "string", "minLength": 1 }
         }
       }

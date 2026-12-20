@@ -6,6 +6,7 @@ const SKILLS: ReadonlyArray<[string, string]> = [
   ['skill/adoc-format/SKILL.md', 'adoc-format'],
   ['skill/case-fidelity/SKILL.md', 'case-fidelity'],
   ['skill/command-tools/SKILL.md', 'command-tools'],
+  ['skill/docx-format/SKILL.md', 'docx-format'],
   ['skill/failure-attribution/SKILL.md', 'failure-attribution'],
   ['skill/html-format/SKILL.md', 'html-format'],
   ['skill/hub-doc/SKILL.md', 'hub-doc'],
@@ -57,10 +58,15 @@ function unwrapYamlScalar(raw: string): string {
 }
 
 test('every skill a client loads names itself and gives a bilingual English-purpose + Chinese-trigger description', () => {
+  const seen = new Set<string>();
   for (const [path, name] of SKILLS) {
     const text = readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
-    const head = /^---\nname: ([^\n]+)\ndescription: ([^\n]+)\n---\n/.exec(text);
+    // Decision 382: the compile workflow also registers the hooks that govern restarts.
+    const head = name === 'case-compile'
+      ? /^---\nname: ([^\n]+)\ndescription: ([^\n]+)\nhooks: (\{[^\n]+\})\n---\n/.exec(text)
+      : /^---\nname: ([^\n]+)\ndescription: ([^\n]+)\n---\n/.exec(text);
     assert.ok(head, `${path}: frontmatter`);
+    if (name === 'case-compile') assert.deepEqual(Object.keys(JSON.parse(head[3]!)).sort(), ['PreToolUse', 'Stop', 'UserPromptSubmit']);
     assert.equal(unwrapYamlScalar(head![1]!), name, path);
     const description = unwrapYamlScalar(head![2]!);
     assert.match(description, /[A-Za-z]+ [A-Za-z]+ [A-Za-z]+/, `${path}: English purpose/trigger sentence`);
@@ -69,5 +75,7 @@ test('every skill a client loads names itself and gives a bilingual English-purp
     assert.ok(description.length <= 1024, `${path}: description length <= 1024 (got ${description.length})`);
     assert.ok(text.split('\n').length < 500, `${path}: < 500 lines`);
     assert.doesNotMatch(text, /(?<!\\)\$[0-9]/, `${path}: escape literal $<digit>`);
+    assert.equal(seen.has(description), false, `${path}: description is used by another skill`);
+    seen.add(description);
   }
 });

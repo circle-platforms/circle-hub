@@ -1,6 +1,7 @@
 ---
 name: case-compile
 description: Compile a test mind map into an automated test workbook and delivery report via the case-compile workflow, covering recomposition, plan authoring, Hub verification, test execution, and failure rework. Triggers on Chinese phrases like “编译自动化用例”, “把脑图编成自动化用例”, “生成自动化用例 Excel”, or “把测试用例编成自动化脚本”.
+hooks: {"Stop":[{"hooks":[{"type":"command","command":"node","args":["${CIRCLE_SKILL_DIR}/tools/agent-hook.ts"],"timeout":10}]}],"UserPromptSubmit":[{"hooks":[{"type":"command","command":"node","args":["${CIRCLE_SKILL_DIR}/tools/agent-hook.ts"],"timeout":10}]}],"PreToolUse":[{"matcher":"workflow","hooks":[{"type":"command","command":"node","args":["${CIRCLE_SKILL_DIR}/tools/agent-hook.ts"],"timeout":10}]}]}
 ---
 
 # Case Compile
@@ -10,11 +11,11 @@ description: Compile a test mind map into an automated test workbook and deliver
 - **skill directory**: Installed `case-compile` path under home `skills`.
 - **work directory**: Relative folder for `scope.md`, run snapshots, plans, returns, and delivery outputs.
 - **booking**: `test-bed` reservation for exclusive access to a test environment (`测试环境`).
-- **test execution**: Running the merged workbook on the reserved test environment via Hub, `test-bed`, or the automation platform (`测试执行`).
+- **test execution**: Running a submitted workbook on the booked test environment through Hub (`测试执行`).
 
-Pipeline: recomposition, plan authoring, merge, test execution, failure analysis. `compile-flow` (`<skill directory>/workflows/compile-flow.js`) runs the full pipeline in code. Do four things only: obtain a booking, start `compile-flow`, relay its questions, and report its result. Don't read tool source or hand-run its commands; `compile-flow` owns state and gates. Models author; Hub verifies and recomputes without generating content or calling models. Don't recall old versions from memory.
+Pipeline: recomposition, plan authoring, merge, test execution, failure analysis. `compile-flow` (`<skill directory>/workflows/compile-flow.js`) runs it in code. Obtain a booking, start `compile-flow`, follow the returned status (including `redispatch`), relay its questions and report its result. Don't read tool source or hand-run its commands; `compile-flow` owns state and gates. Models author; Hub verifies and recomputes without generating content or calling models. Don't recall old versions from memory.
 
-Install local tools under home `skills` (guard rejects other paths). Use relative work-directory paths only; don't write outside it (no `/tmp`). Single-quote script args on one line (`--flag 'value'`, no `=`). Client expands `%HUB_URL%` and tokens at runtime; don't write tokens to disk. Formal compile and test execution go only via Hub, `test-bed`, or the automation platform—don't bypass Hub to connect directly to target test devices from a terminal. Built-in `ssh` is allowed for onboarding or offline jump-host maintenance; if the jump host has no internet access, Circle can `ssh` to it, `scp` the package from the user's local machine, install, and verify its version.
+Install local tools under home `skills` (guard rejects other paths). Use relative work-directory paths only; don't write outside it (no `/tmp`). Single-quote script args on one line (`--flag 'value'`, no `=`). Client expands `%HUB_URL%` and tokens at runtime; don't write tokens to disk. Formal compile and test execution go only via Hub, `test-bed`, or the automation platform—don't connect to target test devices directly from a terminal. Built-in `ssh` is allowed for onboarding or offline jump-host maintenance; if the jump host has no internet access, Circle can `ssh` to it, `scp` the package from the user's local machine, install, and verify its version.
 
 ## 1. Before starting
 
@@ -26,9 +27,11 @@ Check beds via the environment component's `bed/match` (`case_requirements`: nee
 
 Write `scope.md` in the work directory (required by `compile-flow`): line 1 `# User verbatim scope (recorded by main session)`, body verbatim user scope; append changes verbatim. For a partial first run, also write `{"words":"<verbatim scope>","cases":["<autoid>",...]}` (`words` matching `scope.md`) and pass `scope`. Single-case sections can use `## <autoid>` or `## <item_id>`. Only `User decision: <verbatim>` under `## Global` or `## Case <full_id>` (or `用户决定：`/`使用者决定：` under `## 全局`/`## 用例 <完整ID>`) counts as a user decision; other headings aren't global.
 
-Book the full test environment via `test-bed` with the complete device list (reuse a post-install or owned booking). Open recomposition and authoring runs only via `compile-flow`; call `start_run` directly only for `test-bed`. If the mind map isn't on the agile platform, run `mindmap-format` `read-mindmap.ts` (`file` mode `--source '<export>' --normalize-out '<normalized>' --out '<result.json>'`), upload with a neutral filename, both digests, and `客户端规整` in the note without changing content or IDs, and pass the uploaded `src:` as `subject`.
+Book the full test environment via `test-bed` with the complete device list (reuse a post-install or owned booking). Open recomposition and authoring runs only via `compile-flow`; call `start_run` directly only for `test-bed`. If the mind map isn't on the agile platform, run `mindmap-format` `read-mindmap.ts` (`file` mode `--source '<export>' --normalize-out '<normalized>' --out '<result.json>'`), upload with a neutral filename, both digests, and `客户端规整` in the note without changing content or IDs, and pass the uploaded `src:` as `subject`. Build install: `tools/install-build.md`.
 
 ## 2. Starting the workflow
+
+Start once for the entire selection. The workflow splits it in mind-map order at Circle’s concurrent subagent count. Each scope runs on the same booking. Report the final delivery. When it combines several executed workbooks, only the source workbooks were tested. See `tools/scopes.md` for the source records and how the workflow resumes.
 
 ```text
 workflow({"name":"case-compile:compile-flow","args":{"skill":"<skill directory>","subject":"agile:mindmap:<doc id>"}})
@@ -36,12 +39,7 @@ workflow({"name":"case-compile:compile-flow","args":{"skill":"<skill directory>"
 
 Only `subject` (or `src:`) is required; the opener derives `booking`, `build`, `product`/`version`, `inventory`/`contract`/`profile` (`model` defaults to current session model), pausing with `needs_decision` only when multiple bookings or products conflict.
 
-Pass `booking_acquired:true` only when this compile created the booking (kept across rework, auto-released on full delivery or empty exit with release noted in reply; user bookings are never auto-released). Restarting in the same work directory with another booking handles both per their `booking_acquired` flags without double release; already-delivered execution results aren't re-run and the reply names the reused delivery. Optional args: `autoid`/`scope`/`exclude`, `spec`, `keep_booking:true`, `release_booking:true`, `model`, and `needs_decision` fill-ins (`booking`/`product`/`build`/`version`/`contract`/`inventory`/`profile`). Manual release (only if user asks): `{"pack":"test-bed","inputs":{"inventory":{"external":"doc:doc:bed-topology"}},"predecessor":"<booking>","parameters":{"action":"release","booking":"<same booking>"}}`. Runs in background; don't poll—read `Result` on completion.
-
-Restarting in the same work directory checks Hub for input updates:
-- Only `case-compile` pack updated: keep files, open a new authoring run on the new version, carry plans verbatim for Hub re-verification, restore paused/excluded cases, and re-run test execution for every case.
-- Any other input updated (mind map, spec, manual/command tree, product pack) or `subject`/`build` differs: move prior files to `previous-compile-<n>` (delivery untouched) and recompile from scratch.
-- Nothing changed: resume in place. When `build` is omitted, Hub observes the booked devices' build, so changing the build triggers a fresh compile.
+Pass `booking_acquired:true` only when this compile created the booking (kept across rework, auto-released on full delivery or empty exit with release noted in reply; user bookings are never auto-released). Optional args: `autoid`/`scope`/`exclude`, `spec`, `keep_booking`, `release_booking`, `model`, `retry_models`, `agent_timeout_seconds`. Runs in background; read `Result` on completion. Read `tools/restart.md` for a restart or booking release.
 
 If the mind map cites a requirement ID, check `manual:spec-list:configured` via `source-read`, read candidate `manual:file:<path>`, match the header ID, write `spec.json` (`[{"file":"manual:file:<path>","requirement":"<id>","spec_quote":"<spec line>","subject_quote":"<mindmap segment>"}]`, up to 3), and pass `spec: "spec.json"`; omit if unmatched.
 
@@ -52,6 +50,7 @@ Default judge is Plumb. Pass `"judge":"jev"` or `"judge":"model"` only on explic
 ## 3. Handling results
 
 - `needs_decision`: Present `question` and `options[].label` verbatim without choosing; restart with chosen `booking`/`product` per `pass_back` keeping other args unchanged.
+- `redispatch`: Send `say` as one line, then start `compile-flow` again with `next.args` unchanged. Do not ask the user.
 - `stopped`: Relay `reason` verbatim without analyzing, asking questions, or retrying with altered args. Restart with its specified args once resolved (rebook first if released).
 - `done`: Send `reply` verbatim (counts, Excel path, one line per failure, report path, booking result) without extra tables or per-case repeats; if judge isn't Plumb, include `reviewed` notes. Empty `delivery` means no case reached execution and `reply` states why.
 

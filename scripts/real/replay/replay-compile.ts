@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { digestOf, sha256Hex } from '../../../hub/records/api.ts';
-import { compareExecution, matchSourceAtoms, sameSet } from './compile-evidence.ts';
+import { blockExpectedTakesRoot, compareExecution, matchSourceAtoms, sameSet } from './compile-evidence.ts';
 import { compileHistory, one, source, type Document, type Entry, type History } from './compile-history.ts';
 import { compareResults } from './submissions-compare.ts';
 import { matchPacks } from './submissions-packs.ts';
@@ -136,8 +136,11 @@ async function replay(history: History, id: string, original: Code, code: Code) 
     const binding = data.recomposition;
     if (!binding) throw new Error('缺少重组绑定');
     const slots = code.readSlots(data);
-    const outcomes: Document[] = slots.ok ? code.checkBlockExpected(slots.slots, row.fields.expected_nodes,
-      recipes.find((r: Document) => r.fields.autoid === autoid)?.fields.criteria_review, p.root, row.id) : [];
+    const review = recipes.find((r: Document) => r.fields.autoid === autoid)?.fields.criteria_review;
+    // The call follows the code that was loaded: a release takes the root of the run before the item, the candidate no longer does (decision 260).
+    const outcomes: Document[] = !slots.ok ? [] : blockExpectedTakesRoot(String(code.checkBlockExpected))
+      ? code.checkBlockExpected(slots.slots, row.fields.expected_nodes, review, p.root, row.id)
+      : code.checkBlockExpected(slots.slots, row.fields.expected_nodes, review, row.id);
     return { ...item, ...verifyRecord(c, binding), excluded: false, plan: digestOf(data),
       calls: (data.blocks ?? []).filter((b: Document) => b.call).map((b: Document) => ({
         object: b.call.object, method: b.call.method, arguments_sha256: digestOf([b.call.args ?? [], b.call.keywords ?? {}]),
@@ -189,6 +192,8 @@ async function main() {
   }
 }
 if (import.meta.main) await main().catch(error => {
-  console.error('回放未完成', error instanceof Error ? sha256Hex(error.message) : null);
+  // The operator runs this over recorded material on the operator's own disk, and what is printed stays there. A digest of the message hid the cause of three red
+  // runs on 2026-12-20, so the error is printed as it is, with its stack.
+  console.error('回放未完成', error instanceof Error ? error.stack ?? error.message : String(error));
   process.exitCode = 4;
 });

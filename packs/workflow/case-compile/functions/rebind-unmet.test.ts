@@ -55,7 +55,7 @@ test('the delivery reads the unmet preconditions and the replaced addresses of t
   {id:'p1',state:'unmet',missing:'合成：对端服务在本环境没有来源'},{id:'p2',state:'present',missing:'不列'},{id:'p3',state:'unmet',missing:'合成：对端服务在本环境没有来源'},
   {id:'p4',state:'unmet',quote:{reference:'ref',text:'合成：服务端要有这个文件'}},
  ]}}}]}},{item:'i2',slots:{plan:[{text:'t',data:{}}]}}]};
- assert.deepEqual(planDisclosuresOf(submission,'i1'),{unmet:['合成：对端服务在本环境没有来源','合成：服务端要有这个文件'],replacements:[{case:AUTHOR,bed:ON}]});
- assert.deepEqual(planDisclosuresOf(submission,'i2'),{unmet:[],replacements:[]});
- assert.deepEqual(planDisclosuresOf(submission,'missing'),{unmet:[],replacements:[]});
+ assert.deepEqual(planDisclosuresOf(submission,'i1'),{unmet:['合成：对端服务在本环境没有来源','合成：服务端要有这个文件'],replacements:[],claims:[{case:AUTHOR,bed:ON}]});
+ assert.deepEqual(planDisclosuresOf(submission,'i2'),{unmet:[],replacements:[],claims:[]});
+ assert.deepEqual(planDisclosuresOf(submission,'missing'),{unmet:[],replacements:[],claims:[]});
 });

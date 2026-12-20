@@ -12,32 +12,30 @@ import { planStateOf } from '../functions/plan-state.ts';
 import { blockPositions, type BlockPosition } from '../functions/generated/skills/command-tools/command-check/knowledge-text.ts';
 import { readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { lstat, readdir, readFile, stat } from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { writeOwnedRegularFile } from '../functions/source-cache.ts';
 import { loadRunObjects } from '../functions/source-materials.ts';
 export { loadRunObjects };
-import {
-  BRIEF_SCHEMA,
-  fidelityJudgmentProblems,
-  type FidelityBrief,
-} from '../functions/fidelity.ts';
 import { describeExpansions, expandValue } from '../functions/length-literals.ts';
 import { isItemHandling, ITEM_HANDLING, type ItemHandling } from '../functions/generated/vocabulary.ts';
+import { identifier } from '../functions/blocks.ts';
 import { readSlots, type PlanSlots } from '../functions/slots.ts';
 import { planDataOf } from '../functions/subject.ts';
 import { assertNoLoweredLiterals, isPlanIr, lowerPlanIrRecord, type PlanReviewFlag } from '../functions/plan-ir.ts';
 import { isRecord, parseCliOptions, readObjectByRef } from '../functions/text.ts';
 import { parsedPlanFile } from './submit-plans.ts';
-import { resolveRun } from './workspace-path.ts';
+import { resolveCwdRoots, resolveExistingFileInsideCwd, resolveRun } from './workspace-path.ts';
 import { LATE_FILE, readLateFile, recompositionRecordOf, type RunLate } from '../functions/late.ts';
-import { fidelityBrief, unknownAuthorStepRefs } from '../functions/fidelity.ts';
-import { refusalText } from '../functions/refusal-form.ts';
+import { fidelityScope, fidelityBrief, fidelityJudgmentProblems, isFidelityBrief, unknownAuthorStepRefs } from '../functions/fidelity.ts';
+import { commandLevels, extractPriorDeviceRejections, findRepeatedDeviceRejection, repeatedRejectionReason, type CallTarget, type PriorDeviceRejection } from '../functions/rework-history.ts';
+import { checkReturnsFormat } from '../functions/returns-format.ts';
+import { SCOPES } from '../functions/compile-schedule.ts';
 import type {Verdict} from '../../../../contracts/generated/vocabulary.ts';
 
 const OPTIONS: Record<string, boolean> = { file: true, brief: false, run: false };
-const USAGE = 'node <skill目录>/tools/check-plan.ts --file <计划或判断JSON> [--brief <检查文件>] [--run <运行目录>]';
+const USAGE = "node '<skill dir>/tools/check-plan.ts' --file '<plan or verdict JSON>' [--brief '<brief JSON>'] [--run '<run dir>']";
 const CHECK_CACHE_FILE = 'check-plan-cache.json';
 const CHECK_CACHE_SCHEMA = 'case-check-plan-cache@1';
 const CHECK_CACHE_MAX = 64;
@@ -55,6 +53,7 @@ export interface CheckProblem {
   allowed_output_ids?:string[];
   expected_output?:string;
   step_pointer?:string;
+  cleanup_origin?: { source_block_id: string; source_pointer: string; generated_pointer: string };
   pointer: string;
   message: string;
 }
@@ -103,7 +102,107 @@ export function readyPlansBeside(file: string): Array<{ path: string; text: stri
   return found;
 }
 
-export function checkPlanObject(file: string, parsed: unknown, run?:unknown,catalog?:LockedTree,late?:RunLate|null,ready:ReadonlyArray<{path:string;text:string}>=[],objects?:Readonly<Record<string,unknown>>): PlanCheckResult {
+/** Recover the calls of a rejection written before 50f2408a6a from its own case's kept plan and device returns.
+ * Both the writer's self-check and the pipeline use this reader. An unreadable round keeps the original command-only comparison. */
+export async function recoverPriorRejectionCalls(recorded: readonly PriorDeviceRejection[], prior: readonly Record<string, unknown>[],
+  caseIds: ReadonlySet<string>, planIndex: string, root = process.cwd()): Promise<PriorDeviceRejection[]> {
+  if (recorded.every(row => row.sent_through) || !/^\d+$/.test(planIndex)) return [...recorded];
+  const cwd = resolveCwdRoots(root), again: PriorDeviceRejection[] = [];
+  for (const [at, row] of prior.entries()) {
+    if (typeof row.plans !== 'string' || typeof row.returns !== 'string') continue;
+    try {
+      const plan = resolveExistingFileInsideCwd(cwd, join(row.plans, planIndex + '.json'), '--prior-plans').canonical;
+      const returned = resolveExistingFileInsideCwd(cwd, join(row.returns, 'index.json'), '--prior-returns').canonical;
+      const returnsIndex: unknown = JSON.parse(await readFile(returned, 'utf8'));
+      checkReturnsFormat(returnsIndex, returned);
+      again.push(...extractPriorDeviceRejections({ returnsIndex, caseIds, priorPlanRaw: JSON.parse(await readFile(plan, 'utf8')), round: at + 1 }));
+    } catch { /* No recovered call without the round's own files. */ }
+  }
+  return recorded.map(row => {
+    if (row.sent_through) return row;
+    const calls = new Map<string, CallTarget>();
+    for (const same of again) if (same.source === row.source && same.normalized_command === row.normalized_command)
+      for (const call of same.sent_through ?? []) calls.set(`${call.object}\u0000${call.method}`, call);
+    return calls.size ? { ...row, sent_through: [...calls.values()] } : row;
+  });
+}
+
+export async function priorRejectionsBeside(file: string, parsedItem: string | null, runDir?: string): Promise<PriorDeviceRejection[]> {
+  const planDir = dirname(resolve(file)), caseDir = dirname(planDir), casesDir = dirname(caseDir);
+  if (basename(planDir) !== 'plan' || basename(casesDir) !== 'cases') return [];
+  const caseK = basename(caseDir), root = realpathSync(dirname(casesDir));
+  // A later scope's writers still write under the shared cases/<k>/plan. Its frozen run directory tells which scope
+  // holds that case's state; the first scope's pipeline must not supply or omit the prior rejections of the later case.
+  const parts = runDir === undefined ? [] : relative(root, realpathSync(runDir)).split('/');
+  const scope = parts[0] === SCOPES && /^[1-9][0-9]*$/.test(parts[1] ?? '') && Number(parts[1]) >= 2 ? join(SCOPES, parts[1]!) : '';
+  const pipelinePath = join(root, scope, 'pipeline.json');
+  const info = await lstat(pipelinePath).catch(() => null);
+  if (!info?.isFile() || info.isSymbolicLink()) return [];
+  let state: unknown;
+  try { state = JSON.parse(await readFile(pipelinePath, 'utf8')); } catch { return []; }
+  if (!isRecord(state) || state.schema !== 'compile-pipeline@1' || !Array.isArray(state.cases)) return [];
+  const cases = state.cases.filter(isRecord);
+  const matchesItem = (row: Record<string, unknown>, item: string): boolean =>
+    (isRecord(row.plan) && typeof row.plan.item === 'string' && row.plan.item === item) ||
+    (typeof row.autoid === 'string' && row.autoid === item);
+  let target = cases.find((row) => row.k === caseK && (parsedItem === null || !isRecord(row.plan) || typeof row.plan.item !== 'string' || matchesItem(row, parsedItem)));
+  if (!target && parsedItem !== null) target = cases.find((row) => matchesItem(row, parsedItem));
+  if (!target) return [];
+  // Decision 218 parity with pipeline.ts: when the kept analysis attributes the failure to the device, repeating the refused command is allowed.
+  const prior = Array.isArray(target.prior) ? target.prior.filter(isRecord) : [];
+  if (prior.at(-1)?.attribution === 'target_side') return [];
+  if (!Array.isArray(target.prior_rejections)) return [];
+  const out: PriorDeviceRejection[] = [];
+  for (const r of target.prior_rejections) {
+    if (!isRecord(r)) continue;
+    if (typeof r.round !== 'number' || typeof r.command !== 'string' || typeof r.normalized_command !== 'string' || typeof r.device_reply !== 'string') continue;
+    if (r.source !== 'syntax_rejected' && r.source !== 'execution_refused') continue;
+    const refs = Array.isArray(r.author_step_refs) ? r.author_step_refs.filter((v): v is string => typeof v === 'string') : [];
+    const calls = Array.isArray(r.sent_through) && r.sent_through.length > 0 && r.sent_through.every(call => isRecord(call) && typeof call.object === 'string' && call.object !== '' && typeof call.method === 'string' && call.method !== '')
+      ? r.sent_through.map(call => ({ object: call.object as string, method: call.method as string })) : undefined;
+    const priorSetup = Array.isArray(r.prior_setup) && r.prior_setup.every((seq) => Array.isArray(seq) && seq.every((s) => typeof s === 'string'))
+      ? (r.prior_setup as string[][])
+      : undefined;
+    out.push({
+      round: r.round,
+      command: r.command,
+      normalized_command: r.normalized_command,
+      source: r.source,
+      device_reply: r.device_reply,
+      author_step_refs: refs,
+      ...(r.echo_cut === true ? { echo_cut: true as const } : {}),
+      ...(calls ? { sent_through: calls } : {}),
+      ...(priorSetup ? { prior_setup: priorSetup } : {}),
+    });
+  }
+  const planIndex = isRecord(target.plan) && typeof target.plan.index === 'string' ? target.plan.index : '';
+  const caseIds = new Set([target.autoid, isRecord(target.plan) ? target.plan.item : null, isRecord(target.recompose) ? target.recompose.item : null].filter((value): value is string => typeof value === 'string' && value !== ''));
+  return recoverPriorRejectionCalls(out, prior, caseIds, planIndex, root);
+}
+
+// Automatic cleanup appends CONFIG blocks with ids derived from the source block ids. The inverse rules can skip
+// blocks, so neither position in the suffix nor command text identifies the source.
+export function attachCleanupOrigins(ir: unknown, data: unknown, problems: CheckProblem[]): void {
+  if (!isPlanIr(ir) || (ir.cleanup_mode ?? 'auto') !== 'auto' || !Array.isArray(ir.blocks) || !isRecord(data) || !Array.isArray(data.blocks)) return;
+  const sources = new Map<string, number | null>();
+  for (const [index, block] of ir.blocks.entries()) {
+    if (!isRecord(block) || !identifier(block.id)) continue;
+    const cleanup = `cleanup_${block.id}`;
+    sources.set(cleanup, sources.has(cleanup) ? null : index);
+  }
+  for (const problem of problems) {
+    const match = /^(?:\/slots\/plan\/0\/data|\/data)?\/blocks\/(0|[1-9]\d*)(\/.*)?$/.exec(problem.pointer);
+    if (!match || Number(match[1]) < ir.blocks.length) continue;
+    const generated = data.blocks[Number(match[1])];
+    if (!isRecord(generated) || generated.kind !== 'CONFIG' || generated.cleanup !== true || typeof generated.id !== 'string') continue;
+    const index = sources.get(generated.id);
+    if (index == null) continue;
+    const suffix = match[2] === '/call/args/0' ? match[2] : '';
+    problem.cleanup_origin = { source_block_id: ir.blocks[index].id, source_pointer: `/blocks/${index}${suffix}`, generated_pointer: problem.pointer };
+  }
+}
+
+export function checkPlanObject(file: string, parsed: unknown, run?:unknown,catalog?:LockedTree,late?:RunLate|null,ready:ReadonlyArray<{path:string;text:string}>=[],objects?:Readonly<Record<string,unknown>>,priorRejections:readonly PriorDeviceRejection[]=[]): PlanCheckResult {
   const problems: CheckProblem[] = [];
   let advice: string[] = [];
   if (!isRecord(parsed)) {
@@ -115,22 +214,22 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
       kind: null,
       expansions: [],
       counts: null,
-      problems: [{ pointer: '', message: '文件顶层必须是 JSON 对象' }],
+      problems: [{ pointer: '', message: 'Expected top-level JSON object' }],
     };
   }
   const item = typeof parsed.item === 'string' && parsed.item.trim() ? parsed.item.trim() : null;
   const rawHandling = typeof parsed.handling === 'string' ? parsed.handling : null;
   if (!item) {
-    problems.push({ pointer: '/item', message: '缺少非空的 item 字符串标识' });
+    problems.push({ pointer: '/item', message: 'Missing non-empty string item id' });
   }
   if (!isItemHandling(rawHandling)) {
-    problems.push({ pointer: '/handling', message: `handling 只能是 ${ITEM_HANDLING.join(' 或 ')}` });
+    problems.push({ pointer: '/handling', message: `handling allows only ${ITEM_HANDLING.join(' or ')}` });
     return { ok: false, file, item, handling: rawHandling, kind: null, expansions: [], counts: null, problems };
   }
   const handling: ItemHandling = rawHandling;
   if (!planStateOf(parsed).process) {
     if (typeof parsed.reason !== 'string' || !parsed.reason.trim()) {
-      problems.push({ pointer: '/reason', message: 'handling 为 skipped 时必须写明非空的 reason' });
+      problems.push({ pointer: '/reason', message: 'handling="skipped" requires a non-empty reason' });
     }
     return {
       ok: problems.length === 0,
@@ -150,7 +249,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
   } catch (error) {
     problems.push({
       pointer: '/slots/plan',
-      message: error instanceof Error ? error.message : '长度占位无法展开',
+      message: error instanceof Error ? error.message : 'Unable to expand length placeholder',
     });
     return { ok: false, file, item, handling, kind: null, expansions: [], counts: null, problems };
   }
@@ -164,7 +263,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
       return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: describeExpansions(file, expanded.expansions), counts: null, problems: preProblems.map((p) => ({ code: p.code, verdict: 'fail', pointer: p.pointer, message: p.message })) };
     }
     if (!isRecord(run)) {
-      return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: describeExpansions(file, expanded.expansions), counts: null, problems: [{ code: 'missing_input', pointer: '/run', message: 'plan-ir@1 需要 --run <运行目录> 完成地址绑定、引文切片与逆清理下沉' }] };
+      return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: describeExpansions(file, expanded.expansions), counts: null, problems: [{ code: 'missing_input', pointer: '/run', message: 'plan-ir@1 requires --run <run dir> to lower address bindings, quote locators, and undo cleanup' }] };
     }
     const items = Array.isArray(run.items) ? run.items : [];
     const frozenItem = items.find((row) => isRecord(row) && row.id === item) as Record<string, unknown> | undefined;
@@ -179,7 +278,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
   const expandedRecord = isRecord(expanded.value) ? expanded.value : {};
   const slots = isRecord(expandedRecord.slots) ? expandedRecord.slots : null;
   if (!slots) {
-    problems.push({ pointer: '/slots', message: 'handling 为 handled 时缺少 slots 对象' });
+    problems.push({ pointer: '/slots', message: 'Missing slots object when handling="handled"' });
     return {
       ok: false,
       file,
@@ -193,10 +292,10 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
   }
   if (Array.isArray(slots.plan)) {
     if (slots.plan.length !== 1) {
-      problems.push({ pointer: '/slots/plan', message: 'slots.plan 必须恰好包含 1 个元素' });
+      problems.push({ pointer: '/slots/plan', message: 'slots.plan requires exactly 1 element' });
     }
   } else if (!isRecord(slots.plan)) {
-    problems.push({ pointer: '/slots/plan', message: '缺少 slots.plan' });
+    problems.push({ pointer: '/slots/plan', message: 'Missing slots.plan' });
   }
 
   const claim = Array.isArray(slots.plan) ? slots.plan[0] : slots.plan;
@@ -205,12 +304,23 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
   const checked = readSlots(planData);
   // names of a fixed length that share their fixed parts and differ in length: said whatever the run, since only the plan's own strings are looked at
   if (checked.ok) advice = lengthAdvice(callStrings(checked.slots, expandedRecord));
+  if (priorRejections.length > 0) {
+    const hit = findRepeatedDeviceRejection(expandedRecord, priorRejections);
+    if (hit) {
+      problems.push({
+        code: 'repeated_device_rejection',
+        verdict: 'fail',
+        pointer: checked.ok && checked.slots.blocks.length > 0 ? '/slots/plan/0/data/blocks' : '/slots/plan/0/data/steps',
+        message: repeatedRejectionReason(hit, catalog ? commandLevels(catalog, hit.normalized_command) : []),
+      });
+    }
+  }
   if (run === undefined) {
     if (!checked.ok) {
       for (const p of checked.problems) problems.push({ pointer: p.pointer, message: p.message });
       return { ok: false, file, item, handling, kind: null, expansions: describeExpansions(file, expanded.expansions), counts: null, problems };
     }
-    problems.push({ code: 'missing_input', pointer: '/run', message: '缺冻结权限输入；用 --run <本次运行下载的运行目录> 重检。结构通过不等于允许调用' });
+    problems.push({ code: 'missing_input', pointer: '/run', message: 'Missing frozen run authority inputs; re-run with --run <downloaded run dir>. Passing structure alone does not authorize calls' });
     return result(checked.slots, { structureOk: true, authorityChecked: false, cleanupChecked: false, coverage: undefined });
   }
 
@@ -220,16 +330,16 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
   if (!isRecord(run) || !cfg?.hasGroup || !items.some(row => isRecord(row) && row.id === item)) {
     problems.push(frozenRunProblem(run, item));
   } else {
-    if (!cfg.valid) problems.push({ pointer: '/run/groups', message: '冻结合约、清单或运行环境配置无效；重新下载本次运行完整 run.json，不手写冻结输入' });
-    if (cfg.valid && catalog === undefined) problems.push({ code: 'missing_input', pointer: '/run/knowledge', message: '缺本次冻结根的命令树；保留下载目录 knowledge/nodes.jsonl 与 run.json 一起重检，没有它命令身份、撤销命令和运行器清理都检查不了' });
+    if (!cfg.valid) problems.push({ pointer: '/run/groups', message: 'Frozen contract, inventory, or profile is invalid; re-download run.json without hand-editing' });
+    if (cfg.valid && catalog === undefined) problems.push({ code: 'missing_input', pointer: '/run/knowledge', message: 'Missing locked command tree for this run root; keep knowledge/nodes.jsonl alongside run.json to check command identity, undo rules, and executor cleanup' });
     const frozenItem = items.find(row => isRecord(row) && row.id === item);
     if (late == null && isRecord(frozenItem) && isRecord(frozenItem.fields) && isRecord(frozenItem.fields.recomposition_late)) problems.push(lateMissingProblem(String(frozenItem.fields.recomposition_late.run)));
     const boundary = planBoundary({ run, item: item!, slots: expandedRecord.slots, catalog, late, objects });
     problems.push(...boundary.problems);
     if (isRecord(frozenItem) && isRecord(planData)) {
       const { fidelity: _judged, ...authored } = planData;
-      const brief = fidelityBrief(item!, recompositionRecordOf(frozenItem, late ?? null), authored);
-      if (brief) for (const ref of unknownAuthorStepRefs(brief, authored)) problems.push({ pointer: ref.pointer, message: `author_step_refs 写的是 "${ref.value}"，本条测试步骤的编号是 ${brief.author_steps.map((step) => step.n).join('、')}；改成它实现的那条测试步骤的编号，说不清对应哪条测试步骤的不写 author_step_refs` });
+      const brief = fidelityBrief(item!, recompositionRecordOf(frozenItem, late ?? null), authored, fidelityScope(frozenItem.fields, run));
+      if (brief) for (const ref of unknownAuthorStepRefs(brief, authored)) problems.push({ pointer: ref.pointer, message: `author_step_refs has "${ref.value}", but this case's author step ids are ${brief.author_steps.map((step) => step.n).join(', ')}; set it to the matching step id or omit author_step_refs if this step does not map to an author step` });
     }
     coverage = boundary.coverage;
     structureOk = checked.ok && boundary.structure_ok;
@@ -240,8 +350,10 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
   return result(checked.ok ? checked.slots : null, { structureOk, authorityChecked, cleanupChecked, coverage });
 
   function result(slots: PlanSlots | null, state: { structureOk: boolean; authorityChecked: boolean; cleanupChecked: boolean; coverage: HubCheckCoverage[] | undefined }): PlanCheckResult {
+    if (irLowered && problems.length) attachCleanupOrigins(parsed, planData, problems);
     const cleanupSteps = slots === null ? 0 : slots.steps.filter((step) => step.cleanup === true).length + slots.blocks.filter((b) => isRecord(b) && b.kind === 'CLEANUP').length;
-    const notRun = (state.coverage ?? []).filter(row => !row.ran);
+    const ranNames = (state.coverage ?? []).filter((row) => row.ran).map((row) => `${row.check}${row.why !== undefined ? ` (${row.why})` : ''}`);
+    const notRun = (state.coverage ?? []).filter((row) => !row.ran);
     return {
       ok: problems.length === 0,
       file,
@@ -255,8 +367,8 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
       structure_ok: state.structureOk,
       authority_checked: state.authorityChecked,
       disclosure: state.coverage !== undefined
-        ? `已按冻结运行检查：槽位记录结构，以及 Hub 同名检查 ${state.coverage.filter(row => row.ran).map(row => `${row.check}${row.why !== undefined ? `（${row.why}）` : ''}`).join('、') || '（本次没有一项能跑）'}，用同一个函数（引文检查 expected_quotes 是核心 quote@1 的同一条规则）和同一份冻结输入。本地没有跑的 Hub 检查：${notRun.map(row => `${row.check}（${row.why}）`).join('；') || '无'}；这些以提交回执为准${claimQuotes > 0 ? `。计划记录自己写的 quotes（${claimQuotes} 条）由 Hub 受理提交时另外逐条检查，原文不在所引片段里会整份不受理；这里没有检查这一步，以提交回执为准` : ''}`
-        : '只检查结构；未检查冻结权限，提供 --run <本次运行下载的运行目录> 后检查 Hub 对计划的全部本地可跑检查',
+        ? `Checked slot structure and local Hub checks (${ranNames.join(', ') || 'none'}) against the frozen run; deferred to Hub: ${notRun.map((row) => `${row.check} (${row.why})`).join('; ') || 'none'}${claimQuotes > 0 ? `; ${claimQuotes} top-level claim quote(s) are checked by Hub on submission` : ''}.`
+        : 'Structure checked only; frozen run authority not checked — pass --run <downloaded run dir> to run local Hub checks.',
       counts: slots === null ? null : { blocks: slots.blocks.length, steps: slots.steps.length, expects: slots.expects.length, cleanup_steps: cleanupSteps, replacements: slots.replacements.length },
       ...(advice.length > 0 ? { advice } : {}),
       problems,
@@ -268,7 +380,7 @@ export async function downloadedTree(runDirectory:string,run:unknown):Promise<Lo
  if(!isRecord(run)||typeof run.root!=='string')return undefined;
  let bytes:string;try{bytes=await readFile(join(runDirectory,'knowledge','nodes.jsonl'),'utf8');}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return undefined;throw error;}
  const tree=lockedTree(bytes.replace(/^\uFEFF/,'').split(/\r?\n/).filter(Boolean).map(line=>JSON.parse(line) as unknown),{run:run.run,root:run.root});
- if(typeof tree==='string')throw new CallFailure('invalid_parameters',tree,'重新下载本次运行完整 knowledge/nodes.jsonl，不拼接其他运行的命令树');
+ if(typeof tree==='string')throw new CallFailure('invalid_parameters',tree,'Re-download knowledge/nodes.jsonl for this run without mixing command trees across runs');
  let positions:ReadonlyMap<string,BlockPosition>|undefined;
  return {...tree,blocks:()=>positions??=textFilePositions(join(runDirectory,'knowledge'))};
 }
@@ -280,22 +392,7 @@ function textFilePositions(knowledge:string):ReadonlyMap<string,BlockPosition>{
 }
 
 function lateMissingProblem(run: string): CheckProblem {
-  return { code: 'missing_input', pointer: '/run/late.json', message: refusalText({
-    what: '这条用例的重组记录是创建运行后再绑定的，运行目录里没有 late.json，本地检查拿不到 Hub 为它取的重组结果',
-    place: `--run 运行目录的 ${LATE_FILE}`,
-    seen: '没有这个文件',
-    next: `用 download-run.ts 重新下载（重组运行 ${run} 受理这一条以后由流水线刷新），再重检`,
-  }) };
-}
-
-function isBriefObject(value: unknown): value is FidelityBrief {
-  return (
-    isRecord(value) &&
-    value.schema === BRIEF_SCHEMA &&
-    typeof value.brief_sha256 === 'string' &&
-    Array.isArray(value.author_steps) &&
-    Array.isArray(value.blocks)
-  );
+  return { code: 'missing_input', pointer: '/run/late.json', message: `Recomposition record was bound after run start, but ${LATE_FILE} is missing in --run directory (at --run/${LATE_FILE}; got missing). Next: re-download with download-run.ts after recompose run ${run} accepts this item, then re-check.` };
 }
 
 function looksLikeVerdict(filePath: string, parsed: unknown): boolean {
@@ -309,9 +406,9 @@ function looksLikeVerdict(filePath: string, parsed: unknown): boolean {
 }
 
 const concernsRun = (problem: CheckProblem): boolean => problem.pointer === '/run' || problem.pointer.startsWith('/run/');
-const PLAN_NEXT_STEP = '按 problems 的位置与允许集合修改计划；结构问题对照 slots.schema.json，不改冻结配置绕过';
+const PLAN_NEXT_STEP = 'Fix the plan at the pointers and allowed values in problems (see slots.schema.json for structure issues) without editing frozen inputs';
 export function planNextStep(problems: readonly CheckProblem[]): string {
-  return (problems.some(concernsRun) ? '先提供正确的 --run 冻结输入，再' : '') + PLAN_NEXT_STEP;
+  return problems.some(concernsRun) ? `Provide valid frozen --run inputs first; ${PLAN_NEXT_STEP}` : PLAN_NEXT_STEP;
 }
 
 function formatProblemError(
@@ -322,10 +419,14 @@ function formatProblemError(
 ): string {
   const detail = problems
     .slice(0, 5)
-    .map((p) => (p.pointer ? `${p.pointer}: ${p.message}` : p.message))
-    .join('；');
-  const suffix = problems.length > 5 ? `（另有 ${problems.length - 5} 处见 stdout）` : '';
-  return formatClientCallError(new CallFailure(category, `${summary}（${detail}${suffix}）`, nextStep, { path: problems[0]?.pointer }));
+    .map((p) => {
+      const source = p.cleanup_origin;
+      const origin = source ? ` (automatic cleanup of plan block ${source.source_block_id} at ${source.source_pointer})` : '';
+      return p.pointer ? `${p.pointer}${origin}: ${p.message}` : p.message;
+    })
+    .join('; ');
+  const suffix = problems.length > 5 ? ` (${problems.length - 5} more in stdout)` : '';
+  return formatClientCallError(new CallFailure(category, `${summary} (${detail}${suffix})`, nextStep, { path: problems[0]?.pointer }));
 }
 
 type CachedCheckReply = { code: number; stdout: string; stderr: string };
@@ -351,7 +452,7 @@ async function writePlanCache(cachePath: string, key: string, value: CachedCheck
 
 type ParsedContract = Extract<ReturnType<typeof parseRuntimeContract>, { ok: true }>['contract'];
 type ParsedProfile = Extract<NonNullable<ReturnType<typeof parseProfile>>, { ok: true }>['profile'];
-function frozenConfig(run: unknown, objects?: Readonly<Record<string, unknown>>) {
+export function frozenConfig(run: unknown, objects?: Readonly<Record<string, unknown>>) {
   if (!isRecord(run)) return null;
   const groups = (Array.isArray(run.groups) ? run.groups : []).filter((g) => isRecord(g) && g.kind === 'case-compile');
   const group = groups.length === 1 ? groups[0] : null;
@@ -383,11 +484,11 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
 
     if (targetInfo.isDirectory()) {
       if (args.brief !== undefined) {
-        throw new CallFailure('invalid_parameters', '--brief 只能配合单个 .verdict.json 使用，不能和目录一起使用。请指定具体的判断文件后重试', "请使用 --file 指向计划或两字段判断文件；检查判断时同时提供 --brief");
+        throw new CallFailure('invalid_parameters', '--brief applies only to a single .verdict.json file, not a directory', 'Pass a .verdict.json file to --file when using --brief');
       }
       const entries = (await readdir(args.file)).filter((name) => name.endsWith('.json')).sort();
       if (!entries.length) {
-        throw new CallFailure('not_found', `不存在：目录 ${args.file} 里没有 .json 文件。请检查计划目录路径或先写出计划文件后重试`, "请使用 --file 指向计划或两字段判断文件；检查判断时同时提供 --brief");
+        throw new CallFailure('not_found', `No .json files found in directory ${args.file}`, 'Check the plan directory path or write plan files first');
       }
       const results: PlanCheckResult[] = [];
       const seenItems = new Map<string, string>();
@@ -407,15 +508,16 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
             kind: null,
             expansions: [],
             counts: null,
-            problems: [{ pointer: '', message: error instanceof Error ? error.message : '无法解析文件' }],
+            problems: [{ pointer: '', message: error instanceof Error ? error.message : 'Unable to parse file' }],
           });
           continue;
         }
-        const res = checkPlanObject(name, parsed, run, catalog, late, [], objects);
+        const itemPrior = await priorRejectionsBeside(fullPath, isRecord(parsed) && typeof parsed.item === 'string' && parsed.item.trim() ? parsed.item.trim() : null, frozen?.directory.lexical);
+        const res = checkPlanObject(name, parsed, run, catalog, late, [], objects, itemPrior);
         if (res.item) {
           const earlier = seenItems.get(res.item);
           if (earlier !== undefined) {
-            const msg = `${earlier} 和 ${name} 对应同一条测试用例 ${res.item}`;
+            const msg = `${earlier} and ${name} target the same test case ${res.item}`;
             res.problems.push({ code: 'duplicate_item', pointer: '/item', message: msg });
             res.ok = false;
             dirProblems.push({ code: 'duplicate_item', pointer: `/${name}`, message: msg });
@@ -434,6 +536,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
           r.problems.map((p) => ({
             ...p,
             pointer: p.pointer ? `${r.file}${p.pointer}` : r.file,
+            ...(p.cleanup_origin ? { cleanup_origin: { ...p.cleanup_origin, source_pointer: r.file + p.cleanup_origin.source_pointer, generated_pointer: r.file + p.cleanup_origin.generated_pointer } } : {}),
             message: p.message,
           })),
         ),
@@ -456,10 +559,10 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
         stderr = formatProblemError(
           onlyDuplicate ? 'occupied' : 'invalid_parameters',
           onlyDuplicate
-            ? `目录 ${args.file} 中存在重复对应同一条测试用例的文件`
-            : `目录 ${args.file} 中有 ${failedItems.length} 份文件未通过检查`,
+            ? `Directory ${args.file} contains duplicate files for the same test case`
+            : `Directory ${args.file} has ${failedItems.length} file(s) failing checks`,
           allProblems,
-          onlyDuplicate ? '请只保留每条测试用例对应的唯一计划文件后重检' : '请按 stdout 中的 problems 字段修改对应文件后重检',
+          onlyDuplicate ? 'Keep a single plan file per test case and re-check' : 'Fix the files listed in stdout problems and re-check',
         ) + '\n';
         return { code: 1, stdout, stderr };
       }
@@ -467,7 +570,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
     }
 
     if (!targetInfo.isFile()) {
-      throw new CallFailure('invalid_parameters', `${args.file} 不是常规文件或目录。请指定计划 JSON、.verdict.json 或计划目录后重试`, "请使用 --file 指向计划或两字段判断文件；检查判断时同时提供 --brief");
+      throw new CallFailure('invalid_parameters', `${args.file} is neither a regular file nor a directory`, 'Pass a plan JSON file, .verdict.json file, or plan directory to --file');
     }
 
     const name = basename(args.file);
@@ -476,7 +579,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
     try {
       parsed = parsedPlanFile(name, bytes);
     } catch (error) {
-      const msg = error instanceof Error ? error.message : '无法解析文件';
+      const msg = error instanceof Error ? error.message : 'Unable to parse file';
       const problem: CheckProblem = { pointer: '', message: msg };
       stdout =
         JSON.stringify({ ok: false, mode: args.brief || name.endsWith('.verdict.json') ? 'verdict' : 'plan', file: args.file, problems: [problem] }) + '\n';
@@ -488,11 +591,11 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
       if (args.brief !== undefined) {
         const briefInfo = await stat(args.brief);
         if (!briefInfo.isFile()) {
-          throw new CallFailure('invalid_parameters', `--brief 指定的 ${args.brief} 不是常规文件。请传入 fidelity-brief.ts 生成的 .brief.json 文件`, "请使用 --file 指向计划或两字段判断文件；检查判断时同时提供 --brief");
+          throw new CallFailure('invalid_parameters', `--brief target ${args.brief} is not a regular file`, 'Pass a .brief.json file generated by fidelity-brief.ts to --brief');
         }
         const briefObj = parsedPlanFile(basename(args.brief), await readFile(args.brief));
-        if (!isBriefObject(briefObj)) {
-          throw new CallFailure('invalid_parameters', `--brief 指定的 ${args.brief} 不是有效的场景保真检查简报。请使用 fidelity-brief.ts 生成的 .brief.json 文件`, "请使用 --file 指向计划或两字段判断文件；检查判断时同时提供 --brief");
+        if (!isFidelityBrief(briefObj)) {
+          throw new CallFailure('invalid_parameters', `--brief target ${args.brief} is not a valid scenario-fidelity brief`, 'Pass a .brief.json file generated by fidelity-brief.ts to --brief');
         }
         const checked = fidelityJudgmentProblems(briefObj, parsed);
         const ok = checked.problems.length === 0;
@@ -509,9 +612,9 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
         if (!ok) {
           stderr = formatProblemError(
             'invalid_parameters',
-            `${name} 对照 ${basename(args.brief)} 未通过检查`,
+            `${name} failed checks against ${basename(args.brief)}`,
             checked.problems,
-            '请按 stdout 中的 problems 修正判断文件或重跑 fidelity-brief.ts 后重检',
+            'Fix the verdict file per stdout problems or regenerate the brief with fidelity-brief.ts',
           ) + '\n';
           return { code: 1, stdout, stderr };
         }
@@ -533,9 +636,9 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
       if (!ok) {
         stderr = formatProblemError(
           'invalid_parameters',
-          `${name} 结构检查未通过`,
+          `${name} failed structure checks`,
           checked.problems,
-          '请按 stdout 中的 problems 字段修正 .verdict.json 后重检',
+          'Fix .verdict.json per stdout problems and re-check',
         ) + '\n';
         return { code: 1, stdout, stderr };
       }
@@ -543,6 +646,8 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
     }
 
     const ready = readyPlansBeside(args.file);
+    const parsedItem = isRecord(parsed) && typeof parsed.item === 'string' && parsed.item.trim() ? parsed.item.trim() : null;
+    const priorRejections = await priorRejectionsBeside(args.file, parsedItem, frozen?.directory.lexical);
     let cachePath: string | null = null, cacheKey: string | null = null;
     if (frozen !== undefined && runBytes !== undefined) {
       const kDir = join(frozen.directory.lexical, 'knowledge');
@@ -551,7 +656,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
       const lateBytes = await readFile(join(frozen.directory.lexical, LATE_FILE)).catch(() => null);
       cachePath = join(frozen.directory.lexical, CHECK_CACHE_FILE);
       // Key Hub checks solely on frozen inputs + plan bytes so parallel sibling ready-plans do not invalidate the Hub check cache.
-      cacheKey = sha256(JSON.stringify({ code: CODE_DIGEST, file: name, plan: sha256(bytes), run: sha256(runBytes), knowledge: kHashes, late: lateBytes ? sha256(lateBytes) : null, objects: objects ? Object.keys(objects).sort() : [] }));
+      cacheKey = sha256(JSON.stringify({ code: CODE_DIGEST, file: name, plan: sha256(bytes), run: sha256(runBytes), knowledge: kHashes, late: lateBytes ? sha256(lateBytes) : null, objects: objects ? Object.keys(objects).sort() : [], ...(priorRejections.length > 0 ? { prior_rejections: priorRejections } : {}) }));
       const cached = (await readPlanCache(cachePath))[cacheKey];
       if (cached && typeof cached.code === 'number' && typeof cached.stdout === 'string' && typeof cached.stderr === 'string') {
         if (ready.length === 0) return cached;
@@ -577,11 +682,11 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
         }
       }
     }
-    const res = checkPlanObject(name, parsed, run, catalog, late, ready, objects);
+    const res = checkPlanObject(name, parsed, run, catalog, late, ready, objects, priorRejections);
     stdout = JSON.stringify({ mode: 'plan', ...res }) + '\n';
     const reply: CachedCheckReply = res.ok
       ? { code: 0, stdout, stderr: '' }
-      : { code: 1, stdout, stderr: formatProblemError('invalid_parameters', `${name} 本地检查未通过`, res.problems, planNextStep(res.problems)) + '\n' };
+      : { code: 1, stdout, stderr: formatProblemError('invalid_parameters', `${name} failed local checks`, res.problems, planNextStep(res.problems)) + '\n' };
     if (cachePath !== null && cacheKey !== null) await writePlanCache(cachePath, cacheKey, reply);
     return reply;
   } catch (error) {

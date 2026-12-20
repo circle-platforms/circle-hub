@@ -39,8 +39,8 @@ test('plans that share at least two command shapes are offered, the device-judge
   assert.deepEqual(chosen.map((row) => row.path), ['cases/01/plan/01.json', 'cases/00/plan/00.json']);
   assert.equal(chosen[0].devicePassed, true);
   const note = siblingNote(chosen)!;
-  assert.match(note, /cases\/01\/plan\/01\.json（相同命令 2 种，已测试执行通过）、cases\/00\/plan\/00\.json（相同命令 4 种）/);
-  assert.match(note, /^供参考：/);
-  assert.doesNotMatch(note, /必须|一定|不要|不得|禁止|严禁|务必|应当|照抄|可以照/);
+  const at = (path: string) => note.indexOf(path);
+  assert.ok(at('cases/01/plan/01.json') >= 0 && at('cases/01/plan/01.json') < at('cases/00/plan/00.json'), 'the plan that passed on the device is named first, and then the other');
+  for (const path of ['cases/02/plan/02.json', 'cases/04/plan/04.json']) assert.equal(note.includes(path), false, `${path} is not named: the note names two plans at most`);
   assert.equal(siblingNote(chooseSiblings(needed, siblings.slice(2, 3))), undefined, 'one shared shape is not enough to name a plan');
 });

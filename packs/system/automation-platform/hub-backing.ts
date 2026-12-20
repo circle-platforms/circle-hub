@@ -3,7 +3,8 @@
 // (whether a job still runs on a lease) and its access tokens (who is calling). Beside it the test-bed workflow books the same
 // devices under the same keys (bed/<bed>/<device>), so a lease taken there is a lease here.
 import { LeaseOpSchema, type CallErrorCategory } from '../../../contracts/generated/vocabulary.ts';
-import { isId, newId, sha256Hex, type Page, type Principal, type RecordInput, type RecordsKit, type StoredRecord, type User } from '../../../hub/records/api.ts';
+import { canonicalBytes, isId, newId, RecordsError, sha256Hex, type Page, type Principal, type RecordInput, type RecordsKit, type StoredRecord, type User } from '../../../hub/records/api.ts';
+import { addressCandidates, compareBooking, type BedReadings } from './bed-readings.ts';
 import type { LeaseService } from '../../../hub/leases/api.ts';
 import type { DispatchService } from '../../../hub/dispatch/api.ts';
 import type { HostedEnvironments, HostedRuns, KnownEnvironment, RunGrant } from '../../../hub/ports.ts';
@@ -12,6 +13,7 @@ import { adaptDocuments } from './environment-documents.ts';
 import { bookingsOf, holdsDevice } from './lease-bookings.ts';
 import { localMinute } from './occupancy-text.ts';
 import { DEVICE_NAME, ENVIRONMENT_NAME, inventoryDocumentOf } from './inventory-document.ts';
+import { isNamedService, rejectedProtocols } from './types.ts';
 import type { AutomationPlatformBacking, BedAuditEntry, BedLeaseState, BedVerification, CallerIdentity, OnboardingProgressRecord, StoredBedRecord } from './types.ts';
 
 /**
@@ -113,7 +115,7 @@ export function createHubTokenCallerResolver(
 export function createHubAutomationBacking(deps: {
   records: Pick<RecordsKit, 'store' | 'principals' | 'authorizations' | 'teams'>;
   leases: Pick<LeaseService, 'register' | 'unregister' | 'acquire' | 'release' | 'forceRelease' | 'registrations' | 'view'>;
-  dispatch?: Pick<DispatchService, 'activeLeaseJobs'> & Partial<Pick<DispatchService, 'readTarget' | 'withBookingReadings'>>;
+  dispatch?: Pick<DispatchService, 'activeLeaseJobs'> & Partial<Pick<DispatchService, 'readTarget' | 'readTargetServices' | 'withBookingReadings'>>;
   /**
    * The runs the component may start on a member's behalf (COMPONENT_RUN_GRANT): taking, releasing and force-releasing an environment. A
    * component the Hub hosts is always handed it; an instance of its own, with no Hub to run anything, is not, and takes what it takes by lease rows.
@@ -262,12 +264,35 @@ export function createHubAutomationBacking(deps: {
     return ` 注意：这套环境现在的预订 ${held.run} 是绑定之前做的，它只占着设备，编译和测试执行用不了它；先用 bed/release 释放，再用 bed/acquire 重新预订。`;
   };
 
-  /** What a run the engine refused says to the member, in the words of the category it belongs to. */
-  const refusedByRun = async (bedId: string, errors: ReadonlyArray<{ code: string; message: string; fix?: string }> | undefined, what: string): Promise<{ ok: false; code: CallErrorCategory; message: string }> => {
+  // A workflow may already hold the leases while its run is being written. Only the component's completed acquire
+  // under this number establishes a lease-only booking. Later registration and binding may have added more entries.
+  const acquiredHere = async (bed: string, user: string, run: string, since: string): Promise<boolean> => {
+    let cursor: string | null = null;
+    do {
+      const page: Page<StoredRecord<{ detail?: { audit?: BedAuditEntry } }>> = await deps.records.store.find({
+        kind: 'action', key: AUDIT_KEY, value: bed, newestFirst: true, limit: 20, cursor,
+      });
+      for (const record of page.items) {
+        if (record.created_at < since) return false;
+        const entry = record.body.detail?.audit;
+        if (entry?.action === 'acquire' && entry.bed_id === bed && entry.actor_id === user && entry.detail.booking_id === run) return true;
+      }
+      cursor = page.next;
+    } while (cursor !== null);
+    return false;
+  };
+
+  /**
+   * What a run the engine refused says to the member, in the words of the category it belongs to. A refusal of a lease names who holds the
+   * environment unless `namesHolder` is false: a run that lets go of the member's own rows stops for a lease it cannot end for the run it
+   * names, and the first row under the environment can be his own, so no other holder is why it stopped.
+   */
+  const refusedByRun = async (bedId: string, errors: ReadonlyArray<{ code: string; message: string; fix?: string }> | undefined, what: string, namesHolder = true): Promise<{ ok: false; code: CallErrorCategory; message: string }> => {
     const first = errors?.[0];
     const said = first === undefined ? '没有说明原因' : `${first.message}${first.fix === undefined || first.fix === '' ? '' : `。${first.fix}`}`;
     switch (first?.code) {
       case 'LEASE_UNAVAILABLE': {
+        if (!namesHolder) return { ok: false, code: 'occupied', message: `已被占用：环境 ${bedId} ${what}没有成功：${said}` };
         // The member is told who holds it, as the component always told him.
         const holding = (await activeBedEntries(bedId))[0];
         const holder = holding === undefined ? null : await nameOf(holding.user, '另一位用户');
@@ -279,6 +304,13 @@ export function createHubAutomationBacking(deps: {
       default: return { ok: false, code: 'temporarily_unavailable', message: `暂时不可用：环境 ${bedId} ${what}没有成功：${said}` };
     }
   };
+
+  /** What a release is told while a job still runs on a lease it would end: the lease stays held, since letting it go stops no job on a device. */
+  const unfinishedJobs = (bedId: string, jobs: ReadonlyArray<{ job: string }>): { ok: false; code: CallErrorCategory; message: string } => ({
+    ok: false,
+    code: 'occupied',
+    message: `已被占用：环境 ${bedId} 仍有未终态远端作业（${jobs.map((a) => a.job).join('、')}），本地释放停不了设备上的作业。请先等作业结束，或查清作业状态后再释放。`,
+  });
 
   /**
    * The newest saved state of an environment that is not registered any more: one that holds no environment, so that a start reads
@@ -552,6 +584,73 @@ export function createHubAutomationBacking(deps: {
       return { ok: true, bookingId: started.run.run };
     },
 
+    async readBed({ bed, caller }) {
+      const readings = new Map<string,import('./precheck.ts').ServiceReading>();
+      const read: BedReadings = { services: readings, probe: {} };
+      const services = (bed.inventory.services ?? []).filter(isNamedService);
+      const principal = await principalOf(caller.user_id);
+      if (!principal || bed.known !== undefined || !deps.dispatch?.readTargetServices) return read;
+      const inventory = inventoryDocumentOf(bed.inventory);
+      if (!inventory.ok) return read;
+      const id = bed.inventory.bed_id;
+      const leases = await activeBedEntries(id);
+      const resources = deviceKeysOf(bed);
+      const holding = leases.find(row => row.user === principal.id && resources.includes(row.key));
+      const held = holding && resources.every(key => leases.some(r => r.key === key && r.user === principal.id && r.run === holding.run));
+      if (leases.length && !held) return { ...read, managed: true };
+      const targets = bed.inventory.devices.flatMap((device, index) =>
+        device.dispatch_target ? [{seat: device.name, device: '/beds/0/devices/' + index}] : []);
+      const manifest = sha256Hex(canonicalBytes(inventory.manifest));
+      if (held && holding) {
+        read.managed = true;
+        const booking = await deps.runs?.getRun(principal, holding.run);
+        if (booking?.run.runner === principal.id && booking.run.run === holding.run)
+          read.inventory = compareBooking(booking.run.sources, manifest);
+        if (read.inventory && read.inventory.booked !== read.inventory.registered) read.probe.executor_rules_match = false;
+      }
+      const scope = read.inventory?.booked === 'src:' + manifest ? { manifest, targets, resources } : undefined;
+      if (scope) read.probe.free_ip_pool = addressCandidates(inventory, targets.map(t => t.seat), leases);
+      const result = await deps.dispatch.readTargetServices(principal,id,services.map(s => s.name),scope).catch(() => null);
+      if (!result) return read;
+      if (scope && 'coverage' in result && result.coverage === false) read.probe.executor_rules_match = false;
+      if (!result.reference) return read;
+      if (scope && 'check' in result) {
+        read.probe.executor_rules_match = result.check ?? undefined;
+        read.probe.expected_rules_identity_sha256 = bed.rules_identity_sha256 ?? result.pin;
+        read.probe.observed_rules_identity_sha256 = result.observed;
+        const scan = result.scan;
+        if (scan) read.probe.residual_observations = async () => scan.map(row => ({ device: row.seat, foreign_items: row.leftovers }));
+        read.references = { response: result.reference, residuals: (scan ?? []).map(({seat, references}) => ({seat, references})) };
+      }
+      for (const service of services) {
+        const rows = result.rows.filter((value): value is Record<string,unknown> => value !== null && typeof value === 'object' &&
+          'name' in value && value.name === service.name);
+        if (rows.length !== 1) continue;
+        const row = rows[0];
+        const binding = [service.host,service.ip,service.port,service.application,service.auth_ref ?? null,service.file?.path ?? null];
+        if (row.binding_sha256 !== sha256Hex(JSON.stringify(binding)) || row.registered === false) continue;
+        if (row.client_rejection !== undefined) {
+          const refused = rejectedProtocols(service, row);
+          if (refused) readings.set(service.name, { reference: result.reference, available: false, ok: false, rejectedProtocols: refused });
+          continue;
+        }
+        if (service.proto === 'local' && row.source_device === service.host && row.client_supports_protocol === false &&
+            row.ok === false && row.available === null && Array.isArray(row.client_protocols) && row.client_protocols.length > 0 &&
+            row.client_protocols.every(p => typeof p === 'string' && /^[a-z0-9]{1,32}$/.test(p)) && !row.client_protocols.includes(service.application)) {
+          readings.set(service.name, { reference: result.reference, available: null, ok: false, clientProtocols: row.client_protocols });
+          continue;
+        }
+        if (typeof row.available !== 'boolean' || typeof row.ok !== 'boolean') continue;
+        const file = row.file as Record<string,unknown> | undefined;
+        readings.set(service.name, {available:row.available,reference:result.reference,ok:row.ok,
+          ...(typeof row.authenticated === 'boolean' ? {authenticated:row.authenticated} : {}),
+          ...(row.status === 404 && service.file ? {absent:true} : {}),
+          ...(file && typeof file.bytes === 'number' && typeof file.sha256 === 'string'
+            ? {file:{bytes:file.bytes,sha256:file.sha256}} : {})});
+      }
+      return read;
+    },
+
     async readDevices({ bed, caller }) {
       // An environment an administrator registered is booked from his document, which is not the Hub's to write: its devices are not read here.
       if (bed.known !== undefined || deps.dispatch?.readTarget === undefined) return null;
@@ -567,14 +666,35 @@ export function createHubAutomationBacking(deps: {
       return bookedBeforeBinding(bed.inventory.bed_id);
     },
 
+    async leaseOnlyBookings(caller, bookings, forCases) {
+      const found = new Set<string>();
+      if (!deps.runs) return found;
+      const indexed = await deps.records.store.firstDigests({ kind: 'run', key: 'runs.id', values: bookings.map((one) => one.booking_id) });
+      const absent = bookings.filter((one) => !indexed.has(one.booking_id));
+      if (!absent.length) return found;
+      const known = await knownNow();
+      const holder = await principalOf(caller.user_id);
+      if (!holder) throw new RecordsError('当前账户不可用', { code: 'SOURCE_UNAVAILABLE' });
+      for (const { bed_id, booking_id, since } of absent) {
+        const bound = isBound(coveredBy(known, bed_id));
+        if (!bound && !forCases) continue;
+        const completed = await acquiredHere(bed_id, caller.user_id, booking_id, since);
+        if (await deps.runs.getRun(holder, booking_id) !== null) continue;
+        const live = await activeBedEntries(bed_id);
+        if (!completed || !live.some((row) => row.user === caller.user_id && row.run === booking_id && row.since === since)) {
+          throw new RecordsError('预订状态暂时无法检查', { code: 'SOURCE_UNAVAILABLE' });
+        }
+        found.add(booking_id);
+      }
+      return found;
+    },
+
     async onRelease({ bed, caller, bookingId }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }> {
       const active = await activeBedEntries(bed.inventory.bed_id);
       const keys = [...new Set([...deviceKeysOf(bed), ...active.map((e) => e.key)])];
       if (deps.dispatch) {
         const activeJobs = await deps.dispatch.activeLeaseJobs(keys);
-        if (activeJobs.length > 0) {
-          return { ok: false, code: 'occupied', message: `已被占用：环境 ${bed.inventory.bed_id} 仍有未终态远端作业（${activeJobs.map((a) => a.job).join('、')}），本地释放停不了设备上的作业。请先等作业结束，或查清作业状态后再释放。` };
-        }
+        if (activeJobs.length > 0) return unfinishedJobs(bed.inventory.bed_id, activeJobs);
       }
       if (!isId('usr', caller.user_id)) return { ok: true };
       const others = active.filter((entry) => holdsDevice(entry.key, bed.inventory.bed_id) && entry.user !== undefined && entry.user !== caller.user_id);
@@ -605,6 +725,54 @@ export function createHubAutomationBacking(deps: {
         parameters: { action: 'release', booking: bookingId },
       });
       return started.call_result === 'ok' ? { ok: true } : refusedByRun(bed.inventory.bed_id, started.errors, '释放');
+    },
+
+    async onReleaseAddresses({ bed, caller, bookingId }): Promise<{ ok: true; addresses: string[] } | { ok: false; code?: CallErrorCategory; message: string; addresses?: string[] }> {
+      // An identity that is no account of the Hub holds nothing in it.
+      if (!isId('usr', caller.user_id)) return { ok: true, addresses: [] };
+      const environment = bed.inventory.bed_id;
+      const prefix = `bed/${environment}/ip/`;
+      // His own rows of this kind, as the leases say now: an address that another member holds is not his to let go, and stays.
+      const mine = async () => (await activeBedEntries(environment)).filter((row) => row.key.startsWith(prefix) && row.user === caller.user_id);
+      const held = await mine();
+      const wanted = held.filter((row) => bookingId === undefined || row.run === bookingId).sort((a, b) => a.since.localeCompare(b.since) || a.key.localeCompare(b.key));
+      if (wanted.length === 0) return { ok: true, addresses: [] };
+      // As the release of a booking is (`onRelease`), it is refused while a job runs on any row it looks at: here all his addresses of the
+      // environment, not only the named run's.
+      if (deps.dispatch) {
+        const activeJobs = await deps.dispatch.activeLeaseJobs(held.map((row) => row.key));
+        if (activeJobs.length > 0) return unfinishedJobs(environment, activeJobs);
+      }
+      const member = await principalOf(caller.user_id);
+      if (member === null) return { ok: false, code: 'permission_denied', message: '无权限：你的账号现在不能释放环境' };
+      const runs = deps.runs;
+      if (runs === undefined) return { ok: false, code: 'temporarily_unavailable', message: '暂时不可用：这里没有接到 Hub 的运行，开不了释放运行。' };
+      const inventory = await inventoryOf(bed);
+      if (!inventory.ok) return inventory;
+      // What this call ended: the addresses that went when a release run of its own was over, read back from the leases. An address that
+      // another call of his let go meanwhile (a retry that overlapped this one) is not this call's to claim.
+      const ended: string[] = [];
+      // One release for each run that holds an address of his, the earliest first.
+      for (const run of [...new Set(wanted.map((row) => row.run))]) {
+        const keys = (await mine()).filter((row) => row.run === run).map((row) => row.key);
+        if (keys.length === 0) continue;
+        // Let go through the lineage of the run that holds the address: the release run names it as its booking and its predecessor.
+        const started = await runs.startRun(member, {
+          pack: COMPONENT_RUN_GRANT.pack,
+          inputs: { inventory: { external: `doc:doc:${inventory.document}` } },
+          predecessor: run,
+          parameters: { action: 'release', booking: run },
+        });
+        const left = new Set((await mine()).map((row) => row.key));
+        const gone = keys.filter((key) => !left.has(key));
+        if (started.call_result !== 'ok') {
+          // Refused with every row of the run let go meanwhile: another call of his ended them first, so nothing is left to do and nothing failed.
+          if (gone.length === keys.length) continue;
+          return { ...(await refusedByRun(environment, started.errors, '释放', false)), addresses: ended };
+        }
+        ended.push(...gone.map((key) => key.slice(prefix.length)));
+      }
+      return { ok: true, addresses: ended };
     },
 
     async onForceRelease({ bed, caller, reason }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }> {

@@ -1,0 +1,26 @@
+{
+  "schema": "skill@1",
+  "parsers": [
+    {
+      "parser": "docx@1",
+      "media_types": [
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.ms-word.document.macroenabled.12"
+      ],
+      "limits": {
+        "maxBytes": 67108864,
+        "maxDepth": 256,
+        "maxNodes": 1000000,
+        "maxAttributes": 1024
+      },
+      "function": {
+        "module": "functions/parse.ts",
+        "export": "default"
+      },
+      "locate": {
+        "module": "functions/parse.ts",
+        "export": "locate"
+      }
+    }
+  ]
+}

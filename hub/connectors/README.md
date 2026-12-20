@@ -58,8 +58,9 @@ D01 R[10]):
   base URL in a deployment): the login is sent by the login handling only.
 
 Query and body shapes are a subset of JSON Schema 2020-12 in which every object is closed (`additionalProperties: false`),
-every array and string has a maximum, and a `pattern` is one anchored bracket class with one quantifier (optionally after a
-literal prefix), so matching is linear (`SIMPLE_PATTERN`); a top-level member `_method`, `X-HTTP-Method-Override`,
+every array and string has a maximum, an object may demand a number of members (`minProperties`; `required` cannot say
+"any one of these"), and a `pattern` is one anchored bracket class with one quantifier (optionally after a literal
+prefix), so matching is linear (`SIMPLE_PATTERN`); a top-level member `_method`, `X-HTTP-Method-Override`,
 `X-HTTP-Method` or `X-Method-Override` is refused (frameworks turn such requests into other methods). Fixed headers (for
 example `Depth: 1`) may not be credential, framing, hop-by-hop, cross-site, content-coding or range headers, method overrides
 (`X-HTTP-Method-Override`, `X-HTTP-Method`, `X-Method-Override`, `X-Original-Method`), URL rewrites (`X-Original-URL`,
@@ -80,8 +81,8 @@ projection (`project`); `max_requests` (default 50, at most 1000) and `max_bytes
 ## How a read works
 
 1. **Resolution.** `reader.read('system:type:key[@revision]', ctx)` finds the enabled resources whose system pack (the exact
-   version and digest the configuration binds, loaded through `PacksPort`, kind `system`, validated) declares the type: none
-   or several is a failure; one is used.
+   version and digest the configuration binds, loaded through `PacksPort`, kind `system`, validated; by name while that version
+   is the one in use, by its digest after a newer one replaced it) declares the type: none or several is a failure; one is used.
 2. **Planning.** The planner gets `{round, external, args, settings, responses, reads}` (`settings` are the resource's
    non-secret deployment values; responses carry status, media type, size, digest, ETag, `json` or `text`, the parser model,
    and the route-space path, never a URL, a header or a credential). It answers `{requests, reads?, done, original?}`; a
@@ -169,6 +170,11 @@ enabling grants the last definition again. Only admins decide (the account is re
 - **Exact pack binding (B04 R[1]).** `addResource` resolves `system_pack: 'id'` to the version published now and records
   that version and its digest; reads use exactly that content (another digest under that version is not used:
   PACK_UNAVAILABLE). A newer version takes effect only through `updateResource` (`system_pack: 'id'` binds the latest then).
+  Only the version in use resolves by name. After a newer one replaced the version a resource names, the resource goes on
+  reading through the content of its own digest until it is moved or that version is withdrawn (B04 R[1]): `loadBound`
+  asks `ProfileCache.loadByDigest` (`PacksPort.packByDigest`; a withdrawn version's handle has `withdrawn` and is unavailable, as
+  an unpublished one is) when the name no longer resolves, and the read manifest names the version it ran through. Adding,
+  updating and enabling still resolve by name, so a disabled resource on a replaced version is updated first (below).
 - **Updates:** named material is never deleted when a definition reference or digest rule changes; another definition may need it. Legacy entries removed from a definition are deleted after the new decision commits. Administrator-approved destination changes follow the current definition without resetting material; explicit migration writes named material to the independent vault and records the configuration audit. Comparison uses the credential wire rule; a matching legacy digest preserves an existing plain named value for other definitions. Migration also enforces current/previous retention. A post-commit cleanup failure is reported as committed, with the exact repeat-update action; repeating it clears the unused legacy entry without creating another secret version.
 - `resetLogin(by,id)` resets the shared credential-version stop and the per-resource session; failure to remove a session is reported to the administrator without a path.
 - The retired `setCredential(s)` API is removed. Synthetic fixtures use `testing/credentials.ts`, which explicitly creates names and writes them through records' named-secret API. Named-secret commands may run before any definition exists; definitions bind by name when configured.
@@ -292,8 +298,9 @@ The named-variable sections above supersede older review notes below that mentio
 
 ## Limits
 
-- Stored objects are capped by the records limit (default 32 MiB): a larger answer fails with STORE_FAILED even when its
-  route allows more; it is never truncated.
+- An answer is stored up to the limit of its route (`max_bytes`, at most 256 MiB), not only up to the records limit for
+  uploads (default 32 MiB): a larger answer fails with RESPONSE_TOO_LARGE and is never truncated. What a function derives
+  from an answer (its content and meta) is a generated original and keeps the upload limit.
 - The sandbox input is bounded (96 MiB default for the functions here): a planner that keeps many large answers across
   rounds fails with FUNCTION_FAILED.
 - At most 200 generated inputs are recorded on a derived artifact (the manifest lists every answer).
@@ -302,8 +309,8 @@ The named-variable sections above supersede older review notes below that mentio
   the object again stores a new readable record. The registry ignores the `resource_config` acceptances recorded
   before (`scan:<sha256>`): only objects that are resource ids are resources.
 - Envelope codes are compared by their text (`1000` and `"1000"` match).
-- The profile cache keeps a pack reference for 5 s; call `connectors.refresh()` after a withdrawal to see it at once (a new
-  publication changes nothing until an admin binds it). The resource list is cached for 5 s (`resourceCacheMs`).
+- The profile cache keeps a pack reference, and the handle of a content digest, for 5 s; call `connectors.refresh()` after a
+  withdrawal to see it at once (a new publication changes nothing until an admin binds it). The resource list is cached for 5 s (`resourceCacheMs`).
 - Two resources of different system packs log in separately even when they share an account (each keeps its own token and
   stop), so a wrong shared password is tried once per resource before both stop.
 - A login timeout shorter than the connection timeout of the runtime (10 s) makes an unreachable host look like a lost
@@ -555,7 +562,7 @@ Shared-stop repair messages retain the actual secret names and the resource id s
   - 凭据内容在发送任何请求之前进入脱敏器。
   - 一个 HttpSource 走与真实读取相同的路由、来源、明文、跳转拒绝、字节上限与超时处理。
   - 认证：`none` 不发送；`static_header` 由第一条带它的路由判定；`login_token` 只登录一次，绕过会话管理器，不留会话条目、不重试。可能已到达来源却失败的登录，以 {系统包、登录来源、路径、填好的正文} 的 SHA-256 记在密钥库条目 `login-stop.trial`（`TrialLoginStops`，决定 127）：加密保存，只有摘要，不含凭据内容；`circle-hub secret list` 列为登录状态条目；写入时取记录库对该条目的锁（同 `CredentialStop`）；最多 10,000 条，满了只去掉最早的一条。重启后同样的内容也不再发送，改正后的照常发送；这份记录读不出时不登录（“登录失败记录不可读，未登录”）；写入密钥库失败时本进程仍记得，并记 `resource_trial_failure_unkept` 事件。
-  - 路由按声明顺序尝试读取：只尝试读取不需要参数的接口（字面路径、无正文、无必填查询项），其余写明“未尝试读取”及原因。最多 20 条，60 秒后不再开始新的一条；不跟随跳转（声明了同源跳转的路由结果未知，其余为 SOURCE_REDIRECT_REFUSED）。读到的内容解释后即丢弃。
+  - 路由按声明顺序尝试读取：只尝试读取不需要参数的接口（字面路径、无正文、查询项没有必填的也没有 `minProperties`），其余写明“未尝试读取”及原因。最多 20 条，60 秒后不再开始新的一条；不跟随跳转（声明了同源跳转的路由结果未知，其余为 SOURCE_REDIRECT_REFUSED）。读到的内容解释后即丢弃。
   - 答复只用 CONNECTOR_ERRORS 的通用文字、HTTP 状态与原因码，从不转述来源原文，也从不回显凭据内容。管理员日志写 `resource_trial`、`resource_trial_done` 两条，经脱敏。
   - 不读密钥库里已有的密钥：之前已设置过密钥的系统，尝试读取时显示“未填写，未登录”。
   - `trial-report.ts` 用 zod 定义 `trial-report@1`；保存前校验，记录类别 `action`、动作 `trial`（B05）、来源 `observed`，索引 `action.kind` 与 `action.user`。只保存操作者、开始结束时刻、系统包与版本、环境、登录是否发送及结果与错误码，以及接口编号、是否试过、结果、状态码、错误码和耗时；不含地址、请求头、凭据、原因原文或响应内容。动作的完成表示尝试读取过程结束，不表示全部接口成功。写入失败记 `resource_trial_record_failed`，原答复照常返回，不重发请求。答复的 `saved: false` 指没有保存资源配置与凭据内容。
@@ -587,3 +594,10 @@ Shared-stop repair messages retain the actual secret names and the resource id s
 - 无论是控制台 `system-add` / `resource-add` 还是 CLI `resource add` / `resource update`（修改包、环境、地址、明文放行或凭据项时），保存配置前一律经 `connectors.admin.verifyConnection`（`trial.ts` 的 `verifySystemConnection`）当场做一次只读可达性与最多一次登录验证：
   - 同时支持控制台当场填写的原始凭据与 CLI/密钥库预置的具名密钥（按 `digest_rule` 处理，不重复计算摘要），所有声明的角色在未命中无参试读路由时会经 `HttpSource.probeRole` 发送只读 `GET /` 探测；
   - 对含认证的角色在发请求前校验明文 HTTP 放行，失败登录共用 `TrialLoginStops` 绝不重试，支持公用与个人账号；任一检查未通过立即返回带原因与修复提示的结果并在 CLI / 控制台当场拒收，不写入资源配置或密钥。
+
+## 2026-12-20 缺陷列表这类路由：查询至少带几项（`minProperties`）
+
+- 起因：`plm` 的 `bug-list` 路由的七个查询条件都是可选的，“至少一个”只写在说明里，读取从来不发没有条件的请求；连接验证（`resource add`、`resource update`、控制台的尝试连接，以及发布系统包时资源换到新版本之前的验证）却把它当作不要参数的路由，不带条件请求一次，业务系统答整个缺陷列表（不分页）。声明里只有 `required`，说不出“任意一项都行、但不能一项都没有”。
+- 改动：`Shape` 的对象可以写 `minProperties`（JSON Schema 2020-12 的标准关键字，可选）。`shapeProblem` 拒绝成员少于它的对象，所以请求发出前的路由检查也拒绝没有条件的请求（`ROUTE_REFUSED`）；`trial.ts` 的 `argumentFree` 把有 `minProperties` 的查询和有必填项的查询一样当作要参数的路由，答复里是既有的原因“尝试读取时没有可用的取值”，不编造参数。`system.v1.schema.json` 只多了这一个可选项。
+- 没有做的：试读里不加字节上限或截断读取（没有记录显示别的不要参数的路由造成过问题）；不加按路由跳过的标记；不改字节上限。
+- 发布顺序：先发布认识这个关键字的 Hub，再载入写了它的系统包（`system@1` 的对象是严格的，旧版 Hub 会拒绝 `system.json` 里的 `minProperties`）。

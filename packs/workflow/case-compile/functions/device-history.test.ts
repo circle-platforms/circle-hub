@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { PRIOR_DEVICE_HISTORY_DISCLAIMER, renderPriorDeviceHistoryLines } from './authoring-brief.ts';
+import { DEVICE_OUTPUT_NOT_LOCAL, PRIOR_DEVICE_HISTORY_DISCLAIMER, renderPriorDeviceHistoryLines } from './authoring-brief.ts';
 import {
   DEVICE_HISTORY_SCHEMA, HISTORY_COMMAND_CHARS, HISTORY_MAX_ENTRIES, HISTORY_REFUSALS_SHOWN, HISTORY_REPLY_CHARS, HISTORY_TOKEN_CHARS, parseDeviceHistory, parseHubHistory, priorDeviceHistory, sessionCommandCount, unavailableHistory, type DeviceHistoryFile, type HistoryRun, type LocalCaseReturn, stepCommands,
 } from './device-history.ts';
@@ -73,15 +73,15 @@ test('an entry states recorded facts; the newest passing one comes first, then n
   assert.ok(text.replace(/\n\s*/g, ' ').includes(PRIOR_DEVICE_HISTORY_DISCLAIMER), text);
   const joined = text.replace(/\n {2,}/g, ' ');
   assert.ok(joined.includes(`· [run ${runId(5)} | plan ${runId(45)} | build synthetic-build-7 | ended 2026-11-15T01:00:00.000Z | verdict fail (未通过)] run log history/${runId(5)}/${job(5).slice(0, 12)}/cases/${CASE}/log.txt; 2 session file(s) in history/${runId(5)}/${job(5).slice(0, 12)}/cases/${CASE}/: dev-a.txt, dev-b.txt; 17 device command(s) issued in session (full text in log and sessions); 1 execution refusal(s): "widget health interval pool-a 600" -> "Value out of range / Failed to run the synthetic command"; 1 syntax rejection(s): "widget sync to peer-b" (at sync)`), joined);
-  assert.ok(joined.includes(`· [run ${runId(1)} | plan ${runId(41)} | build unrecorded | ended 2026-11-11T01:00:00.000Z | verdict none (未执行)] device outputs from this run were not downloaded locally`), joined);
+  assert.ok(joined.includes(`· [run ${runId(1)} | plan ${runId(41)} | build unrecorded | ended 2026-11-11T01:00:00.000Z | verdict none (未执行)] ${DEVICE_OUTPUT_NOT_LOCAL}`), joined);
   for (const word of WORDS) assert.ok(!text.includes(word), `the lines disclose and give no instruction: ${word}`);
 
   const many = fetched(Array.from({ length: 8 }, (_, k) => listed(8 - k, { [CASE]: k === 7 ? 'pass' : 'fail' })));
   const six = priorDeviceHistory(many, CASE, none, '合成');
   assert.equal(six.entries.length, HISTORY_MAX_ENTRIES);
   assert.deepEqual(six.entries.map((entry) => entry.verification_run), [runId(1), runId(8), runId(7), runId(6), runId(5), runId(4)]);
-  assert.ok(six.entries.every((entry) => entry.files_missing === '这次测试执行的设备输出没有下载到本地' && entry.log === null), 'without the returns on disk the entry holds the Hub\'s facts and says the files are not here');
-  assert.equal(priorDeviceHistory(fetched([listed(2, { [CASE]: 'fail' })], [{ run: runId(2), dir: null, reason: '合成：超时' }]), CASE, () => ({ rows: [], missing: '这次测试执行的设备输出没有下载到本地：合成：超时' }), '合成').entries[0].files_missing, '这次测试执行的设备输出没有下载到本地：合成：超时');
+  assert.ok(six.entries.every((entry) => entry.files_missing === DEVICE_OUTPUT_NOT_LOCAL && entry.log === null), 'without the returns on disk the entry holds the Hub\'s facts and says the files are not here');
+  assert.equal(priorDeviceHistory(fetched([listed(2, { [CASE]: 'fail' })], [{ run: runId(2), dir: null, reason: '合成：超时' }]), CASE, () => ({ rows: [], missing: `${DEVICE_OUTPUT_NOT_LOCAL}: 合成：超时` }), '合成').entries[0].files_missing, `${DEVICE_OUTPUT_NOT_LOCAL}: 合成：超时`);
 });
 
 test('a generated name of 253 characters, long replies and many refusals do not grow an entry', () => {

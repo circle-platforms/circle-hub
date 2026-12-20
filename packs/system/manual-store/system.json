@@ -47,7 +47,7 @@
         }
       },
       "response": "text",
-      "max_bytes": 33554432,
+      "max_bytes": 134217728,
       "timeout_ms": 120000,
       "read": true,
       "description": "读一个文件（Markdown 等文本）"
@@ -58,7 +58,7 @@
       "name": "file",
       "external": "manual:file",
       "description": "按路径读一个文件",
-      "key_description": "文件在手册库里的路径，例如 spec/a.md；路径不能为空，不超过 2000 个字符，也不能含空的、. 或 .. 的段",
+      "key_description": "文件在手册库里的路径，例如 spec/a.md；资源设置 folders 时须在这些目录下；路径不能为空，不超过 2000 个字符，也不能含空的、. 或 .. 的段",
       "plan": {
         "module": "functions/webdav.ts",
         "export": "filePlan"

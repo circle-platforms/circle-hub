@@ -263,12 +263,14 @@ const running = () => { const answer = jobs(); return { ...answer, jobs: answer.
 const undispatched = { schema: 'run-jobs@1', run: RUN, jobs: [] };
 
 test('--wait reads the job list until every job of the run has ended, through a failed read, and then writes the returns', async (t) => {
-  const answers: unknown[] = [running(), null, running(), jobs()];
+  const pending = running();
+  Object.assign(pending.jobs[0], { ended: 'unknown', outcome: 'unknown', frozen: true });
+  const answers: unknown[] = [running(), null, running(), pending, jobs()];
   const h = await hub(() => answers.length > 1 ? answers.shift() : answers[0], [deviceReturn, log, session, held]); t.after(h.close);
   const out = join(await mkdtemp(join(tmpdir(), 'cc-returns-')), 'returns'), time = clock();
   const done = await run(h.url, out, ['--wait', '3600'], time);
   assert.equal(done.code, 0, done.stderr);
-  assert.deepEqual(time.pauses, [POLL_MS, POLL_MS, POLL_MS], 'one read per interval; the read the Hub failed is tried again');
+  assert.deepEqual(time.pauses, [1_000, 2_000, 4_000, 8_000], 'the next read after a second, then after twice as long each time; the read the Hub failed and the receipt that is still unknown are tried again, and an unknown receipt is never saved as a device round');
   assert.match(done.stderr, /等待测试执行结束，最多 3600 秒/);
   const summary = JSON.parse(done.stdout).response;
   assert.deepEqual([summary.jobs, summary.ended, summary.verdicts], [1, ['done'], { fail: 1, pass: 1 }]);
@@ -283,13 +285,21 @@ test('--wait gives up at its limit, and sooner when the run shows no job at all,
   assert.equal(slow.code, 75);
   assert.deepEqual([JSON.parse(slow.stdout).done, JSON.parse(slow.stdout).error.code], [false, 75]);
   assert.match(slow.stderr, /等了 50 秒，测试执行还没有结束，设备输出尚未保存。用同一命令继续等待/);
-  assert.deepEqual(late.pauses, [POLL_MS, POLL_MS, 10_000], 'the last pause ends at the limit');
+  assert.deepEqual(late.pauses, [1_000, 2_000, 4_000, 8_000, 16_000, 19_000], 'the pauses double, and the last one ends at the limit');
+  const pending = running();
+  Object.assign(pending.jobs[0], { ended: 'unknown', outcome: 'unknown', frozen: true });
+  const frozen = await hub(pending, []); t.after(frozen.close);
+  const unresolved = await run(frozen.url, join(dir, 'frozen'), ['--wait', '50'], clock());
+  assert.equal(unresolved.code, 75);
+  assert.deepEqual(JSON.parse(unresolved.stdout).metadata.ended, ['unknown']);
+  await assert.rejects(readFile(join(dir, 'frozen', 'index.json')), { code: 'ENOENT' });
   const none = await hub(undispatched, []); t.after(none.close);
   const idle = clock(), absent = await run(none.url, join(dir, 'b'), ['--wait', '3600'], idle);
   assert.equal(absent.code, 75);
   assert.equal(JSON.parse(absent.stdout).done, false);
   assert.match(absent.stderr, /尚未开始测试执行，设备输出尚未保存。原样再做一次脚本合并，查看 Hub 的测试执行说明/);
   assert.equal(idle.pauses.reduce((sum, ms) => sum + ms, 0), UNDISPATCHED_MS);
+  assert.deepEqual([idle.pauses.slice(0, 6), idle.pauses.at(-1)], [[1_000, 2_000, 4_000, 8_000, 16_000, POLL_MS], 9_000], 'once the pauses have doubled to the interval they stay there, and the last one ends at the limit of a run with no job');
   await assert.rejects(readFile(join(dir, 'a', 'index.json')));
   for (const value of ['0', 'abc', '86401', '-5']) assert.match((await run(never.url, join(dir, 'c'), ['--wait', value], clock())).stderr, /--wait 不在允许范围内。填写 1 到 86400 的整数秒数后重试/, value);
   assert.match((await run(never.url, join(dir, 'c'), ['--poll', '1'], clock())).stderr, /参数无效：未知选项 --poll。只允许 --hub/);
@@ -325,7 +335,7 @@ test('download-returns retries 503 Retry-After and ECONNREFUSED on reads, honors
     },
   });
   assert.equal(r2.code, 0, r2.stderr);
-  assert.deepEqual(t2.pauses, [POLL_MS, 5_000]);
+  assert.deepEqual(t2.pauses, [1_000, 5_000]);
 
   const t3 = clock();
   const out3 = join(await mkdtemp(join(tmpdir(), 'cc-returns-wait-fail-')), 'out');

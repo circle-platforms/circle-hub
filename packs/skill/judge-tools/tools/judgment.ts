@@ -1,19 +1,32 @@
 import { constants } from 'node:fs';
 import { open, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { formatCallError } from '../functions/generated/skills/run-tools/http-resilience/index.ts';
 import {
   computeCalibrationStats,
   type JudgeCalibrationRecord,
 } from '../functions/modules/judgment/index.ts';
+import type { CallErrorCategory } from '../functions/modules/judgment/vocabulary.ts';
 
 const MAX_INPUT_BYTES = 16 * 1024 * 1024;
+const CATEGORY_TEXT: Record<CallErrorCategory, string> = {
+  invalid_parameters: 'Invalid parameters', permission_denied: 'Permission denied', not_found: 'Not found', occupied: 'Occupied', temporarily_unavailable: 'Temporarily unavailable',
+};
+class JudgmentCliError extends Error {
+  readonly category: CallErrorCategory;
+  constructor(category: CallErrorCategory, fact: string, nextAction: string) {
+    const f = fact.trim().replace(/[。.]+$/u, ''), n = nextAction.trim().replace(/[。.]+$/u, '');
+    super(`${CATEGORY_TEXT[category]}: ${f}. Next: ${n}.`);
+    this.name = 'JudgmentCliError';
+    this.category = category;
+  }
+}
+
 const HELP = [
-  '用法: node <skill_dir>/tools/judgment.ts calibrate --input <records_json> [--out <stats_json>]',
+  'Usage: node <skill_dir>/tools/judgment.ts calibrate --input <records_json> [--out <stats_json>]',
   '',
-  '选项（带值选项使用空格分隔，不用 = 连接）:',
-  '  --input <records_json>   含判断与设备实测结局记录数组的 JSON 文件（只读）',
-  '  --out <stats_json>       可选输出文件（不存在时以 0600 新建）',
+  'Options (separate option names and values with a space; do not use =):',
+  '  --input <records_json>   JSON file containing judgment and observed outcome records (read-only)',
+  '  --out <stats_json>       Optional output file (created with mode 0600 if absent)',
 ].join('\n');
 
 export interface JudgmentCliIo {
@@ -26,18 +39,18 @@ async function readRegularJson(filePath: string): Promise<unknown> {
   try {
     handle = await open(filePath, constants.O_RDONLY | constants.O_NOFOLLOW);
     const info = await handle.stat();
-    if (!info.isFile()) throw new Error(formatCallError('参数无效', '--input 不是常规文件', '请传入真实文件路径'));
-    if (info.size > MAX_INPUT_BYTES) throw new Error(formatCallError('参数无效', '--input 超过 16 MiB 上限', '请拆分输入文件后重试'));
+    if (!info.isFile()) throw new JudgmentCliError('invalid_parameters', '--input is not a regular file', 'Pass a real file path');
+    if (info.size > MAX_INPUT_BYTES) throw new JudgmentCliError('invalid_parameters', '--input exceeds the 16 MiB limit', 'Split the input file and retry');
     const text = new TextDecoder('utf-8', { fatal: true }).decode(await handle.readFile());
     return JSON.parse(text) as unknown;
   } catch (error) {
-    if (error instanceof Error && error.message.includes('：')) throw error;
+    if (error instanceof JudgmentCliError) throw error;
     const code = (error as NodeJS.ErrnoException)?.code;
-    throw new Error(formatCallError(
-      code === 'ENOENT' ? '不存在' : code === 'EACCES' ? '无权限' : '参数无效',
-      `无法读取或解析 --input（${code ?? 'JSON'}）`,
-      '请检查文件路径及 UTF-8 JSON 格式后重试',
-    ));
+    throw new JudgmentCliError(
+      code === 'ENOENT' ? 'not_found' : code === 'EACCES' ? 'permission_denied' : 'invalid_parameters',
+      `Failed to read or parse --input (${code ?? 'JSON'})`,
+      'Check the file path and UTF-8 JSON syntax and retry',
+    );
   } finally {
     await handle?.close().catch(() => {});
   }
@@ -45,7 +58,7 @@ async function readRegularJson(filePath: string): Promise<unknown> {
 
 function parseRecords(raw: unknown): JudgeCalibrationRecord[] {
   const list = Array.isArray(raw) ? raw : (typeof raw === 'object' && raw !== null && Array.isArray((raw as { records?: unknown }).records) ? (raw as { records: unknown[] }).records : null);
-  if (!list) throw new Error(formatCallError('参数无效', '--input 须为记录数组或 {"records":[...]}', '请修正记录结构后重试'));
+  if (!list) throw new JudgmentCliError('invalid_parameters', '--input must be a record array or {"records":[...]}', 'Fix the record structure and retry');
   return list as JudgeCalibrationRecord[];
 }
 
@@ -58,7 +71,7 @@ export async function runJudgmentCli(argv: readonly string[], io: JudgmentCliIo 
       return 0;
     }
     if (argv[0] !== 'calibrate') {
-      throw new Error(formatCallError('参数无效', `未知子命令 ${argv[0]}`, '请使用 calibrate --input <records_json>'));
+      throw new JudgmentCliError('invalid_parameters', `Unknown subcommand ${argv[0]}`, 'Use: calibrate --input <records_json>');
     }
     let inputPath: string | undefined;
     let outPath: string | undefined;
@@ -68,16 +81,16 @@ export async function runJudgmentCli(argv: readonly string[], io: JudgmentCliIo 
         out(HELP);
         return 0;
       }
-      if (tok.includes('=')) throw new Error(formatCallError('参数无效', `选项 ${tok} 不允许使用 = 连接`, '请改用 --选项 值'));
+      if (tok.includes('=')) throw new JudgmentCliError('invalid_parameters', `Option ${tok} must not use '='`, 'Separate option name and value with a space');
       const val = argv[i + 1];
       if ((tok !== '--input' && tok !== '--out') || !val || val.startsWith('--')) {
-        throw new Error(formatCallError('参数无效', `无效选项或缺少值：${tok}`, '请使用 --input <records_json> [--out <stats_json>]'));
+        throw new JudgmentCliError('invalid_parameters', `Invalid option or missing value: ${tok}`, 'Use: --input <records_json> [--out <stats_json>]');
       }
       if (tok === '--input') inputPath = val;
       else outPath = val;
       i += 1;
     }
-    if (!inputPath) throw new Error(formatCallError('参数无效', '缺少 --input <records_json>', '请传入判断标定记录文件路径'));
+    if (!inputPath) throw new JudgmentCliError('invalid_parameters', 'Missing --input <records_json>', 'Pass the calibration records JSON file path');
     const report = computeCalibrationStats(parseRecords(await readRegularJson(inputPath)));
     const jsonText = `${JSON.stringify(report, null, 2)}\n`;
     if (outPath) await writeFile(outPath, jsonText, { flag: 'wx', mode: 0o600 });

@@ -1,15 +1,15 @@
 {
   "schema": "pack@1",
   "id": "html-format",
-  "version": "1.0.25",
+  "version": "1.0.26",
   "kind": "skill",
   "title": "HTML 格式",
   "description": "按原件结构读取通用 HTML 块盒与链接，不承担工作角色判断",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "1475aac0a2828470b03616f6dc550a0c2977f98d8433976e356926b461780f77",
-      "size": 665
+      "sha256": "ffb20e9ea7e32cb260e63d0ca9f151121d532fe7a01425d0c1190b684e42b80a",
+      "size": 755
     },
     {
       "path": "functions/format.ts",

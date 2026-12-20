@@ -162,6 +162,8 @@ export interface Behaviour {
   verdict: Map<string, 'good' | 'bad'>;
   /** The device output a case leaves in its log (default one line of its own), by autoid. */
   log: Map<string, string>;
+  /** Extra named sessions the executor returns for a case, by autoid. */
+  sessions?: Map<string, Record<string, string>>;
   /** The answer to a submission is lost: the request is run, the receipt never arrives. */
   loseReceipt: boolean;
   /** Seats (index in the inventory) whose device cannot be logged in to: their reads are refused. */
@@ -178,8 +180,9 @@ export interface Behaviour {
   down: boolean;
   /** The device is still working on the workbook it was sent: a read of its state says "working" until this is false again. */
   working: boolean;
-  /** The build every device of the bed says it runs when its version is read. */
+  /** The build the devices report, unless a seat has changed its build. */
   version: string;
+  versionBySeat?: Record<number, string>;
 }
 
 const normalBehaviour = (): Behaviour => ({ verdict: new Map(), log: new Map(), loseReceipt: false, loginRefused: new Set(), diedAt: null, deviceDown: null, cleanable: true, residue: new Map(), down: false, working: false, version: 'Rel_FAMX_10_6_1_57' });
@@ -224,7 +227,7 @@ function playGateway(): Played {
         const device = MANIFEST_DOC.beds[0].devices[seat];
         assert.ok(device);
         if (b.loginRefused.has(seat)) return { ok: false, error: 'login refused' };
-        if (args.command === 'inspect version') return { output: 'version: ' + b.version };
+        if (args.command === 'inspect version') return { output: 'version: ' + (b.versionBySeat?.[seat] ?? b.version) };
         if (args.command === 'inspect peers') return { output: ['peers:', 'name address', ...(b.residue.get(seat) ?? []), 'DEMO#'].join('\n') };
         return { output: device.interfaces.map((address) => 'address: ' + address).join('\n') };
       }
@@ -250,7 +253,7 @@ function playGateway(): Played {
             outcome: verdict,
             log: text + '\n' + CLOSING + id,
             stale: false,
-            ...(verdict === 'bad' ? { sessions: { 'dut0.txt': 'device session of ' + id + ': ' + text } } : {}),
+            ...(verdict === 'bad' ? { sessions: { 'dut0.txt': 'device session of ' + id + ': ' + text, ...b.sessions?.get(id) } } : {}),
           };
         });
         // The result names the request it answers; the workbook that was sent is not sent back.
@@ -605,9 +608,9 @@ async function runTool(argv: string[], stdin: string, cwd?: string): Promise<Too
 
 let opening: Promise<CompileBed> | null = null;
 
-/** The one compile bed of this test file; opened on first use, closed by closeCompileBed. */
-export function openCompileBed(): Promise<CompileBed> {
-  opening ??= buildBed();
+/** The one compile bed of this test file; opened on first use, with the clock the first call gives (the real one when it gives none), closed by closeCompileBed. */
+export function openCompileBed(options: { now?: () => Date } = {}): Promise<CompileBed> {
+  opening ??= buildBed(options);
   return opening;
 }
 
@@ -617,7 +620,7 @@ export async function closeCompileBed(): Promise<void> {
   if (open !== null) await (await open.catch(() => null))?.close();
 }
 
-async function buildBed(): Promise<CompileBed> {
+async function buildBed(options: { now?: () => Date }): Promise<CompileBed> {
   const staged = await mkdtemp(join(tmpdir(), 'circle-hub-story-compile-'));
   const product = await twoNameProduct();
   const site = await productSite();
@@ -637,6 +640,7 @@ async function buildBed(): Promise<CompileBed> {
     xmlSkill: true,
     htmlSkill: true,
     requireOsIsolation: true,
+    ...(options.now === undefined ? {} : { now: options.now }),
   });
   let endpoint: Awaited<ReturnType<typeof startEndpoint>> | undefined;
   const moreEndpoints: Array<Awaited<ReturnType<typeof startEndpoint>>> = [];

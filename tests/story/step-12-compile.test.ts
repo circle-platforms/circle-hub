@@ -20,6 +20,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import { ATTRIBUTION_UI } from '../../contracts/generated/vocabulary.ts';
 import { requestHttp } from '../acceptance/support/console.ts';
 import { coreModel } from '../../packs/workflow/case-compile/testing/workbook-model.ts';
+import DISPATCH from '../../packs/workflow/case-compile/policies/dispatch.json' with { type: 'json' };
 import {
   COMPILE_SKIP, GOOD_EXPECTED, GOOD_STEP, OUT_OF_RANGE, PREPARATION, REQUEST_STEP, SPEC_PAGE, UNKNOWN_COMMAND, autoids, batchPart, caseSection, clarificationsOf, closeCompileBed, openCompileBed, sectionsHolding, standardCases, waitUntil,
   type Compile, type CompileBed, type Delivery, type Job, type Stopped, type SubmitAnswer, type Verification,
@@ -248,7 +249,7 @@ test('S12-4 有轮数上限：一直改不对，到了上限这一条被标成�
   assert.equal(last.errors.find((one) => one.item === compile.items.get(a))?.rounds_left, 0, '提示里剩下的次数是 0');
 });
 
-// ================================================================ S12-4 续: a command that leaves no configuration (decision 226)
+// ================================================================ S12-4 continued: a command that leaves no configuration (decision 226)
 test('S12-4 续 不留下配置的命令（级别不在产品声明的配置级别里）不写清理也被接受；配置级别的命令不写清理仍是错误', T, async () => {
   const [a, b] = autoids(2);
   const booked = await bed.book();
@@ -511,6 +512,28 @@ test('S12-20 续 设备上的构建换过了，他只说重新编译：开编时
     assert.deepEqual(after.changed, [{ run: String(first.record?.plan_run), what: 'devices' }], '设备换了构建，变的只有它：' + JSON.stringify(after));
   } finally {
     bed.gateway.behaviour.version = 'Rel_FAMX_10_6_1_57';
+    await bed.release(booked.run);
+  }
+});
+
+test('S12-20 续 同一份预订下交计划后第二台设备换了构建：不派发，也不清理第一台设备', T, async () => {
+  const lines = ['peer-x 192.0.2.99'];
+  const { booked } = await leftover('member', lines);
+  const [id] = autoids(1);
+  try {
+    const compile = await bed.startCompile({ cases: standardCases([id]), booking: booked.run, autoid: id });
+    await bed.handIn(compile);
+    const { send, clean } = bed.gateway.calls;
+    bed.gateway.behaviour.versionBySeat = { 1: 'Rel_FAMX_10_6_1_58' };
+    const verification = await bed.verify(compile);
+    const job = await bed.settle(verification);
+    assert.equal(job.outcome, 'not_dispatched');
+    assert.equal(bed.gateway.calls.send, send);
+    assert.equal(bed.gateway.calls.clean, clean);
+    assert.deepEqual(bed.gateway.behaviour.residue.get(0), lines);
+    assert.ok((await bed.held()).some((row) => row.run === booked.run));
+  } finally {
+    bed.gateway.reset();
     await bed.release(booked.run);
   }
 });
@@ -1158,14 +1181,20 @@ test('S09-7 脑图很大，有上百条原始用例：自动分批，不用使�
   }
 });
 
-// The estimate comes with the answer to the start of the compile, and the start of the compile is the start tool of the compile workflow:
-// it says how many cases it found, how long the whole will take and, when they do not fit one run, how many batches they are cut into.
-test('S09-7 脑图很大，有上百条原始用例：开始前先给出预计时间', { ...T, timeout: 290_000 }, async () => {
-  const booked = await bed.book();
+// Under decision 217 this replaces the numeric timing story. The integration decision of 2026-12-12
+// keeps the batch counts and requires unknown elapsed time when no measurement is available.
+test('S09-7 上百条原始用例开编译时给出完整批次，没有耗时依据时保留未知', { ...T, timeout: 290_000 }, async () => {
+  const ids = autoids(100), booked = await bed.book();
   try {
-    const opened = await bed.openByTool({ cases: standardCases(autoids(100)), booking: booked.run });
-    assert.equal(opened.code, 0, '开始编译这一步没有成功，预计时间也就没有给出。开始工具的原话：' + (opened.stdout + opened.stderr).slice(0, 600));
-    assert.match(opened.stdout, /预计[^\n]{0,40}?\d+\s*(分钟|小时)/, '开始前的答复里要写预计要多久：\n' + opened.stdout.slice(0, 600));
+    const opened = await bed.openByTool({ cases: standardCases(ids), booking: booked.run });
+    assert.equal(opened.code, 0, (opened.stdout + opened.stderr).slice(0, 600));
+    assert.equal(opened.record?.items, ids.length);
+    assert.deepEqual(opened.record?.batches?.flatMap(b => b.cases), ids);
+    const size = DISPATCH.max_items;
+    assert.deepEqual(opened.record?.batches?.map(b => b.count), Array.from({ length: Math.ceil(ids.length / size) }, (_, k) => Math.min(size, ids.length - k * size)));
+    assert.equal(opened.record?.estimated_minutes, undefined);
+    assert.match(opened.stdout, /预计时长未知/);
+    assert.doesNotMatch(opened.stdout, /预计[^\n]{0,40}?\d+\s*(分钟|小时)/);
   } finally {
     await bed.release(booked.run);
   }

@@ -12,6 +12,7 @@ import { isDigestRule } from '../../contracts/generated/vocabulary.ts';
 import { VaultError, VaultReadinessError, type VaultReadinessIssue, isVaultReadBoundaryError, unexpectedVaultReadError } from './errors.ts';
 
 const NAME = /^[a-z0-9][a-z0-9._-]{0,99}$/;
+const SECRET_VALUE = /^secret\.([a-z][a-z0-9_]{0,63})\.[a-f0-9]{24}$/;
 const SUFFIX = '.sealed';
 const KEY_CHECK = 'key-check';
 const FORMAT = 1;
@@ -75,6 +76,23 @@ interface Sealed {
   iv: string;
   tag: string;
   data: string;
+}
+
+// Values and authenticated metadata are in separate directories. Retain only the facts needed to compare
+// them, collected from the exact bytes the read-only verifier opened. Normal vault reads may write a key check.
+interface NamedSecretCheck {
+  metadata?: SecretMetadataFile;
+  values: Map<string, { digest: string; length: number }>;
+  invalid?: true;
+}
+
+function matchesMetadata(name: string, check: NamedSecretCheck): boolean {
+  if (check.invalid || !check.metadata || 'secret.' + check.metadata.name.toLowerCase() !== name) return false;
+  const retained = check.metadata.versions.filter(row => row.sealed_sha256 !== null);
+  return retained.length === check.values.size && retained.every(row => {
+    const value = check.values.get(row.sealed_entry);
+    return value?.digest === row.sealed_sha256 && value.length === row.metadata.length;
+  });
 }
 
 const SECRET_QUEUES = new Map<string, Promise<unknown>>();
@@ -210,7 +228,7 @@ export class FileVault implements Vault {
 
   async secretNames(): Promise<string[]> {
     const names = (await this.list()).flatMap(entry => {
-      const match = /^secret\.([a-z][a-z0-9_]{0,63})\.[a-f0-9]{24}$/.exec(entry);
+      const match = SECRET_VALUE.exec(entry);
       return match ? [match[1].toUpperCase()] : [];
     });
     for (const entry of await this.#metadataVault().list()) {
@@ -514,8 +532,26 @@ export class FileVault implements Vault {
 
   /** Writers must be stopped while this runs: its metadata checks see changes during the scan but cannot freeze another process. */
   async verify(): Promise<VaultVerification> {
+    const unavailable = { checked: 0, failed: 0, unknown: true };
+    if (!this.#provider) return unavailable;
+    let key: Buffer;
+    try { key = Buffer.from(await this.#provider.getKey()); }
+    catch { return unavailable; }
+    try {
+      if (key.byteLength !== 32) return unavailable;
+      const secrets = new Map<string, NamedSecretCheck>();
+      const result = await this.#verifyEntries(key, secrets, false);
+      if (secrets.size) {
+        let matched = 0;
+        for (const [name, check] of secrets) if (matchesMetadata(name, check)) matched++;
+        result.named = { matched, failed: secrets.size - matched };
+      }
+      return result;
+    } finally { key.fill(0); }
+  }
+
+  async #verifyEntries(key: Buffer, secrets: Map<string, NamedSecretCheck>, metadata: boolean): Promise<VaultVerification> {
     const result: VaultVerification = { checked: 0, failed: 0, unknown: false };
-    let key: Buffer | undefined;
     try {
       let before;
       try { before = await lstat(this.directory, { bigint: true }); }
@@ -526,17 +562,13 @@ export class FileVault implements Vault {
       if (!before.isDirectory() || before.isSymbolicLink()) throw new Error('invalid directory');
       const files = (await readdir(this.directory)).sort();
       const names = files.filter(file => file.endsWith(SUFFIX) && NAME.test(file.slice(0, -SUFFIX.length)));
-      result.failed += files.length - names.length - (files.includes(KEY_CHECK) ? 1 : 0) - (files.includes('metadata') ? 1 : 0) - (files.includes('archive') ? 1 : 0);
-      if (files.includes('metadata')) {
-        const nested = await this.#metadataVault().verify();
+      result.failed += files.length - names.length - (files.includes(KEY_CHECK) ? 1 : 0) - (!metadata && files.includes('metadata') ? 1 : 0) - (!metadata && files.includes('archive') ? 1 : 0);
+      if (!metadata && files.includes('metadata')) {
+        const nested = await this.#metadataVault().#verifyEntries(key, secrets, true);
         result.checked += nested.checked;
         result.failed += nested.failed;
         result.unknown ||= nested.unknown;
       }
-      if (this.#provider === undefined) return { ...result, unknown: true };
-      try { key = Buffer.from(await this.#provider.getKey()); }
-      catch { return { ...result, unknown: true }; }
-      if (key.byteLength !== 32) return { ...result, unknown: true };
 
       const observed = new Map<string, Awaited<ReturnType<typeof fingerprint>>>();
       if (files.includes(KEY_CHECK)) {
@@ -548,13 +580,27 @@ export class FileVault implements Vault {
         } catch { result.failed++; }
       }
       for (const file of names) {
+        const name = file.slice(0, -SUFFIX.length);
+        const logical = metadata ? name : SECRET_VALUE.test(name) ? name.slice(0, name.lastIndexOf('.')) : null;
+        let check: NamedSecretCheck | undefined;
+        if (logical !== null) {
+          check = secrets.get(logical) ?? { values: new Map() };
+          secrets.set(logical, check);
+        }
         try {
           const entry = await readVerifiedFile(join(this.directory, file), MAX_SEALED_BYTES);
           observed.set(file, entry.fingerprint);
-          const plain = openSealed(file.slice(0, -SUFFIX.length), entry.bytes.toString('utf8'), key);
-          plain.fill(0);
+          const plain = openSealed(name, entry.bytes.toString('utf8'), key);
           result.checked++;
-        } catch { result.failed++; }
+          try {
+            if (check) {
+              const text = new TextDecoder('utf-8', { fatal: true }).decode(plain);
+              if (metadata) check.metadata = SecretMetadataFile.parse(JSON.parse(text));
+              else check.values.set(name, { digest: createHash('sha256').update(entry.bytes).digest('hex'), length: [...text].length });
+            }
+          } catch { if (check) check.invalid = true; }
+          finally { plain.fill(0); }
+        } catch { result.failed++; if (check) check.invalid = true; }
       }
       const after = await lstat(this.directory, { bigint: true });
       if (!sameFingerprint(before, after) || JSON.stringify((await readdir(this.directory)).sort()) !== JSON.stringify(files)) result.failed++;
@@ -567,8 +613,6 @@ export class FileVault implements Vault {
     } catch {
       // Filesystem errors can contain a path or an entry name: never return the original error.
       return { ...result, failed: result.failed + 1, unknown: true };
-    } finally {
-      key?.fill(0);
     }
   }
 

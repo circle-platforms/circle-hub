@@ -34,7 +34,7 @@
       },
       "judges": "artifact_under_verification",
       "tier": "blocking",
-      "basis": "核心 quote@1 逐字核验"
+      "basis": "核心 quote@1 逐字检查"
     },
     {
       "id": "full_set",

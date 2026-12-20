@@ -2,48 +2,195 @@ import { hasBalancedCommandText } from './binding.ts';
 
 const CONTROL_CHARS = /[\u0000-\u001f\u007f\u0085\u2028\u2029]/;
 
-const SIMPLE_READONLY = new Set([
-  'cat',
-  'head',
-  'tail',
-  'grep',
-  'egrep',
-  'fgrep',
-  'wc',
-  'ls',
-  'stat',
-  'file',
-  'du',
-  'df',
-  'free',
-  'ps',
-  'uptime',
-  'uname',
-  'id',
-  'whoami',
-  'which',
-  'ss',
-  'netstat',
-  'cut',
-  'tr',
-]);
-
 const SPECIAL_READONLY = new Set([
-  'date',
   'hostname',
   'ip',
   'ifconfig',
-  'arp',
-  'awk',
-  'sort',
-  'uniq',
-  'sed',
   'find',
   'curl',
   'nghttp',
   'h2load',
   'openssl',
 ]);
+
+// Long options require an exact spelling. getopt_long accepts unique prefixes
+// (https://man7.org/linux/man-pages/man3/getopt_long.3.html), including write options.
+// A colon in the short option list requires a value, two colons make it optional inline.
+// A suffix "=" in the long option list requires a value, "=?" makes it optional inline.
+// The gateway's corresponding _RO_OPTIONS table has the same read-only entries.
+const READ_OPTIONS: Record<string, readonly [string, string]> = {
+  cat: [
+    "AbEnstTuv",
+    "show-all number-nonblank show-ends number squeeze-blank show-tabs show-nonprinting help version",
+  ],
+  head: [
+    "qv0123456789zc:n:",
+    "quiet silent verbose zero-terminated help version bytes= lines=",
+  ],
+  tail: [
+    "Ffqv0123456789zrc:n:s:",
+    "retry quiet silent verbose zero-terminated help version bytes= lines= max-unchanged-stats= pid= sleep-interval= follow=?",
+  ],
+  grep: [
+    "EFGPivwxbHhLlonqscaIUrzRZyTe:f:m:A:B:C:d:D:",
+    "extended-regexp fixed-strings basic-regexp perl-regexp ignore-case invert-match word-regexp line-regexp null-data no-messages count files-without-match files-with-matches only-matching quiet silent text binary line-number byte-offset with-filename no-filename initial-tab null recursive dereference-recursive line-buffered help version regexp= file= max-count= before-context= after-context= context= directories= devices= exclude= exclude-from= exclude-dir= include= label= binary-files= color=? colour=?",
+  ],
+  wc: [
+    "clLmw",
+    "bytes chars lines max-line-length words help version files0-from=",
+  ],
+  ls: [
+    "aAbBcCdDfFgGhHiklLmMnNoOpPqQrRsStuUvxXZ1I:T:w:",
+    "all almost-all author escape directory dired file-type full-time group-directories-first human-readable inode kibibytes literal numeric-uid-gid no-group hide-control-chars show-control-chars reverse size recursive si context zero help version block-size= format= hide= ignore= indicator-style= sort= time= time-style= tabsize= width= quoting-style= classify=? color=? hyperlink=?",
+  ],
+  stat: [
+    "fLtc:",
+    "dereference file-system terse help version format= printf= cached=?",
+  ],
+  file: [
+    "bcdhiklLnNrsvzZ0e:f:F:m:P:",
+    "brief checking-printout debug dereference no-dereference ignore-printf mime mime-type mime-encoding keep-going list no-buffer no-pad raw special-files version compress compress-no-fork print0 help exclude= exclude-quiet= files-from= separator= magic-file= parameter=",
+  ],
+  du: [
+    "abcDhHkLlsxS0PB:d:t:X:",
+    "all apparent-size count-links dereference dereference-args human-readable inodes kilo one-file-system no-dereference separate-dirs si summarize total null help version block-size= exclude= exclude-from= files0-from= max-depth= threshold= time-style= time=?",
+  ],
+  df: [
+    "aHhiklmPTB:t:x:",
+    "all human-readable inodes local no-sync portability si total print-type help version block-size= type= exclude-type= output=?",
+  ],
+  free: [
+    "bkmghtlVwc:s:",
+    "bytes kilo mega giga tera peta kibi mebi gibi tebi pebi human si lohi total wide help version count= seconds=",
+  ],
+  ps: [
+    "aAdefHjlLMPsTwZC:G:g:o:p:t:U:u:",
+    "context cumulative deselect forest headers no-headers no-heading info version help cols= columns= width= rows= lines= format= group= user= Group= User= pid= ppid= sid= tty= sort=",
+  ],
+  uptime: [
+    "psV",
+    "pretty since help version",
+  ],
+  uname: [
+    "amnrspvio",
+    "all machine nodename kernel-release kernel-name processor hardware-platform operating-system kernel-version help version",
+  ],
+  id: [
+    "aGgnruzZ",
+    "group groups name real user zero context help version",
+  ],
+  whoami: [
+    "",
+    "help version",
+  ],
+  which: [
+    "a",
+    "all help version skip-dot skip-tilde show-dot show-tilde tty-only",
+  ],
+  ss: [
+    "aBbdeEilmnoOprRsStuUwxXz46HZTA:f:F:",
+    "all listening numeric resolve options extended memory processes info summary timers contexts ipv4 ipv6 packet netlink sctp tcp udp raw unix help version oneline bpf cgroup no-header query= family= filter=",
+  ],
+  netstat: [
+    "acCDeFgilMnNoprstTuvVwWxA:",
+    "all continuous cache extend fib groups interfaces listening masquerade numeric numeric-hosts numeric-ports numeric-users programs route statistics timer verbose wide tcp udp raw unix udplite sctp help version protocol=",
+  ],
+  cut: [
+    "nszb:c:d:f:",
+    "complement only-delimited zero-terminated help version bytes= characters= fields= delimiter= output-delimiter=",
+  ],
+  tr: [
+    "cCdst",
+    "complement delete squeeze-repeats truncate-set1 help version",
+  ],
+  sort: [
+    "bCcdfigMhnRrsuVzmk:S:t:T:",
+    "ignore-leading-blanks check dictionary-order ignore-case general-numeric-sort ignore-nonprinting month-sort human-numeric-sort numeric-sort random-sort reverse stable unique version-sort zero-terminated merge help version batch-size= buffer-size= field-separator= files0-from= key= parallel= random-source= sort= temporary-directory=",
+  ],
+  uniq: [
+    "cdiuzf:s:w:D::",
+    "count repeated ignore-case unique zero-terminated help version skip-fields= skip-chars= check-chars= all-repeated=? group=?",
+  ],
+  sed: [
+    "nErsuze:l:",
+    "quiet silent regexp-extended separate unbuffered null-data posix sandbox debug help version expression= line-length=",
+  ],
+  awk: [
+    "bcCMNOPStVe:F:v:L::",
+    "characters-as-bytes traditional copyright gen-pot bignum use-lc-numeric optimize posix sandbox non-decimal-data lint-old no-optimize re-interval help version source= field-separator= assign= lint=?",
+  ],
+  date: [
+    "uRd:r:I::",
+    "universal utc rfc-email rfc-822 help version date= reference= rfc-3339= iso-8601=?",
+  ],
+  arp: [
+    "aenvVhA:H:i:",
+    "all numeric verbose version help protocol= hardware-type= device=",
+  ],
+};
+READ_OPTIONS.egrep = READ_OPTIONS.grep!;
+READ_OPTIONS.fgrep = READ_OPTIONS.grep!;
+
+interface ReadOptions {
+  options: { name: string; value?: string; position: number }[];
+  operands: string[];
+  firstOperandAt: number;
+}
+
+function readOptions(bin: string, args: string[]): ReadOptions | string {
+  const [short, long] = READ_OPTIONS[bin]!;
+  const arity = new Map<string, 'flag' | 'required' | 'optional'>();
+  for (const match of short.matchAll(/([^:])(:{0,2})/g)) {
+    arity.set('-' + match[1], match[2] === ':' ? 'required' : match[2] === '::' ? 'optional' : 'flag');
+  }
+  for (const option of long.split(' ').filter(Boolean)) {
+    const [name, suffix] = option.split('=');
+    arity.set('--' + name, suffix === undefined ? 'flag' : suffix === '?' ? 'optional' : 'required');
+  }
+  const options: ReadOptions['options'] = [];
+  const operands: string[] = [];
+  let endOptions = false;
+  let firstOperandAt = Infinity;
+  const allowed = [...arity.keys()].join(', ');
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (endOptions || arg === '-' || !arg.startsWith('-')) {
+      if (operands.length === 0) firstOperandAt = i + 1;
+      operands.push(arg);
+      continue;
+    }
+    if (arg === '--') {
+      endOptions = true;
+      continue;
+    }
+    const position = i + 1;
+    const invalid = () => `${bin} argument ${position}: received ${JSON.stringify(arg)}. Allowed options (full spellings): ${allowed || 'none'}`;
+    if (arg.startsWith('--')) {
+      const eq = arg.indexOf('=');
+      const name = eq < 0 ? arg : arg.slice(0, eq);
+      const kind = arity.get(name);
+      if (kind === undefined || (kind === 'flag' && eq >= 0)) return invalid();
+      const value = eq >= 0 ? arg.slice(eq + 1) : kind === 'required' ? args[++i] : undefined;
+      if (kind === 'required' && value === undefined) return `${bin} argument ${position}: received ${JSON.stringify(arg)}; ${name} requires a value`;
+      options.push({ name, value, position });
+      continue;
+    }
+    for (let offset = 1; offset < arg.length; offset++) {
+      const name = '-' + arg[offset];
+      const kind = arity.get(name);
+      if (kind === undefined) return invalid();
+      if (kind === 'flag') {
+        options.push({ name, position });
+        continue;
+      }
+      const value = arg.slice(offset + 1) || (kind === 'required' ? args[++i] : undefined);
+      if (kind === 'required' && value === undefined) return `${bin} argument ${position}: received ${JSON.stringify(arg)}; ${name} requires a value`;
+      options.push({ name, value, position });
+      break;
+    }
+  }
+  return { options, operands, firstOperandAt };
+}
 
 const IP_LEADING_FLAGS = new Set([
   '-4',
@@ -104,22 +251,13 @@ const HOSTNAME_FLAGS = new Set([
 ]);
 
 const OPENSSL_VERSION_FLAGS = new Set(['-a', '-v', '-b', '-o', '-f', '-p', '-d', '-e', '-m', '-r']);
-const OPENSSL_X509_FORBIDDEN = new Set([
-  '-out',
-  '-signkey',
-  '-CA',
-  '-CAkey',
-  '-CAcreateserial',
-  '-CAserial',
-  '-req',
-  '-key',
-  '-clrext',
-  '-addtrust',
-  '-addreject',
-  '-setalias',
-  '-clrtrust',
-  '-clrreject',
+const OPENSSL_X509_FLAGS = new Set([
+  '-noout', '-text', '-dates', '-startdate', '-enddate', '-subject', '-issuer', '-serial', '-next_serial',
+  '-fingerprint', '-hash', '-subject_hash', '-subject_hash_old', '-issuer_hash', '-issuer_hash_old',
+  '-ocspid', '-ocsp_uri', '-email', '-pubkey', '-modulus', '-purpose', '-alias',
+  '-md5', '-sha1', '-sha224', '-sha256', '-sha384', '-sha512',
 ]);
+const OPENSSL_X509_VALUES = new Set(['-in', '-inform', '-nameopt', '-certopt', '-ext', '-checkend', '-checkhost', '-checkemail', '-checkip']);
 
 interface TokenizedSegments {
   ok: true;
@@ -178,8 +316,15 @@ function tokenizePipeline(text: string): TokenizedSegments | TokenizeError {
         const c = text[i]!;
         if (c === '\\') {
           if (i + 1 >= text.length) return { ok: false, message: '只读 Linux 命令不能以反斜杠结尾' };
-          word += text[i + 1]!;
-          i += 2;
+          const next = text[i + 1]!;
+          // In double quotes the shell only removes escapes of $, backtick, ", and backslash.
+          if (['$', '`', '"', '\\'].includes(next)) {
+            word += next;
+            i += 2;
+          } else {
+            word += c;
+            i++;
+          }
           continue;
         }
         if (c === '"') {
@@ -187,8 +332,8 @@ function tokenizePipeline(text: string): TokenizedSegments | TokenizeError {
           i++;
           break;
         }
-        if (c === '`' || (c === '$' && text[i + 1] === '(')) {
-          return { ok: false, message: '只读 Linux 命令禁止命令替换（反引号或 $(...)）' };
+        if (c === '`' || c === '$') {
+          return { ok: false, message: 'Shell variable and command expansion is forbidden' };
         }
         word += c;
         i++;
@@ -222,8 +367,11 @@ function tokenizePipeline(text: string): TokenizedSegments | TokenizeError {
       }
       return { ok: false, message: '只读 Linux 命令禁止除 2>&1 外的重定向语法' };
     }
-    if (ch === '`' || (ch === '$' && text[i + 1] === '(')) {
-      return { ok: false, message: '只读 Linux 命令禁止命令替换（反引号或 $(...)）' };
+    if (ch === '`' || ch === '$') {
+      return { ok: false, message: 'Shell variable and command expansion is forbidden' };
+    }
+    if ('*?[]'.includes(ch)) {
+      return { ok: false, message: 'Unquoted filename expansion is forbidden; quote or escape the literal pattern' };
     }
     if (ch === '(' || ch === ')' || ch === '{' || ch === '}') {
       return { ok: false, message: '只读 Linux 命令禁止子 shell 或花括号块语法' };
@@ -349,71 +497,23 @@ function sedExpressionProblem(expr: string): string | null {
   return null;
 }
 
-function sedProblem(args: string[]): string | null {
-  let hasQuiet = false;
-  const scripts: string[] = [];
-  let explicitScript = false;
-  let endOpts = false;
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]!;
-    if (!endOpts && arg === '--') {
-      endOpts = true;
-      continue;
-    }
-    if (!endOpts && arg.startsWith('--')) {
-      if (arg === '--in-place' || arg.startsWith('--in-place=')) return 'sed 禁止原地修改（-i/--in-place）';
-      if (arg === '--file' || arg.startsWith('--file=')) return 'sed 禁止从脚本文件执行（-f/--file）';
-      if (arg === '--quiet' || arg === '--silent') {
-        hasQuiet = true;
-        continue;
-      }
-      if (arg === '--expression') {
-        const next = args[++i];
-        if (next === undefined) return 'sed --expression 缺少表达式';
-        scripts.push(next);
-        explicitScript = true;
-        continue;
-      }
-      if (arg.startsWith('--expression=')) {
-        scripts.push(arg.slice('--expression='.length));
-        explicitScript = true;
-        continue;
-      }
-      continue;
-    }
-    if (!endOpts && arg.startsWith('-') && arg.length > 1) {
-      const flags = arg.slice(1);
-      for (let k = 0; k < flags.length; k++) {
-        const f = flags[k]!;
-        if (f === 'i') return 'sed 禁止原地修改（-i）';
-        if (f === 'f') return 'sed 禁止从脚本文件执行（-f）';
-        if (f === 'n') hasQuiet = true;
-        if (f === 'e') {
-          const rest = flags.slice(k + 1);
-          const expr = rest || args[++i];
-          if (expr === undefined) return 'sed -e 缺少表达式';
-          scripts.push(expr);
-          explicitScript = true;
-          break;
-        }
-      }
-      continue;
-    }
-    if (!explicitScript) {
-      scripts.push(arg);
-      explicitScript = true;
-    }
+function sedProblem(args: ReadOptions): string | null {
+  if (!args.options.some(({name}) => ['-n', '--quiet', '--silent'].includes(name))) {
+    return 'sed requires -n, --quiet or --silent';
   }
-  if (!hasQuiet) return 'sed 仅允许只读模式（必须带 -n/--quiet 且禁止 -i）';
+  const explicit = args.options.filter(({ name }) => name === '-e' || name === '--expression');
+  const scripts = explicit.map(({ value }) => value!);
+  // Some getopt modes stop at the first operand. In that case it can still be the script.
+  if (args.firstOperandAt < (explicit[0]?.position ?? Infinity)) scripts.push(args.operands[0]!);
   for (const script of scripts) {
-    const err = sedExpressionProblem(script);
-    if (err) return err;
+    const problem = sedExpressionProblem(script);
+    if (problem !== null) return problem;
   }
   return null;
 }
 
 function awkProgramProblem(prog: string): string | null {
-  // Strip double-quoted strings and /regex/ literals so comparisons inside strings don't false-positive.
+  // Strip double-quoted strings so text inside a string is not evaluated as an awk command.
   let stripped = '';
   let i = 0;
   while (i < prog.length) {
@@ -437,6 +537,7 @@ function awkProgramProblem(prog: string): string | null {
     stripped += ch;
     i++;
   }
+  if (/@(?:include|load)\b/.test(stripped)) return 'awk forbids loading external code';
   if (/\bsystem\s*\(/.test(stripped)) return 'awk 禁止调用 system()';
   if (/\bgetline\b/.test(stripped)) return 'awk 禁止使用 getline';
   if (/(^|[^|])\|([^|]|$)/.test(stripped)) return 'awk 程序内禁止管道执行';
@@ -444,68 +545,13 @@ function awkProgramProblem(prog: string): string | null {
   return null;
 }
 
-function awkProblem(args: string[]): string | null {
-  const programs: string[] = [];
-  let explicitProgram = false;
-  let endOpts = false;
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]!;
-    if (!endOpts && arg === '--') {
-      endOpts = true;
-      continue;
-    }
-    if (!endOpts && arg.startsWith('--')) {
-      if (arg === '--file' || arg.startsWith('--file=') || arg === '--include' || arg.startsWith('--include=') || arg === '--load' || arg.startsWith('--load=')) {
-        return `awk 禁止 ${arg}`;
-      }
-      if (arg === '--source') {
-        const next = args[++i];
-        if (next === undefined) return 'awk --source 缺少程序参数';
-        programs.push(next);
-        explicitProgram = true;
-        continue;
-      }
-      if (arg.startsWith('--source=')) {
-        programs.push(arg.slice('--source='.length));
-        explicitProgram = true;
-        continue;
-      }
-      if (arg === '--field-separator' || arg === '--assign') {
-        i++;
-        continue;
-      }
-      continue;
-    }
-    if (!endOpts && arg.startsWith('-') && arg.length > 1) {
-      if (arg === '-f' || arg.startsWith('-f') || arg === '-i' || arg.startsWith('-i') || arg === '-l' || arg.startsWith('-l')) {
-        return `awk 禁止 ${arg}`;
-      }
-      if (arg === '-e') {
-        const next = args[++i];
-        if (next === undefined) return 'awk -e 缺少程序参数';
-        programs.push(next);
-        explicitProgram = true;
-        continue;
-      }
-      if (arg.startsWith('-e')) {
-        programs.push(arg.slice(2));
-        explicitProgram = true;
-        continue;
-      }
-      if (arg === '-F' || arg === '-v') {
-        i++;
-        continue;
-      }
-      continue;
-    }
-    if (!explicitProgram) {
-      programs.push(arg);
-      explicitProgram = true;
-    }
-  }
+function awkProblem(args: ReadOptions): string | null {
+  const explicit = args.options.filter(({ name }) => name === '-e' || name === '--source');
+  const programs = explicit.map(({ value }) => value!);
+  if (args.firstOperandAt < (explicit[0]?.position ?? Infinity)) programs.push(args.operands[0]!);
   for (const program of programs) {
-    const err = awkProgramProblem(program);
-    if (err) return err;
+    const problem = awkProgramProblem(program);
+    if (problem !== null) return problem;
   }
   return null;
 }
@@ -560,49 +606,24 @@ function opensslProblem(args: string[]): string | null {
     return null;
   }
   if (sub === 'x509') {
-    const rest = args.slice(1);
-    if (!rest.includes('-noout')) return 'openssl x509 必须带 -noout 只读参数';
-    for (const arg of rest) {
-      if (OPENSSL_X509_FORBIDDEN.has(arg)) return `openssl x509 禁止写/签发参数 ${arg}`;
+    let noOut = false;
+    for (let i = 1; i < args.length; i++) {
+      const arg = args[i]!;
+      if (OPENSSL_X509_FLAGS.has(arg)) {
+        if (arg === '-noout') noOut = true;
+      } else if (OPENSSL_X509_VALUES.has(arg) && i + 1 < args.length) {
+        i++;
+      } else {
+        return `openssl x509 argument ${i}: received ${JSON.stringify(arg)}. Allowed options: ${[...OPENSSL_X509_FLAGS, ...OPENSSL_X509_VALUES].join(', ')}`;
+      }
     }
-    return null;
+    return noOut ? null : 'openssl x509 requires -noout';
   }
   return `openssl 仅允许 version 或 x509 -noout 只读查询（收到 ${sub ?? '空'}）`;
 }
 
-function dateProblem(args: string[]): string | null {
-  let endOpts = false;
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]!;
-    if (!endOpts && arg === '--') {
-      endOpts = true;
-      continue;
-    }
-    if (!endOpts && arg.startsWith('--')) {
-      if (arg === '--set' || arg.startsWith('--set=') || arg === '--file' || arg.startsWith('--file=')) {
-        return `date 禁止修改或读取文件参数 ${arg}`;
-      }
-      if (arg === '--date' || arg === '--reference') {
-        i++;
-        continue;
-      }
-      continue;
-    }
-    if (!endOpts && arg.startsWith('-') && arg.length > 1) {
-      for (let k = 1; k < arg.length; k++) {
-        const f = arg[k]!;
-        if (f === 's' || f === 'f') return `date 禁止修改或读取文件参数 ${arg}`;
-        if (f === 'I') break;
-        if (f === 'd' || f === 'r') {
-          if (k === arg.length - 1) i++;
-          break;
-        }
-      }
-      continue;
-    }
-    if (!arg.startsWith('+')) return 'date 禁止设置系统时间（格式参数必须以 + 开头）';
-  }
-  return null;
+function dateProblem(args: ReadOptions): string | null {
+  return args.operands.every(arg => arg.startsWith('+')) ? null : 'date requires + at the start of every format operand';
 }
 
 function hostnameProblem(args: string[]): string | null {
@@ -612,49 +633,21 @@ function hostnameProblem(args: string[]): string | null {
   return null;
 }
 
-function sortProblem(args: string[]): string | null {
-  for (const arg of args) {
-    if (arg === '--') break;
-    if (arg === '-o' || arg === '--output' || arg.startsWith('--output=') || arg === '--compress-program' || arg.startsWith('--compress-program=')) {
-      return `sort 禁止写文件或外部程序选项 ${arg}`;
-    }
-    if (arg.startsWith('-') && !arg.startsWith('--') && arg.slice(1).includes('o')) {
-      return `sort 禁止写文件选项 ${arg}`;
-    }
+function segmentOptionsProblem(bin: string, args: string[]): string | null {
+  const parsed = readOptions(bin, args);
+  if (typeof parsed === 'string') return parsed;
+  switch (bin) {
+    case 'sed':
+      return sedProblem(parsed);
+    case 'awk':
+      return awkProblem(parsed);
+    case 'date':
+      return dateProblem(parsed);
+    case 'uniq':
+      return parsed.operands.length <= 1 ? null : 'uniq forbids an output file operand';
+    default:
+      return null;
   }
-  return null;
-}
-
-function uniqProblem(args: string[]): string | null {
-  let positional = 0;
-  let endOpts = false;
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]!;
-    if (!endOpts && arg === '--') {
-      endOpts = true;
-      continue;
-    }
-    if (!endOpts && arg.startsWith('-') && arg.length > 1) {
-      if (arg === '-f' || arg === '-s' || arg === '-w' || arg === '--skip-fields' || arg === '--skip-chars' || arg === '--check-chars') {
-        i++;
-      }
-      continue;
-    }
-    positional++;
-    if (positional > 1) return 'uniq 禁止指定输出文件参数';
-  }
-  return null;
-}
-
-function arpProblem(args: string[]): string | null {
-  for (const arg of args) {
-    if (arg === '--') break;
-    if (arg === '--set' || arg === '--delete' || arg === '--file') return `arp 禁止修改选项 ${arg}`;
-    if (arg.startsWith('-') && !arg.startsWith('--') && /[sdf]/.test(arg.slice(1))) {
-      return `arp 禁止修改选项 ${arg}`;
-    }
-  }
-  return null;
 }
 
 function segmentProblem(segment: string[]): string | null {
@@ -662,7 +655,16 @@ function segmentProblem(segment: string[]): string | null {
   if (!bin) return '只读 Linux 命令段缺少可执行程序名';
   if (bin.includes('=')) return `只读 Linux 命令禁止环境变量赋值前缀 ${bin}`;
   if (bin.includes('/')) return `只读 Linux 命令必须使用白名单内的裸命令名（不允许路径 ${bin}）`;
-  if (SIMPLE_READONLY.has(bin)) return null;
+  if (Object.hasOwn(READ_OPTIONS, bin)) return segmentOptionsProblem(bin, args);
+  // These programs have their own grammar. None accepts arbitrary double-dash options.
+  const longFlags = bin === 'hostname' ? [...HOSTNAME_FLAGS].filter(flag => flag.startsWith('--'))
+    : ['curl', 'nghttp', 'h2load'].includes(bin) ? ['--version']
+      : bin === 'find' ? ['--help', '--version'] : [];
+  for (const [i, arg] of args.entries()) {
+    if (arg.startsWith('--') && arg !== '--' && !longFlags.includes(arg)) {
+      return `${bin} argument ${i + 1}: received ${JSON.stringify(arg)}. Allowed long options (full spellings): ${longFlags.join(', ') || 'none'}`;
+    }
+  }
   if (!SPECIAL_READONLY.has(bin)) {
     return `命令 ${bin} 不在只读 Linux 命令白名单中`;
   }
@@ -671,10 +673,6 @@ function segmentProblem(segment: string[]): string | null {
       return ipProblem(args);
     case 'ifconfig':
       return ifconfigProblem(args);
-    case 'sed':
-      return sedProblem(args);
-    case 'awk':
-      return awkProblem(args);
     case 'find':
       return findProblem(args);
     case 'curl':
@@ -687,16 +685,8 @@ function segmentProblem(segment: string[]): string | null {
       return args.length === 1 && args[0] === '--version' ? null : 'h2load 仅允许 --version 只读版本查询';
     case 'openssl':
       return opensslProblem(args);
-    case 'date':
-      return dateProblem(args);
     case 'hostname':
       return hostnameProblem(args);
-    case 'sort':
-      return sortProblem(args);
-    case 'uniq':
-      return uniqProblem(args);
-    case 'arp':
-      return arpProblem(args);
     default:
       return `命令 ${bin} 不在只读 Linux 命令白名单中`;
   }
@@ -704,7 +694,7 @@ function segmentProblem(segment: string[]): string | null {
 
 /**
  * Deterministic read-only Linux shell validator shared by `device_readonly_shell` plan checks and `tools/host-read.ts`.
- * Returns null when the command is an allowed single-line balanced read-only command/pipeline, or a Chinese refusal reason.
+ * Returns null when the command is an allowed single-line balanced read-only command/pipeline, or a refusal reason.
  */
 export function readonlyLinuxProblem(cmd: string): string | null {
   if (typeof cmd !== 'string') return '只读 Linux 命令必须是字符串';

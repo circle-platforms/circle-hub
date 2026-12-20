@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "template-gap",
-  "version": "1.2.27",
+  "version": "1.2.28",
   "kind": "workflow",
   "title": "模板缺口检查",
   "description": "文档级核验模板 v3 全部 24 类，并从锁定构建的用例索引核验每个已解析命令的 9 类覆盖；缺输入写明补齐动作、对象和期限",
@@ -13,8 +13,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "8b33437bd814d855bb0f588ca9acc07fb2909ccc43ed35d3cf041476b62858bb",
-      "size": 9055
+      "sha256": "106ee9d71c8fe3b069ec4734798c39c0d353384130aa3583b8df113cef3de41f",
+      "size": 5414
     },
     {
       "path": "checks.json",

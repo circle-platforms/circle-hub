@@ -68,6 +68,7 @@ export interface RunsEngineDeps {
   /** What devices behind leases showed (decision 112): the newest observation of each probed seat, and a look at booked devices. */
   observations?: {
     latest(): Promise<DeviceObservation[]>;
+    observeLateBooking?(user: Principal, booking: import('../../../contracts/src/run.ts').RunRecord): Promise<DeviceObservation[] | null>;
     observe(user: Principal, run: string, targets: ReadonlyArray<{ inventory: string; device: string; label: string }>): Promise<{ observed: DeviceObservation[]; missing: string | null }>;
     ask?(user: Principal, run: string, targets: ReadonlyArray<DeviceHelpTarget>): Promise<DeviceHelpResult[]>;
     read?(user: Principal, run: string, targets: ReadonlyArray<DeviceReadTarget>): Promise<DeviceReadResult[]>;

@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "test-bed",
-  "version": "1.4.7",
+  "version": "1.5.1",
   "kind": "workflow",
   "title": "测试环境",
   "description": "读管理员发布的测试环境清单（命名文档），按需求搜索测试环境（空闲状态、构建一致性、缺什么）、算环境事实（监听候选、盲地址、后端候选、空闲地址数）、预订测试环境（租约键 bed/<测试环境>/<设备>，可带地址分配，没有时长限额，由运行持有到释放）；只含事实要求，开始运行时由 Hub 直接算出结果",
@@ -78,23 +78,23 @@
     },
     {
       "path": "functions/conclude.ts",
-      "sha256": "b72055f86206a70d4304ec5c0e3d7e5febba0c107151dbd41faa4178f3938a55",
-      "size": 29530
+      "sha256": "a1d336ea91eb3f6973e025c0a384b451232a1c59b42ef152e07012ba60f9b870",
+      "size": 30202
     },
     {
       "path": "functions/facts.ts",
-      "sha256": "493683a3234e37707e4384d1478502a1813b7ce53df0d5c637bb234bf3ededc2",
-      "size": 7373
+      "sha256": "e01ca491451602bfd4fc1bab69af95cd6b2059930de8fe77470bef458bedbbb6",
+      "size": 7391
     },
     {
       "path": "functions/manifest.ts",
-      "sha256": "3ea88588c0cd35745d81358aae80004664976f028d5f007296f91c1dcd802768",
-      "size": 23981
+      "sha256": "98398ca55caefddd3d2db61b0bfac9784b7ddbc7b0aabd62efd0fbf778b4f8e5",
+      "size": 26517
     },
     {
       "path": "functions/match.ts",
-      "sha256": "b956fee280e7976b08fef15a16f6f6097c5d677e5c09c7569e67261bfbee821d",
-      "size": 11527
+      "sha256": "a82cdabe7967c4430b83e26543743b156bf4457382591482e1bdd2b58d7cdd48",
+      "size": 12058
     },
     {
       "path": "functions/ownership.ts",
@@ -238,8 +238,8 @@
     },
     {
       "path": "workflow.json",
-      "sha256": "802369d489085b14d5bf4d2b005d3123742db4d2a234456e9d7d306f9174db0a",
-      "size": 5551
+      "sha256": "d83341b55104c97632b3e002ba2b1168c5823a74c6c89a1b868bc65f6d5c7d45",
+      "size": 5641
     }
   ]
 }

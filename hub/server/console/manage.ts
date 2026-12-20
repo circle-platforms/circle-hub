@@ -695,7 +695,7 @@ function withoutPaths(run: CommandRun, ...paths: string[]): CommandRun {
   return { ...run, stdout: run.stdout.map(hide), stderr: run.stderr.map(hide) };
 }
 
-// ---------------------------------------------------------------- 发布任务包: check, then publish
+// ---------------------------------------------------------------- publish a pack: check, then publish
 
 /** The steps of 发布任务包 that are not one plain command: check an upload, publish a stage, discard one. */
 export const PACK_STEPS = ['pack-stage', 'pack-publish', 'pack-discard'] as const;

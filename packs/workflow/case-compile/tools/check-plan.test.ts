@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fidelityBrief } from '../functions/fidelity.ts';
-import { main } from './check-plan.ts';
+import { main, priorRejectionsBeside } from './check-plan.ts';
 
 async function runCli(argv: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   const out: string[] = [];
@@ -163,7 +163,7 @@ test('skipped plans pass while broken UTF-8, invalid JSON, bad placeholders, and
     assert.equal(handlingRes.code, 1);
     const handlingOut = JSON.parse(handlingRes.stdout);
     assert.equal(handlingOut.ok, false);
-    assert.ok(handlingOut.problems.some((p: { pointer: string; message: string }) => p.pointer === '/handling' && p.message.includes('handled 或 skipped')));
+    assert.ok(handlingOut.problems.some((p: { pointer: string; message: string }) => p.pointer === '/handling' && p.message.includes('handled or skipped')));
     assert.match(handlingRes.stderr, /^参数无效：/);
 
     const badSlots = join(dir, 'bad-slots.json');
@@ -251,6 +251,9 @@ test('verdict mode checks .verdict.json standalone and against --brief for fidel
     assert.equal(standaloneOk.code, 0, standaloneOk.stderr);
     const pairedOk = await runCli(['--file', okVerdictPath, '--brief', briefPath]);
     assert.equal(pairedOk.code, 0, pairedOk.stderr);
+    await writeFile(briefPath, JSON.stringify({ ...brief, intent: '替换后的标题' }));
+    assert.notEqual((await runCli(['--file', okVerdictPath, '--brief', briefPath])).code, 0);
+    await writeFile(briefPath, JSON.stringify(brief));
 
     const extraPath = join(dir, 'extra.verdict.json');
     await writeFile(extraPath, JSON.stringify({ ...validVerdict, extra: true }));
@@ -384,7 +387,7 @@ test('plan checks disclose missing frozen run and share Hub method refusal with 
   const plan=flatPlan();const file=join(dir,'plan.json'),runFile=join(dir,'run.json');
   await writeFile(file,JSON.stringify(plan));
   const syntax=await runCli(['--file',file]);
-  const syntaxResult=JSON.parse(syntax.stdout);assert.equal(syntaxResult.ok,false);assert.equal(syntaxResult.structure_ok,true);assert.equal(syntaxResult.authority_checked,false);assert.match(syntaxResult.disclosure,/冻结/);assert.match(syntax.stderr,/本地检查未通过/);assert.doesNotMatch(syntax.stderr,/结构检查未通过/);
+  const syntaxResult=JSON.parse(syntax.stdout);assert.equal(syntaxResult.ok,false);assert.equal(syntaxResult.structure_ok,true);assert.equal(syntaxResult.authority_checked,false);assert.match(syntaxResult.disclosure,/frozen run/);assert.match(syntax.stderr,/failed local checks/);assert.doesNotMatch(syntax.stderr,/failed structure checks/);
   const {caseGroup,frozenRun,writeSources}=await import('../testing/frozen-run.ts');
   const cg=caseGroup();
   await writeFile(runFile,JSON.stringify(frozenRun({groups:[cg.group],sources:cg.sources,items:[{id:plan.item}]})));
@@ -397,8 +400,8 @@ test('plan checks disclose missing frozen run and share Hub method refusal with 
   assert.ok(refused.stderr.startsWith(`参数无效：--run ${runFile} 不是普通目录。`),refused.stderr);
   assert.ok(refused.stderr.trimEnd().endsWith("合法写法：--run '<运行目录>'（放 run.json 的目录，不是 run.json 文件）。"),refused.stderr);
   assert.equal(refused.stderr.trim().split('\n').length,1);
-  assert.match(syntaxResult.disclosure,/--run <本次运行下载的运行目录>/);
-  assert.ok(syntaxResult.problems.some((p:any)=>p.code==='missing_input'&&p.message.includes('--run <本次运行下载的运行目录>')),JSON.stringify(syntaxResult.problems));
+  assert.match(syntaxResult.disclosure,/--run <downloaded run dir>/);
+  assert.ok(syntaxResult.problems.some((p:any)=>p.code==='missing_input'&&p.message.includes('--run <downloaded run dir>')),JSON.stringify(syntaxResult.problems));
   assert.doesNotMatch(JSON.stringify(syntaxResult),/run\.json>/);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
@@ -423,13 +426,13 @@ test('CLI checks declared inverse before runner clear using only the matching do
   await writeFile(nodesFile,[head,...nodes].map(row=>JSON.stringify(row)).join('\n')+'\n');
   const missing=await runCli(['--file',file,'--run',dir]);assert.equal(missing.code,1,missing.stderr);const report=JSON.parse(missing.stdout);assert.equal(report.cleanup_checked,true);assert.ok(report.problems.some((p:any)=>p.code==='case-compile.method_forbidden'&&p.message.includes('demo switch off')));
   const cleaned=fixture(['demo switch on',cleanup('demo switch off')]);plan.slots.plan[0].data=withExpect(cleaned.subject.data);await writeFile(file,JSON.stringify(plan));const good=await runCli(['--file',file,'--run',dir]);assert.equal(good.code,0,good.stderr);assert.equal(JSON.parse(good.stdout).cleanup_checked,true);
-  await writeFile(nodesFile,[{...head,root:'f'.repeat(64)},...nodes].map(row=>JSON.stringify(row)).join('\n'));const wrongRoot=await runCli(['--file',file,'--run',dir]);assert.equal(wrongRoot.code,1);assert.match(wrongRoot.stderr,/冻结运行/);
+  await writeFile(nodesFile,[{...head,root:'f'.repeat(64)},...nodes].map(row=>JSON.stringify(row)).join('\n'));const wrongRoot=await runCli(['--file',file,'--run',dir]);assert.equal(wrongRoot.code,1);assert.match(wrongRoot.stderr,/frozen run/);
   await rm(nodesFile);const absent=await runCli(['--file',file,'--run',dir]);assert.equal(absent.code,1);assert.equal(JSON.parse(absent.stdout).cleanup_checked,false);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
 
-const RUN_FIRST = '先提供正确的 --run 冻结输入，再';
-const PLAN_NEXT = '按 problems 的位置与允许集合修改计划；结构问题对照 slots.schema.json，不改冻结配置绕过';
+const RUN_FIRST = 'Provide valid frozen --run inputs first; ';
+const PLAN_NEXT = 'Fix the plan at the pointers and allowed values in problems (see slots.schema.json for structure issues) without editing frozen inputs';
 const endsWithNext = (stderr: string, next: string): boolean => /。位置：[^\n]*。\n$/.test(stderr) && stderr.includes(`。${next}。位置：`);
 test('the next step on stderr names --run only for a problem that is about the frozen run', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'plan-next-step-'));
@@ -460,7 +463,7 @@ test('the next step on stderr names --run only for a problem that is about the f
     const planProblems = JSON.parse(planOnly.stdout).problems as Array<{ pointer: string }>;
     assert.ok(planProblems.length > 0 && planProblems.every((p) => p.pointer !== '/run' && !p.pointer.startsWith('/run/')), JSON.stringify(planProblems));
     assert.ok(endsWithNext(planOnly.stderr, PLAN_NEXT), planOnly.stderr);
-    assert.ok(!planOnly.stderr.includes('先提供正确的 --run'), planOnly.stderr);
+    assert.ok(!planOnly.stderr.includes('Provide valid frozen --run'), planOnly.stderr);
 
     const broken = structuredClone(plan); broken.slots.plan[0].data.extra_field = 1;
     const brokenFile = join(dir, 'broken.json'); await writeFile(brokenFile, JSON.stringify(broken));
@@ -468,7 +471,7 @@ test('the next step on stderr names --run only for a problem that is about the f
     assert.equal(structure.code, 1);
     assert.deepEqual(JSON.parse(structure.stdout).problems.map((p: { pointer: string }) => p.pointer), ['/extra_field']);
     assert.ok(endsWithNext(structure.stderr, PLAN_NEXT), structure.stderr);
-    assert.ok(!structure.stderr.includes('先提供正确的 --run'), structure.stderr);
+    assert.ok(!structure.stderr.includes('Provide valid frozen --run'), structure.stderr);
 
     const other = structuredClone(plan); other.item = 'synthetic-other-item';
     const otherFile = join(dir, 'other.json'); await writeFile(otherFile, JSON.stringify(other));
@@ -476,7 +479,7 @@ test('the next step on stderr names --run only for a problem that is about the f
     assert.equal(wrongItem.code, 1);
     assert.ok(JSON.parse(wrongItem.stdout).problems.some((p: { pointer: string }) => p.pointer === '/item'), wrongItem.stdout);
     assert.ok(endsWithNext(wrongItem.stderr, PLAN_NEXT), wrongItem.stderr);
-    assert.ok(!wrongItem.stderr.includes('先提供正确的 --run'), wrongItem.stderr);
+    assert.ok(!wrongItem.stderr.includes('Provide valid frozen --run'), wrongItem.stderr);
 
     const noRun = await runCli(['--file', file]);
     assert.equal(noRun.code, 1);
@@ -528,7 +531,7 @@ test('names of a fixed length that share their fixed parts and differ in length 
 
     const two = await checked([`demo pool add ${a} 1`, `demo pool add ${b} 1`, cleanup(`no demo pool add ${b}`), cleanup(`no demo pool add ${a}`)]);
     assert.deepEqual([two.code, two.report.ok, two.report.problems], [0, true, []], 'it is advice, not a refusal');
-    assert.deepEqual(two.report.advice, ['固定部分相同的定长名字有 2 种长度：64 字符（{{name:64|pool_}}）用在 /slots/plan/0/data/steps/0/args/0、/slots/plan/0/data/steps/3/args/0；70 字符（{{name:70|pool_}}）用在 /slots/plan/0/data/steps/1/args/0、/slots/plan/0/data/steps/2/args/0；本意是同一个名字就用同一个定长占位；本意不同就保留']);
+    assert.deepEqual(two.report.advice, ['Fixed-length names with identical fixed parts appear in 2 lengths: 64 chars ({{name:64|pool_}}) at /slots/plan/0/data/steps/0/args/0, /slots/plan/0/data/steps/3/args/0; 70 chars ({{name:70|pool_}}) at /slots/plan/0/data/steps/1/args/0, /slots/plan/0/data/steps/2/args/0. Use one placeholder if they name the same object, or keep them distinct if intentional.']);
 
     const other = await checked([`demo pool add ${a} 1`, `demo pool add ${c} 1`, cleanup(`no demo pool add ${c}`), cleanup(`no demo pool add ${a}`)]);
     assert.deepEqual([other.code, other.report.ok, other.report.advice], [0, true, undefined], 'names with other fixed parts are other names');
@@ -541,7 +544,7 @@ test('names of a fixed length that share their fixed parts and differ in length 
     const unrunSame = await runCli(['--file', same]);
     assert.deepEqual([unrun.code, JSON.parse(unrun.stdout).ok, JSON.parse(unrun.stdout).problems], [unrunSame.code, JSON.parse(unrunSame.stdout).ok, JSON.parse(unrunSame.stdout).problems], 'the same verdict with or without the advice');
     assert.equal(JSON.parse(unrunSame.stdout).advice, undefined);
-    assert.deepEqual(JSON.parse(unrun.stdout).advice, ['固定部分相同的定长名字有 2 种长度：64 字符（{{name:64|p_}}）用在 /slots/plan/0/data/steps/0/args/0；70 字符（{{name:70|p_}}）用在 /slots/plan/0/data/steps/0/args/1；本意是同一个名字就用同一个定长占位；本意不同就保留']);
+    assert.deepEqual(JSON.parse(unrun.stdout).advice, ['Fixed-length names with identical fixed parts appear in 2 lengths: 64 chars ({{name:64|p_}}) at /slots/plan/0/data/steps/0/args/0; 70 chars ({{name:70|p_}}) at /slots/plan/0/data/steps/0/args/1. Use one placeholder if they name the same object, or keep them distinct if intentional.']);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -551,7 +554,7 @@ test('the advice of check-plan names both lengths of the shape of a real run, wi
     const file = join(dir, 'plan.json');
     await writeFile(file, JSON.stringify(flatPlan('doc:s', ['show {{domain:200|pfx|sfx}}', 'show x1.{{domain:200|pfx|sfx}}', 'show x1.{{domain:204|pfx|sfx}}'])));
     const report = JSON.parse((await runCli(['--file', file])).stdout);
-    assert.deepEqual(report.advice, ['固定部分相同的定长名字有 2 种长度：200 字符（{{domain:200|pfx|sfx}}）用在 /slots/plan/0/data/steps/0/args/0、/slots/plan/0/data/steps/0/args/1；204 字符（{{domain:204|pfx|sfx}}）用在 /slots/plan/0/data/steps/0/args/2；本意是同一个名字就用同一个定长占位；本意不同就保留']);
+    assert.deepEqual(report.advice, ['Fixed-length names with identical fixed parts appear in 2 lengths: 200 chars ({{domain:200|pfx|sfx}}) at /slots/plan/0/data/steps/0/args/0, /slots/plan/0/data/steps/0/args/1; 204 chars ({{domain:204|pfx|sfx}}) at /slots/plan/0/data/steps/0/args/2. Use one placeholder if they name the same object, or keep them distinct if intentional.']);
     const plain = join(dir, 'plain.json');
     await writeFile(plain, JSON.stringify(flatPlan('doc:t', ['show {{domain:200|pfx|sfx}}', 'show x1.{{domain:200|pfx|sfx}}'])));
     assert.equal(JSON.parse((await runCli(['--file', plain])).stdout).advice, undefined, 'the same name behind other characters is the same name');
@@ -649,5 +652,106 @@ test('plan-ir@1 lowers via check-plan --run, leaves source IR intact on disk, an
       assert.equal(res.code, 1);
       assert.equal(JSON.parse(res.stdout).ok, false);
     }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('check-plan enforces prior_rejections from beside pipeline.json, invalidates cache, allows changed setup, and respects target_side attribution', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'cc-check-repeat-'));
+  try {
+    const { extractPriorDeviceRejections } = await import('../functions/rework-history.ts');
+    const planFile = join(dir, 'cases', '03', 'plan', '03.json');
+    const { runDir, planObj, QUOTE } = await setupFrozenPlanDir(dir, planFile);
+
+    // 1. Clean first check passes and populates check-plan-cache.json
+    const first = await runCli(['--file', planFile, '--run', runDir]);
+    assert.equal(first.code, 0, first.stderr + first.stdout);
+    assert.equal(JSON.parse(first.stdout).ok, true);
+
+    // 2. Write pipeline.json recording round-1 execution_refused on 'widget health interval 60'
+    const returnsIndex = {
+      schema: 'device-returns@1',
+      jobs: [{
+        job: 'c'.repeat(64),
+        outcome: 'effective',
+        rows: [{
+          item: 'auto-03',
+          verdict: 'fail',
+          syntax_rejected: [],
+          execution_refused: [{ session: 'dut0.txt', prompt: 'dut0(config)#', command: 'widget health interval 60', reply: ['Prerequisite not configured', 'Failed to execute the command'] }],
+        }],
+      }],
+    };
+    const priorRejections = extractPriorDeviceRejections({
+      returnsIndex,
+      caseIds: new Set(['auto-03', 'doc:c']),
+      priorPlanRaw: planObj,
+      round: 1,
+    });
+    assert.equal(priorRejections.length, 1);
+    const pipelinePath = join(dir, 'pipeline.json');
+    const writePipeline = (attribution: string) => writeFile(pipelinePath, JSON.stringify({
+      schema: 'compile-pipeline@1',
+      width: 1,
+      max_attempts: 5,
+      model: 'synthetic-model',
+      recompose_run: 'run_r',
+      plan_run: 'run_p',
+      recompose_dir: 'recompose-run',
+      plan_dir: 'run',
+      records_dir: 'records',
+      cases: [{
+        k: '03',
+        autoid: 'auto-03',
+        title: '合成用例',
+        recompose: { index: '03', item: 'n/03' },
+        plan: { index: '03', item: 'doc:c' },
+        stage: 'writing',
+        attempts: { recompose: 1, write: 1 },
+        prior: [{ plans: 'rework-2/prior-plans', returns: 'returns-1', attribution }],
+        prior_rejections: priorRejections,
+      }],
+    }));
+    await writePipeline('producer_error');
+
+    // Same plan file now MUST bypass/invalidate previous cache entry and fail with repeated_device_rejection
+    const rejected = await runCli(['--file', planFile, '--run', runDir]);
+    assert.equal(rejected.code, 1, rejected.stdout);
+    const rejOut = JSON.parse(rejected.stdout);
+    assert.equal(rejOut.ok, false);
+    assert.ok(rejOut.problems.some((p: { code?: string; message: string }) => p.code === 'repeated_device_rejection' && p.message.includes('widget health interval 60') && p.message.includes('widget-seat.configure')));
+
+    // 3. Reordering a setup step BEFORE the refused command changes preceding setup -> allowed!
+    const reordered = structuredClone(planObj);
+    const origSteps = reordered.slots.plan[0]!.data.steps;
+    reordered.slots.plan[0]!.data.steps = [origSteps[1]!, origSteps[0]!, origSteps[2]!];
+    reordered.slots.plan[0]!.data.expects = [{ text: QUOTE.text, quote: { ...QUOTE }, after: 2 }];
+    await writeFile(planFile, JSON.stringify(reordered));
+    const allowedReordered = await runCli(['--file', planFile, '--run', runDir]);
+    assert.equal(allowedReordered.code, 0, allowedReordered.stderr + allowedReordered.stdout);
+    assert.equal(JSON.parse(allowedReordered.stdout).ok, true);
+
+    // 4. Restore unchanged plan, switch attribution to 'target_side' (Decision 218) -> allowed & cache invalidated
+    await writeFile(planFile, JSON.stringify(planObj));
+    await writePipeline('target_side');
+    const allowedTargetSide = await runCli(['--file', planFile, '--run', runDir]);
+    assert.equal(allowedTargetSide.code, 0, allowedTargetSide.stderr + allowedTargetSide.stdout);
+    assert.equal(JSON.parse(allowedTargetSide.stdout).ok, true);
+
+    // Scope writers use global case directories. Read the state of the scope that owns the frozen run, and recover
+    // a rejection from the same round's files if the earlier checkpoint did not have the sent_through field.
+    await writePipeline('producer_error');
+    const priorState = JSON.parse(await readFile(pipelinePath, 'utf8'));
+    const scope = join(dir, 'compile-scopes', '2'), laterRun = join(scope, 'rework-2', 'plan-run');
+    await mkdir(laterRun, { recursive: true });
+    await writeFile(join(scope, 'pipeline.json'), JSON.stringify(priorState));
+    await writePipeline('target_side');
+    assert.deepEqual(await priorRejectionsBeside(planFile, 'doc:c', laterRun), priorRejections);
+    for (const row of priorState.cases[0].prior_rejections) delete row.sent_through;
+    await writeFile(join(scope, 'pipeline.json'), JSON.stringify(priorState));
+    await mkdir(join(dir, 'rework-2', 'prior-plans'), { recursive: true });
+    await mkdir(join(dir, 'returns-1'), { recursive: true });
+    await writeFile(join(dir, 'rework-2', 'prior-plans', '03.json'), JSON.stringify(planObj));
+    await writeFile(join(dir, 'returns-1', 'index.json'), JSON.stringify(returnsIndex));
+    assert.deepEqual(await priorRejectionsBeside(planFile, 'doc:c', laterRun), priorRejections);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

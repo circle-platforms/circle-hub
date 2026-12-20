@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
+import { addressCandidates, compareBooking } from './bed-readings.ts';
+import { inventoryDocumentOf } from './inventory-document.ts';
 import {
   AUTO_FIX_REGISTRY,
   ENV_PRECHECK_SCHEMA,
@@ -12,6 +14,7 @@ import {
   assertAutoFixBindings,
   executeResidualCleanupWithRecheck,
   formatAutomationPrecheckReport,
+  verifiedBedChecks,
   residualReadUnknown,
   runAutoFixStep,
   runAutomationPrecheck,
@@ -21,6 +24,38 @@ import { AutomationPlatformStore, type PrecheckProbeInput } from './store.ts';
 import type { AutomationBedInventory, CallerIdentity, PrecheckFinding, StoredBedRecord } from './types.ts';
 
 const OWNER: CallerIdentity = { user_id: 'usr_owner', display_name: '成员甲', teams: ['tm_net'], is_admin: false };
+
+test('A blocked bed retains only independently observed successes and references, without an invented clean table', async () => {
+  const inventory = 'src:'+'1'.repeat(64), response = 'src:'+'2'.repeat(64), scan = 'src:'+'3'.repeat(64);
+  const read = {
+    services:new Map(), managed:true, inventory:{booked:inventory,registered:inventory},
+    references:{response, residuals:[{seat:'lb0',references:[scan,scan]}]},
+    probe:{free_ip_pool:['192.0.2.34'], executor_rules_match:true,
+      expected_rules_identity_sha256:'a'.repeat(64), observed_rules_identity_sha256:'a'.repeat(64),
+      residual_observations:async()=>[{device:'lb0',foreign_items:[]}]},
+  };
+  const report = await runAutomationPrecheck({bed_id:'sandbox',layer:'pre_dispatch_bed_6',bed_probe:read.probe});
+  assert.equal(report.ready,false);
+  const verified = verifiedBedChecks(read,report);
+  assert.deepEqual(verified.map(row=>row.references),[[inventory],[scan],[inventory,response],[response]]);
+  const shown = formatAutomationPrecheckReport(report,[],verified);
+  for(const row of verified) {
+    assert.ok(shown.includes(row.title_zh));
+    assert.ok(!shown.includes(row.key));
+  }
+  assert.deepEqual(verifiedBedChecks(null,report),[]);
+  assert.deepEqual(verifiedBedChecks({...read,managed:false},report),[]);
+  assert.deepEqual(verifiedBedChecks({...read,inventory:{booked:inventory,registered:response}},report),[]);
+  const untrusted = verifiedBedChecks({...read,probe:{}},report);
+  assert.deepEqual(untrusted,[]);
+  const noEvidence = verifiedBedChecks({...read,references:undefined},report);
+  assert.deepEqual(noEvidence.map(row=>row.key),['bed_free_ips']);
+  const dirty = await runAutomationPrecheck({bed_id:'sandbox',layer:'pre_dispatch_bed_6',
+    bed_probe:{...read.probe,residual_observations:async()=>[{device:'lb0',foreign_items:[scan]}]}});
+  assert.equal(verifiedBedChecks(read,dirty).some(row=>row.key==='bed_residual_scan'),false);
+  const mismatch = verifiedBedChecks({...read,probe:{...read.probe,executor_rules_match:false,observed_rules_identity_sha256:'f'.repeat(64)}},report);
+  assert.deepEqual(mismatch.map(row=>row.key),['bed_free_ips','bed_residual_scan']);
+});
 
 /** What the knowledge side says of its ten items of the list when it has checked them and they are in order: it hands them in with the call. */
 const KNOWLEDGE_CHECKED: PrecheckFinding[] = KNOWLEDGE_SIDE_ITEMS.map((key) => ({
@@ -41,6 +76,26 @@ const FOUR_READINGS = {
   observed_rules_identity_sha256: 'a'.repeat(64),
 } as const;
 const FOUR_KEYS = ['bed_device_build', 'bed_executor_rules_match', 'bed_free_ips', 'bed_rules_identity'];
+
+test('A service revision cannot silently replace the inventory frozen by the booking', () => {
+  const digest = 'a'.repeat(64), next = 'b'.repeat(64);
+  const row = { slot:'inventory', external:'doc:doc:manifest@'+digest, reference:'src:'+digest };
+  assert.deepEqual(compareBooking([row],next), {booked:'src:'+digest,registered:'src:'+next});
+  assert.equal(compareBooking([{...row, reference:'src:'+next}],next),undefined);
+  assert.equal(compareBooking([row,row],digest),undefined);
+  assert.equal(compareBooking([{...row,slot:'profile'}],digest),undefined);
+});
+
+test('Hosted address candidates exclude reservations, every device and current leases only on this bed', () => {
+  const doc = inventoryDocumentOf(makeBed());
+  assert.ok(doc.ok);
+  const leases = [{key:'bed/bed-precheck-1/ip/192.0.2.11'}, {key:'bed/other/ip/192.0.2.65'}];
+  assert.deepEqual(addressCandidates(doc, ['lb0'], leases), ['192.0.2.12', '192.0.2.66']);
+  assert.equal(addressCandidates(doc, [], leases), undefined);
+  assert.equal(addressCandidates(doc, ['lb0'], [{key:'bed/bed-precheck-1/ip/broken'}]), undefined);
+  const held = Array.from({length: 126}, (_,i) => ({key:'bed/bed-precheck-1/ip/192.0.2.'+(i+1)}));
+  assert.deepEqual(addressCandidates(doc, ['lb0'], held), []);
+});
 
 function makeBed(overrides: Partial<AutomationBedInventory> = {}): AutomationBedInventory {
   return {
@@ -889,6 +944,47 @@ describe('automation-platform bed/precheck and bed/clean: unknown when unread, a
 // ---------------------------------------------------------------------------------------------------------------- an item is fine only on a reading
 
 describe('automation-platform: an item is fine only on a reading, and the whole list is accounted for (rule 9; S11-1)', () => {
+  test('unobserved health blocks readiness without reporting a confirmed device fault', async () => {
+    const { bed } = storeWithBed();
+    const target = bed.inventory.devices[0]!;
+    const run = () => runAutomationPrecheck({ bed_id: bed.inventory.bed_id, bed, layer: 'pre_dispatch_bed_6', bed_probe: FOUR_READINGS, check_residuals: async () => [] });
+    target.health = 'unknown';
+    const unknown = await run();
+    assert.equal(unknown.ready, false);
+    assert.deepEqual(unknown.findings.filter(f => f.unknown_from_checker_error).map(f => [f.key, f.device]), [['device_health', target.name]]);
+    for (const health of ['degraded', 'unreachable'] as const) {
+      target.health = health;
+      const fault = await run();
+      assert.equal(fault.ready, false);
+      const finding = fault.findings.find(f => f.key === 'device_health' && f.device === target.name);
+      assert.equal(finding?.severity, '严重问题');
+      assert.ok(!finding?.unknown_from_checker_error);
+    }
+    target.health = 'healthy';
+    assert.equal((await run()).ready, true);
+  });
+
+  test('an absent installed build stays unknown while a known mismatch still blocks dispatch', async () => {
+    const { bed } = storeWithBed();
+    const target = bed.inventory.devices[0]!;
+    const run = () => runAutomationPrecheck({ bed_id: bed.inventory.bed_id, bed, layer: 'pre_dispatch_bed_6', bed_probe: FOUR_READINGS, check_residuals: async () => [] });
+    for (const value of [undefined, '', ' ']) {
+      if (value === undefined) delete target.installed_build;
+      else target.installed_build = value;
+      const unknown = await run();
+      assert.equal(unknown.ready, false);
+      assert.deepEqual(unknown.findings.filter(f => f.unknown_from_checker_error).map(f => [f.key, f.device]), [['bed_device_build', target.name]]);
+    }
+    target.installed_build = 'Rel_SYN_OLD';
+    const mismatch = await run();
+    assert.equal(mismatch.ready, false);
+    const finding = mismatch.findings.find(f => f.key === 'bed_device_build' && f.device === target.name);
+    assert.equal(finding?.severity, '严重问题');
+    assert.ok(!finding?.unknown_from_checker_error);
+    target.installed_build = FOUR_READINGS.target_build;
+    assert.equal((await run()).ready, true);
+  });
+
   test('layer 2: the four items that are set against a reading are unknown when the call carries nothing to compare, each by name with what is missing and the next step that can be carried out; the interface addresses are read from the registration', async () => {
     const { bed } = storeWithBed();
     const report = await runAutomationPrecheck({ bed_id: 'bed-precheck-1', bed, layer: 'pre_dispatch_bed_6', check_residuals: async () => [] });
@@ -913,6 +1009,20 @@ describe('automation-platform: an item is fine only on a reading, and the whole 
     assert.equal(control.ready, true);
     assert.deepEqual(control.findings.filter((f) => f.unknown_from_checker_error), []);
     assert.deepEqual(control.findings.filter((f) => FOUR_KEYS.includes(f.key)).map((f) => f.severity), ['正常', '正常', '正常', '正常']);
+  });
+
+  test('a missing target build is unknown even when another device matches', async () => {
+    const { bed } = storeWithBed();
+    const target = bed.inventory.devices.find(d => d.dispatch_target)!;
+    const devices = [target, { ...target, name: 'lb1', installed_build: undefined, management_ip: '192.0.2.22', interfaces: ['192.0.2.22/26'] }];
+    const report = await runAutomationPrecheck({
+      bed_id: bed.inventory.bed_id, bed: { ...bed, inventory: { ...bed.inventory, devices } },
+      layer: 'pre_dispatch_bed_6', bed_probe: FOUR_READINGS, check_residuals: async () => [],
+    });
+    const builds = report.findings.filter(f => f.key === 'bed_device_build');
+    assert.equal(report.ready, false);
+    assert.deepEqual(builds.map(f => [f.device, f.severity, f.unknown_from_checker_error === true]),
+      [[target.name, '正常', false], ['lb1', '严重问题', true]]);
   });
 
   test('layer 2: each of the four is read for itself: with one reading given, that item is read and the other three stay unknown', async () => {
@@ -948,6 +1058,40 @@ describe('automation-platform: an item is fine only on a reading, and the whole 
       ['bed_rules_identity', '严重问题'],
     ]);
     assert.equal(report.ready, false);
+  });
+
+  test('layer 2: a problem reading of a named service states the reading and carries no next step, and the report lists each finding up to its step or else up to its evidence', async () => {
+    const reference = 'src:' + 'a'.repeat(64);
+    const store = new AutomationPlatformStore();
+    store.register(OWNER, {
+      inventory: makeBed({
+        services: [
+          { name: 'input', application: 'file', proto: 'local', host: 'lb0', ip: '192.0.2.20', port: 0, file: { path: '/sample.txt', bytes: 320, sha256: 'b'.repeat(64) } },
+          { name: 'peer', application: 'telnet', proto: 'tcp', host: 'client0', ip: '192.0.2.10', port: 1024 },
+        ],
+      }),
+      rules_identity_sha256: 'a'.repeat(64),
+    });
+    const report = await runAutomationPrecheck({
+      bed_id: 'bed-precheck-1',
+      bed: store.getRaw('bed-precheck-1')!,
+      layer: 'pre_dispatch_bed_6',
+      bed_probe: {
+        target_build: 'Rel_SYN_9_9', free_ip_pool: [], executor_rules_match: false, observed_rules_identity_sha256: 'b'.repeat(64),
+        // The device refuses the protocol of the local file, and the network service does not answer.
+        read_service: async (service) => service.proto === 'local' ? { ok: false, available: false, rejectedProtocols: ['file'], reference } : { available: false, reference },
+      },
+      check_residuals: async () => [],
+    });
+    const problems = report.findings.filter((f) => f.severity === '严重问题');
+    assert.deepEqual(problems.filter((f) => f.next_action === '').map((f) => f.key), ['bed_service', 'bed_service']);
+    assert.ok(problems.some((f) => f.next_action !== ''), 'the other problems of the same report carry a step');
+    const lines = formatAutomationPrecheckReport(report).split('\n');
+    for (const finding of problems) {
+      const line = lines.find((one) => one.includes(finding.evidence));
+      assert.ok(line !== undefined, finding.key);
+      assert.ok(line.endsWith(finding.next_action === '' ? finding.evidence + '。' : finding.next_action), finding.key + ': ' + line);
+    }
   });
 
   test('layer 2: the identity the gateway shows has nothing to be set against when neither the registration nor the call carries the one that is needed: unknown, with what is missing', async () => {

@@ -4,19 +4,14 @@ import { lstat, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isRecord, failCall } from './text.ts';
 import { RUN_ID, sha256 } from './generated/skills/run-tools/hub-client/index.ts';
-import { fetchBytesRetrying, getRetrying, downloadRetryControl, readSubmittedFileBytes, KNOWLEDGE_MAX_BYTES, KNOWLEDGE_TIMEOUT_MS, MAX_BYTES, type RetryControl } from './hub-retry.ts';
+import { getRetrying, downloadRetryControl, readSubmittedFileBytes, MAX_BYTES, type RetryControl } from './hub-retry.ts';
+import { RUN_EXPORT_MAX_BYTES, fetchExportBytes } from './export-bytes.ts';
 import { assertEmptySourceOutput, sourceMaterialNames, type SourceMaterial } from './source-materials.ts';
 
 const SLOTS = ['contract', 'profile', 'inventory'] as const;
-/**
- * What the whole export of a run may weigh: its record, its submission and its result in one document. The Hub keeps a result as large as its record
- * limit allows, and a deployment may set that far above the 16 MiB of an ordinary read (the result of 26 cases was 14 MB on 2026-12-13, that of 10
- * heavier ones 7.8 MB), so a result the Hub could store would not be read back. The bound of a whole export is the largest one a read has.
- */
-export const RUN_EXPORT_MAX_BYTES = KNOWLEDGE_MAX_BYTES;
-/** The whole export of a run (/run-export/<run>): its record, its latest submission and the result of it. */
-export const getRunExport = async (origin: string, bearer: string, run: string, retry?: RetryControl): Promise<Uint8Array> =>
-  (await fetchBytesRetrying(`${origin}/run-export/${run}`, bearer, RUN_EXPORT_MAX_BYTES, { timeoutMs: KNOWLEDGE_TIMEOUT_MS, ...(retry ?? {}) })).bytes;
+export { RUN_EXPORT_MAX_BYTES };
+/** The whole export of a run (/run-export/<run>): its record, its latest submission and the result of it, read in ranges (functions/export-bytes.ts). */
+export const getRunExport = (origin: string, bearer: string, run: string, retry?: RetryControl): Promise<Uint8Array> => fetchExportBytes(origin, bearer, run, retry);
 /** A file of a downloaded run (run.json, result.json, submission.json): one above the bound of an ordinary file is read up to that of a whole export, anything else as any file a tool is given. */
 export async function readRunFileBytes(filePath: string, flag: string): Promise<Buffer> {
   const info = await lstat(filePath).catch(() => null);
@@ -48,6 +43,22 @@ export async function fetchRunInputs(origin: string, bearer: string, run: string
   const run_reference = typeof exported.run_reference === 'string' && exported.run_reference ? exported.run_reference : undefined;
   const accepted_result_reference = typeof exported.accepted_result_reference === 'string' && exported.accepted_result_reference ? exported.accepted_result_reference : exported.accepted_result_reference === null ? null : undefined;
   return { materials, run: exported.run, result: exported.result, submission: exported.submission, originals, ...(run_reference !== undefined ? { run_reference } : {}), ...(accepted_result_reference !== undefined ? { accepted_result_reference } : {}) };
+}
+/**
+ * A run's inputs as one JSON value that reads back as they were: the three originals are bytes, so they are written as base64. A tool that reads many runs (the final
+ * step of a compile cut into scopes, assemble-scopes.ts) keeps what it read of each, so that a call that ended before it was done does not read them again.
+ */
+export const packRunInputs = (inputs: RunInputs): unknown => ({ ...inputs, originals: Object.fromEntries(SLOTS.map((slot) => [slot, Buffer.from(inputs.originals[slot]).toString('base64')])) });
+/** The inputs a packRunInputs value stands for, or null when the value is not one (a file that was cut short, or written by something else). */
+export function unpackRunInputs(value: unknown): RunInputs | null {
+  if (!isRecord(value) || !isRecord(value.run) || !isRecord(value.result) || !isRecord(value.submission) || !isRecord(value.originals)) return null;
+  const originals = {} as RunInputs['originals'];
+  for (const slot of SLOTS) {
+    const text = value.originals[slot];
+    if (typeof text !== 'string') return null;
+    originals[slot] = Buffer.from(text, 'base64');
+  }
+  return { ...(value as unknown as RunInputs), originals };
 }
 export async function fetchRunToDir(
   input: { origin: string; bearer: string; run: string; out: string },

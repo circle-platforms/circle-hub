@@ -13,10 +13,12 @@ address_bindings: object — Name each test-environment address used in the plan
     same_subnet_as: string (non-empty) — Key of another address binding: choose an address on the same subnet
     exclude_seats: array of string (non-empty) — Exclude these inventory device names from selection
     literal: string (non-empty) — Required when role is custom: literal address (the only place non-inventory addresses can appear)
-    author_case_literal: string (non-empty) — Author's original address from the test case replaced by this binding; setting it records a replacement entry from the author literal to the chosen address
+    author_case_literal: string (non-empty) — Author's original address from the test case that this binding stands for. A replacement entry from the author literal to the chosen address is recorded only when the chosen address differs and a command parameter or keyword uses this binding; a binding that no command parameter uses is not recorded in replacements
     service: object — Optional when role is backend_server: restrict selection to the registered service (proto and port) in the test-environment inventory; rejected if no address or multiple distinct addresses match:
       proto*: "tcp" | "udp" — Service transport protocol
       port*: integer (1..65535) — Service port
+      name: string (non-empty) — Name the service has in the inventory; narrows the match when several services share a protocol and port
+      application: string (non-empty) — Application protocol the service has in the inventory (for example ftp); narrows the match when several services share a protocol and port
 cleanup_mode: "auto" | "none" | "manual" — Defaults to auto when omitted. auto: appends reverse-order cleanup commands at plan end from product-declared undo rules for state-changing device commands; commands with neither an undo rule nor runner tail auto-cleanup are reported by check-plan.ts. none: declares no state changes needing cleanup (rejected if state-changing commands exist). manual: uses only manual_cleanup_blocks; don't use manual for read-only commands, auto-derivable undo commands, or runner auto-cleaned commands
 manual_cleanup_blocks: array — Required when cleanup_mode is manual: list of cleanup entries, items:
   step_or_block_id*: string (non-empty) — ID of the step or block being cleaned up
@@ -30,7 +32,7 @@ manual_cleanup_blocks: array — Required when cleanup_mode is manual: list of c
   precondition_locator: Quote locator (see section below) — Source locator when this cleanup undoes an added prerequisite step
   reason*: string (non-empty)
   rationale*: string (non-empty)
-slot_bindings: array — Maps each expected-result slot in the recomposed record to the assertion IDs implementing it; if omitted, lowering lists every slot from the recomposed record with no assertions, items:
+slot_bindings: array — Maps each expected-result slot in the recomposed record to the assertion IDs implementing it. Omit it when execution_requirements covers every original expectation one by one: the program binds each original reference. Fill in assertion IDs when you use a concrete checkpoint. If omitted otherwise, lowering lists every slot from the recomposed record with no assertions, items:
   slot*: string (non-empty) — Expected-result slot ID (expected_results.slots[].slot_id in the recomposed record)
   assertions*: array (minItems 1) of string (non-empty) — Assertion IDs implementing this expected result
 steps: array — Linear step list paired with expects; ignored when blocks is present, items:
@@ -42,6 +44,10 @@ steps: array — Linear step list paired with expects; ignored when blocks is pr
   description: string (non-empty)
   author_step_refs: array (minItems 1, maxItems 32) of string (non-empty)
   precondition_locator: Quote locator (see section below) — Source locator when this step adds a prerequisite (lowers to precondition_source; see plan-fields.md)
+execution_requirements: array (minItems 1) — Structured criteria of the managed steps. after is the step number, expectation cites the original expectation, criterion is the criterion version certified for that method. When every expectation is covered one by one, expects is empty, items:
+  after*: integer (1..)
+  expectation*: string (non-empty)
+  criterion*: string (non-empty)
 expects: array — Linear expectation list paired with steps; ignored when blocks is present, items:
   id: string (non-empty)
   op: "not_found" | "equals" — Defaults to substring contains when omitted; not_found checks absence; equals checks exact whole-output equality

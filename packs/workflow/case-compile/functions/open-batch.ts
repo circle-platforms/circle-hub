@@ -9,6 +9,7 @@ import { resolve } from 'node:path';
 import { RUN_ID } from './generated/skills/run-tools/hub-client/index.ts';
 import { type RetryControl } from './hub-retry.ts';
 import { inBatches, readOpeningBatchRuns, writeBatchRuns, type BatchRuns } from './batch-runs.ts';
+import { subjectOf } from './compile-schedule.ts';
 import { SYSEXITS } from './sysexits.ts';
 import { ExitFailure } from './sysexits.ts';
 import { isRecord } from './text.ts';
@@ -59,7 +60,7 @@ export async function openBatchRuns(
     // opened after a revision stood on another tree than the plans that had been written for them).
     const begun = await call('start_run', keyed(compile, batch, {
       pack: 'recompose', product: open.product, build: open.build, knowledge_of: planRun, ...(typeof open.version === 'string' && open.version ? { version: open.version } : {}),
-      inputs: { subject: open.subject.startsWith('src:') ? { reference: open.subject } : { external: open.subject }, ...(spec.length ? { evidence: spec.map((file) => ({ external: file })) } : {}) },
+      inputs: { subject: subjectOf(open).startsWith('src:') ? { reference: subjectOf(open) } : { external: subjectOf(open) }, ...(spec.length ? { evidence: spec.map((file) => ({ external: file })) } : {}) },
       parameters: { scope: { words: `${scope}（第 ${batch} 批，共 ${String(row.total ?? batches.length)} 批）`, cases } },
     }));
     const run = runOf(begun), record = typeof begun.envelope?.record === 'string' ? begun.envelope.record : null;

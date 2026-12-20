@@ -43,6 +43,15 @@ export const NAME = { agile: '合成敏捷平台', plm: '合成 PLM' } as const;
 export const BUG = { readable: '31057', refused: '88001' } as const;
 /** The mind map the synthetic agile platform holds. */
 export const MIND_MAP = 'd7f3k9';
+/** The owner the synthetic PLM's defect list can be asked for. It is not the account the Hub logs in with: the Hub refuses a request that carries a value it sent as a credential. */
+export const LISTED_OWNER = 'synthetic.owner';
+/** What the synthetic PLM's defect list answers when a condition is sent: the rows that match (two, invented). */
+const MATCHING_DEFECTS = [
+  { id: 31057, title: '示例网关的 HTTP 探活在后端返回 500 时仍判定为健康', status: 'resolved', assignedTo: LISTED_OWNER },
+  { id: 31058, title: '示例网关的权重联动在 TTL 为 0 时不生效', status: 'resolved', assignedTo: LISTED_OWNER },
+];
+/** What it answers when no condition is sent: every defect it has, a long list (invented). The real list does not page, and the answer to a request with no condition was larger than the route allowed. */
+const EVERY_DEFECT = Array.from({ length: 5000 }, (_, at) => ({ id: 400000 + at, title: `合成缺陷 ${at}`, status: 'active', severity: 3, assignedTo: `synthetic.user${at % 50}` }));
 
 export interface Systems {
   /** The agile test platform, with its own login. */
@@ -53,6 +62,8 @@ export interface Systems {
   plm: StubServer;
   /** Defect numbers the PLM answers with HTTP 403 to the Hub's account (it holds them back from that account). */
   refused: Set<string>;
+  /** Paths the PLM answers with HTTP 503 while they are in this set: the service does not answer them at this moment (and does again when they are taken out). */
+  unavailable: Set<string>;
   close(): Promise<void>;
 }
 
@@ -60,19 +71,22 @@ export async function startSystems(): Promise<Systems> {
   const agile = await startAgileStub(agileFixture(MIND_MAP, { username: ACCOUNT, password: PASSWORD.agile }));
   const plmLogin = await startAgileStub(agileFixture(MIND_MAP, { username: ACCOUNT, password: PASSWORD.plm }));
   const refused = new Set<string>();
+  const unavailable = new Set<string>();
   const plm = await startStub((request) => {
+    if (unavailable.has(request.path)) return { status: 503, headers: { 'content-type': 'text/html' }, body: '<html><body>503 Service Unavailable</body></html>' };
     const accepted = plmLogin.tokens.has(request.headers.authorization ?? '');
     if (accepted && request.method === 'POST' && request.path === '/plmquery/bug/detail/') {
       const wanted = (request.json as { bug_ids?: unknown } | undefined)?.bug_ids;
       if (Array.isArray(wanted) && wanted.some((id) => refused.has(String(id)))) return { status: 403, headers: { 'content-type': 'text/html' }, body: '<html><body>403 Forbidden</body></html>' };
     }
-    // The list of defects needs no argument: answer it like the other reads, so that a try of every read of the system is clean.
+    // The list of defects: all of them when no condition is sent, the matching rows when one is.
     if (accepted && request.method === 'GET' && request.path === '/plmquery/bug/') {
-      return { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' }, body: JSON.stringify({ code: 1000, msg: '', data: [] }) };
+      const data = Object.keys(request.query).length === 0 ? EVERY_DEFECT : MATCHING_DEFECTS;
+      return { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' }, body: JSON.stringify({ code: 1000, msg: '', data }) };
     }
     return plmReply(request, (token) => plmLogin.tokens.has(token));
   });
-  return { agile, plmLogin, plm, refused, close: async () => void (await Promise.allSettled([agile.close(), plmLogin.close(), plm.close()])) };
+  return { agile, plmLogin, plm, refused, unavailable, close: async () => void (await Promise.allSettled([agile.close(), plmLogin.close(), plm.close()])) };
 }
 
 /** A loopback address nothing listens on: a connection to it is refused at once. */
@@ -109,6 +123,12 @@ export interface StoryHub {
   mcp(user: Pick<TestUser, 'token'>): Promise<McpClient>;
   /** The number the Hub gives a business system (the `resource assign` command takes it), found by the name it was given. */
   resourceId(name: string): Promise<string>;
+  /**
+   * Lets what the Hub remembers of a pack for a few seconds (the answer of a pack reference) lapse, as the passing of those seconds does
+   * before a member reads later. The commands of a story run in the Hub's own process, where a command and the read right after it share
+   * that memory; a command line of a real Hub runs in a process of its own and a member's read comes later.
+   */
+  later(): void;
   close(): Promise<void>;
 }
 
@@ -195,6 +215,9 @@ export async function openStoryHub(options: StoryHubOptions): Promise<StoryHub> 
       if (found === undefined) throw new Error(`Hub 里没有叫 ${name} 的业务系统`);
       return found.id;
     },
+    later() {
+      hub.hub.connectors.refresh();
+    },
     async close() {
       for (const client of clients) await client.close().catch(() => undefined);
       await consoleApp?.close().catch(() => undefined);
@@ -267,7 +290,7 @@ export interface Told {
 
 /** One read of a business system by a member, through the workflow that reads originals (start_run of source-read). */
 export async function readAs(story: StoryHub, user: TestUser, external: string): Promise<Told> {
-  const slot = external.startsWith('plm:bug:') ? 'defect' : external.startsWith('agile:mindmap:') ? 'mindmap' : null;
+  const slot = external.startsWith('plm:bug:') ? 'defect' : external.startsWith('plm:bug-list:') ? 'defect_list' : external.startsWith('agile:mindmap:') ? 'mindmap' : null;
   if (slot === null) throw new Error(`故事测试不会读 ${external}`);
   const client = await story.mcp(user);
   const answer = await client.call('start_run', { pack: 'source-read', inputs: { [slot]: { external } } });
@@ -281,6 +304,8 @@ export async function readAs(story: StoryHub, user: TestUser, external: string):
 }
 
 export const readPlm = (story: StoryHub, user: TestUser, bug: string = BUG.readable): Promise<Told> => readAs(story, user, `plm:bug:${bug}`);
+/** The defect list of the synthetic PLM, with the conditions written as the workflow takes them (`name=value&name=value`). */
+export const readPlmList = (story: StoryHub, user: TestUser, conditions: string): Promise<Told> => readAs(story, user, `plm:bug-list:${conditions}`);
 export const readAgile = (story: StoryHub, user: TestUser): Promise<Told> => readAs(story, user, `agile:mindmap:${MIND_MAP}`);
 
 /** The rows of `circle-hub resource list`: name, the pack, the environment, 启用 or 停用, the addresses, the login state. */

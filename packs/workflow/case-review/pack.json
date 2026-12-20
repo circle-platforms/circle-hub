@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-review",
-  "version": "1.1.32",
+  "version": "1.1.33",
   "kind": "workflow",
   "title": "测试脑图评审（初评）",
   "description": "按团队的评审方法（test-list-review）初评一份测试脑图：Hub 判定字面问题、命令与目录、引文与位置，模型写七类评审发现和 P0-P7 等级；结论由复核工作流 case-review-verify 独立复核",
@@ -13,8 +13,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "929c4ed19803aeb157dd240e02e4c4eaefc843475f9566dfaf4041c9f866d5b2",
-      "size": 13826
+      "sha256": "de3207d447bf8f3d06eff08d7eea9a844ed3a23d0e97fd86519339ea867dd6a5",
+      "size": 8478
     },
     {
       "path": "checks.json",

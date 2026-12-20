@@ -5,6 +5,7 @@ import {canonicalJson} from './canonical-json.ts';
 import {blockMeta} from './blocks.ts';
 import {hasSingleLineValue} from './binding.ts';
 import {labelOf,type ExpectationBasis} from './generated/vocabulary.ts';
+import type { UndoneConfiguration } from './command-obligations.ts';
 import type {PlanExpect,PlanSlots} from './slots.ts';
 function recordInput(value:unknown,kind:string):Record<string,any>|null{
  if(!isRecord(value)||!isRecord(value.meta)||value.meta.kind!==kind||typeof value.meta.record!=='string'||!isRecord(value.model)||value.model.kind!==kind||!isRecord(value.model.body)||value.external!==null||value.meta.pointer!==undefined)return null;
@@ -31,7 +32,11 @@ function modelCriterion(criterion:Record<string,any>,expect:PlanExpect):Record<s
   ...(criterion.literal!==undefined?{literal:criterion.literal}:{}),...(criterion.count!==undefined?{count:criterion.count}:{}),...(criterion.relation!==undefined?{relation:criterion.relation}:{}),
   quote:criterion.quote,rationale:criterion.rationale,reviewed:false,status:'未确认',decided_by:labelOf('producer_kind','model'),conditional_on_judgment:true};
 }
-export function checkBlockExpected(slots:PlanSlots,nodes:unknown,evidence:unknown,item:string):Outcome[]{
+function sameObservation(before:PlanSlots['steps'][number],after:PlanSlots['steps'][number]):boolean{
+ return before.method===after.method&&before.input_register===after.input_register&&
+  canonicalJson(before.args)===canonicalJson(after.args)&&canonicalJson(before.keywords)===canonicalJson(after.keywords);
+}
+export function checkBlockExpected(slots:PlanSlots,nodes:unknown,evidence:unknown,item:string,undone?:()=>UndoneConfiguration[]):Outcome[]{
  const meta=blockMeta(slots);if(!meta)return [];
  const unknown=(missing:string,pointer='/data/obligations'):Outcome=>({verdict:'inconc',reason:'missing_input',missing,statement:missing,grounds:[],tier:'blocking',item,pointer});
  const bad=(message:string,pointer:string):Outcome=>({verdict:'fail',code:'case-compile.expect_not_in_quote',statement:message,grounds:[],tier:'blocking',item,pointer});
@@ -58,12 +63,26 @@ export function checkBlockExpected(slots:PlanSlots,nodes:unknown,evidence:unknow
    if(!authorLiteral)out.push(bad('计划不能更换作者已明确声明的算子、字面或次数；保留原声明或显式未履约',at));
    continue;
   }
-  if(expect.operator==='not_found')continue;
+  const negative=expect.operator==='not_found';
+  if(negative&&!expect.criterion){
+   const captured=expect.register?meta.registers.get(expect.register):undefined;
+   const atStep=expect.after-1,object=slots.steps[atStep]?.object;
+   // A removal check has its own evidence: a configuration and its declared inverse on this device.
+   const removal=undone?.().some(source=>source.object===object&&source.inverse<atStep&&
+    (source.until===undefined||atStep<source.until)&&(captured
+     ?captured.object===object&&source.configured<captured.step-1&&captured.step-1<source.inverse&&
+       sameObservation(slots.steps[captured.step-1],slots.steps[atStep])
+     :source.direction_known&&source.literals.includes(expect.text)));
+   if(removal)continue;
+  }
 
   const declared=slots.criteria?.filter(value=>value.id===expect.criterion)??[];
   if(declared.length!==1){out.push(unknown('预期结果未声明原文字面算子，缺唯一的类型化判据；下一步：模型在 criteria 里按 literal / count / capture_relation 写出检查点（设备输出里可逐字找到的单行原文）和理由，断言的 criterion 指向它；这是模型判断，状态未确认，由测试执行裁定；不能把描述文字直接复制成断言',at+'/criterion'));continue;}
   const criterion=declared[0],kind=expect.register?'capture_relation':expect.count!==undefined?'count':'literal';
   if(!TABLE.criterion_kinds.includes(criterion.kind)||criterion.kind!==kind||criterion.expectation!==expect.expectation||canonicalJson(criterion.quote)!==canonicalJson(expect.quote)||criterion.operator!==expect.operator||!expect.register&&criterion.literal!==expect.text||expect.count!==undefined&&criterion.count!==expect.count||expect.comparison&&criterion.relation!==expect.comparison){out.push(bad('类型化判据的来源、类型或取值不等于本断言声明，不能凭引文相同代替类型检查',at+'/criterion'));continue;}
+  if(negative&&!slots.expects.some(other=>other.expectation===expect.expectation&&other.after===expect.after&&other.operator!=='not_found')){
+   out.push(unknown('本次观察只有未找到指定文字的检查，缺少原始期望成立的证据',at+'/criterion'));continue;
+  }
   if(!reviewBound(evidence)){judged.push(modelCriterion(criterion,expect));continue;}
   const reviewed=criterionReviewed(criterion,evidence);if(!reviewed.ok)out.push(unknown(reviewed.missing,at+'/criterion'));else reviews.push(reviewed.data);
  }

@@ -68,7 +68,7 @@ test('the brief is computed from the expanded plan the Hub will receive, with th
   const { code, stdout, stderr } = await w.runBrief();
   assert.equal(code, 0, stderr);
   const printed = JSON.parse(stdout);
-  assert.deepEqual(printed.skipped, [{ file: '01.json', reason: '缺少用例重组时的测试步骤，尚未检查自动化用例' }]);
+  assert.deepEqual(printed.skipped, [{ file: '01.json', reason: 'Missing recomposition test steps; plan not audited yet' }]);
   assert.equal(printed.briefs.length, 1);
   assert.equal(printed.briefs[0].state, 'unknown');
   assert.deepEqual(printed.to_audit, [printed.briefs[0].brief]);
@@ -113,6 +113,15 @@ test('a verdict is merged only for the plan it answered, with the digest the too
   assert.equal((await w.planOf()).slots.plan[0].data.fidelity, undefined, 'nothing merged so far');
 
   await writeFile(await w.verdictPath(), JSON.stringify(VERDICT));
+  const file = JSON.parse((await w.runBrief()).stdout).briefs[0].brief;
+  const original = JSON.parse(await readFile(file, 'utf8'));
+  const altered = fidelityBrief('doc-1:c-1', RECORD, { steps: [{ method: 'other' }] })!;
+  for (const saved of [{ ...original, intent: 'unscoped' }, { ...original, author_steps: [] }, { ...original, blocks: [] }, { brief_sha256: original.brief_sha256 }, altered]) {
+    await writeFile(file, JSON.stringify(saved));
+    const refused = JSON.parse((await w.runApply()).stdout);
+    assert.deepEqual([refused.ready, refused.merged.length, (await w.planOf()).slots.plan[0].data.fidelity], [false, 0, undefined]);
+  }
+  await writeFile(file, JSON.stringify(original));
   const done = JSON.parse((await w.runApply()).stdout);
   assert.deepEqual([done.ready, done.merged, done.attention], [true, [{ file: '00.json', preserved: 1, changed: 0, unrealized: 0 }], []]);
   const plan = await w.planOf(), data = plan.slots.plan[0].data, { fidelity, ...rest } = data;

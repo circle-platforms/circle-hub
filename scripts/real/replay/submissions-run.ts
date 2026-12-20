@@ -79,7 +79,8 @@ async function runFacts(recorded: RecordedExport, run: string): Promise<RunFacts
   return body.pack === undefined || body.pack_digest === undefined ? null : { pack: body.pack, pack_digest: body.pack_digest, skills: body.skills ?? [] };
 }
 
-export async function publishMissing(hub: AssembledHub, admin: Principal, repo: string, directories: readonly PackDirectory[], log: (line: string) => void): Promise<Map<string, string>> {
+/** Publication uses the records kit's publish right and the pack registry. The rest of an assembled Hub is not read. */
+export async function publishMissing(hub: Pick<AssembledHub, 'records' | 'registry'>, admin: Principal, repo: string, directories: readonly PackDirectory[], log: (line: string) => void): Promise<Map<string, string>> {
   await hub.records.authorizations.grantPublishRight(admin, admin.id, '回放候选提交的任务包');
   const order = ['skill', 'system', 'product', 'workflow'];
   const sorted = [...directories].sort((a, b) => (order.indexOf(a.kind) < 0 ? 9 : order.indexOf(a.kind)) - (order.indexOf(b.kind) < 0 ? 9 : order.indexOf(b.kind)));
@@ -88,13 +89,20 @@ export async function publishMissing(hub: AssembledHub, admin: Principal, repo: 
   for (let pass = 0; pass < 4 && pending.length > 0; pass += 1) {
     const next: PackDirectory[] = [];
     for (const directory of pending) {
-      if ((await hub.registry.getVersion(directory.id, directory.version)) !== null) continue;
+      const key = `${directory.id}@${directory.version}`;
+      // A later pass can publish a pack an earlier pass refused, or find that version already present. Drop this pack's own refusal. A pack that is still refused stays refused.
+      if ((await hub.registry.getVersion(directory.id, directory.version)) !== null) {
+        refused.delete(key);
+        continue;
+      }
       const staged = await stagePack(join(repo, directory.dir));
       try {
         const outcome = await hub.registry.publish(admin, staged);
-        if (outcome.ok) log(`候选的 ${directory.id}@${directory.version} 已发布`);
-        else {
-          refused.set(`${directory.id}@${directory.version}`, outcome.problems.slice(0, 3).map((p) => p.message).join('；'));
+        if (outcome.ok) {
+          refused.delete(key);
+          log(`候选的 ${directory.id}@${directory.version} 已发布`);
+        } else {
+          refused.set(key, outcome.problems.slice(0, 3).map((p) => p.message).join('；'));
           next.push(directory);
         }
       } finally {

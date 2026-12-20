@@ -120,7 +120,7 @@ test('a candidate is one file, or a folder of files, and never a link', () => {
 });
 
 const circle = process.env.CIRCLE_HUB_REPLAY_CIRCLE_CANDIDATE;
-test('the reading of a hook answer is the candidate Circle\'s own reading', { skip: circle === undefined ? '需要 CIRCLE_HUB_REPLAY_CIRCLE_CANDIDATE 指向候选 Circle（1.18.0-local.2）的目录' : false }, async () => {
+test('the reading of a hook answer is the candidate Circle\'s own reading', { skip: circle === undefined ? '需要 CIRCLE_HUB_REPLAY_CIRCLE_CANDIDATE 指向一个已安装 Circle 的应用目录' : false }, async () => {
   const { interpretHookRun, combineOutcomes } = await import(pathToFileURL(join(circle!, 'dist', 'hooks.js')).href);
   const outputs = [
     '', '   ', 'plain text', 'plain {with braces}', '{}', '{"a":1}', '{', '{"hookSpecificOutput":', '[]', 'null', '{} trailing',

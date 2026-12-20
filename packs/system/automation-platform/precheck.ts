@@ -5,7 +5,7 @@
 // Not read is not known (rule 9): an item that needs a reading function and has none, or whose reading fails, is reported
 // unknown (severity 严重问题, unknown_from_checker_error) and blocks readiness; it is never shown as normal or as clean.
 import { formatCallError } from '../../../contracts/generated/protocol.ts';
-import type { EnvironmentPrecheckReport, PrecheckFinding, StoredBedRecord } from './types.ts';
+import { isNamedService, type BedService, type EnvironmentPrecheckReport, type NamedBedService, type PrecheckFinding, type StoredBedRecord } from './types.ts';
 
 export const ENV_PRECHECK_SCHEMA = 'env-precheck-contract@1' as const;
 export const PRECHECK_CHECKLIST_VERSION = 'infotest-1127-v1' as const;
@@ -52,6 +52,7 @@ export const PRECHECK_ITEM_TITLES: Readonly<Record<string, string>> = {
   residual_config: '设备残留配置检查',
   workbook_case_preflight: '测试执行前逐用例配置与连通检查',
   // Layer 2: pre_dispatch_bed_6
+  bed_service: '对端服务与测试文件',
   bed_device_build: '设备在装构建与目标构建检查',
   bed_free_ips: '网段空闲地址池检查',
   bed_interface_addresses: '接口地址非空与无重复检查',
@@ -151,7 +152,50 @@ export interface AutoFixCheckProbe {
   check: () => Promise<{ ok: boolean; evidence: string }>;
 }
 
+export interface ServiceReading {
+  ok?: boolean;
+  clientProtocols?: string[];
+  rejectedProtocols?: string[];
+  absent?: boolean;
+  available: boolean | null;
+  authenticated?: boolean;
+  file?: { bytes: number; sha256: string };
+  reference: string;
+}
+
+export function serviceFinding(service: NamedBedService, reading?: ServiceReading): PrecheckFinding {
+  const identity = service.name + ' (' + service.application + ')';
+  const key = 'bed_service';
+  const local = service.proto === 'local' && reading && /^src:[0-9a-f]{64}$/.test(reading.reference);
+  const refused = local && reading.ok === false && reading.available === false && reading.rejectedProtocols?.includes(service.application);
+  if (local && (refused || (reading.clientProtocols?.length && !reading.clientProtocols.includes(service.application)))) {
+    const fact = refused
+      ? ' 设备在读取本机文件时明确拒绝了请求，回显列出不支持的协议为 ' + reading.rejectedProtocols!.join('、')
+      : ' 设备客户端声明的协议列表不含 ' + service.application;
+    return { key, title_zh: titleForPrecheckKey(key), owner_component: 'automation_platform', device: service.host,
+      severity: '严重问题', remediation_kind: 'human_action',
+      evidence: identity + fact + '。本机文件状态未核实。' + reading.reference,
+      next_action: '' };
+  }
+  if (!reading || !/^src:[0-9a-f]{64}$/.test(reading.reference) || typeof reading.available !== 'boolean' ||
+      (reading.available && service.auth_ref && typeof reading.authenticated !== 'boolean') ||
+      (reading.available && (!service.auth_ref || reading.authenticated) && service.file && !reading.absent &&
+       (!reading.file || !Number.isSafeInteger(reading.file.bytes) || reading.file.bytes < 0 || !/^[0-9a-f]{64}$/.test(reading.file.sha256)))) {
+    return unreadFinding(key, identity + ' 缺少可核对的服务或文件读数', '补采对应服务的预检记录', service.host);
+  }
+  const problem = !reading.available ? '服务不可用' : service.auth_ref && !reading.authenticated ? '认证未通过' :
+    service.file && reading.absent ? '文件不存在' :
+    service.file && (reading.file?.sha256 !== service.file.sha256 || reading.file?.bytes !== service.file.bytes)
+      ? '测试文件长度或摘要不符' : reading.ok === false ? '服务未完成协议核验' : null;
+  return { key, title_zh: titleForPrecheckKey(key), owner_component: 'automation_platform', device: service.host,
+    severity: problem ? '严重问题' : '正常', remediation_kind: problem ? 'human_action' : 'notify_only',
+    evidence: identity + ' ' + (problem ?? '读数与登记一致') + ' ' + reading.reference,
+    next_action: '' };
+}
+
 export interface BedLayer2Probe {
+  // A trusted, read-only executor callback. JSON supplied by a member cannot implement it.
+  read_service?: (service: Readonly<BedService>) => Promise<ServiceReading | undefined>;
   target_build?: string;
   free_ip_pool?: readonly string[];
   expected_rules_identity_sha256?: string;
@@ -183,6 +227,7 @@ export interface WorkbookLayer2Probe {
 
 export interface AutomationPrecheckInput {
   bed_id: string;
+  inventory_reading?: {booked: string; registered: string};
   bed?: StoredBedRecord;
   layer?: PrecheckLayer;
   checker_error?: string;
@@ -323,7 +368,9 @@ function normalizeBedFindings(bed: StoredBedRecord | undefined, secrets: Readonl
   const out: PrecheckFinding[] = [];
   if (!bed) return out;
   for (const dev of bed.inventory.devices) {
-    if (dev.health !== 'healthy') {
+    if (dev.health === 'unknown') {
+      out.push(unreadFinding('device_health', '没有设备健康状态读数', '检查设备健康状态后重跑预检查', dev.name));
+    } else if (dev.health !== 'healthy') {
       out.push({
         key: 'device_health',
         title_zh: titleForPrecheckKey('device_health'),
@@ -612,6 +659,14 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
     const probe = input.bed_probe ?? {};
     const targetDevices = (bed?.inventory.devices ?? []).filter((d) => d.dispatch_target);
 
+    // A service written before services had names cannot be read by name: it stays a declaration, as it was.
+    for (const service of (bed?.inventory.services ?? []).filter(isNamedService)) {
+      findings.push(await runProbeSafely('bed_service', service.host, 'automation_platform', async () => {
+        const reading = typeof probe.read_service === 'function' ? await probe.read_service(structuredClone(service)) : undefined;
+        return serviceFinding(service, reading);
+      }));
+    }
+
     // 1. bed_device_build: installed build matches target build across dispatch devices
     if (targetDevices.length === 0) {
       findings.push({
@@ -635,6 +690,10 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
     } else {
       for (const dev of targetDevices) {
         const expected = probe.target_build;
+        if (!dev.installed_build?.trim()) {
+          findings.push(unreadFinding('bed_device_build', `设备 ${dev.name} 没有登记构建`, '用 bed/recheck 复核当前构建', dev.name));
+          continue;
+        }
         const ok = dev.installed_build === expected;
         findings.push({
           key: 'bed_device_build',
@@ -644,8 +703,8 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
           severity: ok ? '正常' : '严重问题',
           remediation_kind: 'human_action',
           evidence: ok
-            ? `设备 ${dev.name} 登记的版本（${dev.installed_build ?? '未标'}）与要测的版本一致；比的是登记里的值（上次登记或重新检查时写下的），这次预检查没有读设备`
-            : `设备 ${dev.name} 登记的版本是 ${dev.installed_build ?? '未知'}，要测的是 ${expected}；比的是登记里的值，这次预检查没有读设备`,
+            ? `设备 ${dev.name} 登记的版本（${dev.installed_build}）与要测的版本一致。本项只比对登记值，未重新读取设备版本`
+            : `设备 ${dev.name} 登记的版本是 ${dev.installed_build}，要测的是 ${expected}。本项只比对登记值，未重新读取设备版本`,
           next_action: ok ? '无需处理' : `调用 bed/upgrade 将设备 ${dev.name} 升级到 ${expected} 后再测试执行`,
         });
       }
@@ -669,7 +728,9 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
         owner_component: 'automation_platform',
         severity: hasFreeIps ? '正常' : '严重问题',
         remediation_kind: 'human_action',
-        evidence: hasFreeIps ? `测试网段空闲地址池就绪（${freePool.length} 个可用地址）` : '测试网段空闲地址池为空，无未保留空闲测试 IP 可用',
+        evidence: hasFreeIps ? input.inventory_reading
+          ? `按预订清单和当前租约查到 ${freePool.length} 个可分配候选地址，每个被测网段最多取一个，未探测网段上的实际占用`
+          : `测试网段空闲地址池就绪（${freePool.length} 个可用地址）` : '测试网段空闲地址池为空，无未保留空闲测试 IP 可用',
         next_action: hasFreeIps ? '无需处理' : '清理过期占用或扩大环境清单中的非保留空闲 IP 地址池后再试',
       });
     }
@@ -730,7 +791,10 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
         owner_component: 'automation_platform',
         severity: rulesMatch ? '正常' : '严重问题',
         remediation_kind: 'human_action',
-        evidence: rulesMatch ? '执行器规则声明与目标环境设备拓扑匹配' : '执行器规则声明的设备角色/数量与目标环境拓扑不匹配',
+        evidence: rulesMatch ? '执行器规则声明与目标环境设备拓扑匹配'
+          : input.inventory_reading && input.inventory_reading.booked !== input.inventory_reading.registered
+            ? `预订使用的清单 ${input.inventory_reading.booked} 与当前登记的清单 ${input.inventory_reading.registered} 不同`
+            : '执行器规则与登记的设备清单不匹配',
         next_action: rulesMatch ? '无需处理' : '调用 bed/match 或调整范围至匹配设备后再行派发',
       });
     }
@@ -982,20 +1046,72 @@ export async function executeResidualCleanupWithRecheck(options: {
   return { ok: true, cleared: itemsToClear, remaining: [] };
 }
 
+// Only gateway readings can establish a successful service check. A caller can add
+// findings to the report, so never extract service results from their wording.
+export function verifiedServices(services: readonly BedService[], readings: ReadonlyMap<string, ServiceReading>) {
+  return services.filter(isNamedService).flatMap(service => {
+    const reading = readings.get(service.name);
+    if (reading?.ok !== true || reading.available !== true || reading.authenticated === false ||
+        serviceFinding(service, reading).severity !== '正常') return [];
+    return [{
+      name: service.name, host: service.host, application: service.application, reference: reading.reference,
+      ...(service.auth_ref ? { authenticated: true } : {}),
+      ...(service.file && reading.file ? { file: { bytes: reading.file.bytes, sha256: reading.file.sha256 } } : {}),
+    }];
+  });
+}
+
+/** Only the backing has these inputs. An additional finding in an MCP request is not an observation. */
+export function verifiedBedChecks(read: import('./bed-readings.ts').BedReadings | null, report: EnvironmentPrecheckReport) {
+  const verified: {key: string; title_zh: string; evidence: string; references: string[]}[] = [];
+  if (report.layer !== 'pre_dispatch_bed_6' || !read?.managed || !read.inventory ||
+      read.inventory.booked !== read.inventory.registered) return verified;
+  const {probe, inventory, references} = read;
+  const add = (key: string, evidence: string, refs: string[]) => {
+    if (refs.length && refs.every(r => /^src:[a-f0-9]{64}$/.test(r))) {
+      verified.push({key, title_zh: titleForPrecheckKey(key), evidence, references:[...new Set(refs)]});
+    }
+  };
+  if (probe.free_ip_pool?.length) add('bed_free_ips',
+    `按清单和有效租约查到 ${probe.free_ip_pool.length} 个候选地址，每个被测网段最多一个，未探测实际占用`, [inventory.booked]);
+  if (!references) return verified;
+  const tables = references.residuals.flatMap(row => row.references);
+  if (typeof probe.residual_observations === 'function' && !report.residual_cleanup.detected && !residualReadUnknown(report) &&
+      references.residuals.every(row => row.references.length > 0)) {
+    add('bed_residual_scan', `${references.residuals.length} 台被测设备的 ${tables.length} 项登记检查均未发现残留`, tables);
+  }
+  if (probe.executor_rules_match === true) add('bed_executor_rules_match',
+    '执行器的资源和被测设备与预订清单一致，网关版本、接口与已登记的执行要求相符', [inventory.booked, references.response]);
+  if (probe.observed_rules_identity_sha256 && /^[a-f0-9]{64}$/.test(probe.observed_rules_identity_sha256) &&
+      probe.expected_rules_identity_sha256 === probe.observed_rules_identity_sha256) {
+    add('bed_rules_identity', '网关运行器的来源摘要与登记值一致', [references.response]);
+  }
+  return verified;
+}
+
 /** Rule #8: formats precheck findings for display using ONLY `title_zh` (never raw internal keys). */
-export function formatAutomationPrecheckReport(report: EnvironmentPrecheckReport): string {
+export function formatAutomationPrecheckReport(report: EnvironmentPrecheckReport, services: ReturnType<typeof verifiedServices> = [], checked: ReturnType<typeof verifiedBedChecks> = []): string {
   const hasUnknown = report.findings.some((f) => f.unknown_from_checker_error === true);
   const statusLabel = hasUnknown ? '环境未知（暂不放行）' : report.ready ? '可继续' : '尚有阻断项';
   const lines = [`环境预检查（${report.bed_id}）：${statusLabel}`];
   for (const f of report.findings) {
     if (f.severity === '正常' && !f.unknown_from_checker_error) continue;
     const where = f.device ? ` | ${f.device}` : '';
-    lines.push(`- [${f.severity}${where}] ${f.title_zh}：${f.evidence}。下一步：${f.next_action}`);
+    lines.push(`- [${f.severity}${where}] ${f.title_zh}：${f.evidence}。${f.next_action ? `下一步：${f.next_action}` : ''}`);
   }
   if (report.residual_cleanup.detected) {
     const all = [...report.residual_cleanup.known_ledger_items, ...report.residual_cleanup.foreign_items_to_clear];
     lines.push(`待确认清理清单（共 ${all.length} 项）：`);
     for (const item of all) lines.push(`  - ${item}`);
+  }
+  for (const row of checked) lines.push(`- [已核对] ${row.title_zh}，${row.evidence}`);
+  if (services.length) {
+    lines.push(`网关已核对 ${services.length} 项服务。设备端的用例结果另行核对。`);
+    for (const service of services) {
+      const auth = service.authenticated ? '，认证成功' : '';
+      const file = service.file ? `，文件 ${service.file.bytes} 字节，摘要一致` : '';
+      lines.push(`- ${service.name}（${service.host}，${service.application}）${auth}${file}`);
+    }
   }
   return lines.join('\n');
 }

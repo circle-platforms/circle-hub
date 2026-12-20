@@ -1,6 +1,7 @@
 // System profiles: system.json of the published system pack a resource names, validated against system@1 and checked for the
 // functions it names. Loaded through PacksPort only (provided by runs): a pack that is unknown, withdrawn, retired or not a
-// system pack is unavailable. Profiles are cached by pack digest; the handle of a reference for a few seconds.
+// system pack is unavailable. Profiles are cached by pack digest; the handle of a reference, and of a content digest, for a few
+// seconds.
 import { readFile, stat } from 'node:fs/promises';
 import { isAbsolute, join, normalize, relative } from 'node:path';
 import { SystemProfile } from '../../contracts/src/resources.ts';
@@ -28,6 +29,8 @@ export class ProfileCache {
   readonly #now: () => number;
   readonly #byDigest = new Map<string, SystemProfile>();
   readonly #handles = new Map<string, { at: number; pack: PackHandle | null }>();
+  /** The handles asked for by content digest (loadByDigest), kept as long as those of a reference. */
+  readonly #digestHandles = new Map<string, { at: number; pack: PackHandle | null }>();
 
   constructor(packs: PacksPort, now: () => number = Date.now) {
     this.#packs = packs;
@@ -37,6 +40,7 @@ export class ProfileCache {
   /** Forgets every cached handle (after a publication or a withdrawal the caller knows of). */
   clear(): void {
     this.#handles.clear();
+    this.#digestHandles.clear();
   }
 
   /** The validated profile of `ref` (`id` or `id@version`). Throws PACK_UNAVAILABLE or PROFILE_INVALID. */
@@ -44,12 +48,19 @@ export class ProfileCache {
     const pack = await this.#handle(ref);
     if (pack === null) throw new ConnectorError('PACK_UNAVAILABLE', `系统包 ${ref} 不可用（未发布、已撤回或已退役）`, { detail: { pack: ref } });
     if (pack.kind !== 'system') throw new ConnectorError('PACK_UNAVAILABLE', `${ref} 不是系统包（种类 ${pack.kind}）`, { detail: { pack: ref, kind: pack.kind } });
-    const cached = this.#byDigest.get(pack.digest);
-    if (cached !== undefined) return { pack, profile: cached };
-    const profile = await readProfile(pack);
-    if (this.#byDigest.size >= MAX_CACHED) this.#byDigest.clear();
-    this.#byDigest.set(pack.digest, profile);
-    return { pack, profile };
+    return { pack, profile: await this.#profileOf(pack) };
+  }
+
+  /**
+   * The profile of the system pack with this content digest, for running it: what a resource was configured with, after a newer
+   * version replaced it and only the version in use resolves by name. The resource goes on reading through that content until it
+   * is moved or that version is withdrawn (B04 R[1]). Null when the Hub holds no pack of this digest, its version is withdrawn or
+   * it is no system pack. Throws PROFILE_INVALID when its system.json cannot be read.
+   */
+  async loadByDigest(digest: string): Promise<LoadedProfile | null> {
+    const pack = await this.#remembered(this.#digestHandles, digest, async () => (await this.#packs.packByDigest?.(digest)) ?? null);
+    if (pack === null || pack.withdrawn === true || pack.kind !== 'system' || pack.digest !== digest) return null;
+    return { pack, profile: await this.#profileOf(pack) };
   }
 
   /**
@@ -73,13 +84,26 @@ export class ProfileCache {
     return profile;
   }
 
-  async #handle(ref: string): Promise<PackHandle | null> {
+  async #profileOf(pack: PackHandle): Promise<SystemProfile> {
+    const cached = this.#byDigest.get(pack.digest);
+    if (cached !== undefined) return cached;
+    const profile = await readProfile(pack);
+    if (this.#byDigest.size >= MAX_CACHED) this.#byDigest.clear();
+    this.#byDigest.set(pack.digest, profile);
+    return profile;
+  }
+
+  #handle(ref: string): Promise<PackHandle | null> {
+    return this.#remembered(this.#handles, ref, () => this.#packs.pack(ref));
+  }
+
+  async #remembered(kept: Map<string, { at: number; pack: PackHandle | null }>, key: string, ask: () => Promise<PackHandle | null>): Promise<PackHandle | null> {
     const now = this.#now();
-    const hit = this.#handles.get(ref);
+    const hit = kept.get(key);
     if (hit !== undefined && now - hit.at < HANDLE_TTL_MS) return hit.pack;
-    const pack = await this.#packs.pack(ref);
-    if (this.#handles.size >= MAX_CACHED) this.#handles.clear();
-    this.#handles.set(ref, { at: now, pack });
+    const pack = await ask();
+    if (kept.size >= MAX_CACHED) kept.clear();
+    kept.set(key, { at: now, pack });
     return pack;
   }
 }

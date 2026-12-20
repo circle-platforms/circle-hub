@@ -154,6 +154,12 @@ Data directory (all directories 0700): `objects/ab/<sha256>` (files 0400), `vaul
 (0600), `logs/calls-YYYY-MM-DD.jsonl` (0600; `CIRCLE_HUB_LOG_DIR` can move it). A backup needs the database, `objects/`,
 `vault/` and the vault key (a private file under `<data root>/keys` on every platform, decision 137, which backups leave out: it is moved only with `circle-hub key export --confirm | circle-hub key import`).
 
+With writers stopped, `records verify --vault` authenticates the files and separately checks the named secrets against
+their authenticated metadata. A retained version needs its exact sealed entry, ciphertext digest and character count.
+Each name counts once, including when several files lack the same metadata. A revoked name with no retained ciphertext
+can still have valid metadata. Opaque entries such as session state are counted only as files. The verifier reports
+counts, never creates a key check and leaves any recovery to a separate operation.
+
 Record kinds and schemas this package writes: `source_artifact@1`, `action@1` (validate refusals, `move_root`),
 `authorization@1`, `call_log@1`. Their body shapes are the TypeScript types in `api.ts` (`SourceArtifactBody`,
 `ActionBody`, `AuthorizationBody`, `CallLogEntry`). Index keys this package uses: `artifact.*`, `authz.*`, `pointer.name`,
@@ -540,7 +546,9 @@ and reads no body: its rows select work, and acting on a record stays a verified
 - Defaults: 32 MiB per upload or object (at most 256 MiB), 256 MiB per record body (`CIRCLE_HUB_MAX_RECORD_BYTES`, 64 KiB to
   256 MiB; 16 MiB until 0.5.25, decision 247), request limit at least the base64 size of an upload. Over-limit input is
   refused whole (`LimitError`), never truncated. One object may be larger than an upload: the copy of a record that a run
-  binds as an input (`IngestInput.recordCopy`) is stored up to the record limit and the 64 KiB of fields around the body.
+  binds as an input (`IngestInput.recordCopy`) is stored up to the record limit and the 64 KiB of fields around the body, and
+  an answer of a business system (`IngestInput.answerLimit`, only with the origin `read`) up to the limit of the route it was
+  read under (a route declares at most 256 MiB); the upload limit is the one for what a client sends.
 - Vault values are at most 64 KiB; entry names `^[a-z0-9][a-z0-9._-]{0,99}$`.
 - No leases or fencing tokens yet (`ActionBody.lease` is always null in milestone 1); effect and request records are out of
   scope.

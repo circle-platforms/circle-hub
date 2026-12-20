@@ -16,7 +16,7 @@ test('no text of the pack says 卷 for an Excel or for a step of the compile', a
 });
 
 test('published pack string literals and metadata avoid retired Chinese terms and corner quotes (decision 262)', async () => {
-  const retired = ['「', '」', '要求项', '原始用例', '自动化测试环境', '上机验证', '重交', '开运行', '严禁', '不得', '至多', '保住', '写进'] as const;
+  const retired = ['「', '」', '『', '』', '要求项', '原始用例', '自动化测试环境', '上机验证', '重交', '开运行', '严禁', '不得', '至多', '保住', '写进'] as const;
   // tables/workbook-format.json:12 pins preparation_description matched verbatim by golden and recorded workbooks.
   const pinnedFiles = new Set(['tables/workbook-format.json']);
   const own = (await packFiles()).filter(
@@ -48,4 +48,49 @@ test('published pack string literals and metadata avoid retired Chinese terms an
     }
   }
   assert.deepEqual(hits, [], 'retired terms must not re-enter published case-compile text');
+});
+
+test('Hub check descriptions, code tables, and core validation modules use unified Chinese terminology', () => {
+  const retired = ['运行器', '合约', '运行环境配置', '核验', '「', '」', '『', '』', '原始用例', '上机', '测试床'] as const;
+  const files = [
+    'checks.json',
+    'recompose/checks.json',
+    'tables/codes.json',
+    'tables/recompose-codes.json',
+    'functions/checks.ts',
+    'functions/block-checks.ts',
+    'functions/generate.ts',
+    'functions/generate-workbook.ts',
+    'functions/workbook.ts',
+    'functions/profile.ts',
+    'functions/runtime-contract.ts',
+    'functions/recompose-check.ts',
+    'functions/command-obligations.ts',
+  ] as const;
+  const hits: string[] = [];
+  for (const path of files) {
+    const text = readFileSync(join(PACK_DIR, path), 'utf8');
+    if (path.endsWith('.ts')) {
+      const sf = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+      const visit = (node: ts.Node): void => {
+        if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
+          for (const word of retired) {
+            if (node.text.includes(word)) {
+              const lc = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+              hits.push(`${path}:${lc.line + 1} [${word}]`);
+            }
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(sf);
+    } else {
+      text.split('\n').forEach((line, index) => {
+        for (const word of retired) {
+          if (line.includes(word)) hits.push(`${path}:${index + 1} [${word}]`);
+        }
+      });
+    }
+  }
+  assert.deepEqual(hits, [], 'Hub check metadata and core check modules must use 执行器/执行器规则/测试环境配置/检查');
 });
