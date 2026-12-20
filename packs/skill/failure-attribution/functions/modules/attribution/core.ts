@@ -355,20 +355,9 @@ export function evidenceProblems(notes: Notes, deviceTexts: Record<string, strin
   return problems;
 }
 
-const shownRejections = (refused: readonly SyntaxRejection[]): string =>
-  refused.slice(0, 3).map((r) => `“${r.command.length > 80 ? `${r.command.slice(0, 80)}…` : r.command}”${r.prompt ? `（在 ${r.prompt} 下）` : ''}`).join('、');
-
-export function syntaxRejectionBlockMessage(autoid: string, deviceTexts: readonly string[], claimLabel: string, conclusionLabel: string, maxRounds = MAX_ROUNDS): string | null {
-  const refused = deviceTexts.flatMap((t) => syntaxRejections(t));
-  if (!refused.length) return null;
-  return `用例 ${autoid} 判断${claimLabel}时，它最后一次测试执行里设备用 ^ 拒绝了命令 ${shownRejections(refused)}。设备没有接受这条命令的写法，用例场景没有在设备上实现，够不上${conclusionLabel}：请重新判断原因，先修这条命令再做测试执行；最多重新提交 ${maxRounds} 次，仍未检查通过时只陈述这些内容的检查结果，原因未查清就保留未知`;
-}
-
 export interface ConflictOptions { sourceHint?: string; manualHint?: string }
 
-export function authorConflictProblems(autoid: string, conflict: AuthorConflict, ground: ConflictGround | undefined, deviceTexts: readonly string[], maxRounds = MAX_ROUNDS, opts: ConflictOptions = {}): string[] {
-  const blocked = syntaxRejectionBlockMessage(autoid, deviceTexts, '测试用例的问题', '测试步骤与手册冲突', maxRounds);
-  if (blocked) return [blocked];
+export function authorConflictProblems(autoid: string, conflict: AuthorConflict, ground: ConflictGround | undefined, opts: ConflictOptions = {}): string[] {
   const plain = (t: string) => t.replace(/\r/g, ''), wrong: string[] = [];
   if (plain(conflict.author).length < CONFLICT_MIN_QUOTE || plain(conflict.manual).length < CONFLICT_MIN_QUOTE) {
     wrong.push(`测试用例原句和手册原话各要逐字引用一整句，至少 ${CONFLICT_MIN_QUOTE} 个字，几个字指不出用例要的是什么、手册排除的是什么`);
