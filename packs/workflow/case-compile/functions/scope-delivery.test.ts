@@ -9,7 +9,7 @@ import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import {
   MERGED_FIELDS, WHEN_NOT_MERGEABLE, choosePassVolume, compositionLines, executedFileName, executedWorkbooks, finalCases, finalDispatches, isManaged,
   mergeReportInputs, mergedPassAudit, partProblems, passVolumeRecord, planMergedVolume, planUnsuccessfulVolume, readScopeInput, readScopeReceipt,
-  reasonText, refusePart, refuseUnmergeable, regenerate, sumProgress, unsuccessfulVolumeRecord, unwrittenNote, compositionOf, type ExecutedPart,
+  reasonText, refusePart, refuseUnmergeable, regenerate, sumProgress, unsuccessfulSkipLine, unsuccessfulVolumeRecord, unwrittenNote, compositionOf, type ExecutedPart,
   type PassVolumeChoice, type Regeneration, type ScopeRef, type SkippedVolume, type VerifiedPart,
 } from './scope-delivery.ts';
 import { CallFailure } from './text.ts';
@@ -413,12 +413,19 @@ test('the head says how case.xlsx was made: one line for each part, the reason o
   assert.deepEqual(compositionLines({ mode: 'executed_parts', parts: [], reasons }), []);
 });
 
-test('an unsuccessful volume that could not be made is said in the head, except when a managed execution has none by rule', () => {
+test('an unsuccessful volume that could not be made is said, whether the pass volume is several workbooks, one or none, except when a managed execution has none by rule', () => {
+  const generator: SkippedVolume = { file: false, why: 'generator', fact: '' }, refusedOne: SkippedVolume = { file: false, why: 'refused', fact: '生成工具的原话' };
+  const lost = (skipped: SkippedVolume) => ({ count: 7, skipped });
+  assert.equal(unsuccessfulSkipLine(undefined), null, 'it was written, or there is none');
+  assert.equal(unsuccessfulSkipLine(lost({ file: false, why: 'managed', fact: '' })), null);
+  const lines = [generator, refusedOne].map((skipped) => unsuccessfulSkipLine(lost(skipped)));
+  for (const line of lines) assert.ok(line !== null && line.includes('7'), 'it says how many cases have no file');
+  assert.notEqual(lines[0], lines[1], 'the two reasons are told apart');
   const base = compositionLines({ mode: 'merged', parts: PARTS });
-  const said = (skipped: SkippedVolume) => compositionLines({ mode: 'merged', parts: PARTS, unsuccessful: { count: 2, skipped } });
-  assert.equal(said({ file: false, why: 'managed', fact: '' }).length, base.length);
-  assert.equal(said({ file: false, why: 'generator', fact: '' }).length, base.length + 1);
-  assert.equal(said({ file: false, why: 'refused', fact: '生成工具的原话' }).length, base.length + 1);
+  for (const [at, skipped] of [generator, refusedOne].entries()) {
+    assert.deepEqual(compositionLines({ mode: 'merged', parts: PARTS, unsuccessful: lost(skipped) }), [...base, lines[at]], 'the lines of several workbooks end with it, once');
+    assert.deepEqual(compositionLines({ mode: 'merged', parts: PARTS.slice(0, 1), unsuccessful: lost(skipped) }), [], 'one workbook keeps the usual head; the line is the tool\'s to print');
+  }
 });
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------

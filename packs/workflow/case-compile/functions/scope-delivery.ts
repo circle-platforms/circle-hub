@@ -9,7 +9,7 @@
 //      planMergedVolume, executedWorkbooks pack and put together; else the workbooks as they were executed (the function the delivery of one scope uses
 //                                         for several workbooks); or a stop, when the owner chooses it (WHEN_NOT_MERGEABLE).
 //   4. planUnsuccessfulVolume             unsuccessful_cases.xlsx over all scopes.
-//   5. mergeReportInputs, unwrittenNote  the one report input over all scopes; compositionOf, compositionLines  the lines of its head that say how case.xlsx was made.
+//   5. mergeReportInputs, unwrittenNote  the one report input over all scopes; compositionOf, compositionLines, unsuccessfulSkipLine  the lines of its head that say how case.xlsx was made.
 //   6. passVolumeRecord, unsuccessfulVolumeRecord, finalDispatches, sumProgress, mergedPassAudit, finalCases   the fields of delivery.json that come from the scopes.
 //
 // Nothing here reads a file, calls the Hub or writes anything. A refusal is a CallFailure whose path is the position of what was refused.
@@ -529,8 +529,8 @@ export interface CompositionInput {
 }
 /**
  * The lines of the head of the report that say how case.xlsx was made when it comes from several executed workbooks, in place of the line of a workbook that
- * ran as a whole. None for fewer than two parts: then the report says, as for any delivery, that the one Excel was tested. The lines carry no run number and
- * no digest. The merged file is said not to have been executed as a whole, and its order and preparation are said to differ from those of the executed
+ * ran as a whole. None for fewer than two parts: then the report says, as for any delivery, that the one Excel was tested (and unsuccessfulSkipLine is what is
+ * left to say). The lines carry no run number and no digest. The merged file is said not to have been executed as a whole, and its order and preparation are said to differ from those of the executed
  * files; it is not said to have been read back, because it was not.
  */
 export function compositionLines(input: CompositionInput): string[] {
@@ -547,14 +547,26 @@ export function compositionLines(input: CompositionInput): string[] {
     '合在一起的每条测试用例，用的是测试执行时的那份自动化用例：各份已重新生成，与测试执行用的文件一致；合在一起的这份已检查，没有产品文档声明不能一起使用的命令。',
     '合在一起的这份按生成顺序排列测试用例，测试环境的准备步骤只在开头做一次，与测试执行用的各份不是逐行相同；前面的用例留下的状态，在合并后的顺序里对后面的用例的影响，可能与测试执行时不同。',
   );
-  const skipped = input.unsuccessful?.skipped;
-  if (skipped && skipped.why !== 'managed') lines.push(`没有通过的 ${input.unsuccessful!.count} 条测试用例没有生成自动化用例 Excel：${skipped.why === 'generator' ? '它们的脚本编写用的是另一版生成工具，现在的版本不能重新生成' : `生成工具没有写出（${plain(skipped.fact) || '没有给出原因'}）`}。`);
+  const note = unsuccessfulSkipLine(input.unsuccessful);
+  if (note) lines.push(note);
   return lines;
 }
 
 /**
+ * The line that says why unsuccessful_cases.xlsx was not written for the cases that did not pass: null when it was written, and when a managed execution has none by rule.
+ * The lines of several workbooks end with it. For one workbook or none the head is the usual one, which says only that there is no other Excel; the tool prints this line
+ * after it.
+ */
+export function unsuccessfulSkipLine(unsuccessful: CompositionInput['unsuccessful']): string | null {
+  const skipped = unsuccessful?.skipped;
+  if (!unsuccessful || !skipped || skipped.why === 'managed') return null;
+  return `没有通过的 ${unsuccessful.count} 条测试用例没有生成自动化用例 Excel：${skipped.why === 'generator' ? '它们的脚本编写用的是另一版生成工具，现在的版本不能重新生成' : `生成工具没有写出（${plain(skipped.fact) || '没有给出原因'}）`}。`;
+}
+
+/**
  * The input of compositionLines for what the pass volume turned out to be: the merged file, or the workbooks as executed (executed is what executedWorkbooks made,
- * whose file names are those of the final delivery). One workbook, none, or a stop need no such lines: null.
+ * whose file names are those of the final delivery). One workbook, none, or a stop need no such lines: null (the skipped unsuccessful volume of one workbook or none
+ * is unsuccessfulSkipLine's: composedHead replaces the line of the pass volume, which is the usual one there).
  */
 export function compositionOf(choice: PassVolumeChoice, executed?: Extract<ExecutedWorkbooks, { ok: true }>, unsuccessful?: CompositionInput['unsuccessful']): CompositionInput | null {
   const part = (verified: VerifiedPart, file: string) => ({ scope: verified.part.scope, items: verified.dispatch.items, path: verified.part.path, file });
