@@ -21,11 +21,11 @@ import { batchOfCase, batchRunsPath, readBatchRuns, readOpeningBatchRuns, writeB
 import { openBatchRunsToFile } from '../functions/open-batch.ts';
 import { carryPlansRun } from '../functions/carry-plans.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
-import { extractPriorDeviceRejections, findRepeatedDeviceRejection, type PriorDeviceRejection } from '../functions/rework-history.ts';
+import { commandLevels, extractPriorDeviceRejections, findRepeatedDeviceRejection, repeatedRejectionNote, repeatedRejectionReason, type CallTarget, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { policyOf } from '../functions/authoring-brief.ts';
 import { readBriefCommands } from './authoring-brief.ts';
 import { writeTaskBrief } from './task-brief.ts';
-import { runCheckPlan } from './check-plan.ts';
+import { downloadedTree, runCheckPlan } from './check-plan.ts';
 import { envelopeOf, givenBookingOf, hubTools, NotReady, openCompileToFile, openedBooking, releaseBooking, type GivenBooking, type Settled } from './open-compile.ts';
 import { CHECKPOINT_FILE, bookingLines, bookingsToSettle, carryOut, decide, holdAll, inventoryOrDefault, isReleased, recordReleased, releasedBookings, unionReleased, type BookingRole, type SettledBooking } from '../functions/booking.ts';
 import { downloadRunToDir } from './download-run.ts';
@@ -638,10 +638,38 @@ async function toWriter(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'
   return dispatchWrite(state, c, g);
 }
 
+/**
+ * The rejections of a case with the calls that sent them. A rejection recorded by Hub 0.5.34 or earlier holds no call (the first real compile on 0.5.34 was
+ * under way when the field was added): it is read again from the returns and the plan of every round the state keeps, by the same extraction that records
+ * it now, so that a compile under way is judged by the rule of one begun now. What cannot be read stays as recorded and is compared by its command alone.
+ */
+async function rejectionsWithCalls(c: CaseState): Promise<PriorDeviceRejection[]> {
+  const recorded = c.prior_rejections ?? [];
+  if (recorded.every((r) => r.sent_through)) return recorded;
+  const caseIds = new Set([c.autoid, c.plan.item, c.recompose.item].filter(Boolean)), again: PriorDeviceRejection[] = [];
+  for (const [at, p] of (c.prior ?? []).entries()) {
+    const ran = (await deviceRows(p.returns).catch(() => null))?.get(c.autoid), plan = await readJson(join(p.plans, `${c.plan.index}.json`)).catch(() => null);
+    if (ran && plan) again.push(...extractPriorDeviceRejections({ returnsIndex: ran.index, caseIds, priorPlanRaw: plan, round: at + 1 }));
+  }
+  return recorded.map((r) => {
+    if (r.sent_through) return r;
+    const calls = new Map<string, CallTarget>();
+    for (const same of again) if (same.source === r.source && same.normalized_command === r.normalized_command) for (const call of same.sent_through ?? []) calls.set(`${call.object}\u0000${call.method}`, call);
+    return calls.size ? { ...r, sent_through: [...calls.values()] } : r;
+  });
+}
+/** The levels the locked command tree of the plan run gives a command; none where the run keeps no tree or does not know the command. */
+async function treeLevels(planDir: string, command: string): Promise<string[]> {
+  try {
+    const tree = await downloadedTree(planDir, await readJson(join(planDir, 'run.json')));
+    return tree ? commandLevels(tree, command) : [];
+  } catch { return []; }
+}
+
 async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished: boolean): Promise<Action | null> {
   const plans = join('cases', c.k, 'plan'), plan = join(plans, `${c.plan.index}.json`), audits = join('cases', c.k, 'audit');
-  // A plan sent back to its writer is a new plan: whatever Jev's silence had counted for the old one is gone.
-  const again = async (reason: string) => { jevAnswered(c); return c.attempts.write >= state.max_attempts ? (stop(c, `脚本编写 ${c.attempts.write} 次仍未通过：${reason}`), null) : dispatchWrite(state, c, g, `上一次没有通过：${reason}`); };
+  // A plan sent back to its writer is a new plan: whatever Jev's silence had counted for the old one is gone. The writer reads `forWriter` (English), the person who is told why the case stopped reads `reason`.
+  const again = async (reason: string, forWriter = reason) => { jevAnswered(c); return c.attempts.write >= state.max_attempts ? (stop(c, `脚本编写 ${c.attempts.write} 次仍未通过：${reason}`), null) : dispatchWrite(state, c, g, `上一次没有通过：${forWriter}`); };
   if (!existsSync(plan)) return finished ? again(`没有写出 ${plan}`) : null;
   // Remove stray sibling *.json scratch files before directory-scanning gates (cmd-verify-plumb.ts --plans).
   await pruneStrayPlanFiles(plans, `${c.plan.index}.json`);
@@ -656,8 +684,8 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   if (c.prior_rejections?.length && c.prior?.at(-1)?.attribution !== 'target_side') {
     const rawPlan = await readJson(plan).catch(() => null);
     const lowered = rawPlan && isPlanIr(rawPlan) ? await resolvePlanWithRunDir(rawPlan, state.plan_dir).catch(() => null) : null;
-    const hit = findRepeatedDeviceRejection(lowered && lowered.ok ? lowered.value : rawPlan, c.prior_rejections);
-    if (hit) return again(`重复第 ${hit.round} 轮已遭设备拒收的命令“${hit.command}”（设备回复：${hit.device_reply}）；禁止未改写命令直接重发`);
+    const hit = findRepeatedDeviceRejection(lowered && lowered.ok ? lowered.value : rawPlan, await rejectionsWithCalls(c));
+    if (hit) { const levels = await treeLevels(state.plan_dir, hit.normalized_command); return again(repeatedRejectionReason(hit, levels), repeatedRejectionNote(hit, levels)); }
   }
   if (state.judge === 'model') {
     const treeOnly = await g.run('case-compile', 'cmd-verify-plumb.ts', ['--plans', plans, '--run', state.plan_dir, '--tree-only']);

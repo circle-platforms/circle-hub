@@ -9,6 +9,7 @@ import {
   decodeHorizontalScrollRedraw,
   diffPlanSnapshots,
   extractCaseDeviceEvidence,
+  commandLevels,
   extractPriorDeviceRejections,
   findRepeatedDeviceRejection,
   MISSING_EVIDENCE_CAVEAT,
@@ -860,4 +861,48 @@ test('a command the device rejected for its syntax is another command once the w
   assert.equal(findRepeatedDeviceRejection(planOf(sent), prior)?.round, 1, 'the command sent again as it was is a repetition');
   assert.equal(findRepeatedDeviceRejection(planOf('widget  filter record r1 2 *.example 2'), prior)?.round, 1, 'and so is the same command with other spacing');
   assert.equal(findRepeatedDeviceRejection(planOf('widget filter record r1 2 "*.example" 2'), prior), null, 'with the marked word in quotes it is the change the rejection asks for');
+});
+
+test('a command the device rejected through one call is another command when the plan sends it through another call', () => {
+  // The shape of the first real compile on Hub 0.5.34 (2026-12-20): round 1 sent an enable-level show command through the partition's enable method
+  // and the device read the line at its config prompt and marked a word; the writer sent the same line through the global enable method, and the plan was
+  // sent back four times as the same command sent again.
+  const planOf = (...calls: Array<[string, string, string]>) => ({ item: 'doc:00', slots: { plan: [{ data: { blocks: calls.map(([object, method, command], at) => ({ id: `b${at}`, kind: 'OBSERVE_ASSERT', call: { object, method, args: [command], keywords: {} }, author_step_refs: ['a1'] })), steps: [], expects: [] } }] } });
+  const sent = 'show widget stats';
+  const returned = (rejection: Record<string, unknown>) => ({ schema: 'device-returns@1', jobs: [{ job: 'c'.repeat(64), outcome: 'effective', rows: [{ item: CASE_ID, verdict: 'fail', syntax_rejected: rejection.token ? [rejection] : [], execution_refused: rejection.token ? [] : [rejection] }] }] });
+  const prior = extractPriorDeviceRejections({ returnsIndex: returned({ session: 'dut0.txt', prompt: 'seat(config)#', command: sent, token: 'stats' }), caseIds: new Set([CASE_ID]), priorPlanRaw: planOf(['dut0', 'cmd_seg_enable', sent]), round: 1 });
+  assert.equal(prior.length, 1);
+  assert.equal(findRepeatedDeviceRejection(planOf(['dut0', 'cmd_enable', sent]), prior), null, 'the line through another method of the same object is another call');
+  assert.equal(findRepeatedDeviceRejection(planOf(['dut1', 'cmd_seg_enable', sent]), prior), null, 'and so is the line through the same method of another object');
+  assert.equal(findRepeatedDeviceRejection(planOf(['dut0', 'cmd_seg_enable', sent]), prior)?.round, 1, 'the line through the call that sent it is a repetition');
+  assert.deepEqual(findRepeatedDeviceRejection(planOf(['dut0', 'cmd_enable', sent], ['dut0', 'cmd_seg_enable', sent]), prior)?.via, { object: 'dut0', method: 'cmd_seg_enable' }, 'one repeated call in the plan is enough, and the gate names it');
+  assert.deepEqual(prior[0]!.sent_through, [{ object: 'dut0', method: 'cmd_seg_enable' }], 'the record keeps the call that sent the command');
+  // A record written before the call was kept, or from a plan that does not say it, is compared by its command alone.
+  const { sent_through: _kept, ...older } = prior[0]!;
+  assert.equal(findRepeatedDeviceRejection(planOf(['dut0', 'cmd_enable', sent]), [older])?.round, 1, 'a record without its call compares the command alone');
+  const unsaid = extractPriorDeviceRejections({ returnsIndex: returned({ session: 'dut0.txt', prompt: 'seat(config)#', command: sent, token: 'stats' }), caseIds: new Set([CASE_ID]), priorPlanRaw: { item: 'doc:00', slots: { plan: [{ data: { blocks: [], steps: [{ args: [sent] }], expects: [] } }] } }, round: 1 });
+  assert.equal(unsaid[0]!.sent_through, undefined, 'a step that names no object and method leaves the call unknown');
+  // The same holds for a command the device refused at execution.
+  const refused = extractPriorDeviceRejections({ returnsIndex: returned({ session: 'dut0.txt', prompt: 'seat(config)#', command: sent, reply: ['Failed to execute the command'] }), caseIds: new Set([CASE_ID]), priorPlanRaw: planOf(['dut0', 'cmd_config', sent]), round: 1 });
+  assert.deepEqual(refused.map((one) => [one.source, one.sent_through]), [['execution_refused', [{ object: 'dut0', method: 'cmd_config' }]]]);
+  assert.equal(findRepeatedDeviceRejection(planOf(['dut0', 'cmd_enable', sent]), refused), null);
+  assert.equal(findRepeatedDeviceRejection(planOf(['dut0', 'cmd_config', sent]), refused)?.round, 1);
+});
+
+test('the level the locked command tree gives a command is read from the deepest entry its words begin', () => {
+  const node = (path: string, children: string[], entries: unknown[] = []) => ({ path, name: path.split('/').at(-1), level: children.length ? 'branch' : 'leaf', digest: path, children: children.map((name) => ({ name, path: `${path}/${name}`, digest: name })), entries });
+  const entry = (words: string[], access: string | null, params: unknown[] = []) => ({ entry: `${words.join('-')}@${access}`, kind: 'definition', statement: words.join(' '), reference: `tree:t/commands/${words.join('/')}`, data: { words, signatures: [{ id: '1', params, reference: 'src:s/x', ...(access ? { access: { name: access, grammar: 'g@1', declaration: 'src:s/d' } } : {}) }] } });
+  const nodes = new Map<string, Record<string, unknown>>([
+    ['/commands', node('/commands', ['show', 'widget'])],
+    ['/commands/show', node('/commands/show', ['widget'])],
+    ['/commands/show/widget', node('/commands/show/widget', ['stats'])],
+    ['/commands/show/widget/stats', node('/commands/show/widget/stats', [], [entry(['show', 'widget', 'stats'], 'CLI_LEVEL_ENABLE')])],
+    ['/commands/widget', node('/commands/widget', ['add'])],
+    ['/commands/widget/add', node('/commands/widget/add', [], [entry(['widget', 'add'], 'CLI_LEVEL_CONFIG', [{ name: 'arg1' }]), entry(['widget', 'add'], 'CLI_LEVEL_ENGINEER', [{ name: 'arg1' }])])],
+  ]);
+  const tree = { root: 't', complete: false, nodes };
+  assert.deepEqual(commandLevels(tree, 'show widget stats'), ['CLI_LEVEL_ENABLE']);
+  assert.deepEqual(commandLevels(tree, 'widget add "w1"'), ['CLI_LEVEL_CONFIG', 'CLI_LEVEL_ENGINEER'], 'the arguments after the words of the command are not looked up, and every level of its signatures is told');
+  assert.deepEqual(commandLevels(tree, 'show widget unknown'), [], 'a command the tree does not hold has no level');
+  assert.deepEqual(commandLevels(tree, 'show "widget" stats'), [], 'a word in quotes is an argument, not a word of the command');
 });

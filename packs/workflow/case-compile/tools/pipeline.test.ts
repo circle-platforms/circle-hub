@@ -1971,6 +1971,22 @@ test('T8.1 and decision 218: a plan that repeats a command the device refused go
   assert.equal(state.cases[0]!.device_rounds, 1);
   const noteCall = t.calls.findLast((c) => c.tool === 'case-compile/task-brief.ts')!.args;
   assert.match(noteCall[noteCall.indexOf('--note') + 1] ?? '', /widget bad cmd/);
+  assert.match(noteCall[noteCall.indexOf('--note') + 1] ?? '', /dut0\.cmd_config/, 'the refusal names the call the device refused');
+
+  // The call is part of what the device refused (the record of 2026-12-20): the same command through another method of the object goes on to the judges,
+  // and so it does for a state written by 0.5.34, which held the rejection without its call and gets it again from the files of the round.
+  assert.deepEqual(state.cases[0]!.prior_rejections![0]!.sent_through, [{ object: 'dut0', method: 'cmd_config' }]);
+  delete state.cases[0]!.prior_rejections![0]!.sent_through;
+  const otherMethod = { ...badPlan, slots: { plan: [{ ...badPlan.slots.plan[0]!, data: { ...badPlan.slots.plan[0]!.data, steps: [{ ...badPlan.slots.plan[0]!.data.steps[0]!, method: 'cmd_enable' }] } }] } };
+  fidelityVerdict = 'changed';
+  const gatesBeforeOther = gateCalls;
+  await writeFile(join('cases', '00', 'plan', '00.json'), JSON.stringify(otherMethod));
+  await next(state, '编写 00', gates(t.run));
+  assert.ok(gateCalls > gatesBeforeOther, 'the command through another method reaches the judges, not the writer again for repeating it');
+  await writeFile(join('cases', '00', 'plan', '00.json'), JSON.stringify(badPlan));
+  const gatesBeforeSame = gateCalls;
+  await next(state, '编写 00', gates(t.run));
+  assert.equal(gateCalls, gatesBeforeSame, 'and through the call that was refused it is still sent back before the judges, the call read from the files of the round');
 
   // Decision 218: a rewritten plan that the audit calls changed goes back to its writer; nothing stops to wait for a person.
   fidelityVerdict = 'changed';
