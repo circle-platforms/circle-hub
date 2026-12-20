@@ -11,9 +11,9 @@ hooks: {"Stop":[{"hooks":[{"type":"command","command":"node","args":["${CIRCLE_S
 - **skill directory**: Installed `case-compile` path under home `skills`.
 - **work directory**: Relative folder for `scope.md`, run snapshots, plans, returns, and delivery outputs.
 - **booking**: `test-bed` reservation for exclusive access to a test environment (`测试环境`).
-- **test execution**: Running the merged workbook on the reserved test environment via Hub, `test-bed`, or the automation platform (`测试执行`).
+- **test execution**: Running a submitted workbook on the booked test environment through Hub (`测试执行`).
 
-Pipeline: recomposition, plan authoring, merge, test execution, failure analysis. `compile-flow` (`<skill directory>/workflows/compile-flow.js`) runs it in code. Do four things only: obtain a booking, start `compile-flow`, relay its questions, and report its result. Don't read tool source or hand-run its commands; `compile-flow` owns state and gates. Models author; Hub verifies and recomputes without generating content or calling models. Don't recall old versions from memory.
+Pipeline: recomposition, plan authoring, merge, test execution, failure analysis. `compile-flow` (`<skill directory>/workflows/compile-flow.js`) runs it in code. Obtain a booking, start `compile-flow`, follow the returned status (including `redispatch`), relay its questions and report its result. Don't read tool source or hand-run its commands; `compile-flow` owns state and gates. Models author; Hub verifies and recomputes without generating content or calling models. Don't recall old versions from memory.
 
 Install local tools under home `skills` (guard rejects other paths). Use relative work-directory paths only; don't write outside it (no `/tmp`). Single-quote script args on one line (`--flag 'value'`, no `=`). Client expands `%HUB_URL%` and tokens at runtime; don't write tokens to disk. Formal compile and test execution go only via Hub, `test-bed`, or the automation platform—don't connect to target test devices directly from a terminal. Built-in `ssh` is allowed for onboarding or offline jump-host maintenance; without internet on the jump host, `ssh` to it, `scp` the package from the user's machine, install, and verify the version.
 
@@ -30,6 +30,8 @@ Write `scope.md` in the work directory (required by `compile-flow`): line 1 `# U
 Book the full test environment via `test-bed` with the complete device list (reuse a post-install or owned booking). Open recomposition and authoring runs only via `compile-flow`; call `start_run` directly only for `test-bed`. If the mind map isn't on the agile platform, run `mindmap-format` `read-mindmap.ts` (`file` mode `--source '<export>' --normalize-out '<normalized>' --out '<result.json>'`), upload with a neutral filename, both digests, and `客户端规整` in the note without changing content or IDs, and pass the uploaded `src:` as `subject`. Build install: `tools/install-build.md`.
 
 ## 2. Starting the workflow
+
+Start once for the entire selection. The workflow splits it in mind-map order at Circle’s concurrent subagent count. Each scope runs on the same booking. Report the final delivery. When it combines several executed workbooks, only the source workbooks were tested. See `tools/scopes.md` for the source records and how the workflow resumes.
 
 ```text
 workflow({"name":"case-compile:compile-flow","args":{"skill":"<skill directory>","subject":"agile:mindmap:<doc id>"}})
