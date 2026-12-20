@@ -63,17 +63,35 @@ export class JudgeCallError extends Error {
   }
 }
 
-/** The native TLS certificate error codes also occur in the cause of a fetch TypeError. The older Plumb transport classified
- * these in the request's error handler (0abe2caa7a). A refused certificate is a configuration failure at the first gate. */
+// The X509 verification codes exposed by Node (nodejs.org/api/tls.html#x509-certificate-error-codes), plus the host-name
+// check's alternative-name error. The historical Plumb transport (0abe2caa7a) classified certificate errors at the
+// request boundary, but its broad TLS/SSL match also included transport failures such as ERR_TLS_HANDSHAKE_TIMEOUT.
+const X509_VERIFICATION_ERRORS = new Set([
+  'UNABLE_TO_GET_ISSUER_CERT', 'UNABLE_TO_GET_CRL', 'UNABLE_TO_DECRYPT_CERT_SIGNATURE', 'UNABLE_TO_DECRYPT_CRL_SIGNATURE',
+  'UNABLE_TO_DECODE_ISSUER_PUBLIC_KEY', 'CERT_SIGNATURE_FAILURE', 'CRL_SIGNATURE_FAILURE', 'CERT_NOT_YET_VALID',
+  'CERT_HAS_EXPIRED', 'CRL_NOT_YET_VALID', 'CRL_HAS_EXPIRED', 'ERROR_IN_CERT_NOT_BEFORE_FIELD', 'ERROR_IN_CERT_NOT_AFTER_FIELD',
+  'ERROR_IN_CRL_LAST_UPDATE_FIELD', 'ERROR_IN_CRL_NEXT_UPDATE_FIELD', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'CERT_CHAIN_TOO_LONG', 'CERT_REVOKED', 'INVALID_CA',
+  'PATH_LENGTH_EXCEEDED', 'INVALID_PURPOSE', 'CERT_UNTRUSTED', 'CERT_REJECTED', 'HOSTNAME_MISMATCH', 'ERR_TLS_CERT_ALTNAME_INVALID',
+]);
+const CONNECTION_ERRORS = new Set([
+  'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'ENOTFOUND', 'EHOSTUNREACH', 'ENETUNREACH',
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET', 'ERR_TLS_HANDSHAKE_TIMEOUT',
+]);
 export function isTlsVerificationErrorCode(code: unknown): code is string {
-  return typeof code === 'string' && /CERT|TLS|SSL|HOSTNAME|UNABLE_TO_VERIFY|SELF_SIGNED/iu.test(code);
+  return typeof code === 'string' && X509_VERIFICATION_ERRORS.has(code);
 }
-export function tlsVerificationFailure(error: unknown): JudgeCallError | undefined {
+/** Native request errors can be direct or the cause of a fetch TypeError. A connection outage keeps the plan waiting;
+ * a failed certificate check stops the judge call at this gate. */
+export function plumbTransportFailure(error: unknown): JudgeCallError | undefined {
   if (!(error instanceof Error) || error instanceof JudgeCallError) return undefined;
   const direct = (error as NodeJS.ErrnoException).code;
   const cause = error.cause instanceof Error ? (error.cause as NodeJS.ErrnoException).code : undefined;
-  const code = isTlsVerificationErrorCode(direct) ? direct : isTlsVerificationErrorCode(cause) ? cause : undefined;
-  return code === undefined ? undefined : new JudgeCallError('permission_denied', `TLS 证书校验失败（${code}）`, '请确认 --ca-file（或 PLUMB_CA_FILE）与网关主机匹配', { code, cause: error });
+  const certificate = [direct, cause].find(isTlsVerificationErrorCode);
+  if (certificate !== undefined) return new JudgeCallError('permission_denied', `TLS 证书校验失败（${certificate}）`, '请确认 --ca-file（或 PLUMB_CA_FILE）与网关主机匹配', { code: certificate, cause: error });
+  const connection = [direct, cause].find(code => typeof code === 'string' && CONNECTION_ERRORS.has(code));
+  const code = connection ?? (error.name === 'TimeoutError' ? 'timeout' : undefined);
+  return code === undefined ? undefined : new JudgeCallError('temporarily_unavailable', `连接操作失败（${code}）`, '由运行者检查当前连接目标与服务状态后重试同一请求', { code, cause: error });
 }
 
 export interface ScriptedJudgmentProviderOptions { modelVersion?: string; advisoryOnly?: boolean; handler: (input: JudgeBatchInput) => Promise<JudgmentOutcome> | JudgmentOutcome }
@@ -203,7 +221,7 @@ export class PlumbJudgmentProvider implements JudgmentProvider {
   private async send(url: string, init: RequestInit, timeoutMs: number, resilience?: JudgmentResilienceGuard): Promise<Response> {
     const baseFetch = this.config.fetch ?? ((this.config.caFile || this.caSha) ? ((u: string | URL | Request, i?: RequestInit) => this.tlsFetch(String(u), i ?? {}, timeoutMs)) : fetch);
     const wrappedFetch = async (u: string | URL | Request, i?: RequestInit): Promise<Response> => {
-      const res = await baseFetch(u, i).catch(error => { throw tlsVerificationFailure(error) ?? error; });
+      const res = await baseFetch(u, i).catch(error => { throw plumbTransportFailure(error) ?? error; });
       if (res.status !== 503 && res.status !== 429) return res;
       const raw = await res.text();
       try {

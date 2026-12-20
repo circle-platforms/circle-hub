@@ -1221,8 +1221,9 @@ export async function retry(state: PipelineState, which: string, decision: strin
   const kept = existsSync(join('cases', c.k, 'plan', `${c.plan.index}.json`));
   const atKey = state.judge === 'jev' && judgeRefusedStop(c) && kept, atSilence = (c.stopped ?? '').startsWith(JEV_SILENCE_STOP) && kept, atLog = (c.stopped ?? '').startsWith(JEV_LOG_STOP) && kept, atPlumb = state.judge === undefined && judgeRefusedStop(c) && kept;
   const scopeMismatch = c.record_accepted ? await incompatibleScope(state, c) : undefined;
-  c.decision = decision.trim().slice(0, NOTE_CHARS); c.carry = scopeMismatch ? formatUnmatchedClaim(scopeMismatch) : waitedForRuling ? 'Previous plan altered a test case requirement and failed scenario fidelity audit; rewrite to match the test case without altering author conditions.' : c.stopped; delete c.stopped; delete c.stop_kind; c.regated = false; c.retried = state.plan_run; jevAnswered(c);
-  if (atKey || atSilence || atLog || atPlumb) { delete c.carry; c.stage = 'writing'; c.pending = atPlumb ? 'Plumb 再试一次：命令验证和场景保真审计重做，计划没有改' : atKey ? 'Jev 的密钥已换过：命令验证和场景保真审计重做，计划没有改' : atLog ? 'Jev 的请求记录已能写：命令验证和场景保真审计重做，计划没有改' : 'Jev 再问一次：命令验证和场景保真审计重做，计划没有改'; return summary(state, []); }
+  if (!atKey && !atPlumb) c.decision = decision.trim().slice(0, NOTE_CHARS);
+  c.carry = scopeMismatch ? formatUnmatchedClaim(scopeMismatch) : waitedForRuling ? 'Previous plan altered a test case requirement and failed scenario fidelity audit; rewrite to match the test case without altering author conditions.' : c.stopped; delete c.stopped; delete c.stop_kind; c.regated = false; c.retried = state.plan_run; jevAnswered(c);
+  if (atKey || atSilence || atLog || atPlumb) { delete c.carry; c.stage = 'writing'; c.pending = atPlumb ? 'Plumb 再试一次：命令验证和场景保真审计重做，计划没有改' : atKey ? 'Jev 再试一次：命令验证和场景保真审计重做，计划没有改' : atLog ? 'Jev 的请求记录已能写：命令验证和场景保真审计重做，计划没有改' : 'Jev 再问一次：命令验证和场景保真审计重做，计划没有改'; return summary(state, []); }
   const actions: Action[] = [];
   if (atAudit) {
     const action = await auditApplied(state, c, g, false);
@@ -1709,8 +1710,11 @@ export async function setAside(input: { state: string; open: string; recomposeDi
   // What a compile of several batches keeps for the batches that have runs of their own: their register beside the open record, and the records handed in to each.
   const beside = dirname(records), submitted = `${basename(records)}-submit-b`;
   const batchSubmits = (await readdir(beside).catch(() => [] as string[])).filter((name) => name.startsWith(submitted) && /^[1-9][0-9]*$/.test(name.slice(submitted.length))).map((name) => join(beside, name));
-  // A compile cut into scopes keeps every scope after the first in compile-scopes/, with the index of its deliveries: it goes along whole.
-  const named = [...(existsSync(SCOPES) ? [SCOPES, FINAL_DELIVERY] : []), input.open, batchRunsPath(input.open), input.state, join(dirname(input.state), CHECKPOINT_FILE), input.recomposeDir, input.planDir, records, `${records}-submit`, ...batchSubmits, `${records}-accepted`, ...COMPILE_DIRECTORIES, ...rounds].map((name) => normalize(name).replace(/\/+$/, ''));
+  // A compile cut into scopes keeps every scope after the first in compile-scopes/. Its first delivery and final directory must
+  // move with that index to preserve its relative references. Deliveries from other launches stay where they were made.
+  const schedule = existsSync(SCOPES) ? await readSchedule(input.open) : null;
+  const firstDelivery = schedule?.scopes[0]?.delivery;
+  const named = [...(schedule !== null ? [SCOPES, FINAL_DELIVERY, ...(typeof firstDelivery === 'string' ? [firstDelivery] : [])] : []), input.open, batchRunsPath(input.open), input.state, join(dirname(input.state), CHECKPOINT_FILE), input.recomposeDir, input.planDir, records, `${records}-submit`, ...batchSubmits, `${records}-accepted`, ...COMPILE_DIRECTORIES, ...rounds].map((name) => normalize(name).replace(/\/+$/, ''));
   const outside = named.find((name) => isAbsolute(name) || name === '.' || name.split(/[\\/]/)[0] === '..');
   if (outside !== undefined) throw new CallFailure('invalid_parameters', `${outside} 不在工作目录里`, '--state、--open、--recompose-run 和 --plan-run 写工作目录里的相对路径');
   const present = [...new Set(named)].filter((name) => existsSync(name));

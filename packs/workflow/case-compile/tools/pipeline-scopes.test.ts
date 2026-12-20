@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { activeScope, initialSchedule, readSchedule, recordFinal, saveSchedule, scopeFiles, selectionOf, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
+import { activeScope, initialSchedule, readSchedule, recordDelivery, recordFinal, saveSchedule, scopeFiles, selectionOf, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
 import { compileScopes } from '../functions/compile-scopes.ts';
 import { namedCases } from '../functions/round-position.ts';
 import { capturing } from '../testing/flow-bench.ts';
@@ -145,13 +145,17 @@ test('the compile is delivered when its final step is recorded: only then is a l
   assert.equal((await positionOf(root, { exclude: index.cases[0] })).opened.other_cases, true);
 });
 
-test('a set-aside takes the scopes along: compile-scopes with the index of the deliveries goes into previous-compile-1 whole, and what is delivered stays', async () => {
+test('a set-aside preserves the scoped deliveries together with their index and leaves other deliveries in place', async () => {
   const { index } = await folder(3, 2);
-  scopeWork(index, 0, 'excluded'); scopeWork(index, 1, 'ready');
-  mkdirSync('delivery-1'); mkdirSync(join('compile-scopes', '2', 'delivery-1')); mkdirSync('cases');
+  scopeWork(index, 0, 'ready'); scopeWork(index, 1, 'ready');
+  const first = recordDelivery(index, stateOf(1, index.scopes[0]!.cases, 'ready'), { path: 'delivery-1', sha256: 'a'.repeat(64) });
+  await saveSchedule(first);
+  mkdirSync('delivery-1'); mkdirSync(join('compile-scopes', '2', 'delivery-1')); mkdirSync('delivery-final'); mkdirSync('delivery-2'); mkdirSync('cases');
   const moved = await setAside({ state: 'pipeline.json', open: 'open-compile.json', recomposeDir: 'recompose-run', planDir: 'plan-run' });
   assert.equal(moved.into, 'previous-compile-1');
   assert.ok(moved.moved.includes('compile-scopes') && moved.moved.includes('open-compile.json') && moved.moved.includes('cases'), JSON.stringify(moved.moved));
-  assert.deepEqual([existsSync('compile-scopes'), existsSync(join('previous-compile-1', 'compile-scopes', 'index.json')), existsSync(join('previous-compile-1', 'compile-scopes', '2', 'delivery-1')), existsSync('delivery-1')], [false, true, true, true]);
+  assert.equal(existsSync('delivery-2'), true);
+  for (const path of ['compile-scopes/index.json', 'compile-scopes/2/delivery-1', 'delivery-1', 'delivery-final']) assert.ok(existsSync(join(moved.into, path)), path);
+  for (const path of ['compile-scopes', 'delivery-1', 'delivery-final']) assert.equal(existsSync(path), false, path);
   assert.equal(await readSchedule('open-compile.json'), null, 'the folder holds no compile now');
 });
