@@ -33,8 +33,8 @@
     },
     {
       "path": "functions/modules/command-check/command-policy.ts",
-      "sha256": "3549fcc4eb5485917cce009044931eb6cc8c56b5dd46f6ebe58c3e5cebb91135",
-      "size": 16213
+      "sha256": "3dd1f375321165e5a9bd3d93fcd453b3e026a57ae9cb9462058c5a5cc880bd42",
+      "size": 15007
     },
     {
       "path": "functions/modules/command-check/grammar.ts",
