@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import DISPATCH from '../../packs/workflow/case-compile/policies/dispatch.json' with { type: 'json' };
 import { COMPILE_SKIP, autoids, standardCases } from './support/compile.ts';
 import { all, bed, json } from './support/flow-bed.ts';
 import { runCompileFlow, type FlowOptions, type FlowRun } from './support/flow.ts';
@@ -104,18 +105,21 @@ test('S12 连续六次没有子代理交回结果后程序停下，Hook 拒绝�
   assert.deepEqual([restored.result.status, restored.result.totals, book(restored).waves], ['done', all(6), 0]);
 });
 
-test('S12 失败分析没有交回结论，已经记录的结论保留，主代理只重派缺少的结论', { skip, timeout: 1_200_000 }, async () => {
-  const ids = autoids(3), cases = standardCases(ids);
-  const first = await runCompileFlow(bed, { cases, fail: [{ batch: 1, at: 0, rounds: 1 }, { batch: 1, at: 1, rounds: 1 }], ends: [{ batch: 1, at: 0, stage: 'analysis', kind: 'none' }] });
-  assert.deepEqual([first.result.status, first.submissions], ['redispatch', [3]]);
-  assert.deepEqual(endings(first).map(one => [one.case, one.stage]), [['00', 'analysis']]);
+// The original step-12-flow-analysis-retry story covered analyses from two batches.
+// Keep its cross-batch execution evidence when testing the newly decided restart by the main agent.
+test('S12 两个批次的失败分析没有交回结论，已经记录的结论保留，主代理只重派缺少的结论', { skip, timeout: 1_500_000 }, async () => {
+  const size = DISPATCH.max_items, count = size + 2;
+  const cases = standardCases(autoids(count));
+  const first = await runCompileFlow(bed, { cases, width: count, fail: [{ batch: 1, at: 3, rounds: 1 }, { batch: 2, at: 0, rounds: 1 }], slip: { batch: 1, at: 3, times: 1 } });
+  assert.deepEqual([first.result.status, first.submissions], ['redispatch', [size, 2]]);
+  assert.deepEqual(endings(first).map(one => [one.case, one.stage]), [['03', 'analysis']]);
   assert.equal(first.commands.filter(one => one.label.startsWith('记下失败分析 ') && one.code === 0).length, 1);
   assert.equal(existsSync(join(first.folder, 'rework-2')), false);
-  const second = await restart(first, { cases });
-  assert.deepEqual([second.result.status, second.result.totals], ['done', all(3)]);
-  assert.deepEqual(second.agents.filter(shown => shown.startsWith('失败分析 ')).map(label), ['失败分析 00']);
+  const second = await restart(first, { cases, width: count });
+  assert.deepEqual([second.result.status, second.result.totals], ['done', all(count)]);
+  assert.deepEqual(second.agents.filter(shown => shown.startsWith('失败分析 ')).map(label), ['失败分析 03']);
   assert.equal(second.commands.filter(one => one.label.startsWith('记下失败分析 ') && one.code === 0).length, 1);
-  assert.deepEqual(second.submissions, [3]);
+  assert.deepEqual(second.submissions, [size, 2]);
 });
 
 test('S12 失败分析连续两次没有交回结果后保留没有结论的事实，其余编译继续', { skip, timeout: 1_200_000 }, async () => {
