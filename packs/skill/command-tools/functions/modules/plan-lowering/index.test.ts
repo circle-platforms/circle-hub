@@ -550,3 +550,99 @@ test('cleanup_mode manual preserves auto-derived inverse cleanups for uncovered 
     { block_id: 'cleanup_b_custom', code: 'manual_inverse_unverified', status: 'unconfirmed', reason: '无规则覆盖' },
   ]);
 });
+
+function loweredLine(bindings: Record<string, unknown>, context: PlanLoweringContext, line = 'echo ${addr:anchor} ${addr:server}') {
+  return lowerPlanIr({
+    schema: 'plan-ir@1', item: 'i', handling: 'handled', text: 't', address_bindings: bindings,
+    steps: [{ object: 'host0', method: 'shell', args: [line], keywords: {} }], expects: [],
+  }, context);
+}
+
+function lineOf(out: ReturnType<typeof loweredLine>): string {
+  assert.equal(out.ok, true, JSON.stringify(out));
+  if (!out.ok) return '';
+  return (out.payload.slots!.plan[0].data as { steps: Array<{ args: string[] }> }).steps[0]!.args[0]!;
+}
+
+function refused(out: ReturnType<typeof loweredLine>): void {
+  assert.equal(out.ok, false);
+  if (out.ok) return;
+  assert.ok(out.problems.some((problem) => problem.code === 'address_binding_unresolved'));
+}
+
+function withRouter(services?: readonly { host: string; ip: string; proto: string; port: number }[]): PlanLoweringContext {
+  const context = ctx();
+  context.bed!.devices.push({ name: 'router0', type: 'router', ipv4: [{ family: 'ipv4', address: '192.0.2.1', value: 0xc0000201n, prefix: 26, subnet: '192.0.2.0/26' }], ipv6: [] });
+  if (services) context.bed!.services = services.map((row) => ({ ...row }));
+  return context;
+}
+
+test('same_subnet_as chooses a verified subnet and stays feasible when the relationship is reversed', () => {
+  const dut = { role: 'dut_interface', family: 'ipv4', device: 'dut0' };
+  const server = { role: 'backend_server', family: 'ipv4', author_case_literal: '192.0.2.200' };
+  const client = { role: 'client_host', family: 'ipv4', device: 'client0' };
+  const router = { role: 'client_host', family: 'ipv4', device: 'router0' };
+  const relate = (anchor: Record<string, unknown>, other: Record<string, unknown>, reverse: boolean) => reverse
+    ? { anchor: { ...anchor, same_subnet_as: 'server' }, server: other }
+    : { anchor, server: { ...other, same_subnet_as: 'anchor' } };
+  const clientService = [{ host: 'client0', ip: '192.0.2.80', proto: 'tcp', port: 9 }];
+  for (const reverse of [false, true]) {
+    for (const services of [null, [], clientService] as const) {
+      const context = services === null ? ctx() : withRouter(services);
+      const out = loweredLine(relate(dut, server, reverse), context);
+      assert.equal(lineOf(out), 'echo 192.0.2.74 192.0.2.90');
+      if (out.ok) assert.deepEqual((out.payload.slots!.plan[0].data as { replacements: unknown }).replacements, [{ case: '192.0.2.200', bed: '192.0.2.90' }]);
+    }
+    const onClient = loweredLine(relate(client, server, reverse), ctx());
+    assert.equal(lineOf(onClient), 'echo 192.0.2.80 192.0.2.90');
+    for (const services of [null, []] as const) refused(loweredLine(relate(router, server, reverse), services === null ? withRouter() : withRouter([])));
+  }
+  assert.equal(lineOf(loweredLine({ anchor: dut }, ctx(), 'echo ${addr:anchor}')), 'echo 192.0.2.10');
+  assert.equal(lineOf(loweredLine({ server }, ctx(), 'echo ${addr:server}')), 'echo 192.0.2.90');
+
+  const offSubnet = ctx();
+  offSubnet.bed!.services.push({ host: 'server0', ip: '192.0.2.10', proto: 'tcp', port: 9 });
+  assert.equal(lineOf(loweredLine({ server }, offSubnet, 'echo ${addr:server}')), 'echo 192.0.2.90');
+  refused(loweredLine(relate(router, server, false), withRouter([{ host: 'server0', ip: '192.0.2.10', proto: 'tcp', port: 9 }])));
+
+  const leased = withRouter([]);
+  leased.now = '2026-01-01T00:00:00.000Z';
+  leased.leases = [
+    { key: 'bed/bed-a/ip/192.0.2.12', until: null, mine: true },
+    { key: 'bed/bed-a/ip/192.0.2.73', until: null, mine: true },
+  ];
+  const lease = { role: 'leased_ip', family: 'ipv4', author_case_literal: '192.0.2.200' };
+  for (const reverse of [false, true]) {
+    const onClient = loweredLine(relate(client, lease, reverse), leased);
+    assert.equal(lineOf(onClient), 'echo 192.0.2.80 192.0.2.73');
+    if (onClient.ok) assert.deepEqual((onClient.payload.slots!.plan[0].data as { replacements: unknown }).replacements, [{ case: '192.0.2.200', bed: '192.0.2.73' }]);
+    assert.equal(lineOf(loweredLine(relate(router, lease, reverse), leased)), 'echo 192.0.2.1 192.0.2.12');
+  }
+  const missingLease = withRouter([]);
+  missingLease.now = leased.now;
+  missingLease.leases = [{ key: 'bed/bed-a/ip/192.0.2.250', until: null, mine: true }];
+  for (const reverse of [false, true]) refused(loweredLine(relate(client, lease, reverse), missingLease));
+
+  const customOn = { role: 'custom', family: 'ipv4', literal: '192.0.2.74' };
+  const customOff = { role: 'custom', family: 'ipv4', literal: '192.0.2.10' };
+  for (const reverse of [false, true]) {
+    assert.equal(lineOf(loweredLine(relate(client, customOn, reverse), ctx())), 'echo 192.0.2.80 192.0.2.74');
+    refused(loweredLine(relate(client, customOff, reverse), ctx()));
+  }
+  assert.equal(lineOf(loweredLine({ server: customOff }, ctx(), 'echo ${addr:server}')), 'echo 192.0.2.10');
+  assert.equal(lineOf(loweredLine({ server: { role: 'custom', family: 'ipv4', literal: '203.0.113.9' } }, ctx(), 'echo ${addr:server}')), 'echo 203.0.113.9');
+});
+
+test('same_subnet_as meets a service-qualified backend from either side of the relationship', () => {
+  const context = ctx();
+  context.bed!.devices.push({ name: 'server1', type: 'server', ipv4: [{ family: 'ipv4', address: '192.0.2.20', value: 0xc0000214n, prefix: 26, subnet: '192.0.2.0/26' }], ipv6: [] });
+  context.bed!.services = [{ host: 'server0', ip: '192.0.2.90', proto: 'tcp', port: 80 }, { host: 'server1', ip: '192.0.2.20', proto: 'tcp', port: 81 }];
+  const dut = { role: 'dut_interface', family: 'ipv4', device: 'dut0' };
+  const backend = (port: number) => ({ role: 'backend_server', family: 'ipv4', service: { proto: 'tcp', port } });
+  const line = 'echo ${addr:vip} ${addr:backend}';
+  for (const [port, expected] of [[80, 'echo 192.0.2.74 192.0.2.90'], [81, 'echo 192.0.2.10 192.0.2.20']] as const) {
+    assert.equal(lineOf(loweredLine({ backend: backend(port), vip: { ...dut, same_subnet_as: 'backend' } }, context, line)), expected);
+    assert.equal(lineOf(loweredLine({ vip: dut, backend: { ...backend(port), same_subnet_as: 'vip' } }, context, line)), expected);
+  }
+  refused(loweredLine({ vip: dut, backend: { ...backend(82), same_subnet_as: 'vip' } }, context, line));
+});
