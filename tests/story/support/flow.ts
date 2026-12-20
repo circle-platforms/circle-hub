@@ -99,9 +99,10 @@ const heavy = (bytes = 0): string => '；核对预期输出'.repeat(Math.ceil(by
  * standard one (the scripted ones are a few hundred bytes; those of a real mind map are tens of kilobytes each), `slip` the case (named like a
  * device failure) whose failure analyst ends without handing its conclusion back, the first `times` times it is asked in this launch (the client then fails that call),
  * `revision` the batch at whose first recomposition the product's command tree gets a newer revision and the Hub reads it (the runs of the batches before it are
- * open by then, those of this batch are not).
+ * open by then, those of this batch are not), `unsupported` the cases (named like a device failure) the specification says are unsupported: their recomposition record says so
+ * in the registered field, the devices refuse them in every round, and the failure analysis hands back that the target refuses (target_side) with the line the device said.
  */
-export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec[]; only?: string[]; folder?: string; booking?: string; fail?: DeviceFailure[]; skip?: { cases: string[]; reason: string }; weight?: { record?: number; plan?: number }; slip?: { batch: number; at: number; times: number }; revision?: { batch: number } }): Promise<FlowRun> {
+export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec[]; only?: string[]; folder?: string; booking?: string; fail?: DeviceFailure[]; skip?: { cases: string[]; reason: string }; weight?: { record?: number; plan?: number }; slip?: { batch: number; at: number; times: number }; revision?: { batch: number }; unsupported?: Array<{ batch: number; at: number }> }): Promise<FlowRun> {
   const folder = options.folder ?? mkdtempSync(join(bed.scratch, 'flow-'));
   const skill = join(bed.scratch, 'case-compile'), commandTools = join(bed.scratch, 'command-tools');
   // the member's machine has the skills side by side; the bed stages the workflow and its recompose pack, the command skill comes from the repository
@@ -130,12 +131,19 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
     }
   }
   bed.gateway.behaviour.verdict = new ByRound();
-  const chooseFailing = (): void => {
-    if (failing.size || !options.fail?.length || !existsSync(join(folder, 'open-compile.json'))) return;
+  const idsOf = (named: ReadonlyArray<{ batch: number; at: number }>): string[] => {
+    if (!named.length || !existsSync(join(folder, 'open-compile.json'))) return [];
     const batches = json(join(folder, 'open-compile.json')).batches as Array<{ batch: number; cases: string[] }> | undefined;
-    if (!Array.isArray(batches)) return;
-    const chosen = options.fail.map((one) => { const id = batches.find((b) => b.batch === one.batch)?.cases[one.at]; assert.ok(id, `第 ${one.batch} 批没有第 ${one.at} 条用例`); return [id, one.rounds] as const; });
+    if (!Array.isArray(batches)) return [];
+    return named.map((one) => { const id = batches.find((b) => b.batch === one.batch)?.cases[one.at]; assert.ok(id, `第 ${one.batch} 批没有第 ${one.at} 条用例`); return id; });
+  };
+  /** The cases the specification says are unsupported: the devices refuse them in every round. */
+  const refusedByDevice = (): Set<string> => new Set(idsOf(options.unsupported ?? []));
+  const chooseFailing = (): void => {
+    if (failing.size || (!options.fail?.length && !options.unsupported?.length) || !existsSync(join(folder, 'open-compile.json'))) return;
+    const chosen = idsOf(options.fail ?? []).map((id, k) => [id, options.fail![k]!.rounds] as const);
     for (const [id, rounds] of chosen) { failing.set(id, rounds); bed.gateway.behaviour.log.set(id, SAID(id)); }
+    for (const id of refusedByDevice()) { failing.set(id, Number.MAX_SAFE_INTEGER); bed.gateway.behaviour.log.set(id, SAID(id)); }
   };
 
   // What a stand-in throws is this story's own failure. The workflow would report it as a tool or a subagent that did not run, so the
@@ -184,7 +192,11 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
       // the lite record the story's recomposition is made from (compile.ts startCompile)
       const c = caseOf(k), st = state(), item = json(join(folder, st.recompose_dir, 'items', c.recompose.index + '.json'));
       const atoms = Array.isArray(item.fields?.atoms) ? item.fields.atoms : [];
-      put(join(st.records_dir, c.recompose.index + '.json'), { item: item.id, method: { kind: 'declared', text: '配置健康检查命令后核对预期输出' + heavy(options.weight?.record), sources: [atoms[0]?.reference ?? item.location], basis: '作者步骤已给出可执行命令和预期输出' } });
+      put(join(st.records_dir, c.recompose.index + '.json'), {
+        item: item.id, method: { kind: 'declared', text: '配置健康检查命令后核对预期输出' + heavy(options.weight?.record), sources: [atoms[0]?.reference ?? item.location], basis: '作者步骤已给出可执行命令和预期输出' },
+        // what a recomposer writes when the specification says the function is unsupported: the words of the specification in a row of the registered shape
+        ...(refusedByDevice().has(String(c.autoid)) ? { open_issues: [{ missing: '合成规格书写明：这个组件不支持健康检查间隔', next_action: '按作者原样编写，测试执行时由设备输出确认', audience: '编写模型', due: '脚本编写之前', specification_unsupported: true }] } : {}),
+      });
       return 'done';
     }
     if (kind === '编写') {
@@ -240,6 +252,8 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
       const at = readFileSync(newest, 'utf8').split('\n').findIndex((line) => line.includes(SAID(autoid)));
       assert.ok(at >= 0, label + '：设备输出里有这条用例没有通过的那一行');
       // handed back as a real analysis does since decision 263: the line of the runner log by its number (E1 of the task file), and the program takes the text
+      const refused = refusedByDevice().has(autoid);
+      if (refused) return { judged: '设备明确拒绝了这项功能，与规格书的说明一致（模型的判断，未经确认）', cause: '设备输出里这项功能被拒绝', remedy: '由用户对照规格书和设备输出裁定这条测试用例是否保留', attribution: 'target_side', evidence: { excerpt: 'E1', from_line: at + 1, to_line: at + 1 } };
       return { judged: '无结论：设备上这一条的健康检查间隔没有生效（模型的判断，未经确认）', cause: '设备输出里没有看到间隔生效', remedy: '由编写模型改写自动化用例后重新上机', evidence: { excerpt: 'E1', from_line: at + 1, to_line: at + 1 } };
     }
     throw new Error('no script for the subagent ' + label);

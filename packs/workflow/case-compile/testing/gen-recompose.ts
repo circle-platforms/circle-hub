@@ -25,7 +25,8 @@ export function recomposeFiles(): { writes: Array<{ path: string; text: string }
   const span = { type: 'array', minItems: 2, maxItems: 2, items: { type: 'integer', minimum: 0 } };
   const scalar = { anyOf: [{ type: 'string' }, { type: 'number' }, { type: 'boolean' }, { type: 'null' }] };
   const exit = obj({ action: { type: 'string' }, object: { type: 'string' }, owner: { type: 'string' }, due: { type: 'string' } }, []);
-  const openIssue = obj({ atom: str, missing: { type: 'string' }, next_action: { type: 'string' }, audience: { type: 'string' }, due: { type: 'string' } }, []);
+  // specification_unsupported: the row records that the specification states the function the case tests unsupported (the owner's answer of 2026-12-20, item 8); the pipeline decides on it, never on the words of the row.
+  const openIssue = obj({ atom: str, missing: { type: 'string' }, next_action: { type: 'string' }, audience: { type: 'string' }, due: { type: 'string' }, specification_unsupported: { const: true } }, []);
   const gov = obj({ kind: choice(T.governing_kinds), ref: str, path: str, version: str, authority: { const: 'product-declared' } }, ['kind', 'ref', 'version', 'authority']);
   const authorAtom = obj({ id: str, kind: choice(T.atom_kinds), text: str, quote_ref: str, span, meaning: str }, ['id', 'kind', 'text', 'quote_ref', 'span']);
   const adaptation = obj({ action: choice(T.actions), adapted_text: str, commands: array(str), command_refs: array(str), equivalence_reason: str, equivalence_refs: array(str), load_bearing: { type: 'boolean' }, conditions: array(str), source_of_value: str, authority: str, changes: array(obj({ role: choice(T.critical_roles), from_ref: str, to_ref: str })) }, ['action', 'commands', 'equivalence_reason', 'equivalence_refs', 'load_bearing', 'conditions']);

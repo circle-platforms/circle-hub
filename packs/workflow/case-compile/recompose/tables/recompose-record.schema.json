@@ -992,6 +992,9 @@
           },
           "due": {
             "type": "string"
+          },
+          "specification_unsupported": {
+            "const": true
           }
         },
         "required": []
