@@ -421,8 +421,8 @@ test('a candidate comes with the skills it was written for, which replace the in
   }
 });
 
-// The guard half needs no Harness: the calls it judges are the ones the record shows a Harness handing to the hook.
-test('without the Harness the calls judged are the recorded ones, minus those refused before any hook', async () => {
+// The guard half needs no Harness: it judges the calls the context holds a case for, in the order of the record.
+test('without the Harness the calls judged are those of the context, in the recorded order, and the recorded calls without a case are counted', async () => {
   const invalid = (name: string, detail: string) => `${name} was called with invalid arguments: ${detail}. Re-issue the call with arguments that satisfy the declared schema; no work was done.`;
   const f = fixture(undefined, [{ id: 'root', messages: [
     user('u', 'synthetic'),
@@ -441,6 +441,11 @@ test('without the Harness the calls judged are the recorded ones, minus those re
     assert.equal(await main(['compare', '--bundle', bundle, '--no-harness', '--out', join(f.dir, 'cli')], line => cli.push(line)), 0);
     assert.equal(JSON.parse(cli.join('')).harness, 'not_replayed');
     assert.equal(await main(['compare', '--bundle', bundle, '--out', join(f.dir, 'cli-app')], () => { }), 1, 'the Harness replay needs an app');
+    // A recorded call that the context has no case for is not judged, and is counted
+    const partial = guarded(f, 'root', b => ({ schema: 'circle-replay-guard-context@1', sets: { g: { 'guard.mjs': guard } }, cases: [] as GuardCase[] }), undefined, 'partial');
+    const open = await compareReplay({ bundle: partial.bundle, out: join(f.dir, 'open'), noHarness: true });
+    assert.deepEqual([open.attempted, open.withoutCase, open.harness], [0, 1, 'not_replayed']);
+    assert.equal(r.withoutCase, 0);
   }
   finally {
     f.close();

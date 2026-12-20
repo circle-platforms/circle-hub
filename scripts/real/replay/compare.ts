@@ -126,7 +126,7 @@ export interface CompareOptions {
   onFailure?: 'block' | 'continue';
   decisionOnly?: boolean;
   allCases?: boolean;
-  /** Take the order of the hooked calls from the record instead of replaying the Harness: the guard half only. */
+  /** Judge the calls the context holds a case for, in the order of the record, instead of replaying the Harness to find them: the guard half only. */
   noHarness?: boolean;
   out: string;
   timeoutMs?: number;
@@ -174,8 +174,10 @@ export interface CompareReport {
   roles: Record<string, Record<string, number>>;
   evidence: Record<string, Record<string, number>>;
   decisionOnly?: boolean;
-  /** Whether the Harness was replayed to find the calls the hook was asked about, or their order was taken from the record. */
+  /** Whether the Harness was replayed to find the calls the hook was asked about, or the calls judged are those of the context. */
   harness?: 'replayed' | 'not_replayed';
+  /** Without the Harness: the recorded calls (not refused as invalid) that the context holds no case for, and so were not judged. */
+  withoutCase?: number;
   reasonChanged?: number;
   /** The denials whose decision stayed but whose reason changed, grouped by tool and the digests of the two reasons. */
   reasonDrift?: { tool: string; expectedReasonSha256: string; actualReasonSha256: string; calls: number }[];
@@ -219,7 +221,11 @@ export function agentTypesOf(b: Bundle): Map<string, string> {
   }
   return types;
 }
-/** The calls a Harness hands to its hook, in the record's order: every call, except those it refused before any hook was asked. */
+/**
+ * The calls of the record, in its order, except those whose result says the Harness refused them as invalid before any hook
+ * was asked. Other refusals before the hook (a tool the session was not offered, ambiguous argument names) leave the same
+ * kind of result and no registered field tells them apart: a Harness replay or the context says which calls were hooked.
+ */
 export function recordedHookOrder(b: Bundle): { session: string; call: string }[] {
   const order: { session: string; call: string }[] = [];
   for (const s of b.sessions)
@@ -236,7 +242,7 @@ export async function compareReplay(options: CompareOptions): Promise<CompareRep
   const out = privateDirectory(options.out, [b.directory, b.source.home, ...b.source.workspaces, ...(options.app ? [options.app] : [])]);
   let baseline: Pick<ReplayReport, 'exit' | 'status' | 'firstDifference' | 'coverage'>;
   if (options.noHarness)
-    baseline = b.gaps.some(g => g.blocking) ? { exit: 2, status: 'unavailable', firstDifference: { fact: '回放缺少必要边界证据' }, coverage: {} } : { exit: 0, status: 'complete', coverage: { hookOrder: recordedHookOrder(b) } };
+    baseline = b.gaps.some(g => g.blocking) ? { exit: 2, status: 'unavailable', firstDifference: { fact: '回放缺少必要边界证据' }, coverage: {} } : { exit: 0, status: 'complete', coverage: {} };
   else {
     requireFact(options.app, '缺少 Circle 应用');
     baseline = await runReplay({ bundle: options.bundle, app: options.app, out: join(out, 'baseline'), timeoutMs: options.timeoutMs });
@@ -320,7 +326,12 @@ export async function compareReplay(options: CompareOptions): Promise<CompareRep
         report.candidate!.entry = options.candidateEntry ?? '(entry of each case)';
       const mcpServer = options.mcpServer ?? 'hub';
       const permissionMode = options.permissionMode ?? 'bypassPermissions';
-      const order = (baseline.coverage.hookOrder ?? baseline.coverage.invocationOrder) as { session: string; call: string }[];
+      // Without the Harness the calls judged are the ones the context holds a case for, in the order of the record: which calls the
+      // hook was asked about is the context's to say, and the report counts the recorded calls it holds no case for.
+      const recorded = options.noHarness ? recordedHookOrder(b) : [];
+      const order = options.noHarness ? recorded.filter(x => cases.has(keyOf(x.session, x.call))) : (baseline.coverage.hookOrder ?? baseline.coverage.invocationOrder) as { session: string; call: string }[];
+      if (options.noHarness)
+        report.withoutCase = recorded.length - order.length;
       if (!order.length)
         throw new ReplayError('没有任何调用交给过守卫，无法比较', 2);
       const timeout = options.guardTimeoutMs ?? 10000;
