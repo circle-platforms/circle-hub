@@ -4,7 +4,7 @@ import { cp, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
-import { RunHistoryExport } from '../../contracts/src/run.ts';
+import { RUN_HISTORY_MAX_RUNS, RunHistoryExport } from '../../contracts/src/run.ts';
 import { sha256Hex } from '../../hub/records/api.ts';
 import { localMinute } from '../../packs/workflow/case-compile/functions/text.ts';
 import {
@@ -199,6 +199,12 @@ test('the report says the counts and times, only what was left out, and names no
   assert.equal(leftOut(broken), true);
   assert.equal(leftOut({ ...report, token_refused: true }), true);
   assert.equal(reportLines({ ...report, token_refused: true }, minute, 'UTC').length, lines + 1);
+  // The end times of an older Hub come from a history that holds a few runs: that is said only when end times are missing and the history may have been cut.
+  const noEnd = { ...report, not_counted: { ...none, job_end: ['编译范围 1'] } }, cut = { ...noEnd, legacy: { reads: 3, bounded: 1 } };
+  assert.equal(reportLines(noEnd, minute, 'UTC').length, lines + 1);
+  assert.equal(reportLines(cut, minute, 'UTC').length, lines + 2);
+  assert.ok(reportLines(cut, minute, 'UTC').join('\n').includes(String(RUN_HISTORY_MAX_RUNS)));
+  assert.equal(reportLines({ ...report, legacy: { reads: 3, bounded: 1 } }, minute, 'UTC').length, lines);
 });
 
 // ---------------------------------------------------------------- the whole of it, against a Hub: a compile cut into two scopes
