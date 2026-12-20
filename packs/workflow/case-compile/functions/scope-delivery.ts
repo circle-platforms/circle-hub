@@ -9,11 +9,17 @@
 //      planMergedVolume, executedWorkbooks pack and put together; else the workbooks as they were executed (the function the delivery of one scope uses
 //                                         for several workbooks); or a stop, when the owner chooses it (WHEN_NOT_MERGEABLE).
 //   4. planUnsuccessfulVolume             unsuccessful_cases.xlsx over all scopes.
+//   5. mergeReportInputs, unwrittenNote  the one report input over all scopes; compositionOf, compositionLines  the lines of its head that say how case.xlsx was made.
+//   6. passVolumeRecord, unsuccessfulVolumeRecord, finalDispatches, sumProgress, mergedPassAudit, finalCases   the fields of delivery.json that come from the scopes.
 //
 // Nothing here reads a file, calls the Hub or writes anything. A refusal is a CallFailure whose path is the position of what was refused.
 // Decision 260: a refusal or a must-be-equal written here has beside it the real error it catches.
 import { conflictText, volumeOrder, volumeProblems, type ConflictRow, type MovedCase } from './channels.ts';
-import { REPORT_FILES, STATUS, type Assembly, type Dispatch, type ReportInput, type Status } from './delivery.ts';
+import {
+  REPORT_FILES, STATUS, caseAnomalyClassification, caseDisposition, caseVerdict,
+  type Assembly, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type Dispatch, type JudgeMode, type Original, type OutOfScopeCase,
+  type ReportInput, type ScopeSummary, type Status,
+} from './delivery.ts';
 import { executionVolumes, generateWorkbookSet, type GenerationInput } from './generate.ts';
 import { GENERATOR_MISMATCH } from './generate-workbook.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
@@ -338,3 +344,272 @@ export function planUnsuccessfulVolume(sources: ReadonlyArray<{ autoid: string; 
   }
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------------------
+// 5. The one report input
+// ---------------------------------------------------------------------------------------------------------------------------------------------
+
+/** A scope that was delivered: its report input, and how many test executions its own numbering counted (the length of the dispatches of its delivery.json). */
+export interface DeliveredScope { scope: number; input: ReportInput; dispatches: number }
+/** A scope whose cases all ended without a written plan (it has no delivery): the index records a reason for each case, in the order of cases. */
+export interface UnwrittenScope { scope: number; cases: readonly string[]; reasons: readonly string[] }
+export interface MergeArguments {
+  name: string; generatedAt: string; build: string | null; judge?: JudgeMode;
+  /** The compile's whole selection, in mind-map order, with the words of the member's scope file. */
+  selection: { words: string; cases: readonly string[] };
+  /** Every scope of the compile, in scope order. */
+  scopes: ReadonlyArray<DeliveredScope | UnwrittenScope>;
+  /** The Hub's settled dispatch of every executed workbook that is delivered, in scope order. */
+  parts: readonly Dispatch[];
+  files: ReportInput['files'];
+  artifacts?: string[];
+  /**
+   * The cases placed last in the files this delivery writes. unsuccessful is always the final step's own (it writes one unsuccessful volume over all scopes, or none).
+   * pass is given for a merged file; absent, the workbooks are those of the scopes as they were executed and so are their cases placed last, one scope after the other.
+   */
+  placed: { pass?: readonly MovedCase[]; unsuccessful: readonly MovedCase[] };
+  composedHead?: string[];
+}
+type Claims = Record<string, Array<{ case: string; bed: string }>>;
+/** The fields of ReportInput, and the ones that lines not merged yet add (claims: the address-claims line; composedHead: the lines of compositionLines). */
+type PlannedInput = ReportInput & { claims?: Claims; composedHead?: string[] };
+type Field = keyof PlannedInput;
+
+const isDelivered = (scope: DeliveredScope | UnwrittenScope): scope is DeliveredScope => 'input' in scope;
+const tally = (cases: readonly CaseOutcome[], status: Status): number => cases.filter((outcome) => outcome.status === status).length;
+
+/** A case of a later scope in the numbering of the whole compile: the n-th test execution of its scope is the (n + those of the scopes before it)-th of the compile. */
+function shifted(outcome: CaseOutcome, by: number): CaseOutcome {
+  const copy = structuredClone(outcome);
+  if (by === 0) return copy;
+  return { ...copy, history: copy.history.map((row) => ({ ...row, ordinal: row.ordinal + by })), ...(copy.not_executed ? { not_executed: copy.not_executed.map((row) => ({ ...row, ordinal: row.ordinal + by })) } : {}) };
+}
+/** The note of a case whose scope ended without a written plan: what the pipeline recorded, and that nothing ran (the sentences of neverRanNote in assemble-delivery.ts). */
+export function unwrittenNote(reason: string): CaseNote {
+  const said = plain(reason) || '没有记下原因';
+  return {
+    judged: `没有得出结论：这条测试用例的自动化用例没有写成，没有测试执行。停下的原因（取自编译流水线的记录）：${said}`,
+    cause: `没有写成，没有测试执行：${said}`,
+    remedy: '由用户决定：补充停下原因里缺的资料后重新编译这一条，或这次不再编译它。',
+  };
+}
+function unionPer<T>(inputs: readonly ReportInput[], pick: (input: ReportInput) => Record<string, T> | undefined): Record<string, T> | undefined {
+  const merged: Record<string, T> = {};
+  for (const input of inputs) Object.assign(merged, pick(input));
+  return Object.keys(merged).length ? merged : undefined;
+}
+
+interface Context {
+  args: MergeArguments;
+  inputs: ReportInput[];
+  notes: Record<string, CaseNote>;
+  originals: Record<string, Original>;
+  excluded: string[];
+  scope: ScopeSummary;
+  assembly: Assembly;
+}
+/**
+ * One rule for each field of the report input. It is a record over the keys of the type, so a field added to ReportInput does not compile until it is decided
+ * here how the values of the scopes become one: a field that was forgotten would be dropped from the final report without a word.
+ */
+const RULES: { [K in Field]-?: (context: Context) => PlannedInput[K] } = {
+  name: (c) => c.args.name,
+  generatedAt: (c) => c.args.generatedAt,
+  build: (c) => c.args.build,
+  judge: (c) => c.args.judge,
+  assembly: (c) => c.assembly,
+  notes: (c) => ({ cases: c.notes }),
+  originals: (c) => c.originals,
+  excluded: (c) => c.excluded,
+  artifacts: (c) => c.args.artifacts,
+  files: (c) => c.args.files,
+  logs: (c) => unionPer(c.inputs, (input) => input.logs) ?? {},
+  passAudit: (c) => {
+    const audits = c.inputs.flatMap((input) => (input.passAudit ? [input.passAudit] : []));
+    if (!audits.length) return undefined;
+    const markers = audits.flatMap((audit) => (audit.markers === null ? [] : [audit.markers]));
+    return { markers: markers.length ? Math.max(...markers) : null, read: audits.reduce((n, a) => n + a.read, 0), downgraded: audits.reduce((n, a) => n + a.downgraded, 0), wordless: audits.reduce((n, a) => n + a.wordless, 0) };
+  },
+  placedLast: (c) => ({ pass: [...(c.args.placed.pass ?? c.inputs.flatMap((input) => input.placedLast?.pass ?? []))], unsuccessful: [...c.args.placed.unsuccessful] }),
+  scope: (c) => c.scope,
+  userRulings: (c) => unionPer(c.inputs, (input) => input.userRulings),
+  unsent: (c) => c.inputs.flatMap((input) => input.unsent ?? []),
+  checkpoints: (c) => unionPer(c.inputs, (input) => input.checkpoints),
+  rewrites: (c) => unionPer(c.inputs, (input) => input.rewrites),
+  replacements: (c) => unionPer(c.inputs, (input) => input.replacements),
+  claims: (c) => unionPer(c.inputs, (input) => (input as PlannedInput).claims),
+  unmet: (c) => unionPer(c.inputs, (input) => input.unmet),
+  clarificationBatch: (c) => {
+    const place = new Map(c.args.selection.cases.map((id, at) => [id, at] as const));
+    const questions: ClarificationQuestion[] = c.inputs.flatMap((input) => input.clarificationBatch?.questions ?? []).sort((a, b) => (place.get(a.autoid) ?? 0) - (place.get(b.autoid) ?? 0));
+    return questions.length ? ({ schema: 'clarification-batch@1', count: questions.length, questions } satisfies ClarificationBatch) : undefined;
+  },
+  // A delivery that repeats the device result of an earlier delivery of its own directory says so in its own report. The final delivery is no device run and has no such earlier delivery.
+  repeats: () => undefined,
+  composedHead: (c) => c.args.composedHead,
+};
+/** The fields of the report input, as the rules decide them. */
+export const MERGED_FIELDS = Object.keys(RULES) as Field[];
+
+/**
+ * The report input of the whole compile from those of its scopes: the cases in the order of the selection, the maps of the cases joined, the totals counted
+ * again, the ordinals of the test executions continued from one scope to the next, and a scope that was never written as cases that did not run, with the
+ * reason the index recorded. The inputs of the scopes are not changed.
+ */
+export function mergeReportInputs(args: MergeArguments): ReportInput {
+  const selected = new Set(args.selection.cases);
+  const outcomes = new Map<string, CaseOutcome>();
+  const notes: Record<string, CaseNote> = {};
+  const originals: Record<string, Original> = {};
+  const excluded = new Set<string>();
+  const known = new Map<string, string>();
+  const inputs: ReportInput[] = [];
+  const place = (autoid: string, scope: number, outcome: CaseOutcome): void => {
+    // Catches: a case that two scopes both deliver (the report would count it twice) or that is not in the selection (the totals and the selection would disagree).
+    if (outcomes.has(autoid) || !selected.has(autoid)) failCall('invalid_parameters', `测试用例 ${autoid} ${outcomes.has(autoid) ? '在不止一个编译范围的交付里' : '不在这次编译选定的测试用例里'}（编译范围 ${scope}）`, '检查各编译范围的交付是否属于这次编译', { path: `/scopes/${scope}/cases/${autoid}` });
+    outcomes.set(autoid, outcome);
+  };
+  let earlier = 0;
+  for (const entry of args.scopes) {
+    if (!isDelivered(entry)) {
+      for (const [at, autoid] of entry.cases.entries()) {
+        place(autoid, entry.scope, { autoid, status: 'unrun', history: [], unwritten: true });
+        notes[autoid] = unwrittenNote(entry.reasons[at] ?? '');
+        excluded.add(autoid);
+      }
+      continue;
+    }
+    inputs.push(entry.input);
+    for (const outcome of entry.input.assembly.cases) place(outcome.autoid, entry.scope, shifted(outcome, earlier));
+    Object.assign(notes, structuredClone(entry.input.notes.cases));
+    Object.assign(originals, structuredClone(entry.input.originals));
+    for (const autoid of entry.input.excluded) excluded.add(autoid);
+    for (const autoid of entry.input.scope?.cases ?? []) known.set(autoid, known.get(autoid) ?? '');
+    for (const row of entry.input.scope?.outOfScope ?? []) known.set(row.autoid, row.title);
+    earlier += entry.dispatches;
+  }
+  // Catches: a selected case that no scope reports. It cannot be placed, and a delivery report must not leave a case out.
+  const cases = args.selection.cases.map((autoid) => outcomes.get(autoid) ?? failCall('invalid_parameters', `测试用例 ${autoid} 没有出现在任何编译范围的交付里`, '检查各编译范围的交付是否齐全', { path: `/cases/${autoid}` }));
+  for (const [autoid, title] of known) if (!originals[autoid] && title) originals[autoid] = { title, lines: [] };
+  const outOfScope: OutOfScopeCase[] = [...known].filter(([autoid]) => !selected.has(autoid)).map(([autoid, title]) => ({ autoid, title }));
+  const sources: Record<string, { plan_run: string; run: string | null }> = {};
+  for (const input of inputs) Object.assign(sources, input.assembly.unsuccessful?.sources);
+  const lost = args.selection.cases.filter((autoid) => inputs.some((input) => input.assembly.unsuccessful?.items.includes(autoid)));
+  const assembly: Assembly = {
+    cases,
+    pass: args.parts.at(-1) ?? null,
+    ...(args.parts.length > 1 ? { passRuns: [...args.parts] } : {}),
+    unsuccessful: lost.length ? { items: lost, sources: Object.fromEntries(lost.map((autoid) => [autoid, sources[autoid]])) } : null,
+    totals: { cases: cases.length, accepted: tally(cases, 'accepted'), failed: tally(cases, 'failed'), unsettled: tally(cases, 'unsettled'), unrun: tally(cases, 'unrun') },
+  };
+  const scope: ScopeSummary = { words: args.selection.words, cases: [...args.selection.cases], outOfScope, totalCases: selected.size + outOfScope.length };
+  const context: Context = { args, inputs, notes, originals, excluded: [...excluded], scope, assembly };
+  const merged: Record<string, unknown> = {};
+  for (const field of MERGED_FIELDS) {
+    const value = RULES[field](context);
+    if (value !== undefined) merged[field] = value;
+  }
+  return merged as unknown as ReportInput;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------
+// 6. What the head of the report says, and the fields of delivery.json that come from the scopes
+// ---------------------------------------------------------------------------------------------------------------------------------------------
+
+export interface CompositionInput {
+  mode: 'merged' | 'executed_parts';
+  parts: ReadonlyArray<{ scope: number; items: readonly string[]; path: string; file: string }>;
+  reasons?: readonly FallbackReason[];
+  unsuccessful?: { count: number; skipped: SkippedVolume };
+}
+/**
+ * The lines of the head of the report that say how case.xlsx was made when it comes from several executed workbooks, in place of the line of a workbook that
+ * ran as a whole. None for fewer than two parts: then the report says, as for any delivery, that the one Excel was tested. The lines carry no run number and
+ * no digest. The merged file is said not to have been executed as a whole, and its order and preparation are said to differ from those of the executed
+ * files; it is not said to have been read back, because it was not.
+ */
+export function compositionLines(input: CompositionInput): string[] {
+  if (input.parts.length < 2) return [];
+  const total = input.parts.reduce((n, part) => n + part.items.length, 0);
+  const merged = input.mode === 'merged';
+  const names = input.parts.map((part) => part.file).join('、');
+  const lines = [merged
+    ? `自动化用例 Excel case.xlsx：${total} 条测试用例，由 ${input.parts.length} 份各自测试执行过的自动化用例 Excel 合在一起生成。这 ${input.parts.length} 份都已在测试环境上测试执行，全部通过；合在一起的这份本身没有整份测试执行。`
+    : `自动化用例 Excel：${total} 条测试用例，没有合成一份，按测试执行过的 ${input.parts.length} 份分别交付（${names}），每份都已在测试环境上测试执行，全部通过。`];
+  if (!merged) for (const reason of input.reasons ?? []) lines.push(`没有合成一份的原因：${reasonText(reason)}。`);
+  for (const part of input.parts) lines.push(`- 编译范围 ${part.scope}：${part.items.length} 条，全部通过，测试执行用的 Excel 在 ${part.path}${merged ? '' : `，交付目录里是 ${part.file}`}。`);
+  if (merged) lines.push(
+    '合在一起的每条测试用例，用的是测试执行时的那份自动化用例：各份已重新生成，与测试执行用的文件一致；合在一起的这份已检查，没有产品文档声明不能一起使用的命令。',
+    '合在一起的这份按生成顺序排列测试用例，测试环境的准备步骤只在开头做一次，与测试执行用的各份不是逐行相同；前面的用例留下的状态，在合并后的顺序里对后面的用例的影响，可能与测试执行时不同。',
+  );
+  const skipped = input.unsuccessful?.skipped;
+  if (skipped && skipped.why !== 'managed') lines.push(`没有通过的 ${input.unsuccessful!.count} 条测试用例没有生成自动化用例 Excel：${skipped.why === 'generator' ? '它们的脚本编写用的是另一版生成工具，现在的版本不能重新生成' : `生成工具没有写出（${plain(skipped.fact) || '没有给出原因'}）`}。`);
+  return lines;
+}
+
+/**
+ * The input of compositionLines for what the pass volume turned out to be: the merged file, or the workbooks as executed (executed is what executedWorkbooks made,
+ * whose file names are those of the final delivery). One workbook, none, or a stop need no such lines: null.
+ */
+export function compositionOf(choice: PassVolumeChoice, executed?: Extract<ExecutedWorkbooks, { ok: true }>, unsuccessful?: CompositionInput['unsuccessful']): CompositionInput | null {
+  const part = (verified: VerifiedPart, file: string) => ({ scope: verified.part.scope, items: verified.dispatch.items, path: verified.part.path, file });
+  if (choice.kind === 'merged') return { mode: 'merged', parts: choice.parts.map((verified) => part(verified, verified.part.file)), ...(unsuccessful ? { unsuccessful } : {}) };
+  if (choice.kind !== 'executed_parts') return null;
+  if (!executed) throw new TypeError('executed_parts needs the workbooks that executedWorkbooks made');
+  return { mode: 'executed_parts', parts: choice.parts.map((verified, at) => part(verified, executed.workbooks[at].file)), reasons: choice.reasons, ...(unsuccessful ? { unsuccessful } : {}) };
+}
+
+const originOf = (part: ExecutedPart) => ({ scope: part.scope, delivery: part.delivery });
+/**
+ * pass_volume of the final delivery.json. One part keeps the form of a delivery of one workbook and says it ran as a whole. The merged file lists what it is
+ * put together from and says it did not run as a whole. Workbooks delivered as executed keep the form of a delivery of several (workbooks, runs, items) and
+ * say why they are not put together. Every run, job and digest is the Hub's. executed is what executedWorkbooks made, for 'executed_parts'.
+ */
+export function passVolumeRecord(choice: PassVolumeChoice, executed?: Extract<ExecutedWorkbooks, { ok: true }>, moved: readonly MovedCase[] = []): Record<string, unknown> | null {
+  const from = (verified: VerifiedPart) => ({ ...originOf(verified.part), file: verified.part.file, sha256: verified.dispatch.sha256, run: verified.dispatch.run, job: verified.dispatch.job, plan_run: verified.dispatch.plan_run, items: [...verified.dispatch.items] });
+  switch (choice.kind) {
+    case 'none': case 'stop': return null;
+    case 'single': {
+      const { dispatch, part } = choice.part;
+      return { file: 'case.xlsx', sha256: dispatch.sha256, run: dispatch.run, job: dispatch.job, plan_run: dispatch.plan_run, items: [...dispatch.items], executed_as_whole: true, source: { ...originOf(part), file: part.file }, ...(moved.length ? { moved_tail: [...moved] } : {}) };
+    }
+    case 'merged': return { file: 'case.xlsx', sha256: choice.merged.sha256, items: [...choice.merged.items], executed_as_whole: false, composed_of: choice.parts.map(from), checks: choice.merged.checks, ...(choice.merged.moved.length ? { moved_tail: [...choice.merged.moved] } : {}) };
+    case 'executed_parts': {
+      if (!executed) throw new TypeError('executed_parts needs the workbooks that executedWorkbooks made');
+      const workbooks = executed.workbooks.map((one, at) => ({ ...one, ...originOf(choice.parts[at].part) }));
+      return { workbooks, runs: workbooks.map((one) => one.run), items: workbooks.flatMap((one) => one.items), not_merged: choice.reasons };
+    }
+  }
+}
+
+/** unsuccessful_volume of the final delivery.json: every case of the unsuccessful volume with the plan run and the test execution it comes from and the scope it belongs to. */
+export function unsuccessfulVolumeRecord(input: ReportInput, scopeOf: ReadonlyMap<string, number>, written: Extract<UnsuccessfulVolume, { file: true }> | null): Record<string, unknown> | null {
+  const volume = input.assembly.unsuccessful;
+  if (!volume) return null;
+  return {
+    ...(written ? { file: 'unsuccessful_cases.xlsx', sha256: written.sha256 } : {}),
+    items: volume.items.map((autoid) => ({ autoid, plan_run: volume.sources[autoid].plan_run, run: volume.sources[autoid].run, scope: scopeOf.get(autoid) ?? null })),
+    dispatched: false,
+    ...(written?.moved.length ? { moved_tail: written.moved } : {}),
+  };
+}
+/** The dispatches of all scopes, one after the other in scope order: the n-th of them is the test execution the histories of the cases call the n-th. */
+export const finalDispatches = (receipts: readonly ScopeReceipt[]): ReceiptDispatch[] => receipts.flatMap((receipt) => receipt.dispatches);
+/** The counts of progress of all scopes added up (they count cases, and no case is in two scopes); the cases of scopes that were never written count as cases only. */
+export function sumProgress(receipts: readonly ScopeReceipt[], unwrittenCases = 0): Progress {
+  const sum = Object.fromEntries(PROGRESS.map((key) => [key, receipts.reduce((n, receipt) => n + receipt.progress[key], 0)])) as Progress;
+  return { ...sum, original: sum.original + unwrittenCases };
+}
+/** pass_audit of all scopes: the counts added up, the downgraded rows one after the other, the markers as the contract declares them (the same in every scope). */
+export function mergedPassAudit(receipts: readonly ScopeReceipt[]): PassAuditRecord {
+  const markers = receipts.flatMap((receipt) => (receipt.passAudit.markers === null ? [] : [receipt.passAudit.markers]));
+  return { markers: markers.length ? Math.max(...markers) : null, read: receipts.reduce((n, r) => n + r.passAudit.read, 0), downgraded: receipts.flatMap((r) => r.passAudit.downgraded), wordless: receipts.reduce((n, r) => n + r.passAudit.wordless, 0) };
+}
+/** The cases of delivery.json: those the scopes delivered, verbatim; those of scopes that were never written, built as a delivery builds a case that did not run. */
+export function finalCases(input: ReportInput, receipts: readonly ScopeReceipt[]): Array<Record<string, unknown>> {
+  const delivered = new Map(receipts.flatMap((receipt) => receipt.cases.map((one) => [one.autoid, one as Record<string, unknown>] as const)));
+  return input.assembly.cases.map((outcome) => delivered.get(outcome.autoid) ?? ({
+    autoid: outcome.autoid, title: input.originals[outcome.autoid]?.title ?? null, status: outcome.status, label: STATUS[outcome.status], verdict: caseVerdict(outcome), disposition: caseDisposition(outcome),
+    anomaly_classification: caseAnomalyClassification(outcome, input.notes),
+    ...(input.notes.cases[outcome.autoid] ? { model_claims: { ...input.notes.cases[outcome.autoid] } } : {}), dispatches: [],
+  }));
+}
