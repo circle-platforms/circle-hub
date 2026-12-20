@@ -136,8 +136,9 @@ async function replay(history: History, id: string, original: Code, code: Code) 
     const binding = data.recomposition;
     if (!binding) throw new Error('缺少重组绑定');
     const slots = code.readSlots(data);
-    const outcomes: Document[] = slots.ok ? code.checkBlockExpected(slots.slots, row.fields.expected_nodes,
-      recipes.find((r: Document) => r.fields.autoid === autoid)?.fields.criteria_review, p.root, row.id) : [];
+    const outcomes: Document[] = slots.ok ? (/^\s*function\s+checkBlockExpected\s*\([^)]*\broot\b/.test(String(code.checkBlockExpected))
+      ? code.checkBlockExpected(slots.slots, row.fields.expected_nodes, recipes.find((r: Document) => r.fields.autoid === autoid)?.fields.criteria_review, p.root, row.id)
+      : code.checkBlockExpected(slots.slots, row.fields.expected_nodes, recipes.find((r: Document) => r.fields.autoid === autoid)?.fields.criteria_review, row.id)) : [];
     return { ...item, ...verifyRecord(c, binding), excluded: false, plan: digestOf(data),
       calls: (data.blocks ?? []).filter((b: Document) => b.call).map((b: Document) => ({
         object: b.call.object, method: b.call.method, arguments_sha256: digestOf([b.call.args ?? [], b.call.keywords ?? {}]),
