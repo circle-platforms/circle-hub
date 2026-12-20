@@ -100,7 +100,7 @@ export function reviewRecipes(recipes: GenerationInput[]) {
   for (const { slots, fields, contract, profile } of recipes) {
     const item = fields.autoid;
     const checks = checkBlockExpected(slots, fields.expected_nodes, fields.criteria_review, item, () => {
-      const result = configuredExpectedSources(contract, profile, slots, fields.command_catalog);
+      const result = configuredExpectedSources(contract, profile, slots, fields.command_catalog, fields.execution_context);
       return result.problems.length ? [] : result.sources;
     });
     if (slots.blocks.length) blocks.add(item);

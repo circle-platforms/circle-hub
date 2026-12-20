@@ -8,7 +8,10 @@ import { validContext } from './execution-context.ts';
 import { executionContextGaps, executionContextProof, requiredContext, verifiedContext } from './managed-sessions.ts';
 import { isPartitionRoute, legacyCall, type PartitionRoute } from './partition-route.ts';
 import { planCommands } from './plan-commands.ts';
-import type { PlanStep } from './slots.ts';
+import { typedAuthorityGaps, typedAddressUses } from './typed-authority.ts';
+import { configuredExpectedSources } from './flat-expected.ts';
+import { volumeOrder } from './channels.ts';
+import type { PlanStep, PlanSlots } from './slots.ts';
 
 const route: PartitionRoute = { segment: { named: false }, identity: { from_plan: true } };
 const claim = { ...route, depth: 1, quote: 'synthetic unnamed partition' };
@@ -148,4 +151,81 @@ test('the legacy partition route preserves existing command level, scope and ses
   for (const e of entries) for (const s of e.signatures) s.access = { name: 'CLI_LEVEL_CONFIG', declaration: String(s.reference).replace(/\/arguments$/, ''), grammar: 'famx-command-tree@2' };
   const wrongLevel = planCommands(contract, profile, { ...slots, steps: [{ ...selected, method: 'cmd_seg_enable' }] }, { ...COMMAND_CATALOG, entries }, route);
   assert.ok(wrongLevel.problems.some(problem => problem.verdict === 'fail' && problem.pointer === '/steps/0/args/0'));
+});
+
+function segmentOnlyCatalog() {
+  const catalog = structuredClone(COMMAND_CATALOG);
+  const signature = catalog.entries[0].signatures[0];
+  signature.access = { name: 'CLI_LEVEL_CONFIG', declaration: String(signature.reference).replace(/\/arguments$/, ''), grammar: 'famx-command-tree@2' };
+  return { ...catalog, policy: {
+    ...catalog.policy, read_only: [], configuration_access: ['CLI_LEVEL_CONFIG'],
+    lexer: { quote_chars: ['"'], backslash_escape: false, unquoted_native_patterns: { U16: { global: '^61$', segment: '^60$' } } },
+  } };
+}
+
+test('a configuration parsed in its partition cannot bypass cleanup by failing a second global parse', () => {
+  const { contract, profile } = fixture();
+  const slots: PlanSlots = { bucket: 'bed-a', blocks: [], replacements: [], expects: [], steps: [selected] };
+  const catalog = segmentOnlyCatalog();
+  const resolved = planCommands(contract, profile, slots, catalog, route);
+  assert.deepEqual(resolved.problems, []);
+  assert.equal(resolved.identities.length, 1);
+  const gaps = typedAuthorityGaps(contract, profile, slots, undefined, catalog, [], undefined, undefined, undefined, route);
+  assert.ok(gaps.some(g => g.pointer === '/steps/0/args/0' && g.verdict === 'inconc'), JSON.stringify(gaps));
+  assert.ok(configuredExpectedSources(contract, profile, slots, catalog, route).problems.some(g => g.pointer === '/steps/0/args/0'));
+
+  // The cleanup also belongs to the partition. The inverse has the same leading parameter but the global lexer refuses its value.
+  const signature = structuredClone(catalog.entries[0].signatures[0]);
+  signature.reference = 'src:' + 'a'.repeat(64) + '/xml@1/x/inverse/arguments';
+  signature.id = signature.reference;
+  const entries = [...catalog.entries, { words: ['no', 'widget', 'health', 'interval'], reference: 'tree:' + catalog.root + '/commands/no/widget/health/interval', signatures: [signature] }];
+  const inversePolicy = { ...catalog.policy, inverse_rules: [{ source_prefix: '/commands/widget', inverse_prefix: '/commands/no/widget', leading_parameters: 1 }] };
+  const inverseCatalog = { ...catalog, entries, policy: inversePolicy };
+  const withInverse = { ...slots, steps: [selected, { ...selected, args: ['no widget health interval 60'], cleanup: true }] };
+  const restored = configuredExpectedSources(contract, profile, withInverse, inverseCatalog, route);
+  assert.deepEqual(restored.problems, []);
+  assert.equal(restored.sources.length, 1);
+  const bothModes = { ...inverseCatalog, policy: { ...inversePolicy, lexer: { ...inversePolicy.lexer, unquoted_native_patterns: { U16: { global: '^60$', segment: '^60$' } } } } };
+  const wrongScope = { ...withInverse, steps: [selected, { ...withInverse.steps[1], method: 'cmd_config' }] };
+  assert.ok(configuredExpectedSources(contract, profile, wrongScope, bothModes, route).problems.length > 0);
+  assert.deepEqual(configuredExpectedSources(contract, profile, withInverse, bothModes, route).problems, []);
+});
+
+test('the same command text can resolve to different signatures by call position', () => {
+  const { contract, profile } = fixture(), catalog = segmentOnlyCatalog();
+  const sig = structuredClone(catalog.entries[0].signatures[0]);
+  sig.reference = 'src:' + 'b'.repeat(64) + '/xml@1/x/global/arguments';
+  sig.id = sig.reference;
+  sig.params[0].native_type!.name = 'GlobalNumber';
+  catalog.entries[0].signatures.push(sig);
+  const lexer = { ...catalog.policy.lexer, unquoted_native_patterns: { ...catalog.policy.lexer.unquoted_native_patterns, GlobalNumber: { global: '^60$', segment: '^61$' } } };
+  const parsed = planCommands(contract, profile, { bucket: 'bed-a', blocks: [], replacements: [], expects: [], steps: [selected, { ...selected, method: 'cmd_config' }] }, { ...catalog, policy: { ...catalog.policy, lexer } }, route);
+  assert.deepEqual(parsed.problems, []);
+  assert.equal(parsed.identities.length, 2);
+  assert.deepEqual([...parsed.byPointer.entries()].map(([pointer, row]) => [pointer, row.identity.signature, row.segmentScope]), [
+    ['/steps/0/args/0', catalog.entries[0].signatures[0].reference, true],
+    ['/steps/1/args/0', sig.reference, false],
+  ]);
+});
+
+test('typed address use and workbook ordering use the partition command that the catalog parsed', () => {
+  const { contract, profile } = fixture();
+  const catalog = segmentOnlyCatalog();
+  const addr = '192.0.2.77';
+  const signature = { ...structuredClone(catalog.entries[0].signatures[0]), params: [{ name: 'address', type: 'ipv4' as const, native_type: { name: 'IPADDR', declaration: 'src:' + 'c'.repeat(64) + '/xml@1/x/addr', grammar: 'famx-command-tree@2' } }] };
+  const addressCatalog = {
+    ...catalog, entries: [{ words: ['widget', 'health', 'address'], reference: 'tree:' + catalog.root + '/commands/widget/health/address', signatures: [signature] }],
+    policy: { ...catalog.policy, lexer: { ...catalog.policy.lexer, unquoted_native_patterns: { IPADDR: { global: '^192\\.0\\.2\\.78$', segment: '^192\\.0\\.2\\.77$' } } } },
+  };
+  const slots: PlanSlots = { bucket: 'bed-a', blocks: [], replacements: [], expects: [], steps: [{ ...selected, args: ['widget health address ' + addr] }] };
+  assert.deepEqual(planCommands(contract, profile, slots, addressCatalog, route).problems, []);
+  assert.deepEqual(typedAddressUses(contract, profile, slots, addressCatalog, route).map(use => [use.value, use.pointer]), [[addr, '/data/steps/0/args/0/command_parameters/0']]);
+
+  const channelPolicy = {
+    ...catalog.policy,
+    persistence_channels: [{ id: 'synthetic_tail', source: 'src:' + 'd'.repeat(64), commands: [{ prefix: '/commands/widget/health/interval' }] }],
+  };
+  const scoped = { slots: { ...slots, steps: [selected] }, fields: { autoid: 'partition', execution_context: route, command_catalog: { ...catalog, policy: channelPolicy } }, contract, profile };
+  const ordinary = { slots: { ...slots, steps: [{ ...selected, method: 'cmd_config', args: ['widget health interval 61'] }] }, fields: { autoid: 'ordinary', command_catalog: catalog }, contract, profile };
+  assert.deepEqual(volumeOrder([scoped, ordinary]).ordered.map(row => row.fields.autoid), ['ordinary', 'partition']);
 });

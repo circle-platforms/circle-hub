@@ -4,19 +4,20 @@ import { isRecord } from './text.ts';
 import { caseProfile, readCommandPolicy, volumeOrder as lastCases, type CaseProfile, type CommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
 import type { RuntimeContract } from './runtime-contract.ts';
 import type { RuntimeProfile } from './profile.ts';
+import type { VerifiedScope } from './partition-route.ts';
 
-export interface VolumeCase { slots: unknown; fields: { autoid: string; title?: string; command_catalog?: unknown }; contract: RuntimeContract; profile: RuntimeProfile }
+export interface VolumeCase { slots: unknown; fields: { autoid: string; title?: string; command_catalog?: unknown; execution_context?: VerifiedScope | null }; contract: RuntimeContract; profile: RuntimeProfile }
 export function policyIn(catalog: unknown): CommandPolicy | null { return readCommandPolicy(isRecord(catalog) ? catalog.policy : undefined); }
 const declares = (policy: CommandPolicy | null): policy is CommandPolicy => !!policy && (policy.persistence_channels?.length ?? 0) > 0;
 const nowhere = (): CaseProfile => ({ channels: [] });
-export function planProfile(contract: RuntimeContract, profile: RuntimeProfile, slots: PlanSlots, catalog: unknown): CaseProfile {
+export function planProfile(contract: RuntimeContract, profile: RuntimeProfile, slots: PlanSlots, catalog: unknown, executionContext?: VerifiedScope | null): CaseProfile {
   const policy = policyIn(catalog);
   if (!declares(policy)) return nowhere();
-  return caseProfile(policy, [...planCommands(contract, profile, slots, catalog).byLine].map(([line, identity]) => ({ ...identity, line })));
+  return caseProfile(policy, [...planCommands(contract, profile, slots, catalog, executionContext).byPointer.values()].map(({ line, identity }) => ({ ...identity, line })));
 }
 function profileOf(input: VolumeCase): CaseProfile {
   const read = readSlots(input.slots);
-  return read.ok ? planProfile(input.contract, input.profile, read.slots, input.fields.command_catalog) : nowhere();
+  return read.ok ? planProfile(input.contract, input.profile, read.slots, input.fields.command_catalog, input.fields.execution_context) : nowhere();
 }
 
 export interface MovedCase { autoid: string; channels: CaseProfile['channels'] }

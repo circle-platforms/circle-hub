@@ -9,6 +9,7 @@ import {identityOf} from './typed-contract.ts';
 import {commandTemplate,isCommandTemplate,resolvedKey,resolvedLine,type ResolvedCommand} from './cell-commands.ts';
 import {TEXT_PARAMETER_TYPES} from './generated/skills/command-tools/command-check/value-domain.ts';
 import type {PlanSlots} from './slots.ts';
+import type {ParsedCommandAt} from './plan-commands.ts';
 import type {AuthorityGap} from './typed-authority.ts';
 import type {RunnerCleanup} from './runtime-contract.ts';
 /** A configuration command the runner's own cleanup clears (decision 112), with the rule that covers it. */
@@ -94,8 +95,8 @@ export function namedCommand(grammar:ReturnType<typeof compileGrammar>,text:stri
  if(first!==undefined&&[...first.value].every(c=>c.charCodeAt(0)<128))return null;
  return {path:found.path,words:tokens.slice(0,found.at+1).map(token=>token.value).join(' ')};
 }
-export function commandObligations(operations:readonly Operation[],slots:PlanSlots,raw:unknown,sourceTexts:readonly string[],runner?:RunnerCleanup,covered?:RunnerCovered[],undoneConfigurations?:UndoneConfiguration[],cellOutputType?:'ipv4'|'ipv6'):AuthorityGap[]{
- return inspect(operations,slots,raw,sourceTexts,runner,covered,undoneConfigurations,undefined,cellOutputType);
+export function commandObligations(operations:readonly Operation[],slots:PlanSlots,raw:unknown,sourceTexts:readonly string[],runner?:RunnerCleanup,covered?:RunnerCovered[],undoneConfigurations?:UndoneConfiguration[],cellOutputType?:'ipv4'|'ipv6',commands?:ReadonlyMap<string,ParsedCommandAt>):AuthorityGap[]{
+ return inspect(operations,slots,raw,sourceTexts,runner,covered,undoneConfigurations,undefined,cellOutputType,commands);
 }
 
 /** Client lowering proposes inverses from the same replay as verification, before any cleanup has been written. */
@@ -106,15 +107,23 @@ export function proposedInverses(operations:readonly Operation[],raw:unknown,run
  return proposed;
 }
 
-function inspect(operations:readonly Operation[],slots:Pick<PlanSlots,'steps'>,raw:unknown,sourceTexts:readonly string[],runner?:RunnerCleanup,covered?:RunnerCovered[],undoneConfigurations?:UndoneConfiguration[],proposed?:Map<string,ResolvedCommand|null>,cellOutputType?:'ipv4'|'ipv6'):AuthorityGap[]{
+function inspect(operations:readonly Operation[],slots:Pick<PlanSlots,'steps'>,raw:unknown,sourceTexts:readonly string[],runner?:RunnerCleanup,covered?:RunnerCovered[],undoneConfigurations?:UndoneConfiguration[],proposed?:Map<string,ResolvedCommand|null>,cellOutputType?:'ipv4'|'ipv6',commands?:ReadonlyMap<string,ParsedCommandAt>):AuthorityGap[]{
  if(!operations.length&&!sourceTexts.length&&!slots.steps.some(step=>step.restore_for!==undefined))return [];
  const policy=readCommandPolicy(isRecord(raw)?raw.policy:undefined);
  const gaps:AuthorityGap[]=[];
  const note=(pointer:string,message:string,verdict:Extract<Verdict,'inconc'|'fail'>='fail',obligation?:Record<string,unknown>)=>gaps.push({document:'catalog',pointer,message,verdict,...(obligation?{obligation}:{})});
  if(!isRecord(raw)||typeof raw.root!=='string'||typeof raw.missing==='string'){note('/command_catalog',isRecord(raw)&&typeof raw.missing==='string'?raw.missing:'缺锁定目录，无法检查作者命令义务','inconc');return gaps;}
  const native=definitions(raw),grammar=compileGrammar(native),lexer=policy?.lexer,grammarOptions=lexer?{lexer}:undefined;
- const parseOperation=(line:string,register?:string):ResolvedCommand|null=>register&&(line.includes('{}')||line.includes('{0}'))?commandTemplate(native,line,register,cellOutputType,grammarOptions):identityOf(commandIdentity(grammar,line,grammarOptions),lexer);
- const parsed=operations.map(operation=>({...operation,identity:parseOperation(operation.line,operation.input_register)}));
+ const parseOperation=(line:string,register?:string,segmentScope=false):ResolvedCommand|null=>{
+  const options=lexer?{lexer,segmentScope}:undefined;
+  return register&&(line.includes('{}')||line.includes('{0}'))?commandTemplate(native,line,register,cellOutputType,options):identityOf(commandIdentity(grammar,line,options),lexer);
+ };
+ // Verification supplies the resolved call at its argument position. Never retry a missing scoped parse in the global grammar.
+ // The legacy proposal path has no resolved calls yet and retains its own parse.
+ const parsed=operations.map(operation=>{
+  const resolved=commands?.get(operation.pointer);
+  return {...operation,identity:commands===undefined?parseOperation(operation.line,operation.input_register):resolved?.identity??null,segmentScope:resolved?.segmentScope??false,scopeKey:resolved?.scopeKey};
+ });
  if(parsed.some(operation=>!operation.identity)){
   for(const operation of parsed)if(!operation.identity)proposed?.set(operation.pointer,null);
   return gaps; // Native parse outcomes already block; do not guess missing identities.
@@ -143,13 +152,13 @@ function inspect(operations:readonly Operation[],slots:Pick<PlanSlots,'steps'>,r
  const selected=[...new Set([...operations.map(operation=>operation.line),...sourceTexts.flatMap(text=>commandLines(text).map(line=>line.text))])];
  const inversesRead=new Set([...selected,...inverseLines(policy,selected)]);
  const actual=cleanup.filter(operation=>modifies(operation.identity!)).map(operation=>({...operation,restore:undefined as typeof slots.steps[number]|undefined}));
- for(const [index,step]of slots.steps.entries())if(step.restore_for!==undefined)actual.push({line:'',pointer:'/steps/'+index,object:step.object,cleanup:true,identity:null,restore:step});
+ for(const [index,step]of slots.steps.entries())if(step.restore_for!==undefined)actual.push({line:'',pointer:'/steps/'+index,object:step.object,cleanup:true,identity:null,segmentScope:false,scopeKey:undefined,restore:step});
  const ordinal=(pointer:string)=>Number(pointer.split('/')[2]);actual.sort((a,b)=>ordinal(a.pointer)-ordinal(b.pointer));
  // A signature whose enum alternatives the product declared as inverse pairs (on/off and the like): the inverse of a
  // value is the paired value of the SAME signature — decided on the locked tree's declared enum members, never by
  // matching free text. Multiple inverse positions or a non-unique target stay unknown; only an absent enum rule
  // falls back to the declared prefix rules.
- const alternativeInverses=(identity:ResolvedCommand,received:ResolvedCommand|undefined):{identities:ResolvedCommand[];ambiguous:boolean}=>{
+ const alternativeInverses=(identity:ResolvedCommand,received:ResolvedCommand|undefined,segmentScope:boolean):{identities:ResolvedCommand[];ambiguous:boolean}=>{
   const pairs=policy.inverse_alternatives??[];
   if(!pairs.length)return {identities:[],ambiguous:false};
   // A union argument type (an address of either family, say) publishes one native argument list as several catalog
@@ -172,7 +181,7 @@ function inspect(operations:readonly Operation[],slots:Pick<PlanSlots,'steps'>,r
    const raw=supplied?.parsed.kind==='text'&&supplied.parsed.value===swapped?supplied.raw:tokens?.length===1&&tokens[0].value===swapped?swapped:quoted;
    const words=identity.path.split('/').slice(2).map(decodeURIComponent);
    const line=[...words,...identity.parameters.map(other=>{if(other===parameter)return raw;const same=received?.parameters.find(p=>p.position===other.position&&JSON.stringify(p.parsed)===JSON.stringify(other.parsed));return same?.raw??other.raw;})].join(' ');
-   const inverse=parseOperation(line,isCommandTemplate(identity)?identity.input_register:undefined);
+   const inverse=parseOperation(line,isCommandTemplate(identity)?identity.input_register:undefined,segmentScope);
    if(inverse&&inverse.path===identity.path&&inverse.signature===identity.signature)inverses.set(resolvedKey(inverse),inverse);else unrepresentable=true;
   }
   if(inverses.size||unrepresentable)return {identities:[...inverses.values()],ambiguous:unrepresentable||inverses.size>1};
@@ -184,7 +193,7 @@ function inspect(operations:readonly Operation[],slots:Pick<PlanSlots,'steps'>,r
   const siblingPath=segments.slice(0,-1).join('/')+'/'+encodeURIComponent(sibling);
   if(!native.some(definition=>definition.path===siblingPath))return {identities:[],ambiguous:false};
   const line=[...siblingPath.split('/').slice(2).map(decodeURIComponent),...identity.parameters.map(parameter=>parameter.raw)].join(' ');
-  const inverse=parseOperation(line,isCommandTemplate(identity)?identity.input_register:undefined);
+  const inverse=parseOperation(line,isCommandTemplate(identity)?identity.input_register:undefined,segmentScope);
   return inverse&&inverse.path===siblingPath?{identities:[inverse],ambiguous:false}:{identities:[],ambiguous:true};
  };
 type Problem={pointer:string;message:string;verdict:Extract<Verdict,'inconc'|'fail'>;obligation?:Record<string,unknown>};
@@ -194,12 +203,12 @@ type Problem={pointer:string;message:string;verdict:Extract<Verdict,'inconc'|'fa
  };
  type Rule=NonNullable<ReturnType<typeof sourceRule>>;
  const inversePath=(identity:ResolvedCommand,rule:Rule)=>'/'+[...pathSegments(rule.inverse_prefix)!,...pathSegments(identity.path)!.slice(pathSegments(rule.source_prefix)!.length)].join('/');
- const prefixInverses=(identity:ResolvedCommand,path:string,rule:Rule,received?:ResolvedCommand)=>{
+ const prefixInverses=(identity:ResolvedCommand,path:string,rule:Rule,received:ResolvedCommand|undefined,segmentScope:boolean)=>{
   const parameters=[...identity.parameters].sort((a,b)=>a.position-b.position);
   const counts=rule.leading_parameters!==undefined?[rule.leading_parameters]:[...new Set(native.filter(definition=>definition.path===path).flatMap(definition=>definition.signatures.flatMap(signature=>Array.from({length:Math.min(signature.params.length,parameters.length)+1},(_,count)=>count))))];
   const copied=parameters.map((parameter,position)=>{const proposed=received?.parameters.find(value=>value.position===position);return proposed&&commandTokens(parameter.raw,lexer)?.[0]?.value===commandTokens(proposed.raw,lexer)?.[0]?.value?proposed.raw:parameter.raw;});
   const inverses=new Map<string,ResolvedCommand>();
-  for(const count of counts){if(count>parameters.length)continue;const line=[...path.split('/').slice(2).map(decodeURIComponent),...copied.slice(0,count)].join(' ');const inverse=parseOperation(line,isCommandTemplate(identity)?identity.input_register:undefined);if(inverse&&inverse.path===path&&inverse.parameters.length===count)inverses.set(resolvedKey(inverse),inverse);if(inverses.size>1)break;}
+  for(const count of counts){if(count>parameters.length)continue;const line=[...path.split('/').slice(2).map(decodeURIComponent),...copied.slice(0,count)].join(' ');const inverse=parseOperation(line,isCommandTemplate(identity)?identity.input_register:undefined,segmentScope);if(inverse&&inverse.path===path&&inverse.parameters.length===count)inverses.set(resolvedKey(inverse),inverse);if(inverses.size>1)break;}
   return inverses;
  };
  // Whether `received` is the declared inverse of the configured `operation` (null) or why not. The same rule decides a cleanup
@@ -210,16 +219,16 @@ type Problem={pointer:string;message:string;verdict:Extract<Verdict,'inconc'|'fa
    const step=received.restore,target=step.restore_target,configOrdinal=Number(operation.pointer.split('/')[2])+1;
    return step.restore_for!==configOrdinal||step.object!==operation.object||!target||target.tree_root!==identity.tree_root?{pointer:operation.pointer,message:'缺同设备、逆序且绑定该配置的捕获恢复守卫',verdict:'fail',obligation:{cleanup_for:operation.pointer,missing_count:1}}:null;
   }
-  const alternatives=alternativeInverses(identity,received?.identity??undefined);
+  const alternatives=alternativeInverses(identity,received?.identity??undefined,operation.segmentScope);
   if(alternatives.ambiguous)return {pointer:operation.pointer,message:'声明的枚举互逆不能在同一签名中得到唯一完整身份；下一步由产品包作者修正互逆声明或命令树后重核',verdict:'inconc'};
   const alternative=alternatives.identities[0];
-  if(alternative!==undefined)return !received||received.object!==operation.object||resolvedKey(received.identity!)!==resolvedKey(alternative)?{pointer:operation.pointer,message:`配置命令 ${identity.path} 缺同设备、逆序的清理操作（声明的枚举互逆：${resolvedLine(alternative)}）`,verdict:'fail',obligation:{cleanup_for:operation.pointer,inverse:alternative,missing_count:1}}:null;
+  if(alternative!==undefined)return !received||received.object!==operation.object||received.segmentScope!==operation.segmentScope||received.scopeKey!==operation.scopeKey||resolvedKey(received.identity!)!==resolvedKey(alternative)?{pointer:operation.pointer,message:`配置命令 ${identity.path} 缺同设备、逆序的清理操作（声明的枚举互逆：${resolvedLine(alternative)}）`,verdict:'fail',obligation:{cleanup_for:operation.pointer,inverse:alternative,missing_count:1}}:null;
   const rule=sourceRule(identity);if(!rule)return {pointer:operation.pointer,message:`配置命令 ${identity.path} 缺唯一的产品撤销命令规则；下一步由产品包作者补声明后重检`,verdict:'inconc'};
   const path=inversePath(identity,rule);
   const line=inverseLine(policy,operation.line);
   if(line!==null&&inversesRead.has(line)&&!native.some(definition=>definition.path===path))return {pointer:operation.pointer,message:`配置命令 ${identity.path} 按产品规则的撤销命令 ${path} 不在锁定树里，计划写不出这条清理。不猜撤销命令，也不改用范围更大的清除；先换一种在锁定树里有逐对象撤销命令的等价写法，没有这样的写法才照实报告这个缺口；下一步由产品包作者声明这条命令的真实撤销命令，并由管理员重新生成该构建的手册和命令树后重检`,verdict:'inconc'};
-  if(!received||received.object!==operation.object||received.identity!.path!==path)return {pointer:operation.pointer,message:`配置命令 ${identity.path} 缺同设备、逆序的清理操作 ${path}（清理命令必须由锁定树完整解析）`,verdict:'fail',obligation:{cleanup_for:operation.pointer,inverse_path:path,missing_count:1}};
-  const inverses=prefixInverses(identity,path,rule,received.identity!);
+  if(!received||received.object!==operation.object||received.segmentScope!==operation.segmentScope||received.scopeKey!==operation.scopeKey||received.identity!.path!==path)return {pointer:operation.pointer,message:`配置命令 ${identity.path} 缺同设备、逆序的清理操作 ${path}（清理命令必须由锁定树完整解析）`,verdict:'fail',obligation:{cleanup_for:operation.pointer,inverse_path:path,missing_count:1}};
+  const inverses=prefixInverses(identity,path,rule,received.identity!,operation.segmentScope);
   if(inverses.size>1){
    // Several leading-parameter counts parse (decision 115: the case author writes the teardown): the plan's own cleanup
    // stands when it is exactly one of them; otherwise the refusal lists every valid form.
@@ -246,7 +255,7 @@ type Problem={pointer:string;message:string;verdict:Extract<Verdict,'inconc'|'fa
     const [configured]=live.splice(undone,1);
     if(collect&&!live.some(other=>other.object===operation.object&&inverseProblem(other,{...operation,restore:undefined})===null)){
      const inverseValues=new Set(literalValues(operation.identity!));
-     const alternatives=alternativeInverses(configured.identity!,operation.identity!);
+     const alternatives=alternativeInverses(configured.identity!,operation.identity!,configured.segmentScope);
      const direction_known=!!sourceRule(configured.identity!)&&!policy.inverse_rules.some(rule=>within(configured.identity!.path,rule.inverse_prefix))&&!alternatives.ambiguous&&!alternatives.identities.length;
      removed.push({proof:{object:operation.object,configured:ordinal(configured.pointer),inverse:ordinal(operation.pointer),literals:literalValues(configured.identity!).filter(value=>inverseValues.has(value)),direction_known},inverse:operation});
     }
@@ -261,14 +270,14 @@ type Problem={pointer:string;message:string;verdict:Extract<Verdict,'inconc'|'fa
   for(let k=pairedLive.length-1;k>=0;k--)if(inverseProblem(pairedLive[k],{...operation,restore:undefined})===null){undone=k;break;}
   if(undone>=0)pairedLive.splice(undone,1);
   else if(modifies(operation.identity!)){
-   const pair=alternativeInverses(operation.identity!,undefined);
+   const pair=alternativeInverses(operation.identity!,undefined,operation.segmentScope);
    if(!pair.ambiguous&&pair.identities.length===1)pairedLive.push(operation);
   }
   for(const live of pairedLive){
    if(live.object!==operation.object)continue;
    const clears=runnerRule(runner,live.object,live.line)?.clears??[];
-   if(!clears.some(line=>{const identity=parseOperation(line);return identity!==null&&resolvedKey(identity)===resolvedKey(operation.identity!);}))continue;
-   const inverse=alternativeInverses(live.identity!,undefined).identities[0]!;
+   if(!clears.some(line=>{const identity=parseOperation(line,undefined,operation.segmentScope);return identity!==null&&resolvedKey(identity)===resolvedKey(operation.identity!);}))continue;
+   const inverse=alternativeInverses(live.identity!,undefined,live.segmentScope).identities[0]!;
    note(operation.pointer,`清除“${operation.line}”之前必须先执行同设备的产品声明撤销命令“${resolvedLine(inverse)}”；第 ${ordinal(live.pointer)+1} 步“${live.line}”仍未撤销`,'fail',{cleanup_for:live.pointer,inverse,before:operation.pointer,missing_count:1});
   }
  }
@@ -285,7 +294,7 @@ type Problem={pointer:string;message:string;verdict:Extract<Verdict,'inconc'|'fa
   const taken=new Set<number>(),ordered:typeof mine=[],runnerOwned:RunnerCovered[]=[];
   for(const operation of mine){
    const rule=runnerRule(runner,operation.object,operation.line);
-   const alternatives=alternativeInverses(operation.identity!,undefined);
+   const alternatives=alternativeInverses(operation.identity!,undefined,operation.segmentScope);
    if(!rule||alternatives.ambiguous||alternatives.identities.length){ordered.push(operation);continue;}
    const k=own.findIndex((step,index)=>!taken.has(index)&&inverseProblem(operation,step)===null);
    if(k>=0)taken.add(k);else runnerOwned.push({pointer:operation.pointer,object:operation.object,line:operation.line,...rule});
@@ -307,12 +316,12 @@ type Problem={pointer:string;message:string;verdict:Extract<Verdict,'inconc'|'fa
    if(clearsLater(operation))continue;
    if(proposed){
     // With no written cleanup, only a single fully parsed inverse is an automatic choice.
-    const identity=operation.identity!,alternatives=alternativeInverses(identity,undefined);
+    const identity=operation.identity!,alternatives=alternativeInverses(identity,undefined,operation.segmentScope);
     let candidate=alternatives.ambiguous?undefined:alternatives.identities[0];
     if(!candidate&&!alternatives.ambiguous){
      const rule=sourceRule(identity);
      if(rule){
-      const choices=prefixInverses(identity,inversePath(identity,rule),rule);
+      const choices=prefixInverses(identity,inversePath(identity,rule),rule,undefined,operation.segmentScope);
       if(choices.size===1)candidate=choices.values().next().value;
      }
     }

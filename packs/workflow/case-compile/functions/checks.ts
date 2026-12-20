@@ -80,6 +80,8 @@ function awaitingRecomposition(s: CheckSubject): Outcome | null {
   });
   return { verdict: 'inconc', reason: 'awaiting_step', missing: statement, statement, grounds: [], tier: TIER, item: s.item, data: { waiting_for: { step: 'recomposition_accepted', run, ...(item !== undefined ? { item } : {}), ...(state !== undefined ? { state } : {}), ...(result !== undefined ? { result } : {}) } } };
 }
+const requiredFor = (s: CheckSubject, slots: PlanSlots) =>
+  requiredContext(s.execution_context,s.recomposition,s.profile?.execution_contexts,slots.steps,{contract:s.contract!,profile:s.profile!,bedServices:s.bed_services,executionRequirements:slots.execution_requirements});
 function typedPrerequisites(s: CheckSubject, slots: PlanSlots, covered?: RunnerCovered[]): Outcome[] | null {
   const awaiting=awaitingRecomposition(s);if(awaiting)return [awaiting];
   const recomposition=recompositionGaps(slots,s.recomposition,{item:s.item});
@@ -90,7 +92,7 @@ function typedPrerequisites(s: CheckSubject, slots: PlanSlots, covered?: RunnerC
   // Model identity proposals belong to commands_known, not shared contract prerequisites.
   const plan=withoutModelIdentities(slots);
   const localCovered = covered ?? [];
-  const gaps = typedAuthorityGaps(s.contract!, s.profile!, plan,s.command_identities,s.command_catalog,s.case_texts,s.manifest_sha256,s.bed_services,localCovered,requiredContext(s.execution_context,s.recomposition,s.profile?.execution_contexts,plan.steps,{contract:s.contract!,profile:s.profile!,bedServices:s.bed_services,executionRequirements:plan.execution_requirements}));
+  const gaps = typedAuthorityGaps(s.contract!, s.profile!, plan,s.command_identities,s.command_catalog,s.case_texts,s.manifest_sha256,s.bed_services,localCovered,requiredFor(s,plan));
   if (!gaps.length) return null;
   const cleanup = s.contract!.cleanup;
   const cleanupText = runnerCleanupText(s.contract!, localCovered);
@@ -174,7 +176,7 @@ export function checkAddresses(input: unknown): Outcome[] {
   const triggerTypes = triggerTypesOf(s.profile!.trigger_types);
   if (!bed || bed.name !== s.profile!.bed) return [refute(s, 'bed_unknown', 'bucket 必须是测试环境配置选定的清单测试环境', '/data/bucket')];
   const out:Outcome[]=[];
-  const uses=typedAddressUses(s.contract!,s.profile!,slots,s.command_catalog);
+  const uses=typedAddressUses(s.contract!,s.profile!,slots,s.command_catalog,requiredFor(s,slots));
   const sourceIdentities=Array.isArray(s.command_identities)?s.command_identities:[];
   const catalogLexer=readCommandPolicy(isRecord(s.command_catalog)?s.command_catalog.policy:undefined)?.lexer;
   // The author's own addresses (decision 115, as SyntheticReference): parsed from the case's command lines by the locked tree.
@@ -345,7 +347,7 @@ export function checkExpectedSources(input: unknown): Outcome[] {
     const echoed = assertionsInCommand(s, slots);
     let configured: ReturnType<typeof configuredExpectedSources> | undefined;
     const undone = () => {
-      configured ??= configuredExpectedSources(s.contract!, s.profile!, slots, s.command_catalog);
+      configured ??= configuredExpectedSources(s.contract!, s.profile!, slots, s.command_catalog, requiredFor(s,slots));
       return configured.problems.length ? [] : configured.sources;
     };
     const judged = checkBlockExpected(slots, s.expected_nodes, s.criteria_review, s.item, undone);
@@ -371,7 +373,7 @@ export function checkExpectedSources(input: unknown): Outcome[] {
         else if(author.op!=='not_found'||author.literal!==expect.text||author.count!==undefined){declared=false;out.push(refute(s,'expect_not_in_quote','不存在检查不能更改作者明确声明的算子或字面文字',pointer));}
        }
        if(declared&&!quoteMatches(replacedQuote(expect.quote.text,slots.replacements),expect.text)){
-        configurationSources??=configuredExpectedSources(s.contract!,s.profile!,slots,s.command_catalog);
+        configurationSources??=configuredExpectedSources(s.contract!,s.profile!,slots,s.command_catalog,requiredFor(s,slots));
         if(configurationSources.problems.length)for(const problem of configurationSources.problems)out.push(problem.verdict==='inconc'?missing(problem.message):refute(s,'expect_not_in_quote',problem.message,`${pointer}/text`));
         else {
           const sources=configurationSources.sources.filter(source=>source.literals.includes(expect.text)&&source.inverse<expect.after-1&&(source.until===undefined||expect.after-1<source.until));
@@ -421,7 +423,7 @@ export function checkCommandsKnown(input:unknown):Outcome[]{
  const s=subjectOf(input),missing=prerequisites(s);if(missing)return missing;const read=slotsOf(s);if(read.errors)return read.errors;
  const covered:RunnerCovered[]=[];
  const gaps=typedPrerequisites(s,read.slots,covered);if(gaps)return gaps;
- const context = requiredContext(s.execution_context,s.recomposition,s.profile?.execution_contexts,read.slots.steps,{contract:s.contract!,profile:s.profile!,bedServices:s.bed_services,executionRequirements:read.slots.execution_requirements});
+ const context = requiredFor(s,read.slots);
  const resolved=planCommands(s.contract!,s.profile!,read.slots,s.command_catalog,context);
  const declarations=resolved.problems.filter(problem=>problem.pointer==='/command_identities');
  if(declarations.length)return declarations.map(problem=>refute(s,'slots_invalid',problem.message+'；删除可选 command_identities，由 Hub 从 steps 解析；或按 Hub 回执修正声明','/data/command_identities'));

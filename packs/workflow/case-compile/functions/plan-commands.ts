@@ -22,6 +22,8 @@ import type {CommandParseStatus,Verdict} from '../../../../contracts/generated/v
 type CommandVerdict = Extract<Verdict, 'inconc' | 'fail'>;
 export interface CommandCatalog {policy?:unknown;authority_entries?:CatalogEntry[];root:string;complete:boolean;entries:CatalogEntry[];covered_lines?:string[];value_domains?:unknown[]}
 export interface CommandProblem {document:string;pointer:string;message:string;verdict:CommandVerdict}
+/** The locked parse of one command parameter. A text repeated in a different session need not resolve to the same signature. */
+export interface ParsedCommandAt {line:string;identity:ResolvedCommand;segmentScope:boolean;scopeKey?:string}
 /** Device CLI values of the plan; `answers` are the indexes of confirmation answer steps, which are dialogue, not commands. */
 export function deviceCommandLines(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,answers:ReadonlySet<number>=new Set()):Array<{line:string;pointer:string;object:string;method:string;input_register?:string;stepIndex:number}>{
  const lines:Array<{line:string;pointer:string;object:string;method:string;input_register?:string;stepIndex:number}>=[];
@@ -104,6 +106,15 @@ function stepSegment(contract:RuntimeContract,profile:RuntimeProfile,step:PlanSt
  }
  return executionContext.segment;
 }
+/** Only a resolved device session or the verified case scope distinguishes one cleanup from another. */
+function stepScopeKey(profile:RuntimeProfile,step:PlanStep,scope:VerifiedScope|null|undefined,segment:string|PartitionRoute['segment']|null):string|undefined {
+ const call=profile.allowed.find(row=>row.object===step.object&&row.method===step.method);
+ const session=call?.parameters.context==='execution_context'?managedSession(profile,step.object,step.method,step.keywords.context):undefined;
+ if(session)return JSON.stringify([session.segment,session.identity]);
+ if(isPartitionRoute(scope))return JSON.stringify([segment,scope.identity]);
+ if(scope&&!Array.isArray(scope))return JSON.stringify([scope.segment,scope.identity]);
+ return undefined;
+}
 export function globalOnlyRefusal(policy:CommandPolicy|null,catalog:CommandCatalog,identity:Pick<ResolvedCommand,'path'>,line:string,segment:string|PartitionRoute['segment']):string|null{
  const hit=isGlobalOnlyCommand(policy,identity.path,entrySectionPaths(catalog,identity.path));
  if(!hit)return null;
@@ -137,17 +148,17 @@ export function valueDomainMessages(identity:Pick<ResolvedCommand,'path'|'parame
   return `命令“${command}”的参数 ${refusal.parameter} 的取值“${clip(refusal.value,80)}”不符合手册对这个参数的说明。状态未确认，判断错误。原因还没查清，${told}。下一步由编写模型改成符合手册说明的取值；认为手册解读有误时，请管理员检查。证据是上述手册原句，决定者是模型`;
  });
 }
-export function planCommands(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,raw:unknown,executionContext?:VerifiedScope|null):{identities:CommandIdentity[];templates:ResolvedCommand[];byLine:Map<string,ResolvedCommand>;problems:CommandProblem[];sessionTransitionProblems:CommandProblem[];catalog:CommandCatalog|null;answers:Set<number>;globalOnlyStepIndexes:Set<number>}{
+export function planCommands(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,raw:unknown,executionContext?:VerifiedScope|null):{identities:CommandIdentity[];templates:ResolvedCommand[];byLine:Map<string,ResolvedCommand>;byPointer:Map<string,ParsedCommandAt>;problems:CommandProblem[];sessionTransitionProblems:CommandProblem[];catalog:CommandCatalog|null;answers:Set<number>;globalOnlyStepIndexes:Set<number>}{
  const policy=readCommandPolicy(isRecord(raw)?raw.policy:undefined);
  const lexer=policy?.lexer;
  const dialogue=confirmationSteps(contract,profile,slots,policy);
  const lines=deviceCommandLines(contract,profile,slots,dialogue.answers),answers=dialogue.answers;
  const evidence=isRecord(raw)?{...(raw.policy!==undefined?{policy:raw.policy}:{}),...(Array.isArray(raw.authority_entries)?{authority_entries:raw.authority_entries}:Array.isArray(raw.entries)?{authority_entries:raw.entries}:{})}:{};
- const problems:CommandProblem[]=[...dialogue.problems],sessionTransitionProblems:CommandProblem[]=[],byLine=new Map<string,ResolvedCommand>(),allTemplates:CommandTemplate[]=[],globalOnlyStepIndexes=new Set<number>();const note=(pointer:string,message:string,verdict:CommandVerdict='inconc')=>problems.push({document:'catalog',pointer,message,verdict});
+ const problems:CommandProblem[]=[...dialogue.problems],sessionTransitionProblems:CommandProblem[]=[],byLine=new Map<string,ResolvedCommand>(),byPointer=new Map<string,ParsedCommandAt>(),allTemplates:CommandTemplate[]=[],globalOnlyStepIndexes=new Set<number>();const note=(pointer:string,message:string,verdict:CommandVerdict='inconc')=>problems.push({document:'catalog',pointer,message,verdict});
  const declarations=(identities:CommandIdentity[]):void=>{ if(slots.command_identities!==undefined){if(!Array.isArray(slots.command_identities)){note('/command_identities','模型提交的可选命令身份声明不是列表','fail');return;}const declared=slots.command_identities.map(item=>identityOf(item,lexer));if(declared.some(identity=>identity===null))note('/command_identities','模型提交的命令身份结构或类型化值不一致','fail');else{const supplied=new Set(declared.map(identity=>identityKey(identity!))),actual=new Set(identities.map(identityKey));if(supplied.size!==actual.size||[...actual].some(key=>!supplied.has(key)))note('/command_identities','模型提交的命令身份不等于锁定目录对计划命令的完整解析','fail');}}};
- if(!lines.length){declarations([]);return {identities:[],templates:[],byLine,problems,sessionTransitionProblems,catalog:isRecord(raw)&&typeof raw.root==='string'&&typeof raw.complete==='boolean'?{root:raw.root,complete:raw.complete,entries:[],covered_lines:[],...evidence}:null,answers,globalOnlyStepIndexes};}
- if(!isRecord(raw)||typeof raw.root!=='string'||!Array.isArray(raw.entries)||typeof raw.complete!=='boolean'){note('/command_catalog','缺 Hub 按锁定根提供的 commands 目录；不能用用例身份或模型自报身份代替完整解析');return {identities:[],templates:[],byLine,problems,sessionTransitionProblems,catalog:null,answers,globalOnlyStepIndexes};}
- if(typeof raw.missing==='string'){note('/command_catalog',raw.missing);return {identities:[],templates:[],byLine,problems,sessionTransitionProblems,catalog:null,answers,globalOnlyStepIndexes};}
+ if(!lines.length){declarations([]);return {identities:[],templates:[],byLine,byPointer,problems,sessionTransitionProblems,catalog:isRecord(raw)&&typeof raw.root==='string'&&typeof raw.complete==='boolean'?{root:raw.root,complete:raw.complete,entries:[],covered_lines:[],...evidence}:null,answers,globalOnlyStepIndexes};}
+ if(!isRecord(raw)||typeof raw.root!=='string'||!Array.isArray(raw.entries)||typeof raw.complete!=='boolean'){note('/command_catalog','缺 Hub 按锁定根提供的 commands 目录；不能用用例身份或模型自报身份代替完整解析');return {identities:[],templates:[],byLine,byPointer,problems,sessionTransitionProblems,catalog:null,answers,globalOnlyStepIndexes};}
+ if(typeof raw.missing==='string'){note('/command_catalog',raw.missing);return {identities:[],templates:[],byLine,byPointer,problems,sessionTransitionProblems,catalog:null,answers,globalOnlyStepIndexes};}
  const catalog=raw as unknown as CommandCatalog;const claims=readValueDomainClaims(catalog.value_domains);const definitions:CommandDefinition[]=[],candidates=new Set<CatalogEntry>();
  for(const entry of catalog.entries){if(!isRecord(entry)||!Array.isArray(entry.words)||entry.words.some(word=>typeof word!=='string'||!word)||!Array.isArray(entry.signatures)||typeof entry.reference!=='string')continue;const path='/commands/'+entry.words.map(encodeURIComponent).join('/'),ref='tree:'+catalog.root+path;
   if(entry.reference!==ref&&!(entry.reference.slice(0,ref.length+1)===ref+'@'&&entry.reference.slice(ref.length+1).length===64))continue;
@@ -160,7 +171,7 @@ export function planCommands(contract:RuntimeContract,profile:RuntimeProfile,slo
   const grammarOptions=lexer?{lexer,segmentScope:seg!==null}:undefined;
   const state=parseCommandState(grammar,line,grammarOptions) as {status:CommandParseStatus;missing?:string;lexer_refusal?:string},parsed=commandIdentity(grammar,line,grammarOptions),identity=input_register?commandTemplate(definitions,line,input_register,contract.cellOutputType,grammarOptions):parsed?identityOf(parsed,lexer):null;
   const methodRefusal=deviceMethodRefusal(contract,profile,object,method);if(methodRefusal)note(pointer,methodRefusal,'fail');
-  if(identity){byLine.set(line,identity);if(isCommandTemplate(identity))allTemplates.push(identity);const refusal=methodRefusal?null:accessRefusal(contract,profile,catalog,identity,object,method);if(refusal)note(pointer,refusal,'fail');if(isManagedExecutionStep(profile,slots.steps[stepIndex])||isPartitionRoute(executionContext)){const transitionRefusal=sessionTransitionRefusal(policy,identity,line,object,method,blockPointer(slots,pointer),isPartitionRoute(executionContext));if(transitionRefusal){const issue:CommandProblem={document:'catalog',pointer,message:transitionRefusal,verdict:'fail'};problems.push(issue);sessionTransitionProblems.push(issue);}}if(isGlobalOnlyCommand(policy,identity.path,entrySectionPaths(catalog,identity.path))!==null&&policy?.read_only.some(prefix=>within(identity.path,prefix))){globalOnlyStepIndexes.add(stepIndex);if(answers.has(stepIndex+1))globalOnlyStepIndexes.add(stepIndex+1);}if(seg!==null){const scopeRefusal=globalOnlyRefusal(policy,catalog,identity,line,seg);if(scopeRefusal)note(pointer,scopeRefusal,'fail');}for(const message of valueDomainMessages({...identity,parameters:identity.parameters.filter((parameter):parameter is CommandIdentity['parameters'][number]=>parameter.parsed.kind!=='runtime_cell')},claims))note(pointer,message,'fail');}
+  if(identity){byLine.set(line,identity);byPointer.set(pointer,{line,identity,segmentScope:seg!==null,scopeKey:stepScopeKey(profile,slots.steps[stepIndex],executionContext,seg)});if(isCommandTemplate(identity))allTemplates.push(identity);const refusal=methodRefusal?null:accessRefusal(contract,profile,catalog,identity,object,method);if(refusal)note(pointer,refusal,'fail');if(isManagedExecutionStep(profile,slots.steps[stepIndex])||isPartitionRoute(executionContext)){const transitionRefusal=sessionTransitionRefusal(policy,identity,line,object,method,blockPointer(slots,pointer),isPartitionRoute(executionContext));if(transitionRefusal){const issue:CommandProblem={document:'catalog',pointer,message:transitionRefusal,verdict:'fail'};problems.push(issue);sessionTransitionProblems.push(issue);}}if(isGlobalOnlyCommand(policy,identity.path,entrySectionPaths(catalog,identity.path))!==null&&policy?.read_only.some(prefix=>within(identity.path,prefix))){globalOnlyStepIndexes.add(stepIndex);if(answers.has(stepIndex+1))globalOnlyStepIndexes.add(stepIndex+1);}if(seg!==null){const scopeRefusal=globalOnlyRefusal(policy,catalog,identity,line,seg);if(scopeRefusal)note(pointer,scopeRefusal,'fail');}for(const message of valueDomainMessages({...identity,parameters:identity.parameters.filter((parameter):parameter is CommandIdentity['parameters'][number]=>parameter.parsed.kind!=='runtime_cell')},claims))note(pointer,message,'fail');}
   else if(state.status==='parameters_unchecked'||state.status==='parsed')note(pointer,state.missing??'完整签名缺类型、原始声明或唯一身份；下一步由目录生产器补结构声明后重核');
   else {
    const lexerRefusal=state.lexer_refusal??(input_register?templateLexerRefusal(definitions,line,input_register,contract.cellOutputType,grammarOptions):null);
@@ -168,7 +179,7 @@ export function planCommands(contract:RuntimeContract,profile:RuntimeProfile,slo
    else note(pointer,'不是锁定 /commands 完整语法可解析的命令；逐词、参数类型和完整消费均须满足',catalog.complete?'fail':'inconc');
   }
  }
- const identities=[...new Map([...byLine.values()].filter((identity):identity is CommandIdentity=>!isCommandTemplate(identity)).map(identity=>[identityKey(identity),identity])).values()],templates=[...new Map(allTemplates.map(template=>[resolvedKey(template),template])).values()];
+ const identities=[...new Map([...byPointer.values()].map(row=>row.identity).filter((identity):identity is CommandIdentity=>!isCommandTemplate(identity)).map(identity=>[identityKey(identity),identity])).values()],templates=[...new Map(allTemplates.map(template=>[resolvedKey(template),template])).values()];
  declarations(identities);
- return {identities,templates,byLine,problems,sessionTransitionProblems,catalog:{root:catalog.root,complete:catalog.complete,entries:[...candidates],...evidence,covered_lines:[...new Set(lines.map(value=>value.line))]},answers,globalOnlyStepIndexes};
+ return {identities,templates,byLine,byPointer,problems,sessionTransitionProblems,catalog:{root:catalog.root,complete:catalog.complete,entries:[...candidates],...evidence,covered_lines:[...new Set(lines.map(value=>value.line))]},answers,globalOnlyStepIndexes};
 }
