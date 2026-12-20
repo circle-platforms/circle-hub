@@ -12,7 +12,8 @@
 // and an audit that finds every step kept: it says nothing of what a model writes or of the gates that judge it.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync, appendFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { sha256Hex } from '../../../hub/records/api.ts';
 import { goodData } from '../../../packs/workflow/case-compile/functions/test-support.ts';
@@ -32,6 +33,8 @@ export interface FlowRun {
   commands: Array<{ label: string; code: number }>;
   /** The label of every subagent the workflow started. */
   agents: string[];
+  /** By stage, the number of subagents the workflow last said the stage will run (`phase(title, { total })`). */
+  totals: Record<string, number>;
   /** The number of cases in each submission the devices got during this launch, in order. */
   submissions: number[];
   /** The original cases the devices failed during this launch. */
@@ -44,6 +47,14 @@ export interface FlowRun {
   cited: string[];
 }
 
+/**
+ * Every command of the flow starts a Node process, most of them one that starts others, and each loads the pack's tools afresh: the
+ * story's whole flow runs 148 commands. Node's compile cache keeps what it made of a module for the next process (215 ms for a start
+ * without it, 133 ms with it, measured 2026-12-19). One folder for every story of the machine: a module is cached by its content.
+ */
+const COMPILE_CACHE = process.env.NODE_COMPILE_CACHE ?? join(tmpdir(), 'circle-hub-story-compile-cache');
+/** `STORY_TIMINGS=<file>`: one JSON line per command of the flow (its label, its tool, its milliseconds) and one for the flow, to see where a slow story spends its time. */
+const TIMINGS = process.env.STORY_TIMINGS;
 const SAID = (id: string): string => 'synthetic interval was not applied on pool-a ' + id;
 /** What the client hands a workflow of a command's output: its first 80,000 bytes, then a line that says where the rest is (Circle 1.22.0). */
 const HANDED_BACK = 80_000;
@@ -139,9 +150,10 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
   const expand = (command: string): string => command.replaceAll('%HUB_URL%', hubUrl).replaceAll('%HUB_TOKEN%', token).replaceAll('%PLUMB_URL%', 'http://127.0.0.1:9');
   const execute = async (command: string, opts: { timeout?: number; label?: string } = {}): Promise<{ code: number; output: string }> => {
     chooseFailing();
+    const began = Date.now();
     return new Promise((done) => {
       // a process group of its own: at its limit the command ends with the tools it started
-      const child = spawn('/bin/sh', ['-c', 'exec 2>&1\n' + expand(command) + '\n'], { cwd: folder, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, TZ: 'UTC' }, detached: true });
+      const child = spawn('/bin/sh', ['-c', 'exec 2>&1\n' + expand(command) + '\n'], { cwd: folder, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, TZ: 'UTC', NODE_COMPILE_CACHE: COMPILE_CACHE }, detached: true });
       let out = '', timedOut = false, ended = false;
       child.stdout.setEncoding('utf8');
       child.stdout.on('data', (chunk: string) => { out += chunk; });
@@ -150,6 +162,7 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
         if (ended) return;
         ended = true; clearTimeout(timer);
         commands.push({ label: opts.label ?? '', code });
+        if (TIMINGS) appendFileSync(TIMINGS, JSON.stringify({ label: opts.label ?? '', ms: Date.now() - began, tool: (/tools\/([a-z-]+)\.ts/.exec(command) ?? [])[1] ?? 'other' }) + '\n');
         done({ code, output: (handedBack(out) + tail).trimEnd() });
       };
       child.on('error', (error) => end(127, '\n' + String(error)));
@@ -236,7 +249,11 @@ export async function runCompileFlow(bed: CompileBed, options: { cases: CaseSpec
   const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (...names: string[]) => (...values: unknown[]) => Promise<unknown>;
   const body = new AsyncFunction('agent', 'execute', 'args', 'log', 'phase', readFileSync(join(skill, 'workflows', 'compile-flow.js'), 'utf8').replace(/^export const meta = /, 'const meta = '));
   const args = { skill, subject, product: bed.product.names[0], build: bed.site.RELEASED, booking, booking_acquired: true, judge: 'model', model: 'synthetic-scripted-model', ...(scopeFile ? { scope: scopeFile } : {}) };
-  const result = (await body(guarded(agent), guarded(execute), args, () => undefined, () => undefined)) as Record<string, unknown>;
+  const flowBegan = Date.now();
+  const totals: Record<string, number> = {};
+  const phase = (title: string, options?: { total?: number }): void => { if (options?.total !== undefined) totals[title] = options.total; };
+  const result = (await body(guarded(agent), guarded(execute), args, () => undefined, phase)) as Record<string, unknown>;
+  if (TIMINGS) appendFileSync(TIMINGS, JSON.stringify({ label: 'FLOW', ms: Date.now() - flowBegan, agents: agents.length }) + '\n');
   if (broken !== undefined) throw broken;
-  return { folder, booking, result, commands, agents, submissions: sent().map((one) => one.ids.length), failed: [...failed], analysing: mostAnalysing, ...(roots === undefined ? {} : { roots }), cited: [...cited] };
+  return { folder, booking, result, commands, agents, totals, submissions: sent().map((one) => one.ids.length), failed: [...failed], analysing: mostAnalysing, ...(roots === undefined ? {} : { roots }), cited: [...cited] };
 }

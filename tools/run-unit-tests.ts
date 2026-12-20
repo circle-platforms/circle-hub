@@ -41,6 +41,7 @@ export const UNIT_PATTERNS = [
   'scripts/real/verify-tool-cli.test.ts',
 
   'tools/gen-contracts*.test.ts',
+  'tools/changed-tests.test.ts',
   'tools/run-acceptance-tests.test.ts',
   'tools/run-guarded-tests.test.ts',
   'tools/run-quick-tests.test.ts',

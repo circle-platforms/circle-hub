@@ -40,7 +40,14 @@ const SOURCE = /^src:([0-9a-f]{64})$/;
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/;
 const json = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + '\n');
 const OPTIONS: Record<string, boolean> = { hub: true, run: true, out: true, wait: false };
-export const WAIT_MAX_SECONDS = 86_400, POLL_MS = 20_000, UNDISPATCHED_MS = 300_000;
+export const WAIT_MAX_SECONDS = 86_400, POLL_MS = 20_000, FIRST_POLL_MS = 1_000, UNDISPATCHED_MS = 300_000;
+/**
+ * How long to wait before reading the job list again when the Hub names no interval: a second, then twice the wait before, up to
+ * POLL_MS. A run that ends soon is read soon. With a flat POLL_MS each of the four waits of the story's whole flow took 20 s for a
+ * run that had ended within seven: 82 of the 264 s of that story (measured 2026-12-19). A run of minutes is read four more times
+ * in its first half minute and every POLL_MS after that, as before.
+ */
+export const pollPauseMs = (asked: number): number => Math.min(POLL_MS, FIRST_POLL_MS * 2 ** asked);
 /**
  * The mark of how an index.json is written, beside its schema. Returns are kept on disk (the history of earlier device runs) and a later
  * download reuses them; a directory whose index lacks this mark or holds another was written by an earlier version of this tool, whose rows
@@ -109,6 +116,8 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
     let pollIntervalSeconds: number | undefined = pendingRetryAfterMs !== null ? Math.ceil(pendingRetryAfterMs / 1000) : undefined;
     if (wait) {
       let zeroRetryAfterCount = 0;
+      // the reads so far that the Hub named no interval for
+      let unhinted = 0;
       let pollAttempts = 1;
       let lastPollFailure: { reason: string; status?: number; code?: string } | null = null;
       const inProgressMeta = (elapsedMs: number) => ({
@@ -160,7 +169,9 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
           }
         } else {
           zeroRetryAfterCount = 0;
-          nextPause = Math.min(POLL_MS, remainingWait);
+          // a run that shows no job is given up at its own limit, so the pause ends there
+          const untilGivenUp = jobs.length ? remainingWait : Math.min(UNDISPATCHED_MS, wait * 1000) - (now - started);
+          nextPause = Math.min(pollPauseMs(unhinted++), remainingWait, untilGivenUp);
         }
         await timing.pause(nextPause);
         pendingRetryAfterMs = null;

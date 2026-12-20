@@ -54,6 +54,9 @@ const REFUSALS_MAX = 2, ANALYSIS_TRIES = 2, GRAPH_STEPS_MAX = 256, RECOMPOSE_DIR
 const WORD = { invalid: '参数无效', missing: '不存在', denied: '无权限', occupied: '已被占用', unavailable: '暂时不可用' }
 const CATEGORY_PREFIX = /^(参数无效|无权限|不存在|已被占用|暂时不可用)：/u
 const RETRY_NOTE = 'Automatic retry: see the last failure reason before stopping in the task file.'
+// For Circle's display: the subagents sent so far by stage, the total last said for each stage, and a subagent's name with its case's mind-map id.
+const SENT = { 重组: 0, 编写: 0, 审计: 0, 失败分析: 0 }, SAID = {}
+const shown = (label, autoid) => (autoid ? label + ' · ' + autoid : label)
 const HAND_BACK = 'Hand the conclusion back as structured output: judged, cause, remedy and evidence are required. judged, cause and remedy are sentences in Chinese for the user\'s report, written with the canonical terms (通过/未通过/没有得出结论, 测试环境, 测试用例, 测试执行, 执行器) and curved quotes “”; judged says that it is the model\'s judgment and not confirmed, as in （模型的判断，未经确认）. Leave out of them internal IDs (run_*, usr_*, exe_*), references (tree:..., src:..., rec:...), file paths and names (delivery.md, log.txt, index.json), digests, excerpt ids, JSON field names (defect_candidate, author_conflict) and English enum words (hypothesis, fail, inconc). evidence names lines of an excerpt of the task file (or of one device output file it lists); do not copy the text. Give defect_candidate or author_conflict only when the task file allows it, and attribution only as one of the listed codes, left out when unsure.'
 const again = '再启动 compile-flow（参数不变），它从状态接着做'
 const DELIVERY_NEXT = '逐条补齐后' + again + '；交付会写入新的目录，已写出的这个目录不代表收尾完成，测试环境的预订也还没有释放'
@@ -219,10 +222,26 @@ async function runStateGraph({ initialNode, state, nodes, edges, onTransition, m
 async function writeLoop(judge) {
   phase('编写')
   const stateArg = '--state ' + q(ctx.state), run = (words, label) => pipeline(words, label, judge), running = new Map()
+  // What Circle shows of the loop. A subagent's name is its stage and the case's number, then the mind map's id of the case. A stage's
+  // total is the subagents sent for it so far and the cases that have not reached it: said again only when it changes, and since saying
+  // it enters that stage, the loop goes back to its own.
+  const totals = (step) => {
+    if (!step.pending) return
+    let last
+    for (const [title, more] of [['重组', step.pending.recompose], ['审计', step.pending.audit], ['编写', step.pending.write]]) {
+      const total = SENT[title] + more
+      if (SAID[title] !== total) { SAID[title] = total; phase(title, { total }); last = title }
+    }
+    if (last !== undefined && last !== '编写') phase('编写')
+  }
   // A call Circle refuses to make (it has no subagent of that type) is not a service fault: asking again cannot help, so the
   // loop ends at once and says which skill brings the subagent. A subagent that ran and gave nothing is asked again.
-  const launch = (action) => running.set(action.label, agent(action.description, { agentType: action.subagent_type, label: action.label, phase: action.label.split(' ')[0] }).then((v) => ({ action, byItself: v !== null && v !== undefined }), (error) => ({ action, byItself: false, refused: saidBy(error) })))
-  const start = (step) => { for (const action of step.actions ?? []) if (!running.has(action.label)) launch(action); return step }
+  const launch = (action) => {
+    const stage = action.label.split(' ')[0]
+    if (stage in SENT) SENT[stage] += 1
+    return running.set(action.label, agent(action.description, { agentType: action.subagent_type, label: shown(action.label, action.autoid), phase: stage }).then((v) => ({ action, byItself: v !== null && v !== undefined }), (error) => ({ action, byItself: false, refused: saidBy(error) })))
+  }
+  const start = (step) => { for (const action of step.actions ?? []) if (!running.has(action.label)) launch(action); totals(step); return step }
   let step = start(await run('resume ' + stateArg, 'resume')), broken = 0, interrupted, unmade
   // A subagent that did not run while others are running waits here: the loop goes on with the others and sends it again when one of them has ended by itself.
   // The loop used to stand still for each of them, up to five minutes, with the work the others had finished unhandled (a real compile: 34 of its first 56 minutes).
@@ -380,6 +399,8 @@ async function analyze(g, s, rows) {
       if (made.code !== EX.OK || firstLine(made.output) === '') throw toolStop(made, 'task-brief.ts', again)
       tasks.push({ row: r, prompt: made.output.trim() })
     }
+    SENT.失败分析 += tasks.length
+    phase('失败分析', { total: SENT.失败分析 })
     // A conclusion is noted as soon as its subagent hands it back, one note at a time: a launch that ends before the others have answered keeps what was noted, and the
     // next one analyses the rest. On 2026-12-15 one subagent of 122 ended without its conclusion, the launch ended, and the next one analysed all 122 again.
     // No more analyses at a time than the pipeline has subagents at work at a time (the position names the number), as the writers are and as the
@@ -390,7 +411,7 @@ async function analyze(g, s, rows) {
       const earlier = told.get(r.index)
       let answer
       // a call the client fails (the subagent ended without its conclusion) is that case's own: the next attempt asks it again with a brief of its own
-      try { answer = await agent(prompt + '\n\n' + HAND_BACK + (earlier === undefined ? '' : '\nYour previous conclusion was not accepted: ' + earlier + '. Fix it and hand back again.'), { agentType: 'failure-attribution:failure-attributor', label: '失败分析 ' + r.k, phase: '失败分析', schema: analysisSchema(s.attribution_codes) }) } catch (error) { unmade ??= { label: '失败分析 ' + r.k, refused: saidBy(error) }; told.delete(r.index); return }
+      try { answer = await agent(prompt + '\n\n' + HAND_BACK + (earlier === undefined ? '' : '\nYour previous conclusion was not accepted: ' + earlier + '. Fix it and hand back again.'), { agentType: 'failure-attribution:failure-attributor', label: shown('失败分析 ' + r.k, r.autoid), phase: '失败分析', schema: analysisSchema(s.attribution_codes) }) } catch (error) { unmade ??= { label: '失败分析 ' + r.k, refused: saidBy(error) }; told.delete(r.index); return }
       answered += 1
       if (answer === null || typeof answer !== 'object') { told.set(r.index, 'No structured conclusion object was returned'); return }
       noting = noting.then(async () => {
