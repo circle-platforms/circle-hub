@@ -24,3 +24,21 @@ export const isHostSession = (name: string, hosts: ReadonlySet<string>): boolean
 export function sessionRejections(sessions: ReadonlyArray<{ name: string; text: string }>, hosts: ReadonlySet<string>): Array<SyntaxRejection & { session: string }> {
   return sessions.flatMap(({ name, text }) => (isHostSession(name, hosts) ? [] : syntaxRejections(text).map((rejection) => ({ session: name, ...rejection }))));
 }
+
+/** A known session rejection, or no rejection when all the named sessions were read. With an incomplete set the old evidence check remains. */
+export function sessionSyntaxRejected(sessions: ReadonlyArray<{ name: string; text: string | null }>, hosts: ReadonlySet<string>): boolean | undefined {
+  const read = sessions.filter((one): one is { name: string; text: string } => one.text !== null);
+  if (sessionRejections(read, hosts).length) return true;
+  return read.length > 0 && read.length === sessions.length ? false : undefined;
+}
+
+/** The same classification recorded in download-returns' row. A missing session file or a preexisting row without the field keeps the old evidence check. */
+export function recordedSessionSyntaxRejected(row: Record<string, unknown>, textsRead: number): boolean | undefined {
+  if (!Array.isArray(row.syntax_rejected)) return undefined;
+  if (row.syntax_rejected.length) return true;
+  if (!isRecord(row.sessions)) return undefined;
+  const sessions = Object.values(row.sessions);
+  if (!sessions.length || sessions.some((file) => typeof file !== 'string' || !file)) return undefined;
+  const log = typeof row.log === 'string' && !!row.log ? 1 : 0;
+  return textsRead === sessions.length + log ? false : undefined;
+}

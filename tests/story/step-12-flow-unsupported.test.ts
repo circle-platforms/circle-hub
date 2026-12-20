@@ -16,11 +16,16 @@ const skip = COMPILE_SKIP;
 
 test('S12 整条流程：规格书写明不支持的用例照常写好、测试执行一次，设备输出一致后下一轮不再返工，交付报告写明这个事实和设备原话', { skip, timeout: 1_500_000 }, async () => {
   const count = 4, ids = autoids(count);
+  // The December 20 rehearsal included a Python traceback in a host session. Its caret must not override the device's refusal.
+  bed.gateway.behaviour.sessions = new Map([[ids[1], { 'client0.txt': 'client0# python3 probe.py\n  File "probe.py", line 1\n    misspelled source\n    ^\nSyntaxError: invalid syntax' }]]);
   const ran = await runCompileFlow(bed, { cases: standardCases(ids), unsupported: [{ batch: 1, at: 1 }] });
   const failedCommands = ran.commands.filter((one) => one.code !== 0);
   assert.deepEqual([ran.result.status, failedCommands], ['done', []], '一次启动走到交付，没有一条命令失败：' + JSON.stringify([ran.result.reason ?? ran.result, failedCommands]).slice(0, 2000));
   const state = json(join(ran.folder, 'pipeline.json')), stopped = ran.failed[0]!;
   assert.deepEqual(ran.failed, [ids[1]], '设备只拒绝了规格书写明不支持的那一条');
+  const returned = json(join(ran.folder, 'returns-1', 'index.json')).jobs.at(-1).rows.find((one: any) => one.item === stopped);
+  assert.equal(typeof returned.sessions['client0.txt'], 'string');
+  assert.deepEqual(returned.syntax_rejected, []);
 
   // written once, executed once, analysed once; no second round for it, the rest are verified together
   const written = ran.agents.filter((label) => label.startsWith('编写 ')), analysed = ran.agents.filter((label) => label.startsWith('失败分析 '));

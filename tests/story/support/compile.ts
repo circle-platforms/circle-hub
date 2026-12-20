@@ -162,6 +162,8 @@ export interface Behaviour {
   verdict: Map<string, 'good' | 'bad'>;
   /** The device output a case leaves in its log (default one line of its own), by autoid. */
   log: Map<string, string>;
+  /** Extra named sessions the executor returns for a case, by autoid. */
+  sessions?: Map<string, Record<string, string>>;
   /** The answer to a submission is lost: the request is run, the receipt never arrives. */
   loseReceipt: boolean;
   /** Seats (index in the inventory) whose device cannot be logged in to: their reads are refused. */
@@ -251,7 +253,7 @@ function playGateway(): Played {
             outcome: verdict,
             log: text + '\n' + CLOSING + id,
             stale: false,
-            ...(verdict === 'bad' ? { sessions: { 'dut0.txt': 'device session of ' + id + ': ' + text } } : {}),
+            ...(verdict === 'bad' ? { sessions: { 'dut0.txt': 'device session of ' + id + ': ' + text, ...b.sessions?.get(id) } } : {}),
           };
         });
         // The result names the request it answers; the workbook that was sent is not sent back.

@@ -10,6 +10,7 @@ import { answerLine } from '../functions/answer.ts';
 import { authoredWords, citedStatements, planOriginal } from '../functions/rework-conflicts.ts';
 import { checkReturnsFormat } from '../functions/returns-format.ts';
 import { generateWorkbookSet, GENERATOR } from '../functions/generate.ts';
+import { hostDevices, sessionSyntaxRejected } from '../functions/session-rejections.ts';
 import { volumeOrder, type MovedCase } from '../functions/channels.ts';
 import { deliveryEvidence, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, deviceOutputs, JUDGE_LINES, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, planDisclosuresOf, rewriteCounts, neverReachedBed, parseSuccessors, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, WRITTEN_REPORT_FILES, keptInputBytes, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type ConflictGround, type Dispatch, type JobRow, type MissingFact, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
 import { DELIVERY_PREFIX, NOTES_DIRECTORY, deliveredRoundDirectories, roundReturns, roundRows, rowsOfRound, type CaseView, type StateView } from '../functions/round-position.ts';
@@ -622,13 +623,26 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       try { const bytes = await getRetrying(`${origin}/run-export/${last.run}/sources/${found[1]}`, bearer, sourceRetry); if (sha256(bytes) !== found[1]) failCall('temporarily_unavailable', '设备输出与保存的原件不一致', '请维护者恢复与原摘要一致的设备输出原件后重试'); logs[outcome.autoid] = { reference: last.log!, job: last.job, text: new TextDecoder('utf-8').decode(bytes) }; }
       catch (error) { if (error instanceof CallFailure) throw error; logs[outcome.autoid] = { reference: last.log!, job: last.job, text: null, withheld: error instanceof HubReplyError && error.status === 403 ? '没有读取这份设备输出的权限' : '没有取得已核验的设备输出原件，缺少来源读取结果' }; }
     }
-    const deviceTexts: Record<string, string[]> = {};
+    const deviceTexts: Record<string, string[]> = {}, syntaxRejected = new Map<string, boolean>();
     for (const outcome of assembly.cases.filter((c) => c.status !== 'accepted')) {
       const last = outcome.history.at(-1); if (!last) continue;
       const texts: string[] = []; const logText = logs[outcome.autoid]?.text; if (logText) texts.push(logText);
-      for (const reference of Object.values(last.sessions ?? {})) {
+      const sessions: Array<{ name: string; text: string | null }> = [];
+      for (const [name, reference] of Object.entries(last.sessions ?? {})) {
+        const session = { name, text: null as string | null };
+        sessions.push(session);
         const found = /^src:([0-9a-f]{64})$/.exec(reference); if (!found) continue;
-        try { const bytes = await getRetrying(`${origin}/run-export/${last.run}/sources/${found[1]}`, bearer, sourceRetry); if (sha256(bytes) !== found[1]) failCall('temporarily_unavailable', '设备会话原件的字节与摘要不一致', '请维护者恢复与原摘要一致的字节后重试'); texts.push(new TextDecoder('utf-8').decode(bytes)); } catch (error) { if (error instanceof CallFailure) throw error; }
+        try {
+          const bytes = await getRetrying(`${origin}/run-export/${last.run}/sources/${found[1]}`, bearer, sourceRetry);
+          if (sha256(bytes) !== found[1]) failCall('temporarily_unavailable', '设备会话原件的字节与摘要不一致', '请维护者恢复与原摘要一致的字节后重试');
+          session.text = new TextDecoder('utf-8').decode(bytes); texts.push(session.text);
+        } catch (error) { if (error instanceof CallFailure) throw error; }
+      }
+      const planRun = dispatches[last.ordinal - 1]?.plan_run;
+      const profile = planRun === undefined ? undefined : plans.get(planRun)?.originals.profile;
+      if (profile) {
+        const rejected = sessionSyntaxRejected(sessions, hostDevices(profile));
+        if (rejected !== undefined) syntaxRejected.set(outcome.autoid, rejected);
       }
       deviceTexts[outcome.autoid] = texts;
     }
@@ -649,7 +663,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       const record = recompositionRecordOf(item, lateOf.get(planRun));
       if (record !== undefined) recompositions.set(outcome.autoid, record);
     }
-    const closed = closeFailed(assembly.cases, notes, rounds, authored, deviceTexts, conflictGround, recompositions);
+    const closed = closeFailed(assembly.cases, notes, rounds, authored, deviceTexts, conflictGround, recompositions, syntaxRejected);
     const facts: Record<string, MissingFact> = {};
     const unrun = closed.cases.filter((c) => c.status !== 'accepted').map((c) => c.autoid);
     const bases = new Map<string, NonNullable<ReturnType<typeof caseBasisOf>>>();

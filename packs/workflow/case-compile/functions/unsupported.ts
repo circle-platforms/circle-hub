@@ -40,13 +40,15 @@ export interface UnsupportedCase {
   note: CaseNote | undefined;
   /** The log and the sessions of the case in that round's returns. */
   deviceTexts: readonly string[];
+  /** The device-session syntax classification when available (download-returns or the Hub's named sessions). Older records use the evidence text. */
+  syntaxRejected?: boolean;
 }
 
 /** Whether the device confirmed what the specification says of the case: the case stops, with its fact kept. */
 export function confirmedUnsupported(input: UnsupportedCase): boolean {
   const { note } = input;
   if (!markedUnsupported(input.record) || !input.ran || input.verdict !== 'fail') return false;
-  if (input.deviceTexts.some((text) => syntaxRejections(text).length > 0)) return false;
+  if (input.syntaxRejected ?? input.deviceTexts.some((text) => syntaxRejections(text).length > 0)) return false;
   if (note === undefined || note.absent === true || note.attribution !== 'target_side' || note.defect_candidate !== undefined || note.author_conflict !== undefined) return false;
   return typeof note.evidence === 'string' && note.evidence !== '' && input.deviceTexts.some((text) => deviceQuoteMatches(text, note.evidence!));
 }
