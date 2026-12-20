@@ -56,8 +56,7 @@ test('readNotes, evidenceProblems, authorConflictProblems, and lockedStatements 
   ].join('\n') + '\n');
   const found = lockedStatements(batch, 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', new Set([ENTRY]));
   assert.equal(found.statements.get(ENTRY), '名称禁止冒号字符');
-  assert.deepEqual(authorConflictProblems('c1', { author: '配置含冒号名称', manual: '名称禁止冒号字符', reference: ENTRY }, { authored: { c1: ['配置含冒号名称'] }, statements: found.statements }, []), []);
-  assert.equal(authorConflictProblems('c1', { author: '配置含冒号名称', manual: '名称禁止冒号字符', reference: ENTRY }, { authored: { c1: ['配置含冒号名称'] }, statements: found.statements }, [TYPED_AT_WRONG_PROMPT]).length, 1);
+  assert.deepEqual(authorConflictProblems('c1', { author: '配置含冒号名称', manual: '名称禁止冒号字符', reference: ENTRY }, { authored: { c1: ['配置含冒号名称'] }, statements: found.statements }), []);
 
   for (const [attr, entry] of Object.entries(CONTRACT_IEEE1044)) {
     const k = attr as keyof typeof ATTRIBUTION_TO_IEEE1044;

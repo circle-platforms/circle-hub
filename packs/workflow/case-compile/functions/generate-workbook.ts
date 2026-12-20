@@ -17,7 +17,7 @@ import { parseManifest } from './manifest.ts';
 import { parseProfile } from './profile.ts';
 import { readSlots } from './slots.ts';
 import { generateWorkbookSet, GENERATOR, type GenerationInput } from './generate.ts';
-import { CONFLICT_FIX, conflictText, movedText, volumeOrder, volumeProblems, type MovedCase } from './channels.ts';
+import { movedText, volumeOrder, type MovedCase } from './channels.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { readSubmittedFileBytes, parseSubmittedJson } from './hub-retry.ts';
 import { readRunFileBytes } from './fetch-run.ts';
@@ -145,8 +145,6 @@ export async function generateWorkbookFile(input: {
   };
   const [runBytes, result, submission, contract, profile, inventory] = await Promise.all([readRunFileBytes(runPath, 'run'), readRunFileBytes(input.resultPath, 'result'), readRunFileBytes(input.submissionPath, 'submission'), sourceBytes('contract'), sourceBytes('profile'), sourceBytes('inventory')]);
   const recipes = satisfiedRecipes({ run: parseSubmittedJson('run', runPath, runBytes, '重新检查后生成工作簿'), result: parseSubmittedJson('result', input.resultPath, result, '重新检查后生成工作簿'), submission: parseSubmittedJson('submission', input.submissionPath, submission, '重新检查后生成工作簿'), contract, profile, inventory });
-  const forbidden = volumeProblems(recipes);
-  if (forbidden.length) throw new CallFailure('invalid_parameters', `${forbidden.map(conflictText).join('；')}。未生成自动化用例 Excel。${CONFLICT_FIX}`, "请根据本次验证中的条目、要求和错误位置修正计划，再重新验证和生成工作簿");
   const bytes = generateWorkbookSet(recipes);
   await writeFile(input.outPath, bytes, { flag: 'wx', mode: 0o600 });
   const moved = volumeOrder(recipes).moved, titles = new Map(recipes.map((recipe) => [recipe.fields.autoid, recipe.fields.title] as const));

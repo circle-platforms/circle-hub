@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs';
 import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { culprits, executionRefusals, failed, failureLine, parseRunJobs, ranJob, settledDispatch, neverReachedBed, syntaxRejections, unexecutedRows, unjudged, workbookAbort, type ExecutionRefusal, type ReachRow, type RowAudit, type SyntaxRejection } from '../functions/delivery.ts';
+import { culprits, executionRefusals, failed, failureLine, parseRunJobs, ranJob, settledDispatch, neverReachedBed, unexecutedRows, unjudged, workbookAbort, type ExecutionRefusal, type ReachRow, type RowAudit, type SyntaxRejection } from '../functions/delivery.ts';
 import { HubReplyError, RUN_ID, sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import {
   DEFAULT_TIMING,
@@ -25,6 +25,7 @@ import { CallFailure, failCall, isRecord, parseCliOptions } from '../functions/t
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
 import { fetchRunInputs } from '../functions/fetch-run.ts';
 import { contractFailureMarkers, passReviewInputs } from '../functions/generate-workbook.ts';
+import { hostDevices, sessionRejections } from '../functions/session-rejections.ts';
 
 function roundStatus(round: { unsent: number; ended: boolean; rows: readonly Record<string, unknown>[] }): string | null {
   if (!round.rows.length) return round.unsent ? `有 ${round.unsent} 个测试执行作业没有发到设备，不算一轮测试执行，也不返工：按 missing_facts 的原因和下一步处理` : null;
@@ -38,6 +39,7 @@ function roundStatus(round: { unsent: number; ended: boolean; rows: readonly Rec
 
 const SOURCE = /^src:([0-9a-f]{64})$/;
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/;
+const NO_HOSTS: ReadonlySet<string> = new Set();
 const json = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + '\n');
 const OPTIONS: Record<string, boolean> = { hub: true, run: true, out: true, wait: false };
 export const WAIT_MAX_SECONDS = 86_400, POLL_MS = 20_000, FIRST_POLL_MS = 1_000, UNDISPATCHED_MS = 300_000;
@@ -226,11 +228,14 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
     type PlanReview = ReturnType<typeof passReviewInputs> | { markers: string[]; assertions: null; recipesFact: string; blocks: Set<string> };
     const reviews = new Map<string, PlanReview | string>();
     const titles = new Map<string, Map<string, string>>();
+    // The host shells the plan run's frozen profile registers: their sessions are not read for the commands a device refused with a caret.
+    const hostsOf = new Map<string, ReadonlySet<string>>();
     const reviewOf = async (planRun: string): Promise<PlanReview | string> => {
       if (!reviews.has(planRun)) {
         let plan: Awaited<ReturnType<typeof fetchRunInputs>> | undefined;
         try {
           plan = await fetchRunInputs(origin, bearer, planRun, readRetry);
+          hostsOf.set(planRun, hostDevices(plan.originals.profile));
           titles.set(planRun, new Map((Array.isArray(plan.run.items) ? plan.run.items : []).flatMap((item) => isRecord(item) && isRecord(item.fields) && typeof item.fields.autoid === 'string' && typeof item.fields.title === 'string' ? [[item.fields.autoid, item.fields.title] as const] : [])));
           reviews.set(planRun, passReviewInputs({ run: plan.run, result: plan.result, submission: plan.submission, contract: plan.originals.contract, profile: plan.originals.profile, inventory: plan.originals.inventory }));
         }
@@ -286,11 +291,12 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
           const file = SAFE_NAME.test(name) && name !== 'log.txt' ? name : `session-${k + 1}.txt`;
           sessions[name] = await piece(reference, join(folder, 'cases', row.item, file));
         }
-        const rejected: Array<SyntaxRejection & { session: string }> = [];
+        const read: Array<{ name: string; text: string }> = [];
         for (const [name, file] of Object.entries(sessions)) {
           const bytes = file === null ? undefined : outputs.find((output) => output.name === file)?.bytes;
-          if (bytes) for (const rejection of syntaxRejections(new TextDecoder().decode(bytes))) rejected.push({ session: name, ...rejection });
+          if (bytes) read.push({ name, text: new TextDecoder().decode(bytes) });
         }
+        const rejected: Array<SyntaxRejection & { session: string }> = sessionRejections(read, hostsOf.get(job.plan_run) ?? NO_HOSTS);
         refused += rejected.length;
         const markers = review && typeof review !== 'string' ? review.markers : null;
         const failed: Array<ExecutionRefusal & { session: string }> = [];

@@ -1179,7 +1179,8 @@ fall through to a guessed prefix inverse. Ordinary declared prefix rules remain 
 
 `command_policy` can also declare where commands leave state that the runner's per-case cleanup does not remove, and which
 command sets the product documentation forbids on one volume together. Both are exact prefixes of the locked command tree,
-matched by whole path segments against the commands the tree parsed from a plan; nothing is read from command text.
+matched by whole path segments against the commands the tree parsed from a plan; nothing is read from command text. Only the
+channels are read (see below).
 
 ```json
 "persistence_channels": [
@@ -1192,12 +1193,17 @@ matched by whole path segments against the commands the tree parsed from a plan;
 ```
 
 A case with a command of any channel runs after the other cases of its volume (they keep their order), and the workbook, the
-run's support and the delivery report say which cases were placed last. A volume with a command of side A and a command of side
-B, in one case or two, is refused, naming the cases, the commands and the `source`. `with_parameter` (zero-based position of a
+run's support and the delivery report say which cases were placed last. `with_parameter` (zero-based position of a
 signature's parameter) counts a command only when that optional parameter was written, for a command that writes the peer only
 when it is given a peer. The declaration is product data: this repository's `product.json` declares none, because the commands
 that write state are the real product's and are kept in its data outside the repository (the reading is in the skill
 `command-tools`, the use in case-compile's `functions/channels.ts`).
+
+`forbidden_combinations` is a record and nothing reads it (the owner's answer of 2026-12-20: the check had never caught a
+problem in a real compile, so it was deleted): a volume with a command of side A and a command of side B, in one case or two, is
+accepted like any other. Until then the plan check, the verification run and the client generator refused it. The member stays
+in the contract because product packs published before the answer may declare it and the policies frozen with their knowledge
+roots carry it.
 
 ### Credential parameters
 

@@ -18,7 +18,7 @@ import { runtimeMethod, type RuntimeContract } from './runtime-contract.ts';
 import { bindArguments, hasSingleLineValue } from './binding.ts';
 import { encodeG, type GOptions } from './generated/skills/runner-workbook/workbook-writer/g-syntax.ts';
 import { PATH_SEPARATOR, WorkbookCellError, describedRun as formatDescribedRun, pathCell, renderWorkbookXlsx, stepDescription, type WorkbookCaseRowsInput, type WorkbookStepRow } from './generated/skills/runner-workbook/workbook-writer/workbook-rows.ts';
-import { volumeProblems, volumeOrder } from './channels.ts';
+import { volumeOrder } from './channels.ts';
 export const GENERATOR = FORMAT.generator;
 export { PATH_SEPARATOR, pathCell, stepDescription };
 export const describedRun = (planRun: string, build: string): string => formatDescribedRun(GENERATOR, planRun, build);
@@ -40,8 +40,8 @@ export function recipeDigest(recipes: unknown[]): string {
   return createHash('sha256').update(canonicalJson(recipes.length === 1 ? recipes[0] : { cases: recipes }), 'utf8').digest('hex');
 }
 /** Keep one author's multi-part case together. Distinct identity sets need separate workbooks. */
-export function executionVolumes(inputs: GenerationInput[], splitConflicts = true): GenerationInput[][] {
-  const groups = new Map<string, GenerationInput[][]>();
+export function executionVolumes(inputs: GenerationInput[]): GenerationInput[][] {
+  const groups = new Map<string, GenerationInput[]>();
   const volumes: GenerationInput[][] = [];
   for (const input of inputs) {
     const scope = input.fields.execution_context;
@@ -58,12 +58,10 @@ export function executionVolumes(inputs: GenerationInput[], splitConflicts = tru
     }).filter(Boolean) ?? [];
     const key = canonicalJson([input.build, input.contract.pinned.identity, input.profile,
       [...new Set(identities)].sort(), [...new Set(resources)].sort()]);
-    const buckets = groups.get(key) ?? [];
-    let group = buckets.find(rows => !splitConflicts || !volumeProblems([...rows,input]).length);
+    let group = groups.get(key);
     if (!group) {
       group = [];
-      buckets.push(group);
-      groups.set(key, buckets);
+      groups.set(key, group);
       volumes.push(group);
     }
     group.push(input);
@@ -78,7 +76,7 @@ export function generateWorkbookSet(given: GenerationInput[], options: { merged?
   const first = inputs[0]; const { contract, profile } = first; const many = inputs.length > 1;
   const at = (k: number, pointer: string) => many ? `/cases/${given.indexOf(inputs[k])}${pointer}` : pointer;
   for (const [k, input] of inputs.entries()) if (input.contract.pinned.identity !== contract.pinned.identity || input.contract.runtimeVersion !== contract.runtimeVersion || canonicalJson(input.profile) !== canonicalJson(profile) || (!options.merged && input.plan_run !== first.plan_run) || input.build !== first.build || input.generator !== first.generator) reject(at(k, '/context'), '同一份工作簿的用例必须共用同一执行器规则、配置、计划运行、构建和生成器');
-  if (executionVolumes(given,false).length !== 1) reject('/context', '同一份工作簿的执行身份或资源要求不一致');
+  if (executionVolumes(given).length !== 1) reject('/context', '同一份工作簿的执行身份或资源要求不一致');
   if (new Set(inputs.map((input) => input.fields.autoid)).size !== inputs.length) reject('/cases', '同一份工作簿里的 autoid 重复');
   if (first.generator !== undefined && first.generator !== GENERATOR) reject('/generator', '生成器版本与当前包版本不符');
   const planRuns = [...new Set(inputs.map((input) => input.plan_run))];

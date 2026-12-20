@@ -10,7 +10,7 @@ import {
   authorConflictProblems as authorConflictProblemsBase, deviceOutputs as deviceOutputsBase,
   evidenceProblems, executionRefusals, failureLine, LEADING_PROMPT,
   lockedStatements as lockedStatementsBase, LOG_STAMP, longNames, MAX_ROUNDS, ranJob, ranRows,
-  deviceQuoteMatches, readNotes as readNotesBase, runnerAbort, syntaxRejectionBlockMessage, syntaxRejections,
+  deviceQuoteMatches, readNotes as readNotesBase, runnerAbort, syntaxRejections,
   type AuthorConflict, type CaseNote, type ConflictGround, type DefectCandidate, type ExecutionRefusal,
   type Ieee1044AnomalyCode, type LongName, type Notes, type RowAudit, type RunnerAbort, type SyntaxRejection,
 } from './generated/skills/failure-attribution/attribution/index.ts';
@@ -40,8 +40,8 @@ export const readNotesForModel = (value: unknown, undelivered: string[]): Notes 
 export const lockedStatements = (bytes: Uint8Array, run: string, wanted: ReadonlySet<string>): { root: string; statements: Map<string, string> } =>
   rethrowAttr(() => lockedStatementsBase(bytes, run, wanted, '本次脚本编写'));
 
-export const authorConflictProblems = (autoid: string, conflict: AuthorConflict, ground: ConflictGround | undefined, deviceTexts: readonly string[], maxRounds = MAX_ROUNDS): string[] =>
-  authorConflictProblemsBase(autoid, conflict, ground, deviceTexts, maxRounds, { sourceHint: '用例重组或脚本编写时的测试用例', manualHint: '脚本编写时使用的手册和命令树' });
+export const authorConflictProblems = (autoid: string, conflict: AuthorConflict, ground: ConflictGround | undefined): string[] =>
+  authorConflictProblemsBase(autoid, conflict, ground, { sourceHint: '用例重组或脚本编写时的测试用例', manualHint: '脚本编写时使用的手册和命令树' });
 
 export const STATUS = { accepted: '交付', failed: '测试执行未通过', unsettled: labelOf('verdict', 'inconc'), unrun: '未执行测试' } as const;
 export type Status = keyof typeof STATUS;
@@ -281,7 +281,7 @@ export function closeFailed(cases: CaseOutcome[], notes: Notes, rounds: Record<s
     const evaluate = (): CaseOutcome => {
       const conflict = notes.cases[outcome.autoid]?.author_conflict;
       if (conflict && (outcome.status === 'failed' || outcome.status === 'unsettled')) {
-        const wrong = authorConflictProblems(outcome.autoid, conflict, ground, deviceTexts[outcome.autoid] ?? []);
+        const wrong = authorConflictProblems(outcome.autoid, conflict, ground);
         if (wrong.length) { problems.push(...wrong); return outcome; }
         return { ...outcome, ...(rounds[outcome.autoid] === undefined ? {} : { rounds: rounds[outcome.autoid] }), closing: 'author_conflict' as const, conflict };
       }
@@ -293,8 +293,6 @@ export function closeFailed(cases: CaseOutcome[], notes: Notes, rounds: Record<s
       const used = rounds[outcome.autoid] ?? 0;
       const candidate = notes.cases[outcome.autoid]?.defect_candidate;
       if (candidate) {
-        const refused = syntaxRejectionBlockMessage(outcome.autoid, deviceTexts[outcome.autoid] ?? [], '设备的问题', '声明与设备行为冲突', MAX_ROUNDS);
-        if (refused) { problems.push(refused); return outcome; }
         const wrong: string[] = [];
         if (!(authored[outcome.autoid] ?? []).some((text) => plain(text).includes(plain(candidate.expected)))) wrong.push('预期结果引文与测试用例原句不一致');
         if (!(deviceTexts[outcome.autoid] ?? []).some((text) => deviceQuoteMatches(text, candidate.actual))) wrong.push('设备输出引文与最近一次测试执行记录不一致');
@@ -324,7 +322,7 @@ export function closeUnrun(cases: CaseOutcome[], facts: Record<string, MissingFa
     if (fact) return { ...outcome, closing: fact.kind === 'data_gap' ? 'missing_fact' : 'authoring_failure', missing: fact };
     const conflict = notes?.cases[outcome.autoid]?.author_conflict;
     if (conflict) {
-      const wrong = authorConflictProblems(outcome.autoid, conflict, ground, []);
+      const wrong = authorConflictProblems(outcome.autoid, conflict, ground);
       return wrong.length ? { ...outcome, pending: wrong } : { ...outcome, closing: 'author_conflict', conflict };
     }
     const unexecuted = outcome.not_executed?.at(-1);
@@ -511,6 +509,11 @@ export interface ReportInput {
   unmet?: Record<string, string[]>;
   clarificationBatch?: ClarificationBatch;
   repeats?: Repeats;
+  /**
+   * The lines of the head that say how case.xlsx was made when it is put together from several executed workbooks (the final step of a compile cut into
+   * scopes, compositionLines of scope-delivery.ts). They stand in place of the line of a workbook that ran as a whole, which would be untrue of the merged file.
+   */
+  composedHead?: string[];
 }
 const title = (input: ReportInput, autoid: string) => input.originals[autoid]?.title || '标题未知';
 export function closingCounts(cases: CaseOutcome[]): string {
@@ -623,7 +626,7 @@ function head(input: ReportInput): string[] {
     ...(input.scope ? [`本次范围：${input.scope.words}`] : []),
     ...(input.judge ? [JUDGE_LINES[input.judge]] : []),
     ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
-    pass && input.files.pass ? (passRuns && passRuns.length > 1 ? `共 ${passCount} 条测试用例。交付的 ${passRuns.length} 份工作簿逐份与测试执行的文件摘要一致。` : `自动化用例 Excel case.xlsx：${passCount} 条测试用例，这份 Excel 已测试执行，全部通过。`) : '没有测试执行通过的自动化用例 Excel。',
+    ...(pass && input.files.pass ? input.composedHead ?? [passRuns && passRuns.length > 1 ? `共 ${passCount} 条测试用例。交付的 ${passRuns.length} 份工作簿逐份与测试执行的文件摘要一致。` : `自动化用例 Excel case.xlsx：${passCount} 条测试用例，这份 Excel 已测试执行，全部通过。`] : ['没有测试执行通过的自动化用例 Excel。']),
     unsuccessful && input.files.unsuccessful ? `自动化用例 Excel unsuccessful_cases.xlsx：${unsuccessful.items.length} 条未通过或没有得出结论的测试用例，各用最后一次写好的自动化用例；这些写法是否执行过见逐条记录，这份 Excel 未经测试执行。` : '没有其他自动化用例 Excel。',
   ];
   if (input.build) lines.push(`构建 ${input.build}。`);
@@ -689,12 +692,18 @@ export function closingHints(cases: CaseOutcome[], notes: Notes, unsent: readonl
     // environment booked until somebody corrected a quotation). The case is not closed by that claim, and the report shows the claim as the
     // model's, not verified, which it did already.
     if (outcome.evidence_unverified) hints.push({ autoid: outcome.autoid, missing: '设备引文未通过逐字检查', next_action: '只选最近一次到过设备的一个文件，连续复制一段原句，不拼接不同文件', legal_form: JSON.stringify({ evidence: '<同一个设备文件内连续的一段原句>' }) });
-    if (note && (!reportableProse(note.judged) || !reportableProse(note.remedy))) hints.push({ autoid: outcome.autoid, missing: '用户说明含内部引用', next_action: 'judged/remedy 改写为人能阅读的解释；运行号、来源引用和文件路径留在机器资料中', legal_form: JSON.stringify({ judged: '说明现象、判断及其限制', remedy: '说明由谁补齐什么' }) });
     return hints;
   });
 }
 
-export const REPORT_FILES = { report: 'delivery_report.md', unsuccessful: 'unsuccessful_cases.md', summary: 'delivery.json', junit: 'junit.xml' } as const;
+export const REPORT_FILES = { report: 'delivery_report.md', unsuccessful: 'unsuccessful_cases.md', summary: 'delivery.json', junit: 'junit.xml', input: 'delivery-input.json' } as const;
+/**
+ * The report files every delivery writes. delivery-input.json, the report input the delivery was made from, is written only when the delivery is asked to keep it
+ * (assemble-delivery.ts --keep-input yes): the final step of a compile cut into scopes reads it, and no other delivery has a use for it.
+ */
+export const WRITTEN_REPORT_FILES = [REPORT_FILES.report, REPORT_FILES.unsuccessful, REPORT_FILES.summary, REPORT_FILES.junit] as const;
+/** The bytes of delivery-input.json: the report input as the delivery had it, written once so that the digest of what was written can stand beside it in delivery.json. */
+export const keptInputBytes = (input: ReportInput): Uint8Array => Buffer.from(JSON.stringify(input) + '\n');
 
 export function deliveryReport(input: ReportInput): string {
   const lines = [`# 交付报告 — ${input.name}`, `> 生成 ${input.generatedAt}`, '', ...head(input)];
@@ -738,7 +747,7 @@ export function deliveryReport(input: ReportInput): string {
       lines.push(`- 测试用例 ${omitted.autoid} ${omitted.title || '标题未知'}`);
     }
   }
-  const names = input.artifacts ?? [...(input.files.pass ? ['case.xlsx'] : []), ...(input.files.unsuccessful ? ['unsuccessful_cases.xlsx'] : []), ...Object.values(REPORT_FILES)];
+  const names = input.artifacts ?? [...(input.files.pass ? ['case.xlsx'] : []), ...(input.files.unsuccessful ? ['unsuccessful_cases.xlsx'] : []), ...WRITTEN_REPORT_FILES];
   lines.push('', '---', `交付物：${names.join('、')}。`);
   return lines.join('\n') + '\n';
 }

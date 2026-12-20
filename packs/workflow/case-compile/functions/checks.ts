@@ -6,13 +6,12 @@ import {checkBlockExpected} from './block-expected.ts';
 import {commandEchoIsolated} from './block-runtime.ts';
 import BLOCK_TABLE from '../tables/blocks-format.json' with {type:'json'};
 import {configuredExpectedSources} from './flat-expected.ts';
-import {blockMeta,blockPointer,withoutModelIdentities} from './blocks.ts';
+import {blockMeta,withoutModelIdentities} from './blocks.ts';
 import {runtimeBlocks} from './block-runtime.ts';
 import {readCommandPolicy} from './generated/skills/command-tools/command-check/command-policy.ts';
 import {cellInput} from './cell-selection.ts';
 import {labelOf} from './generated/vocabulary.ts';
-import {planCommands,deviceCommandLines} from './plan-commands.ts';
-import {lineProfile,planProblems,planConflictText,PLAN_CONFLICT_FIX} from './channels.ts';
+import {planCommands} from './plan-commands.ts';
 import { typedAuthorityGaps, authorityRecovery, typedAddressUses } from './typed-authority.ts';
 import { authoredAddressTexts, writtenAddresses, type RunnerCovered } from './command-obligations.ts';
 import { licensedAddressTexts, replacementSourceText } from './replacement-source.ts';
@@ -426,11 +425,6 @@ export function checkCommandsKnown(input:unknown):Outcome[]{
  const resolved=planCommands(s.contract!,s.profile!,read.slots,s.command_catalog,context);
  const declarations=resolved.problems.filter(problem=>problem.pointer==='/command_identities');
  if(declarations.length)return declarations.map(problem=>refute(s,'slots_invalid',problem.message+'；删除可选 command_identities，由 Hub 从 steps 解析；或按 Hub 回执修正声明','/data/command_identities'));
- const rows=planProblems(lineProfile(s.command_catalog,resolved.byLine));
- if(rows.length){
-  const sent=deviceCommandLines(s.contract!,s.profile!,read.slots,resolved.answers),where=sent.find(row=>row.line===rows[0].b[0]);
-  return [refute(s,'combination_forbidden',`${rows.map(planConflictText).join('；')}。${PLAN_CONFLICT_FIX}`,'/data'+(where?blockPointer(read.slots,where.pointer):'/steps'),{conflicts:rows})];
- }
  return [support(s,resolved.templates.length?'设备命令的静态部分与单格回填位置已按锁定目录检查；单格实际值在测试执行时取得':'所有设备命令均由锁定目录完整解析，已核用例声明（如有）、类型与效果授权',{command_identities:resolved.identities,...(resolved.templates.length?{command_templates:resolved.templates}:{}),command_catalog:resolved.catalog,...(context ? {execution_context: context} : {})})];
 }
 function briefOf(s: CheckSubject): { brief: FidelityBrief | null; plan: Record<string, unknown>; fidelity: unknown } {

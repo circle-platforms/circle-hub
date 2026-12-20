@@ -102,7 +102,7 @@ export function conflictForReview(claim: Claim, plan: Record<string, unknown>, s
   const original = own.length === 1 ? planOriginal(own[0]) : null;
   if (!original || evidenceProblems({ cases: { [autoid]: note } }, { [autoid]: [...texts] }).length) return false;
   const authored = authoredWords(original);
-  return !authorConflictProblems(autoid, note.author_conflict, { authored: { [autoid]: authored }, statements }, texts).length;
+  return !authorConflictProblems(autoid, note.author_conflict, { authored: { [autoid]: authored }, statements }).length;
 }
 
 /** Read only for claims that could change this round. A missing or unverifiable source leaves the case in normal rework. */

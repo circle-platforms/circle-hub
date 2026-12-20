@@ -66,7 +66,7 @@ test('the verification run, plan, job, workbook and failed row must all own the 
   ]) assert.deepEqual(conflictSources(claim, { ...dispatch, ...changed }), []);
 });
 
-test('author, manual and latest device quotes must match and no device session can reject the syntax', () => {
+test('author, manual and latest device quotes must match', () => {
   assert.equal(conflictForReview(claim, plan, statements, [evidence]), true);
   for (const changed of [
     { run: mergeRun }, { root: workbook }, { items: [] }, { items: [...plan.items, ...plan.items] },
@@ -74,7 +74,6 @@ test('author, manual and latest device quotes must match and no device session c
   ]) assert.equal(conflictForReview(claim, { ...plan, ...changed }, statements, [evidence]), false);
   assert.equal(conflictForReview(claim, plan, new Map(), [evidence]), false);
   assert.equal(conflictForReview(claim, plan, new Map([[reference, '间隔可取任意整数']]), [evidence]), false);
-  const rejected = 'seat#widget interval 61\nwidget interval 61\n    ^\n';
-  for (const texts of [[], ['no error'], ['Interval out', ' of range.'], [evidence, rejected]])
+  for (const texts of [[], ['no error'], ['Interval out', ' of range.']])
     assert.equal(conflictForReview(claim, plan, statements, texts), false);
 });
