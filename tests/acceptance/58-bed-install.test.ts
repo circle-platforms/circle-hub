@@ -183,7 +183,7 @@ describe('scenario 58: installing a build on a whole booked bed from the publish
         await assert.rejects(openCompileToFile({
           hub: bed.hub.url + '/mcp', bearer: bed.user.token, booking, ...options,
           subject: 'agile:mindmap:990001', judge: 'model', out,
-        }), /bed-install/);
+        }), /没有覆盖本次预订的已启用装构建执行器/);
         assert.equal(existsSync(out), false);
       }
       const next = await bed.hub.hub.runs.exportSuccessors?.(bed.user.principal, booking);
