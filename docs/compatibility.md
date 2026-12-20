@@ -4,19 +4,20 @@
 
 三个仓库各自版本化：circle（agent）、circle-hub（MCP 服务器）、circle-packs（包）。谁依赖谁、以什么为准，都写在这里；改动任何一行都是一次有意识的升级，不是顺手为之。
 
-## 现状（2026-12-20）
+## 现状（2026-12-21）
 
 | 部件 | 版本 / 提交 | 以什么为准 | 说明 |
 |---|---|---|---|
 | circle-hub | 正式版本 **0.5.35**（2026-12-20），本轮集成候选 0.5.36 | [Hub r4 进度](hub-r4-progress.md) | macOS 和 Linux 安装包、自带 HTTPS、网页控制台与管理命令、个人机器人入口和管理、托管通用组件、个人知识空间和公共空间、团队分配、密钥库、声明式部署（`circle-hub apply` / `export`）和重置重建（`circle-hub reset`）。由 main 部署（决定 145），团队用于分配。旧库不兼容时按[重置和重建](reset.md)处理 |
-| 合约 | 集成候选为通用模型第 109 版（`MODEL_VERSION`，B04 R[1]，决定 364） | `contracts/model.json`、`contracts/codes.json`、`contracts/src`，生成物在 `contracts/generated` | 已启用资源按其绑定的未撤回系统包版本读取。执行器的受管执行身份、运行前检查、登记服务探测、执行进度和结果证据按合约声明。运行创建时可用 `knowledge_of` 沿用已有的知识根，`get_nodes` 的 `observability` 为可选字段。由 `npm run verify:contracts` 检查生成物，已发布的 schema 与 MCP 工具输入由 `contract-schema-freeze`、`tool-input-stability` 检查，例外见 `.github/checks/exceptions.json` |
+| 合约 | 集成候选为通用模型第 109 版（`MODEL_VERSION`，B04 R[1]，决定 364） | `contracts/model.json`、`contracts/codes.json`、`contracts/src`，生成物在 `contracts/generated` | 已启用资源按其绑定的未撤回系统包版本读取。数据库迁移仍为 1–8。执行器的受管执行身份、运行前检查、登记服务探测、执行进度和结果证据按合约声明。运行创建时可用 `knowledge_of` 沿用已有的知识根，`get_nodes` 的 `observability` 为可选字段。由 `npm run verify:contracts` 检查生成物，已发布的 schema 与 MCP 工具输入由 `contract-schema-freeze`、`tool-input-stability` 检查，例外见 `.github/checks/exceptions.json` |
 | MCP | `@modelcontextprotocol/sdk` 1.32.2 | 根 `package.json` | Hub 自己的 `/mcp` 是六个工具和只读的资源（`resources`：列出、读取、订阅），streamable HTTP；托管的组件各在 `/components/<id>/mcp` 有自己的一组工具，认证（访问令牌，或 Hub 交给个人机器人宿主的凭据）、401 质询和调用日志与 `/mcp` 相同；MCP 标准授权（授权码或设备码）或 Bearer 令牌 |
 | Circle | **1.26.0**，本轮验收客户端 | MCP 协议、工具 schema 与工作流运行时 | Hub 的工具显示为标准 MCP 工具，专用界面仅有 Hub 扩展与个人机器人对话页（D06 R[1]）。托管组件按发现文档各自连接（D06 R[8]）。`compile-flow` 使用客户端工作流、子代理与已声明的命令。早期版本从 1.19.0 起支持该命令运行机制。本轮客户端默认同时运行 6 个子代理，编译范围沿用该设置（决定 383） |
 | circle-design | **0.23.0**，组件库发布页的包 | 根 `package.json` 与 `package-lock.json` 的完整性校验值 | 控制台的样式（决定 271–348）和按钮、状态标签、对话框、表格、空状态、字段列表、页签、筛选、字段、悬停提示、页头、位置、分区、列表行、来源块、活动记录、框架、详情栏、导航、统计数字、图表、提示条、通知和代码块的标记（决定 270、274–278、280–283、285–291、293）取自它；状态标签、按钮、图标按钮、空状态、字段列表、页签、筛选、主题切换、对话框、字段、悬停提示、表格、页头、位置、分区、列表行、来源块、活动记录、框架、详情栏、导航、统计数字、图表、提示条、通知和代码块已是组件库的写法，组件库里控制台的旧样式已删掉；本仓库不再存规范的副本 |
 | `foundation/circle` | Circle **1.0.4** 源基线，冻结 | `references/README.md` 的来源记录 | 只是源码参考，不装、不跑它的安装器；不是 hub 的运行依赖 |
 | circle-packs | 见其 CHANGELOG | circle-packs 仓库 | 存放已退役服务器用的包（`modules.json`、`product-line/1`、`hub-*/1`），重建后的 Hub 不读取它们；第一个里程碑不改这个仓库 |
-| 执行器网关 | **0.6.11**，已发布 | compile-excel-server 的发布记录、绑定的执行器规则与文档 | 设备编号维持原值，主机编号随设备数量，网关支持主机名查询。测试环境中实际运行的程序版本由登记与预检确认，本轮目标环境在 Excel 交付后再升级（决定 368） |
-| 会话回放 | 历史会话与 Circle 的记录版本 | `scripts/real/replay`、冻结的历史资料及回放报告 | 匹配记录版本及候选版本的回放结果分别记录。真实设备结果仍用测试执行记录验证（决定 387） |
+| 执行器网关 | **0.6.12**，已发布 | compile-excel-server 的发布记录、绑定的执行器规则与文档 | 设备编号维持原值，主机编号随设备数量，网关支持主机名查询，并按明确的只读选项检查主机命令。测试环境中实际运行的程序版本由登记与预检确认，本轮目标环境在 Excel 交付后再升级（决定 368） |
+| 编译及依赖包 | `automation-platform` 1.3.2、`case-compile` 3.37.2、`command-tools` 1.2.2、`recompose` 1.5.6、`recompose-authority` 与 `recompose-adjudication` 1.2.3、`test-bed` 1.5.1 | [CHANGELOG](https://github.com/circle-platforms/circle-hub/blob/main/CHANGELOG.md)、各包的发布清单 | 本轮集成候选的目标版本，发布时以清单为准。共 44 个包内容有变更或依赖版本需同步 |
+| 会话回放 | Circle Harness **1.17.0、1.22.0、1.25.0、1.26.0** | `scripts/real/replay`、冻结的历史资料及回放报告 | 匹配记录版本及候选版本的回放结果分别记录。真实设备结果仍用测试执行记录验证（决定 387） |
 
 ## 包函数的隔离
 
@@ -56,4 +57,4 @@
 
 ## 历史
 
-- 2026-12-20 集成候选 Hub v0.5.36（决定 357–387，最终版本与验收记录随合并完成确认）。通用模型第 109 版，已启用资源按绑定的未撤回版本读取。增加执行器受管执行的声明和证据字段、`GET /run-export/<运行>` 字节范围读取、可选 `GET /run-export/<运行>/jobs?version=2`（`run-jobs@2`）。文件原件读取、预订与连接检查得到修正。编译采用各范围执行与合并交付，主代理重派按决定 382，分范围成功的设备记录是合并 Excel 的执行依据。Circle 1.26.0、circle-design 0.23.1、网关 0.6.11 已发布，Hub 的组件库依赖仍是 0.23.0。本页按决定 371 重启历史，过去的记录留在 Git 历史，具体部署与验证记录见 [Hub r4 进度](hub-r4-progress.md)。
+- 2026-12-21 集成候选 Hub v0.5.36（决定 357–387，最终版本与验收记录随合并完成确认）。通用模型第 109 版，已启用资源按绑定的未撤回版本读取。增加执行器受管执行的声明和证据字段、`GET /run-export/<运行>` 字节范围读取、可选 `GET /run-export/<运行>/jobs?version=2`（`run-jobs@2`）。文件原件读取、预订与连接检查得到修正。编译采用各范围执行与合并交付，主代理重派按决定 382。移除 `args.retry_delay_seconds`，保留 `args.retry_models` 与可选的子代理时长。合并 Excel 由各范围成功的实际执行记录提供依据，`executed_as_whole` 披露是否整份执行。会话回放区分记录版本、候选版本及守卫对比。44 个变更包的目标版本见 CHANGELOG 的 0.5.36 记录。Circle 1.26.0、circle-design 0.23.1、网关 0.6.12 已发布，Hub 的组件库依赖仍是 0.23.0。本页按决定 371 重启历史，过去的记录留在 Git 历史，具体部署与验证记录见 [Hub r4 进度](hub-r4-progress.md)。
