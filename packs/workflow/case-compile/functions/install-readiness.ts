@@ -87,12 +87,22 @@ export function verifyInstalledBuild(binding: InstallBinding, fresh: Record<stri
   // The booking may also include routers, clients and consoles. Only the installer names the devices to switch.
   const booked = new Set(binding.devices.map(device => binding.bed + '/' + device));
   const labels = now.map(row => isRecord(row) ? row.label : undefined);
-  // A late-bound reader can prove today's version, without inventing a comparison with a missing baseline.
-  const late = isRecord(devices) && devices.sealed === null && devices.changed === null &&
-    now.length > 0 && now.every(row => isRecord(row) && typeof row.reference === 'string' &&
-      /^src:[a-f0-9]{64}$/.test(row.reference) && typeof row.observed_at === 'string' && Number.isFinite(Date.parse(row.observed_at)));
   if (fresh?.run !== binding.booking || fresh.schema !== 'run-inputs@1' || !isRecord(devices) || devices.reason ||
-      (!late && typeof devices.changed !== 'boolean') || missing.length || !uniqueNames(labels) || labels.some(label => !booked.has(label))) {
+      !buildComparisonAvailable(devices, new Set(binding.targets.map(device => binding.bed + '/' + device))) || missing.length || !uniqueNames(labels) || labels.some(label => !booked.has(label))) {
     failCall('temporarily_unavailable', `安装后未能确认${(missing.length ? missing : binding.targets).join('、')} 均已运行目标构建 ${binding.build}`, '核对原预订的设备版本读取通道和实际构建');
   }
+}
+
+/** A device without a product version affects the whole-booking comparison. Callers
+ * separately verify run, lease, label uniqueness and a complete reading of every target. */
+export function buildComparisonAvailable(devices: Record<string, unknown>, targets: ReadonlySet<string>): boolean {
+  if (typeof devices.changed === 'boolean') return true;
+  if (devices.changed !== null || !Array.isArray(devices.now) || !devices.now.length) return false;
+  if (devices.sealed === null) {
+    // A reader enabled after booking must supply dated evidence for current readings.
+    return devices.now.every(row => isRecord(row) && typeof row.reference === 'string' &&
+      /^src:[a-f0-9]{64}$/.test(row.reference) && typeof row.observed_at === 'string' && Number.isFinite(Date.parse(row.observed_at)));
+  }
+  return typeof devices.sealed === 'string' && devices.sealed.trim().length > 0 &&
+    devices.now.some(row => isRecord(row) && typeof row.label === 'string' && !targets.has(row.label) && row.build === null);
 }

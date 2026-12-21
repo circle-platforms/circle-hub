@@ -112,6 +112,14 @@ test('the current build of a typed booking requires each device under test, even
   assert.equal(currentTargetBuilds(BOOKING, { ...envelope, context: { leases: [{ prefix: 'bed/', held: held.slice(1) }] } }, reply(), booking), null, 'lost target lease');
   assert.equal(currentTargetBuilds(BOOKING, envelope, reply(), { ...booking, leases: [{ ...booking.leases[0]!, keys: held.slice(1).map(row => row.key) }] }), null, 'target absent from acquisition');
   assert.equal(currentTargetBuilds(BOOKING, envelope, reply(), { ...booking, sources: [{ ...booking.sources[0]!, reference: 'src:' + 'a'.repeat(64) }] }), null, 'unbound manifest');
+  const onlyOne = reply(readings.slice(0, 1), false);
+  for (const conflict of [
+    { ...booking, sources: [{ ...booking.sources[0]!, reference: 'src:' + 'a'.repeat(64) }] },
+    { ...booking, groups: [{ ...booking.groups[0], action: 'facts' }] },
+    { ...booking, groups: [{ ...booking.groups[0], manifest: { ...manifest, beds: [] } }] },
+    { ...booking, groups: [...booking.groups, ...booking.groups] },
+  ]) assert.equal(currentTargetBuilds(BOOKING, envelope, onlyOne, conflict), null, 'a binding conflict cannot select legacy readings');
+  assert.equal(currentTargetBuilds(BOOKING, envelope, reply(readings.slice(0, 2)), booking), null, 'unknown comparison without an auxiliary reading');
   assert.equal(currentTargetBuilds(BOOKING, envelope, reply(), null), null, 'unknown role');
   const unclear = reply(); Object.assign(unclear.devices, { reason: 'synthetic missing read' });
   assert.equal(currentTargetBuilds(BOOKING, envelope, unclear, booking), null);

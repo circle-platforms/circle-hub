@@ -1,5 +1,5 @@
 import { parseSuccessors } from '../functions/delivery.ts';
-import { installBinding, sameBuild, verifiedInstallJob, verifyInstalledBuild } from '../functions/install-readiness.ts';
+import { buildComparisonAvailable, installBinding, sameBuild, verifiedInstallJob, verifyInstalledBuild } from '../functions/install-readiness.ts';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
@@ -376,13 +376,15 @@ function bookedTargets(booking: string, envelope: Record<string, unknown> | null
   const documents = envelope?.booking_documents;
   const document = Array.isArray(documents) && documents.length === 1 && isRecord(documents[0]) ? documents[0].manifest : undefined;
   const inventory = typeof document === 'string' ? /^doc:doc:[a-z][a-z0-9-]{0,63}@([a-f0-9]{64})$/.exec(document)?.[1] : undefined;
-  const group = Array.isArray(run?.groups) && run.groups.length === 1 && isRecord(run.groups[0]) ? run.groups[0] : null;
+  const groups = Array.isArray(run?.groups) ? run.groups : [];
+  if (!groups.some(g => isRecord(g) && isRecord(g.manifest) && g.manifest.schema !== undefined)) return;
+  const group = groups.length === 1 && isRecord(groups[0]) ? groups[0] : null;
   const bindings = Array.isArray(run?.sources) ? run.sources.filter(s => isRecord(s) && s.slot === 'inventory') : [];
   if (!inventory || run?.run !== booking || typeof run.pack !== 'string' || run.pack.split('@')[0] !== 'test-bed' ||
       group?.action !== 'acquire' || group.inventory !== inventory || bindings.length !== 1 ||
-      bindings[0].external !== document || bindings[0].reference !== 'src:' + inventory) return;
+      bindings[0].external !== document || bindings[0].reference !== 'src:' + inventory) return [];
   const manifest = parseManifest(group.manifest);
-  if (!manifest.ok) return;
+  if (!manifest.ok) return [];
   const held = activeBookingsOf(envelope).get(booking);
   if (held?.beds.size !== 1) return [];
   const bed = manifest.beds.find(b => held.beds.has(b.name));
@@ -410,7 +412,7 @@ function buildReadings(booking: string, envelope: Record<string, unknown> | null
     if (typeof devices.changed !== 'boolean' || rows.some(row => typeof row.build !== 'string' || !row.build.trim())) return null;
     return rows.map(row => ({ label: String(row.label), build: String(row.build) }));
   }
-  if (!targets.length || targets.some(label => !held.has(label))) return null;
+  if (!targets.length || targets.some(label => !held.has(label)) || !buildComparisonAvailable(devices, new Set(targets))) return null;
   const observed: Array<{ label: string; build: string }> = [];
   for (const label of targets) {
     const row = rows.find(row => row.label === label);

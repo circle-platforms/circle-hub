@@ -79,3 +79,14 @@ test('a new reader supplies per-target observed evidence but cannot replace a mi
     assert.throws(() => verifyInstalledBuild(binding, { ...live, devices: partial }));
   }
 });
+
+test('an unversioned auxiliary host cannot stand in for a missing installation target', () => {
+  const mixed = { sealed: build, changed: null, now: [...current, { label: 'room/router', build: null }] };
+  verifyInstalledBuild(binding, { ...live, devices: mixed });
+  for (const devices of [
+    { ...mixed, now: mixed.now.slice(1) }, { ...mixed, reason: 'read failed' },
+    { ...mixed, now: [...mixed.now, current[0]] }, { ...mixed, sealed: null },
+    { ...mixed, now: [current[0], { ...current[1], build: null }, mixed.now[2]] },
+    { ...mixed, now: [...current, { label: 'room/unknown', build: null }] },
+  ]) assert.throws(() => verifyInstalledBuild(binding, { ...live, devices }));
+});
