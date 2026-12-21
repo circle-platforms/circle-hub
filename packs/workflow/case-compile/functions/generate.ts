@@ -1,6 +1,6 @@
 import { coversOriginals, executionSheet, expectationsOf, observationFor, type UsedCall } from './runner-version.ts';
 import { readTemplate } from './generated/skills/runner-workbook/workbook-writer/workbook-template.ts';
-import { isPartitionRoute, type VerifiedContext } from './partition-route.ts';
+import { isLegacyRoute, type VerifiedContext } from './partition-route.ts';
 import {blockReviewIdentity} from './block-review-identity.ts';
 import {assertionTarget,assertionCells,runtimeBlocks} from './block-runtime.ts';
 import {blockMeta,sourcePlan} from './blocks.ts';
@@ -46,9 +46,9 @@ export function executionVolumes(inputs: GenerationInput[]): GenerationInput[][]
   for (const input of inputs) {
     const scope = input.fields.execution_context;
     if (scope === null) return reject('/context', '执行身份尚未核实');
-    // A partition method selects its route within one case. It has no workbook-wide
+    // A legacy method selects its route within one case. It has no workbook-wide
     // identity. The recipe digest still covers the route and every call that uses it.
-    const identities = scope === undefined || isPartitionRoute(scope) ? [] : (Array.isArray(scope) ? scope : [scope])
+    const identities = scope === undefined || isLegacyRoute(scope) ? [] : (Array.isArray(scope) ? scope : [scope])
       .map(context => canonicalJson([context.segment, context.identity]));
     // A block submission has no linear steps until it is decoded. Split it on the same
     // resources as its verified recipe, before placing any case in a workbook.
@@ -142,7 +142,7 @@ function preparationRows(input: GenerationInput, slots: PlanSlots): WorkbookStep
 }
 function buildCaseInput(input: GenerationInput, slots: PlanSlots, at: (pointer: string) => string): WorkbookCaseRowsInput {
   const { fields, contract, profile } = input;
-  const gaps = typedAuthorityGaps(contract, profile, slots,fields.command_identities,fields.command_catalog,authorTexts(fields),fields.manifest_sha256,fields.bed_services,undefined,fields.execution_context);
+  const gaps = typedAuthorityGaps(contract, profile, slots,fields.command_identities,fields.command_catalog,authorTexts(fields),fields.manifest_sha256,fields.bed_services,undefined,fields.execution_context,fields.source_atoms);
   if (gaps.length) reject(at('/contract'), authorityRecovery(gaps));
   if (slots.bucket !== profile.bed || typeof fields.autoid !== 'string' || !new RegExp(profile.workbook.autoid_pattern, 'u').test(fields.autoid)) reject(at('/fields/autoid'), '测试环境或 autoid 与已验证输入不符');
   if (typeof fields.title !== 'string' || !fields.title || !Array.isArray(fields.steps) || fields.steps.some((v) => typeof v.text !== 'string')) reject(at('/fields'), '缺少条目标题或步骤原文');

@@ -200,3 +200,58 @@ test('a partition method is bound to its own recipe, including mixed delivery, w
   first.text = 'cmd_config';
   assert.equal(readWorkbook(book, [inside, outside]).ok, false);
 });
+
+test('a verified anonymous global method remains bound to the frozen author action through mixed workbook generation and merge', () => {
+  const docs = levelFixture(true), contract = contractOf(docs.contract);
+  const parsed = parseProfile(docs.profile, contract, bedsOf());
+  assert.ok(parsed.ok);
+  const profile = parsed.profile, slots = goodData(), base = generationFixture();
+  const marker = { segment: null, identity: { from_plan: true } } as const;
+  const sourceAtoms = [{ id: 'a1', kind: 'action', text: '原始配置步骤' }];
+  slots.steps[0] = { ...slots.steps[0], method: 'cmd_config', author_step_refs: ['a1'] };
+  const receiptId = 'rec:' + 'b'.repeat(64);
+  const record = {
+    test_case_identifier: { id: AUTOID }, expected_results: { slots: [] }, test_inputs: { actions: [] },
+    execution_context: { ...marker, depth: 1, quote: base.fields.path![1] },
+  };
+  const input = subjectOf(slots, { contractDoc: docs.contract, profileDoc: docs.profile });
+  input.subject.path = base.fields.path;
+  input.subject.source_atoms = sourceAtoms;
+  input.subject.recomposition = { receipt: receiptId, record };
+  slots.recomposition = { receipt: receiptId, case_id: AUTOID, slots: [], rebindings: [] };
+  const projected = planSubject({ item: { fields: { path: base.fields.path, source_atoms: sourceAtoms } } });
+  assert.deepEqual(projected.path, base.fields.path);
+  assert.deepEqual(projected.source_atoms, sourceAtoms);
+
+  const accepted = checkCommandsKnown(input);
+  assert.deepEqual(accepted.map(row => row.verdict), ['pass'], JSON.stringify(accepted));
+  const receipt = accepted[0].data!;
+  assert.deepEqual(receipt.execution_context, marker);
+  for (const changed of [{ source_atoms: undefined }, { path: ['another path'] }]) {
+    assert.ok(checkCommandsKnown({ ...input, subject: { ...input.subject, ...changed } }).every(row => row.verdict !== 'pass'));
+  }
+  const fields = { ...base.fields, source_atoms: sourceAtoms, command_catalog: receipt.command_catalog, ...verifiedContext(undefined, receipt.execution_context) };
+  const inside: GenerationInput = { ...base, profile, contract, slots, fields };
+  const outside: GenerationInput = { ...base, profile, contract, fields: { ...base.fields, autoid: '990000000000000032' } };
+  assert.equal(isManaged(inside), false);
+  assert.deepEqual(executionVolumes([inside, outside]).map(group => group.length), [2]);
+  const bytes = generateWorkbookSet([inside, outside]), book = coreModel(bytes);
+  const read = readWorkbook(book, [inside, outside]);
+  assert.ok(read.ok, JSON.stringify(read));
+  assert.equal(read.execution_contexts, undefined);
+  assert.equal(read.execution_runtime, undefined);
+  assert.deepEqual(read.executions.filter(r => r.object === 'widget-seat' && !r.assertion).map(r => r.method), ['cmd_config', 'configure']);
+  const plan_set = [inside, outside].map((r, i) => ({ item: i ? 'doc-1:c-2' : input.subject.item, fields: r.fields, plan: r.slots, command_catalog: r.fields.command_catalog, command_identities: r.fields.command_identities }));
+  const subject = { ...workbookCheckInput(bytes).subject, ...input.subject, fields: { ...base.fields, source_atoms: sourceAtoms }, plan_set };
+  const verified = checkWorkbook({ subject, objects: input.objects });
+  assert.deepEqual(verified.map(row => row.verdict), ['pass'], JSON.stringify(verified));
+  assert.equal(verified[0].data?.execution_contexts, undefined);
+  const incomplete = { ...inside, fields: { ...fields, source_atoms: undefined } };
+  assert.throws(() => generateWorkbook(incomplete));
+  assert.equal(readWorkbook(book, [incomplete, outside]).ok, false);
+  const forged = { ...subject, plan_set: [{ ...plan_set[0], fields: incomplete.fields }, plan_set[1]] };
+  assert.ok(checkWorkbook({ subject: forged, objects: input.objects }).every(row => row.verdict !== 'pass'));
+  const wrong = { ...inside, slots: { ...slots, steps: [{ ...slots.steps[0], method: 'cmd_seg_config' }, ...slots.steps.slice(1)] } };
+  assert.throws(() => generateWorkbook(wrong));
+  assert.equal(readWorkbook(book, [wrong, outside]).ok, false);
+});
