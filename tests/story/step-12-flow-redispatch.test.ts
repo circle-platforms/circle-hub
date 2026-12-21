@@ -67,7 +67,7 @@ test('S12 子代理未交回结果或客户端拒绝调用，独立用例继续�
 
 test('S12 首个编译范围的子代理全部未交回结果，保留未编写事实并继续下一个范围', { skip, timeout: 900_000 }, async () => {
   const ids = autoids(6), cases = standardCases(ids);
-  const run = await runCompileFlow(bed, { cases, width: 3, ends: [
+  const run = await runCompileFlow(bed, { cases, width: 3, legacyScopes: true, ends: [
     { scope: 1, batch: 1, at: 0, stage: 'recompose', kind: 'none' },
     { scope: 1, batch: 1, at: 1, stage: 'recompose', kind: 'none' },
     { scope: 1, batch: 1, at: 2, stage: 'recompose', kind: 'none' },

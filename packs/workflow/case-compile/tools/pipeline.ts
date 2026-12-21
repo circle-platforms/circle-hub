@@ -82,9 +82,9 @@ export interface CaseState {
 }
 export interface PipelineState {
   schema: 'compile-pipeline@1';
-  /** How many subagents work at once: Circle's number when the state was last read (agentsAtOnce), or the one init was given. */
+  /** How many subagents work at once: Circle's number when the state was last read (agentsAtOnce). */
   width: number;
-  /** Set only when init was given --width: that number stands instead of Circle's. */
+  /** A former compile-local width, retained in older state files as historical data. */
   width_given?: number;
   model: string;
   recompose_run: string; plan_run: string; recompose_dir: string; plan_dir: string; records_dir: string;
@@ -231,14 +231,14 @@ const nodeOf = (item: Record<string, unknown>) => {
 };
 
 /** A state as it is read: the number of subagents at once is Circle's now, not the one of the launch that wrote the file. */
-const withWidth = (state: PipelineState): PipelineState => { state.width = state.width_given ?? agentsAtOnce(); return state; };
+const withWidth = (state: PipelineState): PipelineState => { state.width = agentsAtOnce(); return state; };
 /**
  * The folder the rounds of this compile are kept in (its rework-, reopen-, renew- and deliver- directories, and what it reads from the devices): the work folder
  * for a compile that is not cut into scopes and for scope 1, the folder of the scope (compile-scopes/<n>) for the others. It is the folder of the first plan run.
  */
 export const workRoot = (state: Pick<PipelineState, 'plan_dir' | 'plan_history'>): string => dirname(state.plan_history?.[0]?.dir ?? state.plan_dir);
 
-export async function initState(recomposeDir: string, planDir: string, open: Record<string, unknown>, model: string, width?: number): Promise<PipelineState> {
+export async function initState(recomposeDir: string, planDir: string, open: Record<string, unknown>, model: string): Promise<PipelineState> {
   const recompose = await itemFiles(recomposeDir), plan = await itemFiles(planDir);
   if (typeof open.recompose_run !== 'string' || typeof open.plan_run !== 'string') throw new Error('open-compile.json 里没有 recompose_run 和 plan_run；先跑 open-compile.ts');
   const cases: CaseState[] = [];
@@ -254,7 +254,7 @@ export async function initState(recomposeDir: string, planDir: string, open: Rec
   for (const c of cases) { const batch = batchOfCase(open, c.autoid); if (batch !== null) c.batch = batch; }
   const reads = await deviceReadsOf(planDir, open);
   const hostReads = await hostReadsOf(planDir, open);
-  return { schema: 'compile-pipeline@1', width: width ?? agentsAtOnce(), ...(width === undefined ? {} : { width_given: width }), model, recompose_run: open.recompose_run, plan_run: open.plan_run, recompose_dir: recomposeDir, plan_dir: planDir, records_dir: join(dirname(planDir), 'records'), cases, ...(open.judge === 'model' || open.judge === 'jev' ? { judge: open.judge } : {}), ...(reads ? { device_reads: reads } : {}), ...(hostReads ? { host_reads: hostReads } : {}) };
+  return { schema: 'compile-pipeline@1', width: agentsAtOnce(), model, recompose_run: open.recompose_run, plan_run: open.plan_run, recompose_dir: recomposeDir, plan_dir: planDir, records_dir: join(dirname(planDir), 'records'), cases, ...(open.judge === 'model' || open.judge === 'jev' ? { judge: open.judge } : {}), ...(reads ? { device_reads: reads } : {}), ...(hostReads ? { host_reads: hostReads } : {}) };
 }
 async function deviceReadsOf(planDir: string, open: Record<string, unknown>): Promise<PipelineState['device_reads']> {
   if (typeof open.booking !== 'string' || !open.booking || typeof open.inventory !== 'string' || !open.inventory) return undefined;
@@ -2154,11 +2154,9 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
   const reply = async (path: string, state: PipelineState, out: unknown) => { await saveState(path, state); process.stdout.write(await answerLine(out, command) + '\n'); return SYSEXITS.EX_OK; };
   try {
     if (command === 'init') {
-      const a = parseCliOptions(rest, { 'recompose-run': true, 'plan-run': true, open: true, model: true, state: true, width: false }, 'pipeline.ts init --recompose-run <目录> --plan-run <目录> --open open-compile.json --model <模型> --state <新文件>') as Record<string, string>;
+      const a = parseCliOptions(rest, { 'recompose-run': true, 'plan-run': true, open: true, model: true, state: true }, 'pipeline.ts init --recompose-run <目录> --plan-run <目录> --open open-compile.json --model <模型> --state <新文件>') as Record<string, string>;
       if (existsSync(a.state)) throw new ExitFailure('occupied', `--state ${a.state} 已经存在，不覆盖`, '使用新文件名或从已有状态恢复', { exitCode: SYSEXITS.EX_TEMPFAIL });
-      const width = a.width === undefined ? undefined : Number(a.width);
-      if (width !== undefined && (!Number.isInteger(width) || width < 1 || width > 256)) throw new ExitFailure('invalid_parameters', `--width 写 1 到 256 的整数（看到 ${String(a.width).slice(0, 20)}）`, '修改 --width 为 1 到 256 的整数后重试，或不写它', { exitCode: SYSEXITS.EX_USAGE });
-      const state = await initState(a['recompose-run'], a['plan-run'], (await readJson(a.open)) as Record<string, unknown>, a.model, width);
+      const state = await initState(a['recompose-run'], a['plan-run'], (await readJson(a.open)) as Record<string, unknown>, a.model);
       state.open = a.open;
       const actions: Action[] = [];
       await fill(state, { run: tools }, actions);

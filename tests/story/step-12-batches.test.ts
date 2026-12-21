@@ -76,6 +76,8 @@ async function returnsOf(folder: string, merged: Merged): Promise<{ verdicts: Re
 
 test('S12 batches: recomposers that ended are handed in together, once for each batch, in the run of their batch; the ones still at work are not handed in, and a restart hands in only what was kept', { skip, timeout: 900_000 }, async () => {
   const booked = await bed.book();
+  const before = process.env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS;
+  process.env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS = String(CASES);
   try {
     const opened = await bed.openByTool({ cases: standardCases(autoids(CASES)), booking: booked.run });
     assert.equal(opened.code, 0, opened.stdout + opened.stderr);
@@ -90,7 +92,7 @@ test('S12 batches: recomposers that ended are handed in together, once for each 
     for (const [name, id] of [['recompose-run', first.recompose_run], ['plan-run', first.plan_run]]) await command('download-run.ts', [...hub, '--run', id, '--out', name]);
     const where = ['--state', 'pipeline.json'];
     // Every recomposer is at work from the start, the last two of them in the second batch.
-    await command('pipeline.ts', ['init', ...where, '--recompose-run', 'recompose-run', '--plan-run', 'plan-run', '--open', 'open-compile.json', '--model', 'synthetic-scripted-model', '--width', String(CASES)]);
+    await command('pipeline.ts', ['init', ...where, '--recompose-run', 'recompose-run', '--plan-run', 'plan-run', '--open', 'open-compile.json', '--model', 'synthetic-scripted-model']);
     const state = JSON.parse(await readFile(join(opened.folder, 'pipeline.json'), 'utf8')) as PipelineState;
     assert.deepEqual(state.cases.map((c) => c.batch ?? 1), state.cases.map((_, n) => (n < DISPATCH.max_items ? 1 : 2)));
     await mkdir(join(opened.folder, 'records'), { recursive: true });
@@ -135,6 +137,8 @@ test('S12 batches: recomposers that ended are handed in together, once for each 
     assert.deepEqual(await handedIn(first.recompose_run), [[record(0)], [record(0), record(1)]]);
     assert.deepEqual(await handedIn(own), [[record(second - 1), record(second)]]);
   } finally {
+    if (before === undefined) delete process.env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS;
+    else process.env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS = before;
     await bed.release(booked.run);
   }
 });

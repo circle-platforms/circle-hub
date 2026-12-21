@@ -81,7 +81,34 @@ test('decision 265: the number of subagents at once is the one Circle runs, its 
   await world(3);
   const state: PipelineState = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
   assert.deepEqual([state.width, state.width_given], [6, undefined]);
-  assert.deepEqual([(await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model', 2)).width_given], [2], 'a width init is given stands');
+  const before = process.env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS;
+  try {
+    process.env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS = '12';
+    await world(75);
+    await writeFile('open-compile.json', JSON.stringify(OPEN));
+    const t = tools(() => undefined);
+    const args = ['init', '--recompose-run', 'recompose-run', '--plan-run', 'plan-run', '--open', 'open-compile.json', '--model', 'synthetic-model', '--state', 'pipeline.json'];
+    const refused = await runPipe([...args, '--width', '2'], [], t.run);
+    assert.notEqual(refused.code, 0);
+    assert.match(refused.err, /未知选项 --width/);
+    assert.ok(!existsSync('pipeline.json'));
+    const initialized = await runPipe(args, [], t.run);
+    assert.equal(initialized.code, 0, initialized.err);
+    const step = JSON.parse(initialized.out) as { actions: unknown[]; queued: number };
+    const opened = JSON.parse(readFileSync('pipeline.json', 'utf8')) as PipelineState;
+    assert.deepEqual([step.actions.length, step.queued, opened.cases.length, opened.width, opened.width_given], [12, 63, 75, 12, undefined]);
+
+    const legacy = { ...await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model'), width: 2, width_given: 2 };
+    await writeFile('legacy.json', JSON.stringify(legacy));
+    const resumed = await runPipe(['resume', '--state', 'legacy.json', '--hub', 'http://127.0.0.1:9/mcp', '--plumb', 'https://127.0.0.1:9'], ['synthetic-token-1234', 'synthetic-plumb-key'], t.run);
+    assert.equal(resumed.code, 0, resumed.err);
+    const nextStep = JSON.parse(resumed.out) as { actions: unknown[]; queued: number };
+    const kept = JSON.parse(readFileSync('legacy.json', 'utf8')) as PipelineState;
+    assert.deepEqual([nextStep.actions.length, nextStep.queued, kept.cases.length, kept.width, kept.width_given], [12, 63, 75, 12, 2]);
+  } finally {
+    if (before === undefined) delete process.env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS;
+    else process.env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS = before;
+  }
 });
 
 test('init queues every case paired by node and starts six recomposers; the seventh waits', async () => {
