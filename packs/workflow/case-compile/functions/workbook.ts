@@ -1,11 +1,13 @@
 import { coversOriginals, executionSheet, expectationsOf, type UsedCall } from './runner-version.ts';
 import { REQUIREMENTS_ID, REQUIREMENTS_PART } from './generated/skills/runner-workbook/workbook-writer/workbook-template.ts';
-import { isLegacyRoute } from './partition-route.ts';
+import { isLegacyGlobalRoute, isLegacyRoute } from './partition-route.ts';
 import { executionContextGaps, executionContextProof, requiredContext, type ContextProof } from './managed-sessions.ts';
 import { captureLifecycleGaps } from './block-checks.ts';
 import {blockReviewIdentity} from './block-review-identity.ts';
 import {assertionTarget,assertionCells,runtimeBlocks,blockRuntimeGaps} from './block-runtime.ts';
 import {planCommands} from './plan-commands.ts';
+import {typedAuthorityGaps} from './typed-authority.ts';
+import {authorTexts} from './generated/skills/command-tools/command-check/command-policy.ts';
 import {prepareRestores} from './block-restore.ts';
 import {blockMeta,identifier,sourcePlan} from './blocks.ts';
 import {cellTemplate} from './cell-selection.ts';
@@ -165,9 +167,15 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
   let row = headerRow + 2;
   for (const [k, recipe] of set.entries()) { const plan = plans[k]; let statement = FORMAT.statement_type;
   const resolved = planCommands(recipe.contract, profile, plan, recipe.fields.command_catalog, recipe.fields.execution_context);
-  for (const gap of executionContextGaps(profile, plan.steps, recipe.fields.execution_context, { contract: recipe.contract, sourceAtoms: recipe.fields.source_atoms, bedServices: recipe.fields.bed_services, executionRequirements: plan.execution_requirements, globalOnlyStepIndexes: resolved.globalOnlyStepIndexes })) issue('execution', gap.pointer, gap.message);
-  for (const gap of captureLifecycleGaps(recipe.contract, profile, plan)) issue('execution', gap.pointer, gap.message);
-  for (const gap of isLegacyRoute(recipe.fields.execution_context) ? resolved.problems : resolved.sessionTransitionProblems) issue('execution', gap.pointer, gap.message);
+  if (isLegacyGlobalRoute(recipe.fields.execution_context) && plan.steps.some(step => step.method === 'cmd_eng')) {
+    // Recompute the auxiliary read authorization from the locked recipe. A workbook or its receipt cannot supply it.
+    const gaps = typedAuthorityGaps(recipe.contract, profile, plan, recipe.fields.command_identities, recipe.fields.command_catalog, authorTexts(recipe.fields), recipe.fields.manifest_sha256, recipe.fields.bed_services, undefined, recipe.fields.execution_context, recipe.fields.source_atoms);
+    for (const gap of gaps) issue('execution', gap.pointer, gap.message);
+  } else {
+    for (const gap of executionContextGaps(profile, plan.steps, recipe.fields.execution_context, { contract: recipe.contract, sourceAtoms: recipe.fields.source_atoms, bedServices: recipe.fields.bed_services, executionRequirements: plan.execution_requirements, globalOnlyStepIndexes: resolved.globalOnlyStepIndexes })) issue('execution', gap.pointer, gap.message);
+    for (const gap of captureLifecycleGaps(recipe.contract, profile, plan)) issue('execution', gap.pointer, gap.message);
+    for (const gap of isLegacyRoute(recipe.fields.execution_context) ? resolved.problems : resolved.sessionTransitionProblems) issue('execution', gap.pointer, gap.message);
+  }
   const captured = new Map<string,ReadExecution>();
   const prepared = k === 0 && preparation.length > 0;
   if (prepared) for (const [j, call] of preparation.entries()) {

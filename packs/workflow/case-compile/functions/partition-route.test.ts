@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { entry, profileDocument } from '../testing/runtime.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
-import { COMMAND_CATALOG, CONTRACT_DOC, bedsOf, contractOf } from './test-support.ts';
+import { COMMAND_CATALOG, COMMAND_IDENTITIES, CONTRACT_DOC, bedsOf, contractOf, goodData } from './test-support.ts';
+import { catalogFor } from '../testing/command-catalog.ts';
+import { generationFixture } from '../testing/workbook.ts';
+import { coreModel } from '../testing/workbook-model.ts';
+import type { CommandIdentity } from '../../../../contracts/generated/shared-interfaces.ts';
 import { parseProfile, type RuntimeProfile } from './profile.ts';
 import { validContext } from './execution-context.ts';
 import { executionContextGaps, executionContextProof, requiredContext, verifiedContext } from './managed-sessions.ts';
@@ -11,6 +15,8 @@ import { planCommands } from './plan-commands.ts';
 import { typedAuthorityGaps, typedAddressUses } from './typed-authority.ts';
 import { configuredExpectedSources } from './flat-expected.ts';
 import { volumeOrder } from './channels.ts';
+import { generateWorkbook } from './generate.ts';
+import { readWorkbook } from './workbook.ts';
 import type { PlanStep, PlanSlots } from './slots.ts';
 
 const route: PartitionRoute = { segment: { named: false }, identity: { from_plan: true } };
@@ -23,13 +29,25 @@ const globalClaim = { ...globalRoute, depth: 1, quote: 'synthetic global test' }
 const globalPath = ['synthetic case', globalClaim.quote];
 const sourceAtoms = [{ id: 'a1', kind: 'action', text: 'Set the interval' }];
 const globalAction: PlanStep = { ...global, method: 'cmd_config', author_step_refs: ['a1'] };
+const engineeringIdentity: CommandIdentity = {
+  tree_root: COMMAND_IDENTITIES[0].tree_root, path: '/commands/show/synthetic-state',
+  signature: 'src:' + COMMAND_IDENTITIES[0].tree_root + '/xml@1/x/synthetic-state/arguments', parameters: [],
+};
+const engineeringAction: PlanStep = { ...globalAction, method: 'cmd_eng', args: ['show synthetic-state'] };
+function engineeringCatalog() {
+  const catalog = catalogFor([...COMMAND_IDENTITIES, engineeringIdentity], COMMAND_CATALOG.root);
+  const command = catalog.entries.find(entry => entry.words.join(' ') === 'show synthetic-state');
+  command.signatures[0].access = { name: 'CLI_LEVEL_ENGINEER', declaration: engineeringIdentity.signature.replace(/\/arguments$/, ''), grammar: 'famx-command-tree@2' };
+  return catalog;
+}
 
-function fixture() {
+function fixture(engineeringAllowed = false) {
   const doc = structuredClone(CONTRACT_DOC) as any;
+  if (engineeringAllowed) doc.effects.effect_0.commands.push(engineeringIdentity);
   const base = doc.entries.find((row: { e: string; f: string }) => row.e === 'widget-seat' && row.f === 'configure');
   for (const [object, methods] of [
     ['widget-seat', ['cmd_config', 'cmd_enable', 'cmd_eng', 'cmd_seg_config', 'cmd_seg_enable']],
-    ['widget-peer', ['cmd_config', 'cmd_enable', 'cmd_seg_config', 'cmd_seg_enable']],
+    ['widget-peer', ['cmd_config', 'cmd_enable', 'cmd_eng', 'cmd_seg_config', 'cmd_seg_enable']],
   ] as const) {
     if (object === 'widget-peer') doc.objects.push({ name: object, status: 'enabled' });
     for (const method of methods) doc.entries.push({
@@ -82,6 +100,71 @@ test('the cited anonymous global actor selects declared legacy global calls on i
   assert.deepEqual(verifiedContext(null, globalRoute), { execution_context: null });
   assert.deepEqual(verifiedContext({ segment: null, identity: 'named' }, globalRoute), { execution_context: null });
   assert.equal(executionContextProof(profile, contract, { ...globalAction, row: 12, assertion: false }), null);
+});
+
+test('an independently authorized engineering read can accompany a verified global action on the same device', () => {
+  const { contract, profile } = fixture(true), catalog = engineeringCatalog();
+  const slots: PlanSlots = { bucket: 'bed-a', blocks: [], replacements: [], expects: [], steps: [globalAction, engineeringAction] };
+  assert.deepEqual(typedAuthorityGaps(contract, profile, slots, undefined, catalog, [], undefined, undefined, undefined, globalRoute, sourceAtoms), []);
+  assert.deepEqual(typedAuthorityGaps(contract, profile, slots, undefined, { ...catalog, complete: false }, [], undefined, undefined, undefined, globalRoute, sourceAtoms), []);
+});
+
+test('auxiliary engineering reads need the exact authorized signature, policy and author action on the selected device', () => {
+  const { contract, profile } = fixture(true), catalog = engineeringCatalog();
+  const base: PlanSlots = { bucket: 'bed-a', blocks: [], replacements: [], expects: [], steps: [globalAction, engineeringAction] };
+  const denies = (name: string, options: { contract?: typeof contract; profile?: RuntimeProfile; catalog?: unknown; steps?: PlanStep[]; context?: LegacyGlobalRoute | PartitionRoute } = {}) => {
+    const gaps = typedAuthorityGaps(options.contract ?? contract, options.profile ?? profile, { ...base, steps: options.steps ?? base.steps }, undefined, options.catalog ?? catalog, [], undefined, undefined, undefined, options.context ?? globalRoute, sourceAtoms);
+    assert.ok(gaps.some(gap => gap.document === 'profile' && (gap.pointer === '/steps/1/method' || gap.pointer === '/execution_contexts')), name + ': ' + JSON.stringify(gaps));
+  };
+  denies('same text without read-only authority', { catalog: { ...catalog, policy: { ...catalog.policy, read_only: ['/commands/widget'] } } });
+  denies('unknown command coverage', { catalog: { ...catalog, complete: false, covered_lines: [String(globalAction.args[0])] } });
+  denies('missing complete signature in selected catalog', { catalog: { ...catalog, complete: false, entries: catalog.entries.filter(entry => entry.words.join(' ') !== 'show synthetic-state') } });
+  const signature = (value: ReturnType<typeof engineeringCatalog>) => value.entries.find(entry => entry.words.join(' ') === 'show synthetic-state').signatures[0];
+  const wrongLevel = engineeringCatalog(); signature(wrongLevel).access.name = 'CLI_LEVEL_CONFIG';
+  denies('same text with wrong signature level', { catalog: wrongLevel });
+  const unknownLevel = engineeringCatalog(); delete signature(unknownLevel).access;
+  denies('same text with no access declaration', { catalog: unknownLevel });
+  const ambiguous = engineeringCatalog(), command = ambiguous.entries.find(entry => entry.words.join(' ') === 'show synthetic-state');
+  const other = structuredClone(signature(ambiguous)); other.reference = other.id = engineeringIdentity.signature + '-other';
+  command.signatures.push(other);
+  denies('same text with two signatures', { catalog: ambiguous });
+  const conflict = engineeringCatalog(), duplicate = structuredClone(signature(conflict)); duplicate.access.name = 'CLI_LEVEL_CONFIG';
+  conflict.entries.find(entry => entry.words.join(' ') === 'show synthetic-state').signatures.push(duplicate);
+  denies('same signature with conflicting levels', { catalog: conflict });
+  denies('declared session transition', { catalog: { ...catalog, policy: { ...catalog.policy, session_transition_prefixes: ['/commands/show'] } } });
+  denies('destructive path', { contract: { ...contract, destructive: { source: 'synthetic', sha256: 'a'.repeat(64), exact: [engineeringIdentity.path], prefixes: [], segments: [] } } });
+  denies('explicit access refusal', { contract: { ...contract, refusedAccess: { source: 'synthetic', sha256: 'a'.repeat(64), rows: [{ object: 'widget-seat', method: 'cmd_eng', access: ['CLI_LEVEL_ENGINEER'] }] } } });
+  denies('no exact command effect', { contract: fixture().contract });
+  denies('method absent from contract', { contract: { ...contract, enabled: contract.enabled.filter(entry => entry.method !== 'cmd_eng') } });
+  denies('method not open in profile', { profile: { ...profile, allowed: profile.allowed.filter(call => call.method !== 'cmd_eng') } });
+  for (const step of [
+    { ...engineeringAction, object: 'widget-peer' }, { ...engineeringAction, cleanup: true },
+    { ...engineeringAction, keywords: { context: 'unknown' } }, { ...engineeringAction, author_step_refs: [] },
+    { ...engineeringAction, author_step_refs: ['a1', 'unknown'] }, { ...engineeringAction, args: ['show synthetic-state', 'extra'] },
+  ]) denies(JSON.stringify(step), { steps: [globalAction, step] });
+  denies('engineering cannot select a global actor', { steps: [engineeringAction] });
+  denies('an unrelated ordinary call cannot select the actor', { steps: [{ ...globalAction, author_step_refs: [] }, engineeringAction] });
+  denies('engineering does not become an unnamed partition exception', { context: route, steps: [selected, engineeringAction] });
+});
+
+test('generation and independent workbook read-back recompute an auxiliary engineering read from the locked recipe', () => {
+  const { contract, profile } = fixture(true), catalog = engineeringCatalog();
+  const base = generationFixture();
+  const data = goodData();
+  data.steps = [globalAction, engineeringAction, ...data.steps.slice(1)];
+  const input = { ...base, contract, profile, slots: data, fields: { ...base.fields, execution_context: globalRoute, source_atoms: sourceAtoms, command_catalog: catalog, command_identities: [...COMMAND_IDENTITIES, engineeringIdentity] } };
+  const bytes = generateWorkbook(input), model = coreModel(bytes);
+  const checked = readWorkbook(model, input);
+  assert.ok(checked.ok, JSON.stringify(checked));
+  assert.equal(checked.execution_contexts, undefined);
+  for (const changed of [
+    { ...input, contract: fixture().contract },
+    { ...input, fields: { ...input.fields, command_catalog: { ...catalog, policy: { ...catalog.policy, read_only: ['/commands/widget'] } } } },
+    { ...input, slots: { ...data, steps: [globalAction, { ...engineeringAction, author_step_refs: [] }, ...data.steps.slice(2)] } },
+  ]) {
+    assert.throws(() => generateWorkbook(changed));
+    assert.equal(readWorkbook(model, changed).ok, false);
+  }
 });
 
 test('an anonymous global route requires an exact cited claim and a real author action on the authorized legacy device', () => {
