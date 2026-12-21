@@ -1046,7 +1046,7 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
 
   const directives: string[] = [];
   if (streak.finalAttempt) {
-    directives.push(`Final attempt (round ${round}/${attemptLimit}): retry cap reached—verify every prerequisite and expected-result check before submitting.`);
+    directives.push(`Final test-execution round (${round}/${attemptLimit}).`);
   }
   if (streak.varyFormRequired || repeatedGateCodes.length > 0) {
     directives.push('Prior attribution is frozen or the same mechanical gate code recurred across rounds—inspect manual command forms and prerequisites instead of repeating the same failing approach.');
@@ -1432,10 +1432,10 @@ export function renderSupplementaryDisclosureLines(brief: CompileBriefV1): strin
 export function renderCompileBriefMd(brief: CompileBriefV1): string {
   const { identity, task, materials, prior_device_history: priorHistory, round_history: roundHistory } = brief;
   const out: string[] = [
-    `# Authoring Brief ${identity.index} (round ${identity.round}/${identity.attempt_limit}, mode ${task.mode}): ${identity.title}`,
+    `# Authoring Brief ${identity.index} (test-execution round ${identity.round}/${identity.attempt_limit}, mode ${task.mode}): ${identity.title}`,
     '',
     `- Item: ${identity.item_id} (autoid: ${identity.autoid}); locked knowledge root: ${identity.knowledge_root}; brief digest: ${brief.brief_sha256.slice(0, 12)}`,
-    `- Target plan file: ${task.target_plan_path}; remaining attempts: ${identity.remaining_attempts}${task.final_attempt ? ' (final attempt)' : ''}`,
+    `- Target plan file: ${task.target_plan_path}; remaining test-execution rounds: ${identity.remaining_attempts}${task.final_attempt ? ' (final test-execution round)' : ''}`,
     '',
   ];
 

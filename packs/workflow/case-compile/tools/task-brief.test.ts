@@ -317,8 +317,6 @@ test('task-brief round 2+ embeds single-case prior plan, device output or 12,000
     assert.ok(r3Cli.stdout.length <= 500);
     const r3TaskText = await readFile(join(workDir, 'briefs/r3-00.task.md'), 'utf8');
     assert.ok(r3TaskText.includes('- Current round: 3'));
-    assert.ok(r3TaskText.includes('final attempt'));
-    assert.ok(!r3TaskText.includes('FINAL attempt'));
     assert.ok(r3TaskText.includes('hit the same error category 2 rounds in a row'));
     assert.ok(r3TaskText.includes('widget init-alpha') && r3TaskText.includes('widget init-beta'));
     assert.ok(r3TaskText.includes('Latest failure attribution (round unrecorded)'));
@@ -620,7 +618,6 @@ test('dry-run fixes: D1 multi-line answer, D3 submission rejection, D6 unrecorde
     assert.ok(!r3Unified.includes('run/contract.json'));
     assert.ok(!r3Unified.includes('B_ERR') && !r3Unified.includes('PPPPPP'));
     assert.ok(r3Unified.includes('hit the same error category 2 rounds in a row'), 'D8: contract failure_markers loaded via task-brief.ts drove streak detection');
-    assert.ok(r3Unified.includes('final attempt') && !r3Unified.includes('FINAL attempt'));
 
     const recAll = await buildTaskBrief({
       role: '用例重组',

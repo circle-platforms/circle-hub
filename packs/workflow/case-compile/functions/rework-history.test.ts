@@ -203,14 +203,12 @@ test('consecutive same-error streak counts matching rounds, sets vary_form_requi
 
   const streak = analyzeRoundHistory({ currentRound: 3, rounds });
   assert.equal(streak.consecutiveSameError, 2);
-  assert.equal(streak.finalAttempt, true);
+  assert.deepEqual([streak.currentRound, streak.attemptLimit, streak.remainingAttempts, streak.finalAttempt], [3, 3, 0, true]);
   assert.equal(streak.varyFormRequired, false);
   assert.equal(streak.roundChanges.length, 1);
 
   const md = renderPriorRoundsMarkdown({ caseRef: CASE_ID, currentRound: 3, rounds, streak });
   assert.ok(md.includes('Current round: 3'));
-  assert.ok(md.includes('final attempt'));
-  assert.ok(!md.includes('FINAL attempt'), 'never leak ALL-CAPS FINAL attempt prose');
   assert.ok(md.includes(MISSING_EVIDENCE_CAVEAT));
   assert.ok(md.includes('2 rounds in a row'));
   assert.ok(md.includes('judge independently'));

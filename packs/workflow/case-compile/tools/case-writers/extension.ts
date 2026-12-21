@@ -23,7 +23,7 @@ export const WRITER_SYSTEM_PROMPT = [
 export const TOOL_DESCRIPTION = [
   'Write the plan files of a downloaded case-compile run. It starts one writer per case at the same time, each with its own briefs/<index>.md, waits until all of them have finished and returns each writer\'s report and the plan file it wrote.',
   'Use it instead of the task tool for plan writers: it never groups cases and never sends them in waves. The writers cannot ask the user or start agents; what they cannot settle is in their reports.',
-  'A case without a brief is not started and is listed with the reason. A writer that did not write its file, wrote one that is not a plan item, or left an existing file as it was is listed with that status; start those again with `only`.',
+  'A case without a brief is not started and is listed with the reason. A writer that did not write its file, wrote one that is not a plan item, or left an existing file as it was is listed with that status.',
   'Files other than the plan files that appeared in plans_directory are listed in stray_files: remove them before tools/submit-plans.ts reads the directory.',
 ].join(' ');
 
@@ -33,7 +33,7 @@ export const TOOL_SCHEMA = {
     run_directory: { type: 'string', description: 'The directory tools/download-run.ts wrote: items/, briefs/ and knowledge/ are in it.' },
     plans_directory: { type: 'string', description: 'Where the plan files go: the directory later given to tools/submit-plans.ts as --plans. One file per case: the file that already holds the item, else a new name made from the item id, so a rework run writes the same file again.' },
     skill_directory: { type: 'string', description: 'The installed case-compile directory: SKILL.md, slots.schema.json and examples/ are in it.' },
-    only: { type: 'array', items: { type: 'string' }, description: 'The item indexes to write, as in items/<index>.json, for example ["03","07"] to write failed cases again. Default: every case that has a brief.' },
+    only: { type: 'array', items: { type: 'string' }, description: 'The item indexes selected for this request, as in items/<index>.json, for example ["03","07"]. Default: every case that has a brief.' },
     notes: { type: 'object', additionalProperties: { type: 'string' }, description: 'Text for the writer of one index (the key), for example what the device returns of a failed run said and the attribution you made.' },
   },
   required: ['run_directory', 'plans_directory', 'skill_directory'],
