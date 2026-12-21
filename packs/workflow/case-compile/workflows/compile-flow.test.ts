@@ -7,6 +7,7 @@ import { test, type TestContext } from 'node:test';
 import { labelOf } from '../functions/generated/vocabulary.ts';
 import { MAX_ROUNDS, MAX_VOLUMES } from '../functions/delivery.ts';
 import { SYSEXITS } from '../functions/sysexits.ts';
+import { plumbGatePayloadError } from '../functions/plumb-cli.ts';
 import { lookupFixture, writeLookupDownload } from '../testing/lookup-fixture.ts';
 import { commandApproved, commandSegments } from '../testing/circle-approval.ts';
 import { renderTaskBrief, SUBAGENT_ROLES } from '../functions/subagent-roles.ts';
@@ -377,6 +378,51 @@ test('a failed device poll stops at its recorded outage without sending the comm
   assert.ok(String(stopped.reason).includes(fact), 'the stop says what the tool said');
 });
 
+test('a wait response with no known running device job is returned without another poll', async () => {
+  for (const ended of [[], ['done'], ['unknown']]) {
+    const fact = '合成：没有已知的进行中测试执行作业';
+    const world = await makeWorld({ intercept: (tool, argv) => {
+      if (tool !== 'download-returns.ts') return;
+      const run = argv[argv.indexOf('--run') + 1]!;
+      return { code: SYSEXITS.EX_TEMPFAIL, output: fact + '\n' + JSON.stringify({
+        name: 'operations/device-run/' + run, done: false,
+        metadata: { schema: 'device-returns-operation@1', run, ended },
+        error: { code: SYSEXITS.EX_TEMPFAIL, message: fact },
+      }) };
+    } });
+    const stopped = await world.run(startArgs());
+    assert.equal(stopped.status, 'stopped');
+    assert.equal(world.commands.filter(c => toolOf(c) === 'download-returns.ts').length, 1);
+    assert.ok(String(stopped.reason).includes(fact));
+  }
+});
+
+test('an unavailable judge pauses with its actual connection failure and an explicit new launch resumes the kept plan', async () => {
+  let unavailable = true, checked = 0;
+  const fact = '合成：判定服务连接失败（ECONNREFUSED）';
+  const world = await makeWorld({ gate: (tool) => {
+    if (tool !== 'cmd-verify-plumb.ts') return;
+    checked++;
+    if (unavailable) return plumbGatePayloadError('temporarily_unavailable', SYSEXITS.EX_UNAVAILABLE, fact);
+  } });
+  const stopped = await world.run(startArgs());
+  assert.equal(stopped.status, 'stopped');
+  assert.match(String(stopped.reason), /^暂时不可用：/);
+  assert.ok(String(stopped.reason).includes(fact));
+  assert.ok(!String(stopped.reason).includes('无权限'));
+  assert.equal(checked, 1);
+  const state = readJson('pipeline.json');
+  assert.equal(state.cases[0].stage, 'stopped');
+  assert.equal(state.cases[0].stop_kind, 'judge_refused');
+  assert.ok(state.cases[0].judge_gate);
+  unavailable = false;
+  const mark = world.started.length;
+  const done = await world.run(startArgs());
+  assert.equal(done.status, 'done', String(done.reason));
+  assert.deepEqual(world.started.slice(mark).filter(label => label.startsWith('编写 ')), []);
+  assert.equal(checked, 2);
+});
+
 test('deterministic read-only device-read.ts runs automatically for cleanup probes on aborted/failing or residue runs', async () => {
   const probe = { device: 'dev0', bed: 'bed-a', command: 'show widget residue' };
   const w1 = await makeWorld({ cleanupProbe: probe, abortedRun: true, verdict: (r) => (r < 2 ? 'fail' : 'pass') }), r1 = await w1.run(startArgs());
@@ -410,6 +456,24 @@ test('normal wait slices and failed commands leave the recorded run recoverable'
 });
 
 // Decision 388 removes the compile-owned reassignment, attempt limits, automatic secondary asks and model rotation. The revised story scenarios cover failed assignments and preserved sibling progress.
+
+test('a failed analysis brief is recorded and does not discard independently available device evidence or other analyses', async () => {
+  const fact = '合成：这条失败分析的任务书缺少设备输出';
+  const world = await makeWorld({ cases: 2, verdict: run => run === 1 ? 'fail' : 'pass',
+    intercept: (tool, argv) => tool === 'task-brief.ts' && argv[argv.indexOf('--role') + 1] === 'attribution' &&
+      argv[argv.indexOf('--case') + 1] === autoidOf(0) ? { code: SYSEXITS.EX_DATAERR, output: fact } : undefined,
+  });
+  const done = await world.run(startArgs());
+  assert.equal(done.status, 'done', String(done.reason));
+  assert.deepEqual(world.started.filter(label => label.startsWith('失败分析 ')), ['失败分析 01 · ' + autoidOf(1)]);
+  assert.equal(world.deviceRuns.n, 2);
+  const failures = Object.entries(readJson('compile-checkpoint.json').idempotency).filter(([key]) => key.includes(':analysis_unavailable:'));
+  assert.equal(failures.length, 1);
+  assert.ok(String(failures[0]![1]).includes(fact));
+  const state = readJson('pipeline.json');
+  assert.equal(state.cases[0].prior[0].notes, undefined);
+  assert.ok(state.cases[1].prior[0].notes);
+});
 
 test('failure analysis notes reject invalid evidence, keep UTF-8/quotes via pipeline.ts note, and assemble hints stop cleanly', async () => {
   const good = { judged: '无结论：设备不认这条命令（模型的判断，未经确认）', cause: '设备回答未知命令', remedy: '改用手册里的写法后再上机', evidence: LOG_LINE };
