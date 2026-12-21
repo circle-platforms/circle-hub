@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { COMPILE_SKIP, autoids, standardCases } from './support/compile.ts';
+import type { Claim } from '../../contracts/src/claim.ts';
+import { COMPILE_SKIP, MANIFEST_DOC, autoids, standardCases } from './support/compile.ts';
 import { all, bed, json } from './support/flow-bed.ts';
 import { runCompileFlow } from './support/flow.ts';
 
@@ -13,9 +14,14 @@ const skip = COMPILE_SKIP;
 
 test('S12 整条流程：一次没做完的编译，再启动时没有写范围，接着做完原来那一条，不收起', { skip, timeout: 900_000 }, async () => {
   const ids = autoids(3), cases = standardCases(ids), part = [ids[0]!];
-  bed.gateway.behaviour.loginRefused.add(1);
-  const first = await runCompileFlow(bed, { cases, only: part });
+  const first = await runCompileFlow(bed, { cases, refuseLoginAtMerge: 1, only: part });
   assert.deepEqual([first.result.status, first.submissions], ['stopped', []], '设备登录被拒，什么都没有发到设备上，第一次启动停下：' + JSON.stringify(first.result).slice(0, 1500));
+  assert.ok(bed.gateway.behaviour.deniedLogins.includes(1), '编写之后确有设备拒绝登录');
+  const prepared = json(join(first.folder, 'pipeline.json')).cases;
+  assert.deepEqual(prepared.map((row: { autoid: string; stage: string }) => [row.autoid, row.stage]), [[part[0], 'ready']]);
+  for (const stage of ['重组', '编写', '审计']) {
+    assert.equal(first.agents.filter(label => label.startsWith(stage + ' ') && label.endsWith(part[0]!)).length, 1);
+  }
   bed.gateway.behaviour.loginRefused.clear();
   const second = await runCompileFlow(bed, { cases, folder: first.folder, booking: first.booking });
   assert.deepEqual([second.result.status, second.result.totals, second.submissions], ['done', all(1), [1]], '接着做完的是原来那一条：' + JSON.stringify(second.result).slice(0, 1500));
@@ -24,8 +30,28 @@ test('S12 整条流程：一次没做完的编译，再启动时没有写范围�
   assert.deepEqual(json(join(first.folder, 'open-compile.json')).scope.cases, part);
 });
 
-// Decision 261 (the owner's word of 2026-12-16): a workflow pack that is published again does not put a compile away. Until then every fix of
-// the pack cost the compile under way: a launch that found another pack version set the folder's compile aside and compiled from the start, a
-// day of writing for 156 cases, also when the fix touched nothing a written case depends on. What the folder holds is now kept and judged again:
-// a plan run is opened anew under the pack as it is, the plans that were ready are carried into it as they are and the Hub judges them at the
-// merge, and a case the earlier pack had left out is taken in again and written (a fix reaches it).
+test('S12 预订时已有一台被测设备拒绝登录，不在缺少这台构建读数时启动编写', { skip, timeout: 900_000 }, async () => {
+  const ids = autoids(3), cases = standardCases(ids);
+  const opened = async () => (await Promise.all(['case-compile', 'recompose'].map(pack =>
+    bed.world.hub.records.store.find({ kind: 'run', key: 'runs.pack', value: pack })
+  ))).map(page => page.items.length);
+  const before = await opened();
+  bed.gateway.behaviour.loginRefused.add(1);
+  const first = await runCompileFlow(bed, { cases, only: [ids[0]!] });
+  assert.ok(bed.gateway.behaviour.deniedLogins.includes(1));
+  assert.equal(first.result.status, 'stopped', JSON.stringify(first.result));
+  const claims = (await bed.runRecord(first.booking)).device_observations as Claim[];
+  assert.ok(claims.some(claim => claim.statement.data?.kind === 'no_command_devices'));
+  const inventory = MANIFEST_DOC.beds[0]!;
+  assert.equal(inventory.devices[1]!.type, 'load-balancer');
+  const observed = claims.filter(claim => typeof claim.statement.data?.build === 'string');
+  assert.deepEqual(observed.map(claim => claim.statement.data!.label).sort(),
+    inventory.devices.filter((_, i) => i !== 1).map(device => inventory.name + '/' + device.name).sort());
+  const targets = inventory.devices.filter(device => device.type === 'load-balancer');
+  assert.equal(targets.length, 2);
+  assert.equal(observed.filter(claim => targets.some(device => claim.statement.data!.label === inventory.name + '/' + device.name)).length, 1);
+  assert.deepEqual(await opened(), before);
+  assert.deepEqual(first.agents, []);
+  assert.deepEqual(first.submissions, []);
+  assert.equal(existsSync(join(first.folder, 'open-compile.json')), false);
+});

@@ -171,6 +171,8 @@ export interface Behaviour {
   loseReceipt: boolean;
   /** Seats (index in the inventory) whose device cannot be logged in to: their reads are refused. */
   loginRefused: Set<number>;
+  /** Log the seats that actually refused a probe during this scenario. */
+  deniedLogins: number[];
   /** The device died while the workbook ran: the cases before this position have results, the case at it started and broke off, the later ones never began; null for none. */
   diedAt: number | null;
   /** Which device was lost and since when (an ISO instant), as the gateway reports it beside the results when the device died. */
@@ -188,7 +190,7 @@ export interface Behaviour {
   versionBySeat?: Record<number, string | null>;
 }
 
-const normalBehaviour = (): Behaviour => ({ verdict: new Map(), log: new Map(), loseReceipt: false, loginRefused: new Set(), diedAt: null, deviceDown: null, cleanable: true, residue: new Map(), down: false, working: false, version: 'Rel_FAMX_10_6_1_57' });
+const normalBehaviour = (): Behaviour => ({ verdict: new Map(), log: new Map(), loseReceipt: false, loginRefused: new Set(), deniedLogins: [], diedAt: null, deviceDown: null, cleanable: true, residue: new Map(), down: false, working: false, version: 'Rel_FAMX_10_6_1_57' });
 
 export interface Gateway {
   behaviour: Behaviour;
@@ -229,7 +231,10 @@ function playGateway(manifest = MANIFEST_DOC, deviceCount = manifest.beds[0].dev
         const seat = Number(args.seat);
         const device = manifest.beds[0].devices[seat];
         assert.ok(device);
-        if (b.loginRefused.has(seat)) return { ok: false, error: 'login refused' };
+        if (b.loginRefused.has(seat)) {
+          b.deniedLogins.push(seat);
+          return { ok: false, error: 'login refused' };
+        }
         if (args.command === 'inspect version') {
           const version = b.versionBySeat !== undefined && Object.hasOwn(b.versionBySeat, seat) ? b.versionBySeat[seat] : b.version;
           return { output: version === null ? 'synthetic shell prompt' : 'version: ' + version };
