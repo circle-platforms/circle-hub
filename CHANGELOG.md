@@ -4,6 +4,8 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- `case-compile` 3.37.14 and `recompose` 1.5.9 apply the same frozen command lexer when checking author sentences and adapted commands. Ambiguous signatures still need evidence.
+
 - `case-compile` 3.37.13 verifies an additional read on a legacy global route against the individual command signature, the product read-only policy, the original action and the selected device. The workbook verifier independently checks authorization for that read.
 
 - `case-compile` 3.37.12 uses Circle’s structured handoff for writers and checks each plan file independently. A legacy global method may supply the execution route for a cited global action with an unspecified actor. The workbook check repeats the route and cleanup checks. Canonical decimal keyword values can represent integers only for explicitly declared integer runner options.

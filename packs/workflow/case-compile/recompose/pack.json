@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "recompose",
-  "version": "1.5.8",
+  "version": "1.5.9",
   "kind": "workflow",
   "title": "用例重组",
   "description": "把测试脑图里的测试用例按锁定命令目录与手册整理为与测试环境解耦的重组记录，检查结构、逐字引文、命令语法与整批封批完整性",
@@ -110,8 +110,8 @@
     },
     {
       "path": "functions/local-checks.ts",
-      "sha256": "124a2d18b133c5fe8faef2be6ef9cb07f81b91aefd823d0dde9d8b84dae702e6",
-      "size": 19253
+      "sha256": "2e24412d11008e5e0a96829a9ea13015381b97df6d6531a54c70853195031b84",
+      "size": 19267
     },
     {
       "path": "functions/project.ts",
@@ -120,13 +120,13 @@
     },
     {
       "path": "functions/recompose-check.ts",
-      "sha256": "f4ecce5549a14fcbf26b9cfd5e83508763cb6cc948f5c04fc5d3ded0e4d50512",
-      "size": 46578
+      "sha256": "9749d92c2f6e72ce5de8209c67f7dd80aec111878f66b618fb6b82faf7cfb21c",
+      "size": 51100
     },
     {
       "path": "functions/recompose-evidence.ts",
-      "sha256": "e7a353e1d7791895e76f5c8f7d0988247cc48fa822fb5f409c9c32d5b036a679",
-      "size": 6054
+      "sha256": "f882dc82cab44cc03cd7d12e24c651357cf1d62c8e229d9a20a24ecdccb12626",
+      "size": 6070
     },
     {
       "path": "functions/record-shape.ts",
