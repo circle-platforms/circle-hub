@@ -422,3 +422,65 @@ test('execution_parts accepts segment: null combined with unnamed segment on the
   });
   assert.deepEqual(outcomes(f).map(o => o.verdict), ['pass'], JSON.stringify(outcomes(f)));
 });
+
+test('all prerequisites for one atom survive and a settled sibling cannot cover an outstanding one', () => {
+  const f=fixture();
+  const ready=pre0(f);
+  const missing={ ...ready,id:'other',summary:'test fixture is still needed',status:'missing',adjudication_state:'missing_prerequisite',adjudicated_by:null };
+  const parts=[missing,ready];
+  f.record.preconditions[0]={...missing,parts};
+  syncReview(f);
+  assert.deepEqual(outcomes(f).map(o=>o.verdict),['pass']);
+  ready.summary+=' changed';
+  assert.ok(outcomes(f).some(o=>o.verdict==='inconc'));
+  syncReview(f);
+  f.record.preconditions[0]={...ready,parts};
+  assert.ok(outcomes(f).some(o=>o.code==='recompose.atom_dropped'));
+  f.record.preconditions[0]={...missing,parts:[missing,{...ready,exit:null}]};
+  assert.ok(outcomes(f).some(o=>o.code==='recompose.missing_without_exit'));
+  f.record.preconditions[0]={...missing,parts:[missing,{...ready,atom_id:'other'}]};
+  assert.ok(outcomes(f).some(o=>o.code==='recompose.atom_dropped'));
+  f.record.preconditions[0]={...missing,parts:[missing,{...ready,adjudicated_by:'rec:'+'f'.repeat(64)}]};
+  assert.ok(outcomes(f).some(o=>o.verdict==='inconc'));
+});
+
+test('separate adaptations of one atom retain commands in order and cannot borrow evidence or conditions', () => {
+  const f=fixture();
+  const a=act0(f),first=structuredClone(a.adaptation);
+  const second={...structuredClone(first),equivalence_reason:'additional synthetic observation'};
+  const parts=[first,second];
+  const merged={...first,parts};
+  for (const key of ['commands','command_refs','equivalence_refs','changes','conditions']) {
+    if (key in first) merged[key]=parts.flatMap(p=>p[key]);
+  }
+  for(const key of ['adapted_text','equivalence_reason']) merged[key]=parts.map(p=>p[key]).join('\n');
+  a.adaptation=merged;
+  syncReview(f);
+  assert.deepEqual(outcomes(f).map(o=>o.verdict),['pass']);
+  a.adaptation={...merged,commands:first.commands};
+  assert.ok(outcomes(f).some(o=>o.code==='recompose.atom_dropped'));
+  a.adaptation={...merged,parts:[first,{...second,authority:'unrelated'}]};
+  assert.ok(outcomes(f).some(o=>o.code==='recompose.atom_dropped'));
+  a.adaptation={...merged,conditions:first.conditions,parts:[first,{...second,conditions:[]}]};
+  syncReview(f);
+  assert.ok(outcomes(f).some(o=>o.code==='recompose.unmarked_load_bearing'));
+});
+
+test('a reference from a different case does not become an author sentence through grounds', () => {
+  const f=fixture();
+  const other=f.subject.fields.source_ref+'/kityminder@1/n/unrelated';
+  f.record.expected_results.method.sources.push(other);
+  f.subject.evidence.push({reference:other,resolved:true,text:'another case'} as any);
+  assert.ok(outcomes(f).some(o=>o.reason==='missing_input'&&o.data?.value===other));
+});
+test('the part that changes a critical parameter must carry its own conditions', () => {
+  const f=fixture(), a=act0(f);
+  const first=structuredClone(a.adaptation);
+  const second={...structuredClone(first),commands:['widget health interval pool1 6'],conditions:[],load_bearing:false,changes:[]};
+  const parts=[first,second], merged={...first,parts};
+  for(const k of ['commands','command_refs','equivalence_refs','changes','conditions']) merged[k]=parts.flatMap(p=>p[k]??[]);
+  for(const k of ['adapted_text','equivalence_reason']) merged[k]=parts.map(p=>p[k]).join('\n');
+  a.adaptation=merged;
+  syncReview(f);
+  assert.ok(outcomes(f).some(o=>o.code==='recompose.unmarked_load_bearing'&&o.pointer?.endsWith('/commands/1')));
+});

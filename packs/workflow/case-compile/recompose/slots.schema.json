@@ -528,6 +528,118 @@
                 "conflict_field": {
                   "type": "string",
                   "minLength": 1
+                },
+                "parts": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "atom_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "summary": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "declared",
+                          "missing",
+                          "unmet"
+                        ]
+                      },
+                      "source_refs": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "minItems": 0,
+                        "maxItems": 2048
+                      },
+                      "missing_fact": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "next_action": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "adjudication_state": {
+                        "type": "string",
+                        "enum": [
+                          "settled",
+                          "underdetermined",
+                          "conflict",
+                          "missing_prerequisite"
+                        ]
+                      },
+                      "adjudicated_by": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "exit": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "action": {
+                                "type": "string"
+                              },
+                              "object": {
+                                "type": "string"
+                              },
+                              "owner": {
+                                "type": "string"
+                              },
+                              "due": {
+                                "type": "string"
+                              }
+                            },
+                            "required": []
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "conflicts": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "minItems": 0,
+                        "maxItems": 2048
+                      },
+                      "conflict_field": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "summary",
+                      "status",
+                      "source_refs"
+                    ]
+                  },
+                  "minItems": 2,
+                  "maxItems": 2048
                 }
               },
               "required": [
@@ -668,6 +780,120 @@
                             ]
                           },
                           "minItems": 0,
+                          "maxItems": 2048
+                        },
+                        "parts": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "action": {
+                                "type": "string",
+                                "enum": [
+                                  "parameter_change",
+                                  "equivalent_form",
+                                  "structural_completion"
+                                ]
+                              },
+                              "adapted_text": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "commands": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "minItems": 0,
+                                "maxItems": 2048
+                              },
+                              "command_refs": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "minItems": 0,
+                                "maxItems": 2048
+                              },
+                              "equivalence_reason": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "equivalence_refs": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "minItems": 0,
+                                "maxItems": 2048
+                              },
+                              "load_bearing": {
+                                "type": "boolean"
+                              },
+                              "conditions": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "minItems": 0,
+                                "maxItems": 2048
+                              },
+                              "source_of_value": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "authority": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "changes": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "role": {
+                                      "type": "string",
+                                      "enum": [
+                                        "asserted_value",
+                                        "trigger_direction",
+                                        "observation_object"
+                                      ]
+                                    },
+                                    "from_ref": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    "to_ref": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    }
+                                  },
+                                  "required": [
+                                    "role",
+                                    "from_ref",
+                                    "to_ref"
+                                  ]
+                                },
+                                "minItems": 0,
+                                "maxItems": 2048
+                              }
+                            },
+                            "required": [
+                              "action",
+                              "commands",
+                              "equivalence_reason",
+                              "equivalence_refs",
+                              "load_bearing",
+                              "conditions"
+                            ]
+                          },
+                          "minItems": 2,
                           "maxItems": 2048
                         }
                       },

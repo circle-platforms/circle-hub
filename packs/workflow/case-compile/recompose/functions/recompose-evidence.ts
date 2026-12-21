@@ -27,6 +27,10 @@ export function authorityOf(runInput: any, resultInput: any, context: any): any 
 export function reviewSubject(record: any, atom: string) {
     const actions = Array.isArray(record.test_inputs?.actions) ? record.test_inputs.actions : [];
     const matching = actions.filter((a: any) => a.atom_id === atom);
+    // Bind a review to the complete set of grouped claims. The later review
+    // receipt cannot itself be a premise of the review.
+    const details = Array.isArray(record.preconditions)
+        ? record.preconditions.find((p: any) => p?.atom_id === atom)?.parts : undefined;
     return {
         test_case_identifier: record.test_case_identifier,
         atom: record.traceability?.source_atoms?.find((a: any) => a.id === atom) ?? null,
@@ -34,6 +38,11 @@ export function reviewSubject(record: any, atom: string) {
         expected_results: record.expected_results,
         governing_sources: record.traceability?.governing_sources,
         candidates: record.traceability?.candidates,
+        ...(Array.isArray(details) ? { preconditions: details.map((row: any) => {
+            if (!object(row)) return row;
+            const { adjudicated_by, ...claim } = row;
+            return claim;
+        }) } : {}),
         adapted: matching.filter((a: any) => a.adaptation).map((a: any) => a.adaptation),
         parameter_bindings: matching.flatMap((a: any) => a.parameter_bindings ?? []),
     };
