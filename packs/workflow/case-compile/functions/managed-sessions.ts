@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
 import { bindArguments } from './binding.ts';
-import { actorFromPlan, contextName, sameContext, sameScope, unnamedSegment, validContext, validParts, type ExecutionContext, type ExecutionScope, type AuthoredContext } from './execution-context.ts';
+import { actorFromPlan, contextName, sameContext, sameScope, unnamedSegment, validContext, validParts, type ExecutionContext } from './execution-context.ts';
 import { addressKey } from './manifest.ts';
 import type { AllowedCall, RuntimeProfile } from './profile.ts';
 import { listed, shownValue } from './refusal-form.ts';
 import { runtimeMethod, type RuntimeContract } from './runtime-contract.ts';
 import type { PlanStep } from './slots.ts';
 import { isRecord } from './text.ts';
+import { isPartitionRoute, legacyPartitionGaps, legacyPartitionSelected, type VerifiedScope, type VerifiedContext } from './partition-route.ts';
 import type { AuthorityGap } from './typed-authority.ts';
 import type { ReadExecution } from './workbook.ts';
 
@@ -59,6 +60,7 @@ export function formatUnmatchedClaim(detail: UnmatchedClaimDetail): string {
 }
 
 export interface RequiredContextOptions {
+  contract?: RuntimeContract;
   profile?: RuntimeProfile;
   bedServices?: unknown;
   executionRequirements?: ReadonlyArray<{ criterion: string; after: number }>;
@@ -128,7 +130,7 @@ function plannedContexts(claim: Record<string, unknown>, sessions: readonly Mana
 }
 
 // The accepted recomposition supplies a cited interpretation only for a case without an explicit declaration.
-export function requiredContext(authored: unknown, recomposition: unknown, sessions: readonly ManagedSession[] = [], steps: readonly PlanStep[] = [], options?: RequiredContextOptions): ExecutionScope | null | undefined {
+export function requiredContext(authored: unknown, recomposition: unknown, sessions: readonly ManagedSession[] = [], steps: readonly PlanStep[] = [], options?: RequiredContextOptions): VerifiedScope | null | undefined {
   const record = isRecord(recomposition) ? recomposition.record : undefined;
   const claim = isRecord(record) ? record.execution_context : undefined;
   if (isRecord(record) && record.execution_parts !== undefined) {
@@ -149,7 +151,16 @@ export function requiredContext(authored: unknown, recomposition: unknown, sessi
   if (!isRecord(claim) || !Number.isSafeInteger(claim.depth) || Number(claim.depth) < 0 || typeof claim.quote !== 'string' || !claim.quote) return null;
   if (unnamedSegment(claim.segment) || actorFromPlan(claim.identity)) {
     const selected = plannedContexts(claim, sessions, steps, options);
-    return selected.length === 1 ? selected[0]! : null;
+    if (selected.length === 1) return selected[0]!;
+    // Historical partition methods are an explicit plan route, but give neither a named partition nor a named actor.
+    // Keep the verified anonymous intent separate from concrete execution contexts and re-check the route at merge.
+    if (sessions.length === 0 && options?.contract && options.profile &&
+        Object.keys(claim).every(key => ['segment', 'identity', 'depth', 'quote'].includes(key)) &&
+        unnamedSegment(claim.segment) && actorFromPlan(claim.identity) && contextName(claim.quote) &&
+        legacyPartitionSelected(options.contract, options.profile, steps)) {
+      return { segment: claim.segment, identity: claim.identity };
+    }
+    return null;
   }
   // A cited scope alone may have exactly one authorized actor. Do not let the submitted call break a tie.
   if (claim.identity === undefined && (claim.segment === null || contextName(claim.segment))) {
@@ -161,7 +172,8 @@ export function requiredContext(authored: unknown, recomposition: unknown, sessi
 }
 
 // Both the generator and the independent merge use the context verified by commands_known, including late recompositions.
-export function verifiedContext(authored: unknown, approved: unknown): AuthoredContext {
+export function verifiedContext(authored: unknown, approved: unknown): VerifiedContext {
+  if (isPartitionRoute(approved)) return { execution_context: authored === undefined ? approved : null };
   if (authored === undefined && approved === undefined) return {};
   if (validParts(approved)) return authored === undefined || (validParts(authored) && sameScope(authored, approved))
     ? { execution_context: approved } : { execution_context: null };
@@ -170,6 +182,7 @@ export function verifiedContext(authored: unknown, approved: unknown): AuthoredC
 }
 
 export interface ExecutionContextGapOptions {
+  contract?: RuntimeContract;
   bedServices?: unknown;
   executionRequirements?: ReadonlyArray<{ criterion: string; after: number }>;
   globalOnlyStepIndexes?: ReadonlySet<number>;
@@ -285,7 +298,8 @@ function responderMaterialSplitGaps(
   return gaps;
 }
 
-export function executionContextGaps(profile: RuntimeProfile, steps: readonly PlanStep[], required: ExecutionScope | null | undefined, options?: ExecutionContextGapOptions): AuthorityGap[] {
+export function executionContextGaps(profile: RuntimeProfile, steps: readonly PlanStep[], required: VerifiedScope | null | undefined, options?: ExecutionContextGapOptions): AuthorityGap[] {
+  if (isPartitionRoute(required)) return legacyPartitionGaps(options?.contract, profile, steps, options?.globalOnlyStepIndexes);
   const missing = (message: string): AuthorityGap[] => [{ document: 'profile', pointer: '/execution_contexts', message, verdict: 'inconc' }];
   const seatDeviceOf = (object: string): string | undefined => profile.seats.find(seat => seat.object === object)?.device;
   if (Array.isArray(required)) {

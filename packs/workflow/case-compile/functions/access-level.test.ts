@@ -3,7 +3,14 @@ import { test } from 'node:test';
 import { checkCommandsKnown, checkContractShape } from './checks.ts';
 import { parseRuntimeContract, refusedAccess } from './runtime-contract.ts';
 import { planSubject } from './subject.ts';
-import { goodData, AUTOID, COMMAND_CATALOG, CONTRACT_DOC, MANIFEST_DOC, QUOTE } from './test-support.ts';
+import { coreModel, workbookCheckInput } from '../testing/workbook-model.ts';
+import { generationFixture } from '../testing/workbook.ts';
+import { executionVolumes, generateWorkbook, generateWorkbookSet, type GenerationInput } from './generate.ts';
+import { verifiedContext } from './managed-sessions.ts';
+import { parseProfile } from './profile.ts';
+import { isManaged, planUnsuccessfulVolume } from './scope-delivery.ts';
+import checkWorkbook, { readWorkbook } from './workbook.ts';
+import { bedsOf, contractOf, subjectOf, goodData, AUTOID, COMMAND_CATALOG, CONTRACT_DOC, MANIFEST_DOC, QUOTE } from './test-support.ts';
 import { caseGroup } from '../testing/frozen-run.ts';
 import { entry, profileDocument } from '../testing/runtime.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
@@ -135,4 +142,61 @@ test('CLI_LEVEL_ENGINEER on non-cmd_eng and CLI_LEVEL_CONFIG on cmd_enable or cm
   assert.ok(cfgOnSegConfig.every((row) => row.verdict === 'pass'), JSON.stringify(cfgOnSegConfig));
   const engOnSegConfig = outcomesForMethod(opened.contract, opened.profile, 'cmd_seg_config', 'CLI_LEVEL_ENGINEER');
   assert.ok(engOnSegConfig.some((row) => row.verdict === 'fail' && row.statement.includes('CLI_LEVEL_ENGINEER') && row.statement.includes('cmd_eng')), JSON.stringify(engOnSegConfig));
+});
+
+test('a partition method is bound to its own recipe, including mixed delivery, without asserting a managed identity', () => {
+  const docs = levelFixture(true);
+  const contract = contractOf(docs.contract);
+  const parsed = parseProfile(docs.profile, contract, bedsOf());
+  assert.ok(parsed.ok);
+  const profile = parsed.profile;
+  const slots = goodData();
+  slots.steps[0].method = 'cmd_seg_config';
+  const input = subjectOf(slots, { contractDoc: docs.contract, profileDoc: docs.profile });
+  const base = generationFixture();
+  const marker = { segment: { named: false }, identity: { from_plan: true } };
+  input.subject.path = base.fields.path;
+  const record = {
+    test_case_identifier: { id: AUTOID }, expected_results: { slots: [] }, test_inputs: { actions: [] },
+    execution_context: { ...marker, depth: 1, quote: base.fields.path![1] },
+  };
+  const receiptId = 'rec:' + 'b'.repeat(64);
+  input.subject.recomposition = { receipt: receiptId, record };
+  slots.recomposition = { receipt: receiptId, case_id: AUTOID, slots: [], rebindings: [] };
+  const accepted = checkCommandsKnown(input);
+  assert.deepEqual(accepted.map(row => row.verdict), ['pass'], JSON.stringify(accepted));
+  const receipt = accepted[0].data!;
+  assert.deepEqual(receipt.execution_context, marker);
+  const fields = { ...base.fields, command_catalog: receipt.command_catalog, ...verifiedContext(undefined, receipt.execution_context) };
+  const inside: GenerationInput = { ...base, profile, contract, slots, fields };
+  const outside: GenerationInput = { ...base, profile, contract, fields: { ...base.fields, autoid: '990000000000000032' } };
+  assert.equal(isManaged(inside), false);
+  assert.deepEqual(executionVolumes([inside, outside]).map(group => group.length), [2]);
+  const bytes = generateWorkbookSet([inside, outside]);
+  const book = coreModel(bytes);
+  const read = readWorkbook(book, [inside, outside]);
+  assert.ok(read.ok, JSON.stringify(read));
+  assert.equal(read.execution_contexts, undefined);
+  assert.equal(read.execution_runtime, undefined);
+  assert.deepEqual(read.executions.filter(r => r.object === 'widget-seat' && !r.assertion).map(r => r.method), ['cmd_seg_config', 'configure']);
+  const plan_set = [inside, outside].map((r, i) => ({
+    item: i ? 'doc-1:c-2' : input.subject.item, fields: r.fields, plan: r.slots,
+    command_catalog: r.fields.command_catalog, command_identities: r.fields.command_identities,
+  }));
+  const subject = { ...workbookCheckInput(bytes).subject, ...input.subject, fields: base.fields, plan_set };
+  const verified = checkWorkbook({ subject, objects: input.objects });
+  assert.deepEqual(verified.map(r => r.verdict), ['pass'], JSON.stringify(verified));
+  assert.equal(verified[0].data?.execution_contexts, undefined);
+  const sources = [inside, outside].map(r => ({ autoid: r.fields.autoid, plan_run: r.plan_run }));
+  const unsuccessful = planUnsuccessfulVolume(sources, new Map([[inside.plan_run, [inside, outside]]]));
+  assert.deepEqual(unsuccessful?.bytes, bytes);
+  const unbound = { ...inside, fields: { ...fields, execution_context: undefined } };
+  assert.equal(readWorkbook(book, [unbound, outside]).ok, false);
+  const wrong = { ...inside, slots: goodData() };
+  assert.throws(() => generateWorkbook(wrong));
+  assert.equal(readWorkbook(book, [wrong, outside]).ok, false);
+  const first = book.sheets[0].rows.flatMap(row => row.cells).find(cell => cell.reference === 'F8')!;
+  assert.equal(first.text, 'cmd_seg_config');
+  first.text = 'cmd_config';
+  assert.equal(readWorkbook(book, [inside, outside]).ok, false);
 });

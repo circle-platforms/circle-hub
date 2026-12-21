@@ -117,6 +117,7 @@ export const GUARDED_MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'tests/story/step-12-flow-skipped.test.ts': 127,
   'tests/story/step-12-flow-unsupported.test.ts': 187,
   'tests/story/step-12-judge.test.ts': 93,
+  'tests/story/step-12-legacy-partition.test.ts': 39,
   'tests/story/step-12-many-cases.test.ts': 40,
   'tests/story/step-12-rework.test.ts': 112,
   'tests/story/step-12-scope-delivery.test.ts': 117,

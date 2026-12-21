@@ -4,6 +4,8 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- `case-compile` 3.37.6 checks registered partition methods on older runners for cases that leave the partition unnamed and the choice of actor to the script. The workbook binds the method to each case. Cleanup and address checks reuse the command resolved at each argument position within its execution scope. This check supplies no evidence of a named session.
+
 - With `case-compile` 3.37.4 the restart hook reads a workflow's arguments in both forms supported by Circle 1.26.0, an object or a JSON string encoding the object. The same single-use return number and stop checks apply to both forms.
 
 ## 0.5.36 - 2026-12-21

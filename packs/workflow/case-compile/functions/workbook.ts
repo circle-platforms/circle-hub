@@ -1,5 +1,6 @@
 import { coversOriginals, executionSheet, expectationsOf, type UsedCall } from './runner-version.ts';
 import { REQUIREMENTS_ID, REQUIREMENTS_PART } from './generated/skills/runner-workbook/workbook-writer/workbook-template.ts';
+import { isPartitionRoute } from './partition-route.ts';
 import { executionContextGaps, executionContextProof, requiredContext, type ContextProof } from './managed-sessions.ts';
 import { captureLifecycleGaps } from './block-checks.ts';
 import {blockReviewIdentity} from './block-review-identity.ts';
@@ -44,8 +45,8 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
     const slots = readSlots(recipe.slots);
     if (!slots.ok) return { ok: false, problems: [{ rule: 'slots', pointer: '/slots', message: '自动化用例不完整' }] };
     if (blockMeta(slots.slots) && slots.slots.steps.some((step) => step.restore_for !== undefined)) {
-      const resolved = planCommands(recipe.contract, recipe.profile, slots.slots, recipe.fields.command_catalog);
-      const gaps = prepareRestores(recipe.contract, recipe.profile, slots.slots, recipe.fields.command_catalog, resolved.byLine, recipe.fields.manifest_sha256);
+      const resolved = planCommands(recipe.contract, recipe.profile, slots.slots, recipe.fields.command_catalog, recipe.fields.execution_context);
+      const gaps = prepareRestores(recipe.contract, recipe.profile, slots.slots, recipe.fields.command_catalog, resolved.byPointer, recipe.fields.manifest_sha256);
       if (gaps.length) return { ok: false, problems: gaps.map((gap) => ({ rule: 'restore', pointer: gap.pointer, message: gap.message })) };
     }
     if (slots.slots.steps.some(step => step.cell_input)) {
@@ -164,9 +165,9 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
   let row = headerRow + 2;
   for (const [k, recipe] of set.entries()) { const plan = plans[k]; let statement = FORMAT.statement_type;
   const resolved = planCommands(recipe.contract, profile, plan, recipe.fields.command_catalog, recipe.fields.execution_context);
-  for (const gap of executionContextGaps(profile, plan.steps, recipe.fields.execution_context, { bedServices: recipe.fields.bed_services, executionRequirements: plan.execution_requirements, globalOnlyStepIndexes: resolved.globalOnlyStepIndexes })) issue('execution', gap.pointer, gap.message);
+  for (const gap of executionContextGaps(profile, plan.steps, recipe.fields.execution_context, { contract: recipe.contract, bedServices: recipe.fields.bed_services, executionRequirements: plan.execution_requirements, globalOnlyStepIndexes: resolved.globalOnlyStepIndexes })) issue('execution', gap.pointer, gap.message);
   for (const gap of captureLifecycleGaps(recipe.contract, profile, plan)) issue('execution', gap.pointer, gap.message);
-  for (const gap of resolved.sessionTransitionProblems) issue('execution', gap.pointer, gap.message);
+  for (const gap of isPartitionRoute(recipe.fields.execution_context) ? resolved.problems : resolved.sessionTransitionProblems) issue('execution', gap.pointer, gap.message);
   const captured = new Map<string,ReadExecution>();
   const prepared = k === 0 && preparation.length > 0;
   if (prepared) for (const [j, call] of preparation.entries()) {
@@ -272,9 +273,13 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
   }
   return problems.length ? { ok: false, problems } : { ok: true, executions, ...(execution_runtime ? {execution_runtime} : {}), autoids: set.map((value) => value.fields.autoid), ...(Object.keys(contexts).length ? { execution_contexts: contexts } : {}) };
 }
-function generationFields(value: unknown): GenerationFields | null {
+function generationFields(value: unknown, source: 'author' | 'plan_set'): GenerationFields | null {
   if (!isRecord(value) || typeof value.autoid !== 'string' || typeof value.title !== 'string' || !Array.isArray(value.steps) || value.steps.some((v) => !isRecord(v) || typeof v.text !== 'string') || value.priority !== null && typeof value.priority !== 'string') return null;
-  return { ...(value.execution_context !== undefined ? { execution_context: requiredContext(value.execution_context, undefined) } : {}), autoid: value.autoid, title: value.title, ...(Array.isArray(value.path) ? { path: value.path as string[] } : {}), priority: value.priority, steps: value.steps as Array<{ text: string }> };
+  // Only the projected set carries the accepted commands_known result. A claim
+  // supplied as original metadata cannot substitute for that result.
+  const context = source === 'plan_set' && isPartitionRoute(value.execution_context)
+    ? value.execution_context : requiredContext(value.execution_context, undefined);
+  return { ...(context !== undefined ? { execution_context: context } : {}), autoid: value.autoid, title: value.title, ...(Array.isArray(value.path) ? { path: value.path as string[] } : {}), priority: value.priority, steps: value.steps as Array<{ text: string }> };
 }
 export default function check(input: unknown): Outcome[] {
   const given = isRecord(input) && isRecord(input.subject) ? input.subject : {};
@@ -289,7 +294,7 @@ export default function check(input: unknown): Outcome[] {
     return unknown('missing_input', '缺少自动化用例 Excel。下一步由编写模型把自动化用例检查正确，生成并上传自动化用例 Excel，再继续脚本合并' + basis);
   }
   const raw = isRecord(s.workbook) ? s.workbook : {}; const generation = isRecord(s.generation) ? s.generation : {};
-  const contract = parseRuntimeContract(readObjectByRef(objects, s.contract)); const inventory = parseManifest(readObjectByRef(objects, s.manifest)); const slots = readSlots(s.data); const fields = generationFields(s.fields);
+  const contract = parseRuntimeContract(readObjectByRef(objects, s.contract)); const inventory = parseManifest(readObjectByRef(objects, s.manifest)); const slots = readSlots(s.data); const fields = generationFields(s.fields, 'author');
   const profile = contract.ok && inventory.ok ? parseProfile(readObjectByRef(objects, s.profile), contract.contract, inventory.beds) : null;
   if (!contract.ok || !inventory.ok || !profile?.ok || !slots.ok || !fields || typeof generation.plan_run !== 'string' || typeof generation.build !== 'string' || generation.generator !== FORMAT.generator || typeof s.manifest_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(s.manifest_sha256)) return unknown('check_error', '缺少执行器规则、测试环境或自动化用例的原始资料；下一步由编写模型重新下载已检查正确的自动化用例和原始资料，再做脚本合并。');
   const qualifier = markers(profile.profile.synthetic, contract.contract); const pointer = '/workbook';
@@ -299,7 +304,7 @@ export default function check(input: unknown): Outcome[] {
   if (checked.some(v => v.verdict === 'fail')) return fail('自动化用例中的步骤、地址或预期结果有错误；下一步由编写模型改好自动化用例，再生成自动化用例 Excel');
   const unverified = checked.find(v => v.verdict === 'inconc');
   if (unverified) return [{ ...unverified, statement: '自动化用例 Excel 尚未检查。' + unverified.statement, grounds, ...(item ? { item } : {}) }];
-  fields.execution_context = requiredContext(fields.execution_context, s.recomposition,profile.profile.execution_contexts,slots.slots.steps,{profile:profile.profile,bedServices:s.bed_services,executionRequirements:slots.slots.execution_requirements});
+  fields.execution_context = requiredContext(fields.execution_context, s.recomposition,profile.profile.execution_contexts,slots.slots.steps,{contract:contract.contract,profile:profile.profile,bedServices:s.bed_services,executionRequirements:slots.slots.execution_requirements});
   fields.source_atoms=isRecord(s.fields)?s.fields.source_atoms:undefined;fields.bed_services=s.bed_services;fields.manifest_sha256=s.manifest_sha256 as string;fields.criteria_review=s.criteria_review;fields.expected_nodes=isRecord(s.fields)?s.fields.expected_nodes:undefined;fields.command_identities=isRecord(s.fields)?s.fields.command_identities:undefined;fields.command_catalog=isRecord(s.fields)?s.fields.command_catalog:undefined;
   const own: GenerationInput = { slots: slots.slots, fields, contract: contract.contract, profile: profile.profile, plan_run: generation.plan_run, build: generation.build };
   // Several cases (decision 104): the run froze, from the plan run's accepted result, every case's accepted plan and catalog
@@ -311,7 +316,7 @@ export default function check(input: unknown): Outcome[] {
     if (!frozen || !frozen.length || mine.length !== 1 || !isRecord(mine[0]) || canonicalJson(mine[0].plan ?? null) !== canonicalJson(s.data ?? null)) return fail(`自动化用例与本次脚本合并检查的脚本编写运行 ${generation.plan_run} 中已受理版本不一致；若修改或返工了自动化用例，不要往已锁定的 ${generation.plan_run} 或当前脚本合并运行重新提交，必须先用 start_run 新建一次脚本编写运行（predecessor 填 test-bed 预订号）提交并检查、重新生成自动化用例 Excel 再新建脚本合并运行；只有内容完全未改时才按 ${generation.plan_run} 原样再交一次`, '/data');
     recipes = [];
     for (const entry of frozen) {
-      const case_fields = isRecord(entry) ? generationFields(entry.fields) : null; const plan = isRecord(entry) ? readSlots(entry.plan) : null;
+      const case_fields = isRecord(entry) ? generationFields(entry.fields, 'plan_set') : null; const plan = isRecord(entry) ? readSlots(entry.plan) : null;
       if (!case_fields || !plan?.ok || !isRecord(entry)) return unknown('check_error', '自动化用例不完整，无法重新生成自动化用例 Excel；请重新下载已检查正确的自动化用例，再做脚本合并。');
       const extra = isRecord(entry.fields) ? entry.fields : {};
       recipes.push({ slots: plan.slots, fields: { ...case_fields, source_atoms: extra.source_atoms, bed_services: s.bed_services, manifest_sha256: s.manifest_sha256 as string, criteria_review: s.criteria_review, expected_nodes: extra.expected_nodes, command_identities: entry.command_identities, command_catalog: entry.command_catalog }, contract: contract.contract, profile: profile.profile, plan_run: generation.plan_run, build: generation.build });
