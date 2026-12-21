@@ -293,6 +293,62 @@ function signatureBounds(node: BriefNode): string[] {
 
 /** `words` are the command words of `commands`, in the same order: what the brief's heading of each cited command says. */
 export interface AuthoringBrief { text: string; commands: string[]; words: string[]; others: string[]; missing: string[] }
+
+/** Keep the original order and positions of parts; the enclosing row is the aggregate of them. */
+function recordParts(row: Record<string, unknown>, path: string): Array<{ row: Record<string, unknown>; path?: string }> {
+  return Array.isArray(row.parts)
+    ? row.parts.flatMap((part, index) => isRecord(part) ? [{ row: part, path: `${path}/parts/${index}` }] : [])
+    : [{ row }];
+}
+const textList = (value: unknown): string[] => Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && v.length > 0) : [];
+
+function adaptationRows(record: Record<string, unknown>): Array<{ atom: string; row: Record<string, unknown>; path?: string }> {
+  const actions = isRecord(record.test_inputs) && Array.isArray(record.test_inputs.actions) ? record.test_inputs.actions : [];
+  return actions.flatMap((action, index) => {
+    if (!isRecord(action) || !isRecord(action.adaptation)) return [];
+    const atom = typeof action.atom_id === 'string' ? action.atom_id : '';
+    return recordParts(action.adaptation, `/test_inputs/actions/${index}/adaptation`).map(part => ({ atom, ...part }));
+  });
+}
+
+function adaptationPartsOf(rows: ReturnType<typeof adaptationRows>): BriefAdaptationPart[] {
+  return rows.flatMap(({ atom, row, path }) => path === undefined ? [] : [{
+    atom, path, action: typeof row.action === 'string' ? row.action : '',
+    ...(typeof row.adapted_text === 'string' ? { adapted_text: row.adapted_text } : {}),
+    commands: textList(row.commands), ...(Array.isArray(row.command_refs) ? { command_refs: textList(row.command_refs) } : {}),
+    equivalence_reason: typeof row.equivalence_reason === 'string' ? row.equivalence_reason : '', equivalence_refs: textList(row.equivalence_refs),
+    load_bearing: row.load_bearing === true, conditions: textList(row.conditions),
+    ...(typeof row.source_of_value === 'string' ? { source_of_value: row.source_of_value } : {}),
+    ...(typeof row.authority === 'string' ? { authority: row.authority } : {}),
+    ...(Array.isArray(row.changes) ? { changes: row.changes.filter(isRecord).flatMap(change =>
+      typeof change.role === 'string' && typeof change.from_ref === 'string' && typeof change.to_ref === 'string' ? [{ role: change.role, from_ref: change.from_ref, to_ref: change.to_ref }] : []) } : {}),
+  }]);
+}
+
+function preconditionRows(record: Record<string, unknown>): Array<{ row: Record<string, unknown>; path?: string }> {
+  return (Array.isArray(record.preconditions) ? record.preconditions : []).flatMap((row, index) => isRecord(row) ? recordParts(row, `/preconditions/${index}`) : []);
+}
+
+function preconditionOf(st: Record<string, unknown>, path?: string): BriefPrecondition | null {
+  const atom = typeof st.atom_id === 'string' ? st.atom_id : '';
+  const reason = typeof st.summary === 'string' ? st.summary : '';
+  const state = typeof st.adjudication_state === 'string' ? st.adjudication_state : '';
+  const prerequisites = textList(st.source_refs);
+  if (path === undefined && state !== 'missing_prerequisite' && st.status !== 'missing' && prerequisites.length === 0) return null;
+  return { atom, reason, prerequisites, state, origin: RECOMPOSE_STATES_ORIGIN,
+    ...(path === undefined ? {} : { part: { path,
+      ...(typeof st.id === 'string' ? { id: st.id } : {}),
+      ...(typeof st.status === 'string' ? { status: st.status } : {}),
+      ...(typeof st.missing_fact === 'string' ? { missing_fact: st.missing_fact } : {}),
+      ...(typeof st.next_action === 'string' ? { next_action: st.next_action } : {}),
+      ...(typeof st.adjudicated_by === 'string' || st.adjudicated_by === null ? { adjudicated_by: st.adjudicated_by } : {}),
+      ...(Array.isArray(st.conflicts) ? { conflicts: textList(st.conflicts) } : {}),
+      ...(typeof st.conflict_field === 'string' ? { conflict_field: st.conflict_field } : {}),
+      ...(st.exit === null ? { exit: null } : isRecord(st.exit) ? { exit: Object.fromEntries(Object.entries(st.exit).filter(([key, value]) => ['action', 'object', 'owner', 'due'].includes(key) && typeof value === 'string')) as Record<string, string> } : {}),
+    } }),
+  };
+}
+
 function collectKnowledgeSets(
   recomposition: Record<string, unknown>,
   record: Record<string, unknown>,
@@ -302,12 +358,8 @@ function collectKnowledgeSets(
   const named = new Set<string>(referencedPaths(recomposition, knowledge.root));
   const topWords = new Set((knowledge.nodes.get(COMMANDS)?.children ?? []).map((c) => c.name));
   const candidates: string[] = [...extraLines];
-  const actions = isRecord(record.test_inputs) && Array.isArray(record.test_inputs.actions) ? record.test_inputs.actions : [];
-  for (const action of actions) {
-    const row = isRecord(action) && isRecord(action.adaptation) ? action.adaptation : null;
-    if (row && Array.isArray(row.commands)) {
-      for (const line of row.commands) if (typeof line === 'string' && line.trim()) candidates.push(line);
-    }
+  for (const { row } of adaptationRows(record)) {
+    for (const line of textList(row.commands)) if (line.trim()) candidates.push(line);
   }
   const sourceAtoms = isRecord(record.traceability) && Array.isArray(record.traceability.source_atoms) ? record.traceability.source_atoms : [];
   for (const atom of sourceAtoms) {
@@ -652,6 +704,9 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
     + (policy.inverse_alternatives.length ? ' Undo precedence: if an enum parameter takes one member of a mutually inverse pair, undo uses the other value on the same command; if the final command word is one member and a sibling command holds the other, undo uses the sibling command; otherwise apply prefix rules.' : ''));
   else out.push('run.json has no product command_policy; undo rules and read-only forms are omitted below.');
   if (runnerCleanup) out.push(runnerCleanupSummaryText(runnerCleanup));
+  const groupedConditions = preconditionRows(record).flatMap(({ row, path }) => path === undefined ? [] : [preconditionOf(row, path)!]);
+  if (groupedConditions.length) out.push('', '## Individual recomposition conditions', ...renderPreconditionRows(groupedConditions));
+  out.push(...renderAdaptationParts(adaptationPartsOf(adaptationRows(record))));
   out.push('', `## Commands cited by recomposition (${commands.length})`);
   if (!commands.length) out.push('', 'Recomposition cited no command-tree entries; query syntax with cmd-lookup.ts --heads \'<prefix>\' and --param \'<command words>\' instead of searching raw knowledge/ files.');
   const commandWords: string[] = [];
@@ -750,12 +805,23 @@ export interface PlumbBriefCandidateStep {
 }
 export interface PlumbBriefCandidates { status: 'unconfirmed'; decided_by: 'model'; model_version: string | null; source_file?: string; steps: PlumbBriefCandidateStep[] }
 
+interface BriefAdaptationPart {
+  atom: string; path: string; action: string; adapted_text?: string;
+  commands: string[]; command_refs?: string[]; equivalence_reason: string; equivalence_refs: string[];
+  load_bearing: boolean; conditions: string[]; source_of_value?: string; authority?: string;
+  changes?: Array<{ role: string; from_ref: string; to_ref: string }>;
+}
+interface BriefPrecondition {
+  atom: string; reason: string; prerequisites: string[]; state: string; origin: typeof RECOMPOSE_STATES_ORIGIN;
+  part?: { path: string; id?: string; status?: string; missing_fact?: string; next_action?: string; adjudicated_by?: string | null; conflicts?: string[]; conflict_field?: string; exit?: Record<string, string> | null };
+}
+
 export interface CompileBriefV1 {
   schema: typeof COMPILE_BRIEF_SCHEMA; brief_sha256: string;
   identity: { autoid: string; item_id: string; index: string; title: string; product: string; version: string; build: string; run: string; knowledge_root: string; round: number; attempt_limit: number; remaining_attempts: number; created_at: string };
   task: { mode: CompileBriefMode; target_plan_path: string; plan_exists: boolean; final_attempt: boolean; vary_form_required: boolean; directives: string[]; user_rulings: Array<{ source: string; target: string; ruling: string; from_scope?: true }>; exclusions: string[] };
   materials: {
-    original_case: { execution?: ReturnType<typeof executionFacts>; items_file: string; atoms: CompileBriefAtom[]; recomposition: { receipt: string; case_id: string; equivalence_notes: string[]; unresolved_unknowns: string[]; expectation_slots: Array<{ slot: string; quote_ref: string; text: string }> } };
+    original_case: { execution?: ReturnType<typeof executionFacts>; items_file: string; atoms: CompileBriefAtom[]; recomposition: { receipt: string; case_id: string; equivalence_notes: string[]; adaptation_parts?: BriefAdaptationPart[]; unresolved_unknowns: string[]; expectation_slots: Array<{ slot: string; quote_ref: string; text: string }> } };
     commands_and_manual: {
       policy_present: boolean; declared_policy: BriefPolicy | null;
       runner_cleanup?: { source: string; sha256: string; objects: string[]; rule_count: number; order?: RunnerCleanup['order'] };
@@ -763,7 +829,7 @@ export interface CompileBriefV1 {
       referenced_other_nodes: Array<{ path: string; where: string; included: boolean; node_block: string[] }>;
       missing_paths: string[]; plumb_candidates?: PlumbBriefCandidates;
     };
-    prerequisites: { status: 'extracted' | 'partial_recompose_only' | 'none_declared_or_found_in_recompose' | 'recompose_states_unreadable'; from_recompose_states: Array<{ atom: string; reason: string; prerequisites: string[]; state: string; origin: typeof RECOMPOSE_STATES_ORIGIN }>; from_product_catalog: string[]; ancestor_command_hints: string[]; manual_scan_required: boolean; scan_reason: string };
+    prerequisites: { status: 'extracted' | 'partial_recompose_only' | 'none_declared_or_found_in_recompose' | 'recompose_states_unreadable'; from_recompose_states: BriefPrecondition[]; from_product_catalog: string[]; ancestor_command_hints: string[]; manual_scan_required: boolean; scan_reason: string };
     bed_facts: { bed_name: string | null; facts_status: 'extracted_from_frozen_manifest' | 'manifest_unavailable'; segments: BedFacts['segments']; listeners: BedFacts['listeners']; blind: BedFacts['blind']; backends: BedFacts['backends']; unknowns: BedFacts['unknowns']; trigger_types: string[]; forbidden_combinations: string[];
       services?: BedFacts['services'];
       responder_services?: ResponderBriefFact[];
@@ -968,14 +1034,14 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
     return { path, where: 'locked knowledge-tree reference', included, node_block: included ? blockLines : [] };
   });
 
-  const actions = isRecord(record.test_inputs) && Array.isArray(record.test_inputs.actions) ? record.test_inputs.actions : [];
+  const adaptations = adaptationRows(record);
   const equivalenceNotes: string[] = [];
-  for (const action of actions) {
-    const row = isRecord(action) && isRecord(action.adaptation) ? action.adaptation : null;
-    if (row && typeof row.equivalence_reason === 'string' && row.equivalence_reason.trim()) {
+  for (const { row } of adaptations) {
+    if (typeof row.equivalence_reason === 'string' && row.equivalence_reason.trim()) {
       equivalenceNotes.push(row.equivalence_reason.trim());
     }
   }
+  const adaptationParts = adaptationPartsOf(adaptations);
   const unresolvedUnknowns = Array.isArray(record.open_issues)
     ? record.open_issues
         .map(formatRecomposeUnknown)
@@ -997,23 +1063,14 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
     });
 
   const statesReadable = Array.isArray(record.preconditions);
-  const statesSource: unknown[] = Array.isArray(record.preconditions) ? record.preconditions : [];
-  const fromRecomposeStates: Array<{
-    atom: string;
-    reason: string;
-    prerequisites: string[];
-    state: string;
-    origin: typeof RECOMPOSE_STATES_ORIGIN;
-  }> = [];
+  const fromRecomposeStates: BriefPrecondition[] = [];
   let userRulings: Array<{ source: string; target: string; ruling: string }> = [];
-  for (const st of statesSource.filter(isRecord)) {
+  for (const { row: st, path } of preconditionRows(record)) {
     const atom = typeof st.atom_id === 'string' ? st.atom_id : '';
     const reason = typeof st.summary === 'string' ? st.summary : '';
     const state = typeof st.adjudication_state === 'string' ? st.adjudication_state : '';
-    const prereqs = Array.isArray(st.source_refs) ? st.source_refs.filter((p): p is string => typeof p === 'string' && p.length > 0) : [];
-    if (state === 'missing_prerequisite' || st.status === 'missing' || prereqs.length > 0) {
-      fromRecomposeStates.push({ atom, reason, prerequisites: prereqs, state, origin: RECOMPOSE_STATES_ORIGIN });
-    }
+    const condition = preconditionOf(st, path);
+    if (condition) fromRecomposeStates.push(condition);
     if (state === 'settled' && matchUserDecisionPrefix(reason) !== null) {
       userRulings.push({ source: RECOMPOSE_STATES_ORIGIN, target: atom, ruling: reason });
     }
@@ -1095,6 +1152,7 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
           receipt: typeof recomposition!.receipt === 'string' ? recomposition!.receipt : '',
           case_id: caseId,
           equivalence_notes: equivalenceNotes,
+          ...(adaptationParts.length ? { adaptation_parts: adaptationParts } : {}),
           unresolved_unknowns: unresolvedUnknowns,
           expectation_slots: expectationSlots,
         },
@@ -1231,6 +1289,21 @@ export function validateCompileBrief(value: unknown, expectedItem?: unknown): { 
     }
   }
 
+  // A grouped record carries each original condition and adaptation, with its own evidence. A brief
+  // saved before the grouping was read must not be used as if it disclosed the complete record.
+  const adaptationParts = isRecord(orig?.recomposition) ? orig.recomposition.adaptation_parts : undefined;
+  if (adaptationParts !== undefined && (!Array.isArray(adaptationParts) || adaptationParts.some(part => !isRecord(part) ||
+      typeof part.atom !== 'string' || typeof part.path !== 'string' || typeof part.action !== 'string' ||
+      typeof part.equivalence_reason !== 'string' || typeof part.load_bearing !== 'boolean' ||
+      [part.commands, part.equivalence_refs, part.conditions].some(values => !Array.isArray(values) || values.some(value => typeof value !== 'string'))))) {
+    problems.push('original_case.recomposition.adaptation_parts has invalid shape');
+  }
+  const sourceRecord = expectedItem === undefined ? null : recompositionRecordOf(expectedItem);
+  if (isRecord(sourceRecord)) {
+    const expected = adaptationPartsOf(adaptationRows(sourceRecord));
+    if (canonicalJson(adaptationParts ?? []) !== canonicalJson(expected)) problems.push('original_case.recomposition.adaptation_parts do not match the recorded adaptations');
+  }
+
   const cmdManual = isRecord(materials.commands_and_manual) ? materials.commands_and_manual : null;
   const rootHex = typeof identity.knowledge_root === 'string' && /^[0-9a-f]{64}$/.test(identity.knowledge_root) ? identity.knowledge_root : '';
   if (cmdManual) {
@@ -1262,6 +1335,11 @@ export function validateCompileBrief(value: unknown, expectedItem?: unknown): { 
     }
     if (hasRecomp && !hasCatalog && (prereqs.status !== 'partial_recompose_only' || prereqs.manual_scan_required !== true)) problems.push('If only recomposition prerequisites exist, prerequisites.status requires partial_recompose_only and manual_scan_required === true');
     if (hasCatalog && prereqs.status !== 'extracted') problems.push('If product-catalog prerequisites exist, prerequisites.status requires extracted');
+    if (isRecord(sourceRecord)) {
+      const expected = preconditionRows(sourceRecord).flatMap(({ row, path }) => path === undefined ? [] : [preconditionOf(row, path)!]);
+      const actual = (Array.isArray(prereqs.from_recompose_states) ? prereqs.from_recompose_states : []).filter(row => isRecord(row) && row.part !== undefined);
+      if (canonicalJson(actual) !== canonicalJson(expected)) problems.push('materials.prerequisites.from_recompose_states do not match the recorded condition parts');
+    }
   }
 
   const entries = Array.isArray(priorHistory.entries) ? priorHistory.entries : null;
@@ -1340,12 +1418,37 @@ export function renderPrerequisiteLines(prereqs: CompileBriefV1['materials']['pr
     : prereqs.from_product_catalog.length ? `Extracted ${prereqs.from_product_catalog.length} prerequisite(s) from the product catalog; still check same-build manual text and examples.`
     : prereqs.from_recompose_states.length ? PREREQ_PARTIAL_RECOMPOSE_REASON : PREREQ_SCAN_REASON;
   const out: string[] = [...wrapProseLine(`- Prerequisite check status (${prereqs.status}): `, explanation)];
-  for (const pre of prereqs.from_recompose_states) {
-    out.push(...wrapProseLine(`  · Source: recomposition record (${pre.origin ?? RECOMPOSE_STATES_ORIGIN})${pre.state ? `, state ${pre.state}` : ''}, atom ${pre.atom}: `, pre.reason || 'Declared prerequisite'));
-    for (const line of pre.prerequisites) out.push(...wrapProseLine('    - ', line));
-  }
+  out.push(...renderPreconditionRows(prereqs.from_recompose_states));
   for (const item of prereqs.from_product_catalog) out.push(...wrapProseLine('  · Source: product catalog: ', item));
   for (const hint of prereqs.ancestor_command_hints) out.push(...wrapProseLine('  · Source: ancestor command hint: ', hint));
+  return out;
+}
+
+function renderPreconditionRows(rows: readonly BriefPrecondition[]): string[] {
+  const out: string[] = [];
+  for (const pre of rows) {
+    const part = pre.part, detail = part ? `, ${part.path}${part.id ? `, id ${part.id}` : ''}${part.status ? `, status ${part.status}` : ''}` : '';
+    out.push(...wrapProseLine(`  · Source: recomposition record (${pre.origin ?? RECOMPOSE_STATES_ORIGIN})${pre.state ? `, state ${pre.state}` : ''}, atom ${pre.atom}${detail}: `, pre.reason || 'Declared prerequisite'));
+    for (const line of pre.prerequisites) out.push(...wrapProseLine('    - ', line));
+    if (part) for (const [field, value] of Object.entries(part)) {
+      if (field !== 'path' && field !== 'id' && field !== 'status') out.push(...wrapProseLine(`    ${field}: `, typeof value === 'string' ? value : JSON.stringify(value)));
+    }
+  }
+  return out;
+}
+
+function renderAdaptationParts(parts: readonly BriefAdaptationPart[]): string[] {
+  if (parts.length === 0) return [];
+  const out = [`- Individual recomposition adaptations (${parts.length}, in recorded order):`];
+  for (const { atom, path, ...part } of parts) {
+    out.push(`  · Atom ${atom}, ${path}`);
+    for (const [field, value] of Object.entries(part)) {
+      if (Array.isArray(value)) {
+        out.push(`    ${field} (${value.length}):`);
+        for (const [index, entry] of value.entries()) out.push(...wrapProseLine(`      ${index + 1}. `, typeof entry === 'string' ? entry : JSON.stringify(entry)));
+      } else out.push(...wrapProseLine(`    ${field}: `, String(value)));
+    }
+  }
   return out;
 }
 
@@ -1415,6 +1518,7 @@ export function renderSupplementaryDisclosureLines(brief: CompileBriefV1): strin
       out.push(...wrapProseLine('  · ', note));
     }
   }
+  out.push(...renderAdaptationParts(brief.materials.original_case.recomposition.adaptation_parts ?? []));
   if (brief.task.exclusions.length > 0) {
     out.push(...wrapProseLine('- Run-level exclusions: ', brief.task.exclusions.join(', ')));
   }

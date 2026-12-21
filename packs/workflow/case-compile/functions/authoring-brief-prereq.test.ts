@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildCompileBrief, renderCompileBriefMd } from './authoring-brief.ts';
+import { authoringBrief, buildCompileBrief, computeCompileBriefSha256, renderCompileBriefMd, validateCompileBrief } from './authoring-brief.ts';
 import type { BriefKnowledge } from './authoring-brief.ts';
+import { renderTaskBrief, resolveSubagentRole } from './subagent-roles.ts';
 
 const ROOT = 'a'.repeat(64);
 
@@ -89,6 +90,46 @@ test('buildCompileBrief lists prerequisites from record.preconditions (real shap
   const md = renderCompileBriefMd(brief!);
   for (const line of prerequisites) assert.match(md, new RegExp(line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.doesNotMatch(md, /none_declared_or_found_in_recompose/);
+});
+
+test('grouped conditions and adaptations disclose each original status, command, and evidence to the writer in order', () => {
+  const item = itemWithSourceStates([]);
+  const record = item.fields.recomposition.record as Record<string, unknown>;
+  const missing = { id: 'pre-a1-missing', atom_id: 'a1', status: 'missing', adjudication_state: 'missing_prerequisite', summary: 'Synthetic prerequisite one', source_refs: ['source-one', 'source-two'], missing_fact: 'Missing first condition', next_action: 'Establish it first' };
+  const settled = { id: 'pre-a1-settled', atom_id: 'a1', status: 'declared', adjudication_state: 'settled', summary: 'Model decision: keep second condition', source_refs: ['source-three'], adjudicated_by: null };
+  const another = { id: 'pre-a1-another', atom_id: 'a1', status: 'missing', adjudication_state: 'missing_prerequisite', summary: 'Synthetic prerequisite three', source_refs: ['source-four', 'source-four'] };
+  const ruling = { id: 'pre-a1-ruling', atom_id: 'a1', status: 'declared', adjudication_state: 'settled', summary: 'User decision: synthetic scope confirmation', source_refs: [] };
+  record.preconditions = [{ ...missing, id: 'pre-a1', summary: 'Aggregate summary', source_refs: ['source-one', 'source-two', 'source-three', 'source-four', 'source-four'], parts: [missing, settled, another, ruling] }];
+  const first = { action: 'structural_completion', adapted_text: 'First completion', commands: ['synthetic command one', 'synthetic repeat'], command_refs: ['command-ref-one', 'command-ref-repeat'], equivalence_reason: 'First basis', equivalence_refs: ['equivalence-ref-one'], load_bearing: true, conditions: ['first condition'], source_of_value: 'value-source-one' };
+  const second = { action: 'parameter_change', adapted_text: 'Second completion', commands: ['synthetic command two', 'synthetic repeat'], command_refs: ['command-ref-two', 'command-ref-repeat'], equivalence_reason: 'Second basis', equivalence_refs: ['equivalence-ref-two'], load_bearing: false, conditions: ['second condition'], authority: 'authority-two', changes: [{ role: 'asserted_value', from_ref: 'old-ref', to_ref: 'new-ref' }] };
+  record.test_inputs = { actions: [{ atom_id: 'a1', adaptation: { ...first, commands: [...first.commands, ...second.commands], command_refs: [...first.command_refs, ...second.command_refs], conditions: [...first.conditions, ...second.conditions], equivalence_refs: [...first.equivalence_refs, ...second.equivalence_refs], parts: [first, second] } }] };
+
+  const brief = buildCompileBrief({ item, index: '16', knowledge: emptyKnowledge(), policy: null })!;
+  assert.equal(brief.materials.prerequisites.status, 'partial_recompose_only');
+  const states = brief.materials.prerequisites.from_recompose_states;
+  assert.deepEqual(states.map(row => [row.atom, row.state, row.part?.id, row.part?.status, row.prerequisites]),
+    [missing, settled, another, ruling].map(row => [row.atom_id, row.adjudication_state, row.id, row.status, row.source_refs]));
+  assert.equal(states[0]!.part?.missing_fact, missing.missing_fact);
+  assert.equal(states[0]!.part?.next_action, missing.next_action);
+  assert.deepEqual(brief.task.user_rulings, [{ source: 'record.preconditions', target: 'a1', ruling: ruling.summary }], 'only the recorded user ruling is carried');
+  assert.deepEqual(brief.materials.original_case.recomposition.adaptation_parts,
+    [first, second].map((part, index) => ({ atom: 'a1', path: `/test_inputs/actions/0/adaptation/parts/${index}`, ...part })));
+  assert.deepEqual(brief.materials.original_case.recomposition.equivalence_notes, ['First basis', 'Second basis']);
+  assert.equal(validateCompileBrief(brief, item).ok, true);
+  const plain = authoringBrief(item, '16', emptyKnowledge(), null)!.text;
+  const md = renderCompileBriefMd(brief);
+  const task = renderTaskBrief({ role: resolveSubagentRole('write')!, caseRef: 'synth-doc:case-1', briefPath: 'briefs/16.md', outPath: 'plans/16.json', skillDir: 'skills/case-compile', scopeText: 'Synthetic scope', compileBrief: brief });
+  for (const text of [plain, md, task]) {
+    for (const phrase of ['Synthetic prerequisite one', 'Model decision: keep second condition', 'Synthetic prerequisite three', 'source-one', 'source-two', 'source-three', 'source-four', 'Missing first condition', 'Establish it first', 'synthetic command one', 'synthetic command two', 'First basis', 'Second basis', 'command-ref-one', 'command-ref-two', 'equivalence-ref-one', 'equivalence-ref-two', 'first condition', 'second condition', 'value-source-one', 'authority-two', 'new-ref']) assert.ok(text.includes(phrase), `missing ${phrase}`);
+    assert.equal(text.match(/synthetic repeat/g)?.length, 2, 'the repeated command is retained');
+    assert.ok(text.indexOf('/adaptation/parts/0') < text.indexOf('/adaptation/parts/1'));
+    assert.ok(!text.includes('Aggregate summary'));
+  }
+  const lost = structuredClone(brief);
+  lost.materials.prerequisites.from_recompose_states.shift();
+  lost.materials.original_case.recomposition.adaptation_parts!.pop();
+  lost.brief_sha256 = computeCompileBriefSha256(lost);
+  assert.equal(validateCompileBrief(lost, item).ok, false, 'a refreshed digest does not prove all parts were kept');
 });
 
 test('buildCompileBrief discloses when preconditions is missing instead of claiming none', () => {

@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {checkAddresses} from './checks.ts';
 import {fixture} from '../testing/inverse-alternatives.ts';
+import {recordPlaces} from './replacement-source.ts';
 
 const RECEIPT='rec:'+'9'.repeat(64),CASE_ID='syn-case-1';
 const ON='192.0.2.10',ON6='2001:db8:1::10',AUTHORED='198.51.100.7',PLACEHOLDER='203.0.113.9',PLACEHOLDER6='2001:db8::1';
@@ -73,6 +74,22 @@ test('an address that the record names only in a sentence of its open_issues is 
   const [row]=refusals(value);
   has(row.statement,'重组记录里暂用的文档保留地址','open_issues 第 2 条（/open_issues/1/next_action）写着“','暂用 RFC5737 文档保留地址（203.0.113.9/203.0.113.10）示意','不在任何改写命令里',`把测试环境清单里的地址 ${ON} 直接写入计划里用到这个地址的步骤命令的地址参数`,'没有就写 []');
   lacks(row.statement,'作者动作','该改写命令');
+});
+
+test('grouped preconditions retain the source of each part while repeated adapted commands retain their merged command positions',()=>{
+  const first={atom_id:'a2',status:'declared',source_refs:['synthetic other condition']};
+  const second={atom_id:'a2',status:'missing',source_refs:[`synthetic condition uses ${PLACEHOLDER}`]};
+  const record=recordOf({adapted:[adapted('a2',`show demo peer ${PLACEHOLDER}`,`show demo peer ${PLACEHOLDER}`)],preconditions:[{...second,parts:[first,second]}]});
+  const expansion=record.test_inputs.actions[0]!.adaptation as Record<string,unknown>;
+  expansion.parts=[{commands:[`show demo peer ${PLACEHOLDER}`]},{commands:[`show demo peer ${PLACEHOLDER}`]}];
+  const input=subjectOf(ON,[{case:PLACEHOLDER,bed:ON}],record), places=recordPlaces(record,input.subject.command_catalog,PLACEHOLDER,ON);
+  assert.deepEqual(places.map(place=>[place.how,place.at]),[
+    ['command','/test_inputs/actions/0/adaptation/commands/0'],
+    ['command','/test_inputs/actions/0/adaptation/commands/1'],
+    ['sentence','/preconditions/0/parts/1/source_refs/0'],
+  ]);
+  const [row]=refusals(input);
+  has(row.statement,'/test_inputs/actions/0/adaptation/commands/0','/test_inputs/actions/0/adaptation/commands/1','/preconditions/0/parts/1/source_refs/0');
 });
 
 test('an address that only starts like one the record names is not claimed to come from it',()=>{
