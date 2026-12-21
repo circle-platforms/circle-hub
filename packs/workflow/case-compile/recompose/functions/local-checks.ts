@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { selectedCatalog as selectTreeCatalog, UNREADABLE_PATH } from './generated/skills/command-tools/command-check/catalog-selection.ts';
 import { commandTokens } from './generated/skills/command-tools/command-check/grammar.ts';
+import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
+import { materialBytes } from './source-materials.ts';
 import { checkRecomposition } from './recompose-check.ts';
 import { shapeIssues } from './record-shape.ts';
 import seal from './seal.ts';
@@ -76,7 +78,46 @@ export function frozenContext(run: Row): Row {
   };
 }
 
-export function frozenEvidence(item: Row, slots: Row): Row[] {
+interface FrozenSourceEvidence {
+  reference: string;
+  resolved: true;
+  source: string;
+  role: 'expected';
+  text: string;
+}
+
+/** Read only the explicitly bound, textual evidence sources. An absent or unverified source remains unknown. */
+export async function readFrozenEvidence(directory: string, bindings: ReadonlyMap<string, string>): Promise<ReadonlyMap<string, FrozenSourceEvidence>> {
+  const evidence = new Map<string, FrozenSourceEvidence>();
+  if (bindings.size === 0) return evidence;
+  let manifest: unknown;
+  try { manifest = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await materialBytes(directory, 'sources.json'))); }
+  catch { return evidence; }
+  if (!Array.isArray(manifest)) return evidence;
+  for (const [reference, mediaType] of bindings) {
+    const digest = /^src:([a-f0-9]{64})$/.exec(reference)?.[1];
+    if (digest === undefined) continue;
+    const candidates = manifest.filter(row => isRecord(row) && row.reference === reference && row.slot === 'evidence' &&
+      row.role === 'expected' && row.media_type === mediaType);
+    // Use the file pointer supplied by the downloader, but the digest from the frozen run, never the manifest's own claim.
+    if (!candidates.length || candidates.some(row => typeof row.file !== 'string' || row.withheld !== undefined ||
+      (row.sha256 !== undefined && row.sha256 !== digest))) continue;
+    const paths = new Set<string>(candidates.map(row => row.file));
+    if (paths.size !== 1) continue;
+    const charset = /;\s*charset\s*=\s*"?([^;"]+)"?/i.exec(mediaType)?.[1]?.trim().toLowerCase();
+    if (charset !== undefined && charset !== 'utf-8' && charset !== 'utf8') continue;
+    try {
+      const bytes = await materialBytes(directory, paths.values().next().value!);
+      if (sha256(bytes) !== digest) continue;
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      if (text.includes('\u0000')) continue;
+      evidence.set(reference, { reference, resolved: true, source: digest, role: 'expected', text });
+    } catch { }
+  }
+  return evidence;
+}
+
+export function frozenEvidence(item: Row, slots: Row, boundEvidence?: ReadonlyMap<string, FrozenSourceEvidence>): Row[] {
   const parts = new Map<string, Array<{ start: number; text: string }>>();
   for (const atom of Array.isArray(item.fields?.atoms) ? item.fields.atoms : []) {
     if (typeof atom?.reference !== 'string' || typeof atom.text !== 'string') continue;
@@ -90,6 +131,13 @@ export function frozenEvidence(item: Row, slots: Row): Row[] {
       if (!found || seen.has(quote.reference)) continue;
       seen.add(quote.reference);
       rows.push({ reference: quote.reference, resolved: true, source: null, role: 'subject', text: found.sort((a, b) => a.start - b.start).map((part) => part.text).join('') });
+    }
+    for (const reference of Array.isArray(claim?.grounds) ? claim.grounds : []) {
+      const source = boundEvidence?.get(reference);
+      if (source && !seen.has(reference)) {
+        seen.add(reference);
+        rows.push(source);
+      }
     }
   }
   return rows;
@@ -144,6 +192,7 @@ export interface LocalChecksResult {
 export interface LocalChecksInput {
   run: Row;
   nodes: KnowledgeNodes;
+  boundEvidence?: ReadonlyMap<string, FrozenSourceEvidence>;
   items: ReadonlyArray<{ item: string; slots: Row }>;
   complete: true | string;
   packDir?: string;
@@ -241,7 +290,7 @@ export async function runLocalChecks(input: LocalChecksInput): Promise<LocalChec
       for (const entry of checked) {
         const item = frozen.get(entry.item);
         if (item === undefined) continue;
-        const raw = { applies: 'item', item: subjectItem(item), slots: entry.slots, evidence: frozenEvidence(item, entry.slots), context };
+        const raw = { applies: 'item', item: subjectItem(item), slots: entry.slots, evidence: frozenEvidence(item, entry.slots, input.boundEvidence), context };
         let built: Row = raw;
         let catalog: Row[] | undefined;
         if (check.catalog !== undefined) {

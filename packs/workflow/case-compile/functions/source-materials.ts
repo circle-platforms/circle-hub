@@ -39,7 +39,7 @@ export function sourceMaterialNames(bindings: readonly Record<string, unknown>[]
   });
 }
 
-async function materialBytes(directory: string, file: string): Promise<Buffer> {
+export async function materialBytes(directory: string, file: string): Promise<Buffer> {
   if (isAbsolute(file) || file.includes('\\') || file.split('/').some(part => !part || part === '.' || part === '..')) failCall('invalid_parameters', '来源清单中的文件路径越界或不合法', '重新下载原始资料，使用清单中的工作目录内相对文件指针');
   const root = await lstat(directory);
   if (!root.isDirectory() || root.isSymbolicLink()) failCall('invalid_parameters', '来源目录不是普通目录', '使用工作目录内的真实来源目录后重试');

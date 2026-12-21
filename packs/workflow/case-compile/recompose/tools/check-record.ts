@@ -4,10 +4,10 @@ import { lstat, readdir } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseSubmittedJson, readSubmittedFileBytes } from '../functions/hub-retry.ts';
-import { readKnowledgeNodes, runLocalChecks, type CheckedOutcome, type KnowledgeNodes } from '../functions/local-checks.ts';
+import { readFrozenEvidence, readKnowledgeNodes, runLocalChecks, type CheckedOutcome, type KnowledgeNodes } from '../functions/local-checks.ts';
 import { CallFailure, isRecord, parseCliOptions } from '../functions/text.ts';
 import type { CallErrorCategory } from '../functions/generated/vocabulary.ts';
-import { assertValidRecomposeShape, itemSubmission, submissionFor } from './submit-records.ts';
+import { assertValidRecomposeShape, boundEvidenceSources, itemSubmission, submissionFor } from './submit-records.ts';
 import type { Verdict } from '../../../../../contracts/generated/vocabulary.ts';
 
 const OPTIONS: Record<string, boolean> = { file: true, run: false };
@@ -62,7 +62,7 @@ export interface CheckRecordReport {
 }
 
 type RunRow = { [key: string]: any };
-interface FrozenRun { run: RunRow; nodes: KnowledgeNodes }
+interface FrozenRun { run: RunRow; nodes: KnowledgeNodes; boundEvidence: Awaited<ReturnType<typeof readFrozenEvidence>> }
 
 const ASSUMED = ['Catalog completeness: not in run download, assumed complete locally; if the locked root is incomplete, Hub reports the gap separately'];
 
@@ -82,7 +82,7 @@ async function loadFrozenRun(runDir: string): Promise<FrozenRun> {
   if (!isRecord(parsed) || !Array.isArray(parsed.items)) {
     throw new CallFailure("invalid_parameters", 'run.json in --run directory is missing items array', "Re-download full run.json with download-run.ts and re-check");
   }
-  return { run: parsed as RunRow, nodes: await readKnowledgeNodes(runDir, parsed) };
+  return { run: parsed as RunRow, nodes: await readKnowledgeNodes(runDir, parsed), boundEvidence: await readFrozenEvidence(runDir, boundEvidenceSources(parsed)) };
 }
 
 function writeProblemStderr(
@@ -140,7 +140,7 @@ async function checkFile(name: string, path: string, label: string, frozen: Froz
         if (!matched) {
           problems.push({ file: name, message: `Item ${itemId} is not in --run ${frozen.run.run ?? ''}` });
         } else {
-          const built = itemSubmission(matched, validated, 'check-record');
+          const built = itemSubmission(matched, validated, 'check-record', frozen.run);
           row = validated;
           submitted = { item: itemId, slots: built.slots };
         }
@@ -194,7 +194,7 @@ export async function checkRecordTarget(options: { file: string; run?: string })
         complete = 'Missing recomposed records for some test cases; skipped batch closure check';
       }
     }
-    const result = await runLocalChecks({ run: frozen.run, nodes: frozen.nodes, items: files.flatMap((file) => (file.submitted ? [file.submitted] : [])), complete });
+    const result = await runLocalChecks({ run: frozen.run, nodes: frozen.nodes, boundEvidence: frozen.boundEvidence, items: files.flatMap((file) => (file.submitted ? [file.submitted] : [])), complete });
     for (const checked of result.outcomes) {
       if (checked.outcome.verdict === 'pass') continue;
       const owner = checked.item === null ? undefined : files.find((file) => file.entry.item === checked.item && file.submitted !== undefined);
