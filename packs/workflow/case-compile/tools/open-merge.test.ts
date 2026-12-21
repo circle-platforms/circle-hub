@@ -12,7 +12,7 @@ import { coreModel } from '../testing/workbook-model.ts';
 import { generationFixture } from '../testing/workbook.ts';
 import { GENERATOR, generateWorkbook } from '../functions/generate.ts';
 import type { CallTool, ToolAnswer } from './open-compile.ts';
-import { MERGE_STATE_SCHEMA, SUBMIT_SECONDS, main, openMerge, openMergeStep, unsatisfied, type OpenMergeDeps } from './open-merge.ts';
+import { MERGE_STATE_SCHEMA, SUBMIT_SECONDS, main, openMerge, openMergeStep, unsatisfied, envelopeRefusal, MergeRefused, type OpenMergeDeps } from './open-merge.ts';
 
 const PLAN = 'run_01planplanplanplanplan00', RECOMPOSE = 'run_01recomposerecompose00', MERGE = 'run_01mergemergemergemerge0';
 const WORKBOOK = Buffer.from(generateWorkbook(generationFixture())), DIGEST = createHash('sha256').update(WORKBOOK).digest('hex');
@@ -241,4 +241,50 @@ test('what is not satisfied is read from every partition of the answer; the work
   const envelope = { acceptance: 'accepted', result: { partitions: { accepted: ROWS('pending'), pending: [{ item: 'doc:3', requirements: [requirement('scenario_kept', 'unsatisfied', '审计判场景被改')] }] } } };
   assert.deepEqual(unsatisfied(envelope, ['workbook_verified']), { items: 3, rows: [{ item: 'doc:3', requirement: 'scenario_kept', words: '审计判场景被改' }] });
   assert.equal(unsatisfied(envelope).rows.length, 3);
+});
+
+
+// From the actual whole refusal in the 2026-12-21 compile story. W08 R[1]
+// reports the named bad quotation and the deferred workbook checks together.
+// These are receipt projections over synthetic errors; no Hub or checks are replaced.
+const badQuote = { code: 'QUOTE_MISMATCH', item: 'doc:1', requirement: 'plan', path: '/items/0/slots/plan/0/quotes/2/text', message: 'Synthetic non-verbatim quotation', fix: 'Use a verbatim quotation' };
+const waitingWorkbook = { code: 'missing_input', item: 'doc:2', requirement: 'workbook_verified', path: '/items/1', message: 'Synthetic proof awaiting its workbook', rounds_left: 1 };
+const refusedEnvelope = (errors: unknown[]) => JSON.stringify({ call_result: 'error', acceptance: 'not_accepted', errors, result: { partitions: { accepted: [], rejected: [], pending: [] } } });
+function planRefusal(errors: unknown[], planStage = true): MergeRefused {
+  try { envelopeRefusal(refusedEnvelope(errors), 'plan', planStage); }
+  catch (error) { assert.ok(error instanceof MergeRefused); return error; }
+  throw new Error('The rejected submission did not throw');
+}
+
+test('a whole plan rejection retains named quotation errors and keeps the workbook checks from identifying unrelated cases', () => {
+  const errors = [badQuote, waitingWorkbook, { ...waitingWorkbook, rounds_left: 2 }];
+  const refused = planRefusal(errors);
+  assert.equal(refused.exitCode, 65);
+  assert.deepEqual(refused.hubErrors, errors);
+  assert.deepEqual(refused.cases.map(({ item, requirement }) => ({ item, requirement })), [{ item: badQuote.item, requirement: badQuote.requirement }]);
+  assert.ok(refused.cases[0]!.words.includes(badQuote.message) && refused.cases[0]!.words.includes(badQuote.path));
+});
+
+test('a mixed or anonymous whole refusal does not identify only some of its cases', () => {
+  const examples: unknown[][] = [
+    [badQuote, { ...badQuote, item: undefined }],
+    [badQuote, { ...badQuote, path: '/cross_item/0/quotes/0/text' }],
+    [badQuote, { ...badQuote, requirement: 'expected_grounded' }],
+    [badQuote, { ...waitingWorkbook, code: 'check_error' }],
+    [badQuote, { ...waitingWorkbook, requirement: 'expected_grounded' }],
+    [badQuote, { ...waitingWorkbook, path: '/items' }],
+    [badQuote, { ...waitingWorkbook, item: undefined }],
+    [badQuote, { code: 'RUN_SUPERSEDED', path: '/run', message: 'Synthetic run refusal' }],
+    [badQuote, { ...badQuote, code: 'REFERENCE_UNRESOLVED' }],
+    [waitingWorkbook],
+  ];
+  for (const errors of examples) {
+    const serialized = JSON.parse(JSON.stringify(errors));
+    const refused = planRefusal(errors);
+    assert.deepEqual(refused.cases, []);
+    assert.deepEqual(refused.hubErrors, serialized);
+  }
+  const atMerge = planRefusal([badQuote, waitingWorkbook], false);
+  assert.deepEqual(atMerge.cases, []);
+  assert.deepEqual(atMerge.hubErrors, [badQuote, waitingWorkbook]);
 });
