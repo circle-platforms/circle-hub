@@ -120,3 +120,141 @@ test('S12 Legacy unnamed partition methods retain their accepted context and sha
     await closeCompileBed();
   }
 });
+
+// The same historical runner also has global primitives. A cited anonymous
+// global intent is a planned route, not proof of a named actor or a session.
+// Keep the original author's concrete declaration authoritative.
+test('S12 Legacy anonymous global methods keep their route and reject cross-scope, cross-device and named-identity calls', { skip: COMPILE_SKIP, timeout: 420_000 }, async () => {
+  const bed = await openCompileBed({ legacyPartitionMethods: true, legacyRoutePeer: true });
+  try {
+    const ids = autoids(5), cases = standardCases(ids);
+    const global = { segment: null, identity: { from_plan: true } };
+    const config = 'Configure health in the global scope, with the identity selected by the script';
+    const query = 'Query health in the global scope, with the identity selected by the script';
+    const peer = 'Configure the other device in the global scope, with the identity selected by the script';
+    const named = { segment: null, identity: 'synthetic-operator' };
+    cases[0] = { ...cases[0]!, title: config, globalFromPlanQuote: config };
+    cases[1] = { ...cases[1]!, title: query, globalFromPlanQuote: query, step: 'show health pool-a' };
+    cases[3] = { ...cases[3]!, title: peer, globalFromPlanQuote: peer };
+    cases[4] = { ...cases[4]!, title: 'Configure health in the global scope as synthetic-operator', authoredExecutionContext: named };
+    const booked = await bed.book();
+    assert.equal(booked.answer.isError, false, booked.answer.text);
+    const initial = await bed.startCompile({ cases, booking: booked.run });
+    assert.ok(initial.recomposition, JSON.stringify(initial.recomposing?.out ?? initial.started.errors));
+    assert.ok(initial.planRun, JSON.stringify(initial.started.errors));
+    const fieldsOf = (id: string) => initial.started.run!.items.find(item => item.id === initial.items.get(id))!.fields as {
+      execution_context?: unknown;
+      path: string[];
+      recomposition?: { record?: { execution_context?: { segment: unknown; identity: unknown; depth: number; quote: string } } };
+    };
+    for (const i of [0, 1, 3]) {
+      const fields = fieldsOf(ids[i]!);
+      assert.equal(Object.hasOwn(fields, 'execution_context'), false);
+      const claim = fields.recomposition?.record?.execution_context;
+      assert.ok(claim);
+      assert.deepEqual({ segment: claim.segment, identity: claim.identity }, global);
+      assert.equal(claim.quote, cases[i]!.globalFromPlanQuote);
+      assert.equal(fields.path[claim.depth], claim.quote);
+    }
+    assert.equal(Object.hasOwn(fieldsOf(ids[2]!), 'execution_context'), false);
+    assert.equal(fieldsOf(ids[2]!).recomposition?.record?.execution_context, undefined);
+    assert.deepEqual(fieldsOf(ids[4]!).execution_context, named);
+
+    // All methods and both devices really are registered. These are failures
+    // of the selected route, not failures caused by unavailable method names:
+    // a partition cleanup of a global call, a partition query for a global
+    // case, a cleanup sent to the other DUT, and an actual named identity
+    // for which this legacy environment has no managed authorization.
+    const refused = await bed.handIn(initial, {
+      [ids[0]!]: { deviceMethod: 'cmd_config', cleanupMethod: 'cmd_seg_config' },
+      [ids[1]!]: { deviceMethod: 'cmd_seg_enable', cleanup: false },
+      [ids[3]!]: { deviceMethod: 'cmd_config', cleanupObject: 'widget-peer-seat' },
+      [ids[4]!]: { deviceMethod: 'cmd_config' },
+    });
+    assert.deepEqual(checkedCases(refused, initial), [ids[2]]);
+    for (const i of [0, 1, 3, 4]) {
+      const row = itemResult(refused, initial.items.get(ids[i]!)!);
+      const commands = row.requirements.find(requirement => requirement.requirement === 'commands_known');
+      assert.ok(commands && commands.status !== 'satisfied', JSON.stringify(row));
+      // The two mismatching cleanups are concrete conflicts with an already
+      // selected global device and route. A missing identity or route may be unknown.
+      if (i === 0 || i === 3) assert.ok(commands.layers.some(layer => layer.verdict === 'fail'), JSON.stringify(row));
+    }
+    assert.equal(bed.gateway.submissions.length, 0);
+
+    // The same source and accepted recomposition are checked in a successor.
+    // Exclude the named identity that this environment cannot authorize.
+    // Both DUT objects can be selected, but each case's cleanup stays on its own DUT.
+    const acceptedIds = ids.slice(0, 4);
+    const compile = await bed.startCompile({ cases, booking: booked.run, exclude: [ids[4]!], reuse: initial, predecessor: initial.planRun });
+    assert.equal(compile.subject, initial.subject);
+    assert.equal(compile.recomposition?.resultRef, initial.recomposition.resultRef);
+    const answer = await bed.handIn(compile, {
+      [ids[0]!]: { deviceMethod: 'cmd_config' },
+      [ids[1]!]: { deviceMethod: 'cmd_enable', cleanup: false },
+      [ids[3]!]: { deviceMethod: 'cmd_config', deviceObject: 'widget-peer-seat' },
+    });
+    assert.deepEqual(checkedCases(answer, compile), acceptedIds, JSON.stringify(answer.errors));
+    for (const [i, id] of acceptedIds.entries()) {
+      const row = itemResult(answer, compile.items.get(id)!);
+      const commands = row.requirements.find(requirement => requirement.requirement === 'commands_known');
+      assert.equal(commands?.status, 'satisfied');
+      const data = commands!.claims.find(claim => claim.statement.verdict === 'pass' && claim.statement.data?.command_catalog)?.statement.data;
+      assert.ok(data);
+      if (i === 2) assert.equal(Object.hasOwn(data, 'execution_context'), false);
+      else assert.deepEqual(data.execution_context, global);
+    }
+
+    // Recreate the real workbook from the accepted plans and validate it in a
+    // separate Hub run with the exact same frozen contract, profile and inventory.
+    const verification = await bed.verify(compile);
+    const pinned = async (run: string) => ((await bed.runRecord(run)).sources as Array<{ slot: string; reference: string }>)
+      .filter(source => ['contract', 'profile', 'inventory'].includes(source.slot))
+      .map(source => [source.slot, source.reference]).sort();
+    const sources = await pinned(compile.planRun);
+    assert.equal(sources.length, 3);
+    assert.deepEqual(await pinned(verification.run), sources);
+    const model = coreModel(verification.workbook);
+    const calls = new Map<string, string[]>(), cleanups = new Map<string, string[]>();
+    let current: string | undefined;
+    for (const row of model.sheets[0]!.rows) {
+      const cell = (column: string) => row.cells.find(one => one.reference === column + row.number)?.text ?? '';
+      if (acceptedIds.includes(cell('A'))) current = cell('A');
+      if (!current) continue;
+      const spec = cases.find(one => one.autoid === current)!;
+      if (cell('G').includes(spec.step ?? GOOD_STEP)) calls.set(current, [cell('E'), cell('F')]);
+      if (cell('G').includes('no widget health interval pool-a')) cleanups.set(current, [cell('E'), cell('F')]);
+    }
+    assert.deepEqual([...calls], [
+      [ids[0], ['widget-seat', 'cmd_config']], [ids[1], ['widget-seat', 'cmd_enable']],
+      [ids[2], ['widget-seat', 'configure']], [ids[3], ['widget-peer-seat', 'cmd_config']],
+    ]);
+    assert.deepEqual([...cleanups], [
+      [ids[0], ['widget-seat', 'cmd_config']], [ids[2], ['widget-seat', 'configure']],
+      [ids[3], ['widget-peer-seat', 'cmd_config']],
+    ]);
+    const workbookDigest = sha256Hex(verification.workbook);
+    assert.ok(verification.submitted.result, JSON.stringify(verification.submitted.errors));
+    const proofs = Object.values(verification.submitted.result.partitions).flat()
+      .flatMap(row => row.requirements.filter(requirement => requirement.requirement === 'workbook_verified'))
+      .flatMap(requirement => requirement.claims)
+      .filter(claim => claim.statement.verdict === 'pass' && claim.statement.data?.sha256 === workbookDigest);
+    assert.ok(proofs.length > 0, JSON.stringify(verification.submitted.errors));
+    for (const proof of proofs) {
+      assert.deepEqual(proof.statement.data!.autoids, acceptedIds);
+      assert.equal(Object.hasOwn(proof.statement.data!, 'execution_contexts'), false);
+    }
+    // The synthetic device execution reports its actual case results. The plan
+    // marker has never claimed a named actor or a managed-session observation.
+    const job = await bed.settle(verification);
+    assert.equal(job.ended, 'done');
+    assert.deepEqual(job.items, acceptedIds);
+    assert.deepEqual(job.rows?.map(row => [row.item, row.verdict]), acceptedIds.map(id => [id, 'pass']));
+    assert.ok(job.rows!.every(row => !Object.hasOwn(row, 'execution_contexts')));
+    assert.equal(bed.gateway.submissions.length, 1);
+    assert.deepEqual(bed.gateway.submissions[0]!.ids, acceptedIds);
+    assert.deepEqual(bed.gateway.submissions[0]!.payload, verification.workbook);
+  } finally {
+    await closeCompileBed();
+  }
+});

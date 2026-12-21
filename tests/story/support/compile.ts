@@ -109,6 +109,10 @@ export interface CaseSpec {
   expected?: string;
   /** The verbatim path node in which the source leaves the partition identity to the script. */
   unnamedPartitionQuote?: string;
+  /** A verbatim path node leaving the actor of a global call to the script. */
+  globalFromPlanQuote?: string;
+  /** An explicit original declaration, distinct from a recomposer's cited interpretation. */
+  authoredExecutionContext?: { segment: string | null; identity: string };
 }
 
 /** The command line every standard case configures: in the command tree of the synthetic product, in range. */
@@ -141,7 +145,7 @@ export function mindmapOf(cases: readonly CaseSpec[]): Buffer {
     root: {
       data: { id: 'synthetic-map', text: '合成用例' },
       children: cases.map((one) => ({
-        data: { id: 'case-' + one.key, text: one.title ?? '合成健康检查 ' + one.key, priority: 2, resource: ['合成'], auto: 'YES', ...(one.autoid === undefined ? {} : { autoid: one.autoid }) },
+        data: { id: 'case-' + one.key, text: one.title ?? '合成健康检查 ' + one.key, priority: 2, resource: ['合成'], auto: 'YES', ...(one.autoid === undefined ? {} : { autoid: one.autoid }), ...(one.authoredExecutionContext === undefined ? {} : { execution_context: one.authoredExecutionContext }) },
         children: [{ data: { id: 'step-' + one.key, text: one.step ?? GOOD_STEP }, children: [{ data: { id: 'expected-' + one.key, text: one.expected ?? GOOD_EXPECTED } }] }],
       })),
     },
@@ -353,7 +357,9 @@ export interface PlanChoice {
   skip?: { missing: string; reason?: string };
   /** Choose a device method permitted by the frozen environment. Cleanup uses the same method. */
   deviceMethod?: string;
+  deviceObject?: string;
   cleanupMethod?: string;
+  cleanupObject?: string;
   /** Deliberately lose the plan's binding to the accepted recomposition. */
   omitRecompositionBinding?: boolean;
   /** false: the plan writes no cleanup step (default: it undoes its step with the same command behind a "no"). */
@@ -625,7 +631,7 @@ async function runTool(argv: string[], stdin: string, cwd?: string): Promise<Too
 let opening: Promise<CompileBed> | null = null;
 
 /** The one compile bed of this test file; opened on first use, with the clock the first call gives (the real one when it gives none), closed by closeCompileBed. */
-interface BedOptions { now?: () => Date; legacyPartitionMethods?: boolean; mixedVersionProbes?: boolean }
+interface BedOptions { now?: () => Date; legacyPartitionMethods?: boolean; legacyRoutePeer?: boolean; mixedVersionProbes?: boolean }
 
 export function openCompileBed(options: BedOptions = {}): Promise<CompileBed> {
   opening ??= buildBed(options);
@@ -706,9 +712,14 @@ async function buildBed(options: BedOptions): Promise<CompileBed> {
       // The old runner has per-call partition primitives, with no managed session or context parameter.
       const configure = contractDoc.entries.find(row => row.e === 'widget-seat' && row.f === 'configure')!;
       assert.ok(configure.typed_authority && 'line' in configure.typed_authority.parameters);
-      for (const method of ['cmd_seg_config', 'cmd_seg_enable', 'cmd_config', 'cmd_enable']) {
+      const devices = options.legacyRoutePeer ? ['widget-seat', 'widget-peer-seat'] : ['widget-seat'];
+      if (options.legacyRoutePeer) {
+        contractDoc.objects.push({ name: 'widget-peer-seat', status: 'enabled' });
+        profileDoc.seats.push({ ...profileDoc.seats[0]!, object: 'widget-peer-seat', device: 'dut1', ordinal: 1 });
+      }
+      for (const object of devices) for (const method of ['cmd_seg_config', 'cmd_seg_enable', 'cmd_config', 'cmd_enable']) {
         contractDoc.entries.push({
-          ...entry('widget-seat', method, [{ name: 'line', kind: 'positional_only', required: true, default: null }]),
+          ...entry(object, method, [{ name: 'line', kind: 'positional_only', required: true, default: null }]),
           dispatch: 'cmd_primitive',
           typed_authority: {
             source: configure.typed_authority.source,
@@ -716,7 +727,7 @@ async function buildBed(options: BedOptions): Promise<CompileBed> {
             effects: [...configure.typed_authority.effects],
           },
         });
-        profileDoc.allowed.push({ object: 'widget-seat', method, parameters: { line: 'device_cli' }, reviewed: true });
+        profileDoc.allowed.push({ object, method, parameters: { line: 'device_cli' }, reviewed: true });
       }
       contractDoc = signTypedRuntime(contractDoc);
       profileDoc.workbook.template = templateDocument(BASE_PROFILE.workbook, BASE_PROFILE.runtime.minimum_version, contractDoc.original.contract_sha256, undefined, STORY_TEMPLATE_LAST_ROW);
@@ -851,8 +862,9 @@ async function buildBed(options: BedOptions): Promise<CompileBed> {
       const step = choice?.step ?? spec.step ?? GOOD_STEP;
       data.steps[0].args = [step];
       if (choice?.deviceMethod !== undefined) data.steps[0].method = choice.deviceMethod;
+      if (choice?.deviceObject !== undefined) data.steps[0].object = choice.deviceObject;
       // the case undoes what it configured: the same command without its last word (the value), behind a "no"
-      if (choice?.cleanup !== false) data.steps.push({ object: 'widget-seat', method: choice?.cleanupMethod ?? choice?.deviceMethod ?? 'configure', args: ['no ' + step.split(' ').slice(0, -1).join(' ')], keywords: {}, cleanup: true });
+      if (choice?.cleanup !== false) data.steps.push({ object: choice?.cleanupObject ?? choice?.deviceObject ?? 'widget-seat', method: choice?.cleanupMethod ?? choice?.deviceMethod ?? 'configure', args: ['no ' + step.split(' ').slice(0, -1).join(' ')], keywords: {}, cleanup: true });
       data.expects[0].text = spec.expected ?? GOOD_EXPECTED;
       data.expects[0].quote = { reference: 'src:' + sha256Hex(original) + '/kityminder@1/n/expected-' + spec.key, text: spec.expected ?? GOOD_EXPECTED };
       return { text: '合成计划', quotes: [data.expects[0].quote], data };
@@ -937,13 +949,14 @@ async function buildBed(options: BedOptions): Promise<CompileBed> {
               items: recomposing.out.run!.items.map((item) => {
                 const atoms = Array.isArray((item.fields as Record<string, unknown>).atoms) ? ((item.fields as Record<string, unknown>).atoms as Array<{ reference?: string }>) : [];
                 const fields = item.fields as Record<string, unknown>;
-                const quote = options.cases.find(one => one.autoid === fields.case_id)?.unnamedPartitionQuote;
-                let executionContext: { segment: { named: false }; identity: { from_plan: true }; depth: number; quote: string } | undefined;
+                const spec = options.cases.find(one => one.autoid === fields.case_id);
+                const quote = spec?.unnamedPartitionQuote ?? spec?.globalFromPlanQuote;
+                let executionContext: { segment: { named: false } | null; identity: { from_plan: true }; depth: number; quote: string } | undefined;
                 if (quote !== undefined) {
                   assert.ok(Array.isArray(fields.path));
                   const depth = fields.path.indexOf(quote);
-                  assert.ok(depth >= 0, 'the recomposition cites the original partition path node');
-                  executionContext = { segment: { named: false }, identity: { from_plan: true }, depth, quote };
+                  assert.ok(depth >= 0, 'the recomposition cites the original scope path node');
+                  executionContext = { segment: spec?.unnamedPartitionQuote !== undefined ? { named: false } : null, identity: { from_plan: true }, depth, quote };
                 }
                 const data = recordFor(item as never, { method: { kind: 'declared', text: '配置健康检查命令后核对预期输出', sources: [atoms[0]?.reference ?? item.location], basis: '作者步骤已给出可执行命令和预期输出' }, ...(executionContext === undefined ? {} : { execution_context: executionContext }) }, 'synthetic-scripted-model');
                 return { item: item.id, handling: 'handled', context: sha256Hex('recomposition context of ' + item.id + ' ' + JSON.stringify(data.traceability?.source_atoms)), slots: { record: [{ text: '合成重组判断', quotes: ((data.traceability?.source_atoms ?? []) as Array<{ quote_ref: string; text: string }>).map((one) => ({ reference: one.quote_ref, text: one.text })), data }] } };
