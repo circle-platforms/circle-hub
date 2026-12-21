@@ -207,3 +207,15 @@ test('optional author_step_refs, model_disclosure and model_judgment are support
   };
   assert.deepEqual(fidelityProblems(annotatedBrief, badConf).problems.map((p) => p.code), ['fidelity_shape']);
 });
+
+test('the fidelity audit receives the reasons and the evidence of every prerequisite on an action', () => {
+  const parts = [
+    {atom_id:'a1',status:'missing', summary:'first prerequisite',source_refs:['widget first']},
+    {atom_id:'a1',status:'missing', summary:'second prerequisite',source_refs:['widget second']},
+  ];
+  const input = { ...RECORD, preconditions:[{...parts[0],parts}] };
+  const result = fidelityBrief('doc-1:c-1',input,plan())!;
+  const flat = fidelityBrief('doc-1:c-1',{...RECORD,preconditions:parts},plan())!;
+  assert.deepEqual(result,flat);
+  assert.notEqual(result.brief_sha256, fidelityBrief('doc-1:c-1',{...RECORD,preconditions:[parts[0]]},plan())!.brief_sha256);
+});

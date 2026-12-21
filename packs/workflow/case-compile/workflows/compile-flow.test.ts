@@ -167,7 +167,7 @@ test('three device rounds end-to-end: segmented merge, pipeline.ts note, --state
     const label = word(command, '--finished');
     assert.ok(commandLine(command).includes(`--finished ${quote(label)}`), command);
   }
-  assert.equal(at('open-compile.ts'), withStdin(`node ${quote(run('open-compile.ts'))} --hub %HUB_URL% --plumb %PLUMB_URL% --subject ${quote('agile:mindmap:900001')} --product ${quote('widget')} --build ${quote('Fixture_Build_A')} --booking ${quote(BOOKING)} --booking-acquired yes --out ${quote('open-compile.json')} --schedule ${quote('open-compile.json')}`, THREE));
+  assert.equal(at('open-compile.ts'), withStdin(`node ${quote(run('open-compile.ts'))} --hub %HUB_URL% --plumb %PLUMB_URL% --subject ${quote('agile:mindmap:900001')} --product ${quote('widget')} --build ${quote('Fixture_Build_A')} --booking ${quote(BOOKING)} --booking-acquired yes --out ${quote('open-compile.json')}`, THREE));
   assert.equal(at('download-returns.ts', 0), withStdin(`node ${quote(run('download-returns.ts'))} --hub %HUB_URL% --run ${quote('run_01mergemergemergemerge01')} --out ${quote('returns-1')} --wait 420`, ONE));
   assert.equal(at('download-returns.ts', 0), at('download-returns.ts', 1));
   const analysisBrief = world.commands.find((command) => toolOf(command) === 'task-brief.ts')!;
@@ -190,6 +190,9 @@ const assembled = (cases: number, accepted: number) => ({ code: 0, out: JSON.str
 test('decision 264: the places go stage by stage: with eight cases and six places every case is given its recomposer before any case is given a writer, and six are at work at most', async () => {
   const world = await makeWorld({ cases: 8 }), result = await world.run(startArgs());
   assert.equal(result.status, 'done', JSON.stringify(result));
+  const opens = world.commands.filter(command => toolOf(command) === 'open-compile.ts');
+  assert.equal(opens.length, 1);
+  assert.ok(!commandLine(opens[0]!).includes(' --schedule '), opens[0]);
   const firstWriter = world.started.findIndex((label) => label.startsWith('编写 '));
   // a subagent's name is its stage and its case's number, then the mind map's id of the case
   assert.deepEqual(world.started.slice(0, firstWriter).sort(), Array.from({ length: 8 }, (_, n) => '重组 0' + n + ' · ' + autoidOf(n)));

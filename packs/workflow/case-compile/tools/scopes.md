@@ -1,10 +1,10 @@
-# Compile scopes
+# Compile selection and recorded scopes
 
-The compile-flow workflow is the entry point. One launch can compile many scopes (编译范围), each with its own case recomposition, plan authoring, test execution, rework and delivery. Scope sizing follows Circle's workflow concurrency setting, `CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS`, with a default of six in Circle 1.26.0. The pack has no separate scope-size argument. User selection is expressed with the existing `args.scope`, `args.autoid` and `args.exclude` arguments.
+The compile-flow workflow is the entry point. Each new compile covers the entire selection. The user selects cases with the existing `args.scope`, `args.autoid` and `args.exclude` arguments. Circle's workflow concurrency setting, `CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS`, determines how many subagents can work at once. The Hub determines device execution batches and the workflow retains the evidence of each executed workbook.
 
-## Selection and recorded paths
+## Resuming earlier compiles with recorded scopes
 
-At the first open, `open-compile.ts --schedule <root open record>` reads the mind map when the selection may exceed one scope. It freezes the source and selected case identities in the first open record, then divides the selection in mind-map order. Duplicate case identifiers and unnumbered cases reported by the reader stay in the selection record's skipped data. A small explicit scope can open directly without reading the whole mind map. Single-case and single-scope compiles retain the ordinary workflow layout.
+Earlier versions divided a selection into scopes (编译范围) at the first open using `open-compile.ts --schedule <root open record>`. The first open record and the index retain the frozen source, selected case identities, ordered scope groups and skipped data. The workflow resumes from that index when it exists, passing `--schedule` when opening a recorded scope. The recorded grouping stays in effect through final delivery.
 
 For multiple scopes, with the default root file names:
 

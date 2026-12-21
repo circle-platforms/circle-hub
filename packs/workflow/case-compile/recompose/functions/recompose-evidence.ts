@@ -7,7 +7,7 @@ const RECOMPOSE_REVIEW = 'recompose-adjudication';
 const RECOMPOSE_PRODUCT = 'recompose-product@1';
 export const object = (value: any): boolean => isRecord(value);
 export function acceptsPack(reference: string, pack: string): boolean {
-    const versions = pack === RECOMPOSE_STAGE ? ['1.1.3', '1.2.0', '1.2.1', '1.2.2', '1.2.3', '1.2.4', '1.2.5', '1.2.6', '1.2.7', '1.2.8', '1.2.9', '1.2.10', '1.2.11', '1.3.0', '1.3.1', '1.3.2', '1.3.3', '1.3.4', '1.3.5', '1.3.6', '1.3.7','1.3.8','1.3.9','1.3.10','1.3.11','1.3.12','1.3.13','1.4.0','1.4.1','1.4.2','1.4.3','1.5.0','1.5.1','1.5.2','1.5.3','1.5.4','1.5.5','1.5.6','1.5.7'] : ['1.1.3', '1.1.4', '1.1.5', '1.1.6', '1.1.7', '1.1.8', '1.1.9', '1.1.10', '1.1.11', '1.1.12', '1.1.13', '1.1.14', '1.1.15', '1.1.16', '1.1.17', '1.1.18', '1.1.19', '1.1.20', '1.1.21', '1.1.22', '1.1.23','1.1.24','1.1.25','1.1.26','1.1.27','1.1.28','1.1.29','1.1.30','1.1.31','1.1.32','1.1.33','1.2.2','1.2.3','1.2.4'];
+    const versions = pack === RECOMPOSE_STAGE ? ['1.1.3', '1.2.0', '1.2.1', '1.2.2', '1.2.3', '1.2.4', '1.2.5', '1.2.6', '1.2.7', '1.2.8', '1.2.9', '1.2.10', '1.2.11', '1.3.0', '1.3.1', '1.3.2', '1.3.3', '1.3.4', '1.3.5', '1.3.6', '1.3.7','1.3.8','1.3.9','1.3.10','1.3.11','1.3.12','1.3.13','1.4.0','1.4.1','1.4.2','1.4.3','1.5.0','1.5.1','1.5.2','1.5.3','1.5.4','1.5.5','1.5.6','1.5.7','1.5.8'] : ['1.1.3', '1.1.4', '1.1.5', '1.1.6', '1.1.7', '1.1.8', '1.1.9', '1.1.10', '1.1.11', '1.1.12', '1.1.13', '1.1.14', '1.1.15', '1.1.16', '1.1.17', '1.1.18', '1.1.19', '1.1.20', '1.1.21', '1.1.22', '1.1.23','1.1.24','1.1.25','1.1.26','1.1.27','1.1.28','1.1.29','1.1.30','1.1.31','1.1.32','1.1.33','1.2.2','1.2.3','1.2.4','1.2.5'];
     return versions.some(version => reference === pack + '@' + version);
 }
 export function envelope(bound: any, kind: string): any | null { return object(bound) && bound.external === null && bound.meta?.kind === kind && typeof bound.meta.record === 'string' && bound.meta.pointer === undefined && bound.model?.kind === kind && object(bound.model.body) ? { body: bound.model.body, reference: 'rec:' + bound.meta.record } : null; }
@@ -27,6 +27,10 @@ export function authorityOf(runInput: any, resultInput: any, context: any): any 
 export function reviewSubject(record: any, atom: string) {
     const actions = Array.isArray(record.test_inputs?.actions) ? record.test_inputs.actions : [];
     const matching = actions.filter((a: any) => a.atom_id === atom);
+    // Bind a review to the complete set of grouped claims. The later review
+    // receipt cannot itself be a premise of the review.
+    const details = Array.isArray(record.preconditions)
+        ? record.preconditions.find((p: any) => p?.atom_id === atom)?.parts : undefined;
     return {
         test_case_identifier: record.test_case_identifier,
         atom: record.traceability?.source_atoms?.find((a: any) => a.id === atom) ?? null,
@@ -34,6 +38,11 @@ export function reviewSubject(record: any, atom: string) {
         expected_results: record.expected_results,
         governing_sources: record.traceability?.governing_sources,
         candidates: record.traceability?.candidates,
+        ...(Array.isArray(details) ? { preconditions: details.map((row: any) => {
+            if (!object(row)) return row;
+            const { adjudicated_by, ...claim } = row;
+            return claim;
+        }) } : {}),
         adapted: matching.filter((a: any) => a.adaptation).map((a: any) => a.adaptation),
         parameter_bindings: matching.flatMap((a: any) => a.parameter_bindings ?? []),
     };

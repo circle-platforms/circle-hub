@@ -253,6 +253,43 @@ function diagnoseAdaptedCommand(grammar: CommandGrammar, entriesCount: number, c
     return { kind: 'ok' };
 }
 export function recomposeOut(verdict: string, statement: string, extra: any = {}) { return { verdict, statement, grounds: [], tier: 'blocking', ...extra }; }
+// Validate the flattened views independently of the submitter. A grouped record
+// must carry the strictest prerequisite intact, and every part is checked below.
+function matchesPrerequisite(row: any): boolean {
+    const { parts, ...header } = row;
+    if (!row.atom_id || parts.some((p: any) => p.atom_id !== row.atom_id || !p.adjudication_state)) return false;
+    const rank = (p: any) => {
+        const position = ['settled', 'missing_prerequisite', 'underdetermined', 'conflict'].indexOf(p.adjudication_state);
+        return position * 2 + Number(p.status !== 'declared');
+    };
+    const strongest = parts.reduce((best: any, p: any) => rank(p) > rank(best) ? p : best);
+    return canonicalJson(header) === canonicalJson(strongest);
+}
+
+// Compare each projection with the actual part boundaries, including repeats.
+// A command validated in another part cannot replace an earlier command.
+function matchesAdaptation(ad: any): boolean {
+    const { parts } = ad;
+    for (const part of parts) {
+        if (part.action !== ad.action || part.source_of_value !== ad.source_of_value || part.authority !== ad.authority) return false;
+    }
+    if (ad.load_bearing !== parts.some((p: any) => p.load_bearing)) return false;
+    for (const key of ['commands', 'command_refs', 'equivalence_refs', 'changes', 'conditions']) {
+        if (parts.some((p: any) => key in p) !== (key in ad)) return false;
+        if (!(key in ad)) continue;
+        let i = 0;
+        for (const part of parts) for (const value of part[key] ?? []) {
+            if (i === ad[key].length || canonicalJson(ad[key][i++]) !== canonicalJson(value)) return false;
+        }
+        if (i !== ad[key].length) return false;
+    }
+    for (const key of ['adapted_text', 'equivalence_reason']) {
+        const values = parts.filter((p: any) => key in p).map((p: any) => p[key]);
+        if (ad[key] !== (values.length ? values.join('\n') : undefined)) return false;
+    }
+    return true;
+}
+
 export function checkRecomposition(input: any): any[] {
     const s = input.subject ?? {}, fields = s.fields ?? {}, record = s.data, ctx = s.context ?? {}, atoms: AuthorAtom[] = fields.atoms ?? [], out: any[] = [];
     const inconc = (missing: string, owner = '重组模型与产品包作者', at = '/record', next?: string) => { const full = missing + '；等待' + owner + '在重新提交之前补事实并重产' + (next ? '。下一步' + next : ''); out.push(recomposeOut('inconc', full, { reason: 'missing_input', missing: full, pointer: at, data: { missing_fact: missing, next_action: next ?? '补事实并重产', owner, due: '重新提交之前' } })); };
@@ -397,8 +434,20 @@ export function checkRecomposition(input: any): any[] {
             for (const f of ['value_ref', 'authority'] as const) if (pb[f]) usedAt.push({ ref: pb[f], at: `/record/test_inputs/actions/${i}/parameter_bindings/${j}/${f}`, place: `parameter_bindings（slot=${pb.slot}）的 ${f}` });
         });
     });
+    // Resolving a different case's sentence only proves it exists in the
+    // same document. Only source atoms of this case can stand for its author.
+    const authorRefs = new Set(atoms.map(a => a.reference));
+    const resolved = new Set((s.evidence ?? []).filter((e: any) =>
+        e.resolved === true && e.role !== 'subject' && typeof e.text === 'string'
+    ).map((e: any) => e.reference));
+    const readable = (ref: string) => {
+        if (authorRefs.has(ref)) return true;
+        if (typeof ctx.root === 'string' && ref.startsWith('tree:' + ctx.root + '/')) return true;
+        if (fields.source_ref && (ref === fields.source_ref || ref.startsWith(fields.source_ref + '/'))) return false;
+        return resolved.has(ref);
+    };
     for (const ref of new Set(usedAt.map(u => u.ref)))
-        if (!atoms.some(a => a.reference === ref) && !(typeof ctx.root === 'string' && ref.startsWith('tree:' + ctx.root + '/')) && !(s.evidence ?? []).some((e: any) => e.reference === ref && e.resolved === true && typeof e.text === 'string')) {
+        if (!readable(ref)) {
             const places = usedAt.filter(u => u.ref === ref);
             const full = `${places.map(u => u.place).join('、')} 的值“${ref}”不是本轮可读的引用；这里只能写本用例原句的引用（测试用例条目 fields.atoms[].reference，形如 src:<摘要>/…）或锁定知识树 tree:${typeof ctx.root === 'string' ? ctx.root : '<锁定根>'}/… 下的引用，原句文字不是引用；把它改成其中一种后重新提交`;
             out.push(recomposeOut('inconc', full, { reason: 'missing_input', missing: full, pointer: places[0].at, data: { missing_fact: full, next_action: '把这里的值改成原句的引用或锁定知识树的引用后重新提交', owner: '重组模型', due: '重新提交之前', value: ref, places: places.map(u => u.at) } }));
@@ -407,6 +456,10 @@ export function checkRecomposition(input: any): any[] {
     const atomRows = preconditions.filter((p: any) => typeof p.atom_id === 'string');
     if (atomRows.length !== ids.length || preconditions.some((p: any) => p.atom_id !== undefined && !ids.includes(p.atom_id)))
         bad('atom_dropped', '预置条件与裁定状态必须与用例原句全集一一对应');
+    for (const row of preconditions) {
+        if (row.parts && !matchesPrerequisite(row))
+            bad('atom_dropped', '预置条件的原句编号或汇总状态与明细不一致');
+    }
     const reviews: any[] = [], sourceRun = ctx.predecessor ?? ctx.run ?? null;
     for (const atom of atoms) {
         const rows = atomRows.filter((v: any) => v.atom_id === atom.id);
@@ -414,40 +467,41 @@ export function checkRecomposition(input: any): any[] {
             bad('atom_dropped', '每条用例原句必须有唯一预置条件/来源状态');
             continue;
         }
-        const row = rows[0];
-        const adjState: string = row.adjudication_state ?? (row.status === 'declared' ? 'settled' : row.status === 'missing' ? 'missing_prerequisite' : 'conflict');
-        if (!T.states.includes(adjState)) {
-            bad('atom_dropped', '每条用例原句必须有有效状态');
-            continue;
-        }
-        const review = reviewedAtom(record, atom.id, s.review_run, s.review_result, sourceRun, ctx);
-        if (adjState === 'conflict' && (row.source_refs?.length || review?.state === 'missing_prerequisite'))
-            bad('prerequisite_as_conflict', '缺预置条件不能记成冲突');
-        if (!exitOk(row.exit))
-            bad('missing_without_exit', '预置条件/来源状态缺完整 action/object/owner/due 出口');
-        if (adjState === 'settled') {
-            if (row.adjudicated_by !== undefined && row.adjudicated_by !== null) {
-                if (!review || review.state !== 'settled' || row.adjudicated_by !== review.reference)
-                    inconc('用例原句 ' + atom.id + ' 引用的独立裁定不适用于本提案', '独立裁定模型');
-                else
-                    reviews.push(review);
+        for (const row of rows[0].parts ?? rows) {
+            const adjState: string = row.adjudication_state ?? (row.status === 'declared' ? 'settled' : row.status === 'missing' ? 'missing_prerequisite' : 'conflict');
+            if (!T.states.includes(adjState)) {
+                bad('atom_dropped', '每条用例原句必须有有效状态');
+                continue;
             }
-        }
-        else if (adjState === 'conflict') {
-            const refs = row.conflicts ?? [];
-            if (new Set(refs).size < 2 || refs.some((ref: string) => !govRefs.includes(ref)))
-                bad('candidate_signed', '冲突双方必须都有本版本签发权，不能用候选制造冲突');
-            else if (authority) {
-                const declarations = refs.map((ref: string) => authority.governing.find((g: any) => g.ref === ref)?.constraints?.find((d: any) => d.field === row.conflict_field));
-                if (!review || review.state !== 'conflict' || declarations.some((d: any) => !d))
-                    inconc('缺冲突适用性独立裁定或具名闭集声明', '独立裁定模型与产品包作者');
-                else if (canonicalJson(declarations[0]) === canonicalJson(declarations[1]))
-                    bad('', '声称冲突的两个闭集声明完全相等，不能制造冲突');
-                else
-                    bad('', '两份规范来源的适用性冲突，不能由本模型择一', '/record', { status: 'fail', exit: row.exit, conditional_on_judgment: true, adjudication: review.reference, reviewer: review.reviewer, model: review.model });
+            const review = reviewedAtom(record, atom.id, s.review_run, s.review_result, sourceRun, ctx);
+            if (adjState === 'conflict' && (row.source_refs?.length || review?.state === 'missing_prerequisite'))
+                bad('prerequisite_as_conflict', '缺预置条件不能记成冲突');
+            if (!exitOk(row.exit))
+                bad('missing_without_exit', '预置条件/来源状态缺完整 action/object/owner/due 出口');
+            if (adjState === 'settled') {
+                if (row.adjudicated_by !== undefined && row.adjudicated_by !== null) {
+                    if (!review || review.state !== 'settled' || row.adjudicated_by !== review.reference)
+                        inconc('用例原句 ' + atom.id + ' 引用的独立裁定不适用于本提案', '独立裁定模型');
+                    else if (!reviews.some(r => r.atom === review.atom && r.reference === review.reference))
+                        reviews.push(review);
+                }
             }
-            else
-                inconc('冲突来源的实际签发权尚未检查', '产品包作者');
+            else if (adjState === 'conflict') {
+                const refs = row.conflicts ?? [];
+                if (new Set(refs).size < 2 || refs.some((ref: string) => !govRefs.includes(ref)))
+                    bad('candidate_signed', '冲突双方必须都有本版本签发权，不能用候选制造冲突');
+                else if (authority) {
+                    const declarations = refs.map((ref: string) => authority.governing.find((g: any) => g.ref === ref)?.constraints?.find((d: any) => d.field === row.conflict_field));
+                    if (!review || review.state !== 'conflict' || declarations.some((d: any) => !d))
+                        inconc('缺冲突适用性独立裁定或具名闭集声明', '独立裁定模型与产品包作者');
+                    else if (canonicalJson(declarations[0]) === canonicalJson(declarations[1]))
+                        bad('', '声称冲突的两个闭集声明完全相等，不能制造冲突');
+                    else
+                        bad('', '两份规范来源的适用性冲突，不能由本模型择一', '/record', { status: 'fail', exit: row.exit, conditional_on_judgment: true, adjudication: review.reference, reviewer: review.reviewer, model: review.model });
+                }
+                else
+                    inconc('冲突来源的实际签发权尚未检查', '产品包作者');
+            }
         }
     }
     const fromBed = (ref: any) => typeof ref === 'string' && (s.bed_sources ?? []).some((base: string) => ref === base || ref.startsWith(base + '/'));
@@ -478,6 +532,17 @@ export function checkRecomposition(input: any): any[] {
         const action = actions[actionIdx];
         const ad = action.adaptation;
         if (ad) {
+            if (ad.parts) {
+                if (!matchesAdaptation(ad)) bad('atom_dropped', '改写命令、顺序或依据与逐项改写记录不一致');
+                for (const part of ad.parts) {
+                    if (authority && !part.equivalence_refs.length)
+                        inconc('改写 ' + action.atom_id + ' 缺产品声明位置的等价依据', '产品包作者');
+                    if (part.changes?.some((c: any) => T.critical_roles.includes(c.role)) && !part.load_bearing)
+                        bad('unmarked_load_bearing', '产品声明或独立裁定认定承载语义，但改写未标注');
+                    if (part.load_bearing && !part.conditions.length)
+                        bad('unmarked_load_bearing', '承载语义的改写缺等价条件');
+                }
+            }
             if (!T.actions.includes(ad.action))
                 bad('', '改写动作不在声明闭集中');
             if (!text(ad.source_of_value))
@@ -493,6 +558,7 @@ export function checkRecomposition(input: any): any[] {
             let critical = ad.changes?.some((c: any) => T.critical_roles.includes(c.role)) === true;
             const before = sourceCommands.find(c => c.atom === action.atom_id)?.identity;
             const adaptedCommands = Array.isArray(ad.commands) ? ad.commands : [];
+            const segmentFor = ad.parts?.flatMap((p: any) => p.commands.map(() => p));
             const bindings = Array.isArray(action.parameter_bindings) ? action.parameter_bindings : [];
             for (let cmdIdx = 0; cmdIdx < adaptedCommands.length; cmdIdx++) {
                 const line = adaptedCommands[cmdIdx];
@@ -536,8 +602,11 @@ export function checkRecomposition(input: any): any[] {
                 if (before && authority) {
                     for (const p of id.parameters) {
                         const old = before.parameters.find((v: any) => v.position === p.position);
-                        if (old && canonicalJson(old.parsed) !== canonicalJson(p.parsed) && authority.parameters.some((d: any) => d.path === id.path && d.position === p.position && d.load_bearing === true))
+                        if (old && canonicalJson(old.parsed) !== canonicalJson(p.parsed) && authority.parameters.some((d: any) => d.path === id.path && d.position === p.position && d.load_bearing === true)) {
                             critical = true;
+                            if (segmentFor && !segmentFor[cmdIdx]?.load_bearing)
+                                bad('unmarked_load_bearing', '改写关键参数的命令所在分项没有标注承载语义', cmdPointer);
+                        }
                         if (old && canonicalJson(old.parsed) !== canonicalJson(p.parsed) && !bindings.some((c: any) => c.kind !== 'seat_address' && canonicalJson(c.value) === canonicalJson((p.parsed as any).value)))
                             inconc('改写 ' + action.atom_id + ' 的新参数值缺参数绑定账与来源', '重组模型与产品包作者');
                     }

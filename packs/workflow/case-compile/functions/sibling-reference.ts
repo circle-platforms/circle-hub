@@ -17,7 +17,7 @@ function shapesOf(line: string): string[] {
 export function neededShapes(cited: readonly string[], record: unknown): Set<string> {
   const lines: string[] = [...cited];
   const states = isRecord(record) && isRecord(record.record) && Array.isArray(record.record.preconditions) ? record.record.preconditions : [];
-  for (const state of states) {
+  for (const state of states.flatMap(row => isRecord(row) && Array.isArray(row.parts) ? row.parts : [row])) {
     if (!isRecord(state)) continue;
     if (Array.isArray(state.prerequisites)) for (const item of state.prerequisites) if (typeof item === 'string') lines.push(item);
     if (Array.isArray(state.source_refs)) for (const item of state.source_refs) if (typeof item === 'string') lines.push(item);

@@ -49,6 +49,8 @@ export interface FlowOptions {
   plumb?: { url?: string; key?: string };
   /** Omit to exercise the client's default. Legacy batch stories name their own width. */
   width?: number;
+  /** Start with the records that an earlier version's scheduled opener would have created. */
+  legacyScopes?: boolean;
   fail?: DeviceFailure[];
   skip?: { cases: string[]; reason: string; afterDeviceFailure?: boolean };
   weight?: { record?: number; plan?: number };
@@ -448,6 +450,20 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
     judge: options.judge ?? 'model', model: 'synthetic-scripted-model', ...(scopeFile ? { scope: scopeFile } : {}),
     ...(options.keepBooking ? { keep_booking: true } : {}), ...(options.stop ? { stop: true } : {}),
   };
+  if (options.legacyScopes) {
+    assert.ok(!existsSync(join(folder, 'open-compile.json')));
+    const q = (value: string) => "'" + value + "'";
+    const command = [
+      'node', q(join(skill, 'tools', 'open-compile.ts')), '--hub %HUB_URL%',
+      ...(args.judge === 'plumb' ? ['--plumb %PLUMB_URL%'] : ['--judge ' + q(args.judge)]),
+      '--subject ' + q(subject), '--product ' + q(args.product!), '--build ' + q(args.build),
+      '--booking ' + q(booking), '--booking-acquired yes', '--out open-compile.json',
+      ...(scopeFile ? ['--scope ' + q(scopeFile)] : []), '--schedule open-compile.json',
+    ].join(' ') + " <<'EOF'\n%HUB_TOKEN%\n%PLUMB_API_KEY%\n%JEV_API_KEY%\nEOF";
+    const opened = await execute(command, { label: '创建旧版编译范围' });
+    assert.equal(opened.code, 0, opened.output);
+    assert.ok(schedule() && schedule()!.scopes.length > 1, 'the legacy opener recorded multiple scopes');
+  }
   const flowBegan = Date.now();
   const totals: Record<string, number> = {};
   const phase = (title: string, options?: { total?: number }): void => { if (options?.total !== undefined) totals[title] = options.total; };

@@ -37,6 +37,14 @@ export function assertValidRecomposeShape(value: unknown, contextLabel: string, 
       throw new CallFailure("invalid_parameters", `${contextLabel} top-level "${listKey}" requires an array, not a wrapper object. Expected: ${LITE_SHAPE_HINT}`, `Change "${listKey}" to a plain JSON array without a wrapper object`);
     }
   }
+  for (const key of ['preconditions', 'adapted'] as const) {
+    for (const [index, row] of list(value[key]).entries()) {
+      if (isRecord(row) && Object.hasOwn(row, 'parts')) {
+        const path = `/${key}/${index}/parts`;
+        throw new CallFailure("invalid_parameters", `${contextLabel}: ${path} received a field reserved for the generated record`, "Omit parts from the compact record; write each precondition or adaptation in its own array entry", { path });
+      }
+    }
+  }
   if (requireItem && (typeof value.item !== 'string' || !value.item)) {
     throw new CallFailure("invalid_parameters", `${contextLabel} is missing non-empty string "item". Expected: ${LITE_SHAPE_HINT}`, "Copy the non-empty id string from the downloaded item into item");
   }
@@ -56,6 +64,93 @@ export function assertValidRecomposeShape(value: unknown, contextLabel: string, 
 const statusFromState = (state: string | undefined): 'declared' | 'missing' | 'unmet' =>
   state === 'conflict' ? 'unmet' : state === 'missing_prerequisite' || state === 'underdetermined' ? 'missing' : 'declared';
 
+function lowerPrecondition(aid: string, pre?: Row, defaultId = `pre-${aid}`): Row {
+  const state = pre?.adjudication_state ?? pre?.state ?? 'settled';
+  const status = pre?.status ?? statusFromState(state);
+  const refs = Array.isArray(pre?.source_refs) ? pre.source_refs : Array.isArray(pre?.prerequisites) ? pre.prerequisites : [];
+  return {
+    id: pre?.id ?? defaultId,
+    atom_id: aid,
+    summary: pre?.summary ?? pre?.reason ?? '模型没有提出缺口',
+    status,
+    source_refs: refs,
+    adjudication_state: state,
+    adjudicated_by: pre?.adjudicated_by ?? null,
+    exit: pre?.exit !== undefined ? pre.exit : onward(aid),
+    ...(pre?.conflicts !== undefined ? { conflicts: pre.conflicts } : {}),
+    ...(pre?.conflict_field !== undefined ? { conflict_field: pre.conflict_field } : {}),
+    ...(pre?.missing_fact !== undefined ? { missing_fact: pre.missing_fact } : {}),
+    ...(pre?.next_action !== undefined ? { next_action: pre.next_action } : {}),
+  };
+}
+
+// Retain the complete child that poses the greatest unresolved condition. Equal ranks
+// keep the first actual child rather than inventing a combined adjudication.
+function preconditionRank(part: Row): number {
+  const states = ['settled', 'missing_prerequisite', 'underdetermined', 'conflict'];
+  return states.indexOf(part.adjudication_state) * 2 + Number(part.status === 'unmet' || part.status === 'missing');
+}
+
+function combinedPrecondition(aid: string, rows: readonly Row[], usedIds: Set<string>): Row {
+  if (rows.length <= 1) return lowerPrecondition(aid, rows[0]);
+  const parts = rows.map((pre, index) => {
+    if (pre.id !== undefined && pre.id !== null) return lowerPrecondition(aid, pre);
+    const base = `pre-${aid}-${index + 1}`;
+    let id = base;
+    for (let n = 2; usedIds.has(id); n++) id = `${base}-${n}`;
+    usedIds.add(id);
+    return lowerPrecondition(aid, pre, id);
+  });
+  const parent = parts.reduce((worst, part) => preconditionRank(part) > preconditionRank(worst) ? part : worst);
+  return { ...parent, parts };
+}
+
+type AdaptedEntry = { index: number; part: Row };
+
+function combinedAdaptation(named: string, entries: readonly AdaptedEntry[]): Row {
+  if (entries.length === 1) return entries[0]!.part;
+  const parts = entries.map(({part}) => part);
+  const first = parts[0]!, parent: Row = { ...first };
+  for (const { index, part } of entries.slice(1)) {
+    for (const field of ['action', 'source_of_value', 'authority'] as const) {
+      if (part[field] !== first[field]) {
+        const path = `/adapted/${index}/${field}`;
+        throw new CallFailure("invalid_parameters", `Test case ${named}: ${path} received ${JSON.stringify(part[field]) ?? 'missing'}, incompatible with ${JSON.stringify(first[field]) ?? 'missing'} in the first adaptation for the same action atom`, `Adaptations of the same action atom require compatible ${field} values`, { path });
+      }
+    }
+  }
+  // Preserve every occurrence, including duplicate commands and evidence, in the
+  // order written by the model. The individual parts retain their own relationships.
+  for (const field of ['commands', 'command_refs', 'equivalence_refs', 'conditions', 'changes'] as const) {
+    const values: unknown[] = [];
+    let present = false;
+    for (const { index, part } of entries) {
+      if (part[field] === undefined) continue;
+      if (!Array.isArray(part[field])) {
+        const path = `/adapted/${index}/${field}`;
+        throw new CallFailure("invalid_parameters", `Test case ${named}: ${path} received a non-array value; allowed: an array`, `Write ${field} as an array`, { path });
+      }
+      present = true;
+      values.push(...part[field]);
+    }
+    if (present) parent[field] = values;
+  }
+  for (const field of ['adapted_text', 'equivalence_reason'] as const) {
+    const values: string[] = [];
+    for (const { index, part } of entries) {
+      if (part[field] === undefined) continue;
+      if (typeof part[field] !== 'string') {
+        const path = `/adapted/${index}/${field}`;
+        throw new CallFailure("invalid_parameters", `Test case ${named}: ${path} received a non-string value; allowed: a string`, `Write ${field} as text`, { path });
+      }
+      values.push(part[field]);
+    }
+    if (values.length) parent[field] = values.join('\n');
+  }
+  parent.load_bearing = parts.some(part => part.load_bearing === true);
+  return { ...parent, parts };
+}
+
 export function recordFor(item: Row, file: Row, model: string): Row {
   const fields = item.fields ?? {}, atoms = list(fields.atoms);
   const named = [fields.case_id, atoms.find((a) => a.kind === 'intent')?.text].filter(Boolean).join(' ') || 'unknown id/title';
@@ -63,7 +158,15 @@ export function recordFor(item: Row, file: Row, model: string): Row {
   const atom = (id: unknown) => atoms.find((a) => a.id === id);
   const quote = (a: Row | undefined) => a === undefined ? undefined : { text: a.text, quote_ref: a.reference, verbatim: true };
   const expectations = atoms.filter((a) => a.kind === 'expectation');
-  const given = new Map(list(file.slots).map((slot) => [slot.atom_id ?? slot.atom, slot]));
+  const given = new Map<string, Row>();
+  for (const [index, slot] of list(file.slots).entries()) {
+    const aid = slot.atom_id ?? slot.atom;
+    if (given.has(aid)) {
+      const path = `/slots/${index}/atom_id`;
+      throw new CallFailure("invalid_parameters", `Test case ${named}: ${path} received duplicate expectation atom ${String(aid)}`, "Submit at most one slot entry for each expectation atom", { path });
+    }
+    given.set(aid, slot);
+  }
   for (const id of given.keys()) if (!expectations.some((a) => a.id === id)) throw new CallFailure("invalid_parameters", `Test case ${named}: slots atom_id is not an expectation atom of this test case`, "Set slots[].atom_id to an expectation atom id from this test case");
   const slots = expectations.map((a, index) => {
     const raw = given.get(a.id);
@@ -84,22 +187,31 @@ export function recordFor(item: Row, file: Row, model: string): Row {
         : slots.filter((slot) => (atom(slot.atom_id)?.after ?? []).includes(a.id));
     if (targets.length) mapped[a.id] = targets.map((slot) => slot.slot_id); else unmapped.push(a.id);
   }
-  const preByAtom = new Map<string, Row>(), extraPre: Row[] = [];
+  const preByAtom = new Map<string, Row[]>(), extraPre: Row[] = [];
   for (const pre of list(file.preconditions)) {
     const aid = pre.atom_id ?? pre.atom;
     if (aid !== undefined) {
       if (atom(aid) === undefined) throw new CallFailure("invalid_parameters", `Test case ${named}: preconditions atom_id does not exist in this test case`, "Set preconditions[].atom_id to an atom id from this test case");
-      preByAtom.set(aid, pre);
+      const rows = preByAtom.get(aid);
+      if (rows) rows.push(pre); else preByAtom.set(aid, [pre]);
     } else extraPre.push(pre);
   }
+  // Generated IDs must not collide with explicit IDs or with default IDs on other
+  // atoms. Explicit IDs are retained exactly as supplied, even if repeated.
+  const usedPreIds = new Set<string>([
+    ...atoms.map(a => `pre-${a.id}`),
+    ...list(file.preconditions).flatMap(pre => typeof pre.id === 'string' ? [pre.id] : []),
+  ]);
   const candidates = list(file.candidates).map((row) => ({ found_by: model, ...row, signing_authority: false }));
   const actionAtoms = atoms.filter((a) => a.kind === 'action');
-  const adaptedByAtom = new Map<string, Row>();
-  for (const row of list(file.adapted)) {
+  const adaptedByAtom = new Map<string, AdaptedEntry[]>();
+  for (const [index, row] of list(file.adapted).entries()) {
     const aid = row.atom_id ?? row.atom;
     if (!actionAtoms.some((a) => a.id === aid)) throw new CallFailure("invalid_parameters", `Test case ${named}: adapted atom is not an action atom of this test case`, "Set adapted[].atom to an action atom id from this test case");
     const { atom: _a, atom_id: _aid, text: adText, ...rest } = row;
-    adaptedByAtom.set(aid, { commands: [], equivalence_refs: [], load_bearing: false, conditions: [], source_of_value: atom(aid)?.reference, ...(adText !== undefined ? { adapted_text: adText } : {}), ...rest });
+    const part = { commands: [], equivalence_refs: [], load_bearing: false, conditions: [], source_of_value: atom(aid)?.reference, ...(adText !== undefined ? { adapted_text: adText } : {}), ...rest };
+    const entries = adaptedByAtom.get(aid);
+    if (entries) entries.push({ index, part }); else adaptedByAtom.set(aid, [{ index, part }]);
   }
   const bindingsByAtom = new Map<string, Row[]>();
   const defaultActionId = actionAtoms[0]?.id ?? atoms[0]?.id;
@@ -113,7 +225,15 @@ export function recordFor(item: Row, file: Row, model: string): Row {
       : { decided_by: model, ...(rest.value_ref !== undefined ? { source_of_value: rest.value_ref } : {}), ...rest, kind };
     bindingsByAtom.set(aid, [...(bindingsByAtom.get(aid) ?? []), binding]);
   }
-  const postByAtom = new Map(list(file.postconditions).map((p) => [p.action_atom_id, p]));
+  const postByAtom = new Map<string, Row>();
+  for (const [index, post] of list(file.postconditions).entries()) {
+    const aid = post.action_atom_id;
+    if (postByAtom.has(aid)) {
+      const path = `/postconditions/${index}/action_atom_id`;
+      throw new CallFailure("invalid_parameters", `Test case ${named}: ${path} received duplicate action atom ${String(aid)}`, "Submit at most one postcondition entry for each action atom", { path });
+    }
+    postByAtom.set(aid, post);
+  }
   const reqRefs = [...new Set([...list(file.method?.sources).filter((v: unknown): v is string => typeof v === 'string'), ...slots.flatMap((s) => list(s.evidence_refs) as unknown as string[])])];
   return {
     schema: 'recompose-record@2',
@@ -130,26 +250,7 @@ export function recordFor(item: Row, file: Row, model: string): Row {
       requirement_refs: reqRefs,
     },
     preconditions: [
-      ...atoms.map((a) => {
-        const pre = preByAtom.get(a.id);
-        const state = pre?.adjudication_state ?? pre?.state ?? 'settled';
-        const status = pre?.status ?? statusFromState(state);
-        const refs = Array.isArray(pre?.source_refs) ? pre.source_refs : Array.isArray(pre?.prerequisites) ? pre.prerequisites : [];
-        return {
-          id: pre?.id ?? `pre-${a.id}`,
-          atom_id: a.id,
-          summary: pre?.summary ?? pre?.reason ?? '模型没有提出缺口',
-          status,
-          source_refs: refs,
-          adjudication_state: state,
-          adjudicated_by: pre?.adjudicated_by ?? null,
-          exit: pre?.exit !== undefined ? pre.exit : onward(a.id),
-          ...(pre?.conflicts !== undefined ? { conflicts: pre.conflicts } : {}),
-          ...(pre?.conflict_field !== undefined ? { conflict_field: pre.conflict_field } : {}),
-          ...(pre?.missing_fact !== undefined ? { missing_fact: pre.missing_fact } : {}),
-          ...(pre?.next_action !== undefined ? { next_action: pre.next_action } : {}),
-        };
-      }),
+      ...atoms.map(a => combinedPrecondition(a.id, preByAtom.get(a.id) ?? [], usedPreIds)),
       ...extraPre,
     ],
     test_inputs: {
@@ -158,7 +259,7 @@ export function recordFor(item: Row, file: Row, model: string): Row {
         text: a.text,
         quote_ref: a.reference,
         span: [a.start, a.end],
-        ...(adaptedByAtom.has(a.id) ? { adaptation: adaptedByAtom.get(a.id) } : {}),
+        ...(adaptedByAtom.has(a.id) ? { adaptation: combinedAdaptation(named, adaptedByAtom.get(a.id)!) } : {}),
         parameter_bindings: bindingsByAtom.get(a.id) ?? [],
       })),
     },
@@ -177,11 +278,55 @@ export function recordFor(item: Row, file: Row, model: string): Row {
   };
 }
 
-export function itemSubmission(item: Row, file: Row, model: string): Row {
+/** Whole textual evidence sources explicitly frozen into this run. The model's citations alone grant no access. */
+export function boundEvidenceSources(run?: Row): ReadonlyMap<string, string> {
+  const sources = new Map<string, string>();
+  const conflicting = new Set<string>();
+  for (const source of list(run?.sources)) {
+    if (!isRecord(source) || source.slot !== 'evidence' || source.role !== 'expected' ||
+      typeof source.reference !== 'string' || !/^src:[a-f0-9]{64}$/.test(source.reference) ||
+      typeof source.media_type !== 'string') continue;
+    const prior = sources.get(source.reference);
+    if (prior !== undefined && prior !== source.media_type) conflicting.add(source.reference);
+    sources.set(source.reference, source.media_type);
+  }
+  // The Hub's whole-source resolution accepts these textual media types.
+  for (const [reference, mediaType] of sources) {
+    const media = mediaType.split(';', 1)[0]!.trim().toLowerCase();
+    const textual = media.startsWith('text/') || ['application/json', 'application/xml', 'application/javascript', 'application/yaml', 'application/x-yaml', 'application/toml'].includes(media) ||
+      media.endsWith('+json') || media.endsWith('+xml');
+    if (!textual || conflicting.has(reference)) sources.delete(reference);
+  }
+  return sources;
+}
+
+function citedEvidence(data: Row, sources: ReadonlyMap<string, string>): string[] {
+  const refs = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
+  const cited: unknown[] = [
+    ...refs(data.expected_results?.method?.sources),
+    ...list(data.expected_results?.slots).flatMap(slot => refs(slot.evidence_refs)),
+    ...list(data.traceability?.governing_sources).map(row => row.ref),
+    ...list(data.traceability?.candidates).map(row => row.ref),
+    ...list(data.preconditions).flatMap(row =>
+      (Array.isArray(row.parts) ? list(row.parts) : [row]).flatMap(part => refs(part.source_refs))),
+    ...list(data.postconditions).flatMap(row => refs(row.source_refs)),
+    ...list(data.open_issues).map(row => row.source_ref),
+    ...list(data.test_inputs?.actions).flatMap(action => [
+      ...refs(action.adaptation?.equivalence_refs),
+      action.adaptation?.source_of_value,
+      action.adaptation?.authority,
+      ...list(action.parameter_bindings).flatMap(binding => [binding.value_ref, binding.source_of_value, binding.authority]),
+    ]),
+  ];
+  return [...new Set(cited.filter((ref): ref is string => typeof ref === 'string' && sources.has(ref)))];
+}
+
+export function itemSubmission(item: Row, file: Row, model: string, run?: Row): Row {
   const data = recordFor(item, file, model);
   const method = typeof data.expected_results?.method?.text === 'string' ? data.expected_results.method.text.trim() : '';
   const atoms: Row[] = data.traceability?.source_atoms ?? [];
-  return { item: item.id, handling: 'handled', slots: { record: [{ text: method ? `验证方法：${method}` : '没有写出验证方法', quotes: atoms.map((a: Row) => ({ reference: a.quote_ref, text: a.text })), data }] } };
+  const grounds = citedEvidence(data, boundEvidenceSources(run));
+  return { item: item.id, handling: 'handled', slots: { record: [{ text: method ? `验证方法：${method}` : '没有写出验证方法', ...(grounds.length ? { grounds } : {}), quotes: atoms.map((a: Row) => ({ reference: a.quote_ref, text: a.text })), data }] } };
 }
 
 export function submissionFor(run: Row, files: Row[], model: string, partial = false): Row {
@@ -198,7 +343,7 @@ export function submissionFor(run: Row, files: Row[], model: string, partial = f
     // Retain every frozen item in order so incremental --partial submissions satisfy W07 firstDeclarationGrowth without spending repair rounds.
     items: items.map((item) => {
       const file = byFile.get(item.id);
-      return file ? itemSubmission(item, file, model) : { item: item.id, handling: 'handled', slots: { record: [] } };
+      return file ? itemSubmission(item, file, model, run) : { item: item.id, handling: 'handled', slots: { record: [] } };
     }),
   };
 }

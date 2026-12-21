@@ -297,7 +297,7 @@ async function openCompile() {
   const words = [
     HUB, ...(judge === 'plumb' ? ['--plumb %PLUMB_URL%'] : []), '--subject ' + q(ctx.subject), ...headOpt,
     ...(!ctx.part && ctx.bookingAcquired ? ['--booking-acquired yes'] : []), '--out ' + q(ctx.open), ...tailOpt,
-    ...(!ctx.part && ctx.autoid ? [] : ['--schedule ' + q(root.open)]),
+    ...(ctx.part ? ['--schedule ' + q(root.open)] : []),
     ...(judge === 'plumb' ? [] : ['--judge ' + judge]),
   ]
   const command = nodeCmd('open-compile.ts') + ' ' + words.join(' ') + ' ' + THREE()

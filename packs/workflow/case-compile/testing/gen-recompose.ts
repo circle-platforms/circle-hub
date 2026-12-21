@@ -29,9 +29,11 @@ export function recomposeFiles(): { writes: Array<{ path: string; text: string }
   const openIssue = obj({ atom: str, missing: { type: 'string' }, next_action: { type: 'string' }, audience: { type: 'string' }, due: { type: 'string' }, specification_unsupported: { const: true } }, []);
   const gov = obj({ kind: choice(T.governing_kinds), ref: str, path: str, version: str, authority: { const: 'product-declared' } }, ['kind', 'ref', 'version', 'authority']);
   const authorAtom = obj({ id: str, kind: choice(T.atom_kinds), text: str, quote_ref: str, span, meaning: str }, ['id', 'kind', 'text', 'quote_ref', 'span']);
+  // Optional non-recursive parts preserve the complete inputs. Single rows keep their old shape.
+  const withParts = (item: ReturnType<typeof obj>) => obj({ ...item.properties, parts: array(item, 2) }, item.required);
   const adaptation = obj({ action: choice(T.actions), adapted_text: str, commands: array(str), command_refs: array(str), equivalence_reason: str, equivalence_refs: array(str), load_bearing: { type: 'boolean' }, conditions: array(str), source_of_value: str, authority: str, changes: array(obj({ role: choice(T.critical_roles), from_ref: str, to_ref: str })) }, ['action', 'commands', 'equivalence_reason', 'equivalence_refs', 'load_bearing', 'conditions']);
   const paramBinding = obj({ slot: str, kind: choice(T.binding_kinds), seat: str, address_family: choice(['ipv4', 'ipv6']), original_literal: str, description: str, value: scalar, value_ref: str, source_of_value: str, decided_by: str, source_kind: choice(T.value_origins), authority: str }, ['slot', 'kind']);
-  const actionInput = obj({ atom_id: str, text: str, quote_ref: str, span, adaptation, parameter_bindings: array(paramBinding) }, ['atom_id', 'text', 'quote_ref', 'parameter_bindings']);
+  const actionInput = obj({ atom_id: str, text: str, quote_ref: str, span, adaptation: withParts(adaptation), parameter_bindings: array(paramBinding) }, ['atom_id', 'text', 'quote_ref', 'parameter_bindings']);
   const precondition = obj({ id: str, atom_id: str, summary: { type: 'string' }, status: choice(T.precondition_statuses), source_refs: array(str), missing_fact: str, next_action: str, adjudication_state: choice(T.states), adjudicated_by: nullable(str), exit: nullable(exit), conflicts: array(str), conflict_field: str }, ['id', 'summary', 'status', 'source_refs']);
   const postcondition = obj({ action_atom_id: str, policy_expectation: choice(T.postcondition_expectations), source_refs: array(str) }, ['action_atom_id', 'policy_expectation', 'source_refs']);
   const location = { type: 'integer', minimum: 0 };
@@ -57,7 +59,7 @@ export function recomposeFiles(): { writes: Array<{ path: string; text: string }
       candidates: array(obj({ ref: str, path: str, found_by: str, signing_authority: { type: 'boolean' } }, ['ref', 'found_by', 'signing_authority'])),
       requirement_refs: array(str),
     }, ['source_atoms', 'coverage', 'governing_sources', 'candidates', 'requirement_refs']),
-    preconditions: array(precondition),
+    preconditions: array(withParts(precondition)),
     test_inputs: obj({ actions: array(actionInput) }, ['actions']),
     expected_results: obj({
       statement: obj({ text: str, quote_ref: str, verbatim: { const: true } }),

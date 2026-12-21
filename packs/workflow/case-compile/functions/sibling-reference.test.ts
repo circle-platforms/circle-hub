@@ -44,3 +44,8 @@ test('plans that share at least two command shapes are offered, the device-judge
   for (const path of ['cases/02/plan/02.json', 'cases/04/plan/04.json']) assert.equal(note.includes(path), false, `${path} is not named: the note names two plans at most`);
   assert.equal(siblingNote(chooseSiblings(needed, siblings.slice(2, 3))), undefined, 'one shared shape is not enough to name a plan');
 });
+
+test('a related case can be found from a secondary prerequisite of the same action', () => {
+  const parts = [{source_refs:['widget open a']}, {source_refs:['widget enable b']}];
+  assert.deepEqual([...neededShapes([], {record:{preconditions:[{...parts[0],parts}]}})], ['widget open a','widget enable b']);
+});
