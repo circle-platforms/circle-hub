@@ -47,9 +47,9 @@ function deviceCall(contract: RuntimeContract, profile: RuntimeProfile, step: Pl
     !call && !method && profile.seats.some(seat => seat.object === step.object));
 }
 
-function declaredRoute(contract: RuntimeContract, profile: RuntimeProfile, object: string, name: string): DeclaredRoute | undefined {
+function declaredRoute(contract: RuntimeContract, profile: RuntimeProfile, object: string, name: string, engineeringRead = false): DeclaredRoute | undefined {
   const partition = partitionMethods.includes(name);
-  if (!legacyProfile(profile) || !partition && !globalMethods.includes(name)) return;
+  if (!legacyProfile(profile) || !partition && !globalMethods.includes(name) && !(engineeringRead && name === 'cmd_eng')) return;
   const seat = profile.seats.find(row => row.object === object);
   const call = profile.allowed.find(row => row.object === object && row.method === name);
   const method = runtimeMethod(contract, object, name);
@@ -63,8 +63,8 @@ function declaredRoute(contract: RuntimeContract, profile: RuntimeProfile, objec
 }
 
 /** Match only the methods already declared for the legacy device route, not a name that happens to contain "seg". */
-export function legacyCall(contract: RuntimeContract, profile: RuntimeProfile, step: PlanStep): LegacyCall | undefined {
-  const route = declaredRoute(contract, profile, step.object, step.method);
+export function legacyCall(contract: RuntimeContract, profile: RuntimeProfile, step: PlanStep, engineeringRead = false): LegacyCall | undefined {
+  const route = declaredRoute(contract, profile, step.object, step.method, engineeringRead);
   if (!route || Object.hasOwn(step.keywords, 'context')) return;
   const executorProvided = new Set(Object.entries(route.call.parameters).filter(([, role]) => role === 'executor_return').map(([name]) => name));
   const bound = bindArguments(route.method, step, '', executorProvided);
@@ -86,25 +86,32 @@ export function legacyPartitionSelected(contract: RuntimeContract, profile: Runt
   return selectedDevice(contract, profile, steps) !== undefined;
 }
 
-/** Select a real global DUT action linked to an action of the frozen author case. */
-function selectedGlobalDevice(contract: RuntimeContract, profile: RuntimeProfile, steps: readonly PlanStep[], sourceAtoms: unknown): string | undefined {
+function authorActions(sourceAtoms: unknown): ReadonlySet<string> {
   const atoms = Array.isArray(sourceAtoms) ? sourceAtoms : [];
-  const actions = new Set(atoms.flatMap(atom =>
+  return new Set(atoms.flatMap(atom =>
     isRecord(atom) && atom.kind === 'action' && typeof atom.id === 'string' && atom.id ? [atom.id] : []));
+}
+function authorAction(step: PlanStep, actions: ReadonlySet<string>): boolean {
+  const refs = step.author_step_refs;
+  return !step.cleanup && !!refs?.length && refs.every(id => actions.has(id));
+}
+/** Select a real global DUT action linked to an action of the frozen author case. */
+function selectedGlobalDevice(contract: RuntimeContract, profile: RuntimeProfile, steps: readonly PlanStep[], actions: ReadonlySet<string>): string | undefined {
   for (const step of steps) {
-    if (step.cleanup || !step.author_step_refs?.length || !step.author_step_refs.every(id => actions.has(id))) continue;
+    if (!authorAction(step, actions)) continue;
     const route = legacyCall(contract, profile, step);
     if (route && !route.partition) return route.device;
   }
 }
 
 export function legacyGlobalSelected(contract: RuntimeContract, profile: RuntimeProfile, steps: readonly PlanStep[], sourceAtoms: unknown): boolean {
-  return selectedGlobalDevice(contract, profile, steps, sourceAtoms) !== undefined;
+  return selectedGlobalDevice(contract, profile, steps, authorActions(sourceAtoms)) !== undefined;
 }
 
-/** Every device call, including cleanup, must use the declared global methods on that device. */
-export function legacyGlobalGaps(contract: RuntimeContract | undefined, profile: RuntimeProfile, steps: readonly PlanStep[], sourceAtoms: unknown): AuthorityGap[] {
-  const device = contract && selectedGlobalDevice(contract, profile, steps, sourceAtoms);
+/** Keep every device call on the selected global device, with only independently checked engineering reads supplementing its ordinary methods. */
+export function legacyGlobalGaps(contract: RuntimeContract | undefined, profile: RuntimeProfile, steps: readonly PlanStep[], sourceAtoms: unknown, engineeringReads: ReadonlySet<number> = new Set()): AuthorityGap[] {
+  const actions = authorActions(sourceAtoms);
+  const device = contract && selectedGlobalDevice(contract, profile, steps, actions);
   if (!contract || device === undefined) return [{
     document: 'profile', pointer: '/execution_contexts', verdict: 'inconc',
     message: 'An unnamed global actor requires a registered legacy global call bound to an author action, with no managed-session authorization or certification.',
@@ -116,7 +123,9 @@ export function legacyGlobalGaps(contract: RuntimeContract | undefined, profile:
   const gaps: AuthorityGap[] = [];
   for (const [index, step] of steps.entries()) {
     if (!deviceCall(contract, profile, step)) continue;
-    const route = legacyCall(contract, profile, step);
+    // Engineering reads can only supplement an already selected global route; they never select it.
+    const engineeringRead = engineeringReads.has(index) && step.method === 'cmd_eng' && authorAction(step, actions);
+    const route = legacyCall(contract, profile, step, engineeringRead);
     if (route?.device === device && !route.partition) continue;
     gaps.push({
       document: 'profile', pointer: '/steps/' + index + '/method', verdict: 'fail',

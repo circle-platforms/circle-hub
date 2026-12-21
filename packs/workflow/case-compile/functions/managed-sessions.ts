@@ -196,6 +196,7 @@ export interface ExecutionContextGapOptions {
   bedServices?: unknown;
   executionRequirements?: ReadonlyArray<{ criterion: string; after: number }>;
   globalOnlyStepIndexes?: ReadonlySet<number>;
+  engineeringReadStepIndexes?: ReadonlySet<number>;
 }
 
 function stepAddressKeys(steps: readonly PlanStep[]): { keys: Set<string>; texts: string[] } {
@@ -310,7 +311,7 @@ function responderMaterialSplitGaps(
 
 export function executionContextGaps(profile: RuntimeProfile, steps: readonly PlanStep[], required: VerifiedScope | null | undefined, options?: ExecutionContextGapOptions): AuthorityGap[] {
   if (isPartitionRoute(required)) return legacyPartitionGaps(options?.contract, profile, steps, options?.globalOnlyStepIndexes);
-  if (isLegacyGlobalRoute(required)) return legacyGlobalGaps(options?.contract, profile, steps, options?.sourceAtoms);
+  if (isLegacyGlobalRoute(required)) return legacyGlobalGaps(options?.contract, profile, steps, options?.sourceAtoms, options?.engineeringReadStepIndexes);
   const missing = (message: string): AuthorityGap[] => [{ document: 'profile', pointer: '/execution_contexts', message, verdict: 'inconc' }];
   const seatDeviceOf = (object: string): string | undefined => profile.seats.find(seat => seat.object === object)?.device;
   if (Array.isArray(required)) {

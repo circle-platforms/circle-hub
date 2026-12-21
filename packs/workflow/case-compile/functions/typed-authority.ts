@@ -1,4 +1,4 @@
-import type { VerifiedScope } from './partition-route.ts';
+import { isLegacyGlobalRoute, type VerifiedScope } from './partition-route.ts';
 import { executionContextGaps } from './managed-sessions.ts';
 import {callBoundaryGaps,type CallBoundaryGap} from './call-boundaries.ts';
 import {blockMeta,blockPointer} from './blocks.ts';
@@ -9,7 +9,7 @@ import {blockGraphGaps,captureLifecycleGaps} from './block-checks.ts';
 import {blockRuntimeGaps,assertionTarget,assertionCells,runtimeBlocks} from './block-runtime.ts';
 import {prepareRestores} from './block-restore.ts';
 import {commandObligations,definitionKey,type RunnerCovered} from './command-obligations.ts';
-import {deviceCommandLines,planCommands} from './plan-commands.ts';
+import {deviceCommandLines,engineeringReadStepIndexes,planCommands} from './plan-commands.ts';
 import {readCommandPolicy} from './generated/skills/command-tools/command-check/command-policy.ts';
 // One authority boundary is shared by checks, generation, workbook verification and dispatch.
 import { destructiveHit, runtimeMethod, scopeAllows, type RuntimeContract } from './runtime-contract.ts';
@@ -31,7 +31,11 @@ export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimePr
  if(blockGaps.length&&(meta?.deferred.length||!runtimeBlocks(contract)||profile.block_model!==true))return blockGaps;
  const resolution=planCommands(contract,profile,slots,catalog,executionContext);
  const lexer=readCommandPolicy(isRecord(catalog)?catalog.policy:undefined)?.lexer;
- const gaps:AuthorityGap[]=[...blockGaps,...callBoundaryGaps(contract,profile,slots),...executionContextGaps(profile,slots.steps,executionContext,{contract,sourceAtoms,bedServices:services,executionRequirements:slots.execution_requirements,globalOnlyStepIndexes:resolution.globalOnlyStepIndexes}),...captureLifecycleGaps(contract,profile,slots)];const note=(pointer:string,message:string,verdict:Verdict='inconc')=>gaps.push({document:'contract',pointer,message,verdict});
+ const contextOptions={contract,sourceAtoms,bedServices:services,executionRequirements:slots.execution_requirements,globalOnlyStepIndexes:resolution.globalOnlyStepIndexes};
+ const globalWithEngineering=isLegacyGlobalRoute(executionContext)&&slots.steps.some(step=>step.method==='cmd_eng');
+ const callGaps=callBoundaryGaps(contract,profile,slots);
+ const contextGaps=globalWithEngineering?[]:executionContextGaps(profile,slots.steps,executionContext,contextOptions);
+ const gaps:AuthorityGap[]=[...blockGaps,...callGaps,...contextGaps,...captureLifecycleGaps(contract,profile,slots)];const note=(pointer:string,message:string,verdict:Verdict='inconc')=>gaps.push({document:'contract',pointer,message,verdict});
  gaps.push(...resolution.problems);gaps.push(...prepareRestores(contract,profile,slots,catalog,resolution.byPointer,manifestSha));gaps.push(...blockGraphGaps(contract,profile,slots,catalog,resolution.byPointer,services));const knownIds=Array.isArray(known)?known.map(item=>identityOf(item,lexer)):known===undefined?[]:null;
  const keys=new Set((knownIds??[]).filter((i):i is CommandIdentity=>i!==null).map(i=>definitionKey(replacedIdentity(i,slots))));
  for(const [index,step]of slots.steps.entries()){
@@ -66,6 +70,11 @@ export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimePr
  }
  const discharged:RunnerCovered[]=[];
  gaps.push(...commandObligations((cleanupOperations(contract,profile,slots,resolution.answers)),slots,catalog,caseTexts,contract.cleanup,discharged,undefined,contract.cellOutputType,resolution.byPointer));
+ // An engineering read supplements a legacy global action only after the existing command, role, effect and cleanup checks pass.
+ if(globalWithEngineering){
+  const reads=gaps.length===0?engineeringReadStepIndexes(contract,profile,slots,resolution):undefined;
+  gaps.splice(blockGaps.length+callGaps.length,0,...executionContextGaps(profile,slots.steps,executionContext,{...contextOptions,engineeringReadStepIndexes:reads}));
+ }
  covered?.push(...discharged.map(row=>({...row,pointer:blockPointer(slots,row.pointer)})));
  return gaps.map(gap=>({...gap,pointer:blockPointer(slots,gap.pointer)}));
 }
