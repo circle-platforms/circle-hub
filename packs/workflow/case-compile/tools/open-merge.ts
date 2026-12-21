@@ -26,10 +26,12 @@ export const MERGE_STATE_SCHEMA = 'open-merge-state@1';
 export class MergeRefused extends ExitFailure {
   readonly cases: Array<{ item: string; requirement: string; words: string }>;
   readonly refusedPath?: string;
-  constructor(fact: string, nextAction = '按返回信息修正后重新合并', cases: Array<{ item: string; requirement: string; words: string }> = [], exitCode: SysExitCode = SYSEXITS.EX_DATAERR, refusedPath?: string) {
+  readonly hubErrors?: unknown[];
+  constructor(fact: string, nextAction = '按返回信息修正后重新合并', cases: Array<{ item: string; requirement: string; words: string }> = [], exitCode: SysExitCode = SYSEXITS.EX_DATAERR, refusedPath?: string, hubErrors?: unknown[]) {
     super(exitCode === SYSEXITS.EX_TEMPFAIL ? 'occupied' : 'invalid_parameters', fact, nextAction, { exitCode });
     this.cases = cases;
     this.refusedPath = refusedPath;
+    this.hubErrors = hubErrors;
   }
 }
 
@@ -54,12 +56,44 @@ export function unsatisfied(envelope: Record<string, unknown>, except: string[] 
   return { items: statuses.length, rows };
 }
 
-function envelopeRefusal(text: string, what: string): Record<string, unknown> {
+const errorWords = (error: Record<string, unknown>): string => `${String(error.message ?? error.code)}${error.path ? `（位置 ${String(error.path)}）` : ''}${error.fix ? `；下一步：${String(error.fix)}` : ''}`;
+
+/**
+ * W08 R[1]: a wholly refused submission still names the item and requirement of
+ * a non-verbatim quotation even though it has no accepted partitions. The recorded
+ * compile story refusal of 2026-12-21 also contained missing_input for workbook_verified
+ * on the other items (the workbook is not supplied at the plan stage).
+ * Only this observed, wholly named combination can identify cases to exclude.
+ * Anything else remains a whole refusal; in particular, no other protocol errors,
+ * ambiguous item identities or workbook failures can be treated as a named case.
+ */
+function namedPlanQuoteRefusals(errors: readonly unknown[]): MergeRefused['cases'] {
+  const cases: MergeRefused['cases'] = [];
+  for (const error of errors) {
+    if (!isRecord(error) || typeof error.item !== 'string' || !error.item.trim() || typeof error.path !== 'string' ||
+        typeof error.message !== 'string' || !error.message.trim()) return [];
+    if (error.code === 'missing_input' && error.requirement === WORKBOOK && /^\/items\/\d+$/.test(error.path)) continue;
+    if (error.code !== 'QUOTE_MISMATCH' || error.requirement !== 'plan' ||
+        !/^\/items\/\d+\/slots\/plan\/\d+\/quotes\/\d+\/text$/.test(error.path)) return [];
+    cases.push({ item: error.item, requirement: error.requirement, words: errorWords(error) });
+  }
+  return cases;
+}
+
+/**
+ * The rejected envelope is still a refusal of the entire submission. The named
+ * cases only tell the caller which drafts to leave out before opening and checking
+ * a successor run; no other item's plan has been accepted by this receipt.
+ */
+export function envelopeRefusal(text: string, what: string, planStage = false): Record<string, unknown> {
   const envelope = envelopeOf(text);
   if (!envelope) throw new MergeRefused(`${what}没有交上去：${text.trim().slice(0, 600) || '没有输出'}`);
   if (envelope.acceptance !== 'accepted') {
-    const errors = Array.isArray(envelope.errors) ? envelope.errors.filter(isRecord) : [];
-    throw new MergeRefused(`${what}整份没有被 Hub 受理：${errors.map((e) => `${String(e.message ?? e.code)}${e.path ? `（位置 ${String(e.path)}）` : ''}${e.fix ? `；下一步：${String(e.fix)}` : ''}`).slice(0, 6).join('；另：') || '没有说明'}`);
+    const errors = Array.isArray(envelope.errors) ? envelope.errors : undefined;
+    const cases = planStage && envelope.acceptance === 'not_accepted' && envelope.call_result === 'error' && errors
+      ? namedPlanQuoteRefusals(errors) : [];
+    const detail = (errors ?? []).filter(isRecord).map(errorWords).slice(0, 6).join('；另：');
+    throw new MergeRefused(`${what}整份没有被 Hub 受理：${detail || '没有说明'}`, undefined, cases, SYSEXITS.EX_DATAERR, undefined, errors);
   }
   return envelope;
 }
@@ -203,7 +237,7 @@ export async function openMergeStep(
     const held = (await readdir(options.plans)).filter((name) => name.endsWith('.json')).length;
     if (typeof open.items === 'number' && held !== open.items) throw new MergeRefused(`${options.plans} 里有 ${held} 份计划，这次编译有 ${open.items} 条，没有提交`, '按缺失条目的编写状态补齐计划并重新收拢后重试');
     const sent = await submitPlans({ hub: options.hub, bearer: options.token, run: judged, model: options.model, plans: options.plans, timeoutSec: SUBMIT_SECONDS }, deps.retry);
-    const planned = unsatisfied(envelopeRefusal(sent.text, '计划'), [WORKBOOK]);
+    const planned = unsatisfied(envelopeRefusal(sent.text, '计划', true), [WORKBOOK]);
     if (planned.rows.length) throw new MergeRefused(`Hub 没有判正确的计划有 ${new Set(planned.rows.map((row) => row.item)).size} 条，不能合并`, '按返回的 cases 修正计划并重新收拢后重试', planned.rows);
     await mkdir(options.out, { recursive: true, mode: 0o700 });
     return saveOp({ ...(state ?? started), step: 'build_and_upload_workbook', plan_submitted: true }, 'submit_plan', 'build_and_upload_workbook');
@@ -297,7 +331,7 @@ export async function main(argv: string[], readStdin: () => Promise<string[]> = 
       const op: OpenMergeOperation = {
         name: `operations/merge/${planRun || 'unknown'}`, done: true,
         metadata: { schema: 'open-merge-operation@1', ...(planRun ? { plan_run: planRun } : {}), ...(refused.refusedPath ? { refused: refused.refusedPath } : {}) },
-        error: { code: exitCode, message, ...(refused.cases.length ? { cases: refused.cases } : {}), ...(refused.refusedPath ? { refused: refused.refusedPath } : {}) },
+        error: { code: exitCode, message, ...(refused.cases.length ? { cases: refused.cases } : {}), ...(refused.refusedPath ? { refused: refused.refusedPath } : {}), ...(refused.hubErrors ? { errors: refused.hubErrors } : {}) },
       };
       // A refusal lists every requirement of the batch that was not met, with the Hub's words: it can be longer than a client hands back.
       process.stdout.write(await answerLine(op, 'merge') + '\n');
