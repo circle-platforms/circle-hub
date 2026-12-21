@@ -164,7 +164,7 @@ export const SUBAGENT_ROLES: readonly SubagentRoleSpec[] = [
 
 ## Self-check
 
-After writing (or reworking) the record, run the \`check-record.ts --file\` command from "Execution commands" in your task file. Fix every reported location and value issue and re-run until \`"ok":true\`, or until every remaining issue is \`"verdict":"inconc"\` (references unreadable offline that Hub resolves). Self-check is offline and never contacts Hub. If non-\`inconc\` errors remain after 5 fix attempts, stop and list every remaining error in your reply.
+After writing (or reworking) the record, run the \`check-record.ts --file\` command from "Execution commands" in your task file. The local check permits hand-in when \`"ok":true\` or every remaining issue is \`"verdict":"inconc"\` (references unreadable offline that Hub resolves). Self-check is offline and never contacts Hub. Report the actual result and all remaining errors to the coordinator.
 
 ## Reply format
 
@@ -259,7 +259,7 @@ descriptive expectations: when expected_nodes has no literal declaration, author
 RESTORE_FROM: capture before modifying, restore in reverse order per device at end; mark unknown if restore capability is missing; OBSERVE_DIST/OBSERVE_MEMBER/OBSERVE_EXIT are currently unavailable; IR writes slot_bindings:[{slot,assertions}] and lowering slices quote.text from locator
 \`\`\`
 
-If \`briefs/<index>.md\` includes \`plumb_candidates\` (\`status="unconfirmed"\`, \`decided_by="model"\`), treat them only as a retrieval starting point—verify against the locked command tree and manual specs. After writing or reworking the plan, run the single-quoted \`check-plan.ts --file\` command from your task file until \`ok: true\` and \`authority_checked: true\` (\`advice\` does not affect \`ok\`), then reply to the coordinator with one concise summary line (test-case ID, written path, self-check result, and any unresolved/missing-doc items).`,
+If \`briefs/<index>.md\` includes \`plumb_candidates\` (\`status="unconfirmed"\`, \`decided_by="model"\`), treat them only as a retrieval starting point—verify against the locked command tree and manual specs. After writing or reworking the plan, run the single-quoted \`check-plan.ts --file\` command from your task file. A successful local check requires \`ok: true\` and \`authority_checked: true\` (\`advice\` does not affect \`ok\`). Reply to the coordinator with one concise summary line (test-case ID, written path, self-check result, and any unresolved/missing-doc items).`,
   },
   {
     key: 'fidelity',
