@@ -80,8 +80,13 @@ export function recordPlaces(record: unknown, catalog: unknown, source: string, 
       if (isRecord(row) && typeof row.value === 'string') sentences.push({ at: `/test_inputs/actions/${i}/parameter_bindings/${k}/value`, label: `参数绑定第 ${k + 1} 条${typeof row.slot === 'string' ? `（${row.slot}）` : ''}`, text: row.value });
   }
   const states = Array.isArray(record.preconditions) ? record.preconditions : [];
-  for (const [k, row] of states.entries())
-    if (isRecord(row) && Array.isArray(row.source_refs)) for (const [m, text] of row.source_refs.entries()) if (typeof text === 'string') sentences.push({ at: `/preconditions/${k}/source_refs/${m}`, label: `${typeof row.atom_id === 'string' ? row.atom_id : `第 ${k + 1} 条`} 的预置条件`, text });
+  for (const [k, row] of states.entries()) {
+    if (!isRecord(row)) continue;
+    const parts = Array.isArray(row.parts) ? row.parts.map((part, index) => ({ row: part, path: `/preconditions/${k}/parts/${index}` })) : [{ row, path: `/preconditions/${k}` }];
+    for (const part of parts) if (isRecord(part.row) && Array.isArray(part.row.source_refs)) {
+      for (const [m, text] of part.row.source_refs.entries()) if (typeof text === 'string') sentences.push({ at: `${part.path}/source_refs/${m}`, label: `${typeof part.row.atom_id === 'string' ? part.row.atom_id : `第 ${k + 1} 条`} 的预置条件`, text });
+    }
+  }
   const written = token(source.trim());
   for (const sentence of sentences) {
     written.lastIndex = 0;
