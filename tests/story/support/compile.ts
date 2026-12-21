@@ -37,6 +37,7 @@ import { attachRecompositionFields } from '../../../packs/workflow/case-compile/
 import { recordFor } from '../../../packs/workflow/case-compile/recompose/tools/submit-records.ts';
 import { compileGrammar, commandIdentity } from '../../../packs/workflow/case-compile/functions/generated/skills/command-tools/command-check/grammar.ts';
 import { contractCanonical, runtimeDigest, stripAdditions } from '../../../packs/workflow/case-compile/functions/runtime-contract.ts';
+import type { PlanStep } from '../../../packs/workflow/case-compile/functions/slots.ts';
 import { CONTRACT_DOC as BASE_CONTRACT, MANIFEST_DOC as BASE_MANIFEST, PROFILE_DOC as BASE_PROFILE, goodData } from '../../../packs/workflow/case-compile/functions/test-support.ts';
 import { productSite, twoNameProduct, type ProductPack, type ProductSite } from '../../acceptance/support/env.ts';
 import { requestHttp } from '../../acceptance/support/console.ts';
@@ -125,6 +126,10 @@ export const UNKNOWN_COMMAND = 'widget health nosuch pool-a 60';
 export const OUT_OF_RANGE = 'widget health interval pool-a 61';
 /** A command of a level the product does not declare as configuration: it sends a request and leaves no configuration behind. */
 export const REQUEST_STEP = 'widget fetch "-X GET http://192.0.2.20/a.txt"';
+/** Engineering-only commands of the opt-in legacy fixture. The product's existing /commands/show policy covers the first two. */
+export const ENGINEER_READ = 'show synthetic-state pool-a';
+export const ENGINEER_UNAUTHORIZED_READ = 'show synthetic-details pool-a';
+export const ENGINEER_CHANGE = 'engineering synthetic-adjust pool-a';
 /** A specification page of the synthetic manual store (decision 229): its header names the requirement a mind map can name too. */
 export const SPEC_PAGE = { path: '/spec/synthetic-12345.md', file: 'manual:file:spec/synthetic-12345.md', requirement: '12345', header: '| 需求号 | 12345 |', body: '# 合成规格书\n\n| 需求号 | 12345 |\n| 标题 | 合成取文件 |\n\n不支持 telnet 协议。\n' } as const;
 
@@ -360,6 +365,8 @@ export interface PlanChoice {
   deviceObject?: string;
   cleanupMethod?: string;
   cleanupObject?: string;
+  /** An additional device action, linked to its exact authored line unless deliberately unlinked. */
+  extraDeviceCall?: { step: PlanStep; unlinked?: true };
   /** Deliberately lose the plan's binding to the accepted recomposition. */
   omitRecompositionBinding?: boolean;
   /** false: the plan writes no cleanup step (default: it undoes its step with the same command behind a "no"). */
@@ -631,7 +638,7 @@ async function runTool(argv: string[], stdin: string, cwd?: string): Promise<Too
 let opening: Promise<CompileBed> | null = null;
 
 /** The one compile bed of this test file; opened on first use, with the clock the first call gives (the real one when it gives none), closed by closeCompileBed. */
-interface BedOptions { now?: () => Date; legacyPartitionMethods?: boolean; legacyRoutePeer?: boolean; mixedVersionProbes?: boolean }
+interface BedOptions { now?: () => Date; legacyPartitionMethods?: boolean; legacyRoutePeer?: boolean; legacyEngineerReads?: boolean; mixedVersionProbes?: boolean }
 
 export function openCompileBed(options: BedOptions = {}): Promise<CompileBed> {
   opening ??= buildBed(options);
@@ -668,7 +675,11 @@ async function buildBed(options: BedOptions): Promise<CompileBed> {
   const files = site.site();
   const treeKey = site.SITE_BASE + '/command_tree-' + site.RELEASED + '.xml';
   const inverse = '<menu name="no"><menu name="widget"><menu name="health"><item name="interval"><arguments><arg name="pool" type="STRING"/></arguments></item></menu></menu><menu name="relay"><menu name="endpoint"><item name="add"><arguments><arg name="address" type="IPADDR"/><arg name="port" type="U16"/></arguments></item></menu></menu></menu>';
-  const xml = Buffer.from(files[treeKey].body).toString('latin1');
+  let xml = Buffer.from(files[treeKey].body).toString('latin1');
+  if (options.legacyEngineerReads) {
+    const engineering = (name: string) => `<item name="${name}" user_level="CLI_LEVEL_ENGINEER" lock="DEMO_LOCK_NONE" func="demo_${name}" help_string="Synthetic engineering command"><arguments><arg name="pool" type="STRING" optional="NO"/></arguments><results></results></item>`;
+    xml = xml.replace('</menu>\n</scope>', () => engineering('synthetic-state') + engineering('synthetic-details') + '</menu><menu name="engineering">' + engineering('synthetic-adjust') + '</menu>\n</scope>');
+  }
   files[treeKey] = { ...files[treeKey], body: Buffer.from(xml.replace('</scope>', () => inverse + '</scope>'), 'latin1') };
   const compilePack = await stage(join(staged, 'case-compile'));
   const world = await openWorld({
@@ -702,6 +713,7 @@ async function buildBed(options: BedOptions): Promise<CompileBed> {
     const root = synced.builds.find((build) => build.name === site.RELEASED)?.root;
     assert.ok(root, 'the synthetic build is in the knowledge');
     const lines = [GOOD_STEP, 'relay endpoint add 192.0.2.74 80', 'no widget health interval pool-a', 'no relay endpoint add 192.0.2.74 80'];
+    if (options.legacyEngineerReads) lines.push(ENGINEER_READ, ENGINEER_CHANGE, ENGINEER_UNAUTHORIZED_READ);
     const catalog = await hub.hub.knowledge.catalog(root, 'commands@1', { base: '/commands', lines });
     assert.ok(catalog);
     const grammar = compileGrammar(catalog.entries().map((one) => ({ path: '/commands/' + one.words.map(encodeURIComponent).join('/'), words: one.words, signatures: one.signatures })));
@@ -728,6 +740,28 @@ async function buildBed(options: BedOptions): Promise<CompileBed> {
           },
         });
         profileDoc.allowed.push({ object, method, parameters: { line: 'device_cli' }, reviewed: true });
+      }
+      if (options.legacyEngineerReads) {
+        // The separate, exact effect permits a read and a non-read command. The
+        // other registered read is absent from this effect, so its invocation is not authorized.
+        contractDoc.effects.engineer = {
+          source: contractDoc.effects.effect_0.source.replace(/effect_0$/, 'engineer'),
+          roles: ['device_cli'], budget: 2,
+          commands: [ENGINEER_READ, ENGINEER_CHANGE].map(line => identities[lines.indexOf(line)]),
+          allowed_literals: [], command_roles: [],
+        };
+        for (const object of devices) {
+          contractDoc.entries.push({
+            ...entry(object, 'cmd_eng', [{ name: 'line', kind: 'positional_only', required: true, default: null }]),
+            dispatch: 'cmd_primitive',
+            typed_authority: {
+              source: configure.typed_authority.source,
+              parameters: { line: structuredClone(configure.typed_authority.parameters.line) },
+              effects: ['engineer'],
+            },
+          });
+          profileDoc.allowed.push({ object, method: 'cmd_eng', parameters: { line: 'device_cli' }, reviewed: true });
+        }
       }
       contractDoc = signTypedRuntime(contractDoc);
       profileDoc.workbook.template = templateDocument(BASE_PROFILE.workbook, BASE_PROFILE.runtime.minimum_version, contractDoc.original.contract_sha256, undefined, STORY_TEMPLATE_LAST_ROW);
@@ -865,6 +899,12 @@ async function buildBed(options: BedOptions): Promise<CompileBed> {
       if (choice?.deviceObject !== undefined) data.steps[0].object = choice.deviceObject;
       // the case undoes what it configured: the same command without its last word (the value), behind a "no"
       if (choice?.cleanup !== false) data.steps.push({ object: choice?.cleanupObject ?? choice?.deviceObject ?? 'widget-seat', method: choice?.cleanupMethod ?? choice?.deviceMethod ?? 'configure', args: ['no ' + step.split(' ').slice(0, -1).join(' ')], keywords: {}, cleanup: true });
+      const extra = choice?.extraDeviceCall?.step;
+      if (extra?.cleanup) data.steps.push(structuredClone(extra));
+      else if (extra) {
+        data.steps.splice(1, 0, structuredClone(extra));
+        data.expects[0].after = 2;
+      }
       data.expects[0].text = spec.expected ?? GOOD_EXPECTED;
       data.expects[0].quote = { reference: 'src:' + sha256Hex(original) + '/kityminder@1/n/expected-' + spec.key, text: spec.expected ?? GOOD_EXPECTED };
       return { text: '合成计划', quotes: [data.expects[0].quote], data };
@@ -880,6 +920,18 @@ async function buildBed(options: BedOptions): Promise<CompileBed> {
           return { item: item.id, handling: 'skipped', reason: choice.skip.reason ?? '资料定不了：' + choice.skip.missing, missing: choice.skip.missing, exit: { action: 'request', request_kind: 'clarification', audience: { user: compile.member.user.id }, due: new Date(Date.now() + 86_400_000).toISOString() } };
         }
         const plan = planOf(spec, compile.original, choice, compile.options.environment);
+        if (choice?.extraDeviceCall) {
+          const fields = item.fields as { recomposition?: { record?: { traceability?: { source_atoms?: Array<{ kind: string; id: string; text: string }> } } } };
+          const actions = fields.recomposition?.record?.traceability?.source_atoms?.filter(atom => atom.kind === 'action');
+          assert.ok(actions, 'the original action references are frozen in the plan run');
+          const link = (step: PlanStep) => {
+            const matches = actions.filter(atom => atom.text.trim() === step.args[0]);
+            assert.equal(matches.length, 1, 'each device action has its own original line');
+            step.author_step_refs = [matches[0]!.id];
+          };
+          link(plan.data.steps[0]!);
+          if (!choice.extraDeviceCall.unlinked) link(choice.extraDeviceCall.step.cleanup ? plan.data.steps.at(-1)! : plan.data.steps[1]!);
+        }
         if (compile.recomposition !== undefined) attachRecompositionFields(item, compile.recomposition.resultRef, plan.data);
         if (choice?.omitRecompositionBinding) delete plan.data.recomposition;
         return { item: item.id, handling: 'handled', context: sha256Hex('context of ' + item.id + ' ' + JSON.stringify(plan.data)), slots: { plan: [plan] } };
