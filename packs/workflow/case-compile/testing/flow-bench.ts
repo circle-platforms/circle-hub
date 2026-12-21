@@ -74,7 +74,7 @@ export async function makeWorld(options: Options = {}) {
   const count = options.cases ?? 1;
   // Downloads keep all item indices at one width. A pipeline label still has a minimum width of two.
   const indexOf = (n: number) => two(n).padStart(String(count - 1).length, '0');
-  const commands: string[] = [], labels: string[] = [], logs: string[] = [], phases: string[] = [], totals: Record<string, number> = {}, pipelineCalls: string[] = [], tasks: Array<{ words: string[] }> = [], started: string[] = [], pauses: number[] = [];
+  const commands: string[] = [], labels: string[] = [], logs: string[] = [], phases: string[] = [], totals: Record<string, number> = {}, pipelineCalls: string[] = [], tasks: Array<{ words: string[] }> = [], started: string[] = [];
   const merges = new Map<string, { plan: string; cases: string[] }>(), delivered: Array<{ notes: Record<string, unknown>; words: string[] }> = [];
   const resubmits: Array<{ run: string; model: string; plans: string }> = [], deviceReads: Array<{ booking: string; device: string; line: string; out: string; bed?: string; inventory?: string }> = [];
   const asked = new Map<string, number>(), tally = (key: string): number => { const n = (asked.get(key) ?? 0) + 1; asked.set(key, n); return n; };
@@ -167,9 +167,7 @@ export async function makeWorld(options: Options = {}) {
         return { code: 0, output: JSON.stringify({ schema: 'compile-inputs@1', changed: rows(said.changed), unknown: rows(said.unknown) }) };
       }
       if (tool === 'pipeline.ts') {
-        const pause = argv.indexOf('--pause');
-        if (pause >= 0) { pauses.push(Number(argv[pause + 1])); now += Number(argv[pause + 1]) * 1000; argv.splice(pause, 2); }
-        return await capturing(() => pipelineMain(argv.map(expand), async () => stdin, inner, undefined, () => now, async ms => { pauses.push(ms / 1000); now += ms; }));
+        return await capturing(() => pipelineMain(argv.map(expand), async () => stdin, inner, undefined, () => now));
       }
       if (tool === 'open-compile.ts') {
         const out = at(argv, '--out')!, decided = options.openDecision?.(argv);
@@ -234,7 +232,7 @@ export async function makeWorld(options: Options = {}) {
         if (sliceLeft.n > 0) {
           sliceLeft.n--;
           const msg = '暂时不可用：等了 ' + at(argv, '--wait') + ' 秒，上机验证还没有结束，设备输出尚未保存。用同一命令继续等待。';
-          return { code: SYSEXITS.EX_TEMPFAIL, output: msg + '\n' + lroOut(op, false, { schema: 'device-returns-operation@1', run, poll_interval_seconds: 20 }, 'error', { code: SYSEXITS.EX_TEMPFAIL, message: msg }) };
+          return { code: SYSEXITS.EX_TEMPFAIL, output: msg + '\n' + lroOut(op, false, { schema: 'device-returns-operation@1', run, ended: ['running'], poll_interval_seconds: 20 }, 'error', { code: SYSEXITS.EX_TEMPFAIL, message: msg }) };
         }
         sliceLeft.n = -1;
         const missingRaw = options.unsent?.(tally('device run asked for'));
@@ -320,7 +318,7 @@ export async function makeWorld(options: Options = {}) {
   if (options.card !== false) await writeFile('scope.md', '# 使用者原话，由主会话记录\n\n整份脑图。\n');
   const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (...names: string[]) => (...values: unknown[]) => Promise<unknown>;
   const source = readFileSync(FLOW, 'utf8'), body = new AsyncFunction('agent', 'execute', 'args', 'log', 'phase', source.replace(/^export const meta = /, 'const meta = '));
-  return { dir, run: async (args: Record<string, unknown>) => (await body(agent, execute, args, (line: string) => logs.push(line), (title: string, said?: { total?: number }) => { phases.push(title); if (said?.total !== undefined) totals[title] = said.total; })) as Record<string, unknown>, commands, labels, logs, phases, totals, pauses, pipelineCalls, tasks, started, merges, delivered, resubmits, deviceReads, deviceRuns, most: () => most, source };
+  return { dir, run: async (args: Record<string, unknown>) => (await body(agent, execute, args, (line: string) => logs.push(line), (title: string, said?: { total?: number }) => { phases.push(title); if (said?.total !== undefined) totals[title] = said.total; })) as Record<string, unknown>, commands, labels, logs, phases, totals, pipelineCalls, tasks, started, merges, delivered, resubmits, deviceReads, deviceRuns, most: () => most, source };
 }
 
 export async function capturing(call: () => Promise<number>): Promise<Out> {

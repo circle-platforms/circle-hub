@@ -15,14 +15,16 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { ATTRIBUTION_UI } from '../../contracts/generated/vocabulary.ts';
 import { requestHttp } from '../acceptance/support/console.ts';
+import type { Claim } from '../../contracts/src/claim.ts';
+import { runCompileFlow } from './support/flow.ts';
 import { coreModel } from '../../packs/workflow/case-compile/testing/workbook-model.ts';
 import DISPATCH from '../../packs/workflow/case-compile/policies/dispatch.json' with { type: 'json' };
 import {
-  COMPILE_SKIP, GOOD_EXPECTED, GOOD_STEP, OUT_OF_RANGE, PREPARATION, REQUEST_STEP, SPEC_PAGE, UNKNOWN_COMMAND, autoids, batchPart, caseSection, clarificationsOf, closeCompileBed, openCompileBed, sectionsHolding, standardCases, waitUntil,
+  COMPILE_SKIP, GOOD_EXPECTED, GOOD_STEP, OUT_OF_RANGE, PREPARATION, REQUEST_STEP, SPEC_PAGE, UNKNOWN_COMMAND, autoids, batchPart, caseSection, clarificationsOf, closeCompileBed, openCompileBed, openMixedVersionCompileBed, sectionsHolding, standardCases, waitUntil,
   type Compile, type CompileBed, type Delivery, type Job, type Stopped, type SubmitAnswer, type Verification,
 } from './support/compile.ts';
 
@@ -513,6 +515,80 @@ test('S12-20 续 设备上的构建换过了，他只说重新编译：开编时
   } finally {
     bed.gateway.behaviour.version = 'Rel_FAMX_10_6_1_57';
     await bed.release(booked.run);
+  }
+});
+
+// The 2026-12-21 opening refusal reached a booking with ten stored probe
+// observations. Two were the product's DUT builds, eight helper probes contained
+// no build values, and the passive device remained unprobed. Exercise the Hub's
+// real acquisition and observations, without manufacturing a tool reply.
+test('S12-20 续 辅助设备的版本探针有原件却无构建，受测两台读数完整才开编', { ...T, timeout: 600_000 }, async () => {
+  const mixed = await openMixedVersionCompileBed();
+  try {
+    const booked = await mixed.book();
+    assert.equal(booked.answer.isError, false, booked.answer.text);
+    const record = await mixed.runRecord(booked.run);
+    const manifest = (record.groups as Array<{ manifest: { beds: Array<{ devices: Array<{ name: string; type: string }> }> } }>)[0]!.manifest;
+    const devices = manifest.beds[0]!.devices;
+    const dut = devices.filter(device => device.type === 'load-balancer');
+    assert.equal(devices.length, 11);
+    assert.equal(dut.length, 2);
+    const claims = record.device_observations as Claim[];
+    const observed = claims.filter(claim => typeof claim.statement.data?.label === 'string');
+    const target = observed.filter(claim => dut.some(device => String(claim.statement.data!.label).endsWith('/' + device.name)));
+    const helper = observed.filter(claim => !target.includes(claim));
+    assert.deepEqual([observed.length, target.length, helper.length], [10, 2, 8]);
+    assert.ok(observed.every(claim => claim.grounds.some(ground => /^src:[0-9a-f]{64}$/.test(ground))));
+    assert.ok(target.every(claim => claim.statement.data?.build === mixed.site.RELEASED && Array.isArray(claim.statement.data.values) && claim.statement.data.values.length > 0));
+    assert.ok(helper.every(claim => claim.statement.data?.build === null && Array.isArray(claim.statement.data.values) && claim.statement.data.values.length === 0));
+    assert.equal(claims.filter(claim => claim.statement.data?.kind === 'no_command_devices').length, 1);
+
+    const ids = autoids(2), cases = standardCases(ids);
+    for (const noBuild of [true, false]) {
+      const opened = await mixed.openByTool({ cases, booking: booked.run, noBuild });
+      assert.equal(opened.code, 0, (opened.stdout + opened.stderr).slice(0, 1000));
+      assert.equal(opened.record?.build, mixed.site.RELEASED);
+    }
+
+    const openedRuns = async () => (await Promise.all(['case-compile', 'recompose'].map(pack =>
+      mixed.world.hub.records.store.find({ kind: 'run', key: 'runs.pack', value: pack })
+    ))).map(page => page.items.length);
+    const before = await openedRuns(), secondTarget = devices.indexOf(dut[1]!);
+    // The booking's old observations still contain two valid builds. Losing one
+    // current DUT value must not silently take the old value or ignore that DUT.
+    mixed.gateway.behaviour.versionBySeat![secondTarget] = null;
+    for (const noBuild of [true, false]) {
+      const missing = await mixed.openByTool({ cases, booking: booked.run, noBuild });
+      assert.notEqual(missing.code, 0);
+      assert.equal(missing.record, null);
+    }
+    // A current disagreement between the DUTs is also a refusal, both for a
+    // named build and when the tool is to select the build from its observations.
+    mixed.gateway.behaviour.versionBySeat![secondTarget] = mixed.site.UNRELEASED;
+    for (const noBuild of [true, false]) {
+      const mismatch = await mixed.openByTool({ cases, booking: booked.run, noBuild });
+      assert.notEqual(mismatch.code, 0);
+      assert.equal(mismatch.record, null);
+    }
+    assert.equal(mixed.gateway.calls.send, 0);
+    assert.deepEqual(await openedRuns(), before, 'no recompose or plan run was opened for a missing or mismatched DUT');
+
+    // Restore just the DUT; the eight helper readings are still empty. An actual
+    // workflow, independent Hub workbook proof and synthetic execution must work.
+    mixed.gateway.behaviour.versionBySeat![secondTarget] = mixed.site.RELEASED;
+    const flow = await runCompileFlow(mixed, { cases, booking: booked.run });
+    assert.equal(flow.result.status, 'done', JSON.stringify(flow.result));
+    assert.deepEqual(flow.result.totals, { cases: 2, accepted: 2, failed: 0, unsettled: 0, unrun: 0 });
+    assert.deepEqual(flow.sent.map(one => one.ids), [ids]);
+    const delivered = String(flow.result.delivery);
+    const directory = isAbsolute(delivered) ? delivered : join(flow.folder, delivered);
+    const workbook = await readFile(join(directory, 'case.xlsx'));
+    const receipt = JSON.parse(await readFile(join(directory, 'delivery.json'), 'utf8'));
+    assert.deepEqual(workbook, flow.sent[0]!.payload);
+    assert.equal(receipt.pass_volume.sha256, sha256(workbook));
+    assert.deepEqual(await mixed.held(), []);
+  } finally {
+    await mixed.close();
   }
 });
 

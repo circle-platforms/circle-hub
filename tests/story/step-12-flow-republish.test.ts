@@ -11,12 +11,19 @@ import { runCompileFlow } from './support/flow.ts';
 
 const skip = COMPILE_SKIP;
 
+// Decision 261 (the owner's word of 2026-12-16): a workflow pack that is published again does not put a compile away. Until then every fix of
+// the pack cost the compile under way: a launch that found another pack version set the folder's compile aside and compiled from the start, a
+// day of writing for 156 cases, also when the fix touched nothing a written case depends on. What the folder holds is now kept and judged again:
+// a plan run is opened anew under the pack as it is, the plans that were ready are carried into it as they are and the Hub judges them at the
+// merge, and a case the earlier pack had left out is taken in again and written (a fix reaches it).
+
 test('S12 整条流程：一次没做完的编译，工作流包发布了新版本之后再启动，不收起：写好的计划原样带进新开的运行、由 Hub 重新核对，此前没有放进编译的那条重新编写，全部交付', { skip, timeout: 1_500_000 }, async () => {
   const ids = autoids(3), cases = standardCases(ids);
   // the writer declares the third case skipped, so the flow leaves it out; then the devices refuse the login and the launch stops
-  bed.gateway.behaviour.loginRefused.add(1);
-  const first = await runCompileFlow(bed, { cases, skip: { cases: [ids[2]!], reason: '资料定不了：合成的理由' } });
+  const first = await runCompileFlow(bed, { cases, refuseLoginAtMerge: 1, skip: { cases: [ids[2]!], reason: '资料定不了：合成的理由' } });
   assert.deepEqual([first.result.status, first.submissions], ['stopped', []], '设备登录被拒，第一次启动停下：' + JSON.stringify(first.result).slice(0, 1500));
+  for (const id of ids) assert.equal(first.agents.filter(label => label.startsWith('编写 ') && label.endsWith(id)).length, 1);
+  assert.ok(bed.gateway.behaviour.deniedLogins.includes(1), '编写之后确有设备拒绝登录');
   bed.gateway.behaviour.loginRefused.clear();
   const before = json(join(first.folder, 'pipeline.json')) as { plan_run: string; cases: Array<{ autoid: string; stage: string }> };
   assert.deepEqual(before.cases.map((one) => one.stage).sort(), ['excluded', 'ready', 'ready'], '两条写好了，一条没有放进编译');

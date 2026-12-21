@@ -1,7 +1,6 @@
 ---
 name: case-compile
 description: Compile a test mind map into an automated test workbook and delivery report via the case-compile workflow, covering recomposition, plan authoring, Hub verification, test execution, and failure rework. Triggers on Chinese phrases like “编译自动化用例”, “把脑图编成自动化用例”, “生成自动化用例 Excel”, or “把测试用例编成自动化脚本”.
-hooks: {"Stop":[{"hooks":[{"type":"command","command":"node","args":["${CIRCLE_SKILL_DIR}/tools/agent-hook.ts"],"timeout":10}]}],"UserPromptSubmit":[{"hooks":[{"type":"command","command":"node","args":["${CIRCLE_SKILL_DIR}/tools/agent-hook.ts"],"timeout":10}]}],"PreToolUse":[{"matcher":"workflow","hooks":[{"type":"command","command":"node","args":["${CIRCLE_SKILL_DIR}/tools/agent-hook.ts"],"timeout":10}]}]}
 ---
 
 # Case Compile
@@ -13,7 +12,7 @@ hooks: {"Stop":[{"hooks":[{"type":"command","command":"node","args":["${CIRCLE_S
 - **booking**: `test-bed` reservation for exclusive access to a test environment (`测试环境`).
 - **test execution**: Running a submitted workbook on the booked test environment through Hub (`测试执行`).
 
-Pipeline: recomposition, plan authoring, merge, test execution, failure analysis. `compile-flow` (`<skill directory>/workflows/compile-flow.js`) runs it in code. Obtain a booking, start `compile-flow`, follow the returned status (including `redispatch`), relay its questions and report its result. Don't read tool source or hand-run its commands; `compile-flow` owns state and gates. Models author; Hub verifies and recomputes without generating content or calling models. Don't recall old versions from memory.
+Pipeline: recomposition, plan authoring, merge, test execution, failure analysis. `compile-flow` (`<skill directory>/workflows/compile-flow.js`) runs it in code. Obtain a booking, start `compile-flow`, follow the returned status, relay its questions and report its result. Don't read tool source or hand-run its commands; `compile-flow` owns state and gates. Models author; Hub verifies and recomputes without generating content or calling models. Don't recall old versions from memory.
 
 Install local tools under home `skills` (guard rejects other paths). Use relative work-directory paths only; don't write outside it (no `/tmp`). Single-quote script args on one line (`--flag 'value'`, no `=`). Client expands `%HUB_URL%` and tokens at runtime; don't write tokens to disk. Formal compile and test execution go only via Hub, `test-bed`, or the automation platform—don't connect to target test devices directly from a terminal. Built-in `ssh` is allowed for onboarding or offline jump-host maintenance; if the jump host has no internet access, Circle can `ssh` to it, `scp` the package from the user's local machine, install, and verify its version.
 
@@ -39,7 +38,7 @@ workflow({"name":"case-compile:compile-flow","args":{"skill":"<skill directory>"
 
 Only `subject` (or `src:`) is required; the opener derives `booking`, `build`, `product`/`version`, `inventory`/`contract`/`profile` (`model` defaults to current session model), pausing with `needs_decision` only when multiple bookings or products conflict.
 
-Pass `booking_acquired:true` only when this compile created the booking (kept across rework, auto-released on full delivery or empty exit with release noted in reply; user bookings are never auto-released). Optional args: `autoid`/`scope`/`exclude`, `spec`, `keep_booking`, `release_booking`, `model`, `retry_models`, `agent_timeout_seconds`. Runs in background; read `Result` on completion. Read `tools/restart.md` for a restart or booking release.
+Pass `booking_acquired:true` only when this compile created the booking (kept across rework, auto-released on full delivery or empty exit with release noted in reply; user bookings are never auto-released). Optional args: `autoid`/`scope`/`exclude`, `spec`, `keep_booking`, `release_booking`, `model`. Runs in background; read `Result` on completion. Read `tools/restart.md` for a restart or booking release.
 
 If the mind map cites a requirement ID, check `manual:spec-list:configured` via `source-read`, read candidate `manual:file:<path>`, match the header ID, write `spec.json` (`[{"file":"manual:file:<path>","requirement":"<id>","spec_quote":"<spec line>","subject_quote":"<mindmap segment>"}]`, up to 3), and pass `spec: "spec.json"`; omit if unmatched.
 
@@ -50,8 +49,7 @@ Default judge is Plumb. Pass `"judge":"jev"` or `"judge":"model"` only on explic
 ## 3. Handling results
 
 - `needs_decision`: Present `question` and `options[].label` verbatim without choosing; restart with chosen `booking`/`product` per `pass_back` keeping other args unchanged.
-- `redispatch`: Send `say` as one line, then start `compile-flow` again with `next.args` unchanged. Do not ask the user.
-- `stopped`: Relay `reason` verbatim without analyzing, asking questions, or retrying with altered args. Restart with its specified args once resolved (rebook first if released).
+- `stopped`: Report `reason` verbatim and keep the recorded results.
 - `done`: Send `reply` verbatim (counts, Excel path, one line per failure, report path, booking result) without extra tables or per-case repeats; if judge isn't Plumb, include `reviewed` notes. Empty `delivery` means no case reached execution and `reply` states why.
 
 Outside `needs_decision`, don't call `question`; subagents don't ask either—they look up what they can, decide the rest, and record decisions.

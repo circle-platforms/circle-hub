@@ -7,7 +7,7 @@ import { runReplay } from './run.ts';
 import { compareReplay, type GuardContextInput } from './compare.ts';
 import { assistant, call, fixture, parallelFixture, result, user, workflowFixture } from './fixture.ts';
 const app = process.env.CIRCLE_HUB_REPLAY_CIRCLE_APP;
-const installed = { skip: app === undefined ? '需要显式指定 CIRCLE_HUB_REPLAY_CIRCLE_APP 的已安装 Circle（1.17.0、1.22.0、1.25.0、1.26.0 或 1.26.1）' : false, timeout: 120000 };
+const installed = { skip: app === undefined ? '需要显式指定 CIRCLE_HUB_REPLAY_CIRCLE_APP 的已安装 Circle（1.17.0、1.22.0、1.25.0、1.26.0、1.26.1 或 1.26.2）' : false, timeout: 120000 };
 test('installed Harness replays concurrent children, errors, hooks and host messages without executing commands', installed, async () => {
   const f = parallelFixture(app);
   try {

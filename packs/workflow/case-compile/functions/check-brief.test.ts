@@ -264,9 +264,9 @@ test('writeStructuredBriefs generates compile-brief@1 round-1 & round-2 JSON + M
       priorPlans: 'plans-r1',
       returns: 'returns-r1',
     });
-    const md3 = await readFile(r3.md_files[0], 'utf8');
-    assert.ok(md3.includes('final attempt'));
-    assert.ok(!md3.includes('FINAL attempt'));
+    const finalRound = JSON.parse(await readFile(r3.json_files[0], 'utf8'));
+    assert.deepEqual([finalRound.identity.round, finalRound.identity.attempt_limit,
+      finalRound.identity.remaining_attempts, finalRound.task.final_attempt], [3, 3, 0, true]);
 
     const r1Again = await writeStructuredBriefs({ runDir: 'run1', cwd: workDir, round: 1, mode: 'initial' });
     assert.equal(r1Again.kept, 1);

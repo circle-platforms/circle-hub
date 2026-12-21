@@ -45,26 +45,12 @@ The unsuccessful workbook uses the last available automation case for each eligi
 
 Final assembly retains intermediate reads and writes a temporary directory before installing the completed output directory. If interrupted, its recorded digests permit resuming the same final assembly. A complete index routes the next invocation directly to final assembly without another test execution.
 
-## Subagents whose assignments did not finish
+## Assignments and unfinished results
 
-An assignment ending with no response, a refusal, or elapsed time reaching a configured duration limit is recorded. At the first idle point after saving the results returned by other agents, the workflow can return:
+Circle runs the workflow's subagents and applies its general policies for model requests, stalled workflow agents and structured results. The compile workflow records the returned plan, rejection or missing result for each assignment, and proceeds with independently ready cases. It does not dispatch the same failed task again by resetting an attempt count or starting another workflow automatically.
 
-```json
-{
-  "status": "redispatch",
-  "say": "<line for the user>",
-  "ended": [
-    {"label": "<assignment label>", "case": "<case key>", "scope": 2, "stage": "write", "kind": "duration"}
-  ],
-  "next": {
-    "start": "case-compile:compile-flow",
-    "args": {"skill": "<skill directory>", "subject": "<original subject>", "redispatch": 1}
-  }
-}
-```
+When a recomposition, authoring or audit assignment ends without a usable result, the workflow records the case's stopped state. A failure analysis that returns no usable conclusion leaves the analysis unknown and preserves the actual device observation. The final delivery reports completed test executions and their workbook evidence, along with unfinished or unexecuted cases and the recorded reasons. A new device observation can support a new rework task.
 
-This example omits fields of the actual result for brevity. The main agent displays `say` and calls the workflow named by `next.start` using the actual `next.args` unchanged. The one-use redispatch value corresponds to the recorded return in `agent-ends.json`. The workflow uses it to pick up pending tasks and their existing drafts. The delay before restarting follows the count of consecutive returns without a hand-back, in sixty-second increments up to three hundred seconds. The old `retry_delay_seconds` launch argument is retired. The hook checks this record and whether a compile-flow job is running before permitting an end of the main turn or another launch after the workflow has reached a stop condition. See `tools/restart.md` for the workflow restart steps.
+When Plumb or Jev refuses a judging call, the pipeline can keep a `judge_refused` case at its current gate. The correction of the judge configuration and a deliberate new launch permit the same plan to be checked again. The main agent reads the workflow result and decides what further work is appropriate. See `tools/restart.md` for the business-state recovery rules.
 
-When Plumb or Jev refuses a judging call, the pipeline can keep a `judge_refused` case at its current gate. The correction of the judge configuration and a new launch permit the same plan to be checked again. This condition is separate from a failed device test execution or from a subagent ending without a result.
-
-The normal workflow return carries the final delivery or the reason it stopped. Earlier completed scopes continue to provide their recorded evidence when a subsequent scope stops.
+Earlier completed scopes continue to provide their recorded execution evidence when a subsequent scope stops.

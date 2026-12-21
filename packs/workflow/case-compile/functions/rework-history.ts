@@ -1524,7 +1524,7 @@ export function renderPriorRoundsMarkdown(params: {
   const assemble = (state: RenderState): { text: string; omissions: string[] } => {
     const omissions: string[] = [], headerLines: string[] = [
       '## Prior rounds and recurring error history (this test case only, generated)',
-      `- Current round: ${params.currentRound} (limit ${params.streak.attemptLimit}, remaining attempts ${params.streak.remainingAttempts}${params.streak.finalAttempt ? '; final attempt—verify thoroughly before resubmitting' : ''})`,
+      `- Current round: ${params.currentRound} (test-execution round limit ${params.streak.attemptLimit}, remaining rounds ${params.streak.remainingAttempts}${params.streak.finalAttempt ? '; final test-execution round' : ''})`,
     ];
     if (params.streak.consecutiveSameError >= 2) headerLines.push(`- Warning — recurring error: this test case hit the same error category ${params.streak.consecutiveSameError} rounds in a row (${params.streak.repeatedSignature ?? params.streak.repeatedCategory ?? 'unknown'}). Below are verbatim diffs and errors across rounds; judge independently.`);
     if (params.streak.varyFormRequired) headerLines.push('- Change approach: the same mechanical gate code recurred for two rounds or prior attribution is frozen—check manual command forms and prerequisites instead of minor tweaks.');

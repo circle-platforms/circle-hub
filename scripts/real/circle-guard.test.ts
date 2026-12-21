@@ -730,12 +730,12 @@ test('compile-flow starts by its name in the ops profile only, and every command
           assert.match(String(start.reason), /workflow 不在这个配置放行的工具里/);
         }
 
-        // One compile of one case through three device rounds, and one of three cases of which one cannot be written (retry, then reopen)
+        // One compile of one case through three device rounds, and one of three cases with a rejected plan, an agent that returned nothing and a ready case
         const refuse = { code: 1, stdout: '', stderr: '合成：计划自检没有通过' };
         // A world sets the working directory of the process, so each is made right before it runs
         const worlds = [
           () => makeWorld({ verdict: (run) => (run < 3 ? 'fail' : 'pass'), slices: 1 }),
-          () => makeWorld({ cases: 3, gate: (tool, args) => (tool === 'check-plan.ts' && args.some((arg) => /cases\/01\//.test(arg)) ? refuse : undefined) }),
+          () => makeWorld({ cases: 3, ends: label => !label.startsWith('编写 02'), gate: (tool, args) => (tool === 'check-plan.ts' && args.some((arg) => /cases\/01\//.test(arg)) ? refuse : undefined) }),
         ];
         const seen = new Set<string>();
         for (const make of worlds) {
@@ -751,9 +751,9 @@ test('compile-flow starts by its name in the ops profile only, and every command
         }
         assert.deepEqual([...seen].sort(), [
           'assemble-delivery.ts', 'download-returns.ts', 'download-run.ts', 'open-compile.ts', 'open-merge.ts',
-          'pipeline.ts agent-round', 'pipeline.ts checkpoint', 'pipeline.ts collect', 'pipeline.ts init', 'pipeline.ts next', 'pipeline.ts note',
-          'pipeline.ts position', 'pipeline.ts reopen', 'pipeline.ts resume', 'pipeline.ts retry', 'pipeline.ts rework', 'task-brief.ts',
-        ], profile + ': the replay covers every tool and sub-command the flow runs');
+          'pipeline.ts checkpoint', 'pipeline.ts collect', 'pipeline.ts init', 'pipeline.ts next', 'pipeline.ts note',
+          'pipeline.ts position', 'pipeline.ts reopen', 'pipeline.ts resume', 'pipeline.ts rework', 'pipeline.ts stop-case', 'task-brief.ts',
+        ], profile + ': the replay covers the device rounds, a rejected plan and an agent with no return');
       } finally {
         h.close();
       }

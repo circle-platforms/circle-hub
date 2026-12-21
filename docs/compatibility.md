@@ -11,13 +11,13 @@
 | circle-hub | 正式版本 **0.5.36**（2026-12-21，`a2d4055b8f`） | [Hub r4 进度](hub-r4-progress.md) | macOS 和 Linux 安装包、自带 HTTPS、网页控制台与管理命令、个人机器人入口和管理、托管通用组件、个人知识空间和公共空间、团队分配、密钥库、声明式部署（`circle-hub apply` / `export`）和重置重建（`circle-hub reset`）。由 main 部署（决定 145），团队用于分配。旧库不兼容时按[重置和重建](reset.md)处理 |
 | 合约 | 通用模型第 109 版（`MODEL_VERSION`，B04 R[1]，决定 364） | `contracts/model.json`、`contracts/codes.json`、`contracts/src`，生成物在 `contracts/generated` | 已启用资源按其绑定的未撤回系统包版本读取。数据库迁移仍为 1–8。执行器的受管执行身份、运行前检查、登记服务探测、执行进度和结果证据按合约声明。运行创建时可用 `knowledge_of` 沿用已有的知识根，`get_nodes` 的 `observability` 为可选字段。由 `npm run verify:contracts` 检查生成物，已发布的 schema 与 MCP 工具输入由 `contract-schema-freeze`、`tool-input-stability` 检查，例外见 `.github/checks/exceptions.json` |
 | MCP | `@modelcontextprotocol/sdk` 1.32.2 | 根 `package.json` | Hub 自己的 `/mcp` 是六个工具和只读的资源（`resources`：列出、读取、订阅），streamable HTTP；托管的组件各在 `/components/<id>/mcp` 有自己的一组工具，认证（访问令牌，或 Hub 交给个人机器人宿主的凭据）、401 质询和调用日志与 `/mcp` 相同；MCP 标准授权（授权码或设备码）或 Bearer 令牌 |
-| Circle | **1.26.0**，本轮验收客户端 | MCP 协议、工具 schema 与工作流运行时 | Hub 的工具显示为标准 MCP 工具，专用界面仅有 Hub 扩展与个人机器人对话页（D06 R[1]）。托管组件按发现文档各自连接（D06 R[8]）。`compile-flow` 使用客户端工作流、子代理与已声明的命令。早期版本从 1.19.0 起支持该命令运行机制。本轮客户端默认同时运行 6 个子代理，编译范围沿用该设置（决定 383） |
+| Circle | 已发布 **1.26.0**，1.26.1 已合并 #717 尚未发布，1.26.2 为本轮候选 | MCP 协议、工具 schema 与工作流运行时 | Hub 的工具显示为标准 MCP 工具，专用界面仅有 Hub 扩展与个人机器人对话页（D06 R[1]）。托管组件按发现文档各自连接（D06 R[8]）。`compile-flow` 使用客户端工作流、子代理与已声明的命令。早期版本从 1.19.0 起支持该命令运行机制。本轮客户端默认同时运行 6 个子代理，编译范围沿用该设置（决定 383） |
 | circle-design | **0.23.0**，组件库发布页的包 | 根 `package.json` 与 `package-lock.json` 的完整性校验值 | 控制台的样式（决定 271–348）和按钮、状态标签、对话框、表格、空状态、字段列表、页签、筛选、字段、悬停提示、页头、位置、分区、列表行、来源块、活动记录、框架、详情栏、导航、统计数字、图表、提示条、通知和代码块的标记（决定 270、274–278、280–283、285–291、293）取自它；状态标签、按钮、图标按钮、空状态、字段列表、页签、筛选、主题切换、对话框、字段、悬停提示、表格、页头、位置、分区、列表行、来源块、活动记录、框架、详情栏、导航、统计数字、图表、提示条、通知和代码块已是组件库的写法，组件库里控制台的旧样式已删掉；本仓库不再存规范的副本 |
 | `foundation/circle` | Circle **1.0.4** 源基线，冻结 | `references/README.md` 的来源记录 | 只是源码参考，不装、不跑它的安装器；不是 hub 的运行依赖 |
 | circle-packs | 见其 CHANGELOG | circle-packs 仓库 | 存放已退役服务器用的包（`modules.json`、`product-line/1`、`hub-*/1`），重建后的 Hub 不读取它们；第一个里程碑不改这个仓库 |
 | 执行器网关 | **0.6.12**，已发布 | compile-excel-server 的发布记录、绑定的执行器规则与文档 | 设备编号维持原值，主机编号随设备数量，网关支持主机名查询，并按明确的只读选项检查主机命令。测试环境中实际运行的程序版本由登记与预检确认，本轮目标环境在 Excel 交付后再升级（决定 368） |
-| 编译及依赖包 | `automation-platform` 1.3.2、`case-compile` 3.37.6、`command-tools` 1.2.2、`recompose` 1.5.6、`recompose-authority` 与 `recompose-adjudication` 1.2.3、`test-bed` 1.5.1 | [CHANGELOG](https://github.com/circle-platforms/circle-hub/blob/main/CHANGELOG.md)、各包的发布清单 | 当前清单版本。Hub 0.5.36 发布时的编译工作流包为 3.37.3 |
-| 会话回放 | Circle Harness **1.17.0、1.22.0、1.25.0、1.26.0、1.26.1** | `scripts/real/replay`、冻结的历史资料及回放报告 | 匹配记录版本及候选版本的回放结果分别记录。真实设备结果仍用测试执行记录验证（决定 387） |
+| 编译及依赖包 | `automation-platform` 1.3.2、`case-compile` 3.37.10、`command-tools` 1.2.2、`recompose` 1.5.7、`recompose-authority` 与 `recompose-adjudication` 1.2.4、`test-bed` 1.5.1 | [CHANGELOG](https://github.com/circle-platforms/circle-hub/blob/main/CHANGELOG.md)、各包的发布清单 | 当前清单版本。Hub 0.5.36 发布时的编译工作流包为 3.37.3 |
+| 会话回放 | Circle Harness **1.17.0、1.22.0、1.25.0、1.26.0、1.26.1、1.26.2** | `scripts/real/replay`、冻结的历史资料及回放报告 | 匹配记录版本及候选版本的回放结果分别记录。真实设备结果仍用测试执行记录验证（决定 387） |
 
 ## 包函数的隔离
 
@@ -56,6 +56,11 @@
 同时退役并移除：控制台 `/console/packs`（含 `/console/packs/<id>` 与 `/console/packs/-/publish`）和第二处管理入口 `/console/admin`、`/console/admin/packs`、`/console/admin/resources`、`/console/admin/secrets`、`/console/admin/knowledge`、`/console/admin/calls`（工作流在 `/console/workflows`，通用 skill在 `/console/skills`，团队在 `/console/team` 与 `/console/teams`）；控制台的 JSON 读写接口（`/console/api/*` 下只留 `GET /console/api/stream`）和一次性登录链接（`POST /console/api/login-links` 与 `/console/login/<code>`）；密钥的用户与发送地址登记，以及以记录库为密钥值与版本权威的做法；1–33 号增量迁移（新库只有一个 `baseline` 迁移）、只为旧库升级的测试、`skill bind-legacy` 与 `pack bind-skills` 两个命令；旧库自动升级的设计（`circle-hub upgrade` 从未合入，改为重置重建）。2026-11-21 起退役：运行环境配置 `runtime-profile@1` 的 `runtime.contract_sha256`（规则身份只由工作簿身份行带）。2026-12-02 起退役：邀请码（`circle-hub user invite`、连接确认页的邀请码一步、控制台的“签发邀请码”和 `invitations` 表；决定 212）。
 
 ## 历史
+
+- 2026-12-21 离线会话回放适配器增加 Circle 1.26.2，保留既有 1.26.1 与更早版本的应用身份和 PreToolUse 协议处理。1.26.2 实际 Harness 的验证在候选应用构建后单独记录。
+
+- 2026-12-21 编译包 3.37.10 候选（决定 389）依据预订所绑定的设备清单区分被测设备与辅助主机。核对构建时，每台被测设备都需要有当前的明确读数。
+- 2026-12-21 编译包 3.37.8、`recompose` 1.5.7、`recompose-authority` 与 `recompose-adjudication` 1.2.4 候选（决定 388）。取消编译包的自动编写次数、失败任务重派协议、强制重启 hook、`args.retry_models`、`args.agent_timeout_seconds` 和重派参数。已交付的设备依据、失败的实际状态、新设备输出支持的返工，以及新启动后对已保留计划的判断关口复核均保留。通用模型请求、代理、工作流与结构化结果的重试由 Circle 实现。Circle 1.26.1 已合并 #717，尚未发布，拟在 1.26.2 完成本轮调整。候选版本的实际回归、发布与现场验收另行确认。
 
 - 2026-12-21 离线会话回放适配器增加 Circle 1.26.1，沿用 PreToolUse 协议和应用文件摘要检查。Hub 服务和工作流包不变。
 

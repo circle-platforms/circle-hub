@@ -399,7 +399,7 @@ test('an app is a release when its release.json lists every file it holds, with 
     r.close();
   }
 });
-for (const version of ['1.26.0', '1.26.1']) test('a replay with Circle ' + version + ' requires the recorded bytes or a verified release and reports both versions', async () => {
+for (const version of ['1.26.0', '1.26.1', '1.26.2']) test('a replay with Circle ' + version + ' requires the recorded bytes or a verified release and reports both versions', async () => {
   const f = fixture(undefined, [{ id: 'root', messages: [user('u', 'synthetic'), assistant('done', 'done')] }]);
   const r = release(version);
   try {

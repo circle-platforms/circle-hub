@@ -17,6 +17,7 @@ export const LOCAL_ACCEPTANCE_SECONDS: Readonly<Record<string, number>> = {
   'tests/story/step-12-flow-republish.test.ts': 145.255000,
   'tests/story/step-12-flow-revision.test.ts': 134.733000,
   // Scope workflows, judge recovery and intervention stories measured on macOS, 2026-12-20 to 21.
+  'tests/story/step-12-flow-no-retry.test.ts': 87.135213,
   'tests/story/step-12-flow-redispatch.test.ts': 1482.755255,
   'tests/story/step-12-scopes.test.ts': 575.936863,
   'tests/story/step-12-scope-delivery.test.ts': 61.327974,

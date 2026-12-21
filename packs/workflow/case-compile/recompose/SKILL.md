@@ -114,7 +114,7 @@ node '<skill directory>/tools/submit-records.ts' --hub %HUB_URL% --run '<recompo
 EOF
 ```
 
-Run `check-record.ts` with `--run` before submitting, and submit only when `ok=true` or every remaining issue is `"verdict":"inconc"` (references not readable locally that Hub resolves). Running without `--run` sets `hub_checks.ran=false` and checks shape only, which does not confirm Hub acceptance. Fix every reported location/value issue (prose in reference fields, out-of-range values, commands rejected by the command tree), then run `submit-records.ts` (token via stdin) to submit every projected test case in scope in one batch. Fix any errors Hub returns and resubmit until all checks pass.
+Run `check-record.ts` with `--run` before submitting, and submit only when `ok=true` or every remaining issue is `"verdict":"inconc"` (references not readable locally that Hub resolves). Running without `--run` sets `hub_checks.ran=false` and checks shape only, which does not confirm Hub acceptance. Use `submit-records.ts` (token via stdin) to submit every projected test case in scope in one batch when the local check permits it. Report remaining local issues and any Hub refusals with their actual check locations and values. A refused case remains unaccepted.
 
 Subsequent plan authoring, merging, test execution, and failure analysis follow `case-compile`: pass `--recompose-run` (this run ID) and `--recompose-record` (`run_reference` from `references.json` or export top level) to `open-compile.ts` to reuse this recomposition.
 

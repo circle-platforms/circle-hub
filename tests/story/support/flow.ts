@@ -32,7 +32,7 @@ type AgentStage = 'recompose' | 'write' | 'audit' | 'analysis';
 const AGENT_STAGES: Record<string, AgentStage> = { '重组': 'recompose', '编写': 'write', '审计': 'audit', '失败分析': 'analysis' };
 export interface AgentFailure extends CasePlace {
   stage: AgentStage;
-  kind: 'none' | 'duration' | 'rejected';
+  kind: 'none' | 'rejected';
   times?: number;
   /** Wait for another subagent's result to have been recorded by the pipeline before ending. */
   afterHandback?: string;
@@ -43,6 +43,8 @@ export interface FlowOptions {
   folder?: string;
   booking?: string;
   keepBooking?: boolean;
+  /** The target is accessible at booking and plan opening, then refuses login at the merge. */
+  refuseLoginAtMerge?: number;
   judge?: 'plumb' | 'model';
   plumb?: { url?: string; key?: string };
   /** Omit to exercise the client's default. Legacy batch stories name their own width. */
@@ -54,17 +56,14 @@ export interface FlowOptions {
   revision?: { batch: number };
   unsupported?: CasePlace[];
   ends?: AgentFailure[];
-  /** A time-limited agent is stopped by Circle at its maxDurationMs; tests supply this parameter. */
-  agentTimeoutSeconds?: number;
-  retryModels?: string[];
-  /** A workflow restart requested by the program uses the same arguments, unedited. */
-  resumeArgs?: Record<string, unknown>;
+  /** A normal subagent hand-back that the corresponding real tool refuses. Later calls would be good. */
+  businessFailures?: Record<string, 'invalid_record' | 'invalid_plan' | 'skipped' | 'missing_verdict' | 'changed_verdict' | 'invalid_analysis' | 'invalid_quote'>;
   /** Refuse a real command before it runs in this scope, as when a client loses its connection. */
   interrupt?: { scope: number; tool: string; command?: string; afterDeviceSubmission?: boolean };
   /** Circle rejects every attempt to dispatch this type before an agent starts. */
   missingAgentType?: string;
   /** Let these running agents finish only after the pipeline has recorded an agent end. */
-  hold?: { agents: string[]; untilRecordedEnd: string };
+  hold?: { agents: string[]; untilStoppedCase: string };
   /** An explicit stop by the user. */
   stop?: boolean;
 }
@@ -77,6 +76,8 @@ export interface FlowRun {
   result: Record<string, unknown>;
   /** The label and exit code of every command the workflow ran. */
   commands: Array<{ label: string; code: number }>;
+  /** Named refusals returned by the real merge tool, one entry per refused invocation. */
+  mergeRefusals: Array<Array<{ item: string; requirement: string; words: string }>>;
   /** The label of every subagent the workflow started. */
   agents: string[];
   /** What the workflow handed the agent interface and in which order those agents ended. */
@@ -167,12 +168,12 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
   // the member's words, kept as the main session keeps them: a later launch in the same folder adds its words below the earlier ones
   const words = options.only ? `把这份合成脑图里的这 ${options.only.length} 条用例编成自动化用例并上机验证：${options.only.join('、')}` : '把这份合成脑图的全部用例编成自动化用例并上机验证。';
   const card = join(folder, 'scope.md');
-  if (!options.resumeArgs) writeFileSync(card, (existsSync(card) ? readFileSync(card, 'utf8') : '# 使用者原话，由主会话记录\n') + '\n' + words + '\n');
-  const scopeFile = !options.resumeArgs && options.only ? `scope-${readdirSync(folder).filter((name) => /^scope-\d+\.json$/.test(name)).length + 1}.json` : undefined;
+  writeFileSync(card, (existsSync(card) ? readFileSync(card, 'utf8') : '# 使用者原话，由主会话记录\n') + '\n' + words + '\n');
+  const scopeFile = options.only ? `scope-${readdirSync(folder).filter((name) => /^scope-\d+\.json$/.test(name)).length + 1}.json` : undefined;
   if (scopeFile) writeFileSync(join(folder, scopeFile), JSON.stringify({ words, cases: options.only }));
-  const subject = options.resumeArgs ? String(options.resumeArgs.subject) : await (await bed.connect(bed.member)).upload(original, 'synthetic-cases.json');
+  const subject = await (await bed.connect(bed.member)).upload(original, 'synthetic-cases.json');
   // a launch that goes on with a compile still under way gives the booking that compile holds
-  const booking = (options.resumeArgs ? String(options.resumeArgs.booking) : options.booking) ?? await (async () => { const booked = await bed.book(); assert.equal(booked.answer.isError, false, '预订：' + booked.answer.text); return booked.run; })();
+  const booking = options.booking ?? await (async () => { const booked = await bed.book(); assert.equal(booked.answer.isError, false, '预订：' + booked.answer.text); return booked.run; })();
 
   // The devices: a case named to fail does so each time it is sent, for its first rounds of this launch; the batches are known once the compile is open.
   const sentBefore = bed.gateway.submissions.length, sent = () => bed.gateway.submissions.slice(sentBefore);
@@ -227,9 +228,16 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
   const slipped = new Map<string, number>();
 
   const commands: FlowRun['commands'] = [], agents: string[] = [], cited = new Set<string>();
+  const mergeRefusals: FlowRun['mergeRefusals'] = [];
   const agentCalls: FlowRun['agentCalls'] = [], agentEnds: string[] = [];
   const handbacks = new Set<string>(), handbackWaiters = new Map<string, Array<() => void>>();
-  const recordedEnds = new Set<string>(), endWaiters = new Map<string, Array<() => void>>();
+  const stoppedCases = new Set<string>(), stopWaiters = new Map<string, Array<() => void>>();
+  const faultsReturned = new Set<string>();
+  function failsBusiness(autoid: string, kind: NonNullable<FlowOptions['businessFailures']>[string]): boolean {
+    if (options.businessFailures?.[autoid] !== kind || faultsReturned.has(autoid)) return false;
+    faultsReturned.add(autoid);
+    return true;
+  }
   function waitFor(table: Map<string, Array<() => void>>, label: string): Promise<void> {
     return new Promise(resolve => table.set(label, [...(table.get(label) ?? []), resolve]));
   }
@@ -246,6 +254,9 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
   const expand = (command: string): string => command.replaceAll('%HUB_URL%', hubUrl).replaceAll('%HUB_TOKEN%', token).replaceAll('%PLUMB_URL%', options.plumb?.url ?? '%PLUMB_URL%').replaceAll('%PLUMB_API_KEY%', options.plumb?.key ?? '%PLUMB_API_KEY%');
   const execute = async (command: string, opts: { timeout?: number; label?: string } = {}): Promise<{ code: number; output: string }> => {
     chooseFailing();
+    if (options.refuseLoginAtMerge !== undefined && command.includes('/tools/open-merge.ts')) {
+      bed.gateway.behaviour.loginRefused.add(options.refuseLoginAtMerge);
+    }
     const interruption = options.interrupt;
     if (interruption && currentScope() === interruption.scope && command.includes('/tools/' + interruption.tool) && (!interruption.command || command.includes(interruption.command))) {
       if (interruption.afterDeviceSubmission) {
@@ -269,19 +280,23 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
         if (ended) return;
         ended = true; clearTimeout(timer);
         commands.push({ label: opts.label ?? '', code });
+        if (code !== 0 && command.includes('/tools/open-merge.ts')) {
+          const operation = out.split(/\r?\n/).reverse().flatMap(line => {
+            try { return [JSON.parse(line)]; } catch { return []; }
+          }).find(value => Array.isArray(value?.error?.cases));
+          if (operation) mergeRefusals.push(operation.error.cases);
+        }
         const finished = /--finished '([^']+)'/.exec(command)?.[1];
         if (code === 0 && finished) {
           handbacks.add(finished);
           releaseWaiters(handbackWaiters, finished);
         }
-        // A successful agent-end command has persisted the end before releasing the held agents.
-        // Use its encoded result rather than the human-facing command label.
-        const recorded = command.includes('/tools/pipeline.ts') && command.includes(' agent-end ')
-          ? /--result '?([A-Za-z0-9+/=]+)'?/.exec(command)?.[1] : undefined;
-        if (code === 0 && recorded) {
-          const label = JSON.parse(Buffer.from(recorded, 'base64').toString('utf8')).label as string;
-          recordedEnds.add(label);
-          releaseWaiters(endWaiters, label);
+        // Stop-case persists the refusal before the held siblings hand their work back.
+        const stopped = command.includes('/tools/pipeline.ts') && command.includes(' stop-case ')
+          ? /--case '?([^'\s]+)'?/.exec(command)?.[1] : undefined;
+        if (code === 0 && stopped) {
+          stoppedCases.add(stopped);
+          releaseWaiters(stopWaiters, stopped);
         }
         if (TIMINGS) appendFileSync(TIMINGS, JSON.stringify({ label: opts.label ?? '', ms: Date.now() - began, tool: (/tools\/([a-z-]+)\.ts/.exec(command) ?? [])[1] ?? 'other' }) + '\n');
         done({ code, output: (handedBack(out) + tail).trimEnd() });
@@ -299,8 +314,8 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
     const shown = opts.label ?? '';
     const [kind, k] = shown.split(' ') as [string, string];
     const label = kind + ' ' + k;
-    if (options.hold?.agents.includes(label) && !recordedEnds.has(options.hold.untilRecordedEnd)) {
-      await waitFor(endWaiters, options.hold.untilRecordedEnd);
+    if (options.hold?.agents.includes(label) && !stoppedCases.has(options.hold.untilStoppedCase)) {
+      await waitFor(stopWaiters, options.hold.untilStoppedCase);
     }
     if (options.missingAgentType !== undefined && opts.agentType === options.missingAgentType) {
       // Circle checks the type before starting the agent (runtime.workflowAgentType).
@@ -316,11 +331,6 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
         mkdirSync(dirname(path), { recursive: true });
         writeFileSync(path, '{"item":');
       }
-      if (ended.kind === 'duration') {
-        assert.ok(opts.maxDurationMs && opts.maxDurationMs > 0);
-        await new Promise(resolve => setTimeout(resolve, opts.maxDurationMs));
-        return null;
-      }
       if (ended.kind === 'rejected') throw new AgentEnded('agent stalled on all 6 attempts');
       return null;
     }
@@ -330,6 +340,11 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
       // the lite record the story's recomposition is made from (compile.ts startCompile)
       const c = caseOf(k), st = state(), item = json(join(folder, st.recompose_dir, 'items', c.recompose.index + '.json'));
       const atoms = Array.isArray(item.fields?.atoms) ? item.fields.atoms : [];
+      if (failsBusiness(String(c.autoid), 'invalid_record')) {
+        // This is a real invalid file, not a simulated refusal from the check-record tool.
+        put(join(st.records_dir, c.recompose.index + '.json'), { item: item.id, method: { kind: 'declared', text: '合成重组记录没有依据', sources: [] } });
+        return 'done';
+      }
       put(join(st.records_dir, c.recompose.index + '.json'), {
         item: item.id, method: { kind: 'declared', text: '配置健康检查命令后核对预期输出' + heavy(options.weight?.record), sources: [atoms[0]?.reference ?? item.location], basis: '作者步骤已给出可执行命令和预期输出' },
         // what a recomposer writes when the specification says the function is unsupported: the words of the specification in a row of the registered shape
@@ -343,6 +358,10 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
       const spec = options.cases.find((one) => one.autoid === item.fields?.autoid);
       assert.ok(spec, label + '：这条用例在脑图里');
       // a writer that declares the case skipped, each time it is asked, with the reason it gives
+      if (failsBusiness(String(c.autoid), 'skipped')) {
+        put(join('cases', k, 'plan', c.plan.index + '.json'), { item: item.id, handling: 'skipped', reason: '合成测试用例尚缺执行依据' });
+        return 'done';
+      }
       if (options.skip?.cases.includes(String(spec.autoid)) && (!options.skip.afterDeviceFailure || (c.prior?.length ?? 0) > 0)) { put(join('cases', k, 'plan', c.plan.index + '.json'), { item: item.id, handling: 'skipped', reason: options.skip.reason }); return 'done'; }
       const late = join(folder, st.plan_dir, 'late.json');
       const proof: any = item.fields?.recomposition ?? (existsSync(late) ? json(late).items?.find((row: any) => row.id === item.id)?.late?.recomposition : undefined);
@@ -351,6 +370,8 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
       data.steps[0].args = [step];
       const rejection = options.fail?.find(one => one.rejected !== undefined && idOf(one) === c.autoid)?.rejected;
       if (rejection && c.prior?.length && (rejection === 'change_call' || c.attempts.write > 1)) data.steps[0].method = 'inspect';
+      // The plan is well formed, but its first method is not in the frozen typed contract.
+      if (failsBusiness(String(c.autoid), 'invalid_plan')) data.steps[0].method = 'synthetic-unregistered-method';
       data.steps.push({ object: 'widget-seat', method: 'configure', args: ['no ' + step.split(' ').slice(0, -1).join(' ')], keywords: {}, cleanup: true });
       const expectation = (proof.record?.traceability?.source_atoms ?? []).find((a: any) => a.kind === 'expectation');
       data.expects[0].text = spec.expected ?? GOOD_EXPECTED;
@@ -361,6 +382,8 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
       const entry = citedEntry(join(folder, st.plan_dir), step);
       if (entry !== null) { data.steps[2].precondition_source = entry; cited.add(entry.reference.slice(5, 69)); }
       const plan: any = { text: '合成计划' + heavy(options.weight?.plan), quotes: [data.expects[0].quote, ...(entry === null ? [] : [entry])], data };
+      // The local tool defers top-level claim quotation checks to the Hub. Keep the real reference but change its text.
+      if (failsBusiness(String(c.autoid), 'invalid_quote')) plan.quotes.push({ reference: data.expects[0].quote.reference, text: '合成引文不在来源中' });
       attachRecompositionFields({ id: item.id, fields: { recomposition: proof } }, proof.receipt, plan.data);
       if (proof.late === true && plan.data.recomposition) plan.data.recomposition.record_sha256 = proof.record_sha256;
       delete plan.data.fidelity; // the fidelity audit writes it, never the writer
@@ -368,12 +391,15 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
       return 'done';
     }
     if (kind === '审计') {
+      const autoid = String(caseOf(k).autoid);
+      if (failsBusiness(autoid, 'missing_verdict')) return 'done';
+      const changed = failsBusiness(autoid, 'changed_verdict');
       const audits = join('cases', k, 'audit'), names = readdirSync(join(folder, audits));
       const pending = names.filter((name) => name.endsWith('.brief.json') && !names.includes(name.replace(/\.brief\.json$/, '.verdict.json'))).sort();
       assert.ok(pending.length, label + '：有一份还没有结论的审计简报');
       for (const name of pending) {
         const brief = json(join(folder, audits, name));
-        put(join(audits, name.replace(/\.brief\.json$/, '.verdict.json')), { steps: (brief.author_steps as Array<{ n: string }>).map((one) => ({ n: one.n, verdict: 'preserved', step_indices: [brief.blocks[0].index], rationale: '合成审计：计划实现了作者这一步' })), disclosure: '合成审计：作者步骤逐条保住。' });
+        put(join(audits, name.replace(/\.brief\.json$/, '.verdict.json')), { steps: (brief.author_steps as Array<{ n: string }>).map((one) => ({ n: one.n, verdict: changed ? 'changed' : 'preserved', step_indices: [brief.blocks[0].index], rationale: changed ? '合成审计：计划改变了作者这一步' : '合成审计：计划实现了作者这一步' })), disclosure: '合成审计：作者步骤逐条保住。' });
       }
       return 'done';
     }
@@ -391,6 +417,10 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
       assert.ok(newest, label + '：这条用例有设备输出');
       const at = readFileSync(newest, 'utf8').split('\n').findIndex((line) => line.includes(SAID(autoid)));
       assert.ok(at >= 0, label + '：设备输出里有这条用例没有通过的那一行');
+      if (failsBusiness(autoid, 'invalid_analysis')) {
+        const beyond = readFileSync(newest, 'utf8').split('\n').length + 1;
+        return { judged: '合成失败分析', cause: '合成原因', remedy: '合成修正', evidence: { excerpt: 'E1', from_line: beyond, to_line: beyond } };
+      }
       // handed back as a real analysis does since decision 263: the line of the runner log by its number (E1 of the task file), and the program takes the text
       const refused = refusedByDevice().has(autoid);
       if (options.fail?.some(one => one.rejected !== undefined && idOf(one) === autoid)) return {
@@ -414,11 +444,9 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
   // the workflow script as the client loads it: one async function of what Circle gives it
   const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (...names: string[]) => (...values: unknown[]) => Promise<unknown>;
   const body = new AsyncFunction('agent', 'execute', 'args', 'log', 'phase', readFileSync(join(skill, 'workflows', 'compile-flow.js'), 'utf8').replace(/^export const meta = /, 'const meta = '));
-  const args = options.resumeArgs ?? { skill, subject, product: bed.product.names[0], build: bed.site.RELEASED, booking, booking_acquired: true,
+  const args = { skill, subject, product: bed.product.names[0], build: bed.site.RELEASED, booking, booking_acquired: true,
     judge: options.judge ?? 'model', model: 'synthetic-scripted-model', ...(scopeFile ? { scope: scopeFile } : {}),
     ...(options.keepBooking ? { keep_booking: true } : {}), ...(options.stop ? { stop: true } : {}),
-    ...(options.agentTimeoutSeconds === undefined ? {} : { agent_timeout_seconds: options.agentTimeoutSeconds }),
-    ...(options.retryModels === undefined ? {} : { retry_models: options.retryModels }),
   };
   const flowBegan = Date.now();
   const totals: Record<string, number> = {};
@@ -426,5 +454,5 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
   const result = (await body(guarded(agent), guarded(execute), args, () => undefined, phase)) as Record<string, unknown>;
   if (TIMINGS) appendFileSync(TIMINGS, JSON.stringify({ label: 'FLOW', ms: Date.now() - flowBegan, agents: agents.length }) + '\n');
   if (broken !== undefined) throw broken;
-  return { folder, booking, result, args, commands, agents, agentCalls, agentEnds, sent: sent(), schedule: schedule(), totals, submissions: sent().map((one) => one.ids.length), failed: [...failed], analysing: mostAnalysing, ...(roots === undefined ? {} : { roots }), cited: [...cited] };
+  return { folder, booking, result, args, commands, mergeRefusals, agents, agentCalls, agentEnds, sent: sent(), schedule: schedule(), totals, submissions: sent().map((one) => one.ids.length), failed: [...failed], analysing: mostAnalysing, ...(roots === undefined ? {} : { roots }), cited: [...cited] };
 }

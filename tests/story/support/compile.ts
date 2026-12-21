@@ -171,6 +171,8 @@ export interface Behaviour {
   loseReceipt: boolean;
   /** Seats (index in the inventory) whose device cannot be logged in to: their reads are refused. */
   loginRefused: Set<number>;
+  /** Log the seats that actually refused a probe during this scenario. */
+  deniedLogins: number[];
   /** The device died while the workbook ran: the cases before this position have results, the case at it started and broke off, the later ones never began; null for none. */
   diedAt: number | null;
   /** Which device was lost and since when (an ISO instant), as the gateway reports it beside the results when the device died. */
@@ -185,10 +187,10 @@ export interface Behaviour {
   working: boolean;
   /** The build the devices report, unless a seat has changed its build. */
   version: string;
-  versionBySeat?: Record<number, string>;
+  versionBySeat?: Record<number, string | null>;
 }
 
-const normalBehaviour = (): Behaviour => ({ verdict: new Map(), log: new Map(), loseReceipt: false, loginRefused: new Set(), diedAt: null, deviceDown: null, cleanable: true, residue: new Map(), down: false, working: false, version: 'Rel_FAMX_10_6_1_57' });
+const normalBehaviour = (): Behaviour => ({ verdict: new Map(), log: new Map(), loseReceipt: false, loginRefused: new Set(), deniedLogins: [], diedAt: null, deviceDown: null, cleanable: true, residue: new Map(), down: false, working: false, version: 'Rel_FAMX_10_6_1_57' });
 
 export interface Gateway {
   behaviour: Behaviour;
@@ -202,7 +204,7 @@ interface Played extends Gateway {
   handle(name: string, args: Record<string, unknown>, response: { destroy(): void }): unknown;
 }
 
-function playGateway(): Played {
+function playGateway(manifest = MANIFEST_DOC, deviceCount = manifest.beds[0].devices.length): Played {
   const gateway: Played = {
     behaviour: normalBehaviour(),
     submissions: [],
@@ -223,14 +225,20 @@ function playGateway(): Played {
       if (name === 'open_slot') { gateway.calls.open++; return { ok: true, ticket: 'synthetic-ticket', token: 'synthetic-fence', ttl: 60000 }; }
       if (name === 'touch_slot') return { ok: true, ticket: 'synthetic-ticket', token: 'synthetic-fence', ttl: 60000 };
       if (name === 'close_slot') { gateway.calls.close++; return { ok: true }; }
-      if (name === 'inspect_slot') return { build: 'Rel_FAMX_10_6_1_57', seats: MANIFEST_DOC.beds[0].devices.length, reachable: true };
+      if (name === 'inspect_slot') return { build: 'Rel_FAMX_10_6_1_57', seats: deviceCount, reachable: true };
       if (name === 'inspect_seat') {
         gateway.calls.seat++;
         const seat = Number(args.seat);
-        const device = MANIFEST_DOC.beds[0].devices[seat];
+        const device = manifest.beds[0].devices[seat];
         assert.ok(device);
-        if (b.loginRefused.has(seat)) return { ok: false, error: 'login refused' };
-        if (args.command === 'inspect version') return { output: 'version: ' + (b.versionBySeat?.[seat] ?? b.version) };
+        if (b.loginRefused.has(seat)) {
+          b.deniedLogins.push(seat);
+          return { ok: false, error: 'login refused' };
+        }
+        if (args.command === 'inspect version') {
+          const version = b.versionBySeat !== undefined && Object.hasOwn(b.versionBySeat, seat) ? b.versionBySeat[seat] : b.version;
+          return { output: version === null ? 'synthetic shell prompt' : 'version: ' + version };
+        }
         if (args.command === 'inspect peers') return { output: ['peers:', 'name address', ...(b.residue.get(seat) ?? []), 'DEMO#'].join('\n') };
         return { output: device.interfaces.map((address) => 'address: ' + address).join('\n') };
       }
@@ -617,11 +625,16 @@ async function runTool(argv: string[], stdin: string, cwd?: string): Promise<Too
 let opening: Promise<CompileBed> | null = null;
 
 /** The one compile bed of this test file; opened on first use, with the clock the first call gives (the real one when it gives none), closed by closeCompileBed. */
-interface BedOptions { now?: () => Date; legacyPartitionMethods?: boolean }
+interface BedOptions { now?: () => Date; legacyPartitionMethods?: boolean; mixedVersionProbes?: boolean }
 
 export function openCompileBed(options: BedOptions = {}): Promise<CompileBed> {
   opening ??= buildBed(options);
   return opening;
+}
+
+/** An independent story world with two DUTs, eight probeable helper hosts and one passive console. */
+export async function openMixedVersionCompileBed(): Promise<CompileBed> {
+  return buildBed({ mixedVersionProbes: true });
 }
 
 export async function closeCompileBed(): Promise<void> {
@@ -632,6 +645,18 @@ export async function closeCompileBed(): Promise<void> {
 
 async function buildBed(options: BedOptions): Promise<CompileBed> {
   const staged = await mkdtemp(join(tmpdir(), 'circle-hub-story-compile-'));
+  const manifest = structuredClone(MANIFEST_DOC);
+  if (options.mixedVersionProbes) {
+    for (const [name, type, address] of [
+      ['client1', 'client', '192.0.2.81/26'],
+      ['client2', 'client', '192.0.2.82/26'],
+      ['client3', 'client', '192.0.2.83/26'],
+      ['server1', 'server', '192.0.2.91/26'],
+      ['server2', 'server', '192.0.2.92/26'],
+    ] as const) manifest.beds[0].devices.push({ name, type, product: null, ipv4: [address], ipv6: [], interfaces: [address] });
+  }
+  const devices = manifest.beds[0].devices;
+  const need = { devices: FULL_BED.devices.map(row => ({ type: row.type, count: devices.filter(device => device.type === row.type).length })) };
   const product = await twoNameProduct();
   const site = await productSite();
   const files = site.site();
@@ -696,20 +721,42 @@ async function buildBed(options: BedOptions): Promise<CompileBed> {
       contractDoc = signTypedRuntime(contractDoc);
       profileDoc.workbook.template = templateDocument(BASE_PROFILE.workbook, BASE_PROFILE.runtime.minimum_version, contractDoc.original.contract_sha256, undefined, STORY_TEMPLATE_LAST_ROW);
     }
+    if (options.mixedVersionProbes) {
+      profileDoc.device_count = devices.filter(device => device.type === 'load-balancer').length;
+      const dutEntry = contractDoc.entries.find(row => row.e === 'widget-seat' && row.f === 'configure')!;
+      contractDoc.objects.push({ name: 'widget-peer-seat', status: 'enabled' });
+      contractDoc.entries.push({ ...structuredClone(dutEntry), e: 'widget-peer-seat' });
+      profileDoc.seats.push({ ...profileDoc.seats[0]!, object: 'widget-peer-seat', device: 'dut1', ordinal: 1 });
+      profileDoc.allowed.push({ object: 'widget-peer-seat', method: 'configure', parameters: { line: 'device_cli' }, reviewed: true });
+      const hostEntry = contractDoc.entries.find(row => row.e === 'widget-host' && row.f === 'shell')!;
+      for (const device of devices.filter(row => row.type !== 'load-balancer' && row.type !== 'console' && row.name !== 'client0')) {
+        const object = 'widget-host-' + device.name;
+        contractDoc.objects.push({ name: object, status: 'enabled' });
+        contractDoc.entries.push({ ...structuredClone(hostEntry), e: object });
+        profileDoc.hosts.push({ object, method: 'shell', device: device.name });
+        profileDoc.allowed.push({ object, method: 'shell', parameters: { command: 'host_shell' }, reviewed: true });
+      }
+      contractDoc = signTypedRuntime(contractDoc);
+      profileDoc.workbook.template = templateDocument(BASE_PROFILE.workbook, BASE_PROFILE.runtime.minimum_version, contractDoc.original.contract_sha256, undefined, STORY_TEMPLATE_LAST_ROW);
+    }
     delete (contractDoc.effects.effect_0 as { commands?: unknown }).commands;
     contractDoc.effects.effect_0.command_scope = ['/commands/widget', '/commands/no/widget', '/commands/relay', '/commands/no/relay', ...(options.legacyPartitionMethods ? ['/commands/show'] : [])];
     contractDoc.roles.bed_address = { source: BASE_CONTRACT.effects.effect_0.source, bed_member: true } as never;
     contractDoc.effects.effect_0.roles.push('bed_address');
     contractDoc.effects.effect_0.command_roles = [1, 3].map((index) => ({ signature: identities[index].signature, position: 0, role: 'bed_address' })) as never;
     contractDoc.contract_sha256 = runtimeDigest(contractDoc);
-    for (const [id, value] of [['runner-contract', contractDoc], ['runtime-profile', profileDoc], ['bed-topology', MANIFEST_DOC]] as const) await hub.hub.docs.put(admin.principal, id, bytes(value), { fileName: id + '.json' });
+    for (const [id, value] of [['runner-contract', contractDoc], ['runtime-profile', profileDoc], ['bed-topology', manifest]] as const) await hub.hub.docs.put(admin.principal, id, bytes(value), { fileName: id + '.json' });
 
     const member = await world.person('synthetic-member-a');
     const other = await world.person('synthetic-member-b');
     for (const person of [member, other]) for (const pack of ['test-bed', 'recompose', 'case-compile', 'source-read']) await hub.assignPack(person.principal, pack);
 
     // The gateway: the loopback executor the Hub dispatches to.
-    const gateway = playGateway();
+    const gateway = playGateway(manifest, profileDoc.device_count);
+    if (options.mixedVersionProbes) {
+      // Every probed helper answers, but its echo has no product build.
+      gateway.behaviour.versionBySeat = Object.fromEntries(devices.flatMap((device, index) => device.type === 'load-balancer' || device.type === 'console' ? [] : [[index, null]]));
+    }
     const listenAsGateway = () => startEndpoint([...definition('x').allowed_tools, 'inspect_seat'], (name, args, response) => gateway.handle(name, args, response));
     endpoint = await listenAsGateway();
     const certification = await hub.records.artifacts.ingest({
@@ -724,25 +771,26 @@ async function buildBed(options: BedOptions): Promise<CompileBed> {
     const described = {
       ...raw,
       target: BED,
-      manifest_sha256: sha256Hex(bytes(MANIFEST_DOC)),
-      resources: MANIFEST_DOC.beds[0].devices.map((device) => 'bed/' + BED + '/' + device.name),
+      manifest_sha256: sha256Hex(bytes(manifest)),
+      resources: devices.map((device) => 'bed/' + BED + '/' + device.name),
       precheck_context: { product: product.line },
       allowed_tools: [...raw.allowed_tools, 'inspect_seat'],
       refused_tools: ['synthetic_admin_reset'],
-      conditions: raw.conditions.map((condition) => (condition.pointer === '/seats' ? { ...condition, at_least: PROFILE_DOC.device_count } : condition)),
+      conditions: raw.conditions.map((condition) => (condition.pointer === '/seats' ? { ...condition, at_least: profileDoc.device_count } : condition)),
       probes: {
         devices: '/beds/0/devices',
         command_pattern: '^inspect (?:version|interfaces|peers)' + '$',
         call: { tool: 'inspect_seat', arguments: { seat: { $value: 'seat_index' }, command: { $value: 'command' }, ticket: { $value: 'lease_id' } } },
         output: '/output',
-        seats: MANIFEST_DOC.beds[0].devices.map((device, index) => ({
+        ...(options.mixedVersionProbes ? { dispatch_targets: { type_field: '/type', types: ['load-balancer'] } } : {}),
+        seats: devices.flatMap((device, index) => options.mixedVersionProbes && device.type !== 'load-balancer' ? [] : [{
           seat: device.name,
           index,
           manifest: { device: '/beds/0/devices/' + index, addresses: '/interfaces', address: '' },
           version: { command: 'inspect version', pattern: '^version: (?<value>.+)' + '$' },
           interfaces: { command: 'inspect interfaces', pattern: '^address: (?<value>.+)' + '$' },
           residue: [{ command: 'inspect peers', closing: 'DEMO#', header_patterns: ['peers:', 'name\\s+address'] }],
-        })),
+        }]),
       },
       result: {
         ...raw.result,
@@ -763,6 +811,24 @@ async function buildBed(options: BedOptions): Promise<CompileBed> {
     const configured = withDocuments.success ? withDocuments.data : ExecutorDefinition.parse(described);
     const registered = await addSyntheticExecutor(hub.records, hub.hub.dispatch!.registry, admin.principal, configured, 'synthetic-dispatch-key');
     for (const person of [member, other]) await hub.records.authorizations.assignResource(admin.principal, registered.id, person.user.id);
+    if (options.mixedVersionProbes) {
+      // A different executor registers the helpers' read probes. It is not the
+      // case-compile executor, and the passive console has no command seat at all.
+      const helpers = devices.flatMap((device, index) => device.type === 'load-balancer' || device.type === 'console' ? [] : [{
+        seat: device.name,
+        index,
+        manifest: { device: '/beds/0/devices/' + index, addresses: '/interfaces', address: '' },
+        version: { command: 'inspect version', pattern: '^version: (?<value>.+)' + '$' },
+        interfaces: { command: 'inspect interfaces', pattern: '^address: (?<value>.+)' + '$' },
+      }]);
+      const reader = await addSyntheticExecutor(hub.records, hub.hub.dispatch!.registry, admin.principal, {
+        ...described,
+        resources: helpers.map(seat => 'bed/' + BED + '/' + seat.seat),
+        probes: { ...described.probes, dispatch_targets: { type_field: '/type', types: ['router', 'client', 'server'] }, seats: helpers },
+        proof: raw.proof,
+      }, 'synthetic-helper-probe-key');
+      for (const person of [member, other]) await hub.records.authorizations.assignResource(admin.principal, reader.id, person.user.id);
+    }
 
     const connected = new Map<string, McpClient>();
     const sessionKey = (as: TestUser, session?: string): string => as.user.id + '/' + (session ?? '');
@@ -832,10 +898,10 @@ async function buildBed(options: BedOptions): Promise<CompileBed> {
         connected.delete(key);
       },
       async search(as = member) {
-        return (await clientOf(as)).call('start_run', { pack: 'test-bed', inputs: { inventory }, parameters: { action: 'search', need: FULL_BED } });
+        return (await clientOf(as)).call('start_run', { pack: 'test-bed', inputs: { inventory }, parameters: { action: 'search', need } });
       },
       async book(as = member) {
-        const answer = await (await clientOf(as)).call('start_run', { pack: 'test-bed', inputs: { inventory }, parameters: { action: 'acquire', bed: BED, need: FULL_BED } });
+        const answer = await (await clientOf(as)).call('start_run', { pack: 'test-bed', inputs: { inventory }, parameters: { action: 'acquire', bed: BED, need } });
         return { answer, run: answer.out.run?.run ?? '' };
       },
       async release(booking, as = member) {

@@ -6,10 +6,11 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { envelopeOf, givenBookingOf, hubRunReader, main, NotReady, OpenWait, settledBooking, startRunWaiting, versionBeingRead, type CallTool, type ReadRun, type ToolAnswer, type WaitOptions } from './open-compile.ts';
+import { currentTargetBuilds, envelopeOf, givenBookingOf, hubRunReader, main, NotReady, OpenWait, settledBooking, startRunWaiting, versionBeingRead, type CallTool, type ReadRun, type ToolAnswer, type WaitOptions } from './open-compile.ts';
 import { BED_DOCS, OTHER_BED_DOCS, bookingRow, compileMindmap, compileProjection } from '../testing/tool-projection.ts';
 import { makeSkills } from '../testing/tool-skills.ts';
 import { SCOPED_REOPEN } from '../testing/scoped-reopen.ts';
+import { MANIFEST_DOC } from '../functions/test-support.ts';
 
 const BOOKING = 'run_01bookingbookingbooking0', BOOKING_B = 'run_01bookingbookingbooking1', RECOMPOSE = 'run_01recomposerecompose00', PLAN = 'run_01planplanplanplanplan00';
 const said = (envelope: Record<string, unknown>, failed = false): ToolAnswer => ({ failed, text: `合成答复\n供模型引用\n${JSON.stringify(envelope)}`, envelope });
@@ -86,6 +87,45 @@ test('the machine part of a tool answer is the JSON after the marker', () => {
   // A kept file that may not be an answer at all is read only under the heading, and what follows the object is not part of it.
   assert.equal(envelopeOf('{"call_result":"error"}', { marked: true }), null);
   assert.deepEqual(envelopeOf('文字\n供模型引用\n{"a":{"b":1}}\n合成尾部', { marked: true }), { a: { b: 1 } });
+});
+
+test('the current build of a typed booking requires each device under test, even when auxiliary version fields are absent', () => {
+  const bed = MANIFEST_DOC.beds[0]!, manifest = { ...MANIFEST_DOC, beds: [bed, { ...bed, name: 'bed-b' }] };
+  const inventory = '3'.repeat(64), document = BED_DOCS.inventory;
+  const held = bed.devices.map(device => ({ mine: true, run: BOOKING, key: `bed/bed-a/${device.name}`, until: null }));
+  const booking = { run: BOOKING, pack: 'test-bed@1.0.0', groups: [{ action: 'acquire', bed: 'bed-a', inventory, manifest }], sources: [{ slot: 'inventory', external: document, reference: 'src:' + inventory }], leases: [{ keys: held.map(row => row.key), lease: 'lease_synthetic', until: null }] };
+  const envelope = { booking_documents: [bookingRow()], context: { leases: [{ prefix: 'bed/', held }] } };
+  const readings = [
+    { label: 'bed-a/dut0', build: 'Build_A', base: null },
+    { label: 'bed-a/dut1', build: 'Build_A', base: null },
+    { label: 'bed-a/client0', build: null, base: null },
+    { label: 'bed-a/router0', build: null, base: null },
+    { label: 'bed-a/server0', build: null, base: null },
+  ];
+  const reply = (now = readings, changed: boolean | null = null) => ({ schema: 'run-inputs@1', run: BOOKING, devices: { sealed: 'Build_A', now, changed } });
+  const builds = currentTargetBuilds(BOOKING, envelope, reply(), booking);
+  assert.deepEqual(builds, [{ label: 'bed-a/dut0', build: 'Build_A' }, { label: 'bed-a/dut1', build: 'Build_A' }]);
+  assert.equal(currentTargetBuilds(BOOKING, envelope, reply(readings.slice(1)), booking), null, 'missing target');
+  assert.equal(currentTargetBuilds(BOOKING, envelope, reply([{ ...readings[0]!, build: null }, ...readings.slice(1)]), booking), null, 'unread target');
+  assert.equal(currentTargetBuilds(BOOKING, envelope, reply([...readings, readings[0]!]), booking), null, 'ambiguous target');
+  assert.equal(currentTargetBuilds(BOOKING, envelope, reply([{ ...readings[0]!, label: 'bed-b/dut0' }, ...readings.slice(1)]), booking), null, 'another bed');
+  assert.equal(currentTargetBuilds(BOOKING, { ...envelope, context: { leases: [{ prefix: 'bed/', held: held.slice(1) }] } }, reply(), booking), null, 'lost target lease');
+  assert.equal(currentTargetBuilds(BOOKING, envelope, reply(), { ...booking, leases: [{ ...booking.leases[0]!, keys: held.slice(1).map(row => row.key) }] }), null, 'target absent from acquisition');
+  assert.equal(currentTargetBuilds(BOOKING, envelope, reply(), { ...booking, sources: [{ ...booking.sources[0]!, reference: 'src:' + 'a'.repeat(64) }] }), null, 'unbound manifest');
+  const onlyOne = reply(readings.slice(0, 1), false);
+  for (const conflict of [
+    { ...booking, sources: [{ ...booking.sources[0]!, reference: 'src:' + 'a'.repeat(64) }] },
+    { ...booking, groups: [{ ...booking.groups[0], action: 'facts' }] },
+    { ...booking, groups: [{ ...booking.groups[0], manifest: { ...manifest, beds: [] } }] },
+    { ...booking, groups: [...booking.groups, ...booking.groups] },
+  ]) assert.equal(currentTargetBuilds(BOOKING, envelope, onlyOne, conflict), null, 'a binding conflict cannot select legacy readings');
+  assert.equal(currentTargetBuilds(BOOKING, envelope, reply(readings.slice(0, 2)), booking), null, 'unknown comparison without an auxiliary reading');
+  assert.equal(currentTargetBuilds(BOOKING, envelope, reply(), null), null, 'unknown role');
+  const unclear = reply(); Object.assign(unclear.devices, { reason: 'synthetic missing read' });
+  assert.equal(currentTargetBuilds(BOOKING, envelope, unclear, booking), null);
+  assert.deepEqual(currentTargetBuilds(BOOKING, envelope, reply([{ ...readings[0]!, build: 'Different_Build' }, ...readings.slice(1)]), booking)?.map(row => row.build), ['Different_Build', 'Build_A'], 'a different target version reaches the build comparison');
+  assert.deepEqual(currentTargetBuilds(BOOKING, envelope, reply(readings.slice(0, 2), false), null), builds, 'the legacy complete-reading path remains available');
+  assert.equal(currentTargetBuilds(BOOKING, envelope, reply(readings.slice(0, 2), false), { ...booking, run: BOOKING_B }), null, 'another booking cannot qualify for the legacy path');
 });
 
 // Decision 262 (2026-12-18): a compile asks Plumb for nothing before it opens, as it asks Jev for nothing. The cases that pinned the reading of Plumb's status answer (a service

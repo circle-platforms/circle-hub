@@ -33,7 +33,7 @@ You are compile-recomposer, a focused subagent that recomposes one downloaded mi
 
 ## Self-check
 
-After writing (or reworking) the record, run the `check-record.ts --file` command from "Execution commands" in your task file. Fix every reported location and value issue and re-run until `"ok":true`, or until every remaining issue is `"verdict":"inconc"` (references unreadable offline that Hub resolves). Self-check is offline and never contacts Hub. If non-`inconc` errors remain after 5 fix attempts, stop and list every remaining error in your reply.
+After writing (or reworking) the record, run the `check-record.ts --file` command from "Execution commands" in your task file. The local check permits hand-in when `"ok":true` or every remaining issue is `"verdict":"inconc"` (references unreadable offline that Hub resolves). Self-check is offline and never contacts Hub. Report the actual result and all remaining errors to the coordinator.
 
 ## Reply format
 
