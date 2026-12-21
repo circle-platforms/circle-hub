@@ -28,7 +28,8 @@ import { readBriefCommands } from './authoring-brief.ts';
 import { writeTaskBrief } from './task-brief.ts';
 import { downloadedTree, frozenConfig, loadRunObjects, recoverPriorRejectionCalls, runCheckPlan } from './check-plan.ts';
 import { formatUnmatchedClaim, unmatchedClaimDetail, type UnmatchedClaimDetail } from '../functions/managed-sessions.ts';
-import { readLateFile, recompositionRecordOf } from '../functions/late.ts';
+import { readLateFile, recompositionRecordOf, overlayOf } from '../functions/late.ts';
+import { recordSha256 } from '../functions/recomposition.ts';
 import { resolveCwdRoots, resolveInsideCwd } from './workspace-path.ts';
 import { envelopeOf, givenBookingOf, hubTools, NotReady, openCompileToFile, openedBooking, releaseBooking, plumbProblems, type GivenBooking, type Settled } from './open-compile.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
@@ -60,7 +61,7 @@ export interface CaseState {
   /** The checked bytes of a recomposer that has ended, kept until the records of its batch are handed in together (`next --defer yes`, then one `next` without it). */
   deferred_record?: { sha256: string; local?: string };
   /** The checked bytes and response files of the particular hand-in that may have reached the Hub. */
-  hand_in?: { run: string; directory: string; sha256: string; answers_before: string[] };
+  hand_in?: { run: string; directory: string; sha256: string; answers_before: string[]; later_hand_in?: boolean; late_checked?: boolean };
   decision?: string;
   run_index?: string;
   carry?: string;
@@ -168,8 +169,8 @@ function defaultRunner(skillsRoot: string): RunTool {
       }
       if (tool === 'refresh-late.ts') {
         const item = val('--item'), index = val('--index'), from = val('--from');
-        await refreshLateDir({ origin: parseHubOrigin(val('--hub')!), bearer: lines[0] ?? '', run: val('--run')!, dir: val('--dir')!, ...(from ? { from } : {}), ...(item ? { items: [item] } : {}), ...(index ? { indices: [index] } : {}) });
-        return { code: 0, stdout: '{}\n', stderr: '' };
+        const refreshed = await refreshLateDir({ origin: parseHubOrigin(val('--hub')!), bearer: lines[0] ?? '', run: val('--run')!, dir: val('--dir')!, ...(from ? { from } : {}), ...(item ? { items: [item] } : {}), ...(index ? { indices: [index] } : {}) });
+        return { code: 0, stdout: JSON.stringify(refreshed) + '\n', stderr: '' };
       }
       if (tool === 'open-batch.ts') return { code: 0, stdout: JSON.stringify(await openBatchRunsToFile({ hub: val('--hub')!, bearer: lines[0] ?? '', openFile: val('--open')!, batch: Number(val('--batch')) })) + '\n', stderr: '' };
       if (tool === 'fidelity-brief.ts') return { code: 0, stdout: JSON.stringify(await buildFidelityBriefs({ run: val('--run')!, plans: val('--plans')!, out: val('--out')! })) + '\n', stderr: '' };
@@ -659,6 +660,11 @@ async function submitCases(state: PipelineState, cases: ReadonlyMap<CaseState, B
   const own = batchRunsOf(state, first);
   if (handInBatch(first) > 1 && own === null) throw new Error(`batch ${handInBatch(first)} has no runs of its own yet (open-batch.ts opens them before a case of the batch is handed in)`);
   const base = submitDir(state, first), run = own?.recompose_run ?? state.recompose_run, together = (row: CaseState) => handInBatch(row) === handInBatch(first);
+  // A receipt that arrived before this submission can safely be carried with its admitted bytes.
+  await promoteAccepted(state, g, cases);
+  for (const row of state.cases) {
+    if (!cases.has(row) && together(row) && row.stage === 'stopped' && row.hand_in) row.hand_in.later_hand_in = true;
+  }
   let dir = base;
   if (state.cases.some(row => !cases.has(row) && together(row) && row.stage === 'stopped' && !recordAccepted(row))) {
     let n = 1;
@@ -676,22 +682,67 @@ async function submitCases(state: PipelineState, cases: ReadonlyMap<CaseState, B
   }
   for (const [c, bytes] of cases) {
     await writeFile(join(dir, `${c.recompose.index}.json`), bytes, { flag: 'wx', mode: 0o600 });
-    c.hand_in = { run, directory: dir, sha256: digestOf(bytes), answers_before: answersBefore };
+    c.hand_in = { run, directory: dir, sha256: digestOf(bytes), answers_before: answersBefore, later_hand_in: false };
   }
   // Persist the hand-in only once its exact input bytes are stored and before the tool is called.
   await g.save?.();
   return g.run('recompose', 'submit-records.ts', ['--hub', g.hub, '--run', run, '--model', state.model, '--records', dir, '--partial', 'yes'], `${g.token}\n`);
 }
 
-async function promoteAccepted(state: PipelineState): Promise<void> {
+function refreshCase(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'> & Partial<Gates>): Promise<ToolRun> {
+  const own = batchRunsOf(state, c);
+  return g.run('case-compile', 'refresh-late.ts', ['--hub', g.hub!, '--run', state.plan_run, '--dir', state.plan_dir, ...(own ? ['--from', own.late_run] : []), '--item', c.plan.item, '--index', runIndex(c)], `${g.token}\n`);
+}
+
+/** A later submission may have omitted this item. Historical acceptance alone cannot establish its current late input. */
+async function verifyRecoveredBinding(state: PipelineState, c: CaseState, answer: Record<string, unknown>, g: Gates): Promise<string | null> {
+  const handIn = c.hand_in!, receipt = answer.record;
+  if (typeof receipt !== 'string' || !/^rec:[a-f0-9]{64}$/.test(receipt)) return '已保存回执没有受理结果引用';
+  if (!g.hub || !g.token) return '无法读取当前晚绑定';
+  // Do not allow a cached brief to stand in for a fresh binding; preserve its old bytes.
+  const brief = join(state.plan_dir, 'briefs', `${runIndex(c)}.md`);
+  const record = join(state.plan_dir, 'records', `${runIndex(c)}.json`);
+  for (const file of [brief, record]) if (existsSync(file)) await rename(file, `${file}.before-late-check-${Date.now()}`);
+  const refreshed = await refreshCase(state, c, g);
+  if (refreshed.code !== 0) return words(refreshed);
+  let current: unknown;
+  try { current = JSON.parse(refreshed.stdout); } catch { return '晚绑定导出没有机器可读部分'; }
+  const late = readLateFile(state.plan_dir, state.plan_run);
+  if (!isRecord(current) || current.run !== state.plan_run || typeof current.resolved_at !== 'string' || current.resolved_at !== late?.resolved_at) return '没有取得本次晚绑定导出';
+  const proof = overlayOf(late, c.plan.item)?.recomposition;
+  if (!isRecord(proof) || proof.run !== handIn.run || proof.receipt !== receipt ||
+    !late?.late.inputs.some(row => row.slot === 'recomposition_result' && row.run === handIn.run && row.reference === receipt) ||
+    !isRecord(proof.record) || !isRecord(proof.record.test_case_identifier) || proof.record.test_case_identifier.id !== c.autoid ||
+    proof.record_sha256 !== recordSha256(proof.record)) return '当前晚绑定没有这条已受理的重组记录';
+  // The freshly generated brief must exist and hold the same record that the live binding exposes.
+  const generated = await readJson(record).catch(() => null);
+  if (!existsSync(brief) || !isRecord(generated) || generated.record_sha256 !== proof.record_sha256 ||
+    generated.receipt !== receipt || !isRecord(generated.record) || recordSha256(generated.record) !== proof.record_sha256)
+    return '没有生成与当前晚绑定一致的编写简报';
+  return null;
+}
+
+async function promoteAccepted(state: PipelineState, g: Gates, sending?: ReadonlyMap<CaseState, Buffer>): Promise<void> {
   for (const c of state.cases) {
-    if (c.stage !== 'stopped' || recordAccepted(c) || !c.hand_in) continue;
+    if (sending?.has(c) || c.stage !== 'stopped' || recordAccepted(c) || !c.hand_in) continue;
     const handIn = c.hand_in;
-    if (!(await submittedRecord(state, c))) continue;
+    if (handIn.late_checked || !(await submittedRecord(state, c))) continue;
     for (const name of (await answerNames(handIn.directory)).filter(name => !handIn.answers_before.includes(name)).reverse()) {
       const answer = await readReceipt(join(handIn.directory, name));
-      if (!responseMatchesRun(answer, handIn.run) || !recordStatus(answer, c.recompose.item).satisfied) continue;
-      await acceptRecomposition(state, c);
+      if (!answer || !responseMatchesRun(answer, handIn.run) || !recordStatus(answer, c.recompose.item).satisfied) continue;
+      if (handIn.later_hand_in !== false) {
+        // A saved state without this field also cannot prove that no later submission occurred.
+        handIn.late_checked = true;
+        await g.save?.();
+        let problem: string | null;
+        try { problem = await verifyRecoveredBinding(state, c, answer, g); }
+        catch (error) { problem = error instanceof Error ? error.message : String(error); }
+        if (problem !== null) {
+          stopRecomposition(c, `Hub 曾受理这条用例的重组记录，当前晚绑定未核实：${problem}`);
+          break;
+        }
+      }
+      if (!(await acceptRecomposition(state, c))) stopRecomposition(c, 'Hub 已返回受理，但本次送交记录的原稿无法核实');
       break;
     }
   }
@@ -830,8 +881,7 @@ async function toWriter(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'
   if (!existsSync(join(state.plan_dir, 'briefs', `${runIndex(c)}.md`))) {
     c.stage = 'accepted';
     if (!g.hub || !g.token) return null;
-    const own = batchRunsOf(state, c);
-    const refreshed = await g.run('case-compile', 'refresh-late.ts', ['--hub', g.hub, '--run', state.plan_run, '--dir', state.plan_dir, ...(own ? ['--from', own.late_run] : []), '--item', c.plan.item, '--index', runIndex(c)], `${g.token}\n`);
+    const refreshed = await refreshCase(state, c, g);
     if (refreshed.code !== 0 || !existsSync(join(state.plan_dir, 'briefs', `${runIndex(c)}.md`))) { stop(c, `重组已被 Hub 受理，但脚本编写运行刷新不到这一条：${words(refreshed) || '没有写出编写简报'}`); return null; }
   }
   return dispatchWrite(state, c, g);
@@ -1161,7 +1211,7 @@ export async function next(state: PipelineState, finished: string, g: Gates, def
   if (defer) return summary(state, actions);
   if (grouped) await flushRecomposed(state, g, actions);
   await finishWaiting(state, g, actions);
-  await promoteAccepted(state);
+  await promoteAccepted(state, g);
   await fill(state, g, actions);
   return summary(state, actions);
 }
@@ -1173,7 +1223,7 @@ export async function resume(state: PipelineState, g: Gates): Promise<Step> {
   // Checked recompositions kept before a hand-in can still go to the Hub. No failed agent is recreated here.
   await flushRecomposed(state, g, fresh);
   await finishWaiting(state, g, fresh);
-  await promoteAccepted(state);
+  await promoteAccepted(state, g);
   await fill(state, g, fresh);
   const running = state.cases.filter(c => RUNNING.includes(c.stage) && !c.pending && !auditWaits(c));
   const lost = running.filter(c => c.action?.label !== labelOf(c));
