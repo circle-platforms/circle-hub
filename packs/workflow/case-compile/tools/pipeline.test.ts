@@ -9,7 +9,6 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { main as openCompile } from './open-compile.ts';
 import { makeSkills } from '../testing/tool-skills.ts';
-import { draftPlan, draftRun } from '../testing/flow-bench.ts';
 import { BED_DOCS, OTHER_BED_DOCS, bookingRow, compileProjection } from '../testing/tool-projection.ts';
 import { expandText } from '../functions/length-literals.ts';
 import { ATTRIBUTION } from '../functions/generated/vocabulary.ts';
@@ -19,7 +18,7 @@ import { buildCaseIdSet, extractCaseDeviceEvidence, parsePriorPlanSnapshot } fro
 import { authoringBrief, policyOf, type BriefKnowledge, type BriefNode } from '../functions/authoring-brief.ts';
 import { writeBriefCommands } from './authoring-brief.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
-import { collect, initState, main, next, onlyMissingSession, pruneStrayPlanFiles, recordNote, recordStatus, renew, reopen, resume, resumeJudge, stopCase, rework, setAside, siblingReference, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
+import { collect, initState, main, next, onlyMissingSession, pruneStrayPlanFiles, recordNote, recordStatus, renew, reopen, resume, resumeJudge, rework, setAside, siblingReference, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
 
 // Owner, 2026-12-21: Circle runs agent retries. The former pack-controlled reassignment, attempt-budget,
 // automatic stopped-case retry and repeated judge-tool tests were removed. The compile stories exercise the failure paths.
@@ -345,6 +344,17 @@ test('an unconfirmed recomposition hand-in stops without repeating it and recogn
   assert.match(c.stopped!, /Hub 尚未确认收到这一条的重组记录：暂时不可用/);
   down = false;
   assert.equal((await resume(state, gates(t.run))).actions.length, 0);
+  assert.equal(t.calls.filter(c => c.tool === 'recompose/submit-records.ts').length, 1);
+  // An older pack saved a deferred record and its pending reason after the failed hand-in.
+  c.stage = 'recomposing';
+  c.pending = 'Hub 暂时收不到这一条的重组记录：合成服务不可用';
+  c.deferred_record = { sha256: createHash('sha256').update('{}').digest('hex') };
+  await mkdir(join('records-submit', 'deferred'), { recursive: true });
+  const frozen = join('records-submit', 'deferred', '00.json');
+  await writeFile(frozen, '{}');
+  assert.equal((await resume(state, gates(t.run))).actions.length, 0);
+  assert.equal(c.stage, 'stopped');
+  assert.equal(readFileSync(frozen, 'utf8'), '{}');
   assert.equal(t.calls.filter(c => c.tool === 'recompose/submit-records.ts').length, 1);
   await writeFile(join('records', 'answer-5-1.txt'), accepted('n/r00').stdout);
   const back = await resume(state, gates(t.run));

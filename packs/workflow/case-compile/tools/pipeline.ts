@@ -610,7 +610,7 @@ async function keepAccepted(state: PipelineState, c: CaseState): Promise<void> {
   await copyFile(judged, kept);
 }
 const recordAccepted = (c: CaseState) => c.record_accepted ?? (c.stage === 'accepted' || c.stage === 'writing' || c.stage === 'ready' || (c.stage === 'stopped' && c.attempts.write > 0));
-const receiptMissing = (c: CaseState) => c.stage === 'stopped' && !recordAccepted(c) && /Hub 的答复里没有机器可读部分|submit-records 没有交上去|Hub 尚未确认收到这一条的重组记录/.test(c.stopped ?? '');
+const receiptMissing = (c: CaseState) => c.stage === 'stopped' && !recordAccepted(c) && /Hub 的答复里没有机器可读部分|submit-records 没有交上去|Hub 尚未确认收到这一条的重组记录|Hub 暂时收不到这一条的重组记录/.test(c.stopped ?? '');
 
 /** Opens the runs of the case's batch when the batch has runs of its own and they are not open yet; the tool's failure, or null. */
 async function openBatchOf(state: PipelineState, c: CaseState, g: Gates): Promise<ToolRun | null> {
@@ -762,6 +762,9 @@ async function flushRecomposed(state: PipelineState, g: Gates, actions: Action[]
   const batches = new Map<number, Map<CaseState, Buffer>>();
   for (const c of state.cases) {
     if (c.stage !== 'recomposing' || !c.deferred_record) continue;
+    // Earlier versions kept both fields after a failed hand-in. The frozen record stays available,
+    // but pending is evidence that the call already happened.
+    if (c.pending) { delete c.deferred_record; stopRecomposition(c, c.pending); continue; }
     const file = deferredFile(state, c), bytes = await readSubmittedFileBytes(file, 'file').catch(() => null);
     if (bytes && digestOf(bytes) === c.deferred_record.sha256) {
       if (!batches.has(handInBatch(c))) batches.set(handInBatch(c), new Map());
@@ -817,7 +820,10 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
     c.carry = forWriter.slice(0, NOTE_CHARS);
     return null;
   };
-  if (!existsSync(plan)) return finished ? rejected(`没有写出 ${plan}`, `Did not write ${plan}`) : null;
+  let bytes: Buffer | null;
+  try { bytes = await writerBytes(writerFile(c)); }
+  catch (error) { return rejected(error instanceof Error ? error.message : String(error)); }
+  if (!bytes) return finished ? rejected(`没有写出 ${plan}`, `Did not write ${plan}`) : null;
   // Remove stray sibling *.json scratch files before directory-scanning gates (cmd-verify-plumb.ts --plans).
   await pruneStrayPlanFiles(plans, `${c.plan.index}.json`);
   const checked = await g.run('case-compile', 'check-plan.ts', ['--file', plan, '--run', state.plan_dir]);
@@ -838,8 +844,6 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
     const hit = findRepeatedDeviceRejection(lowered && lowered.ok ? lowered.value : rawPlan, await rejectionsWithCalls(c));
     if (hit) { const levels = await treeLevels(state.plan_dir, hit.normalized_command); return rejected(repeatedRejectionReason(hit, levels), repeatedRejectionNote(hit, levels)); }
   }
-  const bytes = await writerBytes(plan);
-  if (!bytes) return rejected(`没有写出 ${plan}`, `Did not write ${plan}`);
   return checkJudgment(state, c, g, 'commands', digestOf(bytes));
 }
 
