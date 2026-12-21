@@ -2,10 +2,11 @@
 import T from '../tables/recompose-format.json' with { type: 'json' };
 import { canonicalJson } from './canonical-json.ts';
 import { authorityOf, reviewedAtom, acceptedPair, object } from './recompose-evidence.ts';
-import { compileGrammar, commandIdentity, commandTokens, parseCommandState, type CommandDefinition, type CommandGrammar } from './generated/skills/command-tools/command-check/grammar.ts';
+import { compileGrammar, commandIdentity, commandTokens, parseCommandState, type CommandDefinition, type CommandGrammar, type CommandGrammarOptions, type CommandLexer } from './generated/skills/command-tools/command-check/grammar.ts';
 import type { AuthorAtom } from './generated/skills/mindmap-format/case-structure/index.ts';
 import SHAPE from '../tables/recompose-record.schema.json' with { type: 'json' };
-import { citesContext } from './execution-context.ts';
+import { citesContext, unnamedSegment, validContext, validParts } from './execution-context.ts';
+import { readCommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
 import { schema } from './schema.ts';
 import CODES from '../tables/recompose-codes.json' with { type: 'json' };
 const text = (v: any) => typeof v === 'string' && v.length > 0;
@@ -216,12 +217,13 @@ function diagnoseSignatureMismatch(
     };
 }
 const RECORD_FIX = '由模型改正重组记录后重新提交';
-function diagnoseAdaptedCommand(grammar: CommandGrammar, entriesCount: number, catalogComplete: boolean, atomId: string, cmdIdx: number, line: string): AdaptedCommandDiagnosis {
+function diagnoseAdaptedCommand(grammar: CommandGrammar, entriesCount: number, catalogComplete: boolean, atomId: string, cmdIdx: number, line: string, options?: CommandGrammarOptions): AdaptedCommandDiagnosis {
     if (entriesCount === 0)
         return { kind: 'unknown', missing: '改写后的命令没有锁定目录的完整语法身份', owner: '产品包作者' };
-    const tokens = commandTokens(line);
+    const tokens = commandTokens(line, options?.lexer);
+    const state = parseCommandState(grammar, line, options);
     if (!tokens?.length)
-        return { kind: 'syntax', reasonKind: 'lexical_error', matchedPath: null, failedTokenIndex: 0, failedToken: line, why: `改写 ${atomId} 的第 ${cmdIdx + 1} 条命令“${line}”词法不完整或含非法字符（词元 #0：“${line}”）` };
+        return { kind: 'syntax', reasonKind: 'lexical_error', matchedPath: null, failedTokenIndex: 0, failedToken: line, why: `改写 ${atomId} 的第 ${cmdIdx + 1} 条命令“${line}”${state.lexer_refusal ? '：' + state.lexer_refusal : `词法不完整或含非法字符（词元 #0：“${line}”）`}` };
     let node = grammar.root, matchedPath: string | null = null, matchedNode: typeof node | null = null, matchedWordCount = 0, walkAt = 0;
     while (walkAt < tokens.length && !tokens[walkAt].quoted) {
         const next = node.children.get(tokens[walkAt].value);
@@ -238,7 +240,8 @@ function diagnoseAdaptedCommand(grammar: CommandGrammar, entriesCount: number, c
     const placeholder = templatePlaceholderToken(tokens);
     if (placeholder)
         return { kind: 'syntax', reasonKind: 'template_placeholder', matchedPath, placeholder: placeholder.raw, failedTokenIndex: placeholder.index, failedToken: placeholder.raw, why: `改写 ${atomId} 的第 ${cmdIdx + 1} 条命令“${line}”含未替换占位符 ${placeholder.raw}${matchedPath ? `（已匹配命令前缀 ${matchedPath}）` : ''}` };
-    const state = parseCommandState(grammar, line);
+    if (state.lexer_refusal)
+        return { kind: 'syntax', reasonKind: 'lexical_error', matchedPath, why: `改写 ${atomId} 的第 ${cmdIdx + 1} 条命令“${line}”：${state.lexer_refusal}` };
     if (state.status === 'parameters_unchecked')
         return { kind: 'unknown', missing: state.missing ?? '改写后的命令没有锁定目录的完整语法身份', owner: '产品包作者' };
     if (state.status === 'not_command') {
@@ -252,6 +255,45 @@ function diagnoseAdaptedCommand(grammar: CommandGrammar, entriesCount: number, c
     }
     return { kind: 'ok' };
 }
+// The author declaration wins. A model's context only contributes when its path
+// quote and atom binding have the same evidence required by the record check.
+function segmentScopeOf(fields: any, record: any, atomId: string): boolean | undefined {
+    let contexts: Array<{ segment: unknown }>;
+    if (fields.execution_context !== undefined) {
+        const declared = fields.execution_context;
+        if (validContext(declared)) contexts = [declared];
+        else if (validParts(declared)) contexts = declared.filter(part => part.atom_id === atomId);
+        else return undefined;
+    } else if (record.execution_parts !== undefined) {
+        const parts = record.execution_parts.filter((part: any) => part.atom_id === atomId);
+        if (record.execution_context !== undefined || parts.some((part: any) => part.identity === undefined || !citesContext(fields.path, part)))
+            return undefined;
+        contexts = parts;
+    } else if (record.execution_context !== undefined) {
+        const claim = record.execution_context;
+        if (claim.identity === undefined || !citesContext(fields.path, claim)) return undefined;
+        contexts = [claim];
+    } else return undefined;
+    const scopes = new Set(contexts.map(({ segment }) => segment === null ? false : typeof segment === 'string' || unnamedSegment(segment) ? true : undefined));
+    return scopes.size === 1 ? [...scopes][0] : undefined;
+}
+
+function readScopedCommand(grammar: CommandGrammar, line: string, lexer: CommandLexer | undefined, segmentScope: boolean | undefined) {
+    const read = (options?: CommandGrammarOptions) => ({
+        options,
+        state: parseCommandState(grammar, line, options),
+        identity: commandIdentity(grammar, line, options),
+    });
+    if (!lexer) return read();
+    if (segmentScope !== undefined) return read({ lexer, segmentScope });
+    // An undeclared execution scope is harmless only if both product lexical
+    // scopes give precisely the same command conclusion and typed identity.
+    const global = read({ lexer, segmentScope: false }), segment = read({ lexer, segmentScope: true });
+    return global.state.status === segment.state.status && global.state.path === segment.state.path &&
+        Boolean(global.state.lexer_refusal) === Boolean(segment.state.lexer_refusal) &&
+        canonicalJson(global.identity) === canonicalJson(segment.identity) ? global : undefined;
+}
+
 export function recomposeOut(verdict: string, statement: string, extra: any = {}) { return { verdict, statement, grounds: [], tier: 'blocking', ...extra }; }
 // Validate the flattened views independently of the submitter. A grouped record
 // must carry the strictest prerequisite intact, and every part is checked below.
@@ -516,15 +558,35 @@ export function checkRecomposition(input: any): any[] {
                 bad('bound_to_bed', '重组参数绑定禁止注入 RFC 3849 占位地址，请使用 kind="seat_address" 声明座位与地址族');
         }
     }
-    const raw = s.catalog ?? {}, entries = Array.isArray(raw.entries) ? raw.entries : [], definitions: CommandDefinition[] = entries.filter((e: any) => Array.isArray(e.words) && Array.isArray(e.signatures)).map((e: any) => ({ path: '/commands/' + e.words.map(encodeURIComponent).join('/'), words: e.words, signatures: e.signatures })), grammar = compileGrammar(definitions), identity = (line: string) => commandIdentity(grammar, line);
+    const raw = s.catalog ?? {}, entries = Array.isArray(raw.entries) ? raw.entries : [], definitions: CommandDefinition[] = entries.filter((e: any) => Array.isArray(e.words) && Array.isArray(e.signatures)).map((e: any) => ({ path: '/commands/' + e.words.map(encodeURIComponent).join('/'), words: e.words, signatures: e.signatures })), grammar = compileGrammar(definitions);
+    const policy = readCommandPolicy(ctx.command_policy);
+    const invalidPolicy = ctx.command_policy !== undefined && policy === null;
+    if (invalidPolicy)
+        inconc('冻结运行的 command_policy 不符合产品声明形状', '产品包作者');
+    const readCommand = (line: string, atomId: string) =>
+        readScopedCommand(grammar, line, policy?.lexer, segmentScopeOf(fields, record, atomId));
+    const sourceCommands: Array<{ atom: string; identity: NonNullable<ReturnType<typeof commandIdentity>> }> = [];
     for (const atom of atoms) {
-        const state = parseCommandState(grammar, atom.content);
-        if (state.status === 'parameters_unchecked')
-            inconc(state.missing ?? '作者命令的类型未检查', '命令树维护者');
+        if (invalidPolicy) break;
+        const parsed = readCommand(atom.content, atom.id);
+        if (!parsed) {
+            inconc('作者命令 ' + atom.id + ' 的全局和分区词法结论不同，缺执行范围依据', '重组模型与产品包作者');
+            continue;
+        }
+        if (parsed.state.status === 'parameters_unchecked')
+            inconc(parsed.state.missing ?? '作者命令的类型未检查', '命令树维护者');
+        if (atom.kind !== 'intent') {
+            // Natural-language atoms remain author prose. A command recognized
+            // by the locked grammar may not disappear when it lacks an identity.
+            if (policy?.lexer && !parsed.identity && (parsed.state.status === 'parsed' ||
+                parsed.state.lexer_refusal && parseCommandState(grammar, atom.content).status !== 'not_command'))
+                inconc(parsed.state.lexer_refusal ?? '作者命令 ' + atom.id + ' 缺锁定目录的唯一完整语法身份', '重组模型与产品包作者');
+            if (parsed.identity)
+                sourceCommands.push({ atom: atom.id, identity: parsed.identity });
+        }
     }
     if (raw.complete === false || raw.missing)
         inconc(raw.missing ?? '锁定目录范围未完整', '产品包作者');
-    const sourceCommands = atoms.filter(a => a.kind !== 'intent').flatMap(a => { const id = identity(a.content); return id ? [{ atom: a.id, identity: id }] : []; });
     const adaptedActions = actions.filter(a => a.adaptation !== undefined);
     const actualCommands: any[] = sourceCommands.filter(c => !adaptedActions.some(a => a.atom_id === c.atom));
     const catalogComplete = raw.complete !== false;
@@ -571,7 +633,13 @@ export function checkRecomposition(input: any): any[] {
                     bad('bound_to_bed', `改写 ${action.atom_id} 的第 ${cmdIdx + 1} 条命令禁止填写 RFC 3849 占位地址 ${line}`, cmdPointer);
                     continue;
                 }
-                const diagnosis = diagnoseAdaptedCommand(grammar, definitions.length, catalogComplete, action.atom_id, cmdIdx, line);
+                if (invalidPolicy) continue;
+                const parsed = readCommand(line, action.atom_id);
+                if (!parsed) {
+                    inconc('改写命令的全局和分区词法结论不同，缺执行范围依据', '重组模型与产品包作者', cmdPointer, RECORD_FIX);
+                    continue;
+                }
+                const diagnosis = diagnoseAdaptedCommand(grammar, definitions.length, catalogComplete, action.atom_id, cmdIdx, line, parsed.options);
                 if (diagnosis.kind === 'syntax') {
                     bad('command_syntax', diagnosis.why, cmdPointer, {
                         owner: '重组模型',
@@ -593,7 +661,7 @@ export function checkRecomposition(input: any): any[] {
                     inconc(diagnosis.missing, diagnosis.owner, cmdPointer, RECORD_FIX);
                     continue;
                 }
-                const id = identity(line);
+                const id = parsed.identity;
                 if (!id) {
                     inconc('改写后的命令没有锁定目录的完整语法身份', '产品包作者', cmdPointer, RECORD_FIX);
                     continue;

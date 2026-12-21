@@ -132,6 +132,13 @@ test('the context the local runner gives the checks is the Hub\'s runContextOf o
   for (const run of [frozen, withTarget]) assert.deepEqual(frozenContext(run), JSON.parse(JSON.stringify(runContextOf(run as any))));
 });
 
+test('the local frozen context keeps an explicitly malformed command policy for the pack to refuse', () => {
+  for (const bad of [null, false, 'invalid']) {
+    const context = frozenContext({ ...frozenRunFixture().run, command_policy: bad });
+    assert.equal(context.command_policy, bad);
+  }
+});
+
 test('a value outside the pack\'s record schema is found where it is, with what the schema allows', () => {
   const ref = 'src:' + 'a'.repeat(64) + '/x';
   const record = {
