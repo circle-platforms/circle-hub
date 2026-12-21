@@ -4,6 +4,8 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- `case-compile` 3.37.12 uses Circle’s structured handoff for writers and checks each plan file independently. A legacy global method may supply the execution route for a cited global action with an unspecified actor. The workbook check repeats the route and cleanup checks. Canonical decimal keyword values can represent integers only for explicitly declared integer runner options.
+
 - `case-compile` 3.37.11 keeps the selected cases in a single queue at Circle’s configured concurrency. `recompose` 1.5.8 preserves the separate conditions and command adaptations of each action and submits the bound specification references for verification. The writer and fidelity audit receive all conditions.
 
 - `case-compile` 3.37.10 checks each test target's current build against the inventory bound to the booking. A supporting host with no product version no longer blocks a new run when all test targets have reported their builds.

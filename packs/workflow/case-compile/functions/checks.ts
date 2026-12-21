@@ -34,6 +34,7 @@ import { citedCriterion, type FrozenItemCriterion } from './subject.ts';
 import { authorPath, authorStepCoverage, fidelityBrief, fidelityScope, fidelityProblems, uncoveredAuthorStepText, type FidelityBrief } from './fidelity.ts';
 interface CheckSubject {
   path?: string[];
+  source_atoms?: unknown;
   projection_unknowns?:string[];recomposition_requested?:boolean;recomposition?:any;recomposition_problem?:string;recomposition_waiting?:Record<string,unknown>;recomposition_late?:Record<string,unknown>;bed_services?:unknown;manifest_sha256?:string;criteria_review?:unknown;expected_nodes?:unknown; command_catalog?:unknown;command_identities?:unknown; execution_context?:unknown; item: string; location: string | null; data: unknown; contract: RuntimeContract | null; profile: RuntimeProfile | null; beds: ManifestBed[]; leases: LeaseRow[]; now: string; case_texts: string[]; criteria: FrozenItemCriterion[]; problems: Array<{ capacityExceeded?:boolean; document: string; pointer: string; message: string }> }
 function subjectOf(input: unknown): CheckSubject {
   const raw = isRecord(input) && isRecord(input.subject) ? input.subject : {};
@@ -43,6 +44,7 @@ function subjectOf(input: unknown): CheckSubject {
   const problems = [...(!contract.ok ? contract.problems.map((v) => ({ document: 'contract', pointer: v.pointer, message: v.message })) : []), ...(!manifest.ok ? manifest.problems.map((v) => ({ document: 'inventory', pointer: v.pointer, message: v.message })) : []), ...(profile && !profile.ok ? profile.problems.map((v) => ({ document: 'profile', pointer: v.pointer, message: v.message,...(v.capacityExceeded?{capacityExceeded:true}:{}) })) : [])];
   return {
     path: authorPath(raw),
+    source_atoms: raw.source_atoms,
     projection_unknowns:raw.projection_unknowns as string[],recomposition_requested:raw.recomposition_requested===true,recomposition:raw.recomposition,recomposition_problem:typeof raw.recomposition_problem==='string'?raw.recomposition_problem:undefined,...(isRecord(raw.recomposition_waiting)?{recomposition_waiting:raw.recomposition_waiting}:{}),...(isRecord(raw.recomposition_late)?{recomposition_late:raw.recomposition_late}:{}),bed_services:raw.bed_services,manifest_sha256:typeof raw.manifest_sha256==='string'?raw.manifest_sha256:undefined,criteria_review:raw.criteria_review, expected_nodes:raw.expected_nodes,command_catalog:opened(raw.command_catalog),command_identities:raw.command_identities,execution_context:raw.execution_context,problems, criteria: Array.isArray(raw.criteria) ? raw.criteria as FrozenItemCriterion[] : [], case_texts: Array.isArray(raw.case_texts) ? raw.case_texts.filter((v): v is string => typeof v === 'string') : [], item: typeof raw.item === 'string' ? raw.item : '', location: typeof raw.location === 'string' ? raw.location : null, data: raw.data, contract: contract.ok ? contract.contract : null, profile: profile?.ok ? profile.profile : null, beds: manifest.ok ? manifest.beds : [], leases: Array.isArray(raw.leases) ? raw.leases as LeaseRow[] : [], now: typeof raw.now === 'string' ? raw.now : new Date(0).toISOString() };
 }
 const TIER = 'blocking' as const;
@@ -81,7 +83,7 @@ function awaitingRecomposition(s: CheckSubject): Outcome | null {
   return { verdict: 'inconc', reason: 'awaiting_step', missing: statement, statement, grounds: [], tier: TIER, item: s.item, data: { waiting_for: { step: 'recomposition_accepted', run, ...(item !== undefined ? { item } : {}), ...(state !== undefined ? { state } : {}), ...(result !== undefined ? { result } : {}) } } };
 }
 const requiredFor = (s: CheckSubject, slots: PlanSlots) =>
-  requiredContext(s.execution_context,s.recomposition,s.profile?.execution_contexts,slots.steps,{contract:s.contract!,profile:s.profile!,bedServices:s.bed_services,executionRequirements:slots.execution_requirements});
+  requiredContext(s.execution_context,s.recomposition,s.profile?.execution_contexts,slots.steps,{contract:s.contract!,profile:s.profile!,path:s.path,sourceAtoms:s.source_atoms,bedServices:s.bed_services,executionRequirements:slots.execution_requirements});
 function typedPrerequisites(s: CheckSubject, slots: PlanSlots, covered?: RunnerCovered[]): Outcome[] | null {
   const awaiting=awaitingRecomposition(s);if(awaiting)return [awaiting];
   const recomposition=recompositionGaps(slots,s.recomposition,{item:s.item});
@@ -92,7 +94,7 @@ function typedPrerequisites(s: CheckSubject, slots: PlanSlots, covered?: RunnerC
   // Model identity proposals belong to commands_known, not shared contract prerequisites.
   const plan=withoutModelIdentities(slots);
   const localCovered = covered ?? [];
-  const gaps = typedAuthorityGaps(s.contract!, s.profile!, plan,s.command_identities,s.command_catalog,s.case_texts,s.manifest_sha256,s.bed_services,localCovered,requiredFor(s,plan));
+  const gaps = typedAuthorityGaps(s.contract!, s.profile!, plan,s.command_identities,s.command_catalog,s.case_texts,s.manifest_sha256,s.bed_services,localCovered,requiredFor(s,plan),s.source_atoms);
   if (!gaps.length) return null;
   const cleanup = s.contract!.cleanup;
   const cleanupText = runnerCleanupText(s.contract!, localCovered);

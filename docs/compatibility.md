@@ -16,7 +16,7 @@
 | `foundation/circle` | Circle **1.0.4** 源基线，冻结 | `references/README.md` 的来源记录 | 只是源码参考，不装、不跑它的安装器；不是 hub 的运行依赖 |
 | circle-packs | 见其 CHANGELOG | circle-packs 仓库 | 存放已退役服务器用的包（`modules.json`、`product-line/1`、`hub-*/1`），重建后的 Hub 不读取它们；第一个里程碑不改这个仓库 |
 | 执行器网关 | **0.6.12**，已发布 | compile-excel-server 的发布记录、绑定的执行器规则与文档 | 设备编号维持原值，主机编号随设备数量，网关支持主机名查询，并按明确的只读选项检查主机命令。测试环境中实际运行的程序版本由登记与预检确认，本轮目标环境在 Excel 交付后再升级（决定 368） |
-| 编译及依赖包 | `automation-platform` 1.3.2、`case-compile` 3.37.11、`command-tools` 1.2.2、`recompose` 1.5.8、`recompose-authority` 与 `recompose-adjudication` 1.2.5、`test-bed` 1.5.1 | [CHANGELOG](https://github.com/circle-platforms/circle-hub/blob/main/CHANGELOG.md)、各包的发布清单 | 当前清单版本。Hub 0.5.36 发布时的编译工作流包为 3.37.3 |
+| 编译及依赖包 | `automation-platform` 1.3.2、`case-compile` 3.37.12、`command-tools` 1.2.2、`recompose` 1.5.8、`recompose-authority` 与 `recompose-adjudication` 1.2.5、`test-bed` 1.5.1 | [CHANGELOG](https://github.com/circle-platforms/circle-hub/blob/main/CHANGELOG.md)、各包的发布清单 | 当前清单版本。Hub 0.5.36 发布时的编译工作流包为 3.37.3 |
 | 会话回放 | Circle Harness **1.17.0、1.22.0、1.25.0、1.26.0、1.26.1、1.26.2** | `scripts/real/replay`、冻结的历史资料及回放报告 | 匹配记录版本及候选版本的回放结果分别记录。真实设备结果仍用测试执行记录验证（决定 387） |
 
 ## 包函数的隔离
@@ -56,6 +56,8 @@
 同时退役并移除：控制台 `/console/packs`（含 `/console/packs/<id>` 与 `/console/packs/-/publish`）和第二处管理入口 `/console/admin`、`/console/admin/packs`、`/console/admin/resources`、`/console/admin/secrets`、`/console/admin/knowledge`、`/console/admin/calls`（工作流在 `/console/workflows`，通用 skill在 `/console/skills`，团队在 `/console/team` 与 `/console/teams`）；控制台的 JSON 读写接口（`/console/api/*` 下只留 `GET /console/api/stream`）和一次性登录链接（`POST /console/api/login-links` 与 `/console/login/<code>`）；密钥的用户与发送地址登记，以及以记录库为密钥值与版本权威的做法；1–33 号增量迁移（新库只有一个 `baseline` 迁移）、只为旧库升级的测试、`skill bind-legacy` 与 `pack bind-skills` 两个命令；旧库自动升级的设计（`circle-hub upgrade` 从未合入，改为重置重建）。2026-11-21 起退役：运行环境配置 `runtime-profile@1` 的 `runtime.contract_sha256`（规则身份只由工作簿身份行带）。2026-12-02 起退役：邀请码（`circle-hub user invite`、连接确认页的邀请码一步、控制台的“签发邀请码”和 `invitations` 表；决定 212）。
 
 ## 历史
+
+- 2026-12-22 编译包 3.37.12 在 Circle 工作流中使用结构化编写回执，继续核对计划原件。对没有受管会话的旧执行器，核对未指定执行者的全局调用与清理方法。具名身份和分区要求保留。
 
 - 2026-12-22 编译包 3.37.11、用例重组 1.5.8、重组依据与独立裁定 1.2.5（决定 390）在 `recompose-record@2` 中增加可选的 `parts`，保留单条记录格式。编译和重组包配套更新。新编译的并发取自 Circle，移除 `pipeline.ts init --width`。已有范围索引仍可续跑。
 

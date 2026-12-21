@@ -8,7 +8,7 @@ import {commandTemplate,isCommandTemplate,resolvedKey,templateLexerRefusal,type 
 import {refusedAccess,runtimeMethod,type RuntimeContract} from './runtime-contract.ts';
 import {runtimeBlocks} from './block-runtime.ts';
 import {blockPointer} from './blocks.ts';
-import {isPartitionRoute,legacyCall,type PartitionRoute,type VerifiedScope} from './partition-route.ts';
+import {isLegacyGlobalRoute,isLegacyRoute,isPartitionRoute,legacyCall,type PartitionRoute,type VerifiedScope} from './partition-route.ts';
 import {managedSession} from './managed-sessions.ts';
 import type {RuntimeProfile} from './profile.ts';
 import type {PlanSlots,PlanStep} from './slots.ts';
@@ -111,7 +111,7 @@ function stepScopeKey(profile:RuntimeProfile,step:PlanStep,scope:VerifiedScope|n
  const call=profile.allowed.find(row=>row.object===step.object&&row.method===step.method);
  const session=call?.parameters.context==='execution_context'?managedSession(profile,step.object,step.method,step.keywords.context):undefined;
  if(session)return JSON.stringify([session.segment,session.identity]);
- if(isPartitionRoute(scope))return JSON.stringify([segment,scope.identity]);
+ if(isLegacyRoute(scope))return JSON.stringify([segment,scope.identity]);
  if(scope&&!Array.isArray(scope))return JSON.stringify([scope.segment,scope.identity]);
  return undefined;
 }
@@ -126,11 +126,11 @@ function isManagedExecutionStep(profile:RuntimeProfile,step:PlanStep|undefined):
  const call=profile.allowed.find(row=>row.object===step.object&&row.method===step.method);
  return call?.parameters.context==='execution_context';
 }
-export function sessionTransitionRefusal(policy:CommandPolicy|null,identity:Pick<ResolvedCommand,'path'>,line:string,object:string,method:string,pointer?:string,partitionRoute=false):string|null{
+export function sessionTransitionRefusal(policy:CommandPolicy|null,identity:Pick<ResolvedCommand,'path'>,line:string,object:string,method:string,pointer?:string,partitionRoute=false,legacyGlobalRoute=false):string|null{
  const prefix=isSessionTransitionCommand(policy,identity.path);
  if(!prefix)return null;
  const at=pointer?`位置 ${pointer} `:'';
- if(partitionRoute)return `${at}调用 ${object}.${method} 收到命令“${line}”（路径 ${identity.path}），命中产品规则 session_transition_prefixes（${prefix}）。分区方法只允许不切换会话模式或身份的命令`;
+ if(partitionRoute||legacyGlobalRoute)return `${at}调用 ${object}.${method} 收到命令“${line}”（路径 ${identity.path}），命中产品规则 session_transition_prefixes（${prefix}）。${partitionRoute?"分区":"全局"}方法只允许不切换会话模式或身份的命令`;
  return `${at}受管会话调用 ${object}.${method} 收到命令“${line}”（路径 ${identity.path}），命中产品规则 session_transition_prefixes（${prefix}）；受管 execution_context 会话仅允许不含会话模式或身份切换前缀的命令`;
 }
 export function deviceMethodRefusal(contract:RuntimeContract,profile:RuntimeProfile,object:string,method:string):string|null{
@@ -171,7 +171,7 @@ export function planCommands(contract:RuntimeContract,profile:RuntimeProfile,slo
   const grammarOptions=lexer?{lexer,segmentScope:seg!==null}:undefined;
   const state=parseCommandState(grammar,line,grammarOptions) as {status:CommandParseStatus;missing?:string;lexer_refusal?:string},parsed=commandIdentity(grammar,line,grammarOptions),identity=input_register?commandTemplate(definitions,line,input_register,contract.cellOutputType,grammarOptions):parsed?identityOf(parsed,lexer):null;
   const methodRefusal=deviceMethodRefusal(contract,profile,object,method);if(methodRefusal)note(pointer,methodRefusal,'fail');
-  if(identity){byLine.set(line,identity);byPointer.set(pointer,{line,identity,segmentScope:seg!==null,scopeKey:stepScopeKey(profile,slots.steps[stepIndex],executionContext,seg)});if(isCommandTemplate(identity))allTemplates.push(identity);const refusal=methodRefusal?null:accessRefusal(contract,profile,catalog,identity,object,method);if(refusal)note(pointer,refusal,'fail');if(isManagedExecutionStep(profile,slots.steps[stepIndex])||isPartitionRoute(executionContext)){const transitionRefusal=sessionTransitionRefusal(policy,identity,line,object,method,blockPointer(slots,pointer),isPartitionRoute(executionContext));if(transitionRefusal){const issue:CommandProblem={document:'catalog',pointer,message:transitionRefusal,verdict:'fail'};problems.push(issue);sessionTransitionProblems.push(issue);}}if(isGlobalOnlyCommand(policy,identity.path,entrySectionPaths(catalog,identity.path))!==null&&policy?.read_only.some(prefix=>within(identity.path,prefix))){globalOnlyStepIndexes.add(stepIndex);if(answers.has(stepIndex+1))globalOnlyStepIndexes.add(stepIndex+1);}if(seg!==null){const scopeRefusal=globalOnlyRefusal(policy,catalog,identity,line,seg);if(scopeRefusal)note(pointer,scopeRefusal,'fail');}for(const message of valueDomainMessages({...identity,parameters:identity.parameters.filter((parameter):parameter is CommandIdentity['parameters'][number]=>parameter.parsed.kind!=='runtime_cell')},claims))note(pointer,message,'fail');}
+  if(identity){byLine.set(line,identity);byPointer.set(pointer,{line,identity,segmentScope:seg!==null,scopeKey:stepScopeKey(profile,slots.steps[stepIndex],executionContext,seg)});if(isCommandTemplate(identity))allTemplates.push(identity);const refusal=methodRefusal?null:accessRefusal(contract,profile,catalog,identity,object,method);if(refusal)note(pointer,refusal,'fail');if(isManagedExecutionStep(profile,slots.steps[stepIndex])||isLegacyRoute(executionContext)){const transitionRefusal=sessionTransitionRefusal(policy,identity,line,object,method,blockPointer(slots,pointer),isPartitionRoute(executionContext),isLegacyGlobalRoute(executionContext));if(transitionRefusal){const issue:CommandProblem={document:'catalog',pointer,message:transitionRefusal,verdict:'fail'};problems.push(issue);sessionTransitionProblems.push(issue);}}if(isGlobalOnlyCommand(policy,identity.path,entrySectionPaths(catalog,identity.path))!==null&&policy?.read_only.some(prefix=>within(identity.path,prefix))){globalOnlyStepIndexes.add(stepIndex);if(answers.has(stepIndex+1))globalOnlyStepIndexes.add(stepIndex+1);}if(seg!==null){const scopeRefusal=globalOnlyRefusal(policy,catalog,identity,line,seg);if(scopeRefusal)note(pointer,scopeRefusal,'fail');}for(const message of valueDomainMessages({...identity,parameters:identity.parameters.filter((parameter):parameter is CommandIdentity['parameters'][number]=>parameter.parsed.kind!=='runtime_cell')},claims))note(pointer,message,'fail');}
   else if(state.status==='parameters_unchecked'||state.status==='parsed')note(pointer,state.missing??'完整签名缺类型、原始声明或唯一身份；下一步由目录生产器补结构声明后重核');
   else {
    const lexerRefusal=state.lexer_refusal??(input_register?templateLexerRefusal(definitions,line,input_register,contract.cellOutputType,grammarOptions):null);

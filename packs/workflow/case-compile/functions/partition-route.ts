@@ -1,4 +1,4 @@
-// The legacy partition methods select their own unnamed partition and actor. A typed method route
+// Legacy methods select their own route and unnamed actor. A typed method route
 // is evidence of the planned call, never an observation or an execution-context receipt.
 import { actorFromPlan, unnamedSegment, type ExecutionScope } from './execution-context.ts';
 import { isRecord } from './text.ts';
@@ -11,11 +11,19 @@ import type { AuthorityGap } from './typed-authority.ts';
 
 /** The unresolved names of a verified legacy partition route are never names of a managed session. */
 export interface PartitionRoute { segment: { named: false }; identity: { from_plan: true } }
-export type VerifiedScope = ExecutionScope | PartitionRoute;
+/** A verified global method route on a legacy executor, without a claimed managed actor. */
+export interface LegacyGlobalRoute { segment: null; identity: { from_plan: true } }
+export type VerifiedScope = ExecutionScope | PartitionRoute | LegacyGlobalRoute;
 export interface VerifiedContext { execution_context?: VerifiedScope | null }
 
 export function isPartitionRoute(value: unknown): value is PartitionRoute {
   return isRecord(value) && Object.keys(value).length === 2 && unnamedSegment(value.segment) && actorFromPlan(value.identity);
+}
+export function isLegacyGlobalRoute(value: unknown): value is LegacyGlobalRoute {
+  return isRecord(value) && Object.keys(value).length === 2 && value.segment === null && actorFromPlan(value.identity);
+}
+export function isLegacyRoute(value: unknown): value is PartitionRoute | LegacyGlobalRoute {
+  return isPartitionRoute(value) || isLegacyGlobalRoute(value);
 }
 
 interface LegacyCall { partition: boolean; device: string }
@@ -76,6 +84,47 @@ function selectedDevice(contract: RuntimeContract, profile: RuntimeProfile, step
 
 export function legacyPartitionSelected(contract: RuntimeContract, profile: RuntimeProfile, steps: readonly PlanStep[]): boolean {
   return selectedDevice(contract, profile, steps) !== undefined;
+}
+
+/** Select a real global DUT action linked to an action of the frozen author case. */
+function selectedGlobalDevice(contract: RuntimeContract, profile: RuntimeProfile, steps: readonly PlanStep[], sourceAtoms: unknown): string | undefined {
+  const atoms = Array.isArray(sourceAtoms) ? sourceAtoms : [];
+  const actions = new Set(atoms.flatMap(atom =>
+    isRecord(atom) && atom.kind === 'action' && typeof atom.id === 'string' && atom.id ? [atom.id] : []));
+  for (const step of steps) {
+    if (step.cleanup || !step.author_step_refs?.length || !step.author_step_refs.every(id => actions.has(id))) continue;
+    const route = legacyCall(contract, profile, step);
+    if (route && !route.partition) return route.device;
+  }
+}
+
+export function legacyGlobalSelected(contract: RuntimeContract, profile: RuntimeProfile, steps: readonly PlanStep[], sourceAtoms: unknown): boolean {
+  return selectedGlobalDevice(contract, profile, steps, sourceAtoms) !== undefined;
+}
+
+/** Every device call, including cleanup, must use the declared global methods on that device. */
+export function legacyGlobalGaps(contract: RuntimeContract | undefined, profile: RuntimeProfile, steps: readonly PlanStep[], sourceAtoms: unknown): AuthorityGap[] {
+  const device = contract && selectedGlobalDevice(contract, profile, steps, sourceAtoms);
+  if (!contract || device === undefined) return [{
+    document: 'profile', pointer: '/execution_contexts', verdict: 'inconc',
+    message: 'An unnamed global actor requires a registered legacy global call bound to an author action, with no managed-session authorization or certification.',
+  }];
+  const allowed = profile.allowed.flatMap(call => {
+    const declared = declaredRoute(contract, profile, call.object, call.method);
+    return declared?.device === device && !declared.partition ? [{ object: call.object, method: call.method }] : [];
+  });
+  const gaps: AuthorityGap[] = [];
+  for (const [index, step] of steps.entries()) {
+    if (!deviceCall(contract, profile, step)) continue;
+    const route = legacyCall(contract, profile, step);
+    if (route?.device === device && !route.partition) continue;
+    gaps.push({
+      document: 'profile', pointer: '/steps/' + index + '/method', verdict: 'fail',
+      requested: { object: step.object, method: step.method }, allowed_calls: allowed, allowed_seats: [device],
+      message: `Received ${step.object}.${step.method}. The registered global methods on selected device ${device} are ${listed(allowed.map(call => `${call.object}.${call.method}`))}.`,
+    });
+  }
+  return gaps;
 }
 
 /** Re-run all calls against the current plan and locked catalog, including workbook regeneration. */
