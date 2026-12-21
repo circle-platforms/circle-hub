@@ -252,3 +252,13 @@ test('a multi-batch round advances past a batch that stays not_dispatched after 
     [autoid(1), 'not_dispatched', false, false],
   ]);
 });
+
+
+test('only a judge stop that kept its gate checkpoint offers a safe explicit resume', async () => {
+  world({ cases: [
+    c(0, { stage: 'stopped', stopped: '合成：连接未建立', stop_kind: 'judge_refused', judge_gate: { stage: 'commands', plan_run: PLAN, plan_sha256: 'a'.repeat(64) } }),
+    c(1, { stage: 'stopped', stopped: 'Plumb 没有接受这次调用，计划没有改：合成旧记录' }),
+  ] });
+  const stopped = (await ask()).state!.stopped;
+  assert.deepEqual(stopped.map(row => [row.kind, row.resume_judge]), [['judge_refused', true], ['judge_refused', false]]);
+});

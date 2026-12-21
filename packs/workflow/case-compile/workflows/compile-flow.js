@@ -46,7 +46,7 @@ export const meta = {
   tools: ['read_file', 'write_file', 'edit_file', 'ls', 'glob', 'grep'],
 }
 // Durable deterministic state graph for one compile inside the workflow VM: side effects go through CLI tools, checkpoints
-// persist in compile-checkpoint.json via pipeline.ts checkpoint, sysexits & AIP-151 envelopes drive retries and stops.
+// persist in compile-checkpoint.json via pipeline.ts checkpoint, sysexits & AIP-151 envelopes drive state transitions and stops.
 // What meta declares is what a member would otherwise be asked about call by call: the commands of this script (each of its tools, and the subcommands of pipeline.ts one by one,
 // as compile-flow.commands.json lists them), the checks and look-ups the subagents run (the task file of each gives them), the words of the heredoc after the command (Circle reads each
 // line of it as a command of its own; Windows uses the corresponding three echo forms for stdin), and the file tools of the subagents. Nothing is declared that the flow does not run.
@@ -254,7 +254,7 @@ async function writeLoop(judge) {
     }))
   }
   const start = (step) => { for (const action of step.actions ?? []) launch(action); totals(step); return step }
-  let step = start(await run('resume ' + stateArg, 'resume')), pauses = 0
+  let step = start(await run('resume ' + stateArg, 'resume'))
   for (;;) {
     if (running.size) {
       const result = await Promise.race([...running.values()]), { action, byItself, refused } = result
@@ -271,20 +271,18 @@ async function writeLoop(judge) {
         composed.delete(done); running.delete(done.label)
         step = start(await run('next ' + stateArg + ' --finished ' + q(done.label) + (i + 1 < finished.length ? ' --defer yes' : ''), '处理 ' + done.label + ' 的结果'))
       }
-      pauses = 0
       continue
     }
-    // Resume only advances independent queued work and the existing tool checkpoints.
-    // A case marked stopped above is never emitted again.
-    const waiting = (step.waiting ?? []).length
-    if ((!waiting && !(step.running ?? []).length && !step.queued) || ++pauses > 40) break
-    step = start(await run('resume ' + stateArg + (waiting ? ' --pause 60' : ''), waiting ? '等服务恢复' : 'resume'))
+    // An empty hand-back can free a slot. Fill it with an independent case only.
+    if (step.all_done || step.waiting?.length || !step.queued) break
+    step = start(await run('resume ' + stateArg, 'resume'))
+    if (!running.size) break
   }
   const { actions, ...result } = step
   log('编写循环结束：就绪 ' + result.ready.length + ' 条，停下 ' + result.stopped.length + ' 条')
   if (!result.all_done) {
     const reasons = (result.waiting ?? []).map((r) => r.label + '：' + clip(String(r.reason), 160)).join('；')
-    throw failure(WORD.unavailable, (result.waiting ?? []).length + ' 条用例的关口在等服务恢复，等了一阵仍没有好（' + reasons + '）', '稍后' + again)
+    throw failure(WORD.unavailable, (result.waiting ?? []).length + ' 条用例的检查未完成（' + reasons + '）', '稍后' + again)
   }
   return result
 }
@@ -355,7 +353,11 @@ async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir) {
     if (ran.code === EX.OK && op) return op.done === true && op.response && typeof op.response === 'object' ? op.response : op
     // Only a recorded wait on a still-running device job advances the polling window.
     // A failed poll's command already made its own HTTP requests. Return its failure.
-    if (ran.rejected || ran.timedOut || ran.code !== EX.TEMPFAIL) throw toolStop(ran, 'download-returns.ts', again)
+    const metadata = op?.metadata
+    const running = op?.name === 'operations/device-run/' + run && op.done === false &&
+      op.error?.code === EX.TEMPFAIL && metadata?.schema === 'device-returns-operation@1' &&
+      metadata.run === run && Array.isArray(metadata.ended) && metadata.ended.includes('running')
+    if (ran.rejected || ran.timedOut || ran.code !== EX.TEMPFAIL || !running) throw toolStop(ran, 'download-returns.ts', again)
     log('测试执行还没有结束，接着等（第 ' + slice + ' 段）')
   }
   throw failure(WORD.unavailable, '测试执行等了 ' + Math.round((WAIT_SLICES * WAIT_SLICE) / 60) + ' 分钟还没有结束，设备输出尚未保存', again + '，接着等这一轮')
@@ -394,6 +396,12 @@ async function analyze(g, s, rows) {
   const kept = new Set(), ASK = 'failure-attribution:failure-attributor'
   const noteKey = r => idemKey(s.round_dir, 'note', r.index + ':' + (r.prior.length + 1))
   const unavailableKey = r => idemKey(s.round_dir, 'analysis_unavailable', r.index + ':' + (r.prior.length + 1))
+  const rememberUnavailable = async (r, fact) => {
+    g.cp.idempotency[unavailableKey(r)] = fact
+    log(fact)
+    await saveCheckpoint(g.cp)
+    g.dirty = false
+  }
   const todo = rows.filter(r => !Object.hasOwn(g.cp.idempotency, noteKey(r)) && !Object.hasOwn(g.cp.idempotency, unavailableKey(r)))
   const tasks = []
   for (const r of todo) {
@@ -402,7 +410,10 @@ async function analyze(g, s, rows) {
     const hist = n === 1 ? '' : ' --round ' + n + ' --prior-plans ' + q(r.prior.map((p) => p.plans).join(',')) + ' --prior-returns ' + q(r.prior.map((p) => p.returns).join(',')) + (r.prior.every((p) => p.notes) ? ' --prior-notes ' + q(r.prior.map((p) => p.notes).join(',')) : '')
     const note = 'Plan executed this round: cases/' + r.k + '/ready/' + r.index + '.json; device returns directory: ' + r.returns + ' (index: index.json)'
     const made = await sh(nodeCmd('task-brief.ts') + ' --role attribution --case ' + q(r.autoid) + ' --brief ' + q(r.log ? r.returns + '/' + r.log : r.returns) + ' --out ' + q(within(s.round_dir, 'analysis/' + r.index + '.json')) + ' --task-file ' + q(taskFile) + ' --run ' + q(s.plan_dir) + ' --item ' + q(r.item_file) + hist + ' --note ' + q(safe(note)), '准备失败分析 ' + r.k)
-    if (made.code !== EX.OK || firstLine(made.output) === '') throw toolStop(made, 'task-brief.ts', again)
+    if (made.code !== EX.OK || firstLine(made.output) === '') {
+      await rememberUnavailable(r, '失败分析 ' + r.k + ' 的任务书未生成：' + (firstLine(made.output) || '工具没有交回任务书（退出码 ' + made.code + '）'))
+      continue
+    }
     tasks.push({ row: r, prompt: made.output.trim() })
   }
   SENT.失败分析 += tasks.length
@@ -424,12 +435,7 @@ async function analyze(g, s, rows) {
         if (ran.code === EX.OK) { kept.add(r.index); g.cp.idempotency[noteKey(r)] = r.autoid; g.dirty = true }
         else refusal = label + ' 的结论未收下：' + (firstLine(ran.output) || '退出码 ' + ran.code)
       }
-      if (refusal !== undefined) {
-        g.cp.idempotency[unavailableKey(r)] = refusal
-        log(refusal)
-        await saveCheckpoint(g.cp)
-        g.dirty = false
-      }
+      if (refusal !== undefined) await rememberUnavailable(r, refusal)
     })
     await noting
   }
@@ -596,7 +602,7 @@ async function compile() {
       if (!g.pos.opened.exists) return { event: 'need_open' }
       if (!g.pos.state) return { event: 'need_init' }
       const s = g.pos.state
-      if (first) g.resumeJudge = s.stopped.filter(r => r.kind === 'judge_refused').map(r => r.k)
+      if (first) g.resumeJudge = s.stopped.filter(r => r.kind === 'judge_refused' && r.resume_judge === true).map(r => r.k)
       const mark = JSON.stringify([s.plan_run, s.counts, s.merge, s.returns, s.volume, s.notes, s.stopped, g.cp.relaunch_resubmits, g.cp.stopped_unsent, Object.keys(g.cp.idempotency).filter((k) => k.includes(':residue_check:'))])
       if (mark === g.lastMark) throw failure(WORD.unavailable, '上一步没有让状态往前走', '请维护者看一眼状态文件（' + ctx.state + '）；' + again)
       g.lastMark = mark; return { event: 'route' }
@@ -634,7 +640,7 @@ async function compile() {
       if (refusedJudge) {
         // The judge's refusal is a failed call, independent of the plan. A later launch tries the gates of the kept plan again.
         await saveCheckpoint(g.cp); g.dirty = false
-        throw failure(WORD.denied, refusedJudge.reason, '修复判定服务的配置后' + again)
+        throw failure(WORD.unavailable, refusedJudge.reason, refusedJudge.resume_judge ? '处理判定服务停下的原因后' + again : null)
       }
       if (s.stopped.length) return { event: 'reopen_stopped' }
       if (s.counts.ready === 0) return { event: 'deliver' }
