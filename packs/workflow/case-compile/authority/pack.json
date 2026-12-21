@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "recompose-authority",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "kind": "workflow",
   "title": "重组规范基线",
   "description": "检查用例重组所依赖的产品规范声明、发布清单、发布授权与锁定摘要的绑定一致性，缺事实时点名补齐出口",
@@ -43,8 +43,8 @@
     },
     {
       "path": "functions/recompose-evidence.ts",
-      "sha256": "717792e1228e82b7fd0bae869414df0c30815fe826a2c2eea776d6a6d821e5d9",
-      "size": 5519
+      "sha256": "88a8c98425c9e368e29fcb32f125508e2a1b6a39693e1dfe45ee66b8d9d3df67",
+      "size": 5535
     },
     {
       "path": "functions/schema.ts",
