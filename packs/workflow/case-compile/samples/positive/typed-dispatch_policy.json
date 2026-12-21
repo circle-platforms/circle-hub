@@ -204,7 +204,7 @@
     "generation": {
       "plan_run": "run_00000000000000000000000000",
       "build": "Fixture_Build_A",
-      "generator": "case-compile@3.37.7"
+      "generator": "case-compile@3.37.8"
     },
     "manifest_sha256": "5bc9f5ab333dde710f9023c6db1f99411f3e254f61b4e44b11340ce362b1fcd7",
     "workbook": {
@@ -339,14 +339,14 @@
                   {
                     "reference": "F1",
                     "type": "inlineStr",
-                    "text": "case-compile@3.37.7",
+                    "text": "case-compile@3.37.8",
                     "formula": false,
                     "style": null
                   },
                   {
                     "reference": "G1",
                     "type": "inlineStr",
-                    "text": "ac49aa36b5f5337890a6bb1904e0d3267b488a25a09861e7a926e6378a9c11cd",
+                    "text": "ab0a4e0f5d556236a7851d464aabf540ca689be1c6af568f9b06f2164ad0317a",
                     "formula": false,
                     "style": null
                   }
@@ -548,7 +548,7 @@
                   {
                     "reference": "D7",
                     "type": "inlineStr",
-                    "text": "Author         : case-compile@3.37.7\n计划运行 run_00000000000000000000000000；构建 Fixture_Build_A",
+                    "text": "Author         : case-compile@3.37.8\n计划运行 run_00000000000000000000000000；构建 Fixture_Build_A",
                     "formula": false,
                     "style": 5
                   },
@@ -5795,7 +5795,7 @@
           }
         ]
       },
-      "sha256": "7373f25b415bed731102d7819912100c597be8bc4beb47c3217b4900ff768a9e"
+      "sha256": "df3d762c8bc24167a2212c5e6fcfbfd92b5bfd7ccde63a11dca8630c098511a6"
     }
   },
   "sources": {

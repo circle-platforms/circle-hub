@@ -417,7 +417,16 @@ test('an unconfirmed hand-in is carried only with its receipt and the current la
       // A stale brief may be present although the item was omitted from the newest accepted result.
       await writeFile(join(state.plan_dir, 'briefs', '00.md'), 'stale brief');
       await mkdir(join(state.plan_dir, 'records'), { recursive: true });
-      await writeFile(join(state.plan_dir, 'records', '00.json'), '{"record":"stale"}');
+      const record = join(state.plan_dir, 'records', '00.json');
+      await mkdir(record);
+      const invalid = structuredClone(state);
+      await resume(invalid, g);
+      assert.equal(invalid.cases[0]!.stage, 'stopped');
+      assert.equal(bindingReads, 0);
+      assert.equal(readFileSync(join(state.plan_dir, 'briefs', '00.md'), 'utf8'), 'stale brief');
+      assert.deepEqual(readdirSync(record), []);
+      await rm(record, { recursive: true });
+      await writeFile(record, '{"record":"stale"}');
       const back = await resume(state, g);
       assert.equal(bindingReads, 1);
       if (scenario === 'after accepted later submission') {

@@ -702,7 +702,22 @@ async function verifyRecoveredBinding(state: PipelineState, c: CaseState, answer
   // Do not allow a cached brief to stand in for a fresh binding; preserve its old bytes.
   const brief = join(state.plan_dir, 'briefs', `${runIndex(c)}.md`);
   const record = join(state.plan_dir, 'records', `${runIndex(c)}.json`);
-  for (const file of [brief, record]) if (existsSync(file)) await rename(file, `${file}.before-late-check-${Date.now()}`);
+  if (!/^\d+$/.test(runIndex(c))) return '编写简报序号无效';
+  const archives = new Map<string, string>();
+  for (const file of [brief, record]) {
+    const location = resolveInsideCwd(resolveCwdRoots(), file, '--state');
+    if (location.lexical !== location.canonical) return '编写简报或重组记录经过符号链接';
+    const info = await lstat(file).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+      return null;
+    });
+    if (!info) continue;
+    if (!info.isFile() || info.nlink !== 1) return '编写简报或重组记录不是独立的普通文件';
+    const archive = `${file}.before-late-check-${Date.now()}`;
+    if (existsSync(archive)) return '原编写简报或重组记录的归档文件已经存在';
+    archives.set(file, archive);
+  }
+  for (const [file, archive] of archives) await rename(file, archive);
   const refreshed = await refreshCase(state, c, g);
   if (refreshed.code !== 0) return words(refreshed);
   let current: unknown;

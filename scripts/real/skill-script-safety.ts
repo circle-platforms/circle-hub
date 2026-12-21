@@ -81,6 +81,12 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
   reason: '把运行目录下 cases/<两位序号>/audit 改名为同一父目录下的 audit-<次数>-<毫秒>，留存上一版审计；源和目标都是流水线自己建的相对路径，不创建链接，失败即略过。2026-12-19 复核：同类函数内文案统一，并在函数开头加了清理计划目录里多余 .json 文件的调用（只删文件，不改名、不建链接）；rename 调用本身没有变。2026-12-20 复核（并入 wp/claude/fast-regression-1219）：函数末尾改由 taskFor 组装任务，任务多带一个字段 autoid；rename 调用本身没有变。2026-12-20 复核（并入 wp/claude/all-local-swarm-1220）：函数末尾多了读出写者文件字节、留存草稿绑定摘要的几行（只读文件，不改名、不建链接）；rename 调用本身没有变，源和目标仍是流水线自己建的相对路径。2026-12-21 复核：移除同一编写任务的重派及草稿预算。上轮审计仍只在本用例目录内按次数和时间改名。',
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
+  operation: 'rename', call: 'rename(file, archive)',
+  snippetSha256: '4a81c3a1ee0723abb80938d72c861cc909aec17ffd53341aa520c8deadaf1644',
+  reviewer: 'Codex', date: '2026-12-21',
+  reason: '核实后到的回执前，保留该序号原有的编写简报和重组记录。两个路径都先检查工作目录边界、数字序号、符号链接与文件类型。只移动独立的普通文件，归档名在原文件名后追加固定文字和时间，留在同一目录。归档名已存在时停止。',
+}, {
+  file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'rename', call: 'rename(join(audits, name), kept(name))',
   snippetSha256: '78f6b8d81811602fe1fd12afe3c0ca890f246cc77dfd122c6c2dd8bd1d58b0ad',
   reviewer: 'Codex', date: '2026-12-21',

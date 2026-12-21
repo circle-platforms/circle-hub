@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-compile",
-  "version": "3.37.7",
+  "version": "3.37.8",
   "kind": "workflow",
   "dependencies": [
     {
@@ -944,7 +944,7 @@
     },
     {
       "path": "samples/negative/typed-dispatch_policy.json",
-      "sha256": "c7ab77f04dfb1d6cdf90c1289f3fcd09ee1d2fd79050fca156a92867ee562caa",
+      "sha256": "c722f158b9c016acea3af242f29976e8ce89b977d99907a3903a055349f13f31",
       "size": 196519
     },
     {
@@ -984,7 +984,7 @@
     },
     {
       "path": "samples/negative/typed-workbook_verified.json",
-      "sha256": "e0a1618db429ca64ae45213b1167e2e4751954cef45c49cf2bcde6d23a4d361c",
+      "sha256": "4795e6ef4525da0bde472f2dfe069bc37b13703490315e7efc07b0697b2d268f",
       "size": 196523
     },
     {
@@ -1074,7 +1074,7 @@
     },
     {
       "path": "samples/positive/typed-dispatch_policy.json",
-      "sha256": "43b73c651d8dfc3d3be10a1148fb2a298de6d2e5eaced62b91a647a737834e4c",
+      "sha256": "11701a743fd24ce47bf3bcb5236859e4690f826bdcd1fbbd0d525c506395690d",
       "size": 196472
     },
     {
@@ -1119,7 +1119,7 @@
     },
     {
       "path": "samples/positive/typed-workbook_verified.json",
-      "sha256": "bb79a76c7376f618e6a5a0e740d52f5556a168d896bf5e9b74ecb53380646b32",
+      "sha256": "9e7445d47de4c3a77330f533969801ca7b831b21193935d1933f26ce40dd5388",
       "size": 196476
     },
     {
@@ -1224,7 +1224,7 @@
     },
     {
       "path": "tables/workbook-format.json",
-      "sha256": "801776be8c2232e709f0be2e1b3264cb657e679ae274bacae6638b7fd46b5b5d",
+      "sha256": "fc8d896d49b76e656bcb53298b8ea4bffabf3b835ee32bc923ae9d7944336652",
       "size": 553
     },
     {
@@ -1384,8 +1384,8 @@
     },
     {
       "path": "tools/open-merge.ts",
-      "sha256": "a8f5f02669a61946d4af5abd5a20f79b939ff37cb9926a2b6587063f6e843950",
-      "size": 26671
+      "sha256": "4a909c127fa8d462af5a7eefd9f6444e614d792f47b1add4d11e760fbcbb2683",
+      "size": 28798
     },
     {
       "path": "tools/pipeline.cli.json",
@@ -1394,8 +1394,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "4d62982a2548841e27bb9789ba155a848a96fbcbf780785f91da1eda6e14a77a",
-      "size": 178640
+      "sha256": "f8078579a76246b636679415ecd4e42a0a3bf88e1d49f03b677d93091f83a93a",
+      "size": 183196
     },
     {
       "path": "tools/plan-fields.md",
