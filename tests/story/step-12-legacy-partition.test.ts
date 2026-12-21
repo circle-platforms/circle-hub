@@ -7,8 +7,9 @@ import { test } from 'node:test';
 import { coreModel } from '../../packs/workflow/case-compile/testing/workbook-model.ts';
 import { sha256Hex } from '../../hub/records/api.ts';
 import {
-  COMPILE_SKIP, GOOD_STEP, autoids, closeCompileBed, openCompileBed, standardCases,
-  type Compile, type SubmitAnswer,
+  COMPILE_SKIP, ENGINEER_CHANGE, ENGINEER_READ, ENGINEER_UNAUTHORIZED_READ, GOOD_STEP, PREPARATION,
+  autoids, closeCompileBed, openCompileBed, standardCases,
+  type Compile, type PlanChoice, type SubmitAnswer,
 } from './support/compile.ts';
 
 const marker = { segment: { named: false }, identity: { from_plan: true } };
@@ -115,6 +116,142 @@ test('S12 Legacy unnamed partition methods retain their accepted context and sha
     assert.ok(job.rows!.every(row => !Object.hasOwn(row, 'execution_contexts')));
     assert.equal(bed.gateway.submissions.length, 1);
     assert.deepEqual(bed.gateway.submissions[0]!.ids, ids);
+    assert.deepEqual(bed.gateway.submissions[0]!.payload, verification.workbook);
+  } finally {
+    await closeCompileBed();
+  }
+});
+
+test('S12 An authorized engineering read on the selected anonymous global device shares its verified workbook', { skip: COMPILE_SKIP, timeout: 420_000 }, async () => {
+  const bed = await openCompileBed({ legacyPartitionMethods: true, legacyRoutePeer: true, legacyEngineerReads: true });
+  try {
+    const ids = autoids(9), cases = standardCases(ids);
+    const global = { segment: null, identity: { from_plan: true } };
+    const extra = (line = ENGINEER_READ, object = 'widget-seat', cleanup = false): NonNullable<PlanChoice['extraDeviceCall']> => ({
+      step: { object, method: 'cmd_eng', args: [line], keywords: {}, ...(cleanup ? { cleanup: true } : {}) },
+    });
+    const config: PlanChoice = { step: GOOD_STEP, deviceMethod: 'cmd_config', extraDeviceCall: extra() };
+    const query = 'show health pool-a';
+    const choices: PlanChoice[] = [
+      config,
+      { step: query, deviceMethod: 'cmd_enable', cleanup: false, extraDeviceCall: extra() },
+      { step: ENGINEER_READ, deviceMethod: 'cmd_eng', cleanup: false },
+      { ...config, extraDeviceCall: extra(ENGINEER_READ, 'widget-peer-seat') },
+      { ...config, extraDeviceCall: extra(ENGINEER_READ, 'widget-seat', true) },
+      { ...config, extraDeviceCall: extra(ENGINEER_UNAUTHORIZED_READ) },
+      { ...config, extraDeviceCall: extra(ENGINEER_CHANGE) },
+      { ...config, deviceMethod: 'cmd_seg_config' },
+      { ...config, extraDeviceCall: { ...extra(), unlinked: true } },
+    ];
+    for (const [i, choice] of choices.entries()) {
+      const title = i === 7 ? 'Operate in an unnamed partition with the identity selected by the script' : 'Operate in the global scope with the identity selected by the script';
+      const lines = [choice.step!, ...(choice.extraDeviceCall ? choice.extraDeviceCall.step.args : [])];
+      cases[i] = { ...cases[i]!, title, step: lines.join('\n'), ...(i === 7 ? { unnamedPartitionQuote: title } : { globalFromPlanQuote: title }) };
+    }
+    const booked = await bed.book();
+    assert.equal(booked.answer.isError, false, booked.answer.text);
+    const initial = await bed.startCompile({ cases, booking: booked.run });
+    assert.ok(initial.recomposition, JSON.stringify(initial.recomposing?.out ?? initial.started.errors));
+    assert.ok(initial.planRun, JSON.stringify(initial.started.errors));
+    // Each call is taken from real authored actions. Only the last plan
+    // deliberately leaves its engineering action unlinked to its frozen atom.
+    for (const [i, id] of ids.entries()) {
+      const fields = initial.started.run!.items.find(item => item.id === initial.items.get(id))!.fields as {
+        execution_context?: unknown;
+        path: string[];
+        recomposition?: { record?: { execution_context?: { segment: unknown; identity: unknown; depth: number; quote: string }; traceability?: { source_atoms: Array<{ kind: string; text: string }> } } };
+      };
+      assert.equal(Object.hasOwn(fields, 'execution_context'), false);
+      const record = fields.recomposition?.record;
+      const claim = record?.execution_context;
+      assert.ok(claim);
+      assert.deepEqual({ segment: claim.segment, identity: claim.identity }, i === 7 ? marker : global);
+      assert.equal(fields.path[claim.depth], claim.quote);
+      assert.equal(claim.quote, cases[i]!.title);
+      assert.deepEqual(record?.traceability?.source_atoms.filter(atom => atom.kind === 'action').map(atom => atom.text.trim()), cases[i]!.step!.split('\n'));
+    }
+
+    const plans = Object.fromEntries(ids.map((id, i) => [id, choices[i]!]));
+    const answer = await bed.handIn(initial, plans);
+    const acceptedIds = ids.slice(0, 2);
+    assert.deepEqual(checkedCases(answer, initial), acceptedIds, JSON.stringify(answer));
+    // An engineering call cannot select the route, cross to another DUT,
+    // perform cleanup, escape its exact effect grant, run a non-read-only
+    // command, cross from a partition, or stand in for an unlinked action.
+    for (const [index, id] of ids.slice(2).entries()) {
+      const row = itemResult(answer, initial.items.get(id)!);
+      const commands = row.requirements.find(requirement => requirement.requirement === 'commands_known');
+      assert.ok(commands && commands.status !== 'satisfied' && commands.layers.some(layer => layer.verdict !== 'pass'), JSON.stringify(row));
+      const problems = commands.claims.flatMap(value => (value.statement.data?.problems ?? []) as Array<{ pointer: string; verdict?: string; document?: string }>);
+      // The first failure concerns route selection. All the others must reach
+      // the actual additional call's authority or command boundary.
+      const pointer = index === 0 ? '/execution_contexts' : index === 2 ? '/steps/4/' : '/steps/1/';
+      assert.ok(problems.some(problem => problem.pointer.startsWith(pointer) && (index === 0 || problem.verdict === 'fail')), JSON.stringify(row));
+    }
+    assert.equal(bed.gateway.submissions.length, 0);
+
+    const compile = await bed.startCompile({ cases, booking: booked.run, exclude: ids.slice(2), reuse: initial, predecessor: initial.planRun });
+    assert.equal(compile.subject, initial.subject);
+    assert.equal(compile.recomposition?.resultRef, initial.recomposition.resultRef);
+    const accepted = await bed.handIn(compile, plans);
+    assert.deepEqual(checkedCases(accepted, compile), acceptedIds, JSON.stringify(accepted));
+    for (const id of acceptedIds) {
+      const row = itemResult(accepted, compile.items.get(id)!);
+      const commands = row.requirements.find(requirement => requirement.requirement === 'commands_known');
+      const claim = commands?.claims.find(value => value.statement.verdict === 'pass' && value.statement.data?.command_catalog);
+      const data = claim?.statement.data;
+      assert.ok(data, JSON.stringify(row));
+      assert.deepEqual(data.execution_context, global);
+      const catalog = data.command_catalog as { policy?: { read_only: string[] }; entries: Array<{ words: string[]; signatures: Array<{ reference: string; access?: { name: string } }> }> };
+      assert.ok(catalog.policy?.read_only.includes('/commands/show'));
+      const entry = catalog.entries.find(candidate => candidate.words.join(' ') === 'show synthetic-state');
+      assert.ok(entry);
+      assert.equal(entry.signatures.length, 1);
+      assert.equal(entry.signatures[0]!.access?.name, 'CLI_LEVEL_ENGINEER');
+      const identity = (data.command_identities as Array<{ path: string; signature: string }>).find(candidate => candidate.path === '/commands/show/synthetic-state');
+      assert.equal(identity?.signature, entry.signatures[0]!.reference);
+    }
+
+    // Independent verification uses exactly the plan's frozen typed authority.
+    const verification = await bed.verify(compile);
+    const pinned = async (run: string) => ((await bed.runRecord(run)).sources as Array<{ slot: string; reference: string }>)
+      .filter(source => ['contract', 'profile', 'inventory'].includes(source.slot))
+      .map(source => [source.slot, source.reference]).sort();
+    const sources = await pinned(compile.planRun);
+    assert.equal(sources.length, 3);
+    assert.deepEqual(await pinned(verification.run), sources);
+    const calls = new Map<string, string[][]>();
+    let current: string | undefined;
+    for (const row of coreModel(verification.workbook).sheets[0]!.rows) {
+      const cell = (column: string) => row.cells.find(one => one.reference === column + row.number)?.text ?? '';
+      if (ids.includes(cell('A'))) current = cell('A');
+      if (!current || !['widget-seat', 'widget-peer-seat'].includes(cell('E'))) continue;
+      const rows = calls.get(current) ?? [];
+      rows.push([cell('E'), cell('F'), cell('G')]);
+      calls.set(current, rows);
+    }
+    assert.deepEqual([...calls], [
+      [ids[0], [...PREPARATION.map(call => [call.object, call.method, call.args[0]]), ['widget-seat', 'cmd_config', GOOD_STEP], ['widget-seat', 'cmd_eng', ENGINEER_READ], ['widget-seat', 'cmd_config', 'no widget health interval pool-a']]],
+      [ids[1], [['widget-seat', 'cmd_enable', query], ['widget-seat', 'cmd_eng', ENGINEER_READ]]],
+    ]);
+    const digest = sha256Hex(verification.workbook);
+    assert.ok(verification.submitted.result, JSON.stringify(verification.submitted.errors));
+    const proofs = Object.values(verification.submitted.result.partitions).flat()
+      .flatMap(row => row.requirements.filter(requirement => requirement.requirement === 'workbook_verified'))
+      .flatMap(requirement => requirement.claims)
+      .filter(claim => claim.statement.verdict === 'pass' && claim.statement.data?.sha256 === digest);
+    assert.ok(proofs.length > 0, JSON.stringify(verification.submitted.errors));
+    for (const proof of proofs) {
+      assert.deepEqual(proof.statement.data!.autoids, acceptedIds);
+      assert.equal(Object.hasOwn(proof.statement.data!, 'execution_contexts'), false);
+    }
+    const job = await bed.settle(verification);
+    assert.equal(job.ended, 'done');
+    assert.deepEqual(job.items, acceptedIds);
+    assert.deepEqual(job.rows?.map(row => [row.item, row.verdict]), acceptedIds.map(id => [id, 'pass']));
+    assert.ok(job.rows!.every(row => !Object.hasOwn(row, 'execution_contexts')));
+    assert.equal(bed.gateway.submissions.length, 1);
+    assert.deepEqual(bed.gateway.submissions[0]!.ids, acceptedIds);
     assert.deepEqual(bed.gateway.submissions[0]!.payload, verification.workbook);
   } finally {
     await closeCompileBed();
