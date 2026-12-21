@@ -53,7 +53,8 @@ export interface Options {
   cleanupProbe?: { device: string; bed?: string; command: string };
   intercept?: (tool: string, words: string[], count: number) => Out | Promise<Out | undefined> | undefined;
   gate?: (tool: string, args: string[]) => ToolRun | undefined;
-  writes?: (label: string, start: number) => boolean; ends?: (label: string, start: number, options: { prompt: string; model?: string; maxDurationMs?: number }) => boolean | Promise<boolean>;
+  writes?: (label: string, start: number) => boolean; ends?: (label: string, start: number, options: { prompt: string; model?: string; maxDurationMs?: number; schema?: object }) => boolean | Promise<boolean>;
+  writerResult?: (label: string, start: number, written: boolean) => unknown;
   /** What Circle says when it has no subagent of this type: the call is refused, it does not run and fail. */
   refuses?: (agentType: string, label: string) => string | undefined;
   attributor?: (call: { prompt: string; autoid: string; run: number; attempt: number; schema: object; maxDurationMs?: number }) => unknown;
@@ -306,12 +307,17 @@ export async function makeWorld(options: Options = {}) {
     working++; most = Math.max(most, working);
     await new Promise((done) => setTimeout(done, 1));
     if (!(await (options.ends?.(label, start, { ...opts, prompt }) ?? true))) { working--; return null; }
-    if (!(options.writes?.(label, start) ?? true)) { working--; return 'done'; }
-    const index = indexOf(Number(k));
-    // The bench schedules answers in launch order unless ends() delays one. Do not let filesystem callback order schedule batch 3 ahead of 2.
-    if (kind === '重组') { mkdirSync('records', { recursive: true }); writeFileSync(join('records', index + '.json'), '{}'); }
-    else if (kind === '编写') { await mkdir(join('cases', k, 'plan'), { recursive: true }); await writeFile(join('cases', k, 'plan', index + '.json'), JSON.stringify(planOf(index, 'written'))); }
-    working--; return 'done';
+    const written = options.writes?.(label, start) ?? true;
+    if (written) {
+      const index = indexOf(Number(k));
+      // The bench schedules answers in launch order unless ends() delays one. Do not let filesystem callback order schedule batch 3 ahead of 2.
+      if (kind === '重组') { mkdirSync('records', { recursive: true }); writeFileSync(join('records', index + '.json'), '{}'); }
+      else if (kind === '编写') { await mkdir(join('cases', k, 'plan'), { recursive: true }); await writeFile(join('cases', k, 'plan', index + '.json'), JSON.stringify(planOf(index, 'written'))); }
+    }
+    working--;
+    if (kind === '编写' && options.writerResult) return options.writerResult(label, start, written);
+    if (kind === '编写' && opts.schema) return written ? { outcome: 'written', reason: '' } : { outcome: 'blocked', reason: '合成阻断' };
+    return 'done';
   };
 
   await mkdir('records', { recursive: true });

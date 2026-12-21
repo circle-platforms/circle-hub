@@ -460,6 +460,60 @@ test('normal wait slices and failed commands leave the recorded run recoverable'
 
 // Decision 388 removes the compile-owned reassignment, attempt limits, automatic secondary asks and model rotation. The revised story scenarios cover failed assignments and preserved sibling progress.
 
+test('a writer has a structured hand-back and a normal text ending without a plan does not pass the case', async () => {
+  const schemas: Array<{ label: string; schema?: object; prompt: string }> = [];
+  const world = await makeWorld({ cases: 2,
+    ends: (label, _start, options) => { schemas.push({ label, schema: options.schema, prompt: options.prompt }); return true; },
+    writes: (label) => !label.startsWith('编写 00'),
+    writerResult: () => 'I will write the plan in my next step.',
+  });
+  const result = await world.run(startArgs());
+  assert.equal(result.status, 'done', JSON.stringify(result));
+  const state = readJson('pipeline.json');
+  assert.deepEqual(state.cases.map((one: { stage: string }) => one.stage), ['excluded', 'ready']);
+  assert.match(state.cases[0].excluded, /没有写出 cases\/00\/plan\/00\.json/);
+  assert.equal(world.started.filter(label => label.startsWith('编写 00')).length, 1);
+  const writers = schemas.filter(row => row.label.startsWith('编写 '));
+  assert.equal(writers.length, 2);
+  for (const { schema, prompt } of writers) {
+    assert.deepEqual(schema, {
+      type: 'object', additionalProperties: false, required: ['outcome', 'reason'],
+      properties: { outcome: { type: 'string', enum: ['written', 'blocked'] }, reason: { type: 'string', description: 'The observed obstacle when blocked; an empty string when written.' } },
+    });
+    assert.match(prompt, /Write the task's sole plan file and run its offline self-check before calling structured_output/);
+  }
+  assert.ok(schemas.filter(row => !row.label.startsWith('编写 ')).every(row => row.schema === undefined));
+});
+
+test('a writer hand-back is judged against the actual plan, including a blocked writer with a usable file', async () => {
+  const world = await makeWorld({ cases: 3,
+    writes: (label) => label.startsWith('重组 ') || label.startsWith('审计 ') || label.startsWith('编写 02'),
+    writerResult: (label) => label.startsWith('编写 00')
+      ? { outcome: 'written', reason: '' }
+      : { outcome: 'blocked', reason: '合成阻断，' + SECRETS[0] },
+  });
+  assert.equal((await world.run(startArgs())).status, 'done');
+  const state = readJson('pipeline.json');
+  assert.deepEqual(state.cases.map((one: { stage: string }) => one.stage), ['excluded', 'excluded', 'ready']);
+  for (const n of [0, 1]) assert.match(state.cases[n].excluded, new RegExp('没有写出 cases/0' + n + '/plan/0' + n + '\\.json'));
+  assert.deepEqual(world.started.filter(label => label.startsWith('编写 ')).map(label => label.slice(0, 5)).sort(), ['编写 00', '编写 01', '编写 02']);
+  assert.ok(world.commands.every(command => !command.includes(SECRETS[0])));
+  assert.ok(world.logs.every(line => !line.includes(SECRETS[0])));
+});
+
+test('a writer whose call has no hand-back retains its draft and stopped fact without a new assignment', async () => {
+  const world = await makeWorld({ cases: 2,
+    writerResult: (label) => label.startsWith('编写 00') ? null : { outcome: 'written', reason: '' },
+  });
+  assert.equal((await world.run(startArgs())).status, 'done');
+  const state = readJson('pipeline.json');
+  assert.deepEqual(state.cases.map((one: { stage: string }) => one.stage), ['excluded', 'ready']);
+  assert.match(state.cases[0].excluded, /子代理没有交回结果/);
+  assert.ok(existsSync(join('cases', '00', 'plan', '00.json')));
+  assert.equal(world.started.filter(label => label.startsWith('编写 00')).length, 1);
+  assert.ok(!world.commands.some(command => toolOf(command) === 'pipeline.ts' && shape([command])[0] === 'pipeline.ts next' && word(command, '--finished') === '编写 00'));
+});
+
 test('a failed analysis brief is recorded and does not discard independently available device evidence or other analyses', async () => {
   const fact = '合成：这条失败分析的任务书缺少设备输出';
   const world = await makeWorld({ cases: 2, verdict: run => run === 1 ? 'fail' : 'pass',
