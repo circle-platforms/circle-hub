@@ -8,7 +8,8 @@ import {
 import { inverseLines, readCommandPolicy, signatureAccess, writesConfiguration, type CommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
 import { commandIdentity, compileGrammar } from './generated/skills/command-tools/command-check/grammar.ts';
 import { commandTemplate, isCommandTemplate, resolvedLine, type ResolvedCommand } from './cell-commands.ts';
-import { identityKey } from './typed-contract.ts';
+import { identityKey, valueProblem } from './typed-contract.ts';
+import { bindArguments } from './binding.ts';
 import { accessRefusal, type CommandCatalog } from './plan-commands.ts';
 import { commandDefinitions, proposedInverses, type Operation } from './command-obligations.ts';
 import { HubReplyError, sha256 } from './generated/skills/run-tools/hub-client/index.ts';
@@ -114,7 +115,7 @@ export function requiredInverses(policy: CommandPolicy | null, catalog: LockedTr
   };
 }
 
-export function buildLoweringContext(params: { run: Record<string, unknown>; item?: Record<string, unknown>; catalog?: LockedTree; late?: RunLate | null; objects?: Readonly<Record<string, unknown>> }): { ctx?: PlanLoweringContext; problems: PlanLoweringProblem[] } {
+export function buildLoweringContext(params: { run: Record<string, unknown>; item?: Record<string, unknown>; catalog?: LockedTree; late?: RunLate | null; objects?: Readonly<Record<string, unknown>> }): { ctx?: PlanLoweringContext; contract?: RuntimeContract; profile?: RuntimeProfile; problems: PlanLoweringProblem[] } {
   const { run, item, catalog, late, objects } = params, g = resolveGroupInputs(run, objects);
   if (!g) return { problems: [{ code: 'missing_input', pointer: isRecord(run.groups) || Array.isArray(run.groups) ? '/run/groups' : '', message: 'Missing a unique case-compile group or frozen contract/inventory/profile; cannot lower plan-ir@1' }] };
   const bed = g.beds.find((b) => b.name === g.profile.bed), leases = isRecord(g.group.leases) ? g.group.leases : {};
@@ -130,6 +131,7 @@ export function buildLoweringContext(params: { run: Record<string, unknown>; ite
   const policy = readCommandPolicy(run.command_policy);
   return {
     problems: [],
+    contract: g.contract, profile: g.profile,
     ctx: {
       knowledgeRoot: typeof run.root === 'string' ? run.root : catalog?.root ?? '',
       profileBed: g.profile.bed, profile: g.profile as LoweringProfile, bed: bed as LoweringBed | undefined,
@@ -173,10 +175,50 @@ export function bindObservationSlots(parsed: Record<string, unknown>, record: un
   return slots.length ? {...parsed,slot_bindings:slots} : parsed;
 }
 
+/** Canonical ASCII decimal spellings represent the same runner integer when the frozen signature and profile explicitly say so. */
+export function normalizeRunnerOptionKeywords(parsed: Record<string, unknown>, contract: RuntimeContract, profile: RuntimeProfile): Record<string, unknown> {
+  if (!isPlanIr(parsed) || parsed.handling !== 'handled') return parsed;
+  const normalize = (candidate: unknown): unknown => {
+    if (!isRecord(candidate) || typeof candidate.object !== 'string' || typeof candidate.method !== 'string' ||
+      !Array.isArray(candidate.args) || candidate.args.some(value => typeof value !== 'string') || !isRecord(candidate.keywords) ||
+      Object.values(candidate.keywords).some(value => typeof value !== 'string' && typeof value !== 'number')) return candidate;
+    const entry = runtimeMethod(contract, candidate.object, candidate.method), allowed = allowedCall(profile, candidate.object, candidate.method);
+    const authority = entry?.authority;
+    if (!entry || !allowed || !authority || !Object.hasOwn(authority.roles, 'runner_option') || authority.roles.runner_option?.bed_member === true ||
+      !authority.effects.some(effect => effect.budget > 0 && effect.roles.includes('runner_option'))) return candidate;
+    const supplied = { object: candidate.object, method: candidate.method, args: candidate.args as string[],
+      keywords: candidate.keywords as Record<string, string | number> };
+    const implicit = new Set(Object.entries(allowed.parameters).filter(([, role]) => role === 'executor_return').map(([name]) => name));
+    // A duplicate positional/keyword argument or another unresolved binding cannot be repaired by changing its type.
+    if (bindArguments(entry, supplied, '', implicit).problems.length) return candidate;
+    let keywords = supplied.keywords;
+    for (const [name, value] of Object.entries(supplied.keywords)) {
+      if (typeof value !== 'string' || !/^(?:0|[1-9][0-9]*)$/.test(value)) continue;
+      const formal = entry.parameters.find(parameter => parameter.name === name), declared = authority.parameters[name];
+      if (!formal || formal.redacted || (formal.kind !== 'positional_or_keyword' && formal.kind !== 'keyword_only') ||
+        allowed.parameters[name] !== 'runner_option' || allowed.unsupplied?.includes(name) ||
+        declared?.role !== 'runner_option' || declared.type.declaration.catalog_type !== 'int' || declared.type.address_kind !== undefined) continue;
+      const n = Number(value);
+      if (!Number.isSafeInteger(n) || String(n) !== value || valueProblem(declared.type, n) !== null) continue;
+      if (keywords === supplied.keywords) keywords = { ...keywords };
+      keywords[name] = n;
+    }
+    return keywords === supplied.keywords ? candidate : { ...candidate, keywords };
+  };
+  const steps = Array.isArray(parsed.steps) ? parsed.steps.map(normalize) : undefined;
+  const blocks = Array.isArray(parsed.blocks) ? parsed.blocks.map(block => {
+    if (!isRecord(block)) return block;
+    const call = normalize(block.call);
+    return call === block.call ? block : { ...block, call };
+  }) : undefined;
+  return { ...parsed, ...(steps === undefined ? {} : { steps }), ...(blocks === undefined ? {} : { blocks }) };
+}
+
 export function lowerPlanIrRecord(parsed: Record<string, unknown>, params: { run: Record<string, unknown>; item?: Record<string, unknown>; catalog?: LockedTree; late?: RunLate | null; objects?: Readonly<Record<string, unknown>> }): { ok: true; value: LoweredPlanPayload; review_flags: PlanReviewFlag[] } | { ok: false; problems: PlanLoweringProblem[] } {
   const built = buildLoweringContext(params);
-  if (!built.ctx) return { ok: false, problems: built.problems };
-  const lowered = lowerPlanIr(bindObservationSlots(parsed, recompositionRecordOf(params.item, params.late)), built.ctx);
+  if (!built.ctx || !built.contract || !built.profile) return { ok: false, problems: built.problems };
+  const normalized = normalizeRunnerOptionKeywords(parsed, built.contract, built.profile);
+  const lowered = lowerPlanIr(bindObservationSlots(normalized, recompositionRecordOf(params.item, params.late)), built.ctx);
   return lowered.ok ? { ok: true, value: lowered.payload, review_flags: lowered.review_flags } : lowered;
 }
 
