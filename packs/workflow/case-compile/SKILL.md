@@ -30,7 +30,7 @@ Book the full test environment via `test-bed` with the complete device list (reu
 
 ## 2. Starting the workflow
 
-Start once for the entire selection. The workflow splits it in mind-map order at Circle’s concurrent subagent count. Each scope runs on the same booking. Report the final delivery. When it combines several executed workbooks, only the source workbooks were tested. See `tools/scopes.md` for the source records and how the workflow resumes.
+Start once for the entire selection, which remains one compile. Circle sets how many subagents work at once. The workflow merges plans and runs device batches within the compile. Report the final delivery. When it combines several executed workbooks, only the source workbooks were tested. See `tools/scopes.md` for the source records and how earlier compiles with recorded scopes resume.
 
 ```text
 workflow({"name":"case-compile:compile-flow","args":{"skill":"<skill directory>","subject":"agile:mindmap:<doc id>"}})

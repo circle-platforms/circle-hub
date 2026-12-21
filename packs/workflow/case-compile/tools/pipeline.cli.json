@@ -86,14 +86,6 @@
       "type": "path"
     },
     {
-      "name": "width",
-      "required": false,
-      "kind": "string",
-      "multiple": false,
-      "placeholder": "6",
-      "type": "int"
-    },
-    {
       "name": "finished",
       "required": false,
       "kind": "string",

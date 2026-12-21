@@ -1,4 +1,4 @@
-// A member's full workflow traverses several scopes, with the real compile tools and the Hub's jobs.
+// A member's full workflow resumes previously recorded scopes, with the real compile tools and the Hub's jobs.
 // The gateway and subagents use the same synthetic observations as the other compile stories.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -62,11 +62,11 @@ async function verifyFinal(run: FlowRun, ids: string[], accepted: string[], subm
   assert.deepEqual(await bed.held(), []);
 }
 
-// The first half ends before any subagent is sent. It also proves the user-facing default
-// on a machine where the caller has supplied no independent scope size.
-test('S12 编译范围默认跟随 Circle 六个子代理，七条按六加一切分并交付', { skip, timeout: 900_000 }, async () => {
+// The legacy opener records the six-and-one selection. The current workflow resumes it
+// from the first scope after an interruption before any subagent is sent.
+test('S12 恢复旧版按六加一切分的七条用例并交付全部范围', { skip, timeout: 900_000 }, async () => {
   const ids = autoids(7), cases = standardCases(ids);
-  const first = await runCompileFlow(bed, { cases, interrupt: { scope: 1, tool: 'download-run.ts' } });
+  const first = await runCompileFlow(bed, { cases, legacyScopes: true, interrupt: { scope: 1, tool: 'download-run.ts' } });
   assert.deepEqual([first.result.status, first.agents, first.submissions], ['stopped', [], []]);
   assert.deepEqual(index(first).scopes.map((row: { cases: string[] }) => row.cases), [ids.slice(0, 6), ids.slice(6)]);
   const result = await runCompileFlow(bed, { cases, folder: first.folder, booking: first.booking });
@@ -76,7 +76,7 @@ test('S12 编译范围默认跟随 Circle 六个子代理，七条按六加一�
 
 test('S12 编译范围各自测试执行与失败分析，含反复失败和返工后一例成功的七条一次交付', { skip, timeout: 1_500_000 }, async () => {
   const ids = autoids(7), cases = standardCases(ids);
-  const run = await runCompileFlow(bed, { cases, width: 3, fail: [
+  const run = await runCompileFlow(bed, { cases, width: 3, legacyScopes: true, fail: [
     { scope: 1, batch: 1, at: 1, rounds: 9 },
     { scope: 2, batch: 1, at: 0, rounds: 1 },
   ] });
@@ -95,7 +95,7 @@ test('S12 编译范围各自测试执行与失败分析，含反复失败和返�
 // the next one: b9cba5d692 and e4b1f50508. It also checks a different subsequent selection.
 test('S12 第二个编译范围等待设备输出时中断，恢复只读回传，先前的交付原件保留', { skip, timeout: 1_200_000 }, async () => {
   const ids = autoids(5), cases = standardCases(ids);
-  const first = await runCompileFlow(bed, { cases, width: 2, interrupt: { scope: 2, tool: 'download-returns.ts', afterDeviceSubmission: true } });
+  const first = await runCompileFlow(bed, { cases, width: 2, legacyScopes: true, interrupt: { scope: 2, tool: 'download-returns.ts', afterDeviceSubmission: true } });
   assert.equal(first.result.status, 'stopped');
   const before = index(first);
   assert.equal(before.complete, false);
@@ -122,7 +122,7 @@ test('S12 第二个编译范围等待设备输出时中断，恢复只读回传�
 
 test('S12 最终交付前中断，已执行的 Excel 被改动时拒绝交付，恢复文件后不再上机', { skip, timeout: 1_200_000 }, async () => {
   const ids = autoids(3), cases = standardCases(ids);
-  const first = await runCompileFlow(bed, { cases, width: 2, interrupt: { scope: 2, tool: 'assemble-scopes.ts' } });
+  const first = await runCompileFlow(bed, { cases, width: 2, legacyScopes: true, interrupt: { scope: 2, tool: 'assemble-scopes.ts' } });
   assert.equal(first.result.status, 'stopped');
   const schedule = index(first);
   assert.equal(schedule.complete, true);
@@ -141,7 +141,7 @@ test('S12 最终交付前中断，已执行的 Excel 被改动时拒绝交付，
 
 test('S12 一个编译范围内部有两个批次，最终交付包含三个执行过的 Excel 的证据', { skip, timeout: 1_500_000 }, async () => {
   const ids = autoids(28), cases = standardCases(ids);
-  const run = await runCompileFlow(bed, { cases, width: 26 });
+  const run = await runCompileFlow(bed, { cases, width: 26, legacyScopes: true });
   assert.deepEqual([run.result.status, run.result.totals, run.submissions], ['done', all(28), [24, 2, 2]]);
   assert.deepEqual(index(run).scopes.map((row: { cases: string[] }) => row.cases), [ids.slice(0, 26), ids.slice(26)]);
   await verifyFinal(run, ids, ids, run.sent);
