@@ -24,6 +24,7 @@ test('a rework replaced by a smaller plan ends through its successor and the boo
     assert.equal(totals.cases, 2);
     assert.equal(totals.accepted, 1);
     assert.deepEqual(flow.submissions.slice(0, 2), [2, 1]);
+    assert.deepEqual(ids.map(id => flow.agents.filter(label => label.startsWith('编写 ') && label.endsWith(id)).length), [2, 1]);
     const replaced = json(join(flow.folder, 'rework-2', 'open-compile.json')).plan_run as string;
     const successor = json(join(flow.folder, 'reopen-1', 'open-compile.json')).plan_run as string;
     const old = await bed.runRecord(replaced);

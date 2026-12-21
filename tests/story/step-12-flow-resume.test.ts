@@ -20,6 +20,7 @@ test('S12 整条流程：一次没做完的编译，再启动时没有写范围�
   const second = await runCompileFlow(bed, { cases, folder: first.folder, booking: first.booking });
   assert.deepEqual([second.result.status, second.result.totals, second.submissions], ['done', all(1), [1]], '接着做完的是原来那一条：' + JSON.stringify(second.result).slice(0, 1500));
   assert.equal(existsSync(join(first.folder, 'previous-compile-1')), false, '没有收起');
+  assert.deepEqual(second.agents.filter(label => label.startsWith('重组 ') || label.startsWith('编写 ') || label.startsWith('审计 ')), [], '已经过关的计划从设备结果继续，不再次派发');
   assert.deepEqual(json(join(first.folder, 'open-compile.json')).scope.cases, part);
 });
 
