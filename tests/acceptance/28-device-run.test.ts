@@ -1050,6 +1050,19 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
       // 3. Transactional activeDispatchRuns avoids historical scans while seeing uncommitted reservations inside tx.
       await activeDispatchRuns(store);
       const baseBinding = await dispatch().journal.binding(secondJob.job);
+      // The PostgreSQL snapshot spans databases. As in the append cursor tests, a
+      // completed job is only settled once the transactions at its horizon finish.
+      // Before then the transaction overlay has to read that job again.
+      assert.ok(store.appendHorizon);
+      const held = await store.appendHorizon();
+      const deadline = Date.now() + 60_000;
+      let horizon = await store.appendHorizon();
+      while (horizon.oldest < held.next && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 25));
+        horizon = await store.appendHorizon();
+      }
+      assert.ok(horizon.oldest >= held.next, `waiting for settled jobs: oldest ${horizon.oldest}, needed ${held.next}`);
+      await activeDispatchRuns(store);
       resetCounters();
       const sentinel = new Error('rollback synthetic uncommitted reservation');
       await assert.rejects(
