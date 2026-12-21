@@ -17,6 +17,7 @@ test('S12 整条流程：一次没做完的编译，工作流包发布了新版�
   bed.gateway.behaviour.loginRefused.add(1);
   const first = await runCompileFlow(bed, { cases, skip: { cases: [ids[2]!], reason: '资料定不了：合成的理由' } });
   assert.deepEqual([first.result.status, first.submissions], ['stopped', []], '设备登录被拒，第一次启动停下：' + JSON.stringify(first.result).slice(0, 1500));
+  for (const id of ids) assert.equal(first.agents.filter(label => label.startsWith('编写 ') && label.endsWith(id)).length, 1);
   bed.gateway.behaviour.loginRefused.clear();
   const before = json(join(first.folder, 'pipeline.json')) as { plan_run: string; cases: Array<{ autoid: string; stage: string }> };
   assert.deepEqual(before.cases.map((one) => one.stage).sort(), ['excluded', 'ready', 'ready'], '两条写好了，一条没有放进编译');
