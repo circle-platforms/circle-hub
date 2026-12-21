@@ -482,7 +482,7 @@ export function checkRecomposition(input: any): any[] {
                 if (row.adjudicated_by !== undefined && row.adjudicated_by !== null) {
                     if (!review || review.state !== 'settled' || row.adjudicated_by !== review.reference)
                         inconc('用例原句 ' + atom.id + ' 引用的独立裁定不适用于本提案', '独立裁定模型');
-                    else
+                    else if (!reviews.some(r => r.atom === review.atom && r.reference === review.reference))
                         reviews.push(review);
                 }
             }

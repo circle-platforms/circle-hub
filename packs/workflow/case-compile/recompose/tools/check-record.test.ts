@@ -104,6 +104,11 @@ test('a cited bound specification is sent as grounds and checked from its verifi
       slots: [{ atom_id: expectation.id, knowledge_location: 'recomposable_from_elsewhere', evidence_refs: [first] }],
       preconditions: [{ atom_id: item.fields.atoms[0].id, status: 'declared', source_refs: [second], summary: 'Synthetic prerequisite' }],
     });
+    const secondary = lite(item, {}, {preconditions:[
+      {atom_id:'a1', summary:'first', adjudication_state:'missing_prerequisite',source_refs:[first]},
+      {atom_id:'a1', summary:'second', adjudication_state:'settled',source_refs:[second]},
+    ]});
+    assert.deepEqual(itemSubmission(item, secondary, 'scripted', run).slots.record[0].grounds, [first,second]);
     const claim = itemSubmission(item, file, 'scripted', run).slots.record[0];
     assert.deepEqual(claim.grounds, [first, second]);
     assert.deepEqual(claim.data.expected_results.method.sources, file.method.sources);

@@ -164,7 +164,7 @@ export const SUBAGENT_ROLES: readonly SubagentRoleSpec[] = [
 
 ## Self-check
 
-After writing (or reworking) the record, run the \`check-record.ts --file\` command from "Execution commands" in your task file. The local check permits hand-in when \`"ok":true\` or every remaining issue is \`"verdict":"inconc"\` (references unreadable offline that Hub resolves). Self-check is offline and never contacts Hub. Report the actual result and all remaining errors to the coordinator.
+After writing (or reworking) the record, run the \`check-record.ts --file\` command from "Execution commands" in your task file. Use the JSON result even when a shell pipeline exits successfully. For a missing reference, compare the cited value with this item's \`fields.atoms[].reference\`, the locked knowledge entries and the bound specification references in \`sources.json\`. Keep the original conditions and ordered commands. A missing reference from a different case cannot serve as evidence. Report unresolved checks as such. Self-check is offline and never contacts Hub. Report the actual result and all remaining errors to the coordinator.
 
 ## Reply format
 

@@ -4,6 +4,8 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- `case-compile` 3.37.11 keeps the selected cases in a single queue at Circle’s configured concurrency. `recompose` 1.5.8 preserves the separate conditions and command adaptations of each action and submits the bound specification references for verification. The writer and fidelity audit receive all conditions.
+
 - `case-compile` 3.37.10 checks each test target's current build against the inventory bound to the booking. A supporting host with no product version no longer blocks a new run when all test targets have reported their builds.
 
 - `case-compile` 3.37.8 (candidate, decision 388) delegates general agent and model retry policy to Circle. Remove pack-managed task retry budgets, automatic redispatch of failed recomposition, authoring, audit or analysis tasks, single-use restart numbers and the forced-restart hook, retry-model selection and the agent-duration argument. Record absent or refused results and keep completed work and delivery evidence. A deliberate new launch can recheck a kept plan after a judging-service problem is fixed, without reauthoring it. New device observations can still support rework and delivery verification. Circle's corresponding generic retry changes are developed separately.

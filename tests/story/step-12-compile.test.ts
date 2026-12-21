@@ -1415,7 +1415,13 @@ test('S09-7 续 规格书依据逐字绑定，同一动作的多个前提和改�
     // run that did not bind it, even though the object exists in the Hub.
     const unbound = await opened(false);
     const absent = await submit(unbound, [simple(unbound.items[0]!), simple(unbound.items[1]!, [specRef])]);
-    notAccepted(absent.envelope, unbound.items[1]!.id, specRef);
+    // The whole result is refused at the audience check. Per-item diagnostics
+    // must not disclose a specification that this run cannot read.
+    assert.equal(absent.envelope.acceptance, 'not_accepted');
+    assert.deepEqual((absent.envelope.errors as Array<{code: string}>).map(error => error.code), ['RESULT_GROUNDS_UNREADABLE']);
+    assert.ok(!JSON.stringify(absent.envelope.errors).includes(specRef));
+    assert.ok(!answerStatuses(absent.envelope).some(row => row.item === unbound.items[1]!.id &&
+      row.requirements.some(requirement => requirement.requirement === 'record' && requirement.status === 'satisfied')));
     assert.ok(!(claimOf(absent.body, unbound.items[1]!.id).grounds ?? []).includes(specRef));
   } finally {
     bed.rewriteSpec();

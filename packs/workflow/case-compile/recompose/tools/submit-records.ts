@@ -307,7 +307,8 @@ function citedEvidence(data: Row, sources: ReadonlyMap<string, string>): string[
     ...list(data.expected_results?.slots).flatMap(slot => refs(slot.evidence_refs)),
     ...list(data.traceability?.governing_sources).map(row => row.ref),
     ...list(data.traceability?.candidates).map(row => row.ref),
-    ...list(data.preconditions).flatMap(row => refs(row.source_refs)),
+    ...list(data.preconditions).flatMap(row =>
+      (Array.isArray(row.parts) ? list(row.parts) : [row]).flatMap(part => refs(part.source_refs))),
     ...list(data.postconditions).flatMap(row => refs(row.source_refs)),
     ...list(data.open_issues).map(row => row.source_ref),
     ...list(data.test_inputs?.actions).flatMap(action => [

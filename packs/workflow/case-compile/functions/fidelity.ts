@@ -43,7 +43,14 @@ export function fidelityBrief(item: string, original: unknown, plan: unknown, sc
     const session = managedSession(scope, call.object, call.method, call.keywords.context);
     if (session) sessions.set(i + 1, { segment: session.segment, identity: session.identity });
   }
-  return genericFidelityBrief(item, original, plan, { path: scope.path, declared: scope.execution_context, sessions });
+  // The generic fidelity module takes a flat list of prerequisites. Keep its
+  // evidence and its digest in step with the individual claims the writer saw.
+  const source = isRecord(original) && Array.isArray(original.preconditions) &&
+    original.preconditions.some(row => isRecord(row) && Array.isArray(row.parts))
+    ? { ...original, preconditions: original.preconditions.flatMap(row =>
+        isRecord(row) && Array.isArray(row.parts) ? row.parts : [row]) }
+    : original;
+  return genericFidelityBrief(item, source, plan, { path: scope.path, declared: scope.execution_context, sessions });
 }
 
 export function uncoveredAuthorStepText(brief: FidelityBrief, coverage: AuthorStepCoverage, step: AuthorStep): string {

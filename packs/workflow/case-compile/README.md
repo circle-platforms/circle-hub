@@ -16,9 +16,13 @@
 4. 失败分析与返工：`failure-attribution:failure-attributor` 经 JSON Schema 交回结构化结论，各自交回时就由 `pipeline.ts note` 检查写入 `<轮目录>/notes/<序号>.json`，分析代理没有交回可用结论时保留缺少分析的事实，流程继续处理其它用例（决定 388）（另有 `tools/judge-stats.ts` 汇总判断校准与设备结果对比）；`pipeline.ts rework` 新建运行并调用 `functions/carry-plans.ts` 结转通过的计划，每条最多 3 轮测试执行返工（交付关闭另按不同计划内容计最多 3 份，同一份计划重跑不增加不同内容份数；`MAX_ROUNDS`/`MAX_VOLUMES` 由 `functions/delivery.ts` 统一导出，其中 `MAX_ROUNDS` 来自 `failure-attribution` 模块）。`rework-<n>/prior-plans/` 把展开的长名字写回定长占位。
 5. 交付：`tools/assemble-delivery.ts --state` 汇总当前编译范围，生成交付目录（工作簿、`delivery_report.md`、`delivery.json` 等）与回复。只有一个编译范围时继续使用这一交付。多个编译范围时，各范围交付保留预订并登记摘要，全部结束后由 `tools/assemble-scopes.ts` 汇总。工作目录里的编译是在较早一次启动给的预订下开的、这次启动给的是另一个预订时，工作流给 `assemble-delivery.ts` 和 `pipeline.ts stop` 多传 `--booking`（这次自己预订的再传 `--booking-acquired yes`），两份都处理：编译实际测试执行用的那份（创建运行记录里的，由记录说它是不是这次编译自己预订的）在前，这次给的那份（释放用默认的设备清单）在后，各自只在编译或这次启动自己预订时释放，`--keep-booking` / `--release-booking` 对两份都算；给的是记录里的那个预订或没给预订时，仍由创建运行记录说了算。已经释放的预订记在 `compile-checkpoint.json` 的 `released_bookings` 里（交付、停下和结束时的工具写；流程用 `pipeline.ts checkpoint` 整份重写检查点时，文件里已有的照旧保留）：同一份状态再出交付时不再向 Hub 要求释放（Hub 会拒绝“没有持有这个预订”，调用日志里留一条错误），最后回复写“在此前已释放，这次没有再释放”。什么都没交付就结束（所有用例都停下或排除）时，工作流用 `pipeline.ts stop --end nothing_delivered`（不写 `--end` 的 `stop` 是用户要求停下）按同样的规则处理，回复写明结果；创建运行就被拒或失败（没有开出运行）时用 `--end not_opened` 释放这次启动自己预订的那一份，用户自己的预订不释放，停下的下一步写明要先重新预订、再写新的 `booking`。开出运行以后因故障停下不释放：运行挂在预订的血缘下，释放以后接着做，测试执行会被 Hub 拒绝派发，已经做了的编译只能重来；`--end nothing_delivered` 在设备上还有没结束的验证作业或查不清时也不释放。交付带的测试执行（运行和作业都一样）与同目录里较早一份完整交付相同时，最后回复和 `delivery_report.md` 开头写明这次没有再测试执行、沿用的是哪一份、最近一次测试执行何时开始，`delivery.json` 记 `repeats`；较早那份还有 hints、读不出来、或这次多了新的测试执行时不写。test-bed 答复“没有持有这个预订”不当成已经释放（`pipeline.ts stop` 同）：它既可能是预订已经没有持有记录，也可能是别人仍持有（管理员或别的用户拿他的预订去释放），所以由 Hub 的租约视图判断，已无持有记录才写已释放，仍被持有写没有释放，视图读不到写是否已释放未知。
 
-### 编译范围与最终交付（决定 376、383、388）
+### 编译范围与最终交付（决定 376、383、388、390）
 
-用户通过 `args.scope`、`args.autoid` 或 `args.exclude` 指定本次编译的用例。首次创建运行时，`open-compile.ts --schedule` 根据经过检查的脑图和选定的用例按脑图顺序切分编译范围。每个范围的用例数量沿用 Circle 的 `CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS`，未设置时为 6。多个编译范围的划分与脑图原件摘要写入首个 `open-compile.json` 的 `selection`。例如 14 条选定用例在默认设置下为 6、6、2 条。只有一个范围时沿用原工作目录布局。
+新编译把全部选中的用例放进同一个队列。默认选整份脑图，也可用 `args.scope`、`args.autoid` 或 `args.exclude` 选择用例。工作流只用 Circle 客户端的 `CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS` 控制并发。有空位时继续取下一条可做的任务，无需等前面的用例上机。执行器按工作簿容量和执行身份划分测试执行作业，保持各自的记录与证据。
+
+编译包把同一条原句的多项前置条件按原顺序保存在 `preconditions[].parts`，总状态取仍有冲突、尚未确定、缺少前置条件、已确认中的最优先一项。各项的状态、来源与说明分别交给写手。相容的多条改写保存在 `adaptation.parts`，命令按原顺序连接，保留重复项及每段依据。重组校验逐项核对汇总状态、命令和依据。单项沿用原格式。
+
+以下多范围步骤仅用于恢复已经有编译范围索引的旧工作目录。
 
 多个范围共用已有预订、构建、产品及首次锁定的脑图原件。首个范围仍在工作目录根，其后依次为 `compile-scopes/2/`、`compile-scopes/3/`。每个范围有各自的运行记录、流水线状态、检查点、测试执行轮次和返工。后续范围从首个创建记录取得输入和知识根依据，用例序号保留在整个选定用例列表中的位置。`compile-scopes/index.json`（`compile-scopes@1`）记录范围顺序、每个范围交付的路径与摘要，以及全体范围的结束状态。
 
