@@ -43,6 +43,8 @@ export interface FlowOptions {
   folder?: string;
   booking?: string;
   keepBooking?: boolean;
+  /** The target is accessible at booking and plan opening, then refuses login at the merge. */
+  refuseLoginAtMerge?: number;
   judge?: 'plumb' | 'model';
   plumb?: { url?: string; key?: string };
   /** Omit to exercise the client's default. Legacy batch stories name their own width. */
@@ -252,6 +254,9 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
   const expand = (command: string): string => command.replaceAll('%HUB_URL%', hubUrl).replaceAll('%HUB_TOKEN%', token).replaceAll('%PLUMB_URL%', options.plumb?.url ?? '%PLUMB_URL%').replaceAll('%PLUMB_API_KEY%', options.plumb?.key ?? '%PLUMB_API_KEY%');
   const execute = async (command: string, opts: { timeout?: number; label?: string } = {}): Promise<{ code: number; output: string }> => {
     chooseFailing();
+    if (options.refuseLoginAtMerge !== undefined && command.includes('/tools/open-merge.ts')) {
+      bed.gateway.behaviour.loginRefused.add(options.refuseLoginAtMerge);
+    }
     const interruption = options.interrupt;
     if (interruption && currentScope() === interruption.scope && command.includes('/tools/' + interruption.tool) && (!interruption.command || command.includes(interruption.command))) {
       if (interruption.afterDeviceSubmission) {

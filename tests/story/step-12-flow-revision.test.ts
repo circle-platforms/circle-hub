@@ -14,9 +14,14 @@ const skip = COMPILE_SKIP;
 
 test('S12 整条流程：一次没做完的编译，产品的参考资料有了新修订之后再启动，接着做完，不收起；命令变了，Hub 才说资料变了', { skip, timeout: 1_200_000 }, async () => {
   const ids = autoids(3), cases = standardCases(ids), part = [ids[0]!];
-  bed.gateway.behaviour.loginRefused.add(1);
-  const first = await runCompileFlow(bed, { cases, only: part });
+  const first = await runCompileFlow(bed, { cases, refuseLoginAtMerge: 1, only: part });
   assert.deepEqual([first.result.status, first.submissions], ['stopped', []], '设备登录被拒，第一次启动停下：' + JSON.stringify(first.result).slice(0, 1500));
+  assert.ok(bed.gateway.behaviour.deniedLogins.includes(1), '编写之后确有设备拒绝登录');
+  const prepared = json(join(first.folder, 'pipeline.json')).cases;
+  assert.deepEqual(prepared.map((row: { autoid: string; stage: string }) => [row.autoid, row.stage]), [[part[0], 'ready']]);
+  for (const stage of ['重组', '编写', '审计']) {
+    assert.equal(first.agents.filter(label => label.startsWith(stage + ' ') && label.endsWith(part[0]!)).length, 1);
+  }
   bed.gateway.behaviour.loginRefused.clear();
   const opened = json(join(first.folder, 'open-compile.json')) as { recompose_run: string; plan_run: string };
 
