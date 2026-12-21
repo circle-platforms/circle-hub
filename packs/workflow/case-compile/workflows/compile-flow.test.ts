@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
@@ -11,8 +10,7 @@ import { SYSEXITS } from '../functions/sysexits.ts';
 import { lookupFixture, writeLookupDownload } from '../testing/lookup-fixture.ts';
 import { commandApproved, commandSegments } from '../testing/circle-approval.ts';
 import { renderTaskBrief, SUBAGENT_ROLES } from '../functions/subagent-roles.ts';
-import { autoidOf, BOOKING, draftPlan, draftRun, LOG_LINE, makeWorld, RECOMPOSE_RUN, SECRETS, SKILL, startArgs, type Options } from '../testing/flow-bench.ts';
-import { runCheckPlan } from '../tools/check-plan.ts';
+import { autoidOf, BOOKING, LOG_LINE, makeWorld, RECOMPOSE_RUN, SECRETS, SKILL, startArgs, type Options } from '../testing/flow-bench.ts';
 
 const SOURCE = readFileSync(new URL('./compile-flow.js', import.meta.url), 'utf8');
 const COMMANDS_DECL = JSON.parse(readFileSync(new URL('./compile-flow.commands.json', import.meta.url), 'utf8')) as {
@@ -26,7 +24,6 @@ const wordsOf = (line: string): string[] => [...line.matchAll(/"([^"]*)"|'([^']*
 const commandLine = (command: string): string => command.split('\n')[0]!.replace(/^\(echo [^)]*\) \| /, '');
 const toolOf = (c: string): string => commandLine(c).replace(/^node ["'][^"']*\/(?:recompose|case-compile)\/tools\/|^node ["'][^"']*\/tools\//, '').split(/["']/)[0]!;
 const shape = (cs: string[]): string[] => cs.map((c) => { const t = toolOf(c), w = commandLine(c).slice(commandLine(c).indexOf(t) + t.length + 2).split(' '); return t === 'pipeline.ts' ? t + ' ' + w[0] : t; });
-const businessShape = (cs: string[]) => shape(cs).filter(c => c !== 'pipeline.ts agent-round' && c !== 'pipeline.ts agent-end');
 const word = (c: string, name: string): string => { const f = wordsOf(commandLine(c)); return f[f.indexOf(name) + 1]!; };
 const readJson = (path: string): any => JSON.parse(readFileSync(path, 'utf8'));
 const failFirstTwo: Options = { verdict: (run) => (run < 3 ? 'fail' : 'pass'), slices: 1 };
@@ -149,15 +146,8 @@ writeFileSync('shell-receipt.json', JSON.stringify({ args: process.argv.slice(2)
 test('three device rounds end-to-end: segmented merge, pipeline.ts note, --state delivery, checkpoint, and command declaration parity', async () => {
   const world = await makeWorld(failFirstTwo), result = await world.run(startArgs());
   assertMatchesWorkflowCommands(world.commands);
-  const rounds = world.commands.filter(command => shape([command])[0] === 'pipeline.ts agent-round');
-  assert.equal(shape(world.commands)[0], 'pipeline.ts agent-round');
-  assert.equal(word(rounds[0]!, '--event'), 'start');
-  assert.equal(shape(world.commands).at(-1), 'pipeline.ts agent-round');
-  assert.equal(word(rounds.at(-1)!, '--event'), 'end');
-  assert.equal(word(rounds.at(-1)!, '--returned'), 'done');
-  assert.deepEqual(rounds.slice(1, -1).map(command => word(command, '--event')), ['settle', 'settle', 'settle', 'settle', 'settle']);
   const roundShape = (pre: string[]) => [...pre, 'pipeline.ts collect', 'open-merge.ts', 'open-merge.ts', 'open-merge.ts', 'open-merge.ts', 'pipeline.ts position', 'download-returns.ts', 'download-returns.ts', 'pipeline.ts position'];
-  assert.deepEqual(businessShape(world.commands).filter((c) => c !== 'pipeline.ts checkpoint'), [
+  assert.deepEqual(shape(world.commands).filter((c) => c !== 'pipeline.ts checkpoint'), [
     'pipeline.ts position', 'open-compile.ts', 'pipeline.ts position', 'download-run.ts', 'download-run.ts', 'pipeline.ts init',
     ...roundShape(['pipeline.ts position', 'pipeline.ts resume', 'pipeline.ts next', 'pipeline.ts next', 'pipeline.ts position']),
     'task-brief.ts', 'pipeline.ts note', 'pipeline.ts rework',
@@ -318,7 +308,7 @@ test('a launch that finds the flow stopped at a dispatch the Hub did not send re
   assertMatchesWorkflowCommands(world.commands);
   assert.deepEqual([done.status, done.delivery], ['done', 'delivery-1']);
   const second = world.commands.slice(mark), resubmit = second.find((c) => toolOf(c) === 'submit-plans.ts')!;
-  assert.deepEqual(businessShape(second).slice(0, 6), ['pipeline.ts position', 'pipeline.ts inputs', 'pipeline.ts checkpoint', 'submit-plans.ts', 'pipeline.ts position', 'download-returns.ts'], 'the launch asks the Hub first (decision 236); the checkpoint is saved before the plans go out, and they go out before the refusal is read again');
+  assert.deepEqual(shape(second).slice(0, 6), ['pipeline.ts position', 'pipeline.ts inputs', 'pipeline.ts checkpoint', 'submit-plans.ts', 'pipeline.ts position', 'download-returns.ts'], 'the launch asks the Hub first (decision 236); the checkpoint is saved before the plans go out, and they go out before the refusal is read again');
   assert.deepEqual([ranTool(second, 'submit-plans.ts'), ranTool(second, 'open-merge.ts'), world.resubmits], [1, 0, [{ run: MERGE_RUN, model: 'synthetic-model', plans: 'plans-1' }]], 'the plans go once, as they are, and nothing is merged again');
   assert.equal(word(resubmit, '--timeout-sec'), '480');
   assert.equal(world.labels[mark + second.indexOf(resubmit)], '重新启动后原样重新提交计划 ' + MERGE_RUN);
@@ -350,7 +340,7 @@ test('a resubmission after a start again that failed is not counted: the next la
   const failed = await world.run(startArgs());
   assertMatchesWorkflowCommands(world.commands);
   assert.deepEqual([failed.status, failed.reason], ['stopped', '参数无效：Hub 这次没有接受自动化用例。请核对后重试。再启动 compile-flow（参数不变），它从状态接着做。']);
-  assert.deepEqual(businessShape(world.commands.slice(mark)), ['pipeline.ts position', 'pipeline.ts inputs', 'pipeline.ts checkpoint', 'submit-plans.ts', 'pipeline.ts checkpoint'], 'the stop is at once: the stored refusal is not read again as if the plans had gone');
+  assert.deepEqual(shape(world.commands.slice(mark)), ['pipeline.ts position', 'pipeline.ts inputs', 'pipeline.ts checkpoint', 'submit-plans.ts', 'pipeline.ts checkpoint'], 'the stop is at once: the stored refusal is not read again as if the plans had gone');
   assert.deepEqual(readJson('compile-checkpoint.json').relaunch_resubmits, {}, 'what did not reach the Hub is no resubmission');
 
   failing = false; mark = world.commands.length;
@@ -376,14 +366,14 @@ test('a launch that finds the plans of this returns directory already resubmitte
   assert.deepEqual([done.status, ranTool(world.commands.slice(mark), 'submit-plans.ts'), world.resubmits.length], ['done', 0, 1], 'it only waits on, and sends nothing again');
 });
 
-test('a Hub that could not be polled until the end of a wait slice is an outage that counts, and the third one in a row stops the wait: it is not tests that are still running', async () => {
+test('a failed device poll stops at its recorded outage without sending the command again', async () => {
   // download-returns.ts ends a slice with exit 75 when the tests are still running and with exit 69 when the Hub did not answer its polls; both print an operation that is not done.
   const fact = 'Hub 不可达（ECONNREFUSED），已等待 420 秒并尝试 8 次仍未恢复';
   const outage = (run: string) => ({ code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：' + fact + '。请待 Hub 恢复后用同一命令继续等待。\n' + JSON.stringify({ name: 'operations/device-run/' + run, done: false, metadata: { schema: 'device-returns-operation@1', run, waited_seconds: 420, ended: ['running'] }, error: { code: SYSEXITS.EX_UNAVAILABLE, message: fact } }) });
   const world = await makeWorld({ intercept: (tool, argv) => (tool === 'download-returns.ts' ? outage(argv[argv.indexOf('--run') + 1]!) : undefined) });
   const stopped = await world.run(startArgs());
   assert.equal(stopped.status, 'stopped');
-  assert.equal(world.commands.filter((c) => toolOf(c) === 'download-returns.ts').length, 3);
+  assert.equal(world.commands.filter((c) => toolOf(c) === 'download-returns.ts').length, 1);
   assert.ok(String(stopped.reason).includes(fact), 'the stop says what the tool said');
 });
 
@@ -398,22 +388,15 @@ test('deterministic read-only device-read.ts runs automatically for cleanup prob
   assert.deepEqual([w2.deviceReads.length, w2.resubmits.length], [1, 0]);
 });
 
-test('wait slices, plan/merge refusals, writeLoop outages/retries, and Circle execute/agent failures handle bounds safely', async () => {
+test('normal wait slices and failed commands leave the recorded run recoverable', async () => {
   const wWait = await makeWorld({ slices: 13 }), sWait = await wWait.run(startArgs());
   assert.equal(sWait.status, 'stopped'); assert.match(String(sWait.reason), CATEGORY_RE);
   assert.deepEqual([wWait.commands.filter((c) => toolOf(c) === 'download-returns.ts').length, (await wWait.run(startArgs())).status, wWait.merges.size], [12, 'done', 1]);
   assert.equal(wWait.resubmits.length, 0, 'a start again after a stop that was not at an unsent dispatch sends no plans');
 
-  const wMergeRef = await makeWorld({ refuse: (n) => (n === 1 ? { kind: 'merge', cases: [{ item: 'doc:00', requirement: 'workbook_verified', words: '合成：工作簿对不上' }] } : undefined) });
-  assert.equal((await wMergeRef.run(startArgs())).status, 'done');
-  assert.equal(word(wMergeRef.commands.find((c) => c.includes(' reopen '))!, '--refused'), join('merge-1', 'refused.json'));
-
-  const wPlanCap = await makeWorld({ refuse: () => ({ kind: 'plan', cases: [{ item: 'doc:00', requirement: 'expected_grounded', words: '合成原话' }] }) }), sPlan = await wPlanCap.run(startArgs());
-  assert.equal(sPlan.status, 'stopped'); assert.match(String(sPlan.reason), /^暂时不可用：Hub 一再不接受脚本合并，重新提交 2 次仍没有判正确/);
-
   const noCard = await makeWorld({ card: false });
   assert.match(String((await noCard.run(startArgs())).reason), /^不存在：工作目录里没有 scope\.md/);
-  assert.deepEqual(businessShape(noCard.commands), ['pipeline.ts position']);
+  assert.deepEqual(shape(noCard.commands), ['pipeline.ts position']);
 
   const rejWorld = await makeWorld({ intercept: (tool) => (tool === 'open-compile.ts' ? Promise.reject(new Error('hook denied execute')) : undefined) }), rRej = await rejWorld.run(startArgs());
   assert.equal(rRej.status, 'stopped'); assert.match(String(rRej.reason), /^暂时不可用：hook denied execute/);
@@ -421,139 +404,20 @@ test('wait slices, plan/merge refusals, writeLoop outages/retries, and Circle ex
   const timeoutWorld = await makeWorld({ intercept: (tool) => (tool === 'open-compile.ts' ? { code: 1, output: 'Command ended: timeout' } : undefined) });
   assert.match(String((await timeoutWorld.run(startArgs())).reason), /^暂时不可用：Command ended: timeout/);
 
-  // The prior in-job agent retry assertions are replaced by the redispatch stories (owner 2026-12-20 16:11 and 18:31).
-
   let dlCalls = 0;
-  const retryDl = await makeWorld({ intercept: (tool) => (tool === 'download-run.ts' && ++dlCalls === 1 ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：503 Service Unavailable' } : undefined) });
-  assert.deepEqual([(await retryDl.run(startArgs())).status, dlCalls], ['done', 3]);
+  const failedDl = await makeWorld({ intercept: (tool) => (tool === 'download-run.ts' && ++dlCalls === 1 ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：503 Service Unavailable' } : undefined) });
+  assert.deepEqual([(await failedDl.run(startArgs())).status, dlCalls], ['stopped', 1]);
 });
 
-// A subagent's name is its stage and number followed by the mind map's id of its case.
-const writer0 = '编写 00 · ' + autoidOf(0);
-const savedDraft = (k: string, interval = 60) => 'cases/' + k + '/draft-' + createHash('sha256').update(draftPlan(k, interval)).digest('hex') + '.json';
-const writeDraft = (k: string, interval = 60) => {
-  mkdirSync('cases/' + k + '/plan', { recursive: true });
-  const file = 'cases/' + k + '/plan/' + k + '.json';
-  writeFileSync(file, draftPlan(k, interval));
-  return file;
-};
-
-test('an interrupted writer gets its exact draft on each main-agent restart without completing the assignment', async () => {
-  const seen: Array<string | undefined> = [];
-  const final = JSON.stringify({ ...JSON.parse(draftPlan('00', 61)), text: '合成修订计划' });
-  const world = await makeWorld({
-    writes: label => label !== writer0,
-    async intercept(tool, words) {
-      if (tool === 'pipeline.ts' && words[0] === 'init') await draftRun(readJson('open-compile.json').plan_run);
-      return undefined;
-    },
-    async ends(label, turn, { model, prompt }) {
-      if (label !== writer0) return true;
-      seen.push(model);
-      if (turn > 1) {
-        const n = turn === 2 ? 60 : 61, path = savedDraft('00', n);
-        assert.ok(prompt.includes(path));
-        assert.equal(readFileSync(path, 'utf8'), draftPlan('00', n));
-        assert.ok(!existsSync('cases/00/ready'));
-      }
-      const file = turn === 3 ? 'cases/00/plan/00.json' : writeDraft('00', turn === 1 ? 60 : 61);
-      if (turn === 3) writeFileSync(file, final);
-      const check = await runCheckPlan(['--file', file, '--run', 'plan-run']);
-      assert.equal(check.code, 0, check.stderr);
-      assert.equal(JSON.parse(check.stdout).ok, true);
-      return turn === 3;
-    },
-  });
-  const args = startArgs({ retry_models: ['alternate'] });
-  const first = await world.run(args);
-  assert.equal(first.status, 'redispatch');
-  assert.deepEqual(seen, [undefined]);
-  assert.deepEqual([world.merges.size, world.deviceRuns.n, world.delivered.length], [0, 0, 0]);
-  const saved = readJson('pipeline.json').cases[0];
-  assert.deepEqual([saved.stage, saved.attempts.write, saved.ready_sha256], ['writing', 1, undefined]);
-  assert.ok(!saved.action.description.includes(savedDraft('00')));
-  assert.equal(world.pipelineCalls.filter(c => c.includes('check-plan.ts')).length, 0);
-  const second = await world.run((first.next as { args: typeof args }).args);
-  assert.equal(second.status, 'redispatch');
-  assert.deepEqual(seen, [undefined, 'alternate']);
-  const done = await world.run((second.next as { args: typeof args }).args);
-  assert.equal(done.status, 'done', String(done.reason));
-  assert.deepEqual(seen, [undefined, 'alternate', undefined]);
-  assert.equal(readFileSync(savedDraft('00'), 'utf8'), draftPlan('00'));
-  assert.equal(readFileSync(savedDraft('00', 61), 'utf8'), draftPlan('00', 61));
-  assert.equal(readFileSync('cases/00/ready/00.json', 'utf8'), final);
-  for (const gate of ['check-plan.ts', 'cmd-verify-plumb.ts', 'fidelity-plumb.ts', 'fidelity-apply.ts'])
-    assert.equal(world.pipelineCalls.filter(c => c.includes(gate)).length, 1, gate);
-  assert.deepEqual([world.merges.size, world.deviceRuns.n, world.delivered.length], [1, 1, 1]);
-  assertMatchesWorkflowCommands(world.commands);
-});
-
-// Reassignment across jobs, retry-model selection and the bounded pause are covered by the redispatch stories, replacing the old in-job retries by the owner's decision.
-
-test('args.retry_models are refused with their position, the value received and the values allowed', async () => {
-  for (const [args, said] of [
-    [{ retry_models: 'alternate' }, /args\.retry_models 收到 alternate，要写成模型名的数组/],
-    [{ retry_models: ['alternate', ' padded'] }, /args\.retry_models\[1\] 收到  padded，每项要写成非空/],
-    [{ retry_models: [''] }, /args\.retry_models\[0\]/],
-  ] as const) {
-    const world = await makeWorld();
-    const result = await world.run(startArgs(args));
-    assert.equal(result.status, 'stopped');
-    assert.match(String(result.reason), said);
-  }
-});
-
-test('args.agent_timeout_seconds reaches every agent call, the failure analysis included, as maxDurationMs in milliseconds, and without it no call carries a limit', async () => {
-  const limits = async (args: Record<string, unknown>) => {
-    const seen = new Set<number | undefined>(), analysed = new Set<number | undefined>();
-    const world = await makeWorld({ ...failFirstTwo, ends: (_label, _turn, options) => { seen.add(options.maxDurationMs); return true; }, attributor: (call) => { analysed.add(call.maxDurationMs); return undefined; } });
-    assert.equal((await world.run(startArgs(args))).status, 'done');
-    return { seen: [...seen], analysed: [...analysed] };
-  };
-  assert.deepEqual(await limits({ agent_timeout_seconds: 73 }), { seen: [73_000], analysed: [73_000] });
-  assert.deepEqual(await limits({}), { seen: [undefined], analysed: [undefined] });
-});
-
-test('args.agent_timeout_seconds is refused with its position, the value received and the values allowed, before any tool runs', async () => {
-  for (const [value, received] of [[0, '0'], [1.5, '1.5'], ['60', '60'], [2147484, '2147484'], [-3, '-3']] as const) {
-    const world = await makeWorld();
-    const result = await world.run(startArgs({ agent_timeout_seconds: value }));
-    assert.equal(result.status, 'stopped');
-    const reason = String(result.reason);
-    for (const part of ['args.agent_timeout_seconds', received, '2147483']) assert.ok(reason.includes(part), reason);
-    assert.deepEqual(world.commands, []);
-  }
-});
-
-// The main's redispatch and structural refusal now have their own story scenarios (owner decision of 2026-12-20).
-
-
-test('an analysis refusal and an interrupted analysis share the two-ask limit in either order', async () => {
-  const invalid = { judged: '无结论：设备不认这条命令（模型的判断，未经确认）', cause: '设备回答未知命令', remedy: '改用手册里的写法后再上机', evidence: '非原话' };
-  for (const responses of [[invalid, null], [null, invalid]]) {
-    const prompts: string[] = [];
-    const w = await makeWorld({ verdict: n => n === 1 ? 'fail' : 'pass', attributor: call => { prompts.push(call.prompt); return responses[prompts.length - 1]; } });
-    let result = await w.run(startArgs());
-    if (responses[0] === null) {
-      assert.equal(result.status, 'redispatch');
-      result = await w.run((result.next as { args: Record<string, unknown> }).args);
-    }
-    assert.equal(result.status, 'done', String(result.reason));
-    assert.equal(prompts.length, 2);
-    const record = readJson('agent-ends.json');
-    const a = Object.values(record.assignments).find((row: any) => row.stage === 'analysis') as any;
-    assert.equal(a.given_up, true);
-    assert.equal(a.ends.length + a.analysis_refusals.length, 2);
-    assert.equal(typeof a.analysis_refusals[0], 'string');
-    assert.ok(a.analysis_refusals[0].length > 0);
-    if (responses[0] === invalid) assert.ok(prompts[1]!.includes(a.analysis_refusals[0]));
-  }
-});
+// Decision 388 removes the compile-owned reassignment, attempt limits, automatic secondary asks and model rotation. The revised story scenarios cover failed assignments and preserved sibling progress.
 
 test('failure analysis notes reject invalid evidence, keep UTF-8/quotes via pipeline.ts note, and assemble hints stop cleanly', async () => {
   const good = { judged: '无结论：设备不认这条命令（模型的判断，未经确认）', cause: '设备回答未知命令', remedy: '改用手册里的写法后再上机', evidence: LOG_LINE };
-  const wRetry = await makeWorld({ verdict: (r) => (r < 2 ? 'fail' : 'pass'), attributor: ({ attempt }) => (attempt === 1 ? { ...good, evidence: '非原话' } : good) });
-  assert.deepEqual([(await wRetry.run(startArgs())).status, wRetry.commands.filter((c) => c.includes(' note ')).length], ['done', 2]);
+  const wRefused = await makeWorld({ verdict: (r) => (r < 2 ? 'fail' : 'pass'), attributor: ({ attempt }) => (attempt === 1 ? { ...good, evidence: '非原话' } : good) });
+  assert.deepEqual([(await wRefused.run(startArgs())).status, wRefused.commands.filter((c) => c.includes(' note ')).length], ['done', 1]);
+  const failures = Object.entries(readJson('compile-checkpoint.json').idempotency).filter(([key]) => key.includes(':analysis_unavailable:'));
+  assert.equal(failures.length, 1);
+  assert.equal(existsSync(join('notes', '00.json')), false);
 
   const odd = { judged: '无结论：含\'单引号\'"双引号"\\斜杠😀\n换行\t制表', cause: 'it\'s 😀', remedy: '$HOME `echo` %HUB_TOKEN%', evidence: LOG_LINE };
   const wOdd = await makeWorld({ verdict: (r) => (r < 2 ? 'fail' : 'pass'), attributor: () => odd });
@@ -682,26 +546,13 @@ test('a compile of several batches reworks a case that failed in a later batch: 
   assert.deepEqual([distinct(reworked.map((call) => String(flag(call, '--from')))), new Set(reworked.map((call) => flag(call, '--dir'))).size], [['run_01batchplanbatchplan002', 'run_01batchplanbatchplan003'], 1]);
 });
 
-test('a batch whose plans the Hub refuses collects them again once they are rewritten and is merged anew, and each batch has its own count of refusals', async () => {
-  // Five cases in three batches; the first hand-in of every batch is refused for one case of that batch, the second is taken.
-  const firstOf = ['00', '02', '04'];
-  const w = await makeWorld({ cases: 5, batchSize: 2, refuse: (n) => (n % 2 === 1 ? { kind: 'plan', cases: [{ item: 'doc:' + firstOf[(n - 1) / 2], requirement: 'expected_grounded', words: '合成原话' }] } : undefined) });
-  const result = await w.run(startArgs());
-  assert.equal(result.status, 'done', String(result.reason ?? ''));
-  // Three refusals in all, more than one batch may have, and no batch had more than one.
-  const checkpoint = readJson('compile-checkpoint.json') as { refusals: number; batch_refusals: Record<string, number> };
-  assert.deepEqual([checkpoint.refusals, checkpoint.batch_refusals], [3, { 1: 1, 2: 1, 3: 1 }]);
-  // Every hand-in was of a fresh collection of the plans, into a directory of its own: the refused one is not gone on with.
-  const merges = w.commands.filter((c) => toolOf(c) === 'open-merge.ts').map((c) => [word(c, '--plans'), word(c, '--out')].join(' '));
-  assert.deepEqual([...new Set(merges)], ['plans-1 merge-1', 'plans-2 merge-2', 'plans-3 merge-1-b2', 'plans-4 merge-2-b2', 'plans-5 merge-1-b3', 'plans-6 merge-2-b3']);
-  assert.equal(w.merges.size, 3, 'one merge run for each batch');
-});
+// Decision 388 removes automatic plan rewrites after a Hub refusal. The current story checks that a refusal is recorded while other cases can carry on.
 
 test('a launch given another booking than the finished compile was opened under tells the delivery which booking it settles and sends nothing to the devices again; the same booking runs the command it ran before', async () => {
   const world = await makeWorld({});
   assert.equal((await world.run(startArgs())).status, 'done');
   const deliveries = (from: number) => world.commands.slice(from).filter((c) => toolOf(c) === 'assemble-delivery.ts');
-  const touched = (from: number) => businessShape(world.commands.slice(from)).filter((c) => c !== 'pipeline.ts checkpoint');
+  const touched = (from: number) => shape(world.commands.slice(from)).filter((c) => c !== 'pipeline.ts checkpoint');
   const first = deliveries(0)[0]!;
   assert.equal(word(first, '--out'), 'delivery-1');
   assert.ok(!first.includes('--booking'), 'the launch that opened the compile leaves the booking to the open record, as it always did');
@@ -849,7 +700,7 @@ test('a launch that cannot open its compile releases the booking it took itself 
   assert.deepEqual(released, [BOOKING]);
   assert.equal(stopped.reason, refusal + '测试环境的预订已释放。处理这一行说的问题后，先重新预订测试环境，再启动 compile-flow：booking 写新预订的编号，booking_acquired 写 true，其余参数不变。');
   assert.ok(!String(stopped.reason).includes('参数不变），它从状态接着做'), 'the next step is not to start again unchanged: the booking it names is released');
-  assert.deepEqual(businessShape(world.commands), ['pipeline.ts position', 'open-compile.ts', 'pipeline.ts stop']);
+  assert.deepEqual(shape(world.commands), ['pipeline.ts position', 'open-compile.ts', 'pipeline.ts stop']);
   const settle = world.commands.find(command => shape([command])[0] === 'pipeline.ts stop')!;
   assert.ok(settle.includes('--end not_opened') && settle.includes('--booking ' + quote(BOOKING) + ' --booking-acquired yes'), settle);
   assert.ok(!settle.includes('--release-booking'), 'only a booking this launch took is released, whatever else was said');
@@ -858,7 +709,7 @@ test('a launch that cannot open its compile releases the booking it took itself 
   released.length = 0;
   const brought = await makeWorld({ hubUrl: hub.url, intercept: refused });
   const kept = await brought.run(startArgs({ booking_acquired: false, release_booking: true }));
-  assert.deepEqual([released, businessShape(brought.commands), kept.reason], [[], ['pipeline.ts position', 'open-compile.ts'], refusal + '处理这一行说的问题后再启动 compile-flow（参数不变），它从状态接着做。']);
+  assert.deepEqual([released, shape(brought.commands), kept.reason], [[], ['pipeline.ts position', 'open-compile.ts'], refusal + '处理这一行说的问题后再启动 compile-flow（参数不变），它从状态接着做。']);
   const asked = await (await makeWorld({ hubUrl: hub.url, intercept: refused })).run(startArgs({ keep_booking: true }));
   assert.deepEqual([released, asked.reason], [[], kept.reason]);
 
@@ -892,7 +743,7 @@ test('the Hub is still reading the manuals and the command tree of the build: th
   const opens = opensOf(world.commands);
   assert.equal(opens.length, 3);
   assert.deepEqual([...new Set(opens)], [opens[0]], 'the same command each time');
-  assert.deepEqual(businessShape(world.commands).slice(0, 5), ['pipeline.ts position', 'open-compile.ts', 'open-compile.ts', 'open-compile.ts', 'pipeline.ts position']);
+  assert.deepEqual(shape(world.commands).slice(0, 5), ['pipeline.ts position', 'open-compile.ts', 'open-compile.ts', 'open-compile.ts', 'pipeline.ts position']);
   const waits = world.logs.filter((line) => line.startsWith('Hub 还在读取这个构建的资料（手册、命令树）'));
   assert.equal(waits.length, 2, 'one line for each time the tool is run again');
   assert.match(waits[0]!, /^Hub 还在读取这个构建的资料（手册、命令树），这次等了 420 秒还没有读完；读取在 Hub 上继续，再创建一次运行（第 2\/\d+ 次）$/);
@@ -904,7 +755,7 @@ test('the Hub is still reading the manuals and the command tree of the build: th
   const stopped = await stuck.run(startArgs());
   assertMatchesWorkflowCommands(stuck.commands);
   assert.ok(OPEN_WAITS >= 2);
-  assert.deepEqual(businessShape(stuck.commands), ['pipeline.ts position', ...Array.from({ length: OPEN_WAITS }, () => 'open-compile.ts'), 'pipeline.ts stop']);
+  assert.deepEqual(shape(stuck.commands), ['pipeline.ts position', ...Array.from({ length: OPEN_WAITS }, () => 'open-compile.ts'), 'pipeline.ts stop']);
   assert.equal(stopped.status, 'stopped'); assert.match(String(stopped.reason), CATEGORY_RE);
   assert.equal(stopped.reason, STILL_READING_LINE + '。测试环境的预订已释放。处理这一行说的问题后，先重新预订测试环境，再启动 compile-flow：booking 写新预订的编号，booking_acquired 写 true，其余参数不变。');
   assert.deepEqual(released, [BOOKING]);
@@ -927,39 +778,35 @@ test('the Hub is still reading the manuals and the command tree of the build: th
   assert.ok(String(stoppedAfter.reason).startsWith(refusal + '测试环境的预订已释放。'), String(stoppedAfter.reason));
 });
 
-// Decision 232. The shape of 2026-12-08: a member's work folder holds a compile the Hub refused to merge more often than the flow asks; the packs and the knowledge were then
-// updated with the fix, and the member asked to compile the mind map again in the same folder. A launch asks the Hub once whether a run opened now would seal what the folder's
-// compile sealed: while it would, the launch goes on with that compile (and here can only merge the same plans once more); once it would not, the compile is set aside whole and
-// the launch compiles from the start.
+// Decision 232: a folder holds an unfinished compile. A new launch asks the Hub once whether
+// its sealed inputs changed, and moves the old work aside only when they did.
 test('a launch asks the Hub whether the inputs of the folder\'s compile are the same now: it goes on with the compile while they are, and sets it aside and compiles from the start once they are not', async () => {
   let refusing = true, updated = false;
-  const refused = [0, 1, 2].map((n) => ({ item: 'doc:0' + n, requirement: 'plan', words: '合成：修复轮数用完' }));
-  const world = await makeWorld({ cases: 3, refuse: () => (refusing ? { kind: 'plan', cases: refused } : undefined), inputs: () => (updated ? { changed: ['knowledge', 'pack'] } : undefined) });
-  const count = (from: number, name: string) => businessShape(world.commands.slice(from)).filter((c) => c === name).length;
+  const world = await makeWorld({ cases: 3, intercept: (tool) => tool === 'open-merge.ts' && refusing ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成：合并工具没有取得答复。' } : undefined, inputs: () => (updated ? { changed: ['knowledge', 'pack'] } : undefined) });
+  const count = (from: number, name: string) => shape(world.commands.slice(from)).filter((c) => c === name).length;
 
   const stopped = await world.run(startArgs());
-  assert.equal(stopped.status, 'stopped'); assert.match(String(stopped.reason), /^暂时不可用：Hub 一再不接受脚本合并，重新提交 2 次仍没有判正确/);
+  assert.equal(stopped.status, 'stopped'); assert.match(String(stopped.reason), /^暂时不可用：合成：合并工具没有取得答复/);
   assert.equal(count(0, 'pipeline.ts inputs'), 0, 'a launch that opens its compile asks nothing about it');
 
   // Nothing was updated: the launch goes on with the compile of the folder, which merges the same plans once and stops where it stopped.
   let mark = world.commands.length;
   const same = await world.run(startArgs());
   assert.deepEqual([same.status, count(mark, 'pipeline.ts inputs'), count(mark, 'open-compile.ts'), count(mark, 'open-merge.ts')], ['stopped', 1, 0, 1]);
-  const refusals = readJson('compile-checkpoint.json').refusals as number, oldPlanRun = readJson('open-compile.json').plan_run as string;
-  assert.ok(refusals > 2);
+  const oldPlanRun = readJson('open-compile.json').plan_run as string, previousCheckpoint = readJson('compile-checkpoint.json');
 
   // The knowledge and the workflow pack were updated, and the Hub accepts what is written under them.
   updated = true; refusing = false; mark = world.commands.length;
   const done = await world.run(startArgs());
   assert.equal(done.status, 'done');
-  assert.deepEqual(businessShape(world.commands.slice(mark)).slice(0, 5), ['pipeline.ts position', 'pipeline.ts inputs', 'pipeline.ts set-aside', 'pipeline.ts position', 'open-compile.ts'], 'nothing of the old compile goes to the Hub again');
+  assert.deepEqual(shape(world.commands.slice(mark)).slice(0, 5), ['pipeline.ts position', 'pipeline.ts inputs', 'pipeline.ts set-aside', 'pipeline.ts position', 'open-compile.ts'], 'nothing of the old compile goes to the Hub again');
   assert.deepEqual([count(mark, 'pipeline.ts inputs'), count(mark, 'open-compile.ts')], [1, 1], 'asked once in a launch, and not about the compile the launch opened');
   assert.ok(world.logs.includes('这个目录里上一次编译用的资料已经更新（手册和命令树、工作流包）：它的文件已收进 previous-compile-1，这次从头重新编译'), world.logs.join('\n'));
-  // The old compile is kept whole, with its count of refusals; the folder's compile is the new one and counts from nothing.
+  // The old compile is kept whole, including the checkpoint which identifies the unfinished work.
   for (const name of ['open-compile.json', 'pipeline.json', 'compile-checkpoint.json', join('plan-run', 'run.json'), join('recompose-run', 'run.json'), 'cases', 'records', 'plans-1']) assert.ok(existsSync(join('previous-compile-1', name)), name);
-  assert.deepEqual([readJson(join('previous-compile-1', 'open-compile.json')).plan_run, readJson(join('previous-compile-1', 'compile-checkpoint.json')).refusals], [oldPlanRun, refusals]);
+  assert.equal(readJson(join('previous-compile-1', 'open-compile.json')).plan_run, oldPlanRun);
+  assert.deepEqual(readJson(join('previous-compile-1', 'compile-checkpoint.json')).idempotency, previousCheckpoint.idempotency);
   assert.notEqual(readJson('open-compile.json').plan_run, oldPlanRun);
-  assert.equal(readJson('compile-checkpoint.json').refusals, 0);
   assert.equal(world.merges.size, 1, 'the one merge run is the new compile\'s');
   assertMatchesWorkflowCommands(world.commands);
 });
@@ -971,7 +818,7 @@ test('what the Hub cannot tell is not taken for changed, and a launch that names
     assert.equal((await world.run(startArgs())).status, 'done');
     const mark = world.commands.length;
     assert.equal((await world.run(startArgs())).status, 'done');
-    assert.deepEqual(businessShape(world.commands.slice(mark)).filter((c) => c !== 'pipeline.ts checkpoint'), ['pipeline.ts position', 'pipeline.ts inputs', 'assemble-delivery.ts']);
+    assert.deepEqual(shape(world.commands.slice(mark)).filter((c) => c !== 'pipeline.ts checkpoint'), ['pipeline.ts position', 'pipeline.ts inputs', 'assemble-delivery.ts']);
     assert.ok(world.logs.some((line) => line.startsWith('Hub 现在答不出这份编译用的资料有没有更新（') && line.endsWith('）：照原样接着做')), world.logs.join('\n'));
     assert.ok(!existsSync('previous-compile-1'));
   }
@@ -981,7 +828,7 @@ test('what the Hub cannot tell is not taken for changed, and a launch that names
   assert.equal((await other.run(startArgs())).status, 'done');
   let mark = other.commands.length;
   assert.equal((await other.run(startArgs({ subject: 'agile:mindmap:900002' }))).status, 'done');
-  assert.deepEqual(businessShape(other.commands.slice(mark)).slice(0, 4), ['pipeline.ts position', 'pipeline.ts set-aside', 'pipeline.ts position', 'open-compile.ts']);
+  assert.deepEqual(shape(other.commands.slice(mark)).slice(0, 4), ['pipeline.ts position', 'pipeline.ts set-aside', 'pipeline.ts position', 'open-compile.ts']);
   assert.ok(other.logs.includes('这个目录里上一次编译用的资料已经更新（脑图）：它的文件已收进 previous-compile-1，这次从头重新编译'));
   assert.equal(word(other.commands.slice(mark).find((c) => toolOf(c) === 'open-compile.ts')!, '--subject'), 'agile:mindmap:900002');
   assert.ok(existsSync('delivery-1') && existsSync(join('previous-compile-1', 'open-compile.json')), 'the delivery of the first compile stays where it was made');
@@ -992,10 +839,10 @@ test('what the Hub cannot tell is not taken for changed, and a launch that names
   assert.equal((await build.run(startArgs())).status, 'done');
   mark = build.commands.length;
   assert.equal((await build.run(startArgs({ build: 'fixture.build.a' }))).status, 'done');
-  assert.deepEqual(businessShape(build.commands.slice(mark)).filter((c) => c !== 'pipeline.ts checkpoint'), ['pipeline.ts position', 'pipeline.ts inputs', 'assemble-delivery.ts'], 'one build under two spellings goes on');
+  assert.deepEqual(shape(build.commands.slice(mark)).filter((c) => c !== 'pipeline.ts checkpoint'), ['pipeline.ts position', 'pipeline.ts inputs', 'assemble-delivery.ts'], 'one build under two spellings goes on');
   mark = build.commands.length;
   assert.equal((await build.run(startArgs({ build: 'Fixture_Build_B' }))).status, 'done');
-  assert.deepEqual(businessShape(build.commands.slice(mark)).slice(0, 4), ['pipeline.ts position', 'pipeline.ts set-aside', 'pipeline.ts position', 'open-compile.ts']);
+  assert.deepEqual(shape(build.commands.slice(mark)).slice(0, 4), ['pipeline.ts position', 'pipeline.ts set-aside', 'pipeline.ts position', 'open-compile.ts']);
   assert.ok(build.logs.includes('这个目录里上一次编译用的资料已经更新（构建）：它的文件已收进 previous-compile-1，这次从头重新编译'));
   assert.equal(word(build.commands.slice(mark).find((c) => toolOf(c) === 'open-compile.ts')!, '--build'), 'Fixture_Build_B');
   assert.equal(readJson('open-compile.json').build, 'Fixture_Build_B');

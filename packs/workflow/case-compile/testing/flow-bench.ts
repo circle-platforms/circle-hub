@@ -169,7 +169,7 @@ export async function makeWorld(options: Options = {}) {
       if (tool === 'pipeline.ts') {
         const pause = argv.indexOf('--pause');
         if (pause >= 0) { pauses.push(Number(argv[pause + 1])); now += Number(argv[pause + 1]) * 1000; argv.splice(pause, 2); }
-        return await capturing(() => pipelineMain(argv.map(expand), async () => stdin, inner, undefined, () => now, async ms => { pauses.push(ms / 1000); now += ms; }));
+        return await capturing(() => pipelineMain(argv.map(expand), async () => stdin, inner, undefined, () => now));
       }
       if (tool === 'open-compile.ts') {
         const out = at(argv, '--out')!, decided = options.openDecision?.(argv);
