@@ -16,7 +16,7 @@
 | `foundation/circle` | Circle **1.0.4** 源基线，冻结 | `references/README.md` 的来源记录 | 只是源码参考，不装、不跑它的安装器；不是 hub 的运行依赖 |
 | circle-packs | 见其 CHANGELOG | circle-packs 仓库 | 存放已退役服务器用的包（`modules.json`、`product-line/1`、`hub-*/1`），重建后的 Hub 不读取它们；第一个里程碑不改这个仓库 |
 | 执行器网关 | **0.6.12**，已发布 | compile-excel-server 的发布记录、绑定的执行器规则与文档 | 设备编号维持原值，主机编号随设备数量，网关支持主机名查询，并按明确的只读选项检查主机命令。测试环境中实际运行的程序版本由登记与预检确认，本轮目标环境在 Excel 交付后再升级（决定 368） |
-| 编译及依赖包 | `automation-platform` 1.3.2、`case-compile` 3.37.8、`command-tools` 1.2.2、`recompose` 1.5.7、`recompose-authority` 与 `recompose-adjudication` 1.2.4、`test-bed` 1.5.1 | [CHANGELOG](https://github.com/circle-platforms/circle-hub/blob/main/CHANGELOG.md)、各包的发布清单 | 当前清单版本。Hub 0.5.36 发布时的编译工作流包为 3.37.3 |
+| 编译及依赖包 | `automation-platform` 1.3.2、`case-compile` 3.37.9、`command-tools` 1.2.2、`recompose` 1.5.7、`recompose-authority` 与 `recompose-adjudication` 1.2.4、`test-bed` 1.5.1 | [CHANGELOG](https://github.com/circle-platforms/circle-hub/blob/main/CHANGELOG.md)、各包的发布清单 | 当前清单版本。Hub 0.5.36 发布时的编译工作流包为 3.37.3 |
 | 会话回放 | Circle Harness **1.17.0、1.22.0、1.25.0、1.26.0、1.26.1、1.26.2** | `scripts/real/replay`、冻结的历史资料及回放报告 | 匹配记录版本及候选版本的回放结果分别记录。真实设备结果仍用测试执行记录验证（决定 387） |
 
 ## 包函数的隔离
@@ -59,6 +59,7 @@
 
 - 2026-12-21 离线会话回放适配器增加 Circle 1.26.2，保留既有 1.26.1 与更早版本的应用身份和 PreToolUse 协议处理。1.26.2 实际 Harness 的验证在候选应用构建后单独记录。
 
+- 2026-12-21 编译包 3.37.9 候选（决定 389）依据预订所绑定的设备清单区分被测设备与辅助主机。核对构建时，每台被测设备都需要有当前的明确读数。
 - 2026-12-21 编译包 3.37.8、`recompose` 1.5.7、`recompose-authority` 与 `recompose-adjudication` 1.2.4 候选（决定 388）。取消编译包的自动编写次数、失败任务重派协议、强制重启 hook、`args.retry_models`、`args.agent_timeout_seconds` 和重派参数。已交付的设备依据、失败的实际状态、新设备输出支持的返工，以及新启动后对已保留计划的判断关口复核均保留。通用模型请求、代理、工作流与结构化结果的重试由 Circle 实现。Circle 1.26.1 已合并 #717，尚未发布，拟在 1.26.2 完成本轮调整。候选版本的实际回归、发布与现场验收另行确认。
 
 - 2026-12-21 离线会话回放适配器增加 Circle 1.26.1，沿用 PreToolUse 协议和应用文件摘要检查。Hub 服务和工作流包不变。
