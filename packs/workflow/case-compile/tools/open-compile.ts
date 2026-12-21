@@ -15,6 +15,7 @@ import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { compileScopes, readerNeeded, refuse, type ScopeFile } from '../functions/compile-scopes.ts';
 import { SCOPES, activeScope, initialSchedule, readSchedule, saveSchedule, scopeFiles, selectionOf, type Selection } from '../functions/compile-schedule.ts';
 import { namedCases } from '../functions/round-position.ts';
+import { parseManifest } from '../functions/manifest.ts';
 
 export const DEFAULT_DOCS = { contract: 'doc:doc:runner-contract', inventory: 'doc:doc:bed-topology', profile: 'doc:doc:runtime-profile' } as const;
 const CALL_TIMEOUT_MS = 180_000, PLUMB_KEY_PLACEHOLDER = /^%[A-Z][A-Z0-9_]*%$/;
@@ -183,6 +184,9 @@ export function hubInputsReader(origin: string, bearer: string): ReadInputs {
  */
 export function buildReadNow(answer: Record<string, unknown> | null): string | undefined {
   const now = isRecord(answer?.devices) && Array.isArray(answer.devices.now) ? answer.devices.now.filter(isRecord) : [];
+  return buildOfRows(now);
+}
+function buildOfRows(now: Record<string, unknown>[]): string | undefined {
   if (!now.length || now.some((row) => typeof row.build !== 'string' || !row.build)) return undefined;
   const distinct = [...new Set(now.map((row) => String(row.build)))];
   if (distinct.length > 1) throw new BookingRefusal('invalid_parameters', `当前预订内不同设备上报的构建版本不一致（${now.map((row) => `${String(row.label)}=${String(row.build)}`).join('、')}）`, '先在 test-bed 检查或统一设备版本，或在确认后显式指定 build 重试');
@@ -366,6 +370,57 @@ function activeBookingsOf(envelope: Record<string, unknown> | null) {
   return byRun;
 }
 
+/** A booking's frozen test-bed manifest identifies its devices under test by type. Undefined means no role proof; an empty list refuses an inconsistent booking. */
+function bookedTargets(booking: string, envelope: Record<string, unknown> | null, run: Record<string, unknown> | null): string[] | undefined {
+  if (run && (run.run !== undefined && run.run !== booking || typeof run.pack === 'string' && run.pack.split('@')[0] !== 'test-bed')) return [];
+  const documents = envelope?.booking_documents;
+  const document = Array.isArray(documents) && documents.length === 1 && isRecord(documents[0]) ? documents[0].manifest : undefined;
+  const inventory = typeof document === 'string' ? /^doc:doc:[a-z][a-z0-9-]{0,63}@([a-f0-9]{64})$/.exec(document)?.[1] : undefined;
+  const group = Array.isArray(run?.groups) && run.groups.length === 1 && isRecord(run.groups[0]) ? run.groups[0] : null;
+  const bindings = Array.isArray(run?.sources) ? run.sources.filter(s => isRecord(s) && s.slot === 'inventory') : [];
+  if (!inventory || run?.run !== booking || typeof run.pack !== 'string' || run.pack.split('@')[0] !== 'test-bed' ||
+      group?.action !== 'acquire' || group.inventory !== inventory || bindings.length !== 1 ||
+      bindings[0].external !== document || bindings[0].reference !== 'src:' + inventory) return;
+  const manifest = parseManifest(group.manifest);
+  if (!manifest.ok) return;
+  const held = activeBookingsOf(envelope).get(booking);
+  if (held?.beds.size !== 1) return [];
+  const bed = manifest.beds.find(b => held.beds.has(b.name));
+  if (!bed || (typeof group.bed === 'string' && group.bed !== bed.name)) return [];
+  const targets = bed.devices.filter(device => device.type === 'load-balancer').map(device => `${bed.name}/${device.name}`);
+  const grants = new Set((Array.isArray(run.leases) ? run.leases.filter(isRecord) : []).flatMap(grant =>
+    (grant.op === undefined || grant.op === 'acquire') && Array.isArray(grant.keys) ? grant.keys : []));
+  return targets.every(label => grants.has('bed/' + label)) ? targets : [];
+}
+
+/** Use only observations of the current booking, with a complete reading of every declared target. */
+export function currentTargetBuilds(booking: string, envelope: Record<string, unknown> | null, fresh: Record<string, unknown>, bookingRun: Record<string, unknown> | null): Array<{ label: string; build: string }> | null {
+  return buildReadings(booking, envelope, fresh, bookedTargets(booking, envelope, bookingRun));
+}
+function buildReadings(booking: string, envelope: Record<string, unknown> | null, fresh: Record<string, unknown>, targets: string[] | undefined): Array<{ label: string; build: string }> | null {
+  const held = activeBookingsOf(envelope).get(booking)?.devices;
+  const devices = fresh.devices;
+  if (fresh.run !== booking || fresh.schema !== 'run-inputs@1' || !held || !isRecord(devices) || devices.reason ||
+      (devices.changed !== null && typeof devices.changed !== 'boolean') ||
+      !Array.isArray(devices.now) || devices.now.length === 0 || devices.now.some(row => !isRecord(row) || typeof row.label !== 'string' || !held.has(row.label))) return null;
+  const rows = devices.now;
+  if (new Set(rows.map(row => row.label)).size !== rows.length) return null;
+  if (targets === undefined) {
+    // Older runs may not contain the typed manifest. Their original complete-reading requirement still applies.
+    if (typeof devices.changed !== 'boolean' || rows.some(row => typeof row.build !== 'string' || !row.build.trim())) return null;
+    return rows.map(row => ({ label: String(row.label), build: String(row.build) }));
+  }
+  if (!targets.length || targets.some(label => !held.has(label))) return null;
+  const observed: Array<{ label: string; build: string }> = [];
+  for (const label of targets) {
+    const row = rows.find(row => row.label === label);
+    if (typeof row?.build !== 'string' || !row.build.trim()) return null;
+    observed.push({ label, build: row.build });
+  }
+  // The Hub's aggregate change comparison may be unknown when an auxiliary device has no version field.
+  return observed;
+}
+
 const observationMap = (envelope: Record<string, unknown> | null) => new Map(
   (isRecord(envelope?.context) && Array.isArray(envelope.context.observations) ? envelope.context.observations.filter(isRecord) : [])
     .filter((r) => typeof r.label === 'string' && typeof r.build === 'string' && r.build)
@@ -505,9 +560,9 @@ async function checkTargetBuild(call: CallTool, options: OpenOptions, booking: s
     }
     throw new BookingRefusal('temporarily_unavailable', '无法确认预订设备当前的构建', '请核对预订和设备读取通道');
   }
-  const rows = fresh.devices.now;
-  if (!Array.isArray(rows) || !rows.length || fresh.devices.reason || fresh.devices.changed === null ||
-      rows.some(row => !isRecord(row) || !held?.devices.has(String(row.label)) || typeof row.build !== 'string' || !row.build)) {
+  const bookingRun = await readRun(booking);
+  const rows = currentTargetBuilds(booking, listed.envelope, fresh, bookingRun);
+  if (rows === null) {
     throw new BookingRefusal('temporarily_unavailable', '未读到本次预订下所有被测设备的构建', '核对设备读取通道');
   }
   if (rows.every(row => sameBuild(row.build, build))) return;
@@ -547,14 +602,16 @@ export async function resolveCompileContext(call: CallTool, options: OpenOptions
     }
   }
   const packs = Array.isArray(listedAnswer.envelope?.packs) ? listedAnswer.envelope.packs.filter(isRecord) : [];
+  let frozenBooking: Promise<Record<string, unknown> | null> | undefined;
+  const readContextRun: ReadRun = run => run === booking ? (frozenBooking ??= readRun(run)) : readRun(run);
   let installation: InstallReceipt | undefined;
-  try { installation = await checkTargetBuild(call, options, booking, listedAnswer, readRun); }
+  try { installation = await checkTargetBuild(call, options, booking, listedAnswer, readContextRun); }
   catch (cause) { throw new BuildNotReady(booking, cause); }
   await checkReadiness(packs, skillsRoot, plumb, jev);
   if (options.autoid !== undefined && (options.scope !== undefined || options.exclude?.length)) throw new NotReady('--autoid 只编译单条用例，不能和 --scope 或 --exclude 一起用', SYSEXITS.EX_USAGE);
   const docOptions = fellBack ? { ...options, contract: undefined, inventory: undefined, profile: undefined } : options;
   const needsRun = docOptions.build === undefined || (docOptions.inventory === undefined && Array.isArray(listedAnswer.envelope?.booking_documents) && !(isRecord(listedAnswer.envelope.booking_documents[0]) && typeof listedAnswer.envelope.booking_documents[0].manifest === 'string'));
-  const bookingRun = needsRun ? await readRun(booking) : null;
+  const bookingRun = needsRun ? await readContextRun(booking) : null;
   const bindings = listedAnswer.envelope?.booking_documents;
   const documents = bookingDocuments(bindings, docOptions, bookingRun, [...(activeBookingsOf(listedAnswer.envelope).get(booking)?.beds ?? [])]);
   const identity = Array.isArray(bindings) ? bindings[0]?.document_identity : undefined;
@@ -569,7 +626,15 @@ export async function resolveCompileContext(call: CallTool, options: OpenOptions
     }
     if (!reading.matched) throw new NotReady('执行器报告的规则身份与本次预订绑定的文档不一致，未开编译', SYSEXITS.EX_DATAERR);
   }
-  const build = options.build ?? installation?.build ?? buildReadNow(current) ?? resolveBookedBuild(booking, listedAnswer.envelope, bookingRun);
+  let build = options.build ?? installation?.build;
+  if (build === undefined) {
+    const targets = bookedTargets(booking, listedAnswer.envelope, bookingRun);
+    if (targets !== undefined && options.inputsNow) {
+      const observed = current && buildReadings(booking, listedAnswer.envelope, current, targets);
+      if (!observed) throw new BuildNotReady(booking, new BookingRefusal('temporarily_unavailable', '未读到本次预订下所有被测设备的构建', '核对设备读取通道'));
+      build = buildOfRows(observed)!;
+    } else build = buildReadNow(current) ?? resolveBookedBuild(booking, listedAnswer.envelope, bookingRun);
+  }
   const reuseRun = options.reuse !== undefined && options.product === undefined ? await readRun(options.reuse.run) : null, { product, version, undecided } = await resolveProductAndVersion(call, packs, options, reuseRun);
   return { booking, ...(installation ? { installation } : {}), ...(product !== undefined ? { product } : {}), build, ...(version ? { version } : {}), documents, ...(undecided ? { undecided } : {}) };
 }
