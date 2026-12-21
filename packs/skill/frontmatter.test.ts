@@ -61,12 +61,9 @@ test('every skill a client loads names itself and gives a bilingual English-purp
   const seen = new Set<string>();
   for (const [path, name] of SKILLS) {
     const text = readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
-    // Decision 382: the compile workflow also registers the hooks that govern restarts.
-    const head = name === 'case-compile'
-      ? /^---\nname: ([^\n]+)\ndescription: ([^\n]+)\nhooks: (\{[^\n]+\})\n---\n/.exec(text)
-      : /^---\nname: ([^\n]+)\ndescription: ([^\n]+)\n---\n/.exec(text);
+    // Decision 388: the compile pack no longer registers client restart hooks.
+    const head = /^---\nname: ([^\n]+)\ndescription: ([^\n]+)\n---\n/.exec(text);
     assert.ok(head, `${path}: frontmatter`);
-    if (name === 'case-compile') assert.deepEqual(Object.keys(JSON.parse(head[3]!)).sort(), ['PreToolUse', 'Stop', 'UserPromptSubmit']);
     assert.equal(unwrapYamlScalar(head![1]!), name, path);
     const description = unwrapYamlScalar(head![2]!);
     assert.match(description, /[A-Za-z]+ [A-Za-z]+ [A-Za-z]+/, `${path}: English purpose/trigger sentence`);

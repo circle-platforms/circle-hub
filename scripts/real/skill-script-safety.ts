@@ -20,12 +20,6 @@ export interface ScriptAudit { files: number; issues: ScriptIssue[]; reviewed: C
 
 /** Only this source fragment was reviewed; no filesystem operation is exempt as a whole. */
 export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
-  file: 'packs/workflow/case-compile/functions/agent-end-files.ts',
-  operation: 'rename', call: 'rename(temp, path)',
-  snippetSha256: '4da23e7cf15f4a091c3b0327149482c45ec959990a1df11d631c1d2ae3edc4d7',
-  reviewer: 'Codex', date: '2026-12-20',
-  reason: '子代理结束记录与 Hook 状态各由自己的方法写入固定文件名，临时文件位于同一工作目录；rename 仅作原子替换。',
-}, {
   file: 'packs/workflow/case-compile/functions/batch-runs.ts',
   operation: 'rename', call: 'rename(staged, path)',
   snippetSha256: '37cb2f5370fd078966df0ba77b761bdf98a0de6273406784751e1510450d83c9',

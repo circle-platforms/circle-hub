@@ -254,7 +254,7 @@ async function writeLoop(judge) {
     }))
   }
   const start = (step) => { for (const action of step.actions ?? []) launch(action); totals(step); return step }
-  let step = start(await run('resume ' + stateArg, 'resume')), pauses = 0
+  let step = start(await run('resume ' + stateArg, 'resume'))
   for (;;) {
     if (running.size) {
       const result = await Promise.race([...running.values()]), { action, byItself, refused } = result
@@ -271,20 +271,18 @@ async function writeLoop(judge) {
         composed.delete(done); running.delete(done.label)
         step = start(await run('next ' + stateArg + ' --finished ' + q(done.label) + (i + 1 < finished.length ? ' --defer yes' : ''), '处理 ' + done.label + ' 的结果'))
       }
-      pauses = 0
       continue
     }
-    // Resume only advances independent queued work and the existing tool checkpoints.
-    // A case marked stopped above is never emitted again.
-    const waiting = (step.waiting ?? []).length
-    if ((!waiting && !(step.running ?? []).length && !step.queued) || ++pauses > 40) break
-    step = start(await run('resume ' + stateArg + (waiting ? ' --pause 60' : ''), waiting ? '等服务恢复' : 'resume'))
+    // An empty hand-back can free a slot. Fill it with an independent case only.
+    if (step.all_done || step.waiting?.length || !step.queued) break
+    step = start(await run('resume ' + stateArg, 'resume'))
+    if (!running.size) break
   }
   const { actions, ...result } = step
   log('编写循环结束：就绪 ' + result.ready.length + ' 条，停下 ' + result.stopped.length + ' 条')
   if (!result.all_done) {
     const reasons = (result.waiting ?? []).map((r) => r.label + '：' + clip(String(r.reason), 160)).join('；')
-    throw failure(WORD.unavailable, (result.waiting ?? []).length + ' 条用例的关口在等服务恢复，等了一阵仍没有好（' + reasons + '）', '稍后' + again)
+    throw failure(WORD.unavailable, (result.waiting ?? []).length + ' 条用例的检查未完成（' + reasons + '）', '稍后' + again)
   }
   return result
 }
