@@ -14,12 +14,16 @@
 // Run: TZ=UTC node --test --test-concurrency=1 tests/story/step-12-compile.test.ts
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { ATTRIBUTION_UI } from '../../contracts/generated/vocabulary.ts';
 import { requestHttp } from '../acceptance/support/console.ts';
 import type { Claim } from '../../contracts/src/claim.ts';
+import type { Submission } from '../../contracts/src/submission.ts';
+import { recordSha256 } from '../../packs/workflow/case-compile/functions/recomposition.ts';
+import { answerStatuses } from '../../packs/workflow/case-compile/functions/answer-statuses.ts';
+import { envelopeOf } from '../../packs/workflow/case-compile/tools/open-compile.ts';
 import { runCompileFlow } from './support/flow.ts';
 import { coreModel } from '../../packs/workflow/case-compile/testing/workbook-model.ts';
 import DISPATCH from '../../packs/workflow/case-compile/policies/dispatch.json' with { type: 'json' };
@@ -1243,6 +1247,178 @@ test('S09-6 脑图里个别原始用例没有编号：开始前把这几条列�
     assert.deepEqual([...compile.items.keys()], [good], '其余的照常编');
     assert.ok(everything(compile).includes('没有编号的用例'), '开始前列出了没有编号的这条：' + everything(compile).slice(0, 800));
   } finally {
+    await bed.release(booked.run);
+  }
+});
+
+// The compact recomposition hand-in must carry the declared specification evidence
+// with its actual submission. A writer must receive all conditions and rewrites
+// of the same action in their original order, from the accepted record alone.
+test('S09-7 续 规格书依据逐字绑定，同一动作的多个前提和改写经 Hub 受理后完整交给写手', { ...T, timeout: 600_000 }, async (t) => {
+  const ids = autoids(2), cases = standardCases(ids).map(one => ({ ...one, title: '合成需求 ' + SPEC_PAGE.requirement + ' 健康检查 ' + one.key }));
+  const specBody = '# 合成规格书\n\n' + SPEC_PAGE.header + '\n| 标题 | 合成健康检查 |\n\n' +
+    '配置之前确认测试池已建立。使用 widget health interval 设置间隔，随后使用 show health 读取间隔。\n';
+  const spec = [{ file: SPEC_PAGE.file, requirement: SPEC_PAGE.requirement, spec_quote: SPEC_PAGE.header, subject_quote: '合成需求 ' + SPEC_PAGE.requirement }];
+  const specDigest = sha256(Buffer.from(specBody)), specRef = 'src:' + specDigest;
+  const booked = await bed.book();
+  assert.equal(booked.answer.isError, false, booked.answer.text);
+  bed.rewriteSpec(specBody);
+  try {
+    type Atom = { id: string; kind: string; reference: string; text: string };
+    type RecomposeItem = { id: string; fields: { case_id: string; source_ref: string; node: string; atoms: Atom[] } };
+    type RecordClaim = { grounds?: string[]; data: Record<string, unknown> };
+    const action = (item: RecomposeItem): Atom => item.fields.atoms.find(atom => atom.kind === 'action')!;
+    const expectation = (item: RecomposeItem): Atom => item.fields.atoms.find(atom => atom.kind === 'expectation')!;
+    const simple = (item: RecomposeItem, sources: string[] = [action(item).reference]) => ({
+      item: item.id,
+      method: { kind: 'declared', text: '配置健康检查命令并核对预期输出', sources, basis: '合成用例步骤和预期输出' },
+    });
+    const opened = async (bind: boolean) => {
+      const opened = await bed.openByTool({ cases, booking: booked.run, ...(bind ? { spec } : {}) });
+      assert.equal(opened.code, 0, (opened.stdout + opened.stderr).slice(0, 600));
+      const run = String(opened.record?.recompose_run), plan = String(opened.record?.plan_run);
+      const frozen = await bed.runRecord(run);
+      const items = (frozen.items as RecomposeItem[]);
+      assert.deepEqual(items.map(item => item.fields.case_id), ids);
+      const evidence = (frozen.sources as Array<{ slot: string; role: string; reference: string }>).filter(source => source.slot === 'evidence');
+      assert.deepEqual(evidence.map(source => [source.role, source.reference]), bind ? [['expected', specRef]] : []);
+      return { run, plan, folder: opened.folder, items };
+    };
+    const submit = async (open: Awaited<ReturnType<typeof opened>>, files: Record<string, unknown>[]) => {
+      const path = join(open.folder, 'compact-records');
+      await mkdir(path);
+      for (const [index, file] of files.entries()) await writeFile(join(path, index + '.json'), JSON.stringify(file));
+      // This is the installed recompose pack's own submit-records tool. It reads
+      // the real frozen run through /run-export and performs the MCP submission.
+      const call = await bed.inFolder(open.folder, '../../recompose/tools/submit-records.ts', [
+        '--hub', '%HUB_URL%', '--run', open.run, '--model', 'synthetic-scripted-model', '--records', 'compact-records',
+      ], bed.member);
+      const answers = (await readdir(path)).filter(name => name.startsWith('answer-') && name.endsWith('.txt'));
+      assert.equal(answers.length, 1, (call.stdout + call.stderr).slice(0, 1200));
+      const envelope = envelopeOf(await readFile(join(path, answers[0]!), 'utf8'));
+      assert.ok(envelope, (call.stdout + call.stderr).slice(0, 1200));
+      const stored = await bed.world.hub.records.store.find<Submission>({ kind: 'submission', key: 'runs.submission.run', value: open.run, newestFirst: true });
+      assert.equal(stored.items.length, 1);
+      const body = stored.items[0]!.body;
+      assert.equal(body.run, open.run);
+      return { call, envelope, body };
+    };
+    const claimOf = (body: Submission, id: string): RecordClaim => {
+      const item = body.items.find(one => one.item === id);
+      assert.ok(item?.handling === 'handled' && Array.isArray(item.slots?.record));
+      return item.slots.record[0] as RecordClaim;
+    };
+    const notAccepted = (envelope: Record<string, unknown>, item: string, suppliedRef: string): void => {
+      const status = answerStatuses(envelope).find(row => row.item === item);
+      assert.ok(envelope.acceptance === 'not_accepted' ||
+        (status !== undefined && status.requirements.some(row => row.requirement === 'record' && row.status !== 'satisfied')),
+      JSON.stringify(envelope).slice(0, 1800));
+      assert.ok(Array.isArray(envelope.errors) && envelope.errors.some(error => error?.item === item && error?.requirement === 'record' &&
+        (String(error.path).includes('/grounds/') || String(error.path).includes('/method/sources') || String(error.message).includes(suppliedRef))),
+      JSON.stringify(envelope.errors).slice(0, 1200));
+    };
+
+    const positive = await opened(true);
+    const received = await requestHttp(bed.world.hub.port, '/run-export/' + positive.run + '/sources/' + specDigest, { headers: { authorization: 'Bearer ' + bed.member.token } });
+    assert.equal(received.status, 200);
+    assert.equal(received.body, specBody);
+    assert.equal(sha256(Buffer.from(received.body)), specDigest);
+    const [first, second] = positive.items as [RecomposeItem, RecomposeItem], a = action(first);
+    assert.ok(a && expectation(first));
+    const preconditions = [
+      { atom_id: a.id, id: 'synthetic-pool', adjudication_state: 'settled', summary: '测试池已经建立', source_refs: [specRef, a.reference] },
+      { atom_id: a.id, id: 'synthetic-observation', adjudication_state: 'settled', summary: '取得配置前后的读数依据', source_refs: [a.reference, specRef] },
+    ];
+    const adapted = [
+      { atom_id: a.id, action: 'structural_completion', text: '明确按作者的间隔命令配置', commands: [GOOD_STEP], equivalence_reason: '保留作者的配置动作', equivalence_refs: [specRef, a.reference], load_bearing: false, conditions: ['测试池已建立'], source_of_value: a.reference },
+      { atom_id: a.id, action: 'structural_completion', text: '按规格书补齐读取命令', commands: ['show health pool-a'], equivalence_reason: '保留作者的检查目标', equivalence_refs: [a.reference, specRef], load_bearing: false, conditions: ['配置之后读取'], source_of_value: a.reference },
+    ];
+    const filed = { ...simple(first, [a.reference, specRef]), preconditions, adapted,
+      slots: [{ atom_id: expectation(first).id, knowledge_location: 'recomposable_from_elsewhere', evidence_refs: [specRef] }],
+    };
+    const submitted = await submit(positive, [filed, simple(second)]);
+    assert.equal(submitted.call.code, 0, (submitted.call.stdout + submitted.call.stderr).slice(0, 1200));
+    assert.equal(submitted.envelope.acceptance, 'accepted');
+    // Exactly one specification ground is handed in, despite all its uses in
+    // method, expected result, preconditions and adapted actions.
+    assert.deepEqual(claimOf(submitted.body, first.id).grounds, [specRef]);
+    const result = await bed.world.hub.hub.runs.getResult(bed.member.principal, positive.run);
+    assert.ok(result && result.result.acceptance === 'accepted');
+    const row = result.result.partitions.accepted.find(item => item.item === first.id);
+    assert.ok(row, JSON.stringify(result.result.errors).slice(0, 1500));
+    const requirement = row.requirements.find(requirement => requirement.requirement === 'record');
+    assert.equal(requirement?.status, 'satisfied');
+    const accepted = requirement!.claims.find(claim => claim.warrant.producer === 'model' && claim.statement.data?.schema === 'recompose-record@2');
+    assert.ok(accepted);
+    assert.equal(accepted.validity.status, 'valid');
+    assert.ok(accepted.grounds.includes(specRef));
+    assert.ok(accepted.validity.bound.includes(specDigest));
+    assert.ok(accepted.resolutions?.some(resolution => resolution.pointer.endsWith('/grounds/0') &&
+      resolution.resolution === 'resolved' && resolution.references.includes(specRef)));
+    const data = accepted.statement.data!;
+    assert.deepEqual(data.test_case_identifier, { id: first.fields.case_id, source_ref: first.fields.source_ref, node: first.fields.node });
+
+    const parts = (record: any) => {
+      const condition = record.preconditions.find((entry: { atom_id: string }) => entry.atom_id === a.id);
+      const changed = record.test_inputs.actions.find((entry: { atom_id: string }) => entry.atom_id === a.id).adaptation;
+      assert.ok(condition && Array.isArray(condition.parts));
+      assert.deepEqual(condition.parts.map((part: any) => ({ id: part.id, atom_id: part.atom_id, summary: part.summary, source_refs: part.source_refs, adjudication_state: part.adjudication_state })),
+        preconditions.map((part) => ({ id: part.id, atom_id: part.atom_id, summary: part.summary, source_refs: part.source_refs, adjudication_state: part.adjudication_state })));
+      assert.ok(changed && Array.isArray(changed.parts));
+      assert.deepEqual(changed.parts.map((part: any) => ({
+        action: part.action, adapted_text: part.adapted_text, commands: part.commands, equivalence_reason: part.equivalence_reason,
+        equivalence_refs: part.equivalence_refs, load_bearing: part.load_bearing, conditions: part.conditions, source_of_value: part.source_of_value,
+      })), adapted.map(({ atom_id: _atom, text, ...rest }) => ({ ...rest, adapted_text: text })));
+    };
+    parts(data);
+
+    // Pull the real writer's input after the recomposition was accepted. The
+    // late result and writer record are written by the actual download tool.
+    const fetched = await bed.inFolder(positive.folder, 'download-run.ts', ['--hub', '%HUB_URL%', '--run', positive.plan, '--out', 'writer-run'], bed.member);
+    assert.equal(fetched.code, 0, (fetched.stdout + fetched.stderr).slice(0, 1200));
+    const writerItemsPath = join(positive.folder, 'writer-run', 'items');
+    let writerFile: string | undefined;
+    for (const name of await readdir(writerItemsPath)) {
+      if (!/^\d+\.json$/.test(name)) continue;
+      const item = JSON.parse(await readFile(join(writerItemsPath, name), 'utf8'));
+      if (item.fields?.autoid === first.fields.case_id) writerFile = name;
+    }
+    assert.ok(writerFile);
+    const proof = JSON.parse(await readFile(join(positive.folder, 'writer-run', 'records', writerFile), 'utf8'));
+    assert.equal(proof.record_sha256, recordSha256(data));
+    assert.deepEqual(proof.record, data);
+    parts(proof.record);
+
+    // On another run of the exact same source, make the second case cite the
+    // first case's original atom. The real compact hand-in must not authorize
+    // that fragment as a specification ground.
+    const wrong = await opened(true);
+    assert.deepEqual(wrong.items.map(item => item.fields.source_ref), positive.items.map(item => item.fields.source_ref));
+    const otherRef = action(wrong.items[0]!).reference, wrongItem = wrong.items[1]!;
+    assert.ok(!wrongItem.fields.atoms.some(atom => atom.reference === otherRef));
+    const wrongFiled = await submit(wrong, [simple(wrong.items[0]!), simple(wrongItem, [otherRef])]);
+    notAccepted(wrongFiled.envelope, wrongItem.id, otherRef);
+    assert.ok(!(claimOf(wrongFiled.body, wrongItem.id).grounds ?? []).includes(otherRef));
+    // Bypass the compact writer (only here, as an adversarial MCP input) and
+    // deliberately attach the other case's exact source fragment as a ground.
+    // The real Hub must still refuse this case; the fragment cannot be a bound
+    // specification even though its source document is known.
+    const forced = structuredClone(wrongFiled.body);
+    claimOf(forced, wrongItem.id).grounds = [otherRef];
+    const denied = await (await bed.connect(bed.member)).call('submit_result', forced);
+    notAccepted(denied.out as unknown as Record<string, unknown>, wrongItem.id, otherRef);
+    t.diagnostic(JSON.stringify({ rejectedGround: otherRef, errors: denied.out.errors.filter(error => error.item === wrongItem.id).map(error => ({
+      code: error.code, path: error.path, requirement: error.requirement,
+    })) }));
+
+    // The same user's earlier readable specification is not authority for a
+    // run that did not bind it, even though the object exists in the Hub.
+    const unbound = await opened(false);
+    const absent = await submit(unbound, [simple(unbound.items[0]!), simple(unbound.items[1]!, [specRef])]);
+    notAccepted(absent.envelope, unbound.items[1]!.id, specRef);
+    assert.ok(!(claimOf(absent.body, unbound.items[1]!.id).grounds ?? []).includes(specRef));
+  } finally {
+    bed.rewriteSpec();
     await bed.release(booked.run);
   }
 });
