@@ -6,7 +6,7 @@ import { COMMAND_CATALOG, CONTRACT_DOC, bedsOf, contractOf } from './test-suppor
 import { parseProfile, type RuntimeProfile } from './profile.ts';
 import { validContext } from './execution-context.ts';
 import { executionContextGaps, executionContextProof, requiredContext, verifiedContext } from './managed-sessions.ts';
-import { isPartitionRoute, legacyCall, type PartitionRoute } from './partition-route.ts';
+import { isLegacyGlobalRoute, isPartitionRoute, legacyCall, type LegacyGlobalRoute, type PartitionRoute } from './partition-route.ts';
 import { planCommands } from './plan-commands.ts';
 import { typedAuthorityGaps, typedAddressUses } from './typed-authority.ts';
 import { configuredExpectedSources } from './flat-expected.ts';
@@ -18,13 +18,18 @@ const claim = { ...route, depth: 1, quote: 'synthetic unnamed partition' };
 const recomposition = (execution_context: unknown = claim) => ({ record: { execution_context } });
 const selected: PlanStep = { object: 'widget-seat', method: 'cmd_seg_config', args: ['widget health interval 60'], keywords: {} };
 const global: PlanStep = { ...selected, method: 'cmd_enable' };
+const globalRoute: LegacyGlobalRoute = { segment: null, identity: { from_plan: true } };
+const globalClaim = { ...globalRoute, depth: 1, quote: 'synthetic global test' };
+const globalPath = ['synthetic case', globalClaim.quote];
+const sourceAtoms = [{ id: 'a1', kind: 'action', text: 'Set the interval' }];
+const globalAction: PlanStep = { ...global, method: 'cmd_config', author_step_refs: ['a1'] };
 
 function fixture() {
   const doc = structuredClone(CONTRACT_DOC) as any;
   const base = doc.entries.find((row: { e: string; f: string }) => row.e === 'widget-seat' && row.f === 'configure');
   for (const [object, methods] of [
     ['widget-seat', ['cmd_config', 'cmd_enable', 'cmd_eng', 'cmd_seg_config', 'cmd_seg_enable']],
-    ['widget-peer', ['cmd_seg_config', 'cmd_seg_enable']],
+    ['widget-peer', ['cmd_config', 'cmd_enable', 'cmd_seg_config', 'cmd_seg_enable']],
   ] as const) {
     if (object === 'widget-peer') doc.objects.push({ name: object, status: 'enabled' });
     for (const method of methods) doc.entries.push({
@@ -61,6 +66,82 @@ test('an unnamed partition with the actor left to the plan selects the declared 
   assert.deepEqual(verifiedContext(null, route), { execution_context: null });
   assert.equal(requiredContext(route, undefined), null, 'an anonymous route is not an authored concrete context');
   assert.equal(executionContextProof(profile, contract, { ...selected, args: ['widget health interval 60'], keywords: {}, row: 12, assertion: false }), null);
+});
+
+test('the cited anonymous global actor selects declared legacy global calls on its own device', () => {
+  const { contract, profile } = fixture();
+  const steps = [globalAction, global, { ...globalAction, cleanup: true }];
+  const options = { contract, profile, path: globalPath, sourceAtoms };
+  assert.deepEqual(requiredContext(undefined, recomposition(globalClaim), [], steps, options), globalRoute);
+  assert.deepEqual(executionContextGaps(profile, steps, globalRoute, options), []);
+  assert.equal(isLegacyGlobalRoute(globalRoute), true);
+  assert.equal(isPartitionRoute(globalRoute), false);
+  assert.equal(validContext(globalRoute), false);
+  assert.equal(isLegacyGlobalRoute({ ...globalRoute, quote: globalClaim.quote }), false);
+  assert.deepEqual(verifiedContext(undefined, globalRoute), { execution_context: globalRoute });
+  assert.deepEqual(verifiedContext(null, globalRoute), { execution_context: null });
+  assert.deepEqual(verifiedContext({ segment: null, identity: 'named' }, globalRoute), { execution_context: null });
+  assert.equal(executionContextProof(profile, contract, { ...globalAction, row: 12, assertion: false }), null);
+});
+
+test('an anonymous global route requires an exact cited claim and a real author action on the authorized legacy device', () => {
+  const { contract, profile } = fixture();
+  const options = { contract, profile, path: globalPath, sourceAtoms };
+  const check = (source: unknown, steps: PlanStep[] = [globalAction], opts = options, authored: unknown = undefined) =>
+    requiredContext(authored, recomposition(source), [], steps, opts);
+  for (const source of [
+    { ...globalClaim, quote: 'another text' }, { ...globalClaim, depth: 0 },
+    { ...globalClaim, quote: '' }, { ...globalClaim, identity: { from_plan: false } },
+    { ...globalClaim, identity: { from_plan: true, named: false } },
+    { ...globalClaim, identity: 'named' }, { ...globalClaim, identity: undefined },
+    { ...globalClaim, identity_quote: globalClaim.quote }, { ...globalClaim, atom_id: 'a1' },
+  ]) {
+    const result = check(source);
+    assert.equal(isLegacyGlobalRoute(result), false, JSON.stringify(source));
+  }
+  for (const authored of [null, { segment: null, identity: 'named' }, globalRoute]) assert.equal(check(globalClaim, [globalAction], options, authored), null);
+  for (const steps of [
+    [global], [{ ...globalAction, author_step_refs: ['unknown'] }],
+    [{ ...globalAction, author_step_refs: ['a1', 'unknown'] }],
+    [{ ...globalAction, cleanup: true }], [{ ...globalAction, method: 'cmd_eng' }],
+    [{ ...globalAction, method: 'cmd_seg_config' }], [{ ...globalAction, method: 'configure' }],
+    [{ ...globalAction, keywords: { context: 'unregistered' } }], [{ ...globalAction, args: [] }],
+    [global, { ...globalAction, object: 'widget-host', method: 'shell' }],
+  ]) assert.equal(check(globalClaim, steps), null, JSON.stringify(steps));
+  assert.equal(requiredContext(undefined, recomposition(globalClaim), [], [globalAction], { contract, profile, sourceAtoms }), null);
+  assert.equal(requiredContext(undefined, recomposition(globalClaim), [], [globalAction], { contract, profile, path: globalPath }), null);
+  assert.equal(check(globalClaim, [globalAction], { ...options, sourceAtoms: [{ ...sourceAtoms[0], kind: 'expectation' }] }), null);
+  const session = { id: 'synthetic-context', object: 'widget-seat', method: 'cmd_config', segment: null, identity: 'actor' };
+  assert.equal(requiredContext(undefined, recomposition(globalClaim), [session], [globalAction], options), null);
+  for (const changed of [
+    { ...profile, execution_contexts: [session] },
+    { ...profile, certification: {} as NonNullable<RuntimeProfile['certification']> },
+    { ...profile, allowed: profile.allowed.filter(call => call.method !== 'cmd_config') },
+  ]) assert.equal(check(globalClaim, [globalAction], { ...options, profile: changed }), null);
+  const parts = { record: { execution_parts: [{ ...globalClaim, atom_id: 'a1' }, { ...globalClaim, atom_id: 'a2' }] } };
+  assert.equal(requiredContext(undefined, parts, [], [globalAction], options), null);
+});
+
+test('the verified global route independently checks every device call and cleanup without fabricating identity', () => {
+  const { contract, profile } = fixture(), opts = { contract, sourceAtoms };
+  for (const step of [
+    selected, { ...selected, cleanup: true },
+    { ...global, object: 'widget-peer' }, { ...global, object: 'widget-peer', cleanup: true },
+    { ...global, method: 'cmd_eng' }, { ...global, method: 'configure' },
+    { ...global, keywords: { context: 'unexpected' } }, { ...global, args: [] },
+    { ...global, method: 'unknown-method' },
+  ]) {
+    const gap = executionContextGaps(profile, [globalAction, step], globalRoute, opts).find(g => g.pointer === '/steps/1/method');
+    assert.equal(gap?.verdict, 'fail', JSON.stringify(step));
+    assert.deepEqual(gap?.allowed_calls?.map(call => call.method).sort(), ['cmd_config', 'cmd_enable']);
+    assert.deepEqual(gap?.allowed_seats, ['dut0']);
+  }
+  assert.equal(executionContextGaps(profile, [globalAction], globalRoute, { contract })[0]?.verdict, 'inconc');
+  assert.equal(executionContextGaps(profile, [global], globalRoute, opts)[0]?.verdict, 'inconc');
+  const slots = { bucket: 'bed-a', blocks: [], replacements: [], expects: [], steps: [globalAction] };
+  const resolved = planCommands(contract, profile, slots, { ...COMMAND_CATALOG, policy: { ...COMMAND_CATALOG.policy, session_transition_prefixes: ['/commands/widget/health'] } }, globalRoute);
+  assert.equal(resolved.sessionTransitionProblems[0]?.verdict, 'fail');
+  assert.equal(resolved.byPointer.get('/steps/0/args/0')?.segmentScope, false);
 });
 
 test('legacy route does not resolve named, explicit, global, contradictory or incomplete source claims', () => {

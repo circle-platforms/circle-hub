@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
 import { bindArguments } from './binding.ts';
-import { actorFromPlan, contextName, sameContext, sameScope, unnamedSegment, validContext, validParts, type ExecutionContext } from './execution-context.ts';
+import { actorFromPlan, citesContext, contextName, sameContext, sameScope, unnamedSegment, validContext, validParts, type ExecutionContext } from './execution-context.ts';
 import { addressKey } from './manifest.ts';
 import type { AllowedCall, RuntimeProfile } from './profile.ts';
 import { listed, shownValue } from './refusal-form.ts';
 import { runtimeMethod, type RuntimeContract } from './runtime-contract.ts';
 import type { PlanStep } from './slots.ts';
 import { isRecord } from './text.ts';
-import { isPartitionRoute, legacyPartitionGaps, legacyPartitionSelected, type VerifiedScope, type VerifiedContext } from './partition-route.ts';
+import { isLegacyGlobalRoute, isLegacyRoute, isPartitionRoute, legacyGlobalGaps, legacyGlobalSelected, legacyPartitionGaps, legacyPartitionSelected, type VerifiedScope, type VerifiedContext } from './partition-route.ts';
 import type { AuthorityGap } from './typed-authority.ts';
 import type { ReadExecution } from './workbook.ts';
 
@@ -62,6 +62,8 @@ export function formatUnmatchedClaim(detail: UnmatchedClaimDetail): string {
 export interface RequiredContextOptions {
   contract?: RuntimeContract;
   profile?: RuntimeProfile;
+  path?: unknown;
+  sourceAtoms?: unknown;
   bedServices?: unknown;
   executionRequirements?: ReadonlyArray<{ criterion: string; after: number }>;
 }
@@ -160,6 +162,13 @@ export function requiredContext(authored: unknown, recomposition: unknown, sessi
         legacyPartitionSelected(options.contract, options.profile, steps)) {
       return { segment: claim.segment, identity: claim.identity };
     }
+    if (sessions.length === 0 && options?.contract && options.profile &&
+        Object.keys(claim).length === 4 && Object.keys(claim).every(key => ['segment', 'identity', 'depth', 'quote'].includes(key)) &&
+        claim.segment === null && actorFromPlan(claim.identity) && contextName(claim.quote) &&
+        citesContext(options.path, { segment: null, identity: claim.identity, depth: Number(claim.depth), quote: claim.quote }) &&
+        legacyGlobalSelected(options.contract, options.profile, steps, options.sourceAtoms)) {
+      return { segment: null, identity: claim.identity };
+    }
     return null;
   }
   // A cited scope alone may have exactly one authorized actor. Do not let the submitted call break a tie.
@@ -173,7 +182,7 @@ export function requiredContext(authored: unknown, recomposition: unknown, sessi
 
 // Both the generator and the independent merge use the context verified by commands_known, including late recompositions.
 export function verifiedContext(authored: unknown, approved: unknown): VerifiedContext {
-  if (isPartitionRoute(approved)) return { execution_context: authored === undefined ? approved : null };
+  if (isLegacyRoute(approved)) return { execution_context: authored === undefined ? approved : null };
   if (authored === undefined && approved === undefined) return {};
   if (validParts(approved)) return authored === undefined || (validParts(authored) && sameScope(authored, approved))
     ? { execution_context: approved } : { execution_context: null };
@@ -183,6 +192,7 @@ export function verifiedContext(authored: unknown, approved: unknown): VerifiedC
 
 export interface ExecutionContextGapOptions {
   contract?: RuntimeContract;
+  sourceAtoms?: unknown;
   bedServices?: unknown;
   executionRequirements?: ReadonlyArray<{ criterion: string; after: number }>;
   globalOnlyStepIndexes?: ReadonlySet<number>;
@@ -300,6 +310,7 @@ function responderMaterialSplitGaps(
 
 export function executionContextGaps(profile: RuntimeProfile, steps: readonly PlanStep[], required: VerifiedScope | null | undefined, options?: ExecutionContextGapOptions): AuthorityGap[] {
   if (isPartitionRoute(required)) return legacyPartitionGaps(options?.contract, profile, steps, options?.globalOnlyStepIndexes);
+  if (isLegacyGlobalRoute(required)) return legacyGlobalGaps(options?.contract, profile, steps, options?.sourceAtoms);
   const missing = (message: string): AuthorityGap[] => [{ document: 'profile', pointer: '/execution_contexts', message, verdict: 'inconc' }];
   const seatDeviceOf = (object: string): string | undefined => profile.seats.find(seat => seat.object === object)?.device;
   if (Array.isArray(required)) {

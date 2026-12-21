@@ -1,6 +1,6 @@
 import { coversOriginals, executionSheet, expectationsOf, type UsedCall } from './runner-version.ts';
 import { REQUIREMENTS_ID, REQUIREMENTS_PART } from './generated/skills/runner-workbook/workbook-writer/workbook-template.ts';
-import { isPartitionRoute } from './partition-route.ts';
+import { isLegacyRoute } from './partition-route.ts';
 import { executionContextGaps, executionContextProof, requiredContext, type ContextProof } from './managed-sessions.ts';
 import { captureLifecycleGaps } from './block-checks.ts';
 import {blockReviewIdentity} from './block-review-identity.ts';
@@ -165,9 +165,9 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
   let row = headerRow + 2;
   for (const [k, recipe] of set.entries()) { const plan = plans[k]; let statement = FORMAT.statement_type;
   const resolved = planCommands(recipe.contract, profile, plan, recipe.fields.command_catalog, recipe.fields.execution_context);
-  for (const gap of executionContextGaps(profile, plan.steps, recipe.fields.execution_context, { contract: recipe.contract, bedServices: recipe.fields.bed_services, executionRequirements: plan.execution_requirements, globalOnlyStepIndexes: resolved.globalOnlyStepIndexes })) issue('execution', gap.pointer, gap.message);
+  for (const gap of executionContextGaps(profile, plan.steps, recipe.fields.execution_context, { contract: recipe.contract, sourceAtoms: recipe.fields.source_atoms, bedServices: recipe.fields.bed_services, executionRequirements: plan.execution_requirements, globalOnlyStepIndexes: resolved.globalOnlyStepIndexes })) issue('execution', gap.pointer, gap.message);
   for (const gap of captureLifecycleGaps(recipe.contract, profile, plan)) issue('execution', gap.pointer, gap.message);
-  for (const gap of isPartitionRoute(recipe.fields.execution_context) ? resolved.problems : resolved.sessionTransitionProblems) issue('execution', gap.pointer, gap.message);
+  for (const gap of isLegacyRoute(recipe.fields.execution_context) ? resolved.problems : resolved.sessionTransitionProblems) issue('execution', gap.pointer, gap.message);
   const captured = new Map<string,ReadExecution>();
   const prepared = k === 0 && preparation.length > 0;
   if (prepared) for (const [j, call] of preparation.entries()) {
@@ -277,7 +277,7 @@ function generationFields(value: unknown, source: 'author' | 'plan_set'): Genera
   if (!isRecord(value) || typeof value.autoid !== 'string' || typeof value.title !== 'string' || !Array.isArray(value.steps) || value.steps.some((v) => !isRecord(v) || typeof v.text !== 'string') || value.priority !== null && typeof value.priority !== 'string') return null;
   // Only the projected set carries the accepted commands_known result. A claim
   // supplied as original metadata cannot substitute for that result.
-  const context = source === 'plan_set' && isPartitionRoute(value.execution_context)
+  const context = source === 'plan_set' && isLegacyRoute(value.execution_context)
     ? value.execution_context : requiredContext(value.execution_context, undefined);
   return { ...(context !== undefined ? { execution_context: context } : {}), autoid: value.autoid, title: value.title, ...(Array.isArray(value.path) ? { path: value.path as string[] } : {}), priority: value.priority, steps: value.steps as Array<{ text: string }> };
 }
@@ -304,7 +304,7 @@ export default function check(input: unknown): Outcome[] {
   if (checked.some(v => v.verdict === 'fail')) return fail('自动化用例中的步骤、地址或预期结果有错误；下一步由编写模型改好自动化用例，再生成自动化用例 Excel');
   const unverified = checked.find(v => v.verdict === 'inconc');
   if (unverified) return [{ ...unverified, statement: '自动化用例 Excel 尚未检查。' + unverified.statement, grounds, ...(item ? { item } : {}) }];
-  fields.execution_context = requiredContext(fields.execution_context, s.recomposition,profile.profile.execution_contexts,slots.slots.steps,{contract:contract.contract,profile:profile.profile,bedServices:s.bed_services,executionRequirements:slots.slots.execution_requirements});
+  fields.execution_context = requiredContext(fields.execution_context, s.recomposition,profile.profile.execution_contexts,slots.slots.steps,{contract:contract.contract,profile:profile.profile,path:fields.path,sourceAtoms:isRecord(s.fields)?s.fields.source_atoms:undefined,bedServices:s.bed_services,executionRequirements:slots.slots.execution_requirements});
   fields.source_atoms=isRecord(s.fields)?s.fields.source_atoms:undefined;fields.bed_services=s.bed_services;fields.manifest_sha256=s.manifest_sha256 as string;fields.criteria_review=s.criteria_review;fields.expected_nodes=isRecord(s.fields)?s.fields.expected_nodes:undefined;fields.command_identities=isRecord(s.fields)?s.fields.command_identities:undefined;fields.command_catalog=isRecord(s.fields)?s.fields.command_catalog:undefined;
   const own: GenerationInput = { slots: slots.slots, fields, contract: contract.contract, profile: profile.profile, plan_run: generation.plan_run, build: generation.build };
   // Several cases (decision 104): the run froze, from the plan run's accepted result, every case's accepted plan and catalog
