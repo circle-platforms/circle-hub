@@ -14,7 +14,6 @@
       "%JEV_API_KEY%"
     ],
     "collect": [],
-    "retry": [],
     "rework": [
       "%HUB_TOKEN%",
       "%PLUMB_API_KEY%",
@@ -42,8 +41,8 @@
       "%HUB_TOKEN%"
     ],
     "answer": [],
-    "agent-round": [],
-    "agent-end": []
+    "stop-case": [],
+    "resume-judge": []
   },
   "options": [
     {
@@ -133,14 +132,6 @@
       "multiple": false,
       "placeholder": "plans",
       "type": "path"
-    },
-    {
-      "name": "case",
-      "required": false,
-      "kind": "string",
-      "multiple": false,
-      "placeholder": "<index>",
-      "type": "text"
     },
     {
       "name": "note",
@@ -303,43 +294,19 @@
       "type": "int"
     },
     {
-      "name": "slot",
+      "name": "case",
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "1",
-      "type": "int"
-    },
-    {
-      "name": "redispatch",
-      "required": false,
-      "kind": "string",
-      "multiple": false,
-      "placeholder": "1",
-      "type": "int"
-    },
-    {
-      "name": "event",
-      "required": false,
-      "kind": "string",
-      "multiple": false,
-      "placeholder": "start",
+      "placeholder": "<index>",
       "type": "text"
     },
     {
-      "name": "returned",
+      "name": "reason",
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "done",
-      "type": "text"
-    },
-    {
-      "name": "stop",
-      "required": false,
-      "kind": "string",
-      "multiple": false,
-      "placeholder": "yes",
+      "placeholder": "<observed reason>",
       "type": "text"
     }
   ]

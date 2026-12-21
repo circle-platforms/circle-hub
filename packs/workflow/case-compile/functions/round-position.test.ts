@@ -16,7 +16,7 @@ const world = (state: Record<string, unknown> | null, open: unknown = { recompos
   const dir = mkdtempSync(join(tmpdir(), 'position-'));
   process.chdir(dir);
   if (open !== null) writeFileSync('open-compile.json', JSON.stringify(open));
-  if (state !== null) writeFileSync('pipeline.json', JSON.stringify({ schema: 'compile-pipeline@1', width: 6, max_attempts: 5, model: 'synthetic-model', recompose_run: 'run_01recomposerecompose00', plan_run: PLAN, recompose_dir: 'recompose-run', plan_dir: 'plan-run', records_dir: 'records', open: 'open-compile.json', cases: [c(0)], ...state }));
+  if (state !== null) writeFileSync('pipeline.json', JSON.stringify({ schema: 'compile-pipeline@1', width: 6, model: 'synthetic-model', recompose_run: 'run_01recomposerecompose00', plan_run: PLAN, recompose_dir: 'recompose-run', plan_dir: 'plan-run', records_dir: 'records', open: 'open-compile.json', cases: [c(0)], ...state }));
   return dir;
 };
 const ask = () => position({ state: 'pipeline.json', open: 'open-compile.json', recomposeDir: 'recompose-run', planDir: 'plan-run' });
@@ -47,10 +47,10 @@ test('a state that is not the pipeline\'s is refused, and so is one that is not 
 });
 
 test('the plan run\'s directory holds what has been done for it: the plans, the merges, the device returns and the notes', async () => {
-  world({ cases: [c(0, { device_rounds: 1 }), c(1, { prior: [{ plans: 'rework-2/prior-plans', returns: 'returns-1', notes: 'notes' }] }), c(2, { stage: 'stopped', stopped: '合成：三次没写出', retried: PLAN }), c(3, { stage: 'excluded', excluded: '合成：不进卷' }), c(4, { stage: 'writing', review: undefined })] });
+  world({ cases: [c(0, { device_rounds: 1 }), c(1, { prior: [{ plans: 'rework-2/prior-plans', returns: 'returns-1', notes: 'notes' }] }), c(2, { stage: 'stopped', stopped: '合成：三次没写出' }), c(3, { stage: 'excluded', excluded: '合成：不进卷' }), c(4, { stage: 'writing', review: undefined })] });
   const first = (await ask()).state!;
   assert.deepEqual([first.judge, first.plan_run, first.plan_dir, first.open, first.round_dir, first.limits, first.volume, first.counts, first.device_rounds], ['plumb', PLAN, 'plan-run', 'open-compile.json', '.', { device_rounds: MAX_ROUNDS, volumes: MAX_VOLUMES }, null, { cases: 5, in_play: 4, ready: 2, stopped: 1, excluded: 1, unfinished: 1 }, 1]);
-  assert.deepEqual([first.stopped, first.excluded], [[{ k: '02', autoid: autoid(2), reason: '合成：三次没写出', retried: true }], [{ autoid: autoid(3), title: '合成用例 03', reason: '合成：不进卷' }]]);
+  assert.deepEqual([first.stopped, first.excluded], [[{ k: '02', autoid: autoid(2), reason: '合成：三次没写出' }], [{ autoid: autoid(3), title: '合成用例 03', reason: '合成：不进卷' }]]);
   // The registered causes with their labels go with the position: the flow puts them into the schema of a failure analysis's hand-back.
   assert.deepEqual(first.attribution_codes.map((one) => one.code), [...ATTRIBUTION]);
   assert.equal(first.attribution_codes.find((one) => one.code === 'target_side')!.label, labelOf('attribution', 'target_side'));
@@ -205,7 +205,7 @@ test('a compile cut into scopes is compared with what its first launch named and
   // deliveries are numbered among the deliveries of the folder of the scope the paths belong to
   mkdirSync('delivery-1'); mkdirSync(join('compile-scopes', '2', 'delivery-1'), { recursive: true }); mkdirSync(join('compile-scopes', '2', 'delivery-2'));
   mkdirSync('delivery-final');
-  writeFileSync('pipeline.json', JSON.stringify({ schema: 'compile-pipeline@1', width: 6, max_attempts: 5, model: 'synthetic-model', recompose_run: 'run_01recomposerecompose00', plan_run: PLAN, recompose_dir: 'recompose-run', plan_dir: 'plan-run', records_dir: 'records', open: 'open-compile.json', cases: [c(0)] }));
+  writeFileSync('pipeline.json', JSON.stringify({ schema: 'compile-pipeline@1', width: 6, model: 'synthetic-model', recompose_run: 'run_01recomposerecompose00', plan_run: PLAN, recompose_dir: 'recompose-run', plan_dir: 'plan-run', records_dir: 'records', open: 'open-compile.json', cases: [c(0)] }));
   const next = async (dir?: string) => (await position({ state: 'pipeline.json', open: 'open-compile.json', recomposeDir: 'recompose-run', planDir: 'plan-run', ...(dir === undefined ? {} : { dir }) })).state!.delivery.dir;
   assert.deepEqual([await next(), await next(''), await next(join('compile-scopes', '2')), await next(join('compile-scopes', '3'))], ['delivery-2', 'delivery-2', join('compile-scopes', '2', 'delivery-3'), join('compile-scopes', '3', 'delivery-1')]);
 });

@@ -1,8 +1,0 @@
-{
-  "schema": "case-compile.agent-ends@1",
-  "labels": {
-    "none": "没有交回结果",
-    "duration": "超过设定时长",
-    "rejected": "调用被 Circle 拒绝"
-  }
-}

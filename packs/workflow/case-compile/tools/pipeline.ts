@@ -1,9 +1,7 @@
-import { CLAIMS_DIR, ENDS_FILE, HOOK_FILE, assignmentKey, durationStop, endedRows, giveUp, handBack, kindOf, pauseOf, pending, permitsRestart, reasonFor, recordAnalysisRefusal, recordEnd, recordWave, sayFor, shouldBlockStart, structuralEnd, type AgentStage, type Assignment, type Returned } from '../functions/agent-ends.ts';
-import { claimReturn, loadEnds, readHook, returnClaimed, saveEnds } from '../functions/agent-end-files.ts';
 import { evidenceOf } from '../functions/failure-packet.ts';
 import { NOTE_MAX } from '../functions/generated/skills/failure-attribution/attribution/core.ts';
 import { spawn } from 'node:child_process';
-import { copyFile, mkdir, open, readFile, readdir, writeFile, rename, rm, stat } from 'node:fs/promises';
+import { copyFile, mkdir, open, readFile, readdir, writeFile, rename, rm } from 'node:fs/promises';
 import { constants, existsSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, normalize, resolve } from 'node:path';
@@ -1142,145 +1140,6 @@ async function saveState(path: string, state: PipelineState) {
   await rename(temporary, path);
 }
 
-const agentStageOf = (stage: Stage): AgentStage | null => stage === 'recomposing' ? 'recompose' : stage === 'writing' ? 'write' : stage === 'auditing' ? 'audit' : null;
-const ANALYST = 'failure-attribution:failure-attributor';
-function assignmentOf(state: PipelineState, c: CaseState, stage: AgentStage, slot: number, statePath: string): Assignment {
-  const round = (c.prior?.length ?? 0) + 1;
-  const attempt = stage === 'recompose' ? c.attempts.recompose : stage === 'write' ? c.attempts.write : stage === 'audit' ? (c.audits ?? 0) : round;
-  return { plan_run: state.plan_run, case: c.k, scope: slot, stage, attempt, round, retried: stage === 'analysis' ? null : c.retried ?? null,
-    label: stage === 'analysis' ? '失败分析 ' + c.k : label(stage, c.k), type: stage === 'analysis' ? ANALYST : c.action!.subagent_type, state: statePath };
-}
-
-function localStatePath(path: string): string {
-  const name = normalize(path);
-  if (isAbsolute(name) || name === '.' || name.split(/[\\/]/)[0] === '..') throw new CallFailure('invalid_parameters', '--state 收到 ' + path, '写工作目录里的状态文件相对路径');
-  return name;
-}
-
-async function agentEnd(statePath: string, slot: number, value: unknown, now: () => number): Promise<unknown> {
-  if (!isRecord(value) || typeof value.label !== 'string' || typeof value.key !== 'string' || typeof value.model !== 'string' ||
-      (value.started !== null && (typeof value.started !== 'number' || !Number.isFinite(value.started))) || typeof value.rejected !== 'boolean' ||
-      (value.limit_s !== null && (typeof value.limit_s !== 'number' || !Number.isFinite(value.limit_s) || value.limit_s <= 0))) {
-    throw new CallFailure('invalid_parameters', '--result 没有给出完整的子代理结束状态', '写 label、key、model、started、limit_s 和 rejected 字段');
-  }
-  const path = localStatePath(statePath), state = await readJson(path) as PipelineState;
-  const c = state.cases.find(c => c.k === String(value.label).split(' ')[1]);
-  const stage = String(value.label).startsWith('失败分析 ') ? 'analysis' : c && agentStageOf(c.stage);
-  if (!c || !stage || (stage !== 'analysis' && !c.action)) throw new CallFailure('invalid_parameters', '--result.label 收到 ' + value.label, '写本次流水线的子代理标签');
-  const a = assignmentOf(state, c, stage, slot, path);
-  if (a.label !== value.label || assignmentKey(a) !== value.key) throw new CallFailure('invalid_parameters', '--result.key 收到 ' + value.key, '写本次子代理的 key');
-  let started = value.started as number | null;
-  if (stage === 'analysis' && typeof value.task_file === 'string' && value.task_file.startsWith('tasks/analysis/') &&
-      /^tasks\/analysis\/\d+-\d+-\d+\.md$/.test(value.task_file)) started = (await stat(value.task_file)).mtimeMs;
-  if (started === null) throw new CallFailure('invalid_parameters', '--result.started 没有本次子代理的开始时间', '给出本次任务的时间或失败分析的任务文件');
-  const elapsed_s = Math.max(0, (now() - started) / 1000), limit_s = value.limit_s as number | null;
-  const ends = await loadEnds(), kind = kindOf(value.rejected, elapsed_s, limit_s);
-  const row = recordEnd(ends, a, { kind, model: value.model, elapsed_s, limit_s, ...(typeof value.said === 'string' ? { said: value.said.slice(0, 200) } : {}) });
-  await saveEnds(ends);
-  if (stage !== 'analysis') { c.ended = true; await saveState(path, state); }
-  return { n: row.ends.length, kind };
-}
-
-async function agentRound(statePath: string, event: string, token: string | undefined, value: unknown, returned: string | undefined, stopRequested: boolean, sleep: (ms: number) => Promise<void>): Promise<unknown> {
-  const path = localStatePath(statePath), ends = await loadEnds();
-  if (event === 'start') {
-    const continuing = token !== undefined && !stopRequested;
-    const hook = await readHook().catch(() => ({ user_seq: 0, told_returns: 0 }));
-    if (!continuing && shouldBlockStart(ends, hook, stopRequested)) {
-      const canUseToken = ends.returned === 'redispatch' && !await returnClaimed(ends.returns);
-      const allowed = (canUseToken ? '填写上次工作流 next.args.redispatch 的值 ' + ends.returns + '，或' : '') + '在用户发来新消息后启动，或明确停止编译';
-      throw new CallFailure('invalid_parameters', '--redispatch 未填写，流水线仍处于 ' + ends.returned, allowed);
-    }
-    if (continuing && (!/^[1-9][0-9]*$/.test(token) || !permitsRestart(ends, Number(token)))) {
-      throw new CallFailure('invalid_parameters', '--redispatch 收到 ' + token, '允许 ' + (ends.returned === 'redispatch' ? ends.returns : '不写这个参数'));
-    }
-    if (continuing && !await claimReturn(Number(token))) throw new CallFailure('invalid_parameters', '--redispatch 收到 ' + token + '，已经启动过一次', '等待该工作流结束，或使用用户要求的新启动');
-    const pause = continuing ? pauseOf(ends.waves) : 0;
-    if (!continuing) ends.waves = 0;
-    ends.returned = null;
-    ends.stop = null;
-    await saveEnds(ends);
-    const paths = new Set([path, ...pending(ends).map(a => a.state)]);
-    for (const name of paths) {
-      const local = localStatePath(name);
-      if (!existsSync(local)) continue;
-      const state = await readJson(local) as PipelineState;
-      if (!state.cases.some(c => c.ended)) continue;
-      for (const c of state.cases) delete c.ended;
-      await saveState(local, state);
-    }
-    if (pause) await sleep(pause * 1000);
-    return { continuing, pause, assignments: ends.assignments, handbacks: ends.handbacks };
-  }
-  if (event === 'end') {
-    if (!['redispatch', 'stopped', 'done', 'needs_decision'].includes(returned ?? '')) throw new CallFailure('invalid_parameters', '--returned 收到 ' + returned, '允许 redispatch、stopped、done、needs_decision');
-    ends.returned = returned as Returned;
-    if (returned !== 'stopped') ends.stop = null;
-    await saveEnds(ends);
-    return { returned };
-  }
-  if (event === 'analysis-refused') {
-    if (!isRecord(value) || typeof value.label !== 'string' || typeof value.key !== 'string' || typeof value.reason !== 'string' ||
-        typeof value.slot !== 'number' || !Number.isSafeInteger(value.slot) || value.slot < 1)
-      throw new CallFailure('invalid_parameters', '--result 不是一次被拒绝的失败分析结论', '写 label、key、reason、slot 字段');
-    const state = await readJson(path) as PipelineState;
-    const c = state.cases.find(c => c.k === String(value.label).split(' ')[1]);
-    const a = c ? assignmentOf(state, c, 'analysis', value.slot, path) : null;
-    if (!a || a.label !== value.label || assignmentKey(a) !== value.key)
-      throw new CallFailure('invalid_parameters', '--result.key 收到 ' + value.key, '写本次失败分析子代理的 key');
-    const assignment = recordAnalysisRefusal(ends, a, value.reason);
-    await saveEnds(ends);
-    return { assignment, handbacks: ends.handbacks };
-  }
-  if (event !== 'settle') throw new CallFailure('invalid_parameters', '--event 收到 ' + event, '允许 start、settle、analysis-refused、end');
-  if (!isRecord(value) || !Array.isArray(value.handbacks) || !Array.isArray(value.stages) || typeof value.progress !== 'number' || !Number.isSafeInteger(value.progress) || value.progress < 0) throw new CallFailure('invalid_parameters', '--result 收到的不是子代理结束状态', '写 handbacks 和 stages 数组');
-  for (const row of value.handbacks) {
-    if (!isRecord(row) || typeof row.key !== 'string' || typeof row.type !== 'string') throw new CallFailure('invalid_parameters', '--result.handbacks 不是有效的子代理结果', '写 key 和 type');
-    handBack(ends, row.key, row.type);
-  }
-  const state = await readJson(path) as PipelineState;
-  const stages = value.stages as unknown[];
-  const candidates = pending(ends).filter(a => a.state === path && stages.includes(a.stage));
-  const rows = candidates.filter(a => a.plan_run === state.plan_run && state.cases.some(c => c.k === a.case &&
-    (a.stage === 'analysis' ? a.round === (c.prior?.length ?? 0) + 1 : !!c.ended && agentStageOf(c.stage) === a.stage && assignmentKey(assignmentOf(state, c, a.stage, a.scope, path)) === assignmentKey(a))));
-  for (const obsolete of candidates.filter(a => !rows.includes(a))) obsolete.open = false;
-  if (rows.length === 0) {
-    if (value.handbacks.length) ends.waves = 0;
-    await saveEnds(ends);
-    return { status: 'continue', assignments: ends.assignments, handbacks: ends.handbacks };
-  }
-  const structural = structuralEnd(ends, rows);
-  const empty = recordWave(ends, value.progress);
-  const kind = structural ? 'structural' : empty ? 'no_progress' : null;
-  if (kind) {
-    const ended = endedRows(rows);
-    ends.returned = 'stopped';
-    ends.stop = { kind, user_seq: (await readHook().catch(() => ({ user_seq: 0 }))).user_seq };
-    await saveEnds(ends);
-    return { status: 'stopped', kind, ended, reason: reasonFor(kind, ends, ended, structural) };
-  }
-  let changed = false;
-  for (const row of rows.filter(giveUp)) {
-    row.given_up = true;
-    row.open = false;
-    if (row.stage === 'write') {
-      const c = state.cases.find(c => c.k === row.case)!;
-      stop(c, durationStop(row)); changed = true;
-    }
-  }
-  if (changed) await saveState(path, state);
-  const remaining = rows.filter(row => row.open);
-  if (!remaining.length) {
-    await saveEnds(ends);
-    return { status: 'continue', assignments: ends.assignments, handbacks: ends.handbacks, changed };
-  }
-  ends.returned = 'redispatch'; ends.returns += 1;
-  ends.return_user_seq = (await readHook().catch(() => ({ user_seq: 0 }))).user_seq;
-  const ended = endedRows(remaining);
-  await saveEnds(ends);
-  return { status: 'redispatch', token: ends.returns, ended, say: sayFor(ended) };
-}
-
 function advanceGate(state: PipelineState, c: CaseState, g: Gates, finished: boolean): Promise<Action | null> {
   if (c.stage === 'recomposing') return recomposeEnded(state, c, g, finished);
   if (c.stage === 'writing') return writeEnded(state, c, g, finished);
@@ -1859,7 +1718,8 @@ export async function setAside(input: { state: string; open: string; recomposeDi
   // move with that index to preserve its relative references. Deliveries from other launches stay where they were made.
   const schedule = existsSync(SCOPES) ? await readSchedule(input.open) : null;
   const firstDelivery = schedule?.scopes[0]?.delivery;
-  const named = [ENDS_FILE, HOOK_FILE, CLAIMS_DIR, ...(schedule !== null ? [SCOPES, FINAL_DELIVERY, ...(typeof firstDelivery === 'string' ? [firstDelivery] : [])] : []), input.open, batchRunsPath(input.open), input.state, join(dirname(input.state), CHECKPOINT_FILE), input.recomposeDir, input.planDir, records, `${records}-submit`, ...batchSubmits, `${records}-accepted`, ...COMPILE_DIRECTORIES, ...rounds].map((name) => normalize(name).replace(/\/+$/, ''));
+  // Archive the retired retry records along with older compile folders; they do not drive the current workflow.
+  const named = ['agent-ends.json', 'agent-hook.json', 'agent-return-claims', ...(schedule !== null ? [SCOPES, FINAL_DELIVERY, ...(typeof firstDelivery === 'string' ? [firstDelivery] : [])] : []), input.open, batchRunsPath(input.open), input.state, join(dirname(input.state), CHECKPOINT_FILE), input.recomposeDir, input.planDir, records, `${records}-submit`, ...batchSubmits, `${records}-accepted`, ...COMPILE_DIRECTORIES, ...rounds].map((name) => normalize(name).replace(/\/+$/, ''));
   const outside = named.find((name) => isAbsolute(name) || name === '.' || name.split(/[\\/]/)[0] === '..');
   if (outside !== undefined) throw new CallFailure('invalid_parameters', `${outside} 不在工作目录里`, '--state、--open、--recompose-run 和 --plan-run 写工作目录里的相对路径');
   const present = [...new Set(named)].filter((name) => existsSync(name));
@@ -2239,7 +2099,7 @@ export async function readStdinLines(): Promise<string[]> {
 
 const NOTE_USAGE = 'pipeline.ts note --dir <dir> --autoid <autoid> --index <index> --round <round> --result <base64> [--returns <returns_dir>]';
 
-export async function main(argv: string[], readStdin = readStdinLines, run?: RunTool, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), now: () => number = Date.now, sleep: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms))): Promise<number> {
+export async function main(argv: string[], readStdin = readStdinLines, run?: RunTool, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), now: () => number = Date.now): Promise<number> {
   const [command, ...rest] = argv, tools = run ?? defaultRunner(skillsRoot), starts = run ? undefined : startTool(skillsRoot);
   const serviceState = async (a: Record<string, string>) => {
     const [token, plumbKey, jevKey] = await readStdin();
@@ -2255,19 +2115,6 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
   // Every answer that grows with the number of cases goes through answerLine: longer than a client hands back, it is kept in parts (functions/answer.ts).
   const reply = async (path: string, state: PipelineState, out: unknown) => { await saveState(path, state); process.stdout.write(await answerLine(out, command) + '\n'); return SYSEXITS.EX_OK; };
   try {
-    if (command === 'agent-end') {
-      const a = parseCliOptions(rest, { state: true, slot: true, result: true }, 'pipeline.ts agent-end --state <文件> --slot <编译范围> --result <base64>') as Record<string, string>;
-      const slot = Number(a.slot);
-      if (!Number.isSafeInteger(slot) || slot < 1) throw new CallFailure('invalid_parameters', '--slot 收到 ' + a.slot, '写编译范围的正整数编号');
-      process.stdout.write(await answerLine(await agentEnd(a.state, slot, decodeJson(a.result, '子代理结束记录'), now), command) + '\n');
-      return SYSEXITS.EX_OK;
-    }
-    if (command === 'agent-round') {
-      const a = parseCliOptions(rest, { state: true, event: true, redispatch: false, result: false, returned: false, stop: false }, 'pipeline.ts agent-round --state <文件> --event start|settle|analysis-refused|end [--redispatch <编号>] [--result <base64>] [--returned <状态>] [--stop yes]') as Record<string, string>;
-      if (a.stop !== undefined && (a.stop !== 'yes' || a.event !== 'start')) throw new CallFailure('invalid_parameters', '--stop 收到 ' + a.stop, '只允许 agent-round --event start --stop yes，或省略 --stop');
-      process.stdout.write(await answerLine(await agentRound(a.state, a.event, a.redispatch, a.result === undefined ? null : decodeJson(a.result, '子代理结束记录'), a.returned, a.stop === 'yes', sleep), command) + '\n');
-      return SYSEXITS.EX_OK;
-    }
     if (command === 'init') {
       const a = parseCliOptions(rest, { 'recompose-run': true, 'plan-run': true, open: true, model: true, state: true, width: false }, 'pipeline.ts init --recompose-run <目录> --plan-run <目录> --open open-compile.json --model <模型> --state <新文件>') as Record<string, string>;
       if (existsSync(a.state)) throw new ExitFailure('occupied', `--state ${a.state} 已经存在，不覆盖`, '使用新文件名或从已有状态恢复', { exitCode: SYSEXITS.EX_TEMPFAIL });
@@ -2386,7 +2233,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       process.stdout.write(await answerPart(a.file, a.part) + '\n');
       return SYSEXITS.EX_OK;
     }
-    throw new ExitFailure('invalid_parameters', '子命令只有 agent-round、agent-end、init、resume、next、collect、retry、rework、reopen、renew、position、finish-scope、inputs、set-aside、note、checkpoint、stop、answer', '请使用合法子命令重试', { exitCode: SYSEXITS.EX_USAGE });
+    throw new ExitFailure('invalid_parameters', '子命令只有 init、resume、next、collect、retry、rework、reopen、renew、position、finish-scope、inputs、set-aside、note、checkpoint、stop、answer', '请使用合法子命令重试', { exitCode: SYSEXITS.EX_USAGE });
   } catch (error) {
     if (error instanceof NoteValidationError) {
       process.stderr.write(error.english + '\n');
