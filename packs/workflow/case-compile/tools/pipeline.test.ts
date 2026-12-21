@@ -265,8 +265,12 @@ test('a written case is ready once check-plan, command check, and fidelity audit
 test('a Hub answer longer than submit-records prints is read from the file it names (round 39: every answer was over 100 000 characters)', async () => {
   await world(2);
   const whole = accepted('n/r00').stdout;
-  await writeFile(join('records', 'answer-1-1.txt'), whole);
-  const t = tools((tool) => tool === 'submit-records.ts' ? ok(`2 条重组后的用例已交给 Hub 核对\n${whole.slice(0, 40)}\nHub 答复共 ${whole.length} 字符，全文在 records/answer-1-1.txt，请分段读完\n`) : undefined);
+  const t = tools((tool, args) => {
+    if (tool !== 'submit-records.ts') return undefined;
+    const answer = join(args[args.indexOf('--records') + 1]!, 'answer-1-1.txt');
+    writeFileSync(answer, whole);
+    return ok(`2 条重组后的用例已交给 Hub 核对\n${whole.slice(0, 40)}\nHub 答复共 ${whole.length} 字符，全文在 ${answer}，请分段读完\n`);
+  });
   const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
   state.cases[0]!.stage = 'recomposing'; state.cases[0]!.attempts.recompose = 1;
   await writeFile(join('records', '00.json'), '{}');
@@ -296,7 +300,7 @@ test('a local record check that only cannot read a reference still sends the rec
   assert.equal(t.calls.filter((c) => c.tool === 'recompose/submit-records.ts').length, before, 'a refuted record is not submitted');
 });
 
-test('a case stopped at the recompose gate goes to a writer once the latest Hub answer holds its record satisfied', async () => {
+test('a legacy unbound receipt cannot establish the record of a stopped recomposition', async () => {
   await world(2);
   const t = tools((tool) => tool === 'submit-records.ts' ? accepted('n/r01') : undefined);
   const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
@@ -305,9 +309,18 @@ test('a case stopped at the recompose gate goes to a writer once the latest Hub 
   other.stage = 'recomposing'; other.attempts.recompose = 1;
   await writeFile(join('records', '00.json'), '{}'); await writeFile(join('records', '01.json'), '{}');
   await writeFile(join('records', 'answer-5-1.txt'), accepted('n/r00').stdout);
+  // The earlier pack may also have saved a checked copy and a pending reason, without evidence of which bytes were sent.
+  stopped.stage = 'recomposing';
+  stopped.pending = 'Hub 暂时收不到这一条的重组记录：合成服务不可用';
+  stopped.deferred_record = { sha256: createHash('sha256').update('{}').digest('hex') };
+  await mkdir(join('records-submit', 'deferred'), { recursive: true });
+  const frozen = join('records-submit', 'deferred', '00.json');
+  await writeFile(frozen, '{}');
   const step = await next(state, '重组 01', gates(t.run));
-  assert.deepEqual(step.actions.map((a) => a.label).sort(), ['编写 00', '编写 01']);
-  assert.equal(stopped.stage, 'writing'); assert.equal(stopped.stopped, undefined);
+  assert.deepEqual(step.actions.map((a) => a.label), ['编写 01']);
+  assert.equal(stopped.stage, 'stopped'); assert.match(stopped.stopped!, /合成服务不可用/);
+  assert.equal(readFileSync(frozen, 'utf8'), '{}');
+  assert.equal(existsSync(join('records-accepted', '00.json')), false);
 });
 
 test('a malformed record of a case that has not passed its gate never goes along with another case\'s submission', async () => {
@@ -331,34 +344,49 @@ test('a malformed record of a case that has not passed its gate never goes along
 
 
 test('an unconfirmed recomposition hand-in stops without repeating it and recognizes the later receipt', async () => {
-  await world(1);
+  await world(2);
   // submit-records reports every failure with exit 1: an outage shows only in the category word the formatter writes first.
   let down = true;
-  const t = tools((tool) => tool === 'submit-records.ts' ? (down ? bad('暂时不可用：Hub 暂时不可用（HTTP 503）。稍后重试同一请求。') : accepted('n/r00')) : undefined);
+  const t = tools((tool) => tool === 'submit-records.ts' ? (down ? bad('暂时不可用：Hub 暂时不可用（HTTP 503）。稍后重试同一请求。') : accepted('n/r01')) : undefined);
   const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
   const c = state.cases[0]!;
-  c.stage = 'recomposing'; c.attempts.recompose = 1;
+  assert.deepEqual((await resume(state, gates(t.run))).actions.map(a => a.label), ['重组 00', '重组 01']);
   await writeFile(join('records', '00.json'), '{}');
+  await writeFile(join('records', '01.json'), '{"record":"second"}');
+  await mkdir('records-submit');
+  await writeFile(join('records-submit', 'answer-1-1.txt'), accepted('n/r00').stdout);
   const waiting = await next(state, '重组 00', gates(t.run));
   assert.deepEqual([waiting.actions.length, c.attempts.recompose, c.stage], [0, 1, 'stopped']);
   assert.match(c.stopped!, /Hub 尚未确认收到这一条的重组记录：暂时不可用/);
   down = false;
-  assert.equal((await resume(state, gates(t.run))).actions.length, 0);
+  assert.deepEqual((await resume(state, gates(t.run))).actions.map(a => a.label), ['重组 01']);
   assert.equal(t.calls.filter(c => c.tool === 'recompose/submit-records.ts').length, 1);
-  // An older pack saved a deferred record and its pending reason after the failed hand-in.
-  c.stage = 'recomposing';
-  c.pending = 'Hub 暂时收不到这一条的重组记录：合成服务不可用';
-  c.deferred_record = { sha256: createHash('sha256').update('{}').digest('hex') };
-  await mkdir(join('records-submit', 'deferred'), { recursive: true });
-  const frozen = join('records-submit', 'deferred', '00.json');
-  await writeFile(frozen, '{}');
-  assert.equal((await resume(state, gates(t.run))).actions.length, 0);
-  assert.equal(c.stage, 'stopped');
-  assert.equal(readFileSync(frozen, 'utf8'), '{}');
-  assert.equal(t.calls.filter(c => c.tool === 'recompose/submit-records.ts').length, 1);
+  const handIn = c.hand_in!;
+  assert.equal(handIn.run, state.recompose_run);
+  const submitted = join(handIn.directory, c.recompose.index + '.json');
+  const other = await next(state, '重组 01', gates(t.run));
+  assert.deepEqual(other.actions.map(a => a.label), ['编写 01']);
+  const submissions = t.calls.filter(call => call.tool === 'recompose/submit-records.ts');
+  assert.equal(submissions.length, 2);
+  const otherDir = submissions[1]!.args[submissions[1]!.args.indexOf('--records') + 1]!;
+  assert.notEqual(otherDir, handIn.directory);
+  assert.deepEqual(readdirSync(otherDir).filter(name => name.endsWith('.json')), ['01.json']);
+  assert.equal(readFileSync(submitted, 'utf8'), '{}');
+  // A late writer changes the working record. A different call's reply, or bytes different from the saved hash, is not proof.
+  await writeFile(join('records', '00.json'), '{"late":"changed"}');
   await writeFile(join('records', 'answer-5-1.txt'), accepted('n/r00').stdout);
+  await writeFile(join(otherDir, 'answer-5-1.txt'), accepted('n/r00').stdout);
+  assert.deepEqual((await resume(state, gates(t.run))).actions.map(a => a.label), ['编写 01']);
+  await writeFile(join(handIn.directory, 'answer-5-1.txt'), accepted('n/r00').stdout);
+  await writeFile(submitted, '{"mutated":"submitted copy"}');
+  assert.deepEqual((await resume(state, gates(t.run))).actions.map(a => a.label), ['编写 01']);
+  assert.equal(existsSync(join('records-accepted', '00.json')), false);
+  await writeFile(submitted, '{}');
   const back = await resume(state, gates(t.run));
-  assert.deepEqual([back.actions.map((a) => a.label), c.attempts.recompose, c.pending], [['编写 00'], 1, undefined]);
+  assert.deepEqual([back.actions.map((a) => a.label), c.attempts.recompose, c.pending], [['编写 00', '编写 01'], 1, undefined]);
+  assert.equal(readFileSync(join('records-accepted', '00.json'), 'utf8'), '{}');
+  assert.equal(readFileSync(join('records', '00.json'), 'utf8'), '{"late":"changed"}');
+  assert.equal(t.calls.filter(c => c.tool === 'recompose/submit-records.ts').length, 2);
 });
 
 
@@ -1235,6 +1263,7 @@ test('judge plumb: a call Plumb refuses stops the case at the first answer by th
   const [zero, one] = state.cases;
   assert.deepEqual(t.calls.map((x) => x.tool.split('/')[1]), ['check-plan.ts', 'cmd-verify-plumb.ts'], 'one try, no wake and no second try');
   assert.deepEqual([zero!.stage, zero!.attempts.write, stopped.actions.length], ['stopped', 1, 0], 'no attempt was spent and no writer was started');
+  assert.deepEqual([zero!.judge_gate?.code, zero!.judge_gate?.exit_code], ['permission_denied', 77]);
   assert.equal(zero!.stopped, 'Plumb 没有接受这次调用，计划没有改：命令验证：无权限：Authentication failed (key_expired)', 'what the service said, without the next steps of its line');
   // the same words under the exit class of an ordinary failure are a fault of the plan, which stops the case
   const ordinary = tools((tool) => (tool === 'cmd-verify-plumb.ts' ? bad(refusal) : undefined));
@@ -1328,6 +1357,7 @@ test('the words 暂时不可用 inside a tool\'s report, a refusal or a case tit
     const outage = await next(state, '编写 00', g(t.run));
     assert.deepEqual([outage.actions.length, c.stage, c.attempts.write, c.judge_gate?.stage, woken()], [0, 'stopped', 1, 'commands', 0], judge);
     assert.match(c.stopped!, /命令验证：暂时不可用：服务这会儿答不了/);
+    assert.equal(c.judge_gate?.code, 'temporarily_unavailable');
   }
 });
 
@@ -1416,20 +1446,25 @@ test('judge jev: a request log that cannot be written stops the case under its s
     await world(1);
     const time = clockAt();
     let broken = true;
-    const t = tools((tool) => (tool === 'cmd-verify-plumb.ts' ? (broken ? gateErr('jev_log_failed', `${head}：Jev 的请求记录没有写成（audit_failed）：审计文件打不开或写不进。先修好请求记录的位置和权限，再启动 compile-flow；计划不用改。`, head === '暂时不可用' ? SYSEXITS.EX_UNAVAILABLE : SYSEXITS.EX_DATAERR) : ok(JSON.stringify({ judge: 'jev', review_required_count: 1 }))) : undefined));
+    const gate = head === '参数无效' ? 'cmd-verify-plumb.ts' : 'fidelity-plumb.ts';
+    const stage = gate === 'cmd-verify-plumb.ts' ? 'commands' : 'fidelity';
+    const t = tools((tool) => (tool === gate ? (broken ? gateErr('jev_log_failed', `${head}：Jev 的请求记录没有写成（audit_failed）：审计文件打不开或写不进。先修好请求记录的位置和权限，再启动 compile-flow；计划不用改。`, head === '暂时不可用' ? SYSEXITS.EX_UNAVAILABLE : SYSEXITS.EX_DATAERR) : ok(JSON.stringify({ judge: 'jev', review_required_count: 1 }))) : undefined));
     const state = await initState('recompose-run', 'plan-run', { ...OPEN, judge: 'jev' }, 'synthetic-model');
     await writingCases(state);
     const c = state.cases[0]!, planFile = join('cases', '00', 'plan', '00.json');
     await writeFile(planFile, '{"plan":"as the writer left it"}');
     const step = await next(state, '编写 00', jevGates(t.run, time));
     assert.deepEqual([c.stage, c.attempts.write, c.pending, step.actions.length, step.waiting], ['stopped', 1, undefined, 0, undefined], head);
-    assert.ok(c.stopped!.startsWith('Jev 的请求记录没有写成，计划没有改：命令验证：'), head);
+    assert.ok(c.stopped!.startsWith('Jev 的请求记录没有写成，计划没有改：' + (stage === 'commands' ? '命令验证：' : '场景保真审计：')), head);
+    assert.deepEqual([c.judge_gate?.stage, c.judge_gate?.code], [stage, 'jev_log_failed']);
     assert.match(c.stopped!, /Jev 的请求记录没有写成（audit_failed）/);
     assert.equal(readFileSync(planFile, 'utf8'), '{"plan":"as the writer left it"}');
     broken = false;
     const retried = await resumeJudge(state, '00');
     assert.deepEqual([c.stage, c.attempts.write, retried.actions.length, retried.waiting?.map((w) => w.label)], ['writing', 1, 0, ['编写 00']], `${head}: back to its gates, not to a writer`);
     assert.deepEqual((await resume(state, jevGates(t.run, time))).ready, ['00'], head);
+    assert.equal(t.calls.filter(call => call.tool === 'case-compile/cmd-verify-plumb.ts').length, stage === 'commands' ? 2 : 1, 'only the failed gate is entered again');
+    assert.equal(c.attempts.write, 1);
   }
 });
 
