@@ -484,3 +484,109 @@ test('the part that changes a critical parameter must carry its own conditions',
   syncReview(f);
   assert.ok(outcomes(f).some(o=>o.code==='recompose.unmarked_load_bearing'&&o.pointer?.endsWith('/commands/1')));
 });
+
+
+const frozenLexerPolicy = {
+  schema: 'command-policy@1',
+  read_only: ['/commands/show'],
+  inverse_rules: [],
+  lexer: {
+    quote_chars: ['"'],
+    backslash_escape: false,
+    quoted_native_types: ['synthetic-string'],
+    untracked_unquoted_forbid_patterns: { 'synthetic-string': ['^[0-9]+$'] },
+  },
+};
+
+function overloadedInterval() {
+  const f = fixture();
+  const entry = f.subject.catalog.entries.find(row => row.words.join(' ') === 'widget health interval')!;
+  const original = entry.signatures[0];
+  // As with the recorded overload, the literal number matches a typed integer
+  // and an unrestricted string under legacy parsing. The frozen lexer prohibits
+  // the untracked numeric string while keeping the integer interpretation.
+  entry.signatures.push({
+    ...structuredClone(original),
+    id: 'untracked-string',
+    reference: 'src:' + f.context.root + '/xml@1/x/untracked-string/arguments',
+    params: [structuredClone(original.params[0]), {
+      ...structuredClone(original.params[0]), name: 'label',
+    }],
+  });
+  return { f, entry, original };
+}
+
+test('frozen lexer establishes a unique full command identity for both the author and adaptation', () => {
+  const { f } = overloadedInterval();
+  const pointer = '/record/test_inputs/actions/0/adaptation/commands/0';
+  assert.ok(outcomes(f).some(row => row.verdict === 'inconc' && row.pointer === pointer));
+  Object.assign(f.subject.context, { command_policy: frozenLexerPolicy });
+  assert.deepEqual(outcomes(f).map(row => row.verdict), ['pass']);
+
+  // Explicitly declaring a policy without a lexer retains the legacy rule.
+  Object.assign(f.subject.context, { command_policy: {
+    schema: 'command-policy@1', read_only: [], inverse_rules: [],
+  } });
+  assert.ok(outcomes(f).some(row => row.verdict === 'inconc' && row.pointer === pointer));
+});
+
+test('frozen lexer does not choose between distinct remaining complete signatures', () => {
+  const { f, entry, original } = overloadedInterval();
+  for (let i = 1; i < 6; i++) entry.signatures.push({
+    ...structuredClone(original),
+    id: 'integer-' + i,
+    reference: 'src:' + f.context.root + '/xml@1/x/integer-' + i + '/arguments',
+  });
+  Object.assign(f.subject.context, { command_policy: frozenLexerPolicy });
+  const result = outcomes(f);
+  assert.ok(result.some(row => row.verdict === 'inconc' &&
+    row.pointer === '/record/test_inputs/actions/0/adaptation/commands/0'));
+  assert.ok(!result.some(row => row.verdict === 'pass'));
+});
+
+test('the actual lexer refuses a disallowed argument quote and cannot silently fall back on a malformed frozen policy', () => {
+  const f = fixture();
+  Object.assign(f.subject.context, { command_policy: frozenLexerPolicy });
+  act0(f).adaptation.commands = ["widget health interval 'pool1' 5"];
+  const refusal = outcomes(f).find(row => row.code === 'recompose.command_syntax');
+  assert.ok(refusal);
+  assert.equal(refusal.pointer, '/record/test_inputs/actions/0/adaptation/commands/0');
+  assert.equal(refusal.data.reason_kind, 'lexical_error');
+  assert.ok(refusal.statement.includes(act0(f).adaptation.commands[0]));
+
+  for (const malformed of [null, false, { ...frozenLexerPolicy, lexer: { quote_chars: [], backslash_escape: false } }]) {
+    const invalid = fixture();
+    Object.assign(invalid.subject.context, { command_policy: malformed });
+    assert.ok(outcomes(invalid).some(row => row.verdict === 'inconc' && row.missing.includes('command_policy')));
+    assert.ok(!outcomes(invalid).some(row => row.verdict === 'pass'));
+  }
+});
+
+test('scope-sensitive lexer requires the author or verbatim action scope when it changes a command conclusion', () => {
+  const policy = { ...frozenLexerPolicy, lexer: {
+    ...frozenLexerPolicy.lexer,
+    unquoted_native_patterns: { 'synthetic-string': { global: '^[a-z0-9]+$', segment: '^[a-z]+$' } },
+  } };
+  const f = fixture();
+  Object.assign(f.subject.context, { command_policy: policy });
+  const unknown = outcomes(f);
+  assert.ok(unknown.some(row => row.verdict === 'inconc' &&
+    row.pointer === '/record/test_inputs/actions/0/adaptation/commands/0'));
+  const quote = '合成全局身份 reader';
+  Object.assign(f.subject.fields, { path: [quote] });
+  Object.assign(f.record, { execution_context: { segment: null, identity: 'reader', depth: 0, quote } });
+  assert.deepEqual(outcomes(f).map(row => row.verdict), ['pass']);
+
+  delete (f.record as any).execution_context;
+  Object.assign(f.subject.fields, { execution_context: { segment: 'area-a', identity: 'reader' } });
+  assert.ok(outcomes(f).some(row => row.code === 'recompose.command_syntax' &&
+    row.pointer === '/record/test_inputs/actions/0/adaptation/commands/0'));
+
+  const atom_id = act0(f).atom_id;
+  const first = { atom_id, segment: null, identity: 'reader' };
+  Object.assign(f.subject.fields, { execution_context: [first, { ...first, identity: 'observer' }] });
+  assert.deepEqual(outcomes(f).map(row => row.verdict), ['pass']);
+  Object.assign(f.subject.fields, { execution_context: [first, { ...first, segment: 'area-a' }] });
+  assert.ok(outcomes(f).some(row => row.verdict === 'inconc' &&
+    row.pointer === '/record/test_inputs/actions/0/adaptation/commands/0'));
+});

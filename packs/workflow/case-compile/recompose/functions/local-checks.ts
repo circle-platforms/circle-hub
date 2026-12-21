@@ -65,7 +65,7 @@ export function frozenContext(run: Row): Row {
     predecessor: run.predecessor ?? null,
     ...(run.product_pack_digest ? { product_pack_digest: run.product_pack_digest } : {}),
     ...(run.skills !== undefined ? { skills: run.skills } : {}),
-    ...(run.command_policy ? { command_policy: run.command_policy } : {}),
+    ...(run.command_policy !== undefined ? { command_policy: run.command_policy } : {}),
     ...(run.feeding_offset ? { feeding_offset: run.feeding_offset } : {}),
     product: run.product ?? null,
     names: productNamesOf(run),
