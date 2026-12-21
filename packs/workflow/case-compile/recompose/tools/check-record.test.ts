@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { frozenRunFixture, writeFrozenRun, type FrozenRunFixture } from '../../testing/recompose-frozen.ts';
 import { main } from './check-record.ts';
+import { itemSubmission, submissionFor } from './submit-records.ts';
 
 const PACK_DIR = fileURLToPath(new URL('../', import.meta.url));
 
@@ -73,6 +75,118 @@ test('check-record supports --help and accepts valid single lite record and dire
     assert.equal(parsed.passed, 2);
     assert.equal(parsed.hub_checks.ran, true);
     assert.deepEqual(parsed.hub_checks.checks, ['record', 'full_set']);
+  });
+});
+
+test('a cited bound specification is sent as grounds and checked from its verified downloaded text', async () => {
+  await withFrozenRun(async ({ root, runDir, recDir, frozen }) => {
+    const text = Buffer.from('# Synthetic specification\nThe test feature requires the declared procedure.\n');
+    const otherText = Buffer.from('# Another bound specification\nAn independent source.\n');
+    const sourceRef = (bytes: Buffer) => 'src:' + createHash('sha256').update(bytes).digest('hex');
+    const first = sourceRef(text), second = sourceRef(otherText);
+    const binary = sourceRef(Buffer.from([0, 255, 1]));
+    const unbound = sourceRef(Buffer.from('Unbound source'));
+    const media = 'text/markdown; charset=utf-8';
+    const binding = (reference: string, mediaType = media) => ({ slot: 'evidence', role: 'expected', reference, media_type: mediaType });
+    const evidence = [binding(first), binding(second), binding(binary, 'image/png')];
+    const run = { ...frozen.run, sources: [...frozen.run.sources, ...evidence] };
+    const paths = ['sources/spec.md', 'sources/spec.2.md', 'sources/image.png'];
+    const index = evidence.map((row, i) => ({ ...row, file: paths[i], sha256: row.reference.slice(4) }));
+    await writeFile(join(runDir, 'run.json'), JSON.stringify(run));
+    await mkdir(join(runDir, 'sources'));
+    await writeFile(join(runDir, paths[0]!), text);
+    await writeFile(join(runDir, paths[1]!), otherText);
+    await writeFile(join(runDir, paths[2]!), Buffer.from([0, 255, 1]));
+    await writeFile(join(runDir, 'sources.json'), JSON.stringify(index));
+    const item = frozen.items[0]!, own = item.fields.atoms[0].reference, otherAtom = frozen.items[1]!.fields.atoms[0].reference;
+    const expectation = item.fields.atoms.find((atom: Row) => atom.kind === 'expectation')!;
+    const file = lite(item, { sources: [own, first, second] }, {
+      slots: [{ atom_id: expectation.id, knowledge_location: 'recomposable_from_elsewhere', evidence_refs: [first] }],
+      preconditions: [{ atom_id: item.fields.atoms[0].id, status: 'declared', source_refs: [second], summary: 'Synthetic prerequisite' }],
+    });
+    const claim = itemSubmission(item, file, 'scripted', run).slots.record[0];
+    assert.deepEqual(claim.grounds, [first, second]);
+    assert.deepEqual(claim.data.expected_results.method.sources, file.method.sources);
+    assert.deepEqual(itemSubmission(item, { ...file, method: { ...file.method, sources: [own] } }, 'scripted', run).slots.record[0].grounds, [first, second], 'slots and prerequisites cite sources independently');
+    assert.equal(itemSubmission(item, lite(item, { text: first }), 'scripted', run).slots.record[0].grounds, undefined, 'a reference mentioned only in prose is not a citation');
+    assert.equal(itemSubmission(item, file, 'scripted').slots.record[0].grounds, undefined, 'without a frozen run the citation itself grants nothing');
+    const submission = submissionFor(run, [file], 'scripted', true);
+    assert.deepEqual(submission.items[0].slots.record[0], claim);
+    assert.deepEqual(submission.items[1].slots.record, [], 'the other case receives no grounds');
+    const recordFile = join(recDir, '01.json');
+    const checked = async (record: unknown) => {
+      await writeFile(recordFile, JSON.stringify(record));
+      return await runCli(['--file', recordFile, '--run', runDir]);
+    };
+    const passed = await checked(file);
+    assert.equal(passed.code, 0, passed.out);
+    const unknown = async (record: unknown, pointer: string) => {
+      const result = await checked(record);
+      assert.notEqual(result.code, 0);
+      const report = JSON.parse(result.out);
+      assert.ok(report.problems.some((p: Row) => p.code === 'missing_input' && p.verdict === 'inconc' && p.pointer === pointer), JSON.stringify(report.problems));
+      return report.problems;
+    };
+
+    // A different case’s atom, an unbound document, a selector guessed from a bound source,
+    // a non-textual source, and a URL cannot be added to the submission as grounds.
+    for (const reference of [otherAtom, unbound, first + '/text@1/line/1', binary, 'https://192.0.2.5/spec.md']) {
+      const invalid = lite(item, { sources: [own, reference] });
+      assert.equal(itemSubmission(item, invalid, 'scripted', run).slots.record[0].grounds, undefined);
+      await unknown(invalid, '/record/expected_results/method/sources/1');
+    }
+
+    // A valid declaration in run.json is no substitute for the actual downloaded bytes.
+    await writeFile(join(runDir, paths[0]!), 'Modified bytes');
+    const corrupted = await unknown(file, '/record/expected_results/method/sources/1');
+    assert.equal(corrupted.some((p: Row) => p.pointer === '/record/expected_results/method/sources/2'), false, 'an independent verified source remains readable');
+    await writeFile(join(runDir, paths[0]!), text);
+
+    await writeFile(join(runDir, 'sources.json'), JSON.stringify([{ ...index[0], file: null, withheld: 'synthetic withheld' }, index[1], index[2]]));
+    await unknown(file, '/record/expected_results/method/sources/1');
+    await writeFile(join(runDir, 'sources.json'), JSON.stringify(index));
+
+    // Even a matching digest of an external symlink is not a downloaded source file.
+    const external = join(root, 'external.md');
+    await writeFile(external, text);
+    await rm(join(runDir, paths[0]!));
+    await symlink(external, join(runDir, paths[0]!));
+    await unknown(file, '/record/expected_results/method/sources/1');
+    await rm(join(runDir, paths[0]!));
+    await writeFile(join(runDir, paths[0]!), text);
+
+    // The exact source manifest binding must agree with the frozen run's slot, role and media type.
+    for (const changed of [{ slot: 'subject' }, { role: 'subject' }, { media_type: 'application/octet-stream' }]) {
+      await writeFile(join(runDir, 'sources.json'), JSON.stringify([{ ...index[0], ...changed }, index[1], index[2]]));
+      await unknown(file, '/record/expected_results/method/sources/1');
+    }
+    await writeFile(join(runDir, 'sources.json'), JSON.stringify(index));
+
+    for (const altered of [{ slot: 'subject' }, { role: 'subject' }, { media_type: 'application/octet-stream' }]) {
+      const wrongRun = { ...run, sources: [...frozen.run.sources, { ...evidence[0], ...altered }, ...evidence.slice(1)] };
+      assert.deepEqual(itemSubmission(item, file, 'scripted', wrongRun).slots.record[0].grounds, [second]);
+      await writeFile(join(runDir, 'run.json'), JSON.stringify(wrongRun));
+      await unknown(file, '/record/expected_results/method/sources/1');
+    }
+    const invalidText = Buffer.from([0xff, 0xfe, 0x7b]);
+    const invalidRef = sourceRef(invalidText);
+    const invalidBinding = binding(invalidRef);
+    const invalidRun = { ...run, sources: [...run.sources, invalidBinding] };
+    await writeFile(join(runDir, 'run.json'), JSON.stringify(invalidRun));
+    await writeFile(join(runDir, 'sources/invalid.md'), invalidText);
+    await writeFile(join(runDir, 'sources.json'), JSON.stringify([...index, { ...invalidBinding, file: 'sources/invalid.md', sha256: invalidRef.slice(4) }]));
+    const invalid = lite(item, { sources: [own, invalidRef] });
+    assert.deepEqual(itemSubmission(item, invalid, 'scripted', invalidRun).slots.record[0].grounds, [invalidRef], 'the Hub still checks the source declared as text');
+    await unknown(invalid, '/record/expected_results/method/sources/1');
+
+    await writeFile(join(runDir, 'sources.json'), JSON.stringify(index));
+    await writeFile(join(runDir, 'run.json'), JSON.stringify(run));
+    const restored = await checked(file);
+    assert.equal(restored.code, 0, restored.out);
+    await writeFile(join(recDir, '02.json'), JSON.stringify(lite(frozen.items[1]!)));
+    const batch = await runCli(['--file', recDir, '--run', runDir]);
+    assert.equal(batch.code, 0, batch.out);
+    assert.deepEqual(JSON.parse(batch.out).hub_checks.checks, ['record', 'full_set']);
   });
 });
 

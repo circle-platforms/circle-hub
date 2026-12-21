@@ -177,11 +177,54 @@ export function recordFor(item: Row, file: Row, model: string): Row {
   };
 }
 
-export function itemSubmission(item: Row, file: Row, model: string): Row {
+/** Whole textual evidence sources explicitly frozen into this run. The model's citations alone grant no access. */
+export function boundEvidenceSources(run?: Row): ReadonlyMap<string, string> {
+  const sources = new Map<string, string>();
+  const conflicting = new Set<string>();
+  for (const source of list(run?.sources)) {
+    if (!isRecord(source) || source.slot !== 'evidence' || source.role !== 'expected' ||
+      typeof source.reference !== 'string' || !/^src:[a-f0-9]{64}$/.test(source.reference) ||
+      typeof source.media_type !== 'string') continue;
+    const prior = sources.get(source.reference);
+    if (prior !== undefined && prior !== source.media_type) conflicting.add(source.reference);
+    sources.set(source.reference, source.media_type);
+  }
+  // The Hub's whole-source resolution accepts these textual media types.
+  for (const [reference, mediaType] of sources) {
+    const media = mediaType.split(';', 1)[0]!.trim().toLowerCase();
+    const textual = media.startsWith('text/') || ['application/json', 'application/xml', 'application/javascript', 'application/yaml', 'application/x-yaml', 'application/toml'].includes(media) ||
+      media.endsWith('+json') || media.endsWith('+xml');
+    if (!textual || conflicting.has(reference)) sources.delete(reference);
+  }
+  return sources;
+}
+
+function citedEvidence(data: Row, sources: ReadonlyMap<string, string>): string[] {
+  const refs = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
+  const cited: unknown[] = [
+    ...refs(data.expected_results?.method?.sources),
+    ...list(data.expected_results?.slots).flatMap(slot => refs(slot.evidence_refs)),
+    ...list(data.traceability?.governing_sources).map(row => row.ref),
+    ...list(data.traceability?.candidates).map(row => row.ref),
+    ...list(data.preconditions).flatMap(row => refs(row.source_refs)),
+    ...list(data.postconditions).flatMap(row => refs(row.source_refs)),
+    ...list(data.open_issues).map(row => row.source_ref),
+    ...list(data.test_inputs?.actions).flatMap(action => [
+      ...refs(action.adaptation?.equivalence_refs),
+      action.adaptation?.source_of_value,
+      action.adaptation?.authority,
+      ...list(action.parameter_bindings).flatMap(binding => [binding.value_ref, binding.source_of_value, binding.authority]),
+    ]),
+  ];
+  return [...new Set(cited.filter((ref): ref is string => typeof ref === 'string' && sources.has(ref)))];
+}
+
+export function itemSubmission(item: Row, file: Row, model: string, run?: Row): Row {
   const data = recordFor(item, file, model);
   const method = typeof data.expected_results?.method?.text === 'string' ? data.expected_results.method.text.trim() : '';
   const atoms: Row[] = data.traceability?.source_atoms ?? [];
-  return { item: item.id, handling: 'handled', slots: { record: [{ text: method ? `验证方法：${method}` : '没有写出验证方法', quotes: atoms.map((a: Row) => ({ reference: a.quote_ref, text: a.text })), data }] } };
+  const grounds = citedEvidence(data, boundEvidenceSources(run));
+  return { item: item.id, handling: 'handled', slots: { record: [{ text: method ? `验证方法：${method}` : '没有写出验证方法', ...(grounds.length ? { grounds } : {}), quotes: atoms.map((a: Row) => ({ reference: a.quote_ref, text: a.text })), data }] } };
 }
 
 export function submissionFor(run: Row, files: Row[], model: string, partial = false): Row {
@@ -198,7 +241,7 @@ export function submissionFor(run: Row, files: Row[], model: string, partial = f
     // Retain every frozen item in order so incremental --partial submissions satisfy W07 firstDeclarationGrowth without spending repair rounds.
     items: items.map((item) => {
       const file = byFile.get(item.id);
-      return file ? itemSubmission(item, file, model) : { item: item.id, handling: 'handled', slots: { record: [] } };
+      return file ? itemSubmission(item, file, model, run) : { item: item.id, handling: 'handled', slots: { record: [] } };
     }),
   };
 }

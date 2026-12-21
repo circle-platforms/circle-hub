@@ -85,7 +85,7 @@ knowledge_location: has_verification_knowledge=expected result is verifiable; re
 preconditions.adjudication_state: underdetermined=ambiguous wording; missing_prerequisite=missing prerequisite (fill source_refs); settled=decision recorded
 adapted.action: parameter_change=parameter adjustment; equivalent_form=equivalent phrasing; structural_completion=step completion
 adapted.commands: complete command lines parsed by the locked build's command tree
-references: every entry in method.sources, slots.evidence_refs, and adapted.equivalence_refs is a reference string, never prose; use fields.atoms[].reference from items/<index>.json for case sentences, and tree:... from “· Ref” lines in knowledge/ for manual and command-tree entries
+references: every entry in method.sources, slots.evidence_refs, and adapted.equivalence_refs is a reference string, never prose; use fields.atoms[].reference from items/<index>.json for case sentences, tree:... from “· Ref” lines in knowledge/ for manual and command-tree entries, and the exact reference of a bound textual specification (slot evidence, role expected) in the run’s sources.json when it is cited
 ```
 
 ## 3. When the test case conflicts with the manual
