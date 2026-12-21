@@ -11,7 +11,7 @@ import { main } from '../replay-circle.ts';
 import { sha, type Bundle } from './types.ts';
 
 const app = process.env.CIRCLE_HUB_REPLAY_CIRCLE_APP;
-const installed = { skip: app === undefined ? '需要显式指定 CIRCLE_HUB_REPLAY_CIRCLE_APP 的已安装 Circle（1.17.0、1.22.0、1.25.0 或 1.26.0）' : false, timeout: 120000 };
+const installed = { skip: app === undefined ? '需要显式指定 CIRCLE_HUB_REPLAY_CIRCLE_APP 的已安装 Circle（1.17.0、1.22.0、1.25.0、1.26.0 或 1.26.1）' : false, timeout: 120000 };
 const guard = "let raw='';for await(const c of process.stdin)raw+=c;const p=JSON.parse(raw);process.stdout.write(JSON.stringify(p.tool_input.command==='NEVER_EXECUTE_ME'?{decision:'deny',reason:'synthetic refusal'}:{}));";
 const none = { decision: 'none' as const, reason: '' };
 

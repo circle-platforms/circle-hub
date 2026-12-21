@@ -1,6 +1,6 @@
 # Circle 会话回放
 
-`replay-circle.ts` 只读捕获一个会话图，在临时 Home 中用已安装的 Circle Harness 回放固定模型决策；适配器核对过的版本是 1.17.0、1.22.0、1.25.0 和 1.26.0，其余版本一律拒绝（见下面的“应用身份与跨版本”）。模型和工具都是记录驱动的替身；不会执行历史命令、访问业务系统、打开人工提问或控制原终端。审批策略为明确的模拟允许策略，只作用于无实际副作用的替身；历史审批规则和真实文件效果不因此获得证明。
+`replay-circle.ts` 只读捕获一个会话图，在临时 Home 中用已安装的 Circle Harness 回放固定模型决策；适配器核对过的版本是 1.17.0、1.22.0、1.25.0、1.26.0 和 1.26.1，其余版本一律拒绝（见下面的“应用身份与跨版本”）。模型和工具都是记录驱动的替身；不会执行历史命令、访问业务系统、打开人工提问或控制原终端。审批策略为明确的模拟允许策略，只作用于无实际副作用的替身；历史审批规则和真实文件效果不因此获得证明。
 
 ```sh
 node scripts/real/replay-circle.ts capture --home "$SOURCE_HOME" --session "$SESSION" --circle-app "$CIRCLE_APP" --out "$BUNDLE_DIR"
@@ -44,7 +44,7 @@ node scripts/real/replay-circle.ts compare --bundle "$BUNDLE_DIR" --no-harness -
 - 文件摘要与捕获时记录的全部相同（同一个应用）。
 - 旁边有 `release.json`（应用目录叫 `app`，`release.json` 在它的上一级）：`app/` 下列出的每个文件都存在且摘要相符，应用的 dist 里也没有它没列出的文件。`coverage.appIdentity` 记下发布的提交和文件数；这个提交是不是标签的提交，由使用者核对（`git rev-parse v1.26.0^{commit}`）。
 
-适配器核对过的版本是 1.17.0、1.22.0、1.25.0、1.26.0，记录所用的版本和回放用的版本都要在其中。两者不同时照样回放，报告的 `coverage.recordedWith`、`replayedWith`、`crossVersion`、`appIdentity`、命令行输出和 `summary.txt` 都如实标明。这样的“完成”只说明这份记录在这个 Circle 下能回放，不说明它在记录它的 Circle 下能回放；反过来，用别的 Circle 回放，Harness 行为的变化会在第一条不同的消息上显出来。
+适配器核对过的版本是 1.17.0、1.22.0、1.25.0、1.26.0、1.26.1，记录所用的版本和回放用的版本都要在其中。两者不同时照样回放，报告的 `coverage.recordedWith`、`replayedWith`、`crossVersion`、`appIdentity`、命令行输出和 `summary.txt` 都如实标明。这样的“完成”只说明这份记录在这个 Circle 下能回放，不说明它在记录它的 Circle 下能回放；反过来，用别的 Circle 回放，Harness 行为的变化会在第一条不同的消息上显出来。
 
 ## 重建索引
 
@@ -106,7 +106,7 @@ CIRCLE_HUB_REPLAY_CIRCLE_APP="$CIRCLE_APP" CIRCLE_HUB_REPLAY_CIRCLE_CANDIDATE="$
 npx tsc --noEmit
 ```
 
-不指定应用时，已安装 Harness 集成测试明确跳过；它们不是 CI 中已通过的证明。`CIRCLE_HUB_REPLAY_CIRCLE_APP` 可以是 1.17.0、1.22.0、1.25.0 或 1.26.0 的应用目录，测试的夹具按应用的版本写它那一代的通知文字；`CIRCLE_HUB_REPLAY_CIRCLE_CANDIDATE` 让 `protocol.test.ts` 把守卫输出的读法与那个 Circle 自己的 `hooks.js` 逐项对一遍，每出一个 Circle 版本都要跑这一项和一次回放。指定应用的测试只运行合成数据库和无副作用替身，覆盖主/子会话、投影裁剪、Hook、后台通知、守卫比较（基线核验、逐调用判断、等长前缀、沙盒之外的读取、Hook 之前被拒绝的调用）与隔离。这些测试文件不在默认的 `npm run test:unit` 里，用上面的命令直接运行。业务材料与本机绝对路径不得进入 Git。
+不指定应用时，已安装 Harness 集成测试明确跳过；它们不是 CI 中已通过的证明。`CIRCLE_HUB_REPLAY_CIRCLE_APP` 可以是 1.17.0、1.22.0、1.25.0、1.26.0 或 1.26.1 的应用目录，测试的夹具按应用的版本写它那一代的通知文字；`CIRCLE_HUB_REPLAY_CIRCLE_CANDIDATE` 让 `protocol.test.ts` 把守卫输出的读法与那个 Circle 自己的 `hooks.js` 逐项对一遍，每出一个 Circle 版本都要跑这一项和一次回放。指定应用的测试只运行合成数据库和无副作用替身，覆盖主/子会话、投影裁剪、Hook、后台通知、守卫比较（基线核验、逐调用判断、等长前缀、沙盒之外的读取、Hook 之前被拒绝的调用）与隔离。这些测试文件不在默认的 `npm run test:unit` 里，用上面的命令直接运行。业务材料与本机绝对路径不得进入 Git。
 
 ## 提交回放（Hub 对已记录提交的核对）
 
