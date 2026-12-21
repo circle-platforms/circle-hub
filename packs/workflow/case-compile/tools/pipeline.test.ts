@@ -343,50 +343,102 @@ test('a malformed record of a case that has not passed its gate never goes along
 });
 
 
-test('an unconfirmed recomposition hand-in stops without repeating it and recognizes the later receipt', async () => {
-  await world(2);
-  // submit-records reports every failure with exit 1: an outage shows only in the category word the formatter writes first.
-  let down = true;
-  const t = tools((tool) => tool === 'submit-records.ts' ? (down ? bad('暂时不可用：Hub 暂时不可用（HTTP 503）。稍后重试同一请求。') : accepted('n/r01')) : undefined);
-  const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
-  const c = state.cases[0]!;
-  assert.deepEqual((await resume(state, gates(t.run))).actions.map(a => a.label), ['重组 00', '重组 01']);
-  await writeFile(join('records', '00.json'), '{}');
-  await writeFile(join('records', '01.json'), '{"record":"second"}');
-  await mkdir('records-submit');
-  await writeFile(join('records-submit', 'answer-1-1.txt'), accepted('n/r00').stdout);
-  const waiting = await next(state, '重组 00', gates(t.run));
-  assert.deepEqual([waiting.actions.length, c.attempts.recompose, c.stage], [0, 1, 'stopped']);
-  assert.match(c.stopped!, /Hub 尚未确认收到这一条的重组记录：暂时不可用/);
-  down = false;
-  assert.deepEqual((await resume(state, gates(t.run))).actions.map(a => a.label), ['重组 01']);
-  assert.equal(t.calls.filter(c => c.tool === 'recompose/submit-records.ts').length, 1);
-  const handIn = c.hand_in!;
-  assert.equal(handIn.run, state.recompose_run);
-  const submitted = join(handIn.directory, c.recompose.index + '.json');
-  const other = await next(state, '重组 01', gates(t.run));
-  assert.deepEqual(other.actions.map(a => a.label), ['编写 01']);
-  const submissions = t.calls.filter(call => call.tool === 'recompose/submit-records.ts');
-  assert.equal(submissions.length, 2);
-  const otherDir = submissions[1]!.args[submissions[1]!.args.indexOf('--records') + 1]!;
-  assert.notEqual(otherDir, handIn.directory);
-  assert.deepEqual(readdirSync(otherDir).filter(name => name.endsWith('.json')), ['01.json']);
-  assert.equal(readFileSync(submitted, 'utf8'), '{}');
-  // A late writer changes the working record. A different call's reply, or bytes different from the saved hash, is not proof.
-  await writeFile(join('records', '00.json'), '{"late":"changed"}');
-  await writeFile(join('records', 'answer-5-1.txt'), accepted('n/r00').stdout);
-  await writeFile(join(otherDir, 'answer-5-1.txt'), accepted('n/r00').stdout);
-  assert.deepEqual((await resume(state, gates(t.run))).actions.map(a => a.label), ['编写 01']);
-  await writeFile(join(handIn.directory, 'answer-5-1.txt'), accepted('n/r00').stdout);
-  await writeFile(submitted, '{"mutated":"submitted copy"}');
-  assert.deepEqual((await resume(state, gates(t.run))).actions.map(a => a.label), ['编写 01']);
-  assert.equal(existsSync(join('records-accepted', '00.json')), false);
-  await writeFile(submitted, '{}');
-  const back = await resume(state, gates(t.run));
-  assert.deepEqual([back.actions.map((a) => a.label), c.attempts.recompose, c.pending], [['编写 00', '编写 01'], 1, undefined]);
-  assert.equal(readFileSync(join('records-accepted', '00.json'), 'utf8'), '{}');
-  assert.equal(readFileSync(join('records', '00.json'), 'utf8'), '{"late":"changed"}');
-  assert.equal(t.calls.filter(c => c.tool === 'recompose/submit-records.ts').length, 2);
+test('an unconfirmed hand-in is carried only with its receipt and the current late binding', async () => {
+  for (const scenario of ['before later submission', 'after accepted later submission', 'after unconfirmed later submission'] as const) {
+    await world(2);
+    const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
+    const c = state.cases[0]!, receipt = 'rec:' + 'a'.repeat(64), newer = 'rec:' + 'b'.repeat(64);
+    const acceptedA = '供模型引用\n' + JSON.stringify({ ...JSON.parse(accepted('n/r00').stdout.split('供模型引用\n')[1]!), record: receipt });
+    let down = true, bindingReads = 0;
+    const t = tools((tool) => tool === 'submit-records.ts' ? (down || scenario === 'after unconfirmed later submission' ? bad('暂时不可用：Hub 暂时不可用（HTTP 503）。稍后重试同一请求。') : accepted('n/r01')) : undefined);
+    const run: RunTool = async (skill, tool, args, stdin) => {
+      if (tool !== 'refresh-late.ts' || args[args.indexOf('--index') + 1] !== '00' || !c.hand_in?.late_checked) return t.run(skill, tool, args, stdin);
+      bindingReads++;
+      const currentReceipt = scenario === 'after accepted later submission' ? newer : receipt;
+      const record = { test_case_identifier: { id: c.autoid }, status: 'pass' };
+      const proof = { receipt, run: c.hand_in.run, record, record_sha256: recordSha256(record), late: true };
+      const resolvedAt = '2026-12-21T00:00:00Z';
+      const inputs = [{ slot: 'recomposition_result', run: c.hand_in.run, reference: currentReceipt }];
+      const late = { schema: 'run-late@1', run: state.plan_run, resolved_at: resolvedAt, late: { inputs, refresh: null }, items: [
+        { id: c.plan.item, late: currentReceipt === receipt ? { recomposition: proof } : { recomposition_waiting: { state: 'uncovered' } } },
+      ] };
+      await writeFile(join(state.plan_dir, 'late.json'), JSON.stringify(late));
+      if (currentReceipt === receipt) {
+        await writeFile(join(state.plan_dir, 'briefs', '00.md'), 'current brief');
+        await mkdir(join(state.plan_dir, 'records'), { recursive: true });
+        await writeFile(join(state.plan_dir, 'records', '00.json'), JSON.stringify(proof));
+      }
+      return ok(JSON.stringify({ run: state.plan_run, resolved_at: resolvedAt, inputs }));
+    };
+    const g = gates(run);
+    assert.deepEqual((await resume(state, g)).actions.map(a => a.label), ['重组 00', '重组 01']);
+    await writeFile(join('records', '00.json'), '{}');
+    await writeFile(join('records', '01.json'), '{"record":"second"}');
+    await mkdir('records-submit');
+    await writeFile(join('records-submit', 'answer-1-1.txt'), acceptedA);
+    const waiting = await next(state, '重组 00', g);
+    assert.deepEqual([waiting.actions.length, c.attempts.recompose, c.stage], [0, 1, 'stopped']);
+    assert.match(c.stopped!, /Hub 尚未确认收到这一条的重组记录：暂时不可用/);
+    down = false;
+    assert.deepEqual((await resume(state, g)).actions.map(a => a.label), ['重组 01']);
+    const handIn = c.hand_in!, submitted = join(handIn.directory, c.recompose.index + '.json');
+    assert.equal(handIn.run, state.recompose_run);
+    await writeFile(join('records', '00.json'), '{"late":"changed"}');
+    await writeFile(join('records', 'answer-5-1.txt'), acceptedA);
+    assert.deepEqual((await resume(state, g)).actions.map(a => a.label), ['重组 01']);
+    if (scenario === 'before later submission') {
+      await writeFile(join(handIn.directory, 'answer-5-1.txt'), acceptedA);
+      await writeFile(submitted, '{"mutated":"submitted copy"}');
+      assert.deepEqual((await resume(state, g)).actions.map(a => a.label), ['重组 01']);
+      await writeFile(submitted, '{}');
+    }
+    const other = await next(state, '重组 01', g);
+    const submissions = t.calls.filter(call => call.tool === 'recompose/submit-records.ts');
+    assert.equal(submissions.length, 2);
+    const otherDir = submissions[1]!.args[submissions[1]!.args.indexOf('--records') + 1]!;
+    if (scenario === 'before later submission') {
+      assert.deepEqual(other.actions.map(a => a.label), ['编写 00', '编写 01']);
+      assert.deepEqual(readdirSync(otherDir).filter(name => name.endsWith('.json')).sort(), ['00.json', '01.json']);
+      assert.equal(bindingReads, 0, 'the prior receipt arrived before the next submission');
+    } else {
+      assert.deepEqual(other.actions.map(a => a.label), scenario === 'after accepted later submission' ? ['编写 01'] : []);
+      assert.notEqual(otherDir, handIn.directory);
+      assert.deepEqual(readdirSync(otherDir).filter(name => name.endsWith('.json')), ['01.json']);
+      assert.equal(readFileSync(submitted, 'utf8'), '{}');
+      await writeFile(join(otherDir, 'answer-5-1.txt'), acceptedA);
+      await resume(state, g);
+      assert.equal(bindingReads, 0, 'a receipt from another hand-in is not the receipt of this item');
+      await writeFile(join(handIn.directory, 'answer-5-1.txt'), acceptedA);
+      await writeFile(submitted, '{"mutated":"submitted copy"}');
+      await resume(state, g);
+      assert.equal(bindingReads, 0);
+      assert.equal(existsSync(join('records-accepted', '00.json')), false);
+      await writeFile(submitted, '{}');
+      // A stale brief may be present although the item was omitted from the newest accepted result.
+      await writeFile(join(state.plan_dir, 'briefs', '00.md'), 'stale brief');
+      await mkdir(join(state.plan_dir, 'records'), { recursive: true });
+      await writeFile(join(state.plan_dir, 'records', '00.json'), '{"record":"stale"}');
+      const back = await resume(state, g);
+      assert.equal(bindingReads, 1);
+      if (scenario === 'after accepted later submission') {
+        assert.deepEqual(back.actions.map(a => a.label), ['编写 01']);
+        assert.equal(c.stage, 'stopped');
+        assert.match(c.stopped!, /当前晚绑定未核实：当前晚绑定没有这条已受理的重组记录/);
+        assert.equal(existsSync(join('records-accepted', '00.json')), false);
+        const archived = readdirSync(join(state.plan_dir, 'briefs')).find(name => name.startsWith('00.md.before-late-check-'))!;
+        assert.equal(readFileSync(join(state.plan_dir, 'briefs', archived), 'utf8'), 'stale brief');
+      } else {
+        assert.deepEqual(back.actions.map(a => a.label), ['编写 00']);
+        assert.equal(readFileSync(join(state.plan_dir, 'briefs', '00.md'), 'utf8'), 'current brief');
+      }
+      await resume(state, g);
+      assert.equal(bindingReads, 1, 'no repeated late read after trying the binding once');
+    }
+    assert.equal(c.attempts.recompose, 1);
+    assert.equal(readFileSync(join('records', '00.json'), 'utf8'), '{"late":"changed"}');
+    if (scenario !== 'after accepted later submission') assert.equal(readFileSync(join('records-accepted', '00.json'), 'utf8'), '{}');
+    assert.equal(t.calls.filter(call => call.tool === 'recompose/submit-records.ts').length, 2);
+  }
 });
 
 
