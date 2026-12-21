@@ -399,14 +399,14 @@ test('an app is a release when its release.json lists every file it holds, with 
     r.close();
   }
 });
-test('a replay is refused before any code of the app runs unless the app is the recorded one or a verified release, and it says which version it ran under', async () => {
+for (const version of ['1.26.0', '1.26.1']) test('a replay with Circle ' + version + ' requires the recorded bytes or a verified release and reports both versions', async () => {
   const f = fixture(undefined, [{ id: 'root', messages: [user('u', 'synthetic'), assistant('done', 'done')] }]);
-  const r = release('1.26.0');
+  const r = release(version);
   try {
     capture({ home: f.home, session: 'root', app: f.app, out: f.bundle });
     const refused = await runReplay({ bundle: f.bundle, app: r.app, out: join(f.dir, 'refused') });
     assert.equal(refused.exit, 2);
-    assert.equal(refused.coverage.replayedWith, '1.26.0');
+    assert.equal(refused.coverage.replayedWith, version);
     assert.equal(refused.coverage.recordedWith, '1.17.0');
     assert.equal(refused.actual!.messages, 0);
     r.list();

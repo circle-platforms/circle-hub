@@ -190,6 +190,7 @@ export const ADAPTERS: Readonly<Record<string, { hooks: 'before_tool' | 'PreTool
   '1.22.0': { hooks: 'PreToolUse' },
   '1.25.0': { hooks: 'PreToolUse' },
   '1.26.0': { hooks: 'PreToolUse' },
+  '1.26.1': { hooks: 'PreToolUse' },
 };
 export const invalidArgumentsLine = ' was called with invalid arguments: ';
 export const refusedBeforeHook = (call: { name: string }, result: Message): boolean => result.status === 'error' && result.content.startsWith(call.name + invalidArgumentsLine);
