@@ -72,6 +72,90 @@ test('a candidate never signs, and an atom the case does not have is refused', (
   assert.throws(() => recordFor(item(), {}, 'scripted'), /missing top-level "method"/);
 });
 
+test('recordFor retains every precondition of an atom and uses its most conservative declared part', () => {
+  const rows = [
+    { atom: 'a2', id: 'author-pre', state: 'settled', status: 'declared', reason: '合成前置一', prerequisites: ['ref-a'] },
+    { atom_id: 'a2', adjudication_state: 'missing_prerequisite', summary: '合成前置二', source_refs: ['ref-b'], missing_fact: '合成依据' },
+    { atom_id: 'a2', id: 'conflict-part', adjudication_state: 'conflict', status: 'declared', summary: '较弱的冲突状态', conflicts: ['ref-c'] },
+    { atom: 'a2', adjudication_state: 'conflict', status: 'missing', summary: '先出现的不利状态', conflicts: ['ref-d', 'ref-c'], conflict_field: 'parameter', adjudicated_by: 'rec:test', exit: { action: '记录', object: 'a2', owner: '编写模型', due: '编写提交之前' } },
+    { atom_id: 'a2', adjudication_state: 'conflict', status: 'unmet', summary: '后出现的不利状态', conflicts: ['ref-e'], exit: null },
+    { atom_id: 'a2', adjudication_state: 'underdetermined', summary: '缺少资料', next_action: '合成下一步' },
+  ];
+  const extra = { id: 'extra-pre', summary: '未绑定原句的前置', status: 'missing', source_refs: ['ref-extra'] };
+  const record = recordFor(item(), { method, preconditions: [...rows, extra] }, 'scripted');
+  const expected = rows.map((row, index) => ({
+    ...recordFor(item(), { method, preconditions: [row] }, 'scripted').preconditions[1],
+    ...(row.id === undefined ? { id: `pre-a2-${index + 1}` } : {}),
+  }));
+  assert.deepEqual(record.preconditions[1], { ...expected[3], parts: expected });
+  assert.deepEqual(record.preconditions[0], recordFor(item(), { method }, 'scripted').preconditions[0]);
+  assert.deepEqual(record.preconditions[2], recordFor(item(), { method }, 'scripted').preconditions[2]);
+  assert.deepEqual(record.preconditions[3], extra);
+
+  for (const part of rows) assert.equal(recordFor(item(), { method, preconditions: [part] }, 'scripted').preconditions[1].parts, undefined);
+});
+
+test('recordFor preserves explicit precondition IDs and chooses reproducible IDs only for missing IDs', () => {
+  const rows = [
+    { atom_id: 'a1', id: 'pre-a1-2', summary: '合成前置甲' },
+    { atom_id: 'a1', summary: '合成前置乙' },
+    { atom_id: 'a1', id: 'pre-a1-2', summary: '合成前置丙' },
+  ];
+  const data = { method, preconditions: rows };
+  const lowered = recordFor(item(), data, 'scripted');
+  const parts = lowered.preconditions[0].parts;
+  assert.deepEqual(parts.map((part: any) => part.id), ['pre-a1-2', 'pre-a1-2-2', 'pre-a1-2']);
+  assert.deepEqual(parts.map((part: any) => part.summary), rows.map(row => row.summary));
+  assert.equal(JSON.stringify(lowered), JSON.stringify(recordFor(item(), data, 'scripted')));
+});
+
+test('recordFor retains every same-action adaptation and combines compatible facts without dropping repeated evidence', () => {
+  const ref = atom('a2', 'action', '').reference;
+  const change = { role: 'asserted_value', from_ref: 'ref-from', to_ref: 'ref-to' };
+  const rows = [
+    { atom: 'a2', action: 'parameter_change', text: '合成改写甲', commands: ['widget name peer', 'widget mode full'], command_refs: ['cmd-ref-a'], equivalence_reason: '合成理由甲', equivalence_refs: ['ref-a', 'ref-shared'], load_bearing: false, conditions: ['条件甲'], authority: 'manual', changes: [change] },
+    { atom_id: 'a2', action: 'parameter_change', adapted_text: '合成改写乙', commands: ['widget name peer'], command_refs: ['cmd-ref-b', 'cmd-ref-a'], equivalence_reason: '合成理由乙', equivalence_refs: ['ref-shared', 'ref-b'], load_bearing: true, conditions: ['条件甲', '条件乙'], source_of_value: ref, authority: 'manual', changes: [change] },
+    { atom: 'a2', action: 'parameter_change', commands: [], equivalence_reason: '合成理由丙', authority: 'manual' },
+  ];
+  const expected = rows.map(row => recordFor(item(), { method, adapted: [row] }, 'scripted').test_inputs.actions[1].adaptation);
+  const record = recordFor(item(), { method, adapted: rows }, 'scripted');
+  const { parts, ...parent } = record.test_inputs.actions[1].adaptation;
+  assert.deepEqual(parts, expected);
+  assert.deepEqual(parent, {
+    ...expected[0],
+    commands: ['widget name peer', 'widget mode full', 'widget name peer'],
+    command_refs: ['cmd-ref-a', 'cmd-ref-b', 'cmd-ref-a'],
+    equivalence_refs: ['ref-a', 'ref-shared', 'ref-shared', 'ref-b'],
+    equivalence_reason: '合成理由甲\n合成理由乙\n合成理由丙',
+    conditions: ['条件甲', '条件甲', '条件乙'],
+    load_bearing: true,
+    adapted_text: '合成改写甲\n合成改写乙',
+    changes: [change, change],
+  });
+  assert.ok(expected.every(part => !Object.hasOwn(part, 'parts')));
+});
+
+test('recordFor refuses incompatible adaptation fields and duplicated slot or postcondition atoms', () => {
+  const row = { atom: 'a2', action: 'parameter_change', equivalence_reason: '合成依据', authority: 'manual' };
+  for (const [field, value] of [['action', 'equivalent_form'], ['authority', 'catalog'], ['source_of_value', 'another-ref']])
+    assert.throws(() => recordFor(item(), { method, adapted: [row, { ...row, [field]: value }] }, 'scripted'),
+      (error: any) => error.category === 'invalid_parameters' && error.message.includes(String(field)) && error.message.includes('/adapted/1'));
+  assert.throws(() => recordFor(item(), { method, slots: [{ atom: 'a3', proposal: '甲' }, { atom_id: 'a3', proposal: '乙' }] }, 'scripted'),
+    (error: any) => error.category === 'invalid_parameters' && error.message.includes('/slots/1'));
+  assert.throws(() => recordFor(item(), { method, postconditions: [{ action_atom_id: 'a1', policy_expectation: 'keep' }, { action_atom_id: 'a1', policy_expectation: 'restore_to_initial' }] }, 'scripted'),
+    (error: any) => error.category === 'invalid_parameters' && error.message.includes('/postconditions/1'));
+});
+
+test('recordFor rejects compact input that supplies the generated parts field', () => {
+  const cases = [
+    { preconditions: [{ atom_id: 'a1', parts: [] }] },
+    { preconditions: [{ id: 'extra', parts: [] }] },
+    { adapted: [{ atom: 'a2', parts: [] }] },
+  ];
+  for (const fields of cases) assert.throws(() => recordFor(item(), { method, ...fields }, 'scripted'),
+    (error: any) => error.category === 'invalid_parameters' && error.message.includes('/parts'));
+});
+
 test('a submission covers every frozen case, and only those', async () => {
   const run = { run: 'run_x', items: [item('one'), item('two')] };
   assert.throws(() => submissionFor(run, [{ item: 'one', method }], 'scripted'), /Missing recomposed records for 1 test case\(s\)/);
