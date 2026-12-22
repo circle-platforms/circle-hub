@@ -2394,6 +2394,34 @@ test('a case taken in again under a new pack is not told what a check of the old
   assert.match(notes[1]![1]!, /Device test execution round 1 did not pass/);
 });
 
+test('a compile that goes on under a new pack sends no plan to the device that is known to fail there, whichever way the case had ended, and keeps the one that was never judged', async () => {
+  const at = '2026-12-16 12:00:00 ', log = [`${at}host1 executes command: ls /tmp/first`, `${at}host1 executes command: cat /tmp/second`, `${at}#### Fail Num 1: fail to find A in : `, `${at}ls /tmp/first`].join('\n');
+  const stopped = { stopped: '编写没有交回', excluded: '编写没有交回', prior: [{ plans: 'rework-2/prior-plans', returns: 'returns-1' }] };
+  const same = '计划文件和上一轮测试执行用的相同';
+  const ways: Array<{ name: string; row: Record<string, unknown>; set: Record<string, unknown>; stale?: true; draft?: string; told?: RegExp; unchanged: string | null }> = [
+    { name: 'stopped in a rework with a new draft', row: { verdict: 'fail' }, set: stopped, stale: true, draft: '{"plan":"01 a later draft"}', unchanged: '' },
+    { name: 'stopped in a rework with nothing new', row: { verdict: 'fail' }, set: stopped, stale: true, unchanged: same },
+    { name: 'used its device rounds', row: { verdict: 'fail' }, set: { gave_up: 'x', excluded: 'x', device_rounds: 3 }, told: /used its device rounds under an earlier version/, unchanged: same },
+    { name: 'never sent', row: { verdict: 'inconc', sessions: { 'diag-34.txt': 'd.txt' }, report_check: { resolved: false } }, set: { gave_up: 'x', excluded: 'x', unsent_rounds: 3 }, told: /The runner sent the device nothing of the last plan\. Its reason: row=34 not_sent/, unchanged: same },
+    { name: 'read other commands', row: { verdict: 'fail', log: 'm.txt' }, set: { gave_up: 'x', excluded: 'x', misread_rounds: 3 }, told: /were given the replies of other host commands \(ls \/tmp\/first\).*may be handed in as it is/, unchanged: '' },
+    { name: 'came to no verdict', row: { verdict: 'none' }, set: { gave_up: 'x', excluded: 'x', unsettled_rounds: 3 }, unchanged: null },
+  ];
+  for (const way of ways) {
+    const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, ...way.row }, { item: c, verdict: 'pass' }]), c = state.cases[1]!;
+    await writeFile(join('returns-1', 'm.txt'), log); await writeFile(join('returns-1', 'd.txt'), 'row=34 not_sent (unapproved_command)');
+    if (way.draft) await writeFile(join('cases', '01', 'plan', '01.json'), way.draft);
+    for (const row of state.cases) row.ready_sha256 = 'a'.repeat(64);
+    Object.assign(c, { stage: 'excluded', ...way.set }); if (way.stale) delete c.ready_sha256;
+    await renew(state, OPENED, {}, gates(t.run));
+    if (way.unchanged === null) { assert.equal(c.stage, 'ready', way.name); continue; }
+    assert.equal(c.stage, 'writing', way.name);
+    const brief = t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts').at(-1)!.args;
+    if (way.told) assert.match(brief[brief.indexOf('--note') + 1]!, way.told, way.name);
+    await next(state, '编写 01', gates(t.run));
+    if (way.unchanged) assert.ok(c.stopped?.includes(way.unchanged), `${way.name}: ${c.stage} ${c.stopped}`); else assert.notEqual(c.stage, 'stopped', `${way.name}: ${c.stopped}`);
+  }
+});
+
 test('renew sends a carried plan with fidelity stripped through re-gating instead of straight to ready', async () => {
   const { state, t } = await afterDevice((ids) => ids.map((item) => ({ item, verdict: 'pass' })));
   const strippedAutoid = state.cases[1]!.autoid;
