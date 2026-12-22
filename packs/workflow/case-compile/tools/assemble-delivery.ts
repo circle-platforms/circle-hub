@@ -13,7 +13,7 @@ import { isManaged } from '../functions/scope-delivery.ts';
 import { generateWorkbookSet, GENERATOR } from '../functions/generate.ts';
 import { hostDevices, sessionSyntaxRejected } from '../functions/session-rejections.ts';
 import { volumeOrder, type MovedCase } from '../functions/channels.ts';
-import { deliveryEvidence, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, deviceOutputs, JUDGE_LINES, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, planDisclosuresOf, rewriteCounts, neverReachedBed, parseSuccessors, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, WRITTEN_REPORT_FILES, keptInputBytes, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type ConflictGround, type Dispatch, type JobRow, type MissingFact, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
+import { deliveryEvidence, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, concludes, deviceOutputs, JUDGE_LINES, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, planDisclosuresOf, rewriteCounts, neverReachedBed, parseSuccessors, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, WRITTEN_REPORT_FILES, keptInputBytes, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type ConflictGround, type Dispatch, type JobRow, type MissingFact, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
 import { DELIVERY_PREFIX, NOTES_DIRECTORY, deliveredRoundDirectories, roundReturns, roundRows, rowsOfRound, type CaseView, type StateView } from '../functions/round-position.ts';
 import { canonicalJson } from '../functions/canonical-json.ts';
 import { HubReplyError, RUN_ID, sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
@@ -118,7 +118,7 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     const note = isRecord(kept) && isRecord(kept.cases) && isRecord(kept.cases[c.autoid]) ? kept.cases[c.autoid] : null;
     try { return note ? readNotes({ cases: { [c.autoid]: note } }, [c.autoid]).cases[c.autoid]! : null; } catch { return null; }
   };
-  const noVerdict = (row: Record<string, unknown>): boolean => row.verdict !== 'pass' && row.verdict !== 'fail' && row.verdict !== 'error';
+  const noVerdict = (row: Record<string, unknown>): boolean => !concludes(row.verdict);
   const candidates: Array<{ autoid: string; source: string; note: CaseNote }> = [];
   for (const autoid of wanted) {
     const c = state.cases.find((row) => row.autoid === autoid);
