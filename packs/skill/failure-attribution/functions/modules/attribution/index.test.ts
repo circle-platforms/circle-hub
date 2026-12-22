@@ -80,3 +80,15 @@ test('a cause written as its label is refused with the value received and every 
   assert.equal(modelProblems.length, 1);
   assert.match(modelProblems[0]!, /^Case c1 evidence does not match/);
 });
+
+test('the reference of a conflict is taken out of the line it is printed in; words that hold none, or two, are left as they are and named', () => {
+  const one = `tree:${'a'.repeat(64)}/manual/cli/示例（一）@${'b'.repeat(64)}`, two = `tree:${'a'.repeat(64)}/manual/cli/示例二@${'c'.repeat(64)}`;
+  const read = (reference: string) => readNotes({ cases: { x: { judged: 'j', remedy: 'r', author_conflict: { author: '作者在这条用例里写的一句原话', manual: '手册在这一条里写的一句原话', reference } } } }, ['x']).cases.x!.author_conflict!;
+  for (const words of [one, `plan-run/knowledge/commands.txt:14005（隶属 · 引用 ${one}）`, `${one}（见同文件:13999）`, `${one} 与 ${one}`]) assert.equal(read(words).reference, one, words);
+  const ground = { authored: { x: ['作者在这条用例里写的一句原话'] }, statements: new Map([[one, '手册在这一条里写的一句原话']]) };
+  assert.deepEqual(authorConflictProblems('x', read(`条目 ${one}`), ground), []);
+  for (const words of [`${one}；${two}`, `src:${'d'.repeat(64)}`]) {
+    assert.equal(read(words).reference, words);
+    assert.match(authorConflictProblems('x', read(words), ground)[0]!, /手册引用一栏写的不是单独一条手册引用/);
+  }
+});
