@@ -62,7 +62,7 @@ test('the plan run\'s directory holds what has been done for it: the plans, the 
   mkdirSync('notes'); writeFileSync(join('notes', '01.json'), '{}'); writeFileSync(join('notes', 'readme.txt'), '');
   const second = (await ask()).state!;
   assert.deepEqual([second.plans, second.merge, second.merge_runs, second.notes], [{ dir: 'plans-3', latest: 'plans-2' }, { dir: 'merge-3', run: MERGE, refused: null }, [MERGE], { dir: 'notes', have: ['01'] }]);
-  assert.deepEqual(second.returns, { dir: 'returns-2', done: 'returns-1', passed: 1, all_passed: false, rows: [{ k: '01', autoid: autoid(1), index: '01', verdict: 'fail', failed: true, unjudged: false, output: true, log: 'j/cases/b/log.txt', returns: 'returns-1', item_file: join('plan-run', 'items', '01.json'), prior: [{ plans: 'rework-2/prior-plans', returns: 'returns-1', notes: 'notes' }] }] });
+  assert.deepEqual(second.returns, { dir: 'returns-2', done: 'returns-1', passed: 1, all_passed: false, rows: [{ k: '01', autoid: autoid(1), index: '01', verdict: 'fail', failed: true, unjudged: false, output: true, log: 'j/cases/b/log.txt', returns: 'returns-1', item_file: join('plan-run', 'items', '01.json'), round_limit: 3, prior: [{ plans: 'rework-2/prior-plans', returns: 'returns-1', notes: 'notes' }] }] });
   returns('returns-2', [{ item: autoid(0), verdict: 'pass' }, { item: autoid(1), verdict: 'pass' }]);
   assert.deepEqual([(await ask()).state!.returns.all_passed, (await ask()).state!.returns.done], [true, 'returns-2']);
 });
