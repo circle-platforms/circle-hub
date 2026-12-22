@@ -272,10 +272,15 @@ async function writeLoop(judge) {
     if (running.size) {
       const result = await Promise.race([...running.values()]), { action, byItself, refused } = result
       running.delete(action.label)
-      if (!byItself) {
+      const fact = byItself ? null : missingResult(action.label, refused)
+      if (fact !== null) log(fact)
+      if (action.subagent_type === 'case-compile:compile-writer') {
+        // The file tells what the writer left: a plan it finished before its call ended is checked and audited like any other.
+        step = start(await run('next ' + stateArg + ' --finished ' + q(action.label) + (fact === null ? '' : ' --not-returned ' + q(safe(fact))), '处理 ' + action.label + ' 的结果'))
+        continue
+      }
+      if (fact !== null) {
         // Only the failed assignment stops. Its siblings retain their state and independently finish.
-        const fact = missingResult(action.label, refused)
-        log(fact)
         step = await pipeline('stop-case ' + stateArg + ' --case ' + q(action.label.split(' ')[1]) + ' --reason ' + q(safe(fact)), '记录子代理结束 ' + action.label)
         continue
       }

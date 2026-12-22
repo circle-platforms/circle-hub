@@ -501,17 +501,18 @@ test('a writer hand-back is judged against the actual plan, including a blocked 
   assert.ok(world.logs.every(line => !line.includes(SECRETS[0])));
 });
 
-test('a writer whose call has no hand-back retains its draft and stopped fact without a new assignment', async () => {
-  const world = await makeWorld({ cases: 2,
-    writerResult: (label) => label.startsWith('编写 00') ? null : { outcome: 'written', reason: '' },
+test('a writer whose call has no hand-back is given no second assignment: the plan it finished is judged, and a case it wrote nothing for stops with the fact', async () => {
+  const world = await makeWorld({ cases: 3,
+    writes: (label) => !label.startsWith('编写 01'),
+    writerResult: (label) => label.startsWith('编写 02') ? { outcome: 'written', reason: '' } : null,
   });
   assert.equal((await world.run(startArgs())).status, 'done');
   const state = readJson('pipeline.json');
-  assert.deepEqual(state.cases.map((one: { stage: string }) => one.stage), ['excluded', 'ready']);
-  assert.match(state.cases[0].excluded, /子代理没有交回结果/);
-  assert.ok(existsSync(join('cases', '00', 'plan', '00.json')));
-  assert.equal(world.started.filter(label => label.startsWith('编写 00')).length, 1);
-  assert.ok(!world.commands.some(command => toolOf(command) === 'pipeline.ts' && shape([command])[0] === 'pipeline.ts next' && word(command, '--finished') === '编写 00'));
+  assert.deepEqual(state.cases.map((one: { stage: string }) => one.stage), ['ready', 'excluded', 'ready']);
+  assert.match(state.cases[1].excluded, /子代理没有交回结果/);
+  assert.ok(state.cases[0].review.some((line: string) => /没有交回/.test(line)));
+  assert.equal(world.started.filter(label => /^编写 0[01]/.test(label)).length, 2);
+  assertMatchesWorkflowCommands(world.commands.filter((command) => toolOf(command) === 'pipeline.ts' && command.includes(' next ')));
 });
 
 test('a failed analysis brief is recorded and does not discard independently available device evidence or other analyses', async () => {

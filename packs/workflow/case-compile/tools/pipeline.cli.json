@@ -300,6 +300,14 @@
       "multiple": false,
       "placeholder": "<observed reason>",
       "type": "text"
+    },
+    {
+      "name": "not-returned",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<fact>",
+      "type": "text"
     }
   ]
 }

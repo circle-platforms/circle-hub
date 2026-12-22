@@ -76,6 +76,8 @@ export interface CaseState {
   action?: Action;
   pending?: string;
   ready_sha256?: string;
+  /** The digest of the plan file as the writer now at work found it; empty when there was none. */
+  draft_sha256?: string;
   audits?: number;
   /** The blind audit of the case is due and no subagent has been given it yet (stage 'auditing'): fill gives it a place after the cases that wait for a recomposition or for a writer. */
   audit_waits?: boolean;
@@ -343,7 +345,8 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   const task = join('tasks', 'write', prior.length ? `${c.k}-r${prior.length + 1}-${attempt}.md` : `${c.k}-${attempt}.md`);
   const brief = await gates.run('case-compile', 'task-brief.ts', ['--role', 'write', '--case', c.autoid, '--brief', join(state.plan_dir, 'briefs', `${runIndex(c)}.md`), '--out', join('cases', c.k, 'plan', `${c.plan.index}.json`), '--task-file', task, '--run', state.plan_dir, ...history, ...(note ? ['--note', note] : [])]);
   if (brief.code !== 0) throw new Error(`生成编写任务失败（${c.autoid}）：${words(brief)}`);
-  await writerBytes(file);
+  const found = await writerBytes(file);
+  c.draft_sha256 = found ? digestOf(found) : '';
   c.stage = 'writing'; c.attempts.write = attempt; delete c.carry; delete c.pending; delete c.judge_gate; c.audits = 0;
   c.action = taskFor(c, 'write', WRITER, brief.stdout.trim());
   return c.action;
@@ -1214,16 +1217,38 @@ function advanceGate(state: PipelineState, c: CaseState, g: Gates, finished: boo
  * A finished subagent's label. With defer a recomposer that ended is only checked and its bytes kept: the workflow gives the labels of the recomposers that ended
  * together, all but the last with defer, and the last label without it hands the records of every batch in once (and what the others kept with it).
  */
-export async function next(state: PipelineState, finished: string, g: Gates, defer = false): Promise<Step> {
+/**
+ * What a writer left is told from its file, not from the words it ended with. The file as the writer found it is no new plan: a call that ended without a hand-back stops
+ * its case with that, and a rework does not send the plan of the last round to the device again, unless the analysis laid the failure on the device or on
+ * something that passes, which the same plan confirms (decision 218). A new file is checked and audited as any other, the one of a writer that used all its requests too.
+ */
+async function writerLeft(c: CaseState, notReturned?: string): Promise<'plan' | 'nothing'> {
+  const bytes = await writerBytes(writerFile(c)).catch(() => null);
+  const asFound = c.draft_sha256 === undefined ? undefined : (bytes ? digestOf(bytes) : '') === c.draft_sha256;
+  if (notReturned !== undefined) {
+    if (asFound !== false) { stop(c, notReturned); return 'nothing'; }
+    noteOnce(c, `第 ${c.attempts.write} 版计划的编写没有交回（${notReturned}），计划是它停下前写好的，按同样的检查和审核判断`);
+    return 'plan';
+  }
+  const last = c.prior?.at(-1);
+  if (!asFound || !bytes || !last || last.attribution === 'target_side' || last.attribution === 'transient') return 'plan';
+  stop(c, `编写模型没有写出新的计划，计划文件和上一轮测试执行用的相同，没有再次上机`);
+  return 'nothing';
+}
+
+export async function next(state: PipelineState, finished: string, g: Gates, defer = false, notReturned?: string): Promise<Step> {
   const match = /^(重组|编写|审计) (\d+)$/.exec(finished.trim());
   if (!match) throw new ExitFailure('invalid_parameters', `--finished 写派发时的标签，形如“重组 03”“编写 03”或“审计 03”（看到 ${finished.slice(0, 40)}）`, '传入正确标签后重试', { exitCode: SYSEXITS.EX_USAGE });
   const c = state.cases.find((row) => row.k === match[2]);
   const expected: Stage = match[1] === '重组' ? 'recomposing' : match[1] === '编写' ? 'writing' : 'auditing';
   if (!c || c.stage !== expected || c.deferred_record) throw new CallFailure('invalid_parameters', `标签 ${finished} 对不上：${c ? `这一条现在是 ${c.stage}${c.deferred_record ? '，它的重组记录已经收下' : ''}` : '没有这一条'}`, '检查状态文件里的阶段和序号后重试');
+  if (notReturned !== undefined && expected !== 'writing') throw new CallFailure('invalid_parameters', `--not-returned 收到 --finished ${finished}，只适用于编写标签`, '写编写标签（如“编写 03”），或不写 --not-returned');
   if (defer && expected !== 'recomposing') throw new CallFailure('invalid_parameters', `--defer yes 收到 --finished ${finished}，只适用于重组标签`, '写重组标签（如“重组 03”），或不写 --defer');
   const actions: Action[] = [];
   const grouped = defer || state.cases.some((row) => row.deferred_record);
-  const action = grouped && expected === 'recomposing' ? await recomposeEnded(state, c, g, true, true) : await advanceGate(state, c, g, true);
+  const left = expected === 'writing' ? await writerLeft(c, notReturned) : 'plan';
+  const action = left === 'nothing' ? null : grouped && expected === 'recomposing' ? await recomposeEnded(state, c, g, true, true) : await advanceGate(state, c, g, true);
+  if (left === 'plan' && notReturned !== undefined && (c.stage as Stage) === 'stopped') c.stopped = `${notReturned}；${c.stopped}`.slice(0, NOTE_CHARS);
   if (action) actions.push(action);
   if (defer) return summary(state, actions);
   if (grouped) await flushRecomposed(state, g, actions);
@@ -2184,10 +2209,10 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       return reply(a.state, state, await resume(state, gates));
     }
     if (command === 'next') {
-      const a = parseCliOptions(rest, { state: true, finished: true, hub: true, plumb: false, defer: false }, "pipeline.ts next --state <文件> --finished '<标签>' [--defer yes] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
+      const a = parseCliOptions(rest, { state: true, finished: true, hub: true, plumb: false, defer: false, 'not-returned': false }, "pipeline.ts next --state <文件> --finished '<标签>' [--defer yes] [--not-returned '<编写没有交回的事实>'] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
       if (a.defer !== undefined && a.defer !== 'yes') throw new CallFailure('invalid_parameters', `--defer 收到 ${a.defer.slice(0, 40)}，只能写 yes`, '写 --defer yes，或不写这个选项');
       const { state, gates } = await serviceState(a);
-      return reply(a.state, state, await next(state, a.finished, gates, a.defer === 'yes'));
+      return reply(a.state, state, await next(state, a.finished, gates, a.defer === 'yes', a['not-returned']));
     }
     if (command === 'collect') {
       const a = parseCliOptions(rest, { state: true, out: true }, 'pipeline.ts collect --state <文件> --out <计划目录>') as Record<string, string>;
