@@ -21,7 +21,7 @@ circle-hub 是 [Circle](https://github.com/circle-platforms/circle) 的知识与
 - **经过验证的结果**：提交时，Hub 把每个精确值解析成引用，按原文逐字检查引文，在沙箱里重跑任务包的检查，并为每个（条目, 要求项, 判定层）算出终态。每个条目恰好落在一个分区里，未知保持未知。
 - **知识树**：每条产品线的每个版本一棵，按内容寻址，由确定性解析器从源文件建成；需要判断的知识留在客户端，经独立的回注运行交 Hub 逐字验证，Hub 不调用任何模型。一次运行锁定它读取的根。知识存放在各用户的个人空间与全 Hub 共享的**公共空间**（团队用于划分工作流和业务系统授权范围，目前不设独立的团队知识空间）。
 
-合约定义了六个工具：`list_task_packs`、`upload_file`、`start_run`、`get_nodes`、`resolve_reference`、`submit_result`。记录只追加，其余状态都由记录推出。Circle 将经普通的 MCP 服务器条目连接，里面不出现 Hub 专用的界面。
+合约定义了六个工具：`list_task_packs`、`upload_file`、`start_run`、`get_nodes`、`resolve_reference`、`submit_result`。记录只追加，其余状态都由记录推出。Circle 经普通的 MCP 服务器条目连接，里面的 Hub 专用界面只有两处：按地址连接 Hub 的 Hub 扩展，以及个人机器人对话页。
 
 设计的权威是 [contracts/model.json](contracts/model.json) 里的通用模型，摘要见 [docs/design/generic-model.md](docs/design/generic-model.md)。
 
@@ -51,7 +51,7 @@ npm run typecheck
 npm run verify:contracts   # contracts/generated 与 contracts/model.json、contracts/codes.json、contracts/src 一致
 npm run test:unit
 npm run test:acceptance    # 临时 PostgreSQL、合成夹具、脚本化模型
-npm test                   # 合约检查、单元、文档与验收测试
+npm test                   # 合约检查、单元、文档、验收与参考归档测试
 node --test ".github/checks/*.test.ts"   # 文档检查
 ```
 
