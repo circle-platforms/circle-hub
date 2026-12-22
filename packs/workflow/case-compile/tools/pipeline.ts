@@ -353,11 +353,16 @@ async function giveBackRun(c: CaseState): Promise<void> {
   if (bytes) c.ran_sha256 = digestOf(bytes); else delete c.ran_sha256;
 }
 
+/** The audit folder is of one plan as one run reads it: a brief left in it without a verdict would be taken for the audit of the next. */
+async function setAuditAside(c: CaseState): Promise<void> {
+  const audits = join('cases', c.k, 'audit');
+  if (existsSync(audits)) await rename(audits, join('cases', c.k, `audit-${c.attempts.write}-${Date.now()}`)).catch(() => undefined);
+}
+
 async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gates, 'run'> & Partial<Gates>, note?: string): Promise<Action> {
   const file = writerFile(c);
   await pruneStrayPlanFiles(join('cases', c.k, 'plan'), `${c.plan.index}.json`);
-  const audits = join('cases', c.k, 'audit');
-  if (existsSync(audits)) await rename(audits, join('cases', c.k, `audit-${c.attempts.write}-${Date.now()}`)).catch(() => undefined);
+  await setAuditAside(c);
   const attempt = c.attempts.write + 1, previous = c.carry;
   note = noteFor(c, note);
   if (previous !== undefined) c.carry = previous;
@@ -1490,7 +1495,9 @@ async function takeCarried(state: PipelineState, cases: CaseState[], carriedBy: 
     } else regate.push(c);
   }
   for (const c of regate) {
-    c.stage = 'writing'; delete c.ready_sha256;
+    // Its audit was of the plan as the runs before read it. Counted on, a plan too long for the judge would find its blind audit used and go to a writer instead.
+    await setAuditAside(c);
+    c.stage = 'writing'; c.audits = 0; delete c.audit_waits; delete c.ready_sha256;
     const action = await writeEnded(state, c, g, true, passed.has(c) || c.device_passed === true);
     if (action) actions.push(action);
     // A plan that was ready is sent back by a check that is newer than it: that is for a writer to change, not the end of the case.

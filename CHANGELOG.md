@@ -4,8 +4,9 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
-- `case-compile` 3.38.0, `command-tools` 1.3.0, `case-fidelity` 1.2.0 and `failure-attribution` 1.1.0 correct the faults found in the records of three complete compiles (decision 396). `recompose` 1.5.11 and its two review packs 1.2.8 follow.
+- `case-compile` 3.38.1, `command-tools` 1.3.0, `case-fidelity` 1.2.0 and `failure-attribution` 1.1.0 correct the faults found in the records of three complete compiles (decision 396). `recompose` 1.5.11 and its two review packs 1.2.8 follow.
   - Readings of test hosts: the program widens the terminal of a host before the first command of a case, the self-check refuses a foreground command that nothing ends within its read limit, and a check that was given the reply of another command is named. Such a run uses no device round, and such a pass is not delivered.
+  - 3.38.1: a compile that goes on under a newer pack audits its carried plans as new ones. In 3.38.0 a carried plan too long for the judge found its blind audit used and went back to its writer, a plan that had passed on the device included.
   - Delivery: up to 5 verification runs of the whole workbook instead of 3. Each one that fails leaves out the cases that failed, and a later one runs only then.
   - Host tool: the pack carries `h2peer`, one side of an HTTP/2 (h2c) exchange for a test host. A plan names it in `file.tool`, the program sends it, and it prints every frame it sees and a summary to assert on. It replaces the HTTP/2 scripts writers made by hand.
   - Plans: a step may carry a host script as `file`. A locator may shorten the hashes of its reference. A partition case may be read back in the global session of its device. The network of a route is not an unknown address. An optional parameter may not be written after one that was left out. A command the product declares under `no_undo` owes no inverse.
