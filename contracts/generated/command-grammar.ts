@@ -206,16 +206,18 @@ function accepts(param:CatalogParam,token:Token,signature?:CatalogSignature,argP
   if(signature&&options?.lexer&&lexerParamRefusal(signature,param,token,argPosition,options)!==null)return false;
   return true;
 }
+// Arguments are positional: a command that leaves one optional parameter out leaves out every optional one after it. Read otherwise, a filter
+// written without the count before it passed here and was refused by the device (six cases of one compile, 2026-12-22).
 function signatureMatches(signature:CatalogSignature,tokens:readonly Token[],allowUnchecked=false,options?:CommandGrammarOptions):boolean {
   if(!allowUnchecked && signature.params.some(param=>param.type===undefined))return false;
   const memo=new Map<string,boolean>();
-  const walk=(p:number,t:number):boolean=>{
-    const key=p+':'+t;if(memo.has(key))return memo.get(key)!;
+  const walk=(p:number,t:number,left:boolean):boolean=>{
+    const key=p+':'+t+':'+left;if(memo.has(key))return memo.get(key)!;
     const param=signature.params[p];
-    const result=p===signature.params.length?t===tokens.length:(param.optional===true&&(allowUnchecked||param.default===undefined||!param.unchecked_constraints?.length)&&walk(p+1,t)||t<tokens.length&&(allowUnchecked&&(param.type===undefined||!!param.unchecked_constraints?.length)?param.type===undefined||accepts({...param,unchecked_constraints:undefined},tokens[t],signature,t,options):accepts(param,tokens[t],signature,t,options))&&walk(p+1,t+1));
+    const result=p===signature.params.length?t===tokens.length:(param.optional===true&&(allowUnchecked||param.default===undefined||!param.unchecked_constraints?.length)&&walk(p+1,t,true)||t<tokens.length&&!(left&&param.optional===true)&&(allowUnchecked&&(param.type===undefined||!!param.unchecked_constraints?.length)?param.type===undefined||accepts({...param,unchecked_constraints:undefined},tokens[t],signature,t,options):accepts(param,tokens[t],signature,t,options))&&walk(p+1,t+1,left));
     memo.set(key,result);return result;
   };
-  return walk(0,0);
+  return walk(0,0,false);
 }
 function diagnoseSignatureLexerRefusal(signatures:readonly CatalogSignature[]|undefined,tokens:readonly Token[],options:CommandGrammarOptions):string|null {
   if(!options.lexer||!signatures?.length)return null;
@@ -223,28 +225,46 @@ function diagnoseSignatureLexerRefusal(signatures:readonly CatalogSignature[]|un
   for(const signature of signatures){
     if(!signatureMatches(signature,tokens,false))continue;
     const memo=new Map<string,string[]|null>();
-    const solve=(p:number,t:number):string[]|null=>{
-      const key=p+':'+t;if(memo.has(key))return memo.get(key)!;
+    const solve=(p:number,t:number,left:boolean):string[]|null=>{
+      const key=p+':'+t+':'+left;if(memo.has(key))return memo.get(key)!;
       if(p===signature.params.length){const res=t===tokens.length?[]:null;memo.set(key,res);return res;}
       const param=signature.params[p];
       let chosen:string[]|null=null;
-      if(t<tokens.length&&acceptsBase(param,tokens[t].value)){
-        const tail=solve(p+1,t+1);
+      if(t<tokens.length&&!(left&&param.optional===true)&&acceptsBase(param,tokens[t].value)){
+        const tail=solve(p+1,t+1,left);
         if(tail!==null){
           const own=lexerParamRefusal(signature,param,tokens[t],t,options);
           chosen=own?[own,...tail]:tail;
         }
       }
       if(param.optional===true&&(param.default===undefined||!param.unchecked_constraints?.length)){
-        const skipped=solve(p+1,t);
+        const skipped=solve(p+1,t,true);
         if(skipped!==null&&(chosen===null||skipped.length<chosen.length))chosen=skipped;
       }
       memo.set(key,chosen);return chosen;
     };
-    const found=solve(0,0);
+    const found=solve(0,0,false);
     if(found&&found.length&&(best===null||found.length<best.length))best=found;
   }
   return best?.length?best.join('；'):null;
+}
+/** The optional parameter a line left out although it wrote a later optional one, said so that the line can be corrected. */
+function leftOutRefusal(signatures:readonly CatalogSignature[]|undefined,tokens:readonly Token[],options?:CommandGrammarOptions):string|null {
+  for(const signature of signatures??[]){
+    const place=(p:number,t:number):number[]|null=>{
+      if(p===signature.params.length)return t===tokens.length?[]:null;
+      const param=signature.params[p];
+      if(t<tokens.length&&accepts(param,tokens[t],signature,t,options)){const tail=place(p+1,t+1);if(tail)return [p,...tail];}
+      return param.optional===true?place(p+1,t):null;
+    };
+    const written=signature.params.some(param=>param.type===undefined)?null:place(0,0);
+    if(!written)continue;
+    const missing=signature.params.findIndex((param,p)=>param.optional===true&&!written.includes(p));
+    const later=signature.params.findIndex((param,p)=>p>missing&&param.optional===true&&written.includes(p));
+    if(missing<0||later<0)continue;
+    return `第 ${missing+1} 个参数 ${signature.params[missing].name} 可以省略，但这一行写了它后面的 ${signature.params[later].name}；参数按位置读，要先写出 ${signature.params[missing].name}，或者把后面的也省略`;
+  }
+  return null;
 }
 /** Ambiguous complete parses cannot establish one identity. Arguments never start another command. */
 export type CommandParse={status:CommandParseStatus;path:string|null;missing?:string;exit?:{next_action:string;audience:string;due:string};lexer_refusal?:string};
@@ -262,7 +282,7 @@ export function parseCommandState(grammar:CommandGrammar,text:string,options?:Co
     const args=tokens.slice(at+1);
     if(current.signatures?.some(s=>signatureMatches(s,args,false,options)))found.add(current.path);
     else if(current.signatures?.some(s=>signatureMatches(s,args,true,options)))unchecked.add(current.path);
-    else if(options?.lexer){const refusal=diagnoseSignatureLexerRefusal(current.signatures,args,options);if(refusal)lexerRefusal=refusal;}
+    else{const refusal=(options?.lexer?diagnoseSignatureLexerRefusal(current.signatures,args,options):null)??leftOutRefusal(current.signatures,args,options);if(refusal)lexerRefusal=refusal;}
   }
   const sole=found.size===1?[...found][0]:null;
   if(sole!==null&&[...unchecked].every(path=>path===sole))return {status:'parsed',path:sole};
@@ -287,13 +307,13 @@ export function commandIdentity(grammar:CommandGrammar,text:string,options?:Comm
   for(const signature of definition.signatures){
    const tree_root=grammar.tree_root??(signature.reference?.startsWith('src:')?signature.reference.slice(4).split('/')[0]:undefined);
    if(!tree_root||tree_root.length!==64||!signature.reference||!signature.reference.startsWith('src:'+tree_root+'/')||signature.params.some(param=>!param.type||!param.native_type)||!signatureMatches(signature,args,false,options))continue;
-   const bind=(p:number,t:number):Array<{position:number;raw:string;value:string}>|null=>{
+   const bind=(p:number,t:number,left:boolean):Array<{position:number;raw:string;value:string}>|null=>{
     if(p===signature.params.length)return t===args.length?[]:null;
     const param=signature.params[p];
-    if(t<args.length&&accepts(param,args[t],signature,t,options)){const tail=bind(p+1,t+1);if(tail)return [{position:p,raw:args[t].raw,value:args[t].value},...tail];}
-    return param.optional===true?bind(p+1,t):null;
+    if(t<args.length&&!(left&&param.optional===true)&&accepts(param,args[t],signature,t,options)){const tail=bind(p+1,t+1,left);if(tail)return [{position:p,raw:args[t].raw,value:args[t].value},...tail];}
+    return param.optional===true?bind(p+1,t,true):null;
    };
-   const bound=bind(0,0);if(!bound)continue;
+   const bound=bind(0,0,false);if(!bound)continue;
    const parameters=bound.map(({position,raw,value})=>{const param=signature.params[position];
     const parsed:import('./shared-interfaces.ts').ParsedParameterValue=param.type==='ip_or_hostname'&&ipv4(value)?{kind:'address',value:{kind:'ipv4',value}}:param.type==='ip_or_hostname'&&ipv6(value)?{kind:'address',value:{kind:'ipv6',value}}:param.type==='int'||param.type==='port'?{kind:'int',value:Number(value)}:param.type==='ipv4'||param.type==='ipv6'||param.type==='mask'?{kind:'address',value:{kind:param.type,value}}:{kind:'text',value};
     return {position,name:param.name,raw,type:{...param.native_type!,catalog_type:param.type!},parsed};

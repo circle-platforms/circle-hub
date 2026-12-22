@@ -89,3 +89,23 @@ test('an inverse with several valid leading-parameter counts accepts the cleanup
   const wrong = checkCommandsKnown(ambiguous(['demo gate set g1 5', cleanup('no demo gate set g2')]));
   assert.ok(wrong.some((row) => row.verdict === 'fail' && /在逆序位置的清理应是下面之一：no demo gate set g1；no demo gate set g1 5/.test(row.statement)), JSON.stringify(wrong));
 });
+
+// Six cases of the compile of 2026-12-22 lost the route back to the client because its destination, a network, is no device's address.
+test('the destination of a route is a network: one that covers a segment of the environment stands, one that does not is refused', () => {
+  const route = (network: string, mask: string, gateway: string) => {
+    const value = fixture([`show demo route ${network} ${mask} ${gateway}`]);
+    const catalog = value.subject.command_catalog as { root: string; entries: Array<Record<string, unknown>> };
+    const at = `src:${catalog.root}/xml@1/x/commands/route[1]/arguments`;
+    const param = (name: string, type: string, n: number) => ({ name, type, native_type: { name: type.toUpperCase(), declaration: `${at}/arg[${n}]`, grammar: 'famx-command-tree@1' } });
+    catalog.entries.push({ words: ['show', 'demo', 'route'], reference: `tree:${catalog.root}/commands/show/demo/route`, signatures: [{ id: '1', reference: at, params: [param('network', 'ipv4', 1), param('mask', 'string', 2), param('gateway', 'ipv4', 3)] }] });
+    (value.subject as unknown as Record<string, unknown>).case_texts = [];
+    return checkAddresses(value).filter((row) => row.code === 'case-compile.address_off_bed').map((row) => row.pointer);
+  };
+  const net = ON.replace(/\d+$/, '0');
+  assert.deepEqual(route(net, '255.255.255.0', ON), []);
+  assert.deepEqual(route(net, '24', ON), []);
+  assert.equal(route('198.51.100.0', '255.255.255.0', ON).length, 1, 'a network no device is on');
+  assert.equal(route(net, '255.255.255.0', OFF).length, 1, 'the gateway is still a device address');
+  assert.equal(route(OFF, '255.255.255.255', ON).length, 1, 'a host route names one address');
+  assert.equal(route(ON.replace(/\d+$/, '77'), '255.255.255.0', ON).length, 1, 'host bits set: an address, not a network');
+});
