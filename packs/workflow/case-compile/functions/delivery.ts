@@ -4,6 +4,7 @@ import { confirmedUnsupported, statedUnsupported } from './unsupported.ts';
 import { movedText, type MovedCase } from './channels.ts';
 import type { DeliveryDisposition } from '../../../../contracts/generated/vocabulary.ts';
 import { labelOf, isAttribution, isExitAction, isVerdict, type Attribution, type Verdict } from './generated/vocabulary.ts';
+import { FIDELITY_MAX_EST_TOKENS } from './generated/skills/case-fidelity/fidelity-audit/render.ts';
 import {
   anomalyCodeForAttribution,
   AttributionCallError,
@@ -468,6 +469,22 @@ export const JUDGE_LINES: Record<JudgeMode, string> = {
   jev: '判断方式：Jev（TypeSafe 的线上判断服务；测试用例的步骤、写出的命令和手册片段发给了 TypeSafe；结论是模型的判断，未经确认，逐条进复核）',
   model: '判断方式：通用大模型（不经 Plumb；命令验证只做命令树的程序检查，场景保真由独立盲审判断）',
 };
+/** Who judged whether a plan keeps what its author asked for: the judge the compile was opened with, or the independent blind audit. A step the judge decided carries its record in the plan. */
+export type FidelityJudges = Record<string, 'judge' | 'blind'>;
+export function fidelityJudgeOf(submission: unknown, id: string): 'judge' | 'blind' | null {
+  const entry = isRecord(submission) && Array.isArray(submission.items) ? submission.items.find((row) => isRecord(row) && row.item === id) : undefined;
+  const plan = isRecord(entry) && isRecord(entry.slots) && Array.isArray(entry.slots.plan) ? entry.slots.plan[0] : undefined;
+  const steps = isRecord(plan) && isRecord(plan.data) && isRecord(plan.data.fidelity) && Array.isArray(plan.data.fidelity.steps) ? plan.data.fidelity.steps.filter(isRecord) : [];
+  return steps.length === 0 ? null : steps.every((step) => isRecord(step.model_judgment)) ? 'judge' : 'blind';
+}
+/** The line of a report that says who judged. A compile opened with a judge gives it only the cases it can take, so how many it did judge is counted from the plans and not taken from how the compile was opened. */
+export function judgeLine(mode: JudgeMode, judges: FidelityJudges = {}): string {
+  const by = Object.values(judges), blind = by.filter((who) => who === 'blind').length;
+  if (mode === 'model' || blind === 0) return JUDGE_LINES[mode];
+  const name = mode === 'plumb' ? 'Plumb' : 'Jev', own = by.length - blind;
+  const share = `场景保真（步骤有没有改动作者的意思）：${own ? `${own} 条由 ${name} 判断，${blind} 条` : `${blind} 条全部`}由独立盲审（通用大模型）判断${mode === 'plumb' ? `。Plumb 只收题面不超过 ${FIDELITY_MAX_EST_TOKENS} token 的用例，超过的和它拿不准的都交盲审` : ''}`;
+  return mode === 'plumb' ? `判断方式：命令验证由 Plumb 判断。${share}` : `${JUDGE_LINES[mode]}。${share}`;
+}
 export function openedJudge(record: unknown): JudgeMode {
   if (!isRecord(record) || record.schema !== 'open-compile@1') failCall('invalid_parameters', '--open 不是 open-compile.ts 写的创建运行记录（没有 schema open-compile@1）', '--open 写这一轮用的 open-compile.json（pipeline.json 的 open），不手改');
   if (record.judge === undefined) return 'plumb';
@@ -493,6 +510,8 @@ export function repeatsLine(name: string, repeats: Repeats): string {
 export interface ReportInput {
   name: string; generatedAt: string; build: string | null;
   judge?: JudgeMode;
+  /** By case, who judged the scenario fidelity of the plan that was used last. */
+  fidelityJudges?: FidelityJudges;
   assembly: Assembly; notes: Notes; originals: Record<string, Original>; excluded: string[];
   artifacts?: string[];
   files: { pass: { sha256: string } | null; unsuccessful: { sha256: string } | null };
@@ -627,7 +646,7 @@ function head(input: ReportInput): string[] {
   const lines = [
     resultLine(input),
     ...(input.scope ? [`本次范围：${input.scope.words}`] : []),
-    ...(input.judge ? [JUDGE_LINES[input.judge]] : []),
+    ...(input.judge ? [judgeLine(input.judge, input.fidelityJudges)] : []),
     ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
     ...(pass && input.files.pass ? input.composedHead ?? [passRuns && passRuns.length > 1 ? `共 ${passCount} 条测试用例。交付的 ${passRuns.length} 份工作簿逐份与测试执行的文件摘要一致。` : `自动化用例 Excel case.xlsx：${passCount} 条测试用例，这份 Excel 已测试执行，全部通过。`] : ['没有测试执行通过的自动化用例 Excel。']),
     unsuccessful && input.files.unsuccessful ? `自动化用例 Excel unsuccessful_cases.xlsx：${unsuccessful.items.length} 条未通过或没有得出结论的测试用例，各用最后一次写好的自动化用例；这些写法是否执行过见逐条记录，这份 Excel 未经测试执行。` : '没有其他自动化用例 Excel。',
