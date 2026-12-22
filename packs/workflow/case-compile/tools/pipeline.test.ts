@@ -1748,7 +1748,11 @@ test('recordNote and pipeline.ts note validate failure analysis notes against de
   assert.equal(kept.file, join('notes', '00.json'));
   const sessionNote = await recordNote({ dir: 'notes', autoid, index: '00', round: 2, result: { ...result, evidence: 'dut0# widget init' }, returns: returnsDir });
   assert.equal(sessionNote.note.evidence, 'dut0# widget init');
-  await assert.rejects(recordNote({ dir: 'notes', autoid, index: '00', round: 1, result: { ...result, evidence: '不在设备输出里' }, returns: returnsDir }), /evidence does not match the latest test execution output verbatim/);
+  const unheld = await recordNote({ dir: join('round', 'notes'), autoid, index: '00', round: 1, result: { ...result, evidence: '不在设备输出里' }, returns: returnsDir });
+  assert.deepEqual([unheld.note, unheld.left], [{ judged: result.judged, cause: result.cause, remedy: result.remedy, round: 1 }, ['evidence: the passage is not in the device output of this round']], 'the conclusion is kept without the passage');
+  assert.deepEqual(JSON.parse(readFileSync(join('round', 'analysis', '00.hints.json'), 'utf8')).left_out, unheld.left);
+  await recordNote({ dir: join('round', 'notes'), autoid, index: '00', round: 1, result, returns: returnsDir });
+  assert.equal(existsSync(join('round', 'analysis', '00.hints.json')), false, 'what an earlier hand-back left out is not said of this one');
   await assert.rejects(recordNote({ dir: 'notes', autoid, index: '../0', round: 1, result }), /Invalid --index/);
   const b64 = Buffer.from(JSON.stringify(result)).toString('base64');
   const okNote = await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '1', '--returns', returnsDir, '--result', b64], []);
@@ -1758,13 +1762,15 @@ test('recordNote and pipeline.ts note validate failure analysis notes against de
   const badRound = await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '0', '--result', b64], []);
   assert.equal(badRound.code, 64); assert.match(badRound.err, /^Invalid parameters:/); assert.doesNotMatch(badRound.err, /[\u4e00-\u9fff]/);
   const badAttribution = await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '1', '--result', Buffer.from(JSON.stringify({ ...result, attribution: 'nonsense' })).toString('base64')], []);
-  assert.equal(badAttribution.code, 65);
-  for (const part of ['attribution', '"nonsense"', ...ATTRIBUTION]) assert.ok(badAttribution.err.includes(part), `the refusal names the position, the value received and every code allowed: ${part}`);
+  assert.equal(badAttribution.code, 0);
+  for (const part of ['attribution', 'nonsense', ...ATTRIBUTION]) assert.ok(badAttribution.out.includes(part), `what is left out names the position, the value received and every code allowed: ${part}`);
+  const noJudged = await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '1', '--result', Buffer.from(JSON.stringify({ ...result, judged: ' ' })).toString('base64')], []);
+  assert.equal(noJudged.code, 65, 'a conclusion without its sentence is no conclusion');
   await writeFile(join(returnsDir, 'j', 'cases', autoid, 's.txt'), 'progress 10%\rprogress 100%\r\nready');
-  for (const [evidence, code] of [['progress 10%progress 100%', 65], ['progress 10%\rprogress 100%', 0], ['progress 100%\nready', 0]] as const) {
+  for (const [evidence, held] of [['progress 10%progress 100%', false], ['progress 10%\rprogress 100%', true], ['progress 100%\nready', true]] as const) {
     const input = Buffer.from(JSON.stringify({ ...result, evidence })).toString('base64');
     const parsed = await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '1', '--returns', returnsDir, '--result', input], []);
-    assert.equal(parsed.code, code, JSON.stringify(evidence));
+    assert.deepEqual([parsed.code, JSON.parse(parsed.out).left_out === undefined], [0, held], JSON.stringify(evidence));
   }
 
 });

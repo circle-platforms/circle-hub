@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { buildFailurePacket } from './failure-packet.ts';
+import { settleNoteParts, sourceLine } from './note-parts.ts';
+
+const AUTOID = '990000000000001000', REF = `tree:${'a'.repeat(64)}/manual/cli/示例@${'b'.repeat(64)}`;
+const LINES = { all: ['测试示例协议', '执行 widget open "demo://192.0.2.5"', '打开成功'], expected: ['打开成功'] };
+const LOG = 'step 1\n% Unknown command: widget open\nstep 2';
+const packet = buildFailurePacket({ pack: 'case-compile@0', autoid: AUTOID, round: 1, verificationRun: 'run_x', job: 'j', verdict: 'fail', log: { file: 'returns-1/j/log.txt', text: LOG }, sessions: [], rejected: [], plan: null, commands: [], batch: null, rounds: [] });
+const manual = '目前，该命令不支持 demo 协议。';
+const base = { autoid: AUTOID, packet, noteMax: 4000, deviceTexts: [LOG], authored: LINES, statements: async () => new Map([[REF, `说明\n${manual}\n`]]) };
+const said = { judged: '未通过（模型的判断，未经确认）', remedy: '由作者确认' };
+
+test('a quote stands for the line of its source that it is part of, or that it holds whole', () => {
+  assert.equal(sourceLine('widget open', LINES.all), 'widget open');
+  assert.equal(sourceLine('执行 widget open "demo://192.0.2.5"；期望：打开成功', LINES.all), LINES.all[1], 'two lines joined: the longer one');
+  assert.equal(sourceLine('打开了', LINES.all), null);
+  assert.equal(sourceLine(' \r\n', LINES.all), null);
+});
+
+test('a claim against the test case is kept with the author\'s own line and the reference alone', async () => {
+  const claim = { author: '执行 widget open "demo://192.0.2.5" → 打开成功', manual, reference: `plan-run/knowledge/commands.txt:14 · 引用 ${REF}（见同文件:13）` };
+  const got = await settleNoteParts({ ...said, author_conflict: claim }, base);
+  assert.deepEqual(got, { given: { ...said, author_conflict: { author: LINES.all[1], manual, reference: REF } }, left: [] });
+  for (const [change, why] of [[{ author: '作者没有写过的话' }, /author quotes no line of the test case/], [{ manual: '该命令支持 demo 协议。' }, /manual is not in the words of the entry/], [{ reference: `src:${'c'.repeat(64)}` }, /is no entry of the manual and command tree/]] as const) {
+    const bad = await settleNoteParts({ ...said, author_conflict: { ...claim, ...change } }, base);
+    assert.deepEqual([bad.given, bad.left.length], [said, 1]);
+    assert.match(bad.left[0]!, why);
+  }
+  const unread = await settleNoteParts({ ...said, author_conflict: claim }, { ...base, statements: async () => null });
+  assert.deepEqual([(unread.given.author_conflict as { reference: string }).reference, unread.left], [REF, []], 'a manual that cannot be read here is left to the delivery');
+});
+
+test('a claim against the device takes the answer by its lines; what does not hold is left out and the conclusion stays', async () => {
+  const claim = { repro: '执行 widget open', expected: '打开成功（原句）', actual: { excerpt: 'E1', from_line: 2, to_line: 2 } };
+  assert.deepEqual((await settleNoteParts({ ...said, defect_candidate: claim }, base)).given.defect_candidate, { repro: claim.repro, expected: '打开成功', actual: '% Unknown command: widget open' });
+  const outside = await settleNoteParts({ ...said, evidence: { excerpt: 'E1', from_line: 2, to_line: 2 }, defect_candidate: { ...claim, actual: { excerpt: 'E1', from_line: 9, to_line: 9 } } }, base);
+  assert.deepEqual([outside.given, outside.left.length], [{ ...said, evidence: '% Unknown command: widget open' }, 1]);
+  const both = await settleNoteParts({ ...said, defect_candidate: claim, author_conflict: { author: LINES.all[1], manual, reference: REF } }, base);
+  assert.deepEqual([both.given, both.left.length], [said, 2], 'a conclusion that lays it on both lays it on neither');
+});

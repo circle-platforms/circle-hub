@@ -398,8 +398,8 @@ const ANALYSIS = {
     commands_to_check: { type: 'array', items: { type: 'string' }, description: 'Optional. Commands the next writing round should have the manual entry of, each as it is typed, without its values.' },
     read_beyond_packet: { type: 'array', items: { type: 'string' }, description: 'Optional. The files read besides the task file, when its material was not enough.' },
     attribution: { type: 'string', description: 'Optional. The registered code of the cause. Leave it out when unsure.' },
-    defect_candidate: { type: 'object', additionalProperties: false, description: 'Optional, only when the device itself is suspected and the task file allows it.', properties: { repro: { type: 'string', description: 'User-facing Chinese reproduction steps using canonical terms.' }, expected: { type: 'string', description: 'Copied verbatim from the test case.' }, actual: { type: 'string', description: 'Copied verbatim from the device output.' } }, required: ['repro', 'expected', 'actual'] },
-    author_conflict: { type: 'object', additionalProperties: false, description: 'Optional, only when the test case and the manual of the same build contradict each other.', properties: { author: { type: 'string', description: 'Copied verbatim from the test case.' }, manual: { type: 'string', description: 'Copied verbatim from the manual.' }, reference: { type: 'string', description: 'The manual reference line of the downloaded files.' } }, required: ['author', 'manual', 'reference'] },
+    defect_candidate: { type: 'object', additionalProperties: false, description: 'Optional, only when the device itself is suspected and the task file allows it.', properties: { repro: { type: 'string', description: 'User-facing Chinese reproduction steps using canonical terms.' }, expected: { type: 'string', description: 'One expected result, copied verbatim from the test case.' }, actual: { type: 'object', additionalProperties: false, description: 'What the device answered, named and not copied, as evidence is.', properties: { excerpt: { type: 'string' }, file: { type: 'string' }, from_line: { type: 'integer' }, to_line: { type: 'integer' } }, required: ['from_line', 'to_line'] } }, required: ['repro', 'expected', 'actual'] },
+    author_conflict: { type: 'object', additionalProperties: false, description: 'Optional, only when the test case and the manual of the same build contradict each other.', properties: { author: { type: 'string', description: 'One line, copied verbatim from the test case.' }, manual: { type: 'string', description: 'Copied verbatim from the manual.' }, reference: { type: 'string', description: 'The reference of the manual entry alone, tree:…@…, without the file name, line number or source printed beside it.' } }, required: ['author', 'manual', 'reference'] },
   },
   required: ['judged', 'cause', 'remedy', 'evidence'],
 }
@@ -449,8 +449,12 @@ async function analyze(g, s, rows) {
       if (answer === null || answer === undefined) refusal = missingResult(label, result.refused)
       else if (typeof answer !== 'object') refusal = label + ' 没有交回结构化结论'
       else {
-        const ran = await sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
-        if (ran.code === EX.OK) { kept.add(r.index); g.cp.idempotency[noteKey(r)] = r.autoid; g.dirty = true }
+        const ran = await sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --item ' + q(r.item_file) + ' --run ' + q(s.plan_dir) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
+        if (ran.code === EX.OK) {
+          kept.add(r.index); g.cp.idempotency[noteKey(r)] = r.autoid; g.dirty = true
+          const left = lastJson(ran.output)?.left_out
+          if (Array.isArray(left) && left.length) log(label + ' 的结论已收下，其中 ' + left.length + ' 栏与原文对不上，已去掉：' + clip(left.join('；'), 400))
+        }
         else refusal = label + ' 的结论未收下：' + (firstLine(ran.output) || '退出码 ' + ran.code)
       }
       if (refusal !== undefined) await rememberUnavailable(r, refusal)

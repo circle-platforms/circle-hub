@@ -533,13 +533,14 @@ test('a failed analysis brief is recorded and does not discard independently ava
   assert.ok(state.cases[1].prior[0].notes);
 });
 
-test('failure analysis notes reject invalid evidence, keep UTF-8/quotes via pipeline.ts note, and assemble hints stop cleanly', async () => {
+test('failure analysis notes leave out a passage that is not the device\'s, keep UTF-8/quotes via pipeline.ts note, and assemble hints stop cleanly', async () => {
   const good = { judged: '无结论：设备不认这条命令（模型的判断，未经确认）', cause: '设备回答未知命令', remedy: '改用手册里的写法后再上机', evidence: LOG_LINE };
   const wRefused = await makeWorld({ verdict: (r) => (r < 2 ? 'fail' : 'pass'), attributor: ({ attempt }) => (attempt === 1 ? { ...good, evidence: '非原话' } : good) });
   assert.deepEqual([(await wRefused.run(startArgs())).status, wRefused.commands.filter((c) => c.includes(' note ')).length], ['done', 1]);
   const failures = Object.entries(readJson('compile-checkpoint.json').idempotency).filter(([key]) => key.includes(':analysis_unavailable:'));
-  assert.equal(failures.length, 1);
-  assert.equal(existsSync(join('notes', '00.json')), false);
+  assert.equal(failures.length, 0, 'the conclusion is kept: only the passage that did not hold is left out');
+  assert.deepEqual(readJson(join('notes', '00.json')).cases[autoidOf(0)], { judged: good.judged, cause: good.cause, remedy: good.remedy, round: 1 });
+  assert.ok(wRefused.logs.some((line) => /1 栏与原文对不上，已去掉：evidence: the passage is not in the device output of this round/.test(line)), JSON.stringify(wRefused.logs));
 
   const odd = { judged: '无结论：含\'单引号\'"双引号"\\斜杠😀\n换行\t制表', cause: 'it\'s 😀', remedy: '$HOME `echo` %HUB_TOKEN%', evidence: LOG_LINE };
   const wOdd = await makeWorld({ verdict: (r) => (r < 2 ? 'fail' : 'pass'), attributor: () => odd });

@@ -308,6 +308,22 @@
       "multiple": false,
       "placeholder": "<fact>",
       "type": "text"
+    },
+    {
+      "name": "item",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<item file>",
+      "type": "path"
+    },
+    {
+      "name": "run",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<plan run dir>",
+      "type": "path"
     }
   ]
 }
