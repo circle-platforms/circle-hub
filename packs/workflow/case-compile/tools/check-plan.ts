@@ -1,3 +1,4 @@
+import { assertionAdvice } from '../functions/assertion-advice.ts';
 import { hostTimeProblems } from '../functions/host-time.ts';
 import {frozenRunProblem,planBoundary,type HubCheckCoverage} from '../functions/plan-boundary.ts';
 import { callStrings, lengthAdvice, planAdvice } from '../functions/plan-advice.ts';
@@ -319,7 +320,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
   const planData = planDataOf(expandedRecord);
   const checked = readSlots(planData);
   // names of a fixed length that share their fixed parts and differ in length: said whatever the run, since only the plan's own strings are looked at
-  if (checked.ok) advice = lengthAdvice(callStrings(checked.slots, expandedRecord));
+  if (checked.ok) advice = [...lengthAdvice(callStrings(checked.slots, expandedRecord)), ...assertionAdvice(checked.slots.expects)];
   if (priorRejections.length > 0) {
     const hit = findRepeatedDeviceRejection(expandedRecord, priorRejections);
     if (hit) {
@@ -694,7 +695,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
             const slots = readSlots(planDataOf(rec));
             if (slots.ok) {
               const payload = JSON.parse(cached.stdout) as Record<string, unknown>;
-              const recomputed = [...adviceForRun(slots.slots, cfg.contract!, cfg.profile!, catalog, run, ready), ...lengthAdvice(callStrings(slots.slots, rec))];
+              const recomputed = [...adviceForRun(slots.slots, cfg.contract!, cfg.profile!, catalog, run, ready), ...lengthAdvice(callStrings(slots.slots, rec)), ...assertionAdvice(slots.slots.expects)];
               if (recomputed.length > 0) payload.advice = recomputed; else delete payload.advice;
               return { code: cached.code, stdout: JSON.stringify(payload) + '\n', stderr: cached.stderr };
             }
