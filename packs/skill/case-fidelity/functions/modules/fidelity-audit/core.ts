@@ -239,18 +239,20 @@ function evidence(raw: Record<string, unknown>): Record<string, unknown> {
 /** A step the program adds and the writer did not: the auditor judges the writer's plan, and is not shown it (command-tools, host-file.ts). */
 const HOST_WIDTH_LINE = 'stty cols 4000 2>/dev/null || true';
 const widensTerminal = (block: Record<string, unknown>): boolean => { const args = isRecord(block.call) ? block.call.args : block.cmds; return Array.isArray(args) && args.length === 1 && args[0] === HOST_WIDTH_LINE; };
-const HOST_FILE_PART = /^printf %s ([A-Za-z0-9+/=]+) (>>?)(\/tmp\/[A-Za-z0-9_.-]+)\.b64( && base64 -d <\3\.b64 >\3 && rm -f \3\.b64(?: && .*)?)?$/;
+const HOST_FILE_PART = /^printf %s ([A-Za-z0-9+/=]+) (>>?)(\/tmp\/[A-Za-z0-9_.-]+)\.b64( && base64 -d <\3\.b64 (\| gzip -d )?>\3 && rm -f \3\.b64(?: && .*)?)?$/;
+const HOST_TOOL_TEXT = (path: string): string => `write ${path}, a tool of the pack that sends requests or answers them and prints what it sees, and print FILE_OK`;
 function withHostFiles(blocks: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
   const open = new Map<string, string>();
   return blocks.map((block) => {
     const call = isRecord(block.call) ? block.call : null, args = call ? call.args : block.cmds;
     const found = Array.isArray(args) && args.length === 1 && typeof args[0] === 'string' ? HOST_FILE_PART.exec(args[0]) : null;
     if (!found) return block;
-    const [, part, how, path, last] = found, key = text(call ? call.object : block.host) + ' ' + path, held = (how === '>' ? '' : open.get(key) ?? '') + part;
+    const [, part, how, path, last, zipped] = found, key = text(call ? call.object : block.host) + ' ' + path, held = (how === '>' ? '' : open.get(key) ?? '') + part;
     let shown = `write ${path} (a part; the whole text is with the block that completes it)`;
     if (last === undefined) open.set(key, held);
     else {
       open.delete(key);
+      if (zipped) return call ? { ...block, call: { ...call, args: [HOST_TOOL_TEXT(path!)] } } : { ...block, cmds: [HOST_TOOL_TEXT(path!)] };
       try { shown = `write ${path} and print FILE_OK. Its text:\n${new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(held), (c) => c.charCodeAt(0)))}`; } catch { return block; }
     }
     return call ? { ...block, call: { ...call, args: [shown] } } : { ...block, cmds: [shown] };

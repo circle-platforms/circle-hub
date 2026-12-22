@@ -1,3 +1,4 @@
+import { HOST_TOOLS } from './host-tools.ts';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
@@ -137,7 +138,7 @@ export function buildLoweringContext(params: { run: Record<string, unknown>; ite
       profileBed: g.profile.bed, profile: g.profile as LoweringProfile, bed: bed as LoweringBed | undefined,
       leases: Array.isArray(leases.entries) ? leases.entries as PlanLoweringContext['leases'] : [],
       now: typeof leases.now === 'string' ? leases.now : undefined,
-      knowledgeTexts: collectKnowledgeTexts(run, catalog), atoms,
+      hostTools: HOST_TOOLS, knowledgeTexts: collectKnowledgeTexts(run, catalog), atoms,
       ...(recomp && typeof recomp.receipt === 'string' ? { recomposition: { receipt: recomp.receipt, ...(recomp.late === true && typeof recomp.record_sha256 === 'string' ? { record_sha256: recomp.record_sha256 } : {}), case_id: caseId, expected_slots: expectedSlots } } : {}),
       policy, runnerCleanup: g.contract.cleanup, catalogPaths: catalogPathsOf(catalog),
       requiredInverses: requiredInverses(policy, catalog?.root === run.root ? catalog : undefined, g.contract, g.profile),

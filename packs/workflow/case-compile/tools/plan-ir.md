@@ -45,7 +45,7 @@ steps: array — Linear step list paired with expects; ignored when blocks is pr
   description: string (non-empty)
   author_step_refs: array (minItems 1, maxItems 32) of string (non-empty)
   precondition_locator: Quote locator (see section below) — Source locator when this step adds a prerequisite (lowers to precondition_source; see plan-fields.md)
-  file: Host file (see section below) — A file this step puts on a test host: write its whole text here and leave args as []. The program writes the commands that carry it
+  file: Host file (see section below) — A file this step puts on a test host: write its whole text in content, or name a tool of the pack in tool, and leave args as []. The program writes the commands that carry it
 execution_requirements: array (minItems 1) — Structured criteria of the managed steps. after is the step number, expectation cites the original expectation, criterion is the criterion version certified for that method. When every expectation is covered one by one, expects is empty, items:
   after*: integer (1..)
   expectation*: string (non-empty)
@@ -126,4 +126,5 @@ one of — Quote locator: the tool slices verbatim source text from it so you do
 ## Host file
 object — A file for a test host. A .py file is compiled by check-plan.ts here and again on the host, which then prints FILE_OK:
   path*: string (non-empty) — A name directly under /tmp, for example /tmp/<autoid>_client.py
-  content*: string (non-empty) — The full text, as it stands in the file: no shell quoting, no printf or echo. ${addr:<key>} works inside it
+  content: string (non-empty) — The full text, as it stands in the file: no shell quoting, no printf or echo. ${addr:<key>} works inside it
+  tool: string (non-empty) — Instead of content: the name of a tool the pack carries, sent for you. h2peer: one side of an HTTP/2 (h2c) exchange, requesting or answering; tools/h2peer.md has its options and the lines it prints
