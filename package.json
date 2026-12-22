@@ -27,13 +27,13 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.32.2",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "circle-design": "https://github.com/circle-platforms/circle-design/releases/download/v0.23.0/circle-design-0.23.0.tgz",
     "exceljs": "4.4.0",
     "fflate": "0.8.4",
     "parse5": "8.1.1",
     "pg": "8.23.1",
-    "read-excel-file": "9.3.26",
+    "read-excel-file": "9.3.29",
     "saxes": "6.0.0",
     "typescript": "6.0.3",
     "zod": "4.6.7"
