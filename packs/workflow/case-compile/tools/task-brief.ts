@@ -58,6 +58,7 @@ const OPTIONS: Record<string, boolean> = {
   scope: false,
   note: false,
   round: false,
+  'round-limit': false,
   run: false,
   'brief-json': false,
   item: false,
@@ -70,7 +71,7 @@ const OPTIONS: Record<string, boolean> = {
   bed: false,
 };
 const USAGE =
-  "node <skill dir>/tools/task-brief.ts --role '<recompose|write|fidelity|attribution>' --case <case or scope> --brief <brief or input path> --out <output file> --task-file <task file> [--scope <scope file>] [--note '<note>'] [--round <round>] [--run <run dir>] [--item <item json>] [--brief-json <brief json>] [--prior-plans <paths...>] [--prior-returns <dirs...>] [--prior-answers <paths...>] [--prior-notes <paths...>] | --batch <batch manifest or audit dir> --task-dir <audit task dir>";
+  "node <skill dir>/tools/task-brief.ts --role '<recompose|write|fidelity|attribution>' --case <case or scope> --brief <brief or input path> --out <output file> --task-file <task file> [--scope <scope file>] [--note '<note>'] [--round <round>] [--round-limit <last round>] [--run <run dir>] [--item <item json>] [--brief-json <brief json>] [--prior-plans <paths...>] [--prior-returns <dirs...>] [--prior-answers <paths...>] [--prior-notes <paths...>] | --batch <batch manifest or audit dir> --task-dir <audit task dir>";
 const DEFAULT_SCOPE = 'scope.md';
 const MAX_SCOPE_BYTES = 16_384;
 export const VERBATIM_LINE_DISCLOSURE_THRESHOLD = 1_800;
@@ -94,6 +95,7 @@ export interface BuildTaskBriefOptions {
   priorReturns?: string;
   priorAnswers?: string;
   priorNotes?: string;
+  roundLimit?: string;
   booking?: string;
   inventory?: string;
   bed?: string;
@@ -609,6 +611,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
       priorReturnsArg: options.priorReturns,
       priorAnswersArg: options.priorAnswers,
       priorNotesArg: options.priorNotes,
+      ...(options.roundLimit === undefined ? {} : { roundLimit: parseRoundNumber(options.roundLimit) }),
       markers,
     });
     priorRounds = loaded.rounds;
@@ -1128,6 +1131,7 @@ export async function main(argv: string[]): Promise<number> {
       ...(args['prior-returns'] !== undefined ? { priorReturns: args['prior-returns'] } : {}),
       ...(args['prior-answers'] !== undefined ? { priorAnswers: args['prior-answers'] } : {}),
       ...(args['prior-notes'] !== undefined ? { priorNotes: args['prior-notes'] } : {}),
+      ...(args['round-limit'] !== undefined ? { roundLimit: args['round-limit'] } : {}),
       ...(args.booking !== undefined ? { booking: args.booking } : {}),
       ...(args.inventory !== undefined ? { inventory: args.inventory } : {}),
       ...(args.bed !== undefined ? { bed: args.bed } : {}),

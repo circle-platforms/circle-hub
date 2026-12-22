@@ -67,6 +67,14 @@
       "type": "int"
     },
     {
+      "name": "round-limit",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<last round>",
+      "type": "int"
+    },
+    {
       "name": "run",
       "required": false,
       "kind": "string",
@@ -234,6 +242,11 @@
           "optional": true
         },
         {
+          "name": "round-limit",
+          "placeholder": "<last round>",
+          "optional": true
+        },
+        {
           "name": "run",
           "placeholder": "<run dir>",
           "optional": false
@@ -394,6 +407,11 @@
           "optional": false
         },
         {
+          "name": "round-limit",
+          "placeholder": "<last round>",
+          "optional": true
+        },
+        {
           "name": "item",
           "placeholder": "items/<index>.json",
           "optional": false
@@ -506,6 +524,11 @@
         {
           "name": "round",
           "placeholder": "<round>",
+          "optional": true
+        },
+        {
+          "name": "round-limit",
+          "placeholder": "<last round>",
           "optional": true
         },
         {

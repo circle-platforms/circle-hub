@@ -341,13 +341,15 @@ export async function loadCasePriorRounds(params: {
   priorReturnsArg?: string;
   priorAnswersArg?: string;
   priorNotesArg?: string;
+  /** The last round the case may come to; three where it is not said. */
+  roundLimit?: number;
   markers?: readonly string[];
 }): Promise<{
   rounds: PriorRoundRecord[];
   streak: StreakAnalysis;
   unrecordedAttribution: PriorAttributionItem | null;
 }> {
-  const { cwd, round, caseIds, priorPlansArg, priorReturnsArg, priorAnswersArg, priorNotesArg, markers } = params;
+  const { cwd, round, roundLimit, caseIds, priorPlansArg, priorReturnsArg, priorAnswersArg, priorNotesArg, markers } = params;
   const rawLists = [
     parseCommaRoundList(priorPlansArg, null, '--prior-plans'),
     parseCommaRoundList(priorReturnsArg, null, '--prior-returns'),
@@ -364,7 +366,7 @@ export async function loadCasePriorRounds(params: {
   if (priorCount === 0) {
     return {
       rounds: [],
-      streak: analyzeRoundHistory({ currentRound: round, rounds: [] }),
+      streak: analyzeRoundHistory({ currentRound: round, ...(roundLimit === undefined ? {} : { attemptLimit: roundLimit }), rounds: [] }),
       unrecordedAttribution: null,
     };
   }
@@ -446,6 +448,6 @@ export async function loadCasePriorRounds(params: {
   }
 
   const rounds = [...roundMap.values()].sort((a, b) => a.round - b.round);
-  const streak = analyzeRoundHistory({ currentRound: round, rounds, unrecordedAttribution });
+  const streak = analyzeRoundHistory({ currentRound: round, ...(roundLimit === undefined ? {} : { attemptLimit: roundLimit }), rounds, unrecordedAttribution });
   return { rounds, streak, unrecordedAttribution };
 }

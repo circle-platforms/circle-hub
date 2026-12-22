@@ -58,6 +58,7 @@ export interface ReturnRow {
   /** Whether the row has device output to read (a log or a session), which a failure note has to quote. */ output: boolean;
   /** The log of the row, relative to its returns directory, or null. */ log: string | null;
   /** The returns directory of the batch the row ran in: its log, its sessions and its index.json are there. */ returns: string;
+  /** The last round the case may come to, counted with the rounds it had under an earlier pack: those do not use up the ones it has now. */ round_limit: number;
   /** The item file of the case in the plan run these returns belong to: it names the item the case's plans are filed under. */ item_file: string;
   prior: Array<{ plans: string; returns: string; notes?: string }>;
 }
@@ -161,6 +162,9 @@ export async function judgedPlanRun(round: string, planRun: string, mergeRun: st
   }
   return null;
 }
+
+/** The last round of a case, in the numbering of its history: the rounds behind it and those it has left. A run that is no device round, and a round under an earlier pack, uses none. */
+export const roundLimit = (c: { prior?: readonly unknown[]; device_rounds?: number }): number => (c.prior?.length ?? 0) + Math.max(0, MAX_ROUNDS - (c.device_rounds ?? 0));
 
 /** The directory the artifacts of a plan run are kept in: the one that holds its downloaded run. */
 export const roundDirectory = (planDir: string): string => dirname(planDir);
@@ -423,16 +427,16 @@ export async function position(input: { state: string; open: string; recomposeDi
       if (!found || !row) {
         const unsentDir = unsentCaseDir.get(c.autoid);
         if (unsentDir !== undefined) {
-          rows.push({ k: c.k, autoid: c.autoid, index: c.plan.index, verdict: 'not_dispatched', failed: false, unjudged: true, output: false, log: null, returns: unsentDir, item_file: itemFile(state, c), prior: (c.prior ?? []).map((p) => ({ ...p })) });
+          rows.push({ k: c.k, autoid: c.autoid, index: c.plan.index, verdict: 'not_dispatched', failed: false, unjudged: true, output: false, log: null, returns: unsentDir, item_file: itemFile(state, c), round_limit: roundLimit(c), prior: (c.prior ?? []).map((p) => ({ ...p })) });
           continue;
         }
-        rows.push({ k: c.k, autoid: c.autoid, index: c.plan.index, verdict: 'missing', failed: true, unjudged: false, output: false, log: null, returns: done.dir, item_file: itemFile(state, c), prior: (c.prior ?? []).map((p) => ({ ...p })) });
+        rows.push({ k: c.k, autoid: c.autoid, index: c.plan.index, verdict: 'missing', failed: true, unjudged: false, output: false, log: null, returns: done.dir, item_file: itemFile(state, c), round_limit: roundLimit(c), prior: (c.prior ?? []).map((p) => ({ ...p })) });
         continue;
       }
       rows.push({
         k: c.k, autoid: c.autoid, index: c.plan.index, verdict: String(row.verdict ?? ''), failed: failedRow(row, blamed), unjudged: unjudged(row),
         output: typeof row.log === 'string' || (isRecord(row.sessions) && Object.values(row.sessions).some((file) => typeof file === 'string')),
-        log: typeof row.log === 'string' ? row.log : null, returns: found.dir, item_file: itemFile(state, c), prior: (c.prior ?? []).map((p) => ({ ...p })),
+        log: typeof row.log === 'string' ? row.log : null, returns: found.dir, item_file: itemFile(state, c), round_limit: roundLimit(c), prior: (c.prior ?? []).map((p) => ({ ...p })),
       });
     }
   }

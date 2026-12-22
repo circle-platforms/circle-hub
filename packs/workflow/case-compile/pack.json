@@ -764,8 +764,8 @@
     },
     {
       "path": "functions/round-position.ts",
-      "sha256": "1b2d1599319e206c456f71625f6bb88da8f449259f15a05a4b27cb206cfa6442",
-      "size": 34611
+      "sha256": "dbc89ca29823cb2a474b6feed35bfc6cb67b038f55d7cca60d8fc5774fce8b01",
+      "size": 35217
     },
     {
       "path": "functions/runner-version.ts",
@@ -1419,8 +1419,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "10f9245567fcbabfba791eba8505654a9e33711c0fe2ef7e4d6b6bcf8dbd1acd",
-      "size": 197296
+      "sha256": "2306c96fb338c4f59adceeebc3fe6981fe18af8b4543e2594bf8b635483c443f",
+      "size": 197753
     },
     {
       "path": "tools/plan-fields.md",
@@ -1439,8 +1439,8 @@
     },
     {
       "path": "tools/rework-inputs.ts",
-      "sha256": "715a15b634af5a9b411ca7e07bc0d4b2b8c7295c5f54b8fd91bf16efb9ede2c0",
-      "size": 19128
+      "sha256": "e240887f8b1e7f8360fbc9728eaf3e34c1e6eee5379f014ef86f8116b0d52710",
+      "size": 19371
     },
     {
       "path": "tools/scopes.md",
@@ -1459,13 +1459,13 @@
     },
     {
       "path": "tools/task-brief.cli.json",
-      "sha256": "04e210862d984fee8c8c3323ef4c77e0b2fd268eaa258e1386f0a6127f3deddb",
-      "size": 12738
+      "sha256": "b20e30f1c56f16d7c51e87a81f4ee99b17f87874123090fe2ff8a6c1aa54646d",
+      "size": 13277
     },
     {
       "path": "tools/task-brief.ts",
-      "sha256": "c10363916ce49cf80fbfea13138cf3b2f2d385bbcdc71f078aa74b53cb1625b3",
-      "size": 55254
+      "sha256": "0462cd038e91d090ae2b039b72e144330466b34484dd2e9ce0c8150aa5953aed",
+      "size": 55524
     },
     {
       "path": "tools/workspace-path.ts",
@@ -1479,13 +1479,13 @@
     },
     {
       "path": "workflows/compile-flow.commands.json",
-      "sha256": "648389ba288cda8ee2cadba1428134ad1a9f251f68c6be12e6f7f959d0cff0d9",
-      "size": 9195
+      "sha256": "99a093338018452b7a19613cf23df8e13fbda630df9a29b53bf3dbb33e5a8430",
+      "size": 9227
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "425293b01262743034abe8feed8b9ae8545001e10260f3f19dfa776bf7dc2f66",
-      "size": 68109
+      "sha256": "5c60cb5d681492021fa375b4842595e38ff5c9d7e6e8d8c73248566db705d494",
+      "size": 68205
     }
   ]
 }
