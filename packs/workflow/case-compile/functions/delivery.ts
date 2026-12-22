@@ -506,6 +506,8 @@ export interface ReportInput {
   rewrites?: Record<string, AuthorRewrite[]>;
   replacements?: Record<string, Array<{ case: string; bed: string }>>;
   claims?: Record<string, Array<{ case: string; bed: string }>>;
+  /** For a delivered case: the analyses of earlier rounds that laid a failure on the device. */
+  suspected?: Record<string, Array<{ round?: number; judged: string }>>;
   unmet?: Record<string, string[]>;
   clarificationBatch?: ClarificationBatch;
   repeats?: Repeats;
@@ -549,6 +551,7 @@ const shown = (checkpoint: ModelCheckpoint): string => checkpoint.literal === un
 const CHECKPOINT_HEAD = '模型拟定的检查点：测试用例的这些预期结果没有给出具体取值，检查点由模型拟定，是模型的判断，未经独立复核；测试执行的结果只说明这些检查点是否命中，不说明预期结果已被确认。';
 const checkpointItems = (input: ReportInput, outcome: CaseOutcome): string[] => (input.checkpoints?.[outcome.autoid] ?? []).map((checkpoint) => `- 预期结果“${publicWords(checkpoint.expectation)}”：检查点${shown(checkpoint)}。模型的理由：${publicWords(checkpoint.rationale)}`);
 const REWRITE_HEAD = '模型改写的步骤：测试用例的这些步骤，自动化用例没有照原句写，用例重组或脚本编写时由模型改了取值或写法，是模型的决定，未经作者确认；测试执行的结果只说明改写后的步骤，不说明原句的要求已被验证。';
+const SUSPECTED_HEAD = '这些测试用例最后测试执行通过，但较早的测试执行没有通过，当时的失败分析怀疑设备有问题（模型的判断，未经确认）。请作者确认：最后的自动化用例是否仍测到原来要测的内容，怀疑的设备问题是否另外处理。';
 const UNMET_HEAD = '这些预置条件在测试环境里找不到来源核实，编写时没有因此挡住用例；这些用例测试执行的结果，都是在没有核实这些预置条件的情况下得到的。';
 const bareSentence = (sentence: string): string => publicWords(sentence).replace(/[。.]+$/u, '');
 const rewriteItems = (input: ReportInput, outcome: CaseOutcome): string[] => [
@@ -690,8 +693,7 @@ export function closingHints(cases: CaseOutcome[], notes: Notes, unsent: readonl
     // A conflict with the manual or a defect candidate that the model added and whose quotations are not word for word does not hold the
     // delivery back (decision 218; both real compiles that used up their three rounds, 2026-12-03, were stopped here and kept their
     // environment booked until somebody corrected a quotation). The case is not closed by that claim, and the report shows the claim as the
-    // model's, not verified, which it did already.
-    if (outcome.evidence_unverified) hints.push({ autoid: outcome.autoid, missing: '设备引文未通过逐字检查', next_action: '只选最近一次到过设备的一个文件，连续复制一段原句，不拼接不同文件', legal_form: JSON.stringify({ evidence: '<同一个设备文件内连续的一段原句>' }) });
+    // model's, not verified, which it did already. The same holds for a passage of the device output.
     return hints;
   });
 }
@@ -729,6 +731,11 @@ export function deliveryReport(input: ReportInput): string {
       lines.push('', '## 需要复核的改写', '', REWRITE_HEAD);
       for (const outcome of rewritten) lines.push('', `测试用例 ${outcome.autoid} ${title(input, outcome.autoid)}`, ...rewriteItems(input, outcome));
     }
+  }
+  const suspectedCases = succeeded.filter((outcome) => input.suspected?.[outcome.autoid]?.length);
+  if (suspectedCases.length) {
+    lines.push('', `## 曾怀疑设备有问题、最后通过的用例（${suspectedCases.length} 条）`, '', SUSPECTED_HEAD);
+    for (const outcome of suspectedCases) lines.push('', `测试用例 ${outcome.autoid} ${title(input, outcome.autoid)}`, ...input.suspected![outcome.autoid]!.map((row) => `- ${row.round === undefined ? '较早一轮' : `第 ${row.round} 轮`}：${publicWords(row.judged)}`));
   }
   const unmetCases = input.assembly.cases.filter((outcome) => outcome.history.length && input.unmet?.[outcome.autoid]?.length);
   if (unmetCases.length) {
