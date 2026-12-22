@@ -25,6 +25,7 @@ import { CallFailure, failCall, isRecord, parseCliOptions } from '../functions/t
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
 import { fetchRunInputs } from '../functions/fetch-run.ts';
 import { contractFailureMarkers, passReviewInputs } from '../functions/generate-workbook.ts';
+import { misreadChecks } from '../functions/host-reply.ts';
 import { hostDevices, sessionRejections } from '../functions/session-rejections.ts';
 
 function roundStatus(round: { unsent: number; ended: boolean; rows: readonly Record<string, unknown>[] }): string | null {
@@ -276,16 +277,20 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         if (!/^[0-9A-Za-z_-]{1,64}$/.test(row.item)) failCall('invalid_parameters', '测试用例的编号不能作为设备输出的目录名', '检查测试用例编号格式并重新导出后重试');
         const log = await piece(row.evidence?.log, join(folder, 'cases', row.item, 'log.txt'));
         let dropped: RowAudit | null = null;
+        const passed = row.verdict === 'pass' && log ? outputs.find((output) => output.name === log)?.bytes : undefined;
+        const misread = passed ? [...new Set(misreadChecks(new TextDecoder().decode(passed), 'passed').map((check) => check.command))] : [];
         if (row.verdict === 'pass' && review && typeof review !== 'string' && review.markers.length && review.assertions !== null) {
           const bytes = log === null ? undefined : outputs.find((output) => output.name === log)?.bytes;
           if (!bytes) passReview.wordless++;
           else { passReview.read++; dropped = failureLine({ 运行日志: new TextDecoder().decode(bytes) }, review.markers, review.assertions.get(row.item) ?? []); if (dropped) passReview.downgraded++; }
         }
+        if (misread.length && !dropped) passReview.downgraded++;
         const unverified = row.verdict === 'pass' && review && typeof review !== 'string' &&
           (review.blocks.has(row.item) && (!log || !review.assertions) ||
            review.assertions !== null && (!review.assertions.has(row.item) || review.unverified.has(row.item)));
-        if (unverified && !dropped) passReview.downgraded++;
-        const verdict = dropped || unverified ? 'inconc' : row.verdict;
+        if (unverified && !dropped && !misread.length) passReview.downgraded++;
+        // A check that passed on the reply of another command has not seen its own.
+        const verdict = dropped || unverified || misread.length ? 'inconc' : row.verdict;
         const sessions: Record<string, string | null> = {};
         for (const [k, [name, reference]] of Object.entries(row.evidence?.sessions ?? {}).entries()) {
           const file = SAFE_NAME.test(name) && name !== 'log.txt' ? name : `session-${k + 1}.txt`;
@@ -309,7 +314,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         built.push({
           entry: { item: row.item, verdict, ...(row.report_check ? { report_check: row.report_check } : {}), ...(row.execution_contexts ? { execution_contexts:row.execution_contexts } : {}),
             ...(row.reported_verdict !== undefined && (row.execution_contexts || row.reported_verdict !== verdict) ? {runner_verdict:row.reported_verdict} :
-              dropped || unverified ? {runner_verdict:row.verdict} : {}), ...(dropped ? { pass_review: dropped } : {}), ...(unverified ? { missing_fact: '原始期望尚未核实' } : {}), log, sessions, ...(Object.keys(sessions).length ? { syntax_rejected: rejected, ...(markers?.length ? { execution_refused: failed } : {}) } : {}) },
+              dropped || unverified || misread.length ? {runner_verdict:row.verdict} : {}), ...(dropped ? { pass_review: dropped } : {}), ...(misread.length ? { misread } : {}), ...(unverified ? { missing_fact: '原始期望尚未核实' } : {}), log, sessions, ...(Object.keys(sessions).length ? { syntax_rejected: rejected, ...(markers?.length ? { execution_refused: failed } : {}) } : {}) },
           reach: { item: row.item, reached: Boolean(row.evidence?.log) || Object.keys(row.evidence?.sessions ?? {}).length > 0, log: logBytes ? new TextDecoder().decode(logBytes) : null },
         });
       }

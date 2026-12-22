@@ -962,6 +962,30 @@ test('a writer whose call ended without a hand-back is judged by the file it lef
   await assert.rejects(next(half.state, '审计 00', gates(half.t.run), false, fact), /标签 审计 00 对不上/);
 });
 
+test('a run whose failed checks were all given the replies of other host commands takes no device round, and the same plan may run again; one check that read its own reply makes it a round', async () => {
+  const at = '2026-12-16 12:00:00 ', first = 'ls /tmp/first', own = 'cat /tmp/second';
+  const log = (last: string) => [`${at}host1 executes command: ${first}`, `${at}host1 executes command: ${own}`, `${at}#### Fail Num 1: fail to find A in : `, `${at}${first}`, `${at}host1 executes command: ${own} -n`, `${at}#### Fail Num 2: fail to find B in : `, `${at}${last}`].join('\n');
+  for (const [last, rounds, misread, stage] of [[own, 0, 1, 'auditing'], [`${own} -n`, 1, 0, 'stopped']] as const) {
+    const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail', log: 'b.txt' }, { item: c, verdict: 'pass' }], { judge: 'model', more: (tool, args) => {
+      if (tool === 'fidelity-brief.ts') writeFileSync(join(args[args.indexOf('--out') + 1]!, '01.brief.json'), '{}');
+      return undefined;
+    } });
+    await writeFile(join('returns-1', 'b.txt'), log(last));
+    await rework(state, { ...OPENED, judge: 'model' }, 'returns-1', undefined, gates(t.run));
+    assert.deepEqual([state.cases[1]!.device_rounds ?? 0, state.cases[1]!.misread_rounds ?? 0], [rounds, misread]);
+    const brief = t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts').at(-1)!.args, note = brief[brief.indexOf('--note') + 1]!;
+    assert.equal(note.includes(`did not get the reply of its own host command (what it was given belongs to ${first}; ${own})`), misread === 1, note);
+    await next(state, '编写 01', gates(t.run));
+    assert.equal(state.cases[1]!.stage, stage);
+  }
+});
+
+test('a pass taken back because its check read another command is run again without costing a device round', async () => {
+  const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'inconc', runner_verdict: 'pass', misread: ['ls /tmp/first'], execution_contexts: { checked: true, observed: 'pass' } }, { item: c, verdict: 'pass' }]);
+  const out = await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
+  assert.deepEqual([out.reworked, state.cases[1]!.device_rounds ?? 0, state.cases[1]!.misread_rounds, state.volume], [['01'], 0, 1, undefined]);
+});
+
 test('one plan that came to no verdict in three runs, one after the other, leaves the rework; a verdict or a new plan starts the count again', async () => {
   const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'none' }, { item: c, verdict: 'fail' }]);
   const ids = state.cases.map((row) => row.autoid), settle = () => Object.assign(state.cases[2]!, { stage: 'ready' });

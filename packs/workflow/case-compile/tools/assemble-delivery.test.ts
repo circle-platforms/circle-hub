@@ -383,6 +383,17 @@ test('recorded distinct failed versions have bounded conclusions and invalid def
   assert.match(candidateReport, /模型提出的复现步骤（未确认） 合成复现：照第 1 步配置后读第 3 步输出\n\n测试用例原句，已逐字检查\n```\n合成期望\n```\n\n设备输出，已逐字检查\n```\n第 3 步断言没有命中\n```/);
 });
 
+test('a pass whose check was given the reply of another host command is not delivered', async (t) => {
+  const at = '2026-12-16 12:00:00 ', misread = Buffer.from([`${at}host1 executes command: ls /tmp/first`, `${at}host1 executes command: cat /tmp/second`, `${at}#### Success Num 1: successed to find A in : `, `${at}ls /tmp/first`, `${at}A`].join('\n'));
+  const verdicts = ['pass', 'fail', 'pass'], logOf = (k: number) => (k === 2 ? misread : log);
+  const h = await hub(undefined, undefined, { [WHOLE]: [{ ...job('a', WHOLE, PLAN1, CASES.slice(0, 3), plan1.workbook, verdicts), rows: CASES.slice(0, 3).map((item, k) => ({ item, verdict: verdicts[k], evidence: { log: `src:${sha256(logOf(k))}` } })) }] }, {}, [WHOLE], false, [misread]); t.after(h.close);
+  const out = join(await mkdtemp(join(tmpdir(), 'cc-delivery-')), 'out'), done = await run(h, await notes(NOTES), out, WHOLE);
+  assert.equal(done.code, 0, done.stderr);
+  const made = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8'));
+  assert.notEqual(made.cases[2].status, 'accepted');
+  assert.equal(made.cases[2].dispatches.at(-1).verdict, 'inconc');
+});
+
 test('a pass whose device words carry an execution-failure line its assertions do not read is no verdict', async (t) => {
   const doc = structuredClone(CONTRACT_DOC) as Record<string, unknown>;
   doc.exec_failure_markers = { source: 'reference-engine/domain_grammar.json', sha256: 'a'.repeat(64), lines: ['Failed to run the synthetic command'] };

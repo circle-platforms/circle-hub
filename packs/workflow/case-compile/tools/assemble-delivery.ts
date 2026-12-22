@@ -22,6 +22,7 @@ import { fetchRunInputs, getRunExport, type RunInputs } from '../functions/fetch
 import { fetchLate } from '../functions/refresh-late.ts';
 import { recompositionRecordOf, type RunLate } from '../functions/late.ts';
 import { readBatchRuns } from '../functions/batch-runs.ts';
+import { misreadChecks } from '../functions/host-reply.ts';
 import { GENERATOR_MISMATCH, passReviewInputs, satisfiedRecipes } from '../functions/generate-workbook.ts';
 import { parsedPlanFile } from './submit-plans.ts';
 import { givenBookingOf, hubTools, NotReady, openedBooking, refusalWords, releaseBooking, type GivenBooking } from './open-compile.ts';
@@ -548,8 +549,10 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       for (const row of d.rows) {
         if (row.verdict !== 'pass') continue;
         if (unverified.has(row.item) || !assertionsOf.has(row.item)) { missingOutputs.add(auditKey(d.run, row.item)); continue; }
-        if (!markers.length && !blocks.has(row.item)) continue;
         const text = row.evidence?.log ? await textOf(d.run, row.evidence.log) : null;
+        // A check that passed on the reply of another command has not seen its own (host-reply.ts).
+        if (text && misreadChecks(text, 'passed').length) { missingOutputs.add(auditKey(d.run, row.item)); continue; }
+        if (!markers.length && !blocks.has(row.item)) continue;
         if (!text) { wordless++; missingOutputs.add(auditKey(d.run,row.item)); continue; }
         read++;
         const hit = failureLine({ 运行日志: text }, markers, assertionsOf.get(row.item) ?? []);
