@@ -1011,9 +1011,9 @@ test('rejected adaptation positions are confined to the same frozen record and f
 
 test('a host step is found by its prompt line, with the paths the gateway hides and with a line that scrolled sideways; an echo ahead of its prompt is not it', () => {
   const script = "printf 'x=1\\n' >>/tmp/c1.py && python3 -m py_compile /tmp/c1.py && printf 'GATE_%s\\n' OK";
-  const session = ['host1# cat /x', 'ss -tln | grep 18080', 'old output', 'host1# ss -tln | grep 18080', 'LISTEN 0 5 0.0.0.0:18080', 'host1# \r<_compile <internal-path> && printf \'GATE_%s\\n\' OK', 'GATE_OK', 'host1# cat <internal-path>', 'BACKEND_CONN=1', 'host1# '].join('\n');
+  const session = ['host1# cat /x', 'ss -tln | grep 18080', 'old output', 'host1# ss -tln | grep 18080', 'LISTEN 0 5 192.0.2.1:18080', 'host1# \r<_compile <internal-path> && printf \'GATE_%s\\n\' OK', 'GATE_OK', 'host1# cat <internal-path>', 'BACKEND_CONN=1', 'host1# '].join('\n');
   const at = (command: string, competingCommands: string[] = []) => findCommandInSession(session, command, { competingCommands });
-  assert.match(at('ss -tln | grep 18080').excerpt!, /0\.0\.0\.0:18080/);
+  assert.match(at('ss -tln | grep 18080').excerpt!, /192\.0\.2\.1:18080/);
   assert.match(at(script).excerpt!, /GATE_OK/);
   assert.match(at('cat /tmp/c1.log').excerpt!, /BACKEND_CONN=1/);
   assert.equal(at('cat /tmp/c1.log', ['cat /tmp/c1.log', 'cat /tmp/c2.log']).ambiguous, true, 'two commands that differ in a hidden path only');

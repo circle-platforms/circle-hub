@@ -204,7 +204,7 @@
     "generation": {
       "plan_run": "run_00000000000000000000000000",
       "build": "Fixture_Build_A",
-      "generator": "case-compile@3.37.16"
+      "generator": "case-compile@3.38.0"
     },
     "manifest_sha256": "5bc9f5ab333dde710f9023c6db1f99411f3e254f61b4e44b11340ce362b1fcd7",
     "workbook": {
@@ -253,7 +253,7 @@
           },
           {
             "name": "xl/worksheets/sheet1.xml",
-            "size": 22587,
+            "size": 22585,
             "contentType": "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"
           }
         ],
@@ -339,14 +339,14 @@
                   {
                     "reference": "F1",
                     "type": "inlineStr",
-                    "text": "case-compile@3.37.16",
+                    "text": "case-compile@3.38.0",
                     "formula": false,
                     "style": null
                   },
                   {
                     "reference": "G1",
                     "type": "inlineStr",
-                    "text": "7c8e4ff1edd5fb28d9bde029d2329c387f6623ed9bdc55e4cc6e491d8a474dda",
+                    "text": "9dc759da573e20b1d474f13e0f575f3fdd9fca914ab62ab0425f6bacf8c41755",
                     "formula": false,
                     "style": null
                   }
@@ -548,7 +548,7 @@
                   {
                     "reference": "D7",
                     "type": "inlineStr",
-                    "text": "Author         : case-compile@3.37.16\n计划运行 run_00000000000000000000000000；构建 Fixture_Build_A",
+                    "text": "Author         : case-compile@3.38.0\n计划运行 run_00000000000000000000000000；构建 Fixture_Build_A",
                     "formula": false,
                     "style": 5
                   },
@@ -5795,7 +5795,7 @@
           }
         ]
       },
-      "sha256": "c78656d48d73582a1eafccdffec41e760c60863f26a49d7598f2a9da8acc8625"
+      "sha256": "bb592ae984b277b9902349e8a7b74118d63b63d4f2d432218b31cb2107d642d8"
     }
   },
   "sources": {

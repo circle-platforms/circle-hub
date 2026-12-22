@@ -4,6 +4,14 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- `case-compile` 3.38.0, `command-tools` 1.3.0, `case-fidelity` 1.2.0 and `failure-attribution` 1.1.0 correct the faults found in the records of three complete compiles (decision 396). `recompose` 1.5.11 and its two review packs 1.2.8 follow.
+  - Readings of test hosts: the program widens the terminal of a host before the first command of a case, the self-check refuses a foreground command that nothing ends within its read limit, and a check that was given the reply of another command is named. Such a run uses no device round, and such a pass is not delivered.
+  - Plans: a step may carry a host script as `file`. A locator may shorten the hashes of its reference. A partition case may be read back in the global session of its device. The network of a route is not an unknown address. An optional parameter may not be written after one that was left out. A command the product declares under `no_undo` owes no inverse.
+  - Answers: lookups may be mixed and repeated, say what is not listed, name commands that run in the global session only, and say of a block what the executor of the run can carry out. Every manual entry names the command it stands under. A refusal gives the position in a broken JSON file, the closest references, and the programs allowed on a host.
+  - Failure analysis and rework: a failed check is tied to the call the plan says it reads. The analysis gets the author's words, counters that changed and cases with the same symptom, and names device output by its lines. A part of an analysis whose quote does not hold is left out and the rest is kept. Writers get their own draft back.
+  - Flow: only the case that used its three rounds leaves a rework, and under a new pack it is written again with its last run. A run in which the runner sent nothing is not a device round. A fix within a round no longer starts the step count of a batch again.
+  - Reports: each case is reported as it really ended, and the report counts who judged the scenario fidelity.
+
 - `command-tools` 1.2.3 and `case-compile` 3.37.16 report each missing quote locator in plan assertions. The check rejects the affected plan and keeps every original source requirement.
 - `case-compile` 3.37.15 corrects the writer guide for flat plans. Every step counts toward `expects[].after`, including waits. Only a command that produces output can be checked. Existing workbooks keep their execution order.
 - `case-compile` 3.37.14 and `recompose` 1.5.9 apply the same frozen command lexer when checking author sentences and adapted commands. Ambiguous signatures still need evidence.

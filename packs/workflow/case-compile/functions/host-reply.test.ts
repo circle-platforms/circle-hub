@@ -3,17 +3,17 @@ import { test } from 'node:test';
 import { misreadChecks, replyOwner } from './host-reply.ts';
 
 const FIRST = 'dig @192.0.2.70 www.example.test A +tcp +time=5 +tries=1', SECOND = 'dig @192.0.2.70 www.example.test A +time=5 +tries=1';
-const answer = (command: string) => `${command}\n\n; <<>> DiG 9.16.1-Ubuntu <<>> ${command.slice(4)}\n;; ANSWER SECTION:\nroot@host1:/home/test# `;
+const answer = (command: string) => `${command}\n\n; <<>> DiG 9.16.1-Ubuntu <<>> ${command.slice(4)}\n;; ANSWER SECTION:\nroot@host1:~# `;
 // What an 80-column terminal sends for a command that fills its line: the line is drawn again, prompt and all, before the program has run.
-const redrawn = (command: string) => `${command} \r\n\x1b[A\x00\x00root@host1:/home/test# ${command.slice(0, -1)}\x1b[K\x00\x00${command.slice(-1)}`;
+const redrawn = (command: string) => `${command} \r\n\x1b[A\x00\x00root@host1:~# ${command.slice(0, -1)}\x1b[K\x00\x00${command.slice(-1)}`;
 
 test('the owner of a reply is told by what the program says of itself, then by the echo it begins with', () => {
   assert.deepEqual(replyOwner(answer(SECOND), [FIRST, SECOND]), { kind: 'own' });
   assert.deepEqual(replyOwner(answer(FIRST), [FIRST, SECOND]), { kind: 'other', command: FIRST });
   assert.deepEqual(replyOwner(`${SECOND}\n${answer(FIRST)}`, [FIRST, SECOND]), { kind: 'other', command: FIRST }, 'the echo is this one\'s, the answer behind it the earlier one\'s');
   assert.deepEqual(replyOwner(redrawn(FIRST), [FIRST]), { kind: 'none' });
-  assert.deepEqual(replyOwner('ls /tmp/a\nfile\nroot@host1:/home/test# ', ['ls /tmp/a', 'cat /tmp/a']), { kind: 'other', command: 'ls /tmp/a' });
-  assert.deepEqual(replyOwner('caat /tmp/a\nroot@host1:/home/test# ', ['ls /tmp/a', 'cat /tmp/a']), { kind: 'own' }, 'a wrapped echo carries the character at the edge twice');
+  assert.deepEqual(replyOwner('ls /tmp/a\nfile\nroot@host1:~# ', ['ls /tmp/a', 'cat /tmp/a']), { kind: 'other', command: 'ls /tmp/a' });
+  assert.deepEqual(replyOwner('caat /tmp/a\nroot@host1:~# ', ['ls /tmp/a', 'cat /tmp/a']), { kind: 'own' }, 'a wrapped echo carries the character at the edge twice');
   for (const text of ['', 'connection reset by peer']) assert.deepEqual(replyOwner(text, ['ls /tmp/a', 'cat /tmp/a']), { kind: 'unknown' });
   assert.deepEqual(replyOwner(answer('dig +subnet @192.0.2.70 a.test').replace(/^dig [^\n]*/, 'dig +subnet=192.0.2.0/24 @192.0.2.70 a.test'), ['dig +subnet=192.0.2.0/24 @192.0.2.70 a.test']), { kind: 'own' }, 'dig prints this option without its value');
 });

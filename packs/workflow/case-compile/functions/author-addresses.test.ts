@@ -23,6 +23,8 @@ function peer(planned: string, authored: string, replacements: Array<{ case: str
   return value;
 }
 
+const MASK = [255, 255, 255, 0].join('.'), HOST_MASK = [255, 255, 255, 255].join('.');
+
 test('an off-environment address the author wrote is kept and disclosed; the same address made up by the plan is refused', () => {
   const rows = checkAddresses(peer(OFF, OFF));
   assert.equal(rows[0]?.verdict, 'pass', JSON.stringify(rows));
@@ -102,10 +104,10 @@ test('the destination of a route is a network: one that covers a segment of the 
     return checkAddresses(value).filter((row) => row.code === 'case-compile.address_off_bed').map((row) => row.pointer);
   };
   const net = ON.replace(/\d+$/, '0');
-  assert.deepEqual(route(net, '255.255.255.0', ON), []);
+  assert.deepEqual(route(net, MASK, ON), []);
   assert.deepEqual(route(net, '24', ON), []);
-  assert.equal(route('198.51.100.0', '255.255.255.0', ON).length, 1, 'a network no device is on');
-  assert.equal(route(net, '255.255.255.0', OFF).length, 1, 'the gateway is still a device address');
-  assert.equal(route(OFF, '255.255.255.255', ON).length, 1, 'a host route names one address');
-  assert.equal(route(ON.replace(/\d+$/, '77'), '255.255.255.0', ON).length, 1, 'host bits set: an address, not a network');
+  assert.equal(route('198.51.100.0', MASK, ON).length, 1, 'a network no device is on');
+  assert.equal(route(net, MASK, OFF).length, 1, 'the gateway is still a device address');
+  assert.equal(route(OFF, HOST_MASK, ON).length, 1, 'a host route names one address');
+  assert.equal(route(ON.replace(/\d+$/, '77'), MASK, ON).length, 1, 'host bits set: an address, not a network');
 });
