@@ -2471,6 +2471,25 @@ test('renew sends a carried plan with fidelity stripped through re-gating instea
   assert.equal(t.calls.some((call) => call.tool === 'case-compile/open-compile.ts' && call.args.includes('--booking-fallback')), true, 'renew without explicit booking passes --booking-fallback yes');
 });
 
+test('a carried plan a newer check sends back goes to its writer with the reason; one that passed on the device is not held to a rule it has proved', async () => {
+  const { state, t } = await afterDevice((ids) => ids.map((item) => ({ item, verdict: 'pass' })));
+  state.cases[0]!.device_passed = true; state.cases[1]!.device_passed = true;
+  const said: Record<string, string> = { '00': 'host_command_open', '01': 'method_forbidden', '02': 'host_command_open' };
+  const run: RunTool = async (skill, tool, args, stdin) => {
+    if (tool === 'check-plan.ts') { const k = /cases[\\/](\d\d)/.exec(args[args.indexOf('--file') + 1]!)![1]!; return { code: 65, stdout: JSON.stringify({ mode: 'plan', ok: false, problems: [{ code: said[k], pointer: '/steps/0', message: `synthetic ${said[k]}` }] }), stderr: '' }; }
+    const out = await t.run(skill, tool, args, stdin);
+    if (tool !== 'carry-plans.ts' || out.code !== 0) return out;
+    const parsed = JSON.parse(out.stdout) as { carried: Array<{ fidelity?: string }> };
+    for (const row of parsed.carried) row.fidelity = 'stripped';
+    return { ...out, stdout: JSON.stringify(parsed) };
+  };
+  await renew(state, OPENED, {}, gates(run));
+  assert.deepEqual(state.cases.map((c) => [c.stage === 'writing', c.stopped]), [[false, undefined], [true, undefined], [true, undefined]]);
+  const notes = t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write')).map((call) => call.args[call.args.indexOf('--note') + 1]!);
+  assert.equal(notes.length, 2);
+  for (const note of notes) assert.match(note, /Your plan was ready, and the checks as they are now send it back: .*synthetic/);
+});
+
 test('under a new pack a case that used its rounds is written again with its last plan, returns and analysis; the ones that passed are carried', async () => {
   const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]);
   state.cases[1]!.device_rounds = 2;

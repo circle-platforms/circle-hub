@@ -949,7 +949,14 @@ async function treeLevels(planDir: string, command: string): Promise<string[]> {
   } catch { return []; }
 }
 
-async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished: boolean): Promise<Action | null> {
+/** What the self-check may say of a plan that has passed on the device as it is: a command without an end of its own has been seen to end. */
+const PROVED_ON_DEVICE: ReadonlySet<string> = new Set(['host_command_open']);
+function onlyProved(run: ToolRun): boolean {
+  try { const said: unknown = JSON.parse(run.stdout.slice(run.stdout.indexOf('{'))), problems = isRecord(said) && Array.isArray(said.problems) ? said.problems.filter(isRecord) : []; return problems.length > 0 && problems.every((row) => PROVED_ON_DEVICE.has(String(row.code))); }
+  catch { return false; }
+}
+
+async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished: boolean, passed = false): Promise<Action | null> {
   const plans = join('cases', c.k, 'plan'), plan = join(plans, `${c.plan.index}.json`), audits = join('cases', c.k, 'audit');
   // A rejected artifact is kept with the actual reason. Only the caller can decide whether new evidence warrants another task.
   const rejected = (reason: string, forWriter = reason): null => {
@@ -969,7 +976,7 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
     stop(c, `重组记录要求的分区和身份没有对应的受管会话，保留本次计划。\n${words(checked)}`);
     return null;
   }
-  if (checked.code !== 0) return rejected(`计划自检没有通过：${words(checked)}`, `Local plan check failed: ${words(checked)}`);
+  if (checked.code !== 0 && !(passed && onlyProved(checked))) return rejected(`计划自检没有通过：${words(checked)}`, `Local plan check failed: ${words(checked)}`);
   // Decision 227: a plan its writer declared skipped is not handed to the merge, where it refused the merge of every case. The case stops with
   // the writer's reason and is left out of the next plan run; the other cases go on.
   const declared = await readJson(plan).catch(() => null);
@@ -1469,7 +1476,8 @@ function recordedExclude(open: Record<string, unknown>): string[] {
   return left as string[];
 }
 
-async function takeCarried(state: PipelineState, cases: CaseState[], carriedBy: Carried, g: Gates, actions: Action[]): Promise<{ carried: string[]; regated: number }> {
+/** passed: the cases whose plan passed on the device as it is, where the state no longer says so. */
+async function takeCarried(state: PipelineState, cases: CaseState[], carriedBy: Carried, g: Gates, actions: Action[], passed: ReadonlySet<CaseState> = new Set()): Promise<{ carried: string[]; regated: number }> {
   const carried: string[] = [], regate: CaseState[] = [];
   for (const c of cases) {
     const row = carriedBy.get(c.autoid);
@@ -1481,7 +1489,17 @@ async function takeCarried(state: PipelineState, cases: CaseState[], carriedBy: 
       c.ready_sha256 = await sha256File(kept); carried.push(c.k);
     } else regate.push(c);
   }
-  for (const c of regate) { c.stage = 'writing'; delete c.ready_sha256; const action = await writeEnded(state, c, g, true); if (action) actions.push(action); }
+  for (const c of regate) {
+    c.stage = 'writing'; delete c.ready_sha256;
+    const action = await writeEnded(state, c, g, true, passed.has(c) || c.device_passed === true);
+    if (action) actions.push(action);
+    // A plan that was ready is sent back by a check that is newer than it: that is for a writer to change, not the end of the case.
+    if ((c.stage as Stage) === 'stopped' && c.carry !== undefined) {
+      delete c.stopped; delete c.stop_kind;
+      c.stage = 'accepted'; c.attempts.write = 0;
+      c.carry = `Your plan was ready, and the checks as they are now send it back: ${c.carry}. It is in place as it was: change what is named and keep the rest`.slice(0, NOTE_CHARS);
+    }
+  }
   return { carried, regated: regate.length };
 }
 
@@ -1777,6 +1795,7 @@ async function lastFailedRun(state: PipelineState, c: CaseState): Promise<{ dir:
 export async function renew(state: PipelineState, open: Record<string, unknown>, launch: { booking?: string; bookingAcquired?: boolean }, g: Gates): Promise<Step> {
   checkOpen(state, open);
   const ready = (c: CaseState): string => join('cases', c.k, 'ready', `${c.plan.index}.json`);
+  const passed = new Set(state.cases.filter((c) => c.device_passed === true));
   const back: CaseState[] = [], again = new Map<CaseState, NonNullable<Awaited<ReturnType<typeof lastFailedRun>>>>();
   for (const c of state.cases) {
     if (c.record_accepted === undefined && recordAccepted(c)) c.record_accepted = true;
@@ -1846,7 +1865,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   // the lines read from the devices for the writers are read under the booking the compile is on now
   if (opened.booking !== undefined && state.device_reads) state.device_reads.booking = opened.booking;
   const actions: Action[] = [];
-  const { carried, regated } = await takeCarried(state, members, carriedBy, g, actions);
+  const { carried, regated } = await takeCarried(state, members, carriedBy, g, actions, passed);
   await fill(state, g, actions, (c, error) => stop(c, `重新创建运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`));
   const step = summary(state, actions), toWrite = state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'stopped' && c.stage !== 'excluded').length;
   const message = `工作流包有了新版本：新开脚本编写运行 ${opened.target}（${opened.openFile}），${carried.length} 条写好的计划原样结转、由 Hub 重新检查${regated ? `，${regated} 条重新过关口` : ''}${back.length ? `；此前停下或没有放进编译的 ${back.length} 条重新放进来` : ''}${toWrite ? `；${toWrite} 条要编写${again.size ? `，其中 ${again.size} 条带着最后一轮的回传和分析重写` : ''}` : ''}。${step.message}`;
