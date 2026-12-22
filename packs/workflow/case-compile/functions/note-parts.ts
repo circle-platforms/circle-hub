@@ -3,7 +3,7 @@
 // one part lost what did hold, and a part first checked at the delivery was found wrong when nothing could be done about it.
 import { evidenceOf } from './failure-packet.ts';
 import { AttributionCallError, authorConflictProblems, readNotesForModel } from './delivery.ts';
-import { deviceQuoteMatches } from './generated/skills/failure-attribution/attribution/index.ts';
+import { commandLeftUnnamed, deviceQuoteMatches } from './generated/skills/failure-attribution/attribution/index.ts';
 import { isRecord } from './text.ts';
 
 const OPTIONAL = ['cause', 'evidence', 'attribution', 'defect_candidate', 'author_conflict'] as const;
@@ -68,6 +68,7 @@ export async function settleNoteParts(given: Record<string, unknown>, from: Note
       const conflict = { ...kept.author_conflict, author } as { author: string; manual: string; reference: string }, statements = await from.statements?.(conflict.reference) ?? null;
       const manual = statements === null ? undefined : statements.get(conflict.reference);
       if (statements !== null && manual === undefined) drop('author_conflict', `reference ${conflict.reference.slice(0, 200)} is no entry of the manual and command tree this run locked`);
+      else if (manual !== undefined && commandLeftUnnamed(conflict.reference, manual, conflict.manual)) drop('author_conflict', 'the manual paragraph says "该命令" without naming the command, so it is not known to speak of a command of this case; an entry under /commands/<command> is known to');
       else if (manual !== undefined && authorConflictProblems(from.autoid, conflict, { authored: { [from.autoid]: from.authored.all }, statements: statements! }).length) drop('author_conflict', 'manual is not in the words of the entry the reference names, or a quote is too short to say what conflicts');
       else kept.author_conflict = conflict;
     }

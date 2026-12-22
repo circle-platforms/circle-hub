@@ -440,14 +440,16 @@ async function analyze(g, s, rows) {
   // Serialize note writes. An actual unavailable or refused conclusion has its failure kept in the
   // existing checkpoint, so reopening the folder does not mistake it for work that never ran.
   let noting = Promise.resolve()
+  const unanswered = []
   const analyseOne = async ({ row: r, prompt }) => {
     const label = '失败分析 ' + r.k
     const result = await invokeAgent(prompt + '\n\n' + HAND_BACK, { agentType: ASK, label: shown(label, r.autoid), phase: '失败分析', schema: analysisSchema(s.attribution_codes) })
     noting = noting.then(async () => {
       let refusal
       const answer = result.value
-      if (answer === null || answer === undefined) refusal = missingResult(label, result.refused)
-      else if (typeof answer !== 'object') refusal = label + ' 没有交回结构化结论'
+      // A call that brought no answer is no analysis of the case and is not recorded as one.
+      if (answer === null || answer === undefined) { unanswered.push(missingResult(label, result.refused)); log(unanswered.at(-1)); return }
+      if (typeof answer !== 'object') refusal = label + ' 没有交回结构化结论'
       else {
         const ran = await sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --item ' + q(r.item_file) + ' --run ' + q(s.plan_dir) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
         if (ran.code === EX.OK) {
@@ -462,6 +464,13 @@ async function analyze(g, s, rows) {
     await noting
   }
   await Promise.all(Array.from({ length: atOnce }, async () => { for (let task = waiting.shift(); task !== undefined; task = waiting.shift()) await analyseOne(task) }))
+  // Not one answer: the model service, not these cases. The launch stops once for a round, so that the round is not spent without its analyses; the next one asks for them.
+  const silentKey = idemKey(s.round_dir, 'analysis_unanswered', 'all')
+  if (tasks.length > 0 && unanswered.length === tasks.length && !Object.hasOwn(g.cp.idempotency, silentKey)) {
+    g.cp.idempotency[silentKey] = String(unanswered.length)
+    await saveCheckpoint(g.cp); g.dirty = false
+    throw failure(WORD.unavailable, unanswered.length + ' 条失败分析都没有得到回答（' + clip(unanswered[0], 300) + '）', '等模型服务恢复后' + again + '，它会补做这些分析')
+  }
   const left = rows.filter((r) => !kept.has(r.index) && !s.notes.have.includes(r.index)).map((r) => r.k)
   log('失败分析结束：' + kept.size + ' 条已记下' + (left.length ? '，' + left.join('、') + ' 未取得可接收的结论' : ''))
   return kept.size

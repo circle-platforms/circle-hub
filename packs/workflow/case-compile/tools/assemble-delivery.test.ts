@@ -181,9 +181,8 @@ test('mixed verdicts and absent case notes remain local while workbook identity 
   const dir = await mkdtemp(join(tmpdir(), 'cc-delivery-'));
   const mixedOut = join(dir, 'mixed');
   const partial = await run(mixed, await notes(NOTES), mixedOut);
-  assert.equal(partial.code, 65, partial.stderr);
-  assert.ok(JSON.parse(partial.stdout).hints.some((hint:{autoid:string})=>hint.autoid===CASES[2]));
-  assert.match(JSON.parse(partial.stdout).message, /^交付目录还缺 \d+ 项（见 hints）$/);
+  assert.equal(partial.code, 0, partial.stderr);
+  assert.deepEqual(JSON.parse(partial.stdout).hints, [], 'a case without a verdict is reported as such; it holds nothing back');
   const mixedSummary = JSON.parse(await readFile(join(mixedOut, 'delivery.json'), 'utf8'));
   assert.equal(mixedSummary.pass_volume, null);
   assert.ok(mixedSummary.cases[0].pending.length);
@@ -310,18 +309,16 @@ test("a case not delivered that went to the bed is explained with the device's o
   const h = await hub(); t.after(() => h.close());
   const dir = await mkdtemp(join(tmpdir(), 'cc-delivery-'));
   const missing = await run(h, await notes({ ...NOTES, [CASES[1]]: { judged: '合成判断', remedy: '合成修法' } }), join(dir, 'a'));
-  assert.equal(missing.code, 65, missing.stderr);
-  assert.match(JSON.parse(missing.stdout).hints[0].next_action,/一个文件/);
+  assert.equal(missing.code, 0, missing.stderr);
   const missingSummary = JSON.parse(await readFile(join(dir,'a','delivery.json'),'utf8'));
-  assert.ok(missingSummary.cases[1].pending.some((fact:string) => fact.includes('未附带最近一次测试执行的设备输出引文')));
-  assert.equal(missingSummary.cases[1].closing,undefined);
-  assert.equal(missingSummary.cases[0].status,'accepted');
-  const invented = await run(h, await notes({ ...NOTES, [CASES[1]]: { judged: '合成判断', remedy: '合成修法', evidence: '设备说一切正常' } }), join(dir, 'b'));
-  assert.equal(invented.code, 65, invented.stderr);
+  assert.deepEqual([missingSummary.cases[0].status, missingSummary.cases[1].status], ['accepted', 'failed']);
+  assert.doesNotMatch(await readFile(join(dir,'a','delivery_report.md'),'utf8'), /已按照规则检查设备输出。\n```\n合成/);
+  // Decision 218: words the device did not print are shown as what the model put forward, and the delivery is made all the same.
+  const invented = await run(h, await notes({ ...NOTES, [CASES[1]]: { ...NOTES[CASES[1]], evidence: '设备说一切正常' } }), join(dir, 'b'));
+  assert.equal(invented.code, 0, invented.stderr);
   const inventedSummary = JSON.parse(await readFile(join(dir,'b','delivery.json'),'utf8'));
-  assert.ok(inventedSummary.cases[1].pending.some((fact:string) => fact.includes('附带的设备输出引文与最近一次测试执行记录不一致')));
-  assert.equal(inventedSummary.cases[1].closing,undefined);
-  assert.match(await readFile(join(dir,'b','delivery_report.md'),'utf8'), /模型提出的设备输出.*逐字检查未通过/);
+  assert.equal(inventedSummary.cases[1].closing, 'device_defect', 'a conclusion that rests on its own checked quotes stands');
+  assert.match(await readFile(join(dir,'b','delivery_report.md'),'utf8'), /模型提出的设备输出.*逐字检查未通过[^\n]*\n```\n设备说一切正常\n```/);
   const out = join(dir, 'c');
   const ok = await run(h, await notes(NOTES), out);
   assert.equal(ok.code, 0, ok.stderr);
@@ -386,6 +383,17 @@ test('recorded distinct failed versions have bounded conclusions and invalid def
   assert.match(candidateReport, /模型提出的复现步骤（未确认） 合成复现：照第 1 步配置后读第 3 步输出\n\n测试用例原句，已逐字检查\n```\n合成期望\n```\n\n设备输出，已逐字检查\n```\n第 3 步断言没有命中\n```/);
 });
 
+test('a pass whose check was given the reply of another host command is not delivered', async (t) => {
+  const at = '2026-12-16 12:00:00 ', misread = Buffer.from([`${at}host1 executes command: ls /tmp/first`, `${at}host1 executes command: cat /tmp/second`, `${at}#### Success Num 1: successed to find A in : `, `${at}ls /tmp/first`, `${at}A`].join('\n'));
+  const verdicts = ['pass', 'fail', 'pass'], logOf = (k: number) => (k === 2 ? misread : log);
+  const h = await hub(undefined, undefined, { [WHOLE]: [{ ...job('a', WHOLE, PLAN1, CASES.slice(0, 3), plan1.workbook, verdicts), rows: CASES.slice(0, 3).map((item, k) => ({ item, verdict: verdicts[k], evidence: { log: `src:${sha256(logOf(k))}` } })) }] }, {}, [WHOLE], false, [misread]); t.after(h.close);
+  const out = join(await mkdtemp(join(tmpdir(), 'cc-delivery-')), 'out'), done = await run(h, await notes(NOTES), out, WHOLE);
+  assert.equal(done.code, 0, done.stderr);
+  const made = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8'));
+  assert.notEqual(made.cases[2].status, 'accepted');
+  assert.equal(made.cases[2].dispatches.at(-1).verdict, 'inconc');
+});
+
 test('a pass whose device words carry an execution-failure line its assertions do not read is no verdict', async (t) => {
   const doc = structuredClone(CONTRACT_DOC) as Record<string, unknown>;
   doc.exec_failure_markers = { source: 'reference-engine/domain_grammar.json', sha256: 'a'.repeat(64), lines: ['Failed to run the synthetic command'] };
@@ -403,8 +411,7 @@ test('a pass whose device words carry an execution-failure line its assertions d
     [FINAL3]: [jobOf('n', FINAL3, PLAN8, [CASES[0], CASES[2]], plan8.workbook, rows([CASES[0], CASES[2]], ['pass', 'pass'], [clean, refused]))],
   }, { [PLAN7]: plan7, [PLAN8]: plan8 }, [WHOLE2, FINAL3], false, [marked, clean, refused, read]); t.after(refusedFinal.close);
   const refusedRun = await run(refusedFinal, notesPath, join(dir, 'a'), `${WHOLE2},${FINAL3}`);
-  assert.equal(refusedRun.code, 65, refusedRun.stderr);
-  assert.ok(JSON.parse(refusedRun.stdout).hints.some((hint:{autoid:string})=>hint.autoid===CASES[2]));
+  assert.equal(refusedRun.code, 0, refusedRun.stderr);
   const pendingSummary = JSON.parse(await readFile(join(dir, 'a', 'delivery.json'), 'utf8')); assert.equal(pendingSummary.pass_volume, null); assert.equal(pendingSummary.cases[2].dispatches.at(-1).verdict, 'inconc'); assert.ok(pendingSummary.cases[2].pending.length);
   assert.match(await readFile(join(dir, 'a', 'delivery_report.md'), 'utf8'), /Failed to run the synthetic command/);
   const earlier = await hub(undefined, undefined, {
@@ -1288,9 +1295,9 @@ test('--release-booking releases the booking of a record that does not say the c
 });
 
 test('a delivery that still has hints releases nothing and says nothing of the booking, whatever the record and the options say', async () => {
-  const unverified = { ...NOTES, [CASES[1]]: { ...NOTES[CASES[1]], evidence: '这句话设备没有输出过' } };
+  const unfinished = { ...NOTES, [CASES[3]]: { ...NOTES[CASES[3]], round: 1 } };
   for (const [name, extra, open] of [['taken', [], { booking_acquired: true }], ['not taken', [], {}], ['forced', ['--release-booking', 'yes'], {}], ['kept', ['--keep-booking', 'yes'], { booking_acquired: true }]] as const) {
-    const done = await bookingOf([...extra], open, undefined, unverified);
+    const done = await bookingOf([...extra], open, undefined, unfinished);
     assert.equal(done.code, 65, `${name}: ${done.stderr}`);
     assert.ok(done.answer.hints.length > 0, name);
     assert.deepEqual(done.h.mcp.calls, [], name);
@@ -1431,8 +1438,8 @@ test('a refused release is said for the booking it was about, with the Hub\'s re
   assert.deepEqual(String(neither.answer.reply).split('\n').slice(-2), [`编译开始时用的测试环境预订没有释放：${words}。请再要求释放一次，或请管理员检查。`, `这次启动给的测试环境预订没有释放：${words}。请再要求释放一次，或请管理员检查。`]);
   assert.match(neither.answer.message, new RegExp(`^${PLAIN_MESSAGE}。预订 ${BOOKING} 没有释放（原因见 booking.reason）.*预订 ${OTHER_BOOKING} 没有释放（原因见 booking.reason）`));
 
-  const unverified = { ...NOTES, [CASES[1]]: { ...NOTES[CASES[1]], evidence: '这句话设备没有输出过' } };
-  const hinted = await bookingOf(givenBooking('--booking-acquired', 'yes'), { booking_acquired: true }, undefined, unverified);
+  const unfinished = { ...NOTES, [CASES[3]]: { ...NOTES[CASES[3]], round: 1 } };
+  const hinted = await bookingOf(givenBooking('--booking-acquired', 'yes'), { booking_acquired: true }, undefined, unfinished);
   assert.equal(hinted.code, 65, hinted.stderr);
   assert.deepEqual([hinted.h.mcp.calls, hinted.answer.booking, hinted.answer.bookings], [[], undefined, undefined]);
   assert.ok(!/预订/.test(`${hinted.answer.reply}${hinted.answer.message}`));
@@ -1476,8 +1483,8 @@ test('a delivery made again from the same state does not release a booking the s
   assert.deepEqual([nothing.h.mcp.calls.length, nothing.answer.booking, await releasedIn(fresh)], [1, { run: BOOKING, state: 'released' }, [BOOKING]]);
   const stateless = await bookingOf([], { booking_acquired: true }, (h) => { h.mcp.answer = NOT_HOLDER; h.mcp.view = 'free'; });
   assert.deepEqual([stateless.h.mcp.calls.length, stateless.answer.booking?.state], [2, 'released'], 'without a state there is nothing to read: the Hub is asked, and its lease view says nothing is held');
-  const unverified = { ...NOTES, [CASES[1]]: { ...NOTES[CASES[1]], evidence: '这句话设备没有输出过' } };
-  const hinted = await bookingOf(['--state', join(await mkdtemp(join(tmpdir(), 'cc-state-')), 'pipeline.json')], { booking_acquired: true }, undefined, unverified);
+  const unfinished = { ...NOTES, [CASES[3]]: { ...NOTES[CASES[3]], round: 1 } };
+  const hinted = await bookingOf(['--state', join(await mkdtemp(join(tmpdir(), 'cc-state-')), 'pipeline.json')], { booking_acquired: true }, undefined, unfinished);
   assert.deepEqual([hinted.code, hinted.h.mcp.calls, hinted.answer.bookings], [65, [], undefined]);
   // A release the Hub refuses is not written down as a release.
   const kept = await mkdtemp(join(tmpdir(), 'cc-state-'));
@@ -1571,11 +1578,11 @@ test('a delivery that holds the device runs of an earlier finished delivery says
 
 test('a delivery is not said to repeat one that was not finished, one with other device runs, or one that cannot be read', async (t) => {
   const full = await hub(), only = await hub(undefined, undefined, {}, {}, [WHOLE]); t.after(full.close); t.after(only.close);
-  const path = await notes(NOTES), unverified = await notes({ ...NOTES, [CASES[1]]: { ...NOTES[CASES[1]], evidence: '这句话设备没有输出过' } });
+  const path = await notes(NOTES), unfinished = await notes({ ...NOTES, [CASES[3]]: { ...NOTES[CASES[3]], round: 1 } });
   const said = async (folder: string, n: number, h = full) => { const done = await deliverInto(h, folder, n, path); assert.equal(done.code, 0, done.stderr); return String(JSON.parse(done.stdout).reply).includes('没有再测试执行'); };
 
   const hinted = await mkdtemp(join(tmpdir(), 'cc-delivery-'));
-  assert.equal((await deliverInto(full, hinted, 1, unverified)).code, 65, 'a delivery that still had hints: its files stand, it is not a delivery handed over');
+  assert.equal((await deliverInto(full, hinted, 1, unfinished)).code, 65, 'a delivery that still had hints: its files stand, it is not a delivery handed over');
   assert.equal(JSON.parse(await readFile(join(hinted, 'delivery-1', 'delivery.json'), 'utf8')).incomplete, true);
   assert.equal(await said(hinted, 2), false);
 
@@ -1601,7 +1608,7 @@ test('the sentence of a delivery that repeats an earlier one says what it does n
   assert.equal(repeatsLine('delivery-2', { delivery: 'delivery-1', startedAt: null }), '这次没有再测试执行：delivery-2 沿用 delivery-1 的测试执行结果，Hub 没有记下那次测试执行的开始时间。');
 });
 
-test('a tab inside a quote of the device output goes through the delivery as it is: the verbatim check, the report, the log tail and delivery.json; the same quote with spaces is refused', async (t) => {
+test('a tab inside a quote of the device output goes through the delivery as it is: the verbatim check, the report, the log tail and delivery.json; the same quote with spaces is shown as not held', async (t) => {
   const TAB_LOG = Buffer.from('progress 10%\rprogress 100%\r\n合成日志：\t第 3 步断言\t没有命中\n');
   const verdicts = ['pass', 'fail', 'pass'];
   const jobs = { [WHOLE]: [{ ...job('a', WHOLE, PLAN1, CASES.slice(0, 3), plan1.workbook, verdicts), rows: CASES.slice(0, 3).map((item, k) => ({ item, verdict: verdicts[k], ...(verdicts[k] === 'fail' ? { evidence: { log: `src:${sha256(TAB_LOG)}` } } : {}) })) }] };
@@ -1618,18 +1625,17 @@ test('a tab inside a quote of the device output goes through the delivery as it 
   assert.match(await readFile(join(out, 'delivery.json'), 'utf8'), /"evidence": "第 3 步断言\\t没有命中"/, 'in the file the tab is the escape JSON gives it');
   assert.ok((await readdir(out)).includes('unsuccessful_cases.xlsx'));
   const spaced = { ...NOTES, [CASES[1]]: { ...NOTES[CASES[1]], evidence: quoted.replace('\t', ' ') } };
-  const refused = await run(h, await notes(spaced), join(await mkdtemp(join(tmpdir(), 'cc-delivery-')), 'out'));
-  assert.equal(refused.code, 65, refused.stderr);
-  assert.ok(JSON.parse(refused.stdout).hints.some((hint: { missing: string }) => hint.missing === '设备引文未通过逐字检查'), 'the quote with spaces is not what the device printed');
+  const spacedDir = join(await mkdtemp(join(tmpdir(), 'cc-delivery-')), 'out'), loose = await run(h, await notes(spaced), spacedDir);
+  assert.equal(loose.code, 0, loose.stderr);
+  assert.match(await readFile(join(spacedDir, 'delivery_report.md'), 'utf8'), /模型提出的设备输出.*逐字检查未通过/, 'the quote with spaces is not what the device printed');
   const glued = 'progress 10%progress 100%';
   const forged = { ...withTab, [CASES[1]]: { ...withTab[CASES[1]], evidence: glued, defect_candidate: { ...CANDIDATE, actual: glued } } };
   const forgedDir = join(await mkdtemp(join(tmpdir(), 'cc-delivery-')), 'out');
-  const rejected = await run(h, await notes(forged), forgedDir);
-  assert.equal(rejected.code, 65, rejected.stderr);
-  const unverified = JSON.parse(await readFile(join(forgedDir, 'delivery.json'), 'utf8')).cases[1];
-  assert.equal(unverified.closing, undefined);
-  assert.ok(unverified.pending.some((fact: string) => fact.includes('附带的设备输出引文与最近一次测试执行记录不一致')));
-
+  const made = await run(h, await notes(forged), forgedDir);
+  assert.equal(made.code, 0, made.stderr);
+  const forgedCase = JSON.parse(await readFile(join(forgedDir, 'delivery.json'), 'utf8')).cases[1];
+  assert.equal(forgedCase.closing, undefined, 'a claim against the device whose own quote does not hold closes nothing');
+  assert.ok(forgedCase.pending.some((fact: string) => fact.includes('设备输出引文与最近一次测试执行记录不一致')));
 });
 
 test('finalNotes omits delivered volume cases, picks latest analysis, falls back to pipeline and returns facts without references', async () => {
@@ -2013,6 +2019,40 @@ test('finalNotes does not inherit an older round failure analysis once a newer r
   } finally {
     process.chdir(cwd);
   }
+});
+
+test('finalNotes tells how a case ended: by its last analysis, by an earlier one where the last run came to nothing, by the check that sent its rework back, and by what the runner did not hand back', async () => {
+  const cwd = process.cwd();
+  process.chdir(await mkdtemp(join(tmpdir(), 'cc-final-notes-ends-')));
+  try {
+    const { mkdirSync } = await import('node:fs');
+    const c = (n: number, extra: Record<string, unknown> = {}) => ({ k: '0' + n, autoid: CASES[n]!, title: `合成用例 0${n}`, recompose: { index: '0' + n, item: 'n/r0' + n }, plan: { index: '0' + n, item: 'doc:0' + n }, stage: 'excluded', attempts: { recompose: 1, write: 1 }, ...extra });
+    const ret = async (d: string, rows: Array<{ item: string; verdict: string; text?: string }>) => {
+      for (const row of rows) { mkdirSync(join(d, 'j', row.item), { recursive: true }); if (row.text !== undefined) await writeFile(join(d, 'j', row.item, 'log.txt'), row.text); }
+      await writeFile(join(d, 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'effective', rows: rows.map(({ item, verdict, text }) => ({ item, verdict, log: text === undefined ? null : join('j', item, 'log.txt'), sessions: {} })) }] }));
+    };
+    const keep = async (round: string, n: number, note: Record<string, unknown>) => { mkdirSync(join(round, 'notes'), { recursive: true }); await writeFile(join(round, 'notes', `0${n}.json`), JSON.stringify({ round: note.round, cases: { [CASES[n]!]: note } })); };
+    const conflict = { author: '作者写的一句原话', manual: '手册里的一句原话', reference: `tree:${'a'.repeat(64)}/manual/x@${'b'.repeat(64)}` };
+    await writeFile('open-compile.json', JSON.stringify({}));
+    await writeFile('pipeline.json', JSON.stringify({
+      schema: 'compile-pipeline@1', plan_run: PLAN2, plan_dir: join('rework-2', 'plan-run'), plan_history: [{ run: PLAN1, dir: 'plan-run' }], open: 'open-compile.json',
+      cases: [c(0, { stage: 'ready' }), c(1, { excluded: '交付用的测试执行第 1 次没有得出结论' }), c(2, { excluded: '计划自检没有通过：缺少步骤', stopped: '计划自检没有通过：缺少步骤' }), c(3, { excluded: '测试执行 3 轮仍未通过' })],
+    }));
+    await ret('returns-1', [{ item: CASES[0], verdict: 'fail', text: 'a\n' }, { item: CASES[1], verdict: 'fail', text: 'FIRST\n' }, { item: CASES[2], verdict: 'fail', text: 'b\n' }, { item: CASES[3], verdict: 'inconc' }]);
+    await ret(join('rework-2', 'returns-1'), [{ item: CASES[0], verdict: 'pass', text: 'ok\n' }, { item: CASES[1], verdict: 'inconc', text: 'SECOND\n' }, { item: CASES[3], verdict: 'inconc' }]);
+    await keep('.', 0, { round: 1, judged: '设备没有按手册回答（模型的判断，未经确认）', remedy: '换一种查询', attribution: 'target_side' });
+    await keep('.', 1, { round: 1, judged: '测试用例与手册冲突（模型的判断，未经确认）', cause: '设备拒绝', remedy: '由作者裁定', evidence: 'FIRST', author_conflict: conflict });
+    await keep('.', 2, { round: 1, judged: '命令写错（模型的判断，未经确认）', cause: '设备拒绝了命令', remedy: '改写命令', evidence: 'b' });
+    const made = await finalNotes({ state: 'pipeline.json', returns: join('rework-2', 'returns-1') }), of = (n: number) => made.notes.cases[CASES[n]!]!;
+    assert.match(of(1).judged, /^没有得出结论：最近一次测试执行没有得到可用的结果。第 1 轮测试执行未通过，当时的失败分析：测试用例与手册冲突/);
+    assert.deepEqual([of(1).author_conflict, of(1).evidence], [conflict, undefined], 'the claim is checked by its own quotes; the passage belongs to the output of round 1');
+    assert.match(of(2).judged, /^没有得出结论：返工时停在编写和检查，没有再次测试执行。停下的原因（取自编译流水线的记录）：计划自检没有通过：缺少步骤。上一轮测试执行的失败分析：命令写错/);
+    assert.equal(of(2).cause, '返工的自动化用例没有写成：计划自检没有通过：缺少步骤');
+    assert.match(of(3).judged, /写好了并交付测试执行 2 次，都没有交回设备输出/);
+    const whole = await finalNotes({ state: 'pipeline.json', returns: join('rework-2', 'returns-1'), drop: [CASES[0]] });
+    assert.deepEqual(whole.suspected, { [CASES[0]]: [{ round: 1, judged: '设备没有按手册回答（模型的判断，未经确认）' }] }, 'a delivered case whose earlier failure was laid on the device is named for its author');
+    assert.equal(Object.keys(readNotes(made.notes, made.undelivered.map((row) => row.autoid)).cases).length, 3 + (made.undelivered.some((row) => row.autoid === CASES[0]) ? 1 : 0));
+  } finally { process.chdir(cwd); }
 });
 
 test('finalNotes quotes the output of the round that ran a case when the newest round holds only the row of the case that an earlier case kept from running', async () => {

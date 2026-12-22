@@ -337,6 +337,7 @@ const RULES: { [K in Field]-?: (context: Context) => ReportInput[K] } = {
   unsent: (c) => c.inputs.flatMap((input) => input.unsent ?? []),
   checkpoints: (c) => unionPer(c.inputs, (input) => input.checkpoints),
   rewrites: (c) => unionPer(c.inputs, (input) => input.rewrites),
+  suspected: (c) => unionPer(c.inputs, (input) => input.suspected),
   replacements: (c) => unionPer(c.inputs, (input) => input.replacements),
   claims: (c) => unionPer(c.inputs, (input) => input.claims),
   unmet: (c) => unionPer(c.inputs, (input) => input.unmet),

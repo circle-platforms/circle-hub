@@ -78,8 +78,9 @@ export function conflictClaim(defaultPlanRun: string, failed: FailedCase, raw: u
   const rows = job.rows.filter(isRecord).filter((row) => row.item === autoid);
   if (rows.length !== 1 || rows[0].verdict !== 'fail' || rows[0].not_executed) return null;
   const notes = readNotes(raw, [autoid]), note = notes.cases[autoid];
-  if (notes.round !== round || note.round !== round || !note.author_conflict || !note.evidence) return null;
-  if (note.attribution !== undefined && note.attribution !== 'author_input') return null;
+  // The claim is checked by its two quotes. A passage of the device output is no part of it (one that did not hold was left out when the note was recorded), and an analysis unsure of the registered cause may still have both.
+  if (notes.round !== round || note.round !== round || !note.author_conflict) return null;
+  if (note.attribution !== undefined && note.attribution !== 'author_input' && note.attribution !== 'unattributed') return null;
   return { autoid, mergeRun: returns.run, planRun, job: job.job, workbook: job.workbook_sha256, note: { ...note, author_conflict: note.author_conflict } };
 }
 
@@ -100,7 +101,7 @@ export function conflictForReview(claim: Claim, plan: Record<string, unknown>, s
       !note.author_conflict.reference.startsWith(`tree:${plan.root}/`)) return false;
   const own = plan.items.filter(isRecord).filter((item) => isRecord(item.fields) && item.fields.autoid === autoid);
   const original = own.length === 1 ? planOriginal(own[0]) : null;
-  if (!original || evidenceProblems({ cases: { [autoid]: note } }, { [autoid]: [...texts] }).length) return false;
+  if (!original || (note.evidence !== undefined && evidenceProblems({ cases: { [autoid]: note } }, { [autoid]: [...texts] }).length)) return false;
   const authored = authoredWords(original);
   return !authorConflictProblems(autoid, note.author_conflict, { authored: { [autoid]: authored }, statements }).length;
 }

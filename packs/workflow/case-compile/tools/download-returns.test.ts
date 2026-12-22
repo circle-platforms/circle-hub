@@ -86,6 +86,19 @@ test('a command the device answered with a lone caret is listed for its row with
   assert.deepEqual(await readFile(join(out, 'c'.repeat(12), 'cases', '990000000000000301', 'dev-a.txt')), refused, 'the session itself is written word for word');
 });
 
+test('a pass whose passed check was given the reply of another host command is listed as no verdict, with the command, also where the executor names no failure line', async (t) => {
+  const at = '2026-12-16 12:00:00 ', items = ['990000000000000301', '990000000000000302'];
+  const logOf = (reply: string) => text([`${at}host1 executes command: ls /tmp/first`, `${at}host1 executes command: cat /tmp/second`, `${at}#### Success Num 1: successed to find A in : `, `${at}${reply}`, `${at}A`].join('\n'));
+  const own = logOf('cat /tmp/second'), other = logOf('ls /tmp/first'), answer = jobs();
+  answer.jobs[0].items = items;
+  answer.jobs[0].rows = [{ item: items[0], verdict: 'pass', evidence: { log: ref(own) } }, { item: items[1], verdict: 'pass', evidence: { log: ref(other) } }] as typeof answer.jobs[0]['rows'];
+  const h = await hub(answer, [deviceReturn, own, other]); t.after(h.close);
+  const out = join(await mkdtemp(join(tmpdir(), 'cc-returns-')), 'returns'), done = await run(h.url, out);
+  assert.equal(done.code, 0, done.stderr);
+  const rows = JSON.parse(await readFile(join(out, 'index.json'), 'utf8')).jobs[0].rows;
+  assert.deepEqual(rows.map((r: { verdict: string; runner_verdict?: string; misread?: string[] }) => [r.verdict, r.runner_verdict, r.misread]), [['pass', undefined, undefined], ['inconc', 'pass', ['ls /tmp/first']]]);
+});
+
 test('a pass whose run log carries a declared execution-failure line its assertions do not read is listed as no verdict when the returns are read', async (t) => {
   const doc = structuredClone(CONTRACT_DOC) as Record<string, unknown>;
   doc.exec_failure_markers = { source: 'reference-engine/domain_grammar.json', sha256: 'a'.repeat(64), lines: ['Failed to run the synthetic command'] };
