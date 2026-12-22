@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "command-tools",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "kind": "skill",
   "title": "命令工具",
   "description": "按锁定命令树解答命令写法、检查语法与参数取值并推出撤销命令（含引用过滤与未命中如实披露），并供上层工作流内嵌命令检查模块；只读查证，不写命令",
@@ -53,8 +53,8 @@
     },
     {
       "path": "functions/modules/plan-lowering/index.ts",
-      "sha256": "f82957c6e65e9dacde42a139e132429c23db01a09b09978b959a93c5940cec7c",
-      "size": 60762
+      "sha256": "1c041193fd9819287ca6e4f20a8ab27507b205bc9842a38b3b5e53aff0d66596",
+      "size": 61116
     },
     {
       "path": "functions/modules/plan-lowering/plan-ir.schema.json",
