@@ -1374,8 +1374,8 @@
     },
     {
       "path": "tools/h2peer.md",
-      "sha256": "77b85db11ef510496fad8e00b5ba82da7baa469e9fd438c78152ee62888d0e1c",
-      "size": 5275
+      "sha256": "7ca22c689a276cf00df4553f515121bda54537cb19f3c4c080baf7548684589a",
+      "size": 5419
     },
     {
       "path": "tools/host-read.cli.json",
