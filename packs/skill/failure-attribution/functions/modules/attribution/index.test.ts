@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ATTRIBUTION_TO_IEEE1044 as CONTRACT_IEEE1044 } from '../../../../../../contracts/generated/protocol.ts';
 import {
-  ATTRIBUTION_TO_IEEE1044, AttributionCallError, anomalyCodeForAttribution, authorConflictProblems, evidenceProblems, executionRefusals, failureLine, lockedStatements, longNames, readNotes, runnerAbort, syntaxRejections,
+  ATTRIBUTION_TO_IEEE1044, AttributionCallError, anomalyCodeForAttribution, authorConflictProblems, evidenceProblems, commandLeftUnnamed, executionRefusals, failureLine, lockedStatements, longNames, readNotes, runnerAbort, syntaxRejections,
 } from './index.ts';
 
 const MARKERS = ['Synthetic refusal of the command', 'Synthetic transfer failure from'];
@@ -91,4 +91,12 @@ test('the reference of a conflict is taken out of the line it is printed in; wor
     assert.equal(read(words).reference, words);
     assert.match(authorConflictProblems('x', read(words), ground)[0]!, /手册引用一栏写的不是单独一条手册引用/);
   }
+});
+
+test('a manual sentence about “this command” is known to speak of a command by the node it stands on or by a name before it', () => {
+  const root = `tree:${'a'.repeat(64)}`, at = `@${'b'.repeat(64)}`, quote = '注意：该命令不支持显示两侧同类型的连接。';
+  assert.equal(commandLeftUnnamed(`${root}/commands/show/widget${at}`, quote, quote), false);
+  assert.equal(commandLeftUnnamed(`${root}/manual/cli/通用命令${at}`, `该命令用于显示连接。${quote}`, quote), true);
+  assert.equal(commandLeftUnnamed(`${root}/manual/cli/通用命令${at}`, `“show widget”用于显示连接。${quote}`, quote), false);
+  assert.equal(commandLeftUnnamed(`${root}/manual/cli/限制${at}`, '本版本不支持该协议。', '本版本不支持该协议。'), false, 'a sentence that speaks of no command is not held back');
 });

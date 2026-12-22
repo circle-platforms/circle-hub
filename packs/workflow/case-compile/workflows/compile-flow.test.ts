@@ -533,6 +533,24 @@ test('a failed analysis brief is recorded and does not discard independently ava
   assert.ok(state.cases[1].prior[0].notes);
 });
 
+test('an analysis that got no answer is not recorded as made: a round in which none was answered stops the launch once, and the next launch asks again', async () => {
+  let silent = true;
+  const w = await makeWorld({ cases: 2, verdict: (r) => (r < 2 ? 'fail' : 'pass'), refuses: (agentType) => (silent && agentType === 'failure-attribution:failure-attributor' ? '合成：模型服务按每分钟额度拒绝' : undefined) });
+  const first = await w.run(startArgs());
+  assert.equal(first.status, 'stopped');
+  assert.match(String(first.reason), /2 条失败分析都没有得到回答（失败分析 00 的子代理调用结束：合成：模型服务按每分钟额度拒绝）/);
+  assert.equal(w.commands.some((c) => c.includes(' rework ')), false, 'the round is not spent without its analyses');
+  silent = false;
+  assert.equal((await w.run(startArgs())).status, 'done');
+  assert.deepEqual(['00', '01'].map((k) => existsSync(join('notes', `${k}.json`))), [true, true]);
+  // One answer of two, or silence in a second launch too: the compile goes on without what did not come.
+  const part = await makeWorld({ cases: 2, verdict: (r) => (r < 2 ? 'fail' : 'pass'), refuses: (agentType, label) => (agentType === 'failure-attribution:failure-attributor' && label.startsWith('失败分析 01') ? '合成：没有回答' : undefined) });
+  assert.equal((await part.run(startArgs())).status, 'done');
+  assert.deepEqual(['00', '01'].map((k) => existsSync(join('notes', `${k}.json`))), [true, false]);
+  const never = await makeWorld({ cases: 1, verdict: (r) => (r < 2 ? 'fail' : 'pass'), refuses: (agentType) => (agentType === 'failure-attribution:failure-attributor' ? '合成：没有回答' : undefined) });
+  assert.deepEqual([(await never.run(startArgs())).status, (await never.run(startArgs())).status], ['stopped', 'done']);
+});
+
 test('failure analysis notes leave out a passage that is not the device\'s, keep UTF-8/quotes via pipeline.ts note, and assemble hints stop cleanly', async () => {
   const good = { judged: '无结论：设备不认这条命令（模型的判断，未经确认）', cause: '设备回答未知命令', remedy: '改用手册里的写法后再上机', evidence: LOG_LINE };
   const wRefused = await makeWorld({ verdict: (r) => (r < 2 ? 'fail' : 'pass'), attributor: ({ attempt }) => (attempt === 1 ? { ...good, evidence: '非原话' } : good) });

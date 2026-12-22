@@ -96,6 +96,17 @@ export function conflictReference(words: string): string {
   return named.size === 1 ? [...named][0]! : words;
 }
 
+/**
+ * Whether a sentence of the manual speaks of "this command" without anything that says which one. An entry on the node of a command (/commands/<words>)
+ * is that command's; a paragraph of a chapter may stand under any of the commands the chapter describes, and one quoted for another
+ * command had a case left out that the manual does not speak of (2026-12-22).
+ */
+const THIS_COMMAND = /[该此本]命令/, NAMED_COMMAND = /[“"「*`][A-Za-z][^”"」*`]*[”"」*`]/;
+export function commandLeftUnnamed(reference: string, statement: string, quote: string): boolean {
+  if (/^tree:[0-9a-f]{64}\/commands\//.test(reference) || !THIS_COMMAND.test(quote)) return false;
+  return !NAMED_COMMAND.test(statement.slice(0, statement.search(THIS_COMMAND)));
+}
+
 export const tokensOf = (text: string): Array<{ token: string; index: number }> =>
   [...text.matchAll(TOKEN)].map((m) => ({ token: m[0], index: m.index! }));
 
@@ -379,6 +390,7 @@ export function authorConflictProblems(autoid: string, conflict: AuthorConflict,
     if (statement === undefined && conflict.reference.match(TREE_REFERENCE)?.join() !== conflict.reference) wrong.push('手册引用一栏写的不是单独一条手册引用');
     else if (statement === undefined) wrong.push(ground?.unavailable?.get(conflict.reference) ?? `所选手册不属于${opts.manualHint ?? '本次检查时使用的手册和命令树'}，请使用同一构建的手册和命令树`);
     else if (!quoteMatches(plain(statement), plain(conflict.manual))) wrong.push('手册引文不是所选手册的原话');
+    else if (commandLeftUnnamed(conflict.reference, plain(statement), plain(conflict.manual))) wrong.push('手册这一段只写“该命令”，没有写明是哪条命令，不能确定它说的是这条测试用例用的命令');
   }
   return wrong.length ? [`用例 ${autoid} 拟判测试用例的问题，但${wrong.join('；')}，该冲突声明未通过逐字检查`] : [];
 }

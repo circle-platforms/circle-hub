@@ -68,6 +68,8 @@ export interface CaseState {
   device_rounds?: number;
   /** Runs in which the runner sent the device nothing of the case. They are not device rounds. */
   unsent_rounds?: number;
+  /** Runs of the plan the case has now that came to no verdict, one after the other. */
+  unsettled_rounds?: number;
   /** One entry a device round: its plans, its returns, the failure note kept for it and the cause that note registered. */
   prior?: Array<{ plans: string; returns: string; notes?: string; attribution?: Attribution }>;
   prior_rejections?: PriorDeviceRejection[];
@@ -1558,6 +1560,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     if (!row) throw new CallFailure('invalid_parameters', `${returnsDir} 的这一轮测试执行里没有条目 ${c.autoid}；写这次合并运行的回传目录`, '检查回传目录与当前编译运行后重试');
     if (!state.volume && neverSent(row)) c.unsent_rounds = (c.unsent_rounds ?? 0) + 1;
     else if (!state.volume && (!unjudged(row) || blamed.has(c.autoid))) c.device_rounds = (c.device_rounds ?? 0) + 1;
+    if (state.volume || !unjudged(row) || blamed.has(c.autoid)) delete c.unsettled_rounds; else c.unsettled_rounds = (c.unsettled_rounds ?? 0) + 1;
     c.device_passed = row.verdict === 'pass';
     if (failedRow(row, blamed)) failed.push(c);
   }
@@ -1582,8 +1585,9 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   const verdictLabel = (v: string) => (isVerdict(v) ? vocabLabel('verdict', v) : v);
   // Three plans of a case that the runner would not send end its rework as three device rounds do.
   const spent = (rounds: number | undefined) => (rounds ?? 0) >= MAX_ROUNDS;
-  const gaveUp = reworkable.filter((c) => spent(c.device_rounds) || spent(c.unsent_rounds));
-  for (const c of gaveUp) c.gave_up = spent(c.device_rounds) ? `测试执行 ${c.device_rounds} 轮仍未通过（最后一轮判定：${verdictLabel(verdictOf(c))}）` : `执行器 ${c.unsent_rounds} 次都没有把这条用例发到设备`;
+  // So does a third run of one plan without a verdict: of 60 real reruns after such a run 52 came to none again, and the two that passed did so at the third.
+  const gaveUp = [...reworkable.filter((c) => spent(c.device_rounds) || spent(c.unsent_rounds)), ...reachedInPlay.filter((c) => !failed.includes(c) && spent(c.unsettled_rounds))];
+  for (const c of gaveUp) c.gave_up = spent(c.device_rounds) ? `测试执行 ${c.device_rounds} 轮仍未通过（最后一轮判定：${verdictLabel(verdictOf(c))}）` : spent(c.unsent_rounds) ? `执行器 ${c.unsent_rounds} 次都没有把这条用例发到设备` : `同一份计划 ${c.unsettled_rounds} 次测试执行都没有得出结论，执行器没有交齐判定要的结果；执行器更新后再编译这一条`;
   const done = (message: string): Reworked => ({ ...summary(state, []), message, round, carried: [], reworked: [], gave_up: gaveUp.map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) });
   if (state.volume) {
     const notPassed = reachedInPlay.filter((c) => verdictOf(c) !== 'pass');
@@ -1648,7 +1652,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     const kept = notes ? await readJson(join(notes, `${c.plan.index}.json`)).catch(() => null) : null;
     const cause = isRecord(kept) && isRecord(kept.cases) && isRecord(kept.cases[c.autoid]) ? (kept.cases[c.autoid] as Record<string, unknown>).attribution : undefined;
     (c.prior ??= []).push({ plans: priorPlans, returns: ran.get(c.autoid)!.dir, ...(notes ? { notes } : {}), ...(isAttribution(cause) ? { attribution: cause } : {}) });
-    c.stage = 'accepted'; c.attempts.write = 0; delete c.ready_sha256; delete c.pending;
+    c.stage = 'accepted'; c.attempts.write = 0; delete c.ready_sha256; delete c.pending; delete c.unsettled_rounds;
     const facts = noticed.get(c) ?? [], hints = notes ? await readJson(join(dirname(notes), 'analysis', `${c.plan.index}.hints.json`)).catch(() => null) : null;
     const left = isRecord(hints) && Array.isArray(hints.left_out) ? hints.left_out.filter((line): line is string => typeof line === 'string') : [];
     const unsent = neverSent(rows.get(c.autoid)!) ? await diagnosesOf(ran.get(c.autoid)!) : '';
@@ -1733,7 +1737,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     delete c.judge_gate;
     delete c.hand_in;
     // What the devices said was said of the workbooks of the runs before: under the new run every case is verified again, with its rounds.
-    delete c.device_rounds; delete c.unsent_rounds; delete c.device_passed; delete c.gave_up;
+    delete c.device_rounds; delete c.unsent_rounds; delete c.unsettled_rounds; delete c.device_passed; delete c.gave_up;
   }
   delete state.volume;
   // Left out by whoever launched the compile, not by the flow: the cases the open record leaves out that the pipeline never had.

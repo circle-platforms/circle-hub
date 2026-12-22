@@ -962,6 +962,23 @@ test('a writer whose call ended without a hand-back is judged by the file it lef
   await assert.rejects(next(half.state, '审计 00', gates(half.t.run), false, fact), /标签 审计 00 对不上/);
 });
 
+test('one plan that came to no verdict in three runs, one after the other, leaves the rework; a verdict or a new plan starts the count again', async () => {
+  const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'none' }, { item: c, verdict: 'fail' }]);
+  const ids = state.cases.map((row) => row.autoid), settle = () => Object.assign(state.cases[2]!, { stage: 'ready' });
+  await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
+  assert.deepEqual(state.cases.map((row) => row.unsettled_rounds ?? 0), [0, 1, 0]);
+  settle(); await writeFile(join('cases', '02', 'plan', '02.json'), '{"plan":"02 round 2"}');
+  state.cases[1]!.unsettled_rounds = 2;
+  await returned('returns-2', [{ item: ids[0], verdict: 'pass' }, { item: ids[1], verdict: 'none' }, { item: ids[2], verdict: 'fail' }]);
+  const out = await rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run));
+  assert.deepEqual([out.reworked, out.gave_up.map((row) => row.label.slice(0, 2)), state.cases[1]!.stage], [['02'], ['01'], 'excluded']);
+  assert.match(state.cases[1]!.excluded!, /^同一份计划 3 次测试执行都没有得出结论/);
+  const other = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'pass' }, { item: c, verdict: 'fail' }]);
+  other.state.cases[1]!.unsettled_rounds = 2;
+  await rework(other.state, OPENED, 'returns-1', undefined, gates(other.t.run));
+  assert.equal(other.state.cases[1]!.unsettled_rounds, undefined);
+});
+
 test('a delivery volume in which a case fails is opened again without it until MAX_VOLUMES; the last one that fails ends the device runs', async () => {
   const { state, t } = await afterDevice(([a, b, c, d]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }, { item: d, verdict: 'pass' }], { count: 4 });
   state.cases[1]!.device_rounds = 2;

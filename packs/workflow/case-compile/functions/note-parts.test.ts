@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { buildFailurePacket } from './failure-packet.ts';
 import { settleNoteParts, sourceLine } from './note-parts.ts';
 
-const AUTOID = '990000000000001000', REF = `tree:${'a'.repeat(64)}/manual/cli/示例@${'b'.repeat(64)}`;
+const AUTOID = '990000000000001000', REF = `tree:${'a'.repeat(64)}/commands/widget/open@${'b'.repeat(64)}`;
 const LINES = { all: ['测试示例协议', '执行 widget open "demo://192.0.2.5"', '打开成功'], expected: ['打开成功'] };
 const LOG = 'step 1\n% Unknown command: widget open\nstep 2';
 const packet = buildFailurePacket({ pack: 'case-compile@0', autoid: AUTOID, round: 1, verificationRun: 'run_x', job: 'j', verdict: 'fail', log: { file: 'returns-1/j/log.txt', text: LOG }, sessions: [], rejected: [], plan: null, commands: [], batch: null, rounds: [] });
@@ -27,6 +27,9 @@ test('a claim against the test case is kept with the author\'s own line and the 
     assert.deepEqual([bad.given, bad.left.length], [said, 1]);
     assert.match(bad.left[0]!, why);
   }
+  const chapter = `tree:${'a'.repeat(64)}/manual/cli/示例@${'b'.repeat(64)}`, unnamed = await settleNoteParts({ ...said, author_conflict: { ...claim, reference: chapter } }, { ...base, statements: async () => new Map([[chapter, `说明\n${manual}\n`]]) });
+  assert.deepEqual([unnamed.given, unnamed.left.length], [said, 1]);
+  assert.match(unnamed.left[0]!, /without naming the command/, 'a paragraph of a chapter may speak of any command of the chapter');
   const unread = await settleNoteParts({ ...said, author_conflict: claim }, { ...base, statements: async () => null });
   assert.deepEqual([(unread.given.author_conflict as { reference: string }).reference, unread.left], [REF, []], 'a manual that cannot be read here is left to the delivery');
 });
