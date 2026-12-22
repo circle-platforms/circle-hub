@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { hostFileTexts } from './host-file.ts';
-import { BASE_IR_SCHEMA, assertNoLoweredLiterals, deriveInverseCommand, lowerPlanIr, specializePlanIrSchema, type PlanLoweringContext } from './index.ts';
+import { HOST_WIDTH_LINE, hostFileTexts } from './host-file.ts';
+import { BASE_IR_SCHEMA, assertNoLoweredLiterals, deriveInverseCommand, lowerPlanIr as lowerWhole, specializePlanIrSchema, type PlanLoweringContext } from './index.ts';
+
+/** A lowered plan without the steps that widen a terminal, and its positions without them: what every test but the one of those steps looks at. */
+function lowerPlanIr(ir: unknown, context: PlanLoweringContext): ReturnType<typeof lowerWhole> {
+  const lowered = lowerWhole(ir, context), data = lowered.ok ? lowered.payload.slots?.plan[0]?.data as Record<string, any> | undefined : undefined;
+  if (!data) return lowered;
+  const widens = (call: any): boolean => call?.args?.[0] === HOST_WIDTH_LINE, at = (data.steps as any[]).flatMap((step, n) => (widens(step) ? [n + 1] : []));
+  data.steps = data.steps.filter((step: any) => !widens(step));
+  data.blocks = data.blocks.filter((block: any) => !widens(block.call));
+  for (const row of [...data.expects, ...(data.execution_requirements ?? [])]) row.after -= at.filter((n) => n <= row.after).length;
+  return lowered;
+}
 
 const ROOT = 'a'.repeat(64);
 const QUOTE_REF = `src:${'b'.repeat(64)}/kityminder@1/n/e1`;
@@ -1201,4 +1212,16 @@ test('an address that did not resolve is refused once; a line outside the comman
   assert.ok(!unresolved.ok && !unresolved.problems.some((p) => p.code === 'cleanup_inverse_unknown') && unresolved.problems.some((p) => p.code === 'address_binding_unresolved'), JSON.stringify(unresolved));
   const unread = lowerPlanIr(readPlan({ cleanup_mode: 'auto', steps: [{ ...steps[0], args: ['widget ad pool1'] }] }), ctx(inverses(undefined)));
   assert.deepEqual(unread.ok ? [] : unread.problems.map((p) => p.code), ['command_not_in_tree']);
+});
+
+test('the first call of a case to each shell of a test host is preceded by one that widens its terminal, and positions still mean the steps as written', () => {
+  const step = (object: string, method: string, line: string) => ({ object, method, args: [line], keywords: {} });
+  const flat = lowerWhole(readPlan({ steps: [step('seat0', 'command', 'show widget'), step('host0', 'shell', 'a'), step('host0', 'shell', 'b')], expects: [{ after: 3, text: 'x', locator: { atom_id: 'a4' } }, { after: 1, text: 'y', locator: { atom_id: 'a4' } }] }), ctx());
+  const data = (flat.ok ? flat.payload.slots!.plan[0]!.data : {}) as { steps: Array<{ args: string[]; description?: string }>; expects: Array<{ after: number }> };
+  assert.deepEqual(data.steps.map((s) => s.args[0]), ['show widget', HOST_WIDTH_LINE, 'a', 'b'], JSON.stringify(flat));
+  assert.deepEqual(data.expects.map((e) => e.after), [4, 1]);
+  const call = (line: string) => ({ object: 'host0', method: 'shell', args: [line], keywords: {} });
+  const blocks = lowerWhole(readPlan({ steps: undefined, expects: undefined, blocks: [{ id: 'w', kind: 'STEP', call: { ...call(''), args: [], file: { path: '/tmp/x.py', content: 'print(1)\n' } } }, { id: 'r', kind: 'STEP', call: call('b') }] }), ctx());
+  const rows = (blocks.ok ? blocks.payload.slots!.plan[0]!.data : {}) as { blocks: Array<{ id: string; call: { args: string[] } }> };
+  assert.deepEqual([rows.blocks[0]!.id, rows.blocks[0]!.call.args[0], rows.blocks.at(-1)!.call.args[0], rows.blocks.filter((b) => b.call.args[0] === HOST_WIDTH_LINE).length], ['w_width', HOST_WIDTH_LINE, 'b', 1], JSON.stringify(blocks));
 });

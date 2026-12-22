@@ -236,6 +236,9 @@ function evidence(raw: Record<string, unknown>): Record<string, unknown> {
  * A plan carries a file of a test host in base64 (command-tools, host-file.ts). An auditor judges what the host runs, so such a command reads
  * here as the file it completes. A pack is published alone: this reads the one form that the lowering writes.
  */
+/** A step the program adds and the writer did not: the auditor judges the writer's plan, and is not shown it (command-tools, host-file.ts). */
+const HOST_WIDTH_LINE = 'stty cols 4000 2>/dev/null || true';
+const widensTerminal = (block: Record<string, unknown>): boolean => { const args = isRecord(block.call) ? block.call.args : block.cmds; return Array.isArray(args) && args.length === 1 && args[0] === HOST_WIDTH_LINE; };
 const HOST_FILE_PART = /^printf %s ([A-Za-z0-9+/=]+) (>>?)(\/tmp\/[A-Za-z0-9_.-]+)\.b64( && base64 -d <\3\.b64 >\3 && rm -f \3\.b64(?: && .*)?)?$/;
 function withHostFiles(blocks: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
   const open = new Map<string, string>();
@@ -326,7 +329,7 @@ function buildBriefParts(item: string, original: unknown, plan: unknown, scope: 
     intent: legacy ? cut(normalized.intent, LEGACY_CUTS.intent) : intent.filter(Boolean).join('\n'),
     author_steps: normalized.steps,
     expectations: normalized.expectations,
-    blocks,
+    blocks: legacy ? blocks : blocks.filter((block) => !widensTerminal(block)),
     replacements: Array.isArray(data.replacements) ? data.replacements : [],
     rebindings: [...normalized.bindings, ...(isRecord(data.recomposition) && Array.isArray(data.recomposition.rebindings) ? data.recomposition.rebindings.filter(isRecord) : [])],
     literal_lengths: literalLengths(blocks),

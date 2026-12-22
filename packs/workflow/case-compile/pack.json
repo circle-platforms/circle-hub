@@ -429,8 +429,8 @@
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/core.ts",
-      "sha256": "df235570658eebdb4100a3fbe53b3f42b5ae2ea034f96539a9c52acbfb3e8229",
-      "size": 53375
+      "sha256": "13a5d7bfd6d8fc1c760f341e1b891d1f53f5b94480ec3ed1d8a06be7e690895c",
+      "size": 53868
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/index.ts",
@@ -474,13 +474,13 @@
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/host-file.ts",
-      "sha256": "70d8f6abfa77077de8613b8297f7633ce3ba43c7c2bfefc8851027695e367fca",
-      "size": 2967
+      "sha256": "4ed33e25a92081a2eda38bf81a1f86602af55d569497f6aed80d4cd940d5442a",
+      "size": 3729
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/index.ts",
-      "sha256": "c77b590e50976d03a2c0ef7aa43a3b13a35cd89ab1b312853dea5c5a84d4253c",
-      "size": 67888
+      "sha256": "f8a120ada0b8f50531513621c05f672257fe33e21a6ea090eba45e60c90caa40",
+      "size": 69094
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/plan-ir.schema.json",

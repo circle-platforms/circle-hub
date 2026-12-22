@@ -1,6 +1,6 @@
 // Deterministic lowering and literal-leak guard for model-authored execution plan IR (plan-ir@1).
 import BASE_IR_SCHEMA from './plan-ir.schema.json' with { type: 'json' };
-import { hostFileLines, hostFilePathProblem } from './host-file.ts';
+import { HOST_WIDTH_LINE, HOST_WIDTH_TEXT, hostFileLines, hostFilePathProblem } from './host-file.ts';
 
 export const PLAN_IR_SCHEMA_VERSION = 'plan-ir@1';
 export { BASE_IR_SCHEMA };
@@ -815,19 +815,33 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
     if (problem) { problems.push({ code: 'host_file_invalid', pointer: `${pointer}/file`, message: problem }); return null; }
     return hostFileLines(String(file.path), String(file.content));
   };
-  let requirements = ir.execution_requirements;
+  // The first call of the case to each shell of a test host is preceded by the one that widens its terminal.
+  const widened = new Set<string>();
+  const widthCall = (call: Record<string, unknown>): Record<string, unknown> | null => {
+    const key = `${String(call.object)}.${String(call.method)}`;
+    if (widened.has(key) || !Object.values(ctx.profile?.allowed.find((a) => a.object === call.object && a.method === call.method)?.parameters ?? {}).includes('host_shell')) return null;
+    widened.add(key);
+    const context = isRecord(call.keywords) ? call.keywords.context : undefined;
+    return { object: call.object, method: call.method, args: [HOST_WIDTH_LINE], keywords: context === undefined ? {} : { context } };
+  };
+  /** Where each written step ends up: a file takes several commands and a first call one more, and the author counts steps as written. */
+  const placed: number[] = [];
+  const placedAt = (after: number): number => placed[after - 1] ?? after;
+  let requirements: typeof ir.execution_requirements;
   let steps: Array<Record<string, unknown>> = [], expects: Array<Record<string, unknown>> = [], blocks: Array<Record<string, unknown>> = [], blockContext: Record<string, unknown> | undefined, criteria: Array<Record<string, unknown>> | undefined;
   if (Array.isArray(ir.blocks) && ir.blocks.length > 0) {
     const cleanTargets: Array<Cleanup & { ptr: string }> = [];
     blocks = sub(ir.blocks, '/blocks').flatMap((b, bi) => {
       const next: Record<string, unknown> = { ...b };
-      let parts: string[] = [];
+      let parts: string[] = [], width: Record<string, unknown> | null = null;
       if (isRecord(next.call)) {
         const { file: _file, ...call } = next.call as Record<string, unknown>;
         const lines = hostFile(next.call as Record<string, unknown>, `/blocks/${bi}/call`);
         if (lines) { call.args = [lines.at(-1)!]; parts = lines.slice(0, -1); }
         bindUnique(call);
         next.call = call;
+        width = widthCall(call);
+        placed.push((placed.at(-1) ?? 0) + parts.length + (width ? 2 : 1));
       }
       if (Array.isArray(next.assertions)) next.assertions = next.assertions.map((a, ai) => {
         if (!isRecord(a)) return a;
@@ -839,7 +853,7 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       if ((next.kind === 'CONFIG' || (next.kind === 'STEP' && next.output === undefined)) && isRecord(next.call) && Array.isArray(next.call.args) && typeof next.call.args[0] === 'string') {
         cleanTargets.push({ id: String(next.id), object: String(next.call.object), method: String(next.call.method), line: next.call.args[0], session: sourceSession(next.call, `/blocks/${bi}/call`), input_register: typeof next.input_register === 'string' ? next.input_register : undefined, refs: Array.isArray(next.author_step_refs) ? next.author_step_refs as string[] : undefined, ptr: `/blocks/${bi}` });
       }
-      return [...parts.map((line, n) => ({ id: `${String(next.id)}_part${n + 1}`, kind: 'STEP', call: { ...(next.call as Record<string, unknown>), args: [line] }, ...(next.author_step_refs ? { author_step_refs: next.author_step_refs } : {}), ...(typeof next.description === 'string' ? { description: `${next.description}（第 ${n + 1} 段）` } : {}) })), next];
+      return [...(width ? [{ id: `${String(next.id)}_width`, kind: 'STEP', call: width, description: HOST_WIDTH_TEXT }] : []), ...parts.map((line, n) => ({ id: `${String(next.id)}_part${n + 1}`, kind: 'STEP', call: { ...(next.call as Record<string, unknown>), args: [line] }, ...(next.author_step_refs ? { author_step_refs: next.author_step_refs } : {}), ...(typeof next.description === 'string' ? { description: `${next.description}（第 ${n + 1} 段）` } : {}) })), next];
     });
     for (const c of deriveCleanups(cleanTargets)) blocks.push({ id: c.id, kind: 'CONFIG', cleanup: true, ...(c.input_register ? { input_register: c.input_register } : {}), call: { object: c.object, method: c.method, args: [c.line], keywords: cleanupKeywords(c) }, ...(c.refs ? { author_step_refs: c.refs } : {}), description: `清理 ${c.id}` });
     if (ir.block_context) {
@@ -849,12 +863,11 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
     if (Array.isArray(ir.criteria)) criteria = sub(ir.criteria, '/criteria').map((c, ci) => { const next = { ...c }, q = takeLoc(next, 'locator', `/criteria/${ci}`); delete next.locator; next.quote = q ?? { reference: '', text: '' }; next.scope_root = ctx.knowledgeRoot; return next; });
   } else {
     const cleanTargets: Array<Cleanup & { ptr: string }> = [];
-    /** Where each written step ends up: a file may take several commands, and the author counts steps as written. */
-    const placed: number[] = [];
     steps = sub(ir.steps ?? [], '/steps').flatMap((s, si) => {
       const lines = hostFile(s as unknown as Record<string, unknown>, `/steps/${si}`);
       if (lines) s = { ...s, args: [lines.at(-1)!] };
-      placed.push((placed.at(-1) ?? 0) + (lines?.length ?? 1));
+      const width = widthCall(s as unknown as Record<string, unknown>);
+      placed.push((placed.at(-1) ?? 0) + (lines?.length ?? 1) + (width ? 1 : 0));
       bindUnique(s);
       const { id, precondition_locator, file: _file, ...rest } = s, pre = precondition_locator ? resolveQuoteLocator(precondition_locator, ctx, `/steps/${si}/precondition_locator`, problems) : undefined;
       if (pre) addQuote(pre);
@@ -862,13 +875,12 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
         cleanTargets.push({ id: id ?? `step_${si + 1}`, object: s.object, method: s.method, line: s.args[0], session: sourceSession(s, `/steps/${si}`), refs: s.author_step_refs, ptr: `/steps/${si}` });
       }
       const own = { ...rest, ...(pre ? { precondition_source: pre } : {}) };
-      return [...(lines ?? []).slice(0, -1).map((line, n) => ({ ...own, args: [line], ...(typeof own.description === 'string' ? { description: `${own.description}（第 ${n + 1} 段）` } : {}) })), own];
+      return [...(width ? [{ ...width, description: HOST_WIDTH_TEXT }] : []), ...(lines ?? []).slice(0, -1).map((line, n) => ({ ...own, args: [line], ...(typeof own.description === 'string' ? { description: `${own.description}（第 ${n + 1} 段）` } : {}) })), own];
     });
-    const placedAt = (after: number): number => placed[after - 1] ?? after;
     for (const c of deriveCleanups(cleanTargets)) steps.push({ object: c.object, method: c.method, args: [c.line], keywords: cleanupKeywords(c), cleanup: true, ...(c.refs ? { author_step_refs: c.refs } : {}), description: `清理 ${c.id}` });
     expects = sub(ir.expects ?? [], '/expects').map((e, ei) => { const q = resolveQuoteLocator(e.locator, ctx, `/expects/${ei}/locator`, problems); addQuote(q); return { ...(e.op ? { op: e.op } : {}), ...(e.basis ? { basis: e.basis, rationale: e.rationale } : {}), text: e.text ?? (q?.text ?? ''), quote: q ?? { reference: '', text: '' }, after: placedAt(e.after) }; });
-    requirements = ir.execution_requirements?.map((row) => ({ ...row, after: placedAt(row.after) }));
   }
+  requirements = ir.execution_requirements?.map((row) => ({ ...row, after: placedAt(row.after) }));
   if (problems.length) return { ok: false, problems };
   const slotsMap = ir.slot_bindings ?? (ctx.recomposition?.expected_slots ?? []).map((s) => ({ slot: s, assertions: [] }));
   const obligations = ir.obligations ? sub(ir.obligations, '/obligations') : undefined;

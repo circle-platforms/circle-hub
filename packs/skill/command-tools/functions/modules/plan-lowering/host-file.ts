@@ -5,6 +5,15 @@
 
 /** The longest host command a plan has been seen to pass with has 2,580 characters. */
 export const HOST_FILE_LINE_CHARS = 2400;
+/**
+ * What the program sends a test host ahead of the first command a case has for it. The executor takes the first prompt it sees for the end of a
+ * command, and on a terminal of 80 columns bash draws the prompt line once more when a command fills the line to its last column (14 of 17 such
+ * commands lost their reply, and every reading after them on that host was one command late, in the following cases too). On a line this wide no
+ * command wraps or scrolls, and the session shows every command whole. Without a terminal it does nothing.
+ */
+export const HOST_WIDTH_LINE = 'stty cols 4000 2>/dev/null || true';
+export const HOST_WIDTH_TEXT = '程序加的一步：把测试主机的终端设宽，长命令不折行，后面的步骤不会读错位';
+
 const PART_CHARS = 2100, PATH = /^\/tmp\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}$/;
 const PART = /^printf %s ([A-Za-z0-9+/=]+) (>>?)(\/tmp\/[A-Za-z0-9_.-]+)\.b64( && base64 -d <\3\.b64 >\3 && rm -f \3\.b64(?: && .*)?)?$/;
 

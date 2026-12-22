@@ -27,7 +27,8 @@ test('Plan IR lowers an exactly typed runner option to its runner integer withou
   const original = structuredClone(ir);
   const lowered = lowerPlanIrRecord(ir, { run });
   assert.ok(lowered.ok);
-  const steps = lowered.value.slots!.plan[0]!.data.steps as Array<ReturnType<typeof hostCall> & { description: string }>;
+  const [width, ...steps] = lowered.value.slots!.plan[0]!.data.steps as Array<ReturnType<typeof hostCall> & { description: string }>;
+  assert.match(String(width!.args[0]), /^stty cols/, 'the program widens the terminal of the host first');
   assert.deepEqual(steps, [{ ...original.steps[0], keywords: { timeout: 5 } }]);
   assert.deepEqual(ir, original);
   const cell = encodeG(steps[0]!, { keywordNames: ['timeout'] });
