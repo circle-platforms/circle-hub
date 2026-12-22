@@ -330,6 +330,13 @@ async function writerBytes(path: string): Promise<Buffer | null> {
   } finally { await file.close(); }
 }
 
+/** The plan as its writer handed it in, kept outside plan/ (whose other files are removed): the audit writes the converted plan over the draft, and a writer that is given that can only write the whole of it again. */
+const draftFile = (c: CaseState): string => join('cases', c.k, 'source', `${c.plan.index}.json`);
+async function giveBackDraft(c: CaseState): Promise<void> {
+  const file = writerFile(c), now = await readJson(file).catch(() => null), draft = await readJson(draftFile(c)).catch(() => null);
+  if (isPlanIr(draft) && now !== null && !isPlanIr(now)) await copyFile(draftFile(c), file);
+}
+
 async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gates, 'run'> & Partial<Gates>, note?: string): Promise<Action> {
   const file = writerFile(c);
   await pruneStrayPlanFiles(join('cases', c.k, 'plan'), `${c.plan.index}.json`);
@@ -345,6 +352,7 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   const task = join('tasks', 'write', prior.length ? `${c.k}-r${prior.length + 1}-${attempt}.md` : `${c.k}-${attempt}.md`);
   const brief = await gates.run('case-compile', 'task-brief.ts', ['--role', 'write', '--case', c.autoid, '--brief', join(state.plan_dir, 'briefs', `${runIndex(c)}.md`), '--out', join('cases', c.k, 'plan', `${c.plan.index}.json`), '--task-file', task, '--run', state.plan_dir, ...history, ...(note ? ['--note', note] : [])]);
   if (brief.code !== 0) throw new Error(`生成编写任务失败（${c.autoid}）：${words(brief)}`);
+  await giveBackDraft(c);
   const found = await writerBytes(file);
   c.draft_sha256 = found ? digestOf(found) : '';
   c.stage = 'writing'; c.attempts.write = attempt; delete c.carry; delete c.pending; delete c.judge_gate; c.audits = 0;
@@ -352,7 +360,7 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   return c.action;
 }
 const READS_PER_COMPILE = 40, READ_WAIT_MS = 180_000, READ_MISSES_END = 3;
-async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'> & Partial<Gates>): Promise<string | undefined> {
+async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'> & Partial<Gates>, own?: string): Promise<string | undefined> {
   const reads = state.host_reads, hostReads = join(workRoot(state), HOST_READS_DIRECTORY);
   const now = Date.now();
   const have: Array<{ host: string; file: string; lines: number }> = [];
@@ -390,10 +398,10 @@ async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'>
     seenFiles.add(file);
     have.push({ host: name.replace(/^env-/, '').replace(/\.txt$/, ''), file, lines: Math.max(0, text.replace(/\r?\n$/, '').split(/\r?\n/).length - 2) });
   }
-  return hostReadNote(have, coming);
+  return hostReadNote(have, coming, own);
 }
 async function deviceReadReference(state: PipelineState, c: CaseState, gates: Pick<Gates, 'run'> & Partial<Gates>): Promise<string | undefined> {
-  const hostNote = await hostReadReference(state, gates).catch(() => undefined);
+  const hostNote = await hostReadReference(state, gates, c.k).catch(() => undefined);
   const reads = state.device_reads;
   let deviceNote: string | undefined;
   if (reads) {
@@ -949,6 +957,7 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   // Decision 227: a plan its writer declared skipped is not handed to the merge, where it refused the merge of every case. The case stops with
   // the writer's reason and is left out of the next plan run; the other cases go on.
   const declared = await readJson(plan).catch(() => null);
+  if (isPlanIr(declared)) { await mkdir(dirname(draftFile(c)), { recursive: true }); await copyFile(plan, draftFile(c)); }
   if (isRecord(declared) && declared.handling === 'skipped') { stop(c, `编写模型声明跳过：${String(declared.reason ?? '')}`); return null; }
   // Decision 218: a failure the kept analysis attributes to the device is confirmed on the device, so the command it refused may be sent again;
   // any other cause leaves the refused command for the writer to change.
@@ -1711,7 +1720,8 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   for (const c of state.cases) {
     if (c.record_accepted === undefined && recordAccepted(c)) c.record_accepted = true;
     if (c.stage === 'stopped' || c.stage === 'excluded') {
-      // The earlier pack's verdict is reopened under a new pack (decision 261).
+      // The earlier pack's verdict is reopened under a new pack (decision 261), so the words of its checks are not said to the next writer: the rule they name may not be there any more.
+      if (c.stopped !== undefined) delete c.carry;
       delete c.stopped; delete c.stop_kind; delete c.excluded; delete c.decision;
       c.stage = existsSync(ready(c)) ? 'ready' : c.record_accepted ? 'accepted' : 'queued';
       c.attempts = { recompose: c.record_accepted ? c.attempts.recompose : 0, write: 0 };

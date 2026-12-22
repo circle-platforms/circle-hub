@@ -887,6 +887,27 @@ test('a case that used its last round leaves alone: a case that failed beside it
   assert.match((await rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run))).message, /^这一轮测试执行 2 条全部通过（另有 1 条不放进自动化用例 Excel），没有要返工的$/);
 });
 
+test('a writer called again gets its own draft back, not the converted plan the audit wrote over it', async () => {
+  const draft = (text: string) => JSON.stringify({ schema: 'plan-ir@1', item: 'doc:01', text });
+  const converted = '{"item":"doc:01","converted":true}', plan = join('cases', '01', 'plan', '01.json');
+  const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }], { judge: 'model', more: (tool, args) => {
+    if (tool === 'fidelity-brief.ts') writeFileSync(join(args[args.indexOf('--out') + 1]!, '01.brief.json'), '{}');
+    return undefined;
+  } });
+  await rework(state, { ...OPENED, judge: 'model' }, 'returns-1', undefined, gates(t.run));
+  await writeFile(plan, draft('round 2'));
+  await next(state, '编写 01', gates(t.run));
+  assert.equal(state.cases[1]!.stage, 'auditing');
+  assert.equal(readFileSync(join('cases', '01', 'source', '01.json'), 'utf8'), draft('round 2'));
+  // The audit passed and its result was written over the draft; the device then refuses the plan.
+  await writeFile(plan, converted); await writeFile(join('cases', '01', 'ready', '01.json'), converted);
+  Object.assign(state.cases[1]!, { stage: 'ready' });
+  await returned('returns-2', state.cases.map((row, n) => ({ item: row.autoid, verdict: n === 1 ? 'fail' : 'pass' })));
+  await rework(state, { ...OPENED, judge: 'model', plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run));
+  assert.equal(readFileSync(plan, 'utf8'), draft('round 2'), 'the writer edits what it wrote');
+  assert.ok(readFileSync(join(state.cases[1]!.prior!.at(-1)!.plans, '01.json'), 'utf8').includes('converted'), 'what ran on the device stays the plan of the round');
+});
+
 test('a run in which the runner sent the device nothing of a case takes none of its device rounds: the plan goes back to its writer with the reason, and after three such runs the case leaves', async () => {
   const said = 'row=34 object=Seg0_tmp method=cmd_config not_sent (unapproved_command): row 34 Seg0_tmp.cmd_config context=segment.config';
   const unsent = (item: string) => ({ item, verdict: 'inconc', log: null, sessions: { 'diag-34.txt': 'job1/diag-34.txt' } });
@@ -2311,6 +2332,18 @@ test('rework after renew takes the first free rework directory when rework-<roun
   assert.deepEqual([step.round, step.reworked, step.carried], [2, ['01'], ['00', '02']]);
   assert.deepEqual([state.plan_dir, state.open], [join('rework-3', 'plan-run'), join('rework-3', 'open-compile.json')]);
   assert.equal(readFileSync(join('rework-2', 'marker.txt'), 'utf8'), 'pre-renew', 'existing pre-renew rework directory is left untouched');
+});
+
+test('a case taken in again under a new pack is not told what a check of the old pack said; what the device said of a round goes with it', async () => {
+  const { state, t } = await afterDevice((ids) => ids.map((item) => ({ item, verdict: 'pass' })));
+  await rm(join('cases', '01', 'ready'), { recursive: true }); await rm(join('cases', '02', 'ready'), { recursive: true });
+  Object.assign(state.cases[1]!, { stage: 'excluded', excluded: '计划自检没有通过', stopped: '计划自检没有通过', carry: 'Local plan check failed: a rule of the old pack' });
+  Object.assign(state.cases[2]!, { stage: 'accepted', carry: 'Device test execution round 1 did not pass (verdict: fail)' });
+  await renew(state, OPENED, {}, gates(t.run));
+  const notes = t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts').map(({ args }) => [args[args.indexOf('--case') + 1], args.includes('--note') ? args[args.indexOf('--note') + 1]! : '']);
+  assert.deepEqual(notes.map(([autoid]) => autoid), [state.cases[1]!.autoid, state.cases[2]!.autoid]);
+  assert.doesNotMatch(notes[0]![1]!, /old pack/);
+  assert.match(notes[1]![1]!, /Device test execution round 1 did not pass/);
 });
 
 test('renew sends a carried plan with fidelity stripped through re-gating instead of straight to ready', async () => {
