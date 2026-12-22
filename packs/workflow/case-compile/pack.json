@@ -369,8 +369,8 @@
     },
     {
       "path": "functions/failure-packet.ts",
-      "sha256": "98ac527be80b6d2c3c1d4e9a23aa4b1bfbfc31520f9d9d7804fc1f2f1d55e853",
-      "size": 21964
+      "sha256": "1e00d71f99c565a49842fa19d544aa4ffbea448490eefb3a17c718f33216f9f0",
+      "size": 22277
     },
     {
       "path": "functions/fetch-run.ts",

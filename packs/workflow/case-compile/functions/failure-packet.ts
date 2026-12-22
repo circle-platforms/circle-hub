@@ -7,6 +7,7 @@
 // Nothing here is cut to a size of its own choosing. The runner log and the device sessions of a case are given whole (in the 312 logs of
 // the compile this was built on the longest has 382 lines, and a case's sessions together stay under 11,000 characters), and every command
 // the plan sends gets its entry (24 at most there, 15,000 characters together): an analysis that was given part of a file read the rest anyway.
+import { misreadChecks } from './host-reply.ts';
 import { createHash } from 'node:crypto';
 
 export const FAILURE_PACKET_SCHEMA = 'failure-packet@1';
@@ -96,6 +97,8 @@ export function failedChecksOfLog(logText: string): { checks: LoggedCheck[]; dec
     const have = byNumber.get(Number(f[1]));
     if (have) have.lines.push(at + 1); else byNumber.set(Number(f[1]), { n: Number(f[1]), lines: [at + 1], step, described, command, marker: text.trim(), expected: f[2]!.replace(/^fail to find\s*:?\s*/i, '').replace(/\s+in\s*:?\s*$/i, '').trim(), check: /^fail to find/i.test(f[2]!) ? 'expected_text_missing' : 'other', ...((late) => (late === undefined ? {} : { late }))(host === null ? undefined : lateReply(lines, at, sentTo.get(host)!)) });
   });
+  // Two readings of the same question: the echo of a whole command, and what dig says of itself. Either is enough.
+  for (const { n, command: other } of misreadChecks(logText)) { const row = byNumber.get(n); if (row && row.late === undefined) row.late = other; }
   return { checks: [...byNumber.values()].sort((a, b) => a.n - b.n), declared };
 }
 
