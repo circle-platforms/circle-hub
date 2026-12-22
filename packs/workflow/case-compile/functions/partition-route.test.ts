@@ -299,7 +299,7 @@ test('legacy route rejects undeclared methods, cross-device use, engineering, co
   assert.equal(legacyCall(contract, closedProfile, selected), undefined);
 });
 
-test('a global device call on that device is allowed only by the existing catalog global-only read rule', () => {
+test('a call in the global session of the device of a partition case is allowed only for a command the product declares read-only', () => {
   const { contract, profile } = fixture(), steps = [selected, global];
   const opts = { contract, profile };
   assert.deepEqual(requiredContext(undefined, recomposition(), [], steps, opts), route);
@@ -310,6 +310,8 @@ test('a global device call on that device is allowed only by the existing catalo
   const partition = run(selected), read = run(global);
   assert.ok(partition.problems.some(problem => problem.pointer === '/steps/0/args/0' && problem.verdict === 'fail'));
   assert.deepEqual([...read.globalOnlyStepIndexes], [0]);
+  const undeclared = { ...COMMAND_CATALOG, policy: { ...policy, global_only_prefixes: [] } };
+  assert.deepEqual([...run(global, undeclared).globalOnlyStepIndexes], [0], 'a read the product does not reserve to the global session');
   assert.equal(read.problems.length, 0);
   const notReadOnly = run(global, { ...COMMAND_CATALOG, policy: { ...policy, read_only: [] } });
   assert.equal(notReadOnly.globalOnlyStepIndexes.size, 0);

@@ -185,6 +185,9 @@ test('verifyCommands and lookupCommandQa validate grammar, value_domains, read_o
   assert.notEqual(typeof altTree, 'string');
   const altSource: LookupSource = { tree: altTree as LookupSource['tree'], run: { run: fixture.run, root: fixture.root, command_policy: { schema: 'command-policy@1', read_only: [], inverse_rules: [], inverse_alternatives: [['enable', 'disable']] } } };
   const [altRes] = verifyCommands(altSource, ['feature enable']);
+  assert.equal(altRes!.global_only, undefined);
+  const [reserved] = verifyCommands({ ...altSource, run: { ...altSource.run, command_policy: { schema: 'command-policy@1', read_only: [], inverse_rules: [], global_only_prefixes: ['/commands/feature'] } } }, ['feature enable']);
+  assert.equal(reserved!.global_only, true); assert.match(formatVerifyReport([reserved!]), /OK: feature enable\n.*\n  scope: runs in the global session only/);
   assert.equal(altRes!.undo.kind, 'alternative'); assert.equal(altRes!.undo.candidates[0]!.line, 'feature disable'); assert.equal(altRes!.undo.candidates[0]!.in_tree, true);
 
   const results = verifyCommands(withDomain, ['orbit beacon add "b1" fast 3', 'orbit link on', 'show orbit beacon', 'orbit probe run "p1"', 'orbit beacon add "bad!" fast', 'orbit becon add', 'orbit probe wait 5']);

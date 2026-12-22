@@ -34,17 +34,18 @@ export function planCommandLines(plan: unknown): string[] {
 
 export interface SiblingPlan { path: string; lines: readonly string[]; devicePassed: boolean }
 
+/** Only a plan that passed on the device is a model for another: one unproved plan spread its mistake to 13 cases of a round, and 4 of the next. */
 export function chooseSiblings(needed: ReadonlySet<string>, siblings: readonly SiblingPlan[], limit = 2): Array<{ path: string; shared: number; devicePassed: boolean }> {
   const ranked = siblings.map((sibling) => {
     const shapes = new Set(sibling.lines.flatMap(shapesOf));
     return { path: sibling.path, shared: [...needed].filter((shape) => shapes.has(shape)).length, devicePassed: sibling.devicePassed };
-  }).filter((row) => row.shared >= 2);
-  ranked.sort((a, b) => Number(b.devicePassed) - Number(a.devicePassed) || b.shared - a.shared || (a.path < b.path ? -1 : 1));
+  }).filter((row) => row.shared >= 2 && row.devicePassed);
+  ranked.sort((a, b) => b.shared - a.shared || (a.path < b.path ? -1 : 1));
   return ranked.slice(0, limit);
 }
 
 export function siblingNote(chosen: ReadonlyArray<{ path: string; shared: number; devicePassed: boolean }>): string | undefined {
   if (chosen.length === 0) return undefined;
-  const listed = chosen.map((row) => `${row.path} (${row.shared} shared command shapes${row.devicePassed ? ', passed on the device' : ''})`).join(', ');
-  return `For reference: plans in this compile that already passed every gate and use the same commands as this case: ${listed}. Each plan carries its own full configuration. The device is cleared before each case starts`;
+  const listed = chosen.map((row) => `${row.path} (${row.shared} shared command shapes)`).join(', ');
+  return `For reference: plans in this compile that passed on the device and use the same commands as this case: ${listed}. Each plan carries its own full configuration. The device is cleared before each case starts`;
 }

@@ -215,3 +215,12 @@ test('the rendered state keeps a declared binding and the author step a command 
   assert.match(otherState, /author_step_refs: a2/);
   assert.match(noneState, /author_step_refs: a1/);
 });
+
+test('the auditor is told of every assertion the block whose output it reads; the program lists it and judges nothing', () => {
+  const flat = fidelityBrief('r-1', RECORD, { steps: [{ object: 'dut0', method: 'cmd', args: ['interface eth0'], keywords: {} }, { object: 'dut0', method: 'cmd', args: ['show interface eth0'], keywords: {} }], expects: [{ text: 'UP', after: 2 }, { text: 'eth0', after: 1 }] })!;
+  assert.deepEqual(flat.mechanical.assertion_reads, [{ text: 'UP', reads: 2, command: 'show interface eth0' }, { text: 'eth0', reads: 1, command: 'interface eth0' }]);
+  const call = (...args: string[]) => ({ object: 'dut0', method: 'cmd', args, keywords: {} });
+  const blocks = fidelityBrief('r-1', RECORD, { blocks: [{ id: 'b1', kind: 'OBSERVE_ASSERT', call: call('show interface eth0'), output: 'o1', assertions: [{ id: 'x', output: 'o1', op: 'found', literal: 'UP', expectation: 'e1' }] }, { id: 'b2', kind: 'OBSERVE_ASSERT', call: call('show version'), output: 'o2', assertions: [{ id: 'y', output: 'o9', op: 'found', literal: 'z', expectation: 'e1' }] }] })!;
+  assert.deepEqual(blocks.mechanical.assertion_reads, [{ text: 'UP', reads: 1, command: 'show interface eth0', expectation: 'e1' }, { text: 'z', reads: null, command: '', expectation: 'e1' }]);
+  assert.ok(isFidelityBrief(blocks));
+});

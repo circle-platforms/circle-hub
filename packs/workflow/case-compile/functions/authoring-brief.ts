@@ -668,7 +668,7 @@ function serviceLines(services: BedFacts['services']) {
   const hasAuth = services.some((row) => row.authentication);
   return [
     hasAuth
-      ? 'Services and files registered in the inventory (availability is checked by the precheck; for a service with authentication=true the executor injects managed credentials when the target matches the exact address and port of that service and the command carries no :password, and an explicitly written user:password is sent as written)'
+      ? 'Services and files registered in the inventory (availability is checked by the precheck; for a service with authentication=true the executor injects managed credentials when the target matches the exact address and port of that service and the command carries no :password, and an explicitly written user:password is sent as written. Write the account the author names. Where this list registers another account for that service and the account itself is not what the case tests, use the registered one, as you do with an address, and say so in the description of the step)'
       : 'Services and files registered in the inventory (availability is checked by the precheck)',
     ...services.map((row) => JSON.stringify(row)),
   ];

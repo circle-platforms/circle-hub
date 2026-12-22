@@ -260,7 +260,7 @@ test('a device read that cannot start never stops the dispatch', async () => {
   assert.equal(w.noteOf(), null, 'nothing is said of reads that could not be started');
 });
 
-test('a case is told of the ready plans that use the commands its brief cites, the ones that passed on the device first', async () => {
+test('a case is told of the plans that passed on the device and use the commands its brief cites', async () => {
   await world(4);
   await writeReadBrief();
   const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
@@ -271,7 +271,7 @@ test('a case is told of the ready plans that use the commands its brief cites, t
   }
   const note = (await siblingReference(state, state.cases[0]!))!;
   const [one, two, three] = ['01', '02', '03'].map((k) => note.indexOf(join('cases', k, 'plan', `${k}.json`)));
-  assert.ok(two >= 0 && two < one, 'both plans that share two commands are named, the one that passed on the device first');
+  assert.ok(two! >= 0 && one === -1, 'of two plans that share two commands, only the one that passed on the device is named');
   assert.equal(three, -1, 'a plan that shares no command is not named');
 });
 

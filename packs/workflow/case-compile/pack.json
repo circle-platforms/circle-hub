@@ -174,8 +174,8 @@
     },
     {
       "path": "functions/authoring-brief.ts",
-      "sha256": "d3efd0f3059c5710814c31e897d2ce345a7fb98652706a6ff98012fb33540135",
-      "size": 105562
+      "sha256": "3a868e3f29e309c33d22d6727f8d38443cfb830f436518976ac43fa3d306be90",
+      "size": 105802
     },
     {
       "path": "functions/batch-runs.ts",
@@ -424,8 +424,8 @@
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/core.ts",
-      "sha256": "e50969991f31d406373ec088b53ab4861e013b5af80f07e91d186fd4d4816b74",
-      "size": 50747
+      "sha256": "df235570658eebdb4100a3fbe53b3f42b5ae2ea034f96539a9c52acbfb3e8229",
+      "size": 53375
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/index.ts",
@@ -444,8 +444,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/catalog-selection.ts",
-      "sha256": "36404dfbd5a989076de82d4faa1d8c02627a2ec0f0014a273a946edad1544e41",
-      "size": 7277
+      "sha256": "33ce72c7d1e48757de98b66cf1e0887ebd65ec27aa546da195c6b551d08cad7f",
+      "size": 7284
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/command-policy.ts",
@@ -624,8 +624,8 @@
     },
     {
       "path": "functions/partition-route.ts",
-      "sha256": "a6d6aa12596e3d88350fb77424df0825e128a902a97bbd265349c6620cb6a071",
-      "size": 10655
+      "sha256": "a69dbb098c3c0c10d87a4409f42d1d8a0573bc901c4a104aa5101e7d8b50aa4d",
+      "size": 10665
     },
     {
       "path": "functions/plan-advice.ts",
@@ -639,8 +639,8 @@
     },
     {
       "path": "functions/plan-commands.ts",
-      "sha256": "5f0fbb15e0d362598619946076453906d3f08a17b619efe705843b833f08396e",
-      "size": 24529
+      "sha256": "cf685e2af717c5414582a5fd4c70c451fa739f7445aadfd3e23779b8b914b530",
+      "size": 24741
     },
     {
       "path": "functions/plan-ir.ts",
@@ -789,8 +789,8 @@
     },
     {
       "path": "functions/sibling-reference.ts",
-      "sha256": "a869f13d29833e9c71fb321ebe004cba5288b35a79f7ac436d3dd2ab3b5c37a5",
-      "size": 3208
+      "sha256": "bc14216df178d5a4640546b6e90bef4759067dd88e638c0fb8cfa922518fe6b6",
+      "size": 3270
     },
     {
       "path": "functions/slot-record.ts",

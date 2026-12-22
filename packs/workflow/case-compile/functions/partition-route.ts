@@ -156,7 +156,7 @@ export function legacyPartitionGaps(contract: RuntimeContract | undefined, profi
     gaps.push({
       document: 'profile', pointer: '/steps/' + index + '/method', verdict: 'fail',
       requested: { object: step.object, method: step.method }, allowed_calls: allowed, allowed_seats: [device],
-      message: `Received ${step.object}.${step.method}. The registered methods for ${readException ? 'this global-only read' : 'the unnamed partition'} on selected device ${device} are ${listed(allowed.map(call => `${call.object}.${call.method}`))}.`,
+      message: `Received ${step.object}.${step.method}. The registered methods for ${readException ? 'this read in the global session' : 'the unnamed partition'} on selected device ${device} are ${listed(allowed.map(call => `${call.object}.${call.method}`))}.`,
     });
   }
   return gaps;
