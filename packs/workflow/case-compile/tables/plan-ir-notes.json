@@ -34,7 +34,7 @@
     "steps[].precondition_locator": "Source locator when this step adds a prerequisite (lowers to precondition_source; see plan-fields.md)",
     "expects": "Linear expectation list paired with steps; ignored when blocks is present",
     "expects[].op": "Defaults to substring contains when omitted; not_found checks absence; equals checks exact whole-output equality",
-    "expects[].after": "1-based index of the output-producing command to check after (wait commands don't count)",
+    "expects[].after": "1-based position in steps, counting waits. The target must be the command that produced the output",
     "expects[].text": "Text to match in device output; defaults to the verbatim slice resolved from locator when omitted",
     "blocks": "Block-mode plan; when present, lowering uses blocks. Look up required/optional fields per kind with contract-lookup.ts --block <kind> (that shows the lowered shape; in plan-ir@1 three things differ: use locator instead of quote, use ${addr:<key>} for addresses, and omit cleanup unless cleanup_mode is manual)",
     "blocks[].locator": "Quote locator for this block (lowers to quote)",

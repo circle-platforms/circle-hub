@@ -74,6 +74,19 @@ test('core xlsx@1 parses generator output; rows use textual autoid, numeric C an
   assert.equal(rows[8].cells.find((c) => c.reference === 'F9')?.text, 'literal'); assert.ok(rows.slice(1).every((r) => !r.hidden));
   assert.equal(model.definedNames.find((v) => v.name === 'FixtureRange')?.reference, "'FixtureSheet'!$A$6:$I$6"); assert.ok(rows[0].cells.some((c) => c.text === GENERATOR));
 });
+test('flat expectation positions count waits but only an output step can carry the assertion', () => {
+  const input = generationFixture();
+  const [configure, observe, pause] = input.slots.steps;
+  input.slots.steps = [configure, pause, observe];
+  input.slots.expects[0].after = 3;
+  const parsed = recognize(createDefaultRegistry(), generateWorkbook(input), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')!;
+  const rows = readWorkbookModel(parsed.document.model)!.sheets[0].rows;
+  const methods = rows.slice(7, 11).map(row => row.cells.find(cell => cell.reference.startsWith('F'))?.text);
+  assert.deepEqual(methods, [configure.method, pause.method, observe.method, 'literal']);
+  assert.equal(rows[10].cells.find(cell => cell.reference === 'G11')?.text, input.slots.expects[0].text);
+  input.slots.expects[0].after = 2;
+  assert.throws(() => generateWorkbook(input), (e: unknown) => e instanceof GenerationError && e.pointer.endsWith('/expects/0/after'));
+});
 test('multiple expectations follow the same command before the next step', () => {
   const input = generationFixture(); input.slots.expects.push({ ...input.slots.expects[0], text: '设置成功' });
   const parsed = recognize(createDefaultRegistry(), generateWorkbook(input), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')!;
