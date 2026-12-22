@@ -84,6 +84,8 @@ export interface CaseState {
   ready_sha256?: string;
   /** The digest of the plan file as the writer now at work found it; empty when there was none. */
   draft_sha256?: string;
+  /** The digest of the plan file that holds what ran on the device last, as it was given back for the rework; absent where the file is a later draft. */
+  ran_sha256?: string;
   audits?: number;
   /** The blind audit of the case is due and no subagent has been given it yet (stage 'auditing'): fill gives it a place after the cases that wait for a recomposition or for a writer. */
   audit_waits?: boolean;
@@ -341,6 +343,12 @@ const draftFile = (c: CaseState): string => join('cases', c.k, 'source', `${c.pl
 async function giveBackDraft(c: CaseState): Promise<void> {
   const file = writerFile(c), now = await readJson(file).catch(() => null), draft = await readJson(draftFile(c)).catch(() => null);
   if (isPlanIr(draft) && now !== null && !isPlanIr(now)) await copyFile(draftFile(c), file);
+}
+/** The case goes back to its writer after a device run: the plan file is what ran, and the writer has to leave another. */
+async function giveBackRun(c: CaseState): Promise<void> {
+  await giveBackDraft(c);
+  const bytes = await writerBytes(writerFile(c));
+  if (bytes) c.ran_sha256 = digestOf(bytes); else delete c.ran_sha256;
 }
 
 async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gates, 'run'> & Partial<Gates>, note?: string): Promise<Action> {
@@ -1246,7 +1254,7 @@ async function writerLeft(c: CaseState, notReturned?: string): Promise<'plan' | 
     return 'plan';
   }
   const last = c.prior?.at(-1);
-  if (!asFound || !bytes || !last || last.attribution === 'target_side' || last.attribution === 'transient' || last.misread) return 'plan';
+  if (!bytes || digestOf(bytes) !== c.ran_sha256 || !last || last.attribution === 'target_side' || last.attribution === 'transient' || last.misread) return 'plan';
   stop(c, `编写模型没有写出新的计划，计划文件和上一轮测试执行用的相同，没有再次上机`);
   return 'nothing';
 }
@@ -1671,6 +1679,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     const cause = isRecord(kept) && isRecord(kept.cases) && isRecord(kept.cases[c.autoid]) ? (kept.cases[c.autoid] as Record<string, unknown>).attribution : undefined;
     (c.prior ??= []).push({ plans: priorPlans, returns: ran.get(c.autoid)!.dir, ...(notes ? { notes } : {}), ...(isAttribution(cause) ? { attribution: cause } : {}), ...(misread.has(c) ? { misread: true as const } : {}) });
     c.stage = 'accepted'; c.attempts.write = 0; delete c.ready_sha256; delete c.pending; delete c.unsettled_rounds;
+    await giveBackRun(c);
     const facts = noticed.get(c) ?? [], hints = notes ? await readJson(join(dirname(notes), 'analysis', `${c.plan.index}.hints.json`)).catch(() => null) : null;
     const left = isRecord(hints) && Array.isArray(hints.left_out) ? hints.left_out.filter((line): line is string => typeof line === 'string') : [];
     const unsent = neverSent(rows.get(c.autoid)!) ? await diagnosesOf(ran.get(c.autoid)!) : '';
@@ -1730,14 +1739,14 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
 }
 
 /** The device run in which a case that used its rounds failed for the last time: its returns, the plan run its plan was judged in, and the notes of its analysis. Null when no round kept one. */
-async function lastFailedRun(state: PipelineState, c: CaseState): Promise<{ dir: string; planRun: string; notes?: string; attribution?: string } | null> {
+async function lastFailedRun(state: PipelineState, c: CaseState): Promise<{ dir: string; planRun: string; row: Record<string, unknown>; notes?: string; attribution?: string } | null> {
   const runs = [...(state.plan_history ?? []), { run: state.plan_run, dir: state.plan_dir }].reverse();
   for (const { run, dir } of runs) {
     const round = roundDirectory(dir), returns = await latestReturns(round), found = returns === null ? undefined : (await rowsOfRound(returns.dir))?.get(c.autoid);
-    if (!found || found.row.verdict === 'pass' || unjudged(found.row)) continue;
+    if (!found || found.row.verdict === 'pass' || (unjudged(found.row) && !neverSent(found.row))) continue;
     const mergeRun = typeof found.index.run === 'string' ? found.index.run : null, notes = join(round, 'notes');
     const kept = await readJson(join(notes, `${c.plan.index}.json`)).catch(() => null), note = isRecord(kept) && isRecord(kept.cases) ? kept.cases[c.autoid] : undefined;
-    return { dir: found.dir, planRun: (mergeRun === null ? null : await judgedPlanRun(dirname(found.dir), run, mergeRun)) ?? run, ...(isRecord(note) ? { notes, ...(isAttribution(note.attribution) ? { attribution: note.attribution } : {}) } : {}) };
+    return { dir: found.dir, row: found.row, planRun: (mergeRun === null ? null : await judgedPlanRun(dirname(found.dir), run, mergeRun)) ?? run, ...(isRecord(note) ? { notes, ...(isAttribution(note.attribution) ? { attribution: note.attribution } : {}) } : {}) };
   }
   return null;
 }
@@ -1747,7 +1756,8 @@ async function lastFailedRun(state: PipelineState, c: CaseState): Promise<{ dir:
  * judges it again. A plan run is opened anew on the recomposition the compile has, by the tools and the checks of the pack as it is now;
  * every plan that was ready is carried into it from the plan run it was written in, as it is, and is judged at the merge like any other.
  * A case the flow had stopped or left out under the pack before is taken in again: with its ready plan where it has one, else to be
- * written (a fix of the pack reaches it). A case that used its rounds is written again too, with its last plan, device returns and analysis:
+ * written (a fix of the pack reaches it). The ready file of a case that stopped in a rework is the plan the device failed, so that case is
+ * written, from the draft it stopped with. A case that used its rounds is written again too, with its last plan, device returns and analysis:
  * the same plan would fail the same way and cost a round. A case a writer was at work on is written again. Nothing is set aside and nothing is deleted.
  */
 export async function renew(state: PipelineState, open: Record<string, unknown>, launch: { booking?: string; bookingAcquired?: boolean }, g: Gates): Promise<Step> {
@@ -1758,11 +1768,14 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     if (c.record_accepted === undefined && recordAccepted(c)) c.record_accepted = true;
     const failed = c.stage === 'excluded' && c.gave_up !== undefined && c.record_accepted && existsSync(ready(c)) ? await lastFailedRun(state, c) : null;
     if (failed) again.set(c, failed);
+    const stale = c.stopped !== undefined && c.ready_sha256 === undefined && (c.prior?.length ?? 0) > 0;
+    // Its writer left nothing new: the file is still what ran.
+    if (stale && existsSync(ready(c)) && await sha256File(ready(c)) === await sha256File(writerFile(c)).catch(() => null)) await giveBackRun(c);
     if (c.stage === 'stopped' || c.stage === 'excluded') {
       // The earlier pack's verdict is reopened under a new pack (decision 261), so the words of its checks are not said to the next writer: the rule they name may not be there any more.
       if (c.stopped !== undefined) delete c.carry;
       delete c.stopped; delete c.stop_kind; delete c.excluded; delete c.decision;
-      c.stage = existsSync(ready(c)) && !again.has(c) ? 'ready' : c.record_accepted ? 'accepted' : 'queued';
+      c.stage = existsSync(ready(c)) && !again.has(c) && !stale ? 'ready' : c.record_accepted ? 'accepted' : 'queued';
       c.attempts = { recompose: c.record_accepted ? c.attempts.recompose : 0, write: 0 };
       back.push(c);
     } else if (c.stage === 'writing' || c.stage === 'auditing') { c.stage = 'accepted'; c.attempts.write = 0; }
@@ -1809,8 +1822,11 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   }
   await switchRun(state, opened.target, opened.planDir, opened.openFile);
   for (const [c, failed] of again) {
-    (c.prior ??= []).push({ plans: join(base, 'prior-plans'), returns: failed.dir, ...(failed.notes ? { notes: failed.notes } : {}), ...(failed.attribution && isAttribution(failed.attribution) ? { attribution: failed.attribution } : {}) });
-    c.carry = 'This case used its device rounds under an earlier version of the pack without passing, and is written again with new rounds. See the task file for its last plan, device returns and failure analysis; the checks and the writing rules have changed since, so read them before keeping anything of that plan';
+    const others = await repliesOfOthers(failed);
+    (c.prior ??= []).push({ plans: join(base, 'prior-plans'), returns: failed.dir, ...(failed.notes ? { notes: failed.notes } : {}), ...(failed.attribution && isAttribution(failed.attribution) ? { attribution: failed.attribution } : {}), ...(others.length ? { misread: true as const } : {}) });
+    await giveBackRun(c);
+    const unsent = neverSent(failed.row) ? await diagnosesOf(failed) : '';
+    c.carry = others.length ? `The checks of the last run were given the replies of other host commands (${others.slice(0, 3).join('; ').slice(0, 300)}), so that run says nothing of this plan. The plan may be handed in as it is` : unsent ? `The runner sent the device nothing of the last plan. Its reason: ${unsent}` : 'This case used its device rounds under an earlier version of the pack without passing, and is written again with new rounds. See the task file for its last plan, device returns and failure analysis; the checks and the writing rules have changed since, so read them before keeping anything of that plan';
   }
   state.renewed = state.plan_history!.length;
   // the lines read from the devices for the writers are read under the booking the compile is on now
