@@ -47,10 +47,18 @@ export interface FailurePacketInput {
 }
 
 export const sha256Text = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
-const linesOf = (text: string): string[] => text.split('\n');
+// A line ends where the client's file reader ends it: at CRLF, LF or a lone CR. A terminal that redraws its prompt writes lone CRs, and an
+// analysis counts lines both in the task file and in the device file itself, so one count has to hold for the two.
+const LINE_END = /\r\n|\n|\r/g;
+const linesOf = (text: string): string[] => text.split(LINE_END);
+/** Lines from to to (1-based) as they stand in the text, with the line ends between them: a quote is compared with the device output by its bytes. */
+function linesAsWritten(text: string, from: number, to: number): string {
+  const ends = [...text.matchAll(LINE_END)];
+  return text.slice(from === 1 ? 0 : ends[from - 2]!.index + ends[from - 2]![0].length, ends[to - 1]?.index ?? text.length);
+}
 const whole = (id: string, file: PacketFile): PacketExcerpt => ({ id, kind: 'verbatim', source: { file: file.file, sha256: sha256Text(file.text), lines: linesOf(file.text).length }, from_line: 1, to_line: linesOf(file.text).length, text: file.text });
 
-const FAIL_LINE = /#{2,}\s*Fail Num\s*(\d+)\s*:\s*(.*)$/, STEP_LINE = /#{3,}\s*step\s*(\d+)/i, DECLARED_LINE = /The failed check point num:\s*(\d+)/, COMMAND_LINE = /executes command\s*[:：]?\s*(.+?)\s*$/i;
+const FAIL_LINE = /#{2,}\s*Fail Num\s*(\d+)\s*:\s*(.*)$/, STEP_LINE = /#{3,}\s*step\s*(\d+)/i, DECLARED_LINE = /The failed check point num:\s*(\d+)/, COMMAND_LINE = /(?:executes command|sends command in \w+)\s*[:：]?\s*(.+?)\s*$/i;
 /** The failed checks a runner log marks, one per "Fail Num <n>". The runner writes each where it happened and again in its closing list: every line is kept. */
 export function failedChecksOfLog(logText: string): { checks: Array<{ n: number; lines: number[]; step: number | null; command: string | null; marker: string; check: 'expected_text_missing' | 'other' }>; declared: number | null } {
   const byNumber = new Map<number, { n: number; lines: number[]; step: number | null; command: string | null; marker: string; check: 'expected_text_missing' | 'other' }>();
@@ -145,7 +153,7 @@ export function evidenceOf(packet: unknown, ref: unknown, noteChars?: number): {
   if (!e) return { problem: '/evidence names ' + JSON.stringify(r?.file ?? r?.excerpt ?? null) + ', which is not a device output of this case in this round', next: 'name one of: ' + names };
   const from = r?.from_line, to = r?.to_line, int = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n);
   if (!int(from) || !int(to) || from < e.from_line || to > e.to_line || to < from) return { problem: '/evidence lines ' + String(from) + '-' + String(to) + ' are not inside ' + e.id, next: 'give from_line and to_line within ' + e.from_line + '-' + e.to_line };
-  const pieces = linesOf(e.text).slice(from - e.from_line, to - e.from_line + 1).join('\n').split(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+/).filter((piece) => /\S/.test(piece));
+  const pieces = linesAsWritten(e.text, from - e.from_line + 1, to - e.from_line + 1).split(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+/).filter((piece) => /\S/.test(piece));
   if (!pieces.length) return { problem: '/evidence lines ' + from + '-' + to + ' of ' + e.id + ' hold nothing but control codes', next: 'name lines that carry the text of the failure' };
   let text = pieces.reduce((longest, piece) => (piece.length > longest.length ? piece : longest)).replace(/^\n+|\n+$/g, '');
   if (noteChars !== undefined && text.length > noteChars) { const cut = text.lastIndexOf('\n', noteChars); text = cut > 0 ? text.slice(0, cut) : text.slice(0, noteChars); }

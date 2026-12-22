@@ -60,3 +60,20 @@ test('evidence is taken by its reference: lines of a device output, by its id or
   assert.ok('problem' in otherFile && otherFile.problem.includes('not a device output of this case'));
   assert.ok('problem' in evidenceOf(null, { excerpt: 'E1', from_line: 1, to_line: 1 }));
 });
+
+test('a failed check names the last command sent before it, whether a host ran it or the device was sent it', () => {
+  const log = ['####### step 1: start the peer', 'host1 executes command: run-peer --port 18080', '####### step 2: read the table', '192.0.2.1 - sends command in config: show widget table', '#### Fail Num 1: fail to find: peer 192.0.2.11',
+    '192.0.2.1 - sends command in engineer: show widget trace', '#### Fail Num 2: fail to find: trace on', 'host1 executes command: read-peer', '#### Fail Num 3: fail to find: PEER_OK'].join('\n');
+  assert.deepEqual(failedChecksOfLog(log).checks.map((c) => c.command), ['show widget table', 'show widget trace', 'read-peer']);
+});
+
+test('lines are counted as the client reads the file, a lone carriage return ends one, and the passage keeps the line ends it has on the device', () => {
+  const session = 'host1# \r<h/run.py\r\nTraceback:\r\r\n  bad indent\r\nhost1# ';
+  const packet = buildFailurePacket({ ...input(), sessions: [{ file: 'returns-1/job/cases/900001/host1.txt', text: session }] });
+  const s1 = packet.excerpts.find((e) => e.id === 'S1')!;
+  assert.deepEqual([s1.source.lines, s1.to_line], [6, 6]);
+  assert.ok(renderFailurePacket(packet).includes('    1  host1# \n    2  <h/run.py\n    3  Traceback:\n    4  \n    5    bad indent\n    6  host1# '));
+  const taken = evidenceOf(packet, { excerpt: 'S1', from_line: 3, to_line: 5 });
+  assert.ok('text' in taken && taken.text === 'Traceback:\r\r\n  bad indent' && session.includes(taken.text), JSON.stringify(taken));
+  assert.deepEqual(evidenceOf(packet, { excerpt: 'S1', from_line: 6, to_line: 6 }), { text: 'host1# ' });
+});
