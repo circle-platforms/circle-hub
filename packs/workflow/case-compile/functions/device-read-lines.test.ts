@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { deviceReadNote, readableLines, readFileName } from './device-read-lines.ts';
+import { deviceReadNote, hostReadNote, readableLines, readFileName } from './device-read-lines.ts';
 
 // The shape of a brief the writer wrote: command-tree node blocks under headings, with sentences around them. Only the blocks are read.
 const BRIEF = [
@@ -77,4 +77,12 @@ test('the note names the device, the commands and the files, the file already re
   assert.ok(both.indexOf('show-widget-name.txt') < both.indexOf('show-widget-size.txt'));
   const sized = deviceReadNote('dev0', [{ line: 'show widget name', file: 'device-reads/show-widget-name.txt', lines: 1 }])!;
   assert.ok(sized.includes('show-widget-name.txt (1 line)'), 'the size of an output is said, so a listing that printed nothing is seen without opening it');
+});
+
+test('the snapshots of every host are listed, the reads of other writers are counted, and those of this case are named', () => {
+  const reads = [{ host: 'host1', file: 'host-reads/env-host1.txt', lines: 4 }, ...Array.from({ length: 90 }, (_, n) => ({ host: `${n + 10}-host1-port`, file: `host-reads/${n + 10}-host1-port.txt`, lines: 1 }))];
+  const note = hostReadNote(reads, [], '17')!;
+  for (const fact of ['host-reads/env-host1.txt (4 lines)', 'host-reads/17-host1-port.txt', '89 more']) assert.ok(note.includes(fact), fact);
+  assert.ok(!note.includes('18-host1-port') && note.length < 600);
+  assert.ok(!hostReadNote(reads, [], '1')!.includes('17-host1-port'), 'case 1 is not case 17');
 });

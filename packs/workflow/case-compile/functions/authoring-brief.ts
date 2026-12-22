@@ -1480,6 +1480,22 @@ export function renderPriorDeviceHistoryLines(priorHistory: CompileBriefV1['prio
   return out;
 }
 
+/** The trigger hosts that share no segment with a device under test in an address family, with their addresses in it. In one compile 32 to 37 of the 71 first-round failures were a missing route back to such a host. */
+export function hostsAway(bf: Pick<CompileBriefV1['materials']['bed_facts'], 'segments' | 'trigger_types'>): Array<{ device: string; addresses: string[] }> {
+  const away: Array<{ device: string; addresses: string[] }> = [];
+  for (const family of ['ipv4', 'ipv6']) {
+    const segments = bf.segments.filter((segment) => segment.family === family), near = new Set<string>(), all = new Map<string, string[]>();
+    if (!segments.some((segment) => segment.members.some((m) => m.type === 'load-balancer'))) continue;
+    for (const segment of segments) for (const member of segment.members) {
+      if (!bf.trigger_types.includes(member.type)) continue;
+      all.set(member.device, [...(all.get(member.device) ?? []), member.address]);
+      if (segment.members.some((m) => m.type === 'load-balancer')) near.add(member.device);
+    }
+    for (const [device, addresses] of all) if (!near.has(device)) away.push({ device, addresses });
+  }
+  return away;
+}
+
 export function renderBedFactsLines(bf: CompileBriefV1['materials']['bed_facts'], opts: { heading?: boolean } = {}): string[] {
   const out: string[] = [];
   if (bf.facts_status === 'manifest_unavailable') {
@@ -1491,6 +1507,8 @@ export function renderBedFactsLines(bf: CompileBriefV1['materials']['bed_facts']
     out.push(...wrapProseLine(opts.heading ? `- Segments (${bf.segments.length}): ` : `- Test environment ${bf.bed_name ?? 'unknown'} (${bf.segments.length} segment(s)): `, segDesc));
     out.push(...wrapProseLine('  · Listeners (in parentheses: same-subnet trigger hosts): ', bf.listeners.map((l) => `${l.device}@${l.address}${Array.isArray(l.triggers) && l.triggers.length > 0 ? ` (${l.triggers.map((t) => `${t.device}@${t.address}`).join(', ')})` : ''}`).join('; ') || 'none'));
     out.push(...wrapProseLine('  · Blind addresses (don\'t use as listener/trigger targets): ', bf.blind.map((b) => `${b.device}@${b.address}`).join(', ') || 'none'));
+    const away = hostsAway(bf);
+    if (away.length) out.push(...wrapProseLine('  · Hosts on no segment of the device: ', `${away.map((h) => `${h.device}@${h.addresses.join('/')}`).join(', ')}. The inventory states no route between them and the device. A request from such a host may reach it through a router, and the device still cannot answer without a route back to that host's segment: add the route to the plan as a sourced prerequisite (its destination is the segment written with its mask, its gateway a router on a segment of the device), or send the request from a host listed under Listeners.`));
     out.push(...wrapProseLine('  · Backend services/servers (backends): ', bf.backends.map((b) => `${b.device}@${b.address}${b.service ? `(${b.service})` : ''}`).join(', ') || 'none'));
     if (bf.unknowns.length > 0) out.push(...wrapProseLine('  · Devices with unknown interfaces (unknowns): ', bf.unknowns.map((u) => `${u.device} (${u.reason})`).join('; ')));
   }

@@ -13,6 +13,8 @@ import { blockPositions, type BlockPosition } from '../functions/generated/skill
 import { readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { lstat, readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { hostFileTexts } from '../functions/generated/skills/command-tools/plan-lowering/host-file.ts';
 import { fileURLToPath } from 'node:url';
 import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { writeOwnedRegularFile } from '../functions/source-cache.ts';
@@ -202,6 +204,19 @@ export function attachCleanupOrigins(ir: unknown, data: unknown, problems: Check
   }
 }
 
+/** The Python files a plan puts on a test host, compiled here first: an error the host would report costs a device round. Without python3 here nothing is said. */
+function hostFileProblems(ir: Record<string, unknown>): CheckProblem[] {
+  const calls = [...(Array.isArray(ir.steps) ? ir.steps.map((step, i) => [step, `/steps/${i}`] as const) : []), ...(Array.isArray(ir.blocks) ? ir.blocks.map((block, i) => [isRecord(block) ? block.call : null, `/blocks/${i}/call`] as const) : [])];
+  return calls.flatMap(([call, pointer]) => {
+    const given = isRecord(call) && isRecord(call.file) ? call.file : null;
+    if (!given || typeof given.path !== 'string' || !given.path.endsWith('.py') || typeof given.content !== 'string') return [];
+    const ran = spawnSync('python3', ['-I', '-c', 'import sys\ncompile(sys.stdin.read(), "file", "exec")'], { input: given.content, encoding: 'utf8', timeout: 10_000 });
+    const said = String(ran.stderr ?? '').trim().split('\n');
+    if (ran.error || ran.status === 0 || !/^(?:SyntaxError|IndentationError|TabError)\b/.test(said.at(-1) ?? '')) return [];
+    return [{ code: 'host_file_syntax', verdict: 'fail' as const, pointer: `${pointer}/file/content`, message: `${given.path} does not compile: ${said.slice(-4).map((line) => line.trim()).join(' | ')}` }];
+  });
+}
+
 export function checkPlanObject(file: string, parsed: unknown, run?:unknown,catalog?:LockedTree,late?:RunLate|null,ready:ReadonlyArray<{path:string;text:string}>=[],objects?:Readonly<Record<string,unknown>>,priorRejections:readonly PriorDeviceRejection[]=[]): PlanCheckResult {
   const problems: CheckProblem[] = [];
   let advice: string[] = [];
@@ -258,7 +273,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
   let reviewFlags: PlanReviewFlag[] = [];
   if (isPlanIr(expanded.value)) {
     irLowered = true;
-    const preProblems = assertNoLoweredLiterals(expanded.value);
+    const preProblems = [...assertNoLoweredLiterals(expanded.value), ...hostFileProblems(expanded.value)];
     if (preProblems.length) {
       return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: describeExpansions(file, expanded.expansions), counts: null, problems: preProblems.map((p) => ({ code: p.code, verdict: 'fail', pointer: p.pointer, message: p.message })) };
     }
@@ -465,7 +480,8 @@ export function frozenConfig(run: unknown, objects?: Readonly<Record<string, unk
 }
 function adviceForRun(slots: PlanSlots, contract: ParsedContract, profile: ParsedProfile, catalog: LockedTree, run: Record<string, unknown>, ready: ReadonlyArray<{ path: string; text: string }>): string[] {
   const device = deviceCommandLines(contract, profile, slots), deviceSteps = new Set(device.map((r) => /^\/steps\/(\d+)/.exec(r.pointer)?.[1]));
-  const other = slots.steps.flatMap((step, i) => (deviceSteps.has(String(i)) ? [] : step.args.filter((v): v is string => typeof v === 'string')));
+  const texts = hostFileTexts(slots.steps.map((step) => ({ object: step.object, line: typeof step.args[0] === 'string' ? step.args[0] : '' })));
+  const other = slots.steps.flatMap((step, i) => (deviceSteps.has(String(i)) ? [] : [texts[i]!, ...step.args.slice(1).filter((v): v is string => typeof v === 'string')].filter(Boolean)));
   const siblings = ready.flatMap((s) => { try { const p = readSlots(planDataOf(JSON.parse(s.text))); return p.ok ? [{ path: s.path, device: deviceCommandLines(contract, profile, p.slots).map((r) => r.line) }] : []; } catch { return []; } });
   return planAdvice({ device: device.map((r) => r.line), other, has: (p) => catalog.nodes.has(p), pairs: readCommandPolicy(run.command_policy)?.inverse_alternatives ?? [], siblings });
 }

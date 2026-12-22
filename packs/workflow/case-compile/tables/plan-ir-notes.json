@@ -1,7 +1,8 @@
 {
   "about": "Notes on the fields of plan-ir@1 for the writer's field list (tools/plan-ir.md, built by functions/schema-outline.ts planIrOutline). A key of notes is a path in plan-ir.schema.json: property names joined by dots, * for any key, [] for each item of a list, $defs.<name> for a shared definition. Each top-level field needs a note. titles names the shared definitions that are written once, in a section of their own.",
   "titles": {
-    "quoteLocator": "Quote locator"
+    "quoteLocator": "Quote locator",
+    "hostFile": "Host file"
   },
   "notes": {
     "execution_requirements": "Structured criteria of the managed steps. after is the step number, expectation cites the original expectation, criterion is the criterion version certified for that method. When every expectation is covered one by one, expects is empty",
@@ -23,8 +24,8 @@
     "address_bindings.*.service.port": "Service port",
     "address_bindings.*.service.name": "Name the service has in the inventory; narrows the match when several services share a protocol and port",
     "address_bindings.*.service.application": "Application protocol the service has in the inventory (for example ftp); narrows the match when several services share a protocol and port",
-    "cleanup_mode": "Defaults to auto when omitted. auto: appends reverse-order cleanup commands at plan end from product-declared undo rules for state-changing device commands; commands with neither an undo rule nor runner tail auto-cleanup are reported by check-plan.ts. none: declares no state changes needing cleanup (rejected if state-changing commands exist). manual: uses only manual_cleanup_blocks; don't use manual for read-only commands, auto-derivable undo commands, or runner auto-cleaned commands",
-    "manual_cleanup_blocks": "Required when cleanup_mode is manual: list of cleanup entries",
+    "cleanup_mode": "Defaults to auto when omitted. auto: the program appends the undo of every state-changing device command in reverse order, from the undo rules the product declares; what the executor clears by itself needs none. none: the plan changes nothing that needs an undo (rejected if it does). manual: the same as auto, and manual_cleanup_blocks supplies the undo of the commands check-plan.ts reports as cleanup_inverse_unknown",
+    "manual_cleanup_blocks": "Used with cleanup_mode manual: one entry for each command that has no declared undo. Leave out what auto derives, read-only commands and what the executor clears; those are rejected here",
     "manual_cleanup_blocks[].step_or_block_id": "ID of the step or block being cleaned up",
     "manual_cleanup_blocks[].call": "Executor call executed for cleanup",
     "slot_bindings": "Maps each expected-result slot in the recomposed record to the assertion IDs implementing it. Omit it when execution_requirements covers every original expectation one by one: the program binds each original reference. Fill in assertion IDs when you use a concrete checkpoint. If omitted otherwise, lowering lists every slot from the recomposed record with no assertions",
@@ -32,12 +33,14 @@
     "slot_bindings[].assertions": "Assertion IDs implementing this expected result",
     "steps": "Linear step list paired with expects; ignored when blocks is present",
     "steps[].precondition_locator": "Source locator when this step adds a prerequisite (lowers to precondition_source; see plan-fields.md)",
+    "steps[].file": "A file this step puts on a test host: write its whole text here and leave args as []. The program writes the commands that carry it",
     "expects": "Linear expectation list paired with steps; ignored when blocks is present",
     "expects[].op": "Defaults to substring contains when omitted; not_found checks absence; equals checks exact whole-output equality",
     "expects[].after": "1-based position in steps, counting waits. The target must be the command that produced the output",
     "expects[].text": "Text to match in device output; defaults to the verbatim slice resolved from locator when omitted",
     "blocks": "Block-mode plan; when present, lowering uses blocks. Look up required/optional fields per kind with contract-lookup.ts --block <kind> (that shows the lowered shape; in plan-ir@1 three things differ: use locator instead of quote, use ${addr:<key>} for addresses, and omit cleanup unless cleanup_mode is manual)",
     "blocks[].locator": "Quote locator for this block (lowers to quote)",
+    "$defs.call.file": "A file this block puts on a test host, as in steps[].file (block kind STEP)",
     "blocks[].assertions[].literal": "Text to check in output; defaults to the verbatim slice resolved from locator when omitted",
     "blocks[].assertions[].locator": "Quote locator for this assertion (lowers to quote)",
     "block_context": "Preconditions, causal links, and responders for blocks mode (same structure as block_context in plan-fields.md, using locator instead of quote)",
@@ -48,6 +51,9 @@
     "$defs.quoteLocator.line_range": "[start, end]: 1-based inclusive line range within the referenced source",
     "$defs.quoteLocator.span": "[start, end]: 0-based start-inclusive, end-exclusive character slice within the selected text",
     "$defs.quoteLocator.atom_id": "Atom ID of a test-case sentence (items/<n>.json atoms[].id, such as a2)",
-    "manual_cleanup_blocks[].precondition_locator": "Source locator when this cleanup undoes an added prerequisite step"
+    "manual_cleanup_blocks[].precondition_locator": "Source locator when this cleanup undoes an added prerequisite step",
+    "$defs.hostFile": "A file for a test host. A .py file is compiled by check-plan.ts here and again on the host, which then prints FILE_OK",
+    "$defs.hostFile.path": "A name directly under /tmp, for example /tmp/<autoid>_client.py",
+    "$defs.hostFile.content": "The full text, as it stands in the file: no shell quoting, no printf or echo. ${addr:<key>} works inside it"
   }
 }

@@ -230,6 +230,28 @@ function evidence(raw: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
+/**
+ * A plan carries a file of a test host in base64 (command-tools, host-file.ts). An auditor judges what the host runs, so such a command reads
+ * here as the file it completes. A pack is published alone: this reads the one form that the lowering writes.
+ */
+const HOST_FILE_PART = /^printf %s ([A-Za-z0-9+/=]+) (>>?)(\/tmp\/[A-Za-z0-9_.-]+)\.b64( && base64 -d <\3\.b64 >\3 && rm -f \3\.b64(?: && .*)?)?$/;
+function withHostFiles(blocks: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  const open = new Map<string, string>();
+  return blocks.map((block) => {
+    const call = isRecord(block.call) ? block.call : null, args = call ? call.args : block.cmds;
+    const found = Array.isArray(args) && args.length === 1 && typeof args[0] === 'string' ? HOST_FILE_PART.exec(args[0]) : null;
+    if (!found) return block;
+    const [, part, how, path, last] = found, key = text(call ? call.object : block.host) + ' ' + path, held = (how === '>' ? '' : open.get(key) ?? '') + part;
+    let shown = `write ${path} (a part; the whole text is with the block that completes it)`;
+    if (last === undefined) open.set(key, held);
+    else {
+      open.delete(key);
+      try { shown = `write ${path} and print FILE_OK. Its text:\n${new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(held), (c) => c.charCodeAt(0)))}`; } catch { return block; }
+    }
+    return call ? { ...block, call: { ...call, args: [shown] } } : { ...block, cmds: [shown] };
+  });
+}
+
 const V2_DIGEST = new WeakMap<FidelityBrief, string>();
 
 interface ExecutionContext { segment: string | null; identity: string }
@@ -262,14 +284,14 @@ function buildBriefParts(item: string, original: unknown, plan: unknown, scope: 
   const planBlocks = Array.isArray(data.blocks) ? data.blocks.filter(isRecord) : [];
   const planSteps = Array.isArray(data.steps) ? data.steps.filter(isRecord) : [];
   const expects = Array.isArray(data.expects) ? data.expects.filter(isRecord) : [];
-  const blocks: Array<Record<string, unknown>> = planBlocks.length
+  const blocks: Array<Record<string, unknown>> = withHostFiles(planBlocks.length
     ? planBlocks.map((b, k) => ({ index: k + 1, ...evidence(b) }))
     : planSteps.map((s, k) => {
         const asserts = expects.filter((e) => e.after === k + 1).map((e) => text(e.text));
         const kw = isRecord(s.keywords) && Object.keys(s.keywords).length ? { keywords: s.keywords } : {};
         const refs = Array.isArray(s.author_step_refs) ? { author_step_refs: s.author_step_refs } : {};
         return { index: k + 1, kind: text(s.method), host: text(s.object), cmds: Array.isArray(s.args) ? s.args : [], ...kw, ...(s.cleanup === true ? { cleanup: true } : {}), ...refs, ...(asserts.length ? { asserts } : {}) };
-      });
+      }));
   const intent = [normalized.intent];
   if (scope.path?.length) intent.push(`Original path (root to this case): ${JSON.stringify(scope.path)}`);
   if (scope.declared !== undefined) intent.push(`Execution scope declared by the author: ${JSON.stringify(scope.declared)}`);

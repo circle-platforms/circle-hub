@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { hostFileTexts } from './host-file.ts';
 import { BASE_IR_SCHEMA, assertNoLoweredLiterals, deriveInverseCommand, lowerPlanIr, specializePlanIrSchema, type PlanLoweringContext } from './index.ts';
 
 const ROOT = 'a'.repeat(64);
@@ -1115,4 +1116,43 @@ test('an invalid service selector is refused where it is wrong, and nothing else
     assert.deepEqual(out.problems.map((problem) => problem.pointer), [`/address_bindings/target/${field}`]);
     assert.ok(!JSON.stringify(out).includes('unrelated-value'));
   }
+});
+
+test('a step that puts a file on a host becomes the commands that carry it, and positions still mean the steps as written', () => {
+  const content = 'print("${addr:vip}")\n' + '# filler line\n'.repeat(400);
+  const file = { path: '/tmp/case_1.py', content };
+  const plan = (over: Record<string, unknown> = {}) => lowerPlanIr({
+    schema: 'plan-ir@1', item: 'i', handling: 'handled', address_bindings: { vip: { role: 'dut_interface', family: 'ipv4' } },
+    steps: [
+      { object: 'host0', method: 'shell', args: ['ss -tln'], keywords: {}, description: '看端口' },
+      { object: 'host0', method: 'shell', args: [], keywords: {}, description: '写脚本', author_step_refs: ['a1'], file, ...over },
+      { object: 'host0', method: 'shell', args: ['python3 /tmp/case_1.py'], keywords: {}, description: '运行' },
+    ],
+    expects: [{ after: 3, locator: { atom_id: 'a4' } }, { after: 1, locator: { atom_id: 'a4' } }],
+  }, ctx());
+  const lowered = plan();
+  assert.equal(lowered.ok, true, JSON.stringify(lowered));
+  if (!lowered.ok) return;
+  const data = lowered.payload.slots!.plan[0]!.data as { steps: Array<{ args: string[]; description: string; author_step_refs?: string[]; file?: unknown }>; expects: Array<{ after: number }> };
+  assert.ok(data.steps.length > 4 && data.steps.every((step) => step.args.length === 1 && step.file === undefined));
+  assert.deepEqual(data.expects.map((e) => data.steps[e.after - 1]!.args[0]), ['python3 /tmp/case_1.py', 'ss -tln']);
+  assert.deepEqual(data.steps[1]!.author_step_refs, ['a1']);
+  const shown = hostFileTexts(data.steps.map((step) => ({ object: 'host0', line: step.args[0]! })));
+  assert.ok(shown.some((text) => text.includes('print("192.0.2.10")')), 'an address binding is resolved inside the file');
+  for (const [over, said] of [[{ args: ['x'] }, /args \[\]/], [{ object: 'seat0', method: 'command' }, /no shell of a test host/], [{ file: { path: '/etc/x', content } }, /under \/tmp/], [{ file: { path: '/tmp/x', content: '' } }, /full text/]] as const) {
+    const refused = plan(over as Record<string, unknown>);
+    assert.ok(!refused.ok && refused.problems.some((p) => p.code === 'host_file_invalid' && p.pointer === '/steps/1/file' && said.test(p.message)), JSON.stringify(refused));
+  }
+});
+
+test('a block that puts a file on a host keeps its id on the command that completes the file', () => {
+  const lowered = lowerPlanIr({
+    schema: 'plan-ir@1', item: 'i', handling: 'handled',
+    blocks: [{ id: 'put', kind: 'STEP', call: { object: 'host0', method: 'shell', args: [], keywords: {}, file: { path: '/tmp/a.py', content: 'x = 1\n'.repeat(700) } }, description: '写脚本' }],
+  }, ctx());
+  assert.equal(lowered.ok, true, JSON.stringify(lowered));
+  if (!lowered.ok) return;
+  const blocks = lowered.payload.slots!.plan[0]!.data.blocks as Array<{ id: string; kind: string; call: { args: string[]; file?: unknown } }>;
+  assert.ok(blocks.length > 1 && blocks.at(-1)!.id === 'put' && new Set(blocks.map((b) => b.id)).size === blocks.length);
+  assert.ok(blocks.every((b) => b.kind === 'STEP' && b.call.file === undefined && b.call.args.length === 1));
 });

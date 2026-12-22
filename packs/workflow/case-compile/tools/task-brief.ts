@@ -675,6 +675,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
     caseRef,
     briefPath,
     outPath,
+    workDir: cwd.canonical,
     skillDir: packReal,
     resolvedReferences,
     scopeText,
@@ -700,7 +701,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
         rows.push(JSON.stringify({ slot: material.slot, reference: material.reference, path, ...(await sized(path)), sha256: material.sha256, ...(material.withheld ? { missing: material.withheld } : {}) }));
       }
       const record = await sized(join(sourceDir.relative, 'run.json'));
-      brief += '\n\n## Verified source files\n' + rows.join('\n') + (record.bytes === undefined ? '' : `\nRun record ${join(sourceDir.relative, 'run.json')} is ${sizeWords(record.bytes)} (full Hub frozen snapshot for programmatic checks); everything needed for this case is in the listed input files and lookup tool output.`);
+      brief += '\n\n## Verified source files\nEach path is one file, some without an extension; read it with read_file.\n' + rows.join('\n') + (record.bytes === undefined ? '' : `\nRun record ${join(sourceDir.relative, 'run.json')} is ${sizeWords(record.bytes)} (full Hub frozen snapshot for programmatic checks); everything needed for this case is in the listed input files and lookup tool output.`);
     } else brief += '\n\n## Missing source manifest\nsources.json is missing; don\'t guess local filenames from slot names. The coordinator needs to supply this run\'s source manifest.';
   }
   // Decision 263. The failure analysis is handed its material: what the program can establish from the device returns of this round is in the

@@ -1,5 +1,6 @@
 // Deterministic lowering and literal-leak guard for model-authored execution plan IR (plan-ir@1).
 import BASE_IR_SCHEMA from './plan-ir.schema.json' with { type: 'json' };
+import { hostFileLines, hostFilePathProblem } from './host-file.ts';
 
 export const PLAN_IR_SCHEMA_VERSION = 'plan-ir@1';
 export { BASE_IR_SCHEMA };
@@ -10,12 +11,13 @@ export type CleanupMode = 'auto' | 'none' | 'manual';
 export interface AddressServiceSelector { proto: 'tcp' | 'udp'; port: number; name?: string; application?: string }
 export interface AddressBindingSpec { role: AddressBindingRole; family: AddressFamily; device?: string; same_subnet_as?: string; exclude_seats?: string[]; literal?: string; author_case_literal?: string; service?: AddressServiceSelector }
 export type QuoteLocator = { reference: string; line_range?: [number, number]; span?: [number, number] } | { atom_id: string; span?: [number, number] };
-export interface IrCall { object: string; method: string; args: string[]; keywords: Record<string, string | number> }
+export interface IrHostFile { path: string; content: string }
+export interface IrCall { object: string; method: string; args: string[]; keywords: Record<string, string | number>; file?: IrHostFile }
 export interface ManualCleanupSpec { step_or_block_id: string; call: IrCall; description?: string; author_step_refs?: string[]; precondition_locator?: QuoteLocator; reason: string; rationale: string }
 export interface ModelPlanIr {
   schema: 'plan-ir@1'; item: string; handling: string; reason?: string; text?: string;
   address_bindings?: Record<string, AddressBindingSpec>; cleanup_mode?: CleanupMode; manual_cleanup_blocks?: ManualCleanupSpec[]; slot_bindings?: Array<{ slot: string; assertions: string[] }>;
-  steps?: Array<{ id?: string; object: string; method: string; args: string[]; keywords: Record<string, string | number>; description?: string; author_step_refs?: string[]; precondition_locator?: QuoteLocator }>;
+  steps?: Array<{ id?: string; object: string; method: string; args: string[]; keywords: Record<string, string | number>; description?: string; author_step_refs?: string[]; precondition_locator?: QuoteLocator; file?: IrHostFile }>;
   execution_requirements?: Array<{ after: number; expectation: string; criterion: string }>;
   expects?: Array<{ id?: string; op?: 'not_found' | 'equals'; after: number; text?: string; locator: QuoteLocator; basis?: 'model_judgment'; rationale?: string }>;
   blocks?: Array<Record<string, unknown>>; block_context?: { preconditions?: Array<Record<string, unknown>>; causal_links?: Array<Record<string, unknown>>; responders?: Array<Record<string, unknown>> };
@@ -148,7 +150,7 @@ export function specializePlanIrSchema(baseSchema: Record<string, unknown>, prof
       }
       if (p.required && p.kind === 'keyword_only') requiredKw.push(p.name);
     }
-    return { type: 'object', additionalProperties: false, required: ['object', 'method', 'args', 'keywords'], properties: { object: { const: allowed.object }, method: { const: allowed.method }, args: { type: 'array', items: { type: 'string' } }, keywords: { type: 'object', additionalProperties: false, properties: kwProps, ...(requiredKw.length ? { required: requiredKw } : {}) } } };
+    return { type: 'object', additionalProperties: false, required: ['object', 'method', 'args', 'keywords'], properties: { object: { const: allowed.object }, method: { const: allowed.method }, args: { type: 'array', items: { type: 'string' } }, keywords: { type: 'object', additionalProperties: false, properties: kwProps, ...(requiredKw.length ? { required: requiredKw } : {}) }, ...(Object.values(allowed.parameters).includes('host_shell') ? { file: { $ref: '#/$defs/hostFile' } } : {}) } };
   });
   const calls = callVariants.filter(v => v !== null);
   defs.call = calls.length ? { oneOf: calls } : false;
@@ -769,13 +771,27 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
     }
     return out;
   };
+  // A step or a block that puts a file on a host becomes the commands that carry it.
+  const hostFile = (call: Record<string, unknown>, pointer: string): string[] | null => {
+    if (call.file === undefined) return null;
+    const file = isRecord(call.file) ? call.file : {}, allowed = ctx.profile?.allowed.find((a) => a.object === call.object && a.method === call.method);
+    const problem = ctx.profile && !Object.values(allowed?.parameters ?? {}).includes('host_shell') ? `${String(call.object)}.${String(call.method)} is no shell of a test host; file goes to one`
+      : Array.isArray(call.args) && call.args.length ? 'a call with file has args [] (the program writes the command)'
+      : typeof file.content !== 'string' || !file.content ? 'file.content is the full text of the file' : hostFilePathProblem(file.path);
+    if (problem) { problems.push({ code: 'host_file_invalid', pointer: `${pointer}/file`, message: problem }); return null; }
+    return hostFileLines(String(file.path), String(file.content));
+  };
+  let requirements = ir.execution_requirements;
   let steps: Array<Record<string, unknown>> = [], expects: Array<Record<string, unknown>> = [], blocks: Array<Record<string, unknown>> = [], blockContext: Record<string, unknown> | undefined, criteria: Array<Record<string, unknown>> | undefined;
   if (Array.isArray(ir.blocks) && ir.blocks.length > 0) {
     const cleanTargets: Array<Cleanup & { ptr: string }> = [];
-    blocks = sub(ir.blocks, '/blocks').map((b, bi) => {
-      const next = { ...b };
+    blocks = sub(ir.blocks, '/blocks').flatMap((b, bi) => {
+      const next: Record<string, unknown> = { ...b };
+      let parts: string[] = [];
       if (isRecord(next.call)) {
-        const call = { ...next.call };
+        const { file: _file, ...call } = next.call as Record<string, unknown>;
+        const lines = hostFile(next.call as Record<string, unknown>, `/blocks/${bi}/call`);
+        if (lines) { call.args = [lines.at(-1)!]; parts = lines.slice(0, -1); }
         bindUnique(call);
         next.call = call;
       }
@@ -789,7 +805,7 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       if ((next.kind === 'CONFIG' || (next.kind === 'STEP' && next.output === undefined)) && isRecord(next.call) && Array.isArray(next.call.args) && typeof next.call.args[0] === 'string') {
         cleanTargets.push({ id: String(next.id), object: String(next.call.object), method: String(next.call.method), line: next.call.args[0], session: sourceSession(next.call, `/blocks/${bi}/call`), input_register: typeof next.input_register === 'string' ? next.input_register : undefined, refs: Array.isArray(next.author_step_refs) ? next.author_step_refs as string[] : undefined, ptr: `/blocks/${bi}` });
       }
-      return next;
+      return [...parts.map((line, n) => ({ id: `${String(next.id)}_part${n + 1}`, kind: 'STEP', call: { ...(next.call as Record<string, unknown>), args: [line] }, ...(next.author_step_refs ? { author_step_refs: next.author_step_refs } : {}), ...(typeof next.description === 'string' ? { description: `${next.description}（第 ${n + 1} 段）` } : {}) })), next];
     });
     for (const c of deriveCleanups(cleanTargets)) blocks.push({ id: c.id, kind: 'CONFIG', cleanup: true, ...(c.input_register ? { input_register: c.input_register } : {}), call: { object: c.object, method: c.method, args: [c.line], keywords: cleanupKeywords(c) }, ...(c.refs ? { author_step_refs: c.refs } : {}), description: `清理 ${c.id}` });
     if (ir.block_context) {
@@ -799,24 +815,32 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
     if (Array.isArray(ir.criteria)) criteria = sub(ir.criteria, '/criteria').map((c, ci) => { const next = { ...c }, q = takeLoc(next, 'locator', `/criteria/${ci}`); delete next.locator; next.quote = q ?? { reference: '', text: '' }; next.scope_root = ctx.knowledgeRoot; return next; });
   } else {
     const cleanTargets: Array<Cleanup & { ptr: string }> = [];
-    steps = sub(ir.steps ?? [], '/steps').map((s, si) => {
+    /** Where each written step ends up: a file may take several commands, and the author counts steps as written. */
+    const placed: number[] = [];
+    steps = sub(ir.steps ?? [], '/steps').flatMap((s, si) => {
+      const lines = hostFile(s as unknown as Record<string, unknown>, `/steps/${si}`);
+      if (lines) s = { ...s, args: [lines.at(-1)!] };
+      placed.push((placed.at(-1) ?? 0) + (lines?.length ?? 1));
       bindUnique(s);
-      const { id, precondition_locator, ...rest } = s, pre = precondition_locator ? resolveQuoteLocator(precondition_locator, ctx, `/steps/${si}/precondition_locator`, problems) : undefined;
+      const { id, precondition_locator, file: _file, ...rest } = s, pre = precondition_locator ? resolveQuoteLocator(precondition_locator, ctx, `/steps/${si}/precondition_locator`, problems) : undefined;
       if (pre) addQuote(pre);
       if (Array.isArray(s.args) && typeof s.args[0] === 'string' && !Object.values(ctx.profile?.allowed.find((a) => a.object === s.object && a.method === s.method)?.parameters ?? {}).includes('wait')) {
         cleanTargets.push({ id: id ?? `step_${si + 1}`, object: s.object, method: s.method, line: s.args[0], session: sourceSession(s, `/steps/${si}`), refs: s.author_step_refs, ptr: `/steps/${si}` });
       }
-      return { ...rest, ...(pre ? { precondition_source: pre } : {}) };
+      const own = { ...rest, ...(pre ? { precondition_source: pre } : {}) };
+      return [...(lines ?? []).slice(0, -1).map((line, n) => ({ ...own, args: [line], ...(typeof own.description === 'string' ? { description: `${own.description}（第 ${n + 1} 段）` } : {}) })), own];
     });
+    const placedAt = (after: number): number => placed[after - 1] ?? after;
     for (const c of deriveCleanups(cleanTargets)) steps.push({ object: c.object, method: c.method, args: [c.line], keywords: cleanupKeywords(c), cleanup: true, ...(c.refs ? { author_step_refs: c.refs } : {}), description: `清理 ${c.id}` });
-    expects = sub(ir.expects ?? [], '/expects').map((e, ei) => { const q = resolveQuoteLocator(e.locator, ctx, `/expects/${ei}/locator`, problems); addQuote(q); return { ...(e.op ? { op: e.op } : {}), ...(e.basis ? { basis: e.basis, rationale: e.rationale } : {}), text: e.text ?? (q?.text ?? ''), quote: q ?? { reference: '', text: '' }, after: e.after }; });
+    expects = sub(ir.expects ?? [], '/expects').map((e, ei) => { const q = resolveQuoteLocator(e.locator, ctx, `/expects/${ei}/locator`, problems); addQuote(q); return { ...(e.op ? { op: e.op } : {}), ...(e.basis ? { basis: e.basis, rationale: e.rationale } : {}), text: e.text ?? (q?.text ?? ''), quote: q ?? { reference: '', text: '' }, after: placedAt(e.after) }; });
+    requirements = ir.execution_requirements?.map((row) => ({ ...row, after: placedAt(row.after) }));
   }
   if (problems.length) return { ok: false, problems };
   const slotsMap = ir.slot_bindings ?? (ctx.recomposition?.expected_slots ?? []).map((s) => ({ slot: s, assertions: [] }));
   const obligations = ir.obligations ? sub(ir.obligations, '/obligations') : undefined;
   const applied = appliedBindings(ir.address_bindings, addrResult.resolved, uses);
   const data: Record<string, unknown> = {
-    bucket: ctx.profileBed, blocks, steps, expects, ...(ir.execution_requirements ? { execution_requirements: ir.execution_requirements } : {}), replacements: applied.replacements,
+    bucket: ctx.profileBed, blocks, steps, expects, ...(requirements ? { execution_requirements: requirements } : {}), replacements: applied.replacements,
     ...(blockContext ? { block_context: blockContext } : {}), ...(criteria ? { criteria } : {}),
     ...(obligations ? { obligations } : {}),
     ...(ctx.recomposition ? { recomposition: { receipt: ctx.recomposition.receipt, ...(ctx.recomposition.record_sha256 ? { record_sha256: ctx.recomposition.record_sha256 } : {}), case_id: ctx.recomposition.case_id, slots: slotsMap, rebindings: applied.rebindings } } : {}),

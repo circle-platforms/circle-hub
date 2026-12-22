@@ -2323,10 +2323,10 @@ test('startup host snapshots probe representative client and servers via host-re
   await next(state, '重组 00', { ...gates(t.run), start });
   const writerCall = t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts' && c.args.includes('write')).at(-1)!;
   const note = writerCall.args[writerCall.args.indexOf('--note') + 1]!;
-  assert.match(note, /Linux 主机只读环境快照/);
-  assert.match(note, /clientc 在 host-reads[\\/]env-clientc\.txt（2 行）/);
-  assert.match(note, /ports-routerb 在 host-reads[\\/]ports-routerb\.txt（1 行）/);
-  assert.match(note, /server231 读到后在 host-reads[\\/]env-server231\.txt/);
+  assert.match(note, /read-only snapshots of the test hosts/);
+  assert.match(note, /clientc in host-reads[\\/]env-clientc\.txt \(2 lines\)/);
+  assert.match(note, /ports-routerb in host-reads[\\/]ports-routerb\.txt \(1 line\)/);
+  assert.match(note, /server231 will be in host-reads[\\/]env-server231\.txt/);
 });
 
 test('writeEnded removes stray sibling json scratch files from cases/<k>/plan before running cmd-verify-plumb', async () => {
