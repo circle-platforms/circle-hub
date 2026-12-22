@@ -51,7 +51,7 @@ execution_requirements: array (minItems 1) — Structured criteria of the manage
 expects: array — Linear expectation list paired with steps; ignored when blocks is present, items:
   id: string (non-empty)
   op: "not_found" | "equals" — Defaults to substring contains when omitted; not_found checks absence; equals checks exact whole-output equality
-  after*: integer (1..) — 1-based index of the output-producing command to check after (wait commands don't count)
+  after*: integer (1..) — 1-based position in steps, counting waits. The target must be the command that produced the output
   text: string (non-empty) — Text to match in device output; defaults to the verbatim slice resolved from locator when omitted
   locator*: Quote locator (see section below)
   basis: "model_judgment"
