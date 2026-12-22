@@ -87,6 +87,8 @@ export interface CaseState {
   audits?: number;
   /** The blind audit of the case is due and no subagent has been given it yet (stage 'auditing'): fill gives it a place after the cases that wait for a recomposition or for a writer. */
   audit_waits?: boolean;
+  /** The round (the number of earlier device runs) in which an audit sent the plan back and it was rewritten once. */
+  audit_rewrite?: number;
   /** The exact kept plan and the judge gate at which the call could not be made. A new user launch may resume that gate. */
   judge_gate?: { stage: JudgeStage; plan_run: string; plan_sha256: string; code?: PlumbGateErrorCode; exit_code?: number };
 }
@@ -1135,7 +1137,17 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
       (c.review ??= []).push(reviewNote(state, c, kept(unsure[0]!)));
       return auditDue(c);
     }
-    // The failed fidelity judgment and its original plan stay available for a later explicit decision.
+    // An audit that names what the plan changed is new evidence for the writer, who never saw it: one rewrite in a round, with that reason and the plan as it was handed
+    // in. It is no repeat of a failed task (decision 388). Of 59 plans sent back in an earlier compile 38 held after one rewrite. The second refusal stops the case, and
+    // the judgment and the plan stay for a later explicit decision.
+    const round = c.prior?.length ?? 0;
+    if (c.audit_rewrite !== round) {
+      c.audit_rewrite = round;
+      (c.review ??= []).push(`场景保真：第 ${c.attempts.write} 版计划被独立审核退回，带着退回原因重写一次（${refused.slice(0, 300)}）`);
+      c.stage = 'accepted'; delete c.pending;
+      c.carry = `An independent audit compared your plan with the author's steps and sent it back: ${auditRefusalForModel(applied)}. Your plan is in place as you handed it in: change what the audit names and keep the rest. Every prerequisite command realizing a precondition state clause requires precondition_source (verbatim manual quote) linked to that test step. This is the one rewrite after an audit; a second refusal ends the case`.slice(0, NOTE_CHARS);
+      return null;
+    }
     return rejected(
       `场景保真审计没有通过：${refused}。落实预置条件状态句的每条预置条件命令都要带 precondition_source（手册逐字引文）并挂在那条测试步骤上，保真检查才按有来源的预置条件豁免`,
       `Scenario fidelity audit failed: ${auditRefusalForModel(applied)}. Every prerequisite command realizing a precondition state clause requires precondition_source (verbatim manual quote) linked to that test step to qualify for sourced-precondition exemption`,

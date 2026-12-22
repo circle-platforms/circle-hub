@@ -535,7 +535,7 @@ test('a record the Hub accepted is submitted from then on as the bytes the Hub j
   assert.deepEqual(sent[1], { '00.json': '{"v":"judged"}', '01.json': '{"v":"one"}' });
 });
 
-test('a plan whose audit holds a step changed stops with the changed verdict, and a ready plan is delivered as it was when it became ready', async () => {
+test('a plan whose audit holds a step changed is rewritten once with the reason and stops at the second refusal, and a ready plan is delivered as it was when it became ready', async () => {
   await world(1);
   let changed = true;
   const t = tools((tool) => tool === 'fidelity-apply.ts' ? ok(JSON.stringify(changed ? { ready: false, merged: [{ file: '00.json', preserved: 3, changed: 1, unrealized: 0 }], attention: [{ file: '00.json', state: '未确认', message: '审计判作者步骤 a2 的场景被改了：合成理由' }], skipped: [], rows: [{ file: '00.json', n: 'a2', verdict: 'changed', step_indices: [1], rationale: '合成理由' }] } : { ready: true, merged: [{ file: '00.json', preserved: 4, changed: 0, unrealized: 0 }], attention: [], skipped: [] })) : undefined);
@@ -544,9 +544,16 @@ test('a plan whose audit holds a step changed stops with the changed verdict, an
   await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{"plan":"first"}');
   await mkdir(join('cases', '00', 'audit'), { recursive: true }); await writeFile(join('cases', '00', 'audit', '00.aaaa1111.brief.json'), '{}'); await writeFile(join('cases', '00', 'audit', '00.aaaa1111.verdict.json'), '{}');
   const back = await next(state, '编写 00', gates(t.run));
-  assert.deepEqual([back.actions.map((a) => a.label), back.ready, c.attempts.write], [[], [], 1]);
+  assert.deepEqual([back.actions.map((a) => a.label), back.ready, c.attempts.write, c.stopped], [['编写 00'], [], 2, undefined]);
+  const task = t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args;
+  assert.match(task[task.indexOf('--note') + 1]!, /An independent audit compared your plan with the author's steps and sent it back/);
+  assert.match(c.review!.at(-1)!, /^场景保真：第 1 版计划被独立审核退回，带着退回原因重写一次/);
+  assert.equal(readFileSync(join('cases', '00', 'plan', '00.json'), 'utf8'), '{"plan":"first"}', 'the writer finds its plan as it was');
+  await writeFile(join('cases', '00', 'plan', '00.json'), '{"plan":"rewritten"}');
+  await mkdir(join('cases', '00', 'audit'), { recursive: true }); await writeFile(join('cases', '00', 'audit', '00.aaaa1111.brief.json'), '{}'); await writeFile(join('cases', '00', 'audit', '00.aaaa1111.verdict.json'), '{}');
+  const again = await next(state, '编写 00', gates(t.run));
+  assert.deepEqual([again.actions.map((a) => a.label), again.ready, c.attempts.write], [[], [], 2]);
   assert.match(c.stopped!, /审计判作者步骤 a2 的场景被改了：合成理由/);
-  assert.equal(readFileSync(join('cases', '00', 'plan', '00.json'), 'utf8'), '{"plan":"first"}');
   assert.equal(existsSync(join('cases', '00', 'audit', '00.aaaa1111.verdict.json')), true);
   c.stage = 'writing';
   delete c.stopped; // Exercise the independent passing plan fixture below.
@@ -559,13 +566,13 @@ test('a plan whose audit holds a step changed stops with the changed verdict, an
   assert.equal(readFileSync(join('plans-late', '00.json'), 'utf8'), '{"plan":"second"}');
 });
 
-test('a judgment Plumb holds for review goes to the blind auditor once; one Plumb rejects, or the blind auditor holds changed, stops with its fidelity judgment', async () => {
+test('a judgment Plumb holds for review goes to the blind auditor once; a plan that had its rewrite stops where Plumb rejects it or the blind auditor holds changed', async () => {
   await world(1);
   const plumbVerdict = (action: string) => JSON.stringify({ steps: [{ n: 'a2', verdict: 'changed', step_indices: [1], rationale: '合成：Plumb 判改变', model_judgment: { choice: '改变', confidence: 0.91, gate: { action } } }, { n: 'a3', verdict: 'preserved', step_indices: [2], rationale: '合成' }] });
   let ready = false;
   const t = tools((tool) => tool === 'fidelity-apply.ts' ? ok(JSON.stringify(ready ? { ready: true, merged: [], attention: [], skipped: [] } : { ready: false, merged: [], attention: [{ file: '00.json', state: '未确认', message: '审计判作者步骤 a2 的场景被改了：合成理由' }], skipped: [] })) : undefined);
   const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
-  const c = state.cases[0]!; c.stage = 'writing'; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true;
+  const c = state.cases[0]!; c.stage = 'writing'; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true; c.audit_rewrite = 0;
   const audit = join('cases', '00', 'audit');
   await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
   await mkdir(audit, { recursive: true }); await writeFile(join(audit, '00.aaaa1111.brief.json'), '{}'); await writeFile(join(audit, '00.aaaa1111.verdict.json'), plumbVerdict('review'));
