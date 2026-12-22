@@ -791,6 +791,11 @@ export function culprits(rows: Iterable<ReturnRowRaw>): Set<string> {
   }
   return named;
 }
+/** The runner sent the device nothing of this case: the return holds the runner's own diagnoses (diag-<row>.txt) and no session with a device or a host. */
+export const neverSent = (row: ReturnRowRaw): boolean => {
+  const kept = row.verdict === 'inconc' && isRecord(row.sessions) ? Object.keys(row.sessions) : [];
+  return kept.length > 0 && kept.every((name) => name.startsWith('diag-'));
+};
 export const unjudged = (row: ReturnRowRaw): boolean => row.verdict === 'none' ||
   (row.verdict === 'inconc' && isRecord(row.execution_contexts) &&
    (row.execution_contexts.checked === false || row.execution_contexts.observed === 'inconc')) || (isRecord(row.report_check) && row.report_check.resolved === false);

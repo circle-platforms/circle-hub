@@ -887,6 +887,21 @@ test('a case that used its last round leaves alone: a case that failed beside it
   assert.match((await rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run))).message, /^这一轮测试执行 2 条全部通过（另有 1 条不放进自动化用例 Excel），没有要返工的$/);
 });
 
+test('a run in which the runner sent the device nothing of a case takes none of its device rounds: the plan goes back to its writer with the reason, and after three such runs the case leaves', async () => {
+  const said = 'row=34 object=Seg0_tmp method=cmd_config not_sent (unapproved_command): row 34 Seg0_tmp.cmd_config context=segment.config';
+  const unsent = (item: string) => ({ item, verdict: 'inconc', log: null, sessions: { 'diag-34.txt': 'job1/diag-34.txt' } });
+  const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, unsent(b!), { item: c, verdict: 'pass' }]);
+  await mkdir(join('returns-1', 'job1')); await writeFile(join('returns-1', 'job1', 'diag-34.txt'), `${said}\n${said}\n`);
+  const once = await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
+  assert.deepEqual([once.reworked, state.cases.map((row) => [row.device_rounds ?? 0, row.unsent_rounds ?? 0])], [['01'], [[1, 0], [0, 1], [1, 0]]]);
+  const note = t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts').at(-1)!.args;
+  assert.ok(note[note.indexOf('--note') + 1]!.includes(`The runner sent the device nothing of the last plan, which is not counted as a device round. Its reason: ${said};`), note[note.indexOf('--note') + 1]);
+  Object.assign(state.cases[1]!, { stage: 'ready', unsent_rounds: 2 });
+  await returned('returns-2', [{ item: state.cases[0]!.autoid, verdict: 'pass' }, unsent(state.cases[1]!.autoid), { item: state.cases[2]!.autoid, verdict: 'pass' }]);
+  const last = await rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run));
+  assert.deepEqual([last.gave_up.map((g) => g.reason), state.cases[1]!.excluded], [['执行器 3 次都没有把这条用例发到设备'], '执行器 3 次都没有把这条用例发到设备']);
+});
+
 test('a delivery volume in which a case fails is opened again without it until MAX_VOLUMES; the last one that fails ends the device runs', async () => {
   const { state, t } = await afterDevice(([a, b, c, d]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }, { item: d, verdict: 'pass' }], { count: 4 });
   state.cases[1]!.device_rounds = 2;

@@ -42,7 +42,7 @@ import { deviceReadNote, HOST_ENV_PROBE_LINE, HOST_READS_DIRECTORY, hostReadNote
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { confirmedUnsupported, markedUnsupported } from '../functions/unsupported.ts';
 import { recordedSessionSyntaxRejected } from '../functions/session-rejections.ts';
-import { AttributionCallError, CLOSING, culprits, deviceOutputs, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, type CaseNote } from '../functions/delivery.ts';
+import { AttributionCallError, CLOSING, culprits, deviceOutputs, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, type CaseNote } from '../functions/delivery.ts';
 import { COMPILE_DIRECTORIES, ROUND_PREFIXES, SET_ASIDE_PREFIX, judgedPlanRun, position, roundDirectories, roundUnsentBatches, rowsOfRound, JEV_KEY_STOP, JEV_KEY_LOCAL_STOP, PLUMB_REFUSED_STOP } from '../functions/round-position.ts';
 import { SCOPES, FINAL_DELIVERY, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
 import { getRetrying, readSubmittedFileBytes, type RetryControl } from '../functions/hub-retry.ts';
@@ -66,6 +66,8 @@ export interface CaseState {
   run_index?: string;
   carry?: string;
   device_rounds?: number;
+  /** Runs in which the runner sent the device nothing of the case. They are not device rounds. */
+  unsent_rounds?: number;
   /** One entry a device round: its plans, its returns, the failure note kept for it and the cause that note registered. */
   prior?: Array<{ plans: string; returns: string; notes?: string; attribution?: Attribution }>;
   prior_rejections?: PriorDeviceRejection[];
@@ -1485,6 +1487,16 @@ async function confirmedUnsupportedCases(state: PipelineState, failed: readonly 
   return stopped;
 }
 
+/** What the runner wrote of the rows it did not send, each reason once. */
+async function diagnosesOf(found: { dir: string; row: Record<string, unknown> }): Promise<string> {
+  const said = new Set<string>();
+  for (const name of Object.values(isRecord(found.row.sessions) ? found.row.sessions : {})) {
+    const text = await readFile(resolveInsideCwd(resolveCwdRoots(), join(found.dir, String(name)), 'returns').canonical, 'utf8').catch(() => '');
+    for (const line of text.split(/\r?\n/)) if (line.trim()) said.add(line.trim());
+  }
+  return [...said].join('; ').slice(0, NOTE_CHARS / 2);
+}
+
 export async function rework(state: PipelineState, open: Record<string, unknown>, returnsDir: string, notesDir: string | undefined, g: Gates): Promise<Reworked> {
   const inPlay = state.cases.filter((c) => c.stage !== 'excluded');
   const unfinished = inPlay.filter((c) => c.stage !== 'ready');
@@ -1510,7 +1522,8 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   for (const c of reachedInPlay) {
     const row = rows.get(c.autoid);
     if (!row) throw new CallFailure('invalid_parameters', `${returnsDir} 的这一轮测试执行里没有条目 ${c.autoid}；写这次合并运行的回传目录`, '检查回传目录与当前编译运行后重试');
-    if (!state.volume && (!unjudged(row) || blamed.has(c.autoid))) c.device_rounds = (c.device_rounds ?? 0) + 1;
+    if (!state.volume && neverSent(row)) c.unsent_rounds = (c.unsent_rounds ?? 0) + 1;
+    else if (!state.volume && (!unjudged(row) || blamed.has(c.autoid))) c.device_rounds = (c.device_rounds ?? 0) + 1;
     c.device_passed = row.verdict === 'pass';
     if (failedRow(row, blamed)) failed.push(c);
   }
@@ -1533,8 +1546,10 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   const round = Math.max(1, ...state.cases.map((c) => c.device_rounds ?? 0)) + 1;
   const verdictOf = (c: CaseState) => String(rows.get(c.autoid)!.verdict);
   const verdictLabel = (v: string) => (isVerdict(v) ? vocabLabel('verdict', v) : v);
-  const gaveUp = reworkable.filter((c) => (c.device_rounds ?? 0) >= MAX_ROUNDS);
-  for (const c of gaveUp) c.gave_up = `测试执行 ${c.device_rounds} 轮仍未通过（最后一轮判定：${verdictLabel(verdictOf(c))}）`;
+  // Three plans of a case that the runner would not send end its rework as three device rounds do.
+  const spent = (rounds: number | undefined) => (rounds ?? 0) >= MAX_ROUNDS;
+  const gaveUp = reworkable.filter((c) => spent(c.device_rounds) || spent(c.unsent_rounds));
+  for (const c of gaveUp) c.gave_up = spent(c.device_rounds) ? `测试执行 ${c.device_rounds} 轮仍未通过（最后一轮判定：${verdictLabel(verdictOf(c))}）` : `执行器 ${c.unsent_rounds} 次都没有把这条用例发到设备`;
   const done = (message: string): Reworked => ({ ...summary(state, []), message, round, carried: [], reworked: [], gave_up: gaveUp.map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) });
   if (state.volume) {
     const notPassed = reachedInPlay.filter((c) => verdictOf(c) !== 'pass');
@@ -1601,7 +1616,8 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     (c.prior ??= []).push({ plans: priorPlans, returns: ran.get(c.autoid)!.dir, ...(notes ? { notes } : {}), ...(isAttribution(cause) ? { attribution: cause } : {}) });
     c.stage = 'accepted'; c.attempts.write = 0; delete c.ready_sha256; delete c.pending;
     const facts = noticed.get(c) ?? [];
-    c.carry = `Device test execution round ${c.device_rounds} did not pass (verdict: ${String(rows.get(c.autoid)!.verdict)}); see the task file for this round's plan, device returns, and failure analysis${facts.length ? `. Plan check observations: ${facts.join('; ')}` : ''}`.slice(0, NOTE_CHARS);
+    const unsent = neverSent(rows.get(c.autoid)!) ? await diagnosesOf(ran.get(c.autoid)!) : '';
+    c.carry = `${unsent ? `The runner sent the device nothing of the last plan, which is not counted as a device round. Its reason: ${unsent}` : `Device test execution round ${c.device_rounds} did not pass (verdict: ${String(rows.get(c.autoid)!.verdict)})`}; see the task file for this round's plan, device returns, and failure analysis${facts.length ? `. Plan check observations: ${facts.join('; ')}` : ''}`.slice(0, NOTE_CHARS);
   }
   const actions: Action[] = [];
   const { carried } = await takeCarried(state, remaining.filter((c) => !rewrite.includes(c)), carriedBy, g, actions);
@@ -1681,7 +1697,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     delete c.judge_gate;
     delete c.hand_in;
     // What the devices said was said of the workbooks of the runs before: under the new run every case is verified again, with its rounds.
-    delete c.device_rounds; delete c.device_passed; delete c.gave_up;
+    delete c.device_rounds; delete c.unsent_rounds; delete c.device_passed; delete c.gave_up;
   }
   delete state.volume;
   // Left out by whoever launched the compile, not by the flow: the cases the open record leaves out that the pipeline never had.
