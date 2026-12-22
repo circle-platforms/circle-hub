@@ -24,12 +24,9 @@ function excluded(run: FlowRun, ids: readonly string[]): void {
     assert.ok(row.excluded, JSON.stringify(row));
   }
 }
-function retainedAnalysisFailure(run: FlowRun, index: string): string {
+function analysisFailures(run: FlowRun, index: string): unknown[] {
   const checkpoint = json(join(run.folder, 'compile-checkpoint.json'));
-  const facts = Object.entries(checkpoint.idempotency).filter(([key]) => key.endsWith(':analysis_unavailable:' + index + ':1'));
-  assert.equal(facts.length, 1, JSON.stringify(checkpoint));
-  assert.ok(typeof facts[0]![1] === 'string' && (facts[0]![1] as string).trim());
-  return facts[0]![1] as string;
+  return Object.entries(checkpoint.idempotency).filter(([key]) => key.endsWith(':analysis_unavailable:' + index + ':1')).map(([, fact]) => fact);
 }
 function noPackRestart(run: FlowRun): void {
   assert.equal(run.result.status, 'done', JSON.stringify(run.result).slice(0, 1200));
@@ -101,29 +98,37 @@ test('S12 两个批次的失败分析没有交回结论，既有分析保留，�
   const missing = rows.find((row: { autoid: string }) => row.autoid === cases[3]!.autoid);
   const kept = rows.find((row: { autoid: string }) => row.autoid === cases[size]!.autoid);
   assert.equal(missing.prior[0].notes, undefined);
-  retainedAnalysisFailure(run, missing.plan.index);
+  // A call that brought no answer says nothing of the case, so it is not recorded as an analysis that could not be had. It is asked once all the same.
+  assert.deepEqual(analysisFailures(run, missing.plan.index), []);
   assert.ok(kept.prior[0].notes);
   assert.ok(existsSync(join(run.folder, kept.prior[0].notes, kept.plan.index + '.json')));
   assert.ok(existsSync(join(run.folder, missing.prior[0].returns, 'index.json')));
 });
 
-test('S12 失败分析交回了不能通过证据检查的结论，不再询问相同分析，真实设备结果继续用于返工', { skip, timeout: 1_200_000 }, async () => {
-  const ids = autoids(3), cases = standardCases(ids);
+// A conclusion without a remedy is refused whole and the reason kept. One that only quotes a line the device never said loses that quote
+// and keeps the rest: the analysis is not asked again, so refusing all of it would lose what did hold.
+test('S12 失败分析交回了不能通过检查的结论，不再询问相同分析；只有引用对不上的去掉那一处、其余留下，真实设备结果继续用于返工', { skip, timeout: 1_200_000 }, async () => {
+  const ids = autoids(4), cases = standardCases(ids);
   const run = await runCompileFlow(bed, {
-    cases, fail: [{ batch: 1, at: 0, rounds: 1 }, { batch: 1, at: 1, rounds: 1 }],
-    businessFailures: { [ids[0]!]: 'invalid_analysis' },
+    cases, fail: [0, 1, 2].map(at => ({ batch: 1, at, rounds: 1 })),
+    businessFailures: { [ids[0]!]: 'invalid_analysis', [ids[2]!]: 'misquoted_analysis' },
   });
   noPackRestart(run);
-  assert.deepEqual([run.result.totals, run.submissions], [all(3), [3, 3]]);
-  assert.deepEqual(run.agents.filter(shown => shown.startsWith('失败分析 ')).map(label).sort(), ['失败分析 00', '失败分析 01']);
+  assert.deepEqual([run.result.totals, run.submissions], [all(4), [4, 4]]);
+  assert.deepEqual(run.agents.filter(shown => shown.startsWith('失败分析 ')).map(label).sort(), ['失败分析 00', '失败分析 01', '失败分析 02']);
   const noted = run.commands.filter(one => one.label.startsWith('记下失败分析 '));
-  assert.equal(noted.length, 2);
+  assert.equal(noted.length, 3);
   assert.equal(noted.filter(one => one.code !== 0).length, 1);
   const casesAfter = state(run).cases;
   const refused = casesAfter.find((row: { autoid: string }) => row.autoid === ids[0]);
   assert.equal(refused.prior[0].notes, undefined);
-  retainedAnalysisFailure(run, refused.plan.index);
-  assert.ok(casesAfter.find((row: { autoid: string }) => row.autoid === ids[1]).prior[0].notes);
+  const [fact, ...more] = analysisFailures(run, refused.plan.index);
+  assert.deepEqual(more, []);
+  assert.match(String(fact), /结论未收下/);
+  const noteOf = (id: string) => { const row = casesAfter.find((one: { autoid: string }) => one.autoid === id); return json(join(run.folder, row.prior[0].notes, row.plan.index + '.json')).cases[id]; };
+  assert.ok(noteOf(ids[1]!).evidence);
+  const misquoted = noteOf(ids[2]!);
+  assert.deepEqual([misquoted.judged, misquoted.cause, misquoted.remedy, misquoted.evidence], ['合成失败分析', '合成原因', '合成修正', undefined]);
 });
 
 test('S12 第一次审计被客户端拒绝，正在运行的写手保留结果，每个独立审计任务只调用一次', { skip, timeout: 900_000 }, async () => {

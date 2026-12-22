@@ -59,7 +59,7 @@ export interface FlowOptions {
   unsupported?: CasePlace[];
   ends?: AgentFailure[];
   /** A normal subagent hand-back that the corresponding real tool refuses. Later calls would be good. */
-  businessFailures?: Record<string, 'invalid_record' | 'invalid_plan' | 'skipped' | 'missing_verdict' | 'changed_verdict' | 'invalid_analysis' | 'invalid_quote'>;
+  businessFailures?: Record<string, 'invalid_record' | 'invalid_plan' | 'skipped' | 'missing_verdict' | 'changed_verdict' | 'invalid_analysis' | 'misquoted_analysis' | 'invalid_quote'>;
   /** Refuse a real command before it runs in this scope, as when a client loses its connection. */
   interrupt?: { scope: number; tool: string; command?: string; afterDeviceSubmission?: boolean };
   /** Circle rejects every attempt to dispatch this type before an agent starts. */
@@ -419,7 +419,8 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
       assert.ok(newest, label + '：这条用例有设备输出');
       const at = readFileSync(newest, 'utf8').split('\n').findIndex((line) => line.includes(SAID(autoid)));
       assert.ok(at >= 0, label + '：设备输出里有这条用例没有通过的那一行');
-      if (failsBusiness(autoid, 'invalid_analysis')) {
+      if (failsBusiness(autoid, 'invalid_analysis')) return { judged: '合成失败分析', remedy: ' ' };
+      if (failsBusiness(autoid, 'misquoted_analysis')) {
         const beyond = readFileSync(newest, 'utf8').split('\n').length + 1;
         return { judged: '合成失败分析', cause: '合成原因', remedy: '合成修正', evidence: { excerpt: 'E1', from_line: beyond, to_line: beyond } };
       }
