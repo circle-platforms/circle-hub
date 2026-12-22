@@ -2424,7 +2424,8 @@ test('under a new pack a case that used its rounds is written again with its las
   assert.deepEqual([again.device_rounds, again.gave_up, again.excluded], [undefined, undefined, undefined]);
   assert.deepEqual(again.prior!.at(-1), { plans: join('renew-1', 'prior-plans'), returns: 'returns-1', notes: 'notes', attribution: 'unattributed' });
   assert.equal(JSON.parse(readFileSync(join('renew-1', 'prior-plans', '01.json'), 'utf8')).plan_run, before, 'the plan is stamped with the run it was judged in');
-  assert.match(again.carry ?? '', /written again with new rounds/);
+  const task = t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write'))!.args;
+  assert.match(task[task.indexOf('--note') + 1]!, /written again with new rounds/);
 });
 
 test('renew onto a new booking omits the released booking\'s pinned bed documents so open-compile binds the new booking\'s revisions', async () => {

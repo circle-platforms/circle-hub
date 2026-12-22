@@ -23,7 +23,7 @@
 import { isLegacyRoute } from './partition-route.ts';
 import { volumeOrder, type MovedCase } from './channels.ts';
 import {
-  CLOSING, JUDGE_LINES, REPORT_FILES, STATUS, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict,
+  CLOSING, judgeLine, REPORT_FILES, STATUS, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict,
   type Assembly, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type Dispatch, type JudgeMode, type Original, type OutOfScopeCase,
   type ReportInput, type ScopeSummary, type Status,
 } from './delivery.ts';
@@ -318,6 +318,7 @@ const RULES: { [K in Field]-?: (context: Context) => ReportInput[K] } = {
   generatedAt: (c) => c.args.generatedAt,
   build: (c) => c.args.build,
   judge: (c) => c.args.judge,
+  fidelityJudges: (c) => unionPer(c.inputs, (input) => input.fidelityJudges),
   assembly: (c) => c.assembly,
   notes: (c) => ({ cases: c.notes }),
   originals: (c) => c.originals,
@@ -528,7 +529,7 @@ export function finalSummary(args: { input: ReportInput; judge: JudgeMode; gener
   const scopeOf = new Map(scopes.flatMap((row) => row.cases.map((autoid) => [autoid, row.scope] as const)));
   const moved = choice.kind === 'single' ? receipts.find((receipt) => receipt.ref.scope === choice.part.part.scope)?.passMoved ?? [] : [];
   return {
-    schema: 'case-delivery@1', generator: GENERATOR, name: input.name, generated_at: args.generatedAt, build: input.build, judge: args.judge, judge_line: JUDGE_LINES[args.judge],
+    schema: 'case-delivery@1', generator: GENERATOR, name: input.name, generated_at: args.generatedAt, build: input.build, judge: args.judge, judge_line: judgeLine(args.judge, input.fidelityJudges),
     totals: input.assembly.totals,
     progress: sumProgress(receipts, scopes.filter((row) => row.delivery === null).reduce((n, row) => n + row.cases.length, 0)),
     verdict_summary: assemblyVerdictSummary(input.assembly.cases, input),

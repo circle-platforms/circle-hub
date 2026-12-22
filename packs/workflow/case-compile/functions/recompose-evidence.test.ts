@@ -1,20 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { acceptsPack as inWorkflow } from './recompose-evidence.ts';
-import { acceptsPack as inRecompose } from '../recompose/functions/recompose-evidence.ts';
-import { acceptsPack as inAuthority } from '../authority/functions/recompose-evidence.ts';
-import { acceptsPack as inAdjudication } from '../adjudicate/functions/recompose-evidence.ts';
+import { acceptsPack } from './recompose-evidence.ts';
 
-// A recomposition record is admitted only under a pack number the list of its reader names. The numbers are written by hand at each version bump; a
-// number left out refuses the first recomposition made under the new pack, in the middle of a compile, as an unsupported skill version.
-const packOf = (folder: string): { id: string; version: string } => JSON.parse(readFileSync(new URL(`../${folder}/pack.json`, import.meta.url), 'utf8'));
-
-test('every reader of recomposition records admits the number each of the three recompose packs has now', () => {
-  for (const folder of ['recompose', 'authority', 'adjudicate']) {
-    const { id, version } = packOf(folder);
-    for (const [place, accepts] of Object.entries({ workflow: inWorkflow, recompose: inRecompose, authority: inAuthority, adjudication: inAdjudication })) {
-      assert.equal(accepts(`${id}@${version}`, id), true, `${place} reader, ${id}@${version}`);
-    }
-  }
+test('a recomposition is read by the format of its pack, not by a list of versions', () => {
+  for (const version of ['1.1.3', '1.1.33', '1.2.0', '1.5.10', '1.99.0']) for (const pack of ['recompose', 'recompose-authority', 'recompose-adjudication']) assert.equal(acceptsPack(`${pack}@${version}`, pack), true, `${pack}@${version}`);
+  for (const version of ['1.1.2', '1.0.9', '0.9.0', '2.0.0', '1.5.10-rc.1', '1.5']) assert.equal(acceptsPack(`recompose@${version}`, 'recompose'), false, version);
+  assert.equal(acceptsPack('recompose-authority@1.2.0', 'recompose'), false);
+  const own = readFileSync(new URL('./recompose-evidence.ts', import.meta.url), 'utf8');
+  for (const copy of ['recompose', 'authority', 'adjudicate']) assert.equal(readFileSync(new URL(`../${copy}/functions/recompose-evidence.ts`, import.meta.url), 'utf8'), own, copy);
 });

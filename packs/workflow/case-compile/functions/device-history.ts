@@ -130,6 +130,10 @@ export function priorDeviceHistory(file: DeviceHistoryFile | null, autoid: strin
       });
     }
   }
+  // An older Hub lists the latest runs of this mind map up to the number it was asked for and calls that complete: a compile that gives each case a run
+  // of its own fills the list with six cases, and a case that is not in it may have run before.
+  const { limit, runs, complete, subjects } = file.answer;
+  if (!entries.length && (!complete || (limit !== null && runs.length === limit))) return empty('unavailable_from_hub', `The Hub listed the latest ${runs.length} test executions of ${subjects[0] ?? 'this mind map'} and this case is in none of them; whether an older one ran it is not known`);
   if (!entries.length) return empty('none_found');
   entries.sort((a, b) => (a.order < b.order ? 1 : a.order > b.order ? -1 : 0));
   const passed = entries.findIndex((entry) => entry.verdict === 'pass');
