@@ -667,6 +667,27 @@ test('a compile of several batches reworks a case that failed in a later batch: 
   assert.deepEqual([distinct(reworked.map((call) => String(flag(call, '--from')))), new Set(reworked.map((call) => flag(call, '--dir'))).size], [['run_01batchplanbatchplan002', 'run_01batchplanbatchplan003'], 1]);
 });
 
+test('a compile with a batch for each case is run to its end in one launch: a round or a batch not reached before starts the count of steps again', async () => {
+  // The curl compile of 2026-12-16 to 12-18: 27 cases, one batch each, and cases that fail in every round. Its launches stopped five times at 256 steps while the batches were still coming back.
+  const failed = autoidOf(26);
+  const w = await makeWorld({ cases: 27, batchSize: 1, verdict: (_run, autoid) => (autoid === failed ? 'fail' : 'pass') });
+  const result = await w.run(startArgs());
+  assert.equal(result.status, 'done', String(result.reason ?? ''));
+  assert.equal(w.commands.filter((c) => toolOf(c) === 'pipeline.ts' && c.includes(' rework ')).length, MAX_ROUNDS, 'every device round of the failing case came back in this launch');
+});
+
+test('a launch that changes its state without reaching a new round or batch ends at the bound', async () => {
+  // The merge tool leaves a new directory each time and no merge in it: the state differs at every step, and the round never gets on.
+  const w = await makeWorld({ cases: 1, intercept: (tool, words) => {
+    if (tool !== 'open-merge.ts') return undefined;
+    mkdirSync(words[words.indexOf('--out') + 1]!, { recursive: true });
+    return { code: 0, output: JSON.stringify({ name: 'merge', done: true, metadata: {}, response: {} }) };
+  } });
+  const result = await w.run(startArgs());
+  assert.equal(result.status, 'stopped');
+  assert.match(String(result.reason), /走了 256 步，没有到新的轮次或批次/);
+});
+
 // Decision 388 removes automatic plan rewrites after a Hub refusal. The current story checks that a refusal is recorded while other cases can carry on.
 
 test('a launch given another booking than the finished compile was opened under tells the delivery which booking it settles and sends nothing to the devices again; the same booking runs the command it ran before', async () => {

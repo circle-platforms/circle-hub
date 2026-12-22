@@ -207,13 +207,16 @@ function normalizeCheckpoint(raw) {
 }
 const saveCheckpoint = (cp) => pipeline('checkpoint --state ' + q(ctx.state) + ' --result ' + base64(JSON.stringify(cp)), '写检查点')
 
-async function runStateGraph({ initialNode, state, nodes, edges, onTransition, maxSteps = GRAPH_STEPS_MAX }) {
-  let node = initialNode, limit = maxSteps
-  for (let steps = 0; steps < limit; steps++) {
+// The bound ends a launch that goes round without getting on. A round or a batch not reached before is getting on, so the count starts again
+// there: a compile whose environment gives each case a batch of its own takes more steps in one round than the bound.
+async function runStateGraph({ initialNode, state, nodes, edges, onTransition, reached, maxSteps = GRAPH_STEPS_MAX }) {
+  const seen = new Set()
+  let node = initialNode
+  for (let steps = 0; steps < maxSteps; steps++) {
     const handler = nodes[node]
     if (typeof handler !== 'function') throw failure(WORD.unavailable, '工作流状态图缺少节点 ' + node, again)
-    const out = await handler(state)
-    if (state.pos?.schedule) limit = Math.max(limit, maxSteps * state.pos.schedule.total)
+    const out = await handler(state), at = reached(state)
+    if (at !== null && !seen.has(at)) { seen.add(at); steps = 0 }
     if (out && out.terminal !== undefined) {
       if (onTransition) await onTransition(state, node, 'done', null)
       return out.terminal
@@ -223,7 +226,7 @@ async function runStateGraph({ initialNode, state, nodes, edges, onTransition, m
     if (onTransition) await onTransition(state, node, out.event, nextNode)
     node = nextNode
   }
-  throw failure(WORD.unavailable, '工作流状态图超过最大步数 ' + limit + ' 仍未结束', again)
+  throw failure(WORD.unavailable, '工作流状态图走了 ' + maxSteps + ' 步，没有到新的轮次或批次', again)
 }
 
 // Circle owns the lifecycle of each agent call. A result that did not reach the flow stays a fact, never a successful hand-back.
@@ -762,6 +765,8 @@ async function compile() {
   }
   return runStateGraph({
     initialNode: 'load_position', state, nodes, edges: EDGES,
+    // Rounds are bounded by the device rounds of a case and batches by the compile, so the positions that start the count again are too.
+    reached: ({ pos }) => pos?.state ? JSON.stringify([pos.state.round_dir, pos.state.merge.batch ?? 1, pos.state.returns.batches?.back ?? 0]) : null,
     onTransition: async (g, _from, _ev, to) => { if (to) g.cp.node = to; if (g.dirty && g.pos?.opened?.exists) { await saveCheckpoint(g.cp); g.dirty = false } },
   })
 }
