@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { alternativeLines, caseProfile, commandCounts, inverseLine, inverseLines, isGlobalOnlyCommand, isSessionTransitionCommand, readCommandPolicy, signatureAccess, volumeOrder, writesConfiguration, type CommandPolicy, type ParsedCommand } from './command-policy.ts';
+import { alternativeLines, caseProfile, commandCounts, inverseLine, inverseLines, isGlobalOnlyCommand, isSessionTransitionCommand, noUndoOf, readCommandPolicy, signatureAccess, type CommandPolicy, type ParsedCommand, volumeOrder, writesConfiguration } from './command-policy.ts';
 
 const base = { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [] };
 const declared = {
@@ -280,4 +280,12 @@ test('session_transition_prefixes validates its shape and matches commands by wh
   ]) {
     assert.equal(readCommandPolicy({ ...base, session_transition_prefixes: bad }), null, JSON.stringify(bad));
   }
+});
+
+test('a command the product declares without undo owes none, and only that command', () => {
+  const policy = readCommandPolicy({ schema: 'command-policy@1', read_only: [], inverse_rules: [], no_undo: [{ command_prefix: '/commands/clear/statistics', source: 'resets counters' }] })!;
+  assert.equal(writesConfiguration(policy, '/commands/clear/statistics/widget', null), false);
+  assert.equal(writesConfiguration(policy, '/commands/clear/widget', null), true);
+  assert.equal(noUndoOf(policy, '/commands/clear/statistics'), 'resets counters');
+  assert.equal(readCommandPolicy({ schema: 'command-policy@1', read_only: [], inverse_rules: [], no_undo: [{ command_prefix: '/commands/clear' }] }), null);
 });

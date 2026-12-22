@@ -454,8 +454,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/command-policy.ts",
-      "sha256": "3dd1f375321165e5a9bd3d93fcd453b3e026a57ae9cb9462058c5a5cc880bd42",
-      "size": 15007
+      "sha256": "4424ed12fb185ad1d637540144c0ffc010874f4daf22680009aa142849b7faf3",
+      "size": 15796
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/grammar.ts",
@@ -479,8 +479,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/index.ts",
-      "sha256": "f8a120ada0b8f50531513621c05f672257fe33e21a6ea090eba45e60c90caa40",
-      "size": 69094
+      "sha256": "ff56b419ac2d9c594cbeb8d63d1bfb5fa052d903688c11cc64042948ee98afbf",
+      "size": 69348
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/plan-ir.schema.json",

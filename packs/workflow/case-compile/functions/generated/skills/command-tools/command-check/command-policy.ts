@@ -11,7 +11,7 @@ export interface CommandLexerPolicy {
  unquoted_native_patterns?:Record<string,{global:string;segment?:string}>;
  untracked_unquoted_forbid_patterns?:Record<string,string[]>;
 }
-export interface CommandPolicy {schema:'command-policy@1';read_only:string[];inverse_rules:Array<{source_prefix:string;inverse_prefix:string;leading_parameters?:number}>;inverse_alternatives?:Array<[string,string]>;confirmations?:Confirmation[];persistence_channels?:PersistenceChannel[];configuration_access?:string[];global_only_prefixes?:string[];global_only_sections?:string[][];session_transition_prefixes?:string[];lexer?:CommandLexerPolicy}
+export interface CommandPolicy {schema:'command-policy@1';read_only:string[];inverse_rules:Array<{source_prefix:string;inverse_prefix:string;leading_parameters?:number}>;inverse_alternatives?:Array<[string,string]>;confirmations?:Confirmation[];persistence_channels?:PersistenceChannel[];configuration_access?:string[];no_undo?:Array<{command_prefix:string;source:string}>;global_only_prefixes?:string[];global_only_sections?:string[][];session_transition_prefixes?:string[];lexer?:CommandLexerPolicy}
 export function pathSegments(path:unknown):string[]|null {
  if(typeof path!=='string'||!path.startsWith('/'))return null;
  const parts=path.slice(1).split('/');if(parts[0]!=='commands'||parts.some(part=>!part||part==='.'||part==='..'||/[\u0000-\u0020]/.test(part)))return null;
@@ -25,11 +25,15 @@ export function signatureAccess(signatures:readonly unknown[],reference:string):
  if(names.size!==1)return null;
  const [name]=[...names];return name;
 }
+/** What the product says of a command that leaves nothing to undo, or null. Only a declared one: nothing is inferred from its words. */
+export function noUndoOf(policy:Pick<CommandPolicy,'no_undo'>|null|undefined,path:string):string|null {
+ return policy?.no_undo?.find(row=>within(path,row.command_prefix))?.source??null;
+}
 /** Whether a command writes configuration and so owes a declared inverse or a runner cleanup. A command under a read_only prefix never
  * does. Where the product declares configuration_access, a command whose signature declares another access level does not either: it
  * acts on the device without leaving configuration behind. A level the catalog does not state counts as writing. */
 export function writesConfiguration(policy:CommandPolicy,path:string,access:string|null):boolean {
- if(policy.read_only.some(prefix=>within(path,prefix)))return false;
+ if(policy.read_only.some(prefix=>within(path,prefix))||noUndoOf(policy,path)!==null)return false;
  if(!policy.configuration_access||access===null)return true;
  return policy.configuration_access.includes(access);
 }
@@ -93,7 +97,7 @@ function validLexer(value:unknown):boolean {
 }
 // `credentials` and `forbidden_combinations` stay accepted keys and are not read: product packs published before the owner's answers of 2026-12-20 declare them, and the policies frozen with their knowledge roots still carry them.
 export function readCommandPolicy(value:unknown):CommandPolicy|null {
- if(!isRecord(value)||value.schema!=='command-policy@1'||Object.keys(value).some(key=>!['schema','read_only','inverse_rules','inverse_alternatives','confirmations','persistence_channels','forbidden_combinations','configuration_access','credentials','global_only_prefixes','global_only_sections','session_transition_prefixes','lexer'].includes(key))||!Array.isArray(value.read_only)||value.read_only.length>64||value.read_only.some(path=>!pathSegments(path))||!Array.isArray(value.inverse_rules)||value.inverse_rules.length>64)return null;
+ if(!isRecord(value)||value.schema!=='command-policy@1'||Object.keys(value).some(key=>!['schema','read_only','inverse_rules','inverse_alternatives','confirmations','persistence_channels','forbidden_combinations','configuration_access','credentials','global_only_prefixes','global_only_sections','session_transition_prefixes','no_undo','lexer'].includes(key))||!Array.isArray(value.read_only)||value.read_only.length>64||value.read_only.some(path=>!pathSegments(path))||!Array.isArray(value.inverse_rules)||value.inverse_rules.length>64)return null;
  for(const rule of value.inverse_rules)if(!isRecord(rule)||Object.keys(rule).some(key=>!['source_prefix','inverse_prefix','leading_parameters'].includes(key))||!pathSegments(rule.source_prefix)||!pathSegments(rule.inverse_prefix)||rule.leading_parameters!==undefined&&(!Number.isSafeInteger(rule.leading_parameters)||Number(rule.leading_parameters)<0||Number(rule.leading_parameters)>128))return null;
  if(value.inverse_alternatives!==undefined){
   if(!Array.isArray(value.inverse_alternatives)||value.inverse_alternatives.length>64)return null;
@@ -132,6 +136,7 @@ export function readCommandPolicy(value:unknown):CommandPolicy|null {
  if(value.session_transition_prefixes!==undefined){
   if(!Array.isArray(value.session_transition_prefixes)||value.session_transition_prefixes.some(path=>!pathSegments(path))||new Set(value.session_transition_prefixes).size!==value.session_transition_prefixes.length)return null;
  }
+ if(value.no_undo!==undefined&&(!Array.isArray(value.no_undo)||value.no_undo.length>64||value.no_undo.some(row=>!isRecord(row)||Object.keys(row).some(key=>key!=='command_prefix'&&key!=='source')||!pathSegments(row.command_prefix)||typeof row.source!=='string'||!row.source)||new Set(value.no_undo.map(row=>row.command_prefix)).size!==value.no_undo.length))return null;
  if(value.lexer!==undefined&&!validLexer(value.lexer))return null;
  if(value.persistence_channels!==undefined){
   const rows=value.persistence_channels;

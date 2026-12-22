@@ -1225,3 +1225,13 @@ test('the first call of a case to each shell of a test host is preceded by one t
   const rows = (blocks.ok ? blocks.payload.slots!.plan[0]!.data : {}) as { blocks: Array<{ id: string; call: { args: string[] } }> };
   assert.deepEqual([rows.blocks[0]!.id, rows.blocks[0]!.call.args[0], rows.blocks.at(-1)!.call.args[0], rows.blocks.filter((b) => b.call.args[0] === HOST_WIDTH_LINE).length], ['w_width', HOST_WIDTH_LINE, 'b', 1], JSON.stringify(blocks));
 });
+
+test('a command the product declares without undo needs no cleanup, automatic or by hand, and its neighbour still does', () => {
+  const policy = { ...ctx().policy!, no_undo: [{ command_prefix: '/commands/reset/counters' }] };
+  const run = (line: string, over: Record<string, unknown> = {}) => lowerPlanIr(readPlan({ cleanup_mode: 'auto', steps: [{ id: 's', object: 'seat0', method: 'command', args: [line], keywords: {} }], ...over }), ctx({ policy }));
+  const free = run('reset counters widget');
+  assert.ok(free.ok && (free.payload.slots!.plan[0]!.data as { steps: unknown[] }).steps.length === 1, JSON.stringify(free));
+  assert.deepEqual(((owed) => (owed.ok ? [] : owed.problems.map((p) => p.code)))(run('reset widgets')), ['cleanup_inverse_unknown']);
+  const manual = run('reset counters widget', { cleanup_mode: 'manual', manual_cleanup_blocks: [{ step_or_block_id: 's', call: { object: 'seat0', method: 'command', args: ['no widget'], keywords: {} }, reason: 'x', rationale: 'x' }] });
+  assert.ok(!manual.ok && manual.problems.some((p) => p.code === 'manual_cleanup_not_allowed'));
+});

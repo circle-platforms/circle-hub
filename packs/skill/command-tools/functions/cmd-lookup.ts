@@ -1,6 +1,6 @@
 import type { CommandParseStatus } from '../../../../contracts/generated/vocabulary.ts';
 import { CallFailure, clip, formatCallError, isRecord } from './call-error.ts';
-import { alternativeLines, inverseLine, isGlobalOnlyCommand, readCommandPolicy, signatureAccess, within, writesConfiguration, type CommandPolicy } from './modules/command-check/command-policy.ts';
+import { alternativeLines, inverseLine, isGlobalOnlyCommand, noUndoOf, readCommandPolicy, signatureAccess, within, writesConfiguration, type CommandPolicy } from './modules/command-check/command-policy.ts';
 import { commandIdentity, commandTokens, compileGrammar, parseCommandState, type CommandDefinition, type CommandGrammar } from './modules/command-check/grammar.ts';
 import { extractSectionPaths, type LockedTree } from './modules/command-check/catalog-selection.ts';
 import { blockPositions, ENTRY_HEADING, entryLines, nodeLines, sourceLines, type BlockPosition, type EntryText } from './modules/command-check/knowledge-text.ts';
@@ -297,7 +297,9 @@ function policyLines(source: LookupSource, head: { node: Row; def: Row; words: s
   const out: string[] = compact ? [] : [`# Policy: read-only [${policy.read_only.join(', ') || 'none'}]; inverse pairs [${pairs.map((pair) => pair.join('/')).join(', ') || 'none'}].`];
   const path = String(head.node.path), line = head.words.join(' '), readOnly = policy.read_only.find((prefix) => within(path, prefix));
   const levels = outsideConfigurationLevels(policy, path, head.def);
+  const without = noUndoOf(policy, path);
   if (readOnly !== undefined) out.push(`# Read-only under ${readOnly}; no undo needed.`);
+  else if (without !== null) out.push(`# No undo needed; the product declares that it leaves nothing to undo: ${without}`);
   else if (levels !== null) out.push(`# Access level ${levels.join(', ')} is non-configuration; no undo needed.`);
   else {
     const siblings = alternativeLines(policy, [line]);
@@ -555,6 +557,8 @@ function outsideConfigurationLevels(policy: CommandPolicy, path: string, def: Ro
 function resolveUndo(tree: LockedTree, policy: CommandPolicy | null, path: string, headWords: string[], def: Row, line: string, readOnly: boolean | null, access: string | null = null): VerifyCommandResult['undo'] {
   if (readOnly === true) return { kind: 'none_needed', candidates: [], note: 'read-only prefix' };
   if (policy === null) return { kind: 'unknown', candidates: [], note: 'missing valid command_policy' };
+  const without = noUndoOf(policy, path);
+  if (without !== null) return { kind: 'none_needed', candidates: [], note: `the product declares that it leaves nothing to undo: ${without}` };
   if (access !== null && !writesConfiguration(policy, path, access)) return { kind: 'none_needed', candidates: [], note: `non-configuration access level ${access}` };
   const pairs = policy.inverse_alternatives ?? [];
   const headLine = headWords.join(' ');

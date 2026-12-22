@@ -23,7 +23,7 @@ export interface ModelPlanIr {
   blocks?: Array<Record<string, unknown>>; block_context?: { preconditions?: Array<Record<string, unknown>>; causal_links?: Array<Record<string, unknown>>; responders?: Array<Record<string, unknown>> };
   criteria?: Array<Record<string, unknown>>; obligations?: Array<Record<string, unknown>>;
 }
-export interface LoweringPolicy { read_only: string[]; inverse_rules: Array<{ source_prefix: string; inverse_prefix: string; leading_parameters?: number }>; inverse_alternatives?: string[][] }
+export interface LoweringPolicy { read_only: string[]; no_undo?: Array<{ command_prefix: string }>; inverse_rules: Array<{ source_prefix: string; inverse_prefix: string; leading_parameters?: number }>; inverse_alternatives?: string[][] }
 export interface LoweringRunnerCleanup { objects: string[]; rules: Array<{ prefixes: string[]; clears?: string[] }> }
 export interface LoweringIface { family: AddressFamily; address: string; value: bigint; prefix: number; subnet: string }
 export interface LoweringDevice { name: string; type: string; ipv4: LoweringIface[]; ipv6: LoweringIface[] }
@@ -89,7 +89,8 @@ const splitTokens = (line: string): string[] => {
 };
 const formatTokens = (tokens: readonly string[]): string => tokens.map((t) => (/[\s"'\\]/.test(t) || t === '' ? `"${t.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"` : t)).join(' ');
 const pathFromPrefix = (prefix: string): string[] => prefix.split('/').slice(2).map((s) => decodeURIComponent(s));
-const isReadOnlyCommand = (line: string, policy: LoweringPolicy | null | undefined): boolean => Boolean(policy?.read_only.some((prefix) => { const w = pathFromPrefix(prefix), t = splitTokens(line); return w.length > 0 && t.length >= w.length && w.every((x, i) => t[i] === x); }));
+/** A command that owes no undo: it only reads, or the product declares that it leaves nothing behind. Both cleanup paths ask this. */
+const isReadOnlyCommand = (line: string, policy: LoweringPolicy | null | undefined): boolean => Boolean(policy && [...policy.read_only, ...(policy.no_undo ?? []).map((row) => row.command_prefix)].some((prefix) => { const w = pathFromPrefix(prefix), t = splitTokens(line); return w.length > 0 && t.length >= w.length && w.every((x, i) => t[i] === x); }));
 const isRunnerCovered = (cleanup: LoweringRunnerCleanup | null | undefined, object: string, line: string): boolean => Boolean(cleanup?.objects.includes(object) && cleanup.rules.some((r) => r.prefixes.some((p) => line.startsWith(p))));
 
 function bedAddressSet(bed: LoweringBed | undefined, leases: readonly LoweringLease[] = [], now = new Date(0).toISOString()): Set<string> {

@@ -131,6 +131,16 @@ test('a command policy declares session_transition_prefixes, without duplicates'
   }
 });
 
+test('a command policy declares the commands that leave nothing to undo, once each and never beside an inverse rule', () => {
+  const base = { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [{ source_prefix: '/commands/widget', inverse_prefix: '/commands/no/widget' }] };
+  const row = (command_prefix: string) => ({ command_prefix, source: 'Synthetic manual: the command resets counters' });
+  const valid = { ...base, no_undo: [row('/commands/clear/statistics')] };
+  assert.deepEqual(CommandPolicy.parse(valid), valid);
+  for (const no_undo of [[row('/commands/clear'), row('/commands/clear')], [row('/commands/widget/reset')], [row('/manual/clear')], [{ command_prefix: '/commands/clear' }]]) {
+    assert.ok(!CommandPolicy.safeParse({ ...base, no_undo }).success, JSON.stringify(no_undo));
+  }
+});
+
 test('a command policy declares product lexical and quoting rules, validating quote chars and regex patterns', () => {
   const base = { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [] };
   const lexer = {
