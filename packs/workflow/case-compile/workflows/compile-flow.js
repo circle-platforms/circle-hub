@@ -193,14 +193,13 @@ async function readPosition() {
   return value
 }
 
-const emptyCheckpoint = () => ({ schema: 'compile-checkpoint@1', node: 'load_position', idempotency: {}, verified: 0, relaunch_resubmits: {}, stopped_unsent: {} })
+const emptyCheckpoint = () => ({ schema: 'compile-checkpoint@1', node: 'load_position', idempotency: {}, relaunch_resubmits: {}, stopped_unsent: {} })
 function normalizeCheckpoint(raw) {
   if (!raw || typeof raw !== 'object' || raw.schema !== 'compile-checkpoint@1') return null
   const cp = emptyCheckpoint()
   if (typeof raw.node === 'string') cp.node = raw.node
   // Old checkpoints may hold refusal counts as historical observations. No transition uses them.
   if (typeof raw.refusals === 'number') cp.refusals = raw.refusals
-  if (typeof raw.verified === 'number') cp.verified = raw.verified
   if (Array.isArray(raw.counted_refusals)) cp.counted_refusals = [...raw.counted_refusals]
   for (const k of ['idempotency', 'relaunch_resubmits', 'stopped_unsent', 'batch_refusals']) if (raw[k] && typeof raw[k] === 'object') cp[k] = { ...raw[k] }
   return cp
@@ -699,9 +698,6 @@ async function compile() {
       const waited = await waitReturns(s), unsentOnly = Number(waited?.outcomes?.not_dispatched ?? 0) > 0 && !Number(waited?.outcomes?.effective ?? 0)
       g.lastUnsent = unsentOnly ? waited : null
       if (!unsentOnly) {
-        // One device round is counted for all the batches of a compile, when the last of them comes back.
-        const closes = !s.returns.batches || s.returns.batches.back + 1 >= s.returns.batches.all
-        if (closes && ++g.cp.verified > s.limits.device_rounds + s.limits.volumes) { g.dirty = true; await saveCheckpoint(g.cp); throw failure(WORD.unavailable, '测试执行已经做了 ' + (g.cp.verified - 1) + ' 次，超过了每条测试用例最多 ' + s.limits.device_rounds + ' 轮，再加交付用的测试执行最多 ' + s.limits.volumes + ' 次', '请维护者看一眼状态文件（' + ctx.state + '）；' + again) }
         g.cp.idempotency[idemKey(s.merge.run, 'returns', s.returns.dir)] = 'effective'; g.dirty = true
       }
       return { event: 'next' }

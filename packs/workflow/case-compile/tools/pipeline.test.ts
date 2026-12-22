@@ -871,6 +871,22 @@ test('a case that used its last round leaves the delivery volume, which is opene
   await assert.rejects(rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run)), /交付用的自动化用例 Excel 已经整份测试执行正确，不再返工/);
 });
 
+test('a case that used its last round leaves alone: a case that failed beside it and has rounds left is written again, and the volume is opened when none is left to write', async () => {
+  const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'fail' }]);
+  state.cases[1]!.device_rounds = 2;
+  const [a, b, c] = state.cases.map((row) => row.autoid), why = '测试执行 3 轮仍未通过（最后一轮判定：未通过）';
+  const again = await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
+  assert.deepEqual([again.reworked, again.carried, again.gave_up], [['02'], ['00'], [{ label: `01 ${b}`, reason: why }]]);
+  assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', why], ['writing', undefined]]);
+  assert.equal(state.volume, undefined, 'the delivery volume waits for the rounds the others have left');
+  assert.match(again.message, /1 条用完 3 轮（01），不再返工/);
+  const opened = t.calls.find((call) => call.tool === 'case-compile/open-compile.ts')!.args;
+  assert.equal(opened[opened.indexOf('--exclude') + 1], b);
+  Object.assign(state.cases[2]!, { stage: 'ready' });
+  await returned('returns-2', [{ item: a, verdict: 'pass' }, { item: c, verdict: 'pass' }]);
+  assert.match((await rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run))).message, /^这一轮测试执行 2 条全部通过（另有 1 条不放进自动化用例 Excel），没有要返工的$/);
+});
+
 test('a delivery volume in which a case fails is opened again without it until MAX_VOLUMES; the last one that fails ends the device runs', async () => {
   const { state, t } = await afterDevice(([a, b, c, d]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }, { item: d, verdict: 'pass' }], { count: 4 });
   state.cases[1]!.device_rounds = 2;
