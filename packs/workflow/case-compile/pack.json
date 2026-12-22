@@ -79,8 +79,8 @@
     },
     {
       "path": "agents/compile-writer.md",
-      "sha256": "8a7493a38de170309ee97b62883eb0feedab8ef6ef8e3e7ad265b41e4653cc24",
-      "size": 22080
+      "sha256": "1c69859191e57a96960abf1d06ac5d487af2eef58c960089f95b180f41ce5b40",
+      "size": 22440
     },
     {
       "path": "checks.json",
@@ -364,8 +364,8 @@
     },
     {
       "path": "functions/failure-packet.ts",
-      "sha256": "834937ae125f8f139cbd2069e680b5c921e362c3d885f38dacc480a2505daebd",
-      "size": 19890
+      "sha256": "98ac527be80b6d2c3c1d4e9a23aa4b1bfbfc31520f9d9d7804fc1f2f1d55e853",
+      "size": 21964
     },
     {
       "path": "functions/fetch-run.ts",
@@ -586,6 +586,11 @@
       "path": "functions/generated/vocabulary.ts",
       "sha256": "33a1e3c994ceeda233eef21ee592a5989e8b7baca8f499d095d35af83d16ff91",
       "size": 6912
+    },
+    {
+      "path": "functions/host-time.ts",
+      "sha256": "bbff21feb2faf16e56e3048c5b125a03a1e0d2ddee27038c9be42de8592f5ca7",
+      "size": 8782
     },
     {
       "path": "functions/hub-retry.ts",
@@ -819,8 +824,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "8c48f448c4dac071dcc8e1464e22cf6b1502fc1cc711ce9f08bfbc877cb6ce8b",
-      "size": 56237
+      "sha256": "8980ff085e9a8cc7cd20fbc5441dcec1975ea08602910fedb818b3812da948f4",
+      "size": 56605
     },
     {
       "path": "functions/subject.ts",
@@ -1279,8 +1284,8 @@
     },
     {
       "path": "tools/check-plan.ts",
-      "sha256": "5b837964c402616846a00ce831bfe370b99629498804d49f38554b09e26b8279",
-      "size": 42930
+      "sha256": "a3026c5f8fe70a1557de390f45a33cbc5570204c0dcd4919d3c1a7bf0e110048",
+      "size": 43406
     },
     {
       "path": "tools/contract-lookup.cli.json",

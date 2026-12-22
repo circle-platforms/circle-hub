@@ -1,3 +1,4 @@
+import { hostTimeProblems } from '../functions/host-time.ts';
 import {frozenRunProblem,planBoundary,type HubCheckCoverage} from '../functions/plan-boundary.ts';
 import { callStrings, lengthAdvice, planAdvice } from '../functions/plan-advice.ts';
 import { deviceCommandLines } from '../functions/plan-commands.ts';
@@ -340,6 +341,9 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
   }
 
   const cfg = frozenConfig(run, objects);
+  if (checked.ok && cfg?.valid) for (const { step, message } of hostTimeProblems(checked.slots.steps, (object, method) => Object.values(cfg.profile!.allowed.find((call) => call.object === object && call.method === method)?.parameters ?? {}).includes('host_shell'))) {
+    problems.push({ code: 'host_command_open', verdict: 'fail', pointer: (checked.slots.steps[step]!.origin ?? `/steps/${step}`), message });
+  }
   const items = isRecord(run) && Array.isArray(run.items) ? run.items : [];
   let coverage: HubCheckCoverage[] | undefined, structureOk = checked.ok, authorityChecked = false, cleanupChecked = false;
   if (!isRecord(run) || !cfg?.hasGroup || !items.some(row => isRecord(row) && row.id === item)) {

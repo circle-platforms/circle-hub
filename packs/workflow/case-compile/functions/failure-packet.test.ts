@@ -88,3 +88,10 @@ test('lines are counted as the client reads the file, a lone carriage return end
   assert.ok('text' in taken && taken.text === 'Traceback:\r\r\n  bad indent' && session.includes(taken.text), JSON.stringify(taken));
   assert.deepEqual(evidenceOf(packet, { excerpt: 'S1', from_line: 6, to_line: 6 }), { text: 'host1# ' });
 });
+
+test('a check that was given the reply to an earlier command of its host says so, and one that read its own does not', () => {
+  const log = ['#######   step1: a', 'host1 executes command: python3 -m py_compile /tmp/c1.py', '#######   step2: b', 'host1 executes command: cat /tmp/client-one.log', '#### Fail Num 1: fail to find DONE in: ', '2026-01-01 00:00:01 ', '2026-01-01 00:00:01 python3 -m py_compile /tmp/c1.py', '2026-01-01 00:00:01 host1# ',
+    '#######   step3: c', 'host1 executes command: grep -c x /tmp/client-one.log', '#### Fail Num 2: fail to find 5 in: ', 'grep -c x /tmp/client-one.log', '3', '################# The failed check point num:   2   ####', '#### Fail Num 1: fail to find: DONE'].join('\n');
+  assert.deepEqual(failedChecksOfLog(log).checks.map((c) => c.late), ['python3 -m py_compile /tmp/c1.py', undefined]);
+  assert.match(renderFailurePacket(buildFailurePacket({ ...input(), log: { file: 'returns-1/job/cases/900001/log.txt', text: log } })), /reply to an earlier command of this host: python3 -m py_compile[\s\S]*says nothing of the device/);
+});
