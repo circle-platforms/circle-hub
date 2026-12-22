@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 
 export const ENTRY_HEADING = '· Ref ';
-export interface EntryText { reference: string; statement: string; applicability?: unknown; fragments?: unknown }
+export interface EntryText { reference: string; statement: string; applicability?: unknown; fragments?: unknown; under?: unknown }
 export interface BlockPosition { file: string; line: number }
 export interface RunKnowledge { root: string; composition: string | null; nodes: number; entries: number; sha256: string; files: string[] }
 
@@ -25,11 +25,39 @@ export function inSourceOrder<T extends EntryText>(entries: readonly T[]): T[] {
     .map((row) => row.entry);
 }
 
+type ManualEntry = EntryText & { kind?: unknown; data?: unknown };
+/**
+ * Writes on every entry of a manual the command it stands under. A manual says "this command" and leaves the name to the heading above, and the
+ * heading is locked apart from the text, as the signature of the command: a limit of one command was read as that of another, and excluded a
+ * case. The command is the one a table row names, or else the last heading above the text in the same section of the same source. A text with
+ * no such heading above it, such as the opening of a chapter, gets none.
+ */
+export function placeUnderCommands(nodes: ReadonlyArray<{ path?: unknown; entries?: unknown }>): void {
+  const entriesOf = (node: { entries?: unknown }): ManualEntry[] => (Array.isArray(node.entries) ? node.entries.filter(isRecord) as unknown as ManualEntry[] : []);
+  const dataOf = (entry: ManualEntry): { [k: string]: unknown } => (isRecord(entry.data) ? entry.data : {}), sectionOf = (entry: ManualEntry): string => JSON.stringify(dataOf(entry).section_path ?? null);
+  const headings = new Map<string, Array<{ line: number; command: string }>>();
+  for (const node of nodes) for (const entry of entriesOf(node)) {
+    const data = dataOf(entry), at = data.form === 'signature' && typeof data.signature === 'string' ? sourceLines(entry) : null;
+    if (at === null) continue;
+    const key = at.source + sectionOf(entry), rows = headings.get(key) ?? [];
+    rows.push({ line: at.from, command: String(data.signature) });
+    headings.set(key, rows);
+  }
+  for (const rows of headings.values()) rows.sort((a, b) => a.line - b.line);
+  for (const node of nodes) if (typeof node.path === 'string' && node.path.startsWith('/manual/')) for (const entry of entriesOf(node)) {
+    const data = dataOf(entry), named = isRecord(data.parameter) && Array.isArray(data.parameter.commands) ? data.parameter.commands.filter((command): command is string => typeof command === 'string') : [];
+    const at = named.length ? null : sourceLines(entry);
+    const under = named.length ? named.join(', ') : at === null ? undefined : headings.get(at.source + sectionOf(entry))?.findLast((row) => row.line <= at.from)?.command;
+    if (under !== undefined) entry.under = under;
+  }
+}
+
 export function entryLines(entry: EntryText): string[] {
   const at = sourceLines(entry);
   const source = at === null ? '' : `  src ${at.source.slice(0, 12)} line ${at.from === at.to ? at.from : `${at.from}-${at.to}`}`;
   const cond = typeof entry.applicability === 'string' && entry.applicability ? `  when ${entry.applicability.replace(/\s*[\r\n]+\s*/g, ' ')}` : '';
-  return [`${ENTRY_HEADING}${entry.reference}${source}${cond}`, entry.statement];
+  const under = typeof entry.under === 'string' && entry.under ? `  under ${entry.under}` : '';
+  return [`${ENTRY_HEADING}${entry.reference}${source}${under}${cond}`, entry.statement];
 }
 
 export function nodeLines(path: string, children: readonly string[], entries: readonly EntryText[]): string[] {
@@ -55,6 +83,7 @@ export function knowledgeFiles(bytes: Uint8Array, run: string): { outputs: Array
   const [head, ...nodes] = lines;
   if (!isRecord(head) || head.schema !== 'run-knowledge@1' || head.run !== run || typeof head.root !== 'string' || head.nodes !== nodes.length) throw new Error(`Hub 给的知识根不是 --run 指定的 ${run} 的，或行数与首行不符，什么都没有写入`);
   const texts = new Map<string, string[]>(); let entries = 0;
+  placeUnderCommands(nodes.filter(isRecord));
   for (const node of nodes) {
     if (!isRecord(node) || typeof node.path !== 'string' || !node.path.startsWith('/') || !Array.isArray(node.children) || !Array.isArray(node.entries)) throw new Error('Hub 给的知识根里有不合式的节点，什么都没有写入');
     const top = node.path.split('/')[1] ?? '', file = top === '' ? 'root.txt' : `${SAFE_FILE.test(top) ? top : `subtree-${sha256(top).slice(0, 12)}`}.txt`;
@@ -62,7 +91,7 @@ export function knowledgeFiles(bytes: Uint8Array, run: string): { outputs: Array
     const kept: EntryText[] = [];
     for (const entry of node.entries) {
       if (!isRecord(entry) || typeof entry.statement !== 'string' || typeof entry.reference !== 'string') throw new Error('Hub 给的知识根里有不合式的条目，什么都没有写入');
-      entries++; kept.push({ reference: entry.reference, statement: entry.statement, applicability: entry.applicability, fragments: entry.fragments });
+      entries++; kept.push({ reference: entry.reference, statement: entry.statement, applicability: entry.applicability, fragments: entry.fragments, under: entry.under });
     }
     block.push(...nodeLines(node.path, node.children.filter(isRecord).map((c) => String(c.name)), kept), '');
   }

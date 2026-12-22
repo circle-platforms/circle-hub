@@ -27,7 +27,7 @@ import { MAX_ROUNDS } from './delivery.ts';
 import { isRecord, wrapProseLine, CallFailure } from './text.ts';
 import { SCOPE_RULINGS_ORIGIN } from './scope.ts';
 
-export interface BriefNode { path: string; children: Array<{ name: string; path: string }>; entries: Array<{ kind?: string; statement: string; reference: string; applicability?: string; fragments?: string[]; parameter?: { commands: string[]; name: string }; data?: Record<string, unknown> }> }
+export interface BriefNode { path: string; children: Array<{ name: string; path: string }>; entries: Array<{ kind?: string; statement: string; reference: string; applicability?: string; fragments?: string[]; under?: string; parameter?: { commands: string[]; name: string }; data?: Record<string, unknown> }> }
 export interface BriefPolicy { inverse_rules: Array<{ source_prefix: string; inverse_prefix: string; leading_parameters?: number }>; inverse_alternatives: string[][]; read_only: string[]; configuration_access?: string[]; global_only_prefixes?: string[]; global_only_sections?: string[][] }
 export interface BriefParameter { name: string; statement: string; reference: string }
 export interface BriefKnowledge { root: string; nodes: Map<string, BriefNode>; lines: Map<string, { file: string; line: number; count: number }>; parameters?: Map<string, BriefParameter[]>; valueDomains?: readonly unknown[] }

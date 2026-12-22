@@ -74,8 +74,8 @@
     },
     {
       "path": "agents/compile-recomposer.md",
-      "sha256": "bb4bf879e46c98a827e4e26ad53f01bbc3afb9297fe47b2b9febbf592c406993",
-      "size": 11617
+      "sha256": "66b2604efea6062615df557a99f35bcf21705c544a3d69ba05953c130fc17d3b",
+      "size": 11898
     },
     {
       "path": "agents/compile-writer.md",
@@ -179,8 +179,8 @@
     },
     {
       "path": "functions/authoring-brief.ts",
-      "sha256": "3a868e3f29e309c33d22d6727f8d38443cfb830f436518976ac43fa3d306be90",
-      "size": 105802
+      "sha256": "f83cf534245da4eaca094e7be61b845a4c29e8ad6cf92ce0f978210881b5884a",
+      "size": 105818
     },
     {
       "path": "functions/batch-runs.ts",
@@ -449,8 +449,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/catalog-selection.ts",
-      "sha256": "33ce72c7d1e48757de98b66cf1e0887ebd65ec27aa546da195c6b551d08cad7f",
-      "size": 7284
+      "sha256": "33eb854703d1f22c5ad71005d62abfcc747e1c70f4441032d22ba78c0fb77b1b",
+      "size": 7386
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/command-policy.ts",
@@ -464,8 +464,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/knowledge-text.ts",
-      "sha256": "e57bf4922f4289e26e9701bb55e01e3c5cdb32ae5ee39d23d5e921d4921a71dd",
-      "size": 5668
+      "sha256": "333c41754f7119d0a80799fb96d4626ce026d2598fa31bed73051168462d3124",
+      "size": 8101
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/value-domain.ts",
@@ -829,8 +829,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "4bac04408b8247edeec0bafd40e4b28ff097282116c3e1168028e818b24b3aa5",
-      "size": 57126
+      "sha256": "5d54d5b78170cd60acc464dc84c5ddc7ebc58ef6028f32cef1da518360f008cd",
+      "size": 57411
     },
     {
       "path": "functions/subject.ts",
@@ -1269,8 +1269,8 @@
     },
     {
       "path": "tools/authoring-brief.ts",
-      "sha256": "0653af5e32980b3a64e2c7bb567d8178d2f13a5553b3d0264df90c8eeeaa28b1",
-      "size": 30275
+      "sha256": "3a29d2059cc1e4c7f94f6d3c756354c3b484a6711ae6d13c63562314968ea0e7",
+      "size": 30510
     },
     {
       "path": "tools/case-writers/extension.json",

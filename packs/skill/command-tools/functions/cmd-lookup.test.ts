@@ -27,7 +27,7 @@ function shown(answer: string): Shown[] {
     const line = lines[i]!;
     if (line.startsWith('# /')) node = line.slice(2).split(' (')[0]!;
     if (!line.startsWith('· Ref ')) continue;
-    const h = /^· Ref (tree:\S+?)(?:  src ([0-9a-f]{12}) line (\d+(?:-\d+)?))?(?:  when .*)?$/.exec(line);
+    const h = /^· Ref (tree:\S+?)(?:  src ([0-9a-f]{12}) line (\d+(?:-\d+)?))?(?:  under .*?)?(?:  when .*)?$/.exec(line);
     assert.ok(h, `heading line: ${line}`);
     const body: string[] = [];
     let j = i + 1;

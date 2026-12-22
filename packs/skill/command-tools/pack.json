@@ -28,8 +28,8 @@
     },
     {
       "path": "functions/modules/command-check/catalog-selection.ts",
-      "sha256": "33ce72c7d1e48757de98b66cf1e0887ebd65ec27aa546da195c6b551d08cad7f",
-      "size": 7284
+      "sha256": "33eb854703d1f22c5ad71005d62abfcc747e1c70f4441032d22ba78c0fb77b1b",
+      "size": 7386
     },
     {
       "path": "functions/modules/command-check/command-policy.ts",
@@ -43,8 +43,8 @@
     },
     {
       "path": "functions/modules/command-check/knowledge-text.ts",
-      "sha256": "e57bf4922f4289e26e9701bb55e01e3c5cdb32ae5ee39d23d5e921d4921a71dd",
-      "size": 5668
+      "sha256": "333c41754f7119d0a80799fb96d4626ce026d2598fa31bed73051168462d3124",
+      "size": 8101
     },
     {
       "path": "functions/modules/command-check/value-domain.ts",

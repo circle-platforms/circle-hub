@@ -1,3 +1,4 @@
+import { placeUnderCommands } from '../functions/generated/skills/command-tools/command-check/knowledge-text.ts';
 import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { realpathSync } from 'node:fs';
 import { lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
@@ -52,6 +53,7 @@ export async function readKnowledge(directory: string): Promise<BriefKnowledge |
   const [head, ...rows] = raw.replace(/^\uFEFF/, '').split(/\r?\n/).filter((line) => line.length > 0).map((line) => parsed('knowledge/nodes.jsonl', line));
   if (!isRecord(head) || head.schema !== 'run-knowledge@1' || typeof head.root !== 'string') throw new CallFailure("invalid_parameters", 'knowledge/nodes.jsonl is not a downloaded run knowledge tree', "Re-download the run knowledge root with the run-knowledge@1 header and locked root");
   const nodes = new Map<string, BriefNode>();
+  placeUnderCommands(rows.filter(isRecord));
   for (const row of rows) {
     if (!isRecord(row) || typeof row.path !== 'string' || !Array.isArray(row.children) || !Array.isArray(row.entries)) throw new CallFailure("invalid_parameters", 'knowledge/nodes.jsonl contains a malformed node', "Re-download the complete knowledge root; each node requires path, children[], and entries[]");
     nodes.set(canonicalPath(row.path), {
@@ -62,6 +64,7 @@ export async function readKnowledge(directory: string): Promise<BriefKnowledge |
         ...(typeof entry.applicability === 'string' && entry.applicability ? { applicability: entry.applicability } : {}),
         ...(Array.isArray(entry.fragments) ? { fragments: entry.fragments.filter((fragment): fragment is string => typeof fragment === 'string') } : {}),
         ...(isRecord(entry.data) ? { data: entry.data } : {}),
+        ...(typeof entry.under === 'string' ? { under: entry.under } : {}),
         ...parameterOf(entry.data),
       })),
     });
