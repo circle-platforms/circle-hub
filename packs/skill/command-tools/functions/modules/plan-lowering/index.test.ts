@@ -40,6 +40,41 @@ function ctx(overrides: Partial<PlanLoweringContext> = {}): PlanLoweringContext 
   };
 }
 
+test('lowering reports every block assertion missing its own quote locator without borrowing the adjacent one', () => {
+  const assertion = { id: 'row', output: 'read', op: 'found', expectation: 'e1', criterion: 'c1', literal: '设置成功' };
+  const result = lowerPlanIr({
+    schema: 'plan-ir@1', item: 'i', handling: 'handled',
+    blocks: [
+      { id: 'first', kind: 'OBSERVE_ASSERT', assertions: [assertion, { ...assertion, locator: { atom_id: 'a4' } }] },
+      { id: 'second', kind: 'OBSERVE_ASSERT', assertions: [{ ...assertion, locator: null }, assertion] },
+    ],
+  }, ctx());
+  assert.equal(result.ok, false);
+  if (result.ok) return;
+  assert.deepEqual(result.problems.map(p => [p.code, p.pointer]), [
+    ['invalid_ir', '/blocks/0/assertions/0/locator'],
+    ['invalid_ir', '/blocks/1/assertions/0/locator'],
+    ['invalid_ir', '/blocks/1/assertions/1/locator'],
+  ]);
+});
+
+test('flat expectations also require an object locator before looking up a source', () => {
+  const result = lowerPlanIr({
+    schema: 'plan-ir@1', item: 'i', handling: 'handled',
+    steps: [{ id: 'read', object: 'seat0', method: 'command', args: ['show widget'], keywords: {} }],
+    expects: [{ after: 1, text: '设置成功' }, { after: 1, locator: 'a4' }, { after: 1, locator: ['a4'] },
+      { after: 1, locator: { atom_id: 'missing' } }, { after: 1, locator: { reference: QUOTE_REF, line_range: [2, 2] } }],
+  }, ctx());
+  assert.equal(result.ok, false);
+  if (result.ok) return;
+  assert.deepEqual(result.problems.map(p => [p.code, p.pointer]), [
+    ['invalid_ir', '/expects/0/locator'],
+    ['invalid_ir', '/expects/1/locator'],
+    ['invalid_ir', '/expects/2/locator'],
+    ['quote_source_absent', '/expects/3/locator'],
+  ]);
+});
+
 test('specializePlanIrSchema narrows call oneOf and closed enums per run', () => {
   const s = specializePlanIrSchema(BASE_IR_SCHEMA as Record<string, unknown>, ctx().profile!, {
     enabled: [{ object: 'seat0', method: 'command', parameters: [{ name: 'cli', kind: 'positional_only', required: true }] }],

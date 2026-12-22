@@ -4,6 +4,7 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- `command-tools` 1.2.3 and `case-compile` 3.37.16 report each missing quote locator in plan assertions. The check rejects the affected plan and keeps every original source requirement.
 - `case-compile` 3.37.15 corrects the writer guide for flat plans. Every step counts toward `expects[].after`, including waits. Only a command that produces output can be checked. Existing workbooks keep their execution order.
 - `case-compile` 3.37.14 and `recompose` 1.5.9 apply the same frozen command lexer when checking author sentences and adapted commands. Ambiguous signatures still need evidence.
 

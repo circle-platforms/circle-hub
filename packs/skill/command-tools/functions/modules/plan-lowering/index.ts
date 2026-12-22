@@ -654,7 +654,12 @@ function appliedBindings(bindings: Record<string, AddressBindingSpec> | undefine
   return { replacements, rebindings };
 }
 
-function resolveQuoteLocator(locator: QuoteLocator, ctx: PlanLoweringContext, pointer: string, problems: PlanLoweringProblem[]): { reference: string; text: string } | null {
+function resolveQuoteLocator(locator: QuoteLocator | undefined, ctx: PlanLoweringContext, pointer: string, problems: PlanLoweringProblem[]): { reference: string; text: string } | null {
+  if (!isRecord(locator)) {
+    const received = locator === undefined ? 'missing' : locator === null ? 'null' : Array.isArray(locator) ? 'an array' : typeof locator;
+    problems.push({ code: 'invalid_ir', pointer, message: `Quote locator at ${pointer} is ${received}. Expected an object with atom_id or reference.` });
+    return null;
+  }
   let reference = '', source = '';
   if ('atom_id' in locator) {
     const atom = ctx.atoms?.find((a) => a.atom_id === locator.atom_id);
