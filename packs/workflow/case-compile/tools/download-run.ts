@@ -101,7 +101,8 @@ export async function deviceHistory(input: { origin: string; bearer: string; run
   }
   if (answer === null) return save(unavailable(reason));
 
-  const runs = answer.runs.slice(0, maxRuns), returns: HistoryReturn[] = new Array(runs.length);
+  // The Hub lists the latest runs and those before them that have a case, or a pass of a case, the latest do not have: all of them are fetched as far as the time allows.
+  const runs = answer.runs, returns: HistoryReturn[] = new Array(runs.length);
   let next = 0;
   const worker = async (): Promise<void> => {
     for (let at = next++; at < runs.length; at = next++) {
