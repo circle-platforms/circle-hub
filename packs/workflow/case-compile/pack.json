@@ -604,8 +604,8 @@
     },
     {
       "path": "functions/host-tools.ts",
-      "sha256": "a72302e250024cc7594eef6719f032ecdb10f436b240bb38fa6c712aac217ad5",
-      "size": 15374
+      "sha256": "15262b13815e1ad58135578d6d1f18078814a7dce7257edbe204a6bf4508f347",
+      "size": 17214
     },
     {
       "path": "functions/hub-retry.ts",
@@ -1374,8 +1374,8 @@
     },
     {
       "path": "tools/h2peer.md",
-      "sha256": "92e9c489aeb707f1af121dc57540b12d5c5268d6a664c1b8bc34647a5eeabe2f",
-      "size": 4732
+      "sha256": "77b85db11ef510496fad8e00b5ba82da7baa469e9fd438c78152ee62888d0e1c",
+      "size": 5275
     },
     {
       "path": "tools/host-read.cli.json",

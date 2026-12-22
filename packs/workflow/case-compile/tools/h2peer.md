@@ -21,7 +21,7 @@ Put it on a host with a step whose `file` names it, then run it with ordinary co
 | Wanted | Options |
 |---|---|
 | Several requests at once on one connection | `request --streams 90` |
-| The same on several connections | `--connections 2` (thousands are possible; `--connect-rate` is per 0.1 s) |
+| The same on several connections | `--connections 2` (thousands are possible; `--connect-rate` is per 0.1 s; 20000 from one source address take up to 40 s, in the background) |
 | Requests one after the other on one connection | `--repeat 2 --repeat-interval 3`; also to send again after a setting was changed on the device |
 | Streams that stay open (no END_STREAM), and end later | `--open`, `--end-after 10` |
 | Streams that stay half closed | answering side with `--delay 20` or `--no-response` |
@@ -38,12 +38,13 @@ Put it on a host with a step whose `file` names it, then run it with ordinary co
 
 ## Lines to assert on
 
-Connections are `C1`, `C2` … on the requesting side and `P1`, `P2` … on the answering side; `S1`, `S3` … are the streams. Frames are printed for the first 5 streams of a connection (`--show`, or `--verbose` for all).
+Connections are `C1`, `C2` … on the requesting side and `P1`, `P2` … on the answering side; `S1`, `S3` … are the streams. Frames are printed for the first 5 streams of a connection (`--show`) and the first 20 connections, or for all with `--verbose`; the `SUM` lines count all of them. `--wait` begins with the last connection.
 
 - `C1 RX SETTINGS INITIAL_WINDOW_SIZE=16384`: one line for each parameter the other end sent. On a server behind the device this is what the device announced on its own connection.
 - `C1 S1 RX HEADERS STATUS=200 END_STREAM=0 FIELDS=5 BYTES=57 LIST_BYTES=312`, `RX TRAILERS …`, `RX DATA BYTES=5 TOTAL=5 END_STREAM=1`
-- `C1 S3 RX RST_STREAM CODE=7 REFUSED_STREAM`, `C1 RX GOAWAY LAST=1 CODE=9 COMPRESSION_ERROR`, `C1 S1 RX WINDOW_UPDATE +16384`, `C1 CLOSED BY=PEER`
-- Requesting side: `SUM STREAMS=90;`, `SUM RESPONSES=90;`, `SUM STATUS_200=90;`, `SUM COMPLETED=90;`, `SUM NO_ANSWER=0;`, `SUM RESET=0;`, `SUM RESET_REFUSED_STREAM=10;`, `SUM GOAWAY=0;`, `SUM STREAMS_WITH_WINDOW_UPDATE=3;`, `SUM INITIAL_WINDOW_SIZE_SEEN=1;`, and at the end `SUM END`
-- Answering side: `SUM CONNECTIONS`, `SUM H2_CONNECTIONS`, `SUM H1_CONNECTIONS`, `SUM EMPTY_CONNECTIONS` (health checks that send nothing), `SUM REQUESTS=90;`, `SUM REQUESTS_COMPLETE`, `SUM PEAK_STREAMS=90;` (most streams at once on one connection), `SUM DATA_BYTES`
+- `C1 S3 RX RST_STREAM CODE=7 REFUSED_STREAM`, `C1 RX GOAWAY LAST=1 CODE=9 COMPRESSION_ERROR`, `C1 S1 RX WINDOW_UPDATE +16384`, `C1 CLOSED BY=PEER` (`PEER_ECONNRESET` for a reset), `C1 CONNECT FAILED ECONNREFUSED`
+- Requesting side: `SUM STREAMS=90;`, `SUM RESPONSES=90;`, `SUM STATUS_200=90;`, `SUM COMPLETED=90;`, `SUM NO_ANSWER=0;`, `SUM RESET=0;`, `SUM RESET_REFUSED_STREAM=10;`, `SUM GOAWAY=0;`, `SUM CLOSED_BY_PEER=0;`, `SUM STREAMS_WITH_WINDOW_UPDATE=3;`, `SUM INITIAL_WINDOW_SIZE_SEEN=1;`, and at the end `SUM END`
+- Answering side: `SUM CONNECTIONS`, `SUM H2_CONNECTIONS`, `SUM H1_CONNECTIONS`, `SUM EMPTY_CONNECTIONS` (health checks that send nothing), `SUM REQUESTS=90;`, `SUM REQUESTS_COMPLETE`, `SUM PEAK_STREAMS=90;` (most streams at once on one connection), `SUM DATA_BYTES`, `SUM CLOSED_BY_PEER`. It leaves a connection open unless an HTTP/1.1 request says `Connection: close`
+- Either side, only when there were any: `SUM UNREADABLE_INPUT` and `SUM UNREADABLE_HEADERS` (what came is no valid HTTP/2 or HTTP/1.1), `SUM CONNECT_FAILED`, `SUM PUSHED`
 
 Every `SUM` line but the last ends with a semicolon: assert `SUM RESPONSES=9;`, which is not found in `SUM RESPONSES=90;`. None of these lines appears in the echo of the command.

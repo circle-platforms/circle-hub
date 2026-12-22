@@ -181,6 +181,13 @@ def settings_of(text):
     return out
 
 
+def length_of(text, base=10):
+    size = int(text, base)
+    if size < 0:
+        raise ValueError('a length below zero')
+    return size
+
+
 def grpc(messages):
     return [b'\x00' + struct.pack('>I', len(m.encode())) + m.encode() for m in messages or []]
 
@@ -207,7 +214,7 @@ class Stream:
         self.status = None
         self.received = self.updates = 0
         self.waiting = []  # what an echo has to send once the answer has begun
-        self.got_headers = False
+        self.got_headers = self.head = False
 
     def active(self):
         return not self.reset and not (self.sent_end and self.got_end)
@@ -219,21 +226,24 @@ class Peer:
     def __init__(self, loop, sock, name, settings, opts):
         self.loop, self.sock, self.name, self.opts = loop, sock, name, opts
         self.inbuf, self.outbuf = bytearray(), bytearray()
-        self.closed = self.ready = False
+        self.closed = self.ready = self.leaving = self.parted = False
+        self.quiet = int(name[1:]) > 20 and not opts.verbose
         self.reader = HeaderReader()
         self.own_settings = settings
         table = [v for k, v in settings if k == 1]
         if table:
+            # The other end keeps to 4096 until it has read this, and then says so with a size update in a header block.
             self.reader.allowed = max(4096, table[-1])
-            self.reader.limit = min(self.reader.limit, table[-1]) if table[-1] < 4096 else self.reader.limit
-        self.streams, self.peak = {}, 0
+        self.table, self.table_due = 4096, None  # how much of the other end's table this end counts on, and the size update it still has to send
+        self.streams, self.live, self.blocked, self.peak = {}, {}, {}, 0
         self.window, self.initial, self.max_frame = 65535, 65535, 16384
         self.block = None
         self.settings_frames, self.settings_seen = 0, collections.Counter()
 
     # --- writing
     def say(self, text, stream=None):
-        if stream is not None and stream.id and not self.opts.verbose and (stream.id + 1) // 2 > self.opts.show:
+        if self.quiet or stream is not None and stream.id and not self.opts.verbose and (stream.id + 1) // 2 > self.opts.show:
+            self.loop.dirty = True  # not shown, but counted: the SUM block is written again
             return
         self.loop.say('%s %s%s' % (self.name, 'S%d ' % stream.id if stream is not None else '', text))
 
@@ -247,12 +257,15 @@ class Peer:
         self.ready = True
 
     def headers(self, stream, block, end):
+        if self.table_due is not None:
+            block, self.table_due = number(self.table_due, 5, 32) + block, None
         parts = [block[i:i + self.max_frame] for i in range(0, len(block), self.max_frame)] or [b'']
         for n, part in enumerate(parts):
             flags = (4 if n == len(parts) - 1 else 0) | (1 if end and n == 0 else 0)
             self.frame(HEADERS if n == 0 else CONTINUATION, flags, stream.id, part)
         if end:
             stream.sent_end = True
+        return len(block)
 
     def send(self, stream, payload, end):
         stream.queue.append((payload, end))
@@ -267,6 +280,7 @@ class Peer:
                 continue
             room = min(self.window, stream.window, self.max_frame)
             if payload and room <= 0:
+                self.blocked[stream.id] = stream
                 return
             part, rest = payload[:room], payload[room:]
             if rest:
@@ -280,9 +294,9 @@ class Peer:
                 stream.sent_end = True
 
     def pump_all(self):
-        for stream in list(self.streams.values()):
-            if stream.queue:
-                self.pump(stream)
+        blocked, self.blocked = self.blocked, {}
+        for stream in blocked.values():
+            self.pump(stream)
 
     # --- reading
     def feed(self):
@@ -310,7 +324,9 @@ class Peer:
                 name = SETTING_NAMES.get(key, 'ID_%d' % key)
                 self.settings_seen[name] += 1
                 self.say('RX SETTINGS %s=%d' % (name, value))
-                if key == 4:
+                if key == 1 and value < self.table:
+                    self.table = self.table_due = value  # the next header block has to say so first (RFC 7541, 4.2)
+                elif key == 4:
                     for other in self.streams.values():
                         other.window += value - self.initial
                     self.initial = value
@@ -346,24 +362,31 @@ class Peer:
             self.say('RX GOAWAY LAST=%d CODE=%d %s%s' % (last & 0x7fffffff, code, error_name(code), ' TEXT=' + printable(payload[8:]) if payload[8:] else ''))
             self.loop.count['GOAWAY'] += 1
             self.loop.count['GOAWAY_' + error_name(code)] += 1
-        elif kind in (HEADERS, CONTINUATION):
-            if kind == HEADERS:
+        elif kind in (HEADERS, PUSH_PROMISE, CONTINUATION):
+            if kind != CONTINUATION:
                 if flags & 8:
                     payload = payload[1:len(payload) - payload[0]]
-                if flags & 32:
+                promised = None
+                if kind == PUSH_PROMISE:
+                    promised, payload = int.from_bytes(payload[:4], 'big') & 0x7fffffff, payload[4:]
+                elif flags & 32:
                     payload = payload[5:]
-                self.block = [bytearray(), flags & 1]
+                self.block = [bytearray(), kind == HEADERS and flags & 1, promised]
             if self.block is None:
                 return
             self.block[0] += payload
             if flags & 4:
-                (raw, end), self.block = self.block, None
+                (raw, end, promised), self.block = self.block, None
                 try:
                     fields = self.reader.read(bytes(raw))
                 except (ValueError, IndexError) as problem:
                     self.say('RX HEADERS UNREADABLE %s' % problem, stream)
                     self.loop.count['UNREADABLE_HEADERS'] += 1
                     self.frame(GOAWAY, 0, 0, struct.pack('>II', ident, 9))
+                    return
+                if promised is not None:
+                    self.loop.count['PUSHED'] += 1
+                    self.say('RX PUSH_PROMISE STREAM=%d FIELDS=%d BYTES=%d' % (promised, len(fields), len(raw)), stream)
                     return
                 self.on_headers(stream, fields, bool(end), len(raw))
         elif kind == DATA:
@@ -391,9 +414,15 @@ class Peer:
         if self.closed:
             return
         self.closed = True
+        self.loop.count['CLOSED_BY_PEER'] += by.startswith('PEER')
         self.say('CLOSED BY=%s' % by)
         self.loop.drop(self)
         self.on_close()
+
+    def refuse(self):
+        """The other end sent something that cannot be read: say so to it and leave."""
+        self.frame(GOAWAY, 0, 0, struct.pack('>II', 0, 1))
+        self.leaving = True
 
     def on_close(self):
         pass
@@ -444,7 +473,7 @@ class Loop:
             if callable(peer):
                 peer()
                 continue
-            if mask & selectors.EVENT_WRITE and not peer.closed:
+            if (mask & selectors.EVENT_WRITE or not peer.ready) and not peer.closed:
                 self.flush(peer)
             if mask & selectors.EVENT_READ and not peer.closed:
                 try:
@@ -455,19 +484,44 @@ class Loop:
                     peer.close('PEER_%s' % errno.errorcode.get(problem.errno, 'ERROR'))
                     continue
                 if not data:
-                    peer.close('PEER')
+                    peer.close('H2PEER' if peer.parted else 'PEER')
                     continue
                 peer.inbuf += data
-                peer.arrived()
+                self.take(peer)
             if not peer.closed:
                 self.flush(peer)
 
+    def take(self, peer):
+        if peer.leaving:
+            peer.inbuf.clear()  # the last word is said
+            return
+        try:
+            peer.arrived()
+        except (ValueError, IndexError, struct.error) as problem:
+            self.count['UNREADABLE_INPUT'] += 1
+            peer.say('RX UNREADABLE %s' % problem)
+            peer.refuse()
+
+    def drain(self, peer):
+        """The connection is gone for writing: what the other end said before, a GOAWAY for one, is still there to read."""
+        try:
+            for data in iter(lambda: peer.sock.recv(262144), b''):
+                peer.inbuf += data
+        except OSError:
+            pass
+        peer.outbuf.clear()
+        self.take(peer)
+
     def flush(self, peer):
+        if peer.closed:
+            return
         if not peer.ready:
             problem = peer.sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
             if problem:
+                name = str(errno.errorcode.get(problem, problem))
                 self.count['CONNECT_FAILED'] += 1
-                peer.say('CONNECT FAILED %s' % errno.errorcode.get(problem, problem))
+                self.count['CONNECT_FAILED_' + name] += 1
+                peer.say('CONNECT FAILED %s' % name)
                 peer.closed = True
                 self.drop(peer)
                 peer.on_close()
@@ -479,15 +533,24 @@ class Loop:
             except (BlockingIOError, InterruptedError):
                 break
             except OSError as problem:
+                self.drain(peer)
                 peer.close('PEER_%s' % errno.errorcode.get(problem.errno, 'ERROR'))
                 return
             del peer.outbuf[:sent]
+        if peer.leaving and not peer.outbuf and not peer.parted:
+            # Closed with unread bytes the kernel sends a reset, and the other end may drop the answer for it: end the sending side only, and read on until the other end closes.
+            peer.parted = True
+            try:
+                peer.sock.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+            self.after(5, lambda: peer.close('H2PEER'))
         self.watch(peer)
 
     def summary(self, rows):
         for name, value in rows:
             self.say('SUM %s=%s;' % (name, value))
-        for name in sorted(k for k, v in self.count.items() if v and (k.startswith('RESET_') or k.startswith('GOAWAY_') or k == 'UNREADABLE_HEADERS')):
+        for name in sorted(k for k, v in self.count.items() if v and k.startswith(('RESET_', 'GOAWAY_', 'UNREADABLE_', 'PUSHED', 'CONNECT_FAILED', 'ACCEPT_FAILED'))):
             self.say('SUM %s=%d;' % (name, self.count[name]))
         self.say('SUM END')
         self.dirty = False
@@ -533,13 +596,13 @@ class Client(Peer):
         parts, trailers = body_parts(opts), pairs(opts.trailer)
         fields = [(':method', opts.method or ('POST' if parts or trailers or opts.open else 'GET')), (':path', opts.path), (':scheme', 'http')]
         if not opts.no_authority:
-            fields.append((':authority', opts.authority or opts.host))
+            fields.append((':authority', opts.authority or ('[%s]' % opts.host.split('%')[0] if ':' in opts.host else opts.host)))
         fields += pairs(opts.header)
         block = b'' if opts.table_size_update is None else number(opts.table_size_update, 5, 32)
         block += b''.join(field(k, v) for k, v in fields) + b''.join(field(k, v, not opts.no_index) for k, v in extra)
         end = not parts and not trailers and not opts.open
-        self.headers(stream, block, end)
-        self.say('TX HEADERS BYTES=%d END_STREAM=%d' % (len(block), end), stream)
+        size = self.headers(stream, block, end)
+        self.say('TX HEADERS BYTES=%d END_STREAM=%d' % (size, end), stream)
         finish = not opts.open
         for n, part in enumerate(parts):
             last = n == len(parts) - 1 and finish and not trailers
@@ -561,6 +624,9 @@ class Client(Peer):
 
     def on_headers(self, stream, fields, end, size):
         named = dict(fields)
+        if stream.id not in self.streams:
+            self.say('RX PUSHED HEADERS STATUS=%s END_STREAM=%d' % (named.get(b':status', b'?').decode('latin-1'), end), stream)
+            return
         if stream.status is None or named.get(b':status', b'').startswith(b'1'):
             status = named.get(b':status', b'?').decode('latin-1')
             self.say('RX HEADERS STATUS=%s END_STREAM=%d FIELDS=%d BYTES=%d LIST_BYTES=%d' % (status, end, len(fields), size, list_bytes(fields)), stream)
@@ -578,7 +644,7 @@ class Client(Peer):
             self.on_done(stream)
 
     def on_data(self, stream, payload, end):
-        if end:
+        if end and stream.id in self.streams:
             stream.got_end = True
             self.on_done(stream)
 
@@ -589,52 +655,65 @@ class Client(Peer):
 
 
 def request(opts):
-    loop, clients = Loop(opts), []
+    loop, clients, found = Loop(opts), [], []
     family = socket.AF_INET6 if ':' in opts.host else socket.AF_INET
     raise_limit(opts.connections)
 
     def connect(n):
-        sock = socket.socket(family, socket.SOCK_STREAM)
-        sock.setblocking(False)
-        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        if opts.bind:
-            sock.bind((opts.bind, 0))
-        client = Client(loop, sock, 'C%d' % n, opts)
+        client = Client(loop, None, 'C%d' % n, opts)
         clients.append(client)
-        code = sock.connect_ex((opts.host, opts.port))
-        if code not in (0, errno.EINPROGRESS):
+        try:
+            if not found:
+                found.append(socket.getaddrinfo(opts.host, opts.port, family, socket.SOCK_STREAM)[0][4])
+            client.sock = socket.socket(family, socket.SOCK_STREAM)
+            client.sock.setblocking(False)
+            client.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            if opts.bind:
+                client.sock.bind((opts.bind, 0))
+            code = client.sock.connect_ex(found[0])
+            problem = errno.errorcode.get(code, code) if code not in (0, errno.EINPROGRESS) else None
+        except OSError as error:
+            problem = errno.errorcode.get(error.errno, error)
+        if problem is not None:
             loop.count['CONNECT_FAILED'] += 1
-            client.say('CONNECT FAILED %s' % errno.errorcode.get(code, code))
+            loop.count['CONNECT_FAILED_' + (problem if isinstance(problem, str) else 'NAME')] += 1
+            client.say('CONNECT FAILED %s' % problem)
             client.closed = True
-            sock.close()
+            if client.sock:
+                client.sock.close()
             return
         loop.watch(client)
 
-    started = [0]
+    started, begin = [0], [0]
 
     def more():
         for _ in range(min(opts.connect_rate, opts.connections - started[0])):
             started[0] += 1
             connect(started[0])
+        begin[0] = time.monotonic()  # the answers are waited for from the last connection on
         if started[0] < opts.connections:
             loop.after(0.1, more)
 
     if opts.connections > 20:
         opts.show = 0
     more()
-    begin = time.monotonic()
     last_round = (opts.repeat - 1) * opts.repeat_interval
     sends = max(0, len(body_parts(opts)) - 1) * opts.chunk_interval
 
     def settled():
-        if started[0] < opts.connections or time.monotonic() - begin < last_round + sends:
+        if started[0] < opts.connections or time.monotonic() - begin[0] < last_round + sends:
             return False
         return all(c.closed or (c.ready and all(s.reset or s.got_end for s in c.streams.values())) for c in clients)
 
     stop = []
     signal.signal(signal.SIGTERM, lambda *_: stop.append(1))
-    while not stop and time.monotonic() - begin < opts.wait and not settled():
+    looked = 0
+    while not stop and (started[0] < opts.connections or time.monotonic() - begin[0] < opts.wait):
         loop.turn(0.1)
+        if len(clients) < 100 or time.monotonic() - looked > 0.2:
+            looked = time.monotonic()
+            if settled():
+                break
     if opts.hold:
         loop.say('HOLD SECONDS=%g OPEN_CONNECTIONS=%d' % (opts.hold, sum(not c.closed for c in clients)))
         until = time.monotonic() + opts.hold
@@ -643,7 +722,7 @@ def request(opts):
     count = loop.count
     streams = [s for c in clients for s in c.streams.values()]
     loop.summary([
-        ('CONNECTIONS', len(clients)), ('CONNECTED', count['CONNECTED']), ('OPEN_CONNECTIONS', sum(not c.closed for c in clients)), ('STREAMS', len(streams)),
+        ('CONNECTIONS', len(clients)), ('CONNECTED', count['CONNECTED']), ('OPEN_CONNECTIONS', sum(not c.closed for c in clients)), ('CLOSED_BY_PEER', count['CLOSED_BY_PEER']), ('STREAMS', len(streams)),
         ('RESPONSES', count['RESPONSES']), ('STATUS_200', count['STATUS_200']), ('COMPLETED', count['COMPLETED']), ('TRAILERS', count['TRAILERS']),
         ('NO_ANSWER', sum(s.status is None and not s.reset for s in streams)), ('RESET', count['RESET']), ('GOAWAY', count['GOAWAY']), ('DATA_BYTES', count['DATA_BYTES']),
         ('STREAMS_WITH_WINDOW_UPDATE', sum(s.updates > 0 for s in streams)), ('SETTINGS_FRAMES', max([c.settings_frames for c in clients] or [0])),
@@ -685,7 +764,7 @@ class Server(Peer):
             lines = bytes(self.inbuf[:at]).split(b'\r\n')
             fields = [tuple(p.strip() for p in line.split(b':', 1)) for line in lines[1:] if b':' in line]
             named = {k.lower(): v for k, v in fields}
-            length = int(named.get(b'content-length', b'0') or 0)
+            length = length_of(named.get(b'content-length') or b'0')
             chunked = b'chunked' in named.get(b'transfer-encoding', b'').lower()
             rest = bytes(self.inbuf[at + 4:])
             if chunked:
@@ -701,16 +780,19 @@ class Server(Peer):
             self.loop.count['H1_REQUESTS'] += 1
             self.loop.count['DATA_BYTES'] += len(body)
             n = self.loop.count['H1_REQUESTS']
+            self.loop.dirty = True
             if self.opts.verbose or n <= self.opts.show:
                 self.loop.say('%s REQ%d %s HEADER_BYTES=%d BODY_BYTES=%d' % (self.name, n, printable(lines[0], 120), at, len(body)))
                 for name, value in fields:
                     self.loop.say('%s REQ%d RX HEADER %s: %s' % (self.name, n, printable(name).lower(), printable(value)))
             if self.opts.no_response:
                 continue
-            data = b''.join(body_parts(self.opts)) or b'ok\n'
+            data, said = b''.join(body_parts(self.opts)) or b'ok\n', named.get(b'connection', b'').lower()
+            leave = b'close' in said or lines[0].endswith(b'HTTP/1.0') and b'keep-alive' not in said
             extra = pairs(self.opts.header) + (padding(self.opts.pad, self.opts.pad_each) if self.opts.pad else [])
-            reply = ('HTTP/1.1 %d OK\r\nContent-Length: %d\r\n' % (self.opts.status, len(data)) + ''.join('%s: %s\r\n' % x for x in extra) + '\r\n').encode('latin-1') + data
-            self.loop.after(self.opts.delay, lambda reply=reply: self.write(reply))
+            reply = ('HTTP/1.1 %d OK\r\nContent-Length: %d\r\n' % (self.opts.status, len(data)) + ''.join('%s: %s\r\n' % x for x in extra) + ('Connection: close\r\n' if leave else '') + '\r\n').encode('latin-1')
+            reply += b'' if lines[0].startswith(b'HEAD ') else data
+            self.loop.after(self.opts.delay, lambda reply=reply, leave=leave: self.write(reply, leave))
 
     @staticmethod
     def chunks(data):
@@ -719,17 +801,24 @@ class Server(Peer):
             end = data.find(b'\r\n', at)
             if end < 0:
                 return b'', -1
-            size = int(data[at:end].split(b';')[0] or b'0', 16)
+            size = length_of(data[at:end].split(b';')[0], 16)
             if len(data) < end + 2 + size + 2:
                 return b'', -1
             if size == 0:
                 return body, end + 4
             body, at = body + data[end + 2:end + 2 + size], end + 2 + size + 2
 
-    def write(self, data):
+    def write(self, data, leave=False):
         if not self.closed:
             self.outbuf += data
+            self.leaving = self.leaving or leave
             self.loop.flush(self)
+
+    def refuse(self):
+        if self.kind == 'h1':
+            self.write(b'HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n', True)
+        else:
+            super().refuse()
 
     def on_headers(self, stream, fields, end, size):
         named = {k.decode('latin-1'): printable(v) for k, v in fields}
@@ -739,15 +828,16 @@ class Server(Peer):
             self.loop.count['TRAILERS'] += 1
         else:
             self.streams[stream.id] = stream
-            stream.got_headers = True
+            stream.got_headers, stream.head = True, named.get(':method') == 'HEAD'
+            self.live[stream.id] = stream
             self.loop.count['REQUESTS'] += 1
             self.loop.count['H2_REQUESTS'] += 1
             self.say('RX HEADERS METHOD=%s PATH=%s AUTHORITY=%s END_STREAM=%d FIELDS=%d BYTES=%d LIST_BYTES=%d' % (named.get(':method'), named.get(':path'), named.get(':authority'), end, len(fields), size, list_bytes(fields)), stream)
             self.show_fields(stream, fields, 'HEADER')
-            active = sum(s.active() for s in self.streams.values())
-            if active > self.peak:
-                self.peak = active
-                self.loop.peak = max(self.loop.peak, active)
+            if len(self.live) > self.peak:
+                self.live = {k: s for k, s in self.live.items() if s.active()}
+                self.peak = max(self.peak, len(self.live))
+                self.loop.peak = max(self.loop.peak, self.peak)
             if self.opts.respond_on == 'headers' or end:
                 self.loop.after(self.opts.delay, lambda: self.answer(stream))
         if end:
@@ -781,9 +871,12 @@ class Server(Peer):
         parts = body_parts(opts)
         tail = bool(opts.trailer or opts.trailer_pad)
         block = b''.join(field(k, v) for k, v in [(':status', str(opts.status))] + pairs(opts.header)) + b''.join(field(k, v, not opts.no_index) for k, v in extra)
-        end = not parts and not tail and not opts.echo
-        self.headers(stream, block, end)
-        self.say('TX HEADERS STATUS=%d BYTES=%d END_STREAM=%d' % (opts.status, len(block), end), stream)
+        end = stream.head or not parts and not tail and not opts.echo
+        size = self.headers(stream, block, end)
+        self.say('TX HEADERS STATUS=%d BYTES=%d END_STREAM=%d' % (opts.status, size, end), stream)
+        if stream.head:
+            self.loop.flush(self)
+            return
         if opts.echo:
             for payload in stream.waiting:
                 self.send(stream, payload, False)
@@ -814,10 +907,12 @@ class Server(Peer):
         block, end = b''.join(field(k, v) for k, v in fields), not opts.trailers_open
 
         def trailers():
-            self.headers(stream, block, end)
-            self.say('TX TRAILERS FIELDS=%d BYTES=%d END_STREAM=%d' % (len(fields), len(block), end), stream)
+            size = self.headers(stream, block, end)
+            self.say('TX TRAILERS FIELDS=%d BYTES=%d END_STREAM=%d' % (len(fields), size, end), stream)
             if opts.data_after_trailers:
                 self.frame(DATA, 1, stream.id, b'd' * min(opts.data_after_trailers, 16384))
+                self.window -= min(opts.data_after_trailers, 16384)
+                stream.sent_end = True
                 self.say('TX DATA AFTER TRAILERS BYTES=%d' % min(opts.data_after_trailers, 16384), stream)
         stream.queue.append((trailers, False))
         self.pump(stream)
@@ -845,15 +940,18 @@ def serve(opts):
                 sock, address = listener.accept()
             except (BlockingIOError, InterruptedError):
                 return
-            except OSError as problem:
-                loop.say('ACCEPT FAILED %s' % problem)
+            except OSError as problem:  # no file descriptor left, most likely: the connection waits, and is asked for again later
+                loop.count['ACCEPT_FAILED'] += 1
+                if loop.count['ACCEPT_FAILED'] == 1:
+                    loop.say('ACCEPT FAILED %s' % problem)
+                loop.selector.unregister(listener)
+                loop.after(0.5, lambda: loop.selector.register(listener, selectors.EVENT_READ, accept))
                 return
             sock.setblocking(False)
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             peer = Server(loop, sock, 'P%d' % (len(peers) + 1), opts)
             peers.append(peer)
-            if opts.verbose or len(peers) <= 20:
-                peer.say('ACCEPT FROM=%s PORT=%d' % address[:2])
+            peer.say('ACCEPT FROM=%s PORT=%d' % address[:2])
             loop.watch(peer)
 
     loop.selector.register(listener, selectors.EVENT_READ, accept)
@@ -865,7 +963,7 @@ def serve(opts):
         count = loop.count
         loop.summary([
             ('CONNECTIONS', len(peers)), ('H2_CONNECTIONS', count['H2_CONNECTIONS']), ('H1_CONNECTIONS', count['H1_CONNECTIONS']), ('EMPTY_CONNECTIONS', count['EMPTY_CONNECTIONS']),
-            ('OPEN_CONNECTIONS', sum(not p.closed for p in peers)), ('REQUESTS', count['REQUESTS']), ('H2_REQUESTS', count['H2_REQUESTS']), ('H1_REQUESTS', count['H1_REQUESTS']),
+            ('OPEN_CONNECTIONS', sum(not p.closed for p in peers)), ('CLOSED_BY_PEER', count['CLOSED_BY_PEER']), ('REQUESTS', count['REQUESTS']), ('H2_REQUESTS', count['H2_REQUESTS']), ('H1_REQUESTS', count['H1_REQUESTS']),
             ('REQUESTS_COMPLETE', count['REQUESTS_COMPLETE']), ('ANSWERED', count['ANSWERED']), ('TRAILERS', count['TRAILERS']), ('PEAK_STREAMS', loop.peak), ('DATA_BYTES', count['DATA_BYTES']),
             ('RESET', count['RESET']), ('GOAWAY', count['GOAWAY'])])
 
@@ -912,9 +1010,9 @@ def main(argv):
             p.add_argument('--method'); p.add_argument('--path', default='/'); p.add_argument('--authority'); p.add_argument('--no-authority', action='store_true')
             p.add_argument('--open', action='store_true', help='leave the streams open: no END_STREAM'); p.add_argument('--end-after', type=float, default=0, help='with --open: end them after that many seconds')
             p.add_argument('--table-size-update', type=int, help='start each header block with this dynamic table size update')
-            p.add_argument('--wait', type=float, default=10, help='seconds to wait for the answers'); p.add_argument('--hold', type=float, default=0, help='then keep the connections open that long')
+            p.add_argument('--wait', type=float, default=10, help='seconds to wait for the answers, from the last connection on'); p.add_argument('--hold', type=float, default=0, help='then keep the connections open that long')
         else:
-            p.add_argument('port', type=int); p.add_argument('--listen', default='0.0.0.0', help='address, :: for IPv6')
+            p.add_argument('port', type=int); p.add_argument('--listen', default='', help='address, every IPv4 address without it, :: for IPv6')
             p.add_argument('--run', type=float, default=600, help='seconds until it ends by itself')
             p.add_argument('--delay', type=float, default=0, help='seconds before each answer'); p.add_argument('--no-response', action='store_true')
             p.add_argument('--respond-on', choices=['end', 'headers'], default='end'); p.add_argument('--status', type=int, default=200)
