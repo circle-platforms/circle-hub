@@ -871,6 +871,76 @@ test('a case that used its last round leaves the delivery volume, which is opene
   await assert.rejects(rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run)), /交付用的自动化用例 Excel 已经整份测试执行正确，不再返工/);
 });
 
+test('a case that used its last round leaves alone: a case that failed beside it and has rounds left is written again, and the volume is opened when none is left to write', async () => {
+  const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'fail' }]);
+  state.cases[1]!.device_rounds = 2;
+  const [a, b, c] = state.cases.map((row) => row.autoid), why = '测试执行 3 轮仍未通过（最后一轮判定：未通过）';
+  const again = await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
+  assert.deepEqual([again.reworked, again.carried, again.gave_up], [['02'], ['00'], [{ label: `01 ${b}`, reason: why }]]);
+  assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', why], ['writing', undefined]]);
+  assert.equal(state.volume, undefined, 'the delivery volume waits for the rounds the others have left');
+  assert.match(again.message, /1 条用完 3 轮（01），不再返工/);
+  const opened = t.calls.find((call) => call.tool === 'case-compile/open-compile.ts')!.args;
+  assert.equal(opened[opened.indexOf('--exclude') + 1], b);
+  Object.assign(state.cases[2]!, { stage: 'ready' });
+  await returned('returns-2', [{ item: a, verdict: 'pass' }, { item: c, verdict: 'pass' }]);
+  assert.match((await rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run))).message, /^这一轮测试执行 2 条全部通过（另有 1 条不放进自动化用例 Excel），没有要返工的$/);
+});
+
+test('a run in which the runner sent the device nothing of a case takes none of its device rounds: the plan goes back to its writer with the reason, and after three such runs the case leaves', async () => {
+  const said = 'row=34 object=Seg0_tmp method=cmd_config not_sent (unapproved_command): row 34 Seg0_tmp.cmd_config context=segment.config';
+  const unsent = (item: string) => ({ item, verdict: 'inconc', log: null, sessions: { 'diag-34.txt': 'job1/diag-34.txt' } });
+  const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, unsent(b!), { item: c, verdict: 'pass' }]);
+  await mkdir(join('returns-1', 'job1')); await writeFile(join('returns-1', 'job1', 'diag-34.txt'), `${said}\n${said}\n`);
+  const once = await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
+  assert.deepEqual([once.reworked, state.cases.map((row) => [row.device_rounds ?? 0, row.unsent_rounds ?? 0])], [['01'], [[1, 0], [0, 1], [1, 0]]]);
+  const note = t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts').at(-1)!.args;
+  assert.ok(note[note.indexOf('--note') + 1]!.includes(`The runner sent the device nothing of the last plan, which is not counted as a device round. Its reason: ${said};`), note[note.indexOf('--note') + 1]);
+  Object.assign(state.cases[1]!, { stage: 'ready', unsent_rounds: 2 });
+  await returned('returns-2', [{ item: state.cases[0]!.autoid, verdict: 'pass' }, unsent(state.cases[1]!.autoid), { item: state.cases[2]!.autoid, verdict: 'pass' }]);
+  const last = await rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run));
+  assert.deepEqual([last.gave_up.map((g) => g.reason), state.cases[1]!.excluded], [['执行器 3 次都没有把这条用例发到设备'], '执行器 3 次都没有把这条用例发到设备']);
+});
+
+test('a rework whose writer left the plan of the last round as it was sends nothing to the device; where the analysis laid the failure on the device or on something that passes, the same plan is the confirmation', async () => {
+  for (const [attribution, stage] of [['producer_error', 'stopped'], [undefined, 'stopped'], ['target_side', 'auditing'], ['transient', 'auditing']] as const) {
+    const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }], { judge: 'model', more: (tool, args) => {
+      if (tool === 'fidelity-brief.ts') writeFileSync(join(args[args.indexOf('--out') + 1]!, '01.brief.json'), '{}');
+      return undefined;
+    } });
+    await writeFile(join('notes', '01.json'), JSON.stringify({ round: 1, cases: { [state.cases[1]!.autoid]: { judged: '未通过', remedy: '改写', ...(attribution ? { attribution } : {}) } } }));
+    await rework(state, { ...OPENED, judge: 'model' }, 'returns-1', 'notes', gates(t.run));
+    await next(state, '编写 01', gates(t.run));
+    assert.equal(state.cases[1]!.stage, stage, String(attribution));
+    if (stage === 'stopped') assert.equal(state.cases[1]!.stopped, '编写模型没有写出新的计划，计划文件和上一轮测试执行用的相同，没有再次上机');
+  }
+});
+
+test('a writer whose call ended without a hand-back is judged by the file it left: a new plan goes through the checks and says so in the review, the file as it was found stops the case with the fact', async () => {
+  const fact = '编写 01 的子代理调用结束：用满 100 次请求';
+  const start = async () => {
+    const made = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }], { judge: 'model', more: (tool, args) => {
+      if (tool === 'fidelity-brief.ts') writeFileSync(join(args[args.indexOf('--out') + 1]!, '01.brief.json'), '{}');
+      return tool === 'check-plan.ts' && readFileSync(join('cases', '01', 'plan', '01.json'), 'utf8').includes('half') ? bad('参数无效：计划缺少步骤。') : undefined;
+    } });
+    await rework(made.state, { ...OPENED, judge: 'model' }, 'returns-1', undefined, gates(made.t.run));
+    return made;
+  };
+  const left = await start();
+  await next(left.state, '编写 01', gates(left.t.run), false, fact);
+  assert.deepEqual([left.state.cases[1]!.stage, left.state.cases[1]!.stopped], ['stopped', fact]);
+  const wrote = await start();
+  await writeFile(join('cases', '01', 'plan', '01.json'), '{"plan":"01 round 2"}');
+  await next(wrote.state, '编写 01', gates(wrote.t.run), false, fact);
+  assert.equal(wrote.state.cases[1]!.stage, 'auditing', 'the plan is audited like any other');
+  assert.ok(wrote.state.cases[1]!.review!.some((line) => line.includes(`没有交回（${fact}）`)));
+  const half = await start();
+  await writeFile(join('cases', '01', 'plan', '01.json'), '{"plan":"half"}');
+  await next(half.state, '编写 01', gates(half.t.run), false, fact);
+  assert.deepEqual([half.state.cases[1]!.stage, half.state.cases[1]!.stopped], ['stopped', `${fact}；计划自检没有通过：参数无效：计划缺少步骤。`]);
+  await assert.rejects(next(half.state, '审计 00', gates(half.t.run), false, fact), /标签 审计 00 对不上/);
+});
+
 test('a delivery volume in which a case fails is opened again without it until MAX_VOLUMES; the last one that fails ends the device runs', async () => {
   const { state, t } = await afterDevice(([a, b, c, d]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }, { item: d, verdict: 'pass' }], { count: 4 });
   state.cases[1]!.device_rounds = 2;
@@ -1678,7 +1748,11 @@ test('recordNote and pipeline.ts note validate failure analysis notes against de
   assert.equal(kept.file, join('notes', '00.json'));
   const sessionNote = await recordNote({ dir: 'notes', autoid, index: '00', round: 2, result: { ...result, evidence: 'dut0# widget init' }, returns: returnsDir });
   assert.equal(sessionNote.note.evidence, 'dut0# widget init');
-  await assert.rejects(recordNote({ dir: 'notes', autoid, index: '00', round: 1, result: { ...result, evidence: '不在设备输出里' }, returns: returnsDir }), /evidence does not match the latest test execution output verbatim/);
+  const unheld = await recordNote({ dir: join('round', 'notes'), autoid, index: '00', round: 1, result: { ...result, evidence: '不在设备输出里' }, returns: returnsDir });
+  assert.deepEqual([unheld.note, unheld.left], [{ judged: result.judged, cause: result.cause, remedy: result.remedy, round: 1 }, ['evidence: the passage is not in the device output of this round']], 'the conclusion is kept without the passage');
+  assert.deepEqual(JSON.parse(readFileSync(join('round', 'analysis', '00.hints.json'), 'utf8')).left_out, unheld.left);
+  await recordNote({ dir: join('round', 'notes'), autoid, index: '00', round: 1, result, returns: returnsDir });
+  assert.equal(existsSync(join('round', 'analysis', '00.hints.json')), false, 'what an earlier hand-back left out is not said of this one');
   await assert.rejects(recordNote({ dir: 'notes', autoid, index: '../0', round: 1, result }), /Invalid --index/);
   const b64 = Buffer.from(JSON.stringify(result)).toString('base64');
   const okNote = await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '1', '--returns', returnsDir, '--result', b64], []);
@@ -1688,13 +1762,15 @@ test('recordNote and pipeline.ts note validate failure analysis notes against de
   const badRound = await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '0', '--result', b64], []);
   assert.equal(badRound.code, 64); assert.match(badRound.err, /^Invalid parameters:/); assert.doesNotMatch(badRound.err, /[\u4e00-\u9fff]/);
   const badAttribution = await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '1', '--result', Buffer.from(JSON.stringify({ ...result, attribution: 'nonsense' })).toString('base64')], []);
-  assert.equal(badAttribution.code, 65);
-  for (const part of ['attribution', '"nonsense"', ...ATTRIBUTION]) assert.ok(badAttribution.err.includes(part), `the refusal names the position, the value received and every code allowed: ${part}`);
+  assert.equal(badAttribution.code, 0);
+  for (const part of ['attribution', 'nonsense', ...ATTRIBUTION]) assert.ok(badAttribution.out.includes(part), `what is left out names the position, the value received and every code allowed: ${part}`);
+  const noJudged = await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '1', '--result', Buffer.from(JSON.stringify({ ...result, judged: ' ' })).toString('base64')], []);
+  assert.equal(noJudged.code, 65, 'a conclusion without its sentence is no conclusion');
   await writeFile(join(returnsDir, 'j', 'cases', autoid, 's.txt'), 'progress 10%\rprogress 100%\r\nready');
-  for (const [evidence, code] of [['progress 10%progress 100%', 65], ['progress 10%\rprogress 100%', 0], ['progress 100%\nready', 0]] as const) {
+  for (const [evidence, held] of [['progress 10%progress 100%', false], ['progress 10%\rprogress 100%', true], ['progress 100%\nready', true]] as const) {
     const input = Buffer.from(JSON.stringify({ ...result, evidence })).toString('base64');
     const parsed = await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '1', '--returns', returnsDir, '--result', input], []);
-    assert.equal(parsed.code, code, JSON.stringify(evidence));
+    assert.deepEqual([parsed.code, JSON.parse(parsed.out).left_out === undefined], [0, held], JSON.stringify(evidence));
   }
 
 });
@@ -1798,8 +1874,8 @@ test('T8.1 and decision 218: a plan that repeats a command the device refused st
   assert.ok(writing[writing.indexOf('--note') + 1]!.includes('/record/test_inputs/actions/0/adaptation/commands/0'));
 
   // Repeating the rejected command in round 2 short-circuits BEFORE judge gates without touching device_rounds
-  const gatesBefore = gateCalls;
-  await writeFile(join('cases', '00', 'plan', '00.json'), JSON.stringify(badPlan));
+  const gatesBefore = gateCalls, repeats = { ...badPlan, slots: { plan: [{ ...badPlan.slots.plan[0]!, text: 'p, written again' }] } };
+  await writeFile(join('cases', '00', 'plan', '00.json'), JSON.stringify(repeats));
   const rep = await next(state, '编写 00', gates(t.run));
   assert.equal(gateCalls, gatesBefore, 'short-circuit must invoke zero judge gates');
   assert.equal(state.cases[0]!.device_rounds, 1);
@@ -1818,7 +1894,7 @@ test('T8.1 and decision 218: a plan that repeats a command the device refused st
   await writeFile(join('cases', '00', 'plan', '00.json'), JSON.stringify(otherMethod));
   await next(state, '编写 00', gates(t.run));
   assert.ok(gateCalls > gatesBeforeOther, 'the command through another method reaches the judges, not the writer again for repeating it');
-  await writeFile(join('cases', '00', 'plan', '00.json'), JSON.stringify(badPlan));
+  await writeFile(join('cases', '00', 'plan', '00.json'), JSON.stringify(repeats));
   state.cases[0]!.stage = 'writing';
   const gatesBeforeSame = gateCalls;
   await next(state, '编写 00', gates(t.run));

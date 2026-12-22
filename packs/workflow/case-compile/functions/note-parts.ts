@@ -1,0 +1,76 @@
+// The parts of a failure analysis that quote something, each held against its source when the conclusion is handed back. A part that does not
+// hold is left out with the reason, and the conclusion is kept: the analysis is not asked again (decision 388), so refusing the whole of it for
+// one part lost what did hold, and a part first checked at the delivery was found wrong when nothing could be done about it.
+import { evidenceOf } from './failure-packet.ts';
+import { AttributionCallError, authorConflictProblems, readNotesForModel } from './delivery.ts';
+import { deviceQuoteMatches } from './generated/skills/failure-attribution/attribution/index.ts';
+import { isRecord } from './text.ts';
+
+const OPTIONAL = ['cause', 'evidence', 'attribution', 'defect_candidate', 'author_conflict'] as const;
+const LINE_MIN = 4;
+
+/** The words of a source a quote stands for: the quote as it is where a line holds it, otherwise the longest line the quote holds whole. A line joined to the next one, or given a remark, is still that line. */
+export function sourceLine(quote: string, lines: readonly string[]): string | null {
+  const said = quote.replace(/\r/g, '').trim();
+  if (!said) return null;
+  if (lines.some((line) => line.replace(/\r/g, '').includes(said))) return said;
+  const held = lines.map((line) => line.replace(/\r/g, '').trim()).filter((line) => line.length >= LINE_MIN && said.includes(line));
+  return held.reduce<string | null>((longest, line) => (longest === null || line.length > longest.length ? line : longest), null);
+}
+
+export interface NoteSources {
+  autoid: string;
+  packet: unknown;
+  noteMax: number;
+  /** The device output of the case in this round; absent when it cannot be read here. */
+  deviceTexts?: readonly string[];
+  /** The title, the steps and the expected results of the case as its author wrote them. */
+  authored?: { all: readonly string[]; expected: readonly string[] };
+  /** The entries of the manual and command tree the plan run locked, by reference; absent when they cannot be read here. */
+  statements?: (reference: string) => Promise<ReadonlyMap<string, string> | null>;
+}
+
+export async function settleNoteParts(given: Record<string, unknown>, from: NoteSources): Promise<{ given: Record<string, unknown>; left: string[] }> {
+  const kept: Record<string, unknown> = { ...given }, left: string[] = [];
+  const drop = (part: string, why: string): void => { delete kept[part]; left.push(`${part}: ${why}`); };
+  const passage = (ref: unknown): string | { problem: string } => {
+    if (!isRecord(ref)) return typeof ref === 'string' ? ref : { problem: 'names no lines of a device output' };
+    const got = evidenceOf(from.packet, ref, from.noteMax);
+    return 'problem' in got ? { problem: got.problem } : got.text;
+  };
+  if (isRecord(kept.evidence)) { const got = passage(kept.evidence); if (typeof got === 'string') kept.evidence = got; else drop('evidence', got.problem); }
+  if (isRecord(kept.defect_candidate) && isRecord(kept.defect_candidate.actual)) {
+    const got = passage(kept.defect_candidate.actual);
+    if (typeof got === 'string') kept.defect_candidate = { ...kept.defect_candidate, actual: got }; else drop('defect_candidate', got.problem);
+  }
+  for (const part of OPTIONAL) {
+    if (kept[part] === undefined) continue;
+    try {
+      const read = readNotesForModel({ cases: { [from.autoid]: { judged: '-', remedy: '-', [part]: kept[part] } } }, [from.autoid]).cases[from.autoid]!;
+      kept[part] = read[part];
+    } catch (error) { if (!(error instanceof AttributionCallError)) throw error; drop(part, error.fact); }
+  }
+  const quoted = (text: unknown): boolean => from.deviceTexts!.some((output) => deviceQuoteMatches(output, String(text)));
+  if (kept.evidence !== undefined && from.deviceTexts?.length && !quoted(kept.evidence)) drop('evidence', 'the passage is not in the device output of this round');
+  if (kept.defect_candidate !== undefined && kept.author_conflict !== undefined) {
+    for (const part of ['defect_candidate', 'author_conflict']) drop(part, 'the conclusion names both the device and the test case as the cause');
+  }
+  if (isRecord(kept.defect_candidate)) {
+    const expected = from.authored ? sourceLine(String(kept.defect_candidate.expected), from.authored.expected) : String(kept.defect_candidate.expected);
+    if (expected === null) drop('defect_candidate', 'expected quotes no expected result of the test case');
+    else if (from.deviceTexts?.length && !quoted(kept.defect_candidate.actual)) drop('defect_candidate', 'actual is not in the device output of this round');
+    else kept.defect_candidate = { ...kept.defect_candidate, expected };
+  }
+  if (isRecord(kept.author_conflict) && from.authored) {
+    const author = sourceLine(String(kept.author_conflict.author), from.authored.all);
+    if (author === null) drop('author_conflict', 'author quotes no line of the test case');
+    else {
+      const conflict = { ...kept.author_conflict, author } as { author: string; manual: string; reference: string }, statements = await from.statements?.(conflict.reference) ?? null;
+      const manual = statements === null ? undefined : statements.get(conflict.reference);
+      if (statements !== null && manual === undefined) drop('author_conflict', `reference ${conflict.reference.slice(0, 200)} is no entry of the manual and command tree this run locked`);
+      else if (manual !== undefined && authorConflictProblems(from.autoid, conflict, { authored: { [from.autoid]: from.authored.all }, statements: statements! }).length) drop('author_conflict', 'manual is not in the words of the entry the reference names, or a quote is too short to say what conflicts');
+      else kept.author_conflict = conflict;
+    }
+  }
+  return { given: kept, left };
+}

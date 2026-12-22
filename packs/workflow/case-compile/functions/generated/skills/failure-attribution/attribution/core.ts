@@ -86,6 +86,16 @@ export const quoteMatches = (fragment: string, quote: string): boolean =>
 
 export const deviceQuoteMatches = (fragment: string, quote: string): boolean => quoteMatches(quoteText(fragment), quoteText(quote));
 
+/**
+ * The reference a conflict names. The material prints an entry with its file, its line and its source around the reference, and the whole of that
+ * line is often handed back: of 199 real claims 109 had such words with them. Where the words hold one reference, that is the one.
+ */
+const TREE_REFERENCE = /tree:\S+?@[0-9a-f]{64}/g;
+export function conflictReference(words: string): string {
+  const named = new Set(words.match(TREE_REFERENCE) ?? []);
+  return named.size === 1 ? [...named][0]! : words;
+}
+
 export const tokensOf = (text: string): Array<{ token: string; index: number }> =>
   [...text.matchAll(TOKEN)].map((m) => ({ token: m[0], index: m.index! }));
 
@@ -326,7 +336,7 @@ export function readNotes(value: unknown, undelivered: string[], opts: ReadNotes
       ...(note.round === undefined ? {} : { round: parseRound(note.round, model ? `cases.${autoid}` : `用例 ${autoid}`) }),
       ...(note.evidence === undefined ? {} : { evidence: readText(note.evidence, model ? `cases.${autoid}.evidence` : `用例 ${autoid} 的设备输出`, true) }),
       ...(isRecord(candidate) ? { defect_candidate: { repro: readText(candidate.repro, model ? `cases.${autoid}.defect_candidate.repro` : `用例 ${autoid} 的复现步骤`), expected: readText(candidate.expected, model ? `cases.${autoid}.defect_candidate.expected` : `用例 ${autoid} 的预期结果原句`), actual: readText(candidate.actual, model ? `cases.${autoid}.defect_candidate.actual` : `用例 ${autoid} 的设备输出`, true) } } : {}),
-      ...(isRecord(conflict) ? { author_conflict: { author: readText(conflict.author, model ? `cases.${autoid}.author_conflict.author` : `用例 ${autoid} 的测试用例原句`), manual: readText(conflict.manual, model ? `cases.${autoid}.author_conflict.manual` : `用例 ${autoid} 的手册原话`), reference: readText(conflict.reference, model ? `cases.${autoid}.author_conflict.reference` : `用例 ${autoid} 对应的手册`) } } : {}),
+      ...(isRecord(conflict) ? { author_conflict: { author: readText(conflict.author, model ? `cases.${autoid}.author_conflict.author` : `用例 ${autoid} 的测试用例原句`), manual: readText(conflict.manual, model ? `cases.${autoid}.author_conflict.manual` : `用例 ${autoid} 的手册原话`), reference: conflictReference(readText(conflict.reference, model ? `cases.${autoid}.author_conflict.reference` : `用例 ${autoid} 对应的手册`)) } } : {}),
     };
   }
   return {
@@ -366,7 +376,8 @@ export function authorConflictProblems(autoid: string, conflict: AuthorConflict,
     if (!words?.length) wrong.push(`这条测试用例的原文取不到，请补齐${opts.sourceHint ?? '引用或来源时的测试用例'}`);
     else if (!words.some((line) => quoteMatches(plain(line), plain(conflict.author)))) wrong.push('测试用例引文不是标题、步骤或预期结果的原句');
     const statement = ground?.statements.get(conflict.reference);
-    if (statement === undefined) wrong.push(ground?.unavailable?.get(conflict.reference) ?? `所选手册不属于${opts.manualHint ?? '本次检查时使用的手册和命令树'}，请使用同一构建的手册和命令树`);
+    if (statement === undefined && conflict.reference.match(TREE_REFERENCE)?.join() !== conflict.reference) wrong.push('手册引用一栏写的不是单独一条手册引用');
+    else if (statement === undefined) wrong.push(ground?.unavailable?.get(conflict.reference) ?? `所选手册不属于${opts.manualHint ?? '本次检查时使用的手册和命令树'}，请使用同一构建的手册和命令树`);
     else if (!quoteMatches(plain(statement), plain(conflict.manual))) wrong.push('手册引文不是所选手册的原话');
   }
   return wrong.length ? [`用例 ${autoid} 拟判测试用例的问题，但${wrong.join('；')}，该冲突声明未通过逐字检查`] : [];

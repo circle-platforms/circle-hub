@@ -1,4 +1,4 @@
-import { evidenceOf } from '../functions/failure-packet.ts';
+import { settleNoteParts, type NoteSources } from '../functions/note-parts.ts';
 import { NOTE_MAX } from '../functions/generated/skills/failure-attribution/attribution/core.ts';
 import { spawn } from 'node:child_process';
 import { copyFile, mkdir, open, readFile, readdir, writeFile, rename, rm, lstat } from 'node:fs/promises';
@@ -22,7 +22,7 @@ import { openBatchRunsToFile } from '../functions/open-batch.ts';
 import { carryPlansRun } from '../functions/carry-plans.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
 import { commandLevels, extractPriorDeviceRejections, findRepeatedDeviceRejection, rejectedAdaptations, repeatedRejectionNote, repeatedRejectionReason, type PriorDeviceRejection } from '../functions/rework-history.ts';
-import { reworkConflicts } from '../functions/rework-conflicts.ts';
+import { authoredWords, planOriginal, reworkConflicts } from '../functions/rework-conflicts.ts';
 import { policyOf } from '../functions/authoring-brief.ts';
 import { readBriefCommands } from './authoring-brief.ts';
 import { writeTaskBrief } from './task-brief.ts';
@@ -42,7 +42,7 @@ import { deviceReadNote, HOST_ENV_PROBE_LINE, HOST_READS_DIRECTORY, hostReadNote
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { confirmedUnsupported, markedUnsupported } from '../functions/unsupported.ts';
 import { recordedSessionSyntaxRejected } from '../functions/session-rejections.ts';
-import { AttributionCallError, CLOSING, culprits, deviceOutputs, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, type CaseNote } from '../functions/delivery.ts';
+import { AttributionCallError, CLOSING, culprits, deviceOutputs, failed as failedRow, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, type CaseNote } from '../functions/delivery.ts';
 import { COMPILE_DIRECTORIES, ROUND_PREFIXES, SET_ASIDE_PREFIX, judgedPlanRun, position, roundDirectories, roundUnsentBatches, rowsOfRound, JEV_KEY_STOP, JEV_KEY_LOCAL_STOP, PLUMB_REFUSED_STOP } from '../functions/round-position.ts';
 import { SCOPES, FINAL_DELIVERY, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
 import { getRetrying, readSubmittedFileBytes, type RetryControl } from '../functions/hub-retry.ts';
@@ -66,6 +66,8 @@ export interface CaseState {
   run_index?: string;
   carry?: string;
   device_rounds?: number;
+  /** Runs in which the runner sent the device nothing of the case. They are not device rounds. */
+  unsent_rounds?: number;
   /** One entry a device round: its plans, its returns, the failure note kept for it and the cause that note registered. */
   prior?: Array<{ plans: string; returns: string; notes?: string; attribution?: Attribution }>;
   prior_rejections?: PriorDeviceRejection[];
@@ -74,6 +76,8 @@ export interface CaseState {
   action?: Action;
   pending?: string;
   ready_sha256?: string;
+  /** The digest of the plan file as the writer now at work found it; empty when there was none. */
+  draft_sha256?: string;
   audits?: number;
   /** The blind audit of the case is due and no subagent has been given it yet (stage 'auditing'): fill gives it a place after the cases that wait for a recomposition or for a writer. */
   audit_waits?: boolean;
@@ -341,7 +345,8 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   const task = join('tasks', 'write', prior.length ? `${c.k}-r${prior.length + 1}-${attempt}.md` : `${c.k}-${attempt}.md`);
   const brief = await gates.run('case-compile', 'task-brief.ts', ['--role', 'write', '--case', c.autoid, '--brief', join(state.plan_dir, 'briefs', `${runIndex(c)}.md`), '--out', join('cases', c.k, 'plan', `${c.plan.index}.json`), '--task-file', task, '--run', state.plan_dir, ...history, ...(note ? ['--note', note] : [])]);
   if (brief.code !== 0) throw new Error(`生成编写任务失败（${c.autoid}）：${words(brief)}`);
-  await writerBytes(file);
+  const found = await writerBytes(file);
+  c.draft_sha256 = found ? digestOf(found) : '';
   c.stage = 'writing'; c.attempts.write = attempt; delete c.carry; delete c.pending; delete c.judge_gate; c.audits = 0;
   c.action = taskFor(c, 'write', WRITER, brief.stdout.trim());
   return c.action;
@@ -1212,16 +1217,38 @@ function advanceGate(state: PipelineState, c: CaseState, g: Gates, finished: boo
  * A finished subagent's label. With defer a recomposer that ended is only checked and its bytes kept: the workflow gives the labels of the recomposers that ended
  * together, all but the last with defer, and the last label without it hands the records of every batch in once (and what the others kept with it).
  */
-export async function next(state: PipelineState, finished: string, g: Gates, defer = false): Promise<Step> {
+/**
+ * What a writer left is told from its file, not from the words it ended with. The file as the writer found it is no new plan: a call that ended without a hand-back stops
+ * its case with that, and a rework does not send the plan of the last round to the device again, unless the analysis laid the failure on the device or on
+ * something that passes, which the same plan confirms (decision 218). A new file is checked and audited as any other, the one of a writer that used all its requests too.
+ */
+async function writerLeft(c: CaseState, notReturned?: string): Promise<'plan' | 'nothing'> {
+  const bytes = await writerBytes(writerFile(c)).catch(() => null);
+  const asFound = c.draft_sha256 === undefined ? undefined : (bytes ? digestOf(bytes) : '') === c.draft_sha256;
+  if (notReturned !== undefined) {
+    if (asFound !== false) { stop(c, notReturned); return 'nothing'; }
+    noteOnce(c, `第 ${c.attempts.write} 版计划的编写没有交回（${notReturned}），计划是它停下前写好的，按同样的检查和审核判断`);
+    return 'plan';
+  }
+  const last = c.prior?.at(-1);
+  if (!asFound || !bytes || !last || last.attribution === 'target_side' || last.attribution === 'transient') return 'plan';
+  stop(c, `编写模型没有写出新的计划，计划文件和上一轮测试执行用的相同，没有再次上机`);
+  return 'nothing';
+}
+
+export async function next(state: PipelineState, finished: string, g: Gates, defer = false, notReturned?: string): Promise<Step> {
   const match = /^(重组|编写|审计) (\d+)$/.exec(finished.trim());
   if (!match) throw new ExitFailure('invalid_parameters', `--finished 写派发时的标签，形如“重组 03”“编写 03”或“审计 03”（看到 ${finished.slice(0, 40)}）`, '传入正确标签后重试', { exitCode: SYSEXITS.EX_USAGE });
   const c = state.cases.find((row) => row.k === match[2]);
   const expected: Stage = match[1] === '重组' ? 'recomposing' : match[1] === '编写' ? 'writing' : 'auditing';
   if (!c || c.stage !== expected || c.deferred_record) throw new CallFailure('invalid_parameters', `标签 ${finished} 对不上：${c ? `这一条现在是 ${c.stage}${c.deferred_record ? '，它的重组记录已经收下' : ''}` : '没有这一条'}`, '检查状态文件里的阶段和序号后重试');
+  if (notReturned !== undefined && expected !== 'writing') throw new CallFailure('invalid_parameters', `--not-returned 收到 --finished ${finished}，只适用于编写标签`, '写编写标签（如“编写 03”），或不写 --not-returned');
   if (defer && expected !== 'recomposing') throw new CallFailure('invalid_parameters', `--defer yes 收到 --finished ${finished}，只适用于重组标签`, '写重组标签（如“重组 03”），或不写 --defer');
   const actions: Action[] = [];
   const grouped = defer || state.cases.some((row) => row.deferred_record);
-  const action = grouped && expected === 'recomposing' ? await recomposeEnded(state, c, g, true, true) : await advanceGate(state, c, g, true);
+  const left = expected === 'writing' ? await writerLeft(c, notReturned) : 'plan';
+  const action = left === 'nothing' ? null : grouped && expected === 'recomposing' ? await recomposeEnded(state, c, g, true, true) : await advanceGate(state, c, g, true);
+  if (left === 'plan' && notReturned !== undefined && (c.stage as Stage) === 'stopped') c.stopped = `${notReturned}；${c.stopped}`.slice(0, NOTE_CHARS);
   if (action) actions.push(action);
   if (defer) return summary(state, actions);
   if (grouped) await flushRecomposed(state, g, actions);
@@ -1485,6 +1512,16 @@ async function confirmedUnsupportedCases(state: PipelineState, failed: readonly 
   return stopped;
 }
 
+/** What the runner wrote of the rows it did not send, each reason once. */
+async function diagnosesOf(found: { dir: string; row: Record<string, unknown> }): Promise<string> {
+  const said = new Set<string>();
+  for (const name of Object.values(isRecord(found.row.sessions) ? found.row.sessions : {})) {
+    const text = await readFile(resolveInsideCwd(resolveCwdRoots(), join(found.dir, String(name)), 'returns').canonical, 'utf8').catch(() => '');
+    for (const line of text.split(/\r?\n/)) if (line.trim()) said.add(line.trim());
+  }
+  return [...said].join('; ').slice(0, NOTE_CHARS / 2);
+}
+
 export async function rework(state: PipelineState, open: Record<string, unknown>, returnsDir: string, notesDir: string | undefined, g: Gates): Promise<Reworked> {
   const inPlay = state.cases.filter((c) => c.stage !== 'excluded');
   const unfinished = inPlay.filter((c) => c.stage !== 'ready');
@@ -1510,7 +1547,8 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   for (const c of reachedInPlay) {
     const row = rows.get(c.autoid);
     if (!row) throw new CallFailure('invalid_parameters', `${returnsDir} 的这一轮测试执行里没有条目 ${c.autoid}；写这次合并运行的回传目录`, '检查回传目录与当前编译运行后重试');
-    if (!state.volume && (!unjudged(row) || blamed.has(c.autoid))) c.device_rounds = (c.device_rounds ?? 0) + 1;
+    if (!state.volume && neverSent(row)) c.unsent_rounds = (c.unsent_rounds ?? 0) + 1;
+    else if (!state.volume && (!unjudged(row) || blamed.has(c.autoid))) c.device_rounds = (c.device_rounds ?? 0) + 1;
     c.device_passed = row.verdict === 'pass';
     if (failedRow(row, blamed)) failed.push(c);
   }
@@ -1533,8 +1571,10 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   const round = Math.max(1, ...state.cases.map((c) => c.device_rounds ?? 0)) + 1;
   const verdictOf = (c: CaseState) => String(rows.get(c.autoid)!.verdict);
   const verdictLabel = (v: string) => (isVerdict(v) ? vocabLabel('verdict', v) : v);
-  const gaveUp = reworkable.filter((c) => (c.device_rounds ?? 0) >= MAX_ROUNDS);
-  for (const c of gaveUp) c.gave_up = `测试执行 ${c.device_rounds} 轮仍未通过（最后一轮判定：${verdictLabel(verdictOf(c))}）`;
+  // Three plans of a case that the runner would not send end its rework as three device rounds do.
+  const spent = (rounds: number | undefined) => (rounds ?? 0) >= MAX_ROUNDS;
+  const gaveUp = reworkable.filter((c) => spent(c.device_rounds) || spent(c.unsent_rounds));
+  for (const c of gaveUp) c.gave_up = spent(c.device_rounds) ? `测试执行 ${c.device_rounds} 轮仍未通过（最后一轮判定：${verdictLabel(verdictOf(c))}）` : `执行器 ${c.unsent_rounds} 次都没有把这条用例发到设备`;
   const done = (message: string): Reworked => ({ ...summary(state, []), message, round, carried: [], reworked: [], gave_up: gaveUp.map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) });
   if (state.volume) {
     const notPassed = reachedInPlay.filter((c) => verdictOf(c) !== 'pass');
@@ -1556,10 +1596,11 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     if (!out.length) return done(`这一轮测试执行 ${inPlay.length} 条全部通过${state.cases.length - inPlay.length ? `（另有 ${state.cases.length - inPlay.length} 条不放进自动化用例 Excel）` : ''}，没有要返工的`);
     return openVolume(state, open, inPlay, out, (c) => unsentByCase.has(c.autoid) ? unsentWhy(c) : `测试执行第 ${round - 1} 轮的报告不完整、没有得出结论（判定：${verdictLabel(verdictOf(c))}）`, g, done, true);
   }
-  if (gaveUp.length) return openVolume(state, open, inPlay, [...failed, ...unsentOut], (c) => unsentByCase.has(c.autoid) ? unsentWhy(c) : unsupported.includes(c) ? CLOSING.unsupported : c.gave_up ?? `测试执行第 ${c.device_rounds} 轮没有通过（判定：${verdictLabel(verdictOf(c))}），同一轮已有条目用完 ${MAX_ROUNDS} 轮，不再开返工轮`, g, done);
+  // A case that used its rounds leaves the rework alone: the rounds the others have left are theirs.
+  const active = reworkable.filter((c) => !gaveUp.includes(c));
   let at = round;
   while (existsSync(join(workRoot(state), `rework-${at}`))) at++;
-  const failedForConflict = await Promise.all(reworkable.map(async (c) => {
+  const failedForConflict = await Promise.all(active.map(async (c) => {
     const batch = ran.get(c.autoid)!, mergeRun = typeof batch.index.run === 'string' ? batch.index.run : null;
     const judged = (mergeRun === null ? null : await judgedPlanRun(dirname(batch.dir), state.plan_run, mergeRun)) ?? state.plan_run;
     return { autoid: c.autoid, index: c.plan.index, round: (c.prior?.length ?? 0) + 1, planRun: judged, returns: batch.index };
@@ -1568,15 +1609,16 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     hub: g.hub, token: g.token, planRun: state.plan_run, notesDir,
     failed: failedForConflict,
   });
-  const conflicts = reworkable.filter((c) => pending.has(c.autoid));
-  const rewrite = reworkable.filter((c) => !pending.has(c.autoid));
-  const closedWhy = (c: CaseState) => unsentByCase.has(c.autoid) ? unsentWhy(c) : unsupported.includes(c) ? CLOSING.unsupported : CLOSING.author_conflict;
-  if (!rewrite.length) return openVolume(state, open, inPlay, [...conflicts, ...unsupported, ...unsentOut], closedWhy, g, done);
-  const remaining = reachedInPlay.filter((c) => !pending.has(c.autoid) && !unsupported.includes(c));
+  const conflicts = active.filter((c) => pending.has(c.autoid));
+  const rewrite = active.filter((c) => !pending.has(c.autoid));
+  const leaving = [...unsentOut, ...conflicts, ...unsupported, ...gaveUp];
+  const closedWhy = (c: CaseState) => unsentByCase.has(c.autoid) ? unsentWhy(c) : unsupported.includes(c) ? CLOSING.unsupported : gaveUp.includes(c) ? c.gave_up! : CLOSING.author_conflict;
+  if (!rewrite.length) return openVolume(state, open, inPlay, leaving, closedWhy, g, done);
+  const remaining = reachedInPlay.filter((c) => !leaving.includes(c));
   const base = join(workRoot(state), `rework-${at}`), priorPlans = join(base, 'prior-plans'), ranIn = ran;
   const noticed = new Map<CaseState, string[]>();
-  const nextExcluded = [...state.cases.filter((c) => c.stage === 'excluded'), ...unsentOut, ...conflicts, ...unsupported].map((c) => c.autoid);
-  const carryArgs = [...(unsentOut.length || conflicts.length || unsupported.length ? ['--exclude', nextExcluded.join(',')] : []), '--rework', rewrite.map((c) => c.autoid).join(',')];
+  const nextExcluded = [...state.cases.filter((c) => c.stage === 'excluded'), ...leaving].map((c) => c.autoid);
+  const carryArgs = [...(leaving.length ? ['--exclude', nextExcluded.join(',')] : []), '--rework', rewrite.map((c) => c.autoid).join(',')];
   const { opened, carriedBy } = await stageCarriedRun(state, open, base, nextExcluded, '新的脚本编写运行', remaining, carryArgs, g, async () => {
     await mkdir(priorPlans, { recursive: true });
     // The writer reads the plan that ran with its long names as the length placeholders they were made from: a name read from expanded text is copied by hand, and a hand-copied length goes wrong unnoticed. The other copies keep their bytes.
@@ -1591,24 +1633,24 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     }
   });
   await switchRun(state, opened.target, opened.planDir, opened.openFile);
-  for (const c of unsentOut) exclude(c, unsentWhy(c));
-  for (const c of conflicts) exclude(c, CLOSING.author_conflict);
-  for (const c of unsupported) exclude(c, CLOSING.unsupported);
+  for (const c of leaving) exclude(c, closedWhy(c));
   for (const c of rewrite) {
     const notes = notesDir && existsSync(join(notesDir, `${c.plan.index}.json`)) ? notesDir : undefined;
     const kept = notes ? await readJson(join(notes, `${c.plan.index}.json`)).catch(() => null) : null;
     const cause = isRecord(kept) && isRecord(kept.cases) && isRecord(kept.cases[c.autoid]) ? (kept.cases[c.autoid] as Record<string, unknown>).attribution : undefined;
     (c.prior ??= []).push({ plans: priorPlans, returns: ran.get(c.autoid)!.dir, ...(notes ? { notes } : {}), ...(isAttribution(cause) ? { attribution: cause } : {}) });
     c.stage = 'accepted'; c.attempts.write = 0; delete c.ready_sha256; delete c.pending;
-    const facts = noticed.get(c) ?? [];
-    c.carry = `Device test execution round ${c.device_rounds} did not pass (verdict: ${String(rows.get(c.autoid)!.verdict)}); see the task file for this round's plan, device returns, and failure analysis${facts.length ? `. Plan check observations: ${facts.join('; ')}` : ''}`.slice(0, NOTE_CHARS);
+    const facts = noticed.get(c) ?? [], hints = notes ? await readJson(join(dirname(notes), 'analysis', `${c.plan.index}.hints.json`)).catch(() => null) : null;
+    const left = isRecord(hints) && Array.isArray(hints.left_out) ? hints.left_out.filter((line): line is string => typeof line === 'string') : [];
+    const unsent = neverSent(rows.get(c.autoid)!) ? await diagnosesOf(ran.get(c.autoid)!) : '';
+    c.carry = `${unsent ? `The runner sent the device nothing of the last plan, which is not counted as a device round. Its reason: ${unsent}` : `Device test execution round ${c.device_rounds} did not pass (verdict: ${String(rows.get(c.autoid)!.verdict)})`}; see the task file for this round's plan, device returns, and failure analysis${left.length ? `. Left out of the failure analysis because it did not hold: ${left.join('; ')}` : ''}${facts.length ? `. Plan check observations: ${facts.join('; ')}` : ''}`.slice(0, NOTE_CHARS);
   }
   const actions: Action[] = [];
   const { carried } = await takeCarried(state, remaining.filter((c) => !rewrite.includes(c)), carriedBy, g, actions);
   await fill(state, g, actions, (c, error) => stop(c, `第 ${round} 轮的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`));
   const step = summary(state, actions);
-  const message = `第 ${round} 轮返工：新开脚本编写运行 ${opened.target}（${opened.openFile}），${carried.length} 条通过的已结转，${rewrite.length} 条没通过的带着上一轮计划和设备回传重新派编写${conflicts.length ? `，${conflicts.length} 条因测试用例与手册冲突移出返工（待作者或用户裁定）` : ''}${unsupported.length ? `，${unsupported.length} 条规格书写明不支持、设备输出与此一致，不再返工（待用户裁定）` : ''}。${step.message}`;
-  return { ...step, message, round, carried, reworked: rewrite.map((c) => c.k), gave_up: [] };
+  const message = `第 ${round} 轮返工：新开脚本编写运行 ${opened.target}（${opened.openFile}），${carried.length} 条通过的已结转，${rewrite.length} 条没通过的带着上一轮计划和设备回传重新派编写${conflicts.length ? `，${conflicts.length} 条因测试用例与手册冲突移出返工（待作者或用户裁定）` : ''}${unsupported.length ? `，${unsupported.length} 条规格书写明不支持、设备输出与此一致，不再返工（待用户裁定）` : ''}${gaveUp.length ? `，${gaveUp.length} 条用完 ${MAX_ROUNDS} 轮（${gaveUp.map((c) => c.k).join('、')}），不再返工` : ''}。${step.message}`;
+  return { ...step, message, round, carried, reworked: rewrite.map((c) => c.k), gave_up: gaveUp.map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) };
 }
 
 async function refusedCases(state: PipelineState, path: string): Promise<Map<CaseState, string>> {
@@ -1681,7 +1723,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     delete c.judge_gate;
     delete c.hand_in;
     // What the devices said was said of the workbooks of the runs before: under the new run every case is verified again, with its rounds.
-    delete c.device_rounds; delete c.device_passed; delete c.gave_up;
+    delete c.device_rounds; delete c.unsent_rounds; delete c.device_passed; delete c.gave_up;
   }
   delete state.volume;
   // Left out by whoever launched the compile, not by the flow: the cases the open record leaves out that the pipeline never had.
@@ -1837,35 +1879,45 @@ class NoteValidationError extends ExitFailure {
   }
 }
 
-export async function recordNote(input: { dir: string; autoid: string; index: string; round: number; result: unknown; returns?: string }): Promise<{ file: string; note: CaseNote }> {
+/** What the program holds a conclusion against: the case as its author wrote it and the entries the plan run locked. What cannot be read here is left to the delivery. */
+async function noteSources(input: { autoid: string; item?: string; run?: string }): Promise<Pick<NoteSources, 'authored' | 'statements'>> {
+  const item = input.item === undefined ? null : await readJson(input.item).catch(() => null), original = isRecord(item) && isRecord(item.fields) && String(item.fields.autoid) === input.autoid ? planOriginal(item) : null;
+  const planDir = input.run;
+  return {
+    ...(original ? { authored: { all: authoredWords(original), expected: original.lines.flatMap((line) => line.expected) } } : {}),
+    ...(planDir === undefined ? {} : { statements: async (reference: string) => {
+      try {
+        const run = await readJson(join(planDir, 'run.json')) as { run?: unknown };
+        return lockedStatements(await readFile(join(planDir, 'knowledge', 'nodes.jsonl')), String(run.run), new Set([reference])).statements;
+      } catch { return null; }
+    } }),
+  };
+}
+
+export async function recordNote(input: { dir: string; autoid: string; index: string; round: number; result: unknown; returns?: string; item?: string; run?: string }): Promise<{ file: string; note: CaseNote; left: string[] }> {
   if (!/^[0-9]{1,4}$/.test(input.index)) throw new NoteValidationError(`Invalid --index "${String(input.index).slice(0, 40)}": expected a 1-4 digit plan index.`, 'Pass the plan index from pipeline state (e.g. 00).', SYSEXITS.EX_USAGE);
   if (!Number.isInteger(input.round) || input.round < 1) throw new NoteValidationError(`Invalid --round "${String(input.round)}": expected an integer >= 1.`, 'Pass the 1-based test execution round.', SYSEXITS.EX_USAGE);
   if (!isRecord(input.result)) throw new NoteValidationError('Conclusion must be a JSON object.', 'Return judged, remedy, and optional cause, evidence, attribution, defect_candidate, author_conflict.');
   // Decision 263. The conclusion names its evidence (lines of an excerpt of the task file, or of a device output file of the case) and the program
   // takes the text from the material packet of this analysis, so what is kept is the device's own words. Two fields are not part of the note:
   // the commands the next writing round should be given, and what was read besides the task file; they are kept beside the packet.
-  const { commands_to_check: commandsToCheck, read_beyond_packet: readBeyond, ...given } = input.result;
-  if (isRecord(given.evidence)) {
-    const packet: unknown = await readFile(join(dirname(input.dir), 'analysis', `${input.index}.packet.json`), 'utf8').then((text) => JSON.parse(text)).catch(() => null);
-    const got = evidenceOf(packet, given.evidence, NOTE_MAX);
-    if ('problem' in got) throw new NoteValidationError(got.problem, got.next);
-    given.evidence = got.text;
-  }
+  const { commands_to_check: commandsToCheck, read_beyond_packet: readBeyond, ...result } = input.result;
+  const packet: unknown = await readFile(join(dirname(input.dir), 'analysis', `${input.index}.packet.json`), 'utf8').then((text) => JSON.parse(text)).catch(() => null);
+  const deviceTexts = input.returns === undefined ? undefined : await deviceOutputs(input.returns, input.autoid);
+  const { given, left } = await settleNoteParts(result, { autoid: input.autoid, packet, noteMax: NOTE_MAX, ...(deviceTexts ? { deviceTexts } : {}), ...(await noteSources(input)) });
   let note: CaseNote;
   try { note = readNotesForModel({ cases: { [input.autoid]: { ...given, round: input.round } } }, [input.autoid]).cases[input.autoid]!; } catch (error) { throw error instanceof AttributionCallError ? new NoteValidationError(error.fact, error.next_action) : error; }
-  if (input.returns !== undefined) {
-    const problems = evidenceProblems({ cases: { [input.autoid]: note } }, { [input.autoid]: await deviceOutputs(input.returns, input.autoid) }, { audience: 'model' });
-    if (problems.length) throw new NoteValidationError(problems.join('; '), 'Hand back, as evidence, one contiguous passage copied from the log.txt or one device session of the latest test execution of this case.');
-  }
   await mkdir(input.dir, { recursive: true });
-  if (Array.isArray(commandsToCheck) || Array.isArray(readBeyond)) {
-    const hints = join(dirname(input.dir), 'analysis', `${input.index}.hints.json`);
+  // The hints of an earlier round are not this one's.
+  const hints = join(dirname(input.dir), 'analysis', `${input.index}.hints.json`);
+  await rm(hints, { force: true });
+  if (Array.isArray(commandsToCheck) || Array.isArray(readBeyond) || left.length) {
     await mkdir(dirname(hints), { recursive: true });
-    await writeFile(hints, JSON.stringify({ commands_to_check: Array.isArray(commandsToCheck) ? commandsToCheck.filter((c) => typeof c === 'string') : [], read_beyond_packet: Array.isArray(readBeyond) ? readBeyond.filter((f) => typeof f === 'string') : [] }, null, 1) + '\n', { mode: 0o600 });
+    await writeFile(hints, JSON.stringify({ commands_to_check: Array.isArray(commandsToCheck) ? commandsToCheck.filter((c) => typeof c === 'string') : [], read_beyond_packet: Array.isArray(readBeyond) ? readBeyond.filter((f) => typeof f === 'string') : [], ...(left.length ? { left_out: left } : {}) }, null, 1) + '\n', { mode: 0o600 });
   }
   const file = join(input.dir, `${input.index}.json`);
   await writeFile(file, JSON.stringify({ round: input.round, cases: { [input.autoid]: note } }, null, 2) + '\n', { mode: 0o600 });
-  return { file, note };
+  return { file, note, left };
 }
 
 const STOP_STEP_NAMES: Record<string, string> = {
@@ -2135,7 +2187,7 @@ export async function readStdinLines(): Promise<string[]> {
   return lines;
 }
 
-const NOTE_USAGE = 'pipeline.ts note --dir <dir> --autoid <autoid> --index <index> --round <round> --result <base64> [--returns <returns_dir>]';
+const NOTE_USAGE = 'pipeline.ts note --dir <dir> --autoid <autoid> --index <index> --round <round> --result <base64> [--returns <returns_dir>] [--item <item_file>] [--run <plan_run_dir>]';
 
 export async function main(argv: string[], readStdin = readStdinLines, run?: RunTool, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), now: () => number = Date.now): Promise<number> {
   const [command, ...rest] = argv, tools = run ?? defaultRunner(skillsRoot), starts = run ? undefined : startTool(skillsRoot);
@@ -2168,10 +2220,10 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       return reply(a.state, state, await resume(state, gates));
     }
     if (command === 'next') {
-      const a = parseCliOptions(rest, { state: true, finished: true, hub: true, plumb: false, defer: false }, "pipeline.ts next --state <文件> --finished '<标签>' [--defer yes] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
+      const a = parseCliOptions(rest, { state: true, finished: true, hub: true, plumb: false, defer: false, 'not-returned': false }, "pipeline.ts next --state <文件> --finished '<标签>' [--defer yes] [--not-returned '<编写没有交回的事实>'] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
       if (a.defer !== undefined && a.defer !== 'yes') throw new CallFailure('invalid_parameters', `--defer 收到 ${a.defer.slice(0, 40)}，只能写 yes`, '写 --defer yes，或不写这个选项');
       const { state, gates } = await serviceState(a);
-      return reply(a.state, state, await next(state, a.finished, gates, a.defer === 'yes'));
+      return reply(a.state, state, await next(state, a.finished, gates, a.defer === 'yes', a['not-returned']));
     }
     if (command === 'collect') {
       const a = parseCliOptions(rest, { state: true, out: true }, 'pipeline.ts collect --state <文件> --out <计划目录>') as Record<string, string>;
@@ -2226,13 +2278,13 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       return SYSEXITS.EX_OK;
     }
     if (command === 'note') {
-      const a = parseCliOptions(rest, { dir: true, autoid: true, index: true, round: true, result: true, returns: false }, NOTE_USAGE) as Record<string, string>;
+      const a = parseCliOptions(rest, { dir: true, autoid: true, index: true, round: true, result: true, returns: false, item: false, run: false }, NOTE_USAGE) as Record<string, string>;
       if (!/^[1-9][0-9]{0,2}$/.test(a.round)) throw new NoteValidationError(`Invalid --round "${a.round}": expected an integer >= 1.`, `Usage: ${NOTE_USAGE}`, SYSEXITS.EX_USAGE);
       let decoded: unknown;
       try { decoded = JSON.parse(Buffer.from(a.result, 'base64').toString('utf8')) as unknown; }
       catch { throw new NoteValidationError('--result is not valid base64-encoded JSON.', 'Encode the conclusion JSON object as base64.', SYSEXITS.EX_USAGE); }
-      const written = await recordNote({ dir: a.dir, autoid: a.autoid, index: a.index, round: Number(a.round), result: decoded, ...(a.returns === undefined ? {} : { returns: a.returns }) });
-      process.stdout.write(JSON.stringify({ written: written.file, autoid: a.autoid, round: Number(a.round) }) + '\n');
+      const written = await recordNote({ dir: a.dir, autoid: a.autoid, index: a.index, round: Number(a.round), result: decoded, ...(a.returns === undefined ? {} : { returns: a.returns }), ...(a.item === undefined ? {} : { item: a.item }), ...(a.run === undefined ? {} : { run: a.run }) });
+      process.stdout.write(JSON.stringify({ written: written.file, autoid: a.autoid, round: Number(a.round), ...(written.left.length ? { left_out: written.left } : {}) }) + '\n');
       return SYSEXITS.EX_OK;
     }
     if (command === 'checkpoint') {

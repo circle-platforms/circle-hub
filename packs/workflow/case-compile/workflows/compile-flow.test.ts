@@ -158,7 +158,7 @@ test('three device rounds end-to-end: segmented merge, pipeline.ts note, --state
     'assemble-delivery.ts',
   ]);
   const cp = readJson('compile-checkpoint.json');
-  assert.deepEqual([cp.schema, cp.node, cp.verified, Boolean(cp.idempotency['compile:open_compile:1']), Boolean(cp.idempotency['compile:deliver:delivery-1'])], ['compile-checkpoint@1', 'deliver', 3, true, true]);
+  assert.deepEqual([cp.schema, cp.node, Boolean(cp.idempotency['compile:open_compile:1']), Boolean(cp.idempotency['compile:deliver:delivery-1'])], ['compile-checkpoint@1', 'deliver', true, true]);
   assert.deepEqual([cp.relaunch_resubmits, cp.stopped_unsent, world.resubmits], [{}, {}, []], 'a compile that never stopped at an unsent dispatch resubmits nothing and records nothing of it');
   const at = (t: string, n = 0) => world.commands.filter((c) => toolOf(c) === t)[n]!;
   const ONE = process.platform === 'win32' ? '(echo %HUB_TOKEN%) | ' : "<<'EOF'\n%HUB_TOKEN%\nEOF", THREE = process.platform === 'win32' ? '(echo %HUB_TOKEN% & echo %PLUMB_API_KEY% & echo %JEV_API_KEY%) | ' : "<<'EOF'\n%HUB_TOKEN%\n%PLUMB_API_KEY%\n%JEV_API_KEY%\nEOF", run = (t: string) => SKILL + '/tools/' + t;
@@ -501,17 +501,18 @@ test('a writer hand-back is judged against the actual plan, including a blocked 
   assert.ok(world.logs.every(line => !line.includes(SECRETS[0])));
 });
 
-test('a writer whose call has no hand-back retains its draft and stopped fact without a new assignment', async () => {
-  const world = await makeWorld({ cases: 2,
-    writerResult: (label) => label.startsWith('编写 00') ? null : { outcome: 'written', reason: '' },
+test('a writer whose call has no hand-back is given no second assignment: the plan it finished is judged, and a case it wrote nothing for stops with the fact', async () => {
+  const world = await makeWorld({ cases: 3,
+    writes: (label) => !label.startsWith('编写 01'),
+    writerResult: (label) => label.startsWith('编写 02') ? { outcome: 'written', reason: '' } : null,
   });
   assert.equal((await world.run(startArgs())).status, 'done');
   const state = readJson('pipeline.json');
-  assert.deepEqual(state.cases.map((one: { stage: string }) => one.stage), ['excluded', 'ready']);
-  assert.match(state.cases[0].excluded, /子代理没有交回结果/);
-  assert.ok(existsSync(join('cases', '00', 'plan', '00.json')));
-  assert.equal(world.started.filter(label => label.startsWith('编写 00')).length, 1);
-  assert.ok(!world.commands.some(command => toolOf(command) === 'pipeline.ts' && shape([command])[0] === 'pipeline.ts next' && word(command, '--finished') === '编写 00'));
+  assert.deepEqual(state.cases.map((one: { stage: string }) => one.stage), ['ready', 'excluded', 'ready']);
+  assert.match(state.cases[1].excluded, /子代理没有交回结果/);
+  assert.ok(state.cases[0].review.some((line: string) => /没有交回/.test(line)));
+  assert.equal(world.started.filter(label => /^编写 0[01]/.test(label)).length, 2);
+  assertMatchesWorkflowCommands(world.commands.filter((command) => toolOf(command) === 'pipeline.ts' && command.includes(' next ')));
 });
 
 test('a failed analysis brief is recorded and does not discard independently available device evidence or other analyses', async () => {
@@ -532,13 +533,14 @@ test('a failed analysis brief is recorded and does not discard independently ava
   assert.ok(state.cases[1].prior[0].notes);
 });
 
-test('failure analysis notes reject invalid evidence, keep UTF-8/quotes via pipeline.ts note, and assemble hints stop cleanly', async () => {
+test('failure analysis notes leave out a passage that is not the device\'s, keep UTF-8/quotes via pipeline.ts note, and assemble hints stop cleanly', async () => {
   const good = { judged: '无结论：设备不认这条命令（模型的判断，未经确认）', cause: '设备回答未知命令', remedy: '改用手册里的写法后再上机', evidence: LOG_LINE };
   const wRefused = await makeWorld({ verdict: (r) => (r < 2 ? 'fail' : 'pass'), attributor: ({ attempt }) => (attempt === 1 ? { ...good, evidence: '非原话' } : good) });
   assert.deepEqual([(await wRefused.run(startArgs())).status, wRefused.commands.filter((c) => c.includes(' note ')).length], ['done', 1]);
   const failures = Object.entries(readJson('compile-checkpoint.json').idempotency).filter(([key]) => key.includes(':analysis_unavailable:'));
-  assert.equal(failures.length, 1);
-  assert.equal(existsSync(join('notes', '00.json')), false);
+  assert.equal(failures.length, 0, 'the conclusion is kept: only the passage that did not hold is left out');
+  assert.deepEqual(readJson(join('notes', '00.json')).cases[autoidOf(0)], { judged: good.judged, cause: good.cause, remedy: good.remedy, round: 1 });
+  assert.ok(wRefused.logs.some((line) => /1 栏与原文对不上，已去掉：evidence: the passage is not in the device output of this round/.test(line)), JSON.stringify(wRefused.logs));
 
   const odd = { judged: '无结论：含\'单引号\'"双引号"\\斜杠😀\n换行\t制表', cause: 'it\'s 😀', remedy: '$HOME `echo` %HUB_TOKEN%', evidence: LOG_LINE };
   const wOdd = await makeWorld({ verdict: (r) => (r < 2 ? 'fail' : 'pass'), attributor: () => odd });
@@ -665,6 +667,27 @@ test('a compile of several batches reworks a case that failed in a later batch: 
   // download, so no writer asks for one here: the stories of tests/story/step-12-flow-*.test.ts have the writers read them from the Hub)
   const reworked = sent('case-compile/refresh-late.ts').filter((call) => flag(call, '--item') === null && flag(call, '--from') !== null);
   assert.deepEqual([distinct(reworked.map((call) => String(flag(call, '--from')))), new Set(reworked.map((call) => flag(call, '--dir'))).size], [['run_01batchplanbatchplan002', 'run_01batchplanbatchplan003'], 1]);
+});
+
+test('a compile with a batch for each case is run to its end in one launch: a round or a batch not reached before starts the count of steps again', async () => {
+  // The curl compile of 2026-12-16 to 12-18: 27 cases, one batch each, and cases that fail in every round. Its launches stopped five times at 256 steps while the batches were still coming back.
+  const failed = autoidOf(26);
+  const w = await makeWorld({ cases: 27, batchSize: 1, verdict: (_run, autoid) => (autoid === failed ? 'fail' : 'pass') });
+  const result = await w.run(startArgs());
+  assert.equal(result.status, 'done', String(result.reason ?? ''));
+  assert.equal(w.commands.filter((c) => toolOf(c) === 'pipeline.ts' && c.includes(' rework ')).length, MAX_ROUNDS, 'every device round of the failing case came back in this launch');
+});
+
+test('a launch that changes its state without reaching a new round or batch ends at the bound', async () => {
+  // The merge tool leaves a new directory each time and no merge in it: the state differs at every step, and the round never gets on.
+  const w = await makeWorld({ cases: 1, intercept: (tool, words) => {
+    if (tool !== 'open-merge.ts') return undefined;
+    mkdirSync(words[words.indexOf('--out') + 1]!, { recursive: true });
+    return { code: 0, output: JSON.stringify({ name: 'merge', done: true, metadata: {}, response: {} }) };
+  } });
+  const result = await w.run(startArgs());
+  assert.equal(result.status, 'stopped');
+  assert.match(String(result.reason), /走了 256 步，没有到新的轮次或批次/);
 });
 
 // Decision 388 removes automatic plan rewrites after a Hub refusal. The current story checks that a refusal is recorded while other cases can carry on.

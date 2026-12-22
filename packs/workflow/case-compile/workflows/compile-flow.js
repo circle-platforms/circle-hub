@@ -193,27 +193,29 @@ async function readPosition() {
   return value
 }
 
-const emptyCheckpoint = () => ({ schema: 'compile-checkpoint@1', node: 'load_position', idempotency: {}, verified: 0, relaunch_resubmits: {}, stopped_unsent: {} })
+const emptyCheckpoint = () => ({ schema: 'compile-checkpoint@1', node: 'load_position', idempotency: {}, relaunch_resubmits: {}, stopped_unsent: {} })
 function normalizeCheckpoint(raw) {
   if (!raw || typeof raw !== 'object' || raw.schema !== 'compile-checkpoint@1') return null
   const cp = emptyCheckpoint()
   if (typeof raw.node === 'string') cp.node = raw.node
   // Old checkpoints may hold refusal counts as historical observations. No transition uses them.
   if (typeof raw.refusals === 'number') cp.refusals = raw.refusals
-  if (typeof raw.verified === 'number') cp.verified = raw.verified
   if (Array.isArray(raw.counted_refusals)) cp.counted_refusals = [...raw.counted_refusals]
   for (const k of ['idempotency', 'relaunch_resubmits', 'stopped_unsent', 'batch_refusals']) if (raw[k] && typeof raw[k] === 'object') cp[k] = { ...raw[k] }
   return cp
 }
 const saveCheckpoint = (cp) => pipeline('checkpoint --state ' + q(ctx.state) + ' --result ' + base64(JSON.stringify(cp)), '写检查点')
 
-async function runStateGraph({ initialNode, state, nodes, edges, onTransition, maxSteps = GRAPH_STEPS_MAX }) {
-  let node = initialNode, limit = maxSteps
-  for (let steps = 0; steps < limit; steps++) {
+// The bound ends a launch that goes round without getting on. A round or a batch not reached before is getting on, so the count starts again
+// there: a compile whose environment gives each case a batch of its own takes more steps in one round than the bound.
+async function runStateGraph({ initialNode, state, nodes, edges, onTransition, reached, maxSteps = GRAPH_STEPS_MAX }) {
+  const seen = new Set()
+  let node = initialNode
+  for (let steps = 0; steps < maxSteps; steps++) {
     const handler = nodes[node]
     if (typeof handler !== 'function') throw failure(WORD.unavailable, '工作流状态图缺少节点 ' + node, again)
-    const out = await handler(state)
-    if (state.pos?.schedule) limit = Math.max(limit, maxSteps * state.pos.schedule.total)
+    const out = await handler(state), at = reached(state)
+    if (at !== null && !seen.has(at)) { seen.add(at); steps = 0 }
     if (out && out.terminal !== undefined) {
       if (onTransition) await onTransition(state, node, 'done', null)
       return out.terminal
@@ -223,7 +225,7 @@ async function runStateGraph({ initialNode, state, nodes, edges, onTransition, m
     if (onTransition) await onTransition(state, node, out.event, nextNode)
     node = nextNode
   }
-  throw failure(WORD.unavailable, '工作流状态图超过最大步数 ' + limit + ' 仍未结束', again)
+  throw failure(WORD.unavailable, '工作流状态图走了 ' + maxSteps + ' 步，没有到新的轮次或批次', again)
 }
 
 // Circle owns the lifecycle of each agent call. A result that did not reach the flow stays a fact, never a successful hand-back.
@@ -270,10 +272,15 @@ async function writeLoop(judge) {
     if (running.size) {
       const result = await Promise.race([...running.values()]), { action, byItself, refused } = result
       running.delete(action.label)
-      if (!byItself) {
+      const fact = byItself ? null : missingResult(action.label, refused)
+      if (fact !== null) log(fact)
+      if (action.subagent_type === 'case-compile:compile-writer') {
+        // The file tells what the writer left: a plan it finished before its call ended is checked and audited like any other.
+        step = start(await run('next ' + stateArg + ' --finished ' + q(action.label) + (fact === null ? '' : ' --not-returned ' + q(safe(fact))), '处理 ' + action.label + ' 的结果'))
+        continue
+      }
+      if (fact !== null) {
         // Only the failed assignment stops. Its siblings retain their state and independently finish.
-        const fact = missingResult(action.label, refused)
-        log(fact)
         step = await pipeline('stop-case ' + stateArg + ' --case ' + q(action.label.split(' ')[1]) + ' --reason ' + q(safe(fact)), '记录子代理结束 ' + action.label)
         continue
       }
@@ -391,8 +398,8 @@ const ANALYSIS = {
     commands_to_check: { type: 'array', items: { type: 'string' }, description: 'Optional. Commands the next writing round should have the manual entry of, each as it is typed, without its values.' },
     read_beyond_packet: { type: 'array', items: { type: 'string' }, description: 'Optional. The files read besides the task file, when its material was not enough.' },
     attribution: { type: 'string', description: 'Optional. The registered code of the cause. Leave it out when unsure.' },
-    defect_candidate: { type: 'object', additionalProperties: false, description: 'Optional, only when the device itself is suspected and the task file allows it.', properties: { repro: { type: 'string', description: 'User-facing Chinese reproduction steps using canonical terms.' }, expected: { type: 'string', description: 'Copied verbatim from the test case.' }, actual: { type: 'string', description: 'Copied verbatim from the device output.' } }, required: ['repro', 'expected', 'actual'] },
-    author_conflict: { type: 'object', additionalProperties: false, description: 'Optional, only when the test case and the manual of the same build contradict each other.', properties: { author: { type: 'string', description: 'Copied verbatim from the test case.' }, manual: { type: 'string', description: 'Copied verbatim from the manual.' }, reference: { type: 'string', description: 'The manual reference line of the downloaded files.' } }, required: ['author', 'manual', 'reference'] },
+    defect_candidate: { type: 'object', additionalProperties: false, description: 'Optional, only when the device itself is suspected and the task file allows it.', properties: { repro: { type: 'string', description: 'User-facing Chinese reproduction steps using canonical terms.' }, expected: { type: 'string', description: 'One expected result, copied verbatim from the test case.' }, actual: { type: 'object', additionalProperties: false, description: 'What the device answered, named and not copied, as evidence is.', properties: { excerpt: { type: 'string' }, file: { type: 'string' }, from_line: { type: 'integer' }, to_line: { type: 'integer' } }, required: ['from_line', 'to_line'] } }, required: ['repro', 'expected', 'actual'] },
+    author_conflict: { type: 'object', additionalProperties: false, description: 'Optional, only when the test case and the manual of the same build contradict each other.', properties: { author: { type: 'string', description: 'One line, copied verbatim from the test case.' }, manual: { type: 'string', description: 'Copied verbatim from the manual.' }, reference: { type: 'string', description: 'The reference of the manual entry alone, tree:…@…, without the file name, line number or source printed beside it.' } }, required: ['author', 'manual', 'reference'] },
   },
   required: ['judged', 'cause', 'remedy', 'evidence'],
 }
@@ -442,8 +449,12 @@ async function analyze(g, s, rows) {
       if (answer === null || answer === undefined) refusal = missingResult(label, result.refused)
       else if (typeof answer !== 'object') refusal = label + ' 没有交回结构化结论'
       else {
-        const ran = await sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
-        if (ran.code === EX.OK) { kept.add(r.index); g.cp.idempotency[noteKey(r)] = r.autoid; g.dirty = true }
+        const ran = await sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --item ' + q(r.item_file) + ' --run ' + q(s.plan_dir) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
+        if (ran.code === EX.OK) {
+          kept.add(r.index); g.cp.idempotency[noteKey(r)] = r.autoid; g.dirty = true
+          const left = lastJson(ran.output)?.left_out
+          if (Array.isArray(left) && left.length) log(label + ' 的结论已收下，其中 ' + left.length + ' 栏与原文对不上，已去掉：' + clip(left.join('；'), 400))
+        }
         else refusal = label + ' 的结论未收下：' + (firstLine(ran.output) || '退出码 ' + ran.code)
       }
       if (refusal !== undefined) await rememberUnavailable(r, refusal)
@@ -696,9 +707,6 @@ async function compile() {
       const waited = await waitReturns(s), unsentOnly = Number(waited?.outcomes?.not_dispatched ?? 0) > 0 && !Number(waited?.outcomes?.effective ?? 0)
       g.lastUnsent = unsentOnly ? waited : null
       if (!unsentOnly) {
-        // One device round is counted for all the batches of a compile, when the last of them comes back.
-        const closes = !s.returns.batches || s.returns.batches.back + 1 >= s.returns.batches.all
-        if (closes && ++g.cp.verified > s.limits.device_rounds + s.limits.volumes) { g.dirty = true; await saveCheckpoint(g.cp); throw failure(WORD.unavailable, '测试执行已经做了 ' + (g.cp.verified - 1) + ' 次，超过了每条测试用例最多 ' + s.limits.device_rounds + ' 轮，再加交付用的测试执行最多 ' + s.limits.volumes + ' 次', '请维护者看一眼状态文件（' + ctx.state + '）；' + again) }
         g.cp.idempotency[idemKey(s.merge.run, 'returns', s.returns.dir)] = 'effective'; g.dirty = true
       }
       return { event: 'next' }
@@ -762,6 +770,8 @@ async function compile() {
   }
   return runStateGraph({
     initialNode: 'load_position', state, nodes, edges: EDGES,
+    // Rounds are bounded by the device rounds of a case and batches by the compile, so the positions that start the count again are too.
+    reached: ({ pos }) => pos?.state ? JSON.stringify([pos.state.round_dir, pos.state.merge.batch ?? 1, pos.state.returns.batches?.back ?? 0]) : null,
     onTransition: async (g, _from, _ev, to) => { if (to) g.cp.node = to; if (g.dirty && g.pos?.opened?.exists) { await saveCheckpoint(g.cp); g.dirty = false } },
   })
 }
