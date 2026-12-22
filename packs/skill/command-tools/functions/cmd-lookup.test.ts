@@ -471,6 +471,7 @@ test('the command summary carries declared constraints and references without th
   assert.ok(text.includes('1..64') && text.includes('no orbit beacon add'));
   assert.ok(!text.includes('confidential'));
   assert.equal(text.split('\n').filter(line => line.startsWith('orbit bulk w')).length, LOOKUP_BOUNDS.branchHeads);
+  assert.match(text, /more are not listed\. All next words, with their number of commands: .*w\d+\(\d+\).*--heads 'orbit bulk <next word>'/);
 });
 
 test('oversized results leave intact entries in the correct positions and the response stays within the batch budget', () => {

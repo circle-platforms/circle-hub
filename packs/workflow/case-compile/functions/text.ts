@@ -163,9 +163,25 @@ export interface CallFailureData extends CallFailureFields {
   fact: string;
   next_action: string;
 }
+/** Where a text stops being JSON, in the words of the parser, with the line, the column and, where the reader wrote it, the text around it. Null for valid JSON. */
+export function jsonSyntaxFact(text: string, near = true): string | null {
+  let message: string;
+  try { JSON.parse(text); return null; } catch (error) { message = (error as Error).message; }
+  const named = /at position (\d+)/.exec(message), at = named ? Number(named[1]) : /Unexpected end/.test(message) ? text.length : null;
+  const reason = message.replace(/ in JSON at position.*$/s, '').replace(/, "[\s\S]*$/, '').replace(/ \(line \d+ column \d+\)$/, '');
+  if (at === null) return reason;
+  const before = text.slice(0, at), line = before.split('\n').length, column = at - before.lastIndexOf('\n');
+  return `${reason}, line ${line}, column ${column}` + (near ? ': ' + (text.slice(Math.max(0, at - 50), at) + ' <-- here --> ' + text.slice(at, at + 40)).replace(/\s+/g, ' ') : '');
+}
+/** The first frame of an error inside the pack, for a failure nobody described. */
+function thrownAt(error: Error): string {
+  const frame = (error.stack ?? '').split('\n').map((line) => /((?:functions|tools|workflows)\/[\w./-]+\.[tj]s:\d+)/.exec(line)?.[1]).find(Boolean);
+  return frame ? ` (${frame})` : '';
+}
 export function callFailureData(error: unknown): CallFailureData {
   const failure = error instanceof CallFailure ? error : nativeFailure(error);
-  return failure ?? { category: null, fact: '调用未完成，缺少结构化错误原因', next_action: '请维护者定位本次拒绝点并补齐错误类别、事实和下一步；不据此改写输入内容或判断业务结论' };
+  const cause = error instanceof Error ? `：${error.name}: ${error.message.split('\n', 1)[0]!.slice(0, 300)}${thrownAt(error)}` : '';
+  return failure ?? { category: null, fact: '调用未完成，缺少结构化错误原因' + cause, next_action: '请维护者定位本次拒绝点并补齐错误类别、事实和下一步；不据此改写输入内容或判断业务结论' };
 }
 export function formatCallError(error: unknown): string {
   const failure = callFailureData(error);

@@ -834,7 +834,9 @@ function lookupSummary(source: LookupSource, { mode, query }: LookupRequest): st
     const node = walk.nodes.at(-1)!, heads = subtreeHeads(source.tree, node);
     if (!heads.length) return 'No command head under this prefix; the manual was not read.';
     const shown = heads.slice(0, LOOKUP_BOUNDS.branchHeads);
-    lines.push(`${words.join(' ')}: ${heads.length} command heads${shown.length < heads.length ? ', first ' + shown.length + ' listed' : ''}`, ...shown.map(h => syntax(h.def)));
+    const below = childNames(node).map((name) => `${name}(${subtreeHeads(source.tree, childNode(source.tree, node, name)!).length})`);
+    lines.push(`${words.join(' ')}: ${heads.length} command heads${shown.length < heads.length ? ', first ' + shown.length + ' listed' : ''}`, ...shown.map(h => syntax(h.def)),
+      ...(shown.length < heads.length ? [`${heads.length - shown.length} more are not listed. All next words, with their number of commands: ${list(below)}. Ask again with --heads '${words.join(' ')} <next word>', or with this prefix alone to list up to ${LOOKUP_BOUNDS.heads}.`] : []));
   } else if (mode === 'param' && head) {
     const def = definitionsOf(head.node)[0]!, kept = words.slice(0, head.depth);
     lines.push(syntax(def), '· Ref ' + def.reference);
@@ -846,7 +848,7 @@ function lookupSummary(source: LookupSource, { mode, query }: LookupRequest): st
     const reached = walk.nodes.at(-1);
     if (!reached) return 'The command tree has no match; the manual was not read.';
     const names = childNames(reached);
-    return `The command tree has no match; the manual was not read. Reached ${reached.path}; ${names.length} next words, ${Math.min(names.length, LOOKUP_BOUNDS.branchHeads)} listed: ${list(names.slice(0, LOOKUP_BOUNDS.branchHeads))}`;
+    return `The command tree has no match; the manual was not read. Reached ${reached.path}; ${names.length} next words${names.length > LOOKUP_BOUNDS.nextWords ? `, ${LOOKUP_BOUNDS.nextWords} listed` : ''}: ${list(names.slice(0, LOOKUP_BOUNDS.nextWords))}`;
   }
   if (clipped) lines.push(`Syntax lines are cut at ${LOOKUP_BOUNDS.syntaxChars} characters.`);
   return lines.join('\n');

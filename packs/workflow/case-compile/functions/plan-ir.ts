@@ -93,15 +93,15 @@ export function requiredInverses(policy: CommandPolicy | null, catalog: LockedTr
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key)!.push({ object: e.object, line: e.line, input_register: e.input_register, pointer: e.ptr, cleanup: false });
     }
-    const proposed = new Map<string, ResolvedCommand | null>();
+    const proposed = new Map<string, ResolvedCommand | null | undefined>();
     const raw = { ...selected, root: catalog.root, complete: catalog.complete, policy } as CommandCatalog;
     for (const ops of groups.values()) {
       for (const [ptr, inverse] of proposedInverses(ops, raw, contract.cleanup, contract.cellOutputType)) proposed.set(ptr, inverse);
     }
-    const required = new Map<string, string | null>();
+    const required = new Map<string, string | null | undefined>();
     for (const { object, method, ptr } of entries) {
       const candidate = proposed.get(ptr);
-      if (candidate === undefined) continue;
+      if (candidate === undefined) { if (proposed.has(ptr)) required.set(ptr, undefined); continue; }
       const target = runtimeMethod(contract, object, method);
       const first = target?.parameters.find(p => p.kind === 'positional_only' || p.kind === 'positional_or_keyword');
       const permitted = candidate && first && !first.redacted && allowedCall(profile, object, method)?.parameters[first.name] === 'device_cli'

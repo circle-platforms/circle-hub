@@ -283,10 +283,10 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     outDirectory = args.out;
     const runs = [...new Set(args.runs.split(',').map((v) => v.trim()).filter(Boolean))];
     if (!runs.length || runs.some((run) => !RUN_ID.test(run)) || (args.recompose !== undefined && !RUN_ID.test(args.recompose))) failCall('invalid_parameters', '--runs 请按测试执行的先后顺序填写编号，以逗号分隔；--recompose 请填写用例重组的编号', '请检查运行、范围、产物身份和原始输入，修正后重试');
-    const notesValue = args.notes ? parsedPlanFile(`说明文件 ${basename(args.notes)}`, await readSubmittedFileBytes(args.notes, 'notes')) : null;
+    const notesValue = args.notes ? parsedPlanFile(`说明文件 ${basename(args.notes)}`, await readSubmittedFileBytes(args.notes, 'notes'), 'record') : null;
     if (args.state && !args.notes) await finalNotes({ state: args.state, ...(args.returns ? { returns: args.returns } : {}) });
     // The record that opened this compile says who judged its commands and scenarios (no field means Plumb); the report says it in a line the program writes.
-    const openRecord = parsedPlanFile(`创建运行记录 ${basename(args.open)}`, await readSubmittedFileBytes(args.open, 'open'));
+    const openRecord = parsedPlanFile(`创建运行记录 ${basename(args.open)}`, await readSubmittedFileBytes(args.open, 'open'), 'record');
     const judge = openedJudge(openRecord);
     const bookings = bookingsToSettle(openedBooking(openRecord), givenBooking(args));
     if (args['release-booking'] !== undefined && !bookings.length) failCall('invalid_parameters', '--release-booking 没有预订可释放：--open 的创建运行记录里没有预订的运行编号（booking）', '--open 写这一轮用的 open-compile.json（pipeline.json 的 open），不手改');

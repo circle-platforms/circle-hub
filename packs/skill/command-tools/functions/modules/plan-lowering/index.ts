@@ -40,7 +40,8 @@ export interface PlanLoweringContext {
   /** Whether a device line writes configuration, read from the locked catalog's declared access levels; false makes the line owe no cleanup. Absent: every line outside read_only does. */
   configures?: (line: string, inputRegister?: string) => boolean;
   /** Only live operations are returned, by original pointer. A null inverse is unresolved. */
-  requiredInverses?: (operations: readonly CleanupSource[]) => ReadonlyMap<string, string | null>;
+  /** Of each operation that needs one, its undo command: null where the product declares none, undefined where the line itself cannot be read. */
+  requiredInverses?: (operations: readonly CleanupSource[]) => ReadonlyMap<string, string | null | undefined>;
 }
 export interface PlanLoweringProblem { code: string; pointer: string; message: string }
 export interface PlanReviewFlag { block_id: string; code: string; status: 'unconfirmed'; reason: string }
@@ -178,6 +179,8 @@ export function specializePlanIrSchema(baseSchema: Record<string, unknown>, prof
   return out;
 }
 
+const PROSE_FIELDS: ReadonlySet<string> = new Set(['description', 'reason', 'rationale']);
+
 /** Fail closed if model IR leaks RFC 3849 literals, bed IP literals, runtime metadata, quote.text, or rule-derivable manual cleanup. */
 export function assertNoLoweredLiterals(ir: unknown, options: { bed?: LoweringBed; leases?: readonly LoweringLease[]; now?: string; policy?: LoweringPolicy | null; runnerCleanup?: LoweringRunnerCleanup | null; catalogPaths?: ReadonlySet<string> } = {}): PlanLoweringProblem[] {
   const problems: PlanLoweringProblem[] = [], push = (code: string, pointer: string, message: string) => problems.push({ code, pointer, message });
@@ -196,7 +199,8 @@ export function assertNoLoweredLiterals(ir: unknown, options: { bed?: LoweringBe
     if (!isRecord(node)) return;
     if (ptr.endsWith('/quote') && typeof node.text === 'string') push('forbidden_quote_literal', ptr, 'quote.text is sliced by lowering; provide a QuoteLocator in locator instead');
     for (const [k, v] of Object.entries(node)) {
-      if (k === 'author_case_literal') continue;
+      // Prose that explains a step may name an address; only what is sent, put on a host or looked for in an output may not.
+      if (k === 'author_case_literal' || PROSE_FIELDS.has(k) && typeof v === 'string') continue;
       if (k === 'scope_root') push('forbidden_runtime_metadata', `${ptr}/scope_root`, 'scope_root is populated by lowering; omit it from model IR');
       else if (k === 'cleanup' && ir.cleanup_mode !== 'manual') push('forbidden_manual_cleanup', `${ptr}/cleanup`, 'cleanup_mode is auto/none; omit per-step cleanup fields');
       else scan(v, `${ptr}/${k}`, checkBed && !(ptr.startsWith('/address_bindings') && k === 'literal' && node.role === 'custom'));
@@ -319,8 +323,11 @@ function serviceInterfaces(spec: AddressBindingSpec, ctx: PlanLoweringContext, r
   return [...byKey.values()].sort((a, b) => (a.value < b.value ? -1 : a.value > b.value ? 1 : 0));
 }
 
+/** The subnets the devices under test have an interface on. */
+const deviceSubnets = (ctx: PlanLoweringContext): ReadonlySet<string> => new Set((ctx.bed?.devices ?? []).filter((dev) => dev.type === 'load-balancer').flatMap((dev) => [...dev.ipv4, ...dev.ipv6]).flatMap((iface) => (iface.subnet ? [iface.subnet] : [])));
+
 /**
- * Addresses this binding can use, in the existing seat / device / value order.
+ * Addresses this binding can use: those on a segment of the device first, and within that in seat / device / value order.
  * A service keeps the subnet of the interface its host holds at that address, or of an inventory interface that contains it.
  * A lease or a custom literal keeps the one inventory subnet that contains it.
  * A subnet that is not proved this way stays null and is not asserted.
@@ -362,7 +369,10 @@ function addressCandidates(spec: AddressBindingSpec, ctx: PlanLoweringContext, s
     }
   }
   const order = (a: (typeof cands)[number], b: (typeof cands)[number]): number => a.ordinal - b.ordinal || (a.device < b.device ? -1 : a.device > b.device ? 1 : 0) || (a.value < b.value ? -1 : a.value > b.value ? 1 : 0);
-  return [...cands.sort(order), ...hosted.sort(order)].map(({ ip, subnet }) => ({ ip, subnet }));
+  // A host on a segment of the device comes before one that needs a route back; within each, the order of the executor's seats.
+  const near = deviceSubnets(ctx), away = (row: (typeof cands)[number]): number => (spec.role === 'dut_interface' || row.subnet === null || near.size === 0 || near.has(row.subnet) ? 0 : 1);
+  const placed = (rows: typeof cands): typeof cands => rows.sort((a, b) => away(a) - away(b) || order(a, b));
+  return [...placed(cands), ...placed(hosted)].map(({ ip, subnet }) => ({ ip, subnet }));
 }
 
 /**
@@ -656,6 +666,27 @@ function appliedBindings(bindings: Record<string, AddressBindingSpec> | undefine
   return { replacements, rebindings };
 }
 
+const HASH = /[0-9a-f]{8,64}/g, BY_SHAPE = new WeakMap<ReadonlyMap<string, string>, Map<string, string[]>>();
+const shapeOf = (reference: string): string => reference.replace(HASH, '#'), hashesOf = (reference: string): string[] => reference.match(HASH) ?? [];
+const shared = (a: string, b: string): number => { let n = 0; while (n < a.length && a[n] === b[n]) n++; return n; };
+/**
+ * The frozen reference a locator names. Each hash in it may be cut to its leading characters, eight or more, where that still names one reference
+ * only: writers copy two hashes of 48 and 64 characters by hand and splice them. Anything else is refused with the closest references; none is
+ * put in its place, because that would change what the plan rests on.
+ */
+function namedReference(typed: string, texts: ReadonlyMap<string, string>): { reference: string } | { message: string } {
+  if (texts.has(typed)) return { reference: typed };
+  let shapes = BY_SHAPE.get(texts);
+  if (!shapes) { shapes = new Map(); for (const key of texts.keys()) { const shape = shapeOf(key), rows = shapes.get(shape); if (rows) rows.push(key); else shapes.set(shape, [key]); } BY_SHAPE.set(texts, shapes); }
+  const cut = hashesOf(typed), alike = shapes.get(shapeOf(typed)) ?? [];
+  const named = alike.filter((key) => hashesOf(key).every((hash, i) => hash.startsWith(cut[i]!)));
+  if (named.length === 1) return { reference: named[0]! };
+  const path = (reference: string): string => reference.replace(/^\w+:(?:doc:)?[^/@]*/, '').replace(/@[0-9a-f]*/, '');
+  const near = (named.length ? named : alike.length ? alike : path(typed).length > 1 ? [...texts.keys()].filter((key) => path(key) === path(typed)) : [])
+    .map((key) => ({ key, score: hashesOf(key).reduce((sum, hash, i) => sum + shared(hash, cut[i] ?? ''), 0) })).sort((a, b) => b.score - a.score).slice(0, 3).map((row) => row.key);
+  return { message: `SOURCE_ABSENT: reference ${typed} ${named.length ? `is short for ${named.length} references` : 'not found in frozen knowledge'}.${near.length ? ` The closest: ${near.join(' , ')}. Copy one that says what you quote;` : ' Copy a reference from the brief or a lookup;'} each hash in it may be cut to its first 12 characters` };
+}
+
 function resolveQuoteLocator(locator: QuoteLocator | undefined, ctx: PlanLoweringContext, pointer: string, problems: PlanLoweringProblem[]): { reference: string; text: string } | null {
   if (!isRecord(locator)) {
     const received = locator === undefined ? 'missing' : locator === null ? 'null' : Array.isArray(locator) ? 'an array' : typeof locator;
@@ -665,13 +696,13 @@ function resolveQuoteLocator(locator: QuoteLocator | undefined, ctx: PlanLowerin
   let reference = '', source = '';
   if ('atom_id' in locator) {
     const atom = ctx.atoms?.find((a) => a.atom_id === locator.atom_id);
-    if (!atom) { problems.push({ code: 'quote_source_absent', pointer, message: `SOURCE_ABSENT: atom_id ${locator.atom_id} not found` }); return null; }
+    if (!atom) { problems.push({ code: 'quote_source_absent', pointer, message: `SOURCE_ABSENT: atom_id ${locator.atom_id} not found; ${ctx.atoms?.length ? `the author's record has ${ctx.atoms.map((a) => a.atom_id).join(', ')}` : "this item has no author's record, use a reference"}` }); return null; }
     reference = atom.reference; source = atom.text;
   } else {
-    reference = locator.reference;
-    const raw = ctx.knowledgeTexts.get(reference);
-    if (raw === undefined) { problems.push({ code: 'quote_source_absent', pointer, message: `SOURCE_ABSENT: reference ${reference} not found in frozen knowledge` }); return null; }
-    source = raw;
+    const found = namedReference(locator.reference, ctx.knowledgeTexts);
+    if ('message' in found) { problems.push({ code: 'quote_source_absent', pointer, message: found.message }); return null; }
+    reference = found.reference;
+    source = ctx.knowledgeTexts.get(reference)!;
     if (locator.line_range) {
       const [s, e] = locator.line_range, lines = source.split(/\r?\n/);
       if (s < 1 || e < s || e > lines.length) { problems.push({ code: 'quote_locator_out_of_range', pointer, message: `line_range [${s}, ${e}] out of range (1..${lines.length})` }); return null; }
@@ -753,11 +784,14 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
     const required = ctx.requiredInverses?.(cli);
     for (let i = cli.length - 1; i >= 0; i--) {
       const e = cli[i]!;
-      if (coveredIds.has(e.id)) continue;
+      // An address that did not resolve is refused as an address; the undo command of a line that cannot be read yet is not a second problem.
+      if (coveredIds.has(e.id) || e.line.includes('${addr:')) continue;
       let command: string | null;
       if (required) {
         if (!required.has(e.ptr)) continue;
-        command = required.get(e.ptr)!;
+        const undo = required.get(e.ptr);
+        if (undo === undefined) { problems.push({ code: 'command_not_in_tree', pointer: e.ptr, message: `${e.id} (${e.line}) is not a complete command of the locked command tree, so nothing can be said of its undo command. See its syntax with cmd-lookup.ts --check '<command>'` }); continue; }
+        command = undo;
       } else {
         if (isReadOnlyCommand(e.line, ctx.policy) || ctx.configures?.(e.line, e.input_register) === false) continue;
         const inv = deriveInverseCommand(e.line, ctx.policy, ctx.catalogPaths);

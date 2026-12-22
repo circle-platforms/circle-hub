@@ -160,8 +160,8 @@
     },
     {
       "path": "functions/text.ts",
-      "sha256": "c3dc9bcf5641a5be57c3589034adbf892ead4896801e8adaeccaf9d27456f642",
-      "size": 11221
+      "sha256": "5dc7ee79d4b4237519790f286b3eb9e6191dca788f0f490a84195dd849ce0dcb",
+      "size": 12595
     },
     {
       "path": "requirements.json",

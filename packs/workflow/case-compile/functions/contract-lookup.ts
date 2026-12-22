@@ -451,6 +451,8 @@ export interface BlockSource {
   schemaSha256: string | null;
   table: Row;
   example: (kind: string) => BlockExample | null;
+  /** What the executor of this run declares of blocks, and whether the profile of this run turned them on. */
+  runtime?: { block_model: Row | null; enabled: boolean; found_times: boolean } | null;
 }
 
 const CLOSED_FIELDS: Readonly<Record<string, string>> = {
@@ -549,6 +551,30 @@ function planOf(schema: unknown): { arms: Map<string, Row>; members: Map<string,
   return { arms: kinds, members, required: Array.isArray(required) ? required.filter((name): name is string => typeof name === 'string') : [] };
 }
 
+/** What the executor of this run can carry out of the closed values: the table of the pack lists what a plan may name, not what runs. */
+function executorLines(source: BlockSource, scope: string, properties: Row): string[] {
+  const runtime = source.runtime;
+  if (!runtime) return [];
+  const model = runtime.block_model, out: string[] = [];
+  if (!runtime.enabled || model === null) return ['# Executor of this run: declares no blocks, so a plan with blocks is not run; write steps and expects.'];
+  const rows = (value: unknown): Row[] => (Array.isArray(value) ? value.filter(isRecord) as Row[] : []);
+  if ('assertions' in properties || scope === 'EXPECT_FROM') {
+    const source_of = scope === 'EXPECT_FROM' ? 'register' : 'literal', declared = rows(source.table.assertion_ops).map((row) => String(row.op));
+    const runs = declared.filter((op) => rows(model.operators).filter((row) => row.op === op && row.expected === source_of).length === 1 && (op !== 'found_times' || runtime.found_times));
+    const not = declared.filter((op) => !runs.includes(op));
+    out.push(`# Executor of this run: op with a ${source_of === 'register' ? 'captured value' : 'literal'} runs for ${runs.length ? list(runs) : 'none'}${not.length ? `; not available: ${list(not)}. A plan that uses one of those is refused` : ''}.`);
+  }
+  if (scope === 'CAPTURE_COMPARE') {
+    const differs = isRecord(model.differs) && model.differs.matching === 'exact_text', same = rows(model.operators).some((row) => row.op === 'abs_found' && row.expected === 'register' || row.op === 'equals' && row.expected === 'register');
+    const runs = [...(same ? ['same'] : []), ...(differs ? ['differs'] : [])], not = ['same', 'differs'].filter((relation) => !runs.includes(relation));
+    out.push(`# Executor of this run: relation runs for ${runs.length ? list(runs) : 'none'}${not.length ? `; not available: ${list(not)}. A plan that uses one of those is refused; check a value that proves the change with OBSERVE_ASSERT, or compare on a test host and print the outcome` : ''}.`);
+  }
+  if (scope === 'SELECT_CELL') out.push(`# Executor of this run: cell selection ${rows(model.cell_methods).length ? `runs with ${list(rows(model.cell_methods).map((row) => `${String(row.object)}.${String(row.method)}`))}` : 'is not available'}; a single cell as the input of a later command ${model.cell_inputs === true ? 'runs' : 'is not available'}.`);
+  if (scope === 'CAPTURE' && model.capture_registers !== true) out.push('# Executor of this run: captured values are not available.');
+  if (scope === 'RESTORE_FROM' && !(model.restore_registers === true && rows(model.restore_methods).length)) out.push('# Executor of this run: restoring a captured value is not available.');
+  return out;
+}
+
 export function lookupBlock(source: BlockSource, query: string): string {
   const typed = query.trim();
   if (!KIND.test(typed)) throw new CallFailure('invalid_parameters', `--block expects a block kind or plan member name (letters, digits, underscores; got ${JSON.stringify(query)})`, "Use --block '<block kind>', e.g. --block 'CAPTURE_COMPARE' or --block 'block_context'");
@@ -629,6 +655,7 @@ export function lookupBlock(source: BlockSource, query: string): string {
     if (Array.isArray(values) && values.length > 0) closed.push(`${path}: ${list(values.map((value) => (isRecord(value) ? String(value.op) : String(value))))}`);
   }
   if (closed.length > 0) out.push(`# Closed values from tables/blocks-format.json: ${closed.join('; ')}.`);
+  out.push(...executorLines(source, `${scope}`, properties));
   if (kind !== undefined) {
     const example = source.example(typed);
     if (example === null) out.push('# No synthetic example for this block kind in the pack.');

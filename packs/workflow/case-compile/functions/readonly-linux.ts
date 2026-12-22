@@ -650,6 +650,9 @@ function segmentOptionsProblem(bin: string, args: string[]): string | null {
   }
 }
 
+/** The refusal of a program names what may be run, and how to learn a tool's presence without running it: two rounds lost 226 calls to guessing. */
+const ALLOWED_PROGRAMS = `Allowed programs: ${[...Object.keys(READ_OPTIONS), ...SPECIAL_READONLY].sort().join(', ')}. curl, nghttp and h2load only with --version. Programs may be joined with | ; && or ||. To see whether a tool or a Python module is there, use which <tool>, or ls on its folder, such as ls /usr/lib/python3/dist-packages; a program is never run for that.`;
+
 function segmentProblem(segment: string[]): string | null {
   const [bin, ...args] = segment;
   if (!bin) return '只读 Linux 命令段缺少可执行程序名';
@@ -666,7 +669,7 @@ function segmentProblem(segment: string[]): string | null {
     }
   }
   if (!SPECIAL_READONLY.has(bin)) {
-    return `命令 ${bin} 不在只读 Linux 命令白名单中`;
+    return `${bin} is not on the read-only list of host commands. ${ALLOWED_PROGRAMS}`;
   }
   switch (bin) {
     case 'ip':
@@ -678,17 +681,17 @@ function segmentProblem(segment: string[]): string | null {
     case 'curl':
       return args.length === 1 && (args[0] === '-V' || args[0] === '--version')
         ? null
-        : 'curl 仅允许 -V 或 --version 只读版本查询';
+        : 'curl may only be asked for its version (-V or --version). What it can do is listed in that answer; a request belongs in a step of the plan.';
     case 'nghttp':
-      return args.length === 1 && args[0] === '--version' ? null : 'nghttp 仅允许 --version 只读版本查询';
+      return args.length === 1 && args[0] === '--version' ? null : 'nghttp may only be asked for its version (--version); a request belongs in a step of the plan.';
     case 'h2load':
-      return args.length === 1 && args[0] === '--version' ? null : 'h2load 仅允许 --version 只读版本查询';
+      return args.length === 1 && args[0] === '--version' ? null : 'h2load may only be asked for its version (--version); a request belongs in a step of the plan.';
     case 'openssl':
       return opensslProblem(args);
     case 'hostname':
       return hostnameProblem(args);
     default:
-      return `命令 ${bin} 不在只读 Linux 命令白名单中`;
+      return `${bin} is not on the read-only list of host commands. ${ALLOWED_PROGRAMS}`;
   }
 }
 

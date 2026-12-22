@@ -1156,3 +1156,49 @@ test('a block that puts a file on a host keeps its id on the command that comple
   assert.ok(blocks.length > 1 && blocks.at(-1)!.id === 'put' && new Set(blocks.map((b) => b.id)).size === blocks.length);
   assert.ok(blocks.every((b) => b.kind === 'STEP' && b.call.file === undefined && b.call.args.length === 1));
 });
+
+const readPlan = (over: Record<string, unknown>): Record<string, unknown> => ({ schema: 'plan-ir@1', item: 'i', handling: 'handled', cleanup_mode: 'none',
+  steps: [{ id: 'read', object: 'seat0', method: 'command', args: ['show widget'], keywords: {} }], expects: [{ after: 1, text: '设置成功', locator: { reference: QUOTE_REF, line_range: [2, 2] } }], ...over });
+
+test('a locator may cut each hash of its reference to its leading characters; a spliced hash is refused with the closest references and never replaced', () => {
+  const said = (reference: string) => lowerPlanIr(readPlan({ expects: [{ after: 1, text: '设置成功', locator: { reference } }] }), ctx());
+  const short = said(`src:${'b'.repeat(12)}/kityminder@1/n/e1`);
+  assert.ok(short.ok && short.payload.slots!.plan[0]!.quotes.every((quote) => quote.reference === QUOTE_REF), JSON.stringify(short));
+  for (const wrong of [`src:${'b'.repeat(30)}${'c'.repeat(34)}/kityminder@1/n/e1`, `src:${'b'.repeat(7)}/kityminder@1/n/e1`]) {
+    const refused = said(wrong);
+    assert.ok(!refused.ok && refused.problems[0]!.code === 'quote_source_absent' && refused.problems[0]!.message.includes(`The closest: ${QUOTE_REF}`), JSON.stringify(refused));
+  }
+  const two = lowerPlanIr(readPlan({ expects: [{ after: 1, text: '设置成功', locator: { reference: `src:${'b'.repeat(8)}/n/x` } }] }), ctx({ knowledgeTexts: new Map([[`src:${'b'.repeat(64)}/n/x`, 'a'], [`src:${'b'.repeat(63)}c/n/x`, 'b']]) }));
+  assert.ok(!two.ok && two.problems[0]!.message.includes('is short for 2 references'));
+  const atom = lowerPlanIr(readPlan({ expects: [{ after: 1, text: '设置成功', locator: { atom_id: 'a1' } }] }), ctx());
+  assert.ok(!atom.ok && atom.problems[0]!.message.includes("the author's record has a4"));
+});
+
+test('prose may name an address of the test environment; a command, an expected text and a host file may not', () => {
+  const problems = (over: Record<string, unknown>) => assertNoLoweredLiterals(readPlan(over), { bed: ctx().bed }).map((p) => p.pointer);
+  assert.deepEqual(problems({ steps: [{ object: 'seat0', method: 'command', args: ['show widget'], keywords: {}, description: '在 192.0.2.10 上看结果' }] }), []);
+  assert.deepEqual(problems({ steps: [{ object: 'seat0', method: 'command', args: ['show widget 192.0.2.10'], keywords: {} }] }), ['/steps/0/args/0']);
+  assert.deepEqual(problems({ expects: [{ after: 1, text: '192.0.2.10' }] }), ['/expects/0/text']);
+  assert.deepEqual(problems({ steps: [{ object: 'host0', method: 'shell', args: [], keywords: {}, file: { path: '/tmp/x.py', content: 'connect("192.0.2.10")' } }] }), ['/steps/0/file/content']);
+});
+
+test('without another condition a binding takes a host on a segment of the device before one that needs a route back', () => {
+  const bed = structuredClone(ctx().bed!);
+  bed.devices.push({ name: 'server-far', type: 'server', ipv4: [{ family: 'ipv4', address: '198.51.100.5', value: 0xc6336405n, prefix: 24, subnet: '198.51.100.0/24' }], ipv6: [] } as never);
+  const profile = { ...ctx().profile!, seats: [...ctx().profile!.seats, { object: 'far', device: 'server-far', ordinal: 2 }, { object: 'near', device: 'server0', ordinal: 3 }] };
+  const sent = (binding: Record<string, unknown>) => {
+    const lowered = lowerPlanIr(readPlan({ address_bindings: { rs: { role: 'backend_server', family: 'ipv4', ...binding } }, steps: [{ id: 'read', object: 'seat0', method: 'command', args: ['show widget ${addr:rs}'], keywords: {} }] }), ctx({ bed, profile }));
+    return lowered.ok ? (lowered.payload.slots!.plan[0]!.data as { steps: Array<{ args: string[] }> }).steps[0]!.args[0] : JSON.stringify(lowered.problems);
+  };
+  assert.equal(sent({}), 'show widget 192.0.2.90');
+  assert.equal(sent({ device: 'server-far' }), 'show widget 198.51.100.5');
+});
+
+test('an address that did not resolve is refused once; a line outside the command tree is said to be that, not a missing undo rule', () => {
+  const inverses = (value: string | null | undefined) => ({ requiredInverses: (operations: readonly { ptr: string }[]) => new Map(operations.map((operation) => [operation.ptr, value])) });
+  const steps = [{ id: 'set', object: 'seat0', method: 'command', args: ['widget add ${addr:gone}'], keywords: {} }];
+  const unresolved = lowerPlanIr(readPlan({ cleanup_mode: 'auto', address_bindings: { gone: { role: 'backend_server', family: 'ipv6' } }, steps }), ctx(inverses(null)));
+  assert.ok(!unresolved.ok && !unresolved.problems.some((p) => p.code === 'cleanup_inverse_unknown') && unresolved.problems.some((p) => p.code === 'address_binding_unresolved'), JSON.stringify(unresolved));
+  const unread = lowerPlanIr(readPlan({ cleanup_mode: 'auto', steps: [{ ...steps[0], args: ['widget ad pool1'] }] }), ctx(inverses(undefined)));
+  assert.deepEqual(unread.ok ? [] : unread.problems.map((p) => p.code), ['command_not_in_tree']);
+});

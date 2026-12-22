@@ -221,7 +221,7 @@ test('a final verification takes the same plan directory: files of items the run
   } finally { RUN_ITEMS = ['doc:a', 'doc:b']; }
 });
 
-test('invalid JSON is located by filename with explicit unknown offset, and nothing is sent', async () => {
+test('invalid JSON is located by filename, line and column, and nothing is sent', async () => {
   const good = JSON.stringify(item('doc:a'));
   const directory = await plans({ '01.json': good, '02.json': JSON.stringify(item('doc:b')).slice(0, -1) });
   const stub = await hub(said('受理'));
@@ -229,7 +229,7 @@ test('invalid JSON is located by filename with explicit unknown offset, and noth
   await stub.close();
   assert.equal(result.code, 65);
   assert.equal(stub.seen.length, 0);
-  assert.match(result.err, /02\.json 不是合法的 JSON.*具体字符位置未知.*JSON 结构.*位置：02\.json.*合法写法/);
+  assert.match(result.err, /02\.json 不是合法的 JSON：Expected .*, line 1, column \d+: .*<-- here -->.*JSON 结构.*位置：02\.json.*合法写法/);
   const bytes = await plans({ '01.json': Buffer.from([0x7b, 0xff, 0x7d]).toString('latin1') });
   await writeFile(join(bytes, '01.json'), Buffer.from([0x7b, 0xff, 0x7d]));
   const stub2 = await hub(said('受理'));
