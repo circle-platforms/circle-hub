@@ -45,7 +45,7 @@ import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { confirmedUnsupported, markedUnsupported } from '../functions/unsupported.ts';
 import { recordedSessionSyntaxRejected } from '../functions/session-rejections.ts';
 import { AttributionCallError, CLOSING, culprits, deviceOutputs, failed as failedRow, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, type CaseNote } from '../functions/delivery.ts';
-import { COMPILE_DIRECTORIES, ROUND_PREFIXES, SET_ASIDE_PREFIX, judgedPlanRun, position, roundDirectories, roundUnsentBatches, rowsOfRound, JEV_KEY_STOP, JEV_KEY_LOCAL_STOP, PLUMB_REFUSED_STOP } from '../functions/round-position.ts';
+import { COMPILE_DIRECTORIES, ROUND_PREFIXES, SET_ASIDE_PREFIX, judgedPlanRun, position, roundDirectories, roundUnsentBatches, rowsOfRound, JEV_KEY_STOP, JEV_KEY_LOCAL_STOP, PLUMB_REFUSED_STOP, latestReturns, roundDirectory } from '../functions/round-position.ts';
 import { SCOPES, FINAL_DELIVERY, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
 import { getRetrying, readSubmittedFileBytes, type RetryControl } from '../functions/hub-retry.ts';
 import { MAX_BYTES, RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
@@ -1729,24 +1729,40 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   return { ...step, message };
 }
 
+/** The device run in which a case that used its rounds failed for the last time: its returns, the plan run its plan was judged in, and the notes of its analysis. Null when no round kept one. */
+async function lastFailedRun(state: PipelineState, c: CaseState): Promise<{ dir: string; planRun: string; notes?: string; attribution?: string } | null> {
+  const runs = [...(state.plan_history ?? []), { run: state.plan_run, dir: state.plan_dir }].reverse();
+  for (const { run, dir } of runs) {
+    const round = roundDirectory(dir), returns = await latestReturns(round), found = returns === null ? undefined : (await rowsOfRound(returns.dir))?.get(c.autoid);
+    if (!found || found.row.verdict === 'pass' || unjudged(found.row)) continue;
+    const mergeRun = typeof found.index.run === 'string' ? found.index.run : null, notes = join(round, 'notes');
+    const kept = await readJson(join(notes, `${c.plan.index}.json`)).catch(() => null), note = isRecord(kept) && isRecord(kept.cases) ? kept.cases[c.autoid] : undefined;
+    return { dir: found.dir, planRun: (mergeRun === null ? null : await judgedPlanRun(dirname(found.dir), run, mergeRun)) ?? run, ...(isRecord(note) ? { notes, ...(isAttribution(note.attribution) ? { attribution: note.attribution } : {}) } : {}) };
+  }
+  return null;
+}
+
 /**
  * Goes on with the compile of this folder under the pack that is installed now (decision 261): what the folder holds is kept, and the Hub
  * judges it again. A plan run is opened anew on the recomposition the compile has, by the tools and the checks of the pack as it is now;
  * every plan that was ready is carried into it from the plan run it was written in, as it is, and is judged at the merge like any other.
  * A case the flow had stopped or left out under the pack before is taken in again: with its ready plan where it has one, else to be
- * written (a fix of the pack reaches it). A case a writer was at work on is written again. Nothing is set aside and nothing is deleted.
+ * written (a fix of the pack reaches it). A case that used its rounds is written again too, with its last plan, device returns and analysis:
+ * the same plan would fail the same way and cost a round. A case a writer was at work on is written again. Nothing is set aside and nothing is deleted.
  */
 export async function renew(state: PipelineState, open: Record<string, unknown>, launch: { booking?: string; bookingAcquired?: boolean }, g: Gates): Promise<Step> {
   checkOpen(state, open);
   const ready = (c: CaseState): string => join('cases', c.k, 'ready', `${c.plan.index}.json`);
-  const back: CaseState[] = [];
+  const back: CaseState[] = [], again = new Map<CaseState, NonNullable<Awaited<ReturnType<typeof lastFailedRun>>>>();
   for (const c of state.cases) {
     if (c.record_accepted === undefined && recordAccepted(c)) c.record_accepted = true;
+    const failed = c.stage === 'excluded' && c.gave_up !== undefined && c.record_accepted && existsSync(ready(c)) ? await lastFailedRun(state, c) : null;
+    if (failed) again.set(c, failed);
     if (c.stage === 'stopped' || c.stage === 'excluded') {
       // The earlier pack's verdict is reopened under a new pack (decision 261), so the words of its checks are not said to the next writer: the rule they name may not be there any more.
       if (c.stopped !== undefined) delete c.carry;
       delete c.stopped; delete c.stop_kind; delete c.excluded; delete c.decision;
-      c.stage = existsSync(ready(c)) ? 'ready' : c.record_accepted ? 'accepted' : 'queued';
+      c.stage = existsSync(ready(c)) && !again.has(c) ? 'ready' : c.record_accepted ? 'accepted' : 'queued';
       c.attempts = { recompose: c.record_accepted ? c.attempts.recompose : 0, write: 0 };
       back.push(c);
     } else if (c.stage === 'writing' || c.stage === 'auditing') { c.stage = 'accepted'; c.attempts.write = 0; }
@@ -1779,6 +1795,8 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   const carriedBy: Carried = new Map();
   try {
     opened = await newPlanRun(state, open, base, [], '新的脚本编写运行', g, { exclude: leftOut, ...launch });
+    if (again.size) await mkdir(join(base, 'prior-plans'), { recursive: true });
+    for (const [c, failed] of again) await writeFile(join(base, 'prior-plans', `${c.plan.index}.json`), collapseJsonText(JSON.stringify({ ...((await readJson(ready(c))) as Record<string, unknown>), plan_run: failed.planRun }, null, 1) + '\n'));
     for (const [index, [source, cases]] of [...bySource].entries()) {
       const plans = join(base, `source-plans-${index + 1}`), into = join(base, `carried-${index + 1}`);
       await mkdir(plans, { recursive: true });
@@ -1790,14 +1808,18 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     throw error;
   }
   await switchRun(state, opened.target, opened.planDir, opened.openFile);
+  for (const [c, failed] of again) {
+    (c.prior ??= []).push({ plans: join(base, 'prior-plans'), returns: failed.dir, ...(failed.notes ? { notes: failed.notes } : {}), ...(failed.attribution && isAttribution(failed.attribution) ? { attribution: failed.attribution } : {}) });
+    c.carry = 'This case used its device rounds under an earlier version of the pack without passing, and is written again with new rounds. See the task file for its last plan, device returns and failure analysis; the checks and the writing rules have changed since, so read them before keeping anything of that plan';
+  }
   state.renewed = state.plan_history!.length;
   // the lines read from the devices for the writers are read under the booking the compile is on now
   if (opened.booking !== undefined && state.device_reads) state.device_reads.booking = opened.booking;
   const actions: Action[] = [];
   const { carried, regated } = await takeCarried(state, members, carriedBy, g, actions);
   await fill(state, g, actions, (c, error) => stop(c, `重新创建运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`));
-  const step = summary(state, actions), again = state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'stopped' && c.stage !== 'excluded').length;
-  const message = `工作流包有了新版本：新开脚本编写运行 ${opened.target}（${opened.openFile}），${carried.length} 条写好的计划原样结转、由 Hub 重新检查${regated ? `，${regated} 条重新过关口` : ''}${back.length ? `；此前停下或没有放进编译的 ${back.length} 条重新放进来` : ''}${again ? `；${again} 条要编写` : ''}。${step.message}`;
+  const step = summary(state, actions), toWrite = state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'stopped' && c.stage !== 'excluded').length;
+  const message = `工作流包有了新版本：新开脚本编写运行 ${opened.target}（${opened.openFile}），${carried.length} 条写好的计划原样结转、由 Hub 重新检查${regated ? `，${regated} 条重新过关口` : ''}${back.length ? `；此前停下或没有放进编译的 ${back.length} 条重新放进来` : ''}${toWrite ? `；${toWrite} 条要编写${again.size ? `，其中 ${again.size} 条带着最后一轮的回传和分析重写` : ''}` : ''}。${step.message}`;
   return { ...step, message };
 }
 

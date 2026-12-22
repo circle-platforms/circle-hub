@@ -2410,6 +2410,23 @@ test('renew sends a carried plan with fidelity stripped through re-gating instea
   assert.equal(t.calls.some((call) => call.tool === 'case-compile/open-compile.ts' && call.args.includes('--booking-fallback')), true, 'renew without explicit booking passes --booking-fallback yes');
 });
 
+test('under a new pack a case that used its rounds is written again with its last plan, returns and analysis; the ones that passed are carried', async () => {
+  const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]);
+  state.cases[1]!.device_rounds = 2;
+  const b = state.cases[1]!.autoid, before = state.plan_run;
+  await writeFile(join('notes', '01.json'), JSON.stringify({ cases: { [b]: { judged: 'x', remedy: 'y', attribution: 'unattributed' } } }));
+  await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
+  assert.equal(state.cases[1]!.stage, 'excluded');
+  const step = await renew(state, { ...OPENED, plan_run: state.plan_run }, {}, gates(t.run));
+  assert.match(step.message, /2 条写好的计划原样结转.*1 条要编写，其中 1 条带着最后一轮的回传和分析重写/);
+  const again = state.cases[1]!;
+  assert.equal(again.stage, 'writing');
+  assert.deepEqual([again.device_rounds, again.gave_up, again.excluded], [undefined, undefined, undefined]);
+  assert.deepEqual(again.prior!.at(-1), { plans: join('renew-1', 'prior-plans'), returns: 'returns-1', notes: 'notes', attribution: 'unattributed' });
+  assert.equal(JSON.parse(readFileSync(join('renew-1', 'prior-plans', '01.json'), 'utf8')).plan_run, before, 'the plan is stamped with the run it was judged in');
+  assert.match(again.carry ?? '', /written again with new rounds/);
+});
+
 test('renew onto a new booking omits the released booking\'s pinned bed documents so open-compile binds the new booking\'s revisions', async () => {
   let head = OTHER_BED_DOCS;
   const { state, t } = await afterDevice((ids) => ids.map((item) => ({ item, verdict: 'pass' })), { bookingDocuments: () => head });
