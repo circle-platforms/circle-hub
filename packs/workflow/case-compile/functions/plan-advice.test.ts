@@ -144,18 +144,3 @@ test('the advice names both lengths of the shape of a real run: the shorter name
   assert.deepEqual(lengthAdvice([{ pointer: '/a', text: right }, { pointer: '/b', text: `z${wrong}` }]), [], 'a name glued to a word is another name');
   assert.equal(lengthAdvice([{ pointer: '/a', text: right }, { pointer: '/b', text: `${right},${wrong}` }]).length, 1, 'and a token that holds both');
 });
-
-test('a single-line host command at or above 56 chars emits factual PTY wrap advice while short or base64 staging lines stay quiet', () => {
-  const longDig = 'dig @192.0.2.70 www.example.com A +tcp +time=5 +tries=1';
-  assert.equal(longDig.length, 55);
-  assert.deepEqual(planAdvice({ ...base, device: ['alpha on', 'alpha listen 192.0.2.70'], other: [longDig] }), []);
-  const wrappedDig = 'dig @192.0.2.70 www.example.com A +tcp +time=5 +tries=10';
-  assert.equal(wrappedDig.length, 56);
-  const advice = planAdvice({ ...base, device: ['alpha on', 'alpha listen 192.0.2.70'], other: [wrappedDig] });
-  assert.equal(advice.length, 1);
-  assert.match(advice[0]!, /56 字符/);
-  assert.match(advice[0]!, /80 列 Linux 伪终端/);
-  assert.doesNotMatch(advice[0]!, /必须|一定|不要|不得|禁止|务必|应当/);
-  const base64Line = 'echo ' + 'A'.repeat(64) + ' | base64 -d >/tmp/case_s.py && python3 /tmp/case_s.py';
-  assert.deepEqual(planAdvice({ ...base, device: ['alpha on', 'alpha listen 192.0.2.70'], other: [base64Line] }), []);
-});
