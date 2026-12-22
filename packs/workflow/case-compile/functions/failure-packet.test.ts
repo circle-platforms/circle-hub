@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildFailurePacket, evidenceOf, failedChecksOfLog, packetProblems, renderFailurePacket, type FailurePacketInput } from './failure-packet.ts';
+import { buildFailurePacket, checkedCall, counterChanges, evidenceOf, failedChecksOfLog, packetProblems, renderFailurePacket, type FailurePacketInput } from './failure-packet.ts';
 
 // A synthetic runner log in the shape the real ones have: a failed check is written where it happened and again in the closing list.
 const LOG = [
@@ -61,10 +61,21 @@ test('evidence is taken by its reference: lines of a device output, by its id or
   assert.ok('problem' in evidenceOf(null, { excerpt: 'E1', from_line: 1, to_line: 1 }));
 });
 
-test('a failed check names the last command sent before it, whether a host ran it or the device was sent it', () => {
-  const log = ['####### step 1: start the peer', 'host1 executes command: run-peer --port 18080', '####### step 2: read the table', '192.0.2.1 - sends command in config: show widget table', '#### Fail Num 1: fail to find: peer 192.0.2.11',
-    '192.0.2.1 - sends command in engineer: show widget trace', '#### Fail Num 2: fail to find: trace on', 'host1 executes command: read-peer', '#### Fail Num 3: fail to find: PEER_OK'].join('\n');
-  assert.deepEqual(failedChecksOfLog(log).checks.map((c) => c.command), ['show widget table', 'show widget trace', 'read-peer']);
+test('a failed check names the call whose output the plan says it reads, by the description of its step or by its text, and none where neither settles it', () => {
+  const sent = { steps: [{ description: '启动对端', command: 'host1.shell: run-peer' }, { description: '查询：读表', command: 'dut0.cli: show widget table' }, { description: '读对端日志', command: 'host1.shell: cat peer.log' }], expects: [{ text: 'peer  192.0.2.11', after: 2 }, { text: 'OK', after: 2 }, { text: 'OK', after: 3 }] };
+  const log = ['#######   step2: 查询：读表', '192.0.2.1 - sends command in config: show widget table', '#### Fail Num 1: fail to find OK in: ', 'host1 executes command: cat peer.log', '#######   step3: 读对端日志', '#### Fail Num 2: fail to find OK in: ',
+    '################# The failed check point num:   4   ####', '#### Fail Num 1: fail to find: OK', '#### Fail Num 2: fail to find: OK', '#### Fail Num 3: fail to find: peer[ \\t]+192\\.0\\.2\\.11', '#### Fail Num 4: fail to find: OK'].join('\n');
+  const calls = failedChecksOfLog(log).checks.map((c) => checkedCall(c, sent));
+  assert.deepEqual(calls, ['dut0.cli: show widget table', 'host1.shell: cat peer.log', 'dut0.cli: show widget table', null]);
+  const packet = buildFailurePacket({ ...input(), log: { file: 'returns-1/job/cases/900001/log.txt', text: log }, sent, batch: { of: 3, failed: 2, same_check: ['900002'] } });
+  const text = renderFailurePacket(packet);
+  assert.ok(text.includes('reads the output of: host1.shell: cat peer.log') && text.includes('which command it reads is not established') && text.includes('900002'));
+});
+
+test('numbers that changed between two answers to one command are listed, summed over their columns; a row that repeats in an answer is not compared', () => {
+  const session = { file: 'dut0.txt', text: ['DUT# show widget errors', 'bad_frames   :   1   2', 'refused : 4', 'dup 1', 'dup 2', 'DUT# show widget table', 'x 1', 'DUT# show widget errors', 'bad_frames   :   1   5', 'refused : 4', 'dup 1', 'dup 9', 'DUT# '].join('\n') };
+  assert.deepEqual(counterChanges([session]), [{ kind: 'computed', session: 'S1', command: 'show widget errors', rows: [{ name: 'bad_frames', from: 3, to: 6 }] }]);
+  assert.deepEqual(counterChanges([{ file: 'x', text: 'DUT# show a\nn 1\nDUT# ' }]), []);
 });
 
 test('lines are counted as the client reads the file, a lone carriage return ends one, and the passage keeps the line ends it has on the device', () => {
