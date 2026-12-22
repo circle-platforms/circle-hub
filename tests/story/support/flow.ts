@@ -395,7 +395,8 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
     if (kind === '审计') {
       const autoid = String(caseOf(k).autoid);
       if (failsBusiness(autoid, 'missing_verdict')) return 'done';
-      const changed = failsBusiness(autoid, 'changed_verdict');
+      // A plan sent back is written and audited once more. The scripted writer hands in the same plan, so this auditor keeps to its verdict.
+      const changed = options.businessFailures?.[autoid] === 'changed_verdict';
       const audits = join('cases', k, 'audit'), names = readdirSync(join(folder, audits));
       const pending = names.filter((name) => name.endsWith('.brief.json') && !names.includes(name.replace(/\.brief\.json$/, '.verdict.json'))).sort();
       assert.ok(pending.length, label + '：有一份还没有结论的审计简报');

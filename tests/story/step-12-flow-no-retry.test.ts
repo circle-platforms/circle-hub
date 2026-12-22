@@ -34,15 +34,18 @@ test('S12 一个范围里的重组、自检、主动跳过和盲审错误均保�
     },
   });
   assert.equal(run.result.status, 'done', JSON.stringify(run.result));
+  // A plan an audit sends back is written once more with the reason and audited once more: what the audit names is new to the writer, so this is
+  // no repeat of a failed task (decision 396). The second refusal ends the case. Nothing else is asked twice.
   assert.deepEqual(ids.map(id => [calls(run, '重组', id), calls(run, '编写', id), calls(run, '审计', id)]), [
-    [1, 0, 0], [1, 1, 0], [1, 1, 0], [1, 1, 1], [1, 1, 1], [1, 1, 1],
+    [1, 0, 0], [1, 1, 0], [1, 1, 0], [1, 1, 1], [1, 2, 2], [1, 1, 1],
   ]);
   assert.deepEqual(run.result.totals, { cases: 6, accepted: 1, failed: 0, unsettled: 0, unrun: 5 });
   assert.deepEqual(run.sent.map(one => one.ids), [[ready]]);
   const state = stateOf(run);
   const rows = ids.map(id => state.cases.find((row: { autoid: string }) => row.autoid === id));
   assert.deepEqual(rows.map(row => row.stage), ['excluded', 'excluded', 'excluded', 'excluded', 'excluded', 'ready']);
-  assert.ok(rows.slice(0, 5).every(row => row.excluded && row.attempts.recompose === 1 && row.attempts.write <= 1));
+  assert.ok(rows.slice(0, 5).every(row => row.excluded && row.attempts.recompose === 1 && row.attempts.write <= (row === rows[4] ? 2 : 1)));
+  assert.equal(rows[4].review.filter((line: string) => line.includes('带着退回原因重写一次')).length, 1);
   const record = json(join(run.folder, state.records_dir, rows[0].recompose.index + '.json'));
   assert.deepEqual(record.method.sources, []);
   const originalPlan = (row: any) => json(join(run.folder, 'cases', row.k, 'plan', row.plan.index + '.json'));
