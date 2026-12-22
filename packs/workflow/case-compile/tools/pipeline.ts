@@ -1265,6 +1265,8 @@ async function writerLeft(c: CaseState, notReturned?: string): Promise<'plan' | 
     noteOnce(c, `第 ${c.attempts.write} 版计划的编写没有交回（${notReturned}），计划是它停下前写好的，按同样的检查和审核判断`);
     return 'plan';
   }
+  // The draft an audit sent back is not audited again as it is: another auditor's opinion of the same plan is no repair of it.
+  if (bytes && asFound && c.audit_rewrite === (c.prior?.length ?? 0)) { stop(c, '独立审核退回后，编写模型没有改动计划，不再重复审核；退回原因见复核记录'); return 'nothing'; }
   const last = c.prior?.at(-1);
   if (!bytes || digestOf(bytes) !== c.ran_sha256 || !last || last.attribution === 'target_side' || last.attribution === 'transient' || last.misread) return 'plan';
   stop(c, `编写模型没有写出新的计划，计划文件和上一轮测试执行用的相同，没有再次上机`);
@@ -1797,7 +1799,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     delete c.judge_gate;
     delete c.hand_in;
     // What the devices said was said of the workbooks of the runs before: under the new run every case is verified again, with its rounds.
-    delete c.device_rounds; delete c.unsent_rounds; delete c.misread_rounds; delete c.unsettled_rounds; delete c.device_passed; delete c.gave_up;
+    delete c.device_rounds; delete c.unsent_rounds; delete c.misread_rounds; delete c.unsettled_rounds; delete c.device_passed; delete c.gave_up; delete c.audit_rewrite;
   }
   delete state.volume;
   // Left out by whoever launched the compile, not by the flow: the cases the open record leaves out that the pipeline never had.

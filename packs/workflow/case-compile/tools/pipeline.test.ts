@@ -2394,6 +2394,32 @@ test('a case taken in again under a new pack is not told what a check of the old
   assert.match(notes[1]![1]!, /Device test execution round 1 did not pass/);
 });
 
+test('the draft an audit sent back is not audited again unless its writer changed it, and a compile that goes on under a new pack may have it rewritten once more', async () => {
+  const draft = (text: string) => JSON.stringify({ schema: 'plan-ir@1', item: 'doc:01', text });
+  for (const [second, stage, audits] of [['round 2', 'stopped', 1], ['round 2, changed', 'ready', 2]] as const) {
+    let applied = 0;
+    const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }], { judge: 'model', more: (tool, args) => {
+      if (tool === 'fidelity-brief.ts') writeFileSync(join(args[args.indexOf('--out') + 1]!, '01.x.brief.json'), '{}');
+      if (tool !== 'fidelity-apply.ts') return undefined;
+      applied++;
+      return ok(JSON.stringify({ ready: applied > 1, merged: [], skipped: [], attention: applied > 1 ? [] : [{ file: '01.json', state: '未确认', message: '步骤 1 改动了作者的条件' }], rows: [] }));
+    } });
+    await rework(state, { ...OPENED, judge: 'model' }, 'returns-1', undefined, gates(t.run));
+    const c = state.cases[1]!, plan = join('cases', '01', 'plan', '01.json');
+    const audit = async () => { await writeFile(join('cases', '01', 'audit', '01.x.verdict.json'), '{}'); await next(state, '审计 01', gates(t.run)); };
+    await writeFile(plan, draft('round 2')); await next(state, '编写 01', gates(t.run)); await audit();
+    assert.equal(c.stage, 'writing', 'sent back once');
+    await writeFile(plan, draft(second)); await next(state, '编写 01', gates(t.run));
+    if ((c.stage as string) === 'auditing') await audit();
+    assert.deepEqual([c.stage, applied], [stage, audits]);
+    if (stage !== 'stopped') continue;
+    assert.equal(c.stopped, '独立审核退回后，编写模型没有改动计划，不再重复审核；退回原因见复核记录');
+    for (const row of state.cases) if (row !== c) row.ready_sha256 = 'a'.repeat(64);
+    await renew(state, { ...OPENED, judge: 'model', plan_run: NEXT_PLAN }, {}, gates(t.run));
+    assert.deepEqual([c.stage, c.audit_rewrite], ['writing', undefined]);
+  }
+});
+
 test('a compile that goes on under a new pack sends no plan to the device that is known to fail there, whichever way the case had ended, and keeps the one that was never judged', async () => {
   const at = '2026-12-16 12:00:00 ', log = [`${at}host1 executes command: ls /tmp/first`, `${at}host1 executes command: cat /tmp/second`, `${at}#### Fail Num 1: fail to find A in : `, `${at}ls /tmp/first`].join('\n');
   const stopped = { stopped: '编写没有交回', excluded: '编写没有交回', prior: [{ plans: 'rework-2/prior-plans', returns: 'returns-1' }] };
