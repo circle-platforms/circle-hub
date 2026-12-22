@@ -70,9 +70,11 @@ export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimePr
  }
  const discharged:RunnerCovered[]=[];
  gaps.push(...commandObligations((cleanupOperations(contract,profile,slots,resolution.answers)),slots,catalog,caseTexts,contract.cleanup,discharged,undefined,contract.cellOutputType,resolution.byPointer));
- // An engineering read supplements a legacy global action only after the existing command, role, effect and cleanup checks pass.
+ // An engineering read supplements a legacy global action only after the command, role, effect and cleanup checks of its own step pass.
+ // A gap of another step still refuses the plan, but says nothing about the method of this one.
  if(globalWithEngineering){
-  const reads=gaps.length===0?engineeringReadStepIndexes(contract,profile,slots,resolution):undefined;
+  const found=gaps.map(gap=>blockPointer(slots,gap.pointer)+'/');
+  const reads=new Set([...engineeringReadStepIndexes(contract,profile,slots,resolution)].filter(index=>{const own=blockPointer(slots,`/steps/${index}`)+'/';return !found.some(pointer=>pointer.startsWith(own));}));
   gaps.splice(blockGaps.length+callGaps.length,0,...executionContextGaps(profile,slots.steps,executionContext,{...contextOptions,engineeringReadStepIndexes:reads}));
  }
  covered?.push(...discharged.map(row=>({...row,pointer:blockPointer(slots,row.pointer)})));
@@ -97,7 +99,7 @@ function bpfAddresses(text:string):Array<{value:string;kind:'ipv4'|'ipv6'}>{
  }
  return found.sort((a,b)=>a.index-b.index).map(({value,kind})=>({value,kind}));
 }
-export interface AddressUse {value:string|number|null;kind:string;bed_member:boolean|undefined;pointer:string;input_register?:string}
+export interface AddressUse {value:string|number|null;kind:string;bed_member:boolean|undefined;pointer:string;input_register?:string;/** The mask or prefix length the command writes right after the address, as it is written. */mask?:string}
 /** Typed address positions; a command address whose position has no declared role is checked like an environment member, where the author's own addresses are kept and disclosed (decisions 114, 115). */
 export function typedAddressUses(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,catalog?:unknown,executionContext?:VerifiedScope|null):AddressUse[]{
  // Flat callers keep their existing boundary; a block carrier must be lowered even when its steps is empty.
@@ -132,7 +134,9 @@ export function typedAddressUses(contract:RuntimeContract,profile:RuntimeProfile
     const identity=resolved.byPointer.get(`/steps/${index}`+v.pointer.slice(at.length))?.identity;if(!identity)continue;
     for(const parameter of identity.parameters){
      const role=commandRole(a,identity,parameter.position,parameter.role?.name),member=role?a.roles[role]?.bed_member:true,pointer=v.pointer+'/command_parameters/'+parameter.position;
-     if(parameter.parsed.kind==='address')uses.push({value:parameter.parsed.value.value,kind:parameter.parsed.value.kind,bed_member:member,pointer});
+     const next=identity.parameters.find(other=>other.position===parameter.position+1)?.parsed;
+     const mask=next?.kind==='address'?next.value.kind==='mask'?String(next.value.value):undefined:next?.kind==='text'||next?.kind==='int'?String(next.value):undefined;
+     if(parameter.parsed.kind==='address')uses.push({value:parameter.parsed.value.value,kind:parameter.parsed.value.kind,bed_member:member,pointer,...(mask===undefined?{}:{mask})});
      else if(parameter.parsed.kind==='runtime_cell'){
       const declarations=entries.filter(isRecord).flatMap(row=>Array.isArray(row.signatures)?row.signatures.filter(isRecord).filter(signature=>signature.reference===identity.signature).map(signature=>Array.isArray(signature.params)?signature.params[parameter.position]:null):[]);
       if(declarations.length&&declarations.every(declaration=>isRecord(declaration)&&(declaration.type==='ipv4'||declaration.type==='ipv6')))deferred('address',member,pointer,parameter.parsed.register);

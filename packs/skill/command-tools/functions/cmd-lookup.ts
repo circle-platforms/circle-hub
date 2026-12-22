@@ -1,8 +1,8 @@
 import type { CommandParseStatus } from '../../../../contracts/generated/vocabulary.ts';
 import { CallFailure, clip, formatCallError, isRecord } from './call-error.ts';
-import { alternativeLines, inverseLine, readCommandPolicy, signatureAccess, within, writesConfiguration, type CommandPolicy } from './modules/command-check/command-policy.ts';
+import { alternativeLines, inverseLine, isGlobalOnlyCommand, readCommandPolicy, signatureAccess, within, writesConfiguration, type CommandPolicy } from './modules/command-check/command-policy.ts';
 import { commandIdentity, commandTokens, compileGrammar, parseCommandState, type CommandDefinition, type CommandGrammar } from './modules/command-check/grammar.ts';
-import type { LockedTree } from './modules/command-check/catalog-selection.ts';
+import { extractSectionPaths, type LockedTree } from './modules/command-check/catalog-selection.ts';
 import { blockPositions, ENTRY_HEADING, entryLines, nodeLines, sourceLines, type BlockPosition, type EntryText } from './modules/command-check/knowledge-text.ts';
 import { readValueDomainClaims, TEXT_PARAMETER_TYPES, valueDomainRefusals, type ValueRule } from './modules/command-check/value-domain.ts';
 
@@ -319,6 +319,7 @@ function policyLines(source: LookupSource, head: { node: Row; def: Row; words: s
     if (compact && enumerated) out.push(`# Inverse enum values ${pairs.map(pair => pair.join('/')).join(', ')}`);
     if (siblings.length > 0 || enumerated) out.push('# Undo precedence: inverse enum value on same command > inverse sibling command > prefix rule.');
   }
+  if (globalOnly(policy, head.node)) out.push(`# Scope: ${GLOBAL_ONLY}.`);
   for (const conf of policy.confirmations ?? []) if (within(path, conf.command_prefix)) out.push(`# Confirm: ${conf.prompt} -> ${conf.answer}`);
   return out;
 }
@@ -511,8 +512,13 @@ export interface VerifyCommandResult {
   undo: { kind: 'none_needed' | 'alternative' | 'inverse_rule' | 'unknown'; candidates: UndoCandidate[]; note?: string };
   confirmations: Array<{ prompt: string; answer: string }>;
   references: string[];
+  /** The product runs this command in the global session only; true for a case that works in a partition as well. */
+  global_only?: true;
   diagnostic?: string;
 }
+
+const GLOBAL_ONLY = 'runs in the global session only: a device refuses it inside a partition';
+const globalOnly = (policy: CommandPolicy | null, node: Row): boolean => isGlobalOnlyCommand(policy, String(node.path), extractSectionPaths((Array.isArray(node.entries) ? node.entries as Row[] : []).map((entry) => entry.data))) !== null;
 
 function bindPositionalFallback(def: Row, tokens: readonly Token[], headWords: readonly string[]): BoundParameterOutput[] {
   const args = tokens.slice(headWords.length);
@@ -624,6 +630,7 @@ export function verifyCommands(source: LookupSource, lines: readonly string[], o
       undo,
       confirmations,
       references: refs,
+      ...(globalOnly(policy, node) ? { global_only: true as const } : {}),
       ...(valid ? {} : { diagnostic: valueViolations.map((v) => `${v.parameter}: ${v.message}`).join('; ') }),
     };
   });
@@ -639,6 +646,7 @@ export function formatVerifyReport(results: readonly VerifyCommandResult[]): str
           ? row.undo.candidates.map((c) => `${c.line}${c.in_tree ? '' : ' (not in tree)'}`).join(' / ')
           : `unknown (${row.undo.note ?? 'no rule'})`;
       out.push(`# OK: ${row.line}`, `  path: ${row.path}; undo: ${undoText}; refs: ${row.references.join(', ')}`);
+      if (row.global_only) out.push(`  scope: ${GLOBAL_ONLY}`);
       for (const conf of row.confirmations) out.push(`  confirm: ${conf.prompt} -> ${conf.answer}`);
     } else {
       out.push(`# Invalid (${row.status}): ${row.line}`, `  reason: ${row.diagnostic ?? 'failed command-tree check'}`);
@@ -834,7 +842,9 @@ function lookupSummary(source: LookupSource, { mode, query }: LookupRequest): st
     const node = walk.nodes.at(-1)!, heads = subtreeHeads(source.tree, node);
     if (!heads.length) return 'No command head under this prefix; the manual was not read.';
     const shown = heads.slice(0, LOOKUP_BOUNDS.branchHeads);
-    lines.push(`${words.join(' ')}: ${heads.length} command heads${shown.length < heads.length ? ', first ' + shown.length + ' listed' : ''}`, ...shown.map(h => syntax(h.def)));
+    const below = childNames(node).map((name) => `${name}(${subtreeHeads(source.tree, childNode(source.tree, node, name)!).length})`);
+    lines.push(`${words.join(' ')}: ${heads.length} command heads${shown.length < heads.length ? ', first ' + shown.length + ' listed' : ''}`, ...shown.map(h => syntax(h.def)),
+      ...(shown.length < heads.length ? [`${heads.length - shown.length} more are not listed. All next words, with their number of commands: ${list(below)}. Ask again with --heads '${words.join(' ')} <next word>', or with this prefix alone to list up to ${LOOKUP_BOUNDS.heads}.`] : []));
   } else if (mode === 'param' && head) {
     const def = definitionsOf(head.node)[0]!, kept = words.slice(0, head.depth);
     lines.push(syntax(def), '· Ref ' + def.reference);
@@ -846,7 +856,7 @@ function lookupSummary(source: LookupSource, { mode, query }: LookupRequest): st
     const reached = walk.nodes.at(-1);
     if (!reached) return 'The command tree has no match; the manual was not read.';
     const names = childNames(reached);
-    return `The command tree has no match; the manual was not read. Reached ${reached.path}; ${names.length} next words, ${Math.min(names.length, LOOKUP_BOUNDS.branchHeads)} listed: ${list(names.slice(0, LOOKUP_BOUNDS.branchHeads))}`;
+    return `The command tree has no match; the manual was not read. Reached ${reached.path}; ${names.length} next words${names.length > LOOKUP_BOUNDS.nextWords ? `, ${LOOKUP_BOUNDS.nextWords} listed` : ''}: ${list(names.slice(0, LOOKUP_BOUNDS.nextWords))}`;
   }
   if (clipped) lines.push(`Syntax lines are cut at ${LOOKUP_BOUNDS.syntaxChars} characters.`);
   return lines.join('\n');

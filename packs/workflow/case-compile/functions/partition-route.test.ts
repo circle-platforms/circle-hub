@@ -109,6 +109,16 @@ test('an independently authorized engineering read can accompany a verified glob
   assert.deepEqual(typedAuthorityGaps(contract, profile, slots, undefined, { ...catalog, complete: false }, [], undefined, undefined, undefined, globalRoute, sourceAtoms), []);
 });
 
+test('a problem elsewhere in the plan does not refuse an authorized engineering read', () => {
+  const { contract, profile } = fixture(true), catalog = engineeringCatalog();
+  const check = (steps: PlanStep[]) => typedAuthorityGaps(contract, profile, { bucket: 'bed-a', blocks: [], replacements: [], expects: [], steps }, undefined, catalog, [], undefined, undefined, undefined, globalRoute, sourceAtoms);
+  const elsewhere = check([globalAction, engineeringAction, { ...globalAction, keywords: { unknown: 'value' } }]);
+  assert.ok(elsewhere.length > 0);
+  assert.deepEqual(elsewhere.filter(gap => gap.pointer.startsWith('/steps/1')), []);
+  const own = check([globalAction, { ...engineeringAction, keywords: { unknown: 'value' } }]);
+  assert.ok(own.some(gap => gap.pointer === '/steps/1/method'), JSON.stringify(own));
+});
+
 test('auxiliary engineering reads need the exact authorized signature, policy and author action on the selected device', () => {
   const { contract, profile } = fixture(true), catalog = engineeringCatalog();
   const base: PlanSlots = { bucket: 'bed-a', blocks: [], replacements: [], expects: [], steps: [globalAction, engineeringAction] };
@@ -289,7 +299,7 @@ test('legacy route rejects undeclared methods, cross-device use, engineering, co
   assert.equal(legacyCall(contract, closedProfile, selected), undefined);
 });
 
-test('a global device call on that device is allowed only by the existing catalog global-only read rule', () => {
+test('a call in the global session of the device of a partition case is allowed only for a command the product declares read-only', () => {
   const { contract, profile } = fixture(), steps = [selected, global];
   const opts = { contract, profile };
   assert.deepEqual(requiredContext(undefined, recomposition(), [], steps, opts), route);
@@ -300,6 +310,8 @@ test('a global device call on that device is allowed only by the existing catalo
   const partition = run(selected), read = run(global);
   assert.ok(partition.problems.some(problem => problem.pointer === '/steps/0/args/0' && problem.verdict === 'fail'));
   assert.deepEqual([...read.globalOnlyStepIndexes], [0]);
+  const undeclared = { ...COMMAND_CATALOG, policy: { ...policy, global_only_prefixes: [] } };
+  assert.deepEqual([...run(global, undeclared).globalOnlyStepIndexes], [0], 'a read the product does not reserve to the global session');
   assert.equal(read.problems.length, 0);
   const notReadOnly = run(global, { ...COMMAND_CATALOG, policy: { ...policy, read_only: [] } });
   assert.equal(notReadOnly.globalOnlyStepIndexes.size, 0);

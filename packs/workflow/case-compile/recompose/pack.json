@@ -55,8 +55,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/catalog-selection.ts",
-      "sha256": "36404dfbd5a989076de82d4faa1d8c02627a2ec0f0014a273a946edad1544e41",
-      "size": 7277
+      "sha256": "33ce72c7d1e48757de98b66cf1e0887ebd65ec27aa546da195c6b551d08cad7f",
+      "size": 7284
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/command-policy.ts",
@@ -65,8 +65,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/grammar.ts",
-      "sha256": "a015fe1ba99b2206240c0eaf82ae8e239324c69f19cc8641518f419044f77f27",
-      "size": 19927
+      "sha256": "472fecb513787742facb0c26e4f9fea6fba9f969327edd6af06abb9b72ef6a74",
+      "size": 21742
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/knowledge-text.ts",
@@ -160,8 +160,8 @@
     },
     {
       "path": "functions/text.ts",
-      "sha256": "c3dc9bcf5641a5be57c3589034adbf892ead4896801e8adaeccaf9d27456f642",
-      "size": 11221
+      "sha256": "8a19bf878a3613afb2eec88ce5af26bebacb28a2ef599810edbb934d30c9f1fe",
+      "size": 12634
     },
     {
       "path": "requirements.json",

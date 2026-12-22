@@ -402,3 +402,15 @@ test('every untruncated block answer omits the truncation footer and is the same
     assert.equal(answer, lookupBlock(blockSource(), kind), kind);
   }
 });
+
+test('a lookup of a block says what the executor of the run can carry out, and says nothing of it where the run declares nothing', () => {
+  const operators = [{ op: 'found', expected: 'literal' }, { op: 'abs_found', expected: 'literal' }, { op: 'abs_found', expected: 'register' }];
+  const model = (over: Record<string, unknown> = {}) => ({ ...blockSource(), runtime: { block_model: { operators, differs: { matching: 'escaped_literal' }, capture_registers: true, ...over }, enabled: true, found_times: false } });
+  const compare = lookupBlock(model(), 'CAPTURE_COMPARE');
+  assert.match(compare, /# Executor of this run: relation runs for same; not available: differs\. A plan that uses one of those is refused/);
+  assert.match(lookupBlock(model({ differs: { matching: 'exact_text' } }), 'CAPTURE_COMPARE'), /relation runs for same, differs\./);
+  assert.match(lookupBlock(model(), 'OBSERVE_ASSERT'), /op with a literal runs for found, abs_found; not available: not_found, found_times, equals\./);
+  assert.match(lookupBlock(model(), 'EXPECT_FROM'), /op with a captured value runs for abs_found;/);
+  assert.match(lookupBlock({ ...blockSource(), runtime: { block_model: null, enabled: false, found_times: false } }, 'CAPTURE'), /declares no blocks/);
+  assert.ok(!lookupBlock(blockSource(), 'CAPTURE_COMPARE').includes('Executor of this run'));
+});

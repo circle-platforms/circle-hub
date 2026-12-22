@@ -134,16 +134,18 @@ test('invalid members return their refusal in place and leave later results avai
   }
 });
 
-test('mixed forms, repeated singletons and malformed arguments refuse the entire call, and the number of queries is not limited', async t => {
+test('the three forms may be mixed and repeated in any order; malformed arguments refuse the entire call', async t => {
   const { dir, run: runDir } = await contractDownload();
   t.after(() => rm(dir, { recursive: true, force: true }));
   const method = ['--method', 'widget-seat.configure'], methods = ['--methods', 'widget-seat'], block = ['--block', 'CONFIG'];
   const many = await run(['--run', runDir, ...Array(9).fill(method).flat()], dir);
   assert.equal(many.code, 0, many.stderr);
   assert.equal(many.stdout.split('\n').filter(line => /^\[\d+\/9 --method\]$/.test(line)).length, 9);
+  const mixed = await run(['--run', runDir, ...method, ...block, ...methods, ...block], dir);
+  assert.equal(mixed.code, 0, mixed.stderr);
+  assert.deepEqual(mixed.stdout.split('\n').filter(line => /^\[\d\/4 --\w+\]$/.test(line)), ['[1/4 --method]', '[2/4 --block]', '[3/4 --methods]', '[4/4 --block]']);
   for (const args of [
-    [...method, ...methods], [...method, ...block],
-    [...methods, ...block], [...block, ...block], [...method, '--run', runDir], [...method, '--method'],
+    [...method, '--run', runDir], [...method, '--method'],
     [...methods, '--methods', '--methods', 'widget-host'], [...methods, '--methods=widget-host'],
     [...method, '--other', 'widget-host'], [...method, 'widget-host.shell'], [],
   ]) {

@@ -4,12 +4,25 @@
 import { readFileSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { buildFailurePacket, packetProblems, renderFailurePacket, type FailurePacket, type PacketFile, type PacketRejection, type PacketRound } from '../functions/failure-packet.ts';
+import { buildFailurePacket, checkedCall, failedChecksOfLog, packetProblems, renderFailurePacket, type FailurePacket, type PacketFile, type PlanSent, type PacketRejection, type PacketRound } from '../functions/failure-packet.ts';
 import { commandPath, nodeBlock, type BriefKnowledge } from '../functions/authoring-brief.ts';
 import { parsePriorPlanSnapshot, type PriorPlanSnapshot, type PriorRoundRecord } from '../functions/rework-history.ts';
 import { isRecord } from '../functions/text.ts';
+import { readSlots } from '../functions/slots.ts';
+import { planDataOf } from '../functions/subject.ts';
+import { hostFileTexts } from '../functions/generated/skills/command-tools/plan-lowering/host-file.ts';
 
 export interface FailurePacketBuilt { packet: FailurePacket; rendered: string; file: string }
+/** The steps a plan sent and what it expected of them; a file it put on a host reads as its first line. */
+function planSent(text: string): PlanSent | null {
+  try {
+    const read = readSlots(planDataOf(JSON.parse(text) as Record<string, unknown>));
+    if (!read.ok) return null;
+    const lines = hostFileTexts(read.slots.steps.map((step) => ({ object: step.object, line: typeof step.args[0] === 'string' ? step.args[0] : '' })));
+    return { steps: read.slots.steps.map((step, i) => ({ ...(step.description ? { description: step.description } : {}), command: `${step.object}.${step.method}: ${lines[i]!.split('\n', 1)[0]}` })), expects: read.slots.expects.map((e) => ({ text: e.text, after: e.after })) };
+  } catch { return null; }
+}
+
 export const packetFileOf = (outPath: string): string => join(dirname(outPath), basename(outPath, '.json') + '.packet.json');
 
 export async function makeFailurePacket(params: { cwd: string; returnsHint: string; outPath: string; caseIds: ReadonlySet<string>; round: number; pack: string; knowledge: BriefKnowledge | null; priorRounds?: readonly PriorRoundRecord[]; extraCommands?: readonly string[] }): Promise<FailurePacketBuilt | { skipped: string }> {
@@ -40,6 +53,22 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
     if (body === null) continue;
     try { snapshot = parsePriorPlanSnapshot(JSON.parse(body), params.caseIds, 'the plan that ran'); plan = { file, text: body, summary: snapshot.text }; break; } catch { }
   }
+  const sent = plan ? planSent(plan.text) : null;
+  // The cases of this round whose failed check looks for the same text in the output of the same kind of command.
+  const symptom = (checks: ReturnType<typeof failedChecksOfLog>['checks'], of: PlanSent | null): Set<string> => new Set(checks.flatMap((c) => { const call = checkedCall(c, of); return call ? [JSON.stringify([c.expected, call.replace(/["'].*|\d.*/, '').trim()])] : []; }));
+  const own = log ? symptom(failedChecksOfLog(log.text).checks, sent) : new Set<string>(), sameCheck: string[] = [];
+  if (own.size) {
+    const readyPlans = new Map<string, string>();
+    for (const k of await readdir(join(root, 'cases')).catch(() => [] as string[])) for (const name of await readdir(join(root, 'cases', k, 'ready')).catch(() => [] as string[])) {
+      const body = name.endsWith('.json') ? await text(join('cases', k, 'ready', name)) : null;
+      try { const item = body === null ? undefined : (JSON.parse(body) as Record<string, unknown>).item; if (typeof item === 'string') readyPlans.set(item, body!); } catch { }
+    }
+    for (const other of (index.jobs as unknown[]).filter(isRecord).flatMap((j) => (Array.isArray(j.rows) ? j.rows.filter(isRecord) : []))) {
+      if (other === row || other.verdict === 'pass') continue;
+      const theirs = await piece(other.log), body = readyPlans.get(String(other.item));
+      if (theirs && body && [...symptom(failedChecksOfLog(theirs.text).checks, planSent(body))].some((key) => own.has(key))) sameCheck.push(String(other.item));
+    }
+  }
   const rejections = (key: 'syntax_rejected' | 'execution_refused'): PacketRejection[] => (Array.isArray(row![key]) ? (row![key] as unknown[]).filter(isRecord) : []).filter((r) => typeof r.command === 'string' && r.command.trim() !== '')
     .map((r) => ({ kind: 'verdict' as const, source: key, ...(typeof r.session === 'string' ? { session: r.session } : {}), command: String(r.command).trim(), ...(Array.isArray(r.reply) ? { reply: r.reply.filter((l): l is string => typeof l === 'string') } : {}) }));
   const rejected = [...rejections('syntax_rejected'), ...rejections('execution_refused')];
@@ -58,7 +87,7 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
   const rounds: PacketRound[] = (params.priorRounds ?? []).map((r) => ({ round: r.round, verdict: r.deviceEvidence?.verdict ?? 'no device verdict on record', ...(r.attribution ? { analysis: { kind: 'unconfirmed' as const, judged: r.attribution.judged, remedy: r.attribution.remedy } } : {}) }));
   const packet = buildFailurePacket({
     pack: params.pack, autoid: String(row.item), round: params.round, verificationRun: String(job.verification_run ?? index.run ?? ''), job: String(job.job ?? ''), verdict: String(row.verdict ?? ''),
-    log, sessions, rejected, plan, commands, batch: rows.length > 1 ? { of: rows.length - 1, failed: rows.filter((r) => r !== row && r.verdict !== 'pass').length } : null, rounds,
+    log, sessions, rejected, plan, sent, commands, batch: rows.length > 1 ? { of: rows.length - 1, failed: rows.filter((r) => r !== row && r.verdict !== 'pass').length, ...(sameCheck.length ? { same_check: sameCheck.slice(0, 12) } : {}) } : null, rounds,
   });
   const problems = packetProblems(packet, (file) => { const at = inside(file); if (at === null) return null; try { return readFileSync(at, 'utf8'); } catch { return null; } });
   if (problems.length) return { skipped: problems.join('; ') };

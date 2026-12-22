@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CallFailure, callFailureData, failCall, formatCallError, parseCliOptions } from './text.ts';
+import { CallFailure, callFailureData, failCall, formatCallError, parseCliOptions, jsonSyntaxFact } from './text.ts';
 
 test('typed refusal preserves fact and next action as independent fields', () => {
   const error = new CallFailure('invalid_parameters', '第一事实。第二事实\n原文不改', '合法下一步', { path: '/file', legal_form: 'cmd --file value' });
@@ -9,12 +9,12 @@ test('typed refusal preserves fact and next action as independent fields', () =>
   assert.throws(() => failCall('not_found', '缺少文件', '提供文件'), CallFailure);
 });
 
-test('unknown error prose never determines a category, cause or next step', () => {
+test('unknown error prose is passed on as it stands and never determines a category or next step', () => {
   for (const text of ['需要参数：--file', '无权限：令牌不足', 'network conflict not found', '你传入的 undefined 不合法。工作流未完成']) {
     const error = new Error(text);
     assert.equal(callFailureData(error).category, null);
     const shown = formatCallError(error);
-    assert.match(shown, /^暂时不可用：调用未完成，缺少结构化错误原因。/);
+    assert.ok(shown.startsWith(`暂时不可用：调用未完成，缺少结构化错误原因：Error: ${text}`), shown);
     assert.doesNotMatch(shown, /检查标准输入令牌|确认 Hub 地址|请核对文件路径/);
   }
 });
@@ -45,4 +45,12 @@ test('parseCliOptions parses required/optional flags and rejects malformed argum
   assert.throws(() => parseCliOptions(['--file', '--brief', 'b.json'], spec, usage), /必须只写一次且紧跟一个值/);
   assert.throws(() => parseCliOptions(['--file', 'a.json', '--file', 'b.json'], spec, usage), /必须只写一次且紧跟一个值/);
   assert.throws(() => parseCliOptions(['--brief', 'b.json'], spec, usage), /缺少必填参数 --file/);
+});
+
+test('a JSON fault is told with its line and column, and with the text around it only where asked', () => {
+  const text = '{\n  "args": ["a" "b"]\n}';
+  assert.match(jsonSyntaxFact(text)!, /line 2, column 16: .*"a" <-- here --> "b"/);
+  assert.match(jsonSyntaxFact(text, false)!, /line 2, column 16$/);
+  assert.match(jsonSyntaxFact('{"a": 1')!, /line 1, column 8/);
+  assert.equal(jsonSyntaxFact('{"a": 1}'), null);
 });

@@ -100,14 +100,14 @@ export function commandObligations(operations:readonly Operation[],slots:PlanSlo
 }
 
 /** Client lowering proposes inverses from the same replay as verification, before any cleanup has been written. */
-export function proposedInverses(operations:readonly Operation[],raw:unknown,runner?:RunnerCleanup,cellOutputType?:'ipv4'|'ipv6'):Map<string,ResolvedCommand|null>{
- const proposed=new Map<string,ResolvedCommand|null>();
+export function proposedInverses(operations:readonly Operation[],raw:unknown,runner?:RunnerCleanup,cellOutputType?:'ipv4'|'ipv6'):Map<string,ResolvedCommand|null|undefined>{
+ const proposed=new Map<string,ResolvedCommand|null|undefined>();
  const gaps=inspect(operations,{steps:[]},raw,[],runner,undefined,undefined,proposed,cellOutputType);
- for(const gap of gaps)proposed.set(gap.pointer,null);
+ for(const gap of gaps)if(!proposed.has(gap.pointer))proposed.set(gap.pointer,null);
  return proposed;
 }
 
-function inspect(operations:readonly Operation[],slots:Pick<PlanSlots,'steps'>,raw:unknown,sourceTexts:readonly string[],runner?:RunnerCleanup,covered?:RunnerCovered[],undoneConfigurations?:UndoneConfiguration[],proposed?:Map<string,ResolvedCommand|null>,cellOutputType?:'ipv4'|'ipv6',commands?:ReadonlyMap<string,ParsedCommandAt>):AuthorityGap[]{
+function inspect(operations:readonly Operation[],slots:Pick<PlanSlots,'steps'>,raw:unknown,sourceTexts:readonly string[],runner?:RunnerCleanup,covered?:RunnerCovered[],undoneConfigurations?:UndoneConfiguration[],proposed?:Map<string,ResolvedCommand|null|undefined>,cellOutputType?:'ipv4'|'ipv6',commands?:ReadonlyMap<string,ParsedCommandAt>):AuthorityGap[]{
  if(!operations.length&&!sourceTexts.length&&!slots.steps.some(step=>step.restore_for!==undefined))return [];
  const policy=readCommandPolicy(isRecord(raw)?raw.policy:undefined);
  const gaps:AuthorityGap[]=[];
@@ -125,7 +125,7 @@ function inspect(operations:readonly Operation[],slots:Pick<PlanSlots,'steps'>,r
   return {...operation,identity:commands===undefined?parseOperation(operation.line,operation.input_register):resolved?.identity??null,segmentScope:resolved?.segmentScope??false,scopeKey:resolved?.scopeKey};
  });
  if(parsed.some(operation=>!operation.identity)){
-  for(const operation of parsed)if(!operation.identity)proposed?.set(operation.pointer,null);
+  for(const operation of parsed)if(!operation.identity)proposed?.set(operation.pointer,undefined); // the line itself is not read
   return gaps; // Native parse outcomes already block; do not guess missing identities.
  }
  const main=parsed.filter(operation=>!operation.cleanup&&operation.identity),cleanup=parsed.filter(operation=>operation.cleanup&&operation.identity);

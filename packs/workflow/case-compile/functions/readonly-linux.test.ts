@@ -368,3 +368,9 @@ test('read-only options require complete names and consume their values before r
   ];
   for (const line of forbidden) assert.notEqual(readonlyLinuxProblem(line), null, line);
 });
+
+test('a refused program is answered with the list of programs and the way to see a tool without running it', () => {
+  const said = readonlyLinuxProblem('python3 -V')!;
+  for (const word of ['python3 is not on', 'Allowed programs:', 'which', 'grep', 'ss', 'which <tool>', 'dist-packages']) assert.ok(said.includes(word), word);
+  assert.match(readonlyLinuxProblem('h2load --help')!, /Allowed long options.*--version/);
+});

@@ -27,21 +27,21 @@ test('the command texts of a plan are read from flat steps and from blocks', () 
   assert.deepEqual(planCommandLines({}), []);
 });
 
-test('plans that share at least two command shapes are offered, the device-judged first, at most two', () => {
+test('plans that passed on the device and share at least two command shapes are offered, at most two', () => {
   const needed = neededShapes(cited, record);
   const siblings = [
-    { path: 'cases/00/plan/00.json', lines: planCommandLines(flat('alpha on', 'alpha listen 192.0.2.71', 'alpha pool name "q" 1', 'alpha zone sign "z"')), devicePassed: false },
+    { path: 'cases/00/plan/00.json', lines: planCommandLines(flat('alpha on', 'alpha listen 192.0.2.71', 'alpha pool name "q" 1', 'alpha zone sign "z"')), devicePassed: true },
     { path: 'cases/01/plan/01.json', lines: planCommandLines(blocks('alpha on', 'alpha listen 192.0.2.72')), devicePassed: true },
     { path: 'cases/02/plan/02.json', lines: planCommandLines(flat('beta on', 'alpha on')), devicePassed: true },
     { path: 'cases/04/plan/04.json', lines: planCommandLines(flat('alpha on', 'alpha listen 192.0.2.73', 'alpha pool name "r" 2')), devicePassed: false },
   ];
   const chosen = chooseSiblings(needed, siblings);
-  assert.deepEqual(chosen.map((row) => row.path), ['cases/01/plan/01.json', 'cases/00/plan/00.json']);
+  assert.deepEqual(chosen.map((row) => row.path), ['cases/00/plan/00.json', 'cases/01/plan/01.json']);
   assert.equal(chosen[0].devicePassed, true);
   const note = siblingNote(chosen)!;
   const at = (path: string) => note.indexOf(path);
-  assert.ok(at('cases/01/plan/01.json') >= 0 && at('cases/01/plan/01.json') < at('cases/00/plan/00.json'), 'the plan that passed on the device is named first, and then the other');
-  for (const path of ['cases/02/plan/02.json', 'cases/04/plan/04.json']) assert.equal(note.includes(path), false, `${path} is not named: the note names two plans at most`);
+  assert.ok(at('cases/00/plan/00.json') >= 0 && at('cases/00/plan/00.json') < at('cases/01/plan/01.json'), 'the plan that shares more commands is named first');
+  for (const path of ['cases/02/plan/02.json', 'cases/04/plan/04.json']) assert.equal(note.includes(path), false, `${path} is not named: it shares too little, or it has not passed on the device`);
   assert.equal(siblingNote(chooseSiblings(needed, siblings.slice(2, 3))), undefined, 'one shared shape is not enough to name a plan');
 });
 

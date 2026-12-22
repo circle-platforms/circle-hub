@@ -2,7 +2,7 @@ import { formatClientCallError } from '../functions/client-cli.ts';
 import { recompositionRecordOf } from '../functions/late.ts';
 import { fetchLate } from '../functions/refresh-late.ts';
 import { SYSEXITS, ExitFailure, clientErrorExitCode } from '../functions/sysexits.ts';
-import { CallFailure, isRecord, parseCliOptions } from '../functions/text.ts';
+import { CallFailure, isRecord, parseCliOptions, jsonSyntaxFact } from '../functions/text.ts';
 import { planStateOf } from '../functions/plan-state.ts';
 import { realpathSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
@@ -34,12 +34,13 @@ const SHOWN_CHARS = 12_000;
 
 export const SKIPPED_NOTE = (items: string[]): string => items.map((item) => `测试用例 ${item}，还没有完成脚本编写，状态未知。原因缺资料，下一步由编写模型按测试用例继续编写；声明跳过不是已验证的不可编写结论；已有具名缺失事实出口时按出口处理，否则继续编写或补齐证据；计数只陈述已记录尝试，不证明失败归因。决定者程序。`).join('\n') + '\n';
 
-export function parsedPlanFile(name: string, bytes: Uint8Array): unknown {
+/** kind: a plan is read back to the writer who wrote it, with the text around the fault; of any other record only the place is told. */
+export function parsedPlanFile(name: string, bytes: Uint8Array, kind: 'plan' | 'record' = 'plan'): unknown {
   let text: string;
   try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
   catch { throw new CallFailure('invalid_parameters', `${name} 不是合法的 UTF-8 文本`, '请把此文件重新写为 UTF-8 JSON 后重试脚本合并', { path: name }); }
   try { return JSON.parse(text); }
-  catch { throw new CallFailure('invalid_parameters', `${name} 不是合法的 JSON；原生解析器未提供结构化偏移，具体字符位置未知`, '请修复此文件的 JSON 结构，再重试脚本合并；不根据错误散文猜测位置', { path: name, legal_form: '{"item":"<编号>","handling":"handled","slots":{"plan":[]}}' }); }
+  catch { throw new CallFailure('invalid_parameters', `${name} 不是合法的 JSON：${jsonSyntaxFact(text, kind === 'plan')}`, '请修复此处的 JSON 结构后重试；引号内的双引号和反斜杠要转义' + (kind === 'plan' ? '，长脚本改用 file 字段' : ''), { path: name, legal_form: '{"item":"<编号>","handling":"handled","slots":{"plan":[]}}' }); }
 }
 
 export async function expandPlanFiles(directory: string): Promise<string[]> {

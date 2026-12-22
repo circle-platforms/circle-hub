@@ -19,14 +19,15 @@ address_bindings: object — Name each test-environment address used in the plan
       port*: integer (1..65535) — Service port
       name: string (non-empty) — Name the service has in the inventory; narrows the match when several services share a protocol and port
       application: string (non-empty) — Application protocol the service has in the inventory (for example ftp); narrows the match when several services share a protocol and port
-cleanup_mode: "auto" | "none" | "manual" — Defaults to auto when omitted. auto: appends reverse-order cleanup commands at plan end from product-declared undo rules for state-changing device commands; commands with neither an undo rule nor runner tail auto-cleanup are reported by check-plan.ts. none: declares no state changes needing cleanup (rejected if state-changing commands exist). manual: uses only manual_cleanup_blocks; don't use manual for read-only commands, auto-derivable undo commands, or runner auto-cleaned commands
-manual_cleanup_blocks: array — Required when cleanup_mode is manual: list of cleanup entries, items:
+cleanup_mode: "auto" | "none" | "manual" — Defaults to auto when omitted. auto: the program appends the undo of every state-changing device command in reverse order, from the undo rules the product declares; what the executor clears by itself needs none. none: the plan changes nothing that needs an undo (rejected if it does). manual: the same as auto, and manual_cleanup_blocks supplies the undo of the commands check-plan.ts reports as cleanup_inverse_unknown
+manual_cleanup_blocks: array — Used with cleanup_mode manual: one entry for each command that has no declared undo. Leave out what auto derives, read-only commands and what the executor clears; those are rejected here, items:
   step_or_block_id*: string (non-empty) — ID of the step or block being cleaned up
   call*: object — Executor call executed for cleanup:
     object*: string (non-empty)
     method*: string (non-empty)
     args*: array of string
     keywords*: object; other keys: string | integer (0..)
+    file: Host file (see section below) — A file this block puts on a test host, as in steps[].file (block kind STEP)
   description: string (non-empty)
   author_step_refs: array (minItems 1) of string (non-empty)
   precondition_locator: Quote locator (see section below) — Source locator when this cleanup undoes an added prerequisite step
@@ -44,6 +45,7 @@ steps: array — Linear step list paired with expects; ignored when blocks is pr
   description: string (non-empty)
   author_step_refs: array (minItems 1, maxItems 32) of string (non-empty)
   precondition_locator: Quote locator (see section below) — Source locator when this step adds a prerequisite (lowers to precondition_source; see plan-fields.md)
+  file: Host file (see section below) — A file this step puts on a test host: write its whole text here and leave args as []. The program writes the commands that carry it
 execution_requirements: array (minItems 1) — Structured criteria of the managed steps. after is the step number, expectation cites the original expectation, criterion is the criterion version certified for that method. When every expectation is covered one by one, expects is empty, items:
   after*: integer (1..)
   expectation*: string (non-empty)
@@ -61,11 +63,7 @@ blocks: array — Block-mode plan; when present, lowering uses blocks. Look up r
   kind*: "CONFIG" | "OBSERVE_ASSERT" | "OBSERVE_ONLY" | "CAPTURE" | "SELECT_CELL" | "CAPTURE_COMPARE" | "EXPECT_FROM" | "SLEEP" | "STEP" | "RESTORE_FROM"
   description: string (non-empty)
   author_step_refs: same as plan-ir.steps[].author_step_refs
-  call: object:
-    object*: string (non-empty)
-    method*: string (non-empty)
-    args*: array of string
-    keywords*: same as plan-ir.manual_cleanup_blocks[].call.keywords
+  call: object, same as plan-ir.manual_cleanup_blocks[].call
   output: string (non-empty)
   register: string (non-empty)
   input_register: string (non-empty)
@@ -124,3 +122,8 @@ one of — Quote locator: the tool slices verbatim source text from it so you do
   · variant 2: object:
     atom_id*: string (non-empty) — Atom ID of a test-case sentence (items/<n>.json atoms[].id, such as a2)
     span: same as quoteLocator (variant 1).span
+
+## Host file
+object — A file for a test host. A .py file is compiled by check-plan.ts here and again on the host, which then prints FILE_OK:
+  path*: string (non-empty) — A name directly under /tmp, for example /tmp/<autoid>_client.py
+  content*: string (non-empty) — The full text, as it stands in the file: no shell quoting, no printf or echo. ${addr:<key>} works inside it

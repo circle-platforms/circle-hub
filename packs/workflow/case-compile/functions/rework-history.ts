@@ -5,6 +5,7 @@ import { isAcceptance, type Acceptance } from './generated/vocabulary.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { expandText, expandValue } from './length-literals.ts';
 import { PLAN_IR_SCHEMA_VERSION } from './plan-ir.ts';
+import { hostFileTexts } from './generated/skills/command-tools/plan-lowering/host-file.ts';
 import { CallFailure, isRecord, wrapProseLine } from './text.ts';
 import { commandTokens } from './generated/skills/command-tools/command-check/grammar.ts';
 import { selectedCatalog, type LockedTree } from './generated/skills/command-tools/command-check/catalog-selection.ts';
@@ -303,10 +304,14 @@ export function parsePriorPlanSnapshot(
   const sentSteps = Array.isArray(sent.steps) ? sent.steps.filter(isRecord) : [];
   const sentBlocks = Array.isArray(sent.blocks) ? sent.blocks.filter(isRecord) : [];
 
+  // A file of a test host is shown as the text it holds: that is what the next writer corrects.
+  const stepTexts = hostFileTexts(rawSteps.map((step) => ({ object: asText(step.object), line: Array.isArray(step.args) ? asText(step.args[0]) : '' })));
+  const blockTexts = hostFileTexts(rawBlocks.map((block) => ({ object: isRecord(block.call) ? asText(block.call.object) : '', line: blockCommandText(block) ?? '' })));
+
   const steps: PlanStepSummary[] = rawSteps.map((step, i) => {
     const object = typeof step.object === 'string' ? step.object : '';
     const method = typeof step.method === 'string' ? step.method : '';
-    const written = Array.isArray(step.args) ? step.args.map(asText) : [];
+    const written = Array.isArray(step.args) ? step.args.map(asText) : [], file = written.length > 0 && stepTexts[i] !== written[0] ? stepTexts[i]! : null;
     const sentStep = sentSteps[i] ?? step;
     const args = Array.isArray(sentStep.args) ? sentStep.args.map(asText) : [];
     const keywords = isRecord(step.keywords) ? step.keywords : undefined;
@@ -318,7 +323,7 @@ export function parsePriorPlanSnapshot(
     const kwNote = keywords && Object.keys(keywords).length > 0 ? ` ${JSON.stringify(keywords)}` : '';
     const cleanTag = cleanup ? ' [cleanup]' : '';
     const descTag = description ? ` // ${description}` : '';
-    const summary = `[${i + 1}] ${object}.${method}(${written.map((a) => JSON.stringify(a)).join(', ')})${kwNote}${cleanTag}${descTag}`;
+    const summary = `[${i + 1}] ${object}.${method}(${file === null ? written.map((a) => JSON.stringify(a)).join(', ') : file.split('\n', 1)[0]})${kwNote}${cleanTag}${descTag}${file?.includes('\n') ? file.slice(file.indexOf('\n')).trimEnd().replaceAll('\n', '\n      | ') : ''}`;
     return {
       index: i + 1,
       object,
@@ -338,7 +343,7 @@ export function parsePriorPlanSnapshot(
     const object = typeof block.object === 'string' ? block.object : typeof block.device === 'string' ? block.device : undefined;
     const method = typeof block.method === 'string' ? block.method : undefined;
     const target = typeof block.target === 'string' ? block.target : typeof block.for === 'string' ? block.for : undefined;
-    const writtenCommand = blockCommandText(block);
+    const writtenLine = blockCommandText(block), writtenCommand = blockTexts[i] !== (writtenLine ?? '') ? blockTexts[i]! : writtenLine;
     const commandText = blockCommandText(sentBlocks[i] ?? block);
     const isCleanup = kind === 'RESTORE_FROM' || block.cleanup === true || block.phase === 'cleanup';
     const bodyParts = [
@@ -470,15 +475,38 @@ function longestCommonPrefix(strings: readonly string[]): string {
   return prefix;
 }
 
+/** The gateway writes a path of a test host as this word in the sessions and the log it returns; the plan has the path itself. */
+const HIDDEN_PATH = '<internal-path>', HOST_PATH = /\/(?:tmp|var|home|root|opt|etc|usr)\/[^\s'";|&<>()]*/g;
+const hidePaths = (text: string): string => normWs(text.replace(HOST_PATH, HIDDEN_PATH));
+/** A line longer than the terminal scrolls sideways: the shell writes its prompt again, a carriage return, "<" and the end of the command. */
+const scrolledTail = (rawLine: string): string | null => {
+  const parts = rawLine.replace(ANSI_ESCAPE, '').split('\r').filter(Boolean), last = parts.at(-1) ?? '';
+  return parts.length > 1 && last.startsWith('<') && !last.startsWith(HIDDEN_PATH) && LEADING_PROMPT.test(parts[0]!) ? normWs(last.slice(1).replace(CTRL_CHARS, '')) : null;
+};
+
 function findCommandCandidatesInSession(rawLines: readonly string[], command: string, competingCommands: readonly string[] = []): SessionLineCandidate[] {
   const cmdNorm = normWs(command);
   if (!cmdNorm) return [];
   const cmdUnq = unquoteSimpleTokens(cmdNorm), peers = [...new Set(competingCommands.map(normWs).filter(Boolean))];
   if (!peers.includes(cmdNorm)) peers.push(cmdNorm);
-  const candidates: SessionLineCandidate[] = [];
+  const candidates: SessionLineCandidate[] = [], hidden = hidePaths(cmdNorm);
+  // A session that shows prompts shows one before every command it ran. A line that is only the command is the echo of input sent ahead, and
+  // what follows it is the output of the command before: 592 steps of three compiles were handed the wrong output that way.
+  const prompts = rawLines.some((line) => LEADING_PROMPT.test(line.replace(ANSI_ESCAPE, '').split('\r').find(Boolean) ?? ''));
   for (let i = 0; i < rawLines.length; i++) {
+    const tail = scrolledTail(rawLines[i]!);
+    if (tail !== null) {
+      if (tail.length < 8 || !(cmdNorm.endsWith(tail) || hidden.endsWith(tail))) continue;
+      candidates.push({ lineIndex: i, kind: peers.filter((peer) => peer.endsWith(tail) || hidePaths(peer).endsWith(tail)).length > 1 ? 'ambiguous' : 'exact' });
+      continue;
+    }
     const info = inspectSessionLine(rawLines[i]);
     if (!info.cleaned || !info.body) continue;
+    if (prompts && !info.promptMatched && !info.isRedraw) continue;
+    if (info.promptMatched && info.body.includes(HIDDEN_PATH) && normWs(info.body) === hidden) {
+      candidates.push({ lineIndex: i, kind: peers.filter((peer) => hidePaths(peer) === hidden).length > 1 ? 'ambiguous' : 'exact' });
+      continue;
+    }
     if (normWs(info.body) === cmdNorm || normWs(info.cleaned) === cmdNorm || unquoteSimpleTokens(info.body) === cmdUnq || unquoteSimpleTokens(info.cleaned) === cmdUnq) {
       candidates.push({ lineIndex: i, kind: 'exact' }); continue;
     }

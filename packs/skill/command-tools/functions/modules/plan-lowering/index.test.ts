@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { hostFileTexts } from './host-file.ts';
 import { BASE_IR_SCHEMA, assertNoLoweredLiterals, deriveInverseCommand, lowerPlanIr, specializePlanIrSchema, type PlanLoweringContext } from './index.ts';
 
 const ROOT = 'a'.repeat(64);
@@ -1115,4 +1116,89 @@ test('an invalid service selector is refused where it is wrong, and nothing else
     assert.deepEqual(out.problems.map((problem) => problem.pointer), [`/address_bindings/target/${field}`]);
     assert.ok(!JSON.stringify(out).includes('unrelated-value'));
   }
+});
+
+test('a step that puts a file on a host becomes the commands that carry it, and positions still mean the steps as written', () => {
+  const content = 'print("${addr:vip}")\n' + '# filler line\n'.repeat(400);
+  const file = { path: '/tmp/case_1.py', content };
+  const plan = (over: Record<string, unknown> = {}) => lowerPlanIr({
+    schema: 'plan-ir@1', item: 'i', handling: 'handled', address_bindings: { vip: { role: 'dut_interface', family: 'ipv4' } },
+    steps: [
+      { object: 'host0', method: 'shell', args: ['ss -tln'], keywords: {}, description: '看端口' },
+      { object: 'host0', method: 'shell', args: [], keywords: {}, description: '写脚本', author_step_refs: ['a1'], file, ...over },
+      { object: 'host0', method: 'shell', args: ['python3 /tmp/case_1.py'], keywords: {}, description: '运行' },
+    ],
+    expects: [{ after: 3, locator: { atom_id: 'a4' } }, { after: 1, locator: { atom_id: 'a4' } }],
+  }, ctx());
+  const lowered = plan();
+  assert.equal(lowered.ok, true, JSON.stringify(lowered));
+  if (!lowered.ok) return;
+  const data = lowered.payload.slots!.plan[0]!.data as { steps: Array<{ args: string[]; description: string; author_step_refs?: string[]; file?: unknown }>; expects: Array<{ after: number }> };
+  assert.ok(data.steps.length > 4 && data.steps.every((step) => step.args.length === 1 && step.file === undefined));
+  assert.deepEqual(data.expects.map((e) => data.steps[e.after - 1]!.args[0]), ['python3 /tmp/case_1.py', 'ss -tln']);
+  assert.deepEqual(data.steps[1]!.author_step_refs, ['a1']);
+  const shown = hostFileTexts(data.steps.map((step) => ({ object: 'host0', line: step.args[0]! })));
+  assert.ok(shown.some((text) => text.includes('print("192.0.2.10")')), 'an address binding is resolved inside the file');
+  for (const [over, said] of [[{ args: ['x'] }, /args \[\]/], [{ object: 'seat0', method: 'command' }, /no shell of a test host/], [{ file: { path: '/etc/x', content } }, /under \/tmp/], [{ file: { path: '/tmp/x', content: '' } }, /full text/]] as const) {
+    const refused = plan(over as Record<string, unknown>);
+    assert.ok(!refused.ok && refused.problems.some((p) => p.code === 'host_file_invalid' && p.pointer === '/steps/1/file' && said.test(p.message)), JSON.stringify(refused));
+  }
+});
+
+test('a block that puts a file on a host keeps its id on the command that completes the file', () => {
+  const lowered = lowerPlanIr({
+    schema: 'plan-ir@1', item: 'i', handling: 'handled',
+    blocks: [{ id: 'put', kind: 'STEP', call: { object: 'host0', method: 'shell', args: [], keywords: {}, file: { path: '/tmp/a.py', content: 'x = 1\n'.repeat(700) } }, description: '写脚本' }],
+  }, ctx());
+  assert.equal(lowered.ok, true, JSON.stringify(lowered));
+  if (!lowered.ok) return;
+  const blocks = lowered.payload.slots!.plan[0]!.data.blocks as Array<{ id: string; kind: string; call: { args: string[]; file?: unknown } }>;
+  assert.ok(blocks.length > 1 && blocks.at(-1)!.id === 'put' && new Set(blocks.map((b) => b.id)).size === blocks.length);
+  assert.ok(blocks.every((b) => b.kind === 'STEP' && b.call.file === undefined && b.call.args.length === 1));
+});
+
+const readPlan = (over: Record<string, unknown>): Record<string, unknown> => ({ schema: 'plan-ir@1', item: 'i', handling: 'handled', cleanup_mode: 'none',
+  steps: [{ id: 'read', object: 'seat0', method: 'command', args: ['show widget'], keywords: {} }], expects: [{ after: 1, text: '设置成功', locator: { reference: QUOTE_REF, line_range: [2, 2] } }], ...over });
+
+test('a locator may cut each hash of its reference to its leading characters; a spliced hash is refused with the closest references and never replaced', () => {
+  const said = (reference: string) => lowerPlanIr(readPlan({ expects: [{ after: 1, text: '设置成功', locator: { reference } }] }), ctx());
+  const short = said(`src:${'b'.repeat(12)}/kityminder@1/n/e1`);
+  assert.ok(short.ok && short.payload.slots!.plan[0]!.quotes.every((quote) => quote.reference === QUOTE_REF), JSON.stringify(short));
+  for (const wrong of [`src:${'b'.repeat(30)}${'c'.repeat(34)}/kityminder@1/n/e1`, `src:${'b'.repeat(7)}/kityminder@1/n/e1`]) {
+    const refused = said(wrong);
+    assert.ok(!refused.ok && refused.problems[0]!.code === 'quote_source_absent' && refused.problems[0]!.message.includes(`The closest: ${QUOTE_REF}`), JSON.stringify(refused));
+  }
+  const two = lowerPlanIr(readPlan({ expects: [{ after: 1, text: '设置成功', locator: { reference: `src:${'b'.repeat(8)}/n/x` } }] }), ctx({ knowledgeTexts: new Map([[`src:${'b'.repeat(64)}/n/x`, 'a'], [`src:${'b'.repeat(63)}c/n/x`, 'b']]) }));
+  assert.ok(!two.ok && two.problems[0]!.message.includes('is short for 2 references'));
+  const atom = lowerPlanIr(readPlan({ expects: [{ after: 1, text: '设置成功', locator: { atom_id: 'a1' } }] }), ctx());
+  assert.ok(!atom.ok && atom.problems[0]!.message.includes("the author's record has a4"));
+});
+
+test('prose may name an address of the test environment; a command, an expected text and a host file may not', () => {
+  const problems = (over: Record<string, unknown>) => assertNoLoweredLiterals(readPlan(over), { bed: ctx().bed }).map((p) => p.pointer);
+  assert.deepEqual(problems({ steps: [{ object: 'seat0', method: 'command', args: ['show widget'], keywords: {}, description: '在 192.0.2.10 上看结果' }] }), []);
+  assert.deepEqual(problems({ steps: [{ object: 'seat0', method: 'command', args: ['show widget 192.0.2.10'], keywords: {} }] }), ['/steps/0/args/0']);
+  assert.deepEqual(problems({ expects: [{ after: 1, text: '192.0.2.10' }] }), ['/expects/0/text']);
+  assert.deepEqual(problems({ steps: [{ object: 'host0', method: 'shell', args: [], keywords: {}, file: { path: '/tmp/x.py', content: 'connect("192.0.2.10")' } }] }), ['/steps/0/file/content']);
+});
+
+test('without another condition a binding takes a host on a segment of the device before one that needs a route back', () => {
+  const bed = structuredClone(ctx().bed!);
+  bed.devices.push({ name: 'server-far', type: 'server', ipv4: [{ family: 'ipv4', address: '198.51.100.5', value: 0xc6336405n, prefix: 24, subnet: '198.51.100.0/24' }], ipv6: [] } as never);
+  const profile = { ...ctx().profile!, seats: [...ctx().profile!.seats, { object: 'far', device: 'server-far', ordinal: 2 }, { object: 'near', device: 'server0', ordinal: 3 }] };
+  const sent = (binding: Record<string, unknown>) => {
+    const lowered = lowerPlanIr(readPlan({ address_bindings: { rs: { role: 'backend_server', family: 'ipv4', ...binding } }, steps: [{ id: 'read', object: 'seat0', method: 'command', args: ['show widget ${addr:rs}'], keywords: {} }] }), ctx({ bed, profile }));
+    return lowered.ok ? (lowered.payload.slots!.plan[0]!.data as { steps: Array<{ args: string[] }> }).steps[0]!.args[0] : JSON.stringify(lowered.problems);
+  };
+  assert.equal(sent({}), 'show widget 192.0.2.90');
+  assert.equal(sent({ device: 'server-far' }), 'show widget 198.51.100.5');
+});
+
+test('an address that did not resolve is refused once; a line outside the command tree is said to be that, not a missing undo rule', () => {
+  const inverses = (value: string | null | undefined) => ({ requiredInverses: (operations: readonly { ptr: string }[]) => new Map(operations.map((operation) => [operation.ptr, value])) });
+  const steps = [{ id: 'set', object: 'seat0', method: 'command', args: ['widget add ${addr:gone}'], keywords: {} }];
+  const unresolved = lowerPlanIr(readPlan({ cleanup_mode: 'auto', address_bindings: { gone: { role: 'backend_server', family: 'ipv6' } }, steps }), ctx(inverses(null)));
+  assert.ok(!unresolved.ok && !unresolved.problems.some((p) => p.code === 'cleanup_inverse_unknown') && unresolved.problems.some((p) => p.code === 'address_binding_unresolved'), JSON.stringify(unresolved));
+  const unread = lowerPlanIr(readPlan({ cleanup_mode: 'auto', steps: [{ ...steps[0], args: ['widget ad pool1'] }] }), ctx(inverses(undefined)));
+  assert.deepEqual(unread.ok ? [] : unread.problems.map((p) => p.code), ['command_not_in_tree']);
 });

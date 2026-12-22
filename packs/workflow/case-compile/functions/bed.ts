@@ -143,6 +143,33 @@ export function readAddress(bed: ManifestBed, leases: readonly LeaseRow[], now: 
   return leased ? { kind: 'allocated' } : { kind: 'off_bed' };
 }
 
+/** The prefix length a dotted IPv4 mask or a plain number states, or null when it states none. */
+function prefixOf(mask: string, family: 'ipv4' | 'ipv6'): number | null {
+  const bits = family === 'ipv4' ? 32 : 128;
+  if (/^\d{1,3}$/.test(mask)) return Number(mask) <= bits ? Number(mask) : null;
+  const value = family === 'ipv4' ? addressValue('ipv4', mask) : null;
+  if (value === null) return null;
+  const ones = value.toString(2).padStart(32, '0').indexOf('0');
+  const prefix = ones < 0 ? 32 : ones;
+  return value === ((1n << 32n) - 1n) - ((1n << BigInt(32 - prefix)) - 1n) ? prefix : null;
+}
+
+/**
+ * Whether an address written with this mask names a network, with no host bit set, that shares addresses with an interface
+ * subnet of the bed. The destination of a route is such a value: it is on the environment and is no device's address.
+ */
+export function namesBedNetwork(bed: ManifestBed, address: string, mask: string | undefined): boolean {
+  if (mask === undefined) return false;
+  const v4 = addressValue('ipv4', address), v6 = v4 === null ? addressValue('ipv6', address) : null;
+  if (v4 === null && v6 === null) return false;
+  const family = v4 === null ? 'ipv6' : 'ipv4', value = (v4 ?? v6) as bigint, bits = family === 'ipv4' ? 32 : 128, prefix = prefixOf(mask, family);
+  if (prefix === null || prefix === bits || (value & ((1n << BigInt(bits - prefix)) - 1n)) !== 0n) return false;
+  return bed.devices.some((device) => [...device.ipv4, ...device.ipv6].some((iface) => {
+    const host = BigInt(bits - Math.min(prefix, iface.prefix));
+    return iface.family === family && (iface.value >> host) === (value >> host);
+  }));
+}
+
 /**
  * Whether the address falls in a device-interface subnet that has no trigger device.
  * Compared by the numeric value and the interface prefix, not by the address text.

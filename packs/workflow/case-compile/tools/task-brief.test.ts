@@ -1017,7 +1017,7 @@ test('authoring, recomposition, fidelity and attribution rules allow sourced pre
   const attributor = roleByKey('attribute');
 
   assert.ok(skill.length <= 9630, `SKILL.md length ${skill.length} exceeds 9630`);
-  assert.ok(writer.includes('`adapted` and original test steps are equivalent action descriptions, not a step whitelist') && writer.includes('precondition_source'));
+  assert.ok(writer.includes('`adapted` and original test steps are equivalent action descriptions, not a step whitelist') && writer.includes('precondition_locator'));
   assert.ok(writer.includes('preconditions') && writer.includes('explicitly tests a negative scenario where a prerequisite is absent/unconfigured, in which case preserve that unconfigured state'));
   assert.ok(recomposer.includes("don't invent unsourced test objectives") && recomposer.includes('configuration examples'));
   assert.ok(recomposeSkill.includes('preconditions` (`status="missing"') && recomposeSkill.includes('configuration examples'));
@@ -1243,7 +1243,7 @@ test('task-brief emits host-read.ts sh block for compile-writer when open-compil
     assert.equal(recomposerBrief.includes('host-read.ts'), false);
 
     const writerDef = renderAgentDefinition(SUBAGENT_ROLES.find((role) => role.key === 'plan')!);
-    for (const phrase of ['CLI_LEVEL_ENGINEER', 'cmd_eng', 'device_readonly_shell', 'host-read.ts', 'base64 -d', 'nohup python3']) {
+    for (const phrase of ['CLI_LEVEL_ENGINEER', 'cmd_eng', 'device_readonly_shell', 'host-read.ts', '`file: {"path"', 'nohup python3']) {
       assert.ok(writerDef.includes(phrase), phrase);
     }
   } finally {

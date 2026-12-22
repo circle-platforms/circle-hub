@@ -18,8 +18,8 @@
     },
     {
       "path": "functions/cmd-lookup.ts",
-      "sha256": "634432ecc08389787b54358e52d201b128bf3718c2205149ea985bd2665ea5a0",
-      "size": 54725
+      "sha256": "e7c6b768ca41e291809d220c32148398ec383a602bde181b2151b36682d25f21",
+      "size": 55900
     },
     {
       "path": "functions/generated/vocabulary.ts",
@@ -28,8 +28,8 @@
     },
     {
       "path": "functions/modules/command-check/catalog-selection.ts",
-      "sha256": "36404dfbd5a989076de82d4faa1d8c02627a2ec0f0014a273a946edad1544e41",
-      "size": 7277
+      "sha256": "33ce72c7d1e48757de98b66cf1e0887ebd65ec27aa546da195c6b551d08cad7f",
+      "size": 7284
     },
     {
       "path": "functions/modules/command-check/command-policy.ts",
@@ -38,8 +38,8 @@
     },
     {
       "path": "functions/modules/command-check/grammar.ts",
-      "sha256": "a015fe1ba99b2206240c0eaf82ae8e239324c69f19cc8641518f419044f77f27",
-      "size": 19927
+      "sha256": "472fecb513787742facb0c26e4f9fea6fba9f969327edd6af06abb9b72ef6a74",
+      "size": 21742
     },
     {
       "path": "functions/modules/command-check/knowledge-text.ts",
@@ -52,14 +52,19 @@
       "size": 20474
     },
     {
+      "path": "functions/modules/plan-lowering/host-file.ts",
+      "sha256": "70d8f6abfa77077de8613b8297f7633ce3ba43c7c2bfefc8851027695e367fca",
+      "size": 2967
+    },
+    {
       "path": "functions/modules/plan-lowering/index.ts",
-      "sha256": "1c041193fd9819287ca6e4f20a8ab27507b205bc9842a38b3b5e53aff0d66596",
-      "size": 61116
+      "sha256": "c77b590e50976d03a2c0ef7aa43a3b13a35cd89ab1b312853dea5c5a84d4253c",
+      "size": 67888
     },
     {
       "path": "functions/modules/plan-lowering/plan-ir.schema.json",
-      "sha256": "c01fdb33369118abda42ad1b2d31d88b06715013d55ada7532c757cb3fab27f4",
-      "size": 8352
+      "sha256": "6eaf962927aba09f9d2107dcdab223b5e07e787280d10c4f9cb79bdc2887cf9a",
+      "size": 15893
     },
     {
       "path": "skill.json",

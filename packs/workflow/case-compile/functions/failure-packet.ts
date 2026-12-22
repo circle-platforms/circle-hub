@@ -13,6 +13,7 @@ export const FAILURE_PACKET_SCHEMA = 'failure-packet@1';
 
 export interface PacketSource { file: string; sha256: string; lines: number }
 export interface PacketExcerpt { id: string; kind: 'verbatim'; source: PacketSource; from_line: number; to_line: number; text: string }
+/** step is the place of the check in the runner log; command is the call of the plan whose output the check reads, or null where that is not established. */
 export interface PacketFailedCheck { id: string; lines: number[]; step: number | null; check: 'expected_text_missing' | 'other'; command: string | null; marker: string; excerpt: string }
 export interface PacketRejection { kind: 'verdict'; source: 'syntax_rejected' | 'execution_refused'; session?: string; command: string; reply?: string[] }
 export interface PacketCommand { id: string; kind: 'reference'; command: string; path: string; text: string }
@@ -30,7 +31,9 @@ export interface FailurePacket {
   rejected: PacketRejection[];
   plan: { kind: 'verbatim'; source: PacketSource; summary: string } | null;
   commands: PacketCommand[];
-  same_batch: { kind: 'computed'; rule: 'verdict_not_pass'; of: number; failed: number } | null;
+  same_batch: { kind: 'computed'; rule: 'verdict_not_pass'; of: number; failed: number; same_check?: string[] } | null;
+  /** Numbers that differ between the first and the last answer to one command in one session. */
+  changes?: Array<{ kind: 'computed'; session: string; command: string; rows: Array<{ name: string; from: number; to: number }> }>;
   rounds: PacketRound[];
   unknown: string[];
 }
@@ -41,29 +44,80 @@ export interface FailurePacketInput {
   sessions: PacketFile[];
   rejected: PacketRejection[];
   plan: { file: string; text: string; summary: string } | null;
+  /** The steps and the checks of the plan that ran, as they were sent. */
+  sent?: PlanSent | null;
   commands: Array<{ command: string; path: string | null; text: string }>;
-  batch: { of: number; failed: number } | null;
+  batch: { of: number; failed: number; same_check?: string[] } | null;
   rounds: PacketRound[];
 }
 
 export const sha256Text = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
-const linesOf = (text: string): string[] => text.split('\n');
+// A line ends where the client's file reader ends it: at CRLF, LF or a lone CR. A terminal that redraws its prompt writes lone CRs, and an
+// analysis counts lines both in the task file and in the device file itself, so one count has to hold for the two.
+const LINE_END = /\r\n|\n|\r/g;
+const linesOf = (text: string): string[] => text.split(LINE_END);
+/** Lines from to to (1-based) as they stand in the text, with the line ends between them: a quote is compared with the device output by its bytes. */
+function linesAsWritten(text: string, from: number, to: number): string {
+  const ends = [...text.matchAll(LINE_END)];
+  return text.slice(from === 1 ? 0 : ends[from - 2]!.index + ends[from - 2]![0].length, ends[to - 1]?.index ?? text.length);
+}
 const whole = (id: string, file: PacketFile): PacketExcerpt => ({ id, kind: 'verbatim', source: { file: file.file, sha256: sha256Text(file.text), lines: linesOf(file.text).length }, from_line: 1, to_line: linesOf(file.text).length, text: file.text });
 
-const FAIL_LINE = /#{2,}\s*Fail Num\s*(\d+)\s*:\s*(.*)$/, STEP_LINE = /#{3,}\s*step\s*(\d+)/i, DECLARED_LINE = /The failed check point num:\s*(\d+)/, COMMAND_LINE = /executes command\s*[:：]?\s*(.+?)\s*$/i;
+const FAIL_LINE = /#{2,}\s*Fail Num\s*(\d+)\s*:\s*(.*)$/, STEP_LINE = /#{3,}\s*step\s*(\d+)/i, DECLARED_LINE = /The failed check point num:\s*(\d+)/, COMMAND_LINE = /(?:executes command|sends command in \w+)\s*[:：]?\s*(.+?)\s*$/i;
 /** The failed checks a runner log marks, one per "Fail Num <n>". The runner writes each where it happened and again in its closing list: every line is kept. */
-export function failedChecksOfLog(logText: string): { checks: Array<{ n: number; lines: number[]; step: number | null; command: string | null; marker: string; check: 'expected_text_missing' | 'other' }>; declared: number | null } {
-  const byNumber = new Map<number, { n: number; lines: number[]; step: number | null; command: string | null; marker: string; check: 'expected_text_missing' | 'other' }>();
-  let step: number | null = null, command: string | null = null, declared: number | null = null;
+export interface LoggedCheck { n: number; lines: number[]; step: number | null; described: string | null; command: string | null; marker: string; expected: string; check: 'expected_text_missing' | 'other' }
+export function failedChecksOfLog(logText: string): { checks: LoggedCheck[]; declared: number | null } {
+  const byNumber = new Map<number, LoggedCheck>();
+  let step: number | null = null, described: string | null = null, command: string | null = null, declared: number | null = null;
   linesOf(logText).forEach((text, at) => {
-    const s = STEP_LINE.exec(text); if (s) step = Number(s[1]);
+    const s = STEP_LINE.exec(text); if (s) { step = Number(s[1]); described = /^.*?step\s*\d+\s*:\s*(.*?)\s*$/i.exec(text)?.[1] ?? null; }
+    // The closing list repeats every check after the last step: it says nothing of the step a check belongs to.
+    if (/#{3,}\s*The (?:failed|passed) check point num/i.test(text)) { step = null; described = null; command = null; }
     const c = COMMAND_LINE.exec(text); if (c) command = c[1]!;
     const d = DECLARED_LINE.exec(text); if (d) declared = Number(d[1]);
     const f = FAIL_LINE.exec(text); if (!f) return;
     const have = byNumber.get(Number(f[1]));
-    if (have) have.lines.push(at + 1); else byNumber.set(Number(f[1]), { n: Number(f[1]), lines: [at + 1], step, command, marker: text.trim(), check: /^fail to find/i.test(f[2]!) ? 'expected_text_missing' : 'other' });
+    if (have) have.lines.push(at + 1); else byNumber.set(Number(f[1]), { n: Number(f[1]), lines: [at + 1], step, described, command, marker: text.trim(), expected: f[2]!.replace(/^fail to find\s*:?\s*/i, '').replace(/\s+in\s*:?\s*$/i, '').trim(), check: /^fail to find/i.test(f[2]!) ? 'expected_text_missing' : 'other' });
   });
   return { checks: [...byNumber.values()].sort((a, b) => a.n - b.n), declared };
+}
+
+export interface PlanSent { steps: Array<{ description?: string; command: string }>; expects: Array<{ text: string; after: number }> }
+/** The runner writes a run of blanks in an expected text as the pattern it searches for, and escapes the signs of a pattern. */
+const searched = (text: string): string => text.replaceAll('[ \\t]+', ' ').replace(/\\([^\w\s])/g, '$1').replace(/\s+/g, ' ').trim();
+/**
+ * The call whose output a failed check reads. The plan says it (expects[].after); the log says which step the check follows, by the step's own
+ * description. The last command the log names before the check is not the answer: in 110 checks of two rounds it was another call 32 times.
+ */
+export function checkedCall(check: Pick<LoggedCheck, 'described' | 'expected'>, sent: PlanSent | null | undefined): string | null {
+  if (!sent) return null;
+  const text = searched(check.expected), read = sent.expects.filter((e) => searched(e.text) === text).map((e) => e.after);
+  const at = check.described === null ? [] : sent.steps.flatMap((step, i) => (step.description?.replace(/\s+/g, ' ').trim() === check.described!.replace(/\s+/g, ' ') ? [i + 1] : []));
+  const both = at.filter((n) => read.includes(n)), found = [...new Set(both.length ? both : at.length === 1 ? at : read)];
+  return found.length === 1 ? sent.steps[found[0]! - 1]?.command ?? null : null;
+}
+
+const PROMPTED = /^(?:\[[^\]\r\n]{1,48}\]|[A-Za-z][\w.-]{0,20})(?:\([\w\- ]+\))?[#>]\s*(\S.*?)\s*$/, NUMBER_ROW = /^\s*([A-Za-z][\w .\/"-]*?)\s*[:=]?((?:\s+\d{1,15})+)\s*$/;
+/** What changed between the first and the last answer to one command, read from rows of a name and its numbers (one for each core, say, added up) that stand once in each answer. */
+export function counterChanges(sessions: readonly PacketFile[]): NonNullable<FailurePacket['changes']> {
+  const out: NonNullable<FailurePacket['changes']> = [];
+  sessions.forEach((session, n) => {
+    const answers = new Map<string, Array<Map<string, number | null>>>();
+    let open: Map<string, number | null> | null = null;
+    for (const line of linesOf(session.text)) {
+      const typed = PROMPTED.exec(line.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ''));
+      if (typed) { open = new Map(); answers.set(typed[1]!, [...(answers.get(typed[1]!) ?? []), open]); continue; }
+      const row = open && NUMBER_ROW.exec(line);
+      if (row) open!.set(row[1]!, open!.has(row[1]!) ? null : row[2]!.trim().split(/\s+/).reduce((sum, n) => sum + Number(n), 0));
+    }
+    for (const [command, given] of answers) {
+      const first = given.find((answer) => answer.size), last = given.at(-1)!;
+      if (!first || first === last) continue;
+      const rows = [...last].flatMap(([name, to]) => { const from = first.get(name); return typeof from === 'number' && to !== null && from !== to ? [{ name, from, to }] : []; });
+      if (rows.length) out.push({ kind: 'computed', session: 'S' + (n + 1), command, rows });
+    }
+  });
+  return out;
 }
 
 export function buildFailurePacket(input: FailurePacketInput): FailurePacket {
@@ -73,7 +127,7 @@ export function buildFailurePacket(input: FailurePacketInput): FailurePacket {
     const found = failedChecksOfLog(input.log.text);
     declared = found.declared;
     excerpts.push(whole('E1', input.log));
-    for (const c of found.checks) failed_checks.push({ id: 'F' + c.n, lines: c.lines, step: c.step, check: c.check, command: c.command, marker: c.marker, excerpt: 'E1' });
+    for (const c of found.checks) failed_checks.push({ id: 'F' + c.n, lines: c.lines, step: c.step, check: c.check, command: input.sent ? checkedCall(c, input.sent) : c.command, marker: c.marker, excerpt: 'E1' });
     if (declared !== null && declared !== found.checks.length) unknown.push('the log declares ' + declared + ' failed check points and ' + found.checks.length + ' are marked in it');
   } else unknown.push('no runner log was returned for this case');
   input.sessions.forEach((s, n) => excerpts.push(whole('S' + (n + 1), s)));
@@ -88,7 +142,8 @@ export function buildFailurePacket(input: FailurePacketInput): FailurePacket {
     checks: { kind: 'computed', failed: failed_checks.length, declared_failed: declared, counted_from: input.log?.file ?? null },
     failed_checks, excerpts, rejected: input.rejected,
     plan: input.plan ? { kind: 'verbatim', source: { file: input.plan.file, sha256: sha256Text(input.plan.text), lines: linesOf(input.plan.text).length }, summary: input.plan.summary } : null,
-    commands, same_batch: input.batch ? { kind: 'computed', rule: 'verdict_not_pass', of: input.batch.of, failed: input.batch.failed } : null,
+    commands, same_batch: input.batch ? { kind: 'computed', rule: 'verdict_not_pass', of: input.batch.of, failed: input.batch.failed, ...(input.batch.same_check?.length ? { same_check: input.batch.same_check } : {}) } : null,
+    ...((changes) => (changes.length ? { changes } : {}))(counterChanges(input.sessions)),
     rounds: input.rounds, unknown,
   };
 }
@@ -113,12 +168,13 @@ export function renderFailurePacket(packet: FailurePacket): string {
   const out: string[] = ['## Material of this failure (failure-packet@1, made by the program)',
     'Everything below was taken by the program from the files of this round and checked against them. The runner log and the device sessions of this case are given whole, with their line numbers: there is nothing more in those files to read.',
     '', 'Verdict of the device: ' + packet.verdict.value + '. Failed checks marked in the log: ' + packet.checks.failed + (packet.checks.declared_failed === null ? '' : ' (the log declares ' + packet.checks.declared_failed + ')') + '.'];
-  if (packet.failed_checks.length) out.push('', '### Failed checks', ...packet.failed_checks.map((f) => f.id + '  ' + (f.step === null ? '' : 'step ' + f.step + '  ') + 'kind: ' + f.check + (f.command ? '\n    command: ' + f.command : '') + '\n    marked at line' + (f.lines.length > 1 ? 's ' : ' ') + f.lines.join(', ') + ' of ' + f.excerpt + ': ' + f.marker));
+  if (packet.failed_checks.length) out.push('', '### Failed checks', ...packet.failed_checks.map((f) => f.id + '  ' + (f.step === null ? '' : 'step ' + f.step + '  ') + 'kind: ' + f.check + '\n    ' + (f.command ? 'reads the output of: ' + f.command.replaceAll('\n', '\n      ') : 'which command it reads is not established') + '\n    marked at line' + (f.lines.length > 1 ? 's ' : ' ') + f.lines.join(', ') + ' of ' + f.excerpt + ': ' + f.marker));
+  if (packet.changes?.length) out.push('', '### Numbers that changed between two answers to one command (computed)', ...packet.changes.map((c) => '- ' + c.session + '  ' + c.command + ': ' + c.rows.map((r) => r.name + ' ' + r.from + ' -> ' + r.to).join('; ')));
   if (packet.rejected.length) out.push('', '### Commands the device rejected or refused', ...packet.rejected.map((r) => '- ' + r.source + (r.session ? ' on ' + r.session : '') + ': ' + r.command + (r.reply?.length ? '\n    reply: ' + r.reply.join(' / ') : '')));
   if (packet.excerpts.length) out.push('', '### Device output', ...packet.excerpts.flatMap((e) => ['', e.id + ' (' + e.source.file + ', ' + e.source.lines + ' lines):', numbered(e)]));
   if (packet.plan) out.push('', '### The plan that ran (' + packet.plan.source.file + ')', packet.plan.summary);
   if (packet.commands.length) out.push('', '### Commands (every command the plan sends, from the command tree and manual this run locked)', ...packet.commands.flatMap((c) => ['', c.id + '  ' + c.command, c.text]));
-  if (packet.same_batch) out.push('', '### Same batch', packet.same_batch.failed + ' of the other ' + packet.same_batch.of + ' cases of this batch did not pass either (computed from the verdicts of the batch).');
+  if (packet.same_batch) out.push('', '### Same batch', packet.same_batch.failed + ' of the other ' + packet.same_batch.of + ' cases of this batch did not pass either (computed from the verdicts of the batch).' + (packet.same_batch.same_check?.length ? ' The same expected text is missing from the same command in: ' + packet.same_batch.same_check.join(', ') + '. A cause they share is worth more than one of this case alone.' : ''));
   if (packet.rounds.length) out.push('', '### Earlier rounds of this case', ...packet.rounds.map((r) => '- round ' + r.round + ': ' + r.verdict + (r.analysis ? '; analysis then (a model\'s judgment, unconfirmed): ' + r.analysis.judged + ' / ' + r.analysis.remedy : '')));
   if (packet.unknown.length) out.push('', '### Not established', ...packet.unknown.map((u) => '- ' + u));
   return out.join('\n');
@@ -145,7 +201,7 @@ export function evidenceOf(packet: unknown, ref: unknown, noteChars?: number): {
   if (!e) return { problem: '/evidence names ' + JSON.stringify(r?.file ?? r?.excerpt ?? null) + ', which is not a device output of this case in this round', next: 'name one of: ' + names };
   const from = r?.from_line, to = r?.to_line, int = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n);
   if (!int(from) || !int(to) || from < e.from_line || to > e.to_line || to < from) return { problem: '/evidence lines ' + String(from) + '-' + String(to) + ' are not inside ' + e.id, next: 'give from_line and to_line within ' + e.from_line + '-' + e.to_line };
-  const pieces = linesOf(e.text).slice(from - e.from_line, to - e.from_line + 1).join('\n').split(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+/).filter((piece) => /\S/.test(piece));
+  const pieces = linesAsWritten(e.text, from - e.from_line + 1, to - e.from_line + 1).split(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+/).filter((piece) => /\S/.test(piece));
   if (!pieces.length) return { problem: '/evidence lines ' + from + '-' + to + ' of ' + e.id + ' hold nothing but control codes', next: 'name lines that carry the text of the failure' };
   let text = pieces.reduce((longest, piece) => (piece.length > longest.length ? piece : longest)).replace(/^\n+|\n+$/g, '');
   if (noteChars !== undefined && text.length > noteChars) { const cut = text.lastIndexOf('\n', noteChars); text = cut > 0 ? text.slice(0, cut) : text.slice(0, noteChars); }

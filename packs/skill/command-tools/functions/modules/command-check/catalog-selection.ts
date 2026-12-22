@@ -21,7 +21,7 @@ const compareSectionPath = (a: readonly string[], b: readonly string[]): number 
   }
   return a.length - b.length;
 };
-function extractSectionPaths(datas: readonly unknown[]): string[][] {
+export function extractSectionPaths(datas: readonly unknown[]): string[][] {
   const unique = new Map<string, string[]>();
   for (const data of datas) {
     if (!isRecord(data)) continue;

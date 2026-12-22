@@ -24,7 +24,7 @@ import { isRecord, markers, readObjectByRef, type Outcome, opened } from './text
 import { parseRuntimeContract, runtimeMethod, type RuntimeContract } from './runtime-contract.ts';
 import { parseProfile, allowedCall, type RuntimeProfile } from './profile.ts';
 import { parseManifest, addressKey, type ManifestBed } from './manifest.ts';
-import { hostReaches, inBlindSegment, interfacesOf, readAddress, triggerTypesOf, type LeaseRow } from './bed.ts';
+import { hostReaches, inBlindSegment, interfacesOf, namesBedNetwork, readAddress, triggerTypesOf, type LeaseRow } from './bed.ts';
 import { readSlots, type PlanSlots } from './slots.ts';
 import { bindArguments, hasBalancedCommandText, hasSingleLineValue, hostProgramLine } from './binding.ts';
 import { readonlyLinuxProblem } from './readonly-linux.ts';
@@ -236,6 +236,8 @@ export function checkAddresses(input: unknown): Outcome[] {
     const value=String(use.value),key=addressKey(value);
     const declared=key!==null&&(slots.replacements.some(r=>addressKey(r.case)===key&&addressKey(r.case)!==addressKey(r.bed))||(slots.recomposition?.rebindings??[]).some(r=>addressKey(r.from)===key&&addressKey(r.from)!==addressKey(r.to)));
     if(declared)out.push(refute(s,'replacement_missing','声明地址位置仍保留替换前的值',use.pointer));
+    // The destination of a route is a network: written with its mask it is on the environment when it shares addresses with a segment of it.
+    if(namesBedNetwork(bed,value,use.mask))continue;
     const off=readAddress(bed,s.leases,s.now,value).kind==='off_bed',blind=!off&&inBlindSegment(bed,value,triggerTypes);
     if(!off&&!blind)continue;
     // As the reference implementation does: an address the author wrote is kept and disclosed; only one the plan made up is refused.
