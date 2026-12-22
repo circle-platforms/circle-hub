@@ -334,8 +334,8 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "1faffca6f4d84b2f4cdb0711c95875971dad6ada5541cdb83ec609962f38cec1",
-      "size": 90681
+      "sha256": "8902baa504cf7ac0f7e9a130ae3f3b6cd2de205b5b6f34aa79e8098b76a60124",
+      "size": 90946
     },
     {
       "path": "functions/device-history.ts",

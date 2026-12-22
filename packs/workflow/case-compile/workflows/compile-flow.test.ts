@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { labelOf } from '../functions/generated/vocabulary.ts';
-import { MAX_ROUNDS, MAX_VOLUMES } from '../functions/delivery.ts';
+import { MAX_ROUNDS } from '../functions/delivery.ts';
 import { SYSEXITS } from '../functions/sysexits.ts';
 import { plumbGatePayloadError } from '../functions/plumb-cli.ts';
 import { lookupFixture, writeLookupDownload } from '../testing/lookup-fixture.ts';
@@ -214,7 +214,7 @@ test('max device rounds, delivery volume exclusion, and single-case --autoid for
   // The delivery volumes follow the rounds: one case never passes, the next fails the first volume (run 4), the next the second (run 5), and the third volume delivers the last.
   const failsAt: Record<string, (run: number) => boolean> = { [autoidOf(0)]: (run) => run <= MAX_ROUNDS, [autoidOf(1)]: (run) => run === MAX_ROUNDS + 1, [autoidOf(2)]: (run) => run === MAX_ROUNDS + 2 };
   const volumes = await makeWorld({ cases: 4, verdict: (run, autoid) => (failsAt[autoid]?.(run) ? 'fail' : 'pass'), assemble: () => assembled(4, 1) }), rVolumes = await volumes.run(startArgs());
-  assert.deepEqual([volumes.deviceRuns.n, rVolumes.status, [1, 2, 3, 4].map((n) => existsSync(join(`deliver-${n}`, 'open-compile.json')))], [MAX_ROUNDS + MAX_VOLUMES, 'done', [true, true, true, false]]);
+  assert.deepEqual([volumes.deviceRuns.n, rVolumes.status, [1, 2, 3, 4].map((n) => existsSync(join(`deliver-${n}`, 'open-compile.json')))], [MAX_ROUNDS + 3, 'done', [true, true, true, false]]);
   const autoWorld = await makeWorld({}), rAuto = await autoWorld.run(startArgs({ autoid: autoidOf(3) }));
   assertMatchesWorkflowCommands(autoWorld.commands);
   assert.deepEqual([rAuto.status, word(autoWorld.commands.find((c) => toolOf(c) === 'open-compile.ts')!, '--autoid'), readJson('open-compile.json').autoid], ['done', autoidOf(3), autoidOf(3)]);

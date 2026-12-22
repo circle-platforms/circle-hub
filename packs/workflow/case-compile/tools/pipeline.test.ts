@@ -19,6 +19,7 @@ import { authoringBrief, policyOf, type BriefKnowledge, type BriefNode } from '.
 import { writeBriefCommands } from './authoring-brief.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { collect, initState, main, next, onlyMissingSession, pruneStrayPlanFiles, recordNote, recordStatus, renew, reopen, resume, resumeJudge, rework, setAside, siblingReference, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
+import { MAX_VOLUMES } from '../functions/delivery.ts';
 
 // Owner, 2026-12-21: Circle runs agent retries. The former pack-controlled reassignment, attempt-budget,
 // automatic stopped-case retry and repeated judge-tool tests were removed. The compile stories exercise the failure paths.
@@ -1027,12 +1028,14 @@ test('a delivery volume in which a case fails is opened again without it until M
   const third = await rework(state, { ...OPENED, plan_run: 'run_01planplanplanplanplan02' }, 'returns-3', undefined, gates(t.run));
   assert.match(third.message, /^第 3 次交付用的测试执行：1 条不放进自动化用例 Excel（03），1 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan03（deliver-3[\\/]open-compile\.json）/);
   assert.equal(state.volume?.n, 3);
+  // the last volume there is
+  state.volume = { n: MAX_VOLUMES };
   await returned('returns-4', [{ item: a, verdict: 'fail' }]);
   const calls = t.calls.length;
   const over = await rework(state, { ...OPENED, plan_run: 'run_01planplanplanplanplan03' }, 'returns-4', undefined, gates(t.run));
-  assert.match(over.message, /^第 3 次交付用的测试执行仍有 1 条没有通过（00），测试执行到此为止：没有整份检查正确的交付用自动化用例 Excel$/);
+  assert.match(over.message, new RegExp(`^第 ${MAX_VOLUMES} 次交付用的测试执行仍有 1 条没有通过（00），测试执行到此为止：没有整份检查正确的交付用自动化用例 Excel$`));
   assert.deepEqual([state.volume?.result, t.calls.length, existsSync('deliver-4')], ['failed', calls, false]);
-  await assert.rejects(rework(state, { ...OPENED, plan_run: 'run_01planplanplanplanplan03' }, 'returns-4', undefined, gates(t.run)), /交付用的自动化用例 Excel 3 次测试执行都没有整份正确，测试执行到此为止/);
+  await assert.rejects(rework(state, { ...OPENED, plan_run: 'run_01planplanplanplanplan03' }, 'returns-4', undefined, gates(t.run)), new RegExp(`交付用的自动化用例 Excel ${MAX_VOLUMES} 次测试执行都没有整份正确，测试执行到此为止`));
   // a state saved under the earlier cap of two, read by this one, says how many ran and not what the cap is now
   const saved = structuredClone(state); saved.volume = { n: 2, result: 'failed' };
   await assert.rejects(rework(saved, { ...OPENED, plan_run: 'run_01planplanplanplanplan03' }, 'returns-4', undefined, gates(t.run)), /交付用的自动化用例 Excel 2 次测试执行都没有整份正确/);
