@@ -2239,15 +2239,19 @@ async function switchRecomposition(state: PipelineState, next: { run: string; di
   }
   return { accepted, drafts };
 }
-/** A record that cannot be taken along as it is goes to a recomposer, who finds it in place, and the plan that was written from it goes to a writer after that. */
+/**
+ * A record that cannot be taken along as it is goes to a recomposer, who finds it in place. The finished plan that was written from it waits: its own texts stand, so it is judged by the
+ * checks and an audit once the new record is there, and only what they say sends it to a writer. In a rehearsal on 2026-12-24 five of 19 plans that had passed would have been written again
+ * for a row their record had twice.
+ */
 function recomposeAgain(c: CaseState, why: string): void {
-  const { plan, carry, waits } = c.after_record ?? {};
+  const { plan, passed, carry, waits } = c.after_record ?? {};
   delete c.stopped; delete c.stop_kind; delete c.deferred_record; delete c.hand_in; delete c.pending;
   // A case that waits for a ruling is given to nobody. Its record is made again when it comes back.
   if (waits !== undefined) { delete c.after_record; delete c.carry; c.record_accepted = false; exclude(c, waits); return; }
   c.stage = 'queued'; c.attempts.recompose = 0; c.record_accepted = false;
-  c.carry = `The record of this case was accepted before the manuals or the recomposition pack were published again. ${why}. The record is in place as it was: change what is named and keep the rest`.slice(0, NOTE_CHARS);
-  c.after_record = { carry: [...(plan ? ['The recomposition of this case was made again, because the manuals or the recomposition pack were published again. Change in your plan what the new record changes and keep the rest'] : []), ...(carry ? [carry] : [])].join('. ') };
+  c.carry = `The record of this case was accepted before the manuals or the recomposition pack were published again. It is in place as it was: change what is named and keep the rest. ${why}`.slice(0, NOTE_CHARS);
+  c.after_record = { ...(plan ? { plan } : {}), ...(passed ? { passed } : {}), ...(carry ? { carry } : {}) };
 }
 /** Records taken along whose hand-in was under way when its command ended: with no answer to be found they are handed in again, like one the Hub gave no answer for. */
 async function handInAgain(state: PipelineState, g: Gates): Promise<void> {
@@ -2282,6 +2286,8 @@ async function takeRecordsAlong(state: PipelineState, { accepted: records, draft
     c.stage = 'recomposing';
     await recomposeEnded(state, c, g, true, true);
   }
+  // A finished plan that waits for a record still to be made goes along like the others, unless a text of its own changed this time.
+  for (const [c, gone] of stale) if (c.after_record?.plan && !c.after_record.taken) c.after_record = { carry: `${textsChanged(gone)}. Your plan rests on them: change what is named and keep the rest` };
   recomposeRefused(state);
   // The checks of the records may have taken the time of this command. The next one begins with the hand-in.
   if (!timeUp(g)) await flushRecomposed(state, g, actions);

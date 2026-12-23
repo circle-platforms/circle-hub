@@ -239,8 +239,8 @@
     },
     {
       "path": "functions/carry-knowledge.ts",
-      "sha256": "5c37a4acd2db077fb75d61d3bd9b301d04f6767aa9e72cef8d3ae6958c621aa0",
-      "size": 5448
+      "sha256": "7032f5aa02f034a49620ca2f8852acdd84e85cdff943ece89dab212fca3924e7",
+      "size": 6151
     },
     {
       "path": "functions/carry-plans.ts",
@@ -1489,8 +1489,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "d4357b381ee932ee8e710fdeeef2ee95f41e582327ccca1bddbbc88615b8a550",
-      "size": 268443
+      "sha256": "23cefef4a4be2764fd2dfb97518b654c245da0e8762edec2de1efb2ae06720ff",
+      "size": 268874
     },
     {
       "path": "tools/plan-fields.md",
