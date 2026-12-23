@@ -147,7 +147,7 @@ test('S12 第一次审计被客户端拒绝，正在运行的写手保留结果�
   for (const c of state(run).cases) {
     assert.equal(c.attempts.write, 1);
     assert.ok(existsSync(join(run.folder, 'cases', c.k, 'plan', c.plan.index + '.json')));
-    assert.ok(c.excluded.includes(missingAgentType), JSON.stringify(c));
+    assert.ok(c.stopped.includes(missingAgentType), JSON.stringify(c));
   }
   assert.deepEqual(run.submissions, []);
   assert.deepEqual(run.result.totals, { cases: 3, accepted: 0, failed: 0, unsettled: 0, unrun: 3 });

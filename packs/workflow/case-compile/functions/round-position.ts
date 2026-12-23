@@ -7,6 +7,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, ranJob, unjudged } from './delivery.ts';
 import { HOST_READS_DIRECTORY, readFileName, READS_DIRECTORY } from './device-read-lines.ts';
+import type { StopKind } from './stop-words.ts';
 import { HISTORY_DIRECTORY } from './device-history.ts';
 import { CHECKPOINT_FILE } from './booking.ts';
 import { inBatches } from './batch-runs.ts';
@@ -36,7 +37,7 @@ export const SET_ASIDE_PREFIX = 'previous-compile-';
 export const JEV_KEY_STOP = 'Jev 没有接受密钥，计划没有改：';
 export const JEV_KEY_LOCAL_STOP = 'Jev 密钥没有通过本地检查，没有发出任何请求，计划没有改：';
 export const PLUMB_REFUSED_STOP = 'Plumb 没有接受这次调用，计划没有改：';
-export function judgeRefusedStop(c: { stop_kind?: 'judge_refused'; stopped?: string }): boolean {
+export function judgeRefusedStop(c: { stop_kind?: StopKind; stopped?: string }): boolean {
   if (c.stop_kind !== undefined) return c.stop_kind === 'judge_refused';
   return [JEV_KEY_STOP, JEV_KEY_LOCAL_STOP, PLUMB_REFUSED_STOP].some(head => c.stopped?.startsWith(head));
 }
@@ -44,7 +45,7 @@ export function judgeRefusedStop(c: { stop_kind?: 'judge_refused'; stopped?: str
 /** What this module reads of a pipeline state; the types of tools/pipeline.ts satisfy it. */
 export interface CaseView {
   k: string; autoid: string; title: string; plan: { index: string; item: string }; stage: string;
-  stopped?: string; stop_kind?: 'judge_refused'; judge_gate?: { stage: string; plan_run: string; plan_sha256: string; code?: string }; excluded?: string; run_index?: string; device_rounds?: number; review?: string[];
+  stopped?: string; stop_kind?: StopKind; judge_gate?: { stage: string; plan_run: string; plan_sha256: string; code?: string }; excluded?: string; run_index?: string; device_rounds?: number; review?: string[];
   /** The case is not in the run the compile is at: it passed in the run with these returns. `whole`: its workbook passed as a whole there, and is what is delivered. */
   passed_in?: string; whole?: true;
   prior?: Array<{ plans: string; returns: string; notes?: string }>;

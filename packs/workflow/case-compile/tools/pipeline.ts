@@ -49,6 +49,7 @@ import { confirmedUnsupported, markedUnsupported } from '../functions/unsupporte
 import { recordedSessionSyntaxRejected } from '../functions/session-rejections.ts';
 import { extractScopeUserRulings } from '../functions/scope.ts';
 import { AttributionCallError, CLOSING, culprits, deviceOutputs, failed as failedRow, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, type CaseNote } from '../functions/delivery.ts';
+import { stopWords, type StopKind } from '../functions/stop-words.ts';
 import { COMPILE_DIRECTORIES, JEV_KEY_LOCAL_STOP, JEV_KEY_STOP, judgedPlanRun, latestReturns, PLUMB_REFUSED_STOP, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, SET_ASIDE_PREFIX } from '../functions/round-position.ts';
 import { SCOPES, FINAL_DELIVERY, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
 import { GENERATOR } from '../functions/generate.ts';
@@ -60,7 +61,7 @@ export interface CaseState {
   k: string; autoid: string; title: string;
   recompose: { index: string; item: string }; plan: { index: string; item: string };
   stage: Stage; attempts: { recompose: number; write: number };
-  stopped?: string; stop_kind?: 'judge_refused'; review?: string[];
+  stopped?: string; stop_kind?: StopKind; review?: string[];
   device_passed?: boolean;
   /** The batch the case is in, for a compile of more than one batch: from the second batch on its recomposition goes to the batch's own runs (functions/batch-runs.ts). */
   batch?: number;
@@ -572,7 +573,8 @@ const noteFor = (c: CaseState, note?: string) => {
   return [decision, failed].filter(Boolean).join('; ').slice(0, 2 * NOTE_CHARS) || undefined;
 };
 const runIndex = (c: CaseState) => c.run_index ?? c.plan.index;
-function stop(c: CaseState, reason: string, kind?: CaseState['stop_kind']) {
+/** reason: what was said, whole and in the words of whoever said it. kind: what the people who read the delivery are told of it (stop-words.ts). */
+function stop(c: CaseState, reason: string, kind?: StopKind) {
   c.stage = 'stopped'; c.stopped = reason.slice(0, NOTE_CHARS); delete c.pending;
   if (kind === undefined) delete c.stop_kind; else c.stop_kind = kind;
 }
@@ -878,11 +880,11 @@ async function promoteAccepted(state: PipelineState, g: Gates, sending?: Readonl
         try { problem = await verifyRecoveredBinding(state, c, answer, g); }
         catch (error) { problem = error instanceof Error ? error.message : String(error); }
         if (problem !== null) {
-          stopRecomposition(c, `Hub 曾受理这条用例的重组记录，当前晚绑定未核实：${problem}`);
+          stopRecomposition(c, `Hub 曾受理这条用例的重组记录，当前晚绑定未核实：${problem}`, undefined, 'record_unanswered');
           break;
         }
       }
-      if (!(await acceptRecomposition(state, c))) stopRecomposition(c, 'Hub 已返回受理，但本次送交记录的原稿无法核实');
+      if (!(await acceptRecomposition(state, c))) stopRecomposition(c, 'Hub 已返回受理，但本次送交记录的原稿无法核实', undefined, 'record_unanswered');
       break;
     }
   }
@@ -909,9 +911,9 @@ export function onlyMissingSession(result: ToolRun): boolean {
       p.document === 'profile' && p.pointer === '/execution_contexts' && p.verdict === 'inconc' && p.code === 'missing_input');
 }
 
-function stopRecomposition(c: CaseState, reason: string, forModel = reason): null {
+function stopRecomposition(c: CaseState, reason: string, forModel = reason, kind: StopKind = 'record_refused'): null {
   c.record_accepted = false;
-  stop(c, reason);
+  stop(c, reason, kind);
   c.carry = forModel.slice(0, NOTE_CHARS);
   return null;
 }
@@ -922,7 +924,7 @@ async function submitRecomposed(state: PipelineState, cases: ReadonlyMap<CaseSta
   // are the same record. The case waits with it for the next command. A record made just now stops its case, as its receipt is not known.
   const uncertainties = new Map(Array.from(cases.keys(), c => [c, c.deferred_record?.local ?? local] as const));
   const noAnswer = (c: CaseState, reason: string): void => {
-    if (!c.after_record?.taken) { stopRecomposition(c, reason); return; }
+    if (!c.after_record?.taken) { stopRecomposition(c, reason, undefined, 'record_unanswered'); return; }
     const uncertain = uncertainties.get(c);
     c.stage = 'recomposing'; c.record_accepted = false; c.after_record.unanswered = reason.slice(0, NOTE_CHARS);
     c.deferred_record = { sha256: digestOf(cases.get(c)!), ...(uncertain ? { local: uncertain } : {}) };
@@ -940,7 +942,7 @@ async function submitRecomposed(state: PipelineState, cases: ReadonlyMap<CaseSta
   // can establish a result, but a crash or service outage must not cause another hand-in of the same record.
   for (const c of cases.keys()) {
     delete c.deferred_record;
-    stopRecomposition(c, 'Hub 尚未确认收到这一条的重组记录');
+    stopRecomposition(c, 'Hub 尚未确认收到这一条的重组记录', undefined, 'record_unanswered');
   }
   let sent: ToolRun;
   try { sent = await submitCases(state, cases, g); } catch (error) {
@@ -964,7 +966,7 @@ async function submitRecomposed(state: PipelineState, cases: ReadonlyMap<CaseSta
       if (bound) stopRecomposition(c, reason, forWriter); else noAnswer(c, reason);
       continue;
     }
-    if (!(await acceptRecomposition(state, c))) stopRecomposition(c, 'Hub 已返回受理，但本次送交记录的原稿无法核实');
+    if (!(await acceptRecomposition(state, c))) stopRecomposition(c, 'Hub 已返回受理，但本次送交记录的原稿无法核实', undefined, 'record_unanswered');
   }
 }
 
@@ -974,7 +976,7 @@ async function submitRecomposed(state: PipelineState, cases: ReadonlyMap<CaseSta
  */
 async function recomposeEnded(state: PipelineState, c: CaseState, g: Gates, finished: boolean, defer = false): Promise<Action | null> {
   const record = join(state.records_dir, `${c.recompose.index}.json`);
-  if (!existsSync(record)) return finished ? stopRecomposition(c, `没有写出 ${record}`, `Did not write ${record}`) : null;
+  if (!existsSync(record)) return finished ? stopRecomposition(c, `没有写出 ${record}`, `Did not write ${record}`, 'record_missing') : null;
   const file = deferredFile(state, c);
   let snapshot: Buffer;
   try { snapshot = await readSubmittedFileBytes(record, 'file'); }
@@ -989,7 +991,7 @@ async function recomposeEnded(state: PipelineState, c: CaseState, g: Gates, fini
   if (!checkedBytes?.equals(snapshot)) return stopRecomposition(c, `${file} 不再是重组自检时的那份文件`);
   if (!recordAccepted(c)) {
     const detail = await incompatibleScope(state, c, file);
-    if (detail) return stopRecomposition(c, formatUnmatchedClaim(detail));
+    if (detail) return stopRecomposition(c, formatUnmatchedClaim(detail), undefined, 'no_session');
   }
   // A file valid for another case of the run must not stand in for this case's record, or it displaces that case's own record in the hand-in.
   let item: unknown;
@@ -1008,7 +1010,7 @@ async function flushRecomposed(state: PipelineState, g: Gates, actions: Action[]
     if (c.stage !== 'recomposing' || !c.deferred_record) continue;
     // Earlier versions kept both fields after a failed hand-in. The frozen record stays available,
     // but pending is evidence that the call already happened.
-    if (c.pending) { delete c.deferred_record; stopRecomposition(c, c.pending); continue; }
+    if (c.pending) { delete c.deferred_record; stopRecomposition(c, c.pending, undefined, 'record_unanswered'); continue; }
     const file = deferredFile(state, c), bytes = await readSubmittedFileBytes(file, 'file').catch(() => null);
     if (bytes && digestOf(bytes) === c.deferred_record.sha256) {
       if (!batches.has(handInBatch(c))) batches.set(handInBatch(c), new Map());
@@ -1032,7 +1034,7 @@ async function toWriter(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'
     c.stage = 'accepted';
     if (!g.hub || !g.token) return null;
     const refreshed = await refreshCase(state, c, g);
-    if (refreshed.code !== 0 || !existsSync(join(state.plan_dir, 'briefs', `${runIndex(c)}.md`))) { stop(c, `重组已被 Hub 受理，但脚本编写运行刷新不到这一条：${words(refreshed) || '没有写出编写简报'}`); return null; }
+    if (refreshed.code !== 0 || !existsSync(join(state.plan_dir, 'briefs', `${runIndex(c)}.md`))) { stop(c, `重组已被 Hub 受理，但脚本编写运行刷新不到这一条：${words(refreshed) || '没有写出编写简报'}`, 'task_not_made'); return null; }
   }
   return dispatchWrite(state, c, g);
 }
@@ -1081,22 +1083,22 @@ function writeAgain(c: CaseState, reason: string, forWriter: string): boolean {
 async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished: boolean, passed = false, carried = false): Promise<Action | null> {
   const plans = join('cases', c.k, 'plan'), plan = join(plans, `${c.plan.index}.json`), audits = join('cases', c.k, 'audit');
   // A rejected artifact is kept with the actual reason.
-  const rejected = (reason: string, forWriter = reason): null => {
+  const rejected = (reason: string, forWriter = reason, kind: StopKind = 'plan_refused'): null => {
     if (!carried && writeAgain(c, reason, forWriter)) return null;
     delete c.judge_gate;
-    stop(c, reason);
+    stop(c, reason, kind);
     c.carry = forWriter.slice(0, NOTE_CHARS);
     return null;
   };
   let bytes: Buffer | null;
   try { bytes = await writerBytes(writerFile(c)); }
-  catch (error) { delete c.judge_gate; stop(c, error instanceof Error ? error.message : String(error)); c.carry = c.stopped!; return null; }
-  if (!bytes) return finished ? rejected(`没有写出 ${plan}`, `Did not write ${plan}`) : null;
+  catch (error) { delete c.judge_gate; stop(c, error instanceof Error ? error.message : String(error), 'plan_missing'); c.carry = c.stopped!; return null; }
+  if (!bytes) return finished ? rejected(`没有写出 ${plan}`, `Did not write ${plan}`, 'plan_missing') : null;
   // Remove stray sibling *.json scratch files before directory-scanning gates (cmd-verify-plumb.ts --plans).
   await pruneStrayPlanFiles(plans, `${c.plan.index}.json`);
   const checked = await g.run('case-compile', 'check-plan.ts', ['--file', plan, '--run', state.plan_dir]);
   if (onlyMissingSession(checked) && await incompatibleScope(state, c)) {
-    stop(c, `重组记录要求的分区和身份没有对应的受管会话，保留本次计划。\n${words(checked)}`);
+    stop(c, `重组记录要求的分区和身份没有对应的受管会话，保留本次计划。\n${words(checked)}`, 'no_session');
     return null;
   }
   if (checked.code !== 0 && !(passed && onlyProved(checked))) return rejected(`计划自检没有通过：${words(checked)}`, `Local plan check failed: ${words(checked)}`);
@@ -1104,30 +1106,30 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   // the writer's reason and is left out of the next plan run; the other cases go on.
   const declared = await readJson(plan).catch(() => null);
   if (isPlanIr(declared)) { await mkdir(dirname(draftFile(c)), { recursive: true }); await copyFile(plan, draftFile(c)); }
-  if (isRecord(declared) && declared.handling === 'skipped') { stop(c, `编写模型声明跳过：${String(declared.reason ?? '')}`); return null; }
+  if (isRecord(declared) && declared.handling === 'skipped') { stop(c, `编写模型声明跳过：${String(declared.reason ?? '')}`, 'writer_skipped'); return null; }
   // Decision 218: a failure the kept analysis attributes to the device is confirmed on the device, so the command it refused may be sent again;
   // any other cause leaves the refused command for the writer to change.
   if (c.prior_rejections?.length && c.prior?.at(-1)?.attribution !== 'target_side') {
     const rawPlan = await readJson(plan).catch(() => null);
     const lowered = rawPlan && isPlanIr(rawPlan) ? await resolvePlanWithRunDir(rawPlan, state.plan_dir).catch(() => null) : null;
     const hit = findRepeatedDeviceRejection(lowered && lowered.ok ? lowered.value : rawPlan, await rejectionsWithCalls(c));
-    if (hit) { const levels = await treeLevels(state.plan_dir, hit.normalized_command); return rejected(repeatedRejectionReason(hit, levels), repeatedRejectionNote(hit, levels)); }
+    if (hit) { const levels = await treeLevels(state.plan_dir, hit.normalized_command); return rejected(repeatedRejectionReason(hit, levels), repeatedRejectionNote(hit, levels), 'command_repeated'); }
   }
   return checkJudgment(state, c, g, 'commands', digestOf(bytes), carried);
 }
 
 async function checkJudgment(state: PipelineState, c: CaseState, g: Gates, from: JudgeStage, planSha: string, carried = false): Promise<Action | null> {
   const plans = join('cases', c.k, 'plan'), audits = join('cases', c.k, 'audit');
-  const rejected = (reason: string, forWriter = reason): null => {
+  const rejected = (reason: string, forWriter = reason, kind: StopKind = 'audit_unfinished'): null => {
     delete c.judge_gate;
-    stop(c, reason);
+    stop(c, reason, kind);
     c.carry = forWriter.slice(0, NOTE_CHARS);
     return null;
   };
   /** The commands of the plan do not hold against the command tree: that is for a writer to change. A gate that could not do its work is not. */
   const refused = (run: ToolRun): null => {
     const reason = `命令验证没有通过：${gateText(run)}`, forWriter = `Command verification failed: ${gateText(run)}`;
-    return !carried && writeAgain(c, reason, forWriter) ? null : rejected(reason, forWriter);
+    return !carried && writeAgain(c, reason, forWriter) ? null : rejected(reason, forWriter, 'plan_refused');
   };
   if (state.judge === 'model') {
     const treeOnly = await g.run('case-compile', 'cmd-verify-plumb.ts', ['--plans', plans, '--run', state.plan_dir, '--tree-only']);
@@ -1169,7 +1171,7 @@ async function checkJudgment(state: PipelineState, c: CaseState, g: Gates, from:
     if (audited.code !== 0) {
       if ((await pendingBriefs(audits)).length && (c.audits ?? 0) === 0) return auditDue(c);
       if (invalidGateParams(audited)) return rejected(`场景保真审计做不了：${gateText(audited)}`, `Scenario fidelity audit failed: ${gateText(audited)}`);
-      stop(c, `场景保真审计没有做完（Jev）：${gateText(audited)}`); return null;
+      stop(c, `场景保真审计没有做完（Jev）：${gateText(audited)}`, 'audit_unfinished'); return null;
     }
     return auditApplied(state, c, g, false);
   }
@@ -1192,7 +1194,7 @@ async function checkJudgment(state: PipelineState, c: CaseState, g: Gates, from:
   if (audited.code !== 0) {
     if ((await pendingBriefs(audits)).length && (c.audits ?? 0) === 0) return auditDue(c);
     if (invalidGateParams(audited)) return rejected(`场景保真审计做不了：${gateText(audited)}`, `Scenario fidelity audit failed: ${gateText(audited)}`);
-    stop(c, `场景保真审计没有做完（Plumb）：${gateText(audited)}`); return null;
+    stop(c, `场景保真审计没有做完（Plumb）：${gateText(audited)}`, 'audit_unfinished'); return null;
   }
   return auditApplied(state, c, g, false);
 }
@@ -1260,13 +1262,13 @@ export function auditRefusalForModel(applied: ToolRun): string {
 async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'> & Partial<Gates>, afterAudit: boolean): Promise<Action | null> {
   const plans = join('cases', c.k, 'plan'), plan = join(plans, `${c.plan.index}.json`), audits = join('cases', c.k, 'audit');
   const rejected = (reason: string, forWriter = reason): null => {
-    stop(c, reason);
+    stop(c, reason, 'audit_refused');
     c.carry = forWriter.slice(0, NOTE_CHARS);
     return null;
   };
   if ((await pendingBriefs(audits)).length) {
     if (!afterAudit) return auditDue(c);
-    stop(c, '场景保真审计没有做完：保真盲审没有交回有效判断');
+    stop(c, '场景保真审计没有做完：保真盲审没有交回有效判断', 'audit_unfinished');
     return null;
   }
   const applied = await g.run('case-compile', 'fidelity-apply.ts', ['--run', state.plan_dir, '--plans', plans, '--briefs', audits]);
@@ -1328,7 +1330,7 @@ async function fill(state: PipelineState, g: Pick<Gates, 'run'> & Partial<Gates>
     if (running() >= state.width) break;
     if (c.stage !== 'queued') continue;
     try { actions.push(await dispatchRecompose(state, c, g)); }
-    catch (error) { stop(c, `重组任务没有生成：${error instanceof Error ? error.message : String(error)}`); }
+    catch (error) { stop(c, `重组任务没有生成：${error instanceof Error ? error.message : String(error)}`, 'task_not_made'); }
   }
   for (const c of state.cases) {
     if (running() >= state.width) break;
@@ -1343,14 +1345,14 @@ async function fill(state: PipelineState, g: Pick<Gates, 'run'> & Partial<Gates>
     if (running() >= state.width) break;
     if (!auditWaits(c)) continue;
     try { actions.push(await dispatchAudit(c, g)); }
-    catch (error) { stop(c, `场景保真审计没有做完：${error instanceof Error ? error.message : String(error)}`); }
+    catch (error) { stop(c, `场景保真审计没有做完：${error instanceof Error ? error.message : String(error)}`, 'audit_unfinished'); }
   }
 }
 
 /** A subagent is at work on the case, or its result is being judged. A record that is checked and waits for its hand-in, or a plan that waits for its audit, holds no place. */
 const handInWaits = (c: CaseState): boolean => c.stage === 'recomposing' && c.deferred_record !== undefined;
 const atWork = (c: CaseState): boolean => RUNNING.includes(c.stage) && !auditWaits(c) && !handInWaits(c);
-const taskNotMade = (c: CaseState, error: unknown): void => stop(c, `编写任务没有生成：${error instanceof Error ? error.message : String(error)}`);
+const taskNotMade = (c: CaseState, error: unknown): void => stop(c, `编写任务没有生成：${error instanceof Error ? error.message : String(error)}`, 'task_not_made');
 
 export function summary(state: PipelineState, actions: Action[]): Step {
   const running = state.cases.filter(atWork).map((c) => label(c.stage === 'recomposing' ? 'recompose' : c.stage === 'writing' ? 'write' : 'audit', c.k));
@@ -1401,14 +1403,14 @@ function advanceGate(state: PipelineState, c: CaseState, g: Gates, finished: boo
 async function writerLeft(c: CaseState, notReturned?: string): Promise<'plan' | 'nothing'> {
   const bytes = await writerBytes(writerFile(c)).catch(() => null);
   const asFound = c.draft_sha256 === undefined ? undefined : (bytes ? digestOf(bytes) : '') === c.draft_sha256;
-  const nothing = (reason: string, forWriter: string): 'nothing' => { if (!writeAgain(c, reason, forWriter)) stop(c, reason); return 'nothing'; };
+  const nothing = (reason: string, forWriter: string): 'nothing' => { if (!writeAgain(c, reason, forWriter)) stop(c, reason, 'plan_missing'); return 'nothing'; };
   if (notReturned !== undefined) {
     if (asFound !== false) return nothing(notReturned, 'Its call ended without a hand-back, and it had written no new plan.');
     noteOnce(c, `第 ${c.attempts.write} 版计划的编写没有交回（${notReturned}），计划是它停下前写好的，按同样的检查和审核判断`);
     return 'plan';
   }
   // The draft an audit sent back is not audited again as it is: another auditor's opinion of the same plan is no repair of it.
-  if (bytes && asFound && c.audit_rewrite === (c.prior?.length ?? 0)) { stop(c, '独立审核退回后，编写模型没有改动计划，不再重复审核；退回原因见复核记录'); return 'nothing'; }
+  if (bytes && asFound && c.audit_rewrite === (c.prior?.length ?? 0)) { stop(c, '独立审核退回后，编写模型没有改动计划，不再重复审核；退回原因见复核记录', 'audit_refused'); return 'nothing'; }
   const last = c.prior?.at(-1);
   if (!bytes || digestOf(bytes) !== c.ran_sha256 || !last || last.attribution === 'target_side' || last.attribution === 'transient' || last.misread) return 'plan';
   return nothing(`编写模型没有写出新的计划，计划文件和上一轮测试执行用的相同，没有再次上机`, 'It left the plan of the last round, which did not pass on the device, unchanged.');
@@ -1485,8 +1487,9 @@ export function stopCase(state: PipelineState, which: string, reason: string): S
     c.action?.label === labelOf(c) && c.action.subagent_type === (c.stage === 'recomposing' ? RECOMPOSER : c.stage === 'writing' ? WRITER : AUDITOR);
   if (!c || (c.stage !== 'ready' && !running)) throw new CallFailure('invalid_parameters', `--case 收到 ${which}，${c ? '当前状态 ' + c.stage : '不是本次编译的条目'}`, '只允许实际已派出子代理或合并被拒的就绪条目编号');
   if (!reason.trim()) throw new CallFailure('invalid_parameters', '--reason 收到空值', '写出本次实际失败事实');
+  const kind: StopKind = c.stage === 'recomposing' ? 'record_missing' : c.stage === 'writing' ? 'plan_missing' : c.stage === 'auditing' ? 'audit_unfinished' : 'hub_refused';
   if (c.stage === 'recomposing') c.record_accepted = false;
-  stop(c, reason.trim());
+  stop(c, reason.trim(), kind);
   return summary(state, []);
 }
 
@@ -1972,7 +1975,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   await backToWriters(rewrite, { ran, plans: priorPlans, notesDir, noticed, misread, said: (c) => said(c, `Device test execution round ${c.device_rounds} did not pass (verdict: ${String(rows.get(c.autoid)!.verdict)})`) });
   const actions: Action[] = [];
   const { carried } = await takeCarried(state, remaining.filter((c) => !rewrite.includes(c)), carriedBy, g, actions);
-  await fill(state, g, actions, (c, error) => stop(c, `第 ${round} 轮的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`));
+  await fill(state, g, actions, (c, error) => stop(c, `第 ${round} 轮的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`, 'task_not_made'));
   const step = summary(state, actions);
   const message = `第 ${round} 轮返工：新开脚本编写运行 ${opened.target}（${opened.openFile}），${rewrite.length} 条没通过的带着上一轮计划和设备回传重新派编写${waiting.length ? `，${waiting.length} 条已经通过的这一轮不再执行，留到最后整份验证` : ''}${carried.length ? `，${carried.length} 条没有得出结论的原样再执行` : ''}${conflicts.length ? `，${conflicts.length} 条因测试用例与手册冲突移出返工（待作者或用户裁定）` : ''}${unsupported.length ? `，${unsupported.length} 条规格书写明不支持、设备输出与此一致，不再返工（待用户裁定）` : ''}${gaveUp.length ? `，${gaveUp.length} 条用完 ${MAX_ROUNDS} 轮（${gaveUp.map((c) => c.k).join('、')}），不再返工` : ''}。${step.message}`;
   return { ...step, message, round, carried, reworked: rewrite.map((c) => c.k), gave_up: gaveUp.map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) };
@@ -1998,14 +2001,14 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   const busy = state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'stopped' && c.stage !== 'excluded');
   if (busy.length) throw new CallFailure('invalid_parameters', `还有 ${busy.length} 条没走完流水线（${busy.map((c) => c.k).join('、')}）；等它们结束再新开`, '等待所有条目走完流水线后再试');
   const refused = refusedFile === undefined ? new Map<CaseState, string>() : await refusedCases(state, refusedFile);
-  for (const [c, words] of refused) stop(c, words || 'Hub 没有受理这条自动化用例');
+  for (const [c, words] of refused) stop(c, words || 'Hub 没有受理这条自动化用例', 'hub_refused');
   const out = state.cases.filter(c => c.stage === 'stopped'), ready = state.cases.filter(c => c.stage === 'ready'), here = ready.filter(inRun);
   // The batches of this round that are back have been on the devices: what passed there is not put at risk again, as after a round that came to its end. In a
   // delivery run that is a workbook that passed as a whole.
   const back = await latestReturns(roundDirectory(state.plan_dir)), ran: Ran = back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map();
   const passedNow = state.volume ? (await settled(here, ran)).whole : new Map(here.flatMap((c) => { const found = ran.get(c.autoid); return found?.row.verdict === 'pass' ? [[c, found.dir] as const] : []; }));
   const members = here.filter((c) => !passedNow.has(c));
-  const why = (c: CaseState) => (c.stopped ?? '').slice(0, NOTE_CHARS);
+  const why = (c: CaseState) => stopWords(c.stop_kind);
   // Nothing is left to run in this round, and what passed in the rounds before still has to pass in its workbook as a whole. The new run names the one it replaces, as below.
   if (!members.length && ready.length) return openVolume(state, open, [...ready, ...out], out, why, g, (message) => ({ ...summary(state, []), message, round: state.volume?.n ?? 0, carried: [], reworked: [], gave_up: [] }), ran, [], state.plan_run);
   if (!members.length) {
@@ -2024,7 +2027,7 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   for (const c of out) exclude(c, why(c));
   const actions: Action[] = [];
   const { carried, regated } = await takeCarried(state, members, carriedBy, g, actions);
-  await fill(state, g, actions, (c, error) => stop(c, `重新创建运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`));
+  await fill(state, g, actions, (c, error) => stop(c, `重新创建运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`, 'task_not_made'));
   const step = summary(state, actions);
   const message = `新开脚本编写运行 ${opened.target}（${opened.openFile}）：${carried.length} 条就绪的计划已原样结转${regated ? `，${regated} 条重新过关口` : ''}${passedNow.size ? `；这一轮已经测试执行正确的 ${passedNow.size} 条不再执行` : ''}${out.length ? `；停下的 ${out.length} 条不进这次编译（${out.map((c) => c.k).join('、')}）` : ''}。${step.message}`;
   return { ...step, message };
@@ -2324,7 +2327,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   if (tree && records) await takeRecordsAlong(state, records, new Map([...members.map((c) => [c, 'ready'] as const), ...handedIn.map((c) => [c, 'handed_in'] as const)]), stale, passed, trees, tree, g, actions);
   const taken = state.cases.filter((c) => c.after_record?.taken), plansTaken = taken.filter((c) => c.after_record?.plan).length, anew = records ? records.accepted.size + records.drafts.size - taken.length : 0;
   // The plans of records taken along are judged by the commands that follow, a part in each: there can be more of them than one command has time for.
-  if (!tree) await fill(state, g, actions, (c, error) => stop(c, `重新创建运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`));
+  if (!tree) await fill(state, g, actions, (c, error) => stop(c, `重新创建运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`, 'task_not_made'));
   const step = summary(state, actions), at = (...stages: Stage[]): number => state.cases.filter((c) => stages.includes(c.stage) && !c.after_record?.plan).length, toWrite = at('queued', 'recomposing', 'accepted', 'writing'), toAudit = at('auditing');
   const what = opened.recompose
     ? `手册、命令树或用例重组包有了新版本：新开用例重组运行 ${opened.recompose.run} 和脚本编写运行 ${opened.target}（${opened.openFile}），${taken.length} 条用例引用的手册原文没有变，重组记录沿用、由 Hub 重新受理，其中 ${plansTaken} 条的计划也沿用、重新过关口${anew ? `；${anew} 条要重新重组` : ''}`

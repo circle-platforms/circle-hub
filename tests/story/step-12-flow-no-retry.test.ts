@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { test } from 'node:test';
+import { STOPS, type StopKind } from '../../packs/workflow/case-compile/functions/stop-words.ts';
 import { COMPILE_SKIP, autoids, standardCases } from './support/compile.ts';
 import { bed, json } from './support/flow-bed.ts';
 import { runCompileFlow, type FlowRun } from './support/flow.ts';
@@ -59,13 +60,12 @@ test('S12 a refused record, a skipped plan, an audit without a verdict and a pla
   assert.ok(verdictFile);
   assert.ok(json(join(changedDir, verdictFile)).steps.every((step: { verdict: string }) => step.verdict === 'changed'));
   const receipt = json(join(deliveryOf(run), 'delivery.json'));
+  // The report tells people in a sentence of ours why each stopped; what the tool or the model said is kept beside it, whole.
+  const kinds = new Map<string, StopKind>([[recompose, 'record_refused'], [skipped, 'writer_skipped'], [missingAudit, 'audit_unfinished'], [changed, 'audit_refused']]);
   for (const id of ended) {
-    const row = receipt.cases.find((one: { autoid: string }) => one.autoid === id);
-    assert.deepEqual([row.status, row.dispatches], ['unrun', []]);
-    const stopped = rows.find((candidate: { autoid: string }) => candidate.autoid === id);
-    const originalReason = String(stopped.stopped ?? stopped.excluded).replace(/\s+/gu, ' ').trim().slice(0, 35);
-    assert.ok(originalReason);
-    assert.ok(row.model_claims?.cause?.includes(originalReason), 'the delivery retains the recorded failure reason');
+    const row = receipt.cases.find((one: { autoid: string }) => one.autoid === id), said = rows.find(one => one.autoid === id).stopped, kind = kinds.get(id)!;
+    assert.deepEqual([row.status, row.dispatches, row.stopped], ['unrun', [], { kind, said }]);
+    assert.ok(said && row.model_claims.cause.includes(STOPS[kind]), JSON.stringify([said, row.model_claims]));
   }
   assert.deepEqual([plan, ready].map(id => receipt.cases.find((one: { autoid: string }) => one.autoid === id).status), ['accepted', 'accepted']);
   assert.ok(existsSync(join(deliveryOf(run), 'case.xlsx')));

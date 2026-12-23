@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, basename } from 'node:path';
 import { test, after } from 'node:test';
 const priorTZ=process.env.TZ;process.env.TZ='Asia/Tokyo';after(()=>{if(priorTZ===undefined)delete process.env.TZ;else process.env.TZ=priorTZ;});
+import { STOPS } from '../functions/stop-words.ts';
 import { GENERATOR, generateWorkbookSet } from '../functions/generate.ts';
 import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { CONTRACT_DOC, MANIFEST_DOC, PROFILE_DOC } from '../functions/test-support.ts';
@@ -2027,7 +2028,7 @@ test('finalNotes does not inherit an older round failure analysis once a newer r
 });
 
 test('finalNotes tells how a case ended: by its last analysis, by an earlier one where the last run came to nothing, by the check that sent its rework back, and by what the runner did not hand back', async () => {
-  const cwd = process.cwd();
+  const cwd = process.cwd(), said = '计划自检没有通过：02.json failed local checks';
   process.chdir(await mkdtemp(join(tmpdir(), 'cc-final-notes-ends-')));
   try {
     const { mkdirSync } = await import('node:fs');
@@ -2041,7 +2042,7 @@ test('finalNotes tells how a case ended: by its last analysis, by an earlier one
     await writeFile('open-compile.json', JSON.stringify({}));
     await writeFile('pipeline.json', JSON.stringify({
       schema: 'compile-pipeline@1', plan_run: PLAN2, plan_dir: join('rework-2', 'plan-run'), plan_history: [{ run: PLAN1, dir: 'plan-run' }], open: 'open-compile.json',
-      cases: [c(0, { stage: 'ready' }), c(1, { excluded: '交付用的测试执行第 1 次没有得出结论' }), c(2, { excluded: '计划自检没有通过：缺少步骤', stopped: '计划自检没有通过：缺少步骤' }), c(3, { excluded: '测试执行 3 轮仍未通过' })],
+      cases: [c(0, { stage: 'ready' }), c(1, { excluded: '交付用的测试执行第 1 次没有得出结论' }), c(2, { excluded: STOPS.plan_refused, stopped: said, stop_kind: 'plan_refused' }), c(3, { excluded: '测试执行 3 轮仍未通过' })],
     }));
     await ret('returns-1', [{ item: CASES[0], verdict: 'fail', text: 'a\n' }, { item: CASES[1], verdict: 'fail', text: 'FIRST\n' }, { item: CASES[2], verdict: 'fail', text: 'b\n' }, { item: CASES[3], verdict: 'inconc' }]);
     await ret(join('rework-2', 'returns-1'), [{ item: CASES[0], verdict: 'pass', text: 'ok\n' }, { item: CASES[1], verdict: 'inconc', text: 'SECOND\n' }, { item: CASES[3], verdict: 'inconc' }]);
@@ -2051,8 +2052,10 @@ test('finalNotes tells how a case ended: by its last analysis, by an earlier one
     const made = await finalNotes({ state: 'pipeline.json', returns: join('rework-2', 'returns-1') }), of = (n: number) => made.notes.cases[CASES[n]!]!;
     assert.match(of(1).judged, /^没有得出结论：最近一次测试执行没有得到可用的结果。第 1 轮测试执行未通过，当时的失败分析：测试用例与手册冲突/);
     assert.deepEqual([of(1).author_conflict, of(1).evidence], [conflict, undefined], 'the claim is checked by its own quotes; the passage belongs to the output of round 1');
-    assert.match(of(2).judged, /^没有得出结论：返工时停在编写和检查，没有再次测试执行。停下的原因（取自编译流水线的记录）：计划自检没有通过：缺少步骤。上一轮测试执行的失败分析：命令写错/);
-    assert.equal(of(2).cause, '返工的自动化用例没有写成：计划自检没有通过：缺少步骤');
+    // People read a sentence of ours; what the tool said goes to delivery.json.
+    assert.ok(of(2).judged.startsWith('没有得出结论：返工时停在编写和检查，没有再次测试执行。') && of(2).judged.includes(`${STOPS.plan_refused}。上一轮测试执行的失败分析：命令写错`), of(2).judged);
+    assert.ok(of(2).cause!.endsWith(STOPS.plan_refused), of(2).cause);
+    assert.deepEqual(made.stopped, { [CASES[2]!]: { kind: 'plan_refused', said } });
     assert.match(of(3).judged, /写好了并交付测试执行 2 次，都没有交回设备输出/);
     // One that passed in its last run and left afterwards: its reason, and not that its workbook did not pass.
     const kept = await readFile('pipeline.json', 'utf8'), unsent = '测试执行没有发到设备（合成：环境条件未满足）', leaves = JSON.parse(kept);
@@ -2063,6 +2066,9 @@ test('finalNotes tells how a case ended: by its last analysis, by an earlier one
     const whole = await finalNotes({ state: 'pipeline.json', returns: join('rework-2', 'returns-1'), drop: [CASES[0]] });
     assert.deepEqual(whole.suspected, { [CASES[0]]: [{ round: 1, judged: '设备没有按手册回答（模型的判断，未经确认）' }] }, 'a delivered case whose earlier failure was laid on the device is named for its author');
     const state = JSON.parse(await readFile('pipeline.json', 'utf8'));
+    // An earlier pack left the case out with the words of the tool, and recorded no kind.
+    await writeFile('pipeline.json', JSON.stringify({ ...state, cases: state.cases.map((row: { stopped?: string }) => (row.stopped === undefined ? row : { ...row, excluded: said, stop_kind: undefined })) }));
+    assert.ok(!(await finalNotes({ state: 'pipeline.json', returns: join('rework-2', 'returns-1') })).notes.cases[CASES[2]!]!.judged.includes('local checks'));
     await writeFile('pipeline.json', JSON.stringify({ ...state, renewed: 1 }));
     assert.deepEqual((await finalNotes({ state: 'pipeline.json', returns: join('rework-2', 'returns-1'), drop: [CASES[0]] })).suspected, whole.suspected, 'also when that round ran under an earlier pack');
     await writeFile('pipeline.json', JSON.stringify(state));

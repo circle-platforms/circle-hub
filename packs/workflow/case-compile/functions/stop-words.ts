@@ -1,0 +1,22 @@
+/**
+ * Why a case stopped before it ran, as the people who read a delivery are told it. What a tool, the Hub or a model said itself is kept whole in the state and in
+ * delivery.json: it is written for whoever changes the plan, in part in English, and names places in files that a reader of the report does not have.
+ */
+export const STOPS = {
+  judge_refused: '判定服务没有给出结论',
+  record_missing: '用例重组没有交出记录',
+  record_refused: '重组记录没有通过检查',
+  record_unanswered: 'Hub 没有确认收到重组记录',
+  task_not_made: '子代理的任务书没有生成',
+  no_session: '测试用例要求的分区或身份，在这个测试环境里没有对应的会话',
+  plan_missing: '编写没有交出新的计划',
+  plan_refused: '写好的计划没有通过检查',
+  command_repeated: '新的计划又用了设备已经拒绝过的命令',
+  writer_skipped: '编写模型声明不写这一条',
+  audit_refused: '独立审核认为计划没有保留测试用例的原意',
+  audit_unfinished: '独立审核没有给出结论',
+  hub_refused: 'Hub 没有受理写好的计划',
+} as const;
+export type StopKind = keyof typeof STOPS;
+/** A state written before the kinds were recorded has none. */
+export const stopWords = (kind: StopKind | undefined): string => (kind === undefined ? '编写或检查没有做完' : STOPS[kind]);
