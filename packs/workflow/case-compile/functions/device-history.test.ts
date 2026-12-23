@@ -49,7 +49,7 @@ test('no file, a fetch that did not succeed and a history with no row of the cas
     assert.deepEqual([found.status, found.entries.length, 'unavailable_reason' in found], ['none_found', 0, false]);
   }
   assert.match(renderPriorDeviceHistoryLines(absent).join('\n'), /Prior test-execution history \(unavailable_from_hub\): Unavailable\. 合成：没有文件/);
-  assert.match(renderPriorDeviceHistoryLines(priorDeviceHistory(fetched([]), CASE, none, '合成')).join('\n'), /Prior test-execution history \(none_found\): None of Hub's prior test executions reported this case \(matched by autoid, 0 entries\)\./);
+  assert.match(renderPriorDeviceHistoryLines(priorDeviceHistory(fetched([]), CASE, none, '合成')).join('\n'), /Prior test-execution history \(none_found\): None of the test executions that the Hub listed when this compile began is of this case \(matched by autoid, 0 entries\)\./);
 });
 
 test('an entry states recorded facts; the newest passing one comes first, then newest first, six at most', () => {

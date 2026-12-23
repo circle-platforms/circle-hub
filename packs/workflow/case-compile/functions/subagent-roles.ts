@@ -466,7 +466,7 @@ export function renderTaskBrief(input: TaskBriefInput): string {
     headSections.push(
       '',
       '## Structured brief summary and prerequisite disclosures (from compile-brief@1)',
-      ...renderPrerequisiteLines(compileBrief.materials.prerequisites),
+      ...renderPrerequisiteLines(compileBrief.materials.prerequisites, role.key === 'plan'),
       ...renderPriorDeviceHistoryLines(compileBrief.prior_device_history),
       ...renderSupplementaryDisclosureLines(compileBrief),
     );

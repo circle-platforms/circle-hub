@@ -1053,7 +1053,9 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   const nth = new Map(ir.blocks?.length ? [] : (ir.expects ?? []).flatMap((e, i): Array<[string, string]> => (e.id === undefined ? [] : [[e.id, String(i + 1)]])));
   const byId = (ir.slot_bindings ?? []).every((row) => row.assertions.every((id) => nth.has(id)));
   const slotsMap = (ir.slot_bindings ?? (ctx.recomposition?.expected_slots ?? []).map((s) => ({ slot: s, assertions: [] as string[] }))).map((row) => ({ ...row, assertions: !byId && row.assertions.every((id) => /^[1-9]\d*$/.test(id) && Number(id) <= nth.size + unnamed) ? row.assertions : row.assertions.map((id) => nth.get(id) ?? id) }));
-  const obligations = ir.obligations ? sub(ir.obligations, '/obligations') : undefined;
+  // Two kept values are the same when each is found in the other. The program makes the second of the two checks and names it <id>_reverse, so an entry that names the block has both.
+  const twice = new Set((ir.blocks ?? []).flatMap((block) => (block.kind === 'CAPTURE_COMPARE' && block.relation === 'same' ? [block.id] : [])));
+  const obligations = ir.obligations ? sub(ir.obligations, '/obligations').map((row) => (Array.isArray(row.assertions) ? { ...row, assertions: [...new Set(row.assertions.flatMap((id) => (twice.has(id) ? [id, `${id}_reverse`] : [id])))] } : row)) : undefined;
   const applied = appliedBindings(ir.address_bindings, addrResult.resolved, uses.map((use) => ({ ...use, pointer: sentPointer(use.pointer) })));
   const data: Record<string, unknown> = {
     bucket: ctx.profileBed, blocks, steps, expects, ...(requirements ? { execution_requirements: requirements } : {}), replacements: applied.replacements,
