@@ -56,10 +56,7 @@ test('every separator the cell rules accept reaches the workbook, and every refu
  }
 });
 
-const READ_DIFFERENTLY:Array<[string,string,RegExp]>=[
- ['a lone double quote','"',/没有配对的引号/],['a lone single quote',"'",/没有配对的引号/],['a quote after a character','+"',/没有配对的引号/],
- ['quotes the runner strips','"+"',/去掉/],['a comma','\u002c',/位置参数/],['two commas',',,',/位置参数/],['a comma inside','a,b',/位置参数/],
-];
+const READ_DIFFERENTLY:Array<[string,string,RegExp]>=[['both quotes','"+\'',/两种引号/]];
 for(const [label,value,why] of READ_DIFFERENTLY)
 test(`separator ${label} is refused at its own field: the runner would not read it as written`,()=>{
  const input=separator(value),gaps=gapsOf(input),own=gapAt(gaps,'/blocks/1/table/separator');
@@ -68,10 +65,7 @@ test(`separator ${label} is refused at its own field: the runner would not read 
  const outcome=checkContractShape(input.subject(input.slots)).find(row=>row.verdict==='fail')!;assert.ok(outcome,'the Hub check refuses it too');assert.equal((outcome as any).pointer,'/data/blocks/1/table/separator');
 });
 
-const PIN_READ_DIFFERENTLY:Array<[string,string,RegExp]>=[
- ['a double quote in the middle','a"b',/没有配对的引号/],['a single quote in the middle',"a'b",/没有配对的引号/],['a quote at the end','a"',/没有配对的引号/],['a quote at the start','"a',/没有配对的引号/],
- ['a trailing backslash','a\\',/反斜杠/],
-];
+const PIN_READ_DIFFERENTLY:Array<[string,string,RegExp]>=[['a trailing backslash','a\\',/反斜杠/],['both quotes','a"b\'c',/两种引号/]];
 for(const [label,value,why] of PIN_READ_DIFFERENTLY)
 test(`a condition constant with ${label} is refused at its own field: the runner would not read it as written`,()=>{
  const input=recipe(block=>{block.select={where:[{column:1,value}]};}),gaps=gapsOf(input),own=gapAt(gaps,'/blocks/1/select/where/0/value');
@@ -81,11 +75,11 @@ test(`a condition constant with ${label} is refused at its own field: the runner
 });
 
 test('what the runner reads as written stays legal in a separator and a condition constant, and reaches the workbook',()=>{
- for(const legal of ['+','|',':',';','\\x','a\\b','a\\\\b','{{','é','->']){
+ for(const legal of ['+','|',':',';','\\x','a\\b','a\\\\b','{{','é','->','"',"'",'+"','"+"',',',',,','a,b']){
   const input=separator(legal);assert.deepEqual(gapsOf(input),[],JSON.stringify(legal));
   const read=readWorkbook(coreModel(generateWorkbook(input)),input);assert.ok(read.ok,JSON.stringify([legal,read]));
  }
- for(const legal of ['x,y','"ab"',"'ab'",'a,\'b','a,"b','a\\b','0012','K'+'a'.repeat(200)+'.']){
+ for(const legal of ['x,y','"ab"',"'ab'",'a,\'b','a,"b','a"b',"a'b",'a"','"a','a\\b','0012','K'+'a'.repeat(200)+'.']){
   const input=recipe(block=>{block.select={where:[{column:1,value:legal}]};});assert.deepEqual(gapsOf(input),[],JSON.stringify(legal));
   const read=readWorkbook(coreModel(generateWorkbook(input)),input);assert.ok(read.ok,JSON.stringify([legal,read]));
  }

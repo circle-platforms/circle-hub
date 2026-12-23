@@ -259,8 +259,8 @@
     },
     {
       "path": "functions/cell-selection.ts",
-      "sha256": "d9092cde7131c59371e4c78c481b0aad772a3bbd09c82346b9d24826267a530e",
-      "size": 12811
+      "sha256": "d135085605fe351f507fffc73009f3df8d37fd8ac7e009dcc2495cf400e319ed",
+      "size": 9589
     },
     {
       "path": "functions/channels.ts",
@@ -564,8 +564,8 @@
     },
     {
       "path": "functions/generated/skills/runner-workbook/workbook-writer/g-syntax.ts",
-      "sha256": "b87fa2429f3a71e910cdb673be8229045f317c4e6f8d42ea568a0b7bcf831aa1",
-      "size": 6348
+      "sha256": "2607af84a311d4341d2483ce0b4ca964eaeb46ef4d6656041e88fdccc00f1abd",
+      "size": 8819
     },
     {
       "path": "functions/generated/skills/runner-workbook/workbook-writer/workbook-rows.ts",
