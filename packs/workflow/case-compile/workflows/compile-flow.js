@@ -393,11 +393,22 @@ async function openCompile() {
   throw toolStop(ran, 'open-compile.ts', closed.environment_released === true ? REBOOK_NEXT : '处理这一行说的问题后' + again, closed.lines.join(''))
 }
 
+const mergeCommand = (s, plansDir, outDir, batchNo, after = 0) => nodeCmd('open-merge.ts') + ' ' + HUB + ' --open ' + q(s.open) + ' --plans ' + q(plansDir) + ' --model ' + q(ctx.model) + ' --out ' + q(outDir) + (batchNo !== undefined ? ' --batch ' + batchNo : '') + (after ? ' --after-sec ' + after : '') + ' ' + ONE()
+// While a batch is on the devices the next one is made ready up to its merge run: its plan run, the Hub's judgement of its plans and its workbook need no device. On 2026-12-24 the devices stood
+// still for 270 seconds between two batches, and these steps were 100 of them. Nothing here stops the compile: when the batch has its turn, merge_step goes on from what is there, and what the Hub
+// refused is dealt with then.
+async function mergeAhead(s) {
+  const { dir, batch } = s.merge.ahead, what = '提前准备第 ' + batch + ' 批'
+  for (let step = 1; step <= MERGE_STEPS_MAX; step++) {
+    const ran = await sh(mergeCommand(s, s.plans.latest, dir, batch), what + '（第 ' + step + ' 步）'), op = lastJson(ran.output), meta = op?.done === false && op.metadata && typeof op.metadata === 'object' ? op.metadata : null
+    if (ran.code !== EX.OK || meta === null || meta.unjudged) { log(what + '没有做完，轮到这一批时接着做：' + clip(firstLine(ran.output), 300)); return }
+    if (meta.next_step === 'start_merge_run') { log('第 ' + batch + ' 批的自动化用例 Excel 已经生成，前一批的测试执行结果回来后再提交'); return }
+  }
+}
 async function mergeSegmented(g, s, plansDir, outDir = s.merge.dir, batchNo = undefined) {
   phase('合并')
-  const cmd = (after) => nodeCmd('open-merge.ts') + ' ' + HUB + ' --open ' + q(s.open) + ' --plans ' + q(plansDir) + ' --model ' + q(ctx.model) + ' --out ' + q(outDir) + (batchNo !== undefined ? ' --batch ' + batchNo : '') + (after ? ' --after-sec ' + after : '') + ' ' + ONE()
   for (let step = 1, after = 0; step <= MERGE_STEPS_MAX; step++) {
-    const ran = await sh(cmd(after), '合并（第 ' + step + ' 步）'), op = await whole(ran, '合并（第 ' + step + ' 步）'), line = firstLine(ran.output)
+    const ran = await sh(mergeCommand(s, plansDir, outDir, batchNo, after), '合并（第 ' + step + ' 步）'), op = await whole(ran, '合并（第 ' + step + ' 步）'), line = firstLine(ran.output)
     after = 0
     if (ran.code === EX.OK) {
       if (op && op.done === false) {
@@ -822,12 +833,13 @@ async function compile() {
     },
     async merge_step(g) {
       const s = g.pos.state, resume = s.merge.in_progress && typeof s.plans.latest === 'string' && s.plans.latest !== '', plansDir = resume ? s.plans.latest : s.plans.dir
-      if (!resume) {
+      // A merge that is under way has its plans. Until its merge run is open nothing of it can be on the devices, and the hosts are looked at as they are now.
+      if (!resume || s.merge.started === undefined) {
         // It looks at the test hosts too: what a case that was cut off left running there stands in the output of the next ones. It is told and nothing is ended.
-        const got = await pipeline('collect --state ' + q(ctx.state) + ' --out ' + q(plansDir) + ' ' + HUB + ' ' + ONE(), '收拢就绪的计划')
+        const got = await pipeline('collect --state ' + q(ctx.state) + (resume ? '' : ' --out ' + q(plansDir)) + ' ' + HUB + ' ' + ONE(), resume ? '看测试主机上有没有留下的进程' : '收拢就绪的计划')
         if (typeof got.hosts_left === 'string') log(got.hosts_left)
         if (Array.isArray(got.hosts_unread) && got.hosts_unread.length && !g.hostsUnread) { g.hostsUnread = true; log('测试主机上有没有留下的进程，这次没有读到：' + clip(got.hosts_unread.join('；'), 400)) }
-        g.cp.idempotency[idemKey(s.plan_run, 'collect', plansDir)] = plansDir; g.dirty = true
+        if (!resume) { g.cp.idempotency[idemKey(s.plan_run, 'collect', plansDir)] = plansDir; g.dirty = true }
       }
       const handleRefused = async (refused) => {
         const refusedFile = (await readPosition()).state.merge.refused
@@ -839,13 +851,13 @@ async function compile() {
         return { event: 'next' }
       }
       // A compile of more cases than one batch holds is merged and verified a batch at a time: the position names the batch the round is at, and the
-      // merge tool opens that batch's own plan run and merge run. The next batch is merged when the device returns of this one are here.
+      // merge tool opens that batch's own plan run and merge run. The next batch is made ready meanwhile (mergeAhead) and handed in when the device returns of this one are here.
       const refused = await mergeSegmented(g, s, plansDir, s.merge.dir, s.merge.batch)
       if (refused === null || refused.unjudged) return { event: 'next' }
       return handleRefused(refused)
     },
     async wait_returns(g) {
-      const s = g.pos.state
+      const s = g.pos.state, ahead = s.merge.ahead ? mergeAhead(s) : undefined
       let waited
       try { waited = await waitReturns(s) }
       catch (error) {
@@ -853,6 +865,7 @@ async function compile() {
         if (error?.noJob) { g.cp.stopped_unsent[s.merge.run] = s.returns.dir; delete g.cp.relaunch_resubmits[s.merge.run]; g.dirty = false; await saveCheckpoint(g.cp) }
         throw error
       }
+      finally { await ahead }
       const unsentOnly = Number(waited?.outcomes?.not_dispatched ?? 0) > 0 && !Number(waited?.outcomes?.effective ?? 0)
       g.lastUnsent = unsentOnly ? waited : null
       if (!unsentOnly) {
