@@ -10,6 +10,7 @@ const python = spawnSync('python3', ['-c', '']).status === 0 ? false : 'no pytho
 const { 'wire/_inner.py': _hidden, ...OPEN } = WIRE, PACKAGES = [hostPackage('wire-4.1.0', OPEN)];
 const read = (program: string): ReadScript => { const ran = spawnSync('python3', ['-I', '-c', PYTHON_TREE], { input: program, encoding: 'utf8' }); assert.equal(ran.status, 0, ran.stderr); return JSON.parse(ran.stdout) as ReadScript; };
 const missing = (program: string, beside: string[] = [], packages: HostPackage[] = PACKAGES) => missingNames(read(program), { version: [3, 8], packages, all: true }, new Set(beside));
+const OWN = 'from dataclasses import dataclass\nfrom http.server import BaseHTTPRequestHandler\nfrom wire.link import Link\nclass Client:\n    def __init__(self):\n        self.link = Link("a")\n';
 const LOOP = 'import wire.events\nfrom wire.link import Link\nlink = Link("a")\nfor event in link.receive(b""):\n';
 
 test('a name that a package does not have is told with its line, what it was taken from and names that are there', { skip: python }, () => {
@@ -32,7 +33,7 @@ test('a name that a package does not have is told with its line, what it was tak
       [[[5], 'one is an object of wire.events.WindowGrown, which has no sort', ['delta', 'stream']], [[6], 'event is an object of wire.events.WindowGrown, which has no size', ['delta', 'stream']]]],
     // An argument that a function, a method or a class does not take.
     ['import wire\nlink = wire.open_link(host="a", role="b")\nother = wire.Link(role="a", size=3)\nother.send(1, b"", last=True)\n',
-      [[[2], 'wire.link.open_link takes no argument host', ['address', 'role', 'timeout']], [[3], 'wire.link.Link takes no argument size', ['on_close', 'role', 'window']], [[4], 'wire.link.Link.send takes no argument last', []]]],
+      [[[2], 'wire.link.open_link takes no argument host', ['address', 'role', 'timeout']], [[3], 'wire.link.Link takes no argument size', ['role', 'window', 'on_close']], [[4], 'wire.link.Link.send takes no argument last', ['stream', 'data', 'end', 'padding']]]],
     ['import wire.errors\ntry:\n    pass\nexcept wire.errors.LinkError:\n    pass\n', [[[4], 'wire.errors has no LinkError', ['WireError', 'Busy']]]],
   ];
   for (const [program, wanted] of rows) assert.deepEqual(missing(program).map(({ lines, says, near }) => [lines, says, near]), wanted, program);
@@ -69,6 +70,11 @@ test('nothing is said where the script does not settle what a name is taken from
     ['a class with names that are not spelled out', 'from wire.link import Loose, Filled\nLoose().anything\nFilled().anything\n'],
     ['a function that takes any keyword', 'from wire.link import tune\ntune(None, speed=1, **{"a": 1})\n'],
     ['the name of a type, which is not looked at', 'import wire.events\ndef run(event: "wire.events.Shut") -> None:\n    kind: wire.events.Shut\n'],
+    ['what Python gives the objects of an enumeration, and a class by its metaclass', 'import wire.codes, wire.link\ncode = wire.codes.Code(7)\ncode.to_bytes(4, "big"), code.real, code.name, wire.codes.Code.from_bytes(b"a", "big"), wire.codes.Code.mro()\nwire.link.Table.register(dict)\n'],
+    ['an attribute that another class of the script has from a class of Python', `${OWN}class Handler(BaseHTTPRequestHandler):\n    def do_GET(self):\n        self.link.sendall(b"")\n`],
+    ['one that it has from its own body, a property or a dataclass', `${OWN}class First:\n    link = open("x")\n    def run(self):\n        self.link.readline()\nclass Second:\n    @property\n    def link(self): return 1\n    def run(self):\n        self.link.real\n@dataclass\nclass Third:\n    link: object\n    def run(self):\n        self.link.anything\n`],
+    ['one that the body of the same class gives another meaning', 'from wire.link import Link\nclass Client:\n    link = open("x")\n    def start(self):\n        self.link = Link("a")\n    def run(self):\n        self.link.readline()\n'],
+    ['a name the script looks for in a list of all', 'import wire.events\nif "Shut" in dir(wire.events):\n    wire.events.Shut\nif "Gone" in wire.events.__dict__:\n    wire.events.Gone\n'],
     ['a name beside a star import of the package itself', 'import wire\nwire.HIGH\nwire.Code.FINE\nwire.DEFAULT_CODE\nwire.events.DataSeen().stream\n'],
   ];
   for (const [what, program, beside] of quiet) assert.deepEqual(missing(program, beside).map(({ says }) => says), [], what);

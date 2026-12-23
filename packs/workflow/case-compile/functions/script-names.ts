@@ -3,19 +3,22 @@
 // round. The script is read as the tree that Python makes of it and never run. What is not certain is not said: a name is missing only where the script settles what it is taken from.
 import { parentOf, Packages, type ClassNames, type Named, type PythonClasses, type PythonHost } from './package-names.ts';
 
-/** What check-plan.ts has Python do with a script that uses a package: print its tree as JSON, and the public names of the classes of Python that a class of a package may be made from. */
+/**
+ * What check-plan.ts has Python do with a script that uses a package: print its tree as JSON, and the public names of the classes of Python that a class of a package may be made from. dir() of an
+ * enumeration lists its members alone before Python 3.11, and the names that a method uses are those it may set on its object: UserDict.data.
+ */
 export const PYTHON_TREE = `import abc, ast, builtins, collections, collections.abc, enum, json, sys, threading, typing
 def tree(node):
     if isinstance(node, ast.AST): return {'_': type(node).__name__, 'line': getattr(node, 'lineno', 0), **{field: tree(getattr(node, field, None)) for field in node._fields}}
     return [tree(one) for one in node] if isinstance(node, list) else node if node is None or isinstance(node, (str, int)) else True
-def names(kind): return [name for name in dir(kind) if name[0] != '_'] + (['name', 'value'] if issubclass(kind, enum.Enum) else [])
+def names(kind): return sorted({name for one in kind.__mro__ for key, value in vars(one).items() for name in (key, *getattr(getattr(value, '__code__', None), 'co_names', ())) if name[0] != '_'})
 own = {f'{module.__name__}.{name}': names(kind) for module in (abc, builtins, collections, collections.abc, enum, threading, typing) for name, kind in vars(module).items() if isinstance(kind, type) and name not in ('NamedTuple', 'TypedDict')}
 print(json.dumps({'version': sys.version_info[:2], 'own': own, 'tree': tree(ast.parse(sys.stdin.read()))}))`;
 export interface Tree { _: string; line: number; [field: string]: unknown }
 export type ReadScript = PythonClasses & { tree: Tree };
 
-/** A name that is not there: the lines of the script that take it, what they take it from, the package, and up to three names that are there. */
-export interface MissingName { lines: number[]; says: string; package: string; near: string[]; /** The near names are parameters. */ takes: boolean }
+/** A name that is not there: the lines of the script that take it, what they take it from, the package, and up to three names that are there, or all the arguments of a call. */
+export interface MissingName { lines: number[]; says: string; package: string; near: string[]; takes: boolean }
 /** The same for the model that wrote the script. */
 export const missingText = ({ lines, says, package: from, near, takes }: MissingName, script: string, hosts: readonly string[]): string =>
   `${script}, line${lines.length > 1 ? 's' : ''} ${listed(lines.map(String), 'and')}: ${says} in ${from || 'its package'} on ${listed(hosts, 'and')}${near.length ? `; it ${takes ? 'takes' : 'has'} ${near.join(', ')}` : ''}`;
@@ -39,12 +42,12 @@ const aliases = (node: Tree): Alias[] => trees(node.names) as unknown as Alias[]
 /** What the script binds, sets and spells, wherever it stands. */
 interface Script {
   top: Scope; scopes: Map<Tree, Scope>;
-  /** The values given to attributes of each name, and where: self.connection = H2Connection(). Null for one that is not looked at. */
-  attributes: Map<string, Array<{ value: Tree; scope: Scope } | null>>;
+  /** The values given to attributes of each name, where, and the class whose method gives it to its own object: self.connection = H2Connection(). Null for one that is not looked at. */
+  attributes: Map<string, Array<{ value: Tree; scope: Scope; of: Scope | null } | null>>;
   /** The names of the attributes it sets on other objects than those of its own classes. */
   sets: Set<string>;
   texts: Set<string>; bases: Tree[];
-  /** It asks for attributes by strings. */
+  /** It asks for attributes by strings, or which there are. */
   byText: boolean;
   /** It runs code that it makes, sets attributes it does not spell, or says where modules come from. */
   dynamic: boolean;
@@ -62,9 +65,9 @@ function scriptOf(root: Tree): Script {
     const name = nameOf(target);
     if (name !== null) bind(scope, name, value ? { value } : {});
     else if (target._ === 'Attribute') {
-      const key = String(target.attr);
-      script.attributes.set(key, [...script.attributes.get(key) ?? [], value && { value, scope }]);
-      if (nameOf(target.value) !== 'self' || scope.above?.kind !== 'class') script.sets.add(key);
+      const key = String(target.attr), of = nameOf(target.value) === 'self' && scope.above?.kind === 'class' ? scope.above : null;
+      script.attributes.set(key, [...script.attributes.get(key) ?? [], value && { value, scope, of }]);
+      if (!of) script.sets.add(key);
     }
     else if (['Tuple', 'List', 'Starred'].includes(target._)) for (const part of within(target)) assign(scope, part, null);
   };
@@ -84,7 +87,7 @@ function scriptOf(root: Tree): Script {
     if (node._ === 'ClassDef') { bind(scope, String(node.name), {}); script.bases.push(...trees(node.bases)); all(enter(node, 'class', scope), node.body); return all(scope, node.decorator_list, node.bases, node.keywords); }
     const name = nameOf(node);
     if (name !== null && ['exec', 'eval', 'globals'].includes(name)) script.dynamic = true;
-    if (name !== null && ['getattr', 'hasattr', 'setattr', 'delattr'].includes(name)) script.byText = true;
+    if (name !== null && ['getattr', 'hasattr', 'setattr', 'delattr', 'dir', 'vars'].includes(name) || node.attr === '__dict__') script.byText = true;
     switch (node._) {
       case 'Import': for (const { name, asname } of aliases(node)) bind(scope, asname ?? name.split('.')[0]!, { from: { module: asname ? name : name.split('.')[0]! } }); break;
       case 'ImportFrom': for (const { name, asname } of aliases(node)) if (name !== '*') bind(scope, asname ?? name, !node.level && typeof node.module === 'string' ? { from: { module: node.module, name } } : {}); break;
@@ -144,6 +147,7 @@ export function missingNames(read: ReadScript, host: PythonHost, beside: Readonl
   };
   const imported = ({ module, name }: { module: string; name?: string }): Value | null => (beside.has(module.split('.')[0]!) || packages.hasModule(module.split('.')[0]!) !== true ? null : name === undefined ? { kind: 'module', module } : packages.named(module, name));
   const plain = (scope: Scope): Place => ({ scope, handled: new Set(), tested: new Map() });
+  const boundTo = (bindings: readonly Binding[], scope: Scope): Array<Value | null> => bindings.map(({ from, value }) => (from ? imported(from) : value ? valueOf(value, plain(scope)) : null));
   /** What an expression is, as far as the script settles it. */
   const valueOf = (node: unknown, place: Place): Value | null => {
     if (!isTree(node)) return null;
@@ -151,14 +155,18 @@ export function missingNames(read: ReadScript, host: PythonHost, beside: Readonl
     if (tested) { const kinds = tested.map((one) => valueOf(one, { ...place, tested: new Map() })); return kinds.every((kind) => kind?.kind === 'class') ? { kind: 'object', made: kinds.map((kind) => (kind as { made: ClassNames }).made), tested: true } : null; }
     if (name !== null) for (let at: Scope | null = place.scope; at; at = at.above) {
       const scope = at, bindings = at.elsewhere.has(name) || at.kind === 'class' && at !== place.scope ? undefined : at.names.get(name);
-      if (bindings) return once(bindings, () => same(bindings.map(({ from, value }) => (from ? imported(from) : value ? valueOf(value, plain(scope)) : null))));
+      if (bindings) return once(bindings, () => same(boundTo(bindings, scope)));
     }
     if (node._ === 'Constant' && node.value === null) return { kind: 'none' };
     if (node._ === 'Attribute') {
       const of = valueOf(node.value, place), attribute = String(node.attr), given = script.attributes.get(attribute);
       if (of?.kind === 'module') return packages.named(of.module, attribute);
       if (of?.kind === 'object') { const parameters = of.tested ? null : packages.methodOf(of.made[0]!, attribute); return parameters && { kind: 'call', module: of.made[0]!.module, name: `${fullName(of.made[0]!)}.${attribute}`, parameters }; }
-      return of === null && given && nameOf(node.value) === 'self' ? once(given, () => same(given.map((one) => one && valueOf(one.value, plain(one.scope))))) : null;
+      // Another class of the script may have the same name from its own body, from a class of Python or from a dataclass: only a class that sets it itself says what it is there.
+      let home: Scope | null = place.scope;
+      while (home && home.kind !== 'class') home = home.above;
+      const own = home?.names.get(attribute) ?? [];
+      return of === null && home && given?.some((one) => one?.of === home) && nameOf(node.value) === 'self' ? once(given, () => same([...given.map((one) => one && valueOf(one.value, plain(one.scope))), ...boundTo(own, home!)])) : null;
     }
     if (node._ !== 'Call') return null;
     const called = valueOf(node.func, place);
@@ -179,8 +187,8 @@ export function missingNames(read: ReadScript, host: PythonHost, beside: Readonl
       if (names && !names.has(name) && packages.hasModule(`${of.module}.${name}`) === false) note(`${of.module}.${name}`, node.line, of.module, `${of.module} has no ${name}`, nearOf(name, packages.shownIn(of.module)));
     } else if (of?.kind === 'class' || of?.kind === 'object') {
       const kinds = of.kind === 'class' ? [of.made] : of.made, tested = of.kind === 'object' && of.tested;
-      // The script may make a class of its own from this one, and give it more.
-      if (tested && script.bases.some((base) => valueOf(base, plain(script.top))?.kind === 'class')) return;
+      // The script may make a class of its own from this one, and give it more. A class, and not its objects, also has what its metaclass has: register().
+      if (tested && script.bases.some((base) => valueOf(base, plain(script.top))?.kind === 'class') || of.kind === 'class' && read.own['abc.ABCMeta']?.includes(name)) return;
       if (kinds.some((made) => packages.membersOf(made, tested)?.has(name) !== false)) return;
       const what = nameOf(node.value), kind = listed(kinds.map(fullName), 'or');
       note(`${kind}.${name}`, node.line, kinds[0]!.module, of.kind === 'object' && what !== null ? `${what} is an object of ${kind}, which has no ${name}` : `${kind} has no ${name}`, nearOf(name, kinds.flatMap((made) => packages.shownOf(made))));
@@ -191,7 +199,7 @@ export function missingNames(read: ReadScript, host: PythonHost, beside: Readonl
     const takes = called?.kind === 'call' ? called.parameters : called?.kind === 'class' && packages.makes(called.made) ? packages.methodOf(called.made, '__init__') : null;
     if (!takes || takes.any) return;
     const [name, module] = called?.kind === 'call' ? [called.name, called.module] : called?.kind === 'class' ? [fullName(called.made), called.made.module] : ['', ''];
-    for (const { arg, line } of given) if (!takes.names.includes(String(arg))) note(`${name}(${arg})`, line || node.line, module, `${name} takes no argument ${arg}`, nearOf(String(arg), takes.names.filter((one) => one !== 'self' && one !== 'cls')), true);
+    for (const { arg, line } of given) if (!takes.names.includes(String(arg))) note(`${name}(${arg})`, line || node.line, module, `${name} takes no argument ${arg}`, takes.names.filter((one) => one !== 'self' && one !== 'cls'), true);
   };
   const checkImport = (node: Tree, place: Place): void => {
     if (handles(place, 'ImportError', 'ModuleNotFoundError')) return;

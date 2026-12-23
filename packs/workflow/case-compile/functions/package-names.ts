@@ -15,7 +15,7 @@ export function packageLines(folder: string, name: string): { structure: string;
   const structure = line(
     `NR==FNR{if($1~"[.]py$|so$"){print$1;if($1!~"/_[a-z]|o$")${opened}}next}FNR<2{print FILENAME}`,
     String.raw`{p=q||$0~"^ *@|class |def [^_]|f __[ign]|import |seta|__di|ys.mod|glob";q=p&&$0~"[[(,\\\\] *(#.*)?$"}`,
-    `p||$0~"^    (if .*|try):|^[$-~]"{if(!p)sub(/ .*/,"");gsub(/  /," ");print}END{print"#"}`,
+    `p||$0~"^    (if |for |try:)|^[$-~]"{if(!p)sub(/ .*/,"");gsub(/  /," ");print}END{print"#"}`,
   );
   const values = line(
     `NR==FNR{if($1!~"/_[a-z]|[^y]$")${opened};next}FNR<2{print FILENAME}`,
@@ -26,8 +26,8 @@ export function packageLines(folder: string, name: string): { structure: string;
 }
 /** The names of the files that keep the two answers, beside the other reads of the test hosts. */
 export const answerFiles = (name: string): { structure: string; values: string } => ({ structure: `names-${name}`, values: `names-${name}-values` });
-/** The lines that `structure` prints whole, and where one goes on in the next: its program has the same two. */
-const WHOLE = /^ *@|class |def [^_]|f __[ign]|import |seta|__di|ys.mod|glob/, GOES_ON = /[[(,\\] *(?:#.*)?$/;
+/** The lines that `structure` prints whole, and where one goes on in the next: its program has the same two. A comment may look like either. */
+const WHOLE = /^ *@|class |def [^_]|f __[ign]|import |seta|__di|ys.mod|glob/, GOES_ON = /[[(,\\] *(?:#.*)?$/, COMMENT = /^\s*#/;
 
 export interface Parameters { names: string[]; /** It takes any keyword. */ any: boolean }
 export interface ClassNames {
@@ -70,8 +70,10 @@ const lastOf = (name: string): string => name.slice(name.lastIndexOf('.') + 1);
 function filesOf(answer: readonly string[], folder: string): { files: Map<string, string[]>; whole: boolean } {
   const files = new Map<string, string[]>();
   let at: string | null = null, lines: string[] = [], ended = false, whole = true;
-  for (const line of answer) {
-    const next = line === '#' ? '' : line.startsWith(`${folder}/`) ? line.slice(folder.length + 1) : null;
+  // A comment of nothing but "#" is printed too, where the line before it goes on. It is no end.
+  const last = answer.lastIndexOf('#'), end = GOES_ON.test(answer[last - 1] ?? '') && answer.slice(last + 1).some(Boolean) ? -1 : last;
+  for (const [i, line] of answer.entries()) {
+    const next = i === end ? '' : line.startsWith(`${folder}/`) ? line.slice(folder.length + 1) : null;
     // What stands behind the end is what awk could not read.
     if (ended) { whole &&= !line; continue; }
     if (next === null) { lines.push(line); continue; }
@@ -119,13 +121,16 @@ function readStructure(module: ModuleNames, lines: readonly string[], put: Set<s
   const defined = new Map<ClassNames, Array<{ name: string; depth: number; takes: Parameters | null }>>(), branches = new Map<ClassNames, number>();
   for (let i = 0; i < lines.length; i++) {
     let text = lines[i]!;
+    if (COMMENT.test(text)) continue;
     for (let on = WHOLE.test(text) && GOES_ON.test(text); on && i + 1 < lines.length; on = GOES_ON.test(lines[i]!)) text = `${text.replace(/\\ *$/, '')}\n${lines[++i]!}`;
     const body = text.trimStart(), depth = text.length - body.length, made = /^class\s+(\w+)\s*(?=[(:])/.exec(body), makes = /^(?:async\s+)?def\s+(\w+)\s*/.exec(body), marks = decorators;
     // Nothing but the word it begins with was printed of a line at the margin, and nothing at all of an "if" or a "try" one step from it.
-    if (!text) { if (typeof scope === 'object') branches.set(scope, 2); else if (scope === 'module') module.open = true; continue; }
+    if (!text || /^ {2}(?:if |for |try:)/.test(text)) { if (typeof scope === 'object') branches.set(scope, 2); else if (scope === 'module') module.open = true; }
+    if (!text) continue;
     // The bracket that closes the parameters of a function may stand at the margin.
     if (/^[)\]}]/.test(text)) continue;
     if (!depth && !made && !makes) scope = /^(?:async|def)$/.test(text) ? 'function' : 'module';
+    if (/^(?:exec|locals|vars)\(/.test(text)) module.open = true;
     if (body.startsWith('@')) { decorators = [...marks, withoutComments(body.slice(1))]; continue; }
     decorators = [];
     const names = scope === 'module' ? module.names : scope === 'function' ? null : scope.names;
@@ -142,7 +147,11 @@ function readStructure(module: ModuleNames, lines: readonly string[], put: Set<s
       else if (scope !== 'function' || !depth) { module.shown.add(name); module.functions.set(name, depth || module.names.has(name) ? null : takes); if (name === '__getattr__') module.open = true; }
       (depth ? names : module.names)?.add(name);
       if (!depth) scope = 'function';
-    } else if (/\bimport\s/.test(body)) { if (names) readImport(module, body, names, scope === 'module'); }
+    } else if (/\bimport\s/.test(body)) {
+      // A line without a comma ends the names in a bracket, and any other end was not printed: a comment or an empty line stands between them.
+      if (names && /[(,]$/.test(withoutComments(body))) (typeof scope === 'object' ? scope : module).open = true;
+      if (names) for (const one of body.split(';')) if (/\bimport\s/.test(one)) readImport(module, one.trimStart(), names, scope === 'module');
+    }
     else {
       // Another object is put in the place of a module.
       const paths = /\bsys\.modules(?:\.\w+\(|\[[^\]]*\]\s*(?:=[^=]|$))/.test(body) ? [...body.matchAll(/["']([\w.]+)["']/g)].map((one) => one[1]!) : null;
@@ -156,6 +165,8 @@ function readStructure(module: ModuleNames, lines: readonly string[], put: Set<s
   for (const [made, all] of defined) {
     const nearest = Math.min(...all.map((one) => one.depth));
     if (branches.has(made) && branches.get(made)! <= nearest) made.open = true;
+    // In a module whose classes stand farther than four blanks from the margin nothing is printed of what they assign.
+    else if (all.length && nearest > 2) for (const one of module.classes.values()) one.open = true;
     for (const { name, depth, takes } of all) if (depth === nearest) { made.methods.set(name, made.methods.has(name) ? null : takes); made.shown.add(name); }
   }
   return byText;
@@ -178,11 +189,13 @@ function readImport(module: ModuleNames, body: string, names: Set<string>, ofMod
 function readValues(module: ModuleNames, lines: readonly string[], given: Set<string>): void {
   let scope: ClassNames | null = null;
   for (const printed of lines) {
+    if (COMMENT.test(printed)) continue;
     // No target stands in a comment or in a string.
     const line = printed.replace(/\s#.*$/, '').replace(/(["']).*?\1|["'].*$/g, '');
     if (!/^\s/.test(line)) { const made = /^class\s+(\w+)/.exec(line); scope = made ? module.classes.get(made[1]!) ?? null : null; if (made) continue; }
     // stream_events[0].weight = 1 defines no stream_events.
     const typed = /^\s*(?!(?:else|try|finally)\b)[\w.]+\s*(?=:)/.exec(line), last = [...line.matchAll(/(?<![=!<>:])=(?!=)/g)].at(-1), left = typed?.[0] ?? line.slice(0, last?.index ?? 0);
+    if (left.includes(';')) (scope ?? module).open = true;
     // Two words that nothing parts are no target: a line of a description.
     if (/[A-Za-z_]\w*\s+[A-Za-z_]/.test(left.replace(/\[[^\]]*\]|\([^)]*\)/g, '')) && !/^\s*(?:if|elif|else|for|while|with|try|except|finally|async)\b/.test(left)) continue;
     // Some of the names stand on lines that were not printed.
@@ -201,8 +214,8 @@ function readValues(module: ModuleNames, lines: readonly string[], given: Set<st
 
 /** What the two answers of a package say, null where the first does not even name all its files. A module counts where both have it whole. */
 export function readPackage(structure: string, values: string): PackageNames | null {
-  // The kept answers begin with two lines about the read.
-  const [lines, others] = [structure, values].map((text) => text.split('\n').filter((line) => !line.startsWith('# '))) as [string[], string[]];
+  // The kept answers begin with two lines about the read. A comment of the source may look like them.
+  const [lines, others] = [structure, values].map((text) => text.replace(/^(?:# .*\n)+/, '').split('\n')) as [string[], string[]];
   const at = lines.findIndex((line) => line === '#' || line.startsWith('/')), own = lines.slice(0, Math.max(at, 0)), listed = own.filter((line) => /^\w/.test(line));
   const path = own.filter((one) => one && lines[at]!.endsWith(`/${one}`)).sort((a, b) => b.length - a.length)[0];
   if (path === undefined) return null;
@@ -218,8 +231,8 @@ export function readPackage(structure: string, values: string): PackageNames | n
     if (assigned) readValues(module, assigned, given);
     // Of a module that is not there whole this alone counts: what it gives to objects from outside.
     if (!defined || !assigned) continue;
-    if (module.names.has('globals') || module.names.has('__path__')) module.open = true;
-    if (byText) for (const made of module.classes.values()) made.open = true;
+    if (['globals', '__path__', '__getattr__'].some((name) => module.names.has(name))) module.open = true;
+    for (const made of module.classes.values()) if (byText || made.names.has('__getattr__')) made.open = true;
     modules.set(name, module);
   }
   for (const path of put) if (modules.has(path)) modules.get(path)!.open = true;
@@ -325,6 +338,8 @@ export class Packages {
   methodOf(made: ClassNames, name: string): Parameters | null {
     const line = this.#lineOf(made), having = line.classes.filter((one) => one.names.has(name));
     // What is put into a class by a string may be a method. How its objects are made is left alone.
+    // One of a class may stand among the names of its module (membersOf).
+    if (line.classes.some((one) => this.#modules.get(one.module)!.module.names.has(name))) return null;
     return line.known && !line.classes.some((one) => one.vague || one.open && name !== '__init__') && (having.length === 1 || having[0] === made) && !line.own.includes(name) ? having[0]!.methods.get(name) ?? null : null;
   }
   /** Whether a call of the class gives an object of just this class. */

@@ -729,8 +729,8 @@
     },
     {
       "path": "functions/package-names.ts",
-      "sha256": "5f12aac20a48bf88bdb4fe577d4111514c24d8062ada4d234c4e1a66732362ee",
-      "size": 27014
+      "sha256": "55680169a2272cf9239569ec5302b18d6ca65e2d8c17eda6d241afbed0ad31db",
+      "size": 28395
     },
     {
       "path": "functions/packed.ts",
@@ -914,8 +914,8 @@
     },
     {
       "path": "functions/script-names.ts",
-      "sha256": "a1b4c80ef29af89715e872406b3ceeb325a3344718484295d2c9f8c9eb3f0025",
-      "size": 24623
+      "sha256": "158deb5e8eb8af2cbbea6362ac46c8f3001317c109234a05c3cf56e81cf7b173",
+      "size": 25647
     },
     {
       "path": "functions/seal-recompose.ts",
@@ -1444,8 +1444,8 @@
     },
     {
       "path": "tools/check-plan.ts",
-      "sha256": "6279234f08b71f1fbe58233207c73f00d9d484a3826f26d4f29afe32b9fb6f58",
-      "size": 65119
+      "sha256": "34e38c7415b0d5f1bc76eb93cba69c3f13f6cf891e9d119f2656ca35dd6ecca9",
+      "size": 65560
     },
     {
       "path": "tools/contract-lookup.cli.json",

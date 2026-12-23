@@ -78,6 +78,28 @@ test('nothing is missing where the source does not settle what is there', () => 
   assert.deepEqual([beside.hasModule('wire.event'), beside.hasModule('wire.events.Shut'), beside.hasModule('wire.events')], [null, false, true]);
 });
 
+test('a comment, an empty line, a loop or a deeper margin in the source hides no name: what stands behind it is read, or the module or the class is open', () => {
+  const files = {
+    'part/__init__.py': '', 'part/codes.py': 'A = 1\nB = 2\nC = 3\n',
+    'part/listed.py': 'from part.codes import (\n    A,\n    # the second\n    B,\n)\n', 'part/spaced.py': 'from part.codes import (\n    A,\n\n    B\n)\n', 'part/closed.py': 'from part.codes import (\n    A,\n    B  # the second\n)\n',
+    'part/hashed.py': '# What an import of this gives (#12)\n#\n# is said here.\nfrom part.codes import A\n\n\ndef later(a): pass\n',
+    'part/said.py': '# This is a class of its own,\nclass Said:\n    # and the class below,\n    def one(self): pass\n',
+    'part/two.py': 'from part.codes import A; from part.codes import B\nimport sys; C = 1\n', 'part/lazy.py': 'from part.codes import A as __getattr__\n', 'part/made.py': 'vars()["A"] = 1\n', 'part/run.py': 'exec("A = 1")\n',
+    'part/deep.py': 'class Wide:\n        first = 1\n        def go(self): pass\nclass Bare:\n        second = 1\n', 'part/loop.py': 'class Looped:\n    for name in ("a", "b"):\n        locals()[name] = 1\n    def go(self): pass\n',
+    'part/lent.py': 'def other(self, name): return name\nclass Lent:\n    __getattr__ = other\n', 'part/margin.py': 'class Low:\n    def send(self, a): pass\nclass High(Low):\n    """A text\nto the margin."""\n    def send(self, a, more=1): pass\n',
+  };
+  const part = hostPackage('part-1.0', files), from = host(part), has = (path: string, name: string): boolean => from.namesOf(`part.${path}`)?.has(name) !== false;
+  assert.deepEqual([part.names.modules.size, part.names.whole], [Object.keys(files).length, true]);
+  for (const [path, name] of [['listed', 'A'], ['listed', 'B'], ['spaced', 'B'], ['closed', 'B'], ['hashed', 'A'], ['hashed', 'later'], ['said', 'Said'], ['two', 'B'], ['two', 'C'], ['lazy', 'any'], ['made', 'A'], ['run', 'A']] as const) assert.equal(has(path, name), true, `${path} ${name}`);
+  assert.deepEqual([has('closed', 'C'), has('hashed', 'C'), has('said', 'C'), lacks('part.said', 'Said', 'one', { from }), lacks('part.said', 'Said', 'two', { from })], [false, false, false, false, true], 'what was read whole is still judged');
+  for (const [path, name] of [['deep', 'Wide'], ['deep', 'Bare'], ['loop', 'Looped'], ['lent', 'Lent']] as const) assert.equal(from.membersOf(made(`part.${path}`, name, from), false), null, name);
+  assert.equal(from.methodOf(made('part.margin', 'High', from), 'send'), null, 'a line of a text at the margin parts a class from its methods; those of the class it is made from are not its own');
+  // Cut off behind a comment that looks like the end, the answer ends in that file.
+  const { structure, values } = packageAnswers('part-1.0', files), at = structure.indexOf('from part.codes import A\n', structure.indexOf('/part/hashed.py\n'));
+  const cut = readPackage(`# Read-only output of host host1 for "awk"\n# It shows it\n${structure.slice(0, at + 20)}`, values)!;
+  assert.deepEqual([cut.modules.has('part.deep'), cut.modules.has('part.hashed'), cut.whole], [true, false, false]);
+});
+
 test('an answer that was cut off says nothing of the file it ends in, of those behind it, nor what is made from a class, and nothing of any object where it lacks what the package gives them; one with a word hidden by a gateway says nothing of that file', () => {
   const { structure, values } = packageAnswers('wire-4.1.0', WIRE), at = (text: string, path: string): number => text.indexOf(`${HOST_FOLDER}/${path}`);
   const cut = readPackage(structure.slice(0, at(structure, 'wire/events.py') + 400), values)!, from = host({ ...wire, names: cut });
