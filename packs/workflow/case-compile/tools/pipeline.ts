@@ -1242,29 +1242,25 @@ async function reviewZoneVerdicts(audits: string): Promise<string[]> {
   return out;
 }
 
-export function auditRefusal(applied: ToolRun): string {
-  try {
-    const value = JSON.parse(applied.stdout.slice(applied.stdout.indexOf('{'), applied.stdout.lastIndexOf('}') + 1));
-    if (!isRecord(value) || value.ready !== false) return '';
-    const attention = Array.isArray(value.attention) ? value.attention.filter(isRecord) : [];
-    return attention.map((row) => String(row.message ?? '')).filter(Boolean).join('；') || '检查结果没有并入';
-  } catch { return ''; }
+/** What fidelity-apply.ts printed; null where it printed no report. */
+function auditReport(applied: ToolRun): { refused: boolean; attention: Record<string, unknown>[]; rows: Record<string, unknown>[] } | null {
+  let value: unknown;
+  try { value = JSON.parse(applied.stdout.slice(applied.stdout.indexOf('{'), applied.stdout.lastIndexOf('}') + 1)); } catch { return null; }
+  const records = (list: unknown): Record<string, unknown>[] => (Array.isArray(list) ? list.filter(isRecord) : []);
+  return isRecord(value) ? { refused: value.ready === false, attention: records(value.attention), rows: records(value.rows) } : null;
 }
-
+export function auditRefusal(applied: ToolRun): string {
+  const report = auditReport(applied);
+  return report?.refused ? report.attention.map((row) => String(row.message ?? '')).filter(Boolean).join('；') || '检查结果没有并入' : '';
+}
 /** The same for the writer of the plan. */
 export function auditRefusalForModel(applied: ToolRun): string {
-  try {
-    const value = JSON.parse(applied.stdout.slice(applied.stdout.indexOf('{'), applied.stdout.lastIndexOf('}') + 1));
-    if (!isRecord(value) || value.ready !== false) return '';
-    const attention = Array.isArray(value.attention) ? value.attention.filter(isRecord) : [];
-    return attention.map((row) => (typeof row.english === 'string' ? row.english.trim() : '')).filter(Boolean).join('; ') || 'the verdict of the audit was not taken over';
-  } catch { return ''; }
+  const report = auditReport(applied);
+  return report?.refused ? report.attention.map((row) => String(row.english ?? '')).filter(Boolean).join('; ') || 'the verdict of the audit was not taken over' : '';
 }
-/** What an audit found, for the people who read the review notes: the test steps it names. Its reasons are for the writer and stay in the verdict file. */
+/** The same for the people who read the review notes: the test steps it names. The reasons are for the writer and stay in the verdict file. */
 function auditFindings(applied: ToolRun): string {
-  let rows: Record<string, unknown>[] = [];
-  try { const value: unknown = JSON.parse(applied.stdout.slice(applied.stdout.indexOf('{'), applied.stdout.lastIndexOf('}') + 1)); rows = isRecord(value) && Array.isArray(value.rows) ? value.rows.filter(isRecord) : []; } catch { /* no rows */ }
-  const steps = (verdict: string): string => rows.filter((row) => row.verdict === verdict).map((row) => String(row.n)).join('、'), changed = steps('changed'), missing = steps('unrealized');
+  const steps = (verdict: string): string => (auditReport(applied)?.rows ?? []).filter((row) => row.verdict === verdict).map((row) => String(row.n)).join('、'), changed = steps('changed'), missing = steps('unrealized');
   return [changed && `测试步骤 ${changed} 的场景被改了`, missing && `测试步骤 ${missing} 没有对应的计划步骤`].filter(Boolean).join('；') || stopWords('audit_refused');
 }
 
