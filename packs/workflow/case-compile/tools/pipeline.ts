@@ -25,7 +25,7 @@ import { openBatchRunsToFile } from '../functions/open-batch.ts';
 import { carryPlansRun } from '../functions/carry-plans.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
 import { commandLevels, extractPriorDeviceRejections, findRepeatedDeviceRejection, rejectedAdaptations, repeatedRejectionNote, repeatedRejectionReason, type PriorDeviceRejection } from '../functions/rework-history.ts';
-import { authoredWords, planOriginal, reworkConflicts } from '../functions/rework-conflicts.ts';
+import { authoredWords, endsForConflict, planOriginal, reworkConflicts } from '../functions/rework-conflicts.ts';
 import { policyOf } from '../functions/authoring-brief.ts';
 import { readBriefCommands } from './authoring-brief.ts';
 import { taskOptions, writeTaskBrief } from './task-brief.ts';
@@ -1855,7 +1855,7 @@ const AWAITS_RULING: ReadonlySet<string> = new Set([CLOSING.author_conflict, CLO
  * written, from the draft it stopped with. A case that used its rounds is written again too, with its last plan, device returns and analysis:
  * the same plan would fail the same way and cost a round. So is a case that failed in the round that is back, when the compile stopped before its rework. A
  * plan that was handed in and not judged yet is judged now. A case a writer was at work on is written again. A case that waits for a ruling (AWAITS_RULING)
- * stays out, and is written again once scope.md holds one for it. Nothing is set aside and nothing is deleted.
+ * stays out, and is written again once scope.md holds one for it, or where its analysis did not give the conflict as the cause. Nothing is set aside and nothing is deleted.
  */
 export async function renew(state: PipelineState, open: Record<string, unknown>, launch: { booking?: string; bookingAcquired?: boolean }, g: Gates): Promise<Step> {
   checkOpen(state, open);
@@ -1869,6 +1869,8 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   const card = await readFile('scope.md', 'utf8').catch(() => ''), waiting = state.cases.filter((c) => c.stage === 'excluded' && AWAITS_RULING.has(c.excluded ?? ''));
   // A ruling of the case's own section: what the user said of the whole mind map is no word on this conflict.
   const ruled = new Set(waiting.filter((c) => extractScopeUserRulings(card, new Set([c.autoid, c.plan.item, c.recompose.item].filter(Boolean)), '').some((row) => row.target !== '')));
+  // So does a case that an earlier pack left out for a conflict its analysis did not give as the cause.
+  for (const c of waiting) if (c.excluded === CLOSING.author_conflict && !ruled.has(c) && !endsForConflict((await lastFailedRun(state, c))?.attribution)) ruled.add(c);
   const staysOut = new Set(waiting.filter((c) => !ruled.has(c)));
   for (const c of state.cases) {
     if (c.record_accepted === undefined && recordAccepted(c)) c.record_accepted = true;

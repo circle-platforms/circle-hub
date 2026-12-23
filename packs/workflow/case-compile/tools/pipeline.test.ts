@@ -2543,9 +2543,10 @@ test('under a new pack a case that used its rounds is written again with its las
 });
 
 test('under a new pack a case that left for a conflict with the manual stays out, and is written again once the user has ruled on it', async () => {
-  const left = async (card: string) => {
+  const left = async (card: string, attribution = 'author_input') => {
     const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]);
     Object.assign(state.cases[1]!, { stage: 'excluded', excluded: CLOSING.author_conflict, device_rounds: 1 });
+    mkdirSync('notes', { recursive: true }); writeFileSync(join('notes', '01.json'), JSON.stringify({ round: 1, cases: { [state.cases[1]!.autoid]: { judged: 'x', remedy: 'y', attribution, author_conflict: { author: 'a', manual: 'm', reference: 'tree:x' } } } }));
     writeFileSync('scope.md', `# User verbatim scope (recorded by main session)\n${card.replace('<case>', state.cases[1]!.autoid)}\n`);
     const step = await renew(state, { ...OPENED, plan_run: state.plan_run }, {}, gates(t.run));
     return { left: state.cases[1]!, step, excluded: flagOf(t.calls.find((call) => call.tool === 'case-compile/open-compile.ts')!.args, '--exclude') };
@@ -2557,6 +2558,9 @@ test('under a new pack a case that left for a conflict with the manual stays out
   const ruled = await left('## Case <case>\nUser decision: test it as the author wrote it');
   assert.deepEqual([ruled.left.stage, ruled.left.excluded, ruled.excluded], ['writing', undefined, undefined]);
   assert.match(ruled.step.message, /1 条要编写，其中 1 条带着最后一轮的回传和分析重写/);
+  // An earlier pack ended the rounds of a case whose analysis had not settled the cause and asked for another run.
+  const unsettled = await left('## Global\nUser decision: compile all cases', 'unattributed');
+  assert.deepEqual([unsettled.left.stage, unsettled.left.excluded, unsettled.excluded], ['writing', undefined, undefined]);
 });
 
 test('a compile that goes on under a new pack takes the executor\'s documents as they are registered now, on the booking it has', async () => {

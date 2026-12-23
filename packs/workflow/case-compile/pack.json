@@ -489,8 +489,8 @@
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/agent.ts",
-      "sha256": "6c55e83a7e95839801dc907e6daacde895e80de7404b7a4b46c1698e5059c6a3",
-      "size": 10233
+      "sha256": "1ff842f9c0ee7934686d88f0a50bfde81d41000d0beecb98fae8f8941c0e9788",
+      "size": 10409
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/core.ts",
@@ -759,8 +759,8 @@
     },
     {
       "path": "functions/rework-conflicts.ts",
-      "sha256": "f7fe3e8945f17c9fb130602d2d1e1e9843539a2f9b726d977bbe465e8478c11c",
-      "size": 10470
+      "sha256": "38cd81f4f20cab584c349df429bfbc6866dd3b6b250a6c9d3fca8c0768148dd2",
+      "size": 10783
     },
     {
       "path": "functions/rework-history.ts",
@@ -1429,8 +1429,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "df3210760f974e8d0268eecbbe10188868bf398bcd592bfd2e94fd2acc9705db",
-      "size": 206736
+      "sha256": "d74fa579f7193106f68300842152fc6d652fa25e92e3067e07d52f1cba3cb613",
+      "size": 207088
     },
     {
       "path": "tools/plan-fields.md",
@@ -1499,8 +1499,8 @@
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "de5fc444d86c720a27a58a5341d191f5a9c7c771f397995526e5a00acc2a60f7",
-      "size": 68818
+      "sha256": "d24c451399ca670a5203ba182b041e80005f51012d9b41475e22bd5084390e31",
+      "size": 68920
     }
   ]
 }

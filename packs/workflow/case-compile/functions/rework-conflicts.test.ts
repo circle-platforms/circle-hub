@@ -30,7 +30,7 @@ test('only a claim recorded for this failure and this round can leave rework for
   assert.ok(from);
   assert.equal(conflictForReview(from, plan, statements, [evidence]), true);
   assert.equal(attributed('target_side'), null);
-  assert.ok(attributed('unattributed'), 'an analysis unsure of the registered cause may still have both quotes');
+  assert.equal(attributed('unattributed'), null, 'an analysis that has not settled the cause leaves the case its rounds');
   assert.equal(attributed('producer_error'), null);
   assert.equal(conflictClaim(planRun, failure, { ...raw, cases: { [autoid]: { ...note, attribution: 'author_input', author_conflict: undefined } } }), null);
   const without = conflictClaim(planRun, failure, { ...raw, cases: { [autoid]: { ...note, evidence: undefined } } });
