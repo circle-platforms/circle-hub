@@ -894,23 +894,25 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   };
   const sentPointer = (pointer: string): string => (sent.get(pointer) ?? pointer).replace(/^\/(steps|blocks)\/(\d+)\//, (_, kind: string, n: string) => `/${kind}/${sentIndex[Number(n)] ?? n}/`);
   // A call of a script may give its arguments by name or by place. The program writes the host and the script as the first two by place, where the
-  // executor, the audit and the history of a case read them. The arguments of the script are one text of shell words; the program sets it so that the
-  // workbook can hold it: with other quotes, or by the name of its parameter where the text begins like one ("a=b").
+  // executor, the audit and the history of a case read them. The arguments of the script are one text of shell words, the third by place; the program
+  // sets it with other quotes where the workbook could not hold it. What stands behind them by place are limits of the call: they get their names.
   const scriptArguments = (call: Record<string, unknown>, pointer: string): void => {
     const roles = Object.entries(ctx.profile?.allowed.find((a) => a.object === call.object && a.method === call.method)?.parameters ?? {}), named = (role: string) => roles.find((entry) => entry[1] === role)?.[0];
     const host = named('script_host'), script = named('script_name'), name = named('script_argument');
     if (host === undefined || script === undefined || !Array.isArray(call.args)) return;
     const args = [...call.args], keywords = isRecord(call.keywords) ? { ...call.keywords } : {};
     for (const [place, key] of [host, script].entries()) if (args.length === place && typeof keywords[key] === 'string') { args.push(keywords[key]); delete keywords[key]; moved(`${pointer}/keywords/${key}`, `${pointer}/args/${place}`); }
+    const own = name === undefined ? 2 : 3, limits = roles.filter(([, role]) => role !== 'script_host' && role !== 'script_name' && role !== 'script_argument').map(([key]) => key);
+    if (args.length > own && args.length - own <= limits.length && args.slice(own).every((value, n) => typeof value === 'string' && !Object.hasOwn(keywords, limits[n]!))) {
+      args.splice(own).forEach((value, n) => { const text = String(value).trim(); keywords[limits[n]!] = /^\d{1,9}$/.test(text) ? Number(text) : text; moved(`${pointer}/args/${own + n}`, `${pointer}/keywords/${limits[n]}`); });
+    }
     call.args = args; call.keywords = keywords;
     if (name === undefined) return;
     const [first, second, positional, ...more] = args, { [name]: byName, ...others } = keywords, given = args.length > 2 ? positional : byName;
     if (typeof given !== 'string' || more.length || args.length < 2 || (args.length > 2 && byName !== undefined)) return;
     const text = cellArguments(given.trim());
-    call.args = text === '' || /^[^ ]*=/.test(text) ? [first, second] : [first, second, text];
-    call.keywords = (call.args as unknown[]).length === 2 && text !== '' ? { ...others, [name]: text } : others;
-    const places = [`${pointer}/args/2`, `${pointer}/keywords/${name}`];
-    moved(places[args.length > 2 ? 0 : 1]!, places[(call.args as unknown[]).length > 2 ? 0 : 1]!);
+    call.args = text === '' ? [first, second] : [first, second, text]; call.keywords = others;
+    if (args.length === 2) moved(`${pointer}/keywords/${name}`, `${pointer}/args/2`);
   };
   // The first call of the case to each shell of a test host is preceded by the one that widens its terminal.
   const widened = new Set<string>();
@@ -984,7 +986,9 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   requirements = ir.execution_requirements?.map((row) => ({ ...row, after: placedAt(row.after) }));
   const scripts = sub(ir.scripts, '/scripts');
   if (problems.length) return { ok: false, problems };
-  const slotsMap = ir.slot_bindings ?? (ctx.recomposition?.expected_slots ?? []).map((s) => ({ slot: s, assertions: [] }));
+  // The Hub names the assertion of a linear plan by its place; the writer may name it by the id it gave the expectation.
+  const nth = new Map(ir.blocks?.length ? [] : (ir.expects ?? []).flatMap((e, i): Array<[string, string]> => (e.id === undefined ? [] : [[e.id, String(i + 1)]])));
+  const slotsMap = (ir.slot_bindings ?? (ctx.recomposition?.expected_slots ?? []).map((s) => ({ slot: s, assertions: [] as string[] }))).map((row) => ({ ...row, assertions: row.assertions.map((id) => nth.get(id) ?? id) }));
   const obligations = ir.obligations ? sub(ir.obligations, '/obligations') : undefined;
   const applied = appliedBindings(ir.address_bindings, addrResult.resolved, uses.map((use) => ({ ...use, pointer: sentPointer(use.pointer) })));
   const data: Record<string, unknown> = {

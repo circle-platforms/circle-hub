@@ -14,10 +14,10 @@ export const COUNT:PlanScript={name:'count.py',purpose:'按次数打印',program
 export const HELPER:PlanScript={name:'helper.py',purpose:'应答内容',program:"def reply():\n    return b'pong'\n"};
 export const SERVER:PlanScript={name:'answer.py',purpose:'应答端：收到什么就回 pong',program:"import socket, sys\nimport helper\nprint('READY')\n"};
 
-/** fixture() and the two methods; change edits the declaration before it is signed. */
-export function scriptFixture(change:(document:Record<string,any>)=>void=()=>{}){
+/** fixture() and the two methods; change edits the declaration before it is signed. again: whether the reading method can say which start of a script it reads. */
+export function scriptFixture(change:(document:Record<string,any>)=>void=()=>{},again=true){
  const f=fixture(),doc=structuredClone(f.contractDoc) as Record<string,any>&{runtime:{minimum_version:string;[name:string]:any}},source=doc.types.text.declaration.declaration.replace(/\/types\/text$/,'');
- const parameters={launch:[['host','script_host'],['script','script_name'],['args','script_argument',"''"],['timeout','runner_option','30'],['background','runner_option','0']],printed:[['host','script_host'],['script','script_name'],['wait','runner_option','0']]};
+ const parameters={launch:[['host','script_host'],['script','script_name'],['args','script_argument',"''"],['timeout','runner_option','30'],['background','runner_option','0']],printed:[['host','script_host'],['script','script_name'],['wait','runner_option','0'],...(again?[['start','runner_option','0']]:[])]};
  const effect={roles:['script_host','script_name','script_argument','runner_option'],budget:64,hosts:SCRIPT_HOSTS,sheet:SCRIPT_SHEET,headers:SCRIPT_HEADER,max_program:400,max_seconds:90};
  doc.objects.push({e:'bench',status:'enabled'},{e:'answerer',status:'enabled'});
  doc.entries.push({...structuredClone(doc.entries.find((row:any)=>row.e==='client')),e:'answerer'});doc.runtime.block_model.output_methods.push({object:'answerer',method:'shell',output:'raw_text'});

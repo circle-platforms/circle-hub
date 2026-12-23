@@ -62,10 +62,30 @@ test('a script that another script starts or loads by its name is used, and one 
   assert.match(unused!, /^\/scripts\/1 没有步骤运行 worker\.py，别的脚本里也没有它的名字/); assert.deepEqual(more, []);
 });
 
-test('one host runs a script of one name in the background once in a case: nothing tells the outputs of two apart', () => {
-  const start = (host: string) => run('answer.py', '18612', { background: 1 }, host);
-  assert.deepEqual(gapsOf([start('server0'), start('client0')], [SERVER, HELPER]), []);
-  assert.deepEqual(gapsOf([start('server0'), start('server0')], [SERVER, HELPER]).map((gap) => gap.split('；')[0]), ['/steps/1 前面已经在 server0 上后台运行过 answer.py，读取内容时分不清是哪一次']);
+test('a script may be started more than once on a host, and the step that reads it says which start it means', () => {
+  const start = (host = 'server0') => run('answer.py', '18612', { background: 1, timeout: 60 }, host), reads = (which?: number) => read('answer.py', which === undefined ? {} : { start: which }, 'server0');
+  assert.deepEqual(gapsOf([start(), start('client0')], [SERVER, HELPER]), []);
+  assert.deepEqual(gapsOf([start(), start(), reads(1), reads(2)], [SERVER, HELPER]), []);
+  assert.deepEqual(gapsOf([start(), start(), reads()], [SERVER, HELPER]), ['/steps/2 前面在 server0 上后台运行过 answer.py 2 次；用 start 写明读第几次的内容，从 1 起']);
+  assert.deepEqual(gapsOf([start(), reads(2), start(), reads(0)], [SERVER, HELPER]), ['/steps/1/keywords/start start 写的是 2；前面在 server0 上后台运行过 answer.py 1 次，写 1 到 1', '/steps/3/keywords/start start 写的是 0；前面在 server0 上后台运行过 answer.py 2 次，写 1 到 2']);
+  const older = scriptFixture(undefined, false);
+  assert.deepEqual(gapsOf([start(), start()], [SERVER, HELPER], older).map((gap) => gap.split('；')[0]), ['/steps/1 前面已经在 server0 上后台运行过 answer.py，读取内容时分不清是哪一次'], 'a runner that cannot tell them apart takes one start');
+});
+
+test('a script in the background says how long it may run: the runner ends it at its limit without a word to the case', () => {
+  assert.deepEqual(gapsOf([run('answer.py', '18612', { background: 1 }, 'server0')], [SERVER, HELPER]), ['/steps/0 后台运行的 answer.py 没有写 timeout：到 30 秒就停止。写上它要运行多少秒，最多 90']);
+});
+
+test('a purpose, a program or arguments that the runner or a cell of the workbook would not take are refused in the check of the plan', () => {
+  const f = scriptFixture((doc) => { for (const row of doc.entries) if (row.script_effect) row.script_effect.max_args = 12; }), of = (change: Partial<typeof COUNT>, args = '3 x') => gapsOf([run('count.py', args)], [{ ...COUNT, ...change }], f);
+  assert.deepEqual(of({}), []);
+  for (const [change, words] of [[{ purpose: ' ' }, '/scripts/0/purpose count.py 没有写用途'], [{ program: '\n' }, '/scripts/0/program count.py 没有程序'], [{ purpose: '=1+1' }, '/scripts/0/purpose count.py 的用途以 = 开头'],
+    [{ program: "import re\nprint(re.findall('\bx', 'x'))\n" }, '/scripts/0/program count.py 的程序第 29 个字符是控制字符 U+0008'], [{ program: "x = '_x0041_'\n" }, '/scripts/0/program count.py 的程序xstring_escape']] as const) {
+    const [first, ...more] = of(change); assert.ok(first!.startsWith(words), `${words}\n${first}`); assert.deepEqual(more, []);
+  }
+  assert.deepEqual(of({}, 'y'.repeat(13)), ['/steps/0/args/2 参数有 13 个字符，最多 12 个；长的内容写进脚本']);
+  assert.deepEqual(of({ name: '_common.py' }).slice(0, 1).map((line) => line.split(' ')[0]), ['/steps/0/args/1'], 'a name may begin with an underscore');
+  assert.match(of({ name: '-x.py' }).join('\n'), /不以 - 开头/);
 });
 
 test('the check of a plan refuses a script it cannot run, at the block that asks for it', () => {
@@ -76,7 +96,7 @@ test('the check of a plan refuses a script it cannot run, at the block that asks
 
 test('the workbook carries each case\'s scripts as written, and the check of the workbook reads them back', () => {
   const f = scriptFixture(), other = { ...COUNT, program: "print('another case')\n" };
-  const inputs = [input(f, scripted([run('count.py', "3 'a, b'")], [COUNT])), input(f, scripted([run('answer.py', '1', { background: 1 }), run('count.py')], [SERVER, HELPER, other]), 'SYN-BLOCK-2'), input(f, scripted([{ object: 'ORBIT_0', method: 'command', args: ['demo show'], keywords: {} }], undefined), 'SYN-BLOCK-3')];
+  const inputs = [input(f, scripted([run('count.py', "3 'a, b'")], [COUNT])), input(f, scripted([run('answer.py', '1', { background: 1, timeout: 60 }), run('count.py')], [SERVER, HELPER, other]), 'SYN-BLOCK-2'), input(f, scripted([{ object: 'ORBIT_0', method: 'command', args: ['demo show'], keywords: {} }], undefined), 'SYN-BLOCK-3')];
   const model = coreModel(generateWorkbookSet(inputs)), sheet = model.sheets[1]!;
   assert.deepEqual([model.sheets.length, sheet.name, sheet.state], [2, SCRIPT_SHEET, 'visible']);
   assert.deepEqual(sheet.rows.map((row) => row.cells.map((cell) => cell.text)), [SCRIPT_HEADER, ...[['SYN-BLOCK-1', COUNT], ['SYN-BLOCK-2', SERVER], ['SYN-BLOCK-2', HELPER], ['SYN-BLOCK-2', other]].map(([id, script]) => { const { name, purpose, program } = script as typeof COUNT; return [id, name, purpose, program]; })]);
@@ -91,11 +111,6 @@ test('the workbook carries each case\'s scripts as written, and the check of the
     'a hidden sheet': (sheets: any[]) => { sheets[1].state = 'hidden'; },
     'no sheet': (sheets: any[]) => { sheets.pop(); },
   })) { const changed = structuredClone(model) as any; change(changed.sheets); assert.equal(readWorkbook(changed, inputs).ok, false, name); }
-});
-
-test('a script that a cell cannot hold is named with its case when the workbook is made', () => {
-  const f = scriptFixture(), odd = { ...COUNT, name: 'odd.py', program: "import re\nprint(re.findall('\bx', 'x'))\n" };
-  assert.throws(() => generateWorkbookSet([input(f, scripted([run('count.py', "3 'a'")], [COUNT])), input(f, scripted([run('odd.py')], [odd]), 'SYN-BLOCK-2')]), (error: Error) => /用例 SYN-BLOCK-2 的脚本 odd\.py：单元格文字第 \d+ 个字符是控制字符 U\+0008/.test(error.message));
 });
 
 test('a workbook without scripts is made as before, with one sheet', () => {

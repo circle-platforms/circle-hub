@@ -123,9 +123,7 @@ export function generateWorkbookSet(given: GenerationInput[], options: { merged?
       maxCellChars: FORMAT.max_cell_chars,
     });
   } catch (error) {
-    // A cell of the sheet of scripts says nothing of the case it belongs to, and one such cell keeps every case of the batch from its workbook.
-    const row = error instanceof WorkbookCellError ? scripts[Number(/^\/scripts\/[A-Z]+(\d+)$/.exec(error.pointer)?.[1]) - 2] : undefined;
-    if (error instanceof WorkbookCellError) throw new GenerationError(error.pointer, (row ? `用例 ${row[0]} 的脚本 ${row[1]}：` : '') + error.message, error.rule);
+    if (error instanceof WorkbookCellError) throw new GenerationError(error.pointer, error.message, error.rule);
     throw error;
   }
 }

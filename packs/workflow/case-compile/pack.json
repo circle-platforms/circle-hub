@@ -414,8 +414,8 @@
     },
     {
       "path": "functions/generate.ts",
-      "sha256": "bb2727e1cc1a7e0ef8e4413e6f63dafe69b56ef265b8e55c0964920a3e6ef09a",
-      "size": 19751
+      "sha256": "8528875d113791772203b0c79fd4b04759e993fec5cb9d3a67e4e0b64d1d1c41",
+      "size": 19410
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/agent.ts",
@@ -479,8 +479,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/index.ts",
-      "sha256": "a743870a49985680df050ea284025c78d6e8c3ebb300ee7d2e40b8733389db67",
-      "size": 79452
+      "sha256": "9527506256378a5bca4aa7a57522b3d8f59213ad87c55200247e2a76da8dd749",
+      "size": 80257
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/plan-ir.schema.json",
@@ -804,8 +804,8 @@
     },
     {
       "path": "functions/script-method.ts",
-      "sha256": "4600ed5a1954840c797dc5771f388b170af5aa01e03079de2cc206c78128c289",
-      "size": 12298
+      "sha256": "aaf233c364d15450fc1e61becca0204ccd5d7a660f656ee75b32a502f850457a",
+      "size": 15628
     },
     {
       "path": "functions/seal-recompose.ts",

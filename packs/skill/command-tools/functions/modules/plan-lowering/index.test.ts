@@ -1283,7 +1283,7 @@ test('the arguments of a script are written so that a cell of the workbook can h
   const run = (args: unknown[], keywords: Record<string, string | number> = {}) => { const [step] = lowered({ steps: [{ object: 'bench', method: 'launch', args, keywords }] }).steps; return [step.args, step.keywords]; };
   assert.deepEqual(run(['client0', 'ask.py', '3 "a b"'], { timeout: 5 }), [['client0', 'ask.py', '3 "a b"'], { timeout: 5 }]);
   assert.deepEqual(run(['client0', 'ask.py', `'{"a": 1, "b": 2}' it`]), [['client0', 'ask.py', '"{\\"a\\": 1, \\"b\\": 2}" it'], {}]);
-  assert.deepEqual(run(['client0', 'ask.py', 'http://192.0.2.1/?a=1 20'].map((arg) => arg.replace('192.0.2.1', 'example.test')), { timeout: 5 }), [['client0', 'ask.py'], { timeout: 5, args: 'http://example.test/?a=1 20' }], 'a text that begins like a=b is given by the name of its parameter');
+  assert.deepEqual(run(['client0', 'ask.py', 'http://192.0.2.1/?a=1 20'].map((arg) => arg.replace('192.0.2.1', 'example.test')), { timeout: 5 }), [['client0', 'ask.py', 'http://example.test/?a=1 20'], { timeout: 5 }], 'the workbook writer quotes a text that begins like a=b');
   assert.deepEqual(run(['client0', 'ask.py'], { args: '18612' }), [['client0', 'ask.py', '18612'], {}], 'a number given by name would reach the script as another type');
   assert.deepEqual(run(['client0', 'ask.py']), [['client0', 'ask.py'], {}]);
   assert.deepEqual(run(['client0', 'ask.py', 'x'], { args: 'y' }), [['client0', 'ask.py', 'x'], { args: 'y' }], 'two texts for one parameter are left for the check of the call');
@@ -1293,9 +1293,11 @@ test('the host and the script are the first two arguments by place, whatever way
   const run = (args: unknown[], keywords: Record<string, string | number> = {}, method = 'launch') => { const c = scripted(); c.profile!.allowed.push({ object: 'bench', method: 'printed', parameters: { host: 'script_host', script: 'script_name', wait: 'runner_option' } }); const [step] = lowered({ steps: [{ object: 'bench', method, args, keywords }] }, c).steps; return [step.args, step.keywords]; };
   assert.deepEqual(run(['client0'], { script: 'ask.py', args: '18612', timeout: 5 }), [['client0', 'ask.py', '18612'], { timeout: 5 }]);
   assert.deepEqual(run([], { args: '3 x', script: 'ask.py', host: 'client0' }), [['client0', 'ask.py', '3 x'], {}]);
-  assert.deepEqual(run([], { host: 'client0', script: 'ask.py', args: 'a=1 b' }), [['client0', 'ask.py'], { args: 'a=1 b' }]);
+  assert.deepEqual(run([], { host: 'client0', script: 'ask.py', args: 'a=1 b' }), [['client0', 'ask.py', 'a=1 b'], {}]);
   assert.deepEqual(run([], { host: 'client0', script: 'ask.py', wait: 5 }, 'printed'), [['client0', 'ask.py'], { wait: 5 }]);
-  assert.deepEqual(run(['client0', 'ask.py', '3 x', '40']), [['client0', 'ask.py', '3 x', '40'], {}]);
+  assert.deepEqual(run(['client0', 'ask.py', '3 x', '40']), [['client0', 'ask.py', '3 x'], { timeout: 40 }], 'what stands behind the arguments by place is a limit of the call');
+  assert.deepEqual(run(['client0', 'ask.py', '5'], {}, 'printed'), [['client0', 'ask.py'], { wait: 5 }]);
+  assert.deepEqual(run(['client0', 'ask.py', '3 x', '40'], { timeout: 5 }), [['client0', 'ask.py', '3 x', '40'], { timeout: 5 }]);
   for (const [args, keywords] of [[['ask.py'], { host: 'client0' }], [[], { script: 'ask.py' }], [['client0', 'ask.py'], { script: 'ask.py' }]] as const) assert.deepEqual(run([...args], { ...keywords }), [args, keywords], 'a call that lacks an argument or gives one twice is left for the check of the call');
 });
 
@@ -1306,7 +1308,7 @@ test('a recorded address names its parameter in the plan as it is sent, behind t
   const rows = (data: any): Array<[string, unknown]> => data.recomposition.rebindings.map((row: any) => { const at = row.slot.replace(/#\d+$/, '').split('/').slice(1).reduce((node: any, key: string) => node?.[key], data); return [row.slot, at]; });
   const steps = [file, shell, bench(['client0', 'ask.py', '${addr:vip} 80']), bench(['client0', 'ask.py', '--to=x ${addr:vip}'])];
   const flat = rows(lowered({ address_bindings, steps }));
-  assert.equal(flat.length, 3); assert.deepEqual(flat.map(([slot]) => slot.replace(/^\/steps\/\d+/, '')), ['/args/0#0', '/args/2#0', '/keywords/args#0']);
+  assert.equal(flat.length, 3); assert.deepEqual(flat.map(([slot]) => slot.replace(/^\/steps\/\d+/, '')), ['/args/0#0', '/args/2#0', '/args/2#0']);
   for (const [slot, text] of flat) assert.ok(typeof text === 'string' && text.includes('203.0.113.7'), `${slot} ${String(text)}`);
   const blocks = rows(lowered({ address_bindings, steps: undefined, expects: undefined, blocks: [{ kind: 'SLEEP', id: 'w' }, ...steps.map((call, i) => ({ kind: 'STEP', id: `b${i}`, call }))] }));
   assert.equal(blocks.length, 3); for (const [slot, text] of blocks) assert.ok(slot.startsWith('/blocks/') && typeof text === 'string' && text.includes('203.0.113.7'), `${slot} ${String(text)}`);
