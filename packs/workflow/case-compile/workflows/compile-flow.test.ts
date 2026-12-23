@@ -11,7 +11,7 @@ import { plumbGatePayloadError } from '../functions/plumb-cli.ts';
 import { lookupFixture, writeLookupDownload } from '../testing/lookup-fixture.ts';
 import { commandApproved, commandSegments } from '../testing/circle-approval.ts';
 import { renderTaskBrief, SUBAGENT_ROLES } from '../functions/subagent-roles.ts';
-import { autoidOf, BOOKING, LOG_LINE, makeWorld, RECOMPOSE_RUN, SECRETS, SKILL, startArgs, type Options } from '../testing/flow-bench.ts';
+import { autoidOf, BOOKING, LOG_LINE, makeWorld, RECOMPOSE_RUN, SECRETS, SKILL, startArgs, type Options, type Out } from '../testing/flow-bench.ts';
 
 const SOURCE = readFileSync(new URL('./compile-flow.js', import.meta.url), 'utf8');
 const COMMANDS_DECL = JSON.parse(readFileSync(new URL('./compile-flow.commands.json', import.meta.url), 'utf8')) as {
@@ -822,8 +822,8 @@ test('a stop tells the stop tool the booking its launch was given, and a stop gi
   assert.deepEqual([seen[2]!.includes('--booking'), seen[2]!.includes('--booking-acquired')], [false, false]);
 });
 
-// A Hub that answers what the closing tools ask it: no successors of any plan run (nothing runs on the devices), and the release of a test-bed booking, which it keeps.
-async function bookingHub(t: TestContext) {
+// A Hub that answers what the closing tools ask it: no successors of any plan run (nothing runs on the devices, unless `jobs` tells of some), and the release of a test-bed booking, which it keeps.
+async function bookingHub(t: TestContext, jobs?: (run: string) => unknown[]) {
   const { createServer } = await import('node:http');
   const released: string[] = [];
   const srv = createServer(async (req, res) => {
@@ -831,6 +831,7 @@ async function bookingHub(t: TestContext) {
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c as Buffer);
     if (url.startsWith('/run-export/') && url.endsWith('/successors')) { res.end(JSON.stringify({ schema: 'run-successors@1', run: url.split('/')[2]!, successors: [] })); return; }
+    if (jobs && url.startsWith('/run-export/') && url.endsWith('/jobs')) { const run = url.split('/')[2]!; res.end(JSON.stringify({ schema: 'run-jobs@1', run, jobs: jobs(run) })); return; }
     if (url === '/mcp') {
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { params?: { name?: string; arguments?: Record<string, unknown> } };
       if (body.params?.name === 'start_run' && body.params.arguments?.pack === 'test-bed') {
@@ -1177,4 +1178,153 @@ test('a pack published anew before the failures of the round that is back were a
   assert.equal(renewed.status, 'done', String(renewed.reason ?? ''));
   assert.ok(w.started.slice(begun).some((label) => label.startsWith('失败分析')), JSON.stringify(w.started.slice(begun)));
   assert.match(w.pipelineCalls.filter((call) => call.includes('task-brief.ts') && call.includes('--role write')).at(-1)!, /--prior-notes/);
+});
+
+// Matrix row 197: a launch with a newer pack renewed the compile at once while a batch of it was on the devices, and up to half an hour of their time was not used.
+const beforeRenewal = (commands: string[]): string[] => { const all = shape(commands); return all.slice(0, all.indexOf('pipeline.ts renew')).filter((c) => c !== 'pipeline.ts checkpoint'); };
+const writersBriefs = (calls: string[]): string[] => calls.filter((call) => call.includes('task-brief.ts') && call.includes('--role write'));
+
+test('a pack published anew while a batch is on the devices: its job is waited for, what failed there is analysed and written again with its returns, and then the compile goes on', async () => {
+  let updated = false;
+  // Three batches of one case: the first is back, the second is on the devices when the first launch has used up its wait, the third is not merged yet.
+  const w = await makeWorld({ cases: 3, batchSize: 1, verdict: (run) => (run === 2 ? 'fail' : 'pass'), slices: (run) => (run === 2 ? 14 : 0), inputs: () => (updated ? { changed: ['pack'] } : undefined) });
+  assert.equal((await w.run(startArgs())).status, 'stopped');
+  assert.deepEqual([existsSync('returns-1'), existsSync('returns-1-b2'), w.merges.size], [true, false, 2]);
+  updated = true;
+  const mark = w.commands.length, begun = w.started.length, briefs = w.pipelineCalls.length, done = await w.run(startArgs());
+  assert.equal(done.status, 'done', String(done.reason ?? ''));
+  assertMatchesWorkflowCommands(w.commands);
+  const second = w.commands.slice(mark), waited = second.find((c) => toolOf(c) === 'download-returns.ts')!;
+  assert.deepEqual(beforeRenewal(second), ['pipeline.ts position', 'pipeline.ts inputs', 'download-returns.ts', 'download-returns.ts', 'download-returns.ts', 'pipeline.ts position', 'task-brief.ts', 'pipeline.ts note']);
+  assert.deepEqual([word(waited, '--run'), word(waited, '--out')], ['run_01mergemergemergemerge02', 'returns-1-b2']);
+  assert.deepEqual(w.started.slice(begun).map((label) => label.split(' ').slice(0, 2).join(' ')), ['失败分析 01', '编写 01'], 'the two cases that did not fail go on with their plans');
+  assert.match(writersBriefs(w.pipelineCalls.slice(briefs))[0]!, /--prior-returns returns-1-b2 --prior-notes notes/);
+  assert.ok(w.logs.includes('这份编译用的资料已经更新（工作流包）。有一批用例的测试执行结果还没有取回：先取回，再接着做'), w.logs.join('\n'));
+});
+
+test('what a launch with a newer pack finds of the batch that went to the devices: a job that ended meanwhile is collected, and one that gives nothing holds the renewal up for one command at most', async () => {
+  const away = () => Promise.reject(new Error('合成：客户端停下了')), wait = (ended: string[]) => ({ code: SYSEXITS.EX_TEMPFAIL, output: '暂时不可用：合成：没有等到。\n' + JSON.stringify({ name: 'operations/device-run/' + MERGE_RUN, done: false, metadata: { schema: 'device-returns-operation@1', run: MERGE_RUN, ended }, error: { code: SYSEXITS.EX_TEMPFAIL, message: '合成：没有等到' } }) });
+  // What reading the returns gives in the first launch and in the one with the newer pack; nothing is what the devices bring.
+  const ways: Array<{ name: string; first?: () => Out | Promise<Out>; then?: () => Out; unsent?: true; reads: number; used?: true; said?: string }> = [
+    { name: 'the job ended while nobody waited for it', first: away, reads: 1, used: true },
+    { name: 'the Hub did not send it, and no launch has read that', first: away, unsent: true, reads: 1 },
+    { name: 'the Hub did not send it, and a launch has stopped at that', unsent: true, reads: 0 },
+    { name: 'the Hub made no job of it, and no launch has read that', first: away, then: () => wait([]), reads: 1, said: '合成：没有等到' },
+    { name: 'the Hub made no job of it, and a launch has stopped at that', first: () => wait([]), reads: 0 },
+    { name: 'the Hub does not know how the job ended', first: away, then: () => wait(['unknown']), reads: 1, said: '合成：没有等到' },
+    { name: 'the list of its jobs cannot be read', first: away, then: () => ({ code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成：作业列表读不出来。' }), reads: 1, said: '暂时不可用：合成：作业列表读不出来。' },
+    { name: 'the command ran into its limit', first: away, then: () => ({ code: 124, output: 'Command ended: timeout' }), reads: 1, said: 'Command ended: timeout' },
+    { name: 'the command said nothing', first: away, then: () => ({ code: 1, output: '' }), reads: 1, said: '退出码 1' },
+  ];
+  for (const way of ways) {
+    let updated = false;
+    const w = await makeWorld({ cases: 2, verdict: (run, autoid) => (run === 1 && way.used && autoid === autoidOf(1) ? 'fail' : 'pass'), inputs: () => (updated ? { changed: ['pack'] } : undefined),
+      unsent: () => (way.unsent && w.merges.size < 2 ? BASELINE_MISSING : undefined),
+      intercept: (tool, argv) => (tool === 'download-returns.ts' && argv[argv.indexOf('--run') + 1] === MERGE_RUN ? (updated ? way.then : way.first)?.() : undefined) });
+    assert.equal((await w.run(startArgs())).status, 'stopped', way.name);
+    updated = true;
+    const mark = w.commands.length, begun = w.started.length, done = await w.run(startArgs());
+    assert.equal(done.status, 'done', way.name + ': ' + String(done.reason));
+    const analysed = way.used ? ['task-brief.ts', 'pipeline.ts note'] : [];
+    assert.deepEqual(beforeRenewal(w.commands.slice(mark)), ['pipeline.ts position', 'pipeline.ts inputs', ...(way.reads ? ['download-returns.ts', 'pipeline.ts position'] : []), ...analysed], way.name);
+    assert.deepEqual(w.started.slice(begun).filter((label) => label.startsWith('编写 ')).map((label) => label.slice(0, 5)), way.used ? ['编写 01'] : [], way.name);
+    assert.equal(w.resubmits.length, 0, way.name);
+    const said = w.logs.filter((line) => line.startsWith('这一批没有结果可取，不再等，接着做：'));
+    assert.deepEqual(said, way.said === undefined ? [] : ['这一批没有结果可取，不再等，接着做：' + way.said], way.name);
+  }
+});
+
+test('while the job is known to be at work the compile is not renewed without it: the launch stops as any launch does at the end of its wait, when the Hub no longer answers and when the client does not run the command, and the next one waits on', async () => {
+  const outage = { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成：Hub 没有应答。\n' + JSON.stringify({ name: 'operations/device-run/' + MERGE_RUN, done: false, metadata: { schema: 'device-returns-operation@1', run: MERGE_RUN, ended: ['running'] }, error: { code: SYSEXITS.EX_UNAVAILABLE, message: '合成：Hub 没有应答' } }) };
+  const ways: Array<[string, (() => Out | Promise<Out>) | undefined, number, RegExp]> = [
+    ['the wait of the launch is used up', undefined, 12, /^暂时不可用：测试执行等了 84 分钟还没有结束，设备输出尚未保存。.*接着等这一轮。$/],
+    ['the Hub no longer answers', () => outage, 1, /^暂时不可用：合成：Hub 没有应答。/],
+    ['the client did not run the command', () => Promise.reject(new Error('合成：这条命令没有运行')), 1, /^暂时不可用：合成：这条命令没有运行。/],
+  ];
+  for (const [name, answer, reads, reason] of ways) {
+    let launch = 1;
+    const w = await makeWorld({ cases: 2, verdict: (run, autoid) => (run === 1 && autoid === autoidOf(1) ? 'fail' : 'pass'), slices: (run) => (run === 1 ? 13 + (answer ? 0 : 12) : 0), inputs: () => (launch > 1 ? { changed: ['pack'] } : undefined), intercept: (tool) => (tool === 'download-returns.ts' && launch === 2 ? answer?.() : undefined) });
+    assert.equal((await w.run(startArgs())).status, 'stopped', name);
+    launch = 2;
+    let mark = w.commands.length;
+    const stopped = await w.run(startArgs());
+    assert.equal(stopped.status, 'stopped', name); assert.match(String(stopped.reason), reason, name);
+    assert.deepEqual([ranTool(w.commands.slice(mark), 'download-returns.ts'), shape(w.commands.slice(mark)).includes('pipeline.ts renew'), readJson('pipeline.json').renewed], [reads, false, undefined], name);
+    launch = 3; mark = w.commands.length;
+    const done = await w.run(startArgs());
+    assert.equal(done.status, 'done', name + ': ' + String(done.reason));
+    assert.deepEqual(beforeRenewal(w.commands.slice(mark)).slice(-4), ['download-returns.ts', 'pipeline.ts position', 'task-brief.ts', 'pipeline.ts note'], name);
+  }
+});
+
+// The Hub shows a job that it lost sight of, as after a restart of its own, as running until an administrator takes it up.
+test('a job that never comes to its end stops one launch with a newer pack at the end of its wait; the next one that has waited as long goes on without it', async () => {
+  let launch = 1;
+  const running = { code: SYSEXITS.EX_TEMPFAIL, output: JSON.stringify({ name: 'operations/device-run/' + MERGE_RUN, done: false, metadata: { schema: 'device-returns-operation@1', run: MERGE_RUN, ended: ['running'] }, error: { code: SYSEXITS.EX_TEMPFAIL, message: '合成：还没有结束' } }) };
+  const w = await makeWorld({ cases: 2, inputs: () => (launch > 1 ? { changed: ['pack'] } : undefined), intercept: (tool, argv) => (tool === 'download-returns.ts' && argv[argv.indexOf('--run') + 1] === MERGE_RUN ? running : undefined) });
+  assert.equal((await w.run(startArgs())).status, 'stopped');
+  launch = 2;
+  const stopped = await w.run(startArgs());
+  assert.match(String(stopped.reason), /^暂时不可用：测试执行等了 84 分钟还没有结束/);
+  assert.equal(readJson('pipeline.json').renewed, undefined);
+  const mark = w.commands.length, done = await w.run(startArgs());
+  assert.equal(done.status, 'done', String(done.reason ?? ''));
+  assert.equal(beforeRenewal(w.commands.slice(mark)).filter((c) => c === 'download-returns.ts').length, 12);
+  assert.ok(w.logs.includes('这一批没有结果可取，不再等，接着做：测试执行等了 84 分钟还没有结束'), w.logs.join('\n'));
+  assert.equal(readJson('pipeline.json').renewed, 1);
+});
+
+test('a launch that ended while the plans of a merge were handed in left a job without a merge record: a launch with a newer pack waits for that one too', async () => {
+  let updated = false;
+  const w = await makeWorld({ cases: 2, verdict: (run, autoid) => (run === 1 && autoid === autoidOf(1) ? 'fail' : 'pass'), slices: (run) => (run === 1 ? 1 : 0), inputs: () => (updated ? { changed: ['pack'] } : undefined),
+    intercept: (tool, _argv, count) => (tool === 'open-merge.ts' && count === 4 ? { code: SYSEXITS.EX_SOFTWARE, output: '暂时不可用：断连' } : undefined) });
+  assert.equal((await w.run(startArgs())).status, 'stopped');
+  assert.deepEqual([readJson('merge-1/merge-state.json').merge_run, existsSync('merge-1/open-merge.json')], [MERGE_RUN, false]);
+  updated = true;
+  const mark = w.commands.length, briefs = w.pipelineCalls.length, done = await w.run(startArgs());
+  assert.equal(done.status, 'done', String(done.reason ?? ''));
+  const second = w.commands.slice(mark);
+  assert.deepEqual(beforeRenewal(second), ['pipeline.ts position', 'pipeline.ts inputs', 'download-returns.ts', 'download-returns.ts', 'pipeline.ts position', 'task-brief.ts', 'pipeline.ts note']);
+  assert.equal(word(second.find((c) => toolOf(c) === 'download-returns.ts')!, '--run'), MERGE_RUN);
+  assert.match(writersBriefs(w.pipelineCalls.slice(briefs))[0]!, /--prior-returns returns-1 --prior-notes notes/);
+});
+
+test('a launch with a newer pack that ends at any command before the compile is renewed is followed by one that goes on from there, and the batch is collected once', async () => {
+  const ends: string[] = [];
+  for (let at = 1; ends.at(-1) !== 'pipeline.ts renew'; at++) {
+    let launch = 1, seen = 0;
+    const w = await makeWorld({ cases: 2, verdict: (run, autoid) => (run === 1 && autoid === autoidOf(1) ? 'fail' : 'pass'), slices: (run) => (run === 1 ? 13 : 0), inputs: () => (launch > 1 ? { changed: ['pack'] } : undefined),
+      intercept: (tool, argv) => { if (launch !== 2 || ++seen < at) return undefined; ends[at - 1] ??= tool + (tool === 'pipeline.ts' ? ' ' + argv[0] : ''); return Promise.reject(new Error('合成：客户端停下了')); } });
+    assert.equal((await w.run(startArgs())).status, 'stopped');
+    launch = 2;
+    const second = await w.run(startArgs()), said = 'ended at ' + at + ', ' + ends[at - 1];
+    // A question the Hub was not asked is no answer that something changed: the launch goes on with the round and stops at the next command.
+    assert.equal(second.status, 'stopped', said);
+    launch = 3;
+    const briefs = w.pipelineCalls.length, done = await w.run(startArgs());
+    assert.equal(done.status, 'done', said + ': ' + String(done.reason));
+    assert.deepEqual([existsSync('returns-1'), existsSync('returns-2'), w.deviceRuns.n, readJson('pipeline.json').renewed], [true, false, 2, 1], said);
+    assert.match(writersBriefs(w.pipelineCalls.slice(briefs))[0]!, /--prior-returns returns-1 --prior-notes notes/, said);
+  }
+  assert.deepEqual(ends, ['pipeline.ts position', 'pipeline.ts inputs', 'download-returns.ts', 'download-returns.ts', 'pipeline.ts position', 'task-brief.ts', 'pipeline.ts note', 'pipeline.ts renew']);
+});
+
+test('a user who stops the compile while a launch with a newer pack waits for the devices gets the answer of any stop: the job on the devices is named, the booking stays, and nothing was renewed', async (t) => {
+  const run = 'run_01mrg000000000000000000000', job = 'e'.repeat(64);
+  let ended: string | null = null, launch = 1;
+  const hub = await bookingHub(t, (asked) => (asked === run ? [{ job, verification_run: run, plan_run: 'run_01p00000000000000000000000', items: [autoidOf(0)], sha256: '1'.repeat(64), frozen: false, outcome: 'effective', ended, rows: null }] : []));
+  const w = await makeWorld({ cases: 1, hubUrl: hub.url, slices: 30, inputs: () => (launch > 1 ? { changed: ['pack'] } : undefined), intercept: (tool, _argv, count) => (tool === 'download-returns.ts' && count > 14 ? Promise.reject(new Error('合成：客户端停下了')) : undefined) });
+  assert.equal((await w.run(startArgs())).status, 'stopped');
+  // The run of the merge as the Hub numbers one: the numbers of the bench are shorter.
+  writeFileSync(join('merge-1', 'open-merge.json'), JSON.stringify({ ...readJson(join('merge-1', 'open-merge.json')), merge_run: run })); w.merges.set(run, w.merges.get(MERGE_RUN)!);
+  launch = 2;
+  assert.equal((await w.run(startArgs())).status, 'stopped');
+  assert.equal(shape(w.commands).includes('pipeline.ts renew'), false);
+  const stopped = await w.run(startArgs({ stop: true }));
+  assertMatchesWorkflowCommands(w.commands);
+  assert.deepEqual([stopped.status, stopped.stopped_by_user, stopped.active_remote_jobs, stopped.environment_released, hub.released], ['stopped', true, [{ run, job, items: [autoidOf(0)] }], false, []]);
+  assert.match(String(stopped.reason), /^已按要求停在“编写后待合并或交付”步骤，之后不再继续发起测试执行。设备上仍有 1 个没做完的测试执行/);
+  ended = 'done';
+  const idle = await w.run(startArgs({ stop: true }));
+  assert.deepEqual([idle.active_remote_jobs, idle.environment_released, hub.released], [[], true, [BOOKING]]);
 });

@@ -14,6 +14,7 @@ import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 import { loadPriorDeviceHistory } from './authoring-brief.ts';
 import { main, POLL_MS, RETURNS_FORMAT, UNDISPATCHED_MS, type Timing } from './download-returns.ts';
 import { contractFailureMarkers, passReviewInputs } from '../functions/generate-workbook.ts';
+import { rowsOfRound } from '../functions/round-position.ts';
 
 const TOKEN = 'synthetic-token-1234', RUN = 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', PLAN = 'run_01bbbbbbbbbbbbbbbbbbbbbbbb';
 const text = (s: string) => Buffer.from(s);
@@ -296,9 +297,9 @@ test('--wait gives up at its limit, and sooner when the run shows no job at all,
   const never = await hub(running, []); t.after(never.close);
   const late = clock(), slow = await run(never.url, join(dir, 'a'), ['--wait', '50'], late);
   assert.equal(slow.code, 75);
-  assert.deepEqual([JSON.parse(slow.stdout).done, JSON.parse(slow.stdout).error.code], [false, 75]);
   // The client puts standard error before standard output, and the workflow reports the first line that is not marked as waiting.
   assert.match(slow.stderr.split('\n').find((line) => !line.startsWith('等待：'))!, /^暂时不可用：等了 50 秒，测试执行还没有结束/);
+  assert.deepEqual([JSON.parse(slow.stdout).done, JSON.parse(slow.stdout).error.code], [false, 75]);
   assert.match(slow.stderr, /等了 50 秒，测试执行还没有结束，设备输出尚未保存。用同一命令继续等待/);
   assert.deepEqual(late.pauses, [1_000, 2_000, 4_000, 8_000, 16_000, 19_000], 'the pauses double, and the last one ends at the limit');
   const pending = running();
@@ -556,6 +557,21 @@ test('a plan run written by another version of the pack still has the commands i
   assert.deepEqual(contractFailureMarkers(contract), ['Failed to run the synthetic command']);
   assert.deepEqual(contractFailureMarkers(text('not a contract')), [], 'a contract that cannot be read declares none');
   assert.deepEqual(contractFailureMarkers(text(JSON.stringify(signTypedRuntime(structuredClone(CONTRACT_DOC))))), [], 'a contract without markers declares none');
+});
+
+// A compile that goes on under a newer version of the pack collects with the tools of that version what was on the devices.
+test('a pass of a plan with blocks that another version of the pack had checked is kept without a verdict, and its round reads it as the pass the run ended with', async (t) => {
+  const { items, answer, make, contract, profile, inventory } = deviceRefusedAnother(), clean = text('seat# configure widget\nseat#\n'), plan = make(PREVIOUS_VERSION);
+  answer.jobs[0].rows = [{ item: items[0], verdict: 'pass', evidence: { log: ref(clean) } }, { item: items[1], verdict: 'pass', evidence: { log: ref(clean) } }, { item: items[2], verdict: 'fail', evidence: { log: ref(log) } }] as typeof answer.jobs[0]['rows'];
+  const claim = plan.submission.items[0]!.slots.plan[0]!;
+  Object.assign(claim, { data: { ...claim.data, blocks: [{ id: 'block-1' }] } });
+  const h = await hub(answer, [deviceReturn, log, clean, contract, profile, inventory], [], plan); t.after(h.close);
+  const out = join(await mkdtemp(join(tmpdir(), 'cc-returns-')), 'returns-1'), done = await run(h.url, out);
+  assert.equal(done.code, 0, done.stderr);
+  const rows = (await read(out)).jobs[0].rows as Array<Record<string, unknown>>;
+  assert.deepEqual(rows.map((row) => [row.verdict, row.runner_verdict, row.missing_fact]), [['inconc', 'pass', '原始期望尚未核实'], ['pass', undefined, undefined], ['fail', undefined, undefined]]);
+  const round = (await rowsOfRound(out))!;
+  assert.deepEqual(items.map((item) => round.get(item)!.row.verdict), ['pass', 'pass', 'fail']);
 });
 
 test('the history of a case names the commands the device refused in an earlier run made with another version of the pack', async (t) => {

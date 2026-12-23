@@ -70,6 +70,8 @@ export interface FlowOptions {
   hold?: { agents: string[]; untilStoppedCase: string };
   /** An explicit stop by the user. */
   stop?: boolean;
+  /** Told the label of each command before it runs. */
+  onCommand?: (label: string) => void;
 }
 export interface FlowRun {
   /** The member's work folder. */
@@ -259,6 +261,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
   const expand = (command: string): string => command.replaceAll('%HUB_URL%', hubUrl).replaceAll('%HUB_TOKEN%', token).replaceAll('%PLUMB_URL%', options.plumb?.url ?? '%PLUMB_URL%').replaceAll('%PLUMB_API_KEY%', options.plumb?.key ?? '%PLUMB_API_KEY%');
   const execute = async (command: string, opts: { timeout?: number; label?: string } = {}): Promise<{ code: number; output: string }> => {
     chooseFailing();
+    options.onCommand?.(opts.label ?? '');
     if (options.refuseLoginAtMerge !== undefined && command.includes('/tools/open-merge.ts')) {
       bed.gateway.behaviour.loginRefused.add(options.refuseLoginAtMerge);
     }

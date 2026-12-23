@@ -2751,6 +2751,14 @@ test('a compile that stopped before the rework of the round that is back sends n
   assert.match(flagOf(task, '--note')!, /did not pass its last run, and is written again under a newer version/);
 });
 
+test('under a new pack a pass that the tools of that pack could not read again is carried as one that has passed, and its case does not go back to a writer', async () => {
+  const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'inconc', runner_verdict: 'pass', missing_fact: '原始期望尚未核实' }, { item: c, verdict: 'fail' }]);
+  const file = join('returns-1', 'index.json');
+  await writeFile(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), pass_review: { markers: 4, read: 0, downgraded: 1, wordless: 0, unread: ['合成：没有重读通过结论'] } }));
+  await renew(state, OPENED, {}, gates(t.run));
+  assert.deepEqual(state.cases.map((c) => [c.stage, c.device_passed]), [['ready', true], ['ready', true], ['writing', undefined]]);
+});
+
 test('a second renewal carries the plans whose audit was not over, and judges one that was handed in instead of having it written again', async () => {
   const plan = (note: string, more = {}) => JSON.stringify({ plan_run: 'run_x', slots: { plan: [{ data: { bucket: note, ...more } }] } });
   const { state, t } = await afterDevice((ids) => ids.map((item) => ({ item, verdict: 'pass' })));
