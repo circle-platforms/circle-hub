@@ -1,4 +1,6 @@
 import { beforeThisCompile, deviceSaid } from '../functions/device-said.ts';
+import { HOST_READS_DIRECTORY } from '../functions/device-read-lines.ts';
+import { HOSTS_LEFT_FILE, keptLeft, leftForModels } from '../functions/host-left.ts';
 import { codeDigest } from './check-plan.ts';
 import { makeFailurePacket, type FailurePacketBuilt } from './failure-packet-inputs.ts';
 import { HOW_A_ROUND_RUNS, renderCommandEntries } from '../functions/failure-packet.ts';
@@ -744,6 +746,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
     if (said.length && packet === null) add(['## How a test execution runs', ...HOW_A_ROUND_RUNS]);
     add(said);
   }
+  if (role.key === 'attribute' && runCtx) add(leftForModels(keptLeft(await readFile(join(cwd.canonical, HOST_READS_DIRECTORY, HOSTS_LEFT_FILE), 'utf8').then((text) => JSON.parse(text) as unknown).catch(() => null), runCtx.runMeta.run)));
   if (role.key !== 'fidelity') add(await beforeThisCompile(cwd.canonical));
   return {
     brief,
