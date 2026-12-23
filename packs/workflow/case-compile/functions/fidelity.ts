@@ -2,6 +2,7 @@ import { isRecord } from './text.ts';
 import { validContext, validParts, type AuthoredContext } from './execution-context.ts';
 import { managedSession, type ManagedSession } from './managed-sessions.ts';
 import { PLAN_DATA } from './refusal-form.ts';
+import type { ExecutionCriterion } from './runner-version.ts';
 import {
   fidelityBrief as genericFidelityBrief, fidelityProblems as genericFidelityProblems,
   uncoveredAuthorStep as genericUncoveredAuthorStep,
@@ -19,6 +20,7 @@ export function authorPath(fields: unknown): string[] | undefined {
 export interface FidelityScope extends AuthoredContext {
   path?: string[];
   execution_contexts?: readonly ManagedSession[];
+  execution_criteria?: readonly ExecutionCriterion[];
 }
 
 export function fidelityScope(fields: unknown, run?: unknown): FidelityScope {
@@ -29,7 +31,23 @@ export function fidelityScope(fields: unknown, run?: unknown): FidelityScope {
     path: authorPath(fields),
     ...(context !== undefined ? { execution_context: validContext(context) || validParts(context) ? context : null } : {}),
     ...(Array.isArray(group?.execution_contexts) ? { execution_contexts: group.execution_contexts } : {}),
+    ...(Array.isArray(group?.execution_criteria) ? { execution_criteria: group.execution_criteria } : {}),
   };
+}
+
+/** What the runner checks where the plan binds an expectation to a registered check in the place of an assertion, by the block whose call it reads. */
+function boundChecks(original: unknown, plan: Record<string, unknown>, blocks: ReadonlyArray<Record<string, unknown>>, criteria: readonly ExecutionCriterion[]): Map<number, Array<{ text: string; expectation?: string }>> {
+  const trace = isRecord(original) && isRecord(original.traceability) ? original.traceability : {}, atoms = Array.isArray(trace.source_atoms) ? trace.source_atoms.filter(isRecord) : [];
+  const out = new Map<number, Array<{ text: string; expectation?: string }>>();
+  // A comparison of two captures runs nothing, so it is no step of the plan.
+  const steps = blocks.flatMap((block, i) => (block.kind === 'CAPTURE_COMPARE' ? [] : [{ index: i + 1, call: isRecord(block.call) ? block.call : block }]));
+  for (const row of Array.isArray(plan.execution_requirements) ? plan.execution_requirements.filter(isRecord) : []) {
+    const step = steps[Number(row.after) - 1], found = step && criteria.find((one) => one.id === row.criterion && one.calls.includes(`${step.call.object}.${step.call.method}`));
+    if (!step || !found) continue;
+    const expectation = atoms.find((atom) => atom.kind === 'expectation' && atom.quote_ref === row.expectation)?.id;
+    out.set(step.index, [...(out.get(step.index) ?? []), { text: `${found.id}, a check of the runner on the result of this call: ${found.takes}`, ...(typeof expectation === 'string' ? { expectation } : {}) }]);
+  }
+  return out;
 }
 
 // Only the sessions selected by actual calls enter the audit. A claim in the recomposition is not an author's declaration.
@@ -50,7 +68,7 @@ export function fidelityBrief(item: string, original: unknown, plan: unknown, sc
     ? { ...original, preconditions: original.preconditions.flatMap(row =>
         isRecord(row) && Array.isArray(row.parts) ? row.parts : [row]) }
     : original;
-  return genericFidelityBrief(item, source, plan, { path: scope.path, declared: scope.execution_context, sessions });
+  return genericFidelityBrief(item, source, plan, { path: scope.path, declared: scope.execution_context, sessions, checks: boundChecks(original, data, blocks.filter(isRecord), scope.execution_criteria ?? []) });
 }
 
 /** message is for the people who read the check on the Hub, english for the model that writes the plan. */

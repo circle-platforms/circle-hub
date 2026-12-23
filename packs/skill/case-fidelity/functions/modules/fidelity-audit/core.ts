@@ -314,7 +314,7 @@ export function ownText(literal: string, reads: number | null, sent: readonly Se
 
 /** Which output an assertion reads. The program lists it; whether that output can show the expectation is the auditor's to judge. */
 export interface AssertionRead { text: string; reads: number | null; command: string; expectation?: string; printed_for_every_request?: string[] }
-function assertionReads(blocks: ReadonlyArray<Record<string, unknown>>, expects: ReadonlyArray<Record<string, unknown>>): AssertionRead[] {
+function assertionReads(blocks: ReadonlyArray<Record<string, unknown>>, expects: ReadonlyArray<Record<string, unknown>>, checks: AuditScope['checks']): AssertionRead[] {
   const commandOf = (index: number | null): string => { const block = index === null ? undefined : blocks[index - 1], call = block && isRecord(block.call) ? block.call : null, args = call ? call.args : block?.cmds; return Array.isArray(args) ? args.map(String).join(' ').split('\n', 1)[0]!.slice(0, 200) : ''; };
   const sent = blocks.map((block, k): SentCommand => { const call = isRecord(block.call) ? block.call : null, args = call ? call.args : block.cmds; return { block: k + 1, object: text(call ? call.object : block.host), configures: configures(block.kind, call?.method), text: Array.isArray(args) ? args.map(String).join('\n') : '' }; });
   const row = (value: Record<string, unknown>, shown: unknown, reads: number | null): AssertionRead => {
@@ -324,7 +324,8 @@ function assertionReads(blocks: ReadonlyArray<Record<string, unknown>>, expects:
   const outputs = new Map<string, number>();
   blocks.forEach((block, k) => { for (const name of [block.output, block.register, block.id]) if (typeof name === 'string' && name && !outputs.has(name)) outputs.set(name, k + 1); });
   const flat = expects.map((e) => row(e, e.text, typeof e.after === 'number' ? e.after : null));
-  return [...flat, ...blocks.flatMap((block, k) => (Array.isArray(block.assertions) ? block.assertions.filter(isRecord).map((a) => row(a, a.literal, (typeof a.output === 'string' ? outputs.get(a.output) : k + 1) ?? null)) : []))];
+  const registered = [...(checks ?? [])].flatMap(([index, list]) => list.map((check): AssertionRead => ({ text: check.text, reads: index, command: commandOf(index), ...(check.expectation ? { expectation: check.expectation } : {}) })));
+  return [...flat, ...blocks.flatMap((block, k) => (Array.isArray(block.assertions) ? block.assertions.filter(isRecord).map((a) => row(a, a.literal, (typeof a.output === 'string' ? outputs.get(a.output) : k + 1) ?? null)) : [])), ...registered];
 }
 
 const V2_DIGEST = new WeakMap<FidelityBrief, string>();
@@ -337,6 +338,11 @@ export interface AuditScope {
   path?: readonly string[];
   declared?: ExecutionScope | null;
   sessions?: ReadonlyMap<number, ExecutionContext>;
+  /**
+   * The checks the runner itself makes of the result of a block, by block index: what each looks at, and the expectation the plan binds to it. The plan writes no
+   * assertion for them. On 2026-12-23 three of 25 right plans were sent back because their briefs named none: "no assertion of the plan shows it".
+   */
+  checks?: ReadonlyMap<number, ReadonlyArray<{ text: string; expectation?: string }>>;
 }
 
 interface BriefParts {
@@ -375,6 +381,10 @@ function buildBriefParts(item: string, original: unknown, plan: unknown, scope: 
     const block = blocks[index - 1];
     if (block) block.execution_context = session;
   }
+  for (const [index, checks] of scope.checks ?? []) {
+    const block = blocks[index - 1];
+    if (block) block.asserts = [...(Array.isArray(block.asserts) ? block.asserts : []), ...checks.map((check) => check.text)];
+  }
   const exemptions = preconditionExemptions(normalized.preconditions, data, planSteps, planBlocks, legacy);
   // Keep the cited condition and its target, without the writer's explanation or proposed remedy.
   const conditions: unknown[] = isRecord(data.block_context) && Array.isArray(data.block_context.preconditions) ? data.block_context.preconditions : [];
@@ -394,7 +404,7 @@ function buildBriefParts(item: string, original: unknown, plan: unknown, scope: 
     literal_lengths: literalLengths(blocks),
     exemptions,
     unmet,
-    assertion_reads: legacy ? [] : assertionReads(blocks, expects),
+    assertion_reads: legacy ? [] : assertionReads(blocks, expects, scope.checks),
   };
 }
 

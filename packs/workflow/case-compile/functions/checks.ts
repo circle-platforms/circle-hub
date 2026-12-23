@@ -1,4 +1,4 @@
-import { coversOriginals, observationFor } from './runner-version.ts';
+import { coversOriginals, executionCriteria, observationFor } from './runner-version.ts';
 import { requiredContext } from './managed-sessions.ts';
 import {recompositionGaps} from './recomposition.ts';
 import {PLAN_DATA,refusalEnglish,refusalText} from './refusal-form.ts';
@@ -469,7 +469,7 @@ export function checkCommandsKnown(input:unknown):Outcome[]{
 function briefOf(s: CheckSubject): { brief: FidelityBrief | null; plan: Record<string, unknown>; fidelity: unknown } {
   const frozen = isRecord(s.recomposition) && isRecord(s.recomposition.record) ? s.recomposition.record : s.recomposition;
   const { fidelity, ...plan } = isRecord(s.data) ? s.data : {};
-  return { brief: fidelityBrief(s.item, frozen, plan, { ...fidelityScope(s), execution_contexts: s.profile?.execution_contexts }), plan, fidelity };
+  return { brief: fidelityBrief(s.item, frozen, plan, { ...fidelityScope(s), execution_contexts: s.profile?.execution_contexts, execution_criteria: executionCriteria(s.profile) }), plan, fidelity };
 }
 export function checkAuthorStepCoverage(input: unknown): Outcome[] {
   const s = subjectOf(input); const missing = prerequisites(s); if (missing) return missing;

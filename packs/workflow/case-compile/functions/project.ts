@@ -8,6 +8,7 @@ import RECOMPOSE_FORMAT from '../tables/recompose-format.json' with { type: 'jso
 import { isRecord, refusal, type PackWarning } from './text.ts';
 import { parseRuntimeContract } from './runtime-contract.ts';
 import { bookingProblem, parseProfile, templateProblem } from './profile.ts';
+import { executionCriteria } from './runner-version.ts';
 import { parseManifest } from './manifest.ts';
 import WORKBOOK_FORMAT from '../tables/workbook-format.json' with { type: 'json' };
 import DISPATCH from '../policies/dispatch.json' with { type: 'json' };
@@ -145,7 +146,7 @@ export function projectItems(input: unknown): unknown {
   let totalBatches = 0;
   // A later model claim cannot change the membership of an already opened recomposition run.
   // Isolate unresolved choices only when this environment actually offers incompatible destinations.
-  const authorized = profileRead.profile.execution_contexts ?? [];
+  const authorized = profileRead.profile.execution_contexts ?? [], criteria = executionCriteria(profileRead.profile);
   const alternatives = new Set(authorized.map(s => JSON.stringify([s.segment,s.identity])));
   const resources = new Set(profileRead.profile.certification?.methods.flatMap(m =>
     m.observations.map(rule => rule.resource ?? null)));
@@ -350,6 +351,7 @@ export function projectItems(input: unknown): unknown {
         manifest_sha256: typeof inventorySlot.sha256 === 'string' ? inventorySlot.sha256 : '',
         bed: profileRead.profile.bed,
         ...(profileRead.profile.execution_contexts ? { execution_contexts: profileRead.profile.execution_contexts } : {}),
+        ...(criteria.length ? { execution_criteria: criteria } : {}),
         workbook: workbook ? { model: compactModel(readWorkbookModel(workbook.model)!), sha256: workbook.sha256, source: `src:${workbook.sha256}` } : null,
         generation: { plan_run: parameters.plan_run ?? null, build: context.build ?? null, generator: WORKBOOK_FORMAT.generator },
         plan_set: planSet,

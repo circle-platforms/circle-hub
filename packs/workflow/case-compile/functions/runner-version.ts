@@ -118,6 +118,22 @@ export function coversOriginals(plan: PlanSlots, profile: RuntimeProfile, nodes:
   }) && new Set(nodes.map(node => node.reference)).size === nodes.length;
 }
 
+/** A check registered with the runner on the results of its calls: the calls it is certified for, and in words what it takes. */
+export interface ExecutionCriterion { id: string; calls: string[]; takes: string }
+export function executionCriteria(profile: Pick<RuntimeProfile, 'certification'> | null | undefined): ExecutionCriterion[] {
+  const rows = new Map<string, ExecutionCriterion>(), sorted = <T>(set: Record<string, T> | undefined): Array<[string, T]> => Object.entries(set ?? {}).sort(([a], [b]) => (a < b ? -1 : 1));
+  // A digest is told from another by its first characters.
+  const shown = (value: number | boolean | string): string => (typeof value === 'string' && value.length > 12 ? `${value.slice(0, 12)}...` : String(value));
+  for (const { object, method, observations } of profile?.certification?.methods ?? []) for (const rule of observations) {
+    const wanted = [...sorted(rule.equals).map(([name, value]) => `${name} is ${shown(value)}`), ...sorted(rule.ranges).map(([name, { minimum, maximum }]) => `${name} is ${minimum === maximum ? minimum : `${minimum} to ${maximum}`}`)];
+    const refused = sorted(rule.reject_when).map(([name, value]) => `${name} is ${value}`);
+    const takes = `it passes only when ${wanted.join(', ')}${refused.length ? `, and not when ${refused.join(' or ')}` : ''}`, key = `${rule.id} ${takes}`;
+    const row = rows.get(key) ?? { id: rule.id, calls: [], takes };
+    row.calls.push(`${object}.${method}`); rows.set(key, row);
+  }
+  return [...rows.values()];
+}
+
 export function initializationDigest(calls: NonNullable<RuntimeProfile['preparation']>): string {
   return createHash('sha256').update(canonicalJson(calls.map(({object,method,args,keywords}) =>
     [object,method,args,keywords]))).digest('hex');

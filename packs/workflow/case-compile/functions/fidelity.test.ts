@@ -4,6 +4,7 @@ import { fidelityBrief, fidelityScope, partitionFidelityBlocks, renderFidelitySt
 import { planSubject } from './subject.ts';
 import { checkScenarioFidelity } from './checks.ts';
 import { goodData, subjectOf } from './test-support.ts';
+import { executionCriteria, type Certification } from './runner-version.ts';
 
 const RECORD = {
   schema: 'recompose-record@2',
@@ -43,6 +44,29 @@ test('the brief lists every authored action beside the plan steps, without the m
   const changed = plan(); (changed.steps as Array<Record<string, unknown>>)[1].args = ['echo 192.0.2.91'];
   assert.notEqual(fidelityBrief('doc-1:c-1', RECORD, changed)!.brief_sha256, brief.brief_sha256, 'a changed plan has another brief');
   assert.equal(fidelityBrief('doc-1:c-1', { ...RECORD, test_inputs: { actions: [] }, traceability: { source_atoms: RECORD.traceability.source_atoms.filter((a) => a.kind !== 'action') } }, plan()), null, 'nothing to audit');
+});
+
+// On 2026-12-23 three of 25 right plans were sent back: they bound the expectation to a check registered with the runner, and the brief said nothing of it.
+test('a check registered with the runner stands among the assertions of the block whose call it reads, with the expectation it is bound to', () => {
+  const rule = { id: 'http-small@1', minimum: '20260101-1', resource: 'small', equals: { request_complete: true, sha256: 'a'.repeat(64), bytes: 52 }, ranges: { final_http_status: { minimum: 200, maximum: 299, valid_minimum: 100, valid_maximum: 599 }, exit_code: { minimum: 0, maximum: 0, valid_minimum: 0, valid_maximum: 255 } }, reject_when: { timed_out: true, interrupted: true } };
+  const method = (object: string, name: string) => ({ object, method: name, minimum: '20260101-1', parameters: {}, contexts: {}, observations: [rule] });
+  const criteria = executionCriteria({ certification: { methods: [method('widget-seat', 'configure'), method('widget-seat', 'read')] } as unknown as Certification });
+  const takes = 'it passes only when bytes is 52, request_complete is true, sha256 is aaaaaaaaaaaa..., exit_code is 0, final_http_status is 200 to 299, and not when interrupted is true or timed_out is true';
+  assert.deepEqual(criteria, [{ id: 'http-small@1', calls: ['widget-seat.configure', 'widget-seat.read'], takes }]);
+
+  const cited = 'src:' + 'b'.repeat(64) + '/n/4', record = { ...RECORD, traceability: { source_atoms: RECORD.traceability.source_atoms.map((atom) => (atom.id === 'a4' ? { ...atom, quote_ref: cited } : atom)) } };
+  const bound = { ...plan(), expects: [], execution_requirements: [{ after: 1, expectation: cited, criterion: 'http-small@1' }] }, text = `http-small@1, a check of the runner on the result of this call: ${takes}`;
+  const brief = fidelityBrief('doc-1:c-1', record, bound, { execution_criteria: criteria })!;
+  assert.deepEqual(brief.blocks[0].asserts, [text]);
+  assert.deepEqual((brief.mechanical as { assertion_reads?: unknown }).assertion_reads, [{ text, reads: 1, command: 'widget health interval 60', expectation: 'a4' }]);
+  // the run carries the checks to the member's side, and the brief is the one the Hub makes from the profile
+  const run = { groups: [{ kind: 'case-compile', execution_criteria: criteria }] };
+  assert.equal(fidelityBrief('doc-1:c-1', record, bound, fidelityScope({}, run))!.brief_sha256, brief.brief_sha256);
+  // a comparison of two captures is no step of the plan, and a plan without a bound check keeps its brief
+  const block = (id: string, more: Record<string, unknown>) => ({ id, call: { object: 'widget-seat', method: 'read', args: ['show ' + id], keywords: {} }, ...more });
+  const blocks = { ...bound, steps: [], blocks: [block('one', { kind: 'CAPTURE' }), { id: 'same', kind: 'CAPTURE_COMPARE' }, block('two', { kind: 'STEP', output: 'two' })], execution_requirements: [{ after: 2, expectation: cited, criterion: 'http-small@1' }] };
+  assert.deepEqual(fidelityBrief('doc-1:c-1', record, blocks, { execution_criteria: criteria })!.blocks.map((one) => (one.asserts as string[] | undefined)?.length), [undefined, undefined, 1]);
+  assert.equal(fidelityBrief('doc-1:c-1', RECORD, plan(), { execution_criteria: criteria })!.brief_sha256, fidelityBrief('doc-1:c-1', RECORD, plan())!.brief_sha256);
 });
 
 test('a verdict answers this brief, decides every action once from the closed set and cites steps of the plan', () => {

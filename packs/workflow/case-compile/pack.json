@@ -279,8 +279,8 @@
     },
     {
       "path": "functions/checks.ts",
-      "sha256": "7e3088b2ed4e548cc63405424d69b2e4a5aedf1900c96f437bce257b06313b90",
-      "size": 63160
+      "sha256": "a9681ce55c28b2f6d80707c6e40ed70563f3b1b2588a06fa349fd74bde080145",
+      "size": 63229
     },
     {
       "path": "functions/client-cli.ts",
@@ -399,8 +399,8 @@
     },
     {
       "path": "functions/fidelity.ts",
-      "sha256": "493f86e892988c6fbadcfa4e0d40b85c129c34fdebee1f6e6e200873d5b4dec3",
-      "size": 4967
+      "sha256": "1ac5e7eca6cf6709188c63bf252c9595652d39b37eece06f29feccfe90af5a43",
+      "size": 6840
     },
     {
       "path": "functions/field-homes.ts",
@@ -429,8 +429,8 @@
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/core.ts",
-      "sha256": "0c314aafba9f8c025f57d6348d5aea1f2bd20124d74e026e37ea6666f5ee1b20",
-      "size": 65353
+      "sha256": "81150906cada3e947ce910525a916d06898cf6f8f73ab35587876ab9898aecdd",
+      "size": 66280
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/index.ts",
@@ -704,8 +704,8 @@
     },
     {
       "path": "functions/project.ts",
-      "sha256": "cc262068575d2f035c314807f3d7e6ef9898a9cd3f0ee11b5bd5d36eae8cdc86",
-      "size": 35908
+      "sha256": "76ee8ff5e9e39d0bf29093b4287a893f6d5698f05b5a13986f6a456adbdba5cf",
+      "size": 36086
     },
     {
       "path": "functions/quote-sources.ts",
@@ -789,8 +789,8 @@
     },
     {
       "path": "functions/runner-version.ts",
-      "sha256": "ae71c8a976a4f6680e4a0e0a06c92c9b7f5c2f1c81c93578a9ac2e2b9f2e1046",
-      "size": 12010
+      "sha256": "47ceffaa1332800170b011c5d11a416bc4e0ebfd683b4ec4e229949a65cd2844",
+      "size": 13529
     },
     {
       "path": "functions/runtime-contract.ts",
