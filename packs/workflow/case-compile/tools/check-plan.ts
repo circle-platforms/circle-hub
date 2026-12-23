@@ -1,5 +1,5 @@
 import { assertionAdvice } from '../functions/assertion-advice.ts';
-import { hostTimeProblems } from '../functions/host-time.ts';
+import { hostTimeProblems, leftRunning } from '../functions/host-time.ts';
 import {frozenRunProblem,planBoundary,type HubCheckCoverage} from '../functions/plan-boundary.ts';
 import { callStrings, lengthAdvice, planAdvice } from '../functions/plan-advice.ts';
 import { deviceCommandLines } from '../functions/plan-commands.ts';
@@ -366,8 +366,10 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
   }
 
   const cfg = frozenConfig(run, objects);
-  if (checked.ok && cfg?.valid) for (const { step, message } of hostTimeProblems(checked.slots.steps, (object, method) => Object.values(cfg.profile!.allowed.find((call) => call.object === object && call.method === method)?.parameters ?? {}).includes('host_shell'))) {
-    problems.push({ code: 'host_command_open', verdict: 'fail', pointer: (checked.slots.steps[step]!.origin ?? `/steps/${step}`), message });
+  if (checked.ok && cfg?.valid) {
+    const at = (step: number): string => checked.slots.steps[step]!.origin ?? `/steps/${step}`, isShell = hostShellOf(cfg.profile!);
+    for (const { step, message } of hostTimeProblems(checked.slots.steps, isShell)) problems.push({ code: 'host_command_open', verdict: 'fail', pointer: at(step), message });
+    for (const { step, endless, message } of leftRunning(checked.slots.steps, isShell)) if (endless) problems.push({ code: 'host_command_left_running', verdict: 'fail', pointer: at(step), message });
   }
   const items = isRecord(run) && Array.isArray(run.items) ? run.items : [];
   let coverage: HubCheckCoverage[] | undefined, structureOk = checked.ok, authorityChecked = false, cleanupChecked = false;
@@ -507,12 +509,14 @@ export function frozenConfig(run: unknown, objects?: Readonly<Record<string, unk
     ? { hasGroup: true, valid: true as const, contract: contract.contract, profile: profile.profile }
     : { hasGroup: true, valid: false as const, contract: null, profile: null };
 }
+const hostShellOf = (profile: ParsedProfile) => (object: string, method: string): boolean => Object.values(profile.allowed.find((call) => call.object === object && call.method === method)?.parameters ?? {}).includes('host_shell');
 function adviceForRun(slots: PlanSlots, contract: ParsedContract, profile: ParsedProfile, catalog: LockedTree, run: Record<string, unknown>, ready: ReadonlyArray<{ path: string; text: string }>): string[] {
   const device = deviceCommandLines(contract, profile, slots), deviceSteps = new Set(device.map((r) => /^\/steps\/(\d+)/.exec(r.pointer)?.[1]));
   const texts = hostFileTexts(slots.steps.map((step) => ({ object: step.object, line: typeof step.args[0] === 'string' ? step.args[0] : '' })));
   const other = slots.steps.flatMap((step, i) => (deviceSteps.has(String(i)) ? [] : [texts[i]!, ...step.args.slice(1).filter((v): v is string => typeof v === 'string')].filter(Boolean))).concat((slots.scripts ?? []).map((script) => script.program));
   const siblings = ready.flatMap((s) => { try { const p = readSlots(planDataOf(JSON.parse(s.text))); return p.ok ? [{ path: s.path, device: deviceCommandLines(contract, profile, p.slots).map((r) => r.line) }] : []; } catch { return []; } });
-  return planAdvice({ device: device.map((r) => r.line), other, has: (p) => catalog.nodes.has(p), pairs: readCommandPolicy(run.command_policy)?.inverse_alternatives ?? [], siblings });
+  const left = leftRunning(slots.steps, hostShellOf(profile)).filter((row) => !row.endless).map((row) => row.message);
+  return [...planAdvice({ device: device.map((r) => r.line), other, has: (p) => catalog.nodes.has(p), pairs: readCommandPolicy(run.command_policy)?.inverse_alternatives ?? [], siblings }), ...left];
 }
 
 export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdout: string; stderr: string }> {

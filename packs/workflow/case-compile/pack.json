@@ -604,8 +604,8 @@
     },
     {
       "path": "functions/host-time.ts",
-      "sha256": "bbff21feb2faf16e56e3048c5b125a03a1e0d2ddee27038c9be42de8592f5ca7",
-      "size": 8782
+      "sha256": "2c5943c3e1679e43a7c418913c8440e7b522f0bee0e230279534d46e97ed11a1",
+      "size": 12875
     },
     {
       "path": "functions/host-tools.ts",
@@ -1309,8 +1309,8 @@
     },
     {
       "path": "tools/check-plan.ts",
-      "sha256": "863eaa7d326a3a9a66a11ff7990c5d90df1d5ee44cc5780c67c700ee5537fcea",
-      "size": 45665
+      "sha256": "46cacb348494e4cd55aa9824fc66d60826ce9a16d8aa8878d950cdcc668a9748",
+      "size": 46174
     },
     {
       "path": "tools/contract-lookup.cli.json",
