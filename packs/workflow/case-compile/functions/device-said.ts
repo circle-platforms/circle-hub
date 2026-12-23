@@ -3,16 +3,16 @@
 import type { BriefKnowledge } from './authoring-brief.ts';
 import { compileRuns, type CaseRun, type RunStep } from './device-runs.ts';
 
-const LINE_CHARS = 200, SENT_CHARS = 140, REPLY_CHARS = 600, COMMAND_CHARS = 1_800, READS_CHARS = 5_000, PASS_CHARS = 2_500, ALIKE = 3, PASS_ALIKE = 2;
+const LINE_CHARS = 200, SENT_CHARS = 140, REPLY_CHARS = 600, COMMAND_CHARS = 1_800, READS_CHARS = 5_000, PASS_CHARS = 2_500, ALIKE = 2;
 const clip = (text: string, chars: number): string => { const line = text.split('\n', 1)[0]!.trim(); return line.length > chars ? `${line.slice(0, chars)}...` : line.length < text.trim().length ? `${line} ...` : line; };
 const sent = (step: RunStep): string => `${step.call ? `${step.call}: ` : ''}${clip(step.command, SENT_CHARS)}`;
 const linesOf = (reply: string): string[] => reply.split('\n').map((line) => line.trimEnd()).filter((line) => line.trim() !== '');
 /** Two lines that differ only in the time, and in numbers of four digits and more such as a port or an id, say the same. */
 const sameLine = (line: string): string => line.trim().replace(/\b\d{4}[ -](?:[A-Z][a-z]{2}|\d{2})[ -]+\d{1,2}\b/g, '#').replace(/\b\d{1,2}:\d{2}:\d{2}(?:\.\d+)?\b/g, '#').replace(/\d{4,}/g, '#');
-/** A line without its numbers and the values its command was given: what is left is the same in every run. */
+/** The form of a line: what is left without the values in it, which are the names in quotes, what holds a digit, addresses and domain names, and the values of its own command. */
 const shapeOf = (line: string, command: string): string => {
   const values = [...command.matchAll(/"([^"]+)"|(\S+)/g)].map((hit) => hit[1] ?? hit[2]!).slice(1).filter((value) => /[\d_.:-]/.test(value)).sort((a, b) => b.length - a.length);
-  return values.reduce((text, value) => text.replaceAll(value, '%'), line).replace(/\d+/g, '#').replace(/\s+/g, ' ').trim();
+  return values.reduce((text, value) => text.replaceAll(value, '%'), line).replace(/"[^"]*"/g, '%').replace(/[\w-]*(?:\d|[.:](?=[A-Za-z0-9]))[\w.:/-]*/g, '%').replace(/\s+/g, ' ').trim();
 };
 
 /** Lets a line through once, and lines that differ only in numbers or in the values of their command so many times. */
@@ -34,7 +34,7 @@ export function passedRuns(runs: readonly CaseRun[], own: string): string[] {
   for (const [n, run] of passed.entries()) {
     out.push(`- ${run.returns}, with the plan ${run.plan}${n === 0 ? '. What was printed, a line that says the same once:' : ''}`);
     if (n > 0) continue;
-    const fresh = freshLines(PASS_ALIKE);
+    const fresh = freshLines(ALIKE);
     let left = PASS_CHARS;
     for (const [at, step] of run.steps.entries()) {
       const reply = fresh(step), kept: string[] = [];
@@ -50,9 +50,9 @@ export function passedRuns(runs: readonly CaseRun[], own: string): string[] {
 }
 
 /**
- * The lines the devices printed for the read-only commands the newest run of the case sent, over all runs, newest first. A line stands once, under the first run that shows it, with
- * the last step before it that was no read. Lines that differ in numbers or in the values of the command alone stand three times at most. The newest run of the case itself is not
- * repeated: the task has its output already.
+ * The lines the devices printed for the read-only commands the newest run of the case sent, over all other runs of the compile: the forms that came most often first, each with the
+ * number of reads that showed it, and at most two lines of a form, each with a run that printed it and the last step before it that was no read. The task has the output of the newest
+ * run of the case itself: its lines are not repeated, and a form it has comes last, with one line that says something else.
  */
 export function repliesToReads(runs: readonly CaseRun[], own: string): string[] {
   const newest = runs.find((run) => run.case === own);
@@ -60,23 +60,33 @@ export function repliesToReads(runs: readonly CaseRun[], own: string): string[] 
   const out: string[] = [];
   let room = READS_CHARS;
   for (const place of wanted) {
-    const fresh = freshLines(ALIKE), rows: string[] = [];
-    let size = 0, cut = 0, of = 0;
-    const cutRuns = new Set<CaseRun>();
-    for (const run of [newest!, ...runs.filter((one) => one !== newest)]) for (const [at, step] of run.steps.entries()) {
+    const forms = new Map<string, { reads: number; lines: Map<string, string[]>; given: boolean }>(), ownLines = new Set<string>();
+    let of = 0;
+    for (const run of runs) for (const [at, step] of run.steps.entries()) {
       if (step.reads !== place) continue;
-      const lines = fresh(step);
-      if (run === newest) continue;
-      of++;
-      if (!lines.length) continue;
-      const before = run.steps.slice(0, at).findLast((one) => one.reads === undefined);
-      const head = `  · case ${run.case}, ${run.returns}, ${before ? `after ${sent(before)}` : 'before any other step'}`, part = [head, ...lines.map((line) => `      ${line}`)], chars = part.join('\n').length;
-      if (size + chars > Math.min(COMMAND_CHARS, room)) { cut += lines.length; cutRuns.add(run); continue; }
-      size += chars; rows.push(...part);
+      if (run !== newest) of++;
+      const before = run.steps.slice(0, at).findLast((one) => one.reads === undefined), met = new Set<string>();
+      // `runs` is in the order of time, the newest first, and the newest run of the case may stand behind others.
+      for (const line of linesOf(step.reply)) {
+        const shape = shapeOf(line, step.command), form = forms.get(shape) ?? { reads: 0, lines: new Map(), given: false };
+        forms.set(shape, form);
+        if (run === newest) { form.given = true; form.lines.delete(sameLine(line)); ownLines.add(sameLine(line)); continue; }
+        if (!met.has(shape)) { met.add(shape); form.reads++; }
+        const text = sameLine(line);
+        if (form.lines.size < ALIKE && !form.lines.has(text) && !ownLines.has(text)) form.lines.set(text, [`  · ${line.trim().slice(0, LINE_CHARS)}`, `      case ${run.case}, ${run.returns}, ${before ? `after ${sent(before)}` : 'before any other step'}`]);
+      }
+    }
+    const rows: string[] = [], shown = [...forms.values()].filter((form) => form.lines.size).sort((a, b) => Number(a.given) - Number(b.given) || b.reads - a.reads);
+    let size = 0, cut = 0;
+    for (const form of shown) {
+      const part = [...form.lines.values()].slice(0, form.given ? 1 : ALIKE).map(([line, from], n) => [n === 0 ? `${line!} (lines of this form: ${form.reads} read(s))` : line!, from!]);
+      while (part.length && size + part.flat().join('\n').length > Math.min(COMMAND_CHARS, room)) part.pop();
+      if (!part.length) { cut++; continue; }
+      size += part.flat().join('\n').length; rows.push(...part.flat());
     }
     if (!rows.length && !cut) continue;
     room -= size;
-    out.push(`- ${decodeURIComponent(place.split('/').slice(2).join(' '))} (read ${of} more time(s))`, ...rows, ...(cut ? [`  ... (${cut} more lines from ${cutRuns.size} run(s))`] : []));
+    out.push(`- ${decodeURIComponent(place.split('/').slice(2).join(' '))} (${of} more read(s))`, ...rows, ...(cut ? [`  ... (${cut} more form(s) of lines)`] : []));
   }
   return out.length ? ['## What the devices printed for the read-only commands of the last plan in the other runs of this compile', ...out] : [];
 }
