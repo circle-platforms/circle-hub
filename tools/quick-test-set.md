@@ -16,6 +16,7 @@
 2. **单次共享 PostgreSQL 模板复用**：借鉴 `tools/run-unit-tests.ts` 的 `prepareTemplate` + `sharedEnv` 方案，整个 `test:quick` 只启动 **1 个**共享 PostgreSQL 集群并预迁移 `hub_migrated` 模板库，随后单元测试泳道与验收测试泳道共同复用。
 3. **长文件优先 + 受限并发**：单元测试泳道共 69 个文件，全部属于纯共享泳道（不含 `ISOLATED_MARK` 独占库和耗时毫秒敏感 sentinel），将耗时约 55 秒的 `hub/server/mcp.test.ts` 排在首位，其余 68 个快文件在并发槽位（`min(6, availableParallelism() - 1)`）上重叠消化；验收泳道 10 个文件以并发 1 顺序执行，避免争抢数据库与连接资源。
 4. **Node 编译缓存**：临时设置 `NODE_COMPILE_CACHE`，结束或中断时自动清理。
+5. **一次运行一个临时目录**：这次运行产生的临时文件都放在一个目录里，结束、失败或中断以后自动删除（`hub/testing/own-folder.ts`）。
 
 ---
 

@@ -7,7 +7,7 @@ import { availableParallelism } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { TemporaryPostgres } from '../hub/testing/postgres.ts';
-import { exitOf, sharedEnv, startSharedPostgres } from './run-unit-tests.ts';
+import { exitOf, ownFolder, sharedEnv, startSharedPostgres } from './run-unit-tests.ts';
 import { LOCAL_ACCEPTANCE_SECONDS } from './local-test-timings.ts';
 import { orderedArguments, slowestFirst, usesCoverage } from './ordered-test-runner.ts';
 import { junitArguments } from './test-report.ts';
@@ -189,6 +189,7 @@ export async function runAcceptanceTests(shard: Shard | undefined, report?: stri
   const files = ordered ? slowestFirst(selected, file => LOCAL_ACCEPTANCE_SECONDS[file] ?? expectedSeconds(file)) : selected;
   if (files.length === 0) throw new Error('验收分片没有文件，拒绝空运行；减少分片数或检查 tests/acceptance');
   if (shard !== undefined) process.stderr.write(`acceptance shard ${shard.index}/${shard.total}: ${files.length} files\n`);
+  await ownFolder();
   let child: ChildProcess | undefined;
   let postgres: TemporaryPostgres | undefined;
   const forward = (signal: NodeJS.Signals): void => {

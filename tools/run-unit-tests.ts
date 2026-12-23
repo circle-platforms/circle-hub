@@ -268,6 +268,9 @@ export async function startSharedPostgres(): Promise<TemporaryPostgres> {
   return postgres;
 }
 
+/** From here on this process and all it starts have one temporary folder, which goes when this process ends (hub/testing/own-folder.ts). */
+export const ownFolder = (): Promise<unknown> => import('../hub/testing/own-folder.ts');
+
 export async function compileCacheDirectory(prefix: string): Promise<string | undefined> {
   return process.env.NODE_DISABLE_COMPILE_CACHE === '1' || usesCoverage() ? undefined : mkdtemp(join(tmpdir(), prefix));
 }
@@ -295,6 +298,7 @@ export async function runUnitTests(group: UnitGroup = 'all', shard?: Shard, repo
   if (report !== undefined && report !== '' && group === 'all') throw new Error('JUNIT_REPORT 只用于 regular 和 parser-bounds 分组；all 同时运行三个进程');
   const sharded = unitShardFiles(group, shard);
   if (sharded.length === 0) throw new Error('单元测试分片没有文件，拒绝空运行；减少分片数');
+  await ownFolder();
   const children: ChildProcess[] = [];
   const stopChildren = (): void => {
     for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill('SIGINT');
