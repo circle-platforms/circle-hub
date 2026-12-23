@@ -79,8 +79,8 @@
     },
     {
       "path": "agents/compile-writer.md",
-      "sha256": "963f43ed207ce9fabbacb66170b6c18079ba7fd6f0f253f177bdac2f73826786",
-      "size": 4208
+      "sha256": "fc66f254c4098e375fd4d35a4fe77df4139edca5e591554fa0e5ca7e08f511a1",
+      "size": 4160
     },
     {
       "path": "checks.json",
@@ -174,8 +174,8 @@
     },
     {
       "path": "functions/authoring-brief.ts",
-      "sha256": "dbac5a981ae23a0faf386baadcf0620e58a30fdd4e3fef869bd0a1a6563e47a1",
-      "size": 110340
+      "sha256": "baf6678bab753377b362a8bd3b346f273d37afb0e16f197da3652475de2ada65",
+      "size": 110767
     },
     {
       "path": "functions/batch-runs.ts",
@@ -579,8 +579,8 @@
     },
     {
       "path": "functions/generated/skills/run-tools/hub-client/index.ts",
-      "sha256": "c3af3c00d9cf2229341b7fa4f2b67d262d76fa69c0e488eab186e60a1003ffc1",
-      "size": 42049
+      "sha256": "d23402396d2ed4f2778e64d5f45f7d5e6223b7171c3304e02df039ce2c7fb8f8",
+      "size": 43416
     },
     {
       "path": "functions/generated/skills/run-tools/hub-client/vocabulary.ts",
@@ -934,8 +934,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "9ff5974cc0d7ebb6ec23c37a8c21e920b810fca76039f1fa529dae992f5de887",
-      "size": 36732
+      "sha256": "2e70560c9e5fe314916e2094a2d75044e9623a488d0da2f304b07258817bcb5f",
+      "size": 36682
     },
     {
       "path": "functions/subject.ts",
@@ -984,8 +984,8 @@
     },
     {
       "path": "functions/writer-task.ts",
-      "sha256": "ccbef07b1fbd5cad8d7b6a49464403a44753a5e8e7a8948d57fc6af5c77d63e5",
-      "size": 30045
+      "sha256": "3ba41fbb15a2571b5379d3591c29b521fa4dfc1e0b4871d0ff24d3ed169493ac",
+      "size": 30024
     },
     {
       "path": "policies/dispatch.json",
@@ -1529,13 +1529,13 @@
     },
     {
       "path": "tools/pipeline.cli.json",
-      "sha256": "8e432fc770b2bb07083b1295d46f5d243d0cb739e0e553ea6ab9dea4e88b5e41",
-      "size": 7516
+      "sha256": "777983480fc04896ec3ea43210b306523dc5ade667625b74935d688070a72988",
+      "size": 7541
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "80e2eb41c8b16b1f15d507aed67bf1926400838443a02b6373148a4146db2ba3",
-      "size": 304823
+      "sha256": "021161b4747a299a9105b1f654ffdc2b589d24309f5d0997accb5aec57826523",
+      "size": 305192
     },
     {
       "path": "tools/plan-fields.md",

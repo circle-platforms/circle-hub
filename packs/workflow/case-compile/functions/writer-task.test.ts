@@ -37,6 +37,12 @@ test('the task begins with the author\'s words and one sentence on what the plan
   assert.ok(text.includes('- 部件的名称没有写 (next: 取一个名称)') && !text.includes('owner:'));
 });
 
+test('a condition stands under what it is to the writer: to be set up, taken as settled, or not settled, whatever its status says beside', () => {
+  const text = writerTask({ brief: briefOf([pre({}), pre({ id: 'p2', adjudication_state: 'settled', summary: '没有写数量，本记录取 5' }), pre({ id: 'p3', adjudication_state: 'underdetermined', summary: '没有写看哪一侧' })]), knowledge });
+  const at = ['Has to be set up first:\n- [a1] 先创建并启用部件', 'What it takes as settled:\n- [a1] 没有写数量，本记录取 5', 'Not settled:\n- [a1] 没有写看哪一侧'].map((words) => text.indexOf(words));
+  assert.ok(at.every((place, n) => place > (at[n - 1] ?? 0)), `${at} ${text}`);
+});
+
 test('an address of the author that the environment does not have is named, with the field that records what takes its place', () => {
   const task = (text: string): string => writerTask({ atoms: [{ atom_id: 'a1', kind: 'action', text }] });
   assert.ok(task('向 203.0.113.7 和 2001:db8::7 发请求').includes('- 203.0.113.7 and 2001:db8::7 are addresses of the author, not of this environment. Where one of this environment takes its place, the binding of that one names it in author_case_literal.'));

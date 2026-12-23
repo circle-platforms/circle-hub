@@ -2,7 +2,7 @@
 // the commands this case uses and the hosts it may use. A task of 3.39.0 had 95,000 to 115,000 characters with 45 demands, the sentence that matters in the middle of them, and
 // a writer used about a third of its longest section. What check-plan.ts finds is not told here, and what a look-up prints is named with the line that prints it.
 import { dirname, join } from 'node:path';
-import { hostsAway, isSegmentScoped, managedCallLines, renderPriorDeviceHistoryLines, responderServiceLines, captureLines, serviceLines, type BriefKnowledge, type BriefNode, type CarriedOver, type CompileBriefV1 } from './authoring-brief.ts';
+import { conditionKind, hostsAway, isSegmentScoped, managedCallLines, renderPriorDeviceHistoryLines, responderServiceLines, captureLines, serviceLines, type BriefKnowledge, type BriefNode, type CarriedOver, type CompileBriefV1 } from './authoring-brief.ts';
 import { hostFactLines, type HostRead } from './host-facts.ts';
 import { earlierRoundLines, lastRoundLines } from './last-round.ts';
 import { addressKey } from './manifest.ts';
@@ -81,16 +81,15 @@ function lastRun(input: WriterTaskInput): string[] {
 function conditions(input: WriterTaskInput): string[] {
   const brief = input.brief, original = brief?.materials.original_case, rows = brief?.materials.prerequisites.from_recompose_states ?? [];
   if (!brief || !original) return [];
-  const missing = rows.filter((row) => row.state === 'missing_prerequisite' || row.part?.status === 'missing'), given = rows.filter((row) => !missing.includes(row));
   const manual = cited(input);
   const row = (one: (typeof rows)[number]): string[] => [`- ${one.atom ? `[${one.atom}] ` : ''}${oneLine(one.reason)}`, ...one.prerequisites.filter((line) => !/^(?:tree|src|rec):/.test(line)).map((line) => `  ${oneLine(line)}`), ...(one.part?.missing_fact ? [`  Not known: ${oneLine(one.part.missing_fact)}${one.part.next_action ? `. Next: ${oneLine(one.part.next_action)}` : ''}`] : []), ...(one.part?.conflicts?.length ? [`  In conflict: ${one.part.conflicts.map(oneLine).join('; ')}`] : [])];
   const out = [
     ...(input.carried.length ? ['How the words of the author are carried over:', ...input.carried.map((part) => `- [${part.atom}] ${oneLine(part.adapted_text ?? part.action).replace(/[。.]$/, '')}${part.commands.length ? `. Commands: ${part.commands.map((line) => `\`${line}\``).join(', ')}` : ''}${part.conditions.length ? `. It holds where: ${part.conditions.map(oneLine).join('; ')}` : ''}`)] : []),
-    ...(missing.length ? ['Has to be set up first:', ...missing.flatMap(row)] : []), ...(given.length ? ['Holds already, or needs nothing:', ...given.flatMap(row)] : []),
+    ...([['to_set_up', 'Has to be set up first:'], ['settled', 'What it takes as settled:'], ['open', 'Not settled:']] as const).flatMap(([kind, heading]) => { const own = rows.filter((one) => conditionKind(one) === kind); return own.length ? [heading, ...own.flatMap(row)] : []; }),
     ...(original.recomposition.unresolved_unknowns.length ? ['Left open:', ...original.recomposition.unresolved_unknowns.map((text) => `- ${oneLine(text).replace(/; owner: [^;)]*(; due: [^;)]*)?\)$/, ')')}`)] : []),
     ...(brief.materials.prerequisites.from_product_catalog.length ? ['The product catalogue asks for:', ...brief.materials.prerequisites.from_product_catalog.map((text) => `- ${oneLine(text)}`)] : []),
   ];
-  if (manual.length) out.push('What the manual says at the places cited above. A locator names such a place by the reference before the words:', ...manual.map((entry) => `- ${shortReference(entry.reference)}\n  ${clip(entry.statement.trim(), STATEMENT_CHARS).replace(/\n/g, '\n  ')}`));
+  if (manual.length) out.push('What the manual says at the places that these sentences rest on. A locator names such a place by the reference before the words:', ...manual.map((entry) => `- ${shortReference(entry.reference)}\n  ${clip(entry.statement.trim(), STATEMENT_CHARS).replace(/\n/g, '\n  ')}`));
   return out.length ? ['## What the recomposition of the case found', 'Another model wrote these sentences from the author\'s text, the manual and the specification; nobody has confirmed them.', ...out] : [];
 }
 /** The entries of the manual that the recomposition cites. */
