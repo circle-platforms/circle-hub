@@ -564,7 +564,7 @@ test('a plan whose audit holds a step changed is rewritten once with the reason 
   assert.deepEqual([back.actions.map((a) => a.label), back.ready, c.attempts.write, c.stopped], [['编写 00'], [], 2, undefined]);
   const task = t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args;
   const note = task[task.indexOf('--note') + 1]!;
-  assert.deepEqual([/An independent audit compared your plan with the author's steps and sent it back/.test(note), note.includes('This is the one rewrite after an audit'), note.includes(rationale)], [true, true, true]);
+  assert.deepEqual([/An independent audit compared your plan with the author's steps and sent it back/.test(note), note.includes('A second refusal ends the case'), note.includes(rationale)], [true, true, true]);
   assert.match(c.review!.at(-1)!, /^场景保真：第 1 版计划被独立审核退回，带着退回原因重写一次.*预期说的转发结果没有断言体现）$/);
   assert.equal(readFileSync(join('cases', '00', 'plan', '00.json'), 'utf8'), '{"plan":"first"}', 'the writer finds its plan as it was');
   await writeFile(join('cases', '00', 'plan', '00.json'), '{"plan":"rewritten"}');
@@ -2074,7 +2074,7 @@ test('T8.1: a plan that sends a command again the device refused is judged as an
   assert.deepEqual(state.cases[0]!.prior_rejections![0]!.author_step_refs, ['1']);
 
   const writing = t.calls.findLast(c => c.tool === 'case-compile/task-brief.ts')!.args;
-  assert.ok(writing[writing.indexOf('--note') + 1]!.includes('/record/test_inputs/actions/0/adaptation/commands/0'));
+  assert.match(flagOf(writing, '--note')!, /\/record\/test_inputs\/actions\/0\/adaptation\/commands\/0.*holds the last plan of this case as the program sent it \(slots\.plan\)/s);
 
   // The command sent again goes on to the judges and the audit: the writer had what the device said of it in its task, and the self-check says it once more.
   const gatesBefore = gateCalls, repeats = { ...badPlan, slots: { plan: [{ ...badPlan.slots.plan[0]!, text: 'p, written again' }] } };
@@ -2594,7 +2594,7 @@ test('a carried plan a newer check sends back goes to its writer with the reason
   assert.deepEqual(state.cases.map((c) => [c.stage === 'writing', c.stopped]), [[false, undefined], [true, undefined], [true, undefined]]);
   const notes = t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write')).map((call) => call.args[call.args.indexOf('--note') + 1]!);
   assert.equal(notes.length, 2);
-  for (const note of notes) assert.match(note, /Your plan was ready, and the checks as they are now send it back\..* The checks: .*synthetic/);
+  for (const note of notes) assert.match(note, /Your plan was ready, and the checks as they are now send it back: .* The checks: .*synthetic/);
 });
 
 test('a carried plan that is checked again and is too long for Plumb goes to a blind audit, not back to its writer, though its audit of the run before was used', async () => {
@@ -2853,7 +2853,7 @@ test('manuals published again: a record whose texts stand is handed in again wit
   assert.match(note('recompose', d), /Hub check failed: .*合成：缺前置/);
   assert.match(note('write', c), /did not pass its last run/);
   assert.match(note('write', e), /not the same any more: manual\/limits\. Your plan rests on them/);
-  assert.match(d.after_record!.carry!, /Your plan is in place as it was: change what the new record changes/);
+  assert.match(d.after_record!.carry!, /Change in your plan what the new record changes/);
 
   // Set aside later, the records from before the renewal go along with the rest.
   await writeFile('pipeline.json', JSON.stringify(state));

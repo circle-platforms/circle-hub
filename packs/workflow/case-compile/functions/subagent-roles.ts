@@ -295,13 +295,6 @@ If \`briefs/<index>.md\` includes \`plumb_candidates\` (\`status="unconfirmed"\`
   },
 ];
 
-const BRIEF_MODE_LABELS: Readonly<Record<string, string>> = {
-  initial: 'initial authoring',
-  rework_gate: 'mechanical gate rework',
-  rework_device: 'test-execution rework',
-  fidelity_fix: 'fidelity fix',
-};
-
 const ROLE_ALIAS_MAP: ReadonlyMap<string, SubagentRoleSpec> = new Map(
   SUBAGENT_ROLES.flatMap((spec) => [
     [spec.key, spec] as const,
@@ -440,9 +433,6 @@ export function renderTaskBrief(input: TaskBriefInput): string {
   const trimmedNote = note?.trim() ? note.trim() : 'None';
   const subagentType = subagentTypeFor(role);
 
-  const modeSummary = compileBrief
-    ? ` (mode: ${BRIEF_MODE_LABELS[compileBrief.task.mode] ?? compileBrief.task.mode} (\`${compileBrief.task.mode}\`); structured brief embedded)`
-    : '';
   const referenceLines = [
     `- Skill directory (read-only): ${skillDir}`,
     ...resolvedReferences.map((ref: ResolvedRoleReference) => `- ${ref.label} (\`${ref.relPath}\`${ref.size === undefined ? '' : `, ${sizeWords(ref.size)}`}): ${ref.fullPath}`),
@@ -456,7 +446,7 @@ export function renderTaskBrief(input: TaskBriefInput): string {
     `- Test case / target: ${caseRef}${input.caseTitle && input.caseTitle !== caseRef ? ' ' + input.caseTitle : ''}`,
     ...(input.casePath ? [`- Mind-map path (root to this case): ${JSON.stringify(input.casePath)}`] : []),
     ...(input.executionContext !== undefined ? [`- Execution scope declared by the author: ${JSON.stringify(input.executionContext)}`] : []),
-    `- Round: ${round}${modeSummary}`,
+    `- Round: ${round}`,
     `- Input / brief path: ${briefPath}`,
     `- Sole output file path: ${outPath}`,
     ...wrapProseLine('- Round note: ', trimmedNote),
@@ -503,7 +493,7 @@ export function renderTaskBrief(input: TaskBriefInput): string {
     '',
     '## Execution commands',
     `Role rules and tool boundaries come from the registered \`${subagentType}\` (\`${role.agentName}\`) definition; this file supplies the parameters and verified paths for this task.`,
-    ...(lookup ? ['Look up command syntax, parameter ranges, `value_domains`, quoted manual excerpts, and undo rules against the locked command tree (don\'t read or search raw `knowledge/manual.txt` or `commands.txt`). Repeat and mix `--param` and `--heads` on one line for summaries of several queries, e.g. `--param \'<command words>\' --heads \'<prefix>\'`; ask for the full manual evidence one query at a time:', `\`${lookup}\``, 'Swap `--param \'<command words, optional args>\'` for `--heads \'<prefix>\'` to list command heads under a prefix, or `--check \'<command line>\'` to validate syntax and undo rules offline against this download. Repeat `--check` on one line to check several commands; checks and lookups are separate calls.'] : []),
+    ...(lookup ? ['Look up command syntax, parameter ranges, `value_domains`, quoted manual excerpts, and undo rules against the locked command tree. Repeat and mix `--param` and `--heads` on one line for summaries of several queries, e.g. `--param \'<command words>\' --heads \'<prefix>\'`; ask for the full manual evidence one query at a time:', `\`${lookup}\``, 'Swap `--param \'<command words, optional args>\'` for `--heads \'<prefix>\'` to list command heads under a prefix, or `--check \'<command line>\'` to validate syntax and undo rules offline against this download. Repeat `--check` on one line to check several commands; checks and lookups are separate calls.'] : []),
     ...(contractLookup ? ['Look up runner contract methods and block kinds offline (don\'t paginate raw `contract.json`, `profile.json`, `slots.schema.json`, or `tables/blocks-format.json`):', `\`${contractLookup}\``, 'Swap `--method \'<object>.<method>\'` for `--methods \'<object>\'` to list methods on an object, or `--block \'<block kind>\'` to inspect required/optional block fields and examples. Use one kind of option per line; `--method` or `--methods` may be repeated.'] : []),
     ...(hostReadCommand ? ['Run allowlisted read-only inspection on a booked Linux test host (`client`/`server`/`router`) when needed (tool versions, listening ports, certificates, service status; token injected via client stdin):', '```sh', hostReadCommand, '```'] : []),
     ...(input.irSchemaSummary ? [input.irSchemaSummary] : []),

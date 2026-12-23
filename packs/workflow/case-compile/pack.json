@@ -864,8 +864,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "2be29e00806689f8ee421339faeac73edfdfee731b9e472cfa8c3f54796dfcf8",
-      "size": 56073
+      "sha256": "03f9bc02b1e1a5c7a299798e6def196beacd9cb6402a2e23432768b4d636aa7b",
+      "size": 55585
     },
     {
       "path": "functions/subject.ts",
@@ -1454,8 +1454,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "ad548b3a9e3d5fc03c872b9542408442362ce8400bc2fae9fa80710cf35e556f",
-      "size": 259388
+      "sha256": "8d5b4449596856f78bdd7b85a3038251fb81a8c9db2488c195fe602eebc58289",
+      "size": 258928
     },
     {
       "path": "tools/plan-fields.md",

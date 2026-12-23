@@ -466,6 +466,7 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   // Of 29 writers of a rework 15 read the plan as it was sent first and four never opened the file they had to change.
   const own = await readJson(file).catch(() => null), kept = await readJson(draftFile(c)).catch(() => null);
   if (isPlanIr(own) || own !== null && isPlanIr(kept)) note = [note, `The output file ${file} already holds the plan of this case as its writer handed it in (plan-ir@1)`].filter(Boolean).join('；');
+  else if (own !== null) note = [note, `The output file ${file} holds the last plan of this case as the program sent it (slots.plan); no draft of it was kept, so the whole plan is written anew as plan-ir@1`].filter(Boolean).join('；');
   const prior = c.prior ?? [];
   const history = prior.length ? ['--round', String(prior.length + 1), ...(roundLimit(c) !== MAX_ROUNDS ? ['--round-limit', String(roundLimit(c))] : []), '--prior-plans', prior.map((p) => p.plans).join(','), '--prior-returns', prior.map((p) => p.returns).join(','), ...(prior.some((p) => p.notes) ? ['--prior-notes', prior.map((p) => p.notes ?? '-').join(',')] : [])] : [];
   const task = join('tasks', 'write', prior.length ? `${c.k}-r${prior.length + 1}-${attempt}.md` : `${c.k}-${attempt}.md`);
@@ -1311,12 +1312,12 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
       (c.review ??= []).push(`场景保真：${planName(c)}被独立审核退回，带着退回原因重写一次（${refused}）`);
       c.stage = 'accepted'; delete c.pending;
       // The words of the audit come last and whole: an auditor says first what holds, and what does not at the end. Cut at 1,500 characters, two of four such notes lost that.
-      c.carry = `An independent audit compared your plan with the author's steps and sent it back. Your plan is in place as you handed it in: change what the audit names and keep the rest. Every prerequisite command realizing a precondition state clause requires precondition_source (verbatim manual quote) linked to that test step. This is the one rewrite after an audit; a second refusal ends the case. The audit: ${auditRefusalForModel(applied)}`;
+      c.carry = `An independent audit compared your plan with the author's steps and sent it back: change what the audit names and keep the rest. A second refusal ends the case. The audit: ${auditRefusalForModel(applied)}`;
       return null;
     }
     return rejected(
       `场景保真审计没有通过：${refused}。落实预置条件状态句的每条预置条件命令都要带 precondition_source（手册逐字引文）并挂在那条测试步骤上，保真检查才按有来源的预置条件豁免`,
-      `Scenario fidelity audit failed: ${auditRefusalForModel(applied)}. Every prerequisite command realizing a precondition state clause requires precondition_source (verbatim manual quote) linked to that test step to qualify for sourced-precondition exemption`,
+      `Scenario fidelity audit failed: ${auditRefusalForModel(applied)}`,
       'audit_refused',
     );
   }
@@ -1695,7 +1696,7 @@ async function takeCarried(state: PipelineState, cases: CaseState[], carriedBy: 
     if ((c.stage as Stage) === 'stopped' && c.carry !== undefined) {
       delete c.stopped; delete c.stop_kind;
       c.stage = 'accepted'; c.attempts.write = 0;
-      c.carry = `Your plan was ${handedIn.includes(c) ? 'handed in' : 'ready'}, and the checks as they are now send it back. It is in place as it was: change what is named and keep the rest. The checks: ${c.carry}`;
+      c.carry = `Your plan was ${handedIn.includes(c) ? 'handed in' : 'ready'}, and the checks as they are now send it back: change what is named and keep the rest. The checks: ${c.carry}`;
     }
   }
   return { carried, regated: regate.length };
@@ -2173,7 +2174,7 @@ function recomposeAgain(c: CaseState, why: string): void {
   if (waits !== undefined) { delete c.after_record; delete c.carry; c.record_accepted = false; exclude(c, waits); return; }
   c.stage = 'queued'; c.attempts.recompose = 0; c.record_accepted = false;
   c.carry = `The record of this case was accepted before the manuals or the recomposition pack were published again. ${why}. The record is in place as it was: change what is named and keep the rest`.slice(0, NOTE_CHARS);
-  c.after_record = { carry: [...(plan ? ['The recomposition of this case was made again, because the manuals or the recomposition pack were published again. Your plan is in place as it was: change what the new record changes and keep the rest'] : []), ...(carry ? [carry] : [])].join('. ').slice(0, NOTE_CHARS) };
+  c.after_record = { carry: [...(plan ? ['The recomposition of this case was made again, because the manuals or the recomposition pack were published again. Change in your plan what the new record changes and keep the rest'] : []), ...(carry ? [carry] : [])].join('. ').slice(0, NOTE_CHARS) };
 }
 /** Records taken along whose hand-in was under way when its command ended: with no answer to be found they are handed in again, like one the Hub gave no answer for. */
 async function handInAgain(state: PipelineState, g: Gates): Promise<void> {
@@ -2200,7 +2201,7 @@ async function takeRecordsAlong(state: PipelineState, { accepted: records, draft
   for (const [c, file] of drafts) { const draft = await readJson(file).catch(() => null); if (draft !== null) await writeFile(join(state.records_dir, `${c.recompose.index}.json`), JSON.stringify(underTree(draft, before, now).value, null, 2) + '\n'); }
   for (const [c, file] of records) {
     const { value, changed } = underTree(await readJson(file), before, now), gone = stale.get(c), plan = gone ? undefined : plans.get(c);
-    const carry = [...(c.carry === undefined ? [] : [c.carry]), ...(gone ? [`${textsChanged(gone)}. Your plan rests on them. It is in place as it was: change what is named and keep the rest`] : [])].join('. ');
+    const carry = [...(c.carry === undefined ? [] : [c.carry]), ...(gone ? [`${textsChanged(gone)}. Your plan rests on them: change what is named and keep the rest`] : [])].join('. ');
     await writeFile(join(state.records_dir, `${c.recompose.index}.json`), JSON.stringify(value, null, 2) + '\n');
     c.after_record = c.stage === 'excluded' ? { taken: true, waits: c.excluded! } : { taken: true, ...(plan ? { plan } : {}), ...(passed.has(c) ? { passed: true } : {}), ...(carry ? { carry: carry.slice(0, NOTE_CHARS) } : {}) };
     delete c.carry; delete c.ready_sha256; delete c.action; delete c.excluded;
@@ -2417,7 +2418,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     (c.prior ??= []).push({ plans: join(base, 'prior-plans'), returns: failed.dir, ...(failed.notes ? { notes: failed.notes } : {}), ...(failed.attribution && isAttribution(failed.attribution) ? { attribution: failed.attribution } : {}), ...(others.length ? { misread: true as const } : {}) });
     await giveBackRun(c);
     const unsent = neverSent(failed.row) ? await diagnosesOf(failed) : '';
-    c.carry = others.length ? `The checks of the last run were given the replies of other host commands (${others.slice(0, 3).join('; ').slice(0, 300)}), so that run says nothing of this plan. The plan may be handed in as it is` : unsent ? `The runner sent the device nothing of the last plan. Its reason: ${unsent}` : unread.has(c) ? 'This case did not pass its last run, and is written again under a newer version of the pack. See the task file for its last plan, device returns and failure analysis; the checks and the writing rules have changed since, so read them before keeping anything of that plan' : ruled.has(c) ? 'The user has ruled on what this case was left out for, and it is written again with new rounds. The ruling is in the task file, beside its last plan, device returns and failure analysis' : unsettled.has(c) ? 'An earlier version of the pack left this case out for a conflict with the manual that its analysis had not given as the cause. Nobody has ruled on it. It is written again with new rounds: see the task file for its last plan, device returns and failure analysis' : 'This case used its device rounds under an earlier version of the pack without passing, and is written again with new rounds. See the task file for its last plan, device returns and failure analysis; the checks and the writing rules have changed since, so read them before keeping anything of that plan';
+    c.carry = others.length ? `The checks of the last run were given the replies of other host commands (${others.slice(0, 3).join('; ').slice(0, 300)}), so that run says nothing of this plan. The plan may be handed in as it is` : unsent ? `The runner sent the device nothing of the last plan. Its reason: ${unsent}` : unread.has(c) ? 'This case did not pass its last run, and is written again under a newer version of the pack. See the task file for its last plan, device returns and failure analysis' : ruled.has(c) ? 'The user has ruled on what this case was left out for, and it is written again with new rounds. The ruling is in the task file, beside its last plan, device returns and failure analysis' : unsettled.has(c) ? 'An earlier version of the pack left this case out for a conflict with the manual that its analysis had not given as the cause. Nobody has ruled on it. It is written again with new rounds: see the task file for its last plan, device returns and failure analysis' : 'This case used its device rounds under an earlier version of the pack without passing, and is written again with new rounds. See the task file for its last plan, device returns and failure analysis';
   }
   for (const c of recordBefore) {
     c.after_record = c.carry === undefined ? {} : { carry: c.carry };
