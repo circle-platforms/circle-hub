@@ -32,6 +32,12 @@ export interface PastOutput { case: string; round: number; verdict: string; comm
 export const pastOutputs = (runs: readonly CaseRun[], place: string): PastOutput[] => runs.flatMap((run) => run.steps.flatMap((step) =>
   (step.reads !== place || step.reply === '' ? [] : [{ case: run.case, round: run.round, verdict: run.verdict, command: step.command, lines: step.reply.split('\n'), log: step.file ?? run.log }])));
 
+/** Whether a run sent this command and every answer to it was empty. Where the command is not among the steps nothing is known of it. */
+export const printedNothing = (steps: readonly RunStep[] | null | undefined, command: string): boolean => {
+  const answers = steps?.filter((step) => step.command.trim() === command.trim()) ?? [];
+  return answers.length > 0 && answers.every((step) => step.reply.trim() === '');
+};
+
 const STAMP = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ?/, SENT = /^(\S+)(?: - sends command in (\w+)|\s+executes command)\s*:\s*(.*)$/, SEARCHED = /^#{2,}\s*(?:Success|Fail) Num .*\bin\s*:\s*$/, PROMPT_ALONE = /^\S{1,40}[#>$]\s*$/;
 /**
  * The steps of a runner log that names its commands, in the order they were sent. The log prints an answer under each check that searched it, whole every time, and says nothing of an
@@ -74,9 +80,9 @@ async function planIn(round: string, item: string, index: string): Promise<{ fil
 
 /**
  * Every run of every case of the compile in the work folder `root` that reached a device with the build of the plan run `run`, newest first. `plan` is empty for the cases that are not in
- * `own` where it was not needed.
+ * `own` where it was not needed. `others: false` reads the runs of those alone.
  */
-export async function compileRuns(params: { root: string; run: string; knowledge: BriefKnowledge | null; own?: ReadonlySet<string> }): Promise<{ runs: CaseRun[]; placeOf: (command: string) => string | null }> {
+export async function compileRuns(params: { root: string; run: string; knowledge: BriefKnowledge | null; own?: ReadonlySet<string>; others?: false }): Promise<{ runs: CaseRun[]; placeOf: (command: string) => string | null }> {
   const { root, knowledge } = params, run = resolve(root, params.run), build = await buildOf(dirname(run)), frozen = await json(join(run, 'run.json')), policy = policyOf(isRecord(frozen) ? frozen.command_policy : undefined);
   const profile = await json(join(run, 'sources', 'profile.json')), onHost = isRecord(profile) && Array.isArray(profile.allowed) ? hostShellOf({ allowed: profile.allowed.filter(isRecord) as never }) : () => false;
   const places = new Map<string, string | null>(), under = (path: string, prefix: string): boolean => path === prefix || path.startsWith(prefix + '/');
@@ -97,7 +103,9 @@ export async function compileRuns(params: { root: string; run: string; knowledge
       for (const batch of returned) {
         const job = (batch.index.jobs as unknown[]).filter(isRecord).findLast((one) => Array.isArray(one.rows))!;
         for (const row of (job.rows as unknown[]).filter(isRecord)) {
-          const autoid = String(row.item), known = planOf.get(autoid), sessions = Object.entries(isRecord(row.sessions) ? row.sessions : {});
+          const autoid = String(row.item);
+          if (params.others === false && !params.own?.has(autoid)) continue;
+          const known = planOf.get(autoid), sessions = Object.entries(isRecord(row.sessions) ? row.sessions : {});
           const read = (name: unknown): Promise<string | null> => (typeof name === 'string' && name !== '' && !name.split('/').includes('..') ? readFile(join(batch.dir, name), 'utf8').catch(() => null) : Promise.resolve(null));
           const log = await read(row.log), logged = stepsOfLog(log ?? ''), ran = known && (params.own?.has(autoid) || sessions.length) ? await planIn(join(root, round), known.item, known.index) : null;
           // The sessions hold every answer, the log only those a check read.

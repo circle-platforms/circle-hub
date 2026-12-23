@@ -204,7 +204,8 @@ const PLAN_POINTER = String.raw`(?:(?:\/slots\/plan\/0(?:\/data)?(?=\/)|\/data(?
 const NAMED_PLACE = new RegExp(String.raw`(?<![\w.~-])${PLAN_POINTER}|第 (\d+) (步|块)|\bstep (\d+)\b`, 'g'), ONE_POINTER = new RegExp(`^${PLAN_POINTER}$`);
 const TO_DATA = /^(?:\/slots\/plan\/0(?:\/data)?|\/data|\/slots(?:\/plan)?)(?=\/|$)/;
 /** Problems whose message names no place of the plan: a number or a path in one is quoted from a command, from what a check looks for or from what the device said. */
-const NAMES_NO_PLACE: ReadonlySet<string> = new Set(['text_already_escaped', 'absence_never_fails', 'failed_lookup_passes', 'host_command_open', 'host_command_left_running']);
+const ABSENCE_ALONE = 'this observation is only checked for a text that is not found, which holds for an empty output too. Next: add an assertion of the same output that finds a line the device prints when the expectation holds, with its criterion';
+const NAMES_NO_PLACE: ReadonlySet<string> = new Set(['text_already_escaped', 'absence_alone', 'absence_never_fails', 'failed_lookup_passes', 'host_command_open', 'host_command_left_running']);
 const stringsIn = (value: unknown): string[] => (typeof value === 'string' ? [value] : Array.isArray(value) ? value.flatMap(stringsIn) : isRecord(value) ? Object.values(value).flatMap(stringsIn) : []);
 export interface WriterTerms { nameOf(step: number): string; pointer(pointer: string): string; text(message: string): string; problems(found: readonly CheckProblem[]): CheckProblem[] }
 /**
@@ -422,7 +423,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     const frozenItem = items.find(row => isRecord(row) && row.id === item);
     if (late == null && isRecord(frozenItem) && isRecord(frozenItem.fields) && isRecord(frozenItem.fields.recomposition_late)) problems.push(lateMissingProblem(String(frozenItem.fields.recomposition_late.run)));
     const boundary = planBoundary({ run, item: item!, slots: expandedRecord.slots, catalog, late, objects });
-    problems.push(...boundary.problems);
+    problems.push(...boundary.problems, ...boundary.absent_only.map((pointer) => ({ code: 'absence_alone', verdict: 'inconc' as const, pointer, message: ABSENCE_ALONE })));
     if (isRecord(frozenItem)) author = [frozenItem.fields, recompositionRecordOf(frozenItem, late ?? null)];
     if (isRecord(frozenItem) && isRecord(planData)) {
       const { fidelity: _judged, ...authored } = planData;

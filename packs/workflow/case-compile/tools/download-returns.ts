@@ -24,6 +24,7 @@ import { ExitFailure, SYSEXITS, clientErrorExitCode, failExit, type SysExitCode 
 import { CallFailure, failCall, inEnglish, isRecord, parseCliOptions } from '../functions/text.ts';
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
 import { fetchRunInputs } from '../functions/fetch-run.ts';
+import { printedNothing, stepsOfLog } from '../functions/device-runs.ts';
 import { contractFailureMarkers, passReviewInputs } from '../functions/generate-workbook.ts';
 import { misreadChecks } from '../functions/host-reply.ts';
 import { hostDevices, sessionRejections } from '../functions/session-rejections.ts';
@@ -290,7 +291,9 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         if (misread.length && !dropped) passReview.downgraded++;
         const unverified = row.verdict === 'pass' && review && typeof review !== 'string' &&
           (review.blocks.has(row.item) && (!log || !review.assertions) ||
-           review.assertions !== null && (!review.assertions.has(row.item) || review.unverified.has(row.item)));
+           review.assertions !== null && (!review.assertions.has(row.item) || review.unverified.has(row.item) ||
+             // An output that is only checked for an absent text passes when it is empty too.
+             passed !== undefined && (review.absences.get(row.item) ?? []).some((command) => printedNothing(stepsOfLog(new TextDecoder().decode(passed)), command))));
         if (unverified && !dropped && !misread.length) passReview.downgraded++;
         // A check that passed on the reply of another command has not seen its own.
         const verdict = dropped || unverified || misread.length ? 'inconc' : row.verdict;

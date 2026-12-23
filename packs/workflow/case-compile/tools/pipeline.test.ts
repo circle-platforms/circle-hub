@@ -2753,6 +2753,27 @@ test('a carried plan a newer check sends back goes to its writer with the reason
   for (const note of notes) assert.match(note, /Your plan was ready, and the checks as they are now send it back: .* The checks: .*synthetic/);
 });
 
+test('a plan that passed is not sent back for an output it only checks for an absent text, unless its run printed nothing there', async () => {
+  const { state, t } = await afterDevice((ids) => ids.map((item, n) => ({ item, verdict: 'pass', log: `${n}.txt`, sessions: {} })));
+  const step = (answer: string): string => ['#######   step2: read', '192.0.2.10 - sends command in enable: show widget log', '#### Success Num 1: fail to find refused in: ', 'show widget log', answer, 'DEMO#'].join('\n');
+  for (const [n, c] of state.cases.entries()) {
+    c.device_passed = true;
+    await writeFile(join('returns-1', `${n}.txt`), step(n === 0 ? 'start of buffer' : ''));
+  }
+  const run: RunTool = async (skill, tool, args, stdin) => {
+    if (tool === 'check-plan.ts') await writeFile(args[args.indexOf('--file') + 1]!, JSON.stringify({ slots: { plan: [{ data: { blocks: [{ call: { args: ['show widget log'] } }] } }] } }));
+    if (tool === 'check-plan.ts') return { code: 65, stdout: JSON.stringify({ mode: 'plan', ok: false, problems: [{ code: 'absence_alone', pointer: '/slots/plan/0/data/blocks/0/assertions/0', message: 'synthetic absence' }] }), stderr: '' };
+    const out = await t.run(skill, tool, args, stdin);
+    if (tool !== 'carry-plans.ts' || out.code !== 0) return out;
+    const parsed = JSON.parse(out.stdout) as { carried: Array<{ fidelity?: string }> };
+    for (const row of parsed.carried) row.fidelity = 'stripped';
+    return { ...out, stdout: JSON.stringify(parsed) };
+  };
+  await writeFile('pipeline.json', JSON.stringify(state)); await writeFile('open-compile.json', JSON.stringify(OPENED));
+  await renew(state, OPENED, {}, gates(run));
+  assert.deepEqual(state.cases.map((c) => c.stage === 'writing'), [false, true, true]);
+});
+
 test('a carried plan that is checked again and is too long for Plumb goes to a blind audit, not back to its writer, though its audit of the run before was used', async () => {
   const { state, t } = await afterDevice((ids) => ids.map((item) => ({ item, verdict: 'pass' })));
   for (const c of state.cases) { c.device_passed = true; c.audits = 1; }

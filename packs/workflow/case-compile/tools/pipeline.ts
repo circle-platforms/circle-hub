@@ -25,6 +25,7 @@ import { openBatchRunsToFile } from '../functions/open-batch.ts';
 import { carryPlansRun } from '../functions/carry-plans.ts';
 import { readTreeTexts, underTree, type TreeTexts } from '../functions/carry-knowledge.ts';
 import { hostShells, withHostWidth, type IsShell } from '../functions/host-width.ts';
+import { compileRuns, printedNothing } from '../functions/device-runs.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
 import { gather, isAmong, ownFile, planText, spread, wholeBytes } from '../functions/plan-files.ts';
 import { extractPriorDeviceRejections, rejectedAdaptations, type PriorDeviceRejection } from '../functions/rework-history.ts';
@@ -1113,11 +1114,24 @@ async function toWriter(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'
   return dispatchWrite(state, c, g);
 }
 
-/** What the self-check may say of a plan that has passed on the device as it is: a command without an end of its own has been seen to end. */
-const PROVED_ON_DEVICE: ReadonlySet<string> = new Set(['host_command_open']);
-function onlyProved(run: ToolRun): boolean {
-  try { const said: unknown = JSON.parse(run.stdout.slice(run.stdout.indexOf('{'))), problems = isRecord(said) && Array.isArray(said.problems) ? said.problems.filter(isRecord) : []; return problems.length > 0 && problems.every((row) => PROVED_ON_DEVICE.has(String(row.code))); }
+/**
+ * What the self-check may say of a plan that has passed on the device as it is: a command without an end of its own has been seen to end, and an output that is only checked for an absent
+ * text has been seen to be there. A run that printed nothing for that command shows no absence, and its pass says nothing.
+ */
+const PROVED_ON_DEVICE: ReadonlySet<string> = new Set(['host_command_open', 'absence_alone']);
+async function onlyProved(state: PipelineState, c: CaseState, run: ToolRun): Promise<boolean> {
+  let problems: Record<string, unknown>[];
+  try { const said: unknown = JSON.parse(run.stdout.slice(run.stdout.indexOf('{'))); problems = isRecord(said) && Array.isArray(said.problems) ? said.problems.filter(isRecord) : []; }
   catch { return false; }
+  if (!problems.length || !problems.every((row) => PROVED_ON_DEVICE.has(String(row.code)))) return false;
+  const absent = problems.filter((row) => row.code === 'absence_alone');
+  if (!absent.length) return true;
+  const own = new Set([c.autoid]), { runs } = await compileRuns({ root: process.cwd(), run: state.plan_dir, knowledge: null, own, others: false }), last = runs.find((one) => one.verdict === 'pass');
+  const plan = await readJson(writerFile(c)).catch(() => null), data = isRecord(plan) && isRecord(plan.slots) && Array.isArray(plan.slots.plan) && isRecord(plan.slots.plan[0]) ? plan.slots.plan[0].data : plan, blocks = isRecord(data) && Array.isArray(data.blocks) ? data.blocks : [];
+  return absent.every(({ pointer }) => {
+    const block: unknown = blocks[Number(/\/blocks\/(\d+)\//.exec(String(pointer))?.[1])], call = isRecord(block) && isRecord(block.call) && Array.isArray(block.call.args) ? String(block.call.args[0]) : null;
+    return call === null || !printedNothing(last?.steps, call);
+  });
 }
 
 /**
@@ -1159,7 +1173,7 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
     stop(c, words(checked), 'no_session');
     return null;
   }
-  if (checked.code !== 0 && !(passed && onlyProved(checked))) return rejected(words(checked), `Local plan check failed: ${toldModel(checked)}`);
+  if (checked.code !== 0 && !(passed && await onlyProved(state, c, checked))) return rejected(words(checked), `Local plan check failed: ${toldModel(checked)}`);
   // Decision 227: a plan its writer declared skipped is not handed to the merge, where it refused the merge of every case. The case stops with
   // the writer's reason and is left out of the next plan run; the other cases go on.
   const declared = await readJson(plan).catch(() => null);

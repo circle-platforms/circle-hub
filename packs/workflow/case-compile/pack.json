@@ -199,8 +199,8 @@
     },
     {
       "path": "functions/block-expected.ts",
-      "sha256": "06866dc34131b44b1e098dd7f0c9cd6c18677dd160bdc2159b8bc718957f8624",
-      "size": 16719
+      "sha256": "b7e3705d0bc1711c70eae619d7045acd0ce570bc54a1560c738f109a2bbc4548",
+      "size": 16573
     },
     {
       "path": "functions/block-restore.ts",
@@ -349,8 +349,8 @@
     },
     {
       "path": "functions/device-runs.ts",
-      "sha256": "ea69d77796f004a400b63df78415463fc6334fcda14d8c9283b422f8ab8c8840",
-      "size": 10730
+      "sha256": "66b996193c64f9bb588507d5a03b2befe49ad023c21807922a90821df6a7fd6d",
+      "size": 11307
     },
     {
       "path": "functions/device-said.ts",
@@ -424,8 +424,8 @@
     },
     {
       "path": "functions/generate-workbook.ts",
-      "sha256": "e4b35ffa091ea83b16a8d7caf5b76db378a8e61d2e8520b66bb4a37273a7fbc4",
-      "size": 21123
+      "sha256": "9e069dd5280623ef0df302c304786526b1a84ab936d241acfed09738ac0979e7",
+      "size": 21596
     },
     {
       "path": "functions/generate.ts",
@@ -684,8 +684,8 @@
     },
     {
       "path": "functions/plan-boundary.ts",
-      "sha256": "f45523706c6c1580898d42b51f638a285a212a20ba7b7a8d46421034fbeb5b46",
-      "size": 15107
+      "sha256": "7899ae15709e465349a5dfcc4528197da3a019ac1db74ace0a3d02ddaf7e5ce5",
+      "size": 15497
     },
     {
       "path": "functions/plan-commands.ts",
@@ -1344,8 +1344,8 @@
     },
     {
       "path": "tools/check-plan.ts",
-      "sha256": "6b649eb341d9cf92b46f89495de52f67921d5d436a59fc0b42b3e693b0c20380",
-      "size": 56692
+      "sha256": "2eb6a1f97adf27ced32ea8e7b693d9d124e7c49b1a651bb723c6249cac60cb88",
+      "size": 57091
     },
     {
       "path": "tools/contract-lookup.cli.json",
@@ -1379,8 +1379,8 @@
     },
     {
       "path": "tools/download-returns.ts",
-      "sha256": "7acefcf4ebabfa3bf9dfa1e920fef3563fcddca028c07f941675e1a285e2da8f",
-      "size": 28798
+      "sha256": "1a199b1b0fee34b78d30236ace74242bd24271717e88b687e0cf62d844a18320",
+      "size": 29134
     },
     {
       "path": "tools/download-run.cli.json",
@@ -1469,8 +1469,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "032223ee9e9ed63ce8b8c1a3ff023db218ecf96d48dd4464f17e096589a8941e",
-      "size": 264209
+      "sha256": "f72f05a81a43e3d8967c358f5d06def97deb283b8fb3bd49fb439eabe9f32aa6",
+      "size": 265510
     },
     {
       "path": "tools/plan-fields.md",

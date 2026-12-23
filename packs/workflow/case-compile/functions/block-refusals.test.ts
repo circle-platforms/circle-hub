@@ -192,11 +192,14 @@ test('what the expected results of a block plan lack has a text for each reader'
  bothTexts(check(undefined,[{...node,declaration:{op:'found',literal:'x'}}]),'计划不能更换作者已明确声明的算子、字面或次数');
  bothTexts(check(slots=>{slots.criteria=[];}),'缺唯一的类型化判据','literal / count / capture_relation','rationale','description');
  bothTexts(check(slots=>{slots.criteria[0].kind='count';}),'类型化判据的来源、类型或取值不等于本断言声明');
- bothTexts(check(slots=>{slots.expects[0].operator=slots.criteria[0].operator='not_found';}),'本次观察只有未找到指定文字的检查');
- // The absent text beside an assertion of the same output needs no criterion of its own; alone it is no evidence, with a criterion or without one.
+ // An absent text needs no criterion of its own. Where it is all an output is checked for, the outcome names it: check-plan.ts asks its writer for more.
  const absent=(more:Record<string,unknown>={}):Change=>slots=>{slots.expects.push({...slots.expects[0],id:'a_none',operator:'not_found',text:'SYNTH-ERROR',criterion:undefined,...more});slots.obligations[0].assertions.push('a_none');};
- assert.deepEqual(check(absent()),[]);
- for(const criterion of [undefined,'c_sig'])bothTexts(check(absent({after:2,criterion})),'本次观察只有未找到指定文字的检查');
+ const outcome=(change:Change)=>{const slots=slotsOf(good());change(slots);return checkBlockExpected(slots,[node],undefined,'synthetic-case')[0]!;};
+ assert.deepEqual([outcome(absent()).verdict,outcome(absent()).data?.absent_only],['pass',undefined]);
+ const alone=outcome(absent({after:2,origin:'/blocks/1/assertions/0'}));
+ assert.deepEqual([alone.verdict,alone.data?.absent_only],['pass',['/data/blocks/1/assertions/0']]);assert.match(alone.statement,/有 1 处观察只检查了输出里没有某段文字，输出为空也算通过$/);
+ const both=outcome(slots=>{absent({after:2,origin:'/blocks/1/assertions/0'})(slots);slots.criteria=[];});
+ assert.deepEqual([both.verdict,both.data?.absent_only],['inconc',['/data/blocks/1/assertions/0']],'told together with what is refused');
  bothTexts(check(slots=>{slots.expects=[];}),'缺可执行断言');
  const run={run:'run_2',predecessor:'run_1',pack:`${TABLE.review_pack.id}@${TABLE.review_pack.version}`,items:[{id:'criterion',fields:{criterion,author_run:'run_1'}}]},result={schema:'validation@1',run:'run_2',acceptance:'accepted',locks:{pack:run.pack},partitions:{}};
  const record=(kind:string,body:unknown)=>({external:null,meta:{kind,record:'c'.repeat(64)},model:{kind,body}}),reviewed=(snapshot:unknown)=>check(undefined,[node],{run:record('run',snapshot),result:record('validation_result',result)});
