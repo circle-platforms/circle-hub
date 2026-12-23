@@ -38,7 +38,7 @@
     "expects": "The checks of a plan with steps. A check that finds nothing fails the case, and a step without a check decides nothing",
     "expects[].op": "Left out: the text is found. not_found: the text is absent; it is then a piece of the expected result that the device prints, or a complete parameter that this plan configured and removed before the query. equals: the whole output is the text. found_times, or count alone: the text stands in the output exactly count times. number_before, number_after: a number from min to max stands directly before or after the text. A plan with blocks can also look for the absence of a text of its own",
     "expects[].count": "With found_times: how often the text stands in the whole output, as in blocks[].assertions[].count",
-    "expects[].min": "With number_before or number_after, and max with it: as in blocks[].assertions[].min",
+    "expects[].min": "With number_before or number_after, and max with it. Both belong to the range, and blanks may stand between the number and the text",
     "expects[].after": "The number of the step whose output is read, from 1, waits counted. The check reads the whole output of that step",
     "expects[].text": "The text, as the output prints it: every sign stands for itself, and a run of blanks matches any run of blanks, so that one text can run over several columns of a row. A check that the command of the step itself passes is refused, since the output begins with the echo of the command. Left out: the words of the expected result",
     "expects[].locator": "The expected result that the check serves, {\"atom_id\": \"a2\"}. Left out where the case has only one",

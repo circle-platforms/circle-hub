@@ -55,7 +55,7 @@ expects: array — The checks of a plan with steps. A check that finds nothing f
   id: string (non-empty)
   op: "not_found" | "equals" | "found_times" | "number_before" | "number_after" — Left out: the text is found. not_found: the text is absent; it is then a piece of the expected result that the device prints, or a complete parameter that this plan configured and removed before the query. equals: the whole output is the text. found_times, or count alone: the text stands in the output exactly count times. number_before, number_after: a number from min to max stands directly before or after the text. A plan with blocks can also look for the absence of a text of its own
   count: integer (1..) — With found_times: how often the text stands in the whole output, as in blocks[].assertions[].count
-  min: integer (0..) — With number_before or number_after, and max with it: as in blocks[].assertions[].min
+  min: integer (0..) — With number_before or number_after, and max with it. Both belong to the range, and blanks may stand between the number and the text
   max: integer (0..)
   after*: integer (1..) — The number of the step whose output is read, from 1, waits counted. The check reads the whole output of that step
   text: string (non-empty) — The text, as the output prints it: every sign stands for itself, and a run of blanks matches any run of blanks, so that one text can run over several columns of a row. A check that the command of the step itself passes is refused, since the output begins with the echo of the command. Left out: the words of the expected result

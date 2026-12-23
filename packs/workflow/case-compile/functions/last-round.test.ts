@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import NOTES from '../tables/plan-ir-notes.json' with { type: 'json' };
+import { searchPattern } from './block-runtime.ts';
 import { earlierRoundLines, lastRoundLines } from './last-round.ts';
 import { HOST_WIDTH_LINE } from './generated/skills/command-tools/plan-lowering/host-file.ts';
-import type { PriorRoundRecord } from './rework-history.ts';
+import { parsePriorPlanSnapshot, type PriorRoundRecord } from './rework-history.ts';
 
 type Rows = Record<string, any>;
 const step = (index: number, object: string, method: string, commandText: string, more: Rows = {}) => ({ index, object, method, args: [commandText], commandText, summary: '', ...more });
@@ -32,6 +33,18 @@ test('one text that is checked at two steps is said to have failed at the step w
   assert.deepEqual(lastRoundLines({ log, record: run }).filter((line) => /^- step|check "w1"/.test(line)), ['- step 2, "w1"', '    check "w1": held', '    check "w1": FAILED']);
   assert.match(earlierRoundLines([run], [log])[1]!, /^- Round 2: fail; not found after `show widget "name=w1"`: "w1" \[/, 'an earlier round names the command too');
   assert.match(earlierRoundLines([record({ steps: twice, expects: [{ ...expects[1], op: 'not_found' }] }, {})], ['2026-01-02 10:00:02 #### Fail Num 1: successed to find w1 in: '])[1]!, /; not absent after `show widget "name=w1"`: "w1"/);
+});
+
+test('a check of the number beside a text that failed is said so at its step and in words, for the log prints the pattern of it', () => {
+  const age = { op: 'number_before', min: 45, max: 60 }, call = { object: 'SEAT_0', method: 'cmd_enable', args: ['show widget'], keywords: {} }, quote = { reference: 'src:x', text: '时长正确' }, log = (what: string): string => `${at(1, 2)}\n2026-01-02 10:00:02 #### ${what} in: `;
+  const missed = log(`Fail Num 1: fail to find ${searchPattern({ text: '(s)', operator: age.op, min: 45, max: 60 })}`), held = log(`Success Num 1: successed to find ${searchPattern({ text: '(s)', operator: age.op, min: 45, max: 60 })}`);
+  for (const data of [{ steps: [call], expects: [{ ...age, text: '(s)', after: 1, quote }] }, { blocks: [{ id: 'look', kind: 'OBSERVE_ASSERT', call, assertions: [{ ...age, literal: '(s)', quote }] }] }]) {
+    const run = record(parsePriorPlanSnapshot({ item: 'c1', handling: 'handled', slots: { plan: [{ text: 'x', data }] } }, new Set(['c1'])) as unknown as Rows, {}), name = 'blocks' in data ? 'look' : '1', says = (text: string): string[] => lastRoundLines({ log: text, record: run }).filter((line) => /^- |^    check /.test(line));
+    assert.deepEqual(says(missed), [`- step ${name}, a number from 45 to 60 directly before "(s)"`, '    check a number from 45 to 60 directly before "(s)": FAILED']);
+    assert.deepEqual(says(held), ['    check a number from 45 to 60 directly before "(s)": held']);
+    assert.match(earlierRoundLines([run], [missed])[1]!, /^- Round 2: fail; not found after `show widget`: a number from 45 to 60 directly before "\(s\)" \[/);
+    assert.match(earlierRoundLines([{ ...run, errorSignatures: [`runner_fail:${missed.split('\n')[1]!.trim()}`] }])[1]!, /^- Round 2: fail; not found: a number from 45 to 60 directly before "\(s\)" \[/);
+  }
 });
 
 test('a check of an absence that found the text is said to have failed, and so is what the device did not take, with the prompt it stood at', () => {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { escapedLiteral } from './blocks.ts';
-import { numberPattern, numberSaid, numberSaidEnglish, rangeProblems, type NumberCheck } from './number-check.ts';
+import { numberPattern, numberSaid, numberSaidEnglish, rangeProblems, rangeStandsIn, type NumberCheck } from './number-check.ts';
 
 const before = (min: number, max: number): NumberCheck => ({ op: 'number_before', min, max }), after = (min: number, max: number): NumberCheck => ({ op: 'number_after', min, max });
 const searched = (check: NumberCheck, text: string): RegExp => new RegExp(numberPattern(check, escapedLiteral(text)));
@@ -51,6 +51,12 @@ test('a range that is not whole is told at its field, with what stands there', (
   assert.deepEqual(told({ op: 'number_before', min: 60, max: 45 }), [['max', 'max received 45, which is less than min, 60']]);
   assert.deepEqual(told({ op: 'found', max: 9 }), [['max', 'max received 9; it goes with op number_before and number_after only, and op received "found"']]);
   assert.deepEqual(told({ min: 9 }), [['min', 'min received 9; it goes with op number_before and number_after only, and op received nothing']]);
+});
+
+test('a range is the author\'s where his sentence has both ends as numbers, and not as parts of others', () => {
+  const stands = (sentence: string): boolean => rangeStandsIn(sentence, { min: 45, max: 60 });
+  assert.deepEqual(['间隔 45 到 60 秒', '45~60秒。', '在60与45之间', '间隔 145 到 60 秒', '45 秒以上', '192.0.2.45 的 60 个连接', '45.5 到 60'].map(stands), [true, true, true, false, false, false, false]);
+  assert.ok(rangeStandsIn('没有数', {}), 'a check without a range has none to look for');
 });
 
 test('people and models read the check in words', () => {

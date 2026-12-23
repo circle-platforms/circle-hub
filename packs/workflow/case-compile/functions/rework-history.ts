@@ -32,7 +32,7 @@ export interface PlanText { name: string; purpose?: string; text: string; at: nu
 export interface PlanStepSummary { index: number; object: string; method: string; host?: string; args: string[]; keywords?: Record<string, unknown>; description?: string; cleanup?: boolean; commandText: string; sends?: FileSent; summary: string }
 /** logged: the description of the block, by which the runner's log names its step. The summary has only the name of the block. */
 export interface PlanBlockSummary { id: string; kind: string; object?: string; method?: string; host?: string; target?: string; logged?: string; commandText?: string; sends?: FileSent; summary: string; isCleanup?: boolean }
-export interface PlanExpectSummary { index: number; text: string; after?: number; output?: string; op?: string; basis?: string; quoteText?: string; summary: string }
+export interface PlanExpectSummary { index: number; text: string; after?: number; output?: string; op?: string; min?: number; max?: number; basis?: string; quoteText?: string; summary: string }
 export interface PriorPlanSnapshot { item: string; planRun?: string; handling: string; text: string; isBlocks: boolean; replacementsCount: number; steps: PlanStepSummary[]; blocks: PlanBlockSummary[]; expects: PlanExpectSummary[]; texts?: PlanText[] }
 export interface PlanDiffSummary { fromRound: number; toRound: number; handlingChanged?: { from: string; to: string }; replacementsChanged?: { from: number; to: number }; added: string[]; removed: string[]; modified: string[]; unchanged: boolean; lines: string[] }
 export interface SyntaxRejectionItem { session?: string; command: string; token?: string; prompt?: string; runner_own?: true; unlogged?: true }
@@ -425,12 +425,13 @@ export function parsePriorPlanSnapshot(
     const op = typeof exp.op === 'string' ? exp.op : undefined;
     const basis = typeof exp.basis === 'string' ? exp.basis : undefined;
     const quoteText = isRecord(exp.quote) && typeof exp.quote.text === 'string' ? exp.quote.text : undefined;
+    const range = typeof exp.min === 'number' && typeof exp.max === 'number' ? { min: exp.min, max: exp.max } : undefined;
     const flags = [
       after !== undefined ? `after=${after}` : '',
       output ? `output=${output}` : '',
       op ? `op=${op}` : '',
       typeof exp.count === 'number' ? `count=${exp.count}` : '',
-      typeof exp.min === 'number' && typeof exp.max === 'number' ? `min=${exp.min}, max=${exp.max}` : '',
+      range ? `min=${range.min}, max=${range.max}` : '',
       basis ? `basis=${basis}` : '',
     ].filter(Boolean).join(', ');
     const summary = `[expect ${i + 1}] ${flags ? `(${flags}) ` : ''}${JSON.stringify(expText)}`;
@@ -440,6 +441,7 @@ export function parsePriorPlanSnapshot(
       ...(after !== undefined ? { after } : {}),
       ...(output ? { output } : {}),
       ...(op ? { op } : {}),
+      ...range,
       ...(basis ? { basis } : {}),
       ...(quoteText ? { quoteText } : {}),
       summary,

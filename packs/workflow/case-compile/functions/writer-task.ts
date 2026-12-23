@@ -186,11 +186,12 @@ function environment(input: WriterTaskInput): string[] {
     ...((lines) => (lines.length ? ['The test hosts:', ...lines] : []))(hostFactLines(input.reads)), ...input.references.map((line) => `- ${line}`)];
 }
 
-const ASKS: Readonly<Record<string, string>> = { not_found: 'that it does not', found_times: 'that it stands there exactly `count` times', number_before: 'that a number from `min` to `max` stands directly before it', number_after: 'that a number from `min` to `max` stands directly after it', equals: 'that it is the whole output' };
+/** What each op asks. An executor that finds the number before a text finds the one after it too. */
+const ASKS: Readonly<Record<string, string>> = { not_found: 'not_found, that it does not', found_times: 'found_times, that it stands there exactly `count` times', number_before: 'number_before or number_after, that a number from `min` to `max` stands directly before or after it', equals: 'equals, that it is the whole output' };
 /** What a check can ask in this run. A writer that had to count 20,000 rows looked for a way to do it through 13 calls before it read that a check counts. */
 function checkLines(checks: RunChecks | null): string[] {
   if (!checks) return [];
-  const asks = (ops: readonly string[]): string[] => ops.flatMap((op) => (ASKS[op] ? [`with op ${op}, ${ASKS[op]}`] : []));
+  const asks = (ops: readonly string[]): string[] => ops.flatMap((op) => (ASKS[op] ? [`with op ${ASKS[op]}`] : []));
   const more = [...asks(checks.blocks.filter((op) => !checks.steps.includes(op))), ...(checks.relations.length ? [`whether two kept outputs are ${checks.relations.map((relation) => (relation === 'same' ? 'the same' : 'different')).join(' or ')}`] : [])];
   return [`- a check: ${['that a text stands in the output of its step', ...asks(checks.steps)].join('; ')}${more.length ? `. In blocks also: ${more.join('; ')}` : ''}`];
 }

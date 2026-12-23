@@ -22,7 +22,7 @@ export function rangeProblems(raw: Record<string, unknown>): Array<{ field: 'min
 }
 
 /** Whether the two ends of a range stand in a sentence as numbers. True for a check without a range. */
-export const rangeStandsIn = (sentence: string, { min, max }: { min?: unknown; max?: unknown }): boolean => [min, max].every((end) => typeof end !== 'number' || new RegExp(`(?<![0-9])${end}(?![0-9])`).test(sentence));
+export const rangeStandsIn = (sentence: string, { min, max }: { min?: unknown; max?: unknown }): boolean => [min, max].every((end) => typeof end !== 'number' || new RegExp(`(?<![0-9]|[0-9]\\.)${end}(?!\\.?[0-9])`).test(sentence));
 
 const either = (parts: readonly string[]): string => (parts.length === 1 ? parts[0]! : `(?:${parts.join('|')})`), digits = (n: number): string => (n === 1 ? '[0-9]' : `[0-9]{${n}}`);
 const zeros = (text: string): boolean => /^0+$/.test(text), nines = (text: string): boolean => /^9+$/.test(text);

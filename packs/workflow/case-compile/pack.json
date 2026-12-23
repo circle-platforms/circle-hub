@@ -669,8 +669,8 @@
     },
     {
       "path": "functions/last-round.ts",
-      "sha256": "eca2cde4436da69469dc75339b326bbfd0e2c79219f57a564c8a4969c465329e",
-      "size": 18077
+      "sha256": "1f197961e66ded51b33bbaf3d336ffe82f9833ae0efa8e116a205493439ae0b8",
+      "size": 18977
     },
     {
       "path": "functions/late.ts",
@@ -699,8 +699,8 @@
     },
     {
       "path": "functions/number-check.ts",
-      "sha256": "cca1dadb1f9fb08fdb38a9374dd3193a0d9530f2be92ab9ed206dac73e3d051b",
-      "size": 6228
+      "sha256": "bcd40c1f64390b08472b5d32fbc7cb3b89c3aff2cb98e6d1359f2ca6f82a6203",
+      "size": 6241
     },
     {
       "path": "functions/open-batch.ts",
@@ -844,8 +844,8 @@
     },
     {
       "path": "functions/rework-history.ts",
-      "sha256": "3d2d6975e7e1eb18b81d929cf6f5991487b838103839d89d497f1521cb2b57f5",
-      "size": 143240
+      "sha256": "94737d1145344fae488e8644e06fdd011e466b1e9406368253bf29381fcf9ebe",
+      "size": 143358
     },
     {
       "path": "functions/round-position.ts",
@@ -984,8 +984,8 @@
     },
     {
       "path": "functions/writer-task.ts",
-      "sha256": "3ba41fbb15a2571b5379d3591c29b521fa4dfc1e0b4871d0ff24d3ed169493ac",
-      "size": 30024
+      "sha256": "2e76d38c7b1620af2c94c483049d1dc05c687f900450e265a723ad24a8807296",
+      "size": 30115
     },
     {
       "path": "policies/dispatch.json",
@@ -1314,8 +1314,8 @@
     },
     {
       "path": "tables/plan-ir-notes.json",
-      "sha256": "7dda6a16d9aa62852fa85e0af00f1d481fcd1892097601081adf0ae2a9aa7ead",
-      "size": 15296
+      "sha256": "9ae2c4188f30186c72004cc177a21f01c3fbe65d205ba847a80ffd590ddfb48c",
+      "size": 15343
     },
     {
       "path": "tables/quotes.json",
@@ -1544,8 +1544,8 @@
     },
     {
       "path": "tools/plan-ir.md",
-      "sha256": "3ed94ff4672dbe6be521a7f8a2cb1d2966c1f0f47b85bfdc6168e7d5b3a405ac",
-      "size": 16280
+      "sha256": "564bc93c30c49535d651126e00806328bb0209bd1cc1c23737371cbe895dfe66",
+      "size": 16327
     },
     {
       "path": "tools/record-file.md",
