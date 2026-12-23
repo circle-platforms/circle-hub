@@ -652,6 +652,9 @@ async function compile() {
     // and the Hub judges it again; what the pack before had stopped or left out is taken in again.
     async renew(g) {
       const s = g.pos.state, recorded = (g.pos.opened.record ?? {}).booking
+      // The failures of the round that is back are analysed first, as a rework would have done: their writers are given what the analysis kept.
+      const todo = s.returns.rows.filter((r) => r.failed && r.output && !s.notes.have.includes(r.index))
+      if (todo.length) await analyze(g, s, todo)
       const renewed = await pipeline(['renew --state ' + q(ctx.state), '--open ' + q(s.open), ...launchBooking(recorded)].join(' '), '工作流包有了新版本，带着已写好的接着做', s.judge)
       if (typeof renewed.message === 'string') log(renewed.message)
       g.cp = emptyCheckpoint()

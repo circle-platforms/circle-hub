@@ -1047,3 +1047,16 @@ test('meta declares exactly the commands and tools the flow and its subagents ru
   assert.deepEqual([...tools].sort(), [...new Set(SUBAGENT_ROLES.flatMap((role) => role.tools).filter((tool) => tool !== 'execute'))].sort());
   assert.ok(!tools.includes('execute') && !commands.includes('*'));
 });
+
+// Matrix row 162: a compile that is renewed while the failures of its last round wait for their analysis would send its writers off without it, although their task names one.
+test('a pack published anew before the failures of the round that is back were analysed: they are analysed first, and the writers are given what was said', async () => {
+  let silent = true, updated = false;
+  const w = await makeWorld({ cases: 2, verdict: (run, autoid) => (run < 2 && autoid === autoidOf(1) ? 'fail' : 'pass'), inputs: () => (updated ? { changed: ['pack'] } : undefined),
+    refuses: (agentType) => (silent && agentType === 'failure-attribution:failure-attributor' ? '合成：没有回答' : undefined) });
+  assert.equal((await w.run(startArgs())).status, 'stopped');
+  silent = false; updated = true;
+  const begun = w.started.length, renewed = await w.run(startArgs());
+  assert.equal(renewed.status, 'done', String(renewed.reason ?? ''));
+  assert.ok(w.started.slice(begun).some((label) => label.startsWith('失败分析')), JSON.stringify(w.started.slice(begun)));
+  assert.match(w.pipelineCalls.filter((call) => call.includes('task-brief.ts') && call.includes('--role write')).at(-1)!, /--prior-notes/);
+});
