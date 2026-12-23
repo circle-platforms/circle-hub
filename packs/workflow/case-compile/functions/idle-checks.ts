@@ -9,7 +9,7 @@ import type { PlanExpect, PlanStep } from './slots.ts';
  */
 export function ownTextAdvice(expects: readonly PlanExpect[], steps: ReadonlyArray<Pick<PlanStep, 'object' | 'method' | 'args' | 'id'>>): string[] {
   const sent = steps.map((step, index): SentCommand => ({ block: index + 1, object: step.object, configures: configures(step.method), text: step.args.join('\n') }));
-  const named = (block: number): string => steps[block - 1]?.id ?? `step ${block}`;
+  const named = (block: number): string => steps[block - 1]?.id ?? `/steps/${block - 1}`;
   const rows = expects.map((expect) => ({ expect, own: ['not_found', 'equals'].includes(expect.operator ?? expect.op ?? '') ? [] : ownText(expect.text, expect.after, sent) }));
   return rows.filter(({ expect, own }) => own.length > 0 && rows.every((other) => other.expect.after !== expect.after || other.own.length > 0)).map(({ expect, own }) =>
     `The assertion ${JSON.stringify(expect.text)} on the output of ${named(expect.after)} finds only what this plan wrote itself: ${own.map(({ word, block }) => `"${word}" in ${named(block)}`).join(', ')}. The device prints that for every request it handles, matched by a rule or not.`);

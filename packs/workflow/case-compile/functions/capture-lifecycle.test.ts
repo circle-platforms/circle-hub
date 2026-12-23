@@ -14,8 +14,9 @@ import { coreModel } from '../testing/workbook-model.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 import { entry, profileDocument } from '../testing/runtime.ts';
 import { assertion, BLOCK_ROOT, cellFixture, EXPECTED, EXPECTED_REF, plan, quote } from '../testing/blocks.ts';
+import { bothTexts } from '../testing/two-readers.ts';
 import { createHash } from 'node:crypto';
-import type { PlanSlots } from './slots.ts';
+import { readSlots, type PlanSlots } from './slots.ts';
 
 function captureFixture(options: { exposeCapture?: boolean; onlyStart?: boolean } = {}) {
   const expose = options.exposeCapture ?? true;
@@ -161,6 +162,20 @@ test('captureLifecycleGaps validates handle format and strict paired lifecycle w
   assert.equal(unclosed.length, 1);
   assert.equal(unclosed[0]!.verdict, 'fail');
   assert.equal(unclosed[0]!.pointer, '/steps/1');
+});
+
+test('what is wrong with a capture session is said in English too, with the place of the step that opened it and no step number', () => {
+  const f = captureFixture(), step = (method: string, args: string[] = ['capA', 'port1']) => ({ object: f.device, method, args, keywords: {} }), show = step('command', ['demo show']);
+  const gaps = (...steps: PlanSlots['steps']) => captureLifecycleGaps(f.contract, f.profile, { bucket: 'bed-a', blocks: [], steps, expects: [], replacements: [] });
+  bothTexts(gaps(step('capture_start', ['1bad', 'port1'])), 'handle 收到 "1bad"', 'device0.capture_start', '"1bad"', '^[A-Za-z][A-Za-z0-9_-]*$');
+  assert.match(bothTexts(gaps(step('capture_start', [])), 'handle 收到 没有'), /^the handle of device0\.capture_start is missing; /);
+  const again = bothTexts(gaps(show, step('capture_start'), step('capture_start'), step('capture_stop', ['capA'])), '已在第 2 步（/steps/1）开启且尚未关闭', 'device0', 'handle="capA"', '/steps/1');
+  assert.equal(again, 'the capture session handle="capA" of device0 was started at /steps/1 and is still open: capture_start cannot start it again');
+  bothTexts(gaps(step('capture_stop', ['capA'])), '尚未通过 capture_start 开启（或已关闭）', 'device0', 'handle="capA"');
+  bothTexts(gaps(show, step('capture_start')), '在计划结束前未调用 capture_stop 关闭', 'device0', 'handle="capA"', '/steps/1');
+  // A plan in blocks has no list of steps: the place is the call of the block.
+  const read = readSlots(plan([{ kind: 'OBSERVE_ONLY', id: 'warmup', call: show }, { kind: 'STEP', id: 'open', call: step('capture_start') }])); assert.ok(read.ok);
+  assert.match(bothTexts(captureLifecycleGaps(f.contract, f.profile, read.slots), '在计划结束前未调用 capture_stop 关闭'), / that device0 starts at \/blocks\/1\/call is still open /);
 });
 
 test('capture_stop works as raw_text producer for CAPTURE + table_cell + OBSERVE_ASSERT and flat expects, round-tripping through workbook', () => {

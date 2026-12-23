@@ -4,7 +4,7 @@ import { managedSession, type ManagedSession } from './managed-sessions.ts';
 import { PLAN_DATA } from './refusal-form.ts';
 import {
   fidelityBrief as genericFidelityBrief, fidelityProblems as genericFidelityProblems,
-  uncoveredAuthorStepText as genericUncoveredAuthorStepText,
+  uncoveredAuthorStep as genericUncoveredAuthorStep,
   type AuthorStep, type AuthorStepCoverage, type FidelityBrief,
 } from './generated/skills/case-fidelity/fidelity-audit/index.ts';
 
@@ -53,12 +53,16 @@ export function fidelityBrief(item: string, original: unknown, plan: unknown, sc
   return genericFidelityBrief(item, source, plan, { path: scope.path, declared: scope.execution_context, sessions });
 }
 
-export function uncoveredAuthorStepText(brief: FidelityBrief, coverage: AuthorStepCoverage, step: AuthorStep): string {
-  return genericUncoveredAuthorStepText(brief, coverage, step, {
+/** message is for the people who read the check on the Hub, english for the model that writes the plan. */
+export function uncoveredAuthorStep(brief: FidelityBrief, coverage: AuthorStepCoverage, step: AuthorStep): { message: string; english: string } {
+  return genericUncoveredAuthorStep(brief, coverage, step, {
     placePrefix: PLAN_DATA,
     refSourceHint: `\`author_step_refs\` 里只能写本条重组记录里测试步骤的编号：冻结条目文件 \`items/<序号>.json\`（里面的 \`id\` 是 ${brief.item}）的 \`/fields/recomposition/record/traceability/source_atoms\` 里 \`kind\` 为 \`action\` 的 \`id\``,
+    refSourceEnglish: `Only the ids of the test steps in the recomposition record of this item go into \`author_step_refs\`: the \`id\` of each entry of \`kind\` \`action\` in \`/fields/recomposition/record/traceability/source_atoms\` of the frozen item file \`items/<n>.json\`, the one whose \`id\` is ${brief.item}`,
   });
 }
+/** What the self-check looks for in a refusal to name the steps of the writer's file there: the text that the writer gets. */
+export const uncoveredAuthorStepText = (brief: FidelityBrief, coverage: AuthorStepCoverage, step: AuthorStep): string => uncoveredAuthorStep(brief, coverage, step).english;
 
 export const fidelityProblems = (brief: FidelityBrief, fidelity: unknown) =>
   genericFidelityProblems(brief, fidelity, {

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import {
   authorStepCoverage, briefDigestV2, embedFidelity, estimateTokens, FIDELITY_MAX_EST_TOKENS, fidelityBrief, fidelityJudgmentProblems,
   fidelityProblems, formatBlockForFidelity, isFidelityBrief, literalLengths, partitionFidelityBlocks, renderFidelityStepState,
-  shortenRepeatedLiterals, unknownAuthorStepRefs, uncoveredAuthorStepText, validateModelDisclosure, validateModelJudgment,
+  shortenRepeatedLiterals, unknownAuthorStepRefs, uncoveredAuthorStep, uncoveredAuthorStepText, validateModelDisclosure, validateModelJudgment,
 } from './index.ts';
 
 const RECORD = {
@@ -45,6 +45,7 @@ test('fidelityBrief handles both human-written standalone cases and structured r
   const cov = authorStepCoverage(human, { steps: [{ author_step_refs: ['1'] }] });
   assert.deepEqual(cov.uncovered.map((s) => s.n), ['s2']);
   assert.match(uncoveredAuthorStepText(human, cov, cov.uncovered[0]!), /author_step_refs/);
+  assert.match(uncoveredAuthorStep(human, cov, cov.uncovered[0]!).english, /^no step of the plan says that it carries out the test step s2 \("校验回显"\): .* \(at \/steps\/<n>\/author_step_refs; got "1" in \/steps\/0; allowed: 1, s2\)\. Only the ids of the test steps of the case h-1 go into author_step_refs\. Next: add "s2" to /);
   assert.equal(fidelityBrief('empty', { author_steps: [] }, {}), null);
 });
 

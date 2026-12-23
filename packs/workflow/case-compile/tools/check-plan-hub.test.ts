@@ -87,7 +87,7 @@ test('a responder output that is a saved name is refused here with the observati
  data.block_context!.responders=[{output:'show_raw',kind:'device',ref:'dut0',quote:blockQuote()},{output:'b_probe',kind:'device',ref:'dut0',quote:blockQuote()}];
  const result=check(blockItem(data),built.run,f.catalog,built.objects);
  const own=result.problems.find(row=>row.pointer==='/block_context/responders/0/output')!;assert.ok(own,JSON.stringify(result.problems));
- assert.ok(own.message.includes('"show_raw"')&&own.message.includes('应填块 id b_show')&&own.message.includes('b_probe'),own.message);
+ assert.ok(own.message.includes('"show_raw"')&&own.message.includes('write the id of the block, b_show')&&own.message.includes('b_probe'),own.message);
 });
 
 test('a failure of an undo step that the program added names the block of the file it undoes, with its code and verdict as they were', () => {

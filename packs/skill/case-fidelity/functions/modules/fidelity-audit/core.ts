@@ -497,12 +497,16 @@ export const shownValue = (value: unknown): string => {
   return [...s].length > 120 ? [...s].slice(0, 119).join('') + '…' : s;
 };
 
-export function uncoveredAuthorStepText(
+/**
+ * A test step of the author that no step of the plan names: message for people, english for the model that writes the plan. The English names a block by
+ * its id and a step by its pointer, never by a number, and gives no total: a program may have put steps of its own between those of the writer.
+ */
+export function uncoveredAuthorStep(
   brief: FidelityBrief,
   coverage: AuthorStepCoverage,
   step: AuthorStep,
-  opts: { placePrefix?: string; refSourceHint?: string } = {},
-): string {
+  opts: { placePrefix?: string; refSourceHint?: string; refSourceEnglish?: string } = {},
+): { message: string; english: string } {
   const { noun, unit, list, total, carriers } = coverage;
   const rowsText = (rows: ReadonlyArray<{ index: number; id?: string }>): string =>
     unit === '块' ? listed(rows.map((r) => `第 ${r.index} 块${r.id !== undefined ? `（${r.id}）` : ''}`)) : `第 ${listed(rows.map((r) => String(r.index)))} ${unit}`;
@@ -523,8 +527,21 @@ export function uncoveredAuthorStepText(
     ...(step.author_text !== undefined ? [`重组记录把这一步改写成 ${shownValue(step.text)}${step.adapted_commands?.length ? `，命令 ${listed(step.adapted_commands.map(shownValue), 3)}` : ''}`] : []),
     `下一步：在实现它的${noun}的 author_step_refs 里加上 ${shownValue(step.n)}；现有各${noun}都不实现它，就补上实现它的${noun}并在那一${unit}写上 ${shownValue(step.n)}；确认实现不了的，不要删这条测试步骤，也不要硬凑一${unit}，在最终回复里向主代理报告缺什么、为什么实现不了（计划里没有单独声明某条测试步骤实现不了的写法）`,
   ];
-  return parts.join('；');
+  const all = (values: readonly string[], limit = 12): string => !values.length ? 'none' : values.slice(0, limit).join(', ') + (values.length > limit ? `... (${values.length} total)` : '');
+  // Cut inside the quotes, so that a reader sees where the words of the author end.
+  const words = (text: string): string => JSON.stringify([...text].length > 120 ? [...text].slice(0, 119).join('') + '…' : text);
+  const one = unit === '块' ? 'block' : 'step', n = words(step.n), at = (rows: ReadonlyArray<{ index: number; id?: string }>): string => all(rows.map((r) => r.id ?? `${list}/${r.index - 1}`));
+  const seen = carriers.length ? `${[...byRef].map(([ref, rows]) => `${words(ref)} in ${at(rows)}`).join(', ')}${bare.length ? `, none in ${at(bare)}` : ''}` : `none in any ${one}`;
+  const english = [
+    `no ${one} of the plan says that it carries out the test step ${step.n} (${words(step.author_text ?? step.text)}): ${n} stands in no author_step_refs (at ${opts.placePrefix ?? ''}${list}/<n>/author_step_refs; got ${seen}; allowed: ${all(brief.author_steps.map((r) => r.n))})`,
+    opts.refSourceEnglish ?? `Only the ids of the test steps of the case ${brief.item} go into author_step_refs`,
+    ...(step.author_text !== undefined ? [`The recomposition record rewrites this step as ${words(step.text)}${step.adapted_commands?.length ? `, with the commands ${all(step.adapted_commands.map(words), 3)}` : ''}`] : []),
+    `Next: add ${n} to the author_step_refs of the ${one} that carries it out; where no ${one} does, add the ${one} that does and write ${n} there. Where it cannot be carried out, do not delete this test step and do not make up a ${one}: report to the coordinator in your final reply what is missing and why it cannot be carried out (a plan has no way to say this of a single test step)`,
+  ];
+  return { message: parts.join('；'), english: english.join('. ') };
 }
+/** The text for people alone. */
+export const uncoveredAuthorStepText = (...given: Parameters<typeof uncoveredAuthorStep>): string => uncoveredAuthorStep(...given).message;
 
 export type FidelityCode = 'fidelity_missing' | 'fidelity_stale' | 'fidelity_shape' | 'scenario_changed' | 'author_step_unrealized' | 'author_step_unbound';
 export interface FidelityProblem { code: FidelityCode; pointer: string; message: string }

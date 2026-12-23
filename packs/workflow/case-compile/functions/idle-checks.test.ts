@@ -13,6 +13,8 @@ test('a check of a log that finds only a marker of the plan and the name in its 
   assert.equal(rest.length, 0);
   assert.match(advice!, /on the output of read finds only what this plan wrote itself: "probe" in format, "client" in format, "www\.example\.com" in ask\./);
   assert.equal(ownTextAdvice([on('www.example.com')], steps).length, 1);
+  // A step without a name is called by its place in the plan, never by a number: the program puts steps of its own between those of the writer.
+  assert.match(ownTextAdvice([on('www.example.com')], steps.map(({ id: _, ...unnamed }) => unnamed)).join(), /on the output of \/steps\/3 finds only what this plan wrote itself: "www\.example\.com" in \/steps\/2\./);
   // The configured name of the rule, a word of the product, an address alone, an absence, and what the host itself prints are no such text.
   for (const other of [on('rule1'), on('probe.*dropped'), on('192.0.2.10'), on('www.example.com', { op: 'not_found' as const }), on('www.example.com', { after: 3 })]) assert.deepEqual(ownTextAdvice([other], steps), []);
   // A read of the setting itself shows the format as it was configured.

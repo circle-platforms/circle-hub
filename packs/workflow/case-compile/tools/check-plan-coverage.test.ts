@@ -47,20 +47,20 @@ test('an action no step names is refused with its id and text, the steps that do
  const problem=problems[0]!;
  assert.equal(problem.verdict,'fail');assert.equal(problem.pointer,'/steps');
  has(problem.message,
-  '测试步骤 a2','"HA 已配置"','没有任何计划步骤声明实现它','author_step_refs',
-  '/slots/plan/0/data/steps/<序号>/author_step_refs',
-  '计划共 3 步','"a3"：第 1 步','没写的是第 2、3 步',
-  '允许：a2、a3','/fields/recomposition/record/traceability/source_atoms',
-  '下一步','在实现它的步骤的 author_step_refs 里加上 "a2"','补上实现它的步骤','最终回复','主代理');
- assert.ok(!problem.message.includes('测试步骤 a3'),'the covered action is not named as a gap: '+problem.message);
+  'no step of the plan says that it carries out the test step a2 ("HA 已配置")','author_step_refs',
+  '/slots/plan/0/data/steps/<n>/author_step_refs',
+  'got "a3" in /steps/0, none in /steps/1, /steps/2',
+  'allowed: a2, a3','/fields/recomposition/record/traceability/source_atoms',
+  'add "a2" to the author_step_refs of the step that carries it out','add the step that does','in your final reply','coordinator');
+ assert.ok(!problem.message.includes('test step a3'),'the covered action is not named as a gap: '+problem.message);
  assert.equal(result.hub_checks!.find(entry=>entry.check==='author_step_coverage')!.problems,1);
 });
 
 test('two actions no step names are two refusals, each with its own text',()=>{
  const result=check(flat([undefined,undefined,undefined]));
  const problems=own(result);assert.equal(problems.length,2,JSON.stringify(result.problems));
- has(problems[0]!.message,'测试步骤 a2','"HA 已配置"','计划共 3 步，没有一步写了 author_step_refs');
- has(problems[1]!.message,'测试步骤 a3','"配置组件健康检查间隔 60"');
+ has(problems[0]!.message,'the test step a2 ("HA 已配置")','got none in any step');
+ has(problems[1]!.message,'the test step a3 ("配置组件健康检查间隔 60")');
 });
 
 test('one step may name several actions and one action may be named by several steps',()=>{
@@ -71,7 +71,7 @@ test('one step may name several actions and one action may be named by several s
 test('an id that is no author step of the case covers nothing, and the refusal says which ids the plan wrote (an ordinal, a typo)',()=>{
  const result=check(flat([['a3'],['2'],undefined]));
  const problems=own(result);assert.equal(problems.length,1,JSON.stringify(result.problems));
- has(problems[0]!.message,'测试步骤 a2','"a3"：第 1 步','"2"：第 2 步','允许：a2、a3');
+ has(problems[0]!.message,'the test step a2','"a3" in /steps/0','"2" in /steps/1','allowed: a2, a3');
 });
 
 test('the intent and the expectation of the record are not author steps: an id naming them covers nothing and they need none',()=>{
@@ -106,7 +106,7 @@ test('a block plan is judged on its blocks: an action no block names is refused 
  const result=checkPlanObject('plan.json',blockItem(data),run,lockedTreeOf(f.catalog),undefined,undefined,objects);
  const problems=own(result);assert.equal(problems.length,1,JSON.stringify(result.problems));
  assert.equal(problems[0]!.verdict,'fail');assert.equal(problems[0]!.pointer,'/blocks');
- has(problems[0]!.message,'测试步骤 a2','"HA 已配置"','没有任何计划块声明实现它','/slots/plan/0/data/blocks/<序号>/author_step_refs',`计划共 ${data.blocks.length} 块`,'"a3"：第 1 块','允许：a2、a3','在实现它的块的 author_step_refs 里加上 "a2"');
+ has(problems[0]!.message,'no block of the plan says that it carries out the test step a2 ("HA 已配置")','/slots/plan/0/data/blocks/<n>/author_step_refs',`got "a3" in ${data.blocks[0].id}, none in ${data.blocks.slice(1).map((block:{id:string})=>block.id).join(', ')}; `,'allowed: a2, a3','add "a2" to the author_step_refs of the block that carries it out');
 });
 
 test('a block plan whose blocks name every authored action has no coverage refusal',()=>{

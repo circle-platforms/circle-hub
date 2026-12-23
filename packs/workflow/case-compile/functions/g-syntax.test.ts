@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { encodeG, decodeG, GSyntaxError } from './generated/skills/runner-workbook/workbook-writer/g-syntax.ts';
+import { assertEnglish } from '../testing/two-readers.ts';
 const round = (args: string[], keywords: Record<string, string | number> = {}, options = {}) => {
   const expected = { args, keywords }; const cell = encodeG(expected, { keywordNames: Object.keys(keywords), ...options });
   const back = decodeG(cell, options); assert.deepEqual(back.args, args); assert.deepEqual({ ...back.keywords }, keywords); return cell;
@@ -170,6 +171,15 @@ for (const [name, args, keywords, options, rule] of [
     "assertion_literal"
   ]
 ] as const) test(`encoding refusal names the failing rule: ${name}`, () => assert.throws(() => encodeG({ args: [...args], keywords: { ...keywords } }, { keywordNames: Object.keys(keywords), ...options }), (e: unknown) => e instanceof GSyntaxError && e.rule === rule));
+test('each refusal of column G says in English too what is wrong, for the model that wrote the call', () => {
+  const write = (args: string[], keywords: Record<string, string | number> = {}, options = {}) => () => encodeG({ args, keywords }, { keywordNames: ['k'], ...options }), read = (cell: string, options = {}) => () => decodeG(cell, options);
+  const refused: Array<[string, () => unknown]> = [
+    ['integer_range', read('k=' + '9'.repeat(20))], ['repeated_keyword', read('k=1,k=2')], ['unicode_numeric', read('k=²')], ['unclosed_quote', read('"a,b')], ['unclosed_quote', write(['line "one\ntwo'])], ['wait_ascii', read('-1', { wait: true })],
+    ['mixed_quotes', write(['x"y\'z'])], ['quoted_backslash', write(['ends\\', 'more'])], ['assertion_literal', write([''], {}, { literalAssertion: true })], ['empty_cell', write([])], ['positional_text', write([''])], ['newline_single', write(['a\nb', 'c'])],
+    ['keyword_name', write([], { other: 'x' })], ['keyword_integer', write([], { k: -1 })], ['keyword_text', write([], { k: ' x' })], ['keyword_numeric_text', write([], { k: '12' })],
+  ];
+  for (const [rule, call] of refused) assert.throws(call, (error) => { assert.ok(error instanceof GSyntaxError); assert.equal(error.rule, rule); assert.match(error.message, new RegExp(`^G 写法 ${rule}：.*[\u4e00-\u9fff]`)); assertEnglish(error.english); return true; });
+});
 test('fixed-seed supported argument corpus roundtrips', () => {
   let seed = 173;
   const alphabet = 'abcXYZ09,=_- \\"';

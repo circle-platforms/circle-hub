@@ -18,8 +18,8 @@
     },
     {
       "path": "functions/modules/workbook-writer/g-syntax.ts",
-      "sha256": "2607af84a311d4341d2483ce0b4ca964eaeb46ef4d6656041e88fdccc00f1abd",
-      "size": 8819
+      "sha256": "ff53cbbff8d032689e799aabcdd573e4adcfad5a777e7e5997061cbcddec406b",
+      "size": 10639
     },
     {
       "path": "functions/modules/workbook-writer/workbook-rows.ts",
