@@ -124,6 +124,8 @@ export interface CaseState {
   audit_waits?: boolean;
   /** The round (the number of earlier device runs) in which an audit sent the plan back and it was rewritten once. */
   audit_rewrite?: number;
+  /** What the first auditor of the plan found, while a second one judges it. */
+  first_findings?: string;
   /** What the last audit that sent the plan back found, for people. */
   audit_refusal?: string;
   /** The same for a writer, as long as the plan file is the one that audit was about: handed in unchanged, it is not audited again. */
@@ -538,7 +540,7 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   if (brief.code !== 0) throw new Error(`生成编写任务失败（${c.autoid}）：${words(brief)}`);
   const found = await writerBytes(file);
   c.draft_sha256 = found ? digestOf(found) : '';
-  c.stage = 'writing'; c.attempts.write = attempt; delete c.left_nothing; delete c.pending; delete c.judge_gate; delete c.device_passed; delete c.taken_along; c.audits = 0;
+  c.stage = 'writing'; c.attempts.write = attempt; delete c.left_nothing; delete c.pending; delete c.judge_gate; delete c.device_passed; delete c.taken_along; delete c.first_findings; c.audits = 0;
   c.action = taskFor(c, 'write', WRITER, brief.stdout.trim());
   return c.action;
 }
@@ -1406,9 +1408,12 @@ function auditForWriter(applied: ToolRun): { findings: string; advice: string[] 
 }
 /** The words of an auditor for a note among others: too long, they keep their end, because an auditor says first what holds, and what does not at the end. */
 const itsEnd = (said: string, room: number): string => (said.length > room ? `…${said.slice(said.length - room)}` : said);
-/** What it found, for people: each test step with the reason in the auditor's own words, and without what the writer is told to do about it. */
-function auditFindings(applied: ToolRun, room = Infinity): string {
-  const found: Readonly<Record<string, string>> = { changed: '的场景被改了', unrealized: '没有对应的计划步骤' };
+/**
+ * What it found, for people: each test step with the reason in the auditor's own words, and without what the writer is told to do about it. byAuditor: a judgment service is
+ * asked whether the plan keeps each step, and gives no counterexample.
+ */
+function auditFindings(applied: ToolRun, byAuditor: boolean, room = Infinity): string {
+  const found: Readonly<Record<string, string>> = { changed: byAuditor ? '有反例，设备做错了计划也会通过' : '的场景被改了', unrealized: '没有对应的计划步骤' };
   const rows = (auditReport(applied)?.rows ?? []).filter((row) => Object.hasOwn(found, String(row.verdict))), each = Math.floor(room / Math.max(1, rows.length));
   return rows.map((row) => `测试步骤 ${String(row.n)} ${found[String(row.verdict)]}：${itsEnd(String(row.rationale ?? '没有写理由'), each)}`).join('；') || itsEnd(auditRefusal(applied), each);
 }
@@ -1431,13 +1436,15 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
   const applied = await g.run('case-compile', 'fidelity-apply.ts', ['--run', state.plan_dir, '--plans', plans, '--briefs', audits]);
   if (applied.code !== 0) return rejected(`场景保真审计没有做完：${words(applied)}`, `The scenario fidelity audit could not be completed: ${toldModel(applied)}`, 'audit_unfinished');
   const refused = auditRefusal(applied), { findings, advice } = auditForWriter(applied);
-  // One more auditor, who is not told of the first, is asked where a verdict cannot be used, which is no fault of the plan, and where an auditor finds the scenario changed in a plan that
-  // passed on the device: an audit found it kept before that run, and the plan is the same.
-  if (refused && afterAudit && c.audits === 1 && (c.device_passed === true || !planRefused(applied))) {
+  // One more auditor, who is not told of the first, judges the same brief before a plan goes back, and where a verdict cannot be used, which is no fault of the plan. In two trials one
+  // auditor sent back three of 25 sound plans each time, and both together one; of 25 faulty plans one auditor found 20 or 21, and both together 19.
+  if (refused && afterAudit && c.audits === 1) {
+    if (planRefused(applied)) c.first_findings = findings; else delete c.first_findings;
     for (const name of (await readdir(audits)).filter((one) => one.endsWith('.verdict.json'))) await rename(join(audits, name), join(audits, name.replace(/\.verdict\.json$/, '.first-audit.json')));
-    (c.review ??= []).push(planRefused(applied) ? `场景保真：${planName(c)}上机通过过，第一位审核认为场景变了，再请一位审核，两位都这样认为才退回（${auditFindings(applied, NOTE_CHARS)}）` : `场景保真：第一位审核交回的结果不能用，再请一位审核（${refused.slice(0, NOTE_CHARS)}）`);
+    (c.review ??= []).push(planRefused(applied) ? `场景保真：第一位审核认为${planName(c)}查不出设备的错误，再请一位审核，两位都这样认为才退回（${auditFindings(applied, afterAudit, NOTE_CHARS)}）` : `场景保真：第一位审核交回的结果不能用，再请一位审核（${refused.slice(0, NOTE_CHARS)}）`);
     return auditDue(c);
   }
+  const first = c.first_findings; delete c.first_findings;
   if (refused && !planRefused(applied)) return rejected(`场景保真审计没有做完，审核交回的结果不能用：${refused}`, `The scenario fidelity audit gave no usable verdict: ${findings}`, 'audit_unfinished');
   if (refused) {
     const unsure = await reviewZoneVerdicts(audits);
@@ -1448,15 +1455,15 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
       return auditDue(c);
     }
     // An audit that names what the plan changed is new evidence for the writer, who never saw it: one rewrite in a round, with that reason and the plan as it was handed
-    // in. It is no repeat of a failed task (decision 388). Of 59 plans sent back in an earlier compile 38 held after one rewrite. The second refusal ends the round for
-    // the case (reopen).
+    // in. It is no repeat of a failed task (decision 388). Of 59 plans sent back in an earlier compile 38 held after one rewrite. A plan sent back after that ends
+    // the round for the case (reopen).
     const round = c.prior?.length ?? 0;
-    c.audit_refusal = auditFindings(applied);
+    c.audit_refusal = auditFindings(applied, afterAudit);
     // The findings come last and whole: an auditor says first what holds, and what does not at the end. Cut at 1,500 characters, two of four such notes lost that.
-    c.carry = c.audit_note = ['An independent audit sent the plan of this case back: change what it names and keep the rest', ...advice, `The findings of the audit: ${findings}`].join('. ');
+    c.carry = c.audit_note = ['An independent audit sent the plan of this case back: change what it names and keep the rest', ...advice, `The findings of the audit: ${findings}`, ...(first === undefined || first === findings ? [] : [`Another auditor, who judged the same plan apart, found: ${first}`])].join('. ');
     if (c.audit_rewrite !== round) {
       c.audit_rewrite = round;
-      (c.review ??= []).push(`场景保真：${planName(c)}被独立审核退回，带着退回原因重写一次（${auditFindings(applied, NOTE_CHARS)}）`);
+      (c.review ??= []).push(`场景保真：${planName(c)}被独立审核退回，带着退回原因重写一次（${auditFindings(applied, afterAudit, NOTE_CHARS)}）`);
       c.stage = 'accepted'; delete c.pending;
       return null;
     }
@@ -2667,7 +2674,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     delete c.deferred_record;
     // What the devices said was said of the workbooks of the runs before: under the new run every case is verified again, with its rounds. That a plan has
     // passed stays known until then: it is shown to the writers of cases like it, and a plan sent through a second renewal is still one that passed.
-    delete c.device_rounds; delete c.unsent_rounds; delete c.misread_rounds; delete c.unsettled_rounds; delete c.gave_up; delete c.audit_rewrite; delete c.audit_note; delete c.audit_rounds; delete c.unwritten_rounds; delete c.next_round; delete c.write_again; delete c.left_nothing; delete c.passed_in; delete c.whole; delete c.volume_fails;
+    delete c.device_rounds; delete c.unsent_rounds; delete c.misread_rounds; delete c.unsettled_rounds; delete c.gave_up; delete c.audit_rewrite; delete c.audit_note; delete c.first_findings; delete c.audit_rounds; delete c.unwritten_rounds; delete c.next_round; delete c.write_again; delete c.left_nothing; delete c.passed_in; delete c.whole; delete c.volume_fails;
     if (passed.has(c) && c.stage === 'ready') c.device_passed = true; else delete c.device_passed;
   }
   delete state.volume; delete state.rounds;
