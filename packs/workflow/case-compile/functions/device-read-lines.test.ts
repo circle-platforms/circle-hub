@@ -117,8 +117,8 @@ test('the fixed reads of a host are lines every gate on their way takes', () => 
 test('a line that the Hub cannot read as words is refused before it is sent, exactly where the Hub refuses it, with the character that does it', () => {
   const taken = ['uname -sr', 'ss -tlnp | grep -E "80|443"', "grep 'a b' /etc/hosts", 'grep "a\\"b" x', "grep 'a\\\\b' x", 'cut -d " " -f1', `awk -F"," '{print $1}' x`, 'grep a\\|b x', '""'];
   const refused: Array<[string, string, string]> = [
-    ['ss -tlnp | grep "80\\|443"', '\\|', 'is a backslash inside quotes, where the Hub takes one only before " or another backslash. grep -E "a|b" needs none'],
-    ["sed -n 's/^\\(a\\).*/x/p' x", '\\(', "is a backslash inside quotes, where the Hub takes one only before ' or another backslash. grep -E \"a|b\" needs none"],
+    ['ss -tlnp | grep "80\\|443"', '\\|', 'is a backslash inside quotes, where the Hub takes one only before " or another backslash. grep -E "a|b" needs none, and neither does [.] for a plain dot'],
+    ["sed -n 's/^\\(a\\).*/x/p' x", '\\(', "is a backslash inside quotes, where the Hub takes one only before ' or another backslash. grep -E \"a|b\" needs none, and neither does [.] for a plain dot"],
     [`find / -name "a"'b'`, "'b'", 'stands right behind a closing quote, where the Hub wants a blank'],
     ['cut -d" " -f1', '" -f1', 'opens a quote that is not closed. To the Hub a quote opens at the start of a word only: -d " " is read as it is meant, and -d" " is not'],
     ['grep "a b', '"a', 'opens a quote that is not closed. To the Hub a quote opens at the start of a word only: -d " " is read as it is meant, and -d" " is not'],
@@ -129,7 +129,7 @@ test('a line that the Hub cannot read as words is refused before it is sent, exa
     assertEnglish(said); assert.equal(checkReadLine(line, '.*').ok, false, line);
     assert.ok(said.startsWith(`character ${at + 1}, in "`) && said.endsWith(`, ${says}`), `${line}: ${said}`);
   }
-  for (const line of [`grep ${'a'.repeat(2000)}`, Array.from({ length: 321 }, () => 'a').join(' ')]) assert.deepEqual([wordsProblem(line), checkReadLine(line, '.*').ok], [`the Hub takes at most 2000 characters and 320 words, and this line has ${line.length} characters`, false]);
+  for (const [line, has] of [[`grep ${'a'.repeat(2000)}`, '2005 characters and 2 words'], [Array.from({ length: 321 }, () => 'a').join(' '), '641 characters and 321 words']] as const) assert.deepEqual([wordsProblem(line), checkReadLine(line, '.*').ok], [`the Hub takes at most 2000 characters and 320 words, and this line has ${has}`, false]);
 });
 
 test('the read of the packages shows the version of python3 and the packages of every folder of Python, without running Python, in a short answer', (t) => {

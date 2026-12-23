@@ -214,8 +214,8 @@
     },
     {
       "path": "functions/block-runtime.ts",
-      "sha256": "aefcc2ff9f734d00a82d5cfd9c2ecbaef5beedeebeb8588e6503694c6940c156",
-      "size": 19734
+      "sha256": "4e0e2d633daf5fb1c0b112e1f473081cf86d580440003e42bc5ae843b7e6d203",
+      "size": 20131
     },
     {
       "path": "functions/blocks.ts",
@@ -329,8 +329,8 @@
     },
     {
       "path": "functions/contract-lookup.ts",
-      "sha256": "8f2c3d7eb29821c92b45f55743c889c104b451fa9149f4d69ea65ba4d3678fec",
-      "size": 49973
+      "sha256": "dbac42f01b275a763b5bd9720357a7ab203355183518b9b0c3a98f6eb80febf6",
+      "size": 49974
     },
     {
       "path": "functions/delivery.ts",
@@ -344,8 +344,8 @@
     },
     {
       "path": "functions/device-read-lines.ts",
-      "sha256": "307b0320c9e828d38120b062fa0200680a6a41fd3d99812549cbdfd18abfee4a",
-      "size": 8962
+      "sha256": "5c3567e16b5dcc92d5f30e8c20a17bf8c601bff51839a69b9859daf61ebd01d1",
+      "size": 9044
     },
     {
       "path": "functions/device-runs.ts",
@@ -364,8 +364,8 @@
     },
     {
       "path": "functions/draft-shape.ts",
-      "sha256": "c93551cdd691ceb301531bbdbe190a3bc1d8f87b3525a309960c5e187feef543",
-      "size": 2880
+      "sha256": "3dd785565efcc64c1f92c93f84814998e878c10bb6cda73730e427abe1cbf310",
+      "size": 3742
     },
     {
       "path": "functions/execution-context.ts",
@@ -504,13 +504,13 @@
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/index.ts",
-      "sha256": "b2bb20cadc0b1be6c9f4f9e446829feecfe87b15893251366c2c6f447c15f285",
-      "size": 88743
+      "sha256": "0fcb9083598a5b9dba743aacbad097e7a5b049fd8b4a587649fd9c2f44993d77",
+      "size": 90737
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/plan-ir.schema.json",
-      "sha256": "fb43214761e7cacfa317338532a3a4ccb189a8fd09f63b9e84fe6c9012c45a79",
-      "size": 17317
+      "sha256": "9c2bdc0c7cd8c2f9dfdcd2817b7a028ee04f1570247aa5fe5cf2c144f05c4435",
+      "size": 17824
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/agent.ts",
@@ -719,8 +719,8 @@
     },
     {
       "path": "functions/plan-ir.ts",
-      "sha256": "8be0c19d4fa39db45b316d21a4c09e6ba20702348d2fe5db51fa0569bd14585e",
-      "size": 28842
+      "sha256": "b53398448fad0f9b59746e1e42a0bb12399d368fa7eb15c27d43bde19a11f23a",
+      "size": 28873
     },
     {
       "path": "functions/plan-state.ts",
@@ -1509,8 +1509,8 @@
     },
     {
       "path": "tools/plan-ir.md",
-      "sha256": "53e85ac8ca9d6acad6bdccba68e56fba97369e68009d5d11d0f8a62f6873f8b3",
-      "size": 14562
+      "sha256": "cff2920cfe68ddf90d9c31fac4e2784f2ca58414e48ca0d66e843895c5f67aa7",
+      "size": 14796
     },
     {
       "path": "tools/record-file.md",
