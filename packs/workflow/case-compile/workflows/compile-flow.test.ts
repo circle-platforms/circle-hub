@@ -1784,9 +1784,11 @@ test('an audit that was not made, or left no verdict that can be used, ends no c
 });
 
 test('a case whose subagent alone is never answered stops one launch; the next one asks again and goes on without it', async () => {
-  let asked = 0;
-  const w = await makeWorld({ cases: 2, ...delivers, ...auditDue, refuses: (_type, label) => (label.startsWith('审计 01') ? (asked++, '合成：没有回答') : undefined), ends: (label) => { if (label.startsWith('审计')) verdict(label); return true; } });
-  // The other audit was answered before this one was first asked: that says nothing of the service now.
+  let asked = 0, answered = (): void => undefined;
+  const other = new Promise<void>((done) => { answered = done; });
+  // The other audit is answered before this one is first asked: that says nothing of the service now. The writer of this case is held until then, since the two audits would begin together.
+  const w = await makeWorld({ cases: 2, ...delivers, ...auditDue, refuses: (_type, label) => (label.startsWith('审计 01') ? (asked++, '合成：没有回答') : undefined),
+    ends: async (label) => { if (label.startsWith('编写 01')) await other; if (label.startsWith('审计')) { verdict(label); answered(); } return true; } });
   assert.deepEqual([(await w.run(startArgs())).status, stages()], ['stopped', ['ready', 'auditing']]);
   const done = await w.run(startArgs());
   assert.deepEqual([done.status, stages(), (done.excluded as Array<{ kind: string }>).map((row) => row.kind), asked], ['done', ['ready', 'excluded'], ['audit_unanswered'], 6], String(done.reason ?? ''));
