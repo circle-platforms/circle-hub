@@ -322,6 +322,9 @@ const manualRoom = (): Room => ({ entries: LOOKUP_BOUNDS.windowEntries, chars: L
 function commandPlaces(source: LookupSource, index: Index, head: string, longer: readonly string[], given: readonly string[], used: Set<string>, cuts: string[], addRef: RefCollector): string[] {
   const all = index.places.get(head) ?? [], headings = all.some((place) => !place.heading.inText) ? all.filter((place) => !place.heading.inText) : all;
   if (!headings.length) {
+    // The manual may write as a parameter what the tree has as a word: its heading is shorter than the command, and no command itself.
+    const words = head.split(' '), shorter = words.flatMap((_, at) => index.written.get(words.slice(0, -1 - at).join(' ')) ?? []).find((place) => !place.heading.commands.length);
+    if (shorter !== undefined) return [`# Manual: no heading names this command. The heading "${shorter.heading.name}", which it begins with, is no command of the tree:`, ...placeLines(source, shorter, manualRoom(), used, cuts, addRef)];
     const has = mentions(head, longer), named = index.manual.filter((l) => l.entry.commands?.includes(head) || has(String(l.entry.statement)));
     const why = index.manual.length > 0 && index.manual.every((l) => l.at === null) ? 'the entries of this run have no line numbers, so what stands beneath a heading is not known' : 'no heading names this command';
     if (!named.length) return [`# Manual: ${why}, and none of the ${index.manual.length} entries has its words.`];

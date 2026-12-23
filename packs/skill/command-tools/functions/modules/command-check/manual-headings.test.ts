@@ -21,7 +21,7 @@ function placed(texts: Entry[], signatures: ReturnType<typeof signature> = []): 
   placeUnderCommands([...commands, ...signatures, { path: '/manual/pools/basics', entries: texts }]);
   return texts.map((entry) => (entry.under as string | undefined) ?? null);
 }
-const NOT_IN_TREE = (name: string) => `the heading "${name}" is not in the command tree`;
+const NOT_IN_TREE = (name: string) => `the heading "${name}" is no command of the tree`;
 
 test('a line that writes out a command of the tree is the heading of what follows it, in whatever way the manual marks its words and places', () => {
   const mode = signature(1, 'pool mode {on|off}', ['pool mode on', 'pool mode off']);
@@ -48,7 +48,10 @@ test('below a heading that the command tree does not have the entry says so and 
   const texts = [text(3, 'This command goes back.'), text(5, '**pool compat upgrade** *<url>*', { form: 'signature_drift' }), text(7, 'This command installs a pack.'), row(9, 'url', ['pool compat upgrade']), text(12, '**pool member** *<name>*'), text(14, 'This command adds a member.')];
   assert.deepEqual(placed(texts, signature(1, 'pool compat rollback', ['pool compat rollback'])), ['pool compat rollback', null, null, null, 'pool member', 'pool member']);
   assert.deepEqual(texts.map((entry) => entry.unsettled), [undefined, ...Array(3).fill(NOT_IN_TREE('pool compat upgrade')), undefined, undefined]);
-  assert.equal(entryLines(texts[2]!)[0], `· Ref tree:r/m@7  src ${SOURCE.slice(0, 12)} line 7  command not certain: the heading "pool compat upgrade" is not in the command tree`);
+  assert.equal(entryLines(texts[2]!)[0], `· Ref tree:r/m@7  src ${SOURCE.slice(0, 12)} line 7  command not certain: the heading "pool compat upgrade" is no command of the tree`);
+  // The words may begin longer commands of the tree and be none themselves.
+  const branch = [text(5, '**pool host** *<name>*'), text(7, 'Shows one host.')];
+  assert.deepEqual([placed(branch), branch[1]!.unsettled], [[null, null], NOT_IN_TREE('pool host')]);
   // A word behind the command is an argument only where the command takes as many.
   assert.deepEqual(placed([text(5, '**show pool cache all**'), text(7, 'Shows all of it.')]), ['show pool cache all', 'show pool cache all']);
   assert.deepEqual(placed([text(5, '**show pool cache host** *[name]*'), text(7, 'Shows one host.')]), [null, null]);

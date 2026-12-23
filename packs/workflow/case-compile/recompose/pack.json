@@ -75,8 +75,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/manual-headings.ts",
-      "sha256": "845086b82467f38aa50a513adb4fcb5f40ca5ac65dd6d48358b3042c031f11a1",
-      "size": 15189
+      "sha256": "012b6d072a06eaa1e8889e10f9e76b0a582249d5016b086a7974f82c84a06ec4",
+      "size": 15188
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/unread-line.ts",

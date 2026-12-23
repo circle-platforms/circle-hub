@@ -239,7 +239,7 @@ test('verifyCommands and lookupCommandQa validate grammar, value_domains, read_o
     Object.keys(outSchema.properties).sort(),
     ['all_valid', 'bounds', 'disclosure_rule', 'evidence_status', 'matched', 'member_text', 'mode', 'provenance_refs', 'query', 'references', 'root', 'run', 'schema', 'searched_scope', 'text', 'verify_results'],
   );
-  assert.ok(inSchema.properties.mode.enum.includes('verify'));
+  for (const mode of ['param', 'heads', 'text', 'node', 'verify']) for (const schema of [inSchema, outSchema]) assert.ok(schema.properties.mode.enum.includes(mode), mode);
   assert.equal(qa.schema, 'command-qa@1'); assert.equal(qa.matched, true);
   assert.equal(qa.evidence_status, 'found');
   assert.ok(qa.references.every((r) => /^(?:tree|src):[0-9a-f]{64}\//.test(r.reference)));
@@ -586,6 +586,9 @@ test('words that are no command are answered with the heading or the text the ma
   assert.match(absent.text, /^# Manual drift: present as manual signature but absent from locked command tree:$/m);
   assert.ok(absent.text.includes('It installs a pack.') && absent.references.length === 2); assert.doesNotMatch(absent.text, denied);
   assert.equal(absent.disclosure_rule, undefined);
+  // The manual writes as a parameter what the tree has as a word.
+  const shorter = answerTo(smallRun(BOX, { ...CHAPTERS, Compat: [[61, '**pool compat** *<direction>*'], [63, 'It changes the pack.']] }), 'param', 'pool compat rollback').text;
+  assert.match(shorter, /^# Manual: no heading names this command\. The heading "pool compat", which it begins with, is no command of the tree:\n# Manual under pool compat \(box > Compat, 2\/2 entries\):$/m); assert.ok(shorter.includes('It changes the pack.'));
   const words = answerTo(box, 'param', 'round robin');
   assert.match(words.text, /^# Manual text: 1 of 12 entries have these words; --text 'round robin' prints them\.$/m); assert.doesNotMatch(words.text, denied);
   const none = answerTo(box, 'param', 'least connections');

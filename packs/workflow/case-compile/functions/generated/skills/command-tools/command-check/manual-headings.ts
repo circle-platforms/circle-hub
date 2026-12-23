@@ -151,7 +151,7 @@ export function placeUnderCommands(nodes: ReadonlyArray<{ path?: unknown; entrie
       for (const { source, from, to } of places) (sources.get(source) ?? sources.set(source, []).get(source)!).push({ from, to, order: order++, section: key, path: section, entry, signature });
     }
   }
-  const absent = (name: string): string => `the heading "${name}" is not in the command tree`;
+  const absent = (name: string): string => `the heading "${name}" is no command of the tree`;
   const headings: ManualHeading[] = [], names = new Map<ManualEntry, string[]>();
   // An entry with several places is about the command of each.
   const settle = (entry: ManualEntry, { name, commands }: Pick<Written, 'name' | 'commands'>): void => {

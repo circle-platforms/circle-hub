@@ -227,7 +227,7 @@ test('a brief gives a row of the manual to the command of the heading above it, 
   assert.deepEqual(knowledge.parameters!.get('widget on')?.map((one) => one.statement), [texts[1]![1]]);
   const on = text.slice(text.indexOf('### widget on\n'));
   assert.ok(on.slice(0, on.indexOf('\n### ', 1)).includes(`Manual parameter descriptions (1 line(s), verbatim):\n${ENTRY_HEADING}tree:${ROOT}/manual/guide/two words@${digest(223)}`), on.slice(0, 600));
-  assert.ok(text.includes(`@${digest(227)}  src ${digest(9).slice(0, 12)} line 7  command not certain: the heading "widget gone" is not in the command tree\n${texts[3]![1]}\n`), text.slice(text.indexOf('## Other nodes')));
+  assert.ok(text.includes(`@${digest(227)}  src ${digest(9).slice(0, 12)} line 7  command not certain: the heading "widget gone" is no command of the tree\n${texts[3]![1]}\n`), text.slice(text.indexOf('## Other nodes')));
 });
 
 test('the brief ends with the shell of the draft: the format a writer hands in, the item, the expected results and their slots filled in, and no field that only the lowered plan has', async () => {
