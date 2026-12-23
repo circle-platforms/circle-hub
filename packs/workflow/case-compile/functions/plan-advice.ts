@@ -14,9 +14,23 @@ export interface PlanAdviceInput {
 
 const IPV4 = /(?<![0-9A-Za-z.:])(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}(?![0-9A-Za-z]|\.[0-9])/g;
 const IPV6 = /(?<![0-9A-Za-z.:])(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}(?![0-9A-Za-z:])|(?<![0-9A-Za-z.:])(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*)?::(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*)?(?![0-9A-Za-z:])/g;
+/** What an address and the slice of a script, data[1::2], can both look like: one group at most on each side of the colons. */
+const SHORT = /^[0-9A-Fa-f]*::[0-9A-Fa-f]*$/;
+/** Whether the text at `at` stands in an index: in a bracket right behind a name, a call, a string or another index, with no quote opened in it. The bracket of an address, "[::2]:80" or http://[::2]/, stands behind something else. */
+function inIndex(text: string, at: number): boolean {
+  for (let i = at - 1, depth = 0; i >= 0; i--) {
+    const ch = text[i]!, before = text[i - 1] ?? '';
+    if (ch === ']') depth++;
+    else if (ch === '[' && depth > 0) depth--;
+    // A quote that closes a string is the second of its kind in the line, or the fourth.
+    else if (ch === '[') return /[\w)\]]/.test(before) || /['"]/.test(before) && text.slice(text.lastIndexOf('\n', i) + 1, i).split(before).length % 2 === 1;
+    else if (depth === 0 && /['"`\n]/.test(ch)) return false;
+  }
+  return false;
+}
 export function addressesOf(text: string): string[] {
-  const found = [...(text.match(IPV4) ?? []), ...(text.match(IPV6) ?? []).filter((value) => value.length > 2)].map((value) => value.toLowerCase());
-  return [...new Set(found)];
+  const six = [...text.matchAll(IPV6)].filter(({ 0: value, index }) => value.length > 2 && !(SHORT.test(value) && inIndex(text, index))).map(([value]) => value);
+  return [...new Set([...(text.match(IPV4) ?? []), ...six].map((value) => value.toLowerCase()))];
 }
 
 /** What a host calls itself: every address it has, and the loopback. */

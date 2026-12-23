@@ -1,8 +1,16 @@
 export const READS_DIRECTORY = 'device-reads';
 export const HOST_READS_DIRECTORY = 'host-reads';
-export const HOST_ENV_PROBE_LINE = 'uname -sr; which curl nghttp h2load openssl tcpdump; ss -tlnp';
-/** The Python packages of a host beside the standard library, each with its version: what a script of a plan may import there. */
-export const HOST_PACKAGES_LINE = "find /usr/lib/python3 /usr/local/lib -maxdepth 3 -name '*-info' | awk -F/ '{print $NF}' | sort";
+/** What the program reads of the hosts of a plan for every writer: the system, the tools a case may use, the listening ports, these last and without the padding of ss (1,965 characters instead of 7,993). */
+export const HOST_ENV_PROBE_LINE = 'uname -sr; which curl nghttp h2load openssl tcpdump python3; ss -tlnp | tr -s " "';
+/**
+ * The Python of a host: what python3 is, and the packages beside the standard library that a script of a plan may import, one line of names with their
+ * versions for each folder (77 packages in 1,336 characters on one host, where their paths take 4,388). Python can change a host and is not run: the link of
+ * python3 names its version. The Hub takes no backslash inside quotes and wants a blank behind a closing quote, and an executor may stop at 400 characters.
+ */
+export const HOST_PACKAGES_LINE = [
+  'find /usr/bin /usr/local/bin -name python3 -ls; find /usr/lib /usr/lib64 /usr/local/lib -maxdepth 3 -path "*/python3*" -name "*-info" | sort |',
+  `awk -F/ '{n=$NF;d=substr($0,1,length($0)-length(n)-1);sub(/.[a-z]+-info$/,"",n);if(d!=p){if(p)print "";p=d;printf p":"}printf " "n}END{print ""}'`,
+].join(' ');
 export const READ_LINES_PER_CASE = 6;
 const PLAIN_LINE = /^[A-Za-z][A-Za-z0-9_.:/-]*(?: [A-Za-z0-9_.:/-]+)*$/;
 
@@ -57,5 +65,5 @@ export function hostReadNote(
   const shown = reads.filter((row) => !/^[a-z]?\d/.test(nameOf(row.file)) || mine(row.file)), others = reads.length - shown.length;
   const read = shown.map((row) => `${row.host} in ${row.file}${row.lines === undefined ? '' : ` (${row.lines} ${row.lines === 1 ? 'line' : 'lines'})`}`);
   const asked = coming.map((row) => `${row.host} will be in ${row.file} after the read`);
-  return `For reference: read-only snapshots of the test hosts (env-<host>: tools and listening ports; python-<host>: Python packages), ${[...read, ...asked].join(', ') || 'none of the environment yet'}${others ? `; ${others} more in the same directory were read by the writers of other cases, named by case number and host` : ''}${asked.length ? '; a read just sent has no file yet when it did not succeed' : ''}`;
+  return `For reference: read-only snapshots of the test hosts (env-<host>: tools and listening ports; python-<host>: the version of python3 and its packages), ${[...read, ...asked].join(', ') || 'none of the environment yet'}${others ? `; ${others} more in the same directory were read by the writers of other cases, named by case number and host` : ''}${asked.length ? '; a read just sent has no file yet when it did not succeed' : ''}`;
 }

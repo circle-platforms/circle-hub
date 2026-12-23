@@ -14,6 +14,12 @@ test('addresses are read as whole literals', () => {
   assert.deepEqual(addressesOf('alpha listen 192.0.2.701'), []);
 });
 
+test('a slice of a script is no address, however short an address can be', () => {
+  for (const text of ['print(x[::2])', 'd = data[1::2]', 'raw[5::]', 'y = x[a::b]', 'out = bytes(range(9))[::2]', 'm[0][::4]', "rows['k'][::2]", 'a[:, ::2]', 'a[len(b)::2]', 'v[i+1::2]', 'f"{x[::2]}"', 'x = "0a1b"[::2]', "p = 'a', '0a1b'[::2]", "echo 'h=d[::2]' >>/tmp/x.py", 'python3 -c "print(d[::8])"']) assert.deepEqual(addressesOf(text), [], text);
+  for (const [text, address] of [['s.connect(("::2", 80))', '::2'], ["hosts['::2'] = 1", '::2'], ['PEERS = ["2001:db8::2", "::2"]', '2001:db8::2'], ['curl -g http://[::2]:80/', '::2'], ['curl -g http://[2001:db8::70]/x', '2001:db8::70'], ['connect("[::2]:80")', '::2'], ["for p in ('a', '[::2]:80'):", '::2'], ['socat - TCP6:[::2]:80', '::2'], ['ping6 fe80::2%eth0', 'fe80::2'], ['nc -6 ::2 80', '::2'], ['x[1:2] # at 2001:db8::2', '2001:db8::2'], ['peer[2001:db8::2]', '2001:db8::2']] as const) assert.equal(addressesOf(text)[0], address, text);
+  assert.deepEqual(planAdvice({ ...base, device: ['alpha listen 192.0.2.70'], other: ['import socket\nframe = bytes(range(9))\nprint(frame[::2], frame[1::2])\n'] }), []);
+});
+
 test('a host that reaches an address configured under a feature whose switch was never set is told so once', () => {
   const advice = planAdvice({ ...base, device: ['alpha sub enable', 'alpha listen 192.0.2.70', 'alpha sub key "k" 1024', 'alpha sub disable'], other: ['probe @192.0.2.70 name', 'probe @192.0.2.70 other'] });
   assert.equal(advice.length, 1);

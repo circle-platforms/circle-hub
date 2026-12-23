@@ -374,4 +374,6 @@ test('a refused program is answered with the list of programs and the way to see
   const said = readonlyLinuxProblem('python3 -V')!;
   for (const word of ['python3 is not on', 'Allowed programs:', 'which', 'grep', 'ss', 'which <tool>', 'dist-packages']) assert.ok(said.includes(word), word);
   assert.match(readonlyLinuxProblem('h2load --help')!, /Allowed long options.*--version/);
+  const ways = ['ls /usr/lib/python3/dist-packages', 'find /usr/lib /usr/local/lib -maxdepth 3 -name "h2*"'];
+  for (const way of ways) { assert.ok(said.includes(way), way); assert.equal(readonlyLinuxProblem(way), null, way); }
 });

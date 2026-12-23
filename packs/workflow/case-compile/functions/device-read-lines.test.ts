@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { deviceReadNote, hostReadNote, readableLines, readFileName } from './device-read-lines.ts';
+import { deviceReadNote, HOST_ENV_PROBE_LINE, HOST_PACKAGES_LINE, hostReadNote, readableLines, readFileName } from './device-read-lines.ts';
+import { commandTokens } from './generated/skills/command-tools/command-check/grammar.ts';
+import { readonlyLinuxProblem } from './readonly-linux.ts';
 
 // The shape of a brief the writer wrote: command-tree node blocks under headings, with sentences around them. Only the blocks are read.
 const BRIEF = [
@@ -82,7 +88,32 @@ test('the note names the device, the commands and the files, the file already re
 test('the snapshots of every host are listed, the reads of other writers are counted, and those of this case are named', () => {
   const reads = [{ host: 'host1', file: 'host-reads/env-host1.txt', lines: 4 }, ...Array.from({ length: 90 }, (_, n) => ({ host: `${n + 10}-host1-port`, file: `host-reads/${n + 10}-host1-port.txt`, lines: 1 }))];
   const note = hostReadNote(reads, [], '17')!;
-  for (const fact of ['host-reads/env-host1.txt (4 lines)', 'host-reads/17-host1-port.txt', '89 more']) assert.ok(note.includes(fact), fact);
+  for (const fact of ['host-reads/env-host1.txt (4 lines)', 'host-reads/17-host1-port.txt', '89 more', 'the version of python3 and its packages']) assert.ok(note.includes(fact), fact);
   assert.ok(!note.includes('18-host1-port') && note.length < 600);
   assert.ok(!hostReadNote(reads, [], '1')!.includes('17-host1-port'), 'case 1 is not case 17');
+});
+
+test('the fixed reads of a host are lines every gate on their way takes', () => {
+  for (const line of [HOST_ENV_PROBE_LINE, HOST_PACKAGES_LINE]) {
+    assert.equal(readonlyLinuxProblem(line), null);
+    assert.ok(commandTokens(line), 'the Hub reads it as whole words: no backslash inside quotes, a blank behind a closing quote');
+    assert.ok(line.length <= 400, `${line.length} characters; an executor may declare that it takes no more than 400`);
+  }
+});
+
+test('the read of the packages shows the version of python3 and the packages of every folder of Python, without running Python, in a short answer', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'host-read-')), put = (path: string): void => { mkdirSync(join(root, path), { recursive: true }); };
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const system = 'usr/lib/python3/dist-packages', local = 'usr/local/lib/python3.8/dist-packages';
+  for (const path of ['usr/bin', 'usr/lib64', 'usr/local/bin', `${system}/yaml`, `${system}/PyYAML-5.3.1.egg-info`, `${system}/python_apt-2.0.0+ubuntu1.egg-info`, `${system}/entrypoints.egg-info`, `${local}/h2`, `${local}/h2-4.1.0.dist-info`, `${local}/hpack-4.0.0.dist-info`, `${local}/setuptools/_vendor/zipp-3.19.2.dist-info`, 'usr/lib/python2.7/dist-packages/old-1.0.egg-info', 'usr/lib/systemd/user-info']) put(path);
+  for (let n = 0; n < 80; n++) put(`${system}/package_${n}-1.${n}.0.egg-info`);
+  symlinkSync('python3.8', join(root, 'usr/bin/python3'));
+  const answer = spawnSync('sh', ['-c', HOST_PACKAGES_LINE.replaceAll('/usr/', `${root}/usr/`)], { encoding: 'utf8' }).stdout.replaceAll(root, ''), rows = answer.split('\n');
+  assert.ok(rows.some((row) => row.endsWith('/usr/bin/python3 -> python3.8')), answer);
+  const of = (folder: string): string[] => rows.find((row) => row.startsWith(`/${folder}: `))?.split(' ').slice(1) ?? [];
+  assert.deepEqual(of(local), ['h2-4.1.0', 'hpack-4.0.0'], 'what a package brings along inside itself is not installed');
+  for (const name of ['PyYAML-5.3.1', 'python_apt-2.0.0+ubuntu1', 'entrypoints', 'package_79-1.79.0']) assert.ok(of(system).includes(name), name);
+  assert.equal(of(system).length, 83);
+  assert.doesNotMatch(answer, /old-1\.0|user-info/);
+  assert.ok(of(system).join(' ').length + of(local).join(' ').length < 2000);
 });

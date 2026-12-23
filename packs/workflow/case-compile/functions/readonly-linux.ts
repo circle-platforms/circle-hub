@@ -651,7 +651,7 @@ function segmentOptionsProblem(bin: string, args: string[]): string | null {
 }
 
 /** The refusal of a program names what may be run, and how to learn a tool's presence without running it: two rounds lost 226 calls to guessing. */
-const ALLOWED_PROGRAMS = `Allowed programs: ${[...Object.keys(READ_OPTIONS), ...SPECIAL_READONLY].sort().join(', ')}. curl, nghttp and h2load only with --version. Programs may be joined with | ; && or ||. To see whether a tool or a Python module is there, use which <tool>, or ls on its folder, such as ls /usr/lib/python3/dist-packages; a program is never run for that.`;
+const ALLOWED_PROGRAMS = `Allowed programs: ${[...Object.keys(READ_OPTIONS), ...SPECIAL_READONLY].sort().join(', ')}. curl, nghttp and h2load only with --version. Programs may be joined with | ; && or ||. To see whether a tool or a Python module is there, use which <tool>, or ls on its folder, such as ls /usr/lib/python3/dist-packages, or, whatever the version of Python and its folder, find /usr/lib /usr/local/lib -maxdepth 3 -name "h2*"; a program is never run for that.`;
 
 function segmentProblem(segment: string[]): string | null {
   const [bin, ...args] = segment;

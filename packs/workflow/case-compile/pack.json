@@ -339,8 +339,8 @@
     },
     {
       "path": "functions/device-read-lines.ts",
-      "sha256": "9300eda7efcb965c6be6e9e2a47e8a3ad5e25432d4cbae7accc191e91cd256b8",
-      "size": 4743
+      "sha256": "48fd914f678ac169a6cc5155929cebabceb3c78328e160078a1dfb17e442e9c6",
+      "size": 5555
     },
     {
       "path": "functions/dispatch-policy.ts",
@@ -599,8 +599,8 @@
     },
     {
       "path": "functions/host-time.ts",
-      "sha256": "ada6b5025ffbc0e4a76a6f444ed231701fc856823140f4fbd13487a68a2940bb",
-      "size": 12584
+      "sha256": "97728c7f27a9453cf7aaa83662f3fb41c84db30db4192af617a93bc4fc260d59",
+      "size": 36829
     },
     {
       "path": "functions/hub-retry.ts",
@@ -654,8 +654,8 @@
     },
     {
       "path": "functions/plan-advice.ts",
-      "sha256": "8e0ff38bad01d5986c167079fb2a6e71302fdd7e1441cf47623a9df633d160a4",
-      "size": 7003
+      "sha256": "cfae1dd2caf6f74f50ba627fb8fa3ee2ce24e87d96fd3b147cc4ee673ec1b8f8",
+      "size": 8058
     },
     {
       "path": "functions/plan-boundary.ts",
@@ -709,8 +709,8 @@
     },
     {
       "path": "functions/readonly-linux.ts",
-      "sha256": "0e47b90d7bbfa947fce40ce1a737010ab971ceb095f9a717c48565983568544c",
-      "size": 26250
+      "sha256": "500c7ba673c4595af824abeb88794a9878c2f5d9f55d092711e7f3c4c8a67386",
+      "size": 26355
     },
     {
       "path": "functions/recompose-authority.ts",
