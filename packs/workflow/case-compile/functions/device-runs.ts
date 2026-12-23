@@ -38,6 +38,12 @@ export const printedNothing = (steps: readonly RunStep[] | null | undefined, com
   return answers.length > 0 && answers.every((step) => step.reply.trim() === '');
 };
 
+/** Whether a run looked names up and no answer it printed came from a server that had one: a check that finds "Got answer:" passes on a failure too. */
+export const lookupsFailed = (steps: readonly RunStep[] | null | undefined): boolean => {
+  const answers = steps?.filter((step) => /\bdig\s/.test(step.command) && step.reply.trim() !== '') ?? [];
+  return answers.length > 0 && !answers.some((step) => /status: (?!SERVFAIL|REFUSED)[A-Z]+/.test(step.reply));
+};
+
 const STAMP = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ?/, SENT = /^(\S+)(?: - sends command in (\w+)|\s+executes command)\s*:\s*(.*)$/, SEARCHED = /^#{2,}\s*(?:Success|Fail) Num .*\bin\s*:\s*$/, PROMPT_ALONE = /^\S{1,40}[#>$]\s*$/;
 /**
  * The steps of a runner log that names its commands, in the order they were sent. The log prints an answer under each check that searched it, whole every time, and says nothing of an
