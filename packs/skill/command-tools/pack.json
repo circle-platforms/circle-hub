@@ -38,8 +38,8 @@
     },
     {
       "path": "functions/modules/command-check/grammar.ts",
-      "sha256": "49446bff6d64bace9613021000da3039c2e8ee8497272674ea22da137a1bed32",
-      "size": 22280
+      "sha256": "84bbc5e74eddcfe4ad03392ee5035e7957bd21c733161f3d3a96fd856cd09d46",
+      "size": 22407
     },
     {
       "path": "functions/modules/command-check/knowledge-text.ts",

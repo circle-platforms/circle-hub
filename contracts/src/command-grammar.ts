@@ -318,7 +318,8 @@ export function commandIdentity(grammar:CommandGrammar,text:string,options?:Comm
     return {position,name:param.name,raw,type:{...param.native_type!,catalog_type:param.type!},parsed};
    });
    identities.push({tree_root,path:definition.path,signature:signature.reference,parameters});
-   levels.set(signature.reference,(levels.get(signature.reference)??new Set()).add(JSON.stringify(signature.access??null)));
+   // The level without the place it is declared at, which no two signatures share.
+   levels.set(signature.reference,(levels.get(signature.reference)??new Set()).add(JSON.stringify(signature.access?{...signature.access,declaration:undefined}:null)));
   }
  }
  // The expansions of one union-typed signature (catalog signatures under the same reference) bind positionally, as the declared

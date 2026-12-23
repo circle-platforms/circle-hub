@@ -42,7 +42,9 @@ test('two declared signatures that read the line alike leave one command, and an
   const words = ['no', 'widget', 'pool'], line = 'no widget pool p1 192.0.2.70', other = (...params: CatalogSignature['params']): CatalogSignature[] => [{ id: '2.1', reference: reference(2), params }];
   const same = commandIdentity(grammar(words, expansions(1, false), expansions(2, false)), line);
   assert.deepEqual([same?.signature, same?.parameters.map((value) => value.position)], [reference(1), [0, 1]], 'the first declared stands for it');
-  const open = (level: string) => (signature: CatalogSignature) => ({ ...signature, access: { name: level, declaration: 'src:synthetic' } }) as CatalogSignature;
+  // As the command tree has it: each signature names the place of the file it is declared at.
+  const open = (level: string) => (signature: CatalogSignature) => ({ ...signature, access: { name: level, declaration: `${signature.reference}/level` } }) as CatalogSignature;
+  assert.equal(commandIdentity(grammar(words, expansions(1, false).map(open('CONFIG')), expansions(2, false).map(open('CONFIG'))), line)?.signature, reference(1), 'open to one level, declared at two places');
   assert.equal(bound(line, words, expansions(1, false).map(open('ENABLE')), expansions(2, false).map(open('CONFIG'))), null, 'open to different levels');
   assert.equal(bound(line, words, expansions(1, false), other(param('name', 'string'), param('label', 'string'))), null, 'an address for one, a word for the other');
   assert.equal(bound(line, words, expansions(1, false), other(param('name', 'string'), param('label', 'string', true), param('start', 'ipv4'))), null, 'at another place');
