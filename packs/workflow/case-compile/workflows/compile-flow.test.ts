@@ -1574,7 +1574,8 @@ test('a launch with a newer pack that ends at any command before the compile is 
     launch = 3;
     const briefs = w.pipelineCalls.length, done = await w.run(startArgs());
     assert.equal(done.status, 'done', said + ': ' + String(done.reason));
-    assert.deepEqual([existsSync('returns-1'), existsSync('returns-2'), w.deviceRuns.n, readJson('pipeline.json').renewed], [true, false, 2, 1], said);
+    // The case that had passed is not in the round of the other one: both are in the run for delivery.
+    assert.deepEqual([existsSync('returns-1'), existsSync('returns-2'), w.deviceRuns.n, readJson('pipeline.json').renewed], [true, false, 3, 1], said);
     assert.match(writersBriefs(w.pipelineCalls.slice(briefs))[0]!, /--prior-returns returns-1 --prior-notes notes/, said);
   }
   assert.deepEqual(ends, ['pipeline.ts position', 'pipeline.ts inputs', 'download-returns.ts', 'download-returns.ts', 'pipeline.ts position', 'task-brief.ts', 'pipeline.ts note', 'pipeline.ts renew']);
