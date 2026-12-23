@@ -1504,13 +1504,13 @@
     },
     {
       "path": "tools/pipeline.cli.json",
-      "sha256": "8e432fc770b2bb07083b1295d46f5d243d0cb739e0e553ea6ab9dea4e88b5e41",
-      "size": 7516
+      "sha256": "777983480fc04896ec3ea43210b306523dc5ade667625b74935d688070a72988",
+      "size": 7541
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "8f38536a8eff154f7e43de39797a188f071f5f7bec3a3f0ec11117c4695816d2",
-      "size": 303014
+      "sha256": "6dc35727cb6602e1588454027052906f7cf1b4b98d32fb0722933ff786648b7c",
+      "size": 303199
     },
     {
       "path": "tools/plan-fields.md",

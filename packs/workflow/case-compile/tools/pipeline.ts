@@ -3272,7 +3272,9 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
     }
     if (command === 'collect') {
       const a = parseCliOptions(rest, { state: true, out: true, hub: false }, 'pipeline.ts collect --state <文件> --out <计划目录> [--hub <MCP地址>]') as Record<string, string>;
-      const state = (await readJson(a.state)) as PipelineState, collected = await collect(state, a.out), reads = state.host_reads, [token] = a.hub === undefined || !reads ? [] : await readStdin();
+      const [token] = a.hub === undefined ? [] : await readStdin();
+      if (a.hub !== undefined && !token) throw new ExitFailure('permission_denied', MISSING_HUB_TOKEN, '配置客户端密钥 HUB_TOKEN 后重试', { exitCode: SYSEXITS.EX_CONFIG });
+      const state = (await readJson(a.state)) as PipelineState, collected = await collect(state, a.out), reads = state.host_reads;
       const found = !token || !reads ? { left: [], unread: [] } : await hostsLeft(state, async (host) => {
         const got = await readDevice(hubTools(parseHubOrigin(a.hub!), token, HOSTS_LEFT_WAIT_MS), { booking: reads.booking, device: host, line: PROCESS_LINE, inventory: reads.inventory, ...(reads.bed ? { bed: reads.bed } : {}) });
         return 'why' in got ? { why: got.why } : { text: got.output };
