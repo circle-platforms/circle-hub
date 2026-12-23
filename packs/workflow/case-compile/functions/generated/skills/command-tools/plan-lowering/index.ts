@@ -48,9 +48,10 @@ export interface PlanLoweringProblem { code: string; pointer: string; message: s
 export interface PlanReviewFlag { block_id: string; pointer: string; code: string; status: 'unconfirmed'; reason: string }
 /**
  * A place in the file a plan was written in. `added` says what the program put the step there in for; a step its writer wrote has none. `made` is the
- * name of the field the program makes from the one that stands there, where a lowered plan has it under another name.
+ * name of the field the program makes from the one that stands there, where a lowered plan has it under another name. `line` is the command of an
+ * added step where the file has it nowhere.
  */
-export interface WrittenPlace { pointer: string; added?: string; made?: string }
+export interface WrittenPlace { pointer: string; added?: string; made?: string; line?: string }
 export interface LoweredPlanPayload { item: string; handling: string; reason?: string; slots?: { plan: Array<{ text: string; quotes: Array<{ reference: string; text: string }>; data: Record<string, unknown> }> } }
 
 const FORBIDDEN_ROOT_KEYS = ['bucket', 'recomposition', 'scope_root', 'slots', 'replacements', 'fidelity'] as const;
@@ -731,13 +732,13 @@ function resolveQuoteLocator(locator: QuoteLocator | undefined, ctx: PlanLowerin
 }
 
 /** Where a step or a block of a lowered plan comes from in the file, and what the program put it in for where its writer did not write it. */
-interface Origin { at: string; added?: string }
+interface Origin { at: string; added?: string; /** The command of a step that stands nowhere in the file. */ line?: string }
 /**
  * What the lowering of a plan keeps for the way back: where each step or block it sends comes from, where the fields of a call stand that it sends
  * at another place of the call, the binding of each recorded address and the locator of each quote.
  */
 interface WayBack { list: 'steps' | 'blocks'; origins: readonly Origin[]; written: ReadonlyMap<string, string>; bindings: Record<'replacements' | 'rebindings', string[]>; quotedAt: readonly string[] }
-const WIDENS = 'in front of this one to widen the terminal of its host', CARRIES = 'to carry a part of this file';
+const WIDENS = 'in front of this one to widen the terminal of its host', CARRIES = 'to carry a part of this file', UNDOES = 'to undo this command';
 const CALL_FIELDS: ReadonlySet<string> = new Set(['object', 'method', 'args', 'keywords']), QUOTING: ReadonlySet<string> = new Set(['steps', 'blocks', 'expects', 'criteria', 'block_context']);
 /** The fields a lowered plan has in the place of others, each with those of the file it may be made from. The literal of a criterion is only ever the writer's. */
 const MADE_FROM: Readonly<Record<string, readonly string[]>> = { quote: ['locator'], precondition_source: ['precondition_locator'], text: ['literal', 'locator'], literal: ['locator'] };
@@ -760,7 +761,7 @@ function placesIn(ir: ModelPlanIr, { list: sentList, origins, written, bindings,
       // The undo a writer gave is a call of its own in the file; a step of the plan is that call itself.
       const at = list === 'steps' && origin.at.startsWith('/manual_cleanup_blocks/') && CALL_FIELDS.has(fields[0] ?? '') ? `${origin.at}/call` : origin.at, path = [at, ...fields].join('/');
       const from = [...written.keys()].find((key) => `${path}/`.startsWith(`${key}/`)), place: WrittenPlace = from === undefined ? asWritten(at, fields) : { pointer: written.get(from)! + path.slice(from.length), made: 'args' };
-      return origin.added === undefined ? place : { ...(origin.added !== WIDENS && inFile(place.pointer) ? place : { pointer: origin.at }), added: origin.added };
+      return origin.added === undefined ? place : { ...(origin.added !== WIDENS && inFile(place.pointer) ? place : { pointer: origin.at }), added: origin.added, ...(origin.line === undefined ? {} : { line: origin.line }) };
     }
     const binding = list === 'replacements' ? bindings.replacements[Number(n)] : list === 'recomposition' && n === 'rebindings' ? bindings.rebindings[Number(fields[0])] : undefined;
     if (binding !== undefined) return { pointer: `/address_bindings/${binding}/author_case_literal`, made: list };
@@ -873,7 +874,7 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       }
       if (cleanupMode === 'none') { problems.push({ code: 'cleanup_mode_invalid', pointer: e.ptr, message: `${e.id} (${e.line}) modifies configuration and requires cleanup; cannot use cleanup_mode: "none"` }); continue; }
       if (!command) { problems.push({ code: 'cleanup_inverse_unknown', pointer: e.ptr, message: `${e.id} (${e.line}) has no declared undo rule or executor cleanup; declare a product rule or use cleanup_mode: "manual"` }); continue; }
-      out.push({ id: `cleanup_${e.id}`, object: e.object, method: e.method, line: command, refs: e.refs, session: e.session, origin: { at: e.ptr, added: `to undo this command (${command})` },
+      out.push({ id: `cleanup_${e.id}`, object: e.object, method: e.method, line: command, refs: e.refs, session: e.session, origin: { at: e.ptr, added: UNDOES, line: command },
         ...(e.input_register && (command.includes('{}') || command.includes('{0}')) ? { input_register: e.input_register } : {}) });
     }
     return out;
@@ -930,7 +931,10 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   };
   /** Where each written step ends up: a file takes several commands and a first call one more, and the author counts steps as written. */
   const placed: number[] = [];
-  const placedAt = (after: number): number => placed[after - 1] ?? after;
+  const placedAt = (after: number, pointer: string): number => {
+    if (after > placed.length) problems.push({ code: 'after_out_of_range', pointer, message: `after is ${after}, and this file has ${placed.length} ${ir.blocks?.length ? 'blocks with a call' : 'steps'}` });
+    return placed[after - 1] ?? after;
+  };
   let requirements: typeof ir.execution_requirements;
   let steps: Array<Record<string, unknown>> = [], expects: Array<Record<string, unknown>> = [], blocks: Array<Record<string, unknown>> = [], blockContext: Record<string, unknown> | undefined, criteria: Array<Record<string, unknown>> | undefined;
   if (Array.isArray(ir.blocks) && ir.blocks.length > 0) {
@@ -986,9 +990,9 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       return [...(width ? [{ ...width, description: HOST_WIDTH_TEXT }] : []), ...(lines ?? []).slice(0, -1).map((line, n) => ({ ...own, args: [line], ...(typeof own.description === 'string' ? { description: `${own.description}（第 ${n + 1} 段）` } : {}) })), own];
     });
     for (const c of deriveCleanups(cleanTargets)) { origins.push(c.origin); steps.push({ object: c.object, method: c.method, args: [c.line], keywords: cleanupKeywords(c), cleanup: true, ...(c.refs ? { author_step_refs: c.refs } : {}), description: `清理 ${c.id}` }); }
-    expects = sub(ir.expects ?? [], '/expects').map((e, ei) => { const q = quoteOf(e.locator, `/expects/${ei}/locator`); return { ...(e.op ? { op: e.op } : {}), ...(e.basis ? { basis: e.basis, rationale: e.rationale } : {}), text: e.text ?? (q?.text ?? ''), quote: q ?? { reference: '', text: '' }, after: placedAt(e.after) }; });
+    expects = sub(ir.expects ?? [], '/expects').map((e, ei) => { const q = quoteOf(e.locator, `/expects/${ei}/locator`); return { ...(e.op ? { op: e.op } : {}), ...(e.basis ? { basis: e.basis, rationale: e.rationale } : {}), text: e.text ?? (q?.text ?? ''), quote: q ?? { reference: '', text: '' }, after: placedAt(e.after, `/expects/${ei}/after`) }; });
   }
-  requirements = ir.execution_requirements?.map((row) => ({ ...row, after: placedAt(row.after) }));
+  requirements = ir.execution_requirements?.map((row, i) => ({ ...row, after: placedAt(row.after, `/execution_requirements/${i}/after`) }));
   const scripts = sub(ir.scripts, '/scripts');
   if (problems.length) return { ok: false, problems };
   // The Hub names the assertion of a linear plan by its place; the writer may name it by the id it gave the expectation.

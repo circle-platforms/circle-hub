@@ -21,6 +21,8 @@ export interface HubCheckCoverage {
  check:string;requirements:string[];ran:boolean;
  why?:string;problems?:number;
  unread?:Array<{pointer:string;reference:string;why:string}>;
+ /** What the reason `why` lists: a reader who counts by the file of the plan is told it in the places of that file. */
+ refused?:ReadonlyArray<{pointer:string;code:string}>;
 }
 export interface BoundaryProblem { code?:string;pointer:string;message:string;verdict?:Extract<Verdict,'fail'|'inconc'>;[key:string]:unknown }
 export interface BoundaryResult { structure_ok:boolean;problems:BoundaryProblem[];coverage:HubCheckCoverage[] }
@@ -82,8 +84,10 @@ export function problemsOf(outcome:Outcome):BoundaryProblem[]{
  return [{...(code!==undefined?{code}:{}),pointer:stripData(outcome.pointer??''),message:forModel(isRecord(outcome.data)?outcome.data.english:undefined,outcome.statement),verdict:outcome.verdict as Extract<Verdict,'fail'|'inconc'>}];
 }
 
-function quoteCheck(found:QuotePlaces,run:Record<string,unknown>,tree:LockedTree|undefined):{rows:BoundaryProblem[];coverage:Pick<HubCheckCoverage,'ran'|'why'|'problems'|'unread'>}{
- if(found.kind==='blocked')return {rows:[],coverage:{ran:false,why:`contract_shape rejected this plan (${enList(found.blocked.map(row=>`${row.pointer} (${row.code})`),3)}); Hub skips quote checks until prerequisites pass`}};
+/** Why the quotes were not checked: the places the shape of the plan was refused at, each once. */
+export const refusedShape=(rows:ReadonlyArray<{pointer:string;code:string}>):string=>`contract_shape rejected this plan (${enList([...new Set(rows.map(row=>`${row.pointer||'the plan'} (${row.code})`))],3)}); Hub skips quote checks until prerequisites pass`;
+function quoteCheck(found:QuotePlaces,run:Record<string,unknown>,tree:LockedTree|undefined):{rows:BoundaryProblem[];coverage:Pick<HubCheckCoverage,'ran'|'why'|'problems'|'unread'|'refused'>}{
+ if(found.kind==='blocked')return {rows:[],coverage:{ran:false,why:refusedShape(found.blocked),refused:found.blocked}};
  if(found.kind==='gap')return {rows:[],coverage:{ran:false,why:`Missing prerequisite "${String(found.missing)}"; Hub skips quote checks until resolved`}};
  if(found.kind==='unreadable')return {rows:[],coverage:{ran:false,why:'Plan slots, frozen contract, or inventory unreadable; fix structure or re-download the run'}};
  const done=quoteVerdicts(found.item,found.places,frozenQuoteView(run,tree));

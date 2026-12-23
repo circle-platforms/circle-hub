@@ -1,5 +1,5 @@
 import { hostTimeProblems, leftRunning } from '../functions/host-time.ts';
-import {frozenRunProblem,planBoundary,type HubCheckCoverage} from '../functions/plan-boundary.ts';
+import {frozenRunProblem,planBoundary,refusedShape,type HubCheckCoverage} from '../functions/plan-boundary.ts';
 import { callStrings, lengthAdvice, planAdvice } from '../functions/plan-advice.ts';
 import { emptyAbsences, escapedTexts, lookupsThatMayFail, ownTextAdvice } from '../functions/idle-checks.ts';
 import { deviceCommandLines } from '../functions/plan-commands.ts';
@@ -199,18 +199,21 @@ export async function priorRejectionsBeside(file: string, parsedItem: string | n
 
 const PATH = String.raw`(?:\/(?:[\w~-]+|<[^<>]*>))`;
 /** A pointer into the plan as it is sent, with or without the way to the data of the submission. */
-const PLAN_POINTER = String.raw`(?:(?:\/slots\/plan\/0(?:\/data)?|\/data)(?=\/)${PATH}+|\/(?:steps|blocks|expects|criteria|block_context|replacements|recomposition)\b${PATH}*)`;
+const PLAN_POINTER = String.raw`(?:(?:\/slots\/plan\/0(?:\/data)?(?=\/)|\/data(?=\/(?:steps|blocks|expects|criteria|block_context|replacements|recomposition|obligations|scripts|execution_requirements)\b))${PATH}+|\/(?:steps|blocks|expects|criteria|block_context|replacements|recomposition)\b${PATH}*)`;
 /** What a text of the checks names a place of the plan by: its pointer, or the number of a step or a block. */
 const NAMED_PLACE = new RegExp(String.raw`(?<![\w.~-])${PLAN_POINTER}|第 (\d+) (步|块)|\bstep (\d+)\b`, 'g'), ONE_POINTER = new RegExp(`^${PLAN_POINTER}$`);
 const TO_DATA = /^(?:\/slots\/plan\/0(?:\/data)?|\/data|\/slots(?:\/plan)?)(?=\/|$)/;
+/** Problems whose message names no place of the plan: a number or a path in one is quoted from a command, from what a check looks for or from what the device said. */
+const NAMES_NO_PLACE: ReadonlySet<string> = new Set(['text_already_escaped', 'absence_never_fails', 'failed_lookup_passes', 'host_command_open', 'host_command_left_running', 'repeated_device_rejection']);
 const stringsIn = (value: unknown): string[] => (typeof value === 'string' ? [value] : Array.isArray(value) ? value.flatMap(stringsIn) : isRecord(value) ? Object.values(value).flatMap(stringsIn) : []);
 export interface WriterTerms { nameOf(step: number): string; pointer(pointer: string): string; text(message: string): string; problems(found: readonly CheckProblem[]): CheckProblem[] }
 /**
  * Says what the checks say of a plan the program expanded in the terms of the file its writer has. The checks count the steps of the plan as it is
  * sent, where the program puts steps of its own: of 36 blocks a writer had written, /blocks/49 was refused. `lists` has the texts that go through all
- * steps, each with the one that goes through those of the file. Null for a plan that was not expanded, which is told as it stands.
+ * steps, each with the one that goes through those of the file. `source` is what the author and the record of the recomposition say, which a text may
+ * quote as well as the plan. Null for a plan that was not expanded, which is told as it stands.
  */
-export function writerTerms(payload: unknown, slots: PlanSlots | null, lists: ReadonlyArray<readonly [string, string]> = []): WriterTerms | null {
+export function writerTerms(payload: unknown, slots: PlanSlots | null, lists: ReadonlyArray<readonly [string, string]> = [], source: unknown = null): WriterTerms | null {
   const places = isRecord(payload) ? writtenPlaces(payload) : undefined;
   if (places === undefined) return null;
   const place = (pointer: string): WrittenPlace => { const inData = pointer.replace(TO_DATA, ''); return places(slots === null ? inData : blockPointer(slots, inData)); };
@@ -230,7 +233,7 @@ export function writerTerms(payload: unknown, slots: PlanSlots | null, lists: Re
   // A text may quote the plan, and a number in such a quotation is the writer's own: it is known by the words in front of it. The pointers of the
   // recorded addresses are the program's.
   let quotable: string[] | undefined;
-  const isQuoted = (message: string, words: string, at: number): boolean => (quotable ??= stringsIn({ ...(planDataOf(payload as Record<string, unknown>) as object), recomposition: null }).filter((text) => text.search(NAMED_PLACE) >= 0)).some((text) => {
+  const isQuoted = (message: string, words: string, at: number): boolean => (quotable ??= stringsIn({ ...(planDataOf(payload as Record<string, unknown>) as object), recomposition: null, source }).filter((text) => text.search(NAMED_PLACE) >= 0)).some((text) => {
     for (let found = text.indexOf(words); found >= 0; found = text.indexOf(words, found + 1)) {
       const before = text.slice(Math.max(0, found - 12), found);
       if (before === '' ? /["'`“‘]/.test(message[at - 1] ?? '') : message.slice(at - before.length, at) === before) return true;
@@ -247,8 +250,8 @@ export function writerTerms(payload: unknown, slots: PlanSlots | null, lists: Re
     text,
     problems: (found) => {
       const rows = found.map((row) => {
-        const { pointer, added, made } = place(row.pointer), said = text(row.message), speaks = made !== undefined && new RegExp(`(?<![\\w/])${made}(?![\\w/])`).test(said);
-        const message = `${added === undefined ? '' : `In a step the program added ${added}: `}${speaks ? `The program makes ${made} from this field. ` : ''}${said}`;
+        const { pointer, added, made, line } = place(row.pointer), said = NAMES_NO_PLACE.has(row.code ?? '') ? row.message : text(row.message), speaks = made !== undefined && new RegExp(`(?<![\\w/])${made}(?![\\w/])`).test(said);
+        const message = `${added === undefined ? '' : line === undefined ? `In a step the program added ${added}: ` : `In the step ${line}, which the program added ${added}: `}${speaks ? `The program makes ${made} from this field. ` : ''}${said}`;
         return { problem: { ...(inFields(row) as CheckProblem), pointer, message }, added, same: JSON.stringify([row.code, pointer, said]) };
       });
       // The steps the program makes with a written one have its call, its references and its prerequisite: what is wrong with these is said once.
@@ -335,7 +338,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     return { ok: false, file, item, handling, kind: null, expansions: [], counts: null, problems };
   }
 
-  let written: Record<string, unknown> | null = null;
+  let written: Record<string, unknown> | null = null, author: unknown = null;
   let reviewFlags: PlanReviewFlag[] = [];
   if (isPlanIr(expanded.value)) {
     written = expanded.value;
@@ -428,6 +431,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     if (late == null && isRecord(frozenItem) && isRecord(frozenItem.fields) && isRecord(frozenItem.fields.recomposition_late)) problems.push(lateMissingProblem(String(frozenItem.fields.recomposition_late.run)));
     const boundary = planBoundary({ run, item: item!, slots: expandedRecord.slots, catalog, late, objects });
     problems.push(...boundary.problems);
+    if (isRecord(frozenItem)) author = [frozenItem.fields, recompositionRecordOf(frozenItem, late ?? null)];
     if (isRecord(frozenItem) && isRecord(planData)) {
       const { fidelity: _judged, ...authored } = planData;
       const brief = fidelityBrief(item!, recompositionRecordOf(frozenItem, late ?? null), authored, fidelityScope(frozenItem.fields, run));
@@ -443,11 +447,12 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
   return result(checked.ok ? checked.slots : null, { structureOk, authorityChecked, cleanupChecked, coverage });
 
   function result(slots: PlanSlots | null, state: { structureOk: boolean; authorityChecked: boolean; cleanupChecked: boolean; coverage: HubCheckCoverage[] | undefined }): PlanCheckResult {
-    const terms = writerTerms(expandedRecord, slots, lists);
+    const terms = writerTerms(expandedRecord, slots, lists, author);
     if (terms !== null) {
       problems.splice(0, problems.length, ...terms.problems(problems));
-      state.coverage = state.coverage?.map((row) => ({ ...row, ...(row.why === undefined ? {} : { why: terms.text(row.why) }), ...(row.unread === undefined ? {} : { unread: row.unread.map((one) => ({ ...one, pointer: terms.text(one.pointer) })) }) }));
+      state.coverage = state.coverage?.map((row) => ({ ...row, ...(row.refused !== undefined ? { why: refusedShape(row.refused.map((one) => ({ ...one, pointer: terms.pointer(one.pointer) }))) } : row.why === undefined ? {} : { why: terms.text(row.why) }), ...(row.unread === undefined ? {} : { unread: row.unread.map((one) => ({ ...one, pointer: terms.text(one.pointer) })) }) }));
     }
+    state.coverage = state.coverage?.map(({ refused: _places, ...row }) => row);
     const cleanupSteps = slots === null ? 0 : slots.steps.filter((step) => step.cleanup === true).length + slots.blocks.filter((b) => isRecord(b) && b.kind === 'CLEANUP').length;
     const ranNames = (state.coverage ?? []).filter((row) => row.ran).map((row) => `${row.check}${row.why !== undefined ? ` (${row.why})` : ''}`);
     const notRun = (state.coverage ?? []).filter((row) => !row.ran);

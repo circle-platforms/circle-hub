@@ -63,13 +63,13 @@
     },
     {
       "path": "functions/modules/plan-lowering/host-script.ts",
-      "sha256": "68457affeae023bf6bfc07045b1a2fa1b8b9317a3c8c6ab485c1b1c1fc37c640",
-      "size": 6329
+      "sha256": "898ad1ff26998c2ebdb6afc045865b7bc918412603dfb85de9fdabc7fc5bf544",
+      "size": 6607
     },
     {
       "path": "functions/modules/plan-lowering/index.ts",
-      "sha256": "9797c49547d0b95d979dc605e55956bbad5277dbc35dcbc77526099d55ea5253",
-      "size": 80727
+      "sha256": "3fe2adaa4951d93d271a67e2a5ba26959679723766f9957a586b5cbe1a4128ce",
+      "size": 81279
     },
     {
       "path": "functions/modules/plan-lowering/plan-ir.schema.json",

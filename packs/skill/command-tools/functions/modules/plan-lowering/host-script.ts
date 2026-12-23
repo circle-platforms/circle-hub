@@ -12,8 +12,14 @@ export const planScripts = (data: unknown): PlanScript[] => (isRecord(data) && A
 
 const valuesOf = (call: Call): unknown[] => [...(Array.isArray(call.args) ? call.args : []), ...(isRecord(call.keywords) ? Object.values(call.keywords) : [])];
 const literal = (text: string): string => text.replaceAll(/[^A-Za-z0-9_]/g, '\\$&');
-/** Whether the file name or the module name of a script stands in the program of another one of the case: that one may import it, load it or start it. */
-export const namesScript = (program: string, name: string): boolean => new RegExp(`(?<![\\w-])${literal(name.replace(/\.py$/, ''))}(?![\\w-])`).test(program);
+/**
+ * Whether a program of the case names another script of it: its file name anywhere, or its module name where a program imports, loads or runs a module. A
+ * word of its own that is spelled alike, a variable "client" beside client.py, names none.
+ */
+export function namesScript(program: string, name: string): boolean {
+  const module = literal(name.replace(/\.py$/, '')), word = `(?<![\\w-])${module}(?![\\w-])`;
+  return new RegExp(`(?<![\\w-])${module}\\.py(?![\\w-])|(?:^|[\\n;:])[ \\t]*(?:import|from)[ \\t][^\\n#;]*${word}|(['"])${module}\\1|-m[ \\t'",]+${word}`).test(program);
+}
 
 /**
  * What a reader is shown beside each call: the purpose and the text of the script it names and of the scripts that one names in turn, each once,

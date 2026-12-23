@@ -31,7 +31,7 @@ const blocks=(steps:Call[],more:Record<string,unknown>={})=>({schema:'plan-ir@1'
  blocks:steps.map(({author_step_refs,...call},i)=>({id:`b${i}`,kind:i===steps.length-1?'OBSERVE_ASSERT':call.args[0]?.startsWith('demo set')?'CONFIG':'STEP',call,...(author_step_refs?{author_step_refs}:{}),...(i===steps.length-1?{assertions:[{id:'seen',output:`b${i}`,op:'abs_found',literal:EXPECTED,expectation:EXPECTED_REF,locator:LOCATOR}]}:{})})),
  block_context:{preconditions:[],causal_links:steps.flatMap((call,i)=>(call.args[0]?.startsWith('demo set')?[{from:`b${i}`,to:`b${steps.length-1}`,locator:LOCATOR}]:[])),responders:[]},obligations:[{expectation:EXPECTED_REF,status:'asserted',assertions:['seen']}],...more});
 const said=(result:{problems:Array<{pointer:string;message:string}>})=>result.problems.map(({pointer,message})=>[pointer,message.split('；')[0]!.split('（按')[0]!]);
-const AT_UNDO='In a step the program added to undo this command (no demo set): ';
+const AT_UNDO='In the step no demo set, which the program added to undo this command: ';
 
 test('a refusal names the step as the file has it: its position, the positions and the numbers in its text, and in the reason another check did not run',()=>{
  const w=world(),wrong=[FILE,{...device(),method:'none'},host('tail -f /tmp/x'),device()];
@@ -45,6 +45,43 @@ test('a refusal names the step as the file has it: its position, the positions a
  assert.deepEqual(w.check(blocks([FILE,device('demo set 5'),device()])).hub_checks!.flatMap(row=>row.unread??[]).map(row=>row.pointer),['frozen item /fields/expected_nodes/0'],'a place outside the plan is told as it is');
  const echo=[FILE,device('demo set 5'),host('echo step 3 done'),device()],judged={after:3,text:'step 3 done',locator:LOCATOR,basis:'model_judgment',rationale:'x'};
  assert.deepEqual(said(w.check(flat(echo,{expects:[judged]}))),[['/expects/0/text','断言文字“step 3 done”就在它读取的第 3 步命令里']],'what the text quotes from the plan is left as it is');
+});
+
+test('what a refusal quotes from a command, from the author, from a check or from the device is told as it stands, though it is spelled like a place of the plan',()=>{
+ const w=world({recomposed:true}),steps=[{...FILE,author_step_refs:['a1']},{...device('demo set 5'),author_step_refs:['a2']},host('echo step 3 done'),device()],bound={slot_bindings:[{slot:'e1',assertions:['1']}]};
+ const judged=(text:string)=>flat(steps,{...bound,expects:[{after:4,locator:LOCATOR},{after:3,text,locator:{atom_id:'a1'},basis:'model_judgment',rationale:'x'}]});
+ const found=(plan:unknown,code:string)=>w.check(plan).problems.find(row=>row.code===code)?.message??'';
+ for(const text of ['step 9 ready','GET /data/index HTTP/2','GET /steps/4 HTTP/2'])assert.ok(found(judged(text.replaceAll(' ','[ \\t]+')),'text_already_escaped').endsWith(`the text is ${text}`),text);
+ assert.match(found(flat([steps[0]!,steps[1]!,host('tail -f /data/steps/4/step 5'),device()],bound),'host_command_open'),/^tail -f runs in the foreground/);
+ assert.match(found(flat([steps[0]!,steps[1]!,host('python3 /data/steps/4/server.py 80'),device()],bound),'host_command_open'),/^python3 \/data\/steps\/4\/server\.py runs in the foreground/);
+ const reply='The import stopped at step 5 of 6: /data/steps/4.pem not found',refused=[{round:1,command:'demo set 5',normalized_command:'demo set 5',source:'execution_refused' as const,device_reply:reply,author_step_refs:[]}];
+ const again=checkPlanObject('plan.json',flat(steps,bound),w.run,lockedTreeOf(w.catalog),undefined,undefined,w.objects,refused).problems.find(row=>row.code==='repeated_device_rejection');
+ assert.ok(again!.message.includes(reply),again!.message);
+ // The author's own sentence stands in the frozen item and not in the plan.
+ const read=readSlots(planDataOf(w.lower(flat(steps,bound)) as unknown as Record<string,unknown>));assert.ok(read.ok);
+ const terms=(source:unknown)=>writerTerms(w.lower(flat(steps,bound)),read.slots,[],source)!.text('用例原句是 "step 5 returns ready"');
+ assert.deepEqual([terms(null),terms([{expected:'step 5 returns ready'}])],['用例原句是 "step 2 returns ready"','用例原句是 "step 5 returns ready"']);
+});
+
+test('every member of an answer that names a place names it in the file: the members of a problem, a quote that was not read, the step a hint names, and a field that is missing',()=>{
+ const w=world({recomposed:true}),steps=[{...FILE,author_step_refs:['a1']},{...device('demo set 5'),author_step_refs:['a2']},device()],bound={slot_bindings:[{slot:'e1',assertions:['1']}]};
+ const lowered=w.lower(flat(steps,bound)),read=readSlots(planDataOf(lowered as unknown as Record<string,unknown>));assert.ok(read.ok);
+ const [row]=writerTerms(lowered,read.slots)!.problems([{code:'x',pointer:'/steps/4',step_pointer:'/data/steps/4/args/0',requested_output:'/data/peer/log',message:'m'} as never]) as unknown as Array<Record<string,unknown>>;
+ assert.deepEqual([row!.pointer,row!.step_pointer,row!.requested_output],['/steps/1','/steps/1/args/0','/data/peer/log']);
+ const unread=w.check(flat([steps[0]!,{...steps[1]!,precondition_locator:{atom_id:'a1'}} as never,device()],bound)).hub_checks!.flatMap(check=>check.unread??[]).map(one=>one.pointer);
+ assert.ok(unread.includes('/steps/1/precondition_locator'),JSON.stringify(unread));
+ assert.deepEqual([1,4,5].map(n=>writerTerms(lowered,read.slots)!.nameOf(n)),['the step the program added for step 1','step 2','step 3']);
+ const made=blocks(steps,{...bound,slot_bindings:[{slot:'e1',assertions:['seen']}],criteria:[{id:'k1',literal:'ready'}]});
+ assert.ok(w.check(made).problems.some(problem=>problem.pointer==='/criteria/0/locator'),JSON.stringify(w.check(made).problems));
+});
+
+test('a check that did not run gives each refused place of the file once, and a position the file does not have is refused',()=>{
+ const w=world(),why=(plan:unknown)=>w.check(plan).hub_checks!.find(row=>row.check==='expected_quotes')!.why;
+ const plan=blocks([FILE,device('demo set 5'),device()]),worded={...plan,blocks:(plan.blocks as Array<Record<string,unknown>>).map((block,i)=>(i===0?{...block,description:'two\nlines'}:block))};
+ assert.equal(why(worded),'contract_shape rejected this plan (/blocks/0/description (case-compile.slots_invalid)); Hub skips quote checks until prerequisites pass');
+ assert.equal(JSON.stringify(w.check(worded)).includes('"refused"'),false,'the places are in the reason alone');
+ const beyond=w.check(flat([FILE,device('demo set 5'),device()],{expects:[{after:4,locator:LOCATOR}],execution_requirements:[{after:9,requirement:'x'}]}));
+ assert.deepEqual(beyond.problems.filter(row=>row.code==='after_out_of_range').map(row=>[row.pointer,row.message]),[['/expects/0/after','after is 4, and this file has 3 steps'],['/execution_requirements/0/after','after is 9, and this file has 3 steps']]);
 });
 
 test('a problem of a step the program put in names the step it belongs to, and says that the program added it',()=>{
