@@ -10,10 +10,10 @@ import { deviceSaid, passedRuns, repliesToReads } from './device-said.ts';
 const at = (time: string, ...lines: string[]): string => lines.map((line) => `2026-12-19 ${time} ${line}`).join('\n');
 /** A runner log in the shape recorded on 2026-12-19: the answer stands under each check that searched it, once for every check. */
 const logOf = (time: string, setup: string, request: string, hits: number): string => [
-  at(time, '172.16.0.70 - sends command in config: system time 7 49 7', '***********************    case discription    ***********************', 'Author         : case-compile@3.30.33', '#######   step2: set up', `172.16.0.70 - sends command in config: ${setup}`),
+  at(time, '192.0.2.70 - sends command in config: system time 7 49 7', '***********************    case discription    ***********************', 'Author         : case-compile@3.30.33', '#######   step2: set up', `192.0.2.70 - sends command in config: ${setup}`),
   at(time, '#######   step3: ask', 'success to login client1', `client1 executes command: ${request}`, '#### Success Num 1: successed to find 200 in : ', request, 'HTTP 200', 'client1# '),
-  at(time, '#######   step4: read', '172.16.0.70 - sends command in enable: show widget stats "w1"', ...['hits', 'pool'].flatMap((text, n) => [`#### Success Num ${n + 2}: successed to find ${text} in : `, 'show widget stats "w1"', 'hits of w1: ' + hits, `INFO 2026 Dec 19 ${time} pool of w1 is up, port ${10_000 + hits}`, 'DEMO#'])),
-  at(time, '#######   step5: undo', '172.16.0.70 - sends command in config: no widget', '################# The failed check point num:   0   ####', '#### Success Num 1: successed to find: 200', '#######   end case: c1'),
+  at(time, '#######   step4: read', '192.0.2.70 - sends command in enable: show widget stats "w1"', ...['hits', 'pool'].flatMap((text, n) => [`#### Success Num ${n + 2}: successed to find ${text} in : `, 'show widget stats "w1"', 'hits of w1: ' + hits, `INFO 2026 Dec 19 ${time} pool of w1 is up, port ${10_000 + hits}`, 'DEMO#'])),
+  at(time, '#######   step5: undo', '192.0.2.70 - sends command in config: no widget', '################# The failed check point num:   0   ####', '#### Success Num 1: successed to find: 200', '#######   end case: c1'),
 ].join('\n');
 const place = (command: string): string | null => (command.startsWith('show widget') ? '/commands/show/widget/stats' : null);
 const run = (id: string, returns: string, verdict: string, log: string): CaseRun => ({ case: id, round: 1, returns, plan: 'plans-1/00.json', log: `${returns}/${id}.txt`, verdict, steps: stepsOfLog(log)!.map((step) => { const reads = place(step.command); return reads === null ? step : { ...step, reads }; }) });
@@ -21,8 +21,8 @@ const run = (id: string, returns: string, verdict: string, log: string): CaseRun
 test('a runner log gives the steps in their order with what each answered, and one that names no command gives none', () => {
   const steps = stepsOfLog(logOf('07:49:14', 'widget pool w1', 'fetch /a', 3))!;
   assert.deepEqual(steps.map((step) => [step.call, step.command, step.reply]), [
-    ['172.16.0.70 in config', 'system time 7 49 7', ''], ['172.16.0.70 in config', 'widget pool w1', ''], ['host client1', 'fetch /a', 'HTTP 200'],
-    ['172.16.0.70 in enable', 'show widget stats "w1"', 'hits of w1: 3\nINFO 2026 Dec 19 07:49:14 pool of w1 is up, port 10003'], ['172.16.0.70 in config', 'no widget', '']]);
+    ['192.0.2.70 in config', 'system time 7 49 7', ''], ['192.0.2.70 in config', 'widget pool w1', ''], ['host client1', 'fetch /a', 'HTTP 200'],
+    ['192.0.2.70 in enable', 'show widget stats "w1"', 'hits of w1: 3\nINFO 2026 Dec 19 07:49:14 pool of w1 is up, port 10003'], ['192.0.2.70 in config', 'no widget', '']]);
   assert.equal(stepsOfLog('#######   begin case: c1\nframework bytes=258 sha256=674bdc02\n#######   end case: c1'), null);
 });
 
