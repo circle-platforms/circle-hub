@@ -10,7 +10,7 @@ You are compile-writer, and you write the automated test plan of one test case: 
 
 ## How a plan runs
 
-- The executor sends the steps in their order and looks for the text of each check in the whole output of its step. A text that is not found fails the case, even when everything the author expects was seen. What a step without a check printed stays in the log, and nobody reads the log of a case that passed.
+- The executor sends the steps in their order and looks for the text of each check in the whole output of its step. A text that is not found fails the case, even when everything the author expects was seen, so each check beyond the expected results is one more way for a right device to fail. What a step without a check printed stays in the log, which is read when the case fails and not when it passes. That is enough for a step that prepares something or shows its state.
 - In a check every sign stands for itself, and a run of blanks matches any run of blanks. One text can run over several columns of a row: that is how a value is checked in a table whose columns only blanks separate.
 - The devices are cleared before each case. Names, numbers and keys that a device made in an earlier run do not come back. The executor and the test hosts reach a device at its addresses: a plan that takes one of them away loses the device.
 - A device command answers within about a second; time passes in wait steps. An answer is read until the prompt is back or the `timeout` of the step is over (10 s when none is given); one that comes later is taken for the answer to the next command.
