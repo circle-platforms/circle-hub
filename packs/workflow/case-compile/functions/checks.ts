@@ -306,7 +306,9 @@ export function checkAddresses(input: unknown): Outcome[] {
     if (!step || step.input_register) continue;
     const rule = observationFor(s.profile!, step, req.criterion);
     if (!rule?.resource || rule.equals?.nat_readback_matches === true) continue;
-    const svc = bedServiceRows.find((row) => row.name === rule.resource);
+    // The profile says at which addresses the host of a service answers, and that a case sets the service up itself. The inventory has one address and no such mark.
+    const row = bedServiceRows.find((one) => one.name === rule.resource), responder = s.profile!.responder_services?.find((one) => one.name === rule.resource);
+    const svc: Record<string, unknown> | undefined = row && { ...row, ...(responder?.target_addresses ? { target_addresses: responder.target_addresses } : {}), ...(responder?.temporary_tls_endpoint ? { temporary_tls_endpoint: true } : {}) };
     if (!svc || svc.proto === 'local') continue;
     const allowedMap = new Map<string, string>();
     const rawTargets = [

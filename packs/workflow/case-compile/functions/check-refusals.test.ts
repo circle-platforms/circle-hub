@@ -66,10 +66,15 @@ test('a request that a criterion sends to a service is told in both languages wh
     methods: [{ object: 'client', method: 'shell', minimum: first, parameters: { command: first }, contexts: {}, observations: [{ id: 'answer@1', resource: 'web', minimum: first, equals: { bytes: 18 } }] }] } };
   const catalog = structuredClone(f.catalog) as any; catalog.entries.push({ words: ['demo', 'show', 'address'], reference: `tree:${BLOCK_ROOT}/commands/demo/show/address`, signatures: [{ id: signature, reference: signature, params: [address] }] });
   const service = { name: 'web', application: 'http', host: 'dut0', ip: '192.0.2.10', proto: 'tcp', port: 80, provisioned_in_task: true, target_addresses: ['192.0.2.74'] }, quote = { reference: EXPECTED_REF, text: 'x' };
-  const sent = (to: string) => checkAddresses(f.subject({ bucket: 'bed-a', blocks: [], replacements: [], steps: [call('demo show address 192.0.2.74'), { object: 'client', method: 'shell', args: [`echo ${to}`], keywords: {} }], expects: [], execution_requirements: [{ after: 2, expectation: EXPECTED_REF, criterion: 'answer@1' }] },
-    { profile, command_catalog: catalog, bed_services: [service], expected_nodes: [quote] }));
+  const sent = (to: string, bed: { row: Record<string, unknown>; profile: unknown } = { row: service, profile }) => checkAddresses(f.subject({ bucket: 'bed-a', blocks: [], replacements: [], steps: [call('demo show address 192.0.2.74'), { object: 'client', method: 'shell', args: [`echo ${to}`], keywords: {} }], expects: [], execution_requirements: [{ after: 2, expectation: EXPECTED_REF, criterion: 'answer@1' }] },
+    { profile: bed.profile, command_catalog: catalog, bed_services: [bed.row], expected_nodes: [quote] }));
   assert.equal(says(sent('192.0.2.90'), '步骤绑定判据 answer@1（服务 web），收到目标地址 192.0.2.90'), 'this step is bound to the criterion answer@1 (service web), and it is sent to 192.0.2.90; allowed: 192.0.2.10, 192.0.2.74');
   says(sent('192.0.2.10'), '应答主机 dut0 前置步骤已配置地址 192.0.2.74，但请求收到 192.0.2.10', 'dut0', '192.0.2.74', '192.0.2.10');
+  // On the bed of 2026-12-23 the inventory has one address for the service, and only the profile says that it answers at others and that the case sets it up: a right
+  // plan was sent back, and one that asked at another address than the one it had configured went to the device.
+  const bed = { row: { name: 'web', application: 'http', host: 'dut0', ip: '192.0.2.10', proto: 'tcp', port: 80 }, profile: { ...profile, responder_services: [{ name: 'web', host: 'dut0', target_addresses: ['192.0.2.10', '192.0.2.74'], temporary_tls_endpoint: true }] } };
+  assert.ok(sent('192.0.2.74', bed).every((one) => one.verdict !== 'fail'), JSON.stringify(sent('192.0.2.74', bed)));
+  says(sent('192.0.2.10', bed), '应答主机 dut0 前置步骤已配置地址 192.0.2.74，但请求收到 192.0.2.10');
 });
 
 test('an assertion that its own command answers is told in both languages, at the place of the command', () => {
