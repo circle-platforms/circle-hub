@@ -20,9 +20,11 @@ import { fetchLate } from './refresh-late.ts';
 import { expandValue } from './length-literals.ts';
 import { readLateFile, recompositionOf, recompositionRecordOf, type RunLate } from './late.ts';
 import { addressKey, parseManifest } from './manifest.ts';
+import { draftProblems } from './draft-shape.ts';
 import { allowedCall, parseProfile, type RuntimeProfile } from './profile.ts';
 import { frozenSourceTexts } from './quote-sources.ts';
 import { licensedAddressTexts } from './replacement-source.ts';
+import { blockChecks, foundTimes, runtimeBlocks } from './block-runtime.ts';
 import { parseRuntimeContract, runtimeMethod, scopeAllows, type RuntimeContract } from './runtime-contract.ts';
 import { loadRunObjects } from './source-materials.ts';
 import { CallFailure, englishFact, inEnglish, isRecord, objectRefSha256, readObjectByRef } from './text.ts';
@@ -224,7 +226,15 @@ function withoutForeignLiterals(parsed: Record<string, unknown>, item: Record<st
   })) };
 }
 
+/** What is wrong with a draft whatever its run is: a text that only the program writes, a literal address of the documentation range, and every place that has not the form of a draft. A place is named once. */
+export function formProblems(parsed: Record<string, unknown>): PlanLoweringProblem[] {
+  const literals = assertNoLoweredLiterals(parsed), named = new Set(literals.map((row) => row.pointer));
+  return [...literals, ...draftProblems(parsed).filter((row) => !named.has(row.pointer))];
+}
+
 export function lowerPlanIrRecord(parsed: Record<string, unknown>, params: { run: Record<string, unknown>; item?: Record<string, unknown>; catalog?: LockedTree; late?: RunLate | null; objects?: Readonly<Record<string, unknown>> }): { ok: true; value: LoweredPlanPayload; review_flags: PlanReviewFlag[] } | { ok: false; problems: PlanLoweringProblem[] } {
+  const form = formProblems(parsed);
+  if (form.length) return { ok: false, problems: form };
   const built = buildLoweringContext(params);
   if (!built.ctx || !built.contract || !built.profile) return { ok: false, problems: built.problems };
   const record = recompositionRecordOf(params.item, params.late);
@@ -242,9 +252,18 @@ const parseLockedNodes = (text: string, run: Record<string, unknown>): LockedTre
   return typeof tree === 'string' ? undefined : tree;
 };
 
-/** The refusal of a plan that cannot be lowered. What is wrong with it is said in English alone, for its writer; people are told how much there is. */
-export const planNotLowered = (file: string, problems: ReadonlyArray<{ pointer?: string; message: string }>): CallFailure => new CallFailure('invalid_parameters', `计划文件 ${file} 展开不成要提交的自动化用例，有 ${problems.length} 处问题`, '请修正计划文件后重试',
-  inEnglish(`${basename(file)} cannot be lowered: ${problems.map((p) => `${p.pointer || '/'}: ${p.message}`).join('; ')}`, 'Correct the plan at these places'));
+const PLACES_SHOWN = 3;
+/**
+ * The refusal of a plan that cannot be lowered. What is wrong with it is said in English alone, for its writer; people are told how much there is and where. The tools
+ * that hand plans in tell no writer, so they print the English too (failedHandIn of submit-plans.ts).
+ */
+export class PlanNotLowered extends CallFailure {
+  constructor(file: string, problems: ReadonlyArray<{ pointer?: string; message: string }>) {
+    const places = [...new Set(problems.map((p) => p.pointer || '/'))];
+    super('invalid_parameters', `计划文件 ${file} 展开不成要提交的自动化用例，有 ${problems.length} 处问题（${places.slice(0, PLACES_SHOWN).join('、')}${places.length > PLACES_SHOWN ? ' 等' : ''}）`, '请修正计划文件后重试',
+      inEnglish(`${basename(file)} cannot be lowered: ${problems.map((p) => `${p.pointer || '/'}: ${p.message}`).join('; ')}`, 'Correct the plan at these places'));
+  }
+}
 /** The refusal of a length placeholder, with the plan it stands in. */
 export const placeholderRefused = (file: string, error: unknown): CallFailure => new CallFailure('invalid_parameters', `${file}：${error instanceof Error ? error.message : String(error)}`, '请修正计划文件后重试',
   inEnglish(`${basename(file)}: ${englishFact(error)}`, 'Correct the placeholder in the plan'));
@@ -285,7 +304,7 @@ export async function lowerIrPlansForSubmit(origin: string, bearer: string, runI
     try { expandedIr = expandValue(raw).value; } catch (error) { throw placeholderRefused(String(raw.item), error); }
     if (!isRecord(expandedIr)) continue;
     const item = runItems.find((r) => r.id === expandedIr.item), lowered = lowerPlanIrRecord(expandedIr, { run: runRecord, ...(item ? { item } : {}), catalog, late, objects });
-    if (!lowered.ok) throw planNotLowered(String(expandedIr.item), lowered.problems);
+    if (!lowered.ok) throw new PlanNotLowered(String(expandedIr.item), lowered.problems);
     items[i] = lowered.value as unknown as Record<string, unknown>;
   }
 }
@@ -307,15 +326,16 @@ export async function summarizeRunPlanSchema(runDirectory: string): Promise<stri
   try {
     const run = JSON.parse(await readFile(join(runDirectory, 'run.json'), 'utf8'));
     if (!isRecord(run)) return null;
-    const schema = specializePlanSchemaForRun(run, await loadRunLoweringInputs(runDirectory, run));
-    if (!schema) return null;
+    const objects = await loadRunLoweringInputs(runDirectory, run), schema = specializePlanSchemaForRun(run, objects), inputs = resolveGroupInputs(run, objects);
+    if (!schema || !inputs) return null;
     const defs = isRecord(schema.$defs) ? schema.$defs : {}, variants = isRecord(defs.call) && Array.isArray(defs.call.oneOf) ? defs.call.oneOf.filter(isRecord) : [];
     const calls = variants.map((v) => { const p = isRecord(v.properties) ? v.properties : {}, kw = isRecord(p.keywords) && Array.isArray(p.keywords.required) ? p.keywords.required as string[] : []; return `${isRecord(p.object) ? p.object.const : '?'}.${isRecord(p.method) ? p.method.const : '?'}${kw.length ? `(req:${kw.join(',')})` : ''}`; });
     const checks = calls.filter((call) => call.startsWith('check_point.')), sent = calls.filter((call) => !checks.includes(call));
     const bProps = isRecord(schema.properties) && isRecord(schema.properties.blocks) && isRecord(schema.properties.blocks.items) && isRecord(schema.properties.blocks.items.properties) ? schema.properties.blocks.items.properties : {};
-    // An executor declares an op once for a literal and once for a captured value; the name is said once.
     const enumOf = (k: unknown) => (isRecord(k) && Array.isArray(k.enum) ? [...new Set(k.enum as string[])].join('/') : '');
-    const ops = enumOf(bProps.op), rels = enumOf(bProps.relation), fmts = enumOf(isRecord(bProps.table) && isRecord(bProps.table.properties) ? bProps.table.properties.format : null);
+    // The ops of an assertion with a literal and the relations, as the self-check takes them. Every op the contract names and both relations were listed, whatever the executor does with them.
+    const able = blockChecks(runtimeBlocks(inputs.contract) ?? {}, foundTimes(inputs.contract), inputs.profile.allowed);
+    const ops = able.literal.map((row) => row.op).join('/'), rels = able.relations.join('/'), fmts = enumOf(isRecord(bProps.table) && isRecord(bProps.table.properties) ? bProps.table.properties.format : null);
     return [
       `- Run-specialized \`plan-ir@1\` (strict enums; omit lowered fields \`bucket\`/\`recomposition\`/\`scope_root\`/\`quote.text\`, RFC 3849, and raw inventory IPs):`,
       ...(sent.length ? [`  · Allowed calls of steps and blocks (${sent.length}): ${sent.join(', ')}`] : []),

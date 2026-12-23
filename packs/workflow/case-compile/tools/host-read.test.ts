@@ -109,18 +109,32 @@ test('host-read calls test-bed read action, creates host-reads directory with 06
   assert.equal(got.out.includes('synthetic-token-1234') || kept.includes('synthetic-token-1234'), false);
 });
 
-// The writer of a plan runs this tool and is told what was not read. Why it was not is for the people who run the bed.
-test('a host that was not read leaves the words of the Hub where its output would have been, and tells the writer in English what was not read', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'host-read-why-')), said = '没有读设备：bed-a/client0：合成原因';
+// The writer of a plan runs this tool. It was told "the Hub returned no output of it" and had to find the reason in a file that the answer did not name.
+test('a host that was not read leaves the words of the Hub where its output would have been, and tells the writer in English what was not read and why', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'host-read-why-')), said = '没有读设备：bed-a/client0：合成原因。下一步：合成下一步';
   const got = await capture(() => main(
     ['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'uname -sr', '--out', 'host-reads/env-client0.txt'],
     async () => 'synthetic-token-1234',
-    answering({ failed: false, text: said, envelope: { run: { device_reads: [{ statement: { text: said } }] } } }),
+    answering({ failed: false, text: said, envelope: { run: { device_reads: [{ statement: { text: said, data: { sent: false, missing_fact: 'bed-a/client0：合成原因', next_action: '合成下一步' } } }] } } }),
     dir,
   ));
-  assert.deepEqual([got.code, JSON.parse(got.out)], [0, { read: false, why: '"uname -sr" was not read on test host client0: the Hub returned no output of it' }], got.errors);
+  assert.deepEqual([got.code, JSON.parse(got.out)], [0, { read: false, why: '"uname -sr" was not read on test host client0: the Hub did not send it: "bed-a/client0：合成原因"' }], got.errors);
   assert.equal(await readFile(join(dir, 'host-reads', 'env-client0.txt.why'), 'utf8'), said + '\n');
   await assert.rejects(stat(join(dir, 'host-reads', 'env-client0.txt')));
+});
+
+test('a command that printed nothing was read: its file is there and says so', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'host-read-nothing-'));
+  const got = await capture(() => main(
+    ['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'ss -tlnp | grep 8443', '--out', 'host-reads/port.txt'],
+    async () => 'synthetic-token-1234',
+    answering({ failed: false, text: '合成', envelope: observation(null) }),
+    dir,
+  ));
+  assert.deepEqual([got.code, JSON.parse(got.out)], [0, { read: true, file: 'host-reads/port.txt', host: 'client0', line: 'ss -tlnp | grep 8443', lines: 0, chars: 0, truncated: false }], got.errors);
+  const kept = (await readFile(join(dir, 'host-reads', 'port.txt'), 'utf8')).split('\n');
+  assert.deepEqual([kept.length, kept[0]!.endsWith('The command printed nothing'), kept[2]], [3, true, '']);
+  assert.equal(existsSync(join(dir, 'host-reads', 'port.txt.why')), false);
 });
 
 test('host-read refuses mutating commands and workspace escapes locally before any Hub call', async () => {
@@ -132,6 +146,7 @@ test('host-read refuses mutating commands and workspace escapes locally before a
   const cases: Array<[string[], number, string]> = [
     [['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'rm -rf /tmp/x', '--out', 'host-reads/a.txt'], 65, 'rm is not on the read-only list'],
     [['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'uname -sr > /tmp/x', '--out', 'host-reads/a.txt'], 65, 'only 2>&1 is allowed'],
+    [['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'ss -tlnp | grep "80\\|443"', '--out', 'host-reads/a.txt'], 65, 'is a backslash inside quotes'],
     [['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'uname -sr', '--out', '../outside.txt'], 65, 'outside the working directory: ../outside.txt'],
     [['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'uname -sr', '--out', 'existing-dir'], 65, '--out is a directory: existing-dir'],
     [['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'uname -sr', '--out', 'link.txt'], 65, 'symbolic link: link.txt'],
@@ -167,10 +182,10 @@ test('a writer whose read has no token is told so in English, and nothing is sen
 
 test('host-read reports Hub failures or timeouts as {read:false, why} with exit 0 and writes no file', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'host-read-err-'));
-  for (const [name, answer, pattern] of [
-    ['refused', { failed: true, text: '运行没有开出来', envelope: { errors: [{ code: 'test-bed.not_holder', message: '这台主机不是当前账户预订的', fix: '先预订' }] } }, /这台主机不是当前账户预订的/],
-    ['timeout', new NotReady('Hub 45 秒内没有答复 start_run'), /^Hub 45 秒内没有答复 start_run/],
-  ] as Array<[string, ToolAnswer | Error, RegExp]>) {
+  for (const [name, answer, pattern, reason] of [
+    ['refused', { failed: true, text: '运行没有开出来', envelope: { errors: [{ code: 'test-bed.not_holder', message: '这台主机不是当前账户预订的', fix: '先预订' }] } }, /这台主机不是当前账户预订的/, 'the Hub refused the call: "这台主机不是当前账户预订的；下一步：先预订"'],
+    ['timeout', new NotReady('Hub 45 秒内没有答复 start_run', undefined, undefined, 'the Hub did not answer within 45 seconds'), /^Hub 45 秒内没有答复 start_run/, 'the Hub did not answer within 45 seconds'],
+  ] as Array<[string, ToolAnswer | Error, RegExp, string]>) {
     const rel = `host-reads/${name}.txt`;
     const got = await capture(() => main(
       ['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'uname -sr', '--out', rel],
@@ -181,7 +196,7 @@ test('host-read reports Hub failures or timeouts as {read:false, why} with exit 
     assert.equal(got.code, 0, name);
     const parsed = JSON.parse(got.out) as { read: boolean; why: string };
     assert.equal(parsed.read, false);
-    assertEnglish(parsed.why, name);
+    assertEnglish(parsed.why, name); assert.equal(parsed.why, `"uname -sr" was not read on test host client0: ${reason}`);
     assert.match(await readFile(join(dir, `${rel}.why`), 'utf8'), pattern);
     assert.equal(existsSync(join(dir, rel)), false, name);
   }

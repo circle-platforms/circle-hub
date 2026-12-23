@@ -11,6 +11,8 @@ import { boundRecord } from '../testing/late-binding.ts';
 import { coreModel } from '../testing/workbook-model.ts';
 import { generationFixture } from '../testing/workbook.ts';
 import { GENERATOR, generateWorkbook } from '../functions/generate.ts';
+import { PlanNotLowered } from '../functions/plan-ir.ts';
+import { SYSEXITS } from '../functions/sysexits.ts';
 import type { CallTool, ToolAnswer } from './open-compile.ts';
 import { MERGE_STATE_SCHEMA, SUBMIT_SECONDS, main, openMerge, openMergeStep, unsatisfied, envelopeRefusal, MergeRefused, type OpenMergeDeps } from './open-merge.ts';
 
@@ -107,6 +109,15 @@ async function step(dir: string, connect: () => CallTool, deps: OpenMergeDeps, s
 }
 const UPLOADED = said({ call_result: 'ok', acceptance: 'accepted', reference: 'src:' + DIGEST, media_type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 const STARTED = said({ call_result: 'ok', record: 'rec:' + 'c'.repeat(64), run: { run: MERGE, items: [{}, {}] } });
+
+test('a plan that cannot be lowered ends the merge with the place for people and what is wrong with it, which the lowering says in English alone', async () => {
+  const problems = [0, 1, 2, 3].map((n) => ({ pointer: `/steps/${n}`, message: `a synthetic fault of the step ${n}` }));
+  const refused = await step(await world(), hub({}).connect, { submitPlans: async () => { throw new PlanNotLowered('doc:1', problems); } });
+  assert.deepEqual([refused.code, refused.out, refused.err.trimEnd().split('\n')], [SYSEXITS.EX_DATAERR, '', [
+    '参数无效：计划文件 doc:1 展开不成要提交的自动化用例，有 4 处问题（/steps/0、/steps/1、/steps/2 等）。请修正计划文件后重试。',
+    `Invalid parameters: doc:1 cannot be lowered: ${problems.map((one) => `${one.pointer}: ${one.message}`).join('; ')}. Correct the plan at these places.`,
+  ]]);
+});
 
 test('segmented merge executes one bounded step per call using AIP-151 LRO and merge-state.json', async () => {
   const dir = await world();

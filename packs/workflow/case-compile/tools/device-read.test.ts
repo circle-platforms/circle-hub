@@ -5,14 +5,21 @@ import { mkdtemp, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createServer, type RequestListener } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
+import type { DeviceReadResult } from '../../../../contracts/src/pack.ts';
+import { deviceReadClaims } from '../../../../hub/runs/engine/observations.ts';
 import { assertEnglish } from '../testing/english.ts';
 import { main, readClaim } from './device-read.ts';
-import { NotReady, type CallTool, type ToolAnswer } from './open-compile.ts';
+import { hubTools, NotReady, type CallTool, type ToolAnswer } from './open-compile.ts';
 
 const BOOKING = 'run_0' + 'a'.repeat(25);
 const observation = (output: string | null, truncated = false) => ({ run: { run: 'run_0' + 'b'.repeat(25), device_reads: [{ statement: { text: '在 bed-a/dev0 上读“show widget name”：设备输出 2 行', data: { label: 'bed-a/dev0', line: 'show widget name', has_output: output !== null, output, truncated, withheld: false } }, qualifier: { epistemic: 'verified', provenance: 'observed', marks: ['target_reported', 'local_ops_not_excluded'], collected_at: '2026-01-02T03:04:05.000Z' } }] } });
 const unknown = { run: { run: 'run_0' + 'b'.repeat(25), device_reads: [{ statement: { text: '没有读设备：这台执行器没有声明可以按请求读设备。下一步：管理员声明后重试', verdict: 'inconc', data: { sent: false } }, qualifier: { epistemic: 'verified', marks: [] } }] } };
+/** What the Hub says of a read, by its own function. */
+const said = (answer: Partial<NonNullable<DeviceReadResult['answer']>> | null, more: Partial<DeviceReadResult> = {}) => ({ run: { run: 'run_0' + 'b'.repeat(25), device_reads: deviceReadClaims([{ inventory: 'a'.repeat(64), device: '/beds/0/devices/0', label: 'bed-a/dev0', line: 'show widget name', sent: true, missing: null, ...more,
+  answer: answer && { has_output: true, output: null, truncated: false, withheld: false, anomaly: null, observed_at: '2026-01-02T03:04:05.000Z', reference: `src:${'c'.repeat(64)}`, text_reference: null, ...answer } }], '2026-01-02T03:04:05.000Z') } });
 async function capture(run: () => Promise<number>) {
   const write = process.stdout.write.bind(process.stdout), err = process.stderr.write.bind(process.stderr); let out = '', errors = '';
   process.stdout.write = ((chunk: string) => { out += chunk; return true; }) as typeof process.stdout.write;
@@ -21,11 +28,26 @@ async function capture(run: () => Promise<number>) {
 }
 const answering = (answer: ToolAnswer | Error, seen: Array<{ name: string; args: Record<string, unknown> }> = []) => (): CallTool => async (name, args) => { seen.push({ name, args }); testBedProjection(args); if (answer instanceof Error) throw answer; return answer; };
 
-test('the claim that carries the device words is read; an unknown claim gives its own words', () => {
-  assert.deepEqual(readClaim(observation('name  size\nwidget-a  1')), { output: 'name  size\nwidget-a  1', truncated: false, observed: '2026-01-02T03:04:05.000Z' });
-  assert.equal(readClaim(unknown), '没有读设备：这台执行器没有声明可以按请求读设备。下一步：管理员声明后重试');
-  assert.equal(readClaim(observation(null)), '在 bed-a/dev0 上读“show widget name”：设备输出 2 行', 'a claim without output has nothing to keep');
-  assert.equal(readClaim(null), 'Hub 的答复里没有这条命令的设备输出');
+test('the claim that carries the device words is read, and so is one of a command that printed nothing', () => {
+  assert.deepEqual(readClaim(said({ output: 'name  size\nwidget-a  1', truncated: true })), { output: 'name  size\nwidget-a  1', truncated: true, observed: '2026-01-02T03:04:05.000Z' });
+  // A search that finds nothing prints nothing. A writer that looked for a service on a host was told that the host was not read.
+  assert.deepEqual(readClaim(said({ has_output: false })), { output: '', truncated: false, observed: '2026-01-02T03:04:05.000Z' });
+});
+
+test('a claim without an output says why there is none: in the words of the Hub for people, and in English for the model that asked', () => {
+  const missing = { fact: '“show widget name”这一读连续三次没有取得完整应答', next_action: '稍后再读一次' };
+  for (const [claim, why, english] of [
+    [said(null, { sent: false, missing }), /^没有读设备：.*稍后再读一次$/, /^the Hub did not send it: ".*没有取得完整应答"$/],
+    [said(null, { missing }), /^没有读成：.*稍后再读一次$/, /^the Hub sent it and got no output that it can show: ".*没有取得完整应答"$/],
+    [said({ has_output: false, anomaly: '目标给出的输出不是文字' }, { missing }), /^没有读成：/, /^the Hub sent it and got no output that it can show: "/],
+    [said({ withheld: true }), /凭据扫描扣住了/, /^there is an output, and the Hub holds it back because its scan for credentials/],
+    [unknown, /^没有读设备：这台执行器没有声明/, /^the Hub did not send it: ".*没有声明可以按请求读设备/],
+    [null, /^Hub 的答复里没有这条命令的设备输出$/, /^the answer of the Hub has no output of it$/],
+  ] as Array<[Record<string, unknown> | null, RegExp, RegExp]>) {
+    const got = readClaim(claim);
+    assert.ok('why' in got, JSON.stringify(claim));
+    assert.match(got.why, why); assert.match(got.english, english); assertEnglish(got.english);
+  }
 });
 
 test('a read is one start_run of the test-bed read action, and the output is kept under a header that says what it is', async () => {
@@ -47,20 +69,47 @@ test('a read is one start_run of the test-bed read action, and the output is kep
 test('a read that cannot be made is said in one line with exit 0: the words of the Hub for people, what was not read in English for a model', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'device-read-'));
   const argv = (out: string) => ['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--device', 'dev0', '--line', 'show widget name', '--inventory', 'doc:doc:bed-topology', '--out', out];
-  for (const [name, answer, why] of [
-    ['no-read', { failed: false, text: '合成', envelope: unknown }, /^没有读设备：这台执行器没有声明可以按请求读设备/],
-    ['refused', { failed: true, text: '运行没有开出来\n第二行', envelope: { errors: [{ code: 'test-bed.not_holder', message: '这台设备不是当前账户预订的', fix: '先预订' }] } }, /这台设备不是当前账户预订的/],
-    ['down', new NotReady('Hub 45 秒内没有答复 start_run；读运行列表确认有没有开出运行，再重跑本工具'), /^Hub 45 秒内没有答复 start_run/],
-  ] as Array<[string, ToolAnswer | Error, RegExp]>) {
+  for (const [name, answer, why, reason] of [
+    ['no-read', { failed: false, text: '合成', envelope: unknown }, /^没有读设备：这台执行器没有声明可以按请求读设备/, 'the Hub did not send it: "'],
+    ['refused', { failed: true, text: '运行没有开出来\n第二行', envelope: { errors: [{ code: 'test-bed.not_holder', message: '这台设备不是当前账户预订的', fix: '先预订' }] } }, /这台设备不是当前账户预订的/, 'the Hub refused the call: "这台设备不是当前账户预订的；下一步：先预订"'],
+    ['down', new NotReady('Hub 45 秒内没有答复 start_run；读运行列表确认有没有开出运行，再重跑本工具', undefined, undefined, 'the Hub did not answer within 45 seconds'), /^Hub 45 秒内没有答复 start_run/, 'the Hub did not answer within 45 seconds'],
+  ] as Array<[string, ToolAnswer | Error, RegExp, string]>) {
     const out = join(dir, name + '.txt');
     const got = await capture(() => main(argv(out), async () => 'synthetic-token-1234', answering(answer)));
     assert.equal(got.code, 0, name);
     const said = JSON.parse(got.out) as { read: boolean; why: string; english: string };
     assert.equal(said.read, false); assert.match(said.why, why);
-    assertEnglish(said.english, name); assert.ok(said.english.includes('"show widget name"') && said.english.includes('dev0'), said.english);
+    assertEnglish(said.english, name); assert.ok(said.english.startsWith(`"show widget name" was not read on device dev0: ${reason}`), said.english);
     assert.equal(await readFile(out + '.why', 'utf8'), said.why + '\n');
     assert.equal(existsSync(out), false, name);
   }
+});
+
+test('a call that the Hub does not answer is a read that brought nothing, with what happened to the call', async (t) => {
+  const answers: Record<string, RequestListener> = {
+    status: (_request, reply) => { reply.writeHead(503); reply.end('合成'); },
+    late: () => {},
+    text: (_request, reply) => { reply.end('no json'); },
+    error: (_request, reply) => { reply.end(JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32602, message: '合成原因' } })); },
+    empty: (_request, reply) => { reply.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [] } })); },
+  };
+  let answer = answers.status!;
+  const server = createServer((request, reply) => answer(request, reply));
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const dir = await mkdtemp(join(tmpdir(), 'device-read-hub-')), hub = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+  const ask = async (name: string, at = hub): Promise<string> => {
+    const got = await capture(() => main(['--hub', at, '--booking', BOOKING, '--device', 'dev0', '--line', 'show widget name', '--inventory', 'doc:doc:bed-topology', '--out', join(dir, `${name}.txt`), '--wait', '1'], async () => 'synthetic-token-1234', hubTools));
+    assert.equal(got.code, 0, got.errors);
+    const { read, english } = JSON.parse(got.out) as { read: boolean; english: string };
+    assert.equal(read, false); assertEnglish(english, name);
+    return english.replace('"show widget name" was not read on device dev0: ', '');
+  };
+  for (const [name, reason] of [['status', /^the Hub answered with the HTTP status 503$/], ['late', /^the Hub did not answer within 1 seconds$/], ['text', /^the answer of the Hub is no JSON$/], ['error', /^the Hub refused the call: "合成原因"$/], ['empty', /^the answer of the Hub has no text$/]] as const) {
+    answer = answers[name]!;
+    assert.match(await ask(name), reason);
+  }
+  assert.match(await ask('nobody', 'http://127.0.0.1:1/mcp'), /^the Hub could not be reached \(.+\)$/);
 });
 
 test('a booking that is no run number, a line with a control character, or a read without the booking\'s inventory is refused before any call', async () => {

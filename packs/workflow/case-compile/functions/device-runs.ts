@@ -1,0 +1,138 @@
+// The runs of one compile as its work folder holds them: every case, every round, each step in its order with the command that was sent and what was answered.
+import { readdir, readFile } from 'node:fs/promises';
+import { dirname, join, relative, resolve } from 'node:path';
+import { commandPath, policyOf, type BriefKnowledge } from './authoring-brief.ts';
+import { SCOPES } from './compile-schedule.ts';
+import { hostShellOf } from './profile.ts';
+import { extractCaseDeviceEvidence, parsePriorPlanSnapshot } from './rework-history.ts';
+import { PLANS_PREFIX, roundDirectories, roundReturns } from './round-position.ts';
+import { isRecord } from './text.ts';
+
+export interface RunStep {
+  /** The call and the command as they were sent. */
+  call: string; command: string;
+  /** The answer word for word, empty where none came back. */
+  reply: string;
+  /** The place of the command in the locked tree, where it goes to a device and only reads. */
+  reads?: string;
+  /** It was sent to a test host. */
+  host?: true;
+  /** The file of the session the answer was read in, where it is not the log of the run. */
+  file?: string;
+}
+/** One run of one case. `round` counts the rounds of the compile that reached a device, from 1; `returns` is the directory of its device returns and `plan` the file of the plan that ran. */
+export interface CaseRun { case: string; round: number; verdict: string; returns: string; plan: string; log: string; steps: readonly RunStep[] }
+/** One answer of a device to a command that only reads: the command as it was sent, the answer line by line, and the file it stands in. */
+export interface PastOutput { case: string; round: number; verdict: string; command: string; lines: string[]; log: string }
+
+/**
+ * What the devices answered to the command at this place of the tree, in every run, newest first. A runner that logs its commands prints an answer only where a check read it. Its other
+ * answers are known from the runs whose sessions came back, which are those that did not pass.
+ */
+export const pastOutputs = (runs: readonly CaseRun[], place: string): PastOutput[] => runs.flatMap((run) => run.steps.flatMap((step) =>
+  (step.reads !== place || step.reply === '' ? [] : [{ case: run.case, round: run.round, verdict: run.verdict, command: step.command, lines: step.reply.split('\n'), log: step.file ?? run.log }])));
+
+/** Whether a run sent this command and every answer to it was empty. Where the command is not among the steps nothing is known of it. */
+export const printedNothing = (steps: readonly RunStep[] | null | undefined, command: string): boolean => {
+  const answers = steps?.filter((step) => step.command.trim() === command.trim()) ?? [];
+  return answers.length > 0 && answers.every((step) => step.reply.trim() === '');
+};
+
+/** Whether a run looked names up and no answer it printed came from a server that had one: a check that finds "Got answer:" passes on a failure too. */
+export const lookupsFailed = (steps: readonly RunStep[] | null | undefined): boolean => {
+  const answers = steps?.filter((step) => /\bdig\s/.test(step.command) && step.reply.trim() !== '') ?? [];
+  return answers.length > 0 && !answers.some((step) => /status: (?!SERVFAIL|REFUSED)[A-Z]+/.test(step.reply));
+};
+
+const STAMP = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ?/, SENT = /^(\S+)(?: - sends command in (\w+)|\s+executes command)\s*:\s*(.*)$/, SEARCHED = /^#{2,}\s*(?:Success|Fail) Num .*\bin\s*:\s*$/, PROMPT_ALONE = /^\S{1,40}[#>$]\s*$/;
+/**
+ * The steps of a runner log that names its commands, in the order they were sent. The log prints an answer under each check that searched it, whole every time, and says nothing of an
+ * answer no check read. A managed runner logs no command: null, and the sessions are read instead.
+ */
+export function stepsOfLog(text: string): RunStep[] | null {
+  const steps: RunStep[] = [];
+  let answers: string[][] = [], into: string[] | null = null;
+  const close = (): void => { if (steps.length && answers.length) steps.at(-1)!.reply = (answers.find((one) => one.length) ?? []).join('\n'); answers = []; into = null; };
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(STAMP, '').trimEnd(), sent = SENT.exec(line);
+    if (sent) { close(); steps.push({ call: sent[2] === undefined ? `host ${sent[1]!}` : `${sent[1]!} in ${sent[2]}`, command: sent[3]!, reply: '', ...(sent[2] === undefined ? { host: true as const } : {}) }); continue; }
+    if (line.startsWith('##')) {
+      // The list of all checks closes the log.
+      if (/check point num|end case/.test(line)) break;
+      if (SEARCHED.test(line) && steps.length) answers.push(into = []); else into = null;
+      continue;
+    }
+    if (into !== null && line.trim() !== '' && line.trim() !== steps.at(-1)!.command.trim() && !PROMPT_ALONE.test(line.trim())) into.push(line);
+  }
+  close();
+  return steps.length ? steps : null;
+}
+
+const json = async (path: string): Promise<unknown> => { try { return JSON.parse(await readFile(path, 'utf8')); } catch { return null; } };
+const names = (path: string): Promise<string[]> => readdir(path).catch(() => []);
+const buildOf = async (round: string): Promise<unknown> => { const opened = await json(join(round, 'open-compile.json')); return isRecord(opened) ? opened.build : undefined; };
+
+/** The plan of an item that a round merged: the last collection of its plans that holds one. The file has the number of the item in that round. */
+async function planIn(round: string, item: string, index: string): Promise<{ file: string; plan: Record<string, unknown> } | null> {
+  const number = (name: string) => Number(name.slice(PLANS_PREFIX.length));
+  for (const dir of (await names(round)).filter((name) => name.startsWith(PLANS_PREFIX) && number(name) > 0).sort((a, b) => number(b) - number(a))) {
+    for (const name of new Set([index + '.json', ...(await names(join(round, dir))).filter((one) => one.endsWith('.json'))])) {
+      const file = join(round, dir, name), plan = await json(file);
+      if (isRecord(plan) && plan.item === item) return { file, plan };
+    }
+  }
+  return null;
+}
+
+/**
+ * Every run of every case of the compile in the work folder `root` that reached a device with the build of the plan run `run`, newest first. `plan` is empty for the cases that are not in
+ * `own` where it was not needed. `others: false` reads the runs of those alone.
+ */
+export async function compileRuns(params: { root: string; run: string; knowledge: BriefKnowledge | null; own?: ReadonlySet<string>; others?: false }): Promise<{ runs: CaseRun[]; placeOf: (command: string) => string | null }> {
+  const { root, knowledge } = params, run = resolve(root, params.run), build = await buildOf(dirname(run)), frozen = await json(join(run, 'run.json')), policy = policyOf(isRecord(frozen) ? frozen.command_policy : undefined);
+  const profile = await json(join(run, 'sources', 'profile.json')), onHost = isRecord(profile) && Array.isArray(profile.allowed) ? hostShellOf({ allowed: profile.allowed.filter(isRecord) as never }) : () => false;
+  const places = new Map<string, string | null>(), under = (path: string, prefix: string): boolean => path === prefix || path.startsWith(prefix + '/');
+  const placeOf = (command: string): string | null => {
+    if (!places.has(command)) { const path = knowledge === null || policy === null ? null : commandPath(knowledge, command); places.set(command, path !== null && policy!.read_only.some((prefix) => under(path, prefix)) ? path : null); }
+    return places.get(command)!;
+  };
+  const runs: CaseRun[] = [], states = ['pipeline.json', ...(await names(join(root, SCOPES))).map((name) => join(SCOPES, name, 'pipeline.json'))];
+  for (const file of states) {
+    const state = await json(join(root, file));
+    if (!isRecord(state) || !Array.isArray(state.cases) || typeof state.plan_dir !== 'string') continue;
+    const planOf = new Map(state.cases.filter(isRecord).map((c) => [String(c.autoid), isRecord(c.plan) ? { item: String(c.plan.item), index: String(c.plan.index) } : null]));
+    let n = 0;
+    for (const round of roundDirectories(state as unknown as Parameters<typeof roundDirectories>[0])) {
+      const returned = await roundReturns(join(root, round)).catch(() => []);
+      if (returned.length) n++;
+      if (await buildOf(join(root, round)) !== build) continue;
+      for (const batch of returned) {
+        const job = (batch.index.jobs as unknown[]).filter(isRecord).findLast((one) => Array.isArray(one.rows))!;
+        for (const row of (job.rows as unknown[]).filter(isRecord)) {
+          const autoid = String(row.item);
+          if (params.others === false && !params.own?.has(autoid)) continue;
+          const known = planOf.get(autoid), sessions = Object.entries(isRecord(row.sessions) ? row.sessions : {});
+          const read = (name: unknown): Promise<string | null> => (typeof name === 'string' && name !== '' && !name.split('/').includes('..') ? readFile(join(batch.dir, name), 'utf8').catch(() => null) : Promise.resolve(null));
+          const log = await read(row.log), logged = stepsOfLog(log ?? ''), ran = known && (params.own?.has(autoid) || sessions.length) ? await planIn(join(root, round), known.item, known.index) : null;
+          // The sessions hold every answer, the log only those a check read.
+          const steps = sessions.length && ran ? await stepsOfSessions({ index: batch.index, row, log, sessions, dir: relative(root, batch.dir), plan: ran.plan, planRun: typeof job.plan_run === 'string' ? job.plan_run : '', read, onHost }).catch(() => null) ?? logged : logged;
+          if (steps?.length) runs.push({ case: autoid, round: n, verdict: String(row.verdict ?? ''), returns: relative(root, batch.dir), plan: ran ? relative(root, ran.file) : '', log: typeof row.log === 'string' ? join(relative(root, batch.dir), row.log) : '', steps: steps.map((step) => { const place = step.host ? null : placeOf(step.command); return place === null ? step : { ...step, reads: place }; }) });
+        }
+      }
+    }
+  }
+  return { runs: runs.reverse(), placeOf };
+}
+
+async function stepsOfSessions(run: { index: unknown; row: Record<string, unknown>; log: string | null; sessions: ReadonlyArray<[string, unknown]>; dir: string; plan: Record<string, unknown>; planRun: string; read(name: unknown): Promise<string | null>; onHost(object: string, method: string): boolean }): Promise<RunStep[] | null> {
+  const sessionTexts = new Map<string, { path: string; text: string }>();
+  for (const [name, file] of run.sessions) { const text = await run.read(file); if (text !== null) sessionTexts.set(name, { path: join(run.dir, String(file)), text }); }
+  const snapshot = { ...parsePriorPlanSnapshot(run.plan, new Set(), 'the plan that ran'), planRun: run.planRun }, calls = snapshot.isBlocks ? snapshot.blocks : snapshot.steps;
+  const evidence = extractCaseDeviceEvidence({ round: 1, returnsIndex: run.index, caseIds: new Set([String(run.row.item)]), sessionTexts, logText: run.log, priorPlan: snapshot });
+  const steps = (evidence?.stepExcerpts ?? []).map((step): RunStep => {
+    const call = step.label ? calls.find((one, i) => step.label === ('index' in one ? `Step ${one.index}` : `Block ${i + 1} ${one.id}`)) : undefined, file = step.sessionName === undefined ? undefined : sessionTexts.get(step.sessionName)?.path;
+    // The echo of the command is the first line of an excerpt, and what the program says of it stands in brackets on a line of its own.
+    return { call: step.call ?? '', command: step.commandText, reply: (step.excerpt ?? '').split('\n').slice(1).filter((line) => !/^\.\.\. \(/.test(line)).join('\n'), ...(call && run.onHost(call.object ?? '', call.method ?? '') ? { host: true as const } : {}), ...(file === undefined ? {} : { file }) };
+  });
+  return steps.length ? steps : null;
+}

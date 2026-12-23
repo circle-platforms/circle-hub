@@ -18,17 +18,26 @@ export function actorFromPlan(value: unknown): value is { from_plan: true } {
   return isRecord(value) && Object.keys(value).length === 1 && value.from_plan === true;
 }
 
-export function citesContext(path: unknown, claim: PathClaim): boolean {
+/** What of a claim does not stand on the path of the test case, for the model that made the claim; null where all of it does. */
+export function claimFault(path: unknown, claim: PathClaim): string | null {
   const { segment, identity, depth, quote, identity_depth, identity_quote } = claim;
-  if (!Array.isArray(path) || (segment !== null && !unnamedSegment(segment) && !contextName(segment)) ||
-      !Number.isSafeInteger(depth) || depth < 0 || typeof quote !== 'string' || path[depth] !== quote ||
-      !quote || (typeof segment === 'string' && !quote.includes(segment))) return false;
-  if (identity === undefined || actorFromPlan(identity)) return identity_depth === undefined && identity_quote === undefined;
-  if (!contextName(identity)) return false;
-  if (identity_depth === undefined && identity_quote === undefined) return quote.includes(identity);
-  return typeof identity_depth === 'number' && Number.isSafeInteger(identity_depth) && identity_depth >= 0 &&
-    typeof identity_quote === 'string' && path[identity_depth] === identity_quote && identity_quote.includes(identity);
+  if (!Array.isArray(path) || !path.length) return 'the test case has no path that could be quoted';
+  const show = (value: unknown): string => JSON.stringify(value) ?? 'missing';
+  const misquotes = (field: string, text: unknown, level: string, at: unknown): string | null => {
+    const known = typeof at === 'number' && Number.isSafeInteger(at) && at >= 0 && at < path.length;
+    return known && typeof text === 'string' && text !== '' && path[at] === text ? null
+      : `${field} ${show(text)} is not the text of the path at ${level} ${show(at)}, ${known ? `which is ${show(path[at])}` : `and the path has the levels 0 to ${path.length - 1}`}`;
+  };
+  if (segment !== null && !unnamedSegment(segment) && !contextName(segment)) return `segment is ${show(segment)}; allowed: a name in one line without blanks at its ends, null or {"named":false}`;
+  const scope = misquotes('quote', quote, 'depth', depth);
+  if (scope !== null) return scope;
+  if (typeof segment === 'string' && !quote.includes(segment)) return `segment ${show(segment)} does not stand in quote ${show(quote)}`;
+  if (identity === undefined || actorFromPlan(identity)) return identity_depth === undefined && identity_quote === undefined ? null : `identity_depth or identity_quote is given, and identity is ${show(identity)}: there is no name that they could quote`;
+  if (!contextName(identity)) return `identity is ${show(identity)}; allowed: a name in one line without blanks at its ends, or {"from_plan":true}`;
+  if (identity_depth === undefined && identity_quote === undefined) return quote.includes(identity) ? null : `identity ${show(identity)} does not stand in quote ${show(quote)}, and no other place is quoted for it`;
+  return misquotes('identity_quote', identity_quote, 'identity_depth', identity_depth) ?? (identity_quote!.includes(identity) ? null : `identity ${show(identity)} does not stand in identity_quote ${show(identity_quote)}`);
 }
+export const citesContext = (path: unknown, claim: PathClaim): boolean => claimFault(path, claim) === null;
 export interface ExecutionPart extends ExecutionContext { atom_id: string }
 export type ExecutionScope = ExecutionContext | ExecutionPart[];
 export interface AuthoredContext { execution_context?: ExecutionScope | null }

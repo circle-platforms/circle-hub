@@ -105,6 +105,9 @@ export const GUARDED_MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'tests/story/step-12-compile.test.ts': 1114,
   'tests/story/step-12-flow-analysis-width.test.ts': 540,
   'tests/story/step-12-flow-large.test.ts': 234,
+  // Not measured on the runner yet: these two took nine tenths of the processor time of the republished pack (109 s there) on macOS.
+  'tests/story/step-12-flow-new-commands.test.ts': 97,
+  'tests/story/step-12-flow-on-devices.test.ts': 100,
   'tests/story/step-12-flow-no-retry.test.ts': 88,
   'tests/story/step-12-flow-passed-stay.test.ts': 803,
   'tests/story/step-12-flow-redispatch.test.ts': 1619,
@@ -112,7 +115,7 @@ export const GUARDED_MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'tests/story/step-12-flow-reopen-lease.test.ts': 132,
   'tests/story/step-12-flow-republish-delivered.test.ts': 614,
   'tests/story/step-12-flow-republish.test.ts': 109,
-  'tests/story/step-12-flow-resume.test.ts': 72,
+  'tests/story/step-12-flow-resume.test.ts': 220,
   'tests/story/step-12-flow-revision.test.ts': 90,
   'tests/story/step-12-flow-rework.test.ts': 282,
   'tests/story/step-12-flow-roots.test.ts': 279,

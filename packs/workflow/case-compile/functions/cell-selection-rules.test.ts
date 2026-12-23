@@ -163,7 +163,8 @@ test('a legal table of every format, header, width and row selector passes every
  }
 });
 
-const UNMET='这条预期结果在 obligations 里写 unmet 并在 missing 写明缺这项取格能力，不自造写法',CELL='要原样写入 G 单元格，不能含换行、控制字符和 Excel 转义写法 _xHHHH_；下一步：';
+// The Hub and the self-check take no plan with an unmet expected result: a cell that cannot be taken leads to a check that needs none, or to the end of the case.
+const NO_CELL='没有写法能取到这一格：断言（found）的文字可以跨几列，里面的一串空白能对上任意长的一串空白；用例离不开这一格时，整条用例写成 handling 为 skipped，并在 reason 里写明原因',CELL='要原样写入 G 单元格，不能含换行、控制字符和 Excel 转义写法 _xHHHH_；下一步：';
 const UNREAD='含执行器读不回原样的引号或反斜杠：两种引号都有时没有一种能把整个值括起来，末尾的反斜杠会吞掉后面的逗号；下一步：';
 test('each value of a cell selection that cannot be sent is refused in the words of both readers',()=>{
  const where:CellSelectionPosition={where:0},separator:CellSelectionPosition={keyword:'separator'};
@@ -173,13 +174,13 @@ test('each value of a cell selection that cannot be sent is refused in the words
   [where,'where 1=\u0001',`看到条件常量 "\\u0001"：含控制字符；常量${CELL}去掉这些字符`],
   [where,'where 1=_x0041_',`看到条件常量 "_x0041_"：含 Excel 转义写法 _xHHHH_；常量${CELL}去掉这些字符`],
   [where,'where 1=\ud800',`看到条件常量 "\\ud800"：含不成对的代理字符；常量${CELL}去掉这些字符`],
-  [where,'where 1=name ',`看到条件常量 "name "：末尾带空白；运行器读 G 里的位置参数时会去掉首尾空白，实际比较的是 "name"，不是你写的整格文字；下一步：改用不依赖末尾空白的列做条件；没有这样的列时，${UNMET}`],
-  [where,'where 1=a"b\'c',`看到条件常量 "a\\"b'c"：${UNREAD}改用不含这些字符的列做条件；没有这样的列时，${UNMET}`],
+  [where,'where 1=name ',`看到条件常量 "name "：末尾带空白；运行器读 G 里的位置参数时会去掉首尾空白，实际比较的是 "name"，不是你写的整格文字；下一步：改用不依赖末尾空白的列做条件；没有这样的列时，${NO_CELL}`],
+  [where,'where 1=a"b\'c',`看到条件常量 "a\\"b'c"：${UNREAD}改用不含这些字符的列做条件；没有这样的列时，${NO_CELL}`],
   [separator,5,'看到分隔符 5；取格分隔符必须是文字'],
   [separator,'a\nb',`看到分隔符 "a\\nb"：含换行；分隔符${CELL}改用设备输出里实际出现、不含这些字符的分隔符`],
-  [separator,'  ',`看到分隔符 "  "（全是空白，2 个字符）：首尾带空白；运行器读 G 里的关键字值时会去掉首尾空白，传给取格方法的会是 ""，不是你写的分隔符；下一步：改用设备输出里实际出现、首尾不带空白的分隔符；输出只靠空白分列时当前取格方法表达不了，${UNMET}`],
+  [separator,'  ',`看到分隔符 "  "（全是空白，2 个字符）：首尾带空白；运行器读 G 里的关键字值时会去掉首尾空白，传给取格方法的会是 ""，不是你写的分隔符；下一步：改用设备输出里实际出现、首尾不带空白的分隔符；输出只靠空白分列时，${NO_CELL}`],
   [separator,'12','看到分隔符 "12"：全是数字；运行器会把全数字的关键字值读成整数，取格分隔符必须是文字；下一步：改用含非数字字符的分隔符，或按设备输出的真实写法换一种取格方式'],
-  [separator,'"+\'',`看到分隔符 "\\"+'"：${UNREAD}改用设备输出里实际出现、不含这些字符的分隔符；输出只靠这些字符分列时当前取格方法表达不了，${UNMET}`],
+  [separator,'"+\'',`看到分隔符 "\\"+'"：${UNREAD}改用设备输出里实际出现、不含这些字符的分隔符；输出只靠这些字符分列时，${NO_CELL}`],
   [{keyword:'format'},'csv','看到表格形状 "csv"；只能是 delimited 或 key_value'],
   [{keyword:'columns'},0,'看到 columns=0；列数必须是不小于 1 的整数'],
   [{keyword:'column'},0,'看到 column=0；取值列号必须是不小于 1 的整数'],
@@ -188,7 +189,7 @@ test('each value of a cell selection that cannot be sent is refused in the words
  ];
  saidToBoth(cases.map(([position,value])=>cellSelectionValueProblem(position,value)!),cases.map(row=>row[2]));
  assert.equal(cellSelectionValueProblem({keyword:'columns'},0)!.english,'columns is 0; the number of columns has to be an integer, 1 or more');
- assert.match(cellSelectionValueProblem(separator,'  ')!.english,/^the separator is " {2}" \(blanks only, 2 of them\): .* gets "", not the separator you wrote\. Next: /);
+ assert.match(cellSelectionValueProblem(separator,'  ')!.english,/^the separator is " {2}" \(blanks only, 2 of them\): .* gets "", not the separator you wrote\. Next: .*; where only blanks divide the columns, no notation takes the cell: the literal of a found check may run over several columns, .*"handling": "skipped" and the `reason`$/);
 });
 
 test('each table that cannot be is refused in the words of both readers, and the English one has the next step in it',()=>{
