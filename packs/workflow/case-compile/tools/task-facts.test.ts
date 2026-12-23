@@ -79,7 +79,7 @@ test('an analyst, who hands a conclusion back and has no tool to write with, is 
   const text = await analysis();
   assert.doesNotMatch(text, /output file path|file written so far|assigned output path/);
   assert.match(text, /^- Model turn cap: 60 turns\.$/m);
-  assert.match(await task('write'), /- Output file path: cases\/00\/plan\/00\.json/);
+  assert.match(await task('write'), /(?:Output file path: |Write the plan to )cases\/00\/plan\/00\.json/, 'a role that writes a file is told which');
   const written = await writeTaskBrief({ role: 'attribution', caseRef: CASE, briefPath: 'plan-run/briefs/00.md', outPath: 'analysis/00.json', taskFilePath: 'tasks/00.md', runDir: 'plan-run', itemPath: 'plan-run/items/00.json', cwd: work, packRoot });
   assert.match(written.brief, /## Material of this failure\nNot attached: /);
   assert.match(written.dispatchPrompt, /hand back the structured conclusion\. Write no file\.$/);
