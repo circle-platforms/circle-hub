@@ -320,7 +320,7 @@ export async function makeWorld(options: Options = {}) {
       const autoid = autoidOf(Number(label.split(' ')[1])), attempt = tally('analysis ' + autoid + ' run ' + deviceRuns.n);
       started.push(label); assert.ok(opts.schema, 'the answer of the failure analysis comes through a schema');
       const conclusion = options.attributor?.({ prompt, autoid, run: deviceRuns.n, attempt, schema: opts.schema, maxDurationMs: opts.maxDurationMs });
-      return conclusion === undefined ? { judged: '无结论：设备不认这条命令（模型的判断，未经确认）', cause: '设备回答未知命令，命令写法与设备不符', remedy: '改用手册里的写法后再上机', evidence: LOG_LINE } : conclusion;
+      return conclusion === undefined ? { judged: '无结论：设备不认这条命令（模型的判断，未经确认）', cause: '设备回答未知命令，命令写法与设备不符', remedy: '改用手册里的写法后再上机', evidence: LOG_LINE, attribution: 'producer_error' } : conclusion;
     }
     const [kind, k] = label.split(' ') as [string, string];
     assert.equal(opts.agentType, kind === '重组' ? 'case-compile:compile-recomposer' : kind === '编写' ? 'case-compile:compile-writer' : 'case-fidelity:fidelity-auditor');

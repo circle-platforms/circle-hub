@@ -72,10 +72,12 @@ test('a round in which everything that ran has passed is not the last one while 
   returns('returns-1', [{ item: autoid(0), verdict: 'pass' }]);
   const found = (await ask()).state!;
   assert.deepEqual([found.returns.done, found.returns.rows, found.returns.all_passed, found.counts, found.excluded.map((row) => row.autoid)], ['returns-1', [], false, { cases: 3, in_play: 1, ready: 1, in_run: 1, stopped: 0, excluded: 1, next_round: 1, unfinished: 0 }, [autoid(2)]]);
-  // A round the audit ended is one of the case's: its first run on the device, which failed, is not followed by two others.
-  world({ cases: [c(0, { audit_rounds: 1 })] });
-  returns('returns-1', [{ item: autoid(0), verdict: 'fail' }]);
-  assert.deepEqual((await ask()).state!.returns.rows.map((row) => row.round_limit), [MAX_ROUNDS - 1]);
+  // A round the audit ended is one of the case's, and so is one in which no writer left a new plan: its first run on the device, which failed, is not followed by two others.
+  for (const rounds of [{ audit_rounds: 1 }, { unwritten_rounds: 1 }]) {
+    world({ cases: [c(0, rounds)] });
+    returns('returns-1', [{ item: autoid(0), verdict: 'fail' }]);
+    assert.deepEqual((await ask()).state!.returns.rows.map((row) => row.round_limit), [MAX_ROUNDS - 1], JSON.stringify(rounds));
+  }
 });
 
 // Decision 252: the Hub cuts the batches before the exclusions, so a plan run opened again with exclusions can hold the third batch
