@@ -1058,7 +1058,7 @@ test('commands that differ only in a path the gateway hides get their replies by
 
 // The step and its refusal were looked for as two commands in the one line of the session, and neither was told.
 test('a refused command that the gateway returned with a part hidden is the one of its step', () => {
-  const steps = ['fetch "file:///var/crash/b.txt"', 'fetch "scp://u@192.0.2.9:22/home/test-data/a.tgz -v"'].map((line) => call('dut0', 'exec', [line])), shown = ['fetch "file://<internal-path>"', 'fetch "scp://u@192.0.2.9:22****-data/a.tgz -v"'];
+  const steps = ['fetch "file:///tmp/crash/b.txt"', 'fetch "scp://u@192.0.2.9:22/tmp/test-data/a.tgz -v"'].map((line) => call('dut0', 'exec', [line])), shown = ['fetch "file://<internal-path>"', 'fetch "scp://u@192.0.2.9:22****-data/a.tgz -v"'];
   const md = historyOf([ranRound(1, { steps }, { 'dut0.txt': session('dut0', [shown[0]!, 'REFUSED ONE'], [shown[1]!, 'REFUSED TWO']) }, '', shown.map((command, n) => ({ session: 'dut0.txt', command, reply: [['REFUSED ONE', 'REFUSED TWO'][n]] })))]);
   assert.ok(!md.includes(AMBIGUOUS_STEP_MSG) && !/not found in retained/.test(md), md);
   for (const [n, line] of steps.entries()) assert.ok(md.slice(md.indexOf(`\`${line.args[0]}\``)).split('```')[1]?.includes(['REFUSED ONE', 'REFUSED TWO'][n]!), md);
