@@ -18,8 +18,8 @@
     },
     {
       "path": "functions/cmd-lookup.ts",
-      "sha256": "7d2d0921ecaf263e93f26067c323f181001a8312b6248c7633af5df8a811ae3b",
-      "size": 57824
+      "sha256": "1369ef380a79074b8c986c7524359958dfb299b81cbeb18f81f4c1590c18e5c7",
+      "size": 58897
     },
     {
       "path": "functions/generated/vocabulary.ts",

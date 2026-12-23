@@ -65,6 +65,7 @@ function indexOf(tree: LockedTree): Index {
   if (known !== undefined) return known;
   const definitions: CommandDefinition[] = [];
   const index: Index = { heads: [], definitions, grammar: compileGrammar([]), manual: new Map(), placed: [], signatures: new Map(), drift: new Map(), written: new Map(), rows: new Map() };
+  const drifted: Array<[string, Located]> = [];
   let order = 0, nodeOrder = 0;
   for (const node of tree.nodes.values()) {
     nodeOrder++;
@@ -85,7 +86,7 @@ function indexOf(tree: LockedTree): Index {
       if (data.form === 'signature_drift') {
         into(index.signatures, at.source).push(at.from);
         const missing = isRecord(data.drift) && Array.isArray(data.drift.missing) ? data.drift.missing : [];
-        for (const words of missing) if (typeof words === 'string') into(index.drift, words).push(located);
+        for (const words of missing) if (typeof words === 'string') drifted.push([words, located]);
         continue;
       }
       into(index.manual, at.source).push(located);
@@ -96,6 +97,15 @@ function indexOf(tree: LockedTree): Index {
       const parameter = isRecord(data.parameter) ? data.parameter : null;
       if (parameter !== null && Array.isArray(parameter.commands)) for (const cmd of parameter.commands) if (typeof cmd === 'string') into(index.rows, cmd).push(located);
     }
+  }
+  // "**widget section** *{on|off}*": the manual writes the last word of a command as a choice, where the command tree has a command for each word. Taken for a command that
+  // is not in the tree, such signatures left 16 commands of one manual without the text it has on them (2026-12-23).
+  const inTree = new Set(index.heads.map((head) => head.words.join(' ')));
+  for (const [words, located] of drifted) {
+    const named = (/^\*\*[^*\n]+\*\*\s*\*\{([^{}\n]+)\}/.exec(String(located.entry.statement))?.[1] ?? '').split('|').map((word) => `${words} ${word.trim()}`).filter((head) => inTree.has(head));
+    if (!named.length) { into(index.drift, words).push(located); continue; }
+    into(index.manual, located.at.source).push(located); index.placed.push(located);
+    for (const head of named) into(index.written, head).push(located);
   }
   const byLine = (a: Located, b: Located): number => a.at.from - b.at.from || a.at.to - b.at.to || a.order - b.order;
   for (const rows of index.manual.values()) rows.sort(byLine);
@@ -433,7 +443,7 @@ function lookupParamData(source: LookupSource, query: string): LookupStructuredR
   out.push(...policyLines(source, { node: found.node, def, words: headWords }, refs.add));
   const used = new Set<string>();
   const anchors = [...signatures.flatMap((r) => (r.at === null ? [] : [{ entry: r.entry, at: r.at }])), ...(index.written.get(head) ?? []).map((l) => ({ entry: l.entry, at: l.at }))].sort((a, b) => (a.at.source < b.at.source ? -1 : a.at.source > b.at.source ? 1 : a.at.from - b.at.from)).filter((a, at, all) => at === 0 || a.at.source !== all[at - 1]!.at.source || a.at.from !== all[at - 1]!.at.from);
-  if (signatures.length === 0 && anchors.length === 0) out.push('# Manual: no manual signature entry in locked tree.');
+  if (signatures.length === 0 && anchors.length === 0) out.push('# Manual: no entry of the manual is linked to this command. The text of the manual was not searched.');
   else if (anchors.length === 0) out.push('# Manual: signature entry has no source line numbers.');
   for (const anchor of anchors) {
     const next = (index.signatures.get(anchor.at.source) ?? []).find((line) => line > anchor.at.from);
@@ -722,12 +732,12 @@ export function buildDualTrackAnswer(input: {
   const searched = (input.searchedSources ?? input.searchedScope.sources).join(', ') || 'the locked knowledge tree and manual';
   if (input.evidenceStatus === 'not_in_manual') {
     const label = input.versionLabel?.trim(), root = input.searchedScope.tree_root.slice(0, 12), ver = label || `当前锁定版本（${root}）`;
-    const disclosure_rule = `${ver} 的现有手册和命令树里没有写这个问题（已检索：${scopeDesc}）。不能凭经验猜测或编造未在命令树与手册中出现的命令或参数。`;
+    const disclosure_rule = `${ver} 的命令树里没有这条命令，手册里也没有和它对应的条目（已检索：${scopeDesc}）；手册正文没有全文检索。不能凭经验猜测或编造未在命令树与手册中出现的命令或参数。`;
     return {
       member_text: `${disclosure_rule}\n\n${clean}`.trim(),
       provenance_refs,
       disclosure_rule,
-      disclosure: `the manual and the command tree of ${label || `the locked version (${root})`} do not have this (searched: ${searched}). Do not guess or make up a command or a parameter that stands in neither.`,
+      disclosure: `the command tree of ${label || `the locked version (${root})`} has no command of these words, and no entry of the manual is linked to them (searched: ${searched}). The text of the manual was not searched. Do not guess or make up a command or a parameter that stands in neither.`,
     };
   }
   if (input.evidenceStatus === 'partial_search') {
