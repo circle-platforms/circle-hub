@@ -1254,7 +1254,7 @@ async function pendingBriefs(audits: string): Promise<string[]> {
   return names.filter((n) => n.endsWith('.brief.json') && !names.includes(n.replace(/\.brief\.json$/, '.verdict.json'))).sort();
 }
 
-/** The case is due a blind audit. It waits for a place (decision 264): fill hands the audit out when no case waits for a recomposition or for a writer. */
+/** The case is due a blind audit. It waits for a place, and fill gives it the first one. */
 function auditDue(c: CaseState): null { c.stage = 'auditing'; c.audit_waits = true; delete c.pending; return null; }
 const auditWaits = (c: CaseState) => c.stage === 'auditing' && c.audit_waits === true;
 
@@ -1372,12 +1372,18 @@ async function finishWaiting(state: PipelineState, g: Gates, actions: Action[]):
   }
 }
 
-// The places are given stage by stage (decision 264): while a case waits for its recomposition a free place goes to it, then to a case that waits for a
-// writer, then to one whose blind audit is due. Until then a place a recomposition left went to that case's own writer, so the cases went through in groups of the width.
+// The places are given stage by stage (decisions 264 and 396): a free place goes to a due blind audit, then to a case that waits for its recomposition, then to one that waits for a writer.
 async function fill(state: PipelineState, g: Pick<Gates, 'run'> & Partial<Gates>, actions: Action[], failed?: (c: CaseState, error: unknown) => void): Promise<void> {
   if (state.host_reads && g.start && g.hub && g.token) await hostReadReference(state, g).catch(() => undefined);
   await goOnFromRecord(state, g, actions);
   const running = () => state.cases.filter(atWork).length;
+  // An audit takes about a minute and a writer about twenty. As the last in the queue a finished plan waited 74 minutes on average in a real compile, and one that was sent back was written again that much later.
+  for (const c of state.cases) {
+    if (running() >= state.width) break;
+    if (!auditWaits(c)) continue;
+    try { actions.push(await dispatchAudit(c, g)); }
+    catch (error) { stop(c, `场景保真审计没有做完：${error instanceof Error ? error.message : String(error)}`, 'audit_unfinished'); }
+  }
   for (const c of state.cases) {
     if (running() >= state.width) break;
     if (c.stage !== 'queued') continue;
@@ -1392,12 +1398,6 @@ async function fill(state: PipelineState, g: Pick<Gates, 'run'> & Partial<Gates>
     // and without saving the state, so every launch after it stopped at the same place (a real compile, 2026-12-14).
     try { action = await toWriter(state, c, g); } catch (error) { (failed ?? taskNotMade)(c, error); }
     if (action) actions.push(action);
-  }
-  for (const c of state.cases) {
-    if (running() >= state.width) break;
-    if (!auditWaits(c)) continue;
-    try { actions.push(await dispatchAudit(c, g)); }
-    catch (error) { stop(c, `场景保真审计没有做完：${error instanceof Error ? error.message : String(error)}`, 'audit_unfinished'); }
   }
 }
 
