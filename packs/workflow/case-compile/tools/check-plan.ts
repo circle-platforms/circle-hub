@@ -1,7 +1,7 @@
 import { hostTimeProblems, leftRunning } from '../functions/host-time.ts';
 import {frozenRunProblem,planBoundary,type HubCheckCoverage} from '../functions/plan-boundary.ts';
 import { callStrings, lengthAdvice, planAdvice } from '../functions/plan-advice.ts';
-import { emptyAbsences, lookupsThatMayFail, ownTextAdvice } from '../functions/idle-checks.ts';
+import { emptyAbsences, escapedTexts, lookupsThatMayFail, ownTextAdvice } from '../functions/idle-checks.ts';
 import { deviceCommandLines } from '../functions/plan-commands.ts';
 import { readCommandPolicy } from '../functions/generated/skills/command-tools/command-check/command-policy.ts';
 import {lockedTree,type LockedTree} from '../functions/generated/skills/command-tools/command-check/catalog-selection.ts';
@@ -24,6 +24,7 @@ import { loadRunObjects } from '../functions/source-materials.ts';
 export { loadRunObjects };
 import { describeExpansions, expandValue } from '../functions/length-literals.ts';
 import { isItemHandling, ITEM_HANDLING, type ItemHandling } from '../functions/generated/vocabulary.ts';
+import { assertionTarget } from '../functions/block-runtime.ts';
 import { identifier } from '../functions/blocks.ts';
 import { readSlots, type PlanSlots } from '../functions/slots.ts';
 import { planDataOf } from '../functions/subject.ts';
@@ -375,6 +376,8 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     const at = (step: number): string => checked.slots.steps[step]!.origin ?? `/steps/${step}`, isShell = hostShellOf(cfg.profile!);
     for (const { step, message } of hostTimeProblems(checked.slots.steps, isShell)) problems.push({ code: 'host_command_open', verdict: 'fail', pointer: at(step), message });
     for (const { step, message } of leftRunning(checked.slots.steps, isShell)) problems.push({ code: 'host_command_left_running', verdict: 'fail', pointer: at(step), message });
+    const escapes = (expect: PlanSlots['expects'][number]): boolean => assertionTarget(cfg.contract!, cfg.profile!, expect)?.matching === 'escaped_literal';
+    for (const { expect, message } of escapedTexts(checked.slots.expects, checked.slots.steps, escapes)) problems.push({ code: 'text_already_escaped', verdict: 'fail', pointer: `/slots/plan/0/data${checked.slots.expects[expect]!.origin ?? `/expects/${expect}`}`, message });
   }
   const items = isRecord(run) && Array.isArray(run.items) ? run.items : [];
   let coverage: HubCheckCoverage[] | undefined, structureOk = checked.ok, authorityChecked = false, cleanupChecked = false;

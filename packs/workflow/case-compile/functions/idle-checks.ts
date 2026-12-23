@@ -1,5 +1,6 @@
 // Checks of a plan that pass whether or not what the author expects holds. Eleven of 115 delivered cases of one compile passed on such a check.
 import { configures, ownText, type SentCommand } from './generated/skills/case-fidelity/fidelity-audit/index.ts';
+import { escapedLiteral } from './blocks.ts';
 import type { PlanExpect, PlanStep } from './slots.ts';
 
 /**
@@ -30,6 +31,28 @@ export function emptyAbsences(expects: readonly PlanExpect[], steps: ReadonlyArr
   });
 }
 
+/** A run of blanks as the program writes it into the pattern of a search, and as the log of the runner shows it. */
+const BLANKS = /\[ (?:\t|\\t)\]\+/g;
+/** The text behind a pattern the program made, or null for a text that is no such pattern. */
+const unescaped = (pattern: string): string | null => {
+  const text = pattern.replace(BLANKS, ' ').replace(/\\([\\^$.*+?()[\]{}|])/g, '$1');
+  return text !== pattern && escapedLiteral(text) === pattern.replace(BLANKS, '[ \\t]+') ? text : null;
+};
+/**
+ * A text that holds the program's own sign for a run of blanks. The log of the runner shows every text as the pattern it searched for, and the program
+ * makes that pattern from the text: one that already is the pattern is escaped a second time and finds nothing. Four of the five plans of one compile
+ * were written after such a log and could not pass on any answer. A text that a command of the plan carries too can be printed as it stands.
+ */
+export function escapedTexts(expects: readonly PlanExpect[], steps: ReadonlyArray<Pick<PlanStep, 'args'>>, escapes: (expect: PlanExpect) => boolean): Array<{ expect: number; message: string }> {
+  const said = new Set<string>();
+  return expects.flatMap((expect, index) => {
+    if (expect.register || said.has(expect.text) || !expect.text.match(BLANKS) || !escapes(expect) || steps.some((step) => step.args.some((arg) => arg.includes(expect.text)))) return [];
+    said.add(expect.text);
+    const text = unescaped(expect.text);
+    return [{ expect: index, message: `The program escapes the signs of a text before the search, so ${expect.text} finds nothing. ${text === null ? 'A text is written as the output prints it and has no wildcards' : `Written as the output prints it, the text is ${text}`}` }];
+  });
+}
+
 /** What dig prints for a lookup that failed: the server answered, and its answer is an error. */
 const failedLookup = (command: string): string => `; <<>> DiG 9.18 <<>> ${command}
 ;; global options: +cmd
@@ -45,7 +68,7 @@ const failedLookup = (command: string): string => `; <<>> DiG 9.18 <<>> ${comman
 ;; Query time: 4 msec
 ;; SERVER:
 ;; MSG SIZE  rcvd: 44`;
-const finds = (literal: string, output: string): boolean => { if (output.includes(literal)) return true; try { return new RegExp(literal).test(output); } catch { return false; } };
+const finds = (text: string, output: string): boolean => new RegExp(escapedLiteral(unescaped(text) ?? text)).test(output);
 
 /**
  * A plan whose lookups are all checked by text that a failed answer carries as well. Three delivered cases, whose authors expect a recursive lookup to

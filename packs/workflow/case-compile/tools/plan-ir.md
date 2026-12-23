@@ -55,7 +55,7 @@ expects: array — Linear expectation list paired with steps; ignored when block
   id: string (non-empty)
   op: "not_found" | "equals" — Defaults to substring contains when omitted; not_found checks absence; equals checks exact whole-output equality
   after*: integer (1..) — 1-based position in steps, counting waits. The target must be the command that produced the output
-  text: string (non-empty) — Text to match in device output; defaults to the verbatim slice resolved from locator when omitted
+  text: string (non-empty) — Text to match in device output, same rule as blocks[].assertions[].literal; defaults to the verbatim slice resolved from locator when omitted
   locator*: Quote locator (see section below)
   basis: "model_judgment"
   rationale: string (non-empty)
@@ -89,7 +89,7 @@ blocks: array — Block-mode plan; when present, lowering uses blocks. Look up r
     id*: string (non-empty)
     output*: string (non-empty)
     op*: string (non-empty)
-    literal: string (non-empty) — Text to check in output; defaults to the verbatim slice resolved from locator when omitted
+    literal: string (non-empty) — Text to check in output, written as the output prints it. For found, not_found and found_times every sign stands for itself and a run of blanks matches any run of blanks. The log of a finished case shows the pattern made from it: status:[ \t]+NOERROR for the text status: NOERROR. Defaults to the verbatim slice resolved from locator when omitted
     count: integer (1..)
     expectation*: string (non-empty)
     locator*: Quote locator (see section below) — Quote locator for this assertion (lowers to quote)

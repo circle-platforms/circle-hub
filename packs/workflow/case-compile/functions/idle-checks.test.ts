@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { emptyAbsences, lookupsThatMayFail, ownTextAdvice } from './idle-checks.ts';
+import { escapedLiteral } from './blocks.ts';
+import { emptyAbsences, escapedTexts, lookupsThatMayFail, ownTextAdvice } from './idle-checks.ts';
 
 const expect = (text: string, of = 'forwarded') => ({ text, after: 1, quote: { reference: 'src:synthetic', text: of } });
 
@@ -27,6 +28,18 @@ test('the absence of a Chinese sentence that no command puts on the device is re
   const [found, ...rest] = emptyAbsences([absent('匹配规则', 4), absent('旧说明', 4), absent('rule1', 4), absent('页面不存在', 3), { ...expect('匹配规则'), after: 4 }], steps);
   assert.deepEqual([found!.expect, rest.length], [0, 0]);
   assert.match(found!.message, /^The output of "show log" never carries "匹配规则"/);
+});
+
+test('a text copied from the log of the runner is refused with the text behind it; one the output can print as it stands is not', () => {
+  const steps = [{ args: ['dig @192.0.2.10 www.example.com'] }, { args: ['rewrite rule "a[ \\t]+b" drop'] }], all = () => true;
+  const texts = (...of: string[]) => escapedTexts(of.map((text) => expect(text)), steps, all).map(({ expect: at, message }) => [at, /Written as the output prints it, the text is (.*)$/.exec(message)?.[1] ?? null]);
+  // The pattern of any text with a blank in it, however many signs it holds, leads back to that text.
+  for (const text of ['status: NOERROR', 'flags: qr aa rd; QUERY: 1', 'www.example.com. 0 IN A 192.0.2.30', 'rule "rule1" (a|b) [c] matched.']) assert.deepEqual(texts(text, escapedLiteral(text)), [[1, text]], text);
+  // A pattern of the plan's own has no text behind it, a tab may stand in the sign for blanks, and one text is said once.
+  assert.deepEqual(texts('log[ \\t]+[^ \\t]+[ \\t]+www\\.example\\.com', 'status:[ \t]+NOERROR', 'status:[ \t]+NOERROR'), [[0, null], [1, 'status: NOERROR']]);
+  // A rule that the plan configures prints its own pattern, and an operator that takes the text as it is does not escape it.
+  assert.deepEqual(texts('a[ \\t]+b'), []);
+  assert.deepEqual(escapedTexts([expect('status:[ \\t]+NOERROR')], steps, () => false), []);
 });
 
 test('a plan is refused when a failed answer passes every check of every lookup in it', () => {
