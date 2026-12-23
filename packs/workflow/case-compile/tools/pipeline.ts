@@ -1788,7 +1788,8 @@ async function newPlanRun(state: PipelineState, open: Record<string, unknown>, b
   const opening = readOpeningBatchRuns(openFileOf(state)), batches = readBatchRuns(openFileOf(state));
   if (opening.size > 0) {
     // The plan run of a batch judges the first merge of the batch, so it was opened without a case that waited for a ruling. Where this run takes such a case in, its batch gets a plan run that has it.
-    const waited = new Set(anew ? recordedExclude(open) : []), wider = [...batches.keys()].filter((batch) => casesOfBatch(newOpen, batch).some((autoid) => waited.has(autoid)));
+    // The open record of a round leaves out the cases that rest in it too, and those were there: for 91 of them six batches got a plan run each, and the renewal took four minutes longer.
+    const resting = new Set(state.cases.filter((c) => !inRun(c)).map((c) => c.autoid)), waited = new Set(anew ? recordedExclude(open).filter((autoid) => !resting.has(autoid)) : []), wider = [...batches.keys()].filter((batch) => casesOfBatch(newOpen, batch).some((autoid) => waited.has(autoid)));
     for (const batch of wider) { const { late_run: _without, ...runs } = opening.get(batch)!; opening.set(batch, runs); }
     await writeBatchRuns(openFile, opening);
     for (const batch of wider) {
