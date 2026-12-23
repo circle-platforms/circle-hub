@@ -165,7 +165,7 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
   await writeFile(join(dirs.resume, 'pipeline.json'), state([row(0, 'ready', { recompose: 1, write: 1 })]));
   await mkdir(join(dirs.collect, 'cases', '00', 'plan'), { recursive: true });
   await writeFile(join(dirs.collect, 'cases', '00', 'plan', '00.json'), JSON.stringify({ item: 'doc:00', handling: 'handled', slots: { plan: [{ data: goodData() }] } }));
-  // A round has run, and a plan of it named a file on a test host: with the token collect asks the Hub what of it still runs there, and without one it does not look.
+  // A round has run, and a plan of it named a file on a test host: with the token collect asks the Hub what of it still runs there, and without one it refuses the call.
   await writeFile(join(dirs.collect, 'pipeline.json'), state([row(0, 'ready', { recompose: 1, write: 1 }), row(1, 'stopped', { recompose: 1, write: 1 }, { stopped: STOPPED })], { host_reads: { booking: RUN_ID, inventory: 'doc:doc:synthetic-inventory@' + 'e'.repeat(64), hosts: ['client-a'], files: {}, asked: {} } }));
   await mkdir(join(dirs.collect, 'plan-run', 'sources'), { recursive: true });
   await writeFile(join(dirs.collect, 'plan-run', 'sources', 'profile.json'), JSON.stringify({ allowed: [{ object: 'HostA', method: 'run', parameters: { line: 'host_shell' } }], seats: [{ object: 'HostA', device: 'client-a' }] }));
@@ -185,7 +185,7 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
   await writeFile(join(dirs.apart, 'unjudged.json'), JSON.stringify({ schema: 'merge-unjudged@1', plan_run: RUN_ID_2, run: RUN_ID, cases: [], said: '合成原因' }));
   await mkdir(dirs.reopen, { recursive: true });
   // a case that leaves the compile: one with a round to come would have a plan run opened at the Hub
-  await writeFile(join(dirs.reopen, 'pipeline.json'), state([row(0, 'stopped', { recompose: 1, write: 1 }, { stopped: STOPPED, stop_kind: 'plan_refused' })]));
+  await writeFile(join(dirs.reopen, 'pipeline.json'), state([row(0, 'stopped', { recompose: 1, write: 1 }, { stopped: STOPPED, stop_kind: 'hub_refused' })]));
   await cp(join(dirs.rework, 'open-compile.json'), join(dirs.reopen, 'open-compile.json'));
   await mkdir(dirs.renew, { recursive: true });
   await writeFile(join(dirs.renew, 'pipeline.json'), state([row(0, 'ready', { recompose: 1, write: 1 })]));
@@ -223,7 +223,7 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
     {
       argv: ['collect', '--state', 'pipeline.json', '--out', 'plans', '--hub', 'https://hub.example.invalid/mcp'], cwd: dirs.collect, subcommand: 'collect', stdinValues: ['synthetic-hub-token'],
       complete: { status: 0, stdout: line({ copied: 1, stopped: [{ autoid: autoid(1), reason: STOPPED }], not_done: [], hosts_unread: ['client-a：Hub 不可达（fetch failed）；检查 --hub 和网络后重跑本工具'] }), stderr: '' },
-      empty: { status: 0, stdout: line({ copied: 1, stopped: [{ autoid: autoid(1), reason: STOPPED }], not_done: [] }), stderr: '' }, emptyCwd: dirs.unread,
+      empty: { status: 78, stdout: '' },
     },
     { argv: ['stop-case', '--state', 'pipeline.json', '--case', '00', '--reason', STOPPED], cwd: dirs.stopping, subcommand: 'stop-case', stdinValues: [], complete: { status: 0, stderr: '' } },
     { argv: ['resume-judge', '--state', 'pipeline.json', '--case', '00'], cwd: dirs.judge, subcommand: 'resume-judge', stdinValues: [], complete: { status: 0, stderr: '' } },
@@ -238,7 +238,7 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
     },
     {
       argv: ['reopen', '--state', 'pipeline.json', '--open', 'open-compile.json', '--hub', 'https://hub.example.invalid/mcp', '--plumb', 'https://plumb.example.invalid'], cwd: dirs.reopen, subcommand: 'reopen', stdinValues: ['synthetic-hub-token', 'synthetic-plumb-key', 'synthetic-jev-key'],
-      complete: { status: 0, stdout: line({ actions: [], running: [], ready: [], stopped: [], queued: 0, all_done: true, message: `停下的 1 条（00）不进这次编译，没有就绪的计划可以合并`, pending: { recompose: 0, write: 0, audit: 0 }, excluded: [{ label: `00 ${autoid(0)}`, reason: stopWords('plan_refused') }] }), stderr: '' },
+      complete: { status: 0, stdout: line({ actions: [], running: [], ready: [], stopped: [], queued: 0, all_done: true, message: `停下的 1 条（00）不进这次编译，没有就绪的计划可以合并`, pending: { recompose: 0, write: 0, audit: 0 }, excluded: [{ label: `00 ${autoid(0)}`, reason: stopWords('hub_refused') }] }), stderr: '' },
       empty: { status: 78, stdout: '' },
     },
     {

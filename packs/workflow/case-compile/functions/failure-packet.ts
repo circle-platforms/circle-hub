@@ -18,7 +18,8 @@ import { createHash } from 'node:crypto';
 export const FAILURE_PACKET_SCHEMA = 'failure-packet@1';
 
 export interface PacketSource { file: string; sha256: string; lines: number }
-export interface PacketExcerpt { id: string; kind: 'verbatim'; source: PacketSource; from_line: number; to_line: number; text: string }
+/** cut: the file came back without its beginning. */
+export interface PacketExcerpt { id: string; kind: 'verbatim'; source: PacketSource; from_line: number; to_line: number; text: string; cut?: true }
 /**
  * text: what the check looks for, as the plan has it. late: the command whose reply the check was given instead of its own, where the readings of a host run one command behind. step is the place of the check in the runner log; command is the
  * call of the plan whose output the check reads, or null where that is not established. An executor_check is none of the plan: the executor records a failure of its own as a check that failed.
@@ -83,7 +84,7 @@ function linesAsWritten(text: string, from: number, to: number): string {
   const ends = [...text.matchAll(LINE_END)];
   return text.slice(from === 1 ? 0 : ends[from - 2]!.index + ends[from - 2]![0].length, ends[to - 1]?.index ?? text.length);
 }
-const whole = (id: string, file: PacketFile): PacketExcerpt => ({ id, kind: 'verbatim', source: { file: file.file, sha256: sha256Text(file.text), lines: linesOf(file.text).length }, from_line: 1, to_line: linesOf(file.text).length, text: file.text });
+const whole = (id: string, file: PacketFile, cut: boolean): PacketExcerpt => ({ id, kind: 'verbatim', source: { file: file.file, sha256: sha256Text(file.text), lines: linesOf(file.text).length }, from_line: 1, to_line: linesOf(file.text).length, text: file.text, ...(cut ? { cut: true } : {}) });
 
 /**
  * Whether a file came back without its beginning. The executor component says so in the first line. The gateway alone does not: its log then
@@ -99,8 +100,20 @@ export function beginningMissing(text: string): boolean {
 /** What the gateway alone keeps of a session, as returns made before the executor component have it, without a word on it. */
 export const SESSION_RETAINED_CHARS = 12_000;
 export const SESSION_RETENTION_NEAR_CHARS = 11_000;
-/** Whether a session is without its beginning: it says so, or it is as long as the gateway alone keeps one. */
-export const sessionCut = (text: string): boolean => beginningMissing(text) || (text.length >= SESSION_RETENTION_NEAR_CHARS && text.length <= SESSION_RETAINED_CHARS);
+/** Whether a session has the first command that the plan sends to it: then nothing before it is missing. The gateway hides a path, so what stands before one is compared. */
+function has(text: string, first: string | undefined): boolean {
+  const bare = (words: string): string => words.replace(/\s+/g, ''), sent = bare(first ?? '').split('/')[0]!.slice(0, 24);
+  return sent.length > 5 && bare(text).includes(sent);
+}
+/**
+ * Whether a session is without its beginning. It says so, or it begins at a prompt, or it is as long as the gateway alone keeps one: that drops whole lines, so of 633 sessions of one compile 58
+ * began at the prompt of a later command, with 9,860 characters and more, and no whole one began so. A session that has its first command is whole however long it is.
+ */
+export const sessionCut = (text: string, first?: string): boolean => beginningMissing(text)
+  || !has(text, first) && (LEADING_PROMPT.test(text) || text.length >= SESSION_RETENTION_NEAR_CHARS && text.length <= SESSION_RETAINED_CHARS);
+
+/** What the gateway puts in the place of a path in what it returns. */
+export const HIDDEN_PATH = '<internal-path>';
 
 const STEP_BEGINS = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)\s+#{3,}\s*step\s*\d+\s*:(.*)$/i, CLOSING_LIST = /#{3,}\s*The (?:failed|passed) check point num/i;
 /**
@@ -198,6 +211,13 @@ export function checkedStep(check: Pick<LoggedCheck, 'described' | 'expected'>, 
   return found.length === 1 ? sent.steps[found[0]! - 1] ?? null : null;
 }
 
+/** The first command that the plan sends into the session of this file. The session of a test host bears its name, and any other is one of a device. */
+function firstSentTo(file: string, sent: PlanSent | null | undefined): string | undefined {
+  const plain = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]/g, ''), host = plain(file.split('/').at(-1)!.replace(/\.[^.]+$/, ''));
+  const step = sent?.steps.find(({ command }) => command.split(': ', 1)[0]!.split(/[ .]/).some((name) => plain(name) === host)) ?? sent?.steps.find(({ line }) => line !== undefined);
+  return step?.line ?? step?.command.slice(step.command.indexOf(': ') + 2);
+}
+
 /** What a failed check is: by the log, and by whether the plan has it. */
 function kindOf(check: LoggedCheck, sent: PlanSent | null | undefined): PacketFailedCheck['check'] {
   const own = sent?.expects.filter((e) => asked(e) === searched(check.expected));
@@ -205,7 +225,10 @@ function kindOf(check: LoggedCheck, sent: PlanSent | null | undefined): PacketFa
 }
 
 const NUMBER_ROW = /^\s*([A-Za-z][\w .\/"-]*?)\s*[:=]?((?:\s+\d{1,15})+)\s*$/;
-/** What changed between the first and the last answer to one command, read from rows of a name and its numbers (one for each core, say, added up) that stand once in each answer. */
+/**
+ * What changed between the first and the last answer to one command, read from rows of a name and its numbers (one for each core, say, added up) that stand once in each answer. A command with a
+ * hidden path is passed over: the logs of two clients read like two answers to one "cat".
+ */
 export function counterChanges(sessions: readonly PacketFile[]): NonNullable<FailurePacket['changes']> {
   const out: NonNullable<FailurePacket['changes']> = [];
   sessions.forEach((session, n) => {
@@ -219,7 +242,7 @@ export function counterChanges(sessions: readonly PacketFile[]): NonNullable<Fai
     }
     for (const [command, given] of answers) {
       const first = given.find((answer) => answer.size), last = given.at(-1)!;
-      if (!first || first === last) continue;
+      if (!first || first === last || command.includes(HIDDEN_PATH)) continue;
       const rows = [...last].flatMap(([name, to]) => { const from = first.get(name); return typeof from === 'number' && to !== null && from !== to ? [{ name, from, to }] : []; });
       if (rows.length) out.push({ kind: 'computed', session: 'S' + (n + 1), command, rows });
     }
@@ -233,11 +256,11 @@ export function buildFailurePacket(input: FailurePacketInput): FailurePacket {
   if (input.log) {
     const found = failedChecksOfLog(input.log.text);
     declared = found.declared;
-    excerpts.push(whole('E1', input.log));
+    excerpts.push(whole('E1', input.log, beginningMissing(input.log.text)));
     for (const c of found.checks) failed_checks.push({ id: 'F' + c.n, lines: c.lines, step: c.step, check: kindOf(c, input.sent), text: lookedFor(c, input.sent), command: input.sent ? checkedCall(c, input.sent) : c.command && c.on ? c.on + ': ' + c.command : c.command, marker: c.marker, excerpt: 'E1', ...(c.late === undefined ? {} : { late: c.late }) });
     if (declared !== null && declared !== found.checks.length) unknown.push('the log declares ' + declared + ' failed check points and ' + found.checks.length + ' are marked in it');
   } else unknown.push('no runner log was returned for this case');
-  input.sessions.forEach((s, n) => excerpts.push(whole('S' + (n + 1), s)));
+  input.sessions.forEach((s, n) => excerpts.push(whole('S' + (n + 1), s, sessionCut(s.text, firstSentTo(s.file, input.sent)))));
   const commands: PacketCommand[] = [];
   for (const c of input.commands) {
     if (c.path === null) { unknown.push('"' + c.command + '" is not in the command tree this run locked'); continue; }
@@ -302,15 +325,15 @@ function deviceOutput(excerpts: readonly PacketExcerpt[]): string[] {
   return out;
 }
 /** Said where the text stands: an analysis took the end of a log for the whole of it, and looked for what the checks had read. */
-const endOnly = (e: PacketExcerpt): string => ((e.id === 'E1' ? beginningMissing(e.text) : sessionCut(e.text)) ? `, the end of a longer output${((step) => (step ? `: it begins at step ${step[1]}` : ''))(FIRST_STEP.exec(e.text))}; what stood before was not returned` : '');
+const endOnly = (e: PacketExcerpt): string => (e.cut ? `, the end of a longer output${((step) => (step ? `: it begins at step ${step[1]}` : ''))(FIRST_STEP.exec(e.text))}; what stood before was not returned` : '');
 const PEERS = 6;
 const peers = (rows: readonly PacketPeer[]): string => rows.slice(0, PEERS).map((row) => row.case + ' (' + row.log + ')').join(', ') + (rows.length > PEERS ? ' and ' + (rows.length - PEERS) + ' more' : '');
 /**
  * What a reader of device output has to know of the run it comes from. A loop that one case left on a test host sent requests for a day: ten analysts took them for those of their own case,
- * and one took a row of it for a defect of the device. No output says for certain whose a request is, so what can stand in it is said, and by what to tell.
+ * and one took a row of it for a defect of the device: it came from the host of that case, whose own output did not name its port. No output says for certain whose a request is, so what can stand in it is said.
  */
 export const HOW_A_ROUND_RUNS: readonly string[] = [
-  '- The cases run one after another on the same devices and test hosts. What a shell command put into the background on a host goes on after its case until it ends or is stopped, and its connections and requests can stand in the outputs of later cases: their source address and port tell them from those of the case itself.',
+  '- The cases run one after another on the same devices and test hosts. What a shell command put into the background on a host goes on after its case until it ends or is stopped, and its connections and requests can stand in the outputs of later cases. The source port tells them from those of the case itself; the source address does not where both come from the same host.',
   '- A check reads the whole answer of its step, also a part that was not returned.'];
 /** A failed check: what it looked for as the plan has it, for the log prints the pattern the runner made of it, and what it read. */
 function failedCheck(f: PacketFailedCheck): string[] {

@@ -28,7 +28,7 @@ import { runCheckPlan } from './check-plan.ts';
 import { collect, hostsLeft, initState, main, next, onlyMissingSession, pruneStrayPlanFiles, recordNote, recordStatus, renew, reopen, resume, resumeJudge, rework, setAside, siblingReference, summary, takeApart, takeUp, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
 import { shortReference } from '../functions/plan-defaults.ts';
 import { planText } from '../functions/plan-files.ts';
-import { CLOSING, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN } from '../functions/delivery.ts';
+import { CLOSING, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN } from '../functions/delivery.ts';
 
 // Owner, 2026-12-21: Circle runs agent retries. The former pack-controlled reassignment, attempt-budget,
 // automatic stopped-case retry and repeated judge-tool tests were removed. The compile stories exercise the failure paths.
@@ -1224,7 +1224,8 @@ test('a case the audit sent back is left out of the round, and the people who re
   sentBack();
   const opened = await reopen(state, OPENED, undefined, gates(t.run)), then = { ...OPENED, plan_run: NEXT_PLAN };
   assert.match(opened.message, /：2 条就绪的计划已原样结转；没有通过独立审核的 1 条（01）不放进这一轮，下一轮重新编写。就绪 2 条，1 条留到下一轮重新编写$/);
-  assert.deepEqual([flagOf(openCalls(t.calls).at(-1)!, '--exclude'), opened.excluded, (await collect(state, 'plans-1')).copied], [back.autoid, undefined, 2]);
+  const collected = await collect(state, 'plans-1');
+  assert.deepEqual([flagOf(openCalls(t.calls).at(-1)!, '--exclude'), opened.excluded, collected.copied, collected.excluded], [back.autoid, undefined, 2, undefined]);
   await returned(join('reopen-1', 'returns-1'), [state.cases[0]!, state.cases[2]!].map((c) => ({ item: c.autoid, verdict: 'pass' })));
   const next = await rework(state, then, join('reopen-1', 'returns-1'), undefined, gates(t.run));
   assert.match(next.message, /^第 2 轮返工：新开脚本编写运行 \S+（rework-2[\\/]open-compile\.json），没有通过独立审核的 1 条（01）重新派编写，2 条已经通过的这一轮不再执行，留到最后整份验证。待派 1 个子代理/);
@@ -1237,7 +1238,7 @@ test('a case the audit sent back is left out of the round, and the people who re
   assert.match(alone.message, /；没有通过独立审核的 1 条（01）重新派编写。待派 1 个子代理/, 'nothing else runs in this round: the next one begins at once');
   sentBack();
   const last = await reopen(state, { ...then, plan_run: state.plan_run }, undefined, gates(t.run));
-  assert.deepEqual([back.stage, back.excluded, back.stopped], ['excluded', '独立审核认为自动化用例没有保留测试用例的原意', '合成']);
+  assert.deepEqual([back.stage, back.excluded, back.stopped, back.audit_rounds], ['excluded', '独立审核认为自动化用例没有保留测试用例的原意', '合成', MAX_ROUNDS], 'the round that no other follows counts too');
   assert.match(last.message, /1 条不放进/, 'its rounds are used up');
 });
 
@@ -2921,6 +2922,8 @@ test('a compile that goes on under a new pack sends no plan to the device that i
   const at = '2026-12-16 12:00:00 ', log = [`${at}host1 executes command: ls /tmp/first`, `${at}host1 executes command: cat /tmp/second`, `${at}#### Fail Num 1: fail to find A in : `, `${at}ls /tmp/first`].join('\n');
   const stopped = { stopped: '编写没有交回', excluded: '编写没有交回', prior: [{ plans: 'rework-2/prior-plans', returns: 'returns-1' }] };
   const same = '计划文件和上一轮测试执行用的相同';
+  /** Its file is the plan that ran. What the checks of the pack before said is not told under the new one. */
+  const atWork = { stage: 'writing', excluded: undefined, carry: 'words of the old checks', ran_sha256: 'as it is' };
   const ways: Array<{ name: string; row: Record<string, unknown>; set: Record<string, unknown>; stale?: true; draft?: string; told?: RegExp; unchanged: string | null }> = [
     { name: 'stopped in a rework with a new draft', row: { verdict: 'fail' }, set: stopped, stale: true, draft: '{"plan":"01 a later draft"}', unchanged: '' },
     { name: 'stopped in a rework with nothing new', row: { verdict: 'fail' }, set: stopped, stale: true, unchanged: same },
@@ -2928,6 +2931,8 @@ test('a compile that goes on under a new pack sends no plan to the device that i
     { name: 'used its device rounds', row: { verdict: 'fail' }, set: { gave_up: 'x', excluded: 'x', device_rounds: 3 }, told: /used its device rounds under an earlier version/, unchanged: same },
     { name: 'never sent', row: { verdict: 'inconc', sessions: { 'diag-34.txt': 'd.txt' }, report_check: { resolved: false } }, set: { gave_up: 'x', excluded: 'x', unsent_rounds: 3 }, told: /The runner sent the device nothing of the last plan\. Its reason: row=34 not_sent/, unchanged: same },
     { name: 'read other commands', row: { verdict: 'fail', log: 'm.txt' }, set: { gave_up: 'x', excluded: 'x', misread_rounds: 3 }, told: /were given the replies of other host commands \(ls \/tmp\/first\).*may be handed in as it is/, unchanged: '' },
+    { name: 'a writer was at work, the cause at the device', row: { verdict: 'fail' }, set: { ...atWork, prior: [{ ...stopped.prior[0], attribution: 'target_side' }] }, stale: true, told: /^Prior stop note: The failure analysis puts the cause at the device\. The plan may be handed in as it is/, unchanged: '' },
+    { name: 'a writer was at work, the cause at the plan', row: { verdict: 'fail' }, set: { ...atWork, prior: [{ ...stopped.prior[0], attribution: 'producer_error' }] }, stale: true, unchanged: same },
     { name: 'came to no verdict', row: { verdict: 'none' }, set: { gave_up: 'x', excluded: 'x', unsettled_rounds: 3 }, unchanged: null },
     { name: 'came to no verdict in the round that is back', row: { verdict: 'none' }, set: { stage: 'ready' }, unchanged: null },
   ];
@@ -2937,11 +2942,13 @@ test('a compile that goes on under a new pack sends no plan to the device that i
     if (way.draft) await writeFile(join('cases', '01', 'plan', '01.json'), way.draft);
     for (const row of state.cases) row.ready_sha256 = 'a'.repeat(64);
     Object.assign(c, { stage: 'excluded', ...way.set }); if (way.stale) delete c.ready_sha256;
+    if (c.ran_sha256) c.ran_sha256 = createHash('sha256').update(readFileSync(join('cases', '01', 'plan', '01.json'))).digest('hex');
     await renew(state, OPENED, {}, gates(t.run));
     if (way.unchanged === null) { assert.equal(c.stage, 'ready', way.name); continue; }
     assert.equal(c.stage, 'writing', way.name);
     const brief = t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts').at(-1)!.args;
     if (way.told) assert.match(brief[brief.indexOf('--note') + 1]!, way.told, way.name);
+    assert.ok(!brief.join(' ').includes('words of the old checks'), way.name);
     await next(state, '编写 01', gates(t.run));
     if (way.unchanged) await next(state, '编写 01', gates(t.run));
     if (way.unchanged) assert.ok(c.stopped?.includes(way.unchanged), `${way.name}: ${c.stage} ${c.stopped}`); else assert.notEqual(c.stage, 'stopped', `${way.name}: ${c.stopped}`);
