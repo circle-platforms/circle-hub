@@ -291,8 +291,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "after",
-          "locator"
+          "after"
         ],
         "properties": {
           "id": {
@@ -466,13 +465,6 @@
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": [
-                "id",
-                "output",
-                "op",
-                "expectation",
-                "locator"
-              ],
               "properties": {
                 "id": {
                   "type": "string",
@@ -502,6 +494,10 @@
                   "$ref": "#/$defs/quoteLocator"
                 },
                 "criterion": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "rationale": {
                   "type": "string",
                   "minLength": 1
                 }
