@@ -98,7 +98,7 @@ export function scriptGaps(contract: RuntimeContract, profile: RuntimeProfile, s
       continue;
     }
     if (!hasBalancedCommandText(call.args)) note(call.pointer('args'), '参数里的引号没有成对');
-    if (declared.max_args !== undefined && call.args.length > declared.max_args) note(call.pointer('args'), `参数有 ${call.args.length} 个字符，最多 ${declared.max_args} 个；长的内容写进脚本`);
+    if (declared.max_args !== undefined && call.args.length > declared.max_args) note(call.pointer('args'), `参数有 ${call.args.length} 个字符，最多 ${declared.max_args} 个；长的内容放到脚本里`);
     if (timeout !== undefined && !seconds(timeout, 1, declared.max_seconds)) note(call.pointer('timeout'), `timeout 是 1 到 ${declared.max_seconds} 的整数秒`);
     if (background !== undefined && !['0', '1'].includes(String(background))) note(call.pointer('background'), 'background 只写 0 或 1');
     // The runner ends a script in the background at its limit and says nothing of it to the case. Of 81 starts in real plans 39 named no limit and were still needed after the one they got.

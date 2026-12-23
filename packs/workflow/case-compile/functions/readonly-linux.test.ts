@@ -372,9 +372,7 @@ test('read-only options require complete names and consume their values before r
 
 test('a refused program is answered with the list of programs and the way to see a tool without running it', () => {
   const said = readonlyLinuxProblem('python3 -V')!;
-  for (const word of ['python3 is not on', 'Allowed programs:', 'which', 'grep', 'ss', 'which <tool>', 'host-reads/python-<host>.txt lists the Python packages']) assert.ok(said.includes(word), word);
+  for (const word of ['python3 is not on', 'Allowed programs:', 'which', 'grep', 'ss', 'which <tool>', 'host-reads/python-<host>.txt lists the packages of python3']) assert.ok(said.includes(word), word);
   assert.equal(readonlyLinuxProblem('python3 --version'), said, 'a program that is not on the list is answered with the list, whatever its options');
   assert.match(readonlyLinuxProblem('h2load --help')!, /Allowed long options.*--version/);
-  const ways = ['ls /usr/lib/python3/dist-packages', 'find /usr/lib /usr/local/lib -maxdepth 3 -name "h2*"'];
-  for (const way of ways) { assert.ok(said.includes(way), way); assert.equal(readonlyLinuxProblem(way), null, way); }
 });

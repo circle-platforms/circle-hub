@@ -96,14 +96,18 @@ test('other parameters keep their parsed values while their valid quote spelling
  (value.subject.data as PlanSlots).steps[1].args[0]='demo feature other off';
  assert.ok(obligations(value).some(gap=>gap.verdict==='fail'),'changing an identity parameter is not cleanup');
 });
-test('an ambiguous paired target cannot fall back to a prefix inverse',()=>{
- const value=fixture(['demo feature on',cleanup('no demo feature on')]);
- const doc=catalogOf(value);
- const entry=doc.entries.find(entry=>entry.words.join(' ')==='demo feature')!;
- entry.signatures.push({...structuredClone(entry.signatures[0]),id:'off-only',reference:entry.signatures[0].reference+'/off-only',params:[{...structuredClone(entry.signatures[0].params[0]),values:['off']}]} as CommandDefinition['signatures'][number]);
- doc.entries.push({...structuredClone(entry),words:['no','demo','feature'],reference:'tree:'+doc.root+'/commands/no/demo/feature',signatures:[structuredClone(entry.signatures[0])]});
- doc.policy.inverse_rules.push({source_prefix:'/commands/demo/feature',inverse_prefix:'/commands/no/demo/feature',leading_parameters:1});
- assert.ok(obligations(value).some(gap=>gap.verdict==='inconc'));
+test('a paired target that a second signature reads too never falls back to a prefix inverse: read alike it is asked for, read at another level it is open',()=>{
+ for(const alike of [true,false]){
+  const value=fixture(['demo feature on',cleanup('no demo feature on')]);
+  const doc=catalogOf(value);
+  const entry=doc.entries.find(entry=>entry.words.join(' ')==='demo feature')!,first=entry.signatures[0];
+  entry.signatures.push({...structuredClone(first),id:'off-only',reference:first.reference+'/off-only',params:[{...structuredClone(first.params[0]),values:['off']}],...(alike?{}:{access:{...structuredClone(first.access??{}),level:'another-level'}})} as CommandDefinition['signatures'][number]);
+  doc.entries.push({...structuredClone(entry),words:['no','demo','feature'],reference:'tree:'+doc.root+'/commands/no/demo/feature',signatures:[structuredClone(first)]});
+  doc.policy.inverse_rules.push({source_prefix:'/commands/demo/feature',inverse_prefix:'/commands/no/demo/feature',leading_parameters:1});
+  const gaps=obligations(value);
+  assert.deepEqual(gaps.map(gap=>gap.verdict),[alike?'fail':'inconc']);
+  if(alike)assert.equal((gaps[0].obligation?.inverse as import('../../../../contracts/generated/shared-interfaces.ts').CommandIdentity).parameters[0].raw,'off');
+ }
 });
 
 test('a missing cleanup obligation encodes the declared paired literal with the existing quote grammar',()=>{

@@ -84,7 +84,7 @@ test('a purpose, a program or arguments that the runner or a cell of the workboo
     [{ program: "import re\nprint(re.findall('\bx', 'x'))\n" }, '/scripts/0/program count.py 的程序第 29 个字符是控制字符 U+0008'], [{ program: "x = '_x0041_'\n" }, '/scripts/0/program count.py 的程序xstring_escape']] as const) {
     const [first, ...more] = of(change); assert.ok(first!.startsWith(words), `${words}\n${first}`); assert.deepEqual(more, []);
   }
-  assert.deepEqual(of({}, 'y'.repeat(13)), ['/steps/0/args/2 参数有 13 个字符，最多 12 个；长的内容写进脚本']);
+  assert.deepEqual(of({}, 'y'.repeat(13)), ['/steps/0/args/2 参数有 13 个字符，最多 12 个；长的内容放到脚本里']);
   assert.deepEqual(of({ name: '_common.py' }).slice(0, 1).map((line) => line.split(' ')[0]), ['/steps/0/args/1'], 'a name may begin with an underscore');
   assert.match(of({ name: '-x.py' }).join('\n'), /不以 - 开头/);
 });
