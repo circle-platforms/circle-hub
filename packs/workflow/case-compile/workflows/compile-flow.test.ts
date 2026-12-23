@@ -597,8 +597,9 @@ test('an analysis is asked for its cause in one way, also where it finds none, a
   assert.equal((await w.run(startArgs())).status, 'done');
   const [{ prompt, schema }] = asked as [(typeof asked)[number]], role = SUBAGENT_ROLES.find((one) => one.key === 'attribute')!.body, told = [prompt, JSON.stringify(schema), role].join('\n');
   assert.ok(schema.required.includes('attribution'));
-  assert.equal(told.split('`unattributed`').length, 2, 'what it stands for is said once');
-  assert.doesNotMatch(told, /unsure|verdict unknown|task file allows/);
+  // Each place that speaks of a cause that is not found names the code, and none another way.
+  assert.doesNotMatch(told, /out when unsure|(?:cause|verdict) unknown|task file allows/i);
+  for (const [open] of role.matchAll(/If (?:unsure|evidence can't distinguish causes)[^.]*\./g)) assert.match(open, /the cause is `unattributed`/);
   // The condition of a defect candidate stands in the same answer. The delivery closes a case with one as a defect of the device: no analysis but one that puts the cause there may have it.
   const { attribution, defect_candidate: defect } = schema.properties as unknown as Record<string, { enum: string[]; description: string }>;
   assert.deepEqual(attribution!.enum.filter((code) => defect!.description.includes('attribution ' + code)), ['target_side']);
