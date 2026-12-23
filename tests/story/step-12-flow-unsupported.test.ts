@@ -55,7 +55,7 @@ test('S12 整条流程：同一轮里一条规格书写明不支持的用例得�
   assert.deepEqual([...ran.failed].sort(), [ids[1], ids[2]], '设备第一轮拒绝了两条');
   const written = ran.agents.filter((label) => label.startsWith('编写 ')), analysed = ran.agents.filter((label) => label.startsWith('失败分析 '));
   assert.deepEqual([written.length, analysed.length], [count + 1, 2], '没通过的那一条多写了一次，规格书写明不支持的那一条没有');
-  assert.deepEqual(ran.submissions, [count, count - 1], '第二轮发到设备的是返工后的三条，没有那条停下的');
+  assert.deepEqual(ran.submissions, [count, 1, count - 1], '第二轮发到设备的是返工的那一条，之后三条整份执行一次，没有那条停下的');
   const state = json(join(ran.folder, 'pipeline.json'));
   const rows = Object.fromEntries(state.cases.map((one: any) => [one.autoid, [one.stage, one.prior?.length ?? 0]]));
   assert.deepEqual([rows[ids[1]], rows[ids[2]]], [['excluded', 0], ['ready', 1]], 'the stopped case was never given a rework round, the other was given one');

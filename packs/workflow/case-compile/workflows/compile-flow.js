@@ -678,7 +678,8 @@ async function compile() {
         throw failure(WORD.unavailable, refusedJudge.reason, refusedJudge.resume_judge ? '处理判定服务停下的原因后' + again : null)
       }
       if (s.stopped.length) return { event: 'reopen_stopped' }
-      if (s.counts.ready === 0) return { event: 'deliver' }
+      // Nothing left to deliver, or every workbook of what is left has passed as a whole.
+      if (s.counts.ready === 0 || s.counts.in_run === 0) return { event: 'deliver' }
       if (!s.merge.run) return { event: s.merge.refused ? 'reopen_refused' : 'merge_step' }
       if (pendingResidueChecks(g, s).length) return { event: 'residue_check' }
       if (!s.returns.done) {

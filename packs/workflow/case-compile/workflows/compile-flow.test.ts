@@ -672,19 +672,19 @@ test('a compile of several batches reworks a case that failed in a later batch: 
   const result = await w.run(startArgs());
   assert.equal(result.status, 'done', String(result.reason ?? ''));
   const reworks = w.commands.filter((c) => toolOf(c) === 'pipeline.ts' && c.includes(' rework '));
-  assert.equal(reworks.length, 1, 'one rework round: the case passed after it');
-  // Only the case that failed was written again; the other four were carried over as they ran.
-  assert.deepEqual(w.pipelineCalls.filter((call) => call.includes('carry-plans.ts')).map((call) => /--rework (\S+)/.exec(call)?.[1]), [failed]);
+  assert.equal(reworks.length, 2, 'one rework round, and the delivery run of the one workbook whose cases passed in different rounds');
+  // Only the case that failed was written again, and only its workbook ran again as a whole: the plans of the other two batches ran once.
+  assert.deepEqual(w.pipelineCalls.filter((call) => call.includes('carry-plans.ts')).map((call) => /--rework (\S+)/.exec(call)?.[1]), [failed, undefined]);
   // Decision 252: the runs of a later batch are opened once; its cases are handed in to its own recomposition run, from a directory of
   // its own, and read back from its own plan run; the first batch keeps the two runs the compile was opened with.
   const sent = (tool: string) => w.pipelineCalls.filter((call) => call.startsWith(tool + ' ')), flag = (call: string, name: string) => { const words = call.split(' '), at = words.indexOf(name); return at < 0 ? null : words[at + 1]!; };
   const distinct = (rows: string[]) => [...new Set(rows)].sort();
   assert.deepEqual(sent('case-compile/open-batch.ts').map((call) => flag(call, '--batch')), ['2', '3']);
   assert.deepEqual(distinct(sent('recompose/submit-records.ts').map((call) => flag(call, '--run') + ' ' + flag(call, '--records'))), [RECOMPOSE_RUN + ' records-submit', 'run_01batchrecomposebatch02 records-submit-b2', 'run_01batchrecomposebatch03 records-submit-b3'].sort());
-  // the plan run opened for the rework takes in what the plan run of each later batch holds (the bench has the briefs from the
+  // the plan runs opened for the rework and for the delivery run take in what the plan run of each later batch holds (the bench has the briefs from the
   // download, so no writer asks for one here: the stories of tests/story/step-12-flow-*.test.ts have the writers read them from the Hub)
   const reworked = sent('case-compile/refresh-late.ts').filter((call) => flag(call, '--item') === null && flag(call, '--from') !== null);
-  assert.deepEqual([distinct(reworked.map((call) => String(flag(call, '--from')))), new Set(reworked.map((call) => flag(call, '--dir'))).size], [['run_01batchplanbatchplan002', 'run_01batchplanbatchplan003'], 1]);
+  assert.deepEqual([distinct(reworked.map((call) => String(flag(call, '--from')))), new Set(reworked.map((call) => flag(call, '--dir'))).size], [['run_01batchplanbatchplan002', 'run_01batchplanbatchplan003'], 2]);
 });
 
 test('a compile with a batch for each case is run to its end in one launch: a round or a batch not reached before starts the count of steps again', async () => {

@@ -262,8 +262,8 @@ export function workbookAbort(stopped: ReadonlyMap<string, NotExecuted>, titleOf
  * The record is the rerun of an 18-case compile on 2026-12-19 (acceptance evidence, outside Git): its first volume passed five cases and its
  * second, the same five verified together again, failed two of them. A cap of two ends the device runs there with no verified workbook although
  * the other three passed twice; a third volume without the two verifies those three. A 75-case compile on 2026-12-23 lost 3 of 29 cases in its
- * first volume and one more in its second, each with a plan that had passed before. A volume that fails leaves out at least one case, so the
- * volumes get smaller; ending them while most of the cases pass every time would leave those without a workbook. Later volumes run only when one fails.
+ * first volume and one more in its second, each with a plan that had passed before: of 153 such plans of that compile 6 did not pass when they ran
+ * again. So a volume runs only the workbooks that have not passed as a whole yet, and a case leaves its workbook at the second volume it does not pass.
  */
 export const MAX_VOLUMES = 5;
 export const CLOSING = { authoring_failure: '所记录的验证尚未通过', device_defect: '声明与设备行为冲突（待仲裁）', missing_fact: '缺少 Hub 点名的事实（待补齐）', author_conflict: '测试步骤与手册冲突（待作者或用户裁定）', unsupported: '规格书写明不支持，设备输出与此一致（待用户裁定）' } as const;

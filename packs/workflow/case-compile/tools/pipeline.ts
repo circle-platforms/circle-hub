@@ -80,6 +80,13 @@ export interface CaseState {
   prior?: Array<{ plans: string; returns: string; notes?: string; attribution?: Attribution; misread?: true }>;
   prior_rejections?: PriorDeviceRejection[];
   gave_up?: string;
+  /**
+   * The returns of the run in which the case passed with the plan it has, for a case that is not in the run the compile is at: a round runs what has not passed
+   * yet. `whole`: the workbook of that run passed with exactly the cases its batch still has, and is delivered as it is.
+   */
+  passed_in?: string; whole?: true;
+  /** Delivery runs in which a plan that had passed before did not. After the first the case runs once more, with the workbook it is in; the second leaves it out. */
+  volume_fails?: number;
   excluded?: string;
   action?: Action;
   pending?: string;
@@ -111,6 +118,8 @@ export interface PipelineState {
   /** How many of the plan runs in plan_history were opened under an earlier version of the pack (renew): what they merged is not this compile's to deliver. */
   renewed?: number;
   volume?: { n: number; result?: 'passed' | 'failed' };
+  /** Rounds that came back from the devices with a verdict, under the version of the pack the compile is at. Absent in a state of 3.38: the rounds of its cases say it there. */
+  rounds?: number;
   device_reads?: { booking: string; inventory: string; device: string; bed?: string; lines: Record<string, string>; asked: Record<string, number> };
   /** hosts: whose tools and ports are read; packages: whose Python packages are, every host a script can run on (absent in a state of 3.38). */
   host_reads?: { booking: string; inventory: string; bed?: string; hosts: string[]; packages?: string[]; files: Record<string, string>; asked: Record<string, number> };
@@ -1445,7 +1454,9 @@ async function newPlanRun(state: PipelineState, open: Record<string, unknown>, b
   const planDir = join(base, 'plan-run'), openFile = join(base, 'open-compile.json'), scopeFile = join(base, 'compile-scope.json');
   const autoid = recordedAutoid(open);
   // anew (renew): the cases the open record leaves out were left out by the flow under the pack before; only the launch's own stay out.
-  const scope = recordedScope(open), left = [...new Set([...(anew ? anew.exclude : recordedExclude(open)), ...exclude])];
+  // Of the cases the record leaves out those are kept out that the launch left out, and those this run does not take: a case that passed in an earlier round comes back for the delivery run.
+  const had = new Set(state.cases.map((c) => c.autoid));
+  const scope = recordedScope(open), left = [...new Set([...(anew ? anew.exclude : recordedExclude(open).filter((autoid) => !had.has(autoid) || exclude.includes(autoid))), ...exclude])];
   if (autoid && (scope || left.length)) throw new CallFailure('invalid_parameters', '--open 里的 autoid 与 scope/exclude 互斥；--open 写 open-compile.ts 写的文件，不手改', '重新生成单一模式创建运行记录');
   if (scope) { await mkdir(base, { recursive: true }); await writeFile(scopeFile, JSON.stringify(scope, null, 2) + '\n'); }
   // Under a new pack every plan is judged and run again, so it takes the executor's rule and profile as they are registered now: a compile that went on with
@@ -1564,42 +1575,90 @@ async function takeCarried(state: PipelineState, cases: CaseState[], carriedBy: 
   return { carried, regated: regate.length };
 }
 
-const exclude = (c: CaseState, why: string) => { c.stage = 'excluded'; c.excluded = why; delete c.pending; };
+const exclude = (c: CaseState, why: string) => { c.stage = 'excluded'; c.excluded = why; delete c.pending; delete c.passed_in; delete c.whole; };
+/** A case of the run the compile is at. Any other in play has passed in an earlier run with the plan it has. */
+const inRun = (c: CaseState): boolean => c.passed_in === undefined;
+type Ran = Awaited<ReturnType<typeof deviceRows>>;
+/** The verdicts of one run by case, from the directory of its returns. */
+async function verdictsOf(returnsDir: string): Promise<Map<string, string>> {
+  const index = await readJson(join(returnsDir, 'index.json')).catch(() => null), ran = isRecord(index) && Array.isArray(index.jobs) ? ranJob(index.jobs.filter(isRecord)) : undefined;
+  return new Map((Array.isArray(ran?.rows) ? ran.rows.filter(isRecord) : []).map((row) => [String(row.item), String(row.verdict)]));
+}
+/**
+ * Which cases are delivered from a run that is over, with the returns of that run, and which have to run once more. Each batch is a workbook of its own. One that
+ * passed with exactly the cases the batch still has is what is delivered: another run of it could only take from it (6 of 153 plans that had passed did not when
+ * they ran again). `ran` is the run that has just come back.
+ */
+async function settled(cases: readonly CaseState[], ran: Ran): Promise<{ whole: Map<CaseState, string>; again: CaseState[] }> {
+  const passedIn = (c: CaseState): string | undefined => { const found = ran.get(c.autoid); return found ? (found.row.verdict === 'pass' ? found.dir : undefined) : c.passed_in; };
+  const whole = new Map<CaseState, string>();
+  for (const batch of Map.groupBy(cases, (c) => c.batch).values()) {
+    const [dir, ...others] = new Set(batch.map(passedIn));
+    if (dir === undefined || others.length) continue;
+    const verdicts = await verdictsOf(dir);
+    if (verdicts.size === batch.length && batch.every((c) => verdicts.get(c.autoid) === 'pass')) for (const c of batch) whole.set(c, dir);
+  }
+  return { whole, again: cases.filter((c) => !whole.has(c)) };
+}
+/** The plan run each finished plan was judged in last: the one the compile is at, or the newest that has a case which was not in it. */
+async function sourcesOf(state: PipelineState, cases: readonly CaseState[], elsewhere: ReadonlySet<CaseState>): Promise<Map<string, CaseState[]>> {
+  const dirs = [state.plan_dir, ...(state.plan_history ?? []).map((row) => row.dir).reverse()], held = new Map<string, Set<string>>(), out = new Map<string, CaseState[]>();
+  if (elsewhere.size) for (const dir of dirs) if (!held.has(dir)) held.set(dir, new Set((await itemFiles(dir).catch((err: NodeJS.ErrnoException): Array<{ index: string; value: Record<string, unknown> }> => { if (err.code === 'ENOENT') return []; throw err; })).map((row) => String(row.value.id))));
+  for (const c of cases) {
+    const dir = elsewhere.has(c) ? dirs.find((one) => held.get(one)!.has(c.plan.item)) ?? state.plan_dir : state.plan_dir;
+    out.set(dir, [...(out.get(dir) ?? []), c]);
+  }
+  return out;
+}
 
 async function stageCarriedRun(
   state: PipelineState, open: Record<string, unknown>, base: string, exclude: string[], label: string,
-  members: CaseState[], carryArgs: string[], g: Gates, prepareExtra?: () => Promise<void>, previousPlan?: string,
+  members: CaseState[], carryArgs: string[], g: Gates, prepareExtra?: () => Promise<void>, previousPlan?: string, elsewhere: ReadonlySet<CaseState> = new Set(),
 ): Promise<{ opened: { target: string; planDir: string; openFile: string }; carriedBy: Carried }> {
   await mkdir(base, { recursive: true });
   try {
     const opened = await newPlanRun(state, open, base, exclude, label, g, undefined, previousPlan);
-    await mkdir(join(base, 'source-plans'), { recursive: true });
-    for (const c of members) await copyFile(join('cases', c.k, 'ready', `${c.plan.index}.json`), join(base, 'source-plans', `${c.plan.index}.json`));
+    const carriedBy: Carried = new Map(), sources = await sourcesOf(state, members, elsewhere);
     if (prepareExtra) await prepareExtra();
-    return { opened, carriedBy: await carryPlans(state, base, opened.planDir, carryArgs, g) };
+    for (const [index, [source, cases]] of [...sources].entries()) {
+      const plans = join(base, index ? `source-plans-${index + 1}` : 'source-plans'), into = join(base, index ? `carried-${index + 1}` : 'carried');
+      await mkdir(plans, { recursive: true });
+      for (const c of cases) await copyFile(join('cases', c.k, 'ready', `${c.plan.index}.json`), join(plans, `${c.plan.index}.json`));
+      for (const [autoid, row] of await carryPlans(state, base, opened.planDir, carryArgs, g, { source, plans, into })) carriedBy.set(autoid, row);
+    }
+    return { opened, carriedBy };
   } catch (error) {
     await rm(base, { recursive: true, force: true });
     throw error;
   }
 }
 
-async function openVolume(state: PipelineState, open: Record<string, unknown>, inPlay: CaseState[], out: CaseState[], why: (c: CaseState) => string, g: Gates, done: (message: string) => Reworked, _unsettled = false): Promise<Reworked> {
-  const members = inPlay.filter((c) => !out.includes(c));
-  if (!members.length) { for (const c of out) exclude(c, why(c)); return done(`共有 ${state.cases.length} 条，全部未通过测试执行，没有可交付的自动化用例`); }
+async function openVolume(state: PipelineState, open: Record<string, unknown>, inPlay: CaseState[], out: CaseState[], why: (c: CaseState) => string, g: Gates, done: (message: string) => Reworked, ran: Ran = new Map(), once: readonly CaseState[] = [], previousPlan?: string): Promise<Reworked> {
+  const left = inPlay.filter((c) => !out.includes(c));
+  if (!left.length) { for (const c of out) exclude(c, why(c)); return done(`共有 ${state.cases.length} 条，全部未通过测试执行，没有可交付的自动化用例`); }
+  const { whole, again: members } = await settled(left, ran);
+  const settle = (): void => { for (const c of left) { const dir = whole.get(c); if (dir === undefined) { delete c.passed_in; delete c.whole; } else { c.passed_in = dir; c.whole = true; } } };
+  if (!members.length) {
+    for (const c of out) exclude(c, why(c));
+    settle();
+    state.volume = { n: state.volume?.n ?? 0, result: 'passed' };
+    return done(`交付用的自动化用例 Excel 都已经整份测试执行正确：${left.length} 条，没有要再执行的${out.length ? `（${out.length} 条不放进：${out.map((c) => c.k).join('、')}）` : ''}`);
+  }
   // The directory is the first that is free, as a rework and a reopen take theirs: a compile that went on under a newer pack has the volumes of the pack before.
   const n = (state.volume?.n ?? 0) + 1;
   let at = n;
   while (existsSync(join(workRoot(state), `deliver-${at}`))) at++;
   const base = join(workRoot(state), `deliver-${at}`);
-  const excluded = [...state.cases.filter((c) => c.stage === 'excluded'), ...out].map((c) => c.autoid);
-  const { opened, carriedBy } = await stageCarriedRun(state, open, base, excluded, '交付用的测试执行的脚本编写运行', members, ['--exclude', excluded.join(',')], g);
+  const excluded = [...state.cases.filter((c) => c.stage === 'excluded'), ...out, ...whole.keys()].map((c) => c.autoid);
+  const { opened, carriedBy } = await stageCarriedRun(state, open, base, excluded, '交付用的测试执行的脚本编写运行', members, excluded.length ? ['--exclude', excluded.join(',')] : [], g, undefined, previousPlan, new Set(members.filter((c) => !inRun(c))));
   await switchRun(state, opened.target, opened.planDir, opened.openFile);
   state.volume = { n };
   for (const c of out) exclude(c, why(c));
+  settle();
   const actions: Action[] = [];
   const { carried, regated } = await takeCarried(state, members, carriedBy, g, actions);
   const step = summary(state, actions);
-  const message = `第 ${n} 次交付用的测试执行：${out.length} 条不放进自动化用例 Excel（${out.map((c) => c.k).join('、')}），${carried.length} 条已原样结转到新开的脚本编写运行 ${opened.target}（${opened.openFile}）${regated ? `，${regated} 条重新过关口` : ''}。${step.message}`;
+  const message = `第 ${n} 次交付用的测试执行：${out.length ? `${out.length} 条不放进自动化用例 Excel（${out.map((c) => c.k).join('、')}），` : ''}${once.length ? `${once.length} 条第一次没有通过，连同它那一份再执行一次（${once.map((c) => c.k).join('、')}），` : ''}${whole.size ? `${whole.size} 条所在的 Excel 已经整份通过，不再执行，` : ''}${carried.length} 条已原样结转到新开的脚本编写运行 ${opened.target}（${opened.openFile}）${regated ? `，${regated} 条重新过关口` : ''}。${step.message}`;
   return { ...step, message, round: n, carried, reworked: [], gave_up: out.filter((c) => c.gave_up).map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) };
 }
 
@@ -1650,7 +1709,7 @@ async function diagnosesOf(found: { dir: string; row: Record<string, unknown> })
 }
 
 export async function rework(state: PipelineState, open: Record<string, unknown>, returnsDir: string, notesDir: string | undefined, g: Gates): Promise<Reworked> {
-  const inPlay = state.cases.filter((c) => c.stage !== 'excluded');
+  const inPlay = state.cases.filter((c) => c.stage !== 'excluded'), here = inPlay.filter(inRun);
   const unfinished = inPlay.filter((c) => c.stage !== 'ready');
   if (unfinished.length) throw new CallFailure('invalid_parameters', `还有 ${unfinished.length} 条不是就绪（${unfinished.map((c) => c.k).join('、')}）；返工在一轮测试执行回来之后做`, '等待所有条目完成后重试');
   if (state.volume?.result) throw new CallFailure('invalid_parameters', state.volume.result === 'passed' ? `交付用的自动化用例 Excel 已经整份测试执行正确，不再返工：共有 ${state.cases.length} 条（其中 ${state.cases.length - inPlay.length} 条不放进这份 Excel）` : `交付用的自动化用例 Excel ${state.volume.n} 次测试执行都没有整份正确，测试执行到此为止（共 ${state.cases.length} 条）`, '直接组装交付目录');
@@ -1666,11 +1725,11 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
       for (const id of batchRow.cases) unsentByCase.set(String(id), info.reason);
     }
   }
-  const unsentOut = inPlay.filter((c) => !rows.has(c.autoid) && unsentByCase.has(c.autoid));
-  const reachedInPlay = inPlay.filter((c) => !unsentOut.includes(c));
+  const unsentOut = here.filter((c) => !rows.has(c.autoid) && unsentByCase.has(c.autoid));
+  const reachedInPlay = here.filter((c) => !unsentOut.includes(c));
   const unsentWhy = (c: CaseState) => `测试执行没有发到设备（${unsentByCase.get(c.autoid) ?? '环境条件未满足'}）`.slice(0, NOTE_CHARS);
   const blamed = culprits(rows.values());
-  const failed: CaseState[] = [], misread = new Map<CaseState, string[]>();
+  const failed: CaseState[] = [], misread = new Map<CaseState, string[]>(), before = state.rounds ?? Math.max(0, ...state.cases.map((c) => c.device_rounds ?? 0));
   for (const c of reachedInPlay) {
     const row = rows.get(c.autoid);
     if (!row) throw new CallFailure('invalid_parameters', `${returnsDir} 的这一轮测试执行里没有条目 ${c.autoid}；写这次合并运行的回传目录`, '检查回传目录与当前编译运行后重试');
@@ -1678,7 +1737,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     if (others.length) misread.set(c, others);
     if (!state.volume && neverSent(row)) c.unsent_rounds = (c.unsent_rounds ?? 0) + 1;
     else if (!state.volume && others.length) c.misread_rounds = (c.misread_rounds ?? 0) + 1;
-    else if (!state.volume && (!unjudged(row) || blamed.has(c.autoid))) c.device_rounds = (c.device_rounds ?? 0) + 1;
+    else if (!state.volume && (!unjudged(row) || blamed.has(c.autoid))) { state.rounds = before + 1; if (row.verdict !== 'pass') c.device_rounds = (c.device_rounds ?? 0) + 1; }
     if (state.volume || !unjudged(row) || blamed.has(c.autoid)) delete c.unsettled_rounds; else c.unsettled_rounds = (c.unsettled_rounds ?? 0) + 1;
     c.device_passed = row.verdict === 'pass';
     if (failedRow(row, blamed)) failed.push(c);
@@ -1699,7 +1758,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   // A case the specification says is unsupported that the device has confirmed so is not given another round: it leaves the compile with its fact kept, as a conflict with the manual does.
   const unsupported = state.volume ? [] : await confirmedUnsupportedCases(state, failed, ran, notesDir);
   const reworkable = failed.filter((c) => !unsupported.includes(c));
-  const round = Math.max(1, ...state.cases.map((c) => c.device_rounds ?? 0)) + 1;
+  const round = Math.max(1, state.rounds ?? before) + 1;
   const verdictOf = (c: CaseState) => String(rows.get(c.autoid)!.verdict);
   const verdictLabel = (v: string) => (isVerdict(v) ? vocabLabel('verdict', v) : v);
   // Three plans of a case that the runner would not send, or three runs that read other commands, end its rework as three device rounds do.
@@ -1710,23 +1769,27 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   const done = (message: string): Reworked => ({ ...summary(state, []), message, round, carried: [], reworked: [], gave_up: gaveUp.map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) });
   if (state.volume) {
     const notPassed = reachedInPlay.filter((c) => verdictOf(c) !== 'pass');
-    const outAll = [...notPassed, ...unsentOut];
+    const outAll = [...notPassed, ...unsentOut], elsewhere = inPlay.length - here.length;
     if (!outAll.length) {
       state.volume.result = 'passed';
-      return done(`交付用的自动化用例 Excel 整份测试执行正确：${inPlay.length} 条在同一次测试执行里逐条正确${state.cases.length - inPlay.length ? `（另有 ${state.cases.length - inPlay.length} 条不放进这份 Excel）` : ''}`);
+      return done(`交付用的自动化用例 Excel 整份测试执行正确：${here.length} 条在同一次测试执行里逐条正确${elsewhere ? `，${elsewhere} 条沿用此前整份通过的那次` : ''}${state.cases.length - inPlay.length ? `（另有 ${state.cases.length - inPlay.length} 条不放进这份 Excel）` : ''}`);
     }
     if (state.volume.n >= MAX_VOLUMES) {
+      const kept = (await settled(inPlay.filter((c) => !outAll.includes(c)), ran)).whole.size;
       state.volume.result = 'failed';
-      return done(`第 ${state.volume.n} 次交付用的测试执行仍有 ${outAll.length} 条没有通过（${outAll.map((c) => c.k).join('、')}），测试执行到此为止：没有整份检查正确的交付用自动化用例 Excel`);
+      return done(`第 ${state.volume.n} 次交付用的测试执行仍有 ${outAll.length} 条没有通过（${outAll.map((c) => c.k).join('、')}），测试执行到此为止：${kept ? `${kept} 条所在的自动化用例 Excel 已经整份通过，照常交付` : '没有整份检查正确的交付用自动化用例 Excel'}`);
     }
-    const out = failed.length ? [...failed, ...unsentOut] : outAll, verified = state.volume.n;
-    return openVolume(state, open, inPlay, out, (c) => unsentByCase.has(c.autoid) ? unsentWhy(c) : `交付用的测试执行第 ${verified} 次${failed.length ? '没有通过' : '的报告不完整、没有得出结论'}（判定：${verdictLabel(verdictOf(c))}）`, g, done, !failed.length);
+    // Every plan here has passed before, so one that does not pass now runs once more, with its workbook, and leaves when it does not pass then either.
+    const missed = failed.length ? failed : notPassed, verified = state.volume.n;
+    for (const c of missed) c.volume_fails = (c.volume_fails ?? 0) + 1;
+    const twice = missed.filter((c) => c.volume_fails! > 1), out = [...twice, ...unsentOut];
+    return openVolume(state, open, inPlay, out, (c) => unsentByCase.has(c.autoid) ? unsentWhy(c) : `交付用的测试执行里两次没有通过，最后一次是第 ${verified} 次${failed.length ? '' : '，报告不完整、没有得出结论'}（判定：${verdictLabel(verdictOf(c))}）`, g, done, ran, missed.filter((c) => !twice.includes(c)));
   }
   if (!failed.length) {
     const unsettled = reachedInPlay.filter((c) => verdictOf(c) !== 'pass');
     const out = [...unsettled, ...unsentOut];
-    if (!out.length) return done(`这一轮测试执行 ${inPlay.length} 条全部通过${state.cases.length - inPlay.length ? `（另有 ${state.cases.length - inPlay.length} 条不放进自动化用例 Excel）` : ''}，没有要返工的`);
-    return openVolume(state, open, inPlay, out, (c) => unsentByCase.has(c.autoid) ? unsentWhy(c) : `测试执行第 ${round - 1} 轮的报告不完整、没有得出结论（判定：${verdictLabel(verdictOf(c))}）`, g, done, true);
+    if (!out.length && here.length === inPlay.length) return done(`这一轮测试执行 ${inPlay.length} 条全部通过${state.cases.length - inPlay.length ? `（另有 ${state.cases.length - inPlay.length} 条不放进自动化用例 Excel）` : ''}，没有要返工的`);
+    return openVolume(state, open, inPlay, out, (c) => unsentByCase.has(c.autoid) ? unsentWhy(c) : `测试执行第 ${round - 1} 轮的报告不完整、没有得出结论（判定：${verdictLabel(verdictOf(c))}）`, g, done, ran);
   }
   // A case that used its rounds leaves the rework alone: the rounds the others have left are theirs.
   const active = reworkable.filter((c) => !gaveUp.includes(c));
@@ -1745,12 +1808,14 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   const rewrite = active.filter((c) => !pending.has(c.autoid));
   const leaving = [...unsentOut, ...conflicts, ...unsupported, ...gaveUp];
   const closedWhy = (c: CaseState) => unsentByCase.has(c.autoid) ? unsentWhy(c) : unsupported.includes(c) ? CLOSING.unsupported : gaveUp.includes(c) ? c.gave_up! : CLOSING.author_conflict;
-  if (!rewrite.length) return openVolume(state, open, inPlay, leaving, closedWhy, g, done);
-  const remaining = reachedInPlay.filter((c) => !leaving.includes(c));
+  if (!rewrite.length) return openVolume(state, open, inPlay, leaving, closedWhy, g, done, ran);
+  // What passed is not run again in this round: it waits for the delivery run, in which every workbook passes as a whole.
+  const passedNow = reachedInPlay.filter((c) => !leaving.includes(c) && verdictOf(c) === 'pass'), waiting = [...inPlay.filter((c) => !inRun(c)), ...passedNow];
+  const remaining = reachedInPlay.filter((c) => !leaving.includes(c) && !passedNow.includes(c));
   const base = join(workRoot(state), `rework-${at}`), priorPlans = join(base, 'prior-plans'), ranIn = ran;
   const noticed = new Map<CaseState, string[]>();
-  const nextExcluded = [...state.cases.filter((c) => c.stage === 'excluded'), ...leaving].map((c) => c.autoid);
-  const carryArgs = [...(leaving.length ? ['--exclude', nextExcluded.join(',')] : []), '--rework', rewrite.map((c) => c.autoid).join(',')];
+  const nextExcluded = [...state.cases.filter((c) => c.stage === 'excluded'), ...leaving, ...waiting].map((c) => c.autoid);
+  const carryArgs = [...(nextExcluded.length ? ['--exclude', nextExcluded.join(',')] : []), '--rework', rewrite.map((c) => c.autoid).join(',')];
   const { opened, carriedBy } = await stageCarriedRun(state, open, base, nextExcluded, '新的脚本编写运行', remaining, carryArgs, g, async () => {
     await mkdir(priorPlans, { recursive: true });
     // The writer reads the plan that ran with its long names as the length placeholders they were made from: a name read from expanded text is copied by hand, and a hand-copied length goes wrong unnoticed. The other copies keep their bytes.
@@ -1766,6 +1831,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   });
   await switchRun(state, opened.target, opened.planDir, opened.openFile);
   for (const c of leaving) exclude(c, closedWhy(c));
+  for (const c of passedNow) c.passed_in = ran.get(c.autoid)!.dir;
   for (const c of rewrite) {
     const notes = notesDir && existsSync(join(notesDir, `${c.plan.index}.json`)) ? notesDir : undefined;
     const kept = notes ? await readJson(join(notes, `${c.plan.index}.json`)).catch(() => null) : null;
@@ -1783,7 +1849,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   const { carried } = await takeCarried(state, remaining.filter((c) => !rewrite.includes(c)), carriedBy, g, actions);
   await fill(state, g, actions, (c, error) => stop(c, `第 ${round} 轮的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`));
   const step = summary(state, actions);
-  const message = `第 ${round} 轮返工：新开脚本编写运行 ${opened.target}（${opened.openFile}），${carried.length} 条通过的已结转，${rewrite.length} 条没通过的带着上一轮计划和设备回传重新派编写${conflicts.length ? `，${conflicts.length} 条因测试用例与手册冲突移出返工（待作者或用户裁定）` : ''}${unsupported.length ? `，${unsupported.length} 条规格书写明不支持、设备输出与此一致，不再返工（待用户裁定）` : ''}${gaveUp.length ? `，${gaveUp.length} 条用完 ${MAX_ROUNDS} 轮（${gaveUp.map((c) => c.k).join('、')}），不再返工` : ''}。${step.message}`;
+  const message = `第 ${round} 轮返工：新开脚本编写运行 ${opened.target}（${opened.openFile}），${rewrite.length} 条没通过的带着上一轮计划和设备回传重新派编写${waiting.length ? `，${waiting.length} 条已经通过的这一轮不再执行，留到最后整份验证` : ''}${carried.length ? `，${carried.length} 条没有得出结论的原样再执行` : ''}${conflicts.length ? `，${conflicts.length} 条因测试用例与手册冲突移出返工（待作者或用户裁定）` : ''}${unsupported.length ? `，${unsupported.length} 条规格书写明不支持、设备输出与此一致，不再返工（待用户裁定）` : ''}${gaveUp.length ? `，${gaveUp.length} 条用完 ${MAX_ROUNDS} 轮（${gaveUp.map((c) => c.k).join('、')}），不再返工` : ''}。${step.message}`;
   return { ...step, message, round, carried, reworked: rewrite.map((c) => c.k), gave_up: gaveUp.map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) };
 }
 
@@ -1808,15 +1874,17 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   if (busy.length) throw new CallFailure('invalid_parameters', `还有 ${busy.length} 条没走完流水线（${busy.map((c) => c.k).join('、')}）；等它们结束再新开`, '等待所有条目走完流水线后再试');
   const refused = refusedFile === undefined ? new Map<CaseState, string>() : await refusedCases(state, refusedFile);
   for (const [c, words] of refused) stop(c, words || 'Hub 没有受理这条自动化用例');
-  const out = state.cases.filter(c => c.stage === 'stopped'), members = state.cases.filter(c => c.stage === 'ready');
+  const out = state.cases.filter(c => c.stage === 'stopped'), ready = state.cases.filter(c => c.stage === 'ready'), members = ready.filter(inRun);
   const why = (c: CaseState) => (c.stopped ?? '').slice(0, NOTE_CHARS);
+  // Nothing is left to run in this round, and what passed in the rounds before still has to pass in its workbook as a whole. The new run names the one it replaces, as below.
+  if (!members.length && ready.length) return openVolume(state, open, [...ready, ...out], out, why, g, (message) => ({ ...summary(state, []), message, round: state.volume?.n ?? 0, carried: [], reworked: [], gave_up: [] }), new Map(), [], state.plan_run);
   if (!members.length) {
     for (const c of out) exclude(c, why(c));
     return { ...summary(state, []), message: `停下的 ${out.length} 条（${out.map(c => c.k).join('、')}）不进这次编译，没有就绪的计划可以合并` };
   }
   let n = 1;
   while (existsSync(join(workRoot(state), `reopen-${n}`))) n++;
-  const base = join(workRoot(state), `reopen-${n}`), excluded = [...state.cases.filter((c) => c.stage === 'excluded'), ...out].map((c) => c.autoid);
+  const base = join(workRoot(state), `reopen-${n}`), excluded = [...state.cases.filter((c) => c.stage === 'excluded'), ...out, ...ready.filter((c) => !inRun(c))].map((c) => c.autoid);
   const carryArgs = excluded.length ? ['--exclude', excluded.join(',')] : [];
   // Reopening after a write or gate stopped replaces a possibly unsubmitted plan. Name its successor while the
   // booking still stands, so an ended compile does not keep its workflow pack active (M16, 2026-12-20).
@@ -1913,22 +1981,16 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     delete c.hand_in;
     // What the devices said was said of the workbooks of the runs before: under the new run every case is verified again, with its rounds. That a plan has
     // passed stays known until then: it is shown to the writers of cases like it, and a plan sent through a second renewal is still one that passed.
-    delete c.device_rounds; delete c.unsent_rounds; delete c.misread_rounds; delete c.unsettled_rounds; delete c.gave_up; delete c.audit_rewrite;
+    delete c.device_rounds; delete c.unsent_rounds; delete c.misread_rounds; delete c.unsettled_rounds; delete c.gave_up; delete c.audit_rewrite; delete c.passed_in; delete c.whole; delete c.volume_fails;
     if (passed.has(c) && c.stage === 'ready') c.device_passed = true; else delete c.device_passed;
   }
-  delete state.volume;
+  delete state.volume; delete state.rounds;
   // Left out by whoever launched the compile, not by the flow: the cases the open record leaves out that the pipeline never had.
   const had = new Set(state.cases.map((c) => c.autoid)), leftOut = recordedExclude(open).filter((autoid) => !had.has(autoid));
   const members = state.cases.filter((c) => c.stage === 'ready');
   // The plan run a ready plan was written in: the newest of the compile's plan runs that has the case. Its record of the case is what the
   // carry compares with the new run's.
-  const dirs = [state.plan_dir, ...(state.plan_history ?? []).map((row) => row.dir).reverse()], held = new Map<string, Set<string>>();
-  for (const dir of dirs) if (!held.has(dir)) held.set(dir, new Set((await itemFiles(dir).catch((err: NodeJS.ErrnoException): Array<{ index: string; value: Record<string, unknown> }> => { if (err.code === 'ENOENT') return []; throw err; })).map((row) => String(row.value.id))));
-  const bySource = new Map<string, CaseState[]>();
-  for (const c of members) {
-    const dir = dirs.find((one) => held.get(one)!.has(c.plan.item)) ?? state.plan_dir;
-    bySource.set(dir, [...(bySource.get(dir) ?? []), c]);
-  }
+  const bySource = await sourcesOf(state, members, new Set(members));
   let n = 1;
   while (existsSync(join(workRoot(state), `renew-${n}`))) n++;
   const base = join(workRoot(state), `renew-${n}`);
@@ -1973,7 +2035,7 @@ export async function collect(state: PipelineState, out: string): Promise<{ copi
   if (notDone.length) throw new CallFailure('invalid_parameters', `还有 ${notDone.length} 条没走完流水线（${notDone.join('、')}）；等它们结束再收拢`, '等待所有条目走完流水线后重试');
   await mkdir(out, { recursive: true });
   let copied = 0;
-  for (const c of state.cases.filter((row) => row.stage === 'ready')) {
+  for (const c of state.cases.filter((row) => row.stage === 'ready' && inRun(row))) {
     const kept = join('cases', c.k, 'ready', `${c.plan.index}.json`), from = existsSync(kept) ? kept : join('cases', c.k, 'plan', `${c.plan.index}.json`);
     if (c.ready_sha256 && (await sha256File(from)) !== c.ready_sha256) throw new CallFailure('invalid_parameters', `${c.k} 就绪时留下的计划 ${from} 被改过（摘要对不上）`, '保留原运行和计划');
     await copyFile(from, join(out, `${c.plan.index}.json`), 1 ); copied++;

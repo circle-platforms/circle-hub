@@ -24,11 +24,11 @@ test('S12 整条流程：两批的编译交付以后（一条每一轮都没有�
   const second = await runCompileFlow(bed, { cases, width: count, folder: first.folder, fail: [{ batch: 1, at: 1, rounds: 1 }] });
   const failedCommands = second.commands.filter((one) => one.code !== 0);
   assert.deepEqual([second.result.status, failedCommands], ['done', []], '接着做完：' + JSON.stringify([second.result.reason ?? second.result.totals, failedCommands]).slice(0, 2000));
-  assert.deepEqual([second.result.totals, second.submissions], [{ cases: count, accepted: count, failed: 0, unsettled: 0, unrun: 0 }, [size, 2, size, 2]], '每条用例都交付，第一轮失败一条后返工一轮，两批各上机两次');
+  assert.deepEqual([second.result.totals, second.submissions], [{ cases: count, accepted: count, failed: 0, unsettled: 0, unrun: 0 }, [size, 2, 1, size]], '每条用例都交付：第一轮第二批整份通过，不再执行；第一批没有通过的那一条返工后单独执行，再整份执行一次');
   assert.equal(existsSync(join(first.folder, 'previous-compile-1')), false, '没有收起');
   assert.equal(existsSync(join(first.folder, 'rework-4', 'open-compile.json')), true, '续跑后返工避开已有的 rework-2、rework-3，新开 rework-4');
   const after = json(join(first.folder, 'pipeline.json')) as { plan_run: string; plan_dir: string; renewed: number };
-  assert.deepEqual([after.plan_dir, after.renewed], [join('rework-4', 'plan-run'), before.plan_history.length + 1], '续跑后新开了脚本编写运行并完成了一轮返工，此前的各轮不再算进交付');
+  assert.deepEqual([after.plan_dir, after.renewed], [join('deliver-2', 'plan-run'), before.plan_history.length + 1], '续跑后新开了脚本编写运行，完成了一轮返工和交付用的测试执行，此前的各轮不再算进交付');
   assert.deepEqual(second.agents.filter((label) => label.startsWith('重组 ')), [], '没有一条用例重新重组：' + JSON.stringify(second.agents));
   // The case that had used its rounds is written again with what its last run returned: the plan the device had failed is not sent there once more.
   assert.deepEqual(second.agents.filter((label) => label.startsWith('编写 ')).map((label) => label.split(' ')[1]).sort(), ['00', '01'], '重新编写的只有上次放下的那一条，和续跑后第一轮上机失败的那一条：' + JSON.stringify(second.agents));

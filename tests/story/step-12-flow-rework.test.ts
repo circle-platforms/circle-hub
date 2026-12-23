@@ -21,7 +21,7 @@ test('S12 整条流程：多于一批的脑图，每批各有一条第一轮没�
   const failedCommands = ran.commands.filter((one) => one.code !== 0);
   assert.deepEqual([ran.result.status, failedCommands], ['done', []], '一次启动走到交付，没有一条命令失败：' + JSON.stringify([ran.result.reason ?? ran.result, failedCommands]).slice(0, 2000));
   assert.deepEqual(ran.result.totals, all(count));
-  assert.deepEqual([ran.submissions, ran.failed.length], [[size, 2, size, 2], 2], '两轮各分两批发到设备上，第一轮有两条在设备上没有通过');
+  assert.deepEqual([ran.submissions, ran.failed.length], [[size, 2, 1, 1, size, 2], 2], '第一轮分两批发到设备上，有两条没有通过；第二轮只发这两条；都通过以后两批各整份执行一次');
 
   // the rework: the two that did not pass were analysed and written again, each with the plan that ran, stamped with the run its batch was judged in
   const analysed = ran.agents.filter((label) => label.startsWith('失败分析 ')), rewritten = ran.agents.filter((label) => label.startsWith('编写 '));

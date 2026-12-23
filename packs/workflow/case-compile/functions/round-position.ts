@@ -45,11 +45,13 @@ export function judgeRefusedStop(c: { stop_kind?: 'judge_refused'; stopped?: str
 export interface CaseView {
   k: string; autoid: string; title: string; plan: { index: string; item: string }; stage: string;
   stopped?: string; stop_kind?: 'judge_refused'; judge_gate?: { stage: string; plan_run: string; plan_sha256: string; code?: string }; excluded?: string; run_index?: string; device_rounds?: number; review?: string[];
+  /** The case is not in the run the compile is at: it passed in the run with these returns. `whole`: its workbook passed as a whole there, and is what is delivered. */
+  passed_in?: string; whole?: true;
   prior?: Array<{ plans: string; returns: string; notes?: string }>;
 }
 export interface StateView {
   schema: string; width?: number; recompose_run: string; plan_run: string; plan_dir: string; open?: string; judge?: 'model' | 'jev';
-  volume?: { n: number; result?: 'passed' | 'failed' }; plan_history?: Array<{ run: string; dir: string }>; renewed?: number; cases: CaseView[];
+  volume?: { n: number; result?: 'passed' | 'failed' }; rounds?: number; plan_history?: Array<{ run: string; dir: string }>; renewed?: number; cases: CaseView[];
 }
 
 export interface ReturnRow {
@@ -78,7 +80,7 @@ export interface Position {
     /** How many subagents the pipeline has at work at a time (its recomposers, writers and auditors); the workflow has no more failure analyses at work than that. */
     width: number;
     volume: { n: number; result?: 'passed' | 'failed' } | null;
-    counts: { cases: number; in_play: number; ready: number; stopped: number; excluded: number; unfinished: number };
+    counts: { cases: number; in_play: number; ready: number; /** Of the cases in play, those the plan run of this round has: the others passed in an earlier one. */ in_run: number; stopped: number; excluded: number; unfinished: number };
     device_rounds: number;
     stopped: Array<{ k: string; autoid: string; reason: string; kind?: 'judge_refused'; resume_judge?: boolean }>;
     /** The registered causes of a failure with their labels: the hand-back of a failure analysis takes one of these codes. */
@@ -249,13 +251,13 @@ export async function rowsOfRound(returnsDir: string): Promise<ReturnType<typeof
   return rows;
 }
 
-/** The latest device returns of a round directory that reached a device, of its first batch: an attempt counts when its index.json is there and a job of it has rows. */
+/**
+ * The latest device returns of a round directory that reached a device, of its first batch: an attempt counts when its index.json is there and a job of it has
+ * rows. A round runs what has not passed yet, so its first batch may be any of the compile's.
+ */
 export async function latestReturns(round: string): Promise<{ dir: string; index: Record<string, unknown> } | null> {
-  for (const attempt of (await numbered(round, RETURNS_PREFIX)).reverse()) {
-    const index = await readIndex(attempt.dir);
-    if (reached(index)) return { dir: attempt.dir, index };
-  }
-  return null;
+  const [first] = await roundReturns(round);
+  return first ? { dir: first.dir, index: first.index } : null;
 }
 
 const itemFile = (state: StateView, c: CaseView): string => join(state.plan_dir, 'items', `${c.run_index ?? c.plan.index}.json`);
@@ -346,10 +348,9 @@ export async function position(input: { state: string; open: string; recomposeDi
   // (a round can hold the third batch alone). A compile of one batch has batch 1 alone, kept in the directories without a batch suffix.
   const roundRecord = typeof state.open === 'string' && state.open !== '' ? await readJson(state.open) : null;
   const listed = isRecord(roundRecord) && Array.isArray(roundRecord.batches) ? roundRecord.batches.filter(isRecord) : [];
-  const left = new Set(state.cases.filter((c) => c.stage === 'excluded').map((c) => c.autoid));
+  const left = new Set(state.cases.filter((c) => c.stage === 'excluded' || c.passed_in !== undefined).map((c) => c.autoid));
   const batched = isRecord(roundRecord) && inBatches(roundRecord);
   const batchNumbers = batched ? listed.filter((b) => Number.isInteger(b.batch) && Array.isArray(b.cases) && b.cases.some((id) => !left.has(String(id)))).map((b) => Number(b.batch)) : [1];
-  if (!batchNumbers.length) batchNumbers.push(1);
 
   const merges = await mergesOf(round, state.plan_run);
   const everyRun: string[] = [];
@@ -361,6 +362,8 @@ export async function position(input: { state: string; open: string; recomposeDi
   }
 
   const returned = await roundReturns(round);
+  // No case in play is in this run any more (the last ones left, and the others passed before with their workbooks): the round is the batches that came back.
+  if (!batchNumbers.length) batchNumbers.push(...(returned.length ? returned.map((r) => r.batch) : [1]));
   const attempts = await batchDirs(round, RETURNS_PREFIX);
   // In a multi-batch compile, a batch that already stopped once, was resubmitted on relaunch (Decision 219), and whose post-resubmit attempt
   // still ended as not_dispatched is settled as unsent for this round so the remaining batches can proceed instead of deadlocking the compile.
@@ -420,7 +423,7 @@ export async function position(input: { state: string; open: string; recomposeDi
       if (!settled || !Array.isArray(batchRow.cases)) continue;
       for (const id of batchRow.cases) unsentCaseDir.set(String(id), settled.dir);
     }
-    for (const c of state.cases.filter((row) => row.stage === 'ready')) {
+    for (const c of state.cases.filter((row) => row.stage === 'ready' && row.passed_in === undefined)) {
       const found = byCase.get(c.autoid);
       const row = found?.row;
       if (row?.verdict === 'pass') { passed++; continue; }
@@ -440,7 +443,8 @@ export async function position(input: { state: string; open: string; recomposeDi
       });
     }
   }
-  const allPassed = done !== null && rows.length === 0;
+  // The cases that passed in an earlier run are delivered with this one only where their workbook has passed as a whole.
+  const before = state.cases.filter((c) => c.stage === 'ready' && c.passed_in !== undefined), allPassed = done !== null && rows.length === 0 && before.every((c) => c.whole === true);
   const everyJob = returned.flatMap((r) => (r.index.jobs as unknown[]).filter(isRecord));
   const residueChecks = await deterministicResidueChecks({ round, planDir: state.plan_dir, openRecord: isRecord(record) ? record : null, done: done ? { dir: done.dir, index: { ...done.index, jobs: everyJob } } : null, unsent, unsentFacts, allPassed });
   const notesDir = join(round, NOTES_DIRECTORY);
@@ -456,8 +460,8 @@ export async function position(input: { state: string; open: string; recomposeDi
       limits: { device_rounds: MAX_ROUNDS, volumes: MAX_VOLUMES },
       width: typeof state.width === 'number' && state.width >= 1 ? Math.floor(state.width) : 1,
       volume: state.volume ? { ...state.volume } : null,
-      counts: { cases: state.cases.length, in_play: inPlay.length, ready: count('ready'), stopped: count('stopped'), excluded: count('excluded'), unfinished: state.cases.filter((c) => RUNNING.has(c.stage)).length },
-      device_rounds: Math.max(0, ...state.cases.map((c) => c.device_rounds ?? 0)),
+      counts: { cases: state.cases.length, in_play: inPlay.length, ready: count('ready'), in_run: inPlay.filter((c) => c.passed_in === undefined).length, stopped: count('stopped'), excluded: count('excluded'), unfinished: state.cases.filter((c) => RUNNING.has(c.stage)).length },
+      device_rounds: state.rounds ?? Math.max(0, ...state.cases.map((c) => c.device_rounds ?? 0)),
       stopped: state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ k: c.k, autoid: c.autoid, reason: c.stopped ?? '', ...(judgeRefusedStop(c) ? { kind: 'judge_refused' as const, resume_judge: c.judge_gate !== undefined } : {}) })),
       attribution_codes: ATTRIBUTION.map((code) => ({ code, label: labelOf('attribution', code) })),
       excluded: state.cases.filter((c) => c.stage === 'excluded').map((c) => ({ autoid: c.autoid, title: c.title, reason: c.excluded ?? '' })),
@@ -466,7 +470,7 @@ export async function position(input: { state: string; open: string; recomposeDi
       merge: { dir: inProgress ? latest!.dir : dirOfBatch(round, MERGE_PREFIX, (latest?.n ?? 0) + 1, at), run, refused, ...(inProgress ? { in_progress: true } : {}), ...(batched ? { batch: at } : {}) },
       merge_runs: everyRun,
       delivery: { dir: join(input.dir ?? '', `${DELIVERY_PREFIX}${((await numbered(input.dir || '.', DELIVERY_PREFIX)).at(-1)?.n ?? 0) + 1}`) },
-      returns: { dir: dirOfBatch(round, RETURNS_PREFIX, (ownAttempts.at(-1)?.n ?? 0) + 1, at), done: done?.dir ?? null, ...(batched ? { batches: { all: batchNumbers.length, back: batchNumbers.filter(isBack).length } } : {}), ...(unsent ? { unsent: true, last: ownAttempts.at(-1)!.dir } : {}), ...(unsentFacts.length ? { unsent_facts: unsentFacts } : {}), passed, all_passed: allPassed, rows },
+      returns: { dir: dirOfBatch(round, RETURNS_PREFIX, (ownAttempts.at(-1)?.n ?? 0) + 1, at), done: done?.dir ?? null, ...(batched ? { batches: { all: batchNumbers.length, back: batchNumbers.filter(isBack).length } } : {}), ...(unsent ? { unsent: true, last: ownAttempts.at(-1)!.dir } : {}), ...(unsentFacts.length ? { unsent_facts: unsentFacts } : {}), passed, ...(before.length ? { passed_before: before.length } : {}), all_passed: allPassed, rows },
       ...(residueChecks ? { residue_checks: residueChecks } : {}),
       notes: { dir: notesDir, have },
     },

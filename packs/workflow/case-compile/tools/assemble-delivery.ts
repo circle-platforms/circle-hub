@@ -99,7 +99,7 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
   const rows = ran === null ? null : [...ran.values()].map((found) => found.row);
   const byCase = new Map((rows ?? []).map((row) => [String(row.item), row]));
   const members = state.cases.filter((c) => c.stage === 'ready');
-  const whole = rows !== null && members.length > 0 && members.every((c) => byCase.get(c.autoid)?.verdict === 'pass');
+  const whole = rows !== null && members.length > 0 && members.every((c) => c.whole === true || byCase.get(c.autoid)?.verdict === 'pass');
   const accepted = whole ? members.map((c) => c.autoid) : [];
   const dropped = new Set(input.drop ?? []);
   const wanted = [...new Set([...state.cases.map((c) => c.autoid), ...left, ...(input.add ?? [])])].filter((autoid) => !accepted.includes(autoid) && !dropped.has(autoid));
@@ -152,7 +152,7 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
       if (!texts.length) texts = await deviceOutputs(ran.dir, autoid);
     }
     if (!texts.length) { candidates.push({ autoid, source: 'pipeline', note: noOutputNote(c, sent) }); continue; }
-    const passed = byCase.get(autoid)?.verdict === 'pass';
+    const passed = byCase.get(autoid)?.verdict === 'pass' || c.passed_in !== undefined;
     const evidence = lastOwnLine(texts);
     candidates.push({
       autoid, source: 'pipeline',

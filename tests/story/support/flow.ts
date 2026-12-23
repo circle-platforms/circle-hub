@@ -21,10 +21,12 @@ import { goodData } from '../../../packs/workflow/case-compile/functions/test-su
 import { attachRecompositionFields } from '../../../packs/workflow/case-compile/testing/recompose-hub-helper.ts';
 import { GOOD_EXPECTED, GOOD_STEP, mindmapOf, waitUntil, type CaseSpec, type CompileBed, type Submission } from './compile.ts';
 
-/** A case that the devices fail: the one at `at` (from 0) of batch `batch` (from 1), in its first `rounds` device rounds of this launch. */
+/** A case that the devices fail: the one at `at` (from 0) of batch `batch` (from 1), the first `rounds` times it runs in this launch, or after it passed `passes` times. */
 export interface CasePlace { scope?: number; batch: number; at: number }
 export interface DeviceFailure extends CasePlace {
   rounds: number;
+  /** The runs it passes before it fails: a plan that passes and, run again, does not. */
+  passes?: number;
   /** A recorded CLI syntax rejection. The next writer changes the method, optionally repeating the rejected call once first. */
   rejected?: 'change_call' | 'repeat_then_change';
 }
@@ -179,16 +181,17 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
 
   // The devices: a case named to fail does so each time it is sent, for its first rounds of this launch; the batches are known once the compile is open.
   const sentBefore = bed.gateway.submissions.length, sent = () => bed.gateway.submissions.slice(sentBefore);
-  const failing = new Map<string, number>(), failed = new Set<string>();
+  const failing = new Map<string, { passes: number; rounds: number }>(), failed = new Set<string>();
   const indexFile = join(folder, 'compile-scopes', 'index.json');
   const schedule = (): Schedule | undefined => existsSync(indexFile) ? json(indexFile) : undefined;
   const currentScope = (): number => { const index = schedule(); return index ? activeScope(index).number : 1; };
   const scopeFolder = (scope: number) => scope === 1 ? folder : join(folder, 'compile-scopes', String(scope));
   class ByRound extends Map<string, 'good' | 'bad'> {
     override get(id: string): 'good' | 'bad' | undefined {
-      const rounds = failing.get(id);
-      if (rounds === undefined) return super.get(id);
-      if (sent().filter((one) => one.ids.includes(id)).length > rounds) return 'good';
+      const place = failing.get(id);
+      if (place === undefined) return super.get(id);
+      const run = sent().filter((one) => one.ids.includes(id)).length;
+      if (run <= place.passes || run > place.passes + place.rounds) return 'good';
       failed.add(id);
       return 'bad';
     }
@@ -210,7 +213,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
     for (const place of options.fail ?? []) {
       const id = idOf(place);
       if (id) {
-        failing.set(id, place.rounds);
+        failing.set(id, { passes: place.passes ?? 0, rounds: place.rounds });
         bed.gateway.behaviour.log.set(id, SAID(id));
         if (place.rejected !== undefined) {
           const command = options.cases.find(one => one.autoid === id)?.step ?? GOOD_STEP;
@@ -220,7 +223,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
         }
       }
     }
-    for (const id of refusedByDevice()) { failing.set(id, Number.MAX_SAFE_INTEGER); bed.gateway.behaviour.log.set(id, SAID(id)); }
+    for (const id of refusedByDevice()) { failing.set(id, { passes: 0, rounds: Number.MAX_SAFE_INTEGER }); bed.gateway.behaviour.log.set(id, SAID(id)); }
   };
 
   // What a stand-in throws is this story's own failure. The workflow would report it as a tool or a subagent that did not run, so the

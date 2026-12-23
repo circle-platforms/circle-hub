@@ -91,7 +91,7 @@ test('S12 两个批次的失败分析没有交回结论，既有分析保留，�
   const size = DISPATCH.max_items, count = size + 2, cases = standardCases(autoids(count));
   const run = await runCompileFlow(bed, { cases, width: count, fail: [{ batch: 1, at: 3, rounds: 1 }, { batch: 2, at: 0, rounds: 1 }], slip: { batch: 1, at: 3, times: 1 } });
   noPackRestart(run);
-  assert.deepEqual([run.result.totals, run.submissions], [all(count), [size, 2, size, 2]]);
+  assert.deepEqual([run.result.totals, run.submissions], [all(count), [size, 2, 1, 1, size, 2]]);
   assert.deepEqual(run.agents.filter(shown => shown.startsWith('失败分析 ')).map(label).sort(), ['失败分析 03', '失败分析 ' + size]);
   assert.equal(run.commands.filter(one => one.label.startsWith('记下失败分析 ') && one.code === 0).length, 1);
   const rows = state(run).cases;
@@ -114,7 +114,7 @@ test('S12 失败分析交回了不能通过检查的结论，不再询问相同�
     businessFailures: { [ids[0]!]: 'invalid_analysis', [ids[2]!]: 'misquoted_analysis' },
   });
   noPackRestart(run);
-  assert.deepEqual([run.result.totals, run.submissions], [all(4), [4, 4]]);
+  assert.deepEqual([run.result.totals, run.submissions], [all(4), [4, 3, 4]]);
   assert.deepEqual(run.agents.filter(shown => shown.startsWith('失败分析 ')).map(label).sort(), ['失败分析 00', '失败分析 01', '失败分析 02']);
   const noted = run.commands.filter(one => one.label.startsWith('记下失败分析 '));
   assert.equal(noted.length, 3);

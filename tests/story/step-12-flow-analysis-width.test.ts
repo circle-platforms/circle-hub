@@ -27,8 +27,7 @@ test('S12 整条流程：九条第一轮没有通过，同时在做的失败分�
   assert.ok(fail.length > width, '第一轮没有通过的条数多于流水线的并发数');
   assert.equal(ran.analysing, width, '同时在做的失败分析，最多是流水线的并发数');
   assert.deepEqual(ran.result.totals, { cases: count, accepted: count - 3, failed: 3, unsettled: 0, unrun: 0 });
-  const rounds = ran.submissions.length / 2 - 1;
-  assert.deepEqual(ran.submissions, [...Array.from({ length: rounds }, () => [size, 2]).flat(), size - 2, 1], '每一轮两批都上机；放下三条之后，其余的分两批重新上机验证');
+  assert.deepEqual(ran.submissions, [size, 2, 8, 1, 2, 1, size - 2, 1], '第二、第三轮只执行还没有通过的；放下三条之后，其余的分两批整份执行一次');
   const delivery = isAbsolute(String(ran.result.delivery)) ? String(ran.result.delivery) : join(ran.folder, String(ran.result.delivery));
   for (const name of ['case.xlsx', 'delivery_report.md', 'unsuccessful_cases.xlsx', 'unsuccessful_cases.md']) assert.ok(existsSync(join(delivery, name)), '交付目录里有 ' + name + '：' + readdirSync(delivery).join(', '));
   const told = ran.result.cases as Array<{ autoid: string; status: string }>;
