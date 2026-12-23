@@ -2153,6 +2153,8 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   const passedNow = state.volume ? (await settled(here, ran)).whole : new Map(here.flatMap((c) => { const found = ran.get(c.autoid); return found?.row.verdict === 'pass' ? [[c, found.dir] as const] : []; }));
   const members = here.filter((c) => !passedNow.has(c));
   const why = (c: CaseState) => stopWords(c.stop_kind, c.stopped);
+  // The round the audit has ended is one of the case's, also where none follows it.
+  for (const c of out) if (c.stop_kind === 'audit_refused') c.audit_rounds = (c.audit_rounds ?? 0) + 1;
   // A case the audit sent back is written again in the next round, and the others go to the device without it. Where nothing else is left to run in this round the next
   // one begins at once, and so it does in a delivery run: its workbooks have to pass as a whole, with every case they are to hold.
   const now = !members.length || state.volume ? [...state.cases.filter((c) => c.next_round), ...sentBack] : [], later = now.length ? [] : sentBack;
@@ -2576,7 +2578,7 @@ export async function collect(state: PipelineState, out: string): Promise<{ copi
     await copyFile(from, join(out, `${c.plan.index}.json`), 1 ); copied++;
   }
   const reviewed = state.cases.filter((c) => c.stage !== 'excluded' && c.review?.length).map((c) => ({ autoid: c.autoid, notes: c.review! }));
-  const excluded = state.cases.filter((c) => c.stage === 'excluded').map((c) => ({ autoid: c.autoid, reason: c.excluded ?? '' }));
+  const excluded = state.cases.filter((c) => c.stage === 'excluded' && !c.next_round).map((c) => ({ autoid: c.autoid, reason: c.excluded ?? '' }));
   return { copied, stopped: state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ autoid: c.autoid, reason: c.stopped ?? '' })), not_done: [], ...(reviewed.length ? { reviewed } : {}), ...(excluded.length ? { excluded } : {}) };
 }
 

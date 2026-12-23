@@ -741,7 +741,9 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       const record = recompositionRecordOf(item, lateOf.get(planRun));
       if (record !== undefined) recompositions.set(outcome.autoid, record);
     }
-    const closed = closeFailed(assembly.cases, notes, rounds, authored, deviceTexts, conflictGround, recompositions, syntaxRejected);
+    // The cases the compile has left out, by its state file, each with the rounds an audit ended.
+    const left = new Map<string, number>(isRecord(pipelineState) && Array.isArray(pipelineState.cases) ? pipelineState.cases.flatMap((c) => isRecord(c) && c.stage === 'excluded' && typeof c.autoid === 'string' ? [[c.autoid, typeof c.audit_rounds === 'number' ? c.audit_rounds : 0] as const] : []) : []);
+    const closed = closeFailed(assembly.cases, notes, rounds, authored, deviceTexts, conflictGround, recompositions, syntaxRejected, left);
     const facts: Record<string, MissingFact> = {};
     const unrun = closed.cases.filter((c) => c.status !== 'accepted').map((c) => c.autoid);
     const bases = new Map<string, NonNullable<ReturnType<typeof caseBasisOf>>>();
@@ -770,7 +772,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       return gaps.length ? { ...found, gaps, attributions: [...new Set(gaps.flatMap((gap) => gap.attribution ? [gap.attribution] : []))] } : undefined;
     };
     // The cases the pipeline stopped and left out before a plan of theirs was accepted: its state file is the record.
-    const unwritten = new Set<string>(isRecord(pipelineState) && Array.isArray(pipelineState.cases) ? pipelineState.cases.flatMap((c) => isRecord(c) && c.stage === 'excluded' && typeof c.autoid === 'string' && !compiledIds.has(c.autoid) ? [c.autoid] : []) : []);
+    const unwritten = new Set<string>([...left.keys()].filter((autoid) => !compiledIds.has(autoid)));
     const settled = closeUnrun(closed.cases.map(outcome => ({ ...outcome, ...(made?.ran_before[outcome.autoid] ? { ran_before: made.ran_before[outcome.autoid] } : {}), ...(basisFor(outcome) ? { basis: basisFor(outcome) } : {}) })), facts, notes, conflictGround, unwritten);
     assembly.cases = settled.cases.map(outcome => {
       const note = notes.cases[outcome.autoid];

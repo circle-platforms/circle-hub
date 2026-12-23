@@ -25,7 +25,7 @@ import { writeBriefCommands } from './authoring-brief.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { runCheckPlan } from './check-plan.ts';
 import { collect, initState, main, next, onlyMissingSession, pruneStrayPlanFiles, recordNote, recordStatus, renew, reopen, resume, resumeJudge, rework, setAside, siblingReference, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
-import { CLOSING, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN } from '../functions/delivery.ts';
+import { CLOSING, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN } from '../functions/delivery.ts';
 
 // Owner, 2026-12-21: Circle runs agent retries. The former pack-controlled reassignment, attempt-budget,
 // automatic stopped-case retry and repeated judge-tool tests were removed. The compile stories exercise the failure paths.
@@ -1156,7 +1156,8 @@ test('a case the audit sent back is left out of the round, and the people who re
   sentBack();
   const opened = await reopen(state, OPENED, undefined, gates(t.run)), then = { ...OPENED, plan_run: NEXT_PLAN };
   assert.match(opened.message, /：2 条就绪的计划已原样结转；没有通过独立审核的 1 条不放进这一轮，下一轮重新编写（01）。就绪 2 条，1 条留到下一轮重新编写$/);
-  assert.deepEqual([flagOf(openCalls(t.calls).at(-1)!, '--exclude'), opened.excluded, (await collect(state, 'plans-1')).copied], [back.autoid, undefined, 2]);
+  const collected = await collect(state, 'plans-1');
+  assert.deepEqual([flagOf(openCalls(t.calls).at(-1)!, '--exclude'), opened.excluded, collected.copied, collected.excluded], [back.autoid, undefined, 2, undefined]);
   await returned(join('reopen-1', 'returns-1'), [state.cases[0]!, state.cases[2]!].map((c) => ({ item: c.autoid, verdict: 'pass' })));
   const next = await rework(state, then, join('reopen-1', 'returns-1'), undefined, gates(t.run));
   assert.match(next.message, /^第 2 轮返工：新开脚本编写运行 \S+（rework-2[\\/]open-compile\.json），1 条没有通过独立审核的带着退回原因重新派编写（01），2 条已经通过的这一轮不再执行，留到最后整份验证。待派 1 个子代理/);
@@ -1169,7 +1170,7 @@ test('a case the audit sent back is left out of the round, and the people who re
   assert.match(alone.message, /；没有通过独立审核的 1 条带着退回原因重新派编写（01）。待派 1 个子代理/, 'nothing else runs in this round: the next one begins at once');
   sentBack();
   const last = await reopen(state, { ...then, plan_run: state.plan_run }, undefined, gates(t.run));
-  assert.deepEqual([back.stage, back.excluded, back.stopped], ['excluded', '独立审核认为自动化用例没有保留测试用例的原意', '合成']);
+  assert.deepEqual([back.stage, back.excluded, back.stopped, back.audit_rounds], ['excluded', '独立审核认为自动化用例没有保留测试用例的原意', '合成', MAX_ROUNDS], 'the round that no other follows counts too');
   assert.match(last.message, /1 条不放进/, 'its rounds are used up');
 });
 

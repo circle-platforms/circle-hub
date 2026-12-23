@@ -1261,7 +1261,7 @@ test('what failed on the device, what came to no conclusion and what the audit s
 test('a case whose plan the audit sends back in every round is left out when its rounds are used up, with the words of the last audit, and the others are delivered without another run', async () => {
   const w = await makeWorld({ cases: 2, gate: auditor((k) => k === '01'), assemble: () => assembled(2, 1) }), done = await w.run(startArgs());
   assert.equal(done.status, 'done', String(done.reason));
-  assert.deepEqual([workbooks(w), writersOf(w, 1).length, w.deviceRuns.n], [['0'], 2 * MAX_ROUNDS, 1]);
+  assert.deepEqual([workbooks(w), writersOf(w, 1).length, w.deviceRuns.n, caseOf(1).audit_rounds], [['0'], 2 * MAX_ROUNDS, 1, MAX_ROUNDS]);
   assert.deepEqual(done.excluded, [{ autoid: autoidOf(1), title: '合成用例 01', reason: '独立审核认为自动化用例没有保留测试用例的原意', kind: 'audit_refused', said: '场景保真审计没有通过：测试步骤 a1 的场景被改了：合成理由 6' }]);
   assert.match((w.delivered[0]!.notes.cases as Record<string, { cause: string }>)[autoidOf(1)]!.cause, /^没有写成，没有测试执行：独立审核认为自动化用例没有保留测试用例的原意$/);
 });

@@ -112,7 +112,7 @@ export function settledDispatch(run: string, jobs: ExportedJob[]): Dispatch {
   return { run, job: job.job, plan_run: job.plan_run, sha256: job.sha256, items: [...job.items], rows };
 }
 
-export interface CaseOutcome { autoid: string; status: Status; history: Array<{ execution_contexts?: ContextCheck; report_check?: JobRow['report_check']; qualifier?: JobRow['qualifier']; accepted_as_fact?: boolean; missing_facts?: string[]; missing_fact?: string; next_action?: string; ordinal: number; run: string; job: string; verdict: string; reported_verdict?: string | null; log?: string; sessions?: Record<string, string>; audit?: RowAudit }>; not_executed?: Array<NotExecuted & { ordinal: number; run: string; job: string; plan_run: string }>; rounds?: number; pending?: string[]; evidence_unverified?: true; unwritten?: true; /** Device runs under an earlier version of the pack, of a case that has not run since. */ ran_before?: number; basis?: CaseBasis; closing?: Closing; missing?: MissingFact; conflict?: AuthorConflict; unsupported?: { statement: string } }
+export interface CaseOutcome { autoid: string; status: Status; history: Array<{ execution_contexts?: ContextCheck; report_check?: JobRow['report_check']; qualifier?: JobRow['qualifier']; accepted_as_fact?: boolean; missing_facts?: string[]; missing_fact?: string; next_action?: string; ordinal: number; run: string; job: string; verdict: string; reported_verdict?: string | null; log?: string; sessions?: Record<string, string>; audit?: RowAudit }>; not_executed?: Array<NotExecuted & { ordinal: number; run: string; job: string; plan_run: string }>; rounds?: number; /** Rounds in which an audit sent the plans of the case back, so that it did not run. */ audit_rounds?: number; pending?: string[]; evidence_unverified?: true; unwritten?: true; /** Device runs under an earlier version of the pack, of a case that has not run since. */ ran_before?: number; basis?: CaseBasis; closing?: Closing; missing?: MissingFact; conflict?: AuthorConflict; unsupported?: { statement: string } }
 export interface MissingFact { kind: 'data_gap' | 'repair_exhausted'; request_kind?: string; plan_run: string; requirement: string; missing: string; attributions?: Attribution[]; gaps?: Array<{ reason?: string; missing: string; exit?: unknown }>; exit?: unknown }
 export interface ClarificationQuestion { autoid: string; title: string; plan_run: string; requirement: string; missing: string; audience?: unknown; exit?: unknown }
 export interface ClarificationBatch { schema: 'clarification-batch@1'; count: number; questions: ClarificationQuestion[] }
@@ -284,8 +284,10 @@ export const reworked = (outcome: CaseOutcome): boolean => outcome.status === 'f
 /**
  * `records` holds, by case, the recomposition record of the plan run that wrote the case last: the registered mark of a case the specification says
  * is unsupported is read from it (unsupported.ts), and the device confirms it only through the registered data named there.
+ * `left` holds the cases the compile has left out, each with the rounds of it that an audit ended: they use up its rounds as the versions that ran do, and nobody goes on
+ * writing it.
  */
-export function closeFailed(cases: CaseOutcome[], notes: Notes, rounds: Record<string, number>, authored: Record<string, string[]>, deviceTexts: Record<string, string[]>, ground?: ConflictGround, records?: ReadonlyMap<string, unknown>, syntaxRejected?: ReadonlyMap<string, boolean>): { cases: CaseOutcome[]; problems: string[] } {
+export function closeFailed(cases: CaseOutcome[], notes: Notes, rounds: Record<string, number>, authored: Record<string, string[]>, deviceTexts: Record<string, string[]>, ground?: ConflictGround, records?: ReadonlyMap<string, unknown>, syntaxRejected?: ReadonlyMap<string, boolean>, left: ReadonlyMap<string, number> = new Map()): { cases: CaseOutcome[]; problems: string[] } {
   const plain = (text: string) => text.replace(/\r/g, '');
   const closed = cases.map((outcome): CaseOutcome => {
     const problems: string[] = [];
@@ -301,7 +303,7 @@ export function closeFailed(cases: CaseOutcome[], notes: Notes, rounds: Record<s
         return { ...outcome, ...(rounds[outcome.autoid] === undefined ? {} : { rounds: rounds[outcome.autoid] }), closing: 'unsupported' as const, unsupported: { statement: statedUnsupported(record) } };
       }
       if (!reworked(outcome)) return outcome;
-      const used = rounds[outcome.autoid] ?? 0;
+      const used = rounds[outcome.autoid] ?? 0, sentBack = left.get(outcome.autoid) ?? 0;
       const candidate = notes.cases[outcome.autoid]?.defect_candidate;
       if (candidate) {
         const wrong: string[] = [];
@@ -311,13 +313,13 @@ export function closeFailed(cases: CaseOutcome[], notes: Notes, rounds: Record<s
         problems.push(`用例 ${outcome.autoid} 拟判设备的问题，但模型提交的${wrong.join('、')}，该缺陷候选未经确认`);
         return outcome;
       }
-      if (used >= MAX_ROUNDS) return { ...outcome, rounds: used, closing: 'authoring_failure' as const };
+      if (used + sentBack >= MAX_ROUNDS) return { ...outcome, rounds: used, ...(sentBack ? { audit_rounds: sentBack } : {}), closing: 'authoring_failure' as const };
       const dropped = droppedPass(outcome);
       if (dropped) {
         problems.push(`用例 ${outcome.autoid} 最近一次测试执行状态未知，设备输出有执行失败原话“${dropped.line.length > 160 ? `${dropped.line.slice(0, 160)}…` : dropped.line}”，自动化用例没有检查这一行。下一步由编写模型检查这行设备输出，或改用不会执行失败的观察，改好自动化用例再一起做测试执行。已验证 ${used} 份不同自动化用例，最多 ${MAX_ROUNDS} 份；同一份自动化用例重新验证不增加内容份数`)
         return outcome;
       }
-      problems.push(`已记录 ${used} 份不同内容的验证尚未通过，缺少可验证的原因归属；该条仍可在最多 ${MAX_ROUNDS} 份内容的既有预算内继续编写。模型自报的测试环境缺口或预置条件保持未确认，不以重复提交充当新证据`);
+      problems.push(`已记录 ${used} 份不同内容的验证尚未通过，缺少可验证的原因归属${left.has(outcome.autoid) ? '' : `；该条仍可在最多 ${MAX_ROUNDS} 份内容的既有预算内继续编写`}。模型自报的测试环境缺口或预置条件保持未确认，不以重复提交充当新证据`);
       return outcome;
     };
     const evaluated = evaluate();
@@ -634,9 +636,9 @@ function caseParts(input: ReportInput, outcome: CaseOutcome): { what: string; wh
   if (outcome.pending?.length) return { what: `${observed ? `测试执行 ${outcome.history.length} 次，最后一次${observation(observed)}` : '未执行测试'}，尚不能交付`, why: whyOf(input, outcome, [...new Set([...sourceMissing, ...outcome.pending])]), next: `${exits.length ? exits.join('；') : observed?.missing_facts?.length ? '由测试环境管理员补齐设备输出完整性所需事实后重评' : (observed?.next_action ? publicWords(observed.next_action) : undefined) ?? '由模型将本条计划交给 Hub 取得具名缺失事实；若测试步骤与手册冲突，补齐两段逐字引文交用户裁定'}；可重入，不表示必须停止编写` };
   if (outcome.status === 'accepted') return { what: '测试执行通过' };
   const model = outcome.closing === 'author_conflict' || outcome.closing === 'device_defect' || outcome.closing === 'unsupported';
-  const versions = outcome.rounds === undefined ? '' : `、写过 ${outcome.rounds} 版自动化用例`;
+  const versions = outcome.rounds === undefined || outcome.audit_rounds ? '' : `、写过 ${outcome.rounds} 版自动化用例`, sentBack = outcome.audit_rounds ? `；另有 ${outcome.audit_rounds} 轮写好的自动化用例没有通过独立审核，没有测试执行` : '';
   const attempts = !outcome.history.length ? `自动化用例没有通过脚本合并的检查${versions ? `（${versions.slice(1)}）` : ''}，未执行测试`
-    : `测试执行 ${outcome.history.length} 次${versions}，${outcome.history.every((h) => h.verdict === 'fail') ? '都未通过' : '没有得到可采用的通过结论'}`;
+    : `测试执行 ${outcome.history.length} 次${versions}，${outcome.history.every((h) => h.verdict === 'fail') ? '都未通过' : '没有得到可采用的通过结论'}${sentBack}`;
   const status = model || (outcome.closing === 'authoring_failure' && observed?.verdict === 'fail') ? '未确认' : outcome.closing === 'missing_fact' || outcome.status === 'unsettled' || outcome.status === 'unrun' ? '未知' : '未确认';
   const conclusion = outcome.closing === 'author_conflict' ? '测试用例与手册冲突' : outcome.closing === 'device_defect' ? '测试用例的预期结果与设备输出不一致' : outcome.closing === 'unsupported' ? '规格书写明这项功能不支持，设备输出与此一致' : outcome.closing === 'authoring_failure' ? attempts : outcome.closing === 'missing_fact' ? '缺少脚本编写所需的资料' : outcome.status === 'failed' ? '测试执行未通过' : '测试执行没有得出结论';
   const qualified = model ? '（模型的判断，未经确认）' : status === '未知' && outcome.closing && outcome.closing !== 'authoring_failure' ? (outcome.history.length ? '，没有得出结论' : '，未执行测试') : '';
