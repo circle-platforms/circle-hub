@@ -94,7 +94,7 @@ test('single-source roles drive both bundled agents/*.md and rendered task brief
     assert.ok(writerBrief.includes(join(packDir, 'slots.schema.json')));
     assert.ok(writerBrief.includes(join(packDir, 'examples', 'submit-result.json')));
     assert.ok(writerBrief.includes(join(packDir, 'tables', 'blocks-format.json')));
-    assert.ok(writerBrief.includes(join(packDir, 'tools', 'delivery.md')));
+    assert.ok(!writerBrief.includes(join(packDir, 'tools', 'delivery.md')), 'the rounds in the guide of the main session are not those of the task file');
     assert.ok(writerBrief.includes(`node ${shellQuote(join(packDir, 'tools', 'check-plan.ts'))} --file`));
     assert.ok(!writerBrief.includes('<skill dir>'));
     assert.ok(writerRole.body.includes('### Test-environment adaptation, prerequisites, and cleanup'));

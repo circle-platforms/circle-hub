@@ -1,4 +1,4 @@
-import type { Certification } from './runner-version.ts';
+import { criterionTakes, type Certification } from './runner-version.ts';
 import { actorFromPlan, sameContext, unnamedSegment } from './execution-context.ts';
 import { matchesClaim, requiredContext, type ManagedSession } from './managed-sessions.ts';
 import { isLegacyRoute } from './partition-route.ts';
@@ -578,9 +578,21 @@ function executionLines(facts:ReturnType<typeof executionFacts>) {
   if (!facts) return [];
   const lines = facts.path.length ? ['Path of the original test case ' + JSON.stringify(facts.path)] : [];
   if (facts.claims.length) lines.push('Scope quotes in the recomposition ' + JSON.stringify(facts.claims));
-  if (facts.scope === null) lines.push(facts.calls?.length ? 'Managed calls the script selects from the original scope ' + JSON.stringify(facts.calls) : 'The execution identity of the original test case is not yet confirmed.');
-  if (facts.scope) lines.push('Execution scope ' + JSON.stringify(facts.scope), 'Calls in the run environment that match this scope ' + JSON.stringify(facts.calls));
+  if (facts.scope === null) lines.push(...(facts.calls?.length ? ['Managed calls that fit the scope of the original test case:', ...managedCallLines(facts.calls)] : ['The execution identity of the original test case is not yet confirmed.']));
+  if (facts.scope) lines.push('Execution scope ' + JSON.stringify(facts.scope), facts.calls?.length ? 'Calls in the run environment that match this scope:' : 'No call in the run environment matches this scope.', ...managedCallLines(facts.calls ?? []));
   return lines;
+}
+/** Each managed call in a line, and each criterion the runner measures on their results once: as one line of JSON they came to 24,000 characters, with the same criteria under every call. */
+function managedCallLines(calls: NonNullable<NonNullable<ReturnType<typeof executionFacts>>['calls']>): string[] {
+  const rules = new Map(calls.flatMap((call) => ('observations' in call ? call.observations ?? [] : []).map((rule) => [rule.id, rule] as const)));
+  const of = (call: (typeof calls)[number]): string[] => [
+    ...('segment' in call ? [`partition ${call.segment ?? 'none (global)'}, identity ${call.identity}`] : []), ...('channel' in call && call.channel ? [`channel ${call.channel}`] : []),
+    ...('parameters' in call && call.parameters ? [`parameters ${call.parameters.join(', ')}`, `criteria ${call.observations?.map((rule) => rule.id).join(', ') || 'none'}`] : []),
+  ];
+  return [
+    ...calls.map((call) => `  · ${call.object}.${call.method}(context=${call.keywords.context})${of(call).map((part) => `; ${part}`).join('')}`),
+    ...(rules.size ? ['Criteria that the executor measures on the result of these calls, each on the service it names. One counts only where execution_requirements binds it:', ...[...rules.values()].map((rule) => `  · ${rule.id}${rule.resource ? ` (service ${rule.resource})` : ''}: ${criterionTakes(rule)}`)] : []),
+  ];
 }
 
 export interface ResponderBriefFact {
@@ -649,9 +661,9 @@ function responderServiceFacts(params: {
   if (!byName.size) return [];
   const seats = params.seats ?? [];
   const seatDeviceOf = (object: string): string | undefined => seats.find((s) => s.object === object)?.device;
-  const dutDevices = new Set<string>(
-    (params.execution?.calls ?? []).map((call) => seatDeviceOf(call.object)).filter((d): d is string => Boolean(d)),
-  );
+  // The calls of a case in the global scope are those of every seat; the device under test is the one of the main seat.
+  const called = (params.execution?.calls ?? []).map((call) => seatDeviceOf(call.object)).filter((d): d is string => Boolean(d)), main = seats.find((seat) => seat.ordinal === 0)?.device;
+  const dutDevices = new Set<string>(main !== undefined && called.includes(main) ? [main] : called);
   const out: ResponderBriefFact[] = [];
   for (const svc of [...byName.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
     if (dutDevices.has(svc.host)) continue;
@@ -675,13 +687,13 @@ function responderServiceFacts(params: {
 function responderServiceLines(responders?: readonly ResponderBriefFact[]): string[] {
   if (!responders?.length) return [];
   return [
-    'Responder services of this task (hosted on a seat other than the main seat under test; configure these services and their proxy, TLS and certificate settings in the managed session of the matching responder seat, not on the main seat under test):',
+    'Responder services of this task (hosted on a seat other than the main seat under test; configure these services and their proxy, TLS and certificate settings in the managed session of the matching responder seat, not on the main seat under test). Where a line says so, nothing answers at the addresses until steps of this plan have configured the service at one of them, and the precheck does not look for it:',
     ...responders.map((row) => {
       const seatText = row.seat_objects.length ? `seat ${row.seat_objects.join(', ')}` : 'no seat object mapped';
       const addrs = [...(row.ip ? [row.ip] : []), ...(row.target_addresses ?? [])];
       const addrText = addrs.length ? `; address ${[...new Set(addrs)].join(', ')}` : '';
       const callsText = row.calls?.length ? `; managed calls ${row.calls.map((c) => `${c.object}.${c.method}(context=${c.keywords.context})`).join(', ')}` : '';
-      return `  · service ${row.name}: hosted on device ${row.host} (${seatText}${addrText}${callsText})`;
+      return `  · service ${row.name}: hosted on device ${row.host} (${seatText}${addrText}${callsText})${row.temporary_tls_endpoint ? '; set up by this plan' : ''}`;
     }),
   ];
 }
@@ -691,8 +703,8 @@ function serviceLines(services: BedFacts['services']) {
   const hasAuth = services.some((row) => row.authentication);
   return [
     hasAuth
-      ? 'Services and files registered in the inventory (availability is checked by the precheck; for a service with authentication=true the executor injects managed credentials when the target matches the exact address and port of that service and the command carries no :password, and an explicitly written user:password is sent as written. Write the account the author names. Where this list registers another account for that service and the account itself is not what the case tests, use the registered one, as you do with an address, and say so in the description of the step)'
-      : 'Services and files registered in the inventory (availability is checked by the precheck)',
+      ? 'Services and files registered in the inventory (availability is checked by the precheck, except for a responder service that this plan sets up; for a service with authentication=true the executor injects managed credentials when the target matches the exact address and port of that service and the command carries no :password, and an explicitly written user:password is sent as written. Write the account the author names. Where this list registers another account for that service and the account itself is not what the case tests, use the registered one, as you do with an address, and say so in the description of the step)'
+      : 'Services and files registered in the inventory (availability is checked by the precheck, except for a responder service that this plan sets up)',
     ...services.map((row) => JSON.stringify(row)),
   ];
 }
@@ -716,7 +728,7 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
   const out: string[] = [
     `# Authoring Brief ${index}: ${typeof fields.title === 'string' ? fields.title : ''}`,
     '',
-    `Pre-selected programmatically during download from items/${index}.json, run.json, and the locked command tree (facts only, no judgments, not a plan): locked command-tree entries referenced by recomposition, parameter bounds and value_domains, verbatim manual parameter descriptions, product-declared undo rules, matching read-only forms, sibling syntaxes, other cited excerpts, and the plan file shell. Full recomposition record is in ${RECORDS_DIRECTORY}/${index}.json (don't read late.json—it holds all items and its receipt changes per acceptance). Look up anything missing via cmd-lookup.ts --param/--heads instead of reading or searching raw knowledge/*.txt. Each entry begins with a "· Ref tree:..." heading line—that line is an annotation, not manual text; copy tree:... from it. Verbatim source text runs from the line below until the next "· Ref" or "# " line (preserving full-width punctuation and **); copy quotes contiguously from those text lines without annotations or ellipses. When a heading ends with "src <hex> line <a>-<b>", entries under that node follow source line order (adjacent lines are adjacent in the manual); entries without "src" follow Hub sort order rather than manual order.`,
+    `Pre-selected programmatically during download from items/${index}.json, run.json, and the locked command tree (not a plan). The recomposition conditions and open issues below are sentences the recomposition model wrote; adjudicated_by: null says that nobody has confirmed the condition. The rest was selected by the program and stands word for word: locked command-tree entries referenced by recomposition, parameter bounds and value_domains, verbatim manual parameter descriptions, product-declared undo rules, matching read-only forms, sibling syntaxes, other cited excerpts, and the plan file shell. Full recomposition record is in ${RECORDS_DIRECTORY}/${index}.json of the run directory, beside briefs/ (don't read late.json—it holds all items and its receipt changes per acceptance). Look up anything missing via cmd-lookup.ts --param/--heads instead of reading or searching raw knowledge/*.txt. Each entry begins with a "· Ref tree:..." heading line—that line is an annotation, not manual text; copy tree:... from it. Verbatim source text runs from the line below until the next "· Ref" or "# " line (preserving full-width punctuation and **); copy quotes contiguously from those text lines without annotations or ellipses. When a heading ends with "src <hex> line <a>-<b>", entries under that node follow source line order (adjacent lines are adjacent in the manual); entries without "src" follow Hub sort order rather than manual order.`,
     '',
     `Item ${String(item.id ?? '')}; locked root ${knowledge.root}.`,
     '',

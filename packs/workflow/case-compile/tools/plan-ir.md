@@ -7,14 +7,14 @@ reason: string (non-empty) — Required when handling is skipped: why this test 
 text: string (non-empty) — One-sentence summary of this plan; if omitted, the tool fills a default line
 address_bindings: object — Name each test-environment address used in the plan here (keys use letters, digits, and underscores only), then reference ${addr:<key>} in commands, assertions, and expectations so lowering substitutes the selected address; don't hardcode inventory addresses directly in the plan:
   <name>: object:
-    role*: "dut_interface" | "backend_server" | "client_host" | "leased_ip" | "custom" — Where to select the address. dut_interface: interface IP of a load-balancer device in the inventory; backend_server: interface IP of a server device or a service IP registered on one; client_host: interface IP of a device whose type is neither load-balancer nor console; leased_ip: lowest leased IP of the booked test environment; custom: don't select—use literal directly. When several candidates match one of the first three roles, an address on a segment of a device under test comes before the others; then runtime-profile seat order, device name and ascending address decide
+    role*: "dut_interface" | "backend_server" | "client_host" | "leased_ip" | "custom" — Where to select the address. dut_interface: interface IP of a load-balancer device in the inventory; backend_server: interface IP of a server device, or the IP of a service registered in the inventory, whatever device hosts it; client_host: interface IP of a device whose type is neither load-balancer nor console; leased_ip: lowest leased IP of the booked test environment; custom: don't select—use literal directly. When several candidates match one of the first three roles, an address on a segment of a device under test comes before the others; then runtime-profile seat order, device name and ascending address decide
     family*: "ipv4" | "ipv6" — Address family
     device: string (non-empty) — Restrict selection to this device name from the inventory
     subnet: string (non-empty) — Take an address on this subnet, written as the brief lists the segments of the test environment, such as 192.0.2.0/24
     same_subnet_as: string (non-empty) — Key of another address binding: take an address on the same subnet. Bindings linked this way are chosen together, on a subnet on which each of them has an address
     exclude_seats: array of string (non-empty) — Exclude these inventory device names from selection
-    literal: string (non-empty) — Required when role is custom: literal address (the only place non-inventory addresses can appear)
-    author_case_literal: string (non-empty) — Author's original address from the test case that this binding stands for. A replacement entry from the author literal to the chosen address is recorded only when the chosen address differs and a command parameter or keyword uses this binding; a binding that no command parameter uses is not recorded in replacements
+    literal: string (non-empty) — Required when role is custom: the address itself. An address that is neither in the inventory nor in 2001:db8::/32 may also stand directly in a command or an assertion
+    author_case_literal: string (non-empty) — Author's original address from the test case that this binding stands for. The change is recorded in recomposition.rebindings. replacements has an entry for it too only where the chosen address differs and stands in a command parameter or keyword as a word by itself, as the host of an http:// or https:// URL, or as the address of address/prefix; in any other place, such as an ftp:// or scp:// URL, the address is put in all the same
     service: object — Optional when role is backend_server: restrict selection to the registered service (proto and port) in the test-environment inventory; rejected if no address or multiple distinct addresses match:
       proto*: "tcp" | "udp" — Service transport protocol
       port*: integer (1..65535) — Service port
@@ -34,9 +34,9 @@ manual_cleanup_blocks: array — Used with cleanup_mode manual: one entry for ea
   precondition_locator: Quote locator (see section below) — Source locator when this cleanup undoes an added prerequisite step
   reason*: string (non-empty)
   rationale*: string (non-empty)
-slot_bindings: array — Maps each expected-result slot in the recomposed record to the assertion IDs implementing it. Omit it when execution_requirements covers every original expectation one by one: the program binds each original reference. Fill in assertion IDs when you use a concrete checkpoint. If omitted otherwise, lowering lists every slot from the recomposed record with no assertions, items:
+slot_bindings: array — Maps each expected-result slot in the recomposed record to the assertion IDs implementing it. Omit it together with execution_requirements. A plan with assertions lists every slot here with at least one assertion ID. If omitted there, lowering lists every slot from the recomposed record with no assertions, items:
   slot*: string (non-empty) — Expected-result slot ID (expected_results.slots[].slot_id in the recomposed record)
-  assertions*: array (minItems 1) of string (non-empty) — Assertion IDs implementing this expected result
+  assertions*: array (minItems 1) of string (non-empty) — Assertion IDs implementing this expected result: in blocks mode assertions[].id, in steps mode the id of an entry of expects or its place there from 1, written as a string. Each of them quotes the whole sentence of that expected result, without span
 steps: array — Linear step list paired with expects; ignored when blocks is present, items:
   id: string (non-empty)
   object*: string (non-empty)
@@ -47,7 +47,7 @@ steps: array — Linear step list paired with expects; ignored when blocks is pr
   author_step_refs: array (minItems 1, maxItems 32) of string (non-empty) — Ids of the author's action atoms this step carries out (atoms of kind action in items/<n>.json). A step may leave it out; every action atom has to be named by at least one step or block
   precondition_locator: Quote locator (see section below) — Source locator when this step adds a prerequisite (lowers to precondition_source; see plan-fields.md). For linear steps only: in blocks mode the source stands in block_context.preconditions
   file: Host file (see section below) — A file this step puts on a test host: write its whole text in content and leave args as []. The program writes the commands that carry it. A Python script goes into scripts where the brief says that the executor runs scripts
-execution_requirements: array (minItems 1) — Structured criteria of the managed steps. after is the step number, expectation cites the original expectation, criterion is the id of an observation the brief lists with the managed call. A run whose brief lists no managed call has none: leave it out. When every expectation is covered one by one, expects is empty, items:
+execution_requirements: array (minItems 1) — Binds the original expectations to criteria that the executor measures on the result of a managed call. after is the step number (in blocks mode that of the block, which then has output with its own id), expectation cites the original expectation, criterion is the id of a criterion the brief lists with the call. Either every original expectation has one entry here and the plan has no assertions, criteria or obligations of its own, or this field is left out. The addresses in the command of that step are those registered for the service the criterion names, or written by the author; where steps before it configure one of them, it is that one, items:
   after*: integer (1..)
   expectation*: string (non-empty)
   criterion*: string (non-empty)
@@ -92,16 +92,16 @@ blocks: array — Block-mode plan; when present, lowering uses blocks. Look up r
     literal: string (non-empty) — Text to check in output, written as the output prints it. For found, not_found and found_times every sign stands for itself and a run of blanks matches any run of blanks; for abs_found the text is looked for character for character, blanks too. The log of a finished case shows the pattern made from it: status:[ \t]+NOERROR for the text status: NOERROR. Defaults to the verbatim slice resolved from locator when omitted
     count: integer (1..) — Goes with op found_times and with no other op: an integer from 1. The check passes when the text occurs exactly this many times in the whole output, counted without overlap. The output of a device command or a shell command begins with the echo of the command, and the text is counted there too; what a script printed has no echo
     expectation*: string (non-empty)
-    locator*: Quote locator (see section below) — Quote locator for this assertion (lowers to quote)
-    criterion: string (non-empty)
-block_context: object — Preconditions, causal links, and responders for blocks mode (same structure as block_context in plan-fields.md, using locator instead of quote):
+    locator*: Quote locator (see section below) — Quote locator for this assertion (lowers to quote): the expected result it serves, its whole text. The literal need not stand in it; a value of an action sentence goes into literal
+    criterion: string (non-empty) — Id of an entry in criteria[] of this plan. A criterion of the executor is bound in execution_requirements instead
+block_context: object — Blocks mode only. Preconditions, causal links, and responders for blocks mode (same structure as block_context in plan-fields.md, using locator instead of quote):
   preconditions: array, items:
     object; additional keys allowed
   causal_links: array, items:
     object; additional keys allowed
   responders: array, items:
     object; additional keys allowed
-criteria: array — Model-authored checkpoints for descriptive expected results with no literal declaration (same fields as criteria in plan-fields.md, using locator instead of quote; scope_root is filled automatically), items:
+criteria: array — Blocks mode only. Model-authored checkpoints for descriptive expected results with no literal declaration (same fields as criteria in plan-fields.md, using locator instead of quote; scope_root is filled automatically), items:
   id*: string (non-empty)
   expectation*: string (non-empty)
   locator*: same as plan-ir.expects[].locator
@@ -111,7 +111,7 @@ criteria: array — Model-authored checkpoints for descriptive expected results 
   count: integer (1..)
   relation: string (non-empty)
   rationale*: string (non-empty)
-obligations: array — Same structure as obligations in plan-fields.md, items:
+obligations: array — Blocks mode only. Same structure as obligations in plan-fields.md, items:
   object; additional keys allowed
 scripts: array (minItems 1, maxItems 16) — Python programs of this case for test hosts, run by steps that name them. Only where the brief has a line on Python scripts on test hosts: it gives the method, the hosts and the limits, items:
   name*: string (minLength 4) — File name: letters, digits, _ and -, ending in .py. Not the name of a module of Python itself, such as socket.py
@@ -122,7 +122,7 @@ scripts: array (minItems 1, maxItems 16) — Python programs of this case for te
 one of — Quote locator: the tool slices verbatim source text from it so you don't copy quote prose into IR. Two forms: a frozen reference with optional line_range and span, or an atom_id from the recomposed record with optional span
   · variant 1: object:
     reference*: string (non-empty) — Reference from this run's frozen sources: expected-node or atom references from items/<n>.json, or tree: references from briefs and cmd-lookup.ts
-    line_range: array (minItems 2, maxItems 2) of integer (1..) — [start, end]: 1-based inclusive line range within the referenced source. Without line_range and span the quote is the whole text of the reference
+    line_range: array (minItems 2, maxItems 2) of integer (1..) — [start, end]: 1-based inclusive lines of the text of the reference itself; the line numbers beside src in the heading of an entry are those of the manual file and do not count here. Without line_range and span the quote is the whole text of the reference
     span: array (minItems 2, maxItems 2) of integer (0..) — [start, end]: 0-based start-inclusive, end-exclusive character slice within the selected text
   · variant 2: object:
     atom_id*: string (non-empty) — Atom ID of a test-case sentence (items/<n>.json atoms[].id, such as a2)

@@ -43,7 +43,7 @@ test('the parameters are listed with the role the profile opened them with and t
 
 test('the effect is listed without call budget cap and lists the commands it allows one by one', () => {
   const answer = lookupMethod(source, 'widget-seat.configure');
-  hasLine(answer, '#   Effect effect_0: no per-plan call cap (contract recorded budget 10); roles device_cli, credential.');
+  hasLine(answer, '#   Effect effect_0: no limit on the number of calls in a plan; roles device_cli, credential.');
   hasLine(answer, '#     Allowed complete commands (commands, 1):');
   hasLine(answer, 'widget health interval 60');
 });
@@ -61,7 +61,7 @@ test('a host method states unrestricted single-line balanced Linux root shell ru
   assert.deepEqual(shown, all.slice(0, CONTRACT_BOUNDS.literals));
   hasLine(answer, `#     ${LITERALS - CONTRACT_BOUNDS.literals} more omitted: see sources/contract.json /effects/effect_1/allowed_literals from #${CONTRACT_BOUNDS.literals + 1}.`);
   assert.match(lines(answer).at(-2)!, new RegExp(`^# Truncated: .*allowed_literals: ${LITERALS}, showing ${CONTRACT_BOUNDS.literals}\\.$`));
-  hasLine(answer, '#   Effect effect_1: no per-plan call cap (contract recorded budget 10); roles host_shell, credential, runner_option.');
+  hasLine(answer, '#   Effect effect_1: no limit on the number of calls in a plan; roles host_shell, credential, runner_option.');
 
   const unrestricted = contractFixture();
   unrestricted.contract.effects.effect_1.allowed_literals = [];

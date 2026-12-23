@@ -214,7 +214,7 @@ function parameterLines(entry: Row, allowed: AllowedCall | undefined, authority:
 }
 
 function effectLines(source: MethodSource, effect: Effect, cuts: Cuts): string[] {
-  const out = [`#   Effect ${effect.id}: no per-plan call cap (contract recorded budget ${effect.budget}); roles ${list(effect.roles)}.`];
+  const out = [`#   Effect ${effect.id}: no limit on the number of calls in a plan; roles ${list(effect.roles)}.`];
   if (effect.commands !== undefined && (effect.commands.length > 0 || effect.roles.includes('device_cli'))) {
     const lines = effect.commands.map((identity) => commandLine(identity)).filter((line): line is string => line !== null);
     const shown = lines.slice(0, CONTRACT_BOUNDS.commands);
@@ -226,7 +226,7 @@ function effectLines(source: MethodSource, effect: Effect, cuts: Cuts): string[]
     const destructive = source.contract.destructive;
     out.push(destructive === undefined
       ? '#     No command_scope and no destructive-command declaration: device commands cannot be authorized via command tree.'
-      : `#     No command_scope: all locked command-tree commands allowed except declared destructive commands (exact ${destructive.exact.length}, prefixes ${destructive.prefixes.length}, segments ${destructive.segments.length}).`);
+      : `#     No command_scope in this contract: beyond the declared destructive commands (exact ${destructive.exact.length}, prefixes ${destructive.prefixes.length}, segments ${destructive.segments.length}) it sets no limit. For managed calls the executor has a list of its own of the commands it sends, which is not in the contract: another command comes back as not_sent and does not reach the device.`);
   }
   if (effect.roles.includes('host_shell')) {
     out.push('#     Host shell (host_shell): accepts a single-line Linux root shell command with balanced quotes and no trailing backslash (pipes, redirections, connectors, subshells, and background syntax allowed; not restricted to literals or program allowlists; no call cap).');
