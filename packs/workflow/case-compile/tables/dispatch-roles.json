@@ -47,11 +47,15 @@
     },
     {
       "dispatch": "checkpoint_v2_three_argument",
-      "roles": [],
-      "missing": "这类参数不是可按现有规则核验的命令文字；G 规则和拒绝表不能覆盖其语义",
-      "next": "case-compile 为它增加角色和完整检查，另写一页；当前草稿单列为未开",
+      "roles": [
+        "literal_assertion",
+        "executor_return",
+        "checkpoint_count"
+      ],
+      "missing": null,
+      "next": null,
       "requires_method_review": false,
-      "basis": "现有 G 规则和拒绝表无法核验这类动作参数，当前没有可用角色"
+      "basis": "集成者只读检查执行器派发机制：三参数检查点消费前一步返回、G 列的字面预期结果和 I 列的次数，H 列必须留空"
     },
     {
       "dispatch": "builtin_special_case",

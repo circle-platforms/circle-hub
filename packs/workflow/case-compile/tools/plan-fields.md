@@ -25,12 +25,12 @@ blocks*: array (maxItems 256), items:
         output*: string (non-empty)
         op*: string (non-empty)
         literal*: string (non-empty)
-        count: integer (1..)
+        count: integer (1..) — Goes with op found_times and with no other op: an integer from 1. The check passes when the text occurs exactly this many times in the whole output, counted without overlap. The output of a device command or a shell command begins with the echo of the command, and the text is counted there too; what a script printed has no echo.
         quote*: object:
           reference*: string (non-empty)
           text*: string (non-empty)
         expectation*: string (non-empty)
-        criterion: string (non-empty) — Id of the typed criterion in criteria[] that holds your own checkpoint for this author expectation. Write it only when the expectation node carries no literal declaration. The checkpoint carries unconfirmed model-judgment status (unconfirmed) and is decided by test execution; no independent review is started unless criteria_review is explicitly bound. The criterion's quote, operator and literal (or count, or relation) must equal this assertion's.
+        criterion: string (non-empty) — Id of the typed criterion in criteria[] that holds your own checkpoint for this author expectation. Write it only when the expectation node carries no literal declaration. The checkpoint carries unconfirmed model-judgment status (unconfirmed) and is decided by test execution; no independent review is started unless criteria_review is explicitly bound. The criterion's quote and operator must equal this assertion's, and so must its literal, its count and its relation where the assertion has them.
       author_step_refs: same as plan.data.blocks[] (kind="CONFIG").author_step_refs
       description: same as plan.data.blocks[] (kind="CONFIG").description
     · kind="OBSERVE_ONLY": object:
@@ -177,7 +177,7 @@ block_context: object:
       text*: string (non-empty)
     missing: string (non-empty) — Only for kind=undetermined: the fact that is missing.
     next_action: string (non-empty) — Only for kind=undetermined: the next step that would settle it.
-criteria: array (maxItems 128) — Checkpoints you chose yourself for author expectations that carry no literal declaration (the author wrote a sentence, not the text to look for). Each entry carries unconfirmed model-judgment status (unconfirmed) and is decided by test execution; no independent review is started unless criteria_review is explicitly bound. The Hub checks that quote is the author's expectation word for word, that literal is a single line, and that the entry equals its assertion. quote: the author's expectation, copied verbatim from the test case. literal (or count, or relation): text the device output can contain. rationale: why you chose it. scope_root: the locked root of the command tree. Leave criteria_review unbound unless independent review is explicitly requested., items:
+criteria: array (maxItems 128) — Checkpoints you chose yourself for author expectations that carry no literal declaration (the author wrote a sentence, not the text to look for). Each entry carries unconfirmed model-judgment status (unconfirmed) and is decided by test execution; no independent review is started unless criteria_review is explicitly bound. The Hub checks that quote is the author's expectation word for word, that literal is a single line, and that the entry equals its assertion. quote: the author's expectation, copied verbatim from the test case. literal: text the device output can contain. kind: count for op found_times, with literal and count; capture_relation for a check against a captured value; otherwise literal. rationale: why you chose it. scope_root: the locked root of the command tree. Leave criteria_review unbound unless independent review is explicitly requested., items:
   id*: string (non-empty)
   expectation*: string (non-empty)
   quote*: same as plan.data.blocks[] (kind="OBSERVE_ASSERT").assertions[].quote

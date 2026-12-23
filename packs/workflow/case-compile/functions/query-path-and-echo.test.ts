@@ -51,6 +51,16 @@ test('an assertion whose text is part of the command it reads is refused; one ta
   assert.deepEqual(codes(checkExpectedSources(subjectOf(goodData()))), []);
 });
 
+test('a check of a count is refused only where the command alone holds the text that often: the echo counts, and the reply adds to it', () => {
+  const f = blockFixture(), quoted = { reference: EXPECTED_REF, text: '显示两行 demo' };
+  const answers = (count: number) => checkExpectedSources(f.subject(
+    plan([{ kind: 'OBSERVE_ASSERT', id: 'observe', call: call('demo show'), assertions: [{ ...assertion('rows', 'observe', 'found_times'), literal: 'demo', count, quote: quoted }] }]),
+    { expected_nodes: [{ ...quoted, declaration: { op: 'found_times', literal: 'demo', count } }] }));
+  assert.deepEqual(codes(answers(2)), []);
+  assert.deepEqual(codes(answers(1)), ['case-compile.assertion_in_command']);
+  assert.match((answers(1).find((o) => o.verdict === 'fail') as { statement: string }).statement, /断言文字“demo”在它读取的第 1 步命令里就有 1 次.*count 写 1 时/);
+});
+
 test('command_echo: false on output_methods exempts only that method from assertion_in_command while default methods stay enforced', () => {
   const base = blockFixture();
   assert.equal(commandEchoIsolated(base.contract, 'client', 'shell'), false);

@@ -66,7 +66,7 @@ test('one raw observation expands multiple literal assertion families without re
  const data=plan([{kind:'OBSERVE_ASSERT',id:'observe',call:call(),assertions:['found','not_found','abs_found','found_times'].map((op,index)=>({...assertion('assert'+index,'observe',op),literal:'a+b.[x]\\tail'}))}]);
  const input=recipe(data),result=readWorkbook(coreModel(generateWorkbook(input)),input);assert.ok(result.ok,JSON.stringify(result));if(!result.ok)return;
  const rows=result.executions.filter(row=>row.assertion);assert.equal(rows.length,4);assert.deepEqual(rows.map(row=>row.method),['found','not_found','abs_found','found_times']);
- assert.equal(rows[2].args[0],'a+b.[x]\\tail');assert.equal(new RegExp(rows[0].args[0]).test('a+b.[x]\\tail'),true);assert.equal(new RegExp(rows[0].args[0]).test('aaabZx'),false);assert.equal(rows[3].i,'2');
+ assert.equal(rows[2].args[0],'a+b.[x]\\tail');assert.equal(new RegExp(rows[0].args[0]).test('a+b.[x]\\tail'),true);assert.equal(new RegExp(rows[0].args[0]).test('aaabZx'),false);assert.deepEqual([rows[3].args[0],rows[3].h,rows[3].i],[rows[0].args[0],'','2']);
 });
 test('RESTORE_FROM intact raw plan round-trips and derives guard bindings solely from locked recipe inputs',()=>{
  const raw=positiveBlocks().RESTORE_FROM,snapshot=JSON.stringify(raw),input=recipe(raw);

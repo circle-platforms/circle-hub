@@ -70,6 +70,13 @@ test('evidence is taken by its reference: lines of a device output, by its id or
   assert.ok('problem' in evidenceOf(null, { excerpt: 'E1', from_line: 1, to_line: 1 }));
 });
 
+test('a check of a count is told from a text that is missing, and names the call it reads', () => {
+  const log = ['####### step2: list', '192.0.2.1 - sends command in config: show gadget', '#### Fail Num 1: fail to find up\\(g\\) 3 times in : ', 'up(g)'].join('\n');
+  const sent = { steps: [{ description: 'list', command: 'dut0.exec: show gadget' }], expects: [{ text: 'up(g)', after: 1, count: 3 }] };
+  const packet = buildFailurePacket({ ...input(), log: { file: 'returns-1/job/cases/900001/log.txt', text: log }, sent });
+  assert.deepEqual(packet.failed_checks.map((one) => [one.check, one.command]), [['expected_count_differs', 'dut0.exec: show gadget']]);
+});
+
 test('a failed check names the call whose output the plan says it reads, by the description of its step or by its text, and none where neither settles it', () => {
   const sent = { steps: [{ description: '启动对端', command: 'host1.shell: run-peer' }, { description: '查询：读表', command: 'dut0.cli: show widget table' }, { description: '读对端日志', command: 'host1.shell: cat peer.log' }], expects: [{ text: 'peer  192.0.2.11', after: 2 }, { text: 'OK', after: 2 }, { text: 'OK', after: 3 }] };
   const log = ['#######   step2: 查询：读表', '192.0.2.1 - sends command in config: show widget table', '#### Fail Num 1: fail to find OK in: ', 'host1 executes command: cat peer.log', '#######   step3: 读对端日志', '#### Fail Num 2: fail to find OK in: ',

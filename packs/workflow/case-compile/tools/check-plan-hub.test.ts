@@ -7,6 +7,10 @@ import {lockedTreeOf,type FlatCatalog} from '../testing/locked-tree.ts';
 import {cellFixture,cellPlan,fixture,plan as blockPlan,call as blockCall,assertion,quote as blockQuote} from '../testing/blocks.ts';
 import {COMMAND_CATALOG,QUOTE,goodData} from '../functions/test-support.ts';
 import {SUBAGENT_ROLES} from '../functions/subagent-roles.ts';
+import {readSlots} from '../functions/slots.ts';
+import {generateWorkbook} from '../functions/generate.ts';
+import {readWorkbook} from '../functions/workbook.ts';
+import {coreModel} from '../testing/workbook-model.ts';
 
 const LEASES={now:'2026-10-23T02:00:00.000Z',entries:[]};
 const baseGroup=caseGroup({},{leases:LEASES});
@@ -136,6 +140,30 @@ test('a failure of an undo step that the program added names the block of the fi
       ({ pointer: `/blocks/${source}/call/args/0`, code: complete ? 'case-compile.method_forbidden' : 'missing_input', verdict: complete ? 'fail' : 'inconc' })));
     assert.deepEqual(told.map(p => p.message), result.problems.map(p => `In a step the program added to undo this command (no demo set 20): ${p.message}`));
   }
+});
+
+test('a count of plan-ir@1 passes, is told what the echo of its command adds, and becomes a row with the pattern in G, H blank and the count in I', () => {
+  const f = fixture(), cg = caseGroup({ contract: f.contractDoc, profile: f.profileDoc, manifest: f.inventory }), reference = blockQuote().reference;
+  // As in the cases that need it: the author wrote a sentence with a number, and the writer chooses the text that stands once in a row.
+  const item = { id: 'synthetic-case', fields: { ...f.fields, expected_nodes: [{ reference, text: '显示 2 行' }] } };
+  const run = frozenRun({ groups: [cg.group], sources: cg.sources, items: [item], root: f.catalog.root, command_policy: { ...f.catalog.policy, inverse_alternatives: [] } });
+  const ir = (count: number) => { const row = { literal: 'demo', count, expectation: reference, locator: { reference } }; return {
+    schema: 'plan-ir@1', item: item.id, handling: 'handled',
+    blocks: [{ kind: 'OBSERVE_ASSERT', id: 'list', call: blockCall(), description: '列出全部', assertions: [{ id: 'rows', output: 'list', op: 'found_times', criterion: 'each_row', ...row }] }],
+    block_context: { preconditions: [], causal_links: [], responders: [] }, criteria: [{ id: 'each_row', kind: 'count', operator: 'found_times', rationale: '每行一次', ...row }],
+    obligations: [{ expectation: reference, status: 'asserted', assertions: ['rows'] }],
+  }; };
+  const passed = check(ir(3), run, f.catalog, cg.objects);
+  assert.equal(passed.ok, true, JSON.stringify(passed.problems)); assert.equal(passed.authority_checked, true);
+  assert.deepEqual(passed.advice, ['The output of list begins with the echo of its command, and the command holds "demo" 1 time(s): with count 3 the check passes when the rest of the output holds it 2 time(s).']);
+  assert.deepEqual(check(ir(1), run, f.catalog, cg.objects).problems.map((row) => [row.code, row.pointer]), [['case-compile.assertion_in_command', '/blocks/0/assertions/0/count']]);
+
+  const lowered = lowerPlanIrRecord(ir(3), { run, item, catalog: lockedTreeOf(f.catalog), objects: cg.objects }); assert.ok(lowered.ok);
+  const read = readSlots(lowered.value.slots!.plan[0].data); assert.ok(read.ok);
+  const recipe = { slots: read.slots, fields: { ...item.fields, steps: f.fields.steps }, contract: f.contract, profile: f.profile, plan_run: 'run_00000000000000000000000000', build: 'SYN_ORBIT_10_8_1' };
+  const model = coreModel(generateWorkbook(recipe)), back = readWorkbook(model, recipe); assert.ok(back.ok, JSON.stringify(back));
+  const cells = model.sheets[0].rows.map((row) => ['E', 'F', 'G', 'H', 'I'].map((column) => row.cells.find((cell) => cell.reference.startsWith(column))?.text ?? ''));
+  assert.deepEqual(cells.filter((row) => row[0] === 'check'), [['check', 'found_times', 'demo', '', '3']]);
 });
 
 test('the writer is told that the claim of a plan carries a text, the field run 33 left out',()=>{

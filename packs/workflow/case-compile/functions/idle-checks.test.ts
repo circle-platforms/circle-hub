@@ -51,5 +51,8 @@ test('a plan is refused when a failed answer passes every check of every lookup 
   // A lookup before the rule is set may show only that the device answers, when the one after it is checked for what the rule does.
   assert.ok(!refused(on('status:'), on('timed out', 2)));
   assert.ok(!refused());
+  // A failed answer carries the name three times with the echo of the command: a check of that count passes on it, one of another count does not.
+  const times = (count: number) => ({ ...on('www.example.com'), operator: 'found_times', count });
+  assert.ok(refused(times(3))); assert.ok(!refused(times(4)));
   assert.equal(lookupsThatMayFail([on('Got answer')], [{ args: ['show log'] }]), null);
 });

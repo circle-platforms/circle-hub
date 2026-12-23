@@ -20,7 +20,7 @@ function planSent(text: string): PlanSent | null {
     const read = readSlots(planDataOf(JSON.parse(text) as Record<string, unknown>));
     if (!read.ok) return null;
     const lines = hostFileTexts(read.slots.steps.map((step) => ({ object: callName(step), line: typeof step.args[0] === 'string' ? step.args[0] : '' }))), scripts = read.slots.scripts ?? [];
-    return { steps: read.slots.steps.map((step, i) => ({ ...(step.description ? { description: step.description } : {}), ...(typeof step.args[0] === 'string' ? { line: step.args[0] } : {}), command: `${callName({ ...step, host: scriptHost(step, scripts) })}: ${scriptCall(step, scripts) ?? lines[i]!.split('\n', 1)[0]}` })), expects: read.slots.expects.map((e) => ({ text: e.text, after: e.after })) };
+    return { steps: read.slots.steps.map((step, i) => ({ ...(step.description ? { description: step.description } : {}), ...(typeof step.args[0] === 'string' ? { line: step.args[0] } : {}), command: `${callName({ ...step, host: scriptHost(step, scripts) })}: ${scriptCall(step, scripts) ?? lines[i]!.split('\n', 1)[0]}` })), expects: read.slots.expects.map((e) => ({ text: e.text, after: e.after, ...(e.count === undefined ? {} : { count: e.count }) })) };
   } catch { return null; }
 }
 /** The kind of call a check reads: its method, and its command up to the first value in it. */

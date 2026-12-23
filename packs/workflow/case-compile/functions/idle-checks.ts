@@ -68,7 +68,10 @@ const failedLookup = (command: string): string => `; <<>> DiG 9.18 <<>> ${comman
 ;; Query time: 4 msec
 ;; SERVER:
 ;; MSG SIZE  rcvd: 44`;
-const finds = (text: string, output: string): boolean => new RegExp(escapedLiteral(unescaped(text) ?? text)).test(output);
+const passes = ({ text, count }: Pick<PlanExpect, 'text' | 'count'>, output: string): boolean => {
+  const found = output.match(new RegExp(escapedLiteral(unescaped(text) ?? text), 'g'))?.length ?? 0;
+  return count === undefined ? found > 0 : found === count;
+};
 
 /**
  * A plan whose lookups are all checked by text that a failed answer carries as well. Three delivered cases, whose authors expect a recursive lookup to
@@ -78,10 +81,10 @@ const finds = (text: string, output: string): boolean => new RegExp(escapedLiter
 export function lookupsThatMayFail(expects: readonly PlanExpect[], steps: ReadonlyArray<Pick<PlanStep, 'args' | 'origin'>>): { step: number; message: string } | null {
   const lookups = steps.flatMap((step, index) => {
     const command = /(?:^|[\s;&|(])dig\s+([^;&|]+)/.exec(step.args[0] ?? '')?.[1]?.trim();
-    const texts = expects.filter((expect) => expect.after === index + 1 && !['not_found', 'equals'].includes(expect.operator ?? expect.op ?? '')).map((expect) => expect.text);
-    return command === undefined || !texts.length ? [] : [{ step: index, command, texts }];
+    const checks = expects.filter((expect) => expect.after === index + 1 && !['not_found', 'equals'].includes(expect.operator ?? expect.op ?? ''));
+    return command === undefined || !checks.length ? [] : [{ step: index, failed: `${step.args[0]}\n${failedLookup(command)}`, checks }];
   });
   const [first] = lookups;
-  if (first === undefined || lookups.some(({ command, texts }) => texts.some((text) => text.includes('SERVFAIL') || !finds(text, failedLookup(command))))) return null;
-  return { step: first.step, message: `Every lookup of this plan is checked only by text that dig prints for a failed answer (status SERVFAIL) too: ${[...new Set(lookups.flatMap(({ texts }) => texts))].slice(0, 6).map((text) => JSON.stringify(text)).join(', ')}` };
+  if (first === undefined || lookups.some(({ failed, checks }) => checks.some((check) => check.text.includes('SERVFAIL') || !passes(check, failed)))) return null;
+  return { step: first.step, message: `Every lookup of this plan is checked only by text that dig prints for a failed answer (status SERVFAIL) too: ${[...new Set(lookups.flatMap(({ checks }) => checks.map((check) => check.text)))].slice(0, 6).map((text) => JSON.stringify(text)).join(', ')}` };
 }

@@ -410,6 +410,11 @@ test('a lookup of a block says what the executor of the run can carry out, and s
   assert.match(compare, /# Executor of this run: relation runs for same; not available: differs\. A plan that uses one of those is refused/);
   assert.match(lookupBlock(model({ differs: { matching: 'exact_text' } }), 'CAPTURE_COMPARE'), /relation runs for same, differs\./);
   assert.match(lookupBlock(model(), 'OBSERVE_ASSERT'), /op with a literal runs for found, abs_found; not available: not_found, found_times, equals\./);
+  // The check of a count: that it runs, what the count is and what it is compared with stand in one answer.
+  const counting = model({ operators: [...operators, { op: 'found_times', expected: 'literal' }] });
+  const counted = lookupBlock({ ...counting, runtime: { ...counting.runtime, found_times: true } }, 'OBSERVE_ASSERT');
+  assert.match(counted, /op with a literal runs for found, abs_found, found_times; not available: not_found, equals\./);
+  assert.match(lineWith(counted, '#     assertions[].count: '), /op found_times .*an integer from 1\. The check passes when the text occurs exactly this many times in the whole output, .*the echo of the command, and the text is counted there too/);
   assert.match(lookupBlock(model(), 'EXPECT_FROM'), /op with a captured value runs for abs_found;/);
   assert.match(lookupBlock({ ...blockSource(), runtime: { block_model: null, enabled: false, found_times: false } }, 'CAPTURE'), /declares no blocks/);
   assert.ok(!lookupBlock(blockSource(), 'CAPTURE_COMPARE').includes('Executor of this run'));

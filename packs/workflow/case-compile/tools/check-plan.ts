@@ -25,7 +25,7 @@ import { loadRunObjects } from '../functions/source-materials.ts';
 export { loadRunObjects };
 import { describeExpansions, expandValue } from '../functions/length-literals.ts';
 import { isItemHandling, ITEM_HANDLING, type ItemHandling } from '../functions/generated/vocabulary.ts';
-import { assertionTarget } from '../functions/block-runtime.ts';
+import { assertionTarget, timesInCommand } from '../functions/block-runtime.ts';
 import { blockPointer } from '../functions/blocks.ts';
 import { listed, PLAN_DATA } from '../functions/refusal-form.ts';
 import { readSlots, type PlanSlots } from '../functions/slots.ts';
@@ -574,7 +574,11 @@ function adviceForRun(slots: PlanSlots, contract: ParsedContract, profile: Parse
   const texts = hostFileTexts(slots.steps.map((step) => ({ object: step.object, line: typeof step.args[0] === 'string' ? step.args[0] : '' })));
   const other = slots.steps.flatMap((step, i) => (deviceSteps.has(String(i)) ? [] : [texts[i]!, ...step.args.slice(1).filter((v): v is string => typeof v === 'string')].filter(Boolean))).concat((slots.scripts ?? []).map((script) => script.program));
   const siblings = ready.flatMap((s) => { try { const p = readSlots(planDataOf(JSON.parse(s.text))); return p.ok ? [{ path: s.path, device: deviceCommandLines(contract, profile, p.slots).map((r) => r.line) }] : []; } catch { return []; } });
-  return planAdvice({ device: device.map((r) => r.line), other, has: (p) => catalog.nodes.has(p), pairs: readCommandPolicy(run.command_policy)?.inverse_alternatives ?? [], siblings });
+  const counted = slots.expects.flatMap(({ after, count, text }) => {
+    const step = slots.steps[after - 1], echoed = step && count !== undefined ? timesInCommand(contract, profile, step, text) : 0;
+    return echoed > 0 && echoed < count! ? [`The output of ${step!.id ?? `step ${after}`} begins with the echo of its command, and the command holds ${JSON.stringify(text)} ${echoed} time(s): with count ${count} the check passes when the rest of the output holds it ${count! - echoed} time(s).`] : [];
+  });
+  return [...counted, ...planAdvice({ device: device.map((r) => r.line), other, has: (p) => catalog.nodes.has(p), pairs: readCommandPolicy(run.command_policy)?.inverse_alternatives ?? [], siblings })];
 }
 
 export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdout: string; stderr: string }> {

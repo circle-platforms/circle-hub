@@ -3,11 +3,12 @@ import TABLE from '../tables/blocks-format.json' with {type:'json'};
 import {isRecord} from './text.ts';
 import {sourceDocument,runtimeMethod,type RuntimeContract,type RuntimeEntry} from './runtime-contract.ts';
 import type {RuntimeProfile,AllowedCall} from './profile.ts';
-import type {PlanSlots,PlanExpect} from './slots.ts';
+import type {PlanSlots,PlanExpect,PlanStep} from './slots.ts';
 import type {AuthorityGap} from './typed-authority.ts';
 import {blockMeta,escapedLiteral} from './blocks.ts';
 import {cellInput} from './cell-selection.ts';
 import {cellMethod} from './cell-method.ts';
+import {bindArguments} from './binding.ts';
 export function runtimeBlocks(contract:RuntimeContract):Record<string,any>|null{
  const document=sourceDocument(contract),runtime=isRecord(document?.runtime)?document.runtime:{};
  return isRecord(runtime.block_model)&&runtime.block_model.schema===TABLE.runtime_schema?runtime.block_model:null;
@@ -15,6 +16,14 @@ export function runtimeBlocks(contract:RuntimeContract):Record<string,any>|null{
 export function commandEchoIsolated(contract:RuntimeContract,object:string,method:string):boolean{
  const cap=runtimeBlocks(contract),outputs=Array.isArray(cap?.output_methods)?cap.output_methods:[];
  return outputs.some((row:unknown)=>isRecord(row)&&row.object===object&&row.method===method&&row.command_echo===false);
+}
+const ECHOED_ROLES=['device_cli','host_shell','device_readonly_shell'];
+/** How often a text stands in the command of a step: the output of the step begins with the echo of the command, and a check of a count finds the text there too. 0 for a call whose output has no echo. */
+export function timesInCommand(contract:RuntimeContract,profile:RuntimeProfile,step:PlanStep,text:string):number{
+ const entry=runtimeMethod(contract,step.object,step.method),call=profile.allowed.find(row=>row.object===step.object&&row.method===step.method);
+ if(!entry||!call||commandEchoIsolated(contract,step.object,step.method))return 0;
+ const pattern=new RegExp(escapedLiteral(text),'g');
+ return bindArguments(entry,step,'').values.reduce((sum,value)=>sum+(ECHOED_ROLES.includes(call.parameters[value.name])?String(value.value).match(pattern)?.length??0:0),0);
 }
 export interface AssertionTarget {call:AllowedCall;entry:RuntimeEntry;matching:string}
 export function declaredLiteralMatching(contract:RuntimeContract,call:Pick<AllowedCall,'object'|'method'>):string{

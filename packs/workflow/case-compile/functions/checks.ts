@@ -3,7 +3,7 @@ import { requiredContext } from './managed-sessions.ts';
 import {recompositionGaps} from './recomposition.ts';
 import {PLAN_DATA, refusalText} from './refusal-form.ts';
 import {checkBlockExpected} from './block-expected.ts';
-import {commandEchoIsolated} from './block-runtime.ts';
+import {commandEchoIsolated,timesInCommand} from './block-runtime.ts';
 import BLOCK_TABLE from '../tables/blocks-format.json' with {type:'json'};
 import {configuredExpectedSources} from './flat-expected.ts';
 import {blockMeta,withoutModelIdentities} from './blocks.ts';
@@ -333,6 +333,12 @@ function assertionsInCommand(s: CheckSubject, slots: PlanSlots): Outcome[] {
     const command = [...step.args.map(String), ...Object.values(step.keywords ?? {}).map(String)];
     if (!command.some((text) => text.includes(expect.text))) continue;
     const pointer = blockMeta(slots) && expect.origin ? '/data' + expect.origin : `/data/expects/${i}`;
+    if (expect.count !== undefined) {
+      // A count tells the echo from the reply as long as the reply has to add to it.
+      const echoed = timesInCommand(s.contract!, s.profile!, step, expect.text);
+      if (echoed >= expect.count) out.push(refute(s, 'assertion_in_command', `断言文字“${expect.text.length > 80 ? expect.text.slice(0, 80) + '…' : expect.text}”在它读取的第 ${expect.after} 步命令里就有 ${echoed} 次；执行器读取的输出以命令回显开头，回显里的也算在次数里，count 写 ${expect.count} 时，设备的回应里只要有这段文字，这条断言就不通过。下一步：把命令里的次数加进 count，或改用只出现在设备回应里的文字`, `${pointer}/count`));
+      continue;
+    }
     out.push(refute(s, 'assertion_in_command', `断言文字“${expect.text.length > 80 ? expect.text.slice(0, 80) + '…' : expect.text}”就在它读取的第 ${expect.after} 步命令里；执行器读取的输出以命令回显开头，这条断言无论设备回什么都能找到（找不到型则必然失败），分不出成败。下一步：改成只会出现在设备输出数据行里的文字（计数、状态值、应答记录等），或换一条不含该文字的观察命令`, `${pointer}/text`));
   }
   return out;
