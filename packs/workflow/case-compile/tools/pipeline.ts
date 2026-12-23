@@ -1806,7 +1806,7 @@ async function openVolume(state: PipelineState, open: Record<string, unknown>, i
   await backToWriters(anew.cases, { ran, plans, notesDir: anew.notesDir, noticed, ...(anew.misread ? { misread: anew.misread } : {}), said: (c) => anew.said(c, 'The plan of this case passed in an earlier run, and failed twice in the whole workbook') });
   const actions: Action[] = [];
   const { carried, regated } = await takeCarried(state, members.filter((c) => !anew.cases.includes(c)), carriedBy, g, actions);
-  if (anew.cases.length) await fill(state, g, actions, (c, error) => stop(c, `交付用的测试执行的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`));
+  if (anew.cases.length) await fill(state, g, actions, (c, error) => stop(c, `交付用的测试执行的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`, 'task_not_made'));
   const step = summary(state, actions);
   const message = `第 ${n} 次交付用的测试执行：${out.length ? `${out.length} 条不放进自动化用例 Excel（${out.map((c) => c.k).join('、')}），` : ''}${once.length ? `${once.length} 条第一次没有通过，连同它那一份再执行一次（${once.map((c) => c.k).join('、')}），` : ''}${anew.cases.length ? `${anew.cases.length} 条以前通过过、整份执行两次没有通过，重新编写（${anew.cases.map((c) => c.k).join('、')}），` : ''}${whole.size ? `${whole.size} 条所在的 Excel 已经整份通过，不再执行，` : ''}${carried.length} 条已原样结转到新开的脚本编写运行 ${opened.target}（${opened.openFile}）${regated ? `，${regated} 条重新过关口` : ''}。${step.message}`;
   return { ...step, message, round: n, carried, reworked: anew.cases.map((c) => c.k), gave_up: out.filter((c) => c.gave_up).map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) };

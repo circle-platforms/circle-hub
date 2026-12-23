@@ -2137,7 +2137,7 @@ test('finalNotes tells of the runs before a renewal for a case that has not run 
     await writeFile('open-compile.json', JSON.stringify({}));
     await writeFile('pipeline.json', JSON.stringify({
       schema: 'compile-pipeline@1', plan_run: PLAN2, plan_dir: join('renew-1', 'plan-run'), open: 'open-compile.json', plan_history: [{ run: PLAN1, dir: 'plan-run' }, { run: 'run_x', dir: join('rework-2', 'plan-run') }], renewed: 2,
-      cases: [c(0), c(1, { stage: 'excluded', excluded: CLOSING.author_conflict }), c(2, { stage: 'excluded', excluded: '合成：不放进编译' }), c(3, { stage: 'excluded', excluded: '合成：没有写出新的计划', stopped: '合成：没有写出新的计划' })],
+      cases: [c(0), c(1, { stage: 'excluded', excluded: CLOSING.author_conflict }), c(2, { stage: 'excluded', excluded: '合成：不放进编译' }), c(3, { stage: 'excluded', excluded: STOPS.plan_missing, stopped: '合成：没有写出新的计划', stop_kind: 'plan_missing' })],
     }));
     await back('returns-1', CASES.slice(0, 3).map((item) => ({ item: item!, verdict: 'fail' })));
     // The third was in this workbook too, and an earlier case ended it: the device was sent nothing of it, which is no run.
@@ -2150,7 +2150,7 @@ test('finalNotes tells of the runs before a renewal for a case that has not run 
     const made = await finalNotes({ state: 'pipeline.json', returns: join('renew-1', 'returns-1') }), ruled = made.notes.cases[CASES[1]!]!, out = made.notes.cases[CASES[2]!]!, unwritten = made.notes.cases[CASES[3]!]!;
     assert.deepEqual(made.ran_before, { [CASES[1]!]: 2, [CASES[2]!]: 1, [CASES[3]!]: 1 });
     // Its writer left no plan after the renewal. A round this delivery does not hold would keep it from ever being complete.
-    assert.match(unwritten.judged, /返工时停在编写和检查，没有再次测试执行。停下的原因（取自编译流水线的记录）：合成：没有写出新的计划。上一轮测试执行的失败分析：断言取不到/);
+    assert.match(unwritten.judged, /返工时停在编写和检查，没有再次测试执行。停下的原因（取自编译流水线的记录）：编写没有交出新的计划。上一轮测试执行的失败分析：断言取不到/);
     assert.deepEqual([unwritten.round, unwritten.evidence, unwritten.author_conflict, unwritten.attribution], [undefined, undefined, undefined, 'producer_error']);
     assert.deepEqual([ruled.judged, ruled.round, ruled.evidence], ['作者的取值与手册冲突', undefined, undefined], 'the analysis a ruling rests on stays as it is');
     assert.match(out.judged, /换编译包以前测试执行过 1 次，换包以后没有再测试执行。停下的原因（取自编译流水线的记录）：合成：不放进编译。当时的失败分析：命令写错/);
