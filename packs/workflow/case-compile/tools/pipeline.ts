@@ -1491,7 +1491,7 @@ async function newPlanRun(state: PipelineState, open: Record<string, unknown>, b
   // A pack installed while the flow is at work: workbooks of two versions cannot be delivered together, and once a run of this compile is of the new version no
   // start would see that the pack changed. A start under the new pack takes the compile along as a whole (renew).
   const under = anew ? undefined : ((await readJson(join(state.plan_dir, 'run.json')).catch(() => null)) as { pack?: unknown } | null)?.pack;
-  if (typeof under === 'string' && under.startsWith('case-compile@') && under !== GENERATOR) throw new CallFailure('temporarily_unavailable', `这份编译是用 ${under.replace('@', ' ')} 开的，现在装的是 ${GENERATOR.replace('@', ' ')}，没有新开运行`, '再启动 compile-flow（参数不变），它带着已写好的计划在新版本下接着做');
+  if (typeof under === 'string' && under.startsWith('case-compile@') && under !== GENERATOR) throw new CallFailure('temporarily_unavailable', `这份编译是用 ${under.replace('@', ' ')} 开的，现在装的是 ${GENERATOR.replace('@', ' ')}，没有创建新的运行`, '再启动 compile-flow（参数不变），它带着已写好的计划在新版本下接着做');
   const autoid = recordedAutoid(open);
   // anew (renew): the cases the open record leaves out were left out by the flow under the pack before; only the launch's own stay out.
   // Of the cases the record leaves out those are kept out that the launch left out, and those this run does not take: a case that passed in an earlier round comes back for the delivery run.

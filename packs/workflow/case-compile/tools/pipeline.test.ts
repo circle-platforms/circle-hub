@@ -1143,7 +1143,7 @@ test('a pack installed while a compile is at work opens no run of its own: the w
   const sealed = JSON.parse(readFileSync(file, 'utf8')), under = (pack: string) => writeFile(file, JSON.stringify({ ...sealed, pack }));
   await under('case-compile@0.0.1');
   await assert.rejects(rework(state, OPENED, 'returns-1', undefined, gates(t.run)), (error: Error & { category?: string }) => error.category === 'temporarily_unavailable' && /这份编译是用 case-compile 0\.0\.1 开的，现在装的是 case-compile \d/.test(error.message));
-  await assert.rejects(reopen(state, OPENED, undefined, gates(t.run)), /没有新开运行/);
+  await assert.rejects(reopen(state, OPENED, undefined, gates(t.run)), /没有创建新的运行/);
   assert.deepEqual([openCalls(t.calls).length, existsSync('rework-2'), existsSync('reopen-1')], [0, false, false]);
   await renew(state, OPENED, {}, gates(t.run));
   assert.equal(openCalls(t.calls).length, 1, 'a renewal is what goes on with it');
