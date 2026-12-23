@@ -1,6 +1,8 @@
 export const READS_DIRECTORY = 'device-reads';
 export const HOST_READS_DIRECTORY = 'host-reads';
 export const HOST_ENV_PROBE_LINE = 'uname -sr; which curl nghttp h2load openssl tcpdump; ss -tlnp';
+/** The Python packages of a host beside the standard library, each with its version: what a script of a plan may import there. */
+export const HOST_PACKAGES_LINE = "find /usr/lib/python3 /usr/local/lib -maxdepth 3 -name '*-info' | awk -F/ '{print $NF}' | sort";
 export const READ_LINES_PER_CASE = 6;
 const PLAIN_LINE = /^[A-Za-z][A-Za-z0-9_.:/-]*(?: [A-Za-z0-9_.:/-]+)*$/;
 
@@ -40,7 +42,7 @@ export function deviceReadNote(device: string, reads: ReadonlyArray<{ line: stri
 }
 
 /**
- * The read-only snapshots of the test hosts. What every writer can use is the environment of each host (env-<host>) and a read whose name
+ * The read-only snapshots of the test hosts. What every writer can use is the environment and the packages of each host and a read whose name
  * carries no case number; a compile keeps a hundred reads that other writers made for their own cases, and those are counted, not listed:
  * naming them all took 8,000 characters of every task file.
  */
@@ -55,5 +57,5 @@ export function hostReadNote(
   const shown = reads.filter((row) => !/^[a-z]?\d/.test(nameOf(row.file)) || mine(row.file)), others = reads.length - shown.length;
   const read = shown.map((row) => `${row.host} in ${row.file}${row.lines === undefined ? '' : ` (${row.lines} ${row.lines === 1 ? 'line' : 'lines'})`}`);
   const asked = coming.map((row) => `${row.host} will be in ${row.file} after the read`);
-  return `For reference: read-only snapshots of the test hosts (tools, listening ports, services), ${[...read, ...asked].join(', ') || 'none of the environment yet'}${others ? `; ${others} more in the same directory were read by the writers of other cases, named by case number and host` : ''}${asked.length ? '; a read just sent has no file yet when it did not succeed' : ''}`;
+  return `For reference: read-only snapshots of the test hosts (env-<host>: tools and listening ports; python-<host>: Python packages), ${[...read, ...asked].join(', ') || 'none of the environment yet'}${others ? `; ${others} more in the same directory were read by the writers of other cases, named by case number and host` : ''}${asked.length ? '; a read just sent has no file yet when it did not succeed' : ''}`;
 }

@@ -2657,7 +2657,7 @@ test('startup host snapshots probe representative client and servers via host-re
     if (tool === 'host-read.ts') {
       const host = args[args.indexOf('--host') + 1]!;
       const out = args[args.indexOf('--out') + 1]!;
-      if (host === 'clientc') writeFileSync(out, '# 主机 clientc\n# 仅供\nLinux 6.6\n/usr/bin/curl\n');
+      if (host === 'clientc') writeFileSync(out, `# 主机 clientc\n# 仅供\n${out.includes('python-') ? 'h2-4.1.0.dist-info\n' : 'Linux 6.6\n/usr/bin/curl\n'}`);
     }
   };
   const state = await initState('recompose-run', 'plan-run', { ...OPEN, booking: 'run_01bookingbookingbooking0', inventory: 'doc:doc:selected-inventory' }, 'synthetic-model');
@@ -2670,7 +2670,9 @@ test('startup host snapshots probe representative client and servers via host-re
       ['clientc', join('host-reads', 'env-clientc.txt'), 'synthetic-token-1234\n'],
       ['server231', join('host-reads', 'env-server231.txt'), 'synthetic-token-1234\n'],
       ['server213', join('host-reads', 'env-server213.txt'), 'synthetic-token-1234\n'],
+      ...['clientc', 'clientd', 'server231', 'server213', 'server999'].map((host) => [host, join('host-reads', `python-${host}.txt`), 'synthetic-token-1234\n']),
     ],
+    'the packages of every host a script can run on, the load balancer is none',
   );
   writeFileSync(join('host-reads', 'ports-routerb.txt'), '# 主机 routerb\n# 仅供\nLISTEN 443\n');
   await writeFile(join('records', '00.json'), '{}');
@@ -2681,6 +2683,14 @@ test('startup host snapshots probe representative client and servers via host-re
   assert.match(note, /clientc in host-reads[\\/]env-clientc\.txt \(2 lines\)/);
   assert.match(note, /ports-routerb in host-reads[\\/]ports-routerb\.txt \(1 line\)/);
   assert.match(note, /server231 will be in host-reads[\\/]env-server231\.txt/);
+  assert.match(note, /python-clientc in host-reads[\\/]python-clientc\.txt \(1 line\)/);
+
+  // A compile that was begun by a pack that did not read the packages reads them when it goes on, and nothing twice.
+  const { packages: _packages, ...before } = state.host_reads!;
+  state.host_reads = { ...before, files: Object.fromEntries(Object.entries(before.files).filter(([name]) => !name.startsWith('python-'))) };
+  const at = started.length;
+  await resume(state, { ...gates(t.run), start });
+  assert.deepEqual(started.slice(at).map((s) => s.args[s.args.indexOf('--out') + 1]), ['clientc', 'clientd', 'server231', 'server213', 'server999'].map((host) => join('host-reads', `python-${host}.txt`)));
 });
 
 test('writeEnded removes stray sibling json scratch files from cases/<k>/plan before running cmd-verify-plumb', async () => {

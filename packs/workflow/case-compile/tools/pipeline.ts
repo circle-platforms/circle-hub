@@ -41,7 +41,7 @@ import { downloadRunToDir } from './download-run.ts';
 import { JEV_STATE_BUDGET_EST_TOKENS, parsePlumbGateError, type PlumbGateErrorCode } from '../functions/plumb-cli.ts';
 import { collapseJsonText } from '../functions/length-literals.ts';
 import { chooseSiblings, neededShapes, planCommandLines, siblingNote, type SiblingPlan } from '../functions/sibling-reference.ts';
-import { deviceReadNote, HOST_ENV_PROBE_LINE, HOST_READS_DIRECTORY, hostReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY } from '../functions/device-read-lines.ts';
+import { deviceReadNote, HOST_ENV_PROBE_LINE, HOST_PACKAGES_LINE, HOST_READS_DIRECTORY, hostReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY } from '../functions/device-read-lines.ts';
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { confirmedUnsupported, markedUnsupported } from '../functions/unsupported.ts';
 import { recordedSessionSyntaxRejected } from '../functions/session-rejections.ts';
@@ -112,7 +112,8 @@ export interface PipelineState {
   renewed?: number;
   volume?: { n: number; result?: 'passed' | 'failed' };
   device_reads?: { booking: string; inventory: string; device: string; bed?: string; lines: Record<string, string>; asked: Record<string, number> };
-  host_reads?: { booking: string; inventory: string; bed?: string; hosts: string[]; files: Record<string, string>; asked: Record<string, number> };
+  /** hosts: whose tools and ports are read; packages: whose Python packages are, every host a script can run on (absent in a state of 3.38). */
+  host_reads?: { booking: string; inventory: string; bed?: string; hosts: string[]; packages?: string[]; files: Record<string, string>; asked: Record<string, number> };
 }
 /** `autoid`: the mind map's id of the case the task is for; a display names the subagent by it. */
 export interface Action { label: string; subagent_type: string; description: string; autoid?: string }
@@ -294,10 +295,10 @@ async function hostReadsOf(planDir: string, open: Record<string, unknown>): Prom
     const devices = selected.devices.filter((row): row is Record<string, unknown> => isRecord(row) && typeof row.name === 'string' && row.name.length > 0 && typeof row.type === 'string');
     const clients = devices.filter((row) => row.type === 'client').slice(0, 1).map((row) => row.name as string);
     const servers = devices.filter((row) => row.type === 'server').slice(0, 2).map((row) => row.name as string);
-    const hosts = [...new Set([...clients, ...servers])];
+    const hosts = [...new Set([...clients, ...servers])], packages = devices.filter((row) => ['client', 'server', 'router'].includes(row.type as string)).map((row) => row.name as string);
     if (hosts.length === 0) return undefined;
     const effectiveBed = typeof selected.name === 'string' && selected.name ? selected.name : bedName;
-    return { booking: open.booking, inventory: open.inventory, ...(effectiveBed ? { bed: effectiveBed } : {}), hosts, files: {}, asked: {} };
+    return { booking: open.booking, inventory: open.inventory, ...(effectiveBed ? { bed: effectiveBed } : {}), hosts, packages: [...new Set(packages)], files: {}, asked: {} };
   } catch { return undefined; }
 }
 
@@ -421,23 +422,25 @@ async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'>
     const asked = reads.asked ?? (reads.asked = {});
     const overdue = Object.values(asked).filter((at) => now - at > READ_WAIT_MS).length;
     const none = overdue >= READ_MISSES_END && !Object.values(reads.files).some((kept) => existsSync(kept));
-    for (const host of reads.hosts) {
-      const kept = reads.files[host];
+    reads.packages ??= (await hostReadsOf(state.plan_dir, reads))?.packages ?? [];
+    const probes = [...reads.hosts.map((host) => ({ host, name: host, file: `env-${host}`, line: HOST_ENV_PROBE_LINE })), ...reads.packages.map((host) => ({ host, name: `python-${host}`, file: `python-${host}`, line: HOST_PACKAGES_LINE }))];
+    for (const { host, name, file, line } of probes) {
+      const kept = reads.files[name];
       if (kept === undefined) {
         if (none || !gates.start || !gates.hub || !gates.token) continue;
-        const target = join(hostReads, `env-${readFileName(host)}`);
+        const target = join(hostReads, readFileName(file));
         try {
           await mkdir(hostReads, { recursive: true });
           await rm(target, { force: true });
-          gates.start('case-compile', 'host-read.ts', ['--hub', gates.hub, '--booking', reads.booking, '--inventory', reads.inventory, '--host', host, '--line', HOST_ENV_PROBE_LINE, '--out', target, ...(reads.bed ? ['--bed', reads.bed] : [])], `${gates.token}\n`);
-          reads.files[host] = target; asked[host] = now; coming.push({ host, file: target }); seenFiles.add(target);
+          gates.start('case-compile', 'host-read.ts', ['--hub', gates.hub, '--booking', reads.booking, '--inventory', reads.inventory, '--host', host, '--line', line, '--out', target, ...(reads.bed ? ['--bed', reads.bed] : [])], `${gates.token}\n`);
+          reads.files[name] = target; asked[name] = now; coming.push({ host: name, file: target }); seenFiles.add(target);
         } catch { continue; }
         continue;
       }
       seenFiles.add(kept);
       const text = await readFile(kept, 'utf8').catch(() => null);
-      if (text !== null) have.push({ host, file: kept, lines: Math.max(0, text.replace(/\r?\n$/, '').split(/\r?\n/).length - 2) });
-      else if (now - (asked[host] ?? 0) <= READ_WAIT_MS) coming.push({ host, file: kept });
+      if (text !== null) have.push({ host: name, file: kept, lines: Math.max(0, text.replace(/\r?\n$/, '').split(/\r?\n/).length - 2) });
+      else if (now - (asked[name] ?? 0) <= READ_WAIT_MS) coming.push({ host: name, file: kept });
     }
   }
   const extra = (await readdir(hostReads).catch(() => [] as string[])).filter((name) => name.endsWith('.txt')).sort();
@@ -1933,7 +1936,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   }
   state.renewed = state.plan_history!.length;
   // the lines read from the devices for the writers are read under the booking the compile is on now
-  if (opened.booking !== undefined && state.device_reads) state.device_reads.booking = opened.booking;
+  for (const reads of [state.device_reads, state.host_reads]) if (opened.booking !== undefined && reads) reads.booking = opened.booking;
   const actions: Action[] = [];
   const { carried, regated } = await takeCarried(state, members, carriedBy, g, actions, passed, handedIn);
   await fill(state, g, actions, (c, error) => stop(c, `重新创建运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`));

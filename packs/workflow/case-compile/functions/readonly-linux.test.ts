@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { HOST_ENV_PROBE_LINE } from './device-read-lines.ts';
+import { HOST_ENV_PROBE_LINE, HOST_PACKAGES_LINE } from './device-read-lines.ts';
 import { readonlyLinuxProblem } from './readonly-linux.ts';
 import { parseProfile } from './profile.ts';
 import { checkCommandsKnown, checkContractShape, checkExpectedSources } from './checks.ts';
@@ -19,6 +19,7 @@ import { contractFixture, methodSource, signContract } from '../testing/contract
 test('readonlyLinuxProblem accepts allowlisted single commands, safe pipelines and 2>&1', () => {
   const allowed = [
     HOST_ENV_PROBE_LINE,
+    HOST_PACKAGES_LINE,
     'uname -sr',
     'id',
     'whoami',
