@@ -5,6 +5,7 @@ import { dirname, join, relative } from 'node:path';
 import { commandPath, type BriefKnowledge } from './authoring-brief.ts';
 import { SCOPES } from './compile-schedule.ts';
 import { readSourceManifest } from './source-materials.ts';
+import { placeIn } from './specification-quote.ts';
 import { sizeWords } from './subagent-roles.ts';
 import { isRecord } from './text.ts';
 
@@ -132,3 +133,9 @@ export function specificationLines(specifications: readonly Specification[], com
 
 /** The same for a task that holds the material of a whole run, and has the room to name one level more. */
 export const specificationSection = async (task: { root: string; planRun: string; commands: readonly string[]; knowledge: BriefKnowledge }): Promise<string[]> => specificationLines(await specificationsOf(task.root, task.planRun), task.commands, task.knowledge, 2 * HEADINGS_CHARS);
+
+/** The commands that a specification describes where a passage of it begins; null where it describes none there. */
+export function commandsDescribedAt(text: string, passage: string, knowledge: BriefKnowledge): string[] | null {
+  const line = placeIn(text, passage)?.line ?? 0, found = [...commandPassages(text, knowledge)].flatMap(([command, passages]) => (passages.some(({ from, to }) => from <= line && line <= to) ? [command] : []));
+  return found.length ? found : null;
+}

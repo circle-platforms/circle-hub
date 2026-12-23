@@ -8,8 +8,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "9a036fb336d6ed402e86b554a954b3d6b36979d944ea8111d92e7040452b7005",
-      "size": 1530
+      "sha256": "7b44a5fad6ce92e33690c0890d1d1b5a895645e0bbf491a283d5708e983ec39b",
+      "size": 1537
     },
     {
       "path": "checks.json",
@@ -53,8 +53,8 @@
     },
     {
       "path": "tables/criterion.schema.json",
-      "sha256": "f3e76616f7e5d098ab1162a74874769d04408dd0989c4d33ef7ddda50a2c5713",
-      "size": 1382
+      "sha256": "2cc805844e70718ed1b06ee23770bcc6b75a5a65c1224f808f706cc9ea93f849",
+      "size": 1559
     },
     {
       "path": "workflow.json",

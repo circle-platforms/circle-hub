@@ -137,10 +137,10 @@ test('the report says the case was not executed, why, and what to do, and does n
   const text = delivery.caseConclusion(inputOf(settled), settled);
   assert.equal(text, `测试用例 ${B} 合成用例 502：没有在设备上执行，没有得出结论。原因（程序检查）：${why('合成用例 501', '在第 9 步')}。下一步：${NEXT}。`);
   assert.doesNotMatch(text, /执行器报|测试执行 \d+ 次|job resume|完整字段/);
-  assert.equal(delivery.timeline(settled, false), `第 1 次未执行：${why('合成用例 501', '在第 9 步')}。`);
+  assert.equal(delivery.timeline(settled), `第 1 次未执行：${why('合成用例 501', '在第 9 步')}。`);
   const later = dispatch('d2', [B], [{ item: B, verdict: 'fail', evidence: { log: `src:${'2'.repeat(64)}` } }]);
   const ran = delivery.assemble([A, B], [first(), later]).cases[1];
-  assert.equal(delivery.timeline(ran, false), `第 1 次未执行：${why('合成用例 501', '在第 9 步')}；第 2 次测试执行：未通过。`);
+  assert.equal(delivery.timeline(ran), `第 1 次未执行：${why('合成用例 501', '在第 9 步')}；第 2 次测试执行：未通过。`);
 });
 
 test('a case that did not run is not asked for a round, and it needs no further named exit', () => {
@@ -166,7 +166,7 @@ test('a case the pipeline left out before a plan of it was accepted is delivered
   const input: ReportInput = { ...inputOf(settled), notes: { cases: { [B]: { judged: '合成说明', cause: '没有写成，没有测试执行：合成原因', remedy: '合成下一步' } } } };
   assert.deepEqual(delivery.closingHints([settled], input.notes), []);
   assert.equal(delivery.caseDisposition(settled), 'quarantined');
-  const told = (by: string) => `测试用例 ${B} 合成用例 502：没有写成自动化用例，未执行测试。原因（${by}）：没有写成，没有测试执行：合成原因。`;
+  const told = (by: string) => `测试用例 ${B} 合成用例 502：未执行测试。原因（${by}）：没有写成，没有测试执行：合成原因。`;
   assert.equal(delivery.caseConclusion(input, { ...settled, claims_by_program: delivery.programTexts(input.notes.cases[B]!) }), told('程序检查'));
   assert.equal(delivery.caseConclusion(input, settled), told('模型的分析'), 'a note nobody says the program wrote is a model\'s: one handed in with --notes, and that of a scope an earlier pack delivered');
 });

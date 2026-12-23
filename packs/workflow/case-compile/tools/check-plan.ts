@@ -605,8 +605,8 @@ function adviceForRun(slots: PlanSlots, contract: ParsedContract, profile: Parse
   const ownOf = (step: PlanSlots['steps'][number]): string[] => { const host = profile.hosts.find((row) => row.object === step.object && row.method === step.method)?.device ?? step.args[0], found = beds.find((bed) => bed.name === profile.bed)?.devices.find((row) => row.name === host); return found ? [...found.ipv4, ...found.ipv6].map((iface) => iface.address.toLowerCase()) : []; };
   const other = [...slots.steps.flatMap((step, i) => (deviceSteps.has(String(i)) ? [] : [texts[i]!, ...step.args.slice(1).filter((v): v is string => typeof v === 'string')].filter(Boolean).map((text) => ({ text, own: ownOf(step) })))), ...(slots.scripts ?? []).map((script) => { const calls = slots.steps.filter((step) => step.args.includes(script.name)); return { text: script.program, own: (calls.length ? calls : slots.steps).flatMap(ownOf) }; })];
   const siblings = ready.flatMap((s) => { try { const p = readSlots(planDataOf(JSON.parse(s.text))); return p.ok ? [{ path: s.path, device: deviceCommandLines(contract, profile, p.slots).map((r) => r.line) }] : []; } catch { return []; } });
-  const counted = slots.expects.flatMap(({ after, count, text }) => {
-    const step = slots.steps[after - 1], echoed = step && count !== undefined ? timesInCommand(contract, profile, step, text) : 0;
+  const counted = slots.expects.flatMap((expect) => {
+    const { after, count, text } = expect, step = slots.steps[after - 1], echoed = step && count !== undefined ? timesInCommand(contract, profile, step, expect) : 0;
     return echoed > 0 && echoed < count! ? [`The output of ${step!.id ?? `/steps/${after - 1}`} begins with the echo of its command, and the command holds ${JSON.stringify(text)} ${echoed} time(s): with count ${count} the check passes when the rest of the output holds it ${count! - echoed} time(s).`] : [];
   });
   return [...counted, ...planAdvice({ device: device.map((r) => r.line), other, siblings })];

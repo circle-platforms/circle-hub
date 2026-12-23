@@ -22,7 +22,7 @@ test('a claim against the test case is kept with the author\'s own line and the 
   const claim = { author: '执行 widget open "demo://192.0.2.5" → 打开成功', manual, reference: `plan-run/knowledge/commands.txt:14 · 引用 ${REF}（见同文件:13）` };
   const got = await settleNoteParts({ ...said, author_conflict: claim }, base);
   assert.deepEqual(got, { given: { ...said, author_conflict: { author: LINES.all[1], manual, reference: REF } }, left: [] });
-  for (const [change, why] of [[{ author: '作者没有写过的话' }, /author quotes no line of the test case/], [{ manual: '该命令支持 demo 协议。' }, /manual is not in the words of the entry/], [{ reference: `src:${'c'.repeat(64)}` }, /is no entry of the manual and command tree/]] as const) {
+  for (const [change, why] of [[{ author: '作者没有写过的话' }, /author quotes no line of the test case/], [{ manual: '该命令支持 demo 协议。' }, /manual is not in the words of what the reference names/], [{ reference: `src:${'c'.repeat(64)}` }, /is no entry of the manual and command tree this run locked and no specification bound to this compile/]] as const) {
     const bad = await settleNoteParts({ ...said, author_conflict: { ...claim, ...change } }, base);
     assert.deepEqual([bad.given, bad.left.length], [said, 1]);
     assert.match(bad.left[0]!, why);
@@ -38,13 +38,23 @@ test('a manual entry about a command this case has nothing to do with is no conf
   const claim = { author: LINES.all[1], manual, reference: REF }, sending = (...paths: string[]) => ({ ...packet, commands: paths.map((path, n) => ({ id: `M${n + 1}`, kind: 'reference', command: '', path, text: '' })) });
   const settle = (about: string[] | null, sent: unknown) => settleNoteParts({ ...said, author_conflict: claim }, { ...base, packet: sent, commandsOf: async () => about });
   const other = await settle(['/commands/show/gadget/current'], sending('/commands/widget/open'));
-  assert.deepEqual([other.given, other.left], [said, ['author_conflict: the entry the reference names is about show gadget current; the plan that ran does not send it and no line of the test case has these words']]);
+  assert.deepEqual([other.given, other.left], [said, ['author_conflict: the quoted text is about show gadget current; the plan that ran does not send it and no line of the test case has these words']]);
   for (const [about, sent] of [[['/commands/widget/open'], sending('/commands/widget/open')], [['/commands/widget'], sending('/commands/widget/open')], [['/commands/widget/open'], sending('/commands/show/widget')], [null, sending('/commands/show/widget')], [['/commands/show/gadget/current'], sending()]] as const)
     assert.deepEqual((await settle(about as string[] | null, sent)).left, [], 'a command the plan sends, one the author names, and an entry or a plan nothing is known of');
   // An author names a setting by its last word, also one he leaves as it is, which the plan then does not send.
   const named = (line: string) => settleNoteParts({ ...said, author_conflict: { ...claim, author: line } }, { ...base, authored: { all: [...LINES.all, line], expected: LINES.expected }, packet: sending('/commands/widget/open'), commandsOf: async () => ['/commands/widget/settings/tablesize'] });
   assert.deepEqual((await named('tablesize 不设置，取默认值')).left, []);
   for (const other of ['一行没有提到这一项的原句', 'maxtablesizes 设为 5']) assert.equal((await named(other)).left.length, 1, other);
+});
+
+test('a line of a bound specification is kept as its file has it, and one on a command this case has nothing to do with is no conflict of the case', async () => {
+  const spec = `src:${'d'.repeat(64)}`, text = '# 合成规格\n\n> demo 协议的地址打开时，设备只计数、\n> 不打开窗口。\n\nshow gadget 列出全部窗口。\n\n旧版不支持 demo 协议的计数。\n';
+  const settle = (quote: string, about: string[] | null = null) => settleNoteParts({ ...said, author_conflict: { author: LINES.all[1], manual: quote, reference: `sources/evidence (spec.md), cited as ${spec}` } },
+    { ...base, packet: { ...packet, commands: [{ id: 'M1', kind: 'reference', command: '', path: '/commands/widget/open', text: '' }] }, statements: async () => new Map([[spec, text]]), commandsOf: async (reference, passage) => (reference === spec && passage.includes('gadget') ? ['/commands/show/gadget'] : about) });
+  assert.deepEqual(await settle('demo 协议的地址打开时，设备只计数、不打开窗口。'), { given: { ...said, author_conflict: { author: LINES.all[1], manual: 'demo 协议的地址打开时，设备只计数、\n> 不打开窗口。', reference: spec } }, left: [] });
+  assert.match((await settle('demo 协议的地址打开时，设备只计数且不打开窗口。')).left[0]!, /manual is not in the words of what the reference names/, 'its words in another order, or others, are no quote');
+  assert.match((await settle('show gadget 列出全部窗口。')).left[0]!, /the quoted text is about show gadget; the plan that ran does not send it/);
+  assert.match((await settle('旧版不支持 demo 协议的计数。')).left[0]!, /the line says that something is not supported; .*only the refusal of the device confirms it/);
 });
 
 test('a claim against the device takes the answer by its lines; what does not hold is left out and the conclusion stays', async () => {

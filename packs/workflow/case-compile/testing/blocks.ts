@@ -11,7 +11,7 @@ export const BLOCK_ROOT='f'.repeat(64),EXPECTED='healthy+ready.[x]',EXPECTED_REF
 const source='src:'+BLOCK_ROOT+'/json@1/p';
 export const quote=()=>({reference:EXPECTED_REF,text:EXPECTED});
 export const call=(line='demo show')=>({object:'ORBIT_0',method:'command',args:[line],keywords:{} as Record<string,string|number>});
-export const assertion=(id='assertA',output='observe',op='abs_found')=>({id,output,op,literal:EXPECTED,quote:quote(),expectation:EXPECTED_REF,...(op==='found_times'?{count:2}:{})});
+export const assertion=(id='assertA',output='observe',op='abs_found')=>({id,output,op,literal:EXPECTED,quote:quote(),expectation:EXPECTED_REF,...(op==='found_times'?{count:2}:{}),...(op.startsWith('number_')?{min:45,max:60}:{})});
 export function plan(blocks:Array<Record<string,any>>,ops?:Array<Record<string,any>>):PlanSlots{return {bucket:'bed-a',blocks,steps:[],expects:[],replacements:[],block_context:{preconditions:[],causal_links:[],responders:[]},criteria:[],obligations:ops??[{expectation:EXPECTED_REF,status:'asserted',assertions:blocks.flatMap(block=>block.assertions?.map((value:any)=>value.id)??(block.kind==='CAPTURE_COMPARE'?[block.id,...(block.relation==='same'?[block.id+'_reverse']:[])]:block.kind==='EXPECT_FROM'?[block.id]:[]))}]};}
 export function fixture(){
  const base=runtimeDocument() as Record<string,any>;base.objects=['ORBIT_0','check','clock','client'].map(e=>({e,status:'enabled'}));

@@ -156,7 +156,7 @@ test('under the failed checks stands what the program computed on them: the line
   assert.equal(buildFailurePacket({ ...input(), log, sent, programs: [{ name: '/tmp/probe.py', text: undefined as unknown as string }], device_calls }).script_lines, undefined);
 });
 
-test('neither fact is given for a check that the executor made itself, that compares two outputs, or that was given the reply to another command', () => {
+test('neither fact is given for a check that the executor made itself, that compares two outputs or asks for a number, or that was given the reply to another command', () => {
   const log = { file: LOG_FILE, text: ['host1 executes command: python3 -m py_compile /tmp/probe.py', '#######   step2: 读脚本', 'host1 executes command: cat /tmp/probe-one.log', '#### Fail Num 1: fail to find RESULT OK in : ', 'python3 -m py_compile /tmp/probe.py', 'host1# ', '#######   step3: 读表', '192.0.2.1 - sends command in enable: show widget table', '#### Fail Num 2: fail to find 取格：恰好取到一格 in: ', '选中0行'].join('\n') };
   const sent = { steps: [{ number: '[1]', description: '读脚本', command: 'host1.shell: cat /tmp/probe-one.log' }, { number: '[2]', description: '读表', command: 'dut0.exec: show widget table' }], expects: [{ text: 'RESULT OK', after: 1 }] };
   const table = { call: 'dut0.exec', command: 'show widget table', reads: '/commands/show/widget/table' }, device_calls = [{ number: '[2]', ...table, reply: ['name'] }, { number: '[3]', ...table, reply: ['name', '取格：恰好取到一格', 'two outputs differ'] }];
@@ -164,6 +164,10 @@ test('neither fact is given for a check that the executor made itself, that comp
   assert.deepEqual([packet.failed_checks.map((one) => [one.check, one.late !== undefined]), packet.script_lines, packet.divided_replies], [[['expected_text_missing', true], ['executor_check', false]], undefined, undefined]);
   const compared = buildFailurePacket({ ...input(), log: { file: LOG_FILE, text: ['#######   step3: 读表', '192.0.2.1 - sends command in enable: show widget table', '#### Fail Num 1: two outputs differ', 'name'].join('\n') }, sent: { ...sent, saved: true }, device_calls });
   assert.deepEqual([compared.failed_checks.map((one) => [one.check, one.call]), compared.divided_replies], [[['other', '[2]']], undefined]);
+  // The words for a check of a number are not what the executor searches: of them nothing is said, and of the text beside it that another check looks for the replies are told apart.
+  const pattern = '4[0-9]\\(s\\)', numbered = buildFailurePacket({ ...input(), log: { file: LOG_FILE, text: ['#######   step3: 读表', '192.0.2.1 - sends command in enable: show widget table', `#### Fail Num 1: fail to find ${pattern} in : `, 'w1  11(s)', '#### Fail Num 2: fail to find w2 in : ', 'w1  11(s)'].join('\n') },
+    sent: { ...sent, expects: [{ text: '(s)', after: 2, number: { says: 'a whole number from 40 to 49 directly before "(s)"', pattern } }, { text: 'w2', after: 2 }] }, device_calls: [{ number: '[2]', ...table, reply: ['w1  11(s)'] }, { number: '[3]', ...table, reply: ['w2  45(s)'] }] });
+  assert.deepEqual([numbered.failed_checks.map((one) => one.text), numbered.divided_replies?.map((one) => one.checks)], [['a whole number from 40 to 49 directly before "(s)"', 'w2'], [[{ ids: ['F2'], in: ['[3]'] }]]]);
 });
 
 test('a check of a count is told from a text that is missing, and names the call it reads', () => {

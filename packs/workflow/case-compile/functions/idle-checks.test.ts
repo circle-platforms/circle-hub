@@ -56,5 +56,8 @@ test('a plan is refused when a failed answer passes every check of every lookup 
   // A failed answer carries the name three times with the echo of the command: a check of that count passes on it, one of another count does not.
   const times = (count: number) => ({ ...on('www.example.com'), operator: 'found_times', count });
   assert.ok(refused(times(3))); assert.ok(!refused(times(4)));
+  // It prints how long the query took, and that is no more an answer than the text before it.
+  const took = (min: number, max: number) => ({ ...on('Query time:'), operator: 'number_after', min, max });
+  assert.ok(refused(took(0, 50))); assert.ok(!refused(took(5, 50)));
   assert.equal(lookupsThatMayFail([on('Got answer')], [{ args: ['show log'] }]), null);
 });

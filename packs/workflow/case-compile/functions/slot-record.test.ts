@@ -59,7 +59,7 @@ test('a block whose kind is no declared kind is named at its kind, where the Hub
 test('a value that is none of the allowed ones is named beside them, not by its type',()=>{
  const schema=frozenSlots().schema,data=(change:(value:Record<string,any>)=>void):string[]=>slotRecordProblems(schema,{plan:[claim(entry=>change(entry.data))]}).map(row=>row.message);
  const op=data(value=>{value.expects[0].op='contains';});
- assert.deepEqual(op,['expected "not_found" | "equals" | "found_times", got "contains"']);
+ assert.deepEqual(op,['expected "not_found" | "equals" | "found_times" | "number_before" | "number_after", got "contains"']);
  const long=data(value=>{value.expects[0].op='x'.repeat(5000);});assert.ok(long[0]!.length<400,'a long value is cut');
  const list=data(value=>{value.expects[0].op=['equals'];});assert.ok(list[0]!.endsWith('got an array'),list[0]);
 });

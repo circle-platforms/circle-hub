@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -149,6 +149,22 @@ test('a count of a plan in steps stands in the workbook as the executor reads it
   assert.deepEqual(refusals(w.check(draft({ expects: [{ ...judged, op: 'found_times' }] }))), ['/expects/0/count']);
 });
 
+test('a check of the number beside a text goes from a draft in steps to the executor and to the auditor, and is refused where its range is not whole or the command has such a number', () => {
+  const w = world(), age = { ...judged, op: 'number_before', text: '(s)', min: 45, max: 60 }, plan = draft({ expects: [age] });
+  assert.deepEqual(refusals(w.check(plan)), []);
+  const slots = w.lower(plan), recipe = w.recipe(slots), model = coreModel(generateWorkbook(recipe)), read = readWorkbook(model, recipe);
+  assert.ok(read.ok, JSON.stringify(read));
+  const [{ object, method, args }] = read.executions.filter((row) => row.assertion), finds = (output: string): boolean => new RegExp(args[0]!).test(output);
+  assert.deepEqual([object, method, finds('age 58(s)'), finds('age 62(s)'), finds('age 158(s)'), finds('')], ['check', 'found', true, false, false, false]);
+  const record = { schema: 'recompose-record@2', test_case_identifier: { id: 'SYN-BLOCK-1' }, traceability: { source_atoms: [{ id: 'a1', kind: 'action', text: '合成动作', quote_ref: 'src:x' }, { id: 'e', kind: 'expectation', text: EXPECTED, quote_ref: EXPECTED_REF }] }, test_inputs: { actions: [] }, expected_results: { slots: [] }, preconditions: [], open_issues: [] };
+  assert.deepEqual(fidelityBrief('synthetic-case', record, slots)!.blocks.map((block) => block.asserts), [[{ op: 'number_before', text: '(s)', min: 45, max: 60 }]]);
+  for (const [change, at] of [[{ max: undefined }, '/expects/0/max'], [{ min: 61 }, '/expects/0/max'], [{ op: 'found_times', count: 1 }, '/expects/0/min'], [{ op: undefined }, '/expects/0/min'], [{ min: 'ten' }, '/expects/0/min']] as const) assert.ok(refusals(w.check(draft({ expects: [JSON.parse(JSON.stringify({ ...age, ...change }))] }))).includes(at), JSON.stringify(change));
+  assert.deepEqual(refusals(w.check(draft({ steps: [{ ...device, args: ['demo set 50'] }], expects: [{ ...age, op: 'number_after', text: 'set' }] }))), ['/expects/0/text']);
+  // A draft in blocks says it in the assertion and in the criterion, and the two have to be alike.
+  const inBlocks = (min: number): ReturnType<typeof w.check> => { const one = blocks(), [block] = one.blocks, [criterion] = one.criteria, range = { literal: '(s)', max: 60 }; return w.check({ ...one, blocks: [{ ...block!, assertions: [{ ...block!.assertions[0]!, ...range, op: 'number_before', min: 45 }] }], criteria: [{ ...criterion!, ...range, operator: 'number_before', min }] }); };
+  assert.deepEqual([45, 40].map((min) => refusals(inBlocks(min))), [[], ['/blocks/0/assertions/0/criterion']]);
+});
+
 test('the task names the ops of a check in steps, and the task and the look-up a comparison of two kept values, exactly where the self-check takes them', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'check-plan-drafts-')), capture = (id: string) => ({ id, kind: 'CAPTURE', call: device, register: id });
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -167,11 +183,17 @@ test('the task names the ops of a check in steps, and the task and the look-up a
     const taken = ['same', 'differs'].filter((relation) => one.check(compared(relation)).ok), checks = await checksOfRun(join(dir, name));
     assert.deepEqual(checks!.relations, taken, name);
     assert.deepEqual(/relation runs for ([a-z, ]+)/.exec(look)?.[1]!.split(', ') ?? [], taken, `${name}: ${look}`);
-    const refusedOp = (op: string): boolean => one.check(draft({ expects: [{ ...judged, op, ...(op === 'found_times' ? { count: 3 } : {}) }] })).problems.some((problem) => problem.pointer === '/expects/0/op');
-    assert.deepEqual(checks!.steps, ['not_found', 'equals', 'found_times'].filter((op) => !refusedOp(op)), name);
+    const refusedOp = (op: string): boolean => one.check(draft({ expects: [{ ...judged, op, ...(op === 'found_times' ? { count: 3 } : op.startsWith('number_') ? { min: 45, max: 60 } : {}) }] })).problems.some((problem) => problem.pointer === '/expects/0/op');
+    assert.deepEqual(checks!.steps, ['not_found', 'equals', 'found_times', 'number_before', 'number_after'].filter((op) => !refusedOp(op)), name);
     named.push(taken.join());
   }
   assert.deepEqual(named, ['same,differs', '', 'same']);
+  // A run that an earlier version of the pack opened froze a schema that has no place for the range of a number, and its self-check refuses one.
+  const file = join(dir, 'whole', 'run.json'), run = JSON.parse(await readFile(file, 'utf8')) as Record<string, any>, offered = async (): Promise<string[]> => { const checks = await checksOfRun(join(dir, 'whole')); return [...checks!.steps, ...checks!.blocks].filter((op) => op.startsWith('number_')); };
+  assert.deepEqual(await offered(), ['number_before', 'number_after', 'number_before', 'number_after']);
+  delete run.slots.schema.properties.plan.items.properties.data.properties.expects.items.properties.min;
+  await rm(file); await writeFile(file, JSON.stringify(run));
+  assert.deepEqual(await offered(), []);
   assert.ok(world().check(compared('same', 'both_reverse')).ok, 'the second check of a comparison, which the program makes, may be named too');
 });
 
@@ -188,12 +210,14 @@ test('an op that expects does not have is refused with what a check there can sa
 test('an op that the executor of the run does not carry out is refused at its place with those it does', () => {
   const without = (op: string) => (contract: Record<string, any>) => { contract.runtime.block_model.operators = contract.runtime.block_model.operators.filter((row: { op: string }) => row.op !== op); };
   const said = (w: ReturnType<typeof world>, expect: Record<string, unknown>, field = 'op') => { const result = w.check(draft({ expects: [{ ...judged, ...expect }] })); assert.deepEqual(refusals(result), [`/expects/0/${field}`]); return result.problems[0]!.message; };
-  assert.match(said(world(), { op: 'equals' }), /"equals"; the executor of this run carries out in expects: not_found, found_times, no op/);
+  assert.match(said(world(), { op: 'equals' }), /"equals"; the executor of this run carries out in expects: not_found, found_times, number_before, number_after, no op/);
   const asked = (w: ReturnType<typeof world>, op: string) => { const plan = blocks(), [block] = plan.blocks, [criterion] = plan.criteria, result = w.check({ ...plan, blocks: [{ ...block!, assertions: [{ ...block!.assertions[0]!, op }] }], criteria: [{ ...criterion!, operator: op }] }); return result.problems.map((problem) => [problem.pointer, problem.message]); };
-  assert.deepEqual(asked(world(), 'equals'), [['/blocks/0/assertions/0/op', 'op received "equals"; the executor of this run carries out for a literal: found, not_found, abs_found, found_times']]);
+  assert.deepEqual(asked(world(), 'equals'), [['/blocks/0/assertions/0/op', 'op received "equals"; the executor of this run carries out for a literal: found, not_found, abs_found, found_times, number_before, number_after']]);
   // The count was read as nothing: the check then only looked whether the text is there.
   for (const change of [without('found_times'), (contract: Record<string, any>) => { contract.runtime.found_times_supported = false; }]) {
-    assert.match(said(world(change), { op: 'found_times', count: 3 }), /^op received "found_times"; the executor of this run carries out in expects: not_found, no op/);
+    assert.match(said(world(change), { op: 'found_times', count: 3 }), /^op received "found_times"; the executor of this run carries out in expects: not_found, number_before, number_after, no op/);
     assert.match(said(world(change), { count: 3 }, 'count'), /^The program makes op from this field\. op received "found_times"; /);
   }
+  // The number beside a text needs a method that searches with a pattern, and the contract says that of its op found.
+  for (const change of [without('found'), (contract: Record<string, any>) => { contract.runtime.block_model.operators.find((row: { op: string }) => row.op === 'found').matching = 'literal'; }]) assert.match(said(world(change), { op: 'number_after', min: 1, max: 9 }), /"number_after"; the executor of this run carries out in expects: not_found, found_times, no op/);
 });

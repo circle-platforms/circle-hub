@@ -16,7 +16,7 @@ import {parseRuntimeContract} from './runtime-contract.ts';
 import {readSlots,type PlanSlots} from './slots.ts';
 
 type Change=(value:any)=>void;
-const f=fixture(),cell=cellFixture(),kinds=positiveBlocks(),FOUND_TIMES=plan([{kind:'OBSERVE_ASSERT',id:'observe',call:call(),assertions:[assertion('count','observe','found_times')]}]);
+const f=fixture(),cell=cellFixture(),kinds=positiveBlocks(),FOUND_TIMES=plan([{kind:'OBSERVE_ASSERT',id:'observe',call:call(),assertions:[assertion('count','observe','found_times')]}]),NUMBER=plan([{kind:'OBSERVE_ASSERT',id:'observe',call:call(),assertions:[assertion('age','observe','number_before')]}]);
 const HOST={object:'client',method:'shell',args:['echo SYNTHETIC_READY'],keywords:{}};
 const changed=<T>(value:T,change:Change):T=>{const copy=structuredClone(value);change(copy);return copy;};
 const slotsOf=(data:PlanSlots):PlanSlots=>{const read=readSlots(data);assert.ok(read.ok,JSON.stringify(read));return read.slots;};
@@ -34,6 +34,10 @@ test('what is wrong with the structure of a block plan has a text for each reade
   ['断言族不在包声明的闭集中',kinds.OBSERVE_ASSERT,d=>{d.blocks[0].assertions[0].op='like';},'/blocks/0/assertions/0/op'],
   ['次数断言必须有正整数 count',kinds.OBSERVE_ASSERT,d=>{d.blocks[0].assertions[0].op='found_times';},'/blocks/0/assertions/0/count'],
   ['只有次数断言可以写 count',kinds.OBSERVE_ASSERT,d=>{d.blocks[0].assertions[0].count=2;},'/blocks/0/assertions/0/count'],
+  ['number_before 要写 min 和 max',NUMBER,d=>{delete d.blocks[0].assertions[0].max;},'/blocks/0/assertions/0/max'],
+  ['max 是 45，小于 min 的 60',NUMBER,d=>{Object.assign(d.blocks[0].assertions[0],{min:60,max:45});},'/blocks/0/assertions/0/max'],
+  ['只有 number_before 和 number_after 可以写 min',kinds.OBSERVE_ASSERT,d=>{d.blocks[0].assertions[0].min=1;},'/blocks/0/assertions/0/min'],
+  ['数的检查只能写在计划给出的文字旁边',kinds.EXPECT_FROM,d=>{d.blocks[1].op='number_before';},'/blocks/1/op'],
   ['块 id 不合式或重复',kinds.CONFIG,d=>{d.blocks[1].id='configure';},'/blocks/1/id'],
   ['description 是这一块的一句单行描述',kinds.CONFIG,d=>{d.blocks[0].description='two\nlines';},'/blocks/0/description'],
   ['捕获比较必须引用前序两个不同的捕获',kinds.CAPTURE_COMPARE,d=>{d.blocks[2].left='second';},'/blocks/2'],
@@ -83,6 +87,8 @@ test('what the executor or the runner contract lacks for a block has a text for 
   ['本次执行器规则未登记取格',kinds.CAPTURE,model(m=>{m.output_methods=[];})],
   ['缺 checkpoint_two_argument=true 的显式能力',kinds.CONFIG,d=>{d.runtime.checkpoint_two_argument=false;}],
   ['缺 found_times_supported=true 的能力',FOUND_TIMES,d=>{d.runtime.found_times_supported=false;}],
+  ['op 收到 number_before；本次运行的执行器能做：found、not_found、abs_found、found_times',NUMBER,model(m=>{m.operators.find((row:any)=>row.op==='found').matching='literal';})],
+  ['规则须写明那个方法按匹配式查找，即 matching 为 escaped_literal',NUMBER,model(m=>{m.operators=m.operators.filter((row:any)=>row.op!=='found');})],
   ['缺检查点 H 列预期结果寄存器能力',kinds.EXPECT_FROM,model(m=>{m.checkpoint_expected_register=false;})],
   ['缺检查点 I 列实际原文寄存器能力',kinds.CAPTURE_COMPARE,model(m=>{m.checkpoint_result_register=false;})],
   ['op 收到 abs_found；本次运行的执行器能做：无',kinds.CONFIG,model(m=>{m.operators=[];})],
@@ -191,10 +197,13 @@ test('what the expected results of a block plan lack has a text for each reader'
  bothTexts(check(slots=>{slots.expects[0].quote={...words,text:'标题'};}),'断言 quote 必须逐字来自本用例该预期结果节点','quote');
  bothTexts(check(slots=>{slots.expects[0].text=' SYNTH-SIG';}),'字面断言必须合单行取值规则');
  bothTexts(check(undefined,[{...node,declaration:{op:'like',literal:'x'}}]),'作者字面声明格式未检查');
- bothTexts(check(undefined,[{...node,declaration:{op:'found',literal:'x'}}]),'计划不能更换作者已明确声明的算子、字面或次数');
+ bothTexts(check(undefined,[{...node,declaration:{op:'found',literal:'x'}}]),'计划不能更换作者已明确声明的算子、字面、次数或范围');
  bothTexts(check(slots=>{slots.criteria=[];}),'缺唯一的类型化判据','literal / count / capture_relation','rationale','description');
  assert.match(bothTexts(check(slots=>{slots.criteria[0].kind='count';}),'类型化判据的来源、类型或取值不等于本断言声明'),/^the criterion "c_sig" has to repeat this assertion: kind received "count", and the assertion has "literal"$/);
  assert.match(bothTexts(check(slots=>{slots.criteria[0].operator='found';delete slots.criteria[0].literal;}),'类型化判据的来源、类型或取值不等于本断言声明'),/has to repeat this assertion: operator received "found", and the assertion has "abs_found"; literal received nothing, and the assertion has "SYNTH-SIG"$/);
+ const ranged=(most:number):Change=>slots=>{Object.assign(slots.expects[0],{operator:'number_before',min:45,max:60});Object.assign(slots.criteria[0],{operator:'number_before',min:45,max:most});};
+ assert.deepEqual(check(ranged(60)),[]);assert.match(bothTexts(check(ranged(600)),'类型化判据的来源、类型或取值不等于本断言声明'),/has to repeat this assertion: max received 600, and the assertion has 60$/);
+ const declared=(max:number)=>[{...node,declaration:{op:'number_before',literal:'SYNTH-SIG',min:45,max}}];assert.deepEqual(check(ranged(60),declared(60)),[]);bothTexts(check(ranged(60),declared(50)),'计划不能更换作者已明确声明的算子、字面、次数或范围');
  // An absent text needs no criterion of its own. Where it is all an output is checked for, the outcome names it: check-plan.ts asks its writer for more.
  const absent=(more:Record<string,unknown>={}):Change=>slots=>{slots.expects.push({...slots.expects[0],id:'a_none',operator:'not_found',text:'SYNTH-ERROR',criterion:undefined,...more});slots.obligations[0].assertions.push('a_none');};
  const outcome=(change:Change)=>{const slots=slotsOf(good());change(slots);return checkBlockExpected(slots,[node],undefined,'synthetic-case')[0]!;};

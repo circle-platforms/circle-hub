@@ -77,12 +77,19 @@ test('a request that a criterion sends to a service is told in both languages wh
   says(sent('192.0.2.10', bed), '应答主机 dut0 前置步骤已配置地址 192.0.2.74，但请求收到 192.0.2.10');
 });
 
+/** A check of the number after a text in the output of "demo set 5", for an expected result of these words. */
+const ranged = (row: Record<string, unknown>, text: string): Outcome[] => { const quote = { reference: EXPECTED_REF, text }; return checkExpectedSources(f.subject({ bucket: 'bed-a', blocks: [], replacements: [], steps: [call('demo set 5'), { ...call('no demo set'), cleanup: true }], expects: [{ op: 'number_after', quote, after: 1, ...row }] }, { expected_nodes: [quote] })); };
+
 test('an assertion that its own command answers is told in both languages, at the place of the command', () => {
   const quoted = { reference: EXPECTED_REF, text: '显示 demo' }, blocks = (row: Record<string, unknown>) => checkExpectedSources(f.subject(plan([{ kind: 'OBSERVE_ONLY', id: 'warmup', call: call() }, { kind: 'OBSERVE_ASSERT', id: 'observe', call: call(), assertions: [{ ...assertion('rows'), literal: 'demo', quote: quoted, ...row }] }]), { expected_nodes: [quoted] }));
   assert.match(says(blocks({}), '断言文字“demo”就在它读取的第 2 步命令里'), /^the text "demo" stands in the command at \/blocks\/1\/call, whose output this assertion reads\. /);
   assert.match(says(blocks({ op: 'found_times', count: 1 }), '断言文字“demo”在它读取的第 2 步命令里就有 1 次', 'count'), /^the text "demo" stands 1 time\(s\) in the command at \/blocks\/1\/call, .*: with count 1 the assertion fails /);
   const echoed = checkExpectedSources(flat((data) => { data.expects[0] = { text: 'interval 60', quote: { ...QUOTE, text: '健康检查 widget health interval 60 设置成功' }, after: 1 }; }));
   assert.match(says(echoed, '断言文字“interval 60”就在它读取的第 1 步命令里'), /the command at \/steps\/0, /);
+  // The word of a number check may stand in the command. It is the number beside it that must not.
+  const beside = (min: number, max: number) => ranged({ min, max, text: 'set', basis: 'model_judgment', rationale: 'x' }, '合成结果');
+  assert.match(says(beside(1, 9), '断言要求“set”后面的数在 1 到 9 之间（含 1 和 9），它读取的第 1 步命令里就有这样的数'), /^the command at \/steps\/0, whose output this assertion reads, has a number from 1 to 9 directly after "set"\. /);
+  assert.deepEqual(beside(6, 90).map((one) => one.verdict), ['pass']);
 });
 
 test('an expected result without its source is told in both languages, with the source it needs', () => {
@@ -92,6 +99,9 @@ test('an expected result without its source is told in both languages, with the 
   says(expect((row) => { row.text = ' x'; }), '断言必须是单行、无首尾空白');
   says(expect((row) => { row.text = '另一句'; }), '预期结果必须逐字来自原引文');
   says(expect((row) => { row.after = 3; }), 'after 必须指向设备命令行、主机 shell', 'after');
+  const interval = { text: '间隔', min: 45, max: 60 };
+  says(ranged(interval, '间隔 145 到 60 秒'), 'min 45 和 max 60 不在引用的预期结果里，是模型自己定的范围', 'model_judgment');
+  assert.deepEqual(ranged(interval, '间隔 45 到 60 秒').map((one) => one.verdict), ['pass'], 'a range that the author wrote needs no word of the model');
   const judged = (row: any) => Object.assign(row, { basis: 'model_judgment', rationale: 'x' });
   says(expect(judged, {}), '模型判断的原始预期结果节点尚未绑定');
   says(expect((row) => { judged(row).quote = { ...QUOTE, text: '标题' }; }), '模型判断的 quote 必须逐字引用', 'quote');

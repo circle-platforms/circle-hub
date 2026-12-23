@@ -10,6 +10,7 @@ import type { BriefKnowledge } from './authoring-brief.ts';
 import { compileRuns, type CaseRun } from './device-runs.ts';
 import { commandTokens } from './generated/skills/command-tools/command-check/grammar.ts';
 import { hostFileTexts } from './generated/skills/command-tools/plan-lowering/host-file.ts';
+import { ANY_NUMBER, beside, numberCheck, numberSaidEnglish, type NumberCheck } from './number-check.ts';
 import { deviceCommandLines } from './plan-commands.ts';
 import type { RuntimeProfile } from './profile.ts';
 import type { RuntimeContract } from './runtime-contract.ts';
@@ -61,7 +62,7 @@ export async function pastRunsIn(params: { root: string; run: string; key: strin
 }
 
 /** The texts and the cells of a plan that come from the output of a read-only device command. `at` are the places of the plan that ask for them, `line` is the command where the number of rows matters. */
-export interface Asked { given: Given[]; hosts: string; texts: Array<{ place: string; text: string; escaped: boolean; count?: number; line?: string; at: string[] }>; cells: Array<{ place: string; line: string; selection: CellSelection; policy: NonNullable<ReturnType<typeof cellSelectionPolicy>>; at: string }> }
+export interface Asked { given: Given[]; hosts: string; texts: Array<{ place: string; text: string; escaped: boolean; count?: number; line?: string; number?: NumberCheck; at: string[] }>; cells: Array<{ place: string; line: string; selection: CellSelection; policy: NonNullable<ReturnType<typeof cellSelectionPolicy>>; at: string }> }
 export function askedOf(slots: PlanSlots, contract: RuntimeContract, profile: RuntimeProfile, places: Places): Asked {
   const device = deviceCommandLines(contract, profile, slots).flatMap(({ line, stepIndex }) => { const place = places.of(line); return place === null ? [] : [{ line, stepIndex, place }]; });
   const readAt = new Map(device.filter(({ place }) => places.reads(place)).map((read) => [read.stepIndex, read])), sent = new Set(device.map(({ stepIndex }) => stepIndex));
@@ -70,8 +71,8 @@ export function askedOf(slots: PlanSlots, contract: RuntimeContract, profile: Ru
   for (const [i, expect] of slots.expects.entries()) {
     const op = expect.operator ?? expect.op, step = slots.steps[expect.after - 1], read = readAt.get(expect.after - 1), matching = assertionTarget(contract, profile, expect)?.matching;
     // The absence of a text is not tried: "record1" stood in all 448 earlier outputs of one command, and the plan that expects it to be gone was right.
-    if (op === 'not_found' || !step || read === undefined || expect.register || matching !== 'escaped_literal' && matching !== 'literal' || timesInCommand(contract, profile, step, expect.text) > 0) continue;
-    const { place, line } = read, counted = expect.count === undefined ? {} : { count: expect.count, line }, key = JSON.stringify([place, matching, expect.text, counted]), row = texts.get(key) ?? { place, text: expect.text, escaped: matching === 'escaped_literal', ...counted, at: [] };
+    if (op === 'not_found' || !step || read === undefined || expect.register || matching !== 'escaped_literal' && matching !== 'literal' || timesInCommand(contract, profile, step, expect) > 0) continue;
+    const { place, line } = read, number = numberCheck(expect), more = expect.count !== undefined ? { count: expect.count, line } : number ? { number } : {}, key = JSON.stringify([place, matching, expect.text, more]), row = texts.get(key) ?? { place, text: expect.text, escaped: matching === 'escaped_literal', ...more, at: [] };
     row.at.push(expect.origin ?? `/expects/${i}`); texts.set(key, row);
   }
   for (const step of slots.steps) {
@@ -334,6 +335,27 @@ function tryCount({ text, escaped, place, line: command }: Asked['texts'][number
   return { times: [...by].map(([times, outputs]): [number, number] => [times, outputs.size]).sort((a, b) => b[1] - a[1]), own: mine.length > 0, outputs: new Set(rows.map(({ output }) => output)).size, lines: rows };
 }
 
+/** What stands in the earlier outputs where a check wants a number of its range, and no output has one: other numbers, or no number. `of`: the outputs with the text. */
+interface NumberFinding { values: Array<[value: string, outputs: number]>; of: number; lines: Line[] }
+function tryNumber(text: string, { op, min, max }: NumberCheck, earlier: Outputs, own: Own): NumberFinding | null {
+  const fits = (value: string): boolean => Number(value) >= min && Number(value) <= max;
+  /** The lines with the text as each run wrote it, and the numbers beside it. */
+  const all = earlier.all.flatMap((output) => {
+    const words = `(?:${own.asIn(output.run, text).map(escapedLiteral).join('|')})`, alone = new RegExp(words), numbers = new RegExp(beside(op, words, ANY_NUMBER), 'g');
+    return output.lines.filter((line) => alone.test(line + ' ')).map((line) => ({ output, line, values: [...line.matchAll(numbers)].map((hit) => hit[1]!) }));
+  });
+  if (all.some(({ values }) => values.some(fits))) return null;
+  const lines = all.filter(({ output }) => !output.cut), there = lines.filter(({ values }) => values.length > 0), found = new Map<Output, Set<string>>(), by = new Map<string, number>();
+  for (const { output, values } of lines) found.set(output, new Set([...found.get(output) ?? [], ...values]));
+  // As for a value inside a text: an age or a count of bytes is new in every case, and only where cases hardly differ in it does it say something that none had one of the range.
+  if (there.length ? !settled(there.flatMap(({ output, values }) => values.map((value) => [output.run.case, value] as const))) : casesOf(found.keys()) < SOME) return null;
+  // Nor does it where the plan gives a device a number of the range that no run gave there, or the device showed those that the runs gave.
+  const given = [...own.at.keys()].filter((value) => NUMBER.test(value) && fits(value)).map((value) => gaveAt(value, [...found.keys()], (output, other) => found.get(output)!.has(other), own));
+  if (given.some(({ shown, untried }) => shown || untried)) return null;
+  for (const values of found.values()) for (const value of values.size ? values : ['no number']) by.set(value, (by.get(value) ?? 0) + 1);
+  return { values: [...by].sort((a, b) => b[1] - a[1]), of: found.size, lines: there.length ? there : lines };
+}
+
 /**
  * What a cell would have been in the earlier outputs: that of the newest one with the row, else that of the last row of the longest table, for a short one may have no more than its head.
  * Which row is the hundredth is known only of an output that was kept to the last line. `none`: what those of them that have rows were found to lack.
@@ -398,7 +420,13 @@ export function outputTrial(asked: Asked, runs: readonly PastRun[], own: string 
   };
   const facts: Fact[] = [];
   for (const one of asked.texts) {
-    const { place, text, escaped, count, at } = one, finding = tryText(text, escaped, outputsOf(place), mine), looks = `${at.map(named).join(' and ')} ${at.length > 1 ? 'look' : 'looks'} for ${JSON.stringify(short(text))}${count === undefined ? '' : ` ${counted(count, 'time')}`}`;
+    const { place, text, escaped, count, number, at } = one, words = JSON.stringify(short(text)), looks = `${at.map(named).join(' and ')} ${at.length > 1 ? 'look' : 'looks'} for ${number ? numberSaidEnglish(number, words) : words}${count === undefined ? '' : ` ${counted(count, 'time')}`}`;
+    const stands = number && tryNumber(text, number, outputsOf(place), mine), side = number?.op === 'number_before' ? 'before' : 'after';
+    if (stands) {
+      facts.push({ at: at.map(named), heads: [looks], said: `${from(place, 'None of the')} has it. ${stands.of} have the text with the names and addresses of their own runs, and directly ${side} it stands ${either([...stands.values.slice(0, VALUES).map(([value, n]) => `${value} (${n})`), ...(stands.values.length > VALUES ? [counted(stands.values.length - VALUES, 'other value')] : [])])}.`, lines: shown(stands.lines, 1) });
+      continue;
+    }
+    const finding = tryText(text, escaped, outputsOf(place), mine);
     if (!finding) {
       const counts = count === undefined ? null : tryCount(one, count, outputsOf(place), mine, own), times = counts && either(counts.times.slice(0, VALUES + 1).map(([time, n]) => `${counted(time, 'time')} (${n})`));
       if (counts) facts.push({ at: at.map(named), heads: [looks], said: `In the earlier runs of ${counts.own ? 'this case' : 'other cases'} ${some(place, counts.outputs)} ${counts.outputs === 1 ? 'output' : 'outputs'} of ${JSON.stringify(one.line)} had it${counts.own ? '' : ' with the names and addresses of their own runs'}, ${times}.`, lines: shown(counts.lines, 1) });

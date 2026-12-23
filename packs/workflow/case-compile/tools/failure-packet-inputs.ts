@@ -11,6 +11,8 @@ import type { DeviceCall } from '../functions/packet-facts.ts';
 import { BEGAN, callName, descriptionsOf, extractCaseDeviceEvidence, parsePriorPlanSnapshot, planShown, scriptHost, textsGiven, type DeviceReturnEvidence, type PlanShown, type PriorPlanSnapshot, type PriorRoundRecord } from '../functions/rework-history.ts';
 import { isRecord } from '../functions/text.ts';
 import { hostShellOf } from '../functions/profile.ts';
+import { searchPattern } from '../functions/block-runtime.ts';
+import { numberCheck, numberSaidEnglish } from '../functions/number-check.ts';
 import { readSlots } from '../functions/slots.ts';
 import { planDataOf } from '../functions/subject.ts';
 import { hostFileTexts } from '../functions/generated/skills/command-tools/plan-lowering/host-file.ts';
@@ -26,7 +28,7 @@ function planSent(text: string, onHost: OnHost): PlanSent | null {
     if (!read.ok) return null;
     const lines = hostFileTexts(read.slots.steps.map((step) => ({ object: callName(step), line: typeof step.args[0] === 'string' ? step.args[0] : '' }))), scripts = read.slots.scripts ?? [];
     const number = (origin: string | undefined, i: number): string => { const block = /^\/blocks\/(\d+)\//.exec(origin ?? '')?.[1]; return block === undefined ? `[${i + 1}]` : `[block ${Number(block) + 1}]`; };
-    return { steps: read.slots.steps.map((step, i) => ({ number: number(step.origin, i), ...(step.description ? { description: step.description } : {}), ...(typeof step.args[0] === 'string' && !onHost(step.object, step.method) ? { line: step.args[0] } : {}), command: `${callName({ ...step, host: scriptHost(step, scripts) })}: ${scriptCall(step, scripts) ?? lines[i]!.split('\n', 1)[0]}` })), expects: read.slots.expects.map((e) => ({ text: e.text, after: e.after, ...(e.count === undefined ? {} : { count: e.count }) })), ...(read.slots.expects.some((e) => e.register !== undefined) ? { saved: true as const } : {}) };
+    return { steps: read.slots.steps.map((step, i) => ({ number: number(step.origin, i), ...(step.description ? { description: step.description } : {}), ...(typeof step.args[0] === 'string' && !onHost(step.object, step.method) ? { line: step.args[0] } : {}), command: `${callName({ ...step, host: scriptHost(step, scripts) })}: ${scriptCall(step, scripts) ?? lines[i]!.split('\n', 1)[0]}` })), expects: read.slots.expects.map((e) => { const wants = numberCheck(e); return { text: e.text, after: e.after, ...(e.count === undefined ? {} : { count: e.count }), ...(wants ? { number: { says: numberSaidEnglish(wants, JSON.stringify(e.text)), pattern: searchPattern(e) } } : {}) }; }), ...(read.slots.expects.some((e) => e.register !== undefined) ? { saved: true as const } : {}) };
   } catch { return null; }
 }
 /**

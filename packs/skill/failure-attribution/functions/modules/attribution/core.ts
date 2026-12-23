@@ -88,23 +88,25 @@ export const quoteMatches = (fragment: string, quote: string): boolean =>
 export const deviceQuoteMatches = (fragment: string, quote: string): boolean => quoteMatches(quoteText(fragment), quoteText(quote));
 
 /**
- * The reference a conflict names. The material prints an entry with its file, its line and its source around the reference, and the whole of that
- * line is often handed back: of 199 real claims 109 had such words with them. Where the words hold one reference, that is the one.
+ * The reference a conflict names: that of an entry of the manual, or that of a specification, which is the digest of its bytes. The material prints an entry with its file, its line
+ * and its source around the reference, and the whole of that line is often handed back: of 199 real claims 109 had such words with them. Where the words hold one reference, that is the one.
  */
-const TREE_REFERENCE = /tree:\S+?@[0-9a-f]{64}/g;
+const TREE_REFERENCE = /tree:\S+?@[0-9a-f]{64}/g, SPECIFICATION_REFERENCE = /src:[0-9a-f]{64}(?![0-9a-f])/g;
 export function conflictReference(words: string): string {
-  const named = new Set(words.match(TREE_REFERENCE) ?? []);
+  const named = new Set(words.match(TREE_REFERENCE) ?? words.match(SPECIFICATION_REFERENCE) ?? []);
   return named.size === 1 ? [...named][0]! : words;
 }
+/** Whether the second quote of a conflict is of a specification and not of the manual. */
+export const quotesSpecification = (reference: string): boolean => /^src:[0-9a-f]{64}$/.test(reference);
 
 /**
  * Whether a sentence of the manual speaks of "this command" without anything that says which one. An entry on the node of a command (/commands/<words>)
  * is that command's; a paragraph of a chapter may stand under any of the commands the chapter describes, and one quoted for another
- * command had a case left out that the manual does not speak of (2026-12-22).
+ * command had a case left out that the manual does not speak of (2026-12-22). What a passage of a specification speaks of is told by its place in the file.
  */
 const THIS_COMMAND = /[该此本]命令/, NAMED_COMMAND = /[“"「*`][A-Za-z][^”"」*`]*[”"」*`]/;
 export function commandLeftUnnamed(reference: string, statement: string, quote: string): boolean {
-  if (/^tree:[0-9a-f]{64}\/commands\//.test(reference) || !THIS_COMMAND.test(quote)) return false;
+  if (/^tree:[0-9a-f]{64}\/commands\//.test(reference) || quotesSpecification(reference) || !THIS_COMMAND.test(quote)) return false;
   return !NAMED_COMMAND.test(statement.slice(0, statement.search(THIS_COMMAND)));
 }
 
@@ -329,7 +331,7 @@ export function readNotes(value: unknown, undelivered: string[], opts: ReadNotes
     if (conflict !== undefined && (!isRecord(conflict) || Object.keys(conflict).sort().join() !== 'author,manual,reference')) {
       fail(
         'invalid_parameters',
-        model ? `cases.${autoid}.author_conflict must contain exactly: author, manual, reference` : `用例 ${autoid} 判断测试用例的问题时，请只写测试用例原句、手册原话和对应的手册三项`,
+        model ? `cases.${autoid}.author_conflict must contain exactly: author, manual, reference` : `用例 ${autoid} 判断测试用例的问题时，请只写测试用例原句、手册或规格书的原话和它的引用三项`,
         nextHint,
       );
     }
@@ -380,17 +382,17 @@ export function evidenceProblems(notes: Notes, deviceTexts: Record<string, strin
 export interface ConflictOptions { sourceHint?: string; manualHint?: string }
 
 export function authorConflictProblems(autoid: string, conflict: AuthorConflict, ground: ConflictGround | undefined, opts: ConflictOptions = {}): string[] {
-  const plain = (t: string) => t.replace(/\r/g, ''), wrong: string[] = [];
+  const plain = (t: string) => t.replace(/\r/g, ''), wrong: string[] = [], specification = quotesSpecification(conflict.reference), source = specification ? '规格书' : '手册';
   if (plain(conflict.author).length < CONFLICT_MIN_QUOTE || plain(conflict.manual).length < CONFLICT_MIN_QUOTE) {
-    wrong.push(`测试用例原句和手册原话各要逐字引用一整句，至少 ${CONFLICT_MIN_QUOTE} 个字，几个字指不出用例要的是什么、手册排除的是什么`);
+    wrong.push(`测试用例原句和${source}原话各要逐字引用一整句，至少 ${CONFLICT_MIN_QUOTE} 个字，几个字指不出用例要的是什么、${source}排除的是什么`);
   } else {
     const words = ground?.authored[autoid];
     if (!words?.length) wrong.push(`这条测试用例的原文取不到，请补齐${opts.sourceHint ?? '引用或来源时的测试用例'}`);
     else if (!words.some((line) => quoteMatches(plain(line), plain(conflict.author)))) wrong.push('测试用例引文不是标题、步骤或预期结果的原句');
     const statement = ground?.statements.get(conflict.reference);
-    if (statement === undefined && conflict.reference.match(TREE_REFERENCE)?.join() !== conflict.reference) wrong.push('手册引用一栏写的不是单独一条手册引用');
-    else if (statement === undefined) wrong.push(ground?.unavailable?.get(conflict.reference) ?? `所选手册不属于${opts.manualHint ?? '本次检查时使用的手册和命令树'}，请使用同一构建的手册和命令树`);
-    else if (!quoteMatches(plain(statement), plain(conflict.manual))) wrong.push('手册引文不是所选手册的原话');
+    if (statement === undefined && !specification && conflict.reference.match(TREE_REFERENCE)?.join() !== conflict.reference) wrong.push('手册引用一栏写的不是单独一条手册引用');
+    else if (statement === undefined) wrong.push(ground?.unavailable?.get(conflict.reference) ?? (specification ? '所选规格书不在绑定的规格书里' : `所选手册不属于${opts.manualHint ?? '本次检查时使用的手册和命令树'}，请使用同一构建的手册和命令树`));
+    else if (!quoteMatches(plain(statement), plain(conflict.manual))) wrong.push(`${source}引文不是所选${source}的原话`);
     else if (commandLeftUnnamed(conflict.reference, plain(statement), plain(conflict.manual))) wrong.push('手册这一段只写“该命令”，没有写明是哪条命令，不能确定它说的是这条测试用例用的命令');
   }
   return wrong.length ? [`用例 ${autoid} 拟判测试用例的问题，但${wrong.join('；')}，该冲突声明未通过逐字检查`] : [];

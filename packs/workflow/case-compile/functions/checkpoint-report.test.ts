@@ -37,6 +37,10 @@ test('the checkpoints of a flat model_judgment expectation are read the same way
  assert.deepEqual(modelCheckpointsOf(null,'i'),[]);assert.deepEqual(modelCheckpointsOf({partitions:[]},'i'),[]);
  const counted=modelCheckpointsOf({partitions:{accepted:[{item:'i',requirements:[{requirement:'expected_grounded',claims:[claim('pass',{model_criteria:[{quote:{text:'记录出现两次'},literal:'row',count:2,rationale:'次数检查点'}]})]}]}]}},'i');
  assert.deepEqual(counted,[{expectation:'记录出现两次',literal:'row',count:2,rationale:'次数检查点'}]);
+ // The number beside a text, from a plan in blocks and from one in steps.
+ const aged=[{model_criteria:[{operator:'number_before',literal:'(s)',min:45,max:60,quote:{text:'显示的时长正确'},rationale:'开始约 50 秒后读取'}]},{model_expectations:[{index:0,op:'number_before',text:'(s)',min:45,max:60,quote:{text:'显示的时长正确'},rationale:'开始约 50 秒后读取'}]}].map(data=>modelCheckpointsOf({partitions:{accepted:[{item:'i',requirements:[{requirement:'expected_grounded',claims:[claim('pass',data)]}]}]}},'i'));
+ assert.deepEqual(aged[0],aged[1]);
+ assert.ok(deliveryReport(input({checkpoints:{a:aged[0]}})).includes('- 预期结果“显示的时长正确”：检查点“(s)”前面的数在 45 到 60 之间（含 45 和 60）。模型的理由：开始约 50 秒后读取'));
 });
 
 test('a delivered case with a model-written checkpoint says so: drafted by the model, not reviewed, and a device result only says whether it was hit',()=>{

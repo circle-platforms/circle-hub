@@ -53,10 +53,12 @@ execution_requirements: array (minItems 1) — Only where the task lists criteri
   criterion*: string (non-empty)
 expects: array — The checks of a plan with steps. A check that finds nothing fails the case, and a step without a check decides nothing, items:
   id: string (non-empty)
-  op: "not_found" | "equals" | "found_times" — Left out: the text is found. not_found: the text is absent; it is then a piece of the expected result that the device prints, or a complete parameter that this plan configured and removed before the query. equals: the whole output is the text. found_times, or count alone: the text stands in the output exactly count times. A plan with blocks can also look for the absence of a text of its own
+  op: "not_found" | "equals" | "found_times" | "number_before" | "number_after" — Left out: the text is found. not_found: the text is absent; it is then a piece of the expected result that the device prints, or a complete parameter that this plan configured and removed before the query. equals: the whole output is the text. found_times, or count alone: the text stands in the output exactly count times. number_before, number_after: a number from min to max stands directly before or after the text. A plan with blocks can also look for the absence of a text of its own
   count: integer (1..) — With found_times: how often the text stands in the whole output, as in blocks[].assertions[].count
+  min: integer (0..) — With number_before or number_after, and max with it. Both belong to the range, and blanks may stand between the number and the text
+  max: integer (0..)
   after*: integer (1..) — The number of the step whose output is read, from 1, waits counted. The check reads the whole output of that step
-  text: string (non-empty) — The text, as the output prints it: every sign stands for itself, and a run of blanks matches any run of blanks, so that one text can run over several columns of a row. A text that stands in the command of the step is refused, since the output begins with the echo of the command. Left out: the words of the expected result
+  text: string (non-empty) — The text, as the output prints it: every sign stands for itself, and a run of blanks matches any run of blanks, so that one text can run over several columns of a row. A check that the command of the step itself passes is refused, since the output begins with the echo of the command. Left out: the words of the expected result
   locator: Quote locator (see section below) — The expected result that the check serves, {"atom_id": "a2"}. Left out where the case has only one
   basis: "model_judgment" — Leave it out: the program writes it where the text does not stand in the expected result
   rationale: string (non-empty) — One Chinese sentence: why this text shows the expected result. Left out: the description of the step
@@ -89,9 +91,11 @@ blocks: array — The other form of a plan, for one that looks for the absence o
   assertions: array — The checks of the output of this block, items:
     id: string (non-empty) — Left out: made by the program
     output: string (non-empty) — Leave it out: this block
-    op: string (non-empty) — found (also when it is left out), not_found, abs_found, found_times or equals. contract-lookup.ts --block OBSERVE_ASSERT says which of them the executor of this run carries out. A not_found stands beside a check of the same output that finds something, or after the undo of what the plan configured
-    literal: string (non-empty) — The text, as the output prints it. For found, not_found and found_times every sign stands for itself and a run of blanks matches any run of blanks, so that one text can run over several columns of a row; for abs_found blanks too are compared one by one. The log of a finished case shows the pattern made from it: status:[ \t]+NOERROR for the text status: NOERROR. Left out: the words of the expected result
+    op: string (non-empty) — found (also when it is left out), not_found, abs_found, found_times, number_before, number_after or equals. contract-lookup.ts --block OBSERVE_ASSERT says which of them the executor of this run carries out. A not_found stands beside a check of the same output that finds something, or after the undo of what the plan configured
+    literal: string (non-empty) — The text, as the output prints it. Every sign stands for itself and a run of blanks matches any run of blanks, so that one text can run over several columns of a row; for abs_found and equals blanks too are compared one by one. The log of a finished case shows the pattern made from it: status:[ \t]+NOERROR for the text status: NOERROR. Left out: the words of the expected result
     count: integer (1..) — With found_times: how often the text stands in the whole output, counted without overlap. The echo of a device or shell command at the beginning of the output counts too; what a script printed has no echo
+    min: integer (0..) — With number_before or number_after, and max with it: a number from min to max, both included, stands directly before or after the literal somewhere in the output, with blanks between them or none
+    max: integer (0..)
     expectation: string (non-empty) — Leave it out: the program takes it from locator
     locator: same as plan-ir.expects[].locator
     criterion: string (non-empty) — Leave it out: the program writes the entry of criteria
@@ -111,9 +115,11 @@ criteria: array — Leave it out: the program writes one entry for each check, i
   expectation*: string (non-empty)
   locator*: Quote locator (see section below)
   kind*: "literal" | "count" | "capture_relation" — count for found_times; capture_relation for a check against a kept value; literal for every other
-  operator*: "found" | "not_found" | "abs_found" | "found_times" | "equals"
+  operator*: "found" | "not_found" | "abs_found" | "found_times" | "number_before" | "number_after" | "equals"
   literal: string (non-empty)
   count: integer (1..)
+  min: integer (0..)
+  max: integer (0..)
   relation: string (non-empty)
   rationale*: string (non-empty)
 obligations: array — Leave it out: the program writes one entry for each expected result, items:

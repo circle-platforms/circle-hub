@@ -5,6 +5,7 @@ import {canonicalJson} from './canonical-json.ts';
 import {shownEnglish} from './refusal-form.ts';
 import {blockMeta} from './blocks.ts';
 import {hasSingleLineValue} from './binding.ts';
+import {rangeProblems} from './number-check.ts';
 import {labelOf,type ExpectationBasis} from './generated/vocabulary.ts';
 import type { UndoneConfiguration } from './command-obligations.ts';
 import type {PlanExpect,PlanSlots} from './slots.ts';
@@ -35,7 +36,7 @@ export function criterionReviewed(declaration:Record<string,any>,evidence:unknow
 const MODEL_BASIS:ExpectationBasis='model_judgment';
 function modelCriterion(criterion:Record<string,any>,expect:PlanExpect):Record<string,unknown>{
  return {criterion:criterion.id,expectation:criterion.expectation,assertion:expect.id,basis:MODEL_BASIS,kind:criterion.kind,operator:criterion.operator,
-  ...(criterion.literal!==undefined?{literal:criterion.literal}:{}),...(criterion.count!==undefined?{count:criterion.count}:{}),...(criterion.relation!==undefined?{relation:criterion.relation}:{}),
+  ...(criterion.literal!==undefined?{literal:criterion.literal}:{}),...(criterion.count!==undefined?{count:criterion.count}:{}),...(criterion.min!==undefined?{min:criterion.min,max:criterion.max}:{}),...(criterion.relation!==undefined?{relation:criterion.relation}:{}),
   quote:criterion.quote,rationale:criterion.rationale,reviewed:false,status:'未确认',decided_by:labelOf('producer_kind','model'),conditional_on_judgment:true};
 }
 /** The end of a case with an expected result that nothing can show: stated as unmet it is left undecided by the Hub, and its plan goes back to a writer. */
@@ -65,10 +66,10 @@ export function checkBlockExpected(slots:PlanSlots,nodes:unknown,evidence:unknow
   if(!slots.obligations.some(row=>row.status==='asserted'&&row.expectation===expect.expectation&&row.assertions.includes(expect.id)))out.push(bad('存在未记入作者履约账的断言',`no asserted entry in obligations names the assertion ${JSON.stringify(expect.id)} of this expected result`,at));
   if(!expect.register&&!hasSingleLineValue(expect.text))out.push(bad('字面断言必须合单行取值规则；捕获原文只能经寄存器使用，不能转成正则','the literal of an assertion has to follow the rules for a value of one line; a captured text is used through a register only and is not turned into a pattern',at+'/literal'));
   const author=isRecord(node.declaration)?node.declaration:null;
-  const authorLiteral=author&&author.op===expect.operator&&author.literal===expect.text&&(expect.count===undefined?author.count===undefined:author.count===expect.count)&&!expect.register;
+  const authorLiteral=author&&author.op===expect.operator&&author.literal===expect.text&&author.count===expect.count&&author.min===expect.min&&author.max===expect.max&&!expect.register;
   if(node.declaration!==undefined){
-   if(!author||!TABLE.assertion_ops.some(row=>row.op===author.op)||typeof author.literal!=='string'||!author.literal||author.op==='found_times'&&(!Number.isSafeInteger(author.count)||author.count<1)){out.push(unknown('作者字面声明格式未检查；下一步：维护者修正原声明，不由模型猜补','the literal declaration of the author has a form that was not checked. Next: the maintainer corrects the declaration. Do not guess it',at));continue;}
-   if(!authorLiteral)out.push(bad('计划不能更换作者已明确声明的算子、字面或次数；保留原声明','a plan may not change the op, the literal or the count that the author declared: keep the declaration',at));
+   if(!author||!TABLE.assertion_ops.some(row=>row.op===author.op)||typeof author.literal!=='string'||!author.literal||author.op==='found_times'&&(!Number.isSafeInteger(author.count)||author.count<1)||rangeProblems(author).length){out.push(unknown('作者字面声明格式未检查；下一步：维护者修正原声明，不由模型猜补','the literal declaration of the author has a form that was not checked. Next: the maintainer corrects the declaration. Do not guess it',at));continue;}
+   if(!authorLiteral)out.push(bad('计划不能更换作者已明确声明的算子、字面、次数或范围；保留原声明','a plan may not change the op, the literal, the count or the range that the author declared: keep the declaration',at));
    continue;
   }
   const negative=expect.operator==='not_found';
@@ -90,10 +91,10 @@ export function checkBlockExpected(slots:PlanSlots,nodes:unknown,evidence:unknow
   if(negative&&!beside)alone.push(at);
   if(negative&&!expect.criterion)continue;
   const declared=slots.criteria?.filter(value=>value.id===expect.criterion)??[];
-  if(declared.length!==1){out.push(unknown('预期结果未声明原文字面算子，缺唯一的类型化判据；下一步：模型在 criteria 里按 literal / count / capture_relation 写出检查点（设备输出里可逐字找到的单行原文）和理由，断言的 criterion 指向它；这是模型判断，状态未确认，执行器只在输出里找 literal，写在 rationale 或 description 里的值没有人检查；不能把描述文字直接复制成断言',
-   'the author declared no op and literal for this expected result, and the assertion names no single criterion. Next: write the checkpoint (one line that the device output has word for word) and your rationale into criteria, with the kind literal / count / capture_relation, and name it in the `criterion` of the assertion. It is a model judgment with the status unconfirmed: the executor only looks for the literal in the output, and a value that stands in rationale or description is checked by nobody. Do not copy the words of the description as an assertion',at+'/criterion'));continue;}
+  if(declared.length!==1){out.push(unknown('预期结果未声明原文字面算子，缺唯一的类型化判据；下一步：模型在 criteria 里按 literal / count / capture_relation 写出检查点（设备输出里可逐字找到的单行原文）和理由，断言的 criterion 指向它；这是模型判断，状态未确认，执行器只做断言写明的检查，写在 rationale 或 description 里的值没有人检查；不能把描述文字直接复制成断言',
+   'the author declared no op and literal for this expected result, and the assertion names no single criterion. Next: write the checkpoint (one line that the device output has word for word) and your rationale into criteria, with the kind literal / count / capture_relation, and name it in the `criterion` of the assertion. It is a model judgment with the status unconfirmed: the executor checks only the assertion, and a value that stands in rationale or description is checked by nobody. Do not copy the words of the description as an assertion',at+'/criterion'));continue;}
   const criterion=declared[0],kind=expect.register?'capture_relation':expect.count!==undefined?'count':'literal';
-  const wants:Array<[string,unknown]>=[['kind',kind],['expectation',expect.expectation],['quote',expect.quote],['operator',expect.operator],...(expect.register?[]:[['literal',expect.text]] as Array<[string,unknown]>),...(expect.count===undefined?[]:[['count',expect.count]] as Array<[string,unknown]>),...(expect.comparison?[['relation',expect.comparison]] as Array<[string,unknown]>:[])];
+  const wants:Array<[string,unknown]>=[['kind',kind],['expectation',expect.expectation],['quote',expect.quote],['operator',expect.operator],...(expect.register?[]:[['literal',expect.text]] as Array<[string,unknown]>),...(expect.count===undefined?[]:[['count',expect.count]] as Array<[string,unknown]>),...(expect.min===undefined?[]:[['min',expect.min],['max',expect.max]] as Array<[string,unknown]>),...(expect.comparison?[['relation',expect.comparison]] as Array<[string,unknown]>:[])];
   const other=wants.filter(([field,value])=>criterion[field]===undefined||canonicalJson(criterion[field])!==canonicalJson(value));
   if(other.length){out.push(bad('类型化判据的来源、类型或取值不等于本断言声明，不能凭引文相同代替类型检查',`the criterion ${JSON.stringify(criterion.id)} has to repeat this assertion: ${other.map(([field,value])=>`${field} received ${shownEnglish(criterion[field])}, and the assertion has ${shownEnglish(value)}`).join('; ')}`,at+'/criterion'));continue;}
   if(!reviewBound(evidence)){judged.push(modelCriterion(criterion,expect));continue;}

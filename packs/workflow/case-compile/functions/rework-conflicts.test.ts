@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
-import { conflictClaim, conflictForReview, conflictSources } from './rework-conflicts.ts';
+import { citedSpecifications, conflictClaim, conflictForReview, conflictSources, reworkConflicts } from './rework-conflicts.ts';
 import { RETURNS_FORMAT } from './returns-format.ts';
 
 const planRun = 'run_01' + 'a'.repeat(24), batchPlanRun = 'run_01' + 'f'.repeat(24), mergeRun = 'run_01' + 'b'.repeat(24);
@@ -84,4 +84,32 @@ test('author, manual and latest device quotes must match', () => {
   assert.equal(conflictForReview(claim, plan, new Map([[reference, '间隔可取任意整数']]), [evidence]), false);
   for (const texts of [[], ['no error'], ['Interval out', ' of range.']])
     assert.equal(conflictForReview(claim, plan, statements, texts), false);
+});
+
+test('a conflict with a specification waits for a ruling as one with the manual does, when the recomposition run of the compile is bound to the file and the file has the words', async (t) => {
+  const { createServer } = await import('node:http'), { createHash } = await import('node:crypto'), { mkdtemp, writeFile } = await import('node:fs/promises'), { tmpdir } = await import('node:os'), { join } = await import('node:path');
+  const recomposeRun = 'run_01' + 'd'.repeat(24), text = '# 合成规格\n\n2.  间隔默认值为 60，超过上限后，不报错\n', spec = 'src:' + sha256(Buffer.from(text)), digest = (body: string) => `sha-256=:${createHash('sha256').update(body).digest('base64')}:`;
+  let answers: Record<string, string> = {};
+  const hub = createServer((req, res) => { const body = answers[req.url ?? '']; if (body === undefined) res.statusCode = 404; else res.setHeader('content-digest', digest(body)); res.end(body ?? '{}'); });
+  await new Promise<void>((resolve) => hub.listen(0, '127.0.0.1', resolve)); t.after(() => { hub.close(); });
+  const notesDir = await mkdtemp(join(tmpdir(), 'spec-conflict-')), log = 'src:' + sha256(Buffer.from(evidence));
+  const settle = async (over: { sources?: unknown[]; body?: string; manual?: string; attribution?: string; recomposeRun?: string } = {}) => {
+    answers = {
+      [`/run-export/${planRun}/run`]: JSON.stringify({ schema: 'run-export@1', run: plan }),
+      [`/run-export/${recomposeRun}/run`]: JSON.stringify({ schema: 'run-export@1', run: { run: recomposeRun, sources: over.sources ?? [{ slot: 'subject', reference: 'src:' + 'e'.repeat(64) }, { slot: 'evidence', reference: spec, external: 'manual:file:spec/合成规格.md' }] } }),
+      [`/run-export/${recomposeRun}/sources/${spec.slice(4)}`]: over.body ?? text,
+      [`/run-export/${mergeRun}/jobs`]: JSON.stringify({ schema: 'run-jobs@1', run: mergeRun, jobs: [{ job, verification_run: mergeRun, plan_run: planRun, items: [autoid], sha256: workbook, frozen: false, outcome: 'effective', ended: 'done', rows: [{ ...returned, evidence: { log } }] }] }),
+      [`/run-export/${mergeRun}/sources/${log.slice(4)}`]: evidence,
+    };
+    await writeFile(join(notesDir, '01.json'), JSON.stringify({ round: 2, cases: { [autoid]: { ...note, attribution: over.attribution ?? 'author_input', author_conflict: { author, manual: over.manual ?? '超过上限后，不报错', reference: spec } } } }));
+    const origin = `http://127.0.0.1:${(hub.address() as { port: number }).port}`;
+    const cited = await citedSpecifications(origin, 'synthetic-token', new Set([spec, reference]), over.recomposeRun ?? recomposeRun, { maxWaitMs: 0 }).catch(() => null);
+    return { waits: [...await reworkConflicts({ hub: origin + '/mcp', token: 'synthetic-token', planRun, recomposeRun: over.recomposeRun ?? recomposeRun, notesDir, failed: [failure] }, { maxWaitMs: 0 })], cited };
+  };
+  const held = await settle();
+  assert.deepEqual([held.waits, held.cited], [[autoid], new Map([[spec, { text, document: '合成规格.md' }]])]);
+  for (const [why, over] of [
+    ['another cause', { attribution: 'target_side' }], ['words the file does not have', { manual: '超过上限后，报错' }], ['a file no slot of the run is bound to', { sources: [{ slot: 'subject', reference: spec }] }],
+    ['bytes that are not those of the reference', { body: text + '另加一行\n' }], ['a run the Hub does not have', { recomposeRun: 'run_01' + 'c'.repeat(24) }],
+  ] as const) assert.deepEqual((await settle(over as Parameters<typeof settle>[0])).waits, [], why);
 });

@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, ranJob, unjudged } from './delivery.ts';
+import type { DeviceDefect } from './device-defect.ts';
 import { HOST_READS_DIRECTORY, readFileName, READS_DIRECTORY } from './device-read-lines.ts';
 import { leftOut, WAITS, type LeftOut, type StopKind } from './stop-words.ts';
 import { HISTORY_DIRECTORY } from './device-history.ts';
@@ -58,6 +59,8 @@ export interface CaseView {
   audit_rounds?: number; unwritten_rounds?: number; next_round?: true;
   after_record?: { taken?: true }; hand_in?: unknown;
   prior?: Array<{ plans: string; returns: string; notes?: string }>;
+  /** The program sent the plan of the last run once more, to confirm a finding against the device. `defect`: what the two runs have established. */
+  repeated?: true; defect?: DeviceDefect;
 }
 export interface StateView {
   schema: string; width?: number; recompose_run: string; plan_run: string; plan_dir: string; open?: string; judge?: 'model' | 'jev';
@@ -74,6 +77,7 @@ export interface ReturnRow {
   /** The item file of the case in the plan run these returns belong to: it names the item the case's plans are filed under. */ item_file: string;
   /** The directory of that plan run, where it is not the one the compile is at. */ plan_dir?: string;
   prior: Array<{ plans: string; returns: string; notes?: string }>;
+  /** This run was of the plan of the last one, sent once more by the program. */ repeated?: true;
 }
 export interface ResidueCheck { device: string; line: string; out: string }
 export interface Position {
@@ -169,6 +173,9 @@ async function mergesOf(round: string, planRun: string): Promise<BatchMerge[]> {
   }
   return [...out.values()].sort((a, b) => a.batch - b.batch);
 }
+
+/** The batches of a round, by number, whose merge the Hub has judged correct. */
+export const mergedBatches = async (round: string, planRun: string): Promise<Set<number>> => new Set((await mergesOf(round, planRun)).flatMap((merge) => (merge.run === null ? [] : [merge.batch])));
 
 /**
  * The run in which the plans of a merge were judged before they went to the devices, by the merge record (open-merge@1) the round keeps for that
@@ -460,7 +467,7 @@ export async function position(input: { state: string; open: string; recomposeDi
   const rowOf = (c: CaseView, row: Record<string, unknown>, dir: string, planDir?: string): ReturnRow => ({
     k: c.k, autoid: c.autoid, index: c.plan.index, verdict: String(row.verdict ?? ''), failed: failedRow(row, blamed), unjudged: unjudged(row),
     output: typeof row.log === 'string' || (isRecord(row.sessions) && Object.values(row.sessions).some((file) => typeof file === 'string')),
-    log: typeof row.log === 'string' ? row.log : null, returns: dir, item_file: itemFile(planDir ?? state.plan_dir, c), ...(planDir === undefined ? {} : { plan_dir: planDir }), round_limit: roundLimit(c), prior: (c.prior ?? []).map((p) => ({ ...p })),
+    log: typeof row.log === 'string' ? row.log : null, returns: dir, item_file: itemFile(planDir ?? state.plan_dir, c), ...(planDir === undefined ? {} : { plan_dir: planDir }), round_limit: roundLimit(c), prior: (c.prior ?? []).map((p) => ({ ...p })), ...(c.repeated ? { repeated: true as const } : {}),
   });
   const earlier = (await Promise.all(failedBefore.map(async (c) => {
     const found = (await rowsOfRound(c.failed_in!))?.get(c.autoid), planDir = (state.plan_history ?? []).findLast((one) => roundDirectory(one.dir) === dirname(c.failed_in!))?.dir;

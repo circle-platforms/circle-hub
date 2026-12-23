@@ -5,8 +5,8 @@
 // They are opened when the first case of the batch is handed in and kept beside the open-compile file, by batch number: the
 // Hub cuts the batches before the exclusions (functions/project.ts), so a batch keeps its number and its cases.
 import { existsSync, readFileSync } from 'node:fs';
-import { rename, rm, writeFile } from 'node:fs/promises';
 import { CallFailure, isRecord } from './text.ts';
+import { replaceFile } from './whole-file.ts';
 
 export interface BatchRuns {
   /** The plan run of the compile when these runs were opened: the batch's plan run follows it. */
@@ -92,13 +92,8 @@ export function readBatchRuns(openFile: string): Map<number, BatchRuns> {
 }
 
 export async function writeBatchRuns(openFile: string, runs: ReadonlyMap<number, OpeningBatchRuns>): Promise<void> {
-  const path = batchRunsPath(openFile), staged = `${path}.${process.pid}.tmp`;
   const batches = Object.fromEntries([...runs].sort(([a], [b]) => a - b).map(([batch, row]) => [String(batch), row]));
-  const text = JSON.stringify({ schema: BATCH_RUNS_SCHEMA, compile: compileOf(openFile), batches }, null, 2) + '\n';
-  try {
-    await writeFile(staged, text, { flag: 'wx', mode: 0o600 });
-    await rename(staged, path);
-  } catch (error) { await rm(staged, { force: true }); throw error; }
+  await replaceFile(batchRunsPath(openFile), JSON.stringify({ schema: BATCH_RUNS_SCHEMA, compile: compileOf(openFile), batches }, null, 2) + '\n');
 }
 
 /** The batch a case is in, as the Hub cut it; null for a compile of one batch and for a case the file does not list. */

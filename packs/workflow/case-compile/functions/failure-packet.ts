@@ -200,12 +200,17 @@ export function failedChecksOfLog(logText: string): { checks: LoggedCheck[]; dec
   return { checks: [...byNumber.values()].sort((a, b) => a.n - b.n), declared };
 }
 
-/** number: the number of the call in the plan as it is shown. line: the call as its host or device reads it. count: the check asks for the text exactly so many times. saved: a check asks for a text that the plan saved as it ran, and does not hold. */
-export interface PlanSent { steps: Array<{ number?: string; description?: string; command: string; line?: string }>; expects: Array<{ text: string; after: number; count?: number }>; saved?: true }
+/**
+ * steps[].number: the number of the call in the plan as it is shown. line: the call as its host or device reads it. count: the check asks for the text exactly so many times. expects[].number: it
+ * asks for a number beside the text, in words, with the pattern that the log prints. saved: a check asks for a text that the plan saved as it ran, and does not hold.
+ */
+export interface PlanSent { steps: Array<{ number?: string; description?: string; command: string; line?: string }>; expects: Array<{ text: string; after: number; count?: number; number?: { says: string; pattern: string } }>; saved?: true }
 /** The runner writes a run of blanks in an expected text as the pattern it searches for, and escapes the signs of a pattern. */
-const searched = (text: string): string => text.replaceAll('[ \\t]+', ' ').replace(/\\([^\w\s])/g, '$1').replace(/\s+/g, ' ').trim();
+export const searched = (text: string): string => text.replaceAll('[ \\t]+', ' ').replace(/\\([^\w\s])/g, '$1').replace(/\s+/g, ' ').trim();
 /** What the log says a check of the plan did not find: the text, and behind it the count where the check asks for one ("fail to find <pattern> <n> times in:"). */
-const asked = (e: PlanSent['expects'][number]): string => (e.count === undefined ? searched(e.text) : `${searched(e.text)} ${e.count} times`);
+const asked = (e: PlanSent['expects'][number]): string => (e.count === undefined ? searched(e.number?.pattern ?? e.text) : `${searched(e.text)} ${e.count} times`);
+/** What a failed check looked for. The pattern of a number tells a reader nothing, so the plan says it. */
+const lookedFor = (check: LoggedCheck, sent: PlanSent | null | undefined): string => sent?.expects.find((e) => e.number && asked(e) === searched(check.expected))?.number?.says ?? searched(check.expected);
 /**
  * The call whose output a failed check reads. The plan says it (expects[].after); the log says which step the check follows, by the step's own
  * description. The last command the log names before the check is not the answer: in 110 checks of two rounds it was another call 32 times.
@@ -279,7 +284,7 @@ export function buildFailurePacket(input: FailurePacketInput): FailurePacket {
     excerpts.push(whole('E1', input.log, beginningMissing(input.log.text)));
     for (const c of found.checks) {
       const read = checkedStep(c, input.sent);
-      failed_checks.push({ id: 'F' + c.n, lines: c.lines, step: c.step, check: kindOf(c, input.sent), text: searched(c.expected), command: input.sent ? read?.command ?? null : c.command && c.on ? c.on + ': ' + c.command : c.command, ...(read?.number === undefined ? {} : { call: read.number }), marker: c.marker, excerpt: 'E1', ...(c.late === undefined ? {} : { late: c.late }) });
+      failed_checks.push({ id: 'F' + c.n, lines: c.lines, step: c.step, check: kindOf(c, input.sent), text: lookedFor(c, input.sent), command: input.sent ? read?.command ?? null : c.command && c.on ? c.on + ': ' + c.command : c.command, ...(read?.number === undefined ? {} : { call: read.number }), marker: c.marker, excerpt: 'E1', ...(c.late === undefined ? {} : { late: c.late }) });
     }
     looks = lookedForIn(failed_checks, found.checks, input.sent, linesOf(input.log.text));
     if (declared !== null && declared !== found.checks.length) unknown.push('the log declares ' + declared + ' failed check points and ' + found.checks.length + ' are marked in it');

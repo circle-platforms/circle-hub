@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { ATTRIBUTION } from './generated/vocabulary.ts';
 import type { CaseNote } from './generated/skills/failure-attribution/attribution/index.ts';
 import { hostDevices, sessionSyntaxRejected } from './session-rejections.ts';
-import { confirmedUnsupported, markedUnsupported, statedUnsupported, unsupportedRows, type UnsupportedCase } from './unsupported.ts';
+import { confirmedUnsupported, markedUnsupported, saysUnsupported, statedUnsupported, unsupportedRows, type UnsupportedCase } from './unsupported.ts';
 
 // A case the specification says is unsupported (the owner's answer of 2026-12-20, item 8). The mark is a field of the recomposition record,
 // the confirmation is made of the row's verdict, the registered cause of the failure analysis and its evidence: nothing here reads the
@@ -81,4 +81,9 @@ test('what the analysis and the device say in words decides nothing beyond the e
   for (const reply of ['not supported', 'ok, done', 'interval 10 applied']) {
     assert.equal(confirmedUnsupported(base({ note: note({ evidence: reply }), deviceTexts: ['APV(config)#widget health interval 10\n' + reply + '\nAPV(config)#'] })), true, reply);
   }
+});
+
+test('a line that says something is not supported is told by its words, for the check that keeps a case running', () => {
+  assert.deepEqual(['当前行为不支持自定义间隔', '不 支持分区，但可以查看', 'Intervals are not supported', 'The widget doesn’t support intervals', 'unsupported in this release'].map(saysUnsupported), [true, true, true, true, true]);
+  assert.deepEqual(['支持自定义间隔', '超过上限后，不报错', 'supports intervals from 1 to 60'].map(saysUnsupported), [false, false, false]);
 });

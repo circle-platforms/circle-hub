@@ -2,6 +2,7 @@
 // assertion, in criteria, in obligations and in slot_bindings, and the checks compare the copies. In 19 kept drafts these tables held 45 % of the characters, and a
 // writer that changed one text had to change it in each. A draft leaves the copies out and the program writes them; a table that stands in the draft is taken as it is.
 import { isRecord } from './text.ts';
+import { rangeStandsIn } from './number-check.ts';
 import type { PlanLoweringProblem } from './generated/skills/command-tools/plan-lowering/index.ts';
 
 type Row = Record<string, unknown>;
@@ -58,7 +59,7 @@ export function withDefaults(draft: Row, item: unknown, record: unknown): { plan
   const only = expected.length === 1 ? expected[0] : undefined, served = new Map<string, string[]>(), plan: Row = { ...draft };
   const serves = (node: Expected | undefined, id: string): void => { if (node) served.set(node.reference, [...(served.get(node.reference) ?? []), id]); };
   const unnamed = (pointer: string): void => { problems.push({ code: 'invalid_ir', pointer: `${pointer}/locator`, message: `this check does not say which expected result it serves. The case has ${expected.map(nameOf).join(', ')}: write locator {"atom_id": "<id>"} with one of these ids` }); };
-  const reason = (pointer: string, text: unknown): void => { problems.push({ code: 'invalid_ir', pointer: `${pointer}/rationale`, message: `the text ${JSON.stringify(text)} does not stand in the expected result, so the check needs a rationale: one Chinese sentence that says why this text shows the expected result` }); };
+  const reason = (pointer: string, text: unknown, { min, max }: Row): void => { problems.push({ code: 'invalid_ir', pointer: `${pointer}/rationale`, message: `the text ${JSON.stringify(text)}${min === undefined ? '' : ` with a number from ${String(min)} to ${String(max)}`} does not stand in the expected result, so the check needs a rationale: one Chinese sentence that says why this text shows the expected result` }); };
   if (hasBlocks(draft)) {
     const criteria = rows(draft.criteria), ids = new Set(criteria.map((one) => String(one.id)));
     plan.blocks = (draft.blocks as unknown[]).map((block, at) => {
@@ -80,11 +81,11 @@ export function withDefaults(draft: Row, item: unknown, record: unknown): { plan
         const alone = row.op === 'not_found' && !filled.some((other) => other && other.node === node && other.row.op !== 'not_found');
         if (!node || node.declared || row.criterion !== undefined || alone) return row;
         const literal = row.literal ?? wordsOf(row.locator, node), said = rationale ?? block.description;
-        if (!word(said)) { reason(one.pointer, literal); return row; }
+        if (!word(said)) { reason(one.pointer, literal, row); return row; }
         let id = `cr_${String(row.id)}`;
         while (ids.has(id)) id += '_';
         ids.add(id);
-        criteria.push({ id, expectation: row.expectation, locator: row.locator, kind: row.op === 'found_times' ? 'count' : 'literal', operator: row.op, literal, ...(row.count === undefined ? {} : { count: row.count }), rationale: said });
+        criteria.push({ id, expectation: row.expectation, locator: row.locator, kind: row.op === 'found_times' ? 'count' : 'literal', operator: row.op, literal, ...(row.count === undefined ? {} : { count: row.count }), ...(row.min === undefined ? {} : { min: row.min }), ...(row.max === undefined ? {} : { max: row.max }), rationale: said });
         return { ...row, criterion: id };
       }) };
     });
@@ -99,10 +100,10 @@ export function withDefaults(draft: Row, item: unknown, record: unknown): { plan
       const locator = given.locator ?? (only && { reference: only.reference }), node = nodeOf(locator, expected);
       serves(node, word(given.id) ? given.id : String(at + 1));
       if (locator === undefined) { unnamed(`/expects/${at}`); return given; }
-      const own = given.op === undefined && word(given.text) && node !== undefined && !node.text.includes(asSaid(given.text)), basis = given.basis ?? (own ? 'model_judgment' : undefined);
+      const own = given.op !== 'not_found' && node !== undefined && (word(given.text) && !node.text.includes(asSaid(given.text)) || !rangeStandsIn(node.text, given)), basis = given.basis ?? (own ? 'model_judgment' : undefined);
       if (basis === undefined) return { ...given, locator };
       const said = given.rationale ?? steps[Number(given.after) - 1]?.description;
-      if (!word(said)) reason(`/expects/${at}`, given.text);
+      if (!word(said)) reason(`/expects/${at}`, given.text, given);
       return { ...given, locator, basis, rationale: said };
     });
   } else return { plan, problems };
@@ -161,7 +162,7 @@ function withoutCopies(draft: Row, item: unknown, record: unknown): Row {
         if (!isRecord(given)) return given;
         const said = criteria.filter((one) => one.id === given.criterion), one = said[0], node = nodeOf(given.locator, expected);
         const copy = said.length === 1 && uses.get(String(given.criterion)) === 1 && node !== undefined && !node.declared && one!.expectation === given.expectation && same(nodeOf(one!.locator, expected), node) && one!.operator === given.op
-          && one!.literal === (given.literal ?? wordsOf(given.locator, node)) && one!.count === given.count && one!.relation === undefined && one!.kind === (given.op === 'found_times' ? 'count' : 'literal')
+          && one!.literal === (given.literal ?? wordsOf(given.locator, node)) && one!.count === given.count && one!.min === given.min && one!.max === given.max && one!.relation === undefined && one!.kind === (given.op === 'found_times' ? 'count' : 'literal')
           && (given.op !== 'not_found' || rows(block.assertions).some((other) => other.op !== 'not_found' && same(nodeOf(other.locator, expected), node)));
         const row = shorter(given, String(given.id)), { criterion: _criterion, ...rest } = row;
         if (copy) gone.add(String(given.criterion));

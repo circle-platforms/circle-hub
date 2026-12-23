@@ -5,6 +5,7 @@ import {
   authorConflictProblems, evidenceProblems, lockedStatements, parseRunJobs, readNotes, settledDispatch,
   type AuthorConflict, type CaseNote, type Dispatch, type Original,
 } from './delivery.ts';
+import { quotesSpecification } from './generated/skills/failure-attribution/attribution/index.ts';
 import { HubReplyError, RUN_ID, sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { fetchBytesRetrying, getRetrying, KNOWLEDGE_MAX_BYTES, KNOWLEDGE_TIMEOUT_MS, type RetryControl } from './hub-retry.ts';
 import { RETURNS_FORMAT } from './returns-format.ts';
@@ -38,6 +39,20 @@ async function knowledgeBatch(origin: string, bearer: string, run: string, retry
   if (!digest || digest !== sha256(bytes)) failCall('temporarily_unavailable', '手册和命令树与保存的原件不一致，测试用例与手册冲突的判断尚未检查', '请维护者按原摘要恢复可信原件，再验证引文');
   return bytes;
 }
+/** A specification that the recomposition run of a compile is bound to: its bytes by the digest that is its reference, and what the run calls the file. */
+export interface BoundSpecification { text: string; document?: string }
+/** The specifications among these references that the recomposition run is bound to, as the Hub keeps them. One it does not have is left out, and so is one whose bytes are not those of its reference. */
+export async function citedSpecifications(origin: string, bearer: string, cited: ReadonlySet<string>, recomposeRun: string | undefined, retry?: RetryControl): Promise<Map<string, BoundSpecification>> {
+  const wanted = [...cited].filter(quotesSpecification), found = new Map<string, BoundSpecification>();
+  if (!wanted.length || recomposeRun === undefined || !RUN_ID.test(recomposeRun)) return found;
+  const read = (file: string): Promise<Uint8Array> => getRetrying(`${origin}/run-export/${recomposeRun}/${file}`, bearer, retry), exported: unknown = JSON.parse(new TextDecoder().decode(await read('run')));
+  const run = isRecord(exported) && isRecord(exported.run) && exported.run.run === recomposeRun ? exported.run : {}, bound = Array.isArray(run.sources) ? run.sources.filter(isRecord).filter((source) => source.slot === 'evidence') : [];
+  for (const reference of wanted) {
+    const source = bound.find((one) => one.reference === reference), bytes = source === undefined ? null : await read(`sources/${reference.slice(4)}`);
+    if (bytes !== null && 'src:' + sha256(bytes) === reference) found.set(reference, { text: new TextDecoder().decode(bytes), ...(typeof source!.external === 'string' ? { document: source!.external.split('/').at(-1)! } : {}) });
+  }
+  return found;
+}
 export async function citedStatements(origin: string, bearer: string, cited: ReadonlySet<string>, planRuns: readonly string[], rootOf: (run: string) => unknown, retry?: RetryControl): Promise<{ statements: Map<string, string>; unavailable: Map<string, string> }> {
   const unavailable = new Map<string, string>();
   const statements = new Map<string, string>();
@@ -66,7 +81,7 @@ export interface Claim {
 }
 
 /**
- * A conflict with the manual ends the rounds of a case until someone rules on it, so the analysis has to name the test case as the cause. One that has not
+ * A conflict with the manual or a bound specification ends the rounds of a case until someone rules on it, so the analysis has to name the test case as the cause. One that has not
  * settled the cause and asks for another run may name a conflict beside it: such a case was left out while its analysis asked for one more comparison.
  */
 export const endsForConflict = (attribution: string | undefined): boolean => attribution === 'author_input';
@@ -104,7 +119,7 @@ export function conflictSources(claim: Claim, dispatch: Dispatch): string[] {
 export function conflictForReview(claim: Claim, plan: Record<string, unknown>, statements: ReadonlyMap<string, string>, texts: readonly string[]): boolean {
   const { autoid, note } = claim;
   if (!texts.length || plan.run !== claim.planRun || !Array.isArray(plan.items) || typeof plan.root !== 'string' ||
-      !note.author_conflict.reference.startsWith(`tree:${plan.root}/`)) return false;
+      !(quotesSpecification(note.author_conflict.reference) || note.author_conflict.reference.startsWith(`tree:${plan.root}/`))) return false;
   const own = plan.items.filter(isRecord).filter((item) => isRecord(item.fields) && item.fields.autoid === autoid);
   const original = own.length === 1 ? planOriginal(own[0]) : null;
   if (!original || (note.evidence !== undefined && evidenceProblems({ cases: { [autoid]: note } }, { [autoid]: [...texts] }).length)) return false;
@@ -114,9 +129,9 @@ export function conflictForReview(claim: Claim, plan: Record<string, unknown>, s
 
 /** Read only for claims that could change this round. A missing or unverifiable source leaves the case in normal rework. */
 export async function reworkConflicts(input: {
-  hub: string; token: string; planRun: string; notesDir?: string; failed: readonly FailedCase[];
+  hub: string; token: string; planRun: string; recomposeRun?: string; notesDir?: string; failed: readonly FailedCase[];
 }, retry?: RetryControl): Promise<Set<string>> {
-  const { hub, token, planRun, notesDir, failed } = input;
+  const { hub, token, planRun, recomposeRun, notesDir, failed } = input;
   const pending = new Set<string>(), claims: Claim[] = [];
   if (!notesDir || !token || !RUN_ID.test(planRun)) return pending;
   for (const item of failed) {
@@ -143,8 +158,9 @@ export async function reworkConflicts(input: {
   if (!plans.size) return pending;
 
   const cited = new Set(claims.filter((c) => plans.has(c.planRun)).map((c) => c.note.author_conflict.reference));
-  const ground = await citedStatements(base, token, cited, [...plans.keys()], (run) => plans.get(run)?.root, retry).catch(() => null);
-  if (!ground?.statements.size) return pending;
+  const [ground, specifications] = await Promise.all([citedStatements(base, token, cited, [...plans.keys()], (run) => plans.get(run)?.root, retry).catch(() => null), citedSpecifications(base, token, cited, recomposeRun, retry).catch(() => new Map<string, BoundSpecification>())]);
+  const statements = new Map([...(ground?.statements ?? []), ...[...specifications].map(([reference, { text }]) => [reference, text] as const)]);
+  if (!statements.size) return pending;
 
   for (const [mergeRun, batch] of Map.groupBy(claims, (claim) => claim.mergeRun)) {
     let dispatch: Dispatch;
@@ -163,7 +179,7 @@ export async function reworkConflicts(input: {
         if (!bytes || 'src:' + sha256(bytes) !== ref) { texts.length = 0; break; }
         texts.push(new TextDecoder().decode(bytes));
       }
-      if (conflictForReview(claim, plan, ground.statements, texts)) pending.add(claim.autoid);
+      if (conflictForReview(claim, plan, statements, texts)) pending.add(claim.autoid);
     }
   }
   return pending;
