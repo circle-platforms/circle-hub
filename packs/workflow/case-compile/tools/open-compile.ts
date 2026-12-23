@@ -3,11 +3,12 @@ import { buildComparisonAvailable, installBinding, sameBuild, verifiedInstallJob
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { get as hubGet, HubReplyError, RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { requireBearerToken } from '../functions/hub-retry.ts';
+import { createFile } from '../functions/whole-file.ts';
 import { parseHubOrigin } from '../functions/client-cli.ts';
 import { SYSEXITS, clientErrorExitCode, httpStatusExitCode, type SysExitCode } from '../functions/sysexits.ts';
 import { CallFailure, failCall, formatCallError, isRecord, isScopeFile, localMinute, parseCliOptions } from '../functions/text.ts';
@@ -820,7 +821,7 @@ export async function openCompileToFile(input: { hub: string; bearer: string; pl
   const bookingAcquired = Boolean(input.bookingAcquired) && (input.booking === undefined || opened.booking === input.booking);
   const record = compact({ schema: 'open-compile@1', ready: true, subject: input.subject, product: opened.product, build: opened.build, booking: opened.booking, install_run: opened.installation?.run, install_job: opened.installation?.job, booking_acquired: bookingAcquired || undefined, recompose_run: opened.recomposeRun, recompose_record: opened.recomposeRecord, plan_run: opened.planRun, plan_record: opened.planRecord, items: opened.items, batches: opened.batches, version: opened.version, ...opened.documents, autoid, scope: input.scope, exclude: opts.exclude, spec: opts.spec?.map((binding) => binding.file) ?? (input.later?.spec.length ? input.later.spec : opts.evidence), judge: judge === 'model' || judge === 'jev' ? judge : undefined, source: input.later?.source ?? input.source, scope_offset: input.later?.offset || undefined, selection: input.selection });
   if (input.later !== undefined) await mkdir(dirname(resolve(input.out)), { recursive: true, mode: 0o700 });
-  await writeFile(resolve(input.out), JSON.stringify(record, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+  await createFile(resolve(input.out), JSON.stringify(record, null, 2) + '\n');
   // The record is written first and the index second: a launch killed between the two is told from a plain compile by the record's selection (readSchedule builds the index again from it).
   if (input.selection !== undefined) await saveSchedule(initialSchedule(record, input.selection));
   return { opened, record, judge };

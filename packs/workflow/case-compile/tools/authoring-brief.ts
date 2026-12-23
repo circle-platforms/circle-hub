@@ -22,6 +22,7 @@ import { bedFacts, triggerTypesOf, type BedFacts } from '../functions/bed.ts';
 import { scriptGuide, type ScriptGuide } from '../functions/script-method.ts';
 import { HISTORY_FILE, olderHistoryFile, parseDeviceHistory, priorDeviceHistory, sessionCommandCount, stepCommands, unavailableHistory, type DeviceHistoryFile, type LocalCaseReturn, type PriorDeviceHistory } from '../functions/device-history.ts';
 import { parseManifest } from '../functions/manifest.ts';
+import { createFile } from '../functions/whole-file.ts';
 import type { Certification } from '../functions/runner-version.ts';
 import type { ManagedSession } from '../functions/managed-sessions.ts';
 import { parseProfile, type AllowedCall, type ResponderService, type RuntimeProfile } from '../functions/profile.ts';
@@ -144,9 +145,10 @@ export async function writeBriefs(directory: string, options: { indices?: readon
     const brief = authoringBrief(item, index, runKnowledge, policy, bed, runnerCleanup, sessions, certification, bedFactsData?.services, { allowedCalls, responderServices, seats, scripts });
     if (!brief) { report.without_record++; continue; }
     await writeBriefCommands(directory, index, brief.words);
-    await writeFile(join(directory, 'briefs', `${index}.md`), Buffer.from(brief.text), { flag: 'wx', mode: 0o600 });
     await mkdir(join(directory, RECORDS_DIRECTORY), { recursive: true, mode: 0o700 });
     await writeFile(join(directory, RECORDS_DIRECTORY, `${index}.json`), Buffer.from(JSON.stringify(recompositionOf(item) ?? null, null, 2) + '\n'), { flag: 'w', mode: 0o600 });
+    // The brief is the last of the three, and whole: a case that has one is not given another.
+    await createFile(join(directory, 'briefs', `${index}.md`), brief.text);
     report.briefs++;
   }
   return report;

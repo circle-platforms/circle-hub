@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { realpathSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HubReplyError, RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
@@ -10,6 +10,7 @@ import { DEVICE_HISTORY_SCHEMA, HISTORY_BUDGET_MS, HISTORY_DIRECTORY, HISTORY_FE
 import { writeBriefs } from './authoring-brief.ts';
 import { downloadReturns, RETURNS_FORMAT } from './download-returns.ts';
 import { fetchLate, lateSummary, writeNewLateFile } from '../functions/refresh-late.ts';
+import { assertEmptySourceOutput } from '../functions/source-materials.ts';
 import { SYSEXITS, clientErrorExitCode } from '../functions/sysexits.ts';
 import { CallFailure, isRecord, failCall, parseCliOptions } from '../functions/text.ts';
 
@@ -155,11 +156,17 @@ export async function downloadRunToDir(input: { hub: string; bearer: string; run
     return { run: input.run, history: fetched };
   }
   const late = await fetchLate(origin, input.bearer, input.run, retry);
-  const { files, ...report } = await downloadRunRetrying(origin, input.bearer, input.run, input.out, retry);
-  const runReference = await saveRunReference(origin, input.bearer, input.run, input.out, retry);
-  if (late) await writeNewLateFile(input.out, late);
+  // The folder is filled beside its name and takes it with the last of its files: a compile takes a folder with a run in it for one that was downloaded, and goes on with
+  // the items that are there. What a download that was stopped left is made again.
+  await assertEmptySourceOutput(input.out);
+  const staged = `${input.out.replace(/\/+$/, '')}.part`;
+  await rm(staged, { recursive: true, force: true });
+  const { files, ...report } = await downloadRunRetrying(origin, input.bearer, input.run, staged, retry);
+  const runReference = await saveRunReference(origin, input.bearer, input.run, staged, retry);
+  if (late) await writeNewLateFile(staged, late);
   let briefs = 0, note: string | undefined;
-  try { briefs = (await brief(input.out)).briefs; } catch (error) { note = `脚本编写所需的测试用例和手册未保存。原因${error instanceof Error ? error.message : '还没查清'}；其余原始资料已下载，请从原始资料继续脚本编写`; }
+  try { briefs = (await brief(staged)).briefs; } catch (error) { note = `脚本编写所需的测试用例和手册未保存。原因${error instanceof Error ? error.message : '还没查清'}；其余原始资料已下载，请从原始资料继续脚本编写`; }
+  await rename(staged, input.out);
   const historyFile = join(input.out, HISTORY_FILE);
   let historyReport: HistoryReport;
   try {
@@ -168,7 +175,7 @@ export async function downloadRunToDir(input: { hub: string; bearer: string; run
       : await startHistory({ hub: input.hub, bearer: input.bearer, run: input.run, out: input.out, shared }, history);
   } catch (error) { historyReport = { status: 'unavailable_from_hub', runs: 0, downloaded: 0, file: historyFile, reason: `测试执行历史没有存下来：${said(error)}` }; }
   const lateReport = late ? (() => { const summary = lateSummary(late, null); return { late: { accepted: summary.accepted.length, waiting: summary.waiting.length, note: `${summary.waiting.length} 条用例的重组记录还没被受理；每受理一条，用 refresh-late.ts 重取 late.json 并补写它的编写简报` } }; })() : {};
-  return { ...report, ...(runReference ? { run_reference: runReference } : {}), ...lateReport, written: Object.keys(files).length + (runReference ? 1 : 0) + (late ? 1 : 0) + briefs, briefs, ...(note ? { briefs_note: note } : {}), history: historyReport };
+  return { ...report, out: input.out, ...(runReference ? { run_reference: runReference } : {}), ...lateReport, written: Object.keys(files).length + (runReference ? 1 : 0) + (late ? 1 : 0) + briefs, briefs, ...(note ? { briefs_note: note } : {}), history: historyReport };
 }
 
 export async function main(argv: string[], readToken: () => Promise<string> = readTokenFromStdin, brief: (directory: string) => Promise<{ briefs: number }> = writeBriefs, retry?: RetryControl, history?: HistoryControl): Promise<number> {

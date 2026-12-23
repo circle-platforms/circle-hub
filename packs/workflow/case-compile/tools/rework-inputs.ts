@@ -320,7 +320,9 @@ async function loadAttributionFromTarget(
     const names = (await readdir(dir.canonical)).filter((n) => n.endsWith('.json')).sort();
     for (const name of names) {
       const resolved = resolveExistingFileInsideCwd(cwd, join(dir.relative, name), '--prior-notes');
-      const raw = parsedPlanFile(resolved.relative, await readFile(resolved.canonical));
+      let raw: unknown;
+      // The folder holds a file for each case of the round. One that was stopped half written says nothing, and it is no fault of the other cases.
+      try { raw = parsedPlanFile(resolved.relative, await readFile(resolved.canonical)); } catch { continue; }
       assertAttributionPayloadShape(raw, resolved.relative);
       const matched = parsePriorAttribution(raw, caseIds, null, relative(cwd.canonical, resolved.canonical));
       if (matched) return matched;

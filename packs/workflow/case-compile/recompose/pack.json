@@ -250,8 +250,8 @@
     },
     {
       "path": "tools/download-run.ts",
-      "sha256": "6521c8cbeaba5c935c9e9019a1ee3a1d9f9d37604d7cb0fbe60eb5b3e52d49e3",
-      "size": 2668
+      "sha256": "a29d8c0cdf98a938a4abd97ed4a1c6ad0fedabd1139b0916926235299abf0350",
+      "size": 3179
     },
     {
       "path": "tools/submit-records.cli.json",

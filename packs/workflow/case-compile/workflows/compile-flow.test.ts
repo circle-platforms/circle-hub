@@ -426,6 +426,25 @@ test('an unavailable judge pauses with its actual connection failure and an expl
   assert.equal(checked, 2);
 });
 
+// A gate writes the long names of a plan out in its file before it asks the judge. The plan that was kept for the judge was then another one than the file, and every later start ended there.
+test('a plan its gate rewrote before the judge was found to be down goes on from that gate, and one that was changed since goes through its checks again', async () => {
+  for (const changed of [false, true]) {
+    let down = true;
+    const asked: string[] = [], plan = join('cases', '00', 'plan', '00.json'), rewrite = () => writeFileSync(plan, readFileSync(plan, 'utf8') + '\n');
+    const w = await makeWorld({ gate: (tool) => {
+      asked.push(tool);
+      if (tool !== 'cmd-verify-plumb.ts' || !down) return undefined;
+      rewrite();
+      return plumbGatePayloadError('temporarily_unavailable', SYSEXITS.EX_UNAVAILABLE, '合成：判定服务连接失败');
+    } });
+    assert.equal((await w.run(startArgs())).status, 'stopped');
+    if (changed) rewrite();
+    down = false; asked.length = 0;
+    const done = await w.run(startArgs());
+    assert.deepEqual([done.status, asked.includes('check-plan.ts')], ['done', changed], String(done.reason ?? ''));
+  }
+});
+
 test('deterministic read-only device-read.ts runs automatically for cleanup probes on aborted/failing or residue runs', async () => {
   const probe = { device: 'dev0', bed: 'bed-a', command: 'show widget residue' };
   const w1 = await makeWorld({ cleanupProbe: probe, abortedRun: true, verdict: (r) => (r < 2 ? 'fail' : 'pass') }), r1 = await w1.run(startArgs());

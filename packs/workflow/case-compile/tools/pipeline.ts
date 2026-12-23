@@ -40,7 +40,7 @@ import { envelopeOf, givenBookingOf, hubTools, NotReady, openCompileToFile, open
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { CHECKPOINT_FILE, bookingLines, bookingsToSettle, carryOut, decide, holdAll, inventoryOrDefault, isReleased, recordReleased, releasedBookings, unionReleased, type BookingRole, type SettledBooking } from '../functions/booking.ts';
 import { downloadRunToDir } from './download-run.ts';
-import { replaceFile } from '../functions/whole-file.ts';
+import { createFile, replaceFile } from '../functions/whole-file.ts';
 import { JEV_STATE_BUDGET_EST_TOKENS, parsePlumbGateError, type PlumbGateErrorCode } from '../functions/plumb-cli.ts';
 import { collapseJsonText } from '../functions/length-literals.ts';
 import { chooseSiblings, neededShapes, planCommandLines, siblingNote, type SiblingPlan } from '../functions/sibling-reference.ts';
@@ -682,8 +682,11 @@ function reviewNote(state: PipelineState, c: CaseState, kept: string): string {
 type JudgeStage = 'commands' | 'fidelity';
 
 /** A failed service call leaves the exact plan and its current gate. No pipeline request wakes or repeats the service. */
-function judgePaused(state: PipelineState, c: CaseState, stage: JudgeStage, planSha: string, run: ToolRun, reason: string): null {
+async function judgePaused(state: PipelineState, c: CaseState, stage: JudgeStage, planSha: string, run: ToolRun, reason: string): Promise<null> {
   stop(c, reason, 'judge_refused');
+  // The gate writes the long names of the plan out before it asks the judge: the plan that waits is the one that is there now.
+  const bytes = await writerBytes(writerFile(c)).catch(() => null);
+  if (bytes) planSha = digestOf(bytes);
   const error = gateError(run);
   const code = error?.code ?? (unavailable(run) ? 'temporarily_unavailable' : run.code === SYSEXITS.EX_NOPERM ? 'permission_denied' : undefined);
   c.judge_gate = { stage, plan_run: state.plan_run, plan_sha256: planSha, ...(code === undefined ? {} : { code }), exit_code: run.code };
@@ -754,7 +757,7 @@ async function keepAccepted(state: PipelineState, c: CaseState, bytes: Buffer): 
     return previous !== null && previous.equals(bytes);
   }
   await mkdir(acceptedDir(state), { recursive: true });
-  await writeFile(kept, bytes, { flag: 'wx', mode: 0o600 });
+  await createFile(kept, bytes);
   return true;
 }
 
@@ -1148,7 +1151,7 @@ async function checkJudgment(state: PipelineState, c: CaseState, g: Gates, from:
   if (state.judge === 'jev') {
     await mkdir(audits, { recursive: true });
     noteOnce(c, JEV_JUDGE_NOTE);
-    const failed = (stage: JudgeStage, run: ToolRun): null => {
+    const failed = (stage: JudgeStage, run: ToolRun): Promise<null> => {
       const what = stage === 'commands' ? '命令验证' : '场景保真审计';
       const head = logFailed(run) ? JEV_LOG_STOP : keyRefused(run) ? (keyUnusable(run) ? JEV_KEY_LOCAL_STOP : JEV_KEY_STOP) : unavailable(run) ? 'Jev 判定服务暂时不可用，计划没有改：' : '';
       return judgePaused(state, c, stage, planSha, run, `${head}${what}：${factOf(run)}`);
@@ -1178,7 +1181,7 @@ async function checkJudgment(state: PipelineState, c: CaseState, g: Gates, from:
   }
   // The HTTP client owns the API retry policy. These two tools are each called once per affected gate.
   const plumb = (tool: string, argv: string[]) => g.run('case-compile', tool, argv, `${g.plumbKey}\n`);
-  const failed = (stage: JudgeStage, run: ToolRun): null => {
+  const failed = (stage: JudgeStage, run: ToolRun): Promise<null> => {
     const what = stage === 'commands' ? '命令验证' : '场景保真审计';
     const head = unavailable(run) ? 'Plumb 判定服务暂时不可用，计划没有改：' : run.code === SYSEXITS.EX_NOPERM ? PLUMB_REFUSED_STOP : '';
     return judgePaused(state, c, stage, planSha, run, `${head}${what}：${factOf(run)}`);
@@ -1460,12 +1463,10 @@ async function savedJudgePlan(state: PipelineState, c: CaseState): Promise<NonNu
   if (!bytes || digestOf(bytes) !== gate.plan_sha256) return null;
   return gate;
 }
-/** An explicit new workflow launch can reopen the exact failed service gate of its kept plan, not a writer. */
+/** An explicit new workflow launch goes on from the failed service gate of the kept plan, not from a writer. */
 export async function resumeJudge(state: PipelineState, which: string): Promise<Step> {
   const key = which.trim(), c = state.cases.find(row => row.k === key || row.autoid === key || row.plan.item === key);
   if (!c || c.stage !== 'stopped' || c.stop_kind !== 'judge_refused') throw new CallFailure('invalid_parameters', `--case 收到 ${which}，没有对应的判定服务停下记录`, '只允许因判定服务停下的条目编号');
-  const gate = await savedJudgePlan(state, c);
-  if (!gate) throw new CallFailure('invalid_parameters', `--case 收到 ${which}，没有与当前脚本编写运行及原稿一致的判定关口记录`, '保留这次停下的记录');
   c.stage = 'writing';
   c.pending = '复核本次原稿未完成的判定关口';
   delete c.stopped;
@@ -1474,8 +1475,9 @@ export async function resumeJudge(state: PipelineState, which: string): Promise<
 }
 async function resumeSavedJudge(state: PipelineState, c: CaseState, g: Gates): Promise<Action | null> {
   const gate = await savedJudgePlan(state, c);
-  if (!gate) { stop(c, '原稿或其判定关口记录不再与脚本编写运行一致', 'judge_refused'); return null; }
   delete c.pending;
+  // Another plan, or another run, than the one that waits at the gate: it goes through all its checks as one that was just handed in. Refused, it kept every start from going on.
+  if (!gate) { delete c.judge_gate; return writeEnded(state, c, g, true); }
   return checkJudgment(state, c, g, gate.stage, gate.plan_sha256);
 }
 
@@ -2005,6 +2007,12 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   const busy = state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'stopped' && c.stage !== 'excluded');
   if (busy.length) throw new CallFailure('invalid_parameters', `还有 ${busy.length} 条没走完流水线（${busy.map((c) => c.k).join('、')}）；等它们结束再新开`, '等待所有条目走完流水线后再试');
   const refused = refusedFile === undefined ? new Map<CaseState, string>() : await refusedCases(state, refusedFile);
+  // A case whose record was at the Hub when the compile was stopped stands as stopped. The answer that has come since is read before the case is left out.
+  if (state.cases.some((c) => c.stage === 'stopped' && c.hand_in !== undefined)) {
+    await promoteAccepted(state, g);
+    const back = state.cases.filter((c) => c.stage === 'accepted');
+    if (back.length) return { ...summary(state, []), message: `Hub 已经收下此前送交的 ${back.length} 条（${back.map((c) => c.k).join('、')}），接着编写` };
+  }
   for (const [c, words] of refused) stop(c, words || 'Hub 没有受理这条自动化用例', 'hub_refused');
   const out = state.cases.filter(c => c.stage === 'stopped'), ready = state.cases.filter(c => c.stage === 'ready'), here = ready.filter(inRun);
   // The batches of this round that are back have been on the devices: what passed there is not put at risk again, as after a round that came to its end. In a
@@ -2500,10 +2508,10 @@ export async function recordNote(input: { dir: string; autoid: string; index: st
   await rm(hints, { force: true });
   if (Array.isArray(commandsToCheck) || Array.isArray(readBeyond) || left.length) {
     await mkdir(dirname(hints), { recursive: true });
-    await writeFile(hints, JSON.stringify({ commands_to_check: Array.isArray(commandsToCheck) ? commandsToCheck.filter((c) => typeof c === 'string') : [], read_beyond_packet: Array.isArray(readBeyond) ? readBeyond.filter((f) => typeof f === 'string') : [], ...(left.length ? { left_out: left } : {}) }, null, 1) + '\n', { mode: 0o600 });
+    await replaceFile(hints, JSON.stringify({ commands_to_check: Array.isArray(commandsToCheck) ? commandsToCheck.filter((c) => typeof c === 'string') : [], read_beyond_packet: Array.isArray(readBeyond) ? readBeyond.filter((f) => typeof f === 'string') : [], ...(left.length ? { left_out: left } : {}) }, null, 1) + '\n');
   }
   const file = join(input.dir, `${input.index}.json`);
-  await writeFile(file, JSON.stringify({ round: input.round, cases: { [input.autoid]: note } }, null, 2) + '\n', { mode: 0o600 });
+  await replaceFile(file, JSON.stringify({ round: input.round, cases: { [input.autoid]: note } }, null, 2) + '\n');
   return { file, note, left };
 }
 

@@ -19,6 +19,8 @@ import { expandText } from '../functions/length-literals.ts';
 import { CONTRACT_DOC } from '../functions/test-support.ts';
 import { CallFailure, formatCallError, PROSE_WRAP_MAX_CHARS } from '../functions/text.ts';
 import { stage } from '../pack-files.ts';
+import { loadCasePriorRounds } from './rework-inputs.ts';
+import { resolveCwdRoots } from './workspace-path.ts';
 import { lookupFixture, writeLookupDownload } from '../testing/lookup-fixture.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 import { main as lookupMain } from '../../../skill/command-tools/tools/cmd-lookup.ts';
@@ -1263,4 +1265,17 @@ test('task-brief emits host-read.ts sh block for compile-writer when open-compil
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+// The folder holds one file for each case of the round. On 2026-12-23 a review stopped the tool in the middle of one: no case after it in the folder got a task any more.
+test('an analysis that was stopped half written is passed over, and every other case finds its own', async () => {
+  const before = process.cwd(), dir = realpathSync(await mkdtemp(join(tmpdir(), 'cc-notes-')));
+  process.chdir(dir);
+  try {
+    const cases = ['990000000000001000', '990000000000001001'], note = (autoid: string) => JSON.stringify({ round: 1, cases: { [autoid]: { judged: '合成结论 ' + autoid, cause: '合成原因', remedy: '合成修正', round: 1 } } });
+    await mkdir('notes');
+    await writeFile(join('notes', '00.json'), note(cases[0]!).slice(0, 60)); await writeFile(join('notes', '01.json'), note(cases[1]!));
+    const told = async (autoid: string) => JSON.stringify(await loadCasePriorRounds({ cwd: resolveCwdRoots(), round: 2, caseIds: new Set([autoid]), priorNotesArg: 'notes' }));
+    assert.deepEqual([(await told(cases[1]!)).includes('合成结论 ' + cases[1]), (await told(cases[0]!)).includes('合成结论')], [true, false]);
+  } finally { process.chdir(before); }
 });

@@ -899,8 +899,8 @@
     },
     {
       "path": "functions/whole-file.ts",
-      "sha256": "5a26a7585c0545c2917e417179c685fb5a6081041935f9bab04d9bf7089c28b2",
-      "size": 739
+      "sha256": "070eaae1c1b646029ba6687799ed1edd4b5fb7989bb578265a8f86f7a48d6983",
+      "size": 1267
     },
     {
       "path": "functions/workbook.ts",
@@ -1309,8 +1309,8 @@
     },
     {
       "path": "tools/authoring-brief.ts",
-      "sha256": "73c7f73bb04511712aa728a971417721bba313d0fd7498640fa97c194e4b18e3",
-      "size": 31604
+      "sha256": "aca278625cb2a247a3f32c1a37c82f7f08f61a8349aa72ede9694fd1f5dc2537",
+      "size": 31716
     },
     {
       "path": "tools/case-writers/extension.json",
@@ -1374,8 +1374,8 @@
     },
     {
       "path": "tools/download-run.ts",
-      "sha256": "ddc627928c12eb4481588f201e463b638b143b937558dce145ef4da81d20a18b",
-      "size": 16158
+      "sha256": "5f2e1fefabcadd162606caa3ba660ecb5b25f687967c2b411e1a10726b645275",
+      "size": 16692
     },
     {
       "path": "tools/failure-packet-inputs.ts",
@@ -1434,8 +1434,8 @@
     },
     {
       "path": "tools/open-compile.ts",
-      "sha256": "5632addb71b42dbb847389d7f3a61c1343b623382143b5cd69e80531fc75d59e",
-      "size": 102518
+      "sha256": "334af654d15a8afbef82a02e994e1841334d60bc8e0f54361ac0efddd5a86e5d",
+      "size": 102536
     },
     {
       "path": "tools/open-merge.cli.json",
@@ -1454,8 +1454,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "ff312be470b596c547c33ed776a7e59820f226f0a0316b516b9386cea65e1567",
-      "size": 250509
+      "sha256": "7ffd8094936ecd4fb85a1da015955ec348adc18d42771bd233a687a31270870a",
+      "size": 251153
     },
     {
       "path": "tools/plan-fields.md",
@@ -1479,8 +1479,8 @@
     },
     {
       "path": "tools/rework-inputs.ts",
-      "sha256": "e240887f8b1e7f8360fbc9728eaf3e34c1e6eee5379f014ef86f8116b0d52710",
-      "size": 19371
+      "sha256": "ed316da9e2f71fb832cab0c8f04f753d0bf916f3254662ccfbb9ffe895842454",
+      "size": 19565
     },
     {
       "path": "tools/scopes.md",
