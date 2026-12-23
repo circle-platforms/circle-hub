@@ -41,5 +41,5 @@ test('S12 whole flow: the commands of the product change while a batch is on the
   assert.ok(readFileSync(join(first.folder, 'tasks', 'write', '01-r2-1.md'), 'utf8').includes('synthetic interval was not applied on pool-a ' + failed), 'the task of the next writer holds what the device said');
   assert.equal(existsSync(join(first.folder, 'previous-compile-1')), false, 'nothing is set aside');
   assert.deepEqual([(await bed.jobs(run)).map((job) => job.ended), json(join(first.folder, 'returns-1', 'index.json')).jobs[0].rows.map((row: { item: string; verdict: string }) => [row.item, row.verdict])], [['done'], [[passed, 'pass'], [failed, 'fail'], [ids[2], 'pass']]]);
-  assert.deepEqual(second.submissions, [3], 'every case runs again under what the product is now');
+  assert.deepEqual(second.submissions, [1, 3], 'the case that failed runs again, and then all three under what the product is now, in the workbook that is delivered');
 });
