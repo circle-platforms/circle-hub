@@ -61,7 +61,7 @@ async function blockRuntimeOf(directory: string): Promise<BlockSource['runtime']
   try {
     const [contract, profile] = await Promise.all(['contract', 'profile'].map(async (slot) => parseJson((await readManifestSlots(directory, [slot]).catch(() => null))?.get(slot)?.bytes ?? await readSourceBytes(directory, slot), `source ${slot}`)));
     const declared = isRecord(contract) && isRecord(contract.runtime) ? contract.runtime : {};
-    return { block_model: isRecord(declared.block_model) ? declared.block_model : null, enabled: isRecord(profile) && profile.block_model === true, found_times: declared.found_times_supported === true };
+    return { block_model: isRecord(declared.block_model) ? declared.block_model : null, enabled: isRecord(profile) && profile.block_model === true, found_times: declared.found_times_supported === true, allowed: isRecord(profile) && Array.isArray(profile.allowed) ? profile.allowed : [] };
   } catch { return null; }
 }
 type Query = { form: typeof FORMS[number]; value: string };

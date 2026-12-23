@@ -226,6 +226,16 @@ test('the auditor is told of every assertion the block whose output it reads; th
   assert.ok(isFidelityBrief(blocks));
 });
 
+// A plan in blocks shows the op in its assertions. One in steps showed "DOWN" for a text that must be absent and for one that must be there.
+test('a check of a plan in steps that does more than find its text is shown with what it does', () => {
+  const step = { object: 'dut0', method: 'cmd', args: ['show interface eth0'], keywords: {} }, bare = [{ text: 'DOWN', after: 1 }, { text: 'UP', after: 1 }, { text: 'eth0', after: 1 }];
+  const plan = { steps: [step], expects: [{ ...bare[0], op: 'not_found' }, { ...bare[1], op: 'found_times', count: 2 }, bare[2]] }, brief = fidelityBrief('r-1', RECORD, plan)!, reads = { reads: 1, command: 'show interface eth0' };
+  assert.deepEqual(brief.mechanical.assertion_reads, [{ text: 'DOWN', ...reads, op: 'not_found' }, { text: 'UP', ...reads, op: 'found_times', count: 2 }, { text: 'eth0', ...reads }]);
+  assert.deepEqual(brief.blocks[0]!.asserts, ['not_found: DOWN', 'found_times 2: UP', 'eth0']);
+  assert.ok(isFidelityBrief(brief));
+  assert.equal(briefDigestV2('r-1', RECORD, plan), briefDigestV2('r-1', RECORD, { steps: [step], expects: bare }), 'a verdict kept from the older form of the brief stays bound');
+});
+
 test('an assertion on a device whose every word the plan wrote itself, in a log format or a request, is listed with the blocks that wrote it', () => {
   const block = (id: string, kind: string, object: string, line: string, literal?: string) => ({ id, kind, call: { object, method: 'cmd', args: [line], keywords: {} }, ...(literal ? { output: id, assertions: [{ id: `${id}-a`, output: id, op: 'found', literal }] } : {}) });
   const reads = (literal: string) => fidelityBrief('r-1', RECORD, { blocks: [block('f', 'CONFIG', 'dut0', 'log query custom "probe %c %n"'), block('r', 'CONFIG', 'dut0', 'filter rule "rule1" drop'), block('q', 'STEP', 'host0', 'lookup www.example.com'), block('l', 'OBSERVE_ASSERT', 'dut0', 'show log', literal)] })!.mechanical.assertion_reads;

@@ -96,7 +96,7 @@ export interface Position {
     /** Where the plans are collected to next: a collection never goes into a directory that holds one. */
     plans: { dir: string; latest?: string };
     /** The merge of the batch the round is at. `batch` is its number when the compile has more than one: the merge tool is given it. */
-    merge: { dir: string; run: string | null; refused: string | null; in_progress?: boolean; batch?: number };
+    merge: { dir: string; run: string | null; refused: string | null; in_progress?: boolean; /** The merge run of a merge that is under way: the Hub may have sent its workbook to the devices. */ started?: string; batch?: number };
     /** The merge run of every round that has one, oldest first. */
     merge_runs: string[];
     delivery: { dir: string };
@@ -135,7 +135,7 @@ async function batchDirs(round: string, prefix: string): Promise<Array<{ n: numb
 }
 const dirOfBatch = (round: string, prefix: string, n: number, batch: number): string => join(round, `${prefix}${n}${batch === 1 ? '' : `-b${batch}`}`);
 
-interface BatchMerge { batch: number; run: string | null; latest: { n: number; dir: string } | undefined; refused: string | null; inProgress: boolean }
+interface BatchMerge { batch: number; run: string | null; latest: { n: number; dir: string } | undefined; refused: string | null; inProgress: boolean; started?: string }
 /** What a round directory kept of the merges for a plan run, batch by batch: the merge run of the latest attempt that has one, a refusal that came after it, and an unfinished checkpoint. */
 async function mergesOf(round: string, planRun: string): Promise<BatchMerge[]> {
   const out = new Map<number, BatchMerge>();
@@ -154,6 +154,7 @@ async function mergesOf(round: string, planRun: string): Promise<BatchMerge[]> {
     // Under way from the moment the Hub judged the plans of this directory correct: the steps after that go on with those plans. A checkpoint from before
     // that (the batch's plan run was opened, its plans were refused or never answered) is not gone on with: the next merge collects the plans as they are now.
     kept.inProgress = isRecord(state) && state.schema === 'open-merge-state@1' && state.plan_run === planRun && typeof state.step === 'string' && state.step !== 'start_plan_run' && state.step !== 'submit_plan';
+    if (kept.inProgress && isRecord(state) && typeof state.merge_run === 'string') kept.started = state.merge_run;
   }
   return [...out.values()].sort((a, b) => a.batch - b.batch);
 }
@@ -161,12 +162,13 @@ async function mergesOf(round: string, planRun: string): Promise<BatchMerge[]> {
 /**
  * The run in which the plans of a merge were judged before they went to the devices, by the merge record (open-merge@1) the round keeps for that
  * merge run: the batch's own plan run when the compile ran in batches, else the compile's plan run. A job of that merge names the same run as its
- * plan run. Null when the round has no record of the merge run for this plan run.
+ * plan run. A launch that ended while the plans were handed in left the checkpoint of the merge in the place of its record. Null when the round has
+ * neither for this plan run.
  */
 export async function judgedPlanRun(round: string, planRun: string, mergeRun: string): Promise<string | null> {
-  for (const attempt of await batchDirs(round, MERGE_PREFIX)) {
-    const made = await readJson(join(attempt.dir, 'open-merge.json'));
-    if (isRecord(made) && made.schema === 'open-merge@1' && made.plan_run === planRun && made.merge_run === mergeRun) return typeof made.batch_plan_run === 'string' ? made.batch_plan_run : planRun;
+  for (const attempt of await batchDirs(round, MERGE_PREFIX)) for (const [name, schema] of [['open-merge.json', 'open-merge@1'], ['merge-state.json', 'open-merge-state@1']] as const) {
+    const made = await readJson(join(attempt.dir, name));
+    if (isRecord(made) && made.schema === schema && made.plan_run === planRun && made.merge_run === mergeRun) return typeof made.batch_plan_run === 'string' ? made.batch_plan_run : planRun;
   }
   return null;
 }
@@ -238,12 +240,22 @@ export async function roundUnsentBatches(round: string): Promise<Map<number, { b
   return out;
 }
 
+/**
+ * A row as its run ended. A pass is read again when the returns are kept, which only the version of the pack that checked the plan can do. Kept by another
+ * (`unread`), a pass of a plan with blocks stands without a verdict, and that says nothing against it: up to 18 of the 24 plans of a batch had blocks, and
+ * taken for failures they would go back to their writers. One whose log shows a failure, or that was given the reply of another command, is no pass.
+ */
+function asItEnded(row: Record<string, unknown>, index: Record<string, unknown>): Record<string, unknown> {
+  const unread = isRecord(index.pass_review) && Array.isArray(index.pass_review.unread) && index.pass_review.unread.length > 0;
+  return unread && row.runner_verdict === 'pass' && row.missing_fact !== undefined && row.pass_review === undefined && row.misread === undefined ? { ...row, verdict: 'pass' } : row;
+}
+
 /** The rows of a round's returns by case, each with the directory of the batch it ran in. */
 export function roundRows(returns: readonly BatchReturns[]): Map<string, { row: Record<string, unknown>; dir: string; index: Record<string, unknown> }> {
   const byCase = new Map<string, { row: Record<string, unknown>; dir: string; index: Record<string, unknown> }>();
   for (const batch of returns) {
     const ran = ranJob((batch.index.jobs as unknown[]).filter(isRecord))!;
-    for (const row of (ran.rows as unknown[]).filter(isRecord)) byCase.set(String(row.item), { row, dir: batch.dir, index: batch.index });
+    for (const row of (ran.rows as unknown[]).filter(isRecord)) byCase.set(String(row.item), { row: asItEnded(row, batch.index), dir: batch.dir, index: batch.index });
   }
   return byCase;
 }
@@ -402,7 +414,7 @@ export async function position(input: { state: string; open: string; recomposeDi
   // The batch the round is at: the first one whose device returns are not here yet, or the last one when every batch has come back.
   const at = batchNumbers.find((batch) => !isBack(batch)) ?? batchNumbers.at(-1)!;
   const merge = merges.find((m) => m.batch === at) ?? { batch: at, run: null, latest: undefined, refused: null, inProgress: false };
-  const { run, latest, refused, inProgress } = merge;
+  const { run, latest, refused, inProgress, started } = merge;
   const complete = (returned.length > 0 || waiting && settledUnsent.size > 0) && batchNumbers.every(isBack);
   const done = complete ? (returned.find((r) => r.batch === batchNumbers[0]) ?? returned[0] ?? settledUnsent.get(batchNumbers[0]!)!) : null;
   const ownAttempts = attempts.filter((a) => a.batch === at);
@@ -487,7 +499,7 @@ export async function position(input: { state: string; open: string; recomposeDi
       excluded: state.cases.filter((c) => c.stage === 'excluded' && !c.next_round).map(leftOut),
       reviewed: inPlay.filter((c) => c.review?.length).map((c) => ({ autoid: c.autoid, notes: c.review! })),
       plans: { dir: join(round, `${PLANS_PREFIX}${(planDirs.at(-1)?.n ?? 0) + 1}`), ...(latestPlanDir ? { latest: latestPlanDir } : {}) },
-      merge: { dir: inProgress ? latest!.dir : dirOfBatch(round, MERGE_PREFIX, (latest?.n ?? 0) + 1, at), run, refused, ...(inProgress ? { in_progress: true } : {}), ...(batched ? { batch: at } : {}) },
+      merge: { dir: inProgress ? latest!.dir : dirOfBatch(round, MERGE_PREFIX, (latest?.n ?? 0) + 1, at), run, refused, ...(inProgress ? { in_progress: true, ...(started ? { started } : {}) } : {}), ...(batched ? { batch: at } : {}) },
       merge_runs: everyRun,
       delivery: { dir: join(input.dir ?? '', `${DELIVERY_PREFIX}${((await numbered(input.dir || '.', DELIVERY_PREFIX)).at(-1)?.n ?? 0) + 1}`) },
       returns: { dir: dirOfBatch(round, RETURNS_PREFIX, (ownAttempts.at(-1)?.n ?? 0) + 1, at), done: done?.dir ?? null, ...(soFar.length ? { so_far: soFar } : {}), ...(batched ? { batches: { all: batchNumbers.length, back: batchNumbers.filter(isBack).length } } : {}), ...(unsent ? { unsent: true, last: ownAttempts.at(-1)!.dir } : {}), ...(unsentFacts.length ? { unsent_facts: unsentFacts } : {}), ...(unsentJob === undefined ? {} : { unsent_job: unsentJob }), passed, ...(before.length ? { passed_before: before.length } : {}), all_passed: allPassed, rows },

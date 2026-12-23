@@ -147,7 +147,8 @@ expects*: array, items:
     reference*: string (non-empty)
     text*: string (non-empty)
   after*: integer (1..)
-  op: "not_found" | "equals" — Use not_found to check absence, or equals for exact whole-text equality when the bound runtime contract declares an equals (exact_text) operator; omit it for the default substring check
+  op: "not_found" | "equals" | "found_times" — Use not_found to check absence, equals for exact whole-text equality when the bound runtime contract declares an equals (exact_text) operator, or found_times with count for how often the text stands in the output when the contract declares that operator; omit it for the default substring check
+  count: integer (1..) — Only with op found_times: the text stands exactly this many times in the output, counted without overlap
   basis: "model_judgment" — When set to model_judgment, text is an observable device-output string chosen by the model; omit to enforce the verbatim quote-substring rule.
   rationale: string (non-empty) — Non-empty rationale for model_judgment; declares this is a model judgment and Hub does not assert semantic correctness.
 replacements*: array, items:
@@ -190,10 +191,10 @@ criteria: array (maxItems 128) — Checkpoints you chose yourself for author exp
   scope_root*: string (non-empty)
 obligations: array (maxItems 128), items:
   expectation*: string (non-empty)
-  status*: "asserted" | "unmet"
+  status*: "asserted" | "unmet" — asserted: the assertions named here show this expected result. unmet: none does; the Hub then leaves the case undecided, so check-plan.ts refuses the plan, and the case is handed in with handling skipped and its reason.
   assertions*: array of string (non-empty)
-  missing: string (non-empty)
-  next_action: string (non-empty)
+  missing: string (non-empty) — Only with status unmet.
+  next_action: string (non-empty) — Only with status unmet.
 recomposition: object:
   receipt*: string (non-empty)
   record_sha256: string (minLength 64, maxLength 64) — The 64 lowercase hex digits of sha256 over the canonical JSON of this case's recomposition record (late.json items[].late.recomposition.record_sha256). Required when the record is bound after the run started: the plan is checked against it, not against the receipt, which changes whenever another case of the same recompose run is accepted

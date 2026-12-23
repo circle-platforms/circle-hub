@@ -1,4 +1,5 @@
 import { dirname, relative, resolve } from 'node:path';
+import { commandTokens } from './generated/skills/command-tools/command-check/grammar.ts';
 
 export const READS_DIRECTORY = 'device-reads';
 export const HOST_READS_DIRECTORY = 'host-reads';
@@ -40,11 +41,33 @@ export function readableLines(brief: string, prefixes: readonly string[], limit 
   return found;
 }
 
+/**
+ * What keeps the Hub from reading a line as words: null for a line it takes, by the function it takes a line with (hub/dispatch/read-line.ts). Its own refusal lists the ways a line
+ * can fail and not a backslash inside quotes, to which one writer lost 4 of 23 reads, the same line twice.
+ */
+export function wordsProblem(line: string): string | null {
+  if (commandTokens(line) !== null) return null;
+  const at = (index: number): string => `character ${index + 1}, in ${JSON.stringify(line.slice(Math.max(0, index - 12), index + 8))},`;
+  for (let i = 0; i < line.length;) {
+    if (line[i] === ' ') { i++; continue; }
+    const quote = line[i] === '"' || line[i] === "'" ? line[i]! : null, from = i;
+    if (quote === null) { while (i < line.length && line[i] !== ' ') i++; continue; }
+    for (i++; i < line.length && line[i] !== quote; i++) {
+      if (line[i] !== '\\') continue;
+      if (line[i + 1] !== quote && line[i + 1] !== '\\') return `${at(i)} is a backslash inside quotes, where the Hub takes one only before ${quote} or another backslash. grep -E "a|b" needs none`;
+      i++;
+    }
+    if (i >= line.length) return `${at(from)} opens a quote that is not closed. To the Hub a quote opens at the start of a word only: -d " " is read as it is meant, and -d" " is not`;
+    if (++i < line.length && line[i] !== ' ') return `${at(i)} stands right behind a closing quote, where the Hub wants a blank`;
+  }
+  return `the Hub takes at most 2000 characters and 320 words, and this line has ${line.length} characters`;
+}
+
 export function readFileName(line: string): string {
   return line.replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 120) + '.txt';
 }
 
-/** Where a read that brought no output leaves the reason, in the words of the Hub: they are for the people who run the bed. A writer is told what was not read. */
+/** Where a read that brought no output leaves the reason, in the words of the Hub: they are for the people who run the bed. A writer that reads a host itself is told it in English (device-read.ts), and the note of the reads made for all writers names the lines alone. */
 export const whyFile = (file: string): string => `${file}.why`;
 const notRead = (missed: readonly string[]): string => [...new Set(missed)].join(', ');
 

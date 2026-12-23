@@ -52,7 +52,7 @@ export const meta = {
 // line of it as a command of its own; Windows uses the corresponding three echo forms for stdin), and the file tools of the subagents. Nothing is declared that the flow does not run.
 
 const EX = { OK: 0, USAGE: 64, DATAERR: 65, UNAVAILABLE: 69, SOFTWARE: 70, TEMPFAIL: 75, NOPERM: 77, CONFIG: 78 }
-const LIMIT = 600, MERGE_SUBMIT_WAIT = 480, MERGE_STEPS_MAX = 8, WAIT_SLICE = 420, WAIT_SLICES = 12, OPEN_WAITS = 8, UNSENT_TRIES = 3, UNSENT_WAIT = 180
+const LIMIT = 600, MERGE_SUBMIT_WAIT = 480, MERGE_STEPS_MAX = 8, WAIT_SLICE = 420, WAIT_SLICES = 12, OPEN_WAITS = 8, UNSENT_TRIES = 3, UNSENT_WAIT = 180, ANALYSIS_ASKS = 3
 const GRAPH_STEPS_MAX = 256, RECOMPOSE_DIR = 'recompose-run', PLAN_DIR = 'plan-run'
 const WORD = { invalid: '参数无效', missing: '不存在', denied: '无权限', occupied: '已被占用', unavailable: '暂时不可用' }
 const CATEGORY_PREFIX = /^(参数无效|无权限|不存在|已被占用|暂时不可用)：/u
@@ -390,11 +390,15 @@ async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir) {
     if (ran.rejected || ran.timedOut || ran.code !== EX.TEMPFAIL || !running) {
       const stop = toolStop(ran, 'download-returns.ts', again)
       stop.noJob = ran.code === EX.TEMPFAIL && metadata?.run === run && Array.isArray(metadata.ended) && metadata.ended.length === 0
+      // What the tool said where no job is known to be at work: it came to nothing, never was, or cannot be read. A command the client did not run says nothing of it.
+      if (!ran.rejected && !(Array.isArray(metadata?.ended) && metadata.ended.includes('running'))) stop.over = String(op?.error?.message || firstLine(ran.output) || '退出码 ' + ran.code)
       throw stop
     }
     log('测试执行还没有结束，接着等（第 ' + slice + ' 段）')
   }
-  throw failure(WORD.unavailable, '测试执行等了 ' + Math.round((WAIT_SLICES * WAIT_SLICE) / 60) + ' 分钟还没有结束，设备输出尚未保存', again + '，接着等这一轮')
+  const fact = '测试执行等了 ' + Math.round((WAIT_SLICES * WAIT_SLICE) / 60) + ' 分钟还没有结束', stop = failure(WORD.unavailable, fact + '，设备输出尚未保存', again + '，接着等这一轮')
+  stop.usedUp = true; stop.over = fact
+  throw stop
 }
 
 // The plans of the merge go to the Hub once more as they are; the merge tool does not run again. The Hub sends a submission it accepts to the devices once, and one it did not send it tries again.
@@ -425,16 +429,19 @@ const ANALYSIS = {
 const analysisSchema = (codes) => (Array.isArray(codes) && codes.length
   ? { ...ANALYSIS, properties: { ...ANALYSIS.properties, attribution: { ...ANALYSIS.properties.attribution, enum: codes.map((c) => c.code) } } }
   : ANALYSIS)
+// What people call the parts of a conclusion that a check can leave out. The tool names the part in front of each reason.
+const PARTS = { cause: '原因', evidence: '证据', attribution: '原因归类', defect_candidate: '设备缺陷候选', author_conflict: '测试用例与手册的冲突' }
+const partsLeftOut = (left) => [...new Set(left.map((line) => String(line).split(':')[0]))].map((part) => '“' + (PARTS[part] ?? part) + '”').join('、')
 
 async function analyze(g, s, rows) {
   phase('失败分析')
   const kept = new Set(), ASK = 'failure-attribution:failure-attributor'
   const noteKey = r => idemKey(s.round_dir, 'note', r.index + ':' + (r.prior.length + 1))
   const unavailableKey = r => idemKey(s.round_dir, 'analysis_unavailable', r.index + ':' + (r.prior.length + 1))
-  // The log is for people. What a tool said is kept in the checkpoint alone: the tools a model runs too say it in English.
+  // The log is for people. What a tool said is kept in the checkpoint, and the log names that file: the tools a model runs too say it in English.
   const rememberUnavailable = async (r, fact, said) => {
     g.cp.idempotency[unavailableKey(r)] = said === undefined ? fact : fact + '：' + said
-    log(fact)
+    log(said === undefined ? fact : fact + '，原因记在 ' + ctx.state.replace(/[^/]*$/, '') + 'compile-checkpoint.json')
     await saveCheckpoint(g.cp)
     g.dirty = false
   }
@@ -452,28 +459,24 @@ async function analyze(g, s, rows) {
     }
     tasks.push({ row: r, prompt: made.output.trim() })
   }
-  SENT.失败分析 += tasks.length
-  phase('失败分析', { total: SENT.失败分析 })
-  const waiting = [...tasks], atOnce = Math.max(1, Math.min(Number(s.width) || 1, waiting.length))
   // Serialize note writes. An actual unavailable or refused conclusion has its failure kept in the
   // existing checkpoint, so reopening the folder does not mistake it for work that never ran.
-  let noting = Promise.resolve()
-  const unanswered = []
-  const analyseOne = async ({ row: r, prompt }) => {
-    const label = '失败分析 ' + r.k
+  let noting = Promise.resolve(), unanswered = []
+  const analyseOne = async (task) => {
+    const { row: r, prompt } = task, label = '失败分析 ' + r.k
     const result = await invokeAgent(prompt + '\n\n' + HAND_BACK, { agentType: ASK, label: shown(label, r.autoid), phase: '失败分析', schema: analysisSchema(s.attribution_codes) })
     noting = noting.then(async () => {
       let refusal, said
       const answer = result.value
       // A call that brought no answer is no analysis of the case and is not recorded as one.
-      if (answer === null || answer === undefined) { unanswered.push(missingResult(label, result.refused)); log(unanswered.at(-1)); return }
+      if (answer === null || answer === undefined) { const fact = missingResult(label, result.refused); unanswered.push({ task, fact }); log(fact); return }
       if (typeof answer !== 'object') refusal = label + ' 没有交回结构化结论'
       else {
         const ran = await sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --item ' + q(r.item_file) + ' --run ' + q(s.plan_dir) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
         if (ran.code === EX.OK) {
           kept.add(r.index); g.cp.idempotency[noteKey(r)] = r.autoid; g.dirty = true
           const left = lastJson(ran.output)?.left_out
-          if (Array.isArray(left) && left.length) log(label + ' 的结论已收下，其中 ' + left.length + ' 栏与原文对不上，已去掉')
+          if (Array.isArray(left) && left.length) log(label + ' 的结论已收下，其中' + partsLeftOut(left) + '没有通过检查，已去掉，原因记在 ' + within(s.round_dir, 'analysis/' + r.index + '.hints.json'))
         }
         else { refusal = label + ' 的结论未收下'; said = firstLine(ran.output) || '退出码 ' + ran.code }
       }
@@ -481,13 +484,21 @@ async function analyze(g, s, rows) {
     })
     await noting
   }
-  await Promise.all(Array.from({ length: atOnce }, async () => { for (let task = waiting.shift(); task !== undefined; task = waiting.shift()) await analyseOne(task) }))
+  // The model service limits the rate of all of them together: 34 and 10 cases of one compile went on without an analysis of their round. Who gave no answer is asked again when the others have ended.
+  for (let ask = 1, asked = tasks; asked.length && ask <= ANALYSIS_ASKS; ask++, asked = unanswered.map(({ task }) => task)) {
+    if (ask > 1) log(asked.length + ' 条失败分析没有得到回答，再问一次（第 ' + ask + '/' + ANALYSIS_ASKS + ' 次）')
+    unanswered = []
+    SENT.失败分析 += asked.length
+    phase('失败分析', { total: SENT.失败分析 })
+    const waiting = [...asked], atOnce = Math.max(1, Math.min(Number(s.width) || 1, waiting.length))
+    await Promise.all(Array.from({ length: atOnce }, async () => { for (let task = waiting.shift(); task !== undefined; task = waiting.shift()) await analyseOne(task) }))
+  }
   // Not one answer: the model service, not these cases. The launch stops once for a round, so that the round is not spent without its analyses; the next one asks for them.
   const silentKey = idemKey(s.round_dir, 'analysis_unanswered', 'all')
   if (tasks.length > 0 && unanswered.length === tasks.length && !Object.hasOwn(g.cp.idempotency, silentKey)) {
     g.cp.idempotency[silentKey] = String(unanswered.length)
     await saveCheckpoint(g.cp); g.dirty = false
-    throw failure(WORD.unavailable, unanswered.length + ' 条失败分析都没有得到回答（' + clip(unanswered[0], 300) + '）', '等模型服务恢复后' + again + '，它会补做这些分析')
+    throw failure(WORD.unavailable, unanswered.length + ' 条失败分析都没有得到回答（' + clip(unanswered[0].fact, 300) + '）', '等模型服务恢复后' + again + '，它会补做这些分析')
   }
   const left = rows.filter((r) => !kept.has(r.index) && !s.notes.have.includes(r.index)).map((r) => r.k)
   log('失败分析结束：' + kept.size + ' 条已记下' + (left.length ? '，' + left.join('、') + ' 未取得可接收的结论' : ''))
@@ -593,6 +604,14 @@ async function nothingDelivered(pos) {
 
 const pendingResidueChecks = (g, s) => (s.residue_checks?.checks ?? []).filter((c) => !g.cp.idempotency[idemKey(s.merge.run ?? s.plan_run, 'residue_check', c.device + ':' + c.line)])
 const residueSummary = (g, s) => { const k = (s.merge.run ?? s.plan_run) + ':residue_check:', d = Object.entries(g.cp.idempotency).filter(([x]) => x.startsWith(k)).map(([, v]) => String(v)); return d.length ? '；已只读检查设备残留：' + d.join('，') : '' }
+// The step the returns of the batch the round is at are waiting for.
+function returnsStep(g, s) {
+  // A stop ends its launch, so a launch that finds the stop of an unsent dispatch recorded is a start again, and starting again is how the member says the reason was handled: the plans go to the Hub once more,
+  // as they are, before the stored refusal is read again. Once for each returns directory: a launch that finds this directory already resubmitted only waits for what came of it.
+  if (g.cp.stopped_unsent[s.merge.run] === s.returns.dir && g.cp.relaunch_resubmits[s.merge.run] !== s.returns.dir && resubmittable(s)) return 'relaunch_resubmit'
+  // The plans went in again for this returns directory, by a start again or by the flow itself: what comes of it is read first.
+  return s.returns.unsent && g.cp.stopped_unsent[s.merge.run] !== s.returns.dir && g.cp.unsent_tries[s.merge.run]?.dir !== s.returns.dir ? 'handle_unsent' : 'wait_returns'
+}
 const NEXT_SELF = { next: 'load_position' }
 const EDGES = {
   load_position: { need_open: 'open_compile', need_init: 'download_and_init', route: 'route_round', inputs_changed: 'set_aside', pack_changed: 'renew' },
@@ -612,6 +631,7 @@ const setAsideWords = () => 'set-aside --state ' + q(root.state) + ' --open ' + 
 const INPUT_WORDS = { pack: '工作流包', knowledge: '手册和命令树', subject: '脑图', build: '构建', scope: '用例范围', devices: '设备上的构建', evidence: '规格书' }
 // One build is written with dots or with underscores, in either case: the Hub takes them for the same name.
 const sameBuild = (a, b) => String(a).toLowerCase().replace(/_/g, '.') === String(b).toLowerCase().replace(/_/g, '.')
+const changedWords = (g) => [...new Set(g.changed.map((c) => inputWord(c.what)))].join('、')
 const inputWord = (what) => INPUT_WORDS[what] ?? (String(what).startsWith('source:') ? (INPUT_WORDS[String(what).slice(7)] ?? '绑定的资料（' + String(what).slice(7) + '）') : String(what))
 async function inputsNow() {
   const ran = await sh(nodeCmd('pipeline.ts') + ' inputs --state ' + q(root.state) + ' ' + HUB + ' --open ' + q(root.open) + ' ' + ONE(), '检查资料有没有更新'), value = lastJson(ran.output)
@@ -663,7 +683,7 @@ async function compile() {
     },
     async set_aside(g) {
       const moved = await pipeline(setAsideWords(), '收起上一次的编译')
-      log('这个目录里上一次编译用的资料已经更新（' + [...new Set(g.changed.map((c) => inputWord(c.what)))].join('、') + '）：它的文件已收进 ' + moved.into + '，这次从头重新编译')
+      log('这个目录里上一次编译用的资料已经更新（' + changedWords(g) + '）：它的文件已收进 ' + moved.into + '，这次从头重新编译')
       ctx = root; g.cp = emptyCheckpoint(); g.dirty = false; g.lastMark = ''
       return { event: 'next' }
     },
@@ -671,6 +691,21 @@ async function compile() {
     // and the Hub judges it again; what the pack before had stopped or left out is taken in again. Where the manuals, the command tree or the recomposition
     // pack are new, a recomposition run is opened too and the records are handed in again; only a case whose manual texts changed is recomposed anew.
     async renew(g) {
+      // A batch that went to the devices has up to half an hour of their time in it: while its job is at work it is waited for, as in any round, and what it brought is taken along like the rest of the round.
+      // A job that came to nothing, never reached a device or cannot be read holds the renewal up no longer: one that could not be read once kept a compile from ever going on (decision 236).
+      const at = g.pos.state, sent = at.merge.run ?? at.merge.started
+      if (sent && !at.returns.done && returnsStep(g, at) === 'wait_returns') {
+        log('这份编译用的资料已经更新（' + changedWords(g) + '）。有一批用例的测试执行结果还没有取回：先取回，再接着做')
+        try { await waitReturns(at, sent) }
+        catch (error) {
+          // The Hub shows a job it has lost sight of as running until an administrator takes it up. A launch that has used up its wait stops, as in any round, but only once: no batch measured took more than 34 minutes.
+          const waited = idemKey(sent, 'renewal_wait', at.returns.dir), stops = error?.usedUp && !Object.hasOwn(g.cp.idempotency, waited)
+          if (stops) { g.cp.idempotency[waited] = error.over; await saveCheckpoint(g.cp); g.dirty = false }
+          if (stops || !error?.over) throw error
+          log('这一批没有结果可取，不再等，接着做：' + clip(error.over, 300))
+        }
+        g.pos = await readPosition()
+      }
       const s = g.pos.state, recorded = (g.pos.opened.record ?? {}).booking, recompose = g.changed.some((c) => c.what !== 'pack' || c.run !== s.plan_run)
       // The failures of the round that is back, whole or in part, are analysed first, as a rework would have done: their writers are given what the analysis kept.
       const todo = [...s.returns.rows, ...(s.returns.so_far ?? [])].filter((r) => r.failed && r.output && !s.notes.have.includes(r.index))
@@ -706,13 +741,7 @@ async function compile() {
       if (s.counts.ready === 0 || s.counts.in_run === 0) return { event: 'deliver' }
       if (!s.merge.run) return { event: s.merge.refused ? 'reopen_refused' : 'merge_step' }
       if (pendingResidueChecks(g, s).length) return { event: 'residue_check' }
-      if (!s.returns.done) {
-        // A stop ends its launch, so a launch that finds the stop of an unsent dispatch recorded is a start again, and starting again is how the member says the reason was handled: the plans go to the Hub once more,
-        // as they are, before the stored refusal is read again. Once for each returns directory: a launch that finds this directory already resubmitted only waits for what came of it.
-        if (g.cp.stopped_unsent[s.merge.run] === s.returns.dir && g.cp.relaunch_resubmits[s.merge.run] !== s.returns.dir && resubmittable(s)) return { event: 'relaunch_resubmit' }
-        // The plans went in again for this returns directory, by a start again or by the flow itself: what comes of it is read first.
-        return { event: s.returns.unsent && g.cp.stopped_unsent[s.merge.run] !== s.returns.dir && g.cp.unsent_tries[s.merge.run]?.dir !== s.returns.dir ? 'handle_unsent' : 'wait_returns' }
-      }
+      if (!s.returns.done) return { event: returnsStep(g, s) }
       return { event: s.returns.all_passed || s.volume?.result ? 'deliver' : 'analyze_and_rework' }
     },
     async write_cases(g) { await writeLoop(g.pos.state.judge); return { event: 'next' } },

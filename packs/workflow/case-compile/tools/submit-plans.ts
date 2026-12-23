@@ -2,7 +2,7 @@ import { formatClientCallError } from '../functions/client-cli.ts';
 import { recompositionRecordOf } from '../functions/late.ts';
 import { fetchLate } from '../functions/refresh-late.ts';
 import { SYSEXITS, ExitFailure, clientErrorExitCode } from '../functions/sysexits.ts';
-import { CallFailure, inEnglish, isRecord, parseCliOptions, jsonSyntaxFact } from '../functions/text.ts';
+import { CallFailure, englishCallError, inEnglish, isRecord, parseCliOptions, jsonSyntaxFact } from '../functions/text.ts';
 import { planStateOf } from '../functions/plan-state.ts';
 import { realpathSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import * as fidelityApi from '../functions/fidelity.ts';
 import { fidelityScope, type FidelityScope, fidelityBrief, fidelityProblems, type FidelityCode, type FidelityProblem } from '../functions/fidelity.ts';
 import { describeExpansions, expandValue } from '../functions/length-literals.ts';
-import { isPlanIr, lowerIrPlansForSubmit, placeholderRefused } from '../functions/plan-ir.ts';
+import { isPlanIr, lowerIrPlansForSubmit, placeholderRefused, PlanNotLowered } from '../functions/plan-ir.ts';
 import { planDataOf } from '../functions/subject.ts';
 import { replaceFile } from '../functions/whole-file.ts';
 import { DEFAULT_TIMING, readSubmittedItemFiles, readTokenFromStdin, requireBearerToken, getRetrying, submitResultRetrying, type RetryControl } from '../functions/hub-retry.ts';
@@ -216,6 +216,9 @@ export async function submitPlansDir(
   return { expanded, itemsCount: items.length, leftCount: left.length, skippedLabels, text, failed, answerPath };
 }
 
+/** What a tool that hands plans in prints of a failure: the line for people and, of a plan that cannot be lowered, what is wrong with it, which is there in English alone. */
+export const failedHandIn = (error: unknown): string => `${formatClientCallError(error)}\n${error instanceof PlanNotLowered ? `${englishCallError(error)}\n` : ''}`;
+
 export async function main(argv: string[], readToken: () => Promise<string> = readTokenFromStdin, retry?: RetryControl): Promise<number> {
   try {
     const parsedArgs = parseCliOptions(argv, { hub: true, run: true, model: true, plans: true, 'timeout-sec': false, 'after-sec': false }, 'node <skill目录>/tools/submit-plans.ts --hub <hub> --run <run> --model <model> --plans <plans> [--timeout-sec <秒>] [--after-sec <秒>]');
@@ -237,6 +240,6 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     process.stdout.write(`${out.itemsCount} 份自动化用例已交给 Hub 做脚本合并\n${out.text.slice(0, SHOWN_CHARS)}\n${clipped ? `Hub 答复共 ${out.text.length} 字符，全文在 ${out.answerPath}，请分段读完\n` : `全文在 ${out.answerPath}\n`}`);
     if (out.skippedLabels.length) process.stdout.write(SKIPPED_NOTE(out.skippedLabels));
     return out.failed ? SYSEXITS.EX_DATAERR : SYSEXITS.EX_OK;
-  } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); return clientErrorExitCode(error); }
+  } catch (error) { process.stderr.write(failedHandIn(error)); return clientErrorExitCode(error); }
 }
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = await main(process.argv.slice(2));

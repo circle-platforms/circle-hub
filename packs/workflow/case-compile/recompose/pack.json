@@ -50,13 +50,13 @@
     },
     {
       "path": "functions/execution-context.ts",
-      "sha256": "7c2b4679265721086bc66504a809eb09bb69f727c2a09976cd8284953e6ceb6c",
-      "size": 4593
+      "sha256": "c713344d31e901d57a2d026e5bfd01da2b0c85eea152ed7c46b20486edbfb19a",
+      "size": 5960
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/catalog-selection.ts",
-      "sha256": "718da113a7e8ff3557c1f78bb6243bda2c7f8d824894f4e5e8cbfae59378be76",
-      "size": 7890
+      "sha256": "29bf2e3094bfed82178b6344e40988070a5a43ea68fdd27cb5190828a1efd800",
+      "size": 7934
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/command-policy.ts",
@@ -115,8 +115,8 @@
     },
     {
       "path": "functions/local-checks.ts",
-      "sha256": "39a529f560c3147a7fc9602737f5bae56566ca047f4b193ebc8d9ec81f25577e",
-      "size": 20168
+      "sha256": "1ec4c754a4a475ea17372ff1263bb64087e7ae9a6efe0ebedf86e9aed70b0946",
+      "size": 20535
     },
     {
       "path": "functions/project.ts",
@@ -125,8 +125,8 @@
     },
     {
       "path": "functions/recompose-check.ts",
-      "sha256": "f20962190b10f828ef22e69c550d8fc5f737c9048ae19ab2b9d650278e387ff4",
-      "size": 64289
+      "sha256": "e75fd1625c7b6caa1eddb83324e96c998c747fb6417080551f18052b3ba82d69",
+      "size": 65895
     },
     {
       "path": "functions/recompose-evidence.ts",
