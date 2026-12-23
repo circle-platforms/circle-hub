@@ -46,7 +46,7 @@ import { downloadRunToDir } from './download-run.ts';
 import { createFile, replaceFile } from '../functions/whole-file.ts';
 import { JEV_STATE_BUDGET_EST_TOKENS, parsePlumbGateError, type PlumbGateErrorCode } from '../functions/plumb-cli.ts';
 import { collapseJsonText } from '../functions/length-literals.ts';
-import { chooseSiblings, neededShapes, ownCommands, planCheckedLines, planCommandLines, provedPlan, siblingNote, type SiblingPlan } from '../functions/sibling-reference.ts';
+import { authorWords, chooseSiblings, neededShapes, ownCommands, planCheckedLines, planCommandLines, provedPlan, siblingNote, type SiblingPlan } from '../functions/sibling-reference.ts';
 import { deviceReadNote, HOST_ENV_PROBE_LINE, HOST_PACKAGES_LINE, HOST_READS_DIRECTORY, hostReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY, whyFile } from '../functions/device-read-lines.ts';
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { confirmedUnsupported, markedUnsupported } from '../functions/unsupported.ts';
@@ -648,14 +648,15 @@ export async function siblingReference(state: PipelineState, c: CaseState): Prom
     : undefined;
   const needed = neededShapes(await readBriefCommands(state.plan_dir, runIndex(c)), record), own = ownCommands(record);
   if (needed.size === 0 && own.length === 0) return origin;
+  const authorOf = async (one: CaseState) => authorWords(await readJson(join(state.recompose_dir, 'items', `${one.recompose.index}.json`)).catch(() => null));
   const siblings: SiblingPlan[] = [];
   for (const other of state.cases) {
     // A carried plan that passed and waits for its audit is as good a model as before: the writers go first, so none of them would see one otherwise.
     if (other === c || (other.stage !== 'ready' && !(other.stage === 'auditing' && other.device_passed === true))) continue;
     const path = join('cases', other.k, 'plan', `${other.plan.index}.json`);
-    try { const plan: unknown = JSON.parse((await text(path)) ?? 'null'); siblings.push({ path: provedFile(other), lines: planCommandLines(plan), checked: planCheckedLines(plan), devicePassed: other.device_passed === true }); } catch { }
+    try { const plan: unknown = JSON.parse((await text(path)) ?? 'null'); siblings.push({ path: provedFile(other), lines: planCommandLines(plan), checked: planCheckedLines(plan), author: await authorOf(other), devicePassed: other.device_passed === true }); } catch { }
   }
-  const chosen = chooseSiblings(needed, siblings, own);
+  const chosen = chooseSiblings(needed, siblings, { commands: own, author: await authorOf(c) });
   for (const other of state.cases) if (chosen.some(({ path }) => path === provedFile(other))) await showProved(other);
   return [origin, siblingNote(chosen)].filter(Boolean).join('; ') || undefined;
 }
@@ -1179,11 +1180,11 @@ async function toWriter(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'
 }
 
 /**
- * What the self-check may say of a plan that has passed on the device as it is: a command without an end of its own has been seen to end, an output that is only checked for an absent text
+ * What the self-check may say of a plan that has passed on the device as it is: a command without an end of its own has been seen to end, a line its shell might not take has been seen to run, an output that is only checked for an absent text
  * has been seen to be there, and a lookup that is only checked for a text of any answer has been seen to be answered. Where the run printed nothing for that command, or a failure for
  * every lookup, its pass says nothing, and the plan goes back. Of 36 such plans on 2026-12-23 three had passed on failures alone.
  */
-const PROVED_ON_DEVICE: ReadonlySet<string> = new Set(['host_command_open', 'absence_alone', 'failed_lookup_passes']);
+const PROVED_ON_DEVICE: ReadonlySet<string> = new Set(['host_command_open', 'host_history_reference', 'absence_alone', 'failed_lookup_passes']);
 async function onlyProved(state: PipelineState, c: CaseState, run: ToolRun): Promise<boolean> {
   let problems: Record<string, unknown>[];
   try { const said: unknown = JSON.parse(run.stdout.slice(run.stdout.indexOf('{'))); problems = isRecord(said) && Array.isArray(said.problems) ? said.problems.filter(isRecord) : []; }
@@ -1215,6 +1216,11 @@ function writeAgain(c: CaseState, forPeople: string, refused?: string): boolean 
   return true;
 }
 
+/** What the self-check found in the outputs of earlier runs that speaks against a plan it takes. */
+function pastOutputs(run: ToolRun): string[] {
+  try { const said: unknown = JSON.parse(run.stdout.slice(run.stdout.indexOf('{'))); return isRecord(said) && Array.isArray(said.past_outputs) ? said.past_outputs.filter((line): line is string => typeof line === 'string') : []; }
+  catch { return []; }
+}
 /** carried: the plan was not written in this run but taken into it; what becomes of one that is sent back is for its caller. */
 async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished: boolean, passed = false, carried = false): Promise<Action | null> {
   const plans = join('cases', c.k, 'plan'), plan = join(plans, `${c.plan.index}.json`), audits = join('cases', c.k, 'audit');
@@ -1240,6 +1246,15 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
     return null;
   }
   if (checked.code !== 0 && !(passed && await onlyProved(state, c, checked))) return rejected(words(checked), `Local plan check failed: ${toldModel(checked)}`);
+  // A writer reads in its own check what the outputs so far say against its plan. The one of a plan that is taken along had not all of them, or no check that told it: of 24 plans that
+  // were to run as they were, this names six, all of which look for what no device had printed. No device has run such a plan, so a writer sees the facts first and decides.
+  const against = carried && !passed ? pastOutputs(checked) : [];
+  if (against.length) {
+    noteOnce(c, `${planName(c)}是沿用的，还没有测试执行过；自检在以前的设备输出里查到和它不一致的事实，先交给编写模型决定改不改（${against.join('；').slice(0, NOTE_CHARS)}）`);
+    c.stage = 'accepted'; c.attempts.write = 0; delete c.judge_gate; delete c.pending;
+    c.carry = `The plan in the plan file was taken along, and no device has run it. The checks take it, and its self-check says this of the outputs of earlier runs: ${against.join(' ')}`.slice(0, NOTE_CHARS) + ' The plan may be handed in as it is, or it may be changed.';
+    return null;
+  }
   // Decision 227: a plan its writer declared skipped is not handed to the merge, where it refused the merge of every case. The case stops with
   // the writer's reason and is left out of the next plan run; the other cases go on.
   const declared = await readJson(plan).catch(() => null);
