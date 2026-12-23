@@ -300,6 +300,11 @@ export async function latestReturns(round: string): Promise<{ dir: string; index
 }
 
 const itemFile = (planDir: string, c: CaseView): string => join(planDir, 'items', `${c.run_index ?? c.plan.index}.json`);
+/** The file of a case among the items of any plan run of the compile. Every run counts its own cases, and the state has the number of the run it is at alone: under that number another run has another case. */
+export async function itemFileIn(planDir: string, c: CaseView): Promise<string> {
+  for (const name of (await readdir(join(planDir, 'items')).catch(() => [] as string[])).sort()) { const file = join(planDir, 'items', name), item = await readJson(file); if (isRecord(item) && item.id === c.plan.item) return file; }
+  return itemFile(planDir, c);
+}
 
 async function deterministicResidueChecks(input: {
   round: string;
@@ -464,14 +469,14 @@ export async function position(input: { state: string; open: string; recomposeDi
   let passed = 0;
   const rows: ReturnRow[] = [];
   const byCase = roundRows(returned), blamed = culprits([...byCase.values()].map((found) => found.row));
-  const rowOf = (c: CaseView, row: Record<string, unknown>, dir: string, planDir?: string): ReturnRow => ({
+  const rowOf = (c: CaseView, row: Record<string, unknown>, dir: string, of?: { plan_dir: string; item_file: string }): ReturnRow => ({
     k: c.k, autoid: c.autoid, index: c.plan.index, verdict: String(row.verdict ?? ''), failed: failedRow(row, blamed), unjudged: unjudged(row),
     output: typeof row.log === 'string' || (isRecord(row.sessions) && Object.values(row.sessions).some((file) => typeof file === 'string')),
-    log: typeof row.log === 'string' ? row.log : null, returns: dir, item_file: itemFile(planDir ?? state.plan_dir, c), ...(planDir === undefined ? {} : { plan_dir: planDir }), round_limit: roundLimit(c), prior: (c.prior ?? []).map((p) => ({ ...p })), ...(c.repeated ? { repeated: true as const } : {}),
+    log: typeof row.log === 'string' ? row.log : null, returns: dir, item_file: itemFile(state.plan_dir, c), ...of, round_limit: roundLimit(c), prior: (c.prior ?? []).map((p) => ({ ...p })), ...(c.repeated ? { repeated: true as const } : {}),
   });
   const earlier = (await Promise.all(failedBefore.map(async (c) => {
     const found = (await rowsOfRound(c.failed_in!))?.get(c.autoid), planDir = (state.plan_history ?? []).findLast((one) => roundDirectory(one.dir) === dirname(c.failed_in!))?.dir;
-    return found ? [rowOf(c, found.row, found.dir, planDir)] : [];
+    return found ? [rowOf(c, found.row, found.dir, planDir === undefined ? undefined : { plan_dir: planDir, item_file: await itemFileIn(planDir, c) })] : [];
   }))).flat();
   const soFar = done ? [] : [...earlier, ...state.cases.flatMap((c) => { const found = c.stage === 'ready' ? byCase.get(c.autoid) : undefined; return found && found.row.verdict !== 'pass' ? [rowOf(c, found.row, found.dir)] : []; })];
   if (done) {

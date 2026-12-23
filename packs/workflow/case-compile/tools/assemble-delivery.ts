@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { SYSEXITS, clientErrorExitCode, failExit } from '../functions/sysexits.ts';
 import { isRecord, failCall, CallFailure, localMinute } from '../functions/text.ts';
 import { answerLine } from '../functions/answer.ts';
-import { authoredWords, citedSpecifications, citedStatements, planOriginal } from '../functions/rework-conflicts.ts';
+import { authoredWords, citedSpecifications, citedStatements, planOriginal, SPECIFICATION_UNREAD } from '../functions/rework-conflicts.ts';
 import { checkReturnsFormat } from '../functions/returns-format.ts';
 import { isManaged } from '../functions/scope-delivery.ts';
 import { generateWorkbookSet, GENERATOR } from '../functions/generate.ts';
@@ -17,6 +17,7 @@ import { deliveryEvidence, leftForConflict, assemblyVerdictSummary, caseAnomalyC
 import { DELIVERY_PREFIX, NOTES_DIRECTORY, deliveredRoundDirectories, roundDirectories, roundReturns, roundRows, rowsOfRound, type CaseView, type StateView } from '../functions/round-position.ts';
 import { stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
 import { canonicalJson } from '../functions/canonical-json.ts';
+import { quotesSpecification } from '../functions/generated/skills/failure-attribution/attribution/index.ts';
 import { HubReplyError, RUN_ID, sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { getRetrying, downloadRetryControl, readSubmittedFileBytes, readTokenFromStdin, requireBearerToken, type RetryControl } from '../functions/hub-retry.ts';
 import { fetchRunInputs, getRunExport, type RunInputs } from '../functions/fetch-run.ts';
@@ -737,11 +738,13 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const defects = made?.defects ?? {}, cited = new Set([...Object.values(notes.cases).flatMap((note) => (note.author_conflict ? [note.author_conflict.reference] : [])), ...Object.values(defects).flatMap(({ source }) => source.reference ?? [])]);
     const trees = new Map<string, unknown>([...dispatches, ...unsent].map((d) => [d.plan_run, plans.get(d.plan_run)?.run.root])), held = (reference: string): boolean => [...trees.values()].some((root) => typeof root === 'string' && reference.startsWith(`tree:${root}/`));
     if ([...cited].some((reference) => !held(reference))) for (const run of preRenewPlanRuns) if (!trees.has(run)) trees.set(run, (await runOf(run))?.root);
-    const { statements, unavailable } = await citedStatements(origin, bearer, cited, [...trees.keys()], (run) => trees.get(run), sourceRetry), specifications = await citedSpecifications(origin, bearer, cited, args.recompose ?? (isRecord(openRecord) ? String(openRecord.recompose_run) : undefined), sourceRetry);
-    for (const [reference, { text }] of specifications) statements.set(reference, text);
+    const { statements, unavailable } = await citedStatements(origin, bearer, cited, [...trees.keys()], (run) => trees.get(run), sourceRetry), specifications = await citedSpecifications(origin, bearer, cited, args.recompose ?? (isRecord(openRecord) ? String(openRecord.recompose_run) : undefined), sourceRetry).catch(() => null);
+    for (const [reference, { text }] of specifications ?? []) statements.set(reference, text);
+    // As with the manual: a source that cannot be read leaves the quotes unchecked and does not hold the delivery back.
+    if (specifications === null) for (const reference of cited) if (quotesSpecification(reference)) unavailable.set(reference, SPECIFICATION_UNREAD);
     const conflictGround: DeliveryGround = {
       authored: Object.fromEntries(Object.entries(originals).map(([autoid, original]) => [autoid, authoredWords(original)])),
-      statements, unavailable, documents: new Map([...specifications].flatMap(([reference, { document }]) => (document === undefined ? [] : [[reference, document]]))),
+      statements, unavailable, documents: new Map([...specifications ?? []].flatMap(([reference, { document }]) => (document === undefined ? [] : [[reference, document]]))),
     };
     // The recomposition record of the plan run that wrote each failed case last: the registered mark of a case the specification says is unsupported is read from it (functions/unsupported.ts).
     const lateOf = new Map<string, RunLate | null>(), recompositions = new Map<string, unknown>();
@@ -753,9 +756,9 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       const record = recompositionRecordOf(item, lateOf.get(planRun));
       if (record !== undefined) recompositions.set(outcome.autoid, record);
     }
-    // The cases the compile has left out, by its state file, each with its rounds that ended without a run.
+    // The cases the compile has left out, by its state file, each with its rounds, on the devices and without a run.
     const left = new Map(isRecord(pipelineState) && Array.isArray(pipelineState.cases) ? pipelineState.cases.flatMap((c) => isRecord(c) && c.stage === 'excluded' && typeof c.autoid === 'string'
-      ? [[c.autoid, { ...(typeof c.audit_rounds === 'number' ? { audit_rounds: c.audit_rounds } : {}), ...(typeof c.unwritten_rounds === 'number' ? { unwritten_rounds: c.unwritten_rounds } : {}) }] as const] : []) : []);
+      ? [[c.autoid, { ...(typeof c.device_rounds === 'number' ? { device_rounds: c.device_rounds } : {}), ...(typeof c.audit_rounds === 'number' ? { audit_rounds: c.audit_rounds } : {}), ...(typeof c.unwritten_rounds === 'number' ? { unwritten_rounds: c.unwritten_rounds } : {}) }] as const] : []) : []);
     const closed = closeFailed(assembly.cases, notes, rounds, authored, deviceTexts, conflictGround, recompositions, syntaxRejected, left, defects);
     const facts: Record<string, MissingFact> = {};
     const unrun = closed.cases.filter((c) => c.status !== 'accepted').map((c) => c.autoid);

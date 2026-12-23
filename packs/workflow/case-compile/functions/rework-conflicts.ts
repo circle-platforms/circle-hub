@@ -41,6 +41,8 @@ async function knowledgeBatch(origin: string, bearer: string, run: string, retry
 }
 /** A specification that the recomposition run of a compile is bound to: its bytes by the digest that is its reference, and what the run calls the file. */
 export interface BoundSpecification { text: string; document?: string }
+/** Why the quotes of a specification were not checked, for the people who read the report. */
+export const SPECIFICATION_UNREAD = '尚未取得可用于逐字检查的规格书，缺少来源读取结果；本次不判断该模型主张真假';
 /** The specifications among these references that the recomposition run is bound to, as the Hub keeps them. One it does not have is left out, and so is one whose bytes are not those of its reference. */
 export async function citedSpecifications(origin: string, bearer: string, cited: ReadonlySet<string>, recomposeRun: string | undefined, retry?: RetryControl): Promise<Map<string, BoundSpecification>> {
   const wanted = [...cited].filter(quotesSpecification), found = new Map<string, BoundSpecification>();

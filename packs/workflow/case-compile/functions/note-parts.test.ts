@@ -48,13 +48,15 @@ test('a manual entry about a command this case has nothing to do with is no conf
 });
 
 test('a line of a bound specification is kept as its file has it, and one on a command this case has nothing to do with is no conflict of the case', async () => {
-  const spec = `src:${'d'.repeat(64)}`, text = '# 合成规格\n\n> demo 协议的地址打开时，设备只计数、\n> 不打开窗口。\n\nshow gadget 列出全部窗口。\n\n旧版不支持 demo 协议的计数。\n';
+  const spec = `src:${'d'.repeat(64)}`, text = '# 合成规格\n\n> demo 协议的地址打开时，设备只计数、\n> 不打开窗口。\n\nshow gadget 列出全部窗口。\n\n旧版不支持 demo 协议的计数。\n\n| demo 协议 |' + ' '.repeat(4_100) + '| 只计数 |\n';
   const settle = (quote: string, about: string[] | null = null) => settleNoteParts({ ...said, author_conflict: { author: LINES.all[1], manual: quote, reference: `sources/evidence (spec.md), cited as ${spec}` } },
     { ...base, packet: { ...packet, commands: [{ id: 'M1', kind: 'reference', command: '', path: '/commands/widget/open', text: '' }] }, statements: async () => new Map([[spec, text]]), commandsOf: async (reference, passage) => (reference === spec && passage.includes('gadget') ? ['/commands/show/gadget'] : about) });
   assert.deepEqual(await settle('demo 协议的地址打开时，设备只计数、不打开窗口。'), { given: { ...said, author_conflict: { author: LINES.all[1], manual: 'demo 协议的地址打开时，设备只计数、\n> 不打开窗口。', reference: spec } }, left: [] });
   assert.match((await settle('demo 协议的地址打开时，设备只计数且不打开窗口。')).left[0]!, /manual is not in the words of what the reference names/, 'its words in another order, or others, are no quote');
   assert.match((await settle('show gadget 列出全部窗口。')).left[0]!, /the quoted text is about show gadget; the plan that ran does not send it/);
-  assert.match((await settle('旧版不支持 demo 协议的计数。')).left[0]!, /the line says that something is not supported; .*only the refusal of the device confirms it/);
+  assert.match((await settle('旧版不支持 demo 协议的计数。')).left[0]!, /the quoted line says that something is not supported, and a specification also says so of the product before its change/);
+  const long = await settle('| demo 协议 | | 只计数 |');
+  assert.deepEqual([long.given, long.left.length], [said, 1], 'a passage that a note cannot hold is left out, and the conclusion stays'); assert.match(long.left[0]!, /author_conflict\.manual has \d+ characters \(limit: 4000\)/);
 });
 
 test('a claim against the device takes the answer by its lines; what does not hold is left out and the conclusion stays', async () => {

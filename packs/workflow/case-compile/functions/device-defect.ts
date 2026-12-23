@@ -31,7 +31,10 @@ const telling = (word: string): boolean => (/[^\d.]/.test(word) ? word.length > 
 const LINE_END = /\r\n|\n|\r/, NEXT_ENTRY = /#{3,}|executes command: |sends command in /, ANSWER_CHARS = 4_000;
 
 interface FailedRead { text: string; command: string; on: string; described: string | null; lines: string[]; passage: string }
-/** The checks of a run that did not find their text, each with what it was given to read, as the log prints it. One that was given the answer to another command says nothing of the device. */
+/**
+ * The checks of a run that did not find their text, each with what it was given to read, as the log prints it. One that was given the answer to another command says nothing of the device. Behind the text of a
+ * check that counts the log has the number it asks for ("up 3 times"), which no answer holds.
+ */
 export function failedReads(log: string): FailedRead[] {
   const lines = log.split(LINE_END), ends = [...log.matchAll(new RegExp(LINE_END, 'g'))].map((hit) => [hit.index, hit.index + hit[0].length] as const), endOf = (line: number): number => ends[line]?.[0] ?? log.length;
   return failedChecksOfLog(log).checks.flatMap((check): FailedRead[] => {
@@ -41,7 +44,7 @@ export function failedReads(log: string): FailedRead[] {
     while (end < lines.length && !NEXT_ENTRY.test(lines[end]!)) end++;
     while (shown + 1 < end && endOf(shown + 1) - from <= ANSWER_CHARS) shown++;
     const answer = lines.slice(at, end).map(lineSaid).filter((line) => line.trim() !== '' && line.trim() !== check.command!.trim() && !promptAlone(line));
-    return [{ text: searched(check.expected), command: check.command, on: check.on, described: check.described, lines: answer, passage: log.slice(from, endOf(shown)).trimEnd() }];
+    return [{ text: searched(check.expected).replace(/ \d+ times$/, ''), command: check.command, on: check.on, described: check.described, lines: answer, passage: log.slice(from, endOf(shown)).trimEnd() }];
   });
 }
 
