@@ -1223,6 +1223,36 @@ test('a long reply keeps its beginning and its end and says what is between them
   assert.equal(md.split('\n').filter((line) => line.startsWith('  · ') && line.includes('widget off') && line.endsWith('no output')).length, 1);
 });
 
+test('how often a text stands in a reply is counted in the whole of it, for the excerpt is shortened in its middle, in a plan of steps and in one of blocks', () => {
+  const rows = (count: number, name: string) => Array.from({ length: count }, (_, n) => `198.51.100.${n} -> 80(${name})  idle  ${n + 20}(s)`), list = 'show gadget links';
+  const steps = [call('dut0', 'exec', [list]), call('dut0', 'exec', [`${list} 9`])], sessions = { 'dut0.txt': session('dut0', [list, ...rows(99, 'w1'), ...rows(1, 'w2')], [`${list} 9`, ...rows(9, 'w1')]) };
+  const checks = [{ text: '(w1)', op: 'found_times', count: 100 }, { text: 'w1)  idle', op: 'found' }, { text: '(s)', op: 'number_before', min: 1, max: 9 }], blocks = asBlocks(steps).blocks.map((block, n) => ({ ...block, assertions: n ? [] : checks.map(({ text, ...check }, at) => ({ id: `a${at}`, output: block.id, literal: text, ...check })) }));
+  for (const data of [{ steps, expects: checks.map((check) => ({ ...check, after: 1 })) }, { blocks }]) {
+    const { deviceEvidence } = ranRound(1, data, sessions), [count, number] = deviceEvidence.counted!;
+    assert.deepEqual(count, { expect: 1, times: 99 }); assert.deepEqual([number, deviceEvidence.counted!.length], [{ expect: 3, times: 100, numbers: ['20', '118'], different: 99 }, 2]);
+    assert.ok(times(deviceEvidence.stepExcerpts[0]!.excerpt!, '(w1)') < 99, 'the excerpt has fewer');
+  }
+  assert.equal(ranRound(1, { steps, expects: [{ text: '(w1)', after: 1 }] }, sessions).deviceEvidence.counted, undefined, 'a plan without such a check has nothing to count');
+  // What a script printed is read without its echo and the line that closes it, and the terminal shows only the end of a long one.
+  const script = { steps: [call('bench', 'launch', ['host1', 'w1.py', '9'])], scripts: [{ name: 'w1.py', purpose: '请求端', program: 'print(1)\n' }], expects: [{ text: 'w1', op: 'found_times', count: 5, after: 1 }] };
+  const printed = (...lines: string[]) => ranRound(1, script, { 'host1.txt': session('host1', [`${PY} run 1-77ab12cd 30 w1.py 9`, ...lines, '[w1.py exit 0, call 1-77ab12cd]']) }).deviceEvidence.counted;
+  assert.deepEqual([printed('w1 up', 'w1 up'), printed('[the last 5000 characters]', 'w1 up')], [[{ expect: 1, times: 2 }], undefined]);
+  // Two prompts within what was taken for one reply, a line that reads like one, or a gap: where the reply ends, or all that it has, is not known.
+  for (const within of [`dut0# ${list} 9 \r9\r`, 'E..j#..', '(700 characters before this line are left out)']) assert.equal(ranRound(1, { steps, expects: [{ ...checks[0], after: 1 }] }, { 'dut0.txt': `dut0# ${list}\n(w1)\n${within}\n(w1)\n(w1)\ndut0# ` }).deviceEvidence.counted, undefined, within);
+});
+
+test('the part that came back of a session without its beginning is the end of the answer to the step before the first one that is there; it is laid to no step where that is not certain', () => {
+  const list = 'show gadget links', steps = [list, list, `${list} 5`, 'show clock'].map((line) => call('dut0', 'exec', [line])), expects = [1, 2, 3].map((after) => ({ text: '(w1)', op: 'found_times', count: 7, after }));
+  const counted = (part: readonly string[], notice = '(4000 characters before this line are left out)\n\n') => ranRound(1, { steps, expects }, { 'dut0.txt': notice + part.join('\n') }).deviceEvidence.counted;
+  const part = ['a (w1)', 'b (w1)', 'dut0# exit', 'bye', 'dut0# show clock', '10:00', 'dut0# '];
+  assert.deepEqual(counted(part), [{ expect: 3, times: 2, cut: true }], 'and of the steps before it nothing is known');
+  // The gateway alone keeps the end of a session and says nothing of it.
+  assert.deepEqual(counted(['', ...Array.from({ length: 750 }, () => 'a (w1)  filler'), ...part.slice(2)], ''), [{ expect: 3, times: 750, cut: true }]);
+  assert.equal(counted(['nothing of it', ...part.slice(2)]), undefined, 'the end of an answer without the text may be that of another command');
+  for (const [what, lines] of [['its command stands in the part without a prompt', ['a (w1)', `${list} 5`, 'b (w1)', ...part.slice(2)]], ['its command was drawn over', ['a (w1)', `dut0# ${list} 5\r5`, 'b (w1)', ...part.slice(2)]], ['of a line that scrolled too little is seen to tell whose it is', ['a (w1)', 'dut0# \r<ks 5', 'b (w1)', ...part.slice(2)]],
+    ['a prompt with nothing behind it: the next command was sent ahead', ['a (w1)', 'dut0# ', 'b (w1)', ...part.slice(4)]], ['a line of the output reads like a prompt', ['a (w1)', 'E..j#..', 'b (w1)', ...part.slice(2)]], ['another gap behind it', [...part.slice(0, 4), '(500 characters before this line are left out)', ...part.slice(4)]], ['no step is there', part.slice(0, 4)]] as const) assert.equal(counted(lines), undefined, what);
+});
+
 test('two plans are compared by what they send and what they expect of it, whatever their steps are called, where they stand and in which form they are written', () => {
   const ids = buildCaseIdSet(CASE_ID), snapshot = (data: Record<string, unknown>) => parsePriorPlanSnapshot({ item: CASE_ID, slots: { plan: [{ data: { steps: [], blocks: [], expects: [], ...data } }] } }, ids);
   const steps = [call('dut0', 'exec', ['widget on']), call('dut0', 'exec', ['widget pool "p1"']), call('host1', 'shell', ['probe 192.0.2.1'], { timeout: 20 }), call('time', 'sleep', ['5']), call('dut0', 'exec', ['show widget pool'])];

@@ -5,6 +5,7 @@ import { failureLine, LEADING_PROMPT, LOG_STAMP, MAX_ROUNDS, type RowAudit } fro
 import { isAcceptance, type Acceptance } from './generated/vocabulary.ts';
 import { quotesSpecification } from './generated/skills/failure-attribution/attribution/index.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
+import { foundIn, leavesOpen, stepAnswer, type Found, type StepAnswer } from './found-count.ts';
 import { expandText, expandValue } from './length-literals.ts';
 import { ANSI_ESCAPE, collapseAnsiCrLine, decodeHorizontalScrollRedraw, lastCrSegment, promptAlone } from './terminal-line.ts';
 import { PLAN_IR_SCHEMA_VERSION } from './plan-ir.ts';
@@ -33,7 +34,7 @@ export interface PlanText { name: string; purpose?: string; text: string; at: nu
 export interface PlanStepSummary { index: number; object: string; method: string; host?: string; args: string[]; keywords?: Record<string, unknown>; description?: string; cleanup?: boolean; commandText: string; sends?: FileSent; summary: string }
 /** logged: the description of the block, by which the runner's log names its step. The summary has only the name of the block. */
 export interface PlanBlockSummary { id: string; kind: string; object?: string; method?: string; host?: string; target?: string; logged?: string; commandText?: string; sends?: FileSent; summary: string; isCleanup?: boolean }
-export interface PlanExpectSummary { index: number; text: string; after?: number; output?: string; op?: string; min?: number; max?: number; basis?: string; quoteText?: string; summary: string }
+export interface PlanExpectSummary { index: number; text: string; after?: number; output?: string; op?: string; count?: number; min?: number; max?: number; basis?: string; quoteText?: string; summary: string }
 export interface PriorPlanSnapshot { item: string; planRun?: string; handling: string; text: string; isBlocks: boolean; replacementsCount: number; steps: PlanStepSummary[]; blocks: PlanBlockSummary[]; expects: PlanExpectSummary[]; texts?: PlanText[] }
 export interface PlanDiffSummary { fromRound: number; toRound: number; handlingChanged?: { from: string; to: string }; replacementsChanged?: { from: number; to: number }; added: string[]; removed: string[]; modified: string[]; unchanged: boolean; lines: string[] }
 export interface SyntaxRejectionItem { session?: string; command: string; token?: string; prompt?: string; runner_own?: true; unlogged?: true }
@@ -73,8 +74,9 @@ export interface PriorAttributionItem {
 }
 /** label and call name the step to a reader: its place in the plan, and the method it goes through with the host of a script. began: its second in the log. silent: nothing stands between the command and the next prompt. */
 export interface StepDeviceExcerpt {
+  // rows, of a step that is found: the lines of its reply among those of the session, from the first to the one behind the last.
   stepIndex?: number; label?: string; began?: number; call?: string; stepSummary: string; commandText: string; source: 'syntax_rejected' | 'execution_refused' | 'pass_review' | 'log_step' | 'plan_step';
-  found: boolean; ambiguous?: boolean; sessionName?: string; sessionChars?: number; missingNotice?: string; excerpt?: string; silent?: true;
+  found: boolean; ambiguous?: boolean; sessionName?: string; sessionChars?: number; missingNotice?: string; excerpt?: string; silent?: true; rows?: [number, number];
 }
 export interface DeviceReturnEvidence {
   round: number; verificationRun: string; job: string; verdict: string; runnerVerdict?: string; passReview: RowAudit | null;
@@ -84,6 +86,8 @@ export interface DeviceReturnEvidence {
   notExecuted?: { reason: string; next_action: string };
   /** What the runner measured for the criteria bound to its calls, from its own records beside the sessions. */
   criteria?: string[];
+  /** For the checks of the plan that count or want a number, by their index in it: what they look for as it stands in the answer to their step, where the session has that. */
+  counted?: Array<Found & { expect: number }>;
 }
 export interface HubAnswerNotices { acceptanceParsed: boolean; acceptance: Acceptance | null; refusals: GateRefusalItem[]; acceptedNotices: GateRefusalItem[] }
 export interface PriorRoundRecord {
@@ -245,6 +249,7 @@ function blockCommandText(block: Record<string, unknown>, scripts: readonly Plan
 function dataAsSent(raw: unknown, sourceLabel: string, written: Record<string, unknown>): Record<string, unknown> {
   try { return resolvePlanDataObject(expandValue(raw).value, sourceLabel).data; } catch { return written; }
 }
+const textAsSent = (text: string): string => { try { return expandText(text).text; } catch { return text; } };
 const asText = (value: unknown): string => (typeof value === 'string' ? value : JSON.stringify(value));
 
 /** The test host a call runs a script on: what the runner takes first, by its place or by its name. Null for a call that runs none. */
@@ -442,6 +447,7 @@ export function parsePriorPlanSnapshot(
       ...(after !== undefined ? { after } : {}),
       ...(output ? { output } : {}),
       ...(op ? { op } : {}),
+      ...(typeof exp.count === 'number' ? { count: exp.count } : {}),
       ...range,
       ...(basis ? { basis } : {}),
       ...(quoteText ? { quoteText } : {}),
@@ -678,13 +684,13 @@ function findCommandCandidatesInSession(rawLines: readonly string[], command: st
 }
 
 /** What a command was answered: its echo and the lines up to the next prompt, which is drawn over where the next command scrolled sideways. Where no prompt is shown from the command on, nothing says where its reply ends, and eighteen lines are taken. */
-function extractExcerptAt(rawLines: readonly string[], matchIndex: number, withEcho = true): { excerpt: string; silent: boolean } {
+function extractExcerptAt(rawLines: readonly string[], matchIndex: number, withEcho = true): { excerpt: string; silent: boolean; rows: [number, number] } {
   const isPrompt = (at: number): boolean => LEADING_PROMPT.test(cleanLineForMatch(rawLines[at]!)) || scrolledTail(rawLines[at]!) !== null;
   let next = matchIndex + 1;
   while (next < rawLines.length && !isPrompt(next)) next++;
   const prompts = next < rawLines.length || isPrompt(matchIndex), end = prompts ? next : Math.min(rawLines.length, matchIndex + 18);
   const reply = rawLines.slice(matchIndex + 1, end).map(sanitizeTerminalExcerptLine).join('\n').trimEnd().replace(/^\n+/, ''), open = prompts && end === rawLines.length;
-  return { excerpt: [withEcho ? clipMiddle(sanitizeTerminalExcerptLine(rawLines[matchIndex]!), ECHO_CHARS) : '', clipText(reply, EXCERPT_CHARS), open ? '... (the stored text ends here; no prompt follows in it)' : ''].filter(Boolean).join('\n'), silent: prompts && !open && !reply.trim() };
+  return { excerpt: [withEcho ? clipMiddle(sanitizeTerminalExcerptLine(rawLines[matchIndex]!), ECHO_CHARS) : '', clipText(reply, EXCERPT_CHARS), open ? '... (the stored text ends here; no prompt follows in it)' : ''].filter(Boolean).join('\n'), silent: prompts && !open && !reply.trim(), rows: [matchIndex + 1, end] };
 }
 
 export function findCommandInSession(sessionText: string, command: string, options?: { occurrence?: number; minLine?: number; competingCommands?: readonly string[] }): { found: boolean; ambiguous?: boolean; lineIndex?: number; excerpt?: string } {
@@ -695,6 +701,44 @@ export function findCommandInSession(sessionText: string, command: string, optio
   if (occ >= cands.length) return { found: false };
   const chosen = cands[occ]!;
   return chosen.kind === 'ambiguous' || chosen.kind === 'hidden' ? { found: false, ambiguous: true, lineIndex: chosen.lineIndex } : { found: true, lineIndex: chosen.lineIndex, excerpt: extractExcerptAt(rawLines, chosen.lineIndex).excerpt };
+}
+
+/** The line that stands in a returned text for the part before it that was left out. */
+const LEFT_OUT = /^\(\d+ characters before this line are left out\)/;
+const promptOf = (line = ''): string => LEADING_PROMPT.exec(line.replace(ANSI_ESCAPE, '').split('\r').find(Boolean) ?? '')?.[1] ?? '';
+/** The name in a prompt, without what stands behind it: the role and the mode of a device, the directory of a host. */
+const promptName = (prompt: string): string => prompt.split(/[:(#>]/, 1)[0]!;
+/**
+ * What a check of a step reads of a session: from behind the prompt of its echo to the prompt that ends the reply, word for word. names: those in the prompts at which commands were typed, for an output
+ * may have a line that reads like a prompt. Null where no such prompt ends the reply, or where one or a gap stands within: how far the reply goes is not known then.
+ */
+function answerAt(rawLines: readonly string[], [from, to]: readonly [number, number], command: string, names: ReadonlySet<string>, cut?: true): StepAnswer | null {
+  const last = promptOf(rawLines[to]), line = cut ? '' : rawLines[from - 1]!, own = promptOf(line);
+  if (!last || names.size && !names.has(promptName(last)) || rawLines.slice(from, to).some((one) => showsPrompt(one) || LEFT_OUT.test(one))) return null;
+  return stepAnswer(own && line.includes(own) ? line.slice(line.indexOf(own) + own.length) : line, ['', ...rawLines.slice(from, to), last].join('\n'), command, cut);
+}
+/** The same for a step that runs a script: what the script printed, without the line by which the executor closes it. Null where the terminal shows only the end of it. */
+function printedBy(rawLines: readonly string[], [from, to]: readonly [number, number]): StepAnswer | null {
+  const lines = rawLines.slice(from, to), end = lines.findLastIndex((line) => /^\[.+, call \d+-[0-9a-f]{8}\]\s*$/.test(line));
+  return end < 0 || /^\[the last \d+ characters\]/.test(lines[0]!) ? null : { echo: '', reply: lines.slice(0, end).join('\n') };
+}
+/**
+ * What the checks that count, or that want a number, have before them in the answers of one session, whose steps stand here in their order. A session without its beginning has first the end of the answer
+ * to the step before the first one that is there: that is certain where this step does not show in what came back. A host echoes a command sent ahead without a prompt, and draws over a long one.
+ */
+function countedIn(rawLines: readonly string[], steps: ReadonlyArray<{ step: StepDeviceExcerpt; script: boolean; checks: readonly PlanExpectSummary[] }>): NonNullable<DeviceReturnEvidence['counted']> {
+  const next = steps.findIndex(({ step }) => step.found), last = next - 1, prompt = rawLines.findIndex(showsPrompt);
+  const before = last < 0 ? [] : rawLines.slice(0, steps[next]!.step.rows![0] - 1).map((line) => ({ drawn: scrolledTail(line) !== null, text: normWs(line.replace(ANSI_ESCAPE, '').replace(CTRL_CHARS, ' ')) }));
+  const head = last < 0 ? '' : normWs(steps[last]!.step.commandText).split('/')[0]!.slice(0, 12).trim();
+  // Of the first case of a workbook the login to a host stands before its own part, and the gap may be between the two.
+  const certain = last >= 0 && prompt >= 0 && prompt <= before.length && steps[last]!.step.missingNotice === MISSING_STEP_TRUNCATION_MSG && head.length > 2 && !before.some(({ drawn, text }, at) => drawn || text.includes(head) || promptAlone(text) || at > 0 && LEFT_OUT.test(text));
+  const names = new Set(steps.flatMap(({ step }) => (step.found ? [promptName(promptOf(rawLines[step.rows![0] - 1]))] : [])).filter(Boolean));
+  return steps.flatMap(({ step, script, checks }, n) => {
+    if (!checks.length) return [];
+    // Of a script a part tells nothing: the terminal has the end of a long output alone.
+    const answer = step.found ? script ? printedBy(rawLines, step.rows!) : answerAt(rawLines, step.rows!, step.commandText, names) : certain && n === last && !script ? answerAt(rawLines, [LEFT_OUT.test(rawLines[0]!) ? 1 : 0, prompt], step.commandText, names, true) : null;
+    return answer === null ? [] : checks.flatMap((check) => { const had = foundIn(answer, { ...check, text: textAsSent(check.text || check.quoteText || '') }); return had ? [{ expect: check.index, ...had }] : []; });
+  });
 }
 
 const STRUCTURED_LOG_MARKER = /(?:^#{4,}\s+|^step\s+\d+\s+(?:dispatched|failed|timed out)\b|executes command:|end case:|\bdispatched\s+)/i;
@@ -1073,7 +1117,7 @@ export function extractCaseDeviceEvidence(params: {
 
     for (const [sName, sTargets] of targetsBySession.entries()) {
       const rawLines = sessionRawLines.get(sName)!, session = params.sessionTexts.get(sName)!, isTruncatedLen = sessionCut(session.text), place = { sessionName: sName, sessionChars: session.text.length };
-      const found = (t: LocateTarget, lineIndex: number): void => { const { excerpt, silent } = extractExcerptAt(rawLines, lineIndex, !t.file); settle(t, { found: true, ...place, excerpt, ...(silent ? { silent } : {}) }); };
+      const found = (t: LocateTarget, lineIndex: number): void => { const { excerpt, silent, rows } = extractExcerptAt(rawLines, lineIndex, !t.file); settle(t, { found: true, ...place, excerpt, ...(silent ? { silent } : {}), rows }); };
       // Where the gateway hides paths, the commands that differ in one only read alike: they are told apart by their order, as the repeats of one command are.
       const hides = session.text.includes(HIDDEN_PATH), form = (t: LocateTarget): string => (hides ? hidePaths(normWs(t.commandText)) : normWs(t.commandText));
       const cmdPlanCounts = new Map<string, number>();
@@ -1107,6 +1151,11 @@ export function extractCaseDeviceEvidence(params: {
       }
     }
   }
+  // How often a text stands in an answer is counted here, where the whole of it is at hand: an excerpt is shortened in its middle.
+  const counting = plan?.expects.filter(leavesOpen) ?? [], counted = !counting.length ? [] : [...sessionRawLines].flatMap(([name, rawLines]) => countedIn(rawLines, locateTargets.flatMap((t) => {
+    const step = t.label ? resolvedExcerpts[t.slotIdx] : undefined;
+    return step?.sessionName === name ? [{ step, script: t.host !== undefined, checks: counting.filter((check) => (t.stepIndex === undefined ? check.output === t.label!.split(' ')[2] : check.after === t.stepIndex)) }] : [];
+  })));
   // A file that came over whole answers FILE_OK, which says nothing of the case. What else its host said of it is given, without the packed text.
   for (const t of locateTargets) {
     const sent = t.file ? resolvedExcerpts[t.slotIdx] : null;
@@ -1192,7 +1241,7 @@ export function extractCaseDeviceEvidence(params: {
     job: typeof matchedJob.job === 'string' ? matchedJob.job : '', verdict, ...(runnerVerdict ? { runnerVerdict } : {}), passReview,
     syntaxRejected, executionRefused, stepExcerpts, anomalyLines, inlineTail, logExcerpt,
     logFile: params.logPath ?? (typeof matchedRow.log === 'string' ? matchedRow.log : null),
-    sessionFiles, sessionLengths, withheldNotes, errorSignatures, ...(notExecuted ? { notExecuted } : {}), ...(measured.length ? { criteria: measured } : {}),
+    sessionFiles, sessionLengths, withheldNotes, errorSignatures, ...(notExecuted ? { notExecuted } : {}), ...(measured.length ? { criteria: measured } : {}), ...(counted.length ? { counted } : {}),
   };
 }
 

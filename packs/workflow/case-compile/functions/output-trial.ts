@@ -2,7 +2,7 @@
 // Plans were accepted and lost a round on the device over a text in a form, or with a value, that the command never prints, while the outputs that show it lay in the work folder.
 // What is found is told as facts beside the accepted plan and refuses nothing: other cases have other names, addresses and numbers, and a new case may be the first to print something.
 import { join } from 'node:path';
-import { assertionTarget, timesInCommand } from './block-runtime.ts';
+import { assertionTarget, timesFound, timesInCommand } from './block-runtime.ts';
 import { escapedLiteral } from './blocks.ts';
 import { cellSelectionPolicy } from './cell-method.ts';
 import { cellRows, pickedRows, type CellSelection } from './cell-selection.ts';
@@ -10,7 +10,7 @@ import type { BriefKnowledge } from './authoring-brief.ts';
 import { compileRuns, type CaseRun } from './device-runs.ts';
 import { commandTokens } from './generated/skills/command-tools/command-check/grammar.ts';
 import { hostFileTexts } from './generated/skills/command-tools/plan-lowering/host-file.ts';
-import { ANY_NUMBER, beside, numberCheck, numberSaidEnglish, type NumberCheck } from './number-check.ts';
+import { numberCheck, numbersBeside, numberSaidEnglish, type NumberCheck } from './number-check.ts';
 import { deviceCommandLines } from './plan-commands.ts';
 import type { RuntimeProfile } from './profile.ts';
 import type { RuntimeContract } from './runtime-contract.ts';
@@ -325,7 +325,7 @@ function tryCount({ text, escaped, place, line: command }: Asked['texts'][number
   /** The text as a run would have written it, once for each name it gave in the place of one: a run with two of a kind has the text once for each of them. */
   const inRun = (run: PastRun): string[] => pieces.reduce<string[]>((done, { kind, text: part }) => { const there = kind === 'name' || kind === 'address' ? own.inRun(run, part) : []; return done.flatMap((one) => (there.length ? there : [part]).map((other) => one + other)).slice(0, 8); }, ['']);
   const found = earlier.whole.filter((output) => isOf(command!, place, output, own)).flatMap((output) => inRun(output.run).flatMap((one) => {
-    const search = new RegExp(escaped ? escapedLiteral(one) : quoted(one), 'g'), lines = output.lines.filter((line) => (line + ' ').search(search) >= 0), times = lines.reduce((sum, line) => sum + (line + ' ').match(search)!.length, 0);
+    const pattern = escaped ? escapedLiteral(one) : quoted(one), lines = output.lines.filter((line) => timesFound(line + ' ', pattern) > 0), times = lines.reduce((sum, line) => sum + timesFound(line + ' ', pattern), 0);
     return times ? [{ output, times, line: lines[0]! }] : [];
   }));
   const mine = found.filter(({ output }) => output.run.case === ownCase), rows = mine.length ? mine : found, by = new Map<number, Set<Output>>();
@@ -341,8 +341,8 @@ function tryNumber(text: string, { op, min, max }: NumberCheck, earlier: Outputs
   const fits = (value: string): boolean => Number(value) >= min && Number(value) <= max;
   /** The lines with the text as each run wrote it, and the numbers beside it. */
   const all = earlier.all.flatMap((output) => {
-    const words = `(?:${own.asIn(output.run, text).map(escapedLiteral).join('|')})`, alone = new RegExp(words), numbers = new RegExp(beside(op, words, ANY_NUMBER), 'g');
-    return output.lines.filter((line) => alone.test(line + ' ')).map((line) => ({ output, line, values: [...line.matchAll(numbers)].map((hit) => hit[1]!) }));
+    const words = `(?:${own.asIn(output.run, text).map(escapedLiteral).join('|')})`, alone = new RegExp(words);
+    return output.lines.filter((line) => alone.test(line + ' ')).map((line) => ({ output, line, values: numbersBeside(op, words, line) }));
   });
   if (all.some(({ values }) => values.some(fits))) return null;
   const lines = all.filter(({ output }) => !output.cut), there = lines.filter(({ values }) => values.length > 0), found = new Map<Output, Set<string>>(), by = new Map<string, number>();

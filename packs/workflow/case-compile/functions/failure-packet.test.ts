@@ -174,7 +174,14 @@ test('a check of a count is told from a text that is missing, and names the call
   const log = ['####### step2: list', '192.0.2.1 - sends command in config: show gadget', '#### Fail Num 1: fail to find up\\(g\\) 3 times in : ', 'up(g)'].join('\n');
   const sent = { steps: [{ description: 'list', command: 'dut0.exec: show gadget' }], expects: [{ text: 'up(g)', after: 1, count: 3 }] };
   const packet = buildFailurePacket({ ...input(), log: { file: 'returns-1/job/cases/900001/log.txt', text: log }, sent });
-  assert.deepEqual(packet.failed_checks.map((one) => [one.check, one.command]), [['expected_count_differs', 'dut0.exec: show gadget']]);
+  assert.deepEqual(packet.failed_checks.map((one) => [one.check, one.command, one.found]), [['expected_count_differs', 'dut0.exec: show gadget', { times: 1 }]]);
+  assert.match(renderFailurePacket(packet), /\nF1 {2}expected_count_differs: up\(g\) 3 times; the output has it 1 time {2}\(line 3 of E1\)\n/);
+  // From the closing list alone nothing is counted, unless a session has the answer to that call.
+  const closing = ['################# The failed check point num:   1   ####', '#### Fail Num 1: fail to find up\\(g\\) 3 times'].join('\n'), check = { text: 'up(g)', op: 'found_times', count: 3 };
+  const line = (counted: FailurePacketInput['counted']): string => rendered({ log: { file: LOG_FILE, text: closing }, sent: { ...sent, steps: [{ ...sent.steps[0]!, number: '[1]' }] }, counted }).split('\n').find((text) => text.startsWith('F1'))!;
+  assert.deepEqual([line(undefined), line([{ number: '[2]', check, found: { times: 5 } }]), line([{ number: '[1]', check: { ...check, count: 4 }, found: { times: 5 } }])], Array(3).fill('F1  expected_count_differs: up(g) 3 times  (line 2 of E1)'));
+  assert.equal(line([{ number: '[1]', check, found: { times: 2 } }]), 'F1  expected_count_differs: up(g) 3 times; the output has it 2 times  (line 2 of E1)');
+  assert.equal(line([{ number: '[1]', check, found: { times: 2, cut: true } }]), 'F1  expected_count_differs: up(g) 3 times; the end of the output, all that the session file has of it, has it 2 times  (line 2 of E1)');
 });
 
 test('a failed check names the call whose output the plan says it reads, by the description of its step or by its text, and none where neither settles it', () => {

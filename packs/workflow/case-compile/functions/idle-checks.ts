@@ -1,6 +1,6 @@
 // Checks of a plan that pass whether or not what the author expects holds. Eleven of 115 delivered cases of one compile passed on such a check.
 import { configures, ownText, type SentCommand } from './generated/skills/case-fidelity/fidelity-audit/index.ts';
-import { searchPattern } from './block-runtime.ts';
+import { searchPattern, timesFound } from './block-runtime.ts';
 import { escapedLiteral } from './blocks.ts';
 import { isNumberOp } from './number-check.ts';
 import type { PlanExpect, PlanStep } from './slots.ts';
@@ -73,7 +73,7 @@ const failedLookup = (command: string): string => `; <<>> DiG 9.18 <<>> ${comman
 ;; SERVER:
 ;; MSG SIZE  rcvd: 44`;
 const passes = (expect: PlanExpect, output: string): boolean => {
-  const { text, count } = expect, found = output.match(new RegExp(searchPattern({ ...expect, text: unescaped(text) ?? text }), 'g'))?.length ?? 0;
+  const { text, count } = expect, found = timesFound(output, searchPattern({ ...expect, text: unescaped(text) ?? text }));
   return count === undefined ? found > 0 : found === count;
 };
 

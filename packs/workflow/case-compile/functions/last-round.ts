@@ -4,6 +4,7 @@
 import NOTES from '../tables/plan-ir-notes.json' with { type: 'json' };
 import { searchPattern } from './block-runtime.ts';
 import { failedChecksOfLog, withoutPacked } from './failure-packet.ts';
+import { foundIn, foundSaid, printedUnder, type Found } from './found-count.ts';
 import { HOST_WIDTH_LINE } from './generated/skills/command-tools/plan-lowering/host-file.ts';
 import { quotesSpecification } from './generated/skills/failure-attribution/attribution/index.ts';
 import { collapseText } from './length-literals.ts';
@@ -51,23 +52,34 @@ function numbered(log: string, steps: readonly RunStep[]): Map<number, { step: R
 /** The runner writes a run of blanks in a text as the pattern it searches for, and escapes the signs of a pattern. */
 const words = (text: string): string => oneLine(text.replaceAll('[ \\t]+', ' ').replace(/\\([^\w\s])/g, '$1'));
 const textOf = (check: PlanExpectSummary): string => check.text || check.quoteText || '';
-/** What the log names a check by: its text, or the pattern of the number that it wants beside the text. */
-const loggedAs = (check: PlanExpectSummary): string => words(numberCheck(check) ? searchPattern({ text: textOf(check), operator: check.op, min: check.min, max: check.max }) : textOf(check));
-/** What a check looks for: its text, cut short where that is asked for, or the number beside it. */
-const looksFor = (check: PlanExpectSummary, chars = Infinity): string => { const text = JSON.stringify(clip(textOf(check), chars)), number = numberCheck(check); return number ? numberSaidEnglish(number, text) : text; };
+/** What the log names a check by: its text, with the count where it asks for one, or the pattern of the number that it wants beside the text. */
+const loggedAs = (check: PlanExpectSummary): string => words(numberCheck(check) ? searchPattern({ text: textOf(check), operator: check.op, min: check.min, max: check.max }) : textOf(check)) + (check.count === undefined ? '' : ` ${check.count} times`);
+/** What a check looks for: its text, cut short where that is asked for, and how often, or the number beside it. */
+const looksFor = (check: PlanExpectSummary, chars = Infinity): string => { const text = JSON.stringify(clip(textOf(check), chars)), number = numberCheck(check); return number ? numberSaidEnglish(number, text) : check.count === undefined ? text : `${text} ${check.count} time${check.count === 1 ? '' : 's'}`; };
 const saysOf = (check: PlanExpectSummary): string => `${check.op === 'not_found' ? 'absence of ' : ''}${looksFor(check)}`;
 
-interface Failure { text: string; present: boolean; step: RunStep | null; check: PlanExpectSummary | null; command: string | null; late?: string }
+/** n and lines: the number of the check in the log, and the lines that name it there. */
+export interface Failure { n: number; lines: readonly number[]; text: string; present: boolean; step: RunStep | null; check: PlanExpectSummary | null; command: string | null; late?: string }
 /** The checks that failed, each at the step it follows. The runner names no command with a check, and one text can be checked at several steps: the number of the last step before it tells which. */
 function failuresOf(log: string | null, steps: readonly RunStep[], numbers = numbered(log ?? '', steps)): Failure[] {
   const taken = new Set<PlanExpectSummary>();
   return failedChecksOfLog(log ?? '').checks.map((row) => {
     const present = row.check === 'unexpected_text_found', text = words(row.expected);
-    const says = (one: PlanExpectSummary): boolean => !taken.has(one) && (one.op === 'not_found') === present && [text, text.replace(/ \d+ times$/, '')].includes(loggedAs(one));
+    const says = (one: PlanExpectSummary): boolean => !taken.has(one) && (one.op === 'not_found') === present && loggedAs(one) === text;
     const own = row.step === null ? undefined : numbers.get(row.step)?.step, step = own && (own.cell !== null || own.checks.some(says)) ? own : steps.find((one) => one.checks.some(says)) ?? null, check = step?.checks.find(says) ?? null;
     if (check) taken.add(check);
-    return { text, present, step, check, command: row.command, ...(row.late === undefined ? {} : { late: row.late }) };
+    return { n: row.n, lines: row.lines, text, present, step, check, command: row.command, ...(row.late === undefined ? {} : { late: row.late }) };
   });
+}
+
+/**
+ * What the output had where a check that counts, or that wants a number, failed: in the text that the log prints under the check, which is all that it was given, else in the answer to its step in the
+ * session. In words that stand behind what the check looks for, and empty where it is not known.
+ */
+export function hadInstead({ lines, step, check, late }: Failure, log: string | null, evidence: Pick<DeviceReturnEvidence, 'counted'> | null | undefined): string {
+  if (check === null || late !== undefined) return '';
+  const printed = printedUnder(log ?? '', lines[0]!, step?.line), found: Found | null | undefined = printed ? foundIn(printed, { ...check, text: textOf(check) }) : evidence?.counted?.find((one) => one.expect === check.index);
+  return found ? foundSaid(found) : '';
 }
 
 const PASSED_LINE = /#{2,}\s*Success Num\s*(\d+)\s*:/g;
@@ -123,9 +135,10 @@ export function lastRoundLines({ record, log, sessions = {} }: LastRun): string[
     if (evidence.notExecuted) out.push(`It was not carried out: ${oneLine(evidence.notExecuted.reason)}`);
     const steps = plan ? stepsOf(plan) : [], numbers = numbered(log ?? '', steps), failures = failuresOf(log, steps, numbers), failed = new Set(failures.flatMap((one) => one.check ?? []));
     const cells = steps.filter((step) => step.cell !== null), unread = failures.filter((one) => one.check === null && cells.length > 0).flatMap((one) => (one.step ? [one.step] : cells));
-    if (failures.length) out.push('Checks that failed:', ...failures.map(({ text, step, check, command, late }) => {
+    if (failures.length) out.push('Checks that failed:', ...failures.map((one) => {
+      const { text, step, check, command, late } = one, had = hadInstead(one, log, evidence);
       const what = check ? `step ${step!.own ?? step!.name}, ${saysOf(check)}` : cells.length ? `step ${step?.name ?? cells.map((one) => one.name).join(' or ')}: the executor did not get exactly one cell` : `${JSON.stringify(text)}${command ? `, after ${clipMiddle(command, 120)}` : ''}`;
-      return `- ${what}${late === undefined ? '' : `. The text it was given is the reply to an earlier command of this host (${clip(oneLine(late), 100)}): that command did not end within its timeout, and this check says nothing of the device`}`;
+      return `- ${what}${had && `: ${had}`}${late === undefined ? '' : `. The text it was given is the reply to an earlier command of this host (${clip(oneLine(late), 100)}): that command did not end within its timeout, and this check says nothing of the device`}`;
     }));
     // The runner says of it only that a cell was not taken, in its own words: two writers read 90,000 characters of this pack each to learn what they mean.
     if (unread.length) out.push(...[...new Set(unread)].map((step) => `  ${step.name} asked for ${step.cell}`), `  How a cell is taken: ${CELL_RULES.map((field) => NOTES.notes[field]).join('. ')}.`);
@@ -155,7 +168,7 @@ export function lastRoundLines({ record, log, sessions = {} }: LastRun): string[
           silent.set(excerpt.missingNotice, [...(silent.get(excerpt.missingNotice) ?? []), step.own]);
           if (excerpt.missingNotice === MISSING_STEP_TRUNCATION_MSG && excerpt.sessionName) cut.set(excerpt.sessionName, step.own);
         }
-        for (const check of step.checks) rows.push(`    check ${saysOf(check)}${check.op === 'found_times' ? ', counted' : ''}: ${failed.has(check) ? 'FAILED' : told ? 'held' : 'not known'}`);
+        for (const check of step.checks) rows.push(`    check ${saysOf(check)}: ${failed.has(check) ? 'FAILED' : told ? 'held' : 'not known'}`);
         const size = rows.join('\n').length;
         if (size > room) { out.push(rows[0]!, `    (${size - rows[0]!.length} characters of output stand in the session files)`); room -= rows[0]!.length; continue; }
         out.push(...rows); room -= size;
@@ -180,10 +193,11 @@ function missedBy(record: PriorRoundRecord, log: string | null): string {
   if (!log) { const lost = [...new Set(record.errorSignatures.flatMap((sign) => { const hit = /^runner_fail:.*fail to find\s*:?\s*(.*?)(?:\s+in:?)?$/.exec(sign); return hit ? [words(hit[1]!)] : []; }))]; return lost.length ? `; not found: ${lost.map((text) => { const check = record.plan?.expects.find((one) => loggedAs(one) === text); return check ? looksFor(check, 80) : JSON.stringify(clip(text, 80)); }).join(', ')}` : ''; }
   const by = new Map<string, string[]>();
   const steps = record.plan ? stepsOf(record.plan) : [], cells = steps.filter((step) => step.cell !== null);
-  for (const { text, present, step, check, late } of failuresOf(log, steps)) {
+  for (const one of failuresOf(log, steps)) {
+    const { text, present, step, check, late } = one, had = hadInstead(one, log, record.deviceEvidence);
     if (check === null && cells.length) { by.set('not exactly one cell at', (step ? [step] : cells).map((one) => one.name)); continue; }
     const at = step?.line ? ` after \`${clipMiddle(commandText(step.line), 100)}\`` : '', what = late !== undefined ? `given the reply to an earlier command${at}` : `${present ? 'not absent' : 'not found'}${at}`;
-    by.set(what, [...(by.get(what) ?? []), check ? looksFor(check, 80) : JSON.stringify(clip(text, 80))]);
+    by.set(what, [...(by.get(what) ?? []), check ? `${looksFor(check, 80)}${had && ` (${had})`}` : JSON.stringify(clip(text, 80))]);
   }
   return [...by].map(([what, texts]) => `; ${what}: ${[...new Set(texts)].join(', ')}`).join('');
 }

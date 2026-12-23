@@ -22,12 +22,14 @@ const ECHOED_ROLES=['device_cli','host_shell','device_readonly_shell'];
 type Searched=Pick<PlanExpect,'text'|'op'|'operator'|'min'|'max'>;
 /** What the executor searches for where it searches with a pattern: the text of a check with its signs escaped, and beside it the number that the check asks for. */
 export function searchPattern(expect:Searched):string{const text=escapedLiteral(expect.text),number=numberCheck(expect);return number?numberPattern(number,text):text;}
+/** How often a pattern stands in a text as the executor counts it, with re.findall over the whole output: one behind the other, none over another. */
+export const timesFound=(text:string,pattern:string):number=>text.match(new RegExp(pattern,'g'))?.length??0;
 /** How often the command of a step holds what a check looks for: the output of the step begins with the echo of the command, and the check finds it there too. 0 for a call whose output has no echo. */
 export function timesInCommand(contract:RuntimeContract,profile:RuntimeProfile,step:PlanStep,expect:Searched):number{
  const entry=runtimeMethod(contract,step.object,step.method),call=profile.allowed.find(row=>row.object===step.object&&row.method===step.method);
  if(!entry||!call||commandEchoIsolated(contract,step.object,step.method))return 0;
- const pattern=new RegExp(searchPattern(expect),'g');
- return bindArguments(entry,step,'').values.reduce((sum,value)=>sum+(ECHOED_ROLES.includes(call.parameters[value.name])?String(value.value).match(pattern)?.length??0:0),0);
+ const pattern=searchPattern(expect);
+ return bindArguments(entry,step,'').values.reduce((sum,value)=>sum+(ECHOED_ROLES.includes(call.parameters[value.name])?timesFound(String(value.value),pattern):0),0);
 }
 export interface AssertionTarget {call:AllowedCall;entry:RuntimeEntry;matching:string}
 export function declaredLiteralMatching(contract:RuntimeContract,call:Pick<AllowedCall,'object'|'method'>):string{

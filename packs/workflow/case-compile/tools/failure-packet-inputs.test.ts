@@ -19,13 +19,14 @@ const EXPECTS = [{ text: 'STATUS 200', after: 2, quote: QUOTE }];
 const LOG = ['####### step2: 开启', '192.0.2.1 - sends command in config: widget on "w1"', '####### step3: 请求一次', `host1 executes command: ${PY} run 1-9c12ab34 20 client.py 192.0.2.1 80`, '#### Fail Num 1: fail to find STATUS 200 in : ', 'STATUS 500'].map((line) => `2026-12-23 12:00:00 ${line}`).join('\n');
 
 /** A work folder with the plan that ran and the returns of its round, and beside it the plans of other cases of the round. `row` is what the returns say of the case besides its log. */
-async function packetOf(plan: unknown, options: { others?: Record<string, { plan: unknown; log: string }>; priorRounds?: PriorRoundRecord[]; log?: string; row?: Record<string, unknown> } = {}): Promise<{ rendered: string; plan: string; sameCheck: string[] }> {
+async function packetOf(plan: unknown, options: { others?: Record<string, { plan: unknown; log: string }>; priorRounds?: PriorRoundRecord[]; log?: string; session?: string; row?: Record<string, unknown> } = {}): Promise<{ rendered: string; plan: string; sameCheck: string[] }> {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), 'cc-packet-')));
   const put = async (file: string, text: string) => { await mkdir(dirname(join(cwd, file)), { recursive: true }); await writeFile(join(cwd, file), text); };
   try {
     const cases = [{ item: ITEM, k: '00', plan, log: options.log ?? LOG }, ...Object.entries(options.others ?? {}).map(([item, given], at) => ({ item, k: `0${at + 1}`, ...given }))];
     for (const one of cases) { await put(`cases/${one.k}/ready/${one.k}.json`, JSON.stringify(one.plan, null, 1)); await put(`round/returns-1/j/${one.k}/log.txt`, one.log); }
-    await put('round/returns-1/index.json', JSON.stringify({ schema: 'device-returns@1', jobs: [{ job: 'j', plan_run: null, rows: cases.map((one) => ({ item: one.item, verdict: 'fail', log: `j/${one.k}/log.txt`, sessions: {}, syntax_rejected: [], execution_refused: [], ...(one.item === ITEM ? options.row : {}) })) }] }));
+    if (options.session !== undefined) await put('round/returns-1/j/00/dut0.txt', options.session);
+    await put('round/returns-1/index.json', JSON.stringify({ schema: 'device-returns@1', jobs: [{ job: 'j', plan_run: null, rows: cases.map((one) => ({ item: one.item, verdict: 'fail', log: `j/${one.k}/log.txt`, sessions: options.session !== undefined && one.item === ITEM ? { 'dut0.txt': 'j/00/dut0.txt' } : {}, syntax_rejected: [], execution_refused: [], ...(one.item === ITEM ? options.row : {}) })) }] }));
     const made = await makeFailurePacket({ cwd, returnsHint: 'round/returns-1', outPath: 'round/analysis/00.json', caseIds: new Set([ITEM]), round: 1, pack: 'case-compile@test', knowledge: null, ...(options.priorRounds ? { priorRounds: options.priorRounds } : {}) });
     assert.ok(!('skipped' in made), JSON.stringify(made).slice(0, 400));
     const at = made.rendered.indexOf('### The plan that ran'), end = made.rendered.indexOf('\n### ', at + 1);
@@ -47,7 +48,20 @@ test('the plan that ran is given with its calls, the text of what its scripts do
 test('a failed check of the number beside a text is told in words, for the log prints the pattern of it', async () => {
   const check = { op: 'number_before' as const, text: '(s)', min: 45, max: 60 }, pattern = searchPattern(check);
   const { rendered } = await packetOf(planOf({ steps: STEPS, scripts: SCRIPTS, expects: [{ ...check, after: 2, quote: QUOTE }] }), { log: LOG.replace('STATUS 200', pattern).replace('STATUS 500', 'age 62(s)') });
-  assert.match(rendered, /^F1 .*expected_text_missing: a number from 45 to 60 directly before "\(s\)" .*\n.*reads the output of.*bench\.launch on host1/m);
+  assert.match(rendered, /^F1 .*expected_text_missing: a number from 45 to 60 directly before "\(s\)"; the output has 62 there .*\n.*reads the output of.*bench\.launch on host1/m);
+});
+
+test('of a check that counts the material says how often the text stood in the output, also where only the session of the device has the whole of it', async () => {
+  const rows = (count: number, name: string) => Array.from({ length: count }, (_, n) => `198.51.100.${n} -> 80(${name})  idle  ${n}(s)`), show = 'show widget links', named = '(w1)', count = 100;
+  const steps = [call('dut0', 'exec', ['widget on "w1"'], {}, '开启'), call('dut0', 'exec', [show], {}, '查看')], check = { op: 'found_times' as const, count };
+  const blocks = steps.map(({ description, ...rest }, at) => ({ id: `b${at + 1}`, kind: at ? 'OBSERVE_ASSERT' : 'CONFIG', description, call: rest, author_step_refs: ['a1'], ...(at ? { assertions: [{ id: 'many', output: 'b2', ...check, literal: named, expectation: QUOTE.reference, criterion: 'c1', quote: QUOTE }] } : {}) }));
+  const log = ['(90000 characters before this line are left out)', '', '2026-12-23 12:00:09 ################# The failed check point num:   1   ####', '2026-12-23 12:00:09 #### Fail Num 1: fail to find \\(w1\\) 100 times'].join('\n');
+  const session = ['', 'dut0# widget on "w1"', `dut0# ${show}`, 'Client  Widget', ...rows(99, 'w1'), ...rows(1, 'w2'), 'dut0# exit', 'dut0# '].join('\r\n');
+  for (const data of [{ steps, expects: [{ ...check, text: named, after: 2, quote: QUOTE }] }, { blocks }]) {
+    const { rendered } = await packetOf(planOf(data), { log, session });
+    assert.match(rendered, /^F1 {2}expected_count_differs: \(w1\) 100 times; the output has it 99 times {2}\(line 4 of E1\)\n {4}reads the output of \[(?:block )?2\]: dut0\.exec: show widget links$/m);
+    assert.match((await packetOf(planOf(data), { log })).rendered, /^F1 {2}expected_count_differs: \(w1\) 100 times {2}\(line 4 of E1\)$/m);
+  }
 });
 
 test('every call of the plan that ran has the second at which it began by the log, in a plan of steps and in one of blocks', async () => {
