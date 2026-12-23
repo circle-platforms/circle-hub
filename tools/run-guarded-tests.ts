@@ -113,7 +113,7 @@ export const GUARDED_MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'tests/story/step-12-flow-reopen-lease.test.ts': 132,
   'tests/story/step-12-flow-republish-delivered.test.ts': 614,
   'tests/story/step-12-flow-republish.test.ts': 109,
-  'tests/story/step-12-flow-resume.test.ts': 72,
+  'tests/story/step-12-flow-resume.test.ts': 220,
   'tests/story/step-12-flow-revision.test.ts': 90,
   'tests/story/step-12-flow-rework.test.ts': 282,
   'tests/story/step-12-flow-roots.test.ts': 279,

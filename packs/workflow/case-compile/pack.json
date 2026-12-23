@@ -799,8 +799,8 @@
     },
     {
       "path": "functions/round-position.ts",
-      "sha256": "db71a1147c2fd32b524e5e5e8b0cb6c207203180832fb2cc7f1758228e7db19d",
-      "size": 38078
+      "sha256": "887ee73d545dd913a4d780e1e66db045a7710f735972e8ac98084cdb4d58a15b",
+      "size": 38365
     },
     {
       "path": "functions/runner-version.ts",
@@ -1359,8 +1359,8 @@
     },
     {
       "path": "tools/delivery.md",
-      "sha256": "ca3c3591f424ba52d1d767125db0b32f91f59322179d4d9ffc78a19fb40a9390",
-      "size": 16328
+      "sha256": "963791facaa34b25f469b54d55a346a276f9434bbf79286813a3b29fa9aa283a",
+      "size": 16385
     },
     {
       "path": "tools/device-read.cli.json",
@@ -1509,8 +1509,8 @@
     },
     {
       "path": "tools/submit-plans.ts",
-      "sha256": "5f076406ee11a0b95b640978ae34732627b0fc6dccec646ff6e1136f4d2039f2",
-      "size": 15333
+      "sha256": "edc12a7e4f37ebec2fbb33a156e0eb1afb586f1a0724d25d6f228b039b9d7ce7",
+      "size": 16029
     },
     {
       "path": "tools/task-brief.cli.json",
@@ -1534,13 +1534,13 @@
     },
     {
       "path": "workflows/compile-flow.commands.json",
-      "sha256": "aef30fbe0cfde864b8a53e82bafdc9bd9cae367b06bdde852d1631460333bc93",
-      "size": 9324
+      "sha256": "9ca3833327e61c0bfbbb24816d9b19657fade501814c1ab5446cc56b25af6382",
+      "size": 9353
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "39a0f8586d41e984ef04ccf4d1f3baecc5ca0f6972e054d34cfca4506d4c7bba",
-      "size": 71519
+      "sha256": "d6e13018c6dae69dbcb9d2e2587df8319d86e79a7d5d2f25354194239d59c915",
+      "size": 73096
     }
   ]
 }

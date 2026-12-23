@@ -271,28 +271,29 @@ test('segmented open-merge crash before and after start_merge_run resumes idempo
   assert.deepEqual([resumed.filter((c) => toolOf(c) === 'open-merge.ts').length, word(resumed.find((c) => toolOf(c) === 'open-merge.ts')!, '--out'), mid.merges.size, readJson('compile-checkpoint.json').idempotency['run_01planplanplanplanplan01:open_merge:merge-1']], [1, 'merge-1', 1, 'run_01mergemergemergemerge01']);
 });
 
-test('decision 219: a dispatch the Hub did not send stops the flow with the reasons it gave, whatever their wording, and nothing is sent again until the flow is started again', async () => {
+test('what the Hub did not send is handed in again by the flow itself, whatever the wording of its reasons, and three times at most before the flow stops with them', async () => {
   // Two wordings of one reason, as the Hub itself writes both: the flow does the same for each (it once chose by a list of words whether to resubmit at once).
   for (const fact of ['合成：测试环境的预订已经过期', '合成：测试环境的预订已经到期']) {
-    const w = await makeWorld({ unsent: (n) => (n === 1 ? fact : undefined) }), stopped = await w.run(startArgs());
-    assert.equal(stopped.status, 'stopped');
-    assert.ok(String(stopped.reason).startsWith('暂时不可用：这次测试执行没有发到设备（' + fact + '）。'), String(stopped.reason));
-    assert.equal(w.resubmits.length, 0, 'nothing is resubmitted by itself');
-    assert.equal((await w.run(startArgs())).status, 'done');
-    assert.equal(w.resubmits.length, 1, 'the start again after the stop sent the plans once');
+    const w = await makeWorld({ unsent: (n) => (n === 1 ? fact : undefined) });
+    assert.deepEqual([(await w.run(startArgs())).status, w.resubmits.length], ['done', 1], 'the second submission reached the devices, and nobody started the flow again');
   }
-  // A reason that reads like "send it again" stops the same way: the member decides by starting the flow again.
-  const queued = await makeWorld({ unsent: (n) => (n === 1 ? { fact: '合成：作业尚未派发', next_action: '原样重交' } : undefined) }), stopQueued = await queued.run(startArgs());
-  assertMatchesWorkflowCommands(queued.commands);
-  assert.deepEqual([stopQueued.status, queued.resubmits.length, 'resubmitted_merges' in readJson('compile-checkpoint.json')], ['stopped', 0, false]);
+  const refused = await makeWorld({ unsent: () => ({ fact: '合成：作业尚未派发', next_action: '原样重交' }) }), stopped = await refused.run(startArgs());
+  assertMatchesWorkflowCommands(refused.commands);
+  const own = refused.commands.filter((c) => toolOf(c) === 'submit-plans.ts');
+  assert.deepEqual([stopped.status, own.map((c) => word(c, '--after-sec')), 'resubmitted_merges' in readJson('compile-checkpoint.json')], ['stopped', ['180', '180', '180'], false]);
+  assert.ok(String(stopped.reason).includes('合成：作业尚未派发'), String(stopped.reason));
+  // The checkpoint is written before the plans go out: a launch that ends in the pause has used that try up, and the next one does not hand them in twice for one directory.
+  assert.deepEqual(Object.values(readJson('compile-checkpoint.json').unsent_tries), [{ dir: 'returns-4', n: 3 }]);
 });
 
 // The Hub keeps the refusal of a dispatch it did not send: reading the returns again says it again until the plans are submitted again, and a submission made after the cause was handled is sent to the
 // devices. `handled` is what the administrator or the member does between two launches. A stop ends its launch, so a launch that finds the stop recorded is a start again.
 const BASELINE_MISSING = { fact: '本次测试环境尚未登记所需基线', next_action: '联系管理员登记本次环境所需基线，完成后重新核对本次环境' };
 const MERGE_RUN = 'run_01mergemergemergemerge01';
-const STOP_FIRST = '暂时不可用：这次测试执行没有发到设备（本次测试环境尚未登记所需基线）。按这些原因处理（联系管理员登记本次环境所需基线，完成后重新核对本次环境），处理好后再启动 compile-flow（参数不变），它从状态接着做；这次不算一轮测试执行，也不返工。';
+const STOP_FIRST = '暂时不可用：这次测试执行没有发到设备（本次测试环境尚未登记所需基线）。每隔 3 分钟原样重新提交一次，共 3 次，仍未发到设备；按这些原因处理（联系管理员登记本次环境所需基线，完成后重新核对本次环境），处理好后再启动 compile-flow（参数不变），它从状态接着做；这次不算一轮测试执行，也不返工。';
 const STOP_AFTER_RESUBMIT = '暂时不可用：这次测试执行没有发到设备（本次测试环境尚未登记所需基线）。重新启动后已原样重新提交 1 次仍未发到设备；按这些原因处理（联系管理员登记本次环境所需基线，完成后重新核对本次环境），处理好后再启动 compile-flow（参数不变），它从状态接着做；这次不算一轮测试执行，也不返工。';
+/** The reason of a stop without the number of the job it names, which is the last submission's own. */
+const wordsOfStop = (reason: unknown): string => String(reason).replace(/，作业编号 \w+/, '');
 function refusingHub(refusal = BASELINE_MISSING) {
   const hub = { handled: false, sent: 0 };
   const options: Options = { unsent: () => (hub.sent > 0 ? undefined : refusal), submitPlans: () => { if (hub.handled) hub.sent++; return undefined; } };
@@ -304,8 +305,8 @@ test('a launch that finds the flow stopped at a dispatch the Hub did not send re
   const { hub, options } = refusingHub(), world = await makeWorld(options);
   const stopped = await world.run(startArgs());
   assert.equal(stopped.status, 'stopped'); assert.match(String(stopped.reason), CATEGORY_RE);
-  assert.equal(stopped.reason, STOP_FIRST);
-  assert.deepEqual([ranTool(world.commands, 'submit-plans.ts'), readJson('compile-checkpoint.json').relaunch_resubmits], [0, {}], 'the stop sends nothing and records no resubmission');
+  assert.equal(wordsOfStop(stopped.reason), STOP_FIRST);
+  assert.deepEqual([ranTool(world.commands, 'submit-plans.ts'), readJson('compile-checkpoint.json').relaunch_resubmits], [3, {}], 'what the flow handed in by itself is no resubmission of a start again');
 
   // The administrator registers the baseline, the member starts the flow again with the same arguments, and the Hub sends what it is given from now on.
   hub.handled = true;
@@ -314,11 +315,11 @@ test('a launch that finds the flow stopped at a dispatch the Hub did not send re
   assert.deepEqual([done.status, done.delivery], ['done', 'delivery-1']);
   const second = world.commands.slice(mark), resubmit = second.find((c) => toolOf(c) === 'submit-plans.ts')!;
   assert.deepEqual(shape(second).slice(0, 6), ['pipeline.ts position', 'pipeline.ts inputs', 'pipeline.ts checkpoint', 'submit-plans.ts', 'pipeline.ts position', 'download-returns.ts'], 'the launch asks the Hub first (decision 236); the checkpoint is saved before the plans go out, and they go out before the refusal is read again');
-  assert.deepEqual([ranTool(second, 'submit-plans.ts'), ranTool(second, 'open-merge.ts'), world.resubmits], [1, 0, [{ run: MERGE_RUN, model: 'synthetic-model', plans: 'plans-1' }]], 'the plans go once, as they are, and nothing is merged again');
+  assert.deepEqual([ranTool(second, 'submit-plans.ts'), ranTool(second, 'open-merge.ts'), world.resubmits.slice(3)], [1, 0, [{ run: MERGE_RUN, model: 'synthetic-model', plans: 'plans-1' }]], 'the plans go once, as they are, and nothing is merged again');
   assert.equal(word(resubmit, '--timeout-sec'), '480');
   assert.equal(world.labels[mark + second.indexOf(resubmit)], '重新启动后原样重新提交计划 ' + MERGE_RUN);
   assert.ok(world.logs.includes('上次停在没有发到设备的测试执行上，这次重新启动：已原样重新提交 1 次（' + MERGE_RUN + '），再读回传'), world.logs.join('\n'));
-  assert.equal(readJson('compile-checkpoint.json').relaunch_resubmits[MERGE_RUN], 'returns-2');
+  assert.equal(readJson('compile-checkpoint.json').relaunch_resubmits[MERGE_RUN], 'returns-5');
 });
 
 test('what was resubmitted after a start again is still not sent: the stop says so, and each launch resubmits once and never twice for one returns directory', async () => {
@@ -328,19 +329,24 @@ test('what was resubmitted after a start again is still not sent: the stop says 
     const mark = world.commands.length, result = await world.run(startArgs()), ran = world.commands.slice(mark), saved = readJson('compile-checkpoint.json');
     launches.push({ status: result.status, reason: result.reason, submitted: ranTool(ran, 'submit-plans.ts'), read: ranTool(ran, 'download-returns.ts'), resubmitted: saved.relaunch_resubmits[MERGE_RUN], stopped: saved.stopped_unsent[MERGE_RUN] });
   }
-  assert.deepEqual(launches.map((l) => [l.status, l.submitted, l.read]), [['stopped', 0, 1], ['stopped', 1, 1], ['stopped', 1, 1]], 'one resubmission for each start again, and the refusal is read once after it');
-  assert.deepEqual(launches.map((l) => [l.resubmitted, l.stopped]), [[undefined, 'returns-2'], ['returns-2', 'returns-3'], ['returns-3', 'returns-4']], 'reading a refusal uses up the returns directory, so each resubmission and each stop is for a directory of its own');
-  assert.deepEqual(launches.map((l) => l.reason), [STOP_FIRST, STOP_AFTER_RESUBMIT, STOP_AFTER_RESUBMIT]);
-  assert.equal(world.resubmits.length, 2);
+  assert.deepEqual(launches.map((l) => [l.status, l.submitted, l.read]), [['stopped', 3, 4], ['stopped', 1, 1], ['stopped', 1, 1]], 'the first launch hands the plans in three times by itself; then one resubmission for each start again, and the refusal is read once after it');
+  assert.deepEqual(launches.map((l) => [l.resubmitted, l.stopped]), [[undefined, 'returns-5'], ['returns-5', 'returns-6'], ['returns-6', 'returns-7']], 'reading a refusal uses up the returns directory, so each resubmission and each stop is for a directory of its own');
+  assert.deepEqual(launches.map((l) => wordsOfStop(l.reason)), [STOP_FIRST, STOP_AFTER_RESUBMIT, STOP_AFTER_RESUBMIT]);
+  assert.equal(new Set(launches.map((l) => /作业编号 (\w+)/.exec(String(l.reason))?.[1])).size, 3, 'each stop names the job of the last submission');
+  assert.equal(world.resubmits.length, 5);
   assert.equal(readJson(join('returns-3', 'index.json')).jobs.length, 3, 'the Hub lists a refused job for each submission of the plans, and the stop tells their one fact once');
 });
 
 test('a resubmission after a start again that failed is not counted: the next launch sends the plans again', async () => {
   const { hub, options } = refusingHub(), refused = { code: SYSEXITS.EX_DATAERR, output: '参数无效：Hub 这次没有接受自动化用例。请核对后重试。' };
-  let failing = true;
+  // One the flow made by itself is not counted either.
+  const alone = await makeWorld({ unsent: () => BASELINE_MISSING, submitPlans: () => refused });
+  assert.deepEqual([(await alone.run(startArgs())).status, alone.resubmits.length, readJson('compile-checkpoint.json').unsent_tries], ['stopped', 1, {}]);
+
+  let failing = false;
   const world = await makeWorld({ ...options, submitPlans: (call) => (failing ? refused : options.submitPlans!(call)) });
   assert.equal((await world.run(startArgs())).status, 'stopped');
-  hub.handled = true;
+  hub.handled = true; failing = true;
   let mark = world.commands.length;
   const failed = await world.run(startArgs());
   assertMatchesWorkflowCommands(world.commands);
@@ -350,7 +356,7 @@ test('a resubmission after a start again that failed is not counted: the next la
 
   failing = false; mark = world.commands.length;
   const done = await world.run(startArgs());
-  assert.deepEqual([done.status, ranTool(world.commands.slice(mark), 'submit-plans.ts'), world.resubmits.length, readJson('compile-checkpoint.json').relaunch_resubmits[MERGE_RUN]], ['done', 1, 2, 'returns-2']);
+  assert.deepEqual([done.status, ranTool(world.commands.slice(mark), 'submit-plans.ts'), world.resubmits.length, readJson('compile-checkpoint.json').relaunch_resubmits[MERGE_RUN]], ['done', 1, 5, 'returns-5']);
 });
 
 test('a launch that finds the plans of this returns directory already resubmitted by a start again waits for what came of it and does not send them again', async () => {
@@ -364,11 +370,11 @@ test('a launch that finds the plans of this returns directory already resubmitte
   const waited = await world.run(startArgs());
   assert.equal(waited.status, 'stopped'); assert.match(String(waited.reason), /^暂时不可用：测试执行等了 \d+ 分钟还没有结束，设备输出尚未保存。/);
   assert.deepEqual([ranTool(world.commands.slice(mark), 'submit-plans.ts'), ranTool(world.commands.slice(mark), 'download-returns.ts')], [1, 12]);
-  assert.deepEqual([readJson('compile-checkpoint.json').relaunch_resubmits[MERGE_RUN], readJson('compile-checkpoint.json').stopped_unsent[MERGE_RUN]], ['returns-2', 'returns-2'], 'no refusal was read, so the directory is the same one and has been resubmitted');
+  assert.deepEqual([readJson('compile-checkpoint.json').relaunch_resubmits[MERGE_RUN], readJson('compile-checkpoint.json').stopped_unsent[MERGE_RUN]], ['returns-5', 'returns-5'], 'no refusal was read, so the directory is the same one and has been resubmitted');
 
   mark = world.commands.length;
   const done = await world.run(startArgs());
-  assert.deepEqual([done.status, ranTool(world.commands.slice(mark), 'submit-plans.ts'), world.resubmits.length], ['done', 0, 1], 'it only waits on, and sends nothing again');
+  assert.deepEqual([done.status, ranTool(world.commands.slice(mark), 'submit-plans.ts'), world.resubmits.length], ['done', 0, 4], 'it only waits on, and sends nothing again');
 });
 
 test('a failed device poll stops at its recorded outage without sending the command again', async () => {
@@ -454,7 +460,7 @@ test('deterministic read-only device-read.ts runs automatically for cleanup prob
 
   const w2 = await makeWorld({ cleanupProbe: probe, unsent: () => ({ fact: '合成：存在环境残留未清理', next_action: '清环境后重试' }) }), r2 = await w2.run(startArgs());
   assert.equal(r2.status, 'stopped'); assert.match(String(r2.reason), CATEGORY_RE); assert.match(String(r2.reason), /已只读检查设备残留/);
-  assert.deepEqual([w2.deviceReads.length, w2.resubmits.length], [1, 0]);
+  assert.deepEqual([w2.deviceReads.length, w2.resubmits.length], [1, 3]);
 });
 
 // A compile that delivers nothing has no delivery.json: what a tool or a model said of its cases was nowhere in the launch's answer.
@@ -1121,9 +1127,9 @@ test('meta declares exactly the commands and tools the flow and its subagents ru
 
 // A round ran every batch before, and the others went on without one that was refused twice; now it may be the only one in its round.
 test('a round whose only batch is refused again after a start leaves its case out, and what passed in the round before is delivered', async () => {
-  const w = await makeWorld({ cases: 2, batchSize: 1, verdict: (_run, autoid) => (autoid === autoidOf(1) ? 'fail' : 'pass'), unsent: (n) => (n === 3 || n === 4 ? BASELINE_MISSING : undefined) });
+  const w = await makeWorld({ cases: 2, batchSize: 1, verdict: (_run, autoid) => (autoid === autoidOf(1) ? 'fail' : 'pass'), unsent: (n) => (n >= 3 && n <= 7 ? BASELINE_MISSING : undefined) });
   const stopped = await w.run(startArgs());
-  assert.deepEqual([stopped.status, stopped.reason], ['stopped', STOP_FIRST]);
+  assert.deepEqual([stopped.status, wordsOfStop(stopped.reason)], ['stopped', STOP_FIRST]);
   const done = await w.run(startArgs());
   assert.equal(done.status, 'done', String(done.reason ?? ''));
   assert.deepEqual(readJson('pipeline.json').cases.map((c: { stage: string; excluded?: string }) => [c.stage, c.excluded]), [['ready', undefined], ['excluded', '测试执行没有发到设备（本次测试环境尚未登记所需基线）']]);
@@ -1131,7 +1137,7 @@ test('a round whose only batch is refused again after a start leaves its case ou
 
 test('a case that was left out after its workbook could not run again, and is delivered with the one that had passed, is not named among the cases left out', async () => {
   // The second case of the first batch fails in round 1 and passes alone in round 2; the run of that batch as a whole never reaches the devices.
-  const w = await makeWorld({ cases: 3, batchSize: 2, verdict: (run, autoid) => (run === 1 && autoid === autoidOf(1) ? 'fail' : 'pass'), unsent: (n) => (n === 4 || n === 5 ? BASELINE_MISSING : undefined),
+  const w = await makeWorld({ cases: 3, batchSize: 2, verdict: (run, autoid) => (run === 1 && autoid === autoidOf(1) ? 'fail' : 'pass'), unsent: (n) => (n >= 4 && n <= 8 ? BASELINE_MISSING : undefined),
     assemble: ({ words }) => ({ code: 0, out: JSON.stringify({ out: words[words.indexOf('--out') + 1], totals: { cases: 3, accepted: 2, failed: 0, unsettled: 1, unrun: 0 }, files: {}, hints: [], reply: '合成回复', message: '合成交付', cases: ['unsettled', 'accepted', 'accepted'].map((status, n) => ({ autoid: autoidOf(n), status })) }) }) });
   assert.equal((await w.run(startArgs())).status, 'stopped');
   const done = await w.run(startArgs());
