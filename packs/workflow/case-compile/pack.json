@@ -1329,8 +1329,8 @@
     },
     {
       "path": "tools/check-plan.ts",
-      "sha256": "6c047657c3b58fcd4786b977cf3bfad7e20ed9d7f47a38132b2b1e3f115bdcc2",
-      "size": 55239
+      "sha256": "e7f426cd60eae7324f88705e4ebaf2ee1f550bfa797136ebbf2d586c381e72c3",
+      "size": 55238
     },
     {
       "path": "tools/contract-lookup.cli.json",
