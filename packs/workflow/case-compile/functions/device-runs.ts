@@ -5,7 +5,8 @@ import { commandPath, policyOf, type BriefKnowledge } from './authoring-brief.ts
 import { SCOPES } from './compile-schedule.ts';
 import { hostShellOf } from './profile.ts';
 import { extractCaseDeviceEvidence, parsePriorPlanSnapshot } from './rework-history.ts';
-import { PLANS_PREFIX, roundDirectories, roundReturns } from './round-position.ts';
+import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
+import { PLANS_PREFIX, RETURNS_PREFIX, roundDirectories, roundReturns } from './round-position.ts';
 import { promptAlone } from './terminal-line.ts';
 import { isRecord } from './text.ts';
 
@@ -20,6 +21,8 @@ export interface RunStep {
   host?: true;
   /** The file of the session the answer was read in, where it is not the log of the run. */
   file?: string;
+  /** A part of the answer is not in `reply`. */
+  cut?: true;
 }
 /** One run of one case. `round` counts the rounds of the compile that reached a device, from 1; `returns` is the directory of its device returns and `plan` the file of the plan that ran. */
 export interface CaseRun { case: string; round: number; verdict: string; returns: string; plan: string; log: string; steps: readonly RunStep[] }
@@ -85,6 +88,25 @@ async function planIn(round: string, item: string, index: string): Promise<{ fil
   return null;
 }
 
+/** The states of the compile in a work folder, its own and those of its later scopes, each with the directories of its rounds, oldest first. */
+async function statesIn(root: string): Promise<Array<{ state: { cases: unknown[] }; rounds: string[] }>> {
+  const files = ['pipeline.json', ...(await names(join(root, SCOPES))).map((name) => join(SCOPES, name, 'pipeline.json'))], out: Awaited<ReturnType<typeof statesIn>> = [];
+  for (const file of files) {
+    const state = await json(join(root, file));
+    if (isRecord(state) && Array.isArray(state.cases) && typeof state.plan_dir === 'string') out.push({ state: { cases: state.cases }, rounds: roundDirectories(state as unknown as Parameters<typeof roundDirectories>[0]) });
+  }
+  return out;
+}
+/** A digest of the device returns in a work folder: as long as it is the same, so is what compileRuns reads there. Null where nothing has come back. */
+export async function returnsDigest(root: string): Promise<string | null> {
+  const found: string[] = [];
+  for (const { rounds } of await statesIn(root)) for (const round of rounds) for (const name of (await names(join(root, round))).filter((one) => one.startsWith(RETURNS_PREFIX)).sort()) {
+    const index = await readFile(join(root, round, name, 'index.json')).catch(() => null);
+    if (index !== null) found.push(join(round, name), sha256(index));
+  }
+  return found.length ? sha256(JSON.stringify(found)) : null;
+}
+
 /**
  * Every run of every case of the compile in the work folder `root` that reached a device with the build of the plan run `run`, newest first. `plan` is empty for the cases that are not in
  * `own` where it was not needed. `others: false` reads the runs of those alone.
@@ -97,13 +119,11 @@ export async function compileRuns(params: { root: string; run: string; knowledge
     if (!places.has(command)) { const path = knowledge === null || policy === null ? null : commandPath(knowledge, command); places.set(command, path !== null && policy!.read_only.some((prefix) => under(path, prefix)) ? path : null); }
     return places.get(command)!;
   };
-  const runs: CaseRun[] = [], states = ['pipeline.json', ...(await names(join(root, SCOPES))).map((name) => join(SCOPES, name, 'pipeline.json'))];
-  for (const file of states) {
-    const state = await json(join(root, file));
-    if (!isRecord(state) || !Array.isArray(state.cases) || typeof state.plan_dir !== 'string') continue;
+  const runs: CaseRun[] = [];
+  for (const { state, rounds } of await statesIn(root)) {
     const planOf = new Map(state.cases.filter(isRecord).map((c) => [String(c.autoid), isRecord(c.plan) ? { item: String(c.plan.item), index: String(c.plan.index) } : null]));
     let n = 0;
-    for (const round of roundDirectories(state as unknown as Parameters<typeof roundDirectories>[0])) {
+    for (const round of rounds) {
       const returned = await roundReturns(join(root, round)).catch(() => []);
       if (returned.length) n++;
       if (await buildOf(join(root, round)) !== build) continue;
@@ -132,8 +152,9 @@ async function stepsOfSessions(run: { index: unknown; row: Record<string, unknow
   const evidence = extractCaseDeviceEvidence({ round: 1, returnsIndex: run.index, caseIds: new Set([String(run.row.item)]), sessionTexts, logText: run.log, priorPlan: snapshot });
   const steps = (evidence?.stepExcerpts ?? []).map((step): RunStep => {
     const call = step.label ? calls.find((one, i) => step.label === ('index' in one ? `Step ${one.index}` : `Block ${i + 1} ${one.id}`)) : undefined, file = step.sessionName === undefined ? undefined : sessionTexts.get(step.sessionName)?.path;
-    // The echo of the command is the first line of an excerpt, and what the program says of it stands in brackets on a line of its own.
-    return { call: step.call ?? '', command: step.commandText, reply: (step.excerpt ?? '').split('\n').slice(1).filter((line) => !/^\.\.\. \(/.test(line)).join('\n'), ...(call && run.onHost(call.object ?? '', call.method ?? '') ? { host: true as const } : {}), ...(file === undefined ? {} : { file }) };
+    // The echo of the command is the first line of an excerpt, and what the program says of it, such as what it left out, stands in brackets on a line of its own.
+    const lines = (step.excerpt ?? '').split('\n').slice(1), kept = lines.filter((line) => !/^\.\.\. \(/.test(line)), cut = kept.length < lines.length || kept.some((line) => /\(\d+ characters left out\)/.test(line));
+    return { call: step.call ?? '', command: step.commandText, reply: kept.join('\n'), ...(call && run.onHost(call.object ?? '', call.method ?? '') ? { host: true as const } : {}), ...(file === undefined ? {} : { file }), ...(cut ? { cut: true as const } : {}) };
   });
   return steps.length ? steps : null;
 }
