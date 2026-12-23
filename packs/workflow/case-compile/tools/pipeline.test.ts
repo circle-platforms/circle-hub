@@ -566,14 +566,14 @@ test('a plan whose audit holds a step changed is rewritten once with the reason 
   assert.deepEqual([back.actions.map((a) => a.label), back.ready, c.attempts.write, c.stopped], [['编写 00'], [], 2, undefined]);
   const task = t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args;
   const note = task[task.indexOf('--note') + 1]!;
-  assert.deepEqual([/An independent audit compared your plan with the author's steps and sent it back/.test(note), note.includes('A second refusal ends the case'), note.includes(rationale)], [true, true, true]);
+  assert.deepEqual([/An independent audit compared the plan of this case with the author's steps and sent it back/.test(note), note.includes(rationale)], [true, true]);
   assert.match(c.review!.at(-1)!, /^场景保真：第 1 版计划被独立审核退回，带着退回原因重写一次.*预期说的转发结果没有断言体现）$/);
   assert.equal(readFileSync(join('cases', '00', 'plan', '00.json'), 'utf8'), '{"plan":"first"}', 'the writer finds its plan as it was');
   await writeFile(join('cases', '00', 'plan', '00.json'), '{"plan":"rewritten"}');
   await mkdir(join('cases', '00', 'audit'), { recursive: true }); await writeFile(join('cases', '00', 'audit', '00.aaaa1111.brief.json'), '{}'); await writeFile(join('cases', '00', 'audit', '00.aaaa1111.verdict.json'), '{}');
   const again = await next(state, '编写 00', gates(t.run));
   assert.deepEqual([again.actions.map((a) => a.label), again.ready, c.attempts.write], [[], [], 2]);
-  assert.match(c.stopped!, /审计判作者步骤 a2 的场景被改了：合成理由/);
+  assert.ok(c.stopped!.startsWith('场景保真审计没有通过：测试步骤 a2 的场景被改了：合成理由：') && c.stopped!.endsWith('预期说的转发结果没有断言体现'), 'the words of the auditor, whole');
   assert.equal(existsSync(join('cases', '00', 'audit', '00.aaaa1111.verdict.json')), true);
   // A plan taken along from an earlier pack has had no writer yet.
   Object.assign(c, { stage: 'writing', attempts: { recompose: 1, write: 0 } }); delete c.stopped; delete c.audit_rewrite; delete c.ran_sha256; delete c.draft_sha256;
@@ -642,7 +642,7 @@ test('what a check, a gate, an audit or the Hub refuses goes to the next model i
   const cases: Array<[string, (tool: string) => ToolRun | undefined, string, string, string]> = [
     ['check-plan.ts', () => ({ code: 1, stdout: refusedPlan, stderr: '' }), 'a synthetic fault of the plan', '第 1 版计划没有写成，带着原因再派一次编写（写好的自动化用例没有通过检查）', refusedPlan],
     ['cmd-verify-plumb.ts', () => gate, 'a synthetic fault of a command', '第 1 版计划没有写成，带着原因再派一次编写（写好的自动化用例没有通过检查）', '命令验证没有通过：参数无效：命令验证未通过（合成）。'],
-    ['fidelity-apply.ts', () => audited, 'a synthetic finding of the audit', '场景保真：第 1 版计划被独立审核退回，带着退回原因重写一次（测试步骤 a2 的场景被改了：合成理由一；测试步骤 a3 没有对应的计划步骤：合成理由二）', '场景保真审计没有通过：合成：审计判步骤 a2 改了场景'],
+    ['fidelity-apply.ts', () => audited, 'a synthetic finding of the audit', '场景保真：第 1 版计划被独立审核退回，带着退回原因重写一次（测试步骤 a2 的场景被改了：合成理由一；测试步骤 a3 没有对应的计划步骤：合成理由二）', '场景保真审计没有通过：测试步骤 a2 的场景被改了：合成理由一；测试步骤 a3 没有对应的计划步骤：合成理由二'],
   ];
   for (const [which, answer, told, note, kept] of cases) {
     await world(1);
@@ -1043,17 +1043,43 @@ test('a plan of which its writer changed neither the file nor a text beside it i
   assert.deepEqual([c.stage, inPlan('01.json')], ['auditing', changed], 'a plan written inside stays as it was written');
 });
 
-test('a plan that an audit sent back is audited again when its writer changed a program alone, and is not when nothing changed', async () => {
+test('a plan that an audit sent back is audited again when its writer changed a program alone, and is not when nothing changed; the writer of its next round finds the same draft', async () => {
   for (const [hold, stage, left] of [[HOLD, 'stopped', 1], ['print(2)\n', 'ready', 0]] as const) {
-    const audits = [false, true], { state, c, g, task } = await givenBack(audits), audit = async () => { await writeFile(join('cases', '01', 'audit', '01.x.verdict.json'), '{}'); await next(state, '审计 01', g); };
+    const audits = [false, true], { state, c, t, g, task, open } = await givenBack(audits), audit = async () => { await writeFile(join('cases', '01', 'audit', '01.x.verdict.json'), '{}'); await next(state, '审计 01', g); };
     await writeFile(join(CASE1, 'wire.py'), 'x = 2\n'); await next(state, '编写 01', g); await audit();
     assert.deepEqual([c.stage, c.audit_rewrite, inPlan('wire.py'), readdirSync(CASE1).length], ['writing', 1, 'x = 2\n', 4], 'given back as it was handed in');
-    assert.match(task(), /An independent audit compared your plan.*with hold\.py, wire\.py, 900001_peer\.py beside it/s);
+    assert.match(task(), /An independent audit compared the plan of this case.*with hold\.py, wire\.py, 900001_peer\.py beside it/s);
     await writeFile(join(CASE1, 'hold.py'), hold); await next(state, '编写 01', g);
     if ((c.stage as string) === 'auditing') await audit();
     assert.deepEqual([c.stage, audits.length], [stage, left], c.stopped);
-    if (stage === 'ready') assert.deepEqual((JSON.parse(readFileSync(join('cases', '01', 'ready', '01.json'), 'utf8')).scripts as Array<{ program: string }>).map((script) => script.program), [hold, 'x = 2\n']);
+    if (stage === 'ready') { assert.deepEqual((JSON.parse(readFileSync(join('cases', '01', 'ready', '01.json'), 'utf8')).scripts as Array<{ program: string }>).map((script) => script.program), [hold, 'x = 2\n']); continue; }
+    await reopen(state, open, undefined, g);
+    assert.deepEqual([c.stage, c.audit_rounds, c.audit_rewrite, inPlan('wire.py'), readdirSync(CASE1).length], ['writing', 1, undefined, 'x = 2\n', 4]);
+    assert.match(task(), /An independent audit compared the plan of this case.*with hold\.py, wire\.py, 900001_peer\.py beside it/s);
+    assert.equal(flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args, '--round-limit'), '2', 'one run on the device and one round the audit ended are behind it');
   }
+});
+
+test('a case the audit sent back is left out of the round, and the people who read along are told that it has another; so are they when that round begins', async () => {
+  const { state, t } = await afterDevice(([a, , c]) => [{ item: a, verdict: 'pass' }, { item: c, verdict: 'pass' }]), [, back] = state.cases as [CaseState, CaseState, CaseState];
+  await rm('returns-1', { recursive: true });
+  const sentBack = () => Object.assign(back, { stage: 'stopped', stopped: '合成', stop_kind: 'audit_refused', audit_refusal: '合成理由', carry: 'synthetic words of the audit' });
+  sentBack();
+  const opened = await reopen(state, OPENED, undefined, gates(t.run)), then = { ...OPENED, plan_run: NEXT_PLAN };
+  assert.match(opened.message, /：2 条就绪的计划已原样结转；没有通过独立审核的 1 条不放进这一轮，下一轮重新编写（01）。就绪 2 条，1 条留到下一轮重新编写$/);
+  assert.deepEqual([flagOf(openCalls(t.calls).at(-1)!, '--exclude'), opened.excluded, (await collect(state, 'plans-1')).copied], [back.autoid, undefined, 2]);
+  await returned(join('reopen-1', 'returns-1'), [state.cases[0]!, state.cases[2]!].map((c) => ({ item: c.autoid, verdict: 'pass' })));
+  const next = await rework(state, then, join('reopen-1', 'returns-1'), undefined, gates(t.run));
+  assert.match(next.message, /^第 2 轮返工：新开脚本编写运行 \S+（rework-2[\\/]open-compile\.json），1 条没有通过独立审核的带着退回原因重新派编写（01），2 条已经通过的这一轮不再执行，留到最后整份验证。待派 1 个子代理/);
+  assert.deepEqual([next.reworked, back.stage, back.audit_rounds], [['01'], 'writing', 1]);
+  assert.match(flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args, '--note')!, /synthetic words of the audit/);
+  sentBack();
+  const alone = await reopen(state, { ...then, plan_run: state.plan_run }, undefined, gates(t.run));
+  assert.match(alone.message, /；没有通过独立审核的 1 条带着退回原因重新派编写（01）。待派 1 个子代理/, 'nothing else runs in this round: the next one begins at once');
+  sentBack();
+  const last = await reopen(state, { ...then, plan_run: state.plan_run }, undefined, gates(t.run));
+  assert.deepEqual([back.stage, back.excluded, back.stopped], ['excluded', '独立审核认为自动化用例没有保留测试用例的原意', '合成']);
+  assert.match(last.message, /1 条不放进/, 'its rounds are used up');
 });
 
 test('a plan that names a file its writer did not write goes to one more writer with the path of it, and what was written is kept', async () => {
