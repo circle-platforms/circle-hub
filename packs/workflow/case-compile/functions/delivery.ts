@@ -332,7 +332,9 @@ export function closeUnrun(cases: CaseOutcome[], facts: Record<string, MissingFa
     const conflict = notes?.cases[outcome.autoid]?.author_conflict;
     if (conflict) {
       const wrong = authorConflictProblems(outcome.autoid, conflict, ground);
-      return wrong.length ? { ...outcome, pending: wrong } : { ...outcome, closing: 'author_conflict', conflict };
+      if (!wrong.length) return { ...outcome, closing: 'author_conflict', conflict };
+      // A case the pipeline left out has nothing more to hand in: a claim that no longer holds takes the closing from it and does not hold the delivery back.
+      if (!unwritten?.has(outcome.autoid)) return { ...outcome, pending: wrong };
     }
     const unexecuted = outcome.not_executed?.at(-1);
     if (unexecuted) return { ...outcome, pending: [`${unexecuted.reason}；${unexecuted.next_action}`] };

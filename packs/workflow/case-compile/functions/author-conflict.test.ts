@@ -74,6 +74,9 @@ test('a case never sent to the bed closes on the claim too, after the Hub’s ow
   const stale = closeUnrun([unrun], {}, { cases: { c3: note({ author_conflict: { ...CONFLICT, manual: '手册没写过这一句' } }) } }, GROUND);
   assert.equal(stale.cases[0].closing, undefined);
   assert.match(stale.cases[0].pending![0], /^用例 c3 拟判测试用例的问题，但手册引文不是所选手册的原话，该冲突声明未通过逐字检查/);
+  // One the pipeline left out has nothing more to hand in, and does not hold the delivery back.
+  const left = closeUnrun([unrun], {}, { cases: { c3: note({ author_conflict: { ...CONFLICT, manual: '手册没写过这一句' } }) } }, GROUND, new Set(['c3'])).cases[0];
+  assert.deepEqual([left.closing, left.pending, left.unwritten], [undefined, undefined, true]);
   const none = closeUnrun([unrun], {}, { cases: { c3: note() } }, GROUND);
   assert.match(none.cases[0].pending![0], /^没有取得可核验的计划结论或具名缺失事实出口$/);
   assert.equal(closeUnrun([unrun], {}).cases[0].pending!.length, 1, 'the callers that pass no notes keep working');
