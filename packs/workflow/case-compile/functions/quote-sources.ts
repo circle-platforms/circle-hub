@@ -3,6 +3,7 @@ import {ENTRY_HEADING,nodeLines,type EntryText} from './generated/skills/command
 import type {LockedTree} from './generated/skills/command-tools/command-check/catalog-selection.ts';
 import {LISTED_LIMIT,PLAN_DATA,refusalEnglish} from './refusal-form.ts';
 import {isRecord,type Outcome} from './text.ts';
+import {branchNotesOf} from './branch-notes.ts';
 import type {QuotePlace} from './subject.ts';
 import type {FragmentRead} from '../../../../contracts/generated/vocabulary.ts';
 
@@ -74,6 +75,7 @@ export function frozenSourceTexts(run:Record<string,unknown>):Map<string,string>
    if(node.declaration!==undefined)texts.set(node.reference+'/@assertion',JSON.stringify(node.declaration));
   }
   for(const atom of Array.isArray(fields.source_atoms)?fields.source_atoms:[])if(isRecord(atom)&&typeof atom.reference==='string'&&typeof atom.text==='string')texts.set(atom.reference,atom.text);
+  for(const note of branchNotesOf(fields))texts.set(note.reference,note.text);
  }
  return texts;
 }

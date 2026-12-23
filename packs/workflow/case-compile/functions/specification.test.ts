@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { BriefKnowledge } from './authoring-brief.ts';
-import { commandPassages, specificationLines, specificationsOf } from './specification.ts';
+import { commandPassages, headingLines, specificationLines, specificationsOf } from './specification.ts';
 
 /** A locked tree with these commands, each given by its words. */
 function treeOf(...commands: string[]): BriefKnowledge {
@@ -38,6 +38,18 @@ test('the specifications are named with their files and the places of the comman
     '- widget on: recompose-run/sources/evidence lines 1-3', '- widget name: recompose-run/sources/evidence line 7, line 9, line 11, line 13 and 2 more']);
   assert.deepEqual(specificationLines(both, ['/commands/widget/off'], KNOWLEDGE).length, 3, 'a command the specifications do not name has no place');
   assert.deepEqual(specificationLines([], ['/commands/widget/on'], KNOWLEDGE), []);
+});
+
+test('the headings of a specification stand behind its file with the lines they start at: as many levels as there is room for in all of them together, with a word on it where one is left out, and none where a text has no headings', () => {
+  const text = ['# 概述', '说明。', '## **行为** ##', '```sh', '# not a heading', '```', '### 细节', '#hashtag', '# 界面'].join('\n'), many = Array.from({ length: 60 }, (_, n) => `# 第 ${n} 章\n## 一个相当长的小节标题，它说的是第 ${n} 章里的内容`).join('\n');
+  assert.deepEqual(headingLines([text, null], 100), ['Its headings, by line: 1 概述; 3 行为; 7 细节; 9 界面', null]);
+  assert.match(headingLines([many], 1_000)[0]!, /^Its headings of level 1, by line: 1 第 0 章; 3 第 1 章; .*; 119 第 59 章$/);
+  assert.deepEqual(headingLines(['1.1 概述\n说明。\n1.2 界面', '# 只有题目\n说明。', many.replaceAll('章', '章'.repeat(20))], 1_000), [null, null, null]);
+  // Ten specifications have no more room than one: the task of every writer and every analysis has them.
+  const ten = headingLines(Array.from({ length: 10 }, () => many), 2_000), given = ten.filter((line) => line !== null);
+  assert.ok(given.length > 0 && given.length < 10 && ten[0] === given[0] && given.join('').length <= 2_000, `${given.length} of 10, ${given.join('').length} characters`);
+  const file = { reference: 'src:1', document: null, path: 'recompose-run/sources/evidence', bytes: 10, text };
+  assert.deepEqual(specificationLines([file, { ...file, text: '没有标题。' }], [], KNOWLEDGE), ['## Specifications bound to this compile', '- recompose-run/sources/evidence (10 B), cited as src:1', '  Its headings, by line: 1 概述; 3 行为; 7 细节; 9 界面', '- recompose-run/sources/evidence (10 B), cited as src:1']);
 });
 
 test('they are found from the plan run, by the reference it has of its recomposition run, wherever the states of the compile put that run', async () => {

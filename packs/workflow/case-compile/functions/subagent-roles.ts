@@ -68,6 +68,8 @@ export interface TaskBriefInput {
   caseRef: string;
   caseTitle?: string;
   casePath?: string[];
+  /** What the author wrote for the branches the case is in (branchNoteLines). */
+  branchNotes?: readonly string[];
   executionContext?: ExecutionScope | null;
   briefPath: string;
   frozenRunDir?: string;
@@ -382,7 +384,7 @@ export function renderTaskBrief(input: TaskBriefInput): string {
       ...(input.workDir ? [`- Working directory: ${input.workDir}. The paths below start there.`] : []),
       `- Brief to read: ${briefPath}`,
       `- Verdict file to write: ${outPath}`,
-      ...(note?.trim() ? wrapProseLine('- Note of the user on this case: ', note.trim()) : []),
+      ...(note?.trim() ? wrapProseLine('- Note on this case: ', note.trim()) : []),
       ...(role.maxTurns === undefined ? [] : [`- Model turn cap: ${role.maxTurns} turns; when reached, end with the file written so far.`]),
       '',
       'The check of the form, once the verdict is written:',
@@ -408,6 +410,7 @@ export function renderTaskBrief(input: TaskBriefInput): string {
     `- Dispatch target: ${subagentType} (${role.stageName} / ${role.cliRole})`,
     `- Test case / target: ${caseRef}${input.caseTitle && input.caseTitle !== caseRef ? ' ' + input.caseTitle : ''}`,
     ...(input.casePath ? [`- Mind-map path (root to this case): ${JSON.stringify(input.casePath)}`] : []),
+    ...(input.branchNotes ?? []),
     ...(input.executionContext !== undefined ? [`- Execution scope declared by the author: ${JSON.stringify(input.executionContext)}`] : []),
     `- Round: ${round}`,
     `- Input / brief path: ${briefPath}`,

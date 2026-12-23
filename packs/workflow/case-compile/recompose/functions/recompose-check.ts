@@ -5,6 +5,7 @@ import { authorityOf, reviewedAtom, acceptedPair, object } from './recompose-evi
 import { compileGrammar, commandIdentity, commandTokens, parseCommandState, type CommandDefinition, type CommandGrammar, type CommandGrammarOptions, type CommandLexer } from './generated/skills/command-tools/command-check/grammar.ts';
 import type { AuthorAtom } from './generated/skills/mindmap-format/case-structure/index.ts';
 import SHAPE from '../tables/recompose-record.schema.json' with { type: 'json' };
+import { branchNotesOf } from './branch-notes.ts';
 import { citesContext, claimFault, unnamedSegment, validContext, validParts } from './execution-context.ts';
 import { readCommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
 import { schema } from './schema.ts';
@@ -490,8 +491,10 @@ export function checkRecomposition(input: any): any[] {
             if (!authority.governing.some((d: any) => d.ref === g.ref && d.version === g.version && d.kind === g.kind))
                 bad('candidate_signed', '签发来源不在产品包本版本声明中', `the governing source ${JSON.stringify(g.ref)} is not one that this version of the product pack declares`);
     const govRefs = gov.map((g: any) => g.ref), candidateRefs = candidates.map((c: any) => c.ref);
+    // Resolving a different case's sentence only proves it exists in the same document. The source atoms of this case stand for its author, and so does what he wrote for the branches it is in.
+    const notes = branchNotesOf(fields), authorRefs = new Set([...atoms.map(a => a.reference), ...notes.map(n => n.reference)]);
     for (const used of [...method?.sources ?? [], ...slots.flatMap((v: any) => v.evidence_refs ?? [])])
-        if (!govRefs.includes(used) && !atoms.some(a => a.reference === used) && !(authority?.declarations.some((d: any) => d.role === 'verification_method' && d.ref === used))) {
+        if (!govRefs.includes(used) && !authorRefs.has(used) && !(authority?.declarations.some((d: any) => d.role === 'verification_method' && d.ref === used))) {
             if (candidateRefs.includes(used) || authority)
                 bad('candidate_signed', '候选或未声明来源被当作方法/预期结果的签发依据', `the method or an expected result rests on ${JSON.stringify(used)}, which is a candidate or is not declared`);
         }
@@ -507,9 +510,6 @@ export function checkRecomposition(input: any): any[] {
             for (const f of ['value_ref', 'authority'] as const) if (pb[f]) usedAt.push({ ref: pb[f], at: `/record/test_inputs/actions/${i}/parameter_bindings/${j}/${f}`, place: `parameter_bindings（slot=${pb.slot}）的 ${f}`, field: `parameter_bindings (slot ${JSON.stringify(pb.slot)}) ${f}` });
         });
     });
-    // Resolving a different case's sentence only proves it exists in the
-    // same document. Only source atoms of this case can stand for its author.
-    const authorRefs = new Set(atoms.map(a => a.reference));
     const resolved = new Set((s.evidence ?? []).filter((e: any) =>
         e.resolved === true && e.role !== 'subject' && typeof e.text === 'string'
     ).map((e: any) => e.reference));
@@ -522,9 +522,9 @@ export function checkRecomposition(input: any): any[] {
     for (const ref of new Set(usedAt.map(u => u.ref)))
         if (!readable(ref)) {
             const places = usedAt.filter(u => u.ref === ref);
-            const full = `${places.map(u => u.place).join('、')} 的值“${ref}”不是本轮可读的引用；这里只能写本用例原句的引用（测试用例条目 fields.atoms[].reference，形如 src:<摘要>/…）、锁定知识树 tree:${typeof ctx.root === 'string' ? ctx.root : '<锁定根>'}/… 下的引用，或绑定到本次运行的整份规格书的引用（src:<摘要>）；整份脑图的引用、别的用例的引用和原句文字都不收；把它改成其中一种后重新提交`;
+            const full = `${places.map(u => u.place).join('、')} 的值“${ref}”不是本轮可读的引用；这里只能写本用例原句的引用（测试用例条目 fields.atoms[].reference，形如 src:<摘要>/…）、${notes.length ? '作者为它所在分支写的话的引用（fields.branch_notes[].reference）、' : ''}锁定知识树 tree:${typeof ctx.root === 'string' ? ctx.root : '<锁定根>'}/… 下的引用，或绑定到本次运行的整份规格书的引用（src:<摘要>）；整份脑图的引用、别的用例的引用和原句文字都不收；把它改成其中一种后重新提交`;
             out.push(recomposeOut('inconc', full, { reason: 'missing_input', missing: full, pointer: places[0].at, data: { missing_fact: full, next_action: '把这里的值改成原句、锁定知识树或已绑定规格书的引用后重新提交', owner: '重组模型', due: '重新提交之前', value: ref, places: places.map(u => u.at),
-                english: `${JSON.stringify(ref)} in ${places.map(u => u.field).join(', ')} is no reference that can be read here. Allowed: the reference of an atom of this case (fields.atoms[].reference of the downloaded item, src:<digest>/...), a node of the locked knowledge tree (tree:${typeof ctx.root === 'string' ? ctx.root : '<locked root>'}/...), or a whole specification that is bound to this run (src:<digest>). The reference of the whole mind map, one of another case, and the text of a sentence are not among them` } }));
+                english: `${JSON.stringify(ref)} in ${places.map(u => u.field).join(', ')} is no reference that can be read here. Allowed: the reference of an atom of this case (fields.atoms[].reference of the downloaded item, src:<digest>/...), ${notes.length ? 'one of what the author wrote for its branches (fields.branch_notes[].reference), ' : ''}a node of the locked knowledge tree (tree:${typeof ctx.root === 'string' ? ctx.root : '<locked root>'}/...), or a whole specification that is bound to this run (src:<digest>). The reference of the whole mind map, one of another case, and the text of a sentence are not among them` } }));
         }
     const preconditions: any[] = Array.isArray(record.preconditions) ? record.preconditions : [];
     const atomRows = preconditions.filter((p: any) => typeof p.atom_id === 'string');

@@ -10,7 +10,9 @@
     "schema": { "const": "scenario-fidelity-brief@4" },
     "item": { "type": "string", "minLength": 1 },
     "question": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+    "an_entry_holds_when": { "type": "object", "additionalProperties": { "type": "string" }, "description": "For each kind of check that the plan has, when it holds." },
     "path": { "type": "array", "items": { "type": "string" }, "description": "The headings from the root of the author's document to this case." },
+    "branch_notes": { "type": "array", "minItems": 1, "items": { "type": "object", "additionalProperties": false, "required": ["below", "text"], "properties": { "below": { "type": "string" }, "text": { "type": "string" } } }, "description": "What the author wrote once for every case below a level of the path." },
     "intent": { "type": "string", "description": "The author's title, where neither the path nor a step has it." },
     "runs_in": { "type": ["object", "array", "null"], "description": "The execution scope that the author declared." },
     "author_steps": {
@@ -22,12 +24,15 @@
         "required": ["n", "text"],
         "properties": {
           "n": { "type": "string", "minLength": 1 },
-          "text": { "type": "string", "description": "The author's own words, not the wording that was adapted to this build." }
+          "text": { "type": "string", "description": "The author's own words, not the wording that was adapted to this build." },
+          "read_as": { "type": "string", "description": "How the recomposition read the step for this build, where it did." },
+          "why": { "type": "string", "description": "Its reason for that reading." }
         }
       }
     },
     "expectations": { "type": "array" },
     "addresses": { "type": "array", "items": { "type": "string" }, "description": "Addresses of the author's words that stand for others in this test environment." },
+    "blocks_left_out": { "type": "string", "description": "The numbers that blocks lacks, and why." },
     "blocks": {
       "type": "array",
       "description": "The steps or blocks of the plan under their own numbers. Parts of a file before its last and steps that the program adds to every plan are left out.",

@@ -6,6 +6,7 @@ import { makeFailurePacket, type FailurePacketBuilt } from './failure-packet-inp
 import { HOW_A_ROUND_RUNS } from '../functions/failure-packet.ts';
 import { specificationSection, specificationsOf } from '../functions/specification.ts';
 import { fidelityScope } from '../functions/fidelity.ts';
+import { branchNoteLines } from '../functions/branch-notes.ts';
 import { withScopeUserRulings } from '../functions/authoring-brief.ts';
 import { formatClientCallError } from '../functions/client-cli.ts';
 import { readSourceManifest } from '../functions/source-materials.ts';
@@ -42,6 +43,7 @@ import {
   type RunStructuredContext,
 } from './authoring-brief.ts';
 import { checksOfRun } from '../functions/plan-ir.ts';
+import { shortReference } from '../functions/plan-defaults.ts';
 import { renderWriterTask, writerTools } from '../functions/writer-task.ts';
 import { loadCasePriorRounds } from './rework-inputs.ts';
 import { parsedPlanFile } from './submit-plans.ts';
@@ -684,7 +686,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
     const hostRead = await resolveHostReadConfig(cwd, options, options.runDir === undefined ? runCtx?.directory : resolveRunDirectory(options.runDir, cwd).canonical, compileBrief), calls = runCtx?.allowedCalls ?? [], knowledge = runCtx?.knowledge ?? null;
     const sent = latest?.plan ? [...latest.plan.steps, ...latest.plan.blocks].filter((step) => Object.values(calls.find((call) => call.object === step.object && call.method === step.method)?.parameters ?? {}).includes('device_cli')).map((step) => step.commandText ?? '') : [];
     brief = renderWriterTask({
-      autoid: compileBrief?.identity.autoid || caseRef, item: itemId, path: scope?.path ?? (caseTitle === undefined ? [] : [caseTitle]), atoms: compileBrief?.materials.original_case.atoms ?? extractOriginalAtoms(siblingItem), round, limit: compileBrief?.identity.attempt_limit ?? streak?.attemptLimit ?? 0, out: outPath,
+      autoid: compileBrief?.identity.autoid || caseRef, item: itemId, path: scope?.path ?? (caseTitle === undefined ? [] : [caseTitle]), branchNotes: branchNoteLines(siblingFields, shortReference), atoms: compileBrief?.materials.original_case.atoms ?? extractOriginalAtoms(siblingItem), round, limit: compileBrief?.identity.attempt_limit ?? streak?.attemptLimit ?? 0, out: outPath,
       held: await heldPlan(cwd.canonical, outPath), ...(options.note?.trim() ? { note: options.note.trim() } : {}), rulings: (compileBrief?.task.user_rulings ?? []).map((row) => row.ruling),
       brief: compileBrief ?? null, knowledge, carried: carriedOver(recompositionRecordOf(siblingItem, runCtx?.late ?? null)), rounds: priorRounds ?? [], logs: await Promise.all((priorRounds ?? []).map((one) => logOf(cwd.canonical, one.deviceEvidence?.logFile))), sessions: await sessionsOf(cwd.canonical, latest?.deviceEvidence), unrecorded: unrecordedAttribution,
       specifications: runCtx ? await specificationsOf(cwd.canonical, runCtx.directory) : [], reads: await hostReads(cwd.canonical), calls, checks: runCtx ? await checksOfRun(runCtx.directory) : null, references: (options.given ?? '').split('\n').map((line) => line.trim()).filter(Boolean),
@@ -696,7 +698,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
     const frozenRunDir = options.runDir !== undefined && role.key === 'recompose' ? resolveRunDirectory(options.runDir, cwd).canonical : undefined;
     brief = renderTaskBrief({
       ...(caseTitle === undefined ? {} : { caseTitle }),
-      casePath: scope?.path, executionContext: scope?.execution_context,
+      casePath: scope?.path, executionContext: scope?.execution_context, ...(scope ? { branchNotes: branchNoteLines(siblingFields) } : {}),
       role,
       ...(frozenRunDir === undefined ? {} : { frozenRunDir }),
       caseRef,

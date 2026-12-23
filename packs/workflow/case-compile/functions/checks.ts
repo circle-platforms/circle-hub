@@ -36,6 +36,7 @@ import { citedCriterion, type FrozenItemCriterion } from './subject.ts';
 import { authorPath, authorStepCoverage, fidelityBrief, fidelityScope, fidelityProblems, fidelityState, uncoveredAuthorStep, type FidelityScope } from './fidelity.ts';
 interface CheckSubject {
   path?: string[];
+  branch_notes?: unknown;
   source_atoms?: unknown;
   projection_unknowns?:string[];recomposition_requested?:boolean;recomposition?:any;recomposition_problem?:string;recomposition_waiting?:Record<string,unknown>;recomposition_late?:Record<string,unknown>;bed_services?:unknown;manifest_sha256?:string;criteria_review?:unknown;expected_nodes?:unknown; command_catalog?:unknown;command_identities?:unknown; execution_context?:unknown; item: string; location: string | null; data: unknown; contract: RuntimeContract | null; profile: RuntimeProfile | null; beds: ManifestBed[]; leases: LeaseRow[]; now: string; case_texts: string[]; criteria: FrozenItemCriterion[]; problems: Array<{ capacityExceeded?:boolean; document: string; pointer: string; message: string; english: string }> }
 /** The documents a subject names, parsed. */
@@ -51,6 +52,7 @@ function subjectOf(input: unknown, documents?: CheckDocuments): CheckSubject {
   const problems = [...(!contract.ok ? contract.problems.map((v) => from('contract', v)) : []), ...(!manifest.ok ? manifest.problems.map((v) => from('inventory', v)) : []), ...(profile && !profile.ok ? profile.problems.map((v) => ({ ...from('profile', v),...(v.capacityExceeded?{capacityExceeded:true}:{}) })) : [])];
   return {
     path: authorPath(raw),
+    ...(raw.branch_notes !== undefined ? { branch_notes: raw.branch_notes } : {}),
     source_atoms: raw.source_atoms,
     projection_unknowns:raw.projection_unknowns as string[],recomposition_requested:raw.recomposition_requested===true,recomposition:raw.recomposition,recomposition_problem:typeof raw.recomposition_problem==='string'?raw.recomposition_problem:undefined,...(isRecord(raw.recomposition_waiting)?{recomposition_waiting:raw.recomposition_waiting}:{}),...(isRecord(raw.recomposition_late)?{recomposition_late:raw.recomposition_late}:{}),bed_services:raw.bed_services,manifest_sha256:typeof raw.manifest_sha256==='string'?raw.manifest_sha256:undefined,criteria_review:raw.criteria_review, expected_nodes:raw.expected_nodes,command_catalog:opened(raw.command_catalog),command_identities:raw.command_identities,execution_context:raw.execution_context,problems, criteria: Array.isArray(raw.criteria) ? raw.criteria as FrozenItemCriterion[] : [], case_texts: Array.isArray(raw.case_texts) ? raw.case_texts.filter((v): v is string => typeof v === 'string') : [], item: typeof raw.item === 'string' ? raw.item : '', location: typeof raw.location === 'string' ? raw.location : null, data: raw.data, contract: contract.ok ? contract.contract : null, profile: profile?.ok ? profile.profile : null, beds: manifest.ok ? manifest.beds : [], leases: Array.isArray(raw.leases) ? raw.leases as LeaseRow[] : [], now: typeof raw.now === 'string' ? raw.now : new Date(0).toISOString() };
 }
