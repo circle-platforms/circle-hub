@@ -13,17 +13,17 @@
   "embeds": [
     {
       "pack": "mindmap-format",
-      "version": "1.0.31",
+      "version": "1.0.32",
       "module": "case-structure"
     },
     {
       "pack": "run-tools",
-      "version": "1.0.7",
+      "version": "1.0.8",
       "module": "hub-client"
     },
     {
       "pack": "command-tools",
-      "version": "1.5.0",
+      "version": "1.6.0",
       "module": "command-check"
     }
   ],

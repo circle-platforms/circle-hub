@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-compile-criterion-review",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "kind": "workflow",
   "title": "编译判据独立复核",
   "description": "由非作者账号复核类型化判据，机械核原声明与逐字引文",
