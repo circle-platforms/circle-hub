@@ -2,10 +2,9 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { lstat, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { formatClientCallError } from '../functions/client-cli.ts';
 import { lookupBlock, lookupMethod, lookupMethods, methodSourceOf, type BlockExample, type BlockSource, type MethodSource, type SourceFile } from '../functions/contract-lookup.ts';
 import { readManifestSlots, readSourceBytes } from '../functions/source-materials.ts';
-import { CallFailure, isRecord, parseCliOptions } from '../functions/text.ts';
+import { CallFailure, englishCallError, isRecord, parseCliOptions } from '../functions/text.ts';
 import BLOCKS from '../tables/blocks-format.json' with { type: 'json' };
 import { resolveCwdRoots, resolveRun } from './workspace-path.ts';
 
@@ -91,11 +90,11 @@ export async function main(argv: string[], io: ContractLookupIo = {}): Promise<n
       catch (error) {
         if (queries.length === 1 || !(error instanceof CallFailure)) throw error;
         failed = true;
-        text = formatClientCallError(error) + '\n';
+        text = englishCallError(error) + '\n';
       }
       out(queries.length === 1 ? text : `[${i + 1}/${queries.length} --${form}]\n${text}`);
     }
     return failed ? 1 : 0;
-  } catch (error) { err(formatClientCallError(error) + '\n'); return 1; }
+  } catch (error) { err(englishCallError(error) + '\n'); return 1; }
 }
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = await main(process.argv.slice(2));

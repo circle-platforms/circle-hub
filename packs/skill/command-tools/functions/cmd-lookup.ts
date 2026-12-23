@@ -699,13 +699,16 @@ export function stripInlineProvenanceTags(raw: string): string {
     .trim();
 }
 
+/** disclosure_rule and member_text are for the person who asked; disclosure is the same sentence for the model that runs the lookup. */
 export function buildDualTrackAnswer(input: {
   text: string;
   references: Readonly<CommandQaOutput['references']>;
   evidenceStatus: CommandEvidenceStatus;
   searchedScope: SearchedScope;
+  /** The sources of searchedScope by their English names; without it they are named as they stand there. */
+  searchedSources?: readonly string[];
   versionLabel?: string;
-}): { member_text: string; provenance_refs: string[]; disclosure_rule?: string } {
+}): { member_text: string; provenance_refs: string[]; disclosure_rule?: string; disclosure?: string } {
   const provenance_refs: string[] = [];
   const seen = new Set<string>();
   for (const row of input.references) {
@@ -716,13 +719,15 @@ export function buildDualTrackAnswer(input: {
   }
   const clean = stripInlineProvenanceTags(input.text);
   const scopeDesc = input.searchedScope.sources.length > 0 ? input.searchedScope.sources.join('、') : '当前锁定知识树与手册';
+  const searched = (input.searchedSources ?? input.searchedScope.sources).join(', ') || 'the locked knowledge tree and manual';
   if (input.evidenceStatus === 'not_in_manual') {
-    const ver = input.versionLabel?.trim() || `当前锁定版本（${input.searchedScope.tree_root.slice(0, 12)}）`;
+    const label = input.versionLabel?.trim(), root = input.searchedScope.tree_root.slice(0, 12), ver = label || `当前锁定版本（${root}）`;
     const disclosure_rule = `${ver} 的现有手册和命令树里没有写这个问题（已检索：${scopeDesc}）。不能凭经验猜测或编造未在命令树与手册中出现的命令或参数。`;
     return {
       member_text: `${disclosure_rule}\n\n${clean}`.trim(),
       provenance_refs,
       disclosure_rule,
+      disclosure: `the manual and the command tree of ${label || `the locked version (${root})`} do not have this (searched: ${searched}). Do not guess or make up a command or a parameter that stands in neither.`,
     };
   }
   if (input.evidenceStatus === 'partial_search') {
@@ -731,25 +736,25 @@ export function buildDualTrackAnswer(input: {
       member_text: `${disclosure_rule}\n\n${clean}`.trim(),
       provenance_refs,
       disclosure_rule,
+      disclosure: `only a part of the material was searched (${searched}). The rest is not in this download, so this does not show that the manual lacks it.`,
     };
   }
   return { member_text: clean, provenance_refs };
 }
 
-function buildSearchedScope(source: LookupSource, override?: { complete_manual_searched?: boolean; sources?: readonly string[] }): SearchedScope {
+function buildSearchedScope(source: LookupSource, override?: { complete_manual_searched?: boolean; sources?: readonly string[] }): { scope: SearchedScope; english: string[] } {
   const idx = indexOf(source.tree);
   const hasCommands = source.tree.nodes.has(COMMANDS);
   const hasManual = source.tree.nodes.has('/manual') || idx.manual.size > 0;
   const blockFiles = source.blocks ? [...new Set([...source.blocks.values()].map((b) => `knowledge/${b.file}`))] : [];
-  const defaultSources = [
-    ...(hasCommands ? ['命令树(/commands)'] : []),
-    ...(hasManual ? ['命令手册(/manual)'] : []),
-    ...blockFiles,
-  ];
+  const named = (commands: string, manual: string): string[] => [...new Set((override?.sources ?? [...(hasCommands ? [commands] : []), ...(hasManual ? [manual] : []), ...blockFiles]).filter(Boolean))];
   return {
-    tree_root: source.tree.root,
-    complete_manual_searched: override?.complete_manual_searched ?? (hasCommands && hasManual),
-    sources: [...new Set((override?.sources ?? defaultSources).filter(Boolean))],
+    scope: {
+      tree_root: source.tree.root,
+      complete_manual_searched: override?.complete_manual_searched ?? (hasCommands && hasManual),
+      sources: named('命令树(/commands)', '命令手册(/manual)'),
+    },
+    english: named('the command tree (/commands)', 'the manual (/manual)'),
   };
 }
 
@@ -757,7 +762,7 @@ export function lookupCommandQa(
   source: LookupSource,
   request: { mode: 'param' | 'heads' | 'verify'; query?: string; commands?: readonly string[]; segmentScope?: boolean; searched_scope?: { complete_manual_searched?: boolean; sources?: readonly string[] } },
 ): CommandQaOutput {
-  const searched_scope = buildSearchedScope(source, request.searched_scope);
+  const { scope: searched_scope, english: searchedSources } = buildSearchedScope(source, request.searched_scope);
   const versionLabel = typeof source.run.version === 'string' && source.run.version.trim()
     ? `${typeof source.run.product === 'string' && source.run.product.trim() ? `${source.run.product.trim()} ` : ''}${source.run.version.trim()}`
     : undefined;
@@ -781,8 +786,8 @@ export function lookupCommandQa(
       }
     }
     const baseText = formatVerifyReport(results);
-    const dual = buildDualTrackAnswer({ text: baseText, references: refs, evidenceStatus: evidence_status, searchedScope: searched_scope, ...(versionLabel ? { versionLabel } : {}) });
-    const text = dual.disclosure_rule ? `${baseText}# Disclosure: ${dual.disclosure_rule}\n` : baseText;
+    const dual = buildDualTrackAnswer({ text: baseText, references: refs, evidenceStatus: evidence_status, searchedScope: searched_scope, searchedSources, ...(versionLabel ? { versionLabel } : {}) });
+    const text = dual.disclosure ? `${baseText}# Disclosure: ${dual.disclosure}\n` : baseText;
     return {
       schema: 'command-qa@1',
       mode: 'verify',
@@ -808,8 +813,8 @@ export function lookupCommandQa(
     : searched_scope.complete_manual_searched
       ? 'not_in_manual'
       : 'partial_search';
-  const dual = buildDualTrackAnswer({ text: res.text, references: res.references, evidenceStatus: evidence_status, searchedScope: searched_scope, ...(versionLabel ? { versionLabel } : {}) });
-  const text = dual.disclosure_rule ? `${res.text}# Disclosure: ${dual.disclosure_rule}\n` : res.text;
+  const dual = buildDualTrackAnswer({ text: res.text, references: res.references, evidenceStatus: evidence_status, searchedScope: searched_scope, searchedSources, ...(versionLabel ? { versionLabel } : {}) });
+  const text = dual.disclosure ? `${res.text}# Disclosure: ${dual.disclosure}\n` : res.text;
   return {
     schema: 'command-qa@1',
     mode: request.mode,

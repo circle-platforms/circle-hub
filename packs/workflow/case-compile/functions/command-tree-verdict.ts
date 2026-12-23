@@ -15,7 +15,7 @@ export function commandTreeCheck(input:{run:unknown;item:string;slots:unknown;ca
  if(!isRecord(input.run))return {ran:false,why:'没有这次运行冻结的 run.json；命令树检查要用它冻结的合约、环境配置和锁定命令树',problems:[]};
  if(input.catalog===undefined)return {ran:false,why:input.catalogProblem??'缺这次运行冻结根的命令树（knowledge/nodes.jsonl）；没有它命令树检查跑不了',problems:[]};
  let result:ReturnType<typeof planBoundary>;
- try{result=planBoundary({run:input.run,item:input.item,slots:input.slots,catalog:input.catalog,checks:[COMMAND_TREE_CHECK],...(input.objects!==undefined?{objects:input.objects}:{}),...(input.late!==undefined?{late:input.late}:{})});}
+ try{result=planBoundary({run:input.run,item:input.item,slots:input.slots,catalog:input.catalog,checks:[COMMAND_TREE_CHECK],reader:'people',...(input.objects!==undefined?{objects:input.objects}:{}),...(input.late!==undefined?{late:input.late}:{})});}
  catch(error){return {ran:false,why:`命令树检查在本地无法运行：${clip(error instanceof Error?error.message:String(error),200)}`,problems:[]};}
  const row=result.coverage.find(entry=>entry.check===COMMAND_TREE_CHECK);
  const problems:TreeProblem[]=result.problems.map(problem=>({pointer:problem.pointer,message:problem.message,...(problem.verdict!==undefined?{verdict:problem.verdict}:{}),...(problem.code!==undefined?{code:problem.code}:{})}));

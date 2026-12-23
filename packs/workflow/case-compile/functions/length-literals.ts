@@ -1,4 +1,4 @@
-import { CallFailure, isRecord } from './text.ts';
+import { CallFailure, inEnglish, isRecord } from './text.ts';
 
 export const MAX_LABEL = 63;
 const MAX_LENGTH = 4096;
@@ -8,6 +8,7 @@ const FIXED = /^[\x21-\x7e]*$/;
 const QUOTES = /["'`\\]/;
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz';
 export const PLACEHOLDER_FORMS = '{{domain:253}}、{{domain:253|前缀|后缀}} 或 {{name:64}}';
+const FORMS_IN_ENGLISH = '{{domain:253}}, {{domain:253|<prefix>|<suffix>}} or {{name:64}}';
 
 export interface Expansion { placeholder: string; literal: string; length: number; labels: number[] | null }
 
@@ -24,23 +25,23 @@ function fillerLabels(total: number): string[] {
 }
 
 function expandOne(placeholder: string, kind: string, length: number, prefix: string, suffix: string): Expansion {
-  if (length > MAX_LENGTH) throw new CallFailure("invalid_parameters", `占位 ${placeholder} 的长度超过 ${MAX_LENGTH}`, "把长度占位值 N 写在 1 到 4096 之间，或使用原始资料明确给出的完整字面量");
-  if (!FIXED.test(prefix + suffix) || QUOTES.test(prefix + suffix)) throw new CallFailure("invalid_parameters", `占位 ${placeholder} 的固定部分只能是不含空白和引号的可见 ASCII 字符`, "长度占位的固定前后缀仅使用不含空白、引号和反斜杠的可见 ASCII 字符");
+  if (length > MAX_LENGTH) throw new CallFailure("invalid_parameters", `占位 ${placeholder} 的长度超过 ${MAX_LENGTH}`, "把长度占位值 N 写在 1 到 4096 之间，或使用原始资料明确给出的完整字面量", inEnglish(`The placeholder ${placeholder} asks for more than ${MAX_LENGTH} characters`, `Give a length from 1 to ${MAX_LENGTH}, or the whole literal where the source material states it`));
+  if (!FIXED.test(prefix + suffix) || QUOTES.test(prefix + suffix)) throw new CallFailure("invalid_parameters", `占位 ${placeholder} 的固定部分只能是不含空白和引号的可见 ASCII 字符`, "长度占位的固定前后缀仅使用不含空白、引号和反斜杠的可见 ASCII 字符", inEnglish(`The fixed parts of the placeholder ${placeholder} take visible ASCII characters only, without blanks, quotes and backslashes`, 'Write the prefix and the suffix with such characters'));
   if (kind === 'name') {
     const fill = length - prefix.length - suffix.length;
-    if (fill < 1) throw new CallFailure("invalid_parameters", `占位 ${placeholder} 的固定部分已有 ${prefix.length + suffix.length} 字符，补不出 ${length} 字符`, "缩短固定前后缀，使声明长度至少还能容纳 1 个填充字符");
+    if (fill < 1) throw new CallFailure("invalid_parameters", `占位 ${placeholder} 的固定部分已有 ${prefix.length + suffix.length} 字符，补不出 ${length} 字符`, "缩短固定前后缀，使声明长度至少还能容纳 1 个填充字符", inEnglish(`The fixed parts of the placeholder ${placeholder} have ${prefix.length + suffix.length} characters already, so it cannot be filled up to ${length}`, 'Shorten the prefix or the suffix so that at least 1 character is left to fill'));
     const literal = prefix + 'a'.repeat(fill) + suffix;
     return { placeholder, literal, length: literal.length, labels: null };
   }
   const head = prefix && !prefix.endsWith('.') ? prefix + '.' : prefix;
   const tail = suffix && !suffix.startsWith('.') ? '.' + suffix : suffix;
   const fill = length - head.length - tail.length;
-  if (fill < 1) throw new CallFailure("invalid_parameters", `占位 ${placeholder} 的固定部分已有 ${head.length + tail.length} 字符，补不出 ${length} 字符的域名`, "缩短固定域名前后缀，把补充点号也计入总长度，并至少留下 1 个填充字符");
+  if (fill < 1) throw new CallFailure("invalid_parameters", `占位 ${placeholder} 的固定部分已有 ${head.length + tail.length} 字符，补不出 ${length} 字符的域名`, "缩短固定域名前后缀，把补充点号也计入总长度，并至少留下 1 个填充字符", inEnglish(`The fixed parts of the placeholder ${placeholder} have ${head.length + tail.length} characters already, so it cannot be filled up to a domain name of ${length}`, 'Shorten the prefix or the suffix, count the dots that are added, and leave at least 1 character to fill'));
   const literal = head + fillerLabels(fill).join('.') + tail;
   const labels = literal.split('.').map((label) => label.length);
-  if (labels.some((n) => n === 0)) throw new CallFailure("invalid_parameters", `占位 ${placeholder} 的固定部分有空的一段（连续的点或首尾的点）`, "移除固定域名前后缀中的连续点和会形成空段的首尾点后重试");
-  if (labels.some((n) => n > MAX_LABEL)) throw new CallFailure("invalid_parameters", `占位 ${placeholder} 的固定部分有一段超过 ${MAX_LABEL} 字符；要一段超长时写 {{name:N}}`, "缩短固定域名每段至 63 字符以内；需要超长单段的用例明确使用 {{name:N}}");
-  if (literal.length !== length) throw new CallFailure("temporarily_unavailable", `占位 ${placeholder} 展开后是 ${literal.length} 字符，不是 ${length}`, "停止使用本次展开结果；请维护者检查长度占位生成器，再用相同占位重新生成");
+  if (labels.some((n) => n === 0)) throw new CallFailure("invalid_parameters", `占位 ${placeholder} 的固定部分有空的一段（连续的点或首尾的点）`, "移除固定域名前后缀中的连续点和会形成空段的首尾点后重试", inEnglish(`The fixed parts of the placeholder ${placeholder} have an empty label (two dots in a row, or a dot at the beginning or the end)`, 'Take these dots out'));
+  if (labels.some((n) => n > MAX_LABEL)) throw new CallFailure("invalid_parameters", `占位 ${placeholder} 的固定部分有一段超过 ${MAX_LABEL} 字符；要一段超长时写 {{name:N}}`, "缩短固定域名每段至 63 字符以内；需要超长单段的用例明确使用 {{name:N}}", inEnglish(`A label in the fixed parts of the placeholder ${placeholder} has more than ${MAX_LABEL} characters; one longer label is written {{name:N}}`, `Shorten every label to ${MAX_LABEL} characters, or write {{name:N}} where the case needs a longer one`));
+  if (literal.length !== length) throw new CallFailure("temporarily_unavailable", `占位 ${placeholder} 展开后是 ${literal.length} 字符，不是 ${length}`, "停止使用本次展开结果；请维护者检查长度占位生成器，再用相同占位重新生成", inEnglish(`The placeholder ${placeholder} was filled up to ${literal.length} characters instead of ${length}`, 'Do not use this result. The maintainer checks the program that fills placeholders'));
   return { placeholder, literal, length, labels };
 }
 
@@ -52,7 +53,7 @@ export function expandText(text: string): { text: string; expansions: Expansion[
     expansions.push(expansion);
     return expansion.literal;
   });
-  if (LEFTOVER.test(out)) throw new CallFailure("invalid_parameters", `长度占位写法不对：${JSON.stringify(text.slice(0, 120))}；写 ${PLACEHOLDER_FORMS}`, "使用 {{domain:253}}、{{domain:253|前缀|后缀}} 或 {{name:64}} 这种完整占位写法");
+  if (LEFTOVER.test(out)) throw new CallFailure("invalid_parameters", `长度占位写法不对：${JSON.stringify(text.slice(0, 120))}；写 ${PLACEHOLDER_FORMS}`, "使用 {{domain:253}}、{{domain:253|前缀|后缀}} 或 {{name:64}} 这种完整占位写法", inEnglish(`A length placeholder is not in one of its forms, ${FORMS_IN_ENGLISH}: ${JSON.stringify(text.slice(0, 120))}`, 'Write the whole placeholder in one of these forms'));
   return { text: out, expansions };
 }
 
@@ -67,9 +68,13 @@ export function expandValue(value: unknown): { value: unknown; expansions: Expan
   return { value: walk(value), expansions };
 }
 
+const eachOnce = (expansions: readonly Expansion[]): Expansion[] => { const seen = new Set<string>(); return expansions.filter((e) => !seen.has(e.placeholder) && seen.add(e.placeholder)); };
 export function describeExpansions(file: string, expansions: Expansion[]): string[] {
-  const seen = new Set<string>();
-  return expansions.filter((e) => !seen.has(e.placeholder) && seen.add(e.placeholder)).map((e) => `${file}：${e.placeholder} → ${e.length} 字符${e.labels ? `，${e.labels.length} 段，各段 ${e.labels.join('/')}` : ''}`);
+  return eachOnce(expansions).map((e) => `${file}：${e.placeholder} → ${e.length} 字符${e.labels ? `，${e.labels.length} 段，各段 ${e.labels.join('/')}` : ''}`);
+}
+/** The same for the model that wrote the placeholders. */
+export function expansionsInEnglish(file: string, expansions: readonly Expansion[]): string[] {
+  return eachOnce(expansions).map((e) => `${file}: ${e.placeholder} -> ${e.length} characters${e.labels ? `, ${e.labels.length} ${e.labels.length === 1 ? 'label' : 'labels'} of ${e.labels.join('/')}` : ''}`);
 }
 
 // The inverse of the expansion. A plan that was expanded holds long names as plain text; a writer who is handed that text

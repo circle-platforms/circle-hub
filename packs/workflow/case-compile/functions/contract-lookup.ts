@@ -39,7 +39,8 @@ export interface MethodSource {
   files: { contract: SourceFile; profile: SourceFile; inventory: SourceFile };
 }
 
-const firstProblem = (problems: readonly Problem[]): string => (problems[0] === undefined ? '' : `${problems[0].pointer || '/'} ${problems[0].message}`);
+/** The problems of a frozen document are said to people on the Hub; one that has an English text as well is told to the model in that. */
+const firstProblem = ([first]: ReadonlyArray<Problem & { english?: string }>): string => (first === undefined ? '' : `${first.pointer || '/'} ${first.english ?? first.message}`);
 
 export function methodSourceOf(documents: { contract: unknown; profile: unknown; inventory: unknown }, files: MethodSource['files']): MethodSource {
   const contract = parseRuntimeContract(documents.contract);

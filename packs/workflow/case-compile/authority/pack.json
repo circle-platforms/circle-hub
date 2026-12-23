@@ -53,8 +53,8 @@
     },
     {
       "path": "functions/text.ts",
-      "sha256": "83bce1a00043a9172368c2c37a97ec65ca6c09a478cfb5f17fea8a0f7d0438e9",
-      "size": 14109
+      "sha256": "351eafef966233b331a5714e99644323d7b741c2ce18d2db1aa1a04401991b17",
+      "size": 17451
     },
     {
       "path": "requirements.json",

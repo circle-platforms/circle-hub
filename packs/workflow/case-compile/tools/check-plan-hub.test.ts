@@ -32,7 +32,7 @@ test('a claim without its text is refused here as the Hub refuses it (run 33)',(
  const result=check(value);
  assert.equal(result.ok,false);assert.equal(result.structure_ok,false);
  const problem=result.problems.find(row=>row.pointer==='/slots/plan/0/text')!;assert.ok(problem,JSON.stringify(result.problems));
- assert.equal(problem.code,'SUBMISSION_SCHEMA_VIOLATION');assert.match(problem.message,/要的是"<string>"，收到的是undefined/);
+ assert.equal(problem.code,'SUBMISSION_SCHEMA_VIOLATION');assert.equal(problem.message,'missing; expected a string');
  assert.ok(result.hub_checks!.every(row=>!row.ran),'the Hub runs no check on an item whose slot record has a structure problem');
 });
 

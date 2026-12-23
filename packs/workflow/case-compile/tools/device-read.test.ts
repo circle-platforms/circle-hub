@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { assertEnglish } from '../testing/english.ts';
 import { main, readClaim } from './device-read.ts';
 import { NotReady, type CallTool, type ToolAnswer } from './open-compile.ts';
 
@@ -41,7 +42,8 @@ test('a read is one start_run of the test-bed read action, and the output is kep
   assert.equal(got.out.includes('synthetic-token-1234') || kept.includes('synthetic-token-1234'), false);
 });
 
-test('a read that cannot be made is said in one line with exit 0, and nothing is written', async () => {
+// compile-flow.js runs this tool, writes `why` into the reason a compile stops with and shows its failure line: both stay in Chinese.
+test('a read that cannot be made is said in one line with exit 0: the words of the Hub for people, what was not read in English for a model', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'device-read-'));
   const argv = (out: string) => ['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--device', 'dev0', '--line', 'show widget name', '--inventory', 'doc:doc:bed-topology', '--out', out];
   for (const [name, answer, why] of [
@@ -52,8 +54,10 @@ test('a read that cannot be made is said in one line with exit 0, and nothing is
     const out = join(dir, name + '.txt');
     const got = await capture(() => main(argv(out), async () => 'synthetic-token-1234', answering(answer)));
     assert.equal(got.code, 0, name);
-    const said = JSON.parse(got.out) as { read: boolean; why: string };
+    const said = JSON.parse(got.out) as { read: boolean; why: string; english: string };
     assert.equal(said.read, false); assert.match(said.why, why);
+    assertEnglish(said.english, name); assert.ok(said.english.includes('"show widget name"') && said.english.includes('dev0'), said.english);
+    assert.equal(await readFile(out + '.why', 'utf8'), said.why + '\n');
     assert.equal(existsSync(out), false, name);
   }
 });

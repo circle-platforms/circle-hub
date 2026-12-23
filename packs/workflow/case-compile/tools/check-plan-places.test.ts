@@ -4,6 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {checkPlanObject,runCheckPlan,writerTerms} from './check-plan.ts';
+import {listedEnglish,listed} from '../functions/refusal-form.ts';
 import {lowerPlanIrRecord} from '../functions/plan-ir.ts';
 import {readSlots} from '../functions/slots.ts';
 import {planDataOf} from '../functions/subject.ts';
@@ -95,13 +96,13 @@ test('a problem of a step the program put in names the step it belongs to, and s
  assert.deepEqual(given.review_flags!.map(flag=>flag.pointer),['/manual_cleanup_blocks/0']);
 });
 
-test('a number in a text is the one the file counts by, in either language, also for a step of the program and for one whose undo the writer gave',()=>{
+test('a number of a step becomes the pointer of the file in an English text and the number of the file in a Chinese one, also for a step of the program and for one whose undo the writer gave',()=>{
  const w=world(),steps=[FILE,device('demo set 5'),device()],sent='Put this read in front of step 5. Position /steps/4: step 1, step 7, 第 5 步, 第 7 步, 第 20 轮, at http://192.0.2.1/steps/4, frozen item /fields/expected_nodes/0, {"slot":"/steps/3/args/2#0"}';
  const told=(plan:Record<string,unknown>)=>{const payload=w.lower(plan),read=readSlots(planDataOf(payload as unknown as Record<string,unknown>));assert.ok(read.ok);assert.equal(read.slots.steps.length,7);const terms=writerTerms(payload,read.slots)!;return [terms.text(sent),terms.nameOf(4),terms.nameOf(6)];};
- assert.deepEqual(told(flat(steps)),['Put this read in front of step 2. Position /steps/1: the step the program added for step 1, the step the program added for step 2, 第 2 步, 程序为第 2 步加的一步, 第 20 轮, at http://192.0.2.1/steps/4, frozen item /fields/expected_nodes/0, {"slot":"/steps/0/args/2#0"}','step 2','the step the program added for step 2']);
- assert.deepEqual(told(blocks(steps)),['Put this read in front of block 2. Position /blocks/1/call: the step the program added for block 1, the step the program added for block 2, 第 2 块, 程序为第 2 块加的一步, 第 20 轮, at http://192.0.2.1/steps/4, frozen item /fields/expected_nodes/0, {"slot":"/blocks/0/call/args/2#0"}','b1','the step the program added for block 2']);
+ assert.deepEqual(told(flat(steps)),['Put this read in front of /steps/1. Position /steps/1: the step the program added for /steps/0, the step the program added for /steps/1, 第 2 步, 程序为第 2 步加的一步, 第 20 轮, at http://192.0.2.1/steps/4, frozen item /fields/expected_nodes/0, {"slot":"/steps/0/args/2#0"}','/steps/1','the step the program added for /steps/1']);
+ assert.deepEqual(told(blocks(steps)),['Put this read in front of /blocks/1. Position /blocks/1/call: the step the program added for /blocks/0, the step the program added for /blocks/1, 第 2 块, 程序为第 2 块加的一步, 第 20 轮, at http://192.0.2.1/steps/4, frozen item /fields/expected_nodes/0, {"slot":"/blocks/0/call/args/2#0"}','b1','the step the program added for /blocks/1']);
  const manual={cleanup_mode:'manual',manual_cleanup_blocks:[{step_or_block_id:'none',call:device('no demo set'),reason:'r',rationale:'r'}]},given=w.lower(flat([FILE,device(),device()],manual)),read=readSlots(planDataOf(given as unknown as Record<string,unknown>));assert.ok(read.ok);
- assert.equal(writerTerms(given,read.slots)!.text('step 7, 第 7 步'),'entry 1 of manual_cleanup_blocks, manual_cleanup_blocks 第 1 条');
+ assert.equal(writerTerms(given,read.slots)!.text('step 7, 第 7 步'),'/manual_cleanup_blocks/0, manual_cleanup_blocks 第 1 条');
 });
 
 test('what is wrong with a written step is said once, not again for every step that the program made with it',()=>{
@@ -117,7 +118,7 @@ test('a field the program makes from another one is named by the one that is in 
  const slots=w.check(plan({slot_bindings:[{slot:'e1',assertions:['7']}]})).problems;
  assert.deepEqual(slots.map(row=>row.pointer),['/slot_bindings']);assert.match(slots[0]!.message,/位置：\/slot_bindings\/0\/assertions\/0；看到："7"/);
  const made=blocks(steps,{slot_bindings:[{slot:'e1',assertions:['seen']}]}),unknown=w.check({...made,blocks:(made.blocks as Array<Record<string,unknown>>).map((block,i)=>(i===1?{...block,locator:LOCATOR}:block))}).problems;
- assert.deepEqual(unknown.map(row=>row.pointer),['/blocks/1/locator']);assert.match(unknown[0]!.message,/^The program makes quote from this field\. .*不认识的字段 quote；.*：\/blocks\/<序号>\/assertions\/<序号>\/locator、/);
+ assert.deepEqual(unknown.map(row=>row.pointer),['/blocks/1/locator']);assert.match(unknown[0]!.message,/^The program makes quote from this field\. unknown field quote .* at \/blocks\/<n>\/assertions\/<n>\/locator, /);
 });
 
 const linked=(from:string,to:string)=>{const plan=blocks([FILE,device('demo set 5'),device()]);return world().check({...plan,block_context:{...plan.block_context,causal_links:[{from,to,locator:LOCATOR}]}}).problems.find(row=>row.pointer==='/block_context/causal_links/0')!.message;};
@@ -129,6 +130,13 @@ test('a text about the links of a plan names a block by its id, also one that th
 test('a text that lists blocks lists those of the file',{todo:'ownList of check-plan.ts has to look for the English list of the ids (listedEnglish) as it does for the Chinese one'},()=>{
  assert.match(linked('none','b2'),/allowed: `from` is the id of a step block of this plan: b0, b1, b2[;).]/);
  assert.match(linked('b1','cleanup_b1'),/The ids of the blocks of this plan, in its order: b0, b1, b2[;).]/);
+});
+
+test('the list of all blocks is that of the file in an English text and in a Chinese one, whole or cut off',()=>{
+ const w=world(),payload=w.lower(blocks([FILE,device('demo set 5'),device()])),read=readSlots(planDataOf(payload as unknown as Record<string,unknown>));assert.ok(read.ok);
+ const terms=writerTerms(payload,read.slots)!,ids=read.slots.steps.map(step=>step.id!);assert.ok(ids.length>3,ids.join());
+ assert.deepEqual([12,2].map(limit=>terms.text(`allowed: ${listedEnglish(ids,limit)}. Next: x`)),['allowed: b0, b1, b2. Next: x','allowed: b0, b1... (3 total). Next: x']);
+ assert.equal(terms.text(`允许：${listed(ids)}；`),'允许：b0、b1、b2；');
 });
 
 test('an action of the author that no step carries out is told with the steps of the file',()=>{

@@ -18,8 +18,8 @@
     },
     {
       "path": "functions/cmd-lookup.ts",
-      "sha256": "e935ca6461f72f1f913d64a898cd7bb8516f3b90b56ac739ca5ca38fab6bc343",
-      "size": 56775
+      "sha256": "7d2d0921ecaf263e93f26067c323f181001a8312b6248c7633af5df8a811ae3b",
+      "size": 57824
     },
     {
       "path": "functions/generated/vocabulary.ts",
@@ -43,8 +43,8 @@
     },
     {
       "path": "functions/modules/command-check/knowledge-text.ts",
-      "sha256": "333c41754f7119d0a80799fb96d4626ce026d2598fa31bed73051168462d3124",
-      "size": 8101
+      "sha256": "b06999ffcda909b079719c2eb39ccbe9bb2b19585e53611725c959cc067a517c",
+      "size": 8374
     },
     {
       "path": "functions/modules/command-check/unread-line.ts",

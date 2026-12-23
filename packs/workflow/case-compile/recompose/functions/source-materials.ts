@@ -2,7 +2,7 @@ import { constants } from 'node:fs';
 import { lstat, open, readdir } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
-import { isRecord, failCall, objectRefSha256 } from './text.ts';
+import { failCall, inEnglish, isRecord, objectRefSha256 } from './text.ts';
 
 export interface SourceMaterial {
   slot: string | null;
@@ -15,6 +15,8 @@ export interface SourceMaterial {
   withheld?: string;
 }
 const SOURCE_REFERENCE = /^src:([a-f0-9]{64})(?:\/|$)/;
+/** The next step of a model whose tool cannot read the downloaded sources of a run. */
+const DOWNLOAD_AGAIN = 'Download the sources of this run again. Do not guess or replace the name of a file';
 
 export function sourceFileName(slot: string, mediaType: unknown, ordinal = 0): string {
   if (!/^[a-z][a-z0-9_-]*$/.test(slot) || !Number.isSafeInteger(ordinal) || ordinal < 0) failCall('invalid_parameters', '来源槽名或序号不能作为安全文件名', '检查冻结工作流的来源槽声明，使用合法槽名和非负整数序号后重试');
@@ -40,18 +42,18 @@ export function sourceMaterialNames(bindings: readonly Record<string, unknown>[]
 }
 
 export async function materialBytes(directory: string, file: string): Promise<Buffer> {
-  if (isAbsolute(file) || file.includes('\\') || file.split('/').some(part => !part || part === '.' || part === '..')) failCall('invalid_parameters', '来源清单中的文件路径越界或不合法', '重新下载原始资料，使用清单中的工作目录内相对文件指针');
+  if (isAbsolute(file) || file.includes('\\') || file.split('/').some(part => !part || part === '.' || part === '..')) failCall('invalid_parameters', '来源清单中的文件路径越界或不合法', '重新下载原始资料，使用清单中的工作目录内相对文件指针', inEnglish(`The source list names a file outside the run directory or in a form that is not allowed: ${file}`, DOWNLOAD_AGAIN));
   const root = await lstat(directory);
-  if (!root.isDirectory() || root.isSymbolicLink()) failCall('invalid_parameters', '来源目录不是普通目录', '使用工作目录内的真实来源目录后重试');
+  if (!root.isDirectory() || root.isSymbolicLink()) failCall('invalid_parameters', '来源目录不是普通目录', '使用工作目录内的真实来源目录后重试', inEnglish('The directory of the sources is not a regular directory', 'Use the real run directory inside the working directory'));
   let path = directory;
   for (const part of file.split('/')) {
     path = join(path, part);
     const info = await lstat(path);
-    if (info.isSymbolicLink()) failCall('invalid_parameters', '来源清单不能指向符号链接', '按本次来源清单补齐可读原件并重新下载核验，不猜测或替换文件名');
+    if (info.isSymbolicLink()) failCall('invalid_parameters', '来源清单不能指向符号链接', '按本次来源清单补齐可读原件并重新下载核验，不猜测或替换文件名', inEnglish(`The source list points to a symbolic link: ${file}`, DOWNLOAD_AGAIN));
   }
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
-    if (!(await handle.stat()).isFile()) failCall('invalid_parameters', '来源清单指向的不是普通文件', '按本次来源清单补齐可读原件并重新下载核验，不猜测或替换文件名');
+    if (!(await handle.stat()).isFile()) failCall('invalid_parameters', '来源清单指向的不是普通文件', '按本次来源清单补齐可读原件并重新下载核验，不猜测或替换文件名', inEnglish(`The source list points to something that is not a regular file: ${file}`, DOWNLOAD_AGAIN));
     return await handle.readFile();
   } finally { await handle.close(); }
 }
@@ -59,15 +61,15 @@ export async function materialBytes(directory: string, file: string): Promise<Bu
 async function verifiedManifest(directory: string, retained?: Map<string, Uint8Array | null>): Promise<SourceMaterial[]> {
   const bytes = await materialBytes(directory, 'sources.json');
   let value: unknown;
-  try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); } catch { failCall('invalid_parameters', '来源清单不是完整的 UTF-8 JSON', '重新下载并核验 sources.json，不从损坏文本推断文件名'); }
-  if (!Array.isArray(value)) failCall('invalid_parameters', '来源清单格式不完整', '按本次来源清单补齐可读原件并重新下载核验，不猜测或替换文件名');
+  try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); } catch { failCall('invalid_parameters', '来源清单不是完整的 UTF-8 JSON', '重新下载并核验 sources.json，不从损坏文本推断文件名', inEnglish('sources.json is not complete UTF-8 JSON', DOWNLOAD_AGAIN)); }
+  if (!Array.isArray(value)) failCall('invalid_parameters', '来源清单格式不完整', '按本次来源清单补齐可读原件并重新下载核验，不猜测或替换文件名', inEnglish('sources.json is not a list', DOWNLOAD_AGAIN));
   const materials: SourceMaterial[] = [];
   for (const row of value) {
-    if (!isRecord(row) || typeof row.reference !== 'string' || row.slot !== null && typeof row.slot !== 'string' || row.file !== null && typeof row.file !== 'string') failCall('invalid_parameters', '来源清单的身份或文件指针不完整', '按本次来源清单补齐可读原件并重新下载核验，不猜测或替换文件名');
+    if (!isRecord(row) || typeof row.reference !== 'string' || row.slot !== null && typeof row.slot !== 'string' || row.file !== null && typeof row.file !== 'string') failCall('invalid_parameters', '来源清单的身份或文件指针不完整', '按本次来源清单补齐可读原件并重新下载核验，不猜测或替换文件名', inEnglish('An entry of sources.json lacks its reference, its slot or its file', DOWNLOAD_AGAIN));
     const digest = SOURCE_REFERENCE.exec(row.reference)?.[1] ?? null;
     if (typeof row.file === 'string') {
       const bytes = digest === null ? null : await materialBytes(directory, row.file);
-      if (!bytes || sha256(bytes) !== digest) failCall('invalid_parameters', '来源文件与清单摘要不一致', '按本次来源清单补齐可读原件并重新下载核验，不猜测或替换文件名');
+      if (!bytes || sha256(bytes) !== digest) failCall('invalid_parameters', '来源文件与清单摘要不一致', '按本次来源清单补齐可读原件并重新下载核验，不猜测或替换文件名', inEnglish(`The bytes of ${row.file} do not have the digest that sources.json gives`, DOWNLOAD_AGAIN));
       if (typeof row.slot === 'string' && retained?.has(row.slot)) retained.set(row.slot, bytes);
     }
     materials.push({ slot: row.slot, role: typeof row.role === 'string' ? row.role : null, reference: row.reference, label: typeof row.label === 'string' ? row.label : null, media_type: typeof row.media_type === 'string' ? row.media_type : null, file: row.file, sha256: digest, ...(typeof row.withheld === 'string' ? { withheld: row.withheld } : {}) });
@@ -86,7 +88,7 @@ export async function readManifestSlots(directory: string, slots: readonly strin
   const result = new Map<string, { file: string; reference: string; bytes: Uint8Array }>();
   for (const [slot, bytes] of retained) {
     const rows = manifest.filter(row => row.slot === slot);
-    if (rows.length !== 1 || rows[0]!.file === null || bytes === null) failCall('invalid_parameters', '没有唯一可读的来源槽', '按本次来源清单补齐可读原件并重新下载核验，不猜测或替换文件名');
+    if (rows.length !== 1 || rows[0]!.file === null || bytes === null) failCall('invalid_parameters', '没有唯一可读的来源槽', '按本次来源清单补齐可读原件并重新下载核验，不猜测或替换文件名', inEnglish(`The slot ${slot} needs exactly one entry in sources.json, with a file that can be read; it has ${rows.length}`, DOWNLOAD_AGAIN));
     result.set(slot, { file: rows[0]!.file, reference: rows[0]!.reference, bytes });
   }
   return result;
@@ -97,9 +99,9 @@ export async function readSourceBytes(directory: string, slot: string): Promise<
   if (info === null) return materialBytes(directory, sourceFileName(slot, 'application/json'));
   const materials = await readSourceManifest(directory);
   const own = materials.filter(row => row.slot === slot);
-  if (own.length !== 1 || own[0].file === null) failCall('invalid_parameters', '没有唯一可读的来源槽', '按本次来源清单补齐可读原件并重新下载核验，不猜测或替换文件名');
+  if (own.length !== 1 || own[0].file === null) failCall('invalid_parameters', '没有唯一可读的来源槽', '按本次来源清单补齐可读原件并重新下载核验，不猜测或替换文件名', inEnglish(`The slot ${slot} needs exactly one entry in sources.json, with a file that can be read; it has ${own.length}`, DOWNLOAD_AGAIN));
   const bytes = await materialBytes(directory, own[0].file);
-  if (sha256(bytes) !== own[0].sha256) failCall('invalid_parameters', '来源文件在读取期间与声明摘要不符', '重新下载并核验原件后重试');
+  if (sha256(bytes) !== own[0].sha256) failCall('invalid_parameters', '来源文件在读取期间与声明摘要不符', '重新下载并核验原件后重试', inEnglish(`The bytes of ${own[0].file} changed while they were read`, DOWNLOAD_AGAIN));
   return bytes;
 }
 

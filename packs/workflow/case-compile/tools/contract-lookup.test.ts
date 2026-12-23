@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import BLOCKS from '../tables/blocks-format.json' with { type: 'json' };
 import { contractFixture, hostLiterals, writeContractDownload, type DownloadOptions } from '../testing/contract-lookup-fixture.ts';
+import { assertEnglish } from '../testing/english.ts';
 import { foreignCommands, shownCommands } from '../testing/shown-commands.ts';
 import { main } from './contract-lookup.ts';
 
@@ -73,17 +74,17 @@ test('--method without manifest and tampered/invalid inputs enforce closed error
       if (after) await after(dir);
       const r = await run(['--run', runDir, ...argv], dir);
       assert.equal(r.code, 1); assert.equal(r.stdout, ''); assert.match(r.stderr, pattern, r.stderr);
-      assert.ok(/^(参数无效|无权限|不存在|已被占用|暂时不可用)：/.test(r.stderr));
+      return r.stderr;
     } finally { await rm(dir, { recursive: true, force: true }); }
   };
-  await refuse({ tamper: 'contract' }, ['--method', 'widget-seat.configure'], /^参数无效：来源文件与清单摘要不一致/);
-  await refuse({ tamper: 'profile' }, ['--methods', 'widget-seat'], /^参数无效：来源文件与清单摘要不一致/);
-  await refuse({}, ['--method', 'widget-seat.configure'], /^不存在：.*sources[\\/]contract\.json/, (d) => rm(join(d, 'plan-run', 'sources', 'contract.json')));
-  await refuse({ withoutSlots: true }, ['--block', 'CONFIG'], /^参数无效：run\.json is missing frozen slots\.schema/);
-  await refuse({}, ['--method', 'nothing'], /^参数无效：--method expects <object>\.<method>/);
-  await refuse({}, ['--methods', 'widget-seat.configure'], /^参数无效：--methods expects a contract object name/);
-  await refuse({}, ['--block', 'CAP TURE'], /^参数无效：--block expects a block kind or plan member name/);
-  await refuse({}, ['--method', 'widget-seat.configure'], /^参数无效：.*not a valid frozen contract/, async (d) => {
+  assertEnglish(await refuse({ tamper: 'contract' }, ['--method', 'widget-seat.configure'], /^Invalid parameters: The bytes of sources\/(?:contract|profile)\.json do not have the digest/));
+  assertEnglish(await refuse({ tamper: 'profile' }, ['--methods', 'widget-seat'], /^Invalid parameters: The bytes of sources\/(?:contract|profile)\.json do not have the digest/));
+  assertEnglish(await refuse({}, ['--method', 'widget-seat.configure'], /^Not found: .*sources[\\/]contract\.json/, (d) => rm(join(d, 'plan-run', 'sources', 'contract.json'))));
+  assertEnglish(await refuse({ withoutSlots: true }, ['--block', 'CONFIG'], /^Invalid parameters: run\.json is missing frozen slots\.schema/));
+  assertEnglish(await refuse({}, ['--method', 'nothing'], /^Invalid parameters: --method expects <object>\.<method>/));
+  assertEnglish(await refuse({}, ['--methods', 'widget-seat.configure'], /^Invalid parameters: --methods expects a contract object name/));
+  assertEnglish(await refuse({}, ['--block', 'CAP TURE'], /^Invalid parameters: --block expects a block kind or plan member name/));
+  await refuse({}, ['--method', 'widget-seat.configure'], /^Invalid parameters: .*not a valid frozen contract/, async (d) => {
     const bytes = Buffer.from(JSON.stringify({ not: 'a contract' })), digest = createHash('sha256').update(bytes).digest('hex');
     await writeFile(join(d, 'plan-run', 'sources', 'contract.json'), bytes);
     const m = JSON.parse(await readFile(join(d, 'plan-run', 'sources.json'), 'utf8')) as Array<{ slot: string; sha256: string; reference: string }>;
@@ -152,7 +153,7 @@ test('the three forms may be mixed and repeated in any order; malformed argument
     const result = await run(['--run', runDir, ...args], dir);
     assert.equal(result.code, 1, args.join(' '));
     assert.equal(result.stdout, '');
-    assert.match(result.stderr, /^参数无效：/);
+    assert.match(result.stderr, /^Invalid parameters: /); assertEnglish(result.stderr);
   }
 });
 
@@ -161,11 +162,11 @@ test('a tampered or linked common source blocks every query before output', asyn
   t.after(() => rm(dir, { recursive: true, force: true }));
   const argv = ['--run', runDir, '--methods', 'widget-seat', '--methods', 'widget-host'];
   const changed = await run(argv, dir);
-  assert.equal(changed.code, 1); assert.equal(changed.stdout, ''); assert.match(changed.stderr, /^参数无效：/);
+  assert.equal(changed.code, 1); assert.equal(changed.stdout, ''); assert.match(changed.stderr, /^Invalid parameters: The bytes of sources\/inventory\.json /);
   await writeContractDownload(join(dir, runDir));
   const file = join(dir, runDir, 'sources', 'contract.json'), outside = join(dir, 'contract.json');
   await rename(file, outside);
   await symlink(outside, file);
   const linked = await run(argv, dir);
-  assert.equal(linked.code, 1); assert.equal(linked.stdout, ''); assert.match(linked.stderr, /^参数无效：/);
+  assert.equal(linked.code, 1); assert.equal(linked.stdout, ''); assert.match(linked.stderr, /^Invalid parameters: The source list points to a symbolic link: sources\/contract\.json\. /);
 });

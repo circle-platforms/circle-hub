@@ -1,6 +1,6 @@
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
-import { BRIEF_SCHEMA, FidelityCallError, fidelityBrief, fidelityJudgmentProblems, fidelityProblems, formatFidelityCallError, isFidelityBrief, isRecord } from '../functions/modules/fidelity-audit/index.ts';
+import { BRIEF_SCHEMA, FidelityCallError, fidelityBrief, fidelityJudgmentProblems, fidelityProblems, formatFidelityCallError, isFidelityBrief, isRecord, problemsForModel } from '../functions/modules/fidelity-audit/index.ts';
 
 const USAGE = "Usage: node '<skill_dir>/tools/fidelity-audit.ts' brief --original <case_json> --plan <plan_json> [--item <item_id>] --out <brief_json> | check --file <verdict_json> --brief <brief_json>";
 const EXIT_OF = { permission_denied: 77, not_found: 66, occupied: 75, invalid_parameters: 64, temporarily_unavailable: 1 } as const;
@@ -53,7 +53,7 @@ export async function runFidelityAuditCli(argv: readonly string[], io: { cwd?: s
     const checked = isRecord(verdict) && 'brief_sha256' in verdict ? fidelityProblems(brief, verdict) : fidelityJudgmentProblems(brief, verdict);
     const ok = !checked.problems.some((p) => p.code === 'fidelity_shape' || p.code === 'fidelity_stale');
     const count = (v: string) => checked.rows.filter((r) => r.verdict === v).length;
-    out(JSON.stringify({ ok, valid: ok, brief_sha256: brief.brief_sha256, problems: checked.problems, rows: checked.rows, preserved: count('preserved'), changed: count('changed'), unrealized: count('unrealized') }) + '\n');
+    out(JSON.stringify({ ok, valid: ok, brief_sha256: brief.brief_sha256, problems: problemsForModel(checked.problems), rows: checked.rows, preserved: count('preserved'), changed: count('changed'), unrealized: count('unrealized') }) + '\n');
     return ok ? 0 : 1;
   } catch (error) {
     if (error instanceof FidelityCallError) { err(error.message + '\n'); return EXIT_OF[error.category]; }

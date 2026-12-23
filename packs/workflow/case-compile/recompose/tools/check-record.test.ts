@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { assertEnglish } from '../../testing/english.ts';
 import { frozenRunFixture, writeFrozenRun, type FrozenRunFixture } from '../../testing/recompose-frozen.ts';
 import { main } from './check-record.ts';
 import { itemSubmission, submissionFor } from './submit-records.ts';
@@ -202,14 +203,14 @@ test('check-record rejects bad UTF-8, broken JSON, full schema misuse, missing i
     await writeFile(badUtf8, Buffer.from([0x7b, 0xff, 0xfe, 0x7d]));
     const rUtf8 = await runCli(['--file', badUtf8]);
     assert.equal(rUtf8.code, 1);
-    assert.match(rUtf8.err, /^参数无效：/);
+    assert.match(rUtf8.err, /^Invalid parameters: /);
     assert.match(rUtf8.out, /UTF-8/);
 
     const badJson = join(root, 'broken.json');
     await writeFile(badJson, '{"item": "n/1",', 'utf8');
     const rJson = await runCli(['--file', badJson]);
     assert.equal(rJson.code, 1);
-    assert.match(rJson.err, /^参数无效：/);
+    assert.match(rJson.err, /^Invalid parameters: /);
     assert.match(rJson.out, /JSON/);
 
     const fullSchema = join(root, 'full.json');
@@ -248,7 +249,7 @@ test('check-record rejects bad UTF-8, broken JSON, full schema misuse, missing i
     await writeFile(join(dupDir, 'b.json'), JSON.stringify(same), 'utf8');
     const rDup = await runCli(['--file', dupDir]);
     assert.equal(rDup.code, 1);
-    assert.match(rDup.err, /^已被占用：/);
+    assert.match(rDup.err, /^Occupied: /);
     assert.match(rDup.err, /n\/same/);
 
     const runDir = join(root, 'run');
@@ -262,7 +263,9 @@ test('check-record rejects bad UTF-8, broken JSON, full schema misuse, missing i
 
     const rMissing = await runCli(['--file', join(root, 'does-not-exist.json')]);
     assert.equal(rMissing.code, 1);
-    assert.match(rMissing.err, /^不存在：/);
+    assert.match(rMissing.err, /^Not found: /);
+    // The model that writes a record runs this check itself and reads its failure line.
+    for (const refused of [rFull, rNoMethod, rDup, rMissing, await runCli(['--records', oneDir])]) assertEnglish(refused.err);
 
     const linkPath = join(root, 'link.json');
     try {
@@ -276,7 +279,7 @@ test('check-record rejects bad UTF-8, broken JSON, full schema misuse, missing i
     }
     const rLink = await runCli(['--file', linkPath]);
     assert.equal(rLink.code, 1);
-    assert.match(rLink.err, /^参数无效：.*symlink/);
+    assert.match(rLink.err, /^Invalid parameters: .*symlink/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -305,7 +308,7 @@ test('a method source written as the original sentence is refused locally, once 
       assert.equal(problem.code, 'missing_input');
       assert.ok(problem.message.includes(value), problem.message);
     }
-    assert.match(result.err, /^参数无效：/);
+    assert.match(result.err, /^Invalid parameters: /);
   });
 });
 
@@ -381,7 +384,7 @@ test('the download must carry the locked command tree of the same run, or the ch
     await writeFile(join(noTree, 'run.json'), JSON.stringify(frozen.run));
     const missing = await runCli(['--file', recDir, '--run', noTree]);
     assert.equal(missing.code, 1);
-    assert.match(missing.err, /^不存在：/);
+    assert.match(missing.err, /^Not found: /);
     assert.match(missing.err, /knowledge\/nodes\.jsonl/);
     assert.match(missing.err, /download-run\.ts/);
 
@@ -389,7 +392,7 @@ test('the download must carry the locked command tree of the same run, or the ch
     await writeFrozenRun(other, { ...frozen, nodes: frozen.nodes.replace(frozen.run.run, 'run_01bbbbbbbbbbbbbbbbbbbbbbbb') });
     const wrong = await runCli(['--file', recDir, '--run', other]);
     assert.equal(wrong.code, 1);
-    assert.match(wrong.err, /^参数无效：/);
+    assert.match(wrong.err, /^Invalid parameters: /);
     assert.match(wrong.err, /knowledge\/nodes\.jsonl/);
     assert.ok(wrong.err.includes(frozen.run.run), wrong.err);
   } finally {
@@ -407,8 +410,8 @@ test('--run is the run directory: its run.json file, a missing directory and a l
     const runDir = join(root, 'recompose-run');
     await writeFrozenRun(runDir, frozen);
     await symlink(runDir, join(root, 'link-run'), process.platform === 'win32' ? 'junction' : undefined);
-    const form = "合法写法：--run '<run dir>' (directory containing run.json, not run.json itself)。";
-    for (const [value, fact] of [[join(runDir, 'run.json'), /^参数无效：--run path .*run\.json is not a regular directory/], [join(root, 'nothing'), /^不存在：--run directory not found: /], [join(root, 'link-run'), /^参数无效：--run path .*link-run is not a regular directory/]] as const) {
+    const form = "Expected: --run '<run dir>' (directory containing run.json, not run.json itself).";
+    for (const [value, fact] of [[join(runDir, 'run.json'), /^Invalid parameters: --run path .*run\.json is not a regular directory/], [join(root, 'nothing'), /^Not found: --run directory not found: /], [join(root, 'link-run'), /^Invalid parameters: --run path .*link-run is not a regular directory/]] as const) {
       const refused = await runCli(['--file', recDir, '--run', value]);
       assert.equal(refused.code, 1, value);
       assert.equal(refused.out, '', value);

@@ -1,12 +1,12 @@
 import TABLE from '../tables/field-homes.json' with {type:'json'};
 import {isRecord} from './text.ts';
-import {PLAN_DATA,listed} from './refusal-form.ts';
+import {PLAN_DATA,listedEnglish} from './refusal-form.ts';
 
 export interface Counterpart {field:string;declared_at:string;instead:string;says:string}
 export const counterparts=():readonly Counterpart[]=>TABLE.counterparts;
 
 const DEPTH=32;
-const ANY_INDEX='<序号>',ANY_KEY='<键>';
+const ANY_INDEX='<n>',ANY_KEY='<key>';
 
 export function fieldHomes(schema:unknown):ReadonlyMap<string,readonly string[]>{
  const homes=new Map<string,string[]>();
@@ -22,6 +22,7 @@ export function fieldHomes(schema:unknown):ReadonlyMap<string,readonly string[]>
  return homes;
 }
 
+/** What the self-check of a plan adds to a field the schema does not have where it stands. Its reader is the model that writes the plan. */
 export interface UnknownFieldNote {
  allowed:string[];
  also:string[];
@@ -32,15 +33,15 @@ export function unknownFieldNote(input:{homes:ReadonlyMap<string,readonly string
  const also:string[]=[],moves:string[]=[];
  for(const key of input.keys){
   const places=input.homes.get(key);
-  if(places!==undefined&&places.length)also.push(`${key} 在模式里的位置：${listed(places,4)}`);
+  if(places!==undefined&&places.length)also.push(`The schema has ${key} at ${listedEnglish(places,4)}`);
   const row=TABLE.counterparts.find(entry=>entry.field===key);
-  if(row!==undefined){also.push(`${row.says}（${PLAN_DATA}${row.instead}）`);moves.push(`${input.keys.length===1?'它':key+' '}的内容改写到 ${PLAN_DATA}${row.instead} 里`);}
+  if(row!==undefined){also.push(row.says);moves.push(`write what ${input.keys.length===1?'it':key} says in ${PLAN_DATA}${row.instead}`);}
   const inner=TABLE.inner.find(entry=>entry.field===key&&input.allowed.includes(entry.in));
-  if(inner!==undefined){also.push(inner.says);moves.push(`把${input.keys.length===1?'它':' '+key+' '}写到同一个块的 ${inner.in}`);}
+  if(inner!==undefined){also.push(inner.says);moves.push(`put ${input.keys.length===1?'it':key} into ${inner.in} of the same block`);}
  }
- const names=input.keys.join('、');
- const next=moves.length?`从这里删去 ${names}，${moves.join('，')}`
-  :also.length?`删去 ${names}，或把它写到上面列出的位置`
-  :`删去 ${names}，或改成允许的字段之一`;
+ const names=input.keys.join(', ');
+ const next=moves.length?`remove ${names} here; ${moves.join('; ')}`
+  :also.length?`remove ${names}, or write ${input.keys.length===1?'it':'each'} at one of its places above`
+  :`remove ${names}, or use one of the allowed fields`;
  return {allowed:[...input.allowed],also,next};
 }

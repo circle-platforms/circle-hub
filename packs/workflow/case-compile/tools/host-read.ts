@@ -4,16 +4,17 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { readTokenFromStdin, requireBearerToken } from '../functions/hub-retry.ts';
-import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
-import { readonlyLinuxProblem } from '../functions/readonly-linux.ts';
+import { parseHubOrigin } from '../functions/client-cli.ts';
+import { readonlyLinuxRefusal } from '../functions/readonly-linux.ts';
 import { SYSEXITS, clientErrorExitCode } from '../functions/sysexits.ts';
-import { failCall, parseCliOptions } from '../functions/text.ts';
+import { englishCallError, failCall, parseCliOptions } from '../functions/text.ts';
 import { whyFile } from '../functions/device-read-lines.ts';
-import { readDevice } from './device-read.ts';
+import { notReadText, readDevice } from './device-read.ts';
 import { hubTools, NotReady, type CallTool } from './open-compile.ts';
 import { resolveCwdRoots, resolveInsideCwd } from './workspace-path.ts';
 
-const USAGE = "host-read.ts --hub <MCP地址> --booking <test-bed 预订号> --inventory <doc:doc:名字> --host <测试主机名> --line <只读 Linux 命令> --out <host-reads/下相对路径> [--bed <测试环境名>]";
+// Only the writer of a plan reads what this tool prints: the pipeline starts it too and reads the files alone.
+const USAGE = "host-read.ts --hub <MCP address> --booking <run id of the test-bed booking> --inventory <doc:doc:name> --host <test host> --line <read-only Linux command> --out <path under host-reads/> [--bed <test environment>]";
 const READ_TIMEOUT_MS = 120_000;
 
 export interface HostRead { read: true; file: string; host: string; line: string; lines: number; chars: number; truncated: boolean }
@@ -27,19 +28,19 @@ export async function main(
 ): Promise<number> {
   try {
     const args = parseCliOptions(argv, { hub: true, booking: true, inventory: true, host: true, line: true, out: true, bed: false }, USAGE) as Record<string, string>;
-    if (!RUN_ID.test(args.booking)) failCall('invalid_parameters', '--booking 不是声明格式的运行编号', '写 test-bed 预订那次运行的编号后重试');
+    if (!RUN_ID.test(args.booking)) failCall('invalid_parameters', `--booking is not a run id: ${args.booking}`, 'Give the id of the run that booked the test environment');
     const host = args.host.trim();
-    if (!host || /[\u0000-\u001f\u007f]/.test(args.host)) failCall('invalid_parameters', '--host 必须是非空单行测试主机名', '写清单里的测试主机名后重试');
-    const lineProblem = readonlyLinuxProblem(args.line);
-    if (lineProblem !== null) failCall('invalid_parameters', lineProblem, '改写为白名单内的单行只读 Linux 命令后重试');
+    if (!host || /[\u0000-\u001f\u007f]/.test(args.host)) failCall('invalid_parameters', '--host is empty or holds a control character', 'Give the name of a test host as the inventory has it');
+    const refused = readonlyLinuxRefusal(args.line);
+    if (refused !== null) failCall('invalid_parameters', `--line is refused: ${refused.english}`, 'Write one line of read-only Linux commands from the list');
     const cwdRoots = resolveCwdRoots(cwd);
-    const target = resolveInsideCwd(cwdRoots, args.out, '--out', '写工作目录下的相对路径（如 host-reads/env-clientc.txt）');
-    if (target.relative === '.') failCall('invalid_parameters', '--out 必须指向工作目录下的具体文件路径', '写成如 host-reads/env-clientc.txt 后重试');
+    const target = resolveInsideCwd(cwdRoots, args.out, '--out', 'for example host-reads/env-clientc.txt');
+    if (target.relative === '.') failCall('invalid_parameters', '--out names the working directory itself instead of a file in it', 'Give the path of a file, for example host-reads/env-clientc.txt');
     let probePath = target.lexical;
     while (probePath !== cwdRoots.canonical && probePath !== cwdRoots.lexical) {
       const existing = await lstat(probePath).catch(() => null);
-      if (existing?.isSymbolicLink()) failCall('invalid_parameters', `--out 路径 ${args.out} 不能包含符号链接`, '改用工作目录内的普通文件路径后重试');
-      if (probePath === target.lexical && existing?.isDirectory()) failCall('invalid_parameters', `--out 路径 ${args.out} 是目录，必须写具体文件名`, '补充文件名（如 host-reads/env-clientc.txt）后重试');
+      if (existing?.isSymbolicLink()) failCall('invalid_parameters', `The path --out has a symbolic link: ${args.out}`, 'Give the path of a regular file inside the working directory');
+      if (probePath === target.lexical && existing?.isDirectory()) failCall('invalid_parameters', `--out is a directory: ${args.out}`, 'Add the name of a file, for example host-reads/env-clientc.txt');
       const parent = dirname(probePath);
       if (parent === probePath) break;
       probePath = parent;
@@ -61,10 +62,10 @@ export async function main(
       got = error.message.split('\n')[0]!.replace(/[：:]\s*$/, '').slice(0, 300);
     }
     if (typeof got === 'string') {
-      // The pipeline starts this read and does not wait for its answer: the reason stands where the output would have been.
+      // The words of the Hub stand where the output would have been, for the people who run the bed.
       await mkdir(dirname(target.canonical), { recursive: true });
       await writeFile(whyFile(target.canonical), got + '\n', { mode: 0o600 });
-      process.stdout.write(JSON.stringify({ read: false, why: got } satisfies NoHostRead) + '\n');
+      process.stdout.write(JSON.stringify({ read: false, why: notReadText(`test host ${host}`, line) } satisfies NoHostRead) + '\n');
       return SYSEXITS.EX_OK;
     }
     await mkdir(dirname(target.canonical), { recursive: true });
@@ -83,7 +84,7 @@ export async function main(
     );
     return SYSEXITS.EX_OK;
   } catch (error) {
-    process.stderr.write(formatClientCallError(error) + '\n');
+    process.stderr.write(englishCallError(error) + '\n');
     return clientErrorExitCode(error);
   }
 }

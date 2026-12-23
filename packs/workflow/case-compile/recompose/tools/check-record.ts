@@ -1,11 +1,10 @@
-import { formatClientCallError } from '../functions/client-cli.ts';
 import { realpathSync } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseSubmittedJson, readSubmittedFileBytes } from '../functions/hub-retry.ts';
 import { readFrozenEvidence, readKnowledgeNodes, runLocalChecks, type CheckedOutcome, type KnowledgeNodes } from '../functions/local-checks.ts';
-import { CallFailure, isRecord, parseCliOptions } from '../functions/text.ts';
+import { CallFailure, englishCallError, isRecord, parseCliOptions } from '../functions/text.ts';
 import type { CallErrorCategory } from '../functions/generated/vocabulary.ts';
 import { assertValidRecomposeShape, boundEvidenceSources, itemSubmission, submissionFor } from './submit-records.ts';
 import type { Verdict } from '../../../../../contracts/generated/vocabulary.ts';
@@ -96,7 +95,7 @@ function writeProblemStderr(
     .map((p) => (p.file ? `${p.file}: ${p.message}` : p.message))
     .join('; ');
   const suffix = problems.length > 5 ? ` (+${problems.length - 5} more in stdout)` : '';
-  process.stderr.write(formatClientCallError(new CallFailure(category, `${summary} (${detail}${suffix})`, nextStep)) + '\n');
+  process.stderr.write(englishCallError(new CallFailure(category, `${summary} (${detail}${suffix})`, nextStep)) + '\n');
 }
 
 function problemOf(file: string | undefined, { check, item, outcome }: CheckedOutcome): RecordProblem {
@@ -253,7 +252,7 @@ export async function main(argv: string[]): Promise<number> {
     }
     return 0;
   } catch (error) {
-    process.stderr.write(formatClientCallError(error) + '\n');
+    process.stderr.write(englishCallError(error) + '\n');
     return 1;
   }
 }

@@ -7,8 +7,7 @@ import {lockedTree,type LockedTree} from '../functions/generated/skills/command-
 import {parseRuntimeContract} from '../functions/runtime-contract.ts';
 import {hostShellOf,parseProfile} from '../functions/profile.ts';
 import {parseManifest,type ManifestBed} from '../functions/manifest.ts';
-import { formatClientCallError } from '../functions/client-cli.ts';
-import { CallFailure } from '../functions/text.ts';
+import { CallFailure, englishCallError, englishFact } from '../functions/text.ts';
 import { planStateOf } from '../functions/plan-state.ts';
 import { blockPositions, type BlockPosition } from '../functions/generated/skills/command-tools/command-check/knowledge-text.ts';
 import { readdirSync, readFileSync, realpathSync } from 'node:fs';
@@ -22,11 +21,11 @@ import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index
 import { writeOwnedRegularFile } from '../functions/source-cache.ts';
 import { loadRunObjects } from '../functions/source-materials.ts';
 export { loadRunObjects };
-import { describeExpansions, expandValue } from '../functions/length-literals.ts';
+import { expandValue, expansionsInEnglish } from '../functions/length-literals.ts';
 import { isItemHandling, ITEM_HANDLING, type ItemHandling } from '../functions/generated/vocabulary.ts';
 import { assertionTarget, timesInCommand } from '../functions/block-runtime.ts';
 import { blockPointer } from '../functions/blocks.ts';
-import { listed, PLAN_DATA } from '../functions/refusal-form.ts';
+import { listedEnglish, listed, PLAN_DATA } from '../functions/refusal-form.ts';
 import { readSlots, type PlanSlots } from '../functions/slots.ts';
 import { planDataOf } from '../functions/subject.ts';
 import { assertNoLoweredLiterals, isPlanIr, lowerPlanIrRecord, type PlanReviewFlag } from '../functions/plan-ir.ts';
@@ -34,8 +33,8 @@ import { isRecord, parseCliOptions, readObjectByRef } from '../functions/text.ts
 import { parsedPlanFile } from './submit-plans.ts';
 import { resolveCwdRoots, resolveExistingFileInsideCwd, resolveRun } from './workspace-path.ts';
 import { LATE_FILE, readLateFile, recompositionRecordOf, type RunLate } from '../functions/late.ts';
-import { authorStepCoverage, fidelityScope, fidelityBrief, fidelityJudgmentProblems, isFidelityBrief, uncoveredAuthorStepText, unknownAuthorStepRefs, type FidelityBrief } from '../functions/fidelity.ts';
-import { commandLevels, extractPriorDeviceRejections, findRepeatedDeviceRejection, repeatedRejectionReason, type CallTarget, type PriorDeviceRejection } from '../functions/rework-history.ts';
+import { authorStepCoverage, fidelityScope, fidelityBrief, fidelityJudgmentProblems, isFidelityBrief, problemsForModel, uncoveredAuthorStepText, unknownAuthorStepRefs, type FidelityBrief } from '../functions/fidelity.ts';
+import { commandLevels, extractPriorDeviceRejections, findRepeatedDeviceRejection, repeatedRejectionNote, type CallTarget, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { checkReturnsFormat } from '../functions/returns-format.ts';
 import { SCOPES } from '../functions/compile-schedule.ts';
 import type {Verdict} from '../../../../contracts/generated/vocabulary.ts';
@@ -217,9 +216,10 @@ export function writerTerms(payload: unknown, slots: PlanSlots | null, lists: Re
   const places = isRecord(payload) ? writtenPlaces(payload) : undefined;
   if (places === undefined) return null;
   const place = (pointer: string): WrittenPlace => { const inData = pointer.replace(TO_DATA, ''); return places(slots === null ? inData : blockPointer(slots, inData)); };
+  // An English text names a step by its pointer: the numbers of a file count from 1 and its pointers from 0. The numbers of a Chinese one are those of the file.
   const named = ({ pointer, added }: WrittenPlace, chinese?: string): string => {
     const [, list, at] = pointer.split('/'), n = Number(at) + 1;
-    if (chinese === undefined) { const it = list === 'steps' ? `step ${n}` : list === 'blocks' ? `block ${n}` : `entry ${n} of ${list}`; return added === undefined ? it : `the step the program added for ${it}`; }
+    if (chinese === undefined) return added === undefined ? `/${list}/${at}` : `the step the program added for /${list}/${at}`;
     const it = list === 'steps' ? `第 ${n} 步` : list === 'blocks' ? `第 ${n} 块` : `${list} 第 ${n} 条`;
     return added === undefined ? it : `程序为${it}加的一${chinese}`;
   };
@@ -227,7 +227,7 @@ export function writerTerms(payload: unknown, slots: PlanSlots | null, lists: Re
   const blocks = (slots?.steps ?? []).flatMap((step, i) => (step.id === undefined ? [] : [{ id: step.id, from: place(`/steps/${i}`) }])), ids = blocks.map((block) => block.id);
   const own = blocks.filter(({ from }) => from.added === undefined && from.pointer.startsWith('/blocks/')).map((block) => block.id);
   const ownList = (message: string): readonly [string, string] | undefined => {
-    for (let n = own.length < ids.length ? ids.length : 0; n > 0; n--) if (message.includes(listed(ids, n))) return [listed(ids, n), listed(own, n)];
+    for (let n = own.length < ids.length ? ids.length : 0; n > 0; n--) for (const list of [listedEnglish, listed]) if (message.includes(list(ids, n))) return [list(ids, n), list(own, n)];
     return lists.find(([sent]) => message.includes(sent));
   };
   // A text may quote the plan, and a number in such a quotation is the writer's own: it is known by the words in front of it. The pointers of the
@@ -333,7 +333,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
   } catch (error) {
     problems.push({
       pointer: '/slots/plan',
-      message: error instanceof Error ? error.message : 'Unable to expand length placeholder',
+      message: englishFact(error),
     });
     return { ok: false, file, item, handling, kind: null, expansions: [], counts: null, problems };
   }
@@ -344,16 +344,16 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     written = expanded.value;
     const preProblems = [...assertNoLoweredLiterals(expanded.value), ...hostFileProblems(expanded.value)];
     if (preProblems.length) {
-      return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: describeExpansions(file, expanded.expansions), counts: null, problems: preProblems.map((p) => ({ code: p.code, verdict: 'fail', pointer: p.pointer, message: p.message })) };
+      return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: expansionsInEnglish(file, expanded.expansions), counts: null, problems: preProblems.map((p) => ({ code: p.code, verdict: 'fail', pointer: p.pointer, message: p.message })) };
     }
     if (!isRecord(run)) {
-      return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: describeExpansions(file, expanded.expansions), counts: null, problems: [{ code: 'missing_input', pointer: '/run', message: 'plan-ir@1 requires --run <run dir> to lower address bindings, quote locators, and undo cleanup' }] };
+      return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: expansionsInEnglish(file, expanded.expansions), counts: null, problems: [{ code: 'missing_input', pointer: '/run', message: 'plan-ir@1 requires --run <run dir> to lower address bindings, quote locators, and undo cleanup' }] };
     }
     const items = Array.isArray(run.items) ? run.items : [];
     const frozenItem = items.find((row) => isRecord(row) && row.id === item) as Record<string, unknown> | undefined;
     const lowered = lowerPlanIrRecord(expanded.value, { run, item: frozenItem, catalog, late, objects });
     if (!lowered.ok) {
-      return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: describeExpansions(file, expanded.expansions), counts: null, problems: lowered.problems.map((p) => ({ code: p.code, verdict: 'fail', pointer: p.pointer, message: p.message })) };
+      return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: expansionsInEnglish(file, expanded.expansions), counts: null, problems: lowered.problems.map((p) => ({ code: p.code, verdict: 'fail', pointer: p.pointer, message: p.message })) };
     }
     expanded = { value: lowered.value, expansions: expanded.expansions };
     reviewFlags = lowered.review_flags;
@@ -369,7 +369,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
       item,
       handling,
       kind: null,
-      expansions: describeExpansions(file, expanded.expansions),
+      expansions: expansionsInEnglish(file, expanded.expansions),
       counts: null,
       problems,
     };
@@ -399,14 +399,14 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
         code: 'repeated_device_rejection',
         verdict: 'fail',
         pointer: checked.ok && checked.slots.blocks.length > 0 ? '/slots/plan/0/data/blocks' : '/slots/plan/0/data/steps',
-        message: repeatedRejectionReason(hit, catalog ? commandLevels(catalog, hit.normalized_command) : []),
+        message: repeatedRejectionNote(hit, catalog ? commandLevels(catalog, hit.normalized_command) : []),
       });
     }
   }
   if (run === undefined) {
     if (!checked.ok) {
-      for (const p of checked.problems) problems.push({ pointer: p.pointer, message: p.message });
-      return { ok: false, file, item, handling, kind: null, expansions: describeExpansions(file, expanded.expansions), counts: null, problems };
+      for (const p of checked.problems) problems.push({ pointer: p.pointer, message: p.english ?? p.message });
+      return { ok: false, file, item, handling, kind: null, expansions: expansionsInEnglish(file, expanded.expansions), counts: null, problems };
     }
     problems.push({ code: 'missing_input', pointer: '/run', message: 'Missing frozen run authority inputs; re-run with --run <downloaded run dir>. Passing structure alone does not authorize calls' });
     return result(checked.slots, { structureOk: true, authorityChecked: false, cleanupChecked: false, coverage: undefined });
@@ -463,7 +463,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
       handling,
       kind: slots === null ? null : slots.blocks.length > 0 ? 'blocks' : 'flat',
       ...(written !== null ? { ir_lowered: true, ...(reviewFlags.length ? { review_flags: reviewFlags } : {}) } : {}),
-      expansions: describeExpansions(file, expanded.expansions),
+      expansions: expansionsInEnglish(file, expanded.expansions),
       ...(state.coverage !== undefined ? { hub_checks: state.coverage } : {}),
       cleanup_checked: state.cleanupChecked,
       structure_ok: state.structureOk,
@@ -521,10 +521,10 @@ function formatProblemError(
 ): string {
   const detail = problems
     .slice(0, 5)
-    .map((p) => (p.pointer ? `${p.pointer}: ${p.message}` : p.message))
+    .map((p) => (p.pointer ? `${p.pointer}: ${p.message}` : p.message).replace(/\.$/, ''))
     .join('; ');
   const suffix = problems.length > 5 ? ` (${problems.length - 5} more in stdout)` : '';
-  return formatClientCallError(new CallFailure(category, `${summary} (${detail}${suffix})`, nextStep, { path: problems[0]?.pointer }));
+  return englishCallError(new CallFailure(category, `${summary} (${detail}${suffix})`, nextStep, { path: problems[0]?.pointer }));
 }
 
 type CachedCheckReply = { code: number; stdout: string; stderr: string };
@@ -581,7 +581,7 @@ function adviceForRun(slots: PlanSlots, contract: ParsedContract, profile: Parse
   const siblings = ready.flatMap((s) => { try { const p = readSlots(planDataOf(JSON.parse(s.text))); return p.ok ? [{ path: s.path, device: deviceCommandLines(contract, profile, p.slots).map((r) => r.line) }] : []; } catch { return []; } });
   const counted = slots.expects.flatMap(({ after, count, text }) => {
     const step = slots.steps[after - 1], echoed = step && count !== undefined ? timesInCommand(contract, profile, step, text) : 0;
-    return echoed > 0 && echoed < count! ? [`The output of ${step!.id ?? `step ${after}`} begins with the echo of its command, and the command holds ${JSON.stringify(text)} ${echoed} time(s): with count ${count} the check passes when the rest of the output holds it ${count! - echoed} time(s).`] : [];
+    return echoed > 0 && echoed < count! ? [`The output of ${step!.id ?? `/steps/${after - 1}`} begins with the echo of its command, and the command holds ${JSON.stringify(text)} ${echoed} time(s): with count ${count} the check passes when the rest of the output holds it ${count! - echoed} time(s).`] : [];
   });
   return [...counted, ...planAdvice({ device: device.map((r) => r.line), other, siblings })];
 }
@@ -624,7 +624,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
             kind: null,
             expansions: [],
             counts: null,
-            problems: [{ pointer: '', message: error instanceof Error ? error.message : 'Unable to parse file' }],
+            problems: [{ pointer: '', message: englishFact(error) }],
           });
           continue;
         }
@@ -694,11 +694,10 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
     try {
       parsed = parsedPlanFile(name, bytes);
     } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Unable to parse file';
-      const problem: CheckProblem = { pointer: '', message: msg };
+      const problem: CheckProblem = { pointer: '', message: englishFact(error) };
       stdout =
         JSON.stringify({ ok: false, mode: args.brief || name.endsWith('.verdict.json') ? 'verdict' : 'plan', file: args.file, problems: [problem] }) + '\n';
-      stderr = formatClientCallError(error) + '\n';
+      stderr = englishCallError(error) + '\n';
       return { code: 1, stdout, stderr };
     }
 
@@ -712,8 +711,8 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
         if (!isFidelityBrief(briefObj)) {
           throw new CallFailure('invalid_parameters', `--brief target ${args.brief} is not a valid scenario-fidelity brief`, 'Pass a .brief.json file generated by fidelity-brief.ts to --brief');
         }
-        const checked = fidelityJudgmentProblems(briefObj, parsed);
-        const ok = checked.problems.length === 0;
+        const checked = fidelityJudgmentProblems(briefObj, parsed), problems = problemsForModel(checked.problems);
+        const ok = problems.length === 0;
         stdout =
           JSON.stringify({
             ok,
@@ -722,13 +721,13 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
             brief: args.brief,
             steps: checked.rows.length,
             rows: checked.rows,
-            problems: checked.problems,
+            problems,
           }) + '\n';
         if (!ok) {
           stderr = formatProblemError(
             'invalid_parameters',
             `${name} failed checks against ${basename(args.brief)}`,
-            checked.problems,
+            problems,
             'Fix the verdict file per stdout problems or regenerate the brief with fidelity-brief.ts',
           ) + '\n';
           return { code: 1, stdout, stderr };
@@ -736,8 +735,8 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
         return { code: 0, stdout, stderr };
       }
 
-      const checked = fidelityJudgmentProblems(null, parsed);
-      const ok = checked.problems.length === 0;
+      const checked = fidelityJudgmentProblems(null, parsed), problems = problemsForModel(checked.problems);
+      const ok = problems.length === 0;
       stdout =
         JSON.stringify({
           ok,
@@ -746,13 +745,13 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
           brief: null,
           steps: checked.rows.length,
           rows: checked.rows,
-          problems: checked.problems,
+          problems,
         }) + '\n';
       if (!ok) {
         stderr = formatProblemError(
           'invalid_parameters',
           `${name} failed structure checks`,
-          checked.problems,
+          problems,
           'Fix .verdict.json per stdout problems and re-check',
         ) + '\n';
         return { code: 1, stdout, stderr };
@@ -805,7 +804,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
     if (cachePath !== null && cacheKey !== null) await writePlanCache(cachePath, cacheKey, reply);
     return reply;
   } catch (error) {
-    return { code: 1, stdout, stderr: formatClientCallError(error) + '\n' };
+    return { code: 1, stdout, stderr: englishCallError(error) + '\n' };
   }
 }
 

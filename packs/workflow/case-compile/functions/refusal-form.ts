@@ -33,3 +33,20 @@ export function refusalText(form:RefusalForm):string{
   `下一步：${form.next}`,
  ].join('；');
 }
+
+// The same three for the model that writes the plan. A refusal that people read too is given a form in each language, side by side.
+export function listedEnglish(values:readonly string[],limit:number=LISTED_LIMIT):string{
+ if(!values.length)return 'none';
+ return values.slice(0,limit).join(', ')+(values.length>limit?`... (${values.length} total)`:'');
+}
+
+export const shownEnglish=(value:unknown):string=>value===undefined?'nothing':shownValue(value);
+
+export function refusalEnglish(form:RefusalForm):string{
+ const facts=[
+  ...(form.place!==undefined?[`at ${form.place}`]:[]),
+  ...(form.seen!==undefined?[`got ${form.seen}`]:[]),
+  ...(form.allowed!==undefined?[`allowed: ${listedEnglish(form.allowed)}`]:[]),
+ ];
+ return [`${form.what}${facts.length?` (${facts.join('; ')})`:''}`,...(form.also??[]),`Next: ${form.next}`].map(part=>part.replace(/[.\s]+$/,'')).join('. ');
+}

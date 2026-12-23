@@ -60,9 +60,13 @@ export function entryLines(entry: EntryText): string[] {
   return [`${ENTRY_HEADING}${entry.reference}${source}${under}${cond}`, entry.statement];
 }
 
+/**
+ * A node as the text files and the briefs show it. Its children stand on one line, whose words are the program's; the entries are given as they are.
+ * Files written before 2026-12-23 have that line in Chinese: no reader looks at its words, and it is one line in both.
+ */
 export function nodeLines(path: string, children: readonly string[], entries: readonly EntryText[]): string[] {
   const out = [`# ${path}`];
-  if (children.length) out.push(`  子节点 ${children.length} 个：${children.join('、')}`);
+  if (children.length) out.push(`  children (${children.length}): ${children.join(', ')}`);
   for (const entry of inSourceOrder(entries)) out.push(...entryLines(entry));
   return out;
 }

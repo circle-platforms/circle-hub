@@ -141,12 +141,12 @@ test('the knowledge root the run locked comes with the run as files to read and 
   assert.equal(h.paths.filter((path) => path.endsWith('/knowledge')).length, 1, 'one request for the whole root');
   assert.deepEqual(await readFile(join(out, 'knowledge', 'nodes.jsonl')), bytes, 'the Hub\'s answer byte for byte');
   assert.equal(await readFile(join(out, 'knowledge', 'widgets.txt'), 'utf8'), [
-    '# /widgets', '  子节点 1 个：health', '',
+    '# /widgets', '  children (1): health', '',
     '# /widgets/health',
     `· Ref tree:${ROOT}/widgets/health@${ENTRY}`, 'widget health interval <seconds:int 1..60>', '  Set the health interval', '  seconds: 合成参数说明',
     `· Ref tree:${ROOT}/widgets/health@${'f'.repeat(64)}  when 合成条件`, '合成手册句：间隔缺省为 5 秒。', '', '',
   ].join('\n'), 'a heading line with the reference and the conditions, then the statement as it is; nothing in front of any of its lines');
-  assert.match(await readFile(join(out, 'knowledge', 'root.txt'), 'utf8'), /^# \/\n  子节点 2 个：widgets、手册 一\n/);
+  assert.match(await readFile(join(out, 'knowledge', 'root.txt'), 'utf8'), /^# \/\n  children \(2\): widgets, 手册 一\n/);
   const index = JSON.parse(await readFile(join(out, 'knowledge', 'index.json'), 'utf8'));
   assert.deepEqual([index.run, index.root, index.nodes, index.entries, index.sha256, index.files.map((f: { file: string }) => f.file)], [RUN, ROOT, 4, 3, sha(bytes), report.knowledge.files]);
   const other = join(await mkdtemp(join(tmpdir(), 'cc-download-')), 'run');

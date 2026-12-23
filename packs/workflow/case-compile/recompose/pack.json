@@ -45,8 +45,8 @@
     },
     {
       "path": "functions/client-cli.ts",
-      "sha256": "6f003ac8b14c03b96cc64e2d5746f297edf06b6e7081056d6bd0456194742414",
-      "size": 2152
+      "sha256": "f127746bd96d7eb76a833f9c53fedd6d0b747663700cfc7e737e003c86c65440",
+      "size": 2773
     },
     {
       "path": "functions/execution-context.ts",
@@ -70,8 +70,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/knowledge-text.ts",
-      "sha256": "333c41754f7119d0a80799fb96d4626ce026d2598fa31bed73051168462d3124",
-      "size": 8101
+      "sha256": "b06999ffcda909b079719c2eb39ccbe9bb2b19585e53611725c959cc067a517c",
+      "size": 8374
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/unread-line.ts",
@@ -155,8 +155,8 @@
     },
     {
       "path": "functions/source-materials.ts",
-      "sha256": "c834b854ad42adb24b869d93600fa58b0d91b54bc6edaa5bc7ec50af6ef42e7c",
-      "size": 9309
+      "sha256": "6f2b5f63e66228242931ff59221ff820175f6bf947ea380602a61db8270459f4",
+      "size": 10648
     },
     {
       "path": "functions/subject.ts",
@@ -165,8 +165,8 @@
     },
     {
       "path": "functions/text.ts",
-      "sha256": "83bce1a00043a9172368c2c37a97ec65ca6c09a478cfb5f17fea8a0f7d0438e9",
-      "size": 14109
+      "sha256": "351eafef966233b331a5714e99644323d7b741c2ce18d2db1aa1a04401991b17",
+      "size": 17451
     },
     {
       "path": "requirements.json",
@@ -240,8 +240,8 @@
     },
     {
       "path": "tools/check-record.ts",
-      "sha256": "36cd1c08ebd6970050ae3a97308a6c672a68735960f83e4ed5057bb0cf1b802b",
-      "size": 12241
+      "sha256": "5d281dd495c85d73207fa606f501514b57fe2bbe1338137c73346a3e6ba8c0e2",
+      "size": 12181
     },
     {
       "path": "tools/download-run.cli.json",

@@ -14,7 +14,10 @@ const USAGE = "device-read.ts --hub <MCP地址> --booking <test-bed 预订号> -
 const READ_TIMEOUT_MS = 120_000;
 
 export interface DeviceRead { read: true; file: string; line: string; device: string; lines: number; chars: number; truncated: boolean }
-export interface NoDeviceRead { read: false; why: string }
+/** compile-flow.js runs this tool and puts `why`, the words of the Hub, into what people read; `english` says the same event to a model that runs it. */
+export interface NoDeviceRead { read: false; why: string; english: string }
+/** What a model is told of a read that brought no output: what was asked, and that it was not read. The reason lies in whyFile, for the people who run the bed. */
+export const notReadText = (on: string, line: string): string => `"${line}" was not read on ${on}: the Hub returned no output of it`;
 
 export function readClaim(envelope: Record<string, unknown> | null): { output: string; truncated: boolean; observed: string | null } | string {
   const run = isRecord(envelope) && isRecord(envelope.run) ? envelope.run : null;
@@ -45,7 +48,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     try { got = await readDevice(tools(origin, bearer), { booking: args.booking, device: args.device, line: args.line.trim(), inventory: args.inventory, ...(args.bed ? { bed: args.bed } : {}) }); }
     catch (error) { if (!(error instanceof NotReady)) throw error; got = error.message.split('\n')[0]!.replace(/[：:]\s*$/, '').slice(0, 300); }
     // As for a host (host-read.ts): the reason stands where the output would have been.
-    if (typeof got === 'string') { await writeFile(whyFile(args.out), got + '\n', { mode: 0o600 }); process.stdout.write(JSON.stringify({ read: false, why: got } satisfies NoDeviceRead) + '\n'); return SYSEXITS.EX_OK; }
+    if (typeof got === 'string') { await writeFile(whyFile(args.out), got + '\n', { mode: 0o600 }); process.stdout.write(JSON.stringify({ read: false, why: got, english: notReadText(`device ${args.device}`, args.line.trim()) } satisfies NoDeviceRead) + '\n'); return SYSEXITS.EX_OK; }
     const head = `# Output of device ${args.device} for "${args.line.trim()}"${got.observed ? ` (read ${got.observed})` : ''}. The device reports it itself; local actions on it are not ruled out${got.truncated ? '. The output was too long and is cut' : ''}\n# It shows only the form and layout of the output. It is not the basis of an expected result value.\n`;
     await writeFile(args.out, head + got.output + (got.output.endsWith('\n') ? '' : '\n'), { flag: 'wx', mode: 0o600 });
     process.stdout.write(JSON.stringify({ read: true, file: args.out, line: args.line.trim(), device: args.device, lines: got.output.split('\n').length, chars: got.output.length, truncated: got.truncated } satisfies DeviceRead) + '\n');

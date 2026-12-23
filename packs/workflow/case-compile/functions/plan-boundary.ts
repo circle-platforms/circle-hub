@@ -4,9 +4,9 @@ import * as checkModule from './checks.ts';
 import * as subjectModule from './subject.ts';
 import {slotRecordProblems} from './slot-record.ts';
 import {selectedCatalog,type LockedTree,type SelectedCatalog} from './generated/skills/command-tools/command-check/catalog-selection.ts';
-import {isRecord,type Outcome} from './text.ts';
+import {englishFact,isRecord,type Outcome} from './text.ts';
 import {overlayOf,type RunLate} from './late.ts';
-import {LISTED_LIMIT,PLAN_DATA,shownValue} from './refusal-form.ts';
+import {PLAN_DATA,listedEnglish,shownValue} from './refusal-form.ts';
 import {frozenQuoteView,quoteVerdicts} from './quote-sources.ts';
 import type {QuotePlaces} from './subject.ts';
 import type {Verdict} from '../../../../contracts/generated/vocabulary.ts';
@@ -51,17 +51,16 @@ export function notRunReason(check:typeof CHECKS.checks[number]):string|null{
 }
 const stripData=(pointer:string):string=>pointer==='/data'?'':pointer.startsWith('/data/')?pointer.slice('/data'.length):pointer;
 const canonical=(value:unknown):string=>JSON.stringify(value,(_key,inner)=>isRecord(inner)?Object.fromEntries(Object.entries(inner).sort(([a],[b])=>a<b?-1:a>b?1:0)):inner);
-const enList=(values:readonly string[],limit:number=LISTED_LIMIT):string=>!values.length?'none':values.slice(0,limit).join(', ')+(values.length>limit?`... (${values.length} total)`:'');
 
 export function frozenRunProblem(run:unknown,item:string|null):BoundaryProblem{
  if(!isRecord(run))return {pointer:'/run',message:'--run did not resolve to a frozen run (at --run; got non-object JSON). Next: point --run to the downloaded plan-authoring run directory containing run.json, not a plan or verdict file; re-download instead of hand-editing.'};
  const groups=Array.isArray(run.groups)?run.groups.filter(isRecord):[],cases=groups.filter(group=>group.kind==='case-compile');
  const named=`run ${String(run.run)} (${String(run.pack)})`;
- if(cases.length!==1)return {pointer:'/run',message:`Frozen run lacks a unique case-compile group (at --run; got ${named} with ${cases.length} case-compile group(s), groups: ${groups.length?enList(groups.map(group=>String(group.kind))):'none'}; allowed: exactly 1 group with kind "case-compile"). Next: point --run to the downloaded plan-authoring run directory, not a recomposition or other run.`};
+ if(cases.length!==1)return {pointer:'/run',message:`Frozen run lacks a unique case-compile group (at --run; got ${named} with ${cases.length} case-compile group(s), groups: ${groups.length?listedEnglish(groups.map(group=>String(group.kind))):'none'}; allowed: exactly 1 group with kind "case-compile"). Next: point --run to the downloaded plan-authoring run directory, not a recomposition or other run.`};
  const rows=Array.isArray(run.items)?run.items.filter(isRecord):[],ids=rows.map(row=>String(row.id));
  const numbered=item===null?undefined:rows.find(row=>isRecord(row.fields)&&row.fields.autoid===item);
  const next=numbered!==undefined?`set /item to ${shownValue(numbered.id)}: ${shownValue(item)} is its case autoid (fields.autoid), not the item id`:ids.length?'set /item to one of the allowed item ids':'re-download the plan-authoring run and point --run to its directory';
- return {pointer:'/item',message:`Plan item is not in the frozen run (at /item; got ${item===null?'missing':shownValue(item)}; allowed: ${enList(ids.map(shownValue))}). ${named} has ${ids.length} item(s) in run.json items[].id (matching items/<n>.json id). Next: ${next}.`};
+ return {pointer:'/item',message:`Plan item is not in the frozen run (at /item; got ${item===null?'missing':shownValue(item)}; allowed: ${listedEnglish(ids.map(shownValue))}). ${named} has ${ids.length} item(s) in run.json items[].id (matching items/<n>.json id). Next: ${next}.`};
 }
 
 export function frozenContext(run:Record<string,unknown>,late?:RunLate|null):Record<string,unknown>{
@@ -73,32 +72,35 @@ export function checkInput(run:Record<string,unknown>,item:Record<string,unknown
  const overlay=typeof item.id==='string'?overlayOf(late,item.id):undefined;
  return {applies:'item',item:{id:item.id,label:item.label,location:item.location,fields:item.fields,...(overlay!==undefined?{late:overlay}:{})},slots,evidence:[],context:frozenContext(run,late),...(objects!==undefined?{objects}:{}),...(catalog!==undefined?{catalog:catalog.entries,catalog_complete:catalog.complete,...(catalog.missing!==undefined?{catalog_missing:catalog.missing}:{})}:{})};
 }
+export type Reader='model'|'people';
 /**
  * A refusal of a shared check has two readers. The Hub keeps and shows its Chinese words; the model that writes the plan gets the English ones, which stand beside
- * them where the refusal is made: `english` of a gap, `data.english` of an outcome.
+ * them where the refusal is made: `english` of a gap, `data.english` of an outcome. The command gate of the pipeline (command-tree-verdict.ts) puts refusals into
+ * sentences for people and asks for the words of the Hub.
  */
-export function problemsOf(outcome:Outcome):BoundaryProblem[]{
- const code=outcome.code??outcome.reason,forModel=(english:unknown,chinese:unknown):string=>typeof english==='string'?english:String(chinese??'');
+export function refusalsFor(reader:Reader,outcome:Outcome):BoundaryProblem[]{
+ const code=outcome.code??outcome.reason,told=(english:unknown,chinese:unknown):string=>reader==='model'&&typeof english==='string'?english:String(chinese??'');
  const gaps=isRecord(outcome.data)&&Array.isArray(outcome.data.problems)?outcome.data.problems.filter(isRecord):[];
- if(gaps.length)return gaps.map(({english,...gap})=>({...gap,...(code!==undefined?{code}:{}),pointer:String(gap.pointer??''),message:forModel(english,gap.message)}) as BoundaryProblem);
- return [{...(code!==undefined?{code}:{}),pointer:stripData(outcome.pointer??''),message:forModel(isRecord(outcome.data)?outcome.data.english:undefined,outcome.statement),verdict:outcome.verdict as Extract<Verdict,'fail'|'inconc'>}];
+ if(gaps.length)return gaps.map(({english,...gap})=>({...gap,...(code!==undefined?{code}:{}),pointer:String(gap.pointer??''),message:told(english,gap.message)}) as BoundaryProblem);
+ return [{...(code!==undefined?{code}:{}),pointer:stripData(outcome.pointer??''),message:told(isRecord(outcome.data)?outcome.data.english:undefined,outcome.statement),verdict:outcome.verdict as Extract<Verdict,'fail'|'inconc'>}];
 }
+export const problemsOf=(outcome:Outcome):BoundaryProblem[]=>refusalsFor('model',outcome);
 
 /** Why the quotes were not checked: the places the shape of the plan was refused at, each once. */
-export const refusedShape=(rows:ReadonlyArray<{pointer:string;code:string}>):string=>`contract_shape rejected this plan (${enList([...new Set(rows.map(row=>`${row.pointer||'the plan'} (${row.code})`))],3)}); Hub skips quote checks until prerequisites pass`;
+export const refusedShape=(rows:ReadonlyArray<{pointer:string;code:string}>):string=>`contract_shape rejected this plan (${listedEnglish([...new Set(rows.map(row=>`${row.pointer||'the plan'} (${row.code})`))],3)}); Hub skips quote checks until prerequisites pass`;
 function quoteCheck(found:QuotePlaces,run:Record<string,unknown>,tree:LockedTree|undefined):{rows:BoundaryProblem[];coverage:Pick<HubCheckCoverage,'ran'|'why'|'problems'|'unread'|'refused'>}{
  if(found.kind==='blocked')return {rows:[],coverage:{ran:false,why:refusedShape(found.blocked),refused:found.blocked}};
- if(found.kind==='gap')return {rows:[],coverage:{ran:false,why:`Missing prerequisite "${String(found.missing)}"; Hub skips quote checks until resolved`}};
+ if(found.kind==='gap')return {rows:[],coverage:{ran:false,why:'contract_shape could not decide on this plan (its problem says what is missing); Hub skips quote checks until it can'}};
  if(found.kind==='unreadable')return {rows:[],coverage:{ran:false,why:'Plan slots, frozen contract, or inventory unreadable; fix structure or re-download the run'}};
  const done=quoteVerdicts(found.item,found.places,frozenQuoteView(run,tree));
  const rows=done.outcomes.filter(outcome=>outcome.verdict!=='pass').flatMap(problemsOf);
  const unread=done.unread.map(row=>({pointer:row.frozen===true?`frozen item ${row.place}`:`${PLAN_DATA}${row.place}`,reference:row.reference,why:row.why}));
- const reasons=enList([...new Set(unread.map(row=>row.why))],3);
+ const reasons=listedEnglish([...new Set(unread.map(row=>row.why))],3);
  const decided=found.places.length-unread.length;
  return {rows,coverage:{ran:decided>0||found.places.length===0,problems:rows.length,...(unread.length?{why:`${unread.length} quote(s) unreadable locally (${reasons}); deferred to Hub submission receipt`,unread}:{})}};
 }
 
-export function planBoundary(input:{run:Record<string,unknown>;item:string;slots:unknown;catalog?:LockedTree;checks?:readonly string[];late?:RunLate|null;objects?:Readonly<Record<string,unknown>>}):BoundaryResult{
+export function planBoundary(input:{run:Record<string,unknown>;item:string;slots:unknown;catalog?:LockedTree;checks?:readonly string[];late?:RunLate|null;objects?:Readonly<Record<string,unknown>>;reader?:Reader}):BoundaryResult{
  const coverage:HubCheckCoverage[]=[],problems:BoundaryProblem[]=[],seen=new Set<string>();
  const add=(row:BoundaryProblem):void=>{const key=canonical(row);if(!seen.has(key)){seen.add(key);problems.push(row);}};
  const frozen=isRecord(input.run.slots)?input.run.slots.schema:undefined;
@@ -128,7 +130,7 @@ export function planBoundary(input:{run:Record<string,unknown>;item:string;slots
     for(const row of done.rows)add(row);
     coverage.push({check:check.id,requirements,...done.coverage});
    }catch(error){
-    add({code:'check_error',pointer:'',message:`Check ${check.id} failed to run locally: ${error instanceof Error?error.message:String(error)}`,verdict:'inconc'});
+    add({code:'check_error',pointer:'',message:`Check ${check.id} failed to run locally: ${englishFact(error)}`,verdict:'inconc'});
     coverage.push({check:check.id,requirements,ran:false,why:'Local execution error'});
    }
    continue;
@@ -140,10 +142,10 @@ export function planBoundary(input:{run:Record<string,unknown>;item:string;slots
    const built=(MODULES[subject.module][subject.export] as (value:unknown)=>unknown)(raw);
    outcomes=(MODULES[fn.module][fn.export??'default'] as (value:unknown)=>Outcome[])({check:check.id,subject:built,context:{run:input.run.run,requirement:requirements[0],pack:'case-compile',sets:{}},sources:{},unread_sources:[],...(input.objects!==undefined?{objects:input.objects}:{})});
   }catch(error){
-   add({code:'check_error',pointer:'',message:`Check ${check.id} failed to run locally: ${error instanceof Error?error.message:String(error)}`,verdict:'inconc'});
+   add({code:'check_error',pointer:'',message:`Check ${check.id} failed to run locally: ${englishFact(error)}`,verdict:'inconc'});
    coverage.push({check:check.id,requirements,ran:false,why:'Local execution error'});continue;
   }
-  const rows=outcomes.filter(outcome=>outcome.verdict!=='pass').flatMap(problemsOf);
+  const rows=outcomes.filter(outcome=>outcome.verdict!=='pass').flatMap(outcome=>refusalsFor(input.reader??'model',outcome));
   for(const row of rows)add(row);
   coverage.push({check:check.id,requirements,ran:true,problems:rows.length});
  }

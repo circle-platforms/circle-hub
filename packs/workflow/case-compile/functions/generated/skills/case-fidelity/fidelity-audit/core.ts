@@ -544,7 +544,12 @@ export function uncoveredAuthorStep(
 export const uncoveredAuthorStepText = (...given: Parameters<typeof uncoveredAuthorStep>): string => uncoveredAuthorStep(...given).message;
 
 export type FidelityCode = 'fidelity_missing' | 'fidelity_stale' | 'fidelity_shape' | 'scenario_changed' | 'author_step_unrealized' | 'author_step_unbound';
-export interface FidelityProblem { code: FidelityCode; pointer: string; message: string }
+/** message is for the people who read a check, english the same for the model that wrote the verdict. A verdict that is missing or stale is told to people alone. */
+export interface FidelityProblem { code: FidelityCode; pointer: string; message: string; english?: string }
+/** The problems as a tool prints them to a model: with the English text, where there is one, in place of the other. */
+export const problemsForModel = (problems: readonly FidelityProblem[]): Array<Omit<FidelityProblem, 'english'>> => problems.map(({ english, ...problem }) => ({ ...problem, message: english ?? problem.message }));
+type Refused = { ok: false; pointer: string; message: string; english: string };
+const refused = (pointer: string, message: string, english: string): Refused => ({ ok: false, pointer, message, english });
 export type DisclosureStatus = 'unconfirmed' | '未确认';
 export type DisclosureActor = 'model' | '模型';
 export interface ModelDisclosure { status: DisclosureStatus; decided_by: DisclosureActor; model_version: string; request_sha256?: string; prompt_version?: string; review_required_steps?: string[] }
@@ -558,40 +563,40 @@ const GATE_ACTIONS = ['pass', 'review', 'reject'] as const;
 const DISCLOSURE_STATUSES = ['unconfirmed', '未确认'] as const;
 const DISCLOSURE_ACTORS = ['model', '模型'] as const;
 
-function validateModelBase(raw: unknown, at: string, name: string, allowed: readonly string[]): { ok: true; record: Record<string, unknown>; status: DisclosureStatus; decided_by: DisclosureActor; model_version: string; request_sha256?: string } | { ok: false; pointer: string; message: string } {
-  if (!isRecord(raw) || Object.keys(raw).some((k) => !allowed.includes(k))) return { ok: false, pointer: at, message: name === 'model_disclosure' ? `model_disclosure 仅允许 ${allowed.join('、')}` : 'model_judgment 字段超出约定集合' };
-  if (!(DISCLOSURE_STATUSES as readonly unknown[]).includes(raw.status)) return { ok: false, pointer: `${at}/status`, message: `${name}.status 须为 unconfirmed 或 未确认` };
-  if (!(DISCLOSURE_ACTORS as readonly unknown[]).includes(raw.decided_by)) return { ok: false, pointer: `${at}/decided_by`, message: `${name}.decided_by 须为 model 或 模型` };
-  if (!isShortStr(raw.model_version, 128)) return { ok: false, pointer: `${at}/model_version`, message: `${name}.model_version 须为非空版本串（<=128 字）` };
-  if (raw.request_sha256 !== undefined && !isSha64(raw.request_sha256)) return { ok: false, pointer: `${at}/request_sha256`, message: `${name}.request_sha256 须为 64 字符摘要` };
+function validateModelBase(raw: unknown, at: string, name: string, allowed: readonly string[]): { ok: true; record: Record<string, unknown>; status: DisclosureStatus; decided_by: DisclosureActor; model_version: string; request_sha256?: string } | Refused {
+  if (!isRecord(raw) || Object.keys(raw).some((k) => !allowed.includes(k))) return refused(at, name === 'model_disclosure' ? `model_disclosure 仅允许 ${allowed.join('、')}` : 'model_judgment 字段超出约定集合', `${name} must be an object with no fields but ${allowed.join(', ')}`);
+  if (!(DISCLOSURE_STATUSES as readonly unknown[]).includes(raw.status)) return refused(`${at}/status`, `${name}.status 须为 unconfirmed 或 未确认`, `${name}.status must be "unconfirmed" or "未确认"`);
+  if (!(DISCLOSURE_ACTORS as readonly unknown[]).includes(raw.decided_by)) return refused(`${at}/decided_by`, `${name}.decided_by 须为 model 或 模型`, `${name}.decided_by must be "model" or "模型"`);
+  if (!isShortStr(raw.model_version, 128)) return refused(`${at}/model_version`, `${name}.model_version 须为非空版本串（<=128 字）`, `${name}.model_version must be a version of 1 to 128 characters`);
+  if (raw.request_sha256 !== undefined && !isSha64(raw.request_sha256)) return refused(`${at}/request_sha256`, `${name}.request_sha256 须为 64 字符摘要`, `${name}.request_sha256 must be a digest of 64 characters`);
   return { ok: true, record: raw, status: raw.status as DisclosureStatus, decided_by: raw.decided_by as DisclosureActor, model_version: raw.model_version, ...(raw.request_sha256 !== undefined ? { request_sha256: raw.request_sha256 } : {}) };
 }
 
-export function validateModelDisclosure(raw: unknown, at: string): { ok: true; value: ModelDisclosure } | { ok: false; pointer: string; message: string } {
+export function validateModelDisclosure(raw: unknown, at: string): { ok: true; value: ModelDisclosure } | Refused {
   const b = validateModelBase(raw, at, 'model_disclosure', ['status', 'decided_by', 'model_version', 'request_sha256', 'prompt_version', 'review_required_steps']);
   if (!b.ok) return b;
   const { record } = b;
-  if (record.prompt_version !== undefined && !isShortStr(record.prompt_version, 128)) return { ok: false, pointer: `${at}/prompt_version`, message: 'model_disclosure.prompt_version 须为非空字符串（<=128 字）' };
+  if (record.prompt_version !== undefined && !isShortStr(record.prompt_version, 128)) return refused(`${at}/prompt_version`, 'model_disclosure.prompt_version 须为非空字符串（<=128 字）', 'model_disclosure.prompt_version must be a string of 1 to 128 characters');
   if (record.review_required_steps !== undefined && (!Array.isArray(record.review_required_steps) || record.review_required_steps.length > LIMITS.steps || record.review_required_steps.some((s) => !isShortStr(s, 64)))) {
-    return { ok: false, pointer: `${at}/review_required_steps`, message: 'model_disclosure.review_required_steps 须为步骤号字符串数组' };
+    return refused(`${at}/review_required_steps`, 'model_disclosure.review_required_steps 须为步骤号字符串数组', 'model_disclosure.review_required_steps must be a list of ids of test steps');
   }
   return { ok: true, value: { status: b.status, decided_by: b.decided_by, model_version: b.model_version, ...(b.request_sha256 ? { request_sha256: b.request_sha256 } : {}), ...(record.prompt_version !== undefined ? { prompt_version: record.prompt_version as string } : {}), ...(record.review_required_steps !== undefined ? { review_required_steps: [...(record.review_required_steps as string[])] } : {}) } };
 }
 
-export function validateModelJudgment(raw: unknown, at: string): { ok: true; value: ModelJudgment } | { ok: false; pointer: string; message: string } {
+export function validateModelJudgment(raw: unknown, at: string): { ok: true; value: ModelJudgment } | Refused {
   const b = validateModelBase(raw, at, 'model_judgment', ['status', 'decided_by', 'model_version', 'task', 'choice', 'confidence', 'gate', 'request_sha256']);
   if (!b.ok) return b;
   const { record } = b;
-  if (!TASKS.includes(record.task as (typeof TASKS)[number])) return { ok: false, pointer: `${at}/task`, message: 'model_judgment.task 只能是 match、choice、sequence' };
-  if (!isShortStr(record.choice, 128)) return { ok: false, pointer: `${at}/choice`, message: 'model_judgment.choice 须为非空字符串' };
+  if (!TASKS.includes(record.task as (typeof TASKS)[number])) return refused(`${at}/task`, 'model_judgment.task 只能是 match、choice、sequence', 'model_judgment.task must be match, choice or sequence');
+  if (!isShortStr(record.choice, 128)) return refused(`${at}/choice`, 'model_judgment.choice 须为非空字符串', 'model_judgment.choice must be a string of 1 to 128 characters');
   if (record.confidence !== null && (typeof record.confidence !== 'number' || !Number.isFinite(record.confidence) || record.confidence < 0 || record.confidence > 1)) {
-    return { ok: false, pointer: `${at}/confidence`, message: 'model_judgment.confidence 须为 0..1 有限小数或 null' };
+    return refused(`${at}/confidence`, 'model_judgment.confidence 须为 0..1 有限小数或 null', 'model_judgment.confidence must be a number from 0 to 1, or null');
   }
   let gate: ModelJudgment['gate'];
   if (record.gate !== undefined) {
-    if (!isRecord(record.gate) || Object.keys(record.gate).some((k) => k !== 'action' && k !== 'reason')) return { ok: false, pointer: `${at}/gate`, message: 'model_judgment.gate 只允许 action 和可选 reason' };
-    if (!GATE_ACTIONS.includes(record.gate.action as (typeof GATE_ACTIONS)[number])) return { ok: false, pointer: `${at}/gate/action`, message: 'model_judgment.gate.action 只能是 pass、review、reject' };
-    if (record.gate.reason !== undefined && (typeof record.gate.reason !== 'string' || [...record.gate.reason].length > 512)) return { ok: false, pointer: `${at}/gate/reason`, message: 'model_judgment.gate.reason 长度不能超过 512' };
+    if (!isRecord(record.gate) || Object.keys(record.gate).some((k) => k !== 'action' && k !== 'reason')) return refused(`${at}/gate`, 'model_judgment.gate 只允许 action 和可选 reason', 'model_judgment.gate has action and may have reason, nothing else');
+    if (!GATE_ACTIONS.includes(record.gate.action as (typeof GATE_ACTIONS)[number])) return refused(`${at}/gate/action`, 'model_judgment.gate.action 只能是 pass、review、reject', 'model_judgment.gate.action must be pass, review or reject');
+    if (record.gate.reason !== undefined && (typeof record.gate.reason !== 'string' || [...record.gate.reason].length > 512)) return refused(`${at}/gate/reason`, 'model_judgment.gate.reason 长度不能超过 512', 'model_judgment.gate.reason must be a string of at most 512 characters');
     gate = { action: record.gate.action as 'pass' | 'review' | 'reject', ...(typeof record.gate.reason === 'string' ? { reason: record.gate.reason } : {}) };
   }
   return { ok: true, value: { status: b.status, decided_by: b.decided_by, model_version: b.model_version, task: record.task as ModelJudgment['task'], choice: record.choice, confidence: record.confidence as number | null, ...(gate ? { gate } : {}), ...(b.request_sha256 ? { request_sha256: b.request_sha256 } : {}) } };
@@ -603,7 +608,8 @@ export function embedFidelity(brief: FidelityBrief, judgment: Record<string, unk
 
 export function fidelityJudgmentProblems(brief: FidelityBrief | null, judgment: unknown): { problems: FidelityProblem[]; rows: FidelityRow[] } {
   if (!isRecord(judgment) || Object.keys(judgment).some((k) => !['steps', 'disclosure', 'model_disclosure'].includes(k))) {
-    return { problems: [{ code: 'fidelity_shape', pointer: '/', message: '判断文件只写 steps、disclosure（及可选 model_disclosure）；brief_sha256 由并入步骤写入，不由独立判断填写' }], rows: [] };
+    return { problems: [{ code: 'fidelity_shape', pointer: '/', message: '判断文件只写 steps、disclosure（及可选 model_disclosure）；brief_sha256 由并入步骤写入，不由独立判断填写',
+      english: 'the verdict file has steps and disclosure, may have model_disclosure, and nothing else. The program writes brief_sha256 when it takes the verdict over' }], rows: [] };
   }
   return validateFidelityRows(brief, judgment, '');
 }
@@ -628,44 +634,48 @@ export function fidelityProblems(brief: FidelityBrief, fidelity: unknown, opts: 
 }
 
 function validateFidelityRows(brief: FidelityBrief | null, fidelity: Record<string, unknown>, at: string): { problems: FidelityProblem[]; rows: FidelityRow[] } {
-  const shape = (pointer: string, message: string) => ({ problems: [{ code: 'fidelity_shape' as const, pointer, message }], rows: [] });
-  if (typeof fidelity.disclosure !== 'string' || !fidelity.disclosure.trim() || fidelity.disclosure.length > LIMITS.disclosure) return shape(`${at}/disclosure`, `disclosure 是给用户看的一段中文说明，1 到 ${LIMITS.disclosure} 字`);
+  const shape = (pointer: string, message: string, english: string) => ({ problems: [{ code: 'fidelity_shape' as const, pointer, message, english }], rows: [] });
+  if (typeof fidelity.disclosure !== 'string' || !fidelity.disclosure.trim() || fidelity.disclosure.length > LIMITS.disclosure) return shape(`${at}/disclosure`, `disclosure 是给用户看的一段中文说明，1 到 ${LIMITS.disclosure} 字`, `disclosure must be a paragraph in Chinese for the user, of 1 to ${LIMITS.disclosure} characters`);
   if (fidelity.model_disclosure !== undefined) {
     const md = validateModelDisclosure(fidelity.model_disclosure, `${at}/model_disclosure`);
-    if (!md.ok) return shape(md.pointer, md.message);
+    if (!md.ok) return shape(md.pointer, md.message, md.english);
   }
-  if (!Array.isArray(fidelity.steps) || !fidelity.steps.length || fidelity.steps.length > LIMITS.steps) return shape(`${at}/steps`, `steps 是 1 到 ${LIMITS.steps} 行判断，每条测试步骤一行`);
+  if (!Array.isArray(fidelity.steps) || !fidelity.steps.length || fidelity.steps.length > LIMITS.steps) return shape(`${at}/steps`, `steps 是 1 到 ${LIMITS.steps} 行判断，每条测试步骤一行`, `steps must hold 1 to ${LIMITS.steps} rows, one for each test step`);
   const expected = brief?.author_steps.map((s) => s.n), indices = brief ? new Set(brief.blocks.map((b) => b.index)) : null;
   const rows: FidelityRow[] = [], seen = new Set<string>(), rowKeys = new Set(['n', 'verdict', 'step_indices', 'rationale', 'model_judgment']);
   for (const [k, raw] of fidelity.steps.entries()) {
     const p = `${at}/steps/${k}`;
     if (!isRecord(raw) || Object.keys(raw).some((k2) => !rowKeys.has(k2)) || !['n', 'verdict', 'step_indices', 'rationale'].every((req) => Object.hasOwn(raw, req))) {
-      return shape(p, '每行须写 n、verdict、step_indices、rationale（可选 model_judgment）');
+      return shape(p, '每行须写 n、verdict、step_indices、rationale（可选 model_judgment）', 'a row has n, verdict, step_indices and rationale, may have model_judgment, and nothing else');
     }
     let modelJudgment: ModelJudgment | undefined;
     if (raw.model_judgment !== undefined) {
       const mj = validateModelJudgment(raw.model_judgment, `${p}/model_judgment`);
-      if (!mj.ok) return shape(mj.pointer, mj.message);
+      if (!mj.ok) return shape(mj.pointer, mj.message, mj.english);
       modelJudgment = mj.value;
     }
-    if (typeof raw.n !== 'string' || !raw.n.trim() || expected !== undefined && !expected.includes(raw.n)) return shape(`${p}/n`, `n 抄简报 author_steps 里的测试步骤号（${expected?.join('、') ?? '非空步骤号'}）`);
-    if (seen.has(raw.n)) return shape(`${p}/n`, `测试步骤 ${raw.n} 判了两次；每条只判一次`);
-    if (!(FIDELITY_VERDICTS as readonly unknown[]).includes(raw.verdict)) return shape(`${p}/verdict`, `verdict 只能是 ${FIDELITY_VERDICTS.join('、')}`);
-    if (!Array.isArray(raw.step_indices) || raw.step_indices.length > LIMITS.indices || raw.step_indices.some((i) => typeof i !== 'number' || !Number.isSafeInteger(i) || i < 0 || indices !== null && !indices.has(i))) return shape(`${p}/step_indices`, '只写简报 blocks 里的 index');
-    if (typeof raw.rationale !== 'string' || !raw.rationale.trim() || raw.rationale.length > LIMITS.rationale) return shape(`${p}/rationale`, `rationale 写判断依据，只依据简报里的原文和计划步骤，1 到 ${LIMITS.rationale} 字`);
+    if (typeof raw.n !== 'string' || !raw.n.trim() || expected !== undefined && !expected.includes(raw.n)) return shape(`${p}/n`, `n 抄简报 author_steps 里的测试步骤号（${expected?.join('、') ?? '非空步骤号'}）`, `n must be the id of a test step as author_steps of the brief has it${expected ? `: ${expected.join(', ')}` : ''}`);
+    if (seen.has(raw.n)) return shape(`${p}/n`, `测试步骤 ${raw.n} 判了两次；每条只判一次`, `the test step ${raw.n} is judged twice; judge each test step once`);
+    if (!(FIDELITY_VERDICTS as readonly unknown[]).includes(raw.verdict)) return shape(`${p}/verdict`, `verdict 只能是 ${FIDELITY_VERDICTS.join('、')}`, `verdict must be one of ${FIDELITY_VERDICTS.join(', ')}`);
+    if (!Array.isArray(raw.step_indices) || raw.step_indices.length > LIMITS.indices || raw.step_indices.some((i) => typeof i !== 'number' || !Number.isSafeInteger(i) || i < 0 || indices !== null && !indices.has(i))) return shape(`${p}/step_indices`, '只写简报 blocks 里的 index', 'step_indices must be a list of values that index has in blocks of the brief');
+    if (typeof raw.rationale !== 'string' || !raw.rationale.trim() || raw.rationale.length > LIMITS.rationale) return shape(`${p}/rationale`, `rationale 写判断依据，只依据简报里的原文和计划步骤，1 到 ${LIMITS.rationale} 字`, `rationale must say in 1 to ${LIMITS.rationale} characters what the judgment rests on, from the texts and the plan steps of the brief alone`);
     seen.add(raw.n);
     rows.push({ n: raw.n, verdict: raw.verdict as FidelityVerdict, step_indices: [...new Set(raw.step_indices as number[])].sort((a, b) => a - b), rationale: raw.rationale.trim(), ...(modelJudgment ? { model_judgment: modelJudgment } : {}) });
   }
   const undecided = expected?.filter((n) => !seen.has(n)) ?? [];
-  if (undecided.length) return shape(`${at}/steps`, `测试步骤 ${undecided.join('、')} 没有判断；每条测试步骤恰好一行`);
+  if (undecided.length) return shape(`${at}/steps`, `测试步骤 ${undecided.join('、')} 没有判断；每条测试步骤恰好一行`, `no judgment of the test steps ${undecided.join(', ')}; each test step has exactly one row`);
   const problems: FidelityProblem[] = [];
   for (const row of rows) {
     const p = `${at}/steps/${fidelity.steps.findIndex((s) => isRecord(s) && s.n === row.n)}`;
     const step = brief?.author_steps.find((s) => s.n === row.n);
     const adapted = step?.author_text !== undefined ? '这一步有适配记录：适配不证明原文自相矛盾，也不说明计划不用修；对照原文、适配和依据，保留原文写明的约束，适配带进来的取值不是原文的约束。' : '';
-    if (brief && row.verdict === 'changed') problems.push({ code: 'scenario_changed', pointer: p, message: cut(`审计判测试步骤 ${row.n} 的场景被改了：复核它引用的证据，保留原文写的约束，改计划，或报告已证实的障碍。${adapted}审计理由：${row.rationale}`, LIMITS.changed) });
-    else if (brief && row.verdict === 'unrealized') problems.push({ code: 'author_step_unrealized', pointer: p, message: cut(`没有计划步骤实现测试步骤 ${row.n}：补上实现它的步骤，或报告它实现不了的原因。审计理由：${row.rationale}`, LIMITS.unrealized) });
-    else if (row.verdict === 'preserved' && !row.step_indices.length) problems.push({ code: 'author_step_unbound', pointer: `${p}/step_indices`, message: `审计判测试步骤 ${row.n} 保留了，却没有指出计划里哪几步实现它；判保留的每条步骤都要写 step_indices` });
+    const adaptedToo = step?.author_text !== undefined ? 'This step was adapted. That does not show that the author contradicts himself, nor that the plan is right: compare the author\'s text, the adaptation and its ground, and keep the conditions the author wrote; a value that the adaptation brought in is none of them. ' : '';
+    if (brief && row.verdict === 'changed') problems.push({ code: 'scenario_changed', pointer: p, message: cut(`审计判测试步骤 ${row.n} 的场景被改了：复核它引用的证据，保留原文写的约束，改计划，或报告已证实的障碍。${adapted}审计理由：${row.rationale}`, LIMITS.changed),
+      english: cut(`the audit judges that the plan changes the scenario of the test step ${row.n}. Look at the evidence it cites, keep the conditions of the author's text and change the plan, or report an obstacle that is proved. ${adaptedToo}Its reason: ${JSON.stringify(row.rationale)}`, LIMITS.changed) });
+    else if (brief && row.verdict === 'unrealized') problems.push({ code: 'author_step_unrealized', pointer: p, message: cut(`没有计划步骤实现测试步骤 ${row.n}：补上实现它的步骤，或报告它实现不了的原因。审计理由：${row.rationale}`, LIMITS.unrealized),
+      english: cut(`no step of the plan carries out the test step ${row.n}. Add one that does, or report why it cannot be carried out. The reason of the audit: ${JSON.stringify(row.rationale)}`, LIMITS.unrealized) });
+    else if (row.verdict === 'preserved' && !row.step_indices.length) problems.push({ code: 'author_step_unbound', pointer: `${p}/step_indices`, message: `审计判测试步骤 ${row.n} 保留了，却没有指出计划里哪几步实现它；判保留的每条步骤都要写 step_indices`,
+      english: `the test step ${row.n} is judged preserved, and its row does not say which steps of the plan carry it out; a preserved row needs step_indices` });
   }
   return { problems, rows };
 }

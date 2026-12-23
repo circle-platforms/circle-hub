@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { canonicalOf, collapseJsonText, collapseText, describeExpansions, expandText, expandValue, MAX_LABEL, namesIn, tokensOf } from './length-literals.ts';
+import { assertEnglish } from '../testing/english.ts';
+import { englishCallError, englishFact, formatCallError } from './text.ts';
+import { canonicalOf, collapseJsonText, collapseText, describeExpansions, expandText, expandValue, expansionsInEnglish, MAX_LABEL, namesIn, tokensOf } from './length-literals.ts';
 import { lengthAdvice } from './plan-advice.ts';
 
 const labelsOf = (literal: string) => literal.split('.').map((label) => label.length);
@@ -40,6 +42,8 @@ test('the same placeholder gives the same literal everywhere in a case, and text
   assert.equal(value.n, 3); assert.equal(value.ok, true);
   assert.equal(expansions.length, 3);
   assert.deepEqual(describeExpansions('00.json', expansions as never), ['00.json：{{domain:253}} → 253 字符，4 段，各段 63/63/63/61']);
+  assert.deepEqual(expansionsInEnglish('00.json', expansions as never), ['00.json: {{domain:253}} -> 253 characters, 4 labels of 63/63/63/61']);
+  assert.deepEqual(expansionsInEnglish('00.json', [...expandText('{{name:9}} {{domain:5}} {{name:9}}').expansions]), ['00.json: {{name:9}} -> 9 characters', '00.json: {{domain:5}} -> 5 characters, 1 label of 5']);
 });
 
 test('a placeholder that cannot be met, or is written in another form, is refused rather than sent', () => {
@@ -52,6 +56,24 @@ test('a placeholder that cannot be met, or is written in another form, is refuse
   assert.throws(() => expandText('{{domain:253:b}}'), /长度占位写法不对/);
   assert.throws(() => expandText('{{name:5000}}'), /超过 4096/);
   assert.equal(expandText('RESTORE_FROM {} and {0} stay').text, 'RESTORE_FROM {} and {0} stay');
+});
+
+test('each refusal of a placeholder is told to its writer in English, and the Chinese ones stay as they were', () => {
+  const cases: Array<[string, string, string]> = [
+    ['{{name:5000}}', '占位 {{name:5000}} 的长度超过 4096。把长度占位值 N 写在 1 到 4096 之间，或使用原始资料明确给出的完整字面量。', '1 to 4096'],
+    ['{{domain:50|a b}}', '占位 {{domain:50|a b}} 的固定部分只能是不含空白和引号的可见 ASCII 字符。长度占位的固定前后缀仅使用不含空白、引号和反斜杠的可见 ASCII 字符。', 'visible ASCII'],
+    ['{{name:3|abc}}', '占位 {{name:3|abc}} 的固定部分已有 3 字符，补不出 3 字符。缩短固定前后缀，使声明长度至少还能容纳 1 个填充字符。', 'have 3 characters already'],
+    ['{{domain:10|www.example|com}}', '占位 {{domain:10|www.example|com}} 的固定部分已有 16 字符，补不出 10 字符的域名。缩短固定域名前后缀，把补充点号也计入总长度，并至少留下 1 个填充字符。', 'have 16 characters already'],
+    ['{{domain:50|a..b}}', '占位 {{domain:50|a..b}} 的固定部分有空的一段（连续的点或首尾的点）。移除固定域名前后缀中的连续点和会形成空段的首尾点后重试。', 'empty label'],
+    [`{{domain:200|${'x'.repeat(64)}}}`, `占位 {{domain:200|${'x'.repeat(64)}}} 的固定部分有一段超过 63 字符；要一段超长时写 {{name:N}}。缩短固定域名每段至 63 字符以内；需要超长单段的用例明确使用 {{name:N}}。`, '{{name:N}}'],
+    ['widget {{ name: 64 }}', '长度占位写法不对："widget {{ name: 64 }}"；写 {{domain:253}}、{{domain:253|前缀|后缀}} 或 {{name:64}}。使用 {{domain:253}}、{{domain:253|前缀|后缀}} 或 {{name:64}} 这种完整占位写法。', '{{domain:253|<prefix>|<suffix>}}'],
+  ];
+  for (const [text, chinese, english] of cases) {
+    let thrown: unknown; try { expandText(text); } catch (error) { thrown = error; }
+    assert.equal(formatCallError(thrown), '参数无效：' + chinese);
+    for (const said of [englishCallError(thrown), englishFact(thrown)]) assertEnglish(said, text);
+    assert.ok(englishCallError(thrown).includes(english), englishCallError(thrown));
+  }
 });
 
 // The inverse of the expansion: the long names an expanded text holds come back as the placeholders they were made from.

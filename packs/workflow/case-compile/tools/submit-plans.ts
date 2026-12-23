@@ -2,7 +2,7 @@ import { formatClientCallError } from '../functions/client-cli.ts';
 import { recompositionRecordOf } from '../functions/late.ts';
 import { fetchLate } from '../functions/refresh-late.ts';
 import { SYSEXITS, ExitFailure, clientErrorExitCode } from '../functions/sysexits.ts';
-import { CallFailure, isRecord, parseCliOptions, jsonSyntaxFact } from '../functions/text.ts';
+import { CallFailure, inEnglish, isRecord, parseCliOptions, jsonSyntaxFact } from '../functions/text.ts';
 import { planStateOf } from '../functions/plan-state.ts';
 import { realpathSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
@@ -38,9 +38,13 @@ export const SKIPPED_NOTE = (items: string[]): string => items.map((item) => `�
 export function parsedPlanFile(name: string, bytes: Uint8Array, kind: 'plan' | 'record' = 'plan'): unknown {
   let text: string;
   try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
-  catch { throw new CallFailure('invalid_parameters', `${name} 不是合法的 UTF-8 文本`, '请把此文件重新写为 UTF-8 JSON 后重试脚本合并', { path: name }); }
+  catch { throw new CallFailure('invalid_parameters', `${name} 不是合法的 UTF-8 文本`, '请把此文件重新写为 UTF-8 JSON 后重试脚本合并', { path: name, ...inEnglish(`${name} is not valid UTF-8`, 'Write the file again as UTF-8 JSON') }); }
   try { return JSON.parse(text); }
-  catch { throw new CallFailure('invalid_parameters', `${name} 不是合法的 JSON：${jsonSyntaxFact(text, kind === 'plan')}`, '请修复此处的 JSON 结构后重试；引号内的双引号和反斜杠要转义' + (kind === 'plan' ? '，长脚本改用 file 字段' : ''), { path: name, legal_form: '{"item":"<编号>","handling":"handled","slots":{"plan":[]}}' }); }
+  catch {
+    const fault = jsonSyntaxFact(text, kind === 'plan');
+    throw new CallFailure('invalid_parameters', `${name} 不是合法的 JSON：${fault}`, '请修复此处的 JSON 结构后重试；引号内的双引号和反斜杠要转义' + (kind === 'plan' ? '，长脚本改用 file 字段' : ''), { path: name, legal_form: '{"item":"<编号>","handling":"handled","slots":{"plan":[]}}',
+      ...inEnglish(`${name} is not valid JSON: ${fault}`, 'Correct the JSON there. A double quote or a backslash inside a string is escaped' + (kind === 'plan' ? '; a long script goes into the field file' : ''), '{"item":"<id>","handling":"handled","slots":{"plan":[]}}') });
+  }
 }
 
 export async function expandPlanFiles(directory: string): Promise<string[]> {

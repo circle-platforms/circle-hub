@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sourceFileName, sourceMaterialNames, readManifestSlots, readSourceManifest, readSourceBytes } from './source-materials.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
+import { assertEnglish } from '../testing/english.ts';
+import { englishCallError, formatCallError } from './text.ts';
 const a = Buffer.from('{"synthetic":"a"}'), b = Buffer.from('{"synthetic":"b"}'), c = Buffer.from('{"synthetic":"c"}');
 test('names use the explicit media declaration and stable collision-free repeated-slot ordinals', () => {
   assert.equal(sourceFileName('contract', 'application/json'), 'contract.json'); assert.equal(sourceFileName('subject', 'text/plain', 1), 'subject.2.txt'); assert.equal(sourceFileName('opaque', 'application/octet-stream'), 'opaque');
@@ -57,4 +59,34 @@ test('manifest file links and source links never provide material bytes', async 
     await writeFile(join(root,'sources.json'),JSON.stringify([{slot:'contract',reference:`src:${sha256(a)}`,file:'sources/linked'}])); await assert.rejects(()=>readSourceManifest(root));
     await assert.rejects(readManifestSlots(root, ['contract']));
   } finally { await rm(root,{recursive:true,force:true}); }
+});
+test('a download a model cannot read is told in English with the file it is about, and the Chinese words stay as they were', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'cc-material-words-')), MEND = '按本次来源清单补齐可读原件并重新下载核验，不猜测或替换文件名';
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, 'sources')); await writeFile(join(root, 'sources', 'a.json'), a); await symlink(join(root, 'sources', 'a.json'), join(root, 'sources', 'link.json'));
+  const row = (over: Record<string, unknown> = {}) => ({ slot: 'contract', reference: `src:${sha256(a)}`, file: 'sources/a.json', ...over });
+  const said = async (manifest: unknown, read: () => Promise<unknown> = () => readSourceManifest(root)): Promise<{ chinese: string; english: string }> => {
+    await writeFile(join(root, 'sources.json'), typeof manifest === 'string' ? manifest : JSON.stringify(manifest));
+    try { await read(); } catch (error) { return { chinese: formatCallError(error), english: englishCallError(error) }; }
+    throw new Error('the sources were read');
+  };
+  const cases: Array<[unknown, string, string, (() => Promise<unknown>)?]> = [
+    ['{', '来源清单不是完整的 UTF-8 JSON。重新下载并核验 sources.json，不从损坏文本推断文件名', 'sources.json'],
+    [{}, `来源清单格式不完整。${MEND}`, 'not a list'],
+    [[{ slot: 'contract' }], `来源清单的身份或文件指针不完整。${MEND}`, 'reference'],
+    [[row({ file: '../a.json' })], '来源清单中的文件路径越界或不合法。重新下载原始资料，使用清单中的工作目录内相对文件指针', '../a.json'],
+    [[row({ file: 'sources/link.json' })], `来源清单不能指向符号链接。${MEND}`, 'sources/link.json'],
+    [[row({ file: 'sources' })], `来源清单指向的不是普通文件。${MEND}`, 'not a regular file'],
+    [[row({ reference: `src:${sha256(b)}` })], `来源文件与清单摘要不一致。${MEND}`, 'sources/a.json'],
+    [[row(), row()], `没有唯一可读的来源槽。${MEND}`, 'exactly one entry', () => readManifestSlots(root, ['contract'])],
+    [[row({ file: null })], `没有唯一可读的来源槽。${MEND}`, 'contract', () => readSourceBytes(root, 'contract')],
+  ];
+  for (const [manifest, chinese, english, read] of cases) {
+    const got = await said(manifest, read);
+    assert.equal(got.chinese, `参数无效：${chinese}。`);
+    assertEnglish(got.english, chinese); assert.ok(got.english.includes(english), got.english);
+  }
+  await symlink(root, join(root, 'linked')); let linked: unknown;
+  try { await readSourceManifest(join(root, 'linked')); } catch (error) { linked = error; }
+  assert.equal(formatCallError(linked), '参数无效：来源目录不是普通目录。使用工作目录内的真实来源目录后重试。'); assertEnglish(englishCallError(linked));
 });

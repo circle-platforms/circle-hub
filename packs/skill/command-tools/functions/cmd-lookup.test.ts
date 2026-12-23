@@ -273,11 +273,18 @@ test('08-7 dual-track answers strip inline provenance tags for members and discl
   assert.ok(miss.disclosure_rule?.includes('APV v10.2.3 的现有手册和命令树里没有写这个问题'), miss.disclosure_rule);
   assert.ok(miss.disclosure_rule?.includes('不能凭经验猜测或编造'), miss.disclosure_rule);
   assert.ok(miss.member_text.includes('APV v10.2.3 的现有手册和命令树里没有写这个问题'));
+  // The text of the lookup is for the model that runs it; member_text and disclosure_rule are for the person who asked.
+  const told = (text: string): string => /^# Disclosure: (.*)$/m.exec(text)![1]!;
+  assert.doesNotMatch(told(miss.text), /[\u3000-\u9fff]/); for (const words of ['APV v10.2.3', '(searched: the command tree (/commands), the manual (/manual)', 'Do not guess']) assert.ok(told(miss.text).includes(words), told(miss.text));
+  assert.deepEqual(miss.searched_scope.sources.slice(0, 2), ['命令树(/commands)', '命令手册(/manual)']);
+  assert.match(told(lookupCommandQa({ ...source, run: { ...source.run, version: undefined } } as LookupSource, { mode: 'param', query: 'orbit becon add' }).text), new RegExp(`the locked version \\(${fixture.root.slice(0, 12)}\\)`));
+  assert.match(told(lookupCommandQa(versionedSource, { mode: 'verify', commands: ['nothing of the tree'] }).text), /do not have this/);
 
   const partial = lookupCommandQa(versionedSource, { mode: 'heads', query: 'unknown-prefix', searched_scope: { complete_manual_searched: false, sources: ['命令树(/commands)'] } });
   assert.equal(partial.matched, false);
   assert.equal(partial.evidence_status, 'partial_search');
-  assert.ok(partial.disclosure_rule?.includes('仅检索了部分资料'), partial.disclosure_rule);
+  assert.equal(partial.disclosure_rule, '仅检索了部分资料（已检索：命令树(/commands)），其余范围未在本次锁定下载内，不能断言全手册无此内容。');
+  assert.match(told(partial.text), /^only a part of the material was searched \(命令树\(\/commands\)\)\. /, 'the sources a caller names are told as it names them');
 });
 
 test('a command whose declared level is not a configuration level is answered with no inverse to write', () => {
