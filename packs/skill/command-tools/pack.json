@@ -53,8 +53,8 @@
     },
     {
       "path": "functions/modules/plan-lowering/host-file.ts",
-      "sha256": "18d1b3a2cd4f5c429dbd6eb92d1cd28f40bb212fbee054027203802aa80cd84a",
-      "size": 4402
+      "sha256": "f2e0555bfacc8b3d8dd2be95b6441403d80766fb6ccf12366dbed107bb35f33e",
+      "size": 4001
     },
     {
       "path": "functions/modules/plan-lowering/host-script.ts",
@@ -63,13 +63,13 @@
     },
     {
       "path": "functions/modules/plan-lowering/index.ts",
-      "sha256": "1bb3f6badc998b4cbdcb99ecdb88a4f38f74e823204cadd4fadff24be91e3524",
-      "size": 72546
+      "sha256": "35fb36a5de64b5acc98bd6262c0f52c414c1ea5ed515287297fff9d74273039d",
+      "size": 71942
     },
     {
       "path": "functions/modules/plan-lowering/plan-ir.schema.json",
-      "sha256": "0b6e576e0ce25369606d554148b08a47e53471435517087abb0b9886069dbf87",
-      "size": 16567
+      "sha256": "4014e444d9a80a8cfb0c38d8e67992c7d6ae0948f824f3f59808752d1ab29084",
+      "size": 16504
     },
     {
       "path": "skill.json",

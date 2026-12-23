@@ -1237,19 +1237,13 @@ test('a command the product declares without undo needs no cleanup, automatic or
   assert.ok(!manual.ok && manual.problems.some((p) => p.code === 'manual_cleanup_not_allowed'));
 });
 
-test('a file may name a tool of the pack: it is sent compressed, reads as that, and an unknown name or a second text is refused', () => {
-  const packed = 'H4sI' + 'A'.repeat(3000), step = (file: Record<string, unknown>) => readPlan({ steps: [{ id: 't', object: 'host0', method: 'shell', args: [], keywords: {}, file: { path: '/tmp/x_h2.py', ...file } }], expects: [{ after: 1, text: 'x', locator: { atom_id: 'a4' } }] });
-  const sent = lowerPlanIr(step({ tool: 'peer' }), ctx({ hostTools: { peer: packed } }));
-  assert.ok(sent.ok, JSON.stringify(sent));
-  const steps = (sent.payload.slots!.plan[0]!.data as { steps: Array<{ object: string; args: string[] }> }).steps;
-  assert.equal(steps.length, 2);
-  assert.equal(steps.map((s) => /^printf %s (\S+)/.exec(s.args[0]!)![1]).join(''), packed);
-  assert.match(steps[1]!.args[0]!, /&& base64 -d <\/tmp\/x_h2\.py\.b64 \| gzip -d >\/tmp\/x_h2\.py && rm -f .* && python3 -m py_compile \/tmp\/x_h2\.py && printf 'FILE_%s\\n' OK$/);
-  assert.match(hostFileTexts(steps.map((s) => ({ object: s.object, line: s.args[0]! })))[1]!, /^write \/tmp\/x_h2\.py, a tool of the pack/);
-  const refusal = (file: Record<string, unknown>) => { const got = lowerPlanIr(step(file), ctx({ hostTools: { peer: packed } })); return got.ok ? '' : got.problems.map((p) => p.message).join(' '); };
-  assert.match(refusal({ tool: 'other' }), /"other" is no tool of the pack; it has peer/);
-  assert.match(refusal({ tool: 'peer', content: 'x' }), /content or tool, not both/);
-  assert.match(refusal({}), /or file\.tool names a tool of the pack/);
+test('a file has its text and a name under /tmp, and a plan of an earlier pack that carries a compressed tool still reads as that', () => {
+  const step = (file: Record<string, unknown>) => readPlan({ steps: [{ id: 't', object: 'host0', method: 'shell', args: [], keywords: {}, file: { path: '/tmp/x_h2.py', ...file } }], expects: [{ after: 1, text: 'x', locator: { atom_id: 'a4' } }] });
+  const refusal = (file: Record<string, unknown>) => { const got = lowerPlanIr(step(file), ctx()); return got.ok ? '' : got.problems.map((p) => p.message).join(' '); };
+  for (const file of [{}, { tool: 'h2peer' }, { content: '' }]) assert.match(refusal(file), /file\.content is the full text of the file/);
+  assert.match(refusal({ content: 'x', path: '/etc/x' }), /directly under \/tmp/); assert.equal(refusal({ content: 'x = 1' }), '');
+  const lines = ['printf %s H4sIAAAA >/tmp/x_h2.py.b64', "printf %s BBBB >>/tmp/x_h2.py.b64 && base64 -d </tmp/x_h2.py.b64 | gzip -d >/tmp/x_h2.py && rm -f /tmp/x_h2.py.b64 && python3 -m py_compile /tmp/x_h2.py && printf 'FILE_%s\\n' OK"];
+  assert.match(hostFileTexts(lines.map((line) => ({ object: 'host0', line })))[1]!, /^write \/tmp\/x_h2\.py, a tool of /);
 });
 
 test('the scripts of a plan are lowered as they are written, with the addresses of the plan in them', () => {

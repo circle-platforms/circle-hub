@@ -5,8 +5,6 @@
 
 /** The longest host command a plan has been seen to pass with has 2,580 characters. */
 export const HOST_FILE_LINE_CHARS = 2400;
-/** The scripts a pack carries for test hosts, by name, each gzipped and in base64: a plan names one in file.tool and the program sends it. */
-export type HostTools = Readonly<Record<string, string>>;
 /**
  * What the program sends a test host ahead of the first command a case has for it. The executor takes the first prompt it sees for the end of a
  * command, and on a terminal of 80 columns bash draws the prompt line once more when a command fills the line to its last column (14 of 17 such
@@ -23,20 +21,17 @@ export const hostFilePathProblem = (path: unknown): string | null => typeof path
   : 'file.path is a name directly under /tmp made of letters, digits, "_", "-" and "."';
 
 const partsOf = (text: string): string[] => { const parts: string[] = []; for (let at = 0; at < text.length; at += PART_CHARS) parts.push(text.slice(at, at + PART_CHARS)); return parts; };
-const carried = (path: string, text: string, unpack: string): string[] => partsOf(text).map((part, n, parts) => `printf %s ${part} ${n ? '>>' : '>'}${path}.b64` + (n < parts.length - 1 ? '' : ` && base64 -d <${path}.b64 ${unpack}>${path} && rm -f ${path}.b64${path.endsWith('.py') ? ` && python3 -m py_compile ${path}` : ''} && printf 'FILE_%s\\n' OK`));
-
 /** The commands that write the text to the path, in order. The last one also compiles a Python file and prints FILE_OK when all of it worked. */
 export function hostFileLines(path: string, content: string): string[] {
   const bytes = new TextEncoder().encode(content.endsWith('\n') ? content : content + '\n');
   let binary = ''; for (const byte of bytes) binary += String.fromCharCode(byte);
-  return carried(path, btoa(binary), '');
+  return partsOf(btoa(binary)).map((part, n, parts) => `printf %s ${part} ${n ? '>>' : '>'}${path}.b64` + (n < parts.length - 1 ? ''
+    : ` && base64 -d <${path}.b64 >${path} && rm -f ${path}.b64${path.endsWith('.py') ? ` && python3 -m py_compile ${path}` : ''} && printf 'FILE_%s\\n' OK`));
 }
-/** The same for a tool of the pack, which comes compressed. */
-export const hostToolLines = (path: string, packed: string): string[] => carried(path, packed, '| gzip -d ');
 
 /**
  * What each command shows a reader: a command that writes a file by hostFileLines reads as the file it completes, or as the part of it
- * that it carries; any other command reads as it is.
+ * that it carries; any other command reads as it is. Plans of case-compile 3.38 may carry a tool of that pack, compressed.
  */
 export function hostFileTexts(commands: ReadonlyArray<{ object: string; line: string }>): string[] {
   const open = new Map<string, string>();
@@ -46,7 +41,7 @@ export function hostFileTexts(commands: ReadonlyArray<{ object: string; line: st
     const [, part, how, path, last, zipped] = found, key = object + ' ' + path, held = (how === '>' ? '' : open.get(key) ?? '') + part;
     if (last === undefined) { open.set(key, held); return `write ${path} (a part; the whole text is with the step that completes it)`; }
     open.delete(key);
-    if (zipped) return `write ${path}, a tool of the pack sent compressed, compile it and print FILE_OK`;
+    if (zipped) return `write ${path}, a tool of case-compile 3.38 sent compressed, compile it and print FILE_OK`;
     try {
       const binary = atob(held), text = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(binary, (c) => c.charCodeAt(0)));
       return `write ${path}${path!.endsWith('.py') ? ', compile it' : ''} and print FILE_OK. Its text:\n${text}`;

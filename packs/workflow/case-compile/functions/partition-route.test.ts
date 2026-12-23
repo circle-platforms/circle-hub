@@ -41,8 +41,9 @@ function engineeringCatalog() {
   return catalog;
 }
 
-function fixture(engineeringAllowed = false) {
+function fixture(engineeringAllowed = false, runtime: Record<string, unknown> = {}) {
   const doc = structuredClone(CONTRACT_DOC) as any;
+  Object.assign(doc.runtime, runtime);
   if (engineeringAllowed) doc.effects.effect_0.commands.push(engineeringIdentity);
   const base = doc.entries.find((row: { e: string; f: string }) => row.e === 'widget-seat' && row.f === 'configure');
   for (const [object, methods] of [
@@ -304,7 +305,11 @@ test('a call in the global session of the device of a partition case is allowed 
   const opts = { contract, profile };
   assert.deepEqual(requiredContext(undefined, recomposition(), [], steps, opts), route);
   assert.equal(executionContextGaps(profile, steps, route, { contract }).find(gap => gap.pointer === '/steps/1/method')?.verdict, 'fail');
-  assert.deepEqual(executionContextGaps(profile, steps, route, { contract, globalOnlyStepIndexes: new Set([1]) }), []);
+  const at = (order: PlanStep[], index: number, rule = contract) => executionContextGaps(profile, order, route, { contract: rule, globalOnlyStepIndexes: new Set([index]) });
+  assert.deepEqual(at([global, selected], 0), [], 'before the partition is switched on');
+  const [late, ...others] = at(steps, 1);
+  assert.deepEqual([late!.pointer, late!.verdict, others.length], ['/steps/1/method', 'fail', 0]); assert.match(late!.message, /Put this read in front of step 1, or make it in the partition/);
+  assert.deepEqual(at(steps, 1, fixture(false, { global_session_after_partition: true }).contract), [], 'an executor that says it logs in again');
   const policy = { ...COMMAND_CATALOG.policy, global_only_prefixes: ['/commands/widget/health'] };
   const run = (step: PlanStep, catalog = { ...COMMAND_CATALOG, policy }) => planCommands(contract, profile, { bucket: 'bed-a', blocks: [], replacements: [], expects: [], steps: [step] }, catalog, route);
   const partition = run(selected), read = run(global);

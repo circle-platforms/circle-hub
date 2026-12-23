@@ -5,7 +5,7 @@ import { isRecord } from './text.ts';
 import { bindArguments } from './binding.ts';
 import { listed } from './refusal-form.ts';
 import type { AllowedCall, RuntimeProfile } from './profile.ts';
-import { runtimeMethod, type RuntimeContract, type RuntimeEntry } from './runtime-contract.ts';
+import { runtimeMethod, sourceDocument, type RuntimeContract, type RuntimeEntry } from './runtime-contract.ts';
 import type { PlanStep } from './slots.ts';
 import type { AuthorityGap } from './typed-authority.ts';
 
@@ -136,6 +136,12 @@ export function legacyGlobalGaps(contract: RuntimeContract | undefined, profile:
   return gaps;
 }
 
+/**
+ * Whether a global query may follow the commands of a partition. Switching a partition on moves the addresses of the device into it, and the session
+ * of the administrator ends with them. An executor that takes this for its own doing says so in its rule; an older one fails the case for it.
+ */
+export const keepsGlobalSession = (contract: RuntimeContract): boolean => { const runtime = sourceDocument(contract)?.runtime; return isRecord(runtime) && runtime.global_session_after_partition === true; };
+
 /** Re-run all calls against the current plan and locked catalog, including workbook regeneration. */
 export function legacyPartitionGaps(contract: RuntimeContract | undefined, profile: RuntimeProfile, steps: readonly PlanStep[], globalOnly: ReadonlySet<number> = new Set()): AuthorityGap[] {
   const device = contract && selectedDevice(contract, profile, steps);
@@ -143,12 +149,21 @@ export function legacyPartitionGaps(contract: RuntimeContract | undefined, profi
     document: 'profile', pointer: '/execution_contexts', verdict: 'inconc',
     message: 'An unnamed partition requires a registered legacy partition call, with no managed-session authorization or certification.',
   }];
-  const gaps: AuthorityGap[] = [];
+  const gaps: AuthorityGap[] = [], inPartition = (step: PlanStep): boolean => { const route = legacyCall(contract, profile, step); return route?.device === device && route.partition; };
+  const first = steps.findIndex(inPartition), keeps = keepsGlobalSession(contract);
   for (const [index, step] of steps.entries()) {
     if (!deviceCall(contract, profile, step)) continue;
     const route = legacyCall(contract, profile, step);
     const readException = globalOnly.has(index);
-    if (route?.device === device && (route.partition || readException)) continue;
+    if (route?.device === device && route.partition) continue;
+    if (route?.device === device && readException) {
+      if (keeps || index < first) continue;
+      gaps.push({
+        document: 'profile', pointer: '/steps/' + index + '/method', verdict: 'fail', requested: { object: step.object, method: step.method },
+        message: `${step.object}.${step.method} reads in the global session after the first command of the partition (step ${first + 1}). This executor loses the global session when it switches the partition on, logs in again and records the case as failed. Put this read in front of step ${first + 1}, or make it in the partition.`,
+      });
+      continue;
+    }
     const allowed = profile.allowed.flatMap(call => {
       const declared = declaredRoute(contract, profile, call.object, call.method);
       return declared?.device === device && (readException ? !declared.partition : declared.partition) ? [{object: call.object, method: call.method}] : [];

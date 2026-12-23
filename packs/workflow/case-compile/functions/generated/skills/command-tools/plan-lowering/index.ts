@@ -1,6 +1,6 @@
 // Deterministic lowering and literal-leak guard for model-authored execution plan IR (plan-ir@1).
 import BASE_IR_SCHEMA from './plan-ir.schema.json' with { type: 'json' };
-import { HOST_WIDTH_LINE, HOST_WIDTH_TEXT, hostFileLines, hostFilePathProblem, hostToolLines, type HostTools } from './host-file.ts';
+import { HOST_WIDTH_LINE, HOST_WIDTH_TEXT, hostFileLines, hostFilePathProblem } from './host-file.ts';
 import { cellArguments, type PlanScript } from './host-script.ts';
 
 export const PLAN_IR_SCHEMA_VERSION = 'plan-ir@1';
@@ -35,8 +35,6 @@ export interface LoweringProfile { execution_contexts?: readonly Session[]; bloc
 export interface LoweringContract { enabled: Array<{ object: string; method: string; parameters: Array<{ name: string; kind: string; required: boolean; redacted?: boolean }> }>; block_model?: { operators?: Array<{ op: string }>; relations?: string[]; cell_table_formats?: string[]; cell_methods?: Array<{ object: string; method: string }>; cell_inputs?: boolean; capture_registers?: boolean; output_methods?: Array<{ object: string; method: string; output: string }>; script_methods?: Array<{ object: string; method: string }> } }
 export interface CleanupSource { object: string; method: string; line: string; ptr: string; input_register?: string; session?: Session }
 export interface PlanLoweringContext {
-  /** The tools for test hosts that the pack carries. */
-  hostTools?: HostTools;
   knowledgeRoot: string; profileBed: string; profile?: LoweringProfile; bed?: LoweringBed; leases?: readonly LoweringLease[]; now?: string; knowledgeTexts: ReadonlyMap<string, string>;
   atoms?: ReadonlyArray<{ atom_id: string; text: string; reference: string }>; recomposition?: { receipt: string; record_sha256?: string; case_id: string; expected_slots?: string[] };
   policy?: LoweringPolicy | null; runnerCleanup?: LoweringRunnerCleanup | null; catalogPaths?: ReadonlySet<string>;
@@ -817,11 +815,9 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
     const file = isRecord(call.file) ? call.file : {}, allowed = ctx.profile?.allowed.find((a) => a.object === call.object && a.method === call.method);
     const problem = ctx.profile && !Object.values(allowed?.parameters ?? {}).includes('host_shell') ? `${String(call.object)}.${String(call.method)} is no shell of a test host; file goes to one`
       : Array.isArray(call.args) && call.args.length ? 'a call with file has args [] (the program writes the command)'
-      : file.tool !== undefined && file.content !== undefined ? 'file has content or tool, not both'
-      : file.tool !== undefined ? (Object.hasOwn(ctx.hostTools ?? {}, String(file.tool)) ? hostFilePathProblem(file.path) : `file.tool ${JSON.stringify(file.tool)} is no tool of the pack; it has ${Object.keys(ctx.hostTools ?? {}).join(', ') || 'none'}`)
-      : typeof file.content !== 'string' || !file.content ? 'file.content is the full text of the file, or file.tool names a tool of the pack' : hostFilePathProblem(file.path);
+      : typeof file.content !== 'string' || !file.content ? 'file.content is the full text of the file' : hostFilePathProblem(file.path);
     if (problem) { problems.push({ code: 'host_file_invalid', pointer: `${pointer}/file`, message: problem }); return null; }
-    return file.tool !== undefined ? hostToolLines(String(file.path), ctx.hostTools![String(file.tool)]!) : hostFileLines(String(file.path), String(file.content));
+    return hostFileLines(String(file.path), String(file.content));
   };
   // Where a written step or block, and an argument of it, stands in the plan as it is sent: a recorded address is looked up there.
   const renamed = new Map<string, string>(), sentIndex: number[] = [];

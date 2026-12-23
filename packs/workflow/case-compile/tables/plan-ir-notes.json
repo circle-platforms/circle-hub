@@ -33,7 +33,7 @@
     "slot_bindings[].assertions": "Assertion IDs implementing this expected result",
     "steps": "Linear step list paired with expects; ignored when blocks is present",
     "steps[].precondition_locator": "Source locator when this step adds a prerequisite (lowers to precondition_source; see plan-fields.md)",
-    "steps[].file": "A file this step puts on a test host: write its whole text in content, or name a tool of the pack in tool, and leave args as []. The program writes the commands that carry it. A Python script goes into scripts where the brief says that the executor runs scripts",
+    "steps[].file": "A file this step puts on a test host: write its whole text in content and leave args as []. The program writes the commands that carry it. A Python script goes into scripts where the brief says that the executor runs scripts",
     "expects": "Linear expectation list paired with steps; ignored when blocks is present",
     "expects[].op": "Defaults to substring contains when omitted; not_found checks absence; equals checks exact whole-output equality",
     "expects[].after": "1-based position in steps, counting waits. The target must be the command that produced the output",
@@ -58,7 +58,6 @@
     "manual_cleanup_blocks[].precondition_locator": "Source locator when this cleanup undoes an added prerequisite step",
     "$defs.hostFile": "A file for a test host. A .py file is compiled by check-plan.ts here and again on the host, which then prints FILE_OK",
     "$defs.hostFile.path": "A name directly under /tmp, for example /tmp/<autoid>_client.py",
-    "$defs.hostFile.tool": "Instead of content: the name of a tool the pack carries, sent for you. h2peer: one side of an HTTP/2 (h2c) exchange, requesting or answering; tools/h2peer.md has its options and the lines it prints",
     "$defs.hostFile.content": "The full text, as it stands in the file: no shell quoting, no printf or echo. ${addr:<key>} works inside it"
   }
 }

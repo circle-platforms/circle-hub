@@ -722,7 +722,8 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "path"
+        "path",
+        "content"
       ],
       "properties": {
         "path": {
@@ -730,10 +731,6 @@
           "minLength": 1
         },
         "content": {
-          "type": "string",
-          "minLength": 1
-        },
-        "tool": {
           "type": "string",
           "minLength": 1
         }
