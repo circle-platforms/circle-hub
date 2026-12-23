@@ -43,8 +43,20 @@ const USAGE = "node '<skill dir>/tools/check-plan.ts' --file '<plan or verdict J
 const CHECK_CACHE_FILE = 'check-plan-cache.json';
 const CHECK_CACHE_SCHEMA = 'case-check-plan-cache@1';
 const CHECK_CACHE_MAX = 64;
+/**
+ * The digest of the code that gave a kept answer. A check runs functions, tables and policies of the whole pack and the declarations beside
+ * pack.json, so an answer kept under the digest of one file outlived a change of any other. It is taken of the files themselves, since pack.json
+ * names their digests as they were when it was last written.
+ */
+export function codeDigest(pack: URL): string {
+  const files = [...readdirSync(pack), ...['functions', 'policies', 'tables', 'tools']
+    .flatMap((directory) => readdirSync(new URL(`${directory}/`, pack), { recursive: true }).map((name) => `${directory}/${String(name)}`))]
+    .filter((name) => (name.includes('/') ? /\.(?:ts|json)$/ : /\.json$/).test(name) && !name.endsWith('.test.ts')).sort();
+  return sha256(JSON.stringify(files.map((name) => [name, sha256(readFileSync(new URL(name, pack)))])));
+}
+// Null keeps no answer and reads none.
 const CODE_DIGEST = (() => {
-  try { return sha256(readFileSync(new URL('./check-plan.ts', import.meta.url))); } catch { return 'dev'; }
+  try { return codeDigest(new URL('../', import.meta.url)); } catch { return null; }
 })();
 
 export interface CheckProblem {
@@ -682,7 +694,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
     const parsedItem = isRecord(parsed) && typeof parsed.item === 'string' && parsed.item.trim() ? parsed.item.trim() : null;
     const priorRejections = await priorRejectionsBeside(args.file, parsedItem, frozen?.directory.lexical);
     let cachePath: string | null = null, cacheKey: string | null = null;
-    if (frozen !== undefined && runBytes !== undefined) {
+    if (frozen !== undefined && runBytes !== undefined && CODE_DIGEST !== null) {
       const kDir = join(frozen.directory.lexical, 'knowledge');
       const kNames = (await readdir(kDir).catch(() => [] as string[])).filter((n) => n === 'nodes.jsonl' || n.endsWith('.txt')).sort();
       const kHashes = await Promise.all(kNames.map(async (n) => [n, sha256(await readFile(join(kDir, n)))] as const));
