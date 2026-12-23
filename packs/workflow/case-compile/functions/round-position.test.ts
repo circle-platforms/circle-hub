@@ -67,6 +67,17 @@ test('the plan run\'s directory holds what has been done for it: the plans, the 
   assert.deepEqual([(await ask()).state!.returns.all_passed, (await ask()).state!.returns.done], [true, 'returns-2']);
 });
 
+test('a round in which everything that ran has passed is not the last one while a case the audit sent back waits for its next round', async () => {
+  world({ cases: [c(0), c(1, { stage: 'excluded', excluded: '合成：审核退回', stop_kind: 'audit_refused', next_round: true, prior: [{ plans: 'p', returns: 'r' }], device_rounds: 1, audit_rounds: 1 }), c(2, { stage: 'excluded', excluded: '合成：不放进' })] });
+  returns('returns-1', [{ item: autoid(0), verdict: 'pass' }]);
+  const found = (await ask()).state!;
+  assert.deepEqual([found.returns.done, found.returns.rows, found.returns.all_passed, found.counts, found.excluded.map((row) => row.autoid)], ['returns-1', [], false, { cases: 3, in_play: 1, ready: 1, in_run: 1, stopped: 0, excluded: 1, next_round: 1, unfinished: 0 }, [autoid(2)]]);
+  // A round the audit ended is one of the case's: its first run on the device, which failed, is not followed by two others.
+  world({ cases: [c(0, { audit_rounds: 1 })] });
+  returns('returns-1', [{ item: autoid(0), verdict: 'fail' }]);
+  assert.deepEqual((await ask()).state!.returns.rows.map((row) => row.round_limit), [MAX_ROUNDS - 1]);
+});
+
 // Decision 252: the Hub cuts the batches before the exclusions, so a plan run opened again with exclusions can hold the third batch
 // alone; its plans are judged against that batch's own recomposition run, which the merge finds by the batch number.
 test('a case whose record was being handed in again when the command ended is not at its end', async () => {
