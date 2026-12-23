@@ -2690,6 +2690,38 @@ test('under a new pack a case that left for a conflict with the manual stays out
   }
 });
 
+test('a renewal before the rework of the round that is back leaves a conflict with the manual to a ruling too, and writes the case again where scope.md holds one', async (t) => {
+  const { createServer } = await import('node:http'), { RETURNS_FORMAT } = await import('../functions/returns-format.ts');
+  const MERGE = `run_01${'b'.repeat(24)}`, plan = `run_01${'a'.repeat(24)}`, root = 'c'.repeat(64), workbook = 'e'.repeat(64), author = '配置合成间隔 61', manual = '间隔只可取 1 到 60', reference = `tree:${root}/manual/interval@${'1'.repeat(64)}`;
+  const sum = (body: string) => createHash('sha256').update(body), log = 'Interval out of range.\n', source = sum(log).digest('hex');
+  let answers: Record<string, string> = {};
+  const hub = createServer((req, res) => { const body = answers[req.url ?? '']; if (body === undefined) res.statusCode = 404; else res.setHeader('content-digest', `sha-256=:${sum(body).digest('base64')}:`); res.end(body ?? '{}'); });
+  await new Promise<void>((resolve) => hub.listen(0, '127.0.0.1', resolve)); t.after(() => { hub.close(); });
+  const renewed = async (card: string) => {
+    const { state, t: used } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'fail' }]), [, b, c] = state.cases as [CaseState, CaseState, CaseState];
+    state.plan_run = plan; await writeFile(join('plan-run', 'run.json'), readFileSync(join('plan-run', 'run.json'), 'utf8').replaceAll(OPEN.plan_run, plan));
+    const index = JSON.parse(readFileSync(join('returns-1', 'index.json'), 'utf8'));
+    Object.assign(index, { format: RETURNS_FORMAT, run: MERGE }); Object.assign(index.jobs[0], { job: 'job1', plan_run: plan, workbook_sha256: workbook, ended: 'done' });
+    await writeFile(join('returns-1', 'index.json'), JSON.stringify(index));
+    // Both analyses name the conflict. Only the first gives the test case as the cause.
+    for (const [row, attribution] of [[b, 'author_input'], [c, 'producer_error']] as const) await writeFile(join('notes', `${row.plan.index}.json`), JSON.stringify({ round: 1, cases: { [row.autoid]: { round: 1, judged: '合成', remedy: '合成', attribution, author_conflict: { author, manual, reference } } } }));
+    await writeFile('scope.md', `# User verbatim scope (recorded by main session)\n${card.replace('<case>', b.autoid)}\n`);
+    answers = {
+      [`/run-export/${plan}/run`]: JSON.stringify({ schema: 'run-export@1', run: { run: plan, root, items: state.cases.map((row) => ({ fields: { autoid: row.autoid, title: '合成', steps: [{ text: author, expected: ['合成'] }] } })) } }),
+      [`/run-export/${plan}/knowledge`]: [{ schema: 'run-knowledge@1', run: plan, root, nodes: 1 }, { path: '/manual/interval', entries: [{ reference, statement: manual }] }].map((row) => JSON.stringify(row)).join('\n'),
+      [`/run-export/${MERGE}/jobs`]: JSON.stringify({ schema: 'run-jobs@1', run: MERGE, jobs: [{ job: 'job1', verification_run: MERGE, plan_run: plan, items: [b.autoid, c.autoid], sha256: workbook, frozen: false, outcome: 'effective', ended: 'done', rows: [b, c].map((row) => ({ item: row.autoid, verdict: 'fail', evidence: { log: `src:${source}` } })) }] }),
+      [`/run-export/${MERGE}/sources/${source}`]: log,
+    };
+    const step = await renew(state, { ...OPENED, plan_run: plan }, {}, { ...gates(used.run), hub: `http://127.0.0.1:${(hub.address() as { port: number }).port}/mcp` });
+    return { stages: state.cases.map((row) => [row.stage, row.excluded]), left: flagOf(openCalls(used.calls)[0]!, '--exclude'), step, b };
+  };
+  const waits = await renewed('## Global\nUser decision: compile all cases');
+  assert.deepEqual([waits.stages, waits.left], [[['ready', undefined], ['excluded', CLOSING.author_conflict], ['writing', undefined]], waits.b.autoid]);
+  assert.match(waits.step.message, /1 条等作者或用户裁定，不再编写（01）/);
+  const ruled = await renewed('## Case <case>\nUser decision: test it as the author wrote it');
+  assert.deepEqual([ruled.stages.map(([stage]) => stage), ruled.left], [['ready', 'writing', 'writing'], undefined]);
+});
+
 test('a compile that goes on under a new pack takes the executor\'s documents as they are registered now, on the booking it has', async () => {
   let head = OTHER_BED_DOCS;
   const { state, t } = await afterDevice((ids) => ids.map((item) => ({ item, verdict: 'pass' })), { bookingDocuments: () => head });
