@@ -1,9 +1,10 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fidelityJudgmentProblems, isFidelityBrief, embedFidelity, type FidelityRow } from './fidelity.ts';
 import { isRecord } from './text.ts';
 import { briefFile, planCases, verdictFile } from './fidelity-brief.ts';
 import { parsedPlanFile } from '../tools/submit-plans.ts';
+import { replaceFile } from './whole-file.ts';
 
 function planData(value: Record<string, unknown>): Record<string, unknown> | null {
   const slots = isRecord(value.slots) ? value.slots : {};
@@ -52,7 +53,7 @@ export async function applyFidelityBriefs(input: { run: string; plans: string; b
     const data = planData(value);
     if (!data) { note('未知', '原因编写模型的问题。文件里缺少自动化用例；下一步由编写模型补齐自动化用例再合并检查结果', 'Plan file is missing slots.plan data; complete the plan JSON before applying fidelity.'); continue; }
     data.fidelity = embedFidelity(brief, verdict as Record<string, unknown>);
-    if (!wasIr || judged.problems.length === 0) await writeFile(join(input.plans, file), JSON.stringify(value, null, 2) + '\n');
+    if (!wasIr || judged.problems.length === 0) await replaceFile(join(input.plans, file), JSON.stringify(value, null, 2) + '\n');
     const count = (verdictName: string) => judged.rows.filter((row) => row.verdict === verdictName).length;
     merged.push({ file, preserved: count('preserved'), changed: count('changed'), unrealized: count('unrealized') });
     for (const row of judged.rows) rows.push({ file, n: row.n, verdict: row.verdict, step_indices: row.step_indices, rationale: row.rationale });

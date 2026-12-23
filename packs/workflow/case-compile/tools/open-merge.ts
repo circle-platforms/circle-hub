@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
@@ -14,6 +14,7 @@ import { answerLine } from '../functions/answer.ts';
 import { answerStatuses } from '../functions/answer-statuses.ts';
 import { readLateFile } from '../functions/late.ts';
 import { inBatches, readBatchRuns } from '../functions/batch-runs.ts';
+import { replaceFile } from '../functions/whole-file.ts';
 import { envelopeOf, hubTools, readStdinLines, refusalWords, type CallTool, type ToolAnswer } from './open-compile.ts';
 import { submitPlansDir } from './submit-plans.ts';
 
@@ -42,7 +43,7 @@ export interface OpenMergeOperation { name: string; done: boolean; metadata: Rec
 export interface OpenMergeDeps { submitPlans?: typeof submitPlansDir; fetchRun?: typeof fetchRunToDir; generateWorkbook?: typeof generateWorkbookFile; retry?: RetryControl }
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
-const writeJson = (path: string, value: unknown) => writeFile(path, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 });
+const writeJson = (path: string, value: unknown) => replaceFile(path, JSON.stringify(value, null, 2) + '\n');
 const runOf = (answer: ToolAnswer) => isRecord(answer.envelope?.run) && typeof answer.envelope.run.run === 'string' ? answer.envelope.run.run : null;
 
 export function unsatisfied(envelope: Record<string, unknown>, except: string[] = []): { items: number; rows: Array<{ item: string; requirement: string; words: string }> } {

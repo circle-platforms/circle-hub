@@ -2,10 +2,11 @@
 // compile that delivers nothing. A launch settles the booking the compile ran on (the one its open record names) and, when it was given another, that one too.
 // A booking is released only when this compile took it itself or the user asked for it, and one the flow state already records as released is not released
 // again: what was released is written into the flow state (compile-checkpoint.json), where a later launch in the same work folder reads it.
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { RUN_ID } from './generated/skills/run-tools/hub-client/index.ts';
 import { failCall, isRecord } from './text.ts';
+import { replaceFile } from './whole-file.ts';
 import { DEFAULT_DOCS, settledBooking, type GivenBooking, type OpenedBooking, type Settled } from '../tools/open-compile.ts';
 
 /** The booking the compile ran on (the open record's), or the one this launch was given when that is another. */
@@ -93,7 +94,7 @@ export async function recordReleased(statePath: string, runs: readonly string[],
   const next = { ...BASE_CHECKPOINT, ...(existing ?? {}), ...patch, ...(released.length ? { released_bookings: released } : {}) };
   const target = checkpointFile(statePath);
   await mkdir(dirname(target), { recursive: true, mode: 0o700 });
-  await writeFile(target, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
+  await replaceFile(target, JSON.stringify(next, null, 2) + '\n');
 }
 
 // ---------------------------------------------------------------- what is said

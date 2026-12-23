@@ -40,6 +40,7 @@ import { envelopeOf, givenBookingOf, hubTools, NotReady, openCompileToFile, open
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { CHECKPOINT_FILE, bookingLines, bookingsToSettle, carryOut, decide, holdAll, inventoryOrDefault, isReleased, recordReleased, releasedBookings, unionReleased, type BookingRole, type SettledBooking } from '../functions/booking.ts';
 import { downloadRunToDir } from './download-run.ts';
+import { replaceFile } from '../functions/whole-file.ts';
 import { JEV_STATE_BUDGET_EST_TOKENS, parsePlumbGateError, type PlumbGateErrorCode } from '../functions/plumb-cli.ts';
 import { collapseJsonText } from '../functions/length-literals.ts';
 import { chooseSiblings, neededShapes, planCommandLines, siblingNote, type SiblingPlan } from '../functions/sibling-reference.ts';
@@ -381,7 +382,7 @@ async function giveBackDraft(c: CaseState): Promise<void> {
   const given = await withToolTexts(draft as unknown as Record<string, unknown>, isPlanIr(now) ? await readJson(join('cases', c.k, 'ready', `${c.plan.index}.json`)).catch(() => null) : now);
   if (given === null || given === now) return;
   const before = digestOf(await readFile(file));
-  if (given === kept) await copyFile(draftFile(c), file); else await writeFile(file, JSON.stringify(given, null, 1) + '\n');
+  await replaceFile(file, given === kept ? await readFile(draftFile(c)) : JSON.stringify(given, null, 1) + '\n');
   // The same plan in other words is still what ran.
   if (isPlanIr(now) && c.ran_sha256 === before) c.ran_sha256 = digestOf(await readFile(file));
 }
@@ -1105,7 +1106,7 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   // Decision 227: a plan its writer declared skipped is not handed to the merge, where it refused the merge of every case. The case stops with
   // the writer's reason and is left out of the next plan run; the other cases go on.
   const declared = await readJson(plan).catch(() => null);
-  if (isPlanIr(declared)) { await mkdir(dirname(draftFile(c)), { recursive: true }); await copyFile(plan, draftFile(c)); }
+  if (isPlanIr(declared)) { await mkdir(dirname(draftFile(c)), { recursive: true }); await replaceFile(draftFile(c), await readFile(plan)); }
   if (isRecord(declared) && declared.handling === 'skipped') { stop(c, `编写模型声明跳过：${String(declared.reason ?? '')}`, 'writer_skipped'); return null; }
   // Decision 218: a failure the kept analysis attributes to the device is confirmed on the device, so the command it refused may be sent again;
   // any other cause leaves the refused command for the writer to change.
@@ -1300,7 +1301,7 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
   }
   const kept = join('cases', c.k, 'ready', `${c.plan.index}.json`);
   await mkdir(join('cases', c.k, 'ready'), { recursive: true });
-  await copyFile(plan, kept);
+  await replaceFile(kept, await readFile(plan));
   c.ready_sha256 = await sha256File(kept);
   c.stage = 'ready'; delete c.pending;
   return null;
@@ -1379,11 +1380,7 @@ export function summary(state: PipelineState, actions: Action[]): Step {
   return { actions, running, ready, stopped, queued, all_done: allDone, message, pending, ...(waiting.length ? { waiting } : {}), ...(unanswered.length ? { unanswered } : {}), ...(excluded.length ? { excluded } : {}) };
 }
 
-async function saveState(path: string, state: PipelineState) {
-  const temporary = `${path}.${process.pid}.tmp`;
-  await writeFile(temporary, JSON.stringify(state, null, 2) + '\n', { mode: 0o600 });
-  await rename(temporary, path);
-}
+const saveState = (path: string, state: PipelineState): Promise<void> => replaceFile(path, JSON.stringify(state, null, 2) + '\n');
 
 function advanceGate(state: PipelineState, c: CaseState, g: Gates, finished: boolean): Promise<Action | null> {
   if (c.stage === 'recomposing') return recomposeEnded(state, c, g, finished);
@@ -1657,10 +1654,11 @@ async function takeCarried(state: PipelineState, cases: CaseState[], carriedBy: 
   for (const c of cases) {
     const row = carriedBy.get(c.autoid);
     if (row?.file && row.sha256) {
-      await copyFile(row.file, join('cases', c.k, 'plan', `${c.plan.index}.json`));
+      const plan = await readFile(row.file);
+      await replaceFile(join('cases', c.k, 'plan', `${c.plan.index}.json`), plan);
       if (row.fidelity === 'stripped') { regate.push(c); continue; }
       const kept = join('cases', c.k, 'ready', `${c.plan.index}.json`);
-      await copyFile(row.file, kept);
+      await replaceFile(kept, plan);
       c.ready_sha256 = await sha256File(kept); carried.push(c.k);
     } else regate.push(c);
   }
@@ -2096,7 +2094,7 @@ async function plansAsNow(state: PipelineState, kept: string, before: readonly T
     const written = collapseJsonText(JSON.stringify(value, null, 1) + '\n'), was = join(kept, c.k, part);
     await mkdir(was, { recursive: true });
     await copyFile(file, join(was, basename(file)));
-    await writeFile(file, written);
+    await replaceFile(file, written);
     // The file is still what ran, or what its writer found.
     if (part === 'plan') for (const name of ['ran_sha256', 'draft_sha256'] as const) if (c[name] === digestOf(text)) c[name] = digestOf(written);
   }
@@ -2182,7 +2180,7 @@ async function goOnFromRecord(state: PipelineState, g: Pick<Gates, 'run'> & Part
     const { plan, passed, carry } = c.after_record!;
     if (plan === 'ready') {
       const kept = await readJson(join('cases', c.k, 'ready', `${c.plan.index}.json`)), proof = overlayOf(late, c.plan.item)?.recomposition;
-      await writeFile(writerFile(c), collapseJsonText(JSON.stringify(ofRecord(withHostWidth(kept, isShell), proof), null, 1) + '\n'));
+      await replaceFile(writerFile(c), collapseJsonText(JSON.stringify(ofRecord(withHostWidth(kept, isShell), proof), null, 1) + '\n'));
     }
     delete c.after_record;
     if (carry) c.carry = carry;
@@ -2885,7 +2883,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       const recorded = await readJson(target).catch(() => null);
       const released = unionReleased(isRecord(recorded) ? recorded.released_bookings : undefined, checkpoint.released_bookings);
       await mkdir(dirname(target), { recursive: true, mode: 0o700 });
-      await writeFile(target, JSON.stringify(released.length ? { ...checkpoint, released_bookings: released } : checkpoint, null, 2) + '\n', { mode: 0o600 });
+      await replaceFile(target, JSON.stringify(released.length ? { ...checkpoint, released_bookings: released } : checkpoint, null, 2) + '\n');
       process.stdout.write(JSON.stringify({ schema: 'compile-checkpoint@1', written: target, node: checkpoint.node }) + '\n');
       return SYSEXITS.EX_OK;
     }

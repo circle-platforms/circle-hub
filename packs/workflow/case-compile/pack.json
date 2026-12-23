@@ -224,8 +224,8 @@
     },
     {
       "path": "functions/booking.ts",
-      "sha256": "2ffd2d44d13248bce7e0844d3e8b9a12e8b0fde67a6eca1bf821edc36e4a5457",
-      "size": 10759
+      "sha256": "866a86dd43561e451a5ccb3eceff3334b59aff773ebb443544de1b8a26af1164",
+      "size": 10780
     },
     {
       "path": "functions/call-boundaries.ts",
@@ -379,8 +379,8 @@
     },
     {
       "path": "functions/fidelity-apply.ts",
-      "sha256": "cee3098c548772fa58dc2b09f67cc537235d16ce4aa517d9f5d95dde5508ff26",
-      "size": 6134
+      "sha256": "67bfe19a37cf4e5935bf327e1763d27185cd364bf8a10893f7554f1bb85ed8fb",
+      "size": 6172
     },
     {
       "path": "functions/fidelity-bind.ts",
@@ -896,6 +896,11 @@
       "path": "functions/unsupported.ts",
       "sha256": "b4a15c1fcc844d9c3fe33109902fb1cd19778f5d39999fa4cd17b6c2c763b53c",
       "size": 4079
+    },
+    {
+      "path": "functions/whole-file.ts",
+      "sha256": "5a26a7585c0545c2917e417179c685fb5a6081041935f9bab04d9bf7089c28b2",
+      "size": 739
     },
     {
       "path": "functions/workbook.ts",
@@ -1439,8 +1444,8 @@
     },
     {
       "path": "tools/open-merge.ts",
-      "sha256": "4a909c127fa8d462af5a7eefd9f6444e614d792f47b1add4d11e760fbcbb2683",
-      "size": 28798
+      "sha256": "74d22aea1842159f6d0731412097147ddb564073aaa5f81099890c8d232c7217",
+      "size": 28830
     },
     {
       "path": "tools/pipeline.cli.json",
@@ -1449,8 +1454,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "75fc5aed9ba9a70d1ae6efb5eaddcff1bf4ef4ddc26843787b9c85fd884889e9",
-      "size": 250333
+      "sha256": "3f74a5868d7bb10b506be560cb7cc41949996b4c6433f6b782fcaa4c9177fba6",
+      "size": 250347
     },
     {
       "path": "tools/plan-fields.md",
@@ -1489,8 +1494,8 @@
     },
     {
       "path": "tools/submit-plans.ts",
-      "sha256": "54937b6e21d565932e106dbeaa2a466b736c9b8479f9a4c5506101e027837f4f",
-      "size": 15422
+      "sha256": "2b7c601a4ce42d2248ac25c9232ada164ed8982767502ce647fa482ebf84ba32",
+      "size": 15482
     },
     {
       "path": "tools/task-brief.cli.json",
