@@ -70,7 +70,7 @@ export interface PriorDeviceRejection {
 export interface RepeatedDeviceRejection extends PriorDeviceRejection { via?: CallTarget }
 export interface GateRefusalItem { round: number; source: 'hub_gate' | 'local_check'; code: string; path: string; message: string; fix: string }
 export interface PriorAttributionItem {
-  round: number | null; roundRecorded?: boolean; sourceFile: string; confidence: 'hypothesis'; judged: string; remedy: string;
+  round: number | null; roundRecorded?: boolean; sourceFile: string; confidence: 'hypothesis'; judged: string; remedy: string; cause?: string; label?: string;
   layer?: string; disposition?: string; fixDirection?: string; evidenceQuotes: string[];
   defectCandidate?: { repro: string; expected: string; actual: string }; authorConflict?: { author: string; manual: string; reference: string };
 }
@@ -1557,6 +1557,8 @@ export function parsePriorAttribution(
         confidence: 'hypothesis',
         judged: typeof entry.judged === 'string' ? entry.judged.trim() : '',
         remedy: typeof entry.remedy === 'string' ? entry.remedy.trim() : '',
+        ...(typeof entry.cause === 'string' && entry.cause.trim() ? { cause: entry.cause.trim() } : {}),
+        ...(typeof entry.attribution === 'string' && entry.attribution.trim() ? { label: entry.attribution.trim() } : {}),
         evidenceQuotes,
         ...(isRecord(entry.defect_candidate)
           ? {
@@ -1675,6 +1677,8 @@ function renderAttributionLines(attr: PriorAttributionItem, heading: string): st
   const lines: string[] = ['', heading, `- Note: ${UNCONFIRMED_HYPOTHESIS_NOTE}`, `- Source file: ${attr.sourceFile}`];
   if (attr.layer || attr.disposition) lines.push(`- Layer / disposition: ${[attr.layer, attr.disposition].filter(Boolean).join(' / ')}`);
   if (attr.judged) lines.push(...wrapProseLine('- Attribution conclusion (unconfirmed): ', attr.judged));
+  if (attr.cause) lines.push(...wrapProseLine('- Cause it names (unconfirmed): ', attr.cause));
+  if (attr.label) lines.push(`- Where it puts the cause: ${attr.label}`);
   if (attr.remedy) lines.push(...wrapProseLine('- Suggested next step: ', attr.remedy));
   for (const q of attr.evidenceQuotes) lines.push(`- Evidence quote: ${q}`);
   if (attr.defectCandidate) lines.push(`- Prior defect_candidate (unverified): expected=${attr.defectCandidate.expected}; actual=${attr.defectCandidate.actual}`);
@@ -1735,6 +1739,8 @@ export function renderPriorRoundsMarkdown(params: {
           };
           pushHist(r.gateRefusals, 'Hub did not accept', 'fix', 'refusals');
           pushHist(acceptedNotices, 'Hub accepted with pending items', 'pending', 'accepted notices');
+          // What was thought of an older round: a writer that sees only the last analysis tries again what an earlier one had ruled out.
+          if (r.attribution) historyLines.push(`  · failure analysis then${r.attribution.label ? ` (${r.attribution.label})` : ''} (a model's judgment, unconfirmed): ${clipMiddle([r.attribution.cause || r.attribution.judged, r.attribution.remedy].filter(Boolean).join(' / '), 700)}`);
         }
       }
     }

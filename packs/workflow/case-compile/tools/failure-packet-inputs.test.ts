@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { makeFailurePacket } from './failure-packet-inputs.ts';
+import type { BriefKnowledge, BriefNode } from '../functions/authoring-brief.ts';
 import { analyzeRoundHistory, parsePriorPlanSnapshot, renderPriorRoundsMarkdown, type PriorRoundRecord } from '../functions/rework-history.ts';
 import { hostFileLines } from '../functions/generated/skills/command-tools/plan-lowering/host-file.ts';
 
@@ -63,6 +64,28 @@ test('a text the history of the same task gives in full is named in the packet a
   assert.ok(long.packet.includes('client.py') && long.packet.includes('round 1'), long.packet);
   const short = await task(900);
   assert.deepEqual([times(short.history, 'print("client line 7")'), times(short.packet, 'print("client line 7")')], [0, 1], 'what the history had no room for is in the packet');
+});
+
+/** A command tree of two commands, as a run locks it. */
+const node = (path: string, children: string[], statement?: string): [string, BriefNode] => [path, { path, children: children.map((name) => ({ name, path: `${path}/${name}` })), entries: statement === undefined ? [] : [{ statement, reference: `tree:${'a'.repeat(64)}${path}@${'b'.repeat(64)}` }] }];
+const KNOWLEDGE: BriefKnowledge = { root: 'a'.repeat(64), lines: new Map(), nodes: new Map([node('/commands', ['show', 'widget']), node('/commands/show', ['widget']), node('/commands/show/widget', [], 'show widget [name]'), node('/commands/widget', ['on']), node('/commands/widget/on', [], 'widget on <name>')]) };
+
+test('the cases of all batches of the round whose checks read the same device command are named, with those that passed; the device names a case by its autoid and a plan by the item of its run', async () => {
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), 'cc-packet-')));
+  const put = async (file: string, value: unknown) => { await mkdir(dirname(join(cwd, file)), { recursive: true }); await writeFile(join(cwd, file), typeof value === 'string' ? value : JSON.stringify(value)); };
+  const plan = (item: string, name: string, text: string) => planOf({ steps: [call('dut0', 'exec', [`widget on "${name}"`], {}, '开启'), call('dut0', 'exec', [`show widget "${name}"`], {}, '查看')], expects: [{ text, after: 2, quote: QUOTE }] }, item);
+  const log = (name: string, text: string) => ['####### step3: 查看', `192.0.2.1 - sends command in config: show widget "${name}"`, `#### Fail Num 1: fail to find ${text} in : `, 'idle'].map((line) => `2026-12-23 12:00:00 ${line}`).join('\n');
+  try {
+    const cases = [['00', 'w1', 'fail', 'returns-1'], ['01', 'w2', 'fail', 'returns-1-b2'], ['02', 'w3', 'pass', 'returns-1-b2'], ['03', 'w4', 'pass', 'returns-1']] as const;
+    for (const [k, name, , dir] of cases) { await put(`cases/${k}/ready/${k}.json`, plan(`doc-1:c-${k}`, name, `up ${name}`)); await put(`round/${dir}/j/${k}/log.txt`, log(name, `up ${name}`)); }
+    for (const dir of ['returns-1', 'returns-1-b2']) await put(`round/${dir}/index.json`, { schema: 'device-returns@1', jobs: [{ job: 'j', plan_run: null, rows: cases.filter((one) => one[3] === dir).map(([k, , verdict]) => ({ item: `9000${k}`, verdict, log: `j/${k}/log.txt`, sessions: {}, syntax_rejected: [], execution_refused: [] })) }] });
+    await put('round/plan-run/run.json', { items: cases.map(([k]) => ({ id: `doc-1:c-${k}`, fields: { autoid: `9000${k}` } })) });
+    const made = await makeFailurePacket({ cwd, returnsHint: 'round/returns-1', outPath: 'round/analysis/00.json', caseIds: new Set(['900000', 'doc-1:c-00']), round: 1, pack: 'case-compile@test', knowledge: KNOWLEDGE });
+    assert.ok(!('skipped' in made), JSON.stringify(made).slice(0, 400));
+    assert.deepEqual(made.packet.same_command, [{ kind: 'computed', command: 'show widget', failed: [{ case: '900001', log: 'round/returns-1-b2/j/01/log.txt' }], passed: [{ case: '900003', log: 'round/returns-1/j/03/log.txt' }, { case: '900002', log: 'round/returns-1-b2/j/02/log.txt' }] }]);
+    assert.match(made.rendered, /- show widget\n {4}a failed check reads it in 1: 900001 \(round\/returns-1-b2\/j\/01\/log\.txt\)\n {4}checked by 2 that passed: 900003/);
+    assert.deepEqual(made.packet.commands.map((one) => one.path), ['/commands/widget/on', '/commands/show/widget'], 'a plan of steps gets the entries of its commands as a plan of blocks does');
+  } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
 test('another case of the batch has the same check when the same call of it misses the same text', async () => {

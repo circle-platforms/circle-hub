@@ -153,13 +153,14 @@ test('gate refusals and prior attributions isolate a single case and pin hypothe
   const notesWithRound = {
     round: 2,
     cases: {
-      [CASE_ID]: { round: 2, judged: '第二次确认前置顺序有误', remedy: '先开启全局开关' },
+      [CASE_ID]: { round: 2, judged: '第二次确认前置顺序有误', cause: '全局开关在建立监听之后才打开', attribution: 'producer_error', remedy: '先开启全局开关' },
     },
   };
   const recordedAttr = parsePriorAttribution(notesWithRound, ids, null, 'notes-r2.json');
   assert.ok(recordedAttr);
   assert.equal(recordedAttr.round, 2);
   assert.equal(recordedAttr.roundRecorded, true);
+  assert.deepEqual([recordedAttr.cause, recordedAttr.label], ['全局开关在建立监听之后才打开', 'producer_error']);
   assert.equal(parsePriorAttribution({ item: OTHER_CASE_ID, judged: 'x', remedy: 'y' }, ids, 1, 'other.json'), null);
 });
 
@@ -1054,6 +1055,14 @@ function ranRound(round: number, data: Record<string, unknown>, sessions: Record
 const historyOf = (rounds: Array<ReturnType<typeof ranRound>>, maxChars = 0) => renderPriorRoundsMarkdown({ caseRef: CASE_ID, currentRound: rounds.length + 1, rounds, streak: analyzeRoundHistory({ currentRound: rounds.length + 1, attemptLimit: 7, rounds }), maxChars });
 const session = (host: string, ...answers: Array<[string, ...string[]]>): string => answers.map(([line, ...reply]) => `${host}# ${[line, ...reply].join('\n')}\n`).join('') + `${host}# `;
 const hidden = (line: string): string => line.replace(/\/tmp\/[^\s;]*/g, '<internal-path>');
+
+test('the writer is given the cause each analysis named, of the last round and of the rounds before it', () => {
+  const rounds = [1, 2, 3].map((round) => { const ran = ranRound(round, { steps: [call('host1', 'shell', ['date'])] }, { 'host1.txt': session('host1', ['date', 'x']) }); return { ...ran, attribution: { ...ran.attribution, cause: `合成原因 ${round}`, label: 'producer_error' } }; });
+  const md = historyOf(rounds);
+  for (const round of [1, 2]) assert.match(md, new RegExp(`failure analysis then \\(producer_error\\) \\(a model's judgment, unconfirmed\\): 合成原因 ${round} / 改顺序`));
+  assert.equal(times(md, '合成原因 3'), 1); assert.match(md, /- Cause it names \(unconfirmed\): 合成原因 3\n- Where it puts the cause: producer_error/);
+  assert.match(historyOf([ranRound(1, {}, {}), ranRound(2, {}, {})]), /unconfirmed\): 合成结论 1 \/ 改顺序/, 'a note without a cause gives its conclusion');
+});
 
 test('a step that only sends a file is one short line of the plan and no step whose output is looked for; what the file did not compile to is shown', () => {
   const text = program('peer', 160), sent = hostFileLines('/tmp/peer.py', text);

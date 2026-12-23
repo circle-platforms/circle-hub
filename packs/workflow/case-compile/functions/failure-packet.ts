@@ -22,7 +22,7 @@ export interface PacketExcerpt { id: string; kind: 'verbatim'; source: PacketSou
 export interface PacketFailedCheck { id: string; lines: number[]; step: number | null; check: 'expected_text_missing' | 'other'; command: string | null; marker: string; excerpt: string; late?: string }
 export interface PacketRejection { kind: 'verdict'; source: 'syntax_rejected' | 'execution_refused'; session?: string; command: string; reply?: string[] }
 export interface PacketCommand { id: string; kind: 'reference'; command: string; path: string; text: string }
-export interface PacketRound { round: number; verdict: string; analysis?: { kind: 'unconfirmed'; judged: string; remedy: string } }
+export interface PacketRound { round: number; verdict: string; analysis?: { kind: 'unconfirmed'; judged: string; cause?: string; remedy: string } }
 export interface FailurePacket {
   schema: typeof FAILURE_PACKET_SCHEMA;
   made_by: { tool: string; pack: string };
@@ -38,11 +38,16 @@ export interface FailurePacket {
   plan: { kind: 'verbatim'; source: PacketSource; summary: string; calls?: string[]; expects?: string[]; left_out?: string[] } | null;
   commands: PacketCommand[];
   same_batch: { kind: 'computed'; rule: 'verdict_not_pass'; of: number; failed: number; same_check?: string[] } | null;
+  /** The other cases of the round whose checks read a device command that a failed check of this case reads, by the place of the command in the tree this run locked. */
+  same_command?: PacketSameCommand[];
   /** Numbers that differ between the first and the last answer to one command in one session. */
   changes?: Array<{ kind: 'computed'; session: string; command: string; rows: Array<{ name: string; from: number; to: number }> }>;
   rounds: PacketRound[];
   unknown: string[];
 }
+/** One case of the round, with the log that holds the answer it was given. */
+export interface PacketPeer { case: string; log: string }
+export interface PacketSameCommand { kind: 'computed'; command: string; failed: PacketPeer[]; passed: PacketPeer[] }
 export interface PacketFile { file: string; text: string }
 export interface FailurePacketInput {
   pack: string; autoid: string; round: number; verificationRun: string; job: string; verdict: string;
@@ -54,6 +59,7 @@ export interface FailurePacketInput {
   sent?: PlanSent | null;
   commands: Array<{ command: string; path: string | null; text: string }>;
   batch: { of: number; failed: number; same_check?: string[] } | null;
+  same_command?: PacketSameCommand[];
   rounds: PacketRound[];
 }
 
@@ -133,19 +139,20 @@ export function failedChecksOfLog(logText: string): { checks: LoggedCheck[]; dec
   return { checks: [...byNumber.values()].sort((a, b) => a.n - b.n), declared };
 }
 
-export interface PlanSent { steps: Array<{ description?: string; command: string }>; expects: Array<{ text: string; after: number }> }
+export interface PlanSent { steps: Array<{ description?: string; command: string; line?: string }>; expects: Array<{ text: string; after: number }> }
 /** The runner writes a run of blanks in an expected text as the pattern it searches for, and escapes the signs of a pattern. */
 const searched = (text: string): string => text.replaceAll('[ \\t]+', ' ').replace(/\\([^\w\s])/g, '$1').replace(/\s+/g, ' ').trim();
 /**
  * The call whose output a failed check reads. The plan says it (expects[].after); the log says which step the check follows, by the step's own
  * description. The last command the log names before the check is not the answer: in 110 checks of two rounds it was another call 32 times.
  */
-export function checkedCall(check: Pick<LoggedCheck, 'described' | 'expected'>, sent: PlanSent | null | undefined): string | null {
+export const checkedCall = (check: Pick<LoggedCheck, 'described' | 'expected'>, sent: PlanSent | null | undefined): string | null => checkedStep(check, sent)?.command ?? null;
+export function checkedStep(check: Pick<LoggedCheck, 'described' | 'expected'>, sent: PlanSent | null | undefined): PlanSent['steps'][number] | null {
   if (!sent) return null;
   const text = searched(check.expected), read = sent.expects.filter((e) => searched(e.text) === text).map((e) => e.after);
   const at = check.described === null ? [] : sent.steps.flatMap((step, i) => (step.description?.replace(/\s+/g, ' ').trim() === check.described!.replace(/\s+/g, ' ') ? [i + 1] : []));
   const both = at.filter((n) => read.includes(n)), found = [...new Set(both.length ? both : at.length === 1 ? at : read)];
-  return found.length === 1 ? sent.steps[found[0]! - 1]?.command ?? null : null;
+  return found.length === 1 ? sent.steps[found[0]! - 1] ?? null : null;
 }
 
 const NUMBER_ROW = /^\s*([A-Za-z][\w .\/"-]*?)\s*[:=]?((?:\s+\d{1,15})+)\s*$/;
@@ -195,6 +202,7 @@ export function buildFailurePacket(input: FailurePacketInput): FailurePacket {
     failed_checks, excerpts, rejected: input.rejected,
     plan: input.plan ? { kind: 'verbatim', source: { file: input.plan.file, sha256: sha256Text(input.plan.text), lines: linesOf(input.plan.text).length }, summary: input.plan.summary, ...(({ calls, expects, left_out }) => ({ ...(calls ? { calls } : {}), ...(expects ? { expects } : {}), ...(left_out?.length ? { left_out } : {}) }))(input.plan) } : null,
     commands, same_batch: input.batch ? { kind: 'computed', rule: 'verdict_not_pass', of: input.batch.of, failed: input.batch.failed, ...(input.batch.same_check?.length ? { same_check: input.batch.same_check } : {}) } : null,
+    ...(input.same_command?.length ? { same_command: input.same_command } : {}),
     ...((changes) => (changes.length ? { changes } : {}))(counterChanges(input.sessions)),
     rounds: input.rounds, unknown,
   };
@@ -217,6 +225,8 @@ export function packetProblems(packet: FailurePacket, read: (file: string) => st
 /** The packed text of a file, in the command that sends a part of it, says nothing to a reader: a file of 13,000 characters took the room of all the replies of its case. */
 export const withoutPacked = (line: string): string => line.replace(/\bprintf %s ([A-Za-z0-9+/=]{120,})/g, (_, packed: string) => 'printf %s ... (' + packed.length + ' characters of a packed file) ...');
 const numbered = (e: PacketExcerpt): string => linesOf(e.text).map((line, n) => String(e.from_line + n).padStart(5) + '  ' + withoutPacked(line)).join('\n');
+const PEERS = 6;
+const peers = (rows: readonly PacketPeer[]): string => rows.slice(0, PEERS).map((row) => row.case + ' (' + row.log + ')').join(', ') + (rows.length > PEERS ? ' and ' + (rows.length - PEERS) + ' more' : '');
 /** The packet as the sections of a task file. Model-facing, so English; device output, commands and manual text keep the words they have. */
 export function renderFailurePacket(packet: FailurePacket): string {
   const out: string[] = ['## Material of this failure (failure-packet@1, made by the program)',
@@ -230,7 +240,8 @@ export function renderFailurePacket(packet: FailurePacket): string {
     ...(packet.plan.expects?.length ? ['', 'What it expects:', ...packet.plan.expects.map((line) => '  ' + line)] : []), ...(packet.plan.left_out?.length ? ['', 'There was no room here for:', ...packet.plan.left_out.map((line) => '- ' + line)] : []));
   if (packet.commands.length) out.push('', '### Commands (every command the plan sends, from the command tree and manual this run locked)', ...packet.commands.flatMap((c) => ['', c.id + '  ' + c.command, c.text]));
   if (packet.same_batch) out.push('', '### Same batch', packet.same_batch.failed + ' of the other ' + packet.same_batch.of + ' cases of this batch did not pass either (computed from the verdicts of the batch).' + (packet.same_batch.same_check?.length ? ' The same expected text is missing from the same command in: ' + packet.same_batch.same_check.join(', ') + '.' : ''));
-  if (packet.rounds.length) out.push('', '### Earlier rounds of this case', ...packet.rounds.map((r) => '- round ' + r.round + ': ' + r.verdict + (r.analysis ? '; analysis then (a model\'s judgment, unconfirmed): ' + r.analysis.judged + ' / ' + r.analysis.remedy : '')));
+  if (packet.same_command?.length) out.push('', '### The same command in the other cases of this round (computed from their plans, logs and verdicts)', ...packet.same_command.map((row) => '- ' + row.command + '\n    a failed check reads it in ' + row.failed.length + (row.failed.length ? ': ' + peers(row.failed) : '') + '\n    checked by ' + row.passed.length + ' that passed' + (row.passed.length ? ': ' + peers(row.passed) : '')));
+  if (packet.rounds.length) out.push('', '### Earlier rounds of this case', ...packet.rounds.map((r) => '- round ' + r.round + ': ' + r.verdict + (r.analysis ? '; analysis then (a model\'s judgment, unconfirmed): ' + [r.analysis.judged, r.analysis.cause, r.analysis.remedy].filter(Boolean).join(' / ') : '')));
   if (packet.unknown.length) out.push('', '### Not established', ...packet.unknown.map((u) => '- ' + u));
   return out.join('\n');
 }

@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { buildFailurePacket, checkedCall, failedChecksOfLog, packetProblems, renderFailurePacket, type FailurePacket, type FailurePacketInput, type PacketFile, type PlanSent, type PacketRejection, type PacketRound } from '../functions/failure-packet.ts';
+import { buildFailurePacket, checkedCall, checkedStep, failedChecksOfLog, packetProblems, renderFailurePacket, type FailurePacket, type FailurePacketInput, type PacketFile, type PacketSameCommand, type PlanSent, type PacketRejection, type PacketRound } from '../functions/failure-packet.ts';
 import { commandPath, nodeBlock, type BriefKnowledge } from '../functions/authoring-brief.ts';
 import { callName, parsePriorPlanSnapshot, planShown, scriptHost, textsGiven, type PlanShown, type PriorPlanSnapshot, type PriorRoundRecord } from '../functions/rework-history.ts';
 import { isRecord } from '../functions/text.ts';
@@ -20,7 +20,7 @@ function planSent(text: string): PlanSent | null {
     const read = readSlots(planDataOf(JSON.parse(text) as Record<string, unknown>));
     if (!read.ok) return null;
     const lines = hostFileTexts(read.slots.steps.map((step) => ({ object: callName(step), line: typeof step.args[0] === 'string' ? step.args[0] : '' }))), scripts = read.slots.scripts ?? [];
-    return { steps: read.slots.steps.map((step, i) => ({ ...(step.description ? { description: step.description } : {}), command: `${callName({ ...step, host: scriptHost(step, scripts) })}: ${scriptCall(step, scripts) ?? lines[i]!.split('\n', 1)[0]}` })), expects: read.slots.expects.map((e) => ({ text: e.text, after: e.after })) };
+    return { steps: read.slots.steps.map((step, i) => ({ ...(step.description ? { description: step.description } : {}), ...(typeof step.args[0] === 'string' ? { line: step.args[0] } : {}), command: `${callName({ ...step, host: scriptHost(step, scripts) })}: ${scriptCall(step, scripts) ?? lines[i]!.split('\n', 1)[0]}` })), expects: read.slots.expects.map((e) => ({ text: e.text, after: e.after })) };
   } catch { return null; }
 }
 /** The kind of call a check reads: its method, and its command up to the first value in it. */
@@ -78,17 +78,39 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
   const sent = plan ? planSent(plan.text) : null;
   // The cases of this round whose failed check looks for the same text in the output of the same kind of command.
   const symptom = (checks: ReturnType<typeof failedChecksOfLog>['checks'], of: PlanSent | null): Set<string> => new Set(checks.flatMap((c) => { const call = checkedCall(c, of); return call ? [JSON.stringify([c.expected, callKind(call)])] : []; }));
-  const own = log ? symptom(failedChecksOfLog(log.text).checks, sent) : new Set<string>(), sameCheck: string[] = [];
-  if (own.size) {
+  const ownChecks = log ? failedChecksOfLog(log.text).checks : [], own = symptom(ownChecks, sent), sameCheck: string[] = [];
+  /** The place of a device command in the tree: names and values differ from case to case, the command does not. */
+  const placeOf = (step: PlanSent['steps'][number] | null | undefined): string | null => (step?.line === undefined || params.knowledge === null ? null : commandPath(params.knowledge, step.line));
+  const read = new Map<string, PacketSameCommand>();
+  for (const check of ownChecks) { const path = placeOf(checkedStep(check, sent)); if (path !== null && !read.has(path)) read.set(path, { kind: 'computed', command: decodeURIComponent(path.split('/').slice(2).join(' ')), failed: [], passed: [] }); }
+  if (own.size || read.size) {
+    // The device names a case by its autoid and a plan by the item of its run: the run record of the round has both.
+    const record = JSON.parse(await text(join(dirname(returns), 'plan-run', 'run.json')) ?? '{}') as Record<string, unknown>;
+    const autoidOf = new Map((Array.isArray(record.items) ? record.items.filter(isRecord) : []).map((item) => [String(item.id), isRecord(item.fields) ? String(item.fields.autoid ?? item.id) : String(item.id)]));
     const readyPlans = new Map<string, string>();
     for (const k of await readdir(join(root, 'cases')).catch(() => [] as string[])) for (const name of await readdir(join(root, 'cases', k, 'ready')).catch(() => [] as string[])) {
       const body = name.endsWith('.json') ? await text(join('cases', k, 'ready', name)) : null;
-      try { const item = body === null ? undefined : (JSON.parse(body) as Record<string, unknown>).item; if (typeof item === 'string') readyPlans.set(item, body!); } catch { }
+      try { const item = body === null ? undefined : (JSON.parse(body) as Record<string, unknown>).item; if (typeof item === 'string') readyPlans.set(autoidOf.get(item) ?? item, body!); } catch { }
     }
-    for (const other of (index.jobs as unknown[]).filter(isRecord).flatMap((j) => (Array.isArray(j.rows) ? j.rows.filter(isRecord) : []))) {
-      if (other === row || other.verdict === 'pass') continue;
-      const theirs = await piece(other.log), body = readyPlans.get(String(other.item));
-      if (theirs && body && [...symptom(failedChecksOfLog(theirs.text).checks, planSent(body))].some((key) => own.has(key))) sameCheck.push(String(other.item));
+    // A round runs in more than one batch, and each keeps its returns in a folder of its own beside the others.
+    const others = new Map<string, { row: Record<string, unknown>; dir: string }>();
+    for (const name of (await readdir(join(root, dirname(returns))).catch(() => [] as string[])).filter((name) => /^returns-/.test(name)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))) {
+      const dir = join(dirname(returns), name);
+      let value: unknown = null;
+      try { value = JSON.parse(await text(join(dir, 'index.json')) ?? 'null'); } catch { }
+      for (const j of isRecord(value) && Array.isArray(value.jobs) ? value.jobs.filter(isRecord) : []) for (const r of Array.isArray(j.rows) ? j.rows.filter(isRecord) : []) others.set(String(r.item), { row: r, dir });
+    }
+    others.delete(String(row.item));
+    for (const [autoid, other] of others) {
+      const plan = readyPlans.get(autoid), theirs = plan === undefined ? null : planSent(plan), file = typeof other.row.log === 'string' ? join(other.dir, other.row.log) : null;
+      if (theirs === null || file === null) continue;
+      if (other.row.verdict === 'pass') {
+        for (const path of new Set(theirs.expects.map((e) => placeOf(theirs.steps[e.after - 1])))) if (path !== null) read.get(path)?.passed.push({ case: autoid, log: file });
+        continue;
+      }
+      const body = await text(file), checks = body === null ? [] : failedChecksOfLog(body).checks;
+      if (other.dir === returns && [...symptom(checks, theirs)].some((key) => own.has(key))) sameCheck.push(autoid);
+      for (const path of new Set(checks.map((check) => placeOf(checkedStep(check, theirs))))) if (path !== null) read.get(path)?.failed.push({ case: autoid, log: file });
     }
   }
   const rejections = (key: 'syntax_rejected' | 'execution_refused'): PacketRejection[] => (Array.isArray(row![key]) ? (row![key] as unknown[]).filter(isRecord) : []).filter((r) => typeof r.command === 'string' && r.command.trim() !== '')
@@ -96,7 +118,7 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
   const rejected = [...rejections('syntax_rejected'), ...rejections('execution_refused')];
   // Commands: what the device rejected first, then what the plan sends, each once by its place in the locked tree.
   const commands: Array<{ command: string; path: string | null; text: string }> = [], seen = new Set<string>();
-  const wanted = [...rejected.map((r) => ({ command: r.command, must: true })), ...(params.extraCommands ?? []).map((command) => ({ command, must: true })), ...(snapshot?.blocks ?? []).map((b) => ({ command: b.commandText ?? '', must: false }))];
+  const wanted = [...rejected.map((r) => ({ command: r.command, must: true })), ...(params.extraCommands ?? []).map((command) => ({ command, must: true })), ...[...(snapshot?.blocks ?? []), ...(snapshot?.steps ?? [])].map((sent) => ({ command: sent.commandText ?? '', must: false }))];
   for (const want of wanted) {
     if (!want.command.trim() || params.knowledge === null) continue;
     const path = commandPath(params.knowledge, want.command), node = path === null ? undefined : params.knowledge.nodes.get(path);
@@ -106,10 +128,10 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
     commands.push({ command: want.command, path, text: nodeBlock(node).join('\n') });
   }
   const rows = Array.isArray(job.rows) ? job.rows.filter(isRecord) : [];
-  const rounds: PacketRound[] = (params.priorRounds ?? []).map((r) => ({ round: r.round, verdict: r.deviceEvidence?.verdict ?? 'no device verdict on record', ...(r.attribution ? { analysis: { kind: 'unconfirmed' as const, judged: r.attribution.judged, remedy: r.attribution.remedy } } : {}) }));
+  const rounds: PacketRound[] = (params.priorRounds ?? []).map((r) => ({ round: r.round, verdict: r.deviceEvidence?.verdict ?? 'no device verdict on record', ...(r.attribution ? { analysis: { kind: 'unconfirmed' as const, judged: r.attribution.judged, ...(r.attribution.cause ? { cause: r.attribution.cause } : {}), remedy: r.attribution.remedy } } : {}) }));
   const packet = buildFailurePacket({
     pack: params.pack, autoid: String(row.item), round: params.round, verificationRun: String(job.verification_run ?? index.run ?? ''), job: String(job.job ?? ''), verdict: String(row.verdict ?? ''),
-    log, sessions, rejected, plan, sent, commands, batch: rows.length > 1 ? { of: rows.length - 1, failed: rows.filter((r) => r !== row && r.verdict !== 'pass').length, ...(sameCheck.length ? { same_check: sameCheck.slice(0, 12) } : {}) } : null, rounds,
+    log, sessions, rejected, plan, sent, commands, batch: rows.length > 1 ? { of: rows.length - 1, failed: rows.filter((r) => r !== row && r.verdict !== 'pass').length, ...(sameCheck.length ? { same_check: sameCheck.slice(0, 12) } : {}) } : null, same_command: [...read.values()].filter((one) => one.failed.length + one.passed.length > 0), rounds,
   });
   const problems = packetProblems(packet, (file) => { const at = inside(file); if (at === null) return null; try { return readFileSync(at, 'utf8'); } catch { return null; } });
   if (problems.length) return { skipped: problems.join('; ') };

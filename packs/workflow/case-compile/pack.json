@@ -364,8 +364,8 @@
     },
     {
       "path": "functions/failure-packet.ts",
-      "sha256": "2cc03a2aa1e916bce33ea5777dcfd949e4841d68a8a0453b62107a0a86a0b687",
-      "size": 26102
+      "sha256": "083198942de9597a89e1b1cdcf382478ac8f5e62c78cde6f127faf97c28f03fa",
+      "size": 27598
     },
     {
       "path": "functions/fetch-run.ts",
@@ -764,8 +764,8 @@
     },
     {
       "path": "functions/rework-history.ts",
-      "sha256": "c8683207d58ba1b68d7769c8006880d1028bebc73d2690b2c7cddd3d6c6fdb19",
-      "size": 141420
+      "sha256": "292453050e16b7422bec99a073fe68e36417762245e3f36ec92a7211bf0b9e71",
+      "size": 142274
     },
     {
       "path": "functions/round-position.ts",
@@ -1354,8 +1354,8 @@
     },
     {
       "path": "tools/failure-packet-inputs.ts",
-      "sha256": "89da8132a609dfa6de4e3f36a1f6ca437f3395d4e4c77f530ce62fbaf8ae073a",
-      "size": 11803
+      "sha256": "4b5f066e6f4ef67952ee27a1e8ffb197285a89d19c6eb4dff54f8d3db7737ce1",
+      "size": 14506
     },
     {
       "path": "tools/fetch-run.cli.json",
