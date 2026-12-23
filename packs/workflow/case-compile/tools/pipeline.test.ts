@@ -271,26 +271,31 @@ test('a case is told of the plans that passed on the device and use the commands
   await world(4);
   await writeReadBrief();
   const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
-  const plan = (...lines: string[]) => JSON.stringify({ slots: { plan: [{ data: { blocks: [], steps: lines.map((line) => ({ object: 'dut0', method: 'cmd_config', args: [line] })) } }] } });
+  const plan = (...lines: string[]) => JSON.stringify({ slots: { plan: [{ text: '合成的一句话', data: { blocks: [], steps: lines.map((line) => ({ object: 'dut0', method: 'cmd_config', args: [line], description: '合成的一句话' })) } }] } });
   for (const [k, device, lines] of [['01', false, ['widget name "q"', 'widget size 4']], ['02', true, ['widget name "r"', 'widget size 5', 'widget on']], ['03', true, ['widget on', 'widget off']]] as const) {
     await mkdir(join('cases', k, 'plan'), { recursive: true }); await writeFile(join('cases', k, 'plan', `${k}.json`), plan(...lines));
     const sibling = state.cases.find((c) => c.k === k)!; sibling.stage = 'ready'; sibling.device_passed = device;
   }
   const note = (await siblingReference(state, state.cases[0]!))!;
-  const [one, two, three] = ['01', '02', '03'].map((k) => note.indexOf(join('cases', k, 'plan', `${k}.json`)));
+  const proved = (k: string): string => join('cases', k, 'proved', `${k}.json`), shown = (): string => readFileSync(proved('02'), 'utf8');
+  const [one, two, three] = ['01', '02', '03'].map((k) => note.indexOf(proved(k)));
   assert.ok(two! >= 0 && one === -1, 'of two plans that share two commands, only the one that passed on the device is named');
   assert.equal(three, -1, 'a plan that shares no command is not named');
+  assert.ok(shown().includes('widget name \\"r\\"') && !shown().includes('合成的一句话'), 'what is shown is what ran on the device, without a sentence of its writer');
+  assert.equal(existsSync(proved('01')), false, 'nothing is written for a plan that is not named');
   // Under a new pack every carried plan waits for its audit while the first writers are sent out.
   for (const c of state.cases) if (c.stage === 'ready') c.stage = 'auditing';
   const early = (await siblingReference(state, state.cases[0]!))!;
-  assert.ok(early.includes(join('cases', '02', 'plan', '02.json')) && !early.includes(join('cases', '01', 'plan', '01.json')));
+  assert.ok(early.includes(proved('02')) && !early.includes(proved('01')));
   // The plan as its writer handed it in is what a writer has to write; one that names a tool of an earlier pack is not shown.
   const handedIn = (call: Record<string, unknown>) => writeFile(join('cases', '02', 'source', '02.json'), JSON.stringify({ schema: 'plan-ir@1', handling: 'handled', steps: [call] }));
   await mkdir(join('cases', '02', 'source'), { recursive: true });
   await handedIn({ object: 'dut0', method: 'cmd_config', args: ['widget on'] });
-  assert.ok((await siblingReference(state, state.cases[0]!))!.includes(join('cases', '02', 'source', '02.json') + ' (2 shared'));
+  assert.ok((await siblingReference(state, state.cases[0]!))!.includes(proved('02') + ' (2 shared'));
+  assert.ok(shown().includes('widget on') && !shown().includes('widget name'));
   await handedIn({ args: [], file: { path: '/tmp/a.py', tool: 'peer' } });
-  assert.ok((await siblingReference(state, state.cases[0]!))!.includes(join('cases', '02', 'plan', '02.json')));
+  await siblingReference(state, state.cases[0]!);
+  assert.ok(shown().includes('widget name') && !shown().includes('/tmp/a.py'), 'then the plan that was sent is shown');
 });
 
 
@@ -3132,8 +3137,8 @@ test('manuals published again: a record whose texts stand is handed in again wit
   assert.deepEqual(JSON.parse(readFileSync(join('renew-1', 'records', '10.json'), 'utf8')).sources, [entryAt('b', 'commands/pool', 11)], 'handed in under the tree that is read now, and the index of the new run');
   // The time of the command was over after the first batch. The second one is checked and waits.
   assert.deepEqual(handed, [[REC2, a.recompose.item, c.recompose.item, e.recompose.item]]);
-  assert.deepEqual(state.cases.map((row) => [row.stage, row.after_record?.plan]), [['accepted', 'ready'], ['queued', undefined], ['accepted', undefined], ['recomposing', 'ready'], ['accepted', undefined]]);
-  assert.match(b.carry!, /The manual text behind these references is not the same any more: manual\/limits\. The record is in place/);
+  assert.deepEqual(state.cases.map((row) => [row.stage, row.after_record?.plan]), [['accepted', 'ready'], ['queued', 'ready'], ['accepted', undefined], ['recomposing', 'ready'], ['accepted', undefined]]);
+  assert.match(b.carry!, /It is in place as it was: .*\. The manual text behind these references is not the same any more: manual\/limits$/);
   assert.deepEqual([step.actions, step.running, step.queued, step.all_done], [[], [], 5, false]);
   assert.match(step.message, /4 条用例引用的手册原文没有变，重组记录沿用、由 Hub 重新受理，其中 2 条的计划也沿用、重新过关口；1 条要重新重组/);
 
@@ -3146,7 +3151,10 @@ test('manuals published again: a record whose texts stand is handed in again wit
   assert.match(note('recompose', d), /Hub check failed: .*合成：缺前置/);
   assert.match(note('write', c), /did not pass its last run/);
   assert.match(note('write', e), /not the same any more: manual\/limits\. Your plan rests on them/);
-  assert.match(d.after_record!.carry!, /Change in your plan what the new record changes/);
+  // The record of the second is made again and accepted. Its plan cites nothing that changed: it is judged as it is, and no writer is asked.
+  assert.deepEqual([b.after_record, d.after_record], [{ plan: 'ready', passed: true }, { plan: 'ready', passed: true }]);
+  const made = await next(state, '重组 01', g);
+  assert.deepEqual([b.stage, b.after_record, b.device_passed, made.actions.map((action) => action.label).includes('编写 01')], ['ready', undefined, true, false], JSON.stringify([b, made]).slice(0, 900));
 
   // Set aside later, the records from before the renewal go along with the rest.
   await writeFile('pipeline.json', JSON.stringify(state));
@@ -3218,7 +3226,7 @@ test('a renewal before the last one is over goes on with what that one took alon
     // On the recomposition run it is at, the command itself goes on with the first plan.
     if (!recompose) assert.equal(a.stage, 'ready');
     assert.deepEqual([...(recompose ? [a] : []), c, d].map((row) => [row.after_record?.taken, row.after_record?.plan, row.after_record?.passed]), [...(recompose ? [[true, 'ready', true]] : []), [true, undefined, undefined], [true, 'ready', true]]);
-    assert.deepEqual([b.stage, b.after_record?.plan, handed.length - before], [recompose ? 'queued' : 'recomposing', undefined, recompose ? 1 : 0], 'a plan whose record is made again is not among them');
+    assert.deepEqual([b.stage, b.after_record?.plan, handed.length - before], [recompose ? 'queued' : 'recomposing', 'ready', recompose ? 1 : 0], 'a plan whose record is made again waits for it');
     // The recomposer of the second case is told that its record is in place.
     assert.ok(existsSync(join(state.records_dir, `${b.recompose.index}.json`)));
 
@@ -3356,6 +3364,7 @@ test('startup host snapshots probe representative client and servers via host-re
     'the packages of every host a script can run on, the load balancer is none',
   );
   writeFileSync(join('host-reads', 'ports-routerb.txt'), '# 主机 routerb\n# 仅供\nLISTEN 443\n');
+  writeFileSync(join('host-reads', 'python-routerb.txt'), '# Read-only output of host routerb\n1 0 lrwxrwxrwx 1 root root 9 Jan 1 2020 /usr/bin/python3 -> python3.8\n/usr/lib/python3/dist-packages: yaml-5.3\n/usr/local/lib/python3.8/dist-packages: wire-4.1.0 frames-6.0.1\n');
   await writeFile(join('records', '00.json'), '{}');
   await next(state, '重组 00', { ...gates(t.run), start });
   const writerCall = t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts' && c.args.includes('write')).at(-1)!;
@@ -3366,6 +3375,7 @@ test('startup host snapshots probe representative client and servers via host-re
   assert.match(note, /ports-routerb in ports-routerb\.txt \(1 line\)/);
   assert.match(note, /server231 will be in env-server231\.txt/);
   assert.match(note, /python-clientc in python-clientc\.txt \(1 line\)/);
+  assert.match(note, /Python 3\.8 is on routerb, with the packages frames 6\.0\.1 and wire 4\.1\.0\. The packages of the operating system are in host-reads/, 'what was put on a host for its scripts is named, a file nobody opens is not enough');
   assert.match(note, /not read: server999(?![\w ]*\()/);
 
   // A compile that was begun by a pack that did not read the packages reads them when it goes on, and nothing twice.

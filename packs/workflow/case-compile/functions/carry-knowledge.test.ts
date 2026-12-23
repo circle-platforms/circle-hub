@@ -19,6 +19,9 @@ test('a reference goes under the new tree while its text stands at the same plac
   assert.deepEqual(underTree([whole('a', 'commands/pool'), whole('a', 'manual/%E5%90%88%E6%88%90%20%E9%A1%B5')], [before], now), { value: [whole('b', 'commands/pool'), whole('a', 'manual/%E5%90%88%E6%88%90%20%E9%A1%B5')], changed: ['manual/合成 页'] });
   const page = reference('a', 'manual/%E5%90%88%E6%88%90%20%E9%A1%B5', 3), unknown = reference('c', 'commands/pool', 9);
   assert.deepEqual(underTree([page, unknown, page], [before], now), { value: [page, unknown, page], changed: ['manual/合成 页', 'commands/pool'] });
+  // A model copied these wrong: the tree that was read has no such digest there, or has the entry at another place. No text of the manuals changed behind them.
+  const page2 = tree('b', node('b', 'commands/pool', [[2, 'show pool']]), node('b', 'manual/pages', [[3, 'A pool has 8 members at most.']]));
+  assert.deepEqual(underTree([reference('a', 'commands/pool', 77), reference('a', 'manual/%20pages', 3), whole('a', 'commands/pol')], [before], page2), { value: [reference('b', 'commands/pool', 77), reference('b', 'manual/pages', 3), whole('b', 'commands/pol')], changed: [] });
   // The Hub names a command by the file of the command tree and its item there. Both change with any other command of that file: the text is the one it was.
   const placed = (letter: string, item: number, syntax: string) => ({ signatures: [{ syntax, reference: `src:${root(letter)}/commands/${item}`, access: { level: 'config', declaration: `src:${root(letter)}/commands/${item}/level` } }], parameters: ['name'] });
   const published = (letter: string, item: number, syntax: string) => tree(letter, node(letter, 'commands/pool', [[item, 'pool <name>', placed(letter, item, syntax)]]));

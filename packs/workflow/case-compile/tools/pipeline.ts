@@ -27,6 +27,7 @@ import { readTreeTexts, underTree, type TreeTexts } from '../functions/carry-kno
 import { hostShells, withHostWidth, type IsShell } from '../functions/host-width.ts';
 import { compileRuns, lookupsFailed, printedNothing } from '../functions/device-runs.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
+import { hostFactLines } from '../functions/host-facts.ts';
 import { gather, isAmong, ownFile, planText, spread, wholeBytes } from '../functions/plan-files.ts';
 import { extractPriorDeviceRejections, rejectedAdaptations, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { authoredWords, endsForConflict, planOriginal, reworkConflicts } from '../functions/rework-conflicts.ts';
@@ -45,7 +46,7 @@ import { downloadRunToDir } from './download-run.ts';
 import { createFile, replaceFile } from '../functions/whole-file.ts';
 import { JEV_STATE_BUDGET_EST_TOKENS, parsePlumbGateError, type PlumbGateErrorCode } from '../functions/plumb-cli.ts';
 import { collapseJsonText } from '../functions/length-literals.ts';
-import { chooseSiblings, neededShapes, planCommandLines, siblingNote, type SiblingPlan } from '../functions/sibling-reference.ts';
+import { chooseSiblings, neededShapes, planCommandLines, provedPlan, siblingNote, type SiblingPlan } from '../functions/sibling-reference.ts';
 import { deviceReadNote, HOST_ENV_PROBE_LINE, HOST_PACKAGES_LINE, HOST_READS_DIRECTORY, hostReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY, whyFile } from '../functions/device-read-lines.ts';
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { confirmedUnsupported, markedUnsupported } from '../functions/unsupported.ts';
@@ -569,7 +570,9 @@ async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'>
     seenFiles.add(file);
     have.push({ host: name.replace(/^env-/, '').replace(/\.txt$/, ''), file, lines: linesOf(text) });
   }
-  return hostReadNote(have, coming, own, missed);
+  // The names of the packages stand in the note itself: of 75 writers of one round none opened the files that list them.
+  const python = await Promise.all(have.flatMap((row) => { const host = /^python-(.+)\.txt$/.exec(basename(row.file))?.[1]; return host === undefined ? [] : [readFile(row.file, 'utf8').then((text) => ({ host, text }), () => ({ host, text: '' }))]; }));
+  return [hostReadNote(have, coming, own, missed), ...hostFactLines({ python, environment: [] }).map((line) => line.replace(/^- /, ''))].filter(Boolean).join(' ') || undefined;
 }
 async function deviceReadReference(state: PipelineState, c: CaseState, gates: Pick<Gates, 'run'> & Partial<Gates>): Promise<string | undefined> {
   const hostNote = await hostReadReference(state, gates, c.k).catch(() => undefined);
@@ -596,10 +599,12 @@ async function deviceReadReference(state: PipelineState, c: CaseState, gates: Pi
   }
   return [deviceNote, hostNote].filter(Boolean).join('; ') || undefined;
 }
-/** The plan of a case in the form its writer handed it in, a quarter as long as the plan that is sent and in the form a writer has to write. None where it was not kept, or names a tool this pack does not have. */
-async function draftToShow(c: CaseState): Promise<string | null> {
-  const kept = await readJson(draftFile(c)).catch(() => null);
-  return isPlanIr(kept) && !toolCalls(kept as unknown as Record<string, unknown>).length ? draftFile(c) : null;
+/** What a plan that passed shows another writer, beside the plan itself: of the draft its writer handed in, whose form a writer has to write, or of the plan that was sent where none was kept or it names a tool this pack does not have. */
+const provedFile = (c: CaseState): string => join('cases', c.k, 'proved', `${c.plan.index}.json`);
+async function showProved(c: CaseState): Promise<void> {
+  const kept = await readJson(draftFile(c)).catch(() => null), draft = isPlanIr(kept) && !toolCalls(kept as unknown as Record<string, unknown>).length ? kept : null;
+  await mkdir(dirname(provedFile(c)), { recursive: true });
+  await replaceFile(provedFile(c), provedPlan(draft ?? await readJson(join('cases', c.k, 'plan', `${c.plan.index}.json`))));
 }
 
 export async function siblingReference(state: PipelineState, c: CaseState): Promise<string | undefined> {
@@ -620,9 +625,11 @@ export async function siblingReference(state: PipelineState, c: CaseState): Prom
     // A carried plan that passed and waits for its audit is as good a model as before: the writers go first, so none of them would see one otherwise.
     if (other === c || (other.stage !== 'ready' && !(other.stage === 'auditing' && other.device_passed === true))) continue;
     const path = join('cases', other.k, 'plan', `${other.plan.index}.json`);
-    try { siblings.push({ path: await draftToShow(other) ?? path, lines: planCommandLines(JSON.parse((await text(path)) ?? 'null')), devicePassed: other.device_passed === true }); } catch { }
+    try { siblings.push({ path: provedFile(other), lines: planCommandLines(JSON.parse((await text(path)) ?? 'null')), devicePassed: other.device_passed === true }); } catch { }
   }
-  return [origin, siblingNote(chooseSiblings(needed, siblings))].filter(Boolean).join('; ') || undefined;
+  const chosen = chooseSiblings(needed, siblings);
+  for (const other of state.cases) if (chosen.some(({ path }) => path === provedFile(other))) await showProved(other);
+  return [origin, siblingNote(chosen)].filter(Boolean).join('; ') || undefined;
 }
 const noteFor = (c: CaseState, note?: string) => {
   const failed = note ?? (c.carry ? `Prior stop note: ${c.carry}` : '');
@@ -2288,15 +2295,19 @@ async function switchRecomposition(state: PipelineState, next: { run: string; di
   }
   return { accepted, drafts };
 }
-/** A record that cannot be taken along as it is goes to a recomposer, who finds it in place, and the plan that was written from it goes to a writer after that. */
+/**
+ * A record that cannot be taken along as it is goes to a recomposer, who finds it in place. The finished plan that was written from it waits: its own texts stand, so it is judged by the
+ * checks and an audit once the new record is there, and only what they say sends it to a writer. In a rehearsal on 2026-12-24 five of 19 plans that had passed would have been written again
+ * for a row their record had twice.
+ */
 function recomposeAgain(c: CaseState, why: string): void {
-  const { plan, carry, waits } = c.after_record ?? {};
+  const { plan, passed, carry, waits } = c.after_record ?? {};
   delete c.stopped; delete c.stop_kind; delete c.deferred_record; delete c.hand_in; delete c.pending;
   // A case that waits for a ruling is given to nobody. Its record is made again when it comes back.
   if (waits !== undefined) { delete c.after_record; delete c.carry; c.record_accepted = false; exclude(c, waits); return; }
   c.stage = 'queued'; c.attempts.recompose = 0; c.record_accepted = false;
-  c.carry = `The record of this case was accepted before the manuals or the recomposition pack were published again. ${why}. The record is in place as it was: change what is named and keep the rest`.slice(0, NOTE_CHARS);
-  c.after_record = { carry: [...(plan ? ['The recomposition of this case was made again, because the manuals or the recomposition pack were published again. Change in your plan what the new record changes and keep the rest'] : []), ...(carry ? [carry] : [])].join('. ') };
+  c.carry = `The record of this case was accepted before the manuals or the recomposition pack were published again. It is in place as it was: change what is named and keep the rest. ${why}`.slice(0, NOTE_CHARS);
+  c.after_record = { ...(plan ? { plan } : {}), ...(passed ? { passed } : {}), ...(carry ? { carry } : {}) };
 }
 /** Records taken along whose hand-in was under way when its command ended: with no answer to be found they are handed in again, like one the Hub gave no answer for. */
 async function handInAgain(state: PipelineState, g: Gates): Promise<void> {
@@ -2331,6 +2342,8 @@ async function takeRecordsAlong(state: PipelineState, { accepted: records, draft
     c.stage = 'recomposing';
     await recomposeEnded(state, c, g, true, true);
   }
+  // A finished plan that waits for a record still to be made goes along like the others, unless a text of its own changed this time.
+  for (const [c, gone] of stale) if (c.after_record?.plan && !c.after_record.taken) c.after_record = { carry: `${textsChanged(gone)}. Your plan rests on them: change what is named and keep the rest` };
   recomposeRefused(state);
   // The checks of the records may have taken the time of this command. The next one begins with the hand-in.
   if (!timeUp(g)) await flushRecomposed(state, g, actions);

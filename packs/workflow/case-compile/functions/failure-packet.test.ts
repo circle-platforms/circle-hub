@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildFailurePacket, checkedCall, counterChanges, evidenceOf, failedChecksOfLog, packetProblems, renderFailurePacket, type FailurePacketInput } from './failure-packet.ts';
+import { buildFailurePacket, checkedCall, counterChanges, evidenceOf, failedChecksOfLog, packetProblems, renderFailurePacket, stepSeconds, type FailurePacketInput } from './failure-packet.ts';
 
 // A synthetic runner log in the shape the real ones have: a failed check is written where it happened and again in the closing list.
 const LOG = [
@@ -24,13 +24,65 @@ const input = (): FailurePacketInput => ({
 const files = new Map([[input().log!.file, LOG], [input().sessions[0]!.file, SESSION], ['cases/01/ready/01.json', '{"slots":{}}']]);
 const read = (file: string): string | null => files.get(file) ?? null;
 
-test('a log that came back without its beginning is not said to be whole', () => {
+const LOG_FILE = 'returns-1/job/cases/900001/log.txt';
+const rendered = (over: Partial<FailurePacketInput>): string => renderFailurePacket(buildFailurePacket({ ...input(), ...over }));
+
+test('an output that came back without its beginning is said to be the end of one, at the place where it stands', () => {
   const steps = '2026-01-01 00:00:03 #######   step22: 合成步骤\n2026-01-01 00:00:03 host1 executes command: true\n';
-  const said = (text: string) => buildFailurePacket({ ...input(), log: { file: 'returns-1/job/cases/900001/log.txt', text } }).unknown.filter((line) => line.startsWith('E1 is the end'));
-  assert.deepEqual(said(steps), ['E1 is the end of a longer file and begins at step 22: what stood before was not returned']);
-  assert.equal(said('(35652 characters before this line are left out)\n\n' + steps).length, 1);
-  assert.deepEqual(said('2026-01-01 00:00:01 ***   case discription    ***\n' + steps), []);
-  assert.doesNotMatch(renderFailurePacket(buildFailurePacket(input())), /are given whole/);
+  const headed = (log: string, session = SESSION): string[] => rendered({ log: { file: 'r/log.txt', text: log }, sessions: [{ file: 'r/dut0.txt', text: session }] }).split('\n').filter((line) => /^[ES]1 \(/.test(line));
+  assert.deepEqual(headed(steps), ['E1 (r/log.txt, 3 lines, the end of a longer output: it begins at step 22; what stood before was not returned):', 'S1 (r/dut0.txt, 3 lines):']);
+  assert.match(headed('(35652 characters before this line are left out)\n\n' + steps)[0]!, /the end of a longer output: it begins at step 22/);
+  assert.equal(headed('2026-01-01 00:00:01 ***   case discription    ***\n' + steps)[0], 'E1 (r/log.txt, 4 lines):');
+  // The gateway alone kept the last 12,000 characters of a session and said nothing of it.
+  assert.match(headed(steps, 'line of a table\n'.repeat(740))[1]!, /, the end of a longer output; what stood before was not returned\):$/);
+  assert.doesNotMatch(rendered({}), /are given whole|nothing more in those files/);
+  assert.match(rendered({}), /A check reads the whole answer of its step, also a part that was not returned\./);
+});
+
+test('the steps of a plan get the second at which the log has them begin, found by their descriptions and counted from the first one in it', () => {
+  const at = (time: string, step: number, text: string): string => `2026-01-01 00:${time} #######   step${step}: ${text}\n2026-01-01 00:${time} host1 executes command: x`;
+  const plan = ['起应答端', '等待', '读表', '等待', undefined, '读日志'], seconds = (...lines: string[]): Array<[number, number]> => [...stepSeconds(lines.join('\n'), plan)].sort((a, b) => a[0] - b[0]);
+  assert.deepEqual(seconds(at('00:05', 2, '起应答端'), at('00:06', 3, '等待'), at('00:36', 4, '读表'), at('00:36', 6, '等待'), at('01:06', 7, '读日志'), '################# The failed check point num:   0   ####', at('09:00', 9, '读表')),
+    [[0, 0], [1, 1], [2, 31], [3, 31], [5, 61]], 'the log counts the checks as steps, and its closing list has none');
+  assert.deepEqual(seconds(at('00:36', 4, '读表'), at('00:36', 6, '等待'), at('01:06', 7, '读日志')), [[2, 0], [5, 30]], 'of two waits a cut log shows one, and does not say which');
+  assert.deepEqual(seconds(at('00:36', 6, '等待'), at('00:36', 7, '读日志')), [], 'seconds that are all the same tell nothing');
+});
+
+test('a failed check says what it looked for as the plan has it; a text that had to be absent and a failure of the executor itself are kinds of their own', () => {
+  const log = { file: LOG_FILE, text: ['#######   step2: 读头', '192.0.2.1 - sends command in enable: show widget table', '#### Fail Num 1: fail to find :status:[ \\t]+200 in: ', 'none', '#### Fail Num 2: successed to find w\\(2\\) in : ', 'w(2)',
+    '#######   step4: 取格', '#### Fail Num 3: fail to find 取格：恰好取到一格 in: ', '取不到：选中0行', '################# The failed check point num:   4   ####', '#### Fail Num 1: fail to find: :status:[ \\t]+200', '#### Fail Num 4: fail to find: 会话：合成会话保持到最后'].join('\n') };
+  const sent = { steps: [{ description: '读头', command: 'dut0.exec: show widget table' }, { description: '取格', command: 'dut0.cell' }], expects: [{ text: ':status: 200', after: 1 }, { text: 'w(2)', after: 1 }] };
+  assert.deepEqual(buildFailurePacket({ ...input(), log, sent }).failed_checks.map((one) => [one.check, one.text]),
+    [['expected_text_missing', ':status: 200'], ['unexpected_text_found', 'w(2)'], ['executor_check', '取格：恰好取到一格'], ['executor_check', '会话：合成会话保持到最后']]);
+  const text = rendered({ log, sent });
+  assert.ok(text.includes('F1  step 2  expected_text_missing: :status: 200  (lines 3, 11 of E1)\n    reads the output of: dut0.exec: show widget table'), text);
+  assert.ok(text.includes('a failure of its own as a check that failed. Its reason stands under line 8.') && text.includes('The part of the log that gives its reason was not returned.'), text);
+  // A check may ask for a text that the plan saved as it ran. The plan does not hold it, and it is no check of the executor.
+  assert.equal(buildFailurePacket({ ...input(), log, sent: { ...sent, saved: true } }).failed_checks[2]!.check, 'expected_text_missing');
+});
+
+test('the commands the device did not take are told whether there are any or not, with the length of a long name; a verdict without a failed check says what it rests on', () => {
+  const section = (over: Partial<FailurePacketInput>): string => /### Commands the device rejected or refused\n([\s\S]*?)\n\n### /.exec(rendered(over))![1]!;
+  assert.equal(section({}), 'None.');
+  assert.equal(section({ not_looked_for: 'Not known: no session.' }), 'Not known: no session.');
+  assert.equal(section({ rejected: [{ kind: 'verdict', source: 'execution_refused', session: 'dut0.txt', command: 'widget name x', reply: ['too long'], names: [{ chars: 70, in: 'command', head: 'aaaa', tail: 'zzzz', final_dot: true }] }] }),
+    '- execution_refused on dut0.txt: widget name x\n    reply: too long\n    a name of 70 characters in the command: aaaa...zzzz, without the dot that stands behind it');
+  const basis = ['the device rejected or refused 1 command(s), listed below'], log = { file: LOG_FILE, text: '####### step 7: x\n################# The failed check point num:   0   ####' };
+  assert.match(rendered({ log, basis }), /Failed checks marked in the log: 0 \(the log declares 0\)\. What the returns say of this verdict: the device rejected or refused 1 command\(s\), listed below\./);
+  assert.doesNotMatch(rendered({ basis }), /What the returns say/, 'a failed check is what the verdict rests on');
+});
+
+test('a passage of the device output that stands above is named by its lines, and under a line that the terminal scrolled stands its command', () => {
+  const answer = Array.from({ length: 9 }, (_, n) => `row ${n} of the table with its columns and values`), stamped = answer.map((line, n) => `2026-01-01 00:00:0${n} ${line}`);
+  // The echo of a command two characters longer than the terminal is wide, piece by piece as a device sends it.
+  const typed = 'widget route static alpha-21d8 128 bravo-ac10:22', seen = `$${typed.slice(-22)}c`, back = '\b'.repeat(typed.length - seen.length);
+  const scrolled = `DUT(config)#${typed}${'\b'.repeat(typed.length)}${seen}${' '.repeat(typed.length - seen.length)}${back}e${back}${typed.slice(0, -1)}$${'\b'.repeat(4)}`;
+  const over = { log: { file: 'r/log.txt', text: ['#### Success Num 1: successed to find row 1 in : ', ...answer, '#### Success Num 2: successed to find row 2 in : ', ...stamped, 'after'].join('\n') }, sessions: [{ file: 'r/dut0.txt', text: ['DUT# show', ...answer, scrolled, 'DUT# '].join('\n') }] };
+  const lines = rendered(over).split('\n'), at = (line: string): number => lines.indexOf(line);
+  assert.ok(at('   12-20  (the same as lines 2-10 of E1)') > 0 && lines[at('   12-20  (the same as lines 2-10 of E1)') + 1] === '   21  after', lines.join('\n'));
+  assert.ok(at('    2-10  (the same as lines 2-10 of E1)') > at('    1  DUT# show'), lines.join('\n'));
+  assert.equal(lines[at(`   11  ${scrolled}`) + 1], `       (the terminal scrolled as this line was typed: DUT(config)#${typed}ce)`);
+  assert.deepEqual(evidenceOf(buildFailurePacket({ ...input(), ...over }), { excerpt: 'S1', from_line: 2, to_line: 2 }), { text: answer[0] }, 'its lines are named as evidence as before');
 });
 
 test('a failed check is one number however often the log writes it, and the count is the one the log declares', () => {

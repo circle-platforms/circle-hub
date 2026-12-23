@@ -154,7 +154,7 @@ test('a case nothing verified, a Hub that gave no history and a run downloaded w
       await writeFile(join(run, 'history.json'), JSON.stringify(history([...runs], runs.map((row) => ({ run: row.run, dir: null, reason: '合成' })))));
       const none = await briefOf(round);
       assert.deepEqual([none.brief.prior_device_history.status, none.brief.prior_device_history.entries, 'unavailable_reason' in none.brief.prior_device_history], ['none_found', [], false]);
-      assert.equal(none.lines, "- Prior test-execution history (none_found): None of Hub's prior test executions reported this case (matched by autoid, 0 entries).");
+      assert.equal(none.lines, "- Prior test-execution history (none_found): None of the test executions that the Hub listed when this compile began is of this case (matched by autoid, 0 entries).");
       assert.deepEqual(validateCompileBrief(none.brief, item(CASE)), { ok: true, problems: [] });
     }
     await writeFile(join(run, 'history.json'), '{"schema":"device-returns@1"}');
