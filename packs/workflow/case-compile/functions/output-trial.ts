@@ -274,8 +274,8 @@ function tryText(text: string, escaped: boolean, earlier: Outputs, own: Own): Fi
     }
     return { count, hits };
   };
-  /** What stands in the place of a value of the text, where that never is the value itself and says something against it. */
-  const offAt = (i: number, hits: readonly Hit[]): { off: Off; lines: readonly Hit[]; of: number } | null => {
+  /** What stands in the place of a value of the text, where that never is the value itself, and whether it says something against the value. */
+  const offAt = (i: number, hits: readonly Hit[]): { off: Off; says: boolean; lines: readonly Hit[]; of: number } | null => {
     const piece = pieces[i]!, k = pieces.slice(0, i).filter((_, n) => isValue(n)).length, there = new Map<Output, Set<string>>(), by = new Map<string, Set<Output>>();
     for (const { output, values } of hits) { there.set(output, (there.get(output) ?? new Set()).add(values[k]!)); by.set(values[k]!, (by.get(values[k]!) ?? new Set()).add(output)); }
     if (by.has(piece.text) || !there.size) return null;
@@ -283,10 +283,14 @@ function tryText(text: string, escaped: boolean, earlier: Outputs, own: Own): Fi
     const { shown, untried, gave } = piece.kind === 'number' ? gaveAt(piece.text, [...there.keys()], (output, value) => there.get(output)!.has(value), own) : { shown: false, untried: false };
     if (shown) return null;
     // A small number is given at many places by chance.
-    if (gave && piece.text.length > 2) return { off: { ...off, given: gave }, lines: hits.filter(({ output }) => gave.outputs.has(output)), of };
-    return !untried && (piece.kind === 'dash' && casesOf(there.keys()) >= SOME || settled(hits.map(({ output, values }) => [output.run.case, values[k]!] as const))) ? { off, lines: hits, of } : null;
+    if (gave && piece.text.length > 2) return { off: { ...off, given: gave }, says: true, lines: hits.filter(({ output }) => gave.outputs.has(output)), of };
+    return { off, says: !untried && (piece.kind === 'dash' && casesOf(there.keys()) >= SOME || settled(hits.map(({ output, values }) => [output.run.case, values[k]!] as const))), lines: hits, of };
   };
-  const found = (hits: readonly Hit[], count: number): Finding | null => { const off = pieces.slice(0, count).flatMap((_, i) => (isValue(i) ? offAt(i, hits) ?? [] : [])); return off.length ? { off: off.map((row) => row.off), of: off[0]!.of, lines: off[0]!.lines } : null; };
+  /** What is told where all of the text or its beginning stands with other values: those that say something, and every word that is not the one of the text. */
+  const found = (hits: readonly Hit[], count: number): Finding | null => {
+    const rows = pieces.slice(0, count).flatMap((_, i) => { const row = isValue(i) ? offAt(i, hits) : null; return row && (row.says || opened.has(i)) ? [row] : []; }), first = rows.find((row) => row.says);
+    return first ? { off: rows.map((row) => row.off), of: first.of, lines: first.lines } : null;
+  };
   for (;;) {
     const { count, hits } = longest(), fixed = pieces.slice(0, count).some(({ kind }) => kind === 'word' || kind === 'sign');
     if (count === pieces.length) return found(hits, count);
@@ -295,7 +299,7 @@ function tryText(text: string, escaped: boolean, earlier: Outputs, own: Own): Fi
     if (fixed && pieces[count]!.kind === 'word') {
       opened.add(count);
       const others = hitsIn(hits, count + 1);
-      if (offAt(count, others)) return found(others, count + 1);
+      if (offAt(count, others)?.says) return found(others, count + 1);
       if (others.length) continue;
     }
     if (!earlier.settled || !outputs.some(({ lines }) => lines.some((line) => /\d/.test(line)))) return null;
@@ -402,7 +406,7 @@ export function outputTrial(asked: Asked, runs: readonly PastRun[], own: string 
     }
     const { off, of, up_to } = finding, instead = off.filter((one) => one.instead.length).map((one) => `${either([...one.instead.slice(0, VALUES).map(([value, n]) => `"${short(value, 40)}" (${n})`), ...(one.instead.length > VALUES ? [counted(one.instead.length - VALUES, 'other value')] : [])])} in the place of "${one.piece}"`);
     facts.push({ at: at.map(named), heads: [looks], said: [`${from(place, 'None of the')} has it.`,
-      ...(instead.length ? [`${some(place, of!)} have its form with the names and addresses of their own runs, and ${instead.join(', and ')}.`] : []),
+      ...(instead.length ? [`${some(place, of!)} have its form with the names, addresses and numbers of their own runs: ${instead.join(', and ')}.`] : []),
       ...off.flatMap(({ piece, given }) => (given ? [ofGiven(place, piece, given, instead.length > 0)] : [])),
       ...(up_to ? [`The nearest lines have its form as far as ${JSON.stringify(short(up_to))}.`] : [])].join(' ').replace(/(?<=\. )at least/g, 'At least'), lines: shown(finding.lines, off.length ? 1 : LINES) });
   }

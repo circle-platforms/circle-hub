@@ -684,8 +684,8 @@
     },
     {
       "path": "functions/output-trial.ts",
-      "sha256": "5234a8f59408e0cf42b4f395c92d57382dd0eacb6998a65bdd46f321df98d575",
-      "size": 41381
+      "sha256": "bd263eb9efdd0e4d415c216ade1a66a9e73b6491890839b6bddf1112730efe3f",
+      "size": 41705
     },
     {
       "path": "functions/packed.ts",

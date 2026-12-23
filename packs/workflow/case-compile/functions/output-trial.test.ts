@@ -57,7 +57,7 @@ test('what the plan sets by a command that no earlier run sent is not known from
   const said = (text: string, ...given: Asked['given']): string[] => trial({ given, hosts: '', texts: [{ place: SETTINGS, text, escaped: true, at: ['/expects/0'] }], cells: [] }, runs);
   assert.deepEqual([said('widget settings limit 500', set('limit', '500')), said('settings frame 16384', set('frame', '16384')), said('"frame" 16384', ['/commands/widget/special', ['frame', '16384']])], [[], [], []]);
   assert.match(said('widget settings limit 500').join(), /"1000" \(12\) in the place of "500"/, 'a plan that does not set it');
-  assert.match(said('limit 500 of 3', set('limit', '500')).join(), /and "2" \(12\) in the place of "3"\./);
+  assert.match(said('limit 500 of 3', set('limit', '500')).join(), /own runs: "2" \(12\) in the place of "3"\./);
 });
 
 test('a number given at two places of the commands is compared at each by itself, and the runs are told with what they gave at that place', () => {
@@ -92,6 +92,9 @@ test('a text in a form the command never prints is told with the nearest lines, 
   assert.ok(near!.includes('as far as "80(door0)"') && near!.includes(row(0)) && !near!.includes(HEAD[0]!), near);
   assert.ok(trial(asks(['(doorX) 5 9 1234 :'], NAMES))[0]!.includes(JSON.stringify('(door0)  0   0   65535')), 'what the line has, and not the numbers of this plan');
   assert.deepEqual([far!.includes(HEAD[0]!), far!.includes(HEAD[1]!), far!.match(/case c\d+, round \d: /gi)?.length], [true, false, 2], far);
+  // Every word is named that is not the one of the text, also one in whose place each case has another.
+  const ends = Array.from({ length: 12 }, (_, n) => ran(n, [`result-${['oak', 'elm', 'ash', 'fir', 'yew', 'bay', 'fig', 'gum', 'box', 'may', 'nut', 'sal'][n]}(Success), door 1`]));
+  assert.match(trial(asks(['result-drop(Failed)']), ends).join(), /own runs: "oak" \(1\), "elm" \(1\), "ash" \(1\) or 9 other values in the place of "drop", and "Success" \(12\) in the place of "Failed"\./);
   // The lines of a log depend on what happened: one more case brings a line no other had.
   const log = Array.from({ length: 12 }, (_, n) => ran(n, [`INFO 2026 Dec 19 07:49:${10 + n} ${['door', 'shelf', 'lamp', 'desk', 'wall', 'roof', 'gate', 'bell', 'hall', 'yard', 'path', 'well'][n]} was opened by 192.0.2.9`]));
   assert.deepEqual(trial(asks(['STREAMS=2']), log), []);
