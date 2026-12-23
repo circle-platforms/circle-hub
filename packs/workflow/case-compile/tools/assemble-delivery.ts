@@ -245,6 +245,8 @@ function atomOriginal(item: Record<string, unknown>): { autoid: string; original
       if (owner) owner.expected.push(content); else lines.push({ id: String(atom.id), text: '', expected: [content] });
     }
   }
+  // A case whose own node holds its steps has no intent. Its title is the text of that node, the last of its path, as in a plan run.
+  if (!title && Array.isArray(f.path)) title = String(f.path.at(-1) ?? '');
   return { autoid: f.case_id, original: { title, lines: lines.map(({ text, expected }) => ({ text, expected })) } };
 }
 async function emptyOrAbsent(directory: string): Promise<void> {

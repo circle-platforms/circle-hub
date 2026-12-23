@@ -17,6 +17,7 @@ import { satisfiedRecipes } from '../functions/generate-workbook.ts';
 import { lineageKeyOf, main, planDigest, finalNotes, replyText } from './assemble-delivery.ts';
 import { CLOSING, assemble, assemblyVerdictSummary, caseAnomalyClassification, junitXmlReport, readNotes, repeatsLine, timeline } from '../functions/delivery.ts';
 import { ATTRIBUTION, labelOf } from '../functions/generated/vocabulary.ts';
+import projectRecompose from '../recompose/functions/project.ts';
 
 const TOKEN = 'synthetic-token-1234';
 const BOOKING = 'run_01zzzzzzzzzzzzzzzzzzzzzzzz', RECOMPOSED = `rec:${'7'.repeat(64)}`;
@@ -175,6 +176,23 @@ test('the pass volume is the dispatched final workbook, the unsuccessful volume 
   const long = await readFile(join(out, 'unsuccessful_cases.md'), 'utf8');
   assert.match(long, /\*\*测试用例原句\*\*\n- 合成步骤 → 预期结果 合成期望/);
   assert.match(long, /合成日志：第 3 步断言没有命中/);
+});
+
+// Matrix row 450: 24 cases that did not run were delivered without a title.
+test('a case in no plan run of the delivery has the title of its node, also where that node holds the steps and the recomposition run has no intent of it; only one without a title there is told as such', async (t) => {
+  const node = (text: string, selector: string, children: number[] = [], data: Record<string, unknown> = {}) => ({ text, selector, children, data });
+  const nodes = [node('合成脑图', 'n/0', CASES.map((_, k) => 2 * k + 1)), ...CASES.flatMap((autoid, k) => [node(`合成节点 ${k + 1}`, `n/${2 * k + 1}`, [2 * k + 2], { id: `c${k}`, autoid }), node('合成期望', `n/${2 * k + 2}`)])];
+  const items = projectRecompose({ inputs: [{ slot: 'subject', parser: 'kityminder@1', sha256: 'a'.repeat(64), model: { nodes } }] }).items!, last = items[3]!;
+  assert.deepEqual(items.map(({ fields }) => [fields.case_id, fields.title, fields.atoms.some((atom: { kind: string }) => atom.kind === 'intent')]), CASES.map((autoid) => [autoid, undefined, false]));
+  const told = async (of: unknown[]) => {
+    const h = await hub(undefined, undefined, {}, {}, undefined, false, [], 'recorded', 'served', { run: RECOMPOSE, items: of }); t.after(h.close);
+    const out = join(await mkdtemp(join(tmpdir(), 'cc-delivery-')), 'out'), made = await run(h, await notes(NOTES), out);
+    assert.equal(made.code, 0, made.stderr);
+    const named = (text: string) => new RegExp(`测试用例 ${CASES[3]} (.+?)(?:：|\n)`).exec(text)?.[1];
+    return [named(JSON.parse(made.stdout).reply), named(await readFile(join(out, 'delivery_report.md'), 'utf8')), JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8')).cases[3].title];
+  };
+  assert.deepEqual(await told(items), Array(3).fill('合成节点 4'));
+  assert.deepEqual(await told([...items.slice(0, 3), { ...last, fields: { ...last.fields, path: ['合成脑图', ''] } }]), ['标题未知', '标题未知', '']);
 });
 
 test('mixed verdicts and absent case notes remain local while workbook identity and extra notes still reject the batch', async (t) => {
