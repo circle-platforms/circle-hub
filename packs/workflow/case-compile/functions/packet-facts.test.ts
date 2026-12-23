@@ -79,7 +79,7 @@ const ROW = '192.0.2.7   5012 ->  w1   11(s)';
 test('of a read-only command that was answered differently with nothing between that changes a device it is said which replies have what a check looks for', () => {
   const calls = [read('[3]', 'widget on', [], null), read('[4]', 'show widget table', ['name']), read('[5]', 'show widget table 100', ['name', ROW]), read('[6]', 'show widget table "age<=60"', ['name'])];
   const checks = [{ id: 'F1', text: 'w1', number: '[4]' }, { id: 'F2', text: '192.0.2.7 5012', number: '[4]' }, { id: 'F3', text: 'w2', number: '[6]' }, { id: 'F4', text: 'name', number: '[6]' }];
-  assert.deepEqual(dividedReplies(calls, checks), [{ kind: 'computed', call: 'dut0.exec', command: 'show widget table', calls: calls.slice(1).map(({ number, command }) => ({ number, command })), known: 3, checks: [{ ids: ['F1', 'F2'], in: ['[5]'] }] }], 'what stands in none or in all of them is told by each of them');
+  assert.deepEqual(dividedReplies(calls, checks), [{ kind: 'computed', call: 'dut0.exec', command: 'show widget table', calls: calls.slice(1).map(({ number, command }) => ({ number, command })), checks: [{ ids: ['F1', 'F2'], in: ['[5]'] }] }], 'what stands in none or in all of them is told by each of them');
   // A check of a count asks for the text so many times: a reply that has it once more is none of those.
   const rows = [read('[4]', 'show widget table', [ROW]), read('[5]', 'show widget table', [ROW, ROW])];
   assert.deepEqual(dividedReplies(rows, [{ id: 'F1', text: 'w1', count: 2, number: '[4]' }])[0]!.checks, [{ ids: ['F1'], in: ['[5]'] }]);
@@ -92,6 +92,6 @@ test('a change of the device between two reads parts them, another device or par
   assert.deepEqual(dividedReplies([read('[4]', 'show widget table', [ROW], undefined, 'dut1.exec'), read('[6]', 'show widget table', ['name'])], checks), []);
   assert.deepEqual(dividedReplies([read('[4]', 'show widget table', [ROW]), read('[6]', 'show widget table', null)], checks), []);
   const [found] = dividedReplies([read('[4]', 'show widget table', null), read('[6]', 'show widget table', ['name']), read('[7]', 'show widget table', [ROW]), read('[8]', 'show widget log', [ROW], '/commands/show/widget%20log')], checks);
-  assert.deepEqual([found!.calls.length, found!.known, found!.checks], [3, 2, [{ ids: ['F1'], in: ['[7]'] }]]);
+  assert.deepEqual([found!.calls.map((one) => one.reply_not_known === true), found!.checks], [[true, false, false], [{ ids: ['F1'], in: ['[7]'] }]]);
   assert.deepEqual(dividedReplies([read('[4]', 'show widget table', [ROW]), read('[6]', 'show widget table', ['name'])], []), [], 'no failed check reads it');
 });

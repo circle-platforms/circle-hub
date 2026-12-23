@@ -138,12 +138,12 @@ test('under the failed checks stands what the program computed on them: the line
   const packet = buildFailurePacket({ ...input(), log, sent, programs, device_calls }), text = renderFailurePacket(packet);
   assert.deepEqual([packet.script_lines!.map((one) => one.checks), packet.divided_replies!.map((one) => one.checks)], [[['F2']], [[{ ids: ['F1'], in: ['[3]'] }]]]);
   assert.match(text, /\n### Lines of a script of this plan [^\n]*\n[^\n]*\n- F2: \/tmp\/probe\.py\n {5}1 {2}code = take\(\)\n {5}2 {2}print\("CODE %d" % code\) {3}-> CODE 0\n {5}3 {2}if code == 7:\n {5}4 {6}print\("RESULT OK"\)\n\n/);
-  assert.match(text, /\n### Replies to one read-only command [^\n]*\n[^\n]*\n- dut0\.exec: \[2\]: show widget table; \[3\] at 7 s: show widget table 100\n {4}what F1 looks for stands in 1 of the 2 replies: \[3\]\n\n/);
+  assert.match(text, /\n### Replies to one read-only command [^\n]*\n[^\n]*\n- F1: replies to dut0\.exec\n {10}\[2\]  has it not  show widget table\n {5}7 s  \[3\]  has it      show widget table 100\n\n/);
   assert.ok(text.indexOf('### Lines of a script') < text.indexOf('### Device output') && text.indexOf('### Replies to one') < text.indexOf('### Device output'));
   for (const heading of ['### Lines of a script', '### Replies to one']) assert.ok(!rendered({}).includes(heading), 'nothing is said where there is nothing to say');
-  // Forty calls are named by their numbers and seconds: their commands stand in the plan.
+  // Of forty calls those are named that have it.
   const many = Array.from({ length: 40 }, (_, at) => ({ ...call(`[${at + 2}]`, 'show widget table', at === 7 ? ['w1'] : ['name']), at }));
-  assert.match(rendered({ log, sent, device_calls: many }), /\n- dut0\.exec: show widget table, \[2\] at 0 s; \[3\] at 1 s; .*; \[41\] at 39 s\n {4}what F1 looks for stands in 1 of the 40 replies: \[9\]\n/);
+  assert.match(rendered({ log, sent, device_calls: many }), /\n- F1: in 1 of the 40 known replies to dut0\.exec \(show widget table\): \[9\]\n/);
   // An analysis goes out without a fact that cannot be computed.
   assert.equal(buildFailurePacket({ ...input(), log, sent, programs: [{ name: '/tmp/probe.py', text: undefined as unknown as string }], device_calls }).script_lines, undefined);
 });

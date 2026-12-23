@@ -137,8 +137,8 @@ export function scriptLines(checks: ReadonlyArray<{ id: string; text: string; ca
 export interface DeviceCall { number: string; at?: number; call: string; command: string; reads: string | null; reply: readonly string[] | null }
 /** What a failed check looks for in the reply to the call with this number. count: so many times, neither more nor less. */
 export interface LookedFor { id: string; text: string; count?: number; number: string }
-/** A read-only command that was sent more than once with nothing between that changes a device, and was answered differently: its calls, how many of the replies are known, and in which of them stands what a check looks for. */
-export interface DividedReplies { kind: 'computed'; call: string; command: string; calls: Array<Pick<DeviceCall, 'number' | 'at' | 'command'>>; known: number; checks: Array<{ ids: string[]; in: string[] }> }
+/** A read-only command that was sent more than once with nothing between that changes a device, and was answered differently: its calls in their order, and in the replies to which of them stands what a check looks for. */
+export interface DividedReplies { kind: 'computed'; call: string; command: string; calls: Array<Pick<DeviceCall, 'number' | 'at' | 'command'> & { reply_not_known?: true }>; checks: Array<{ ids: string[]; in: string[] }> }
 
 /** The read-only commands of a run whose replies differ in what a failed check of one of them looks for, though nothing between them changes a device. Of a reply that is not known nothing is counted. */
 export function dividedReplies(calls: readonly DeviceCall[], checks: readonly LookedFor[]): DividedReplies[] {
@@ -152,6 +152,6 @@ export function dividedReplies(calls: readonly DeviceCall[], checks: readonly Lo
       if (stands.length && stands.length < known.length) rows.set(stands.join(), { ids: [...(alike?.ids ?? []), id], in: stands });
     }
     const { call, reads } = group[0]!;
-    return rows.size ? [{ kind: 'computed', call, command: decodeURIComponent(reads!.split('/').slice(2).join(' ')), calls: group.map(({ number, at, command }) => ({ number, ...(at === undefined ? {} : { at }), command })), known: known.length, checks: [...rows.values()] }] : [];
+    return rows.size ? [{ kind: 'computed', call, command: decodeURIComponent(reads!.split('/').slice(2).join(' ')), calls: group.map(({ number, at, command, reply }) => ({ number, ...(at === undefined ? {} : { at }), command, ...(reply === null ? { reply_not_known: true as const } : {}) })), checks: [...rows.values()] }] : [];
   });
 }

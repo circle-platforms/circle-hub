@@ -348,12 +348,15 @@ function failedCheck(f: PacketFailedCheck, before?: PacketFailedCheck): string[]
     ...(f.command ? [same ? '    reads the same output' : `    reads the output of${f.call === undefined ? '' : ` ${f.call}`}: ${f.command.replaceAll('\n', '\n      ')}`] : own ? [] : ['    which command it reads is not established']),
     ...(f.late === undefined ? [] : [`    the text it was given is the reply to an earlier command of this host: ${f.late.slice(0, 160)}`, '    The readings of the host run one command behind (an earlier command did not end within its read limit). This check says nothing of the device or of the plan it checks.'])];
 }
-const LINE_CHARS = 240, SPELLED_CALLS = 12;
+const LINE_CHARS = 240, LISTED_CALLS = 12;
 const cut = (line: string): string => (line.length > LINE_CHARS ? `${line.slice(0, LINE_CHARS)} ...` : line);
 const scriptPart = ({ checks, script, lines }: ScriptLines): string[] => [`- ${checks.join(', ')}: ${script}`, ...lines.map(({ line, text, printed }) => `${String(line).padStart(6)}  ${cut(text)}${printed === undefined ? '' : `   -> ${cut(printed)}`}`)];
-/** Many calls are named without their commands: these stand under their numbers in the plan. */
-const repliesPart = ({ call, command, calls, known, checks }: DividedReplies): string[] => [`- ${call}: ${calls.length > SPELLED_CALLS ? `${command}, ` : ''}${calls.map((one) => `${one.number}${one.at === undefined ? '' : ` at ${one.at} s`}${calls.length > SPELLED_CALLS ? '' : `: ${one.command}`}`).join('; ')}`,
-  ...checks.map((row) => `    what ${row.ids.join(', ')} look${row.ids.length > 1 ? '' : 's'} for stands in ${row.in.length} of the ${known} replies${known < calls.length ? ' that are known' : ''}: ${row.in.join(', ')}`)];
+/** The calls stand in their order, for what a reply shows goes with the time as well as with the words of the command. Of many only those that have it are named. */
+const repliesPart = ({ call, command, calls, checks }: DividedReplies): string[] => checks.flatMap(({ ids, in: has }) => {
+  const known = calls.filter((one) => !one.reply_not_known).length, wide = Math.max(...calls.map((one) => one.number.length)), when = (at: number | undefined): string => (at === undefined ? '' : `${at} s`).padStart(6);
+  if (calls.length > LISTED_CALLS) return [`- ${ids.join(', ')}: in ${has.length} of the ${known} known replies to ${call} (${command}): ${has.join(', ')}`];
+  return [`- ${ids.join(', ')}: replies to ${call}`, ...calls.map((one) => `  ${when(one.at)}  ${one.number.padEnd(wide)}  ${(one.reply_not_known ? 'not known' : has.includes(one.number) ? 'has it' : 'has it not').padEnd(10)}  ${one.command}`)];
+});
 /** The packet as the sections of a task file. Model-facing, so English; device output, commands and manual text keep the words they have. The history in the same task tells the earlier rounds. */
 export function renderFailurePacket(packet: FailurePacket): string {
   const { verdict, checks, plan } = packet, out: string[] = ['## Material of this failure (failure-packet@1, made by the program)',

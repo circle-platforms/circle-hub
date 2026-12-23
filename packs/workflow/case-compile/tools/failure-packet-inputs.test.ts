@@ -133,10 +133,10 @@ test('the replies to a command that only reads are taken from the session of the
     await put('round/plan-run/run.json', { items: [], command_policy: { schema: 'command-policy@1', inverse_rules: [], read_only: ['/commands/show'] } });
     const made = async (text: string) => { await put('round/returns-1/j/00/dut0.txt', text); const one = await makeFailurePacket({ cwd, returnsHint: 'round/returns-1', outPath: 'round/analysis/00.json', caseIds: new Set([ITEM]), round: 1, pack: 'case-compile@test', knowledge: KNOWLEDGE }); assert.ok(!('skipped' in one), JSON.stringify(one).slice(0, 300)); return one; };
     const whole = await made(session());
-    assert.deepEqual(whole.packet.divided_replies, [{ kind: 'computed', call: 'dut0.exec', command: 'show widget', calls: [{ number: '[2]', at: 0, command: 'show widget' }, { number: '[3]', command: 'show widget 100' }, { number: '[5]', at: 4, command: 'show widget "w1"' }], known: 3, checks: [{ ids: ['F1'], in: ['[3]'] }] }]);
-    assert.match(whole.rendered, /- dut0\.exec: \[2\] at 0 s: show widget; \[3\]: show widget 100; \[5\] at 4 s: show widget "w1"\n {4}what F1 looks for stands in 1 of the 3 replies: \[3\]/);
+    assert.deepEqual(whole.packet.divided_replies, [{ kind: 'computed', call: 'dut0.exec', command: 'show widget', calls: [{ number: '[2]', at: 0, command: 'show widget' }, { number: '[3]', command: 'show widget 100' }, { number: '[5]', at: 4, command: 'show widget "w1"' }], checks: [{ ids: ['F1'], in: ['[3]'] }] }]);
+    assert.match(whole.rendered, /- F1: replies to dut0\.exec\n {5}0 s  \[2\]  has it not  show widget\n {10}\[3\]  has it      show widget 100\n {5}4 s  \[5\]  has it not  show widget "w1"\n/);
     // The plan run of a compile before the policy, and a session that came back without its beginning.
-    assert.match((await made(session(2))).rendered, /what F1 looks for stands in 1 of the 2 replies that are known: \[3\]/);
+    assert.match((await made(session(2))).rendered, /\[2\]  not known   show widget\n {10}\[3\]  has it      show widget 100\n/);
     await put('round/plan-run/run.json', { items: [] });
     assert.equal((await made(session())).packet.divided_replies, undefined, 'what only reads is not known');
     // What may stand between two reads of one state: a wait, a shell command of a host, the choice of a cell. A call that brings a file to the device has no command to be read.
