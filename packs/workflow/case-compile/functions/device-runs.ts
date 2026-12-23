@@ -3,6 +3,9 @@ import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { commandPath, policyOf, type BriefKnowledge } from './authoring-brief.ts';
 import { SCOPES } from './compile-schedule.ts';
+import { beginningMissing } from './failure-packet.ts';
+import { scriptLine } from './generated/skills/command-tools/plan-lowering/host-script.ts';
+import { misreadChecks, replyOwner } from './host-reply.ts';
 import { hostShellOf } from './profile.ts';
 import { extractCaseDeviceEvidence, parsePriorPlanSnapshot } from './rework-history.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
@@ -24,8 +27,11 @@ export interface RunStep {
   /** A part of the answer is not in `reply`. */
   cut?: true;
 }
-/** One run of one case. `round` counts the rounds of the compile that reached a device, from 1; `returns` is the directory of its device returns and `plan` the file of the plan that ran. */
-export interface CaseRun { case: string; round: number; verdict: string; returns: string; plan: string; log: string; steps: readonly RunStep[] }
+/**
+ * One run of one case. `round` counts the rounds of the compile that reached a device, from 1; `returns` is the directory of its device returns and `plan` the file of the plan that ran.
+ * A pass whose checks were given the reply of another command says nothing of the plan, and its verdict is inconc here. `beginning_missing`: the log came back without its first steps.
+ */
+export interface CaseRun { case: string; round: number; verdict: string; returns: string; plan: string; log: string; steps: readonly RunStep[]; beginning_missing?: true }
 /** One answer of a device to a command that only reads: the command as it was sent, the answer line by line, and the file it stands in. */
 export interface PastOutput { case: string; round: number; verdict: string; command: string; lines: string[]; log: string }
 
@@ -48,24 +54,41 @@ export const lookupsFailed = (steps: readonly RunStep[] | null | undefined): boo
   return answers.length > 0 && !answers.some((step) => /status: (?!SERVFAIL|REFUSED)[A-Z]+/.test(step.reply));
 };
 
+/**
+ * Whether the log of a run that passed shows nothing of what its plan asks: `absences` are the commands whose output is only checked for an absent text, which an empty output passes too,
+ * and `lookup` says that a lookup is only checked for a text of any answer, which a failure passes too.
+ */
+export function passShowsNothing(log: string, absences: readonly string[], lookup: boolean): boolean {
+  const steps = stepsOfLog(log);
+  return absences.some((command) => printedNothing(steps, command)) || lookup && lookupsFailed(steps);
+}
+
 const STAMP = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ?/, SENT = /^(\S+)(?: - sends command in (\w+)|\s+executes command)\s*:\s*(.*)$/, SEARCHED = /^#{2,}\s*(?:Success|Fail) Num .*\bin\s*:\s*$/;
 /**
  * The steps of a runner log that names its commands, in the order they were sent. The log prints an answer under each check that searched it, whole every time, and says nothing of an
- * answer no check read. A managed runner logs no command: null, and the sessions are read instead.
+ * answer no check read. What a check on a host was given of another command (host-reply.ts) is no answer of this one. A managed runner logs no command: null, and the sessions are read instead.
  */
 export function stepsOfLog(text: string): RunStep[] | null {
-  const steps: RunStep[] = [];
-  let answers: string[][] = [], into: string[] | null = null;
-  const close = (): void => { if (steps.length && answers.length) steps.at(-1)!.reply = (answers.find((one) => one.length) ?? []).join('\n'); answers = []; into = null; };
+  const steps: RunStep[] = [], toHost = new Map<string, string[]>();
+  let answers: string[][] = [], into: string[] | null = null, printed: string[][] = [];
+  const close = (): void => {
+    const step = steps.at(-1), k = answers.findIndex((one) => one.length);
+    if (step && k >= 0) {
+      const owner = step.host && scriptLine(step.command) === null ? replyOwner(printed[k]!.join('\n'), toHost.get(step.call)!).kind : 'own';
+      if (owner !== 'other' && owner !== 'none') step.reply = answers[k]!.join('\n');
+    }
+    answers = []; printed = []; into = null;
+  };
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.replace(STAMP, '').trimEnd(), sent = SENT.exec(line);
-    if (sent) { close(); steps.push({ call: sent[2] === undefined ? `host ${sent[1]!}` : `${sent[1]!} in ${sent[2]}`, command: sent[3]!, reply: '', ...(sent[2] === undefined ? { host: true as const } : {}) }); continue; }
+    if (sent) { close(); steps.push({ call: sent[2] === undefined ? `host ${sent[1]!}` : `${sent[1]!} in ${sent[2]}`, command: sent[3]!, reply: '', ...(sent[2] === undefined ? { host: true as const } : {}) }); const { call, command } = steps.at(-1)!; toHost.set(call, [...(toHost.get(call) ?? []), command]); continue; }
     if (line.startsWith('##')) {
       // The list of all checks closes the log.
       if (/check point num|end case/.test(line)) break;
-      if (SEARCHED.test(line) && steps.length) answers.push(into = []); else into = null;
+      if (SEARCHED.test(line) && steps.length) { answers.push(into = []); printed.push([]); } else into = null;
       continue;
     }
+    if (into !== null) printed.at(-1)!.push(line);
     if (into !== null && line.trim() !== '' && line.trim() !== steps.at(-1)!.command.trim() && !promptAlone(line)) into.push(line);
   }
   close();
@@ -137,7 +160,8 @@ export async function compileRuns(params: { root: string; run: string; knowledge
           const log = await read(row.log), logged = stepsOfLog(log ?? ''), ran = known && (params.own?.has(autoid) || sessions.length) ? await planIn(join(root, round), known.item, known.index) : null;
           // The sessions hold every answer, the log only those a check read.
           const steps = sessions.length && ran ? await stepsOfSessions({ index: batch.index, row, log, sessions, dir: relative(root, batch.dir), plan: ran.plan, planRun: typeof job.plan_run === 'string' ? job.plan_run : '', read, onHost }).catch(() => null) ?? logged : logged;
-          if (steps?.length) runs.push({ case: autoid, round: n, verdict: String(row.verdict ?? ''), returns: relative(root, batch.dir), plan: ran ? relative(root, ran.file) : '', log: typeof row.log === 'string' ? join(relative(root, batch.dir), row.log) : '', steps: steps.map((step) => { const place = step.host ? null : placeOf(step.command); return place === null ? step : { ...step, reads: place }; }) });
+          const verdict = row.verdict === 'pass' && log !== null && misreadChecks(log, 'passed').length ? 'inconc' : String(row.verdict ?? '');
+          if (steps?.length) runs.push({ case: autoid, round: n, verdict, ...(steps === logged && beginningMissing(log ?? '') ? { beginning_missing: true as const } : {}), returns: relative(root, batch.dir), plan: ran ? relative(root, ran.file) : '', log: typeof row.log === 'string' ? join(relative(root, batch.dir), row.log) : '', steps: steps.map((step) => { const place = step.host ? null : placeOf(step.command); return place === null ? step : { ...step, reads: place }; }) });
         }
       }
     }
