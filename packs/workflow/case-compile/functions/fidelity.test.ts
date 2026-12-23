@@ -128,6 +128,19 @@ test('the frozen path applies to a late recomposition and a verdict for another 
   assert.deepEqual(checkScenarioFidelity(input).map(row => row.code), ['case-compile.fidelity_stale']);
 });
 
+test('what the author wrote for the branch of a case stands in its brief below the path, and a verdict from before it was there is of another brief', () => {
+  const data = plan(), input = subjectOf(data) as unknown as { subject: Record<string, unknown> }, fields = { path: ['文档', '模块', '用例'], branch_notes: [{ text: '新建两侧协议相同的服务\n第二行', reference: `src:${'a'.repeat(64)}/kityminder@1/n/p`, node_id: 'p', depth: 1 }] };
+  const projected = planSubject({ item: { id: 'doc-1:c-1', fields, late: { recomposition: { record: RECORD } } } }), { branch_notes: _notes, ...before } = fields;
+  Object.assign(input.subject, { path: projected.path, branch_notes: projected.branch_notes, recomposition: projected.recomposition });
+  const brief = fidelityBrief('doc-1:c-1', RECORD, data, fidelityScope(fields))!, earlier = fidelityBrief('doc-1:c-1', RECORD, data, fidelityScope(before))!;
+  assert.deepEqual(brief.intent.split('\n').filter((line) => !earlier.intent.split('\n').includes(line)), ['Written once by the author for every case below "模块": "新建两侧协议相同的服务\\n第二行"']);
+  const codes = (one: FidelityBrief) => { data.fidelity = verdict(one, [['a2', 'preserved', [1]], ['a3', 'preserved', [2]]]); return checkScenarioFidelity(input).map((row) => row.code ?? row.verdict); };
+  assert.deepEqual([codes(brief), codes(earlier)], [['pass'], ['case-compile.fidelity_stale']]);
+  // A case without such a note has the brief it had, so an audit that was made before stays one of this plan.
+  delete input.subject.branch_notes;
+  assert.deepEqual(codes(earlier), ['pass']);
+});
+
 test('only the context selected by the actual object, method and keyword reaches the auditor', () => {
   const declared = { segment: 'east', identity: 'operator' };
   const session = { id: 's1', object: 'device0', method: 'managed', ...declared };

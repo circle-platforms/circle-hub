@@ -35,7 +35,7 @@ Use the same product build's manual and command tree that plan authoring will us
 start_run: pack=recompose; inputs.subject=<same mind map>
 product/build/version: top-level start_run fields matching subsequent case-compile
 parameters.scope: {"words":"<verbatim scope>","cases":["<autoid>",...]} (optional; omit to select all automated cases with autoid)
-local test cases: items/<index>.json -> fields.atoms
+local test cases: items/<index>.json -> fields.atoms; fields.branch_notes, where an item has it, is what the author wrote once for every case of a branch
 local sources: sources.json, sources/<digest> (includes full mind map); manual and command tree: knowledge/
 references: copy tree:... verbatim from “· Ref” heading lines in downloaded files instead of constructing paths; the “· Ref” line is an annotation, not manual text, and entries with “src ... line ...” follow source line order while entries without it do not reflect manual order
 ```

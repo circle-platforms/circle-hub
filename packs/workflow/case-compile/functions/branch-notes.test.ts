@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { kityminderParser } from '../../../skill/mindmap-format/api.ts';
+import projectRecompose from '../recompose/functions/project.ts';
+import { fixture } from '../testing/recompose.ts';
+import { buildTaskBrief } from '../tools/task-brief.ts';
+import { branchNotesOf } from './branch-notes.ts';
+import { collectKnowledgeTexts } from './plan-ir.ts';
+import { projectItems } from './project.ts';
+import { frozenQuoteView, quoteVerdicts } from './quote-sources.ts';
+import { checkRecomposition } from './recompose-check.ts';
+import { AUTOID, CONTRACT_DOC, MANIFEST_DOC, PROFILE_DOC } from './test-support.ts';
+
+const SHA = 'a'.repeat(64), SECOND = '990000000000000032', WORDS = '新建两侧协议相同的服务\n再新建一个加密的服务';
+const node = (id: string, text: string, children: unknown[] = [], data: object = {}) => ({ data: { id, text, ...data }, children });
+const numbered = (id: string, autoid: string) => node(id, `合成用例 ${id}`, [node(`${id}-s`, 'widget health interval 60', [node(`${id}-e`, '间隔为 60')])], { autoid, auto: 'YES', priority: 2 });
+/** One case in a branch with what is written beside it, one outside. */
+const map = (...beside: unknown[]) => ({ slot: 'subject', sha256: SHA, parser: 'kityminder@1', model: kityminderParser.parse(Buffer.from(JSON.stringify({ root: node('root', '合成文档', [node('m', '模块', [...beside, numbered('one', AUTOID)], { priority: 1 }), numbered('two', SECOND)]) })), {}).model });
+const NOTE = { text: WORDS, reference: `src:${SHA}/kityminder@1/n/p`, node_id: 'p', depth: 1 }, noted = map(node('p', WORDS, [], { priority: 3, resource: ['1_2_3'] })), plain = map();
+type Item = { fields: Record<string, any> };
+const recomposed = (subject: unknown) => projectRecompose({ inputs: [subject], context: { run: 'run_synthetic' } }) as unknown as { items: Item[]; groups: Array<Record<string, any>>; warnings: unknown[] };
+const planned = (subject: unknown, autoid: string) => (projectItems({ inputs: [subject, { slot: 'contract', model: CONTRACT_DOC }, { slot: 'profile', model: PROFILE_DOC }, { slot: 'inventory', model: MANIFEST_DOC }], parameters: { autoid }, context: { leases: { now: '2026-10-23T02:00:00.000Z', entries: [] } } }) as { items: Item[] }).items[0]!;
+
+test('the items of both runs carry what is written for the branch of a case, and an item without any has no field for it', () => {
+  const [one, two] = recomposed(noted).items, [bare] = recomposed(plain).items;
+  assert.deepEqual(one!.fields.branch_notes, [NOTE]);
+  assert.deepEqual(planned(noted, AUTOID).fields.branch_notes, [NOTE]);
+  assert.equal(one!.fields.path[NOTE.depth], '模块');
+  for (const item of [two!, bare!, planned(noted, SECOND), planned(plain, AUTOID)]) assert.ok(!Object.hasOwn(item.fields, 'branch_notes'));
+  const { branch_notes, ...rest } = one!.fields;
+  assert.deepEqual(rest, bare!.fields, 'nothing else of the item changes');
+});
+
+test('a marked leaf is no node the author has still to explain, and with a tag no case without a number', () => {
+  const { groups, warnings } = recomposed(noted);
+  assert.deepEqual([groups[0]!.unclassified, warnings], [[], []]);
+  assert.deepEqual(recomposed(map(node('q', '一句话'))).groups[0]!.unclassified.map((row: { selector: string }) => row.selector), ['n/q']);
+});
+
+test('a record can rest on what is written for the branch of its case, and not on that of another branch', () => {
+  const judged = (reference: string, notes?: unknown[]) => {
+    const f = fixture();
+    if (notes) (f.subject.fields as Record<string, unknown>).branch_notes = notes;
+    f.record.expected_results.method.sources = [f.record.traceability.source_atoms[0].quote_ref, reference];
+    Object.assign(f.subject, { authority_run: undefined, authority_result: undefined });
+    f.record.traceability.governing_sources = [];
+    for (const row of f.record.preconditions) row.adjudicated_by = null;
+    return checkRecomposition({ subject: f.subject });
+  };
+  const own = `${fixture().subject.fields.source_ref}/kityminder@1/n/p`, other = `${fixture().subject.fields.source_ref}/kityminder@1/n/q`, notes = [{ ...NOTE, reference: own }];
+  assert.deepEqual(judged(own, notes).map((row) => row.verdict), ['pass']);
+  const refused = judged(other, notes);
+  assert.deepEqual(refused.map((row) => [row.verdict, row.data.value]), [['inconc', other]]);
+  for (const words of [refused[0].missing, refused[0].data.english]) assert.ok(words.includes('fields.branch_notes[].reference'), words);
+  const without = judged(own);
+  assert.deepEqual(without.map((row) => row.verdict), ['inconc']);
+  for (const words of [without[0].missing, without[0].data.english]) assert.ok(!words.includes('branch_notes'), words);
+});
+
+test('a step of a plan can quote what is written for the branch as its ground, word for word', () => {
+  const run = { run: 'run_synthetic', items: [{ id: 'doc:one', fields: { branch_notes: [NOTE] } }] };
+  assert.equal(collectKnowledgeTexts(run).get(NOTE.reference), WORDS);
+  const verdictOf = (text: string) => quoteVerdicts('doc:one', [{ quote: { reference: NOTE.reference, text }, place: '/steps/0/precondition_source' }], frozenQuoteView(run)).outcomes.map((row) => row.verdict);
+  assert.deepEqual([verdictOf('再新建一个加密的服务'), verdictOf('再新建一个服务')], [['pass'], ['fail']]);
+});
+
+test('the tasks of a recomposer, a writer and an analyst give it below the path of the case, each note once', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'cc-branch-notes-'));
+  try {
+    for (const dir of ['run/items', 'run/briefs', 'returns']) await mkdir(join(cwd, dir), { recursive: true });
+    await writeFile(join(cwd, 'scope.md'), '编译这一条用例。\n');
+    await writeFile(join(cwd, 'run/briefs/0.md'), '# 合成简报\n');
+    const task = async (role: string, fields: object) => {
+      await writeFile(join(cwd, 'run/items/0.json'), JSON.stringify({ id: 'doc:one', fields: { autoid: AUTOID, case_id: AUTOID, path: ['合成文档', '模块', '合成用例 one'], ...fields } }));
+      return buildTaskBrief({ role, caseRef: AUTOID, briefPath: role === 'attribution' ? 'returns' : role === 'write' ? 'run/briefs/0.md' : 'run/items/0.json', itemPath: 'run/items/0.json', outPath: 'out/0.json', cwd });
+    };
+    const line = `  - below "模块": ${JSON.stringify(WORDS)} (${NOTE.reference})`;
+    for (const role of ['recompose', 'write', 'attribution']) {
+      const text = await task(role, { branch_notes: [NOTE] }), lines = text.split('\n'), at = lines.findIndex((one) => one.startsWith('- Mind-map path'));
+      assert.deepEqual(lines.slice(at + 1, at + 3), ['- Written once by the author for every case below a level of that path:', line], role);
+      assert.equal(text.split(JSON.stringify(WORDS)).length, 2, role);
+      assert.ok(!(await task(role, {})).includes('Written once by the author'), role);
+    }
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test('an item of a run that was opened before there were notes has none, and a row that is no note is passed over', () => {
+  for (const fields of [undefined, {}, { branch_notes: null }, { branch_notes: [{ text: 1 }, 'x'] }]) assert.deepEqual(branchNotesOf(fields), []);
+});
