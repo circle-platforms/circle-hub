@@ -180,18 +180,19 @@ test('what the expected results of a block plan lack has a text for each reader'
  const obligation=(row:Record<string,unknown>):Change=>slots=>{slots.obligations[0]={...slots.obligations[0],...row};};
  assert.deepEqual(check(),[]);
  bothTexts(check(undefined,[]),'缺作者预期结果全集及稳定节点引用');
- bothTexts(check(slots=>{delete slots.obligations;}),'缺逐预期结果履约账','unmet');
+ bothTexts(check(slots=>{delete slots.obligations;}),'缺逐预期结果履约账','skipped','reason');
  bothTexts(check(slots=>{slots.obligations=[];}),'作者预期结果没有唯一履约条目');
  bothTexts(check(obligation({status:'unmet',assertions:[]})),'作者预期结果未履约；下一步：模型补对应断言或具名补证步骤');
- assert.match(bothTexts(check(obligation({status:'unmet',assertions:[],missing:'缺签名读取方法',next_action:'补主机脚本'})),'缺签名读取方法；下一步：补主机脚本'),/is unmet: "缺签名读取方法"\. Next: "补主机脚本"$/);
- bothTexts(check(obligation({assertions:['nowhere']})),'履约必须引用属于该预期结果的实际断言');bothTexts(check(obligation({assertions:['nowhere']})),'存在未记入作者履约账的断言');
+ assert.match(bothTexts(check(obligation({status:'unmet',assertions:[],missing:'缺签名读取方法',next_action:'补主机脚本'})),'缺签名读取方法；下一步：补主机脚本'),/is unmet: "缺签名读取方法"\. A case goes to the devices only when each of its expected results is shown\. Next: bind it to an assertion that shows it\. Where nothing can, hand the case in with "handling": "skipped" and the `reason`/);
+ bothTexts(check(obligation({assertions:['nowhere']})),'履约必须引用属于该预期结果的实际断言');assert.match(bothTexts(check(obligation({assertions:['nowhere']})),'存在未记入作者履约账的断言'),/names the assertion "a_sig" of this expected result$/);
  bothTexts(check(slots=>{slots.obligations.push({expectation:'other',status:'asserted',assertions:['a_sig']});}),'履约账含本用例之外的预期结果身份');
  bothTexts(check(slots=>{slots.expects[0].quote={...words,text:'标题'};}),'断言 quote 必须逐字来自本用例该预期结果节点','quote');
  bothTexts(check(slots=>{slots.expects[0].text=' SYNTH-SIG';}),'字面断言必须合单行取值规则');
- bothTexts(check(undefined,[{...node,declaration:{op:'like',literal:'x'}}]),'作者字面声明格式未检查','unmet');
+ bothTexts(check(undefined,[{...node,declaration:{op:'like',literal:'x'}}]),'作者字面声明格式未检查');
  bothTexts(check(undefined,[{...node,declaration:{op:'found',literal:'x'}}]),'计划不能更换作者已明确声明的算子、字面或次数');
  bothTexts(check(slots=>{slots.criteria=[];}),'缺唯一的类型化判据','literal / count / capture_relation','rationale','description');
- bothTexts(check(slots=>{slots.criteria[0].kind='count';}),'类型化判据的来源、类型或取值不等于本断言声明');
+ assert.match(bothTexts(check(slots=>{slots.criteria[0].kind='count';}),'类型化判据的来源、类型或取值不等于本断言声明'),/^the criterion "c_sig" has to repeat this assertion: kind received "count", and the assertion has "literal"$/);
+ assert.match(bothTexts(check(slots=>{slots.criteria[0].operator='found';delete slots.criteria[0].literal;}),'类型化判据的来源、类型或取值不等于本断言声明'),/has to repeat this assertion: operator received "found", and the assertion has "abs_found"; literal received nothing, and the assertion has "SYNTH-SIG"$/);
  // An absent text needs no criterion of its own. Where it is all an output is checked for, the outcome names it: check-plan.ts asks its writer for more.
  const absent=(more:Record<string,unknown>={}):Change=>slots=>{slots.expects.push({...slots.expects[0],id:'a_none',operator:'not_found',text:'SYNTH-ERROR',criterion:undefined,...more});slots.obligations[0].assertions.push('a_none');};
  const outcome=(change:Change)=>{const slots=slotsOf(good());change(slots);return checkBlockExpected(slots,[node],undefined,'synthetic-case')[0]!;};

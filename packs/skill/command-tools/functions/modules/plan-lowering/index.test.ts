@@ -511,7 +511,7 @@ test('shared author_case_literal accepts an identical target IP, and two distinc
 
 test('expects[].op supports equals and preserves it through lowerPlanIr and BASE_IR_SCHEMA', () => {
   const schema = BASE_IR_SCHEMA as any;
-  assert.deepEqual(schema.properties.expects.items.properties.op.enum, ['not_found', 'equals']);
+  assert.deepEqual(schema.properties.expects.items.properties.op.enum, ['not_found', 'equals', 'found_times']);
   assert.deepEqual(schema.properties.address_bindings.additionalProperties.properties.service.properties.proto.enum, ['tcp', 'udp']);
   const out = lowerPlanIr(
     {
@@ -531,6 +531,16 @@ test('expects[].op supports equals and preserves it through lowerPlanIr and BASE
   assert.equal(expects[0].op, 'equals');
   assert.equal(expects[0].text, '健康检查设置成功');
   assert.equal(expects[0].after, 1);
+});
+
+test('the count of an expect stays with it, and a count without an op is one of how often the text occurs', () => {
+  const sent = (expect: Record<string, unknown>) => {
+    const lowered = lowerPlanIr(readPlan({ steps: [{ object: 'host0', method: 'shell', args: ['ss -tln'], keywords: {} }], expects: [{ after: 1, locator: { atom_id: 'a4' }, ...expect }] }), ctx());
+    assert.ok(lowered.ok, JSON.stringify(lowered));
+    const [{ op, count }] = (lowered.payload.slots!.plan[0]!.data as { expects: Array<{ op?: string; count?: number }> }).expects;
+    return [op, count];
+  };
+  assert.deepEqual([{}, { count: 3 }, { op: 'found_times', count: 3 }, { op: 'not_found', count: 3 }].map(sent), [[undefined, undefined], ['found_times', 3], ['found_times', 3], ['not_found', 3]], 'an op beside which a count means nothing is left for the check to refuse');
 });
 
 test('cleanup_mode manual prefixes cleanup_ without double prefixing and avoids block ID collisions', () => {
@@ -1267,6 +1277,27 @@ test('a binding that shares a subnet with one that has no address says so, and o
   const vip = { role: 'dut_interface', family: 'ipv4', same_subnet_as: 'gone' };
   assert.deepEqual(problems({ gone: { role: 'backend_server', family: 'ipv4', device: 'no-such-device' }, vip }), ['same_subnet_as target gone has no address either: see the problem at /address_bindings/gone']);
   assert.deepEqual(problems({ vip }), ['same_subnet_as target gone is not declared in address_bindings']);
+});
+
+test('a binding that names what the inventory does not have is refused with the place, what stands there and the names there are', () => {
+  const refused = (spec: Record<string, unknown>, key = 'a') => {
+    const lowered = lowerPlanIr(readPlan({ address_bindings: { [key]: { family: 'ipv4', ...spec } }, steps: [{ object: 'seat0', method: 'command', args: ['show widget'], keywords: {} }] }), ctx());
+    return lowered.ok ? null : lowered.problems.map((p) => [p.pointer, p.message]);
+  };
+  assert.deepEqual(refused({ role: 'dut_interface', device: 'nobody' }), [['/address_bindings/a/device', 'device received "nobody"; the inventory has for dut_interface: dut0']]);
+  assert.deepEqual(refused({ role: 'client_host', device: 'dut0' }), [['/address_bindings/a/device', 'device received "dut0", a load-balancer; the inventory has for client_host: client0, server0']]);
+  assert.deepEqual(refused({ role: 'backend_server', device: 'client0', service: { proto: 'tcp', port: 80 } }), [['/address_bindings/a/device', 'device received "client0", a client; the inventory has for backend_server with a registered service: server0']]);
+  assert.deepEqual(refused({ role: 'client_host', exclude_seats: ['client0', 'clientO'] }), [['/address_bindings/a/exclude_seats/1', 'received "clientO"; the inventory has: dut0, client0, server0']]);
+  assert.deepEqual(refused({ role: 'backend_server', service: { proto: 'tcp', port: 8080 } }), [['/address_bindings/a/service', 'SOURCE_ABSENT: no registered service address matches tcp/8080 (ipv4); the inventory registers: tcp/80 on server0, 192.0.2.90']]);
+  // An address of another role than custom was not read, and the binding took the address of some host.
+  assert.deepEqual(refused({ role: 'client_host', literal: '198.51.100.9' }), [['/address_bindings/a/literal', 'literal received "198.51.100.9"; it is read with the role custom only, and role received "client_host"']]);
+  assert.deepEqual([{}, { literal: 'pool1' }, { literal: '198.51.100.9', family: 'ipv6' }].map((spec) => refused({ role: 'custom', ...spec })), [
+    [['/address_bindings/a/literal', 'missing; the role custom takes the address that stands in literal']],
+    [['/address_bindings/a/literal', 'literal received "pool1", which is no address']],
+    [['/address_bindings/a/literal', 'literal received "198.51.100.9", an address of ipv4, and family received "ipv6"']],
+  ]);
+  assert.deepEqual(refused({ role: 'client_host' }, 'my-client'), [['/address_bindings/my-client', 'the key "my-client" cannot stand in ${addr:<key>}: a key has letters, digits and _ only']]);
+  for (const spec of [{ role: 'client_host', device: 'server0' }, { role: 'client_host', exclude_seats: ['client0'] }, { role: 'custom', literal: '198.51.100.9' }, { role: 'backend_server', device: 'server0', service: { proto: 'tcp', port: 80 } }]) assert.equal(refused(spec), null, JSON.stringify(spec));
 });
 
 test('the first call of a case to each shell of a test host is preceded by one that widens its terminal, and positions still mean the steps as written', () => {

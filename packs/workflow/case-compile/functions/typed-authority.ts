@@ -6,7 +6,7 @@ import {cellInput} from './cell-selection.ts';
 import {CallFailure,isRecord} from './text.ts';
 import {isCommandTemplate} from './cell-commands.ts';
 import {blockGraphGaps,captureLifecycleGaps} from './block-checks.ts';
-import {blockRuntimeGaps,assertionTarget,assertionCells,runtimeBlocks} from './block-runtime.ts';
+import {blockRuntimeGaps,assertionTarget,assertionCells,runtimeBlocks,stepOps} from './block-runtime.ts';
 import {prepareRestores} from './block-restore.ts';
 import {commandObligations,definitionKey,type RunnerCovered} from './command-obligations.ts';
 import {deviceCommandLines,engineeringReadStepIndexes,planCommands} from './plan-commands.ts';
@@ -66,7 +66,9 @@ export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimePr
    }
   }
  }
+ const ops=meta?[]:stepOps(contract,profile);
  for(const [i,expect]of slots.expects.entries()){
+  if(!meta&&expect.op!==undefined&&!ops.includes(expect.op)){note(`/expects/${i}/op`,`op 收到 ${expect.op}；本次运行的执行器在 expects 里能做的检查：${[...ops,'不写 op（找到这段文字）'].join('、')}`,`op received ${JSON.stringify(expect.op)}; the executor of this run carries out in expects: ${[...ops,'no op (the text is found)'].join(', ')}`);continue;}
   const target=assertionTarget(contract,profile,expect),entry=target?.entry,a=entry?.authority,name=target?Object.keys(target.call.parameters).find(name=>target.call.parameters[name]==='literal_assertion'):null;
   if(!a||!name||!a.parameters[name]){if(!meta||target)note(entry?.sourcePointer??'/entries','断言方法缺类型、角色或效果依据','the contract gives the assertion method no type, role or effect');}
   else{if(a.parameters[name].role!=='literal_assertion')note(`/expects/${i}`,'断言角色不等于原合约声明','the role of the assertion is not the one that the contract declares','fail');if(!expect.register){const problem=valueProblem(a.parameters[name].type,assertionCells(expect,target!).g);if(problem)note(`/expects/${i}/text`,problem.message,problem.english,'fail');}if(expect.count!==undefined&&target){const countName=Object.keys(target.call.parameters).find(name=>target.call.parameters[name]==='checkpoint_count');if(countName&&a.parameters[countName]){const problem=valueProblem(a.parameters[countName].type,expect.count);if(problem)note(`/expects/${i}/count`,problem.message,problem.english,'fail');}}}

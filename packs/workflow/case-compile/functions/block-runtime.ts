@@ -3,7 +3,7 @@ import TABLE from '../tables/blocks-format.json' with {type:'json'};
 import {isRecord} from './text.ts';
 import {sourceDocument,runtimeMethod,type RuntimeContract,type RuntimeEntry} from './runtime-contract.ts';
 import type {RuntimeProfile,AllowedCall} from './profile.ts';
-import type {PlanSlots,PlanExpect,PlanStep} from './slots.ts';
+import {STEP_OPS,type PlanSlots,type PlanExpect,type PlanStep} from './slots.ts';
 import type {AuthorityGap} from './typed-authority.ts';
 import {blockMeta,escapedLiteral} from './blocks.ts';
 import {cellInput} from './cell-selection.ts';
@@ -31,18 +31,43 @@ export function declaredLiteralMatching(contract:RuntimeContract,call:Pick<Allow
  const row=rows.find((item:any)=>isRecord(item)&&item.object===call.object&&item.method===call.method&&item.expected==='literal');
  return isRecord(row)&&typeof row.matching==='string'&&TABLE.matching_modes.includes(row.matching)&&row.matching!=='exact_text'?row.matching:'literal';
 }
+type Row={[name:string]:any};
+/** What an executor can do with a kept value: take the expected text of a check from it (column H), and compare two of them (column I has the other). */
+const keptValues=(block:Row):{expected:boolean;compared:boolean}=>({expected:block.checkpoint_expected_register===true,compared:block.checkpoint_expected_register===true&&block.checkpoint_result_register===true});
+/** The one way in which a contract maps an op with a text, or with a kept value, to a method. Null where it has none, more than one, or one that does not match as the op says. */
+function operatorRow(block:Row,op:string,source:'literal'|'register'):Row|null{
+ const rows=Array.isArray(block.operators)?block.operators.filter((row:unknown)=>isRecord(row)&&row.op===op&&row.expected===source):[],row=rows.length===1?rows[0]:null;
+ return row&&TABLE.matching_modes.includes(row.matching)&&!(source==='register'&&row.matching==='escaped_literal')&&(op==='equals')===(row.matching==='exact_text')?row:null;
+}
+const differsRow=(block:Row):Row|null=>isRecord(block.differs)&&block.differs.matching==='exact_text'?block.differs:null;
+/**
+ * The checks of a plan in blocks that an executor carries out, with a text (literal) and with a kept value, and the relations it tells between two kept values: what the
+ * self-check takes, for the look-up and the task that say it beforehand. allowed: the calls that the profile of the run opens; a check whose method is not among them is not carried out.
+ */
+export interface BlockChecks {literal:Array<{op:string;matching:string}>;kept:Array<{op:string;matching:string}>;relations:string[]}
+export function blockChecks(block:Row,countsRun:boolean,allowed:readonly unknown[]):BlockChecks{
+ const open=(row:Row|null):Row|null=>row&&allowed.some(call=>isRecord(call)&&call.object===row.object&&call.method===row.method)?row:null;
+ const of=(source:'literal'|'register')=>TABLE.assertion_ops.flatMap(({op})=>{const row=open(operatorRow(block,op,source));return row&&(op!=='found_times'||countsRun)?[{op,matching:String(row.matching)}]:[];});
+ // An EXPECT_FROM that says found is read as abs_found (blocks.ts): a kept value is no pattern. It has no place for a count.
+ const values=keptValues(block),kept=values.expected?of('register').filter(row=>row.op!=='found'&&row.op!=='found_times'):[],same=kept.find(row=>row.op==='abs_found');
+ return {literal:of('literal'),kept:same?[{...same,op:'found'},...kept]:kept,relations:values.compared?[...(same?['same']:[]),...(open(differsRow(block))?['differs']:[])]:[]};
+}
 export function assertionTarget(contract:RuntimeContract,profile:RuntimeProfile,expect?:PlanExpect):AssertionTarget|null{
  const calls=profile.allowed.filter(call=>Object.values(call.parameters).includes('literal_assertion'));
  const operator=expect?.operator??expect?.op;
  if(!expect||!operator){const declaration=runtimeBlocks(contract)?.default_assertion;const found=isRecord(declaration)&&(profile.block_model===true||calls.length>1)?calls.filter(call=>call.object===declaration.object&&call.method===declaration.method):calls;const call=found.length===1?found[0]:null;const entry=call?runtimeMethod(contract,call.object,call.method):null;return call&&entry?{call,entry,matching:declaredLiteralMatching(contract,call)}:null;}
  const block=runtimeBlocks(contract);if(!block||expect?.operator!==undefined&&profile.block_model!==true)return null;
- const source=expect.register?'register':'literal';
- const choices=expect.comparison==='differs'?(isRecord(block.differs)?[block.differs]:[]):Array.isArray(block.operators)?block.operators.filter((row:any)=>isRecord(row)&&row.op===operator&&row.expected===source):[];
- if(choices.length!==1)return null;const row=choices[0];
- if(!TABLE.matching_modes.includes(row.matching)||expect.register&&row.matching==='escaped_literal'||expect.comparison==='differs'&&row.matching!=='exact_text'||operator==='equals'&&row.matching!=='exact_text'||expect.comparison!=='differs'&&operator!=='equals'&&row.matching==='exact_text')return null;
+ const row=expect.comparison==='differs'?differsRow(block):operatorRow(block,operator,expect.register?'register':'literal');
+ if(!row)return null;
  const call=calls.find(call=>call.object===row.object&&call.method===row.method),entry=call?runtimeMethod(contract,call.object,call.method):null;
  return call&&entry?{call,entry,matching:row.matching}:null;
 }
+const COUNT_ROLE='checkpoint_count';
+/** Whether the method of a check takes a count of its own, in column I. */
+const countsIn=({call,entry}:AssertionTarget):boolean=>{const name=Object.keys(call.parameters).find(name=>call.parameters[name]===COUNT_ROLE);return name!==undefined&&entry.authority?.parameters[name]?.role===COUNT_ROLE;};
+export const foundTimes=(contract:RuntimeContract):boolean=>{const document=sourceDocument(contract);return isRecord(document?.runtime)&&document.runtime.found_times_supported===true;};
+/** The ops that an entry of expects can have with this executor. Without an op the text is found. */
+export const stepOps=(contract:RuntimeContract,profile:RuntimeProfile):string[]=>STEP_OPS.filter(op=>{const target=assertionTarget(contract,profile,{op,text:'',quote:{reference:'',text:''},after:1});return target!==null&&(op!=='found_times'||foundTimes(contract)&&countsIn(target));});
 export function assertionCells(expect:PlanExpect,target:AssertionTarget):{g:string;h:string;i:string}{
  return {g:expect.register?'':target.matching==='escaped_literal'?escapedLiteral(expect.text):expect.text,h:expect.register??'',i:expect.count!==undefined?String(expect.count):expect.actual_register??''};
 }
@@ -90,7 +115,7 @@ export function blockRuntimeGaps(contract:RuntimeContract,profile:RuntimeProfile
  for(const [index,expect]of slots.expects.entries()){
   const at=expect.origin??'/expects/'+index;
   if(runtime.checkpoint_two_argument!==true)note(at,'缺 checkpoint_two_argument=true 的显式能力；下一步：执行器维护者检查检查点参数及原文来源后发布，不默认开放','the runner contract does not state checkpoint_two_argument=true. Next: the maintainer of the executor checks the parameters of the checkpoint and the source of its raw text, then publishes it. It is not open by default');
-  if(expect.count!==undefined&&runtime.found_times_supported!==true)note(at,'缺 found_times_supported=true 的能力；下一步：维护者证明并发布次数检查实现，或保留 unmet 出口','the runner contract does not state found_times_supported=true. Next: the maintainer proves and publishes the check of a count, or the expectation stays unmet');
+  if(expect.count!==undefined&&runtime.found_times_supported!==true)note(at,'缺 found_times_supported=true 的能力；下一步：换用本次执行器能做的算子，或由维护者证明并发布次数检查实现','the runner contract does not state found_times_supported=true: this executor counts nothing. Next: use another op, or the maintainer proves and publishes the check of a count');
   if(expect.register&&cap.checkpoint_expected_register!==true)note(at,'缺检查点 H 列预期结果寄存器能力；下一步：维护者补声明后发布','the executor cannot take the expected text of a checkpoint from a register in column H. Next: the maintainer adds the declaration and publishes it');
   if(expect.actual_register&&cap.checkpoint_result_register!==true)note(at,'缺检查点 I 列实际原文寄存器能力；下一步：维护者补声明后发布','the executor cannot take the actual raw text of a checkpoint from a register in column I. Next: the maintainer adds the declaration and publishes it');
   const target=assertionTarget(contract,profile,expect);
