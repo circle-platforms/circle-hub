@@ -7,6 +7,7 @@ export const LOCAL_UNIT_SECONDS: Readonly<Record<string, number>> = {
 export const LOCAL_ACCEPTANCE_SECONDS: Readonly<Record<string, number>> = {
   // The stories of the whole compile flow, eight side by side (2026-12-19): the acceptance run starts with the slowest, and
   // without these it took them for files of no time and started them last.
+  'tests/story/step-12-flow-passed-stay.test.ts': 802.724067,
   'tests/story/step-12-flow-republish-delivered.test.ts': 601.198000,
   'tests/story/step-12-flow-analysis-width.test.ts': 482.177000,
   'tests/story/step-12-flow-large.test.ts': 322.170000,
