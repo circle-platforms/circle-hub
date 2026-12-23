@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cellArguments, importsScript, planScripts, scriptCall, scriptLine, scriptTexts, shellWords, type PlanScript } from './host-script.ts';
+import { cellArguments, namesScript, planScripts, scriptCall, scriptLine, scriptTexts, shellWords, type PlanScript } from './host-script.ts';
 
 const script = (name: string, program: string): PlanScript => ({ name, purpose: `${name} 的用途`, program });
 const CLIENT = script('client.py', 'import sys, wire\nprint(wire.ask(sys.argv[1]))\n'), WIRE = script('wire.py', 'from frames import build\n'), FRAMES = script('frames.py', 'def build(): pass\n'), ALONE = script('alone.py', 'print(1)  # import client\n');
@@ -10,8 +10,14 @@ test('a reader is shown a script and what it imports once, with the first call t
   const texts = scriptTexts([call('ls'), call('host1', 'client.py', '192.0.2.1'), call('host2', 'client.py', '192.0.2.2'), { args: ['host1'], keywords: { script: 'alone.py' } }, call('host1', 'frames.py')], ALL);
   assert.deepEqual(texts.map((text) => [...text.matchAll(/^(\S+\.py), /gm)].map((m) => m[1])), [[], ['client.py', 'wire.py', 'frames.py'], [], ['alone.py'], []]);
   assert.equal(texts[3], 'alone.py, alone.py 的用途. Its text:\nprint(1)  # import client');
-  assert.ok(importsScript('  import wire as w', 'wire.py') && importsScript('from wire import x', 'wire.py') && importsScript('import os, wire', 'wire.py'));
-  for (const program of ['# import wire', 'x = "import wire"', 'import wireless', 'important wire']) assert.equal(importsScript(program, 'wire.py'), false, program);
+});
+
+test('a script is used where its file name or its module name stands in the program of another one, however that one starts it', () => {
+  for (const program of ['  import wire as w', 'from wire import x', 'import os, wire', 'x = 1; import wire', "importlib.import_module('wire')", "subprocess.run([sys.executable, 'wire.py'])", "os.system('python3 ./wire.py 80 &')", "runpy.run_path(HERE + '/wire.py')"]) assert.equal(namesScript(program, 'wire.py'), true, program);
+  for (const program of ['import wireless', 'import my_wire', "open('wire-2.py')", "open('h2-wire.py')", 'WIRE = 1', '']) assert.equal(namesScript(program, 'wire.py'), false, program);
+  assert.equal(namesScript("import_module('h2-wire')", 'h2-wire.py'), true);
+  const main = script('main.py', "import subprocess, sys\nsubprocess.run([sys.executable, 'worker.py'])\n"), worker = script('worker.py', "import importlib\nimportlib.import_module('frames')\n");
+  assert.deepEqual(scriptTexts([call('host1', 'main.py')], [FRAMES, worker, main, ALONE]).map((text) => [...text.matchAll(/^(\S+\.py), /gm)].map((m) => m[1])), [['main.py', 'worker.py', 'frames.py']]);
 });
 
 test('two scripts that import each other are each shown once', () => {
@@ -29,6 +35,7 @@ test('the line the runner types and the call of the plan read the same, however 
   for (const own of [typed('stop 9c12ab34'), 'shopt -s checkwinsize; stty cols 4000']) assert.equal(scriptLine(own), '', own);
   for (const other of ['python3 /tmp/x.py run 1 30 client.py', 'cat /tmp/a', 'python3 client.py 192.0.2.1', '']) assert.equal(scriptLine(other), null, other);
   assert.equal(scriptCall(call('host1', 'none.py'), ALL), null);
+  assert.equal(scriptCall(call('host1', 'client.py', '192.0.2.1 80', '30', '1'), ALL), 'client.py 192.0.2.1 80', 'the time limit and the background are no arguments of the script');
 });
 
 test('a plan of any age is read: one without scripts has none, and what is no script is left out', () => {

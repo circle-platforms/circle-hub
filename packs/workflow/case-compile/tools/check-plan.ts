@@ -17,6 +17,7 @@ import { lstat, readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { hostFileTexts } from '../functions/generated/skills/command-tools/plan-lowering/host-file.ts';
+import { writtenPlaces, type WrittenPlace } from '../functions/generated/skills/command-tools/plan-lowering/index.ts';
 import { fileURLToPath } from 'node:url';
 import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { writeOwnedRegularFile } from '../functions/source-cache.ts';
@@ -25,7 +26,8 @@ export { loadRunObjects };
 import { describeExpansions, expandValue } from '../functions/length-literals.ts';
 import { isItemHandling, ITEM_HANDLING, type ItemHandling } from '../functions/generated/vocabulary.ts';
 import { assertionTarget } from '../functions/block-runtime.ts';
-import { identifier } from '../functions/blocks.ts';
+import { blockPointer } from '../functions/blocks.ts';
+import { listed, PLAN_DATA } from '../functions/refusal-form.ts';
 import { readSlots, type PlanSlots } from '../functions/slots.ts';
 import { planDataOf } from '../functions/subject.ts';
 import { assertNoLoweredLiterals, isPlanIr, lowerPlanIrRecord, type PlanReviewFlag } from '../functions/plan-ir.ts';
@@ -33,7 +35,7 @@ import { isRecord, parseCliOptions, readObjectByRef } from '../functions/text.ts
 import { parsedPlanFile } from './submit-plans.ts';
 import { resolveCwdRoots, resolveExistingFileInsideCwd, resolveRun } from './workspace-path.ts';
 import { LATE_FILE, readLateFile, recompositionRecordOf, type RunLate } from '../functions/late.ts';
-import { fidelityScope, fidelityBrief, fidelityJudgmentProblems, isFidelityBrief, unknownAuthorStepRefs } from '../functions/fidelity.ts';
+import { authorStepCoverage, fidelityScope, fidelityBrief, fidelityJudgmentProblems, isFidelityBrief, uncoveredAuthorStepText, unknownAuthorStepRefs, type FidelityBrief } from '../functions/fidelity.ts';
 import { commandLevels, extractPriorDeviceRejections, findRepeatedDeviceRejection, repeatedRejectionReason, type CallTarget, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { checkReturnsFormat } from '../functions/returns-format.ts';
 import { SCOPES } from '../functions/compile-schedule.ts';
@@ -70,7 +72,6 @@ export interface CheckProblem {
   allowed_output_ids?:string[];
   expected_output?:string;
   step_pointer?:string;
-  cleanup_origin?: { source_block_id: string; source_pointer: string; generated_pointer: string };
   pointer: string;
   message: string;
 }
@@ -197,26 +198,65 @@ export async function priorRejectionsBeside(file: string, parsedItem: string | n
   return recoverPriorRejectionCalls(out, prior, caseIds, planIndex, root);
 }
 
-// Automatic cleanup appends CONFIG blocks with ids derived from the source block ids. The inverse rules can skip
-// blocks, so neither position in the suffix nor command text identifies the source.
-export function attachCleanupOrigins(ir: unknown, data: unknown, problems: CheckProblem[]): void {
-  if (!isPlanIr(ir) || (ir.cleanup_mode ?? 'auto') !== 'auto' || !Array.isArray(ir.blocks) || !isRecord(data) || !Array.isArray(data.blocks)) return;
-  const sources = new Map<string, number | null>();
-  for (const [index, block] of ir.blocks.entries()) {
-    if (!isRecord(block) || !identifier(block.id)) continue;
-    const cleanup = `cleanup_${block.id}`;
-    sources.set(cleanup, sources.has(cleanup) ? null : index);
-  }
-  for (const problem of problems) {
-    const match = /^(?:\/slots\/plan\/0\/data|\/data)?\/blocks\/(0|[1-9]\d*)(\/.*)?$/.exec(problem.pointer);
-    if (!match || Number(match[1]) < ir.blocks.length) continue;
-    const generated = data.blocks[Number(match[1])];
-    if (!isRecord(generated) || generated.kind !== 'CONFIG' || generated.cleanup !== true || typeof generated.id !== 'string') continue;
-    const index = sources.get(generated.id);
-    if (index == null) continue;
-    const suffix = match[2] === '/call/args/0' ? match[2] : '';
-    problem.cleanup_origin = { source_block_id: ir.blocks[index].id, source_pointer: `/blocks/${index}${suffix}`, generated_pointer: problem.pointer };
-  }
+const PATH = String.raw`(?:\/(?:[\w~-]+|<[^<>]*>))`;
+/** A pointer into the plan as it is sent, with or without the way to the data of the submission. */
+const PLAN_POINTER = String.raw`(?:(?:\/slots\/plan\/0(?:\/data)?|\/data)(?=\/)${PATH}+|\/(?:steps|blocks|expects|criteria|block_context|replacements|recomposition)\b${PATH}*)`;
+/** What a text of the checks names a place of the plan by: its pointer, or the number of a step or a block. */
+const NAMED_PLACE = new RegExp(String.raw`(?<![\w.~-])${PLAN_POINTER}|第 (\d+) (步|块)|\bstep (\d+)\b`, 'g'), ONE_POINTER = new RegExp(`^${PLAN_POINTER}$`);
+const TO_DATA = /^(?:\/slots\/plan\/0(?:\/data)?|\/data|\/slots(?:\/plan)?)(?=\/|$)/;
+const stringsIn = (value: unknown): string[] => (typeof value === 'string' ? [value] : Array.isArray(value) ? value.flatMap(stringsIn) : isRecord(value) ? Object.values(value).flatMap(stringsIn) : []);
+export interface WriterTerms { nameOf(step: number): string; pointer(pointer: string): string; text(message: string): string; problems(found: readonly CheckProblem[]): CheckProblem[] }
+/**
+ * Says what the checks say of a plan the program expanded in the terms of the file its writer has. The checks count the steps of the plan as it is
+ * sent, where the program puts steps of its own: of 36 blocks a writer had written, /blocks/49 was refused. `lists` has the texts that go through all
+ * steps, each with the one that goes through those of the file. Null for a plan that was not expanded, which is told as it stands.
+ */
+export function writerTerms(payload: unknown, slots: PlanSlots | null, lists: ReadonlyArray<readonly [string, string]> = []): WriterTerms | null {
+  const places = isRecord(payload) ? writtenPlaces(payload) : undefined;
+  if (places === undefined) return null;
+  const place = (pointer: string): WrittenPlace => { const inData = pointer.replace(TO_DATA, ''); return places(slots === null ? inData : blockPointer(slots, inData)); };
+  const named = ({ pointer, added }: WrittenPlace, chinese?: string): string => {
+    const [, list, at] = pointer.split('/'), n = Number(at) + 1;
+    if (chinese === undefined) { const it = list === 'steps' ? `step ${n}` : list === 'blocks' ? `block ${n}` : `entry ${n} of ${list}`; return added === undefined ? it : `the step the program added for ${it}`; }
+    const it = list === 'steps' ? `第 ${n} 步` : list === 'blocks' ? `第 ${n} 块` : `${list} 第 ${n} 条`;
+    return added === undefined ? it : `程序为${it}加的一${chinese}`;
+  };
+  // A text may list the ids of all blocks, cut off at some length: the writer is given those of the blocks that are in the file.
+  const blocks = (slots?.steps ?? []).flatMap((step, i) => (step.id === undefined ? [] : [{ id: step.id, from: place(`/steps/${i}`) }])), ids = blocks.map((block) => block.id);
+  const own = blocks.filter(({ from }) => from.added === undefined && from.pointer.startsWith('/blocks/')).map((block) => block.id);
+  const ownList = (message: string): readonly [string, string] | undefined => {
+    for (let n = own.length < ids.length ? ids.length : 0; n > 0; n--) if (message.includes(listed(ids, n))) return [listed(ids, n), listed(own, n)];
+    return lists.find(([sent]) => message.includes(sent));
+  };
+  // A text may quote the plan, and a number in such a quotation is the writer's own: it is known by the words in front of it. The pointers of the
+  // recorded addresses are the program's.
+  let quotable: string[] | undefined;
+  const isQuoted = (message: string, words: string, at: number): boolean => (quotable ??= stringsIn({ ...(planDataOf(payload as Record<string, unknown>) as object), recomposition: null }).filter((text) => text.search(NAMED_PLACE) >= 0)).some((text) => {
+    for (let found = text.indexOf(words); found >= 0; found = text.indexOf(words, found + 1)) {
+      const before = text.slice(Math.max(0, found - 12), found);
+      if (before === '' ? /["'`“‘]/.test(message[at - 1] ?? '') : message.slice(at - before.length, at) === before) return true;
+    }
+    return false;
+  });
+  const renumbered = (message: string): string => message.replace(NAMED_PLACE, (words: string, n: string | undefined, unit: string | undefined, step: string | undefined, at: number) => (isQuoted(message, words, at) ? words
+    : n !== undefined ? named(place(`/${unit === '块' ? 'blocks' : 'steps'}/${Number(n) - 1}`), unit) : step !== undefined ? named(place(`/steps/${Number(step) - 1}`)) : place(words).pointer));
+  const text = (message: string): string => { const list = ownList(message); return list === undefined ? renumbered(message) : message.split(list[0]).map(renumbered).join(list[1]); };
+  const inFields = (value: unknown): unknown => (typeof value === 'string' ? (ONE_POINTER.test(value) ? place(value).pointer : value) : Array.isArray(value) ? value.map(inFields) : isRecord(value) ? Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, inFields(inner)])) : value);
+  return {
+    nameOf: (step) => { const from = place(`/steps/${step}`), id = slots?.steps[step]?.id; return id !== undefined && own.includes(id) ? id : named(from); },
+    pointer: (pointer) => place(pointer).pointer,
+    text,
+    problems: (found) => {
+      const rows = found.map((row) => {
+        const { pointer, added, made } = place(row.pointer), said = text(row.message), speaks = made !== undefined && new RegExp(`(?<![\\w/])${made}(?![\\w/])`).test(said);
+        const message = `${added === undefined ? '' : `In a step the program added ${added}: `}${speaks ? `The program makes ${made} from this field. ` : ''}${said}`;
+        return { problem: { ...(inFields(row) as CheckProblem), pointer, message }, added, same: JSON.stringify([row.code, pointer, said]) };
+      });
+      // The steps the program makes with a written one have its call, its references and its prerequisite: what is wrong with these is said once.
+      const written = new Set(rows.filter((row) => row.added === undefined).map((row) => row.same)), said = new Set<string>();
+      return rows.filter(({ added, same }) => !(said.has(same) || added !== undefined && written.has(same)) && said.add(same)).map((row) => row.problem);
+    },
+  };
 }
 
 const PYTHON_CHECK = 'import importlib.util, sys\ncompile(sys.stdin.read(), "file", "exec")\nif sys.argv[1:] and importlib.util.find_spec(sys.argv[1]): sys.exit("NameTaken")';
@@ -296,10 +336,10 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     return { ok: false, file, item, handling, kind: null, expansions: [], counts: null, problems };
   }
 
-  let irLowered = false;
+  let written: Record<string, unknown> | null = null;
   let reviewFlags: PlanReviewFlag[] = [];
   if (isPlanIr(expanded.value)) {
-    irLowered = true;
+    written = expanded.value;
     const preProblems = [...assertNoLoweredLiterals(expanded.value), ...hostFileProblems(expanded.value)];
     if (preProblems.length) {
       return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: describeExpansions(file, expanded.expansions), counts: null, problems: preProblems.map((p) => ({ code: p.code, verdict: 'fail', pointer: p.pointer, message: p.message })) };
@@ -343,10 +383,9 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
   const claim = Array.isArray(slots.plan) ? slots.plan[0] : slots.plan;
   const claimQuotes = isRecord(claim) && Array.isArray(claim.quotes) ? claim.quotes.length : 0;
   const planData = planDataOf(expandedRecord);
-  const checked = readSlots(planData);
-  // names of a fixed length that share their fixed parts and differ in length: said whatever the run, since only the plan's own strings are looked at
+  const checked = readSlots(planData), lists: Array<readonly [string, string]> = [];
   if (checked.ok) {
-    advice = [...lengthAdvice(callStrings(checked.slots, expandedRecord)), ...ownTextAdvice(checked.slots.expects, checked.slots.steps)];
+    advice = adviceOnTexts(checked.slots, expandedRecord);
     for (const { expect, message } of emptyAbsences(checked.slots.expects, checked.slots.steps)) problems.push({ code: 'absence_never_fails', verdict: 'fail', pointer: `/slots/plan/0/data${checked.slots.expects[expect]!.origin ?? `/expects/${expect}`}`, message });
     const mayFail = lookupsThatMayFail(checked.slots.expects, checked.slots.steps);
     if (mayFail) problems.push({ code: 'failed_lookup_passes', verdict: 'fail', pointer: `/slots/plan/0/data${checked.slots.steps[mayFail.step]!.origin ?? `/steps/${mayFail.step}`}`, message: mayFail.message });
@@ -393,6 +432,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     if (isRecord(frozenItem) && isRecord(planData)) {
       const { fidelity: _judged, ...authored } = planData;
       const brief = fidelityBrief(item!, recompositionRecordOf(frozenItem, late ?? null), authored, fidelityScope(frozenItem.fields, run));
+      if (brief && written !== null) lists.push(...stepLists(brief, authored, written));
       if (brief) for (const ref of unknownAuthorStepRefs(brief, authored)) problems.push({ pointer: ref.pointer, message: `author_step_refs has "${ref.value}", but this case's author step ids are ${brief.author_steps.map((step) => step.n).join(', ')}; set it to the matching step id or omit author_step_refs if this step does not map to an author step` });
     }
     coverage = boundary.coverage;
@@ -404,7 +444,11 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
   return result(checked.ok ? checked.slots : null, { structureOk, authorityChecked, cleanupChecked, coverage });
 
   function result(slots: PlanSlots | null, state: { structureOk: boolean; authorityChecked: boolean; cleanupChecked: boolean; coverage: HubCheckCoverage[] | undefined }): PlanCheckResult {
-    if (irLowered && problems.length) attachCleanupOrigins(parsed, planData, problems);
+    const terms = writerTerms(expandedRecord, slots, lists);
+    if (terms !== null) {
+      problems.splice(0, problems.length, ...terms.problems(problems));
+      state.coverage = state.coverage?.map((row) => ({ ...row, ...(row.why === undefined ? {} : { why: terms.text(row.why) }), ...(row.unread === undefined ? {} : { unread: row.unread.map((one) => ({ ...one, pointer: terms.text(one.pointer) })) }) }));
+    }
     const cleanupSteps = slots === null ? 0 : slots.steps.filter((step) => step.cleanup === true).length + slots.blocks.filter((b) => isRecord(b) && b.kind === 'CLEANUP').length;
     const ranNames = (state.coverage ?? []).filter((row) => row.ran).map((row) => `${row.check}${row.why !== undefined ? ` (${row.why})` : ''}`);
     const notRun = (state.coverage ?? []).filter((row) => !row.ran);
@@ -414,7 +458,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
       item,
       handling,
       kind: slots === null ? null : slots.blocks.length > 0 ? 'blocks' : 'flat',
-      ...(irLowered ? { ir_lowered: true, ...(reviewFlags.length ? { review_flags: reviewFlags } : {}) } : {}),
+      ...(written !== null ? { ir_lowered: true, ...(reviewFlags.length ? { review_flags: reviewFlags } : {}) } : {}),
       expansions: describeExpansions(file, expanded.expansions),
       ...(state.coverage !== undefined ? { hub_checks: state.coverage } : {}),
       cleanup_checked: state.cleanupChecked,
@@ -473,11 +517,7 @@ function formatProblemError(
 ): string {
   const detail = problems
     .slice(0, 5)
-    .map((p) => {
-      const source = p.cleanup_origin;
-      const origin = source ? ` (automatic cleanup of plan block ${source.source_block_id} at ${source.source_pointer})` : '';
-      return p.pointer ? `${p.pointer}${origin}: ${p.message}` : p.message;
-    })
+    .map((p) => (p.pointer ? `${p.pointer}: ${p.message}` : p.message))
     .join('; ');
   const suffix = problems.length > 5 ? ` (${problems.length - 5} more in stdout)` : '';
   return formatClientCallError(new CallFailure(category, `${summary} (${detail}${suffix})`, nextStep, { path: problems[0]?.pointer }));
@@ -518,6 +558,17 @@ export function frozenConfig(run: unknown, objects?: Readonly<Record<string, unk
     : { hasGroup: true, valid: false as const, contract: null, profile: null };
 }
 const hostShellOf = (profile: ParsedProfile) => (object: string, method: string): boolean => Object.values(profile.allowed.find((call) => call.object === object && call.method === method)?.parameters ?? {}).includes('host_shell');
+/** What is said of the texts of a plan whatever its run is: names of a fixed length that differ only in it, and checks that find what the plan wrote itself. */
+function adviceOnTexts(slots: PlanSlots, record: Record<string, unknown>): string[] {
+  const terms = writerTerms(record, slots), strings = callStrings(slots, record);
+  return [...lengthAdvice(terms ? strings.map((one) => ({ ...one, pointer: terms.pointer(one.pointer) })) : strings), ...ownTextAdvice(slots.expects, terms ? slots.steps.map((step, i) => ({ ...step, id: terms.nameOf(i) })) : slots.steps)];
+}
+/** The texts that list the steps of a plan for an action of the author no step carries out, each with the text that lists those of the file. */
+function stepLists(brief: FidelityBrief, sent: unknown, written: Record<string, unknown>): Array<readonly [string, string]> {
+  const list = (Array.isArray(written.blocks) && written.blocks.length ? written.blocks : Array.isArray(written.steps) ? written.steps : []).filter(isRecord);
+  const own = { ...brief, blocks: list.map((row, i) => ({ index: i + 1, ...(typeof row.id === 'string' ? { id: row.id } : {}) })) }, coverage = authorStepCoverage(brief, sent), inFile = authorStepCoverage(own, written);
+  return coverage.uncovered.map((step) => [uncoveredAuthorStepText(brief, coverage, step), uncoveredAuthorStepText(own, inFile, step).replace(PLAN_DATA, '')] as const);
+}
 function adviceForRun(slots: PlanSlots, contract: ParsedContract, profile: ParsedProfile, catalog: LockedTree, run: Record<string, unknown>, ready: ReadonlyArray<{ path: string; text: string }>): string[] {
   const device = deviceCommandLines(contract, profile, slots), deviceSteps = new Set(device.map((r) => /^\/steps\/(\d+)/.exec(r.pointer)?.[1]));
   const texts = hostFileTexts(slots.steps.map((step) => ({ object: step.object, line: typeof step.args[0] === 'string' ? step.args[0] : '' })));
@@ -592,7 +643,6 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
           r.problems.map((p) => ({
             ...p,
             pointer: p.pointer ? `${r.file}${p.pointer}` : r.file,
-            ...(p.cleanup_origin ? { cleanup_origin: { ...p.cleanup_origin, source_pointer: r.file + p.cleanup_origin.source_pointer, generated_pointer: r.file + p.cleanup_origin.generated_pointer } } : {}),
             message: p.message,
           })),
         ),
@@ -730,7 +780,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
             const slots = readSlots(planDataOf(rec));
             if (slots.ok) {
               const payload = JSON.parse(cached.stdout) as Record<string, unknown>;
-              const recomputed = [...adviceForRun(slots.slots, cfg.contract!, cfg.profile!, catalog, run, ready), ...lengthAdvice(callStrings(slots.slots, rec)), ...ownTextAdvice(slots.slots.expects, slots.slots.steps)];
+              const recomputed = [...adviceForRun(slots.slots, cfg.contract!, cfg.profile!, catalog, run, ready), ...adviceOnTexts(slots.slots, rec)];
               if (recomputed.length > 0) payload.advice = recomputed; else delete payload.advice;
               return { code: cached.code, stdout: JSON.stringify(payload) + '\n', stderr: cached.stderr };
             }

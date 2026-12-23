@@ -2,10 +2,10 @@
 // other reads what a script in the background has printed so far. Which methods these are, the hosts they reach and the sheet the workbook carries
 // the scripts in are what the runner's rule declares; nothing here names a method.
 import { bindArguments, hasBalancedCommandText } from './binding.ts';
-import { importsScript, type PlanScript } from './generated/skills/command-tools/plan-lowering/host-script.ts';
+import { namesScript, type PlanScript } from './generated/skills/command-tools/plan-lowering/host-script.ts';
 import { runtimeMethod, sourceDocument, type RuntimeContract } from './runtime-contract.ts';
 import type { RuntimeProfile } from './profile.ts';
-import type { PlanSlots, PlanStep } from './slots.ts';
+import type { KeywordValue, PlanSlots, PlanStep } from './slots.ts';
 import { isRecord } from './text.ts';
 
 export type { PlanScript };
@@ -38,20 +38,21 @@ export function scriptMethods(contract: RuntimeContract): ScriptMethods | null {
   return { methods, hosts: effect.hosts, sheet: effect.sheet, header: effect.headers, max_program: Number(effect.max_program), max_seconds: Number(effect.max_seconds), ...(Number.isSafeInteger(effect.max_output) ? { max_output: Number(effect.max_output) } : {}) };
 }
 
-export interface ScriptCall { host: string; script: string; args: string; runs: boolean; background: boolean; seconds: number | null; wait: number | null; pointer: (name: string) => string }
+export interface ScriptCall { host: string; script: string; args: string; runs: boolean; background: boolean; option: (name: string) => KeywordValue | undefined; pointer: (name: string) => string }
 /** What a step asks of a script, or null for any other step. */
 export function scriptCall(contract: RuntimeContract, step: PlanStep, at: string, declared: ScriptMethods | null = scriptMethods(contract)): ScriptCall | null {
   const method = declared?.methods.find((item) => item.object === step.object && item.method === step.method), entry = method && runtimeMethod(contract, step.object, step.method);
   if (!method || !entry) return null;
   const bound = bindArguments(entry, step, at).values, value = (name: string) => bound.find((item) => item.name === name);
-  const number = (name: string): number | null => { const text = String(value(name)?.value ?? ''); return /^\d{1,9}$/.test(text) ? Number(text) : null; };
   const [host, script, ...rest] = entry.parameters.map((parameter) => parameter.name), args = rest.find((name) => entry.authority!.parameters[name]?.role === 'script_argument');
   return {
     host: String(value(host!)?.value ?? ''), script: String(value(script!)?.value ?? ''), args: args === undefined ? '' : String(value(args)?.value ?? ''), runs: method.runs,
-    background: number('background') === 1, seconds: number('timeout'), wait: number('wait'), pointer: (name) => value(name === 'host' ? host! : name === 'script' ? script! : name === 'args' ? args ?? '' : name)?.pointer ?? at,
+    background: String(value('background')?.value) === '1', option: (name) => value(name)?.value, pointer: (name) => value(name === 'host' ? host! : name === 'script' ? script! : name === 'args' ? args ?? '' : name)?.pointer ?? at,
   };
 }
 
+/** Whether an option a call gives, by its name or by its place, is a whole number of seconds in these bounds. */
+const seconds = (given: KeywordValue, from: number, to: number): boolean => /^\d{1,9}$/.test(String(given)) && Number(given) >= from && Number(given) <= to;
 /** What is wrong with the scripts of a plan and the calls of them, found before any host is touched. The runner checks the same once more on its side. */
 export function scriptGaps(contract: RuntimeContract, profile: RuntimeProfile, slots: PlanSlots): ScriptGap[] {
   const gaps: ScriptGap[] = [], note = (pointer: string, message: string) => gaps.push({ document: 'contract', pointer, message, verdict: 'fail' });
@@ -75,20 +76,20 @@ export function scriptGaps(contract: RuntimeContract, profile: RuntimeProfile, s
     if (!reach.has(call.host)) note(call.pointer('host'), `没有测试主机“${call.host}”；可以运行脚本的有：${[...reach].join('、')}`);
     if (!names.has(call.script)) note(call.pointer('script'), `scripts 里没有“${call.script}”；现有：${have}`);
     used.add(call.script);
-    const key = JSON.stringify([call.host, call.script]);
+    const key = JSON.stringify([call.host, call.script]), wait = call.option('wait'), timeout = call.option('timeout'), background = call.option('background');
     if (!call.runs) {
       if (!started.has(key)) note(at, `前面没有在 ${call.host} 上后台运行 ${call.script}；先用 background 为 1 的一步启动它`);
-      if (Object.hasOwn(step.keywords, 'wait') && (call.wait === null || call.wait > declared.max_seconds)) note(call.pointer('wait'), `wait 是 0 到 ${declared.max_seconds} 的整数秒`);
+      if (wait !== undefined && !seconds(wait, 0, declared.max_seconds)) note(call.pointer('wait'), `wait 是 0 到 ${declared.max_seconds} 的整数秒`);
       continue;
     }
     if (!hasBalancedCommandText(call.args)) note(call.pointer('args'), '参数里的引号没有成对');
-    if (Object.hasOwn(step.keywords, 'timeout') && (call.seconds === null || call.seconds < 1 || call.seconds > declared.max_seconds)) note(call.pointer('timeout'), `timeout 是 1 到 ${declared.max_seconds} 的整数秒`);
-    if (Object.hasOwn(step.keywords, 'background') && !['0', '1'].includes(String(step.keywords.background))) note(call.pointer('background'), 'background 只写 0 或 1');
+    if (timeout !== undefined && !seconds(timeout, 1, declared.max_seconds)) note(call.pointer('timeout'), `timeout 是 1 到 ${declared.max_seconds} 的整数秒`);
+    if (background !== undefined && !['0', '1'].includes(String(background))) note(call.pointer('background'), 'background 只写 0 或 1');
     if (call.background && started.has(key)) note(at, `前面已经在 ${call.host} 上后台运行过 ${call.script}，读取内容时分不清是哪一次；给第二个脚本另起一个名字`);
     if (call.background) started.add(key);
   }
   for (const [i, script] of scripts.entries()) {
-    if (!used.has(script.name) && !scripts.some((other) => other !== script && importsScript(other.program, script.name))) note(`/scripts/${i}`, `没有步骤运行 ${script.name}，也没有别的脚本 import 它；删掉它，或补上运行它的步骤`);
+    if (!used.has(script.name) && !scripts.some((other) => other !== script && namesScript(other.program, script.name))) note(`/scripts/${i}`, `没有步骤运行 ${script.name}，别的脚本里也没有它的名字；删掉它，或补上运行它的步骤`);
   }
   return gaps;
 }

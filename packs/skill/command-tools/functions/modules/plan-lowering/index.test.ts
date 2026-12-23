@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { HOST_WIDTH_LINE, hostFileTexts } from './host-file.ts';
-import { BASE_IR_SCHEMA, assertNoLoweredLiterals, deriveInverseCommand, lowerPlanIr as lowerWhole, specializePlanIrSchema, type PlanLoweringContext } from './index.ts';
+import { BASE_IR_SCHEMA, assertNoLoweredLiterals, deriveInverseCommand, lowerPlanIr as lowerWhole, specializePlanIrSchema, writtenPlaces, type PlanLoweringContext, type WrittenPlace } from './index.ts';
 
 /** A lowered plan without the steps that widen a terminal, and its positions without them: what every test but the one of those steps looks at. */
 function lowerPlanIr(ir: unknown, context: PlanLoweringContext): ReturnType<typeof lowerWhole> {
@@ -155,7 +155,7 @@ test('lowerPlanIr resolves symbolic subnets, verbatim locators, auto reverse/pai
   // Guarded manual mode succeeds only when rule cannot derive inverse, emitting review_flags status='unconfirmed'.
   const manual = lowerPlanIr({ schema: 'plan-ir@1', item: 'i', handling: 'handled', text: 't', cleanup_mode: 'manual', steps: [{ id: 'custom1', object: 'seat0', method: 'command', args: ['widget custom-thing'], keywords: {} }], expects: [{ after: 1, locator: { atom_id: 'a4' } }], manual_cleanup_blocks: [{ step_or_block_id: 'custom1', call: { object: 'seat0', method: 'command', args: ['clear custom-thing'], keywords: {} }, reason: '无规则覆盖', rationale: '手工清除' }] }, ctx());
   assert.equal(manual.ok, true);
-  if (manual.ok) assert.deepEqual(manual.review_flags, [{ block_id: 'cleanup_custom1', code: 'manual_inverse_unverified', status: 'unconfirmed', reason: '无规则覆盖' }]);
+  if (manual.ok) assert.deepEqual(manual.review_flags, [{ block_id: 'cleanup_custom1', pointer: '/manual_cleanup_blocks/0', code: 'manual_inverse_unverified', status: 'unconfirmed', reason: '无规则覆盖' }]);
   const cSvc = ctx();
   cSvc.bed!.services.unshift({ host: 'client0', ip: '192.0.2.80', proto: 'tcp', port: 9000 });
   const srvPick = lowerPlanIr({ schema: 'plan-ir@1', item: 'i', handling: 'handled', text: 't', address_bindings: { s: { role: 'backend_server', family: 'ipv4' } }, steps: [{ object: 'host0', method: 'shell', args: ['echo ${addr:s}'], keywords: {} }], expects: [{ after: 1, locator: { atom_id: 'a4' } }] }, cSvc);
@@ -534,8 +534,8 @@ test('cleanup_mode manual prefixes cleanup_ without double prefixing and avoids 
     [['cleanup_b_custom_a', 'clear custom-a'], ['cleanup_b_custom_b', 'clear custom-b']],
   );
   assert.deepEqual(out.review_flags, [
-    { block_id: 'cleanup_b_custom_a', code: 'manual_inverse_unverified', status: 'unconfirmed', reason: '无规则覆盖A' },
-    { block_id: 'cleanup_b_custom_b', code: 'manual_inverse_unverified', status: 'unconfirmed', reason: '无规则覆盖B' },
+    { block_id: 'cleanup_b_custom_a', pointer: '/manual_cleanup_blocks/0', code: 'manual_inverse_unverified', status: 'unconfirmed', reason: '无规则覆盖A' },
+    { block_id: 'cleanup_b_custom_b', pointer: '/manual_cleanup_blocks/1', code: 'manual_inverse_unverified', status: 'unconfirmed', reason: '无规则覆盖B' },
   ]);
 });
 
@@ -577,7 +577,7 @@ test('cleanup_mode manual preserves auto-derived inverse cleanups for uncovered 
     ],
   );
   assert.deepEqual(out.review_flags, [
-    { block_id: 'cleanup_b_custom', code: 'manual_inverse_unverified', status: 'unconfirmed', reason: '无规则覆盖' },
+    { block_id: 'cleanup_b_custom', pointer: '/manual_cleanup_blocks/0', code: 'manual_inverse_unverified', status: 'unconfirmed', reason: '无规则覆盖' },
   ]);
 });
 
@@ -1289,6 +1289,16 @@ test('the arguments of a script are written so that a cell of the workbook can h
   assert.deepEqual(run(['client0', 'ask.py', 'x'], { args: 'y' }), [['client0', 'ask.py', 'x'], { args: 'y' }], 'two texts for one parameter are left for the check of the call');
 });
 
+test('the host and the script are the first two arguments by place, whatever way the writer gave them', () => {
+  const run = (args: unknown[], keywords: Record<string, string | number> = {}, method = 'launch') => { const c = scripted(); c.profile!.allowed.push({ object: 'bench', method: 'printed', parameters: { host: 'script_host', script: 'script_name', wait: 'runner_option' } }); const [step] = lowered({ steps: [{ object: 'bench', method, args, keywords }] }, c).steps; return [step.args, step.keywords]; };
+  assert.deepEqual(run(['client0'], { script: 'ask.py', args: '18612', timeout: 5 }), [['client0', 'ask.py', '18612'], { timeout: 5 }]);
+  assert.deepEqual(run([], { args: '3 x', script: 'ask.py', host: 'client0' }), [['client0', 'ask.py', '3 x'], {}]);
+  assert.deepEqual(run([], { host: 'client0', script: 'ask.py', args: 'a=1 b' }), [['client0', 'ask.py'], { args: 'a=1 b' }]);
+  assert.deepEqual(run([], { host: 'client0', script: 'ask.py', wait: 5 }, 'printed'), [['client0', 'ask.py'], { wait: 5 }]);
+  assert.deepEqual(run(['client0', 'ask.py', '3 x', '40']), [['client0', 'ask.py', '3 x', '40'], {}]);
+  for (const [args, keywords] of [[['ask.py'], { host: 'client0' }], [[], { script: 'ask.py' }], [['client0', 'ask.py'], { script: 'ask.py' }]] as const) assert.deepEqual(run([...args], { ...keywords }), [args, keywords], 'a call that lacks an argument or gives one twice is left for the check of the call');
+});
+
 test('a recorded address names its parameter in the plan as it is sent, behind the steps the program puts in', () => {
   const address_bindings = { vip: { role: 'custom', family: 'ipv4', literal: '203.0.113.7', author_case_literal: '198.51.100.5' } };
   const shell = { object: 'host0', method: 'shell', args: ['probe ${addr:vip}'], keywords: {} }, file = { object: 'host0', method: 'shell', args: [], keywords: {}, file: { path: '/tmp/a.py', content: 'x = 1\n'.repeat(700) } };
@@ -1300,4 +1310,31 @@ test('a recorded address names its parameter in the plan as it is sent, behind t
   for (const [slot, text] of flat) assert.ok(typeof text === 'string' && text.includes('203.0.113.7'), `${slot} ${String(text)}`);
   const blocks = rows(lowered({ address_bindings, steps: undefined, expects: undefined, blocks: [{ kind: 'SLEEP', id: 'w' }, ...steps.map((call, i) => ({ kind: 'STEP', id: `b${i}`, call }))] }));
   assert.equal(blocks.length, 3); for (const [slot, text] of blocks) assert.ok(slot.startsWith('/blocks/') && typeof text === 'string' && text.includes('203.0.113.7'), `${slot} ${String(text)}`);
+});
+
+test('every step of the plan as it is sent is read back as a place in the file of its writer, and one the program put in says so', () => {
+  const c = scripted(); c.policy!.inverse_rules.push({ source_prefix: '/commands/widget/pool', inverse_prefix: '/commands/no/widget/pool', leading_parameters: 1 }); c.runnerCleanup = null;
+  const locator = { atom_id: 'a4' }, device = (line: string) => ({ object: 'seat0', method: 'command', args: [line], keywords: {}, author_step_refs: ['a1'] }), host = (line: string) => ({ object: 'host0', method: 'shell', args: [line], keywords: {} });
+  const calls = [{ ...device('widget health p1 5'), precondition_locator: locator }, { ...host(''), args: [], file: { path: '/tmp/a.py', content: 'x = 1\n'.repeat(700) } }, { object: 'bench', method: 'launch', args: ['client0'], keywords: { script: 'ask.py', args: '18612', timeout: 5 } }, device('widget custom-thing'), host('probe ${addr:vip}')];
+  const shared = { cleanup_mode: 'manual', address_bindings: { vip: { role: 'custom', family: 'ipv4', literal: '203.0.113.7', author_case_literal: '198.51.100.5' } }, slot_bindings: [{ slot: 'e1', assertions: ['1'] }], manual_cleanup_blocks: [{ step_or_block_id: 'step_4', call: { ...device('clear custom-thing'), author_step_refs: undefined }, author_step_refs: ['a1'], reason: 'r', rationale: 'r' }] };
+  const whole = (ir: Record<string, unknown>) => { const result = lowerWhole({ schema: 'plan-ir@1', item: 'i', handling: 'handled', text: 't', scripts: [{ name: 'ask.py', purpose: '用途', program: 'print(1)' }], ...shared, ...ir }, c); assert.ok(result.ok, JSON.stringify(result)); return { payload: result.payload, data: result.payload.slots!.plan[0]!.data as any, place: writtenPlaces(result.payload)! }; }, shown = ({ pointer, added }: WrittenPlace) => (added === undefined ? [pointer] : [pointer, added]);
+
+  const flat = whole({ steps: calls, expects: [{ after: 5, locator }, { after: 1, text: '成功', locator }] });
+  const parts = flat.data.steps.filter((step: any) => step.args[0].startsWith('printf %s')).length - 1; assert.ok(parts > 0);
+  assert.deepEqual(flat.data.steps.map((_: unknown, i: number) => shown(flat.place(`/steps/${i}/args/0`))), [
+    ['/steps/0/args/0'], ['/steps/1', 'in front of this one to widen the terminal of its host'], ...Array.from({ length: parts }, () => ['/steps/1/file', 'to carry a part of this file']), ['/steps/1/file'], ['/steps/2/args/0'], ['/steps/3/args/0'], ['/steps/4/args/0'],
+    ['/manual_cleanup_blocks/0/call/args/0'], ['/steps/0/args/0', 'to undo this command (no widget health p1)']]);
+  const last = flat.data.steps.length - 1, bench = flat.data.steps.findIndex((step: any) => step.object === 'bench');
+  for (const [sent, written] of [[`/steps/${bench}/args/1`, '/steps/2/keywords/script'], [`/steps/${bench}/args/2`, '/steps/2/keywords/args'], [`/steps/${bench}/keywords/timeout`, '/steps/2/keywords/timeout'], ['/steps/0/precondition_source/text', '/steps/0/precondition_locator'], [`/steps/${last - 1}/author_step_refs/0`, '/manual_cleanup_blocks/0/author_step_refs/0'], [`/steps/${last}/method`, '/steps/0/method'], [`/steps/${last}/keywords/context`, '/steps/0'],
+    ['/expects/0/quote/reference', '/expects/0/locator'], ['/expects/0/text', '/expects/0/locator'], ['/expects/1/text', '/expects/1/text'], ['/expects/1/after', '/expects/1/after'], ['/quotes/0/text', '/steps/0/precondition_locator'], ['/replacements/0', '/address_bindings/vip/author_case_literal'], ['/recomposition/rebindings/0', '/address_bindings/vip/author_case_literal'], ['/recomposition/slots/0/assertions/0', '/slot_bindings/0/assertions/0'], ['/recomposition', '/slot_bindings'],
+    ['/steps', '/steps'], ['/scripts/0/program', '/scripts/0/program'], ['/item', '/item'], ['', ''], ['/entries/3/quote', '/entries/3/quote']] as const) assert.equal(flat.place(sent).pointer, written, sent);
+
+  const rows = [...calls.map((call, i) => { const { author_step_refs, precondition_locator: _, ...made } = call as Record<string, unknown>; return { id: `b${i}`, kind: i === 0 || i === 3 ? 'CONFIG' : 'STEP', call: made, ...(author_step_refs ? { author_step_refs } : {}) }; }), { id: 'same', kind: 'CAPTURE_COMPARE', locator }, { id: 'see', kind: 'OBSERVE_ASSERT', call: host('ss -tln'), assertions: [{ id: 'x1', locator }, { id: 'x2', literal: '设置', locator }] }];
+  const blocks = whole({ blocks: rows, criteria: [{ id: 'k1', locator }], block_context: { preconditions: [], causal_links: [{ from: 'b0', to: 'see', locator }], responders: [{ output: 'see', quote: { reference: 'x' } }] }, manual_cleanup_blocks: [{ ...shared.manual_cleanup_blocks[0]!, step_or_block_id: 'b3' }] }), named = blocks.data.blocks as Array<{ id: string }>;
+  const at = (id: string, tail = '') => shown(blocks.place(`/blocks/${named.findIndex((block) => block.id === id)}${tail}`));
+  assert.deepEqual([at('b1_width', '/call/args/0'), at('b1_part1', '/call/args/0'), at('b1', '/call/args/0'), at('b2', '/call/args/1'), at('same', '/quote/text'), at('see', '/assertions/0/quote/text'), at('see', '/assertions/0/text'), at('see', '/assertions/1/text'), at('cleanup_b0', '/call/args/0'), at('cleanup_b3', '/call/args/0')], [
+    ['/blocks/1', 'in front of this one to widen the terminal of its host'], ['/blocks/1/call/file', 'to carry a part of this file'], ['/blocks/1/call/file'], ['/blocks/2/call/keywords/script'], ['/blocks/5/locator'], ['/blocks/6/assertions/0/locator'], ['/blocks/6/assertions/0/locator'], ['/blocks/6/assertions/1/literal'], ['/blocks/0/call/args/0', 'to undo this command (no widget health p1)'], ['/manual_cleanup_blocks/0/call/args/0']]);
+  for (const [sent, written] of [['/criteria/0/quote', '/criteria/0/locator'], ['/criteria/0/literal', '/criteria/0/literal'], ['/block_context/causal_links/0/quote/text', '/block_context/causal_links/0/locator'], ['/block_context/responders/0/quote/text', '/block_context/responders/0/quote/text']] as const) assert.equal(blocks.place(sent).pointer, written);
+  assert.deepEqual(['/criteria/0/quote/text', '/replacements/0', '/steps/2/args/0', '/criteria/0/id', '/expects/1/text'].map((sent) => flat.place(sent).made), ['quote', 'replacements', 'args', undefined, undefined], 'the field that is sent in the place of the written one');
+  assert.equal(writtenPlaces({}), undefined);
 });

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {attachCleanupOrigins,checkPlanObject} from './check-plan.ts';
+import {checkPlanObject,writerTerms} from './check-plan.ts';
 import {lowerPlanIrRecord} from '../functions/plan-ir.ts';
 import {caseGroup,frozenRun} from '../testing/frozen-run.ts';
 import {lockedTreeOf,type FlatCatalog} from '../testing/locked-tree.ts';
@@ -86,7 +86,7 @@ test('a responder output that is a saved name is refused here with the observati
  assert.ok(own.message.includes('"show_raw"')&&own.message.includes('应填块 id b_show')&&own.message.includes('b_probe'),own.message);
 });
 
-test('automatic cleanup failures identify their source IR blocks while keeping the original code and generated location', () => {
+test('a failure of an undo step that the program added names the block of the file it undoes, with its code and verdict as they were', () => {
   const f = fixture(), cg = caseGroup({ contract: f.contractDoc, profile: f.profileDoc, manifest: f.inventory });
   const item = { id: 'synthetic-case', fields: f.fields };
   const policy = { ...f.catalog.policy, inverse_alternatives: [], inverse_rules: [{ source_prefix: '/commands/demo', inverse_prefix: '/commands/no/demo', leading_parameters: 1 }] };
@@ -127,18 +127,14 @@ test('automatic cleanup failures identify their source IR blocks while keeping t
     const lowered = lowerPlanIrRecord(ir, { run, item, catalog: lockedTreeOf(prior), objects: cg.objects });
     assert.ok(lowered.ok);
     const result = check(lowered.value, run, catalog, cg.objects);
-    attachCleanupOrigins(ir, lowered.value.slots!.plan[0].data, result.problems);
     assert.equal(result.ok, false);
     assert.equal(result.counts?.blocks, 20);
     assert.equal(result.counts?.cleanup_steps, 4);
-    assert.deepEqual(result.problems.map(({ pointer, code, verdict, cleanup_origin }) => ({ pointer, code, verdict, cleanup_origin })),
-      [[16,14],[18,5]].map(([generated, source]) => {
-        const pointer = `/blocks/${generated}/call/args/0`;
-        return { pointer, code: complete ? 'case-compile.method_forbidden' : 'missing_input', verdict: complete ? 'fail' : 'inconc',
-          cleanup_origin: { source_block_id: writes.get(source), source_pointer: `/blocks/${source}/call/args/0`, generated_pointer: pointer } };
-      }));
-    const direct = check(lowered.value, run, catalog, cg.objects);
-    assert.deepEqual(result.problems.map(({ cleanup_origin, ...problem }) => problem), direct.problems);
+    assert.deepEqual(result.problems.map(p => p.pointer), ['/blocks/16/call/args/0', '/blocks/18/call/args/0']);
+    const told = writerTerms(lowered.value, null)!.problems(result.problems);
+    assert.deepEqual(told.map(({ pointer, code, verdict }) => ({ pointer, code, verdict })), [14, 5].map(source =>
+      ({ pointer: `/blocks/${source}/call/args/0`, code: complete ? 'case-compile.method_forbidden' : 'missing_input', verdict: complete ? 'fail' : 'inconc' })));
+    assert.deepEqual(told.map(p => p.message), result.problems.map(p => `In a step the program added to undo this command (no demo set 20): ${p.message}`));
   }
 });
 

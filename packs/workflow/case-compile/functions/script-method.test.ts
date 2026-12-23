@@ -47,6 +47,21 @@ test('a plan whose scripts and calls agree has no gap; each thing that is wrong 
   assert.deepEqual(none.map((gap) => [gap.pointer, gap.verdict]), [['/scripts', 'fail']], 'a runner without such methods takes no script');
 });
 
+test('a limit is checked by the value a parameter is given, by its name or by its place', () => {
+  const placed = (...args: string[]) => ({ object: 'bench', method: 'launch', args, keywords: {} }), reads = (...args: string[]) => ({ ...placed(...args), method: 'printed' });
+  assert.deepEqual(gapsOf([placed('server0', 'answer.py', '18612', '60', '1'), run('count.py', "3 'a, b'"), reads('server0', 'answer.py', '2')], [COUNT, SERVER, HELPER]), []);
+  assert.deepEqual(gapsOf([placed('server0', 'answer.py', '18612', '9999', '1'), placed('client0', 'count.py', '3 x', '0', '2'), placed('client0', 'count.py', '3 x', 'soon'), reads('server0', 'answer.py', '91')], [COUNT, SERVER, HELPER]), [
+    '/steps/0/args/3 timeout 是 1 到 90 的整数秒', '/steps/1/args/3 timeout 是 1 到 90 的整数秒', '/steps/1/args/4 background 只写 0 或 1', '/steps/2/args/3 timeout 是 1 到 90 的整数秒', '/steps/3/args/2 wait 是 0 到 90 的整数秒']);
+});
+
+test('a script that another script starts or loads by its name is used, and one that nothing names is not', () => {
+  const worker = { name: 'worker.py', purpose: '第二个客户端进程', program: "print('W')\n" };
+  for (const program of ["import subprocess, sys\nsubprocess.run([sys.executable, 'worker.py'])\n", "import importlib\nimportlib.import_module('worker')\n", 'x = 1; import worker\n'])
+    assert.deepEqual(gapsOf([run('count.py')], [{ ...COUNT, program }, worker]), [], program);
+  const [unused, ...more] = gapsOf([run('count.py')], [COUNT, worker]);
+  assert.match(unused!, /^\/scripts\/1 没有步骤运行 worker\.py，别的脚本里也没有它的名字/); assert.deepEqual(more, []);
+});
+
 test('one host runs a script of one name in the background once in a case: nothing tells the outputs of two apart', () => {
   const start = (host: string) => run('answer.py', '18612', { background: 1 }, host);
   assert.deepEqual(gapsOf([start('server0'), start('client0')], [SERVER, HELPER]), []);

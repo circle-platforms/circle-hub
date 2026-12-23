@@ -12,12 +12,12 @@ export const planScripts = (data: unknown): PlanScript[] => (isRecord(data) && A
 
 const valuesOf = (call: Call): unknown[] => [...(Array.isArray(call.args) ? call.args : []), ...(isRecord(call.keywords) ? Object.values(call.keywords) : [])];
 const literal = (text: string): string => text.replaceAll(/[^A-Za-z0-9_]/g, '\\$&');
-/** Whether the program of one script imports another one of the case. */
-export const importsScript = (program: string, name: string): boolean => new RegExp(`(?:^|\\n)[ \\t]*(?:import|from)[ \\t][^\\n#]*\\b${literal(name.replace(/\.py$/, ''))}\\b`).test(program);
+/** Whether the file name or the module name of a script stands in the program of another one of the case: that one may import it, load it or start it. */
+export const namesScript = (program: string, name: string): boolean => new RegExp(`(?<![\\w-])${literal(name.replace(/\.py$/, ''))}(?![\\w-])`).test(program);
 
 /**
- * What a reader is shown beside each call: the purpose and the text of the script it names and of the scripts that one imports, each once, with
- * the first call that needs it. Empty for a call that names none, or only ones already shown.
+ * What a reader is shown beside each call: the purpose and the text of the script it names and of the scripts that one names in turn, each once,
+ * with the first call that needs it. Empty for a call that names none, or only ones already shown.
  */
 export function scriptTexts(calls: readonly Call[], scripts: readonly PlanScript[]): string[] {
   const shown = new Set<PlanScript>();
@@ -26,7 +26,7 @@ export function scriptTexts(calls: readonly Call[], scripts: readonly PlanScript
     for (let script = open.shift(); script; script = open.shift()) {
       if (needed.includes(script)) continue;
       needed.push(script);
-      open.push(...scripts.filter((other) => other !== script && importsScript(script!.program, other.name)));
+      open.push(...scripts.filter((other) => other !== script && namesScript(script!.program, other.name)));
     }
     const fresh = needed.filter((script) => !shown.has(script));
     for (const script of fresh) shown.add(script);
@@ -83,8 +83,9 @@ export function scriptCall(call: Call, scripts: readonly PlanScript[]): string |
   const args = Array.isArray(call.args) ? call.args : [], named = isRecord(call.keywords) ? call.keywords : {};
   const script = scripts.find((item) => valuesOf(call).includes(item.name));
   if (!script) return null;
-  const given = args.includes(script.name) ? args.slice(args.indexOf(script.name) + 1) : [];
-  return plain([script.name, ...given, named.args ?? ''].map(String).join(' '));
+  // Only the value behind the name is the script's: the ones that follow it are limits of the call.
+  const given = args.includes(script.name) ? args[args.indexOf(script.name) + 1] : undefined;
+  return plain([script.name, given ?? '', named.args ?? ''].map(String).join(' '));
 }
 
 const TYPED = /^python3 \S+ (?:run|start|show) \d+-[0-9a-f]{8} \d+ (.+)$/, OWN = /^(?:shopt -s checkwinsize; stty cols \d+|python3 \S+ stop [0-9a-f]{8})$/;

@@ -45,7 +45,12 @@ export interface PlanLoweringContext {
   requiredInverses?: (operations: readonly CleanupSource[]) => ReadonlyMap<string, string | null | undefined>;
 }
 export interface PlanLoweringProblem { code: string; pointer: string; message: string }
-export interface PlanReviewFlag { block_id: string; code: string; status: 'unconfirmed'; reason: string }
+export interface PlanReviewFlag { block_id: string; pointer: string; code: string; status: 'unconfirmed'; reason: string }
+/**
+ * A place in the file a plan was written in. `added` says what the program put the step there in for; a step its writer wrote has none. `made` is the
+ * name of the field the program makes from the one that stands there, where a lowered plan has it under another name.
+ */
+export interface WrittenPlace { pointer: string; added?: string; made?: string }
 export interface LoweredPlanPayload { item: string; handling: string; reason?: string; slots?: { plan: Array<{ text: string; quotes: Array<{ reference: string; text: string }>; data: Record<string, unknown> }> } }
 
 const FORBIDDEN_ROOT_KEYS = ['bucket', 'recomposition', 'scope_root', 'slots', 'replacements', 'fidelity'] as const;
@@ -647,22 +652,22 @@ function changedLiteral(spec: AddressBindingSpec, ip: string): { from: string; s
  * An explicit author literal with no such use stays a rebinding and is not a replacement.
  * The slot of that row is the author literal: there is no parameter position, and no check reads the slot text.
  */
-function appliedBindings(bindings: Record<string, AddressBindingSpec> | undefined, resolved: ReadonlyMap<string, { ip: string }>, uses: readonly AddressUse[]): { replacements: Array<{ case: string; bed: string }>; rebindings: Array<{ slot: string; from: string; to: string; source_of_value: string }> } {
-  const rebindings: Array<{ slot: string; from: string; to: string; source_of_value: string }> = [], pairs: Array<{ case: string; bed: string }> = [], seen = new Set<string>(), used = new Set<string>();
+function appliedBindings(bindings: Record<string, AddressBindingSpec> | undefined, resolved: ReadonlyMap<string, { ip: string }>, uses: readonly AddressUse[]): { replacements: Array<{ case: string; bed: string }>; rebindings: Array<{ slot: string; from: string; to: string; source_of_value: string }>; keys: Record<'replacements' | 'rebindings', string[]> } {
+  const rebindings: Array<{ slot: string; from: string; to: string; source_of_value: string; key: string }> = [], pairs: Array<{ case: string; bed: string; key: string }> = [], seen = new Set<string>(), used = new Set<string>();
   for (const use of uses) {
     const spec = bindings?.[use.key], change = spec ? changedLiteral(spec, use.ip) : null;
     if (!spec || !change) continue;
     used.add(use.key);
-    rebindings.push({ slot: `${use.pointer}#${use.nth}`, from: change.from, to: use.ip, source_of_value: spec.role });
+    rebindings.push({ slot: `${use.pointer}#${use.nth}`, from: change.from, to: use.ip, source_of_value: spec.role, key: use.key });
     const pair = `${change.source}\0${change.target}`;
-    if (!seen.has(pair)) { seen.add(pair); pairs.push({ case: change.from, bed: use.ip }); }
+    if (!seen.has(pair)) { seen.add(pair); pairs.push({ case: change.from, bed: use.ip, key: use.key }); }
   }
   const pending = Object.entries(bindings ?? {}).flatMap(([key, spec]) => {
     if (used.has(key)) return [];
     const ip = resolved.get(key)?.ip, change = ip ? changedLiteral(spec, ip) : null;
-    return change ? [{ spec, from: change.from, to: ip! }] : [];
+    return change ? [{ key, spec, from: change.from, to: ip! }] : [];
   }).sort((a, b) => (a.spec.role < b.spec.role ? -1 : a.spec.role > b.spec.role ? 1 : a.to < b.to ? -1 : a.to > b.to ? 1 : a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
-  for (const row of pending) rebindings.push({ slot: row.from, from: row.from, to: row.to, source_of_value: row.spec.role });
+  for (const row of pending) rebindings.push({ slot: row.from, from: row.from, to: row.to, source_of_value: row.spec.role, key: row.key });
   const sourceCount = new Map<string, number>(), targetCount = new Map<string, number>();
   for (const row of pairs) {
     const source = addressKeyOf(row.case)!.key, target = addressKeyOf(row.bed)!.key;
@@ -670,7 +675,8 @@ function appliedBindings(bindings: Record<string, AddressBindingSpec> | undefine
     targetCount.set(target, (targetCount.get(target) ?? 0) + 1);
   }
   const replacements = pairs.filter((row) => sourceCount.get(addressKeyOf(row.case)!.key) === 1 && targetCount.get(addressKeyOf(row.bed)!.key) === 1);
-  return { replacements, rebindings };
+  const kept = <T extends { key: string }>(rows: T[]) => rows.map(({ key: _key, ...row }) => row), keys = (rows: Array<{ key: string }>) => rows.map((row) => row.key);
+  return { replacements: kept(replacements), rebindings: kept(rebindings), keys: { replacements: keys(replacements), rebindings: keys(rebindings) } };
 }
 
 const HASH = /[0-9a-f]{8,64}/g, BY_SHAPE = new WeakMap<ReadonlyMap<string, string>, Map<string, string[]>>();
@@ -724,6 +730,53 @@ function resolveQuoteLocator(locator: QuoteLocator | undefined, ctx: PlanLowerin
   return { reference, text: source };
 }
 
+/** Where a step or a block of a lowered plan comes from in the file, and what the program put it in for where its writer did not write it. */
+interface Origin { at: string; added?: string }
+/**
+ * What the lowering of a plan keeps for the way back: where each step or block it sends comes from, where the fields of a call stand that it sends
+ * at another place of the call, the binding of each recorded address and the locator of each quote.
+ */
+interface WayBack { list: 'steps' | 'blocks'; origins: readonly Origin[]; written: ReadonlyMap<string, string>; bindings: Record<'replacements' | 'rebindings', string[]>; quotedAt: readonly string[] }
+const WIDENS = 'in front of this one to widen the terminal of its host', CARRIES = 'to carry a part of this file';
+const CALL_FIELDS: ReadonlySet<string> = new Set(['object', 'method', 'args', 'keywords']), QUOTING: ReadonlySet<string> = new Set(['steps', 'blocks', 'expects', 'criteria', 'block_context']);
+/** The fields a lowered plan has in the place of others, each with those of the file it may be made from. The literal of a criterion is only ever the writer's. */
+const MADE_FROM: Readonly<Record<string, readonly string[]>> = { quote: ['locator'], precondition_source: ['precondition_locator'], text: ['literal', 'locator'], literal: ['locator'] };
+
+function placesIn(ir: ModelPlanIr, { list: sentList, origins, written, bindings, quotedAt }: WayBack): (pointer: string) => WrittenPlace {
+  const inFile = (path: string): boolean => path.split('/').slice(1).reduce<unknown>((node, key) => (typeof node === 'object' && node !== null ? (node as Record<string, unknown>)[key] : undefined), ir) !== undefined;
+  // A field made from another one of the same item is named by the one that stands in the file; one that stands nowhere keeps its name.
+  const asWritten = (at: string, fields: readonly string[]): WrittenPlace => {
+    let path = at;
+    for (const field of fields) {
+      const source = inFile(`${path}/${field}`) || field === 'literal' && path.startsWith('/criteria/') ? undefined : MADE_FROM[field]?.find((name) => inFile(`${path}/${name}`)) ?? (field === 'quote' ? 'locator' : undefined);
+      if (source !== undefined) return { pointer: `${path}/${source}`, made: field };
+      path += `/${field}`;
+    }
+    return { pointer: path };
+  };
+  return (pointer) => {
+    const [list = '', n = '', ...fields] = pointer.split('/').slice(1), origin = list === sentList && n !== '' ? origins[Number(n)] : undefined;
+    if (origin) {
+      // The undo a writer gave is a call of its own in the file; a step of the plan is that call itself.
+      const at = list === 'steps' && origin.at.startsWith('/manual_cleanup_blocks/') && CALL_FIELDS.has(fields[0] ?? '') ? `${origin.at}/call` : origin.at, path = [at, ...fields].join('/');
+      const from = [...written.keys()].find((key) => `${path}/`.startsWith(`${key}/`)), place: WrittenPlace = from === undefined ? asWritten(at, fields) : { pointer: written.get(from)! + path.slice(from.length), made: 'args' };
+      return origin.added === undefined ? place : { ...(origin.added !== WIDENS && inFile(place.pointer) ? place : { pointer: origin.at }), added: origin.added };
+    }
+    const binding = list === 'replacements' ? bindings.replacements[Number(n)] : list === 'recomposition' && n === 'rebindings' ? bindings.rebindings[Number(fields[0])] : undefined;
+    if (binding !== undefined) return { pointer: `/address_bindings/${binding}/author_case_literal`, made: list };
+    if (list === 'recomposition') return { pointer: ['/slot_bindings', ...(n === 'slots' ? fields : [])].join('/'), made: list };
+    if (list === 'quotes') return { pointer: quotedAt[Number(n)] ?? '', made: list };
+    return QUOTING.has(list) ? asWritten('', pointer.split('/').slice(1)) : { pointer };
+  };
+}
+
+const PLACES = new WeakMap<object, (pointer: string) => WrittenPlace>();
+/**
+ * Reads a position of a lowered plan (/blocks/49/call/args/0, /expects/2/quote) back as a position of the file it was made from. The checks see the
+ * plan as it is sent, with the steps the program puts in, and their answer goes to a writer who has only the file. Undefined for what no lowering made.
+ */
+export const writtenPlaces = (payload: object): ((pointer: string) => WrittenPlace) | undefined => PLACES.get(payload);
+
 /** Deterministically lower a validated ModelPlanIr into Hub slots.schema.json shape + review_flags. */
 export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: true; payload: LoweredPlanPayload; review_flags: PlanReviewFlag[] } | { ok: false; problems: PlanLoweringProblem[] } {
   const guardProblems = assertNoLoweredLiterals(rawIr, { bed: ctx.bed, leases: ctx.leases, now: ctx.now, policy: ctx.policy, runnerCleanup: ctx.runnerCleanup, catalogPaths: ctx.catalogPaths });
@@ -733,11 +786,15 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   const problems: PlanLoweringProblem[] = [], quotes: Array<{ reference: string; text: string }> = [], review_flags: PlanReviewFlag[] = [];
   const addrResult = resolveAddressBindings(ir.address_bindings, ctx);
   problems.push(...addrResult.problems);
-  const uses: AddressUse[] = [];
-  const addQuote = (q: { reference: string; text: string } | null) => { if (q && !quotes.some((e) => e.reference === q.reference && e.text === q.text)) quotes.push(q); };
+  const uses: AddressUse[] = [], quotedAt: string[] = [];
+  const quoteOf = (locator: unknown, pointer: string) => {
+    const q = resolveQuoteLocator(locator as QuoteLocator, ctx, pointer, problems);
+    if (q && !quotes.some((e) => e.reference === q.reference && e.text === q.text)) { quotes.push(q); quotedAt.push(pointer); }
+    return q;
+  };
   const declaredAddresses = new Set(Object.keys(ir.address_bindings ?? {}));
   const cleanupMode: CleanupMode = ir.cleanup_mode ?? 'auto', sub = <T>(v: T, p: string) => substituteAddressTokens(v, addrResult.resolved, declaredAddresses, p, problems, uses);
-  const takeLoc = (obj: Record<string, unknown>, key: string, ptr: string) => { if (!isRecord(obj[key])) return undefined; const q = resolveQuoteLocator(obj[key] as QuoteLocator, ctx, `${ptr}/${key}`, problems); addQuote(q); return q; };
+  const takeLoc = (obj: Record<string, unknown>, key: string, ptr: string) => (isRecord(obj[key]) ? quoteOf(obj[key], `${ptr}/${key}`) : undefined);
   const isCliCall = (o: string, m: string) => { const a = ctx.profile?.allowed.find((x) => x.object === o && x.method === m); return a ? Object.values(a.parameters).includes('device_cli') : ctx.profile === undefined && !/^(?:sleep|wait|host|shell)$/i.test(m); };
   // The frozen profile ties a session id to its own method. A different inverse method can have its own id for the same identity.
   const sessions = (object: string, method: string) => {
@@ -762,8 +819,12 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   };
   type Cleanup = { id: string; object: string; line: string; method: string; refs?: string[]; input_register?: string; session?: Session };
   const cleanupKeywords = (c: Cleanup) => c.session ? { context: c.session.id } : {};
+  // The way from the file to the plan as it is sent, and back. A field of a call that moves is in `sent` by the place it was written at, and in
+  // `written` by the place it is sent at.
+  const origins: Origin[] = [], written = new Map<string, string>(), sent = new Map<string, string>();
+  const moved = (from: string, to: string): void => { if (from !== to) { sent.set(from, to); written.set(to, from); } };
   const deriveCleanups = (entries: ReadonlyArray<Cleanup & { ptr: string }>) => {
-    const out: Cleanup[] = [];
+    const out: Array<Cleanup & { origin: Origin }> = [];
     const coveredIds = new Set<string>();
     if (cleanupMode === 'manual') {
       for (const [i, m] of (ir.manual_cleanup_blocks ?? []).entries()) {
@@ -783,8 +844,8 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
         const cleanId = m.step_or_block_id.startsWith('cleanup_') ? m.step_or_block_id : `cleanup_${m.step_or_block_id}`;
         coveredIds.add(m.step_or_block_id);
         coveredIds.add(stepId);
-        out.push({ id: cleanId, object: call.object, method: call.method, line: call.args[0] ?? '', refs: m.author_step_refs, session });
-        review_flags.push({ block_id: cleanId, code: 'manual_inverse_unverified', status: 'unconfirmed', reason: m.reason });
+        out.push({ id: cleanId, object: call.object, method: call.method, line: call.args[0] ?? '', refs: m.author_step_refs, session, origin: { at: `/manual_cleanup_blocks/${i}` } });
+        review_flags.push({ block_id: cleanId, pointer: `/manual_cleanup_blocks/${i}`, code: 'manual_inverse_unverified', status: 'unconfirmed', reason: m.reason });
       }
     }
     const cli = entries.filter(e => e.line && isCliCall(e.object, e.method));
@@ -807,7 +868,7 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       }
       if (cleanupMode === 'none') { problems.push({ code: 'cleanup_mode_invalid', pointer: e.ptr, message: `${e.id} (${e.line}) modifies configuration and requires cleanup; cannot use cleanup_mode: "none"` }); continue; }
       if (!command) { problems.push({ code: 'cleanup_inverse_unknown', pointer: e.ptr, message: `${e.id} (${e.line}) has no declared undo rule or executor cleanup; declare a product rule or use cleanup_mode: "manual"` }); continue; }
-      out.push({ id: `cleanup_${e.id}`, object: e.object, method: e.method, line: command, refs: e.refs, session: e.session,
+      out.push({ id: `cleanup_${e.id}`, object: e.object, method: e.method, line: command, refs: e.refs, session: e.session, origin: { at: e.ptr, added: `to undo this command (${command})` },
         ...(e.input_register && (command.includes('{}') || command.includes('{0}')) ? { input_register: e.input_register } : {}) });
     }
     return out;
@@ -820,24 +881,36 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       : Array.isArray(call.args) && call.args.length ? 'a call with file has args [] (the program writes the command)'
       : typeof file.content !== 'string' || !file.content ? 'file.content is the full text of the file' : hostFilePathProblem(file.path);
     if (problem) { problems.push({ code: 'host_file_invalid', pointer: `${pointer}/file`, message: problem }); return null; }
+    moved(`${pointer}/file`, `${pointer}/args/0`);
     return hostFileLines(String(file.path), String(file.content));
   };
   // Where a written step or block, and an argument of it, stands in the plan as it is sent: a recorded address is looked up there.
-  const renamed = new Map<string, string>(), sentIndex: number[] = [];
-  const sentPointer = (pointer: string): string => (renamed.get(pointer) ?? pointer).replace(/^\/(steps|blocks)\/(\d+)\//, (_, kind: string, n: string) => `/${kind}/${sentIndex[Number(n)] ?? n}/`);
-  // The arguments of a script are one text of shell words. The program sets it so that the workbook can hold it: with other quotes, or by the
-  // name of its parameter where the text begins like one ("a=b").
+  const sentIndex: number[] = [];
+  /** One written step becomes the one that widens a terminal, where it needs that, the parts of its file and itself. */
+  const sendsAs = (at: string, width: unknown, parts: number): void => {
+    if (width) origins.push({ at, added: WIDENS });
+    for (let n = 0; n < parts; n++) origins.push({ at, added: CARRIES });
+    sentIndex.push(origins.push({ at }) - 1);
+  };
+  const sentPointer = (pointer: string): string => (sent.get(pointer) ?? pointer).replace(/^\/(steps|blocks)\/(\d+)\//, (_, kind: string, n: string) => `/${kind}/${sentIndex[Number(n)] ?? n}/`);
+  // A call of a script may give its arguments by name or by place. The program writes the host and the script as the first two by place, where the
+  // executor, the audit and the history of a case read them. The arguments of the script are one text of shell words; the program sets it so that the
+  // workbook can hold it: with other quotes, or by the name of its parameter where the text begins like one ("a=b").
   const scriptArguments = (call: Record<string, unknown>, pointer: string): void => {
-    const name = Object.entries(ctx.profile?.allowed.find((a) => a.object === call.object && a.method === call.method)?.parameters ?? {}).find(([, role]) => role === 'script_argument')?.[0];
-    const args = Array.isArray(call.args) ? call.args : [], keywords = isRecord(call.keywords) ? call.keywords : {};
+    const roles = Object.entries(ctx.profile?.allowed.find((a) => a.object === call.object && a.method === call.method)?.parameters ?? {}), named = (role: string) => roles.find((entry) => entry[1] === role)?.[0];
+    const host = named('script_host'), script = named('script_name'), name = named('script_argument');
+    if (host === undefined || script === undefined || !Array.isArray(call.args)) return;
+    const args = [...call.args], keywords = isRecord(call.keywords) ? { ...call.keywords } : {};
+    for (const [place, key] of [host, script].entries()) if (args.length === place && typeof keywords[key] === 'string') { args.push(keywords[key]); delete keywords[key]; moved(`${pointer}/keywords/${key}`, `${pointer}/args/${place}`); }
+    call.args = args; call.keywords = keywords;
     if (name === undefined) return;
-    const [host, script, positional, ...more] = args, { [name]: named, ...others } = keywords, given = args.length > 2 ? positional : named;
-    if (typeof given !== 'string' || more.length || args.length < 2 || (args.length > 2 && named !== undefined)) return;
+    const [first, second, positional, ...more] = args, { [name]: byName, ...others } = keywords, given = args.length > 2 ? positional : byName;
+    if (typeof given !== 'string' || more.length || args.length < 2 || (args.length > 2 && byName !== undefined)) return;
     const text = cellArguments(given.trim());
-    call.args = text === '' || /^[^ ]*=/.test(text) ? [host, script] : [host, script, text];
+    call.args = text === '' || /^[^ ]*=/.test(text) ? [first, second] : [first, second, text];
     call.keywords = (call.args as unknown[]).length === 2 && text !== '' ? { ...others, [name]: text } : others;
-    const places = [`${pointer}/args/2`, `${pointer}/keywords/${name}`], now = (call.args as unknown[]).length > 2 ? 0 : 1;
-    renamed.set(places[1 - now]!, places[now]!);
+    const places = [`${pointer}/args/2`, `${pointer}/keywords/${name}`];
+    moved(places[args.length > 2 ? 0 : 1]!, places[(call.args as unknown[]).length > 2 ? 0 : 1]!);
   };
   // The first call of the case to each shell of a test host is preceded by the one that widens its terminal.
   const widened = new Set<string>();
@@ -868,10 +941,10 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
         width = widthCall(call);
         placed.push((placed.at(-1) ?? 0) + parts.length + (width ? 2 : 1));
       }
-      sentIndex.push((sentIndex.at(-1) ?? -1) + 1 + parts.length + (width ? 1 : 0));
+      sendsAs(`/blocks/${bi}`, width, parts.length);
       if (Array.isArray(next.assertions)) next.assertions = next.assertions.map((a, ai) => {
         if (!isRecord(a)) return a;
-        const { locator, ...rest } = a, q = resolveQuoteLocator(locator as QuoteLocator, ctx, `/blocks/${bi}/assertions/${ai}/locator`, problems); addQuote(q);
+        const { locator, ...rest } = a, q = quoteOf(locator, `/blocks/${bi}/assertions/${ai}/locator`);
         return { ...rest, literal: typeof a.literal === 'string' ? a.literal : (q?.text ?? ''), quote: q ?? { reference: '', text: '' } };
       });
       const q = takeLoc(next, 'locator', `/blocks/${bi}`);
@@ -881,12 +954,12 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       }
       return [...(width ? [{ id: `${String(next.id)}_width`, kind: 'STEP', call: width, description: HOST_WIDTH_TEXT }] : []), ...parts.map((line, n) => ({ id: `${String(next.id)}_part${n + 1}`, kind: 'STEP', call: { ...(next.call as Record<string, unknown>), args: [line] }, ...(next.author_step_refs ? { author_step_refs: next.author_step_refs } : {}), ...(typeof next.description === 'string' ? { description: `${next.description}（第 ${n + 1} 段）` } : {}) })), next];
     });
-    for (const c of deriveCleanups(cleanTargets)) blocks.push({ id: c.id, kind: 'CONFIG', cleanup: true, ...(c.input_register ? { input_register: c.input_register } : {}), call: { object: c.object, method: c.method, args: [c.line], keywords: cleanupKeywords(c) }, ...(c.refs ? { author_step_refs: c.refs } : {}), description: `清理 ${c.id}` });
+    for (const c of deriveCleanups(cleanTargets)) { origins.push(c.origin); blocks.push({ id: c.id, kind: 'CONFIG', cleanup: true, ...(c.input_register ? { input_register: c.input_register } : {}), call: { object: c.object, method: c.method, args: [c.line], keywords: cleanupKeywords(c) }, ...(c.refs ? { author_step_refs: c.refs } : {}), description: `清理 ${c.id}` }); }
     if (ir.block_context) {
       const rawCtx = sub(ir.block_context, '/block_context'), mapRow = (arr: Array<Record<string, unknown>> | undefined, p: string) => arr?.map((row, i) => { const r = { ...row }, q = takeLoc(r, 'locator', `${p}/${i}`); if (q) { delete r.locator; r.quote = q; } return r; }) ?? [];
       blockContext = { preconditions: mapRow(rawCtx.preconditions, '/block_context/preconditions'), causal_links: mapRow(rawCtx.causal_links, '/block_context/causal_links'), responders: mapRow(rawCtx.responders, '/block_context/responders') };
     }
-    if (Array.isArray(ir.criteria)) criteria = sub(ir.criteria, '/criteria').map((c, ci) => { const next = { ...c }, q = takeLoc(next, 'locator', `/criteria/${ci}`); delete next.locator; next.quote = q ?? { reference: '', text: '' }; next.scope_root = ctx.knowledgeRoot; return next; });
+    if (Array.isArray(ir.criteria)) criteria = sub(ir.criteria, '/criteria').map((c, ci) => { const next = { ...c }, q = quoteOf(next.locator, `/criteria/${ci}/locator`); delete next.locator; next.quote = q ?? { reference: '', text: '' }; next.scope_root = ctx.knowledgeRoot; return next; });
   } else {
     const cleanTargets: Array<Cleanup & { ptr: string }> = [];
     steps = sub(ir.steps ?? [], '/steps').flatMap((s, si) => {
@@ -894,20 +967,19 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       if (lines) s = { ...s, args: [lines.at(-1)!] };
       const width = widthCall(s as unknown as Record<string, unknown>);
       placed.push((placed.at(-1) ?? 0) + (lines?.length ?? 1) + (width ? 1 : 0));
-      sentIndex.push(placed.at(-1)! - 1);
+      sendsAs(`/steps/${si}`, width, (lines?.length ?? 1) - 1);
       s = { ...s };
       bindUnique(s);
       scriptArguments(s, `/steps/${si}`);
-      const { id, precondition_locator, file: _file, ...rest } = s, pre = precondition_locator ? resolveQuoteLocator(precondition_locator, ctx, `/steps/${si}/precondition_locator`, problems) : undefined;
-      if (pre) addQuote(pre);
+      const { id, precondition_locator, file: _file, ...rest } = s, pre = precondition_locator ? quoteOf(precondition_locator, `/steps/${si}/precondition_locator`) : undefined;
       if (Array.isArray(s.args) && typeof s.args[0] === 'string' && !Object.values(ctx.profile?.allowed.find((a) => a.object === s.object && a.method === s.method)?.parameters ?? {}).includes('wait')) {
         cleanTargets.push({ id: id ?? `step_${si + 1}`, object: s.object, method: s.method, line: s.args[0], session: sourceSession(s, `/steps/${si}`), refs: s.author_step_refs, ptr: `/steps/${si}` });
       }
       const own = { ...rest, ...(pre ? { precondition_source: pre } : {}) };
       return [...(width ? [{ ...width, description: HOST_WIDTH_TEXT }] : []), ...(lines ?? []).slice(0, -1).map((line, n) => ({ ...own, args: [line], ...(typeof own.description === 'string' ? { description: `${own.description}（第 ${n + 1} 段）` } : {}) })), own];
     });
-    for (const c of deriveCleanups(cleanTargets)) steps.push({ object: c.object, method: c.method, args: [c.line], keywords: cleanupKeywords(c), cleanup: true, ...(c.refs ? { author_step_refs: c.refs } : {}), description: `清理 ${c.id}` });
-    expects = sub(ir.expects ?? [], '/expects').map((e, ei) => { const q = resolveQuoteLocator(e.locator, ctx, `/expects/${ei}/locator`, problems); addQuote(q); return { ...(e.op ? { op: e.op } : {}), ...(e.basis ? { basis: e.basis, rationale: e.rationale } : {}), text: e.text ?? (q?.text ?? ''), quote: q ?? { reference: '', text: '' }, after: placedAt(e.after) }; });
+    for (const c of deriveCleanups(cleanTargets)) { origins.push(c.origin); steps.push({ object: c.object, method: c.method, args: [c.line], keywords: cleanupKeywords(c), cleanup: true, ...(c.refs ? { author_step_refs: c.refs } : {}), description: `清理 ${c.id}` }); }
+    expects = sub(ir.expects ?? [], '/expects').map((e, ei) => { const q = quoteOf(e.locator, `/expects/${ei}/locator`); return { ...(e.op ? { op: e.op } : {}), ...(e.basis ? { basis: e.basis, rationale: e.rationale } : {}), text: e.text ?? (q?.text ?? ''), quote: q ?? { reference: '', text: '' }, after: placedAt(e.after) }; });
   }
   requirements = ir.execution_requirements?.map((row) => ({ ...row, after: placedAt(row.after) }));
   const scripts = sub(ir.scripts, '/scripts');
@@ -921,5 +993,7 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
     ...(obligations ? { obligations } : {}), ...(scripts?.length ? { scripts } : {}),
     ...(ctx.recomposition ? { recomposition: { receipt: ctx.recomposition.receipt, ...(ctx.recomposition.record_sha256 ? { record_sha256: ctx.recomposition.record_sha256 } : {}), case_id: ctx.recomposition.case_id, slots: slotsMap, rebindings: applied.rebindings } } : {}),
   };
-  return { ok: true, payload: { item: ir.item, handling: 'handled', slots: { plan: [{ text: ir.text ?? '程序由 plan-ir@1 确定性下沉', quotes, data }] } }, review_flags };
+  const payload: LoweredPlanPayload = { item: ir.item, handling: 'handled', slots: { plan: [{ text: ir.text ?? '程序由 plan-ir@1 确定性下沉', quotes, data }] } };
+  PLACES.set(payload, placesIn(ir, { list: blocks.length ? 'blocks' : 'steps', origins, written, bindings: applied.keys, quotedAt }));
+  return { ok: true, payload, review_flags };
 }
