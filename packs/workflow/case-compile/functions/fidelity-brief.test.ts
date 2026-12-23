@@ -3,7 +3,7 @@ import { mkdtemp, readFile, readdir, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fidelityBrief, fidelityProblems } from './fidelity.ts';
+import { fidelityBrief, fidelityProblems, fidelityState } from './fidelity.ts';
 import { goodData } from './test-support.ts';
 import { englishCallError, formatCallError } from './text.ts';
 import { applyFidelityBriefs } from './fidelity-apply.ts';
@@ -82,7 +82,7 @@ test('the brief is computed from the expanded plan the Hub will receive, with th
   assert.match(printed.briefs[0].verdict, /\/00\.[0-9a-f]{8}\.verdict\.json$/);
   const written = JSON.parse(await readFile(printed.briefs[0].brief, 'utf8'));
   assert.deepEqual(written, current);
-  assert.equal(written.literal_lengths.length, 1); assert.equal(written.literal_lengths[0].length, 40);
+  assert.deepEqual(written.lengths_counted_by_program!.map((row: { length: number }) => row.length), [40]);
   assert.equal(printed.briefs[0].brief_sha256, written.brief_sha256);
 });
 
@@ -144,8 +144,8 @@ test('a verdict is merged only for the plan it answered, with the digest the too
   await writeFile(await w.verdictPath(), JSON.stringify({ steps: [{ ...VERDICT.steps[0], verdict: 'changed' }], disclosure: VERDICT.disclosure }));
   const returned = JSON.parse((await w.runApply()).stdout);
   assert.deepEqual([returned.ready, returned.merged[0].changed, returned.attention[0].state], [false, 1, '未确认']);
-  assert.match(returned.attention[0].message, /审计判测试步骤 a2 的场景被改了.*判断错误，原因编写模型的问题，下一步由编写模型修改这条自动化用例，再交给独立模型检查/);
-  assert.match(both({ ...returned.attention[0], english: returned.attention[0].english.replace(VERDICT.steps[0].rationale, '') }), /changes the scenario of the test step a2/);
+  assert.match(returned.attention[0].message, /审核没有放行测试步骤 a2：合成理由.*判断错误，原因编写模型的问题，下一步由编写模型修改这条自动化用例，再交给独立模型检查/);
+  assert.equal(both({ ...returned.attention[0], english: returned.attention[0].english.replace(VERDICT.steps[0].rationale, '') }), 'for the test step a2 the audit found a wrong device that the plan would still pass: ""');
   assert.deepEqual(returned.rows, [{ file: '00.json', n: 'a2', verdict: 'changed', step_indices: [1], rationale: VERDICT.steps[0].rationale }]);
   assert.equal((await w.planOf()).slots.plan[0].data.fidelity.steps[0].verdict, 'changed', 'the verdict is merged as the auditor gave it');
 
@@ -156,7 +156,7 @@ test('a verdict is merged only for the plan it answered, with the digest the too
   assert.match(gap.message, /没有指出计划里哪几步实现它.*下一步由独立模型重新写出检查结果$/); assert.doesNotMatch(gap.message, /判断错误|编写模型/);
 });
 
-test('fidelityBrief populates added_precondition exemptions from preconditions, plan.precondition_source, and block_context.preconditions while hiding worker prose', () => {
+test('the state for a judgment service has added_precondition exemptions from preconditions, plan.precondition_source, and block_context.preconditions, and no prose of the writer', () => {
   const recWithStates = {
     ...RECORD,
     preconditions: [
@@ -167,18 +167,16 @@ test('fidelityBrief populates added_precondition exemptions from preconditions, 
   const plan = structuredClone(goodData());
   (plan.steps[0] as unknown as Record<string, unknown>).description = '编写自述：不应出现在 brief 中';
   (plan.steps[0] as unknown as Record<string, unknown>).precondition_source = { reference: 'knowledge:manual#widget-peer-ex1', text: 'Example: configure peer and challenge on the local and the peer device' };
-  const briefSourced = fidelityBrief('doc-1:c-1', recWithStates, plan)!;
-  assert.equal(briefSourced.mechanical.exemptions.length, 2);
-  assert.equal(briefSourced.mechanical.exemptions[0]!.kind, 'added_precondition');
-  assert.equal(briefSourced.mechanical.exemptions[0]!.origin, 'record.preconditions');
-  assert.deepEqual(briefSourced.mechanical.exemptions[0]!.prerequisites, ['配置 dut0 widget peer', '配置 dut0 widget challenge']);
-  assert.equal(briefSourced.mechanical.exemptions[1]!.kind, 'added_precondition');
-  assert.equal(briefSourced.mechanical.exemptions[1]!.origin, 'plan.precondition_source');
-  assert.deepEqual(briefSourced.mechanical.exemptions[1]!.step_indices, [1]);
-  assert.equal(briefSourced.mechanical.exemptions[1]!.reference, 'knowledge:manual#widget-peer-ex1');
-  assert.ok(briefSourced.mechanical.note.includes('mechanical.exemptions lists 2 grounded precondition exemption(s)'));
-  assert.ok(briefSourced.rules.some((r) => r.includes('added_precondition') && r.includes('test_inputs.actions[].adaptation are not a step whitelist') && r.includes('precondition absent')));
-  assert.equal(JSON.stringify(briefSourced.blocks).includes('编写自述'), false, 'step.description never leaks to fidelity audit');
+  const briefSourced = fidelityState('doc-1:c-1', recWithStates, plan)!;
+  assert.equal(briefSourced.exemptions.length, 2);
+  assert.equal(briefSourced.exemptions[0]!.kind, 'added_precondition');
+  assert.equal(briefSourced.exemptions[0]!.origin, 'record.preconditions');
+  assert.deepEqual(briefSourced.exemptions[0]!.prerequisites, ['配置 dut0 widget peer', '配置 dut0 widget challenge']);
+  assert.equal(briefSourced.exemptions[1]!.kind, 'added_precondition');
+  assert.equal(briefSourced.exemptions[1]!.origin, 'plan.precondition_source');
+  assert.deepEqual(briefSourced.exemptions[1]!.step_indices, [1]);
+  assert.equal(briefSourced.exemptions[1]!.reference, 'knowledge:manual#widget-peer-ex1');
+  assert.equal(JSON.stringify([briefSourced, fidelityBrief('doc-1:c-1', recWithStates, plan)]).includes('编写自述'), false, 'step.description never leaks to the audit');
 
   const blockPlanData = {
     bucket: 'bed-1',
@@ -198,17 +196,16 @@ test('fidelityBrief populates added_precondition exemptions from preconditions, 
       responders: [],
     },
   };
-  const briefBlocks = fidelityBrief('doc-1:c-1', RECORD, blockPlanData)!;
-  assert.equal(briefBlocks.mechanical.exemptions.length, 1);
-  assert.equal(briefBlocks.mechanical.exemptions[0]!.origin, 'block_context.preconditions');
-  assert.deepEqual(briefBlocks.mechanical.exemptions[0]!.step_indices, [1]);
-  assert.deepEqual(briefBlocks.mechanical.exemptions[0]!.established_by, ['prep_peer']);
+  const briefBlocks = fidelityState('doc-1:c-1', RECORD, blockPlanData)!;
+  assert.equal(briefBlocks.exemptions.length, 1);
+  assert.equal(briefBlocks.exemptions[0]!.origin, 'block_context.preconditions');
+  assert.deepEqual(briefBlocks.exemptions[0]!.step_indices, [1]);
+  assert.deepEqual(briefBlocks.exemptions[0]!.established_by, ['prep_peer']);
 
   const unsourcedPlan = structuredClone(goodData());
   (unsourcedPlan.steps[0] as unknown as Record<string, unknown>).description = '擅自添加但自称前置';
-  const briefUnsourced = fidelityBrief('doc-1:c-1', RECORD, unsourcedPlan)!;
-  assert.deepEqual(briefUnsourced.mechanical.exemptions, []);
-  assert.ok(briefUnsourced.mechanical.note.includes('mechanical.exemptions is empty'));
+  const briefUnsourced = fidelityState('doc-1:c-1', RECORD, unsourcedPlan)!;
+  assert.deepEqual(briefUnsourced.exemptions, []);
   assert.equal(JSON.stringify(briefUnsourced).includes('擅自添加但自称前置'), false);
 });
 

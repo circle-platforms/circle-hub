@@ -10,7 +10,7 @@ import { checkScenarioFidelity } from '../functions/checks.ts';
 import { planSubject } from '../functions/subject.ts';
 import { lockedTreeOf } from '../testing/locked-tree.ts';
 import { offlineValidation, type OfflineSubmissionItem } from '../testing/offline-hub.ts';
-import { fidelityBrief } from '../functions/fidelity.ts';
+import { earlierBriefDigest, fidelityBrief } from '../functions/fidelity.ts';
 import { formatFidelityForRunPack, main, parseRunPackVersion, planItems, type HeldRunItem } from './submit-plans.ts';
 import { assertEnglish } from '../testing/english.ts';
 
@@ -531,7 +531,7 @@ test('submitPlansDir lowers plan-ir@1 files in memory using Hub run sources and 
   assertEnglish(writer); assert.match(writer, /^Invalid parameters: doc:a cannot be lowered: \/address_bindings\/vip\/literal: ./);
 });
 
-test('formatFidelityForRunPack adapts fidelity markers and brief_sha256 for case-compile@3.30.33 and passes through for 3.31.0', async () => {
+test('a judgment handed in to a run of an earlier pack carries the digest that its pack makes: with the old markers before 3.31, as 3.39 wrote it, and as it is for any other', async () => {
   assert.equal(parseRunPackVersion('case-compile@3.30.33'), '3.30.33');
   assert.equal(parseRunPackVersion('case-compile@3.31.0'), '3.31.0');
   assert.equal(parseRunPackVersion(undefined), null);
@@ -620,6 +620,8 @@ test('formatFidelityForRunPack adapts fidelity markers and brief_sha256 for case
 
   const forUnknown = formatFidelityForRunPack(outboundInput, held, null, () => v2Digest);
   assert.equal(forUnknown, outboundInput);
+  const for339 = (formatFidelityForRunPack(outboundInput, held, parseRunPackVersion('case-compile@3.39.0'))[0]!.slots as any).plan[0].data.fidelity;
+  assert.deepEqual([for339.brief_sha256, for339.model_disclosure.status], [earlierBriefDigest(3, 'doc:a', record, plan), 'unconfirmed']);
 
   // End-to-end submission against run-export pack version 3.30.33 and 3.31.0.
   const brief = fidelityBrief('doc:a', record, plan)!;

@@ -5,9 +5,9 @@ import { managedSession, type ManagedSession } from './managed-sessions.ts';
 import { PLAN_DATA } from './refusal-form.ts';
 import type { ExecutionCriterion } from './runner-version.ts';
 import {
-  fidelityBrief as genericFidelityBrief, fidelityProblems as genericFidelityProblems,
+  earlierBriefDigest as genericEarlierBriefDigest, fidelityBrief as genericFidelityBrief, fidelityProblems as genericFidelityProblems, fidelityState as genericFidelityState,
   uncoveredAuthorStep as genericUncoveredAuthorStep,
-  type AuthorStep, type AuthorStepCoverage, type FidelityBrief,
+  type AuditScope, type AuthorStep, type AuthorStepCoverage, type FidelityBrief, type FidelityState,
 } from './generated/skills/case-fidelity/fidelity-audit/index.ts';
 
 export * from './generated/skills/case-fidelity/fidelity-audit/index.ts';
@@ -53,8 +53,8 @@ function boundChecks(original: unknown, plan: Record<string, unknown>, blocks: R
   return out;
 }
 
-// Only the sessions selected by actual calls enter the audit. A claim in the recomposition is not an author's declaration.
-export function fidelityBrief(item: string, original: unknown, plan: unknown, scope: FidelityScope = {}): FidelityBrief | null {
+/** The record and the scope of a case as the generic module takes them. Only the sessions selected by actual calls enter the audit. A claim in the recomposition is not an author's declaration. */
+function asked(original: unknown, plan: unknown, scope: FidelityScope): [unknown, AuditScope] {
   const data = isRecord(plan) ? plan : {};
   const blocks = Array.isArray(data.blocks) && data.blocks.length ? data.blocks : Array.isArray(data.steps) ? data.steps : [];
   const sessions = new Map<number, { segment: string | null; identity: string }>();
@@ -71,11 +71,24 @@ export function fidelityBrief(item: string, original: unknown, plan: unknown, sc
     ? { ...original, preconditions: original.preconditions.flatMap(row =>
         isRecord(row) && Array.isArray(row.parts) ? row.parts : [row]) }
     : original;
-  return genericFidelityBrief(item, source, plan, { path: scope.path, notes: scope.notes, declared: scope.execution_context, sessions, checks: boundChecks(original, data, blocks.filter(isRecord), scope.execution_criteria ?? []) });
+  return [source, { path: scope.path, notes: scope.notes, declared: scope.execution_context, sessions, checks: boundChecks(original, data, blocks.filter(isRecord), scope.execution_criteria ?? []) }];
+}
+export function fidelityBrief(item: string, original: unknown, plan: unknown, scope: FidelityScope = {}): FidelityBrief | null {
+  const [source, audited] = asked(original, plan, scope);
+  return genericFidelityBrief(item, source, plan, audited);
+}
+/** What the checks of the program compare, and what Plumb and Jev are asked from. */
+export function fidelityState(item: string, original: unknown, plan: unknown, scope: FidelityScope = {}): FidelityState | null {
+  const [source, audited] = asked(original, plan, scope);
+  return genericFidelityState(item, source, plan, audited);
+}
+export function earlierBriefDigest(version: 2 | 3, item: string, original: unknown, plan: unknown, scope: FidelityScope = {}): string | null {
+  const [source, audited] = asked(original, plan, scope);
+  return genericEarlierBriefDigest(version, item, source, plan, audited);
 }
 
 /** message is for the people who read the check on the Hub, english for the model that writes the plan. */
-export function uncoveredAuthorStep(brief: FidelityBrief, coverage: AuthorStepCoverage, step: AuthorStep): { message: string; english: string } {
+export function uncoveredAuthorStep(brief: FidelityState, coverage: AuthorStepCoverage, step: AuthorStep): { message: string; english: string } {
   return genericUncoveredAuthorStep(brief, coverage, step, {
     placePrefix: PLAN_DATA,
     refSourceHint: `\`author_step_refs\` 里只能写本条重组记录里测试步骤的编号：冻结条目文件 \`items/<序号>.json\`（里面的 \`id\` 是 ${brief.item}）的 \`/fields/recomposition/record/traceability/source_atoms\` 里 \`kind\` 为 \`action\` 的 \`id\``,
@@ -83,7 +96,7 @@ export function uncoveredAuthorStep(brief: FidelityBrief, coverage: AuthorStepCo
   });
 }
 /** What the self-check looks for in a refusal to name the steps of the writer's file there: the text that the writer gets. */
-export const uncoveredAuthorStepText = (brief: FidelityBrief, coverage: AuthorStepCoverage, step: AuthorStep): string => uncoveredAuthorStep(brief, coverage, step).english;
+export const uncoveredAuthorStepText = (brief: FidelityState, coverage: AuthorStepCoverage, step: AuthorStep): string => uncoveredAuthorStep(brief, coverage, step).english;
 
 export const fidelityProblems = (brief: FidelityBrief, fidelity: unknown) =>
   genericFidelityProblems(brief, fidelity, {

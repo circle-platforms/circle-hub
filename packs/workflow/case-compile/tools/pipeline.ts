@@ -1453,7 +1453,7 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
     const round = c.prior?.length ?? 0;
     c.audit_refusal = auditFindings(applied);
     // The findings come last and whole: an auditor says first what holds, and what does not at the end. Cut at 1,500 characters, two of four such notes lost that.
-    c.carry = c.audit_note = ['An independent audit compared the plan of this case with the author\'s steps and sent it back: change what the audit names and keep the rest', ...advice, `The findings of the audit: ${findings}`].join('. ');
+    c.carry = c.audit_note = ['An independent audit sent the plan of this case back: change what it names and keep the rest', ...advice, `The findings of the audit: ${findings}`].join('. ');
     if (c.audit_rewrite !== round) {
       c.audit_rewrite = round;
       (c.review ??= []).push(`场景保真：${planName(c)}被独立审核退回，带着退回原因重写一次（${auditFindings(applied, NOTE_CHARS)}）`);

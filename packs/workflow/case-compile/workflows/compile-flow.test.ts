@@ -1265,7 +1265,7 @@ test('a case whose plan the audit sends back twice is not in the workbook of the
   assert.deepEqual([workbooks(w), leftOutOf(w)], [['02', '1', '012'], ['1', '02', '']], 'the round without the case, its own round, and the delivery run with every case');
   assert.deepEqual([w.started.filter((label) => label.startsWith('失败分析')), writersOf(w, 1).length], [[], 3], 'nothing failed on the device, and there was a round for the case all the same');
   const note = writersOf(w, 1)[2]!;
-  assert.match(note, /--note Prior stop note: An independent audit compared the plan of this case with the author's steps and sent it back: change what the audit names and keep the rest\. The findings of the audit: synthetic finding 2 on case 01;/);
+  assert.match(note, /--note Prior stop note: An independent audit sent the plan of this case back: change what it names and keep the rest\. The findings of the audit: synthetic finding 2 on case 01;/);
   assert.doesNotMatch(note, /--round /, 'no run on the device is behind it');
   const { stage, stopped, stop_kind, excluded, next_round, device_rounds, audit_rounds, review } = caseOf(1);
   assert.deepEqual([stage, stopped, stop_kind, excluded, next_round, device_rounds, audit_rounds], ['ready', undefined, undefined, undefined, undefined, undefined, 1], 'nothing says any more that it stopped');
@@ -1316,7 +1316,7 @@ test('a writer that changes nothing after an audit ends the round of the case, n
   assert.deepEqual([workbooks(w), caseOf(1).audit_rounds, writersOf(w, 1).slice(1).map((call) => /synthetic finding \d/.exec(call)?.[0])], [['0', '1', '01'], 1, ['synthetic finding 1', 'synthetic finding 1']]);
   const cut = await makeWorld({ cases: 2, ends: (label, start) => !(label.startsWith('编写 01') && start === 2), gate: auditor((k, n) => k === '01' && n === 1) });
   assert.equal((await cut.run(startArgs())).status, 'done');
-  assert.match(writersOf(cut, 1)[2]!, /The call of the writer before you ended without a hand-back, and it left the plan file as it was\. An independent audit compared the plan of this case .* synthetic finding 1 on case 01/);
+  assert.match(writersOf(cut, 1)[2]!, /The call of the writer before you ended without a hand-back, and it left the plan file as it was\. An independent audit sent the plan of this case back.* synthetic finding 1 on case 01/);
   assert.deepEqual([workbooks(cut), caseOf(1).audit_rounds], [['01'], undefined], 'the round goes on');
 });
 
