@@ -131,7 +131,8 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         ended: jobs.map((job) => job.ended ?? 'running'),
         ...(pollIntervalSeconds !== undefined ? { poll_interval_seconds: pollIntervalSeconds } : {}),
       });
-      process.stderr.write(`等待测试执行结束，最多 ${wait} 秒；结束后保存设备输出\n`);
+      // Marked as waiting, as open-compile.ts marks its lines: the client puts it before the answer, and without the mark every stop at a failed wait gave it as the reason.
+      process.stderr.write(`等待：正在等待测试执行结束，最多 ${wait} 秒；结束后保存设备输出\n`);
       // A frozen receipt can still be reconciled by the Hub. Poll this run without creating another attempt directory.
       while (
         none() ||

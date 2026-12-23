@@ -297,6 +297,8 @@ test('--wait gives up at its limit, and sooner when the run shows no job at all,
   const late = clock(), slow = await run(never.url, join(dir, 'a'), ['--wait', '50'], late);
   assert.equal(slow.code, 75);
   assert.deepEqual([JSON.parse(slow.stdout).done, JSON.parse(slow.stdout).error.code], [false, 75]);
+  // The client puts standard error before standard output, and the workflow reports the first line that is not marked as waiting.
+  assert.match(slow.stderr.split('\n').find((line) => !line.startsWith('等待：'))!, /^暂时不可用：等了 50 秒，测试执行还没有结束/);
   assert.match(slow.stderr, /等了 50 秒，测试执行还没有结束，设备输出尚未保存。用同一命令继续等待/);
   assert.deepEqual(late.pauses, [1_000, 2_000, 4_000, 8_000, 16_000, 19_000], 'the pauses double, and the last one ends at the limit');
   const pending = running();
