@@ -97,17 +97,20 @@ blocks: array — Block-mode plan; when present, lowering uses blocks. Look up r
     criterion: string (non-empty) — Id of an entry in criteria[] of this plan. A criterion of the executor is bound in execution_requirements instead
 block_context: object — Blocks mode only. Preconditions, causal links, and responders for blocks mode (same structure as block_context in plan-fields.md, using locator instead of quote):
   preconditions: array, items:
-    object; additional keys allowed
+    object; additional keys allowed:
+      locator: Quote locator (see section below)
   causal_links: array, items:
-    object; additional keys allowed
+    object; additional keys allowed:
+      locator: same as plan-ir.block_context.preconditions[].locator
   responders: array, items:
-    object; additional keys allowed
+    object; additional keys allowed:
+      locator: same as plan-ir.block_context.preconditions[].locator
 criteria: array — Blocks mode only. Model-authored checkpoints for descriptive expected results with no literal declaration (same fields as criteria in plan-fields.md, using locator instead of quote; scope_root is filled automatically), items:
   id*: string (non-empty)
   expectation*: string (non-empty)
   locator*: same as plan-ir.expects[].locator
   kind*: "literal" | "count" | "capture_relation" — count for op found_times, and then literal and count both stand as in the assertion; capture_relation for a check against a captured value; literal for every other check
-  operator*: string (non-empty)
+  operator*: "found" | "not_found" | "abs_found" | "found_times" | "equals"
   literal: string (non-empty)
   count: integer (1..)
   relation: string (non-empty)
