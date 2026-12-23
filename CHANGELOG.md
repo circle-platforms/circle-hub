@@ -4,6 +4,7 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- `case-compile` 3.40.1 tells a writer of earlier outputs only what holds: a value is compared with the outputs of the same command with the same arguments, a setting no earlier run made is left out, each place of the plan is counted by itself, and a line with a very long word no longer holds the self-check up.
 - `case-compile` 3.40.0, `command-tools` 1.5.0, `case-fidelity` 1.4.0, `failure-attribution` 1.3.0 and `runner-workbook` 1.2.1 give writers and analysts the facts a compile already holds, and lose no finished case to a stop, a renewal or a check that could not be made (decision 398). `run-tools` 1.0.7, `judge-tools` 1.0.5, `jev-judge` 1.0.5 and `plumb` 1.0.9 follow.
   - What the devices printed: a rework task and the material of a failure analysis list what the devices printed for the same read-only command in the other cases and rounds of the compile, word for word with case, round and log, the command as it was sent and how many reads brought nothing, and the rounds the case itself passed. The specification files of the compile, the packages and routes of the test hosts and the runs a case has passed stand in the task too.
   - Which passed plans a writer is shown: those that check the output of the commands its own case is about, and of these the ones whose author asked for the same, with that author's words.
