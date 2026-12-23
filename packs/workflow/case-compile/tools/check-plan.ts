@@ -3,7 +3,6 @@ import {frozenRunProblem,planBoundary,type HubCheckCoverage} from '../functions/
 import { callStrings, lengthAdvice, planAdvice } from '../functions/plan-advice.ts';
 import { emptyAbsences, escapedTexts, lookupsThatMayFail, ownTextAdvice } from '../functions/idle-checks.ts';
 import { deviceCommandLines } from '../functions/plan-commands.ts';
-import { readCommandPolicy } from '../functions/generated/skills/command-tools/command-check/command-policy.ts';
 import {lockedTree,type LockedTree} from '../functions/generated/skills/command-tools/command-check/catalog-selection.ts';
 import {parseRuntimeContract} from '../functions/runtime-contract.ts';
 import {parseProfile} from '../functions/profile.ts';
@@ -439,7 +438,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     structureOk = checked.ok && boundary.structure_ok;
     authorityChecked = cfg.valid && coverage.some(row => row.check === 'contract_shape' && row.ran);
     cleanupChecked = cfg.valid && cfg.contract!.cleanup !== undefined && catalog !== undefined && catalog.root === run.root && run.command_policy !== undefined && structureOk && authorityChecked;
-    if (cfg.valid && checked.ok && catalog !== undefined) advice = [...adviceForRun(checked.slots, cfg.contract!, cfg.profile!, cfg.beds!, catalog, run, ready), ...advice];
+    if (cfg.valid && checked.ok) advice = [...adviceForRun(checked.slots, cfg.contract!, cfg.profile!, cfg.beds!, ready), ...advice];
   }
   return result(checked.ok ? checked.slots : null, { structureOk, authorityChecked, cleanupChecked, coverage });
 
@@ -569,7 +568,7 @@ function stepLists(brief: FidelityBrief, sent: unknown, written: Record<string, 
   const own = { ...brief, blocks: list.map((row, i) => ({ index: i + 1, ...(typeof row.id === 'string' ? { id: row.id } : {}) })) }, coverage = authorStepCoverage(brief, sent), inFile = authorStepCoverage(own, written);
   return coverage.uncovered.map((step) => [uncoveredAuthorStepText(brief, coverage, step), uncoveredAuthorStepText(own, inFile, step).replace(PLAN_DATA, '')] as const);
 }
-function adviceForRun(slots: PlanSlots, contract: ParsedContract, profile: ParsedProfile, beds: readonly ManifestBed[], catalog: LockedTree, run: Record<string, unknown>, ready: ReadonlyArray<{ path: string; text: string }>): string[] {
+function adviceForRun(slots: PlanSlots, contract: ParsedContract, profile: ParsedProfile, beds: readonly ManifestBed[], ready: ReadonlyArray<{ path: string; text: string }>): string[] {
   const device = deviceCommandLines(contract, profile, slots), deviceSteps = new Set(device.map((r) => /^\/steps\/(\d+)/.exec(r.pointer)?.[1]));
   const texts = hostFileTexts(slots.steps.map((step) => ({ object: step.object, line: typeof step.args[0] === 'string' ? step.args[0] : '' })));
   // The host a step runs on: the one its object stands for, or the one a method that takes the host names first.
@@ -580,7 +579,7 @@ function adviceForRun(slots: PlanSlots, contract: ParsedContract, profile: Parse
     const step = slots.steps[after - 1], echoed = step && count !== undefined ? timesInCommand(contract, profile, step, text) : 0;
     return echoed > 0 && echoed < count! ? [`The output of ${step!.id ?? `step ${after}`} begins with the echo of its command, and the command holds ${JSON.stringify(text)} ${echoed} time(s): with count ${count} the check passes when the rest of the output holds it ${count! - echoed} time(s).`] : [];
   });
-  return [...counted, ...planAdvice({ device: device.map((r) => r.line), other, has: (p) => catalog.nodes.has(p), pairs: readCommandPolicy(run.command_policy)?.inverse_alternatives ?? [], siblings })];
+  return [...counted, ...planAdvice({ device: device.map((r) => r.line), other, siblings })];
 }
 
 export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
@@ -786,7 +785,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
             const slots = readSlots(planDataOf(rec));
             if (slots.ok) {
               const payload = JSON.parse(cached.stdout) as Record<string, unknown>;
-              const recomputed = [...adviceForRun(slots.slots, cfg.contract!, cfg.profile!, cfg.beds!, catalog, run, ready), ...adviceOnTexts(slots.slots, rec)];
+              const recomputed = [...adviceForRun(slots.slots, cfg.contract!, cfg.profile!, cfg.beds!, ready), ...adviceOnTexts(slots.slots, rec)];
               if (recomputed.length > 0) payload.advice = recomputed; else delete payload.advice;
               return { code: cached.code, stdout: JSON.stringify(payload) + '\n', stderr: cached.stderr };
             }

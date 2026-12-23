@@ -654,8 +654,8 @@
     },
     {
       "path": "functions/plan-advice.ts",
-      "sha256": "5864705350958a2382fcbfb3d366bf73cfad92c33cecc33464ff095010704c68",
-      "size": 8351
+      "sha256": "c2a564f7bd9d0dcba921990991b781cf603c34703a628a6f2dd79a97c2983e3e",
+      "size": 6515
     },
     {
       "path": "functions/plan-boundary.ts",
@@ -1304,8 +1304,8 @@
     },
     {
       "path": "tools/check-plan.ts",
-      "sha256": "f463c3d78ae21c3925ba643b867ae9b571fb2b13cad3d9ceb41512112406df83",
-      "size": 54645
+      "sha256": "c675fe4f9c7cf1f0e0887e8a8cedc08d784489112c99d2f1726c362a9dcdeb0c",
+      "size": 54320
     },
     {
       "path": "tools/contract-lookup.cli.json",

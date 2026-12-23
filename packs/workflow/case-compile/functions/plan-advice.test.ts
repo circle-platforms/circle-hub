@@ -4,9 +4,6 @@ import { readSlots } from './slots.ts';
 import { expandText } from './length-literals.ts';
 import { addressesOf, callStrings, lengthAdvice, planAdvice } from './plan-advice.ts';
 
-const TREE = new Set(['/commands/alpha/on', '/commands/alpha/off', '/commands/alpha/listen', '/commands/alpha/sub/enable', '/commands/alpha/sub/disable', '/commands/alpha/sub/key', '/commands/beta/listen']);
-const base = { has: (path: string) => TREE.has(path), pairs: [['on', 'off'], ['enable', 'disable']] as Array<[string, string]> };
-
 test('addresses are read as whole literals', () => {
   assert.deepEqual(addressesOf('probe @192.0.2.70 name A'), ['192.0.2.70']);
   assert.deepEqual(addressesOf('probe http://192.0.2.70:8080/x and 2001:db8::70'), ['192.0.2.70', '2001:db8::70']);
@@ -17,51 +14,22 @@ test('addresses are read as whole literals', () => {
 test('a slice of a script is no address, however short an address can be', () => {
   for (const text of ['print(x[::2])', 'd = data[1::2]', 'raw[5::]', 'y = x[a::b]', 'out = bytes(range(9))[::2]', 'm[0][::4]', "rows['k'][::2]", 'a[:, ::2]', 'a[len(b)::2]', 'v[i+1::2]', 'f"{x[::2]}"', 'x = "0a1b"[::2]', "p = 'a', '0a1b'[::2]", "echo 'h=d[::2]' >>/tmp/x.py", 'python3 -c "print(d[::8])"']) assert.deepEqual(addressesOf(text), [], text);
   for (const [text, address] of [['s.connect(("::2", 80))', '::2'], ["hosts['::2'] = 1", '::2'], ['PEERS = ["2001:db8::2", "::2"]', '2001:db8::2'], ['curl -g http://[::2]:80/', '::2'], ['curl -g http://[2001:db8::70]/x', '2001:db8::70'], ['connect("[::2]:80")', '::2'], ["for p in ('a', '[::2]:80'):", '::2'], ['socat - TCP6:[::2]:80', '::2'], ['ping6 fe80::2%eth0', 'fe80::2'], ['nc -6 ::2 80', '::2'], ['x[1:2] # at 2001:db8::2', '2001:db8::2'], ['peer[2001:db8::2]', '2001:db8::2']] as const) assert.equal(addressesOf(text)[0], address, text);
-  assert.deepEqual(planAdvice({ ...base, device: ['alpha listen 192.0.2.70'], other: ['import socket\nframe = bytes(range(9))\nprint(frame[::2], frame[1::2])\n'] }), []);
-});
-
-test('a host that reaches an address configured under a feature whose switch was never set is told so once', () => {
-  const advice = planAdvice({ ...base, device: ['alpha sub enable', 'alpha listen 192.0.2.70', 'alpha sub key "k" 1024', 'alpha sub disable'], other: ['probe @192.0.2.70 name', 'probe @192.0.2.70 other'] });
-  assert.equal(advice.length, 1);
-  assert.match(advice[0], /Host command accesses 192\.0\.2\.70/);
-  assert.match(advice[0], /runs neither "alpha on" nor "alpha off"/);
-  assert.doesNotMatch(advice[0], /\bmust\b|\bnever\b|\bdo not\b|\bforbid/i);
-  assert.match(advice[0], /configured by "alpha listen"/);
-});
-
-test('the switch command itself, with either value, answers the advice', () => {
-  for (const value of ['on', 'off']) assert.deepEqual(planAdvice({ ...base, device: ['alpha ' + value, 'alpha listen 192.0.2.70'], other: ['probe @192.0.2.70 name'] }), []);
-});
-
-test('a switch that names the object of the command answers the advice, one that names another does not', () => {
-  const device = ['alpha listen vs1 192.0.2.70'], other = ['probe 192.0.2.70'];
-  assert.deepEqual(planAdvice({ ...base, device: ['alpha on vs1', ...device], other }), []);
-  assert.equal(planAdvice({ ...base, device: ['alpha on vs2', ...device], other }).length, 1);
+  assert.deepEqual(planAdvice({ device: ['alpha listen 192.0.2.70'], other: ['import socket\nframe = bytes(range(9))\nprint(frame[::2], frame[1::2])\n'] }), []);
 });
 
 test('what a host calls itself is no address of the device', () => {
-  assert.deepEqual(planAdvice({ ...base, device: ['alpha sub key "k" 1024'], other: [`s.bind(('${[0, 0, 0, 0].join('.')}', 80))`, 'probe 127.0.0.1', 'probe 127.0.1.1:80', 'listen ::1'] }), []);
+  assert.deepEqual(planAdvice({ device: ['alpha sub key "k" 1024'], other: [`s.bind(('${[0, 0, 0, 0].join('.')}', 80))`, 'probe 127.0.0.1', 'probe 127.0.1.1:80', 'listen ::1'] }), []);
 });
 
 test('an address the host has itself reaches nothing of the device; from another host it does', () => {
-  const device = ['alpha listen 192.0.2.70'], text = 'serve --bind 192.0.2.70 --also 192.0.2.99';
-  assert.deepEqual(planAdvice({ ...base, device, other: [{ text, own: ['192.0.2.70', '192.0.2.99'] }] }), []);
-  assert.equal(planAdvice({ ...base, device, other: [{ text, own: ['192.0.2.70'] }] }).length, 1);
-  assert.equal(planAdvice({ ...base, device, other: [{ text, own: [] }] }).length, 2);
-});
-
-test('a nested switch is asked for only by a command under it', () => {
-  const advice = planAdvice({ ...base, device: ['alpha on', 'alpha sub key 192.0.2.70'], other: ['probe 192.0.2.70'] });
-  assert.equal(advice.length, 1);
-  assert.match(advice[0], /"alpha sub enable" nor "alpha sub disable"/);
-});
-
-test('a feature without a switch in the tree gives no advice', () => {
-  assert.deepEqual(planAdvice({ ...base, device: ['beta listen 192.0.2.70'], other: ['probe @192.0.2.70'] }), []);
+  const device = ['alpha listen 192.0.2.70'], text = 'serve --bind 192.0.2.98 --also 192.0.2.99';
+  assert.deepEqual(planAdvice({ device, other: [{ text, own: ['192.0.2.98', '192.0.2.99'] }] }), []);
+  assert.equal(planAdvice({ device, other: [{ text, own: ['192.0.2.98'] }] }).length, 1);
+  assert.equal(planAdvice({ device, other: [{ text, own: [] }] }).length, 2);
 });
 
 test('an address no device command of the case configured is named, and the plan is not refused for it', () => {
-  const advice = planAdvice({ ...base, device: ['alpha on', 'alpha listen 192.0.2.71'], other: ['probe name @192.0.2.70', 'probe @2001:db8::70 name'] });
+  const advice = planAdvice({ device: ['alpha on', 'alpha listen 192.0.2.71'], other: ['probe name @192.0.2.70', 'probe @2001:db8::70 name'] });
   assert.equal(advice.length, 2);
   assert.match(advice[0], /192\.0\.2\.70, which does not appear in any device command/);
   for (const line of advice) assert.doesNotMatch(line, /\bmust\b|\bnever\b|\bdo not\b|\bforbid/i);
@@ -75,7 +43,7 @@ test('an address no device command of the plan holds is said together with the r
     { path: 'cases/03/ready/03.json', device: ['alpha listen 192.0.2.70 53'] },
     { path: 'cases/05/ready/05.json', device: ['alpha listen 192.0.2.70'] },
   ];
-  const advice = planAdvice({ ...base, device: ['alpha sub key "k" 1024'], other: ['probe @192.0.2.70 name', 'probe @192.0.2.99 name'], siblings });
+  const advice = planAdvice({ device: ['alpha sub key "k" 1024'], other: ['probe @192.0.2.70 name', 'probe @192.0.2.99 name'], siblings });
   assert.equal(advice.length, 2);
   assert.equal(advice[0], 'Host command accesses 192.0.2.70, which does not appear in any device command of this plan; devices are reset before each case. Ready plans in this compile containing 192.0.2.70: cases/01/ready/01.json, cases/03/ready/03.json.');
   assert.equal(advice[1], 'Host command accesses 192.0.2.99, which does not appear in any device command of this plan; devices are reset before each case.', 'no ready plan holds this one, so nothing is added');
@@ -83,8 +51,8 @@ test('an address no device command of the plan holds is said together with the r
 });
 
 test('a plan without host commands or without addresses gives no advice', () => {
-  assert.deepEqual(planAdvice({ ...base, device: ['alpha listen 192.0.2.70'], other: [] }), []);
-  assert.deepEqual(planAdvice({ ...base, device: ['alpha listen 192.0.2.70'], other: ['wait 5'] }), []);
+  assert.deepEqual(planAdvice({ device: ['alpha listen 192.0.2.70'], other: [] }), []);
+  assert.deepEqual(planAdvice({ device: ['alpha listen 192.0.2.70'], other: ['wait 5'] }), []);
 });
 
 // Long names of a fixed length: the same fixed parts with two lengths in one plan are said once, with where each length is used.
