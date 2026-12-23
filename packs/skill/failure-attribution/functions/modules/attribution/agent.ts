@@ -11,7 +11,7 @@ export interface FailureAttributorRoleDefinition {
 
 const TOOL_FORMAT_BOUNDARY = 'Use exact declared parameter names for every tool call: `read_file({ "file_path": "<path>" })`; `ls({ "path": "<dir>" })` (don\'t pass `pattern`); `glob({ "pattern": "<glob>", "path": "<dir>" })`; `grep({ "pattern": "<literal text>", "path": "<dir or file>" })` (literal text; from Circle 1.26.3 on `|` and `.*` work too, before that search each word by itself; no other regex). This subagent has no `execute` tool; don\'t call `execute` or run shell commands such as `ls`, `grep`, `node -e`, or scripts even if the host exposes them.';
 
-// The sentence on an open cause stands where the evidence is weighed. Without it there 8 of 14 analyses of one run named the device, which the run does not prove; with it 1 of 4 did.
+// The sentence on an open cause stands where the evidence is weighed. Without it there 8 of 14 analyses of one run named the device, which the run does not prove; with it 2 of 6 did.
 export const FAILURE_ATTRIBUTOR_ROLE: FailureAttributorRoleDefinition = {
   agentName: 'failure-attributor',
   description:
