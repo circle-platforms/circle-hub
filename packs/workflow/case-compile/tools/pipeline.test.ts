@@ -2862,8 +2862,9 @@ async function republished(submits: (items: string[]) => ToolRun | undefined = (
 const planOf = (c: CaseState) => JSON.parse(readFileSync(join('cases', c.k, 'plan', `${c.plan.index}.json`), 'utf8')).slots.plan[0].data;
 
 test('manuals published again: a record whose texts stand is handed in again without a model and its plan goes on as it is, the others are made again, and a command leaves what it has no time for to the next', async () => {
-  const { state, cases: [a, b, c, d, e], open, handed, calls, g, clock, note } = await republished();
-  clock.now = 1000;
+  // The time of the command is over with its first hand-in.
+  const w: Awaited<ReturnType<typeof republished>> = await republished(() => { if (w.handed.length === 1) w.clock.now = 1000; return undefined; });
+  const { state, cases: [a, b, c, d, e], open, handed, calls, g, clock, note } = w;
   const step = await renew(state, open, { recompose: true }, g);
   const opening = openCalls(calls).at(-1)!;
   assert.deepEqual([flagOf(opening, '--recompose-run'), flagOf(opening, '--evidence')], [undefined, JSON.stringify(open.spec)], 'both runs are opened anew, on the specification files that were bound');
@@ -2915,16 +2916,19 @@ test('a record taken along that the Hub gives no answer for waits with its case 
 
 test('a renewal before the last one is over goes on with what that one took along, plans too; its new recomposition run has the specification of the first', async () => {
   for (const recompose of [true, false]) {
-    const { state, cases: [a, b, c, d], open, handed, calls, g, clock } = await republished();
+    let late = 0;
+    const w: Awaited<ReturnType<typeof republished>> = await republished(() => { w.clock.now = late; return undefined; });
+    const { state, cases: [a, b, c, d], open, handed, calls, g, clock } = w;
     // A rework and a renewal for the pack alone open a plan run only: their records name no specification.
     const { spec, ...later } = open, recorded = () => JSON.parse(readFileSync(state.open!, 'utf8')) as Record<string, unknown>;
-    clock.now = 1000;
+    late = 1000;
     await assert.rejects(renew(structuredClone(state), later, { recompose: true, opened: 'gone.json' }, g), /gone\.json/);
     await renew(state, later, { recompose: true, opened: 'open-compile.json' }, g);
     assert.equal(flagOf(openCalls(calls).at(-1)!, '--evidence'), JSON.stringify(spec));
     assert.deepEqual([a.stage, d.stage, d.deferred_record === undefined], ['accepted', 'recomposing', false], 'the time was over: the first waits for its plan, the fourth for its hand-in');
 
     const before = handed.length;
+    clock.now = recompose ? 400 : 1000;
     await renew(state, recorded(), { ...(recompose ? { recompose, opened: 'open-compile.json' } : {}) }, g);
     // On the recomposition run it is at, the command itself goes on with the first plan.
     if (!recompose) assert.equal(a.stage, 'ready');
@@ -2933,7 +2937,7 @@ test('a renewal before the last one is over goes on with what that one took alon
     // The recomposer of the second case is told that its record is in place.
     assert.ok(existsSync(join(state.records_dir, `${b.recompose.index}.json`)));
 
-    clock.now = 400;
+    clock.now = 400; late = 400;
     const went = await resume(state, g);
     const letter = recompose ? 'c' : 'b';
     assert.deepEqual([a.stage, planOf(a).quote.reference, handed.at(-1)], ['ready', entryAt(letter, 'commands/pool', letter === 'c' ? 21 : 11), [BATCH2, d.recompose.item]]);
@@ -2944,6 +2948,65 @@ test('a renewal before the last one is over goes on with what that one took alon
     await renew(state, recorded(), {}, g);
     assert.deepEqual([b.stage, b.after_record !== undefined], ['recomposing', true]);
   }
+});
+
+// Up to 24 finished cases were made again for one quote, or for a check that had not run.
+test('a refusal that names one record of a hand-in is of that record alone, and a check that did not run is none', async () => {
+  const whole = (item: string): ToolRun => ({ code: 1, stderr: '', stdout: `合成答复\n供模型引用\n${JSON.stringify({ call_result: 'error', acceptance: 'not_accepted', errors: [{ code: 'QUOTE_MISMATCH', item, message: '合成：引文不实' }] })}` });
+  const w: Awaited<ReturnType<typeof republished>> = await republished((items) => { const bad = w.cases[2].recompose.item; return items.includes(bad) ? whole(bad) : undefined; });
+  const { state, cases: [a, , c, , e], open, handed, g, note } = w;
+  await renew(state, open, { recompose: true }, g);
+  assert.deepEqual(handed.slice(0, 2), [[REC2, a.recompose.item, c.recompose.item, e.recompose.item], [REC2, a.recompose.item, e.recompose.item]], 'the others go in again at once, without it');
+  assert.deepEqual([a, c, e].map((row) => [row.stage, row.record_accepted]), [['accepted', true], ['queued', false], ['accepted', true]]);
+  await resume(state, g);
+  assert.match(note('recompose', c), /合成：引文不实/);
+
+  const later = await republished(), before = structuredClone(later.state), broken: RunTool = (skill, tool, args, stdin) => (tool === 'check-record.ts' ? Promise.resolve({ code: 1, stdout: '', stderr: 'spawn node EAGAIN' }) : later.g.run(skill, tool, args, stdin));
+  await assert.rejects(renew(later.state, later.open, { recompose: true }, { ...later.g, run: broken }), /沿用的重组记录 00 没有检查成.*spawn node EAGAIN/);
+  // Nothing was saved. The next start finds the state as it was and the plans under a tree that only the folder of that renewal names: their texts stand.
+  await renew(before, later.open, { recompose: true }, later.g);
+  assert.deepEqual(before.cases.map((row) => row.after_record?.carry?.includes('not the same any more') ?? false), [false, false, false, false, true]);
+});
+
+test('a case that waits for a ruling: its record goes along, a corrected manual ends the wait, and where all cases wait nothing is opened', async () => {
+  const waiting = async (row: CaseState, reference: string) => {
+    row.stage = 'excluded'; row.excluded = CLOSING.author_conflict; row.device_rounds = 1;
+    await writeFile(join('notes', `${row.k}.json`), JSON.stringify({ round: 1, cases: { [row.autoid]: { round: 1, judged: '合成', remedy: '合成', attribution: 'author_input', author_conflict: { author: '合成', manual: '合成', reference } } } }));
+  };
+  const one = await republished(), third = one.cases[2];
+  await waiting(third, entryAt('a', 'commands/pool', 1));
+  await renew(one.state, one.open, { recompose: true }, one.g);
+  assert.deepEqual([third.stage, third.excluded, third.record_accepted, third.after_record], ['excluded', CLOSING.author_conflict, true, undefined]);
+  assert.ok(one.handed[0]!.includes(third.recompose.item), 'the run the compile is at has its record');
+  assert.equal(flagOf(openCalls(one.calls).at(-1)!, '--exclude'), third.autoid);
+  await writeFile('scope.md', `# User verbatim scope (recorded by main session)\n\n## Case ${third.autoid}\nUser decision: test it as written\n`);
+  await renew(one.state, JSON.parse(readFileSync(one.state.open!, 'utf8')), {}, one.g);
+  assert.deepEqual([third.record_accepted, third.prior?.length, ['accepted', 'writing'].includes(third.stage)], [true, 1, true], JSON.stringify(third));
+
+  // The sentence the conflict quotes is another one now.
+  const two = await republished(), again = two.cases[2];
+  await waiting(again, entryAt('a', 'manual/limits', 8));
+  const step = await renew(two.state, two.open, { recompose: true }, two.g);
+  assert.match(step.message, /其中 02 引用的手册原文已经改了，不再等裁定/);
+  assert.deepEqual([again.excluded, again.record_accepted, flagOf(openCalls(two.calls).at(-1)!, '--exclude')], [undefined, true, undefined]);
+
+  for (const recompose of [false, true]) {
+    const all = await republished(), plan = all.state.plan_run;
+    for (const row of all.cases) await waiting(row, entryAt('a', 'commands/pool', 1));
+    const kept = await renew(all.state, all.open, recompose ? { recompose } : {}, all.g);
+    assert.deepEqual([kept.kept, all.state.plan_run, all.cases.every((row) => row.stage === 'excluded'), openCalls(all.calls).length, existsSync('renew-1')], [true, plan, true, recompose ? 1 : 0, false]);
+    assert.match(kept.message, /5 条都在等作者或用户裁定/);
+  }
+});
+
+test('manuals the Hub was only reading again renew nothing', async () => {
+  const { state, open, calls, g } = await republished(), plan = state.plan_run;
+  // The runs the compile is at name the versions of their packs, and the new ones read the tree they read.
+  const same = async (dir: string) => writeFile(join(dir, 'run.json'), JSON.stringify({ ...JSON.parse(readFileSync(join(dir, 'run.json'), 'utf8')), root: 'a'.repeat(64), pack: 'synthetic@1' }));
+  await same('plan-run'); await same('recompose-run');
+  const run: RunTool = async (skill, tool, args, stdin) => { const did = await g.run(skill, tool, args, stdin); if (tool === 'download-run.ts') await same(flagOf(args, '--out')!); return did; };
+  const step = await renew(state, open, { recompose: true }, { ...g, run });
+  assert.deepEqual([step.kept, state.plan_run, state.cases.map((row) => row.stage), calls.some((call) => call.tool === 'recompose/submit-records.ts'), existsSync('renew-1')], [true, plan, ['ready', 'ready', 'ready', 'ready', 'ready'], false, false]);
 });
 
 test('renew onto a new booking omits the released booking\'s pinned bed documents so open-compile binds the new booking\'s revisions', async () => {

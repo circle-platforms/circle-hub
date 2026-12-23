@@ -48,6 +48,7 @@ export interface CaseView {
   stopped?: string; stop_kind?: StopKind; judge_gate?: { stage: string; plan_run: string; plan_sha256: string; code?: string }; excluded?: string; run_index?: string; device_rounds?: number; review?: string[];
   /** The case is not in the run the compile is at: it passed in the run with these returns. `whole`: its workbook passed as a whole there, and is what is delivered. */
   passed_in?: string; whole?: true;
+  after_record?: { taken?: true }; hand_in?: unknown;
   prior?: Array<{ plans: string; returns: string; notes?: string }>;
 }
 export interface StateView {
@@ -108,6 +109,8 @@ export interface Position {
 }
 
 const RUNNING = new Set(['queued', 'recomposing', 'accepted', 'writing', 'auditing']);
+/** A record taken along to a new recomposition run whose hand-in was cut off. The case stands as stopped until its answer is known, and is not at its end: the pipeline hands the record in again. */
+const handInCut = (c: { stage: string; after_record?: { taken?: true }; hand_in?: unknown }): boolean => c.stage === 'stopped' && c.after_record?.taken === true && c.hand_in !== undefined;
 
 async function readJson(path: string): Promise<unknown> {
   try { return JSON.parse(await readFile(path, 'utf8')); } catch { return null; }
@@ -468,7 +471,7 @@ export async function position(input: { state: string; open: string; recomposeDi
       limits: { device_rounds: MAX_ROUNDS, volumes: MAX_VOLUMES },
       width: typeof state.width === 'number' && state.width >= 1 ? Math.floor(state.width) : 1,
       volume: state.volume ? { ...state.volume } : null,
-      counts: { cases: state.cases.length, in_play: inPlay.length, ready: count('ready'), in_run: inPlay.filter((c) => c.passed_in === undefined).length, stopped: count('stopped'), excluded: count('excluded'), unfinished: state.cases.filter((c) => RUNNING.has(c.stage)).length },
+      counts: { cases: state.cases.length, in_play: inPlay.length, ready: count('ready'), in_run: inPlay.filter((c) => c.passed_in === undefined).length, stopped: count('stopped'), excluded: count('excluded'), unfinished: state.cases.filter((c) => RUNNING.has(c.stage) || handInCut(c)).length },
       device_rounds: state.rounds ?? Math.max(0, ...state.cases.map((c) => c.device_rounds ?? 0)),
       stopped: state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ k: c.k, autoid: c.autoid, reason: c.stopped ?? '', ...(judgeRefusedStop(c) ? { kind: 'judge_refused' as const, resume_judge: c.judge_gate !== undefined } : {}) })),
       attribution_codes: ATTRIBUTION.map((code) => ({ code, label: labelOf('attribution', code) })),

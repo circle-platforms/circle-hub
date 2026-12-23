@@ -54,6 +54,8 @@ export interface FlowOptions {
   /** Start with the records that an earlier version's scheduled opener would have created. */
   legacyScopes?: boolean;
   fail?: DeviceFailure[];
+  /** The analysis of a failure finds the test case in conflict with the manual: the step of the author against the entry its plan cites, both word for word. */
+  conflict?: true;
   skip?: { cases: string[]; reason: string; afterDeviceFailure?: boolean };
   weight?: { record?: number; plan?: number };
   slip?: CasePlace & { times: number };
@@ -429,6 +431,10 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
         return { judged: '合成失败分析', cause: '合成原因', remedy: '合成修正', evidence: { excerpt: 'E1', from_line: beyond, to_line: beyond } };
       }
       // handed back as a real analysis does since decision 263: the line of the runner log by its number (E1 of the task file), and the program takes the text
+      if (options.conflict) {
+        const step = options.cases.find((one) => one.autoid === autoid)!.step ?? GOOD_STEP, entry = citedEntry(join(folder, state().plan_dir), step)!;
+        return { judged: '测试用例与手册说法相反（模型的判断，未经确认）', cause: '合成：作者的步骤和手册条目不一致', remedy: '由作者或用户裁定', attribution: 'author_input', evidence: { excerpt: 'E1', from_line: at + 1, to_line: at + 1 }, author_conflict: { author: step, manual: entry.text, reference: entry.reference } };
+      }
       const refused = refusedByDevice().has(autoid);
       if (options.fail?.some(one => one.rejected !== undefined && idOf(one) === autoid)) return {
         judged: '设备拒绝了这一次命令调用（模型的判断，未经确认）', cause: '编写时选用的设备调用不符合命令的进入方式',

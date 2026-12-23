@@ -9,7 +9,11 @@ import { isRecord } from './text.ts';
 export interface TreeTexts { root: string; texts: ReadonlyMap<string, string>; places: ReadonlyMap<string, string> }
 
 const REFERENCE = /tree:([0-9a-f]{64})\/([^\s"\\]+?@[0-9a-f]{64})/g;
+/** A reference to a whole node: the field holds nothing else, as such a reference has no end of its own in a text. */
+const NODE = /^tree:[0-9a-f]{64}\/([^\s"\\@]+)$/;
 const placeOf = (key: string): string => key.slice(0, key.lastIndexOf('@'));
+/** All that a tree says at one node, or null where it has no such node. */
+const nodeText = (tree: TreeTexts, path: string): string | null => { const found = [...tree.texts].filter(([key]) => placeOf(key) === path).map(([, text]) => text).sort(); return found.length ? found.join('\n') : null; };
 /** The path of a node as a person reads it; a reference a model wrote wrong may hold a sign that is no part of an encoded path. */
 const readable = (path: string): string => { try { return decodeURI(path); } catch { return path; } };
 
@@ -62,10 +66,16 @@ export function underTree(value: unknown, before: readonly TreeTexts[], now: Tre
     changed.add(readable(placeOf(key)));
     return reference;
   };
+  const whole = (reference: string, path: string): string => {
+    const text = nodeText(now, path), was = before.map((tree) => nodeText(tree, path)).find((one) => one !== null);
+    if (text !== null && text === was) return `tree:${now.root}/${path}`;
+    changed.add(readable(path));
+    return reference;
+  };
   // A checkpoint of a plan names the tree it holds for by its root alone (criteria, scope_root).
   const roots = new Set(before.map((tree) => tree.root));
   const walk = (part: unknown): unknown =>
-    typeof part === 'string' ? roots.has(part) ? now.root : part.replace(REFERENCE, (reference, _root: string, key: string) => written(reference, key))
+    typeof part === 'string' ? roots.has(part) ? now.root : NODE.test(part) ? whole(part, NODE.exec(part)![1]!) : part.replace(REFERENCE, (reference, _root: string, key: string) => written(reference, key))
     : Array.isArray(part) ? part.map(walk)
     : isRecord(part) ? Object.fromEntries(Object.entries(part).map(([name, one]) => [name, walk(one)]))
     : part;

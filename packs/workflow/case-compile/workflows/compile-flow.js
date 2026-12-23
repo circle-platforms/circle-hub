@@ -324,13 +324,13 @@ async function openCompile() {
   phase('创建运行')
   const judge = ctx.judge
   const flags = (list) => list.filter(([, v]) => v !== undefined).map(([k, v]) => '--' + k + ' ' + q(v))
-  // Later opens use the selection, specification and booking sealed on the first open, even if a launch file has changed since.
+  // Later opens use the selection and the specification sealed on the first open, even if a launch file has changed since.
   const headOpt = ctx.part ? [] : flags([['product', ctx.product], ['build', ctx.build], ['booking', ctx.booking], ['install-run', ctx.installRun]])
   const tailOpt = ctx.part ? [] : flags([['version', ctx.version], ['autoid', ctx.autoid], ['scope', ctx.scope], ['exclude', ctx.exclude], ['spec', ctx.spec], ['contract', ctx.contract], ['inventory', ctx.inventory], ['profile', ctx.profile]])
   const words = [
     HUB, ...(judge === 'plumb' ? ['--plumb %PLUMB_URL%'] : []), '--subject ' + q(ctx.subject), ...headOpt,
     ...(!ctx.part && ctx.bookingAcquired ? ['--booking-acquired yes'] : []), '--out ' + q(ctx.open), ...tailOpt,
-    ...(ctx.part ? ['--schedule ' + q(root.open)] : []),
+    ...(ctx.part ? ['--schedule ' + q(root.open), ...launchBooking(undefined)] : []),
     ...(judge === 'plumb' ? [] : ['--judge ' + judge]),
   ]
   const command = nodeCmd('open-compile.ts') + ' ' + words.join(' ') + ' ' + THREE()
@@ -670,8 +670,9 @@ async function compile() {
       // The failures of the round that is back, whole or in part, are analysed first, as a rework would have done: their writers are given what the analysis kept.
       const todo = [...s.returns.rows, ...(s.returns.so_far ?? [])].filter((r) => r.failed && r.output && !s.notes.have.includes(r.index))
       if (todo.length) await analyze(g, s, todo)
-      const renewed = await pipeline(['renew --state ' + q(ctx.state), '--open ' + q(s.open), ...(recompose ? ['--recompose yes', '--opened ' + q(ctx.open)] : []), ...launchBooking(recorded)].join(' '), recompose ? '手册或用例重组包有了新版本，带着没受影响的接着做' : '工作流包有了新版本，带着已写好的接着做', s.judge, opening)
+      const renewed = await pipeline(['renew --state ' + q(ctx.state), '--open ' + q(s.open), '--opened ' + q(ctx.open), ...(recompose ? ['--recompose yes'] : []), ...launchBooking(recorded)].join(' '), recompose ? '手册或用例重组包有了新版本，带着没受影响的接着做' : '工作流包有了新版本，带着已写好的接着做', s.judge, opening)
       if (typeof renewed.message === 'string') log(renewed.message)
+      if (renewed.kept) return { event: 'next' }
       g.cp = emptyCheckpoint()
       g.dirty = true; g.lastMark = ''
       return { event: 'next' }
@@ -771,7 +772,7 @@ async function compile() {
       // Decision 219: nothing is resubmitted by itself. Every reason the Hub gives for not sending a dispatch needs someone to act or time to pass, and
       // whether to send the plans again was once decided from the wording of those reasons. The flow stops with them; starting it again is how the
       // member says the reason is handled, and that start resubmits the plans once (relaunch_resubmit).
-      const factText = facts.map((f) => f.fact).join('；'), nextHint = facts.map((f) => f.next_action).filter(Boolean).join('；')
+      const factText = facts.map((f) => f.fact).join('；'), nextHint = [...new Set(facts.map((f) => f.next_action))].filter(Boolean).join('；')
       // A start again resubmits the plans once (relaunch_resubmit): a stop after that says so, so that starting again is not taken for something not tried yet.
       const relaunched = g.cp.relaunch_resubmits[s.merge.run] !== undefined, tried = relaunched ? '重新启动后已原样重新提交 1 次仍未发到设备' : ''
       g.cp.stopped_unsent[s.merge.run] = s.returns.dir; g.dirty = false; await saveCheckpoint(g.cp)

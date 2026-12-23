@@ -40,7 +40,7 @@ const keyed = (compile: string, batch: number, args: Record<string, unknown>): R
 
 export async function openBatchRuns(
   call: CallTool,
-  input: { origin: string; token: string; open: Record<string, unknown>; openFile: string; batch: number },
+  input: { origin: string; token: string; open: Record<string, unknown>; openFile: string; batch: number; /** Cases of the batch the plan run leaves out, whose records are handed in too. */ also?: readonly string[] },
   retry?: RetryControl,
 ): Promise<BatchRuns & { batch: number; opened: boolean }> {
   const { open, batch } = input, planRun = String(open.plan_run ?? ''), compile = String(open.recompose_run ?? '');
@@ -61,7 +61,7 @@ export async function openBatchRuns(
     const begun = await call('start_run', keyed(compile, batch, {
       pack: 'recompose', product: open.product, build: open.build, knowledge_of: planRun, ...(typeof open.version === 'string' && open.version ? { version: open.version } : {}),
       inputs: { subject: subjectOf(open).startsWith('src:') ? { reference: subjectOf(open) } : { external: subjectOf(open) }, ...(spec.length ? { evidence: spec.map((file) => ({ external: file })) } : {}) },
-      parameters: { scope: { words: `${scope}（第 ${batch} 批，共 ${String(row.total ?? batches.length)} 批）`, cases } },
+      parameters: { scope: { words: `${scope}（第 ${batch} 批，共 ${String(row.total ?? batches.length)} 批）`, cases: [...new Set([...cases, ...(input.also ?? [])])] } },
     }));
     const run = runOf(begun), record = typeof begun.envelope?.record === 'string' ? begun.envelope.record : null;
     if (begun.failed || run === null || record === null) throw notOpened(`第 ${batch} 批的用例重组运行`, begun);
@@ -88,11 +88,11 @@ export async function openBatchRuns(
   return { ...runs, batch, opened: true };
 }
 
-export async function openBatchRunsToFile(input: { hub: string; bearer: string; openFile: string; batch: number }, connect: (origin: string, bearer: string) => CallTool = hubTools, retry?: RetryControl): Promise<BatchRuns & { batch: number; opened: boolean }> {
+export async function openBatchRunsToFile(input: { hub: string; bearer: string; openFile: string; batch: number; also?: readonly string[] }, connect: (origin: string, bearer: string) => CallTool = hubTools, retry?: RetryControl): Promise<BatchRuns & { batch: number; opened: boolean }> {
   const origin = parseHubOrigin(input.hub), openFile = resolve(input.openFile);
   let open: unknown;
   try { open = JSON.parse(await readFile(openFile, 'utf8')); } catch { throw refused(`--open ${input.openFile} 读不出 JSON`, '传入这次编译的创建运行记录'); }
   if (!isRecord(open)) throw refused(`--open ${input.openFile} 不是 open-compile.ts 写的文件`, '传入这次编译的创建运行记录');
   if (!Number.isInteger(input.batch)) throw refused('--batch 不是整数批号', '传入要创建运行的批号');
-  return openBatchRuns(connect(origin, input.bearer), { origin, token: input.bearer, open, openFile, batch: input.batch }, retry);
+  return openBatchRuns(connect(origin, input.bearer), { origin, token: input.bearer, open, openFile, batch: input.batch, ...(input.also?.length ? { also: input.also } : {}) }, retry);
 }

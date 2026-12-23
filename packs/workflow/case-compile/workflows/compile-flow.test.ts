@@ -1005,7 +1005,7 @@ test('a launch asks the Hub whether the inputs of the folder\'s compile are the 
     updated = [...changed]; mark = world.commands.length; reading = 2;
     await world.run(startArgs());
     const renewed = world.commands.slice(mark).find((command) => shape([command])[0] === 'pipeline.ts renew')!;
-    assert.deepEqual([renewed.includes(' --recompose yes '), renewed.includes(' --opened ') && word(renewed, '--opened'), count(mark, 'pipeline.ts renew'), count(mark, 'pipeline.ts set-aside')], [recompose, recompose && 'open-compile.json', 3, 0], changed.join());
+    assert.deepEqual([renewed.includes(' --recompose yes '), renewed.includes(' --opened ') && word(renewed, '--opened'), count(mark, 'pipeline.ts renew'), count(mark, 'pipeline.ts set-aside')], [recompose, 'open-compile.json', 3, 0], changed.join());
   }
 
   // The specification and the workflow pack were updated, and the Hub accepts what is written under them.

@@ -720,9 +720,13 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const rounds: Record<string, number> = {};
     for (const outcome of assembly.cases.filter(reworked)) rounds[outcome.autoid] = new Set(outcome.history.filter((h) => h.verdict === 'fail' || h.audit).map((h) => planDigest(plans.get(dispatches[h.ordinal - 1].plan_run)!, outcome.autoid)).filter((digest): digest is string => digest !== null)).size;
     const authored = Object.fromEntries(Object.entries(originals).map(([autoid, original]) => [autoid, original.lines.flatMap((line) => line.expected)]));
+    // A conflict names the manuals its run read. After a renewal on other manuals only the plan runs from before it hold them.
+    const cited = new Set(Object.values(notes.cases).flatMap((note) => (note.author_conflict ? [note.author_conflict.reference] : [])));
+    const trees = new Map<string, unknown>([...dispatches, ...unsent].map((d) => [d.plan_run, plans.get(d.plan_run)?.run.root])), held = (reference: string): boolean => [...trees.values()].some((root) => typeof root === 'string' && reference.startsWith(`tree:${root}/`));
+    if ([...cited].some((reference) => !held(reference))) for (const run of preRenewPlanRuns) if (!trees.has(run)) trees.set(run, (await runOf(run))?.root);
     const conflictGround: ConflictGround = {
       authored: Object.fromEntries(Object.entries(originals).map(([autoid, original]) => [autoid, authoredWords(original)])),
-      ...(await citedStatements(origin, bearer, new Set(Object.values(notes.cases).flatMap((note) => (note.author_conflict ? [note.author_conflict.reference] : []))), [...dispatches, ...unsent].map((d) => d.plan_run), (run) => plans.get(run)?.run.root, sourceRetry)),
+      ...(await citedStatements(origin, bearer, cited, [...trees.keys()], (run) => trees.get(run), sourceRetry)),
     };
     // The recomposition record of the plan run that wrote each failed case last: the registered mark of a case the specification says is unsupported is read from it (functions/unsupported.ts).
     const lateOf = new Map<string, RunLate | null>(), recompositions = new Map<string, unknown>();

@@ -14,6 +14,9 @@ test('a reference goes under the new tree while its text stands at the same plac
   const record = { item: 'n/1', note: `见 ${reference('a', 'commands/pool', 1)}，和下一条`, sources: [reference('a', 'commands/pool', 2)], lines: 3 };
   assert.deepEqual(underTree(record, [before], now), { value: { item: 'n/1', note: `见 ${reference('b', 'commands/pool', 11)}，和下一条`, sources: [reference('b', 'commands/pool', 2)], lines: 3 }, changed: [] });
   assert.deepEqual(underTree(underTree(record, [before], now).value, [before], now), underTree(record, [before], now), 'written once more it is the same');
+  // A reference to a whole node stands while everything the node says does.
+  const whole = (letter: string, path: string) => `tree:${root(letter)}/${path}`;
+  assert.deepEqual(underTree([whole('a', 'commands/pool'), whole('a', 'manual/%E5%90%88%E6%88%90%20%E9%A1%B5')], [before], now), { value: [whole('b', 'commands/pool'), whole('a', 'manual/%E5%90%88%E6%88%90%20%E9%A1%B5')], changed: ['manual/合成 页'] });
   const page = reference('a', 'manual/%E5%90%88%E6%88%90%20%E9%A1%B5', 3), unknown = reference('c', 'commands/pool', 9);
   assert.deepEqual(underTree([page, unknown, page], [before], now), { value: [page, unknown, page], changed: ['manual/合成 页', 'commands/pool'] });
   // The Hub names a command by the file of the command tree and its item there. Both change with any other command of that file: the text is the one it was.

@@ -1066,7 +1066,7 @@ type ReadMindmap = (skillsRoot: string, hub: string, subject: string, bearer: st
  * and the first plan run of the compile is the knowledge it follows. A selection that fits one scope is a plain compile, and so is one of a single case or of a
  * recomposition that is gone on with (the caller does not ask for a schedule then).
  */
-export async function scheduledOpen(input: { schedule: string; out: string; hub: string; bearer: string; scope?: ScopeFile; exclude?: string[]; subject: string; skillsRoot: string }, read: ReadMindmap = readSelection): Promise<ScheduledOpen> {
+export async function scheduledOpen(input: { schedule: string; out: string; hub: string; bearer: string; scope?: ScopeFile; exclude?: string[]; subject: string; skillsRoot: string; booking?: string; bookingAcquired?: boolean }, read: ReadMindmap = readSelection): Promise<ScheduledOpen> {
   try { return await scheduledOpenOf(input, read); } catch (error) {
     if (error instanceof CallFailure) throw new ScheduleRefusal(error.category, error.fact, error.next_action, { ...(error.path === undefined ? {} : { path: error.path }), ...(error.legal_form === undefined ? {} : { legal_form: error.legal_form }) });
     throw error;
@@ -1090,7 +1090,8 @@ async function scheduledOpenOf(input: Parameters<typeof scheduledOpen>[0], read:
   const text = (key: string): string | undefined => (typeof record[key] === 'string' && record[key] !== '' ? record[key] : undefined);
   return {
     given: {
-      subject: index.subject, product: index.product, build: index.build, booking: index.booking, bookingAcquired: record.booking_acquired === true,
+      // The booking of the first open is released when a pack is published; a launch after that names the one the compile is on now.
+      subject: index.subject, product: index.product, build: index.build, booking: input.booking ?? index.booking, bookingAcquired: input.booking === undefined || input.booking === index.booking ? record.booking_acquired === true : input.bookingAcquired === true,
       version: text('version'), contract: text('contract'), inventory: text('inventory'), profile: text('profile'), judge: record.judge === 'model' || record.judge === 'jev' ? record.judge : 'plumb',
       // The installation the first open verified is the one the later scopes are opened on, as a rework names it (pipeline.ts newPlanRun): a booking can have more than one.
       scope: now.scope, exclude: undefined, spec: undefined, installRun: text('install_run'), bookingFallback: undefined,
@@ -1113,7 +1114,7 @@ export async function main(argv: string[], readStdin: () => Promise<string[]> = 
     const spec = args.spec ? parseSpecBindings(await readFile(resolve(args.spec), 'utf8').catch(() => { throw new NotReady(`--spec 文件 ${args.spec} 读不到`, SYSEXITS.EX_USAGE); })) : undefined;
     const lines = await readStdin(), bearer = await requireBearerToken(async () => lines[0] ?? ''), scope = args.scope ? scopeFrom(args.scope) : undefined;
     // A single case and a recomposition that is gone on with are plain compiles, whatever --schedule says.
-    const scheduled = args.schedule === undefined || args.autoid !== undefined || reuse !== undefined ? null : await scheduledOpen({ schedule: args.schedule, out: args.out!, hub: args.hub!, bearer, scope, exclude, subject: args.subject!, skillsRoot });
+    const scheduled = args.schedule === undefined || args.autoid !== undefined || reuse !== undefined ? null : await scheduledOpen({ schedule: args.schedule, out: args.out!, hub: args.hub!, bearer, scope, exclude, subject: args.subject!, skillsRoot, ...(args.booking ? { booking: args.booking, bookingAcquired: args['booking-acquired'] === 'yes' } : {}) });
     const { opened, record, judge } = await openCompileToFile({ hub: args.hub!, bearer, plumbUrl: args.plumb, plumbKey: lines[1] ?? '', jevKey: lines[2] ?? '', judge: args.judge as 'plumb' | 'jev' | 'model' | undefined, subject: args.subject!, product: args.product, build: args.build, booking: args.booking, installRun: args['install-run'], bookingAcquired: args['booking-acquired'] === 'yes', bookingFallback: args['booking-fallback'] === 'yes', out: args.out!, version: args.version, autoid: args.autoid, scope, exclude, contract: args.contract, inventory: args.inventory, profile: args.profile, reuse, previousPlan: args['previous-plan'], spec, ...(scheduled?.given ?? {}) }, connect, skillsRoot, readRun, wait);
     const batchWords = `，预计时长未知${opened.batches.length > 1 ? `（超过单批上限，自动分 ${opened.batches.length} 批）` : ''}`;
     const scopeWords = scheduled?.plan === undefined ? '' : `；这是第 ${scheduled.plan.number} 个编译范围，共 ${scheduled.plan.total} 个，所选 ${scheduled.plan.cases} 条测试用例`;

@@ -69,6 +69,11 @@ test('the plan run\'s directory holds what has been done for it: the plans, the 
 
 // Decision 252: the Hub cuts the batches before the exclusions, so a plan run opened again with exclusions can hold the third batch
 // alone; its plans are judged against that batch's own recomposition run, which the merge finds by the batch number.
+test('a case whose record was being handed in again when the command ended is not at its end', async () => {
+  world({ cases: [c(0, { stage: 'stopped', stopped: '合成', after_record: { taken: true }, hand_in: { run: 'x' } }), c(1, { stage: 'stopped', stopped: '合成', hand_in: { run: 'x' } }), c(2, { stage: 'stopped', stopped: '合成', after_record: { taken: true } })] });
+  assert.deepEqual((({ stopped, unfinished }) => [stopped, unfinished])((await ask()).state!.counts), [3, 1]);
+});
+
 test('a later plan run that holds one batch of several is at that batch, under the number the compile cut it with', async () => {
   world({ cases: [c(0, { stage: 'excluded' }), c(1, { stage: 'excluded' }), c(2)] }, { recompose_run: 'run_01recomposerecompose00', plan_run: PLAN, batches: [{ batch: 3, total: 3, count: 1, cases: [autoid(2)] }] });
   const s = (await ask()).state!;

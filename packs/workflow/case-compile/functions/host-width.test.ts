@@ -15,6 +15,10 @@ test('a plan lowered before the terminals of the test hosts were widened gets th
   const block = (id: string, of: Record<string, unknown>) => ({ id, kind: 'OBSERVE_ASSERT', call: of });
   const blocks = [block('on', steps[0]!), block('q_width', steps[0]!), block('q', { ...steps[1]!, keywords: { context: 'host', timeout: 5 } }), block('r', steps[2]!)];
   assert.deepEqual(withHostWidth(plan({ blocks }), isShell), plan({ blocks: [blocks[0], blocks[1], { id: 'q_width_', kind: 'STEP', call: { ...width, keywords: { context: 'host' } }, description: HOST_WIDTH_TEXT }, blocks[2], blocks[3]] }));
+  // In a plan of blocks a requirement names the block by its place among those that make a call.
+  const configured = { id: 'c', kind: 'CONFIG' }, required = (after: number) => ({ blocks: [configured, ...blocks], execution_requirements: [{ after, criterion: 'x' }] });
+  const moved = (after: number) => ((withHostWidth(plan(required(after)), isShell) as ReturnType<typeof plan>).slots.plan[0]!.data.execution_requirements as Array<{ after: number }>)[0]!.after;
+  assert.deepEqual([1, 2, 3, 4].map(moved), [1, 2, 4, 5]);
   // Where an address of the case was replaced is said by position. A row that names no position is left as it is.
   const rebound = (...slots: string[]) => ({ receipt: 'rec:1', rebindings: slots.map((slot) => ({ slot, from: '192.0.2.1', to: '192.0.2.9' })) });
   const at = (value: unknown) => (value as ReturnType<typeof plan>).slots.plan[0]!.data.recomposition;
