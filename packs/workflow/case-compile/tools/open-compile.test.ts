@@ -10,6 +10,7 @@ import { currentTargetBuilds, envelopeOf, givenBookingOf, hubRunReader, main, No
 import { BED_DOCS, OTHER_BED_DOCS, bookingRow, compileMindmap, compileProjection } from '../testing/tool-projection.ts';
 import { makeSkills } from '../testing/tool-skills.ts';
 import { SCOPED_REOPEN } from '../testing/scoped-reopen.ts';
+import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { MANIFEST_DOC } from '../functions/test-support.ts';
 
 const BOOKING = 'run_01bookingbookingbooking0', BOOKING_B = 'run_01bookingbookingbooking1', RECOMPOSE = 'run_01recomposerecompose00', PLAN = 'run_01planplanplanplanplan00';
@@ -49,7 +50,7 @@ test('ready: both runs open in order, the plan run binds the recompose run after
   const { root, at, read } = await setup(), h = hub({ list_task_packs: packs(), 'start_run:recompose': RECOMPOSED, 'start_run:case-compile': PLANNED });
   const result = await run(argv(at('open-compile.json')), h.connect, root);
   assert.equal(result.code, 0, result.out);
-  assert.match(result.out, new RegExp(`^就绪：用例重组运行 ${RECOMPOSE}、脚本编写运行 ${PLAN}，共 2 条用例`));
+  assert.match(result.out, new RegExp(`^就绪：用例重组运行 ${RECOMPOSE}、脚本编写运行 ${PLAN}，共 2 条用例，同时最多派 ${agentsAtOnce()} 个子代理`));
   assert.deepEqual(h.calls.map((c) => c.name + ':' + String(c.args.pack ?? '')), ['list_task_packs:', 'start_run:recompose', 'start_run:case-compile']);
   const plan = h.calls[2]!.args as { predecessor: string; inputs: Record<string, unknown> };
   assert.equal(plan.predecessor, BOOKING);
@@ -168,6 +169,9 @@ test('a rework plan run reuses the accepted recompose run, and scope/exclude/aut
   const reopened = await run(argv(at('again.json'), ['--scope', at('scope-again.json'), '--exclude', SCOPED_REOPEN.exclude.join(','), '--recompose-run', RECOMPOSE, '--recompose-record', 'rec:' + 'c'.repeat(64)]), again.connect, root);
   assert.equal(reopened.code, 0, reopened.out); assert.deepEqual(again.calls[1]!.args.parameters, SCOPED_REOPEN);
   assert.match((await run(argv(at('bad.json'), ['--scope', at('missing.json')]), hub(answers).connect, root)).out, /^无法编译：--scope 文件 .*missing\.json 读不出 JSON/);
+  // A launch gave the content where the path of a file belongs, and was told to write the content it had written.
+  const content = await run(argv(at('bad.json'), ['--scope', JSON.stringify(scope)]), hub(answers).connect, root);
+  assert.deepEqual([content.code, /文件的路径/.test(content.out), content.out.includes(scope.cases[0]!)], [64, true, false], content.out);
   assert.equal(existsSync(at('bad.json')), false);
 });
 
