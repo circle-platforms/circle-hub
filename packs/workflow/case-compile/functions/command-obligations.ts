@@ -33,6 +33,8 @@ export const definitionKey=(identity:Pick<CommandIdentity,'tree_root'|'path'|'si
 export interface Operation {line:string;pointer:string;object:string;cleanup:boolean;input_register?:string}
 /** A line the tree gives no one command: why, or null where it says no more than that the line matches none. */
 export interface UnreadLine {unread:string|null}
+/** A command without one undo command: why, and the first forms where the locked tree has more than one, of which whoever wrote the plan takes the right one. */
+export interface NoUndo {no_undo:string;forms:string[]}
 export interface UndoneConfiguration {object:string;configured:number;inverse:number;until?:number;literals:string[];direction_known:boolean}
 export type CatalogCommandDefinition=CommandDefinition&{reference:string};
 function definitions(raw:unknown):CatalogCommandDefinition[]{
@@ -104,14 +106,14 @@ export function commandObligations(operations:readonly Operation[],slots:PlanSlo
 }
 
 /** Client lowering proposes inverses from the same replay as verification, before any cleanup has been written. */
-export function proposedInverses(operations:readonly Operation[],raw:unknown,runner?:RunnerCleanup,cellOutputType?:'ipv4'|'ipv6'):Map<string,ResolvedCommand|null|UnreadLine>{
- const proposed=new Map<string,ResolvedCommand|null|UnreadLine>();
+export function proposedInverses(operations:readonly Operation[],raw:unknown,runner?:RunnerCleanup,cellOutputType?:'ipv4'|'ipv6'):Map<string,ResolvedCommand|null|UnreadLine|NoUndo>{
+ const proposed=new Map<string,ResolvedCommand|null|UnreadLine|NoUndo>();
  const gaps=inspect(operations,{steps:[]},raw,[],runner,undefined,undefined,proposed,cellOutputType);
  for(const gap of gaps)if(!proposed.has(gap.pointer))proposed.set(gap.pointer,null);
  return proposed;
 }
 
-function inspect(operations:readonly Operation[],slots:Pick<PlanSlots,'steps'>,raw:unknown,sourceTexts:readonly string[],runner?:RunnerCleanup,covered?:RunnerCovered[],undoneConfigurations?:UndoneConfiguration[],proposed?:Map<string,ResolvedCommand|null|UnreadLine>,cellOutputType?:'ipv4'|'ipv6',commands?:ReadonlyMap<string,ParsedCommandAt>):AuthorityGap[]{
+function inspect(operations:readonly Operation[],slots:Pick<PlanSlots,'steps'>,raw:unknown,sourceTexts:readonly string[],runner?:RunnerCleanup,covered?:RunnerCovered[],undoneConfigurations?:UndoneConfiguration[],proposed?:Map<string,ResolvedCommand|null|UnreadLine|NoUndo>,cellOutputType?:'ipv4'|'ipv6',commands?:ReadonlyMap<string,ParsedCommandAt>):AuthorityGap[]{
  if(!operations.length&&!sourceTexts.length&&!slots.steps.some(step=>step.restore_for!==undefined))return [];
  const policy=readCommandPolicy(isRecord(raw)?raw.policy:undefined);
  const gaps:AuthorityGap[]=[];
@@ -326,15 +328,15 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
    if(proposed){
     // With no written cleanup, only a single fully parsed inverse is an automatic choice.
     const identity=operation.identity!,alternatives=alternativeInverses(identity,undefined,operation.segmentScope);
-    let candidate=alternatives.ambiguous?undefined:alternatives.identities[0];
+    let candidate=alternatives.ambiguous?undefined:alternatives.identities[0],forms:string[]=[];
     if(!candidate&&!alternatives.ambiguous){
      const rule=sourceRule(identity);
      if(rule){
       const choices=prefixInverses(identity,inversePath(identity,rule),rule,undefined,operation.segmentScope);
-      if(choices.size===1)candidate=choices.values().next().value;
+      if(choices.size===1)candidate=choices.values().next().value;else forms=[...choices.values()].map(resolvedLine);
      }
     }
-    proposed.set(operation.pointer,candidate&&modifies(candidate)?candidate:null);
+    proposed.set(operation.pointer,candidate&&modifies(candidate)?candidate:{no_undo:inverseProblem(operation,undefined)?.english??'no undo command is known for it',forms});
     continue;
    }
    const problem=inverseProblem(operation,rest[next]);if(problem)note(problem.pointer,problem.message,problem.english,problem.verdict,problem.obligation);next++;

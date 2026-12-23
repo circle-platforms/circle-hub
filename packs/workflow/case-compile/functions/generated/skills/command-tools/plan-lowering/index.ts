@@ -41,8 +41,11 @@ export interface PlanLoweringContext {
   /** Whether a device line writes configuration, read from the locked catalog's declared access levels; false makes the line owe no cleanup. Absent: every line outside read_only does. */
   configures?: (line: string, inputRegister?: string) => boolean;
   /** Only live operations are returned, by original pointer. A null inverse is unresolved. */
-  /** Of each operation that needs one, its undo command: null where the product declares none. `unread` where the tree gives the line no one command: why, or null where the line matches none. */
-  requiredInverses?: (operations: readonly CleanupSource[]) => ReadonlyMap<string, string | null | { unread: string | null }>;
+  /**
+   * Of each operation that needs one, its undo command: null where none may be sent. `unread` where the tree gives the line no one command: why, or null where the line
+   * matches none. `no_undo` where the line has no one undo command: why, and the first `forms` where the tree has more than one.
+   */
+  requiredInverses?: (operations: readonly CleanupSource[]) => ReadonlyMap<string, string | null | { unread: string | null } | { no_undo: string; forms: string[] }>;
 }
 export interface PlanLoweringProblem { code: string; pointer: string; message: string }
 export interface PlanReviewFlag { block_id: string; pointer: string; code: string; status: 'unconfirmed'; reason: string }
@@ -859,6 +862,12 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       if (required) {
         if (!required.has(e.ptr)) continue;
         const undo = required.get(e.ptr)!;
+        if (isRecord(undo) && 'no_undo' in undo) {
+          problems.push({ code: 'cleanup_inverse_unknown', pointer: e.ptr, message: `${e.id} (${e.line}): ${undo.forms.length > 1
+            ? `its undo command has more than one form in the locked tree, such as ${undo.forms.map((form) => JSON.stringify(form)).join(' and ')}, and the program does not choose. Write the one that undoes this line into manual_cleanup_blocks, with cleanup_mode "manual"`
+            : `${undo.no_undo}. A plan with this command is refused in every cleanup_mode`}` });
+          continue;
+        }
         if (isRecord(undo)) {
           problems.push(undo.unread === null
             ? { code: 'command_not_in_tree', pointer: e.ptr, message: `${e.id} (${e.line}) is not a complete command of the locked command tree, so nothing can be said of its undo command. See its syntax with cmd-lookup.ts --check '<command>'` }
@@ -873,11 +882,13 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
         command = inv?.command ?? null;
       }
       if (cleanupMode === 'none') { problems.push({ code: 'cleanup_mode_invalid', pointer: e.ptr, message: `${e.id} (${e.line}) modifies configuration and requires cleanup; cannot use cleanup_mode: "none"` }); continue; }
-      if (!command) { problems.push({ code: 'cleanup_inverse_unknown', pointer: e.ptr, message: `${e.id} (${e.line}) has no declared undo rule or executor cleanup; declare a product rule or use cleanup_mode: "manual"` }); continue; }
+      if (!command) { problems.push({ code: 'cleanup_inverse_unknown', pointer: e.ptr, message: `${e.id} (${e.line}) has no undo command that the product declares and that may be sent on ${e.object}.${e.method}` }); continue; }
       out.push({ id: `cleanup_${e.id}`, object: e.object, method: e.method, line: command, refs: e.refs, session: e.session, origin: { at: e.ptr, added: UNDOES, line: command },
         ...(e.input_register && (command.includes('{}') || command.includes('{0}')) ? { input_register: e.input_register } : {}) });
     }
-    return out;
+    // What was set up last is undone first, whoever wrote the undo: written ahead of the others, a right one was refused as missing.
+    const at = new Map(entries.map((entry, n) => [entry.id, n])), place = (one: { id: string }): number => at.get(one.id) ?? at.get(one.id.replace(/^cleanup_/, '')) ?? -1;
+    return out.sort((a, b) => place(b) - place(a));
   };
   // A step or a block that puts a file on a host becomes the commands that carry it.
   const hostFile = (call: Record<string, unknown>, pointer: string): string[] | null => {

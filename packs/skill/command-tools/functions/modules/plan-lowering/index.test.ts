@@ -540,10 +540,11 @@ test('cleanup_mode manual prefixes cleanup_ without double prefixing and avoids 
   const blocks = (out.payload.slots!.plan[0].data as any).blocks as Array<{ id: string; cleanup?: boolean; call: { args: string[] } }>;
   const ids = blocks.map((b) => b.id);
   assert.equal(new Set(ids).size, ids.length, `expected unique block IDs, got ${JSON.stringify(ids)}`);
-  assert.deepEqual(ids, ['b_custom_a', 'b_custom_b', 'cleanup_b_custom_a', 'cleanup_b_custom_b']);
+  // What was set up last is undone first, in whatever order the writer listed the undos.
+  assert.deepEqual(ids, ['b_custom_a', 'b_custom_b', 'cleanup_b_custom_b', 'cleanup_b_custom_a']);
   assert.deepEqual(
     blocks.filter((b) => b.cleanup).map((b) => [b.id, b.call.args[0]]),
-    [['cleanup_b_custom_a', 'clear custom-a'], ['cleanup_b_custom_b', 'clear custom-b']],
+    [['cleanup_b_custom_b', 'clear custom-b'], ['cleanup_b_custom_a', 'clear custom-a']],
   );
   assert.deepEqual(out.review_flags, [
     { block_id: 'cleanup_b_custom_a', pointer: '/manual_cleanup_blocks/0', code: 'manual_inverse_unverified', status: 'unconfirmed', reason: '无规则覆盖A' },
@@ -579,12 +580,12 @@ test('cleanup_mode manual preserves auto-derived inverse cleanups for uncovered 
   const blocks = (out.payload.slots!.plan[0].data as any).blocks as Array<{ id: string; cleanup?: boolean; call: { args: string[] } }>;
   const ids = blocks.map((b) => b.id);
   assert.equal(new Set(ids).size, ids.length, `expected unique block IDs, got ${JSON.stringify(ids)}`);
-  // Manual cleanup for b_custom + reverse-order auto-derived cleanups for uncovered b_toggle and b_health (b_pool is runner-covered, b_show is read-only).
+  // The undo of b_custom by hand and those of b_toggle and b_health by rule, in the reverse of the order they were set up in (b_pool is runner-covered, b_show is read-only).
   assert.deepEqual(
     blocks.filter((b) => b.cleanup).map((b) => [b.id, b.call.args[0]]),
     [
-      ['cleanup_b_custom', 'clear custom-thing'],
       ['cleanup_b_toggle', 'widget feature off 192.0.2.74'],
+      ['cleanup_b_custom', 'clear custom-thing'],
       ['cleanup_b_health', 'no widget health p1'],
     ],
   );
@@ -1237,6 +1238,10 @@ test('an address that did not resolve is refused once; a line outside the comman
   assert.ok(!unresolved.ok && !unresolved.problems.some((p) => p.code === 'cleanup_inverse_unknown') && unresolved.problems.some((p) => p.code === 'address_binding_unresolved'), JSON.stringify(unresolved));
   const unread = lowerPlanIr(readPlan({ cleanup_mode: 'auto', steps: [{ ...steps[0], args: ['widget ad pool1'] }] }), ctx(inverses({ unread: null })));
   assert.deepEqual(unread.ok ? [] : unread.problems.map((p) => p.code), ['command_not_in_tree']);
+  // A writer is sent to manual_cleanup_blocks where one of the forms is taken there, and told that nothing helps where none is.
+  const owed = (undo: { no_undo: string; forms: string[] }) => { const got = lowerPlanIr(readPlan({ cleanup_mode: 'auto', steps: [{ ...steps[0], args: ['widget add pool1'] }] }), ctx({ requiredInverses: (operations: readonly { ptr: string }[]) => new Map(operations.map((operation) => [operation.ptr, undo])) })); return got.ok ? [] : got.problems.map((p) => [p.code, p.message]); };
+  assert.deepEqual(owed({ no_undo: 'x', forms: ['no widget add', 'no widget add pool1'] }), [['cleanup_inverse_unknown', 'set (widget add pool1): its undo command has more than one form in the locked tree, such as "no widget add" and "no widget add pool1", and the program does not choose. Write the one that undoes this line into manual_cleanup_blocks, with cleanup_mode "manual"']]);
+  assert.deepEqual(owed({ no_undo: 'the undo command /commands/no/widget/add is not in the locked tree', forms: [] }), [['cleanup_inverse_unknown', 'set (widget add pool1): the undo command /commands/no/widget/add is not in the locked tree. A plan with this command is refused in every cleanup_mode']]);
   // Where the tree knows the command and leaves the line open, the reason is said and not that the tree has no such command.
   const open = lowerPlanIr(readPlan({ cleanup_mode: 'auto', steps: [{ ...steps[0], args: ['widget add pool1'] }] }), ctx(inverses({ unread: '/commands/widget/add reads its arguments in 2 ways: a | b' })));
   assert.deepEqual(open.ok ? [] : open.problems.map((p) => [p.code, p.message]), [['command_not_settled', 'set (widget add pool1): /commands/widget/add reads its arguments in 2 ways: a | b. So nothing can be said of its undo command']]);

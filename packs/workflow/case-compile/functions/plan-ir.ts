@@ -11,7 +11,7 @@ import { commandTemplate, isCommandTemplate, resolvedLine, type ResolvedCommand 
 import { identityKey, valueProblem } from './typed-contract.ts';
 import { bindArguments } from './binding.ts';
 import { accessRefusal, type CommandCatalog } from './plan-commands.ts';
-import { commandDefinitions, proposedInverses, writtenAddresses, type Operation, type UnreadLine } from './command-obligations.ts';
+import { commandDefinitions, proposedInverses, writtenAddresses, type NoUndo, type Operation, type UnreadLine } from './command-obligations.ts';
 import { HubReplyError, sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { lockedTree, selectedCatalog, type LockedTree } from './generated/skills/command-tools/command-check/catalog-selection.ts';
 import { fetchBytesRetrying, getRetrying, KNOWLEDGE_MAX_BYTES, MAX_BYTES, type RetryControl } from './hub-retry.ts';
@@ -86,16 +86,16 @@ export function requiredInverses(policy: CommandPolicy | null, catalog: LockedTr
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key)!.push({ object: e.object, line: e.line, input_register: e.input_register, pointer: e.ptr, cleanup: false });
     }
-    const proposed = new Map<string, ResolvedCommand | null | UnreadLine>();
+    const proposed = new Map<string, ResolvedCommand | null | UnreadLine | NoUndo>();
     const raw = { ...selected, root: catalog.root, complete: catalog.complete, policy } as CommandCatalog;
     for (const ops of groups.values()) {
       for (const [ptr, inverse] of proposedInverses(ops, raw, contract.cleanup, contract.cellOutputType)) proposed.set(ptr, inverse);
     }
-    const required = new Map<string, string | null | UnreadLine>();
+    const required = new Map<string, string | null | UnreadLine | NoUndo>();
     for (const { object, method, ptr } of entries) {
       const candidate = proposed.get(ptr);
       if (candidate === undefined) continue;
-      if (candidate && 'unread' in candidate) { required.set(ptr, candidate); continue; }
+      if (candidate && ('unread' in candidate || 'no_undo' in candidate)) { required.set(ptr, candidate); continue; }
       const target = runtimeMethod(contract, object, method);
       const first = target?.parameters.find(p => p.kind === 'positional_only' || p.kind === 'positional_or_keyword');
       const permitted = candidate && first && !first.redacted && allowedCall(profile, object, method)?.parameters[first.name] === 'device_cli'

@@ -79,8 +79,8 @@
     },
     {
       "path": "agents/compile-writer.md",
-      "sha256": "e44a31d3940dee0c1c6dfc560322d6d20343d09d6073d3507c713cdca36cc828",
-      "size": 22677
+      "sha256": "bc0355851b55e062d7ed447f3d249346b71517ae05e621c00d25342f3fc5c8b9",
+      "size": 22886
     },
     {
       "path": "checks.json",
@@ -174,8 +174,8 @@
     },
     {
       "path": "functions/authoring-brief.ts",
-      "sha256": "60360d5c7b82328fb6513236f20135192a7c9c4f8b7cf9b421c3faed6dc94e1c",
-      "size": 106686
+      "sha256": "1d6fa7a85176bf3fd8c0484d3dd0e4d6eedfe7385bbc3ad2ef453282b9db625d",
+      "size": 106690
     },
     {
       "path": "functions/batch-runs.ts",
@@ -309,8 +309,8 @@
     },
     {
       "path": "functions/command-obligations.ts",
-      "sha256": "aceac20cae655150b88b2447d8beddfe9b8cd8af4a036df53bc15bcb8e1efca0",
-      "size": 38147
+      "sha256": "b5cbeed4ba89438cfb4c52a9d88efb3156301605497e66f76845efaba2edfa5f",
+      "size": 38546
     },
     {
       "path": "functions/command-tree-verdict.ts",
@@ -489,8 +489,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/index.ts",
-      "sha256": "7249d881711dffde5af9cb3625e34826b3ca949b9172073202561f4a2cd1f8f2",
-      "size": 81770
+      "sha256": "863f1300dda7103a9db0caf240786165f40e5ad8f7be73369ba1d6b28df90b89",
+      "size": 82841
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/plan-ir.schema.json",
@@ -684,8 +684,8 @@
     },
     {
       "path": "functions/plan-ir.ts",
-      "sha256": "35af6a7250d67e7a8a1b9cb762933ee7342712436b8d3f249aeded11085e9d8f",
-      "size": 25639
+      "sha256": "94ec52f81315ebb65fa8c398704504397b08f98cc91c958ab3b8e750563963b4",
+      "size": 25698
     },
     {
       "path": "functions/plan-state.ts",
@@ -779,8 +779,8 @@
     },
     {
       "path": "functions/rework-history.ts",
-      "sha256": "a904c2de3b1be92a5c2339eaa98f5d50b257a6ffbedeed4f5e1489026c3b6e0e",
-      "size": 143417
+      "sha256": "0b3df53cafcfa2b372e0f338d77976567f0618a8352c014b52a50f12afbd95d4",
+      "size": 144240
     },
     {
       "path": "functions/round-position.ts",
@@ -864,8 +864,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "ccb7f76b96e4fe1e826b2121ce16570950c643dfaf5cb70cf748c0aca142b530",
-      "size": 56994
+      "sha256": "59ba4c0a6a0736ebb091c8c34ebcf94beeae264022da1de23852ddc634c2f331",
+      "size": 57205
     },
     {
       "path": "functions/subject.ts",
@@ -1234,8 +1234,8 @@
     },
     {
       "path": "tables/plan-ir-notes.json",
-      "sha256": "5394fdb46f1147f9ba20ee5b1751fd1a2954093e26adcaaa49f2016fc30b4b61",
-      "size": 11092
+      "sha256": "306bc978b412118466e76508cacb758e2a715338a5bff16d865cbad05a3be970",
+      "size": 11139
     },
     {
       "path": "tables/quotes.json",
@@ -1464,8 +1464,8 @@
     },
     {
       "path": "tools/plan-ir.md",
-      "sha256": "f2c3db02d0cc385d59ed18fc3ebf86f35f823844f7e9fb0c0dfb03b720cbfa48",
-      "size": 13620
+      "sha256": "a5f705bcef23bcb5208580f8023d31c773cfddf7a0e0094d784aeb0e0e9ae8e2",
+      "size": 13667
     },
     {
       "path": "tools/record-file.md",

@@ -20,8 +20,8 @@ address_bindings: object — Name each test-environment address used in the plan
       port*: integer (1..65535) — Service port
       name: string (non-empty) — Name the service has in the inventory; narrows the match when several services share a protocol and port
       application: string (non-empty) — Application protocol the service has in the inventory (for example ftp); narrows the match when several services share a protocol and port
-cleanup_mode: "auto" | "none" | "manual" — Defaults to auto when omitted. auto: the program appends the undo of every state-changing device command in reverse order, from the undo rules the product declares; what the executor clears by itself needs none. none: the plan changes nothing that needs an undo (rejected if it does). manual: the same as auto, and manual_cleanup_blocks supplies the undo of the commands check-plan.ts reports as cleanup_inverse_unknown
-manual_cleanup_blocks: array — Used with cleanup_mode manual: one entry for each command that has no declared undo. Leave out what auto derives, read-only commands and what the executor clears; those are rejected here, items:
+cleanup_mode: "auto" | "none" | "manual" — Defaults to auto when omitted. auto: the program appends the undo of every state-changing device command in reverse order, from the undo rules the product declares; what the executor clears by itself needs none. none: the plan changes nothing that needs an undo (rejected if it does). manual: the same as auto, and manual_cleanup_blocks supplies the undo of the commands whose undo command has more than one form in the locked tree
+manual_cleanup_blocks: array — Used with cleanup_mode manual: one entry for each command whose undo command has more than one form in the locked tree. Leave out what auto derives, read-only commands and what the executor clears; those are rejected here, items:
   step_or_block_id*: string (non-empty) — ID of the step or block being cleaned up
   call*: object — Executor call executed for cleanup:
     object*: string (non-empty)
