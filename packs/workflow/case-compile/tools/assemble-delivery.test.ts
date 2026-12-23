@@ -2114,3 +2114,30 @@ test('the reply puts the first line of a composed head under the path of case.xl
   assert.ok(!lines.includes('a later line'), 'the reply carries the first line only; the rest is in the report');
   assert.ok(!replyText('/out', ['case.xlsx', 'delivery_report.md'], cases, { ...input, composedHead: undefined }).includes('the line that says how'));
 });
+
+test('finalNotes tells of the runs before a renewal for a case that has not run since: how often it ran and its last analysis, without the round and the quote of output the delivery does not hold', async () => {
+  const cwd = process.cwd();
+  process.chdir(await mkdtemp(join(tmpdir(), 'cc-final-notes-before-renewal-')));
+  try {
+    const c = (n: number, extra: Record<string, unknown> = {}) => ({ k: '0' + n, autoid: CASES[n]!, title: `合成用例 0${n}`, recompose: { index: '0' + n, item: 'n/r0' + n }, plan: { index: '0' + n, item: 'doc:0' + n }, stage: 'ready', attempts: { recompose: 1, write: 1 }, ...extra });
+    const back = async (dir: string, rows: Array<{ item: string; verdict: string }>) => { await mkdir(dir, { recursive: true }); await writeFile(join(dir, 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'effective', rows }] })); };
+    const analysed = async (dir: string, n: number, note: Record<string, unknown>) => { await mkdir(dir, { recursive: true }); await writeFile(join(dir, `0${n}.json`), JSON.stringify({ round: note.round, cases: { [CASES[n]!]: note } })); };
+    await writeFile('open-compile.json', JSON.stringify({}));
+    await writeFile('pipeline.json', JSON.stringify({
+      schema: 'compile-pipeline@1', plan_run: PLAN2, plan_dir: join('renew-1', 'plan-run'), open: 'open-compile.json', plan_history: [{ run: PLAN1, dir: 'plan-run' }, { run: 'run_x', dir: join('rework-2', 'plan-run') }], renewed: 2,
+      cases: [c(0), c(1, { stage: 'excluded', excluded: CLOSING.author_conflict }), c(2, { stage: 'excluded', excluded: '合成：不放进编译' })],
+    }));
+    await back('returns-1', CASES.slice(0, 3).map((item) => ({ item: item!, verdict: 'fail' })));
+    await back(join('rework-2', 'returns-1'), [{ item: CASES[0]!, verdict: 'pass' }, { item: CASES[1]!, verdict: 'fail' }]);
+    await back(join('renew-1', 'returns-1'), [{ item: CASES[0]!, verdict: 'pass' }]);
+    await analysed('notes', 0, { round: 1, judged: '设备没有按手册回答', remedy: '换一种查询', attribution: 'target_side' });
+    await analysed('notes', 2, { round: 1, judged: '命令写错', remedy: '改写', evidence: 'OLD' });
+    await analysed(join('rework-2', 'notes'), 1, { round: 2, judged: '作者的取值与手册冲突', remedy: '由作者裁定', evidence: 'OLD' });
+    const made = await finalNotes({ state: 'pipeline.json', returns: join('renew-1', 'returns-1') }), ruled = made.notes.cases[CASES[1]!]!, out = made.notes.cases[CASES[2]!]!;
+    assert.deepEqual(made.ran_before, { [CASES[1]!]: 2, [CASES[2]!]: 1 });
+    assert.deepEqual([ruled.judged, ruled.round, ruled.evidence], ['作者的取值与手册冲突', undefined, undefined], 'the analysis a ruling rests on stays as it is');
+    assert.match(out.judged, /换编译包以前测试执行过 1 次，换包以后没有再测试执行。停下的原因（取自编译流水线的记录）：合成：不放进编译。当时的失败分析：命令写错/);
+    assert.deepEqual([out.round, out.evidence], [undefined, undefined]);
+    assert.deepEqual(made.suspected, { [CASES[0]!]: [{ round: 1, judged: '设备没有按手册回答' }] }, 'a delivered case whose failure was laid on the device before the renewal is named too');
+  } finally { process.chdir(cwd); }
+});

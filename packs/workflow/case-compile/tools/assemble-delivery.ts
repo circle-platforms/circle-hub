@@ -83,10 +83,20 @@ function noOutputNote(c: CaseView, sent: number): CaseNote {
     remedy: '由用户决定：补充停下原因里缺的资料后重新编译这一条，或这次不再编译它。',
   };
 }
+/** A case that has not run since the compile went on under a newer pack: its runs before that, and what the last analysis of them said. */
+function ranBeforeNote(c: CaseView, ran: number, last: CaseNote | null): CaseNote {
+  const reason = stopReason(c);
+  return {
+    judged: clipText(`没有得出结论：这条测试用例在换编译包以前测试执行过 ${ran} 次，换包以后没有再测试执行。停下的原因（取自编译流水线的记录）：${reason}${last ? `。当时的失败分析：${last.judged}` : ''}`, NOTE_CHARS),
+    cause: `换编译包以后没有再测试执行：${reason}`,
+    remedy: last?.remedy ?? '由用户决定：处理停下的原因后重新编译这一条，或这次不再编译它。',
+    ...(last?.attribution ? { attribution: last.attribution } : {}),
+  };
+}
 /** An analysis of an earlier round, as the words of a report whose last round came to no conclusion: its quote belongs to the output of its own round. */
 const earlierWords = (round: number | undefined, judged: string): string => `${round === undefined ? '较早一轮' : `第 ${round} 轮`}测试执行未通过，当时的失败分析：${judged}`;
 
-export async function finalNotes(input: { state: string; returns?: string; add?: string[]; drop?: string[] }): Promise<{ notes: { cases: Record<string, CaseNote> }; accepted: string[]; undelivered: Array<{ autoid: string; source: string }>; suspected: NonNullable<ReportInput['suspected']> }> {
+export async function finalNotes(input: { state: string; returns?: string; add?: string[]; drop?: string[] }): Promise<{ notes: { cases: Record<string, CaseNote> }; accepted: string[]; undelivered: Array<{ autoid: string; source: string }>; suspected: NonNullable<ReportInput['suspected']>; ran_before: Record<string, number> }> {
   const raw = await readJsonOrNull(input.state);
   if (!isRecord(raw) || raw.schema !== 'compile-pipeline@1' || !Array.isArray(raw.cases)) failCall('invalid_parameters', `--state ${input.state} 不是流水线的状态文件`, '写 pipeline.json');
   const state = raw as unknown as StateView;
@@ -119,13 +129,17 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     try { return note ? readNotes({ cases: { [c.autoid]: note } }, [c.autoid]).cases[c.autoid]! : null; } catch { return null; }
   };
   const noVerdict = (row: Record<string, unknown>): boolean => !concludes(row.verdict);
+  // Runs under an earlier version of the pack, of a case that has not run since: they are not this delivery's, and they are how the case ended.
+  const whole_compile = roundDirectories(state).reverse(), before = whole_compile.filter((round) => !rounds.includes(round)), ranBefore: Record<string, number> = {};
+  const ranIn = async (among: string[], autoid: string): Promise<number> => { let n = 0; for (const round of among) if ((await rowsInRound(round).catch(() => new Map<string, unknown>())).has(autoid)) n++; return n; };
   const candidates: Array<{ autoid: string; source: string; note: CaseNote }> = [];
   for (const autoid of wanted) {
     const c = state.cases.find((row) => row.autoid === autoid);
     // The analysis of the last round that came to a verdict stands. Rounds after it that ran the case and came to none (open) do not take its place; a newer verdict does.
     let latest: CaseNote | null = null, earlier: CaseNote | null = null, open = false;
     // A case that stayed out through a renewal was run and analysed before it: its rounds are those of the whole compile.
-    const own = c?.stage === 'excluded' && (c.excluded === CLOSING.author_conflict || c.excluded === CLOSING.unsupported) ? roundDirectories(state).reverse() : rounds;
+    const earlierRuns = c && before.length && !(await ranIn(rounds, autoid)) ? await ranIn(before, autoid) : 0, own = earlierRuns ? whole_compile : rounds;
+    if (earlierRuns) ranBefore[autoid] = earlierRuns;
     if (c) for (const round of own) {
       const note = await noteOf(round, c), row = (await rowsInRound(round)).get(autoid)?.row;
       if (row !== undefined && noVerdict(row)) { open = true; latest ??= note; continue; }
@@ -142,6 +156,12 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     };
     // A check that sent the plan of a rework back is why the case ends here; what the analysis said of the round before comes after it.
     const halted = c?.stage === 'excluded' && c.stopped !== undefined ? `没有得出结论：返工时停在编写和检查，没有再次测试执行。停下的原因（取自编译流水线的记录）：${stopReason(c)}` : null;
+    if (earlierRuns && halted === null) {
+      // The quote and the number of its round belong to output this delivery does not hold.
+      const { evidence: _quote, round: _round, ...kept } = note ?? { judged: '', remedy: '' };
+      candidates.push({ autoid, source: note ? 'analysis' : 'pipeline', note: note && (c!.excluded === CLOSING.author_conflict || c!.excluded === CLOSING.unsupported) ? kept : ranBeforeNote(c!, earlierRuns, note) });
+      continue;
+    }
     if (note) { candidates.push({ autoid, source: 'analysis', note: halted === null ? note : { ...note, judged: clipText(`${halted}。上一轮测试执行的失败分析：${note.judged}`, NOTE_CHARS), cause: `返工的自动化用例没有写成：${stopReason(c!)}` } }); continue; }
     if (!c) { candidates.push({ autoid, source: 'excluded', note: { judged: '没有得出结论：用户要求这次先不编译这条测试用例，没有测试执行。', remedy: '由用户决定什么时候补编。' } }); continue; }
     let texts: string[] = [], sent = 0;
@@ -173,7 +193,7 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
       if (note && (note.defect_candidate || note.attribution === 'target_side')) (suspected[c.autoid] ??= []).push({ ...(note.round === undefined ? {} : { round: note.round }), judged: note.judged });
     }
   }
-  return { notes: { cases: Object.fromEntries(candidates.map((row) => [row.autoid, row.note])) }, accepted, undelivered: candidates.map((row) => ({ autoid: row.autoid, source: row.source })), suspected };
+  return { notes: { cases: Object.fromEntries(candidates.map((row) => [row.autoid, row.note])) }, accepted, undelivered: candidates.map((row) => ({ autoid: row.autoid, source: row.source })), suspected, ran_before: ranBefore };
 }
 const json = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + '\n');
 export function hubDocument(bytes: Uint8Array): unknown {
@@ -732,7 +752,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     };
     // The cases the pipeline stopped and left out before a plan of theirs was accepted: its state file is the record.
     const unwritten = new Set<string>(isRecord(pipelineState) && Array.isArray(pipelineState.cases) ? pipelineState.cases.flatMap((c) => isRecord(c) && c.stage === 'excluded' && typeof c.autoid === 'string' && !compiledIds.has(c.autoid) ? [c.autoid] : []) : []);
-    const settled = closeUnrun(closed.cases.map(outcome => ({ ...outcome, ...(basisFor(outcome) ? { basis: basisFor(outcome) } : {}) })), facts, notes, conflictGround, unwritten);
+    const settled = closeUnrun(closed.cases.map(outcome => ({ ...outcome, ...(made?.ran_before[outcome.autoid] ? { ran_before: made.ran_before[outcome.autoid] } : {}), ...(basisFor(outcome) ? { basis: basisFor(outcome) } : {}) })), facts, notes, conflictGround, unwritten);
     assembly.cases = settled.cases.map(outcome => {
       const note = notes.cases[outcome.autoid];
       const problems = evidenceProblems({ ...notes, cases: note ? { [outcome.autoid]: note } : {} }, { [outcome.autoid]: deviceTexts[outcome.autoid] ?? [] });

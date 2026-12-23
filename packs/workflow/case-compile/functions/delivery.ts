@@ -110,7 +110,7 @@ export function settledDispatch(run: string, jobs: ExportedJob[]): Dispatch {
   return { run, job: job.job, plan_run: job.plan_run, sha256: job.sha256, items: [...job.items], rows };
 }
 
-export interface CaseOutcome { autoid: string; status: Status; history: Array<{ execution_contexts?: ContextCheck; report_check?: JobRow['report_check']; qualifier?: JobRow['qualifier']; accepted_as_fact?: boolean; missing_facts?: string[]; missing_fact?: string; next_action?: string; ordinal: number; run: string; job: string; verdict: string; reported_verdict?: string | null; log?: string; sessions?: Record<string, string>; audit?: RowAudit }>; not_executed?: Array<NotExecuted & { ordinal: number; run: string; job: string; plan_run: string }>; rounds?: number; pending?: string[]; evidence_unverified?: true; unwritten?: true; basis?: CaseBasis; closing?: Closing; missing?: MissingFact; conflict?: AuthorConflict; unsupported?: { statement: string } }
+export interface CaseOutcome { autoid: string; status: Status; history: Array<{ execution_contexts?: ContextCheck; report_check?: JobRow['report_check']; qualifier?: JobRow['qualifier']; accepted_as_fact?: boolean; missing_facts?: string[]; missing_fact?: string; next_action?: string; ordinal: number; run: string; job: string; verdict: string; reported_verdict?: string | null; log?: string; sessions?: Record<string, string>; audit?: RowAudit }>; not_executed?: Array<NotExecuted & { ordinal: number; run: string; job: string; plan_run: string }>; rounds?: number; pending?: string[]; evidence_unverified?: true; unwritten?: true; /** Device runs under an earlier version of the pack, of a case that has not run since. */ ran_before?: number; basis?: CaseBasis; closing?: Closing; missing?: MissingFact; conflict?: AuthorConflict; unsupported?: { statement: string } }
 export interface MissingFact { kind: 'data_gap' | 'repair_exhausted'; request_kind?: string; plan_run: string; requirement: string; missing: string; attributions?: Attribution[]; gaps?: Array<{ reason?: string; missing: string; exit?: unknown }>; exit?: unknown }
 export interface ClarificationQuestion { autoid: string; title: string; plan_run: string; requirement: string; missing: string; audience?: unknown; exit?: unknown }
 export interface ClarificationBatch { schema: 'clarification-batch@1'; count: number; questions: ClarificationQuestion[] }
@@ -351,7 +351,7 @@ export function closingLine(outcome: CaseOutcome): string | null {
   }
   if (outcome.closing === 'device_defect') return `${CLOSING.device_defect}：作者预期结果原文和设备原话已逐字检查，只形成待仲裁的缺陷候选，不是已确认的产品缺陷。`;
   if (outcome.closing === 'author_conflict') {
-    const ran = outcome.history.length ? `它已测试执行 ${outcome.history.length} 次${outcome.rounds === undefined ? '' : `（已验证 ${outcome.rounds} 份不同内容）`}` : '它未执行测试';
+    const ran = outcome.history.length ? `它已测试执行 ${outcome.history.length} 次${outcome.rounds === undefined ? '' : `（已验证 ${outcome.rounds} 份不同内容）`}` : outcome.ran_before ? `它在换编译包以前测试执行过 ${outcome.ran_before} 次，换包以后没有再测试执行` : '它未执行测试';
     return `${CLOSING.author_conflict}：模型判断作者的步骤要的取值或写法，在产品自己的手册说明里被排除了。作者原句和手册原句已逐字检查（见下），工具只检查了这两段原文确实存在，没有检查它们是否真的对不上，也没有判谁对：是按手册改作者的步骤，还是作者就要照原样测，由作者或用户裁定。${ran}，裁定前不再为它测试执行，也不为凑满 ${MAX_ROUNDS} 轮再测试执行一次。下面“怎么判断的”是模型自述，不是裁定。`;
   }
   if (outcome.closing === 'unsupported') return `${CLOSING.unsupported}：重组时记下规格书写明这项功能不支持，这条测试用例照常写好并测试执行了 ${outcome.history.length} 次，失败分析判断设备明确拒绝，设备原话已逐字检查（见下）。不再为它返工，也不为凑满 ${MAX_ROUNDS} 轮再测试执行一次。这是模型的判断，不是裁定。`;
@@ -384,7 +384,7 @@ export function timeline(outcome: CaseOutcome, excluded: boolean): string {
     ...outcome.history.map(h => ({ ordinal: h.ordinal, text: `第 ${h.ordinal} 次测试执行：${observation(h)}${h.audit ? `（设备输出有执行失败原话“${h.audit.line}”，自动化用例没有检查这一行）` : ''}` })),
     ...(outcome.not_executed ?? []).map(n => ({ ordinal: n.ordinal, text: `第 ${n.ordinal} 次未执行：${publicWords(n.reason)}` })),
   ].sort((a, b) => a.ordinal - b.ordinal);
-  if (!events.length) return excluded ? '未做测试执行，这条测试用例未完成脚本编写。' : '未做测试执行。';
+  if (!events.length) return outcome.ran_before ? `换编译包以前测试执行过 ${outcome.ran_before} 次，换包以后没有再测试执行。` : excluded ? '未做测试执行，这条测试用例未完成脚本编写。' : '未做测试执行。';
   return events.map(event => event.text).join('；') + '。';
 }
 
@@ -617,7 +617,7 @@ function caseParts(input: ReportInput, outcome: CaseOutcome): { what: string; wh
   if (!outcome.closing && !outcome.history.length && unsentFacts.length) return { what: '没有发到设备，没有得出结论', why: `原因：${[...new Set(unsentFacts.map(f => publicWords(f.fact)))].join('；')}`, next: [...new Set(unsentFacts.map(f => publicWords(f.next_action)))].join('；') };
   const unexecuted = outcome.not_executed?.at(-1);
   if (!outcome.closing && !outcome.history.length && unexecuted) return { what: '没有在设备上执行，没有得出结论', why: `原因：${publicWords(unexecuted.reason)}`, next: publicWords(unexecuted.next_action) };
-  if (outcome.unwritten && !outcome.closing && !outcome.history.length) return { what: '没有写成自动化用例，未执行测试', why: whyOf(input, outcome, []) };
+  if (outcome.unwritten && !outcome.closing && !outcome.history.length) return { what: outcome.ran_before ? `换编译包以前测试执行过 ${outcome.ran_before} 次，换包以后没有再测试执行` : '没有写成自动化用例，未执行测试', why: whyOf(input, outcome, []) };
 
   const sourceMissing = [...new Set([...(outcome.basis?.gaps ?? []).flatMap(gap => gap.missing ? [gap.missing] : []), ...(observed?.missing_facts?.length ? ['设备输出的完整性前提尚未验证'] : observed?.missing_fact ? [observed.missing_fact] : [])])];
   if (outcome.pending?.length) return { what: `${observed ? `测试执行 ${outcome.history.length} 次，最后一次${observation(observed)}` : '未执行测试'}，尚不能交付`, why: whyOf(input, outcome, [...new Set([...sourceMissing, ...outcome.pending])]), next: `${exits.length ? exits.join('；') : observed?.missing_facts?.length ? '由测试环境管理员补齐设备输出完整性所需事实后重评' : (observed?.next_action ? publicWords(observed.next_action) : undefined) ?? '由模型将本条计划交给 Hub 取得具名缺失事实；若测试步骤与手册冲突，补齐两段逐字引文交用户裁定'}；可重入，不表示必须停止编写` };
