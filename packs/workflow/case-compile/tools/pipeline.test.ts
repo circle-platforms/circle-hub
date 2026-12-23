@@ -2811,7 +2811,7 @@ async function republished(submits: (items: string[]) => ToolRun | undefined = (
   for (const row of state.cases) {
     row.stage = 'ready'; row.attempts = { recompose: 1, write: 1 }; row.record_accepted = true;
     await writeFile(join('records-accepted', `${row.k}.json`), JSON.stringify({ item: row.recompose.item, sources: [at('a', 'commands/pool', 1), ...(row === b ? [at('a', 'manual/limits', 8)] : [])] }));
-    for (const part of ['ready', 'plan']) { await mkdir(join('cases', row.k, part), { recursive: true }); await writeFile(join('cases', row.k, part, `${row.k}.json`), JSON.stringify({ item: row.plan.item, handling: 'handled', slots: { plan: [{ data: { bucket: row.k, quote: { reference: row === e ? at('a', 'manual/limits', 8) : at('a', 'commands/pool', 1) }, recomposition: { receipt: wordOf(1), record_sha256: 'old', case_id: row.autoid }, fidelity: { steps: [] } } }] } })); }
+    for (const part of ['ready', 'plan']) { await mkdir(join('cases', row.k, part), { recursive: true }); await writeFile(join('cases', row.k, part, `${row.k}.json`), JSON.stringify({ item: row.plan.item, handling: 'handled', slots: { plan: [{ data: { bucket: row.k, quote: { reference: row === e ? at('a', 'manual/limits', 8) : at('a', 'commands/pool', 1) }, recomposition: { receipt: wordOf(1), record_sha256: 'old', case_id: row.autoid }, criteria: [{ scope_root: 'a'.repeat(64) }], fidelity: { steps: [] } } }] } })); }
   }
   await mkdir('returns-1'); await mkdir('notes'); await writeFile(join('notes', '02.json'), '{}');
   await writeFile(join('returns-1', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'effective', rows: [[a, 'pass'], [b, 'pass'], [c, 'fail'], [d, 'pass'], [e, 'pass']].map(([row, verdict]) => ({ item: (row as CaseState).autoid, verdict })) }] }));
@@ -2872,7 +2872,7 @@ test('manuals published again: a record whose texts stand is handed in again wit
   assert.deepEqual(handed.at(-1), [BATCH2, d.recompose.item]);
   assert.deepEqual([a.stage, went.actions.map((action) => action.label).sort()], ['ready', ['编写 02', '编写 04', '重组 01', '重组 03']], JSON.stringify(state.cases.map((row) => [row.stage, row.stopped, row.carry])));
   const plan = planOf(a);
-  assert.deepEqual([plan.quote.reference, plan.recomposition.record_sha256, plan.fidelity], [entryAt('b', 'commands/pool', 11), 'new', undefined], 'the plan names the record as the Hub accepted it now, and is audited again');
+  assert.deepEqual([plan.quote.reference, plan.criteria, plan.recomposition.record_sha256, plan.fidelity], [entryAt('b', 'commands/pool', 11), [{ scope_root: 'b'.repeat(64) }], 'new', undefined], 'the plan names the tree and the record as the Hub has them now, and is audited again');
   assert.match(note('recompose', d), /Hub check failed: .*合成：缺前置/);
   assert.match(note('write', c), /did not pass its last run/);
   assert.match(note('write', e), /not the same any more: manual\/limits\. Your plan rests on them/);

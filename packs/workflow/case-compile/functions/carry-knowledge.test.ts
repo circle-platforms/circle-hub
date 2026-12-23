@@ -22,6 +22,9 @@ test('a reference goes under the new tree while its text stands at the same plac
   const first = published('e', 31, 'pool <name>'), asked = reference('e', 'commands/pool', 31);
   assert.deepEqual(underTree(asked, [first], published('f', 32, 'pool <name>')), { value: reference('f', 'commands/pool', 32), changed: [] });
   assert.deepEqual(underTree(asked, [first], published('f', 32, 'pool <name> [size]')).changed, ['commands/pool'], 'what the command takes is part of the text');
+  // A checkpoint of a plan names its tree by the root alone. Another digest is left as it is.
+  const checkpoints = (letter: string) => ({ criteria: [{ scope_root: root(letter), literal: 'pool a' }], receipt: root('9') });
+  assert.deepEqual(underTree(checkpoints('a'), [before], now), { value: checkpoints('b'), changed: [] });
   // A parameter that is declared otherwise is another text, though the line reads the same.
   const declared = tree('d', node('d', 'commands/pool', [[21, 'pool <name>', { parameters: ['name', 'size'] }]]));
   assert.deepEqual(underTree(reference('a', 'commands/pool', 1), [before], declared).changed, ['commands/pool']);

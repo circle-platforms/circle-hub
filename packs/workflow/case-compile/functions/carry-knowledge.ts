@@ -62,8 +62,10 @@ export function underTree(value: unknown, before: readonly TreeTexts[], now: Tre
     changed.add(readable(placeOf(key)));
     return reference;
   };
+  // A checkpoint of a plan names the tree it holds for by its root alone (criteria, scope_root).
+  const roots = new Set(before.map((tree) => tree.root));
   const walk = (part: unknown): unknown =>
-    typeof part === 'string' ? part.replace(REFERENCE, (reference, _root: string, key: string) => written(reference, key))
+    typeof part === 'string' ? roots.has(part) ? now.root : part.replace(REFERENCE, (reference, _root: string, key: string) => written(reference, key))
     : Array.isArray(part) ? part.map(walk)
     : isRecord(part) ? Object.fromEntries(Object.entries(part).map(([name, one]) => [name, walk(one)]))
     : part;

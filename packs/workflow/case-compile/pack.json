@@ -239,8 +239,8 @@
     },
     {
       "path": "functions/carry-knowledge.ts",
-      "sha256": "7517b702aed8cbbd37acf7879f8d20f4f5521d18eca458976c2cdfe9e15bdf39",
-      "size": 4429
+      "sha256": "aa11bfccf70a18a411f893fee4e7fb36a58bf00a226a5d7babd78f496fecf053",
+      "size": 4614
     },
     {
       "path": "functions/carry-plans.ts",
