@@ -24,7 +24,7 @@ export interface HubCheckCoverage {
  /** What the reason `why` lists: a reader who counts by the file of the plan is told it in the places of that file. */
  refused?:ReadonlyArray<{pointer:string;code:string}>;
 }
-export interface BoundaryProblem { code?:string;pointer:string;message:string;verdict?:Extract<Verdict,'fail'|'inconc'>;[key:string]:unknown }
+export interface BoundaryProblem { code?:string;pointer:string;message:string;english?:string;verdict?:Extract<Verdict,'fail'|'inconc'>;[key:string]:unknown }
 export interface BoundaryResult { structure_ok:boolean;problems:BoundaryProblem[];coverage:HubCheckCoverage[] }
 
 function selectionOf(check:typeof CHECKS.checks[number]):((input:unknown)=>unknown)|undefined{
@@ -72,17 +72,17 @@ export function checkInput(run:Record<string,unknown>,item:Record<string,unknown
  const overlay=typeof item.id==='string'?overlayOf(late,item.id):undefined;
  return {applies:'item',item:{id:item.id,label:item.label,location:item.location,fields:item.fields,...(overlay!==undefined?{late:overlay}:{})},slots,evidence:[],context:frozenContext(run,late),...(objects!==undefined?{objects}:{}),...(catalog!==undefined?{catalog:catalog.entries,catalog_complete:catalog.complete,...(catalog.missing!==undefined?{catalog_missing:catalog.missing}:{})}:{})};
 }
-export type Reader='model'|'people';
+export type Reader='model'|'both';
 /**
  * A refusal of a shared check has two readers. The Hub keeps and shows its Chinese words; the model that writes the plan gets the English ones, which stand beside
- * them where the refusal is made: `english` of a gap, `data.english` of an outcome. The command gate of the pipeline (command-tree-verdict.ts) puts refusals into
- * sentences for people and asks for the words of the Hub.
+ * them where the refusal is made: `english` of a gap, `data.english` of an outcome. The command gate of the pipeline (command-tree-verdict.ts) says a refusal to
+ * people and to the writer, so it asks for both: `message` in the words of the Hub, and `english` beside it.
  */
 export function refusalsFor(reader:Reader,outcome:Outcome):BoundaryProblem[]{
- const code=outcome.code??outcome.reason,told=(english:unknown,chinese:unknown):string=>reader==='model'&&typeof english==='string'?english:String(chinese??'');
+ const code=outcome.code??outcome.reason,told=(english:unknown,chinese:unknown):{message:string;english?:string}=>typeof english!=='string'?{message:String(chinese??'')}:reader==='model'?{message:english}:{message:String(chinese??''),english};
  const gaps=isRecord(outcome.data)&&Array.isArray(outcome.data.problems)?outcome.data.problems.filter(isRecord):[];
- if(gaps.length)return gaps.map(({english,...gap})=>({...gap,...(code!==undefined?{code}:{}),pointer:String(gap.pointer??''),message:told(english,gap.message)}) as BoundaryProblem);
- return [{...(code!==undefined?{code}:{}),pointer:stripData(outcome.pointer??''),message:told(isRecord(outcome.data)?outcome.data.english:undefined,outcome.statement),verdict:outcome.verdict as Extract<Verdict,'fail'|'inconc'>}];
+ if(gaps.length)return gaps.map(({english,...gap})=>({...gap,...(code!==undefined?{code}:{}),pointer:String(gap.pointer??''),...told(english,gap.message)}) as BoundaryProblem);
+ return [{...(code!==undefined?{code}:{}),pointer:stripData(outcome.pointer??''),...told(isRecord(outcome.data)?outcome.data.english:undefined,outcome.statement),verdict:outcome.verdict as Extract<Verdict,'fail'|'inconc'>}];
 }
 export const problemsOf=(outcome:Outcome):BoundaryProblem[]=>refusalsFor('model',outcome);
 

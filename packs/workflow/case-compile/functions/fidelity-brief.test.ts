@@ -5,9 +5,12 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fidelityBrief, fidelityProblems } from './fidelity.ts';
 import { goodData } from './test-support.ts';
-import { formatCallError } from './text.ts';
+import { englishCallError, formatCallError } from './text.ts';
 import { applyFidelityBriefs } from './fidelity-apply.ts';
 import { briefFile, buildFidelityBriefs, verdictFile } from './fidelity-brief.ts';
+import { runFidelityPlumb } from './fidelity-plumb.ts';
+import { parsePlumbGateError } from './plumb-cli.ts';
+import { assertEnglish } from '../testing/english.ts';
 
 const RECORD = { schema: 'recompose-record@2', test_case_identifier: { id: 'doc-1:c-1' }, test_objective: { text: '合成意图', verbatim: true }, traceability: { source_atoms: [{ id: 'a1', kind: 'intent', text: '合成意图' }, { id: 'a2', kind: 'action', text: '配置合成名字' }] }, preconditions: [], test_inputs: { actions: [{ atom_id: 'a2', text: '配置合成名字', parameter_bindings: [] }] }, open_issues: [] };
 
@@ -102,14 +105,19 @@ test('one brief directory lasts across repairs and nothing in it is overwritten:
 
 test('a verdict is merged only for the plan it answered, with the digest the tool writes; what the Hub would return is said before submitting', async () => {
   const w = await workspace();
+  // Each reason has two readers: message is for people, english for the writer of the plan.
+  const both = (row: { message: string; english: string }) => { assert.match(row.message, /[\u4e00-\u9fff]/); assertEnglish(row.english); return row.english; };
   const before = JSON.parse((await w.runApply()).stdout);
-  assert.deepEqual([before.ready, before.attention[0].state], [false, '未知'], 'no brief yet');
+  assert.deepEqual([before.ready, before.attention[0].state], [false, '未知'], 'no brief yet'); both(before.attention[0]);
   await w.runBrief();
   assert.equal(JSON.parse((await w.runApply()).stdout).attention[0].state, '未知');
   await writeFile(await w.verdictPath(), JSON.stringify({ ...VERDICT, brief_sha256: 'f'.repeat(64) }));
   assert.equal(JSON.parse((await w.runApply()).stdout).attention[0].state, '未知', 'the auditor writes two items; the digest is the tool’s');
   await writeFile(await w.verdictPath(), JSON.stringify({ ...VERDICT, steps: [] }));
-  assert.equal(JSON.parse((await w.runApply()).stdout).attention[0].state, '未知');
+  const shapeless = JSON.parse((await w.runApply()).stdout).attention[0];
+  assert.equal(shapeless.state, '未知'); assert.match(both(shapeless), /steps must hold/);
+  await writeFile(await w.verdictPath(), '{"steps": [');
+  assert.match(both(JSON.parse((await w.runApply()).stdout).attention[0]), /not valid JSON/);
   assert.equal((await w.planOf()).slots.plan[0].data.fidelity, undefined, 'nothing merged so far');
 
   await writeFile(await w.verdictPath(), JSON.stringify(VERDICT));
@@ -137,6 +145,7 @@ test('a verdict is merged only for the plan it answered, with the digest the too
   const returned = JSON.parse((await w.runApply()).stdout);
   assert.deepEqual([returned.ready, returned.merged[0].changed, returned.attention[0].state], [false, 1, '未确认']);
   assert.match(returned.attention[0].message, /审计判测试步骤 a2 的场景被改了.*判断错误，原因编写模型的问题，下一步由编写模型修改这条自动化用例，再交给独立模型检查/);
+  assert.match(both({ ...returned.attention[0], english: returned.attention[0].english.replace(VERDICT.steps[0].rationale, '') }), /changes the scenario of the test step a2/);
   assert.deepEqual(returned.rows, [{ file: '00.json', n: 'a2', verdict: 'changed', step_indices: [1], rationale: VERDICT.steps[0].rationale }]);
   assert.equal((await w.planOf()).slots.plan[0].data.fidelity.steps[0].verdict, 'changed', 'the verdict is merged as the auditor gave it');
 });
@@ -253,4 +262,23 @@ test('Bug #17 & #18: handling=skipped is skipped by fidelity-brief, and standalo
   } finally {
     await import('node:fs/promises').then((m) => m.rm(dir, { recursive: true, force: true }));
   }
+});
+
+test('a plan the audit cannot take is told to people and to its writer: step IDs of another case, commands too long for the judge, a judgment of another question', async () => {
+  const w = await workspace(), gate = async () => {
+    const ran = await runFidelityPlumb(['--run', w.dir, '--plans', w.plans, '--briefs', w.briefs, '--base-url', 'http://127.0.0.1:9', '--allow-insecure-http', '--key-stdin'], { stdinText: 'synthetic-plumb-key\n', env: {} });
+    assert.notEqual(ran.code, 0, ran.stdout);
+    const said = parsePlumbGateError(ran.stderr)!; assert.match(said.message, /^参数无效：.*[\u4e00-\u9fff]/); assertEnglish(said.english); return said.english!;
+  };
+  const plan = await w.planOf(), steps = plan.slots.plan[0].data.steps, save = () => writeFile(join(w.plans, '00.json'), JSON.stringify(plan));
+  steps[0].author_step_refs = ['z9']; await save();
+  const unknown = await gate(); for (const fact of ['/steps/0/author_step_refs/0 has "z9"', 'valid step IDs: a2']) assert.ok(unknown.includes(fact), unknown);
+  await assert.rejects(buildFidelityBriefs({ run: w.dir, plans: w.plans, out: w.briefs }), (error: Error) => { assert.match(formatCallError(error), /author_step_refs 只写重组记录里的测试步骤编号/); assert.ok(englishCallError(error).includes('valid step IDs: a2')); return true; });
+
+  steps[0].author_step_refs = ['a2']; steps[0].args = [Array.from({ length: 1600 }, (_, n) => `widget name part${n}`).join('\n')]; await save();
+  const long = await gate(); for (const fact of ['2400 tokens', '00.json a2 (', 'did not judge the plan']) assert.ok(long.includes(fact), long);
+
+  steps[0].args = ['widget name short']; await save(); await w.runBrief();
+  await writeFile(await w.verdictPath(), JSON.stringify(VERDICT));
+  assert.match(await gate(), /holds a judgment of 00\.json that was made with another question/);
 });

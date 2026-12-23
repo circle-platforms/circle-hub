@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import {
   BASE_IR_SCHEMA, PLAN_IR_SCHEMA_VERSION, assertNoLoweredLiterals, lowerPlanIr, specializePlanIrSchema,
   type LoweredPlanPayload, type LoweringBed, type LoweringContract, type LoweringProfile,
@@ -25,7 +25,7 @@ import { frozenSourceTexts } from './quote-sources.ts';
 import { licensedAddressTexts } from './replacement-source.ts';
 import { parseRuntimeContract, runtimeMethod, scopeAllows, type RuntimeContract } from './runtime-contract.ts';
 import { loadRunObjects } from './source-materials.ts';
-import { CallFailure, isRecord, objectRefSha256, readObjectByRef } from './text.ts';
+import { CallFailure, englishFact, inEnglish, isRecord, objectRefSha256, readObjectByRef } from './text.ts';
 
 export { BASE_IR_SCHEMA, PLAN_IR_SCHEMA_VERSION, assertNoLoweredLiterals, specializePlanIrSchema, type LoweredPlanPayload, type PlanLoweringProblem, type PlanReviewFlag };
 export const isPlanIr = (value: unknown): value is Record<string, unknown> => isRecord(value) && value.schema === PLAN_IR_SCHEMA_VERSION;
@@ -242,9 +242,16 @@ const parseLockedNodes = (text: string, run: Record<string, unknown>): LockedTre
   return typeof tree === 'string' ? undefined : tree;
 };
 
+/** The refusal of a plan that cannot be lowered. What is wrong with it is said in English alone, for its writer; people are told how much there is. */
+export const planNotLowered = (file: string, problems: ReadonlyArray<{ pointer?: string; message: string }>): CallFailure => new CallFailure('invalid_parameters', `计划文件 ${file} 展开不成要提交的自动化用例，有 ${problems.length} 处问题`, '请修正计划文件后重试',
+  inEnglish(`${basename(file)} cannot be lowered: ${problems.map((p) => `${p.pointer || '/'}: ${p.message}`).join('; ')}`, 'Correct the plan at these places'));
+/** The refusal of a length placeholder, with the plan it stands in. */
+export const placeholderRefused = (file: string, error: unknown): CallFailure => new CallFailure('invalid_parameters', `${file}：${error instanceof Error ? error.message : String(error)}`, '请修正计划文件后重试',
+  inEnglish(`${basename(file)}: ${englishFact(error)}`, 'Correct the placeholder in the plan'));
+
 export async function lowerIrPlansForSubmit(origin: string, bearer: string, runId: string, items: Record<string, unknown>[], retry?: RetryControl): Promise<void> {
   const rawRun = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await getRetrying(`${origin}/run-export/${runId}/run`, bearer, retry)));
-  if (!isRecord(rawRun) || rawRun.schema !== 'run-export@1' || !isRecord(rawRun.run)) throw new CallFailure('invalid_parameters', 'Incomplete run export from Hub; cannot lower plan-ir@1', 'Retry submit-plans.ts');
+  if (!isRecord(rawRun) || rawRun.schema !== 'run-export@1' || !isRecord(rawRun.run)) throw new CallFailure('invalid_parameters', 'Hub 返回的运行导出不完整，计划展开不成要提交的自动化用例', '重试 submit-plans.ts', inEnglish('Incomplete run export from Hub; cannot lower plan-ir@1', 'Retry submit-plans.ts'));
   const runRecord = rawRun.run, late = await fetchLate(origin, bearer, runId, retry);
   let catalog: LockedTree | undefined;
   try {
@@ -275,10 +282,10 @@ export async function lowerIrPlansForSubmit(origin: string, bearer: string, runI
     const raw = items[i]!;
     if (!isPlanIr(raw)) continue;
     let expandedIr: unknown = raw;
-    try { expandedIr = expandValue(raw).value; } catch (error) { throw new CallFailure('invalid_parameters', `${String(raw.item)}: ${error instanceof Error ? error.message : 'Unable to expand length placeholder'}`, 'Fix the plan IR and retry submit-plans.ts'); }
+    try { expandedIr = expandValue(raw).value; } catch (error) { throw placeholderRefused(String(raw.item), error); }
     if (!isRecord(expandedIr)) continue;
     const item = runItems.find((r) => r.id === expandedIr.item), lowered = lowerPlanIrRecord(expandedIr, { run: runRecord, ...(item ? { item } : {}), catalog, late, objects });
-    if (!lowered.ok) throw new CallFailure('invalid_parameters', `${String(expandedIr.item)}: ${lowered.problems.map((p) => p.message).join('; ')}`, 'Fix the plan IR and retry submit-plans.ts');
+    if (!lowered.ok) throw planNotLowered(String(expandedIr.item), lowered.problems);
     items[i] = lowered.value as unknown as Record<string, unknown>;
   }
 }

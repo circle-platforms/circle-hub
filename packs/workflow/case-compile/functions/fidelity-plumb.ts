@@ -1,5 +1,5 @@
 import { SYSEXITS } from './sysexits.ts';
-import { CallFailure } from './text.ts';
+import { CallFailure, englishCallError, inEnglish, type BothTexts } from './text.ts';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { buildFidelityVerdictDocument, fidelityPromptOf, mapPlumbSequenceToFidelityRow, type BoundStepDecision } from './fidelity-bind.ts';
@@ -41,7 +41,7 @@ const readTextOrNull = async (path: string): Promise<string | null> => { try { r
 // What one step's state may weigh for Plumb vs Jev; truncation and literal folding order are identical.
 const stateBudgetOf = (judge: JudgeName): number => (judge === 'jev' ? JEV_STATE_BUDGET_EST_TOKENS : FIDELITY_MAX_EST_TOKENS);
 
-function overBudgetStop(waiting: readonly OverBudgetCase[], judgedByPlumb: number, judge: JudgeName = 'plumb'): string {
+function overBudgetStop(waiting: readonly OverBudgetCase[], judgedByPlumb: number, judge: JudgeName = 'plumb'): BothTexts {
   const name = judge === 'jev' ? 'Jev' : 'Plumb';
   const describe = (c: OverBudgetCase): string => {
     const shown = c.steps.slice(0, 6).map((st) => `${st.n} 约 ${st.est_tokens}`).join('、') + (c.steps.length > 6 ? ` 等共 ${c.steps.length} 步` : '');
@@ -55,7 +55,9 @@ function overBudgetStop(waiting: readonly OverBudgetCase[], judgedByPlumb: numbe
     `这些用例改走独立模型盲审：对上面每份简报运行 node '<skill dir>/tools/task-brief.ts' --role 'fidelity' --case '<case file>' --brief '<brief>' --out '<same-prefix .verdict.json>' --task-file '<task file>'，派 fidelity-auditor 写出判断（只用这种单条形式，不要对整个检查目录用 --batch，它会覆盖 ${name} 已写的判断）`,
     '写完后由 pipeline.ts 并入自动化用例', '也可以缩短这些用例的命令块后重新运行本工具',
   ].join('；');
-  return formatPlumbCallError('参数无效', fact, next);
+  const told = waiting.map((c) => `${c.file} ${c.steps.map((st) => `${st.n} (${st.reduced_est_tokens ?? st.est_tokens})`).join(', ')}`).join('; ');
+  const english = englishCallError(new CallFailure('invalid_parameters', `the question about these test steps is longer than the ${stateBudgetOf(judge)} tokens ${name} is given, and is not cut, so ${name} did not judge the plan: ${told}`, 'The question holds the commands of the plan that belong to the step, and the reasons for what was added; the plan can say them in fewer or shorter commands'));
+  return { message: formatPlumbCallError('参数无效', fact, next), english };
 }
 
 export async function runFidelityPlumb(argv: readonly string[], io: PlumbToolIo = {}): Promise<{ code: number; stdout: string; stderr: string }> {
@@ -93,7 +95,7 @@ export async function runFidelityPlumb(argv: readonly string[], io: PlumbToolIo 
       if (saved !== null) {
         const doc = JSON.parse(saved), digest = sha256Hex(stepQueries.map((step) => step.requestSha256).join(','));
         if (doc.model_disclosure?.prompt_version !== promptVersion || doc.model_disclosure?.request_sha256 !== digest) {
-          throw new CallFailure('invalid_parameters', judge === 'jev' ? '已有判断不是 Jev 按本版题目写的（判断方式或题目版本不同）；不能复用另一种判断方式或旧题目的判断' : '已有判断没有绑定本版完整豁免题目；不能复用旧题目的判断', '保留旧文件，改用新的 --briefs 目录重新检查');
+          throw new CallFailure('invalid_parameters', judge === 'jev' ? '已有判断不是 Jev 按本版题目写的（判断方式或题目版本不同）；不能复用另一种判断方式或旧题目的判断' : '已有判断没有绑定本版完整豁免题目；不能复用旧题目的判断', '保留旧文件，改用新的 --briefs 目录重新检查', inEnglish(`the audit folder holds a judgment of ${planCase.file} that was made with another question or by another judge, and it is not taken over`, 'The audit is made again in a new folder; the plan is not at fault'));
         }
         reused.push({ file: planCase.file, item: planCase.item, verdict: resolve(vPath) });
         continue;
@@ -136,7 +138,9 @@ export async function runFidelityPlumb(argv: readonly string[], io: PlumbToolIo 
     const serialized = JSON.stringify(summary, null, 2) + '\n';
     if (outSummary) await writePrivateFile(outSummary, serialized);
     const waiting = overBudget.filter((c) => !c.verdict_present);
-    return waiting.length > 0 ? plumbGatePayloadError('invalid_parameters', SYSEXITS.EX_DATAERR, overBudgetStop(waiting, written.length + reused.length, judge), serialized) : { code: 0, stdout: serialized, stderr: '' };
+    if (waiting.length === 0) return { code: 0, stdout: serialized, stderr: '' };
+    const stop = overBudgetStop(waiting, written.length + reused.length, judge);
+    return plumbGatePayloadError('invalid_parameters', SYSEXITS.EX_DATAERR, stop.message, serialized, stop.english);
   } catch (error) {
     return plumbGateErrorResult(error, activeJudge);
   }
