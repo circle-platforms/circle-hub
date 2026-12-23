@@ -17,7 +17,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { osIsolationAvailable, osIsolationFailure } from '../hub/rules/sandbox/isolation.ts';
 import { acceptanceFiles, DEFAULT_SECONDS } from './run-acceptance-tests.ts';
-import { UNIT_DEFAULT_SECONDS, unitFiles } from './run-unit-tests.ts';
+import { ownFolder, UNIT_DEFAULT_SECONDS, unitFiles } from './run-unit-tests.ts';
 import { junitArguments } from './test-report.ts';
 import { parseShard, shardFiles } from './test-shards.ts';
 import type { Shard } from './test-shards.ts';
@@ -162,6 +162,7 @@ export async function hostUnavailable(
 }
 
 async function run(host: Host, kind: Kind, shard: Shard | undefined, report: string | undefined): Promise<number> {
+  await ownFolder();
   const unavailable = await hostUnavailable(host);
   if (unavailable !== undefined) throw new Error(unavailable);
   const files = guardedShardFiles(host, kind, shard);

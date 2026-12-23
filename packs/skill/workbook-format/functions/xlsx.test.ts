@@ -2,7 +2,7 @@ import {createTestParserRegistry as createDefaultRegistry} from '../../../../hub
 // Synthetic ZIP/XML vectors are generated here; an existing independent writer supplies one interoperability check.
 import assert from 'node:assert/strict';
 import { crc32, deflateRawSync } from 'node:zlib';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { assertLinearGrowth, describeGrowth } from '../../../../hub/testing/growth.ts';
 import { ParseError, ParseLimitError } from './format.ts';
 import { originalCore } from '../testing/baseline.ts';
@@ -116,6 +116,7 @@ function workbook(options: { book?: string; sheet?: string; shared?: string; ext
 // Kept here to exercise the module directly without extending refs/api.ts beyond this task's paths.
 import { xlsxParser as implementation } from './xlsx.ts';
 const original = await originalCore();
+after(() => original.close());
 const xlsxParser = {
   ...implementation,
   parse(...args: Parameters<typeof implementation.parse>) {

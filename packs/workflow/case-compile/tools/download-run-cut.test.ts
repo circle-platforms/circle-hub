@@ -1,6 +1,7 @@
 // A compile takes a folder that has the run in it for a downloaded one and reads the cases from its items. A download that was stopped in the middle of a write must
 // therefore not look like one. On 2026-12-23 a review stopped it there: half an item kept every later start from going on, and missing items left the compile with
 // fewer cases than the mind map has, without a word.
+import '../../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
