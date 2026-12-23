@@ -1,3 +1,4 @@
+import { deviceSaid } from '../functions/device-said.ts';
 import { makeFailurePacket, type FailurePacketBuilt } from './failure-packet-inputs.ts';
 import { renderCommandEntries } from '../functions/failure-packet.ts';
 import { fidelityScope } from '../functions/fidelity.ts';
@@ -729,6 +730,11 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
     const asked = Array.isArray(hints?.commands_to_check) ? hints.commands_to_check.filter((c): c is string => typeof c === 'string') : [];
     const made = await makeFailurePacket({ cwd: cwd.canonical, returnsHint: lastReturns, outPath, caseIds, round: round - 1, pack: packName, knowledge: runCtx?.knowledge ?? null, extraCommands: asked });
     if (!('skipped' in made) && made.packet.commands.length) brief += '\n\n' + renderCommandEntries(made.packet.commands, made.packet.unknown.filter((u) => u.includes('command tree')));
+  }
+  // What a case has shown the others is in their returns alone: 75 cases read the same dozen commands, and each writer guessed at their words from its own last run.
+  if (runCtx) {
+    const said = await deviceSaid({ root: cwd.canonical, run: runCtx.directory, caseIds, knowledge: runCtx.knowledge });
+    if (said.length) brief += '\n\n' + said.join('\n');
   }
   return {
     brief,
