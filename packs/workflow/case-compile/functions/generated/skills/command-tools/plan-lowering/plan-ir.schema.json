@@ -291,8 +291,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "after",
-          "locator"
+          "after"
         ],
         "properties": {
           "id": {
@@ -466,13 +465,6 @@
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": [
-                "id",
-                "output",
-                "op",
-                "expectation",
-                "locator"
-              ],
               "properties": {
                 "id": {
                   "type": "string",
@@ -504,6 +496,10 @@
                 "criterion": {
                   "type": "string",
                   "minLength": 1
+                },
+                "rationale": {
+                  "type": "string",
+                  "minLength": 1
                 }
               }
             }
@@ -518,19 +514,34 @@
         "preconditions": {
           "type": "array",
           "items": {
-            "type": "object"
+            "type": "object",
+            "properties": {
+              "locator": {
+                "$ref": "#/$defs/quoteLocator"
+              }
+            }
           }
         },
         "causal_links": {
           "type": "array",
           "items": {
-            "type": "object"
+            "type": "object",
+            "properties": {
+              "locator": {
+                "$ref": "#/$defs/quoteLocator"
+              }
+            }
           }
         },
         "responders": {
           "type": "array",
           "items": {
-            "type": "object"
+            "type": "object",
+            "properties": {
+              "locator": {
+                "$ref": "#/$defs/quoteLocator"
+              }
+            }
           }
         }
       }
@@ -568,8 +579,13 @@
             ]
           },
           "operator": {
-            "type": "string",
-            "minLength": 1
+            "enum": [
+              "found",
+              "not_found",
+              "abs_found",
+              "found_times",
+              "equals"
+            ]
           },
           "literal": {
             "type": "string",

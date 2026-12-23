@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { DEVICE_HISTORY_SCHEMA } from '../functions/device-history.ts';
 import { stage } from '../pack-files.ts';
-import { buildTaskBrief } from './task-brief.ts';
+import { buildTaskBrief, writeTaskBrief } from './task-brief.ts';
 
 const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
 const CASE = '990000000000002000', OTHER = '990000000000002001', ITEM = 'doc-9:c-1', REC = `rec:${sha('recomposition')}`, ROOT = 'a'.repeat(64);
@@ -24,7 +24,7 @@ before(async () => {
   root = realpathSync(await mkdtemp(join(tmpdir(), 'cc-task-facts-')));
   packRoot = realpathSync(await stage(join(root, 'case-compile'))); work = join(root, 'work');
   const spec = `src:${sha(SPEC)}`, node = (path: string, children: string[], statement?: string) => JSON.stringify({ path, children: children.map((name) => ({ name, path: `${path}/${name}` })), entries: statement ? [{ statement, reference: `tree:${ROOT}${path}@${'b'.repeat(64)}` }] : [] });
-  const item = { id: ITEM, fields: { autoid: CASE, title: '合成用例', recomposition: { record: { schema: 'recompose-record@2', test_case_identifier: { id: ITEM, node: 'c-1' }, traceability: { source_atoms: [] }, test_inputs: { actions: [] }, preconditions: [], open_issues: [] } } } };
+  const item = { id: ITEM, fields: { autoid: CASE, title: '合成用例', recomposition: { record: { schema: 'recompose-record@2', test_case_identifier: { id: ITEM, node: 'c-1' }, traceability: { source_atoms: [] }, test_inputs: { actions: [{ atom_id: 'a1', adaptation: { action: 'structural_completion', adapted_text: '开启后查看统计。', commands: ['show widget stats'], equivalence_reason: '', equivalence_refs: [], load_bearing: false, conditions: ['部件上有流量'] } }] }, preconditions: [], open_issues: [] } } } };
   // The specification is bound to the recomposition run; the plan run has the reference of that run alone.
   await put('scope.md', '按原文编写合成用例。\n');
   await put('recompose-run/references.json', { run_reference: REC });
@@ -58,10 +58,13 @@ test('an analyst is given the files of the manual and of the command tree, and i
   assert.match(text, /Its manual plan-run\/knowledge\/manual\.txt \([^)]+\) and its command tree plan-run\/knowledge\/commands\.txt \([^)]+\): search them with grep\./);
   assert.match(text, /\{"slot":"recomposition_run","reference":"rec:/);
   assert.doesNotMatch(text, /"sha256":/);
-  // The advice on prerequisites is the writer's: it names a tool that the analyst has not, and forbids the search of these files.
+  // No advice for a writer: it names a tool that the analyst has not, and forbids the search of these files.
   assert.match(text, /- Prerequisite check status \(none_declared_or_found_in_recompose\): The recomposition and the product catalog declare none that could be read, which does not prove that there is none\./);
   assert.doesNotMatch(text, /cmd-lookup|before authoring|don't read or search/);
-  assert.match(await task('write'), /- Prerequisite check status \(none_declared_or_found_in_recompose\): [^\n]*cmd-lookup\.ts/);
+});
+
+test('a writer is given the author\'s words as the recomposition carries them over, also from an adaptation without parts', async () => {
+  assert.ok((await task('write')).includes('How the words of the author are carried over:\n- [a1] 开启后查看统计. Commands: `show widget stats`. It holds where: 部件上有流量'));
 });
 
 test('how the cases of a test execution follow one another stands once in a task that holds device output, and in no other', async () => {
@@ -73,4 +76,15 @@ test('how the cases of a test execution follow one another stands once in a task
 test('the folder history/ is explained to whoever may look into it, and not to the auditor of a plan', async () => {
   for (const text of [await task('write'), await analysis(), await task('recompose', { outPath: 'cases/00/recomposition/00.json' })]) assert.equal(times(text, 'history/ holds the returns of 1 earlier test execution(s) of this mind map'), 1, text.slice(-800));
   assert.equal(times(await task('fidelity', { briefPath: 'cases/00/ready/00.json', outPath: 'cases/00/audit/00.json', runDir: undefined }), 'history/ holds the returns'), 0);
+});
+
+test('an analyst, who hands a conclusion back and has no tool to write with, is told of no file to write, also where its material could not be made', async () => {
+  const text = await analysis();
+  assert.doesNotMatch(text, /output file path|file written so far|assigned output path/);
+  assert.match(text, /^- Model turn cap: 60 turns\.$/m);
+  assert.match(await task('write'), /(?:Output file path: |Write the plan to )cases\/00\/plan\/00\.json/, 'a role that writes a file is told which');
+  const written = await writeTaskBrief({ role: 'attribution', caseRef: CASE, briefPath: 'plan-run/briefs/00.md', outPath: 'analysis/00.json', taskFilePath: 'tasks/00.md', runDir: 'plan-run', itemPath: 'plan-run/items/00.json', cwd: work, packRoot });
+  assert.match(written.brief, /## Material of this failure\nNot attached: /);
+  assert.match(written.dispatchPrompt, /hand back the structured conclusion\. Write no file\.$/);
+  assert.doesNotMatch(written.dispatchPrompt, /Output file/);
 });

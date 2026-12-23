@@ -23,7 +23,7 @@
 import { isLegacyRoute } from './partition-route.ts';
 import { volumeOrder, type MovedCase } from './channels.ts';
 import {
-  CLOSING, judgeLine, REPORT_FILES, STATUS, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict,
+  CLOSING, judgeLine, programTexts, REPORT_FILES, STATUS, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict,
   type Assembly, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type Dispatch, type JudgeMode, type Original, type OutOfScopeCase,
   type ReportInput, type ScopeSummary, type Status,
 } from './delivery.ts';
@@ -377,8 +377,9 @@ export function mergeReportInputs(args: MergeArguments): ReportInput {
   for (const entry of args.scopes) {
     if (!isDelivered(entry)) {
       for (const [at, autoid] of entry.cases.entries()) {
-        place(autoid, entry.scope, { autoid, status: 'unrun', history: [], unwritten: true });
-        notes[autoid] = unwrittenNote(entry.reasons[at] ?? '', entry.excluded?.some((row) => row.autoid === autoid && row.said !== undefined));
+        const note = unwrittenNote(entry.reasons[at] ?? '', entry.excluded?.some((row) => row.autoid === autoid && row.said !== undefined));
+        place(autoid, entry.scope, { autoid, status: 'unrun', history: [], unwritten: true, claims_by_program: programTexts(note) });
+        notes[autoid] = note;
         excluded.add(autoid);
       }
       continue;
@@ -500,7 +501,7 @@ export function finalCases(input: ReportInput, receipts: readonly ScopeReceipt[]
     if (!own) return {
       autoid: outcome.autoid, title: input.originals[outcome.autoid]?.title ?? null, status: outcome.status, label: STATUS[outcome.status], verdict: caseVerdict(outcome), disposition: caseDisposition(outcome),
       anomaly_classification: caseAnomalyClassification(outcome, input.notes),
-      ...(input.notes.cases[outcome.autoid] ? { model_claims: { ...input.notes.cases[outcome.autoid] } } : {}), ...(stopped.has(outcome.autoid) ? { stopped: stopped.get(outcome.autoid) } : {}), dispatches: [],
+      ...(input.notes.cases[outcome.autoid] ? { model_claims: { ...input.notes.cases[outcome.autoid] } } : {}), ...(outcome.claims_by_program ? { claims_by_program: outcome.claims_by_program } : {}), ...(stopped.has(outcome.autoid) ? { stopped: stopped.get(outcome.autoid) } : {}), dispatches: [],
     };
     // Catches: one test execution with two numbers. A delivered case carries the number its scope gave it, and the report numbers the same execution across the scopes
     // (mergeReportInputs): the report would say the 2nd where delivery.json says 1.

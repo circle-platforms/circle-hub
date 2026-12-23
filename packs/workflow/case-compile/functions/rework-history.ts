@@ -1,4 +1,4 @@
-import { beginningMissing, lineSaid, scriptLogins, sessionCut, stepSeconds, withoutPacked } from './failure-packet.ts';
+import { beginningMissing, HIDDEN_PATH, lineSaid, scriptLogins, sessionCut, stepSeconds, withoutPacked } from './failure-packet.ts';
 import { recordSha256 } from './recomposition.ts';
 import { recompositionRecordOf } from './late.ts';
 import { failureLine, LEADING_PROMPT, LOG_STAMP, MAX_ROUNDS, type RowAudit } from './delivery.ts';
@@ -599,7 +599,7 @@ function longestCommonPrefix(strings: readonly string[]): string {
 }
 
 /** The gateway writes a path of a test host as this word in the sessions and the log it returns; the plan has the path itself. An "&" does not end a path for it: all 3,492 such commands of one compile read so. */
-const HIDDEN_PATH = '<internal-path>', HOST_PATH = /\/(?:tmp|var|home|root|opt|etc|usr)\/[^\s'";|<>()]*/g;
+const HOST_PATH = /\/(?:tmp|var|home|root|opt|etc|usr)\/[^\s'";|<>()]*/g;
 const hidePaths = (text: string): string => normWs(text.replace(HOST_PATH, HIDDEN_PATH));
 /** What a command has to look like for a line the gateway returned to be it: the gateway writes a path of a test host as a word of its own, and asterisks over other text it keeps back. Null for a line without either. */
 function hiddenForm(shown: string): RegExp | null {
@@ -1126,21 +1126,14 @@ export function extractCaseDeviceEvidence(params: {
       .split('\n')
       .map(sanitizeTerminalExcerptLine)
       .join('\n');
+    // The heading that names the session and what is shown of it has its place: cut with the text, it lost the name.
+    const room = INLINE_TAIL_CHARS - 200;
     let slice = cleanText;
-    if (cleanText.length > INLINE_TAIL_CHARS) {
-      const rawSlice = cleanText.slice(-INLINE_TAIL_CHARS);
-      const nlIdx = rawSlice.indexOf('\n');
+    if (cleanText.length > room) {
+      const rawSlice = cleanText.slice(-room), nlIdx = rawSlice.indexOf('\n');
       slice = nlIdx >= 0 && nlIdx < rawSlice.length - 1 ? rawSlice.slice(nlIdx + 1) : rawSlice;
     }
-    const prefixNote =
-      cleanText.length > INLINE_TAIL_CHARS
-        ? `[${primaryName}: showing decoded tail ${slice.length} / ${cleanText.length} chars] `
-        : `[${primaryName}: ${cleanText.length} chars (raw ${primary.text.length} chars)] `;
-    const candidateTail = `${prefixNote}\n${slice}`;
-    inlineTail =
-      candidateTail.length > INLINE_TAIL_CHARS
-        ? candidateTail.slice(-INLINE_TAIL_CHARS)
-        : candidateTail;
+    inlineTail = `${cleanText.length > room ? `[${primaryName}: showing decoded tail ${slice.length} / ${cleanText.length} chars] ` : `[${primaryName}: ${cleanText.length} chars (raw ${primary.text.length} chars)] `}\n${slice}`;
   }
 
   const logLines = logText ? collectCandidateLogLines(logText) : [];

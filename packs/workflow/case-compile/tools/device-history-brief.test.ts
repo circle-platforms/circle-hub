@@ -97,6 +97,7 @@ test('a case verified before gets its entries in the brief and in the writer\'s 
     const task = await buildTaskBrief({ role: 'write', caseRef: CASE, briefPath: join('plan-run', 'briefs', '00.md'), outPath: join('cases', '00', 'plan', '00.json'), runDir: 'plan-run', cwd: work, packRoot: PACK });
     const lines = historyLines(task);
     assert.deepEqual(historyLines(markdown), lines);
+    assert.ok(task.includes(`## Runs of this case before this compile\n${lines[0]!}`));
     assert.deepEqual(lines, [
       `- Prior test-execution history (available, 3 entries matched by autoid): ${PRIOR_DEVICE_HISTORY_DISCLAIMER}`,
       `  · [run ${V2} | plan ${P2} | build synthetic-build-7 | ended 2026-11-18T01:30:00.000Z | verdict pass] run log ${join(folder2, 'log.txt')}; 1 session file(s) in ${folder2}${sep}: dev-a.txt; 4 device command(s) issued in session (full text in log and sessions)`,

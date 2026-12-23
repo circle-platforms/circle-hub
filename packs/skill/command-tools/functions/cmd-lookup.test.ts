@@ -27,7 +27,7 @@ function shown(answer: string): Shown[] {
     const line = lines[i]!;
     if (line.startsWith('# /')) node = line.slice(2).split(' (')[0]!;
     if (!line.startsWith('· Ref ')) continue;
-    const h = /^· Ref (tree:\S+?)(?:  src ([0-9a-f]{12}) line (\d+(?:-\d+)?))?(?:  under .*?)?(?:  when .*)?$/.exec(line);
+    const h = /^· Ref (tree:\S+?)(?:  src ([0-9a-f]{12}) line (\d+(?:-\d+)?))?(?:  under .*?)?(?:  command not certain: .*?)?(?:  when .*)?$/.exec(line);
     assert.ok(h, `heading line: ${line}`);
     const body: string[] = [];
     let j = i + 1;
@@ -99,7 +99,7 @@ test('param renders manual windows, line pointers, extra parameter rows, bounded
   assert.deepEqual(win.map((e) => e.node), ['/manual/cli-orbit/信标管理', '/manual/cli-orbit/信标管理', '/manual/cli-orbit/信标管理/参数', '/manual/cli-orbit/信标管理/参数', '/manual/cli-orbit/信标管理/参数']);
   for (const e of win) assert.equal(e.statement, fixture.statements.get(e.reference));
   for (const absent of ['前一条命令的尾部说明。', '该命令用于删除一个信标。', 'orbit beacon purge', '该命令用于启用链路。']) noLine(answer, absent);
-  assert.match(answer, /^# Manual \(cli-orbit > 信标管理, 5\/5 entries\):$/m);
+  assert.match(answer, /^# Manual under orbit beacon add \(cli-orbit > 信标管理, 5\/5 entries\):$/m);
   const manual = fixture.files.get('manual.txt')!.toString('utf8').split('\n'), commands = fixture.files.get('commands.txt')!.toString('utf8').split('\n');
   assert.equal(manual[Number(/\/manual\/cli-orbit\/信标管理 \(knowledge\/manual\.txt:(\d+)\)/.exec(answer)![1]) - 1], '# /manual/cli-orbit/信标管理');
   assert.equal(commands[Number(/\/commands\/orbit\/beacon\/add \(knowledge\/commands\.txt:(\d+)\)/.exec(answer)![1]) - 1], '# /commands/orbit/beacon/add');
@@ -119,17 +119,20 @@ test('param renders manual windows, line pointers, extra parameter rows, bounded
   const rep = lookupParam(source, 'orbit report add');
   const repWin = shown(rep).filter((e) => e.source === cli && e.node === '/manual/cli-orbit/报告管理');
   assert.equal(repWin.length, LOOKUP_BOUNDS.windowEntries); assert.equal(repWin.at(-1)!.lines, '340');
-  assert.match(rep, new RegExp(`^# Manual \\(cli-orbit > 信标管理, 40/${REPORT_ENTRIES} entries\\):$`, 'm'));
+  assert.match(rep, new RegExp(`^# Manual under orbit report add \\(cli-orbit > 报告管理, 40/${REPORT_ENTRIES} entries\\):$`, 'm'));
   assert.match(rep, new RegExp(`^# Truncated: manual window 40/${REPORT_ENTRIES}\\.$`, 'm'));
   noLine(rep, '另一个章节里恰好落在');
   const next = fixture.reference('/manual/cli-orbit/报告管理', '第 41 条说明。');
-  assert.ok(manual[Number(/# Omitted 10 entries: read knowledge\/manual\.txt from line (\d+)\./.exec(rep)![1]) - 1]!.startsWith(`· Ref ${next}`));
+  const goesOn = /^# Omitted 10 entries: --node '(tree:[^']+)' goes on from there\.$/m.exec(rep)![1]!;
+  assert.equal(goesOn, next);
+  const rest = lookupCommandQa(source, { mode: 'node', query: goesOn });
+  assert.match(rest.text, /^# Entries 41-51 of 51:$/m); assert.equal(shown(rest.text)[0]!.statement, '第 41 条说明。');
 
   const long = lookupFixture();
   const node = long.rows.find((r) => r.path === '/manual/cli-orbit/信标管理')!;
   node.entries.find((e: { statement: string }) => e.statement.startsWith('该命令用于创建一个信标。')).statement = `该命令用于创建一个信标。${'。'.repeat(LOOKUP_BOUNDS.windowChars + 10)}`;
   assert.match(lookupParam(sourceOf(long, { text: false }), 'orbit beacon add'), /\(char limit\)/);
-  assert.match(lookupParam(source, 'orbit sync peer'), /^# Manual: no entry of the manual is linked to this command\. The text of the manual was not searched\.$/m);
+  assert.match(lookupParam(source, 'orbit sync peer'), /^# Manual: no heading names this command, and none of the \d+ entries has its words\.$/m);
   // A signature that writes the last word as a choice is that of every command it names.
   for (const word of ['on', 'off']) {
     const relay = lookupParam(source, `orbit relay ${word}`);
@@ -139,7 +142,7 @@ test('param renders manual windows, line pointers, extra parameter rows, bounded
 
   const probeWin = shown(lookupParam(source, 'orbit probe run "p1"').split('# Examples')[0]!.trimEnd()).filter((e) => e.node.startsWith('/manual/'));
   assert.deepEqual(probeWin.map((e) => e.lines), ['600', '601', '603']);
-  assert.match(lookupParam(source, 'orbit probe wait'), /^# Manual \(cli-orbit > 探针管理, 2\/2 entries\):$/m);
+  assert.match(lookupParam(source, 'orbit probe wait'), /^# Manual under orbit probe wait \(cli-orbit > 探针管理, 2\/2 entries\):$/m);
 });
 
 test('param shows inverse policy, read-only, confirmations, misses, case sensitivity, branches, drift, fidelity, determinism and errors', () => {
@@ -236,7 +239,7 @@ test('verifyCommands and lookupCommandQa validate grammar, value_domains, read_o
     Object.keys(outSchema.properties).sort(),
     ['all_valid', 'bounds', 'disclosure_rule', 'evidence_status', 'matched', 'member_text', 'mode', 'provenance_refs', 'query', 'references', 'root', 'run', 'schema', 'searched_scope', 'text', 'verify_results'],
   );
-  assert.ok(inSchema.properties.mode.enum.includes('verify'));
+  for (const mode of ['param', 'heads', 'text', 'node', 'verify']) for (const schema of [inSchema, outSchema]) assert.ok(schema.properties.mode.enum.includes(mode), mode);
   assert.equal(qa.schema, 'command-qa@1'); assert.equal(qa.matched, true);
   assert.equal(qa.evidence_status, 'found');
   assert.ok(qa.references.every((r) => /^(?:tree|src):[0-9a-f]{64}\//.test(r.reference)));
@@ -276,11 +279,12 @@ test('08-7 dual-track answers strip inline provenance tags for members and discl
   assert.equal(miss.matched, false);
   assert.equal(miss.evidence_status, 'not_in_manual');
   assert.equal(miss.searched_scope.complete_manual_searched, true);
-  assert.ok(miss.disclosure_rule?.includes('APV v10.2.3 的命令树里没有这条命令，手册里也没有和它对应的条目'), miss.disclosure_rule);
-  assert.ok(miss.disclosure_rule?.includes('不能凭经验猜测或编造'), miss.disclosure_rule);
-  assert.ok(miss.member_text.includes('手册正文没有全文检索'));
   // The text of the lookup is for the model that runs it; member_text and disclosure_rule are for the person who asked.
   const told = (text: string): string => /^# Disclosure: (.*)$/m.exec(text)![1]!;
+  const entries = fixture.rows.filter((r) => String(r.path).startsWith('/manual')).reduce((sum, r) => sum + r.entries.length, 0);
+  assert.ok(miss.disclosure_rule?.includes(`APV v10.2.3 的命令树里没有这条命令，手册正文的 ${entries} 条里也没有这几个词`), miss.disclosure_rule);
+  assert.ok(miss.disclosure_rule?.includes('不能凭经验猜测或编造'), miss.disclosure_rule);
+  assert.ok(told(miss.text).includes(`none of the ${entries} entries of the manual has them`), miss.text);
   assert.doesNotMatch(told(miss.text), /[\u3000-\u9fff]/); for (const words of ['APV v10.2.3', '(searched: the command tree (/commands), the manual (/manual)', 'Do not guess']) assert.ok(told(miss.text).includes(words), told(miss.text));
   assert.deepEqual(miss.searched_scope.sources.slice(0, 2), ['命令树(/commands)', '命令手册(/manual)']);
   assert.match(told(lookupCommandQa({ ...source, run: { ...source.run, version: undefined } } as LookupSource, { mode: 'param', query: 'orbit becon add' }).text), new RegExp(`the locked version \\(${fixture.root.slice(0, 12)}\\)`));
@@ -448,13 +452,13 @@ test('inline checks reject missing and conflicting inputs while preserving file 
   refused([...run, ...check, '--check', '', ...check]);
   refused([...run, ...check, ...run, ...check]);
   refused([...run, ...check, '--json', ...check, '--json']);
-  for (const option of ['--param', '--heads', '--commands-file']) {
+  for (const option of ['--param', '--heads', '--text', '--node', '--commands-file']) {
     refused([...run, option, 'x', ...check, ...check]);
     refused([...run, ...check, ...check, option, 'x']);
   }
   assert.deepEqual(parseLookupArgs([...run, '--commands-file', 'commands.json']), { run: 'plan-run', json: false, file: 'commands.json' });
-  assert.deepEqual(parseLookupArgs([...run, '--heads', 'orbit', '--param', 'orbit link']), {
-    run: 'plan-run', json: false, requests: [{ mode: 'heads', query: 'orbit' }, { mode: 'param', query: 'orbit link' }],
+  assert.deepEqual(parseLookupArgs([...run, '--heads', 'orbit', '--param', 'orbit link', '--text', 'a link', '--node', '/manual']), {
+    run: 'plan-run', json: false, requests: [{ mode: 'heads', query: 'orbit' }, { mode: 'param', query: 'orbit link' }, { mode: 'text', query: 'a link' }, { mode: 'node', query: '/manual' }],
   });
 });
 
@@ -519,4 +523,109 @@ test('oversized results leave intact entries in the correct positions and the re
       assert.ok(batch.text.includes('[1/2 --param]') && batch.text.includes('[2/2 --heads]') && batch.text.includes('orbit link on'));
     }
   }
+});
+
+/** A run with a small manual of its own. Each chapter lists its texts with their line; without `placed` the entries have no line numbers, as an older Hub gives them. */
+function smallRun(heads: Record<string, number>, chapters: Record<string, Array<[number, string, Record<string, unknown>?]>>, placed = true): LookupSource {
+  const nodes = new Map<string, { path: string; name: string; children: Array<{ name: string; path: string }>; entries: unknown[] }>([['/', { path: '/', name: '', children: [], entries: [] }]]);
+  const at = (names: string[]) => names.reduce((parent, name) => {
+    const path = `${parent.path === '/' ? '' : parent.path}/${name.replaceAll('/', '%2F')}`, node = nodes.get(path) ?? { path, name, children: [], entries: [] };
+    if (!nodes.has(path)) { nodes.set(path, node); parent.children.push({ name, path }); }
+    return node;
+  }, nodes.get('/')!);
+  const add = (node: { path: string; entries: unknown[] }, kind: string, statement: string, data: unknown, line?: number) => {
+    const entry = `${nodes.size}${node.entries.length}`.padEnd(64, 'a');
+    node.entries.push({ entry, kind, statement, reference: `tree:${fixture.root}${node.path}@${entry}`, data, ...(line === undefined ? {} : { fragments: [`src:${SOURCE_CLI}/text@1/l/${line}`] }) });
+  };
+  for (const [line, count] of Object.entries(heads)) add(at(['commands', ...line.split(' ')]), 'definition', line, { words: line.split(' '), signatures: [{ id: '1', params: Array.from({ length: count }, (_, i) => ({ name: `arg${i + 1}`, type: 'string', optional: true })), reference: `src:${SOURCE_CLI}/xml@1/x/${line.replaceAll(' ', '/')}` }] });
+  at(['manual']);
+  for (const [chapter, texts] of Object.entries(chapters)) for (const [line, statement, data] of texts) add(at(['manual', 'box', chapter]), 'behaviour', statement, { form: 'text', manual_name: 'box', section_path: [chapter], ...data }, placed ? line : undefined);
+  const tree = lockedTree([{ schema: 'run-knowledge@1', run: fixture.run, root: fixture.root, nodes: nodes.size, entries: 0 }, ...nodes.values()], { run: fixture.run, root: fixture.root });
+  if (typeof tree === 'string') throw new Error(tree);
+  return { tree, run: { run: fixture.run, root: fixture.root, product: 'box', version: '1' } };
+}
+const BOX = { 'pool on': 0, 'pool off': 0, 'pool method': 3, 'pool compat rollback': 1, 'show pool': 0 };
+const CHAPTERS: Parameters<typeof smallRun>[1] = {
+  Modes: [[1, '**pool** *{on|off}*'], [3, 'It turns all of it on or off.']],
+  Methods: [
+    [11, '**pool method** *<name> [method]*'], [13, 'It sets the method of a pool.'], [21, '**pool method** *<name>* **rr**'], [23, 'One after the other.'],
+    [31, '**pool method** *<name>* **lc** *[step]*'], [33, 'The one with the fewest connections.'], [35, '| step | how fine the count is |', { form: 'table_row', parameter: { commands: ['show pool'], name: 'step' } }],
+  ],
+  'A/B': [[41, 'Another topic, with a round\nrobin of its own.'], [51, '**pool compat upgrade** *<url>*', { form: 'signature_drift' }], [53, 'It installs a pack.']],
+};
+const answerTo = (from: LookupSource, mode: 'param' | 'text' | 'node', query: string) => lookupCommandQa(from, { mode, query });
+
+test('param shows what stands under the headings of the command and no more, and the value in the question brings the heading for that value', () => {
+  const box = smallRun(BOX, CHAPTERS), statements = (query: string) => shown(answerTo(box, 'param', query).text).filter((e) => e.node.startsWith('/manual')).map((e) => e.statement);
+  for (const word of ['on', 'off']) assert.deepEqual(statements(`pool ${word}`), CHAPTERS.Modes!.map(([, statement]) => statement));
+  assert.deepEqual(statements('pool method'), CHAPTERS.Methods!.map(([, statement]) => statement), 'no text of the next chapter');
+  const lc = answerTo(box, 'param', 'pool method "p1" lc 3').text;
+  assert.deepEqual(statements('pool method "p1" lc 3'), [31, 33, 35, 11, 13].map((line) => CHAPTERS.Methods!.find(([at]) => at === line)![1]));
+  assert.match(lc, /^# More headings of this command, each for a value \(1\): <name> rr\. The value brings its text, as in --param 'pool method <name> rr'\.$/m);
+  // The import had linked the row to an earlier heading; it is no note on that command.
+  assert.ok(!answerTo(box, 'param', 'show pool').text.includes('how fine the count is'));
+  // An example in another chapter counts by its first words: its argument may hold what no command line can.
+  const example = 'Box(config)#pool method p1 "GET /a HTTP/1.0\\r\\n"', more = answerTo(smallRun(BOX, { ...CHAPTERS, More: [[61, example], [63, 'Box(config)#pool compat rollback 1']] }), 'param', 'pool method').text;
+  assert.match(more, /^# Examples \(1\/1\):$/m); assert.equal(shown(more).at(-1)!.statement, example);
+});
+
+test('the headings of one command share the room of one window, and those without room are named', () => {
+  const values = Array.from({ length: 40 }, (_, i) => `v${i}`), lines = values.flatMap((value, i): Array<[number, string]> => [[i * 10 + 1, `**pool method** *<name>* **${value}**`], [i * 10 + 3, `${value} `.repeat(120)]]);
+  const { text, bounds } = answerTo(smallRun(BOX, { Methods: lines }), 'param', 'pool method');
+  assert.ok(text.length < LOOKUP_BOUNDS.windowChars * 2, String(text.length));
+  assert.match(text, /^# More headings of this command, each for a value \(\d+\): .*<name> v39\./m);
+  assert.ok(bounds.notes.some((note) => /^headings \d+\/40$/.test(note)), bounds.notes.join());
+});
+
+test('words that are no command are answered with the heading or the text the manual has for them, and denied only when it has none', () => {
+  const box = smallRun(BOX, CHAPTERS), denied = /^# Disclosure:/m;
+  const branch = answerTo(box, 'param', 'pool');
+  assert.deepEqual([branch.matched, branch.evidence_status], [false, 'found']);
+  assert.ok(branch.text.includes('It turns all of it on or off.')); assert.doesNotMatch(branch.text, denied);
+  const absent = answerTo(box, 'param', 'pool compat upgrade');
+  assert.match(absent.text, /^# Manual drift: present as manual signature but absent from locked command tree:$/m);
+  assert.ok(absent.text.includes('It installs a pack.') && absent.references.length === 2); assert.doesNotMatch(absent.text, denied);
+  assert.equal(absent.disclosure_rule, undefined);
+  // The manual writes as a parameter what the tree has as a word.
+  const shorter = answerTo(smallRun(BOX, { ...CHAPTERS, Compat: [[61, '**pool compat** *<direction>*'], [63, 'It changes the pack.']] }), 'param', 'pool compat rollback').text;
+  assert.match(shorter, /^# Manual: no heading names this command\. The heading "pool compat", which it begins with, is no command of the tree:\n# Manual under pool compat \(box > Compat, 2\/2 entries\):$/m); assert.ok(shorter.includes('It changes the pack.'));
+  const words = answerTo(box, 'param', 'round robin');
+  assert.match(words.text, /^# Manual text: 1 of 12 entries have these words; --text 'round robin' prints them\.$/m); assert.doesNotMatch(words.text, denied);
+  const none = answerTo(box, 'param', 'least connections');
+  assert.equal(none.evidence_status, 'not_in_manual'); assert.match(none.text, /none of the 12 entries of the manual has them/);
+});
+
+test('text finds a passage by its words, over line breaks and markup, and says how it found it', () => {
+  const box = smallRun(BOX, CHAPTERS), found = (query: string) => { const answer = answerTo(box, 'text', query); return [answer.matched, answer.text.split('\n')[0], shown(answer.text).map((e) => e.lines)]; };
+  assert.deepEqual(found('Round Robin of'), [true, '# Manual text: 1 of 12 entries have "Round Robin of":', ['41']]);
+  assert.deepEqual(found('pack installs'), [true, '# Manual text: 1 of 12 entries have each word of "pack installs", none has it as written:', ['53']]);
+  assert.deepEqual(found('no such thing'), [false, '# Manual text: none of the 12 entries has "no such thing", nor all of its words.', []]);
+  assert.match(answerTo(box, 'text', 'the fewest').text, /  under pool method <name> lc$/m, 'a passage names its command');
+  assert.match(answerTo(box, 'text', 'A/B').text, /^# Chapters with these words in their title \(1\): \/manual\/box\/A%2FB\. --node '\/manual\/box\/A%2FB' prints one\.$/m);
+  const many = smallRun(BOX, Object.fromEntries(Array.from({ length: LOOKUP_BOUNDS.rowEntries + 3 }, (_, i) => [`Example ${i}`, [[i + 1, `Text ${i}.`]] as Array<[number, string]>])));
+  assert.match(answerTo(many, 'text', 'example').text, new RegExp(`^# Chapters with these words in their title \\(the first ${LOOKUP_BOUNDS.rowEntries} of ${LOOKUP_BOUNDS.rowEntries + 3}\\): /manual/box/Example 0, `, 'm'));
+  assert.throws(() => answerTo(box, 'text', ' ** '), (e: Error & { category?: string }) => e.category === 'invalid_parameters');
+});
+
+test('node prints one node from its path, from the names as they are, or from the entry that a reference names', () => {
+  const box = smallRun(BOX, CHAPTERS), path = '/manual/box/A%2FB', whole = answerTo(box, 'node', path);
+  assert.deepEqual(shown(whole.text).map((e) => e.lines), ['41', '51', '53']); assert.match(whole.text, /^# Entries 1-3 of 3:$/m);
+  for (const same of ['/manual/box/A/B', `tree:${fixture.root}${path}`]) assert.equal(answerTo(box, 'node', same).text, whole.text, same);
+  assert.equal(answerTo(box, 'param', path).text, whole.text, 'a path asked for as a command');
+  const last = shown(whole.text).at(-1)!, [front, entry] = last.reference.split('@');
+  for (const reference of [last.reference, `${front!.replace(fixture.root, fixture.root.slice(0, 12))}@${entry!.slice(0, 12)}`]) assert.deepEqual(shown(answerTo(box, 'node', reference).text).map((e) => e.lines), ['53'], reference);
+  assert.match(answerTo(box, 'node', '/manual/box').text, /^  children \(3\): Modes, Methods, A\/B$/m);
+  const refused = (query: string, fact: RegExp) => assert.throws(() => answerTo(box, 'node', query), (e: Error) => e instanceof CallFailure && fact.test(`${e.fact} ${e.next_action}`), query);
+  refused('/manual/box/Moods', /no node \/manual\/box\/Moods .*\/manual\/box has these nodes below it: Modes, Methods, A\/B/);
+  refused(`tree:${'0'.repeat(64)}${path}`, /of the root 000000000000, and this run holds the root/);
+  refused(`tree:${fixture.root}${path}@${'f'.repeat(64)}`, /has no entry ffffffffffff/);
+  refused('Modes', /"Modes", which is no path and no reference/);
+});
+
+test('a manual without line numbers is searched for the words of the command instead of being denied', () => {
+  const box = smallRun(BOX, { ...CHAPTERS, More: [[61, 'Look at it with “**show\npool**”.']] }, false);
+  const on = answerTo(box, 'param', 'pool on').text;
+  assert.match(on, /^# Manual: the entries of this run have no line numbers, .* Entries that have its words \(1\/1\):$/m); assert.ok(on.includes('**pool** *{on|off}*'));
+  assert.ok(answerTo(box, 'param', 'show pool').text.includes('Look at it with'));
+  assert.match(answerTo(smallRun({ ...BOX, 'pool sync': 0 }, CHAPTERS), 'param', 'pool sync').text, /^# Manual: no heading names this command, and none of the 12 entries has its words\.$/m);
 });

@@ -83,6 +83,8 @@ test('a text in the plan is taken before its file, and the writer is told where 
   assert.deepEqual((await readdir(folder)).sort(), ['a.sh', 'b.sh', 'hold.py', 'read.sh', 'same.py'], 'reading changes nothing');
 }));
 
-test('a plan is written with two blanks to a level, so that the blank read_file shows before a line is not taken for one of them', () => {
-  assert.equal(planText({ steps: [{ object: 'dut0' }] }), '{\n  "steps": [\n    {\n      "object": "dut0"\n    }\n  ]\n}\n');
+test('a plan is written with two blanks to a level, so that the blank read_file shows before a line is not taken for one of them, and what fits on a line stands on one', () => {
+  const long = '说明'.repeat(60), plan = { steps: [{ object: 'dut0', method: 'command', args: ['show widget'], keywords: { timeout: 20 }, description: long }, { object: 'dut0', args: [] }] };
+  assert.equal(planText(plan), ['{', '  "steps": [', '    {', '      "object": "dut0",', '      "method": "command",', '      "args": ["show widget"],', '      "keywords": {"timeout": 20},', `      "description": "${long}"`, '    },', '    {"object": "dut0", "args": []}', '  ]', '}', ''].join('\n'));
+  assert.deepEqual(JSON.parse(planText(plan)), plan);
 });

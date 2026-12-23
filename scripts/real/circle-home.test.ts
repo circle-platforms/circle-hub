@@ -10,6 +10,7 @@ import { parseEnvText } from './lib/env-file.ts';
 import { extractTaughtCommands, instantiateTaughtCommand } from './taught-commands.ts';
 import { decisionOf, parseCommand } from './guard-lib.ts';
 import { SUBAGENT_ROLES, renderTaskBrief } from '../../packs/workflow/case-compile/functions/subagent-roles.ts';
+import { lookUpLines, writerTools } from '../../packs/workflow/case-compile/functions/writer-task.ts';
 
 // Invented content: section names follow the owner's file layout, every value is made up.
 const ENV = [
@@ -744,7 +745,9 @@ test('the case-compile, recompose and jev skill commands, filled in as Circle ha
       const caseCompileSkill = join(home, 'skills', 'case-compile');
       const taskFileScripts = new Set<string>();
       for (const role of SUBAGENT_ROLES) {
-        const taskFile = renderTaskBrief({ role, caseRef: 'case-01', briefPath: 'briefs/0.md', outPath: 'plans/0.json', skillDir: caseCompileSkill, frozenRunDir: join(written.workdir, 'case-compile-run'), scopeText: '合成范围' });
+        const frozenRunDir = join(written.workdir, 'case-compile-run');
+        const taskFile = role.key === 'plan' ? lookUpLines({ tools: writerTools({ skillDir: caseCompileSkill, run: frozenRunDir, out: 'plans/0.json' }), workDir: written.workdir }).join('\n')
+          : renderTaskBrief({ role, caseRef: 'case-01', briefPath: 'briefs/0.md', outPath: 'plans/0.json', skillDir: caseCompileSkill, frozenRunDir, scopeText: '合成范围' });
         for (const usage of extractTaughtCommands(taskFile, `case-compile 任务文件（${role.stageLabel}）`)) {
           for (const command of instantiateTaughtCommand(usage, { skillDir: caseCompileSkill })) {
             taskFileScripts.add((parseCommand(command).words[1] ?? '').split('/').slice(-3).join('/'));

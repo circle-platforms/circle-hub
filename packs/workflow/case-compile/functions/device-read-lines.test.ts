@@ -79,7 +79,7 @@ test('the note names the device, the commands and the files, the file already re
   assert.equal(deviceReadNote('dev0', []), undefined);
   assert.equal(deviceReadNote('dev0', [], []), undefined);
   const note = deviceReadNote('dev0', [{ line: 'show widget name', file: 'device-reads/show-widget-name.txt' }])!;
-  for (const fact of ['dev0', `in the directory ${resolve('device-reads')}: "show widget name" is in show-widget-name.txt`]) assert.ok(note.includes(fact), note);
+  assert.equal(note, 'What the device dev0 printed without the configuration of any case is in device-reads: "show widget name" is in show-widget-name.txt');
   const both = deviceReadNote('dev0', [{ line: 'show widget name', file: 'device-reads/show-widget-name.txt', lines: 3 }], [{ line: 'show widget size', file: 'device-reads/show-widget-size.txt' }])!;
   for (const fact of ['show widget name', 'show-widget-name.txt (3 lines)', '"show widget size" will be in show-widget-size.txt']) assert.ok(both.includes(fact), fact);
   assert.equal(both.split('device-reads').length, 2, 'the directory is said once');
@@ -88,20 +88,19 @@ test('the note names the device, the commands and the files, the file already re
   assert.ok(sized.includes('show-widget-name.txt (1 line)'), 'the size of an output is said, so a listing that printed nothing is seen without opening it');
 });
 
-test('the snapshots of every host are listed, the reads of other writers are counted, and those of this case are named', () => {
+test('the reads that writers of this case made are named, those of other cases are counted, and the environment of the hosts is left to the task, which says what is in it', () => {
   const reads = [{ host: 'host1', file: 'host-reads/env-host1.txt', lines: 4 }, ...Array.from({ length: 90 }, (_, n) => ({ host: `${n + 10}-host1-port`, file: `host-reads/${n + 10}-host1-port.txt`, lines: 1 }))];
-  const note = hostReadNote(reads, [], '17')!;
-  for (const fact of [`in the directory ${resolve('host-reads')}: host1 in env-host1.txt (4 lines)`, '17-host1-port in 17-host1-port.txt', '89 more', 'the version of python3 and its packages']) assert.ok(note.includes(fact), note);
-  assert.ok(!note.includes('18-host1-port') && note.length < 600 + resolve('.').length);
-  assert.equal(note.split('host-reads').length, 2, 'the directory is said once');
+  assert.equal(hostReadNote(reads, [], '17'), 'Reads of the test hosts are in host-reads: writers of this case read 17-host1-port.txt (1 line); 89 more stand there, named by host and by the number of the case they were made for');
   assert.ok(!hostReadNote(reads, [], '1')!.includes('17-host1-port'), 'case 1 is not case 17');
+  assert.equal(hostReadNote(reads.slice(0, 1), [], '17'), undefined);
+  assert.equal(hostReadNote(reads.slice(0, 1), [{ host: 'python-host1', file: 'host-reads/python-host1.txt' }], '17'), 'Reads of the test hosts are in host-reads: python-host1.txt is being read and may not be there yet');
 });
 
 // 2026-12-23: the executor of two environments declared no read of their test hosts. Nothing was read in two compiles, and no writer was told.
 test('a writer is told what could not be read, each host once', () => {
   const missed = ['host1', 'host2', 'host1'];
   assert.match(hostReadNote([], [], '17', missed)!, /not known: host1, host2$/);
-  assert.match(hostReadNote([{ host: 'host3', file: 'host-reads/env-host3.txt' }], [], '17', missed)!, /host3 in env-host3\.txt; not read: host1, host2$/);
+  assert.equal(hostReadNote([{ host: 'host3', file: 'host-reads/env-host3.txt' }], [], '17', missed), 'Reads of the test hosts are in host-reads: not read: host1, host2');
   assert.match(deviceReadNote('dev0', [], [], ['show widget'])!, /device dev0 .* gave no output: show widget$/);
   assert.equal(hostReadNote([], [], '17', []), undefined);
 });
@@ -117,8 +116,8 @@ test('the fixed reads of a host are lines every gate on their way takes', () => 
 test('a line that the Hub cannot read as words is refused before it is sent, exactly where the Hub refuses it, with the character that does it', () => {
   const taken = ['uname -sr', 'ss -tlnp | grep -E "80|443"', "grep 'a b' /etc/hosts", 'grep "a\\"b" x', "grep 'a\\\\b' x", 'cut -d " " -f1', `awk -F"," '{print $1}' x`, 'grep a\\|b x', '""'];
   const refused: Array<[string, string, string]> = [
-    ['ss -tlnp | grep "80\\|443"', '\\|', 'is a backslash inside quotes, where the Hub takes one only before " or another backslash. grep -E "a|b" needs none'],
-    ["sed -n 's/^\\(a\\).*/x/p' x", '\\(', "is a backslash inside quotes, where the Hub takes one only before ' or another backslash. grep -E \"a|b\" needs none"],
+    ['ss -tlnp | grep "80\\|443"', '\\|', 'is a backslash inside quotes, where the Hub takes one only before " or another backslash. grep -E "a|b" needs none, and neither does [.] for a plain dot'],
+    ["sed -n 's/^\\(a\\).*/x/p' x", '\\(', "is a backslash inside quotes, where the Hub takes one only before ' or another backslash. grep -E \"a|b\" needs none, and neither does [.] for a plain dot"],
     [`find / -name "a"'b'`, "'b'", 'stands right behind a closing quote, where the Hub wants a blank'],
     ['cut -d" " -f1', '" -f1', 'opens a quote that is not closed. To the Hub a quote opens at the start of a word only: -d " " is read as it is meant, and -d" " is not'],
     ['grep "a b', '"a', 'opens a quote that is not closed. To the Hub a quote opens at the start of a word only: -d " " is read as it is meant, and -d" " is not'],
@@ -129,7 +128,7 @@ test('a line that the Hub cannot read as words is refused before it is sent, exa
     assertEnglish(said); assert.equal(checkReadLine(line, '.*').ok, false, line);
     assert.ok(said.startsWith(`character ${at + 1}, in "`) && said.endsWith(`, ${says}`), `${line}: ${said}`);
   }
-  for (const line of [`grep ${'a'.repeat(2000)}`, Array.from({ length: 321 }, () => 'a').join(' ')]) assert.deepEqual([wordsProblem(line), checkReadLine(line, '.*').ok], [`the Hub takes at most 2000 characters and 320 words, and this line has ${line.length} characters`, false]);
+  for (const [line, has] of [[`grep ${'a'.repeat(2000)}`, '2005 characters and 2 words'], [Array.from({ length: 321 }, () => 'a').join(' '), '641 characters and 321 words']] as const) assert.deepEqual([wordsProblem(line), checkReadLine(line, '.*').ok], [`the Hub takes at most 2000 characters and 320 words, and this line has ${has}`, false]);
 });
 
 test('the read of the packages shows the version of python3 and the packages of every folder of Python, without running Python, in a short answer', (t) => {

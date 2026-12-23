@@ -14,6 +14,8 @@ export interface CliProbe {
   stdinValues: string[];
   complete: CliProbeOutcome;
   empty?: CliProbeOutcome;
+  /** The folder of the run with an empty stdin, for a command that does its work without the token too: in the same folder the second run would find the files of the first. */
+  emptyCwd?: string;
 }
 export interface CliVerification { declarations: number; invocations: number; processes: number }
 
@@ -23,6 +25,7 @@ export const CASE_COMPILE_CLI_HELPERS: ReadonlySet<string> = new Set([
   'tools/case-writers/extension.ts',
   'tools/rework-inputs.ts',
   'tools/failure-packet-inputs.ts',
+  'tools/writer-task-inputs.ts',
 ]);
 
 function fileBytes(root: string, rel: string): Buffer {
@@ -81,8 +84,8 @@ export function verifyCliInvocations(
       assert.equal(probe.stdinValues.length, stdin.length, `stdin arity mismatch: ${tool}`);
       assert.ok(probe.stdinValues.every(value => !/[\r\n\0]/.test(value)), 'stdin values must each occupy one line');
       if (probe.subcommand !== null) assert.equal(probe.argv[0], probe.subcommand, 'probe must select its declared subcommand');
-      const run = (input: string, expected: CliProbeOutcome) => {
-        const result = spawnSync(process.execPath, [join(root, tool), ...probe.argv], { cwd: probe.cwd, input, encoding: 'utf8', env: { NODE_NO_WARNINGS: '1' }, timeout: 30_000 });
+      const run = (input: string, expected: CliProbeOutcome, cwd = probe.cwd) => {
+        const result = spawnSync(process.execPath, [join(root, tool), ...probe.argv], { cwd, input, encoding: 'utf8', env: { NODE_NO_WARNINGS: '1' }, timeout: 30_000 });
         processes++;
         assert.ok(!result.error, `synthetic invocation did not complete: ${tool}`);
         assert.equal(result.status, expected.status, `unexpected synthetic exit status: ${tool}`);
@@ -93,7 +96,7 @@ export function verifyCliInvocations(
         assert.ok(probe.empty, `missing explicit empty-stdin outcome: ${tool}`);
         const distinct = probe.empty.status !== probe.complete.status || probe.empty.stdout !== undefined && probe.complete.stdout !== undefined && probe.empty.stdout !== probe.complete.stdout || probe.empty.stderr !== undefined && probe.complete.stderr !== undefined && probe.empty.stderr !== probe.complete.stderr;
         assert.ok(distinct, `empty stdin must distinguish this input contract: ${tool}`);
-        run('', probe.empty);
+        run('', probe.empty, probe.emptyCwd);
       }
       run(probe.stdinValues.length ? `${probe.stdinValues.join('\n')}\n` : '', probe.complete);
     }

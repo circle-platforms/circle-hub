@@ -27,18 +27,19 @@ import { scriptGuideLines, type ScriptGuide } from './script-method.ts';
 import { isRecord, wrapProseLine, CallFailure } from './text.ts';
 import { SCOPE_RULINGS_ORIGIN } from './scope.ts';
 
-export interface BriefNode { path: string; children: Array<{ name: string; path: string }>; entries: Array<{ kind?: string; statement: string; reference: string; applicability?: string; fragments?: string[]; under?: string; parameter?: { commands: string[]; name: string }; data?: Record<string, unknown> }> }
+export interface BriefNode { path: string; children: Array<{ name: string; path: string }>; entries: Array<{ kind?: string; statement: string; reference: string; applicability?: string; fragments?: string[]; under?: string; unsettled?: string; parameter?: { commands: string[]; name: string }; data?: Record<string, unknown> }> }
 export interface BriefPolicy { inverse_rules: Array<{ source_prefix: string; inverse_prefix: string; leading_parameters?: number }>; inverse_alternatives: string[][]; read_only: string[]; configuration_access?: string[]; global_only_prefixes?: string[]; global_only_sections?: string[][] }
 export interface BriefParameter { name: string; statement: string; reference: string }
 export interface BriefKnowledge { root: string; nodes: Map<string, BriefNode>; lines: Map<string, { file: string; line: number; count: number }>; parameters?: Map<string, BriefParameter[]>; valueDomains?: readonly unknown[] }
 
+/** The rows of the manual on the parameters of each command, a text once: a manual repeats a row beneath every heading of a command. */
 export function parameterRows(nodes: Iterable<BriefNode>): Map<string, BriefParameter[]> {
   const out = new Map<string, BriefParameter[]>();
   for (const node of nodes) for (const entry of node.entries) {
     if (!entry.parameter) continue;
     for (const command of entry.parameter.commands) {
       const rows = out.get(command) ?? [];
-      if (!rows.some((row) => row.reference === entry.reference)) rows.push({ name: entry.parameter.name, statement: entry.statement, reference: entry.reference });
+      if (!rows.some((row) => row.statement === entry.statement)) rows.push({ name: entry.parameter.name, statement: entry.statement, reference: entry.reference });
       out.set(command, rows);
     }
   }
@@ -155,7 +156,7 @@ function isGlobalOnlyInBrief(policy: BriefPolicy | null, knowledge: BriefKnowled
   return isGlobalOnlyCommand(full, canonical, nodeSectionPaths(knowledge.nodes.get(canonical))) !== null;
 }
 
-function isSegmentScoped(execution: ReturnType<typeof executionFacts>, authoredExecutionContext?: unknown): boolean {
+export function isSegmentScoped(execution: ReturnType<typeof executionFacts>, authoredExecutionContext?: unknown): boolean {
   if (!execution || authoredExecutionContext === null) return false;
   const scope = execution.scope;
   if (Array.isArray(scope)) return scope.length > 0 && scope.every((part) => part.segment !== null);
@@ -344,6 +345,12 @@ function adaptationPartsOf(rows: ReturnType<typeof adaptationRows>): BriefAdapta
     ...(Array.isArray(row.changes) ? { changes: row.changes.filter(isRecord).flatMap(change =>
       typeof change.role === 'string' && typeof change.from_ref === 'string' && typeof change.to_ref === 'string' ? [{ role: change.role, from_ref: change.from_ref, to_ref: change.to_ref }] : []) } : {}),
   }]);
+}
+
+export type CarriedOver = Pick<BriefAdaptationPart, 'atom' | 'action' | 'adapted_text' | 'commands' | 'command_refs' | 'equivalence_refs' | 'conditions'>;
+/** How a record carries the author's words over: the parts of each adaptation, or the adaptation itself where it has none. adaptation_parts of a brief holds the parts alone, and 36 records of a compile of 75 had none. */
+export function carriedOver(record: unknown): CarriedOver[] {
+  return isRecord(record) ? adaptationPartsOf(adaptationRows(record).map((one) => ({ ...one, path: one.path ?? '' }))) : [];
 }
 
 function preconditionRows(record: Record<string, unknown>): Array<{ row: Record<string, unknown>; path?: string }> {
@@ -582,7 +589,7 @@ function executionLines(facts:ReturnType<typeof executionFacts>) {
   return lines;
 }
 /** Each managed call in a line, and each criterion the runner measures on their results once: as one line of JSON they came to 24,000 characters, with the same criteria under every call. */
-function managedCallLines(calls: NonNullable<NonNullable<ReturnType<typeof executionFacts>>['calls']>): string[] {
+export function managedCallLines(calls: NonNullable<NonNullable<ReturnType<typeof executionFacts>>['calls']>): string[] {
   const rules = new Map(calls.flatMap((call) => ('observations' in call ? call.observations ?? [] : []).map((rule) => [rule.id, rule] as const)));
   const of = (call: (typeof calls)[number]): string[] => [
     ...('segment' in call ? [`partition ${call.segment ?? 'none (global)'}, identity ${call.identity}`] : []), ...('channel' in call && call.channel ? [`channel ${call.channel}`] : []),
@@ -618,7 +625,7 @@ export function captureObjectsOf(allowed?: ReadonlyArray<{ object: string; metho
     .sort();
 }
 
-function captureLines(captureObjects?: readonly string[]): string[] {
+export function captureLines(captureObjects?: readonly string[]): string[] {
   if (!captureObjects?.length) return [];
   return [
     `Capture methods (objects ${captureObjects.join(', ')} allow the paired capture_start / capture_stop): call capture_start(handle, interface, bpf='', *, count=..., timeout=..., flags='') before sending the traffic and capture_stop(handle, *, wait=0) after it, which ends the capture and returns the capture text (it can be written to a column H register and asserted or cut into a cell through check_point); never send an interactive capture CLI command through cmd_enable.`,
@@ -683,7 +690,7 @@ function responderServiceFacts(params: {
   return out;
 }
 
-function responderServiceLines(responders?: readonly ResponderBriefFact[]): string[] {
+export function responderServiceLines(responders?: readonly ResponderBriefFact[]): string[] {
   if (!responders?.length) return [];
   return [
     'Responder services of this task (hosted on a seat other than the main seat under test; configure these services and their proxy, TLS and certificate settings in the managed session of the matching responder seat, not on the main seat under test). Where a line says so, nothing answers at the addresses until steps of this plan have configured the service at one of them, and the precheck does not look for it:',
@@ -697,7 +704,7 @@ function responderServiceLines(responders?: readonly ResponderBriefFact[]): stri
   ];
 }
 
-function serviceLines(services: BedFacts['services']) {
+export function serviceLines(services: BedFacts['services']) {
   if (!services?.length) return [];
   const hasAuth = services.some((row) => row.authentication);
   return [
@@ -772,7 +779,7 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
   for (const path of others) {
     const node = knowledge.nodes.get(path)!, text = nodeBlock(node);
     if (quoted < QUOTED_BLOCKS && Buffer.byteLength(text.join('\n')) <= QUOTED_BYTES) { quoted++; out.push('', 'Pre-selected excerpt (locked knowledge-tree reference):', ...dedup(node.path, text)); }
-    else out.push('', `# ${node.path}`, '(exceeds inline brief byte cap; query with cmd-lookup.ts instead of reading or searching raw knowledge/*.txt)');
+    else out.push('', `# ${node.path}`, `(not printed here; cmd-lookup.ts --node '${node.path}' prints it)`);
   }
   if (missing.length) out.push('', '## Cited paths absent from locked root', ...missing.map((path) => `- ${decodeURI(path)}`));
   const shell = planShell(item, observedCalls(execution));
@@ -1461,6 +1468,9 @@ export function renderPrerequisiteLines(prereqs: CompileBriefV1['materials']['pr
   return out;
 }
 
+/** What a condition of a record is to the writer: something to set up, something the recomposer takes as settled, or neither. A condition without a state says it by its status. */
+export const conditionKind = (row: BriefPrecondition): 'to_set_up' | 'settled' | 'open' =>
+  row.state === 'missing_prerequisite' || row.state === '' && row.part?.status === 'missing' ? 'to_set_up' : row.state === 'settled' ? 'settled' : 'open';
 function renderPreconditionRows(rows: readonly BriefPrecondition[]): string[] {
   const out: string[] = [];
   for (const pre of rows) {

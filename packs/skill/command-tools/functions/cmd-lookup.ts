@@ -4,7 +4,8 @@ import { alternativeLines, inverseLine, isGlobalOnlyCommand, noUndoOf, readComma
 import { commandIdentity, commandTokens, compileGrammar, parseCommandState, type CommandDefinition, type CommandGrammar } from './modules/command-check/grammar.ts';
 import { argumentReadings, unreadReason } from './modules/command-check/unread-line.ts';
 import { extractSectionPaths, type LockedTree } from './modules/command-check/catalog-selection.ts';
-import { blockPositions, ENTRY_HEADING, entryLines, nodeLines, sourceLines, type BlockPosition, type EntryText } from './modules/command-check/knowledge-text.ts';
+import { blockPositions, ENTRY_HEADING, entryLines, inSourceOrder, nodeLines, sourceLines, type BlockPosition, type EntryText } from './modules/command-check/knowledge-text.ts';
+import { placeUnderCommands, type ManualHeading, type SourcePlace } from './modules/command-check/manual-headings.ts';
 import { readValueDomainClaims, TEXT_PARAMETER_TYPES, valueDomainRefusals, type ValueRule } from './modules/command-check/value-domain.ts';
 
 export { blockPositions, type BlockPosition };
@@ -44,73 +45,58 @@ const childNode = (tree: LockedTree, node: Row, word: string): Row | undefined =
 const syntaxOf = (entry: Row): string => clip(String(entry.statement).split('\n', 1)[0]!, LOOKUP_BOUNDS.syntaxChars);
 const list = (words: readonly string[]): string => words.join(', ');
 
-interface Located { entry: Row; node: Row; at: { source: string; from: number; to: number }; nodeOrder: number; order: number }
+interface Located { entry: Row; node: Row; at: SourcePlace | null }
 interface HeadRow { words: string[]; node: Row; def: Row }
+/** A heading of the manual with the entries beneath it. */
+interface Place { heading: ManualHeading; entries: Located[] }
 interface Index {
   heads: HeadRow[];
   definitions: CommandDefinition[];
   grammar: CommandGrammar;
-  manual: Map<string, Located[]>;
-  placed: Located[];
-  signatures: Map<string, number[]>;
-  drift: Map<string, Located[]>;
-  written: Map<string, Located[]>;
+  /** Every entry outside the command tree, node by node, each node in the order of its source. */
+  manual: Located[];
+  /** The headings by each command they name, and by the words they are written in. */
+  places: Map<string, Place[]>;
+  written: Map<string, Place[]>;
+  /** The table rows that describe a parameter of a command. */
   rows: Map<string, Located[]>;
 }
 const indexes = new WeakMap<LockedTree, Index>();
 const into = <K, V>(map: Map<K, V[]>, key: K): V[] => map.get(key) ?? map.set(key, []).get(key)!;
 
+/** The words of a heading before its first parameter, and one line for each word it offers there: "pool mode {on|off}" is asked for as "pool mode" and as "pool mode on". */
+function writtenAs(name: string): string[] {
+  const [, words = '', offered] = /^([^<\[{]*)(?:\{([^{}]*)\})?/.exec(name)!, base = words.trim();
+  return [base, ...(offered ?? '').split('|').filter(Boolean).map((word) => `${base} ${word}`)].filter(Boolean);
+}
+
 function indexOf(tree: LockedTree): Index {
   const known = indexes.get(tree);
   if (known !== undefined) return known;
   const definitions: CommandDefinition[] = [];
-  const index: Index = { heads: [], definitions, grammar: compileGrammar([]), manual: new Map(), placed: [], signatures: new Map(), drift: new Map(), written: new Map(), rows: new Map() };
-  const drifted: Array<[string, Located]> = [];
-  let order = 0, nodeOrder = 0;
+  const index: Index = { heads: [], definitions, grammar: compileGrammar([]), manual: [], places: new Map(), written: new Map(), rows: new Map() };
+  const headings = placeUnderCommands([...tree.nodes.values()]), located = new Map<unknown, Located>();
   for (const node of tree.nodes.values()) {
-    nodeOrder++;
-    for (const entry of node.entries as Row[]) {
-      const at = sourceLines(entry as EntryText);
-      const data = isRecord(entry.data) ? entry.data : {};
-      if (isCommandsNode(String(node.path))) {
-        if (isDefinition(entry) && Array.isArray(data.words) && data.words.every((w: unknown) => typeof w === 'string' && w.length > 0)) {
-          const words = data.words as string[];
-          index.heads.push({ words, node, def: entry });
-          definitions.push({ path: String(node.path), words, signatures: data.signatures as CommandDefinition['signatures'] });
-        }
-        if (data.form === 'signature' && at !== null) into(index.signatures, at.source).push(at.from);
-        continue;
+    if (isCommandsNode(String(node.path))) {
+      for (const entry of definitionsOf(node)) {
+        const words = (entry.data as Row).words;
+        if (!Array.isArray(words) || !words.every((w: unknown) => typeof w === 'string' && w.length > 0)) continue;
+        index.heads.push({ words, node, def: entry });
+        definitions.push({ path: String(node.path), words, signatures: entry.data.signatures as CommandDefinition['signatures'] });
       }
-      if (at === null) continue;
-      const located: Located = { entry, node, at, nodeOrder, order: order++ };
-      if (data.form === 'signature_drift') {
-        into(index.signatures, at.source).push(at.from);
-        const missing = isRecord(data.drift) && Array.isArray(data.drift.missing) ? data.drift.missing : [];
-        for (const words of missing) if (typeof words === 'string') drifted.push([words, located]);
-        continue;
-      }
-      into(index.manual, at.source).push(located);
-      index.placed.push(located);
-      const bold = data.form === 'text' && Array.isArray(data.command_literals) ? /^\*\*([^*\n]+)\*\*/.exec(String(entry.statement)) : null;
-      const phrase = bold === null ? null : bold[1]!.trim().replace(/\s+/g, ' ');
-      if (phrase !== null && (data.command_literals as unknown[]).includes(phrase)) { into(index.signatures, at.source).push(at.from); into(index.written, phrase).push(located); }
-      const parameter = isRecord(data.parameter) ? data.parameter : null;
-      if (parameter !== null && Array.isArray(parameter.commands)) for (const cmd of parameter.commands) if (typeof cmd === 'string') into(index.rows, cmd).push(located);
+      continue;
+    }
+    for (const entry of inSourceOrder(node.entries as unknown as EntryText[]) as unknown as Row[]) {
+      const item: Located = { entry, node, at: sourceLines(entry as EntryText) }, parameter = isRecord(entry.data) && isRecord(entry.data.parameter) ? entry.data.parameter : null;
+      located.set(entry, item); index.manual.push(item);
+      if (parameter !== null) for (const command of (entry.commands ?? parameter.commands ?? []) as unknown[]) if (typeof command === 'string') into(index.rows, command).push(item);
     }
   }
-  // "**widget section** *{on|off}*": the manual writes the last word of a command as a choice, where the command tree has a command for each word. Taken for a command that
-  // is not in the tree, such signatures left 16 commands of one manual without the text it has on them (2026-12-23).
-  const inTree = new Set(index.heads.map((head) => head.words.join(' ')));
-  for (const [words, located] of drifted) {
-    const named = (/^\*\*[^*\n]+\*\*\s*\*\{([^{}\n]+)\}/.exec(String(located.entry.statement))?.[1] ?? '').split('|').map((word) => `${words} ${word.trim()}`).filter((head) => inTree.has(head));
-    if (!named.length) { into(index.drift, words).push(located); continue; }
-    into(index.manual, located.at.source).push(located); index.placed.push(located);
-    for (const head of named) into(index.written, head).push(located);
+  for (const heading of headings) {
+    const place: Place = { heading, entries: heading.entries.flatMap((entry) => located.get(entry) ?? []) };
+    for (const command of heading.commands) into(index.places, command).push(place);
+    for (const words of writtenAs(heading.name)) into(index.written, words).push(place);
   }
-  const byLine = (a: Located, b: Located): number => a.at.from - b.at.from || a.at.to - b.at.to || a.order - b.order;
-  for (const rows of index.manual.values()) rows.sort(byLine);
-  index.placed.sort((a, b) => a.nodeOrder - b.nodeOrder || byLine(a, b));
-  for (const [source, lines] of index.signatures) index.signatures.set(source, [...new Set(lines)].sort((a, b) => a - b));
   index.grammar = compileGrammar(definitions);
   indexes.set(tree, index);
   return index;
@@ -179,6 +165,8 @@ function refCollector(): { list: CommandQaOutput['references']; add: RefCollecto
 interface LookupStructuredResult {
   text: string;
   matched: boolean;
+  /** The command tree or the manual has something of these words, also where they are no command. */
+  evidence: boolean;
   truncated: boolean;
   notes: string[];
   references: CommandQaOutput['references'];
@@ -219,8 +207,9 @@ function samewordHeads(index: Index, words: readonly string[]): HeadRow[] {
   return found.slice(0, LOOKUP_BOUNDS.permutations).map((r) => r.head);
 }
 
-function missLines(source: LookupSource, index: Index, words: readonly string[], walk: Walk, addRef: RefCollector): string[] {
-  const tree = source.tree, shown = words.join(' '), out: string[] = [];
+/** Words that are no command of the tree: the commands that begin with them, a heading of the manual that has them, or how many of its entries do. */
+function missResult(source: LookupSource, index: Index, words: readonly string[], walk: Walk): LookupStructuredResult {
+  const tree = source.tree, shown = words.join(' '), out: string[] = [], used = new Set<string>(), cuts: string[] = [], refs = refCollector();
   const same = samewordHeads(index, words);
   if (walk.nodes.length === 0) {
     const names = childNames(tree.nodes.get(COMMANDS)!), typed = walk.stopped ?? '', starts = names.filter((n) => n.startsWith(typed));
@@ -235,20 +224,36 @@ function missLines(source: LookupSource, index: Index, words: readonly string[],
     const reached = walk.nodes.at(-1)!, owner = words.slice(0, walk.nodes.length).join(' ');
     out.push(`# Not in command tree: ${shown}.`, `# Stopped after '${owner}': '${walk.stopped}' is not a valid next word.`, ...nextWordsLines(tree, reached, owner, { typed: walk.stopped, counts: false }), ...caseLines(childNames(reached), walk.stopped));
   }
-  const missing = index.drift.get(shown) ?? [];
-  if (missing.length > 0) {
-    out.push('# Manual drift: present as manual signature but absent from locked command tree:');
-    for (const located of missing.slice(0, 3)) {
-      out.push(...blockLines(source, located.node, [located.entry]));
-      addRef(String(located.entry.reference), 'manual');
-    }
-  }
+  const written = index.written.get(shown) ?? [], absent = written.filter((place) => place.heading.commands.length === 0);
+  if (absent.length > 0) out.push('# Manual drift: present as manual signature but absent from locked command tree:');
+  const room = manualRoom();
+  for (const place of [...absent, ...written.filter((one) => !absent.includes(one))].slice(0, 3)) out.push(...placeLines(source, place, room, used, cuts, refs.add));
   if (same.length > 0) {
     out.push('# Same-word command heads in tree:');
     for (const head of same) out.push(`  ${syntaxOf(head.def)}`);
   }
-  return out;
+  const { hits, chapters } = written.length > 0 || walk.stopped === null ? { hits: [], chapters: [] } : withText(tree, index, shown);
+  if (hits.length > 0) out.push(`# Manual text: ${hits.length} of ${index.manual.length} entries have these words; --text '${shown}' prints them.`);
+  out.push(...chapterLines(chapters));
+  return { text: `${out.join('\n')}\n`, matched: false, evidence: walk.stopped === null || written.length > 0 || hits.length > 0 || chapters.length > 0, truncated: cuts.length > 0, notes: cuts, references: refs.list };
 }
+
+/** The text of an entry without its markup and blanks: a line break may stand anywhere in it. */
+const squeezed = (text: string): string => text.replaceAll(/[\s*\\]+/g, '').toLowerCase();
+/** The entries of the manual that have a text as it is written, or else each of its words, and the chapters that have it in their title. */
+function withText(tree: LockedTree, index: Index, text: string): { hits: Located[]; asWritten: boolean; chapters: string[] } {
+  const whole = squeezed(text), words = text.trim().split(/\s+/).map(squeezed).filter(Boolean);
+  if (!whole) return { hits: [], asWritten: true, chapters: [] };
+  const chapters = [...tree.nodes.values()].filter((node) => !isCommandsNode(String(node.path)) && squeezed(String(node.name ?? '')).includes(whole)).map((node) => String(node.path));
+  const rows = index.manual.map((located) => ({ located, statement: squeezed(String(located.entry.statement)) }));
+  const having = (wanted: readonly string[]): Located[] => rows.filter((row) => wanted.every((word) => row.statement.includes(word))).map((row) => row.located);
+  const written = having([whole]);
+  return written.length || words.length < 2 ? { hits: written, asWritten: true, chapters } : { hits: having(words), asWritten: false, chapters };
+}
+const chapterLines = (chapters: readonly string[]): string[] => {
+  const most = LOOKUP_BOUNDS.rowEntries, count = chapters.length > most ? `the first ${most} of ${chapters.length}` : chapters.length;
+  return chapters.length ? [`# Chapters with these words in their title (${count}): ${list(chapters.slice(0, most))}. --node '${chapters[0]}' prints one.`] : [];
+};
 
 const nodeLine = (source: LookupSource, node: Row): string => {
   const at = source.blocks?.get(String(node.path));
@@ -289,13 +294,56 @@ function bounded(entries: readonly Located[], maxEntries: number, maxChars: numb
   }
   return { shown, hidden: entries.slice(shown.length), byChars };
 }
-const sourceName = (source: string, line: number): string => `src ${source.slice(0, 12)} line ${line}`;
-function leftOut(source: LookupSource, what: string, all: readonly Located[], cut: Cut, cuts: string[]): string[] {
+function leftOut(what: string, all: readonly Located[], cut: Cut, cuts: string[]): string[] {
   if (cut.hidden.length === 0) return [];
-  const first = cut.hidden[0]!, position = headingPosition(source, first);
   cuts.push(`${what} ${cut.shown.length}/${all.length}${cut.byChars ? ' (char limit)' : ''}`);
-  const where = position === null ? `read from ${sourceName(first.at.source, first.at.from)}` : `read knowledge/${position.file} from line ${position.line}`;
-  return [`# Omitted ${cut.hidden.length} entries: ${where}.`];
+  return [`# Omitted ${cut.hidden.length} entries: --node '${cut.hidden[0]!.entry.reference}' goes on from there.`];
+}
+/** Tells whether a text has the words of a command as they stand, whatever markup or line break is between them, and not those of a longer command. */
+function mentions(command: string, longer: readonly string[]): (statement: string) => boolean {
+  const exact = (word: string): string => word.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&'), words = command.split(' ');
+  const named = new RegExp(`(?<![\\w-])${words.map(exact).join('\\s+')}(?![\\w-]${longer.length ? `|\\s+(?:${longer.map(exact).join('|')})(?![\\w-])` : ''})`);
+  return (statement) => statement.includes(words[0]!) && named.test(statement.replaceAll(/[*\\]/g, ''));
+}
+interface Room { entries: number; chars: number }
+/** What the manual has beneath one of its headings, as far as there is room for it. The name of the heading stands above the entries once. */
+function placeLines(source: LookupSource, { heading, entries }: Place, room: Room, used: Set<string>, cuts: string[], addRef: RefCollector): string[] {
+  const win = entries.filter((l) => !used.has(String(l.entry.reference))).map((l) => (l.entry.under === heading.name ? { ...l, entry: { ...l.entry, under: undefined } } : l)), cut = bounded(win, room.entries, room.chars);
+  for (const l of win) used.add(String(l.entry.reference));
+  for (const l of cut.shown) { addRef(String(l.entry.reference), 'manual'); room.entries--; room.chars -= entryLines(l.entry as EntryText).join('\n').length; }
+  return [`# Manual under ${heading.name} (${[heading.manual, ...heading.section].filter(Boolean).join(' > ') || 'manual'}, ${cut.shown.length}/${win.length} entries):`, ...groupedLines(source, cut.shown), ...leftOut('manual window', win, cut, cuts)];
+}
+const manualRoom = (): Room => ({ entries: LOOKUP_BOUNDS.windowEntries, chars: LOOKUP_BOUNDS.windowChars });
+
+/**
+ * The manual on one command. Several headings may name it: one for the command, and one for each value of an argument. The heading for the values that the
+ * question gives comes first, then that of the command; the others follow while there is room, and are named where there is none.
+ */
+function commandPlaces(source: LookupSource, index: Index, head: string, longer: readonly string[], given: readonly string[], used: Set<string>, cuts: string[], addRef: RefCollector): string[] {
+  const all = index.places.get(head) ?? [], headings = all.some((place) => !place.heading.inText) ? all.filter((place) => !place.heading.inText) : all;
+  if (!headings.length) {
+    // The manual may write as a parameter what the tree has as a word: its heading is shorter than the command, and no command itself.
+    const words = head.split(' '), shorter = words.flatMap((_, at) => index.written.get(words.slice(0, -1 - at).join(' ')) ?? []).find((place) => !place.heading.commands.length);
+    if (shorter !== undefined) return [`# Manual: no heading names this command. The heading "${shorter.heading.name}", which it begins with, is no command of the tree:`, ...placeLines(source, shorter, manualRoom(), used, cuts, addRef)];
+    const has = mentions(head, longer), named = index.manual.filter((l) => l.entry.commands?.includes(head) || has(String(l.entry.statement)));
+    const why = index.manual.length > 0 && index.manual.every((l) => l.at === null) ? 'the entries of this run have no line numbers, so what stands beneath a heading is not known' : 'no heading names this command';
+    if (!named.length) return [`# Manual: ${why}, and none of the ${index.manual.length} entries has its words.`];
+    const cut = bounded(named, LOOKUP_BOUNDS.rowEntries, LOOKUP_BOUNDS.rowChars);
+    for (const l of cut.shown) { used.add(String(l.entry.reference)); addRef(String(l.entry.reference), 'manual'); }
+    return [`# Manual: ${why}. Entries that have its words (${cut.shown.length}/${named.length}):`, ...groupedLines(source, cut.shown), ...(cut.hidden.length ? [`# Omitted ${cut.hidden.length} entries: --text '${head}' prints them.`] : [])];
+  }
+  const fixed = (place: Place): boolean => place.heading.values.some((value) => value !== null);
+  const asked = headings.filter((place) => fixed(place) && place.heading.values.every((value, at) => value === null || (given[at] !== undefined && value.includes(given[at]!))));
+  const others = headings.filter((place) => fixed(place) && !asked.includes(place)), room = manualRoom(), out: string[] = [], named: string[] = [];
+  for (const place of [...asked, ...headings.filter((one) => !fixed(one)), ...others]) {
+    if (others.includes(place) && (asked.length > 0 || room.entries <= 0 || room.chars <= 0)) named.push(place.heading.name);
+    else out.push(...placeLines(source, place, room, used, cuts, addRef));
+  }
+  if (named.length) {
+    cuts.push(`headings ${headings.length - named.length}/${headings.length}`);
+    out.push(`# More headings of this command, each for a value (${named.length}): ${named.map((name) => (name.startsWith(`${head} `) ? name.slice(head.length + 1) : name)).join('; ')}. The value brings its text, as in --param '${named[0]}'.`);
+  }
+  return out;
 }
 
 function policyLines(source: LookupSource, head: { node: Row; def: Row; words: string[] }, addRef: RefCollector, compact = false): string[] {
@@ -351,21 +399,16 @@ function uncheckedLines(def: Row): string[] {
 
 const PROMPT = /^\s*[\w.-]+(?:\([\w.-]*\))?[#>]\s*/u;
 function startsWithCommand(line: string, words: readonly string[], longer: ReadonlySet<string>): boolean {
-  if (!line.includes(words[0]!)) return false;
-  const tokens = commandTokens(line.replace(PROMPT, ''));
-  if (tokens === null || tokens.length < words.length) return false;
-  for (let at = 0; at < words.length; at++) if (tokens[at]!.quoted || tokens[at]!.value !== words[at]) return false;
-  const next = tokens[words.length];
-  return next === undefined || next.quoted || !longer.has(next.value);
+  // Only the first words count: an argument may hold what a command line cannot, such as "\r\n", or go on in the next line.
+  const written = line.replace(PROMPT, '').trim().split(/\s+/, words.length + 1);
+  return words.every((word, at) => written[at] === word) && !longer.has(written[words.length] ?? '');
 }
-function exampleLines(source: LookupSource, located: Located, words: readonly string[], longer: ReadonlySet<string>): { lines: string[]; long: boolean } {
+function exampleLines(located: Located, words: readonly string[], longer: ReadonlySet<string>): { lines: string[]; long: boolean } {
   const statement = String(located.entry.statement).split('\n'), rendered = entryLines(located.entry as EntryText);
   if (statement.length <= LOOKUP_BOUNDS.exampleLines) return { lines: rendered, long: false };
   const matching = statement.filter((line) => startsWithCommand(line, words, longer));
-  const position = headingPosition(source, located);
-  const where = position === null ? sourceName(located.at.source, located.at.from) : `knowledge/${position.file}:${position.line}`;
   const count = `${Math.min(matching.length, LOOKUP_BOUNDS.exampleLines)}${matching.length > LOOKUP_BOUNDS.exampleLines ? `/${matching.length}` : ''}`;
-  return { lines: [rendered[0]!, ...matching.slice(0, LOOKUP_BOUNDS.exampleLines), `# (Excerpt: ${count} matching line(s) of ${statement.length}; full entry at ${where}.)`], long: true };
+  return { lines: [rendered[0]!, ...matching.slice(0, LOOKUP_BOUNDS.exampleLines), `# (Excerpt: ${count} matching line(s) of ${statement.length}; --node with the reference above prints the whole entry.)`], long: true };
 }
 
 const usage = (flag: string, shape: string): string => `Usage: ${flag} '${shape}'`;
@@ -414,11 +457,10 @@ function lookupParamData(source: LookupSource, query: string): LookupStructuredR
   const tokens = tokensOf(query, '--param', usage('--param', '<command words>'));
   const words = leadingWords(tokens);
   if (words.length === 0) throw new CallFailure('invalid_parameters', '--param must start with a command word, not a quoted argument', usage('--param', '<command words>'));
-  const index = indexOf(source.tree), walk = walkWords(source.tree, words), found = deepestHead(walk), refs = refCollector();
-  if (found === null) return { text: `${missLines(source, index, words, walk, refs.add).join('\n')}\n`, matched: false, truncated: false, notes: [], references: refs.list };
+  const index = indexOf(source.tree), walk = walkWords(source.tree, words), found = deepestHead(walk), refs = refCollector(), cuts: string[] = [];
+  if (found === null) return missResult(source, index, words, walk);
   const headWords = words.slice(0, found.depth), head = headWords.join(' '), def = definitionsOf(found.node)[0]!;
   const signatures = (found.node.entries as Row[]).filter((e) => formOf(e) === 'signature').map((e) => ({ entry: e, at: sourceLines(e as EntryText) })).sort((a, b) => (a.at === null ? 1 : b.at === null ? -1 : a.at.source < b.at.source ? -1 : a.at.source > b.at.source ? 1 : a.at.from - b.at.from));
-  const cuts: string[] = [];
   const out: string[] = [`# Command: ${head}`];
   const rest = tokens.slice(found.depth);
   if (rest.length > 0) {
@@ -442,28 +484,17 @@ function lookupParamData(source: LookupSource, query: string): LookupStructuredR
   if (below > 0) out.push(`# Subcommands (${below}): ${list(childNames(found.node).slice(0, 12))}${childNames(found.node).length > 12 ? '...' : ''}; run --heads '${head}'.`);
   out.push(...policyLines(source, { node: found.node, def, words: headWords }, refs.add));
   const used = new Set<string>();
-  const anchors = [...signatures.flatMap((r) => (r.at === null ? [] : [{ entry: r.entry, at: r.at }])), ...(index.written.get(head) ?? []).map((l) => ({ entry: l.entry, at: l.at }))].sort((a, b) => (a.at.source < b.at.source ? -1 : a.at.source > b.at.source ? 1 : a.at.from - b.at.from)).filter((a, at, all) => at === 0 || a.at.source !== all[at - 1]!.at.source || a.at.from !== all[at - 1]!.at.from);
-  if (signatures.length === 0 && anchors.length === 0) out.push('# Manual: no entry of the manual is linked to this command. The text of the manual was not searched.');
-  else if (anchors.length === 0) out.push('# Manual: signature entry has no source line numbers.');
-  for (const anchor of anchors) {
-    const next = (index.signatures.get(anchor.at.source) ?? []).find((line) => line > anchor.at.from);
-    const win = (index.manual.get(anchor.at.source) ?? []).filter((l) => l.at.from >= anchor.at.from && (next === undefined || l.at.from < next) && !used.has(String(l.entry.reference)));
-    const cut = bounded(win, LOOKUP_BOUNDS.windowEntries, LOOKUP_BOUNDS.windowChars);
-    for (const l of win) used.add(String(l.entry.reference));
-    for (const l of cut.shown) refs.add(String(l.entry.reference), 'manual');
-    const data = isRecord(anchor.entry.data) ? anchor.entry.data : {};
-    const place = [typeof data.manual_name === 'string' ? data.manual_name : '', ...(Array.isArray(data.section_path) ? data.section_path.map(String) : [])].filter(Boolean).join(' > ');
-    out.push(`# Manual (${place || 'manual'}, ${cut.shown.length}/${win.length} entries):`, ...groupedLines(source, cut.shown), ...leftOut(source, 'manual window', win, cut, cuts));
-  }
-  const linked = (index.rows.get(head) ?? []).filter((l) => !used.has(String(l.entry.reference)));
+  out.push(...commandPlaces(source, index, head, childNames(found.node), rest.map((token) => token.value), used, cuts, refs.add));
+  // Rows that the import linked to the command and that stand beneath none of its headings.
+  const beneath = new Set((index.places.get(head) ?? []).flatMap((place) => place.entries)), linked = (index.rows.get(head) ?? []).filter((l) => !used.has(String(l.entry.reference)) && !beneath.has(l));
   if (linked.length > 0) {
     const cut = bounded(linked, LOOKUP_BOUNDS.rowEntries, LOOKUP_BOUNDS.rowChars);
     for (const l of linked) used.add(String(l.entry.reference));
     for (const l of cut.shown) refs.add(String(l.entry.reference), 'manual');
-    out.push(`# Parameter notes (${cut.shown.length}/${linked.length}):`, ...groupedLines(source, cut.shown), ...leftOut(source, 'parameter notes', linked, cut, cuts));
+    out.push(`# Parameter notes (${cut.shown.length}/${linked.length}):`, ...groupedLines(source, cut.shown), ...leftOut('parameter notes', linked, cut, cuts));
   }
   const longer = new Set(childNames(found.node));
-  const examples = index.placed.filter((l) => !used.has(String(l.entry.reference)) && String(l.entry.statement).split('\n').some((line) => startsWithCommand(line, headWords, longer)));
+  const examples = index.manual.filter((l) => !used.has(String(l.entry.reference)) && String(l.entry.statement).split('\n').some((line) => startsWithCommand(line, headWords, longer)));
   if (examples.length === 0) out.push('# Examples: none outside manual window.');
   else {
     const shownExamples = examples.slice(0, LOOKUP_BOUNDS.examples), where: BlockPosition[] = [];
@@ -471,7 +502,7 @@ function lookupParamData(source: LookupSource, query: string): LookupStructuredR
     let node: Row | null = null, long = 0;
     for (const l of shownExamples) {
       if (l.node !== node) { out.push(nodeLine(source, l.node)); node = l.node; }
-      const shown = exampleLines(source, l, headWords, longer);
+      const shown = exampleLines(l, headWords, longer);
       out.push(...shown.lines);
       refs.add(String(l.entry.reference), 'manual');
       if (shown.long) long++;
@@ -483,7 +514,7 @@ function lookupParamData(source: LookupSource, query: string): LookupStructuredR
     if (examples.length > shownExamples.length) { cuts.push(`examples ${shownExamples.length}/${examples.length}`); out.push(`# Omitted ${examples.length - shownExamples.length} examples.`); }
   }
   if (cuts.length > 0) out.push(`# Truncated: ${cuts.join('; ')}.`);
-  return { text: `${out.join('\n')}\n`, matched: true, truncated: cuts.length > 0, notes: cuts, references: refs.list };
+  return { text: `${out.join('\n')}\n`, matched: true, evidence: true, truncated: cuts.length > 0, notes: cuts, references: refs.list };
 }
 
 export function lookupParam(source: LookupSource, query: string): string {
@@ -493,8 +524,8 @@ export function lookupParam(source: LookupSource, query: string): string {
 function lookupHeadsData(source: LookupSource, prefix: string): LookupStructuredResult {
   const tokens = tokensOf(prefix, '--heads', usage('--heads', '<command prefix>'));
   if (tokens.some((token) => token.quoted)) throw new CallFailure('invalid_parameters', '--heads accepts command words only, not quoted arguments', usage('--heads', '<command prefix>'));
-  const index = indexOf(source.tree), words = tokens.map((t) => t.value), walk = walkWords(source.tree, words), refs = refCollector();
-  if (walk.stopped !== null) return { text: `${missLines(source, index, words, walk, refs.add).join('\n')}\n`, matched: false, truncated: false, notes: [], references: refs.list };
+  const words = tokens.map((t) => t.value), walk = walkWords(source.tree, words);
+  if (walk.stopped !== null) return missResult(source, indexOf(source.tree), words, walk);
   const node = walk.nodes.at(-1)!, heads = subtreeHeads(source.tree, node), shown = heads.slice(0, LOOKUP_BOUNDS.heads), owner = words.join(' ');
   const cuts = heads.length > shown.length ? [`heads ${shown.length}/${heads.length}`] : [];
   const out: string[] = [heads.length === 0 ? `# Heads under ${owner}: none (branch only).` : `# Heads under ${owner} (${shown.length}/${heads.length}):`];
@@ -502,11 +533,55 @@ function lookupHeadsData(source: LookupSource, prefix: string): LookupStructured
   if (heads.length > shown.length) out.push(`# Omitted ${heads.length - shown.length} heads: narrow with --heads '${owner} <next word>'.`);
   out.push(...nextWordsLines(source.tree, node, owner, { counts: true }));
   if (cuts.length > 0) out.push(`# Truncated: ${cuts.join('; ')}.`);
-  return { text: `${out.join('\n')}\n`, matched: heads.length > 0, truncated: cuts.length > 0, notes: cuts, references: [] };
+  return { text: `${out.join('\n')}\n`, matched: heads.length > 0, evidence: true, truncated: cuts.length > 0, notes: cuts, references: [] };
 }
 
 export function lookupHeads(source: LookupSource, prefix: string): string {
   return lookupHeadsData(source, prefix).text;
+}
+
+/** The entries of the manual that have a text, each with its reference and the command it is about. */
+function lookupTextData(source: LookupSource, query: string): LookupStructuredResult {
+  if (!squeezed(query)) throw new CallFailure('invalid_parameters', '--text is empty', usage('--text', '<words of the manual>'));
+  const index = indexOf(source.tree), { hits, asWritten, chapters } = withText(source.tree, index, query), cut = bounded(hits, LOOKUP_BOUNDS.windowEntries, LOOKUP_BOUNDS.windowChars), refs = refCollector(), all = index.manual.length;
+  for (const l of cut.shown) refs.add(String(l.entry.reference), 'manual');
+  const cuts = cut.hidden.length ? [`entries ${cut.shown.length}/${hits.length}`] : [];
+  const out = [
+    !hits.length ? `# Manual text: none of the ${all} entries has "${query}", nor all of its words.` : `# Manual text: ${hits.length} of ${all} entries have ${asWritten ? `"${query}"` : `each word of "${query}", none has it as written`}${cut.hidden.length ? `; the first ${cut.shown.length}` : ''}:`,
+    ...groupedLines(source, cut.shown), ...(cut.hidden.length ? [`# Omitted ${cut.hidden.length} entries: more words narrow the search.`] : []), ...chapterLines(chapters),
+  ];
+  return { text: `${out.join('\n')}\n`, matched: hits.length + chapters.length > 0, evidence: hits.length + chapters.length > 0, truncated: cuts.length > 0, notes: cuts, references: refs.list };
+}
+
+/** The node of a path, written as an answer prints it or with the names as they are ("A/B" for "A%2FB"). Where there is none, the last node on the path. */
+function nodeAt(tree: LockedTree, path: string): { node: Row | undefined; left: string } {
+  const exact = tree.nodes.get(path);
+  if (exact !== undefined) return { node: exact, left: '' };
+  let node = tree.nodes.get('/'), left = path.replaceAll(/^\/+|\/+$/g, '');
+  while (node !== undefined && left) {
+    const named = (node.children as Row[]).flatMap((child) => [String(child.name), String(child.path).split('/').at(-1)!].filter((name) => left === name || left.startsWith(`${name}/`)).map((name) => ({ name, path: String(child.path) })));
+    const next = named.sort((a, b) => b.name.length - a.name.length)[0], below = next === undefined ? undefined : tree.nodes.get(next.path);
+    if (below === undefined) break;
+    node = below; left = left.slice(next!.name.length + 1);
+  }
+  return { node, left };
+}
+
+/** One node with its entries, from the start or from the entry that a reference names: an answer that is cut off goes on this way. The hashes of a reference may be cut as in a plan. */
+function lookupNodeData(source: LookupSource, query: string): LookupStructuredResult {
+  const given = query.trim(), reference = /^tree:([0-9a-f]{8,64})(\/[^@]*)(?:@([0-9a-f]{8,64}))?$/.exec(given), path = reference?.[2] ?? given, root = source.tree.root;
+  if (!path.startsWith('/')) throw new CallFailure('invalid_parameters', `--node got ${JSON.stringify(given)}, which is no path and no reference`, `Give the path behind "# " or the reference behind "${ENTRY_HEADING.trim()}" as an answer prints it. ${usage('--node', '/manual/<chapter>')}`);
+  if (reference !== null && !root.startsWith(reference[1]!)) throw new CallFailure('not_found', `the reference is of the root ${reference[1]!.slice(0, 12)}, and this run holds the root ${root.slice(0, 12)}`, `Look up the path in this run: --node '${path}'`);
+  indexOf(source.tree);
+  const { node, left } = nodeAt(source.tree, path);
+  if (node === undefined || left) throw new CallFailure('not_found', `this run has no node ${path}`, node === undefined ? RETRY : `${node.path} has these nodes below it: ${list(childNames(node).slice(0, LOOKUP_BOUNDS.nextWords)) || 'none'}`);
+  const entries = inSourceOrder(node.entries as unknown as EntryText[]).map((entry): Located => ({ entry: entry as unknown as Row, node, at: sourceLines(entry) })), start = reference?.[3] === undefined ? 0 : entries.findIndex((l) => String(l.entry.reference).split('@').at(-1)!.startsWith(reference[3]!));
+  if (start < 0) throw new CallFailure('not_found', `the node ${node.path} has no entry ${reference![3]!.slice(0, 12)}`, `Look up the whole node: --node '${node.path}'`);
+  const cuts: string[] = [], refs = refCollector(), from = entries.slice(start), cut = bounded(from, LOOKUP_BOUNDS.windowEntries, LOOKUP_BOUNDS.windowChars), names = childNames(node);
+  for (const l of cut.shown) refs.add(String(l.entry.reference), isCommandsNode(String(node.path)) ? 'definition' : 'manual');
+  const out = [nodeLine(source, node), ...(start === 0 && names.length ? [`  children (${names.length}): ${list(names)}`] : []), entries.length ? `# Entries ${start + 1}-${start + cut.shown.length} of ${entries.length}:` : '# No entry stands at this node itself.',
+    ...cut.shown.flatMap((l) => entryLines(l.entry as EntryText)), ...leftOut('entries', from, cut, cuts)];
+  return { text: `${out.join('\n')}\n`, matched: true, evidence: true, truncated: cuts.length > 0, notes: cuts, references: refs.list };
 }
 
 export interface BoundParameterOutput { position: number; name: string; raw: string; catalog_type: string | null; value: string }
@@ -677,7 +752,7 @@ export interface SearchedScope { tree_root: string; complete_manual_searched: bo
 
 export interface CommandQaOutput {
   schema: 'command-qa@1';
-  mode: 'param' | 'heads' | 'verify';
+  mode: 'param' | 'heads' | 'text' | 'node' | 'verify';
   run: string;
   root: string;
   query?: string;
@@ -717,6 +792,8 @@ export function buildDualTrackAnswer(input: {
   searchedScope: SearchedScope;
   /** The sources of searchedScope by their English names; without it they are named as they stand there. */
   searchedSources?: readonly string[];
+  /** How many entries of the manual were searched for the words; absent where its text was not searched. */
+  entriesSearched?: number;
   versionLabel?: string;
 }): { member_text: string; provenance_refs: string[]; disclosure_rule?: string; disclosure?: string } {
   const provenance_refs: string[] = [];
@@ -732,12 +809,12 @@ export function buildDualTrackAnswer(input: {
   const searched = (input.searchedSources ?? input.searchedScope.sources).join(', ') || 'the locked knowledge tree and manual';
   if (input.evidenceStatus === 'not_in_manual') {
     const label = input.versionLabel?.trim(), root = input.searchedScope.tree_root.slice(0, 12), ver = label || `当前锁定版本（${root}）`;
-    const disclosure_rule = `${ver} 的命令树里没有这条命令，手册里也没有和它对应的条目（已检索：${scopeDesc}）；手册正文没有全文检索。不能凭经验猜测或编造未在命令树与手册中出现的命令或参数。`;
+    const n = input.entriesSearched, disclosure_rule = `${ver} 的命令树里没有这条命令，${n === undefined ? `手册里也没有和它对应的条目（已检索：${scopeDesc}）；手册正文没有全文检索。` : `手册正文的 ${n} 条里也没有这几个词（已检索：${scopeDesc}）。`}不能凭经验猜测或编造未在命令树与手册中出现的命令或参数。`;
     return {
       member_text: `${disclosure_rule}\n\n${clean}`.trim(),
       provenance_refs,
       disclosure_rule,
-      disclosure: `the command tree of ${label || `the locked version (${root})`} has no command of these words, and no entry of the manual is linked to them (searched: ${searched}). The text of the manual was not searched. Do not guess or make up a command or a parameter that stands in neither.`,
+      disclosure: `the command tree of ${label || `the locked version (${root})`} has no command of these words, and ${n === undefined ? `no entry of the manual is linked to them (searched: ${searched}). The text of the manual was not searched.` : `none of the ${n} entries of the manual has them (searched: ${searched}).`} Do not guess or make up a command or a parameter that stands in neither.`,
     };
   }
   if (input.evidenceStatus === 'partial_search') {
@@ -755,7 +832,7 @@ export function buildDualTrackAnswer(input: {
 function buildSearchedScope(source: LookupSource, override?: { complete_manual_searched?: boolean; sources?: readonly string[] }): { scope: SearchedScope; english: string[] } {
   const idx = indexOf(source.tree);
   const hasCommands = source.tree.nodes.has(COMMANDS);
-  const hasManual = source.tree.nodes.has('/manual') || idx.manual.size > 0;
+  const hasManual = source.tree.nodes.has('/manual') || idx.manual.length > 0;
   const blockFiles = source.blocks ? [...new Set([...source.blocks.values()].map((b) => `knowledge/${b.file}`))] : [];
   const named = (commands: string, manual: string): string[] => [...new Set((override?.sources ?? [...(hasCommands ? [commands] : []), ...(hasManual ? [manual] : []), ...blockFiles]).filter(Boolean))];
   return {
@@ -768,9 +845,11 @@ function buildSearchedScope(source: LookupSource, override?: { complete_manual_s
   };
 }
 
+const LOOKUPS = { param: lookupParamData, heads: lookupHeadsData, text: lookupTextData, node: lookupNodeData } as const;
+
 export function lookupCommandQa(
   source: LookupSource,
-  request: { mode: 'param' | 'heads' | 'verify'; query?: string; commands?: readonly string[]; segmentScope?: boolean; searched_scope?: { complete_manual_searched?: boolean; sources?: readonly string[] } },
+  request: { mode: 'param' | 'heads' | 'text' | 'node' | 'verify'; query?: string; commands?: readonly string[]; segmentScope?: boolean; searched_scope?: { complete_manual_searched?: boolean; sources?: readonly string[] } },
 ): CommandQaOutput {
   const { scope: searched_scope, english: searchedSources } = buildSearchedScope(source, request.searched_scope);
   const versionLabel = typeof source.run.version === 'string' && source.run.version.trim()
@@ -816,18 +895,20 @@ export function lookupCommandQa(
       text,
     };
   }
-  const query = request.query ?? '';
-  const res = request.mode === 'param' ? lookupParamData(source, query) : lookupHeadsData(source, query);
-  const evidence_status: CommandEvidenceStatus = res.matched
+  // Command words never begin with "/" or "tree:": a path or a reference asked for as a command is meant as a node.
+  const query = request.query ?? '', mode = request.mode === 'param' && /^\s*(?:\/|tree:)/.test(query) ? 'node' : request.mode;
+  const res = LOOKUPS[mode](source, query);
+  const evidence_status: CommandEvidenceStatus = res.evidence
     ? 'found'
     : searched_scope.complete_manual_searched
       ? 'not_in_manual'
       : 'partial_search';
-  const dual = buildDualTrackAnswer({ text: res.text, references: res.references, evidenceStatus: evidence_status, searchedScope: searched_scope, searchedSources, ...(versionLabel ? { versionLabel } : {}) });
+  // The answer to a search of the text says itself what was searched.
+  const dual = buildDualTrackAnswer({ text: res.text, references: res.references, evidenceStatus: mode === 'text' ? 'found' : evidence_status, searchedScope: searched_scope, searchedSources, entriesSearched: indexOf(source.tree).manual.length, ...(versionLabel ? { versionLabel } : {}) });
   const text = dual.disclosure ? `${res.text}# Disclosure: ${dual.disclosure}\n` : res.text;
   return {
     schema: 'command-qa@1',
-    mode: request.mode,
+    mode,
     run: source.run.run,
     root: source.tree.root,
     query,
@@ -843,7 +924,7 @@ export function lookupCommandQa(
   };
 }
 
-export interface LookupRequest { mode: 'param' | 'heads'; query: string }
+export interface LookupRequest { mode: 'param' | 'heads' | 'text' | 'node'; query: string }
 
 // Work only from the locked commands subtree. In particular, a miss here says nothing about presence in a manual.
 function lookupSummary(source: LookupSource, { mode, query }: LookupRequest): string {
@@ -887,7 +968,7 @@ function lookupSummary(source: LookupSource, { mode, query }: LookupRequest): st
 /** Reserve space for a visible result or refusal for every argument. Never split a reference or a JSON record. */
 export function lookupBatch(source: LookupSource, requests: readonly LookupRequest[], json = false): { text: string; failed: boolean } {
   const count = requests.length, limit = LOOKUP_BOUNDS.windowChars;
-  if (!count) throw new CallFailure('invalid_parameters', 'No query was received', 'Pass --param or --heads on the same line');
+  if (!count) throw new CallFailure('invalid_parameters', 'No query was received', 'Pass --param, --heads, --text or --node on the same line');
   if (count === 1) {
     const one = lookupCommandQa(source, requests[0]!);
     return { text: json ? JSON.stringify(one, null, 2) + '\n' : one.text, failed: false };
@@ -904,7 +985,7 @@ export function lookupBatch(source: LookupSource, requests: readonly LookupReque
   for (const [i, request] of requests.entries()) {
     let row: string;
     try {
-      row = json ? JSON.stringify(lookupCommandQa(source, request)) : labels[i] + ' ' + lookupSummary(source, request);
+      row = json ? JSON.stringify(lookupCommandQa(source, request)) : `${labels[i]} ${request.mode === 'param' || request.mode === 'heads' ? lookupSummary(source, request) : lookupCommandQa(source, request).text.trimEnd()}`;
     } catch (error) {
       if (!(error instanceof CallFailure)) throw error;
       failed = true;

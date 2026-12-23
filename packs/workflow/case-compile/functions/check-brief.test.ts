@@ -213,7 +213,7 @@ test('writeStructuredBriefs generates compile-brief@1 round-1 & round-2 JSON + M
 
     const mismatchRet = join(workDir, 'returns-mismatch');
     await mkdir(join(mismatchRet, 'b'.repeat(12), 'cases', '990000000000000301'), { recursive: true });
-    await writeFile(join(mismatchRet, 'b'.repeat(12), 'cases', '990000000000000301', 'dut0.txt'), 'seat#show status\nseat#\n');
+    await writeFile(join(mismatchRet, 'b'.repeat(12), 'cases', '990000000000000301', 'dut0.txt'), '\nseat#show status\nseat#\n');
     await writeFile(
       join(mismatchRet, 'index.json'),
       JSON.stringify({

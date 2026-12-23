@@ -4,6 +4,7 @@ import { basename, join, resolve } from 'node:path';
 import { discoverTools, environment, quote, writeCommand, type DiscoveredTool, type GuardEnvironment } from './guard-lib.ts';
 import { extractTaughtCommands, instantiateTaughtCommand } from './taught-commands.ts';
 import { PACK_ID as TASK_FILE_SKILL, SUBAGENT_ROLES, renderTaskBrief } from '../../packs/workflow/case-compile/functions/subagent-roles.ts';
+import { lookUpLines, writerTools } from '../../packs/workflow/case-compile/functions/writer-task.ts';
 
 export type Verdict = 'allow' | 'deny' | 'ask' | 'error';
 export type CaseKind = 'check' | 'declaration-limit';
@@ -388,15 +389,10 @@ function taskFileAllowCommands(env: GuardEnvironment): Array<{ name: string; com
   if (!env.skillsRootValid || !existsSync(join(skillDir, 'SKILL.md'))) return [];
   const out: Array<{ name: string; command: string }> = [];
   for (const role of SUBAGENT_ROLES) {
-    const taskFile = renderTaskBrief({
-      role,
-      caseRef: 'case_1',
-      briefPath: 'briefs dir/case 01.md',
-      outPath: 'plans dir/case 01.json',
-      skillDir,
-      frozenRunDir: join(env.cwd, 'run dir'),
-      scopeText: '合成范围',
-    });
+    const outPath = 'plans dir/case 01.json', frozenRunDir = join(env.cwd, 'run dir');
+    const taskFile = role.key === 'plan'
+      ? lookUpLines({ tools: writerTools({ skillDir, run: frozenRunDir, out: outPath }), workDir: env.cwd }).join('\n')
+      : renderTaskBrief({ role, caseRef: 'case_1', briefPath: 'briefs dir/case 01.md', outPath, skillDir, frozenRunDir, scopeText: '合成范围' });
     for (const taught of extractTaughtCommands(taskFile, `${TASK_FILE_SKILL} 任务文件`)) {
       for (const command of instantiateTaughtCommand(taught, { skillDir })) {
         out.push({ name: `任务文件（${role.stageLabel}）: ${command.replaceAll(`${env.skills}/`, '').slice(0, 100)}`, command });

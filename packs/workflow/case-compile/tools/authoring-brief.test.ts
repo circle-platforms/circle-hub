@@ -35,7 +35,7 @@ const rows: Row[] = [
   { path: '/manual', children: ['guide'], statements: [] },
   { path: '/manual/guide', children: ['parameters', 'two words', 'whole chapter'], statements: [] },
   { path: '/manual/guide/parameters', children: [], statements: [
-    ['behaviour', '| peer_name | 合成参数说明：特殊字符仅支持“._-”。 |', { form: 'table_row', parameter: { commands: ['widget sync to', 'widget sync from'], name: 'peer_name' } }],
+    ['behaviour', '| peer_name | 合成参数说明：特殊字符仅支持“._-”。 |', { form: 'table_row', parameter: { commands: ['widget sync to', 'widget sync rollback'], name: 'peer_name' } }],
     ['behaviour', '| mode | 合成参数说明：取值为 full 或 delta。 |', { form: 'table_row', parameter: { commands: ['widget sync to'], name: 'mode' } }],
     ['behaviour', '| 合成表头 | 不是参数行。 |', { form: 'table_row' }],
     ['behaviour', '| broken | 合成的不完整数据。 |', { form: 'table_row', parameter: { commands: [], name: 'broken' } }],
@@ -48,7 +48,7 @@ const batch = () => {
   const nodes = rows.map((row) => ({
     path: row.path, reference: `tree:${ROOT}${row.path}`, name: row.path.split('/').at(-1), level: row.children.length ? 'branch' : 'leaf', digest: digest(seed++),
     children: row.children.map((name) => ({ name, path: child(row.path, name), digest: digest(seed++) })),
-    entries: row.statements.map(([kind, statement, data], at) => ({ entry: digest(200 + at), kind, statement, reference: `tree:${ROOT}${row.path}@${digest(200 + at)}`, data: data ?? {} })),
+    entries: row.statements.map(([kind, statement, data], at) => ({ entry: digest(200 + at), kind, statement, reference: `tree:${ROOT}${row.path}@${digest(200 + at)}`, data: data ?? (kind === 'definition' ? { words: row.path.split('/').slice(2), signatures: [] } : {}) })),
   }));
   const head = { schema: 'run-knowledge@1', run: RUN, root: ROOT, composition: null, nodes: nodes.length, entries: nodes.reduce((sum, node) => sum + node.entries.length, 0) };
   return Buffer.from([head, ...nodes].map((line) => JSON.stringify(line)).join('\n') + '\n');
@@ -190,7 +190,7 @@ test('a brief holds the commands the record names with their entries word for wo
   assert.ok(text.includes('Command is under a product-declared read-only prefix.'));
   assert.ok(!text.includes('/commands/widget/off@' + entry) && !text.includes(OTHER_ROOT), 'nothing of another root');
   assert.match(text, new RegExp(`## Other nodes cited by recomposition \\(2\\)\\n\\nPre-selected excerpt \\(locked knowledge-tree reference\\):\\n# \\/manual\\/guide\\/two words\\n${ENTRY_HEADING.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}tree:a{64}\\/manual\\/guide\\/two words@[0-9a-f]{64}\\n合成手册句：部件默认关闭。\\n`));
-  assert.match(text, /# \/manual\/guide\/whole chapter\n\(exceeds inline brief byte cap; query with cmd-lookup\.ts instead of reading or searching raw knowledge\/\*\.txt\)\n/);
+  assert.match(text, /# \/manual\/guide\/whole chapter\n\(not printed here; cmd-lookup\.ts --node '\/manual\/guide\/whole chapter' prints it\)\n/);
   assert.ok(!text.includes('到 knowledge/ 里搜') && !text.includes('knowledge/manual.txt 第') && !text.includes('knowledge/commands.txt 第'));
   assert.ok(text.includes('## Cited paths absent from locked root\n- /commands/widget/gone\n\n## Plan file shell for this test case\n'));
 });
@@ -198,8 +198,8 @@ test('a brief holds the commands the record names with their entries word for wo
 test('a brief lists under a command the manual rows that state its parameters, word for word with their references', async () => {
   const directory = await downloaded([ITEM]);
   const knowledge = (await readKnowledge(directory))!;
-  assert.deepEqual([...knowledge.parameters!.keys()].sort(), ['widget sync from', 'widget sync to'], 'by the words of each command form a row names; a row without a whole statement names none');
-  assert.deepEqual(parameterRows(knowledge.nodes.values()).get('widget sync from')!.map((row) => row.name), ['peer_name']);
+  assert.deepEqual([...knowledge.parameters!.keys()].sort(), ['widget sync rollback', 'widget sync to'], 'by the words of each command form a row names; a row without a whole statement names none');
+  assert.deepEqual(parameterRows(knowledge.nodes.values()).get('widget sync rollback')!.map((row) => row.name), ['peer_name']);
   const text = authoringBrief(ITEM, '00', knowledge, policyOf(POLICY))!.text;
   assert.match(text, /parameter bounds and value_domains, verbatim manual parameter descriptions, product-declared undo rules/);
   const block = nodeBlock(knowledge.nodes.get('/commands/widget/sync/to')!).join('\n');
@@ -213,6 +213,22 @@ test('a brief lists under a command the manual rows that state its parameters, w
   assert.ok(!text.includes('不是参数行') && !text.includes('不完整数据'), 'only rows that state a parameter of a command the brief lists');
   const on = text.slice(text.indexOf('### widget on\n'));
   assert.ok(!on.slice(0, on.indexOf('\n### ', 1)).includes('Manual parameter descriptions'), 'a command whose parameters no row states gets no such list');
+});
+
+// The import had linked 46 rows of one manual to the command of an earlier heading, and briefs showed them there.
+test('a brief gives a row of the manual to the command of the heading above it, a repeated one once, and says of a text below a heading that is not in the tree that its command is not certain', async () => {
+  const directory = await downloaded([ITEM]), file = join(directory, 'knowledge', 'nodes.jsonl'), [head, ...nodes] = (await readFile(file, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+  const node = (path: string) => nodes.find((one: { path: string }) => one.path === path);
+  for (const words of [['widget', 'on'], ['widget', 'sync', 'to']]) node(`/commands/${words.join('/')}`).entries[0].data = { words, signatures: [{ id: '1', params: [{ name: 'mode', type: 'string' }] }] };
+  const texts: Array<[number, string, Record<string, unknown>?]> = [[1, '**widget on** *<mode>*'], [3, '| mode | 合成参数说明：取值为 slow。 |', { form: 'table_row', parameter: { commands: ['widget sync to'], name: 'mode' } }], [5, '**widget gone** *<name>*'], [7, '合成说明：这条命令装入部件。'],
+    [9, '**widget on** *[mode]*'], [11, '| mode | 合成参数说明：取值为 slow。 |', { form: 'table_row', parameter: { commands: ['widget sync to'], name: 'mode' } }]];
+  node('/manual/guide/two words').entries = texts.map(([line, statement, data]) => ({ entry: digest(220 + line), kind: 'behaviour', statement, reference: `tree:${ROOT}/manual/guide/two words@${digest(220 + line)}`, fragments: [`src:${digest(9)}/text@1/l/${line}`], data: { form: 'text', section_path: ['two words'], ...data } }));
+  await writeFile(file, [head, ...nodes].map((line) => JSON.stringify(line)).join('\n') + '\n');
+  const knowledge = (await readKnowledge(directory))!, text = authoringBrief(ITEM, '00', knowledge, policyOf(POLICY))!.text;
+  assert.deepEqual(knowledge.parameters!.get('widget on')?.map((one) => one.statement), [texts[1]![1]]);
+  const on = text.slice(text.indexOf('### widget on\n'));
+  assert.ok(on.slice(0, on.indexOf('\n### ', 1)).includes(`Manual parameter descriptions (1 line(s), verbatim):\n${ENTRY_HEADING}tree:${ROOT}/manual/guide/two words@${digest(223)}`), on.slice(0, 600));
+  assert.ok(text.includes(`@${digest(227)}  src ${digest(9).slice(0, 12)} line 7  command not certain: the heading "widget gone" is no command of the tree\n${texts[3]![1]}\n`), text.slice(text.indexOf('## Other nodes')));
 });
 
 test('the brief ends with the shell of the draft: the format a writer hands in, the item, the expected results and their slots filled in, and no field that only the lowered plan has', async () => {
@@ -269,8 +285,8 @@ test('T6 narrow retrieval & 0-hit regression: catalog-selection + value_domains 
   assert.ok(!('local_corpus' in compiled.materials.commands_and_manual) && compiled.materials.commands_and_manual.named_commands.find((c) => c.words === 'widget sync to')?.value_domains?.[0]?.reference === domainRef);
 
   const role = SUBAGENT_ROLES.find((r) => r.key === 'plan')!, writerTools = new Set(role.tools);
-  // The writer searches its own files; the raw manual and command text stay out of bounds.
-  assert.ok(!(WRITER_TOOLS as readonly string[]).includes('grep') && role.forbiddenTools.some((rule) => rule.includes('knowledge/manual.txt and knowledge/commands.txt')) && !renderAgentDefinition(role).includes('按需本地搜索 `knowledge/`'));
+  // The writer of the extension has the brief alone; the one of the compile looks a section of the manual up by the command that its task prints.
+  assert.ok(!(WRITER_TOOLS as readonly string[]).includes('grep') && !/knowledge\/(?:manual|commands)\.txt/.test(renderAgentDefinition(role)));
   const recordedCalls: Array<{ tool: string; target?: string }> = [];
   const callWriterTool = async (tool: string, args: Record<string, string>) => {
     assert.ok(writerTools.has(tool));

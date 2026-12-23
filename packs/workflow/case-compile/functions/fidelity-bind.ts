@@ -1,7 +1,7 @@
 import { CallFailure, inEnglish, isRecord } from './text.ts';
 import {
   blockCommandLines,
-  type AuthorStep, type FidelityBrief, type FidelityRow, type FidelityVerdict,
+  type AuthorStep, type FidelityRow, type FidelityState, type FidelityVerdict,
   type LiteralSubstitution, type ModelDisclosure, type ModelJudgment, type PartitionedFidelityBlocks,
 } from './fidelity.ts';
 import { JEV_FIDELITY_PROMPT, type PlumbGate, type PlumbNormalizedAnswer } from './plumb-cli.ts';
@@ -22,7 +22,7 @@ function normalizePlumbSequenceChoice(choice: string): '保持' | '改变' | '�
   return mapped;
 }
 
-export function mapStepIndices(brief: FidelityBrief, authorStep: AuthorStep, partitioned: PartitionedFidelityBlocks): { indices: number[]; tier: 'author_step_refs' | 'command_or_rebinding' | 'none' } {
+export function mapStepIndices(brief: FidelityState, authorStep: AuthorStep, partitioned: PartitionedFidelityBlocks): { indices: number[]; tier: 'author_step_refs' | 'command_or_rebinding' | 'none' } {
   const validIndices = new Set(brief.blocks.map((b) => b.index).filter((n): n is number => typeof n === 'number' && Number.isSafeInteger(n)));
   const tier1 = brief.blocks.filter((b) => typeof b.index === 'number' && validIndices.has(b.index) && Array.isArray(b.author_step_refs) && b.author_step_refs.includes(authorStep.n)).map((b) => b.index as number);
   if (tier1.length > 0) return { indices: [...new Set(tier1)].sort((a, b) => a - b), tier: 'author_step_refs' };
@@ -33,7 +33,7 @@ export function mapStepIndices(brief: FidelityBrief, authorStep: AuthorStep, par
 }
 
 export function mapPlumbSequenceToFidelityRow(params: {
-  brief: FidelityBrief; authorStep: AuthorStep; partitioned: PartitionedFidelityBlocks; plumb: PlumbNormalizedAnswer;
+  brief: FidelityState; authorStep: AuthorStep; partitioned: PartitionedFidelityBlocks; plumb: PlumbNormalizedAnswer;
   modelVersion: string; requestSha256?: string; strictReview?: boolean; judge?: FidelityJudge;
 }): BoundStepDecision {
   const { brief, authorStep, partitioned, plumb, modelVersion, requestSha256, strictReview = false, judge = 'plumb' } = params;
@@ -82,7 +82,7 @@ export function verdictForWriter(verdict: unknown): unknown {
 }
 
 export function buildFidelityVerdictDocument(params: {
-  brief: FidelityBrief; decisions: readonly BoundStepDecision[]; partitioned: PartitionedFidelityBlocks;
+  decisions: readonly BoundStepDecision[]; partitioned: PartitionedFidelityBlocks;
   modelVersion: string; requestSha256?: string; literalSubstitutions?: ReadonlyArray<{ step: string } & LiteralSubstitution>; judge?: FidelityJudge;
 }): { steps: FidelityRow[]; disclosure: string; model_disclosure: ModelDisclosure } {
   const { decisions, partitioned, modelVersion, requestSha256, literalSubstitutions = [], judge = 'plumb' } = params;

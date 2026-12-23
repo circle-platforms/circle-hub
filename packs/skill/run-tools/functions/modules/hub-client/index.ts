@@ -123,6 +123,14 @@ export function isConnectionRefused(error: unknown, stack = new Set<unknown>()):
   } finally { stack.delete(error); }
 }
 
+/** What a connection fails with that did stand, or that the network could not make at this moment. A wrong address or a certificate that is not trusted fails in another way, and stays wrong. */
+const LOST = new Set(['ECONNRESET', 'ECONNABORTED', 'EPIPE', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'ENETDOWN', 'EAI_AGAIN', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT']);
+/** No answer came, or not a whole one, because of the network. A read may be repeated then: it changes nothing. A submission may not, for the Hub may have taken it. */
+export const isConnectionLost = (error: unknown): boolean => isConnectionRefused(error) || LOST.has(extractErrorCode(error) ?? '');
+
+/** The read ran into the time limit it was given, and not into one of the network. */
+const timedOut = (error: unknown): boolean => error instanceof Error && (error.name === 'TimeoutError' || error.cause !== undefined && timedOut(error.cause));
+
 const netReason = (e: unknown, otherwise = '未知原因'): string => extractErrorCode(e)?.slice(0, 120) ?? (e instanceof Error && e.message ? e.message.slice(0, 120) : otherwise);
 const snippetOf = (t: string): string => t.trim().replace(/[。\r\n]+/g, '；').slice(0, 300);
 const AGAIN = 'Run the same command again later', CHECK_ADDRESS = 'Check the address given with --hub and the network, then run the same command again', UNREACHABLE = 'The Hub cannot be reached (ECONNREFUSED)';
@@ -211,10 +219,11 @@ export async function fetchBytesRetrying(
       }
       return result;
     } catch (error) {
-      const transient = error instanceof TransientHubReplyError, refused = isConnectionRefused(error);
-      if (!transient && !refused) throw error;
+      // A connection that breaks once ended a whole compile until 2026-12-24, and somebody had to start it again. Its own time limit has passed where the Hub did not answer in time.
+      const transient = error instanceof TransientHubReplyError, refused = isConnectionRefused(error), lost = refused || isConnectionLost(error) && !timedOut(error);
+      if (!transient && !lost) throw error;
       const decision = decideRetryWait(transient ? error.retryAfterMs : null, Math.max(0, timing.now() - startedAt), maxWaitMs, state);
-      if (!decision.retry) throw exhaustedError('read', transient ? error.summary : 'Hub 不可达（ECONNREFUSED）', attempts, maxWaitMs, decision, { status: transient ? 503 : undefined, code: refused ? 'ECONNREFUSED' : undefined, cause: error }, transient ? error.english : UNREACHABLE);
+      if (!decision.retry) throw exhaustedError('read', transient ? error.summary : refused ? 'Hub 不可达（ECONNREFUSED）' : `未取得 Hub 答复（${netReason(error)}）`, attempts, maxWaitMs, decision, { status: transient ? 503 : undefined, code: transient ? undefined : extractErrorCode(error), cause: error }, transient ? error.english : refused ? UNREACHABLE : `No answer came from the Hub (${netReason(error, 'cause unknown')})`);
       await timing.pause(decision.waitMs);
     }
   }

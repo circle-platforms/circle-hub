@@ -33,7 +33,7 @@ test('a conflict with a specification is reported with both quotes and the place
 test('a defect that two runs have established is reported so that it can be sent on, and only while its quotes stand where they are said to',()=>{
  const defect:DeviceDefect={command:'show widget',on:'seat1',text:'limit 17000',expected:['17000'],source:{from:'specification',words:'上限默认 17000。',reference:'src:'+'d'.repeat(64),document:'合成规格.md',line:5},answer:'show widget\nlimit 16384',log:'rework-2/returns-1/a.txt',runs:4,returns:['returns-1','rework-2/returns-1']};
  const notes={cases:{a:{judged:'合成判断',remedy:'合成下一步',attribution:'target_side'as const}}},ground={authored:{a:['合成步骤']},statements:new Map([['src:'+'d'.repeat(64),'列出窗口，上限默认 17000。']])};
- const settle=(over:Partial<DeviceDefect>={},output='x\nshow widget\nlimit 16384\n')=>closeFailed([failed()],notes,{a:2},{},{a:[output]},ground,undefined,undefined,{a:{...defect,...over}});
+ const settle=(over:Partial<DeviceDefect>={},output='x\nshow widget\nlimit 16384\n')=>closeFailed([failed()],notes,{a:2},{},{a:[output]},ground,undefined,undefined,undefined,{a:{...defect,...over}});
  const {cases:[held],problems}=settle();
  assert.deepEqual([problems,held!.closing,held!.defect],[[],'device_defect',defect]);
  const report=reportOf(held!);
