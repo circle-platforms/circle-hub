@@ -27,6 +27,8 @@ import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { runCheckPlan } from './check-plan.ts';
 import { collect, hostsLeft, initState, main, next, onlyMissingSession, pruneStrayPlanFiles, recordNote, recordStatus, renew, reopen, resume, resumeJudge, rework, setAside, siblingReference, summary, takeApart, takeUp, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
 import { shortReference } from '../functions/plan-defaults.ts';
+import { HOST_PACKAGES_LINE } from '../functions/device-read-lines.ts';
+import { packageLines } from '../functions/package-names.ts';
 import { planText } from '../functions/plan-files.ts';
 import { CLOSING, CONFLICT_CLOSING_BEFORE, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN } from '../functions/delivery.ts';
 
@@ -3077,9 +3079,9 @@ test('renew sends a carried plan with fidelity stripped through re-gating instea
 });
 
 test('a carried plan a newer check sends back goes to its writer with the reason; one that passed on the device is not held to a rule it has proved', async () => {
-  const { state, t } = await afterDevice((ids) => ids.map((item, n) => ({ item, verdict: n === 2 ? 'none' : 'pass' })));
-  state.cases[0]!.device_passed = true; state.cases[1]!.device_passed = true;
-  const said: Record<string, string> = { '00': 'host_command_open', '01': 'method_forbidden', '02': 'host_command_open' };
+  const { state, t } = await afterDevice((ids) => ids.map((item, n) => ({ item, verdict: n === 2 ? 'none' : 'pass' })), { count: 4 });
+  for (const n of [0, 1, 3]) state.cases[n]!.device_passed = true;
+  const said: Record<string, string> = { '00': 'host_command_open', '01': 'method_forbidden', '02': 'host_command_open', '03': 'script_name_missing' };
   const run: RunTool = async (skill, tool, args, stdin) => {
     if (tool === 'check-plan.ts') { const k = /cases[\\/](\d\d)/.exec(args[args.indexOf('--file') + 1]!)![1]!; return { code: 65, stdout: JSON.stringify({ mode: 'plan', ok: false, problems: [{ code: said[k], pointer: '/steps/0', message: `synthetic ${said[k]}` }] }), stderr: '' }; }
     const out = await t.run(skill, tool, args, stdin);
@@ -3089,7 +3091,7 @@ test('a carried plan a newer check sends back goes to its writer with the reason
     return { ...out, stdout: JSON.stringify(parsed) };
   };
   await renew(state, OPENED, {}, gates(run));
-  assert.deepEqual(state.cases.map((c) => [c.stage === 'writing', c.stopped]), [[false, undefined], [true, undefined], [true, undefined]]);
+  assert.deepEqual(state.cases.map((c) => [c.stage === 'writing', c.stopped]), [[false, undefined], [true, undefined], [true, undefined], [false, undefined]]);
   const notes = t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write')).map((call) => call.args[call.args.indexOf('--note') + 1]!);
   assert.equal(notes.length, 2);
   for (const note of notes) assert.match(note, /Your plan was ready, and the checks as they are now send it back: .* The checks: .*synthetic/);
@@ -3753,6 +3755,34 @@ test('startup host snapshots probe representative client and servers via host-re
     assert.deepEqual(sentSince(from), wanted, `round ${round}`);
   }
   assert.ok(started.every((s) => s.args[s.args.indexOf('--wait') + 1] === '540'), 'a read nobody waits for may wait nine minutes for the Hub');
+});
+
+test('once the hosts have said which packages their Python has, the names of each package are read, on one host and in two reads, and no writer is told of them', async () => {
+  await world(1);
+  await mkdir(join('plan-run', 'sources'), { recursive: true });
+  const device = (name: string, type: string, n: number) => ({ name, type, ipv4: [`192.0.2.${n}/24`], ipv6: [] });
+  await writeFile(join('plan-run', 'sources', 'inventory.json'), JSON.stringify({ schema: 'test-bed-manifest@1', beds: [{ name: 'bed-a', devices: [device('dev0', 'load-balancer', 10), device('client0', 'client', 20), device('server0', 'server', 30), device('server1', 'server', 31)], services: [], reserved: [] }] }));
+  const t = tools((tool) => (tool === 'submit-records.ts' ? accepted('n/r00') : undefined)), folder = '/usr/local/lib/python3.8/dist-packages', sent: Array<{ host: string; line: string; out: string }> = [];
+  const has: Record<string, string> = { client0: 'wire-4.1.0 frames-6.0.1', server0: 'wire-4.1.0', server1: 'wire-4.2.0' };
+  const start = (_skill: string, _tool: string, args: string[]): void => {
+    const [host, line, out] = ['--host', '--line', '--out'].map((name) => args[args.indexOf(name) + 1]!) as [string, string, string];
+    sent.push({ host, line, out });
+    if (line === HOST_PACKAGES_LINE) writeFileSync(out, `# Read-only output\n# It shows\n 1 0 lrwxrwxrwx 1 root root 9 Jan 1 2020 /usr/bin/python3 -> python3.8\n/usr/lib/python3/dist-packages: yaml-5.3\n${folder}: ${has[host]}\n`);
+    if (out.endsWith('-values.txt')) writeFileSync(out, '# Read-only output\n# It shows\n#\n');
+  };
+  const state = await initState('recompose-run', 'plan-run', { ...OPEN, booking: 'run_01bookingbookingbooking0', inventory: 'doc:doc:selected-inventory' }, 'synthetic-model');
+  await resume(state, { ...gates(t.run), start });
+  assert.ok(sent.every(({ out }) => !/names-/.test(out)), 'which packages there are is not known yet');
+  const at = sent.length;
+  await resume(state, { ...gates(t.run), start });
+  const lines = (host: string, name: string) => { const { structure, values } = packageLines(folder, name)!; return [{ host, line: structure, out: join('host-reads', `names-${name}.txt`) }, { host, line: values, out: join('host-reads', `names-${name}-values.txt`) }]; };
+  assert.deepEqual(sent.slice(at), [...lines('client0', 'frames-6.0.1'), ...lines('client0', 'wire-4.1.0'), ...lines('server1', 'wire-4.2.0')]);
+  await resume(state, { ...gates(t.run), start });
+  assert.equal(sent.length, at + 6, 'nothing is read twice');
+  await writeFile(join('records', '00.json'), '{}');
+  await next(state, '重组 00', { ...gates(t.run), start });
+  const given = flagOf(t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts' && c.args.includes('write')).at(-1)!.args, '--given') ?? '';
+  assert.doesNotMatch(given, /names-|more stand there/);
 });
 
 test('writeEnded removes stray sibling json scratch files from cases/<k>/plan before running cmd-verify-plumb', async () => {

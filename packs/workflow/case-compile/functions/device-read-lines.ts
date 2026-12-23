@@ -98,7 +98,7 @@ export function hostReadNote(
   if (!reads.length && !coming.length) return missed.length ? `The test hosts could not be read, so their tools, ports and Python packages are not known: ${notRead(missed)}` : undefined;
   const nameOf = (file: string): string => file.split(/[\\/]/).at(-1)!;
   const mine = (file: string): boolean => own !== undefined && new RegExp(`^c?${own}(?!\\d)`).test(nameOf(file));
-  const shown = reads.filter((row) => mine(row.file)), others = reads.filter((row) => !shown.includes(row) && !/^(?:env|python)-/.test(nameOf(row.file))).length;
+  const shown = reads.filter((row) => mine(row.file)), others = reads.filter((row) => !shown.includes(row) && !/^(?:env|python|names)-/.test(nameOf(row.file))).length;
   const place = placeOf([...reads, ...coming].map((row) => row.file));
   const parts = [
     ...(shown.length ? [`writers of this case read ${shown.map((row) => `${place.name(row.file)}${row.lines === undefined ? '' : ` (${row.lines} ${row.lines === 1 ? 'line' : 'lines'})`}`).join(', ')}`] : []),

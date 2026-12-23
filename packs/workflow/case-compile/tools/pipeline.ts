@@ -52,6 +52,8 @@ import { createFile, replaceFile } from '../functions/whole-file.ts';
 import { JEV_STATE_BUDGET_EST_TOKENS, parsePlumbGateError, type PlumbGateErrorCode } from '../functions/plumb-cli.ts';
 import { collapseJsonText } from '../functions/length-literals.ts';
 import { authorWords, chooseSiblings, neededShapes, ownCommands, planCheckedLines, planCommandLines, provedPlan, siblingNote, type SiblingPlan } from '../functions/sibling-reference.ts';
+import { pythonOf } from '../functions/host-facts.ts';
+import { answerFiles, packageLines } from '../functions/package-names.ts';
 import { deviceReadNote, HOST_ENV_PROBE_LINE, HOST_PACKAGES_LINE, HOST_READS_DIRECTORY, hostReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY, whyFile } from '../functions/device-read-lines.ts';
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { confirmedUnsupported, markedUnsupported } from '../functions/unsupported.ts';
@@ -562,7 +564,7 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   c.action = taskFor(c, 'write', WRITER, brief.stdout.trim());
   return c.action;
 }
-const READS_PER_COMPILE = 40, READ_WAIT_MS = 600_000, READ_MISSES_END = 3, READ_TRIES = 3;
+const READS_PER_COMPILE = 40, PACKAGES_PER_COMPILE = 12, READ_WAIT_MS = 600_000, READ_MISSES_END = 3, READ_TRIES = 3;
 /** What a read waits for the Hub: a little less than the pipeline counts, so that the reason of a late one stands before it is sent again. */
 const READ_WAIT = ['--wait', String(READ_WAIT_MS / 1000 - 60)];
 /**
@@ -600,13 +602,26 @@ async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'>
     const { start, hub, token } = gates;
     reads.packages ??= (await hostReadsOf(state.plan_dir, reads))?.packages ?? [];
     const probes = [...reads.hosts.map((host) => ({ host, name: host, file: `env-${host}`, line: HOST_ENV_PROBE_LINE })), ...reads.packages.map((host) => ({ host, name: `python-${host}`, file: `python-${host}`, line: HOST_PACKAGES_LINE }))];
-    for (const { host, name, file, line } of probes) {
+    const ask = async (host: string, name: string, file: string, line: string) => {
       const send = start && hub && token ? (out: string) => start('case-compile', 'host-read.ts', ['--hub', hub, '--booking', reads.booking, '--inventory', reads.inventory, '--host', host, '--line', line, '--out', out, ...(reads.bed ? ['--bed', reads.bed] : []), ...READ_WAIT], `${token}\n`) : undefined;
       const got = await sentRead(reads, reads.files, name, join(hostReads, readFileName(file)), send, !none, now);
       if (reads.files[name] !== undefined) seenFiles.add(reads.files[name]!);
+      return got;
+    };
+    const packages = new Map<string, { host: string; folder: string }>();
+    for (const { host, name, file, line } of probes) {
+      const got = await ask(host, name, file, line);
       if (got === 'missed') missed.push(host);
-      else if (got?.text !== null && got?.text !== undefined) have.push({ host: name, file: got.file, lines: linesOf(got.text) });
-      else if (got) coming.push({ host: name, file: got.file });
+      else if (got?.text !== null && got?.text !== undefined) {
+        have.push({ host: name, file: got.file, lines: linesOf(got.text) });
+        const python = line === HOST_PACKAGES_LINE ? pythonOf({ host, text: got.text }) : null;
+        for (const one of python?.packages ?? []) if (python!.folder !== null && !packages.has(one)) packages.set(one, { host, folder: python!.folder });
+      } else if (got) coming.push({ host: name, file: got.file });
+    }
+    // What the self-check compares the scripts of a plan with (functions/package-names.ts). A package of one version is the same on every host and is read once. No writer is told of it.
+    for (const [one, { host, folder }] of [...packages].slice(0, PACKAGES_PER_COMPILE)) {
+      const lines = packageLines(folder, one), files = answerFiles(one);
+      if (lines) { await ask(host, files.structure, files.structure, lines.structure); await ask(host, files.values, files.values, lines.values); }
     }
   }
   const extra = (await readdir(hostReads).catch(() => [] as string[])).filter((name) => name.endsWith('.txt')).sort();
@@ -1198,11 +1213,11 @@ async function toWriter(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'
 }
 
 /**
- * What the self-check may say of a plan that has passed on the device as it is: a command without an end of its own has been seen to end, a line its shell might not take has been seen to run, an output that is only checked for an absent text
+ * What the self-check may say of a plan that has passed on the device as it is: a command without an end of its own has been seen to end, a line its shell might not take has been seen to run, a script has been seen to do its work with a name that its package seems not to have, an output that is only checked for an absent text
  * has been seen to be there, and a lookup that is only checked for a text of any answer has been seen to be answered. Where the run printed nothing for that command, or a failure for
  * every lookup, its pass says nothing, and the plan goes back. Of 36 such plans on 2026-12-23 three had passed on failures alone.
  */
-const PROVED_ON_DEVICE: ReadonlySet<string> = new Set(['host_command_open', 'host_history_reference', 'absence_alone', 'failed_lookup_passes']);
+const PROVED_ON_DEVICE: ReadonlySet<string> = new Set(['script_name_missing', 'host_command_open', 'host_history_reference', 'absence_alone', 'failed_lookup_passes']);
 async function onlyProved(state: PipelineState, c: CaseState, run: ToolRun): Promise<boolean> {
   let problems: Record<string, unknown>[];
   try { const said: unknown = JSON.parse(run.stdout.slice(run.stdout.indexOf('{'))); problems = isRecord(said) && Array.isArray(said.problems) ? said.problems.filter(isRecord) : []; }

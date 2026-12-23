@@ -16,6 +16,7 @@ import { lstat, readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { hostFileTexts } from '../functions/generated/skills/command-tools/plan-lowering/host-file.ts';
+import { namesScript } from '../functions/generated/skills/command-tools/plan-lowering/host-script.ts';
 import { writtenPlaces, type WrittenPlace } from '../functions/generated/skills/command-tools/plan-lowering/index.ts';
 import { fileURLToPath } from 'node:url';
 import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
@@ -42,6 +43,8 @@ import { SCOPES } from '../functions/compile-schedule.ts';
 import { canonicalPath, commandPath, policyOf, type BriefKnowledge, type BriefNode } from '../functions/authoring-brief.ts';
 import { returnsDigest } from '../functions/device-runs.ts';
 import { askedOf, outputTrial, pastRunsIn } from '../functions/output-trial.ts';
+import { missingNames, missingText, PYTHON_TREE, type ReadScript } from '../functions/script-names.ts';
+import { pythonHosts, type PythonHosts } from './host-packages.ts';
 import type {Verdict} from '../../../../contracts/generated/vocabulary.ts';
 
 const OPTIONS: Record<string, boolean> = { file: true, brief: false, run: false };
@@ -281,9 +284,10 @@ function pythonProblem(program: string, module?: string): string | null {
   if (last === 'NameTaken') return `Python has a module ${module} of its own, and a script that imports it would get this file; give the script another name`;
   return /^(?:SyntaxError|IndentationError|TabError)\b/.test(last) ? `does not compile: ${said.slice(-4).map((line) => line.trim()).join(' | ')}` : null;
 }
+const callsOf = (ir: Record<string, unknown>) => [...(Array.isArray(ir.steps) ? ir.steps.map((step, i) => [step, `/steps/${i}`] as const) : []), ...(Array.isArray(ir.blocks) ? ir.blocks.map((block, i) => [isRecord(block) ? block.call : null, `/blocks/${i}/call`] as const) : [])];
 /** The Python a plan sends to a test host, compiled here first: an error the host would report costs a device round. */
 function hostFileProblems(ir: Record<string, unknown>): CheckProblem[] {
-  const calls = [...(Array.isArray(ir.steps) ? ir.steps.map((step, i) => [step, `/steps/${i}`] as const) : []), ...(Array.isArray(ir.blocks) ? ir.blocks.map((block, i) => [isRecord(block) ? block.call : null, `/blocks/${i}/call`] as const) : [])];
+  const calls = callsOf(ir);
   const scripts = (Array.isArray(ir.scripts) ? ir.scripts : []).flatMap((script, i) => {
     if (!isRecord(script) || typeof script.program !== 'string' || typeof script.name !== 'string') return [];
     const problem = pythonProblem(script.program, script.name.replace(/\.py$/, ''));
@@ -297,8 +301,37 @@ function hostFileProblems(ir: Record<string, unknown>): CheckProblem[] {
   })];
 }
 
-/** notRead: the texts of the plan that its files beside it do not give (functions/plan-files.ts). */
-export function checkPlanObject(file: string, parsed: unknown, run?:unknown,catalog?:LockedTree,late?:RunLate|null,ready:ReadonlyArray<{path:string;text:string}>=[],objects?:Readonly<Record<string,unknown>>,priorRejections:readonly PriorDeviceRejection[]=[],notRead:Gathered['problems']=[]): PlanCheckResult {
+/** A command that runs another Python than python3 of the host, or gives it packages from other folders. */
+const OTHER_PYTHON = /(?<![\w./~-])(?!(?:\/usr\/bin\/)?python3(?![\w.]))[\w./~-]*python[\d.]*(?![\w./-])|\bPYTHON(?:PATH|HOME)=|\bactivate\b/;
+/** The names that the Python of a plan takes from packages which do not have them on the test host it runs on (functions/script-names.ts). */
+function missingNameProblems(ir: Record<string, unknown>, { hosts }: PythonHosts, profile: ParsedProfile | null): CheckProblem[] {
+  const calls = callsOf(ir), scripts = (Array.isArray(ir.scripts) ? ir.scripts : []).flatMap((script, i) => (isRecord(script) && typeof script.program === 'string' && typeof script.name === 'string' ? [{ name: script.name, program: script.program, pointer: `/scripts/${i}` }] : []));
+  // The executor runs a script with python3. A file is run by a command of the plan.
+  const files = calls.some(([call]) => isRecord(call) && [...stringsIn(call.args), ...stringsIn(call.keywords)].some((text) => OTHER_PYTHON.test(text))) ? [] : calls.flatMap(([call, at]) => (isRecord(call) && isRecord(call.file) && typeof call.file.path === 'string' && call.file.path.endsWith('.py') && typeof call.file.content === 'string' ? [{ name: basename(call.file.path), program: call.file.content, pointer: `${at}/file/content`, call }] : []));
+  // The host a call runs on is the one its object stands for, or one that it names.
+  const hostsIn = (call: unknown): string[] => (isRecord(call) ? [profile?.hosts.find((row) => row.object === call.object && row.method === call.method)?.device, call.object, call.method, ...stringsIn(call.args), ...stringsIn(call.keywords)].filter((word): word is string => typeof word === 'string' && hosts.has(word)) : []);
+  // A script that no step names runs where the script that names it runs.
+  const runsOn = (name: string, seen: readonly string[] = []): string[] => [...calls.flatMap(([call]) => (isRecord(call) && [...stringsIn(call.args), ...stringsIn(call.keywords)].includes(name) ? hostsIn(call) : [])),
+    ...scripts.flatMap((other) => (other.name !== name && !seen.includes(other.name) && namesScript(other.program, name) ? runsOn(other.name, [...seen, name]) : []))];
+  const beside = new Set([...scripts, ...files].map(({ name }) => name.replace(/\.py$/, '')));
+  return [...scripts.map((script) => ({ ...script, on: runsOn(script.name) })), ...files.map((file) => ({ ...file, on: hostsIn(file.call) }))].flatMap(({ name, program, pointer, on }) => {
+    const found = new Map<string, { text: (hosts: string[]) => string; hosts: string[] }>(), words = new Set(program.match(/\w+/g)), known = [...new Set(on)].filter((host) => hosts.get(host)!.packages.some(({ names }) => [...names.files].some((file) => words.has(file.split('.')[0]!))));
+    const read = known.length ? scriptTree(program) : null;
+    if (read) for (const host of known) for (const one of missingNames(read, hosts.get(host)!, beside)) {
+      const key = JSON.stringify(one), same = found.get(key);
+      if (same) same.hosts.push(host); else found.set(key, { text: (all) => missingText(one, name, all), hosts: [host] });
+    }
+    return [...found.values()].map(({ text, hosts: all }) => ({ code: 'script_name_missing', verdict: 'fail' as const, pointer, message: text(all) }));
+  });
+}
+/** The tree that Python makes of a program, which is not run; null where there is no python3 here. */
+function scriptTree(program: string): ReadScript | null {
+  const ran = spawnSync('python3', ['-I', '-c', PYTHON_TREE], { input: program, encoding: 'utf8', timeout: 10_000, maxBuffer: 64 * 1024 * 1024 });
+  try { return ran.status === 0 ? JSON.parse(ran.stdout) as ReadScript : null; } catch { return null; }
+}
+
+/** notRead: the texts of the plan that its files beside it do not give (functions/plan-files.ts). pythons: what the test hosts have for Python (host-packages.ts). */
+export function checkPlanObject(file: string, parsed: unknown, run?:unknown,catalog?:LockedTree,late?:RunLate|null,ready:ReadonlyArray<{path:string;text:string}>=[],objects?:Readonly<Record<string,unknown>>,priorRejections:readonly PriorDeviceRejection[]=[],notRead:Gathered['problems']=[],pythons:PythonHosts|null=null): PlanCheckResult {
   const problems: CheckProblem[] = [];
   let advice: string[] = [];
   if (!isRecord(parsed)) {
@@ -350,22 +383,26 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     return { ok: false, file, item, handling, kind: null, expansions: [], counts: null, problems };
   }
 
+  const cfg = frozenConfig(run, objects);
   let written: Record<string, unknown> | null = null, author: unknown = null;
+  // A name that a package lacks does not keep the rest of the plan from being checked. Its place is one of the file as the writer has it.
+  let missing: CheckProblem[] = [];
   let reviewFlags: PlanReviewFlag[] = [];
   if (isPlanIr(expanded.value)) {
     written = expanded.value;
     const preProblems = [...notRead, ...formProblems(expanded.value), ...hostFileProblems(expanded.value)];
+    if (pythons) missing = missingNameProblems(expanded.value, pythons, cfg?.profile ?? null);
     if (preProblems.length) {
-      return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: expansionsInEnglish(file, expanded.expansions), counts: null, problems: preProblems.map((p) => ({ code: p.code, verdict: 'fail', pointer: p.pointer, message: p.message })) };
+      return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: expansionsInEnglish(file, expanded.expansions), counts: null, problems: [...preProblems, ...missing].map((p) => ({ code: p.code, verdict: 'fail', pointer: p.pointer, message: p.message })) };
     }
     if (!isRecord(run)) {
-      return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: expansionsInEnglish(file, expanded.expansions), counts: null, problems: [{ code: 'missing_input', pointer: '/run', message: 'plan-ir@1 requires --run <run dir> to lower address bindings, quote locators, and undo cleanup' }] };
+      return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: expansionsInEnglish(file, expanded.expansions), counts: null, problems: [...missing, { code: 'missing_input', pointer: '/run', message: 'plan-ir@1 requires --run <run dir> to lower address bindings, quote locators, and undo cleanup' }] };
     }
     const items = Array.isArray(run.items) ? run.items : [];
     const frozenItem = items.find((row) => isRecord(row) && row.id === item) as Record<string, unknown> | undefined;
     const lowered = lowerPlanIrRecord(expanded.value, { run, item: frozenItem, catalog, late, objects });
     if (!lowered.ok) {
-      return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: expansionsInEnglish(file, expanded.expansions), counts: null, problems: lowered.problems.map((p) => ({ code: p.code, verdict: 'fail', pointer: p.pointer, message: p.message })) };
+      return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: expansionsInEnglish(file, expanded.expansions), counts: null, problems: [...lowered.problems, ...missing].map((p) => ({ code: p.code, verdict: 'fail', pointer: p.pointer, message: p.message })) };
     }
     expanded = { value: lowered.value, expansions: expanded.expansions };
     reviewFlags = lowered.review_flags;
@@ -413,7 +450,6 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     return result(checked.slots, { structureOk: true, authorityChecked: false, cleanupChecked: false, coverage: undefined });
   }
 
-  const cfg = frozenConfig(run, objects);
   if (checked.ok && cfg?.valid) {
     const at = (step: number): string => checked.slots.steps[step]!.origin ?? `/steps/${step}`, isShell = hostShellOf(cfg.profile!);
     for (const { step, message } of hostTimeProblems(checked.slots.steps, isShell)) problems.push({ code: 'host_command_open', verdict: 'fail', pointer: at(step), message });
@@ -455,6 +491,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
       problems.splice(0, problems.length, ...terms.problems(problems));
       state.coverage = state.coverage?.map((row) => ({ ...row, ...(row.refused !== undefined ? { why: refusedShape(row.refused.map((one) => ({ ...one, pointer: terms.pointer(one.pointer) }))) } : row.why === undefined ? {} : { why: terms.text(row.why) }), ...(row.unread === undefined ? {} : { unread: row.unread.map((one) => ({ ...one, pointer: terms.text(one.pointer) })) }) }));
     }
+    problems.push(...missing);
     state.coverage = state.coverage?.map(({ refused: _places, ...row }) => row);
     const cleanupSteps = slots === null ? 0 : slots.steps.filter((step) => step.cleanup === true).length + slots.blocks.filter((b) => isRecord(b) && b.kind === 'CLEANUP').length;
     const ranNames = (state.coverage ?? []).filter((row) => row.ran).map((row) => `${row.check}${row.why !== undefined ? ` (${row.why})` : ''}`);
@@ -623,6 +660,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
     const catalog=frozen!==undefined?await downloadedTree(frozen.directory.lexical,run):undefined;
     const late=frozen!==undefined?readLateFile(frozen.directory.lexical,isRecord(run)&&typeof run.run==='string'?run.run:undefined):undefined;
     const objects=frozen!==undefined?await loadRunObjects(frozen.directory.lexical,run):undefined;
+    const root = resolveCwdRoots().canonical, pythons = frozen !== undefined ? await pythonHosts(root, frozen.directory.canonical) : null;
 
     if (targetInfo.isDirectory()) {
       if (args.brief !== undefined) {
@@ -656,7 +694,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
         }
         const itemPrior = await priorRejectionsBeside(fullPath, isRecord(parsed) && typeof parsed.item === 'string' && parsed.item.trim() ? parsed.item.trim() : null, frozen?.directory.lexical);
         const whole = await gather(parsed, args.file);
-        const res = checkPlanObject(name, whole.plan, run, catalog, late, [], objects, itemPrior, whole.problems);
+        const res = checkPlanObject(name, whole.plan, run, catalog, late, [], objects, itemPrior, whole.problems, pythons);
         if (whole.advice.length) res.advice = [...whole.advice, ...res.advice ?? []];
         if (res.item) {
           const earlier = seenItems.get(res.item);
@@ -781,7 +819,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
     const ready = readyPlansBeside(args.file);
     const parsedItem = isRecord(parsed) && typeof parsed.item === 'string' && parsed.item.trim() ? parsed.item.trim() : null;
     const priorRejections = await priorRejectionsBeside(args.file, parsedItem, frozen?.directory.lexical);
-    const root = resolveCwdRoots().canonical, past = frozen !== undefined && catalog !== undefined ? await returnsDigest(root) : null;
+    const past = frozen !== undefined && catalog !== undefined ? await returnsDigest(root) : null;
     let cachePath: string | null = null, cacheKey: string | null = null;
     if (frozen !== undefined && runBytes !== undefined && CODE_DIGEST !== null && !whole.problems.length) {
       const kDir = join(frozen.directory.lexical, 'knowledge');
@@ -790,7 +828,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
       const lateBytes = await readFile(join(frozen.directory.lexical, LATE_FILE)).catch(() => null);
       cachePath = join(frozen.directory.lexical, CHECK_CACHE_FILE);
       // Key Hub checks solely on frozen inputs + plan bytes so parallel sibling ready-plans do not invalidate the Hub check cache.
-      cacheKey = sha256(JSON.stringify({ code: CODE_DIGEST, file: name, plan: sha256(planBytes), run: sha256(runBytes), knowledge: kHashes, late: lateBytes ? sha256(lateBytes) : null, objects: objects ? Object.keys(objects).sort() : [], ...(past === null ? {} : { past }), ...(priorRejections.length > 0 ? { prior_rejections: priorRejections } : {}) }));
+      cacheKey = sha256(JSON.stringify({ code: CODE_DIGEST, file: name, plan: sha256(planBytes), run: sha256(runBytes), knowledge: kHashes, late: lateBytes ? sha256(lateBytes) : null, objects: objects ? Object.keys(objects).sort() : [], ...(past === null ? {} : { past }), ...(pythons === null ? {} : { pythons: pythons.digest }), ...(priorRejections.length > 0 ? { prior_rejections: priorRejections } : {}) }));
       const cached = (await readPlanCache(cachePath))[cacheKey];
       if (cached && typeof cached.code === 'number' && typeof cached.stdout === 'string' && typeof cached.stderr === 'string') {
         if (ready.length === 0) return told(cached);
@@ -816,7 +854,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
         }
       }
     }
-    const res = checkPlanObject(name, parsed, run, catalog, late, ready, objects, priorRejections, whole.problems);
+    const res = checkPlanObject(name, parsed, run, catalog, late, ready, objects, priorRejections, whole.problems, pythons);
     let compared = true;
     if (res.ok && past !== null && CODE_DIGEST !== null) {
       // Facts for the writer, no part of the check: where they cannot be had, the plan is accepted all the same, and the next check asks for them again.

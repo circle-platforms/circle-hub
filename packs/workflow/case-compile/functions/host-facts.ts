@@ -8,15 +8,16 @@ const list = (names: readonly string[]): string => (names.length < 2 ? names.joi
 const dayOf = (text: string): string | null => /\d{4}-\d\d-\d\d(?=T\d\d:)/.exec(text.split('\n', 1)[0]!)?.[0] ?? null;
 const days = (reads: readonly HostRead[]): string => { const all = [...new Set(reads.flatMap(({ text }) => dayOf(text) ?? []))].sort(); return all.length ? ` (read ${all.length > 1 ? `${all[0]} to ${all.at(-1)}` : all[0]})` : ''; };
 
-interface Python { host: string; version: string; packages: string[]; folder: string | null }
+export interface HostPython { host: string; version: string; packages: string[]; folder: string | null }
 /** The python3 of a host and the packages that were put there for it: those under /usr/local, as those of the operating system lie elsewhere. */
-function pythonOf({ host, text }: HostRead): Python | null {
+export function pythonOf({ host, text }: HostRead): HostPython | null {
   const version = /\/bin\/python3 -> \S*?python(\d+\.\d+)/.exec(text)?.[1];
   if (version === undefined) return null;
   const own = text.split('\n').flatMap((line) => { const hit = /^(\/usr\/local\/lib\/python([\d.]+)\/[^:]*):\s*(.*)$/.exec(line); return hit && hit[2] === version ? [{ folder: hit[1]!, names: hit[3]!.split(/\s+/).filter(Boolean) }] : []; });
   return { host, version, packages: [...new Set(own.flatMap((one) => one.names))].sort((a, b) => a.localeCompare(b, 'en')), folder: own[0]?.folder ?? null };
 }
-const named = (one: string): string => one.replace(/-(?=\d[^-]*$)/, ' ');
+/** h2-4.1.0 as "h2 4.1.0". */
+export const named = (one: string): string => one.replace(/-(?=\d[^-]*$)/, ' ');
 
 /** What all hosts have stands once, and behind it what a host has beside that or lacks of it. */
 function pythonLines(reads: readonly HostRead[]): string[] {

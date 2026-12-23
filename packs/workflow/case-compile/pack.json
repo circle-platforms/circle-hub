@@ -354,8 +354,8 @@
     },
     {
       "path": "functions/device-read-lines.ts",
-      "sha256": "73fb5df4e86192412e72259d21b658f59a156495740239afc2d654ec1b03345d",
-      "size": 8588
+      "sha256": "442b15ca8328eb2df0c4a2d1194daf4ca9279031a464c5959ed494a192a1843f",
+      "size": 8594
     },
     {
       "path": "functions/device-runs.ts",
@@ -634,8 +634,8 @@
     },
     {
       "path": "functions/host-facts.ts",
-      "sha256": "9ebf734cfd52230baaa41f7ed8c7e35d573c859bcaf04835c15170fd29392c67",
-      "size": 5047
+      "sha256": "dea31248bb2a5306c8600188851e718a4bdb5af165917432a67a1b27709348d5",
+      "size": 5107
     },
     {
       "path": "functions/host-history.ts",
@@ -726,6 +726,11 @@
       "path": "functions/output-trial.ts",
       "sha256": "d6e25bbffb552d422f938faec105454c36a5fe877cc0605f56e1f86acfedbb69",
       "size": 44866
+    },
+    {
+      "path": "functions/package-names.ts",
+      "sha256": "5f12aac20a48bf88bdb4fe577d4111514c24d8062ada4d234c4e1a66732362ee",
+      "size": 27014
     },
     {
       "path": "functions/packed.ts",
@@ -906,6 +911,11 @@
       "path": "functions/script-method.ts",
       "sha256": "e8b8c29241a4192c47973ad43ef6d67774c46dc3dbd5999e9f7345d3d353d9a5",
       "size": 17493
+    },
+    {
+      "path": "functions/script-names.ts",
+      "sha256": "a1b4c80ef29af89715e872406b3ceeb325a3344718484295d2c9f8c9eb3f0025",
+      "size": 24623
     },
     {
       "path": "functions/seal-recompose.ts",
@@ -1434,8 +1444,8 @@
     },
     {
       "path": "tools/check-plan.ts",
-      "sha256": "e9dde7a9f9c49482ff7b2c76a829a50427c1f114a49b4b9e2857efae8e0ded88",
-      "size": 60433
+      "sha256": "6279234f08b71f1fbe58233207c73f00d9d484a3826f26d4f29afe32b9fb6f58",
+      "size": 65119
     },
     {
       "path": "tools/contract-lookup.cli.json",
@@ -1508,6 +1518,11 @@
       "size": 1945
     },
     {
+      "path": "tools/host-packages.ts",
+      "sha256": "1276f1229380c0d5caac9ef9a7df6265b0758175d0ae0eb5ef6535fac67150de",
+      "size": 2730
+    },
+    {
       "path": "tools/host-read.cli.json",
       "sha256": "8d67945ca8a0d8c4eb7a3a127febc7d38090b38c1625aadf9982d192579798ea",
       "size": 2491
@@ -1559,8 +1574,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "ded63a78e08fba140d49ffe095679d57e60f2760e2f44a79aa5394d9ec4ce7a2",
-      "size": 317441
+      "sha256": "72c49958ceb5f75ab84798b27bcbd19ac509afbb2cb576daf6a1d121d5bf715f",
+      "size": 318709
     },
     {
       "path": "tools/plan-fields.md",
