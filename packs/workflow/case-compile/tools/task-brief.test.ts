@@ -1123,7 +1123,7 @@ test('the writer is taught the command lookup: its task file prints the command 
     assert.ok(!bare.includes('<下载目录>/run.json'));
 
     const writer = renderAgentDefinition(SUBAGENT_ROLES.find((role) => role.key === 'plan')!);
-    assert.ok(writer.includes('`check-plan.ts --file` for self-check, `command-tools` `cmd-lookup.ts` (`--param`, `--heads`, or `--check`) for command syntax/undo lookup, `contract-lookup.ts` (`--method`, `--methods`, or `--block`) for runner contract and block field lookup, and `host-read.ts` for allowlisted read-only Linux test-host inspection'));
+    assert.ok(writer.includes('`check-plan.ts --file` for self-check, `command-tools` `cmd-lookup.ts` (`--param`, `--heads`, `--text`, `--node`, or `--check`) for command syntax/undo lookup and passages of the manual, `contract-lookup.ts` (`--method`, `--methods`, or `--block`) for runner contract and block field lookup, and `host-read.ts` for allowlisted read-only Linux test-host inspection'));
     assert.ok(writer.includes("run `cmd-lookup.ts --param '<command words>'`"));
     assert.ok(writer.includes("run `contract-lookup.ts --method '<object>.<method>'` (or `--methods '<object>'` / `--block '<block kind>'`)"));
     assert.ok(writer.includes("Don't read or search raw `knowledge/manual.txt`, `knowledge/commands.txt`, `contract.json`, `profile.json`, `slots.schema.json`, or `tables/blocks-format.json`"));
@@ -1135,11 +1135,13 @@ test('the writer is taught the command lookup: its task file prints the command 
     }
     const recomposer = SUBAGENT_ROLES.find((role) => role.key === 'recompose')!;
     const recomposerRole = renderAgentDefinition(recomposer);
-    assert.ok(recomposerRole.includes('`check-record.ts --file` for self-check, and `command-tools` `cmd-lookup.ts` (`--param`, `--heads`, or `--check`) for command syntax and verification'));
+    assert.ok(recomposerRole.includes('`check-record.ts --file` for self-check, and `command-tools` `cmd-lookup.ts` (`--param`, `--heads`, `--text`, `--node`, or `--check`) for command syntax, passages of the manual and verification'));
+    // The roles forbade double quotes, which a name in a command needs; the look-up refuses only the form with "=".
+    for (const role of [writer, recomposerRole]) assert.ok(role.includes("(each argument in single quotes, `--flag 'value'` and not `--flag=value`; double quotes inside an argument are passed on)"));
     assert.ok(recomposerRole.includes("run `cmd-lookup.ts --param '<command words>'` from your task file"));
     const recomposerTask = renderTaskBrief({ role: recomposer, caseRef: 'case-101', briefPath: 'recompose-run/items/01.json', outPath: 'records/01.json', skillDir: packDir, scopeText: '范围', frozenRunDir: join(workDir, 'recompose-run') });
     assert.ok(recomposerTask.includes(`\`node ${shellQuote(join(commandToolsDir, 'tools', 'cmd-lookup.ts'))} --run ${shellQuote(join(workDir, 'recompose-run'))} --param '<command words, optional args>'\``), recomposerTask);
-    assert.ok(recomposerTask.includes("Swap `--param '<command words, optional args>'` for `--heads '<prefix>'` to list command heads under a prefix"));
+    assert.ok(recomposerTask.includes("Swap `--param '<command words, optional args>'` for `--heads '<prefix>'` to list command heads under a prefix, `--text '<words>'` to find passages of the manual by their words, or `--check"));
     for (const word of ['--method', '--block', 'contract.json', 'contract-lookup']) assert.ok(!recomposerTask.includes(word) && !recomposerRole.includes(word), `the recomposer is told nothing of ${word}`);
     assert.ok(recomposerTask.indexOf('cmd-lookup.ts') < recomposerTask.indexOf('Run offline self-check after writing'), 'the lookup is told before the check');
     for (const role of SUBAGENT_ROLES.filter((candidate) => candidate.key !== 'plan' && candidate.key !== 'recompose')) {

@@ -1,4 +1,3 @@
-import { placeUnderCommands } from './knowledge-text.ts';
 import { commandTokens } from './grammar.ts';
 
 type Row = { [key: string]: any };
@@ -59,7 +58,6 @@ export function lockedTree(rows: readonly unknown[], run: { run: unknown; root: 
     if (!isRecord(node) || typeof node.path !== 'string' || !Array.isArray(node.children) || !Array.isArray(node.entries)) return 'Command tree download contains a malformed node';
     byPath.set(node.path, node);
   }
-  placeUnderCommands([...byPath.values()]);
   return { root: run.root, complete: false, nodes: byPath };
 }
 

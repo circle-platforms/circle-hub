@@ -55,8 +55,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/catalog-selection.ts",
-      "sha256": "718da113a7e8ff3557c1f78bb6243bda2c7f8d824894f4e5e8cbfae59378be76",
-      "size": 7890
+      "sha256": "5b0e13f0972186cd460aee688ca9203356cd6e40e6dff3712317ac0a4c028896",
+      "size": 7788
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/command-policy.ts",
@@ -70,8 +70,13 @@
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/knowledge-text.ts",
-      "sha256": "b06999ffcda909b079719c2eb39ccbe9bb2b19585e53611725c959cc067a517c",
-      "size": 8374
+      "sha256": "b87cd428cb82dc648f054b79737a5883b7381ba2c9be08ce98a77addca484aed",
+      "size": 6030
+    },
+    {
+      "path": "functions/generated/skills/command-tools/command-check/manual-headings.ts",
+      "sha256": "845086b82467f38aa50a513adb4fcb5f40ca5ac65dd6d48358b3042c031f11a1",
+      "size": 15189
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/unread-line.ts",

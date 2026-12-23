@@ -8,8 +8,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "1da30976f5449c6f204632c754085951880e4d4cfe3c2ee1538691a6578d084f",
-      "size": 2371
+      "sha256": "fd2bb124cf5154f447dac4bec3cbfbb3c9da185ea8c77e9b8f008cae257286ef",
+      "size": 2893
     },
     {
       "path": "functions/call-error.ts",
@@ -18,8 +18,8 @@
     },
     {
       "path": "functions/cmd-lookup.ts",
-      "sha256": "1369ef380a79074b8c986c7524359958dfb299b81cbeb18f81f4c1590c18e5c7",
-      "size": 58897
+      "sha256": "545ddf34603307f1dba1a02fff0446a6986804998e9bed2e7796f826cbbba07c",
+      "size": 68683
     },
     {
       "path": "functions/generated/vocabulary.ts",
@@ -28,8 +28,8 @@
     },
     {
       "path": "functions/modules/command-check/catalog-selection.ts",
-      "sha256": "718da113a7e8ff3557c1f78bb6243bda2c7f8d824894f4e5e8cbfae59378be76",
-      "size": 7890
+      "sha256": "5b0e13f0972186cd460aee688ca9203356cd6e40e6dff3712317ac0a4c028896",
+      "size": 7788
     },
     {
       "path": "functions/modules/command-check/command-policy.ts",
@@ -43,8 +43,13 @@
     },
     {
       "path": "functions/modules/command-check/knowledge-text.ts",
-      "sha256": "b06999ffcda909b079719c2eb39ccbe9bb2b19585e53611725c959cc067a517c",
-      "size": 8374
+      "sha256": "b87cd428cb82dc648f054b79737a5883b7381ba2c9be08ce98a77addca484aed",
+      "size": 6030
+    },
+    {
+      "path": "functions/modules/command-check/manual-headings.ts",
+      "sha256": "845086b82467f38aa50a513adb4fcb5f40ca5ac65dd6d48358b3042c031f11a1",
+      "size": 15189
     },
     {
       "path": "functions/modules/command-check/unread-line.ts",
@@ -83,23 +88,23 @@
     },
     {
       "path": "tables/command-qa.input.schema.json",
-      "sha256": "52d0199941861329c8b83994f509b57734be613f2e5529232c32a6dc840b1e5b",
-      "size": 1177
+      "sha256": "7ed9e897195fd193aa04cd8f63bb842eebd22ef18f10568448a66a503b36dddc",
+      "size": 1287
     },
     {
       "path": "tables/command-qa.output.schema.json",
-      "sha256": "cdb81f2ce244f5b2f754ac54275ab23bd4706443bbcc344a27265c985f31e9aa",
-      "size": 4500
+      "sha256": "de9bd48aa2dc0377c0d009e4374018c8017a6ddce3dc608325118d2f35bc5001",
+      "size": 4516
     },
     {
       "path": "tools/cmd-lookup.cli.json",
-      "sha256": "c8d232fdc60cdde7141bc8b6807df47f9c9c64a657136cd3b0298445601ab6d9",
-      "size": 2375
+      "sha256": "e5e2a49d146bbaefa1c92245995c9f4f6b4a44df0fa2a171601d5303abd57c34",
+      "size": 3127
     },
     {
       "path": "tools/cmd-lookup.ts",
-      "sha256": "654e6761451e3bc85eac4ba8f9adefc62e6963e564edbed90f5ced7c3c133fa0",
-      "size": 7584
+      "sha256": "b0536eec1afcb5702e914df32e726ba8c4a596a1a0527275e80bfffde4ce1a40",
+      "size": 7863
     }
   ]
 }

@@ -74,13 +74,13 @@
     },
     {
       "path": "agents/compile-recomposer.md",
-      "sha256": "1f9706b699b790b7c7309bc94dd5c1a2bca7f68f8dca1a9757814652873ca815",
-      "size": 11748
+      "sha256": "af77243bada599b8a1a977bc1b5b6148e9941a7af09965b9c6c4c53cfc5de047",
+      "size": 11856
     },
     {
       "path": "agents/compile-writer.md",
-      "sha256": "128ed4ac15b24ef38a28ca3c2ee8fea85f5ee312ec1fab9c48dc4a5897958930",
-      "size": 21996
+      "sha256": "16787cf1ad3eebc62549e6b2fe1207148b6224914d5999e72a099e8df92e6c7f",
+      "size": 22107
     },
     {
       "path": "checks.json",
@@ -174,8 +174,8 @@
     },
     {
       "path": "functions/authoring-brief.ts",
-      "sha256": "122d811099d9fb5d5d4f51ec6384b218832f50b01e851c766db96bc98f75b950",
-      "size": 108995
+      "sha256": "1173a94c43d0bb9ccc2d9a76ac0568b17e79aecca0ec2f036226a770b57a143e",
+      "size": 109108
     },
     {
       "path": "functions/batch-runs.ts",
@@ -449,8 +449,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/catalog-selection.ts",
-      "sha256": "718da113a7e8ff3557c1f78bb6243bda2c7f8d824894f4e5e8cbfae59378be76",
-      "size": 7890
+      "sha256": "5b0e13f0972186cd460aee688ca9203356cd6e40e6dff3712317ac0a4c028896",
+      "size": 7788
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/command-policy.ts",
@@ -464,8 +464,13 @@
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/knowledge-text.ts",
-      "sha256": "b06999ffcda909b079719c2eb39ccbe9bb2b19585e53611725c959cc067a517c",
-      "size": 8374
+      "sha256": "b87cd428cb82dc648f054b79737a5883b7381ba2c9be08ce98a77addca484aed",
+      "size": 6030
+    },
+    {
+      "path": "functions/generated/skills/command-tools/command-check/manual-headings.ts",
+      "sha256": "845086b82467f38aa50a513adb4fcb5f40ca5ac65dd6d48358b3042c031f11a1",
+      "size": 15189
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/unread-line.ts",
@@ -869,8 +874,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "d446c97a1345dceed8e85375bd65ffc2e4e8344da731856c9a73e2f5c63da41d",
-      "size": 55922
+      "sha256": "78d60f0936103a77aac53009d3e6c4a8d69637641ce89b04932acfdac451e313",
+      "size": 56211
     },
     {
       "path": "functions/subject.ts",
@@ -1314,8 +1319,8 @@
     },
     {
       "path": "tools/authoring-brief.ts",
-      "sha256": "aca278625cb2a247a3f32c1a37c82f7f08f61a8349aa72ede9694fd1f5dc2537",
-      "size": 31716
+      "sha256": "52e18b2150041934baa64ddacf4b609e81940b0af33390d368f3cb1edcf0cdc5",
+      "size": 32005
     },
     {
       "path": "tools/case-writers/extension.json",

@@ -27,18 +27,19 @@ import { scriptGuideLines, type ScriptGuide } from './script-method.ts';
 import { isRecord, wrapProseLine, CallFailure } from './text.ts';
 import { SCOPE_RULINGS_ORIGIN } from './scope.ts';
 
-export interface BriefNode { path: string; children: Array<{ name: string; path: string }>; entries: Array<{ kind?: string; statement: string; reference: string; applicability?: string; fragments?: string[]; under?: string; parameter?: { commands: string[]; name: string }; data?: Record<string, unknown> }> }
+export interface BriefNode { path: string; children: Array<{ name: string; path: string }>; entries: Array<{ kind?: string; statement: string; reference: string; applicability?: string; fragments?: string[]; under?: string; unsettled?: string; parameter?: { commands: string[]; name: string }; data?: Record<string, unknown> }> }
 export interface BriefPolicy { inverse_rules: Array<{ source_prefix: string; inverse_prefix: string; leading_parameters?: number }>; inverse_alternatives: string[][]; read_only: string[]; configuration_access?: string[]; global_only_prefixes?: string[]; global_only_sections?: string[][] }
 export interface BriefParameter { name: string; statement: string; reference: string }
 export interface BriefKnowledge { root: string; nodes: Map<string, BriefNode>; lines: Map<string, { file: string; line: number; count: number }>; parameters?: Map<string, BriefParameter[]>; valueDomains?: readonly unknown[] }
 
+/** The rows of the manual on the parameters of each command, a text once: a manual repeats a row beneath every heading of a command. */
 export function parameterRows(nodes: Iterable<BriefNode>): Map<string, BriefParameter[]> {
   const out = new Map<string, BriefParameter[]>();
   for (const node of nodes) for (const entry of node.entries) {
     if (!entry.parameter) continue;
     for (const command of entry.parameter.commands) {
       const rows = out.get(command) ?? [];
-      if (!rows.some((row) => row.reference === entry.reference)) rows.push({ name: entry.parameter.name, statement: entry.statement, reference: entry.reference });
+      if (!rows.some((row) => row.statement === entry.statement)) rows.push({ name: entry.parameter.name, statement: entry.statement, reference: entry.reference });
       out.set(command, rows);
     }
   }
@@ -772,7 +773,7 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
   for (const path of others) {
     const node = knowledge.nodes.get(path)!, text = nodeBlock(node);
     if (quoted < QUOTED_BLOCKS && Buffer.byteLength(text.join('\n')) <= QUOTED_BYTES) { quoted++; out.push('', 'Pre-selected excerpt (locked knowledge-tree reference):', ...dedup(node.path, text)); }
-    else out.push('', `# ${node.path}`, '(exceeds inline brief byte cap; query with cmd-lookup.ts instead of reading or searching raw knowledge/*.txt)');
+    else out.push('', `# ${node.path}`, `(not printed here; cmd-lookup.ts --node '${node.path}' prints it)`);
   }
   if (missing.length) out.push('', '## Cited paths absent from locked root', ...missing.map((path) => `- ${decodeURI(path)}`));
   const shell = planShell(item, observedCalls(execution));

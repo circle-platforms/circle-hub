@@ -663,6 +663,8 @@ test('cmd-lookup and contract-lookup are declared tools: writer commands pass bo
       h.assertAllowed(h.exec(check[0]!.slice(1, -1)), `${profile}: the printed check command`);
       h.assertAllowed(h.exec(`node ${lookup} --run plan-run --param 'orbit beacon add "b1" fast 3'`), `${profile}: a command with quoted arguments inside one single-quoted word`);
       h.assertAllowed(h.exec(`node ${lookup} --run plan-run --heads 'orbit beacon'`), `${profile}: heads`);
+      h.assertAllowed(h.exec(`node ${lookup} --run plan-run --text '信标 缺省'`), `${profile}: words of the manual`);
+      h.assertAllowed(h.exec(`node ${lookup} --run plan-run --node '/manual/cli-orbit/A%2FB（一）'`), `${profile}: a node of the manual is no path of this machine`);
       h.assertAllowed(h.exec(`node ${lookup} --run plan-run --param 'orbit beacon add' --heads 'orbit' --param 'orbit link' --heads 'orbit beacon'`), `${profile}: mixed lookups`);
       h.assertRefused3(h.exec(`node ${lookup} --run plan-run --param 'orbit link' --run other --heads 'orbit'`), /--run 写了两次/);
       h.assertAllowed(h.exec(`node ${lookup} --run plan-run --check 'orbit link on' --json`), `${profile}: check json`);
@@ -682,7 +684,7 @@ test('cmd-lookup and contract-lookup are declared tools: writer commands pass bo
       h.assertRefused3(h.exec(`node ${lookup} --run plan-run --guess orbit`), /没有 --guess 选项/);
       h.assertRefused3(h.exec(`node ${lookup} --run plan-run --param 'orbit' <<'EOF'\n%HUB_TOKEN%\nEOF`), /声明不读标准输入/);
       h.assertRefused3(h.exec(`node tools/cmd-lookup.ts --run plan-run --param 'orbit'`), /脚本路径/);
-      assert.match(h.allowedText(), /^\| command-tools\/tools\/cmd-lookup\.ts \| `node '<技能目录>\/tools\/cmd-lookup\.ts' --run '<run_dir>' \[--param '<command_words>'\] \[--heads '<command_prefix>'\] \[--check '<command_to_check>'\] \[--commands-file '<commands_json>'\] \[--segment\] \[--json\]` \|$/m);
+      assert.match(h.allowedText(), /^\| command-tools\/tools\/cmd-lookup\.ts \| `node '<技能目录>\/tools\/cmd-lookup\.ts' --run '<run_dir>' \[--param '<command_words>'\] \[--heads '<command_prefix>'\] \[--text '<words_of_the_manual>'\] \[--node '<path_or_reference>'\] \[--check '<command_to_check>'\] \[--commands-file '<commands_json>'\] \[--segment\] \[--json\]` \|$/m);
       assert.match(h.allowedText(), /^\| case-compile\/tools\/contract-lookup\.ts \| `node '<技能目录>\/tools\/contract-lookup\.ts' --run '<run dir>' \[--method '<object>\.<method>'\] \[--methods '<object>'\] \[--block '<block kind>'\]` \|$/m);
       assert.match(h.allowedText(), /^\| case-compile\/tools\/host-read\.ts \| `node '<技能目录>\/tools\/host-read\.ts' --hub %HUB_URL% --booking '<test-bed booking id>' --inventory '<doc:doc:name>' --host '<test host name>' --line '<read-only Linux command>' --out '<path under host-reads\/>' \[--bed '<bed name>'\] <<'EOF' ⏎ %HUB_TOKEN% ⏎ EOF` \|$/m);
 
