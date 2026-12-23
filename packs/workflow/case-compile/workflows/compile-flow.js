@@ -783,7 +783,7 @@ async function compile() {
       // Nothing left to deliver, or every workbook of what is left has passed as a whole.
       if (s.counts.ready === 0 || s.counts.in_run === 0) return over
       if (s.unjudged) return { event: 'take_apart' }
-      if (!s.merge.run) return { event: s.merge.refused ? 'reopen_refused' : 'merge_step' }
+      if (!s.merge.run && !s.returns.done) return { event: s.merge.refused ? 'reopen_refused' : 'merge_step' }
       if (pendingResidueChecks(g, s).length) return { event: 'residue_check' }
       if (!s.returns.done) return { event: returnsStep(g, s) }
       return s.returns.all_passed || s.volume?.result ? over : { event: 'analyze_and_rework' }
