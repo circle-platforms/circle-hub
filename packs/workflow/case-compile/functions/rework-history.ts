@@ -1,19 +1,16 @@
-import { beginningMissing, scriptLogins, withoutPacked } from './failure-packet.ts';
+import { beginningMissing, lineSaid, scriptLogins, sessionCut, stepSeconds, withoutPacked } from './failure-packet.ts';
 import { recordSha256 } from './recomposition.ts';
 import { recompositionRecordOf } from './late.ts';
 import { failureLine, LEADING_PROMPT, LOG_STAMP, MAX_ROUNDS, type RowAudit } from './delivery.ts';
 import { isAcceptance, type Acceptance } from './generated/vocabulary.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { expandText, expandValue } from './length-literals.ts';
+import { ANSI_ESCAPE, collapseAnsiCrLine, decodeHorizontalScrollRedraw, lastCrSegment, promptAlone } from './terminal-line.ts';
 import { PLAN_IR_SCHEMA_VERSION } from './plan-ir.ts';
 import { hostFileTexts, HOST_WIDTH_LINE } from './generated/skills/command-tools/plan-lowering/host-file.ts';
 import { planScripts, scriptCall, scriptLine, scriptTexts, type PlanScript } from './generated/skills/command-tools/plan-lowering/host-script.ts';
 import { CallFailure, isRecord, wrapProseLine } from './text.ts';
 
-export const SESSION_RETAINED_CHARS = 12_000;
-export const SESSION_RETENTION_NEAR_CHARS = 11_000;
-/** A session without its beginning: it says so, or it is as long as the gateway alone keeps one (returns made before the component said it). */
-const sessionCut = (text: string): boolean => beginningMissing(text) || (text.length >= SESSION_RETENTION_NEAR_CHARS && text.length <= SESSION_RETAINED_CHARS);
 export const INLINE_TAIL_CHARS = 6_000;
 export const MAX_PRIOR_HISTORY_CHARS = 48_000;
 export const MAX_TASK_BRIEF_CHARS = 80_000;
@@ -25,7 +22,7 @@ export const AMBIGUOUS_STEP_MSG = 'step output could not be uniquely located';
 /** The most that is kept of the reply to one step, and of the echo of its command: a command of thousands of characters would take the place of what it was answered. */
 const EXCERPT_CHARS = 2_400, ECHO_CHARS = 400;
 export const MISSING_EVIDENCE_CAVEAT = "Don't treat steps without located evidence as passing or irrelevant.";
-export const UNCONFIRMED_HYPOTHESIS_NOTE = 'All failure-attribution conclusions below are unconfirmed hypotheses (confidence: "hypothesis"); verify independently against the raw device outputs above before adopting or discarding them.';
+export const UNCONFIRMED_HYPOTHESIS_NOTE = 'A model wrote this from the device outputs above, and nobody has confirmed it. Where its next step asks for something that your own rules do not allow, your rules hold.';
 
 /** A command that only carries a file to a test host: a part of it or, without `part`, the end, which unpacks the file, compiles it and prints FILE_OK. */
 export interface FileSent { path: string; part?: true }
@@ -33,7 +30,8 @@ export interface FileSent { path: string; part?: true }
 export interface PlanText { name: string; purpose?: string; text: string; at: number | null }
 /** The first line of a summary is the call, and the texts that stand with it follow. `host` is the test host a script step is given. */
 export interface PlanStepSummary { index: number; object: string; method: string; host?: string; args: string[]; keywords?: Record<string, unknown>; description?: string; cleanup?: boolean; commandText: string; sends?: FileSent; summary: string }
-export interface PlanBlockSummary { id: string; kind: string; object?: string; method?: string; host?: string; target?: string; commandText?: string; sends?: FileSent; summary: string; isCleanup?: boolean }
+/** logged: the description of the block, by which the runner's log names its step. The summary has only the name of the block. */
+export interface PlanBlockSummary { id: string; kind: string; object?: string; method?: string; host?: string; target?: string; logged?: string; commandText?: string; sends?: FileSent; summary: string; isCleanup?: boolean }
 export interface PlanExpectSummary { index: number; text: string; after?: number; output?: string; op?: string; basis?: string; quoteText?: string; summary: string }
 export interface PriorPlanSnapshot { item: string; planRun?: string; handling: string; text: string; isBlocks: boolean; replacementsCount: number; steps: PlanStepSummary[]; blocks: PlanBlockSummary[]; expects: PlanExpectSummary[]; texts?: PlanText[] }
 export interface PlanDiffSummary { fromRound: number; toRound: number; handlingChanged?: { from: string; to: string }; replacementsChanged?: { from: number; to: number }; added: string[]; removed: string[]; modified: string[]; unchanged: boolean; lines: string[] }
@@ -72,9 +70,9 @@ export interface PriorAttributionItem {
   layer?: string; disposition?: string; fixDirection?: string; evidenceQuotes: string[];
   defectCandidate?: { repro: string; expected: string; actual: string }; authorConflict?: { author: string; manual: string; reference: string };
 }
-/** label and call name the step to a reader: its place in the plan, and the method it goes through with the host of a script. silent: nothing stands between the command and the next prompt. */
+/** label and call name the step to a reader: its place in the plan, and the method it goes through with the host of a script. began: its second in the log. silent: nothing stands between the command and the next prompt. */
 export interface StepDeviceExcerpt {
-  stepIndex?: number; label?: string; call?: string; stepSummary: string; commandText: string; source: 'syntax_rejected' | 'execution_refused' | 'pass_review' | 'log_step' | 'plan_step';
+  stepIndex?: number; label?: string; began?: number; call?: string; stepSummary: string; commandText: string; source: 'syntax_rejected' | 'execution_refused' | 'pass_review' | 'log_step' | 'plan_step';
   found: boolean; ambiguous?: boolean; sessionName?: string; sessionChars?: number; missingNotice?: string; excerpt?: string; silent?: true;
 }
 export interface DeviceReturnEvidence {
@@ -97,57 +95,7 @@ export interface StreakAnalysis {
 }
 
 const WAIT_ONLY_METHOD = /^(?:sleep|wait|pause|delay)$/i;
-const ANSI_ESCAPE = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
 const CTRL_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
-
-function lastCrSegment(rawNoAnsi: string): string {
-  const parts = rawNoAnsi.split('\r');
-  if (parts[parts.length - 1]) return parts[parts.length - 1]!;
-  for (let idx = parts.length - 1; idx >= 0; idx--) if (parts[idx]) return parts[idx]!;
-  return '';
-}
-
-const collapseAnsiCrLine = (rawLine: string): string => lastCrSegment(rawLine.replace(ANSI_ESCAPE, ''));
-
-export function decodeHorizontalScrollRedraw(rawLine: string): string | null {
-  const lastCr = collapseAnsiCrLine(rawLine);
-  if (!lastCr.includes('\x08')) return null;
-  const prompted = LEADING_PROMPT.exec(lastCr), tsPrefixed = !prompted ? /^(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+Z?)?\s+)/.exec(lastCr) : null;
-  const prompt = prompted ? prompted[1] : tsPrefixed ? tsPrefixed[1] : '', rest = lastCr.slice(prompt.length);
-  const tokens: Array<{ bs: number } | { text: string }> = [];
-  for (let i = 0; i < rest.length;) {
-    let j = i;
-    if (rest[i] === '\x08') { while (j < rest.length && rest[j] === '\x08') j++; tokens.push({ bs: j - i }); }
-    else { while (j < rest.length && rest[j] !== '\x08') j++; tokens.push({ text: rest.slice(i, j) }); }
-    i = j;
-  }
-  if (tokens.length < 3 || !('text' in tokens[0]) || !('bs' in tokens[1]) || tokens[0].text.length < 20) return null;
-  const width = tokens[0].text.length;
-  let out = tokens[0].text, scrolled = false, k = 1;
-  const isEnterResetFrame = (txt: string) => txt.length >= Math.min(20, width - 2) && txt.length <= width && txt.endsWith('$') && out.startsWith(txt.slice(0, -1));
-  while (k < tokens.length) {
-    const t = tokens[k], nxt = tokens[k + 1];
-    if (!('bs' in t)) return null;
-    if (!nxt) { k++; break; }
-    if (!('text' in nxt)) return null;
-    if (scrolled && isEnterResetFrame(nxt.text)) { k += k + 2 === tokens.length - 1 && 'bs' in tokens[k + 2] ? 3 : 2; break; }
-    if (t.bs === width && nxt.text.startsWith('$') && nxt.text.length === width) {
-      scrolled = true;
-      const after = tokens[k + 2], nextChunk = tokens[k + 3];
-      if (after && 'bs' in after && after.bs < width && nextChunk && 'text' in nextChunk && !isEnterResetFrame(nextChunk.text)) {
-        const vis = nxt.text.slice(1, width - after.bs);
-        if (!vis) return null;
-        out += vis.slice(-1) + nextChunk.text; k += 4; continue;
-      }
-      const nextIsScroll = Boolean(after && 'bs' in after && after.bs === width && nextChunk && 'text' in nextChunk && nextChunk.text.startsWith('$') && !isEnterResetFrame(nextChunk.text));
-      const visTrimmed = nextIsScroll ? nxt.text.slice(1) : nxt.text.slice(1).replace(/ +$/, '');
-      if (!visTrimmed) return null;
-      out += visTrimmed.slice(-1); k += 2; continue;
-    }
-    return null;
-  }
-  return scrolled && k === tokens.length ? prompt + out : null;
-}
 
 function sanitizeTerminalExcerptLine(rawLine: string): string {
   const decoded = decodeHorizontalScrollRedraw(rawLine);
@@ -354,8 +302,12 @@ function planCalls(plan: PriorPlanSnapshot): Array<{ at: number; number: string;
   }
   return out;
 }
-/** textChars: how much of each text is given. given: texts the reader has, with the words for where. */
-export function planShown(plan: PriorPlanSnapshot, textChars = Number.POSITIVE_INFINITY, given: ReadonlyMap<string, string> = new Map()): PlanShown {
+/** What "at N s" says before a call. */
+export const BEGAN = '"at N s" is when a call began by the log, counted from the first call that is in it';
+/** The descriptions of the calls of a plan in their order, by which the runner's log names their steps. */
+export const descriptionsOf = (plan: PriorPlanSnapshot): Array<string | undefined> => (plan.isBlocks ? plan.blocks.map((block) => block.logged) : plan.steps.map((step) => step.description));
+/** textChars: how much of each text is given. given: texts the reader has, with the words for where. began: the second at which a call began, by its place in the plan. */
+export function planShown(plan: PriorPlanSnapshot, textChars = Number.POSITIVE_INFINITY, given: ReadonlyMap<string, string> = new Map(), began: ReadonlyMap<number, number> = new Map()): PlanShown {
   const seen = new Map(given), whole: string[] = [], leftOut: string[] = [];
   const under = (at: number | null): string[] => (plan.texts ?? []).filter((text) => text.at === at).flatMap((text) => {
     const label = text.purpose === undefined ? [] : [`${UNDER}${text.name}, ${text.purpose}. Its text:`], elsewhere = seen.get(text.text), clipped = clipLines(text.text, textChars), bar = (line: string): string => TEXT_LINE + line;
@@ -365,7 +317,7 @@ export function planShown(plan: PriorPlanSnapshot, textChars = Number.POSITIVE_I
     leftOut.push(`${text.name}: ${clipped.left || 'the middle of its long lines left out'}`);
     return [...label, ...clipped.head.map(bar), ...(clipped.left ? [`${UNDER}... (${clipped.left}) ...`] : []), ...clipped.tail.map(bar)];
   });
-  const calls = planCalls(plan).flatMap(({ at, number, call, description }) => [`${number} ${call}${description}`, ...under(at)]), unnamed = under(null);
+  const calls = planCalls(plan).flatMap(({ at, number, call, description }) => [`${number}${began.has(at) ? ` at ${began.get(at)} s` : ''} ${call}${description}`, ...under(at)]), unnamed = under(null);
   return { calls: [...calls, ...(unnamed.length ? ['Scripts that no call names:', ...unnamed] : [])], expects: plan.expects.map((expect) => expect.summary), whole, leftOut };
 }
 
@@ -456,6 +408,7 @@ export function parsePriorPlanSnapshot(
       ...(method ? { method } : {}),
       ...(host ? { host } : {}),
       ...(target ? { target } : {}),
+      ...(typeof block.description === 'string' ? { logged: block.description } : {}),
       ...(commandText ? { commandText } : {}),
       ...(sends ? { sends } : {}),
       ...(isCleanup ? { isCleanup } : {}),
@@ -992,7 +945,7 @@ export function extractCaseDeviceEvidence(params: {
     }
   }
 
-  interface LocateTarget { slotIdx: number; stepIndex?: number; label?: string; objectName: string; methodName: string; host?: string; file?: string; stepSummary: string; commandText: string; source: StepDeviceExcerpt['source']; preferredSession?: string; important: boolean }
+  interface LocateTarget { slotIdx: number; stepIndex?: number; label?: string; began?: number; objectName: string; methodName: string; host?: string; file?: string; stepSummary: string; commandText: string; source: StepDeviceExcerpt['source']; preferredSession?: string; important: boolean }
   const locateTargets: LocateTarget[] = [], usedRefusalIndices = new Set<string>();
   const matchRefusalSource = (cmdText: string): { source: 'syntax_rejected' | 'execution_refused'; session?: string } | null => {
     const n = normWs(cmdText), u = unquoteSimpleTokens(n);
@@ -1009,7 +962,7 @@ export function extractCaseDeviceEvidence(params: {
     return tryList(syntaxRejected, 'sr', 'syntax_rejected', () => true) ?? tryList(executionRefused, 'er', 'execution_refused', (er) => er.echo_cut === true);
   };
 
-  const plan = params.priorPlan;
+  const plan = params.priorPlan, seconds = plan ? stepSeconds(logText, descriptionsOf(plan)) : new Map<number, number>();
   for (const [at, row] of (plan ? (plan.isBlocks ? plan.blocks : plan.steps) : []).entries()) {
     // Nothing is looked for where the plan leaves no reply to read: a wait, the line that widens the terminal, a part of a file.
     if (!row.commandText || row.commandText === HOST_WIDTH_LINE || row.sends?.part) continue;
@@ -1017,6 +970,7 @@ export function extractCaseDeviceEvidence(params: {
     locateTargets.push({
       slotIdx: locateTargets.length,
       ...('index' in row ? { stepIndex: row.index, label: `Step ${row.index}` } : { label: `Block ${at + 1} ${row.id}` }),
+      ...(seconds.has(at) ? { began: seconds.get(at)! } : {}),
       objectName: row.object ?? '',
       methodName: row.method ?? '',
       ...(row.host ? { host: row.host } : {}),
@@ -1060,7 +1014,7 @@ export function extractCaseDeviceEvidence(params: {
   const resolvedExcerpts: Array<StepDeviceExcerpt | null> = new Array(locateTargets.length).fill(null);
   const settle = (t: LocateTarget, result: Pick<StepDeviceExcerpt, 'found'> & Partial<StepDeviceExcerpt>): void => {
     const call = callName({ object: t.objectName, method: t.methodName, host: t.host });
-    resolvedExcerpts[t.slotIdx] = { ...(t.stepIndex !== undefined ? { stepIndex: t.stepIndex } : {}), ...(t.label ? { label: t.label } : {}), ...(call ? { call } : {}), stepSummary: t.stepSummary, commandText: t.commandText, source: t.source, ...result };
+    resolvedExcerpts[t.slotIdx] = { ...(t.stepIndex !== undefined ? { stepIndex: t.stepIndex } : {}), ...(t.label ? { label: t.label } : {}), ...(t.began === undefined ? {} : { began: t.began }), ...(call ? { call } : {}), stepSummary: t.stepSummary, commandText: t.commandText, source: t.source, ...result };
   };
 
   if (!hasSavedSessions) {
@@ -1695,14 +1649,31 @@ export function analyzeRoundHistory(params: { currentRound: number; attemptLimit
 
 const clipTextTail = (text: string, maxChars: number): string => (text.length <= maxChars ? text : `... (${text.length - maxChars} leading chars omitted)\n${text.slice(text.length - maxChars)}`);
 
-function renderAttributionLines(attr: PriorAttributionItem, heading: string): string[] {
+/**
+ * A piece of device output without the passages of three lines and more that stand above it in the same order: each is told by the number of its lines and the first of them.
+ * added: whether it has anything else than those, bare prompts and the heading of a tail.
+ */
+function addedTo(above: readonly string[], text: string): { text: string; added: boolean } {
+  const places = new Map<string, number[]>(), there = above.map(lineSaid), lines = text.split('\n'), here = lines.map(lineSaid), out: string[] = [];
+  let added = false;
+  there.forEach((line, at) => places.set(line, [...(places.get(line) ?? []), at]));
+  for (let at = 0; at < lines.length;) {
+    const alike = Math.max(0, ...(places.get(here[at]!) ?? []).map((from) => { let n = 0; while (at + n < here.length && here[at + n] === there[from + n]) n++; return n; }));
+    if (alike > 2) { out.push(`(${alike} lines that stand above, from "${clipMiddle(here.slice(at, at + alike).find((line) => line.trim()) ?? '', 80)}")`); at += alike; continue; }
+    if (here[at]!.trim() && !promptAlone(here[at]!) && !(at === 0 && lines[at]!.endsWith('] '))) added = true;
+    out.push(lines[at++]!);
+  }
+  return { text: out.join('\n'), added };
+}
+
+function renderAttributionLines(attr: PriorAttributionItem, heading: string, above: readonly string[]): string[] {
   const lines: string[] = ['', heading, `- Note: ${UNCONFIRMED_HYPOTHESIS_NOTE}`, `- Source file: ${attr.sourceFile}`];
   if (attr.layer || attr.disposition) lines.push(`- Layer / disposition: ${[attr.layer, attr.disposition].filter(Boolean).join(' / ')}`);
   if (attr.judged) lines.push(...wrapProseLine('- Attribution conclusion (unconfirmed): ', attr.judged));
   if (attr.cause) lines.push(...wrapProseLine('- Cause it names (unconfirmed): ', attr.cause));
   if (attr.label) lines.push(`- Where it puts the cause: ${attr.label}`);
   if (attr.remedy) lines.push(...wrapProseLine('- Suggested next step: ', attr.remedy));
-  for (const q of attr.evidenceQuotes) lines.push(`- Evidence quote: ${q}`);
+  for (const q of attr.evidenceQuotes) lines.push(`- Evidence quote: ${addedTo(above, q).text}`);
   if (attr.defectCandidate) lines.push(`- Prior defect_candidate (unverified): expected=${attr.defectCandidate.expected}; actual=${attr.defectCandidate.actual}`);
   if (attr.authorConflict) lines.push(`- Prior author_conflict (unverified): author=${attr.authorConflict.author}; manual=${attr.authorConflict.manual}`);
   return lines;
@@ -1732,20 +1703,20 @@ export function renderPriorRoundsMarkdown(params: {
   const assemble = (state: RenderState): { text: string; whole: string[] } => {
     const omissions: string[] = [], headerLines: string[] = [
       '## Prior rounds and recurring error history (this test case only, generated)',
-      `- Current round: ${params.currentRound} (test-execution round limit ${params.streak.attemptLimit}, remaining rounds ${params.streak.remainingAttempts}${params.streak.finalAttempt ? '; final test-execution round' : ''})`,
+      `- Current round: ${params.currentRound}. ${params.streak.finalAttempt ? 'It is the last one' : `Up to ${params.streak.remainingAttempts} more can follow it`} (test-execution round limit ${params.streak.attemptLimit}).`,
     ];
     if (params.streak.consecutiveSameError >= 2) headerLines.push(`- Warning — recurring error: this test case hit the same error category ${params.streak.consecutiveSameError} rounds in a row (${params.streak.repeatedSignature ?? params.streak.repeatedCategory ?? 'unknown'}). Below are the plan changes and the errors of each round; judge independently.`);
     if (params.streak.varyFormRequired) headerLines.push('- Change approach: the same mechanical gate code recurred for two rounds or prior attribution is frozen—check manual command forms and prerequisites instead of minor tweaks.');
 
     const historyLines: string[] = [];
     if (ordered.length > 0) {
-      historyLines.push('', '### Round-by-round changes and failure summary (this test case, chronological)');
+      historyLines.push('', '### Round-by-round changes and failure summary (this test case, chronological)', ...(ordered.some((r) => r.deviceEvidence?.logFile) ? ['The sessions of the devices and the test hosts in a round stand beside its log.'] : []));
       const startIdx = Math.min(state.roundsFrom, ordered.length - 1), untold = ordered.map((r, idx) => ({ round: r.round, idx, chars: changes[idx].join('\n').length })).filter(({ idx, chars }) => idx >= startIdx && idx < state.changesFrom && chars > 0);
       if (startIdx > 0) omissions.push(`earlier round summaries: ${ordered.slice(0, startIdx).map((r) => `round ${r.round}`).join(', ')} (${startIdx} round(s))`);
       if (untold.length > 0) omissions.push(`plan changes of round(s) ${untold.map(({ round }) => round).join(', ')} (${untold.reduce((sum, { chars }) => sum + chars, 0)} chars); the plan file of a round is named in its line`);
       for (let idx = startIdx; idx < ordered.length; idx++) {
         const r = ordered[idx], errLabel = r.errorSignatures.length ? r.errorSignatures.join('; ') : 'no error signature recorded';
-        historyLines.push(`- Round ${r.round} (${r.planSource ? `plan ${r.planSource}` : 'no plan attached'}): errors ${errLabel}`);
+        historyLines.push(`- Round ${r.round} (${[r.planSource ? `plan ${r.planSource}` : 'no plan attached', ...(r.deviceEvidence?.logFile ? [`log ${r.deviceEvidence.logFile}`] : [])].join(', ')}): errors ${errLabel}`);
         if (idx >= state.changesFrom && changes[idx].length > 0) historyLines.push(...changes[idx]);
         else if (r.plan) historyLines.push(`  · plan summary: handling=${r.plan.handling}, ${r.plan.isBlocks ? r.plan.blocks.length + ' block(s)' : r.plan.steps.length + ' step(s)'}, ${r.plan.expects.length} expect(s)`);
         const acceptedNotices = r.acceptedNotices ?? [];
@@ -1796,7 +1767,7 @@ export function renderPriorRoundsMarkdown(params: {
     if (latest?.deviceEvidence) {
       const dev = latest.deviceEvidence;
       deviceLines.push('', `### Previous round (round ${latest.round}) test-execution returns and verbatim step outputs`,
-        `- index.json result: run=${dev.verificationRun}, job=${dev.job}, verdict=${dev.verdict}${dev.runnerVerdict ? `, runner_verdict=${dev.runnerVerdict}` : ''}${dev.logFile ? `, log=${dev.logFile}` : ''}`,
+        `- index.json result: verdict=${dev.verdict}${dev.runnerVerdict ? `, runner_verdict=${dev.runnerVerdict}` : ''}`,
         ...(dev.notExecuted ? [`- Not executed on device (does not count as a test-execution round): ${dev.notExecuted.reason}${dev.notExecuted.next_action ? `. Next: ${dev.notExecuted.next_action}` : ''}`] : []),
         `- Evidence boundary: ${MISSING_EVIDENCE_CAVEAT}`, ...(dev.passReview ? [`- pass_review downgrade basis: ${dev.passReview.where} -> ${dev.passReview.line}`] : []));
       if (Object.keys(dev.sessionLengths).length > 0) deviceLines.push(`- Saved session lengths: ${Object.entries(dev.sessionLengths).map(([n, c]) => `${n}: ${c} chars`).join(', ')}`);
@@ -1809,7 +1780,7 @@ export function renderPriorRoundsMarkdown(params: {
         let excerptOmittedChars = 0, excerptTrimmedCount = 0;
         if (state.excerptMaxChars === 'omit') omissions.push(`key step verbatim excerpts (${dev.stepExcerpts.length} step(s), omitted ${dev.stepExcerpts.reduce((sum, step) => sum + (step.excerpt?.length ?? 0), 0)} chars)`);
         else for (const step of dev.stepExcerpts) {
-          const hdr = [step.label ?? (step.stepIndex !== undefined ? `Step ${step.stepIndex}` : step.source), step.call].filter(Boolean).join(' '), named = `  · ${hdr} \`${clipMiddle(step.commandText, 240)}\``;
+          const hdr = [step.label ?? (step.stepIndex !== undefined ? `Step ${step.stepIndex}` : step.source), step.began === undefined ? '' : `at ${step.began} s`, step.call].filter(Boolean).join(' '), named = `  · ${hdr} \`${clipMiddle(step.commandText, 240)}\``;
           if (step.found) {
             if (step.silent) { stepLines.push(`${named} (from ${step.sessionName}): no output`); continue; }
             const excerpt = step.excerpt ?? '', shown = clipText(excerpt, state.excerptMaxChars);
@@ -1817,7 +1788,7 @@ export function renderPriorRoundsMarkdown(params: {
             stepLines.push(`${named} (from ${step.sessionName}):`, '```text', shown, '```');
           } else stepLines.push(`${named}: ${step.missingNotice ?? MISSING_STEP_NOT_FOUND_MSG}`);
         }
-        if (stepLines.length > 0) deviceLines.push('- Session excerpts per step, each from its command to the next prompt; a step whose output was not returned, not found or not told from another says so:', ...stepLines);
+        if (stepLines.length > 0) deviceLines.push(`- Session excerpts per step, each from its command to the next prompt${dev.stepExcerpts.some((step) => step.began !== undefined) ? `; ${BEGAN}` : ''}; a step whose output was not returned, not found or not told from another says so:`, ...stepLines);
         if (excerptTrimmedCount > 0) omissions.push(`key step verbatim excerpts (${excerptTrimmedCount} step(s), omitted ${excerptOmittedChars} chars)`);
       }
       const pushClipped = (label: string, text: string, mode: 'full' | 'trim' | 'omit', limit: number, headingLine: string) => {
@@ -1828,7 +1799,8 @@ export function renderPriorRoundsMarkdown(params: {
         deviceLines.push(headingLine, '```text', c, '```');
       };
       pushClipped('previous round log.txt excerpt', dev.logExcerpt, state.logMode, 1500, '- log.txt excerpt:');
-      pushClipped('device session tail excerpt', dev.inlineTail, state.inlineTailMode, 1200, '- Device session tail excerpt (context only):');
+      const tail = addedTo(deviceLines.flatMap((line) => line.split('\n')), dev.inlineTail);
+      pushClipped('device session tail excerpt', tail.added ? tail.text : '', state.inlineTailMode, 1200, '- Device session tail excerpt (context only):');
       if (dev.withheldNotes.length > 0) deviceLines.push('- Withheld or unsaved return items:', ...dev.withheldNotes.map((w) => `  · ${w}`));
     } else if (latest && latest.gateRefusals.length === 0) {
       deviceLines.push('', `### Previous round (round ${latest.round}) device returns`, '- No prior returns directory provided; device terminal output unavailable.', `- Evidence boundary: ${MISSING_EVIDENCE_CAVEAT}`);
@@ -1845,13 +1817,13 @@ export function renderPriorRoundsMarkdown(params: {
     if (latest) pushNotices(latest.gateRefusals, 'Hub did not accept', 'fix', 'previous round Hub refusals');
     if (latest) pushNotices(latest.acceptedNotices ?? [], 'Hub accepted with pending items', 'pending', 'previous round accepted notices');
 
-    const attrLines: string[] = [];
+    const attrLines: string[] = [], above = deviceLines.flatMap((line) => line.split('\n'));
     if (latest?.attribution) {
       const a = latest.attribution, h = a.roundRecorded !== false && a.round !== null ? `### Previous round (round ${a.round}) failure attribution (confidence: "${a.confidence}", unconfirmed hypothesis)` : `### Latest failure attribution (round unrecorded) (confidence: "${a.confidence}", unconfirmed hypothesis)`;
-      attrLines.push(...renderAttributionLines(a, h));
+      attrLines.push(...renderAttributionLines(a, h, above));
     }
     if (params.unrecordedAttribution && !(latest?.attribution && latest.attribution.sourceFile === params.unrecordedAttribution.sourceFile && latest.attribution.judged === params.unrecordedAttribution.judged)) {
-      attrLines.push(...renderAttributionLines(params.unrecordedAttribution, `### Latest failure attribution (round unrecorded) (confidence: "${params.unrecordedAttribution.confidence}", unconfirmed hypothesis)`));
+      attrLines.push(...renderAttributionLines(params.unrecordedAttribution, `### Latest failure attribution (round unrecorded) (confidence: "${params.unrecordedAttribution.confidence}", unconfirmed hypothesis)`, above));
     }
     const allLines = [...headerLines, ...historyLines, ...planLines, ...deviceLines, ...gateLines, ...attrLines];
     if (omissions.length > 0) allLines.push('', `### History context budget and omissions disclosure (cap ${budget} chars)`, '- Budget reached; trimmed in a fixed order, the plan changes of older rounds first and the outputs of the last round last (key errors, mechanical gate refusals, and unconfirmed attribution preserved):', ...omissions.map((o) => `- Omitted/trimmed: ${o}`));
