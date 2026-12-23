@@ -647,19 +647,19 @@ test('the note of a rewrite after an audit, in this round or the next, has the w
 test('a plan that passed on the device is sent back only when a second auditor finds its scenario changed too, and a verdict that cannot be used is asked for once more', async () => {
   const refusal = { ready: false, merged: [], skipped: [], attention: [{ file: '00.json', state: '未确认', message: '合成：审计判步骤 a2 改了场景' }], rows: [{ file: '00.json', n: 'a2', verdict: 'changed', step_indices: [1], rationale: '合成理由' }] };
   const broken = { ready: false, merged: [], skipped: [], attention: [{ file: '00.json', state: '未知', message: '合成：少一行判断' }] }, kept = { ready: true, merged: [], attention: [], skipped: [] };
-  for (const [passed, answers, ends] of [[true, [refusal, kept], 'ready'], [true, [refusal, refusal], 'writing'], [false, [refusal], 'writing'], [false, [broken, kept], 'ready'], [false, [broken, broken], 'stopped']] as const) {
+  for (const [passed, answers, ends] of [[true, [refusal, kept], 'ready'], [true, [refusal, refusal], 'writing'], [false, [refusal], 'writing'], [false, [broken, kept], 'ready'], [false, [broken, broken], 'stopped'], [true, [null, kept], 'ready'], [false, [null, null], 'stopped']] as const) {
     await world(1);
     let n = 0;
-    const t = tools((tool) => (tool === 'fidelity-apply.ts' ? ok(JSON.stringify(answers[n++])) : undefined)), state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model'), c = state.cases[0]!, audit = join('cases', '00', 'audit');
+    const read = answers.filter((answer) => answer !== null), t = tools((tool) => (tool === 'fidelity-apply.ts' ? ok(JSON.stringify(read[n++])) : undefined)), state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model'), c = state.cases[0]!, audit = join('cases', '00', 'audit');
     Object.assign(c, { stage: 'auditing', audits: 1, attempts: { recompose: 1, write: 1 }, record_accepted: true, ...(passed ? { device_passed: true } : {}) });
     await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
     await mkdir(audit, { recursive: true }); await writeFile(join(audit, '00.aaaa1111.brief.json'), '{}');
-    for (const [k] of answers.entries()) {
-      await writeFile(join(audit, '00.aaaa1111.verdict.json'), '{}');
+    for (const [k, answer] of answers.entries()) {
+      if (answer !== null) await writeFile(join(audit, '00.aaaa1111.verdict.json'), '{}');
       const step = await next(state, '审计 00', gates(t.run));
-      if (k + 1 < answers.length) assert.deepEqual([step.actions.map((action) => action.label), readdirSync(audit).sort()], [['审计 00'], ['00.aaaa1111.brief.json', '00.aaaa1111.first-audit.json']], 'a second auditor, who does not see the first verdict');
+      if (k + 1 < answers.length) assert.deepEqual([step.actions.map((action) => action.label), readdirSync(audit).sort()], [['审计 00'], ['00.aaaa1111.brief.json', ...(answer === null ? [] : ['00.aaaa1111.first-audit.json'])]], 'a second auditor, who does not see the first verdict');
     }
-    assert.deepEqual([c.stage, n], [ends, answers.length], JSON.stringify([passed, c.stopped, c.review]));
+    assert.deepEqual([c.stage, n], [ends, read.length], JSON.stringify([passed, c.stopped, c.review]));
   }
 });
 
