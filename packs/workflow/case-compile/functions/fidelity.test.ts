@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { earlierBriefDigest, fidelityBrief, fidelityScope, fidelityState, partitionFidelityBlocks, renderFidelityStepState, fidelityProblems, fidelityJudgmentProblems, embedFidelity, literalLengths, servicesReached, type FidelityBrief } from './fidelity.ts';
+import { earlierBriefDigest, fidelityBrief, fidelityScope, fidelityState, partitionFidelityBlocks, renderFidelityStepState, fidelityProblems, fidelityJudgmentProblems, embedFidelity, literalLengths, placedAddresses, servicesReached, type FidelityBrief } from './fidelity.ts';
 import { serviceFacts } from './bed.ts';
 import { planSubject } from './subject.ts';
 import { checkScenarioFidelity } from './checks.ts';
@@ -169,6 +169,21 @@ test('the brief names the services of the inventory that the plan goes to, with 
   const released = verdict(untold, [['a2', 'preserved', [1]], ['a3', 'preserved', [2]]]);
   assert.deepEqual([fidelityProblems(told, released), fidelityProblems(untold, released)].map((one) => 'problems' in one ? one.problems : one), [[], []]);
   assert.equal(fidelityBrief('doc-1:c-1', RECORD, plan(), fidelityScope({}, run))!.brief_sha256, fidelityBrief('doc-1:c-1', RECORD, plan(), fidelityScope({}, {}))!.brief_sha256, 'a plan that goes to no service has the brief it had');
+});
+
+test('the brief says what a command of the plan has in the place of an address or a network in the same command of the author, whether or not the plan declares it', () => {
+  const pairs = (author: string, ...planned: string[]) => placedAddresses([author], planned).map(({ from, to }) => `${from}>${to}`);
+  assert.deepEqual(pairs('rule add record r1 1 "198.51.100.0/24" 3', 'rule on', 'rule add record "r1" 1 "192.0.2.0/24" 3'), ['198.51.100.0/24>192.0.2.0/24'], 'quotes are no difference');
+  assert.deepEqual(pairs('peer 2001:db8:1::9 port 53', 'peer 2001:db8:2::70 port 53'), ['2001:db8:1::9>2001:db8:2::70']);
+  assert.deepEqual([pairs('rule r1 1 198.51.100.0/24 3', 'rule r1 2 192.0.2.0/24 3'), pairs('peer 198.51.100.9', 'peer 198.51.100.9'), pairs('peer 198.51.100.9', 'peer 2001:db8::9'), pairs('peer 198.51.100.9', 'peer web')], [[], [], [], []], 'another value of the command, no change, another family, and a name');
+  assert.deepEqual(pairs('peer 198.51.100.9', 'peer 192.0.2.7', 'peer 192.0.2.8'), [], 'which of two stands for it is not said');
+  // The recomposition allows an address of the server for a network that the rule must not match. The plan has another one, and that is what the auditor reads.
+  const record = { ...RECORD, test_inputs: { actions: [{ atom_id: 'a2', text: '规则 198.51.100.9/32 生效', adaptation: { adapted_text: '规则', commands: ['rule r1 4 "198.51.100.9/32" 1'] }, parameter_bindings: [] }] }, traceability: { source_atoms: [{ id: 'a1', kind: 'intent', text: '合成意图' }, { id: 'a2', kind: 'action', text: '规则 198.51.100.9/32 生效' }, { id: 'a4', kind: 'expectation', text: '放行' }] }, rebindings: [{ slot_id: 's', original_literal: '198.51.100.9/32', seat: 'server', address_family: 'ipv4' }] };
+  const data = plan() as { steps: Array<{ args: string[] }> }, before = fidelityBrief('doc-1:c-1', record, data)!;
+  data.steps[0]!.args = ['rule r1 4 192.0.2.70/32 1'];
+  const brief = fidelityBrief('doc-1:c-1', record, data)!;
+  assert.deepEqual([brief.addresses, brief.addresses?.some((line) => line.includes('address of server'))], [['198.51.100.9/32 of the author is 192.0.2.70/32 here'], false]);
+  assert.ok(!(before.addresses ?? []).some((line) => line.includes('192.0.2.70')));
 });
 
 test('only the context selected by the actual object, method and keyword reaches the auditor', () => {

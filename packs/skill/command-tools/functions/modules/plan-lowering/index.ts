@@ -696,23 +696,24 @@ function substituteAddressTokens<T>(value: T, resolved: ReadonlyMap<string, { ip
   return value;
 }
 
-/** An equal address is unchanged. A different key of the same family is a change; a different family is not one this recorder can state. */
+const MASK = /\/\d{1,3}$/;
+/** An equal address is unchanged. A different key of the same family is a change; a different family is not one this recorder can state. A network of the author, written with its mask, counts by its address. */
 function changedLiteral(spec: AddressBindingSpec, ip: string): { from: string; source: string; target: string } | null {
-  const from = spec.author_case_literal, source = from ? addressKeyOf(from) : null, target = addressKeyOf(ip);
+  const from = spec.author_case_literal, source = from ? addressKeyOf(from.replace(MASK, '')) : null, target = addressKeyOf(ip);
   if (!from || !source || !target || source.family !== target.family || source.key === target.key) return null;
   return { from, source: source.key, target: target.key };
 }
 
 /**
  * Executable uses become positional rebindings and, when the pairs are one-to-one, replacements.
- * An explicit author literal with no such use stays a rebinding and is not a replacement.
+ * An explicit author literal with no such use stays a rebinding and is not a replacement. So does a network of the author: what checks a position and a replacement compares single addresses.
  * The slot of that row is the author literal: there is no parameter position, and no check reads the slot text.
  */
 function appliedBindings(bindings: Record<string, AddressBindingSpec> | undefined, resolved: ReadonlyMap<string, { ip: string }>, uses: readonly AddressUse[]): { replacements: Array<{ case: string; bed: string }>; rebindings: Array<{ slot: string; from: string; to: string; source_of_value: string }>; keys: Record<'replacements' | 'rebindings', string[]> } {
   const rebindings: Array<{ slot: string; from: string; to: string; source_of_value: string; key: string }> = [], pairs: Array<{ case: string; bed: string; key: string }> = [], seen = new Set<string>(), used = new Set<string>();
   for (const use of uses) {
     const spec = bindings?.[use.key], change = spec ? changedLiteral(spec, use.ip) : null;
-    if (!spec || !change) continue;
+    if (!spec || !change || MASK.test(change.from)) continue;
     used.add(use.key);
     rebindings.push({ slot: `${use.pointer}#${use.nth}`, from: change.from, to: use.ip, source_of_value: spec.role, key: use.key });
     const pair = `${change.source}\0${change.target}`;

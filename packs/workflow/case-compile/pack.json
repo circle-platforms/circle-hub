@@ -424,8 +424,8 @@
     },
     {
       "path": "functions/fidelity.ts",
-      "sha256": "fde0c8093cf8c662a3dd3a57dd323ef572c4a56bb63d5e47a127a8f0d5ad72d6",
-      "size": 9880
+      "sha256": "fe998b489e1c5476cac21a63d9e944717ba4dc4c13ceee1083aea2fead28b592",
+      "size": 12038
     },
     {
       "path": "functions/field-homes.ts",
@@ -454,8 +454,8 @@
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/core.ts",
-      "sha256": "653192f304fda27fe22d91fe8f5eee4957dc8b92f927b49474d62bafcac2c124",
-      "size": 90170
+      "sha256": "b8142c66bd5575369e0b1019dd9caf656de06b0d61ff83e0b0aeb83089b6bf7f",
+      "size": 90895
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/index.ts",
@@ -519,8 +519,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/index.ts",
-      "sha256": "9e8139d904e2965305ddba43c901da1a17b277ca1f92c312aa09892de9b85b69",
-      "size": 90911
+      "sha256": "933c9aceeba7f4ef9d2264ddd1da8af2d65aef9ed45b1857f00d618a17e215ba",
+      "size": 91154
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/plan-ir.schema.json",

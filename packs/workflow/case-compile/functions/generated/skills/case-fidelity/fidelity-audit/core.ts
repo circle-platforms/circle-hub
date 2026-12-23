@@ -464,6 +464,8 @@ export interface AuditScope {
   checks?: ReadonlyMap<number, ReadonlyArray<{ text: string; expectation?: string }>>;
   /** The services of the test environment that the plan goes to, a line for each with what a command has from there. */
   services?: readonly string[];
+  /** What a command of the plan has in the place of an address, or of a network, in the same command of the author. */
+  placed?: ReadonlyArray<{ from: string; to: string }>;
 }
 
 /** The state of a plan with what the brief of an auditor takes besides: the author's title, the assertions with all they say, and which expectation a reference names. */
@@ -594,11 +596,16 @@ function leftOut(blocks: readonly BriefBlock[], total: number): string {
   for (let n = 1; n <= total; n++) if (!shown.has(n)) { const last = runs.at(-1); if (last?.at(-1) === n - 1) last.push(n); else runs.push([n]); }
   return runs.length ? `${runs.map((run) => (run.length > 1 ? `${run[0]}-${run.at(-1)}` : `${run[0]}`)).join(', ')}: steps that the program adds, and parts of a file whose text stands with the block that completes it` : '';
 }
-/** An address of the author's words that stands for another one here. */
-function addressLines(state: FidelityState, words: string): string[] {
+/**
+ * An address of the author's words that stands for another one here. Where a command of the plan shows which (placed), the recomposition's word that it may be an address of some device is left out: it said so of
+ * a network that a rule was not to match, and the auditor took it for the address of the server.
+ */
+function addressLines(state: FidelityState, words: string, placed: NonNullable<AuditScope['placed']> = []): string[] {
   const row = (author: string, here: string): string[] => (author && here && words.includes(author) ? [`${author} of the author is ${here} here`] : []);
+  const shown = new Set(placed.map((one) => one.from));
   return [...new Set([
-    ...state.rebindings.filter(isRecord).flatMap((one) => row(text(one.from) || text(one.original_literal), text(one.to) || (text(one.seat) && `the ${text(one.address_family)} address of ${text(one.seat)}`))),
+    ...placed.flatMap(({ from, to }) => row(from, to)),
+    ...state.rebindings.filter(isRecord).flatMap((one) => { const author = text(one.from) || text(one.original_literal); return shown.has(author) ? [] : row(author, text(one.to) || (text(one.seat) && `the ${text(one.address_family)} address of ${text(one.seat)}`)); }),
     ...state.replacements.filter(isRecord).flatMap((one) => row(text(one.case), text(one.bed))),
   ])];
 }
@@ -614,17 +621,17 @@ export function fidelityBrief(item: string, original: unknown, plan: unknown, sc
   const total = Math.max(0, ...(isRecord(plan) ? [plan.blocks, plan.steps] : []).map((list) => (Array.isArray(list) ? list.filter(isRecord).length : 0)));
   const held = [...new Set(blocks.flatMap((block) => (block.asserts ?? []).map((one) => one.op)))].flatMap((op) => (ENTRY_HOLDS[op] ? [[op, ENTRY_HOLDS[op]] as const] : [])), left = leftOut(blocks, total);
   const names = literalLengths(blocks.flatMap((block) => [...strings(block.commands), ...(block.asserts ?? []).map((one) => text(one.text))]).flatMap((line) => line.match(NAME_RUN) ?? []));
-  const addresses = addressLines(state, JSON.stringify([scope.path ?? [], title, author_steps.map((step) => step.text), state.expectations]));
+  const words = JSON.stringify([scope.path ?? [], title, author_steps.map((step) => step.text), state.expectations]);
   const asked = author_steps.some((step) => 'read_as' in step) ? [...AUDIT_QUESTION.slice(0, 2), AUDIT_READINGS, ...AUDIT_QUESTION.slice(2)] : [...AUDIT_QUESTION];
-  const bodyWith = (services: readonly string[]) => ({
+  const bodyWith = (addresses: string[], services: readonly string[]) => ({
     schema: BRIEF_SCHEMA, item, question: [...asked.slice(0, -1), ...(services.length ? [SERVICES_QUESTION] : []), ...asked.slice(-1), ...(read.checks.some((check) => check.min !== undefined) ? [AUDIT_RANGES] : []), ...(scope.notes?.length ? [NOTES_QUESTION] : [])], ...(held.length ? { an_entry_holds_when: Object.fromEntries(held) } : {}),
     ...(scope.path?.length ? { path: scope.path } : {}), ...(scope.notes?.length ? { branch_notes: scope.notes } : {}), ...(title && !scope.path?.includes(title) && !author_steps.some((step) => step.text === title) ? { intent: title } : {}),
     ...(scope.declared !== undefined ? { runs_in: scope.declared } : {}),
     author_steps, expectations: state.expectations, ...(addresses.length ? { addresses } : {}), ...(services.length ? { services } : {}), ...(left ? { blocks_left_out: left } : {}), blocks, ...(names.length ? { lengths_counted_by_program: names } : {}), answer: AUDIT_ANSWER,
   });
-  const services = scope.services ?? [], body = bodyWith(services), brief: FidelityBrief = { ...body, brief_sha256: sha(body) };
-  // Release 1.5.0 asked the same and said nothing of the services. A plan it released is released.
-  EARLIER.set(brief, () => ({ digests: [...(services.length ? [sha(bodyWith([]))] : []), ...(['1.4.0', '1.3.0', '@2'] as const).flatMap((form) => earlierBriefDigest(form, item, original, plan, scope) ?? [])], indices: new Set(state.blocks.map((block) => block.index)) }));
+  const body = bodyWith(addressLines(state, words, scope.placed), scope.services ?? []), brief: FidelityBrief = { ...body, brief_sha256: sha(body) };
+  // Release 1.5.0 asked the same, said nothing of the services and knew only the addresses that the plan or the recomposition declares. A plan it released is released.
+  EARLIER.set(brief, () => ({ digests: [sha(bodyWith(addressLines(state, words), [])), ...(['1.4.0', '1.3.0', '@2'] as const).flatMap((form) => earlierBriefDigest(form, item, original, plan, scope) ?? [])], indices: new Set(state.blocks.map((block) => block.index)) }));
   return brief;
 }
 

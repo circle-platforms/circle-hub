@@ -3,6 +3,7 @@ import { isRecord } from './text.ts';
 import { branchNotesOf } from './branch-notes.ts';
 import { validContext, validParts, type AuthoredContext } from './execution-context.ts';
 import { managedSession, type ManagedSession } from './managed-sessions.ts';
+import { addressKey } from './manifest.ts';
 import { PLAN_DATA } from './refusal-form.ts';
 import type { ExecutionCriterion } from './runner-version.ts';
 import {
@@ -72,6 +73,26 @@ export function servicesReached(services: readonly ServiceFact[], commands: read
   return [...reached].map(({ application, name, ip, port, file, login }) => `${application} service ${name} at ${ip}:${port}${file ? ` with the file ${file.path} (${file.bytes} bytes)` : ''}${login ? '; the executor logs in with the account and password of the service where a command carries no password' : ''}`);
 }
 
+const unquoted = (line: string): string[] => (line.match(/"[^"]*"|\S+/g) ?? []).map((word) => word.replace(/^"|"$/g, ''));
+/** The family of an address, or of a network written with its mask. */
+const familyOf = (word: string): string | undefined => addressKey(word.replace(/\/\d{1,3}$/, ''))?.split(':')[0];
+/**
+ * What a command of the plan has in the place of an address of the author: both commands are the same word for word but for addresses and networks of one family. A plan that changes an address says so in its
+ * replacements, but not every plan has said it, and a network was not among them. An address of the author that stands for several is left out.
+ */
+export function placedAddresses(authored: readonly string[], planned: readonly string[]): Array<{ from: string; to: string }> {
+  const found = new Map<string, Set<string>>(), lines = planned.flatMap((text) => text.split('\n')).map(unquoted);
+  for (const words of authored.flatMap((text) => text.split('\n')).map(unquoted)) for (const line of lines) {
+    if (words.length < 2 || line.length !== words.length || words.every((word, i) => word === line[i])) continue;
+    if (!words.every((word, i) => word === line[i] || familyOf(word) !== undefined && familyOf(word) === familyOf(line[i]!))) continue;
+    words.forEach((word, i) => { if (familyOf(word) !== undefined) found.set(word, (found.get(word) ?? new Set()).add(line[i]!)); });
+  }
+  return [...found].flatMap(([from, to]) => (to.size === 1 && !to.has(from) ? [{ from, to: [...to][0]! }] : []));
+}
+/** The commands that the recomposition reads in the steps of the author. */
+const authoredCommands = (record: unknown): string[] => (isRecord(record) && isRecord(record.test_inputs) && Array.isArray(record.test_inputs.actions) ? record.test_inputs.actions.filter(isRecord) : []).flatMap((action) =>
+  (isRecord(action.adaptation) && Array.isArray(action.adaptation.commands) ? action.adaptation.commands.filter((line): line is string => typeof line === 'string') : typeof action.text === 'string' ? [action.text] : []));
+
 /** The record and the scope of a case as the generic module takes them. Only the sessions selected by actual calls enter the audit. A claim in the recomposition is not an author's declaration. */
 function asked(original: unknown, plan: unknown, scope: FidelityScope): [unknown, AuditScope] {
   const data = isRecord(plan) ? plan : {};
@@ -91,7 +112,7 @@ function asked(original: unknown, plan: unknown, scope: FidelityScope): [unknown
         isRecord(row) && Array.isArray(row.parts) ? row.parts : [row]) }
     : original;
   const commands = blocks.filter(isRecord).flatMap((block) => { const call = isRecord(block.call) ? block.call : block; return Array.isArray(call.args) ? call.args.filter((arg): arg is string => typeof arg === 'string') : []; });
-  return [source, { path: scope.path, notes: scope.notes, declared: scope.execution_context, sessions, checks: boundChecks(original, data, blocks.filter(isRecord), scope.execution_criteria ?? []), services: servicesReached(scope.services ?? [], commands) }];
+  return [source, { path: scope.path, notes: scope.notes, declared: scope.execution_context, sessions, checks: boundChecks(original, data, blocks.filter(isRecord), scope.execution_criteria ?? []), services: servicesReached(scope.services ?? [], commands), placed: placedAddresses(authoredCommands(original), commands) }];
 }
 export function fidelityBrief(item: string, original: unknown, plan: unknown, scope: FidelityScope = {}): FidelityBrief | null {
   const [source, audited] = asked(original, plan, scope);

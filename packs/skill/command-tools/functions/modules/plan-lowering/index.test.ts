@@ -1026,6 +1026,14 @@ function evidenceOf(out: ReturnType<typeof loweredLine>): { steps: string[]; rep
   return { steps: data.steps.map((step) => step.args[0]!), replacements: data.replacements, rebindings: data.recomposition.rebindings };
 }
 
+test('a network that takes the place of one of the author is recorded as a rebinding, with the mask the author wrote, and is no replacement of a position', () => {
+  const net = { role: 'custom', family: 'ipv4', literal: '192.0.2.0', author_case_literal: '198.51.100.0/24' };
+  for (const command of ['rule r1 1 ${addr:net}/24', 'echo ${addr:net}']) {
+    const out = evidenceOf(loweredLine({ net }, ctx(), command));
+    assert.deepEqual([out.steps[0], out.replacements, out.rebindings], [command.replace('${addr:net}', '192.0.2.0'), [], [{ slot: '198.51.100.0/24', from: '198.51.100.0/24', to: '192.0.2.0', source_of_value: 'custom' }]], command);
+  }
+});
+
 test('a replacement is recorded only for an executable parameter, and a renamed key does not change the uses', () => {
   const author = '192.0.2.200';
   const declared = { role: 'backend_server', family: 'ipv4', author_case_literal: author };
