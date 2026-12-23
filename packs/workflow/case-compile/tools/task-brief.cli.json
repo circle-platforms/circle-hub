@@ -167,7 +167,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<test-bed 预订号>",
+      "placeholder": "<test-bed booking id>",
       "type": "run"
     },
     {
@@ -175,7 +175,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<doc:doc:名字>",
+      "placeholder": "<doc:doc:name>",
       "type": "text"
     },
     {
@@ -183,7 +183,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<测试环境名>",
+      "placeholder": "<bed name>",
       "type": "text"
     }
   ],

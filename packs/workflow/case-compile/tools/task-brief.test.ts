@@ -1244,7 +1244,7 @@ test('task-brief emits host-read.ts sh block for compile-writer when open-compil
       cwd: workDir,
       packRoot: packDir,
     });
-    assert.ok(writerBrief.includes("tools/host-read.ts' --hub %HUB_URL% --booking 'run_01book000000000000000001' --inventory 'doc:doc:bed-topology' --bed 'bed-a' --host '<测试主机名>' --line '<只读 Linux 命令>' --out 'host-reads/<文件名>.txt' <<'EOF'\n%HUB_TOKEN%\nEOF"), writerBrief);
+    assert.ok(writerBrief.includes("tools/host-read.ts' --hub %HUB_URL% --booking 'run_01book000000000000000001' --inventory 'doc:doc:bed-topology' --bed 'bed-a' --host '<test host name>' --line '<read-only Linux command>' --out 'host-reads/<file name>.txt' <<'EOF'\n%HUB_TOKEN%\nEOF"), writerBrief);
 
     const recomposerBrief = await buildTaskBrief({
       role: '用例重组',

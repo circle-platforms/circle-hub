@@ -864,8 +864,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "d8b21591d3a33a181f4fe5a1a729846f2990845c8f984b203bba4114349572f5",
-      "size": 56933
+      "sha256": "06e3df9e18e487124bf24ea4b53c43548e04f3ef4a06f74ee731c05d71a5e497",
+      "size": 56936
     },
     {
       "path": "functions/subject.ts",
@@ -1404,8 +1404,8 @@
     },
     {
       "path": "tools/host-read.cli.json",
-      "sha256": "f2edca99e7159a93d4e018bbdcbe2b97eeec8e798c84f5bb89e2381564b36811",
-      "size": 2234
+      "sha256": "4f0b99e98097426274878439b31ef1aebec2f9553087aae270fe40b315f6c275",
+      "size": 2216
     },
     {
       "path": "tools/host-read.ts",
@@ -1499,8 +1499,8 @@
     },
     {
       "path": "tools/task-brief.cli.json",
-      "sha256": "b20e30f1c56f16d7c51e87a81f4ee99b17f87874123090fe2ff8a6c1aa54646d",
-      "size": 13277
+      "sha256": "8c49d45c28d66ed1ee84391fe647daae12a15a0845d8a923c3b1a5bd70a0039c",
+      "size": 13269
     },
     {
       "path": "tools/task-brief.ts",
