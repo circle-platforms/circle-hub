@@ -34,8 +34,9 @@ if (basename(given).startsWith(PREFIX)) {
   // What does not import this module works on after a kill and may make files here again. So it looks every second until the folder has stayed away for five looks,
   // and for ten minutes at most: removed once and no more, 2,114 files and folders of a quick run that was killed were left (2026-12-24).
   // The Hub makes the directories of a pack read-only, and nothing can be removed from such a one. Only directories are opened: a file may be linked to one outside.
-  const remove = `cat; : > "$1/${ENDED}"; away=0; looks=600
-    for one in "$1/${AT_WORK}"*; do while [ $looks -gt 0 ] && kill -0 "\${one##*-}" 2>/dev/null; do looks=$((looks - 1)); sleep 1; done; done
+  // A process of the run ends within a second of it. One that is still there after a minute only has the number of one that was killed earlier.
+  const remove = `cat; : > "$1/${ENDED}"; waits=60; away=0; looks=600
+    for one in "$1/${AT_WORK}"*; do while [ $waits -gt 0 ] && kill -0 "\${one##*-}" 2>/dev/null; do waits=$((waits - 1)); sleep 1; done; done
     while [ $away -lt 5 ] && [ $looks -gt 0 ]; do
       if [ -e "$1" ]; then away=0; rm -rf -- "$1" || { find "$1" -type d ! -perm -700 -exec chmod 700 {} \\;; rm -rf -- "$1"; }; else away=$((away + 1)); fi
       looks=$((looks - 1)); sleep 1
