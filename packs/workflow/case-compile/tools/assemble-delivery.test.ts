@@ -225,6 +225,12 @@ test('a reason is said to be a model\'s only where an analysis gave it; what the
     assert.ok(halted.reply.includes(`。原因（程序检查）：返工的自动化用例没有写成：${STOPS.plan_refused}。`), halted.reply);
     assert.match(halted.section(1), /\*\*怎么判断的\*\*（程序检查）：.*模型对上一轮测试执行的失败分析：合成分析：命令写错\n[\s\S]*\*\*模型建议的下一步\*\*：合成分析：改写命令/);
     assert.deepEqual(halted.rows[1].claims_by_program, ['judged', 'cause']);
+
+    // What two runs have established against the device stands in the state alone, and closes the case while its quotes hold.
+    const defect = { command: 'show widget', on: 'seat1', text: '命中 17000', expected: ['17000'], source: { from: 'author', words: '合成期望' }, answer: '第 3 步断言没有命中', log: 'j/log.txt', runs: 2, returns: ['returns-0', 'returns-1'] };
+    const established = await deliver('delivery-3', { excluded: CLOSING.device_defect, defect }), untrue = await deliver('delivery-4', { excluded: CLOSING.device_defect, defect: { ...defect, answer: '合成：另一次的回答' } });
+    assert.deepEqual([established.rows[1].closing, established.rows[1].defect, untrue.rows[1].closing], ['device_defect', defect, undefined]);
+    assert.match(established.section(1), /\*\*设备问题说明\*\*[\s\S]*预期的出处，测试用例：\n```\n合成期望\n```/);
   } finally { process.chdir(cwd); }
 });
 
@@ -420,6 +426,11 @@ test('recorded distinct failed versions have bounded conclusions and invalid def
   const [, used] = JSON.parse(await readFile(join(dir, 'left', 'delivery.json'), 'utf8')).cases;
   assert.deepEqual([used.closing, used.rounds, used.audit_rounds, used.pending], ['authoring_failure', 1, 2, undefined]);
   assert.match(JSON.parse(sentBack.stdout).reply, /合成用例 102：测试执行 1 次，都未通过；另有 2 轮写好的自动化用例没有通过独立审核，没有测试执行。/);
+  // So do three rounds on the device, of which one had the plan of the one before.
+  await writeFile(join(dir, 'pipeline.json'), JSON.stringify({ schema: 'compile-pipeline@1', plan_run: PLAN2, plan_dir: 'plan-run', open: PLAIN_OPEN, cases: [{ autoid: CASES[1], stage: 'excluded', device_rounds: 3 }] }));
+  assert.equal((await run(rerun, await notes(judgedOnly), join(dir, 'ran-again'), `${WHOLE},${AGAIN},${FINAL}`, undefined, ['--state', join(dir, 'pipeline.json')])).code, 0);
+  const [, again] = JSON.parse(await readFile(join(dir, 'ran-again', 'delivery.json'), 'utf8')).cases;
+  assert.deepEqual([again.closing, again.rounds, again.pending], ['authoring_failure', 1, undefined]);
 
   const plan7 = planRun(PLAN7, CASES.slice(0, 3), [CASES[3]], '2'), plan8 = planRun(PLAN8, CASES.slice(0, 3), [CASES[3]], '3');
   const three = await hub(undefined, undefined, { [R2]: [job('h', R2, PLAN7, CASES.slice(0, 3), plan7.workbook, ['pass', 'fail', 'pass'])], [R3]: [job('k', R3, PLAN8, CASES.slice(0, 3), plan8.workbook, ['pass', 'fail', 'pass'])] }, { [PLAN7]: plan7, [PLAN8]: plan8 }, [WHOLE, R2, R3, FINAL]); t.after(three.close);
