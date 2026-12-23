@@ -259,13 +259,13 @@
     },
     {
       "path": "functions/cell-runtime.ts",
-      "sha256": "db27064174cc88c92f36ca65a09eed6054e766431ecd177de742b5035dd29e03",
-      "size": 10556
+      "sha256": "5e58d037523bf5e46186e08937a44492bbced58589c11dbf55217828e91c00d5",
+      "size": 9705
     },
     {
       "path": "functions/cell-selection.ts",
-      "sha256": "9879ae926a9cb77319baf1607a79bc9debebe3bad9740ba2dff0922818c3427d",
-      "size": 14774
+      "sha256": "4acda20af3cbcb67201b5d9370c875978a0919756b60b6e191812465bcccb21b",
+      "size": 15871
     },
     {
       "path": "functions/channels.ts",
@@ -349,8 +349,8 @@
     },
     {
       "path": "functions/device-runs.ts",
-      "sha256": "ea69d77796f004a400b63df78415463fc6334fcda14d8c9283b422f8ab8c8840",
-      "size": 10730
+      "sha256": "52cbf8f279dfb8d28eaed0d004866e160d98504a7d31bfa7f0fb0e89cc04a1d6",
+      "size": 12197
     },
     {
       "path": "functions/device-said.ts",
@@ -671,6 +671,11 @@
       "path": "functions/open-batch.ts",
       "sha256": "735674d9a69ad1bae693007b5ca09c88689db603f5330b6bbe38cac4b52f389d",
       "size": 8784
+    },
+    {
+      "path": "functions/output-trial.ts",
+      "sha256": "ff7f7aa538faeec30ea099d014855f06478511083b0e9d91cd9de3880e9c5cf6",
+      "size": 29309
     },
     {
       "path": "functions/partition-route.ts",
@@ -1344,8 +1349,8 @@
     },
     {
       "path": "tools/check-plan.ts",
-      "sha256": "6b649eb341d9cf92b46f89495de52f67921d5d436a59fc0b42b3e693b0c20380",
-      "size": 56692
+      "sha256": "1ae162523901446aeb381995d9b9956ba035f102822d2237368d4d1b421072fe",
+      "size": 59649
     },
     {
       "path": "tools/contract-lookup.cli.json",

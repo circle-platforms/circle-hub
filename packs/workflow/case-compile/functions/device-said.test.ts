@@ -70,3 +70,19 @@ test('the runs are read from the work folder of the compile: every round of the 
     assert.equal(placeOf('widget pool w1'), null, 'a command that configures has no place among the reads');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test('an answer that is taken from a session in part is marked, one that is taken whole is not', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'cc-device-cut-'));
+  try {
+    const put = async (path: string, value: unknown): Promise<void> => { await mkdir(dirname(join(root, path)), { recursive: true }); await writeFile(join(root, path), typeof value === 'string' ? value : JSON.stringify(value)); };
+    const reads = ['show widget stats "w1"', 'show widget stats all'].map((line) => ({ object: 'DUT', method: 'enable', args: [line], keywords: {} }));
+    await put('open-compile.json', { schema: 'open-compile@1', build: 'build-1' });
+    await put('pipeline.json', { schema: 'compile-pipeline@1', plan_dir: 'plan-run', cases: [{ k: '00', autoid: 'c1', plan: { item: 'n/c1', index: '00' } }] });
+    await put('plans-1/00.json', { item: 'n/c1', handling: 'handled', slots: { plan: [{ text: '', quotes: [], data: { steps: reads, blocks: [], expects: [] } }] } });
+    await put('returns-1/index.json', { schema: 'device-returns@1', format: 3, run: 'run_m', jobs: [{ outcome: 'effective', plan_run: 'run_p', rows: [{ item: 'c1', verdict: 'fail', log: 'log.txt', sessions: { 'dut.txt': 'dut.txt' } }] }] });
+    await put('returns-1/log.txt', logOf('07:00:00', 'widget pool w1', 'fetch /a', 3));
+    await put('returns-1/dut.txt', ['DEMO#show widget stats "w1"', 'hits of w1: 3', 'DEMO#show widget stats all', ...Array.from({ length: 400 }, (_, n) => `hits of w${n}: ${n}`), 'DEMO#'].join('\r\n'));
+    const { runs } = await compileRuns({ root, run: 'plan-run', knowledge: null });
+    assert.deepEqual(runs[0]!.steps.map((step) => [step.command, step.reply.split('\n').length < 400, step.cut]), [['show widget stats "w1"', true, undefined], ['show widget stats all', true, true]]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
