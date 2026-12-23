@@ -374,6 +374,7 @@ async function mergeSegmented(g, s, plansDir, outDir = s.merge.dir, batchNo = un
 
 async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir) {
   phase('测试执行')
+  let seen = false
   for (let slice = 1; slice <= WAIT_SLICES; slice++) {
     const ran = await sh(nodeCmd('download-returns.ts') + ' ' + HUB + ' --run ' + q(run) + ' --out ' + q(outDir) + ' --wait ' + WAIT_SLICE + (s.returns.last === undefined ? '' : ' --beside ' + q(s.returns.last)) + ' ' + ONE(), '等测试执行结果（第 ' + slice + ' 段）')
     const op = lastJson(ran.output)
@@ -387,10 +388,12 @@ async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir) {
     if (ran.rejected || ran.timedOut || ran.code !== EX.TEMPFAIL || !running) {
       const stop = toolStop(ran, 'download-returns.ts', again)
       stop.noJob = ran.code === EX.TEMPFAIL && metadata?.run === run && Array.isArray(metadata.ended) && metadata.ended.length === 0
-      // What the tool said where no job is known to be at work: it came to nothing, never was, or cannot be read. A command the client did not run says nothing of it.
-      if (!ran.rejected && !(Array.isArray(metadata?.ended) && metadata.ended.includes('running'))) stop.over = String(op?.error?.message || firstLine(ran.output) || '退出码 ' + ran.code)
+      // What the tool said where no job is known to be at work: it came to nothing, never was, or cannot be read. A command the client did not run says nothing of it, and neither does one read
+      // that failed after this launch has seen the job at work: the next launch asks again.
+      if (!ran.rejected && !seen && !(Array.isArray(metadata?.ended) && metadata.ended.includes('running'))) stop.over = String(op?.error?.message || firstLine(ran.output) || '退出码 ' + ran.code)
       throw stop
     }
+    seen = true
     log('测试执行还没有结束，接着等（第 ' + slice + ' 段）')
   }
   const fact = '测试执行等了 ' + Math.round((WAIT_SLICES * WAIT_SLICE) / 60) + ' 分钟还没有结束', stop = failure(WORD.unavailable, fact + '，设备输出尚未保存', again + '，接着等这一轮')

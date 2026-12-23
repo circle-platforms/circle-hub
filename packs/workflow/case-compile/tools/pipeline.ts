@@ -46,7 +46,7 @@ import { downloadRunToDir } from './download-run.ts';
 import { createFile, replaceFile } from '../functions/whole-file.ts';
 import { JEV_STATE_BUDGET_EST_TOKENS, parsePlumbGateError, type PlumbGateErrorCode } from '../functions/plumb-cli.ts';
 import { collapseJsonText } from '../functions/length-literals.ts';
-import { chooseSiblings, neededShapes, planCommandLines, provedPlan, siblingNote, type SiblingPlan } from '../functions/sibling-reference.ts';
+import { chooseSiblings, neededShapes, ownCommands, planCheckedLines, planCommandLines, provedPlan, siblingNote, type SiblingPlan } from '../functions/sibling-reference.ts';
 import { deviceReadNote, HOST_ENV_PROBE_LINE, HOST_PACKAGES_LINE, HOST_READS_DIRECTORY, hostReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY, whyFile } from '../functions/device-read-lines.ts';
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { confirmedUnsupported, markedUnsupported } from '../functions/unsupported.ts';
@@ -614,16 +614,16 @@ export async function siblingReference(state: PipelineState, c: CaseState): Prom
   const origin = origins.length
     ? `The recomposition record ${join(state.plan_dir, 'records', runIndex(c) + '.json')} holds ${origins.length} adapted command(s) that match a command the device rejected: ${origins.map((o) => `${o.pointer} (round ${o.round})`).join(', ')}`
     : undefined;
-  const needed = neededShapes(await readBriefCommands(state.plan_dir, runIndex(c)), record);
-  if (needed.size === 0) return origin;
+  const needed = neededShapes(await readBriefCommands(state.plan_dir, runIndex(c)), record), own = ownCommands(record);
+  if (needed.size === 0 && own.length === 0) return origin;
   const siblings: SiblingPlan[] = [];
   for (const other of state.cases) {
     // A carried plan that passed and waits for its audit is as good a model as before: the writers go first, so none of them would see one otherwise.
     if (other === c || (other.stage !== 'ready' && !(other.stage === 'auditing' && other.device_passed === true))) continue;
     const path = join('cases', other.k, 'plan', `${other.plan.index}.json`);
-    try { siblings.push({ path: provedFile(other), lines: planCommandLines(JSON.parse((await text(path)) ?? 'null')), devicePassed: other.device_passed === true }); } catch { }
+    try { const plan: unknown = JSON.parse((await text(path)) ?? 'null'); siblings.push({ path: provedFile(other), lines: planCommandLines(plan), checked: planCheckedLines(plan), devicePassed: other.device_passed === true }); } catch { }
   }
-  const chosen = chooseSiblings(needed, siblings);
+  const chosen = chooseSiblings(needed, siblings, own);
   for (const other of state.cases) if (chosen.some(({ path }) => path === provedFile(other))) await showProved(other);
   return [origin, siblingNote(chosen)].filter(Boolean).join('; ') || undefined;
 }

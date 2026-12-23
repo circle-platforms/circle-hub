@@ -1297,6 +1297,20 @@ test('what a launch with a newer pack finds of the batch that went to the device
   }
 });
 
+test('one read that fails after a launch with a newer pack has seen the job at work gives no batch up: the launch stops, and the next one collects what the devices brought', async () => {
+  const outage = { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：Hub 不可达（ECONNREFUSED），已等待 60 秒并尝试 9 次仍未恢复。请待 Hub 恢复后重试。' };
+  let launch = 1, reads = 0;
+  const w = await makeWorld({ cases: 2, verdict: (run, autoid) => (run === 1 && autoid === autoidOf(1) ? 'fail' : 'pass'), slices: (run) => (run === 1 ? 16 : 0), inputs: () => (launch > 1 && !readJson('pipeline.json').renewed ? { changed: ['pack'] } : undefined),
+    intercept: (tool) => (tool === 'download-returns.ts' && launch === 2 && ++reads === 3 ? outage : undefined) });
+  assert.equal((await w.run(startArgs())).status, 'stopped');
+  launch = 2;
+  const second = await w.run(startArgs());
+  assert.deepEqual([second.status, readJson('pipeline.json').renewed, w.logs.some((line) => line.includes('不再等'))], ['stopped', undefined, false], String(second.reason));
+  launch = 3;
+  const third = await w.run(startArgs());
+  assert.deepEqual([third.status, readJson('pipeline.json').renewed, existsSync(join('returns-1', 'index.json'))], ['done', 1, true], String(third.reason));
+});
+
 test('while the job is known to be at work the compile is not renewed without it: the launch stops as any launch does at the end of its wait, when the Hub no longer answers and when the client does not run the command, and the next one waits on', async () => {
   const outage = { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成：Hub 没有应答。\n' + JSON.stringify({ name: 'operations/device-run/' + MERGE_RUN, done: false, metadata: { schema: 'device-returns-operation@1', run: MERGE_RUN, ended: ['running'] }, error: { code: SYSEXITS.EX_UNAVAILABLE, message: '合成：Hub 没有应答' } }) };
   const ways: Array<[string, (() => Out | Promise<Out>) | undefined, number, RegExp]> = [

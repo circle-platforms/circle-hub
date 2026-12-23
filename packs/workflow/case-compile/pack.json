@@ -864,8 +864,8 @@
     },
     {
       "path": "functions/sibling-reference.ts",
-      "sha256": "c673072d1925a920b7fba6cda84a3c00edc72629bc260bbad09fd65b56639d21",
-      "size": 5730
+      "sha256": "962995906b4f584bcad0d7a12a61daabfab9926ae0bde2860834014d523be086",
+      "size": 9468
     },
     {
       "path": "functions/slot-record.ts",
@@ -1494,8 +1494,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "1cc731a755307cd18fe2ca97d55a7be5c28ed1d40e6808159726a83edeb1ea13",
-      "size": 270431
+      "sha256": "aafa4138c1509f9a908734ba626d061f07f4079622371bc6d2dd95f8da82a168",
+      "size": 270575
     },
     {
       "path": "tools/plan-fields.md",
@@ -1564,8 +1564,8 @@
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "ff9aad4e622f4b0c484cb6f9af4e1226c9e9e0ec52f759f37d86de4ee860c3c7",
-      "size": 76305
+      "sha256": "949742577cbb414bcdacf58bb32d326ecb7b6bb86852e8d5fb9ae05ee41a63c4",
+      "size": 76468
     }
   ]
 }
