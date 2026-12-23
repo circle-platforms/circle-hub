@@ -1125,6 +1125,17 @@ test('a round opened anew while some of its batches are back keeps what passed t
   assert.deepEqual([part.left, part.kept.slice(0, 3)], [[3], [['ready', undefined, undefined], ['ready', undefined, undefined], ['ready', undefined, undefined]]], 'a workbook one case of which did not pass runs again with all its cases');
 });
 
+test('a pack installed while a compile is at work opens no run of its own: the workbooks of two versions cannot be delivered together, and only a start takes the compile along', async () => {
+  const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]), file = join(state.plan_dir, 'run.json');
+  const sealed = JSON.parse(readFileSync(file, 'utf8')), under = (pack: string) => writeFile(file, JSON.stringify({ ...sealed, pack }));
+  await under('case-compile@0.0.1');
+  await assert.rejects(rework(state, OPENED, 'returns-1', undefined, gates(t.run)), (error: Error & { category?: string }) => error.category === 'temporarily_unavailable' && /这份编译是用 case-compile 0\.0\.1 开的，现在装的是 case-compile \d/.test(error.message));
+  await assert.rejects(reopen(state, OPENED, undefined, gates(t.run)), /没有新开运行/);
+  assert.deepEqual([openCalls(t.calls).length, existsSync('rework-2'), existsSync('reopen-1')], [0, false, false]);
+  await renew(state, OPENED, {}, gates(t.run));
+  assert.equal(openCalls(t.calls).length, 1, 'a renewal is what goes on with it');
+});
+
 test('a state that 3.38 wrote goes on: its rounds and its delivery volumes ran every case, and a round was counted for a pass too', async () => {
   const round = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]);
   for (const row of round.state.cases) row.device_rounds = 1;
