@@ -1,5 +1,5 @@
 import { realpathSync } from 'node:fs';
-import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { culprits, executionRefusals, failed, failureLine, parseRunJobs, ranJob, settledDispatch, neverReachedBed, unexecutedRows, unjudged, workbookAbort, type ExecutionRefusal, type ReachRow, type RowAudit, type SyntaxRejection } from '../functions/delivery.ts';
@@ -42,7 +42,7 @@ const SOURCE = /^src:([0-9a-f]{64})$/;
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/;
 const NO_HOSTS: ReadonlySet<string> = new Set();
 const json = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + '\n');
-const OPTIONS: Record<string, boolean> = { hub: true, run: true, out: true, wait: false };
+const OPTIONS: Record<string, boolean> = { hub: true, run: true, out: true, wait: false, beside: false };
 export const WAIT_MAX_SECONDS = 86_400, POLL_MS = 20_000, FIRST_POLL_MS = 1_000, UNDISPATCHED_MS = 300_000;
 /**
  * How long to wait before reading the job list again when the Hub names no interval: a second, then twice the wait before, up to
@@ -104,7 +104,7 @@ const pollHintMs = (listed: unknown, retryAfterMs: number | null): number | null
   return null;
 };
 
-export async function downloadReturns(input: { origin: string; bearer: string; run: string; out: string; wait?: number }, timing: Timing = REAL_TIME, retry?: Omit<RetryControl, 'timing'>): Promise<Record<string, unknown>> {
+export async function downloadReturns(input: { origin: string; bearer: string; run: string; out: string; wait?: number; /** The jobs an earlier attempt of the same run has shown: a list of these alone holds no job of the hand-in that is waited for. */ known?: ReadonlySet<string> }, timing: Timing = REAL_TIME, retry?: Omit<RetryControl, 'timing'>): Promise<Record<string, unknown>> {
     const args = { run: input.run, out: input.out }, origin = input.origin, bearer = input.bearer, wait = input.wait ?? 0;
     const opName = `operations/device-run/${args.run}`;
     await assertEmptyOutput(args.out);
@@ -115,6 +115,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
     const parsed = (bytes: Uint8Array) => { let answer: unknown; try { answer = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); } catch { failCall('temporarily_unavailable', '测试执行作业列表不是完整的 UTF-8 JSON', '请维护者恢复符合声明协议的完整作业列表，再按同一请求读取'); } return { answer, own: parseRunJobs(answer, args.run).filter((job) => job.verification_run === args.run) }; };
     const initial = await getRetryingWithMeta(jobsUrl, bearer, { ...readRetry, ...(initialBudget !== undefined ? { maxWaitMs: initialBudget } : {}) });
     let { answer: listed, own: jobs } = parsed(initial.bytes);
+    const none = () => !jobs.some((job) => !input.known?.has(job.job));
     let pendingRetryAfterMs: number | null = pollHintMs(listed, initial.retryAfterMs);
     let pollIntervalSeconds: number | undefined = pendingRetryAfterMs !== null ? Math.ceil(pendingRetryAfterMs / 1000) : undefined;
     if (wait) {
@@ -133,11 +134,12 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
       process.stderr.write(`等待测试执行结束，最多 ${wait} 秒；结束后保存设备输出\n`);
       // A frozen receipt can still be reconciled by the Hub. Poll this run without creating another attempt directory.
       while (
-        !jobs.length ||
+        none() ||
         jobs.some((job) => job.ended !== 'done' || job.frozen) ||
         (pendingRetryAfterMs !== null && jobs.every((job) => job.outcome === 'not_dispatched'))
       ) {
         const now = timing.now();
+        if (jobs.length && none() && now - started >= Math.min(UNDISPATCHED_MS, wait * 1000)) break;
         if (!jobs.length && now - started >= Math.min(UNDISPATCHED_MS, wait * 1000)) {
           const fact = '尚未开始测试执行，设备输出尚未保存';
           throw new OperationTimeoutError(fact, '原样再做一次脚本合并，查看 Hub 的测试执行说明', {
@@ -174,7 +176,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         } else {
           zeroRetryAfterCount = 0;
           // a run that shows no job is given up at its own limit, so the pause ends there
-          const untilGivenUp = jobs.length ? remainingWait : Math.min(UNDISPATCHED_MS, wait * 1000) - (now - started);
+          const untilGivenUp = !none() ? remainingWait : Math.min(UNDISPATCHED_MS, wait * 1000) - (now - started);
           nextPause = Math.min(pollPauseMs(unhinted++), remainingWait, untilGivenUp);
         }
         await timing.pause(nextPause);
@@ -371,7 +373,9 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const origin = parseHubOrigin(args.hub);
     await assertEmptyOutput(args.out);
     const bearer = await requireBearerToken(readToken);
-    process.stdout.write(JSON.stringify(await downloadReturns({ origin, bearer, run: args.run, out: args.out, wait }, timing, retry)) + '\n');
+    const before: unknown = args.beside === undefined ? null : await readFile(join(args.beside, 'jobs.json'), 'utf8').then((text) => JSON.parse(text) as unknown).catch(() => null);
+    const known = new Set(isRecord(before) && Array.isArray(before.jobs) ? before.jobs.filter(isRecord).map((job) => String(job.job)) : []);
+    process.stdout.write(JSON.stringify(await downloadReturns({ origin, bearer, run: args.run, out: args.out, wait, known }, timing, retry)) + '\n');
     return SYSEXITS.EX_OK;
   } catch (error) {
     const code = clientErrorExitCode(error);

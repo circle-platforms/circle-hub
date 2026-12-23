@@ -116,11 +116,14 @@ test('a problem elsewhere in the plan does not refuse an authorized engineering 
   const elsewhere = check([globalAction, engineeringAction, { ...globalAction, keywords: { unknown: 'value' } }]);
   assert.ok(elsewhere.length > 0);
   assert.deepEqual(elsewhere.filter(gap => gap.pointer.startsWith('/steps/1')), []);
+  const unknown = check([globalAction, engineeringAction, { ...globalAction, args: ['no such command'] }]);
+  assert.ok(unknown.some(gap => gap.pointer.startsWith('/steps/2')), 'a command the tree does not know');
+  assert.deepEqual(unknown.filter(gap => gap.pointer.startsWith('/steps/1')), []);
   const own = check([globalAction, { ...engineeringAction, keywords: { unknown: 'value' } }]);
   assert.ok(own.some(gap => gap.pointer === '/steps/1/method'), JSON.stringify(own));
 });
 
-test('auxiliary engineering reads need the exact authorized signature, policy and author action on the selected device', () => {
+test('auxiliary engineering reads need the exact authorized signature and policy on the selected device, and name no action that is not the author\'s', () => {
   const { contract, profile } = fixture(true), catalog = engineeringCatalog();
   const base: PlanSlots = { bucket: 'bed-a', blocks: [], replacements: [], expects: [], steps: [globalAction, engineeringAction] };
   const denies = (name: string, options: { contract?: typeof contract; profile?: RuntimeProfile; catalog?: unknown; steps?: PlanStep[]; context?: LegacyGlobalRoute | PartitionRoute } = {}) => {
@@ -136,9 +139,9 @@ test('auxiliary engineering reads need the exact authorized signature, policy an
   const unknownLevel = engineeringCatalog(); delete signature(unknownLevel).access;
   denies('same text with no access declaration', { catalog: unknownLevel });
   const ambiguous = engineeringCatalog(), command = ambiguous.entries.find(entry => entry.words.join(' ') === 'show synthetic-state');
-  const other = structuredClone(signature(ambiguous)); other.reference = other.id = engineeringIdentity.signature + '-other';
+  const other = structuredClone(signature(ambiguous)); other.reference = other.id = engineeringIdentity.signature + '-other'; other.access.name = 'CLI_LEVEL_CONFIG';
   command.signatures.push(other);
-  denies('same text with two signatures', { catalog: ambiguous });
+  denies('same text with two signatures open to different levels', { catalog: ambiguous });
   const conflict = engineeringCatalog(), duplicate = structuredClone(signature(conflict)); duplicate.access.name = 'CLI_LEVEL_CONFIG';
   conflict.entries.find(entry => entry.words.join(' ') === 'show synthetic-state').signatures.push(duplicate);
   denies('same signature with conflicting levels', { catalog: conflict });
@@ -150,9 +153,10 @@ test('auxiliary engineering reads need the exact authorized signature, policy an
   denies('method not open in profile', { profile: { ...profile, allowed: profile.allowed.filter(call => call.method !== 'cmd_eng') } });
   for (const step of [
     { ...engineeringAction, object: 'widget-peer' }, { ...engineeringAction, cleanup: true },
-    { ...engineeringAction, keywords: { context: 'unknown' } }, { ...engineeringAction, author_step_refs: [] },
+    { ...engineeringAction, keywords: { context: 'unknown' } },
     { ...engineeringAction, author_step_refs: ['a1', 'unknown'] }, { ...engineeringAction, args: ['show synthetic-state', 'extra'] },
   ]) denies(JSON.stringify(step), { steps: [globalAction, step] });
+  for (const added of [{ ...engineeringAction, author_step_refs: [] }, (({ author_step_refs: _refs, ...rest }) => rest)(engineeringAction as PlanStep)]) assert.deepEqual(typedAuthorityGaps(contract, profile, { ...base, steps: [globalAction, added] }, undefined, catalog, [], undefined, undefined, undefined, globalRoute, sourceAtoms).filter(gap => gap.pointer === '/steps/1/method'), [], 'a read the writer added carries out no action of the author');
   denies('engineering cannot select a global actor', { steps: [engineeringAction] });
   denies('an unrelated ordinary call cannot select the actor', { steps: [{ ...globalAction, author_step_refs: [] }, engineeringAction] });
   denies('engineering does not become an unnamed partition exception', { context: route, steps: [selected, engineeringAction] });

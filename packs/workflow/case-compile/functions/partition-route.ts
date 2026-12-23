@@ -124,7 +124,8 @@ export function legacyGlobalGaps(contract: RuntimeContract | undefined, profile:
   for (const [index, step] of steps.entries()) {
     if (!deviceCall(contract, profile, step)) continue;
     // Engineering reads can only supplement an already selected global route; they never select it.
-    const engineeringRead = engineeringReads.has(index) && step.method === 'cmd_eng' && authorAction(step, actions);
+    // One that the writer added carries out no action of the author and names none.
+    const engineeringRead = engineeringReads.has(index) && step.method === 'cmd_eng' && !step.cleanup && (step.author_step_refs ?? []).every(id => actions.has(id));
     const route = legacyCall(contract, profile, step, engineeringRead);
     if (route?.device === device && !route.partition) continue;
     gaps.push({

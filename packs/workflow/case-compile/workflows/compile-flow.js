@@ -366,7 +366,7 @@ async function mergeSegmented(g, s, plansDir, outDir = s.merge.dir, batchNo = un
 async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir) {
   phase('测试执行')
   for (let slice = 1; slice <= WAIT_SLICES; slice++) {
-    const ran = await sh(nodeCmd('download-returns.ts') + ' ' + HUB + ' --run ' + q(run) + ' --out ' + q(outDir) + ' --wait ' + WAIT_SLICE + ' ' + ONE(), '等测试执行结果（第 ' + slice + ' 段）')
+    const ran = await sh(nodeCmd('download-returns.ts') + ' ' + HUB + ' --run ' + q(run) + ' --out ' + q(outDir) + ' --wait ' + WAIT_SLICE + (s.returns.last === undefined ? '' : ' --beside ' + q(s.returns.last)) + ' ' + ONE(), '等测试执行结果（第 ' + slice + ' 段）')
     const op = lastJson(ran.output)
     if (ran.code === EX.OK && op) return op.done === true && op.response && typeof op.response === 'object' ? op.response : op
     // Only a recorded wait on a still-running device job advances the polling window.
@@ -375,7 +375,11 @@ async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir) {
     const running = op?.name === 'operations/device-run/' + run && op.done === false &&
       op.error?.code === EX.TEMPFAIL && metadata?.schema === 'device-returns-operation@1' &&
       metadata.run === run && Array.isArray(metadata.ended) && metadata.ended.includes('running')
-    if (ran.rejected || ran.timedOut || ran.code !== EX.TEMPFAIL || !running) throw toolStop(ran, 'download-returns.ts', again)
+    if (ran.rejected || ran.timedOut || ran.code !== EX.TEMPFAIL || !running) {
+      const stop = toolStop(ran, 'download-returns.ts', again)
+      stop.noJob = ran.code === EX.TEMPFAIL && metadata?.run === run && Array.isArray(metadata.ended) && metadata.ended.length === 0
+      throw stop
+    }
     log('测试执行还没有结束，接着等（第 ' + slice + ' 段）')
   }
   throw failure(WORD.unavailable, '测试执行等了 ' + Math.round((WAIT_SLICES * WAIT_SLICE) / 60) + ' 分钟还没有结束，设备输出尚未保存', again + '，接着等这一轮')
@@ -680,7 +684,7 @@ async function compile() {
       if (!s.returns.done) {
         // A stop ends its launch, so a launch that finds the stop of an unsent dispatch recorded is a start again, and starting again is how the member says the reason was handled: the plans go to the Hub once more,
         // as they are, before the stored refusal is read again. Once for each returns directory: a launch that finds this directory already resubmitted only waits for what came of it.
-        if (s.returns.unsent && g.cp.stopped_unsent[s.merge.run] === s.returns.dir && g.cp.relaunch_resubmits[s.merge.run] !== s.returns.dir && resubmittable(s)) return { event: 'relaunch_resubmit' }
+        if (g.cp.stopped_unsent[s.merge.run] === s.returns.dir && g.cp.relaunch_resubmits[s.merge.run] !== s.returns.dir && resubmittable(s)) return { event: 'relaunch_resubmit' }
         return { event: s.returns.unsent && g.cp.stopped_unsent[s.merge.run] !== s.returns.dir ? 'handle_unsent' : 'wait_returns' }
       }
       return { event: s.returns.all_passed || s.volume?.result ? 'deliver' : 'analyze_and_rework' }
@@ -713,7 +717,14 @@ async function compile() {
     },
     async wait_returns(g) {
       const s = g.pos.state
-      const waited = await waitReturns(s), unsentOnly = Number(waited?.outcomes?.not_dispatched ?? 0) > 0 && !Number(waited?.outcomes?.effective ?? 0)
+      let waited
+      try { waited = await waitReturns(s) }
+      catch (error) {
+        // The Hub refused the dispatch before it made a job of it: the next launch hands the plans in again, as after a refused job.
+        if (error?.noJob) { g.cp.stopped_unsent[s.merge.run] = s.returns.dir; delete g.cp.relaunch_resubmits[s.merge.run]; g.dirty = false; await saveCheckpoint(g.cp) }
+        throw error
+      }
+      const unsentOnly = Number(waited?.outcomes?.not_dispatched ?? 0) > 0 && !Number(waited?.outcomes?.effective ?? 0)
       g.lastUnsent = unsentOnly ? waited : null
       if (!unsentOnly) {
         g.cp.idempotency[idemKey(s.merge.run, 'returns', s.returns.dir)] = 'effective'; g.dirty = true

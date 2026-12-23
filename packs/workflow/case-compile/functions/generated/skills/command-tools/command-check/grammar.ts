@@ -302,7 +302,7 @@ export function commandLines(text:string):Array<{text:string;start:number;end:nu
 export function commandIdentity(grammar:CommandGrammar,text:string,options?:CommandGrammarOptions):any|null {
  const tokens=commandTokens(text,options?.lexer),state=parseCommandState(grammar,text,options);
  if(!tokens||state.status!=='parsed')return null;
- const identities:any[]=[];
+ const identities:any[]=[],levels=new Map<string,Set<string>>();
  for(const definition of grammar.definitions??[]){
   if(definition.path!==state.path||!definition.words.every((word,i)=>tokens[i]?.value===word&&!tokens[i]?.quoted))continue;
   const args=tokens.slice(definition.words.length);
@@ -321,12 +321,13 @@ export function commandIdentity(grammar:CommandGrammar,text:string,options?:Comm
     return {position,name:param.name,raw,type:{...param.native_type!,catalog_type:param.type!},parsed};
    });
    identities.push({tree_root,path:definition.path,signature:signature.reference,parameters});
+   levels.set(signature.reference,(levels.get(signature.reference)??new Set()).add(JSON.stringify(signature.access??null)));
   }
  }
  // The expansions of one union-typed signature (catalog signatures under the same reference) bind positionally, as the declared
  // signature does: an optional parameter is skipped only when no expansion takes the argument there. Otherwise the expansion
  // whose type at an omitted optional union position rejects the argument binds it one position later, and the line has two
- // identities. Identities of different references are never merged.
+ // identities.
  const group=(identity:any)=>identity.path+'\u0000'+identity.signature;
  const positionsOf=(identity:any)=>identity.parameters.map(value=>value.position);
  const earlier=(a:number[],b:number[])=>{for(let i=0;i<a.length&&i<b.length;i++)if(a[i]!==b[i])return a[i]<b[i];return a.length<b.length;};
@@ -334,5 +335,8 @@ export function commandIdentity(grammar:CommandGrammar,text:string,options?:Comm
  for(const identity of identities){const positions=positionsOf(identity),best=first.get(group(identity));if(!best||earlier(positions,best))first.set(group(identity),positions);}
  const positional=identities.filter(identity=>JSON.stringify(positionsOf(identity))===JSON.stringify(first.get(group(identity))));
  const unique=[...new Map(positional.map(identity=>[JSON.stringify(identity),identity])).values()];
- return unique.length===1?unique[0]:null;
+ // Overloads of one path that read the written command alike, argument for argument, and are open to the same level leave one command: the first
+ // declared stands for it. Any difference leaves the command without an identity.
+ const reading=(identity:any)=>JSON.stringify([identity.path,identity.parameters.map(({position,raw,parsed})=>[position,raw,parsed]),[...levels.get(identity.signature)!].sort()]);
+ return new Set(unique.map(reading)).size===1?unique[0]:null;
 }

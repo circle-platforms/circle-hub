@@ -376,7 +376,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     const at = (step: number): string => checked.slots.steps[step]!.origin ?? `/steps/${step}`, isShell = hostShellOf(cfg.profile!);
     for (const { step, message } of hostTimeProblems(checked.slots.steps, isShell)) problems.push({ code: 'host_command_open', verdict: 'fail', pointer: at(step), message });
     for (const { step, message } of leftRunning(checked.slots.steps, isShell)) problems.push({ code: 'host_command_left_running', verdict: 'fail', pointer: at(step), message });
-    const escapes = (expect: PlanSlots['expects'][number]): boolean => assertionTarget(cfg.contract!, cfg.profile!, expect)?.matching === 'escaped_literal';
+    const escapes = (expect: PlanSlots['expects'][number]): boolean => ['escaped_literal', 'literal'].includes(String(assertionTarget(cfg.contract!, cfg.profile!, expect)?.matching));
     for (const { expect, message } of escapedTexts(checked.slots.expects, checked.slots.steps, escapes)) problems.push({ code: 'text_already_escaped', verdict: 'fail', pointer: `/slots/plan/0/data${checked.slots.expects[expect]!.origin ?? `/expects/${expect}`}`, message });
   }
   const items = isRecord(run) && Array.isArray(run.items) ? run.items : [];

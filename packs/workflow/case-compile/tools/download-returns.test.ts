@@ -629,3 +629,15 @@ test('downloadReturns keeps polling while pendingRetryAfterMs is set even if ear
   assert.equal(done.code, 0, done.stderr);
   assert.deepEqual(timing.pauses, [5_000]);
 });
+
+test('after a dispatch that did not reach a device the next wait goes on past its job, and ends at the limit of a run that shows no new one', async (t) => {
+  const h = await hub(jobs(), [deviceReturn, log, session, held]); t.after(h.close);
+  const dir = await mkdtemp(join(tmpdir(), 'cc-returns-beside-')), old = '9'.repeat(64), before = join(dir, 'returns-1');
+  const refused = { schema: 'run-jobs@1', run: RUN, jobs: [{ job: old, verification_run: RUN, plan_run: PLAN, items: ['case-a'], sha256: '1'.repeat(64), ended: 'done', outcome: 'not_dispatched', frozen: false, result: null, device_return: null, rows: null }] };
+  await mkdir(before); await writeFile(join(before, 'jobs.json'), JSON.stringify(refused));
+  const answering = (after: number) => { let step = 0; return { fetch: async (input: Parameters<typeof fetch>[0], init?: RequestInit) => (++step <= after ? new Response(JSON.stringify(refused), { status: 200 }) : globalThis.fetch(input, init)) }; };
+  const timing = clock(), done = await run(h.url, join(dir, 'returns-2'), ['--wait', '600', '--beside', before], timing, answering(3));
+  assert.equal(done.code, 0, done.stderr); assert.equal(timing.pauses.length, 3, 'the job of the attempt before is no answer to the plans that were handed in again');
+  const quiet = clock(), still = await run(h.url, join(dir, 'returns-3'), ['--wait', '3600', '--beside', before], quiet, answering(1_000));
+  assert.deepEqual([still.code, JSON.parse(still.stdout).outcomes ?? JSON.parse(still.stdout).response?.outcomes, quiet.pauses.reduce((sum, ms) => sum + ms, 0)], [0, { not_dispatched: 1 }, UNDISPATCHED_MS]);
+});

@@ -230,4 +230,7 @@ test('an assertion on a device whose every word the plan wrote itself, in a log 
   const reads = (literal: string) => fidelityBrief('r-1', RECORD, { blocks: [block('f', 'CONFIG', 'dut0', 'log query custom "probe %c %n"'), block('r', 'CONFIG', 'dut0', 'filter rule "rule1" drop'), block('q', 'STEP', 'host0', 'lookup www.example.com'), block('l', 'OBSERVE_ASSERT', 'dut0', 'show log', literal)] })!.mechanical.assertion_reads;
   assert.deepEqual(reads('probe .* www\\.example\\.com'), [{ text: 'probe .* www\\.example\\.com', reads: 4, command: 'show log', printed_for_every_request: ['probe (block 1)', 'www.example.com (block 3)'] }]);
   assert.deepEqual(reads('rule1'), [{ text: 'rule1', reads: 4, command: 'show log' }]);
+  // Without a log format of the plan nothing is known of what the device prints for every request: a table of it shows what it did.
+  const table = fidelityBrief('r-1', RECORD, { blocks: [block('c', 'CONFIG', 'dut0', 'widget window size 4096'), block('q', 'STEP', 'host0', 'send 4096 bytes'), block('t', 'OBSERVE_ASSERT', 'dut0', 'show widget', '4096')] })!.mechanical.assertion_reads;
+  assert.deepEqual(table, [{ text: '4096', reads: 3, command: 'show widget' }]);
 });

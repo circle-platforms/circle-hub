@@ -530,7 +530,7 @@ test('frozen lexer establishes a unique full command identity for both the autho
   assert.ok(outcomes(f).some(row => row.verdict === 'inconc' && row.pointer === pointer));
 });
 
-test('frozen lexer does not choose between distinct remaining complete signatures', () => {
+test('frozen lexer takes remaining complete signatures that read the command alike for one, and does not choose between others', () => {
   const { f, entry, original } = overloadedInterval();
   for (let i = 1; i < 6; i++) entry.signatures.push({
     ...structuredClone(original),
@@ -538,6 +538,9 @@ test('frozen lexer does not choose between distinct remaining complete signature
     reference: 'src:' + f.context.root + '/xml@1/x/integer-' + i + '/arguments',
   });
   Object.assign(f.subject.context, { command_policy: frozenLexerPolicy });
+  assert.deepEqual(outcomes(f).map(row => row.verdict), ['pass']);
+  const [name, seconds] = original.params;
+  entry.signatures.push({ ...structuredClone(original), id: 'later', reference: 'src:' + f.context.root + '/xml@1/x/later/arguments', params: [structuredClone(name), Object.assign(structuredClone(seconds), { name: 'retries', optional: true, default: '1' }), structuredClone(seconds)] });
   const result = outcomes(f);
   assert.ok(result.some(row => row.verdict === 'inconc' &&
     row.pointer === '/record/test_inputs/actions/0/adaptation/commands/0'));

@@ -92,9 +92,9 @@ export function preparationPlan(paths: readonly string[], root = ROOT, shared = 
   for (const input of paths) {
     const path = realpathSync(isAbsolute(input) ? input : resolve(repo, input));
     const parts = relative(repo, path).split(sep);
-    if (parts.length !== 3 || parts[0] !== 'packs' || parts.some(part => part === '..' || part === '')) throw new Error('请明确给出仓库 packs 下的包目录');
+    if ((parts.length !== 3 && parts.length !== 4) || parts[0] !== 'packs' || parts.some(part => part === '..' || part === '')) throw new Error('请明确给出仓库 packs 下的包目录');
     const manifest = JSON.parse(readFileSync(resolve(path, 'pack.json'), 'utf8')) as { id?: unknown };
-    if (typeof manifest.id !== 'string' || manifest.id !== parts[2]) throw new Error('包目录和 pack.json 的 id 不一致');
+    if (typeof manifest.id !== 'string' || (parts.length === 3 && manifest.id !== parts[2])) throw new Error('包目录和 pack.json 的 id 不一致');
     if (seen.has(path)) continue;
     seen.add(path);
     const own = resolve(path, 'pack-files.ts'), api = resolve(path, 'api.ts');
@@ -118,7 +118,8 @@ export function changedPacks(base: string, root = ROOT): string[] {
   const changed = git(['diff', '--name-only', '-z', '--no-ext-diff', '--no-renames', base, '--', 'packs/'], root);
   const untracked = git(['ls-files', '--others', '--exclude-standard', '-z', '--', 'packs/'], root);
   // A directory under packs/ without a pack.json is not a pack (packs/system/testing holds the stores the system packs' tests read).
-  return packsOfPaths((changed + untracked).split('\0').filter(Boolean)).filter((directory) => existsSync(resolve(root, directory, 'pack.json')));
+  const paths = (changed + untracked).split('\0').filter(Boolean), inner = paths.map((path) => path.split('/')).filter((parts) => parts.length > 4).map((parts) => parts.slice(0, 4).join('/'));
+  return [...new Set([...inner, ...packsOfPaths(paths)])].filter((directory) => existsSync(resolve(root, directory, 'pack.json')));
 }
 
 export function versionWarning(before: string | null, after: string): boolean {
@@ -150,10 +151,10 @@ function embeddedCopies(root: string, args: readonly string[] = []): { status: n
   return { status: result.status, said: result.stdout + result.stderr };
 }
 
-/** Every pack directory of the repository, relative to its root. */
+/** Every pack directory of the repository, relative to its root, and those that lie in the folder of another pack: each of them is published and signed alone. */
 export function allPacks(root = ROOT): string[] {
-  return ['product', 'skill', 'system', 'workflow'].flatMap((kind) => readdirSync(resolve(root, 'packs', kind), { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && existsSync(resolve(root, 'packs', kind, entry.name, 'pack.json'))).map((entry) => `packs/${kind}/${entry.name}`)).sort();
+  const within = (directory: string): string[] => readdirSync(resolve(root, directory), { withFileTypes: true }).filter((entry) => entry.isDirectory() && existsSync(resolve(root, directory, entry.name, 'pack.json'))).map((entry) => `${directory}/${entry.name}`);
+  return ['product', 'skill', 'system', 'workflow'].flatMap((kind) => within(`packs/${kind}`)).flatMap((path) => [path, ...within(path)]).sort();
 }
 
 /** Whether a pack has a generator of its own: a pack of texts alone has a manifest and nothing derived. */

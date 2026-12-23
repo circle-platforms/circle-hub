@@ -158,8 +158,8 @@
     },
     {
       "path": "functions/generated/command-grammar.ts",
-      "sha256": "10e2e660f80dd0009e8efa8dee2abba6785370c2f88f0286df605b1ebb286b6f",
-      "size": 22218
+      "sha256": "f195a0f4b41155f308118c21485cb3023e3692b98853d2fc2d746155bbdd371a",
+      "size": 22834
     },
     {
       "path": "functions/generated/vocabulary.ts",

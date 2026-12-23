@@ -297,7 +297,8 @@ function wordsOf(literal: string): string[] {
  */
 export function ownText(literal: string, reads: number | null, sent: readonly SentCommand[]): Array<{ word: string; block: number }> {
   const devices = new Set(sent.filter((one) => one.configures).map((one) => one.object)), read = sent.find((one) => one.block === reads);
-  if (!read || !devices.has(read.object)) return [];
+  // Only a log prints every request, and the program knows of one where the plan gave the device its format. A table of the device shows what the device did.
+  if (!read || !devices.has(read.object) || !sent.some((one) => one.configures && formatsIn(one.text).length > 0)) return [];
   // "show log custom" reads the setting 'log custom "..."' back: the format stands there as a setting, not as a printed line.
   const subject = read.text.replace(/^\S+\s+/, ''), readsBack = (line: string, format: string): boolean => line.slice(0, line.indexOf(format)).replace(/"$/, '').trim() === subject;
   const words = wordsOf(literal), found = words.flatMap((word) => {

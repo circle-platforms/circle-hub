@@ -190,9 +190,11 @@ export function engineeringReadStepIndexes(contract: RuntimeContract, profile: R
   const catalog = resolution.catalog;
   const policy = readCommandPolicy(catalog?.policy);
   // A downloaded locked tree is intentionally marked incomplete. Each selected line still needs its own unique complete parse.
-  if (!catalog || !policy || resolution.problems.length) return indexes;
+  // A problem of one command says nothing about the reads of other steps; one that names no step says that nothing was resolved.
+  const own = resolution.problems.map(({ pointer }) => /^\/steps\/(\d+)(?:\/|$)/.exec(pointer)?.[1]);
+  if (!catalog || !policy || own.includes(undefined)) return indexes;
   for (const { line, pointer, method, stepIndex, input_register } of deviceCommandLines(contract, profile, slots, resolution.answers)) {
-    if (method !== 'cmd_eng' || input_register !== undefined || slots.steps[stepIndex].cleanup || Object.hasOwn(slots.steps[stepIndex].keywords, 'context')) continue;
+    if (method !== 'cmd_eng' || own.includes(String(stepIndex)) || input_register !== undefined || slots.steps[stepIndex].cleanup || Object.hasOwn(slots.steps[stepIndex].keywords, 'context')) continue;
     const parsed = resolution.byPointer.get(pointer);
     if (!catalog.covered_lines?.includes(line) || !parsed || parsed.line !== line || parsed.segmentScope || isCommandTemplate(parsed.identity)) continue;
     const identity = parsed.identity;
