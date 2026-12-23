@@ -1500,18 +1500,22 @@ async function finishWaiting(state: PipelineState, g: Gates, actions: Action[]):
   }
 }
 
-// The places are given stage by stage (decisions 264 and 396): a free place goes to a due blind audit, then to a case that waits for its recomposition, then to one that waits for a writer.
+// The places are given stage by stage (decisions 264 and 396): a free place goes to a due blind audit, then to a case that waits for its recomposition, then to one that waits for a writer. The audits
+// of what does not run in this round come last (passed_before): under a new pack 61 of them were due at once, and eight writers waited behind them.
 async function fill(state: PipelineState, g: Pick<Gates, 'run'> & Partial<Gates>, actions: Action[], failed?: (c: CaseState, error: unknown) => void): Promise<void> {
   if (state.host_reads && g.start && g.hub && g.token) await hostReadReference(state, g).catch(() => undefined);
   await goOnFromRecord(state, g, actions);
   const running = () => state.cases.filter(atWork).length;
   // An audit takes about a minute and a writer about twenty. As the last in the queue a finished plan waited 74 minutes on average in a real compile, and one that was sent back was written again that much later.
-  for (const c of state.cases) {
-    if (running() >= state.width) break;
-    if (!auditWaits(c)) continue;
-    try { actions.push(await dispatchAudit(c, g)); }
-    catch (error) { stop(c, `场景保真审计没有做完：${error instanceof Error ? error.message : String(error)}`, 'audit_unfinished'); }
-  }
+  const audit = async (due: (c: CaseState) => boolean): Promise<void> => {
+    for (const c of state.cases) {
+      if (running() >= state.width) break;
+      if (!auditWaits(c) || !due(c)) continue;
+      try { actions.push(await dispatchAudit(c, g)); }
+      catch (error) { stop(c, `场景保真审计没有做完：${error instanceof Error ? error.message : String(error)}`, 'audit_unfinished'); }
+    }
+  };
+  await audit((c) => c.passed_before === undefined);
   for (const c of state.cases) {
     if (running() >= state.width) break;
     if (c.stage !== 'queued') continue;
@@ -1527,6 +1531,7 @@ async function fill(state: PipelineState, g: Pick<Gates, 'run'> & Partial<Gates>
     try { action = await toWriter(state, c, g); } catch (error) { (failed ?? taskNotMade)(c, error); }
     if (action) actions.push(action);
   }
+  await audit((c) => c.passed_before !== undefined);
 }
 
 /** A subagent is at work on the case, or its result is being judged. A record that is checked and waits for its hand-in, or a plan that waits for its audit, holds no place. */

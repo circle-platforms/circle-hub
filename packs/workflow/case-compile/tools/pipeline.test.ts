@@ -573,6 +573,22 @@ test('a free place goes to a due audit before a case that waits for its writer: 
   assert.deepEqual([step.actions.map((a) => a.label), waits.stage, due.stage], [['审计 01'], 'accepted', 'auditing']);
 });
 
+test('an audit of a plan that does not run in this round waits for the writers; one of a plan that does run goes before them', async () => {
+  await world(4);
+  const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model'), [rests, runs, waits, alsoRests] = state.cases as [CaseState, CaseState, CaseState, CaseState];
+  for (const c of [rests, runs, alsoRests]) {
+    Object.assign(c, { stage: 'auditing', audit_waits: true, record_accepted: true, attempts: { recompose: 1, write: 1 }, ...(c === runs ? {} : { device_passed: true, passed_before: 'returns-1' }) });
+    await mkdir(join('cases', c.k, 'audit'), { recursive: true }); await writeFile(join('cases', c.k, 'audit', `${c.k}.aaaa1111.brief.json`), '{}');
+  }
+  Object.assign(waits, { stage: 'accepted', record_accepted: true, attempts: { recompose: 1, write: 0 } });
+  state.width = 2;
+  const step = await resume(state, gates(tools(() => undefined).run));
+  assert.deepEqual([step.actions.map((a) => a.label), rests.audit_waits, alsoRests.audit_waits], [['审计 01', '编写 02'], true, true]);
+  state.width = 3;
+  await resume(state, gates(tools(() => undefined).run));
+  assert.deepEqual([rests.audit_waits, alsoRests.audit_waits], [undefined, true], 'a place that is still free goes to them');
+});
+
 test('a plan in which two auditors hold a step changed is rewritten once with the reason and stops when two hold the next one changed too, and a ready plan is delivered as it was when it became ready', async () => {
   await world(1);
   // An auditor says first what holds and names what does not at the end: the note of a real one was cut there on 2026-12-23.
