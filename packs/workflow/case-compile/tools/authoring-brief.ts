@@ -43,10 +43,11 @@ import {
 
 const parsed = (name: string, text: string): unknown => { try { return JSON.parse(text); } catch { throw new CallFailure("invalid_parameters", `${name} is not valid JSON`, "Re-download the complete JSON for this run and regenerate the brief"); } };
 
-const parameterOf = (data: unknown): { parameter?: { commands: string[]; name: string } } => {
-  const stated = isRecord(data) && isRecord(data.parameter) ? data.parameter : null;
-  if (!stated || typeof stated.name !== 'string' || !stated.name || !Array.isArray(stated.commands) || !stated.commands.length || !stated.commands.every((command) => typeof command === 'string' && command)) return {};
-  return { parameter: { commands: stated.commands as string[], name: stated.name } };
+/** The parameter a table row describes, for the commands of the heading above the row: the import may have found the name under an earlier heading. */
+const parameterOf = (entry: Record<string, unknown>): { parameter?: { commands: string[]; name: string } } => {
+  const stated = isRecord(entry.data) && isRecord(entry.data.parameter) ? entry.data.parameter : null, commands = entry.commands ?? stated?.commands;
+  if (!stated || typeof stated.name !== 'string' || !stated.name || !Array.isArray(commands) || !commands.length || !commands.every((command) => typeof command === 'string' && command)) return {};
+  return { parameter: { commands: commands as string[], name: stated.name } };
 };
 
 export async function readKnowledge(directory: string): Promise<BriefKnowledge | null> {
@@ -67,7 +68,8 @@ export async function readKnowledge(directory: string): Promise<BriefKnowledge |
         ...(Array.isArray(entry.fragments) ? { fragments: entry.fragments.filter((fragment): fragment is string => typeof fragment === 'string') } : {}),
         ...(isRecord(entry.data) ? { data: entry.data } : {}),
         ...(typeof entry.under === 'string' ? { under: entry.under } : {}),
-        ...parameterOf(entry.data),
+        ...(typeof entry.unsettled === 'string' ? { unsettled: entry.unsettled } : {}),
+        ...parameterOf(entry),
       })),
     });
   }

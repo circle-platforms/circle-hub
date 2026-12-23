@@ -61,6 +61,8 @@ const WORD = { invalid: '参数无效', missing: '不存在', denied: '无权限
 const CATEGORY_PREFIX = /^(参数无效|无权限|不存在|已被占用|暂时不可用)：/u
 // For Circle's display: the subagents sent so far by stage, the total last said for each stage, and a subagent's name with its case's mind-map id.
 const SENT = { 重组: 0, 编写: 0, 审计: 0, 失败分析: 0 }, SAID = {}
+// Those of them that handed back no result, by the same stages, for the last reply.
+const LOST = { 重组: 0, 编写: 0, 审计: 0, 失败分析: 0 }
 const shown = (label, autoid) => (autoid ? label + ' · ' + autoid : label)
 // Said to a subagent that hands its result back through a schema. What the fields hold is said in the schema alone, and what an analyst writes in them in its role.
 const HAND_BACK = 'Hand the task back with structured_output, not with a reply. The call ends your work on this case.'
@@ -246,9 +248,18 @@ async function invokeAgent(prompt, options) {
   try { return { value: await agent(prompt, options) } }
   catch (error) { return { value: null, refused: saidBy(error) } }
 }
-const missingResult = (label, refusal) => refusal === undefined
-  ? label + ' 的子代理没有交回结果'
-  : label + ' 的子代理调用结束：' + refusal
+// Called once for each subagent that handed back no result, so it counts them too.
+const missingResult = (label, refusal) => {
+  LOST[label.split(' ')[0]] += 1
+  return refusal === undefined
+    ? label + ' 的子代理没有交回结果'
+    : label + ' 的子代理调用结束：' + refusal
+}
+// The last reply says by role how many there were in this launch, and nothing where there were none. People call the role of an auditor 审核.
+const withLost = (result) => {
+  const roles = Object.entries(LOST).filter(([, n]) => n > 0).map(([stage, n]) => (stage === '审计' ? '审核' : stage) + ' ' + n + ' 个')
+  return roles.length && typeof result.reply === 'string' ? { ...result, reply: result.reply + '\n这次启动里没有交回结果的子代理：' + roles.join('、') + '。' } : result
+}
 
 async function writeLoop(g) {
   phase('编写')
@@ -492,7 +503,7 @@ async function analyze(g, s, rows) {
     const taskFile = 'tasks/analysis/' + r.k + '-' + n + '-1.md'
     const hist = n === 1 ? '' : ' --round ' + n + (r.round_limit === undefined || r.round_limit === 3 ? '' : ' --round-limit ' + r.round_limit) + ' --prior-plans ' + q(r.prior.map((p) => p.plans).join(',')) + ' --prior-returns ' + q(r.prior.map((p) => p.returns).join(',')) + (r.prior.some((p) => p.notes) ? ' --prior-notes ' + q(r.prior.map((p) => p.notes ?? '-').join(',')) : '')
     const note = 'Plan executed this round: cases/' + r.k + '/ready/' + r.index + '.json; device returns directory: ' + r.returns + ' (index: index.json)'
-    const made = await sh(nodeCmd('task-brief.ts') + ' --role attribution --case ' + q(r.autoid) + ' --brief ' + q(r.log ? r.returns + '/' + r.log : r.returns) + ' --out ' + q(within(s.round_dir, 'analysis/' + r.index + '.json')) + ' --task-file ' + q(taskFile) + ' --run ' + q(s.plan_dir) + ' --item ' + q(r.item_file) + hist + ' --note ' + q(safe(note)), '准备失败分析 ' + r.k)
+    const made = await sh(nodeCmd('task-brief.ts') + ' --role attribution --case ' + q(r.autoid) + ' --brief ' + q(r.log ? r.returns + '/' + r.log : r.returns) + ' --out ' + q(within(s.round_dir, 'analysis/' + r.index + '.json')) + ' --task-file ' + q(taskFile) + ' --run ' + q(r.plan_dir ?? s.plan_dir) + ' --item ' + q(r.item_file) + hist + ' --note ' + q(safe(note)), '准备失败分析 ' + r.k)
     if (made.code !== EX.OK || firstLine(made.output) === '') {
       await rememberUnavailable(r, '失败分析 ' + r.k + ' 的任务书未生成', firstLine(made.output) || '工具没有交回任务书（退出码 ' + made.code + '）')
       continue
@@ -512,7 +523,7 @@ async function analyze(g, s, rows) {
       if (answer === null || answer === undefined) { const fact = missingResult(label, result.refused); unanswered.push({ task, fact }); log(fact); return }
       if (typeof answer !== 'object') refusal = label + ' 没有交回结构化结论'
       else {
-        const ran = await sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --item ' + q(r.item_file) + ' --run ' + q(s.plan_dir) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
+        const ran = await sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --item ' + q(r.item_file) + ' --run ' + q(r.plan_dir ?? s.plan_dir) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
         if (ran.code === EX.OK) {
           kept.add(r.index); g.cp.idempotency[noteKey(r)] = r.autoid; g.dirty = true
           const left = lastJson(ran.output)?.left_out
@@ -783,7 +794,7 @@ async function compile() {
       // Nothing left to deliver, or every workbook of what is left has passed as a whole.
       if (s.counts.ready === 0 || s.counts.in_run === 0) return over
       if (s.unjudged) return { event: 'take_apart' }
-      if (!s.merge.run) return { event: s.merge.refused ? 'reopen_refused' : 'merge_step' }
+      if (!s.merge.run && !s.returns.done) return { event: s.merge.refused ? 'reopen_refused' : 'merge_step' }
       if (pendingResidueChecks(g, s).length) return { event: 'residue_check' }
       if (!s.returns.done) return { event: returnsStep(g, s) }
       return s.returns.all_passed || s.volume?.result ? over : { event: 'analyze_and_rework' }
@@ -811,7 +822,13 @@ async function compile() {
     },
     async merge_step(g) {
       const s = g.pos.state, resume = s.merge.in_progress && typeof s.plans.latest === 'string' && s.plans.latest !== '', plansDir = resume ? s.plans.latest : s.plans.dir
-      if (!resume) { await pipeline('collect --state ' + q(ctx.state) + ' --out ' + q(plansDir), '收拢就绪的计划'); g.cp.idempotency[idemKey(s.plan_run, 'collect', plansDir)] = plansDir; g.dirty = true }
+      if (!resume) {
+        // It looks at the test hosts too: what a case that was cut off left running there stands in the output of the next ones. It is told and nothing is ended.
+        const got = await pipeline('collect --state ' + q(ctx.state) + ' --out ' + q(plansDir) + ' ' + HUB + ' ' + ONE(), '收拢就绪的计划')
+        if (typeof got.hosts_left === 'string') log(got.hosts_left)
+        if (Array.isArray(got.hosts_unread) && got.hosts_unread.length && !g.hostsUnread) { g.hostsUnread = true; log('测试主机上有没有留下的进程，这次没有读到：' + clip(got.hosts_unread.join('；'), 400)) }
+        g.cp.idempotency[idemKey(s.plan_run, 'collect', plansDir)] = plansDir; g.dirty = true
+      }
       const handleRefused = async (refused) => {
         const refusedFile = (await readPosition()).state.merge.refused
         if (refusedFile) return { event: 'next' }
@@ -920,5 +937,5 @@ async function compile() {
   })
 }
 
-try { root = parameters(); ctx = root; return await compile() }
+try { root = parameters(); ctx = root; return withLost(await compile()) }
 catch (error) { return error instanceof Stop ? error.result : { status: 'stopped', reason: WORD.unavailable + '：' + sentence(String(error?.message ?? error)) + sentence(again) } }

@@ -28,6 +28,11 @@ test('a reference goes under the new tree while its text stands at the same plac
   const first = published('e', 31, 'pool <name>'), asked = reference('e', 'commands/pool', 31);
   assert.deepEqual(underTree(asked, [first], published('f', 32, 'pool <name>')), { value: reference('f', 'commands/pool', 32), changed: [] });
   assert.deepEqual(underTree(asked, [first], published('f', 32, 'pool <name> [size]')).changed, ['commands/pool'], 'what the command takes is part of the text');
+  // A draft may cite a reference with its hashes cut short: it stands for the one entry that begins so, and for none where two do.
+  const cut = (at: string, sign: string): string => `tree:${root(at).slice(0, 12)}/commands/pool@${sign.repeat(12)}`, entries = (at: string, signs: string[]) => treeTexts(JSON.stringify({ path: '/commands/pool', root: root(at), entries: signs.map((sign, n) => ({ entry: sign, kind: 'definition', statement: `pool ${n}`, reference: `tree:${root(at)}/commands/pool@${sign}` })) }))!;
+  const old = entries('a', ['7'.repeat(64), '8'.repeat(64)]), next = entries('b', ['9'.repeat(64), '8'.repeat(64)]);
+  assert.deepEqual(underTree([cut('a', '7'), cut('a', '8')], [old], next), { value: [`tree:${root('b')}/commands/pool@${'9'.repeat(64)}`, `tree:${root('b')}/commands/pool@${'8'.repeat(64)}`], changed: [] });
+  assert.deepEqual(underTree(cut('a', '0'), [before], now), { value: `tree:${root('b')}/commands/pool@${'0'.repeat(12)}`, changed: [] }, 'two entries begin with twelve zeros: the check of the plan refuses it under the new tree as under the old one');
   // A checkpoint of a plan names its tree by the root alone. Another digest is left as it is.
   const checkpoints = (letter: string) => ({ criteria: [{ scope_root: root(letter), literal: 'pool a' }], receipt: root('9') });
   assert.deepEqual(underTree(checkpoints('a'), [before], now), { value: checkpoints('b'), changed: [] });

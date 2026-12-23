@@ -29,14 +29,22 @@ const rendered = (over: Partial<FailurePacketInput>): string => renderFailurePac
 
 test('an output that came back without its beginning is said to be the end of one, at the place where it stands', () => {
   const steps = '2026-01-01 00:00:03 #######   step22: 合成步骤\n2026-01-01 00:00:03 host1 executes command: true\n';
-  const headed = (log: string, session = SESSION): string[] => rendered({ log: { file: 'r/log.txt', text: log }, sessions: [{ file: 'r/dut0.txt', text: session }] }).split('\n').filter((line) => /^[ES]1 \(/.test(line));
-  assert.deepEqual(headed(steps), ['E1 (r/log.txt, 3 lines, the end of a longer output: it begins at step 22; what stood before was not returned):', 'S1 (r/dut0.txt, 3 lines):']);
+  const headed = (log: string, session = `\n${SESSION}`, over: Partial<FailurePacketInput> = {}, file = 'r/dut0.txt'): string[] => rendered({ log: { file: 'r/log.txt', text: log }, sessions: [{ file, text: session }], ...over }).split('\n').filter((line) => /^[ES]1 \(/.test(line));
+  assert.deepEqual(headed(steps), ['E1 (r/log.txt, 3 lines, the end of a longer output: it begins at step 22; what stood before was not returned):', 'S1 (r/dut0.txt, 4 lines):']);
   assert.match(headed('(35652 characters before this line are left out)\n\n' + steps)[0]!, /the end of a longer output: it begins at step 22/);
   assert.equal(headed('2026-01-01 00:00:01 ***   case discription    ***\n' + steps)[0], 'E1 (r/log.txt, 4 lines):');
   // The gateway alone kept the last 12,000 characters of a session and said nothing of it.
   assert.match(headed(steps, 'line of a table\n'.repeat(740))[1]!, /, the end of a longer output; what stood before was not returned\):$/);
+  // It drops whole lines, so with long ones less than that is left. What is left then begins at the prompt of a later command, and no whole session does.
+  const cut = /, the end of a longer output; what stood before was not returned\):$/, sent = { steps: [{ command: 'host1.shell: stty cols 4000' }, { command: 'dut0.exec: widget on', line: 'widget on' }], expects: [] };
+  assert.match(headed(steps, 'host1# printf part-7 >><internal-path>\nhost1# cat <internal-path>\ndone\n', { sent }, 'r/host1.txt')[1]!, cut);
+  // A session that has the first command of the plan is whole, whatever its length.
+  assert.doesNotMatch(headed(steps, 'Welcome to host1\nhost1# stty cols 4000\n' + 'line of a table\n'.repeat(700), { sent }, 'r/host1.txt')[1]!, cut);
+  assert.doesNotMatch(headed(steps, 'WidgetOS# widget on\n' + 'line of a table\n'.repeat(700), { sent })[1]!, cut);
   assert.doesNotMatch(rendered({}), /are given whole|nothing more in those files/);
   assert.match(rendered({}), /A check reads the whole answer of its step, also a part that was not returned\./);
+  // Two cases that send from one host have one source address: the port alone tells their requests apart, where an output has it.
+  assert.doesNotMatch(rendered({}), /source address and port tell them/);
 });
 
 test('the steps of a plan get the second at which the log has them begin, found by their descriptions and counted from the first one in it', () => {
@@ -180,6 +188,8 @@ test('numbers that changed between two answers to one command are listed, summed
   const session = { file: 'dut0.txt', text: ['DUT# show widget errors', 'bad_frames   :   1   2', 'refused : 4', 'dup 1', 'dup 2', 'DUT# show widget table', 'x 1', 'DUT# show widget errors', 'bad_frames   :   1   5', 'refused : 4', 'dup 1', 'dup 9', 'DUT# '].join('\n') };
   assert.deepEqual(counterChanges([session]), [{ kind: 'computed', session: 'S1', command: 'show widget errors', rows: [{ name: 'bad_frames', from: 3, to: 6 }] }]);
   assert.deepEqual(counterChanges([{ file: 'x', text: 'DUT# show a\nn 1\nDUT# ' }]), []);
+  const logs = 'host1# cat <internal-path>\nanswers 3\nhost1# cat <internal-path>\nanswers 48\nhost1# ';
+  assert.deepEqual(counterChanges([{ file: 'host1.txt', text: logs }]), [], 'the files of two commands whose paths are hidden are no two answers to one');
   const host = 'root@host1:/srv/a# ', call = (n: number) => `${host}python3 /tmp/circle-py-1a2b3c4d/py run ${n}-0a0b0c0${n} 30 count.py 80`;
   assert.deepEqual(counterChanges([{ file: 'host1.txt', text: [call(1), 'responses 1', '[count.py exit 0, call 1-0a0b0c01]', call(2), 'responses 5', host].join('\n') }]), [{ kind: 'computed', session: 'S1', command: 'count.py 80', rows: [{ name: 'responses', from: 1, to: 5 }] }], 'a script run twice is one command, whatever number the runner gives each call');
 });

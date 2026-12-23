@@ -52,7 +52,9 @@ export interface CaseView {
   passed_in?: string; whole?: true;
   /** It passed before the last renewal, and nobody has changed its plan. Until it is left out of the run (reopen), it stands as `passed_already` in the counts. */
   passed_before?: string;
-  /** Rounds that ended for the case without a run: the audit had sent its plan back twice, or no writer had left a new one. `next_round`: this one did, and the next one has the case written again. */
+  /** It failed in the run with these returns, in this round, before the rest of the round was opened anew: it is not in the run the compile is at, and one of the failures of the round. */
+  failed_in?: string;
+  /** Rounds that ended for the case without a run: the audit had sent its plan back twice, or no writer had left a new one that the checks take. `next_round`: this one did, and the next one has the case written again. */
   audit_rounds?: number; unwritten_rounds?: number; next_round?: true;
   after_record?: { taken?: true }; hand_in?: unknown;
   prior?: Array<{ plans: string; returns: string; notes?: string }>;
@@ -70,6 +72,7 @@ export interface ReturnRow {
   /** The returns directory of the batch the row ran in: its log, its sessions and its index.json are there. */ returns: string;
   /** The last round the case may come to, counted with the rounds it had under an earlier pack: those do not use up the ones it has now. */ round_limit: number;
   /** The item file of the case in the plan run these returns belong to: it names the item the case's plans are filed under. */ item_file: string;
+  /** The directory of that plan run, where it is not the one the compile is at. */ plan_dir?: string;
   prior: Array<{ plans: string; returns: string; notes?: string }>;
 }
 export interface ResidueCheck { device: string; line: string; out: string }
@@ -88,7 +91,7 @@ export interface Position {
     /** How many subagents the pipeline has at work at a time (its recomposers, writers and auditors); the workflow has no more failure analyses at work than that. */
     width: number;
     volume: { n: number; result?: 'passed' | 'failed' } | null;
-    counts: { cases: number; in_play: number; ready: number; /** Of the cases in play, those the plan run of this round has: the others passed in an earlier one. */ in_run: number; stopped: number; excluded: number; /** Left out of this round alone, because the audit sent their plans back or no writer left one: the next round has them written again. */ next_round?: number; unfinished: number };
+    counts: { cases: number; in_play: number; ready: number; /** Of the cases in play, those the plan run of this round has: the others passed in an earlier one. */ in_run: number; stopped: number; excluded: number; /** Left out of this round alone, because the audit sent their plans back or no writer left one that the checks take: the next round has them written again. */ next_round?: number; unfinished: number };
     device_rounds: number;
     stopped: Array<{ k: string; autoid: string; reason: string; kind?: 'judge_refused'; resume_judge?: boolean }>;
     /** The registered causes of a failure with their labels: the hand-back of a failure analysis takes one of these codes. */
@@ -182,7 +185,7 @@ export async function judgedPlanRun(round: string, planRun: string, mergeRun: st
 }
 
 type Rounds = { device_rounds?: number; audit_rounds?: number; unwritten_rounds?: number };
-/** The rounds a case has used up: those that ran it on the device without a pass, and those in which it did not run, because the audit sent its plan back twice or no writer left a new one. */
+/** The rounds a case has used up: those that ran it on the device without a pass, and those in which it did not run, because the audit sent its plan back twice or no writer left a new one that the checks take. */
 export const usedRounds = (c: Rounds): number => (c.device_rounds ?? 0) + (c.audit_rounds ?? 0) + (c.unwritten_rounds ?? 0);
 /** The last round of a case, in the numbering of its history: the rounds behind it and those it has left. A run that is no device round, and a round under an earlier pack, uses none. */
 export const roundLimit = (c: Rounds & { prior?: readonly unknown[] }): number => (c.prior?.length ?? 0) + Math.max(0, MAX_ROUNDS - usedRounds(c));
@@ -289,7 +292,7 @@ export async function latestReturns(round: string): Promise<{ dir: string; index
   return first ? { dir: first.dir, index: first.index } : null;
 }
 
-const itemFile = (state: StateView, c: CaseView): string => join(state.plan_dir, 'items', `${c.run_index ?? c.plan.index}.json`);
+const itemFile = (planDir: string, c: CaseView): string => join(planDir, 'items', `${c.run_index ?? c.plan.index}.json`);
 
 async function deterministicResidueChecks(input: {
   round: string;
@@ -381,7 +384,8 @@ export async function position(input: { state: string; open: string; recomposeDi
   // (a round can hold the third batch alone). A compile of one batch has batch 1 alone, kept in the directories without a batch suffix.
   const roundRecord = typeof state.open === 'string' && state.open !== '' ? await readJson(state.open) : null;
   const listed = isRecord(roundRecord) && Array.isArray(roundRecord.batches) ? roundRecord.batches.filter(isRecord) : [];
-  const left = new Set(state.cases.filter((c) => c.stage === 'excluded' || c.passed_in !== undefined).map((c) => c.autoid));
+  const failedBefore = state.cases.filter((c) => c.stage === 'ready' && c.failed_in !== undefined);
+  const left = new Set(state.cases.filter((c) => c.stage === 'excluded' || c.passed_in !== undefined || c.failed_in !== undefined).map((c) => c.autoid));
   const batched = isRecord(roundRecord) && inBatches(roundRecord);
   const batchNumbers = batched ? listed.filter((b) => Number.isInteger(b.batch) && Array.isArray(b.cases) && b.cases.some((id) => !left.has(String(id)))).map((b) => Number(b.batch)) : [1];
 
@@ -403,7 +407,7 @@ export async function position(input: { state: string; open: string; recomposeDi
   const relaunchResubmits = isRecord(checkpoint) && isRecord(checkpoint.relaunch_resubmits) ? checkpoint.relaunch_resubmits : {};
   const settledUnsent = new Map<number, { batch: number; dir: string; index: Record<string, unknown> }>();
   // So is one that is alone in its round while cases that passed in earlier rounds wait for the delivery.
-  const waiting = inPlay.some((c) => c.passed_in !== undefined);
+  const waiting = inPlay.some((c) => c.passed_in !== undefined || c.failed_in !== undefined);
   if (batched && (batchNumbers.length > 1 || waiting)) {
     for (const batch of batchNumbers) {
       if (returned.some((r) => r.batch === batch)) continue;
@@ -424,7 +428,9 @@ export async function position(input: { state: string; open: string; recomposeDi
   const merge = merges.find((m) => m.batch === at) ?? { batch: at, run: null, latest: undefined, refused: null, inProgress: false };
   const { run, latest, refused, inProgress, started } = merge;
   const complete = (returned.length > 0 || waiting && settledUnsent.size > 0) && batchNumbers.every(isBack);
-  const done = complete ? (returned.find((r) => r.batch === batchNumbers[0]) ?? returned[0] ?? settledUnsent.get(batchNumbers[0]!)!) : null;
+  // Where nothing is left to run and some had failed before the rest was opened anew, the round is over with their returns.
+  const over = failedBefore.length > 0 && inPlay.every((c) => left.has(c.autoid)) ? { batch: at, dir: failedBefore[0]!.failed_in!, index: await readIndex(failedBefore[0]!.failed_in!) as Record<string, unknown> } : null;
+  const done = complete ? (returned.find((r) => r.batch === batchNumbers[0]) ?? returned[0] ?? settledUnsent.get(batchNumbers[0]!)!) : over;
   const ownAttempts = attempts.filter((a) => a.batch === at);
   let unsent = false;
   const unsentFacts: Array<{ fact: string; next_action: string }> = [];
@@ -451,12 +457,16 @@ export async function position(input: { state: string; open: string; recomposeDi
   let passed = 0;
   const rows: ReturnRow[] = [];
   const byCase = roundRows(returned), blamed = culprits([...byCase.values()].map((found) => found.row));
-  const rowOf = (c: CaseView, row: Record<string, unknown>, dir: string): ReturnRow => ({
+  const rowOf = (c: CaseView, row: Record<string, unknown>, dir: string, planDir?: string): ReturnRow => ({
     k: c.k, autoid: c.autoid, index: c.plan.index, verdict: String(row.verdict ?? ''), failed: failedRow(row, blamed), unjudged: unjudged(row),
     output: typeof row.log === 'string' || (isRecord(row.sessions) && Object.values(row.sessions).some((file) => typeof file === 'string')),
-    log: typeof row.log === 'string' ? row.log : null, returns: dir, item_file: itemFile(state, c), round_limit: roundLimit(c), prior: (c.prior ?? []).map((p) => ({ ...p })),
+    log: typeof row.log === 'string' ? row.log : null, returns: dir, item_file: itemFile(planDir ?? state.plan_dir, c), ...(planDir === undefined ? {} : { plan_dir: planDir }), round_limit: roundLimit(c), prior: (c.prior ?? []).map((p) => ({ ...p })),
   });
-  const soFar = done ? [] : state.cases.flatMap((c) => { const found = c.stage === 'ready' ? byCase.get(c.autoid) : undefined; return found && found.row.verdict !== 'pass' ? [rowOf(c, found.row, found.dir)] : []; });
+  const earlier = (await Promise.all(failedBefore.map(async (c) => {
+    const found = (await rowsOfRound(c.failed_in!))?.get(c.autoid), planDir = (state.plan_history ?? []).findLast((one) => roundDirectory(one.dir) === dirname(c.failed_in!))?.dir;
+    return found ? [rowOf(c, found.row, found.dir, planDir)] : [];
+  }))).flat();
+  const soFar = done ? [] : [...earlier, ...state.cases.flatMap((c) => { const found = c.stage === 'ready' ? byCase.get(c.autoid) : undefined; return found && found.row.verdict !== 'pass' ? [rowOf(c, found.row, found.dir)] : []; })];
   if (done) {
     const unsentCaseDir = new Map<string, string>();
     for (const batchRow of listed) {
@@ -465,17 +475,18 @@ export async function position(input: { state: string; open: string; recomposeDi
       if (!settled || !Array.isArray(batchRow.cases)) continue;
       for (const id of batchRow.cases) unsentCaseDir.set(String(id), settled.dir);
     }
-    for (const c of state.cases.filter((row) => row.stage === 'ready' && row.passed_in === undefined)) {
+    rows.push(...earlier);
+    for (const c of state.cases.filter((row) => row.stage === 'ready' && row.passed_in === undefined && row.failed_in === undefined)) {
       const found = byCase.get(c.autoid);
       const row = found?.row;
       if (row?.verdict === 'pass') { passed++; continue; }
       if (!found || !row) {
         const unsentDir = unsentCaseDir.get(c.autoid);
         if (unsentDir !== undefined) {
-          rows.push({ k: c.k, autoid: c.autoid, index: c.plan.index, verdict: 'not_dispatched', failed: false, unjudged: true, output: false, log: null, returns: unsentDir, item_file: itemFile(state, c), round_limit: roundLimit(c), prior: (c.prior ?? []).map((p) => ({ ...p })) });
+          rows.push({ k: c.k, autoid: c.autoid, index: c.plan.index, verdict: 'not_dispatched', failed: false, unjudged: true, output: false, log: null, returns: unsentDir, item_file: itemFile(state.plan_dir, c), round_limit: roundLimit(c), prior: (c.prior ?? []).map((p) => ({ ...p })) });
           continue;
         }
-        rows.push({ k: c.k, autoid: c.autoid, index: c.plan.index, verdict: 'missing', failed: true, unjudged: false, output: false, log: null, returns: done.dir, item_file: itemFile(state, c), round_limit: roundLimit(c), prior: (c.prior ?? []).map((p) => ({ ...p })) });
+        rows.push({ k: c.k, autoid: c.autoid, index: c.plan.index, verdict: 'missing', failed: true, unjudged: false, output: false, log: null, returns: done.dir, item_file: itemFile(state.plan_dir, c), round_limit: roundLimit(c), prior: (c.prior ?? []).map((p) => ({ ...p })) });
         continue;
       }
       rows.push(rowOf(c, row, found.dir));

@@ -27,6 +27,7 @@ import { licensedAddressTexts } from './replacement-source.ts';
 import { blockChecks, foundTimes, runtimeBlocks, stepOps } from './block-runtime.ts';
 import { parseRuntimeContract, runtimeMethod, scopeAllows, type RuntimeContract } from './runtime-contract.ts';
 import { loadRunObjects } from './source-materials.ts';
+import { withDefaults } from './plan-defaults.ts';
 import { CallFailure, englishFact, inEnglish, isRecord, objectRefSha256, readObjectByRef } from './text.ts';
 
 export { BASE_IR_SCHEMA, PLAN_IR_SCHEMA_VERSION, assertNoLoweredLiterals, specializePlanIrSchema, type LoweredPlanPayload, type PlanLoweringProblem, type PlanReviewFlag };
@@ -239,7 +240,9 @@ export function lowerPlanIrRecord(parsed: Record<string, unknown>, params: { run
   if (!built.ctx || !built.contract || !built.profile) return { ok: false, problems: built.problems };
   const record = recompositionRecordOf(params.item, params.late);
   const normalized = normalizeRunnerOptionKeywords(withoutForeignLiterals(parsed, params.item, record), built.contract, built.profile);
-  const lowered = lowerPlanIr(bindObservationSlots(normalized, record), built.ctx);
+  const { plan, problems } = withDefaults(bindObservationSlots(normalized, record), params.item, record);
+  if (problems.length) return { ok: false, problems };
+  const lowered = lowerPlanIr(plan, built.ctx);
   return lowered.ok ? { ok: true, value: lowered.payload, review_flags: lowered.review_flags } : lowered;
 }
 
@@ -322,28 +325,17 @@ export async function resolvePlanWithRunDir(parsed: unknown, runDirectory: strin
   return lowered.ok ? { ok: true, value: lowered.value as unknown as Record<string, unknown>, wasIr: true, review_flags: lowered.review_flags } : lowered;
 }
 
-export async function summarizeRunPlanSchema(runDirectory: string): Promise<string | null> {
+/** The checks the executor of a run carries out, by the op that a draft gives them, and the relations it tells between two kept outputs. Without an op the text is found. */
+export interface RunChecks { steps: string[]; blocks: string[]; relations: string[] }
+export async function checksOfRun(runDirectory: string): Promise<RunChecks | null> {
   try {
-    const run = JSON.parse(await readFile(join(runDirectory, 'run.json'), 'utf8'));
+    const run: unknown = JSON.parse(await readFile(join(runDirectory, 'run.json'), 'utf8'));
     if (!isRecord(run)) return null;
-    const objects = await loadRunLoweringInputs(runDirectory, run), schema = specializePlanSchemaForRun(run, objects), inputs = resolveGroupInputs(run, objects);
-    if (!schema || !inputs) return null;
-    const defs = isRecord(schema.$defs) ? schema.$defs : {}, variants = isRecord(defs.call) && Array.isArray(defs.call.oneOf) ? defs.call.oneOf.filter(isRecord) : [];
-    const calls = variants.map((v) => { const p = isRecord(v.properties) ? v.properties : {}, kw = isRecord(p.keywords) && Array.isArray(p.keywords.required) ? p.keywords.required as string[] : []; return `${isRecord(p.object) ? p.object.const : '?'}.${isRecord(p.method) ? p.method.const : '?'}${kw.length ? `(req:${kw.join(',')})` : ''}`; });
-    // A method that takes the text of an assertion is refused as a call of a step. The profile says which these are; they were known by the name of the object that one executor gives them.
-    const asserting = new Set(inputs.profile.allowed.filter((call) => Object.values(call.parameters).includes('literal_assertion')).map((call) => `${call.object}.${call.method}`));
-    const checks = calls.filter((call) => asserting.has(call.split('(')[0]!)), sent = calls.filter((call) => !checks.includes(call));
-    const bProps = isRecord(schema.properties) && isRecord(schema.properties.blocks) && isRecord(schema.properties.blocks.items) && isRecord(schema.properties.blocks.items.properties) ? schema.properties.blocks.items.properties : {};
-    const enumOf = (k: unknown) => (isRecord(k) && Array.isArray(k.enum) ? [...new Set(k.enum as string[])].join('/') : '');
-    // What a check can say, as the self-check takes it. One list for steps and blocks offered `found` to an entry of expects, which has no such op, and both relations to a run whose executor tells none.
+    const inputs = resolveGroupInputs(run, await loadRunLoweringInputs(runDirectory, run));
+    if (!inputs) return null;
     const able = blockChecks((inputs.profile.block_model === true && runtimeBlocks(inputs.contract)) || {}, foundTimes(inputs.contract), inputs.profile.allowed);
-    const ops = able.literal.map((row) => row.op).join('/'), rels = able.relations.join('/'), fmts = enumOf(isRecord(bProps.table) && isRecord(bProps.table.properties) ? bProps.table.properties.format : null);
-    return [
-      `- Run-specialized \`plan-ir@1\` (strict enums; omit lowered fields \`bucket\`/\`recomposition\`/\`scope_root\`/\`quote.text\`, RFC 3849, and raw inventory IPs):`,
-      ...(sent.length ? [`  · Allowed calls of steps and blocks (${sent.length}): ${sent.join(', ')}`] : []),
-      ...(checks.length ? [`  · Assertions run as ${checks.join(', ')}: they stand in expects or assertions[], and are refused as a call`] : []),
-      `  · Op of a check in expects: ${['none (the text is found)', ...stepOps(inputs.contract, inputs.profile)].join(', ')}`,
-      ...(ops || rels || fmts ? [`  · Allowed enums of blocks: ${[ops ? `op=[${ops}]` : '', rels ? `relation=[${rels}]` : '', fmts ? `table.format=[${fmts}]` : ''].filter(Boolean).join(' ')}`] : []),
-    ].join('\n');
+    // A run that an earlier version of the pack opened froze a schema of the plan that has no place for a count in expects.
+    const frozen = ['slots', 'schema', 'properties', 'plan', 'items', 'properties', 'data', 'properties', 'expects', 'items', 'properties'].reduce<unknown>((at, key) => (isRecord(at) ? at[key] : undefined), run), counts = isRecord(frozen) && 'count' in frozen;
+    return { steps: stepOps(inputs.contract, inputs.profile).filter((op) => op !== 'found_times' || counts), blocks: able.literal.map((row) => row.op), relations: able.relations };
   } catch { return null; }
 }

@@ -136,9 +136,11 @@ test('a workbook without scripts is made as before, with one sheet', () => {
 
 test('a writer is told the methods, the hosts and the limits of this runner, and nothing where it has none', () => {
   const f = scriptFixture(), guide = scriptGuide(f.contract, f.profile), text = scriptGuideLines(guide).join('\n');
-  for (const words of ["bench.launch(host, script, args='', timeout=30, background=0)", 'client0, server0', 'up to 90', 'at most 400 characters', '"method":"printed"']) assert.ok(text.includes(words), words);
+  for (const words of ["bench.launch(host, script, args='', timeout=30, background=0)", 'client0, server0', 'up to 90', '"method":"printed"']) assert.ok(text.includes(words), words);
   assert.equal(/test_env|run_python|clientc/.test(text), false, 'no name of a real runner');
-  assert.ok(text.includes('a file of its own beside the plan file') && !text.includes('"program"'), 'a program is no string of the plan');
+  // No check can see either: a plan that hands $(...) to its script, or looks for the first line of a long output, passes them all and fails on the hosts.
+  assert.ok(text.includes('with nothing in it expanded') && scriptGuideLines({ ...guide!, max_output: 5000 }).join('\n').includes('of a longer one the last 5000 bytes'));
+  assert.ok(text.includes('a file beside the plan file') && !text.includes('"program"'), 'a program is no string of the plan');
   assert.ok(lookupMethod(methodSource({ contract: f.contractDoc, profile: f.profileDoc, inventory: f.inventory }), 'bench.launch').includes('# Python scripts on test hosts: bench.launch'));
   const closed = { ...f.profile, allowed: f.profile.allowed.filter((call) => call.method !== 'launch') };
   assert.deepEqual([scriptGuide(f.contract, closed), scriptGuide(fixture().contract, fixture().profile), scriptGuideLines(null)], [null, null, []]);

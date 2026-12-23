@@ -35,11 +35,12 @@ test('S12 a refused record, a skipped plan and a plan the audit refuses in every
     },
   });
   assert.equal(run.result.status, 'done', JSON.stringify(run.result));
-  // A plan an audit sends back is written once more with the reason and audited once more: what the audit names is new to the writer, so this is
-  // no repeat of a failed task (decision 396). A second refusal ends the round for the case, and it leaves when its three rounds are used up. A plan its own check refuses goes to
-  // one more writer in the same way, who mends it here. An auditor that ends without its verdict has judged nothing, and one more is asked. Nothing else is asked twice.
+  // A plan goes back to its writer when two auditors refuse it, the second without knowing of the first. It is written once more with the reasons of both and audited in the same way:
+  // what they name is new to the writer, so this is no repeat of a failed task (decision 396). The second plan sent back ends the round for the case, and it leaves when its three rounds
+  // are used up: six plans, twelve audits. A plan its own check refuses goes to one more writer in the same way, who mends it here. An auditor that ends without its verdict has judged
+  // nothing: one more is asked, and the case ends when that one leaves none either. Nothing else is asked twice.
   assert.deepEqual(ids.map(id => [calls(run, '重组', id), calls(run, '编写', id), calls(run, '审计', id)]), [
-    [1, 0, 0], [1, 2, 1], [1, 1, 0], [1, 1, 2], [1, 6, 6], [1, 1, 1],
+    [1, 0, 0], [1, 2, 1], [1, 1, 0], [1, 1, 2], [1, 6, 12], [1, 1, 1],
   ]);
   assert.deepEqual(run.result.totals, { cases: 6, accepted: 3, failed: 0, unsettled: 0, unrun: 3 });
   assert.deepEqual(run.sent.map(one => one.ids), [[plan, missingAudit, ready]]);
@@ -48,7 +49,7 @@ test('S12 a refused record, a skipped plan and a plan the audit refuses in every
   assert.deepEqual(rows.map(row => row.stage), ['excluded', 'ready', 'excluded', 'ready', 'excluded', 'ready']);
   const ended = [recompose, skipped, changed];
   assert.ok(rows.filter(row => ended.includes(row.autoid)).every(row => row.excluded && row.attempts.recompose === 1 && row.attempts.write <= (row === rows[4] ? 6 : 1)));
-  assert.deepEqual(['带着退回原因重写一次', '这一轮带着退回原因重新编写'].map(words => rows[4].review.filter((line: string) => line.includes(words)).length), [3, 2]);
+  assert.deepEqual(['再请一位审核，两位都这样认为才退回', '带着退回原因重写一次', '这一轮带着退回原因重新编写'].map(words => rows[4].review.filter((line: string) => line.includes(words)).length), [6, 3, 2]);
   const record = json(join(run.folder, state.records_dir, rows[0].recompose.index + '.json'));
   assert.deepEqual(record.method.sources, []);
   const originalPlan = (row: any) => json(join(run.folder, 'cases', row.k, 'plan', row.plan.index + '.json'));
@@ -57,9 +58,11 @@ test('S12 a refused record, a skipped plan and a plan the audit refuses in every
   const missing = join(run.folder, 'cases', rows[3].k, 'audit');
   assert.equal(readdirSync(missing).filter(name => name.endsWith('.verdict.json')).length, 1);
   const changedDir = join(run.folder, 'cases', rows[4].k, 'audit');
-  const verdictFile = readdirSync(changedDir).find(name => name.endsWith('.verdict.json'));
-  assert.ok(verdictFile);
-  assert.ok(json(join(changedDir, verdictFile)).steps.every((step: { verdict: string }) => step.verdict === 'changed'));
+  for (const auditor of ['.first-audit.json', '.verdict.json']) {
+    const verdictFile = readdirSync(changedDir).find(name => name.endsWith(auditor));
+    assert.ok(verdictFile, auditor);
+    assert.ok(json(join(changedDir, verdictFile)).steps.every((step: { verdict: string }) => step.verdict === 'changed'));
+  }
   const receipt = json(join(deliveryOf(run), 'delivery.json'));
   // The report tells people in a sentence of ours why each stopped; what the tool or the model said is kept beside it, whole.
   const kinds = new Map<string, StopKind>([[recompose, 'record_refused'], [skipped, 'writer_skipped'], [changed, 'audit_refused']]);

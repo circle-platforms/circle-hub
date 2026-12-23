@@ -62,6 +62,7 @@ export function renderAttributorAgentDefinition(role: FailureAttributorRoleDefin
     `tools: ${role.tools.join(', ')}`,
     `maxTurns: ${role.maxTurns}`,
     'sessionPrompt: false',
+    'omitInstructions: true',
     '---',
     role.body,
     '',

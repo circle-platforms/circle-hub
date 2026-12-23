@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { authoringBrief, buildCompileBrief, computeCompileBriefSha256, renderCompileBriefMd, validateCompileBrief } from './authoring-brief.ts';
 import type { BriefKnowledge } from './authoring-brief.ts';
-import { renderTaskBrief, resolveSubagentRole } from './subagent-roles.ts';
+import { writerTask } from '../testing/writer-task.ts';
 
 const ROOT = 'a'.repeat(64);
 
@@ -118,11 +118,17 @@ test('grouped conditions and adaptations disclose each original status, command,
   assert.equal(validateCompileBrief(brief, item).ok, true);
   const plain = authoringBrief(item, '16', emptyKnowledge(), null)!.text;
   const md = renderCompileBriefMd(brief);
-  const task = renderTaskBrief({ role: resolveSubagentRole('write')!, caseRef: 'synth-doc:case-1', briefPath: 'briefs/16.md', outPath: 'plans/16.json', skillDir: 'skills/case-compile', scopeText: 'Synthetic scope', compileBrief: brief });
-  for (const text of [plain, md, task]) {
-    for (const phrase of ['Synthetic prerequisite one', 'Model decision: keep second condition', 'Synthetic prerequisite three', 'source-one', 'source-two', 'source-three', 'source-four', 'Missing first condition', 'Establish it first', 'synthetic command one', 'synthetic command two', 'First basis', 'Second basis', 'command-ref-one', 'command-ref-two', 'equivalence-ref-one', 'equivalence-ref-two', 'first condition', 'second condition', 'value-source-one', 'authority-two', 'new-ref']) assert.ok(text.includes(phrase), `missing ${phrase}`);
-    assert.equal(text.match(/synthetic repeat/g)?.length, 2, 'the repeated command is retained');
+  const phrases = ['Synthetic prerequisite one', 'Model decision: keep second condition', 'Synthetic prerequisite three', 'source-one', 'source-two', 'source-three', 'source-four', 'Missing first condition', 'Establish it first', 'synthetic command one', 'synthetic command two', 'first condition', 'second condition'];
+  for (const text of [plain, md]) {
+    for (const phrase of [...phrases, 'First basis', 'Second basis', 'command-ref-one', 'command-ref-two', 'equivalence-ref-one', 'equivalence-ref-two', 'value-source-one', 'authority-two', 'new-ref']) assert.ok(text.includes(phrase), `missing ${phrase}`);
     assert.ok(text.indexOf('/adaptation/parts/0') < text.indexOf('/adaptation/parts/1'));
+  }
+  // Why a command stands for the author's words is for the audit. Its writer is given the commands, the conditions and what is missing, each once.
+  const task = writerTask({ brief });
+  for (const phrase of phrases) assert.ok(task.includes(phrase), `missing ${phrase}`);
+  assert.ok(task.indexOf('First completion') < task.indexOf('Second completion') && !task.includes('First basis'));
+  for (const text of [plain, md, task]) {
+    assert.equal(text.match(/synthetic repeat/g)?.length, 2, 'the repeated command is retained');
     assert.ok(!text.includes('Aggregate summary'));
   }
   const lost = structuredClone(brief);

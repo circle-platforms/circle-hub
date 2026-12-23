@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import NOTES from '../tables/plan-ir-notes.json' with { type: 'json' };
+import { earlierRoundLines, lastRoundLines } from './last-round.ts';
+import { HOST_WIDTH_LINE } from './generated/skills/command-tools/plan-lowering/host-file.ts';
+import type { PriorRoundRecord } from './rework-history.ts';
+
+type Rows = Record<string, any>;
+const step = (index: number, object: string, method: string, commandText: string, more: Rows = {}) => ({ index, object, method, args: [commandText], commandText, summary: '', ...more });
+const reply = (stepIndex: number, commandText: string, excerpt: string) => ({ stepIndex, label: `Step ${stepIndex}`, stepSummary: '', commandText, source: 'plan_step', found: true, excerpt: `prompt# ${commandText}${excerpt ? `\n${excerpt}` : ''}` });
+const at = (seconds: number, n: number): string => `2026-01-02 10:00:${String(seconds).padStart(2, '0')} #######   step${n}: 说明`;
+const evidence = (more: Rows): Rows => ({ round: 2, verdict: 'fail', syntaxRejected: [], executionRefused: [], stepExcerpts: [], anomalyLines: [], sessionFiles: {}, logFile: 'returns-1/j/cases/c1/log.txt', ...more });
+const record = (plan: Rows, device: Rows, more: Rows = {}): PriorRoundRecord => ({ round: 2, planSource: 'rework-2/prior-plans/01.json', plan: { isBlocks: false, steps: [], blocks: [], expects: [], ...plan }, deviceEvidence: evidence(device), gateRefusals: [], errorSignatures: [], ...more }) as unknown as PriorRoundRecord;
+
+const TABLE = 'name   hits\n-----------\nw1     3\npool   up';
+const steps = [step(1, 'host1', 'cmd', HOST_WIDTH_LINE), step(2, 'host1', 'cmd', 'printf %s QUJD > /tmp/a.py.b64', { sends: { path: '/tmp/a.py', part: true } }), step(3, 'host1', 'cmd', 'printf %s REVG >> /tmp/a.py.b64', { sends: { path: '/tmp/a.py' } }),
+  step(4, 'SEAT_0', 'cmd_enable', 'show widget'), step(5, 'time', 'sleep', '', { args: ['9'] }), step(6, 'SEAT_0', 'cmd_enable', 'show widget'), step(7, 'SEAT_0', 'cmd_config', 'no widget', { cleanup: true })];
+
+test('the last run stands step by step under the numbers of the writer\'s own file, each with its second and what came back, and a repeated answer by what differs', () => {
+  const log = [at(1, 2), at(1, 3), at(2, 4), at(2, 5), '2026-01-02 10:00:02 #### Success Num 1: successed to find pool[ \\t]+up in : ', at(3, 7), at(12, 8), '2026-01-02 10:00:12 #### Fail Num 1: fail to find hits[ \\t]+9 in: ', at(13, 10)].join('\n');
+  const lines = lastRoundLines({ log, record: record({ steps, expects: [{ index: 1, text: 'pool up', after: 4, summary: '' }, { index: 2, text: 'hits 9', after: 6, summary: '' }] }, { stepExcerpts: [reply(4, 'show widget', TABLE), reply(6, 'show widget', TABLE.replace('w1     3', 'w1     4'))] }) });
+  assert.equal(lines.join('\n'), [
+    '## The last run (round 2): fail', 'Checks that failed:', '- step 4, "hits 9"', '',
+    'What was sent and what came back. A step has the number it has in your file; the steps that the program added are left out. The seconds count from the first step.',
+    '1  1 s  host1.cmd: file /tmp/a.py', '2  1 s  SEAT_0.cmd_enable: show widget', '    | name   hits', '    | -----------', '    | w1     3', '    | pool   up', '    check "pool up": held', '3  2 s  wait',
+    '4  11 s  SEAT_0.cmd_enable: show widget', '    | as at step 2, but for', '    | w1     4', '    check "hits 9": FAILED', 'At the end the program undid the configuration: no widget', 'Whole files: returns-1/j/cases/c1/log.txt.'].join('\n'));
+});
+
+test('a check that the log has no result for is not said to have held, and of a log without a step its end is given', () => {
+  const rows = [step(1, 'SEAT_0', 'cmd_enable', 'show widget'), step(2, 'SEAT_0', 'cmd_enable', 'show version'), step(3, 'SEAT_0', 'cmd_enable', 'show pool')], expects = ['w1', '9.9', 'up'].map((text, i) => ({ index: i + 1, text, after: i + 1, summary: '' }));
+  const results = (log: string): string[] => lastRoundLines({ log, record: record({ steps: rows, expects }, {}) }).filter((line) => line.includes('check "'));
+  const broken = '2026-01-02 10:00:01 #### Success Num 1: successed to find w1 in : \n2026-01-02 10:00:02 #### Fail Num 1: fail to find 9.9 in: \n';
+  assert.deepEqual(results(broken + 'the session was closed'), ['    check "w1": not known', '    check "9.9": FAILED', '    check "up": not known'], 'it broke off before the last check');
+  assert.deepEqual(results(broken + '2026-01-02 10:00:03 #### Success Num 2: successed to find up in : '), ['    check "w1": held', '    check "9.9": FAILED', '    check "up": held']);
+  const lines = lastRoundLines({ log: 'connecting to the seat\nTimeoutError: no prompt within 60 s\n', record: record({ steps: rows, expects }, {}) });
+  assert.deepEqual(lines.slice(-4), ['No step can be told apart in returns-1/j/cases/c1/log.txt. It ends with:', '    | connecting to the seat', '    | TimeoutError: no prompt within 60 s', 'Whole files: returns-1/j/cases/c1/log.txt.']);
+});
+
+test('one text that is checked at two steps is said to have failed at the step whose number the runner gives', () => {
+  const twice = [step(1, 'SEAT_0', 'cmd_enable', 'show widget'), step(2, 'SEAT_0', 'cmd_enable', 'show widget "name=w1"')], expects = [{ index: 1, text: 'w1', after: 1, summary: '' }, { index: 2, text: 'w1', after: 2, summary: '' }];
+  const log = [at(1, 2), '2026-01-02 10:00:01 #### Success Num 1: successed to find w1 in: ', at(2, 4), '2026-01-02 10:00:02 #### Fail Num 1: fail to find w1 in: '].join('\n'), run = record({ steps: twice, expects }, {});
+  assert.deepEqual(lastRoundLines({ log, record: run }).filter((line) => /^- step|check "w1"/.test(line)), ['- step 2, "w1"', '    check "w1": held', '    check "w1": FAILED']);
+  assert.match(earlierRoundLines([run], [log])[1]!, /^- Round 2: fail; not found after `show widget "name=w1"`: "w1" \[/, 'an earlier round names the command too');
+  assert.match(earlierRoundLines([record({ steps: twice, expects: [{ ...expects[1], op: 'not_found' }] }, {})], ['2026-01-02 10:00:02 #### Fail Num 1: successed to find w1 in: '])[1]!, /; not absent after `show widget "name=w1"`: "w1"/);
+});
+
+test('a check of an absence that found the text is said to have failed, and so is what the device did not take, with the prompt it stood at', () => {
+  const log = '2026-01-02 10:00:01 #### Fail Num 1: successed to find gone in: ';
+  const lines = lastRoundLines({ log, record: record({ steps: steps.slice(3, 4), expects: [{ index: 1, text: 'gone', op: 'not_found', after: 1, summary: '' }] }, { syntaxRejected: [{ command: 'show wdget', token: 'wdget', prompt: 'DEMO#' }, { command: 'terminal length 0', runner_own: true }], executionRefused: [{ command: 'widget on w9', prompt: 'DEMO(config)#', reply: ['no such widget'] }], anomalyLines: ['syntax_rejected[DEMO#]: show wdget', '2026-01-02 #### Fail Num 1: successed to find gone in:', 'log.txt: BROKEN PIPE of the runner'] }) });
+  assert.equal(lines[5], '- A line that counts as a failure: log.txt: BROKEN PIPE of the runner');
+  assert.deepEqual(lines.slice(1, 5), ['Checks that failed:', '- step 1, absence of "gone"', '- The device rejected as a syntax error: DEMO# show wdget (it stopped at wdget)', '- The device refused: DEMO(config)# widget on w9 (it said no such widget)']);
+});
+
+test('of a session whose beginning was not returned the first lines are shown, with the step they belong to', () => {
+  const notice = 'device output for this step stands before the part of the session that was returned', gone = (stepIndex: number, commandText: string) => ({ stepIndex, label: '', stepSummary: '', commandText, source: 'plan_step', found: false, sessionName: 'seat.txt', missingNotice: notice });
+  const rows = [step(1, 'SEAT_0', 'cmd_config', 'widget on w1'), step(2, 'SEAT_0', 'cmd_enable', 'show widget'), step(3, 'SEAT_0', 'cmd_enable', 'show version')];
+  const lines = lastRoundLines({ log: null, sessions: { 'seat.txt': `\nw7  1\nw8  1\nw9  1\nw10 1\nw11 1\nDEMO# show version\n9.9` }, record: record({ steps: rows, expects: [{ index: 1, text: 'w99', after: 2, summary: '' }] }, { stepExcerpts: [gone(1, 'widget on w1'), gone(2, 'show widget'), reply(3, 'show version', '9.9')] }) });
+  assert.deepEqual(lines.slice(-7, -1), [`No output is here for 1, 2: ${notice}. A check reads the whole output of its step; the returns keep the end of a long session.`, 'The returned part of seat.txt begins within the output of 2:', '    | w7  1', '    | w8  1', '    | w9  1', '    | w10 1']);
+});
+
+test('where the runner counts its steps in another way no second is given, and a block is named by its id', () => {
+  const block = (id: string, kind: string, commandText: string, more: Rows = {}) => ({ id, kind, object: 'SEAT_0', method: 'cmd_enable', commandText, summary: '', ...more }), blocks = [block('look', 'CAPTURE', 'show widget'), block('pick', 'SELECT_CELL', ''), block('ask', 'OBSERVE_ASSERT', 'show widget w1')];
+  const run = (log: string): string[] => lastRoundLines({ log, record: record({ isBlocks: true, blocks, expects: [{ index: 1, text: 'up', output: 'ask', summary: '' }] }, {}) });
+  assert.deepEqual(run([at(1, 2), at(2, 3), at(3, 5)].join('\n')).filter((line) => /^(look|pick|ask) /.test(line)), ['look  0 s  SEAT_0.cmd_enable: show widget', 'pick  1 s  a cell of a kept output', 'ask  2 s  SEAT_0.cmd_enable: show widget w1'], 'the runner checks each cell it takes');
+  assert.deepEqual(run([at(1, 2), at(3, 9)].join('\n')).filter((line) => /^(look|pick|ask) /.test(line)), ['look  SEAT_0.cmd_enable: show widget', 'pick  a cell of a kept output', 'ask  SEAT_0.cmd_enable: show widget w1']);
+});
+
+test('a cell that was not taken is told by what the plan asked for and by the rule of the field list, not by the words of the runner alone', () => {
+  const cell = { id: 'pick', kind: 'SELECT_CELL', object: 'SEAT_0', method: 'table_cell', summary: '[block 2] pick:SELECT_CELL SEAT_0.table_cell() from="raw" table={"separator":"|","columns":3} column=2 select={"row":1}' };
+  const lines = lastRoundLines({ log: '2026-01-02 10:00:01 #### Fail Num 1: fail to find 取格：恰好取到一格 in: ', record: record({ isBlocks: true, blocks: [{ id: 'raw', kind: 'CAPTURE', object: 'SEAT_0', method: 'cmd_enable', commandText: 'show widget', summary: '' }, cell] }, {}) });
+  assert.deepEqual(lines.slice(1, 4), ['Checks that failed:', '- step pick: the executor did not get exactly one cell', '  pick asked for from="raw" table={"separator":"|","columns":3} column=2 select={"row":1}']);
+  assert.ok(lines[4]!.startsWith('  How a cell is taken: ') && lines[4]!.includes(NOTES.notes['blocks[].column']));
+  assert.match(earlierRoundLines([record({ isBlocks: true, blocks: [cell] }, {})], ['2026-01-02 10:00:01 #### Fail Num 1: fail to find 取格：恰好取到一格 in: '])[1]!, /^- Round 2: fail; not exactly one cell at: pick \[/);
+});
+
+test('the analysis is given as a judgement, and an earlier round has one line with its verdict, what it missed, its cause and its files', () => {
+  const attribution = { round: 2, sourceFile: 'n', confidence: 'hypothesis', judged: '未通过', cause: '部件没有启用', remedy: '先启用部件', evidenceQuotes: ['never shown'] };
+  const lines = lastRoundLines({ log: null, record: record({}, {}, { attribution }) });
+  assert.deepEqual(lines.slice(-4), ['What an analysis says of this run. It is the judgement of a model that nobody has confirmed:', '- 未通过', '- Cause: 部件没有启用', '- Proposed for the next plan: 先启用部件']);
+  assert.deepEqual(earlierRoundLines([record({}, { logFile: 'returns-1/log.txt', syntaxRejected: [{ command: 'show wdget', prompt: 'DEMO#' }] }, { round: 1, attribution, errorSignatures: ['runner_fail:<ts> #### Fail Num <n>: fail to find hits[ \\t]+9 in:', 'runner_fail:<ts> #### Fail Num <n>: fail to find: hits[ \\t]+9'] })]), [
+    '## Earlier rounds of this case\nThe steps of a plan named here stand under slots.plan[0].data of its file.', '- Round 1: fail; not found: "hits 9". The device rejected as a syntax error: DEMO# show wdget. The analysis then: 部件没有启用 [plan rework-2/prior-plans/01.json, log returns-1/log.txt]']);
+  assert.deepEqual(earlierRoundLines([]), []);
+});

@@ -7,7 +7,7 @@
   "required": ["schema", "mode", "run", "root", "matched", "references", "bounds", "text"],
   "properties": {
     "schema": { "const": "command-qa@1" },
-    "mode": { "type": "string", "enum": ["param", "heads", "verify"] },
+    "mode": { "type": "string", "enum": ["param", "heads", "text", "node", "verify"] },
     "run": { "type": "string", "minLength": 1 },
     "root": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "query": { "type": "string" },

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { embedFidelity, fidelityBrief, fidelityJudgmentProblems, fidelityProblems, partitionFidelityBlocks } from './fidelity.ts';
+import { embedFidelity, fidelityBrief, fidelityJudgmentProblems, fidelityProblems, fidelityState, partitionFidelityBlocks } from './fidelity.ts';
 import { buildFidelityVerdictDocument, fidelityPromptOf, mapPlumbSequenceToFidelityRow, mapStepIndices, PLUMB_FIDELITY_PROMPT, verdictForWriter } from './fidelity-bind.ts';
 import { assertEnglish } from '../testing/english.ts';
 import { englishCallError } from './text.ts';
@@ -33,7 +33,7 @@ const PLAN = {
 };
 
 test('mapStepIndices binds explicit references and exact command literals without token or positional inference', () => {
-  const brief = fidelityBrief('doc:1', RECORD, PLAN)!;
+  const brief = fidelityState('doc:1', RECORD, PLAN)!;
   const part = partitionFidelityBlocks(brief);
   assert.deepEqual(mapStepIndices(brief, brief.author_steps[0]!, part), { indices: [1], tier: 'author_step_refs' });
   assert.deepEqual(mapStepIndices(brief, brief.author_steps[1]!, part), { indices: [2], tier: 'author_step_refs' });
@@ -41,7 +41,7 @@ test('mapStepIndices binds explicit references and exact command literals withou
   const unannotated = structuredClone(PLAN);
   delete (unannotated.steps[0] as Record<string, unknown>).author_step_refs;
   delete (unannotated.steps[1] as Record<string, unknown>).author_step_refs;
-  const briefNoRefs = fidelityBrief('doc:2', RECORD, unannotated)!;
+  const briefNoRefs = fidelityState('doc:2', RECORD, unannotated)!;
   const partNoRefs = partitionFidelityBlocks(briefNoRefs);
   assert.throws(()=>mapPlumbSequenceToFidelityRow({brief:briefNoRefs,authorStep:briefNoRefs.author_steps[0],partitioned:partNoRefs,plumb:{kind:'choice',choice:'保持',value:'保持',confidence:0.95,gate:{action:'pass',calibrated:true}},modelVersion:'synthetic'}),(error:Error)=>{
     assert.match(error.message,/缺确定的计划步骤对应/);
@@ -58,7 +58,7 @@ test('mapStepIndices binds explicit references and exact command literals withou
 });
 
 test('mapPlumbSequenceToFidelityRow implements Option A1 gate mapping and fail-closed unbound guard', () => {
-  const brief = fidelityBrief('doc:1', RECORD, PLAN)!;
+  const brief = fidelityState('doc:1', RECORD, PLAN)!;
   const part = partitionFidelityBlocks(brief);
 
   const d1 = mapPlumbSequenceToFidelityRow({
@@ -107,7 +107,6 @@ test('mapPlumbSequenceToFidelityRow implements Option A1 gate mapping and fail-c
   assert.equal(dReject.row.verdict, 'changed');
 
   const doc = buildFidelityVerdictDocument({
-    brief,
     decisions: [d1, dReview],
     partitioned: part,
     modelVersion: 'plumb-27b-0.5.0',
@@ -115,8 +114,9 @@ test('mapPlumbSequenceToFidelityRow implements Option A1 gate mapping and fail-c
   });
   assert.match(doc.disclosure, /\[需人工复核：Plumb sequence 落入 review 区\]/);
   assert.deepEqual(doc.model_disclosure.review_required_steps, ['2']);
-  assert.deepEqual(fidelityJudgmentProblems(brief, doc).problems, []);
-  assert.deepEqual(fidelityProblems(brief, embedFidelity(brief, doc)).problems, []);
+  const audited = fidelityBrief('doc:1', RECORD, PLAN)!;
+  assert.deepEqual(fidelityJudgmentProblems(audited, doc).problems, []);
+  assert.deepEqual(fidelityProblems(audited, embedFidelity(audited, doc)).problems, []);
 });
 
 test('plumb and jev read the rendered state, and the prompt id changes when that state gains bindings', () => {
@@ -133,8 +133,8 @@ test('plumb and jev read the rendered state, and the prompt id changes when that
     steps: [{ object: 'widget-seat', method: 'configure', args: [command], keywords: {}, author_step_refs: ['a1'] }],
     replacements: [], expects: [{ after: 1, text: 'server ready' }], recomposition: { rebindings },
   });
-  const declared = fidelityBrief('syn', record([]), plan([{ slot: '192.0.2.200', from: '192.0.2.200', to: '192.0.2.90', source_of_value: 'backend_server' }]))!;
-  const none = fidelityBrief('syn', record([]), plan([]))!;
+  const declared = fidelityState('syn', record([]), plan([{ slot: '192.0.2.200', from: '192.0.2.200', to: '192.0.2.90', source_of_value: 'backend_server' }]))!;
+  const none = fidelityState('syn', record([]), plan([]))!;
   const declaredState = renderFidelityStepState(declared, 0, partitionFidelityBlocks(declared)).state;
   const noneState = renderFidelityStepState(none, 0, partitionFidelityBlocks(none)).state;
   assert.notEqual(declaredState, noneState);
@@ -146,12 +146,12 @@ test('plumb and jev read the rendered state, and the prompt id changes when that
 });
 
 test('the reason the program puts together for a step a judge answered is Chinese for people, and the writer of the plan gets the judgment in English', () => {
-  const brief = fidelityBrief('doc:1', RECORD, PLAN)!, partitioned = partitionFidelityBlocks(brief);
+  const audited = fidelityBrief('doc:1', RECORD, PLAN)!, brief = fidelityState('doc:1', RECORD, PLAN)!, partitioned = partitionFidelityBlocks(brief);
   const answer = (choice: string, action: 'pass' | 'review' | 'reject', confidence: number) => ({ kind: 'choice' as const, choice, value: choice, confidence, gate: { action, calibrated: true } });
   const row = (n: number, choice: string, action: 'pass' | 'review' | 'reject', confidence: number) => mapPlumbSequenceToFidelityRow({ brief, authorStep: brief.author_steps[n]!, partitioned, plumb: answer(choice, action, confidence), modelVersion: 'plumb-synthetic' });
-  const verdict = buildFidelityVerdictDocument({ brief, decisions: [row(0, '改变', 'pass', 0.93), row(1, '未实现', 'reject', 0.41)], partitioned, modelVersion: 'plumb-synthetic' });
-  assert.match(fidelityJudgmentProblems(brief, verdict).problems[0]!.message, /审计理由：Plumb\(plumb-synthetic\) sequence=改变/);
-  const told = fidelityJudgmentProblems(brief, verdictForWriter(verdict)).problems.map((problem) => problem.english);
+  const verdict = buildFidelityVerdictDocument({ decisions: [row(0, '改变', 'pass', 0.93), row(1, '未实现', 'reject', 0.41)], partitioned, modelVersion: 'plumb-synthetic' });
+  assert.match(fidelityJudgmentProblems(audited, verdict).problems[0]!.message, /^审核没有放行测试步骤 1：Plumb\(plumb-synthetic\) sequence=改变/);
+  const told = fidelityJudgmentProblems(audited, verdictForWriter(verdict)).problems.map((problem) => problem.english);
   assert.equal(told.length, 2);
   for (const [text, facts] of [[told[0], ['test step 1', 'the plan changes this step', '0.93', 'not confirmed']], [told[1], ['test step 2', 'no step of the plan carries this step out', 'its gate says reject']]] as const) {
     assertEnglish(text); for (const fact of facts) assert.ok(text.includes(fact), `${fact} in ${text}`);

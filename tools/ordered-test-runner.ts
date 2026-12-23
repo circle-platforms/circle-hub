@@ -37,6 +37,8 @@ export function runOrderedFiles(files: readonly string[], concurrency: number, r
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === ENTRY) {
+  // It ends with the runner that started it, also with one that is killed.
+  await import('../hub/testing/own-folder.ts');
   const [concurrency, report, ...files] = process.argv.slice(2);
   runOrderedFiles(files, Number(concurrency), report || undefined);
 }

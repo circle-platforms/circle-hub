@@ -113,6 +113,7 @@ test('device evidence extracts matched failing step excerpts and discloses missi
   assert.ok(ev);
   assert.ok(!JSON.stringify(ev).includes('secret other case cmd'), 'other case never leaks');
   assert.ok(ev.inlineTail.length <= 6000);
+  assert.match(ev.inlineTail, /^\[dut0\.txt: showing decoded tail \d+ \/ \d+ chars\] \n/, 'the heading names the session');
   assert.ok(ev.anomalyLines.length <= 5);
 
   const missingStep = ev.stepExcerpts.find((s) => s.commandText === 'widget broken-early-step');
@@ -383,7 +384,7 @@ test('D4: step locator avoids 24-char prefix collisions, handles terminal redraw
 test('D2 & Section 6: short missing steps cite not-found (not 12,000 truncation), ~11,371 truncated session cites 12,000, and plan/returns mismatch throws', () => {
   const ids = buildCaseIdSet(CASE_ID);
   const plan = parsePriorPlanSnapshot(makePlan(CASE_ID, 'widget setup-early', 'show widget summary', 'ok'), ids);
-  const shortSession = 'demo#show widget summary\nStatus: active\ndemo#\n';
+  const shortSession = '\ndemo#show widget summary\nStatus: active\ndemo#\n';
   const rDoc = returnsDoc('run_01aaaaaaaaaaaaaaaaaaaaaaaa', { item: CASE_ID, verdict: 'fail', sessions: { 'dut0.txt': 'dut0.txt' } });
   const shortEv = extractCaseDeviceEvidence({ round: 1, returnsIndex: rDoc, caseIds: ids, sessionTexts: sess(shortSession), logText: null, logPath: null, priorPlan: plan })!;
   assert.equal(shortEv.stepExcerpts[0]!.found, false);
@@ -394,7 +395,7 @@ test('D2 & Section 6: short missing steps cite not-found (not 12,000 truncation)
   const nearEv = extractCaseDeviceEvidence({ round: 1, returnsIndex: rDoc, caseIds: ids, sessionTexts: sess(near12kBody), logText: null, logPath: null, priorPlan: plan })!;
   assert.equal(nearEv.stepExcerpts[0]!.missingNotice, MISSING_STEP_TRUNCATION_MSG);
 
-  assert.throws(() => extractCaseDeviceEvidence({ round: 1, returnsIndex: returnsDoc('run_01bbbbbbbbbbbbbbbbbbbbbbbb', { item: CASE_ID, verdict: 'fail', sessions: { 'dut0.txt': 'dut0.txt' } }), caseIds: ids, sessionTexts: sess('demo#unrelated cmd\nok\ndemo#\n'), logText: null, logPath: null, priorPlan: plan }), /from different runs/);
+  assert.throws(() => extractCaseDeviceEvidence({ round: 1, returnsIndex: returnsDoc('run_01bbbbbbbbbbbbbbbbbbbbbbbb', { item: CASE_ID, verdict: 'fail', sessions: { 'dut0.txt': 'dut0.txt' } }), caseIds: ids, sessionTexts: sess('\ndemo#unrelated cmd\nok\ndemo#\n'), logText: null, logPath: null, priorPlan: plan }), /from different runs/);
 });
 
 test('the commands a runner types by itself, a mode switch or one its log shows outside the steps, do not make a session look like another run\'s', () => {
@@ -411,10 +412,10 @@ test('the commands a runner types by itself, a mode switch or one its log shows 
   });
   assert.ok(extractCaseDeviceEvidence(given('demo#widget enter\ndemo(config)#widget leave\ndemo#\n', null)), 'a line after which the prompt changes switched the mode');
   assert.ok(extractCaseDeviceEvidence(given('demo#widget enter\ndemo(config)#exit\n', null)), 'a last line after which the session ends left it');
-  assert.throws(() => extractCaseDeviceEvidence(given('demo#widget wipe all\nok\n', null)), /from different runs \(untruncated device session matched no plan commands, executed "widget wipe all"\)/, 'a last command that printed output is still a command of the session');
+  assert.throws(() => extractCaseDeviceEvidence(given('\ndemo#widget wipe all\nok\n', null)), /from different runs \(untruncated device session matched no plan commands, executed "widget wipe all"\)/, 'a last command that printed output is still a command of the session');
   const log = ['2026-01-01 00:00:01 192.0.2.10 - sends command in config: widget wipe all', '2026-01-01 00:00:02 #######   step1: 合成步骤一', '2026-01-01 00:00:02 192.0.2.10 - sends command in config: widget setup-early'].join('\n');
   assert.ok(extractCaseDeviceEvidence(given('demo#widget wipe all\nok\ndemo#\n', log)), 'the log shows the runner sent it before the first step');
-  assert.throws(() => extractCaseDeviceEvidence(given('demo#widget wipe all\nok\ndemo#\n', null)), /from different runs \(untruncated device session matched no plan commands, executed "widget wipe all"\)/, 'without the log nothing says the runner sent it');
+  assert.throws(() => extractCaseDeviceEvidence(given('\ndemo#widget wipe all\nok\ndemo#\n', null)), /from different runs \(untruncated device session matched no plan commands, executed "widget wipe all"\)/, 'without the log nothing says the runner sent it');
 });
 
 test('a log that came back without its beginning does not make a refused command of the plan the runner\'s own', () => {

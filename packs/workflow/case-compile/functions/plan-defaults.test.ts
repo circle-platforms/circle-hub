@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { withDefaults, withoutDefaults } from './plan-defaults.ts';
+
+const hex = (n: number): string => String(n).repeat(64), UP = `src:${hex(1)}/n/up`, THREE = `src:${hex(1)}/n/three`;
+const caseOf = (results: Array<[string, string, string]>): { item: unknown; record: unknown } => ({
+  item: { id: 'doc:01', fields: { expected_nodes: results.map(([, reference, text]) => ({ reference, text })), source_atoms: [{ id: 'a1', kind: 'action', text: 'ask', reference: `src:${hex(1)}/n/ask` }, ...results.map(([id, reference, text]) => ({ id, kind: 'expectation', text, reference }))] } },
+  record: { traceability: { source_atoms: results.map(([id, quote_ref]) => ({ id, quote_ref })) }, expected_results: { slots: results.map(([id], n) => ({ slot_id: `e${n + 1}`, atom_id: id })) } },
+});
+const ONE = caseOf([['a2', UP, 'the widget is up']]), TWO = caseOf([['a2', UP, 'the widget is up'], ['a3', THREE, 'three hits']]);
+const call = { object: 'ORBIT_0', method: 'command', args: ['demo show'], keywords: {} };
+type Rows = Record<string, any>;
+
+test('a check in a block needs its text alone where the case has one expected result, and the tables that repeat it are written', () => {
+  const draft = { schema: 'plan-ir@1', item: 'doc:01', handling: 'handled', blocks: [{ id: 'look', kind: 'OBSERVE_ASSERT', description: '查看部件', call, assertions: [{ literal: 'state: up' }] }] };
+  const { plan, problems } = withDefaults(draft, ONE.item, ONE.record) as { plan: Rows; problems: unknown[] };
+  assert.deepEqual(problems, []);
+  const criterion = plan.criteria[0].id;
+  assert.deepEqual(plan.blocks[0].assertions, [{ id: 'look_1', output: 'look', op: 'found', literal: 'state: up', locator: { reference: UP }, expectation: UP, criterion }]);
+  assert.deepEqual(plan.criteria, [{ id: criterion, expectation: UP, locator: { reference: UP }, kind: 'literal', operator: 'found', literal: 'state: up', rationale: '查看部件' }]);
+  assert.deepEqual([plan.obligations, plan.slot_bindings], [[{ expectation: UP, status: 'asserted', assertions: ['look_1'] }], [{ slot: 'e1', assertions: ['look_1'] }]]);
+  assert.equal((draft.blocks[0] as Rows).assertions[0].id, undefined, 'the draft itself stays as it was written');
+});
+
+test('what the program writes is left out of a draft for its next writer, and comes back the same; a table that says something else stays', () => {
+  const counted = { literal: 'hit', count: 3, rationale: '三次命中', locator: { atom_id: 'a3' } }, draft = { schema: 'plan-ir@1', item: 'doc:01', handling: 'handled', blocks: [{ id: 'look', kind: 'OBSERVE_ASSERT', description: '查看部件', call, assertions: [{ literal: 'state: up', locator: { atom_id: 'a2' } }, counted] }] };
+  const whole = withDefaults(draft, TWO.item, TWO.record).plan as Rows, short = withoutDefaults(whole, TWO.item, TWO.record) as Rows;
+  assert.deepEqual([whole.criteria.map((one: Rows) => [one.kind, one.count]), Object.keys(short).sort()], [[['literal', undefined], ['count', 3]], ['blocks', 'handling', 'item', 'schema']]);
+  assert.deepEqual(withDefaults(short, TWO.item, TWO.record).plan, whole);
+  const other = { ...whole, criteria: whole.criteria.map((one: Rows, n: number) => (n ? one : { ...one, literal: 'state: down' })) };
+  assert.deepEqual((withoutDefaults(other, TWO.item, TWO.record) as Rows).criteria.map((one: Rows) => one.literal), ['state: down'], 'the check of the plan refuses it, and its writer sees it');
+  assert.equal(withoutDefaults(short, TWO.item, TWO.record), short, 'a draft that holds no copy is the same draft');
+});
+
+test('a check of a step takes the sentence of its step as the reason, and asks for one where there is none', () => {
+  const draft = (step: Rows, expect: Rows) => withDefaults({ schema: 'plan-ir@1', item: 'doc:01', handling: 'handled', steps: [{ ...call, ...step }], expects: [{ after: 1, ...expect }] }, ONE.item, ONE.record) as { plan: Rows; problems: Array<{ pointer: string; message: string }> };
+  assert.deepEqual(draft({ description: '查看部件' }, { text: 'state: up' }).plan.expects, [{ after: 1, text: 'state: up', locator: { reference: UP }, basis: 'model_judgment', rationale: '查看部件' }]);
+  assert.deepEqual(draft({}, { text: 'widget is up' }).plan.expects, [{ after: 1, text: 'widget is up', locator: { reference: UP } }], 'words of the author need no reason');
+  const [problem] = draft({}, { text: 'state: up' }).problems;
+  assert.equal(problem!.pointer, '/expects/0/rationale');
+  assert.match(problem!.message, /"state: up" does not stand in the expected result/);
+});
+
+test('with several expected results a check names its own, and one that nothing checks is named', () => {
+  const draft = (assertions: Rows[]) => withDefaults({ schema: 'plan-ir@1', item: 'doc:01', handling: 'handled', blocks: [{ id: 'look', kind: 'OBSERVE_ASSERT', description: '查看部件', call, assertions }] }, TWO.item, TWO.record).problems.map((one) => [one.code, one.pointer, one.message]);
+  const [unnamed] = draft([{ literal: 'state: up' }, { literal: 'hit', locator: { atom_id: 'a3' } }]);
+  assert.deepEqual(unnamed!.slice(0, 2), ['invalid_ir', '/blocks/0/assertions/0/locator']);
+  assert.match(unnamed![2]!, /a2 \("the widget is up"\), a3 \("three hits"\)/);
+  const [open] = draft([{ literal: 'state: up', locator: { atom_id: 'a2' } }]);
+  assert.deepEqual(open!.slice(0, 2), ['expectation_unchecked', '/blocks']);
+  assert.match(open![2]!, /a3 \("three hits"\)/);
+});
