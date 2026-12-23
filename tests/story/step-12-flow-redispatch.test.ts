@@ -36,9 +36,9 @@ function noPackRestart(run: FlowRun): void {
   assert.ok(run.agentCalls.every(call => call.maxDurationMs === undefined));
 }
 
-test('S12 子代理未交回结果或客户端拒绝调用，独立用例继续交付，重新打开交付不重派原任务', { skip, timeout: 1_200_000 }, async () => {
+test('S12 a recomposer the client refuses and an auditor without a hand-back end their own cases, a writer that left half a plan is followed by one more, and opening the delivery again sends none of them', { skip, timeout: 1_200_000 }, async () => {
   const ids = autoids(6), cases = standardCases(ids);
-  const failed = ids.slice(1, 4), passed = ids.filter(id => !failed.includes(id));
+  const failed = [ids[1]!, ids[3]!], passed = ids.filter(id => !failed.includes(id));
   const first = await runCompileFlow(bed, {
     cases, keepBooking: true,
     ends: [
@@ -48,14 +48,15 @@ test('S12 子代理未交回结果或客户端拒绝调用，独立用例继续�
     ],
   });
   noPackRestart(first);
-  assert.deepEqual(first.result.totals, { cases: 6, accepted: 3, failed: 0, unsettled: 0, unrun: 3 });
+  assert.deepEqual(first.result.totals, { cases: 6, accepted: 4, failed: 0, unsettled: 0, unrun: 2 });
   assert.deepEqual(first.sent.map(one => one.ids), [passed]);
   assert.deepEqual([calls(first, '重组', ids[1]!).length, calls(first, '编写', ids[1]!).length], [1, 0]);
-  assert.deepEqual([calls(first, '编写', ids[2]!).length, calls(first, '审计', ids[2]!).length], [1, 0]);
+  assert.deepEqual([calls(first, '编写', ids[2]!).length, calls(first, '审计', ids[2]!).length], [2, 1]);
   assert.deepEqual([calls(first, '编写', ids[3]!).length, calls(first, '审计', ids[3]!).length], [1, 1]);
   excluded(first, failed);
-  const draft = state(first).cases.find((one: { autoid: string }) => one.autoid === ids[2]);
-  assert.equal(readFileSync(join(first.folder, 'cases', draft.k, 'plan', draft.plan.index + '.json'), 'utf8'), '{"item":');
+  // The second writer of the round is told what the first one left.
+  const rewritten = state(first).cases.find((one: { autoid: string }) => one.autoid === ids[2]);
+  assert.match(readFileSync(join(first.folder, 'tasks', 'write', rewritten.k + '-2.md'), 'utf8'), /The writer before you left no plan that the checks take/);
   // Reopening a completed delivery cannot turn the old failed assignments into fresh work.
   const again = await runCompileFlow(bed, { cases, folder: first.folder, booking: first.booking });
   assert.deepEqual([again.result.status, again.result.totals, again.agents, again.submissions], ['done', first.result.totals, [], []]);
