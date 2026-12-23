@@ -40,7 +40,7 @@ test('the plan that ran is given with its calls, the text of what its scripts do
     const { plan, rendered } = await packetOf(planOf(data));
     for (const words of ['一句话概括这份计划', 'widget on', 'bench.launch', 'host1', '192.0.2.1 80', '请求端：发一次请求', 'print("client line 19")', 'return "wire line"', 'STATUS 200']) assert.ok(plan.includes(words), `${words}\n${plan}`);
     assert.deepEqual([times(plan, 'print("client line 7")'), times(plan, 'return "wire line"')], [1, 1]);
-    if (!('blocks' in data)) assert.match(rendered, /reads the output of: bench\.launch on host1: client\.py 192\.0\.2\.1 80/);
+    if (!('blocks' in data)) assert.match(rendered, /reads the output of \[2\]: bench\.launch on host1: client\.py 192\.0\.2\.1 80/);
   }
 });
 
@@ -123,6 +123,39 @@ test('the cases of all batches of the round whose checks read the same device co
     assert.deepEqual([typed.packet.commands.map((one) => one.path), typed.packet.same_command], [[], undefined]);
     // A run record that is cut off or empty costs the comparison its names, and not the task.
     for (const broken of ['{"items": [', '', 'null']) { await put('round/plan-run/run.json', broken); assert.ok(!('skipped' in await make()), JSON.stringify(broken)); }
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test('the replies to a command that only reads are taken from the session of the device: those that differ in what a check looks for, up to the next call that may change a device, and without those it rejected', async () => {
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), 'cc-packet-')));
+  const put = async (file: string, value: unknown) => { await mkdir(dirname(join(cwd, file)), { recursive: true }); await writeFile(join(cwd, file), typeof value === 'string' ? value : JSON.stringify(value)); };
+  const lines = ['widget on "w1"', 'show widget', 'show widget 100', 'show widget 9 9', 'show widget "w1"', 'widget on "w2"', 'show widget'], row = 'w1  up  11(s)';
+  const replies = [[], ['name  state'], ['name  state', row], ['              ^'], ['name  state'], [], ['name  state', row]];
+  const session = (from = 0): string => [...lines.flatMap((line, at) => (at < from ? [] : [`DUT#${line}`, ...replies[at]!])), 'DUT#'].join('\n');
+  const log = ['00 #######   step3: 读一', '04 #######   step6: 读四', '04 192.0.2.1 - sends command in enable: show widget "w1"', '04 #### Fail Num 1: fail to find w1  up in : ', '04 name  state'].map((line) => `2026-12-23 12:00:${line}`).join('\n');
+  try {
+    await put('cases/00/ready/00.json', planOf({ steps: lines.map((line, at) => call('dut0', 'exec', [line], {}, `读${'零一二三四五六'[at]}`)), expects: [{ text: 'w1  up', after: 5, quote: QUOTE }] }));
+    await put('round/returns-1/j/00/log.txt', log);
+    await put('round/returns-1/index.json', { schema: 'device-returns@1', jobs: [{ job: 'j', plan_run: 'run_x', rows: [{ item: ITEM, verdict: 'fail', log: 'j/00/log.txt', sessions: { 'dut0.txt': 'j/00/dut0.txt' }, syntax_rejected: [{ command: 'show widget 9 9', session: 'dut0.txt' }], execution_refused: [] }] }] });
+    await put('round/plan-run/run.json', { items: [], command_policy: { schema: 'command-policy@1', inverse_rules: [], read_only: ['/commands/show'] } });
+    const made = async (text: string) => { await put('round/returns-1/j/00/dut0.txt', text); const one = await makeFailurePacket({ cwd, returnsHint: 'round/returns-1', outPath: 'round/analysis/00.json', caseIds: new Set([ITEM]), round: 1, pack: 'case-compile@test', knowledge: KNOWLEDGE }); assert.ok(!('skipped' in one), JSON.stringify(one).slice(0, 300)); return one; };
+    const whole = await made(session());
+    assert.deepEqual(whole.packet.divided_replies, [{ kind: 'computed', call: 'dut0.exec', command: 'show widget', calls: [{ number: '[2]', at: 0, command: 'show widget' }, { number: '[3]', command: 'show widget 100' }, { number: '[5]', at: 4, command: 'show widget "w1"' }], checks: [{ ids: ['F1'], in: ['[3]'] }] }]);
+    assert.match(whole.rendered, /- F1: replies to dut0\.exec\n {5}0 s  \[2\]  has it not  show widget\n {10}\[3\]  has it      show widget 100\n {5}4 s  \[5\]  has it not  show widget "w1"\n/);
+    // The plan run of a compile before the policy, and a session that came back without its beginning.
+    assert.match((await made(session(2))).rendered, /\[2\]  not known   show widget\n {10}\[3\]  has it      show widget 100\n/);
+    await put('round/plan-run/run.json', { items: [] });
+    assert.equal((await made(session())).packet.divided_replies, undefined, 'what only reads is not known');
+    // What may stand between two reads of one state: a wait, a shell command of a host, the choice of a cell. A call that brings a file to the device has no command to be read.
+    await put('round/plan-run/run.json', { items: [], command_policy: { schema: 'command-policy@1', inverse_rules: [], read_only: ['/commands/show'] } });
+    await put('round/plan-run/sources/profile.json', { allowed: [{ object: 'dut0', method: 'exec', parameters: { line: 'device_cli' } }, { object: 'dut0', method: 'pick', parameters: { output: 'cell_source', row: 'cell_selection' } }, { object: 'dut0', method: 'bring', parameters: { file: 'ssl_material' } }, { object: 'clock', method: 'wait', parameters: { seconds: 'wait' } }, { object: 'host1', method: 'shell', parameters: { line: 'host_shell' } }] });
+    const between = async (...steps: Array<ReturnType<typeof call>>): Promise<string[] | undefined> => {
+      await put('cases/00/ready/00.json', planOf({ steps: [call('dut0', 'exec', ['show widget "w1"'], {}, '读四'), ...steps, call('dut0', 'exec', ['show widget 100'], {}, '再读')], expects: [{ text: 'w1  up', after: 1, quote: QUOTE }] }));
+      return (await made(['DUT#show widget "w1"', 'name  state', 'DUT#show widget 100', 'name  state', row, 'DUT#'].join('\n'))).packet.divided_replies?.flatMap((one) => one.checks.flatMap((check) => check.in));
+    };
+    assert.deepEqual(await between(call('clock', 'wait', ['3']), call('host1', 'shell', ['curl -s http://192.0.2.1/']), call('dut0', 'pick', [], { row: 1 })), ['[5]']);
+    assert.equal(await between(call('dut0', 'bring', [], { file: 'one.pem' })), undefined);
+    assert.equal(await between(call('dut0', 'exec', ['widget on "w2"'])), undefined);
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 

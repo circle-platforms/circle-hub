@@ -354,8 +354,8 @@
     },
     {
       "path": "functions/device-runs.ts",
-      "sha256": "b997fa4f786f9ab2143fb7a5fd81921dbaf199ac126dc0dc21f4bd42af5c1cee",
-      "size": 18108
+      "sha256": "baba0f883a54dd7bb8d85776c68b3a5070ff289e665dd9112b482e4e09489b37",
+      "size": 18413
     },
     {
       "path": "functions/device-said.ts",
@@ -389,8 +389,8 @@
     },
     {
       "path": "functions/failure-packet.ts",
-      "sha256": "4a9bac797e24cedeb2ca518e308c7b0578a6e843c3292ec1f49c6145065d7576",
-      "size": 37626
+      "sha256": "4a2075ad483b4b882f57936995be445f1b4d28df72b0f4d979f2c168baf7f591",
+      "size": 42765
     },
     {
       "path": "functions/fetch-run.ts",
@@ -524,8 +524,8 @@
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/agent.ts",
-      "sha256": "988adc23ee585e59da4c22059f40edd97594f3e86929087f288d8c0641e3ee34",
-      "size": 8096
+      "sha256": "0ab0f9c4d1e00ee2af02671e20325e74647b65cc84623564a5aaa50c43b3d178",
+      "size": 8127
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/core.ts",
@@ -721,6 +721,11 @@
       "path": "functions/packed.ts",
       "sha256": "6f0221dee1902e4bf5551686afb8162f65f9f45bd2665f02c5c56df2eaf523be",
       "size": 1355
+    },
+    {
+      "path": "functions/packet-facts.ts",
+      "sha256": "5067dbee2533a6268227e83c9d8e93956d5d189040d6045ed498a196b2a6efa0",
+      "size": 14590
     },
     {
       "path": "functions/partition-route.ts",
@@ -934,8 +939,8 @@
     },
     {
       "path": "functions/specification.ts",
-      "sha256": "1ace93baf0f6a4a5cab6102896cb8b9401d756fa89662fc695d1d02af7b4d473",
-      "size": 9218
+      "sha256": "047adfcfc9769d298785d2c88c76847a664cf29093c0728c85ec76ff1bbf44bd",
+      "size": 11136
     },
     {
       "path": "functions/stop-words.ts",
@@ -1434,8 +1439,8 @@
     },
     {
       "path": "tools/delivery.md",
-      "sha256": "93eda2172b342b582045cfd4238cd648abc992d9f7587da3980867228b69292d",
-      "size": 16652
+      "sha256": "4e4ffa6510a179778b11c13428bff02fa468a52a707b4e91d633c6213c2413c5",
+      "size": 16701
     },
     {
       "path": "tools/device-read.cli.json",
@@ -1469,8 +1474,8 @@
     },
     {
       "path": "tools/failure-packet-inputs.ts",
-      "sha256": "0f046ad0407110e4500ab28529cc506f5b93030331cf7a31d026677a976d1e6d",
-      "size": 17643
+      "sha256": "3402aef57b5a79432e962e0bdcbc91d3ded5ece8e4f16dddbd95ff088797c328",
+      "size": 20488
     },
     {
       "path": "tools/fetch-run.cli.json",

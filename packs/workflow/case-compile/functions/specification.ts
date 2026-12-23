@@ -92,9 +92,33 @@ export function commandPassages(text: string, knowledge: BriefKnowledge): Map<st
   return passages;
 }
 
-const PLACES = 4;
-/** The specifications with their files, and the lines where they describe these commands, which are given by their place in the locked tree. */
-export function specificationLines(specifications: readonly Specification[], commands: readonly string[], knowledge: BriefKnowledge): string[] {
+/** The headings of a text in Markdown, each behind the line it starts at. */
+function headingsOf(text: string): Array<{ level: number; said: string }> {
+  let code = false;
+  return text.split(LINE_END).flatMap((line, at) => {
+    if (/^\s*(?:```|~~~)/.test(line)) code = !code;
+    const title = code || !HEADING.test(line) ? '' : plain(line).replace(/^#+|#+\s*$/g, '').trim();
+    return title ? [{ level: line.search(/[^#]/), said: `${at + 1} ${title}` }] : [];
+  });
+}
+/**
+ * For each text a line with its headings, for a reader who looks for something that no command names: as many levels from the top as `room` characters hold for all the texts together. Null
+ * where a text has fewer than two of them, or where no room is left for those of its first level.
+ */
+export function headingLines(texts: ReadonlyArray<string | null>, room: number): Array<string | null> {
+  const found = texts.map((text) => (text === null ? [] : headingsOf(text)));
+  const downTo = (level: number): Array<string | null> => found.map((all) => {
+    const shown = all.filter((one) => one.level <= level);
+    return shown.length < 2 ? null : `Its headings${shown.length === all.length ? '' : ` of level 1${level > 1 ? ` to ${level}` : ''}`}, by line: ${shown.map((one) => one.said).join('; ')}`;
+  });
+  for (let level = 6; level > 1; level--) { const lines = downTo(level); if (lines.reduce((sum, line) => sum + (line?.length ?? 0), 0) <= room) return lines; }
+  let left = room;
+  return downTo(1).map((line) => { left -= line?.length ?? 0; return left < 0 ? null : line; });
+}
+
+const PLACES = 4, HEADINGS_CHARS = 1_100;
+/** The specifications with their files and headings, and the lines where they describe these commands, which are given by their place in the locked tree. */
+export function specificationLines(specifications: readonly Specification[], commands: readonly string[], knowledge: BriefKnowledge, headingsChars = HEADINGS_CHARS): string[] {
   if (!specifications.length) return [];
   const places = new Map<string, string[]>(), wanted = new Set(commands);
   for (const { path: file, text } of specifications) for (const [command, passages] of text === null ? [] : commandPassages(text, knowledge)) {
@@ -102,11 +126,13 @@ export function specificationLines(specifications: readonly Specification[], com
     const said = passages.slice(0, PLACES).map(({ from, to }) => (from === to ? `line ${from}` : `lines ${from}-${to}`)).join(', ');
     places.set(command, [...(places.get(command) ?? []), `${file} ${said}${passages.length > PLACES ? ` and ${passages.length - PLACES} more` : ''}`]);
   }
-  return ['## Specifications bound to this compile', ...specifications.map(({ path, bytes, document, reference }) => `- ${path} (${[...(document === null ? [] : [document]), sizeWords(bytes)].join(', ')}), cited as ${reference}`),
+  const headings = headingLines(specifications.map((one) => one.text), headingsChars);
+  return ['## Specifications bound to this compile', ...specifications.flatMap(({ path, bytes, document, reference }, at) => [`- ${path} (${[...(document === null ? [] : [document]), sizeWords(bytes)].join(', ')}), cited as ${reference}`, ...(headings[at] === null ? [] : [`  ${headings[at]}`])]),
     ...(places.size ? ['Where they describe the commands of this case:', ...[...places].map(([command, at]) => `- ${decodeURIComponent(command.split('/').slice(2).join(' '))}: ${at.join('; ')}`)] : [])];
 }
 
-export const specificationSection = async (task: { root: string; planRun: string; commands: readonly string[]; knowledge: BriefKnowledge }): Promise<string[]> => specificationLines(await specificationsOf(task.root, task.planRun), task.commands, task.knowledge);
+/** The same for a task that holds the material of a whole run, and has the room to name one level more. */
+export const specificationSection = async (task: { root: string; planRun: string; commands: readonly string[]; knowledge: BriefKnowledge }): Promise<string[]> => specificationLines(await specificationsOf(task.root, task.planRun), task.commands, task.knowledge, 2 * HEADINGS_CHARS);
 
 /** The commands that a specification describes where a passage of it begins; null where it describes none there. */
 export function commandsDescribedAt(text: string, passage: string, knowledge: BriefKnowledge): string[] | null {
