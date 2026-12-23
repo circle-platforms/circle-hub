@@ -24,6 +24,7 @@ import { batchOfCase, batchRunsPath, readBatchRuns, readOpeningBatchRuns, writeB
 import { openBatchRunsToFile } from '../functions/open-batch.ts';
 import { carryPlansRun } from '../functions/carry-plans.ts';
 import { readTreeTexts, underTree, type TreeTexts } from '../functions/carry-knowledge.ts';
+import { hostShells, withHostWidth, type IsShell } from '../functions/host-width.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
 import { commandLevels, extractPriorDeviceRejections, findRepeatedDeviceRejection, rejectedAdaptations, repeatedRejectionNote, repeatedRejectionReason, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { authoredWords, endsForConflict, planOriginal, reworkConflicts } from '../functions/rework-conflicts.ts';
@@ -2034,17 +2035,23 @@ async function treesRead(state: PipelineState): Promise<TreeTexts[]> {
   }
   return [...trees.values()];
 }
+/** Which calls of a run are the shell of a test host, by the profile it was opened with. */
+async function shellsOf(planDir: string): Promise<IsShell> {
+  const run = await readJson(join(planDir, 'run.json')).catch(() => null), cfg = isRecord(run) ? frozenConfig(run, await loadRunObjects(planDir, run)) : null;
+  return cfg?.valid ? hostShells(cfg.profile) : () => false;
+}
 /**
- * The plans of the cases written under the tree that is read now: the file a writer works on, the finished plan and the draft. What they were stays in `kept`.
- * Returns the references of a case's plan whose manual text is not the same any more.
+ * The plans of the cases as the pack writes them now: under the tree that is read now (`now`; null where it is the same), and the file a writer works on with the
+ * terminals of its test hosts widened. A finished plan stays the one that ran, and what the files were stays in `kept`. Returns the references of a case's plan
+ * whose manual text is not the same any more.
  */
-async function plansUnderTree(state: PipelineState, kept: string, before: readonly TreeTexts[], now: TreeTexts): Promise<Map<CaseState, string[]>> {
+async function plansAsNow(state: PipelineState, kept: string, before: readonly TreeTexts[], now: TreeTexts | null, isShell: IsShell): Promise<Map<CaseState, string[]>> {
   const stale = new Map<CaseState, string[]>();
   for (const c of state.cases) for (const part of ['plan', 'ready', 'source']) {
     const file = join('cases', c.k, part, `${c.plan.index}.json`), text = await readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error; return null; });
     let plan: unknown;
     try { plan = text === null ? null : JSON.parse(text); } catch { continue; } // a file its writer left unfinished
-    const { value, changed } = underTree(plan, before, now);
+    const { value: read, changed } = now ? underTree(plan, before, now) : { value: plan, changed: [] }, value = part === 'plan' ? withHostWidth(read, isShell) : read;
     if (changed.length) stale.set(c, [...new Set([...(stale.get(c) ?? []), ...changed])]);
     if (text === null || JSON.stringify(value) === JSON.stringify(plan)) continue;
     const written = collapseJsonText(JSON.stringify(value, null, 1) + '\n'), was = join(kept, c.k, part);
@@ -2117,13 +2124,13 @@ async function goOnFromRecord(state: PipelineState, g: Pick<Gates, 'run'> & Part
     const read = await g.run('case-compile', 'refresh-late.ts', ['--hub', g.hub!, '--run', state.plan_run, '--dir', state.plan_dir, ...(from ? ['--from', from] : [])], `${g.token}\n`);
     if (read.code !== 0) throw stepFailure('重组记录已被 Hub 受理，但脚本编写运行刷新不到', read);
   }
-  const late = planned.length ? readLateFile(state.plan_dir, state.plan_run) : null;
+  const late = planned.length ? readLateFile(state.plan_dir, state.plan_run) : null, isShell = planned.length ? await shellsOf(state.plan_dir) : () => false;
   for (const [n, c] of cases.entries()) {
     if (n > 0 && timeUp(g)) break; // one at least, so that every command brings the compile further
     const { plan, passed, carry } = c.after_record!;
     if (plan === 'ready') {
       const kept = await readJson(join('cases', c.k, 'ready', `${c.plan.index}.json`)), proof = overlayOf(late, c.plan.item)?.recomposition;
-      await writeFile(writerFile(c), collapseJsonText(JSON.stringify(ofRecord(kept, proof), null, 1) + '\n'));
+      await writeFile(writerFile(c), collapseJsonText(JSON.stringify(ofRecord(withHostWidth(kept, isShell), proof), null, 1) + '\n'));
     }
     delete c.after_record;
     if (carry) c.carry = carry;
@@ -2213,7 +2220,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   while (existsSync(join(workRoot(state), `renew-${n}`))) n++;
   const base = join(workRoot(state), `renew-${n}`);
   await mkdir(base, { recursive: true });
-  let opened: Awaited<ReturnType<typeof newPlanRun>>, tree: TreeTexts | null = null;
+  let opened: Awaited<ReturnType<typeof newPlanRun>>, tree: TreeTexts | null = null, isShell: IsShell;
   const carriedBy: Carried = new Map(), trees = launch.recompose ? await treesRead(state) : [];
   const keepPriorPlans = async (): Promise<void> => {
     if (again.size) await mkdir(join(base, 'prior-plans'), { recursive: true });
@@ -2221,6 +2228,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   };
   try {
     opened = await newPlanRun(state, open, base, [], '新的脚本编写运行', g, { exclude: [...leftOut, ...[...staysOut].map((c) => c.autoid)], ...launch });
+    isShell = await shellsOf(opened.planDir);
     if (opened.recompose) {
       const items = new Set((await itemFiles(opened.recompose.dir)).map((row) => String(row.value.id))), lost = state.cases.find((c) => c.stage !== 'excluded' && !items.has(c.recompose.item));
       tree = await readTreeTexts(opened.recompose.dir);
@@ -2229,14 +2237,17 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     for (const [index, [source, cases]] of tree ? [] : [...bySource].entries()) {
       const plans = join(base, `source-plans-${index + 1}`), into = join(base, `carried-${index + 1}`);
       await mkdir(plans, { recursive: true });
-      for (const c of cases) await copyFile(ready(c), join(plans, `${c.plan.index}.json`));
+      for (const c of cases) {
+        const plan = await readJson(ready(c)), wide = withHostWidth(plan, isShell), into = join(plans, `${c.plan.index}.json`);
+        if (wide === plan) await copyFile(ready(c), into); else await writeFile(into, JSON.stringify(wide, null, 2) + '\n');
+      }
       for (const [autoid, row] of await carryPlans(state, base, opened.planDir, [], g, { source, plans, into })) carriedBy.set(autoid, row);
     }
   } catch (error) {
     await rm(base, { recursive: true, force: true });
     throw error;
   }
-  const stale = tree ? await plansUnderTree(state, join(base, 'before'), trees, tree) : new Map<CaseState, string[]>();
+  const stale = await plansAsNow(state, join(base, 'before'), trees, tree, isShell);
   if (tree) await keepPriorPlans();
   await switchRun(state, opened.target, opened.planDir, opened.openFile);
   const records = opened.recompose ? await switchRecomposition(state, opened.recompose, base) : null;
