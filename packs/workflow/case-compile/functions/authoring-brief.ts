@@ -1468,6 +1468,9 @@ export function renderPrerequisiteLines(prereqs: CompileBriefV1['materials']['pr
   return out;
 }
 
+/** What a condition of a record is to the writer: something to set up, something the recomposer takes as settled, or neither. A condition without a state says it by its status. */
+export const conditionKind = (row: BriefPrecondition): 'to_set_up' | 'settled' | 'open' =>
+  row.state === 'missing_prerequisite' || row.state === '' && row.part?.status === 'missing' ? 'to_set_up' : row.state === 'settled' ? 'settled' : 'open';
 function renderPreconditionRows(rows: readonly BriefPrecondition[]): string[] {
   const out: string[] = [];
   for (const pre of rows) {

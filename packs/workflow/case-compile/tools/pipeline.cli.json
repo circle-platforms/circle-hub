@@ -13,7 +13,9 @@
       "%PLUMB_API_KEY%",
       "%JEV_API_KEY%"
     ],
-    "collect": [],
+    "collect": [
+      "%HUB_TOKEN%"
+    ],
     "rework": [
       "%HUB_TOKEN%",
       "%PLUMB_API_KEY%",
