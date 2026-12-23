@@ -428,6 +428,10 @@ test('service-qualified boundaries fail closed cleanly without bogus undeclared-
       assert.equal(badRole.problems.length, 1, JSON.stringify(badRole.problems));
       assert.equal(badRole.problems[0]?.code, 'address_binding_unresolved');
       assert.equal(badRole.problems[0]?.pointer, '/address_bindings/target/service');
+      // The model that wrote the plan reads it: English, with the role it gave and the one that takes a service.
+      const said = badRole.problems[0]!.message;
+      assert.doesNotMatch(said, /[\u3000-\u9fff\uff00-\uffef]/, said);
+      for (const value of [role, 'backend_server']) assert.ok(said.includes(value), said);
     }
   }
 });
