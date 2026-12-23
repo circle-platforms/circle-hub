@@ -29,14 +29,17 @@ function planSent(text: string, onHost: OnHost): PlanSent | null {
     return { steps: read.slots.steps.map((step, i) => ({ number: number(step.origin, i), ...(step.description ? { description: step.description } : {}), ...(typeof step.args[0] === 'string' && !onHost(step.object, step.method) ? { line: step.args[0] } : {}), command: `${callName({ ...step, host: scriptHost(step, scripts) })}: ${scriptCall(step, scripts) ?? lines[i]!.split('\n', 1)[0]}` })), expects: read.slots.expects.map((e) => ({ text: e.text, after: e.after, ...(e.count === undefined ? {} : { count: e.count }) })), ...(read.slots.expects.some((e) => e.register !== undefined) ? { saved: true as const } : {}) };
   } catch { return null; }
 }
-/** The calls of a plan to its devices in their order, each with its reply where a session holds it whole. A read that the device rejected or refused is left out: it brought no reply. */
-function deviceCalls(plan: PriorPlanSnapshot, evidence: DeviceReturnEvidence, onHost: OnHost, reads: (command: string) => string | null): DeviceCall[] {
+/**
+ * The calls of a plan to its devices in their order, each with its reply where a session holds it whole. A read that the device rejected or refused is left out: it brought no reply. idle: a
+ * call that waits or picks a cell of an output. Any other that sends no command, such as one that brings a certificate, may change the device.
+ */
+function deviceCalls(plan: PriorPlanSnapshot, evidence: DeviceReturnEvidence, onHost: OnHost, idle: OnHost, reads: (command: string) => string | null): DeviceCall[] {
   const found = new Map(evidence.stepExcerpts.map((one) => [one.label?.split(' ')[1], one]));
   return (plan.isBlocks ? plan.blocks : plan.steps).flatMap((row, at): DeviceCall[] => {
-    if (!row.commandText || row.host || onHost(row.object ?? '', row.method ?? '')) return [];
-    const one = found.get(String(at + 1)), reply = one?.found ? (one.excerpt ?? '').split('\n').slice(1) : null, place = reads(row.commandText);
-    return place !== null && one && one.source !== 'plan_step' ? []
-      : [{ number: plan.isBlocks ? `[block ${at + 1}]` : `[${at + 1}]`, ...(one?.began === undefined ? {} : { at: one.began }), command: row.commandText, reads: place, reply: reply?.some((line) => /^\.\.\. \(|\(\d+ characters left out\)/.test(line)) ? null : reply }];
+    const { object = '', method = '', commandText = '' } = row, one = found.get(String(at + 1)), place = commandText ? reads(commandText) : null;
+    if (row.host || onHost(object, method) || !commandText && idle(object, method) || place !== null && one && one.source !== 'plan_step') return [];
+    const reply = one?.found ? (one.excerpt ?? '').split('\n').slice(1) : null, whole = !reply?.some((line) => /^\.\.\. \(|\(\d+ characters left out\)/.test(line));
+    return [{ number: plan.isBlocks ? `[block ${at + 1}]` : `[${at + 1}]`, ...(one?.began === undefined ? {} : { at: one.began }), call: callName(row), command: commandText, reads: place, reply: whole ? reply : null }];
   });
 }
 /** The kind of call a check reads: its method, and its command up to the first value in it. */
@@ -96,12 +99,13 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
       break;
     } catch { }
   }
-  const profile = await text(join(dirname(returns), 'plan-run', 'sources', 'profile.json')).then((body): unknown => JSON.parse(body ?? 'null')).catch(() => null), onHost: OnHost = isRecord(profile) && Array.isArray(profile.allowed) ? hostShellOf({ allowed: profile.allowed.filter(isRecord) as never }) : () => false;
+  const profile = await text(join(dirname(returns), 'plan-run', 'sources', 'profile.json')).then((body): unknown => JSON.parse(body ?? 'null')).catch(() => null), allowed = isRecord(profile) && Array.isArray(profile.allowed) ? profile.allowed.filter(isRecord) : [], onHost: OnHost = hostShellOf({ allowed: allowed as never });
+  const idle: OnHost = (object, method) => { const roles = Object.values(allowed.find((one) => one.object === object && one.method === method)?.parameters ?? {}).map(String); return roles.length > 0 && roles.every((role) => role === 'wait' || role.startsWith('cell_')); };
   const sent = plan ? planSent(plan.text, onHost) : null, record = await text(join(dirname(returns), 'plan-run', 'run.json')).then((body): unknown => JSON.parse(body ?? 'null')).catch(() => null);
   let device_calls: DeviceCall[] = [];
   if (snapshot && sessionTexts.size) try {
     const evidence = extractCaseDeviceEvidence({ round: params.round, returnsIndex: index, caseIds: new Set([String(row.item)]), sessionTexts, logText: log?.text ?? null, priorPlan: { ...snapshot, planRun: typeof job.plan_run === 'string' ? job.plan_run : '' } });
-    if (evidence) device_calls = deviceCalls(snapshot, evidence, onHost, readPlaces(params.knowledge, policyOf(isRecord(record) ? record.command_policy : undefined)));
+    if (evidence) device_calls = deviceCalls(snapshot, evidence, onHost, idle, readPlaces(params.knowledge, policyOf(isRecord(record) ? record.command_policy : undefined)));
   } catch { /* The sessions are not those of this plan. */ }
   // The cases of this round whose failed check looks for the same text in the output of the same kind of command.
   const symptom = (checks: ReturnType<typeof failedChecksOfLog>['checks'], of: PlanSent | null): Set<string> => new Set(checks.flatMap((c) => { const call = checkedCall(c, of); return call ? [JSON.stringify([c.expected, callKind(call)])] : []; }));

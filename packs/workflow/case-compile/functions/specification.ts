@@ -91,20 +91,29 @@ export function commandPassages(text: string, knowledge: BriefKnowledge): Map<st
   return passages;
 }
 
-const HEADINGS_CHARS = 1_000;
-/**
- * The headings of a text in Markdown, each behind the line it starts at, for a reader who looks for something that no command names: as many levels from the top as there is room for. None
- * where the text has fewer than two, or where those of the first level alone are too many.
- */
-export function headingsOf(text: string): string | null {
+/** The headings of a text in Markdown, each behind the line it starts at. */
+function headingsOf(text: string): Array<{ level: number; said: string }> {
   let code = false;
-  const found = text.split(LINE_END).flatMap((line, at) => {
+  return text.split(LINE_END).flatMap((line, at) => {
     if (/^\s*(?:```|~~~)/.test(line)) code = !code;
     const title = code || !HEADING.test(line) ? '' : plain(line).replace(/^#+|#+\s*$/g, '').trim();
     return title ? [{ level: line.search(/[^#]/), said: `${at + 1} ${title}` }] : [];
   });
-  for (let level = 6; level > 0; level--) { const shown = found.filter((one) => one.level <= level).map((one) => one.said); if (shown.length > 1 && shown.join('; ').length <= HEADINGS_CHARS) return shown.join('; '); }
-  return null;
+}
+const HEADINGS_CHARS = 2_100;
+/**
+ * For each text a line with its headings, for a reader who looks for something that no command names: as many levels from the top as there is room for in all the texts together. Null where a
+ * text has fewer than two of them, or where no room is left for those of its first level.
+ */
+export function headingLines(texts: ReadonlyArray<string | null>): Array<string | null> {
+  const found = texts.map((text) => (text === null ? [] : headingsOf(text)));
+  const downTo = (level: number): Array<string | null> => found.map((all) => {
+    const shown = all.filter((one) => one.level <= level);
+    return shown.length < 2 ? null : `Its headings${shown.length === all.length ? '' : ` of level 1${level > 1 ? ` to ${level}` : ''}`}, by line: ${shown.map((one) => one.said).join('; ')}`;
+  });
+  for (let level = 6; level > 1; level--) { const lines = downTo(level); if (lines.reduce((sum, line) => sum + (line?.length ?? 0), 0) <= HEADINGS_CHARS) return lines; }
+  let room = HEADINGS_CHARS;
+  return downTo(1).map((line) => { room -= line?.length ?? 0; return room < 0 ? null : line; });
 }
 
 const PLACES = 4;
@@ -117,7 +126,8 @@ export function specificationLines(specifications: readonly Specification[], com
     const said = passages.slice(0, PLACES).map(({ from, to }) => (from === to ? `line ${from}` : `lines ${from}-${to}`)).join(', ');
     places.set(command, [...(places.get(command) ?? []), `${file} ${said}${passages.length > PLACES ? ` and ${passages.length - PLACES} more` : ''}`]);
   }
-  return ['## Specifications bound to this compile', ...specifications.flatMap(({ path, bytes, document, reference, text }) => { const headings = text === null ? null : headingsOf(text); return [`- ${path} (${[...(document === null ? [] : [document]), sizeWords(bytes)].join(', ')}), cited as ${reference}`, ...(headings === null ? [] : [`  Its headings, by line: ${headings}`])]; }),
+  const headings = headingLines(specifications.map((one) => one.text));
+  return ['## Specifications bound to this compile', ...specifications.flatMap(({ path, bytes, document, reference }, at) => [`- ${path} (${[...(document === null ? [] : [document]), sizeWords(bytes)].join(', ')}), cited as ${reference}`, ...(headings[at] === null ? [] : [`  ${headings[at]}`])]),
     ...(places.size ? ['Where they describe the commands of this case:', ...[...places].map(([command, at]) => `- ${decodeURIComponent(command.split('/').slice(2).join(' '))}: ${at.join('; ')}`)] : [])];
 }
 

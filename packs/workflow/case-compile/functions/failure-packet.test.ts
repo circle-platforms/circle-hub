@@ -130,25 +130,32 @@ test('a failed check names the call it reads by the number the plan shows it wit
   assert.deepEqual(buildFailurePacket({ ...input(), log, sent }).failed_checks.map((one) => one.call), ['[1]', '[1]', '[2]']);
 });
 
-test('under the failed checks stands what the program computed on them: the lines of a script of the plan that decide what it prints, and how many replies to one command have what is looked for', () => {
+test('under the failed checks stands what the program computed on them: the lines of a script of the plan that print what is looked for, and the replies to one command that differ in it', () => {
   const log = { file: LOG_FILE, text: ['#######   step2: 读表', '192.0.2.1 - sends command in enable: show widget table', '#### Fail Num 1: fail to find w1 in : ', 'name', '#######   step3: 读脚本', 'host1 executes command: cat /tmp/probe.log', '#### Fail Num 2: fail to find RESULT OK 2 times in : ', '2026-01-01 00:00:01 CODE 0', '2026-01-01 00:00:01 RESULT BAD', '#######   step4: 读脚本二', 'host1 executes command: cat /tmp/other.log'].join('\n') };
   const sent = { steps: [{ number: '[1]', description: '起脚本', command: 'host1.shell: python3 /tmp/probe.py >/tmp/probe.log 2>&1 &' }, { number: '[2]', description: '读表', command: 'dut0.exec: show widget table' }, { number: '[4]', description: '读脚本', command: 'host1.shell: cat /tmp/probe.log' }], expects: [{ text: 'w1', after: 2 }, { text: 'RESULT OK', after: 3, count: 2 }] };
   const programs = [{ name: '/tmp/probe.py', text: 'code = take()\nprint("CODE %d" % code)\nif code == 7:\n    print("RESULT OK")\nelse:\n    print("RESULT BAD")\n' }];
-  const call = (number: string, command: string, reply: string[]) => ({ number, command, reads: '/commands/show/widget/table', reply }), device_calls = [call('[2]', 'show widget table', ['name']), { ...call('[3]', 'show widget table 100', ['name', 'w1  11(s)']), at: 7 }];
+  const call = (number: string, command: string, reply: string[]) => ({ number, call: 'dut0.exec', command, reads: '/commands/show/widget/table', reply }), device_calls = [call('[2]', 'show widget table', ['name']), { ...call('[3]', 'show widget table 100', ['name', 'w1  11(s)']), at: 7 }];
   const packet = buildFailurePacket({ ...input(), log, sent, programs, device_calls }), text = renderFailurePacket(packet);
-  assert.deepEqual([packet.script_lines!.map((one) => one.checks), packet.repeated_reads!.map((one) => one.checks)], [[['F2']], [[{ ids: ['F1'], in: ['[3]'] }]]]);
-  assert.match(text, /### When a script of this plan prints the text looked for \(computed from the text of the script\)\nBelow are the lines of it, by number, that decide this;[^\n]*\n- F2: \/tmp\/probe\.py\n {5}1 {2}code = take\(\)\n {5}2 {2}print\("CODE %d" % code\) {3}-> CODE 0\n {5}3 {2}if code == 7:\n {5}4 {6}print\("RESULT OK"\)\n\n/);
-  assert.match(text, /### Replies to one read-only command, sent more than once with nothing but reads, waits and steps on test hosts between \(computed\)\nA reply shows the state at its own second\.\n- show widget table: \[2\]: show widget table; \[3\] at 7 s: show widget table 100\n {4}what F1 looks for stands in 1 of the 2 replies: \[3\]\n\n/);
-  assert.ok(text.indexOf('### When a script') < text.indexOf('### Device output') && text.indexOf('### Replies to one') < text.indexOf('### Device output'));
-  for (const heading of ['When a script of this plan', 'Replies to one read-only command']) assert.ok(!rendered({}).includes(heading), 'nothing is said where there is nothing to say');
+  assert.deepEqual([packet.script_lines!.map((one) => one.checks), packet.divided_replies!.map((one) => one.checks)], [[['F2']], [[{ ids: ['F1'], in: ['[3]'] }]]]);
+  assert.match(text, /\n### Lines of a script of this plan [^\n]*\n[^\n]*\n- F2: \/tmp\/probe\.py\n {5}1 {2}code = take\(\)\n {5}2 {2}print\("CODE %d" % code\) {3}-> CODE 0\n {5}3 {2}if code == 7:\n {5}4 {6}print\("RESULT OK"\)\n\n/);
+  assert.match(text, /\n### Replies to one read-only command [^\n]*\n[^\n]*\n- dut0\.exec: \[2\]: show widget table; \[3\] at 7 s: show widget table 100\n {4}what F1 looks for stands in 1 of the 2 replies: \[3\]\n\n/);
+  assert.ok(text.indexOf('### Lines of a script') < text.indexOf('### Device output') && text.indexOf('### Replies to one') < text.indexOf('### Device output'));
+  for (const heading of ['### Lines of a script', '### Replies to one']) assert.ok(!rendered({}).includes(heading), 'nothing is said where there is nothing to say');
+  // Forty calls are named by their numbers and seconds: their commands stand in the plan.
+  const many = Array.from({ length: 40 }, (_, at) => ({ ...call(`[${at + 2}]`, 'show widget table', at === 7 ? ['w1'] : ['name']), at }));
+  assert.match(rendered({ log, sent, device_calls: many }), /\n- dut0\.exec: show widget table, \[2\] at 0 s; \[3\] at 1 s; .*; \[41\] at 39 s\n {4}what F1 looks for stands in 1 of the 40 replies: \[9\]\n/);
+  // An analysis goes out without a fact that cannot be computed.
+  assert.equal(buildFailurePacket({ ...input(), log, sent, programs: [{ name: '/tmp/probe.py', text: undefined as unknown as string }], device_calls }).script_lines, undefined);
 });
 
-test('neither fact is given for a check that the executor made itself, or that was given the reply to another command', () => {
+test('neither fact is given for a check that the executor made itself, that compares two outputs, or that was given the reply to another command', () => {
   const log = { file: LOG_FILE, text: ['host1 executes command: python3 -m py_compile /tmp/probe.py', '#######   step2: 读脚本', 'host1 executes command: cat /tmp/probe-one.log', '#### Fail Num 1: fail to find RESULT OK in : ', 'python3 -m py_compile /tmp/probe.py', 'host1# ', '#######   step3: 读表', '192.0.2.1 - sends command in enable: show widget table', '#### Fail Num 2: fail to find 取格：恰好取到一格 in: ', '选中0行'].join('\n') };
   const sent = { steps: [{ number: '[1]', description: '读脚本', command: 'host1.shell: cat /tmp/probe-one.log' }, { number: '[2]', description: '读表', command: 'dut0.exec: show widget table' }], expects: [{ text: 'RESULT OK', after: 1 }] };
-  const table = { command: 'show widget table', reads: '/commands/show/widget/table', reply: ['name'] };
-  const packet = buildFailurePacket({ ...input(), log, sent, programs: [{ name: '/tmp/probe.py', text: 'open("/tmp/probe-one.log")\nprint("RESULT OK")' }], device_calls: [{ number: '[2]', ...table }, { number: '[3]', ...table }] });
-  assert.deepEqual([packet.failed_checks.map((one) => [one.check, one.late !== undefined]), packet.script_lines, packet.repeated_reads], [[['expected_text_missing', true], ['executor_check', false]], undefined, undefined]);
+  const table = { call: 'dut0.exec', command: 'show widget table', reads: '/commands/show/widget/table' }, device_calls = [{ number: '[2]', ...table, reply: ['name'] }, { number: '[3]', ...table, reply: ['name', '取格：恰好取到一格', 'two outputs differ'] }];
+  const packet = buildFailurePacket({ ...input(), log, sent, programs: [{ name: '/tmp/probe.py', text: 'open("/tmp/probe-one.log")\nprint("RESULT OK")' }], device_calls });
+  assert.deepEqual([packet.failed_checks.map((one) => [one.check, one.late !== undefined]), packet.script_lines, packet.divided_replies], [[['expected_text_missing', true], ['executor_check', false]], undefined, undefined]);
+  const compared = buildFailurePacket({ ...input(), log: { file: LOG_FILE, text: ['#######   step3: 读表', '192.0.2.1 - sends command in enable: show widget table', '#### Fail Num 1: two outputs differ', 'name'].join('\n') }, sent: { ...sent, saved: true }, device_calls });
+  assert.deepEqual([compared.failed_checks.map((one) => [one.check, one.call]), compared.divided_replies], [[['other', '[2]']], undefined]);
 });
 
 test('a check of a count is told from a text that is missing, and names the call it reads', () => {

@@ -13,7 +13,7 @@ import { misreadChecks } from './host-reply.ts';
 import { LEADING_PROMPT, type LongName } from './generated/skills/failure-attribution/attribution/core.ts';
 import { scriptLine } from './generated/skills/command-tools/plan-lowering/host-script.ts';
 import { decodeHorizontalScrollRedraw } from './terminal-line.ts';
-import { repeatedReads, scriptLines, type DeviceCall, type HostProgram, type RepeatedRead, type ScriptLines } from './packet-facts.ts';
+import { dividedReplies, scriptLines, type DeviceCall, type DividedReplies, type HostProgram, type LookedFor, type ScriptLines } from './packet-facts.ts';
 import { createHash } from 'node:crypto';
 
 export const FAILURE_PACKET_SCHEMA = 'failure-packet@1';
@@ -40,7 +40,7 @@ export interface FailurePacket {
   failed_checks: PacketFailedCheck[];
   /** What the texts of the plan and its replies say of the failed checks (packet-facts.ts). */
   script_lines?: ScriptLines[];
-  repeated_reads?: RepeatedRead[];
+  divided_replies?: DividedReplies[];
   /** The device output files of this case in this round, each whole: E1 is the runner log, S1 and on are the device sessions. */
   excerpts: PacketExcerpt[];
   rejected: PacketRejection[];
@@ -235,9 +235,21 @@ export function counterChanges(sessions: readonly PacketFile[]): NonNullable<Fai
   return out;
 }
 
+/**
+ * What the failed checks look for, with the words the executor searched for in the reply to their call. None is there for a check that the executor made itself, for one that was given the reply
+ * of another command, or for one whose text says more than the words that are searched.
+ */
+function lookedForIn(failed: readonly PacketFailedCheck[], logged: readonly LoggedCheck[], sent: PlanSent | null | undefined, lines: readonly string[]): Array<Omit<LookedFor, 'number'> & { number?: string; call: string | null; output: string[] }> {
+  return failed.flatMap((f, at) => {
+    const pattern = searched(logged[at]!.expected), counted = f.check === 'expected_count_differs' ? sent?.expects.find((e) => e.count !== undefined && asked(e) === pattern) : undefined;
+    if (f.text !== pattern || f.late !== undefined || !counted && f.check !== 'expected_text_missing' && f.check !== 'unexpected_text_found') return [];
+    return [{ id: f.id, text: counted ? searched(counted.text) : f.text, ...(counted ? { count: counted.count! } : {}), ...(f.call === undefined ? {} : { number: f.call }), call: f.command, output: f.step === null ? [] : searchedText(lines, f.lines[0]!) }];
+  });
+}
+
 export function buildFailurePacket(input: FailurePacketInput): FailurePacket {
   const excerpts: PacketExcerpt[] = [], unknown: string[] = [], failed_checks: PacketFailedCheck[] = [];
-  let declared: number | null = null;
+  let declared: number | null = null, looks: ReturnType<typeof lookedForIn> = [];
   if (input.log) {
     const found = failedChecksOfLog(input.log.text);
     declared = found.declared;
@@ -246,13 +258,14 @@ export function buildFailurePacket(input: FailurePacketInput): FailurePacket {
       const read = checkedStep(c, input.sent);
       failed_checks.push({ id: 'F' + c.n, lines: c.lines, step: c.step, check: kindOf(c, input.sent), text: searched(c.expected), command: input.sent ? read?.command ?? null : c.command && c.on ? c.on + ': ' + c.command : c.command, ...(read?.number === undefined ? {} : { call: read.number }), marker: c.marker, excerpt: 'E1', ...(c.late === undefined ? {} : { late: c.late }) });
     }
+    looks = lookedForIn(failed_checks, found.checks, input.sent, linesOf(input.log.text));
     if (declared !== null && declared !== found.checks.length) unknown.push('the log declares ' + declared + ' failed check points and ' + found.checks.length + ' are marked in it');
   } else unknown.push('no runner log was returned for this case');
   input.sessions.forEach((s, n) => excerpts.push(whole('S' + (n + 1), s)));
-  // A check that the executor made itself, or that was given the reply of another command, says nothing of the call it follows.
-  const looks = failed_checks.filter((f) => f.check !== 'executor_check' && f.late === undefined).map((f) => ({ ...f, text: f.check === 'expected_count_differs' ? f.text.replace(/ \d+ times$/, '') : f.text })), logged = linesOf(input.log?.text ?? '');
-  const script_lines = scriptLines(looks.map((f) => ({ id: f.id, text: f.text, call: f.command, output: f.step === null ? [] : searchedText(logged, f.lines[0]!) })), input.sent?.steps.map((step) => step.command) ?? [], input.programs ?? []);
-  const repeated_reads = repeatedReads(input.device_calls ?? [], looks.flatMap((f) => (f.call === undefined ? [] : [{ id: f.id, text: f.text, number: f.call }])));
+  // The material goes out without these two where they cannot be computed: an analysis does not wait for them.
+  const computed = <T>(facts: () => T[]): T[] => { try { return facts(); } catch { return []; } };
+  const script_lines = computed(() => scriptLines(looks, input.sent?.steps.map((step) => step.command) ?? [], input.programs ?? []));
+  const divided_replies = computed(() => dividedReplies(input.device_calls ?? [], looks.flatMap(({ id, text, count, number }) => (number === undefined ? [] : [{ id, text, number, ...(count === undefined ? {} : { count }) }]))));
   const commands: PacketCommand[] = [];
   for (const c of input.commands) {
     if (c.path === null) { unknown.push('"' + c.command + '" is not in the command tree this run locked'); continue; }
@@ -262,7 +275,7 @@ export function buildFailurePacket(input: FailurePacketInput): FailurePacket {
     schema: FAILURE_PACKET_SCHEMA, made_by: { tool: 'task-brief.ts', pack: input.pack }, case: { autoid: input.autoid, round: input.round },
     run: { verification_run: input.verificationRun, job: input.job }, verdict: { kind: 'verdict', value: input.verdict, from: 'device_report', ...(input.basis?.length && !failed_checks.length ? { basis: input.basis } : {}) },
     checks: { kind: 'computed', failed: failed_checks.length, declared_failed: declared, counted_from: input.log?.file ?? null },
-    failed_checks, ...(script_lines.length ? { script_lines } : {}), ...(repeated_reads.length ? { repeated_reads } : {}), excerpts, rejected: input.rejected, ...(input.not_looked_for && !input.rejected.length ? { not_looked_for: input.not_looked_for } : {}),
+    failed_checks, ...(script_lines.length ? { script_lines } : {}), ...(divided_replies.length ? { divided_replies } : {}), excerpts, rejected: input.rejected, ...(input.not_looked_for && !input.rejected.length ? { not_looked_for: input.not_looked_for } : {}),
     plan: input.plan ? { kind: 'verbatim', source: { file: input.plan.file, sha256: sha256Text(input.plan.text), lines: linesOf(input.plan.text).length }, summary: input.plan.summary, ...(({ calls, timed, expects, left_out }) => ({ ...(calls ? { calls } : {}), ...(timed ? { timed } : {}), ...(expects ? { expects } : {}), ...(left_out?.length ? { left_out } : {}) }))(input.plan) } : null,
     commands, same_batch: input.batch ? { kind: 'computed', rule: 'verdict_not_pass', of: input.batch.of, failed: input.batch.failed, ...(input.batch.same_check?.length ? { same_check: input.batch.same_check } : {}) } : null,
     ...(input.same_command?.length ? { same_command: input.same_command } : {}),
@@ -329,23 +342,26 @@ export const HOW_A_ROUND_RUNS: readonly string[] = [
   '- A check reads the whole answer of its step, also a part that was not returned.'];
 /** A failed check: what it looked for as the plan has it, for the log prints the pattern the runner made of it, and what it read. */
 function failedCheck(f: PacketFailedCheck, before?: PacketFailedCheck): string[] {
-  const [first] = f.lines, own = f.check === 'executor_check', same = f.command !== null && before?.command === f.command && before.call === f.call;
+  const [first] = f.lines, own = f.check === 'executor_check', same = f.call !== undefined && before?.call === f.call && before.command === f.command;
   return [`${f.id}  ${f.check}: ${f.text}  (line${f.lines.length > 1 ? 's' : ''} ${f.lines.join(', ')} of ${f.excerpt})`,
     ...(own ? [`    no expectation of the plan: the executor records a failure of its own as a check that failed. ${f.step === null ? 'The part of the log that gives its reason was not returned.' : `Its reason stands under line ${first}.`}`] : []),
     ...(f.command ? [same ? '    reads the same output' : `    reads the output of${f.call === undefined ? '' : ` ${f.call}`}: ${f.command.replaceAll('\n', '\n      ')}`] : own ? [] : ['    which command it reads is not established']),
     ...(f.late === undefined ? [] : [`    the text it was given is the reply to an earlier command of this host: ${f.late.slice(0, 160)}`, '    The readings of the host run one command behind (an earlier command did not end within its read limit). This check says nothing of the device or of the plan it checks.'])];
 }
-const scriptPart = ({ checks, script, lines }: ScriptLines): string[] => [`- ${checks.join(', ')}: ${script}`, ...lines.map(({ line, text, printed }) => `${String(line).padStart(6)}  ${text.slice(0, 200)}${printed === undefined ? '' : `   -> ${printed.slice(0, 200)}`}`)];
-const repeatedRead = ({ command, calls, known, checks }: RepeatedRead): string[] => [`- ${command}: ${calls.map((call) => `${call.number}${call.at === undefined ? '' : ` at ${call.at} s`}: ${call.command}`).join('; ')}`,
-  ...checks.map((row) => `    what ${row.ids.join(', ')} look${row.ids.length > 1 ? '' : 's'} for stands in ${row.in.length || 'none'} of the ${known} replies${known < calls.length ? ' that are known' : ''}${row.in.length ? `: ${row.in.join(', ')}` : ''}`)];
+const LINE_CHARS = 240, SPELLED_CALLS = 12;
+const cut = (line: string): string => (line.length > LINE_CHARS ? `${line.slice(0, LINE_CHARS)} ...` : line);
+const scriptPart = ({ checks, script, lines }: ScriptLines): string[] => [`- ${checks.join(', ')}: ${script}`, ...lines.map(({ line, text, printed }) => `${String(line).padStart(6)}  ${cut(text)}${printed === undefined ? '' : `   -> ${cut(printed)}`}`)];
+/** Many calls are named without their commands: these stand under their numbers in the plan. */
+const repliesPart = ({ call, command, calls, known, checks }: DividedReplies): string[] => [`- ${call}: ${calls.length > SPELLED_CALLS ? `${command}, ` : ''}${calls.map((one) => `${one.number}${one.at === undefined ? '' : ` at ${one.at} s`}${calls.length > SPELLED_CALLS ? '' : `: ${one.command}`}`).join('; ')}`,
+  ...checks.map((row) => `    what ${row.ids.join(', ')} look${row.ids.length > 1 ? '' : 's'} for stands in ${row.in.length} of the ${known} replies${known < calls.length ? ' that are known' : ''}: ${row.in.join(', ')}`)];
 /** The packet as the sections of a task file. Model-facing, so English; device output, commands and manual text keep the words they have. The history in the same task tells the earlier rounds. */
 export function renderFailurePacket(packet: FailurePacket): string {
   const { verdict, checks, plan } = packet, out: string[] = ['## Material of this failure (failure-packet@1, made by the program)',
     'Everything below was taken by the program from the files of this round and checked against them. The runner log and the device sessions stand here line by line as they were returned' + (packet.excerpts.some((e) => withoutPacked(e.text) !== e.text) ? ', without the packed text of files the plan sends' : '') + '.',
     '', `Verdict of the device: ${verdict.value}. Failed checks marked in the log: ${checks.failed}${checks.declared_failed === null ? '' : ` (the log declares ${checks.declared_failed})`}.${verdict.basis ? ` What the returns say of this verdict: ${verdict.basis.join('; ')}.` : ''}`];
   if (packet.failed_checks.length) out.push('', '### Failed checks', ...packet.failed_checks.flatMap((f, at, all) => failedCheck(f, all[at - 1])));
-  if (packet.script_lines?.length) out.push('', '### When a script of this plan prints the text looked for (computed from the text of the script)', 'Below are the lines of it, by number, that decide this; behind -> stands what a line printed in this run.', ...packet.script_lines.flatMap(scriptPart));
-  if (packet.repeated_reads?.length) out.push('', '### Replies to one read-only command, sent more than once with nothing but reads, waits and steps on test hosts between (computed)', 'A reply shows the state at its own second.', ...packet.repeated_reads.flatMap(repeatedRead));
+  if (packet.script_lines?.length) out.push('', '### Lines of a script of this plan that print what a failed check looks for (computed from its text)', 'By number, with the branches they stand in and with lines that set the names used there. Behind -> stands an output line of this run that this line printed.', ...packet.script_lines.flatMap(scriptPart));
+  if (packet.divided_replies?.length) out.push('', '### Replies to one read-only command that differ in what a failed check looks for (computed)', 'Between its calls the plan sends the devices nothing that changes them. What traffic and time changed there meanwhile is not known.', ...packet.divided_replies.flatMap(repliesPart));
   if (packet.changes?.length) out.push('', '### Numbers that changed between two answers to one command (computed; the numbers of one row are added up)', ...packet.changes.map((c) => '- ' + c.session + ' (' + (packet.excerpts.find((e) => e.id === c.session)?.source.file.split('/').at(-1) ?? '') + ')  ' + c.command + ': ' + c.rows.map((r) => r.name + ' ' + r.from + ' -> ' + r.to).join('; ')));
   out.push('', '### Commands the device rejected or refused', ...(packet.rejected.length ? packet.rejected.flatMap((r) => [`- ${r.source}${r.session ? ` on ${r.session}` : ''}: ${r.command}`, ...(r.reply?.length ? [`    reply: ${r.reply.join(' / ')}`] : []),
     ...(r.names ?? []).map((name) => `    a name of ${name.chars} characters in the ${name.in}: ${name.head}...${name.tail}${name.final_dot ? ', without the dot that stands behind it' : ''}`)]) : [packet.not_looked_for ?? 'None.']));
