@@ -1341,7 +1341,7 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
       (c.review ??= []).push(`场景保真：${planName(c)}被独立审核退回，带着退回原因重写一次（${auditFindings(applied)}）`);
       c.stage = 'accepted'; delete c.pending;
       // The words of the audit come last and whole: an auditor says first what holds, and what does not at the end. Cut at 1,500 characters, two of four such notes lost that.
-      c.carry = `An independent audit compared your plan with the author's steps and sent it back: change what the audit names and keep the rest. A second refusal ends the case. The audit: ${auditRefusalForModel(applied)}`;
+      c.carry = `An independent audit sent your plan back: change what it names and keep the rest. A second refusal ends the case. The audit: ${auditRefusalForModel(applied)}`;
       return null;
     }
     return rejected(

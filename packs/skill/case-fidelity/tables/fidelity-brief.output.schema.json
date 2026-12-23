@@ -1,15 +1,18 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "scenario-fidelity-brief@3",
+  "$id": "scenario-fidelity-brief@4",
   "title": "场景保真盲审简报输出",
-  "description": "Digest-locked blind scenario-fidelity audit brief.",
+  "description": "Digest-locked brief of one blind audit: the author's case, the plan in one form for steps and for blocks, the question and the form of the answer.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "item", "intent", "author_steps", "expectations", "blocks", "replacements", "rebindings", "literal_lengths", "mechanical", "verdicts", "policy", "rules", "brief_sha256"],
+  "required": ["schema", "item", "question", "author_steps", "expectations", "blocks", "answer", "brief_sha256"],
   "properties": {
-    "schema": { "const": "scenario-fidelity-brief@3" },
+    "schema": { "const": "scenario-fidelity-brief@4" },
     "item": { "type": "string", "minLength": 1 },
-    "intent": { "type": "string" },
+    "question": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+    "path": { "type": "array", "items": { "type": "string" }, "description": "The headings from the root of the author's document to this case." },
+    "intent": { "type": "string", "description": "The author's title, where neither the path nor a step has it." },
+    "runs_in": { "type": ["object", "array", "null"], "description": "The execution scope that the author declared." },
     "author_steps": {
       "type": "array",
       "minItems": 1,
@@ -19,22 +22,30 @@
         "required": ["n", "text"],
         "properties": {
           "n": { "type": "string", "minLength": 1 },
-          "text": { "type": "string" },
-          "author_text": { "type": "string" },
-          "adapted_commands": { "type": "array", "items": { "type": "string" } },
-          "basis": { "type": "string" }
+          "text": { "type": "string", "description": "The author's own words, not the wording that was adapted to this build." }
         }
       }
     },
     "expectations": { "type": "array" },
-    "blocks": { "type": "array" },
-    "replacements": { "type": "array" },
-    "rebindings": { "type": "array" },
-    "literal_lengths": { "type": "array" },
-    "mechanical": { "type": "object" },
-    "verdicts": { "const": ["preserved", "changed", "unrealized"] },
-    "policy": { "type": "object" },
-    "rules": { "type": "array", "items": { "type": "string" } },
+    "addresses": { "type": "array", "items": { "type": "string" }, "description": "Addresses of the author's words that stand for others in this test environment." },
+    "blocks": {
+      "type": "array",
+      "description": "The steps or blocks of the plan under their own numbers. Parts of a file before its last and steps that the program adds to every plan are left out.",
+      "items": {
+        "type": "object",
+        "required": ["index", "host", "method"],
+        "properties": {
+          "index": { "type": "integer", "minimum": 1 },
+          "id": { "type": "string" },
+          "host": { "type": "string" },
+          "method": { "type": "string" },
+          "commands": { "type": "array", "items": { "type": "string" } },
+          "asserts": { "type": "array", "items": { "type": "object", "required": ["op"], "properties": { "op": { "type": "string" } } }, "description": "What has to hold on the output of this block for the plan to pass." }
+        }
+      }
+    },
+    "lengths_counted_by_program": { "type": "array" },
+    "answer": { "type": "array", "minItems": 1, "items": { "type": "string" } },
     "brief_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
   }
 }

@@ -566,7 +566,7 @@ test('a plan whose audit holds a step changed is rewritten once with the reason 
   assert.deepEqual([back.actions.map((a) => a.label), back.ready, c.attempts.write, c.stopped], [['编写 00'], [], 2, undefined]);
   const task = t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args;
   const note = task[task.indexOf('--note') + 1]!;
-  assert.deepEqual([/An independent audit compared your plan with the author's steps and sent it back/.test(note), note.includes('A second refusal ends the case'), note.includes(rationale)], [true, true, true]);
+  assert.deepEqual([/An independent audit sent your plan back/.test(note), note.includes('A second refusal ends the case'), note.includes(rationale)], [true, true, true]);
   assert.match(c.review!.at(-1)!, /^场景保真：第 1 版计划被独立审核退回，带着退回原因重写一次.*预期说的转发结果没有断言体现）$/);
   assert.equal(readFileSync(join('cases', '00', 'plan', '00.json'), 'utf8'), '{"plan":"first"}', 'the writer finds its plan as it was');
   await writeFile(join('cases', '00', 'plan', '00.json'), '{"plan":"rewritten"}');
@@ -1048,7 +1048,7 @@ test('a plan that an audit sent back is audited again when its writer changed a 
     const audits = [false, true], { state, c, g, task } = await givenBack(audits), audit = async () => { await writeFile(join('cases', '01', 'audit', '01.x.verdict.json'), '{}'); await next(state, '审计 01', g); };
     await writeFile(join(CASE1, 'wire.py'), 'x = 2\n'); await next(state, '编写 01', g); await audit();
     assert.deepEqual([c.stage, c.audit_rewrite, inPlan('wire.py'), readdirSync(CASE1).length], ['writing', 1, 'x = 2\n', 4], 'given back as it was handed in');
-    assert.match(task(), /An independent audit compared your plan.*with hold\.py, wire\.py, 900001_peer\.py beside it/s);
+    assert.match(task(), /An independent audit sent your plan back.*with hold\.py, wire\.py, 900001_peer\.py beside it/s);
     await writeFile(join(CASE1, 'hold.py'), hold); await next(state, '编写 01', g);
     if ((c.stage as string) === 'auditing') await audit();
     assert.deepEqual([c.stage, audits.length], [stage, left], c.stopped);

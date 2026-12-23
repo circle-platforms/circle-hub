@@ -199,8 +199,9 @@ test('staged task-brief CLI resolves installed skill dir from import.meta.url an
     assert.ok(run.stdout.length <= 500);
     const taskContent = await readFile(join(workDir, 'audit/case-201.abcdef12.task.md'), 'utf8');
     assert.ok(taskContent.includes('case-fidelity:fidelity-auditor'));
-    assert.ok(taskContent.includes(scope));
-    assert.ok(taskContent.includes(`Skill directory (read-only): ${packDir}`));
+    // What the user asked of the whole compile is nothing that a plan is judged by, and the auditor is blind.
+    assert.ok(!taskContent.includes(scope));
+    assert.ok(taskContent.includes('audit/case-201.abcdef12.brief.json') && taskContent.includes('audit/case-201.abcdef12.verdict.json'));
     assert.ok(!taskContent.includes('<skill dir>'));
     assert.ok(taskContent.includes(`node ${shellQuote(join(packDir, 'tools', 'check-plan.ts'))} --file ${shellQuote('audit/case-201.abcdef12.verdict.json')} --brief ${shellQuote('audit/case-201.abcdef12.brief.json')}`));
 
@@ -1027,14 +1028,13 @@ test('task-brief dispatches named roles using workspace paths and supports batch
   }
 });
 
-test('authoring, recomposition, fidelity and attribution rules allow sourced preconditions, drop falsified hypotheses and keep the missing-data cause narrow', async () => {
+test('authoring, recomposition and attribution rules allow sourced preconditions, drop falsified hypotheses and keep the missing-data cause narrow', async () => {
   const skill = await readFile(new URL('../SKILL.md', import.meta.url), 'utf8');
   const recomposeSkill = await readFile(new URL('../recompose/SKILL.md', import.meta.url), 'utf8');
   const deliveryDoc = await readFile(new URL('./delivery.md', import.meta.url), 'utf8');
   const roleByKey = (key: string) => renderAgentDefinition(SUBAGENT_ROLES.find((r) => r.key === key)!);
   const recomposer = roleByKey('recompose');
   const writer = roleByKey('plan');
-  const fidelity = roleByKey('fidelity');
   const attributor = roleByKey('attribute');
 
   assert.ok(skill.length <= 9630, `SKILL.md length ${skill.length} exceeds 9630`);
@@ -1042,7 +1042,6 @@ test('authoring, recomposition, fidelity and attribution rules allow sourced pre
   assert.ok(writer.includes('preconditions') && writer.includes('explicitly tests a negative scenario where a prerequisite is absent/unconfigured, in which case preserve that unconfigured state'));
   assert.ok(recomposer.includes("don't invent unsourced test objectives") && recomposer.includes('configuration examples'));
   assert.ok(recomposeSkill.includes('preconditions` (`status="missing"') && recomposeSkill.includes('configuration examples'));
-  assert.ok(fidelity.includes('mechanical.exemptions') && fidelity.includes('added_precondition') && fidelity.includes('no relevant `mechanical.exemptions` ground'));
 
   for (const [label, text] of [['compile-writer', writer], ['SKILL.md', skill]] as const) {
     assert.equal(text.includes(['作者没写的对象或动作','不自己加'].join('')), false, `${label} still has unqualified blocker`);

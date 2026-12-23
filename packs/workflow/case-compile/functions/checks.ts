@@ -32,7 +32,7 @@ import { readonlyLinuxRefusal } from './readonly-linux.ts';
 import {identityOf} from './typed-contract.ts';
 import { replacedQuote } from './addresses.ts';
 import { citedCriterion, type FrozenItemCriterion } from './subject.ts';
-import { authorPath, authorStepCoverage, fidelityBrief, fidelityScope, fidelityProblems, uncoveredAuthorStep, type FidelityBrief } from './fidelity.ts';
+import { authorPath, authorStepCoverage, fidelityBrief, fidelityScope, fidelityProblems, fidelityState, uncoveredAuthorStep, type FidelityScope } from './fidelity.ts';
 interface CheckSubject {
   path?: string[];
   source_atoms?: unknown;
@@ -473,18 +473,19 @@ export function checkCommandsKnown(input:unknown):Outcome[]{
  if(declarations.length)return declarations.map(problem=>refute(s,'slots_invalid',problem.message+'；删除可选 command_identities，由 Hub 从 steps 解析；或按 Hub 回执修正声明',`${englishOf(problem)}; remove the optional command_identities and let the Hub parse the commands of steps, or correct the declaration by the receipt of the Hub`,'/data/command_identities'));
  return [support(s,resolved.templates.length?'设备命令的静态部分与单格回填位置已按锁定目录检查；单格实际值在测试执行时取得':'所有设备命令均由锁定目录完整解析，已核用例声明（如有）、类型与效果授权',{command_identities:resolved.identities,...(resolved.templates.length?{command_templates:resolved.templates}:{}),command_catalog:resolved.catalog,...(context ? {execution_context: context} : {})})];
 }
-function briefOf(s: CheckSubject): { brief: FidelityBrief | null; plan: Record<string, unknown>; fidelity: unknown } {
+/** The item, the author's case, the plan without its audit and the scope, as the brief and the state are made of them. */
+function auditedOf(s: CheckSubject): { given: [string, unknown, Record<string, unknown>, FidelityScope]; fidelity: unknown } {
   const frozen = isRecord(s.recomposition) && isRecord(s.recomposition.record) ? s.recomposition.record : s.recomposition;
   const { fidelity, ...plan } = isRecord(s.data) ? s.data : {};
-  return { brief: fidelityBrief(s.item, frozen, plan, { ...fidelityScope(s), execution_contexts: s.profile?.execution_contexts, execution_criteria: executionCriteria(s.profile) }), plan, fidelity };
+  return { given: [s.item, frozen, plan, { ...fidelityScope(s), execution_contexts: s.profile?.execution_contexts, execution_criteria: executionCriteria(s.profile) }], fidelity };
 }
 export function checkAuthorStepCoverage(input: unknown): Outcome[] {
   const s = subjectOf(input); const missing = prerequisites(s); if (missing) return missing;
   const read = slotsOf(s); if (read.errors) return read.errors;
   const awaiting = awaitingRecomposition(s); if (awaiting) return [awaiting];
-  const { brief, plan } = briefOf(s);
+  const { given } = auditedOf(s), brief = fidelityState(...given);
   if (!brief) return [support(s, '这条用例没有重组记录里的测试步骤原句，没有要覆盖的测试步骤')];
-  const coverage = authorStepCoverage(brief, plan);
+  const coverage = authorStepCoverage(brief, given[2]);
   if (coverage.uncovered.length) return coverage.uncovered.map((step) => { const told = uncoveredAuthorStep(brief, coverage, step); return refute(s, 'author_step_unreferenced', told.message, told.english, '/data' + coverage.list, { author_step: step.n }); });
   return [support(s, `作者 ${brief.author_steps.length} 条动作原句都有计划${coverage.noun}在 author_step_refs 写了它的编号；这一项只核编号，计划${coverage.noun}是否真的实现了它由场景保真审计判断`, { author_steps: brief.author_steps.map((step) => ({ n: step.n, carriers: coverage.carriers.filter((row) => row.refs.includes(step.n)).map((row) => row.index) })) })];
 }
@@ -492,7 +493,7 @@ export function checkScenarioFidelity(input: unknown): Outcome[] {
   const s = subjectOf(input); const missing = prerequisites(s); if (missing) return missing;
   const read = slotsOf(s); if (read.errors) return read.errors;
   const awaiting = awaitingRecomposition(s); if (awaiting) return [awaiting];
-  const { brief, fidelity } = briefOf(s);
+  const { given, fidelity } = auditedOf(s), brief = fidelityBrief(...given);
   if (!brief) return [support(s, '这条用例没有重组记录里的作者动作原句，场景保真不适用')];
   const judged = fidelityProblems(brief, fidelity);
   if (judged.problems.length) return judged.problems.map((p) => refute(s, p.code, p.message, null, p.pointer));

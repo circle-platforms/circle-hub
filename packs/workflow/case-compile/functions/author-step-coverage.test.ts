@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {assertEnglish} from '../testing/two-readers.ts';
-import {authorStepCoverage,fidelityBrief,uncoveredAuthorStep,uncoveredAuthorStepText,unknownAuthorStepRefs} from './fidelity.ts';
+import {authorStepCoverage,fidelityState,uncoveredAuthorStep,uncoveredAuthorStepText,unknownAuthorStepRefs} from './fidelity.ts';
 
 const RECORD={
  schema:'recompose-record@2',
@@ -29,7 +29,7 @@ const step=(line:string,refs?:string[])=>({object:'DUT_0',method:'cmd_config',ar
 const flat=(refs:Array<string[]|undefined>)=>({blocks:[],steps:refs.map((ids,index)=>step('cmd '+index,ids)),expects:[]});
 const block=(id:string,refs?:string[])=>({id,kind:'CONFIG',call:{object:'DUT_0',method:'cmd_config',args:['cmd '+id],keywords:{}},...(refs!==undefined?{author_step_refs:refs}:{})});
 const has=(text:string,...parts:string[])=>{for(const part of parts)assert.ok(text.includes(part),`missing ${JSON.stringify(part)} in: ${text}`);};
-const coverageOf=(plan:unknown,record:unknown=RECORD)=>{const brief=fidelityBrief('doc:1',record,plan)!;return {brief,coverage:authorStepCoverage(brief,plan)};};
+const coverageOf=(plan:unknown,record:unknown=RECORD)=>{const brief=fidelityState('doc:1',record,plan)!;return {brief,coverage:authorStepCoverage(brief,plan)};};
 
 test('the author steps are the action atoms of the record, and the ones no step names are left, in the record\'s order',()=>{
  const plan=flat([['a3'],undefined,['a5']]);const {brief,coverage}=coverageOf(plan);
@@ -100,5 +100,5 @@ test('the model that writes the plan gets the same in English: a block by its id
 
 test('a record without authored actions has no brief and so nothing to cover',()=>{
  const none={...RECORD,traceability:{source_atoms:RECORD.traceability.source_atoms.filter(row=>row.kind!=='action')},test_inputs:{actions:[]}};
- assert.equal(fidelityBrief('doc:1',none,flat([undefined])),null);
+ assert.equal(fidelityState('doc:1',none,flat([undefined])),null);
 });

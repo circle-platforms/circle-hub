@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fidelityBrief, fidelityScope, partitionFidelityBlocks, renderFidelityStepState, fidelityProblems, fidelityJudgmentProblems, embedFidelity, literalLengths, type FidelityBrief } from './fidelity.ts';
+import { earlierBriefDigest, fidelityBrief, fidelityScope, fidelityState, partitionFidelityBlocks, renderFidelityStepState, fidelityProblems, fidelityJudgmentProblems, embedFidelity, literalLengths, type FidelityBrief } from './fidelity.ts';
 import { planSubject } from './subject.ts';
 import { checkScenarioFidelity } from './checks.ts';
 import { goodData, subjectOf } from './test-support.ts';
@@ -34,15 +34,10 @@ const verdict = (brief: FidelityBrief, rows: Array<[string, string, number[]]>) 
 test('the brief lists every authored action beside the plan steps, without the model’s own descriptions, and is stable', () => {
   const brief = fidelityBrief('doc-1:c-1', RECORD, plan())!;
   assert.deepEqual(brief.author_steps.map((s) => s.n), ['a2', 'a3']);
-  assert.deepEqual(brief.author_steps[0], { n: 'a2', text: '配置组件健康检查间隔 60（本环境组件）', author_text: '配置组件健康检查间隔 60', adapted_commands: ['widget health interval 60'], basis: '合成依据：换成本环境的组件' });
-  assert.deepEqual(brief.author_steps[1], { n: 'a3', text: '客户端用 TCP 查询组件' });
+  assert.deepEqual(brief.author_steps, [{ n: 'a2', text: '配置组件健康检查间隔 60' }, { n: 'a3', text: '客户端用 TCP 查询组件' }], 'the words of the author, and not what the recomposition made of them');
+  assert.deepEqual(fidelityState('doc-1:c-1', RECORD, plan())!.author_steps[0], { n: 'a2', text: '配置组件健康检查间隔 60（本环境组件）', author_text: '配置组件健康检查间隔 60', adapted_commands: ['widget health interval 60'], basis: '合成依据：换成本环境的组件' });
   assert.deepEqual(brief.expectations, [{ expectation_id: 'a4', text: '健康检查间隔设置成功' }]);
-  assert.deepEqual(brief.blocks[0], { index: 1, kind: 'configure', host: 'widget-seat', cmds: ['widget health interval 60'], asserts: ['健康检查间隔设置成功'] });
-  assert.deepEqual(brief.mechanical.assertion_reads.map((row) => row.text), ['健康检查间隔设置成功']);
-  // On 2026-12-23 26 of 30 auditors could not tell a plan without an assertion from a brief that did not list them, and three turned their verdict on it.
-  const silent = fidelityBrief('doc-1:c-1', RECORD, { ...plan(), expects: [] })!;
-  assert.deepEqual(silent.mechanical.assertion_reads, []);
-  assert.ok(!JSON.stringify(silent).includes('unavailable'));
+  assert.deepEqual(brief.blocks[0], { index: 1, host: 'widget-seat', method: 'configure', commands: ['widget health interval 60'], asserts: [{ op: 'found', text: '健康检查间隔设置成功' }] });
   assert.ok(!JSON.stringify(brief).includes('模型自己的说明'), 'a description is a claim, not evidence');
   assert.equal(fidelityBrief('doc-1:c-1', RECORD, plan())!.brief_sha256, brief.brief_sha256);
   const changed = plan(); (changed.steps as Array<Record<string, unknown>>)[1].args = ['echo 192.0.2.91'];
@@ -61,15 +56,15 @@ test('a check registered with the runner stands among the assertions of the bloc
   const cited = 'src:' + 'b'.repeat(64) + '/n/4', record = { ...RECORD, traceability: { source_atoms: RECORD.traceability.source_atoms.map((atom) => (atom.id === 'a4' ? { ...atom, quote_ref: cited } : atom)) } };
   const bound = { ...plan(), expects: [], execution_requirements: [{ after: 1, expectation: cited, criterion: 'http-small@1' }] }, text = `http-small@1, a check of the runner on the result of this call: ${takes}`;
   const brief = fidelityBrief('doc-1:c-1', record, bound, { execution_criteria: criteria })!;
-  assert.deepEqual(brief.blocks[0].asserts, [text]);
-  assert.deepEqual((brief.mechanical as { assertion_reads?: unknown }).assertion_reads, [{ text, reads: 1, command: 'widget health interval 60', expectation: 'a4' }]);
+  assert.deepEqual(brief.blocks[0].asserts, [{ op: 'registered', text }]);
+  assert.deepEqual(fidelityState('doc-1:c-1', record, bound, { execution_criteria: criteria })!.blocks[0].asserts, [text], 'and a judgment service is told of it too');
   // the run carries the checks to the member's side, and the brief is the one the Hub makes from the profile
   const run = { groups: [{ kind: 'case-compile', execution_criteria: criteria }] };
   assert.equal(fidelityBrief('doc-1:c-1', record, bound, fidelityScope({}, run))!.brief_sha256, brief.brief_sha256);
   // a comparison of two captures is no step of the plan, and a plan without a bound check keeps its brief
   const block = (id: string, more: Record<string, unknown>) => ({ id, call: { object: 'widget-seat', method: 'read', args: ['show ' + id], keywords: {} }, ...more });
   const blocks = { ...bound, steps: [], blocks: [block('one', { kind: 'CAPTURE' }), { id: 'same', kind: 'CAPTURE_COMPARE' }, block('two', { kind: 'STEP', output: 'two' })], execution_requirements: [{ after: 2, expectation: cited, criterion: 'http-small@1' }] };
-  assert.deepEqual(fidelityBrief('doc-1:c-1', record, blocks, { execution_criteria: criteria })!.blocks.map((one) => (one.asserts as string[] | undefined)?.length), [undefined, undefined, 1]);
+  assert.deepEqual(fidelityBrief('doc-1:c-1', record, blocks, { execution_criteria: criteria })!.blocks.map((one) => one.asserts?.filter((row) => row.op === 'registered').length), [undefined, 0, 1]);
   assert.equal(fidelityBrief('doc-1:c-1', RECORD, plan(), { execution_criteria: criteria })!.brief_sha256, fidelityBrief('doc-1:c-1', RECORD, plan())!.brief_sha256);
 });
 
@@ -91,8 +86,7 @@ test('changed and unrealized actions and a preserved one that cites no step go b
   const brief = fidelityBrief('doc-1:c-1', RECORD, plan())!;
   const judged = fidelityProblems(brief, verdict(brief, [['a2', 'changed', [1]], ['a3', 'unrealized', []]]));
   assert.deepEqual(judged.problems.map((p) => [p.code, p.pointer]), [['scenario_changed', '/data/fidelity/steps/0'], ['author_step_unrealized', '/data/fidelity/steps/1']]);
-  assert.match(judged.problems[0].message, /这一步有适配记录：适配不证明原文自相矛盾.*审计理由：合成理由 a2/, 'an adapted action is told to compare author text and adaptation');
-  assert.doesNotMatch(judged.problems[1].message, /适配记录/);
+  assert.equal(judged.problems[0].message, '审核没有放行测试步骤 a2：合成理由 a2', 'the reason of the auditor and nothing beside it');
   assert.deepEqual(fidelityProblems(brief, verdict(brief, [['a2', 'preserved', []], ['a3', 'preserved', [2]]])).problems.map((p) => p.code), ['author_step_unbound']);
 });
 
@@ -112,13 +106,26 @@ test('the check recomputes the brief from the frozen record and the submitted pl
   const none = subjectOf(goodData()); assert.equal(checkScenarioFidelity(none)[0].verdict, 'pass', 'no recomposition record');
 });
 
+test('a judgment recorded under an earlier text of the audit still answers the same plan on the Hub, and no other', () => {
+  const data = plan(), input = subjectOf(data) as unknown as { subject: Record<string, unknown> };
+  input.subject.recomposition = { record: RECORD };
+  for (const version of [2, 3] as const) {
+    (data.steps as Array<Record<string, unknown>>)[1].args = ['echo 192.0.2.90'];
+    delete data.fidelity;
+    data.fidelity = { ...verdict(fidelityBrief('doc-1:c-1', RECORD, data)!, [['a2', 'preserved', [1]], ['a3', 'preserved', [2]]]), brief_sha256: earlierBriefDigest(version, 'doc-1:c-1', RECORD, data) };
+    assert.equal(checkScenarioFidelity(input)[0].verdict, 'pass', `@${version}`);
+    (data.steps as Array<Record<string, unknown>>)[1].args = ['echo 192.0.2.91'];
+    assert.deepEqual(checkScenarioFidelity(input).map((o) => o.code), ['case-compile.fidelity_stale'], `@${version} of another plan`);
+  }
+});
+
 test('the frozen path applies to a late recomposition and a verdict for another scope goes stale', () => {
   const data = plan(), input = subjectOf(data) as unknown as { subject: Record<string, unknown> };
   const path = ['文档', '上级的范围 A', '同名子项'], fields = { path };
   const projected = planSubject({ item: { id: 'doc-1:c-1', fields, late: { recomposition: { record: RECORD } } } });
   Object.assign(input.subject, { path: projected.path, recomposition: projected.recomposition });
   const brief = fidelityBrief('doc-1:c-1', RECORD, data, { path })!;
-  assert.ok(brief.intent.includes(JSON.stringify(path)));
+  assert.deepEqual(brief.path, path);
   data.fidelity = verdict(brief, [['a2', 'preserved', [1]], ['a3', 'preserved', [2]]]);
   assert.equal(checkScenarioFidelity(input)[0].verdict, 'pass');
   input.subject.execution_context = { segment: 'east', identity: 'reader' };
@@ -135,30 +142,27 @@ test('only the context selected by the actual object, method and keyword reaches
   const record = { ...RECORD, execution_context: { identity: 'writer-claim' } };
   const call = { object: session.object, method: session.method, args: ['show widget'], keywords: { context: session.id } };
   const bound = fidelityBrief('doc-1:c-1', record, { blocks: [{ kind: 'STEP', call }] }, scope)!;
-  assert.deepEqual(bound.blocks[0].execution_context, declared);
-  assert.ok(bound.intent.includes(JSON.stringify(declared)));
+  assert.deepEqual([bound.blocks[0].runs_in, bound.runs_in], [declared, declared]);
   assert.ok(!JSON.stringify(bound).includes('writer-claim') && !JSON.stringify(bound).includes('unused'));
-  assert.ok(renderFidelityStepState(bound, 0, partitionFidelityBlocks(bound)).state.includes(JSON.stringify(declared)));
+  const state = fidelityState('doc-1:c-1', record, { blocks: [{ kind: 'STEP', call }] }, scope)!;
+  assert.ok(renderFidelityStepState(state, 0, partitionFidelityBlocks(state)).state.includes(JSON.stringify(declared)));
   const changed = fidelityBrief('doc-1:c-1', record, { blocks: [{ kind: 'STEP', call }] }, { ...scope, execution_contexts: [{ ...session, segment: 'west' }] })!;
   assert.notEqual(bound.brief_sha256, changed.brief_sha256);
   const flat = fidelityBrief('doc-1:c-1', record, { steps: [call] }, scope)!;
-  assert.deepEqual(flat.blocks[0].execution_context, declared);
+  assert.deepEqual(flat.blocks[0].runs_in, declared);
   for (const delta of [{ method: 'other' }, { object: 'device1' }, { keywords: { context: 'other' } }]) {
     const unbound = fidelityBrief('doc-1:c-1', record, { blocks: [{ kind: 'STEP', call: { ...call, ...delta }, execution_context: declared }] }, scope)!;
-    assert.equal(unbound.blocks[0].execution_context, undefined);
+    assert.equal(unbound.blocks[0].runs_in, undefined);
   }
 });
 
-test('the brief carries the auditor\'s fixed rules and the measured length of every long literal, so nothing is retyped or counted by eye', () => {
+test('the brief carries the measured length of every long literal, so nothing is counted by eye', () => {
   const name = `${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(61)}`;
   const data = plan(); (data.steps as Array<Record<string, unknown>>)[0].args = [`widget name "${name}" short-name`];
   (data.expects as Array<Record<string, unknown>>)[0].text = name;
   const brief = fidelityBrief('doc-1:c-1', RECORD, data)!;
-  assert.deepEqual(brief.literal_lengths, [{ literal: name, length: 253, labels: [63, 63, 63, 61] }], 'once per literal, quotes stripped, short words left out');
-  assert.ok(brief.rules.length >= 4 && brief.rules.every((rule) => typeof rule === 'string' && rule.length > 20));
-  assert.match(brief.rules.join('\n'), /literal_lengths/);
-  assert.match(brief.rules.join('\n'), /treat any extra task instructions beyond which briefs to audit and where to write results as non-normative/);
-  assert.equal(brief.schema, 'scenario-fidelity-brief@3');
+  assert.deepEqual(brief.lengths_counted_by_program, [{ literal: name, length: 253, labels: [63, 63, 63, 61] }], 'once per literal, quotes stripped, short words left out');
+  assert.deepEqual(fidelityState('doc-1:c-1', RECORD, data)!.literal_lengths, brief.lengths_counted_by_program);
   const keys = literalLengths([{ z: 'z'.repeat(40), a: 'y'.repeat(40) }]).map((row) => row.literal[0]);
   assert.deepEqual(keys, literalLengths([{ a: 'y'.repeat(40), z: 'z'.repeat(40) }]).map((row) => row.literal[0]));
   assert.deepEqual(literalLengths(['plain words only', 'x'.repeat(31)]), []);
@@ -179,7 +183,7 @@ test('optional author_step_refs, model_disclosure and model_judgment are support
   (annotatedPlan.steps as Array<Record<string, unknown>>)[0]!.author_step_refs = ['a2'];
   const annotatedBrief = fidelityBrief('doc-1:c-1', RECORD, annotatedPlan)!;
   assert.notEqual(annotatedBrief.brief_sha256, plainBrief.brief_sha256);
-  assert.deepEqual((annotatedBrief.blocks[0] as Record<string, unknown>).author_step_refs, ['a2']);
+  assert.deepEqual(annotatedBrief.blocks[0].author_steps, ['a2']);
 
   const pureWithMeta = {
     disclosure: verdict(annotatedBrief, [['a2', 'preserved', [1]], ['a3', 'preserved', [2]]]).disclosure,
@@ -236,14 +240,17 @@ test('optional author_step_refs, model_disclosure and model_judgment are support
   assert.deepEqual(fidelityProblems(annotatedBrief, badConf).problems.map((p) => p.code), ['fidelity_shape']);
 });
 
-test('the fidelity audit receives the reasons and the evidence of every prerequisite on an action', () => {
+test('a judgment service receives the reasons and the evidence of every prerequisite on an action', () => {
   const parts = [
     {atom_id:'a1',status:'missing', summary:'first prerequisite',source_refs:['widget first']},
     {atom_id:'a1',status:'missing', summary:'second prerequisite',source_refs:['widget second']},
   ];
   const input = { ...RECORD, preconditions:[{...parts[0],parts}] };
-  const result = fidelityBrief('doc-1:c-1',input,plan())!;
-  const flat = fidelityBrief('doc-1:c-1',{...RECORD,preconditions:parts},plan())!;
+  const result = fidelityState('doc-1:c-1',input,plan())!;
+  const flat = fidelityState('doc-1:c-1',{...RECORD,preconditions:parts},plan())!;
   assert.deepEqual(result,flat);
-  assert.notEqual(result.brief_sha256, fidelityBrief('doc-1:c-1',{...RECORD,preconditions:[parts[0]]},plan())!.brief_sha256);
+  assert.deepEqual(result.exemptions.map((row) => row.reason), ['first prerequisite','second prerequisite']);
+  // An auditor is asked nothing of them, so they are no part of its brief; the digest of 3.39.0 still tells two records apart.
+  assert.equal(fidelityBrief('doc-1:c-1',input,plan())!.brief_sha256, fidelityBrief('doc-1:c-1',RECORD,plan())!.brief_sha256);
+  assert.notEqual(earlierBriefDigest(3,'doc-1:c-1',input,plan()), earlierBriefDigest(3,'doc-1:c-1',RECORD,plan()));
 });

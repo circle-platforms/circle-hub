@@ -8,23 +8,23 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "e195aaa9187a6fed178f9ed6d49a72c0482f8475d6473e175bfd9dd3d0345cbd",
-      "size": 1213
+      "sha256": "31e9e04aa2ef2870ce3a0d512f44178b08edb327445d8aa678fc71d9a8d46f5a",
+      "size": 1370
     },
     {
       "path": "agents/fidelity-auditor.md",
-      "sha256": "67fb5412441022178f32d78daea0a274cdd1b966a0fd2131bb19d1f92aa350e4",
-      "size": 3663
+      "sha256": "ab30c43ad32970d3d303b818a4af64044e1970e3f7b2f207f5a15252aa1e71ad",
+      "size": 801
     },
     {
       "path": "functions/modules/fidelity-audit/agent.ts",
-      "sha256": "655753a25a0e82bec4ccafde20bcfb3e7e8864c0fc7f251520c76f8c5635d1fb",
-      "size": 4614
+      "sha256": "78804b9d92fa87e8579b1017c75af6b5d18d34853cbedaf688d3f2c18bbdce7c",
+      "size": 1682
     },
     {
       "path": "functions/modules/fidelity-audit/core.ts",
-      "sha256": "d09d099d0eb1a007e965d809fc9266b917b40dbc719991c9b8bfb9fb6a5352eb",
-      "size": 65940
+      "sha256": "a80000f64e30fa7a708e2bb6eb424b55c32665cea064f78a1e5eb62e587dd341",
+      "size": 78417
     },
     {
       "path": "functions/modules/fidelity-audit/index.ts",
@@ -33,8 +33,8 @@
     },
     {
       "path": "functions/modules/fidelity-audit/render.ts",
-      "sha256": "ef6ff55a015812a7f207bbfc659f2e9260033c168cff32d918c6d47e692d14e9",
-      "size": 11067
+      "sha256": "cd20e23bc080bb4117df3924482e56047beaf016dcab1f22feda65af9b2f170f",
+      "size": 11091
     },
     {
       "path": "functions/modules/fidelity-audit/vocabulary.ts",
@@ -53,8 +53,8 @@
     },
     {
       "path": "tables/fidelity-brief.output.schema.json",
-      "sha256": "0b29f76cd152cd4df46bff8fbccb9c07b5252c19ca9185d0f245633795fb7563",
-      "size": 1606
+      "sha256": "1a0018c6b731db40bf55996f57acfcfacd85846c0079796120876f9e64256fc6",
+      "size": 2731
     },
     {
       "path": "tables/fidelity-verdict.schema.json",
@@ -68,8 +68,8 @@
     },
     {
       "path": "tools/fidelity-audit.ts",
-      "sha256": "3fc806b9c3badee18e5b8cc94ae68413fc77fc375e858cd509613e7d4ef77f64",
-      "size": 5737
+      "sha256": "7b24c1e28c716a6127c7b26177cd48579d2da4c6d70af703605c15c6bc8902e8",
+      "size": 5726
     }
   ]
 }
