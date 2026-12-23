@@ -52,7 +52,7 @@ test('a refusal names the step as the file has it: its position, the positions a
 
 test('what a refusal quotes from a command, from the author, from a check or from the device is told as it stands, though it is spelled like a place of the plan',()=>{
  const w=world({recomposed:true}),steps=[{...FILE,author_step_refs:['a1']},{...device('demo set 5'),author_step_refs:['a2']},host('echo step 3 done'),device()],bound={slot_bindings:[{slot:'e1',assertions:['1']}]};
- const judged=(text:string)=>flat(steps,{...bound,expects:[{after:4,locator:LOCATOR},{after:3,text,locator:{atom_id:'a1'},basis:'model_judgment',rationale:'x'}]});
+ const judged=(text:string)=>flat(steps,{...bound,expects:[{after:4,locator:LOCATOR},{after:3,text,locator:{atom_id:'e'},basis:'model_judgment',rationale:'x'}]});
  const found=(plan:unknown,code:string)=>w.check(plan).problems.find(row=>row.code===code)?.message??'';
  for(const text of ['step 9 ready','GET /data/index HTTP/2','GET /steps/4 HTTP/2'])assert.ok(found(judged(text.replaceAll(' ','[ \\t]+')),'text_already_escaped').endsWith(`the text is ${text}`),text);
  assert.match(found(flat([steps[0]!,steps[1]!,host('tail -f /data/steps/4/step 5'),device()],bound),'host_command_open'),/^tail -f runs in the foreground/);
@@ -110,11 +110,11 @@ test('what is wrong with a written step is said once, not again for every step t
  assert.deepEqual(result.problems.map(row=>row.pointer),['/steps/0/author_step_refs/1','/steps/1/author_step_refs/1']);
 });
 
-test('a field the program makes from another one is named by the one that is in the file',()=>{
+test('a field the program makes from another one is named by the one that is in the file, and a step named as the expected result of a check is refused before that',()=>{
  const w=world({recomposed:true}),steps=[{...device('demo set 5'),author_step_refs:AUTHORED.map(row=>row.id)},host('ss -tln'),device()],judged={after:3,text:'ready',locator:{atom_id:'a1'},basis:'model_judgment',rationale:'x'};
  const plan=(more:Record<string,unknown>)=>flat(steps,{slot_bindings:[{slot:'e1',assertions:['1']}],...more});
- const quoted=w.check(plan({expects:[{after:3,locator:LOCATOR},judged]})).problems;
- assert.deepEqual(quoted.map(row=>row.pointer),['/expects/1/locator']);assert.match(quoted[0]!.message,/^The program makes quote from this field\. the quote of a model_judgment has to be taken word for word from an expected result of this case, /);
+ const step=w.check(plan({expects:[{after:3,locator:LOCATOR},judged]})).problems;
+ assert.deepEqual(step.map(row=>[row.pointer,row.message]),[['/expects/1/locator','{"atom_id":"a1"} is no expected result of the case. The case has e ("'+EXPECTED+'"): write locator {"atom_id": "<id>"} with this id, or leave it out']]);
  const slots=w.check(plan({slot_bindings:[{slot:'e1',assertions:['7']}]})).problems;
  assert.deepEqual(slots.map(row=>row.pointer),['/slot_bindings']);assert.match(slots[0]!.message,/\(at \/slot_bindings\/0\/assertions\/0; got "7"; /);
  const made=blocks(steps,{slot_bindings:[{slot:'e1',assertions:['seen']}]}),unknown=w.check({...made,blocks:(made.blocks as Array<Record<string,unknown>>).map((block,i)=>(i===1?{...block,locator:LOCATOR}:block))}).problems;

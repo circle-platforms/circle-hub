@@ -86,7 +86,7 @@ test('single-source roles drive both bundled agents/*.md and rendered task brief
     // What the case has to show comes first, and what the user asked for comes in the user's words.
     assert.match(writerBrief, /^# The plan of test case case-101\n\n## What this case has to show\nPath: 原始文档 > 上级范围 > 同名标题\n/);
     assert.ok(writerBrief.includes(`## What the user asked for, word for word\n${scopeVerbatim}`));
-    assert.ok(writerBrief.includes('Write the plan to plans/01.json (item doc:c1).\nWhy it comes to you: 先查前置配置'));
+    assert.ok(writerBrief.includes('Write the plan to plans/01.json (item doc:c1).\n\n## Why it comes to you\n先查前置配置'));
     assert.ok(writerBrief.includes(`node ${shellQuote(join(packDir, 'tools', 'check-plan.ts'))} --file`));
     for (const file of ['slots.schema.json', 'examples/submit-result.json', 'tables/blocks-format.json', 'tools/plan-ir.md', 'tools/delivery.md']) assert.ok(!writerBrief.includes(file), `${file} is no file for a writer to read: a look-up gives what it needs of it`);
     assert.ok(!writerBrief.includes('<skill dir>') && !writerBrief.includes('general-purpose'));
@@ -271,7 +271,7 @@ test('task-brief round 2+ embeds single-case prior plan, device output or 12,000
       cwd: workDir,
       packRoot: packDir,
     });
-    assert.match(r2Brief, /^# The plan of test case 990000000000000301, round 2 of at most 3\n/);
+    assert.match(r2Brief, /^# The plan of test case 990000000000000301, round 2\n/);
     assert.ok(r2Brief.includes('1  dut0.exec: widget init-alpha'));
     assert.ok(r2Brief.includes('No output is here for 1: device output for this step stands before the part of the session that was returned.'));
     assert.ok(r2Brief.includes('Error: object missing'));
@@ -311,7 +311,7 @@ test('task-brief round 2+ embeds single-case prior plan, device output or 12,000
     assert.ok(!r3Cli.stdout.includes('widget init-alpha') && !r3Cli.stdout.includes('先建对象再查询'));
     assert.ok(r3Cli.stdout.length <= 500);
     const r3TaskText = await readFile(join(workDir, 'briefs/r3-00.task.md'), 'utf8');
-    assert.match(r3TaskText, /^# The plan of test case 990000000000000301, round 3 of at most 3, the last one\n/m);
+    assert.match(r3TaskText, /^# The plan of test case 990000000000000301, round 3\n/m);
     assert.ok(r3TaskText.includes('1  dut0.exec: widget init-beta') && !r3TaskText.includes('widget init-alpha'), 'the last run whole, the one before it in a line that names its plan');
     assert.match(r3TaskText, /^- Round 1: fail.* \[plan plans-r1\/00\.json, log /m);
     assert.ok(r3TaskText.includes('An analysis that names no round says, unconfirmed as well: 疑似缺少前置创建对象 / 先建对象再查询'));
@@ -613,8 +613,7 @@ test('dry-run fixes: D1 multi-line answer, D3 submission rejection, D6 unrecorde
     // A compile that goes on under a new pack has rounds of the earlier pack behind it: the brief and the history count the same rounds.
     const thirdOf = (roundLimit: string) => buildTaskBrief({ role: 'write', caseRef: CASE_A, briefPath: 'run/briefs/00.md', outPath: 'plans-r3/00.json', round: 3, roundLimit, runDir: 'run', itemPath: 'run/items/00.json', priorPlans: 'p1.json,p2.json', priorReturns: 'r1,r2', cwd: workDir, packRoot: packDir });
     const later = await thirdOf('5');
-    assert.match(later, /^# .*, round 3 of at most 5\n/);
-    assert.match(r3Unified, /^# .*, round 3 of at most 3, the last one\n/);
+    for (const text of [later, r3Unified]) assert.match(text, /^# .*, round 3\n/);
 
     const recAll = await buildTaskBrief({
       role: '用例重组',
@@ -843,7 +842,7 @@ test('writeTaskBrief wraps explanatory prose below 1600 chars, preserves the wor
     const diskLines = onDisk.slice(0, -1).split('\n');
     assert.equal(diskLines.length, written.lineCount);
 
-    for (const prefix of ['Why it comes to you: ', '- 分析结论_', '- Proposed for the next plan: ']) {
+    for (const prefix of ['本轮说明_', '- 分析结论_', '- Proposed for the next plan: ']) {
       const idx = diskLines.findIndex((line) => line.startsWith(prefix));
       assert.ok(idx >= 0, `missing ${prefix}`);
       assert.ok(diskLines[idx]!.length <= PROSE_WRAP_MAX_CHARS, `${prefix} exceeded wrap cap`);

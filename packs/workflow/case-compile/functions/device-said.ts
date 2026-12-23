@@ -34,10 +34,10 @@ function freshLines(alike: number): (step: RunStep) => string[] {
 }
 
 /** The runs of the case itself that passed, newest first: the output of the newest one, and where the others stand. */
-export function passedRuns(runs: readonly CaseRun[], own: string): string[] {
+export function passedRuns(runs: readonly CaseRun[], own: string, heading = '## Runs of this case that passed on the device'): string[] {
   const passed = runs.filter((run) => run.case === own && run.verdict === 'pass');
   if (!passed.length) return [];
-  const out = ['## Runs of this case that passed on the device'];
+  const out = [heading];
   for (const [n, run] of passed.entries()) {
     out.push(`- log ${run.log || run.returns}, plan ${run.plan}${n === 0 ? '. What was printed, a line that says the same once:' : ''}`);
     if (n > 0) continue;
@@ -100,20 +100,44 @@ export function repliesToReads(runs: readonly CaseRun[], own: string): string[] 
     }
     if (!rows.length && !cut) continue;
     room -= size;
-    out.push(`- ${name} (${of} more read(s)${empty > 0 && empty < known.length ? `; of the ${known.length} whose answer is kept, ${empty} printed nothing${answered.some(({ said }) => [...said].some(heading)) ? ' but the heading' : ''}` : ''})`, ...rows, ...(cut ? [`  ... (${cut} more form(s) of lines)`] : []));
+    out.push(`- ${name} (${of} more read(s)${empty > 0 && empty < known.length ? `; of the ${known.length} whose answer is kept, ${empty} printed nothing${answered.some(({ said }) => [...said].some(heading)) ? ' but the heading' : ''}, and it is not known whether there was anything to show` : ''})`, ...rows, ...(cut ? [`  ... (${cut} more form(s) of lines)`] : []));
   }
   return out.length ? ['## What the devices printed for the read-only commands of the last plan in the other runs of this compile', ...out] : [];
+}
+
+/**
+ * The passes of a case among the rounds that failed, by the logs of these, oldest first: `after` says how many of them came before. A history of failures alone does not say that a plan passed between two of
+ * them, and a writer read logs in 47 requests to learn which run was which.
+ */
+export function passesAmong(runs: readonly CaseRun[], own: string, failed: ReadonlyArray<string | null>): Array<{ after: number; plan: string; log: string }> {
+  let after = 0;
+  return runs.filter((run) => run.case === own).reverse().flatMap((run) => {
+    after = Math.max(after, failed.findLastIndex((log) => log?.startsWith(`${run.returns}/`)) + 1);
+    return run.verdict === 'pass' ? [{ after, plan: run.plan, log: run.log || run.returns }] : [];
+  });
+}
+
+/**
+ * The last run of a case that passed in it: its section for a task, and the lines its plan sends to the devices; null where the last run is another one. The history of a case ends with the last run that
+ * failed. A plan that passed after it and then came back to a writer, by an audit or by a check newer than it, stood under that failure, with the proposals of an analysis that it had long carried out.
+ * `failed` are the logs of that history, oldest first: a run that left no step is not among the runs, and may be the newer one.
+ */
+export async function runsOfCase(params: { root: string; run: string; caseIds: ReadonlySet<string>; knowledge: BriefKnowledge | null; code?: string | null; failed: ReadonlyArray<string | null> }): Promise<{ last: { section: string[]; sent: readonly string[] } | null; passes: ReturnType<typeof passesAmong> }> {
+  const { failed, ...of } = params, runs = (await keptRuns({ code: null, ...of })).filter((run) => params.caseIds.has(run.case)), last = runs[0], newest = failed.at(-1);
+  if (last === undefined) return { last: null, passes: [] };
+  const passed = last.verdict === 'pass' && (typeof newest !== 'string' || runs.some((run) => newest.startsWith(`${run.returns}/`)));
+  return { last: passed ? { section: passedRuns(runs, last.case, '## The last run: pass'), sent: last.sent ?? [] } : null, passes: passesAmong(runs, last.case, failed) };
 }
 
 /**
  * What the other runs say, for the task of the next writer of a case and of the analysis of its failure: the commands its kind passed with (kind-commands.ts), its own runs that passed, and the replies to its
  * reads. `run` is the directory of the plan run that task is of, `authored` what the author of the case wrote, and `code` as keptRuns has it.
  */
-export async function deviceSaid(params: { root: string; run: string; caseIds: ReadonlySet<string>; knowledge: BriefKnowledge | null; authored?: readonly string[]; code?: string | null }): Promise<string[]> {
-  const { authored = [], ...of } = params, runs = await keptRuns({ code: null, ...of }), own = runs.find((run) => params.caseIds.has(run.case))?.case;
+export async function deviceSaid(params: { root: string; run: string; caseIds: ReadonlySet<string>; knowledge: BriefKnowledge | null; authored?: readonly string[]; code?: string | null; passed?: false }): Promise<string[]> {
+  const { authored = [], passed = true, ...of } = params, runs = await keptRuns({ code: null, ...of }), own = runs.find((run) => params.caseIds.has(run.case))?.case;
   if (own === undefined) return [];
   const frozen: unknown = await readFile(join(resolve(params.root, params.run), 'run.json'), 'utf8').then((text) => JSON.parse(text) as unknown).catch(() => null), policy = policyOf(isRecord(frozen) ? frozen.command_policy : undefined);
-  return [...(params.knowledge === null ? [] : kindCommandLines(kindCommands(runs, own, { authored, knowledge: params.knowledge, policy }))), ...passedRuns(runs, own), ...repliesToReads(runs, own)];
+  return [...(params.knowledge === null ? [] : kindCommandLines(kindCommands(runs, own, { authored, knowledge: params.knowledge, policy }))), ...(passed ? passedRuns(runs, own) : []), ...repliesToReads(runs, own)];
 }
 
 /** What history/ holds, for a reader who finds the folder: writers copied from its logs, and nothing said what they were. */
@@ -124,5 +148,5 @@ export async function beforeThisCompile(root: string): Promise<string[]> {
   if (!runs.length) return [];
   const cases = new Set(runs.flatMap((run) => run.jobs.flatMap((job) => (job.rows ?? []).map((row) => row.item)))), days = [...new Set(runs.flatMap((run) => (run.started_at === null ? [] : [run.started_at.slice(0, 10)])))].sort(), builds = [...new Set(runs.flatMap((run) => (run.build === null ? [] : [run.build])))];
   const facts = [`${cases.size} case(s)`, days.length > 1 ? `${days[0]!} to ${days.at(-1)!}` : days[0], builds.length ? `build ${builds.join(', ')}` : undefined].filter(Boolean).join(', ');
-  return ['## Device output from before this compile', `${HISTORY_DIRECTORY}/ holds the returns of ${runs.length} earlier test execution(s) of this mind map (${facts}): ${HISTORY_DIRECTORY}/<run>/<job>/cases/<autoid>/log.txt, with the sessions beside it. They show how the devices print and answer. They ran other plans, and no expected value comes from them.`];
+  return ['## Device output from before this compile', `${HISTORY_DIRECTORY}/ holds the returns of ${runs.length} earlier test execution(s) of this mind map (${facts}): ${HISTORY_DIRECTORY}/<run>/<job>/cases/<autoid>/log.txt, with the sessions beside it. They ran other plans.`];
 }

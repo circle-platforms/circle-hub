@@ -615,16 +615,30 @@ function draftBlock(block: unknown): unknown {
   return { ...own, ...(quote === undefined ? {} : { locator }), ...(Array.isArray(block.assertions) ? { assertions: block.assertions.map((one) => (isRecord(one) ? { ...Object.fromEntries(Object.entries(one).filter(([field]) => !FILLED_IN.has(field))), rationale: '<one Chinese sentence>', locator } : one)) } : {}) };
 }
 
-/** Of the field list of a draft (tools/plan-ir.md), the part on one field at its top. */
+/** Of the field list of a draft (tools/plan-ir.md), the part on one field: at its top, or wherever a field of that name stands inside another one. */
 export function lookupField(query: string): string {
   const typed = query.trim(), [head, ...sections] = planIrOutline(BASE_IR_SCHEMA, NOTES).split('\n## ');
-  const fields = new Map<string, string[]>();
-  for (const line of head!.split('\n')) { const name = /^(\w+)\*?: /.exec(line)?.[1]; if (name !== undefined) fields.set(name, [line]); else if (line.startsWith(' ')) [...fields.values()].at(-1)?.push(line); }
+  const fields = new Map<string, string[]>(), inside: Array<{ name: string; path: string; lines: string[] }> = [], open: Array<{ depth: number; path: string; lines: string[] }> = [];
+  for (const line of head!.split('\n')) {
+    const [, indent = '', name] = /^( *)(\w+)\*?: /.exec(line) ?? [], depth = name === undefined ? line.search(/\S/) : indent.length;
+    if (depth < 0) continue;
+    while (open.length && open.at(-1)!.depth >= depth) open.pop();
+    for (const one of open) one.lines.push(line);
+    if (name === undefined) continue;
+    const path = [...open.slice(-1).map((one) => one.path), name].join('.'), lines = [line];
+    open.push({ depth, path, lines });
+    if (depth === 0) fields.set(name, lines); else inside.push({ name, path, lines });
+  }
   for (const section of sections) fields.set(Object.entries(NOTES.titles).find(([, title]) => section.startsWith(`${title}\n`))?.[0] === 'hostFile' ? 'file' : 'locator', [`## ${section.trimEnd()}`]);
+  const withSections = (text: string): string => [text, ...sections.filter((section) => Object.values(NOTES.titles).some((title) => section.startsWith(`${title}\n`) && text.includes(`${title} (see section below)`))).map((section) => `## ${section.trimEnd()}`)].join('\n');
   const found = fields.get(typed);
-  if (found === undefined) return `# A draft (plan-ir@1) has no field ${JSON.stringify(typed)} at its top. It has: ${list([...fields.keys()])}.\n`;
-  const text = found.join('\n'), more = sections.filter((section) => Object.values(NOTES.titles).some((title) => section.startsWith(`${title}\n`) && text.includes(`${title} (see section below)`)));
-  return `# Field ${typed} of a draft (plan-ir@1); * = required.\n${[text, ...more.map((section) => `## ${section.trimEnd()}`)].join('\n')}\n`;
+  if (found !== undefined) return `# Field ${typed} of a draft (plan-ir@1); * = required.\n${withSections(found.join('\n'))}\n`;
+  // "assertions" and "responders" were asked for by their own names, and the answer that a draft has no such field at its top sent the asker on without saying where they stand.
+  // What the program writes itself is no place for a writer to look at.
+  const last = typed.split(/[.[\]]+/).filter(Boolean).at(-1), left = (path: string): boolean => NOTED[path.split('.')[0]!]?.startsWith('Leave it out') === true;
+  const deeper = inside.filter(({ name, path }) => name === last && !left(path) && (typed === last || path.endsWith(typed.replaceAll('[]', ''))));
+  if (deeper.length) return `# Field ${last} of a draft (plan-ir@1) stands in ${list([...new Set(deeper.map(({ path }) => path.slice(0, -last!.length - 1)))])}; * = required.\n${withSections(deeper.map(({ lines }) => lines.join('\n')).join('\n'))}\n`;
+  return `# A draft (plan-ir@1) has no field ${JSON.stringify(typed)}. At its top it has: ${list([...fields.keys()])}.\n`;
 }
 
 export function lookupBlock(source: BlockSource, query: string): string {

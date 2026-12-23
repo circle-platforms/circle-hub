@@ -299,7 +299,12 @@ test('a field of a draft is told with the notes of the field list and with the s
   assert.match(bindings, /^    role\*: "dut_interface"/m);
   assert.doesNotMatch(bindings, /^steps/m);
   assert.match(lookupField('steps'), /^## Quote locator$/m, 'a step names its source by a locator');
-  assert.match(lookupField('nosuch'), /has no field "nosuch" at its top\. It has: schema, item, handling/);
+  assert.match(lookupField('nosuch'), /has no field "nosuch"\. At its top it has: schema, item, handling/);
+  // A field that stands inside another one is found by its own name, with what it holds.
+  const checks = lookupField('assertions');
+  assert.match(checks, /^# Field assertions of a draft \(plan-ir@1\) stands in blocks; \* = required\.$/m);
+  assert.ok(/^    literal: string/m.test(checks) && !/^    column: /m.test(checks), checks);
+  assert.match(lookupField('block_context.responders'), /^# Field responders of a draft \(plan-ir@1\) stands in block_context; \* = required\.\n  responders: array — One row for each block that runs a shell command/);
 });
 
 test('the values the block table closes a field to are told beside the kind that has the field', () => {

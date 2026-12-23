@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { BriefKnowledge } from './authoring-brief.ts';
 import { compileRuns, newestVerdicts, passShowsNothing, pastOutputs, stepsOfLog, type CaseRun } from './device-runs.ts';
-import { beforeThisCompile, deviceSaid, passedRuns, repliesToReads } from './device-said.ts';
+import { beforeThisCompile, deviceSaid, passedRuns, repliesToReads, runsOfCase } from './device-said.ts';
 import { DEVICE_HISTORY_SCHEMA } from './device-history.ts';
 
 const at = (time: string, ...lines: string[]): string => lines.map((line) => `2026-12-19 ${time} ${line}`).join('\n');
@@ -66,7 +66,7 @@ test('what lies in history/ is said to be from before this compile, with its cas
     const [title, said, ...rest] = await beforeThisCompile(root);
     assert.deepEqual([title, rest], ['## Device output from before this compile', []]);
     assert.ok(said!.startsWith('history/ holds the returns of 1 earlier test execution(s) of this mind map (2 case(s), 2026-01-02, build synthetic-build-7): history/<run>/<job>/cases/<autoid>/log.txt'), said);
-    assert.match(said!, /no expected value comes from them/);
+    assert.ok(said!.endsWith('They ran other plans.'));
     await writeFile(join(root, 'history', 'history.json'), JSON.stringify({ ...history, returns: history.returns.slice(1) }));
     assert.deepEqual(await beforeThisCompile(root), []);
   } finally { await rm(root, { recursive: true, force: true }); }
@@ -87,11 +87,11 @@ test('it is said how many reads of a table brought nothing but its heading, and 
   const runs = [one('c1', 'show widget links 100 "pool=a1"', heading), one('c2', 'show widget links', `${heading}\n${row('b1', 1)}`), one('c3', 'show widget links', heading), one('c4', 'show widget links', '', 'returns-1/c4-session.txt'), one('c7', 'show widget links', ''),
     one('c5', 'show widget links 20 "pool=d1"', `${heading}\n${row('d1', 2)}`), one('c6', 'show widget links', `${heading}\n${row('e1', 4)}`)];
   const said = repliesToReads(runs, 'c1').join('\n');
-  assert.match(said, /- show widget links \(6 more read\(s\); of the 5 whose answer is kept, 2 printed nothing but the heading\)/);
+  assert.match(said, /- show widget links \(6 more read\(s\); of the 5 whose answer is kept, 2 printed nothing but the heading, and it is not known whether there was anything to show\)/);
   assert.match(said, /\(d1\) .* \(lines of this form: 3 read\(s\)\)\n {6}case c5, returns-1, sent as show widget links 20 "pool=d1", after .*\n .*\(b1\) .*\n {6}case c2, returns-1, after /);
   const alike = repliesToReads([one('c1', 'show widget links', 'up'), one('c2', 'show widget links', 'up'), one('c3', 'show widget links', 'up')], 'c1').join('\n');
   assert.doesNotMatch(alike, /printed nothing/, 'a command that always answers the same has no empty reads');
-  assert.match(repliesToReads([one('c1', 'show widget links', 'up 1'), one('c2', 'show widget links', '', 'returns-1/c2-session.txt'), one('c3', 'show widget links', 'up 2')], 'c1').join('\n'), /\(2 more read\(s\); of the 2 whose answer is kept, 1 printed nothing\)/);
+  assert.match(repliesToReads([one('c1', 'show widget links', 'up 1'), one('c2', 'show widget links', '', 'returns-1/c2-session.txt'), one('c3', 'show widget links', 'up 2')], 'c1').join('\n'), /\(2 more read\(s\); of the 2 whose answer is kept, 1 printed nothing, and it is not known whether there was anything to show\)/);
   assert.doesNotMatch(repliesToReads([one('c1', 'show widget links', 'up 1'), one('c2', 'show widget links', ''), one('c3', 'show widget links', 'up 2')], 'c1').join('\n'), /printed nothing/, 'an answer that nobody read is not known to be empty');
 });
 
@@ -133,6 +133,14 @@ test('the runs are read from the work folder of the compile: every round of the 
     await put('rework-2/returns-2/index.json', { schema: 'device-returns@1', format: 3, run: 'run_m', jobs: [{ outcome: 'effective', plan_run: 'run_p', rows: [{ item: 'c2', verdict: 'fail', log: 'c2.txt', sessions: {} }] }] });
     await put('rework-2/returns-2/c2.txt', logOf('09:00:00', 'widget pool w1', 'fetch /b', 7));
     assert.ok((await again('code-2')).includes('hits of w1: 7'));
+    // The history of a case has the rounds that failed. Whether its last run is one of them only the runs say.
+    const own = (failed: Array<string | null>) => runsOfCase({ root, run: 'rework-2/plan-run', caseIds: new Set(['c1']), knowledge, failed }), log = 'rework-2/returns-1/c1.txt';
+    assert.deepEqual(await own([log]), { last: null, passes: [{ after: 0, plan: 'plans-1/00.json', log: 'returns-1/c1.txt' }] });
+    await rm(join(root, 'rework-2/returns-2'), { recursive: true });
+    await put('pipeline.json', { ...JSON.parse(await readFile(join(root, 'pipeline.json'), 'utf8')) as object, plan_dir: 'plan-run', plan_history: [{ run: 'r2', dir: 'rework-1/plan-run' }, { run: 'r3', dir: 'rework-2/plan-run' }] });
+    const later = await own([log]);
+    assert.deepEqual([later.last?.section.slice(0, 2), later.passes.map((one) => one.after)], [['## The last run: pass', '- log returns-1/c1.txt, plan plans-1/00.json. What was printed, a line that says the same once:'], [1]]);
+    assert.equal((await own(['rework-3/returns-1/c1.txt'])).last, null, 'a failure that left no step may be the newer one');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

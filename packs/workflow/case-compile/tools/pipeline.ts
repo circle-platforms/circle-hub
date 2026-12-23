@@ -34,7 +34,8 @@ import { settleFindings, workOf, type DeviceDefect } from '../functions/device-d
 import { compileRuns, keptRuns, lookupsFailed, newestVerdicts, printedNothing } from '../functions/device-runs.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
 import { gather, isAmong, ownFile, planText, spread, wholeBytes } from '../functions/plan-files.ts';
-import { extractPriorDeviceRejections, rejectedAdaptations, type PriorDeviceRejection } from '../functions/rework-history.ts';
+import { extractPriorDeviceRejections, parsePriorPlanSnapshot, rejectedAdaptations, type PriorDeviceRejection } from '../functions/rework-history.ts';
+import { asWritten } from '../functions/last-round.ts';
 import { authoredWords, endsForConflict, planOriginal, reworkConflicts } from '../functions/rework-conflicts.ts';
 import { canonicalPath, commandPath, policyOf } from '../functions/authoring-brief.ts';
 import { readBriefCommands, readKnowledge } from './authoring-brief.ts';
@@ -542,6 +543,17 @@ async function boundToRecord(state: PipelineState, c: CaseState): Promise<void> 
   sameInWords(c, before, written);
 }
 
+/**
+ * What became of the plan in the file of its next writer (HeldPlan.was), which nothing in the file says. The task called a plan that had passed four times "the plan of round 3" and showed the failure of
+ * that round as the last run. Of a state that an earlier pack wrote, without the digest of what ran, nothing is said.
+ */
+function heldWas(c: CaseState, bytes: Uint8Array | null): string | undefined {
+  if (bytes === null) return undefined;
+  if (c.device_passed === true) return 'passed';
+  if (!c.prior?.length) return 'new';
+  return c.ran_sha256 === undefined ? undefined : digestOf(bytes) === c.ran_sha256 ? 'ran' : 'new';
+}
+
 async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gates, 'run'> & Partial<Gates>, note?: string): Promise<Action> {
   const file = writerFile(c);
   await pruneStrayPlanFiles(join('cases', c.k, 'plan'), `${c.plan.index}.json`);
@@ -558,9 +570,9 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   const prior = c.prior ?? [];
   const history = prior.length ? ['--round', String(prior.length + 1), ...(roundLimit(c) !== MAX_ROUNDS ? ['--round-limit', String(roundLimit(c))] : []), '--prior-plans', prior.map((p) => p.plans).join(','), '--prior-returns', prior.map((p) => p.returns).join(','), ...(prior.some((p) => p.notes) ? ['--prior-notes', prior.map((p) => p.notes ?? '-').join(',')] : [])] : [];
   const task = join('tasks', 'write', prior.length ? `${c.k}-r${prior.length + 1}-${attempt}.md` : `${c.k}-${attempt}.md`);
-  const brief = await gates.run('case-compile', 'task-brief.ts', ['--role', 'write', '--case', c.autoid, '--brief', join(state.plan_dir, 'briefs', `${runIndex(c)}.md`), '--out', join('cases', c.k, 'plan', `${c.plan.index}.json`), '--task-file', task, '--run', state.plan_dir, ...history, ...(note ? ['--note', note] : []), ...(given ? ['--given', given] : [])]);
+  const found = await writerBytes(file), held = heldWas(c, found);
+  const brief = await gates.run('case-compile', 'task-brief.ts', ['--role', 'write', '--case', c.autoid, '--brief', join(state.plan_dir, 'briefs', `${runIndex(c)}.md`), '--out', join('cases', c.k, 'plan', `${c.plan.index}.json`), '--task-file', task, '--run', state.plan_dir, ...history, ...(note ? ['--note', note] : []), ...(given ? ['--given', given] : []), ...(held ? ['--held', held] : [])]);
   if (brief.code !== 0) throw new Error(`生成编写任务失败（${c.autoid}）：${words(brief)}`);
-  const found = await writerBytes(file);
   c.draft_sha256 = found ? digestOf(found) : '';
   c.stage = 'writing'; c.attempts.write = attempt; delete c.left_nothing; delete c.old_tools; delete c.pending; delete c.judge_gate; delete c.device_passed; delete c.taken_along; delete c.first_findings; delete c.passed_before; delete c.repeated; c.audits = 0;
   c.action = taskFor(c, 'write', WRITER, brief.stdout.trim());
@@ -697,7 +709,7 @@ export async function siblingReference(state: PipelineState, c: CaseState): Prom
   return [origin, siblingNote(chosen)].filter(Boolean).join('\n') || undefined;
 }
 const noteFor = (c: CaseState, note?: string) => {
-  const failed = note ?? (c.carry ? `Prior stop note: ${c.carry}` : '');
+  const failed = note ?? c.carry ?? '';
   delete c.carry;
   const decision = c.decision ? (/^(?:(?:模型|用户|使用者)决定[：:]|(?:Model|User) decision:\s*)/.test(c.decision) ? c.decision : `Rework basis: ${c.decision}`) : '';
   return [decision, failed].filter(Boolean).join('; ') || undefined;
@@ -1445,6 +1457,10 @@ function auditForWriter(applied: ToolRun): { findings: string; advice: string[] 
     advice: [...new Set(rows.flatMap((row) => (Array.isArray(row.advice) ? row.advice.map(String) : [])))],
   };
 }
+/** Which steps of its draft the writer finds under the numbers of an audit, which read the plan in the form it is sent in. */
+async function numbersIn(sent: string, findings: readonly string[]): Promise<string | null> {
+  try { return asWritten(parsePriorPlanSnapshot(await readJson(sent), new Set()), findings); } catch { return null; }
+}
 /** The words of an auditor for a note among others: too long, they keep their end, because an auditor says first what holds, and what does not at the end. */
 const itsEnd = (said: string, room: number): string => (said.length > room ? `…${said.slice(said.length - room)}` : said);
 /**
@@ -1499,7 +1515,8 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
     const round = c.prior?.length ?? 0;
     c.audit_refusal = auditFindings(applied, afterAudit);
     // The findings come last and whole: an auditor says first what holds, and what does not at the end. Cut at 1,500 characters, two of four such notes lost that.
-    c.carry = c.audit_note = ['An independent audit sent the plan of this case back: change what it names and keep the rest', ...advice, `The findings of the audit: ${findings}`, ...(first === undefined || first === findings ? [] : [`Another auditor, who judged the same plan apart, found: ${first}`])].join('. ');
+const numbers = existsSync(draftFile(c)) ? await numbersIn(plan, [findings, first ?? '']) : null;
+    c.carry = c.audit_note = ['An independent audit sent the plan of this case back: change what it names and keep the rest.', ...advice, `- ${findings}`, ...(first === undefined || first === findings ? [] : [`- Another auditor, who judged the same plan apart: ${first}`]), ...(numbers ? [numbers] : [])].join('\n');
     if (c.audit_rewrite !== round) {
       c.audit_rewrite = round;
       (c.review ??= []).push(`场景保真：${planName(c)}被独立审核退回，带着退回原因重写一次（${auditFindings(applied, afterAudit, NOTE_CHARS)}）`);
@@ -2094,7 +2111,7 @@ async function backToWriters(state: PipelineState, cases: readonly CaseState[], 
     await giveBackRun(state, c);
     const facts = from.noticed.get(c) ?? [], hints = notes ? await readJson(join(dirname(notes), 'analysis', `${c.plan.index}.hints.json`)).catch(() => null) : null;
     const left = isRecord(hints) && Array.isArray(hints.left_out) ? hints.left_out.filter((line): line is string => typeof line === 'string') : [];
-    c.carry = `${[await from.said(c), sameAgain(c)].filter(Boolean).join('. ')}; see the task file for this round's plan, device returns, and failure analysis${left.length ? `. Left out of the failure analysis because it did not hold: ${left.join('; ')}` : ''}${facts.length ? `. Plan check observations: ${facts.join('; ')}` : ''}`.slice(0, NOTE_CHARS);
+    c.carry = `${[await from.said(c), sameAgain(c)].filter(Boolean).join('. ')}${left.length ? `. Left out of the failure analysis because it did not hold: ${left.join('; ')}` : ''}${facts.length ? `. Plan check observations: ${facts.join('; ')}` : ''}`.slice(0, NOTE_CHARS);
   }
 }
 

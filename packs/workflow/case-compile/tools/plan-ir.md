@@ -59,7 +59,7 @@ expects: array — The checks of a plan with steps. A check that finds nothing f
   max: integer (0..)
   after*: integer (1..) — The number of the step whose output is read, from 1, waits counted. The check reads the whole output of that step
   text: string (non-empty) — The text, as the output prints it: every sign stands for itself, and a run of blanks matches any run of blanks, so that one text can run over several columns of a row. A check that the command of the step itself passes is refused, since the output begins with the echo of the command. Left out: the words of the expected result
-  locator: Quote locator (see section below) — The expected result that the check serves, {"atom_id": "a2"}. Left out where the case has only one
+  locator: Quote locator (see section below) — The expected result that the check serves, {"atom_id": "a2"}. Left out where the case has only one expected result
   basis: "model_judgment" — Leave it out: the program writes it where the text does not stand in the expected result
   rationale: string (non-empty) — One Chinese sentence: why this text shows the expected result. Left out: the description of the step
 blocks: array — The other form of a plan, for one that looks for the absence of a text of its own, puts a cell of a printed table into a later command, or needs a check that this run has for blocks alone. contract-lookup.ts --block '<kind>' gives what a kind does, its fields and an example, items:
