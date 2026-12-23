@@ -16,6 +16,7 @@ import { planDataOf } from '../functions/subject.ts';
 import { EXPECTED_REF } from '../testing/blocks.ts';
 import { caseGroup, frozenRun, writeDownload } from '../testing/frozen-run.ts';
 import type { FlatCatalog } from '../testing/locked-tree.ts';
+import { HOST_FOLDER, packageAnswers, WIRE } from '../testing/python-package.ts';
 import { COUNT, HELPER, SCRIPT_HEADER, SERVER, scriptFixture } from '../testing/scripts.ts';
 import { coreModel } from '../testing/workbook-model.ts';
 
@@ -59,6 +60,31 @@ test('a program beside the plan is compiled by the self-check', { skip: python }
   const { code, said } = await check();
   assert.deepEqual([code, said.problems.map((row) => [row.code, row.pointer])], [1, [['script_invalid', '/scripts/2'], ['host_file_syntax', '/steps/1/file/content']]]);
   assert.match(said.problems[0]!.message, /^count\.py: does not compile: .*SyntaxError/);
+}));
+
+test('a name that the package of its test host does not have is refused in a script, in one that another imports and in a file, with the host, as soon as the host has been read', { skip: python }, () => inWork(async ({ put, check }) => {
+  const { structure, values } = packageAnswers('wire-4.1.0', WIRE), head = '# Read-only output of host host1 for "awk" (read 2026-12-24T00:00:00.000Z)\n# It shows the host as it is\n';
+  const keep = (name: string, text: string) => writeFile(join('host-reads', `${name}.txt`), head + text), packages = (host: string) => keep(`python-${host}`, ` 1 0 lrwxrwxrwx 1 root root 9 Jan 1 2020 /usr/bin/python3 -> python3.8\n${HOST_FOLDER}: wire-4.1.0\n`);
+  const told = async () => { const { code, said } = await check(); return [code, said.problems.map((row) => [row.code, row.pointer, row.message.split(';')[0]])]; };
+  const texts = { ...FILES, 'helper.py': `import wire.events\n${HELPER.program}KIND = wire.events.Shut\n`, 'count.py': `from wire import Link\nLink(role='a', size=1)\n${COUNT.program}`, 'peer.py': `import wire\nwire.link.Link('a').flush()\n${PEER}` };
+  await put(BESIDE, texts);
+  assert.deepEqual(await told(), [0, []], 'no host was read');
+  await mkdir('host-reads'); await packages('server0');
+  assert.deepEqual(await told(), [0, []], 'the names of its package were not read');
+  await keep('names-wire-4.1.0', structure); await keep('names-wire-4.1.0-values', values);
+  const helper = ['script_name_missing', '/scripts/1', 'helper.py, line 4: wire.events has no Shut in wire 4.1.0 on server0'];
+  assert.deepEqual(await told(), [1, [helper]], 'answer.py imports it on server0, and what runs on client0 is not judged');
+  await packages('client0');
+  assert.deepEqual(await told(), [1, [helper, ['script_name_missing', '/scripts/2', 'count.py, line 2: wire.link.Link takes no argument size in wire 4.1.0 on client0'], ['script_name_missing', '/steps/1/file/content', '1_peer.py, line 2: wire.link.Link has no flush in wire 4.1.0 on client0']]]);
+  // Another Python may have other packages: the executor runs the scripts with python3, and a command of the plan runs a file.
+  for (const [command, judged] of [['/usr/bin/python3 /tmp/1_peer.py', true], ['python3.9 /tmp/1_peer.py', false], ['/opt/own/bin/python3 /tmp/1_peer.py', false], ['PYTHONPATH=/tmp/own python3 /tmp/1_peer.py', false]] as const) {
+    await put({ ...BESIDE, steps: [...BESIDE.steps, { object: 'client', method: 'shell', args: [command], keywords: {}, description: '运行' }] }, texts);
+    assert.deepEqual((await check()).said.problems.filter((row) => row.code === 'script_name_missing').map((row) => row.pointer), ['/scripts/1', '/scripts/2', ...(judged ? ['/steps/1/file/content'] : [])], command);
+  }
+  // It is told beside whatever else is wrong with the plan.
+  await put({ ...BESIDE, steps: BESIDE.steps.slice(0, 3) }, texts);
+  const { said } = await check();
+  assert.ok(said.problems.some((row) => row.code !== 'script_name_missing') && said.problems.some((row) => row.code === 'script_name_missing'), JSON.stringify(said.problems));
 }));
 
 test('a file that is not there and one that is a link are told with their path, beside what else is wrong, and no such answer is kept', () => inWork(async ({ put, check }) => {
