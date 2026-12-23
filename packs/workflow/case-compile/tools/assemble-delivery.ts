@@ -13,7 +13,7 @@ import { isManaged } from '../functions/scope-delivery.ts';
 import { generateWorkbookSet, GENERATOR } from '../functions/generate.ts';
 import { hostDevices, sessionSyntaxRejected } from '../functions/session-rejections.ts';
 import { volumeOrder, type MovedCase } from '../functions/channels.ts';
-import { deliveryEvidence, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, concludes, deviceOutputs, fidelityJudgeOf, judgeLine, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, planDisclosuresOf, rewriteCounts, neverReachedBed, parseSuccessors, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, WRITTEN_REPORT_FILES, keptInputBytes, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type ConflictGround, type Dispatch, type FidelityJudges, type JobRow, type MissingFact, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
+import { deliveryEvidence, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, concludes, deviceOutputs, fidelityJudgeOf, judgeLine, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, planDisclosuresOf, rewriteCounts, neverReachedBed, parseSuccessors, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, WRITTEN_REPORT_FILES, keptInputBytes, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, programTexts, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type ConflictGround, type Dispatch, type FidelityJudges, type JobRow, type MissingFact, type NoteText, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
 import { DELIVERY_PREFIX, NOTES_DIRECTORY, deliveredRoundDirectories, roundDirectories, roundReturns, roundRows, rowsOfRound, type CaseView, type StateView } from '../functions/round-position.ts';
 import { stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
 import { canonicalJson } from '../functions/canonical-json.ts';
@@ -95,7 +95,7 @@ function noOutputNote(c: CaseView, sent: number): CaseNote {
 function ranBeforeNote(c: CaseView, ran: number, last: CaseNote | null): CaseNote {
   const reason = stopReason(c);
   return {
-    judged: clipText(`没有得出结论：这条测试用例在换编译包以前测试执行过 ${ran} 次，换包以后没有再测试执行。停下的原因（取自编译流水线的记录）：${reason}${last ? `。当时的失败分析：${last.judged}` : ''}`, NOTE_CHARS),
+    judged: clipText(`没有得出结论：这条测试用例在换编译包以前测试执行过 ${ran} 次，换包以后没有再测试执行。停下的原因（取自编译流水线的记录）：${reason}${last ? `。当时模型的失败分析：${last.judged}` : ''}`, NOTE_CHARS),
     cause: `换编译包以后没有再测试执行：${reason}`,
     remedy: last?.remedy ?? '由用户决定：处理停下的原因后重新编译这一条，或这次不再编译它。',
     ...(last?.attribution ? { attribution: last.attribution } : {}),
@@ -104,7 +104,7 @@ function ranBeforeNote(c: CaseView, ran: number, last: CaseNote | null): CaseNot
 /** An analysis of an earlier round, as the words of a report whose last round came to no conclusion: its quote belongs to the output of its own round. */
 const earlierWords = (round: number | undefined, judged: string): string => `${round === undefined ? '较早一轮' : `第 ${round} 轮`}测试执行未通过，当时的失败分析：${judged}`;
 
-export async function finalNotes(input: { state: string; returns?: string; add?: string[]; drop?: string[] }): Promise<{ notes: { cases: Record<string, CaseNote> }; accepted: string[]; undelivered: Array<{ autoid: string; source: string }>; suspected: NonNullable<ReportInput['suspected']>; ran_before: Record<string, number>; stopped: Record<string, { kind?: StopKind; said: string }> }> {
+export async function finalNotes(input: { state: string; returns?: string; add?: string[]; drop?: string[] }): Promise<{ notes: { cases: Record<string, CaseNote> }; accepted: string[]; undelivered: Array<{ autoid: string; source: string }>; suspected: NonNullable<ReportInput['suspected']>; ran_before: Record<string, number>; claims_by_program: Record<string, NoteText[]>; stopped: Record<string, { kind?: StopKind; said: string }> }> {
   const raw = await readJsonOrNull(input.state);
   if (!isRecord(raw) || raw.schema !== 'compile-pipeline@1' || !Array.isArray(raw.cases)) failCall('invalid_parameters', `--state ${input.state} 不是流水线的状态文件`, '写 pipeline.json');
   const state = raw as unknown as StateView;
@@ -144,7 +144,8 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     for (const round of among) { const row = await rowsInRound(round).then((rows) => rows.get(autoid)?.row, () => undefined); if (row !== undefined && row.not_executed === undefined) n++; }
     return n;
   };
-  const candidates: Array<{ autoid: string; source: string; note: CaseNote }> = [];
+  // `analysis`: what a model said of the case, where the note was made from it. The other texts of the note are the program's.
+  const candidates: Array<{ autoid: string; source: string; note: CaseNote; analysis?: CaseNote | null }> = [];
   for (const autoid of wanted) {
     const c = state.cases.find((row) => row.autoid === autoid);
     // The analysis of the last round that came to a verdict stands. Rounds after it that ran the case and came to none (open) do not take its place; a newer verdict does.
@@ -171,13 +172,13 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     if (earlierRuns && halted === null) {
       // The quote and the number of its round belong to output this delivery does not hold.
       const { evidence: _quote, round: _round, ...kept } = note ?? { judged: '', remedy: '' };
-      candidates.push({ autoid, source: note ? 'analysis' : 'pipeline', note: note && (c!.excluded === CLOSING.author_conflict || c!.excluded === CLOSING.unsupported) ? kept : ranBeforeNote(c!, earlierRuns, note) });
+      candidates.push({ autoid, source: note ? 'analysis' : 'pipeline', analysis: note, note: note && (c!.excluded === CLOSING.author_conflict || c!.excluded === CLOSING.unsupported) ? kept : ranBeforeNote(c!, earlierRuns, note) });
       continue;
     }
     if (note) {
       // A case that has not run since the renewal: the round, the quotes and what they were to prove belong to runs this delivery does not hold, and a round without a run holds the delivery back.
       const { evidence: _quote, round: _round, author_conflict: _conflict, defect_candidate: _defect, ...words } = note, told = earlierRuns ? words : note;
-      candidates.push({ autoid, source: 'analysis', note: halted === null ? told : { ...told, judged: clipText(`${halted}。上一轮测试执行的失败分析：${note.judged}`, NOTE_CHARS), cause: `${WAITS.has(c!.stop_kind) ? '返工后没有再次测试执行' : '返工的自动化用例没有写成'}：${stopReason(c!)}` } });
+      candidates.push({ autoid, source: 'analysis', analysis: note, note: halted === null ? told : { ...told, judged: clipText(`${halted}。模型对上一轮测试执行的失败分析：${note.judged}`, NOTE_CHARS), cause: `${WAITS.has(c!.stop_kind) ? '返工后没有再次测试执行' : '返工的自动化用例没有写成'}：${stopReason(c!)}` } });
       continue;
     }
     if (!c) { candidates.push({ autoid, source: 'excluded', note: { judged: '没有得出结论：用户要求这次先不编译这条测试用例，没有测试执行。', remedy: '由用户决定什么时候补编。' } }); continue; }
@@ -211,7 +212,7 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
       if (note && (note.defect_candidate || note.attribution === 'target_side')) (suspected[c.autoid] ??= []).push({ ...(note.round === undefined ? {} : { round: note.round }), judged: note.judged });
     }
   }
-  return { notes: { cases: Object.fromEntries(candidates.map((row) => [row.autoid, row.note])) }, accepted, undelivered: candidates.map((row) => ({ autoid: row.autoid, source: row.source })), suspected, ran_before: ranBefore, stopped: Object.fromEntries(state.cases.filter((c) => c.stopped !== undefined && wanted.includes(c.autoid)).map((c) => [c.autoid, { ...(c.stop_kind ? { kind: c.stop_kind } : {}), said: c.stopped! }])) };
+  return { notes: { cases: Object.fromEntries(candidates.map((row) => [row.autoid, row.note])) }, accepted, undelivered: candidates.map((row) => ({ autoid: row.autoid, source: row.source })), suspected, ran_before: ranBefore, claims_by_program: Object.fromEntries(candidates.map((row) => [row.autoid, programTexts(row.note, row.analysis)] as const).filter(([, texts]) => texts.length)), stopped: Object.fromEntries(state.cases.filter((c) => c.stopped !== undefined && wanted.includes(c.autoid)).map((c) => [c.autoid, { ...(c.stop_kind ? { kind: c.stop_kind } : {}), said: c.stopped! }])) };
 }
 const json = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + '\n');
 export function hubDocument(bytes: Uint8Array): unknown {
@@ -245,6 +246,8 @@ function atomOriginal(item: Record<string, unknown>): { autoid: string; original
       if (owner) owner.expected.push(content); else lines.push({ id: String(atom.id), text: '', expected: [content] });
     }
   }
+  // A case whose own node holds its steps has no intent. Its title is the text of that node, the last of its path, as in a plan run.
+  if (!title && Array.isArray(f.path)) title = String(f.path.at(-1) ?? '');
   return { autoid: f.case_id, original: { title, lines: lines.map(({ text, expected }) => ({ text, expected })) } };
 }
 async function emptyOrAbsent(directory: string): Promise<void> {
@@ -778,7 +781,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     };
     // The cases the pipeline stopped and left out before a plan of theirs was accepted: its state file is the record.
     const unwritten = new Set<string>(isRecord(pipelineState) && Array.isArray(pipelineState.cases) ? pipelineState.cases.flatMap((c) => isRecord(c) && c.stage === 'excluded' && typeof c.autoid === 'string' && !compiledIds.has(c.autoid) ? [c.autoid] : []) : []);
-    const settled = closeUnrun(closed.cases.map(outcome => ({ ...outcome, ...(made?.ran_before[outcome.autoid] ? { ran_before: made.ran_before[outcome.autoid] } : {}), ...(basisFor(outcome) ? { basis: basisFor(outcome) } : {}) })), facts, notes, conflictGround, unwritten);
+    const settled = closeUnrun(closed.cases.map(outcome => ({ ...outcome, ...(made?.ran_before[outcome.autoid] ? { ran_before: made.ran_before[outcome.autoid] } : {}), ...(made?.claims_by_program[outcome.autoid] ? { claims_by_program: made.claims_by_program[outcome.autoid] } : {}), ...(basisFor(outcome) ? { basis: basisFor(outcome) } : {}) })), facts, notes, conflictGround, unwritten);
     assembly.cases = settled.cases.map(outcome => {
       const note = notes.cases[outcome.autoid];
       const problems = evidenceProblems({ ...notes, cases: note ? { [outcome.autoid]: note } : {} }, { [outcome.autoid]: deviceTexts[outcome.autoid] ?? [] });
@@ -872,7 +875,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       incomplete: hints.length > 0,
       closings: Object.fromEntries((Object.keys(CLOSING) as Array<keyof typeof CLOSING>).map((closing) => [closing, assembly.cases.filter((c) => c.closing === closing).length])),
       artifacts: input.artifacts,
-      cases: assembly.cases.map((c) => ({ autoid: c.autoid, title: originals[c.autoid]?.title ?? null, status: c.status, label: STATUS[c.status], verdict: caseVerdict(c), disposition: caseDisposition(c), anomaly_classification: caseAnomalyClassification(c, notes), ...(c.closing ? { closing: c.closing, closing_label: CLOSING[c.closing], rounds: c.rounds } : {}), ...(c.missing ? { missing: c.missing } : {}), ...(c.basis ? { basis: c.basis } : {}), ...(notes.cases[c.autoid] ? { model_claims: { ...notes.cases[c.autoid], ...(!c.history.length ? { round: undefined } : {}) } } : {}), ...(made?.stopped[c.autoid] ? { stopped: made.stopped[c.autoid] } : {}), ...(c.pending?.length ? { pending: c.pending, reenter: true } : {}), ...(c.not_executed?.length ? { not_executed: c.not_executed } : {}), ...(c.conflict ? { conflict: c.conflict } : {}), ...(c.unsupported ? { unsupported: c.unsupported } : {}), ...(userRulings[c.autoid]?.length?{user_rulings:userRulings[c.autoid]}:{}),...(checkpoints[c.autoid]?.length?{model_checkpoints:checkpoints[c.autoid]}:{}), ...(rewrites[c.autoid]?.length ? { model_rewrites: rewrites[c.autoid] } : {}), ...(replaced[c.autoid]?.length ? { address_replacements: replaced[c.autoid] } : {}), ...(claimed[c.autoid]?.length ? { address_claims: claimed[c.autoid] } : {}), ...(unmet[c.autoid]?.length ? { unmet_preconditions: unmet[c.autoid] } : {}), dispatches: c.history.map((h) => ({ run: h.run, job: h.job, verdict: h.verdict, reported_verdict: h.reported_verdict ?? h.verdict, label: terminalLabel(h.verdict), ...(h.report_check ? { report_check: h.report_check } : {}), ...(h.audit ? { audit: h.audit } : {}), ...(h.qualifier ? { qualifier: h.qualifier } : {}), ...(h.accepted_as_fact === undefined ? {} : { accepted_as_fact: h.accepted_as_fact }), ...(h.missing_facts ? { missing_facts: h.missing_facts } : {}), ...(h.missing_fact ? { missing_fact: h.missing_fact } : {}), ...(h.next_action ? { next_action: h.next_action } : {}) })) })),
+      cases: assembly.cases.map((c) => ({ autoid: c.autoid, title: originals[c.autoid]?.title ?? null, status: c.status, label: STATUS[c.status], verdict: caseVerdict(c), disposition: caseDisposition(c), anomaly_classification: caseAnomalyClassification(c, notes), ...(c.closing ? { closing: c.closing, closing_label: CLOSING[c.closing], rounds: c.rounds } : {}), ...(c.missing ? { missing: c.missing } : {}), ...(c.basis ? { basis: c.basis } : {}), ...(notes.cases[c.autoid] ? { model_claims: { ...notes.cases[c.autoid], ...(!c.history.length ? { round: undefined } : {}) } } : {}), ...(c.claims_by_program ? { claims_by_program: c.claims_by_program } : {}), ...(made?.stopped[c.autoid] ? { stopped: made.stopped[c.autoid] } : {}), ...(c.pending?.length ? { pending: c.pending, reenter: true } : {}), ...(c.not_executed?.length ? { not_executed: c.not_executed } : {}), ...(c.conflict ? { conflict: c.conflict } : {}), ...(c.unsupported ? { unsupported: c.unsupported } : {}), ...(userRulings[c.autoid]?.length?{user_rulings:userRulings[c.autoid]}:{}),...(checkpoints[c.autoid]?.length?{model_checkpoints:checkpoints[c.autoid]}:{}), ...(rewrites[c.autoid]?.length ? { model_rewrites: rewrites[c.autoid] } : {}), ...(replaced[c.autoid]?.length ? { address_replacements: replaced[c.autoid] } : {}), ...(claimed[c.autoid]?.length ? { address_claims: claimed[c.autoid] } : {}), ...(unmet[c.autoid]?.length ? { unmet_preconditions: unmet[c.autoid] } : {}), dispatches: c.history.map((h) => ({ run: h.run, job: h.job, verdict: h.verdict, reported_verdict: h.reported_verdict ?? h.verdict, label: terminalLabel(h.verdict), ...(h.report_check ? { report_check: h.report_check } : {}), ...(h.audit ? { audit: h.audit } : {}), ...(h.qualifier ? { qualifier: h.qualifier } : {}), ...(h.accepted_as_fact === undefined ? {} : { accepted_as_fact: h.accepted_as_fact }), ...(h.missing_facts ? { missing_facts: h.missing_facts } : {}), ...(h.missing_fact ? { missing_fact: h.missing_fact } : {}), ...(h.next_action ? { next_action: h.next_action } : {}) })) })),
     };
     outputs.push({ name: REPORT_FILES.summary, bytes: json(summary) });
     if (keptInput !== null) outputs.push({ name: REPORT_FILES.input, bytes: keptInput });

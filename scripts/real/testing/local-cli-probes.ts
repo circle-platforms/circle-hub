@@ -222,8 +222,8 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
     { argv: ['position', '--state', 'pipeline.json', '--open', 'open-compile.json'], cwd: dirs.resume, subcommand: 'position', stdinValues: [], complete: { status: 0, stderr: '' } },
     {
       argv: ['collect', '--state', 'pipeline.json', '--out', 'plans', '--hub', 'https://hub.example.invalid/mcp'], cwd: dirs.collect, subcommand: 'collect', stdinValues: ['synthetic-hub-token'],
-      complete: { status: 0, stdout: line({ copied: 1, stopped: [{ autoid: autoid(1), reason: STOPPED }], not_done: [], hosts_unread: ['client-a：Hub 不可达（fetch failed）；检查 --hub 和网络后重跑本工具'] }), stderr: '' },
-      empty: { status: 0, stdout: line({ copied: 1, stopped: [{ autoid: autoid(1), reason: STOPPED }], not_done: [] }), stderr: '' }, emptyCwd: dirs.unread,
+      complete: { status: 0, stdout: line({ copied: 1, stopped: [{ autoid: autoid(1), reason: STOPPED }], not_done: [] }), stderr: '' },
+      empty: { status: 78, stdout: '' },
     },
     { argv: ['stop-case', '--state', 'pipeline.json', '--case', '00', '--reason', STOPPED], cwd: dirs.stopping, subcommand: 'stop-case', stdinValues: [], complete: { status: 0, stderr: '' } },
     { argv: ['resume-judge', '--state', 'pipeline.json', '--case', '00'], cwd: dirs.judge, subcommand: 'resume-judge', stdinValues: [], complete: { status: 0, stderr: '' } },

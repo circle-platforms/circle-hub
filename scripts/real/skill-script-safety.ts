@@ -108,7 +108,7 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
   operation: 'rename', call: "rename(join(audits, name), join(audits, name.replace(/\\.verdict\\.json$/, '.first-audit.json')))",
   snippetSha256: '00a4710fef8c0acf7b849a11f3bc8bb8a97ccd4cdc014e79a4ef383121a79eec',
   reviewer: 'Claude', date: '2026-12-24',
-  reason: '再请一位审核之前，把第一位审核交回的 *.verdict.json 改名为 *.first-audit.json 留存。名字只来自对这条用例审核目录（cases/<两位序号>/audit）的 readdir，并且以 .verdict.json 结尾；目标只换成这个固定后缀，仍在同一目录，不出目录，不创建链接，也不会覆盖计划或简报。2026-12-24 复核（两位审核都不放行才退回之后）：第一位审核不放行时也先这样改名留存，再请第二位；前一份结果不能用、后一位又不放行时，同名的旧 *.first-audit.json 会被后一份换掉。rename 调用本身没有变。',
+  reason: '再请一位审核之前，把第一位审核交回的 *.verdict.json 改名为 *.first-audit.json 留存。名字只来自对这条用例审核目录（cases/<两位序号>/audit）的 readdir，并且以 .verdict.json 结尾；目标只换成这个固定后缀，仍在同一目录，不出目录，不创建链接，也不会覆盖计划或简报。2026-12-24 复核（两位审核都不放行才退回之后）：第一位审核不放行时也先这样改名留存，再请第二位；前一份结果不能用、后一位又不放行时，同名的旧 *.first-audit.json 会被后一份换掉。同日复核（矩阵 421）：同一函数里先把审核的结论写进状态文件，再挪开审核目录；审核目录不在时按没有文件处理。rename 调用本身没有变。',
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'rename', call: 'rename(join(audits, name), kept(name))',
