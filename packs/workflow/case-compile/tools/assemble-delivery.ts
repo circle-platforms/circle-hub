@@ -131,7 +131,11 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
   const noVerdict = (row: Record<string, unknown>): boolean => !concludes(row.verdict);
   // Runs under an earlier version of the pack, of a case that has not run since: they are not this delivery's, and they are how the case ended.
   const whole_compile = roundDirectories(state).reverse(), before = whole_compile.filter((round) => !rounds.includes(round)), ranBefore: Record<string, number> = {};
-  const ranIn = async (among: string[], autoid: string): Promise<number> => { let n = 0; for (const round of among) if ((await rowsInRound(round).catch(() => new Map<string, unknown>())).has(autoid)) n++; return n; };
+  const ranIn = async (among: string[], autoid: string): Promise<number> => {
+    let n = 0;
+    for (const round of among) { const row = await rowsInRound(round).then((rows) => rows.get(autoid)?.row, () => undefined); if (row !== undefined && row.not_executed === undefined) n++; }
+    return n;
+  };
   const candidates: Array<{ autoid: string; source: string; note: CaseNote }> = [];
   for (const autoid of wanted) {
     const c = state.cases.find((row) => row.autoid === autoid);
@@ -142,7 +146,7 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     if (earlierRuns) ranBefore[autoid] = earlierRuns;
     if (c) for (const round of own) {
       const note = await noteOf(round, c), row = (await rowsInRound(round)).get(autoid)?.row;
-      if (row !== undefined && noVerdict(row)) { open = true; latest ??= note; continue; }
+      if (row !== undefined && noVerdict(row)) { if (row.not_executed === undefined) open = true; latest ??= note; continue; }
       if (note) { if (open) earlier = note; else latest = note; }
       if (note || row) break;
     }

@@ -2120,7 +2120,7 @@ test('finalNotes tells of the runs before a renewal for a case that has not run 
   process.chdir(await mkdtemp(join(tmpdir(), 'cc-final-notes-before-renewal-')));
   try {
     const c = (n: number, extra: Record<string, unknown> = {}) => ({ k: '0' + n, autoid: CASES[n]!, title: `合成用例 0${n}`, recompose: { index: '0' + n, item: 'n/r0' + n }, plan: { index: '0' + n, item: 'doc:0' + n }, stage: 'ready', attempts: { recompose: 1, write: 1 }, ...extra });
-    const back = async (dir: string, rows: Array<{ item: string; verdict: string }>) => { await mkdir(dir, { recursive: true }); await writeFile(join(dir, 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'effective', rows }] })); };
+    const back = async (dir: string, rows: Array<{ item: string; verdict: string; not_executed?: object }>) => { await mkdir(dir, { recursive: true }); await writeFile(join(dir, 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'effective', rows }] })); };
     const analysed = async (dir: string, n: number, note: Record<string, unknown>) => { await mkdir(dir, { recursive: true }); await writeFile(join(dir, `0${n}.json`), JSON.stringify({ round: note.round, cases: { [CASES[n]!]: note } })); };
     await writeFile('open-compile.json', JSON.stringify({}));
     await writeFile('pipeline.json', JSON.stringify({
@@ -2128,7 +2128,8 @@ test('finalNotes tells of the runs before a renewal for a case that has not run 
       cases: [c(0), c(1, { stage: 'excluded', excluded: CLOSING.author_conflict }), c(2, { stage: 'excluded', excluded: '合成：不放进编译' })],
     }));
     await back('returns-1', CASES.slice(0, 3).map((item) => ({ item: item!, verdict: 'fail' })));
-    await back(join('rework-2', 'returns-1'), [{ item: CASES[0]!, verdict: 'pass' }, { item: CASES[1]!, verdict: 'fail' }]);
+    // The third was in this workbook too, and an earlier case ended it: the device was sent nothing of it, which is no run.
+    await back(join('rework-2', 'returns-1'), [{ item: CASES[0]!, verdict: 'pass' }, { item: CASES[1]!, verdict: 'fail' }, { item: CASES[2]!, verdict: 'none', not_executed: { reason: '合成' } }]);
     await back(join('renew-1', 'returns-1'), [{ item: CASES[0]!, verdict: 'pass' }]);
     await analysed('notes', 0, { round: 1, judged: '设备没有按手册回答', remedy: '换一种查询', attribution: 'target_side' });
     await analysed('notes', 2, { round: 1, judged: '命令写错', remedy: '改写', evidence: 'OLD' });

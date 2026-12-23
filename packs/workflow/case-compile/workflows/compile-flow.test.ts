@@ -1049,6 +1049,18 @@ test('meta declares exactly the commands and tools the flow and its subagents ru
 });
 
 // Matrix row 162: a compile that is renewed while the failures of its last round wait for their analysis would send its writers off without it, although their task names one.
+test('a pack published anew while a round is half back: what failed in the batch that is back is analysed before the compile goes on', async () => {
+  let refusing = true;
+  const w = await makeWorld({ cases: 2, batchSize: 1, verdict: (run) => (run === 1 ? 'fail' : 'pass'), inputs: () => (refusing ? undefined : { changed: ['pack'] }),
+    intercept: (tool, argv) => (refusing && tool === 'open-merge.ts' && argv[argv.indexOf('--batch') + 1] === '2' ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成' } : undefined) });
+  assert.equal((await w.run(startArgs())).status, 'stopped');
+  assert.ok(existsSync('returns-1') && !existsSync('returns-1-b2'));
+  refusing = false;
+  const begun = w.started.length, renewed = await w.run(startArgs());
+  assert.equal(renewed.status, 'done', String(renewed.reason ?? ''));
+  assert.match(w.started.slice(begun)[0]!, /^失败分析/, JSON.stringify(w.started.slice(begun)));
+});
+
 test('a pack published anew before the failures of the round that is back were analysed: they are analysed first, and the writers are given what was said', async () => {
   let silent = true, updated = false;
   const w = await makeWorld({ cases: 2, verdict: (run, autoid) => (run < 2 && autoid === autoidOf(1) ? 'fail' : 'pass'), inputs: () => (updated ? { changed: ['pack'] } : undefined),

@@ -89,7 +89,8 @@ test('a compile of several batches is at the first batch that has not come back 
   // The first batch is back: the round goes on with the second, whose merge and returns are kept under its own number.
   returns('returns-1', [{ item: autoid(0), verdict: 'pass' }, { item: autoid(1), verdict: 'fail', log: 'j/cases/b/log.txt' }]);
   assert.deepEqual(await at(), [{ dir: 'merge-1-b2', run: null, refused: null, batch: 2 }, { dir: 'returns-1-b2', done: null, batches: { all: 2, back: 1 } }, [MERGE]]);
-  assert.deepEqual((await ask()).state!.returns.rows, [], 'no row is read before the round is whole');
+  const half = (await ask()).state!.returns;
+  assert.deepEqual([half.rows, half.so_far?.map((row) => [row.autoid, row.failed, row.returns])], [[], [[autoid(1), true, 'returns-1']]], 'the round has no result before it is whole; what failed so far is told apart');
   merged('merge-1-b2', NEXT);
   // A dispatch of the second batch that the Hub did not send is this batch's: the next wait goes to a new directory of the same batch.
   mkdirSync('returns-1-b2'); writeFileSync(join('returns-1-b2', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'not_dispatched', missing_facts: [{ fact: '合成：环境被占用', next_action: '合成：等它空出来' }], rows: [] }] }));
@@ -97,6 +98,7 @@ test('a compile of several batches is at the first batch that has not come back 
   assert.deepEqual([unsent.merge.run, unsent.returns.dir, unsent.returns.done, unsent.returns.unsent, unsent.returns.unsent_facts], [NEXT, 'returns-2-b2', null, true, [{ fact: '合成：环境被占用', next_action: '合成：等它空出来' }]]);
   returns('returns-2-b2', [{ item: autoid(2), verdict: 'pass' }]);
   const whole = (await ask()).state!;
+  assert.equal(whole.returns.so_far, undefined);
   assert.deepEqual([whole.merge.run, whole.returns.done, whole.returns.batches, whole.returns.passed, whole.returns.all_passed, whole.merge_runs], [NEXT, 'returns-1', { all: 2, back: 2 }, 2, false, [MERGE, NEXT]]);
   // A merge of a batch is under way once the Hub judged its plans correct; a checkpoint from before that (its plan run opened, its plans refused) is not gone on with.
   mkdirSync('merge-2-b2'); writeFileSync(join('merge-2-b2', 'merge-state.json'), JSON.stringify({ schema: 'open-merge-state@1', plan_run: PLAN, batch: 2, batch_plan_run: NEXT, step: 'submit_plan' }));
