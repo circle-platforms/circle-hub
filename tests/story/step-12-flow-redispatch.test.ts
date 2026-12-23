@@ -58,9 +58,9 @@ test('S12 a recomposer the client refuses is asked again and its case goes on; t
   // Three times while the others are at work, and three times more when they have ended.
   assert.deepEqual([calls(first, '编写', ids[3]!).length, calls(first, '审计', ids[3]!).length], [1, 6]);
   excluded(first, waiting);
-  // The second writer of the round is told what the first one left.
+  // The second writer of the round is told what became of what the first one left.
   const rewritten = state(first).cases.find((one: { autoid: string }) => one.autoid === ids[2]);
-  assert.match(readFileSync(join(first.folder, 'tasks', 'write', rewritten.k + '-2.md'), 'utf8'), /The writer before you left no plan that the checks take/);
+  assert.match(readFileSync(join(first.folder, 'tasks', 'write', rewritten.k + '-2.md'), 'utf8'), /The checks sent back the plan that is in the plan file/);
   // Opening the finished compile again asks for the one judgement that is missing, and for nothing else.
   const again = await runCompileFlow(bed, { cases, folder: first.folder, booking: first.booking });
   assert.deepEqual([again.result.status, again.result.totals, again.agents.map(label), again.submissions], ['done', all(6), ['审计 03'], [1]]);

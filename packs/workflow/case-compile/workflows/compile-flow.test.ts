@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { basename, dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { labelOf } from '../functions/generated/vocabulary.ts';
+import { ATTRIBUTION, labelOf } from '../functions/generated/vocabulary.ts';
+import { NOTE_MAX } from '../functions/generated/skills/failure-attribution/attribution/core.ts';
 import { MAX_ROUNDS } from '../functions/delivery.ts';
 import { SYSEXITS } from '../functions/sysexits.ts';
 import { plumbGatePayloadError } from '../functions/plumb-cli.ts';
@@ -520,15 +521,16 @@ test('a writer has a structured hand-back and a normal text ending without a pla
   assert.deepEqual(state.cases.map((one: { stage: string }) => one.stage), ['excluded', 'ready']);
   assert.deepEqual([state.cases[0].stop_kind, state.cases[0].stopped], ['plan_missing', '没有写出 cases/00/plan/00.json']);
   assert.ok(!/cases\//.test(state.cases[0].excluded), 'the report has a sentence for people, not the words of the tool: ' + state.cases[0].excluded);
-  assert.equal(world.started.filter(label => label.startsWith('编写 00')).length, 2);
+  assert.equal(world.started.filter(label => label.startsWith('编写 00')).length, 2 * MAX_ROUNDS);
   const writers = schemas.filter(row => row.label.startsWith('编写 '));
-  assert.equal(writers.length, 3);
+  assert.equal(writers.length, 2 * MAX_ROUNDS + 1);
   for (const { schema, prompt } of writers) {
-    assert.deepEqual(schema, {
-      type: 'object', additionalProperties: false, required: ['outcome', 'reason'],
-      properties: { outcome: { type: 'string', enum: ['written', 'blocked'] }, reason: { type: 'string', description: 'The observed obstacle when blocked; an empty string when written.' } },
-    });
-    assert.match(prompt, /Write the task's plan file and run its offline self-check before calling structured_output/);
+    const { required, additionalProperties, properties } = schema as { required: string[]; additionalProperties: boolean; properties: Record<string, { type: string; enum?: string[]; description: string }> };
+    assert.deepEqual([required, additionalProperties, properties.outcome!.enum], [['outcome', 'reason'], false, ['written', 'blocked']]);
+    // What each outcome says is told once, where the outcome is given.
+    for (const { description } of Object.values(properties)) { assertEnglish(description); assert.ok(!prompt.includes(description)); }
+    for (const outcome of ['written', 'blocked']) assert.ok(properties.outcome!.description.includes(outcome + ': ') && !prompt.includes(outcome), outcome);
+    assert.match(prompt, /structured_output.*ends your work/);
   }
   assert.ok(schemas.filter(row => !row.label.startsWith('编写 ')).every(row => row.schema === undefined));
 });
@@ -543,13 +545,13 @@ test('a writer hand-back is judged against the actual plan, including a blocked 
   assert.equal((await world.run(startArgs())).status, 'done');
   const state = readJson('pipeline.json');
   assert.deepEqual(state.cases.map((one: { stage: string }) => one.stage), ['excluded', 'excluded', 'ready']);
-  for (const n of [0, 1]) assert.equal(state.cases[n].stopped, '没有写出 cases/0' + n + '/plan/0' + n + '.json');
-  assert.deepEqual(world.started.filter(label => label.startsWith('编写 ')).map(label => label.slice(0, 5)).sort(), ['编写 00', '编写 00', '编写 01', '编写 01', '编写 02'], 'a writer that left nothing is followed by one more');
+  assert.deepEqual([0, 1].map((n) => state.cases[n].stopped), ['没有写出 cases/00/plan/00.json', '编写模型交回“没有写成”，没有写出计划文件']);
+  assert.deepEqual([0, 1, 2].map((n) => world.started.filter(label => label.startsWith('编写 0' + n)).length), [2 * MAX_ROUNDS, 2 * MAX_ROUNDS, 1], 'a writer that left nothing is followed by one more, in each round of the case');
   assert.ok(world.commands.every(command => !command.includes(SECRETS[0])));
   assert.ok(world.logs.every(line => !line.includes(SECRETS[0])));
 });
 
-test('a writer whose call has no hand-back: the plan it finished is judged, and a case it wrote nothing for gets one more writer and then stops with the fact', async () => {
+test('a writer whose call has no hand-back: the plan it finished is judged, and a case it wrote nothing for gets one more writer in each of its rounds and then stops with the fact', async () => {
   const world = await makeWorld({ cases: 3,
     writes: (label) => !label.startsWith('编写 01'),
     writerResult: (label) => label.startsWith('编写 02') ? { outcome: 'written', reason: '' } : null,
@@ -559,7 +561,7 @@ test('a writer whose call has no hand-back: the plan it finished is judged, and 
   assert.deepEqual(state.cases.map((one: { stage: string }) => one.stage), ['ready', 'excluded', 'ready']);
   assert.match(state.cases[1].stopped, /子代理没有交回结果/);
   assert.ok(state.cases[0].review.some((line: string) => /没有交回/.test(line)));
-  assert.deepEqual([0, 1].map((n) => world.started.filter(label => label.startsWith(`编写 0${n}`)).length), [1, 2]);
+  assert.deepEqual([0, 1].map((n) => world.started.filter(label => label.startsWith(`编写 0${n}`)).length), [1, 2 * MAX_ROUNDS]);
   assertMatchesWorkflowCommands(world.commands.filter((command) => toolOf(command) === 'pipeline.ts' && command.includes(' next ')));
 });
 
@@ -581,10 +583,29 @@ test('a failed analysis brief is recorded and does not discard independently ava
   assert.deepEqual([named.length, readFileSync(named[0] ?? '', 'utf8').includes(fact), world.logs.some((line) => line.includes(fact))], [1, true, false], 'the log says what did not happen and names the file with the words of the tool');
   // The analyst hands back a code of the cause: which ones there are is a list, and what they are called in Chinese is for the report.
   const { attribution } = (asked[0] as { properties: Record<string, { enum?: string[]; description: string }> }).properties;
-  assert.ok(attribution!.enum!.includes('data_gap')); assertEnglish(attribution!.description);
+  assert.deepEqual(attribution!.enum, ATTRIBUTION); assertEnglish(attribution!.description);
   const state = readJson('pipeline.json');
   assert.equal(state.cases[0].prior[0].notes, undefined);
   assert.ok(state.cases[1].prior[0].notes);
+});
+
+// Matrix rows 156 and 377. A cause that was not found had two forms, the code `unattributed` and no code at all, and a third text asked for an unknown verdict. A defect of the device was to be named
+// "only when the task file allows it", which no task file ever says: 22 to 27 of 41 analysts of one round looked for it, and one left out the defect it suspected.
+test('an analysis is asked for its cause in one way, also where it finds none, and under no condition that it cannot look up', async () => {
+  const asked: Array<{ prompt: string; schema: { required: string[]; properties: Record<string, { description: string }> } }> = [];
+  const w = await makeWorld({ verdict: (run) => (run === 1 ? 'fail' : 'pass'), attributor: ({ prompt, schema }) => { asked.push({ prompt, schema: schema as (typeof asked)[number]['schema'] }); return { judged: '未通过', cause: '合成', remedy: '合成', evidence: LOG_LINE, attribution: 'unattributed' }; } });
+  assert.equal((await w.run(startArgs())).status, 'done');
+  const [{ prompt, schema }] = asked as [(typeof asked)[number]], role = SUBAGENT_ROLES.find((one) => one.key === 'attribute')!.body, told = [prompt, JSON.stringify(schema), role].join('\n');
+  assert.ok(schema.required.includes('attribution'));
+  // Each place that speaks of a cause that is not found names the code, and none another way.
+  assert.doesNotMatch(told, /out when unsure|(?:cause|verdict) unknown|task file allows/i);
+  for (const [open] of role.matchAll(/If (?:unsure|evidence can't distinguish causes)[^.]*\./g)) assert.match(open, /the cause is `unattributed`/);
+  // The condition of a defect candidate stands in the same answer. The delivery closes a case with one as a defect of the device: no analysis but one that puts the cause there may have it.
+  const { attribution, defect_candidate: defect } = schema.properties as unknown as Record<string, { enum: string[]; description: string }>;
+  assert.deepEqual(attribution!.enum.filter((code) => defect!.description.includes('attribution ' + code)), ['target_side']);
+  // The one number the program holds the passage to.
+  assert.ok(schema.properties.evidence!.description.includes(NOTE_MAX.toLocaleString('en-US') + ' characters'));
+  assert.deepEqual((readJson(join('notes', '00.json')).cases[autoidOf(0)] as { attribution: string }).attribution, 'unattributed');
 });
 
 test('an analysis that got no answer is not recorded as made: a round in which none was answered stops the launch once, and the next launch asks again', async () => {
@@ -1236,7 +1257,7 @@ const workbooks = (w: World): string[] => [...w.merges.values()].map((merge) => 
 /** What each plan run that was opened after the first leaves out. */
 const leftOutOf = (w: World): string[] => w.pipelineCalls.filter((call) => call.includes('/open-compile.ts ')).map((call) => numbersOf((/--exclude (\S+)/.exec(call)?.[1] ?? '').split(',').filter(Boolean)).join(''));
 const writersOf = (w: World, n: number): string[] => writersBriefs(w.pipelineCalls).filter((call) => call.includes(' ' + autoidOf(n) + ' '));
-const caseOf = (n: number) => readJson('pipeline.json').cases[n] as { stage: string; excluded?: string; stopped?: string; stop_kind?: string; next_round?: true; device_rounds?: number; audit_rounds?: number; review: string[] };
+const caseOf = (n: number) => readJson('pipeline.json').cases[n] as { stage: string; excluded?: string; stopped?: string; stop_kind?: string; next_round?: true; device_rounds?: number; audit_rounds?: number; unwritten_rounds?: number; review: string[] };
 
 test('a case whose plan the audit sends back twice is not in the workbook of the round; the next round has it written again with what the audit said, also where all the others passed', async () => {
   const w = await makeWorld({ cases: 3, gate: auditor((k, n) => k === '01' && n <= 2) }), done = await w.run(startArgs());
@@ -1290,12 +1311,12 @@ test('a round the audit ended counts with the rounds on the device: three in all
 
 test('a writer that changes nothing after an audit ends the round of the case, not the compile for it; the next one is told the same, and so is the second writer of a round whose first was cut off', async () => {
   // The second writer leaves the file as it is and the third writes a plan that holds.
-  const w = await makeWorld({ cases: 2, writes: (label, start) => !(label.startsWith('编写 01') && start === 2), gate: auditor((k, n) => k === '01' && n === 1) });
+  const w = await makeWorld({ cases: 2, writes: (label, start) => !(label.startsWith('编写 01') && start === 2), writerResult: () => ({ outcome: 'written', reason: '' }), gate: auditor((k, n) => k === '01' && n === 1) });
   assert.equal((await w.run(startArgs())).status, 'done');
   assert.deepEqual([workbooks(w), caseOf(1).audit_rounds, writersOf(w, 1).slice(1).map((call) => /synthetic finding \d/.exec(call)?.[0])], [['0', '1', '01'], 1, ['synthetic finding 1', 'synthetic finding 1']]);
   const cut = await makeWorld({ cases: 2, ends: (label, start) => !(label.startsWith('编写 01') && start === 2), gate: auditor((k, n) => k === '01' && n === 1) });
   assert.equal((await cut.run(startArgs())).status, 'done');
-  assert.match(writersOf(cut, 1)[2]!, /Its call ended without a hand-back, and it had written no new plan\. An independent audit compared the plan of this case .* synthetic finding 1 on case 01/);
+  assert.match(writersOf(cut, 1)[2]!, /The call of the writer before you ended without a hand-back, and it left the plan file as it was\. An independent audit compared the plan of this case .* synthetic finding 1 on case 01/);
   assert.deepEqual([workbooks(cut), caseOf(1).audit_rounds], [['01'], undefined], 'the round goes on');
 });
 
@@ -1343,6 +1364,52 @@ test('a launch that ends at any command after the audit sent a plan back twice i
     assert.deepEqual([workbooks(w), w.deviceRuns.n, writersOf(w, 1).length, caseOf(1).audit_rounds], [['0', '1', '01'], 3, 3, 1], said);
   }
   for (const command of ['pipeline.ts reopen', 'pipeline.ts collect', 'open-merge.ts', 'download-returns.ts', 'pipeline.ts rework', 'pipeline.ts resume', 'pipeline.ts next']) assert.ok(ends.includes(command), command + ' is not among ' + ends.join(', '));
+});
+
+// Matrix row 205: in one compile two writers handed in a placeholder, `blocked`, and had changed nothing. The case of the first left the compile with two rounds to spare. The
+// analysis of the other had laid the failure on the device, so its untouched plan was taken for the confirmation of that and went to the device again.
+const AT_DEVICE = { judged: '未通过', cause: '合成', remedy: '合成', evidence: LOG_LINE, attribution: 'target_side' };
+
+test('a writer that says it is blocked and changed nothing has handed in no plan, also where the analysis lays the failure on the device: one more is asked in the round, and what it said itself goes into no command and no log', async () => {
+  const words = '占位，尚未完成 ' + SECRETS[0], second = (label: string, start: number) => label.startsWith('编写 ') && start === 2;
+  const world = (outcome: 'written' | 'blocked') => makeWorld({ verdict: (run) => (run === 1 ? 'fail' : 'pass'), attributor: () => AT_DEVICE, writes: (label, start) => !second(label, start),
+    writerResult: (label, start) => (second(label, start) ? { outcome, reason: outcome === 'blocked' ? words : '' } : { outcome: 'written', reason: '' }) });
+  const w = await world('blocked');
+  assert.equal((await w.run(startArgs())).status, 'done');
+  assert.deepEqual([writersOf(w, 0).length, workbooks(w)], [3, ['0', '0']], 'the plan that failed did not go to the device again');
+  assert.match(writersOf(w, 0)[2]!, /The writer before you handed back that it was blocked, and left the plan file as it was\. .*The failure analysis puts the cause at the device\. The plan may be handed in as it is/);
+  assertMatchesWorkflowCommands(w.commands);
+  assert.deepEqual(w.commands.filter((command) => command.includes(' --blocked ')).map((command) => word(command, '--finished')), ['编写 00']);
+  for (const line of [...w.commands, ...w.logs, ...w.pipelineCalls, JSON.stringify(readJson('pipeline.json'))]) for (const said of [words.slice(0, 2), SECRETS[0]!]) assert.ok(!line.includes(said), line);
+  assert.ok(w.logs.some((line) => line.startsWith('编写 00 ') && line.includes('没有写成')));
+  // Handed in as it was, the same plan runs once more: it confirms or refutes the analysis.
+  const same = await world('written');
+  assert.equal((await same.run(startArgs())).status, 'done');
+  assert.deepEqual([writersOf(same, 0).length, workbooks(same)], [2, ['0', '0']]);
+});
+
+test('a case for which no writer of a round leaves anything new does not run in it and is written again in the next one, with all its writers were told; when its rounds are used up it is left out with that fact', async () => {
+  const world = (options: Options) => makeWorld({ cases: 3, attributor: () => AT_DEVICE, verdict: (run, autoid) => (run === 1 && autoid !== autoidOf(0) ? 'fail' : 'pass'), ...options });
+  const of1 = (label: string) => label.startsWith('编写 01');
+  for (const way of ['blocked', 'cut off'] as const) {
+    const nothing = (label: string, start: number) => of1(label) && (start === 2 || start === 3);
+    const w = await world(way === 'blocked' ? { writes: (label, start) => !nothing(label, start) } : { ends: (label, start) => !nothing(label, start) });
+    assert.equal((await w.run(startArgs())).status, 'done', way);
+    assert.deepEqual([workbooks(w), [0, 1, 2].map((n) => writersOf(w, n).length)], [['012', '2', '1', '012'], [1, 4, 2]], way);
+    const { stage, stopped, excluded, device_rounds, unwritten_rounds, audit_rounds, review } = caseOf(1);
+    assert.deepEqual([stage, stopped, excluded, device_rounds, unwritten_rounds, audit_rounds, review.at(-1)], ['ready', undefined, undefined, 1, 1, undefined, '编写：上一轮没有写出新的计划，这一轮重新编写'], way);
+    const last = writersOf(w, 1)[3]!;
+    assert.match(last, way === 'blocked' ? /The writer before you handed back that it was blocked/ : /The call of the writer before you ended without a hand-back/);
+    assert.match(last, / --round 2 --round-limit 2 .*Device test execution round 1 did not pass .*may be handed in as it is/);
+    assert.equal(last.split('The writer before you').length + last.split('The call of the writer before you').length, 3, 'it is told how the last one ended, not how each of them did');
+  }
+  const never = await world({ writes: (label, start) => !(of1(label) && start > 1), assemble: () => assembled(3, 2) }), done = await never.run(startArgs());
+  assert.deepEqual([done.status, workbooks(never), writersOf(never, 1).length], ['done', ['012', '2', '02'], 1 + 2 * (MAX_ROUNDS - 1)]);
+  assert.deepEqual(done.excluded, [{ autoid: autoidOf(1), title: '合成用例 01', reason: '编写没有交出新的自动化用例', kind: 'plan_missing', said: '编写模型交回“没有写成”，计划文件没有改动' }]);
+  // Written after all, and failed again: people are told what became of each of its rounds.
+  const failed = await world({ verdict: (run, autoid) => (autoid === autoidOf(1) || run === 1 && autoid === autoidOf(2) ? 'fail' : 'pass'), writes: (label, start) => !(of1(label) && (start === 2 || start === 3)), assemble: () => assembled(3, 2) });
+  assert.equal((await failed.run(startArgs())).status, 'done');
+  assert.equal(caseOf(1).excluded, '测试执行 2 轮仍未通过，另有 1 轮没有写出新的自动化用例，没有测试执行（最后一轮判定：未通过）');
 });
 
 // Matrix row 162: a compile that is renewed while the failures of its last round wait for their analysis would send its writers off without it, although their task names one.

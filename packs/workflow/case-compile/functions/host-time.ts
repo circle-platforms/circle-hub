@@ -424,7 +424,7 @@ function waysToEnd({ process, limit, readers }: Open): string {
   return limit === null ? 'Stop it at the end of the plan with pkill -f <a word of the text behind -c>.' : `Write timeout <seconds> in front of ${limit}, or stop it at the end of the plan with pkill -f <a word of its command line>; a redirection is no part of that line.`;
 }
 /** The command of a step on a test host, and the host it is typed on. isHostShell says what a call is by the profile of the run. */
-function hostLine(step: unknown, isHostShell: (object: string, method: string) => boolean): { host: string; line: string; timeout: unknown } | null {
+export function hostLine(step: unknown, isHostShell: (object: string, method: string) => boolean): { host: string; line: string; timeout: unknown } | null {
   if (!isRecord(step) || typeof step.object !== 'string' || typeof step.method !== 'string' || !Array.isArray(step.args) || typeof step.args[0] !== 'string' || !isHostShell(step.object, step.method)) return null;
   return { host: `${step.object}.${step.method}`, line: step.args[0], timeout: isRecord(step.keywords) ? step.keywords.timeout : undefined };
 }
