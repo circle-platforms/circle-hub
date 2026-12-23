@@ -55,6 +55,11 @@ const AUDIT_QUESTION = [
   'Nothing else sends a plan back: not a step that only reads or waits, an extra setting, a name, an address or a tool of the plan\'s own, nor an assertion that a right device may fail.',
   'Block numbers that are missing are steps of the program and the parts of a file before its last.',
 ] as const;
+/**
+ * Stands behind the question where a plan checks a number by its range. Asked without it, three of eight audits of one right plan wanted the exact age of a connection, which no plan can know
+ * beforehand.
+ */
+const AUDIT_RANGES = 'A number that differs from run to run is checked by a range, min to max, because no plan can name it beforehand. A wrong number inside the range is no counterexample. A range so wide that no plainly wrong number lies outside it settles nothing.';
 /** How it answers. The form is the one a judgment has had since scenario-fidelity-brief@2, so what takes a verdict over reads old and new ones alike. */
 const AUDIT_ANSWER = [
   'Write one JSON object with the keys steps and disclosure, and no other key.',
@@ -185,7 +190,7 @@ export interface BriefAssertion { op: string; [field: string]: unknown }
 /** A block or a step of a plan as the auditor reads it, the same for both: what runs where, and what of its output decides. */
 export interface BriefBlock { index: number; id?: string; host: string; method: string; asserts?: BriefAssertion[]; [field: string]: unknown }
 export interface FidelityBrief {
-  schema: typeof BRIEF_SCHEMA; item: string; question: typeof AUDIT_QUESTION;
+  schema: typeof BRIEF_SCHEMA; item: string; question: readonly string[];
   path?: readonly string[]; intent?: string; runs_in?: ExecutionScope | null;
   /** In the author's own words. What the recomposition made of them for this build is left out: auditors who saw it took its additions for facts that the author wants checked. */
   author_steps: Array<{ n: string; text: string }>; expectations: Array<{ expectation_id: string; text: string }>;
@@ -544,7 +549,7 @@ export function fidelityBrief(item: string, original: unknown, plan: unknown, sc
   const names = literalLengths(blocks.flatMap((block) => [...strings(block.commands), ...(block.asserts ?? []).map((one) => text(one.text))]).flatMap((line) => line.match(NAME_RUN) ?? []));
   const addresses = addressLines(state, JSON.stringify([scope.path ?? [], title, author_steps, state.expectations]));
   const body = {
-    schema: BRIEF_SCHEMA, item, question: AUDIT_QUESTION,
+    schema: BRIEF_SCHEMA, item, question: read.checks.some((check) => check.min !== undefined) ? [...AUDIT_QUESTION, AUDIT_RANGES] : AUDIT_QUESTION,
     ...(scope.path?.length ? { path: scope.path } : {}), ...(title && !scope.path?.includes(title) && !author_steps.some((step) => step.text === title) ? { intent: title } : {}),
     ...(scope.declared !== undefined ? { runs_in: scope.declared } : {}),
     author_steps, expectations: state.expectations, ...(addresses.length ? { addresses } : {}), blocks, ...(names.length ? { lengths_counted_by_program: names } : {}), answer: AUDIT_ANSWER,
