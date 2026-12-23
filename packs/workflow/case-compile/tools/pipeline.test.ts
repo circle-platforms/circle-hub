@@ -552,6 +552,17 @@ test('a record the Hub accepted is submitted from then on as the bytes the Hub j
   assert.deepEqual(sent[1], { '00.json': '{"v":"judged"}', '01.json': '{"v":"one"}' });
 });
 
+test('a free place goes to a due audit before a case that waits for its writer: what is sent back is written again while the others are still written', async () => {
+  await world(2);
+  const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model'), [waits, due] = state.cases as [CaseState, CaseState];
+  state.width = 1;
+  Object.assign(waits, { stage: 'accepted', record_accepted: true, attempts: { recompose: 1, write: 0 } });
+  Object.assign(due, { stage: 'auditing', audit_waits: true, record_accepted: true, attempts: { recompose: 1, write: 1 } });
+  await mkdir(join('cases', '01', 'audit'), { recursive: true }); await writeFile(join('cases', '01', 'audit', '01.aaaa1111.brief.json'), '{}');
+  const step = await resume(state, gates(tools(() => undefined).run));
+  assert.deepEqual([step.actions.map((a) => a.label), waits.stage, due.stage], [['审计 01'], 'accepted', 'auditing']);
+});
+
 test('a plan whose audit holds a step changed is rewritten once with the reason and stops at the second refusal, and a ready plan is delivered as it was when it became ready', async () => {
   await world(1);
   // An auditor says first what holds and names what does not at the end: the note of a real one was cut there on 2026-12-23.
@@ -2794,6 +2805,28 @@ test('a carried plan a newer check sends back goes to its writer with the reason
   const notes = t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write')).map((call) => call.args[call.args.indexOf('--note') + 1]!);
   assert.equal(notes.length, 2);
   for (const note of notes) assert.match(note, /Your plan was ready, and the checks as they are now send it back: .* The checks: .*synthetic/);
+});
+
+test('a plan that passed is not sent back for what its run has shown: that an output it only checks for an absent text was there, and that a lookup was answered', async () => {
+  const { state, t } = await afterDevice((ids) => ids.map((item, n) => ({ item, verdict: 'pass', log: `${n}.txt`, sessions: {} })), { count: 4 });
+  const log = (sent: string, answer: string): string => ['#######   step2: read', sent, '#### Success Num 1: successed to find text in : ', answer, 'DEMO#'].join('\n'), read = '192.0.2.10 - sends command in enable: show widget log', lookup = 'client1 executes command: dig @192.0.2.10 www.example.com';
+  const ran = [log(read, 'start of buffer'), log(read, ''), log(lookup, ';; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 1'), log(lookup, ';; ->>HEADER<<- opcode: QUERY, status: SERVFAIL, id: 1')];
+  for (const [n, c] of state.cases.entries()) { c.device_passed = true; await writeFile(join('returns-1', `${n}.txt`), ran[n]!); }
+  const run: RunTool = async (skill, tool, args, stdin) => {
+    if (tool === 'check-plan.ts') {
+      const file = args[args.indexOf('--file') + 1]!, code = /cases[\\/]0[01]/.test(file) ? 'absence_alone' : 'failed_lookup_passes';
+      await writeFile(file, JSON.stringify({ slots: { plan: [{ data: { blocks: [{ call: { args: ['show widget log'] } }] } }] } }));
+      return { code: 65, stdout: JSON.stringify({ mode: 'plan', ok: false, problems: [{ code, pointer: '/slots/plan/0/data/blocks/0/assertions/0', message: `synthetic ${code}` }] }), stderr: '' };
+    }
+    const out = await t.run(skill, tool, args, stdin);
+    if (tool !== 'carry-plans.ts' || out.code !== 0) return out;
+    const parsed = JSON.parse(out.stdout) as { carried: Array<{ fidelity?: string }> };
+    for (const row of parsed.carried) row.fidelity = 'stripped';
+    return { ...out, stdout: JSON.stringify(parsed) };
+  };
+  await writeFile('pipeline.json', JSON.stringify(state)); await writeFile('open-compile.json', JSON.stringify(OPENED));
+  await renew(state, OPENED, {}, gates(run));
+  assert.deepEqual(state.cases.map((c) => c.stage === 'writing'), [false, true, false, true]);
 });
 
 test('a carried plan that is checked again and is too long for Plumb goes to a blind audit, not back to its writer, though its audit of the run before was used', async () => {

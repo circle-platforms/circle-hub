@@ -10,10 +10,10 @@ import { deviceSaid, passedRuns, repliesToReads } from './device-said.ts';
 const at = (time: string, ...lines: string[]): string => lines.map((line) => `2026-12-19 ${time} ${line}`).join('\n');
 /** A runner log in the shape recorded on 2026-12-19: the answer stands under each check that searched it, once for every check. */
 const logOf = (time: string, setup: string, request: string, hits: number): string => [
-  at(time, '172.16.0.70 - sends command in config: system time 7 49 7', '***********************    case discription    ***********************', 'Author         : case-compile@3.30.33', '#######   step2: set up', `172.16.0.70 - sends command in config: ${setup}`),
+  at(time, '192.0.2.70 - sends command in config: system time 7 49 7', '***********************    case discription    ***********************', 'Author         : case-compile@3.30.33', '#######   step2: set up', `192.0.2.70 - sends command in config: ${setup}`),
   at(time, '#######   step3: ask', 'success to login client1', `client1 executes command: ${request}`, '#### Success Num 1: successed to find 200 in : ', request, 'HTTP 200', 'client1# '),
-  at(time, '#######   step4: read', '172.16.0.70 - sends command in enable: show widget stats "w1"', ...['hits', 'pool'].flatMap((text, n) => [`#### Success Num ${n + 2}: successed to find ${text} in : `, 'show widget stats "w1"', 'hits of w1: ' + hits, `INFO 2026 Dec 19 ${time} pool of w1 is up, port ${10_000 + hits}`, 'DEMO#'])),
-  at(time, '#######   step5: undo', '172.16.0.70 - sends command in config: no widget', '################# The failed check point num:   0   ####', '#### Success Num 1: successed to find: 200', '#######   end case: c1'),
+  at(time, '#######   step4: read', '192.0.2.70 - sends command in enable: show widget stats "w1"', ...['hits', 'pool'].flatMap((text, n) => [`#### Success Num ${n + 2}: successed to find ${text} in : `, 'show widget stats "w1"', 'hits of w1: ' + hits, `INFO 2026 Dec 19 ${time} pool of w1 is up, port ${10_000 + hits}`, 'DEMO#'])),
+  at(time, '#######   step5: undo', '192.0.2.70 - sends command in config: no widget', '################# The failed check point num:   0   ####', '#### Success Num 1: successed to find: 200', '#######   end case: c1'),
 ].join('\n');
 const place = (command: string): string | null => (command.startsWith('show widget') ? '/commands/show/widget/stats' : null);
 const run = (id: string, returns: string, verdict: string, log: string): CaseRun => ({ case: id, round: 1, returns, plan: 'plans-1/00.json', log: `${returns}/${id}.txt`, verdict, steps: stepsOfLog(log)!.map((step) => { const reads = place(step.command); return reads === null ? step : { ...step, reads }; }) });
@@ -21,17 +21,20 @@ const run = (id: string, returns: string, verdict: string, log: string): CaseRun
 test('a runner log gives the steps in their order with what each answered, and one that names no command gives none', () => {
   const steps = stepsOfLog(logOf('07:49:14', 'widget pool w1', 'fetch /a', 3))!;
   assert.deepEqual(steps.map((step) => [step.call, step.command, step.reply]), [
-    ['172.16.0.70 in config', 'system time 7 49 7', ''], ['172.16.0.70 in config', 'widget pool w1', ''], ['host client1', 'fetch /a', 'HTTP 200'],
-    ['172.16.0.70 in enable', 'show widget stats "w1"', 'hits of w1: 3\nINFO 2026 Dec 19 07:49:14 pool of w1 is up, port 10003'], ['172.16.0.70 in config', 'no widget', '']]);
+    ['192.0.2.70 in config', 'system time 7 49 7', ''], ['192.0.2.70 in config', 'widget pool w1', ''], ['host client1', 'fetch /a', 'HTTP 200'],
+    ['192.0.2.70 in enable', 'show widget stats "w1"', 'hits of w1: 3\nINFO 2026 Dec 19 07:49:14 pool of w1 is up, port 10003'], ['192.0.2.70 in config', 'no widget', '']]);
   assert.equal(stepsOfLog('#######   begin case: c1\nframework bytes=258 sha256=674bdc02\n#######   end case: c1'), null);
 });
 
-test('the lines of a read stand once, under the run that showed them, with the step before that was no read; the newest run of the case is not repeated', () => {
-  const runs = [run('c1', 'rework-2/returns-1', 'fail', logOf('09:00:00', 'widget pool w1', 'fetch /a', 3)), run('c2', 'returns-1', 'pass', logOf('08:00:01', 'widget pool w1', 'fetch /b', 3)), run('c3', 'returns-1', 'fail', logOf('08:00:02', 'widget pool w1', 'fetch /c', 0))];
-  assert.deepEqual(repliesToReads(runs, 'c1').slice(1), ['- show widget stats (read 2 more time(s))', '  · case c3, returns-1, after host client1: fetch /c', '      hits of w1: 0'], 'c2 printed what the newest run of the case had printed, at another time');
-  assert.deepEqual(repliesToReads(runs, 'c4'), [], 'a case without a run has no plan whose reads could be looked for');
-  const many = [runs[0]!, ...Array.from({ length: 9 }, (_, n) => run('d' + n, 'returns-1', 'fail', logOf('08:00:02', 'widget pool w1', 'fetch /c', n + 4)))];
-  assert.equal(repliesToReads(many, 'c1').filter((line) => line.includes('hits of')).length, 2, 'lines that differ in numbers alone stand three times, the one of the case itself included');
+test('the forms of the lines of a read stand with the number of reads that showed them, the most frequent first, and the newest run of the case is not repeated', () => {
+  const log = (time: string, request: string, hits: number, more = ''): string => logOf(time, 'widget pool w1', request, hits).replaceAll('\n2026-12-19 ' + time + ' DEMO#', more ? `\n2026-12-19 ${time} ${more}\n2026-12-19 ${time} DEMO#` : '$&');
+  const runs = [run('c1', 'rework-2/returns-1', 'fail', log('09:00:00', 'fetch /a', 3)), run('c2', 'returns-1', 'pass', log('08:00:01', 'fetch /b', 3, 'rule "r1" was hit')), run('c3', 'returns-1', 'fail', log('08:00:02', 'fetch /c', 0, 'rule "r2" was hit')), run('c4', 'returns-1', 'fail', log('08:00:03', 'fetch /d', 0, 'no rule'))];
+  assert.deepEqual(repliesToReads(runs, 'c1').slice(1), ['- show widget stats (3 more read(s))',
+    '  · rule "r1" was hit (lines of this form: 2 read(s))', '      case c2, returns-1, after host client1: fetch /b', '  · rule "r2" was hit', '      case c3, returns-1, after host client1: fetch /c',
+    '  · no rule (lines of this form: 1 read(s))', '      case c4, returns-1, after host client1: fetch /d', '  · hits of w1: 0 (lines of this form: 3 read(s))', '      case c3, returns-1, after host client1: fetch /c']);
+  assert.deepEqual(repliesToReads(runs, 'c5'), [], 'a case without a run has no plan whose reads could be looked for');
+  const long = [runs[0]!, ...Array.from({ length: 40 }, (_, n) => run('d' + n, 'returns-1', 'fail', log('08:00:02', 'fetch /c', 0, 'x'.repeat(n + 60))))];
+  assert.ok(repliesToReads(long, 'c1').join('\n').length < 2_600 && /more form\(s\) of lines/.test(repliesToReads(long, 'c1').at(-1)!));
 });
 
 test('a run that passed is told with its plan and what was printed, and the older ones with their plan', () => {
@@ -62,7 +65,7 @@ test('the runs are read from the work folder of the compile: every round of the 
     const knowledge = { root: 't', nodes: new Map([node('/commands', ['show']), node('/commands/show', ['widget']), node('/commands/show/widget', ['stats']), node('/commands/show/widget/stats', [])]), lines: new Map() } as unknown as BriefKnowledge;
     const said = (await deviceSaid({ root, run: 'rework-2/plan-run', caseIds: new Set(['c1']), knowledge })).join('\n');
     assert.match(said, /- returns-1, with the plan plans-1\/00\.json\./);
-    assert.match(said, /- show widget stats \(read 2 more time\(s\)\)\n  · case c2, returns-1, after host client1: fetch \/b\n      hits of w1: 5\n/);
+    assert.match(said, /- show widget stats \(2 more read\(s\)\)\n  · hits of w1: 5 \(lines of this form: 2 read\(s\)\)\n      case c2, returns-1, after host client1: fetch \/b/);
     assert.ok(!said.includes('/old'), 'the device had another build in that round');
     const { runs, placeOf } = await compileRuns({ root, run: 'rework-2/plan-run', knowledge });
     assert.deepEqual(pastOutputs(runs, placeOf('show widget stats "w9"')!).map((one) => [one.case, one.round, one.verdict, one.command, one.lines[0], one.log]), [

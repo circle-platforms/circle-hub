@@ -25,6 +25,7 @@ import { openBatchRunsToFile } from '../functions/open-batch.ts';
 import { carryPlansRun } from '../functions/carry-plans.ts';
 import { readTreeTexts, underTree, type TreeTexts } from '../functions/carry-knowledge.ts';
 import { hostShells, withHostWidth, type IsShell } from '../functions/host-width.ts';
+import { compileRuns, lookupsFailed, printedNothing } from '../functions/device-runs.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
 import { gather, isAmong, ownFile, planText, spread, wholeBytes } from '../functions/plan-files.ts';
 import { extractPriorDeviceRejections, rejectedAdaptations, type PriorDeviceRejection } from '../functions/rework-history.ts';
@@ -1125,11 +1126,25 @@ async function toWriter(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'
   return dispatchWrite(state, c, g);
 }
 
-/** What the self-check may say of a plan that has passed on the device as it is: a command without an end of its own has been seen to end. */
-const PROVED_ON_DEVICE: ReadonlySet<string> = new Set(['host_command_open']);
-function onlyProved(run: ToolRun): boolean {
-  try { const said: unknown = JSON.parse(run.stdout.slice(run.stdout.indexOf('{'))), problems = isRecord(said) && Array.isArray(said.problems) ? said.problems.filter(isRecord) : []; return problems.length > 0 && problems.every((row) => PROVED_ON_DEVICE.has(String(row.code))); }
+/**
+ * What the self-check may say of a plan that has passed on the device as it is: a command without an end of its own has been seen to end, an output that is only checked for an absent text
+ * has been seen to be there, and a lookup that is only checked for a text of any answer has been seen to be answered. Where the run printed nothing for that command, or a failure for
+ * every lookup, its pass says nothing, and the plan goes back. Of 36 such plans on 2026-12-23 three had passed on failures alone.
+ */
+const PROVED_ON_DEVICE: ReadonlySet<string> = new Set(['host_command_open', 'absence_alone', 'failed_lookup_passes']);
+async function onlyProved(state: PipelineState, c: CaseState, run: ToolRun): Promise<boolean> {
+  let problems: Record<string, unknown>[];
+  try { const said: unknown = JSON.parse(run.stdout.slice(run.stdout.indexOf('{'))); problems = isRecord(said) && Array.isArray(said.problems) ? said.problems.filter(isRecord) : []; }
   catch { return false; }
+  if (!problems.length || !problems.every((row) => PROVED_ON_DEVICE.has(String(row.code)))) return false;
+  const absent = problems.filter((row) => row.code === 'absence_alone'), lookups = problems.some((row) => row.code === 'failed_lookup_passes');
+  if (!absent.length && !lookups) return true;
+  const own = new Set([c.autoid]), { runs } = await compileRuns({ root: process.cwd(), run: state.plan_dir, knowledge: null, own, others: false }), last = runs.find((one) => one.verdict === 'pass');
+  const plan = await readJson(writerFile(c)).catch(() => null), data = isRecord(plan) && isRecord(plan.slots) && Array.isArray(plan.slots.plan) && isRecord(plan.slots.plan[0]) ? plan.slots.plan[0].data : plan, blocks = isRecord(data) && Array.isArray(data.blocks) ? data.blocks : [];
+  return !(lookups && lookupsFailed(last?.steps)) && absent.every(({ pointer }) => {
+    const block: unknown = blocks[Number(/\/blocks\/(\d+)\//.exec(String(pointer))?.[1])], call = isRecord(block) && isRecord(block.call) && Array.isArray(block.call.args) ? String(block.call.args[0]) : null;
+    return call === null || !printedNothing(last?.steps, call);
+  });
 }
 
 /**
@@ -1172,7 +1187,7 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
     stop(c, words(checked), 'no_session');
     return null;
   }
-  if (checked.code !== 0 && !(passed && onlyProved(checked))) return rejected(words(checked), `Local plan check failed: ${toldModel(checked)}`);
+  if (checked.code !== 0 && !(passed && await onlyProved(state, c, checked))) return rejected(words(checked), `Local plan check failed: ${toldModel(checked)}`);
   // Decision 227: a plan its writer declared skipped is not handed to the merge, where it refused the merge of every case. The case stops with
   // the writer's reason and is left out of the next plan run; the other cases go on.
   const declared = await readJson(plan).catch(() => null);
@@ -1267,7 +1282,7 @@ async function pendingBriefs(audits: string): Promise<string[]> {
   return names.filter((n) => n.endsWith('.brief.json') && !names.includes(n.replace(/\.brief\.json$/, '.verdict.json'))).sort();
 }
 
-/** The case is due a blind audit. It waits for a place (decision 264): fill hands the audit out when no case waits for a recomposition or for a writer. */
+/** The case is due a blind audit. It waits for a place, and fill gives it the first one. */
 function auditDue(c: CaseState): null { c.stage = 'auditing'; c.audit_waits = true; delete c.pending; return null; }
 const auditWaits = (c: CaseState) => c.stage === 'auditing' && c.audit_waits === true;
 
@@ -1383,12 +1398,18 @@ async function finishWaiting(state: PipelineState, g: Gates, actions: Action[]):
   }
 }
 
-// The places are given stage by stage (decision 264): while a case waits for its recomposition a free place goes to it, then to a case that waits for a
-// writer, then to one whose blind audit is due. Until then a place a recomposition left went to that case's own writer, so the cases went through in groups of the width.
+// The places are given stage by stage (decisions 264 and 396): a free place goes to a due blind audit, then to a case that waits for its recomposition, then to one that waits for a writer.
 async function fill(state: PipelineState, g: Pick<Gates, 'run'> & Partial<Gates>, actions: Action[], failed?: (c: CaseState, error: unknown) => void): Promise<void> {
   if (state.host_reads && g.start && g.hub && g.token) await hostReadReference(state, g).catch(() => undefined);
   await goOnFromRecord(state, g, actions);
   const running = () => state.cases.filter(atWork).length;
+  // An audit takes about a minute and a writer about twenty. As the last in the queue a finished plan waited 74 minutes on average in a real compile, and one that was sent back was written again that much later.
+  for (const c of state.cases) {
+    if (running() >= state.width) break;
+    if (!auditWaits(c)) continue;
+    try { actions.push(await dispatchAudit(c, g)); }
+    catch (error) { stop(c, `场景保真审计没有做完：${error instanceof Error ? error.message : String(error)}`, 'audit_unfinished'); }
+  }
   for (const c of state.cases) {
     if (running() >= state.width) break;
     if (c.stage !== 'queued') continue;
@@ -1403,12 +1424,6 @@ async function fill(state: PipelineState, g: Pick<Gates, 'run'> & Partial<Gates>
     // and without saving the state, so every launch after it stopped at the same place (a real compile, 2026-12-14).
     try { action = await toWriter(state, c, g); } catch (error) { (failed ?? taskNotMade)(c, error); }
     if (action) actions.push(action);
-  }
-  for (const c of state.cases) {
-    if (running() >= state.width) break;
-    if (!auditWaits(c)) continue;
-    try { actions.push(await dispatchAudit(c, g)); }
-    catch (error) { stop(c, `场景保真审计没有做完：${error instanceof Error ? error.message : String(error)}`, 'audit_unfinished'); }
   }
 }
 

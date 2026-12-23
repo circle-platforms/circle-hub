@@ -47,7 +47,7 @@ export function checkBlockExpected(slots:PlanSlots,nodes:unknown,evidence:unknow
  const bad=(message:string,english:string,pointer:string):Outcome=>({verdict:'fail',code:'case-compile.expect_not_in_quote',statement:message,grounds:[],tier:'blocking',item,pointer,data:{english}});
  if(!Array.isArray(nodes)||!nodes.length||nodes.some(node=>!isRecord(node)||typeof node.reference!=='string'||typeof node.text!=='string'))return [unknown('缺作者预期结果全集及稳定节点引用；下一步：按完整脑图原件重新投影，不用模型选中的子集替代','the full set of the expected results of the author with their references is missing. Next: project the whole original mind map again. A subset that a model picked does not stand for it')];
  if(!Array.isArray(slots.obligations))return [unknown('缺逐预期结果履约账；下一步：模型为全部预期结果逐条绑定断言，未实现写 unmet、缺事实和下一步','the plan has no obligations, one for each expected result. Next: bind every expected result to its assertions, and write unmet with `missing` and next_action for one that is not realized')];
- const out:Outcome[]=[],reviews:Record<string,unknown>[]=[],judged:Record<string,unknown>[]=[],ids=new Set(slots.expects.map(expect=>expect.id));
+ const alone:string[]=[],out:Outcome[]=[],reviews:Record<string,unknown>[]=[],judged:Record<string,unknown>[]=[],ids=new Set(slots.expects.map(expect=>expect.id));
  for(const node of nodes){
   const obligations=slots.obligations.filter(row=>row.expectation===node.reference);
   if(obligations.length!==1){out.push(bad('作者预期结果没有唯一履约条目，不能遗漏或重复记账','an expected result of the author does not have exactly one entry in obligations: none may be left out, and none may stand twice','/data/obligations'));continue;}
@@ -81,10 +81,10 @@ export function checkBlockExpected(slots:PlanSlots,nodes:unknown,evidence:unknow
    if(removal)continue;
   }
 
-  // A text that is absent proves nothing by itself: a log that was off, or the reply of another command, passes too. Beside an assertion of the same output that finds something it takes no
-  // criterion of its own. On 2026-12-23 that was asked for: 33 of 115 plans that had passed on the device would have been written again, first for the criterion and then for the evidence.
+  // An absent text takes no criterion of its own. Alone it proves nothing: a log that was off, or the reply of another command, passes too. That is said here and asked for where a plan is
+  // written (check-plan.ts). Of 115 plans that had passed on the device 32 have such an observation, and what their runs printed shows that the output was there.
   const beside=slots.expects.some(other=>other.expectation===expect.expectation&&other.after===expect.after&&other.operator!=='not_found');
-  if(negative&&!beside){out.push(unknown('本次观察只有未找到指定文字的检查，缺少原始期望成立的证据；下一步：同一次输出再加一条断言，找出期望成立时设备会打印的一行','this observation is only checked for a text that is not found, which holds for an empty output too. Next: add an assertion of the same output that finds a line the device prints when the expectation holds, with its criterion',at));continue;}
+  if(negative&&!beside)alone.push(at);
   if(negative&&!expect.criterion)continue;
   const declared=slots.criteria?.filter(value=>value.id===expect.criterion)??[];
   if(declared.length!==1){out.push(unknown('预期结果未声明原文字面算子，缺唯一的类型化判据；下一步：模型在 criteria 里按 literal / count / capture_relation 写出检查点（设备输出里可逐字找到的单行原文）和理由，断言的 criterion 指向它；这是模型判断，状态未确认，执行器只在输出里找 literal，写在 rationale 或 description 里的值没有人检查；不能把描述文字直接复制成断言',
@@ -95,8 +95,8 @@ export function checkBlockExpected(slots:PlanSlots,nodes:unknown,evidence:unknow
   const reviewed=criterionReviewed(criterion,evidence);if(!reviewed.ok)out.push(unknown(reviewed.missing,reviewed.english,at+'/criterion'));else reviews.push(reviewed.data);
  }
  if(!slots.expects.length)out.push(unknown('缺可执行断言；下一步：模型为作者预期结果写明确观察和断言，只有观察或捕获不构成通过','the plan has no assertion that can be executed. Next: write an observation and an assertion for the expected result of the author. An observation or a capture alone is no pass'));
- if(out.length)return out;
+ if(out.length)return alone.length?[{...out[0]!,data:{...(isRecord(out[0]!.data)?out[0]!.data:{}),absent_only:alone}},...out.slice(1)]:out;
  const held=labelOf('qualifier_mark','conditional_on_judgment')+'，不证明设备结果';
- const statement=judged.length?`作者预期结果全集已逐条履约；字面声明与显式输出关系已检查；其中 ${judged.length} 条类型化判据是模型自写的检查点（${labelOf('expectation_basis',MODEL_BASIS)}），未显式绑定 criteria_review、未启动独立复核，状态未确认，由测试执行的设备输出裁定；${held}`:reviews.length?`作者预期结果全集已逐条履约；字面声明、已绑定类型化判据复核与显式输出关系已检查；${held}`:`作者预期结果全集已逐条履约；字面声明与显式输出关系已检查；${held}`;
- return [{verdict:'pass',statement,grounds:nodes.map(node=>node.reference),tier:'blocking',item,data:{typed_criteria:reviews,...(judged.length?{model_criteria:judged}:{}),obligations:slots.obligations},judgment_sources:['/plan/0']}];
+ const statement=judged.length?`作者预期结果全集已逐条履约；字面声明与显式输出关系已检查；其中 ${judged.length} 条类型化判据是模型自写的检查点（${labelOf('expectation_basis',MODEL_BASIS)}），未显式绑定 criteria_review、未启动独立复核，状态未确认，由测试执行的设备输出裁定；${held}`:reviews.length?`作者预期结果全集已逐条履约；字面声明、已绑定类型化判据复核与显式输出关系已检查；${held}`:`作者预期结果全集已逐条履约；字面声明与显式输出关系已检查；${held}`,only=alone.length?`；有 ${alone.length} 处观察只检查了输出里没有某段文字，输出为空也算通过`:'';
+ return [{verdict:'pass',statement:statement+only,grounds:nodes.map(node=>node.reference),tier:'blocking',item,data:{typed_criteria:reviews,...(judged.length?{model_criteria:judged}:{}),obligations:slots.obligations,...(alone.length?{absent_only:alone}:{})},judgment_sources:['/plan/0']}];
 }

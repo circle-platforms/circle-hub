@@ -169,6 +169,13 @@ test('a count of plan-ir@1 passes, is told what the echo of its command adds, an
   assert.deepEqual(passed.advice, ['The output of list begins with the echo of its command, and the command holds "demo" 1 time(s): with count 3 the check passes when the rest of the output holds it 2 time(s).']);
   assert.deepEqual(check(ir(1), run, f.catalog, cg.objects).problems.map((row) => [row.code, row.pointer]), [['case-compile.assertion_in_command', '/blocks/0/assertions/0/count']]);
 
+  // An output that is checked for nothing but an absent text: its writer is asked for the evidence, and an assertion beside it is that.
+  const absent = (more: unknown[] = []) => { const plan = ir(3), [block] = plan.blocks; block!.assertions = [...more as typeof block.assertions, { id: 'none', output: 'list', op: 'not_found', literal: 'refused', expectation: reference, locator: { reference } } as never]; plan.obligations[0]!.assertions = block!.assertions.map((row) => row.id); if (!more.length) plan.criteria = []; return plan; };
+  const alone = check(absent(), run, f.catalog, cg.objects);
+  assert.deepEqual(alone.problems.map((row) => [row.code, row.pointer]), [['absence_alone', '/blocks/0/assertions/0']]);
+  assert.match(alone.problems[0]!.message, /holds for an empty output too\. Next: add an assertion of the same output/);
+  assert.equal(check(absent(ir(3).blocks[0]!.assertions), run, f.catalog, cg.objects).ok, true);
+
   const lowered = lowerPlanIrRecord(ir(3), { run, item, catalog: lockedTreeOf(f.catalog), objects: cg.objects }); assert.ok(lowered.ok);
   const read = readSlots(lowered.value.slots!.plan[0].data); assert.ok(read.ok);
   const recipe = { slots: read.slots, fields: { ...item.fields, steps: f.fields.steps }, contract: f.contract, profile: f.profile, plan_run: 'run_00000000000000000000000000', build: 'SYN_ORBIT_10_8_1' };
