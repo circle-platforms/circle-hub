@@ -12,7 +12,7 @@ const row = (n: number, streams = n % 3): string => `192.0.2.9 ${40_000 + n * 7}
 const ran = (n: number, lines: string[] = [...HEAD, row(n)], given: PastRun['given'] = [], more: Partial<PastRun['answers'][number]> = {}): PastRun => ({ case: `c${n}`, round: 1 + (n % 2),
   given: [[DOOR, [`door${n}`, '192.0.2.70', '80']], [SHELF, [`shelf${n}`, '192.0.2.80', String(8100 + n)]], ...given], answers: [{ place: LINKS, command: 'show widget links', lines, ...more }] });
 const TWELVE = Array.from({ length: 12 }, (_, n) => ran(n));
-const GIVEN: Asked['given'] = [[DOOR, ['doorX', '192.0.2.71', '80']], [SHELF, ['shelfX', '192.0.2.81', '8123']], [WINDOW, ['32768']]];
+const NAMES: Asked['given'] = [[DOOR, ['doorX', '192.0.2.71', '80']], [SHELF, ['shelfX', '192.0.2.81', '8123']]], GIVEN: Asked['given'] = [...NAMES, [WINDOW, ['32768']]];
 const POLICY = { characters: 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._+:-', minimum: 1, maximum: 255 };
 const asks = (texts: string[], given = GIVEN, hosts = ''): Asked => ({ given, hosts, texts: texts.map((text, i) => ({ place: LINKS, text, escaped: true, at: [`/expects/${i}`] })), cells: [] });
 const trial = (asked: Asked, runs: readonly PastRun[] = TWELVE, own?: string): string[] => outputTrial(asked, runs, own, (pointer) => pointer);
@@ -23,7 +23,7 @@ test('a text in the form the command prints is told nothing of, with the names, 
 });
 
 test('a value that never stands in its place is told with those that do, how often, and one line word for word with its case and round', () => {
-  const [fact, ...others] = trial(asks(['8123(shelfX) 0 9 32768']), [ran(20, [...HEAD, row(20)]), ...TWELVE], 'c4');
+  const [fact, ...others] = trial(asks(['8123(shelfX) 0 9 32768'], NAMES), [ran(20, [...HEAD, row(20)]), ...TWELVE], 'c4');
   assert.deepEqual(others, []);
   assert.ok(fact!.startsWith('/expects/0 ') && fact!.includes('13 outputs of "show widget links"') && fact!.includes('13 cases, 2 rounds'), fact);
   assert.ok(fact!.includes('"0" (13) in the place of "9"') && fact!.includes('"65535" (13) in the place of "32768"'), fact);
@@ -44,26 +44,53 @@ test('a number the plan gives a device is told of where the runs that gave one d
 
 test('numbers alone stand at no place that could be named: they are told of only where the runs that gave one do not show theirs', () => {
   assert.deepEqual(trial(asks(['7 65535', '0 9 65535'])), []);
-  const [fact, ...others] = trial(asks(['1 32768']), [1, 2, 3].map((n) => ran(n, [...HEAD, row(n)], [[WINDOW, ['16384']]])));
+  const gave = (shows: string, ...more: PastRun[]): PastRun[] => [...[1, 2, 3].map((n) => ran(n, [...HEAD, row(n).replaceAll('65535', shows)], [[WINDOW, ['16384']]])), ...more];
+  const [fact, ...others] = trial(asks(['1 32768']), gave('65535', ran(4, HEAD, [[WINDOW, ['16384']]])));
   assert.deepEqual(others, []);
-  assert.ok(fact!.includes('"widget window" with 16384') && !fact!.includes('in the place of'), fact);
+  assert.ok(fact!.includes('4 are from runs that sent "widget window" with 16384; 3 of them print numbers, and none of these shows') && !fact!.includes('in the place of'), fact);
+  assert.deepEqual(trial(asks(['1 32768', '0 32768 192.0.2.9']), gave('16384')), [], 'their numbers stand behind others in the same line');
+});
+
+test('what the plan sets by a command that no earlier run sent is not known from the earlier outputs, and what stands beside it is told of all the same', () => {
+  const SETTINGS = '/commands/show/widget/settings', set = (name: string, value: string): Asked['given'][number] => [`/commands/widget/settings/${name}`, [value]];
+  const runs = Array.from({ length: 12 }, (_, n): PastRun => ({ case: `c${n}`, round: 1, given: [set('table', String(1000 + n))], answers: [{ place: SETTINGS, command: 'show widget settings', lines: [`widget settings table ${1000 + n}`, 'widget settings limit 1000 of 2'] }] }));
+  const said = (text: string, ...given: Asked['given']): string[] => trial({ given, hosts: '', texts: [{ place: SETTINGS, text, escaped: true, at: ['/expects/0'] }], cells: [] }, runs);
+  assert.deepEqual([said('widget settings limit 500', set('limit', '500')), said('settings frame 16384', set('frame', '16384')), said('"frame" 16384', ['/commands/widget/special', ['frame', '16384']])], [[], [], []]);
+  assert.match(said('widget settings limit 500').join(), /"1000" \(12\) in the place of "500"/, 'a plan that does not set it');
+  assert.match(said('limit 500 of 3', set('limit', '500')).join(), /and "2" \(12\) in the place of "3"\./);
+});
+
+test('a number given at two places of the commands is compared at each by itself, and the runs are told with what they gave at that place', () => {
+  const SIZE = '/commands/widget/size', gave = (n: number, ...given: PastRun['given']): PastRun => ran(n, [...HEAD, row(n)], given);
+  const both = [1, 2, 3].map((n) => gave(n, [SIZE, ['4096']], [WINDOW, ['16384']]));
+  assert.match(trial(asks(['32768'], [...GIVEN, [SIZE, ['32768']]]), both).join(), /sent "widget window" with 16384; none/);
+  assert.match(trial(asks(['32768'], [[SIZE, ['32768']], ...GIVEN]), [gave(1, [SIZE, ['4096']], [WINDOW, ['16384']]), gave(2, [SIZE, ['8192']]), gave(3, [SIZE, ['512']])]).join(), /sent "widget size" with 512, 4096 or 8192; none/);
+  // The port of a door is shown, and so is that of a shelf: this plan has one number for both.
+  assert.deepEqual(trial(asks(['192.0.2.71 8123(doorX)'], [[DOOR, ['doorX', '192.0.2.71', '8123']], [SHELF, ['shelfX', '192.0.2.81', '8123']]])), []);
+  assert.match(trial(asks(['32768']), Array.from({ length: 12 }, (_, n) => gave(n, [WINDOW, [String(1000 * (n + 1))]]))).join(), /with 1000, 2000, 3000, 4000 or 8 other values; none/);
 });
 
 test('a count is told of where the outputs of the case itself had the text another number of times, and else where all cases have it alike', () => {
-  const counts = (text: string, count: number, runs: readonly PastRun[] = TWELVE, own?: string, hosts = ''): string[] => trial({ ...asks([]), hosts, texts: [{ place: LINKS, text, escaped: true, count, at: ['/expects/0'] }] }, runs, own);
-  assert.match(counts('(shelfX)', 2).join(), /2 times.* 12 have it .* 1 time \(12\).* Case c0, round 1: /);
+  const counts = (text: string, count: number, runs: readonly PastRun[] = TWELVE, own?: string, hosts = ''): string[] => trial({ ...asks([]), hosts, texts: [{ place: LINKS, line: 'show widget links', text, escaped: true, count, at: ['/expects/0'] }] }, runs, own);
+  assert.match(counts('(shelfX)', 2).join(), /2 times.* 12 outputs of "show widget links" had it .* 1 time \(12\).* Case c0, round 1: /);
   assert.deepEqual([counts('(shelfX)', 1), counts('(shelfX)', 500, TWELVE, undefined, 'fetch --connections 500')], [[], []], 'how many the plan opens is its own matter');
   const many = TWELVE.map((run, n) => ({ ...run, answers: run.answers.map((answer) => ({ ...answer, lines: Array.from({ length: n + 1 }, () => row(n)) })) }));
   assert.deepEqual(counts('(shelfX)', 40, many), [], 'every case has another number of them');
   assert.match(counts('(shelfX)', 40, many, 'c4').join(), /this case 1 output .* 5 times \(1\)/);
   assert.deepEqual(counts('192.0.2.9', 2), [], 'which client another run had is not known');
-  assert.match(counts('(shelfX) 0 7', 2).join(), /None of the 12 outputs/);
+  assert.match(counts('(shelfX) 0 7', 2, TWELVE, undefined).join(), /None of the 12 outputs/);
+  // A run with two shelves has the text once for each of them, and with another number of links to show a command prints other rows.
+  const two = (n: number): PastRun => ({ ...ran(n, [...HEAD, row(n), row(n).replaceAll('shelf', 'shelfb')]), given: [...TWELVE[n]!.given, [SHELF, [`shelfb${n}`, '192.0.2.80', String(8100 + n)]]] });
+  const both: Asked = { ...asks([], [[SHELF, ['shelf4', '192.0.2.80', '8104']], [SHELF, ['shelfb4', '192.0.2.80', '8104']]]), texts: [{ place: LINKS, line: 'show widget links', text: '(shelf4)', escaped: true, count: 1, at: ['/expects/0'] }] };
+  assert.deepEqual([trial(both, [two(4)], 'c4'), counts('(shelfX)', 1, TWELVE.map((_, n) => two(n)))], [[], []]);
+  assert.deepEqual(counts('(shelfX)', 2, TWELVE.map((run) => ({ ...run, answers: run.answers.map((answer) => ({ ...answer, command: 'show widget links 1' })) }))), []);
 });
 
 test('a text in a form the command never prints is told with the nearest lines, no two of one form and three at most', () => {
   const [near, far, ...others] = trial(asks(['80(doorX): up', 'STREAMS=2']));
   assert.deepEqual(others, []);
-  assert.ok(near!.includes('"80(doorX)"') && near!.includes(row(0)) && !near!.includes(HEAD[0]!), near);
+  assert.ok(near!.includes('as far as "80(door0)"') && near!.includes(row(0)) && !near!.includes(HEAD[0]!), near);
+  assert.ok(trial(asks(['(doorX) 5 9 1234 :'], NAMES))[0]!.includes(JSON.stringify('(door0)  0   0   65535')), 'what the line has, and not the numbers of this plan');
   assert.deepEqual([far!.includes(HEAD[0]!), far!.includes(HEAD[1]!), far!.match(/case c\d+, round \d: /gi)?.length], [true, false, 2], far);
   // The lines of a log depend on what happened: one more case brings a line no other had.
   const log = Array.from({ length: 12 }, (_, n) => ran(n, [`INFO 2026 Dec 19 07:49:${10 + n} ${['door', 'shelf', 'lamp', 'desk', 'wall', 'roof', 'gate', 'bell', 'hall', 'yard', 'path', 'well'][n]} was opened by 192.0.2.9`]));
@@ -84,7 +111,7 @@ test('an output of which a part was not kept says nothing of what is not in it',
 });
 
 test('a cell is taken from the newest output the way the executor takes it, with the names of that run, and told with whether the executor takes such a value', () => {
-  const cell = (selection: Partial<CellSelection>, at = '/blocks/3'): Asked['cells'][number] => ({ place: LINKS, policy: POLICY, at, selection: { table: { format: 'delimited', separator: '(shelfX)', columns: 2, header: false }, column: 1, select: { row: 1 }, ...selection } });
+  const cell = (selection: Partial<CellSelection>, at = '/blocks/3'): Asked['cells'][number] => ({ place: LINKS, line: 'show widget links', policy: POLICY, at, selection: { table: { format: 'delimited', separator: '(shelfX)', columns: 2, header: false }, column: 1, select: { row: 1 }, ...selection } });
   const cells = (...list: Array<Asked['cells'][number]>): string[] => trial({ ...asks([]), cells: list });
   const [refused, ...others] = cells(cell({ select: { row: 100 } }), cell({ select: { row: 101 } }, '/blocks/5'));
   assert.deepEqual(others, [], 'two rows of one table are one fact');
@@ -97,6 +124,18 @@ test('a cell is taken from the newest output the way the executor takes it, with
   const answers = [1, 2, 3].map((n) => ran(n, [`Kshelf${n}.+008+4711${n}+ksk`, `Kshelf${n}.+008+5822${n}+zsk`]));
   const [key] = outputTrial({ ...asks([]), cells: [cell({ table: { format: 'delimited', separator: '+', columns: 4, header: false }, column: 3, select: { where: [{ column: 1, value: 'KshelfX.' }, { column: 4, value: 'zsk' }] } })] }, answers, undefined, (pointer) => pointer);
   assert.ok(key!.includes('In case c1, round 2') && key!.includes('"58221"') && !key!.includes('fails'), key);
+  // An output with no more than the head of the table does not show what a row has, whichever is the newest.
+  const whole = cell({ table: { format: 'delimited', separator: '|', columns: 1, header: true }, select: { row: 100 } }), rowsOf = (...runs: PastRun[]): string => outputTrial({ ...asks([]), cells: [whole] }, runs, undefined, (pointer) => pointer).join();
+  assert.deepEqual([rowsOf(ran(1, HEAD.slice(1)), ran(2)).includes(`has ${JSON.stringify(row(2))} in column 1. The executor takes a cell of`), rowsOf(ran(1, HEAD.slice(1)))], [true, '']);
+  // One row for each of two shelves.
+  const table = { format: 'delimited', separator: '|', columns: 3, header: true }, state = ran(4, ['name|state|links', 'shelf4|UP|11', 'shelfb4|UP|22']), given: Asked['given'] = [[SHELF, ['shelf4']], [SHELF, ['shelfb4']]];
+  const of = (where: string, more: Partial<PastRun['answers'][number]> = {}, select: CellSelection['select'] = { where: [{ column: 1, value: where }] }): string => outputTrial({ ...asks([], given), cells: [cell({ table, column: 3, select })] }, [{ ...state, given, answers: state.answers.map((answer) => ({ ...answer, ...more })) }], 'c4', (pointer) => pointer).join();
+  assert.match(of('shelf4'), /that cell is "11"/);
+  assert.match(of('shelf9'), /No earlier output kept here in full has exactly one such row\. In case c4, round 1, a row of the table has "22" in column 3/);
+  // Which row is the second is not known of an output without its middle, nor does the length of the answer to another command say how many rows this one prints.
+  assert.match(of('', { cut: true }, { row: 2 }), /split at "\|"\. In case c4, round 1, a row of the table has/);
+  assert.match(of('', {}, { row: 9 }), /No earlier output kept here in full of "show widget links" has more than 2 such rows/);
+  assert.ok(!of('', { command: 'show widget links 2' }, { row: 9 }).includes('No earlier output'));
 });
 
 test('the facts take 1,500 characters at the most, and what there is no room for is named', () => {
@@ -112,7 +151,7 @@ test('what is tried is what an assertion or a cell reads from a device command t
     { kind: 'OBSERVE_ASSERT', id: 'host', call: { object: 'client', method: 'shell', args: ['echo SYNTHETIC_READY'], keywords: {} }, assertions: [looks('ready', 'host', 'found', 'READY 1')] }]));
   assert.ok(read.ok, JSON.stringify(read));
   const asked = askedOf(read.slots, f.contract, f.profile, places);
-  assert.deepEqual(asked.texts, [{ place: '/commands/demo/show', text: 'state 5', escaped: true, at: ['/blocks/1/assertions/0', '/blocks/1/assertions/1'] }, { place: '/commands/demo/show', text: 'state 5', escaped: true, count: 2, at: ['/blocks/1/assertions/4'] }]);
+  assert.deepEqual(asked.texts, [{ place: '/commands/demo/show', text: 'state 5', escaped: true, at: ['/blocks/1/assertions/0', '/blocks/1/assertions/1'] }, { place: '/commands/demo/show', text: 'state 5', escaped: true, count: 2, line: 'demo show', at: ['/blocks/1/assertions/4'] }]);
   assert.deepEqual([asked.given, asked.cells], [[['/commands/demo/set', ['5']], ['/commands/demo/show', []]], []]);
   const g = cellFixture(), cells = readSlots(cellPlan()); assert.ok(cells.ok, JSON.stringify(cells));
   assert.deepEqual(askedOf(cells.slots, g.contract, g.profile, places).cells, [], 'an executor that does not say which values it takes is not spoken for');
@@ -127,4 +166,20 @@ test('of a run of the compile are kept what its device commands were given and w
     answers: [{ place: LINKS, command: 'show widget links 5', lines: [HEAD[0], row(1)] }, { place: LINKS, command: 'show widget links', lines: [row(2)], cut: true }] }]);
   const [{ answers: [long] }] = pastRunsOf([{ ...run, steps: [step('show widget links 20000', Array.from({ length: 1_200 }, (_, n) => row(n)).join('\n'))] }], places) as [PastRun];
   assert.deepEqual([long!.lines.length, long!.cut], [1_000, true], 'a table of thousands of lines is kept in part');
+  const [{ answers: [wide] }] = pastRunsOf([{ ...run, steps: [step('show widget links', `key ${'a/b'.repeat(2_000)}`)] }], places) as [PastRun];
+  assert.deepEqual([wide!.lines[0]!.length, wide!.cut], [1_000, true], 'and so is a very long line');
+});
+
+test('a name of the plan is known in any script and with any sign in it', () => {
+  const runs = Array.from({ length: 12 }, (_, n): PastRun => ({ ...ran(n, [`开门 门${n}号 /page/${n}.html 3 (正常)`]), given: [[DOOR, [`门${n}号`, `/page/${n}.html`]]] })), said = (text: string): string => trial({ ...asks([text]), given: [[DOOR, ['东门', '/index']]] }, runs).join();
+  assert.equal(said('开门 东门 /index 3 (正常)'), '');
+  assert.match(said('东门 /index 3 (异常)'), /as far as "门0号 \/page\/0\.html 3 \("/);
+});
+
+test('neither a long path in one line nor very many lines hold the check up', () => {
+  const paths = Array.from({ length: 12 }, (_, n) => ran(n, [`path ${'a1b2c3/'.repeat(120)}`, row(n)]));
+  assert.ok(trial(asks(['5/6/7/8 9']), paths).join('').length < 700, 'one line does not fill the answer');
+  const many = Array.from({ length: 30 }, (_, n) => ran(n, [...HEAD, ...Array.from({ length: 990 }, () => row(n))]));
+  assert.match(trial(asks(['8123(shelfX) 0 9 65535']), many).join(), /None of the 30 outputs .* At least 20 have its form/);
+  assert.deepEqual(trial(asks(['8123(shelfX) 0 9 65535']), [...many, ran(31, ['8123(shelfX) 0 9 65535'])]), [], 'one that is not compared by its lines has the text');
 });
