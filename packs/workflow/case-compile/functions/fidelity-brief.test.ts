@@ -103,6 +103,16 @@ test('one brief directory lasts across repairs and nothing in it is overwritten:
   assert.equal(JSON.parse((await w.runApply()).stdout).attention[0].state, '未知', 'and is not merged into the changed plan');
 });
 
+test('half a brief that a stopped call left is written whole by the next call', async () => {
+  const w = await workspace();
+  const { brief } = JSON.parse((await w.runBrief()).stdout).briefs[0];
+  const whole = await readFile(brief, 'utf8');
+  await writeFile(brief, whole.slice(0, whole.length / 2));
+  assert.equal((await w.runBrief()).code, 0);
+  assert.equal(await readFile(brief, 'utf8'), whole);
+  assert.deepEqual((await readdir(w.briefs)).length, 1, 'nothing else is left there');
+});
+
 test('a verdict is merged only for the plan it answered, with the digest the tool writes; what the Hub would return is said before submitting', async () => {
   const w = await workspace();
   // Each reason has two readers: message is for people, english for the writer of the plan.

@@ -404,8 +404,8 @@
     },
     {
       "path": "functions/fidelity-brief.ts",
-      "sha256": "6b27fe1b8ee9044c2993f4f1da8c0a17988c80edc36e518cd7896c867f948328",
-      "size": 6243
+      "sha256": "ef6e495d5c4c593c53fb66c1b162e827d7f7283742e05dd1203645c80a15b1d2",
+      "size": 6352
     },
     {
       "path": "functions/fidelity-plumb.ts",
