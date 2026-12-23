@@ -10,6 +10,7 @@ import { hostShellOf } from './profile.ts';
 import { extractCaseDeviceEvidence, parsePriorPlanSnapshot } from './rework-history.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { PLANS_PREFIX, RETURNS_PREFIX, roundDirectories, roundReturns } from './round-position.ts';
+import { readOwnedRegularFile, writeOwnedRegularFile } from './source-cache.ts';
 import { promptAlone } from './terminal-line.ts';
 import { isRecord } from './text.ts';
 
@@ -136,7 +137,7 @@ export async function returnsDigest(root: string): Promise<string | null> {
  * Every run of every case of the compile in the work folder `root` that reached a device with the build of the plan run `run`, newest first. `plan` is empty for the cases that are not in
  * `own` where it was not needed. `others: false` reads the runs of those alone.
  */
-export async function compileRuns(params: { root: string; run: string; knowledge: BriefKnowledge | null; own?: ReadonlySet<string>; others?: false }): Promise<{ runs: CaseRun[]; placeOf: (command: string) => string | null }> {
+export async function compileRuns(params: { root: string; run: string; knowledge: BriefKnowledge | null; own?: Pick<ReadonlySet<string>, 'has'>; others?: false }): Promise<{ runs: CaseRun[]; placeOf: (command: string) => string | null }> {
   const { root, knowledge } = params, run = resolve(root, params.run), build = await buildOf(dirname(run)), frozen = await json(join(run, 'run.json')), policy = policyOf(isRecord(frozen) ? frozen.command_policy : undefined);
   const profile = await json(join(run, 'sources', 'profile.json')), onHost = isRecord(profile) && Array.isArray(profile.allowed) ? hostShellOf({ allowed: profile.allowed.filter(isRecord) as never }) : () => false;
   const places = new Map<string, string | null>(), under = (path: string, prefix: string): boolean => path === prefix || path.startsWith(prefix + '/');
@@ -169,6 +170,22 @@ export async function compileRuns(params: { root: string; run: string; knowledge
     }
   }
   return { runs: runs.reverse(), placeOf };
+}
+
+const KEPT = { file: 'device-runs.json', schema: 'device-runs@1', bytes: 256 * 1024 * 1024 };
+/**
+ * Every run compileRuns finds, each with its plan, kept beside the plan run `run` under a key that names the returns and, in `code`, the code they were read with. The tasks of a round are
+ * made one after the other, each in a process of its own: reading 775 runs for each of 41 took five minutes. Where `code` is null nothing is kept.
+ */
+export async function keptRuns(params: { root: string; run: string; knowledge: BriefKnowledge | null; code: string | null }): Promise<CaseRun[]> {
+  const { root, run, knowledge, code } = params, file = join(resolve(root, run), KEPT.file), returns = code === null ? null : await returnsDigest(root), key = returns === null ? null : sha256(JSON.stringify([code, returns]));
+  if (key !== null) try {
+    const kept: unknown = JSON.parse((await readOwnedRegularFile(file, KEPT.bytes))?.toString('utf8') ?? 'null');
+    if (isRecord(kept) && kept.schema === KEPT.schema && kept.key === key && Array.isArray(kept.runs)) return kept.runs as CaseRun[];
+  } catch { /* Written at this moment for another task. */ }
+  const { runs } = await compileRuns({ root, run, knowledge, own: { has: () => true } });
+  if (key !== null) await writeOwnedRegularFile(file, JSON.stringify({ schema: KEPT.schema, key, runs })).catch(() => false);
+  return runs;
 }
 
 async function stepsOfSessions(run: { index: unknown; row: Record<string, unknown>; log: string | null; sessions: ReadonlyArray<[string, unknown]>; dir: string; plan: Record<string, unknown>; planRun: string; read(name: unknown): Promise<string | null>; onHost(object: string, method: string): boolean }): Promise<RunStep[] | null> {

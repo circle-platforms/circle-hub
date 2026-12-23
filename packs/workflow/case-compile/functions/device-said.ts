@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BriefKnowledge } from './authoring-brief.ts';
 import { HISTORY_DIRECTORY, HISTORY_FILE, parseDeviceHistory, type DeviceHistoryFile } from './device-history.ts';
-import { compileRuns, type CaseRun, type RunStep } from './device-runs.ts';
+import { keptRuns, type CaseRun, type RunStep } from './device-runs.ts';
 
 const LINE_CHARS = 200, SENT_CHARS = 140, REPLY_CHARS = 600, COMMAND_CHARS = 1_800, READS_CHARS = 5_000, PASS_CHARS = 2_500, ALIKE = 2;
 const clip = (text: string, chars: number): string => { const line = text.split('\n', 1)[0]!.trim(); return line.length > chars ? `${line.slice(0, chars)}...` : line.length < text.trim().length ? `${line} ...` : line; };
@@ -95,9 +95,9 @@ export function repliesToReads(runs: readonly CaseRun[], own: string): string[] 
   return out.length ? ['## What the devices printed for the read-only commands of the last plan in the other runs of this compile', ...out] : [];
 }
 
-/** Both parts for one case, for the task of its next writer and of the analysis of its failure. `run` is the directory of the plan run that task is of. */
-export async function deviceSaid(params: { root: string; run: string; caseIds: ReadonlySet<string>; knowledge: BriefKnowledge | null }): Promise<string[]> {
-  const { runs } = await compileRuns({ ...params, own: params.caseIds }), own = runs.find((run) => params.caseIds.has(run.case))?.case;
+/** Both parts for one case, for the task of its next writer and of the analysis of its failure. `run` is the directory of the plan run that task is of; `code` as keptRuns has it. */
+export async function deviceSaid(params: { root: string; run: string; caseIds: ReadonlySet<string>; knowledge: BriefKnowledge | null; code?: string | null }): Promise<string[]> {
+  const runs = await keptRuns({ code: null, ...params }), own = runs.find((run) => params.caseIds.has(run.case))?.case;
   return own === undefined ? [] : [...passedRuns(runs, own), ...repliesToReads(runs, own)];
 }
 
