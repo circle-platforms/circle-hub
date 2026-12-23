@@ -6,7 +6,8 @@ import { isRecord } from './text.ts';
 
 export interface PlanAdviceInput {
   device: readonly string[];
-  other: readonly string[];
+  /** What the host steps say, each with the addresses the host that runs it has itself: binding one of them reaches nothing of the device. */
+  other: ReadonlyArray<string | { text: string; own: readonly string[] }>;
   has: (path: string) => boolean;
   pairs: ReadonlyArray<readonly [string, string]>;
   siblings?: ReadonlyArray<{ path: string; device: readonly string[] }>;
@@ -53,8 +54,8 @@ export function planAdvice(input: PlanAdviceInput): string[] {
   // The switch of everything of a kind, or the one of this object, which names it behind the member: "slb virtual enable vs1".
   const isSet = (prefix: readonly string[], pair: readonly [string, string], configured: readonly string[]) => device.some((row) => row.words.length > prefix.length && prefix.every((word, index) => row.words[index] === word) && pair.includes(row.words[prefix.length]) && row.words.slice(prefix.length + 1).every((word) => configured.includes(word)));
   const say = (key: string, text: string) => { if (!said.has(key)) { said.add(key); advice.push(text); } };
-  for (const text of input.other) for (const address of addressesOf(text)) {
-    if (OWN_HOST.test(address)) continue;
+  for (const entry of input.other) for (const address of addressesOf(typeof entry === 'string' ? entry : entry.text)) {
+    if (OWN_HOST.test(address) || typeof entry !== 'string' && entry.own.includes(address)) continue;
     const configured = device.filter((row) => row.addresses.has(address));
     if (configured.length === 0) {
       const elsewhere = (input.siblings ?? []).filter((sibling) => sibling.device.some((line) => addressesOf(line).includes(address))).slice(0, 2);

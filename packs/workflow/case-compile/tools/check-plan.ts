@@ -7,7 +7,7 @@ import { readCommandPolicy } from '../functions/generated/skills/command-tools/c
 import {lockedTree,type LockedTree} from '../functions/generated/skills/command-tools/command-check/catalog-selection.ts';
 import {parseRuntimeContract} from '../functions/runtime-contract.ts';
 import {parseProfile} from '../functions/profile.ts';
-import {parseManifest} from '../functions/manifest.ts';
+import {parseManifest,type ManifestBed} from '../functions/manifest.ts';
 import { formatClientCallError } from '../functions/client-cli.ts';
 import { CallFailure } from '../functions/text.ts';
 import { planStateOf } from '../functions/plan-state.ts';
@@ -439,7 +439,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     structureOk = checked.ok && boundary.structure_ok;
     authorityChecked = cfg.valid && coverage.some(row => row.check === 'contract_shape' && row.ran);
     cleanupChecked = cfg.valid && cfg.contract!.cleanup !== undefined && catalog !== undefined && catalog.root === run.root && run.command_policy !== undefined && structureOk && authorityChecked;
-    if (cfg.valid && checked.ok && catalog !== undefined) advice = [...adviceForRun(checked.slots, cfg.contract!, cfg.profile!, catalog, run, ready), ...advice];
+    if (cfg.valid && checked.ok && catalog !== undefined) advice = [...adviceForRun(checked.slots, cfg.contract!, cfg.profile!, cfg.beds!, catalog, run, ready), ...advice];
   }
   return result(checked.ok ? checked.slots : null, { structureOk, authorityChecked, cleanupChecked, coverage });
 
@@ -550,12 +550,12 @@ export function frozenConfig(run: unknown, objects?: Readonly<Record<string, unk
   if (!isRecord(run)) return null;
   const groups = (Array.isArray(run.groups) ? run.groups : []).filter((g) => isRecord(g) && g.kind === 'case-compile');
   const group = groups.length === 1 ? groups[0] : null;
-  if (!isRecord(group)) return { hasGroup: false, valid: false as const, contract: null, profile: null };
+  if (!isRecord(group)) return { hasGroup: false, valid: false as const, contract: null, profile: null, beds: null };
   const contract = parseRuntimeContract(readObjectByRef(objects, group.contract)), manifest = parseManifest(readObjectByRef(objects, group.manifest));
   const profile = contract.ok && manifest.ok ? parseProfile(readObjectByRef(objects, group.profile), contract.contract, manifest.beds) : null;
   return contract.ok && manifest.ok && profile?.ok === true
-    ? { hasGroup: true, valid: true as const, contract: contract.contract, profile: profile.profile }
-    : { hasGroup: true, valid: false as const, contract: null, profile: null };
+    ? { hasGroup: true, valid: true as const, contract: contract.contract, profile: profile.profile, beds: manifest.beds }
+    : { hasGroup: true, valid: false as const, contract: null, profile: null, beds: null };
 }
 const hostShellOf = (profile: ParsedProfile) => (object: string, method: string): boolean => Object.values(profile.allowed.find((call) => call.object === object && call.method === method)?.parameters ?? {}).includes('host_shell');
 /** What is said of the texts of a plan whatever its run is: names of a fixed length that differ only in it, and checks that find what the plan wrote itself. */
@@ -569,10 +569,12 @@ function stepLists(brief: FidelityBrief, sent: unknown, written: Record<string, 
   const own = { ...brief, blocks: list.map((row, i) => ({ index: i + 1, ...(typeof row.id === 'string' ? { id: row.id } : {}) })) }, coverage = authorStepCoverage(brief, sent), inFile = authorStepCoverage(own, written);
   return coverage.uncovered.map((step) => [uncoveredAuthorStepText(brief, coverage, step), uncoveredAuthorStepText(own, inFile, step).replace(PLAN_DATA, '')] as const);
 }
-function adviceForRun(slots: PlanSlots, contract: ParsedContract, profile: ParsedProfile, catalog: LockedTree, run: Record<string, unknown>, ready: ReadonlyArray<{ path: string; text: string }>): string[] {
+function adviceForRun(slots: PlanSlots, contract: ParsedContract, profile: ParsedProfile, beds: readonly ManifestBed[], catalog: LockedTree, run: Record<string, unknown>, ready: ReadonlyArray<{ path: string; text: string }>): string[] {
   const device = deviceCommandLines(contract, profile, slots), deviceSteps = new Set(device.map((r) => /^\/steps\/(\d+)/.exec(r.pointer)?.[1]));
   const texts = hostFileTexts(slots.steps.map((step) => ({ object: step.object, line: typeof step.args[0] === 'string' ? step.args[0] : '' })));
-  const other = slots.steps.flatMap((step, i) => (deviceSteps.has(String(i)) ? [] : [texts[i]!, ...step.args.slice(1).filter((v): v is string => typeof v === 'string')].filter(Boolean))).concat((slots.scripts ?? []).map((script) => script.program));
+  // The host a step runs on: the one its object stands for, or the one a method that takes the host names first.
+  const ownOf = (step: PlanSlots['steps'][number]): string[] => { const host = profile.hosts.find((row) => row.object === step.object && row.method === step.method)?.device ?? step.args[0], found = beds.find((bed) => bed.name === profile.bed)?.devices.find((row) => row.name === host); return found ? [...found.ipv4, ...found.ipv6].map((iface) => iface.address.toLowerCase()) : []; };
+  const other = [...slots.steps.flatMap((step, i) => (deviceSteps.has(String(i)) ? [] : [texts[i]!, ...step.args.slice(1).filter((v): v is string => typeof v === 'string')].filter(Boolean).map((text) => ({ text, own: ownOf(step) })))), ...(slots.scripts ?? []).map((script) => { const calls = slots.steps.filter((step) => step.args.includes(script.name)); return { text: script.program, own: (calls.length ? calls : slots.steps).flatMap(ownOf) }; })];
   const siblings = ready.flatMap((s) => { try { const p = readSlots(planDataOf(JSON.parse(s.text))); return p.ok ? [{ path: s.path, device: deviceCommandLines(contract, profile, p.slots).map((r) => r.line) }] : []; } catch { return []; } });
   const counted = slots.expects.flatMap(({ after, count, text }) => {
     const step = slots.steps[after - 1], echoed = step && count !== undefined ? timesInCommand(contract, profile, step, text) : 0;
@@ -784,7 +786,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
             const slots = readSlots(planDataOf(rec));
             if (slots.ok) {
               const payload = JSON.parse(cached.stdout) as Record<string, unknown>;
-              const recomputed = [...adviceForRun(slots.slots, cfg.contract!, cfg.profile!, catalog, run, ready), ...adviceOnTexts(slots.slots, rec)];
+              const recomputed = [...adviceForRun(slots.slots, cfg.contract!, cfg.profile!, cfg.beds!, catalog, run, ready), ...adviceOnTexts(slots.slots, rec)];
               if (recomputed.length > 0) payload.advice = recomputed; else delete payload.advice;
               return { code: cached.code, stdout: JSON.stringify(payload) + '\n', stderr: cached.stderr };
             }

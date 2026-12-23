@@ -43,6 +43,13 @@ test('what a host calls itself is no address of the device', () => {
   assert.deepEqual(planAdvice({ ...base, device: ['alpha sub key "k" 1024'], other: [`s.bind(('${[0, 0, 0, 0].join('.')}', 80))`, 'probe 127.0.0.1', 'probe 127.0.1.1:80', 'listen ::1'] }), []);
 });
 
+test('an address the host has itself reaches nothing of the device; from another host it does', () => {
+  const device = ['alpha listen 192.0.2.70'], text = 'serve --bind 192.0.2.70 --also 192.0.2.99';
+  assert.deepEqual(planAdvice({ ...base, device, other: [{ text, own: ['192.0.2.70', '192.0.2.99'] }] }), []);
+  assert.equal(planAdvice({ ...base, device, other: [{ text, own: ['192.0.2.70'] }] }).length, 1);
+  assert.equal(planAdvice({ ...base, device, other: [{ text, own: [] }] }).length, 2);
+});
+
 test('a nested switch is asked for only by a command under it', () => {
   const advice = planAdvice({ ...base, device: ['alpha on', 'alpha sub key 192.0.2.70'], other: ['probe 192.0.2.70'] });
   assert.equal(advice.length, 1);
