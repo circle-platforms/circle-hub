@@ -1284,8 +1284,8 @@
     },
     {
       "path": "tools/authoring-brief.ts",
-      "sha256": "fe598c3f1a05187a7f5b8c2285d3c9cf28dcd957b6072a96d42d718d376cd955",
-      "size": 30998
+      "sha256": "4f089b86f70fa76a102dfdedc760b283ef61c54add4e2ee773041d1dfeeeff4e",
+      "size": 31236
     },
     {
       "path": "tools/case-writers/extension.json",
@@ -1479,8 +1479,8 @@
     },
     {
       "path": "tools/task-brief.ts",
-      "sha256": "68e17b0cf5487aa0c5e35894e55095793dc1eaf52b31b6f884ceed0d346c4c7f",
-      "size": 55579
+      "sha256": "49a898d0b81b91220c2b6ac9a39c3075ba12c37530efeaa90e7f057029f34f20",
+      "size": 55684
     },
     {
       "path": "tools/workspace-path.ts",

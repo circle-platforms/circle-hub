@@ -618,6 +618,12 @@ test('dry-run fixes: D1 multi-line answer, D3 submission rejection, D6 unrecorde
     assert.ok(!r3Unified.includes('run/contract.json'));
     assert.ok(!r3Unified.includes('B_ERR') && !r3Unified.includes('PPPPPP'));
     assert.ok(r3Unified.includes('hit the same error category 2 rounds in a row'), 'D8: contract failure_markers loaded via task-brief.ts drove streak detection');
+    // A compile that goes on under a new pack has rounds of the earlier pack behind it: the brief and the history count the same rounds.
+    const thirdOf = (roundLimit: string) => buildTaskBrief({ role: 'write', caseRef: CASE_A, briefPath: 'run/briefs/00.md', outPath: 'plans-r3/00.json', round: 3, roundLimit, runDir: 'run', itemPath: 'run/items/00.json', priorPlans: 'p1.json,p2.json', priorReturns: 'r1,r2', cwd: workDir, packRoot: packDir });
+    const later = await thirdOf('5');
+    assert.match(later, /\(test-execution round limit 5, remaining rounds 2\)/);
+    assert.doesNotMatch(later, /[Ff]inal test-execution round/);
+    assert.match(r3Unified, /Authoring directive: Final test-execution round \(3\/3\)\./);
 
     const recAll = await buildTaskBrief({
       role: '用例重组',

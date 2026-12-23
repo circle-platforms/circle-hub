@@ -252,7 +252,7 @@ test('writeStructuredBriefs generates compile-brief@1 round-1 & round-2 JSON + M
     const r2Check = await checkBriefTarget({ file: 'run1/briefs', item: 'run1/items/00.json', cwd: workDir });
     assert.equal(r2Check.ok, true, JSON.stringify(r2Check));
     const md2 = await readFile(r2.md_files[0], 'utf8');
-    assert.ok(md2.includes('device output for this step falls outside the retained trailing 12,000 chars'));
+    assert.ok(md2.includes('device output for this step stands before the part of the session that was returned'));
     assert.ok(md2.includes("Don't treat steps without located evidence as passing or irrelevant."));
 
     const r3 = await writeStructuredBriefs({

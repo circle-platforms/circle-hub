@@ -443,6 +443,8 @@ export function buildSingleCaseStructuredBrief(params: {
   item: unknown;
   index: string;
   round: number;
+  /** The last round this case may have, where its compile went on under a new pack: rounds of the earlier pack are behind it. */
+  roundLimit?: number;
   mode?: CompileBriefMode;
   targetPlanPath?: string;
   planExists?: boolean;
@@ -473,6 +475,7 @@ export function buildSingleCaseStructuredBrief(params: {
     sessions: params.ctx.sessions, certification: params.ctx.certification,
     allowedCalls: params.ctx.allowedCalls, responderServices: params.ctx.responderServices, seats: params.ctx.seats,
     round: params.round,
+    ...(params.roundLimit === undefined ? {} : { attemptLimit: params.roundLimit }),
     mode,
     ...(params.targetPlanPath !== undefined ? { targetPlanPath: params.targetPlanPath } : {}),
     ...(params.planExists !== undefined ? { planExists: params.planExists } : {}),

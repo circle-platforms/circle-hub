@@ -640,6 +640,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
       item: siblingItem,
       index: idx,
       round,
+      ...(options.roundLimit === undefined ? {} : { roundLimit: parseRoundNumber(options.roundLimit) }),
       mode: inferredMode,
       targetPlanPath: outPath,
       ...(plumbCandidates ? { plumbCandidates } : {}),
