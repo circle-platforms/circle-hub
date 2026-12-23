@@ -3313,6 +3313,7 @@ test('startup host snapshots probe representative client and servers via host-re
     'the packages of every host a script can run on, the load balancer is none',
   );
   writeFileSync(join('host-reads', 'ports-routerb.txt'), '# 主机 routerb\n# 仅供\nLISTEN 443\n');
+  writeFileSync(join('host-reads', 'python-routerb.txt'), '# Read-only output of host routerb\n1 0 lrwxrwxrwx 1 root root 9 Jan 1 2020 /usr/bin/python3 -> python3.8\n/usr/lib/python3/dist-packages: yaml-5.3\n/usr/local/lib/python3.8/dist-packages: wire-4.1.0 frames-6.0.1\n');
   await writeFile(join('records', '00.json'), '{}');
   await next(state, '重组 00', { ...gates(t.run), start });
   const writerCall = t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts' && c.args.includes('write')).at(-1)!;
@@ -3323,6 +3324,7 @@ test('startup host snapshots probe representative client and servers via host-re
   assert.match(note, /ports-routerb in ports-routerb\.txt \(1 line\)/);
   assert.match(note, /server231 will be in env-server231\.txt/);
   assert.match(note, /python-clientc in python-clientc\.txt \(1 line\)/);
+  assert.match(note, /Python 3\.8 is on routerb, with the packages frames 6\.0\.1 and wire 4\.1\.0\. The packages of the operating system are in host-reads/, 'what was put on a host for its scripts is named, a file nobody opens is not enough');
   assert.match(note, /not read: server999(?![\w ]*\()/);
 
   // A compile that was begun by a pack that did not read the packages reads them when it goes on, and nothing twice.

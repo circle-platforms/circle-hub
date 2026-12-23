@@ -618,6 +618,11 @@
       "size": 6912
     },
     {
+      "path": "functions/host-facts.ts",
+      "sha256": "d443cc86f8b159fcde748b1778f598a2ab1eb397c3ce916c54ed99452cdfb8d3",
+      "size": 4395
+    },
+    {
       "path": "functions/host-reply.ts",
       "sha256": "9190b4d084ce8131c4d7d456cdc61860f110627de07055f1b0cb6069e8c74e03",
       "size": 4797
@@ -1474,8 +1479,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "6973d111e8de8f311a4de0b01dceffeb5fa16d651ee9d5dcad11e31f34197220",
-      "size": 267450
+      "sha256": "dd4ea8c6d8009280944e0c76089f66ba4d310fe0c97909b2f8f9ba9b543305a0",
+      "size": 268012
     },
     {
       "path": "tools/plan-fields.md",
