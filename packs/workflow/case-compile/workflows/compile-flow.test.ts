@@ -598,6 +598,9 @@ test('an analysis is asked for its cause in one way, also where it finds none, a
   assert.ok(schema.required.includes('attribution'));
   assert.equal(told.split('`unattributed`').length, 2, 'what it stands for is said once');
   assert.doesNotMatch(told, /unsure|verdict unknown|task file allows/);
+  // The condition of a defect candidate stands in the same answer. The delivery closes a case with one as a defect of the device: no analysis but one that puts the cause there may have it.
+  const { attribution, defect_candidate: defect } = schema.properties as unknown as Record<string, { enum: string[]; description: string }>;
+  assert.deepEqual(attribution!.enum.filter((code) => defect!.description.includes('attribution ' + code)), ['target_side']);
   // The one number the program holds the passage to.
   assert.ok(schema.properties.evidence!.description.includes(NOTE_MAX.toLocaleString('en-US') + ' characters'));
   assert.deepEqual((readJson(join('notes', '00.json')).cases[autoidOf(0)] as { attribution: string }).attribution, 'unattributed');
