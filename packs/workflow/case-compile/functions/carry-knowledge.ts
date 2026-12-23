@@ -10,7 +10,7 @@ export interface TreeTexts { root: string; texts: ReadonlyMap<string, string>; p
 
 const REFERENCE = /tree:([0-9a-f]{64})\/([^\s"\\]+?@[0-9a-f]{64})/g;
 /** A reference to a whole node: the field holds nothing else, as such a reference has no end of its own in a text. */
-const NODE = /^tree:[0-9a-f]{64}\/([^\s"\\@]+)$/;
+const NODE = /^tree:([0-9a-f]{64})\/([^\s"\\@]+)$/;
 const placeOf = (key: string): string => key.slice(0, key.lastIndexOf('@'));
 /** All that a tree says at one node, or null where it has no such node. */
 const nodeText = (tree: TreeTexts, path: string): string | null => { const found = [...tree.texts].filter(([key]) => placeOf(key) === path).map(([, text]) => text).sort(); return found.length ? found.join('\n') : null; };
@@ -20,15 +20,17 @@ const readable = (path: string): string => { try { return decodeURI(path); } cat
 /**
  * What an entry says without the places it was read at. A command names the file of the command tree, by its digest, and the number of its item there: both
  * change with any other command of that file. On 2026-12-23 that alone made 75 of 75 records and 50 of 75 plans of a compile look changed.
+ * `next_action` is a note of the Hub to whoever maintains the manuals, also inside the data of an entry: one word of it, put another way, was all that differed in 60 of the 62 entries
+ * that two trees did not share.
  */
 const PLACE = /^src:[0-9a-f]{64}(?:\/|$)/;
 const withoutPlaces = (value: unknown): unknown =>
   typeof value === 'string' ? (PLACE.test(value) ? 'src:' : value)
   : Array.isArray(value) ? value.map(withoutPlaces)
-  : isRecord(value) ? Object.fromEntries(Object.entries(value).map(([name, one]) => [name, withoutPlaces(one)]))
+  : isRecord(value) ? Object.fromEntries(Object.entries(value).filter(([name]) => name !== 'next_action').map(([name, one]) => [name, withoutPlaces(one)]))
   : value;
 
-/** The entries of `knowledge/nodes.jsonl` of a downloaded run. Two notes of an entry are the Hub's to whoever maintains the manuals and are no part of its text. */
+/** The entries of `knowledge/nodes.jsonl` of a downloaded run. What an entry is missing, beside its text, is a note to whoever maintains the manuals too. */
 export function treeTexts(nodes: string): TreeTexts | null {
   let root = '';
   const texts = new Map<string, string>(), places = new Map<string, string>();
@@ -39,7 +41,7 @@ export function treeTexts(nodes: string): TreeTexts | null {
     if (typeof node.root === 'string') root = node.root;
     for (const entry of Array.isArray(node.entries) ? node.entries : []) {
       if (!isRecord(entry) || typeof entry.reference !== 'string') continue;
-      const key = entry.reference.replace(/^tree:[0-9a-f]{64}\//, ''), { missing: _missing, next_action: _next, ...data } = isRecord(entry.data) ? entry.data : {};
+      const key = entry.reference.replace(/^tree:[0-9a-f]{64}\//, ''), { missing: _missing, ...data } = isRecord(entry.data) ? entry.data : {};
       const text = canonicalJson({ kind: entry.kind ?? null, statement: entry.statement ?? null, data: withoutPlaces(data) });
       texts.set(key, text);
       const place = `${placeOf(key)}\n${text}`;
@@ -54,28 +56,31 @@ export const readTreeTexts = async (runDirectory: string): Promise<TreeTexts | n
 
 /**
  * A record or a plan with its references written under the tree `now`. `changed` names the references whose text is no longer there as it was, by the path of
- * their node: they stay as they are, and what rests on them has to be looked at again.
+ * their node: they stay as they are, and what rests on them has to be looked at again. A reference to nothing in a tree that was read is one a model copied wrong, which no check of a
+ * record looks for. It quotes no text, so none changed: it goes along, by the name the entry has where its digest is that of one.
  */
 export function underTree(value: unknown, before: readonly TreeTexts[], now: TreeTexts): { value: unknown; changed: string[] } {
-  const changed = new Set<string>();
-  const written = (reference: string, key: string): string => {
+  const changed = new Set<string>(), read = new Set([now.root, ...before.map((tree) => tree.root)]), digestOf = (key: string): string => key.slice(key.lastIndexOf('@') + 1);
+  let byDigest: Map<string, string> | undefined;
+  const written = (reference: string, root: string, key: string): string => {
     if (now.texts.has(key)) return `tree:${now.root}/${key}`;
     const text = before.map((tree) => tree.texts.get(key)).find((one) => one !== undefined);
     const same = text === undefined ? undefined : now.places.get(`${placeOf(key)}\n${text}`);
     if (same !== undefined) return `tree:${now.root}/${same}`;
+    if (text === undefined && read.has(root)) return `tree:${now.root}/${(byDigest ??= new Map([...now.texts.keys()].map((one) => [digestOf(one), one]))).get(digestOf(key)) ?? key}`;
     changed.add(readable(placeOf(key)));
     return reference;
   };
-  const whole = (reference: string, path: string): string => {
+  const whole = (reference: string, root: string, path: string): string => {
     const text = nodeText(now, path), was = before.map((tree) => nodeText(tree, path)).find((one) => one !== null);
-    if (text !== null && text === was) return `tree:${now.root}/${path}`;
+    if (text !== null && text === was || was === undefined && read.has(root)) return `tree:${now.root}/${path}`;
     changed.add(readable(path));
     return reference;
   };
   // A checkpoint of a plan names the tree it holds for by its root alone (criteria, scope_root).
   const roots = new Set(before.map((tree) => tree.root));
   const walk = (part: unknown): unknown =>
-    typeof part === 'string' ? roots.has(part) ? now.root : NODE.test(part) ? whole(part, NODE.exec(part)![1]!) : part.replace(REFERENCE, (reference, _root: string, key: string) => written(reference, key))
+    typeof part === 'string' ? roots.has(part) ? now.root : NODE.test(part) ? whole(part, ...(NODE.exec(part)!.slice(1, 3) as [string, string])) : part.replace(REFERENCE, (reference, root: string, key: string) => written(reference, root, key))
     : Array.isArray(part) ? part.map(walk)
     : isRecord(part) ? Object.fromEntries(Object.entries(part).map(([name, one]) => [name, walk(one)]))
     : part;

@@ -17,14 +17,14 @@ const STEPS = [call('dut0', 'exec', ['widget on "w1"'], {}, '开启'), call('ben
 const EXPECTS = [{ text: 'STATUS 200', after: 2, quote: QUOTE }];
 const LOG = ['####### step2: 开启', '192.0.2.1 - sends command in config: widget on "w1"', '####### step3: 请求一次', `host1 executes command: ${PY} run 1-9c12ab34 20 client.py 192.0.2.1 80`, '#### Fail Num 1: fail to find STATUS 200 in : ', 'STATUS 500'].map((line) => `2026-12-23 12:00:00 ${line}`).join('\n');
 
-/** A work folder with the plan that ran and the returns of its round, and beside it the plans of other cases of the round. */
-async function packetOf(plan: unknown, options: { others?: Record<string, { plan: unknown; log: string }>; priorRounds?: PriorRoundRecord[] } = {}): Promise<{ rendered: string; plan: string; sameCheck: string[] }> {
+/** A work folder with the plan that ran and the returns of its round, and beside it the plans of other cases of the round. `row` is what the returns say of the case besides its log. */
+async function packetOf(plan: unknown, options: { others?: Record<string, { plan: unknown; log: string }>; priorRounds?: PriorRoundRecord[]; log?: string; row?: Record<string, unknown> } = {}): Promise<{ rendered: string; plan: string; sameCheck: string[] }> {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), 'cc-packet-')));
   const put = async (file: string, text: string) => { await mkdir(dirname(join(cwd, file)), { recursive: true }); await writeFile(join(cwd, file), text); };
   try {
-    const cases = [{ item: ITEM, k: '00', plan, log: LOG }, ...Object.entries(options.others ?? {}).map(([item, given], at) => ({ item, k: `0${at + 1}`, ...given }))];
+    const cases = [{ item: ITEM, k: '00', plan, log: options.log ?? LOG }, ...Object.entries(options.others ?? {}).map(([item, given], at) => ({ item, k: `0${at + 1}`, ...given }))];
     for (const one of cases) { await put(`cases/${one.k}/ready/${one.k}.json`, JSON.stringify(one.plan, null, 1)); await put(`round/returns-1/j/${one.k}/log.txt`, one.log); }
-    await put('round/returns-1/index.json', JSON.stringify({ schema: 'device-returns@1', jobs: [{ job: 'j', plan_run: null, rows: cases.map((one) => ({ item: one.item, verdict: 'fail', log: `j/${one.k}/log.txt`, sessions: {}, syntax_rejected: [], execution_refused: [] })) }] }));
+    await put('round/returns-1/index.json', JSON.stringify({ schema: 'device-returns@1', jobs: [{ job: 'j', plan_run: null, rows: cases.map((one) => ({ item: one.item, verdict: 'fail', log: `j/${one.k}/log.txt`, sessions: {}, syntax_rejected: [], execution_refused: [], ...(one.item === ITEM ? options.row : {}) })) }] }));
     const made = await makeFailurePacket({ cwd, returnsHint: 'round/returns-1', outPath: 'round/analysis/00.json', caseIds: new Set([ITEM]), round: 1, pack: 'case-compile@test', knowledge: null, ...(options.priorRounds ? { priorRounds: options.priorRounds } : {}) });
     assert.ok(!('skipped' in made), JSON.stringify(made).slice(0, 400));
     const at = made.rendered.indexOf('### The plan that ran'), end = made.rendered.indexOf('\n### ', at + 1);
@@ -41,6 +41,29 @@ test('the plan that ran is given with its calls, the text of what its scripts do
     assert.deepEqual([times(plan, 'print("client line 7")'), times(plan, 'return "wire line"')], [1, 1]);
     if (!('blocks' in data)) assert.match(rendered, /reads the output of: bench\.launch on host1: client\.py 192\.0\.2\.1 80/);
   }
+});
+
+test('every call of the plan that ran has the second at which it began by the log, in a plan of steps and in one of blocks', async () => {
+  const log = LOG.replace('12:00:00 ####### step3', '12:00:07 ####### step3'), blocks = STEPS.map(({ description, ...rest }, at) => ({ id: `b${at + 1}`, kind: 'STEP', description, call: rest }));
+  for (const data of [{ steps: STEPS, expects: EXPECTS, scripts: SCRIPTS }, { blocks, scripts: SCRIPTS }]) {
+    const { plan } = await packetOf(planOf(data), { log }), calls = plan.split('\n').filter((line) => / at \d+ s /.test(line));
+    assert.equal(calls.length, 2, plan);
+    assert.ok(/ at 0 s .*widget on/.test(calls[0]!) && / at 7 s .*bench\.launch/.test(calls[1]!), plan);
+    assert.match(plan, /"at N s" is when a call began by the log, counted from the first call that is in it/);
+    assert.doesNotMatch((await packetOf(planOf(data))).plan, /at \d+ s |at N s/, 'a log whose steps all have one second gives no time');
+  }
+});
+
+test('a verdict without a failed check says what it rests on, and the commands the device did not take are told with whether anybody looked for them', async () => {
+  const quiet = '2026-12-23 12:00:00 ####### step2: 开启\n2026-12-23 12:00:00 ################# The failed check point num:   0   ####', plan = planOf({ steps: STEPS, scripts: SCRIPTS });
+  const said = async (row: Record<string, unknown>) => { const { rendered } = await packetOf(plan, { log: quiet, row }); return { basis: /What the returns say of this verdict: (.*)\./.exec(rendered)?.[1], taken: /### Commands the device rejected or refused\n([\s\S]*?)\n\n### /.exec(rendered)![1] }; };
+  const refusal = { command: 'widget on "w1"', reply: ['no room'], session: 'dut0.txt', names: [{ chars: 71, in: 'command', head: 'wwww', tail: 'xxxx' }] };
+  assert.deepEqual(await said({}), { basis: undefined, taken: 'None.' });
+  assert.deepEqual(await said({ execution_refused: [refusal] }), { basis: 'the device rejected or refused 1 command(s), listed below', taken: '- execution_refused on dut0.txt: widget on "w1"\n    reply: no room\n    a name of 71 characters in the command: wwww...xxxx' });
+  assert.equal((await said({ execution_contexts: { checked: true, observed: 'fail' } })).basis, 'the criteria the plan binds do not hold as the executor measured them, by its records in the sessions below; the partition and the identity of every managed step were proved');
+  assert.equal((await said({ verdict: 'inconc', pass_review: { where: 'log.txt', line: 'Traceback' }, misread: ['STATUS 200'] })).basis, 'the executor reported pass, and its log has a marker of a failure: Traceback; the executor reported pass, and a check that passed was given the reply to another command: STATUS 200');
+  assert.match((await said({ syntax_rejected: undefined, execution_refused: undefined })).taken!, /^Not known: no device session of this case was returned/);
+  assert.match((await said({ execution_refused: undefined })).taken!, /^No rejected line\. Whether a command was refused is not known/);
 });
 
 test('a plan that is too long for the packet keeps every call and says what of its texts is left out; a file sent in parts is one call', async () => {

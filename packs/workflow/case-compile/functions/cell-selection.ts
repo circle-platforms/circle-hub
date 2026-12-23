@@ -40,6 +40,21 @@ export const CELL_SELECTION_KEYWORDS=['separator','columns','column','format','h
 export type CellSelectionKeyword=typeof CELL_SELECTION_KEYWORDS[number];
 export type CellSelectionPosition={keyword:CellSelectionKeyword}|{where:number};
 
+const unbraced=(text:string):string=>text.replaceAll('{{','{').replaceAll('}}','}');
+/** The lines of an output that have the declared shape, each as its cells, without the header: what the executor counts as rows. */
+export function cellRows(source:string,table:CellSelection['table']):string[][]{
+ const separator=unbraced(table.separator),rows:string[][]=[];
+ for(const line of source.split(/\r\n|[\r\n\v\f\u001c-\u001e\u0085\u2028\u2029]/u)){
+  if(!pythonTrim(line))continue;
+  const split=line.indexOf(separator);
+  const cells=table.format==='key_value'?split<0?[]:[line.slice(0,split),line.slice(split+separator.length)]:separator?line.split(separator):[line];
+  if(cells.length===table.columns)rows.push(cells);
+ }
+ return table.header?rows.slice(1):rows;
+}
+/** The rows a selection picks. The executor takes the cell of exactly one. */
+export const pickedRows=(rows:readonly string[][],select:CellSelection['select']):string[][]=>select.where?rows.filter(cells=>select.where!.every(condition=>cells[condition.column-1]===unbraced(condition.value))):rows.slice(select.row!-1,select.row);
+
 const CELL_TEXT_CONTROL=/[\r\n\v\f\u0085\u2028\u2029\u0000-\u0008\u000e-\u001f\uFFFE\uFFFF]/;
 export const cellSafeText=(value:unknown):value is string=>typeof value==='string'&&value.isWellFormed()&&!CELL_TEXT_CONTROL.test(value)&&!/_x[0-9a-fA-F]{4}_/.test(value);
 const unsafeReason=(value:string):Refusal=>!value.isWellFormed()?{message:'含不成对的代理字符',english:'it holds an unpaired surrogate'}:/[\r\n\v\f\u0085\u2028\u2029]/.test(value)?{message:'含换行',english:'it holds a line break'}:CELL_TEXT_CONTROL.test(value)?{message:'含控制字符',english:'it holds a control character'}:{message:'含 Excel 转义写法 _xHHHH_',english:'it holds the Excel escape _xHHHH_'};

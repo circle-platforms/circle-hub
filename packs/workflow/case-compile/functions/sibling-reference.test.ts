@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chooseSiblings, commandWords, neededShapes, planCommandLines, siblingNote } from './sibling-reference.ts';
+import { chooseSiblings, commandWords, neededShapes, planCommandLines, provedPlan, siblingNote, ownCommands, planCheckedLines } from './sibling-reference.ts';
 
 const cited = ['alpha zone sign', 'show alpha zone'];
 const record = { receipt: 'rec:synthetic', record: { preconditions: [{ atom_id: 'a1', status: 'missing', prerequisites: ['alpha on', 'alpha listen 192.0.2.70', 'alpha pool name "p" 1', '由测试环境提供上级服务'], source_refs: [] }] } };
@@ -45,7 +45,42 @@ test('plans that passed on the device and share at least two command shapes are 
   assert.equal(siblingNote(chooseSiblings(needed, siblings.slice(2, 3))), undefined, 'one shared shape is not enough to name a plan');
 });
 
+test('of a plan that passed on the device its calls, its checks and its scripts are shown, and no sentence of its writer', () => {
+  const said = '合成的一句话', packed = 'QUJD'.repeat(60), call = { object: 'dut0', method: 'cmd_config', args: ['alpha listen 192.0.2.70'], keywords: { timeout: 5 } };
+  const draft = { schema: 'plan-ir@1', item: 'n/c1', handling: 'handled', text: said, address_bindings: { '192.0.2.70': 'bed-a' }, block_context: { preconditions: [{ state: said }] },
+    steps: [{ id: 's1', ...call, description: said, author_step_refs: ['a1'], precondition_locator: { reference: said } }, { object: 'host1', method: 'shell', args: [`printf %s ${packed} | base64 -d > /x`], cleanup: true, description: said }],
+    scripts: [{ name: 'peer.py', purpose: said, program: 'print(1)\n' }], expects: [{ text: 'up', after: 1, op: 'found', count: 2, basis: said, rationale: said, locator: { atom_id: said } }],
+    blocks: [{ id: 'b1', kind: 'OBSERVE_ASSERT', description: said, call, assertions: [{ id: 'a1', output: 'b1', op: 'found', literal: 'up', expectation: said, criterion: said }] }] };
+  const shown = provedPlan(draft);
+  assert.deepEqual(JSON.parse(shown), { address_bindings: draft.address_bindings, steps: [call, { object: 'host1', method: 'shell', args: ['printf %s ... (240 characters of a packed file) ... | base64 -d > /x'], cleanup: true }],
+    scripts: [{ name: 'peer.py', program: 'print(1)\n' }], expects: [{ text: 'up', after: 1, op: 'found', count: 2 }], blocks: [{ id: 'b1', kind: 'OBSERVE_ASSERT', call, assertions: [{ id: 'a1', output: 'b1', op: 'found', literal: 'up' }] }] });
+  assert.equal(shown.split('\n').filter((line) => line.startsWith('  {')).length, 5, 'one line for each step, script, check and block');
+  assert.deepEqual(JSON.parse(provedPlan({ slots: { plan: [{ text: said, data: { steps: [{ ...call, description: said }], blocks: [] } }] } })), { steps: [call] }, 'the plan as it was sent is read as well');
+});
+
 test('a related case can be found from a secondary prerequisite of the same action', () => {
   const parts = [{source_refs:['widget open a']}, {source_refs:['widget enable b']}];
   assert.deepEqual([...neededShapes([], {record:{preconditions:[{...parts[0],parts}]}})], ['widget open a','widget enable b']);
+});
+
+test('the plans that check the output of the case\'s own commands come first, those that only send them next, and the set-up all cases share decides last', () => {
+  const setUp = ['pool create p1', 'pool member p1 192.0.2.7', 'port open 80'], needed = new Set(['pool create p1', 'pool member p1', 'port open']);
+  const plan = (reads: string[], checks: string[], more: string[] = []) => ({ slots: { plan: [{ data: { steps: [...setUp, ...more, ...reads, ...checks].map((line) => ({ args: [line] })), expects: checks.map((_, n) => ({ after: setUp.length + more.length + reads.length + n + 1, text: 'x' })) } }] } });
+  const sibling = (path: string, one: unknown, devicePassed = true) => ({ path, lines: planCommandLines(one), checked: planCheckedLines(one), devicePassed });
+  const siblings = [
+    sibling('00', plan(['show pool table 100 "vs=a1"'], [], ['pool weight p1 3', 'pool probe p1 on'])), sibling('05', plan([], ['show pool table'])),
+    sibling('62', plan([], ['show pool table 50 "rs=b1"'])), sibling('63', plan([], ['show pool table 100 "vs=c1"'])), sibling('64', plan([], ['show pool table 100 "vs=d1"']), false)];
+  const names = (own: string[], limit = 2) => chooseSiblings(needed, siblings, own, limit).map((row) => row.path);
+  assert.deepEqual(names(['show pool table 100 "vs=v1"'], 4), ['63', '62', '05', '00'], 'the same keyword, then a number, then the same command, then a plan that only sends it; one that never passed is no model');
+  assert.deepEqual(names(['show pool table']), ['05', '62'], 'as the case writes it');
+  assert.deepEqual(names([]), ['00', '05'], 'without a command of its own the shared set-up decides, as before');
+  assert.match(siblingNote(chooseSiblings(needed, siblings, ['show pool table "vs=v1"']))!, /63 \(sends "show pool table", as the steps of this case do; 3 shared command shapes\)/);
+});
+
+test('the commands of a case are those its recomposition gives for the author\'s steps, and a plan checks what an assertion, a kept text or a comparison reads', () => {
+  assert.deepEqual(ownCommands({ record: { test_inputs: { actions: [{ adaptation: { commands: ['show a b', 3] } }, { adaptation: null }, {}] } } }), ['show a b']);
+  assert.deepEqual([ownCommands(null), ownCommands({ record: {} })], [[], []]);
+  const blocks = [{ id: 'q1', kind: 'OBSERVE_ASSERT', call: { args: ['show one'] }, assertions: [{ text: 'x' }] }, { id: 'q2', kind: 'STEP', call: { args: ['show two'] }, assertions: [] },
+    { id: 'q3', kind: 'CAPTURE_OUTPUT', output: 'kept', call: { args: ['show three'] } }, { id: 'q4', kind: 'SELECT_CELL', input_register: 'kept' }];
+  assert.deepEqual(planCheckedLines({ slots: { plan: [{ data: { blocks } }] } }), ['show one', 'show three']);
 });

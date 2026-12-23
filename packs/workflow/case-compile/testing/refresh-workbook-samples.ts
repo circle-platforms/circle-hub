@@ -12,6 +12,8 @@ import { parseManifest } from '../functions/manifest.ts';
 import { parseProfile } from '../functions/profile.ts';
 import { parseRuntimeContract } from '../functions/runtime-contract.ts';
 import { objectDocsFromSources } from '../functions/test-support.ts';
+import { canonicalJson } from '../functions/canonical-json.ts';
+import { isPacked, packed, unpacked } from '../functions/packed.ts';
 import { readObjectByRef } from '../functions/text.ts';
 import { generateWorkbook, GENERATOR } from '../functions/generate.ts';
 import { generationFixture } from './workbook.ts';
@@ -20,6 +22,9 @@ import { coreModel } from './workbook-model.ts';
 const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const samplePath = (polarity: string, check: string) => new URL(`../samples/${polarity}/typed-${check}.json`, import.meta.url);
 export const GOLDEN_WORKBOOK = new URL('./golden-workbook.json', import.meta.url);
+
+/** Another build of Node may pack the same value into other bytes: a text that holds the value stays as it is. */
+const repacked = (held: unknown, value: unknown): unknown => isPacked(held) && canonicalJson(unpacked(held)) === canonicalJson(value) ? held : packed(value);
 
 /** Every derived file with the text it must hold for the generator of this version, as [location, text]. */
 export function derivedFiles(): Array<[URL, string]> {
@@ -32,11 +37,14 @@ export function derivedFiles(): Array<[URL, string]> {
   const generation = { ...base.generation, generator: GENERATOR };
   const bytes = generateWorkbook({ slots: base.data, fields: base.fields, contract: contract.contract, profile: profile.profile, ...generation });
   const workbook = { model: coreModel(bytes), sha256: sha256(bytes) };
+  // The samples of dispatch_policy carry the workbook as the projection of a merge run freezes it, so a Hub has read this form before it takes the pack.
+  const { command_catalog, command_identities, ...fields } = base.fields, contents = { model: workbook.model, plan_set: [{ item: base.item, fields, plan: base.data, command_catalog, command_identities }] };
   const files: Array<[URL, string]> = [];
   for (const check of ['workbook_verified', 'dispatch_policy']) for (const polarity of ['positive', 'negative']) {
     const sample = read(polarity, check);
     sample.subject.generation = generation;
-    sample.subject.workbook = polarity === 'positive' ? workbook : { ...workbook, sha256: 'f'.repeat(64) };
+    const carried = check === 'dispatch_policy' ? { contents: repacked(sample.subject.workbook.contents, contents), sha256: workbook.sha256 } : workbook;
+    sample.subject.workbook = polarity === 'positive' ? carried : { ...carried, sha256: 'f'.repeat(64) };
     files.push([samplePath(polarity, check), `${JSON.stringify(sample, null, 2)}\n`]);
   }
   for (const polarity of ['positive', 'negative']) {

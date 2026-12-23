@@ -6,6 +6,7 @@ import {admittedRecomposition, recompositionProblem} from './recomposition.ts';
 import {acceptsPack, envelope} from './recompose-evidence.ts';
 import RECOMPOSE_FORMAT from '../tables/recompose-format.json' with { type: 'json' };
 import { isRecord, refusal, type PackWarning } from './text.ts';
+import { packed } from './packed.ts';
 import { parseRuntimeContract } from './runtime-contract.ts';
 import { bookingProblem, parseProfile, templateProblem } from './profile.ts';
 import { executionCriteria } from './runner-version.ts';
@@ -91,7 +92,6 @@ export function projectItems(input: unknown): unknown {
   const workbook = slotOf(inputs, 'workbook');
   if (workbook) {
     if (workbook.parser !== 'xlsx@1' || typeof workbook.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(workbook.sha256) || !readWorkbookModel(workbook.model)) return refusal('workbook_input', '工作簿不是完整的 xlsx@1 绑定原件', '用普通 upload_file（不标客户端捕获）上传原始 xlsx，在 inputs.workbook 填 {"reference":"<upload_file 返回的 src: 引用>"}，不上传自行转换的 JSON', [], '/inputs/workbook');
-    if (Buffer.byteLength(JSON.stringify(workbook.model), 'utf8') > WORKBOOK_FORMAT.max_model_bytes) return refusal('workbook_input', '工作簿模型超过核验预算', '减少用例内的非必要内容，或把脑图拆成几份分别上传、各开一次运行（也可填 autoid 一次编一条）后重新生成；不能截断模型或拆掉要执行的行', [], '/inputs/workbook');
     if (typeof parameters.plan_run !== 'string' || !/^run_[a-z0-9]+$/.test(parameters.plan_run)) return refusal('workbook_context', '缺少已满足的计划运行号 parameters.plan_run', '在 parameters.plan_run 填已满足计划编写的运行号（如 run_…），并以同一运行号填顶层 predecessor；多于一个用例时同时在 inputs.plan_result 填 {"run":"<同一运行号>"}，再绑定 inputs.workbook 开新运行', [], '/parameters/plan_run');
   }
   const rule: CaseRule = parameters.case_rule === 'tagged' ? 'tagged' : 'marked';
@@ -323,6 +323,10 @@ export function projectItems(input: unknown): unknown {
       return refusal('workbook_context', `本次脚本合并运行选出 ${items.length} 条用例，所检查的脚本编写运行受理了 ${(accepted.partitions.accepted as unknown[]).length} 条，两次运行的 parameters.scope 或 parameters.exclude 不一致`, '脚本合并运行与脚本编写运行必须传入相同的 parameters.scope 和 parameters.exclude；若需更换范围，请重新用 start_run 开启新的脚本编写运行', [], excluded.size ? '/parameters' : '/parameters/scope');
     }
   }
+  // The contents stand in the object that the Hub builds for the check of each case, beside the plan of that case, and it refuses an object of more than 8 MiB:
+  // on 2026-12-23 it refused those of all 24 cases of a batch, and judged none.
+  const contents = workbook ? packed({ model: compactModel(readWorkbookModel(workbook.model)!), plan_set: planSet }) : null;
+  if (contents && contents.packed.length > WORKBOOK_FORMAT.max_contents_bytes) return refusal('workbook_input', `自动化用例 Excel 连同其中的自动化用例压缩后有 ${contents.packed.length} 字节，超过检查一条用例时能带的 ${WORKBOOK_FORMAT.max_contents_bytes} 字节`, '减少用例内的非必要内容，或把脑图拆成几份分别上传、各开一次运行（也可填 autoid 一次编一条）后重新生成；不能截断模型或拆掉要执行的行', [], '/inputs/workbook');
   const batchSize = DISPATCH.max_items;
   const batches = batchesMeta;
   const batchNote = batches.length > 1 ? `；自动分 ${batches.length} 批（每批最多 ${batchSize} 条）` : '';
@@ -352,9 +356,8 @@ export function projectItems(input: unknown): unknown {
         bed: profileRead.profile.bed,
         ...(profileRead.profile.execution_contexts ? { execution_contexts: profileRead.profile.execution_contexts } : {}),
         ...(criteria.length ? { execution_criteria: criteria } : {}),
-        workbook: workbook ? { model: compactModel(readWorkbookModel(workbook.model)!), sha256: workbook.sha256, source: `src:${workbook.sha256}` } : null,
+        workbook: workbook ? { contents, sha256: workbook.sha256, source: `src:${workbook.sha256}` } : null,
         generation: { plan_run: parameters.plan_run ?? null, build: context.build ?? null, generator: WORKBOOK_FORMAT.generator },
-        plan_set: planSet,
         batches,
         leases: { now: typeof frozenLeases.now === 'string' ? frozenLeases.now : new Date(0).toISOString(), entries: Array.isArray(frozenLeases.entries) ? frozenLeases.entries : [] },
         case_rule: rule,

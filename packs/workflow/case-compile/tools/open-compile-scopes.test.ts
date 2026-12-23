@@ -1,6 +1,7 @@
 // The open of a compile that may be cut into scopes (open-compile.ts --schedule): what the first open does with the selection, and what the open of a later scope takes from
 // the first record and the index. Real files in a temporary work folder; the mind map reader, which starts a run at the Hub and a process, is given as a function that
 // answers what the reader answers for a synthetic mind map (the cut itself is functions/compile-scopes.ts).
+import '../../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

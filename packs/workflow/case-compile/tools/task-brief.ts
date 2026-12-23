@@ -1,6 +1,8 @@
-import { deviceSaid } from '../functions/device-said.ts';
+import { beforeThisCompile, deviceSaid } from '../functions/device-said.ts';
+import { codeDigest } from './check-plan.ts';
 import { makeFailurePacket, type FailurePacketBuilt } from './failure-packet-inputs.ts';
-import { renderCommandEntries } from '../functions/failure-packet.ts';
+import { HOW_A_ROUND_RUNS, renderCommandEntries } from '../functions/failure-packet.ts';
+import { specificationSection } from '../functions/specification.ts';
 import { fidelityScope } from '../functions/fidelity.ts';
 import { withScopeUserRulings } from '../functions/authoring-brief.ts';
 import { formatClientCallError } from '../functions/client-cli.ts';
@@ -8,7 +10,7 @@ import { readSourceManifest } from '../functions/source-materials.ts';
 import { CallFailure } from '../functions/text.ts';
 import { realpathSync } from 'node:fs';
 import { lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   COMPILE_BRIEF_SCHEMA,
@@ -696,8 +698,10 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
     if (atoms.length) brief += '\n\n## What the author wrote (verbatim; a demand below is the author\'s, not an addition of the plan)\n' + atoms.map((atom) => `- ${atom.kind === 'expectation' ? 'expected' : 'action'} ${String(atom.id ?? '')}: ${JSON.stringify(atom.text)}`).join('\n');
   }
   if (role.key === 'attribute' && runCtx?.runMeta.build) {
-    const product = [runCtx.runMeta.product, runCtx.runMeta.version].filter(Boolean).join(' ');
-    brief += `\n\n## Locked build for this run\n\`${runCtx.runMeta.build}\`${product ? ` (${product})` : ''}: this is the \`build\` recorded in run.json—compare device-reported versions against it.`;
+    const product = [runCtx.runMeta.product, runCtx.runMeta.version].filter(Boolean).join(' '), texts: string[] = [];
+    // The role sends the analyst to the manual, and it has grep and no look-up tool: 13 of 41 analysts looked for the file, and four never found it.
+    for (const [what, name] of [['manual', 'manual.txt'], ['command tree', 'commands.txt']] as const) { const file = join(runCtx.directory, 'knowledge', name), st = await lstat(file).catch(() => null); if (st?.isFile()) texts.push(`${what} ${relative(cwd.canonical, file)} (${sizeWords(st.size)})`); }
+    brief += `\n\n## Locked build for this run\n\`${runCtx.runMeta.build}\`${product ? ` (${product})` : ''}: this is the \`build\` recorded in run.json—compare device-reported versions against it.${texts.length ? `\nIts ${texts.join(' and its ')}: search them with grep.` : ''}`;
   }
   if (options.runDir !== undefined) {
     const sourceDir = resolveRunDirectory(options.runDir, cwd);
@@ -708,7 +712,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
       const rows: string[] = [];
       for (const material of materials) {
         const path = material.file === null ? null : join(sourceDir.relative, material.file);
-        rows.push(JSON.stringify({ slot: material.slot, reference: material.reference, path, ...(await sized(path)), sha256: material.sha256, ...(material.withheld ? { missing: material.withheld } : {}) }));
+        rows.push(JSON.stringify({ slot: material.slot, reference: material.reference, path, ...(await sized(path)), ...(material.withheld ? { missing: material.withheld } : {}) }));
       }
       const record = await sized(join(sourceDir.relative, 'run.json'));
       brief += '\n\n## Verified source files\nEach path is one file, some without an extension; read it with read_file.\n' + rows.join('\n') + (record.bytes === undefined ? '' : `\nRun record ${join(sourceDir.relative, 'run.json')} is ${sizeWords(record.bytes)} (full Hub frozen snapshot for programmatic checks); everything needed for this case is in the listed input files and lookup tool output.`);
@@ -721,7 +725,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
   const packName = 'case-compile@' + String(JSON.parse(await readFile(join(packReal, 'pack.json'), 'utf8').catch(() => '{}')).version ?? '');
   if (role.key === 'attribute') {
     const made = await makeFailurePacket({ cwd: cwd.canonical, returnsHint: briefPath, outPath, caseIds, round, pack: packName, knowledge: runCtx?.knowledge ?? null, priorRounds: priorRounds ?? [] });
-    if ('skipped' in made) brief += '\n\n## Material of this failure\nNot attached: ' + made.skipped + '. Read the device returns named above.';
+    if ('skipped' in made) brief += '\n\n## Material of this failure\nNot attached: ' + made.skipped + '. In the index.json of device returns the row of a case names its `log` and its `sessions`, and has what the device did not take in `syntax_rejected` and `execution_refused`, with the measured length of a long name in `names[].chars`.';
     else { packet = made; brief += '\n\n' + made.rendered; }
   }
   if (role.key === 'plan' && options.priorReturns !== undefined && options.priorReturns.trim() !== '') {
@@ -731,11 +735,16 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
     const made = await makeFailurePacket({ cwd: cwd.canonical, returnsHint: lastReturns, outPath, caseIds, round: round - 1, pack: packName, knowledge: runCtx?.knowledge ?? null, extraCommands: asked });
     if (!('skipped' in made) && made.packet.commands.length) brief += '\n\n' + renderCommandEntries(made.packet.commands, made.packet.unknown.filter((u) => u.includes('command tree')));
   }
+  const add = (lines: readonly string[]): void => { if (lines.length) brief += '\n\n' + lines.join('\n'); };
   // What a case has shown the others is in their returns alone: 75 cases read the same dozen commands, and each writer guessed at their words from its own last run.
   if (runCtx) {
-    const said = await deviceSaid({ root: cwd.canonical, run: runCtx.directory, caseIds, knowledge: runCtx.knowledge });
-    if (said.length) brief += '\n\n' + said.join('\n');
+    const commands = [...(compileBrief?.materials.commands_and_manual.named_commands ?? []), ...(packet?.packet.commands ?? [])].map((command) => command.path);
+    add(await specificationSection({ root: cwd.canonical, planRun: runCtx.directory, commands, knowledge: runCtx.knowledge }));
+    const said = await deviceSaid({ root: cwd.canonical, run: runCtx.directory, caseIds, knowledge: runCtx.knowledge, code: codeDigest(new URL('../', import.meta.url)) });
+    if (said.length && packet === null) add(['## How a test execution runs', ...HOW_A_ROUND_RUNS]);
+    add(said);
   }
+  if (role.key !== 'fidelity') add(await beforeThisCompile(cwd.canonical));
   return {
     brief,
     cwd,

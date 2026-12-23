@@ -1449,8 +1449,10 @@ export function withScopeUserRulings(brief: CompileBriefV1, rulings: ReadonlyArr
   return result;
 }
 
-export function renderPrerequisiteLines(prereqs: CompileBriefV1['materials']['prerequisites']): string[] {
-  const explanation = prereqs.status === 'recompose_states_unreadable' ? PREREQ_STATES_UNREADABLE_REASON
+/** What to do about prerequisites is said to the writer alone: an analyst has no look-up tool, and was told not to search the files that hold the manual. */
+export function renderPrerequisiteLines(prereqs: CompileBriefV1['materials']['prerequisites'], forWriter = true): string[] {
+  const explanation = !forWriter ? (prereqs.from_recompose_states.length || prereqs.from_product_catalog.length ? 'Those that the recomposition or the product catalog declares stand below, and there can be others. One that a bound execution context or a registered service meets is provided by the run environment.' : 'The recomposition and the product catalog declare none that could be read, which does not prove that there is none.')
+    : prereqs.status === 'recompose_states_unreadable' ? PREREQ_STATES_UNREADABLE_REASON
     : prereqs.from_product_catalog.length ? `Extracted ${prereqs.from_product_catalog.length} prerequisite(s) from the product catalog; still check same-build manual text and examples.`
     : prereqs.from_recompose_states.length ? PREREQ_PARTIAL_RECOMPOSE_REASON : PREREQ_SCAN_REASON;
   const out: string[] = [...wrapProseLine(`- Prerequisite check status (${prereqs.status}): `, explanation)];
@@ -1491,7 +1493,7 @@ function renderAdaptationParts(parts: readonly BriefAdaptationPart[]): string[] 
 export function renderPriorDeviceHistoryLines(priorHistory: CompileBriefV1['prior_device_history'], opts: { prefixKey?: string } = {}): string[] {
   const statusLabel = opts.prefixKey ? `${opts.prefixKey}=${priorHistory.status}` : priorHistory.status;
   if (priorHistory.status === 'unavailable_from_hub') return wrapProseLine(`- Prior test-execution history (${statusLabel}): `, `Unavailable. ${priorHistory.unavailable_reason ?? PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON}`);
-  if (priorHistory.status === 'none_found' || priorHistory.entries.length === 0) return wrapProseLine(`- Prior test-execution history (${statusLabel}): `, `None of Hub's prior test executions reported this case (matched by ${priorHistory.match_key}, 0 entries).`);
+  if (priorHistory.status === 'none_found' || priorHistory.entries.length === 0) return wrapProseLine(`- Prior test-execution history (${statusLabel}): `, `None of the test executions that the Hub listed when this compile began is of this case (matched by ${priorHistory.match_key}, 0 entries).`);
   const out: string[] = [...wrapProseLine(`- Prior test-execution history (${statusLabel}, ${priorHistory.entries.length} entries matched by ${priorHistory.match_key}): `, priorHistory.disclaimer)];
   const folderOf = (p: string) => p.slice(0, Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1), nameOf = (p: string) => p.slice(Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1);
   for (const entry of priorHistory.entries) {

@@ -22,9 +22,9 @@ import { quoteMatches } from './quote.ts';
 import { encodeG, GSyntaxError } from './generated/skills/runner-workbook/workbook-writer/g-syntax.ts';
 import { gOptions } from './generate.ts';
 import { isRecord, markers, readObjectByRef, type Outcome, opened } from './text.ts';
-import { parseRuntimeContract, runtimeMethod, type RuntimeContract } from './runtime-contract.ts';
-import { parseProfile, allowedCall, type RuntimeProfile } from './profile.ts';
-import { parseManifest, addressKey, type ManifestBed } from './manifest.ts';
+import { parseRuntimeContract, runtimeMethod, type ParsedRuntimeContract, type RuntimeContract } from './runtime-contract.ts';
+import { parseProfile, allowedCall, type ParsedProfile, type RuntimeProfile } from './profile.ts';
+import { parseManifest, addressKey, type ManifestBed, type ParsedManifest } from './manifest.ts';
 import { hostReaches, inBlindSegment, interfacesOf, namesBedNetwork, readAddress, triggerTypesOf, type LeaseRow } from './bed.ts';
 import { readSlots, type PlanSlots } from './slots.ts';
 import { bindArguments, hasBalancedCommandText, hasSingleLineValue, hostProgramLine } from './binding.ts';
@@ -37,11 +37,15 @@ interface CheckSubject {
   path?: string[];
   source_atoms?: unknown;
   projection_unknowns?:string[];recomposition_requested?:boolean;recomposition?:any;recomposition_problem?:string;recomposition_waiting?:Record<string,unknown>;recomposition_late?:Record<string,unknown>;bed_services?:unknown;manifest_sha256?:string;criteria_review?:unknown;expected_nodes?:unknown; command_catalog?:unknown;command_identities?:unknown; execution_context?:unknown; item: string; location: string | null; data: unknown; contract: RuntimeContract | null; profile: RuntimeProfile | null; beds: ManifestBed[]; leases: LeaseRow[]; now: string; case_texts: string[]; criteria: FrozenItemCriterion[]; problems: Array<{ capacityExceeded?:boolean; document: string; pointer: string; message: string; english: string }> }
-function subjectOf(input: unknown): CheckSubject {
+/** The documents a subject names, parsed. */
+export interface CheckDocuments { contract: ParsedRuntimeContract; manifest: ParsedManifest; profile: ParsedProfile | null }
+export function checkDocuments(subject: Record<string, unknown>, objects: unknown): CheckDocuments {
+  const contract = parseRuntimeContract(readObjectByRef(objects, subject.contract)), manifest = parseManifest(readObjectByRef(objects, subject.manifest));
+  return { contract, manifest, profile: contract.ok && manifest.ok ? parseProfile(readObjectByRef(objects, subject.profile), contract.contract, manifest.beds) : null };
+}
+function subjectOf(input: unknown, documents?: CheckDocuments): CheckSubject {
   const raw = isRecord(input) && isRecord(input.subject) ? input.subject : {};
-  const objects = isRecord(input) ? input.objects : undefined;
-  const contract = parseRuntimeContract(readObjectByRef(objects, raw.contract)); const manifest = parseManifest(readObjectByRef(objects, raw.manifest));
-  const profile = contract.ok && manifest.ok ? parseProfile(readObjectByRef(objects, raw.profile), contract.contract, manifest.beds) : null;
+  const { contract, manifest, profile } = documents ?? checkDocuments(raw, isRecord(input) ? input.objects : undefined);
   const from = (document: string, { pointer, message, english }: { pointer: string; message: string; english: string }) => ({ document, pointer, message, english });
   const problems = [...(!contract.ok ? contract.problems.map((v) => from('contract', v)) : []), ...(!manifest.ok ? manifest.problems.map((v) => from('inventory', v)) : []), ...(profile && !profile.ok ? profile.problems.map((v) => ({ ...from('profile', v),...(v.capacityExceeded?{capacityExceeded:true}:{}) })) : [])];
   return {
@@ -155,8 +159,9 @@ function destructiveText(contract: RuntimeContract): string {
   const parts = [d.exact.length ? `命令 ${d.exact.join('、')}` : '', d.prefixes.length ? `${d.prefixes.join('、')} 及其下的命令` : '', d.segments.length ? `路径里带 ${d.segments.join('、')} 的命令` : ''].filter(Boolean).join('；');
   return `；设备命令按锁定命令树放行，只拒执行器规则声明的破坏性命令（${d.source}@${d.sha256.slice(0, 12)}，同参考实现的禁令：${parts}）`;
 }
-export function checkContractShape(input: unknown): Outcome[] {
-  const s = subjectOf(input); const missing = prerequisites(s); if (missing) return missing;
+export function checkContractShape(input: unknown): Outcome[] { return contractShape(subjectOf(input)); }
+function contractShape(s: CheckSubject): Outcome[] {
+  const missing = prerequisites(s); if (missing) return missing;
   const read = slotsOf(s); if (read.errors) return read.errors;
   const covered: RunnerCovered[] = [];
   const unverified = typedPrerequisites(s, read.slots, covered); if (unverified) return unverified;
@@ -196,8 +201,9 @@ const UNREACHABLE = 'the environment cannot be reached, and this workbook will n
 function useMeasured(slots: PlanSlots, row: { slot: string; to: string }): boolean {
   return parameterConfirms(slots, row.slot, row.to);
 }
-export function checkAddresses(input: unknown): Outcome[] {
-  const s = subjectOf(input); const missing = prerequisites(s); if (missing) return missing;
+export function checkAddresses(input: unknown): Outcome[] { return plannedAddresses(subjectOf(input)); }
+function plannedAddresses(s: CheckSubject): Outcome[] {
+  const missing = prerequisites(s); if (missing) return missing;
   const read = slotsOf(s); if (read.errors) return read.errors;
   const unverified = typedPrerequisites(s, read.slots); if (unverified) return unverified;
   const slots = read.slots; const bed = s.beds.find((v) => v.name === slots.bucket);
@@ -377,8 +383,13 @@ function assertionsInCommand(s: CheckSubject, slots: PlanSlots): Outcome[] {
   return out;
 }
 
-export function checkExpectedSources(input: unknown): Outcome[] {
-  const s = subjectOf(input); const missing = prerequisites(s); if (missing) return missing;
+export function checkExpectedSources(input: unknown): Outcome[] { return expectedSources(subjectOf(input)); }
+/** What a workbook asks of the plan of a case: its calls, its addresses and the sources of its expected results, over documents that are parsed already. */
+export function checkWorkbookPlan(input: unknown, documents: CheckDocuments): Outcome[] {
+  const s = subjectOf(input, documents); return [contractShape, plannedAddresses, expectedSources].flatMap((check) => check(s));
+}
+function expectedSources(s: CheckSubject): Outcome[] {
+  const missing = prerequisites(s); if (missing) return missing;
   const read = slotsOf(s); if (read.errors) return read.errors;
   const unverified = typedPrerequisites(s, read.slots); if (unverified) return unverified;
   const slots = read.slots; const out: Outcome[] = [];

@@ -224,6 +224,9 @@ test('the auditor is told of every assertion the block whose output it reads; th
   const blocks = fidelityBrief('r-1', RECORD, { blocks: [{ id: 'b1', kind: 'OBSERVE_ASSERT', call: call('show interface eth0'), output: 'o1', assertions: [{ id: 'x', output: 'o1', op: 'found', literal: 'UP', expectation: 'e1' }] }, { id: 'b2', kind: 'OBSERVE_ASSERT', call: call('show version'), output: 'o2', assertions: [{ id: 'y', output: 'o9', op: 'found', literal: 'z', expectation: 'e1' }] }] })!;
   assert.deepEqual(blocks.mechanical.assertion_reads, [{ text: 'UP', reads: 1, command: 'show interface eth0', expectation: 'e1' }, { text: 'z', reads: null, command: '', expectation: 'e1' }]);
   assert.ok(isFidelityBrief(blocks));
+  // A block that compares with a captured text, and one that compares two of them, are assertions themselves: an empty list says that a plan has none.
+  const captured = fidelityBrief('r-1', RECORD, { blocks: [{ id: 'b1', kind: 'CAPTURE', call: call('show interface eth0'), output: 'first' }, { id: 'b2', kind: 'EXPECT_FROM', call: call('show version'), output: 'second', expected_from: 'first', op: 'found', expectation: 'e1' }, { id: 'b3', kind: 'CAPTURE_COMPARE', left: 'first', right: 'second', output: 'second', relation: 'same', expectation: 'e1' }] })!;
+  assert.deepEqual(captured.mechanical.assertion_reads, [{ text: 'the text captured as first', reads: 2, command: 'show version', expectation: 'e1', op: 'found' }, { text: 'first and second: same', reads: 2, command: 'show version', expectation: 'e1' }]);
 });
 
 // A plan in blocks shows the op in its assertions. One in steps showed "DOWN" for a text that must be absent and for one that must be there.

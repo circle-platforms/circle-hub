@@ -1,6 +1,8 @@
 import { recordSha256 } from './recomposition.ts';
 import assert from 'node:assert/strict';
 import { findCommandInSession } from './rework-history.ts';
+import { decodeHorizontalScrollRedraw } from './terminal-line.ts';
+import { SESSION_RETAINED_CHARS } from './failure-packet.ts';
 import { test } from 'node:test';
 import {
   commandMatchesPlanSet,
@@ -8,7 +10,6 @@ import {
   analyzeRoundHistory,
   buildCaseIdSet,
   consecutiveRepeatedGateCodes,
-  decodeHorizontalScrollRedraw,
   diffPlanSnapshots,
   extractCaseDeviceEvidence,
   extractPriorDeviceRejections,
@@ -24,7 +25,6 @@ import {
   parsePriorPlanSnapshot,
   renderPriorRoundsMarkdown,
   sanitizeHubAnswerField,
-  SESSION_RETAINED_CHARS,
   runnerOwnLogCommands,
   runnerLoggedCommands,
 } from './rework-history.ts';
@@ -1096,6 +1096,30 @@ test('the writer is given the cause each analysis named, of the last round and o
   for (const round of [1, 2]) assert.match(md, new RegExp(`failure analysis then \\(producer_error\\) \\(a model's judgment, unconfirmed\\): 合成原因 ${round} / 改顺序`));
   assert.equal(times(md, '合成原因 3'), 1); assert.match(md, /- Cause it names \(unconfirmed\): 合成原因 3\n- Where it puts the cause: producer_error/);
   assert.match(historyOf([ranRound(1, {}, {}), ranRound(2, {}, {})]), /unconfirmed\): 合成结论 1 \/ 改顺序/, 'a note without a cause gives its conclusion');
+});
+
+test('every step of the last round has the second at which it began, in a plan of steps and in one of blocks, and every round its log', () => {
+  const steps = [call('dut0', 'exec', ['widget on "w1"'], {}, '开启'), call('host1', 'shell', ['run-client &'], {}, '起请求端'), call('time', 'sleep', ['30'], {}, '等待应答'), call('host1', 'shell', ['cat c.log'], {}, '读日志')];
+  const log = [['00:10', 2, '开启'], ['00:11', 3, '起请求端'], ['00:14', 5, '等待应答'], ['00:44', 6, '读日志']].map(([at, step, words]) => `2026-12-23 12:${at} #######   step${step}: ${words}`).join('\n');
+  const answers = { 'dut0.txt': session('dut0', ['widget on "w1"', 'on']), 'host1.txt': session('host1', ['run-client &', '[1] 77'], ['cat c.log', 'STATUS 200']) };
+  for (const data of [{ steps }, asBlocks(steps)]) {
+    const md = historyOf([ranRound(1, data, answers), ranRound(2, data, answers, log)]);
+    for (const [step, at, line] of [[1, 0, 'widget on "w1"'], [2, 1, 'run-client &'], [4, 34, 'cat c.log']]) assert.match(md, new RegExp(`· (?:Step ${step}|Block ${step} b${step}) at ${at} s \\S+ \`${line}\``), md);
+    assert.match(md, /"at N s" is when a call began by the log, counted from the first call that is in it/);
+    assert.match(md, /The sessions of the devices and the test hosts in a round stand beside its log\.\n- Round 1 \(plan prior\/1\.json, log log\.txt\): errors/);
+  }
+  assert.doesNotMatch(historyOf([ranRound(1, { steps }, answers)]), /at \d+ s /, 'a log without its steps gives no time');
+});
+
+test('an analysis is told as the judgement it is, under the rules of its reader, and its evidence is not printed twice', () => {
+  const ran = ranRound(1, { steps: [call('host1', 'shell', ['cat c.log'])] }, { 'host1.txt': session('host1', ['cat c.log', 'ROW ONE', 'ROW TWO', 'ROW THREE']) });
+  const told = (evidence: string): string => historyOf([{ ...ran, attribution: { ...ran.attribution, evidenceQuotes: [evidence] } } as unknown as typeof ran]);
+  const above = told('2026-12-23 12:00:01 ROW ONE\n2026-12-23 12:00:01 ROW TWO\n2026-12-23 12:00:01 ROW THREE\n2026-12-23 12:00:01 host1# ');
+  assert.equal(times(above, 'ROW TWO'), 1, above);
+  assert.ok(above.includes('- Evidence quote: (3 lines that stand above, from "ROW ONE")\n2026-12-23 12:00:01 host1# '), above);
+  assert.ok(told('ROW THREE\nROW TWO\nROW ONE').includes('- Evidence quote: ROW THREE\nROW TWO\nROW ONE'), 'lines that stand above, but not together, are no passage above');
+  assert.match(above, /Where its next step asks for something that your own rules do not allow, your rules hold\./);
+  assert.match(above, /- Current round: 2\. Up to 5 more can follow it \(test-execution round limit 7\)\./);
 });
 
 test('a step that only sends a file is one short line of the plan and no step whose output is looked for; what the file did not compile to is shown', () => {

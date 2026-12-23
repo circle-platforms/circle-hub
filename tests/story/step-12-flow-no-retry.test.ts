@@ -21,7 +21,7 @@ function calls(run: FlowRun, stage: string, autoid: string): number {
   return run.agents.filter(one => one.startsWith(stage + ' ') && one.endsWith(autoid)).length;
 }
 
-test('S12 a refused record, a skipped plan, an audit without a verdict and a plan the audit refuses twice end their own cases with what they left; a plan its own check refuses is repaired by one more writer', { skip: COMPILE_SKIP, timeout: 900_000 }, async () => {
+test('S12 a refused record, a skipped plan, an audit without a verdict and a plan the audit refuses in every round end their own cases with what they left; a plan its own check refuses is repaired by one more writer', { skip: COMPILE_SKIP, timeout: 900_000 }, async () => {
   const [recompose, plan, skipped, missingAudit, changed, ready] = autoids(6) as [string, string, string, string, string, string];
   const ids = [recompose, plan, skipped, missingAudit, changed, ready];
   const run = await runCompileFlow(bed, {
@@ -36,9 +36,10 @@ test('S12 a refused record, a skipped plan, an audit without a verdict and a pla
   });
   assert.equal(run.result.status, 'done', JSON.stringify(run.result));
   // A plan an audit sends back is written once more with the reason and audited once more: what the audit names is new to the writer, so this is
-  // no repeat of a failed task (decision 396). A plan its own check refuses goes to one more writer in the same way, who mends it here. A second refusal ends the case. Nothing else is asked twice.
+  // no repeat of a failed task (decision 396). A second refusal ends the round for the case, and it leaves when its three rounds are used up. A plan its own check refuses goes to
+  // one more writer in the same way, who mends it here. Nothing else is asked twice.
   assert.deepEqual(ids.map(id => [calls(run, '重组', id), calls(run, '编写', id), calls(run, '审计', id)]), [
-    [1, 0, 0], [1, 2, 1], [1, 1, 0], [1, 1, 1], [1, 2, 2], [1, 1, 1],
+    [1, 0, 0], [1, 2, 1], [1, 1, 0], [1, 1, 1], [1, 6, 6], [1, 1, 1],
   ]);
   assert.deepEqual(run.result.totals, { cases: 6, accepted: 2, failed: 0, unsettled: 0, unrun: 4 });
   assert.deepEqual(run.sent.map(one => one.ids), [[plan, ready]]);
@@ -46,8 +47,8 @@ test('S12 a refused record, a skipped plan, an audit without a verdict and a pla
   const rows = ids.map(id => state.cases.find((row: { autoid: string }) => row.autoid === id));
   assert.deepEqual(rows.map(row => row.stage), ['excluded', 'ready', 'excluded', 'excluded', 'excluded', 'ready']);
   const ended = ids.filter(id => id !== plan && id !== ready);
-  assert.ok(rows.filter(row => ended.includes(row.autoid)).every(row => row.excluded && row.attempts.recompose === 1 && row.attempts.write <= (row === rows[4] ? 2 : 1)));
-  assert.equal(rows[4].review.filter((line: string) => line.includes('带着退回原因重写一次')).length, 1);
+  assert.ok(rows.filter(row => ended.includes(row.autoid)).every(row => row.excluded && row.attempts.recompose === 1 && row.attempts.write <= (row === rows[4] ? 6 : 1)));
+  assert.deepEqual(['带着退回原因重写一次', '这一轮带着退回原因重新编写'].map(words => rows[4].review.filter((line: string) => line.includes(words)).length), [3, 2]);
   const record = json(join(run.folder, state.records_dir, rows[0].recompose.index + '.json'));
   assert.deepEqual(record.method.sources, []);
   const originalPlan = (row: any) => json(join(run.folder, 'cases', row.k, 'plan', row.plan.index + '.json'));

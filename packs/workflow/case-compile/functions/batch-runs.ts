@@ -23,7 +23,33 @@ export const BATCH_RUNS_SCHEMA = 'compile-batch-runs@1';
 const RUN = /^run_[a-z0-9]+$/, RECORD = /^rec:[0-9a-f]{64}$/;
 export const batchRunsPath = (openFile: string): string => openFile.replace(/\.json$/u, '') + '.batches.json';
 
-const listed = (open: Record<string, unknown>): Array<Record<string, unknown>> => (Array.isArray(open.batches) ? open.batches.filter(isRecord) : []);
+/**
+ * A batch as an open record lists it. The Hub cuts the batches: `batch`, `total`, `count` and `cases`. Where it gave no judgement of a batch, the pipeline takes that one apart (withParts): each part
+ * is listed as a batch of its own, under a number no other batch has, with the number of the batch it is a part of (`of`) and the cases of that batch that are not in it (`without`).
+ */
+export type BatchRow = Record<string, unknown>;
+const listed = (open: Record<string, unknown>): BatchRow[] => (Array.isArray(open.batches) ? open.batches.filter(isRecord) : []);
+const names = (value: unknown): string[] => (Array.isArray(value) ? value.filter((one): one is string => typeof one === 'string') : []);
+/** The number the Hub knows a batch by: its own, or that of the batch it is a part of. */
+export const cutAs = (row: BatchRow): number => Number(row.of ?? row.batch);
+/** The cases of a batch the Hub cut that are in the run, whatever parts they are in now. */
+export const casesOfBatch = (open: Record<string, unknown>, batch: number): string[] => [...new Set(listed(open).filter((row) => cutAs(row) === batch).flatMap((row) => names(row.cases)))];
+/**
+ * The batches with their parts: the cases for which `partOf` gives a number stand under it, after the batches as the Hub cut them. Rows that hold parts already are cut anew from the whole of their
+ * batch, so a part can be taken apart again, and the rows of a later run, which the Hub has cut whole again, get the parts of the runs before.
+ */
+export function withParts(rows: readonly BatchRow[], partOf: (autoid: string) => number | undefined): BatchRow[] {
+  const whole: BatchRow[] = [], parts: BatchRow[] = [];
+  for (const [cut, group] of Map.groupBy(rows, cutAs)) {
+    const here = [...new Set(group.flatMap((row) => names(row.cases)))], all = [...new Set([...here, ...group.flatMap((row) => names(row.without))])];
+    const { of: _part, without: _others, ...first } = group[0]!;
+    for (const [batch, cases] of Map.groupBy(here, (autoid) => partOf(autoid) ?? cut)) {
+      const without = all.filter((autoid) => !cases.includes(autoid));
+      (batch === cut ? whole : parts).push({ ...first, batch, ...(batch === cut ? {} : { of: cut }), cases, count: cases.length, ...(without.length ? { without } : {}) });
+    }
+  }
+  return [...whole, ...parts.sort((a, b) => Number(a.batch) - Number(b.batch))];
+}
 /**
  * Whether the compile was cut into more than one batch. A later plan run of the compile, opened with exclusions, lists the batches
  * that still hold a case under the numbers they had, so one listed batch can be the third of three: its `total` says so.
@@ -75,9 +101,9 @@ export async function writeBatchRuns(openFile: string, runs: ReadonlyMap<number,
   } catch (error) { await rm(staged, { force: true }); throw error; }
 }
 
-/** The batch a case is in, as the open-compile file lists it; null for a compile of one batch and for a case the file does not list. */
+/** The batch a case is in, as the Hub cut it; null for a compile of one batch and for a case the file does not list. */
 export function batchOfCase(open: Record<string, unknown>, autoid: string): number | null {
   if (!inBatches(open)) return null;
   const found = listed(open).find((row) => Array.isArray(row.cases) && row.cases.includes(autoid));
-  return found !== undefined && Number.isInteger(found.batch) ? Number(found.batch) : null;
+  return found !== undefined && Number.isInteger(found.batch) ? cutAs(found) : null;
 }
