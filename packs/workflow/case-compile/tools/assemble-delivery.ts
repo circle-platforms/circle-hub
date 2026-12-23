@@ -13,7 +13,7 @@ import { isManaged } from '../functions/scope-delivery.ts';
 import { generateWorkbookSet, GENERATOR } from '../functions/generate.ts';
 import { hostDevices, sessionSyntaxRejected } from '../functions/session-rejections.ts';
 import { volumeOrder, type MovedCase } from '../functions/channels.ts';
-import { deliveryEvidence, leftForConflict, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, concludes, deviceOutputs, fidelityJudgeOf, judgeLine, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, planDisclosuresOf, rewriteCounts, neverReachedBed, parseSuccessors, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, WRITTEN_REPORT_FILES, keptInputBytes, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, programTexts, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type Defects, type DeliveryGround, type Dispatch, type FidelityJudges, type JobRow, type MissingFact, type NoteText, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
+import { deliveryEvidence, lastExecuted, type ExecutedWorkbook, leftForConflict, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, concludes, deviceOutputs, fidelityJudgeOf, judgeLine, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, planDisclosuresOf, rewriteCounts, neverReachedBed, parseSuccessors, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, WRITTEN_REPORT_FILES, keptInputBytes, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, programTexts, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type Defects, type DeliveryGround, type Dispatch, type FidelityJudges, type JobRow, type MissingFact, type NoteText, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
 import { DELIVERY_PREFIX, NOTES_DIRECTORY, deliveredRoundDirectories, roundDirectories, roundReturns, roundRows, rowsOfRound, type CaseView, type StateView } from '../functions/round-position.ts';
 import { stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
 import { canonicalJson } from '../functions/canonical-json.ts';
@@ -276,6 +276,7 @@ export function replyText(out: string, files: string[], cases: CaseOutcome[], in
     ...(rewritten.cases ? [`有 ${rewritten.cases} 条用例含模型改写的步骤（共 ${rewritten.steps} 处），未经作者确认，建议复核，逐项见交付报告。`] : []),
     ...(others.length && files.includes(REPORT_FILES.unsuccessful) ? [`失败用例的详细说明：${at(REPORT_FILES.unsuccessful)}`] : []),
     ...(files.includes('unsuccessful_cases.xlsx') ? [`失败用例的 Excel（未经测试执行）：${at('unsuccessful_cases.xlsx')}`] : []),
+    ...files.filter((name) => /^unsuccessful-[0-9]+\.xlsx$/.test(name)).map((name) => `失败用例的 Excel（最后一次测试执行用的）：${at(name)}`),
     `交付报告：${at(REPORT_FILES.report)}`,
   ].join('\n');
 }
@@ -668,7 +669,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
 
     const outputs: Array<{ name: string; bytes: Uint8Array }> = [];
     let passFile: { sha256: string } | null = null, unsuccessfulFile: { sha256: string } | null = null;
-    let passLast: MovedCase[] = [], unsuccessfulLast: MovedCase[] = [];
+    let passLast: MovedCase[] = [], unsuccessfulLast: MovedCase[] = [], executed: ExecutedWorkbook[] = [];
     const volumes = assembly.passRuns ?? (assembly.pass ? [assembly.pass] : []);
     const verifiedWorkbooks = volumes.map((dispatch, index) => {
       const recipes = recipesOf(plans.get(dispatch.plan_run)!);
@@ -693,8 +694,11 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
         if (matching.length !== 1) failCall('invalid_parameters', `测试用例 ${autoid} 的最近一次自动化用例缺少唯一可生成的内容`, '请检查原脚本编写结果中的排除、跳过和自动化用例绑定，再重新核验');
         return matching[0];
       });
-      // Historical workbooks keep their separate diagnostic artifact. Never synthesize an unverified managed volume.
-      if (!selected.some(isManaged)) {
+      // No managed workbook is put together that was never executed. Each of its cases that ran has the one it ran in, whose bytes were compared with the digest of the job above.
+      if (selected.some(isManaged)) {
+        executed = lastExecuted(items, dispatches);
+        for (const book of executed) outputs.push({ name: book.file, bytes: generateWorkbookSet(recipesOf(plans.get(book.plan_run)!)) });
+      } else {
         const bytes = generateWorkbookSet(selected, { merged: true });
         unsuccessfulLast = volumeOrder(selected).moved;
         outputs.push({ name: 'unsuccessful_cases.xlsx', bytes }); unsuccessfulFile = { sha256: sha256(bytes) };
@@ -850,7 +854,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       ? { schema: 'clarification-batch@1', count: clarificationQuestions.length, questions: clarificationQuestions }
       : undefined;
     const repeats = await repeatedDelivery(args.out, dispatches, started);
-    const input: ReportInput = { judge, ...(Object.keys(fidelityJudges).length ? { fidelityJudges } : {}), ...(made && Object.keys(made.suspected).length ? { suspected: made.suspected } : {}), ...(repeats ? { repeats } : {}), ...(Object.keys(userRulings).length?{userRulings}:{}),...(Object.keys(checkpoints).length?{checkpoints}:{}),...(Object.keys(rewrites).length ? { rewrites } : {}),...(Object.keys(replaced).length ? { replacements: replaced } : {}),...(Object.keys(claimed).length ? { claims: claimed } : {}),...(Object.keys(unmet).length ? { unmet } : {}),...(clarificationBatch ? { clarificationBatch } : {}),unsent, name: args.name ?? basename(resolve(args.out)), generatedAt: localMinute(now()), build: typeof lastPlan.build === 'string' ? lastPlan.build : null, assembly, notes, originals, excluded, files: { pass: passFile, unsuccessful: unsuccessfulFile }, logs, passAudit: { markers: markerCount, read, downgraded: hits.size, wordless }, placedLast: { pass: passLast, unsuccessful: unsuccessfulLast }, ...(scopeSummary ? { scope: scopeSummary } : {}) };
+    const input: ReportInput = { judge, ...(Object.keys(fidelityJudges).length ? { fidelityJudges } : {}), ...(made && Object.keys(made.suspected).length ? { suspected: made.suspected } : {}), ...(repeats ? { repeats } : {}), ...(Object.keys(userRulings).length?{userRulings}:{}),...(Object.keys(checkpoints).length?{checkpoints}:{}),...(Object.keys(rewrites).length ? { rewrites } : {}),...(Object.keys(replaced).length ? { replacements: replaced } : {}),...(Object.keys(claimed).length ? { claims: claimed } : {}),...(Object.keys(unmet).length ? { unmet } : {}),...(clarificationBatch ? { clarificationBatch } : {}),unsent, name: args.name ?? basename(resolve(args.out)), generatedAt: localMinute(now()), build: typeof lastPlan.build === 'string' ? lastPlan.build : null, assembly, notes, originals, excluded, files: { pass: passFile, unsuccessful: unsuccessfulFile, ...(executed.length ? { executed } : {}) }, logs, passAudit: { markers: markerCount, read, downgraded: hits.size, wordless }, placedLast: { pass: passLast, unsuccessful: unsuccessfulLast }, ...(scopeSummary ? { scope: scopeSummary } : {}) };
     // delivery-input.json is the report input as it is now, with the artifacts it will be listed with: a final step over several scopes reads it back (assemble-scopes.ts).
     input.artifacts = [...outputs.map(output => output.name), ...WRITTEN_REPORT_FILES, ...(args['keep-input'] === undefined ? [] : [REPORT_FILES.input])];
     const keptInput = args['keep-input'] === undefined ? null : keptInputBytes(input);
@@ -876,7 +880,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       unsent_runs: unsent,
       pass_audit: { markers: markerCount, read, downgraded: [...hits.entries()].map(([key, hit]) => { const [run, item] = key.split('\u0000'); return { run, item, where: hit.where, line: hit.line }; }), wordless },
       pass_volume: volumes.length > 1 ? { workbooks: verifiedWorkbooks, runs: volumes.map(d => d.run), items: acceptedItems } : assembly.pass ? { file: 'case.xlsx', sha256: passFile!.sha256, run: assembly.pass.run, job: assembly.pass.job, plan_run: assembly.pass.plan_run, items: acceptedItems, ...(passLast.length ? { moved_tail: passLast } : {}) } : null,
-      unsuccessful_volume: assembly.unsuccessful ? { ...(unsuccessfulFile ? {file:'unsuccessful_cases.xlsx',sha256:unsuccessfulFile.sha256} : {}), items: assembly.unsuccessful.items.map((autoid) => ({ autoid, plan_run: assembly.unsuccessful!.sources[autoid].plan_run, run: assembly.unsuccessful!.sources[autoid].run })), dispatched: false, ...(unsuccessfulLast.length ? { moved_tail: unsuccessfulLast } : {}) } : null,
+      unsuccessful_volume: assembly.unsuccessful ? { ...(unsuccessfulFile ? {file:'unsuccessful_cases.xlsx',sha256:unsuccessfulFile.sha256} : executed.length ? { workbooks: executed } : {}), items: assembly.unsuccessful.items.map((autoid) => ({ autoid, plan_run: assembly.unsuccessful!.sources[autoid].plan_run, run: assembly.unsuccessful!.sources[autoid].run })), dispatched: executed.length > 0, ...(unsuccessfulLast.length ? { moved_tail: unsuccessfulLast } : {}) } : null,
       ...(clarificationBatch ? { clarification_batch: clarificationBatch } : {}),
       ...(keptInput === null ? {} : { input: { file: REPORT_FILES.input, sha256: sha256(keptInput) } }),
       hints,
