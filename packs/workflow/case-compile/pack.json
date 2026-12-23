@@ -864,8 +864,8 @@
     },
     {
       "path": "functions/sibling-reference.ts",
-      "sha256": "962995906b4f584bcad0d7a12a61daabfab9926ae0bde2860834014d523be086",
-      "size": 9468
+      "sha256": "ef63846f4dd1ef54b55d76d77124970d5d78d7ba7ffa199d0a067f9f195fe4f8",
+      "size": 9477
     },
     {
       "path": "functions/slot-record.ts",

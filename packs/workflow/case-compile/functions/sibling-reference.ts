@@ -51,7 +51,7 @@ export function planCommandLines(plan: unknown): string[] {
 export function planCheckedLines(plan: unknown): string[] {
   const claim = isRecord(plan) && isRecord(plan.slots) ? (Array.isArray(plan.slots.plan) ? plan.slots.plan[0] : plan.slots.plan) : null;
   const data = isRecord(claim) && isRecord(claim.data) ? claim.data : {}, steps = Array.isArray(data.steps) ? data.steps : [], blocks = (Array.isArray(data.blocks) ? data.blocks : []).filter(isRecord);
-  const read = new Set(blocks.flatMap((block) => [block.input_register, block.from, block.left, block.right].filter((name) => typeof name === 'string')));
+  const read = new Set<unknown>(blocks.flatMap((block) => [block.input_register, block.from, block.left, block.right].filter((name) => typeof name === 'string')));
   const calls = [...(Array.isArray(data.expects) ? data.expects : []).map((expect) => (isRecord(expect) && typeof expect.after === 'number' ? steps[expect.after - 1] : null)),
     ...blocks.filter((block) => (Array.isArray(block.assertions) && block.assertions.length > 0) || read.has(block.output) || read.has(block.register) || read.has(block.id)).map((block) => block.call)];
   return calls.flatMap((call) => (isRecord(call) && Array.isArray(call.args) ? call.args.filter((value): value is string => typeof value === 'string') : []));
