@@ -20,12 +20,6 @@ export interface ScriptAudit { files: number; issues: ScriptIssue[]; reviewed: C
 
 /** Only this source fragment was reviewed; no filesystem operation is exempt as a whole. */
 export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
-  file: 'packs/workflow/case-compile/functions/batch-runs.ts',
-  operation: 'rename', call: 'rename(staged, path)',
-  snippetSha256: '37cb2f5370fd078966df0ba77b761bdf98a0de6273406784751e1510450d83c9',
-  reviewer: 'Claude', date: '2026-12-15',
-  reason: '临时文件由本方法用 wx 新建为普通文件，路径是目标文件名加进程号后缀，与目标同目录；rename 只作这一个登记文件的原子替换，失败时删除临时文件；不能创建链接，也不改名目录。',
-}, {
   file: 'packs/workflow/case-compile/functions/compile-schedule.ts',
   operation: 'rename', call: 'rename(temp, INDEX)',
   snippetSha256: '9a755ff0a714aee8ad10b40d31c000e887bc3de8a5a7a22152709add9296cc24',
