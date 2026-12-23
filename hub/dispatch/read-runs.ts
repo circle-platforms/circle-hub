@@ -276,8 +276,10 @@ async function stepFollower(
     const fresh = await readAppended(store, follower.cursor, RESERVATION_WATCH);
     if (follower.cursor.held.position < follower.cursor.settled) {
       resetFollower(follower);
-    } else if (fresh.length > 0) {
-      follower.arrived.push(...fresh);
+    } else {
+      // `push(...fresh)` would pass every row as an argument, which fails above about 124,000 of them, and the cursor has
+      // moved on by then: it never returns those rows again.
+      follower.arrived = follower.arrived.concat(fresh);
     }
   }
   if (follower.cursor === null) {

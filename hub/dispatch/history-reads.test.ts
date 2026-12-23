@@ -3,7 +3,8 @@
 // must cost no more reading than a short one.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { sha256Hex, type ActionBody, type RecordStore, type Transaction } from '../records/api.ts';
+import pg from 'pg';
+import { IntegrityError, sha256Hex, type ActionBody, type RecordStore, type Transaction } from '../records/api.ts';
 import { startPostgres, type TemporaryPostgres } from '../testing/postgres.ts';
 import { openTestRecords, type TestRecordsKit } from '../testing/records.ts';
 import { isDone, isFrozen, type Event, type JobBinding, type Journal } from './journal.ts';
@@ -25,11 +26,15 @@ type Asked = Pick<DispatchService, 'activeLeaseJobs' | 'journal'> & {
   latestDispatchedOwner(binding: JobBinding): Promise<string | null>;
   latestExecutorHold(executor: string): Promise<{ job: string; bed: string; state: string } | null>;
 };
-/** The service on a view of the store that notes the event of every body it hands out, or that lacks some of the methods. */
-function asked(without: readonly string[] = []): { service: Asked; store: RecordStore; read: Event[] } {
+/**
+ * The service on a view of the store that notes the event of every body it hands out, that lacks some of the methods, or
+ * that answers one of them in another way.
+ */
+function asked(without: readonly string[] = [], instead: Partial<RecordStore> = {}): { service: Asked; store: RecordStore; read: Event[] } {
   const read: Event[] = [];
   const store = new Proxy(kit.store, { get(target, key) {
     if (without.includes(String(key))) return undefined;
+    if (key in instead) return Reflect.get(instead, key);
     const method = Reflect.get(target, key, target) as unknown;
     if (typeof method !== 'function') return method;
     if (!['find', 'findBatch', 'findMany', 'findFirstMany', 'get', 'getByKey', 'getMany'].includes(String(key))) return method.bind(target);
@@ -234,4 +239,48 @@ test('a call reads as much of 400 finished jobs as of 10', { timeout: 600_000 },
   const few = await reads(10);
   assert.deepEqual(await reads(400), few);
   assert.deepEqual([few['a device read after another one'], few['the next device read']], [3, 0], 'the three events of the read before, once');
+});
+
+test('no job in use is lost in a burst of more events than a call takes arguments', { timeout: 120_000 }, async () => {
+  begin();
+  const resource = 'synthetic/burst/device-0', binding = bindingOf('burst', 'synthetic-burst', [resource]);
+  // What the events of other environments add to one answer of the log, without writing that many events.
+  let burst = 0;
+  const { service, store } = asked([], { appended: async (query, tx) => [
+    ...await kit.store.appended!(query, tx),
+    ...Array.from({ length: burst }, (_, n) => ({ position: 0, digest: sha256Hex('an event elsewhere'), kind: 'action' as const, key: 'dispatch.resource', value: String(n) })),
+  ] });
+  await follow(store);
+  pass(50);
+  await service.journal.append(binding, 'reservation', 'validate', 'completed', { binding });
+  const busy = [{ key: resource, job: binding.job }];
+  burst = 200_000;
+  assert.deepEqual(await service.activeLeaseJobs([resource]), busy, 'the call that meets the burst');
+  burst = 0;
+  assert.deepEqual(await service.activeLeaseJobs([resource]), busy, 'the calls after it');
+});
+
+test('an intent of another environment that cannot be read does not stop the question about this one', { timeout: 120_000 }, async () => {
+  begin();
+  const { service } = asked();
+  const [theirs, mine] = ['theirs', 'mine'].map((name) => bindingOf(`damage-${name}`, `synthetic-damage-${name}`, [`synthetic/damage-${name}/device-0`], `usr_${name}`)) as [JobBinding, JobBinding];
+  let damaged = '';
+  for (const binding of [theirs, mine]) for (const [phase, detail] of [['reservation', { binding }], ['intent', { on_behalf_of: binding.user }], ['complete', { done: true }]] as const) {
+    pass(50);
+    const { digest } = await service.journal.append(binding, phase, 'validate', 'completed', detail);
+    if (binding === theirs && phase === 'intent') damaged = digest;
+  }
+  const client = new pg.Client({ ...kit.database, ssl: false });
+  await client.connect();
+  const alter = (from: string, to: string) => client.query('UPDATE records SET body = replace(body, $1, $2) WHERE digest = $3', [from, to, damaged]);
+  try {
+    // Behind the triggers that keep a record as it was written, as damage to the storage would be.
+    await client.query("SET session_replication_role = 'replica'");
+    await alter('usr_theirs', 'usr_nobody');
+    assert.equal(await service.latestDispatchedOwner(bindingOf('damage-next', mine.executor, mine.resources)), 'usr_mine');
+    await assert.rejects(service.latestDispatchedOwner(bindingOf('damage-next', theirs.executor, theirs.resources)), IntegrityError, 'their own history still tells of the damage');
+  } finally {
+    await alter('usr_nobody', 'usr_theirs');
+    await client.end();
+  }
 });

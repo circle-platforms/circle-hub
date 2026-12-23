@@ -78,7 +78,8 @@ export class Journal {
    * order they were stored, so the bodies read are those from the newest of the phase back to the first one under an entry,
    * and a few before it: never the history. What is newest is decided by the time of the record, not by its place. The event
    * counts only when all of the phase from its time on were read and no other one of them is under an entry. Otherwise, and
-   * where the store has no such index, the answer is undefined and the caller has to read the history.
+   * where the store has no such index or one of the bodies cannot be read, the answer is undefined and the caller has to read
+   * the history.
    */
   async newest(phase: string, under: readonly IndexEntry[]): Promise<Event | null | undefined> {
     const { store } = this.records;
@@ -106,7 +107,9 @@ export class Journal {
     if (first === place.size) return null;
     // Eight before it: of two dispatches at once, the one that took its time later can be stored first.
     const front = [...place.keys()].slice(0, first + 9);
-    const rows = await store.getMany<ActionBody>(front);
+    let rows: Map<string, Event>;
+    // Most of these events belong to other environments. A damaged one of theirs says nothing about this environment.
+    try { rows = await store.getMany<ActionBody>(front); } catch (error) { if (error instanceof IntegrityError) return undefined; throw error; }
     const newest = rows.get(front[first]);
     if (!newest) return undefined;
     const since = front.filter((digest) => (rows.get(digest)?.created_at ?? '') >= newest.created_at);
