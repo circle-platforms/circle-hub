@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-compile",
-  "version": "3.38.1",
+  "version": "3.38.2",
   "kind": "workflow",
   "dependencies": [
     {
@@ -629,8 +629,8 @@
     },
     {
       "path": "functions/managed-sessions.ts",
-      "sha256": "c3520c3783606dfd3f91612b3b18e5beb89bc5aaab07e498b582c3761f8fdc66",
-      "size": 30653
+      "sha256": "9a536c85619f6546cfad96c4d1d5e0b946624afa9e0aa6e3683f39c76e1e31cc",
+      "size": 31889
     },
     {
       "path": "functions/manifest.ts",
@@ -974,7 +974,7 @@
     },
     {
       "path": "samples/negative/typed-dispatch_policy.json",
-      "sha256": "a7c5493c4507f17d3a9574a642e6135760c8e40b31a311faf09939bab675dd09",
+      "sha256": "c93de70b6438e78c15d771c4662b4bf1f41f2d772dfcdc40583de6572fdc6010",
       "size": 196519
     },
     {
@@ -1014,7 +1014,7 @@
     },
     {
       "path": "samples/negative/typed-workbook_verified.json",
-      "sha256": "545adef36ec0e3a9232fe2a9a50cba190e8b05416e77b2979493c45910fe17fd",
+      "sha256": "e310e769406c891ac665f246c81a99fad852503f8f9ad254ce12c8eaef9e1eed",
       "size": 196523
     },
     {
@@ -1104,7 +1104,7 @@
     },
     {
       "path": "samples/positive/typed-dispatch_policy.json",
-      "sha256": "1c8abbf19048d2ec30be41e6f09f1b5697d807d281d9a59a26dfc88dece5d895",
+      "sha256": "2a6e16c9e3ea17aa66d02ad7694308e7729ff1b7d5f988cc6fd426f9b32af841",
       "size": 196472
     },
     {
@@ -1149,7 +1149,7 @@
     },
     {
       "path": "samples/positive/typed-workbook_verified.json",
-      "sha256": "42778b9d0ef1622aeefe008febf2ddba995650388d444407cd7a17a4925bec0f",
+      "sha256": "16e7b8489e427a869ec9b55bdd50804d1ac5216e11b93396ecabe86a37fea52d",
       "size": 196476
     },
     {
@@ -1254,7 +1254,7 @@
     },
     {
       "path": "tables/workbook-format.json",
-      "sha256": "e5e470918640ed0cf09770abbd53ad497d11324f8d4b9b13e01315bf88291125",
+      "sha256": "c118f2f9871756154f959a84b2525b5b5e64d91acfcc9390c28ac3dd7f197c27",
       "size": 553
     },
     {
@@ -1374,8 +1374,8 @@
     },
     {
       "path": "tools/h2peer.md",
-      "sha256": "7ca22c689a276cf00df4553f515121bda54537cb19f3c4c080baf7548684589a",
-      "size": 5419
+      "sha256": "1f0836866c6c7b22ca09534f4b795dbb5c39d34d728a1421de0dd173773385c6",
+      "size": 5506
     },
     {
       "path": "tools/host-read.cli.json",

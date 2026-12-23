@@ -14,7 +14,7 @@ Put it on a host with a step whose `file` names it, then run it with ordinary co
   `nohup python3 /tmp/c12_h2.py serve 18612 --run 300 >/tmp/c12_srv.log 2>&1 </dev/null & sleep 1`
   Read `/tmp/c12_srv.log` in a later step. It starts with `READY PORT=18612`; whenever things go quiet a fresh `SUM` block is written, so the last `SUM` lines are current. Stop it in cleanup with `pkill -f c12_h2.py`.
 - Requesting side in the foreground, when only its result matters: `timeout 25 python3 /tmp/c12_h2.py request 192.0.2.70 80 --wait 15` with `keywords.timeout` 30.
-- Requesting side in the background, when the device is to be queried while the connection stands: `nohup python3 /tmp/c12_h2.py request 192.0.2.70 80 --hold 40 >/tmp/c12_cli.log 2>&1 </dev/null & sleep 3`, then the device query, then a wait of more than the rest of `--hold`, then `cat /tmp/c12_cli.log`. Hold connections this way rather than with a load generator, whose connections come and go: a query of the connection table can then find none.
+- Requesting side in the background, when the device is to be queried while the connection stands: `nohup python3 /tmp/c12_h2.py request 192.0.2.70 80 --hold 40 >/tmp/c12_cli.log 2>&1 </dev/null & sleep 3`, then the device query, then a wait of more than the rest of `--hold`, then `cat /tmp/c12_cli.log`. `--hold` keeps the connections without an open stream. Where what the device shows depends on open streams, keep one open as well: `--open` here, or `--delay` on the answering side. The `SUM` lines come only when the hold is over.
 
 ## What to ask for
 
