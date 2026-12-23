@@ -2,10 +2,10 @@
 // What a change of a pack takes along is done here, in the same step, and not by hand afterwards: the copy of a module two
 // packs share is rewritten from its source, and the files that name a pack's version follow the version in its manifest.
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PACK_DIRECTORIES } from '../packs/workflow/case-review/packaging.ts';
+import { manifestProblems, PACK_DIRECTORIES } from '../packs/workflow/case-review/packaging.ts';
 import { canonicalJson } from '../hub/refs/api.ts';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
@@ -144,13 +144,60 @@ export function preparePacks(paths: readonly string[], options: { root?: string;
   }
 }
 
-function main(args: string[]): void {
+/** The generator of the copies that packs embed from each other: it runs before any manifest is signed. */
+function embeddedCopies(root: string, args: readonly string[] = []): { status: number | null; said: string } {
+  const result = spawnSync(process.execPath, [resolve(root, 'tools/gen-contracts.ts'), ...args], { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+  return { status: result.status, said: result.stdout + result.stderr };
+}
+
+/** Every pack directory of the repository, relative to its root. */
+export function allPacks(root = ROOT): string[] {
+  return ['product', 'skill', 'system', 'workflow'].flatMap((kind) => readdirSync(resolve(root, 'packs', kind), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && existsSync(resolve(root, 'packs', kind, entry.name, 'pack.json'))).map((entry) => `packs/${kind}/${entry.name}`)).sort();
+}
+
+/** Whether a pack has a generator of its own: a pack of texts alone has a manifest and nothing derived. */
+const hasGenerator = (path: string, root: string, shared: Readonly<Record<string, string>>): boolean => existsSync(resolve(root, path, 'pack-files.ts')) || existsSync(resolve(root, path, 'api.ts')) || Object.hasOwn(shared, path.split('/').at(-1)!);
+
+export const REFRESH = 'node tools/prepare-packs.ts --all';
+/**
+ * The files of the given packs that no longer follow what they are made from: embedded copies, role files, field lists and manifests. Each owner's own
+ * check says which. A pack whose role text changed without its role file reached a compile as the old text; nothing before that said so.
+ */
+export async function stalePackFiles(paths: readonly string[], root = ROOT, shared = PACK_DIRECTORIES): Promise<string[]> {
+  const copies = embeddedCopies(root, ['--check']), stale = copies.status === 0 ? [] : copies.said.trim().split('\n').filter((line) => /^ {2}\S/.test(line)).map((line) => line.trim());
+  if (copies.status !== 0 && stale.length === 0) stale.push(copies.said.trim());
+  const owned = paths.filter((path) => hasGenerator(path, root, shared));
+  for (const path of paths.filter((one) => !owned.includes(one))) stale.push(...(await manifestProblems(resolve(root, path))).map((problem) => `${path.split('/').at(-1)}: ${problem}`));
+  for (const pack of preparationPlan(owned, root, shared)) {
+    const args = pack.args.map((arg) => (arg === '--write' ? '--check' : arg === 'sign' ? 'check' : arg));
+    const result = spawnSync(process.execPath, [pack.script, ...args], { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+    if (result.status !== 0) stale.push(...(result.stderr.trim() || result.stdout.trim() || `${pack.id}: the check did not end`).split('\n').map((line) => (line.startsWith(`${pack.id}: `) ? line : `${pack.id}: ${line}`)));
+  }
+  return stale;
+}
+
+function refreshCopies(root: string): void {
+  const copies = embeddedCopies(root);
+  if (copies.status !== 0) throw new Error(`内嵌的模块副本没有更新：${copies.said.trim()}`);
+}
+
+async function main(args: string[]): Promise<void> {
+  if (args[0] === '--check' && args.length === 1) {
+    const stale = await stalePackFiles(allPacks());
+    if (!stale.length) return void console.log('所有包的派生文件都是最新的');
+    console.error(`有 ${stale.length} 处派生文件没有跟着改动更新：\n${stale.map((line) => `  ${line}`).join('\n')}\n运行 ${REFRESH} 更新`);
+    process.exitCode = 1;
+    return;
+  }
+  refreshCopies(ROOT);
+  if (args[0] === '--all' && args.length === 1) return preparePacks(allPacks().filter((path) => hasGenerator(path, ROOT, PACK_DIRECTORIES)));
   if (args[0] === '--changed' && args.length === 2) {
     const packs = changedPacks(args[1]);
     if (!packs.length) return void console.log('没有改动的包');
     preparePacks(packs, { base: args[1] });
   } else if (args.length && args.every(arg => !arg.startsWith('-'))) preparePacks(args);
-  else throw new Error('用法：node tools/prepare-packs.ts <包目录>… | --changed <基线提交>');
+  else throw new Error('用法：node tools/prepare-packs.ts <包目录>… | --changed <基线提交> | --all | --check');
 }
 
-if (import.meta.main) try { main(process.argv.slice(2)); } catch (error) { console.error(error instanceof Error ? error.message : '清单准备未完成'); process.exitCode = 1; }
+if (import.meta.main) try { await main(process.argv.slice(2)); } catch (error) { console.error(error instanceof Error ? error.message : '清单准备未完成'); process.exitCode = 1; }

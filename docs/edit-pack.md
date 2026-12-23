@@ -48,6 +48,10 @@ nav_order: 7
 # 顶层三段包（A 类 / B 类通用）
 node tools/prepare-packs.ts packs/workflow/<工作流ID>
 # 或：node tools/prepare-packs.ts packs/skill/<技能ID>
+# 一次更新全部包的派生文件（内嵌副本、角色文件、字段表、清单）：
+node tools/prepare-packs.ts --all
+# 只检查、不改动，逐个点名哪一份没有跟着更新：
+node tools/prepare-packs.ts --check
 
 # 若属于四段路径嵌套子包，改用子包各自 api.ts sign：
 # node packs/workflow/<工作流ID>/<子包名>/api.ts sign
