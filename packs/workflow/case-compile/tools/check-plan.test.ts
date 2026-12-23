@@ -669,7 +669,7 @@ test('plan-ir@1 lowers via check-plan --run, leaves source IR intact on disk, an
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-test('check-plan enforces prior_rejections from beside pipeline.json, invalidates cache, allows changed setup, and respects target_side attribution', async () => {
+test('check-plan tells of a command the device rejected before and accepts the plan, also from the cache, and says nothing once its setup changed or the failure is of the device', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'cc-check-repeat-'));
   try {
     const { extractPriorDeviceRejections } = await import('../functions/rework-history.ts');
@@ -727,16 +727,15 @@ test('check-plan enforces prior_rejections from beside pipeline.json, invalidate
     }));
     await writePipeline('producer_error');
 
-    // Same plan file now MUST bypass/invalidate previous cache entry and fail with repeated_device_rejection
-    const rejected = await runCli(['--file', planFile, '--run', runDir]);
-    assert.equal(rejected.code, 1, rejected.stdout);
-    const rejOut = JSON.parse(rejected.stdout);
-    assert.equal(rejOut.ok, false);
-    assert.ok(rejOut.problems.some((p: { code?: string; message: string }) => p.code === 'repeated_device_rejection' && p.message.includes('widget health interval 60') && p.message.includes('widget-seat.configure')));
-    for (const problem of rejOut.problems) assertEnglish(problem.message);
-    assertEnglish(rejected.stderr);
+    // The answer kept for the plan before is not given again: the same plan is accepted, with what the device said. A second call reads it from the cache.
+    for (const _call of ['checked', 'from the cache']) {
+      const told = await runCli(['--file', planFile, '--run', runDir]), out = JSON.parse(told.stdout);
+      assert.deepEqual([told.code, out.ok, out.problems], [0, true, []], told.stdout);
+      assert.match(out.advice[0], /round 1, "widget health interval 60" through widget-seat\.configure, device reply: .*Prerequisite not configured/);
+      for (const line of out.advice) assertEnglish(line);
+    }
 
-    // 3. Reordering a setup step BEFORE the refused command changes preceding setup -> allowed!
+    // 3. Behind a setup in another order the command is not sent as it was.
     const reordered = structuredClone(planObj);
     const origSteps = reordered.slots.plan[0]!.data.steps;
     reordered.slots.plan[0]!.data.steps = [origSteps[1]!, origSteps[0]!, origSteps[2]!];
@@ -744,14 +743,14 @@ test('check-plan enforces prior_rejections from beside pipeline.json, invalidate
     await writeFile(planFile, JSON.stringify(reordered));
     const allowedReordered = await runCli(['--file', planFile, '--run', runDir]);
     assert.equal(allowedReordered.code, 0, allowedReordered.stderr + allowedReordered.stdout);
-    assert.equal(JSON.parse(allowedReordered.stdout).ok, true);
+    assert.doesNotMatch(allowedReordered.stdout, /has rejected/);
 
-    // 4. Restore unchanged plan, switch attribution to 'target_side' (Decision 218) -> allowed & cache invalidated
+    // 4. The plan as it was, with a failure the analysis attributes to the device (decision 218): the command is sent again on purpose.
     await writeFile(planFile, JSON.stringify(planObj));
     await writePipeline('target_side');
     const allowedTargetSide = await runCli(['--file', planFile, '--run', runDir]);
     assert.equal(allowedTargetSide.code, 0, allowedTargetSide.stderr + allowedTargetSide.stdout);
-    assert.equal(JSON.parse(allowedTargetSide.stdout).ok, true);
+    assert.doesNotMatch(allowedTargetSide.stdout, /has rejected/);
 
     // Scope writers use global case directories. Read the state of the scope that owns the frozen run, and recover
     // a rejection from the same round's files if the earlier checkpoint did not have the sent_through field.

@@ -9,8 +9,6 @@ import { PLAN_IR_SCHEMA_VERSION } from './plan-ir.ts';
 import { hostFileTexts, HOST_WIDTH_LINE } from './generated/skills/command-tools/plan-lowering/host-file.ts';
 import { planScripts, scriptCall, scriptLine, scriptTexts, type PlanScript } from './generated/skills/command-tools/plan-lowering/host-script.ts';
 import { CallFailure, isRecord, wrapProseLine } from './text.ts';
-import { commandTokens } from './generated/skills/command-tools/command-check/grammar.ts';
-import { selectedCatalog, type LockedTree } from './generated/skills/command-tools/command-check/catalog-selection.ts';
 
 export const SESSION_RETAINED_CHARS = 12_000;
 export const SESSION_RETENTION_NEAR_CHARS = 11_000;
@@ -2051,10 +2049,11 @@ export function rejectedAdaptations(proof: unknown, run: string, autoid: string,
   return origins;
 }
 
-export function findRepeatedDeviceRejection(planRaw: unknown, priorRejections: readonly PriorDeviceRejection[]): RepeatedDeviceRejection | null {
-  if (!priorRejections.length) return null;
-  const cmds = extractPlanCommandItems(planRaw).filter((item) => !item.cleanup);
-  for (const item of cmds) {
+/** The commands of a plan the device rejected before, sent as they were then. */
+export function repeatedDeviceRejections(planRaw: unknown, priorRejections: readonly PriorDeviceRejection[]): RepeatedDeviceRejection[] {
+  if (!priorRejections.length) return [];
+  const found = new Map<PriorDeviceRejection, RepeatedDeviceRejection>();
+  for (const item of extractPlanCommandItems(planRaw).filter((one) => !one.cleanup)) {
     const n = normWs(item.command), u = unquoteSimpleTokens(n);
     // What the device refused at execution is what the command says, and quotes around a plain word do not change that. A syntax rejection is about how the
     // command is written: with the word it marked in quotes the device's parser reads another command. On 2026-12-15 a device marked `*.com` in a command sent
@@ -2069,43 +2068,11 @@ export function findRepeatedDeviceRejection(planRaw: unknown, priorRejections: r
     const hit = priorRejections.find((r) => (r.normalized_command === n || (r.source !== 'syntax_rejected' && unquoteSimpleTokens(r.normalized_command) === u))
       && (!r.sent_through?.length || !item.object || !item.method || r.sent_through.some((call) => call.object === item.object && call.method === item.method))
       && (r.source === 'syntax_rejected' || !r.prior_setup?.length || r.prior_setup.some((seq) => sameSeq(seq, item.preceding_setup))));
-    if (hit) return { ...hit, ...(item.object && item.method ? { via: { object: item.object, method: item.method } } : {}) };
+    if (hit && !found.has(hit)) found.set(hit, { ...hit, ...(item.object && item.method ? { via: { object: item.object, method: item.method } } : {}) });
   }
-  return null;
+  return [...found.values()];
 }
 
-/**
- * The access levels (`CLI_LEVEL_*`) the locked command tree gives a command: those of the signatures of the deepest entry whose words the command begins
- * with. None where the tree does not know the command.
- */
-export function commandLevels(tree: LockedTree, command: string): string[] {
-  const tokens = commandTokens(command);
-  const selected = tokens ? selectedCatalog(tree, { base: '/commands', lines: [command] }, { allowMissingSignatures: true }) : null;
-  if (!tokens || !selected || !('entries' in selected)) return [];
-  const fits = selected.entries.filter((entry) => (entry.words as string[]).every((word, at) => tokens[at]?.value === word && !tokens[at]!.quoted));
-  const deepest = Math.max(0, ...fits.map((entry) => (entry.words as string[]).length));
-  const levels = new Set<string>();
-  for (const entry of fits) if ((entry.words as string[]).length === deepest) for (const signature of entry.signatures as unknown[]) if (isRecord(signature) && isRecord(signature.access) && typeof signature.access.name === 'string') levels.add(signature.access.name);
-  return [...levels];
-}
-
-/** The call the gate names: the one of the plan, when the rejection is known to have been of that call. */
-const namedCall = (hit: RepeatedDeviceRejection): string | null => (hit.sent_through?.length && hit.via ? `${hit.via.object}.${hit.via.method}` : null);
-
-/** What the writer is told when its plan sends again a command the device rejected through the same call (model-facing). */
-export function repeatedRejectionNote(hit: RepeatedDeviceRejection, levels: readonly string[]): string {
-  const call = namedCall(hit);
-  return [
-    `Round ${hit.round}: the device rejected "${hit.command}"${call ? ` sent through ${call}` : ''} (device reply: ${hit.device_reply})`,
-    ...(levels.length ? [`The command tree lists the command at level ${levels.join(' / ')}`] : []),
-    `This plan sends it ${call ? `through ${call} ` : ''}again`,
-  ].join('. ');
-}
-
-/** The same fact for the person who reads why the case stopped. */
-export function repeatedRejectionReason(hit: RepeatedDeviceRejection, levels: readonly string[]): string {
-  const call = namedCall(hit), level = levels.length ? `；命令树里它的级别是 ${levels.join('、')}` : '';
-  return call
-    ? `重复第 ${hit.round} 轮已遭设备拒收的命令“${hit.command}”，仍经 ${call} 下发（设备回复：${hit.device_reply}）${level}；命令和下发方法都没有改，禁止直接重发`
-    : `重复第 ${hit.round} 轮已遭设备拒收的命令“${hit.command}”（设备回复：${hit.device_reply}）${level}；禁止未改写命令直接重发`;
-}
+/** What the writer is told of them (model-facing): what the device said, for the writer to weigh. The call is named where the rejection is known to have been of it. */
+export const repeatedRejectionNote = (hits: readonly RepeatedDeviceRejection[]): string =>
+  `The device has rejected ${hits.length} command(s) of this plan before, sent in the same way: ${hits.map((hit) => `round ${hit.round}, "${hit.command}"${hit.sent_through?.length && hit.via ? ` through ${hit.via.object}.${hit.via.method}` : ''}, device reply: ${hit.device_reply}`).join('; ')}`;

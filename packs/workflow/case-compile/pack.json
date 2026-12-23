@@ -779,8 +779,8 @@
     },
     {
       "path": "functions/rework-history.ts",
-      "sha256": "063f3332032a38309d6009d996111cb14f76b031419372eff58f032735c90399",
-      "size": 145496
+      "sha256": "00c1f325273d94698f4972a44553b707c12006a4d6a522447b61a6c07bfe813c",
+      "size": 143363
     },
     {
       "path": "functions/round-position.ts",
@@ -859,8 +859,8 @@
     },
     {
       "path": "functions/stop-words.ts",
-      "sha256": "505a38977005628607a3c7b5f2bea6c1169f184f3616067a613c13bdb6e0e9ba",
-      "size": 2415
+      "sha256": "481f07ba8fb6bd2fe41711a969bf4bd17c14bdc4943b5cb16b42de1c992bc1ff",
+      "size": 2491
     },
     {
       "path": "functions/subagent-roles.ts",
@@ -1329,8 +1329,8 @@
     },
     {
       "path": "tools/check-plan.ts",
-      "sha256": "49286026dcb27e129b378d4a44cbc1098962a1774c5e8cbeb031524ce0294146",
-      "size": 55442
+      "sha256": "5e94ebf3b5d249fac8da1efbaf71f4a1d3dc432ca2c1c326c298f2208aba31fa",
+      "size": 55496
     },
     {
       "path": "tools/contract-lookup.cli.json",
@@ -1454,8 +1454,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "c887b6529b2fdf8be31f2ced01f33607747400e0ec19267814ab3aa9839f72a0",
-      "size": 261473
+      "sha256": "ad548b3a9e3d5fc03c872b9542408442362ce8400bc2fae9fa80710cf35e556f",
+      "size": 259388
     },
     {
       "path": "tools/plan-fields.md",

@@ -34,7 +34,7 @@ import { parsedPlanFile } from './submit-plans.ts';
 import { resolveCwdRoots, resolveExistingFileInsideCwd, resolveRun } from './workspace-path.ts';
 import { LATE_FILE, readLateFile, recompositionRecordOf, type RunLate } from '../functions/late.ts';
 import { authorStepCoverage, fidelityScope, fidelityBrief, fidelityJudgmentProblems, isFidelityBrief, problemsForModel, uncoveredAuthorStepText, unknownAuthorStepRefs, type FidelityBrief } from '../functions/fidelity.ts';
-import { commandLevels, extractPriorDeviceRejections, findRepeatedDeviceRejection, repeatedRejectionNote, type CallTarget, type PriorDeviceRejection } from '../functions/rework-history.ts';
+import { extractPriorDeviceRejections, repeatedDeviceRejections, repeatedRejectionNote, type CallTarget, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { checkReturnsFormat } from '../functions/returns-format.ts';
 import { SCOPES } from '../functions/compile-schedule.ts';
 import type {Verdict} from '../../../../contracts/generated/vocabulary.ts';
@@ -119,7 +119,7 @@ export function readyPlansBeside(file: string): Array<{ path: string; text: stri
 }
 
 /** Recover the calls of a rejection written before 50f2408a6a from its own case's kept plan and device returns.
- * Both the writer's self-check and the pipeline use this reader. An unreadable round keeps the original command-only comparison. */
+ * An unreadable round keeps the original command-only comparison. */
 export async function recoverPriorRejectionCalls(recorded: readonly PriorDeviceRejection[], prior: readonly Record<string, unknown>[],
   caseIds: ReadonlySet<string>, planIndex: string, root = process.cwd()): Promise<PriorDeviceRejection[]> {
   if (recorded.every(row => row.sent_through) || !/^\d+$/.test(planIndex)) return [...recorded];
@@ -164,7 +164,7 @@ export async function priorRejectionsBeside(file: string, parsedItem: string | n
   let target = cases.find((row) => row.k === caseK && (parsedItem === null || !isRecord(row.plan) || typeof row.plan.item !== 'string' || matchesItem(row, parsedItem)));
   if (!target && parsedItem !== null) target = cases.find((row) => matchesItem(row, parsedItem));
   if (!target) return [];
-  // Decision 218 parity with pipeline.ts: when the kept analysis attributes the failure to the device, repeating the refused command is allowed.
+  // Where the kept analysis attributes the failure to the device (decision 218), the command is sent again on purpose.
   const prior = Array.isArray(target.prior) ? target.prior.filter(isRecord) : [];
   if (prior.at(-1)?.attribution === 'target_side') return [];
   if (!Array.isArray(target.prior_rejections)) return [];
@@ -203,7 +203,7 @@ const PLAN_POINTER = String.raw`(?:(?:\/slots\/plan\/0(?:\/data)?(?=\/)|\/data(?
 const NAMED_PLACE = new RegExp(String.raw`(?<![\w.~-])${PLAN_POINTER}|第 (\d+) (步|块)|\bstep (\d+)\b`, 'g'), ONE_POINTER = new RegExp(`^${PLAN_POINTER}$`);
 const TO_DATA = /^(?:\/slots\/plan\/0(?:\/data)?|\/data|\/slots(?:\/plan)?)(?=\/|$)/;
 /** Problems whose message names no place of the plan: a number or a path in one is quoted from a command, from what a check looks for or from what the device said. */
-const NAMES_NO_PLACE: ReadonlySet<string> = new Set(['text_already_escaped', 'absence_never_fails', 'failed_lookup_passes', 'host_command_open', 'host_command_left_running', 'repeated_device_rejection']);
+const NAMES_NO_PLACE: ReadonlySet<string> = new Set(['text_already_escaped', 'absence_never_fails', 'failed_lookup_passes', 'host_command_open', 'host_command_left_running']);
 const stringsIn = (value: unknown): string[] => (typeof value === 'string' ? [value] : Array.isArray(value) ? value.flatMap(stringsIn) : isRecord(value) ? Object.values(value).flatMap(stringsIn) : []);
 export interface WriterTerms { nameOf(step: number): string; pointer(pointer: string): string; text(message: string): string; problems(found: readonly CheckProblem[]): CheckProblem[] }
 /**
@@ -393,17 +393,6 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     const mayFail = lookupsThatMayFail(checked.slots.expects, checked.slots.steps);
     if (mayFail) problems.push({ code: 'failed_lookup_passes', verdict: 'fail', pointer: `/slots/plan/0/data${checked.slots.steps[mayFail.step]!.origin ?? `/steps/${mayFail.step}`}`, message: mayFail.message });
   }
-  if (priorRejections.length > 0) {
-    const hit = findRepeatedDeviceRejection(expandedRecord, priorRejections);
-    if (hit) {
-      problems.push({
-        code: 'repeated_device_rejection',
-        verdict: 'fail',
-        pointer: checked.ok && checked.slots.blocks.length > 0 ? '/slots/plan/0/data/blocks' : '/slots/plan/0/data/steps',
-        message: repeatedRejectionNote(hit, catalog ? commandLevels(catalog, hit.normalized_command) : []),
-      });
-    }
-  }
   if (run === undefined) {
     if (!checked.ok) {
       for (const p of checked.problems) problems.push({ pointer: p.pointer, message: p.english ?? p.message });
@@ -445,6 +434,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     cleanupChecked = cfg.valid && cfg.contract!.cleanup !== undefined && catalog !== undefined && catalog.root === run.root && run.command_policy !== undefined && structureOk && authorityChecked;
     if (cfg.valid && checked.ok) advice = [...adviceForRun(checked.slots, cfg.contract!, cfg.profile!, cfg.beds!, ready), ...advice];
   }
+  advice = [...adviceOnRepeats(expandedRecord, priorRejections), ...advice];
   return result(checked.ok ? checked.slots : null, { structureOk, authorityChecked, cleanupChecked, coverage });
 
   function result(slots: PlanSlots | null, state: { structureOk: boolean; authorityChecked: boolean; cleanupChecked: boolean; coverage: HubCheckCoverage[] | undefined }): PlanCheckResult {
@@ -561,6 +551,14 @@ export function frozenConfig(run: unknown, objects?: Readonly<Record<string, unk
   return contract.ok && manifest.ok && profile?.ok === true
     ? { hasGroup: true, valid: true as const, contract: contract.contract, profile: profile.profile, beds: manifest.beds }
     : { hasGroup: true, valid: false as const, contract: null, profile: null, beds: null };
+}
+/**
+ * What the device said of commands this plan sends again as they were sent before. Until 2026-12-23 such a plan was refused: of 18 refusals 2 were right. The others were of
+ * a line that only its setup, its call or its quotes had kept from working, or of the author's own words, which the writer then changed.
+ */
+function adviceOnRepeats(record: unknown, rejections: readonly PriorDeviceRejection[]): string[] {
+  const hits = repeatedDeviceRejections(record, rejections);
+  return hits.length ? [repeatedRejectionNote(hits)] : [];
 }
 /** What is said of the texts of a plan whatever its run is: names of a fixed length that differ only in it, and checks that find what the plan wrote itself. */
 function adviceOnTexts(slots: PlanSlots, record: Record<string, unknown>): string[] {
@@ -789,7 +787,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
             const slots = readSlots(planDataOf(rec));
             if (slots.ok) {
               const payload = JSON.parse(cached.stdout) as Record<string, unknown>;
-              const recomputed = [...adviceForRun(slots.slots, cfg.contract!, cfg.profile!, cfg.beds!, ready), ...adviceOnTexts(slots.slots, rec)];
+              const recomputed = [...adviceOnRepeats(rec, priorRejections), ...adviceForRun(slots.slots, cfg.contract!, cfg.profile!, cfg.beds!, ready), ...adviceOnTexts(slots.slots, rec)];
               if (recomputed.length > 0) payload.advice = recomputed; else delete payload.advice;
               return { code: cached.code, stdout: JSON.stringify(payload) + '\n', stderr: cached.stderr };
             }

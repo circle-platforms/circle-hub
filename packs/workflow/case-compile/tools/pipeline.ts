@@ -26,12 +26,12 @@ import { carryPlansRun } from '../functions/carry-plans.ts';
 import { readTreeTexts, underTree, type TreeTexts } from '../functions/carry-knowledge.ts';
 import { hostShells, withHostWidth, type IsShell } from '../functions/host-width.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
-import { commandLevels, extractPriorDeviceRejections, findRepeatedDeviceRejection, rejectedAdaptations, repeatedRejectionNote, repeatedRejectionReason, type PriorDeviceRejection } from '../functions/rework-history.ts';
+import { extractPriorDeviceRejections, rejectedAdaptations, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { authoredWords, endsForConflict, planOriginal, reworkConflicts } from '../functions/rework-conflicts.ts';
 import { canonicalPath, commandPath, policyOf } from '../functions/authoring-brief.ts';
 import { readBriefCommands, readKnowledge } from './authoring-brief.ts';
 import { taskOptions, writeTaskBrief } from './task-brief.ts';
-import { downloadedTree, frozenConfig, loadRunObjects, recoverPriorRejectionCalls, runCheckPlan } from './check-plan.ts';
+import { frozenConfig, loadRunObjects, runCheckPlan } from './check-plan.ts';
 import { formatUnmatchedClaim, unmatchedClaimDetail, type UnmatchedClaimDetail } from '../functions/managed-sessions.ts';
 import { readLateFile, recompositionRecordOf, overlayOf } from '../functions/late.ts';
 import { recordSha256 } from '../functions/recomposition.ts';
@@ -1077,24 +1077,6 @@ async function toWriter(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'
   return dispatchWrite(state, c, g);
 }
 
-/**
- * The rejections of a case with the calls that sent them. A rejection recorded by Hub 0.5.34 or earlier holds no call (the first real compile on 0.5.34 was
- * under way when the field was added): it is read again from the returns and the plan of every round the state keeps, by the same extraction that records
- * it now, so that a compile under way is judged by the rule of one begun now. What cannot be read stays as recorded and is compared by its command alone.
- */
-async function rejectionsWithCalls(c: CaseState): Promise<PriorDeviceRejection[]> {
-  return recoverPriorRejectionCalls(c.prior_rejections ?? [], c.prior ?? [],
-    new Set([c.autoid, c.plan.item, c.recompose.item].filter(Boolean)), c.plan.index);
-}
-
-/** The levels the locked command tree of the plan run gives a command; none where the run keeps no tree or does not know the command. */
-async function treeLevels(planDir: string, command: string): Promise<string[]> {
-  try {
-    const tree = await downloadedTree(planDir, await readJson(join(planDir, 'run.json')));
-    return tree ? commandLevels(tree, command) : [];
-  } catch { return []; }
-}
-
 /** What the self-check may say of a plan that has passed on the device as it is: a command without an end of its own has been seen to end. */
 const PROVED_ON_DEVICE: ReadonlySet<string> = new Set(['host_command_open']);
 function onlyProved(run: ToolRun): boolean {
@@ -1145,14 +1127,6 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   const declared = await readJson(plan).catch(() => null);
   if (isPlanIr(declared)) { await mkdir(dirname(draftFile(c)), { recursive: true }); await replaceFile(draftFile(c), await readFile(plan)); }
   if (isRecord(declared) && declared.handling === 'skipped') { stop(c, `编写模型声明跳过：${String(declared.reason ?? '')}`, 'writer_skipped'); return null; }
-  // Decision 218: a failure the kept analysis attributes to the device is confirmed on the device, so the command it refused may be sent again;
-  // any other cause leaves the refused command for the writer to change.
-  if (c.prior_rejections?.length && c.prior?.at(-1)?.attribution !== 'target_side') {
-    const rawPlan = await readJson(plan).catch(() => null);
-    const lowered = rawPlan && isPlanIr(rawPlan) ? await resolvePlanWithRunDir(rawPlan, state.plan_dir).catch(() => null) : null;
-    const hit = findRepeatedDeviceRejection(lowered && lowered.ok ? lowered.value : rawPlan, await rejectionsWithCalls(c));
-    if (hit) { const levels = await treeLevels(state.plan_dir, hit.normalized_command); return rejected(repeatedRejectionReason(hit, levels), repeatedRejectionNote(hit, levels), 'command_repeated'); }
-  }
   return checkJudgment(state, c, g, 'commands', digestOf(bytes), carried);
 }
 
