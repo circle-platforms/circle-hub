@@ -6,7 +6,7 @@ import { buildCompileBrief, type BriefKnowledge, type CompileBriefV1 } from './a
 import { draftProblems } from './draft-shape.ts';
 import { withDefaults } from './plan-defaults.ts';
 import type { PriorRoundRecord } from './rework-history.ts';
-import { exampleDraft } from './writer-task.ts';
+import { exampleDraft, statedSignature } from './writer-task.ts';
 
 const ROOT = 'a'.repeat(64), hash = (sign: string): string => sign.repeat(64);
 const entry = (path: string, sign: string, statement: string, kind = 'definition') => ({ kind, statement, reference: `tree:${ROOT}${path}@${hash(sign)}` });
@@ -53,6 +53,13 @@ test('a command is told by its two signatures on one line, under its level and t
   assert.match(text, /^CLI_LEVEL_ENABLE, sent with cmd_enable:\n- show widget \[<arg1:string="">\]\nCLI_LEVEL_CONFIG, sent with cmd_config:\n- widget on <arg1:string>   manual: widget on <widget_name>$/m);
 });
 
+test('a signature has the numbers the tree states for a parameter, and those of its type where the description leaves a doubt', () => {
+  const told = (text: string): string => statedSignature(`widget size [<arg1:int 0..4294967295="65535">]\n  Set it\n  arg1: ${text}`);
+  assert.equal(told('Size for WIDGET/2. The value range is 16384 to 131,072, in octets. The default value is 65535.'), 'widget size [<arg1:int 16384..131072="65535">]');
+  for (const doubt of ['Size.', 'The range is 536~1460 or 0', 'Group (0 to 1023, or 1024 for all groups)', 'Rate (10-102400) or, by requests, (1-20000000)', 'From 5 to 5000000000'])
+    assert.equal(told(doubt), 'widget size [<arg1:int 0..4294967295="65535">]', doubt);
+});
+
 test('the calls of a step stand by what they send; those of a partition only for a case in one, and never the check of the executor or what the program writes', () => {
   const text = writerTask({ brief: briefOf(), knowledge });
   assert.ok(text.includes('- a line on the command line of a device: SEAT_0: cmd_enable, cmd_config\n- a line in the shell of a test host: host1 and host2: cmd\n- a wait of so many seconds: time: sleep'), text);
@@ -83,6 +90,12 @@ test('a first plan is shown the form of a draft, which is one: the schema knows 
   const near = JSON.parse(exampleDraft({ item: 'doc:01', calls: CALLS, atoms, segments, inside: true })) as Record<string, any>;
   assert.deepEqual(near.address_bindings, { device: { role: 'dut_interface', family: 'ipv4', device: 'dut0', subnet: '198.51.100.0/24' }, host: { role: 'client_host', family: 'ipv4', device: 'host2', same_subnet_as: 'device' } });
   assert.deepEqual([draftProblems(near), near.steps.map((step: Record<string, unknown>) => `${step.object}.${step.method}`)], [[], ['SEAT_0.cmd_seg_config', 'SEAT_0.cmd_seg_config', 'host2.cmd']]);
+});
+
+test('a marker of a failure is told with its exception: the line a check looks for', () => {
+  const brief = structuredClone(briefOf());
+  brief.materials.bed_facts = { ...brief.materials.bed_facts, facts_status: 'extracted_from_frozen_manifest', execution_failure_markers: ['Not carried out'] };
+  assert.ok(writerTask({ brief, knowledge }).includes('A line of output with one of these texts fails the case, unless a check of the plan looks for it: "Not carried out"'));
 });
 
 test('a rework says what its file holds and what the last run showed, and when a plan runs again as it is', () => {

@@ -346,6 +346,12 @@ function adaptationPartsOf(rows: ReturnType<typeof adaptationRows>): BriefAdapta
   }]);
 }
 
+export type CarriedOver = Pick<BriefAdaptationPart, 'atom' | 'action' | 'adapted_text' | 'commands' | 'command_refs' | 'equivalence_refs' | 'conditions'>;
+/** How a record carries the author's words over: the parts of each adaptation, or the adaptation itself where it has none. adaptation_parts of a brief holds the parts alone, and 36 records of a compile of 75 had none. */
+export function carriedOver(record: unknown): CarriedOver[] {
+  return isRecord(record) ? adaptationPartsOf(adaptationRows(record).map((one) => ({ ...one, path: one.path ?? '' }))) : [];
+}
+
 function preconditionRows(record: Record<string, unknown>): Array<{ row: Record<string, unknown>; path?: string }> {
   return (Array.isArray(record.preconditions) ? record.preconditions : []).flatMap((row, index) => isRecord(row) ? recordParts(row, `/preconditions/${index}`) : []);
 }

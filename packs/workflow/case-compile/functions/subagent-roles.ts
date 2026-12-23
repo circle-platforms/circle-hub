@@ -209,7 +209,7 @@ Write only the assigned record JSON file, then reply to the coordinator with one
 
 ## The form of a plan
 
-- \`steps\` with \`expects\` is the plain form; \`after\` is the number of the step whose output a check reads, from 1. \`blocks\` is for two things more: a check that a text of your own is absent, beside a check of the same output that finds something, and a value that is taken out of one output and used in a later command.
+- \`steps\` with \`expects\` is the plain form; \`after\` is the number of the step whose output a check reads, from 1. \`blocks\` is for what it cannot do: a check that a text of your own is absent, beside a check of the same output that finds something; a value that is taken out of one output and used in a later command; and the checks that the task file gives to blocks alone.
 - An address of the test environment stands in \`address_bindings\` and is written \`\${addr:<key>}\` elsewhere.
 - A Python script and any other long text is a file beside the plan file, as Python or the host reads it.
 - \`{{name:64|abc}}\` stands for a name of exactly 64 characters that begins with abc, \`{{domain:255|abc}}\` for a domain name.

@@ -45,7 +45,7 @@ steps: array — The calls of the plan in their order. A plan has steps with exp
   keywords*: same as plan-ir.manual_cleanup_blocks[].call.keywords
   description: string (non-empty) — One short Chinese sentence for the people who read the workbook: what this step does
   author_step_refs: array (minItems 1, maxItems 32) of string (non-empty) — The author's actions that this step carries out, by their ids, such as ["a1"]. Each action is named by at least one step
-  precondition_locator: Quote locator (see section below) — Where the manual or the author says that this configuration is needed, for a step that neither the author nor the task names
+  precondition_locator: Quote locator (see section below) — Where the manual or the author asks for what this step sets up, for a step that the author does not name
   file: Host file (see section below) — Puts a text on a test host, with args []: only where the executor runs no scripts, or for a file that is no program
 execution_requirements: array (minItems 1) — Only where the task lists criteria that the executor measures on a managed call: {after: the number of the step, or of the block, which then has output; expectation: the reference of the expected result; criterion: its id}, one entry for every expected result. Such a plan has expects [] and no assertions, items:
   after*: integer (1..)
@@ -60,7 +60,7 @@ expects: array — The checks of a plan with steps. A check that finds nothing f
   locator: Quote locator (see section below) — The expected result that the check serves, {"atom_id": "a2"}. Left out where the case has only one
   basis: "model_judgment" — Leave it out: the program writes it where the text does not stand in the expected result
   rationale: string (non-empty) — One Chinese sentence: why this text shows the expected result. Left out: the description of the step
-blocks: array — The other form of a plan, for one that looks for the absence of a text of its own, or puts a cell of a printed table into a later command. contract-lookup.ts --block '<kind>' gives what a kind does, its fields and an example, items:
+blocks: array — The other form of a plan, for one that looks for the absence of a text of its own, puts a cell of a printed table into a later command, or needs a check that this run has for blocks alone. contract-lookup.ts --block '<kind>' gives what a kind does, its fields and an example, items:
   id*: string (non-empty)
   kind*: "CONFIG" | "OBSERVE_ASSERT" | "OBSERVE_ONLY" | "CAPTURE" | "SELECT_CELL" | "CAPTURE_COMPARE" | "EXPECT_FROM" | "SLEEP" | "STEP" | "RESTORE_FROM"
   description: string (non-empty) — One short Chinese sentence for the people who read the workbook: what this block does

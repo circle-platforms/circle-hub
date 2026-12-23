@@ -15,12 +15,13 @@ import { fileURLToPath } from 'node:url';
 import {
   COMPILE_BRIEF_SCHEMA,
   validateCompileBrief,
+  carriedOver,
   commandPath,
   extractOriginalAtoms,
   type CompileBriefV1,
 } from '../functions/authoring-brief.ts';
 import { buildCaseIdSet, type PriorAttributionItem } from '../functions/rework-history.ts';
-import { checkFrozenItem, withLate } from '../functions/late.ts';
+import { checkFrozenItem, recompositionRecordOf, withLate } from '../functions/late.ts';
 import { detectCaseHeadingMarkers, escapeRegExp, extractScopeUserRulings } from '../functions/scope.ts';
 import {
   renderTaskBrief,
@@ -683,7 +684,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
     brief = renderWriterTask({
       autoid: compileBrief?.identity.autoid || caseRef, item: itemId, path: scope?.path ?? (caseTitle === undefined ? [] : [caseTitle]), atoms: compileBrief?.materials.original_case.atoms ?? extractOriginalAtoms(siblingItem), round, limit: compileBrief?.identity.attempt_limit ?? streak?.attemptLimit ?? 0, out: outPath,
       held: await heldPlan(cwd.canonical, outPath), ...(options.note?.trim() ? { note: options.note.trim() } : {}), rulings: (compileBrief?.task.user_rulings ?? []).map((row) => row.ruling),
-      brief: compileBrief ?? null, knowledge, rounds: priorRounds ?? [], logs: await Promise.all((priorRounds ?? []).map((one) => logOf(cwd.canonical, one.deviceEvidence?.logFile))), sessions: await sessionsOf(cwd.canonical, latest?.deviceEvidence), unrecorded: unrecordedAttribution,
+      brief: compileBrief ?? null, knowledge, carried: carriedOver(recompositionRecordOf(siblingItem, runCtx?.late ?? null)), rounds: priorRounds ?? [], logs: await Promise.all((priorRounds ?? []).map((one) => logOf(cwd.canonical, one.deviceEvidence?.logFile))), sessions: await sessionsOf(cwd.canonical, latest?.deviceEvidence), unrecorded: unrecordedAttribution,
       specifications: runCtx ? await specificationsOf(cwd.canonical, runCtx.directory) : [], reads: await hostReads(cwd.canonical), calls, checks: runCtx ? await checksOfRun(runCtx.directory) : null, references: (options.given ?? '').split('\n').map((line) => line.trim()).filter(Boolean),
       tools: writerTools({ skillDir: packReal, run: runArg ?? '<run dir>', out: outPath, host: hostRead }),
       workDir: cwd.canonical, scope: scopeText, lines: [...sent, ...await askedCommands(cwd.canonical, options.priorNotes, outPath)],
