@@ -437,6 +437,8 @@ export function renderTaskBrief(input: TaskBriefInput): string {
     `- Skill directory (read-only): ${skillDir}`,
     ...resolvedReferences.map((ref: ResolvedRoleReference) => `- ${ref.label} (\`${ref.relPath}\`${ref.size === undefined ? '' : `, ${sizeWords(ref.size)}`}): ${ref.fullPath}`),
   ];
+  // An analyst hands its conclusion back and has no tool to write a file with.
+  const writes = role.tools.includes('write_file');
   const headSections: string[] = [
     `Run this stage task as \`subagent_type="${subagentType}"\` (${role.stageName} / \`${role.agentName}\`).`,
     '',
@@ -448,7 +450,7 @@ export function renderTaskBrief(input: TaskBriefInput): string {
     ...(input.executionContext !== undefined ? [`- Execution scope declared by the author: ${JSON.stringify(input.executionContext)}`] : []),
     `- Round: ${round}`,
     `- Input / brief path: ${briefPath}`,
-    `- ${role.key === 'plan' ? 'Output' : 'Sole output'} file path: ${outPath}`,
+    ...(writes ? [`- ${role.key === 'plan' ? 'Output' : 'Sole output'} file path: ${outPath}`] : []),
     ...wrapProseLine('- Round note: ', trimmedNote),
     '',
     '## Skill directory and reference files (verified paths)',
@@ -457,9 +459,9 @@ export function renderTaskBrief(input: TaskBriefInput): string {
     '## Tool and permission boundaries',
     `- Allowed tools: ${role.tools.join(', ')}`,
     ...(role.key === 'plan' ? ['The workflow can also supply structured_output for the final hand-back. It does not write or validate the plan.'] : []),
-    ...(role.maxTurns === undefined ? [] : [`- Model turn cap: ${role.maxTurns} turns; when reached, end with the file written so far.`]),
+    ...(role.maxTurns === undefined ? [] : [`- Model turn cap: ${role.maxTurns} turns${writes ? '; when reached, end with the file written so far' : ''}.`]),
     `- Disallowed tools and actions: ${role.forbiddenTools.join(', ')}`,
-    `- Don't run actions belonging to other pipeline stages or modify any file other than the assigned output path${role.key === 'plan' ? ' and the files beside it that it names' : ''}.`,
+    `- Don't run actions belonging to other pipeline stages${writes ? ` or modify any file other than the assigned output path${role.key === 'plan' ? ' and the files beside it that it names' : ''}` : ''}.`,
   ];
 
   if (compileBrief) {

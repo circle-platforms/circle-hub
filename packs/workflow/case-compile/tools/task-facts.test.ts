@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { DEVICE_HISTORY_SCHEMA } from '../functions/device-history.ts';
 import { stage } from '../pack-files.ts';
-import { buildTaskBrief } from './task-brief.ts';
+import { buildTaskBrief, writeTaskBrief } from './task-brief.ts';
 
 const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
 const CASE = '990000000000002000', OTHER = '990000000000002001', ITEM = 'doc-9:c-1', REC = `rec:${sha('recomposition')}`, ROOT = 'a'.repeat(64);
@@ -73,4 +73,14 @@ test('how the cases of a test execution follow one another stands once in a task
 test('the folder history/ is explained to whoever may look into it, and not to the auditor of a plan', async () => {
   for (const text of [await task('write'), await analysis(), await task('recompose', { outPath: 'cases/00/recomposition/00.json' })]) assert.equal(times(text, 'history/ holds the returns of 1 earlier test execution(s) of this mind map'), 1, text.slice(-800));
   assert.equal(times(await task('fidelity', { briefPath: 'cases/00/ready/00.json', outPath: 'cases/00/audit/00.json', runDir: undefined }), 'history/ holds the returns'), 0);
+});
+
+test('an analyst, who hands a conclusion back and has no tool to write with, is told of no file to write, also where its material could not be made', async () => {
+  const text = await analysis();
+  assert.doesNotMatch(text, /output file path|file written so far|assigned output path/);
+  assert.match(await task('write'), /- Output file path: cases\/00\/plan\/00\.json/);
+  const written = await writeTaskBrief({ role: 'attribution', caseRef: CASE, briefPath: 'plan-run/briefs/00.md', outPath: 'analysis/00.json', taskFilePath: 'tasks/00.md', runDir: 'plan-run', itemPath: 'plan-run/items/00.json', cwd: work, packRoot });
+  assert.match(written.brief, /## Material of this failure\nNot attached: /);
+  assert.match(written.dispatchPrompt, /hand back the structured conclusion\. Write no file\.$/);
+  assert.doesNotMatch(written.dispatchPrompt, /Output file/);
 });

@@ -889,7 +889,7 @@ async function stageTaskBrief(options: WriteTaskBriefOptions): Promise<{
     lineCount: formatted.lineCount,
     longLineCount: formatted.longLines.length,
     skillDir: meta.skillDir,
-    handBack: meta.packet !== null,
+    handBack: meta.role.key === 'attribute',
     plan: meta.role.key === 'plan',
   });
   return {
