@@ -1867,7 +1867,10 @@ function recordedExclude(open: Record<string, unknown>): string[] {
   return left as string[];
 }
 
-/** passed: the cases whose plan passed on the device as it is, where the state no longer says so. */
+/**
+ * passed: the cases whose plan passed on the device as it is, where the state no longer says so. handedIn: the cases whose plan no audit has read to an end. They are judged whatever the carry found; one
+ * that is among `cases` too has its plan carried first.
+ */
 async function takeCarried(state: PipelineState, cases: CaseState[], carriedBy: Carried, g: Gates, actions: Action[], passed: ReadonlySet<CaseState> = new Set(), handedIn: readonly CaseState[] = []): Promise<{ carried: string[]; regated: number }> {
   const carried: string[] = [], regate: CaseState[] = [...handedIn];
   for (const c of cases) {
@@ -1875,11 +1878,12 @@ async function takeCarried(state: PipelineState, cases: CaseState[], carriedBy: 
     if (row?.file && row.sha256) {
       const plan = await readFile(row.file);
       await replaceFile(join('cases', c.k, 'plan', `${c.plan.index}.json`), plan);
+      if (handedIn.includes(c)) continue;
       if (row.fidelity === 'stripped') { regate.push(c); continue; }
       const kept = join('cases', c.k, 'ready', `${c.plan.index}.json`);
       await replaceFile(kept, plan);
       c.ready_sha256 = await sha256File(kept); carried.push(c.k);
-    } else regate.push(c);
+    } else if (!handedIn.includes(c)) regate.push(c);
   }
   for (const c of regate) {
     // Its audit was of the plan as the runs before read it. Counted on, a plan too long for the judge would find its blind audit used and go to a writer instead.
@@ -2305,8 +2309,8 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   const { carried, regated } = await takeCarried(state, members, carriedBy, g, actions);
   await fill(state, g, actions, (c, error) => stop(c, `重新创建运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`, 'task_not_made'));
   const step = summary(state, actions);
-  const list = (rows: readonly CaseState[]) => rows.map((c) => c.k).join('、');
-  const message = `新开脚本编写运行 ${opened.target}（${opened.openFile}）：${carried.length} 条就绪的计划已原样结转${regated ? `，${regated} 条重新过关口` : ''}${passedNow.size > before ? `；这一轮已经测试执行正确的 ${passedNow.size - before} 条不再执行` : ''}${before ? `；续编以前测试执行正确、计划没有改的 ${before} 条这一轮不执行，交付时整份验证` : ''}${failedNow.length ? `；这一轮已经执行过、没有通过的 ${failedNow.length} 条不再执行，这一轮结束后返工` : ''}${again ? `；${again}重新派编写` : later.length ? `；${withoutRun(later)}不放进这一轮，下一轮重新编写` : ''}${out.length ? `；停下的 ${out.length} 条不进这次编译（${list(out)}）` : ''}。${step.message}`;
+  const list = (rows: readonly CaseState[]) => rows.map((c) => c.k).join('、'), waits = out.filter((c) => WAITS.has(c.stop_kind)), ended = out.filter((c) => !waits.includes(c));
+  const message = `新开脚本编写运行 ${opened.target}（${opened.openFile}）：${carried.length} 条就绪的计划已原样结转${regated ? `，${regated} 条重新过关口` : ''}${passedNow.size > before ? `；这一轮已经测试执行正确的 ${passedNow.size - before} 条不再执行` : ''}${before ? `；续编以前测试执行正确、计划没有改的 ${before} 条这一轮不执行，交付时整份验证` : ''}${failedNow.length ? `；这一轮已经执行过、没有通过的 ${failedNow.length} 条不再执行，这一轮结束后返工` : ''}${again ? `；${again}重新派编写` : later.length ? `；${withoutRun(later)}不放进这一轮，下一轮重新编写` : ''}${ended.length ? `；停下的 ${ended.length} 条不进这次编译（${list(ended)}）` : ''}${waits.length ? `；没有得到判断的 ${waits.length} 条先不放进这一轮，其余的结束后接着做（${list(waits)}）` : ''}。${step.message}`;
   return { ...step, message };
 }
 
@@ -2354,7 +2358,15 @@ export async function takeUp(state: PipelineState, open: Record<string, unknown>
   if (!due.length || again.length) return { ...summary(state, []), kept: true, message: due.length ? `还有 ${again.length} 条用例的自动化用例 Excel 没有整份通过，等待判断的 ${due.length} 条这次不接着做` : '没有等待判断的用例' };
   let n = 1;
   while (existsSync(join(workRoot(state), `reopen-${n}`))) n++;
-  const base = join(workRoot(state), `reopen-${n}`), others = state.cases.filter((c) => !due.includes(c)).map((c) => c.autoid), plans = due.filter((c) => c.stop_kind === 'hub_unjudged');
+  const base = join(workRoot(state), `reopen-${n}`), others = state.cases.filter((c) => !due.includes(c)).map((c) => c.autoid), plans = due.filter((c) => c.stop_kind === 'hub_unjudged'), handedIn: CaseState[] = [];
+  // The auditor of these gave no answer. What a writer handed in is judged under the new run as it was handed in. A plan that a renewal took along, or of which no draft is kept, is carried there like a
+  // finished one before it is judged.
+  for (const c of due) if (c.stop_kind === 'audit_unanswered') {
+    if (!c.taken_along) await giveBackDraft(c);
+    const left = await readJson(writerFile(c)).catch(() => null), kept = join('cases', c.k, 'ready', `${c.plan.index}.json`);
+    if (left !== null) handedIn.push(c);
+    if (left !== null && !isPlanIr(left)) { await makeWhole(c); await mkdir(dirname(kept), { recursive: true }); await replaceFile(kept, await readFile(writerFile(c))); plans.push(c); }
+  }
   // Whole again: the Hub is given the batch as it cut it, with the cases that are left of it.
   for (const c of due) delete c.part;
   const { booking_acquired: _own, ...rest } = open, under = launch.booking === undefined ? open : { ...rest, booking: launch.booking, ...(launch.bookingAcquired ? { booking_acquired: true } : {}) };
@@ -2363,12 +2375,11 @@ export async function takeUp(state: PipelineState, open: Record<string, unknown>
   for (const reads of [state.device_reads, state.host_reads]) if (launch.booking !== undefined && reads) reads.booking = launch.booking;
   for (const [c, dir] of whole) { c.passed_in = dir; c.whole = true; c.device_passed = true; }
   delete state.volume;
-  const handedIn: CaseState[] = [];
   for (const c of due) {
     const kind = c.stop_kind, record = kind === 'record_unjudged' ? await readSubmittedFileBytes(deferredFile(state, c), 'file').catch(() => null) : null;
     delete c.excluded; delete c.stopped; delete c.stop_kind; delete c.carry;
-    if (kind === 'hub_unjudged') c.stage = 'ready';
-    else if (kind === 'audit_unanswered') { c.stage = 'accepted'; await giveBackDraft(c); handedIn.push(c); }
+    if (plans.includes(c)) c.stage = 'ready';
+    else if (kind === 'audit_unanswered') { c.stage = 'accepted'; if (!handedIn.includes(c)) c.attempts.write = 0; }
     else if (record !== null) { c.stage = 'recomposing'; c.deferred_record = { sha256: digestOf(record) }; }
     else c.stage = 'queued';
   }

@@ -3181,11 +3181,13 @@ test('where everything had passed before a renewal, the run for delivery is the 
 });
 
 // In a rehearsal on the folder of 156 cases a second renewal gave all 110 plans that had passed and waited for their audit to writers: they named the record of the first, and had its first step.
-test('a second renewal carries the plans whose audit was not over, and judges one that was handed in instead of having it written again', async () => {
+// The second time the auditor of the one that was handed in never answered, and the case waits.
+for (const waits of [false, true]) test(`a second renewal carries the plans whose audit was not over, and judges one that was handed in instead of having it written again${waits ? ', also where its auditor never answered' : ''}`, async () => {
   const plan = (note: string, more = {}) => JSON.stringify({ plan_run: 'run_x', slots: { plan: [{ data: { bucket: note, ...more } }] } });
   const { state, t } = await afterDevice((ids) => ids.map((item) => ({ item, verdict: 'pass' })));
   await rm('returns-1', { recursive: true });
   for (const c of state.cases) { c.stage = 'auditing'; c.device_passed = c.k === '00'; delete c.ready_sha256; }
+  if (waits) Object.assign(state.cases[1]!, { stage: 'excluded', stop_kind: 'audit_unanswered', stopped: '审计 01 的子代理没有交回结果', excluded: '合成说明' });
   for (const k of ['00', '01', '02']) await writeFile(join('cases', k, 'ready', `${k}.json`), plan(`${k} as it ran`));
   await writeFile(join('cases', '00', 'plan', '00.json'), plan('00 as it ran', { recomposition: { receipt: 'rec:new' } }));  // carried and bound to the record of now, its audit is not over
   await writeFile(join('cases', '01', 'plan', '01.json'), plan('01 written anew'));                             // handed in, with the draft kept beside it
@@ -3197,6 +3199,7 @@ test('a second renewal carries the plans whose audit was not over, and judges on
   assert.deepEqual(written, [state.cases[2]!.autoid]);
   assert.ok(t.calls.some((call) => call.tool === 'case-compile/check-plan.ts' && flagOf(call.args, '--file') === join('cases', '01', 'plan', '01.json')));
   assert.equal(state.cases[1]!.device_passed, undefined, 'a plan written anew has not passed');
+  assert.deepEqual([state.cases[1]!.excluded, state.cases[1]!.stop_kind], [undefined, undefined]);
   const carry = t.calls.find((call) => call.tool === 'case-compile/carry-plans.ts')!.args;
   assert.match(readFileSync(join(flagOf(carry, '--source-plans')!, '00.json'), 'utf8'), /rec:new/, 'the plan its audit read');
 
@@ -3747,7 +3750,8 @@ test('a record the Hub gave no judgement of goes in once more with the next hand
       if (tool === 'download-run.ts') { mkdirSync(join(out!, 'briefs'), { recursive: true }); writeFileSync(join(out!, 'run.json'), JSON.stringify({ run: NEXT_PLAN })); }
       return tool === 'carry-plans.ts' ? ok(JSON.stringify({ carried: [] })) : undefined;
     });
-    await reopen(state, OPENED, undefined, gates(opened.run));
+    const step = await reopen(state, OPENED, undefined, gates(opened.run));
+    assert.match(step.message, /；没有得到判断的 1 条先不放进这一轮，其余的结束后接着做（00）。/);
     assert.deepEqual([a.stage, a.excluded, a.stop_kind], ['excluded', `重组后的用例交给 Hub 检查，没有得到结论（Hub 的答复：${BROKE}）`, 'record_unjudged']);
   }
 });
@@ -3819,6 +3823,24 @@ test('a case that waits is handed in again when the others have ended: a run is 
   assert.deepEqual([readFileSync(join('cases', '02', 'ready', '02.json'), 'utf8'), state.volume, state.device_reads?.booking, step.ready], ['{"plan":"02 carried"}', undefined, 'run_01anotherbookinganother0', ['00', '01', '02']]);
   assert.match(step.message, /^其余的用例都已结束，没有得到判断的 1 条（02）从停下的地方接着做：新开脚本编写运行 /);
   assert.deepEqual((JSON.parse(readFileSync(state.open!, 'utf8')).batches as Array<{ batch: number; cases: string[] }>).map((row) => [row.batch, row.cases]), [[1, [ids[2]]]], 'the Hub is given the batch whole again, with what is left of it');
+});
+
+test('the plan of a case whose auditor never answered is audited when the others have ended: as its writer handed it in, or along with the finished ones where a renewal took it along or no draft is kept', async () => {
+  const { state, t, ids, open } = await notJudged(4), sent = (k: string) => `{"plan":"${k} waits for its audit"}`, draft = JSON.stringify({ schema: 'plan-ir@1', handling: 'handled', steps: [] });
+  for (const c of state.cases.slice(1)) {
+    Object.assign(c, { stage: 'excluded', stop_kind: 'audit_unanswered', stopped: `审计 ${c.k} 的子代理没有交回结果`, excluded: '写好的自动化用例没有得到独立审核的回答', attempts: { recompose: 1, write: 1 } });
+    await writeFile(join('cases', c.k, 'plan', `${c.k}.json`), sent(c.k));
+    // The draft of the second one is older than the plan that the renewal took along.
+    if (c.k !== '03') { await mkdir(join('cases', c.k, 'source'), { recursive: true }); await writeFile(join('cases', c.k, 'source', `${c.k}.json`), draft); }
+  }
+  state.cases[2]!.taken_along = true;
+  await returned('returns-1', [{ item: ids[0], verdict: 'pass' }]);
+  const before = t.calls.length, step = await takeUp(state, open(), {}, gates(t.run)), calls = t.calls.slice(before);
+  assert.deepEqual(state.cases.map((c) => [c.stage === 'excluded', c.stop_kind, c.attempts.write]), Array(4).fill([false, undefined, 1]), step.message);
+  assert.equal(calls.some((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write')), false, 'nobody writes them again');
+  const carry = calls.find((call) => call.tool === 'case-compile/carry-plans.ts')!.args, taken = flagOf(carry, '--source-plans')!;
+  assert.deepEqual(readdirSync(taken).sort().map((name) => readFileSync(join(taken, name), 'utf8')), [sent('02'), sent('03')]);
+  assert.deepEqual(calls.filter((call) => call.tool === 'case-compile/check-plan.ts').map((call) => flagOf(call.args, '--file')), ['01', '02', '03'].map((k) => join('cases', k, 'plan', `${k}.json`)), 'every one of them is judged under the new run, also where the carry finds nothing to judge');
 });
 
 test('a compile whose cases 3.39 had left out with what the Hub could not judge takes them in again under the next pack, with their finished plans', async () => {
