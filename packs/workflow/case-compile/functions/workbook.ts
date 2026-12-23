@@ -7,8 +7,6 @@ import { captureLifecycleGaps } from './block-checks.ts';
 import {blockReviewIdentity} from './block-review-identity.ts';
 import {assertionTarget,assertionCells,runtimeBlocks,blockRuntimeGaps} from './block-runtime.ts';
 import {planCommands} from './plan-commands.ts';
-import {typedAuthorityGaps} from './typed-authority.ts';
-import {authorTexts} from './generated/skills/command-tools/command-check/command-policy.ts';
 import {prepareRestores} from './block-restore.ts';
 import {blockMeta,identifier,sourcePlan} from './blocks.ts';
 import {cellTemplate} from './cell-selection.ts';
@@ -21,14 +19,14 @@ import { decodeG } from './generated/skills/runner-workbook/workbook-writer/g-sy
 import { canonicalJson } from './canonical-json.ts';
 import { readSlots, type PlanSlots } from './slots.ts';
 import { parseRuntimeContract, runtimeMethod } from './runtime-contract.ts';
-import { parseManifest } from './manifest.ts';
-import { parseProfile, allowedCall } from './profile.ts';
+import { allowedCall } from './profile.ts';
 import { bindArguments } from './binding.ts';
-import { checkContractShape, checkAddresses, checkExpectedSources } from './checks.ts';
-import { generateWorkbookSet, caseRecipe, recipeDigest, pathCell, describedRun, type GenerationInput, type GenerationFields } from './generate.ts';
-import { movedText, volumeOrder } from './channels.ts';
+import { checkDocuments, checkWorkbookPlan, type CheckDocuments } from './checks.ts';
+import { generateWorkbookSet, caseRecipe, recipeDigest, recipeFindings, recipeGaps, pathCell, describedRun, type GenerationInput, type GenerationFields, type RecipeFindings } from './generate.ts';
+import { movedText, volumeOrder, type MovedCase } from './channels.ts';
 import { readTemplate, TemplateError, type WorkbookTemplate } from './generated/skills/runner-workbook/workbook-writer/workbook-template.ts';
-import { isRecord, markers, readObjectByRef, type Outcome, opened } from './text.ts';
+import { isRecord, markers, readObjectByRef, type Outcome, opened, sealed } from './text.ts';
+import { isPacked, unpacked } from './packed.ts';
 export interface WorkbookProblem { rule: string; pointer: string; message: string }
 export interface ReadExecution { row: number; object: string; method: string; args: string[]; keywords: Record<string, string | number>; assertion: boolean;h?:string;i?:string }
 export interface ExecutionRuntime {
@@ -53,7 +51,7 @@ function plainSheet(sheet: WorkbookSheet | undefined, name: string, part: string
     return wanted.every((text, column) => text === '' || seen.has(column));
   });
 }
-export function readWorkbook(input: unknown, recipes: GenerationInput | GenerationInput[]): WorkbookRead {
+export function readWorkbook(input: unknown, recipes: GenerationInput | GenerationInput[], findings: RecipeFindings = recipeFindings()): WorkbookRead {
   const problems: WorkbookProblem[] = []; const issue = (rule: string, pointer: string, message: string) => problems.push({ rule, pointer, message });
   const model = readWorkbookModel(input); if (!model) return { ok: false, problems: [{ rule: 'model', pointer: '', message: '不是完整的 xlsx@1 模型' }] };
   const set = volumeOrder(Array.isArray(recipes) ? recipes : [recipes]).ordered; if (!set.length) return { ok: false, problems: [{ rule: 'slots', pointer: '/slots', message: '没有可检查的自动化用例' }] };
@@ -124,7 +122,7 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
   const identity = grid(1);
   if (identity[1] !== (certification?.protocol ?? recipe.contract.runtimeVersion) || identity[2] !== recipe.contract.pinned.identity || identity[3] || identity[4]) issue('identity', '/sheets/0/rows/0', '运行时/执行器规则身份不符，或认证请求 D/E 格不为空');
   if (identity[FORMAT.identity_generator_column - 1] !== FORMAT.generator) issue('generator', '/sheets/0/rows/0', '工作簿生成器版本与本运行锁定包的生成器版本不符');
-  if (identity[FORMAT.identity_recipe_column - 1] !== recipeDigest(set.map((value, k) => caseRecipe({ ...value, generator: FORMAT.generator }, plans[k])))) issue('recipe', '/sheets/0/rows/0', '工作簿没有绑定当前完整槽位、来源字段及配置');
+  if (identity[FORMAT.identity_recipe_column - 1] !== (findings.digest ??= recipeDigest(set.map((value, k) => caseRecipe({ ...value, generator: FORMAT.generator }, plans[k]))))) issue('recipe', '/sheets/0/rows/0', '工作簿没有绑定当前完整槽位、来源字段及配置');
   const reference = `'${book.sheet.replaceAll("'", "''")}'!$A$${headerRow}:$I$${headerRow}`;
   const ranges = model.definedNames.filter((value) => value.name === book.range_name);
   if (ranges.length !== 1 || ranges[0].scope !== null || ranges[0].reference !== reference) issue('range', '/definedNames', '范围名必须是工作簿级，唯一且正好指向九列表头');
@@ -191,7 +189,7 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
   const resolved = planCommands(recipe.contract, profile, plan, recipe.fields.command_catalog, recipe.fields.execution_context);
   if (isLegacyGlobalRoute(recipe.fields.execution_context) && plan.steps.some(step => step.method === 'cmd_eng')) {
     // Recompute the auxiliary read authorization from the locked recipe. A workbook or its receipt cannot supply it.
-    const gaps = typedAuthorityGaps(recipe.contract, profile, plan, recipe.fields.command_identities, recipe.fields.command_catalog, authorTexts(recipe.fields), recipe.fields.manifest_sha256, recipe.fields.bed_services, undefined, recipe.fields.execution_context, recipe.fields.source_atoms);
+    const gaps = recipeGaps(recipe, plan, findings);
     for (const gap of gaps) issue('execution', gap.pointer, gap.message);
   } else {
     for (const gap of executionContextGaps(profile, plan.steps, recipe.fields.execution_context, { contract: recipe.contract, sourceAtoms: recipe.fields.source_atoms, bedServices: recipe.fields.bed_services, executionRequirements: plan.execution_requirements, globalOnlyStepIndexes: resolved.globalOnlyStepIndexes })) issue('execution', gap.pointer, gap.message);
@@ -298,10 +296,44 @@ function generationFields(value: unknown, source: 'author' | 'plan_set'): Genera
     ? value.execution_context : requiredContext(value.execution_context, undefined);
   return { ...(context !== undefined ? { execution_context: context } : {}), autoid: value.autoid, title: value.title, ...(Array.isArray(value.path) ? { path: value.path as string[] } : {}), priority: value.priority, steps: value.steps as Array<{ text: string }> };
 }
+type JudgedWorkbook = { problems: WorkbookProblem[] } | { error: string } | { read: Extract<WorkbookRead, { ok: true }>; sha256: string; moved: MovedCase[] };
+interface WorkbookContents { model: unknown; plan_set: unknown }
+/**
+ * What the cases of one run have in common: the documents, the workbook with the frozen plans it is made of, and what they come to. The Hub hands several small
+ * objects to one process and ends it after ten seconds, so all of it is worked out once, by the first case that needs it. The key is everything it is made of as
+ * the objects carry it, the documents by their digests; objects that carry the contents apart share nothing.
+ */
+interface SharedWorkbook { key: string | null; documents?: CheckDocuments; contents?: WorkbookContents; recipes?: GenerationInput[] | null; judged?: JudgedWorkbook }
+let latest: SharedWorkbook = { key: null };
+function sharedWorkbook(s: Record<string, unknown>, workbook: Record<string, unknown>): SharedWorkbook {
+  const key = isPacked(workbook.contents) ? JSON.stringify([workbook.contents, s.generation, s.contract, s.manifest, s.profile, s.manifest_sha256, s.bed_services, s.criteria_review]) : null;
+  return key !== null && key === latest.key ? latest : latest = { key };
+}
+function workbookContents(s: Record<string, unknown>, workbook: Record<string, unknown>): WorkbookContents {
+  const contents = unpacked(workbook.contents);
+  return isRecord(contents) ? { model: contents.model, plan_set: contents.plan_set } : { model: workbook.model, plan_set: opened(s.plan_set) };
+}
+/** The workbook read against the recipes, and made again from them. */
+function judgeWorkbook(model: unknown, recipes: GenerationInput[]): JudgedWorkbook {
+  try {
+    const findings = recipeFindings(), read = readWorkbook(model, recipes, findings);
+    return read.ok ? { read, sha256: hash(generateWorkbookSet(recipes, { findings })), moved: volumeOrder(recipes).moved } : { problems: read.problems };
+  } catch (error) { return { error: error instanceof Error ? error.message : '无法重算' }; }
+}
+/** The recipes of the frozen plans, or null where one of them is not whole. */
+function frozenRecipes(plans: unknown[], common: Pick<GenerationInput, 'contract' | 'profile' | 'plan_run' | 'build'>, facts: Pick<GenerationFields, 'bed_services' | 'manifest_sha256' | 'criteria_review'>): GenerationInput[] | null {
+  const recipes: GenerationInput[] = [];
+  for (const entry of plans) {
+    const case_fields = isRecord(entry) ? generationFields(entry.fields, 'plan_set') : null; const plan = isRecord(entry) ? readSlots(entry.plan) : null;
+    if (!case_fields || !plan?.ok || !isRecord(entry)) return null;
+    const extra = isRecord(entry.fields) ? entry.fields : {};
+    recipes.push({ slots: plan.slots, fields: { ...case_fields, source_atoms: extra.source_atoms, ...facts, expected_nodes: extra.expected_nodes, command_identities: entry.command_identities, command_catalog: entry.command_catalog }, ...common });
+  }
+  return recipes;
+}
 export default function check(input: unknown): Outcome[] {
-  const given = isRecord(input) && isRecord(input.subject) ? input.subject : {};
+  const s: Record<string, unknown> = isRecord(input) && isRecord(input.subject) ? input.subject : {};
   const objects = isRecord(input) ? input.objects : undefined;
-  const s: Record<string, unknown> = { ...given, plan_set: opened(given.plan_set), fields: isRecord(given.fields) ? { ...given.fields, command_catalog: opened(given.fields.command_catalog) } : given.fields };
   const item = typeof s.item === 'string' ? s.item : undefined;
   const unknown = (reason: NonNullable<Outcome['reason']>, statement: string): Outcome[] => [{ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (statement), reason, statement, grounds: [], tier: 'blocking', ...(item ? { item } : {}) }];
   if (!s.workbook) {
@@ -311,39 +343,40 @@ export default function check(input: unknown): Outcome[] {
     return unknown('missing_input', '缺少自动化用例 Excel。下一步由编写模型把自动化用例检查正确，生成并上传自动化用例 Excel，再继续脚本合并' + basis);
   }
   const raw = isRecord(s.workbook) ? s.workbook : {}; const generation = isRecord(s.generation) ? s.generation : {};
-  const contract = parseRuntimeContract(readObjectByRef(objects, s.contract)); const inventory = parseManifest(readObjectByRef(objects, s.manifest)); const slots = readSlots(s.data); const fields = generationFields(s.fields, 'author');
-  const profile = contract.ok && inventory.ok ? parseProfile(readObjectByRef(objects, s.profile), contract.contract, inventory.beds) : null;
+  const shared = sharedWorkbook(s, raw), documents = shared.documents ??= checkDocuments(s, objects), { contract, manifest: inventory, profile } = documents;
+  const slots = readSlots(s.data); const fields = generationFields(s.fields, 'author');
   if (!contract.ok || !inventory.ok || !profile?.ok || !slots.ok || !fields || typeof generation.plan_run !== 'string' || typeof generation.build !== 'string' || generation.generator !== FORMAT.generator || typeof s.manifest_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(s.manifest_sha256)) return unknown('check_error', '缺少执行器规则、测试环境或自动化用例的原始资料；下一步由编写模型重新下载已检查正确的自动化用例和原始资料，再做脚本合并。');
   const qualifier = markers(profile.profile.synthetic, contract.contract); const pointer = '/workbook';
   const grounds = typeof raw.sha256 === 'string' && /^[a-f0-9]{64}$/.test(raw.sha256) ? [`src:${raw.sha256}`, `src:${s.manifest_sha256}`] : [];
   const fail = (message: string, at = pointer): Outcome[] => [{ verdict: 'fail', code: 'case-compile.workbook_invalid', statement: message + qualifier, grounds, tier: 'blocking', ...(item ? { item } : {}), pointer: at }];
-  const checked = [checkContractShape, checkAddresses, checkExpectedSources].flatMap((fn) => fn({ subject: s, objects }));
+  const checked = checkWorkbookPlan({ subject: s }, documents);
   if (checked.some(v => v.verdict === 'fail')) return fail('自动化用例中的步骤、地址或预期结果有错误；下一步由编写模型改好自动化用例，再生成自动化用例 Excel');
   const unverified = checked.find(v => v.verdict === 'inconc');
   if (unverified) return [{ ...unverified, statement: '自动化用例 Excel 尚未检查。' + unverified.statement, grounds, ...(item ? { item } : {}) }];
-  fields.execution_context = requiredContext(fields.execution_context, s.recomposition,profile.profile.execution_contexts,slots.slots.steps,{contract:contract.contract,profile:profile.profile,path:fields.path,sourceAtoms:isRecord(s.fields)?s.fields.source_atoms:undefined,bedServices:s.bed_services,executionRequirements:slots.slots.execution_requirements});
-  fields.source_atoms=isRecord(s.fields)?s.fields.source_atoms:undefined;fields.bed_services=s.bed_services;fields.manifest_sha256=s.manifest_sha256 as string;fields.criteria_review=s.criteria_review;fields.expected_nodes=isRecord(s.fields)?s.fields.expected_nodes:undefined;fields.command_identities=isRecord(s.fields)?s.fields.command_identities:undefined;fields.command_catalog=isRecord(s.fields)?s.fields.command_catalog:undefined;
-  const own: GenerationInput = { slots: slots.slots, fields, contract: contract.contract, profile: profile.profile, plan_run: generation.plan_run, build: generation.build };
-  // Several cases (decision 104): the run froze, from the plan run's accepted result, every case's accepted plan and catalog
-  // receipt; this item's resubmitted plan must be exactly its frozen one, and the workbook is regenerated from all of them.
-  let recipes: GenerationInput[] = [own];
-  if (s.plan_set !== undefined && s.plan_set !== null) {
-    const frozen = Array.isArray(s.plan_set) ? s.plan_set : null;
+  const { model, plan_set } = shared.contents ??= workbookContents(s, raw), common = { contract: contract.contract, profile: profile.profile, plan_run: generation.plan_run, build: generation.build };
+  const facts = { bed_services: s.bed_services, manifest_sha256: s.manifest_sha256, criteria_review: s.criteria_review };
+  let recipes: GenerationInput[], judged: JudgedWorkbook;
+  if (plan_set !== undefined && plan_set !== null) {
+    // Several cases (decision 104): the run froze, from the plan run's accepted result, every case's accepted plan and catalog
+    // receipt; this item's resubmitted plan must be exactly its frozen one, and the workbook is regenerated from all of them.
+    const frozen = Array.isArray(plan_set) ? plan_set : null;
     const mine = frozen?.filter((entry) => isRecord(entry) && entry.item === item) ?? [];
     if (!frozen || !frozen.length || mine.length !== 1 || !isRecord(mine[0]) || canonicalJson(mine[0].plan ?? null) !== canonicalJson(s.data ?? null)) return fail(`自动化用例与本次脚本合并检查的脚本编写运行 ${generation.plan_run} 中已受理版本不一致；若修改或返工了自动化用例，不要往已锁定的 ${generation.plan_run} 或当前脚本合并运行重新提交，必须先用 start_run 新建一次脚本编写运行（predecessor 填 test-bed 预订号）提交并检查、重新生成自动化用例 Excel 再新建脚本合并运行；只有内容完全未改时才按 ${generation.plan_run} 原样再交一次`, '/data');
-    recipes = [];
-    for (const entry of frozen) {
-      const case_fields = isRecord(entry) ? generationFields(entry.fields, 'plan_set') : null; const plan = isRecord(entry) ? readSlots(entry.plan) : null;
-      if (!case_fields || !plan?.ok || !isRecord(entry)) return unknown('check_error', '自动化用例不完整，无法重新生成自动化用例 Excel；请重新下载已检查正确的自动化用例，再做脚本合并。');
-      const extra = isRecord(entry.fields) ? entry.fields : {};
-      recipes.push({ slots: plan.slots, fields: { ...case_fields, source_atoms: extra.source_atoms, bed_services: s.bed_services, manifest_sha256: s.manifest_sha256 as string, criteria_review: s.criteria_review, expected_nodes: extra.expected_nodes, command_identities: entry.command_identities, command_catalog: entry.command_catalog }, contract: contract.contract, profile: profile.profile, plan_run: generation.plan_run, build: generation.build });
-    }
+    shared.recipes ??= frozenRecipes(frozen, common, facts);
+    if (!shared.recipes) return unknown('check_error', '自动化用例不完整，无法重新生成自动化用例 Excel；请重新下载已检查正确的自动化用例，再做脚本合并。');
+    recipes = shared.recipes; judged = shared.judged ??= judgeWorkbook(model, recipes);
+  } else {
+    // One case alone: the workbook is regenerated from the plan handed in now and the commands of that plan.
+    const authored = isRecord(s.fields) ? s.fields : {};
+    const execution_context = requiredContext(fields.execution_context, s.recomposition, profile.profile.execution_contexts, slots.slots.steps, { contract: contract.contract, profile: profile.profile, path: fields.path, sourceAtoms: authored.source_atoms, bedServices: s.bed_services, executionRequirements: slots.slots.execution_requirements });
+    const command_catalog = opened(authored.command_catalog === undefined ? sealed(planCommands(contract.contract, profile.profile, slots.slots, opened(s.command_catalog)).catalog) : authored.command_catalog);
+    recipes = [{ slots: slots.slots, fields: { ...fields, execution_context, source_atoms: authored.source_atoms, ...facts, expected_nodes: authored.expected_nodes, command_identities: authored.command_identities, command_catalog }, ...common }];
+    judged = judgeWorkbook(model, recipes);
   }
-  try {
-    const read = readWorkbook(raw.model, recipes); if (!read.ok) return read.problems.map((v) => fail(`${v.message}；下一步由编写模型改好自动化用例，重新生成自动化用例 Excel 后继续脚本合并`, `/workbook/model${v.pointer}`)[0]);
-    const regenerated = generateWorkbookSet(recipes);
-    if (typeof raw.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(raw.sha256) || hash(regenerated) !== raw.sha256) return fail('自动化用例 Excel 与重新生成的文件不一致，请重新生成并上传后继续脚本合并');
-    const moved = volumeOrder(recipes).moved, titles = new Map(recipes.map((recipe) => [recipe.fields.autoid, recipe.fields.title] as const));
-    return [{ verdict: 'pass', statement: '自动化用例 Excel 与自动化用例逐行一致，重新生成的文件也一致，状态已确认，判断正确。决定者程序。' + (moved.length ? `；${movedText(moved, titles)}` : '') + qualifier, grounds, tier: 'blocking', ...(item ? { item } : {}), data: { sha256: raw.sha256, autoids: read.autoids, ...(read.execution_runtime ? {execution_runtime:read.execution_runtime} : {}), ...(read.execution_contexts ? { execution_contexts: read.execution_contexts } : {}), bed: { id: profile.profile.bed, manifest_sha256: s.manifest_sha256 }, build: generation.build, generator: FORMAT.generator, plan_run: generation.plan_run, ...(moved.length ? { moved_tail: moved } : {}) } }];
-  } catch (error) { return fail('自动化用例无法生成自动化用例 Excel。' + (error instanceof Error ? error.message : '无法重算')); }
+  if ('error' in judged) return fail('自动化用例无法生成自动化用例 Excel。' + judged.error);
+  if ('problems' in judged) return judged.problems.map((v) => fail(`${v.message}；下一步由编写模型改好自动化用例，重新生成自动化用例 Excel 后继续脚本合并`, `/workbook/model${v.pointer}`)[0]);
+  const { read, moved } = judged;
+  if (typeof raw.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(raw.sha256) || judged.sha256 !== raw.sha256) return fail('自动化用例 Excel 与重新生成的文件不一致，请重新生成并上传后继续脚本合并');
+  const titles = new Map(recipes.map((recipe) => [recipe.fields.autoid, recipe.fields.title] as const));
+  return [{ verdict: 'pass', statement: '自动化用例 Excel 与自动化用例逐行一致，重新生成的文件也一致，状态已确认，判断正确。决定者程序。' + (moved.length ? `；${movedText(moved, titles)}` : '') + qualifier, grounds, tier: 'blocking', ...(item ? { item } : {}), data: { sha256: raw.sha256, autoids: read.autoids, ...(read.execution_runtime ? {execution_runtime:read.execution_runtime} : {}), ...(read.execution_contexts ? { execution_contexts: read.execution_contexts } : {}), bed: { id: profile.profile.bed, manifest_sha256: s.manifest_sha256 }, build: generation.build, generator: FORMAT.generator, plan_run: generation.plan_run, ...(moved.length ? { moved_tail: moved } : {}) } }];
 }

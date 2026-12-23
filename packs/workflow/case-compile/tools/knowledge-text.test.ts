@@ -1,3 +1,4 @@
+import '../../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -92,12 +93,13 @@ async function hub() {
   return { url: `http://127.0.0.1:${port}/mcp`, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
 }
 
-type Download = (argv: string[], token: () => Promise<string>, brief?: unknown, retry?: unknown) => Promise<number>;
+type Download = (argv: string[], token: () => Promise<string>, brief?: unknown, retry?: unknown, history?: unknown) => Promise<number>;
 async function downloaded(tool: 'case-compile' | 'recompose'): Promise<Map<string, string>> {
   const h = await hub();
   try {
     const out = join(await mkdtemp(join(tmpdir(), 'cc-knowledge-text-')), 'run');
-    const run: Download = tool === 'recompose' ? recomposeMain as Download : ((argv, token, brief, retry) => (caseCompileMain as Download)(argv, token, brief, { ...(retry as object), sourceCacheDirectory: false }));
+    // The earlier test executions are not fetched: that is done by a process of its own, which went on asking the closed server after the test had ended.
+    const run: Download = tool === 'recompose' ? recomposeMain as Download : ((argv, token, brief, retry) => (caseCompileMain as Download)(argv, token, brief, { ...(retry as object), sourceCacheDirectory: false }, { start: () => undefined }));
     const stdout = process.stdout.write.bind(process.stdout), stderr = process.stderr.write.bind(process.stderr);
     process.stdout.write = (() => true) as typeof process.stdout.write; process.stderr.write = (() => true) as typeof process.stderr.write;
     let code: number;

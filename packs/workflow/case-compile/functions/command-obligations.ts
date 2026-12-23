@@ -122,9 +122,14 @@ function inspect(operations:readonly Operation[],slots:Pick<PlanSlots,'steps'>,r
  if(isRecord(raw)&&typeof raw.missing==='string'){note('/command_catalog',raw.missing,undefined,'inconc');return gaps;}
  if(!isRecord(raw)||typeof raw.root!=='string'){note('/command_catalog','缺锁定目录，无法检查作者命令义务','the locked command tree is missing, so it cannot be checked whether the plan keeps the commands of the author','inconc');return gaps;}
  const native=definitions(raw),grammar=compileGrammar(native),lexer=policy?.lexer,grammarOptions=lexer?{lexer}:undefined;
+ // The inverses of a command are read again with every command it is compared with: a line is read once.
+ const lines=new Map<string,ResolvedCommand|null>();
  const parseOperation=(line:string,register?:string,segmentScope=false):ResolvedCommand|null=>{
+  const template=register&&(line.includes('{}')||line.includes('{0}'))?register:undefined,key=JSON.stringify([line,template,segmentScope]);
+  const known=lines.get(key);if(known!==undefined)return known;
   const options=lexer?{lexer,segmentScope}:undefined;
-  return register&&(line.includes('{}')||line.includes('{0}'))?commandTemplate(native,line,register,cellOutputType,options):identityOf(commandIdentity(grammar,line,options),lexer);
+  const read=template?commandTemplate(native,line,template,cellOutputType,options):identityOf(commandIdentity(grammar,line,options),lexer);
+  lines.set(key,read);return read;
  };
  // Verification supplies the resolved call at its argument position. Never retry a missing scoped parse in the global grammar.
  // The legacy proposal path has no resolved calls yet and retains its own parse.
@@ -205,11 +210,15 @@ function inspect(operations:readonly Operation[],slots:Pick<PlanSlots,'steps'>,r
   return inverse&&inverse.path===siblingPath?{identities:[inverse],ambiguous:false}:{identities:[],ambiguous:true};
  };
 type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdict,'inconc'|'fail'>;obligation?:Record<string,unknown>};
- const sourceRule=(identity:Pick<ResolvedCommand,'path'>)=>{
+ // The rule of a path and the inverse of a line are asked for with every pair of commands that is compared: each is worked out once.
+ type Rule=CommandPolicy['inverse_rules'][number];
+ const rules=new Map<string,Rule|null>(),inverseOf=new Map<string,string|null>();
+ const sourceRule=(identity:Pick<ResolvedCommand,'path'>):Rule|null=>{
+  const known=rules.get(identity.path);if(known!==undefined)return known;
   const matches=policy.inverse_rules.filter(rule=>within(identity.path,rule.source_prefix)).sort((a,b)=>pathSegments(b.source_prefix)!.length-pathSegments(a.source_prefix)!.length);
-  return matches[0]&&!(matches[1]&&matches[0].source_prefix===matches[1].source_prefix)?matches[0]:null;
+  const rule=matches[0]&&!(matches[1]&&matches[0].source_prefix===matches[1].source_prefix)?matches[0]:null;rules.set(identity.path,rule);return rule;
  };
- type Rule=NonNullable<ReturnType<typeof sourceRule>>;
+ const inverseLineOf=(line:string):string|null=>{if(!inverseOf.has(line))inverseOf.set(line,inverseLine(policy,line));return inverseOf.get(line)!;};
  const inversePath=(identity:ResolvedCommand,rule:Rule)=>'/'+[...pathSegments(rule.inverse_prefix)!,...pathSegments(identity.path)!.slice(pathSegments(rule.source_prefix)!.length)].join('/');
  const prefixInverses=(identity:ResolvedCommand,path:string,rule:Rule,received:ResolvedCommand|undefined,segmentScope:boolean)=>{
   const parameters=[...identity.parameters].sort((a,b)=>a.position-b.position);
@@ -233,7 +242,7 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
   if(alternative!==undefined)return !received||received.object!==operation.object||received.segmentScope!==operation.segmentScope||received.scopeKey!==operation.scopeKey||resolvedKey(received.identity!)!==resolvedKey(alternative)?{pointer:operation.pointer,message:`配置命令 ${identity.path} 缺同设备、逆序的清理操作（声明的枚举互逆：${resolvedLine(alternative)}）`,english:`the configuring command ${identity.path} has no cleanup on the same device in reverse order (by the declared pair of opposite values: "${resolvedLine(alternative)}")`,verdict:'fail',obligation:{cleanup_for:operation.pointer,inverse:alternative,missing_count:1}}:null;
   const rule=sourceRule(identity);if(!rule)return {pointer:operation.pointer,message:`配置命令 ${identity.path} 缺唯一的产品撤销命令规则；下一步由产品包作者补声明后重检`,english:`the product declares no single undo rule for the configuring command ${identity.path}. Next: the author of the product pack adds the declaration, then check again`,verdict:'inconc'};
   const path=inversePath(identity,rule);
-  const line=inverseLine(policy,operation.line);
+  const line=inverseLineOf(operation.line);
   if(line!==null&&inversesRead.has(line)&&!native.some(definition=>definition.path===path))return {pointer:operation.pointer,message:`配置命令 ${identity.path} 按产品规则的撤销命令 ${path} 不在锁定树里，计划写不出这条清理。不猜撤销命令，也不改用范围更大的清除；先换一种在锁定树里有逐对象撤销命令的等价写法，没有这样的写法才照实报告这个缺口；下一步由产品包作者声明这条命令的真实撤销命令，并由管理员重新生成该构建的手册和命令树后重检`,english:`the undo command ${path} that the product's rule gives for the configuring command ${identity.path} is not in the locked tree, so a plan cannot write this cleanup. Do not guess an undo command, and do not clear more than this one object: first take an equivalent command whose undo of a single object is in the locked tree, and only where there is none report the gap as it is. Next: the author of the product pack declares the real undo command of this command, an administrator generates the manual and the command tree of this build again, then check again`,verdict:'inconc'};
   if(!received||received.object!==operation.object||received.segmentScope!==operation.segmentScope||received.scopeKey!==operation.scopeKey||received.identity!.path!==path)return {pointer:operation.pointer,message:`配置命令 ${identity.path} 缺同设备、逆序的清理操作 ${path}（清理命令必须由锁定树完整解析）`,english:`the configuring command ${identity.path} has no cleanup ${path} on the same device in reverse order (the locked tree has to read a cleanup command as a complete command)`,verdict:'fail',obligation:{cleanup_for:operation.pointer,inverse_path:path,missing_count:1}};
   const inverses=prefixInverses(identity,path,rule,received.identity!,operation.segmentScope);

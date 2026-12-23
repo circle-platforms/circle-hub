@@ -1,3 +1,4 @@
+import '../../../../hub/testing/own-folder.ts';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

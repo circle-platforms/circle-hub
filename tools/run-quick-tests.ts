@@ -9,7 +9,7 @@ import { changedPaths, defaultBase, readSources, selectChangedTests, type Change
 import { LOCAL_ACCEPTANCE_SECONDS } from './local-test-timings.ts';
 import { slowestFirst, usesCoverage } from './ordered-test-runner.ts';
 import { expectedSeconds, sharedConcurrency } from './run-acceptance-tests.ts';
-import { compileCacheDirectory, exitOf, localUnitSeconds, sharedEnv, startSharedPostgres, stringEnv, testArguments } from './run-unit-tests.ts';
+import { compileCacheDirectory, exitOf, localUnitSeconds, ownFolder, sharedEnv, startSharedPostgres, stringEnv, testArguments } from './run-unit-tests.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TSC_ENTRY = resolve(ROOT, 'node_modules/typescript/bin/tsc');
@@ -276,6 +276,7 @@ export async function runQuickTests(options: QuickRunOptions = {}): Promise<numb
     return 0;
   }
 
+  await ownFolder();
   const wallBegan = Date.now();
   const children: ChildProcess[] = [];
   const stopChildren = (): void => {
@@ -385,6 +386,7 @@ function chosenPlan(chosen: ChangedTests, changed: readonly string[] | undefined
 export async function runChosenTests(chosen: ChangedTests, options: { dryRun?: boolean; changed?: readonly string[] } = {}): Promise<number> {
   process.stdout.write(chosenPlan(chosen, options.changed));
   if (options.dryRun) return 0;
+  await ownFolder();
   const wallBegan = Date.now();
   const children: ChildProcess[] = [];
   const stopChildren = (): void => {

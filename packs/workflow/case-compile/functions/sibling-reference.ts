@@ -26,10 +26,34 @@ export function neededShapes(cited: readonly string[], record: unknown): Set<str
   return new Set(lines.flatMap(shapesOf));
 }
 
+/** The commands of the case's own test steps, as its recomposition record gives them. */
+export function ownCommands(record: unknown): string[] {
+  const inputs = isRecord(record) && isRecord(record.record) && isRecord(record.record.test_inputs) ? record.record.test_inputs.actions : null;
+  return (Array.isArray(inputs) ? inputs : []).flatMap((action) => (isRecord(action) && isRecord(action.adaptation) && Array.isArray(action.adaptation.commands) ? action.adaptation.commands.filter((line): line is string => typeof line === 'string') : []));
+}
+/** The form of a command: its first words with each keyword it sets, and with a number where it takes one. Names and addresses are those of one case. */
+function formsOf(line: string): string[] {
+  const [head] = shapesOf(line);
+  if (head === undefined) return [];
+  const rest = line.trim().split(/\s+/).slice(commandWords(line).length).map((token) => token.replace(/^["']+|["']+$/g, ''));
+  return [...new Set(rest.flatMap((token) => { const key = /^([A-Za-z_][\w-]*)[<>]?=/.exec(token)?.[1]; return key ? [`${head} ${key}=`] : /^\d+$/.test(token) ? [`${head} #`] : []; }))];
+}
+const oneLine = (line: string): string => line.trim().replace(/\s+/g, ' ');
+
 export function planCommandLines(plan: unknown): string[] {
   const claim = isRecord(plan) && isRecord(plan.slots) ? (Array.isArray(plan.slots.plan) ? plan.slots.plan[0] : plan.slots.plan) : null;
   const data = isRecord(claim) && isRecord(claim.data) ? claim.data : {};
   const calls = [...(Array.isArray(data.steps) ? data.steps : []), ...(Array.isArray(data.blocks) ? data.blocks.map((block) => (isRecord(block) ? block.call : null)) : [])];
+  return calls.flatMap((call) => (isRecord(call) && Array.isArray(call.args) ? call.args.filter((value): value is string => typeof value === 'string') : []));
+}
+
+/** The commands of a plan of which it checks the output. */
+export function planCheckedLines(plan: unknown): string[] {
+  const claim = isRecord(plan) && isRecord(plan.slots) ? (Array.isArray(plan.slots.plan) ? plan.slots.plan[0] : plan.slots.plan) : null;
+  const data = isRecord(claim) && isRecord(claim.data) ? claim.data : {}, steps = Array.isArray(data.steps) ? data.steps : [], blocks = (Array.isArray(data.blocks) ? data.blocks : []).filter(isRecord);
+  const read = new Set<unknown>(blocks.flatMap((block) => [block.input_register, block.from, block.left, block.right].filter((name) => typeof name === 'string')));
+  const calls = [...(Array.isArray(data.expects) ? data.expects : []).map((expect) => (isRecord(expect) && typeof expect.after === 'number' ? steps[expect.after - 1] : null)),
+    ...blocks.filter((block) => (Array.isArray(block.assertions) && block.assertions.length > 0) || read.has(block.output) || read.has(block.register) || read.has(block.id)).map((block) => block.call)];
   return calls.flatMap((call) => (isRecord(call) && Array.isArray(call.args) ? call.args.filter((value): value is string => typeof value === 'string') : []));
 }
 
@@ -53,20 +77,29 @@ export function provedPlan(plan: unknown): string {
   return `{\n ${lines.join(',\n ')}\n}\n`;
 }
 
-export interface SiblingPlan { path: string; lines: readonly string[]; devicePassed: boolean }
+export interface SiblingPlan { path: string; lines: readonly string[]; checked?: readonly string[]; devicePassed: boolean }
 
-/** Only a plan that passed on the device is a model for another: one unproved plan spread its mistake to 13 cases of a round, and 4 of the next. */
-export function chooseSiblings(needed: ReadonlySet<string>, siblings: readonly SiblingPlan[], limit = 2): Array<{ path: string; shared: number; devicePassed: boolean }> {
-  const ranked = siblings.map((sibling) => {
-    const shapes = new Set(sibling.lines.flatMap(shapesOf));
-    return { path: sibling.path, shared: [...needed].filter((shape) => shapes.has(shape)).length, devicePassed: sibling.devicePassed };
-  }).filter((row) => row.shared >= 2 && row.devicePassed);
-  ranked.sort((a, b) => b.shared - a.shared || (a.path < b.path ? -1 : 1));
-  return ranked.slice(0, limit);
+export interface ChosenSibling { path: string; shared: number; own: string[]; devicePassed: boolean }
+/**
+ * Only a plan that passed on the device is a model for another: one unproved plan spread its mistake to 13 cases of a round, and 4 of the next. First come the plans that check the output
+ * of the commands of the case's own steps, sent as they are or in their form, then those that send them, then those that share the most commands. Ranked by the shared commands alone, which are the set-up all cases have, dozens of
+ * plans were equal and the lowest number was named: a case that filters a table by a keyword was never shown the plan that had passed with that keyword.
+ */
+export function chooseSiblings(needed: ReadonlySet<string>, siblings: readonly SiblingPlan[], own: readonly string[] = [], limit = 2): ChosenSibling[] {
+  const lines = [...new Set(own.map(oneLine))], forms = [...new Set(lines.flatMap(formsOf))], heads = [...new Set(lines.flatMap(shapesOf))];
+  const ranked = siblings.filter((sibling) => sibling.devicePassed).map((sibling) => {
+    const shapes = new Set(sibling.lines.flatMap(shapesOf)), rank = [sibling.checked ?? [], sibling.lines].flatMap((some) => {
+      const as = new Set(some.map(oneLine)), form = new Set(some.flatMap(formsOf)), head = new Set(some.flatMap(shapesOf));
+      return [lines.filter((line) => as.has(line)).length + forms.filter((one) => form.has(one)).length, heads.filter((one) => head.has(one)).length];
+    });
+    return { path: sibling.path, shared: [...needed].filter((shape) => shapes.has(shape)).length, own: heads.filter((head) => shapes.has(head)), devicePassed: true, rank };
+  }).filter((row) => row.shared >= 2 || row.rank.some((count) => count > 0));
+  ranked.sort((a, b) => a.rank.reduce((order, count, at) => order || b.rank[at]! - count, 0) || b.shared - a.shared || (a.path < b.path ? -1 : 1));
+  return ranked.slice(0, limit).map(({ rank: _rank, ...row }) => row);
 }
 
-export function siblingNote(chosen: ReadonlyArray<{ path: string; shared: number; devicePassed: boolean }>): string | undefined {
+export function siblingNote(chosen: ReadonlyArray<Pick<ChosenSibling, 'path' | 'shared'> & { own?: readonly string[] }>): string | undefined {
   if (chosen.length === 0) return undefined;
-  const listed = chosen.map((row) => `${row.path} (${row.shared} shared command shapes)`).join(', ');
+  const listed = chosen.map((row) => `${row.path} (${row.own?.length ? `sends ${row.own.map((head) => `"${head}"`).join(' and ')}, as the steps of this case do; ` : ''}${row.shared} shared command shapes)`).join(', ');
   return `For reference: what was sent and checked by plans of this compile that passed on the device and use the same commands as this case: ${listed}. Each plan carries its own full configuration. The device is cleared before each case starts`;
 }

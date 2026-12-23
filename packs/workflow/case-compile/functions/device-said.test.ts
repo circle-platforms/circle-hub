@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -31,6 +31,7 @@ test('what a check on a host was given of another command is no answer of its ow
   const log = (...reply: string[]): string => at('07:49:14', 'client1 executes command: ls /tmp/first', 'client1 executes command: dig @192.0.2.9 a.example', '#### Success Num 1: successed to find 1 in : ', ...reply, 'client1# ');
   const replies = (text: string): string[] => stepsOfLog(text)!.map((step) => step.reply);
   assert.deepEqual([replies(log('ls /tmp/first', 'first 1')), replies(log('dig @192.0.2.9 a.example', 'status: NOERROR 1'))], [['', ''], ['', 'status: NOERROR 1']]);
+  assert.equal(stepsOfLog(log('ls /tmp/first', 'first 1'))![1]!.misread, 'ls /tmp/first\nfirst 1');
   const empty = at('07:49:14', '192.0.2.70 - sends command in enable: show widget log', '#### Success Num 1: successed not to find drop in : ', 'show widget log', 'DEMO#');
   assert.deepEqual([passShowsNothing(empty, ['show widget log'], false), passShowsNothing(empty.replace('DEMO#', 'start of log\n2026-12-19 07:49:14 DEMO#'), ['show widget log'], false), passShowsNothing(empty, [], false)], [true, false, false]);
   assert.deepEqual(['SERVFAIL', 'NOERROR'].map((status) => passShowsNothing(log('dig @192.0.2.9 a.example', `status: ${status} 1`), [], true)), [true, false]);
@@ -109,6 +110,14 @@ test('the runs are read from the work folder of the compile: every round of the 
     assert.deepEqual(pastOutputs(runs, placeOf('show widget stats "w9"')!).map((one) => [one.case, one.round, one.verdict, one.command, one.lines[0], one.log]), [
       ['c1', 4, 'fail', 'show widget stats "w1"', 'hits of w1: 0', 'rework-2/returns-1/c1.txt'], ['c2', 3, 'inconc', 'show widget stats "w1"', 'no widget is up', 'rework-1/returns-1/c2.txt'], ['c2', 2, 'fail', 'show widget stats "w1"', 'hits of w1: 5', 'returns-1/c2.txt'], ['c1', 2, 'pass', 'show widget stats "w1"', 'hits of w1: 3', 'returns-1/c1.txt']]);
     assert.equal(placeOf('widget pool w1'), null, 'a command that configures has no place among the reads');
+    // Kept for the next task under the code and the returns it was read with, and read anew for another code or another return.
+    const kept = join(root, 'rework-2/plan-run/device-runs.json'), again = async (code: string): Promise<string> => (await deviceSaid({ root, run: 'rework-2/plan-run', caseIds: new Set(['c1']), knowledge, code })).join('\n');
+    assert.equal(await again('code-1'), said);
+    await writeFile(kept, (await readFile(kept, 'utf8')).replaceAll('hits of w1: 5', 'hits of w1: 6'));
+    assert.deepEqual([(await again('code-1')).includes('hits of w1: 6'), await again('code-2') === said], [true, true]);
+    await put('rework-2/returns-2/index.json', { schema: 'device-returns@1', format: 3, run: 'run_m', jobs: [{ outcome: 'effective', plan_run: 'run_p', rows: [{ item: 'c2', verdict: 'fail', log: 'c2.txt', sessions: {} }] }] });
+    await put('rework-2/returns-2/c2.txt', logOf('09:00:00', 'widget pool w1', 'fetch /b', 7));
+    assert.ok((await again('code-2')).includes('hits of w1: 7'));
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

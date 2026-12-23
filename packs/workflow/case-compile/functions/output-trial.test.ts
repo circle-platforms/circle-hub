@@ -42,6 +42,24 @@ test('a number the plan gives a device is told of where the runs that gave one d
   assert.deepEqual(trial(asks(['32768']), gave('65535', '65535').concat(TWELVE)), [], 'what is shown without being given says nothing');
 });
 
+test('numbers alone stand at no place that could be named: they are told of only where the runs that gave one do not show theirs', () => {
+  assert.deepEqual(trial(asks(['7 65535', '0 9 65535'])), []);
+  const [fact, ...others] = trial(asks(['1 32768']), [1, 2, 3].map((n) => ran(n, [...HEAD, row(n)], [[WINDOW, ['16384']]])));
+  assert.deepEqual(others, []);
+  assert.ok(fact!.includes('"widget window" with 16384') && !fact!.includes('in the place of'), fact);
+});
+
+test('a count is told of where the outputs of the case itself had the text another number of times, and else where all cases have it alike', () => {
+  const counts = (text: string, count: number, runs: readonly PastRun[] = TWELVE, own?: string, hosts = ''): string[] => trial({ ...asks([]), hosts, texts: [{ place: LINKS, text, escaped: true, count, at: ['/expects/0'] }] }, runs, own);
+  assert.match(counts('(shelfX)', 2).join(), /2 times.* 12 have it .* 1 time \(12\).* Case c0, round 1: /);
+  assert.deepEqual([counts('(shelfX)', 1), counts('(shelfX)', 500, TWELVE, undefined, 'fetch --connections 500')], [[], []], 'how many the plan opens is its own matter');
+  const many = TWELVE.map((run, n) => ({ ...run, answers: run.answers.map((answer) => ({ ...answer, lines: Array.from({ length: n + 1 }, () => row(n)) })) }));
+  assert.deepEqual(counts('(shelfX)', 40, many), [], 'every case has another number of them');
+  assert.match(counts('(shelfX)', 40, many, 'c4').join(), /this case 1 output .* 5 times \(1\)/);
+  assert.deepEqual(counts('192.0.2.9', 2), [], 'which client another run had is not known');
+  assert.match(counts('(shelfX) 0 7', 2).join(), /None of the 12 outputs/);
+});
+
 test('a text in a form the command never prints is told with the nearest lines, no two of one form and three at most', () => {
   const [near, far, ...others] = trial(asks(['80(doorX): up', 'STREAMS=2']));
   assert.deepEqual(others, []);
@@ -90,11 +108,11 @@ test('what is tried is what an assertion or a cell reads from a device command t
   const f = fixture(), places = { of: (command: string) => (/^demo show/.test(command) ? '/commands/demo/show' : /^demo set/.test(command) ? '/commands/demo/set' : null), reads: (place: string) => place === '/commands/demo/show' };
   const looks = (id: string, output: string, op: string, literal: string) => ({ id, output, op, literal, quote: quote(), expectation: EXPECTED_REF });
   const read = readSlots(plan([{ kind: 'CONFIG', id: 'set', call: { object: 'ORBIT_0', method: 'command', args: ['demo set 5'], keywords: {} } },
-    { kind: 'OBSERVE_ASSERT', id: 'see', call: { object: 'ORBIT_0', method: 'command', args: ['demo show'], keywords: {} }, assertions: [looks('one', 'see', 'found', 'state 5'), looks('two', 'see', 'found', 'state 5'), looks('gone', 'see', 'not_found', 'state 6'), looks('echo', 'see', 'found', 'demo show')] },
+    { kind: 'OBSERVE_ASSERT', id: 'see', call: { object: 'ORBIT_0', method: 'command', args: ['demo show'], keywords: {} }, assertions: [looks('one', 'see', 'found', 'state 5'), looks('two', 'see', 'found', 'state 5'), looks('gone', 'see', 'not_found', 'state 6'), looks('echo', 'see', 'found', 'demo show'), { ...looks('twice', 'see', 'found_times', 'state 5'), count: 2 }] },
     { kind: 'OBSERVE_ASSERT', id: 'host', call: { object: 'client', method: 'shell', args: ['echo SYNTHETIC_READY'], keywords: {} }, assertions: [looks('ready', 'host', 'found', 'READY 1')] }]));
   assert.ok(read.ok, JSON.stringify(read));
   const asked = askedOf(read.slots, f.contract, f.profile, places);
-  assert.deepEqual(asked.texts, [{ place: '/commands/demo/show', text: 'state 5', escaped: true, at: ['/blocks/1/assertions/0', '/blocks/1/assertions/1'] }]);
+  assert.deepEqual(asked.texts, [{ place: '/commands/demo/show', text: 'state 5', escaped: true, at: ['/blocks/1/assertions/0', '/blocks/1/assertions/1'] }, { place: '/commands/demo/show', text: 'state 5', escaped: true, count: 2, at: ['/blocks/1/assertions/4'] }]);
   assert.deepEqual([asked.given, asked.cells], [[['/commands/demo/set', ['5']], ['/commands/demo/show', []]], []]);
   const g = cellFixture(), cells = readSlots(cellPlan()); assert.ok(cells.ok, JSON.stringify(cells));
   assert.deepEqual(askedOf(cells.slots, g.contract, g.profile, places).cells, [], 'an executor that does not say which values it takes is not spoken for');
