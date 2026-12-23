@@ -1,3 +1,4 @@
+import { beginningMissing } from './failure-packet.ts';
 import { recordSha256 } from './recomposition.ts';
 import { recompositionRecordOf } from './late.ts';
 import { failureLine, LEADING_PROMPT, LOG_STAMP, MAX_ROUNDS, type RowAudit } from './delivery.ts';
@@ -13,12 +14,14 @@ import { selectedCatalog, type LockedTree } from './generated/skills/command-too
 
 export const SESSION_RETAINED_CHARS = 12_000;
 export const SESSION_RETENTION_NEAR_CHARS = 11_000;
+/** A session without its beginning: it says so, or it is as long as the gateway alone keeps one (returns made before the component said it). */
+const sessionCut = (text: string): boolean => beginningMissing(text) || (text.length >= SESSION_RETENTION_NEAR_CHARS && text.length <= SESSION_RETAINED_CHARS);
 export const INLINE_TAIL_CHARS = 6_000;
 export const MAX_PRIOR_HISTORY_CHARS = 48_000;
 export const MAX_TASK_BRIEF_CHARS = 80_000;
 export const MAX_ANOMALY_LINES = 5;
 
-export const MISSING_STEP_TRUNCATION_MSG = 'device output for this step falls outside the retained trailing 12,000 chars';
+export const MISSING_STEP_TRUNCATION_MSG = 'device output for this step stands before the part of the session that was returned';
 export const MISSING_STEP_NOT_FOUND_MSG = 'step not found in retained device output';
 export const AMBIGUOUS_STEP_MSG = 'step output could not be uniquely located';
 export const MISSING_EVIDENCE_CAVEAT = "Don't treat steps without located evidence as passing or irrelevant.";
@@ -580,7 +583,8 @@ export function runnerOwnLogCommands(logText: string): Set<string> {
     const end = marks[n + 1] ?? lines.length;
     for (let at = mark + 1; at < end; at++) { const command = sentCommand(lines[at]!); if (command) { ofSteps.add(normWs(command)); break; } }
   });
-  for (let at = 0; at < marks[0]!; at++) { const command = sentCommand(lines[at]!); if (command) own.add(normWs(command)); }
+  // What stands before the first step is the runner's own, unless the log came back without its beginning: then it is the rest of a step.
+  if (!beginningMissing(logText)) for (let at = 0; at < marks[0]!; at++) { const command = sentCommand(lines[at]!); if (command) own.add(normWs(command)); }
   let stepsOwn = true;
   for (let at = marks.at(-1)! + 1; at < lines.length; at++) {
     if (/#######\s+end case\b/.test(lines[at]!)) break;
@@ -700,7 +704,9 @@ export function extractCaseDeviceEvidence(params: {
   const runnerOwn = runnerOwnLogCommands(params.logText ?? '');
   const logged = runnerLoggedCommands(params.logText ?? ''), loggedUnquoted = logged.map(unquoteSimpleTokens);
   const unlogged = (command: string): boolean => logged.length > 0 && !commandMatchesPlanSet(command, logged, loggedUnquoted, true);
-  const ownMark = (command: string): { runner_own?: true; unlogged?: true } => (runnerOwn.has(normWs(command)) ? { runner_own: true } : unlogged(command) ? { runner_own: true, unlogged: true } : {});
+  // A command that is not in a log without its beginning may stand in the part that is missing: whose it is, is not known then.
+  const nobodys = (command: string): boolean => unlogged(command) && beginningMissing(params.logText ?? '');
+  const ownMark = (command: string): { runner_own?: true; unlogged?: true } => (runnerOwn.has(normWs(command)) ? { runner_own: true } : unlogged(command) && !nobodys(command) ? { runner_own: true, unlogged: true } : {});
   const syntaxRejected: SyntaxRejectionItem[] = Array.isArray(matchedRow.syntax_rejected)
     ? matchedRow.syntax_rejected
         .filter(isRecord)
@@ -763,16 +769,16 @@ export function extractCaseDeviceEvidence(params: {
     ].filter(Boolean);
     const planCmdsUnq = planCmdsNorm.map(unquoteSimpleTokens);
 
-    for (const sr of syntaxRejected) if (!sr.runner_own && !commandMatchesPlanSet(sr.command, planCmdsNorm, planCmdsUnq, true)) {
+    for (const sr of syntaxRejected) if (!sr.runner_own && !nobodys(sr.command) && !commandMatchesPlanSet(sr.command, planCmdsNorm, planCmdsUnq, true)) {
       throw new CallFailure("invalid_parameters", `Prior plan (--prior-plans) and device returns (--prior-returns) are from different runs (syntax_rejected command "${sr.command}" not in plan steps)`, "Pair --prior-plans and --prior-returns from the same run");
     }
-    for (const er of executionRefused) if (!er.runner_own && !commandMatchesPlanSet(er.command, planCmdsNorm, planCmdsUnq, er.echo_cut === true)) {
+    for (const er of executionRefused) if (!er.runner_own && !nobodys(er.command) && !commandMatchesPlanSet(er.command, planCmdsNorm, planCmdsUnq, er.echo_cut === true)) {
       throw new CallFailure("invalid_parameters", `Prior plan (--prior-plans) and device returns (--prior-returns) are from different runs (execution_refused command "${er.command}" not in plan steps)`, "Pair --prior-plans and --prior-returns from the same run");
     }
     for (const lc of extractExecutedLogCommands(logText)) if (!commandMatchesPlanSet(lc, planCmdsNorm, planCmdsUnq, false)) {
       throw new CallFailure("invalid_parameters", `Prior plan (--prior-plans) and device returns (--prior-returns) are from different runs (log.txt command "${lc}" not in plan steps)`, "Pair --prior-plans and --prior-returns from the same run");
     }
-    if (planCmdsNorm.length > 0 && hasSavedSessions && ![...params.sessionTexts.values()].some((e) => e.text.length >= SESSION_RETENTION_NEAR_CHARS)) {
+    if (planCmdsNorm.length > 0 && hasSavedSessions && ![...params.sessionTexts.values()].some((e) => sessionCut(e.text))) {
       const matchedAny = planCmdsNorm.some((cmd) => [...sessionRawLines.values()].some((raw) => findCommandCandidatesInSession(raw, cmd, planCmdsNorm).length > 0));
       if (!matchedAny) {
         const otherPromptedCmds: string[] = [];
@@ -913,7 +919,7 @@ export function extractCaseDeviceEvidence(params: {
     }
 
     for (const [sName, sTargets] of targetsBySession.entries()) {
-      const rawLines = sessionRawLines.get(sName)!, sLength = entryTextLength(params.sessionTexts.get(sName)!), isTruncatedLen = sLength >= SESSION_RETENTION_NEAR_CHARS;
+      const rawLines = sessionRawLines.get(sName)!, sLength = entryTextLength(params.sessionTexts.get(sName)!), isTruncatedLen = sessionCut(params.sessionTexts.get(sName)!.text);
       const cmdPlanCounts = new Map<string, number>();
       for (const t of sTargets) { const cn = normWs(t.commandText); cmdPlanCounts.set(cn, (cmdPlanCounts.get(cn) ?? 0) + 1); }
       const anchors: Array<{ pos: number; lineIndex: number }> = [];
@@ -1623,12 +1629,12 @@ export function renderPriorRoundsMarkdown(params: {
         `- index.json result: run=${dev.verificationRun}, job=${dev.job}, verdict=${dev.verdict}${dev.runnerVerdict ? `, runner_verdict=${dev.runnerVerdict}` : ''}${dev.logFile ? `, log=${dev.logFile}` : ''}`,
         ...(dev.notExecuted ? [`- Not executed on device (does not count as a test-execution round): ${dev.notExecuted.reason}${dev.notExecuted.next_action ? `. Next: ${dev.notExecuted.next_action}` : ''}`] : []),
         `- Evidence boundary: ${MISSING_EVIDENCE_CAVEAT}`, ...(dev.passReview ? [`- pass_review downgrade basis: ${dev.passReview.where} -> ${dev.passReview.line}`] : []));
-      if (Object.keys(dev.sessionLengths).length > 0) deviceLines.push(`- Saved session lengths (gateway retains trailing ${SESSION_RETAINED_CHARS} chars): ${Object.entries(dev.sessionLengths).map(([n, c]) => `${n}: ${c} chars`).join(', ')}`);
+      if (Object.keys(dev.sessionLengths).length > 0) deviceLines.push(`- Saved session lengths: ${Object.entries(dev.sessionLengths).map(([n, c]) => `${n}: ${c} chars`).join(', ')}`);
       if (dev.syntaxRejected.length > 0) deviceLines.push('- Syntax rejections (syntax_rejected):', ...dev.syntaxRejected.map((sr) => `  · [${sr.session ?? 'unknown session'}] ${sr.prompt ?? '(unknown prompt)'} ${sr.command}${sr.token ? ` (caret at: ${sr.token})` : ''}${runnerNote(sr)}`));
       if (dev.executionRefused.length > 0) deviceLines.push('- Execution refusals (execution_refused):', ...dev.executionRefused.map((er) => `  · [${er.session ?? 'unknown session'}] ${er.prompt} ${er.command}${er.echo_cut ? ' [long command echo cut by terminal redraw]' : ''}${runnerNote(er)} => ${er.reply.join(' | ')}`));
       if (dev.anomalyLines.length > 0) deviceLines.push('- Key anomaly lines (up to 5):', ...dev.anomalyLines.map((l) => `  · ${l}`));
       if (dev.stepExcerpts.length > 0) {
-        deviceLines.push('- Verbatim session excerpts per key step/command (distinguishing 12,000-char retention truncation, ambiguous location, and not found):');
+        deviceLines.push('- Verbatim session excerpts per key step/command (distinguishing steps before the part that was returned, ambiguous location, and not found):');
         let excerptOmittedChars = 0, excerptTrimmedCount = 0;
         for (const step of dev.stepExcerpts) {
           const hdr = step.stepIndex !== undefined ? `Step ${step.stepIndex}` : step.source;

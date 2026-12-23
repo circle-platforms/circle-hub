@@ -723,7 +723,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
     else { packet = made; brief += '\n\n' + made.rendered; }
   }
   if (role.key === 'plan' && options.priorReturns !== undefined && options.priorReturns.trim() !== '') {
-    const lastReturns = options.priorReturns.split(',').map((p) => p.trim()).filter(Boolean).at(-1)!, lastNotes = options.priorNotes?.split(',').map((p) => p.trim()).filter(Boolean).at(-1);
+    const lastReturns = options.priorReturns.split(',').map((p) => p.trim()).filter(Boolean).at(-1)!, lastGiven = options.priorNotes?.split(',').map((p) => p.trim()).filter(Boolean).at(-1), lastNotes = lastGiven === '-' ? undefined : lastGiven;
     const hints = lastNotes === undefined ? null : await readFile(join(cwd.canonical, dirname(lastNotes), 'analysis', basename(outPath, '.json') + '.hints.json'), 'utf8').then((t) => JSON.parse(t) as { commands_to_check?: unknown }).catch(() => null);
     const asked = Array.isArray(hints?.commands_to_check) ? hints.commands_to_check.filter((c): c is string => typeof c === 'string') : [];
     const made = await makeFailurePacket({ cwd: cwd.canonical, returnsHint: lastReturns, outPath, caseIds, round: round - 1, pack: packName, knowledge: runCtx?.knowledge ?? null, extraCommands: asked });

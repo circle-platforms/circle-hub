@@ -324,8 +324,8 @@
     },
     {
       "path": "functions/contract-lookup.ts",
-      "sha256": "2d59d33331450c99458ad32ac77ac3b1da5a7f47f7e0c9a76daa20145d2ef3dd",
-      "size": 49184
+      "sha256": "d72d74a4449a864594353561c7ceffcecf6587e950dfd09c6111f952578de03b",
+      "size": 49228
     },
     {
       "path": "functions/delivery.ts",
@@ -364,8 +364,8 @@
     },
     {
       "path": "functions/failure-packet.ts",
-      "sha256": "bf1a3b933717c2ebc55147166904f4c22e9ab1d07ac0ef350a0ae56623cb7795",
-      "size": 22493
+      "sha256": "ff0c768ed9e82d121ba466e94441dd59d66e7777c510fac9acb1fd6a0df8a6e3",
+      "size": 23345
     },
     {
       "path": "functions/fetch-run.ts",
@@ -764,8 +764,8 @@
     },
     {
       "path": "functions/rework-history.ts",
-      "sha256": "4a2764c6bfc2c7eb623b0a8764422eb101d6143733daecbf2ab03d2044937a67",
-      "size": 116818
+      "sha256": "e40b50ddf4379d55adca93f677c10aa780400f9be63fccf69a5fe1ca122b36d0",
+      "size": 117594
     },
     {
       "path": "functions/round-position.ts",
@@ -804,8 +804,8 @@
     },
     {
       "path": "functions/script-method.ts",
-      "sha256": "a9acab50c694995afd0556801ff1de404a9b723882c120b9fb67ef2e540fdb3d",
-      "size": 11560
+      "sha256": "d9612c595f7ee7efdc887c15a23a07e421ece4a741c66075af3ce3ae6aff26db",
+      "size": 12180
     },
     {
       "path": "functions/seal-recompose.ts",
@@ -1429,8 +1429,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "989f364f93d913d29cf84b8f8f60f952940f2850f7fde697929279234a8de3bf",
-      "size": 200844
+      "sha256": "33c65bc0d0cbe4115e7a0863975a3fb5368a3daa129d8aeee99d42c6c1194d15",
+      "size": 205514
     },
     {
       "path": "tools/plan-fields.md",
@@ -1479,8 +1479,8 @@
     },
     {
       "path": "tools/task-brief.ts",
-      "sha256": "0462cd038e91d090ae2b039b72e144330466b34484dd2e9ce0c8150aa5953aed",
-      "size": 55524
+      "sha256": "68e17b0cf5487aa0c5e35894e55095793dc1eaf52b31b6f884ceed0d346c4c7f",
+      "size": 55579
     },
     {
       "path": "tools/workspace-path.ts",
@@ -1499,8 +1499,8 @@
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "5c60cb5d681492021fa375b4842595e38ff5c9d7e6e8d8c73248566db705d494",
-      "size": 68205
+      "sha256": "001af273b1e93e6e6de718d9b2171e0950bfa68dc356d3b5a3a0222c284bb06c",
+      "size": 68211
     }
   ]
 }

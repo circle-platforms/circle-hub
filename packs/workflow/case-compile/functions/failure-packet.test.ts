@@ -24,6 +24,15 @@ const input = (): FailurePacketInput => ({
 const files = new Map([[input().log!.file, LOG], [input().sessions[0]!.file, SESSION], ['cases/01/ready/01.json', '{"slots":{}}']]);
 const read = (file: string): string | null => files.get(file) ?? null;
 
+test('a log that came back without its beginning is not said to be whole', () => {
+  const steps = '2026-01-01 00:00:03 #######   step22: 合成步骤\n2026-01-01 00:00:03 host1 executes command: true\n';
+  const said = (text: string) => buildFailurePacket({ ...input(), log: { file: 'returns-1/job/cases/900001/log.txt', text } }).unknown.filter((line) => line.startsWith('E1 is the end'));
+  assert.deepEqual(said(steps), ['E1 is the end of a longer file and begins at step 22: what stood before was not returned']);
+  assert.equal(said('(35652 characters before this line are left out)\n\n' + steps).length, 1);
+  assert.deepEqual(said('2026-01-01 00:00:01 ***   case discription    ***\n' + steps), []);
+  assert.doesNotMatch(renderFailurePacket(buildFailurePacket(input())), /are given whole/);
+});
+
 test('a failed check is one number however often the log writes it, and the count is the one the log declares', () => {
   const found = failedChecksOfLog(LOG);
   assert.deepEqual([found.checks.length, found.declared, found.checks[0]!.lines, found.checks[0]!.step, found.checks[0]!.check], [1, 1, [64, 155], 7, 'expected_text_missing']);

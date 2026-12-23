@@ -47,6 +47,12 @@ test('a plan whose scripts and calls agree has no gap; each thing that is wrong 
   assert.deepEqual(none.map((gap) => [gap.pointer, gap.verdict]), [['/scripts', 'fail']], 'a runner without such methods takes no script');
 });
 
+test('one host runs a script of one name in the background once in a case: nothing tells the outputs of two apart', () => {
+  const start = (host: string) => run('answer.py', '18612', { background: 1 }, host);
+  assert.deepEqual(gapsOf([start('server0'), start('client0')], [SERVER, HELPER]), []);
+  assert.deepEqual(gapsOf([start('server0'), start('server0')], [SERVER, HELPER]).map((gap) => gap.split('；')[0]), ['/steps/1 前面已经在 server0 上后台运行过 answer.py，读取内容时分不清是哪一次']);
+});
+
 test('the check of a plan refuses a script it cannot run, at the block that asks for it', () => {
   const f = scriptFixture(), check = (slots: PlanSlots) => checkContractShape(f.subject({ ...slots, steps: [], expects: [] })).filter((row) => row.verdict !== 'pass').map((row) => row.statement);
   assert.deepEqual(check(scripted([run('count.py', '3 x')], [COUNT])), []);

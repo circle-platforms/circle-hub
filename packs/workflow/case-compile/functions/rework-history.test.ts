@@ -415,6 +415,20 @@ test('the commands a runner types by itself, a mode switch or one its log shows 
   assert.throws(() => extractCaseDeviceEvidence(given('demo#widget wipe all\nok\ndemo#\n', null)), /from different runs \(untruncated device session matched no plan commands, executed "widget wipe all"\)/, 'without the log nothing says the runner sent it');
 });
 
+test('a log that came back without its beginning does not make a refused command of the plan the runner\'s own', () => {
+  const ids = buildCaseIdSet(CASE_ID), plan = parsePriorPlanSnapshot(makePlan(CASE_ID, 'widget setup-early', 'show widget summary', 'ok'), ids);
+  const steps = ['2026-01-01 00:00:02 192.0.2.10 - sends command in config: widget late', '2026-01-01 00:00:03 #######   step16: 合成步骤', '2026-01-01 00:00:03 192.0.2.10 - sends command in enable: show widget summary'].join('\n');
+  const refused = (command: string) => ({ session: 'dut0.txt', command, token: 'widget', prompt: 'demo#' });
+  const labels = (logText: string) => extractCaseDeviceEvidence({
+    round: 1, caseIds: ids, sessionTexts: new Map(), logText, logPath: null, priorPlan: plan,
+    returnsIndex: { schema: 'device-returns@1', run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', jobs: [{ job: 'e'.repeat(64), rows: [{ item: CASE_ID, verdict: 'fail', sessions: {}, syntax_rejected: [refused('widget setup-early'), refused('widget exit')] }] }] },
+  })!.syntaxRejected.map((item) => item.runner_own);
+  assert.deepEqual(labels(steps), [undefined, undefined], 'the gateway alone: the first step it shows is not the first');
+  assert.deepEqual([...runnerOwnLogCommands(steps)], [], 'what stands before that step is the rest of another');
+  assert.deepEqual(labels('(35652 characters before this line are left out)\n\n' + steps.replace('step16', 'step2')), [undefined, undefined], 'the component says so');
+  assert.deepEqual(labels('2026-01-01 00:00:01 ***   case discription    ***\n' + steps), [true, true], 'what a whole log does not have, the runner sent by itself');
+});
+
 test('a refused command the runner sent by itself, outside the announced steps, is shown as the runner\'s and is not held against the pair of plan and returns', () => {
   const ids = buildCaseIdSet(CASE_ID);
   const plan = parsePriorPlanSnapshot(makePlan(CASE_ID, 'widget setup-early', 'show widget summary', 'ok'), ids);

@@ -278,7 +278,7 @@ test('task-brief round 2+ embeds single-case prior plan, device output or 12,000
     });
     assert.ok(r2Brief.includes('- Current round: 2'));
     assert.ok(r2Brief.includes('widget init-alpha'));
-    assert.ok(r2Brief.includes('device output for this step falls outside the retained trailing 12,000 chars'));
+    assert.ok(r2Brief.includes('device output for this step stands before the part of the session that was returned'));
     assert.ok(r2Brief.includes('Error: object missing'));
     assert.ok(r2Brief.includes('SOME_GATE'));
     assert.ok(!r2Brief.includes('forbidden other cmd') && !r2Brief.includes('OTHER_CODE'));

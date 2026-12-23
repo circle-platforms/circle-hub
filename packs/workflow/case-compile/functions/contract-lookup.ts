@@ -271,7 +271,7 @@ function blockModelLines(doc: Row, method: Method, firstPositional: string | und
     out.push(`# Cell value policy (cell_effect): ${String(policy.schema)}; characters ${String(policy.characters)}; length ${String(policy.min_length)}..${String(policy.max_length)}; budget ${String(effect.budget)}; ${effect.device_calls === false ? 'no device calls (device_calls=false)' : `device_calls=${String(effect.device_calls)}`}.`);
     out.push('# This policy governs only the captured cell value, not the full command line after substitution; capture only the device-generated segment and keep fixed segments in the consuming command.');
   }
-  if (firstPositional !== undefined) {
+  if (firstPositional !== undefined && method.entry.i_semantics !== 'not taken') {
     out.push(model.cell_inputs === true
       ? `# Cell inputs: runtime.block_model.cell_inputs enabled; CONFIG and STEP input_register substitutes the captured cell into {} (or {0}) inside first positional parameter ${firstPositional}.`
       : '# Cell inputs: cell_inputs not enabled; cannot use input_register.');

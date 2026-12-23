@@ -10,7 +10,7 @@ import { isRecord } from './text.ts';
 
 export type { PlanScript };
 export interface ScriptMethod { object: string; method: string; runs: boolean }
-export interface ScriptMethods { methods: ScriptMethod[]; hosts: string[]; sheet: string; header: string[]; max_program: number; max_seconds: number }
+export interface ScriptMethods { methods: ScriptMethod[]; hosts: string[]; sheet: string; header: string[]; max_program: number; max_seconds: number; max_output?: number }
 export interface ScriptGap { document: string; pointer: string; message: string; verdict: 'fail' }
 
 export const SCRIPT_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,59}\.py$/;
@@ -35,7 +35,7 @@ export function scriptMethods(contract: RuntimeContract): ScriptMethods | null {
   }
   if (effect === null || !methods.some((item) => item.runs) || !texts(effect.hosts) || typeof effect.sheet !== 'string' || !effect.sheet || !texts(effect.headers) || effect.headers.length !== COLUMNS ||
       !Number.isSafeInteger(effect.max_program) || !Number.isSafeInteger(effect.max_seconds)) return null;
-  return { methods, hosts: effect.hosts, sheet: effect.sheet, header: effect.headers, max_program: Number(effect.max_program), max_seconds: Number(effect.max_seconds) };
+  return { methods, hosts: effect.hosts, sheet: effect.sheet, header: effect.headers, max_program: Number(effect.max_program), max_seconds: Number(effect.max_seconds), ...(Number.isSafeInteger(effect.max_output) ? { max_output: Number(effect.max_output) } : {}) };
 }
 
 export interface ScriptCall { host: string; script: string; args: string; runs: boolean; background: boolean; seconds: number | null; wait: number | null; pointer: (name: string) => string }
@@ -84,6 +84,7 @@ export function scriptGaps(contract: RuntimeContract, profile: RuntimeProfile, s
     if (!hasBalancedCommandText(call.args)) note(call.pointer('args'), '参数里的引号没有成对');
     if (Object.hasOwn(step.keywords, 'timeout') && (call.seconds === null || call.seconds < 1 || call.seconds > declared.max_seconds)) note(call.pointer('timeout'), `timeout 是 1 到 ${declared.max_seconds} 的整数秒`);
     if (Object.hasOwn(step.keywords, 'background') && !['0', '1'].includes(String(step.keywords.background))) note(call.pointer('background'), 'background 只写 0 或 1');
+    if (call.background && started.has(key)) note(at, `前面已经在 ${call.host} 上后台运行过 ${call.script}，读取内容时分不清是哪一次；给第二个脚本另起一个名字`);
     if (call.background) started.add(key);
   }
   for (const [i, script] of scripts.entries()) {
@@ -96,14 +97,14 @@ export function scriptGaps(contract: RuntimeContract, profile: RuntimeProfile, s
 export const scriptRows = (cases: ReadonlyArray<{ autoid: string; scripts?: readonly PlanScript[] }>): string[][] => cases.flatMap(({ autoid, scripts }) => (scripts ?? []).map((script) => [autoid, script.name, script.purpose, script.program]));
 
 /** What the writer of a plan is told of the scripts this environment runs: its own names, hosts and limits. */
-export interface ScriptGuide { runs: string; signature: string; reads: string | null; hosts: string[]; max_program: number; max_seconds: number }
+export interface ScriptGuide { runs: string; signature: string; reads: string | null; hosts: string[]; max_program: number; max_seconds: number; max_output?: number }
 export function scriptGuide(contract: RuntimeContract, profile: RuntimeProfile): ScriptGuide | null {
   const declared = scriptMethods(contract), open = (method: ScriptMethod): boolean => profile.allowed.some((call) => call.object === method.object && call.method === method.method);
   const runs = declared?.methods.find((method) => method.runs && open(method)), reads = declared?.methods.find((method) => !method.runs && open(method)), hosts = profile.hosts.map((host) => host.device);
   if (!declared || !runs) return null;
   const entry = (sourceDocument(contract)!.entries as Array<Record<string, unknown>>).find((item) => item.e === runs.object && item.f === runs.method)!;
   return { runs: `${runs.object}.${runs.method}`, signature: isRecord(entry.signature) ? String(entry.signature.text) : '', reads: reads ? `${reads.object}.${reads.method}` : null,
-    hosts: declared.hosts.filter((host) => hosts.includes(host)), max_program: declared.max_program, max_seconds: declared.max_seconds };
+    hosts: declared.hosts.filter((host) => hosts.includes(host)), max_program: declared.max_program, max_seconds: declared.max_seconds, ...(declared.max_output === undefined ? {} : { max_output: declared.max_output }) };
 }
 export function scriptGuideLines(guide: ScriptGuide | null | undefined): string[] {
   if (!guide) return [];
@@ -113,9 +114,9 @@ export function scriptGuideLines(guide: ScriptGuide | null | undefined): string[
     `Python scripts on test hosts: ${guide.runs}${guide.signature} runs a script of the plan on ${guide.hosts.join(', ')}.`,
     `  · The program stands in the top-level scripts: [{"name": "hold.py", "purpose": "<one Chinese sentence for the people who read the workbook>", "program": "<the whole text, at most ${guide.max_program} characters>"}]. It has Python 3 and its standard library; host-reads/ tells which other packages a host has. A script may import another one of the case.`,
     `  · A step runs it by its name: ${call(guide.runs, [host, 'hold.py', '${addr:vip} 80 20'], { timeout: seconds })}. The third argument is one string, split into sys.argv as a shell splits words, with nothing in it expanded.`,
-    '  · The result is what the script prints, errors included, without an echo or a prompt.',
+    `  · The result is what the script prints, errors included, without an echo or a prompt${guide.max_output === undefined ? '' : `: the last ${guide.max_output} bytes of it, under a line that says so when there was more`}.`,
     `  · timeout is the longest time the script may run, in seconds, up to ${guide.max_seconds}. A script that reaches it, or ends with an exit status other than 0, fails the case, whatever the assertions find.`,
-    ...(guide.reads ? [`  · "background": 1 returns after one second with what is printed so far, and the script runs on until its timeout, which is then no failure. ${call(guide.reads, [host, 'hold.py'], { wait: 5 })} returns all it has printed by then; wait is the longest time to wait for its end.`] : []),
+    ...(guide.reads ? [`  · "background": 1 returns after one second with what is printed so far, and the script runs on until its timeout, which is then no failure. ${call(guide.reads, [host, 'hold.py'], { wait: 5 })} returns all it has printed by then; wait is the longest time to wait for its end. In one case a host runs a script of one name in the background once.`] : []),
     '  · When the case ends the executor stops what the scripts started and removes them.',
   ];
 }

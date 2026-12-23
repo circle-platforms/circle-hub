@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -2475,7 +2476,7 @@ test('renew sends a carried plan with fidelity stripped through re-gating instea
 });
 
 test('a carried plan a newer check sends back goes to its writer with the reason; one that passed on the device is not held to a rule it has proved', async () => {
-  const { state, t } = await afterDevice((ids) => ids.map((item) => ({ item, verdict: 'pass' })));
+  const { state, t } = await afterDevice((ids) => ids.map((item, n) => ({ item, verdict: n === 2 ? 'none' : 'pass' })));
   state.cases[0]!.device_passed = true; state.cases[1]!.device_passed = true;
   const said: Record<string, string> = { '00': 'host_command_open', '01': 'method_forbidden', '02': 'host_command_open' };
   const run: RunTool = async (skill, tool, args, stdin) => {
@@ -2551,6 +2552,66 @@ test('under a new pack a case that left for a conflict with the manual stays out
   const ruled = await left('## Case <case>\nUser decision: test it as the author wrote it');
   assert.deepEqual([ruled.left.stage, ruled.left.excluded, ruled.excluded], ['writing', undefined, undefined]);
   assert.match(ruled.step.message, /1 条要编写，其中 1 条带着最后一轮的回传和分析重写/);
+});
+
+test('a compile that goes on under a new pack takes the executor\'s documents as they are registered now, on the booking it has', async () => {
+  let head = OTHER_BED_DOCS;
+  const { state, t } = await afterDevice((ids) => ids.map((item) => ({ item, verdict: 'pass' })), { bookingDocuments: () => head });
+  head = BED_DOCS;
+  await renew(state, { ...OPENED, version: 'v1' }, {}, gates(t.run));
+  const openArgs = openCalls(t.calls).at(-1)!, recorded = JSON.parse(readFileSync(state.open!, 'utf8'));
+  assert.deepEqual([flagOf(openArgs, '--booking'), flagOf(openArgs, '--version'), flagOf(openArgs, '--contract')], [OPENED.booking, 'v1', undefined]);
+  assert.deepEqual([recorded.contract, recorded.profile], [BED_DOCS.contract, BED_DOCS.profile], 'the ones it was opened with are of an executor that may have been replaced');
+});
+
+test('a compile that stopped before the rework of the round that is back sends no failed plan again, and knows which ones have passed', async () => {
+  const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'none' }]);
+  await writeFile(join('notes', '01.json'), JSON.stringify({ cases: { [state.cases[1]!.autoid]: { judged: 'x', remedy: 'y', attribution: 'producer_error' } } }));
+  const step = await renew(state, OPENED, {}, gates(t.run));
+  assert.deepEqual(state.cases.map((c) => [c.stage, c.device_passed]), [['ready', true], ['writing', undefined], ['ready', undefined]], 'one that came to no verdict is run again');
+  assert.deepEqual(state.cases[1]!.prior!.at(-1), { plans: join('renew-1', 'prior-plans'), returns: 'returns-1', notes: 'notes', attribution: 'producer_error' });
+  assert.match(step.message, /2 条写好的计划原样结转.*1 条要编写，其中 1 条带着最后一轮的回传和分析重写/);
+  const task = t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write'))!.args;
+  assert.match(flagOf(task, '--note')!, /did not pass its last run, and is written again under a newer version/);
+});
+
+test('a second renewal carries the plans whose audit was not over, and judges one that was handed in instead of having it written again', async () => {
+  const plan = (note: string, more = {}) => JSON.stringify({ plan_run: 'run_x', slots: { plan: [{ data: { bucket: note, ...more } }] } });
+  const { state, t } = await afterDevice((ids) => ids.map((item) => ({ item, verdict: 'pass' })));
+  await rm('returns-1', { recursive: true });
+  for (const c of state.cases) { c.stage = 'auditing'; c.device_passed = c.k !== '02'; delete c.ready_sha256; }
+  for (const k of ['00', '01', '02']) await writeFile(join('cases', k, 'ready', `${k}.json`), plan(`${k} as it ran`));
+  await writeFile(join('cases', '00', 'plan', '00.json'), plan('00 as it ran', { fidelity: { steps: [] } }));  // carried, its audit is not over
+  await writeFile(join('cases', '01', 'plan', '01.json'), plan('01 written anew'));                             // handed in, with the draft kept beside it
+  await mkdir(join('cases', '01', 'source'), { recursive: true }); await writeFile(join('cases', '01', 'source', '01.json'), JSON.stringify({ schema: 'plan-ir@1', handling: 'handled', steps: [] }));
+  await writeFile(join('cases', '02', 'plan', '02.json'), plan('02 written anew'));                             // handed in, and no draft to judge
+  await renew(state, OPENED, {}, gates(t.run));
+  assert.deepEqual([state.cases[0]!.stage, state.cases[0]!.device_passed], ['ready', true]);
+  const written = t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write')).map((call) => flagOf(call.args, '--case'));
+  assert.deepEqual(written, [state.cases[2]!.autoid]);
+  assert.ok(t.calls.some((call) => call.tool === 'case-compile/check-plan.ts' && flagOf(call.args, '--file') === join('cases', '01', 'plan', '01.json')));
+  assert.equal(state.cases[1]!.device_passed, undefined, 'a plan written anew has not passed');
+});
+
+test('a draft that names a tool of the pack before gets its text back, and the rounds without an analysis keep their place in the list', async () => {
+  const text = "print('peer')\n", path = '/tmp/900001_peer.py', packed = gzipSync(text).toString('base64'), half = Math.ceil(packed.length / 2);
+  const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]);
+  const lines = [`printf %s ${packed.slice(0, half)} >${path}.b64`, `printf %s ${packed.slice(half)} >>${path}.b64 && base64 -d <${path}.b64 | gzip -d >${path} && rm -f ${path}.b64 && python3 -m py_compile ${path}`];
+  const file = join('cases', '01', 'plan', '01.json'), lowered = JSON.stringify({ slots: { plan: [{ data: { steps: lines.map((line) => ({ args: [line] })) } }] } });
+  const draft = (named: string) => JSON.stringify({ schema: 'plan-ir@1', handling: 'handled', steps: [{ args: [], file: { path: named, tool: 'peer' } }] });
+  await mkdir(join('cases', '01', 'source'), { recursive: true });
+  for (const file of ['ready', 'plan']) await writeFile(join('cases', '01', file, '01.json'), lowered);
+  await writeFile(join('cases', '01', 'source', '01.json'), draft(path));
+  state.cases[1]!.prior = [{ plans: 'plans-0', returns: 'returns-0' }];
+  await rework(state, OPENED, 'returns-1', 'notes', gates(t.run));
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).steps, [{ args: [], file: { path, content: text } }]);
+  const task = t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write'))!.args;
+  assert.equal(flagOf(task, '--prior-notes'), '-,notes');
+  // A draft whose tool the plan does not hold is not given back: the writer keeps the plan as it was sent, which the checks can read.
+  await writeFile(join('cases', '01', 'source', '01.json'), draft('/tmp/900001_other.py'));
+  await writeFile(file, lowered); state.cases[1]!.stage = 'writing';
+  await renew(state, { ...OPENED, plan_run: state.plan_run }, {}, gates(t.run));
+  assert.equal(readFileSync(file, 'utf8'), lowered);
 });
 
 test('renew onto a new booking omits the released booking\'s pinned bed documents so open-compile binds the new booking\'s revisions', async () => {

@@ -66,6 +66,17 @@ function linesAsWritten(text: string, from: number, to: number): string {
 }
 const whole = (id: string, file: PacketFile): PacketExcerpt => ({ id, kind: 'verbatim', source: { file: file.file, sha256: sha256Text(file.text), lines: linesOf(file.text).length }, from_line: 1, to_line: linesOf(file.text).length, text: file.text });
 
+/**
+ * Whether a file came back without its beginning. The executor component says so in the first line. The gateway alone does not: its log then
+ * begins at a later step, without the banner of the case that stands before the first one.
+ */
+const LEFT_OUT = /^\(\d+ characters before this line are left out\)/, FIRST_STEP = /#{7}\s+step(\d+)\s*:/;
+export function beginningMissing(text: string): boolean {
+  if (LEFT_OUT.test(text)) return true;
+  const first = FIRST_STEP.exec(text);
+  return first !== null && Number(first[1]) > 2 && !text.slice(0, first.index).includes('case discription');
+}
+
 const FAIL_LINE = /#{2,}\s*Fail Num\s*(\d+)\s*:\s*(.*)$/, STEP_LINE = /#{3,}\s*step\s*(\d+)/i, DECLARED_LINE = /The failed check point num:\s*(\d+)/, COMMAND_LINE = /(?:executes command|sends command in \w+)\s*[:：]?\s*(.+?)\s*$/i;
 /** The failed checks a runner log marks, one per "Fail Num <n>". The runner writes each where it happened and again in its closing list: every line is kept. */
 export interface LoggedCheck { n: number; lines: number[]; step: number | null; described: string | null; command: string | null; marker: string; expected: string; check: 'expected_text_missing' | 'other'; late?: string }
@@ -153,6 +164,7 @@ export function buildFailurePacket(input: FailurePacketInput): FailurePacket {
     if (declared !== null && declared !== found.checks.length) unknown.push('the log declares ' + declared + ' failed check points and ' + found.checks.length + ' are marked in it');
   } else unknown.push('no runner log was returned for this case');
   input.sessions.forEach((s, n) => excerpts.push(whole('S' + (n + 1), s)));
+  for (const e of excerpts) if (beginningMissing(e.text)) unknown.push(e.id + ' is the end of a longer file' + ((step) => (step ? ' and begins at step ' + step[1] : ''))(FIRST_STEP.exec(e.text)) + ': what stood before was not returned');
   const commands: PacketCommand[] = [];
   for (const c of input.commands) {
     if (c.path === null) { unknown.push('"' + c.command + '" is not in the command tree this run locked'); continue; }
@@ -188,7 +200,7 @@ const numbered = (e: PacketExcerpt): string => linesOf(e.text).map((line, n) => 
 /** The packet as the sections of a task file. Model-facing, so English; device output, commands and manual text keep the words they have. */
 export function renderFailurePacket(packet: FailurePacket): string {
   const out: string[] = ['## Material of this failure (failure-packet@1, made by the program)',
-    'Everything below was taken by the program from the files of this round and checked against them. The runner log and the device sessions of this case are given whole, with their line numbers: there is nothing more in those files to read.',
+    'Everything below was taken by the program from the files of this round and checked against them. The runner log and the device sessions of this case are given as they were returned, with their line numbers: there is nothing more in those files to read.',
     '', 'Verdict of the device: ' + packet.verdict.value + '. Failed checks marked in the log: ' + packet.checks.failed + (packet.checks.declared_failed === null ? '' : ' (the log declares ' + packet.checks.declared_failed + ')') + '.'];
   if (packet.failed_checks.length) out.push('', '### Failed checks', ...packet.failed_checks.map((f) => f.id + '  ' + (f.step === null ? '' : 'step ' + f.step + '  ') + 'kind: ' + f.check + '\n    ' + (f.command ? 'reads the output of: ' + f.command.replaceAll('\n', '\n      ') : 'which command it reads is not established') + (f.late === undefined ? '' : '\n    the text it was given is the reply to an earlier command of this host: ' + f.late.slice(0, 160) + '\n    The readings of the host run one command behind (an earlier command did not end within its read limit). This check says nothing of the device or of the plan it checks.') + '\n    marked at line' + (f.lines.length > 1 ? 's ' : ' ') + f.lines.join(', ') + ' of ' + f.excerpt + ': ' + f.marker));
   if (packet.changes?.length) out.push('', '### Numbers that changed between two answers to one command (computed)', ...packet.changes.map((c) => '- ' + c.session + '  ' + c.command + ': ' + c.rows.map((r) => r.name + ' ' + r.from + ' -> ' + r.to).join('; ')));
