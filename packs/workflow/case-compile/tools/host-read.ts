@@ -9,13 +9,12 @@ import { readonlyLinuxRefusal } from '../functions/readonly-linux.ts';
 import { SYSEXITS, clientErrorExitCode } from '../functions/sysexits.ts';
 import { englishCallError, failCall, parseCliOptions } from '../functions/text.ts';
 import { whyFile } from '../functions/device-read-lines.ts';
-import { notReadText, readDevice } from './device-read.ts';
+import { notReadText, readDevice, waitMs } from './device-read.ts';
 import { hubTools, NotReady, type CallTool } from './open-compile.ts';
 import { resolveCwdRoots, resolveInsideCwd } from './workspace-path.ts';
 
 // Only the writer of a plan reads what this tool prints: the pipeline starts it too and reads the files alone.
-const USAGE = "host-read.ts --hub <MCP address> --booking <run id of the test-bed booking> --inventory <doc:doc:name> --host <test host> --line <read-only Linux command> --out <path under host-reads/> [--bed <test environment>]";
-const READ_TIMEOUT_MS = 120_000;
+const USAGE = "host-read.ts --hub <MCP address> --booking <run id of the test-bed booking> --inventory <doc:doc:name> --host <test host> --line <read-only Linux command> --out <path under host-reads/> [--bed <test environment>] [--wait <seconds>]";
 
 export interface HostRead { read: true; file: string; host: string; line: string; lines: number; chars: number; truncated: boolean }
 export interface NoHostRead { read: false; why: string }
@@ -23,11 +22,11 @@ export interface NoHostRead { read: false; why: string }
 export async function main(
   argv: string[],
   readToken: () => Promise<string> = readTokenFromStdin,
-  tools: (origin: string, bearer: string) => CallTool = (origin, bearer) => hubTools(origin, bearer, READ_TIMEOUT_MS),
+  tools: (origin: string, bearer: string, timeoutMs: number) => CallTool = hubTools,
   cwd?: string,
 ): Promise<number> {
   try {
-    const args = parseCliOptions(argv, { hub: true, booking: true, inventory: true, host: true, line: true, out: true, bed: false }, USAGE) as Record<string, string>;
+    const args = parseCliOptions(argv, { hub: true, booking: true, inventory: true, host: true, line: true, out: true, bed: false, wait: false }, USAGE) as Record<string, string>;
     if (!RUN_ID.test(args.booking)) failCall('invalid_parameters', `--booking is not a run id: ${args.booking}`, 'Give the id of the run that booked the test environment');
     const host = args.host.trim();
     if (!host || /[\u0000-\u001f\u007f]/.test(args.host)) failCall('invalid_parameters', '--host is empty or holds a control character', 'Give the name of a test host as the inventory has it');
@@ -45,12 +44,12 @@ export async function main(
       if (parent === probePath) break;
       probePath = parent;
     }
-    const origin = parseHubOrigin(args.hub);
+    const origin = parseHubOrigin(args.hub), timeoutMs = waitMs(args.wait);
     const bearer = await requireBearerToken(readToken);
     const line = args.line.trim();
     let got: Awaited<ReturnType<typeof readDevice>>;
     try {
-      got = await readDevice(tools(origin, bearer), {
+      got = await readDevice(tools(origin, bearer, timeoutMs), {
         booking: args.booking,
         device: host,
         line,

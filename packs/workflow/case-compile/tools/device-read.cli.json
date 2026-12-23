@@ -53,6 +53,14 @@
       "type": "text"
     },
     {
+      "name": "wait",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<seconds>",
+      "type": "int"
+    },
+    {
       "name": "inventory",
       "required": true,
       "kind": "string",
@@ -93,6 +101,11 @@
         {
           "name": "bed",
           "placeholder": "<bed name>",
+          "optional": true
+        },
+        {
+          "name": "wait",
+          "placeholder": "<seconds>",
           "optional": true
         },
         {
