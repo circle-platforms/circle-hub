@@ -1728,3 +1728,20 @@ test('a case whose subagent alone is never answered stops one launch; the next o
   const done = await w.run(startArgs());
   assert.deepEqual([done.status, stages(), (done.excluded as Array<{ kind: string }>).map((row) => row.kind), asked], ['done', ['ready', 'excluded'], ['audit_unanswered'], 6], String(done.reason ?? ''));
 });
+
+// Matrix row 396: the log named each of them, and the last reply none.
+test('the last reply says by role how many subagents of the launch handed back no result, also where nothing is delivered, and has no word of it where each handed one back', async () => {
+  const silent: Record<string, number> = { '重组 01': 1, '审计 00': 2 };
+  const w = await makeWorld({ cases: 2, ...delivers, ...auditDue, verdict: (run) => (run === 1 ? 'fail' : 'pass'),
+    ends: (label, start) => { const name = label.split(' ').slice(0, 2).join(' '); if (start <= (silent[name] ?? 0)) return false; if (name.startsWith('审计')) verdict(name); return true; },
+    writerResult: (label, start) => (label.startsWith('编写 00') && start === 1 ? null : { outcome: 'written', reason: '' }),
+    attributor: ({ autoid, attempt }) => (autoid === autoidOf(1) && attempt === 1 ? null : undefined) });
+  const done = await w.run(startArgs()), said = String(done.reply).split('\n');
+  assert.deepEqual([done.status, stages(), said.length, said[0]], ['done', ['ready', 'ready'], 2, '合成回复'], String(done.reason ?? done.reply));
+  assert.match(said[1]!, /子代理：重组 1 个、编写 1 个、审核 2 个、失败分析 1 个。$/);
+  assert.equal((await w.run(startArgs())).reply, '合成回复', 'a launch counts its own subagents, and this one sent none');
+
+  const nothing = await makeWorld({ cases: 1, writes: (label) => !label.startsWith('编写 '), writerResult: () => null }), ended = await nothing.run(startArgs());
+  assert.deepEqual([ended.status, ended.delivery], ['done', null], String(ended.reason ?? ''));
+  assert.ok(String(ended.reply).endsWith(`子代理：编写 ${labelsOf(nothing, '编写')} 个。`), String(ended.reply));
+});

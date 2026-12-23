@@ -56,7 +56,7 @@
 `workflows/compile-flow.js` 是确定性可恢复状态机（`runStateGraph` + `<工作目录>/compile-checkpoint.json` 幂等键 `<run_or_round>:<node>:<step>`，通过 `pipeline.ts checkpoint` 持久化），只用 `agent()`、`execute()`、`log()`、`phase()`，不手改文件、不泄漏密钥，工具统一按 `sysexits` 返回与分派。
 
 - **输入与返回**：`args` 传 `skill`、`subject`（`product`、`build`、`booking`、`model` 可选；`model` 默认沿用当前会话模型；另支持 `autoid`、`scope`、`exclude`、`judge`、`booking_acquired`/`keep_booking`/`release_booking` 等；`autoid` 与 `scope`/`exclude` 互斥）。返回 JSON，`status` 为 `done`、`needs_decision`（有效 `booking` 或产品多选）或 `stopped`（`<类别词>：<事实>。<下一步>。`）。
-- **幂等与断点恢复**：每步通过 `pipeline.ts position` 读取状态并路由下一节点。编写循环并发依 Circle 设置。子代理调用返回后检查其产物一次，记录拒收或没有交回结果的事实，再处理其它可以继续的用例。
+- **幂等与断点恢复**：每步通过 `pipeline.ts position` 读取状态并路由下一节点。编写循环并发依 Circle 设置。子代理调用返回后检查其产物一次，记录拒收或没有交回结果的事实，再处理其它可以继续的用例。最后回复按角色写明这次启动里有几个子代理没有交回结果，一个也没有时不写。
 - **代理重试的归属（决定 388）**：用例重组、脚本编写、审计和失败分析的同一任务由工作流派发一次；用例重组、审计和失败分析只有没有得到回答时才再问（见下面“没有得到判断的用例”和“失败分析的并发”）。代理运行中的通用模型请求、任务状态和结构化结果重试由 Circle 运行时处理。暂停或失败的编译记录留在状态文件中，主代理读取实际结果后决定是否开展后续工作。除此之外，编译包不重新派发同一失败任务，不重置编写预算，不规定代理时长或备用模型，也不通过 hook 强制启动工作流。`args.redispatch`、`args.retry_models` 和 `args.agent_timeout_seconds` 已由本轮候选移除。
 - **已就绪与未完成的用例**：重组、脚本编写或审核的任务未交回可用结果时，以 `pipeline.ts stop-case` 记录事实，保留未完成状态，仍可处理并交付独立的就绪用例。失败分析没有结论或结论未被接受时保持缺少分析资料；设备测试执行的观测结论继续保留，不生成替代分析。新设备观察支持的返工与输入变化后的核对沿用现有业务流程。
 - **没有得到判断的用例**：只有真正作出的判断才结束一条用例。
