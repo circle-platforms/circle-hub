@@ -569,7 +569,7 @@ function executorLines(source: BlockSource, scope: string, properties: Row): str
   if (scope === 'CAPTURE_COMPARE') {
     const differs = isRecord(model.differs) && model.differs.matching === 'exact_text', same = rows(model.operators).some((row) => row.op === 'abs_found' && row.expected === 'register' || row.op === 'equals' && row.expected === 'register');
     const runs = [...(same ? ['same'] : []), ...(differs ? ['differs'] : [])], not = ['same', 'differs'].filter((relation) => !runs.includes(relation));
-    out.push(`# Executor of this run: relation runs for ${runs.length ? list(runs) : 'none'}${not.length ? `; not available: ${list(not)}. A plan that uses one of those is refused; check a value that proves the change with OBSERVE_ASSERT, or compare on a test host and print the outcome` : ''}.`);
+    out.push(`# Executor of this run: relation runs for ${runs.length ? list(runs) : 'none'}${not.length ? `; not available: ${list(not)}. A plan that uses one of those is refused` : ''}.`);
   }
   if (scope === 'SELECT_CELL') out.push(`# Executor of this run: cell selection ${rows(model.cell_methods).length ? `runs with ${list(rows(model.cell_methods).map((row) => `${String(row.object)}.${String(row.method)}`))}` : 'is not available'}; a single cell as the input of a later command ${model.cell_inputs === true ? 'runs' : 'is not available'}.`);
   if (scope === 'CAPTURE' && model.capture_registers !== true) out.push('# Executor of this run: captured values are not available.');

@@ -91,18 +91,16 @@ export function hostTimeProblem(line: string, timeout: unknown): string | null {
 
 /** What never ends by itself. Any other command without a limit in its line may still end: a request is answered, a script reaches its last line. */
 const ENDLESS = /^(?:(?:while|until) |(?:tail -f|watch|top|tcpdump|ping6?|openssl s_server)$)/;
-export interface Running { text: string; endless: boolean }
-/** What a line starts in the background without a limit in the line, each as it is written. */
-export function backgroundOpen(line: string): Running[] {
+/** The endless commands a line starts in the background, each as it is written. */
+export function backgroundEndless(line: string): string[] {
   const loops: number[] = [];
   return partsOf(line).flatMap(({ text: part, background, from, to }) => {
     // A loop is one command from its first word to its "done", which is where the "&" stands.
     if (/^(?:while|until|for)\s/.test(part)) loops.push(from);
     const begun = /^done\b/.test(part) ? loops.pop() : undefined, text = begun === undefined ? part : line.slice(begun, to).trim();
     const group = /^\(([\s\S]*)\)[^()]*$/.exec(text);
-    if (!background) return group ? backgroundOpen(group[1]!) : [];
-    const { open } = foregroundTime(group ? group[1]! : text);
-    return open.length ? [{ text, endless: open.some((name) => ENDLESS.test(name)) }] : [];
+    if (!background) return group ? backgroundEndless(group[1]!) : [];
+    return foregroundTime(group ? group[1]! : text).open.some((name) => ENDLESS.test(name)) ? [text] : [];
   });
 }
 /** Whether a line stops a command that runs: pkill and killall by what they name, kill and fuser whatever they name, since a number or a port says nothing here. */
@@ -120,13 +118,13 @@ export function stopsCommand(line: string, running: string): boolean {
   });
 }
 /**
- * The commands a case may leave running on its hosts: started in the background without a limit in their line, and stopped by no later step on that
- * host. The next cases share the host: a loop left there sent a request a second to an address they use, and the counts of eight cases were off.
+ * The endless commands a case leaves running on its hosts: started in the background and stopped by no later step on that host. The next cases share
+ * the host: a loop left there sent a request a second to an address they use, and the counts of eight cases were off.
  */
-export function leftRunning(steps: readonly unknown[], isHostShell: (object: string, method: string) => boolean): Array<{ step: number; endless: boolean; message: string }> {
+export function leftRunning(steps: readonly unknown[], isHostShell: (object: string, method: string) => boolean): Array<{ step: number; message: string }> {
   const lines = steps.map((step) => (isRecord(step) && typeof step.object === 'string' && typeof step.method === 'string' && Array.isArray(step.args) && typeof step.args[0] === 'string' && isHostShell(step.object, step.method) ? { host: `${step.object}.${step.method}`, line: step.args[0] } : null));
-  return lines.flatMap((row, i) => (row === null ? [] : backgroundOpen(row.line).filter(({ text }) => !lines.slice(i).some((later, n) => later?.host === row.host && stopsCommand(n === 0 ? later.line.split(text).at(-1)! : later.line, text)))
-    .map(({ text, endless }) => ({ step: i, endless, message: `"${text.length > 120 ? `${text.slice(0, 120)}…` : text}" ${endless ? 'goes on after the case: it never ends by itself' : 'may go on after the case: nothing in the line limits it'}, and no later step on this host stops it. The following cases run on the same host and meet what it sends or answers. Write timeout <seconds> in front of it, or stop it at the end of the plan with pkill -f <a word of its command line>.` }))));
+  return lines.flatMap((row, i) => (row === null ? [] : backgroundEndless(row.line).filter((text) => !lines.slice(i).some((later, n) => later?.host === row.host && stopsCommand(n === 0 ? later.line.split(text).at(-1)! : later.line, text)))
+    .map((text) => ({ step: i, message: `"${text.length > 120 ? `${text.slice(0, 120)}…` : text}" goes on after the case: it never ends by itself, and no later step on this host stops it. The following cases run on the same host. Write timeout <seconds> in front of it, or stop it at the end of the plan with pkill -f <a word of its command line>.` }))));
 }
 
 /** The host commands of lowered steps with that problem. roleOf says what a parameter of a call is by the profile of the run. */

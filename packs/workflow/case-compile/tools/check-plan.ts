@@ -1,4 +1,3 @@
-import { assertionAdvice } from '../functions/assertion-advice.ts';
 import { hostTimeProblems, leftRunning } from '../functions/host-time.ts';
 import {frozenRunProblem,planBoundary,type HubCheckCoverage} from '../functions/plan-boundary.ts';
 import { callStrings, lengthAdvice, planAdvice } from '../functions/plan-advice.ts';
@@ -344,7 +343,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
   const planData = planDataOf(expandedRecord);
   const checked = readSlots(planData);
   // names of a fixed length that share their fixed parts and differ in length: said whatever the run, since only the plan's own strings are looked at
-  if (checked.ok) advice = [...lengthAdvice(callStrings(checked.slots, expandedRecord)), ...assertionAdvice(checked.slots.expects)];
+  if (checked.ok) advice = lengthAdvice(callStrings(checked.slots, expandedRecord));
   if (priorRejections.length > 0) {
     const hit = findRepeatedDeviceRejection(expandedRecord, priorRejections);
     if (hit) {
@@ -369,7 +368,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
   if (checked.ok && cfg?.valid) {
     const at = (step: number): string => checked.slots.steps[step]!.origin ?? `/steps/${step}`, isShell = hostShellOf(cfg.profile!);
     for (const { step, message } of hostTimeProblems(checked.slots.steps, isShell)) problems.push({ code: 'host_command_open', verdict: 'fail', pointer: at(step), message });
-    for (const { step, endless, message } of leftRunning(checked.slots.steps, isShell)) if (endless) problems.push({ code: 'host_command_left_running', verdict: 'fail', pointer: at(step), message });
+    for (const { step, message } of leftRunning(checked.slots.steps, isShell)) problems.push({ code: 'host_command_left_running', verdict: 'fail', pointer: at(step), message });
   }
   const items = isRecord(run) && Array.isArray(run.items) ? run.items : [];
   let coverage: HubCheckCoverage[] | undefined, structureOk = checked.ok, authorityChecked = false, cleanupChecked = false;
@@ -515,8 +514,7 @@ function adviceForRun(slots: PlanSlots, contract: ParsedContract, profile: Parse
   const texts = hostFileTexts(slots.steps.map((step) => ({ object: step.object, line: typeof step.args[0] === 'string' ? step.args[0] : '' })));
   const other = slots.steps.flatMap((step, i) => (deviceSteps.has(String(i)) ? [] : [texts[i]!, ...step.args.slice(1).filter((v): v is string => typeof v === 'string')].filter(Boolean))).concat((slots.scripts ?? []).map((script) => script.program));
   const siblings = ready.flatMap((s) => { try { const p = readSlots(planDataOf(JSON.parse(s.text))); return p.ok ? [{ path: s.path, device: deviceCommandLines(contract, profile, p.slots).map((r) => r.line) }] : []; } catch { return []; } });
-  const left = leftRunning(slots.steps, hostShellOf(profile)).filter((row) => !row.endless).map((row) => row.message);
-  return [...planAdvice({ device: device.map((r) => r.line), other, has: (p) => catalog.nodes.has(p), pairs: readCommandPolicy(run.command_policy)?.inverse_alternatives ?? [], siblings }), ...left];
+  return planAdvice({ device: device.map((r) => r.line), other, has: (p) => catalog.nodes.has(p), pairs: readCommandPolicy(run.command_policy)?.inverse_alternatives ?? [], siblings });
 }
 
 export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
@@ -723,7 +721,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
             const slots = readSlots(planDataOf(rec));
             if (slots.ok) {
               const payload = JSON.parse(cached.stdout) as Record<string, unknown>;
-              const recomputed = [...adviceForRun(slots.slots, cfg.contract!, cfg.profile!, catalog, run, ready), ...lengthAdvice(callStrings(slots.slots, rec)), ...assertionAdvice(slots.slots.expects)];
+              const recomputed = [...adviceForRun(slots.slots, cfg.contract!, cfg.profile!, catalog, run, ready), ...lengthAdvice(callStrings(slots.slots, rec))];
               if (recomputed.length > 0) payload.advice = recomputed; else delete payload.advice;
               return { code: cached.code, stdout: JSON.stringify(payload) + '\n', stderr: cached.stderr };
             }

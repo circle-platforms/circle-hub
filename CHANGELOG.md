@@ -9,7 +9,8 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
   - Workbook: a sheet of scripts shows each program and what it is for. The check of the workbook compares it with the plan cell by cell.
   - Checks before any host is touched: names, calls, quotes and time limits; in the self-check also whether Python compiles a script and whether its name hides a module of Python.
   - Readers: the scenario audit, the material of a failure analysis and the history given to the next writer show the program that ran. The line the executor types for a script is recognised in logs and sessions.
-  - A plan that starts an endless command on a test host in the background, a loop for instance, and has no step that stops it is sent back. One that may end by itself is named. A loop left by one case had sent requests to the address of later ones.
+  - A plan that starts an endless command on a test host in the background, a loop for instance, and has no step that stops it is sent back. A loop left by one case had sent requests to the address of later ones.
+  - The instructions of the writer, the auditor and the analyst state facts and criteria only. The hints that 3.38.0 added on how to choose assertions, write host scripts and word advice are gone.
   - A global read in a partition case stands before the first command of the partition, unless the rule of the executor says that it keeps the case when the switch ends the global session. 3.38.0 allowed it anywhere, and the executor failed the case.
   - `h2peer` and `file.tool`, which came with 3.38.0, are gone: writers write their own scripts, with the packages the host has. Plans that carry the tool already hold it in their steps and run as before.
   - Older workbooks keep running when the interface of the executor only grows. The rule names the versions it accepts, and that list is no part of the identity.

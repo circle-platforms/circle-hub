@@ -74,13 +74,13 @@
     },
     {
       "path": "agents/compile-recomposer.md",
-      "sha256": "66b2604efea6062615df557a99f35bcf21705c544a3d69ba05953c130fc17d3b",
-      "size": 11898
+      "sha256": "b49fc300ffbd1a4948b6da053799978196fa0aab84e4614715a597b3d3184bac",
+      "size": 11790
     },
     {
       "path": "agents/compile-writer.md",
-      "sha256": "0ca853fc73bed027716ce4e34a1ea9355c308487fba131fede4d986671107269",
-      "size": 23437
+      "sha256": "345f6e172d765b8502b3ac025e19e8c1d4d68f18fc3fc062fc3f1cbe91cbb714",
+      "size": 22203
     },
     {
       "path": "checks.json",
@@ -173,14 +173,9 @@
       "size": 4924
     },
     {
-      "path": "functions/assertion-advice.ts",
-      "sha256": "8c0a37cd256ff2f08ab77e9d8862cb0effe6a956c0956bedab756f79c69103fd",
-      "size": 1280
-    },
-    {
       "path": "functions/authoring-brief.ts",
-      "sha256": "fa0c74c952201fe154418bbeec7cf399948fcd61fef28dafe8071eb831972323",
-      "size": 106116
+      "sha256": "d945d405b86d1ae3a0633d3ef245b027145b69583ece56c4ada68294dfd6d85b",
+      "size": 105900
     },
     {
       "path": "functions/batch-runs.ts",
@@ -329,8 +324,8 @@
     },
     {
       "path": "functions/contract-lookup.ts",
-      "sha256": "d514753cc4e9b17b3db7a93a00fe85261091b1dd65f9aab5709e9d6495422e4f",
-      "size": 49291
+      "sha256": "2d59d33331450c99458ad32ac77ac3b1da5a7f47f7e0c9a76daa20145d2ef3dd",
+      "size": 49184
     },
     {
       "path": "functions/delivery.ts",
@@ -369,8 +364,8 @@
     },
     {
       "path": "functions/failure-packet.ts",
-      "sha256": "54812263d407c953d401582e51c254ffe86f4c2516d84934a92915eac6591b31",
-      "size": 22555
+      "sha256": "bf1a3b933717c2ebc55147166904f4c22e9ab1d07ac0ef350a0ae56623cb7795",
+      "size": 22493
     },
     {
       "path": "functions/fetch-run.ts",
@@ -429,8 +424,8 @@
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/core.ts",
-      "sha256": "db9ec329423a51be63684bc5bab17cf73b46b1c00fa32c588239957e28381f66",
-      "size": 55509
+      "sha256": "cdb2d36b8521ebb368cf5684f822c50e8a771fcf0d181a225f252316114c170e",
+      "size": 55096
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/index.ts",
@@ -494,8 +489,8 @@
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/agent.ts",
-      "sha256": "f17ce9b3ff51f0bff8438fce3f9f83eab9b4058d4c394d7b38d0868002a27930",
-      "size": 9919
+      "sha256": "3acdfe80a8f469685b2fbf6c45698de048b15ad3bf219456c5bc21d66f80750b",
+      "size": 9556
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/core.ts",
@@ -604,8 +599,8 @@
     },
     {
       "path": "functions/host-time.ts",
-      "sha256": "2c5943c3e1679e43a7c418913c8440e7b522f0bee0e230279534d46e97ed11a1",
-      "size": 12875
+      "sha256": "ada6b5025ffbc0e4a76a6f444ed231701fc856823140f4fbd13487a68a2940bb",
+      "size": 12584
     },
     {
       "path": "functions/hub-retry.ts",
@@ -804,8 +799,8 @@
     },
     {
       "path": "functions/script-method.ts",
-      "sha256": "4121a21eeabacffbd328f72e57f26e981d08fc8623f2a63a462488e8b98206d8",
-      "size": 12467
+      "sha256": "a9acab50c694995afd0556801ff1de404a9b723882c120b9fb67ef2e540fdb3d",
+      "size": 11560
     },
     {
       "path": "functions/seal-recompose.ts",
@@ -844,8 +839,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "8fee1a23cdcac2d7863579bf05b3aaf27157cdd135c90077702f05ccf2b04460",
-      "size": 57881
+      "sha256": "67c372a1feeadf912b0b2bbdc68627761f5659e05aa91cc1ddf69219843f9859",
+      "size": 56521
     },
     {
       "path": "functions/subject.ts",
@@ -1209,8 +1204,8 @@
     },
     {
       "path": "tables/plan-ir-notes.json",
-      "sha256": "6dae076d888d0ff93410326ec24ddd5225277f9b11630d96891021edae0cfc42",
-      "size": 9213
+      "sha256": "89398311980c4ba67819b5e8801798a7963b900409f51f9ff0bc800b62613497",
+      "size": 9156
     },
     {
       "path": "tables/quotes.json",
@@ -1304,8 +1299,8 @@
     },
     {
       "path": "tools/check-plan.ts",
-      "sha256": "46cacb348494e4cd55aa9824fc66d60826ce9a16d8aa8878d950cdcc668a9748",
-      "size": 46174
+      "sha256": "9f6e50063139939b42a6dd31d35592549acb0d61bae2c6d5f29a4d6dab482533",
+      "size": 45862
     },
     {
       "path": "tools/contract-lookup.cli.json",
@@ -1439,8 +1434,8 @@
     },
     {
       "path": "tools/plan-ir.md",
-      "sha256": "7926991a446f41553d34ea5af6fa41a90f6d7ff6605a46bd364537f27edb8c6d",
-      "size": 11848
+      "sha256": "0c7cb31036616c5aa631b633e9b258b179976afc4696691e02ff83307fc3bb19",
+      "size": 11791
     },
     {
       "path": "tools/restart.md",

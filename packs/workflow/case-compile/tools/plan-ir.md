@@ -115,7 +115,7 @@ obligations: array — Same structure as obligations in plan-fields.md, items:
 scripts: array (minItems 1, maxItems 16) — Python programs of this case for test hosts, run by steps that name them. Only where the brief has a line on Python scripts on test hosts: it gives the method, the hosts and the limits, items:
   name*: string (minLength 4) — File name: letters, digits, _ and -, ending in .py. Not the name of a module of Python itself, such as socket.py
   purpose*: string (non-empty, maxLength 200) — One Chinese sentence for the people who read the workbook: what this program does in this test
-  program*: string (non-empty) — The whole program as it stands in the file, for Python 3. Addresses, ports and counts are best taken from sys.argv; ${addr:<key>} works here too. check-plan.ts compiles it first
+  program*: string (non-empty) — The whole program as it stands in the file, for Python 3. ${addr:<key>} works inside it. check-plan.ts compiles it first
 
 ## Quote locator
 one of — Quote locator: the tool slices verbatim source text from it so you don't copy quote prose into IR. Two forms: a frozen reference with optional line_range and span, or an atom_id from the recomposed record with optional span
