@@ -968,7 +968,7 @@ function lookupSummary(source: LookupSource, { mode, query }: LookupRequest): st
 /** Reserve space for a visible result or refusal for every argument. Never split a reference or a JSON record. */
 export function lookupBatch(source: LookupSource, requests: readonly LookupRequest[], json = false): { text: string; failed: boolean } {
   const count = requests.length, limit = LOOKUP_BOUNDS.windowChars;
-  if (!count) throw new CallFailure('invalid_parameters', 'No query was received', 'Pass --param or --heads on the same line');
+  if (!count) throw new CallFailure('invalid_parameters', 'No query was received', 'Pass --param, --heads, --text or --node on the same line');
   if (count === 1) {
     const one = lookupCommandQa(source, requests[0]!);
     return { text: json ? JSON.stringify(one, null, 2) + '\n' : one.text, failed: false };

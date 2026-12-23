@@ -8,8 +8,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "fd2bb124cf5154f447dac4bec3cbfbb3c9da185ea8c77e9b8f008cae257286ef",
-      "size": 2893
+      "sha256": "a686bc5e16086ac7ec24479180a82d04d5cc484407d1a42c7f258a5c6b5c60fa",
+      "size": 2967
     },
     {
       "path": "functions/call-error.ts",
@@ -18,8 +18,8 @@
     },
     {
       "path": "functions/cmd-lookup.ts",
-      "sha256": "57f822fc7fb167149edfc43c67b1b0b3935ec1b6ec191aaf437147e55c784bdc",
-      "size": 69236
+      "sha256": "1f51402346c1895f2a000d661639ddb0c92d70856de8a9debecb1e9af9122e34",
+      "size": 69252
     },
     {
       "path": "functions/generated/vocabulary.ts",

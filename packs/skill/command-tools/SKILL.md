@@ -9,7 +9,7 @@ Read-only local lookup against a frozen `<run_dir>` (`run.json` + `knowledge/nod
 
 ## Terms
 - **Locked command tree** (`knowledge/nodes.jsonl`): Frozen catalog and manual entries bound to one run root.
-- **Quote-box header**: Each entry starts with `· Ref tree:<root>/<path>@<blob>  src <hex> line <a>-<b>` (with optional `when ...`), followed by verbatim manual or catalog text. Behind `under` stands the command that a manual entry is about; `command not certain: ...` says why none is named.
+- **Quote-box header**: Each entry starts with `· Ref tree:<root>/<path>@<blob>  src <hex> line <a>-<b>` (with optional `when ...`), followed by verbatim manual or catalog text. Behind `under` stands the command that a manual entry is about; a line `# Manual under <command>` names it once for the entries below it. `command not certain: ...` says why none is named.
 - **Evidence status** (`evidence_status`): `found`, `not_in_manual`, or `partial_search` in `--json` output alongside clean user-facing `member_text` and full `provenance_refs` for Hub verification.
 
 ## Commands
