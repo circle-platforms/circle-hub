@@ -77,7 +77,7 @@ export function repliesToReads(runs: readonly CaseRun[], own: string): string[] 
         if (run === newest) { form.given = true; form.lines.delete(sameLine(line)); ownLines.add(sameLine(line)); continue; }
         if (!met.has(shape)) { met.add(shape); form.reads++; }
         const text = sameLine(line);
-        if (form.lines.size < ALIKE && !form.lines.has(text) && !ownLines.has(text)) form.lines.set(text, [`  · ${line.trim().slice(0, LINE_CHARS)}`, `      case ${run.case}, ${run.returns}, ${before ? `after ${sent(before)}` : 'before any other step'}`]);
+        if (form.lines.size < ALIKE && !form.lines.has(text) && !ownLines.has(text)) form.lines.set(text, [`  · ${line.trim().slice(0, LINE_CHARS)}`, `      case ${run.case}, ${run.returns}, ${before ? `after ${sent(before)}` : run.beginning_missing ? 'whose log does not show what was sent before' : 'before any other step'}`]);
       }
     }
     const rows: string[] = [], shown = [...forms.values()].filter((form) => form.lines.size).sort((a, b) => Number(a.given) - Number(b.given) || b.reads - a.reads);
