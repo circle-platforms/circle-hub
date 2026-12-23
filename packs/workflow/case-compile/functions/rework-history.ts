@@ -85,6 +85,8 @@ export interface DeviceReturnEvidence {
   anomalyLines: string[]; inlineTail: string; logExcerpt: string; logFile: string | null;
   sessionFiles: Record<string, string | null>; sessionLengths: Record<string, number>; withheldNotes: string[]; errorSignatures: string[];
   notExecuted?: { reason: string; next_action: string };
+  /** What the runner measured for the criteria bound to its calls, from its own records beside the sessions. */
+  criteria?: string[];
 }
 export interface HubAnswerNotices { acceptanceParsed: boolean; acceptance: Acceptance | null; refusals: GateRefusalItem[]; acceptedNotices: GateRefusalItem[] }
 export interface PriorRoundRecord {
@@ -727,7 +729,7 @@ function extractExcerptAt(rawLines: readonly string[], matchIndex: number, withE
   while (next < rawLines.length && !isPrompt(next)) next++;
   const prompts = next < rawLines.length || isPrompt(matchIndex), end = prompts ? next : Math.min(rawLines.length, matchIndex + 18);
   const reply = rawLines.slice(matchIndex + 1, end).map(sanitizeTerminalExcerptLine).join('\n').trimEnd().replace(/^\n+/, ''), open = prompts && end === rawLines.length;
-  return { excerpt: [withEcho ? clipMiddle(sanitizeTerminalExcerptLine(rawLines[matchIndex]!), ECHO_CHARS) : '', clipText(reply, EXCERPT_CHARS), open ? '... (the session ends here, without a prompt)' : ''].filter(Boolean).join('\n'), silent: prompts && !open && !reply.trim() };
+  return { excerpt: [withEcho ? clipMiddle(sanitizeTerminalExcerptLine(rawLines[matchIndex]!), ECHO_CHARS) : '', clipText(reply, EXCERPT_CHARS), open ? '... (the stored text ends here; no prompt follows in it)' : ''].filter(Boolean).join('\n'), silent: prompts && !open && !reply.trim() };
 }
 
 export function findCommandInSession(sessionText: string, command: string, options?: { occurrence?: number; minLine?: number; competingCommands?: readonly string[] }): { found: boolean; ambiguous?: boolean; lineIndex?: number; excerpt?: string } {
@@ -1234,14 +1236,25 @@ export function extractCaseDeviceEvidence(params: {
   if (contractMarkerHitLine) pushSig(`contract_marker:${normalizeErrorToken(contractMarkerHitLine)}`);
   for (const rf of runnerFailLines.slice(0, MAX_ANOMALY_LINES)) pushSig(`runner_fail:${normalizeErrorToken(rf)}`);
   if (!errorSignatures.length && verdict !== 'pass' && !notExecuted) pushSig(`device_verdict:${verdict}`);
+  const measured = [...params.sessionTexts.values()].flatMap((session) => measuredCriteria(session.text));
 
   return {
     round: params.round, verificationRun: typeof matchedJob.verification_run === 'string' ? matchedJob.verification_run : String(params.returnsIndex.run ?? ''),
     job: typeof matchedJob.job === 'string' ? matchedJob.job : '', verdict, ...(runnerVerdict ? { runnerVerdict } : {}), passReview,
     syntaxRejected, executionRefused, stepExcerpts, anomalyLines, inlineTail, logExcerpt,
     logFile: params.logPath ?? (typeof matchedRow.log === 'string' ? matchedRow.log : null),
-    sessionFiles, sessionLengths, withheldNotes, errorSignatures, ...(notExecuted ? { notExecuted } : {}),
+    sessionFiles, sessionLengths, withheldNotes, errorSignatures, ...(notExecuted ? { notExecuted } : {}), ...(measured.length ? { criteria: measured } : {}),
   };
+}
+
+/** The runner's record of what it measured on the result of one call for the criteria bound to it, or nothing where a text is no such record. */
+function measuredCriteria(text: string): string[] {
+  if (!text.trimStart().startsWith('{')) return [];
+  let record: unknown;
+  try { record = JSON.parse(text); } catch { return []; }
+  if (!isRecord(record) || !Array.isArray(record.observations)) return [];
+  const { object, method } = record;
+  return record.observations.filter(isRecord).map((row) => `${String(row.id)} on ${String(object)}.${String(method)}: ${isRecord(row.facts) && Object.keys(row.facts).length ? Object.entries(row.facts).map(([name, value]) => `${name}=${String(value)}`).join(', ') : 'no facts'}${row.complete === false ? ' (the record is not complete)' : ''}`);
 }
 
 const matchesItemIdentifier = (candidate: unknown, caseIds: ReadonlySet<string>): boolean | null =>
@@ -1791,6 +1804,7 @@ export function renderPriorRoundsMarkdown(params: {
       if (Object.keys(dev.sessionLengths).length > 0) deviceLines.push(`- Saved session lengths: ${Object.entries(dev.sessionLengths).map(([n, c]) => `${n}: ${c} chars`).join(', ')}`);
       if (dev.syntaxRejected.length > 0) deviceLines.push('- Syntax rejections (syntax_rejected):', ...dev.syntaxRejected.map((sr) => `  · [${sr.session ?? 'unknown session'}] ${sr.prompt ?? '(unknown prompt)'} ${sr.command}${sr.token ? ` (caret at: ${sr.token})` : ''}${runnerNote(sr)}`));
       if (dev.executionRefused.length > 0) deviceLines.push('- Execution refusals (execution_refused):', ...dev.executionRefused.map((er) => `  · [${er.session ?? 'unknown session'}] ${er.prompt} ${er.command}${er.echo_cut ? ' [long command echo cut by terminal redraw]' : ''}${runnerNote(er)} => ${er.reply.join(' | ')}`));
+      if (dev.criteria?.length) deviceLines.push('- Criteria the runner measured, with the facts of its record:', ...dev.criteria.map((row) => `  · ${row}`));
       if (dev.anomalyLines.length > 0) deviceLines.push('- Key anomaly lines (up to 5):', ...dev.anomalyLines.map((l) => `  · ${l}`));
       if (dev.stepExcerpts.length > 0) {
         const stepLines: string[] = [];

@@ -1054,7 +1054,7 @@ test('authoring, recomposition, fidelity and attribution rules allow sourced pre
   assert.ok(attributor.includes('Use “缺资料” only when locked manuals, examples, command tree, and environment declarations support no untested hypothesis'));
   assert.ok(!skill.includes('仅缺工作簿') && !skill.includes('工作簿一致'));
   assert.ok(deliveryDoc.includes('keep fixing and re-testing even on the last remaining round'));
-  assert.ok(deliveryDoc.includes("don't open a 4th round"));
+  assert.ok(!/4th round|all 3 rounds/.test(deliveryDoc), 'the limit stands in the task file');
   assert.ok(!writer.includes('130 条') && !recomposeSkill.includes('130 条'));
   assert.ok(recomposeSkill.includes('tail save commands declared by `contract.cleanup`'));
 });

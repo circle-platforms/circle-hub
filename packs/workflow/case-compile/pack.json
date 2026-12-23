@@ -499,8 +499,8 @@
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/agent.ts",
-      "sha256": "08fc39cbd3deb8495206941ec9e98bade485390a0cafbd8dc29e7974aeb00cac",
-      "size": 10497
+      "sha256": "c8f57b3833288f45875c35fa51638238263ad9e61040d6bc908fb5def6c3a4e7",
+      "size": 10739
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/core.ts",
@@ -779,8 +779,8 @@
     },
     {
       "path": "functions/rework-history.ts",
-      "sha256": "0b3df53cafcfa2b372e0f338d77976567f0618a8352c014b52a50f12afbd95d4",
-      "size": 144240
+      "sha256": "063f3332032a38309d6009d996111cb14f76b031419372eff58f032735c90399",
+      "size": 145496
     },
     {
       "path": "functions/round-position.ts",
@@ -1344,8 +1344,8 @@
     },
     {
       "path": "tools/delivery.md",
-      "sha256": "dce69c26d06fcf47c3863f0b688e7b2925347faef239f30b718e966cf32e3f8e",
-      "size": 16064
+      "sha256": "cbab1f064a1adb1ab491fa076d0078c0c84db5cd69f8510dcee6a1db0442e517",
+      "size": 16247
     },
     {
       "path": "tools/device-read.cli.json",

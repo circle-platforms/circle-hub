@@ -1080,6 +1080,13 @@ test('a refused command that the gateway returned with a part hidden is the one 
   for (const [n, line] of steps.entries()) assert.ok(md.slice(md.indexOf(`\`${line.args[0]}\``)).split('```')[1]?.includes(['REFUSED ONE', 'REFUSED TWO'][n]!), md);
 });
 
+test('what the runner measured for a criterion is told with its facts, and not only as a file of so many characters', () => {
+  const record = JSON.stringify({ item: 'x', judged: false, method: 'exec', object: 'dut0', observations: [{ complete: true, facts: { exit_code: 7, request_complete: false }, id: 'small@1', resource: 'small' }], row: 31 });
+  const md = historyOf([ranRound(1, { steps: [call('dut0', 'exec', ['fetch a'])] }, { 'cli-31.txt': 'dut0# fetch a\nREFUSED\n', '31.txt': record })]);
+  assert.match(md, /· small@1 on dut0\.exec: exit_code=7, request_complete=false\n/);
+  assert.match(md, /REFUSED\n\.\.\. \(the stored text ends here; no prompt follows in it\)/);
+});
+
 test('a difference in the cell that is read, in a count, or in a file of the same name on another host is told as what it is', () => {
   const cell = (column: number) => ({ blocks: [{ id: 'list', kind: 'STEP', call: call('dut0', 'exec', ['show gadget']) }, { id: 'pick', kind: 'SELECT_CELL', from: 'list', register: 'r', table: { separator: ',', columns: 3, header: false }, column, select: { row: 4 } }] });
   const picked = historyOf([ranRound(1, cell(1), {}), ranRound(2, cell(2), {})]);
