@@ -1037,15 +1037,15 @@ test('one plan that came to no verdict in three runs, one after the other, leave
   assert.equal(other.state.cases[1]!.unsettled_rounds, undefined);
 });
 
-test('a case that fails in a delivery volume runs once more with its workbook and leaves at its second failure, until MAX_VOLUMES; the last one that fails ends the device runs', async () => {
+test('a case without a round left that fails in a delivery volume runs once more with its workbook and leaves at its second failure, until MAX_VOLUMES; the last one that fails ends the device runs', async () => {
   const { state, t } = await afterDevice(([a, b, c, d]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }, { item: d, verdict: 'pass' }], { count: 4 });
-  state.cases[1]!.device_rounds = 2;
+  for (const n of [1, 2]) state.cases[n]!.device_rounds = 2;
   const [a, b, c, d] = state.cases.map((row) => row.autoid);
   await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
   await returned('returns-2', [{ item: a, verdict: 'pass' }, { item: c, verdict: 'fail' }, { item: d, verdict: 'pass' }]);
   const second = await rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run));
   assert.match(second.message, /^第 2 次交付用的测试执行：1 条第一次没有通过，连同它那一份再执行一次（02），3 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan02（deliver-2[\\/]open-compile\.json）/);
-  assert.deepEqual([state.volume, state.plan_run, state.cases.map((row) => row.device_rounds ?? 0)], [{ n: 2 }, 'run_01planplanplanplanplan02', [0, 3, 0, 0]], 'a volume verification is no writing round');
+  assert.deepEqual([state.volume, state.plan_run, state.cases.map((row) => row.device_rounds ?? 0)], [{ n: 2 }, 'run_01planplanplanplanplan02', [0, 3, 2, 0]], 'a first failure with the workbook takes no round');
   await returned('returns-3', [{ item: a, verdict: 'pass' }, { item: c, verdict: 'fail' }, { item: d, verdict: 'fail' }]);
   const third = await rework(state, { ...OPENED, plan_run: 'run_01planplanplanplanplan02' }, 'returns-3', undefined, gates(t.run));
   assert.match(third.message, /^第 3 次交付用的测试执行：1 条不放进自动化用例 Excel（02），1 条第一次没有通过，连同它那一份再执行一次（03），2 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan03（deliver-3[\\/]open-compile\.json）/);
@@ -1064,6 +1064,19 @@ test('a case that fails in a delivery volume runs once more with its workbook an
   // a state saved under the earlier cap of two, read by this one, says how many ran and not what the cap is now
   const saved = structuredClone(state); saved.volume = { n: 2, result: 'failed' };
   await assert.rejects(rework(saved, { ...OPENED, plan_run: 'run_01planplanplanplanplan03' }, 'returns-4', undefined, gates(t.run)), /交付用的自动化用例 Excel 2 次测试执行都没有整份正确/);
+});
+
+test('a case that fails twice with its workbook is written again while it has a round left, with the plan, the returns and the analysis of that run', async () => {
+  const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'fail' }]);
+  state.volume = { n: 2 }; Object.assign(state.cases[1]!, { volume_fails: 1, device_rounds: 1 });
+  await writeFile(join('notes', '01.json'), JSON.stringify({ cases: { [state.cases[1]!.autoid]: { judged: 'x', remedy: 'y', attribution: 'producer_error' } } }));
+  const step = await rework(state, OPENED, 'returns-1', 'notes', gates(t.run)), opened = openCalls(t.calls).at(-1)!;
+  assert.match(step.message, /^第 3 次交付用的测试执行：1 条第一次没有通过，连同它那一份再执行一次（02），1 条单独执行能通过、整份执行两次没有通过，重新编写（01），2 条已原样结转/);
+  assert.deepEqual([step.carried, step.reworked, step.gave_up, opened.includes('--exclude')], [['00', '02'], ['01'], [], false], 'its workbook runs whole, with the new plan in it');
+  const c = state.cases[1]!, task = t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write'))!.args;
+  assert.deepEqual([c.stage, c.device_rounds, c.volume_fails, c.prior], ['writing', 2, undefined, [{ plans: join('deliver-3', 'prior-plans'), returns: 'returns-1', notes: 'notes', attribution: 'producer_error' }]]);
+  assert.equal(JSON.parse(readFileSync(join('deliver-3', 'prior-plans', '01.json'), 'utf8')).plan_run, OPENED.plan_run, 'stamped with the run it was judged in');
+  assert.match(flagOf(task, '--note')!, /failed twice in the whole workbook; see the task file/);
 });
 
 test('a workbook that passed as a whole is not run again: a round runs the cases that have not passed, a delivery run the workbooks that have not passed as a whole', async () => {

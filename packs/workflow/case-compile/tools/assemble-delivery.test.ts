@@ -2054,6 +2054,12 @@ test('finalNotes tells how a case ended: by its last analysis, by an earlier one
     assert.match(of(2).judged, /^没有得出结论：返工时停在编写和检查，没有再次测试执行。停下的原因（取自编译流水线的记录）：计划自检没有通过：缺少步骤。上一轮测试执行的失败分析：命令写错/);
     assert.equal(of(2).cause, '返工的自动化用例没有写成：计划自检没有通过：缺少步骤');
     assert.match(of(3).judged, /写好了并交付测试执行 2 次，都没有交回设备输出/);
+    // One that passed in its last run and left afterwards: its reason, and not that its workbook did not pass.
+    const kept = await readFile('pipeline.json', 'utf8'), unsent = '测试执行没有发到设备（合成：环境条件未满足）', leaves = JSON.parse(kept);
+    Object.assign(leaves.cases[0], { stage: 'excluded', excluded: unsent }); await writeFile('pipeline.json', JSON.stringify(leaves));
+    const left = (await finalNotes({ state: 'pipeline.json', returns: join('rework-2', 'returns-1') })).notes.cases[CASES[0]!]!;
+    assert.deepEqual([left.judged, left.cause], [`没有得出结论：这条在最近一次测试执行里通过，之后没有放进交付。原因（取自编译流水线的记录）：${unsent}`, `最近一次测试执行通过，之后没有放进交付：${unsent}`]);
+    await writeFile('pipeline.json', kept);
     const whole = await finalNotes({ state: 'pipeline.json', returns: join('rework-2', 'returns-1'), drop: [CASES[0]] });
     assert.deepEqual(whole.suspected, { [CASES[0]]: [{ round: 1, judged: '设备没有按手册回答（模型的判断，未经确认）' }] }, 'a delivered case whose earlier failure was laid on the device is named for its author');
     const state = JSON.parse(await readFile('pipeline.json', 'utf8'));

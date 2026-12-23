@@ -369,7 +369,9 @@ export async function position(input: { state: string; open: string; recomposeDi
   // still ended as not_dispatched is settled as unsent for this round so the remaining batches can proceed instead of deadlocking the compile.
   const relaunchResubmits = isRecord(checkpoint) && isRecord(checkpoint.relaunch_resubmits) ? checkpoint.relaunch_resubmits : {};
   const settledUnsent = new Map<number, { batch: number; dir: string; index: Record<string, unknown> }>();
-  if (batched && batchNumbers.length > 1) {
+  // So is one that is alone in its round while cases that passed in earlier rounds wait for the delivery.
+  const waiting = inPlay.some((c) => c.passed_in !== undefined);
+  if (batched && (batchNumbers.length > 1 || waiting)) {
     for (const batch of batchNumbers) {
       if (returned.some((r) => r.batch === batch)) continue;
       const batchMerge = merges.find((m) => m.batch === batch);
@@ -388,8 +390,8 @@ export async function position(input: { state: string; open: string; recomposeDi
   const at = batchNumbers.find((batch) => !isBack(batch)) ?? batchNumbers.at(-1)!;
   const merge = merges.find((m) => m.batch === at) ?? { batch: at, run: null, latest: undefined, refused: null, inProgress: false };
   const { run, latest, refused, inProgress } = merge;
-  const complete = returned.length > 0 && batchNumbers.every(isBack);
-  const done = complete ? (returned.find((r) => r.batch === batchNumbers[0]) ?? returned[0]!) : null;
+  const complete = (returned.length > 0 || waiting && settledUnsent.size > 0) && batchNumbers.every(isBack);
+  const done = complete ? (returned.find((r) => r.batch === batchNumbers[0]) ?? returned[0] ?? settledUnsent.get(batchNumbers[0]!)!) : null;
   const ownAttempts = attempts.filter((a) => a.batch === at);
   let unsent = false;
   const unsentFacts: Array<{ fact: string; next_action: string }> = [];

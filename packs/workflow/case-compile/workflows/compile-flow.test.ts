@@ -1048,6 +1048,25 @@ test('meta declares exactly the commands and tools the flow and its subagents ru
   assert.ok(!tools.includes('execute') && !commands.includes('*'));
 });
 
+// A round ran every batch before, and the others went on without one that was refused twice; now it may be the only one in its round.
+test('a round whose only batch is refused again after a start leaves its case out, and what passed in the round before is delivered', async () => {
+  const w = await makeWorld({ cases: 2, batchSize: 1, verdict: (_run, autoid) => (autoid === autoidOf(1) ? 'fail' : 'pass'), unsent: (n) => (n === 3 || n === 4 ? BASELINE_MISSING : undefined) });
+  const stopped = await w.run(startArgs());
+  assert.deepEqual([stopped.status, stopped.reason], ['stopped', STOP_FIRST]);
+  const done = await w.run(startArgs());
+  assert.equal(done.status, 'done', String(done.reason ?? ''));
+  assert.deepEqual(readJson('pipeline.json').cases.map((c: { stage: string; excluded?: string }) => [c.stage, c.excluded]), [['ready', undefined], ['excluded', '测试执行没有发到设备（本次测试环境尚未登记所需基线）']]);
+});
+
+test('a plan that passes where its case runs alone and fails with the others of its workbook is written again, and the case is delivered', async () => {
+  // The second plan of the case holds in the round, in which it runs alone, and in neither of the first two delivery runs.
+  const w = await makeWorld({ cases: 3, verdict: (run, autoid) => (autoid === autoidOf(1) && [1, 3, 4].includes(run) ? 'fail' : 'pass') });
+  const done = await w.run(startArgs());
+  assert.equal(done.status, 'done', String(done.reason ?? ''));
+  const state = readJson('pipeline.json');
+  assert.deepEqual([state.cases.map((c: { stage: string }) => c.stage), state.volume.n, state.cases[1].device_rounds, (done.totals as { accepted: number }).accepted], [['ready', 'ready', 'ready'], 3, 2, 3]);
+});
+
 // Matrix row 162: a compile that is renewed while the failures of its last round wait for their analysis would send its writers off without it, although their task names one.
 test('a pack published anew while a round is half back: what failed in the batch that is back is analysed before the compile goes on', async () => {
   let refusing = true;

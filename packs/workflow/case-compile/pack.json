@@ -774,8 +774,8 @@
     },
     {
       "path": "functions/round-position.ts",
-      "sha256": "d4efa5368342959a25f37e43cf1a37825d72968b6d9524e4770b5238da4a0e36",
-      "size": 36802
+      "sha256": "35db85b7a02a105c2d663b1db7270bc85dd279b06f67c97fe95b08931928c097",
+      "size": 37065
     },
     {
       "path": "functions/runner-version.ts",
@@ -1274,8 +1274,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "63f9b8d25c564e9c9542b8b332ece1789ce48da1ae78df76568781c38c8dca82",
-      "size": 82091
+      "sha256": "5083faf74aa34b9307518b6880a2535d83100664eb59e8bda739f9af4f3abb9e",
+      "size": 82573
     },
     {
       "path": "tools/assemble-scopes.cli.json",
@@ -1434,8 +1434,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "99a37ed02c6e97b29681a5a67953c7978b7deb5888a1fa4b1dbae21b7738d447",
-      "size": 220127
+      "sha256": "99df1d514c30d0502f63a9985ad146b658e54ceb4783588aff3d6c958a15123f",
+      "size": 223506
     },
     {
       "path": "tools/plan-fields.md",

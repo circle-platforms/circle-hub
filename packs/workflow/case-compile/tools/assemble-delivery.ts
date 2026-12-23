@@ -168,21 +168,22 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     }
     if (note) { candidates.push({ autoid, source: 'analysis', note: halted === null ? note : { ...note, judged: clipText(`${halted}。上一轮测试执行的失败分析：${note.judged}`, NOTE_CHARS), cause: `返工的自动化用例没有写成：${stopReason(c!)}` } }); continue; }
     if (!c) { candidates.push({ autoid, source: 'excluded', note: { judged: '没有得出结论：用户要求这次先不编译这条测试用例，没有测试执行。', remedy: '由用户决定什么时候补编。' } }); continue; }
-    let texts: string[] = [], sent = 0;
+    let texts: string[] = [], sent = 0, last: Record<string, unknown> | undefined;
     for (const round of rounds) {
       const ran = (await rowsInRound(round)).get(autoid);
       if (!ran) continue;
-      sent++;
+      sent++; last ??= ran.row;
       if (!texts.length) texts = await deviceOutputs(ran.dir, autoid);
     }
     if (!texts.length) { candidates.push({ autoid, source: 'pipeline', note: noOutputNote(c, sent) }); continue; }
-    const passed = byCase.get(autoid)?.verdict === 'pass' || c.passed_in !== undefined;
+    // A case that passed and left the compile afterwards says why it left, and not that its workbook did not pass.
+    const passed = last?.verdict === 'pass', leftOut = passed && c.stage === 'excluded' ? stopReason(c) : undefined;
     const evidence = lastOwnLine(texts);
     candidates.push({
       autoid, source: 'pipeline',
       note: {
-        judged: halted !== null ? halted : passed ? '没有得出结论：这条在最近一次测试执行里通过，但交付用的自动化用例 Excel 没有整份测试执行正确，尚不能交付。' : '没有得出结论：这条在最近一次测试执行里没有通过，失败分析没有交回可采用的结论。',
-        cause: passed ? '最近一次测试执行通过，但交付用的自动化用例 Excel 没有整份测试执行正确，没有检查正确的交付用自动化用例 Excel。' : '最近一次测试执行没有通过，失败分析没有交回可采用的结论。',
+        judged: halted !== null ? halted : leftOut !== undefined ? `没有得出结论：这条在最近一次测试执行里通过，之后没有放进交付。原因（取自编译流水线的记录）：${leftOut}` : passed ? '没有得出结论：这条在最近一次测试执行里通过，但交付用的自动化用例 Excel 没有整份测试执行正确，尚不能交付。' : '没有得出结论：这条在最近一次测试执行里没有通过，失败分析没有交回可采用的结论。',
+        cause: leftOut !== undefined ? `最近一次测试执行通过，之后没有放进交付：${leftOut}` : passed ? '最近一次测试执行通过，但交付用的自动化用例 Excel 没有整份测试执行正确，没有检查正确的交付用自动化用例 Excel。' : '最近一次测试执行没有通过，失败分析没有交回可采用的结论。',
         remedy: '由用户检查设备输出后决定下一步。',
         ...(evidence === undefined ? {} : { evidence }),
       },
