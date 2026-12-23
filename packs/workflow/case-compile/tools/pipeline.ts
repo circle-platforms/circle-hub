@@ -53,7 +53,7 @@ import { confirmedUnsupported, markedUnsupported } from '../functions/unsupporte
 import { recordedSessionSyntaxRejected } from '../functions/session-rejections.ts';
 import { extractScopeUserRulings } from '../functions/scope.ts';
 import { AttributionCallError, CLOSING, culprits, deviceOutputs, failed as failedRow, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, type CaseNote } from '../functions/delivery.ts';
-import { stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
+import { auditOpen, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
 import { COMPILE_DIRECTORIES, JEV_KEY_LOCAL_STOP, JEV_KEY_STOP, judgedPlanRun, latestReturns, mergedBatches, NOTES_DIRECTORY, PLUMB_REFUSED_STOP, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, SET_ASIDE_PREFIX, usedRounds } from '../functions/round-position.ts';
 import { SCOPES, FINAL_DELIVERY, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
 import { GENERATOR } from '../functions/generate.ts';
@@ -1879,8 +1879,8 @@ async function takeCarried(state: PipelineState, cases: CaseState[], carriedBy: 
     c.stage = 'writing'; c.audits = 0; delete c.audit_waits; delete c.ready_sha256; c.taken_along = true;
     const action = await writeEnded(state, c, g, true, passed.has(c) || c.device_passed === true, true);
     if (action) actions.push(action);
-    // A plan that was ready is sent back by a check that is newer than it: that is for a writer to change, not the end of the case.
-    if ((c.stage as Stage) === 'stopped' && c.carry !== undefined) {
+    // A plan that was ready is sent back by a check that is newer than it: that is for a writer to change, not the end of the case. One whose audit was not made is not sent back.
+    if ((c.stage as Stage) === 'stopped' && c.carry !== undefined && !WAITS.has(c.stop_kind)) {
       delete c.stopped; delete c.stop_kind;
       c.stage = 'accepted'; c.attempts.write = 0;
       c.carry = `Your plan was ${handedIn.includes(c) ? 'handed in' : 'ready'}, and the checks as they are now send it back: change what is named and keep the rest. The checks: ${c.carry}`;
@@ -2321,7 +2321,7 @@ export async function takeApart(state: PipelineState, openFile: string, file: st
 
 /**
  * The cases that wait for a judgement (WAITS) are taken up again, once the others have ended: a run is opened for them alone, and each goes on with what is finished of it. A plan or a record the Hub did
- * not judge, or a record it did not answer for, is handed in again, a plan whose auditor gave no answer is checked and audited again, and a recomposer is asked again. The others keep the workbooks they
+ * not judge, or a record it did not answer for, is handed in again, a plan without an audit to its end is checked and audited again, and a recomposer is asked again. The others keep the workbooks they
  * passed in. `launch`: the booking of a launch that was given another one than the compile was opened under, which may have been released since.
  */
 export async function takeUp(state: PipelineState, open: Record<string, unknown>, launch: { booking?: string; bookingAcquired?: boolean }, g: Gates): Promise<Step> {
@@ -2334,9 +2334,9 @@ export async function takeUp(state: PipelineState, open: Record<string, unknown>
   let n = 1;
   while (existsSync(join(workRoot(state), `reopen-${n}`))) n++;
   const base = join(workRoot(state), `reopen-${n}`), others = state.cases.filter((c) => !due.includes(c)).map((c) => c.autoid), plans = due.filter((c) => c.stop_kind === 'hub_unjudged'), handedIn: CaseState[] = [];
-  // The auditor of these gave no answer. What a writer handed in is judged under the new run as it was handed in. A plan that a renewal took along, or of which no draft is kept, is carried there like a
+  // The auditors of these gave no answer, or none that can be used. What a writer handed in is judged under the new run as it was handed in. A plan that a renewal took along, or of which no draft is kept, is carried there like a
   // finished one before it is judged.
-  for (const c of due) if (c.stop_kind === 'audit_unanswered') {
+  for (const c of due) if (auditOpen(c.stop_kind)) {
     if (!c.taken_along) await giveBackDraft(c);
     const left = await readJson(writerFile(c)).catch(() => null), kept = join('cases', c.k, 'ready', `${c.plan.index}.json`);
     if (left !== null) handedIn.push(c);
@@ -2357,7 +2357,7 @@ export async function takeUp(state: PipelineState, open: Record<string, unknown>
     const kind = c.stop_kind, record = kind === 'record_unjudged' || kind === 'record_unanswered' ? await readSubmittedFileBytes(deferredFile(state, c), 'file').catch(() => null) : null;
     delete c.excluded; delete c.stopped; delete c.stop_kind; delete c.carry; delete c.hand_in;
     if (plans.includes(c)) c.stage = 'ready';
-    else if (kind === 'audit_unanswered') { c.stage = 'accepted'; if (!handedIn.includes(c)) c.attempts.write = 0; }
+    else if (auditOpen(kind)) { c.stage = 'accepted'; if (!handedIn.includes(c)) c.attempts.write = 0; }
     else if (record !== null) { c.stage = 'recomposing'; c.deferred_record = { sha256: digestOf(record) }; }
     else c.stage = 'queued';
   }
@@ -2643,8 +2643,8 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   recomposeRefused(state);
   for (const c of state.cases) {
     if (c.record_accepted === undefined && recordAccepted(c)) c.record_accepted = true;
-    // Its auditor gave no answer: the plan is as its writer handed it in, and is judged now.
-    if (c.stop_kind === 'audit_unanswered' && (c.stage === 'excluded' || c.stage === 'stopped')) { c.stage = 'auditing'; back.push(c); delete c.excluded; delete c.stopped; delete c.stop_kind; }
+    // Its audit came to no end: the plan is as its writer handed it in, and is judged now.
+    if (auditOpen(c.stop_kind) && (c.stage === 'excluded' || c.stage === 'stopped')) { c.stage = 'auditing'; back.push(c); delete c.excluded; delete c.stopped; delete c.stop_kind; }
     // The renewal before this one was not over for this case: what it took along, a record or a finished plan, still waits for its check. Under the same
     // recomposition it goes on from there. Under a new one what was taken along is taken along again; a plan whose record was to be made anew is not among it.
     const held = c.after_record;
