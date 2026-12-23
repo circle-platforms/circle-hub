@@ -803,7 +803,7 @@ export function formatTaskBriefFileContent(rawBrief: string): {
   const omitted = longIndices.length - shown.length;
   const headerCount = 1 + shown.length + (omitted > 0 ? 1 : 0) + 1;
   const headerLines: string[] = [
-    `> Note: this task file contains ${longIndices.length} verbatim line(s) longer than ${VERBATIM_LINE_DISCLOSURE_THRESHOLD} chars (unwrapped, preserved byte-for-byte). \`read_file\` shows only the first 2000 chars of a line; to read truncated lines in full, inspect these 1-based line numbers or the source file within allowed paths:`,
+    `> Note: this task file contains ${longIndices.length} verbatim line(s) longer than ${VERBATIM_LINE_DISCLOSURE_THRESHOLD} chars (unwrapped, preserved byte-for-byte). \`read_file\` shows the first 2000 chars of a line and reads on from \`char_offset\`. The lines, counted from 1:`,
   ];
   const longLines: LongBriefLine[] = [];
   for (const idx of shown) {
