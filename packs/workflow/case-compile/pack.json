@@ -25,12 +25,12 @@
     },
     {
       "pack": "run-tools",
-      "version": "1.0.6",
+      "version": "1.0.7",
       "module": "hub-client"
     },
     {
       "pack": "run-tools",
-      "version": "1.0.6",
+      "version": "1.0.7",
       "module": "http-resilience"
     },
     {
@@ -50,7 +50,7 @@
     },
     {
       "pack": "judge-tools",
-      "version": "1.0.4",
+      "version": "1.0.5",
       "module": "judgment"
     },
     {
@@ -334,8 +334,8 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "5485f387a8edb437caaa8f92161f626179d3a2c7578c4fb83b701ca4a1708cc5",
-      "size": 92684
+      "sha256": "bace2ed89f215f277b3ab6fe66a7e948594145812843857cfaa9349e1a3f5fb2",
+      "size": 93243
     },
     {
       "path": "functions/device-history.ts",
@@ -559,8 +559,8 @@
     },
     {
       "path": "functions/generated/skills/run-tools/hub-client/index.ts",
-      "sha256": "0f6f64064c592e092c71aedee3ba23b3d5fa4ebceb1f282b244bba5cd2d2a8a3",
-      "size": 37296
+      "sha256": "c3af3c00d9cf2229341b7fa4f2b67d262d76fa69c0e488eab186e60a1003ffc1",
+      "size": 42049
     },
     {
       "path": "functions/generated/skills/run-tools/hub-client/vocabulary.ts",
@@ -619,8 +619,8 @@
     },
     {
       "path": "functions/hub-retry.ts",
-      "sha256": "5a75d63cba1e01992381459d706a2c5abc2265f271f0b7ab8c67aead5dbd4e82",
-      "size": 6312
+      "sha256": "cee14bfb77fcb1537d786bee11045389c77bc7e0c7d1115e0182697ff3a96b49",
+      "size": 6388
     },
     {
       "path": "functions/idle-checks.ts",
@@ -1364,8 +1364,8 @@
     },
     {
       "path": "tools/download-returns.ts",
-      "sha256": "7b0a99411daedbea6278a8130ca396dd62938dae8abdcc2cc739db5b72f8fbdc",
-      "size": 28111
+      "sha256": "7acefcf4ebabfa3bf9dfa1e920fef3563fcddca028c07f941675e1a285e2da8f",
+      "size": 28798
     },
     {
       "path": "tools/download-run.cli.json",
@@ -1374,8 +1374,8 @@
     },
     {
       "path": "tools/download-run.ts",
-      "sha256": "ddc627928c12eb4481588f201e463b638b143b937558dce145ef4da81d20a18b",
-      "size": 16158
+      "sha256": "3606dbc216eafa860fbb11519da0e44ce380ca9f8ec9ec75d26edfe3723a8650",
+      "size": 16521
     },
     {
       "path": "tools/failure-packet-inputs.ts",
