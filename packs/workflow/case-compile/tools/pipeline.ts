@@ -176,6 +176,8 @@ export interface PipelineState {
   /** Rounds that came back from the devices with a verdict, under the version of the pack the compile is at. Absent in a state of 3.38: the rounds of its cases say it there. */
   rounds?: number;
   device_reads?: { booking: string; inventory: string; device: string; bed?: string; lines: Record<string, string>; asked: Record<string, number>; tries?: Record<string, number> };
+  /** Whether two runs of one plan with the same answer end a case for a ruling. No compile sets it (toRuleOn). */
+  confirms_defects?: true;
   /** hosts: whose tools and ports are read; packages: whose Python packages are, every host a script can run on (absent in a state of 3.38). */
   host_reads?: { booking: string; inventory: string; bed?: string; hosts: string[]; packages?: string[]; files: Record<string, string>; asked: Record<string, number>; tries?: Record<string, number> };
 }
@@ -2168,13 +2170,15 @@ async function deviceFindings(state: PipelineState, failed: readonly CaseState[]
  * Of the cases that failed in a round, those somebody has to rule on before they run again, whatever rounds they have left, each with the closing that says why: what the specification says is unsupported and
  * the device has confirmed so, a test case in conflict with the manual or a bound specification, and a finding against the device that a second run of the plan has confirmed. `repeats`: those whose
  * finding lacks nothing but that second run.
+ * The last way out is shut: of 505 failed runs of two compiles it would have ended two, 118 and 119 of the second, and both plans lacked a command that every case like them sent when it passed. Until the
+ * cases that passed are compared with, such a case is written again as long as it has rounds.
  */
 async function toRuleOn(state: PipelineState, failed: readonly CaseState[], ran: Ran, notesDir: string | undefined, g: Pick<Gates, 'hub' | 'token'>): Promise<{ waits: Map<CaseState, { why: string; defect?: DeviceDefect }>; repeats: CaseState[] }> {
   const waits = new Map<CaseState, { why: string; defect?: DeviceDefect }>(), repeats: CaseState[] = [], left = (): CaseState[] => failed.filter((c) => !waits.has(c));
   for (const c of await confirmedUnsupportedCases(state, failed, ran, notesDir)) waits.set(c, { why: CLOSING.unsupported });
   const contradicted = await inConflict(state, left(), ran, notesDir, g);
   for (const c of left()) if (contradicted.has(c.autoid)) waits.set(c, { why: CLOSING.author_conflict });
-  for (const [c, defect] of await deviceFindings(state, left(), ran, notesDir)) if (defect) waits.set(c, { why: CLOSING.device_defect, defect }); else repeats.push(c);
+  if (state.confirms_defects) for (const [c, defect] of await deviceFindings(state, left(), ran, notesDir)) if (defect) waits.set(c, { why: CLOSING.device_defect, defect }); else repeats.push(c);
   return { waits, repeats };
 }
 

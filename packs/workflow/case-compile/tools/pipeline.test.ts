@@ -1381,6 +1381,7 @@ async function deviceBlamed(more?: (tool: string) => ToolRun | undefined) {
     await writeFile(join(state.plan_dir, 'knowledge', 'nodes.jsonl'), [{ schema: 'run-knowledge@1', root: 'a'.repeat(64) }, node('/commands', ['show', 'widget'], ''), node('/commands/show', ['widget'], ''), node('/commands/show/widget', [], 'show widget'), node('/commands/widget', [], 'widget limit <int>')].map((one) => JSON.stringify(one)).join('\n') + '\n');
     await writeFile('pipeline.json', JSON.stringify(state));
   };
+  state.confirms_defects = true;
   await writeFile('open-compile.json', JSON.stringify(OPENED));
   await back('.', 1, 10);
   const first = () => rework(state, OPENED, 'returns-1', 'notes', gates(t.run)), second = () => rework(state, { ...OPENED, plan_run: state.plan_run }, join('rework-2', 'returns-1'), join('rework-2', 'notes'), gates(t.run));
@@ -1396,6 +1397,15 @@ test('a finding against the device whose expected value the author wrote sends t
   await second();
   assert.deepEqual([b.stage, b.excluded, b.defect?.expected, b.defect?.source, b.defect?.returns], ['excluded', CLOSING.device_defect, ['17000'], { from: 'author', words: words[1] }, ['returns-1', join('rework-2', 'returns-1')]]);
   assert.equal(t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write') && call.args.includes(b.autoid)).length, 0, 'no writer was asked for it');
+});
+
+test('without the comparison with cases that passed, a finding against the device ends no case and sends no plan once more: the case goes to a writer as long as it has rounds', async () => {
+  const { state, b, back, first, second } = await deviceBlamed(); delete state.confirms_defects;
+  const step = await first();
+  assert.deepEqual([step.reworked, b.repeated, b.stage], [['01', '02'], undefined, 'writing']);
+  for (const one of state.cases) if (one.stage === 'writing') one.stage = 'ready';
+  await back('rework-2', 2, 40); await second();
+  assert.deepEqual([b.stage, b.defect], ['writing', undefined]);
 });
 
 test('a plan is no longer one that the program sent once more when the case passes, or when it goes to a writer because the checks of the new run send it back or its second run does not confirm the finding', async () => {
