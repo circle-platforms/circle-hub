@@ -21,6 +21,8 @@ export const SECRETS = ['synthetic-token-1234', 'synthetic-plumb-key', 'syntheti
 export const RECOMPOSE_RUN = 'run_01recomposerecompose00', BOOKING = 'run_01bookingbookingbooking0';
 const REFERENCE = 'rec:' + 'a'.repeat(64), DOCS = { contract: 'doc:doc:runner-contract@' + '1'.repeat(64), inventory: 'doc:doc:bed-topology@' + '2'.repeat(64), profile: 'doc:doc:runtime-profile@' + '3'.repeat(64) };
 export const LOG_LINE = '% Unknown command: widget init';
+/** What the Hub says of a check that broke, in the form it said it on 2026-12-23 for the 24 cases of a batch. */
+export const UNJUDGED = '未知（检查 workbook_verified 的被判对象没有构建出来）：包内函数的输出超过了大小上限，已被终止';
 export const autoidOf = (n: number): string => '99000000000000' + String(1000 + n);
 const two = (n: number): string => String(n).padStart(2, '0');
 const planOf = (k: string, how: string) => ({ item: 'doc:' + k, handling: 'handled', slots: { plan: [{ text: '合成计划', data: { bucket: 'bed-a', blocks: [], replacements: [], expects: [], steps: [{ object: 'dut0', method: 'exec', args: ['widget init ' + how], keywords: {}, description: '一步' }] } }] } });
@@ -65,6 +67,8 @@ export interface Options {
   openNotes?: () => string[];
   deviceRead?: (call: { booking: string; device: string; line: string; out: string; bed?: string; inventory?: string }) => Out | undefined;
   refuse?: (attempt: number) => { kind: 'plan' | 'merge'; cases: Array<{ item: string; requirement: string; words: string }> } | undefined;
+  /** Of the cases of one hand-in to the Hub (the plans of a merge, then its workbook), those the Hub gives no judgement of. Kept as tools/open-merge.ts keeps it: asked once more, then in unjudged.json. */
+  unjudged?: (handIn: { cases: string[]; stage: 'plan' | 'merge'; n: number }) => string[] | undefined;
   /** What the Hub answers when a launch asks whether the inputs of the folder's compile are the same now; by default, that nothing changed. */
   inputs?: (asked: number) => { changed?: string[]; unknown?: string[]; fails?: string } | undefined;
 }
@@ -184,7 +188,23 @@ export async function makeWorld(options: Options = {}) {
       if (tool === 'open-merge.ts') {
         const plans = at(argv, '--plans')!, out = at(argv, '--out')!, batchNo = at(argv, '--batch'), opened = JSON.parse(readFileSync(at(argv, '--open')!, 'utf8')) as { plan_run: string; batches?: Array<{ batch: number; cases: string[] }> }, statePath = join(out, 'merge-state.json'), op = 'operations/merge/' + opened.plan_run;
         await mkdir(out, { recursive: true });
-        let st = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) as { step: string; batch_plan_run?: string; merge_run?: string; xlsx?: string; workbook?: string } : null;
+        let st = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) as { step: string; asked?: true; batch_plan_run?: string; merge_run?: string; xlsx?: string; workbook?: string } : null;
+        const allCases = readdirSync(plans).filter((name) => name.endsWith('.json')).map((name) => autoidOf(Number(name.slice(0, -5))));
+        const matchedBatch = batchNo ? opened.batches?.find((b) => String(b.batch) === batchNo) : undefined;
+        const cases = matchedBatch ? allCases.filter((id) => matchedBatch.cases.includes(id)) : allCases;
+        const notJudged = async (stage: 'plan' | 'merge'): Promise<Out | undefined> => {
+          const left = options.unjudged?.({ cases, stage, n: tally('hand-in') }) ?? [], step = stage === 'plan' ? 'submit_plan' : 'submit_merge';
+          const { asked: before, ...at } = st ?? { step };
+          st = at;
+          if (!left.length) return undefined;
+          if (!before) {
+            await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, ...at, step, asked: true });
+            return { code: 0, output: JSON.stringify({ name: op, done: false, metadata: { schema: 'open-merge-operation@1', plan_run: opened.plan_run, step, next_step: step, unjudged: left.length, said: UNJUDGED, poll_interval_seconds: 0 } }) };
+          }
+          const file = join(out, 'unjudged.json'), msg = '暂时不可用：' + left.length + ' 条自动化用例交给 Hub 检查了两次，都没有得到结论：' + UNJUDGED + '。';
+          await writeJson(file, { schema: 'merge-unjudged@1', plan_run: opened.plan_run, run: at.merge_run ?? at.batch_plan_run ?? opened.plan_run, ...(batchNo ? { batch: Number(batchNo) } : {}), cases: left.map((id) => ({ item: 'doc:' + indexOf(allAutoids.indexOf(id)), requirement: stage === 'plan' ? 'commands_known' : 'workbook_verified', words: UNJUDGED })), said: UNJUDGED });
+          return { code: SYSEXITS.EX_UNAVAILABLE, output: msg + '\n' + lroOut(op, true, {}, 'error', { code: SYSEXITS.EX_UNAVAILABLE, message: msg, unjudged: file }) };
+        };
         // A batch of a compile is judged in a plan run of its own, opened by the merge tool's first step.
         if (!st && batchNo !== undefined) {
           const batchPlanRun = batchPlanRunOf(++batchPlanRuns);
@@ -197,6 +217,8 @@ export async function makeWorld(options: Options = {}) {
             const msg = '参数无效：Hub 没有判正确的计划有 ' + refusal.cases.length + ' 条，不能合并';
             return { code: SYSEXITS.EX_DATAERR, output: msg + '\n' + lroOut(op, true, {}, 'error', { code: SYSEXITS.EX_DATAERR, message: msg, cases: refusal.cases }) };
           }
+          const open = await notJudged('plan');
+          if (open) return open;
           await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, ...(st ?? {}), step: 'build_and_upload_workbook', plan_submitted: true });
           return { code: 0, output: JSON.stringify({ name: op, done: false, metadata: { schema: 'open-merge-operation@1', plan_run: opened.plan_run, step: 'submit_plan', next_step: 'build_and_upload_workbook', poll_interval_seconds: 0 } }) };
         }
@@ -204,9 +226,6 @@ export async function makeWorld(options: Options = {}) {
           await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, ...st, step: 'start_merge_run', workbook: 'src:' + 'c'.repeat(64), xlsx: join(out, 'case.xlsx') });
           return { code: 0, output: JSON.stringify({ name: op, done: false, metadata: { schema: 'open-merge-operation@1', plan_run: opened.plan_run, step: 'build_and_upload_workbook', next_step: 'start_merge_run', poll_interval_seconds: 0 } }) };
         }
-        const allCases = readdirSync(plans).filter((name) => name.endsWith('.json')).map((name) => autoidOf(Number(name.slice(0, -5))));
-        const matchedBatch = batchNo ? opened.batches?.find((b) => String(b.batch) === batchNo) : undefined;
-        const cases = matchedBatch ? allCases.filter((id) => matchedBatch.cases.includes(id)) : allCases;
         if (st.step === 'start_merge_run') {
           const merge = st.merge_run ?? mergeRunOf(merges.size + 1);
           if (!merges.has(merge)) merges.set(merge, { plan: st.batch_plan_run ?? opened.plan_run, cases });
@@ -221,6 +240,8 @@ export async function makeWorld(options: Options = {}) {
           const msg = '参数无效：脚本合并运行 ' + merge + ' 里 Hub 没有判正确的有 ' + refusal.cases.length + ' 条';
           return { code: SYSEXITS.EX_DATAERR, output: msg + '\n' + lroOut(op, true, { refused: refusedPath }, 'error', { code: SYSEXITS.EX_DATAERR, message: msg, cases: refusal.cases, refused: refusedPath }) };
         }
+        const open = await notJudged('merge');
+        if (open) return open;
         const made = { schema: 'open-merge@1', plan_run: opened.plan_run, ...(st.batch_plan_run ? { batch: Number(batchNo), batch_plan_run: st.batch_plan_run } : {}), merge_run: merge, workbook: st.workbook!, xlsx: st.xlsx!, items: cases.length };
         await writeJson(join(out, 'open-merge.json'), made);
         await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, ...st, step: 'done' });

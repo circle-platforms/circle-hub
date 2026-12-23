@@ -7,7 +7,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, ranJob, unjudged } from './delivery.ts';
 import { HOST_READS_DIRECTORY, readFileName, READS_DIRECTORY } from './device-read-lines.ts';
-import { leftOut, type LeftOut, type StopKind } from './stop-words.ts';
+import { leftOut, WAITS, type LeftOut, type StopKind } from './stop-words.ts';
 import { HISTORY_DIRECTORY } from './device-history.ts';
 import { CHECKPOINT_FILE } from './booking.ts';
 import { inBatches } from './batch-runs.ts';
@@ -30,6 +30,8 @@ export const DELIVERY_PREFIX = 'delivery-';
  */
 export const COMPILE_DIRECTORIES = ['cases', 'tasks', NOTES_DIRECTORY, ANALYSIS_DIRECTORY, READS_DIRECTORY, HOST_READS_DIRECTORY, HISTORY_DIRECTORY, ANSWERS_DIRECTORY];
 export const ROUND_PREFIXES = [PLANS_PREFIX, MERGE_PREFIX, RETURNS_PREFIX, 'rework-', 'reopen-', 'renew-', 'deliver-'];
+/** What the Hub said of a merge it judged none of the cases of against, nor all of them, when their plans had gone in twice (tools/open-merge.ts writes it into the directory of the merge). */
+export const UNJUDGED_FILE = 'unjudged.json';
 /** Where a compile that is no longer gone on with is kept, numbered from 1. */
 export const SET_ASIDE_PREFIX = 'previous-compile-';
 
@@ -97,6 +99,10 @@ export interface Position {
     merge: { dir: string; run: string | null; refused: string | null; in_progress?: boolean; batch?: number };
     /** The merge run of every round that has one, oldest first. */
     merge_runs: string[];
+    /** What the Hub said of the merge of the batch the round is at, where it gave no judgement of it: the batch is to be taken apart (tools/pipeline.ts apart). */
+    unjudged?: string;
+    /** The cases that wait for a judgement with what is finished of them (WAITS). They are among the excluded: the round goes on without them. */
+    waiting?: Array<{ k: string; autoid: string; reason: string }>;
     delivery: { dir: string };
     /**
      * The device returns of the batch the round is at: where they go next, and what was not sent. `done` is set once every batch of the round has come
@@ -147,7 +153,7 @@ async function mergesOf(round: string, planRun: string): Promise<BatchMerge[]> {
   }
   for (const kept of out.values()) {
     const dir = kept.latest!.dir;
-    if (existsSync(join(dir, 'open-merge.json')) || existsSync(join(dir, 'refused.json'))) continue;
+    if (existsSync(join(dir, 'open-merge.json')) || existsSync(join(dir, 'refused.json')) || existsSync(join(dir, UNJUDGED_FILE))) continue;
     const state = await readJson(join(dir, 'merge-state.json'));
     // Under way from the moment the Hub judged the plans of this directory correct: the steps after that go on with those plans. A checkpoint from before
     // that (the batch's plan run was opened, its plans were refused or never answered) is not gone on with: the next merge collects the plans as they are now.
@@ -462,6 +468,7 @@ export async function position(input: { state: string; open: string; recomposeDi
   const residueChecks = await deterministicResidueChecks({ round, planDir: state.plan_dir, openRecord: isRecord(record) ? record : null, done: done ? { dir: done.dir, index: { ...done.index, jobs: everyJob } } : null, unsent, unsentFacts, allPassed });
   const notesDir = join(round, NOTES_DIRECTORY);
   const have = (await readdir(notesDir).catch(() => [] as string[])).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).sort();
+  const unjudgedFile = run === null && latest !== undefined ? join(latest.dir, UNJUDGED_FILE) : undefined, waits = state.cases.filter((c) => c.stage === 'excluded' && WAITS.has(c.stop_kind));
   const count = (stage: string) => state.cases.filter((c) => c.stage === stage).length;
   const planDirs = await numbered(round, PLANS_PREFIX);
   const latestPlanDir = planDirs.at(-1)?.dir;
@@ -482,6 +489,7 @@ export async function position(input: { state: string; open: string; recomposeDi
       plans: { dir: join(round, `${PLANS_PREFIX}${(planDirs.at(-1)?.n ?? 0) + 1}`), ...(latestPlanDir ? { latest: latestPlanDir } : {}) },
       merge: { dir: inProgress ? latest!.dir : dirOfBatch(round, MERGE_PREFIX, (latest?.n ?? 0) + 1, at), run, refused, ...(inProgress ? { in_progress: true } : {}), ...(batched ? { batch: at } : {}) },
       merge_runs: everyRun,
+      ...(unjudgedFile !== undefined && existsSync(unjudgedFile) ? { unjudged: unjudgedFile } : {}), ...(waits.length ? { waiting: waits.map((c) => ({ k: c.k, autoid: c.autoid, reason: c.excluded ?? '' })) } : {}),
       delivery: { dir: join(input.dir ?? '', `${DELIVERY_PREFIX}${((await numbered(input.dir || '.', DELIVERY_PREFIX)).at(-1)?.n ?? 0) + 1}`) },
       returns: { dir: dirOfBatch(round, RETURNS_PREFIX, (ownAttempts.at(-1)?.n ?? 0) + 1, at), done: done?.dir ?? null, ...(soFar.length ? { so_far: soFar } : {}), ...(batched ? { batches: { all: batchNumbers.length, back: batchNumbers.filter(isBack).length } } : {}), ...(unsent ? { unsent: true, last: ownAttempts.at(-1)!.dir } : {}), ...(unsentFacts.length ? { unsent_facts: unsentFacts } : {}), ...(unsentJob === undefined ? {} : { unsent_job: unsentJob }), passed, ...(before.length ? { passed_before: before.length } : {}), all_passed: allPassed, rows },
       ...(residueChecks ? { residue_checks: residueChecks } : {}),

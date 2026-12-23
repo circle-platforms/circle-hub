@@ -19,6 +19,7 @@ export const meta = {
     'node */tools/pipeline.ts stop-case *',
     'node */tools/pipeline.ts resume-judge *',
     'node */tools/pipeline.ts rework *',
+    'node */tools/pipeline.ts apart *',
     'node */tools/pipeline.ts reopen *',
     'node */tools/pipeline.ts renew *',
     'node */tools/pipeline.ts note *',
@@ -54,6 +55,8 @@ export const meta = {
 const EX = { OK: 0, USAGE: 64, DATAERR: 65, UNAVAILABLE: 69, SOFTWARE: 70, TEMPFAIL: 75, NOPERM: 77, CONFIG: 78 }
 const LIMIT = 600, MERGE_SUBMIT_WAIT = 480, MERGE_STEPS_MAX = 8, WAIT_SLICE = 420, WAIT_SLICES = 12, OPEN_WAITS = 8, UNSENT_TRIES = 3, UNSENT_WAIT = 180
 const GRAPH_STEPS_MAX = 256, RECOMPOSE_DIR = 'recompose-run', PLAN_DIR = 'plan-run'
+// The pause before a merge the Hub gave no judgement of is handed in once more, and how often a launch asks a recomposer or an auditor whose call brings no answer.
+const UNJUDGED_WAIT = 120, ASKS = 3
 const WORD = { invalid: '参数无效', missing: '不存在', denied: '无权限', occupied: '已被占用', unavailable: '暂时不可用' }
 const CATEGORY_PREFIX = /^(参数无效|无权限|不存在|已被占用|暂时不可用)：/u
 // For Circle's display: the subagents sent so far by stage, the total last said for each stage, and a subagent's name with its case's mind-map id.
@@ -247,9 +250,9 @@ const missingResult = (label, refusal) => refusal === undefined
   ? label + ' 的子代理没有交回结果'
   : label + ' 的子代理调用结束：' + refusal
 
-async function writeLoop(judge) {
+async function writeLoop(g) {
   phase('编写')
-  const stateArg = '--state ' + q(ctx.state), run = (words, label) => pipeline(words, label, judge), running = new Map()
+  const judge = g.pos.state.judge, stateArg = '--state ' + q(ctx.state), run = (words, label) => pipeline(words, label, judge), running = new Map()
   // What Circle shows of the loop. A subagent's name is its stage and the case's number, then the mind map's id of the case. A stage's
   // total is the subagents sent for it so far and the cases that have not reached it: said again only when it changes, and since saying
   // it enters that stage, the loop goes back to its own.
@@ -278,11 +281,37 @@ async function writeLoop(judge) {
   }
   const start = (step) => { for (const action of step.actions ?? []) launch(action); totals(step); return step }
   const place = (at) => JSON.stringify([at.queued, at.ready.length, at.stopped.length, at.pending])
+  // A recomposer or an auditor whose call brought no answer: the model service failed, or the client refused the call. That says nothing of the case, so it stays at its stage, and its task is given again
+  // once the others that were at work then have ended (due), ASKS times in a launch. After the last time the case waits (reopen_waiting) and frees its place, where any other subagent was answered since
+  // its first time (`since`). Where none was, it is the model service and not the case (silent).
+  const asked = new Map(), due = new Map(), silent = new Map()
+  let answers = 0
+  const ended = (label) => { running.delete(label); for (const { others } of due.values()) others.delete(label) }
+  const setAside = async (label, fact) => { silent.delete(label); return pipeline('stop-case ' + stateArg + ' --case ' + q(label.split(' ')[1]) + ' --reason ' + q(safe(fact)), '记录子代理结束 ' + label) }
   let step = start(await run('resume ' + stateArg, 'resume'))
   for (;;) {
+    for (const [label, { action, others }] of [...due]) if (!others.size) {
+      due.delete(label)
+      log(label + ' 没有得到回答，再问一次（第 ' + (asked.get(label).n + 1) + '/' + ASKS + ' 次）')
+      launch(action); totals(step)
+    }
+    for (const [label, fact] of [...silent]) if (answers > asked.get(label).since) step = await setAside(label, fact)
+    if (silent.size && !running.size) {
+      // The model service answers nobody. The launch stops once for a round and takes nothing out of it; the next one asks again. It stops again as long as others wait for their turn, and never for the
+      // cases that waited and were taken up once more: the others are done and are delivered.
+      const key = idemKey(g.pos.state.round_dir, 'subagents_unanswered', 'all')
+      if (!g.waitingAsked && (step.queued || !Object.hasOwn(g.cp.idempotency, key))) {
+        g.cp.idempotency[key] = String(silent.size)
+        await saveCheckpoint(g.cp); g.dirty = false
+        throw failure(WORD.unavailable, silent.size + ' 个子代理都没有得到回答（' + clip([...silent.values()][0], 300) + '）', '等模型服务恢复后' + again + '，它会重新派出这些子代理')
+      }
+      for (const [label, fact] of [...silent]) step = await setAside(label, fact)
+      g.waitingAsked = true
+    }
     if (running.size) {
       const result = await Promise.race([...running.values()]), { action, byItself, refused } = result
-      running.delete(action.label)
+      ended(action.label)
+      if (byItself) answers++
       const fact = byItself ? null : missingResult(action.label, refused)
       if (fact !== null) log(fact)
       if (action.subagent_type === 'case-compile:compile-writer') {
@@ -291,13 +320,15 @@ async function writeLoop(judge) {
         continue
       }
       if (fact !== null) {
-        // Only the failed assignment stops. Its siblings retain their state and independently finish.
-        step = await pipeline('stop-case ' + stateArg + ' --case ' + q(action.label.split(' ')[1]) + ' --reason ' + q(safe(fact)), '记录子代理结束 ' + action.label)
+        const { n, since } = asked.get(action.label) ?? { n: 0, since: answers }
+        asked.set(action.label, { n: n + 1, since })
+        if (n + 1 < ASKS) due.set(action.label, { action, others: new Set(running.keys()) })
+        else silent.set(action.label, fact)
         continue
       }
       const finished = composed.has(action) ? [...composed] : [action]
       for (const [i, done] of finished.entries()) {
-        composed.delete(done); running.delete(done.label)
+        composed.delete(done); ended(done.label); asked.delete(done.label)
         step = start(await run('next ' + stateArg + ' --finished ' + q(done.label) + (i + 1 < finished.length ? ' --defer yes' : ''), '处理 ' + done.label + ' 的结果'))
       }
       continue
@@ -350,14 +381,18 @@ async function openCompile() {
 
 async function mergeSegmented(g, s, plansDir, outDir = s.merge.dir, batchNo = undefined) {
   phase('合并')
-  const cmd = nodeCmd('open-merge.ts') + ' ' + HUB + ' --open ' + q(s.open) + ' --plans ' + q(plansDir) + ' --model ' + q(ctx.model) + ' --out ' + q(outDir) + (batchNo !== undefined ? ' --batch ' + batchNo : '') + ' ' + ONE()
-  for (let step = 1; step <= MERGE_STEPS_MAX; step++) {
-    const ran = await sh(cmd, '合并（第 ' + step + ' 步）'), op = await whole(ran, '合并（第 ' + step + ' 步）'), line = firstLine(ran.output)
+  const cmd = (after) => nodeCmd('open-merge.ts') + ' ' + HUB + ' --open ' + q(s.open) + ' --plans ' + q(plansDir) + ' --model ' + q(ctx.model) + ' --out ' + q(outDir) + (batchNo !== undefined ? ' --batch ' + batchNo : '') + (after ? ' --after-sec ' + after : '') + ' ' + ONE()
+  for (let step = 1, after = 0; step <= MERGE_STEPS_MAX; step++) {
+    const ran = await sh(cmd(after), '合并（第 ' + step + ' 步）'), op = await whole(ran, '合并（第 ' + step + ' 步）'), line = firstLine(ran.output)
+    after = 0
     if (ran.code === EX.OK) {
       if (op && op.done === false) {
         const meta = op.metadata && typeof op.metadata === 'object' ? op.metadata : {}, stepName = String(meta.step ?? step)
         g.cp.idempotency[idemKey(s.plan_run, 'open_merge', outDir + ':' + stepName)] = String(meta.merge_run ?? stepName)
-        g.dirty = true; log('合并进度：' + stepName + (meta.next_step ? ' → ' + meta.next_step : '')); continue
+        // The Hub took the plans and judged none of these cases against: nothing is known of them yet.
+        if (meta.unjudged) { after = UNJUDGED_WAIT; log('Hub 没有给出 ' + meta.unjudged + ' 条自动化用例的检查结论（' + clip(String(meta.said ?? ''), 300) + '）：' + UNJUDGED_WAIT / 60 + ' 分钟后原样再交一次') }
+        else log('合并进度：' + stepName + (meta.next_step ? ' → ' + meta.next_step : ''))
+        g.dirty = true; continue
       }
       if (op && op.done === true && op.response) {
         const res = op.response
@@ -366,6 +401,8 @@ async function mergeSegmented(g, s, plansDir, outDir = s.merge.dir, batchNo = un
       }
     }
     const errObj = op && typeof op.error === 'object' ? op.error : null, cases = errObj?.cases ?? op?.cases
+    // Twice without a judgement: no case is refused by that. The position names what the Hub said, and the batch is taken apart (take_apart).
+    if (typeof errObj?.unjudged === 'string') return { line, cases: [], unjudged: errObj.unjudged }
     if (Array.isArray(cases) && cases.length) return { line: String(errObj?.message ?? line), cases }
     throw toolStop(ran, 'open-merge.ts', again)
   }
@@ -595,8 +632,8 @@ const EDGES = {
   load_position: { need_open: 'open_compile', need_init: 'download_and_init', route: 'route_round', inputs_changed: 'set_aside', pack_changed: 'renew' },
   set_aside: NEXT_SELF, renew: NEXT_SELF,
   open_compile: { opened: 'load_position' }, download_and_init: { initialized: 'load_position' },
-  route_round: { write_cases: 'write_cases', resume_judge: 'resume_judge', reopen_stopped: 'reopen_stopped', reopen_refused: 'reopen_refused', merge_step: 'merge_step', wait_returns: 'wait_returns', residue_check: 'residue_check', handle_unsent: 'handle_unsent', relaunch_resubmit: 'relaunch_resubmit', analyze_and_rework: 'analyze_and_rework', deliver: 'deliver' },
-  write_cases: NEXT_SELF, resume_judge: NEXT_SELF, reopen_stopped: NEXT_SELF, reopen_refused: NEXT_SELF, merge_step: NEXT_SELF, wait_returns: NEXT_SELF, residue_check: NEXT_SELF, handle_unsent: NEXT_SELF, relaunch_resubmit: NEXT_SELF, analyze_and_rework: NEXT_SELF, deliver: NEXT_SELF,
+  route_round: { write_cases: 'write_cases', resume_judge: 'resume_judge', reopen_stopped: 'reopen_stopped', reopen_refused: 'reopen_refused', take_apart: 'take_apart', reopen_waiting: 'reopen_waiting', merge_step: 'merge_step', wait_returns: 'wait_returns', residue_check: 'residue_check', handle_unsent: 'handle_unsent', relaunch_resubmit: 'relaunch_resubmit', analyze_and_rework: 'analyze_and_rework', deliver: 'deliver' },
+  write_cases: NEXT_SELF, resume_judge: NEXT_SELF, reopen_stopped: NEXT_SELF, reopen_refused: NEXT_SELF, take_apart: NEXT_SELF, reopen_waiting: NEXT_SELF, merge_step: NEXT_SELF, wait_returns: NEXT_SELF, residue_check: NEXT_SELF, handle_unsent: NEXT_SELF, relaunch_resubmit: NEXT_SELF, analyze_and_rework: NEXT_SELF, deliver: NEXT_SELF,
 }
 
 const setAsideWords = () => 'set-aside --state ' + q(root.state) + ' --open ' + q(root.open) + ' --recompose-run ' + q(RECOMPOSE_DIR) + ' --plan-run ' + q(PLAN_DIR)
@@ -620,7 +657,7 @@ async function inputsNow() {
 async function compile() {
   if (ctx.stop) return stopCompile()
   phase('创建运行')
-  const state = { pos: null, cp: null, cpSynced: false, dirty: false, lastMark: '', lastUnsent: null, inputsAsked: false, changed: [], resumeJudge: [] }
+  const state = { pos: null, cp: null, cpSynced: false, dirty: false, lastMark: '', lastUnsent: null, inputsAsked: false, changed: [], resumeJudge: [], waitingAsked: false }
   const nodes = {
     async load_position(g) {
       g.pos = await readPosition()
@@ -654,7 +691,7 @@ async function compile() {
       if (!g.pos.state) return { event: 'need_init' }
       const s = g.pos.state
       if (first) g.resumeJudge = s.stopped.filter(r => r.kind === 'judge_refused' && r.resume_judge === true).map(r => r.k)
-      const mark = JSON.stringify([s.plan_run, s.counts, s.merge, s.returns, s.volume, s.notes, s.stopped, g.cp.relaunch_resubmits, g.cp.stopped_unsent, g.cp.unsent_tries, Object.keys(g.cp.idempotency).filter((k) => k.includes(':residue_check:'))])
+      const mark = JSON.stringify([s.plan_run, s.counts, s.merge, s.returns, s.volume, s.notes, s.stopped, s.unjudged, s.waiting, g.cp.relaunch_resubmits, g.cp.stopped_unsent, g.cp.unsent_tries, Object.keys(g.cp.idempotency).filter((k) => k.includes(':residue_check:'))])
       if (mark === g.lastMark) throw failure(WORD.unavailable, '上一步没有让状态往前走', '请维护者看一眼状态文件（' + ctx.state + '）；' + again)
       g.lastMark = mark; return { event: 'route' }
     },
@@ -699,8 +736,11 @@ async function compile() {
         throw failure(WORD.unavailable, refusedJudge.reason, refusedJudge.resume_judge ? '处理判定服务停下的原因后' + again : null)
       }
       if (s.stopped.length) return { event: 'reopen_stopped' }
+      // The others have ended: what waits for a judgement is taken up again first, once in a launch.
+      const over = { event: s.waiting?.length && !g.waitingAsked ? 'reopen_waiting' : 'deliver' }
       // Nothing left to deliver, or every workbook of what is left has passed as a whole.
-      if (s.counts.ready === 0 || s.counts.in_run === 0) return { event: 'deliver' }
+      if (s.counts.ready === 0 || s.counts.in_run === 0) return over
+      if (s.unjudged) return { event: 'take_apart' }
       if (!s.merge.run) return { event: s.merge.refused ? 'reopen_refused' : 'merge_step' }
       if (pendingResidueChecks(g, s).length) return { event: 'residue_check' }
       if (!s.returns.done) {
@@ -710,9 +750,9 @@ async function compile() {
         // The plans went in again for this returns directory, by a start again or by the flow itself: what comes of it is read first.
         return { event: s.returns.unsent && g.cp.stopped_unsent[s.merge.run] !== s.returns.dir && g.cp.unsent_tries[s.merge.run]?.dir !== s.returns.dir ? 'handle_unsent' : 'wait_returns' }
       }
-      return { event: s.returns.all_passed || s.volume?.result ? 'deliver' : 'analyze_and_rework' }
+      return s.returns.all_passed || s.volume?.result ? over : { event: 'analyze_and_rework' }
     },
-    async write_cases(g) { await writeLoop(g.pos.state.judge); return { event: 'next' } },
+    async write_cases(g) { await writeLoop(g); return { event: 'next' } },
     async resume_judge(g) {
       for (const k of g.resumeJudge) await pipeline('resume-judge --state ' + q(ctx.state) + ' --case ' + q(k), '继续原稿的判定 ' + k)
       g.resumeJudge = []
@@ -720,6 +760,19 @@ async function compile() {
     },
     async reopen_stopped(g) { const s = g.pos.state; await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open), '排除停下的用例，新建运行', s.judge); return { event: 'next' } },
     async reopen_refused(g) { const s = g.pos.state; await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --refused ' + q(s.merge.refused), '合并被拒，新建运行', s.judge); return { event: 'next' } },
+    async take_apart(g) {
+      const s = g.pos.state, apart = await pipeline('apart --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --unjudged ' + q(s.unjudged), '拆开没有得到检查结论的一批')
+      log(apart.message)
+      return { event: 'next' }
+    },
+    // A run that cannot be opened now (the booking is over, the Hub does not answer) holds back nothing: the others are delivered, and the next launch takes these up again.
+    async reopen_waiting(g) {
+      const s = g.pos.state, recorded = (g.pos.opened.record ?? {}).booking
+      g.waitingAsked = true; g.lastMark = ''
+      try { log((await pipeline(['reopen --state ' + q(ctx.state), '--open ' + q(s.open), '--waiting yes', ...launchBooking(recorded)].join(' '), '接着做没有得到判断的用例', s.judge, opening)).message) }
+      catch (error) { if (!(error instanceof Stop)) throw error; log('没有得到判断的 ' + s.waiting.length + ' 条这次没有接着做：' + clip(error.message.split('。')[0], 300)) }
+      return { event: 'next' }
+    },
     async merge_step(g) {
       const s = g.pos.state, resume = s.merge.in_progress && typeof s.plans.latest === 'string' && s.plans.latest !== '', plansDir = resume ? s.plans.latest : s.plans.dir
       if (!resume) { await pipeline('collect --state ' + q(ctx.state) + ' --out ' + q(plansDir), '收拢就绪的计划'); g.cp.idempotency[idemKey(s.plan_run, 'collect', plansDir)] = plansDir; g.dirty = true }
@@ -735,7 +788,7 @@ async function compile() {
       // A compile of more cases than one batch holds is merged and verified a batch at a time: the position names the batch the round is at, and the
       // merge tool opens that batch's own plan run and merge run. The next batch is merged when the device returns of this one are here.
       const refused = await mergeSegmented(g, s, plansDir, s.merge.dir, s.merge.batch)
-      if (refused === null) return { event: 'next' }
+      if (refused === null || refused.unjudged) return { event: 'next' }
       return handleRefused(refused)
     },
     async wait_returns(g) {
@@ -810,6 +863,8 @@ async function compile() {
     async deliver(g) {
       const s = g.pos.state
       const empty = s.counts.ready === 0 && s.merge_runs.length === 0
+      // Nothing can be delivered, and some cases wait for a judgement: the compile is not over, and it keeps its booking for the launch that takes them up. A scope gives way to the next one.
+      if (empty && s.waiting?.length && !ctx.part) throw failure(WORD.unavailable, '没有可以交付的用例，其中 ' + s.waiting.length + ' 条还没有得到判断（' + clip(s.waiting[0].reason, 400) + '）', '原因消除后' + again)
       if (empty && !ctx.part) return { terminal: await nothingDelivered(g.pos) }
       const result = empty ? null : await deliver(g.pos)
       if (result) {
@@ -817,7 +872,7 @@ async function compile() {
       }
       if (!ctx.part) return { terminal: result }
       await pipeline('finish-scope --state ' + q(ctx.state) + ' --open ' + q(root.open) + (empty ? '' : ' --out ' + q(s.delivery.dir) + ' --result ' + q(result.receipt)), '登记编译范围的交付')
-      g.cpSynced = false; g.dirty = false; g.lastMark = ''; g.lastUnsent = null
+      g.cpSynced = false; g.dirty = false; g.lastMark = ''; g.lastUnsent = null; g.waitingAsked = false
       return { event: 'next' }
     },
   }

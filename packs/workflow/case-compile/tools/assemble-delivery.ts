@@ -15,7 +15,7 @@ import { hostDevices, sessionSyntaxRejected } from '../functions/session-rejecti
 import { volumeOrder, type MovedCase } from '../functions/channels.ts';
 import { deliveryEvidence, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, concludes, deviceOutputs, fidelityJudgeOf, judgeLine, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, planDisclosuresOf, rewriteCounts, neverReachedBed, parseSuccessors, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, WRITTEN_REPORT_FILES, keptInputBytes, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type ConflictGround, type Dispatch, type FidelityJudges, type JobRow, type MissingFact, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
 import { DELIVERY_PREFIX, NOTES_DIRECTORY, deliveredRoundDirectories, roundDirectories, roundReturns, roundRows, rowsOfRound, type CaseView, type StateView } from '../functions/round-position.ts';
-import { stopWords, type StopKind } from '../functions/stop-words.ts';
+import { stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
 import { canonicalJson } from '../functions/canonical-json.ts';
 import { HubReplyError, RUN_ID, sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { getRetrying, downloadRetryControl, readSubmittedFileBytes, readTokenFromStdin, requireBearerToken, type RetryControl } from '../functions/hub-retry.ts';
@@ -78,6 +78,11 @@ function noOutputNote(c: CaseView, sent: number): CaseNote {
     judged: `没有得出结论：这条测试用例写好了并交付测试执行 ${sent} 次，都没有交回设备输出。最后停下的原因（取自编译流水线的记录）：${reason}`,
     cause: `测试执行 ${sent} 次，都没有交回设备输出：${reason}`,
     remedy: '由测试环境管理员检查执行器为什么没有交回设备输出，处理后重新测试执行这一条。',
+  };
+  if (WAITS.has(c.stop_kind)) return {
+    judged: `没有得出结论：${reason}。没有测试执行。`,
+    cause: `没有测试执行：${reason}`,
+    remedy: '做完的内容都留着：原因消除后，在同一个工作目录里再启动一次编译，这一条从停下的地方接着做。',
   };
   return {
     judged: `没有得出结论：这条测试用例的自动化用例没有写成，没有测试执行。停下的原因（取自编译流水线的记录）：${reason}`,
@@ -171,7 +176,7 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     if (note) {
       // A case that has not run since the renewal: the round, the quotes and what they were to prove belong to runs this delivery does not hold, and a round without a run holds the delivery back.
       const { evidence: _quote, round: _round, author_conflict: _conflict, defect_candidate: _defect, ...words } = note, told = earlierRuns ? words : note;
-      candidates.push({ autoid, source: 'analysis', note: halted === null ? told : { ...told, judged: clipText(`${halted}。上一轮测试执行的失败分析：${note.judged}`, NOTE_CHARS), cause: `返工的自动化用例没有写成：${stopReason(c!)}` } });
+      candidates.push({ autoid, source: 'analysis', note: halted === null ? told : { ...told, judged: clipText(`${halted}。上一轮测试执行的失败分析：${note.judged}`, NOTE_CHARS), cause: `${WAITS.has(c!.stop_kind) ? '返工后没有再次测试执行' : '返工的自动化用例没有写成'}：${stopReason(c!)}` } });
       continue;
     }
     if (!c) { candidates.push({ autoid, source: 'excluded', note: { judged: '没有得出结论：用户要求这次先不编译这条测试用例，没有测试执行。', remedy: '由用户决定什么时候补编。' } }); continue; }
@@ -607,8 +612,10 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       const found = unexecutedAfter(tail, reference ? await textOf(d.run, reference) : null, (item) => originals[item]?.title);
       if (found.size) dispatches[k] = { ...d, rows: d.rows.map((row) => found.has(row.item) ? { ...row, verdict: 'none', not_executed: found.get(row.item)! } : row) };
     }
-    // The volumes ran apart when a plan run of this compile is a batch of it, compiles one case by its number, or belongs to another lineage of the same mind map.
-    const combineDisjointPasses = dispatches.length > 1 && planMetas.some((m) => m.key !== primaryKey || (isRecord(m.run.parameters) && (typeof m.run.parameters.autoid === 'string' || typeof m.run.parameters.batch === 'number')));
+    // The volumes ran apart when a plan run of this compile is a batch of it, compiles one case by its number, or belongs to another lineage of the same mind map, and when the pipeline holds cases to the
+    // workbook they passed in as a whole: one that waited for a judgement ran after the others, alone.
+    const ownWorkbooks = isRecord(pipelineState) && Array.isArray(pipelineState.cases) && pipelineState.cases.some((c) => isRecord(c) && c.whole === true);
+    const combineDisjointPasses = dispatches.length > 1 && (ownWorkbooks || planMetas.some((m) => m.key !== primaryKey || (isRecord(m.run.parameters) && (typeof m.run.parameters.autoid === 'string' || typeof m.run.parameters.batch === 'number'))));
     const assembly = assemble(inScope, dispatches, { combineDisjointPasses });
     const undelivered = assembly.cases.filter((c) => c.status !== 'accepted').map((c) => c.autoid);
     const deliveredIds = assembly.cases.filter((c) => c.status === 'accepted').map((c) => c.autoid);

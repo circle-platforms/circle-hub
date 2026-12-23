@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { batchOfCase, batchRunsPath, inBatches, readBatchRuns, readOpeningBatchRuns, writeBatchRuns, type OpeningBatchRuns } from './batch-runs.ts';
+import { batchOfCase, batchRunsPath, casesOfBatch, inBatches, readBatchRuns, readOpeningBatchRuns, withParts, writeBatchRuns, type OpeningBatchRuns } from './batch-runs.ts';
 import { mergeLate } from './refresh-late.ts';
 import type { RunLate } from './late.ts';
 
@@ -38,6 +38,21 @@ test('the batch of a case is the one the open-compile file lists it in; a compil
   const left = { batches: [{ batch: 3, total: 3, cases: ['a-5'] }] }, first = { batches: [{ batch: 1, total: 3, cases: ['a-1'] }] };
   assert.deepEqual([batchOfCase(left, 'a-5'), batchOfCase(first, 'a-1')], [3, 1]);
   assert.deepEqual([open, left, first, { batches: [{ batch: 1, total: 1, cases: ['a-1'] }] }, { batches: [{ batch: 1, cases: ['a-1'] }] }, {}].map(inBatches), [true, true, true, false, false, false]);
+});
+
+test('a batch that was taken apart is listed by its parts, after the others: each says which batch it is of and what it leaves out, and a part can be taken apart again', () => {
+  const cut = [{ batch: 1, total: 3, count: 2, cases: ['a-1', 'a-2'] }, { batch: 2, total: 3, count: 4, cases: ['b-1', 'b-2', 'b-3', 'b-4'] }, { batch: 3, total: 3, count: 1, cases: ['c-1'] }];
+  const partOf = (parts: Record<string, number>) => (autoid: string) => parts[autoid];
+  assert.deepEqual(withParts(cut, partOf({})), cut, 'nothing taken apart: the batches as the Hub cut them');
+  const halved = withParts(cut, partOf({ 'b-1': 4, 'b-2': 4, 'b-3': 5, 'b-4': 5 }));
+  assert.deepEqual(halved, [cut[0], cut[2], { batch: 4, of: 2, total: 3, count: 2, cases: ['b-1', 'b-2'], without: ['b-3', 'b-4'] }, { batch: 5, of: 2, total: 3, count: 2, cases: ['b-3', 'b-4'], without: ['b-1', 'b-2'] }]);
+  const again = withParts(halved, partOf({ 'b-1': 6, 'b-2': 7, 'b-3': 5, 'b-4': 5 }));
+  assert.deepEqual(again.map((row) => [row.batch, row.of, row.cases, row.without]), [[1, undefined, ['a-1', 'a-2'], undefined], [3, undefined, ['c-1'], undefined], [5, 2, ['b-3', 'b-4'], ['b-1', 'b-2']], [6, 2, ['b-1'], ['b-2', 'b-3', 'b-4']], [7, 2, ['b-2'], ['b-1', 'b-3', 'b-4']]]);
+  // The Hub knows the batch by the number it cut it under: the recomposition of its cases stays where it was.
+  const open = { batches: again };
+  assert.deepEqual([['b-2', 'b-4', 'c-1'].map((autoid) => batchOfCase(open, autoid)), casesOfBatch(open, 2).sort(), inBatches(open)], [[2, 2, 3], ['b-1', 'b-2', 'b-3', 'b-4'], true]);
+  // In a later run the Hub cuts the batch whole again, without the cases that are left out of that run; a case that has lost its part stands in the batch itself.
+  assert.deepEqual(withParts([{ batch: 2, total: 3, count: 3, cases: ['b-1', 'b-3', 'b-4'] }], partOf({ 'b-1': 6, 'b-3': 5 })), [{ batch: 2, total: 3, count: 1, cases: ['b-4'], without: ['b-1', 'b-3'] }, { batch: 5, of: 2, total: 3, count: 1, cases: ['b-3'], without: ['b-1', 'b-4'] }, { batch: 6, of: 2, total: 3, count: 1, cases: ['b-1'], without: ['b-3', 'b-4'] }]);
 });
 
 test("the late file of the compile's plan run takes in a batch's own export and keeps it when the compile's run is read again", () => {

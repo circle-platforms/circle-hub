@@ -57,8 +57,15 @@
 
 - **输入与返回**：`args` 传 `skill`、`subject`（`product`、`build`、`booking`、`model` 可选；`model` 默认沿用当前会话模型；另支持 `autoid`、`scope`、`exclude`、`judge`、`booking_acquired`/`keep_booking`/`release_booking` 等；`autoid` 与 `scope`/`exclude` 互斥）。返回 JSON，`status` 为 `done`、`needs_decision`（有效 `booking` 或产品多选）或 `stopped`（`<类别词>：<事实>。<下一步>。`）。
 - **幂等与断点恢复**：每步通过 `pipeline.ts position` 读取状态并路由下一节点。编写循环并发依 Circle 设置。子代理调用返回后检查其产物一次，记录拒收或没有交回结果的事实，再处理其它可以继续的用例。
-- **代理重试的归属（决定 388）**：用例重组、脚本编写、审计和失败分析的同一任务由工作流派发一次。代理运行中的通用模型请求、任务状态和结构化结果重试由 Circle 运行时处理。暂停或失败的编译记录留在状态文件中，主代理读取实际结果后决定是否开展后续工作。编译包不重新派发同一失败任务，不重置编写预算，不规定代理时长或备用模型，也不通过 hook 强制启动工作流。`args.redispatch`、`args.retry_models` 和 `args.agent_timeout_seconds` 已由本轮候选移除。
+- **代理重试的归属（决定 388）**：用例重组、脚本编写、审计和失败分析的同一任务由工作流派发一次；用例重组和审计只有没有得到回答时才再问（见下面“没有得到判断的用例”）。代理运行中的通用模型请求、任务状态和结构化结果重试由 Circle 运行时处理。暂停或失败的编译记录留在状态文件中，主代理读取实际结果后决定是否开展后续工作。编译包不重新派发同一失败任务，不重置编写预算，不规定代理时长或备用模型，也不通过 hook 强制启动工作流。`args.redispatch`、`args.retry_models` 和 `args.agent_timeout_seconds` 已由本轮候选移除。
 - **已就绪与未完成的用例**：重组、脚本编写或审核的任务未交回可用结果时，以 `pipeline.ts stop-case` 记录事实，保留未完成状态，仍可处理并交付独立的就绪用例。失败分析没有结论或结论未被接受时保持缺少分析资料；设备测试执行的观测结论继续保留，不生成替代分析。新设备观察支持的返工与输入变化后的核对沿用现有业务流程。
+- **没有得到判断的用例**：只有真正作出的判断才结束一条用例。
+  - **Hub 没有得出结论，不是拒收**：要求的状态是未决、声明里有出错或未知而没有不通过，或者整份提交只因 Hub 自己的检查出错、来源读不到而没有受理（`functions/answer-statuses.ts` 的 `failed`、`uncheckedWhole`，按登记的状态和错误码判断，不看文字）。脚本合并时 `open-merge.ts` 记下交过一次，工作流隔 120 秒原样再交一次；还没有结论，就把 Hub 的话存入合并目录的 `unjudged.json`（`merge-unjudged@1`），由 `pipeline.ts apart` 把这一批拆开：Hub 判正确的归一份、其余的归另一份，一条都没有判断时对半拆，直到单独一条。
+  - **拆出的一份就是一批**：批号接在已有的后面，记在这一轮的创建运行记录里（`of` 是 Hub 切出的那一批的批号，`without` 是那一批里不在这一份的用例，`functions/batch-runs.ts` 的 `withParts`）；合并时开自己的脚本编写运行（参数 `batch` 加 `exclude`），目录照批号命名，以后各轮也照这样分，各自是一份自动化用例 Excel。别的批次和它们的回传不动，已经测试执行过的不再执行。3.39 写的创建运行记录没有这两个字段，照原样读。
+  - **单独一条也没有结论**：这一条放下（`hub_unjudged`），写好的计划留着，报告里写 Hub 的原话，其余的接着做。重组记录也是再交一次，仍没有结论的以 `record_unjudged` 放下。
+  - **子代理没有得到回答**：模型服务出错或客户端拒绝调用时，用例留在原来的阶段，等当时在做的其它子代理都结束后再问，一次启动最多 3 次。第一次没有得到回答以后有别的子代理得到了回答，这一条才放下（`recompose_unanswered`、`audit_unanswered`）；一个都没有得到回答时这次启动停下，什么都不放下，下次启动再问（每轮停一次；还有用例没有轮到时每次都停）。
+  - **放下的接着做**：其余用例都结束以后，以及每次再启动时，`pipeline.ts reopen --waiting yes` 为它们单独开一个运行，从停下的地方接着做：计划或记录再交给 Hub，等审核的重新审核，没有重组的再重组。一条都交付不了而有这样的用例时，工作流停下并保留预订，不当成编译结束。
+  - 来由：2026-12-23 一次 75 条的编译，第三批 24 条的工作簿在 Hub 上全部检查出错，被当成 24 条都拒收，排除出了编译。
 - **已结束的用例重组一起交**：几个用例重组子代理差不多同时结束时，工作流对其中除最后一个以外的每一个运行 `pipeline.ts next --finished '<标签>' --defer yes`（只检查，留下自检时那份记录的字节），对最后一个不带 `--defer`：这时每一批已结束的记录在这一批的用例重组运行里交一次，而不是每条用例交一次、每次再带上这一批已受理的全部记录。还没结束的不交；交出之前进程中断时，再启动的 `resume` 只补交留下的那几份，交的是自检时的字节，记录文件这期间被改写也不影响。
 - **执行上下文**：脑图的 `data.execution_context` 同时给出分区和身份，可从祖先节点继承。运行环境的 `execution_contexts` 逐项登记对象、方法、分区和身份的组合。没有匹配项时该要求仍然保留，不能换用全局会话。工作簿中的上下文标识由执行端解析，回执按实际工作簿、用例和行号检查。
 - **判断服务配置与恢复（决定 363、373）**：Plumb 的地址和密钥是本地配置。通过 `/variables PLUMB_URL=<地址>` 与 `/secrets PLUMB_API_KEY` 保存管理员提供的地址及已有密钥。私有 CA 按 Circle 的 `trust_cert_files` 配置证书。创建运行仅检查配置是否齐备，实际判断调用时处理密钥、服务与证书的拒绝。判断服务拒绝的已编写用例留在关口，`stop_kind: "judge_refused"`，实际配置修正后明确启动工作流，通过 `pipeline.ts resume-judge` 在原关口复核同一计划，已有编写结果不重新生成。用户的密钥须来自获授权的判断服务提供方。
@@ -94,7 +101,7 @@
 | --- | --- |
 | `open-compile.ts` | 就绪判定，开重组与脚本编写运行（含 `--autoid`） |
 | `download-run.ts` | 下载一次运行，按 `format` 复用或清理 `history/` |
-| `pipeline.ts` | 流水线控制：`init`、`resume`、`next`、`collect`、`rework`、`reopen`、`renew`、`position`、`note`、`checkpoint`、`stop`、`finish-scope`、`stop-case`、`resume-judge` |
+| `pipeline.ts` | 流水线控制：`init`、`resume`、`next`、`collect`、`rework`、`apart`、`reopen`、`renew`、`position`、`note`、`checkpoint`、`stop`、`finish-scope`、`stop-case`、`resume-judge` |
 | `task-brief.ts` | 生成四类子代理任务文件，输出派发提示 |
 | `contract-lookup.ts` | 查对象/方法（`--method`/`--methods`）与块种类（`--block`）；命令查询已归并 `command-tools` `cmd-lookup.ts` |
 | `check-plan.ts` | 用冻结运行离线检查计划结构、命名长度 `advice` 与边界 |

@@ -164,8 +164,8 @@
     },
     {
       "path": "functions/answer-statuses.ts",
-      "sha256": "08b9c51557f07a331096f6fcda73c6726569df3ecbd0a4a6f520d9772d46cecb",
-      "size": 2204
+      "sha256": "62ef420304bd2f112bbfeeac562ae68c2e2ab19eea9431807414d34e4fcd9489",
+      "size": 3794
     },
     {
       "path": "functions/answer.ts",
@@ -179,8 +179,8 @@
     },
     {
       "path": "functions/batch-runs.ts",
-      "sha256": "545a3095866b5e1a06c69eced15ef38e5e8feda16816012863875b13bb95553e",
-      "size": 6099
+      "sha256": "c1649f46cafb0ecaeae467459f34b71f0629776e6d1851183d765b8ed4a114fe",
+      "size": 8301
     },
     {
       "path": "functions/bed.ts",
@@ -669,8 +669,8 @@
     },
     {
       "path": "functions/open-batch.ts",
-      "sha256": "735674d9a69ad1bae693007b5ca09c88689db603f5330b6bbe38cac4b52f389d",
-      "size": 8784
+      "sha256": "1f4d79615575173bb357c26ed92ad0a44a5d35ab85419fb6b71a3748f426fcb1",
+      "size": 8727
     },
     {
       "path": "functions/partition-route.ts",
@@ -799,8 +799,8 @@
     },
     {
       "path": "functions/round-position.ts",
-      "sha256": "887ee73d545dd913a4d780e1e66db045a7710f735972e8ac98084cdb4d58a15b",
-      "size": 38365
+      "sha256": "675055a2d4d457fddae8e595ca7c692815ebbd8513ecbbd494a0766cd495b92e",
+      "size": 39460
     },
     {
       "path": "functions/runner-version.ts",
@@ -874,8 +874,8 @@
     },
     {
       "path": "functions/stop-words.ts",
-      "sha256": "481f07ba8fb6bd2fe41711a969bf4bd17c14bdc4943b5cb16b42de1c992bc1ff",
-      "size": 2491
+      "sha256": "990b01c27263d8e08fbefdcdeafadb2092ac943f80a1d7d8e5a340ff8551549e",
+      "size": 3590
     },
     {
       "path": "functions/subagent-roles.ts",
@@ -1309,8 +1309,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "10f860aebb3deb35a4ebc2ef37c8622c98984e83240f86f24a6982ac512708f1",
-      "size": 84202
+      "sha256": "0b37157c2422755a0e6261e4d2ebd9a68c56dce0a91cebc48ecfe1c2e0f2b5e7",
+      "size": 84907
     },
     {
       "path": "tools/assemble-scopes.cli.json",
@@ -1454,23 +1454,23 @@
     },
     {
       "path": "tools/open-merge.cli.json",
-      "sha256": "b41bcb13104b2999f91c39b9f819d23a465a87587b59749ed1f77fe705f23f33",
-      "size": 1866
+      "sha256": "7187a7e3e43366618b1544cc78278861cfb4ed804d35214763737b86c898591b",
+      "size": 2151
     },
     {
       "path": "tools/open-merge.ts",
-      "sha256": "74d22aea1842159f6d0731412097147ddb564073aaa5f81099890c8d232c7217",
-      "size": 28830
+      "sha256": "6f9d03545a59d9516d4092d158ba66e1bcdee00fedeb286a42117cf0405e80f7",
+      "size": 34610
     },
     {
       "path": "tools/pipeline.cli.json",
-      "sha256": "65cfcfd365dfd65255fd2210a2270c853bb9e09615388a80ea762f9b79ed95bf",
-      "size": 6997
+      "sha256": "c7a296c9e0ef7561cb122016c18f6787de4653e90cc6a9d8507efa329ab4f46c",
+      "size": 7355
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "e9891dce6b8b2f494184b388c89018a8fe4f961f7d5920a3b00305e761c4db9c",
-      "size": 264159
+      "sha256": "18ff52c5188582d39a69d1fcb9f91de71236e1b3afa4f4a8877ab801f4fba8bf",
+      "size": 277023
     },
     {
       "path": "tools/plan-fields.md",
@@ -1489,8 +1489,8 @@
     },
     {
       "path": "tools/restart.md",
-      "sha256": "91eb27fa150e5f9b8cd4ddf06c26af51169d63d678e19c636fc38b0a5995c3c8",
-      "size": 2435
+      "sha256": "63d905f518b2ffcd299af34aeb5a341743b734aa82f9dac5b43e218db5ef154b",
+      "size": 2564
     },
     {
       "path": "tools/rework-inputs.ts",
@@ -1534,13 +1534,13 @@
     },
     {
       "path": "workflows/compile-flow.commands.json",
-      "sha256": "9ca3833327e61c0bfbbb24816d9b19657fade501814c1ab5446cc56b25af6382",
-      "size": 9353
+      "sha256": "993c4f3c7ac9a7f2b10a22671a0613ed4671d74dc54d2ed43b88faf28e98d68e",
+      "size": 9978
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "d6e13018c6dae69dbcb9d2e2587df8319d86e79a7d5d2f25354194239d59c915",
-      "size": 73096
+      "sha256": "cb9dc066c4153b0400e077e70fa23ad4843eb8ee9b61450d58e884c0bae06cc8",
+      "size": 78209
     }
   ]
 }

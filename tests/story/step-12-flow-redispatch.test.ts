@@ -36,45 +36,49 @@ function noPackRestart(run: FlowRun): void {
   assert.ok(run.agentCalls.every(call => call.maxDurationMs === undefined));
 }
 
-test('S12 a recomposer the client refuses and an auditor without a hand-back end their own cases, a writer that left half a plan is followed by one more, and opening the delivery again sends none of them', { skip, timeout: 1_200_000 }, async () => {
+// Until 2026-12-23 the case of a recomposer or an auditor whose call brought no answer left the compile, a finished plan with it. Only a judgement that was made ends a case: the task is
+// given again when the others that were at work have ended, and a case that never got its answer waits.
+test('S12 a recomposer the client refuses is asked again and its case goes on; the case of an auditor that never answers waits, and the next launch has its plan audited and delivers it; a writer that left half a plan is followed by one more', { skip, timeout: 1_200_000 }, async () => {
   const ids = autoids(6), cases = standardCases(ids);
-  const failed = [ids[1]!, ids[3]!], passed = ids.filter(id => !failed.includes(id));
+  const waiting = [ids[3]!], passed = ids.filter(id => !waiting.includes(id));
   const first = await runCompileFlow(bed, {
     cases, keepBooking: true,
     ends: [
       { batch: 1, at: 1, stage: 'recompose', kind: 'rejected', afterHandback: '重组 00' },
       { batch: 1, at: 2, stage: 'write', kind: 'none' },
-      { batch: 1, at: 3, stage: 'audit', kind: 'none' },
+      { batch: 1, at: 3, stage: 'audit', kind: 'none', times: 99 },
     ],
   });
   noPackRestart(first);
-  assert.deepEqual(first.result.totals, { cases: 6, accepted: 4, failed: 0, unsettled: 0, unrun: 2 });
+  assert.deepEqual(first.result.totals, { cases: 6, accepted: 5, failed: 0, unsettled: 0, unrun: 1 });
   assert.deepEqual(first.sent.map(one => one.ids), [passed]);
-  assert.deepEqual([calls(first, '重组', ids[1]!).length, calls(first, '编写', ids[1]!).length], [1, 0]);
+  assert.deepEqual([calls(first, '重组', ids[1]!).length, calls(first, '编写', ids[1]!).length], [2, 1]);
   assert.deepEqual([calls(first, '编写', ids[2]!).length, calls(first, '审计', ids[2]!).length], [2, 1]);
-  assert.deepEqual([calls(first, '编写', ids[3]!).length, calls(first, '审计', ids[3]!).length], [1, 1]);
-  excluded(first, failed);
+  // Three times while the others are at work, and three times more when they have ended.
+  assert.deepEqual([calls(first, '编写', ids[3]!).length, calls(first, '审计', ids[3]!).length], [1, 6]);
+  excluded(first, waiting);
   // The second writer of the round is told what the first one left.
   const rewritten = state(first).cases.find((one: { autoid: string }) => one.autoid === ids[2]);
   assert.match(readFileSync(join(first.folder, 'tasks', 'write', rewritten.k + '-2.md'), 'utf8'), /The writer before you left no plan that the checks take/);
-  // Reopening a completed delivery cannot turn the old failed assignments into fresh work.
+  // Opening the finished compile again asks for the one judgement that is missing, and for nothing else.
   const again = await runCompileFlow(bed, { cases, folder: first.folder, booking: first.booking });
-  assert.deepEqual([again.result.status, again.result.totals, again.agents, again.submissions], ['done', first.result.totals, [], []]);
+  assert.deepEqual([again.result.status, again.result.totals, again.agents.map(label), again.submissions], ['done', all(6), ['审计 03'], [1]]);
   assert.deepEqual(await bed.held(), []);
 });
 
-test('S12 首个编译范围的子代理全部未交回结果，保留未编写事实并继续下一个范围', { skip, timeout: 900_000 }, async () => {
+test('S12 a scope none of whose subagents is answered stops the launch once and loses nothing; without an answer at the next launch either its cases wait, and the next scope is compiled', { skip, timeout: 900_000 }, async () => {
   const ids = autoids(6), cases = standardCases(ids);
-  const run = await runCompileFlow(bed, { cases, width: 3, legacyScopes: true, ends: [
-    { scope: 1, batch: 1, at: 0, stage: 'recompose', kind: 'none' },
-    { scope: 1, batch: 1, at: 1, stage: 'recompose', kind: 'none' },
-    { scope: 1, batch: 1, at: 2, stage: 'recompose', kind: 'none' },
-  ] });
+  const ends = [0, 1, 2].map(at => ({ scope: 1, batch: 1, at, stage: 'recompose' as const, kind: 'none' as const, times: 99 }));
+  const first = await runCompileFlow(bed, { cases, width: 3, legacyScopes: true, ends });
+  assert.equal(first.result.status, 'stopped', JSON.stringify(first.result).slice(0, 1200));
+  assert.match(String(first.result.reason), /3 个子代理都没有得到回答/);
+  assert.deepEqual(state(first).cases.map((one: { stage: string }) => one.stage), ['recomposing', 'recomposing', 'recomposing']);
+  const run = await runCompileFlow(bed, { cases, width: 3, folder: first.folder, booking: first.booking, ends });
   noPackRestart(run);
   assert.deepEqual(run.result.totals, { cases: 6, accepted: 3, failed: 0, unsettled: 0, unrun: 3 });
   assert.deepEqual(run.sent.map(one => one.ids), [ids.slice(3)]);
   for (const id of ids.slice(0, 3)) {
-    assert.deepEqual([calls(run, '重组', id).length, calls(run, '编写', id).length], [1, 0]);
+    assert.deepEqual([calls(first, '重组', id).length, calls(run, '重组', id).length, calls(run, '编写', id).length], [3, 3, 0]);
   }
   excluded(run, ids.slice(0, 3));
   const index = json(join(run.folder, 'compile-scopes', 'index.json'));
@@ -132,23 +136,22 @@ test('S12 失败分析交回了不能通过检查的结论，不再询问相同�
   assert.deepEqual([misquoted.judged, misquoted.cause, misquoted.remedy, misquoted.evidence], ['合成失败分析', '合成原因', '合成修正', undefined]);
 });
 
-test('S12 第一次审计被客户端拒绝，正在运行的写手保留结果，每个独立审计任务只调用一次', { skip, timeout: 900_000 }, async () => {
+test('S12 the client has no auditor: the writers at work keep their results, the launch stops with the fact and no finished plan is lost; a launch that has one audits and delivers them as they are', { skip, timeout: 900_000 }, async () => {
   const ids = autoids(3), cases = standardCases(ids);
   const missingAgentType = 'case-fidelity:fidelity-auditor';
   const run = await runCompileFlow(bed, {
-    cases, missingAgentType, hold: { agents: ['编写 01', '编写 02'], untilStoppedCase: '00' },
+    cases, missingAgentType, hold: { agents: ['编写 01', '编写 02'], untilEnded: '审计 00' },
   });
-  noPackRestart(run);
+  assert.equal(run.result.status, 'stopped', JSON.stringify(run.result).slice(0, 1200));
+  assert.ok(String(run.result.reason).includes(missingAgentType), String(run.result.reason));
   const refusal = run.agentEnds.indexOf('审计 00');
   assert.ok(refusal >= 0 && run.agentEnds.indexOf('编写 01') > refusal);
   assert.ok(run.agentEnds.indexOf('编写 02') > refusal);
-  assert.deepEqual(run.agents.filter(shown => shown.startsWith('审计 ')).map(label).sort(), ['审计 00', '审计 01', '审计 02']);
-  excluded(run, ids);
-  for (const c of state(run).cases) {
-    assert.equal(c.attempts.write, 1);
-    assert.ok(existsSync(join(run.folder, 'cases', c.k, 'plan', c.plan.index + '.json')));
-    assert.ok(c.stopped.includes(missingAgentType), JSON.stringify(c));
-  }
-  assert.deepEqual(run.submissions, []);
-  assert.deepEqual(run.result.totals, { cases: 3, accepted: 0, failed: 0, unsettled: 0, unrun: 3 });
+  const plans = () => state(run).cases.map((c: { k: string; plan: { index: string }; attempts: { write: number } }) => [c.attempts.write, existsSync(join(run.folder, 'cases', c.k, 'plan', c.plan.index + '.json'))]);
+  assert.deepEqual([plans(), run.submissions], [Array(3).fill([1, true]), []]);
+
+  const next = await runCompileFlow(bed, { cases, folder: run.folder, booking: run.booking });
+  noPackRestart(next);
+  assert.deepEqual([next.result.totals, next.agents.filter(shown => shown.startsWith('编写 ')), plans()], [all(3), [], Array(3).fill([1, true])]);
+  assert.deepEqual(next.sent.flatMap(one => one.ids).sort(), [...ids].sort());
 });

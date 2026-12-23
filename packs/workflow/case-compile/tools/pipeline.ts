@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { ExitFailure, SYSEXITS, clientErrorExitCode, type SysExitCode } from '../functions/sysexits.ts';
 import { CallFailure, englishCallError, englishFact, inEnglish, isRecord, parseCliOptions } from '../functions/text.ts';
 import { answerLine, answerPart } from '../functions/answer.ts';
-import { answerStatuses } from '../functions/answer-statuses.ts';
+import { answerStatuses, uncheckedWhole } from '../functions/answer-statuses.ts';
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
 import { buildFidelityBriefs } from '../functions/fidelity-brief.ts';
 import { applyFidelityBriefs } from '../functions/fidelity-apply.ts';
@@ -20,7 +20,7 @@ import { ATTRIBUTION, isAttribution, isVerdict, labelOf as vocabLabel, type Attr
 import { runCmdVerifyPlumb } from '../functions/cmd-verify-plumb.ts';
 import { runFidelityPlumb } from '../functions/fidelity-plumb.ts';
 import { refreshLateDir } from '../functions/refresh-late.ts';
-import { batchOfCase, batchRunsPath, readBatchRuns, readOpeningBatchRuns, writeBatchRuns, type BatchRuns } from '../functions/batch-runs.ts';
+import { batchOfCase, batchRunsPath, readBatchRuns, readOpeningBatchRuns, withParts, writeBatchRuns, type BatchRow, type BatchRuns } from '../functions/batch-runs.ts';
 import { openBatchRunsToFile } from '../functions/open-batch.ts';
 import { carryPlansRun } from '../functions/carry-plans.ts';
 import { readTreeTexts, underTree, type TreeTexts } from '../functions/carry-knowledge.ts';
@@ -51,7 +51,7 @@ import { confirmedUnsupported, markedUnsupported } from '../functions/unsupporte
 import { recordedSessionSyntaxRejected } from '../functions/session-rejections.ts';
 import { extractScopeUserRulings } from '../functions/scope.ts';
 import { AttributionCallError, CLOSING, culprits, deviceOutputs, failed as failedRow, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, type CaseNote } from '../functions/delivery.ts';
-import { stopWords, type StopKind } from '../functions/stop-words.ts';
+import { stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
 import { COMPILE_DIRECTORIES, JEV_KEY_LOCAL_STOP, JEV_KEY_STOP, judgedPlanRun, latestReturns, NOTES_DIRECTORY, PLUMB_REFUSED_STOP, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, SET_ASIDE_PREFIX } from '../functions/round-position.ts';
 import { SCOPES, FINAL_DELIVERY, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
 import { GENERATOR } from '../functions/generate.ts';
@@ -67,9 +67,13 @@ export interface CaseState {
   device_passed?: boolean;
   /** The batch the case is in, for a compile of more than one batch: from the second batch on its recomposition goes to the batch's own runs (functions/batch-runs.ts). */
   batch?: number;
+  /** The number of the part its batch was taken apart into (takeApart). A part is merged, run and delivered as a workbook of its own in every run that follows. */
+  part?: number;
   record_accepted?: boolean;
   /** The checked bytes of a recomposer that has ended, kept until the records of its batch are handed in together (`next --defer yes`, then one `next` without it). */
   deferred_record?: { sha256: string; local?: string };
+  /** The Hub took the record of the case and gave no judgement of it: the same record goes in once more. */
+  record_asked?: true;
   /** The checked bytes and response files of the particular hand-in that may have reached the Hub. */
   hand_in?: { run: string; directory: string; sha256: string; answers_before: string[]; later_hand_in?: boolean; late_checked?: boolean };
   decision?: string;
@@ -247,20 +251,23 @@ function defaultRunner(skillsRoot: string): RunTool {
   };
 }
 
-/** What the Hub answered for the record of a case: seen for people, english for the recomposer. The Hub's own statements stand in both as the Hub wrote them. */
-export function recordStatus(envelope: Record<string, unknown> | null, item: string): { satisfied: boolean; seen: string; english: string } {
-  if (!envelope) return { satisfied: false, seen: 'Hub 的答复里没有机器可读部分', english: 'the answer of the Hub has no machine-readable part' };
+/**
+ * What the Hub answered for the record of a case: seen for people, english for the recomposer. The Hub's own statements stand in both as the Hub wrote them, and alone in `said`. `judged`: a check of the
+ * record failed, or the hand-in was refused for something in it; a record that is neither satisfied nor judged was not checked to an end, and that says nothing of it.
+ */
+export function recordStatus(envelope: Record<string, unknown> | null, item: string): { satisfied: boolean; judged: boolean; seen: string; english: string; said?: string } {
+  if (!envelope) return { satisfied: false, judged: false, seen: 'Hub 的答复里没有机器可读部分', english: 'the answer of the Hub has no machine-readable part' };
   if (envelope.acceptance !== 'accepted') {
     const errors = Array.isArray(envelope.errors) ? envelope.errors.filter(isRecord) : [];
-    return { satisfied: false, seen: `整份提交没有被受理：${errors.map((e) => `${String(e.message ?? e.code)}${e.path ? `（${String(e.path)}）` : ''}${e.fix ? `；下一步：${String(e.fix)}` : ''}`).join('；') || '没有说明'}`,
+    return { satisfied: false, judged: !uncheckedWhole(envelope), said: [...new Set(errors.map((e) => String(e.message ?? e.code)))].join('；'), seen: `整份提交没有被受理：${errors.map((e) => `${String(e.message ?? e.code)}${e.path ? `（${String(e.path)}）` : ''}${e.fix ? `；下一步：${String(e.fix)}` : ''}`).join('；') || '没有说明'}`,
       english: `the hand-in as a whole was not accepted: ${errors.map((e) => `${String(e.message ?? e.code)}${e.path ? ` (${String(e.path)})` : ''}${e.fix ? `. Next: ${String(e.fix)}` : ''}`).join('; ') || 'no reason given'}` };
   }
   const row = answerStatuses(envelope).find((one) => one.item === item);
-  if (row === undefined) return { satisfied: false, seen: '这一条不在 Hub 这次的结果里', english: 'this case is not in the answer of the Hub' };
+  if (row === undefined) return { satisfied: false, judged: false, seen: '这一条不在 Hub 这次的结果里', english: 'this case is not in the answer of the Hub' };
   const requirement = row.requirements.find((r) => r.requirement === 'record');
-  if (requirement?.status === 'satisfied') return { satisfied: true, seen: 'record 要求已满足', english: 'the requirement "record" is satisfied' };
+  if (requirement?.status === 'satisfied') return { satisfied: true, judged: true, seen: 'record 要求已满足', english: 'the requirement "record" is satisfied' };
   const said = (requirement?.statements ?? []).slice(0, 8);
-  return { satisfied: false, seen: `这一条在分区 ${row.disposition}，record 要求为 ${requirement?.status ?? '没有得出结论'}${said.length ? `：${said.join('；')}` : ''}`,
+  return { satisfied: false, judged: requirement?.failed === true, said: said.join('；'), seen: `这一条在分区 ${row.disposition}，record 要求为 ${requirement?.status ?? '没有得出结论'}${said.length ? `：${said.join('；')}` : ''}`,
     english: `the case is in ${row.disposition}, and its requirement "record" is ${requirement?.status ?? 'without a conclusion'}${said.length ? `: ${said.join('; ')}` : ''}` };
 }
 
@@ -361,7 +368,7 @@ async function dispatchRecompose(state: PipelineState, c: CaseState, gates: Pick
   if (previous !== undefined) c.carry = previous;
   const brief = await gates.run('case-compile', 'task-brief.ts', ['--role', 'recompose', '--case', c.autoid, '--brief', join(state.recompose_dir, 'items', `${c.recompose.index}.json`), '--out', join(state.records_dir, `${c.recompose.index}.json`), '--task-file', join('tasks', 'recompose', `${c.k}-${attempt}.md`), '--run', state.recompose_dir, ...(note ? ['--note', note] : [])]);
   if (brief.code !== 0) throw new Error(`生成重组任务失败（${c.autoid}）：${words(brief)}`);
-  c.stage = 'recomposing'; c.attempts.recompose = attempt; delete c.carry; delete c.pending;
+  c.stage = 'recomposing'; c.attempts.recompose = attempt; delete c.carry; delete c.pending; delete c.record_asked;
   return (c.action = taskFor(c, 'recompose', RECOMPOSER, brief.stdout.trim()));
 }
 /**
@@ -820,7 +827,7 @@ async function acceptRecomposition(state: PipelineState, c: CaseState): Promise<
   const submitted = await submittedRecord(state, c);
   if (!submitted || await incompatibleScope(state, c, submitted.file) || !(await keepAccepted(state, c, submitted.bytes))) return false;
   c.stage = 'accepted'; c.record_accepted = true;
-  delete c.pending; delete c.stopped; delete c.stop_kind; delete c.carry; delete c.hand_in;
+  delete c.pending; delete c.stopped; delete c.stop_kind; delete c.carry; delete c.hand_in; delete c.record_asked;
   return true;
 }
 
@@ -993,6 +1000,15 @@ async function submitRecomposed(state: PipelineState, cases: ReadonlyMap<CaseSta
     c.deferred_record = { sha256: digestOf(cases.get(c)!), ...(uncertain ? { local: uncertain } : {}) };
     delete c.stopped; delete c.stop_kind; delete c.carry; delete c.hand_in;
   };
+  // The Hub knows the record and came to no judgement of it. It goes in once more with the next hand-in, and after that its case waits with it.
+  const notJudged = (c: CaseState, status: ReturnType<typeof recordStatus>): void => {
+    const uncertain = uncertainties.get(c), asked = c.record_asked;
+    delete c.hand_in; delete c.record_asked; delete c.after_record?.unanswered;
+    if (asked) { stopRecomposition(c, (status.said || status.seen).slice(0, NOTE_CHARS), `The Hub gave no judgement of the record: ${status.english}`, 'record_unjudged'); return; }
+    c.record_asked = true;
+    c.stage = 'recomposing'; c.deferred_record = { sha256: digestOf(cases.get(c)!), ...(uncertain ? { local: uncertain } : {}) };
+    delete c.stopped; delete c.stop_kind; delete c.carry;
+  };
   const unopened = await openBatchOf(state, cases.keys().next().value!, g);
   if (unopened !== null) {
     for (const c of cases.keys()) {
@@ -1029,8 +1045,9 @@ async function submitRecomposed(state: PipelineState, cases: ReadonlyMap<CaseSta
     }
     const status = recordStatus(bound ? answer : null, c.recompose.item);
     if (!status.satisfied) {
-      if (bound) {
-        delete c.hand_in;
+      if (bound && !status.judged) notJudged(c, status);
+      else if (bound) {
+        delete c.hand_in; delete c.record_asked;
         stopRecomposition(c, `Hub 检查这一条没有通过：${status.seen}${uncertain ? '；本地自检另有读不到的引用' : ''}`, `Hub check failed: ${status.english}${uncertain ? `; local check also found unreadable refs: ${uncertain}` : ''}`);
       } else noAnswer(c, 'Hub 尚未确认收到这一条的重组记录：它的答复里没有这次提交的结果');
       continue;
@@ -1536,7 +1553,7 @@ export function stopCase(state: PipelineState, which: string, reason: string): S
     c.action?.label === labelOf(c) && c.action.subagent_type === (c.stage === 'recomposing' ? RECOMPOSER : c.stage === 'writing' ? WRITER : AUDITOR);
   if (!c || (c.stage !== 'ready' && !running)) throw new CallFailure('invalid_parameters', `--case 收到 ${which}，${c ? '当前状态 ' + c.stage : '不是本次编译的条目'}`, '只允许实际已派出子代理或合并被拒的就绪条目编号');
   if (!reason.trim()) throw new CallFailure('invalid_parameters', '--reason 收到空值', '写出本次实际失败事实');
-  const kind: StopKind = c.stage === 'recomposing' ? 'record_missing' : c.stage === 'writing' ? 'plan_missing' : c.stage === 'auditing' ? 'audit_unfinished' : 'hub_refused';
+  const kind: StopKind = c.stage === 'recomposing' ? 'recompose_unanswered' : c.stage === 'writing' ? 'plan_missing' : c.stage === 'auditing' ? 'audit_unanswered' : 'hub_refused';
   if (c.stage === 'recomposing') c.record_accepted = false;
   stop(c, reason.trim(), kind);
   return summary(state, []);
@@ -1604,6 +1621,8 @@ async function newPlanRun(state: PipelineState, open: Record<string, unknown>, b
   // A batch whose runs are not open yet takes the specification from this record (open-batch.ts), and one of a plan run alone names none.
   const first = newOpen.spec === undefined && open.spec === undefined && anew?.opened !== undefined ? await readJson(anew.opened).catch(() => null) : open, spec = isRecord(first) ? first.spec : undefined;
   if (newOpen.spec === undefined && Array.isArray(spec) && spec.length) { newOpen.spec = spec; await replaceFile(openFile, JSON.stringify(newOpen, null, 2) + '\n'); }
+  // The Hub cuts the batches as it did before: one that was taken apart is listed by its parts again.
+  if (!anew && state.cases.some((c) => c.part !== undefined)) await listParts(state, newOpen, openFile);
   const target = String(newOpen.plan_run ?? '');
   const booking = typeof newOpen.booking === 'string' && newOpen.booking ? newOpen.booking : undefined;
   if (!target || target === state.plan_run) throw new CallFailure('invalid_parameters', `open-compile.ts 没有给出新的脚本编写运行（看到 ${target || '空'}）`, '检查创建运行记录后重试');
@@ -1630,6 +1649,22 @@ async function newPlanRun(state: PipelineState, open: Record<string, unknown>, b
     }
   }
   return { target, planDir, openFile, ...(booking ? { booking } : {}) };
+}
+
+/** Writes into the open record of a round the batches with the parts the state has for their cases. */
+async function listParts(state: PipelineState, open: Record<string, unknown>, openFile: string): Promise<void> {
+  const parts = new Map(state.cases.map((c) => [c.autoid, c.part]));
+  open.batches = withParts(batchRows(state, open), (autoid) => parts.get(autoid));
+  await replaceFile(openFile, JSON.stringify(open, null, 2) + '\n');
+}
+/** The batches of the round. A compile that is one batch may be opened by a record that lists none. */
+function batchRows(state: PipelineState, open: Record<string, unknown>): BatchRow[] {
+  const rows = Array.isArray(open.batches) ? open.batches.filter(isRecord) : [];
+  return rows.length ? rows : [{ batch: 1, total: 1, cases: state.cases.filter((c) => c.stage !== 'excluded' && inRun(c)).map((c) => c.autoid) }];
+}
+/** The open record of the round says which parts its batches are in: a command that was cut off after it had taken one apart wrote that record and not the state. */
+function knowParts(state: PipelineState, open: Record<string, unknown>): void {
+  for (const row of batchRows(state, open)) if (row.of !== undefined && Array.isArray(row.cases)) for (const c of state.cases) if (row.cases.includes(c.autoid)) c.part = Number(row.batch);
 }
 
 async function carryPlans(state: PipelineState, base: string, planDir: string, which: string[], g: Pick<Gates, 'run'>, from: { source: string; plans: string; into: string } = { source: state.plan_dir, plans: join(base, 'source-plans'), into: join(base, 'carried') }): Promise<Carried> {
@@ -1752,14 +1787,14 @@ async function verdictsOf(returnsDir: string): Promise<Map<string, string>> {
   return new Map((Array.isArray(ran?.rows) ? ran.rows.filter(isRecord) : []).map((row) => [String(row.item), String(row.verdict)]));
 }
 /**
- * Which cases are delivered from a run that is over, with the returns of that run, and which have to run once more. Each batch is a workbook of its own. One that
+ * Which cases are delivered from a run that is over, with the returns of that run, and which have to run once more. Each batch, or part of one, is a workbook of its own. One that
  * passed with exactly the cases the batch still has is what is delivered: another run of it could only take from it (6 of 153 plans that had passed did not when
  * they ran again). `ran` is the run that has just come back.
  */
 async function settled(cases: readonly CaseState[], ran: Ran): Promise<{ whole: Map<CaseState, string>; again: CaseState[] }> {
   const passedIn = (c: CaseState): string | undefined => { const found = ran.get(c.autoid); return found ? (found.row.verdict === 'pass' ? found.dir : undefined) : c.passed_in; };
   const whole = new Map<CaseState, string>();
-  for (const batch of Map.groupBy(cases, (c) => c.batch).values()) {
+  for (const batch of Map.groupBy(cases, (c) => c.part ?? c.batch).values()) {
     const [dir, ...others] = new Set(batch.map(passedIn));
     if (dir === undefined || others.length) continue;
     const verdicts = await verdictsOf(dir);
@@ -1916,7 +1951,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   const unfinished = inPlay.filter((c) => c.stage !== 'ready');
   if (unfinished.length) throw new CallFailure('invalid_parameters', `还有 ${unfinished.length} 条不是就绪（${unfinished.map((c) => c.k).join('、')}）；返工在一轮测试执行回来之后做`, '等待所有条目完成后重试');
   if (state.volume?.result) throw new CallFailure('invalid_parameters', state.volume.result === 'passed' ? `交付用的自动化用例 Excel 已经整份测试执行正确，不再返工：共有 ${state.cases.length} 条（其中 ${state.cases.length - inPlay.length} 条不放进这份 Excel）` : `交付用的自动化用例 Excel ${state.volume.n} 次测试执行都没有整份正确，测试执行到此为止（共 ${state.cases.length} 条）`, '直接组装交付目录');
-  checkOpen(state, open);
+  checkOpen(state, open); knowParts(state, open);
   const unsentBatches = await roundUnsentBatches(dirname(returnsDir));
   // Every dispatch of this round was refused, and refused again after a start: its cases leave, and what passed in the rounds before is gone on with.
   const nothingRan = unsentBatches.size > 0 && here.length < inPlay.length && (await latestReturns(dirname(returnsDir))) === null;
@@ -2055,7 +2090,7 @@ async function refusedCases(state: PipelineState, path: string): Promise<Map<Cas
 
 export async function reopen(state: PipelineState, open: Record<string, unknown>, refusedFile: string | undefined, g: Gates): Promise<Step> {
   if (state.volume?.result) throw new CallFailure('invalid_parameters', `交付用的测试执行已经结束，不再重开`, '直接组装交付目录');
-  checkOpen(state, open);
+  checkOpen(state, open); knowParts(state, open);
   const busy = state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'stopped' && c.stage !== 'excluded');
   if (busy.length) throw new CallFailure('invalid_parameters', `还有 ${busy.length} 条没走完流水线（${busy.map((c) => c.k).join('、')}）；等它们结束再新开`, '等待所有条目走完流水线后再试');
   const refused = refusedFile === undefined ? new Map<CaseState, string>() : await refusedCases(state, refusedFile);
@@ -2095,6 +2130,75 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   const step = summary(state, actions);
   const message = `新开脚本编写运行 ${opened.target}（${opened.openFile}）：${carried.length} 条就绪的计划已原样结转${regated ? `，${regated} 条重新过关口` : ''}${passedNow.size ? `；这一轮已经测试执行正确的 ${passedNow.size} 条不再执行` : ''}${out.length ? `；停下的 ${out.length} 条不进这次编译（${out.map((c) => c.k).join('、')}）` : ''}。${step.message}`;
   return { ...step, message };
+}
+
+/**
+ * The Hub gave no judgement of the merge of a batch, twice (`file` is what tools/open-merge.ts kept of its answer). That says nothing of the cases, so none of them ends by it: the batch is taken apart
+ * and each part is merged by itself, after the batches that are left. Where the Hub judged some of the cases correct, those are one part and the rest is the other; else the batch is halved. No run is
+ * opened here and nothing that ran is run again. A case that is alone in its merge waits (WAITS), and the others go on without it.
+ */
+export async function takeApart(state: PipelineState, openFile: string, file: string): Promise<Step> {
+  const open = await readJson(openFile).catch(() => null), value = await readJson(file).catch(() => null);
+  if (!isRecord(open) || open.plan_run !== state.plan_run) throw new CallFailure('invalid_parameters', `--open 写这一轮用的 open-compile 文件（它的脚本编写运行应是 ${state.plan_run}）`, '传入当前轮次的创建运行记录');
+  if (!isRecord(value) || value.schema !== 'merge-unjudged@1' || value.plan_run !== state.plan_run || !Array.isArray(value.cases)) throw new CallFailure('invalid_parameters', `--unjudged ${file} 不是这一轮合并写的（它的脚本编写运行应是 ${state.plan_run}）`, '传入合并工具在它的输出目录里写的 unjudged.json');
+  knowParts(state, open);
+  const rows = batchRows(state, open), row = value.batch === undefined ? rows[0] : rows.find((one) => one.batch === value.batch), inBatch = new Set(Array.isArray(row?.cases) ? row.cases : []);
+  const members = state.cases.filter((c) => c.stage === 'ready' && inRun(c) && inBatch.has(c.autoid)), said = new Map<string, string[]>();
+  if (!members.length) throw new CallFailure('invalid_parameters', `--unjudged ${file} 说的第 ${String(value.batch ?? 1)} 批没有就绪的用例`, '检查这份文件和当前轮次的创建运行记录');
+  for (const one of value.cases.filter(isRecord)) said.set(String(one.item), [...new Set([...(said.get(String(one.item)) ?? []), String(one.words ?? '')])].filter(Boolean));
+  const answer = (c: CaseState): string => (said.get(c.plan.item)?.join('；') || String(value.said ?? '') || '没有说明原因').slice(0, NOTE_CHARS), list = (cases: readonly CaseState[]) => cases.map((c) => c.k).join('、');
+  if (members.length === 1) {
+    const [c] = members as [CaseState];
+    stop(c, answer(c), 'hub_unjudged');
+    // The round goes on without the case. Where it was the last one, there is no round left: it is dealt with as any case that stopped (reopen).
+    if (state.cases.some((other) => other !== c && other.stage === 'ready' && inRun(other))) exclude(c, stopWords(c.stop_kind, c.stopped));
+    return { ...summary(state, []), message: `用例 ${c.k} 单独交给 Hub 检查，两次都没有得到结论，先不放进这一轮，写好的自动化用例留着；其余的接着做。Hub 的答复：${answer(c)}` };
+  }
+  const open_ = members.filter((c) => !said.size || said.has(c.plan.item)), correct = members.filter((c) => !open_.includes(c)), half = Math.ceil(members.length / 2);
+  const halves = correct.length ? [correct, open_] : [members.slice(0, half), members.slice(half)];
+  let number = Math.max(...rows.flatMap((one) => [Number(one.batch), Number(one.total ?? 1)]), ...state.cases.flatMap((c) => [c.batch ?? 1, c.part ?? 1]));
+  for (const cases of halves) { number++; for (const c of cases) c.part = number; }
+  await listParts(state, open, openFile);
+  return { ...summary(state, []), message: `第 ${String(value.batch ?? 1)} 批交给 Hub 检查，两次都没有得到结论，拆开分别检查：${halves.map((cases) => `第 ${cases[0]!.part} 批 ${cases.length} 条（${list(cases)}）`).join('、')}。别的批次不受影响` };
+}
+
+/**
+ * The cases that wait for a judgement (WAITS) are taken up again, once the others have ended: a run is opened for them alone, and each goes on with what is finished of it. A plan or a record the Hub did
+ * not judge is handed in again, a plan whose auditor gave no answer is checked and audited again, and a recomposer is asked again. The others keep the workbooks they passed in. `launch`: the booking of a
+ * launch that was given another one than the compile was opened under, which may have been released since.
+ */
+export async function takeUp(state: PipelineState, open: Record<string, unknown>, launch: { booking?: string; bookingAcquired?: boolean }, g: Gates): Promise<Step> {
+  checkOpen(state, open); knowParts(state, open);
+  const due = state.cases.filter((c) => c.stage === 'excluded' && WAITS.has(c.stop_kind)), ready = state.cases.filter((c) => c.stage === 'ready');
+  const busy = state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'excluded');
+  if (busy.length) throw new CallFailure('invalid_parameters', `还有 ${busy.length} 条没走完流水线（${busy.map((c) => c.k).join('、')}）；等它们结束再接着做`, '等待所有条目走完流水线后再试');
+  const back = await latestReturns(roundDirectory(state.plan_dir)), { whole, again } = await settled(ready, back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map());
+  if (!due.length || again.length) return { ...summary(state, []), kept: true, message: due.length ? `还有 ${again.length} 条用例的自动化用例 Excel 没有整份通过，等待判断的 ${due.length} 条这次不接着做` : '没有等待判断的用例' };
+  let n = 1;
+  while (existsSync(join(workRoot(state), `reopen-${n}`))) n++;
+  const base = join(workRoot(state), `reopen-${n}`), others = state.cases.filter((c) => !due.includes(c)).map((c) => c.autoid), plans = due.filter((c) => c.stop_kind === 'hub_unjudged');
+  // Whole again: the Hub is given the batch as it cut it, with the cases that are left of it.
+  for (const c of due) delete c.part;
+  const { booking_acquired: _own, ...rest } = open, under = launch.booking === undefined ? open : { ...rest, booking: launch.booking, ...(launch.bookingAcquired ? { booking_acquired: true } : {}) };
+  const { opened, carriedBy } = await stageCarriedRun(state, under, base, others, '新的脚本编写运行', plans, others.length ? ['--exclude', others.join(',')] : [], g, undefined, undefined, new Set(plans));
+  await switchRun(state, opened.target, opened.planDir, opened.openFile);
+  for (const reads of [state.device_reads, state.host_reads]) if (launch.booking !== undefined && reads) reads.booking = launch.booking;
+  for (const [c, dir] of whole) { c.passed_in = dir; c.whole = true; c.device_passed = true; }
+  delete state.volume;
+  const handedIn: CaseState[] = [];
+  for (const c of due) {
+    const kind = c.stop_kind, record = kind === 'record_unjudged' ? await readSubmittedFileBytes(deferredFile(state, c), 'file').catch(() => null) : null;
+    delete c.excluded; delete c.stopped; delete c.stop_kind; delete c.carry;
+    if (kind === 'hub_unjudged') c.stage = 'ready';
+    else if (kind === 'audit_unanswered') { c.stage = 'accepted'; await giveBackDraft(c); handedIn.push(c); }
+    else if (record !== null) { c.stage = 'recomposing'; c.deferred_record = { sha256: digestOf(record) }; }
+    else c.stage = 'queued';
+  }
+  const actions: Action[] = [];
+  const { carried, regated } = await takeCarried(state, plans, carriedBy, g, actions, undefined, handedIn);
+  await fill(state, g, actions, (c, error) => stop(c, `重新创建运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`, 'task_not_made'));
+  const step = summary(state, actions);
+  return { ...step, message: `其余的用例都已结束，没有得到判断的 ${due.length} 条（${due.map((c) => c.k).join('、')}）从停下的地方接着做：新开脚本编写运行 ${opened.target}（${opened.openFile}），${carried.length} 条写好的计划已原样结转${regated ? `，${regated} 条重新过关口` : ''}。${step.message}` };
 }
 
 /** The device run in which a case that used its rounds failed for the last time: its returns, the plan run its plan was judged in, and the notes of its analysis. Null when no round kept one. */
@@ -2221,7 +2325,7 @@ async function handInAgain(state: PipelineState, g: Gates): Promise<void> {
 }
 /** Records taken along that the check of the pack or the Hub refused. One whose hand-in has no answer yet is no refused one. */
 function recomposeRefused(state: PipelineState): void {
-  for (const c of state.cases) if (c.stage === 'stopped' && c.after_record?.taken && c.hand_in === undefined) recomposeAgain(c, c.carry ?? 'The record was not accepted as it is');
+  for (const c of state.cases) if (c.stage === 'stopped' && c.after_record?.taken && c.hand_in === undefined && !WAITS.has(c.stop_kind)) recomposeAgain(c, c.carry ?? 'The record was not accepted as it is');
 }
 /**
  * Hands the accepted records in again, to the recomposition run the compile is at now: each is written under the tree that is read now, checked by the pack as it is
@@ -2366,6 +2470,8 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   recomposeRefused(state);
   for (const c of state.cases) {
     if (c.record_accepted === undefined && recordAccepted(c)) c.record_accepted = true;
+    // Its auditor gave no answer: the plan is as its writer handed it in, and is judged now.
+    if (c.stop_kind === 'audit_unanswered' && (c.stage === 'excluded' || c.stage === 'stopped')) { c.stage = 'auditing'; back.push(c); delete c.excluded; delete c.stopped; delete c.stop_kind; }
     // The renewal before this one was not over for this case: what it took along, a record or a finished plan, still waits for its check. Under the same
     // recomposition it goes on from there. Under a new one what was taken along is taken along again; a plan whose record was to be made anew is not among it.
     const held = c.after_record;
@@ -2404,6 +2510,8 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     if (c.stage !== 'ready') { delete c.ready_sha256; delete c.action; }
     delete c.pending;
     delete c.judge_gate;
+    // The Hub may judge a batch as a whole now: it is taken apart again only where it does not.
+    delete c.part; delete c.record_asked;
     delete c.hand_in;
     delete c.deferred_record;
     // What the devices said was said of the workbooks of the runs before: under the new run every case is verified again, with its rounds. That a plan has
@@ -2642,6 +2750,8 @@ const STOP_STEP_NAMES: Record<string, string> = {
   reopen_stopped: '重开脚本编写运行',
   reopen_refused: '合并被拒后重新创建运行',
   renew: '工作流包更新后续跑编译',
+  take_apart: '拆开没有得到检查结论的一批',
+  reopen_waiting: '接着做没有得到判断的用例',
   merge_step: '分段合并与提交',
   wait_returns: '等待设备测试执行',
   residue_check: '核查设备残留',
@@ -2959,10 +3069,16 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       const { state, gates } = await serviceState(a);
       return reply(a.state, state, await rework(state, (await readJson(a.open)) as Record<string, unknown>, a.returns, a.notes, gates));
     }
+    if (command === 'apart') {
+      const a = parseCliOptions(rest, { state: true, open: true, unjudged: true }, 'pipeline.ts apart --state <文件> --open <这一轮的 open-compile 文件> --unjudged <合并工具写的 unjudged.json>') as Record<string, string>;
+      const state = withWidth((await readJson(a.state)) as PipelineState);
+      return reply(a.state, state, await takeApart(state, a.open, a.unjudged));
+    }
     if (command === 'reopen') {
-      const a = parseCliOptions(rest, { state: true, open: true, refused: false, hub: true, plumb: false }, "pipeline.ts reopen --state <文件> --open <这一轮的 open-compile 文件> [--refused <合并工具写的 refused.json>] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
-      const { state, gates } = await serviceState(a);
-      return reply(a.state, state, await reopen(state, (await readJson(a.open)) as Record<string, unknown>, a.refused, gates));
+      const a = parseCliOptions(rest, { state: true, open: true, refused: false, waiting: false, booking: false, 'booking-acquired': false, hub: true, plumb: false }, "pipeline.ts reopen --state <文件> --open <这一轮的 open-compile 文件> [--refused <合并工具写的 refused.json> | --waiting yes [--booking <test-bed 运行号> [--booking-acquired yes]]] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
+      if (a.waiting !== undefined && (a.waiting !== 'yes' || a.refused !== undefined)) throw new CallFailure('invalid_parameters', `--waiting 收到 ${a.waiting.slice(0, 40)}${a.refused === undefined ? '' : '，同时写了 --refused'}，只能写 yes，也不和 --refused 一起写`, '写 --waiting yes，或不写这个选项');
+      const { state, gates } = await serviceState(a), open = (await readJson(a.open)) as Record<string, unknown>;
+      return reply(a.state, state, a.waiting === undefined ? await reopen(state, open, a.refused, gates) : await takeUp(state, open, a.booking ? { booking: a.booking, bookingAcquired: a['booking-acquired'] === 'yes' } : {}, gates));
     }
     if (command === 'renew') {
       const a = parseCliOptions(rest, { state: true, open: true, opened: false, recompose: false, booking: false, 'booking-acquired': false, hub: true, plumb: false }, "pipeline.ts renew --state <文件> --open <这一轮的 open-compile 文件> [--opened <这次编译最早的 open-compile 文件>] [--recompose yes] [--booking <test-bed 运行号> [--booking-acquired yes]] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string | undefined>;
@@ -3038,7 +3154,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       process.stdout.write(await answerPart(a.file, a.part) + '\n');
       return SYSEXITS.EX_OK;
     }
-    throw new ExitFailure('invalid_parameters', '子命令只有 init、resume、next、collect、retry、rework、reopen、renew、position、finish-scope、inputs、set-aside、note、checkpoint、stop、answer', '请使用合法子命令重试', { exitCode: SYSEXITS.EX_USAGE });
+    throw new ExitFailure('invalid_parameters', '子命令只有 init、resume、next、collect、rework、apart、reopen、renew、position、finish-scope、inputs、set-aside、note、checkpoint、stop、answer', '请使用合法子命令重试', { exitCode: SYSEXITS.EX_USAGE });
   } catch (error) {
     if (error instanceof NoteValidationError) {
       process.stderr.write(error.english + '\n');

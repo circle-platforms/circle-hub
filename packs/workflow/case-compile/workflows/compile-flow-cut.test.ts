@@ -67,3 +67,39 @@ test('a compile that was stopped while its only record was at the Hub reads the 
   const done = await w.run(startArgs());
   assert.deepEqual([done.status, cases(), handed], ['done', '00 ready', 1], String(done.reason ?? ''));
 });
+
+/**
+ * One compile of four cases in one batch. The Hub judges no more than two of them together, and the last one only after the others have been delivered. `at` is the write that is cut, counted from the first
+ * hand-in the Hub gave no judgement of.
+ */
+async function takenApart(at: number): Promise<{ ended: string; writes: number; cut: string; cases: string; runs: number }> {
+  cutAt(0);
+  let counting = false, mended = false, ended = '';
+  const w = await makeWorld({ cases: 4, unjudged: ({ cases: handedIn }) => {
+    if (!counting) { counting = true; cutAt(at); }
+    return handedIn.length > 2 || !mended && handedIn.includes(autoidOf(3)) ? handedIn : undefined;
+  } });
+  const folder = process.cwd();
+  for (let launch = 0; launch < 6 && !ended; launch++) {
+    const said = await w.run(startArgs()).catch((error: Error) => ({ status: 'threw', reason: error.message }));
+    if (power.off) power.off = false;
+    else if (said.status !== 'done') ended = `${said.status}: ${String(said.reason)}`;
+    else if (mended) ended = 'done';
+    else mended = true;
+  }
+  const after = cases();
+  process.chdir('/'); rmSync(folder, { recursive: true, force: true });
+  return { ended, writes: power.writes, cut: power.cut, cases: after, runs: w.deviceRuns.n };
+}
+
+test('a compile that was stopped in the middle of any write goes on also where the Hub gave no judgement of a batch: the parts stay as they were made, and no case is lost', { timeout: 300_000 }, async () => {
+  const whole = await takenApart(0);
+  assert.deepEqual([whole.ended, whole.writes > 30, whole.cases, whole.runs], ['done', true, '00 ready, 01 ready, 02 ready, 03 ready', 3], JSON.stringify(whole));
+  const other: string[] = [];
+  for (let at = 1; at <= whole.writes; at++) {
+    const one = await takenApart(at);
+    assert.notEqual(one.cut, '', String(at));
+    if (one.ended !== 'done' || one.cases !== whole.cases || one.runs !== whole.runs) other.push(`${one.cut}: ${one.ended}: ${one.cases}: ${one.runs}`);
+  }
+  assert.deepEqual(other, []);
+});

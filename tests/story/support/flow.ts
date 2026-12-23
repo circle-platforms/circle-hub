@@ -70,8 +70,8 @@ export interface FlowOptions {
   interrupt?: { scope: number; tool: string; command?: string; afterDeviceSubmission?: boolean };
   /** Circle rejects every attempt to dispatch this type before an agent starts. */
   missingAgentType?: string;
-  /** Let these running agents finish only after the pipeline has recorded an agent end. */
-  hold?: { agents: string[]; untilStoppedCase: string };
+  /** Let these running agents finish only after the call of that one has ended. */
+  hold?: { agents: string[]; untilEnded: string };
   /** An explicit stop by the user. */
   stop?: boolean;
 }
@@ -240,7 +240,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
   const mergeRefusals: FlowRun['mergeRefusals'] = [];
   const agentCalls: FlowRun['agentCalls'] = [], agentEnds: string[] = [];
   const handbacks = new Set<string>(), handbackWaiters = new Map<string, Array<() => void>>();
-  const stoppedCases = new Set<string>(), stopWaiters = new Map<string, Array<() => void>>();
+  const endWaiters = new Map<string, Array<() => void>>();
   const faultsReturned = new Set<string>();
   function failsBusiness(autoid: string, kind: NonNullable<FlowOptions['businessFailures']>[string]): boolean {
     if (options.businessFailures?.[autoid] !== kind || faultsReturned.has(autoid)) return false;
@@ -302,13 +302,6 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
           handbacks.add(finished);
           releaseWaiters(handbackWaiters, finished);
         }
-        // Stop-case persists the refusal before the held siblings hand their work back.
-        const stopped = command.includes('/tools/pipeline.ts') && command.includes(' stop-case ')
-          ? /--case '?([^'\s]+)'?/.exec(command)?.[1] : undefined;
-        if (code === 0 && stopped) {
-          stoppedCases.add(stopped);
-          releaseWaiters(stopWaiters, stopped);
-        }
         if (TIMINGS) appendFileSync(TIMINGS, JSON.stringify({ label: opts.label ?? '', ms: Date.now() - began, tool: (/tools\/([a-z-]+)\.ts/.exec(command) ?? [])[1] ?? 'other' }) + '\n');
         done({ code, output: (handedBack(out) + tail).trimEnd() });
       };
@@ -325,9 +318,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
     const shown = opts.label ?? '';
     const [kind, k] = shown.split(' ') as [string, string];
     const label = kind + ' ' + k;
-    if (options.hold?.agents.includes(label) && !stoppedCases.has(options.hold.untilStoppedCase)) {
-      await waitFor(stopWaiters, options.hold.untilStoppedCase);
-    }
+    if (options.hold?.agents.includes(label) && !agentEnds.includes(options.hold.untilEnded)) await waitFor(endWaiters, options.hold.untilEnded);
     if (options.missingAgentType !== undefined && opts.agentType === options.missingAgentType) {
       // Circle checks the type before starting the agent (runtime.workflowAgentType).
       throw new AgentEnded(`agentType ${opts.agentType} is not a subagent this session has; /agents lists them`);
@@ -455,7 +446,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
     agents.push(label);
     agentCalls.push({ label, ...(opts.model === undefined ? {} : { model: opts.model }), ...(opts.maxDurationMs === undefined ? {} : { maxDurationMs: opts.maxDurationMs }) });
     try { return await scriptedAgent(prompt, opts); }
-    finally { agentEnds.push(label.split(' ').slice(0, 2).join(' ')); }
+    finally { const name = label.split(' ').slice(0, 2).join(' '); agentEnds.push(name); releaseWaiters(endWaiters, name); }
   };
 
   // the workflow script as the client loads it: one async function of what Circle gives it
