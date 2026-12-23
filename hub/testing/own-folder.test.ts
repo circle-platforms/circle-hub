@@ -9,11 +9,11 @@ const MODULE = JSON.stringify(new URL('./own-folder.ts', import.meta.url).href);
 const program = (then: string): string => `await import(${MODULE}); const os = await import('node:os'), fs = await import('node:fs'), path = await import('node:path');
 const made = fs.mkdtempSync(path.join(os.tmpdir(), 'left-')); fs.writeFileSync(path.join(made, 'file'), 'x'); process.chdir(made); console.log(made); ${then}`;
 
-/** Runs it under a temporary folder of this test, and gives back what it said and how it ended, once what it made is gone. */
-async function run(then: string, under: string, kill?: NodeJS.Signals): Promise<{ made: string; said: string[]; ended: number | NodeJS.Signals | null }> {
+/** Runs it under a temporary folder of this test, and gives back what it said and how it ended, once what it made is gone. It is killed when it has said `after` lines. */
+async function run(then: string, under: string, kill?: NodeJS.Signals, after = 1): Promise<{ made: string; said: string[]; ended: number | NodeJS.Signals | null }> {
   const child = spawn(process.execPath, ['--input-type=module', '-e', program(then)], { env: { ...process.env, TMPDIR: under }, stdio: ['ignore', 'pipe', 'ignore'] });
   let out = '';
-  child.stdout.on('data', (chunk) => { out += chunk; if (kill && out.includes('\n')) child.kill(kill); });
+  child.stdout.on('data', (chunk) => { out += chunk; if (kill && out.split('\n').length > after) child.kill(kill); });
   const ended = await new Promise<number | NodeJS.Signals | null>((done) => child.once('close', (code, signal) => done(code ?? signal)));
   const said = out.trim().split('\n'), made = said[0]!;
   // The folder goes right after the process has. The bound is for one that never does.
@@ -33,6 +33,27 @@ test('what a process makes under the temporary folder goes when it ends, also af
     assert.equal(dirname(dirname(one.made)), under);
     assert.deepEqual(readdirSync(under), before, then + ' ' + kill);
   }
+});
+
+test('what the processes of a killed run go on making there goes too', async (t) => {
+  const under = mkdtempSync('/tmp/own-');
+  t.after(() => rmSync(under, { recursive: true, force: true }));
+  // As the test files of a runner that is killed: they are not told, and work on. This one shares the output, so that run() waits for its end.
+  const working = `const fs = require('node:fs'), path = require('node:path'); console.log('at work'); let n = 0;
+    const more = setInterval(() => { try { fs.mkdirSync(path.join(process.env.TMPDIR, 'more-' + n++, 'inner'), { recursive: true }); } catch {} }, 1); setTimeout(() => clearInterval(more), 1500);`;
+  const { ended } = await run(`(await import('node:child_process')).spawn(process.execPath, ['-e', ${JSON.stringify(working)}], { stdio: ['ignore', 'inherit', 'ignore'] }); setInterval(() => {}, 1000)`, under, 'SIGKILL', 2);
+  assert.deepEqual([ended, readdirSync(under)], ['SIGKILL', []]);
+});
+
+test('a test process that a killed run had started ends with it, before the folder it works in is gone', { timeout: 60_000 }, async (t) => {
+  const under = mkdtempSync('/tmp/own-'), pid = join(under, 'pid');
+  t.after(() => { try { process.kill(Number(readFileSync(pid, 'utf8')), 'SIGKILL'); } catch { /* it has ended */ } rmSync(under, { recursive: true, force: true }); });
+  // As the tests of the packs do: a working directory in the folder, and paths from there. Once that directory is gone, node goes on making this one for ever.
+  const working = `await import(${MODULE}); const os = await import('node:os'), fs = await import('node:fs'), path = await import('node:path');
+    process.chdir(fs.mkdtempSync(path.join(os.tmpdir(), 'work-'))); fs.writeFileSync(${JSON.stringify(pid)}, String(process.pid)); console.log('at work');
+    for (let n = 0; ; n++) { await fs.promises.mkdir(path.join('a' + n, 'b'), { recursive: true }); await new Promise((done) => setTimeout(done, 5)); }`;
+  const { ended } = await run(`(await import('node:child_process')).spawn(process.execPath, ['--input-type=module', '-e', ${JSON.stringify(working)}], { stdio: ['ignore', 'inherit', 'ignore'] }); setInterval(() => {}, 1000)`, under, 'SIGKILL', 2);
+  assert.deepEqual([ended, readdirSync(under)], ['SIGKILL', ['pid']]);
 });
 
 test('a child has the folder of the process that started it, and a folder that is too deep for a Unix socket is not made deeper', async (t) => {

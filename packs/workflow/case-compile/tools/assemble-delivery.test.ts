@@ -413,6 +413,14 @@ test('recorded distinct failed versions have bounded conclusions and invalid def
   assert.equal((await run(rerun, await notes(judgedOnly), join(dir, 'd'), `${WHOLE},${AGAIN},${FINAL}`)).code,0);
   assert.ok(JSON.parse(await readFile(join(dir,'d','delivery.json'),'utf8')).cases[1].pending.some((fact:string)=>fact.includes('已记录 1 份不同内容')));
 
+  // One run on the device and two rounds that an audit ended use up the rounds of a case, by the state of the compile that left it out.
+  await writeFile(join(dir, 'pipeline.json'), JSON.stringify({ schema: 'compile-pipeline@1', plan_run: PLAN2, plan_dir: 'plan-run', open: PLAIN_OPEN, cases: [{ autoid: CASES[1], stage: 'excluded', audit_rounds: 2 }] }));
+  const sentBack = await run(once, await notes(judgedOnly), join(dir, 'left'), undefined, undefined, ['--state', join(dir, 'pipeline.json')]);
+  assert.equal(sentBack.code, 0, sentBack.stderr);
+  const [, used] = JSON.parse(await readFile(join(dir, 'left', 'delivery.json'), 'utf8')).cases;
+  assert.deepEqual([used.closing, used.rounds, used.audit_rounds, used.pending], ['authoring_failure', 1, 2, undefined]);
+  assert.match(JSON.parse(sentBack.stdout).reply, /合成用例 102：测试执行 1 次，都未通过；另有 2 轮写好的自动化用例没有通过独立审核，没有测试执行。/);
+
   const plan7 = planRun(PLAN7, CASES.slice(0, 3), [CASES[3]], '2'), plan8 = planRun(PLAN8, CASES.slice(0, 3), [CASES[3]], '3');
   const three = await hub(undefined, undefined, { [R2]: [job('h', R2, PLAN7, CASES.slice(0, 3), plan7.workbook, ['pass', 'fail', 'pass'])], [R3]: [job('k', R3, PLAN8, CASES.slice(0, 3), plan8.workbook, ['pass', 'fail', 'pass'])] }, { [PLAN7]: plan7, [PLAN8]: plan8 }, [WHOLE, R2, R3, FINAL]); t.after(three.close);
   const out = join(dir, 'e');

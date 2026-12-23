@@ -37,7 +37,8 @@ test('something', async (t) => {
   child process) and nothing else may run on it meanwhile.
 - `own-folder.ts`, imported for its effect: from then on `tmpdir()` is a folder of this process and of every child it starts, and the
   folder is removed when the process has ended, also after a failure, a Ctrl-C or a SIGKILL. A process whose temporary folder is one
-  already keeps it. The runners in `tools/` have one for a whole run. The shared helpers of the pack tests bring one to a test file that
-  is run alone, and `node --import ./hub/testing/own-folder.ts --test <files>` (as `npm run test:docs` and `npm run test:references`) one
-  to each file. The folder stands in the temporary directory of the environment (`TMPDIR`), or in `/tmp` where that is too deep for the
-  Unix sockets the tests make.
+  already keeps it and ends when the run it belongs to has: a runner that is killed tells nothing to what it had started, and the folder
+  stays until those processes are gone. The runners in `tools/` have one for a whole run. The shared helpers of the pack tests bring one
+  to a test file that is run alone, and `node --import ./hub/testing/own-folder.ts --test <files>` (as `npm run test:docs` and
+  `npm run test:references`) one to each file. The folder stands in the temporary directory of the environment (`TMPDIR`), or in `/tmp`
+  where that is too deep for the Unix sockets the tests make.

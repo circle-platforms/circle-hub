@@ -1924,14 +1924,16 @@ const inRun = (c: CaseState): boolean => c.passed_in === undefined && c.failed_i
  * that were sent back in one compile 21 were sent back again, and a writer that handed in a placeholder ended its case with two rounds left.
  */
 const NO_RUN = new Map<StopKind | undefined, string>([['audit_refused', '没有通过独立审核'], ['plan_missing', '没有写出新计划'], ['plan_refused', '没有通过检查']]);
-const hasNextRound = (c: CaseState): boolean => c.stage === 'stopped' && NO_RUN.has(c.stop_kind) && usedRounds(c) + 1 < MAX_ROUNDS;
+const endsRound = (c: CaseState): boolean => c.stage === 'stopped' && NO_RUN.has(c.stop_kind);
+const hasNextRound = (c: CaseState): boolean => endsRound(c) && usedRounds(c) + 1 < MAX_ROUNDS;
+const countRound = (c: CaseState): void => { const ended = c.stop_kind === 'audit_refused' ? 'audit_rounds' : 'unwritten_rounds'; c[ended] = (c[ended] ?? 0) + 1; };
 /** Such cases as a message names them, by what ended their round. */
 const withoutRun = (cases: readonly CaseState[]): string => [...NO_RUN]
   .map(([kind, why]) => [why, cases.filter((c) => c.stop_kind === kind)] as const).filter(([, rows]) => rows.length).map(([why, rows]) => `${why}的 ${rows.length} 条（${rows.map((c) => c.k).join('、')}）`).join('、');
 /** Such a case in its next round. `carry` is what its new writer is told; the one rewrite after an audit and the one further writer of a round are open again. */
 function beginNextRound(c: CaseState): void {
-  const sentBack = c.stop_kind === 'audit_refused', ended = sentBack ? 'audit_rounds' : 'unwritten_rounds';
-  c[ended] = (c[ended] ?? 0) + 1;
+  const sentBack = c.stop_kind === 'audit_refused';
+  countRound(c);
   (c.review ??= []).push(sentBack ? `场景保真：上一轮的计划没有通过独立审核，这一轮带着退回原因重新编写（${itsEnd(c.audit_refusal ?? '见此前的复核记录', NOTE_CHARS)}）` : `编写：上一轮${c.stop_kind === 'plan_refused' ? '写好的计划没有通过检查' : '没有写出新的计划'}，这一轮重新编写`);
   c.stage = 'accepted';
   delete c.next_round; delete c.excluded; delete c.stopped; delete c.stop_kind; delete c.audit_rewrite; delete c.write_again;
@@ -2291,6 +2293,8 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   const blamed = culprits([...ran.values()].map((found) => found.row)), failedNow = state.volume ? [] : here.filter((c) => { const found = ran.get(c.autoid); return found !== undefined && failedRow(found.row, blamed); });
   const members = here.filter((c) => !passedNow.has(c) && !failedNow.includes(c));
   const why = (c: CaseState) => stopWords(c.stop_kind, c.stopped);
+  // The round that ended without a run is one of the case's, also where none follows it.
+  for (const c of out) if (endsRound(c)) countRound(c);
   // Nothing else is left to run in this round, and it ends with what is back.
   if (!members.length && (failedNow.length || ready.some((c) => c.failed_in !== undefined))) {
     for (const c of [...out, ...sentBack]) exclude(c, why(c));
@@ -2816,7 +2820,7 @@ export async function collect(state: PipelineState, out: string): Promise<{ copi
     await copyFile(from, join(out, `${c.plan.index}.json`), 1 ); copied++;
   }
   const reviewed = state.cases.filter((c) => c.stage !== 'excluded' && c.review?.length).map((c) => ({ autoid: c.autoid, notes: c.review! }));
-  const excluded = state.cases.filter((c) => c.stage === 'excluded').map((c) => ({ autoid: c.autoid, reason: c.excluded ?? '' }));
+  const excluded = state.cases.filter((c) => c.stage === 'excluded' && !c.next_round).map((c) => ({ autoid: c.autoid, reason: c.excluded ?? '' }));
   return { copied, stopped: state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ autoid: c.autoid, reason: c.stopped ?? '' })), not_done: [], ...(reviewed.length ? { reviewed } : {}), ...(excluded.length ? { excluded } : {}) };
 }
 
