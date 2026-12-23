@@ -165,7 +165,7 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
   await writeFile(join(dirs.resume, 'pipeline.json'), state([row(0, 'ready', { recompose: 1, write: 1 })]));
   await mkdir(join(dirs.collect, 'cases', '00', 'plan'), { recursive: true });
   await writeFile(join(dirs.collect, 'cases', '00', 'plan', '00.json'), JSON.stringify({ item: 'doc:00', handling: 'handled', slots: { plan: [{ data: goodData() }] } }));
-  // A round has run, and a plan of it named a file on a test host: with the token collect asks the Hub what of it still runs there, and without one it does not look.
+  // A round has run, and a plan of it named a file on a test host: with the token collect asks the Hub what of it still runs there, and without one it refuses the call.
   await writeFile(join(dirs.collect, 'pipeline.json'), state([row(0, 'ready', { recompose: 1, write: 1 }), row(1, 'stopped', { recompose: 1, write: 1 }, { stopped: STOPPED })], { host_reads: { booking: RUN_ID, inventory: 'doc:doc:synthetic-inventory@' + 'e'.repeat(64), hosts: ['client-a'], files: {}, asked: {} } }));
   await mkdir(join(dirs.collect, 'plan-run', 'sources'), { recursive: true });
   await writeFile(join(dirs.collect, 'plan-run', 'sources', 'profile.json'), JSON.stringify({ allowed: [{ object: 'HostA', method: 'run', parameters: { line: 'host_shell' } }], seats: [{ object: 'HostA', device: 'client-a' }] }));
@@ -222,7 +222,7 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
     { argv: ['position', '--state', 'pipeline.json', '--open', 'open-compile.json'], cwd: dirs.resume, subcommand: 'position', stdinValues: [], complete: { status: 0, stderr: '' } },
     {
       argv: ['collect', '--state', 'pipeline.json', '--out', 'plans', '--hub', 'https://hub.example.invalid/mcp'], cwd: dirs.collect, subcommand: 'collect', stdinValues: ['synthetic-hub-token'],
-      complete: { status: 0, stdout: line({ copied: 1, stopped: [{ autoid: autoid(1), reason: STOPPED }], not_done: [] }), stderr: '' },
+      complete: { status: 0, stdout: line({ copied: 1, stopped: [{ autoid: autoid(1), reason: STOPPED }], not_done: [], hosts_unread: ['client-a：Hub 不可达（fetch failed）；检查 --hub 和网络后重跑本工具'] }), stderr: '' },
       empty: { status: 78, stdout: '' },
     },
     { argv: ['stop-case', '--state', 'pipeline.json', '--case', '00', '--reason', STOPPED], cwd: dirs.stopping, subcommand: 'stop-case', stdinValues: [], complete: { status: 0, stderr: '' } },
