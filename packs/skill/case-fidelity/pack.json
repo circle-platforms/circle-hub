@@ -43,8 +43,8 @@
     },
     {
       "path": "skill.json",
-      "sha256": "cb0f240335cb4878f860534ddce8c48e5afd9ed5a72d8514082ab1adbd6f8c0d",
-      "size": 341
+      "sha256": "31076fe2c773624a1ebf2cda8ffe810e50e40621a9fadd9c69fedbe5742510c1",
+      "size": 320
     },
     {
       "path": "tables/fidelity-brief.input.schema.json",

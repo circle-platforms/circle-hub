@@ -1408,9 +1408,9 @@ function auditForWriter(applied: ToolRun): { findings: string; advice: string[] 
 const itsEnd = (said: string, room: number): string => (said.length > room ? `…${said.slice(said.length - room)}` : said);
 /** What it found, for people: each test step with the reason in the auditor's own words, and without what the writer is told to do about it. */
 function auditFindings(applied: ToolRun, room = Infinity): string {
-  const found: Readonly<Record<string, string>> = { changed: '的场景被改了', unrealized: '没有对应的计划步骤' };
+  const found: Readonly<Record<string, string>> = { changed: '', unrealized: ' 没有对应的计划步骤' };
   const rows = (auditReport(applied)?.rows ?? []).filter((row) => Object.hasOwn(found, String(row.verdict))), each = Math.floor(room / Math.max(1, rows.length));
-  return rows.map((row) => `测试步骤 ${String(row.n)} ${found[String(row.verdict)]}：${itsEnd(String(row.rationale ?? '没有写理由'), each)}`).join('；') || itsEnd(auditRefusal(applied), each);
+  return rows.map((row) => `测试步骤 ${String(row.n)}${found[String(row.verdict)]}：${itsEnd(String(row.rationale ?? '没有写理由'), each)}`).join('；') || itsEnd(auditRefusal(applied), each);
 }
 
 async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'> & Partial<Gates>, afterAudit: boolean): Promise<Action | null> {
@@ -1435,7 +1435,7 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
   // passed on the device: an audit found it kept before that run, and the plan is the same.
   if (refused && afterAudit && c.audits === 1 && (c.device_passed === true || !planRefused(applied))) {
     for (const name of (await readdir(audits)).filter((one) => one.endsWith('.verdict.json'))) await rename(join(audits, name), join(audits, name.replace(/\.verdict\.json$/, '.first-audit.json')));
-    (c.review ??= []).push(planRefused(applied) ? `场景保真：${planName(c)}上机通过过，第一位审核认为场景变了，再请一位审核，两位都这样认为才退回（${auditFindings(applied, NOTE_CHARS)}）` : `场景保真：第一位审核交回的结果不能用，再请一位审核（${refused.slice(0, NOTE_CHARS)}）`);
+    (c.review ??= []).push(planRefused(applied) ? `场景保真：${planName(c)}测试执行通过过，第一位审核没有放行，再请一位审核，两位都不放行才退回（${auditFindings(applied, NOTE_CHARS)}）` : `场景保真：第一位审核交回的结果不能用，再请一位审核（${refused.slice(0, NOTE_CHARS)}）`);
     return auditDue(c);
   }
   if (refused && !planRefused(applied)) return rejected(`场景保真审计没有做完，审核交回的结果不能用：${refused}`, `The scenario fidelity audit gave no usable verdict: ${findings}`, 'audit_unfinished');

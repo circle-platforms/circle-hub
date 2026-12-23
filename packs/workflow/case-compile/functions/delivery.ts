@@ -494,7 +494,7 @@ export function judgeLine(mode: JudgeMode, judges: FidelityJudges = {}): string 
   const by = Object.values(judges), blind = by.filter((who) => who === 'blind').length;
   if (mode === 'model' || blind === 0) return JUDGE_LINES[mode];
   const name = mode === 'plumb' ? 'Plumb' : 'Jev', own = by.length - blind;
-  const share = `场景保真（步骤有没有改动作者的意思）：${own ? `${own} 条由 ${name} 判断，${blind} 条` : `${blind} 条全部`}由独立盲审（通用大模型）判断${mode === 'plumb' ? `。Plumb 只收题面不超过 ${FIDELITY_MAX_EST_TOKENS} token 的用例，超过的和它拿不准的都交盲审` : ''}`;
+  const share = `场景保真（自动化用例测的是不是作者要测的）：${own ? `${own} 条由 ${name} 判断，${blind} 条` : `${blind} 条全部`}由独立盲审（通用大模型）判断${mode === 'plumb' ? `。Plumb 只收题面不超过 ${FIDELITY_MAX_EST_TOKENS} token 的用例，超过的和它拿不准的都交盲审` : ''}`;
   return mode === 'plumb' ? `判断方式：命令验证由 Plumb 判断。${share}` : `${JUDGE_LINES[mode]}。${share}`;
 }
 export function openedJudge(record: unknown): JudgeMode {

@@ -1158,7 +1158,7 @@
                 "precondition_source": {
                   "type": "object",
                   "additionalProperties": false,
-                  "description": "Optional source grounding for an added prerequisite step (including its paired cleanup:true undo) needed for test-case commands or triggers to work when not already listed in recomposition preconditions. Supply the locked knowledge/ manual or example reference and verbatim quote so Hub can verify it and exempt it in scenario fidelity audit.",
+                  "description": "Optional source grounding for an added prerequisite step (including its paired cleanup:true undo) needed for test-case commands or triggers to work when not already listed in recomposition preconditions. Supply the locked knowledge/ manual or example reference and verbatim quote, which the Hub verifies.",
                   "properties": {
                     "reference": {
                       "type": "string",

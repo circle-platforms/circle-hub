@@ -79,8 +79,8 @@
     },
     {
       "path": "agents/compile-writer.md",
-      "sha256": "47ae2be7f36eacf351bde1cdf82a75b4018965d1fcfc7259bf4f34b6bd6aafca",
-      "size": 22006
+      "sha256": "ec357fe708bae6bb862d3473a097fea7f4029be5d8df7a048eb90f5f077f0c2b",
+      "size": 21940
     },
     {
       "path": "checks.json",
@@ -334,8 +334,8 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "bace2ed89f215f277b3ab6fe66a7e948594145812843857cfaa9349e1a3f5fb2",
-      "size": 93243
+      "sha256": "598aa59756c6aaf4ad6cba0a3faaa5270a58e78524572db6b50dcd999a790128",
+      "size": 93252
     },
     {
       "path": "functions/device-history.ts",
@@ -904,13 +904,13 @@
     },
     {
       "path": "functions/stop-words.ts",
-      "sha256": "990b01c27263d8e08fbefdcdeafadb2092ac943f80a1d7d8e5a340ff8551549e",
-      "size": 3590
+      "sha256": "4eef101da332b82def276ce0ad76aecd435fd437dcefb9a2b8e6dac00e982363",
+      "size": 3572
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "aeb35d37c7cc8c299a039152babd443b8a2d9a3a9fbbed827bb3dcc848ecaf37",
-      "size": 56722
+      "sha256": "a5767d34acbbf672e0d978e10cf39dd213f02153de75e4f6df0a390b09221704",
+      "size": 56640
     },
     {
       "path": "functions/subject.ts",
@@ -1234,8 +1234,8 @@
     },
     {
       "path": "slots.schema.json",
-      "sha256": "ef5d93bcb2258ebcf2c96e46d400fad24dffa8845e0ff34f8d584de8a8c7ed06",
-      "size": 80409
+      "sha256": "7ac1426be4b44779f996dceacb00fd7e537b585256afeb1c41e86920c5585ea2",
+      "size": 80371
     },
     {
       "path": "tables/block-plan.schema.json",
@@ -1504,13 +1504,13 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "9c354a95f333e48eb846d60264f7db080716e2aefd28a5161d14b962e7c9ac5e",
-      "size": 293562
+      "sha256": "47e64ff968e26ef09f474dd9b20558ed82a93e9a34fc1dbf636bdf405c65849f",
+      "size": 293541
     },
     {
       "path": "tools/plan-fields.md",
-      "sha256": "991209d8fa0a040b4bba0d6255e342e95916f7dbf17d4a6fea855210a8ef7f35",
-      "size": 18088
+      "sha256": "eda68547469637725dc6a1094dc60b9f0143951ff910e269137367900315c03b",
+      "size": 18050
     },
     {
       "path": "tools/plan-ir.md",
