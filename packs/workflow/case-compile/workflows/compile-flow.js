@@ -776,7 +776,8 @@ async function compile() {
         await saveCheckpoint(g.cp); g.dirty = false
         throw failure(WORD.unavailable, refusedJudge.reason, refusedJudge.resume_judge ? '处理判定服务停下的原因后' + again : null)
       }
-      if (s.stopped.length) return { event: 'reopen_stopped' }
+      // What passed before a renewal does not run in this round. The run for delivery has it in its workbook, and verifies it there.
+      if (s.stopped.length || s.counts.passed_already) return { event: 'reopen_stopped' }
       // The others have ended: what waits for a judgement is taken up again first, once in a launch.
       const over = { event: s.waiting?.length && !g.waitingAsked ? 'reopen_waiting' : 'deliver' }
       // Nothing left to deliver, or every workbook of what is left has passed as a whole.
@@ -793,7 +794,7 @@ async function compile() {
       g.resumeJudge = []
       return { event: 'next' }
     },
-    async reopen_stopped(g) { const s = g.pos.state; await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open), '处理停下的用例，新建运行', s.judge); return { event: 'next' } },
+    async reopen_stopped(g) { const s = g.pos.state; await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open), s.stopped.length ? '处理停下的用例，新建运行' : '以前通过过的 ' + s.counts.passed_already + ' 条这一轮不执行，新建运行', s.judge); return { event: 'next' } },
     async reopen_refused(g) { const s = g.pos.state; await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --refused ' + q(s.merge.refused), '合并被拒，新建运行', s.judge); return { event: 'next' } },
     async take_apart(g) {
       const s = g.pos.state, apart = await pipeline('apart --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --unjudged ' + q(s.unjudged), '拆开没有得到检查结论的一批')
