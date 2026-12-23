@@ -84,6 +84,17 @@ test('the mark of the author tells a note from a case he left unfinished, and a 
   assert.equal(beside({ priority: 3, compile_role: 'group' }).notes, 0);
 });
 
+test('a marked leaf that no case stands below, or without words, reaches nobody, and its author is asked about it', () => {
+  const r = read(
+    node('m', '模块', [node('pre', '前置条件', [node('p1', '先建一个服务', [], { priority: 3 }), node('p2', '再发一个请求', [], { priority: 3, resource: ['1_2_3'] }), node('p3', '只是说明', [], { compile_role: 'note' })]), numbered('1', '用例一'), node('blank', ' ', [], { priority: 3 })]),
+  );
+  assert.deepEqual([r.cases.map((c) => c.autoid), said(r.cases[0])], [['ORBIT-1'], []]);
+  assert.deepEqual(r.unclassified.map((u) => u.selector).sort(), ['n/blank', 'n/p1', 'n/p2']);
+  assert.deepEqual(r.problems.map((p) => p.code), ['leaf_unclassified', 'leaf_unclassified', 'leaf_unclassified']);
+  const alone = readMindmapCases({ model: parse(node('root', '只有一句话', [], { priority: 3 })), sha256: 'c'.repeat(64) });
+  assert.deepEqual(alone.unclassified.map((u) => u.selector), ['n/root']);
+});
+
 test('a precondition inside a case is that case\'s own, with a tag too, and a map without notes reads as it did', () => {
   const inside = read(node('m', '模块', [numbered('1', '用例一', {}), node('2', '用例二', [node('p', '自己的前置', [], { priority: 3, resource: ['1_2_3'] }), node('s', '步骤', [node('e', '期望')])], { autoid: 'ORBIT-2', auto: 'YES' })]));
   assert.ok(inside.cases.every((c) => c.eligible && !Object.hasOwn(c, 'branch_notes')));

@@ -8,8 +8,7 @@ export function branchNotesOf(fields: unknown): Array<{ below: string; text: str
   return (Array.isArray(rows) ? rows : []).flatMap((row: unknown) => (isRecord(row) && typeof row.text === 'string' && typeof row.reference === 'string' ? [{ below: String(levels[Number(row.depth)] ?? ''), text: row.text, reference: row.reference }] : []));
 }
 
-/** The lines of a task, below the one with the path of the case. */
+/** The lines of a task, below the one with the path of the case: one for each. */
 export function branchNoteLines(fields: unknown): string[] {
-  const notes = branchNotesOf(fields);
-  return notes.length ? ['- Written once by the author for every case below a level of that path:', ...notes.map(({ below, text, reference }) => `  - below ${JSON.stringify(below)}: ${JSON.stringify(text)} (${reference})`)] : [];
+  return branchNotesOf(fields).map(({ below, text, reference }) => `- Written by the author for every case below ${JSON.stringify(below)}: ${JSON.stringify(text)} (${reference})`);
 }

@@ -229,8 +229,8 @@
     },
     {
       "path": "functions/branch-notes.ts",
-      "sha256": "6cce81c75654bb59e6e0584a66dab1dc97efe7c20683ac3d7268553521075247",
-      "size": 1418
+      "sha256": "e04497d9849c35c9de788086de8bf6b3569e0323b3000f8f0917a160a0d8b8f5",
+      "size": 1344
     },
     {
       "path": "functions/call-boundaries.ts",
@@ -569,8 +569,8 @@
     },
     {
       "path": "functions/generated/skills/mindmap-format/case-structure/index.ts",
-      "sha256": "9da1a0eed475a11a2b91b9e0edc763fc9074c846945b8214dee4edb543c8fc02",
-      "size": 25597
+      "sha256": "213081712e3601f894bdc2b53a61b1128d98bcdea40b3aee982e301322f3e8f6",
+      "size": 26216
     },
     {
       "path": "functions/generated/skills/mindmap-format/case-structure/policy.json",

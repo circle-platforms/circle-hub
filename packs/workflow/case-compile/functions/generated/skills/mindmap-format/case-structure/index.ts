@@ -32,12 +32,13 @@ const metaStr = (v: unknown): string | null => typeof v === 'string' ? v : typeo
 const tagsOf = (d: Record<string, unknown>) => Array.isArray(d.resource) ? d.resource.filter((t): t is string => typeof t === 'string' && t.trim() !== '').map((t) => t.trim()) : [];
 const isLeaf = (n: unknown): boolean => !(isRecord(n) && Array.isArray(n.children) && n.children.length);
 /**
- * A leaf that the author marked as a precondition with the priority of the template, or declared a note. The mark is what tells it from a case he left unfinished. A number, an automation
- * flag or another declared role is stronger; a tag is not, for preconditions carry the tag of a version too. A leaf without a mark cannot be told apart, and stays unclassified.
+ * A leaf with words that the author marked as a precondition with the priority of the template, or declared a note. The mark is what tells it from a case he left unfinished. A number, an
+ * automation flag or another declared role is stronger; a tag is not, for preconditions carry the tag of a version too. A leaf without a mark cannot be told apart, and stays unclassified.
  */
 function isNote(n: unknown): boolean {
-  const data = isRecord(n) && isRecord(n.data) ? n.data : {}, role = String(data.compile_role);
-  return isLeaf(n) && !declared(data.autoid) && !declared(data.auto) && (POLICY.node_roles.includes(role) ? role === 'note' : Number(data.priority) === POLICY.precondition_priority);
+  if (!isRecord(n) || !isLeaf(n) || typeof n.text !== 'string' || n.text.trim() === '') return false;
+  const data = isRecord(n.data) ? n.data : {}, role = String(data.compile_role);
+  return !declared(data.autoid) && !declared(data.auto) && (POLICY.node_roles.includes(role) ? role === 'note' : Number(data.priority) === POLICY.precondition_priority);
 }
 function lineStarts(text: string) { const out = [0]; for (let i = 0; i < text.length; i++) if (text[i] === '\n') out.push(i + 1); return out; }
 function numberEnd(text: string, start: number) { let at = start; while (white(text[at] ?? '')) at++; const first = at; while (text[at] >= '0' && text[at] <= '9') at++; return at > first && POLICY.number_separators.includes(text[at]) ? at + 1 : null; }
@@ -73,27 +74,31 @@ export function readMindmapCases(input: { model: unknown; sha256?: string; exter
     return { schema: 'mindmap-read@1', document_id: docId, source_sha256: sha, rule, rule_summary: `用例规则：${rule === 'marked' ? '标签或标记' : '只认标签'}；其中 0 个只靠标记识别（没有标签）`, marked_only: 0, candidates: 0, modules: [], cases: [], unclassified: structure.unclassified, problems: [{ code: 'invalid_model', selector: '', node_id: null, message: '缺完整脑图结构模型', next_action: '作者按已声明格式重新导出完整脑图' }], imprecise_autoids: [], unnumbered_autoids: [], malformed_autoids: [], duplicate_autoids: [], structure };
   }
   const nodes = model.nodes as any[], seen = new Set<number>(), active = new Set<number>(), parents = new Map<number, number>(), nodeIdCounts = new Map<string, number>();
-  const candidates: Array<{ index: number; depth: number; parentCase: number | null }> = [], notes = new Map<number, BranchNote[]>();
+  const candidates: Array<{ index: number; depth: number; parentCase: number | null }> = [], marked: Array<{ index: number; depth: number }> = [], notes = new Map<number, BranchNote[]>();
   for (const n of nodes) if (isRecord(n) && isRecord(n.data) && typeof n.data.id === 'string' && n.data.id !== '') nodeIdCounts.set(n.data.id, (nodeIdCounts.get(n.data.id) ?? 0) + 1);
+  const undetermined = (n: any, depth: number) => { if ((!input.depths || input.depths.includes(depth)) && !POLICY.node_roles.includes(String(isRecord(n.data) ? n.data.compile_role : undefined))) structure.unclassified.push({ selector: typeof n.selector === 'string' ? n.selector : '', missing: '叶节点缺用例身份或角色声明，不能把它静默当注记', next_action: '作者明确 compile_role 或自动化编号后重读' }); };
   const walk = (index: number, depth: number, parentCase: number | null) => {
     const n = nodes[index];
     if (!isRecord(n) || active.has(index) || seen.has(index) || depth > POLICY.maximum_depth) { structure.unclassified.push({ selector: typeof n?.selector === 'string' ? n.selector : '', missing: '节点重复访问、循环或超出声明深度', next_action: '作者修正节点结构后重读' }); return; }
     seen.add(index); active.add(index);
     const data = isRecord(n.data) ? n.data : {};
     const note = isNote(n), candidate = !note && (data.compile_role === 'case' || declared(data.autoid) || declared(data.auto) || (Array.isArray(data.resource) && data.resource.length > 0) || data.priority === 2 || data.priority === '2');
-    if (!candidate && !note && !(Array.isArray(n.children) && n.children.length) && parentCase === null && (!input.depths || input.depths.includes(depth)) && !POLICY.node_roles.includes(String(data.compile_role))) structure.unclassified.push({ selector: typeof n.selector === 'string' ? n.selector : '', missing: '叶节点缺用例身份或角色声明，不能把它静默当注记', next_action: '作者明确 compile_role 或自动化编号后重读' });
     if (candidate) candidates.push({ index, depth, parentCase });
     // A marked leaf below a case is a precondition of that case, and an action atom of it.
-    const under = parents.get(index), text = typeof n.text === 'string' ? n.text : '';
-    if (note && parentCase === null && under !== undefined && text.trim() !== '') {
-      const beside = notes.get(under) ?? [];
-      beside.push({ text, reference: `src:${sha}/kityminder@1/${typeof n.selector === 'string' ? n.selector : ''}`, node_id: typeof data.id === 'string' && data.id !== '' ? data.id : null, depth: depth - 1 });
-      notes.set(under, beside);
-    }
+    else if (note) { if (parentCase === null) marked.push({ index, depth }); }
+    else if (isLeaf(n) && parentCase === null) undetermined(n, depth);
     for (const child of Array.isArray(n.children) ? n.children : []) if (Number.isSafeInteger(child)) { if (!parents.has(child)) parents.set(child, index); walk(child, depth + 1, candidate ? index : parentCase); }
     active.delete(index);
   };
   if (nodes.length) walk(0, 0, null);
+  // A note is written for the cases below its parent. Where there are none it would reach nobody, so the leaf is reported like any other that is undetermined.
+  const above = new Set<number>();
+  for (const { index } of candidates) for (let at = parents.get(index); at !== undefined && !above.has(at); at = parents.get(at)) above.add(at);
+  for (const { index, depth } of marked) {
+    const n = nodes[index], under = parents.get(index);
+    if (under === undefined || !above.has(under)) { undetermined(n, depth); continue; }
+    notes.set(under, [...(notes.get(under) ?? []), { text: n.text, reference: `src:${sha}/kityminder@1/${typeof n.selector === 'string' ? n.selector : ''}`, node_id: isRecord(n.data) && typeof n.data.id === 'string' && n.data.id !== '' ? n.data.id : null, depth: depth - 1 }]);
+  }
   const candidateSet = new Set(candidates.map((c) => c.index)), impreciseAutoids: ReadMindmapReport['imprecise_autoids'] = [], allCases: ReadMindmapCase[] = [];
   for (const c of candidates) {
     const node = nodes[c.index], data = isRecord(node.data) ? node.data : {}, missing: string[] = [], excluded: string[] = [], selector = typeof node.selector === 'string' ? node.selector : '';
