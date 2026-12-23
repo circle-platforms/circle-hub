@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chooseSiblings, commandWords, neededShapes, planCommandLines, provedPlan, siblingNote, ownCommands, planCheckedLines } from './sibling-reference.ts';
+import { authorWords, chooseSiblings, commandWords, neededShapes, planCommandLines, provedPlan, siblingNote, ownCommands, planCheckedLines } from './sibling-reference.ts';
 
 const cited = ['alpha zone sign', 'show alpha zone'];
 const record = { receipt: 'rec:synthetic', record: { preconditions: [{ atom_id: 'a1', status: 'missing', prerequisites: ['alpha on', 'alpha listen 192.0.2.70', 'alpha pool name "p" 1', '由测试环境提供上级服务'], source_refs: [] }] } };
@@ -70,11 +70,11 @@ test('the plans that check the output of the case\'s own commands come first, th
   const siblings = [
     sibling('00', plan(['show pool table 100 "vs=a1"'], [], ['pool weight p1 3', 'pool probe p1 on'])), sibling('05', plan([], ['show pool table'])),
     sibling('62', plan([], ['show pool table 50 "rs=b1"'])), sibling('63', plan([], ['show pool table 100 "vs=c1"'])), sibling('64', plan([], ['show pool table 100 "vs=d1"']), false)];
-  const names = (own: string[], limit = 2) => chooseSiblings(needed, siblings, own, limit).map((row) => row.path);
+  const names = (own: string[], limit = 2) => chooseSiblings(needed, siblings, { commands: own }, limit).map((row) => row.path);
   assert.deepEqual(names(['show pool table 100 "vs=v1"'], 4), ['63', '62', '05', '00'], 'the same keyword, then a number, then the same command, then a plan that only sends it; one that never passed is no model');
   assert.deepEqual(names(['show pool table']), ['05', '62'], 'as the case writes it');
   assert.deepEqual(names([]), ['00', '05'], 'without a command of its own the shared set-up decides, as before');
-  assert.match(siblingNote(chooseSiblings(needed, siblings, ['show pool table "vs=v1"']))!, /63 \(sends "show pool table", as the steps of this case do; 3 shared command shapes\)/);
+  assert.match(siblingNote(chooseSiblings(needed, siblings, { commands: ['show pool table "vs=v1"'] }))!, /63 \(sends "show pool table", as the steps of this case do; 3 shared command shapes\)/);
 });
 
 test('the commands of a case are those its recomposition gives for the author\'s steps, and a plan checks what an assertion, a kept text or a comparison reads', () => {
@@ -83,4 +83,20 @@ test('the commands of a case are those its recomposition gives for the author\'s
   const blocks = [{ id: 'q1', kind: 'OBSERVE_ASSERT', call: { args: ['show one'] }, assertions: [{ text: 'x' }] }, { id: 'q2', kind: 'STEP', call: { args: ['show two'] }, assertions: [] },
     { id: 'q3', kind: 'CAPTURE_OUTPUT', output: 'kept', call: { args: ['show three'] } }, { id: 'q4', kind: 'SELECT_CELL', input_register: 'kept' }];
   assert.deepEqual(planCheckedLines({ slots: { plan: [{ data: { blocks } }] } }), ['show one', 'show three']);
+});
+
+test('of plans that check the same command the one whose author asks for the same comes first, then the nearest in the mind map, and the note says what the author of each wrote', () => {
+  const item = (steps: string, expected: string, path: string[]) => ({ fields: { path, atoms: [{ kind: 'action', text: steps }, { kind: 'expectation', text: expected }, { kind: 'label', text: 'x' }] } });
+  const plan = { slots: { plan: [{ data: { steps: [{ args: ['show pool table'] }], expects: [{ after: 1, text: 'x' }] } }] } };
+  const sibling = (path: string, author: unknown) => ({ path, lines: planCommandLines(plan), checked: planCheckedLines(plan), author: authorWords(author), devicePassed: true });
+  const siblings = [
+    sibling('03', item('检查表格里的端口', '显示正确', ['r', 'table', 'columns'])), sibling('11', item('上限设为 1，服务端开出第二个流', '给出错误码', ['r', 'limits', 'b'])),
+    sibling('21', item('上限设为 1，客户端开出第二个流', '给出错误码', ['r', 'limits', 'a'])), sibling('40', item('上限设为 1，客户端开出第二个流', '给出错误码', ['r', 'other', 'a']))];
+  const author = authorWords(item('上限设为 1，客户端再开出第二个流', '给出错误码', ['r', 'limits', 'c']));
+  const chosen = chooseSiblings(new Set(), siblings, { commands: ['show pool table'], author }, 4);
+  assert.deepEqual(chosen.map((row) => row.path), ['21', '40', '11', '03']);
+  assert.deepEqual(chooseSiblings(new Set(), siblings, { commands: ['show pool table'] }, 4).map((row) => row.path), ['03', '11', '21', '40'], 'without the sentences the order is that of the numbers');
+  assert.deepEqual(chooseSiblings(new Set(), siblings, { author }), [], 'a like sentence alone is no reason to show a plan');
+  assert.match(siblingNote(chosen.slice(0, 1))!, /0 shared command shapes\. What its author wrote: "上限设为 1，客户端开出第二个流", expected: "给出错误码"\)/);
+  assert.deepEqual([authorWords(null), authorWords({ fields: { atoms: [] } })], [null, null]);
 });

@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "failure-attribution",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "kind": "skill",
   "title": "测试执行失败归因分析",
   "description": "从设备终端会话、返回索引和日志提取语法拒绝、执行拒绝与超长标识证据，并按生成词表检查模型失败分析结论与逐字引文",

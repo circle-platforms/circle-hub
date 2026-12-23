@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-fidelity",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "kind": "skill",
   "title": "场景保真检查",
   "description": "对照测试用例与自动化实现生成场景保真简报、渲染题面并检查独立盲审判断，不依赖任何具体工作流",
