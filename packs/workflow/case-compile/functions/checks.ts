@@ -26,7 +26,7 @@ import { isRecord, markers, readObjectByRef, type Outcome, opened } from './text
 import { parseRuntimeContract, runtimeMethod, type ParsedRuntimeContract, type RuntimeContract } from './runtime-contract.ts';
 import { parseProfile, allowedCall, type ParsedProfile, type RuntimeProfile } from './profile.ts';
 import { parseManifest, addressKey, type ManifestBed, type ParsedManifest } from './manifest.ts';
-import { hostReaches, inBlindSegment, interfacesOf, namesBedNetwork, readAddress, triggerTypesOf, type LeaseRow } from './bed.ts';
+import { hostReaches, inBlindSegment, interfacesOf, namesBedNetwork, readAddress, serviceFacts, triggerTypesOf, type LeaseRow } from './bed.ts';
 import { readSlots, type PlanSlots } from './slots.ts';
 import { bindArguments, hasBalancedCommandText, hasSingleLineValue, hostProgramLine } from './binding.ts';
 import { readonlyLinuxRefusal } from './readonly-linux.ts';
@@ -501,7 +501,7 @@ export function checkCommandsKnown(input:unknown):Outcome[]{
 function auditedOf(s: CheckSubject): { given: [string, unknown, Record<string, unknown>, FidelityScope]; fidelity: unknown } {
   const frozen = isRecord(s.recomposition) && isRecord(s.recomposition.record) ? s.recomposition.record : s.recomposition;
   const { fidelity, ...plan } = isRecord(s.data) ? s.data : {};
-  return { given: [s.item, frozen, plan, { ...fidelityScope(s), execution_contexts: s.profile?.execution_contexts, execution_criteria: executionCriteria(s.profile) }], fidelity };
+  return { given: [s.item, frozen, plan, { ...fidelityScope(s), execution_contexts: s.profile?.execution_contexts, execution_criteria: executionCriteria(s.profile), services: serviceFacts(s.beds.find((bed) => bed.name === s.profile?.bed)) }], fidelity };
 }
 export function checkAuthorStepCoverage(input: unknown): Outcome[] {
   const s = subjectOf(input); const missing = prerequisites(s); if (missing) return missing;

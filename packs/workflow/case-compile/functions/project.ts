@@ -10,6 +10,7 @@ import { packed } from './packed.ts';
 import { parseRuntimeContract } from './runtime-contract.ts';
 import { bookingProblem, parseProfile, templateProblem } from './profile.ts';
 import { executionCriteria } from './runner-version.ts';
+import { serviceFacts } from './bed.ts';
 import { parseManifest } from './manifest.ts';
 import WORKBOOK_FORMAT from '../tables/workbook-format.json' with { type: 'json' };
 import DISPATCH from '../policies/dispatch.json' with { type: 'json' };
@@ -146,7 +147,7 @@ export function projectItems(input: unknown): unknown {
   let totalBatches = 0;
   // A later model claim cannot change the membership of an already opened recomposition run.
   // Isolate unresolved choices only when this environment actually offers incompatible destinations.
-  const authorized = profileRead.profile.execution_contexts ?? [], criteria = executionCriteria(profileRead.profile);
+  const authorized = profileRead.profile.execution_contexts ?? [], criteria = executionCriteria(profileRead.profile), services = serviceFacts(manifestRead.beds.find((bed) => bed.name === profileRead.profile.bed));
   const alternatives = new Set(authorized.map(s => JSON.stringify([s.segment,s.identity])));
   const resources = new Set(profileRead.profile.certification?.methods.flatMap(m =>
     m.observations.map(rule => rule.resource ?? null)));
@@ -357,6 +358,7 @@ export function projectItems(input: unknown): unknown {
         bed: profileRead.profile.bed,
         ...(profileRead.profile.execution_contexts ? { execution_contexts: profileRead.profile.execution_contexts } : {}),
         ...(criteria.length ? { execution_criteria: criteria } : {}),
+        ...(services.length ? { services } : {}),
         workbook: workbook ? { contents, sha256: workbook.sha256, source: `src:${workbook.sha256}` } : null,
         generation: { plan_run: parameters.plan_run ?? null, build: context.build ?? null, generator: WORKBOOK_FORMAT.generator },
         batches,

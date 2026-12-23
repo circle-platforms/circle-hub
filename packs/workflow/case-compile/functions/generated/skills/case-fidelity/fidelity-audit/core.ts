@@ -66,6 +66,11 @@ const AUDIT_RANGES = 'A number that differs from run to run is checked by a rang
  * said that the plan leaves half of it out; asked this too, seven of eight did. None of them sent a plan back for it.
  */
 const NOTES_QUESTION = 'branch_notes is what the author wrote once for every case below a level of the path. A part of it that the plan leaves out sends no plan back: disclosure names it.';
+/**
+ * Asked besides where the plan goes to services of the test environment. Without it a plan that two earlier audits had released, and that had passed on the device twice, was sent back by four auditors of four
+ * on 2026-12-24: they took the port, the file and the login of the service for conditions of the author that the writer had changed.
+ */
+const SERVICES_QUESTION = 'services are registered in this test environment in the place of the servers the author names. A command that goes to one has its port, its file and its login: the plan cannot choose others, and like an address they are no condition that was changed. The protocol, the tool, its options and the expected results are the author\'s as before.';
 /** Stands behind the text on the conditions where a step has a reading. */
 const AUDIT_READINGS = 'read_as and why are how another model read the step for this build: they explain the words of the author and add no condition.';
 /** When an entry under asserts holds, for the kinds that a plan has. */
@@ -223,7 +228,7 @@ export interface FidelityBrief {
   path?: readonly string[]; branch_notes?: AuditScope['notes']; intent?: string; runs_in?: ExecutionScope | null;
   /** text has the author's own words. read_as and why are what the recomposition made of them: terse words, such as the size of a header table in a step, are read in two ways without them. */
   author_steps: Array<{ n: string; text: string; read_as?: string; why?: string }>; expectations: Array<{ expectation_id: string; text: string }>;
-  addresses?: string[]; blocks_left_out?: string; blocks: BriefBlock[]; lengths_counted_by_program?: LiteralLength[];
+  addresses?: string[]; services?: readonly string[]; blocks_left_out?: string; blocks: BriefBlock[]; lengths_counted_by_program?: LiteralLength[];
   answer: typeof AUDIT_ANSWER; brief_sha256: string;
 }
 
@@ -457,6 +462,8 @@ export interface AuditScope {
    * assertion for them. On 2026-12-23 three of 25 right plans were sent back because their briefs named none: "no assertion of the plan shows it".
    */
   checks?: ReadonlyMap<number, ReadonlyArray<{ text: string; expectation?: string }>>;
+  /** The services of the test environment that the plan goes to, a line for each with what a command has from there. */
+  services?: readonly string[];
 }
 
 /** The state of a plan with what the brief of an auditor takes besides: the author's title, the assertions with all they say, and which expectation a reference names. */
@@ -608,14 +615,16 @@ export function fidelityBrief(item: string, original: unknown, plan: unknown, sc
   const held = [...new Set(blocks.flatMap((block) => (block.asserts ?? []).map((one) => one.op)))].flatMap((op) => (ENTRY_HOLDS[op] ? [[op, ENTRY_HOLDS[op]] as const] : [])), left = leftOut(blocks, total);
   const names = literalLengths(blocks.flatMap((block) => [...strings(block.commands), ...(block.asserts ?? []).map((one) => text(one.text))]).flatMap((line) => line.match(NAME_RUN) ?? []));
   const addresses = addressLines(state, JSON.stringify([scope.path ?? [], title, author_steps.map((step) => step.text), state.expectations]));
-  const body = {
-    schema: BRIEF_SCHEMA, item, question: [...(author_steps.some((step) => 'read_as' in step) ? [...AUDIT_QUESTION.slice(0, 2), AUDIT_READINGS, ...AUDIT_QUESTION.slice(2)] : AUDIT_QUESTION), ...(read.checks.some((check) => check.min !== undefined) ? [AUDIT_RANGES] : []), ...(scope.notes?.length ? [NOTES_QUESTION] : [])], ...(held.length ? { an_entry_holds_when: Object.fromEntries(held) } : {}),
+  const asked = author_steps.some((step) => 'read_as' in step) ? [...AUDIT_QUESTION.slice(0, 2), AUDIT_READINGS, ...AUDIT_QUESTION.slice(2)] : [...AUDIT_QUESTION];
+  const bodyWith = (services: readonly string[]) => ({
+    schema: BRIEF_SCHEMA, item, question: [...asked.slice(0, -1), ...(services.length ? [SERVICES_QUESTION] : []), ...asked.slice(-1), ...(read.checks.some((check) => check.min !== undefined) ? [AUDIT_RANGES] : []), ...(scope.notes?.length ? [NOTES_QUESTION] : [])], ...(held.length ? { an_entry_holds_when: Object.fromEntries(held) } : {}),
     ...(scope.path?.length ? { path: scope.path } : {}), ...(scope.notes?.length ? { branch_notes: scope.notes } : {}), ...(title && !scope.path?.includes(title) && !author_steps.some((step) => step.text === title) ? { intent: title } : {}),
     ...(scope.declared !== undefined ? { runs_in: scope.declared } : {}),
-    author_steps, expectations: state.expectations, ...(addresses.length ? { addresses } : {}), ...(left ? { blocks_left_out: left } : {}), blocks, ...(names.length ? { lengths_counted_by_program: names } : {}), answer: AUDIT_ANSWER,
-  };
-  const brief: FidelityBrief = { ...body, brief_sha256: sha(body) };
-  EARLIER.set(brief, () => ({ digests: (['1.4.0', '1.3.0', '@2'] as const).flatMap((form) => earlierBriefDigest(form, item, original, plan, scope) ?? []), indices: new Set(state.blocks.map((block) => block.index)) }));
+    author_steps, expectations: state.expectations, ...(addresses.length ? { addresses } : {}), ...(services.length ? { services } : {}), ...(left ? { blocks_left_out: left } : {}), blocks, ...(names.length ? { lengths_counted_by_program: names } : {}), answer: AUDIT_ANSWER,
+  });
+  const services = scope.services ?? [], body = bodyWith(services), brief: FidelityBrief = { ...body, brief_sha256: sha(body) };
+  // Release 1.5.0 asked the same and said nothing of the services. A plan it released is released.
+  EARLIER.set(brief, () => ({ digests: [...(services.length ? [sha(bodyWith([]))] : []), ...(['1.4.0', '1.3.0', '@2'] as const).flatMap((form) => earlierBriefDigest(form, item, original, plan, scope) ?? [])], indices: new Set(state.blocks.map((block) => block.index)) }));
   return brief;
 }
 

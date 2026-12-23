@@ -62,6 +62,11 @@ function namedServices(bed: ManifestBed) {
       ...(target_addresses?.length ? { target_addresses: [...target_addresses] } : {}) }] : []);
 }
 
+/** What a command that goes to a service of the inventory has from there: its port, its file and, where the inventory names credentials, a login that the executor puts in. */
+export interface ServiceFact { name: string; application: string; ip: string; port: number; file?: { path: string; bytes: number }; login?: true }
+export const serviceFacts = (bed: Pick<ManifestBed, 'services'> | undefined): ServiceFact[] => (bed?.services ?? []).flatMap(({ name, application, ip, port, file, auth_ref }) =>
+  (name && application ? [{ name, application, ip, port, ...(file ? { file: { path: file.path, bytes: file.bytes } } : {}), ...(auth_ref === undefined ? {} : { login: true as const }) }] : []));
+
 function compareText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }

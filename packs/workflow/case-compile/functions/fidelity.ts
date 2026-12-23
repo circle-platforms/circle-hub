@@ -1,3 +1,4 @@
+import type { ServiceFact } from './bed.ts';
 import { isRecord } from './text.ts';
 import { branchNotesOf } from './branch-notes.ts';
 import { validContext, validParts, type AuthoredContext } from './execution-context.ts';
@@ -23,6 +24,7 @@ export interface FidelityScope extends AuthoredContext {
   notes?: AuditScope['notes'];
   execution_contexts?: readonly ManagedSession[];
   execution_criteria?: readonly ExecutionCriterion[];
+  services?: readonly ServiceFact[];
 }
 
 export function fidelityScope(fields: unknown, run?: unknown): FidelityScope {
@@ -35,6 +37,7 @@ export function fidelityScope(fields: unknown, run?: unknown): FidelityScope {
     ...(context !== undefined ? { execution_context: validContext(context) || validParts(context) ? context : null } : {}),
     ...(Array.isArray(group?.execution_contexts) ? { execution_contexts: group.execution_contexts } : {}),
     ...(Array.isArray(group?.execution_criteria) ? { execution_criteria: group.execution_criteria } : {}),
+    ...(Array.isArray(group?.services) ? { services: group.services } : {}),
   };
 }
 
@@ -51,6 +54,22 @@ function boundChecks(original: unknown, plan: Record<string, unknown>, blocks: R
     out.set(step.index, [...(out.get(step.index) ?? []), { text: `${found.id}, a check of the runner on the result of this call: ${found.takes}`, ...(typeof expectation === 'string' ? { expectation } : {}) }]);
   }
   return out;
+}
+
+/**
+ * The services that commands go to, a line for each with what a command has from there. An address with a port, or with the scheme of a URL, names a service of that address; an address alone may be meant for
+ * anything on that host.
+ */
+export function servicesReached(services: readonly ServiceFact[], commands: readonly string[]): string[] {
+  const known = new Set(services.map((one) => one.application)), reached = new Set<ServiceFact>();
+  for (const line of commands) for (const one of services) for (let at = line.indexOf(one.ip); at >= 0; at = line.indexOf(one.ip, at + 1)) {
+    const behind = line.slice(at + one.ip.length);
+    if (/^[\d.]*\d/.test(behind) || /[\d.]$/.test(line.slice(0, at))) continue;
+    const port = /^\]?:(\d+)/.exec(behind)?.[1], scheme = /([a-z]+):\/\/\S*$/.exec(line.slice(0, at))?.[1];
+    if (port === undefined && scheme === undefined || port !== undefined && Number(port) !== one.port || scheme !== undefined && known.has(scheme) && scheme !== one.application) continue;
+    reached.add(one);
+  }
+  return [...reached].map(({ application, name, ip, port, file, login }) => `${application} service ${name} at ${ip}:${port}${file ? ` with the file ${file.path} (${file.bytes} bytes)` : ''}${login ? '; the executor logs in with the account and password of the service where a command carries no password' : ''}`);
 }
 
 /** The record and the scope of a case as the generic module takes them. Only the sessions selected by actual calls enter the audit. A claim in the recomposition is not an author's declaration. */
@@ -71,7 +90,8 @@ function asked(original: unknown, plan: unknown, scope: FidelityScope): [unknown
     ? { ...original, preconditions: original.preconditions.flatMap(row =>
         isRecord(row) && Array.isArray(row.parts) ? row.parts : [row]) }
     : original;
-  return [source, { path: scope.path, notes: scope.notes, declared: scope.execution_context, sessions, checks: boundChecks(original, data, blocks.filter(isRecord), scope.execution_criteria ?? []) }];
+  const commands = blocks.filter(isRecord).flatMap((block) => { const call = isRecord(block.call) ? block.call : block; return Array.isArray(call.args) ? call.args.filter((arg): arg is string => typeof arg === 'string') : []; });
+  return [source, { path: scope.path, notes: scope.notes, declared: scope.execution_context, sessions, checks: boundChecks(original, data, blocks.filter(isRecord), scope.execution_criteria ?? []), services: servicesReached(scope.services ?? [], commands) }];
 }
 export function fidelityBrief(item: string, original: unknown, plan: unknown, scope: FidelityScope = {}): FidelityBrief | null {
   const [source, audited] = asked(original, plan, scope);

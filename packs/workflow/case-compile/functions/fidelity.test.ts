@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { earlierBriefDigest, fidelityBrief, fidelityScope, fidelityState, partitionFidelityBlocks, renderFidelityStepState, fidelityProblems, fidelityJudgmentProblems, embedFidelity, literalLengths, type FidelityBrief } from './fidelity.ts';
+import { earlierBriefDigest, fidelityBrief, fidelityScope, fidelityState, partitionFidelityBlocks, renderFidelityStepState, fidelityProblems, fidelityJudgmentProblems, embedFidelity, literalLengths, servicesReached, type FidelityBrief } from './fidelity.ts';
+import { serviceFacts } from './bed.ts';
 import { planSubject } from './subject.ts';
 import { checkScenarioFidelity } from './checks.ts';
 import { goodData, subjectOf } from './test-support.ts';
@@ -151,6 +152,23 @@ test('what the author wrote for the branch of a case stands in its brief with on
   assert.deepEqual([codes(brief.brief_sha256), codes(without.brief_sha256)], [['pass'], ['case-compile.fidelity_stale']]);
   // An audit that an earlier release made of this plan was asked without the note. It stays an audit of the same plan.
   assert.deepEqual(codes(earlierBriefDigest('1.4.0', 'doc-1:c-1', RECORD, data, scope)!), ['pass']);
+});
+
+test('the brief names the services of the inventory that the plan goes to, with what a command has from there; a verdict given before briefs did so still stands', () => {
+  const at = (name: string, application: string, ip: string, port: number, more: object = {}) => ({ name, application, ip, port, host: 'console', proto: 'tcp' as const, ...more }), file = { path: '/srv/a.tgz', bytes: 134, sha256: 'a'.repeat(64) };
+  const services = serviceFacts({ services: [at('sftp-a', 'sftp', '192.0.2.21', 12022, { auth_ref: 'vault:x', file }), at('scp-a', 'scp', '192.0.2.21', 12022), at('ftp-a', 'ftp', '192.0.2.21', 18021), at('https-a', 'https', '192.0.2.71', 443), at('web', 'http', '192.0.2.21', 18080), { host: 'console', ip: '192.0.2.21', port: 99, proto: 'tcp' }] });
+  const names = (...commands: string[]): string[] => servicesReached(services, commands).map((line) => line.split(' ')[2]!);
+  assert.deepEqual(names('fetch "sftp://user@192.0.2.21:12022/srv/a.tgz -v"'), ['sftp-a'], 'the scheme tells it from another service of the same port');
+  assert.deepEqual(names('fetch "ftp://192.0.2.21/b.txt"', 'fetch "https://192.0.2.71/b.txt"', 'widget peer 192.0.2.21:18080'), ['ftp-a', 'https-a', 'web']);
+  assert.deepEqual(names('ping 192.0.2.21', 'fetch "http://192.0.2.21:9/"', 'fetch "http://192.0.2.215:18080/"', 'fetch "http://1192.0.2.21:18080/"'), [], 'an address alone, another port and a longer address name none of them');
+  assert.deepEqual(servicesReached(services, ['fetch "sftp://192.0.2.21:12022/x"']), ['sftp service sftp-a at 192.0.2.21:12022 with the file /srv/a.tgz (134 bytes); the executor logs in with the account and password of the service where a command carries no password']);
+  // The run record has them for the program that writes the brief, and the Hub takes them from the inventory of the run.
+  const data = plan() as { steps: Array<{ args: string[] }> }; data.steps[0]!.args = ['fetch "sftp://192.0.2.21:12022/x"'];
+  const run = { groups: [{ kind: 'case-compile', services }] }, told = fidelityBrief('doc-1:c-1', RECORD, data, fidelityScope({}, run))!, untold = fidelityBrief('doc-1:c-1', RECORD, data, fidelityScope({}, {}))!;
+  assert.deepEqual([told.services?.length, untold.services, told.question.length - untold.question.length, told.question.at(-1) === untold.question.at(-1)], [1, undefined, 1, true]);
+  const released = verdict(untold, [['a2', 'preserved', [1]], ['a3', 'preserved', [2]]]);
+  assert.deepEqual([fidelityProblems(told, released), fidelityProblems(untold, released)].map((one) => 'problems' in one ? one.problems : one), [[], []]);
+  assert.equal(fidelityBrief('doc-1:c-1', RECORD, plan(), fidelityScope({}, run))!.brief_sha256, fidelityBrief('doc-1:c-1', RECORD, plan(), fidelityScope({}, {}))!.brief_sha256, 'a plan that goes to no service has the brief it had');
 });
 
 test('only the context selected by the actual object, method and keyword reaches the auditor', () => {
