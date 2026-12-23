@@ -4,7 +4,7 @@ import { alternativeLines, inverseLine, isGlobalOnlyCommand, noUndoOf, readComma
 import { commandIdentity, commandTokens, compileGrammar, parseCommandState, type CommandDefinition, type CommandGrammar } from './modules/command-check/grammar.ts';
 import { argumentReadings, unreadReason } from './modules/command-check/unread-line.ts';
 import { extractSectionPaths, type LockedTree } from './modules/command-check/catalog-selection.ts';
-import { blockPositions, ENTRY_HEADING, entryLines, nodeLines, sourceLines, type BlockPosition, type EntryText } from './modules/command-check/knowledge-text.ts';
+import { blockPositions, ENTRY_HEADING, entryLines, inSourceOrder, nodeLines, sourceLines, type BlockPosition, type EntryText } from './modules/command-check/knowledge-text.ts';
 import { readValueDomainClaims, TEXT_PARAMETER_TYPES, valueDomainRefusals, type ValueRule } from './modules/command-check/value-domain.ts';
 
 export { blockPositions, type BlockPosition };
@@ -25,6 +25,8 @@ export const LOOKUP_BOUNDS = {
   permutations: 8,
   syntaxChars: 400,
   signatures: 8,
+  nodeChars: 16_000,
+  nodeNear: 8,
 } as const;
 
 export interface LookupRun { run: string; root: string; version?: string; product?: string; command_policy?: unknown; value_domains?: unknown }
@@ -841,6 +843,39 @@ export function lookupCommandQa(
     member_text: dual.member_text,
     text,
   };
+}
+
+const HASH_SHOWN = 12;
+const plainSegments = (path: string): string[] => path.split('/').filter(Boolean).map((segment) => { try { return decodeURIComponent(segment); } catch { return segment; } });
+/**
+ * The entries of one section of the manual, by its path or by a reference into it. A brief and a record name sections that they do not print, and a look-up
+ * of command words cannot reach them: 174 such pointers stood in 70 of the 75 briefs of one compile. The path stands once and each entry with its own hash,
+ * cut where a locator may cut it.
+ */
+export function lookupNode(source: LookupSource, query: string): string {
+  const typed = query.trim(), reference = /^(?:tree:[0-9a-f]+)?(\/[^@]*?)(?:@([0-9a-f]+))?$/.exec(typed.startsWith('tree:') || typed.startsWith('/') ? typed : `/${typed}`), wanted = plainSegments(reference?.[1] ?? '');
+  if (!wanted.length) throw new CallFailure('invalid_parameters', `--node takes the path of a section or a tree: reference (got ${JSON.stringify(query)})`, usage('--node', '<path or tree: reference>'));
+  const nodes = [...source.tree.nodes.values()] as Row[], name = (node: Row): string => plainSegments(String(node.path)).join('\u0000');
+  const held = nodes.filter((one) => !isCommandsNode(String(one.path)) && ((one.entries as Row[]).length > 0 || (one.children as Row[]).length > 0)), last = (one: Row): string => plainSegments(String(one.path)).at(-1) ?? '';
+  // A name may hold a slash of its own. One that a single section has is as good as its path.
+  const ends = held.filter((one) => last(one) === typed || name(one).endsWith(`\u0000${wanted.join('\u0000')}`));
+  const node = nodes.find((one) => name(one) === wanted.join('\u0000')) ?? (ends.length === 1 ? ends[0] : undefined);
+  if (node === undefined) {
+    const near = ends.length ? ends : held.filter((one) => last(one).includes(typed) || last(one).includes(wanted.at(-1)!));
+    return [`# No section ${typed} in the locked tree.`, ...(near.length ? [`# Sections of this name (${near.length > LOOKUP_BOUNDS.nodeNear ? `first ${LOOKUP_BOUNDS.nodeNear} of ${near.length}` : near.length}):`, ...near.slice(0, LOOKUP_BOUNDS.nodeNear).map((one) => String(one.path))] : [])].join('\n') + '\n';
+  }
+  // In the order of the manual: the tree keeps the entries of a node by their hashes.
+  const entries = inSourceOrder(node.entries as EntryText[]) as Row[], root = source.tree.root.slice(0, HASH_SHOWN), one = reference![2] === undefined ? undefined : entries.find((entry) => String(entry.reference).split('@')[1]?.startsWith(reference![2]!));
+  const out = [`# tree:${root}${String(node.path)}`], below = childNames(node);
+  if (below.length) out.push(`# Sections below it (${below.length}): ${list(below)}`);
+  if (entries.length) out.push('# To cite an entry, write the first line without its # and the @ of the entry behind it.');
+  let left = LOOKUP_BOUNDS.nodeChars, shown = 0;
+  for (const entry of one ? [one] : entries) {
+    const line = `@${String(entry.reference).split('@')[1]!.slice(0, HASH_SHOWN)}${typeof entry.under === 'string' ? `  under ${entry.under}` : ''}\n${String(entry.statement)}`;
+    if (shown > 0 && line.length > left) { out.push(`# ${entries.length - shown} more entries do not fit; the first of them is ${line.split('\n', 1)[0]}.`); break; }
+    out.push(line); left -= line.length; shown++;
+  }
+  return out.join('\n') + '\n';
 }
 
 export interface LookupRequest { mode: 'param' | 'heads'; query: string }

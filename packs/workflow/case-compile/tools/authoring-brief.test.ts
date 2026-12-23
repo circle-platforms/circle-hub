@@ -269,8 +269,8 @@ test('T6 narrow retrieval & 0-hit regression: catalog-selection + value_domains 
   assert.ok(!('local_corpus' in compiled.materials.commands_and_manual) && compiled.materials.commands_and_manual.named_commands.find((c) => c.words === 'widget sync to')?.value_domains?.[0]?.reference === domainRef);
 
   const role = SUBAGENT_ROLES.find((r) => r.key === 'plan')!, writerTools = new Set(role.tools);
-  // The writer searches its own files; the raw manual and command text stay out of bounds.
-  assert.ok(!(WRITER_TOOLS as readonly string[]).includes('grep') && role.forbiddenTools.some((rule) => rule.includes('knowledge/manual.txt and knowledge/commands.txt')) && !renderAgentDefinition(role).includes('按需本地搜索 `knowledge/`'));
+  // The writer of the extension has the brief alone; the one of the compile looks a section of the manual up by the command that its task prints.
+  assert.ok(!(WRITER_TOOLS as readonly string[]).includes('grep') && !/knowledge\/(?:manual|commands)\.txt/.test(renderAgentDefinition(role)));
   const recordedCalls: Array<{ tool: string; target?: string }> = [];
   const callWriterTool = async (tool: string, args: Record<string, string>) => {
     assert.ok(writerTools.has(tool));

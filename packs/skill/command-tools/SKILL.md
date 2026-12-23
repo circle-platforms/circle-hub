@@ -17,6 +17,8 @@ Read-only local lookup against a frozen `<run_dir>` (`run.json` + `knowledge/nod
   `node '<skill_dir>/tools/cmd-lookup.ts' --run '<run_dir>' --param '<command_words>'`
 - List command heads under a prefix:
   `node '<skill_dir>/tools/cmd-lookup.ts' --run '<run_dir>' --heads '<command_prefix>'`
+- Print one section of the manual by its path, by a name that only one section has, or by a `tree:` reference into it:
+  `node '<skill_dir>/tools/cmd-lookup.ts' --run '<run_dir>' --node '<section_or_reference>'`
 - Look up several commands or prefixes in one call: repeat `--param` and `--heads` (mixed is fine). Results come back in input order; one query keeps its usual output. A batch reads the locked command tree only (never a manual); with `--json` it returns one entry per query. The whole answer is held to the usual window, and a result that does not fit is marked as left out at its position.
 - Check one command or a JSON command list against the locked tree and `value_domains`:
   `node '<skill_dir>/tools/cmd-lookup.ts' --run '<run_dir>' --check '<command>'` (repeat `--check` to check several commands in one call; results come back in input order)

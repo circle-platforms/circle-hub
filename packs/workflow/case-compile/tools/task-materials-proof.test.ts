@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildCompileBrief } from '../functions/authoring-brief.ts';
-import { renderTaskBrief, resolveSubagentRole } from '../functions/subagent-roles.ts';
+import { writerTask } from '../testing/writer-task.ts';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -27,11 +27,7 @@ function makeBrief(extra: string[] = []) {
   assert.ok(brief);
   return brief;
 }
-function task(brief: ReturnType<typeof makeBrief>, maxChars?: number) {
-  return renderTaskBrief({ role: resolveSubagentRole('plan')!, caseRef: brief.identity.autoid,
-    briefPath: 'briefs/00.md', outPath: 'plans/00.json', skillDir: 'skills/case-compile',
-    scopeText: '只处理本条合成用例', round: 1, compileBrief: brief, ...(maxChars === undefined ? {} : {maxChars}) });
-}
+const task = (brief: ReturnType<typeof makeBrief>): string => writerTask({ brief, scope: '只处理本条合成用例' });
 
 test('T1b #36 reads the authored preconditions path and never substitutes adjudication.states', () => {
   const brief = makeBrief();
@@ -39,22 +35,18 @@ test('T1b #36 reads the authored preconditions path and never substitutes adjudi
   assert.equal(brief.materials.prerequisites.from_recompose_states[0].origin, 'record.preconditions');
   assert.ok(!JSON.stringify(brief.materials.prerequisites).includes('错误位置的诱饵'));
 });
-test('T1b #36 named writer task contains every prerequisite and truthful partial disclosure', () => {
+test('T1b #36 named writer task contains every prerequisite, as the words of another model that nobody confirmed', () => {
   const brief = makeBrief(), output = task(brief);
   for (const prerequisite of prerequisites) assert.ok(output.includes(prerequisite), prerequisite);
   assert.equal(brief.materials.prerequisites.status, 'partial_recompose_only');
   assert.ok(!brief.materials.prerequisites.scan_reason.includes('均未声明'));
-  assert.ok(output.includes('record.preconditions'));
+  assert.ok(output.includes("Another model wrote these sentences from the author's text, the manual and the specification; nobody has confirmed them."));
 });
-test('T1b #36 complete prerequisite bytes survive the task history budget', () => {
+test('T1b #36 no prerequisite is cut, however many and however long they are', () => {
   const last = '最后一条合成前置必须保留';
-  const output = task(makeBrief([...Array.from({ length: 30 }, (_, i) => `前置${i}：${'合成事实'.repeat(300)}`), last]), 2048);
-  assert.ok(output.includes(last));
-  assert.ok(output.includes('Test scope (verbatim from user)'));
-  assert.ok(output.includes(process.platform === 'win32' ? '--file "plans/00.json"' : "--file 'plans/00.json'"));
-  assert.ok(output.length > 2048);
-  assert.ok(output.endsWith('\n'));
-  assert.ok(!output.includes('\\n(Task file'));
+  const output = task(makeBrief([...Array.from({ length: 30 }, (_, i) => `前置${i}：${'合成事实'.repeat(300)}`), last]));
+  assert.ok(output.includes(last) && output.split('合成事实'.repeat(300)).length === 31);
+  assert.ok(output.endsWith('只处理本条合成用例'));
 });
 test('T1b #36 an older explanatory sentence cannot override the extracted prerequisite list', () => {
   const brief = makeBrief();

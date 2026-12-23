@@ -226,17 +226,15 @@ for (const tool of ['case-compile', 'recompose'] as const) describe(`what a mode
 });
 
 describe('the words that explain the files to a model', () => {
-  test('the skill texts and the writer and recomposer roles name the heading line, and the brief says it is no part of the text', async () => {
+  test('the skill text and the role of the recomposer name the heading line, and the brief says it is no part of the text', async () => {
     const { ENTRY_HEADING } = await import('../functions/generated/skills/command-tools/command-check/knowledge-text.ts').catch(() => ({ ENTRY_HEADING: undefined as string | undefined }));
     const heading = ENTRY_HEADING?.trim();
     assert.equal(heading, '· Ref', 'the pack names its heading line');
     const read = (path: string): string => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
     assert.ok(read('recompose/SKILL.md').includes(heading), 'the recompose skill names the heading line');
-    for (const key of ['recompose', 'plan'] as const) {
-      const role = SUBAGENT_ROLES.find((candidate) => candidate.key === key)!;
-      assert.ok(role.body.includes(heading), `the ${key} role names the heading line`);
-      assert.ok(role.body.includes('not manual text'), `the ${key} role says what is not the text`);
-    }
+    // A writer copies no text: it names a place by its reference, and the program takes the words.
+    const role = SUBAGENT_ROLES.find((candidate) => candidate.key === 'recompose')!;
+    assert.ok(role.body.includes(heading) && role.body.includes('not manual text'), 'the role names the heading line and says what is not the text');
     const nodes = new Map(NODES.map((node): [string, BriefNode] => [canonicalPath(node.path), {
       path: node.path,
       children: node.children.map((name) => ({ name, path: `${node.path === '/' ? '' : node.path}/${name}` })),

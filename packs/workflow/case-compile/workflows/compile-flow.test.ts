@@ -13,6 +13,7 @@ import { lookupFixture, writeLookupDownload } from '../testing/lookup-fixture.ts
 import { commandApproved, commandSegments } from '../testing/circle-approval.ts';
 import { assertEnglish } from '../testing/english.ts';
 import { renderTaskBrief, SUBAGENT_ROLES } from '../functions/subagent-roles.ts';
+import { lookUpLines, writerTools } from '../functions/writer-task.ts';
 import { autoidOf, BOOKING, LOG_LINE, makeWorld, RECOMPOSE_RUN, SECRETS, SKILL, startArgs, UNJUDGED, type Options, type Out } from '../testing/flow-bench.ts';
 
 const SOURCE = readFileSync(new URL('./compile-flow.js', import.meta.url), 'utf8');
@@ -1190,7 +1191,7 @@ test('meta declares exactly the commands and tools the flow and its subagents ru
   };
   const declared = COMMANDS_DECL.commands.map(render);
   // The commands of the subagents: those the task file of each role gives them, as the code that writes it says them.
-  const asked = SUBAGENT_ROLES.filter((role) => role.tools.includes('execute')).flatMap((role) => [...renderTaskBrief({ role, caseRef: 'case-101', briefPath: 'briefs/01.md', outPath: 'out.json', skillDir: SKILL, scopeText: '范围', frozenRunDir: 'plan-run' }).matchAll(/`(node ["'][^`]+)`/g)].map((found) => found[1]!));
+  const asked = SUBAGENT_ROLES.filter((role) => role.tools.includes('execute')).flatMap((role) => [...(role.key === 'plan' ? lookUpLines({ tools: writerTools({ skillDir: SKILL, run: 'plan-run', out: 'out.json' }), workDir: '/work' }).join('\n') : renderTaskBrief({ role, caseRef: 'case-101', briefPath: 'briefs/01.md', outPath: 'out.json', skillDir: SKILL, scopeText: '范围', frozenRunDir: 'plan-run' })).matchAll(/`(node ["'][^`]+)`/g)].map((found) => found[1]!));
   assert.deepEqual(asked.map((command) => /\/tools\/([a-z-]+\.ts)/.exec(command)![1]).sort(), ['check-plan.ts', 'check-plan.ts', 'check-record.ts', 'cmd-lookup.ts', 'cmd-lookup.ts', 'contract-lookup.ts'], 'the four checks and look-ups the task files of the three roles give');
   const windowsWorld = await makeWorld(failFirstTwo);
   assert.equal((await windowsWorld.run(startArgs({ skill: 'C:\\synthetic skills\\case-compile' }))).status, 'done');
@@ -1265,7 +1266,7 @@ test('a case whose plan the audit sends back twice is not in the workbook of the
   assert.deepEqual([workbooks(w), leftOutOf(w)], [['02', '1', '012'], ['1', '02', '']], 'the round without the case, its own round, and the delivery run with every case');
   assert.deepEqual([w.started.filter((label) => label.startsWith('失败分析')), writersOf(w, 1).length], [[], 3], 'nothing failed on the device, and there was a round for the case all the same');
   const note = writersOf(w, 1)[2]!;
-  assert.match(note, /--note Prior stop note: An independent audit compared the plan of this case with the author's steps and sent it back: change what the audit names and keep the rest\. The findings of the audit: synthetic finding 2 on case 01;/);
+  assert.match(note, /--note Prior stop note: An independent audit compared the plan of this case with the author's steps and sent it back: change what the audit names and keep the rest\. The findings of the audit: synthetic finding 2 on case 01(?= --|$)/);
   assert.doesNotMatch(note, /--round /, 'no run on the device is behind it');
   const { stage, stopped, stop_kind, excluded, next_round, device_rounds, audit_rounds, review } = caseOf(1);
   assert.deepEqual([stage, stopped, stop_kind, excluded, next_round, device_rounds, audit_rounds], ['ready', undefined, undefined, undefined, undefined, undefined, 1], 'nothing says any more that it stopped');

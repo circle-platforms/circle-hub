@@ -59,7 +59,7 @@ test('the release tool inventory has explicit CLI metadata or a reviewed helper 
   const pack = fileURLToPath(new URL('../../packs/workflow/case-compile/', import.meta.url));
   const manifest = JSON.parse(readFileSync(join(pack, 'pack.json'), 'utf8')) as { files: { path: string }[] };
   const tools = manifest.files.map(entry => entry.path).filter(path => path.startsWith('tools/') && path.endsWith('.ts') && !path.endsWith('.test.ts'));
-  assert.equal(CASE_COMPILE_CLI_HELPERS.size, 5);
+  assert.equal(CASE_COMPILE_CLI_HELPERS.size, 6);
   for (const helper of CASE_COMPILE_CLI_HELPERS) assert.ok(tools.includes(helper), helper);
   for (const tool of tools) {
     const declaration = join(pack, `${tool.slice(0, -3)}.cli.json`);

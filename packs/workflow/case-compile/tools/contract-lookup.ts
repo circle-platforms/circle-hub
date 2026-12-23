@@ -2,14 +2,14 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { lstat, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { lookupBlock, lookupMethod, lookupMethods, methodSourceOf, type BlockExample, type BlockSource, type MethodSource, type SourceFile } from '../functions/contract-lookup.ts';
+import { lookupBlock, lookupField, lookupMethod, lookupMethods, methodSourceOf, type BlockExample, type BlockSource, type MethodSource, type SourceFile } from '../functions/contract-lookup.ts';
 import { readManifestSlots, readSourceBytes } from '../functions/source-materials.ts';
 import { CallFailure, englishCallError, isRecord, parseCliOptions } from '../functions/text.ts';
 import BLOCKS from '../tables/blocks-format.json' with { type: 'json' };
 import { resolveCwdRoots, resolveRun } from './workspace-path.ts';
 
-const OPTIONS: Record<string, boolean> = { run: true }, FORMS = ['method', 'methods', 'block'] as const;
-const USAGE = "node '<skill dir>/tools/contract-lookup.ts' --run '<run dir>' with --method '<object>.<method>', --methods '<object>' or --block '<block kind>', each as often as needed and in any order";
+const OPTIONS: Record<string, boolean> = { run: true }, FORMS = ['method', 'methods', 'block', 'field'] as const;
+const USAGE = "node '<skill dir>/tools/contract-lookup.ts' --run '<run dir>' with --method '<object>.<method>', --methods '<object>', --block '<block kind>' or --field '<field of a draft>', each as often as needed and in any order";
 const RETRY_SOURCES = 'Re-download this run with tools/download-run.ts keeping run.json, sources.json, and sources/ in the same directory';
 export interface ContractLookupIo { out?: (text: string) => void; err?: (text: string) => void; cwd?: string }
 const missing = (e: unknown): e is NodeJS.ErrnoException => e instanceof Error && ((e as NodeJS.ErrnoException).code === 'ENOENT' || (e as NodeJS.ErrnoException).code === 'ENOTDIR');
@@ -74,7 +74,7 @@ function parseLookup(argv: string[]): { directory: string; queries: Query[] } {
     queries.push({ form, value });
   }
   const args = parseCliOptions(singles, OPTIONS, USAGE);
-  if (!queries.length) throw new CallFailure('invalid_parameters', 'Missing --method, --methods, or --block', `Use ${USAGE}`);
+  if (!queries.length) throw new CallFailure('invalid_parameters', 'Missing --method, --methods, --block, or --field', `Use ${USAGE}`);
   return { directory: args.run!, queries };
 }
 export async function main(argv: string[], io: ContractLookupIo = {}): Promise<number> {
@@ -82,11 +82,11 @@ export async function main(argv: string[], io: ContractLookupIo = {}): Promise<n
   try {
     const { directory, queries } = parseLookup(argv);
     const run = resolveRun(directory, resolveCwdRoots(io.cwd), RETRY_SOURCES).directory.canonical;
-    const methods = queries.some((query) => query.form !== 'block') ? await readMethodSource(run) : null, blocks = queries.some((query) => query.form === 'block') ? await readBlockSource(run) : null;
+    const methods = queries.some((query) => query.form === 'method' || query.form === 'methods') ? await readMethodSource(run) : null, blocks = queries.some((query) => query.form === 'block') ? await readBlockSource(run) : null;
     let failed = false;
     for (const [i, { form, value }] of queries.entries()) {
       let text: string;
-      try { text = form === 'block' ? lookupBlock(blocks!, value) : form === 'method' ? lookupMethod(methods!, value) : lookupMethods(methods!, value); }
+      try { text = form === 'field' ? lookupField(value) : form === 'block' ? lookupBlock(blocks!, value) : form === 'method' ? lookupMethod(methods!, value) : lookupMethods(methods!, value); }
       catch (error) {
         if (queries.length === 1 || !(error instanceof CallFailure)) throw error;
         failed = true;

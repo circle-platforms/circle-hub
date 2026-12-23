@@ -25,6 +25,8 @@ import { writeBriefCommands } from './authoring-brief.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { runCheckPlan } from './check-plan.ts';
 import { collect, initState, main, next, onlyMissingSession, pruneStrayPlanFiles, recordNote, recordStatus, renew, reopen, resume, resumeJudge, rework, setAside, siblingReference, summary, takeApart, takeUp, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
+import { shortReference } from '../functions/plan-defaults.ts';
+import { planText } from '../functions/plan-files.ts';
 import { CLOSING, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN } from '../functions/delivery.ts';
 
 // Owner, 2026-12-21: Circle runs agent retries. The former pack-controlled reassignment, attempt-budget,
@@ -247,7 +249,7 @@ async function readWorld(onStart: (line: string, out: string) => void) {
   const state: PipelineState = await initState('recompose-run', 'plan-run', { ...OPEN, booking: 'run_01bookingbookingbooking0', inventory: 'doc:doc:selected-inventory' }, 'synthetic-model');
   for (const c of state.cases.slice(0, 6)) { c.stage = 'recomposing'; c.attempts.recompose = 1; }
   await writeFile(join('records', '00.json'), '{}');
-  const noteOf = () => { const task = t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts').at(-1)!; return task.args.includes('--note') ? task.args[task.args.indexOf('--note') + 1]! : null; };
+  const noteOf = () => { const task = t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts').at(-1)!; return task.args.includes('--given') ? task.args[task.args.indexOf('--given') + 1]! : null; };
   return { state, run, calls: t.calls, started, start, noteOf };
 }
 test('before a case is written the booked device is asked, without waiting, for each read-only command of its brief that needs no parameter, and the task says where the outputs are', async () => {
@@ -258,7 +260,7 @@ test('before a case is written the booked device is asked, without waiting, for 
   assert.equal(w.calls.some((c) => c.tool === 'case-compile/device-read.ts'), false, 'no read is waited for: the dispatch is not held');
   assert.deepEqual(w.started.map((s) => [s.tool, s.args, s.stdin]), ['show widget name', 'show widget size'].map((line) => ['case-compile/device-read.ts', ['--hub', 'http://127.0.0.1:9/mcp', '--booking', 'run_01bookingbookingbooking0', '--inventory', 'doc:doc:selected-inventory', '--device', 'dev0', '--line', line, '--out', join('device-reads', line.replaceAll(' ', '-') + '.txt'), '--bed', 'bed-a', '--wait', '540'], 'synthetic-token-1234\n']), 'the command with only optional parameters is asked for as its words alone; the token goes on standard input');
   const first = w.noteOf()!;
-  for (const fact of ['dev0', 'show widget name', 'show widget size', `in the directory ${resolve('device-reads')}`, 'show-widget-name.txt', 'show-widget-size.txt']) assert.ok(first.includes(fact), fact);
+  for (const fact of ['dev0', 'show widget name', 'show widget size', 'is in device-reads: ', 'show-widget-name.txt', 'show-widget-size.txt']) assert.ok(first.includes(fact), fact);
 });
 test('a device read that cannot start never stops the dispatch', async () => {
   const w = await readWorld(() => { throw new Error('synthetic: the read could not be started'); });
@@ -291,7 +293,7 @@ test('a case is told of the plans that passed on the device and use the commands
   const handedIn = (call: Record<string, unknown>) => writeFile(join('cases', '02', 'source', '02.json'), JSON.stringify({ schema: 'plan-ir@1', handling: 'handled', steps: [call] }));
   await mkdir(join('cases', '02', 'source'), { recursive: true });
   await handedIn({ object: 'dut0', method: 'cmd_config', args: ['widget on'] });
-  assert.ok((await siblingReference(state, state.cases[0]!))!.includes(proved('02') + ' (2 shared'));
+  assert.ok((await siblingReference(state, state.cases[0]!))!.includes(proved('02') + ' (2 in common)'));
   assert.ok(shown().includes('widget on') && !shown().includes('widget name'));
   await handedIn({ args: [], file: { path: '/tmp/a.py', tool: 'peer' } });
   await siblingReference(state, state.cases[0]!);
@@ -1110,7 +1112,7 @@ test('a writer gets its plan back with each program and long text in a file besi
   assert.deepEqual(readdirSync(CASE1).sort(), ['01.json', '900001_peer.py', 'hold.py', 'wire.py'], 'one file for both hosts, and none of the round before');
   assert.deepEqual([inPlan('900001_peer.py') === PEER, inPlan('hold.py'), JSON.parse(inPlan('01.json'))], [true, HOLD, { ...withTexts(), scripts: [{ name: 'hold.py', purpose: '保持连接' }, { name: 'wire.py', purpose: '帧' }], steps: withTexts().steps.map((step) => ({ ...step, file: { path: '/tmp/900001_peer.py', from: '900001_peer.py' } })) }]);
   assert.deepEqual([PEER.length, inPlan('01.json').length < 1_000], [48_000, true]);
-  assert.match(task(), /already holds the plan of this case as its writer handed it in \(plan-ir@1\), with hold\.py, wire\.py, 900001_peer\.py beside it/);
+  assert.doesNotMatch(task(), /hold\.py/, 'the task reads the plan file and says itself what stands beside it');
   await writeFile(join(CASE1, 'hold.py'), 'print(2)\n');
   await next(state, '编写 01', g);
   assert.equal(c.stage, 'auditing', c.carry ?? c.stopped);
@@ -1142,14 +1144,15 @@ test('a plan that an audit sent back is audited again when its writer changed a 
     const audits = [false, true], { state, c, t, g, task, open } = await givenBack(audits), audit = async () => { await writeFile(join('cases', '01', 'audit', '01.x.verdict.json'), '{}'); await next(state, '审计 01', g); };
     await writeFile(join(CASE1, 'wire.py'), 'x = 2\n'); await next(state, '编写 01', g); await audit();
     assert.deepEqual([c.stage, c.audit_rewrite, inPlan('wire.py'), readdirSync(CASE1).length], ['writing', 1, 'x = 2\n', 4], 'given back as it was handed in');
-    assert.match(task(), /An independent audit compared the plan of this case.*with hold\.py, wire\.py, 900001_peer\.py beside it/s);
+    assert.match(task(), /An independent audit compared the plan of this case/);
     await writeFile(join(CASE1, 'hold.py'), hold); await next(state, '编写 01', g);
     if ((c.stage as string) === 'auditing') await audit();
     assert.deepEqual([c.stage, audits.length], [stage, left], c.stopped);
     if (stage === 'ready') { assert.deepEqual((JSON.parse(readFileSync(join('cases', '01', 'ready', '01.json'), 'utf8')).scripts as Array<{ program: string }>).map((script) => script.program), [hold, 'x = 2\n']); continue; }
     await reopen(state, open, undefined, g);
     assert.deepEqual([c.stage, c.audit_rounds, c.audit_rewrite, inPlan('wire.py'), readdirSync(CASE1).length], ['writing', 1, undefined, 'x = 2\n', 4]);
-    assert.match(task(), /An independent audit compared the plan of this case.*with hold\.py, wire\.py, 900001_peer\.py beside it/s);
+    assert.match(task(), /An independent audit compared the plan of this case/);
+    assert.deepEqual(readdirSync(CASE1).sort(), ['01.json', '900001_peer.py', 'hold.py', 'wire.py'], 'the writer finds the draft with its files');
     assert.equal(flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args, '--round-limit'), '2', 'one run on the device and one round the audit ended are behind it');
   }
 });
@@ -2363,7 +2366,7 @@ test('T8.1: a plan that sends a command again the device refused is judged as an
   assert.deepEqual(state.cases[0]!.prior_rejections![0]!.author_step_refs, ['1']);
 
   const writing = t.calls.findLast(c => c.tool === 'case-compile/task-brief.ts')!.args;
-  assert.match(flagOf(writing, '--note')!, /\/record\/test_inputs\/actions\/0\/adaptation\/commands\/0.*holds the last plan of this case as the program sent it \(slots\.plan, .*it can be changed in place/s);
+  assert.match(flagOf(writing, '--given')!, /\/record\/test_inputs\/actions\/0\/adaptation\/commands\/0/);
 
   // The command sent again goes on to the judges and the audit: the writer had what the device said of it in its task, and the self-check says it once more.
   const gatesBefore = gateCalls, repeats = { ...badPlan, slots: { plan: [{ ...badPlan.slots.plan[0]!, text: 'p, written again' }] } };
@@ -3102,7 +3105,8 @@ test('a draft that names a tool of the pack before gets its text back, and the r
   await rework(state, OPENED, 'returns-1', 'notes', gates(t.run));
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).steps, [{ args: [], file: { path, content: text } }]);
   const task = t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write'))!.args;
-  assert.ok(flagOf(task, '--note')!.includes(`The output file ${file} already holds the plan of this case as its writer handed it in (plan-ir@1)`));
+  assert.equal(flagOf(task, '--given'), `${path} in your plan was a tool of an earlier version of this pack, and the step may stay as it is. The lines of the file with add_argument give its options`);
+  assert.equal(state.cases[1]!.old_tools, undefined, 'the writer is told once');
   assert.equal(flagOf(task, '--prior-notes'), '-,notes');
   // A rework of the pack before may have put the draft in place already: it is changed there, and it is still what ran.
   await writeFile(file, draft(path)); Object.assign(state.cases[1]!, { stage: 'writing', ran_sha256: createHash('sha256').update(draft(path)).digest('hex') });
@@ -3254,12 +3258,12 @@ test('manuals published again while a writer had its texts in files: the plan na
   const expects = (letter: string, n: number) => [{ after: 2, locator: { reference: entryAt(letter, 'commands/pool', n) } }], whole = { ...rest, item: 'doc:02', expects: expects('a', 1), scripts, steps };
   const beside = { ...whole, scripts: scripts.map(({ name, purpose }) => ({ name, purpose })), steps: steps.map((step) => ({ ...step, file: { path: step.file.path, from: 'peer.py' } })) };
   for (const [name, text] of [['02.json', JSON.stringify(beside)], ['hold.py', HOLD], ['wire.py', WIRE], ['peer.py', PEER]] as const) await writeFile(join(folder, name), text);
-  Object.assign(c, { stage: 'writing', prior: [{ plans: 'plans-0', returns: 'returns-0' }], ran_sha256: shaOf(JSON.stringify(whole, null, 2) + '\n') });
+  Object.assign(c, { stage: 'writing', prior: [{ plans: 'plans-0', returns: 'returns-0' }], ran_sha256: shaOf(planText(whole)) });
   await renew(state, open, { recompose: true }, g);
   assert.deepEqual(JSON.parse(readFileSync(join('renew-1', 'before', '02', 'plan', '02.json'), 'utf8')), whole, 'what it was is kept with its texts');
   await resume(state, g);
   assert.equal(c.stage, 'writing', c.stopped ?? c.carry);
-  assert.deepEqual([JSON.parse(readFileSync(join(folder, '02.json'), 'utf8')).expects, readdirSync(folder).sort(), readFileSync(join(folder, '900001_peer.py'), 'utf8') === PEER], [expects('b', 11), ['02.json', '900001_peer.py', 'hold.py', 'wire.py'], true]);
+  assert.deepEqual([JSON.parse(readFileSync(join(folder, '02.json'), 'utf8')).expects, readdirSync(folder).sort(), readFileSync(join(folder, '900001_peer.py'), 'utf8') === PEER], [[{ after: 2, locator: { reference: shortReference(entryAt('b', 'commands/pool', 11)) } }], ['02.json', '900001_peer.py', 'hold.py', 'wire.py'], true]);
   await next(state, '编写 02', g);
   assert.deepEqual([c.stage, c.attempts.write], ['writing', 2]);
   assert.match(note('write', c), /The writer before you handed in the plan of the last round as it was/);
@@ -3446,15 +3450,8 @@ test('startup host snapshots probe representative client and servers via host-re
   await writeFile(join('records', '00.json'), '{}');
   await next(state, '重组 00', { ...gates(t.run), start });
   const writerCall = t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts' && c.args.includes('write')).at(-1)!;
-  const note = writerCall.args[writerCall.args.indexOf('--note') + 1]!;
-  assert.match(note, /read-only snapshots of the test hosts/);
-  assert.ok(note.includes(`in the directory ${resolve('host-reads')}: `), note);
-  assert.match(note, /clientc in env-clientc\.txt \(2 lines\)/);
-  assert.match(note, /ports-routerb in ports-routerb\.txt \(1 line\)/);
-  assert.match(note, /server231 will be in env-server231\.txt/);
-  assert.match(note, /python-clientc in python-clientc\.txt \(1 line\)/);
-  assert.match(note, /Python 3\.8 is on routerb, with the packages frames 6\.0\.1 and wire 4\.1\.0\. The packages of the operating system are in host-reads/, 'what was put on a host for its scripts is named, a file nobody opens is not enough');
-  assert.match(note, /not read: server999(?![\w ]*\()/);
+  // What a read says that is there stands in the task itself; the note names what is on its way and what brought nothing.
+  assert.match(flagOf(writerCall.args, '--given')!, /^Reads of the test hosts are in host-reads: 1 more stand there, named by host and by the number of the case they were made for; env-server231\.txt, env-server213\.txt, .*python-server213\.txt are being read and may not be there yet; not read: server999$/m);
 
   // A compile that was begun by a pack that did not read the packages reads them when it goes on, and nothing twice.
   const { packages: _packages, ...before } = state.host_reads!;

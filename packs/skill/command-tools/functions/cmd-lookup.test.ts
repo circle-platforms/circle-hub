@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { BULK, lookupFixture, REPORT_ENTRIES, SOURCE_APP, SOURCE_CLI, type LookupFixture } from '../testing/lookup-fixture.ts';
 import { parseLookupArgs } from '../tools/cmd-lookup.ts';
 import { CallFailure } from './call-error.ts';
-import { blockPositions, buildDualTrackAnswer, formatVerifyReport, LOOKUP_BOUNDS, lookupBatch, lookupCommandQa, lookupHeads, lookupParam, stripInlineProvenanceTags, verifyCommands, type LookupSource } from './cmd-lookup.ts';
+import { blockPositions, buildDualTrackAnswer, formatVerifyReport, LOOKUP_BOUNDS, lookupBatch, lookupCommandQa, lookupHeads, lookupNode, lookupParam, stripInlineProvenanceTags, verifyCommands, type LookupSource } from './cmd-lookup.ts';
 import { lockedTree } from './modules/command-check/catalog-selection.ts';
 
 const fixture = lookupFixture();
@@ -519,4 +519,23 @@ test('oversized results leave intact entries in the correct positions and the re
       assert.ok(batch.text.includes('[1/2 --param]') && batch.text.includes('[2/2 --heads]') && batch.text.includes('orbit link on'));
     }
   }
+});
+
+test('a section of the manual is printed by its path, by a name that one section has, or by a reference into it, each entry with what a locator needs', () => {
+  const path = fixture.rows.map((row) => String(row.path)).find((one) => decodeURIComponent(one) === '/manual/cli-orbit/探针管理')!, whole = lookupNode(source, '/manual/cli-orbit/探针管理');
+  const run = fixture.reference(path, '**orbit probe run**'), says = fixture.reference(path, '该命令用于运行一个探针。');
+  assert.ok(whole.startsWith(`# tree:${fixture.root.slice(0, 12)}${path}\n# To cite an entry, write the first line without its # and the @ of the entry behind it.\n@${run.split('@')[1]!.slice(0, 12)}\n**orbit probe run** *<name>*\n@${says.split('@')[1]!.slice(0, 12)}\n`), 'in the order of the manual');
+  assert.equal(lookupNode(source, '探针管理'), whole);
+  assert.equal(lookupNode(source, `tree:${fixture.root}${path}`), whole);
+  // One entry, its hashes whole or cut as a brief prints them.
+  for (const cited of [says, says.replace(/[0-9a-f]{64}/g, (hash) => hash.slice(0, 12))]) assert.deepEqual(lookupNode(source, cited).split('\n').slice(2), [`@${says.split('@')[1]!.slice(0, 12)}`, '该命令用于运行一个探针。', '']);
+  assert.match(lookupNode(source, '/manual/cli-orbit'), /^# Sections below it \(3\): /m);
+});
+
+test('a section that is not there is answered with those whose name is like it, and the look-up of a section takes no command words', () => {
+  assert.match(lookupNode(source, '信标'), /^# No section 信标 in the locked tree\.\n# Sections of this name \(2\):\n/);
+  assert.match(lookupNode(source, 'nothing of the kind'), /^# No section nothing of the kind in the locked tree\.\n/);
+  assert.throws(() => lookupNode(source, '/'), CallFailure);
+  const asked = parseLookupArgs(['--run', 'run', '--node', 'a', '--node', 'b']);
+  assert.deepEqual('nodes' in asked && asked.nodes, ['a', 'b']);
 });

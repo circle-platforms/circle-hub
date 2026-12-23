@@ -58,10 +58,9 @@ test('an analyst is given the files of the manual and of the command tree, and i
   assert.match(text, /Its manual plan-run\/knowledge\/manual\.txt \([^)]+\) and its command tree plan-run\/knowledge\/commands\.txt \([^)]+\): search them with grep\./);
   assert.match(text, /\{"slot":"recomposition_run","reference":"rec:/);
   assert.doesNotMatch(text, /"sha256":/);
-  // The advice on prerequisites is the writer's: it names a tool that the analyst has not, and forbids the search of these files.
+  // No advice for a writer: it names a tool that the analyst has not, and forbids the search of these files.
   assert.match(text, /- Prerequisite check status \(none_declared_or_found_in_recompose\): The recomposition and the product catalog declare none that could be read, which does not prove that there is none\./);
   assert.doesNotMatch(text, /cmd-lookup|before authoring|don't read or search/);
-  assert.match(await task('write'), /- Prerequisite check status \(none_declared_or_found_in_recompose\): [^\n]*cmd-lookup\.ts/);
 });
 
 test('how the cases of a test execution follow one another stands once in a task that holds device output, and in no other', async () => {

@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { fixture } from '../testing/blocks.ts';
+import { CALLS, writerTask } from '../testing/writer-task.ts';
+import { buildCompileBrief, type BriefKnowledge, type CompileBriefV1 } from './authoring-brief.ts';
+import { draftProblems } from './draft-shape.ts';
+import { withDefaults } from './plan-defaults.ts';
+import type { PriorRoundRecord } from './rework-history.ts';
+import { exampleDraft } from './writer-task.ts';
+
+const ROOT = 'a'.repeat(64), hash = (sign: string): string => sign.repeat(64);
+const entry = (path: string, sign: string, statement: string, kind = 'definition') => ({ kind, statement, reference: `tree:${ROOT}${path}@${hash(sign)}` });
+const node = (path: string, children: string[], entries: ReturnType<typeof entry>[] = []) => [path, { path, children: children.map((name) => ({ name, path: `${path}/${name}` })), entries }] as const;
+const knowledge = { root: ROOT, lines: new Map(), parameters: new Map(), nodes: new Map([
+  node('/commands', ['widget', 'show']), node('/commands/widget', ['on']), node('/commands/show', ['widget']),
+  node('/commands/widget/on', [], [entry('/commands/widget/on', '1', 'widget on <arg1:string>\n  Turn it on\n  级别：CLI_LEVEL_CONFIG'), entry('/commands/widget/on', '2', 'widget on <widget_name>', 'usage')]),
+  node('/commands/show/widget', [], [entry('/commands/show/widget', '3', 'show widget [<arg1:string="">]\n  Show it\n  级别：CLI_LEVEL_ENABLE')]),
+  node('/manual/widgets', [], [entry('/manual/widgets', '4', '部件创建后默认停用。', 'text')]),
+]) } as unknown as BriefKnowledge;
+const MANUAL = `tree:${ROOT}/manual/widgets@${hash('4')}`;
+const item = (preconditions: unknown[]) => ({ id: 'doc:01', fields: { autoid: '990000000000000401', title: '查看状态', path: ['文档', '部件', '查看状态'], expected_nodes: [], recomposition: { receipt: `rec:${hash('b')}`, record: {
+  schema: 'recompose-record@2', test_case_identifier: { id: '990000000000000401', title: '查看状态' }, traceability: { source_atoms: [{ id: 'a1', kind: 'action', text: '查看部件' }, { id: 'a2', kind: 'expectation', text: '状态为启用' }] },
+  expected_results: { slots: [] }, preconditions, open_issues: [{ missing: '部件的名称没有写', next_action: '取一个名称', audience: '编写模型', due: '编写之前' }],
+  test_inputs: { actions: [{ atom_id: 'a1', adaptation: { parts: [{ action: 'structural_completion', adapted_text: '查看部件的状态', commands: ['show widget w1'], command_refs: [], equivalence_reason: '', equivalence_refs: [`tree:${ROOT}/commands/show/widget@${hash('3')}`], load_bearing: false, conditions: [] }] } }] } } } } });
+const pre = (more: Record<string, unknown>) => ({ id: 'p1', atom_id: 'a1', status: 'missing', adjudication_state: 'missing_prerequisite', summary: '先创建并启用部件', source_refs: [MANUAL], ...more });
+const briefOf = (preconditions: unknown[] = [pre({})]): CompileBriefV1 => buildCompileBrief({ item: item(preconditions), index: '01', knowledge, policy: null })!;
+const sections = (text: string): string[] => [...text.matchAll(/^## (.*)$/gm)].map((hit) => hit[1]!);
+
+test('the task begins with the author\'s words and one sentence on what the plan is for, and gives each fact once', () => {
+  const text = writerTask({ brief: briefOf(), knowledge, rulings: ['只看一个部件'], references: ['What the device dev0 printed is in device-reads: a.txt'] });
+  assert.ok(text.startsWith(['# The plan of test case 990000000000000401', '', '## What this case has to show', 'Path: 文档 > 部件 > 查看状态', '- a1, step: 查看部件', '- a2, expected result: 状态为启用',
+    'The plan does these steps on the test environment, and each expected result has a check that would fail if the device did not do it.', '- Decided by the user: 只看一个部件', '', 'Write the plan to cases/01/plan/01.json (item doc:01).'].join('\n')), text);
+  assert.deepEqual(sections(text), ['What this case has to show', 'What the recomposition of the case found', 'The test environment', 'The calls of a step (object: methods)', 'Commands', 'What a plan looks like', 'Look-ups and the check', 'What the user asked for, word for word']);
+  for (const once of ['先创建并启用部件', '部件创建后默认停用。', '部件的名称没有写', 'show widget w1', 'node check-plan.ts --file 01.json']) assert.equal(text.split(once).length, 2, once);
+  // A locator takes a reference whose hashes are cut to twelve characters.
+  assert.ok(text.includes(`- tree:${'a'.repeat(12)}/manual/widgets@${'4'.repeat(12)}\n  部件创建后默认停用。`) && !/[0-9a-f]{64}/.test(text));
+  assert.ok(text.includes('- 部件的名称没有写 (next: 取一个名称)') && !text.includes('owner:'));
+});
+
+test('an address of the author that the environment does not have is named, with the field that records what takes its place', () => {
+  const task = (text: string): string => writerTask({ atoms: [{ atom_id: 'a1', kind: 'action', text }] });
+  assert.ok(task('向 10.1.1.7 和 2001:db8::7 发请求').includes('- 10.1.1.7 and 2001:db8::7 are addresses of the author, not of this environment. Where one of this environment takes its place, the binding of that one names it in author_case_literal.'));
+  assert.ok(!task('版本 1.2.3，时间 10:20:30').includes('author_case_literal'));
+});
+
+test('a command is told by its two signatures on one line, under its level and the method that sends it', () => {
+  const text = writerTask({ brief: briefOf(), knowledge, lines: ['widget on w1', 'no such command'] });
+  // A command that only an example of the manual names is one the case needs as well: its level and its parameters stand here too.
+  const cited = structuredClone(knowledge) as BriefKnowledge, spot = cited.nodes.get('/manual/widgets')!;
+  (spot.entries[0] as { statement: string }).statement = '配置示例：\nDemo(config)#widget on w1\n说明：widget 名称自定';
+  assert.match(writerTask({ brief: buildCompileBrief({ item: item([pre({})]), index: '01', knowledge: cited, policy: null })!, knowledge: cited }), /sent with cmd_config:\n- widget on <arg1:string>/);
+  assert.ok(!writerTask({ brief: briefOf(), knowledge }).includes('- widget on'));
+  assert.match(text, /^CLI_LEVEL_ENABLE, sent with cmd_enable:\n- show widget \[<arg1:string="">\]\nCLI_LEVEL_CONFIG, sent with cmd_config:\n- widget on <arg1:string>   manual: widget on <widget_name>$/m);
+});
+
+test('the calls of a step stand by what they send; those of a partition only for a case in one, and never the check of the executor or what the program writes', () => {
+  const text = writerTask({ brief: briefOf(), knowledge });
+  assert.ok(text.includes('- a line on the command line of a device: SEAT_0: cmd_enable, cmd_config\n- a line in the shell of a test host: host1 and host2: cmd\n- a wait of so many seconds: time: sleep'), text);
+  assert.ok(!/cmd_seg_config|table_cell|check_point/.test(text));
+  const inside = structuredClone(briefOf());
+  inside.materials.original_case.execution = { path: [], claims: [{ segment: { named: false }, quote: '分区内' }], scope: null, calls: [] };
+  const partition = writerTask({ brief: inside, knowledge });
+  assert.ok(partition.includes('The author works inside a partition.') && partition.includes('SEAT_0: cmd_enable, cmd_config, cmd_seg_config'));
+  assert.match(partition, /CLI_LEVEL_ENABLE, sent with cmd_seg_config:/, 'the only method there is inside');
+});
+
+test('what a check can ask stands with the calls, and by itself what only blocks can', () => {
+  const said = (checks: { steps: string[]; blocks: string[]; relations: string[] }): string => /^- a check: .*$/m.exec(writerTask({ brief: briefOf(), knowledge, checks }))![0];
+  assert.equal(said({ steps: ['not_found', 'found_times'], blocks: ['found', 'not_found', 'abs_found', 'found_times'], relations: [] }), '- a check: that a text stands in the output of its step; with op not_found, that it does not; with op found_times, that it stands there exactly `count` times');
+  assert.equal(said({ steps: ['not_found'], blocks: ['found', 'not_found', 'found_times'], relations: ['same', 'differs'] }), '- a check: that a text stands in the output of its step; with op not_found, that it does not. In blocks also: with op found_times, that it stands there exactly `count` times; whether two kept outputs are the same or different');
+});
+
+test('a first plan is shown the form of a draft, which is one: the schema knows its fields and the program can fill in the rest', () => {
+  const atoms = [{ atom_id: 'a1', kind: 'action' }, { atom_id: 'a2', kind: 'expectation' }, { atom_id: 'a3', kind: 'expectation' }];
+  const draft = JSON.parse(exampleDraft({ item: 'doc:01', calls: CALLS, atoms })) as Record<string, unknown>;
+  assert.deepEqual(draftProblems(draft), []);
+  assert.deepEqual([(draft.steps as Array<{ method: string }>).map((step) => step.method), (draft.expects as Array<{ locator: unknown }>)[0]!.locator], [['cmd_config', 'cmd_config', 'cmd'], { atom_id: 'a2' }]);
+  assert.deepEqual(withDefaults(draft, { fields: { expected_nodes: [{ reference: 'r2', text: '一' }, { reference: 'r3', text: '二' }], source_atoms: [{ id: 'a2', reference: 'r2' }, { id: 'a3', reference: 'r3' }] } }, null).problems.map((one) => one.code), ['expectation_unchecked'], 'what is left is the check of the other result');
+  assert.ok(!writerTask({ brief: briefOf(), knowledge, held: { form: 'draft', beside: [] } }).includes('What a plan looks like'), 'a writer that has a plan has the form');
+  // With an inventory the bindings name a device and a host that reach each other; in a partition the command goes to the partition.
+  const member = (device: string, type: string, address: string) => ({ device, type, address });
+  const segments = [{ subnet: '192.0.2.0/24', family: 'ipv4' as const, members: [member('dut0', 'load-balancer', '192.0.2.70'), member('host9', 'client', '192.0.2.9')] }, { subnet: '198.51.100.0/24', family: 'ipv4' as const, members: [member('dut0', 'load-balancer', '198.51.100.70'), member('host2', 'server', '198.51.100.2')] }];
+  const near = JSON.parse(exampleDraft({ item: 'doc:01', calls: CALLS, atoms, segments, inside: true })) as Record<string, any>;
+  assert.deepEqual(near.address_bindings, { device: { role: 'dut_interface', family: 'ipv4', device: 'dut0', subnet: '198.51.100.0/24' }, host: { role: 'client_host', family: 'ipv4', device: 'host2', same_subnet_as: 'device' } });
+  assert.deepEqual([draftProblems(near), near.steps.map((step: Record<string, unknown>) => `${step.object}.${step.method}`)], [[], ['SEAT_0.cmd_seg_config', 'SEAT_0.cmd_seg_config', 'host2.cmd']]);
+});
+
+test('a rework says what its file holds and what the last run showed, and when a plan runs again as it is', () => {
+  const round = (n: number, label: string) => ({ round: n, planSource: `r${n}/01.json`, plan: null, deviceEvidence: { round: n, verdict: 'fail', syntaxRejected: [], executionRefused: [], stepExcerpts: [], anomalyLines: [], sessionFiles: {}, logFile: null }, gateRefusals: [], errorSignatures: [], attribution: { round: n, sourceFile: `n${n}`, confidence: 'hypothesis', judged: '未通过', remedy: '', label, evidenceQuotes: [] } }) as unknown as PriorRoundRecord;
+  const text = (label: string, held: { form: 'draft' | 'sent'; beside: string[] }) => writerTask({ round: 3, rounds: [round(1, 'unattributed'), round(2, label)], held });
+  const own = text('unattributed', { form: 'draft', beside: ['a.py'] });
+  assert.match(own, /^# The plan of test case 990000000000000401, round 3 of at most 3, the last one\n/);
+  assert.ok(own.includes('It holds the plan of round 2 as its writer left it, for you to change. The file it names, a.py, stands beside it.'));
+  assert.ok(own.includes('A plan that is left unchanged is not run again.'));
+  assert.deepEqual(sections(own).slice(0, 3), ['What this case has to show', 'The last run (round 2): fail', 'Earlier rounds of this case']);
+  const device = text('target_side', { form: 'sent', beside: [] });
+  assert.ok(device.includes('It puts the cause on the device: the plan is run again as it is when you leave it unchanged.') && device.includes('in the form it was sent in (slots.plan)'));
+});
+
+test('what a specification says of the commands the recomposition names stands in the task with its file and lines, and of other commands nothing', () => {
+  const text = ['# 命令', '**show widget** *\\[widget\\_name\\]*', '', '该命令用于显示部件。', '-----', '列名称含义：', 'ST：状态。', '', '**widget on**', '', '启用。'].join('\n');
+  const task = writerTask({ brief: briefOf(), knowledge, specifications: [{ reference: `src:${hash('c')}`, document: 'spec.md', path: 'recompose-run/sources/evidence', bytes: 200, text }] });
+  assert.ok(task.includes(['## Specifications bound to this compile', `- recompose-run/sources/evidence (spec.md, 200 B), cited as src:${'c'.repeat(12)}`,
+    'On `show widget`, recompose-run/sources/evidence lines 2-7:', '  **show widget** *\\[widget\\_name\\]*', '  该命令用于显示部件。', '  列名称含义：', '  ST：状态。', '', '## The test environment'].join('\n')), task);
+});
+
+test('the texts of a real contract stand in the task: the fixture of the blocks renders without a brief too', () => {
+  const allowed = fixture().profile.allowed;
+  assert.match(writerTask({ calls: allowed }), /## The calls of a step/);
+});
