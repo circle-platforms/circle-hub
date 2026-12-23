@@ -23,8 +23,8 @@
     },
     {
       "path": "functions/modules/fidelity-audit/core.ts",
-      "sha256": "29e53180e4d75731322ebb640f3d1fd9a00183c782de2fb7253d226e9333bc41",
-      "size": 82104
+      "sha256": "c74d23fd61e0e0c66bc13f57933df6f9bcdb4b047349eb76237a7a80752405c3",
+      "size": 86460
     },
     {
       "path": "functions/modules/fidelity-audit/index.ts",
@@ -53,8 +53,8 @@
     },
     {
       "path": "tables/fidelity-brief.output.schema.json",
-      "sha256": "1a0018c6b731db40bf55996f57acfcfacd85846c0079796120876f9e64256fc6",
-      "size": 2731
+      "sha256": "380959d18d72d91962898bf9452b729f35664277438f4df87156f9156fbebd4d",
+      "size": 3217
     },
     {
       "path": "tables/fidelity-verdict.schema.json",

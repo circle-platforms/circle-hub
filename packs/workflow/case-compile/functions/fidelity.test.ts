@@ -34,7 +34,10 @@ const verdict = (brief: FidelityBrief, rows: Array<[string, string, number[]]>) 
 test('the brief lists every authored action beside the plan steps, without the model’s own descriptions, and is stable', () => {
   const brief = fidelityBrief('doc-1:c-1', RECORD, plan())!;
   assert.deepEqual(brief.author_steps.map((s) => s.n), ['a2', 'a3']);
-  assert.deepEqual(brief.author_steps, [{ n: 'a2', text: '配置组件健康检查间隔 60' }, { n: 'a3', text: '客户端用 TCP 查询组件' }], 'the words of the author, and not what the recomposition made of them');
+  // Terse words of an author are read in two ways without the reading of the recomposition. It stands beside them under its own name, and the brief says what it is only where it is there.
+  assert.deepEqual(brief.author_steps, [{ n: 'a2', text: '配置组件健康检查间隔 60', read_as: '配置组件健康检查间隔 60（本环境组件）', why: '合成依据：换成本环境的组件' }, { n: 'a3', text: '客户端用 TCP 查询组件' }]);
+  const plain = fidelityBrief('doc-1:c-1', { ...RECORD, test_inputs: { actions: RECORD.test_inputs.actions.map(({ atom_id, text }) => ({ atom_id, text })) } }, plan())!;
+  assert.deepEqual([brief, plain].map((one) => one.question.some((said) => said.startsWith('read_as and why are'))), [true, false]);
   assert.deepEqual(fidelityState('doc-1:c-1', RECORD, plan())!.author_steps[0], { n: 'a2', text: '配置组件健康检查间隔 60（本环境组件）', author_text: '配置组件健康检查间隔 60', adapted_commands: ['widget health interval 60'], basis: '合成依据：换成本环境的组件' });
   assert.deepEqual(brief.expectations, [{ expectation_id: 'a4', text: '健康检查间隔设置成功' }]);
   assert.deepEqual(brief.blocks[0], { index: 1, host: 'widget-seat', method: 'configure', commands: ['widget health interval 60'], asserts: [{ op: 'found', text: '健康检查间隔设置成功' }] });

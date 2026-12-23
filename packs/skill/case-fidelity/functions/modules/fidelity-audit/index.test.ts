@@ -222,6 +222,9 @@ test('a plan in steps and a plan in blocks read alike: what runs where, and each
   assert.deepEqual(flat.blocks, read());
   assert.deepEqual(blocks.blocks, [...read('b1'), { index: 3, id: 'b3', host: 'dut0', method: 'cmd', commands: ['show version'], asserts: [{ op: 'found_times', text: 'v', count: 3, reads: 'no output of this plan' }] }]);
   assert.ok(isFidelityBrief(blocks));
+  // Which text counts as found, and what a count means, decide whether a check fails; a brief says it of the checks that its plan has.
+  assert.deepEqual([Object.keys(flat.an_entry_holds_when!), Object.keys(blocks.an_entry_holds_when!)], [['not_found', 'found'], ['not_found', 'found', 'found_times']]);
+  assert.deepEqual([flat.blocks_left_out, fidelityBrief('r-1', RECORD, { steps: [call('show version')] })!.an_entry_holds_when], [undefined, undefined]);
 });
 
 // A plan in blocks shows the op in its assertions. One in steps showed "DOWN" for a text that must be absent and for one that must be there.
@@ -275,6 +278,12 @@ test('a file that a plan puts on a host stands once, line by line, with the bloc
     { index: 3, host: 'h1', method: 'cmd', writes: '/tmp/a.py', text: ['import sys', 'print("READY")'] },
     { index: 5, host: 'h2', method: 'cmd', writes: '/tmp/a.py', text: 'the same as in block 3' },
   ]);
+  assert.match(brief.blocks_left_out!, /^1-2, 4: /, 'and it says which ones it leaves out');
+  // A tool of an earlier pack travels compressed: a brief says what its options do and what its lines count, once.
+  const tool = (host: string) => ({ object: host, method: 'cmd', args: ['printf %s H4sIAAAA >/tmp/t.py.b64 && base64 -d </tmp/t.py.b64 | gzip -d >/tmp/t.py && rm -f /tmp/t.py.b64'], keywords: {} });
+  const [first, second] = fidelityBrief('r-1', RECORD, { steps: [tool('h1'), tool('h2')] })!.blocks;
+  assert.match(String(first!.text), /^a tool of the pack that sends requests .* TX lines are what it sent itself, RX lines what reached it/);
+  assert.equal(second!.text, 'the same as in block 1');
   const lines = briefText(brief).split('\n');
   assert.deepEqual(JSON.parse(lines.join('\n')), brief);
   assert.ok(lines.includes('   "print(\\"READY\\")"'), 'a line of a text has a line of its own');
@@ -297,7 +306,7 @@ test('a brief has the length of a long name, the address that stands for one of 
 test('an assertion on a device whose every word the plan wrote itself, in a log format or a request, says which blocks wrote it', () => {
   const block = (id: string, kind: string, object: string, line: string, literal?: string) => ({ id, kind, call: { object, method: 'cmd', args: [line], keywords: {} }, ...(literal ? { output: id, assertions: [{ id: `${id}-a`, output: id, op: 'found', literal }] } : {}) });
   const reads = (literal: string) => fidelityBrief('r-1', RECORD, { blocks: [block('f', 'CONFIG', 'dut0', 'log query custom "probe %c %n"'), block('r', 'CONFIG', 'dut0', 'filter rule "rule1" drop'), block('q', 'STEP', 'host0', 'lookup www.example.com'), block('l', 'OBSERVE_ASSERT', 'dut0', 'show log', literal)] })!.blocks[3]!.asserts;
-  assert.deepEqual(reads('probe .* www\\.example\\.com'), [{ op: 'found', text: 'probe .* www\\.example\\.com', every_word_is_from_the_plan: ['probe (block 1)', 'www.example.com (block 3)'] }]);
+  assert.deepEqual(reads('probe .* www\\.example\\.com'), [{ op: 'found', text: 'probe .* www\\.example\\.com', printed_for_every_request: ['probe (block 1)', 'www.example.com (block 3)'] }]);
   assert.deepEqual(reads('rule1'), [{ op: 'found', text: 'rule1' }]);
   // Without a log format of the plan nothing is known of what the device prints for every request: a table of it shows what it did.
   const table = fidelityBrief('r-1', RECORD, { blocks: [block('c', 'CONFIG', 'dut0', 'widget window size 4096'), block('q', 'STEP', 'host0', 'send 4096 bytes'), block('t', 'OBSERVE_ASSERT', 'dut0', 'show widget', '4096')] })!.blocks[2]!.asserts;
