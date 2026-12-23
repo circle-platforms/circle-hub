@@ -341,6 +341,8 @@ type ExecutionScope = ExecutionContext | Array<ExecutionContext & { atom_id: str
 /** What the audit is told of where the case sits: its original path, the author's declared execution scope and the scope of each session block. */
 export interface AuditScope {
   path?: readonly string[];
+  /** What the author wrote once for every case below a level of that path. */
+  notes?: ReadonlyArray<{ below: string; text: string }>;
   declared?: ExecutionScope | null;
   sessions?: ReadonlyMap<number, ExecutionContext>;
   /**
@@ -381,6 +383,7 @@ function buildBriefParts(item: string, original: unknown, plan: unknown, scope: 
       })));
   const intent = [normalized.intent];
   if (scope.path?.length) intent.push(`Original path (root to this case): ${JSON.stringify(scope.path)}`);
+  for (const note of scope.notes ?? []) intent.push(`Written once by the author for every case below ${JSON.stringify(note.below)}: ${JSON.stringify(note.text)}`);
   if (scope.declared !== undefined) intent.push(`Execution scope declared by the author: ${JSON.stringify(scope.declared)}`);
   for (const [index, session] of scope.sessions ?? []) {
     const block = blocks[index - 1];

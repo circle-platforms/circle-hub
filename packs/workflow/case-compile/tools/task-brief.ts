@@ -4,6 +4,7 @@ import { makeFailurePacket, type FailurePacketBuilt } from './failure-packet-inp
 import { HOW_A_ROUND_RUNS, renderCommandEntries } from '../functions/failure-packet.ts';
 import { specificationSection } from '../functions/specification.ts';
 import { fidelityScope } from '../functions/fidelity.ts';
+import { branchNoteLines } from '../functions/branch-notes.ts';
 import { withScopeUserRulings } from '../functions/authoring-brief.ts';
 import { formatClientCallError } from '../functions/client-cli.ts';
 import { readSourceManifest } from '../functions/source-materials.ts';
@@ -674,7 +675,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
   const scope = role.key === 'fidelity' ? undefined : fidelityScope(siblingFields);
   let brief = renderTaskBrief({
     ...(caseTitle === undefined ? {} : { caseTitle }),
-    casePath: scope?.path, executionContext: scope?.execution_context,
+    casePath: scope?.path, executionContext: scope?.execution_context, ...(scope ? { branchNotes: branchNoteLines(siblingFields) } : {}),
     role,
     ...(frozenRunDir === undefined ? {} : { frozenRunDir }),
     ...(irSchemaSummary ? { irSchemaSummary } : {}),

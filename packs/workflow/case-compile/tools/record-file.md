@@ -71,7 +71,7 @@ One JSON object for one test case. `check-record.ts` builds the full record from
 
 `method.sources`, `evidence_refs`, `source_refs`, `equivalence_refs` and `value_ref` take three forms, copied whole:
 
-- the `reference` of an atom of this item (`fields.atoms[].reference`), such as `src:<64 hex>/kityminder@1/n/<node>`. The reference of another case, or of the whole mind map (its `src:<64 hex>` alone), is refused.
+- the `reference` of an atom of this item (`fields.atoms[].reference`), such as `src:<64 hex>/kityminder@1/n/<node>`, or of one of its `fields.branch_notes`, which the author wrote once for every case of a branch. The reference of another case, or of the whole mind map (its `src:<64 hex>` alone), is refused.
 - the reference of a whole specification that is bound to the run, `src:<64 hex>`: a source file with the slot `evidence` in your task file.
 - `tree:<root>/...@<digest>` as it stands behind `· Ref` in an answer of `cmd-lookup.ts`, with its `@<digest>`.
 

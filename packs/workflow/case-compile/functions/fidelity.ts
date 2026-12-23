@@ -1,4 +1,5 @@
 import { isRecord } from './text.ts';
+import { notesBelow } from './branch-notes.ts';
 import { validContext, validParts, type AuthoredContext } from './execution-context.ts';
 import { managedSession, type ManagedSession } from './managed-sessions.ts';
 import { PLAN_DATA } from './refusal-form.ts';
@@ -19,6 +20,7 @@ export function authorPath(fields: unknown): string[] | undefined {
 
 export interface FidelityScope extends AuthoredContext {
   path?: string[];
+  notes?: ReturnType<typeof notesBelow>;
   execution_contexts?: readonly ManagedSession[];
   execution_criteria?: readonly ExecutionCriterion[];
 }
@@ -26,9 +28,10 @@ export interface FidelityScope extends AuthoredContext {
 export function fidelityScope(fields: unknown, run?: unknown): FidelityScope {
   const context = isRecord(fields) ? fields.execution_context : undefined;
   const groups = isRecord(run) && Array.isArray(run.groups) ? run.groups : [];
-  const group = groups.find(row => isRecord(row) && row.kind === 'case-compile');
+  const group = groups.find(row => isRecord(row) && row.kind === 'case-compile'), notes = notesBelow(fields);
   return {
     path: authorPath(fields),
+    ...(notes.length ? { notes } : {}),
     ...(context !== undefined ? { execution_context: validContext(context) || validParts(context) ? context : null } : {}),
     ...(Array.isArray(group?.execution_contexts) ? { execution_contexts: group.execution_contexts } : {}),
     ...(Array.isArray(group?.execution_criteria) ? { execution_criteria: group.execution_criteria } : {}),
@@ -68,7 +71,7 @@ export function fidelityBrief(item: string, original: unknown, plan: unknown, sc
     ? { ...original, preconditions: original.preconditions.flatMap(row =>
         isRecord(row) && Array.isArray(row.parts) ? row.parts : [row]) }
     : original;
-  return genericFidelityBrief(item, source, plan, { path: scope.path, declared: scope.execution_context, sessions, checks: boundChecks(original, data, blocks.filter(isRecord), scope.execution_criteria ?? []) });
+  return genericFidelityBrief(item, source, plan, { path: scope.path, notes: scope.notes, declared: scope.execution_context, sessions, checks: boundChecks(original, data, blocks.filter(isRecord), scope.execution_criteria ?? []) });
 }
 
 /** message is for the people who read the check on the Hub, english for the model that writes the plan. */

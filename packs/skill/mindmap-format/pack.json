@@ -43,8 +43,8 @@
     },
     {
       "path": "functions/modules/case-structure/index.ts",
-      "sha256": "471fed9d0e21372ca3961738842defaf0a4cfc92382e3c9ae30e58cc1c8a1800",
-      "size": 23587
+      "sha256": "9da1a0eed475a11a2b91b9e0edc763fc9074c846945b8214dee4edb543c8fc02",
+      "size": 25597
     },
     {
       "path": "functions/modules/case-structure/policy.json",

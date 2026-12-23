@@ -228,6 +228,11 @@
       "size": 10780
     },
     {
+      "path": "functions/branch-notes.ts",
+      "sha256": "f01c37696ba4e6cf50ce6c1112807013d615de4e8ad881f16f13125ba2bb40e3",
+      "size": 1781
+    },
+    {
       "path": "functions/call-boundaries.ts",
       "sha256": "a97ab58593c1010b1769b2aba393c2a85d7daaf7b44a0a85403198af2bd67947",
       "size": 3799
@@ -279,8 +284,8 @@
     },
     {
       "path": "functions/checks.ts",
-      "sha256": "6f8c30462fa20c408240221694701dc6eddd001618f126695674417a44e3d5d2",
-      "size": 64914
+      "sha256": "6aa20baf8bd68c0d902f60433621e3d3374ec7f8afcbb8cba30bbb93862464e2",
+      "size": 65023
     },
     {
       "path": "functions/client-cli.ts",
@@ -414,8 +419,8 @@
     },
     {
       "path": "functions/fidelity.ts",
-      "sha256": "1ac5e7eca6cf6709188c63bf252c9595652d39b37eece06f29feccfe90af5a43",
-      "size": 6840
+      "sha256": "9efef832bffe011087f370dcf169cbaa858065b575af299a8ccc9d5cb036e508",
+      "size": 7017
     },
     {
       "path": "functions/field-homes.ts",
@@ -444,8 +449,8 @@
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/core.ts",
-      "sha256": "263b3019757750bb5fcb30c27abaaee0878c9bec3c8d48bed965fd1af1062ce1",
-      "size": 67379
+      "sha256": "75cc002c3842cc8ef6fee3debe957b079603ef252b5c13370adbfe97207b3b6f",
+      "size": 67680
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/index.ts",
@@ -559,8 +564,8 @@
     },
     {
       "path": "functions/generated/skills/mindmap-format/case-structure/index.ts",
-      "sha256": "471fed9d0e21372ca3961738842defaf0a4cfc92382e3c9ae30e58cc1c8a1800",
-      "size": 23587
+      "sha256": "9da1a0eed475a11a2b91b9e0edc763fc9074c846945b8214dee4edb543c8fc02",
+      "size": 25597
     },
     {
       "path": "functions/generated/skills/mindmap-format/case-structure/policy.json",
@@ -744,13 +749,13 @@
     },
     {
       "path": "functions/project.ts",
-      "sha256": "77f790337da60fb72f8c97140fb4466c49562d262601c1deb19a08ad94c7786e",
-      "size": 36618
+      "sha256": "56a99dbf925c4762a0eee791e60b4323bc2209749ddcaf55e32c809e190ac4d6",
+      "size": 36693
     },
     {
       "path": "functions/quote-sources.ts",
-      "sha256": "ca3c62dbb324826f4b3d50f85b499301a8170b279725cbf62e486e3def240bf8",
-      "size": 12599
+      "sha256": "0d6b8902b1ba059d018c99e3540cbc611d24b850514f7c0cbe543a46fa722f25",
+      "size": 12727
     },
     {
       "path": "functions/quote-width.ts",
@@ -774,8 +779,8 @@
     },
     {
       "path": "functions/recompose-check.ts",
-      "sha256": "e75fd1625c7b6caa1eddb83324e96c998c747fb6417080551f18052b3ba82d69",
-      "size": 65895
+      "sha256": "312968f3a34c7b4117fc3a610ce642a0d580cbb55320aa553dbbb032e1ea7cd8",
+      "size": 66251
     },
     {
       "path": "functions/recompose-evidence.ts",
@@ -909,13 +914,13 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "c3d81d0712fb154f951fb9b7e480ec2564ca3559ac4bf13bfd56bd7e533cedad",
-      "size": 55953
+      "sha256": "eae067553ce46f9fcdc5b74b95f74b3dc1e8e7c2fb2ed52b080c7fb9a08775fd",
+      "size": 56104
     },
     {
       "path": "functions/subject.ts",
-      "sha256": "d030656fcd90d6da97fe8b09892c29c23dd7a8f0422b85ac70836993e6a66cf3",
-      "size": 15480
+      "sha256": "0f6d3d92f69899dce9febb6464f739fe118f7d83d94fda6655c39b8175d353fe",
+      "size": 15620
     },
     {
       "path": "functions/sysexits.ts",
@@ -1519,8 +1524,8 @@
     },
     {
       "path": "tools/record-file.md",
-      "sha256": "54655b475f43cfafb68951996aef44655e514166ed35eac22087a99ee679587e",
-      "size": 5614
+      "sha256": "12429dc4e97b2a8d757039d10a407828cc84ff4e915a44160df5442bb5db0170",
+      "size": 5710
     },
     {
       "path": "tools/restart.md",
@@ -1554,8 +1559,8 @@
     },
     {
       "path": "tools/task-brief.ts",
-      "sha256": "6a442352c2758c79f9f3468596c696ac992aaa89a2b8d029f3e69a4ce5ca7af5",
-      "size": 58200
+      "sha256": "30a7d34dea3c240f99d5e933d6587c47e92231f6ec4807a9a49e5819666fab66",
+      "size": 58331
     },
     {
       "path": "tools/workspace-path.ts",

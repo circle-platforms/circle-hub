@@ -47,3 +47,45 @@ test('readMindmapCases unifies module counts, case rules, imprecise/malformed au
   assert.match(rootDocumentId({ nodes: [{ text: '无号树', data: {}, children: [] }] }), /^tree-[0-9a-f]{64}$/);
   assert.throws(() => normalizeMindmap(Buffer.from('[]')), { name: 'MindmapCallError', message: /^Invalid parameters: / });
 });
+
+const read = (...children: any[]) => readMindmapCases({ model: parse(node('root', 'ORBIT', children)), sha256: 'c'.repeat(64) });
+const numbered = (id: string, text: string, data = {}) => node(id, text, [node(`${id}-e`, '期望')], { autoid: `ORBIT-${id}`, auto: 'YES', priority: 2, ...data });
+const said = (one: any) => (one.branch_notes ?? []).map((n: any) => [n.text, n.depth, n.node_id]);
+
+test('what the author wrote once for a branch goes to every case below it, from the root down, with its reference and the level it stands under', () => {
+  const r = read(
+    node('p0', '整份的前置', [], { priority: 3 }),
+    node('m', '模块', [
+      node('p1', '第一行\n第二行', [], { priority: '3' }),
+      numbered('1', '用例一'),
+      node('sub', '子模块', [numbered('2', '用例二')], { priority: 1 }),
+      node('p2', '写在后面的说明', [], { compile_role: 'note' }),
+    ], { priority: 1 }),
+    numbered('3', '用例三'),
+  );
+  const [one, two, three] = r.cases;
+  assert.deepEqual(said(one), [['整份的前置', 0, 'p0'], ['第一行\n第二行', 1, 'p1'], ['写在后面的说明', 1, 'p2']]);
+  assert.deepEqual(said(two), said(one));
+  assert.deepEqual(said(three), [['整份的前置', 0, 'p0']]);
+  assert.equal(one!.path[one!.branch_notes![1]!.depth], '模块');
+  assert.equal(one!.branch_notes![1]!.reference, `src:${'c'.repeat(64)}/kityminder@1/n/p1`);
+  assert.deepEqual(r.unclassified, []);
+});
+
+test('the mark of the author tells a note from a case he left unfinished, and a leaf without a mark stays unclassified', () => {
+  const beside = (data: object) => { const r = read(node('m', '模块', [node('leaf', '一句话', [], data), numbered('1', '用例一')])); return { notes: said(r.cases.find((c) => c.autoid === 'ORBIT-1')).length, cases: r.cases.length, unclassified: r.unclassified.map((u) => u.selector) }; };
+  const note = { notes: 1, cases: 1, unclassified: [] };
+  assert.deepEqual(beside({ priority: 3 }), note);
+  assert.deepEqual(beside({ priority: 3, resource: ['1_2_3'] }), note, 'a tag makes no case of a marked precondition');
+  assert.deepEqual(beside({ compile_role: 'note', priority: 2 }), note, 'a declared role goes before the mark');
+  assert.deepEqual(beside({}), { notes: 0, cases: 1, unclassified: ['n/leaf'] });
+  for (const unfinished of [{ priority: 2 }, { resource: ['Function'] }]) assert.equal(beside(unfinished).notes, 0);
+  for (const named of [{ priority: 3, autoid: 'ORBIT-9' }, { priority: 3, auto: 'YES' }, { priority: 3, compile_role: 'case' }]) assert.deepEqual([beside(named).notes, beside(named).cases], [0, 2]);
+  assert.equal(beside({ priority: 3, compile_role: 'group' }).notes, 0);
+});
+
+test('a precondition inside a case is that case\'s own, with a tag too, and a map without notes reads as it did', () => {
+  const inside = read(node('m', '模块', [numbered('1', '用例一', {}), node('2', '用例二', [node('p', '自己的前置', [], { priority: 3, resource: ['1_2_3'] }), node('s', '步骤', [node('e', '期望')])], { autoid: 'ORBIT-2', auto: 'YES' })]));
+  assert.ok(inside.cases.every((c) => c.eligible && !Object.hasOwn(c, 'branch_notes')));
+  assert.deepEqual(inside.cases[1]!.atoms.map((a) => a.content), ['用例二', '自己的前置', '步骤', '期望']);
+});
