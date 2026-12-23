@@ -107,7 +107,7 @@ export interface Position {
     /** Where the plans are collected to next: a collection never goes into a directory that holds one. */
     plans: { dir: string; latest?: string };
     /** The merge of the batch the round is at. `batch` is its number when the compile has more than one: the merge tool is given it. */
-    merge: { dir: string; run: string | null; refused: string | null; in_progress?: boolean; /** The merge run of a merge that is under way: the Hub may have sent its workbook to the devices. */ started?: string; batch?: number };
+    merge: { dir: string; run: string | null; refused: string | null; in_progress?: boolean; /** The merge run of a merge that is under way: the Hub may have sent its workbook to the devices. */ started?: string; batch?: number; /** While this batch is on the devices: the next one of the round, whose merge has not begun. */ ahead?: { dir: string; batch: number } };
     /** The merge run of every round that has one, oldest first. */
     merge_runs: string[];
     /** What the Hub said of the merge of the batch the round is at, where it gave no judgement of it: the batch is to be taken apart (tools/pipeline.ts apart). */
@@ -439,6 +439,7 @@ export async function position(input: { state: string; open: string; recomposeDi
   const at = batchNumbers.find((batch) => !isBack(batch)) ?? batchNumbers.at(-1)!;
   const merge = merges.find((m) => m.batch === at) ?? { batch: at, run: null, latest: undefined, refused: null, inProgress: false };
   const { run, latest, refused, inProgress, started } = merge;
+  const ahead = run !== null && !isBack(at) ? batchNumbers.find((batch) => batch !== at && !isBack(batch) && !merges.some((one) => one.batch === batch)) : undefined;
   const complete = (returned.length > 0 || waiting && settledUnsent.size > 0) && batchNumbers.every(isBack);
   // Where nothing is left to run and some had failed before the rest was opened anew, the round is over with their returns.
   const over = failedBefore.length > 0 && inPlay.every((c) => left.has(c.autoid)) ? { batch: at, dir: failedBefore[0]!.failed_in!, index: await readIndex(failedBefore[0]!.failed_in!) as Record<string, unknown> } : null;
@@ -532,7 +533,7 @@ export async function position(input: { state: string; open: string; recomposeDi
       excluded: state.cases.filter((c) => c.stage === 'excluded' && !c.next_round).map(leftOut),
       reviewed: inPlay.filter((c) => c.review?.length).map((c) => ({ autoid: c.autoid, notes: c.review! })),
       plans: { dir: join(round, `${PLANS_PREFIX}${(planDirs.at(-1)?.n ?? 0) + 1}`), ...(latestPlanDir ? { latest: latestPlanDir } : {}) },
-      merge: { dir: inProgress ? latest!.dir : dirOfBatch(round, MERGE_PREFIX, (latest?.n ?? 0) + 1, at), run, refused, ...(inProgress ? { in_progress: true, ...(started ? { started } : {}) } : {}), ...(batched ? { batch: at } : {}) },
+      merge: { dir: inProgress ? latest!.dir : dirOfBatch(round, MERGE_PREFIX, (latest?.n ?? 0) + 1, at), run, refused, ...(inProgress ? { in_progress: true, ...(started ? { started } : {}) } : {}), ...(batched ? { batch: at } : {}), ...(ahead !== undefined && latestPlanDir !== undefined ? { ahead: { dir: dirOfBatch(round, MERGE_PREFIX, 1, ahead), batch: ahead } } : {}) },
       merge_runs: everyRun,
       ...(unjudgedFile !== undefined && existsSync(unjudgedFile) ? { unjudged: unjudgedFile } : {}), ...(waits.length ? { waiting: waits.map((c) => ({ k: c.k, autoid: c.autoid, reason: c.excluded ?? '' })) } : {}),
       delivery: { dir: join(input.dir ?? '', `${DELIVERY_PREFIX}${((await numbered(input.dir || '.', DELIVERY_PREFIX)).at(-1)?.n ?? 0) + 1}`) },

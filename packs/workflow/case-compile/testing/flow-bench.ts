@@ -85,7 +85,8 @@ export async function makeWorld(options: Options = {}) {
   const resubmits: Array<{ run: string; model: string; plans: string }> = [], deviceReads: Array<{ booking: string; device: string; line: string; out: string; bed?: string; inventory?: string }> = [];
   const asked = new Map<string, number>(), tally = (key: string): number => { const n = (asked.get(key) ?? 0) + 1; asked.set(key, n); return n; };
   const deviceRuns = { n: 0 }, sliceLeft = { n: -1 };
-  let opens = 0, batchPlanRuns = 0, now = Date.UTC(2026, 10, 26, 4, 0, 0), inCommand = false, working = 0, most = 0;
+  let opens = 0, batchPlanRuns = 0, now = Date.UTC(2026, 10, 26, 4, 0, 0), working = 0, most = 0;
+  const running: string[] = [];
   const wordsOf = (line: string): string[] => [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]!);
   const at = (words: string[], name: string): string | undefined => { const i = words.indexOf(name); return i < 0 ? undefined : words[i + 1]; };
   const expand = (word: string): string => (word === '%HUB_URL%' ? (options.hubUrl ?? 'http://127.0.0.1:9/mcp') : word === '%PLUMB_URL%' ? 'https://127.0.0.1:9' : word);
@@ -152,8 +153,10 @@ export async function makeWorld(options: Options = {}) {
   };
 
   const execute = async (command: string, opts: { timeout?: number; label?: string } = {}): Promise<Out> => {
-    assert.equal(inCommand, false, 'one command at a time');
-    inCommand = true;
+    // Two tools that write the state of the compile never run side by side. The next batch is made ready while the returns of the one before are waited for, and neither writes it.
+    const name = ['download-returns.ts', 'open-merge.ts'].find((tool) => command.split('\n')[0]!.includes('/tools/' + tool)) ?? 'other';
+    assert.ok(running.length === 0 || (running.length === 1 && name !== 'other' && running[0] !== 'other' && running[0] !== name), 'one command at a time: ' + [...running, name].join(', '));
+    running.push(name);
     try {
       commands.push(command); labels.push(opts.label ?? '');
       assert.ok(opts.timeout !== undefined && opts.timeout <= 600 && opts.label, 'each command names itself and takes at most what a command may');
@@ -309,7 +312,7 @@ export async function makeWorld(options: Options = {}) {
         return { code: 0, output: JSON.stringify({ out, totals: { cases: count, accepted: count, failed: 0, unsettled: 0, unrun: 0 }, files: { 'case.xlsx': 'd'.repeat(64), 'delivery_report.md': 'e'.repeat(64) }, runs: argv[argv.indexOf('--runs') + 1]!.split(','), added_runs: [], hints: [], booking: { run: BOOKING, state: 'released' }, reply: '测试脑图共 ' + count + ' 条测试用例：生成成功 ' + count + ' 条，失败 0 条。\n自动化用例 Excel：' + out + '/case.xlsx\n交付报告：' + out + '/delivery_report.md\n测试环境的预订已释放。', message: '交付目录已组好：最后回复原样用 reply，不另加表格或逐条重述', cases: Array.from({ length: count }, (_, n) => ({ autoid: autoidOf(n), status: 'accepted', label: '交付' })) }) };
       }
       throw new Error('the world has no tool ' + tool);
-    } finally { inCommand = false; }
+    } finally { running.splice(running.indexOf(name), 1); }
   };
 
   const agent = async (prompt: string, opts: { agentType?: string; label?: string; phase?: string; schema?: object; model?: string; maxDurationMs?: number }): Promise<unknown> => {

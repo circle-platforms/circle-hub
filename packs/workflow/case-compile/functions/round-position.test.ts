@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -110,6 +110,12 @@ test('a compile of several batches is at the first batch that has not come back 
   assert.deepEqual(await at(), [{ dir: 'merge-1', run: null, refused: null, batch: 1 }, { dir: 'returns-1', done: null, batches: { all: 2, back: 0 } }, []]);
   merged('merge-1', MERGE);
   assert.deepEqual(await at(), [{ dir: 'merge-2', run: MERGE, refused: null, batch: 1 }, { dir: 'returns-1', done: null, batches: { all: 2, back: 0 } }, [MERGE]]);
+  // While the first is on the devices the second can be made ready, with the plans that were collected for the round. Once that has begun, or the first is back, there is nothing to make ready.
+  mkdirSync('plans-1');
+  assert.deepEqual((await at())[0], { dir: 'merge-2', run: MERGE, refused: null, batch: 1, ahead: { dir: 'merge-1-b2', batch: 2 } });
+  mkdirSync('merge-1-b2');
+  assert.deepEqual((await at())[0], { dir: 'merge-2', run: MERGE, refused: null, batch: 1 });
+  rmSync('merge-1-b2', { recursive: true });
   // The first batch is back: the round goes on with the second, whose merge and returns are kept under its own number.
   returns('returns-1', [{ item: autoid(0), verdict: 'pass' }, { item: autoid(1), verdict: 'fail', log: 'j/cases/b/log.txt' }]);
   assert.deepEqual(await at(), [{ dir: 'merge-1-b2', run: null, refused: null, batch: 2 }, { dir: 'returns-1-b2', done: null, batches: { all: 2, back: 1 } }, [MERGE]]);

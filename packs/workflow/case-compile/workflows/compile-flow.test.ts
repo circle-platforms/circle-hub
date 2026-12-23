@@ -822,6 +822,26 @@ test('a compile of several batches reworks a case that failed in a later batch: 
   assert.deepEqual([distinct(reworked.map((call) => String(flag(call, '--from')))), new Set(reworked.map((call) => flag(call, '--dir'))).size], [['run_01batchplanbatchplan002', 'run_01batchplanbatchplan003'], 2]);
 });
 
+test('while a batch is on the devices the next one is made ready up to its merge run, and is handed in when the returns of the first are here', async () => {
+  const steps = (w: Awaited<ReturnType<typeof makeWorld>>): string[] => w.commands.filter((c) => ['open-merge.ts', 'download-returns.ts', 'pipeline.ts'].includes(toolOf(c)) && (toolOf(c) !== 'pipeline.ts' || c.includes(' collect ')))
+    .map((c) => toolOf(c) === 'open-merge.ts' ? 'merge ' + word(c, '--batch') : toolOf(c) === 'download-returns.ts' ? 'wait ' + basename(word(c, '--out')) : c.includes('--out') ? 'collect' : 'look at the hosts');
+  const w = await makeWorld({ cases: 5, batchSize: 2, slices: 4 }), result = await w.run(startArgs());
+  assert.equal(result.status, 'done', String(result.reason ?? ''));
+  const all = steps(w), look = all.indexOf('look at the hosts');
+  assert.ok(all.indexOf('merge 2') < all.lastIndexOf('wait returns-1') && all.lastIndexOf('wait returns-1') < look, all.join(', '));
+  assert.equal(all.slice(0, look).filter((one) => one === 'merge 2').length, 3, 'its plan run, its plans and its workbook');
+  assert.deepEqual(all.slice(look, look + 4), ['look at the hosts', 'merge 2', 'merge 2', 'merge 3'], 'its merge run and the hand-in, after a look at the hosts, and then the third is made ready');
+  assert.equal(all.filter((one) => one === 'collect').length, 1, 'the plans of the round are collected once');
+
+  // What goes wrong ahead of time stops nothing: the batch is merged when its turn comes.
+  let broken = 1;
+  const again = await makeWorld({ cases: 5, batchSize: 2, slices: 4, intercept: (tool, argv) => (tool === 'open-merge.ts' && argv[argv.indexOf('--batch') + 1] === '2' && broken-- > 0 ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成' } : undefined) });
+  const gone = await again.run(startArgs());
+  assert.equal(gone.status, 'done', String(gone.reason ?? ''));
+  assert.ok(steps(again).indexOf('merge 2') < steps(again).lastIndexOf('wait returns-1'));
+  assert.ok(again.logs.some((line) => line.startsWith('提前准备第 2 批没有做完')), again.logs.join('\n').slice(0, 2000));
+});
+
 test('a compile with a batch for each case is run to its end in one launch: a round or a batch not reached before starts the count of steps again', async () => {
   // The curl compile of 2026-12-16 to 12-18: 27 cases, one batch each, and cases that fail in every round. Its launches stopped five times at 256 steps while the batches were still coming back.
   const failed = autoidOf(26);
