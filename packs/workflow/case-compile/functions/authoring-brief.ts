@@ -591,7 +591,7 @@ function managedCallLines(calls: NonNullable<NonNullable<ReturnType<typeof execu
   ];
   return [
     ...calls.map((call) => `  · ${call.object}.${call.method}(context=${call.keywords.context})${of(call).map((part) => `; ${part}`).join('')}`),
-    ...(rules.size ? ['Criteria that the executor measures on the result of these calls, each on the service it names. One counts only where execution_requirements binds it:', ...[...rules.values()].map((rule) => `  · ${rule.id}${rule.resource ? ` (service ${rule.resource})` : ''}: ${criterionTakes(rule)}`)] : []),
+    ...(rules.size ? ['Criteria that the executor measures on the result of these calls, each on the service it names. They count only where execution_requirements binds them, one entry for every original expectation: {after: the number of the step, expectation: its reference in expected_nodes, criterion: the id}. Such a plan has expects: [] and no slot_bindings, criteria or obligations; any other plan has an assertion for every expectation:', ...[...rules.values()].map((rule) => `  · ${rule.id}${rule.resource ? ` (service ${rule.resource})` : ''}: ${criterionTakes(rule)}`)] : []),
   ];
 }
 

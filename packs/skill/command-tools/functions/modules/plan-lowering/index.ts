@@ -791,10 +791,15 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   const addrResult = resolveAddressBindings(ir.address_bindings, ctx);
   problems.push(...addrResult.problems);
   const uses: AddressUse[] = [], quotedAt: string[] = [];
-  const quoteOf = (locator: unknown, pointer: string) => {
-    const q = resolveQuoteLocator(locator as QuoteLocator, ctx, pointer, problems);
+  const quoteOf = (locator: unknown, pointer: string, q = resolveQuoteLocator(locator as QuoteLocator, ctx, pointer, problems)) => {
     if (q && !quotes.some((e) => e.reference === q.reference && e.text === q.text)) { quotes.push(q); quotedAt.push(pointer); }
     return q;
+  };
+  // The checks compare the quote of an assertion with the whole sentence of the case. A part of the sentence that a locator picks is what the assertion looks for where it
+  // gives no text of its own. On 2026-12-23 two writers counted characters over 61 turns for spans that were then refused.
+  const sentenceOf = (locator: unknown, pointer: string) => {
+    const part = resolveQuoteLocator(locator as QuoteLocator, ctx, pointer, problems), atom = part && ctx.atoms?.find((a) => a.reference === part.reference && a.text.includes(part.text));
+    return { quote: quoteOf(locator, pointer, atom ? { reference: atom.reference, text: atom.text } : part) ?? { reference: '', text: '' }, words: part?.text ?? '' };
   };
   const declaredAddresses = new Set(Object.keys(ir.address_bindings ?? {}));
   const cleanupMode: CleanupMode = ir.cleanup_mode ?? 'auto', sub = <T>(v: T, p: string) => substituteAddressTokens(v, addrResult.resolved, declaredAddresses, p, problems, uses);
@@ -966,8 +971,8 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       sendsAs(`/blocks/${bi}`, width, parts.length);
       if (Array.isArray(next.assertions)) next.assertions = next.assertions.map((a, ai) => {
         if (!isRecord(a)) return a;
-        const { locator, ...rest } = a, q = quoteOf(locator, `/blocks/${bi}/assertions/${ai}/locator`);
-        return { ...rest, literal: typeof a.literal === 'string' ? a.literal : (q?.text ?? ''), quote: q ?? { reference: '', text: '' } };
+        const { locator, ...rest } = a, { quote, words } = sentenceOf(locator, `/blocks/${bi}/assertions/${ai}/locator`);
+        return { ...rest, literal: typeof a.literal === 'string' ? a.literal : words, quote };
       });
       const q = takeLoc(next, 'locator', `/blocks/${bi}`);
       if (q || isRecord(next.locator)) { delete next.locator; next.quote = q ?? { reference: '', text: '' }; }
@@ -981,7 +986,7 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       const rawCtx = sub(ir.block_context, '/block_context'), mapRow = (arr: Array<Record<string, unknown>> | undefined, p: string) => arr?.map((row, i) => { const r = { ...row }, q = takeLoc(r, 'locator', `${p}/${i}`); if (q) { delete r.locator; r.quote = q; } return r; }) ?? [];
       blockContext = { preconditions: mapRow(rawCtx.preconditions, '/block_context/preconditions'), causal_links: mapRow(rawCtx.causal_links, '/block_context/causal_links'), responders: mapRow(rawCtx.responders, '/block_context/responders') };
     }
-    if (Array.isArray(ir.criteria)) criteria = sub(ir.criteria, '/criteria').map((c, ci) => { const next = { ...c }, q = quoteOf(next.locator, `/criteria/${ci}/locator`); delete next.locator; next.quote = q ?? { reference: '', text: '' }; next.scope_root = ctx.knowledgeRoot; return next; });
+    if (Array.isArray(ir.criteria)) criteria = sub(ir.criteria, '/criteria').map((c, ci) => { const next = { ...c }, { quote } = sentenceOf(next.locator, `/criteria/${ci}/locator`); delete next.locator; next.quote = quote; next.scope_root = ctx.knowledgeRoot; return next; });
   } else {
     const cleanTargets: Array<Cleanup & { ptr: string }> = [];
     steps = sub(ir.steps ?? [], '/steps').flatMap((s, si) => {
@@ -1001,7 +1006,7 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       return [...(width ? [{ ...width, description: HOST_WIDTH_TEXT }] : []), ...(lines ?? []).slice(0, -1).map((line, n) => ({ ...own, args: [line], ...(typeof own.description === 'string' ? { description: `${own.description}（第 ${n + 1} 段）` } : {}) })), own];
     });
     for (const c of deriveCleanups(cleanTargets)) { origins.push(c.origin); steps.push({ object: c.object, method: c.method, args: [c.line], keywords: cleanupKeywords(c), cleanup: true, ...(c.refs ? { author_step_refs: c.refs } : {}), description: `清理 ${c.id}` }); }
-    expects = sub(ir.expects ?? [], '/expects').map((e, ei) => { const q = quoteOf(e.locator, `/expects/${ei}/locator`); return { ...(e.op ? { op: e.op } : {}), ...(e.basis ? { basis: e.basis, rationale: e.rationale } : {}), text: e.text ?? (q?.text ?? ''), quote: q ?? { reference: '', text: '' }, after: placedAt(e.after, `/expects/${ei}/after`) }; });
+    expects = sub(ir.expects ?? [], '/expects').map((e, ei) => { const { quote, words } = sentenceOf(e.locator, `/expects/${ei}/locator`); return { ...(e.op ? { op: e.op } : {}), ...(e.basis ? { basis: e.basis, rationale: e.rationale } : {}), text: e.text ?? words, quote, after: placedAt(e.after, `/expects/${ei}/after`) }; });
   }
   requirements = ir.execution_requirements?.map((row, i) => ({ ...row, after: placedAt(row.after, `/execution_requirements/${i}/after`) }));
   const scripts = sub(ir.scripts, '/scripts');

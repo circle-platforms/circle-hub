@@ -14,7 +14,7 @@ address_bindings: object — Name each test-environment address used in the plan
     same_subnet_as: string (non-empty) — Key of another address binding: take an address on the same subnet. Bindings linked this way are chosen together, on a subnet on which each of them has an address
     exclude_seats: array of string (non-empty) — Exclude these inventory device names from selection
     literal: string (non-empty) — Required when role is custom: the address itself. An address that is neither in the inventory nor in 2001:db8::/32 may also stand directly in a command or an assertion
-    author_case_literal: string (non-empty) — Author's original address from the test case that this binding stands for. The change is recorded in recomposition.rebindings. replacements has an entry for it too only where the chosen address differs and stands in a command parameter or keyword as a word by itself, as the host of an http:// or https:// URL, or as the address of address/prefix; in any other place, such as an ftp:// or scp:// URL, the address is put in all the same
+    author_case_literal: string (non-empty) — Author's original address from the test case that this binding stands for. The program records the change
     service: object — Optional when role is backend_server: restrict selection to the registered service (proto and port) in the test-environment inventory; rejected if no address or multiple distinct addresses match:
       proto*: "tcp" | "udp" — Service transport protocol
       port*: integer (1..65535) — Service port
@@ -34,9 +34,9 @@ manual_cleanup_blocks: array — Used with cleanup_mode manual: one entry for ea
   precondition_locator: Quote locator (see section below) — Source locator when this cleanup undoes an added prerequisite step
   reason*: string (non-empty)
   rationale*: string (non-empty)
-slot_bindings: array — Maps each expected-result slot in the recomposed record to the assertion IDs implementing it. Omit it together with execution_requirements. A plan with assertions lists every slot here with at least one assertion ID. If omitted there, lowering lists every slot from the recomposed record with no assertions, items:
+slot_bindings: array — Maps each expected-result slot in the recomposed record to the assertion IDs implementing it: every slot, each with at least one ID. Omit it together with execution_requirements, items:
   slot*: string (non-empty) — Expected-result slot ID (expected_results.slots[].slot_id in the recomposed record)
-  assertions*: array (minItems 1) of string (non-empty) — Assertion IDs implementing this expected result: in blocks mode assertions[].id, in steps mode the id of an entry of expects or its place there from 1, written as a string. Each of them quotes the whole sentence of that expected result, without span
+  assertions*: array (minItems 1) of string (non-empty) — Assertion IDs implementing this expected result: in blocks mode assertions[].id, in steps mode the id of an entry of expects or its place there from 1, written as a string
 steps: array — Linear step list paired with expects; ignored when blocks is present, items:
   id: string (non-empty)
   object*: string (non-empty)
@@ -47,7 +47,7 @@ steps: array — Linear step list paired with expects; ignored when blocks is pr
   author_step_refs: array (minItems 1, maxItems 32) of string (non-empty) — Ids of the author's action atoms this step carries out (atoms of kind action in items/<n>.json). A step may leave it out; every action atom has to be named by at least one step or block
   precondition_locator: Quote locator (see section below) — Source locator when this step adds a prerequisite (lowers to precondition_source; see plan-fields.md). For linear steps only: in blocks mode the source stands in block_context.preconditions
   file: Host file (see section below) — A file this step puts on a test host: write its whole text in content and leave args as []. The program writes the commands that carry it. A Python script goes into scripts where the brief says that the executor runs scripts
-execution_requirements: array (minItems 1) — Binds the original expectations to criteria that the executor measures on the result of a managed call. after is the step number (in blocks mode that of the block, which then has output with its own id), expectation cites the original expectation, criterion is the id of a criterion the brief lists with the call. Either every original expectation has one entry here and the plan has no assertions, criteria or obligations of its own, or this field is left out. The addresses in the command of that step are those registered for the service the criterion names, or written by the author; where steps before it configure one of them, it is that one, items:
+execution_requirements: array (minItems 1) — Binds the original expectations to criteria that the executor measures on the result of a managed call, where the brief lists such criteria with the call: after is the number of the step (in blocks mode of the block, which then has output), expectation the reference of the original expectation, criterion the id. Every original expectation has one entry, and the plan has no assertions, criteria or obligations of its own, items:
   after*: integer (1..)
   expectation*: string (non-empty)
   criterion*: string (non-empty)
@@ -92,7 +92,7 @@ blocks: array — Block-mode plan; when present, lowering uses blocks. Look up r
     literal: string (non-empty) — Text to check in output, written as the output prints it. For found, not_found and found_times every sign stands for itself and a run of blanks matches any run of blanks; for abs_found the text is looked for character for character, blanks too. The log of a finished case shows the pattern made from it: status:[ \t]+NOERROR for the text status: NOERROR. Defaults to the verbatim slice resolved from locator when omitted
     count: integer (1..) — Goes with op found_times and with no other op: an integer from 1. The check passes when the text occurs exactly this many times in the whole output, counted without overlap. The output of a device command or a shell command begins with the echo of the command, and the text is counted there too; what a script printed has no echo
     expectation*: string (non-empty)
-    locator*: Quote locator (see section below) — Quote locator for this assertion (lowers to quote): the expected result it serves, its whole text. The literal need not stand in it; a value of an action sentence goes into literal
+    locator*: Quote locator (see section below) — Quote locator for this assertion: the expected result it serves (lowers to quote, its whole sentence). The literal need not stand in it
     criterion: string (non-empty) — Id of an entry in criteria[] of this plan. A criterion of the executor is bound in execution_requirements instead
 block_context: object — Blocks mode only. Preconditions, causal links, and responders for blocks mode (same structure as block_context in plan-fields.md, using locator instead of quote):
   preconditions: array, items:

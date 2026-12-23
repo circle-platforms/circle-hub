@@ -34,7 +34,7 @@ test('a plan that waits for its recomposition is told why in both languages, wha
 });
 
 test('a call that the workbook or the executor cannot take is told in both languages', () => {
-  says(checkContractShape(f.subject(plan([{ kind: 'SLEEP', id: 'wait', call: { object: 'clock', method: 'pause', args: ['99999'], keywords: {} } }, { kind: 'OBSERVE_ASSERT', id: 'observe', call: call(), assertions: [assertion()] }]))), '等待值必须是配置上限内的正整数');
+  assert.match(says(checkContractShape(f.subject(plan([{ kind: 'SLEEP', id: 'wait', call: { object: 'clock', method: 'pause', args: ['99999'], keywords: {} } }, { kind: 'OBSERVE_ASSERT', id: 'observe', call: call(), assertions: [assertion()] }]))), '等待的秒数是 1 到 '), /^a wait is a whole number of seconds from 1 to \d+, in digits, and this is "99999"$/);
   says(checkContractShape(hostInput('echo "x') as Subject), '引号成对且不能以反斜杠结尾', 'POSIX');
   says(checkContractShape(flat((data) => { data.steps.push({ object: 'widget-check', method: 'literal', args: ['x'], keywords: {} }); })), '断言写入 expects，带引文和 after', 'expects', 'after');
   const cell = says(checkContractShape(hostInput(`echo a,'"'`) as Subject), 'G 写法 mixed_quotes', 'mixed_quotes');

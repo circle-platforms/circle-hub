@@ -88,6 +88,18 @@ test('flat expectations also require an object locator before looking up a sourc
   ]);
 });
 
+test('an assertion quotes the whole sentence of the case: the part its locator picks is what it looks for, and a passage of the manual is quoted as it is picked', () => {
+  const locator = { atom_id: 'a4', span: [4, 8] }, sentence = { reference: QUOTE_REF, text: '健康检查设置成功' };
+  const out = lowerPlanIr({ schema: 'plan-ir@1', item: 'i', handling: 'handled', text: 't', slot_bindings: [{ slot: 'e1', assertions: ['row'] }],
+    blocks: [{ id: 'read', kind: 'OBSERVE_ASSERT', output: 'read', call: { object: 'seat0', method: 'command', args: ['show widget'], keywords: {} }, locator: { reference: `tree:${ROOT}/m@1`, line_range: [2, 2], span: [0, 4] },
+      assertions: [{ id: 'row', op: 'found', locator }, { id: 'value', op: 'found', literal: '192.0.2.200', locator }] }],
+    criteria: [{ id: 'c1', locator }] }, ctx());
+  assert.ok(out.ok, JSON.stringify(out));
+  const { blocks: [block], criteria } = out.payload.slots!.plan[0]!.data as any;
+  assert.deepEqual(block.assertions.map((row: any) => [row.literal, row.quote]), [['设置成功', sentence], ['192.0.2.200', sentence]]);
+  assert.deepEqual([criteria[0].quote, block.quote.text], [sentence, 'beta']);
+});
+
 test('specializePlanIrSchema narrows call oneOf and closed enums per run', () => {
   const s = specializePlanIrSchema(BASE_IR_SCHEMA as Record<string, unknown>, ctx().profile!, {
     enabled: [{ object: 'seat0', method: 'command', parameters: [{ name: 'cli', kind: 'positional_only', required: true }] }],
@@ -155,8 +167,7 @@ test('lowerPlanIr resolves symbolic subnets, verbatim locators, auto reverse/pai
   assert.equal(data.steps[3].args[0], 'curl http://192.0.2.90:80');
   // Cleanup in reverse order: paired 'on'->'off' (not skipped even if runner), inverse rule for health; 'widget pool' is runner-covered and skipped.
   assert.deepEqual(data.steps.slice(4).map((s: any) => s.args[0]), ['widget feature off 192.0.2.74', 'no widget health p1']);
-  assert.equal(data.expects[0].text, '健康检查');
-  assert.deepEqual(plan.quotes, [{ reference: QUOTE_REF, text: '健康检查' }]);
+  assert.deepEqual([data.expects[0].text, data.expects[0].quote, plan.quotes], ['健康检查', { reference: QUOTE_REF, text: '健康检查设置成功' }, [{ reference: QUOTE_REF, text: '健康检查设置成功' }]]);
   assert.equal(data.recomposition.case_id, 'case-1');
 
   // Missing IPv6 candidate fails closed explicitly.
