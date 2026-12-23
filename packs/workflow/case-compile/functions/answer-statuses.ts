@@ -7,12 +7,25 @@ export interface AnswerStatus {
   item: string;
   /** The partition of the result the item is in. */
   disposition: string;
-  /** For each requirement its status and what its claims that did not pass state (their texts). */
-  requirements: Array<{ requirement: string; status: string | null; statements: string[] }>;
+  /**
+   * For each requirement its status and what its claims that did not pass state (their texts). `failed`: a check of it ran and found against the item. A requirement that is neither satisfied nor
+   * failed was not judged: its checks came to no verdict (one broke, one ran out of time), and that says nothing of the item.
+   */
+  requirements: Array<{ requirement: string; status: string | null; failed: boolean; statements: string[] }>;
 }
 
 const rowsOf = (value: unknown): Array<Record<string, unknown>> => (Array.isArray(value) ? value.filter(isRecord) : []);
 const statusOf = (requirement: Record<string, unknown>): string | null => (typeof requirement.status === 'string' ? requirement.status : null);
+/** Told by the registered status and verdicts, never by the words of a statement. A check that broke hides one that failed in the status, and not in the statements. */
+const failedBy = (requirement: Record<string, unknown>, statements: ReadonlyArray<Record<string, unknown>>): boolean => requirement.status === 'unsatisfied' || statements.some((statement) => statement.verdict === 'fail');
+
+/** The codes by which the Hub says of a hand-in it did not take that it could not check it, and nothing of what was handed in: a check broke, or the Hub did not read one of its own sources. */
+const UNCHECKED: ReadonlySet<unknown> = new Set(['check_error', 'SOURCE_READ_FAILED', 'SOURCE_READ_LIMIT', 'SOURCE_RETRYABLE', 'SOURCE_UNAVAILABLE']);
+/** Whether a hand-in was refused as a whole without a judgement of anything in it. On 2026-12-10 a batch of plans was: it was more than one check may read. */
+export function uncheckedWhole(envelope: Record<string, unknown> | null): boolean {
+  const errors = rowsOf(envelope?.errors);
+  return envelope !== null && envelope.acceptance !== 'accepted' && errors.length > 0 && errors.every((error) => UNCHECKED.has(error.code));
+}
 
 export function answerStatuses(envelope: Record<string, unknown> | null): AnswerStatus[] {
   if (!envelope) return [];
@@ -20,7 +33,7 @@ export function answerStatuses(envelope: Record<string, unknown> | null): Answer
     return rowsOf(envelope.item_statuses).map((row) => ({
       item: String(row.item), disposition: String(row.disposition),
       requirements: rowsOf(row.requirements).map((requirement) => ({
-        requirement: String(requirement.requirement), status: statusOf(requirement),
+        requirement: String(requirement.requirement), status: statusOf(requirement), failed: failedBy(requirement, rowsOf(requirement.statements)),
         statements: rowsOf(requirement.statements).flatMap((statement) => (typeof statement.text === 'string' ? [statement.text] : [])),
       })),
     }));
@@ -29,7 +42,7 @@ export function answerStatuses(envelope: Record<string, unknown> | null): Answer
   return Object.entries(partitions).flatMap(([disposition, rows]) => rowsOf(rows).map((row) => ({
     item: String(row.item), disposition,
     requirements: rowsOf(row.requirements).map((requirement) => ({
-      requirement: String(requirement.requirement), status: statusOf(requirement),
+      requirement: String(requirement.requirement), status: statusOf(requirement), failed: failedBy(requirement, rowsOf(requirement.claims).map((claim) => claim.statement).filter(isRecord)),
       statements: rowsOf(requirement.claims).flatMap((claim) => (isRecord(claim.statement) && typeof claim.statement.text === 'string' && claim.statement.verdict !== 'pass' ? [claim.statement.text] : [])),
     })),
   })));

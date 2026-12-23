@@ -24,7 +24,7 @@ import { authoringBrief, policyOf, type BriefKnowledge, type BriefNode } from '.
 import { writeBriefCommands } from './authoring-brief.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { runCheckPlan } from './check-plan.ts';
-import { collect, initState, main, next, onlyMissingSession, pruneStrayPlanFiles, recordNote, recordStatus, renew, reopen, resume, resumeJudge, rework, setAside, siblingReference, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
+import { collect, initState, main, next, onlyMissingSession, pruneStrayPlanFiles, recordNote, recordStatus, renew, reopen, resume, resumeJudge, rework, setAside, siblingReference, summary, takeApart, takeUp, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
 import { CLOSING, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN } from '../functions/delivery.ts';
 
 // Owner, 2026-12-21: Circle runs agent retries. The former pack-controlled reassignment, attempt-budget,
@@ -742,10 +742,10 @@ test('what a check, a gate, an audit or the Hub refuses goes to the next model i
   await next(state, '重组 00', gates(t.run));
   assert.deepEqual([c.stage, c.stop_kind], ['stopped', 'record_refused']); assert.doesNotMatch(c.stopped!, /[\u4e00-\u9fff]/, 'the words of the self-check as they are');
   assertEnglish(c.carry); assert.ok(c.carry.includes('a synthetic fault of the record'));
-  hub = ok(`合成答复\n供模型引用\n${JSON.stringify({ call_result: 'ok', acceptance: 'accepted', result: { partitions: { accepted: [] } } })}`);
+  hub = ok(`合成答复\n供模型引用\n${JSON.stringify({ call_result: 'error', acceptance: 'not_accepted', errors: [{ code: 'SUBMISSION_SCHEMA_VIOLATION', message: 'a synthetic fault of the hand-in' }] })}`);
   Object.assign(c, { stage: 'recomposing' }); delete c.stopped;
   await next(state, '重组 00', gates(t.run));
-  assert.match(c.stopped!, /^Hub 检查这一条没有通过：/); assertEnglish(c.carry); assert.match(c.carry, /^Hub check failed: this case is not in the answer of the Hub/);
+  assert.match(c.stopped!, /^Hub 检查这一条没有通过：/); assertEnglish(c.carry); assert.match(c.carry, /^Hub check failed: the hand-in as a whole was not accepted: a synthetic fault of the hand-in/);
   hub = { code: 1, stdout: '', stderr: '暂时不可用：合成的停机。' };
   Object.assign(c, { stage: 'recomposing' }); delete c.stopped;
   await next(state, '重组 00', gates(t.run));
@@ -774,7 +774,7 @@ test('a hand-in the Hub has not confirmed says why: what the tool failed with, o
 });
 
 test('the record status is read from the answer partitions, and a refused submission says so in the Hub words', () => {
-  assert.deepEqual(recordStatus(null, 'x'), { satisfied: false, seen: 'Hub 的答复里没有机器可读部分', english: 'the answer of the Hub has no machine-readable part' });
+  assert.deepEqual(recordStatus(null, 'x'), { satisfied: false, judged: false, seen: 'Hub 的答复里没有机器可读部分', english: 'the answer of the Hub has no machine-readable part' });
   assert.match(recordStatus({ acceptance: 'not_accepted', errors: [{ message: '形状不对', path: '/items/0', fix: '改形状' }] }, 'x').seen, /^整份提交没有被受理：形状不对（\/items\/0）；下一步：改形状$/);
 });
 
@@ -3553,4 +3553,122 @@ test('refreshLateDir removes stale briefs when a recomposition record_sha256 cha
   } finally {
     server.close();
   }
+});
+
+// The Hub took what was handed in and came to no judgement of it. On 2026-12-23 that was read as a refusal of 24 finished cases, and they left the compile. The words are those of that answer.
+const BROKE = '未知（检查 workbook_verified 的被判对象没有构建出来）：包内函数的输出超过了大小上限，已被终止';
+const recordAnswer = (rows: Array<[string, 'satisfied' | 'broke' | 'fail']>) => ok(`合成答复\n供模型引用\n${JSON.stringify({ call_result: 'ok', acceptance: 'accepted', result: { partitions: { accepted: rows.map(([item, how]) => ({ item, requirements: [{ requirement: 'record', status: how === 'satisfied' ? 'satisfied' : how === 'fail' ? 'unsatisfied' : 'pending', claims: how === 'satisfied' ? [] : [{ statement: how === 'fail' ? { text: '合成：缺前置', verdict: 'fail' } : { text: BROKE, verdict: 'error', reason: 'check_error' } }] }] })) } } })}`);
+
+test('a record the Hub gave no judgement of goes in once more with the next hand-in; without one again its case waits with the record, and is no refused case', async () => {
+  for (const second of ['satisfied', 'broke', 'fail'] as const) {
+    await world(2);
+    let answer: 'satisfied' | 'broke' | 'fail' = 'broke';
+    const handed: string[][] = [];
+    const t = tools((tool, args) => {
+      if (tool !== 'submit-records.ts') return undefined;
+      const items = readdirSync(flagOf(args, '--records')!).filter((name) => name.endsWith('.json')).map((name) => `n/r${name.slice(0, 2)}`);
+      handed.push(items);
+      return recordAnswer(items.map((item) => [item, item === 'n/r00' ? answer : 'satisfied']));
+    });
+    const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model'), [a, b] = state.cases as [CaseState, CaseState];
+    for (const c of state.cases) { c.stage = 'recomposing'; c.attempts.recompose = 1; await writeFile(join('records', `${c.k}.json`), '{}'); }
+    const first = await next(state, '重组 00', gates(t.run));
+    assert.deepEqual([a.stage, a.stopped, first.stopped, first.queued, first.all_done, handed], ['recomposing', undefined, [], 1, false, [['n/r00']]], 'nothing is said of the case: it waits for the next hand-in and holds no place');
+    answer = second;
+    await next(state, '重组 01', gates(t.run));
+    assert.deepEqual([handed.at(-1), b.stage], [['n/r00', 'n/r01'], 'writing'], 'the record of the other case goes in with it');
+    const kind = { satisfied: undefined, broke: 'record_unjudged', fail: 'record_refused' }[second];
+    assert.deepEqual([a.stage, a.stop_kind, a.record_asked], [second === 'satisfied' ? 'writing' : 'stopped', kind, undefined], second);
+    if (second !== 'broke') continue;
+    assert.equal(a.stopped, BROKE);
+    // The compile goes on without the case. It keeps what the Hub said, and the record is not made again.
+    b.stage = 'ready'; await mkdir(join('cases', '01', 'ready'), { recursive: true }); await writeFile(join('cases', '01', 'ready', '01.json'), '{}');
+    const opened = tools((tool, args) => {
+      const out = flagOf(args, '--out');
+      if (tool === 'open-compile.ts') { mkdirSync(dirname(out!), { recursive: true }); writeFileSync(out!, JSON.stringify({ ...OPENED, plan_run: NEXT_PLAN })); }
+      if (tool === 'download-run.ts') { mkdirSync(join(out!, 'briefs'), { recursive: true }); writeFileSync(join(out!, 'run.json'), JSON.stringify({ run: NEXT_PLAN })); }
+      return tool === 'carry-plans.ts' ? ok(JSON.stringify({ carried: [] })) : undefined;
+    });
+    await reopen(state, OPENED, undefined, gates(opened.run));
+    assert.deepEqual([a.stage, a.excluded, a.stop_kind], ['excluded', `重组后的用例交给 Hub 检查，没有得到结论（Hub 的答复：${BROKE}）`, 'record_unjudged']);
+  }
+});
+
+/** Four cases of one batch whose merge the Hub gave no judgement of, twice; `cases` are the ones the Hub named, by their place. */
+async function notJudged(count = 4) {
+  const w = await afterDevice((ids) => ids.map((item) => ({ item, verdict: 'pass' })), { count });
+  await rm('returns-1', { recursive: true });
+  const ids = w.state.cases.map((c) => c.autoid);
+  await writeFile('open-compile.json', JSON.stringify({ ...OPENED, batches: [{ batch: 1, total: 1, count, cases: ids }] }));
+  w.state.open = 'open-compile.json';
+  const apart = async (cases: number[], batch?: number) => {
+    await writeFile('unjudged.json', JSON.stringify({ schema: 'merge-unjudged@1', plan_run: w.state.plan_run, run: 'run_01mergemergemergemerge0', ...(batch === undefined ? {} : { batch }), cases: cases.map((n) => ({ item: `doc:0${n}`, requirement: 'workbook_verified', words: BROKE })), said: BROKE }));
+    return takeApart(w.state, w.state.open!, 'unjudged.json');
+  };
+  const rows = () => (JSON.parse(readFileSync(w.state.open!, 'utf8')).batches as Array<{ batch: number; of?: number; cases: string[] }>).map((row) => [row.batch, row.of, row.cases.map((id) => ids.indexOf(id))]);
+  return { ...w, ids, apart, rows, open: () => JSON.parse(readFileSync(w.state.open!, 'utf8')) as Record<string, unknown> };
+}
+
+test('a batch the Hub gave no judgement of is halved down to single cases: no run is opened and no case leaves for it, until one that is alone waits with its plan', async () => {
+  const { state, t, apart, rows, ids, open } = await notJudged();
+  const step = await apart([0, 1, 2, 3]);
+  assert.deepEqual([rows(), step.stopped, step.ready], [[[2, 1, [0, 1]], [3, 1, [2, 3]]], [], ['00', '01', '02', '03']]);
+  assert.match(step.message, /^第 1 批交给 Hub 检查，两次都没有得到结论，拆开分别检查：第 2 批 2 条（00、01）、第 3 批 2 条（02、03）。/);
+  // The command was cut off before the state was written: the open record of the round says how the batches stand.
+  for (const c of state.cases) delete c.part;
+  await apart([0, 1], 2);
+  assert.deepEqual(rows(), [[3, 1, [2, 3]], [4, 1, [0]], [5, 1, [1]]]);
+  const alone = await apart([1], 5), waits = state.cases[1]!;
+  assert.deepEqual([waits.stage, waits.stop_kind, waits.stopped, waits.excluded], ['excluded', 'hub_unjudged', BROKE, `写好的自动化用例交给 Hub 检查，没有得到结论（Hub 的答复：${BROKE}）`]);
+  assert.deepEqual([alone.ready, alone.stopped, rows().length, openCalls(t.calls).length, state.plan_run], [['00', '02', '03'], [], 3, 0, OPEN.plan_run], 'the others stay in the round they are in');
+  assert.equal(existsSync(join('cases', '01', 'ready', '01.json')), true);
+
+  // The open record of the round counts for the runs that follow: what passed as a workbook of its own is delivered from it.
+  await returned('returns-1-b3', [{ item: ids[2], verdict: 'pass' }, { item: ids[3], verdict: 'pass' }]);
+  await returned('returns-1-b4', [{ item: ids[0], verdict: 'fail' }]);
+  await rework(state, open(), 'returns-1-b3', undefined, gates(t.run));
+  assert.deepEqual([rows(), state.cases.map((c) => [c.stage, c.passed_in])], [[[4, 1, [0]]], [['writing', undefined], ['excluded', undefined], ['ready', 'returns-1-b3'], ['ready', 'returns-1-b3']]]);
+  Object.assign(state.cases[0]!, { stage: 'ready' });
+  await returned(join('rework-2', 'returns-1-b4'), [{ item: ids[0], verdict: 'pass' }]);
+  const over = await rework(state, open(), join('rework-2', 'returns-1-b4'), undefined, gates(t.run));
+  assert.deepEqual([state.volume, state.cases.map((c) => c.whole), openCalls(t.calls).length], [{ n: 0, result: 'passed' }, [true, undefined, true, true], 1], over.message);
+});
+
+test('where the Hub judged some cases of a batch correct, those are one part and the rest is the other; a batch of one case that is all there is stops, and the compile is left without it', async () => {
+  const some = await notJudged();
+  await some.apart([1, 3]);
+  assert.deepEqual(some.rows(), [[2, 1, [0, 2]], [3, 1, [1, 3]]]);
+  await assert.rejects(takeApart(some.state, 'open-compile.json', 'plan-run/run.json'), /不是这一轮合并写的/);
+
+  const only = await notJudged(1), step = await only.apart([0]);
+  assert.deepEqual([only.state.cases[0]!.stage, only.state.cases[0]!.stop_kind, step.stopped.map((row) => row.reason)], ['stopped', 'hub_unjudged', [BROKE]]);
+  await reopen(only.state, only.open(), undefined, gates(only.t.run));
+  assert.deepEqual([only.state.cases[0]!.stage, openCalls(only.t.calls).length], ['excluded', 0]);
+});
+
+test('a case that waits is handed in again when the others have ended: a run is opened for it alone, with its plan as it was, and the others keep the workbooks they passed in', async () => {
+  const { state, t, ids, open } = await notJudged(3), [a, b, c] = state.cases as [CaseState, CaseState, CaseState];
+  for (const row of state.cases) row.part = row === c ? 3 : 2;
+  Object.assign(c, { stage: 'excluded', stop_kind: 'hub_unjudged', stopped: BROKE, excluded: BROKE, ready_sha256: 'a'.repeat(64) });
+  const early = await takeUp(state, open(), {}, gates(t.run));
+  assert.deepEqual([early.kept, c.stage, openCalls(t.calls).length], [true, 'excluded', 0], 'the others have not all passed with their workbooks');
+
+  await returned('returns-1-b2', [{ item: ids[0], verdict: 'pass' }, { item: ids[1], verdict: 'pass' }]);
+  state.volume = { n: 2, result: 'passed' }; state.device_reads = { booking: OPENED.booking, inventory: 'x', device: 'dev0', lines: {}, asked: {} };
+  const step = await takeUp(state, open(), { booking: 'run_01anotherbookinganother0', bookingAcquired: true }, gates(t.run)), args = openCalls(t.calls).at(-1)!;
+  assert.deepEqual([flagOf(args, '--exclude'), flagOf(args, '--booking'), flagOf(args, '--booking-acquired'), flagOf(args, '--out')], [[ids[0], ids[1]].join(','), 'run_01anotherbookinganother0', 'yes', join('reopen-1', 'open-compile.json')]);
+  assert.deepEqual([a, b, c].map((row) => [row.stage, row.passed_in, row.whole, row.stop_kind, row.part]), [['ready', 'returns-1-b2', true, undefined, 2], ['ready', 'returns-1-b2', true, undefined, 2], ['ready', undefined, undefined, undefined, undefined]]);
+  assert.deepEqual([readFileSync(join('cases', '02', 'ready', '02.json'), 'utf8'), state.volume, state.device_reads?.booking, step.ready], ['{"plan":"02 carried"}', undefined, 'run_01anotherbookinganother0', ['00', '01', '02']]);
+  assert.match(step.message, /^其余的用例都已结束，没有得到判断的 1 条（02）从停下的地方接着做：新开脚本编写运行 /);
+  assert.deepEqual((JSON.parse(readFileSync(state.open!, 'utf8')).batches as Array<{ batch: number; cases: string[] }>).map((row) => [row.batch, row.cases]), [[1, [ids[2]]]], 'the Hub is given the batch whole again, with what is left of it');
+});
+
+test('a compile whose cases 3.39 had left out with what the Hub could not judge takes them in again under the next pack, with their finished plans', async () => {
+  const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'pass' }, { item: c, verdict: 'pass' }]);
+  // As 3.39.0 left them on 2026-12-23: the words of the Hub are the reason both of the stop and of leaving the case out, and no kind of stop is recorded.
+  const said = `${BROKE}；${BROKE.replace('workbook_verified', 'dispatch_policy')}`, history = [{ plans: 'rework-2/prior-plans', returns: 'returns-0' }], left = state.cases.slice(1);
+  for (const c of left) Object.assign(c, { stage: 'excluded', stopped: said, excluded: said, batch: 3, prior: history, ready_sha256: createHash('sha256').update(readFileSync(join('cases', c.k, 'ready', `${c.k}.json`))).digest('hex') });
+  await renew(state, OPENED, {}, gates(t.run));
+  assert.deepEqual(state.cases.map((c) => [c.stage, c.excluded, c.stopped, readFileSync(join('cases', c.k, 'ready', `${c.k}.json`), 'utf8')]), ['00', '01', '02'].map((k) => ['ready', undefined, undefined, `{"plan":"${k} carried"}`]));
+  assert.equal(t.calls.some((call) => call.tool === 'case-compile/task-brief.ts'), false, 'nobody writes them again');
 });

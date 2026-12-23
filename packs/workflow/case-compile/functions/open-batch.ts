@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { RUN_ID } from './generated/skills/run-tools/hub-client/index.ts';
 import { type RetryControl } from './hub-retry.ts';
-import { inBatches, readOpeningBatchRuns, writeBatchRuns, type BatchRuns } from './batch-runs.ts';
+import { casesOfBatch, cutAs, inBatches, readOpeningBatchRuns, writeBatchRuns, type BatchRuns } from './batch-runs.ts';
 import { subjectOf } from './compile-schedule.ts';
 import { SYSEXITS } from './sysexits.ts';
 import { ExitFailure } from './sysexits.ts';
@@ -45,8 +45,8 @@ export async function openBatchRuns(
 ): Promise<BatchRuns & { batch: number; opened: boolean }> {
   const { open, batch } = input, planRun = String(open.plan_run ?? ''), compile = String(open.recompose_run ?? '');
   if (!RUN_ID.test(planRun) || !RUN_ID.test(compile) || typeof open.subject !== 'string' || typeof open.product !== 'string' || typeof open.build !== 'string') throw refused('--open 不是 open-compile.ts 写的文件（缺 plan_run、recompose_run、subject、product 或 build）', '传入这次编译的创建运行记录');
-  const batches = Array.isArray(open.batches) ? open.batches.filter(isRecord) : [], row = batches.find((one) => one.batch === batch);
-  const cases = Array.isArray(row?.cases) ? row.cases.filter((value): value is string => typeof value === 'string') : [];
+  const batches = Array.isArray(open.batches) ? open.batches.filter(isRecord) : [], row = batches.find((one) => cutAs(one) === batch);
+  const cases = casesOfBatch(open, batch);
   if (!inBatches(open) || batch < 2 || row === undefined || cases.length === 0) throw refused(`--batch ${batch} 没有自己的运行：这次编译${inBatches(open) ? `这一轮的批号是 ${batches.map((one) => String(one.batch)).join('、')}，第 1 批用创建运行时的两个运行` : '只有一批'}`, '传第 2 批起、这一轮有的批号');
   const known = readOpeningBatchRuns(input.openFile), mine = known.get(batch);
   if (mine?.late_run !== undefined) return { ...mine, late_run: mine.late_run, batch, opened: false };

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { answerStatuses } from './answer-statuses.ts';
+import { answerStatuses, uncheckedWhole } from './answer-statuses.ts';
 
 const claim = (text: string, verdict: string) => ({ statement: { text, verdict, data: { large: true } } });
 const whole = {
@@ -22,11 +22,34 @@ const minimal = {
 
 test('an answer says the same of each item whether it carries the item statuses or the whole result', () => {
   const expected = [
-    { item: 'case-1', disposition: 'accepted', requirements: [{ requirement: 'plan', status: 'satisfied', statements: [] }] },
-    { item: 'case-2', disposition: 'pending', requirements: [{ requirement: 'plan', status: 'unsatisfied', statements: ['合成说明：命令不在命令树里'] }, { requirement: 'workbook_verified', status: 'pending', statements: [] }] },
+    { item: 'case-1', disposition: 'accepted', requirements: [{ requirement: 'plan', status: 'satisfied', failed: false, statements: [] }] },
+    { item: 'case-2', disposition: 'pending', requirements: [{ requirement: 'plan', status: 'unsatisfied', failed: true, statements: ['合成说明：命令不在命令树里'] }, { requirement: 'workbook_verified', status: 'pending', failed: false, statements: [] }] },
   ];
   assert.deepEqual(answerStatuses(minimal), expected);
   assert.deepEqual(answerStatuses(whole), expected);
   assert.deepEqual(answerStatuses(null), []);
   assert.deepEqual(answerStatuses({ acceptance: 'not_accepted', errors: [] }), [], 'an answer with no result names no item');
+});
+
+// The shapes are those of the answers kept in the work folders of real compiles until 2026-12-23: every requirement a check had failed for was unsatisfied with a verdict fail, and the one time a check broke
+// it was pending with a verdict error and the reason check_error.
+test('a requirement has failed where a check of it ran and failed, whatever its other checks came to; one whose checks broke or found something missing has not', () => {
+  const rows: Array<[string, Array<{ text: string; verdict?: string; reason?: string }>, boolean]> = [
+    ['unsatisfied', [{ text: '合成：不等于', verdict: 'fail' }], true],
+    ['pending', [{ text: '合成：检查没有做完', verdict: 'error', reason: 'check_error' }], false],
+    ['pending', [{ text: '合成：缺输入', verdict: 'inconc', reason: 'missing_input' }], false],
+    ['pending', [{ text: '合成：检查没有做完', verdict: 'error', reason: 'check_error' }, { text: '合成：不等于', verdict: 'fail' }], true],
+    ['pending', [{ text: '合成：编写模型的一句话' }], false],
+    ['pending', [], false],
+  ];
+  const requirement = ([status, statements]: (typeof rows)[number], n: number) => ({ requirement: `r${n}`, status, statements });
+  const listed = { item_statuses: [{ item: 'case-1', disposition: 'accepted', requirements: rows.map(requirement) }] };
+  const result = { result: { partitions: { accepted: [{ item: 'case-1', requirements: rows.map(requirement).map(({ statements, ...rest }) => ({ ...rest, claims: statements.map((statement) => ({ statement })) })) }] } } };
+  for (const answer of [listed, result]) assert.deepEqual(answerStatuses(answer)[0]!.requirements.map((row) => row.failed), rows.map((row) => row[2]));
+});
+
+test('a hand-in refused as a whole was not judged where every error of the Hub is of its own checks or sources', () => {
+  const refused = (...codes: string[]) => ({ call_result: 'error', acceptance: 'not_accepted', errors: codes.map((code) => ({ code, message: '合成' })) });
+  assert.deepEqual([refused('check_error'), refused('SOURCE_READ_FAILED', 'SOURCE_READ_FAILED'), refused('SOURCE_READ_LIMIT'), refused('SOURCE_RETRYABLE')].map(uncheckedWhole), [true, true, true, true]);
+  assert.deepEqual([refused('QUOTE_MISMATCH'), refused('check_error', 'QUOTE_MISMATCH'), refused('RUN_SUPERSEDED'), refused(), { acceptance: 'accepted', errors: [{ code: 'check_error' }] }, null].map(uncheckedWhole), [false, false, false, false, false, false]);
 });

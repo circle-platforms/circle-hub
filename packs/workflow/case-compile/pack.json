@@ -164,8 +164,8 @@
     },
     {
       "path": "functions/answer-statuses.ts",
-      "sha256": "08b9c51557f07a331096f6fcda73c6726569df3ecbd0a4a6f520d9772d46cecb",
-      "size": 2204
+      "sha256": "62ef420304bd2f112bbfeeac562ae68c2e2ab19eea9431807414d34e4fcd9489",
+      "size": 3794
     },
     {
       "path": "functions/answer.ts",
@@ -179,8 +179,8 @@
     },
     {
       "path": "functions/batch-runs.ts",
-      "sha256": "545a3095866b5e1a06c69eced15ef38e5e8feda16816012863875b13bb95553e",
-      "size": 6099
+      "sha256": "c1649f46cafb0ecaeae467459f34b71f0629776e6d1851183d765b8ed4a114fe",
+      "size": 8301
     },
     {
       "path": "functions/bed.ts",
@@ -679,8 +679,8 @@
     },
     {
       "path": "functions/open-batch.ts",
-      "sha256": "676427f1db7a7bdc034a71a58b33e3406eefb07fc44c476c6695338171754d1e",
-      "size": 9143
+      "sha256": "778c88027969e8be085e1663c5561ef1ca0d25a818ab90ce98838c521112ea85",
+      "size": 9086
     },
     {
       "path": "functions/output-trial.ts",
@@ -814,8 +814,8 @@
     },
     {
       "path": "functions/round-position.ts",
-      "sha256": "58630bfc4deed175c78bcf45c21a40fe70c1364ce53cb1daacb40f81938135d6",
-      "size": 40760
+      "sha256": "2db05d0fe95dc0ed512a19b367da8d37c41ab9043ee0ed78383898ac1fb831ac",
+      "size": 41855
     },
     {
       "path": "functions/runner-version.ts",
@@ -894,8 +894,8 @@
     },
     {
       "path": "functions/stop-words.ts",
-      "sha256": "481f07ba8fb6bd2fe41711a969bf4bd17c14bdc4943b5cb16b42de1c992bc1ff",
-      "size": 2491
+      "sha256": "990b01c27263d8e08fbefdcdeafadb2092ac943f80a1d7d8e5a340ff8551549e",
+      "size": 3590
     },
     {
       "path": "functions/subagent-roles.ts",
@@ -1334,8 +1334,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "2760c725538b5cac2cd291bc1c26dde3fd84b03241936fbc5e9ed6256a2a8f4a",
-      "size": 84541
+      "sha256": "d944ee88c6ec0343ff57cda1dd41f8e980462c30b107642f2e1088dca79e67c9",
+      "size": 85246
     },
     {
       "path": "tools/assemble-scopes.cli.json",
@@ -1479,23 +1479,23 @@
     },
     {
       "path": "tools/open-merge.cli.json",
-      "sha256": "b41bcb13104b2999f91c39b9f819d23a465a87587b59749ed1f77fe705f23f33",
-      "size": 1866
+      "sha256": "7187a7e3e43366618b1544cc78278861cfb4ed804d35214763737b86c898591b",
+      "size": 2151
     },
     {
       "path": "tools/open-merge.ts",
-      "sha256": "62fcf9bb435b75d5732012c14ec23297bc26666cf4d4cd3716d2b4435e720476",
-      "size": 28849
+      "sha256": "6c813c15bc8dbb12e0a8e8b0ae5222a13e4b6d735a6a03814025e24c7e947ab9",
+      "size": 34629
     },
     {
       "path": "tools/pipeline.cli.json",
-      "sha256": "65cfcfd365dfd65255fd2210a2270c853bb9e09615388a80ea762f9b79ed95bf",
-      "size": 6997
+      "sha256": "c7a296c9e0ef7561cb122016c18f6787de4653e90cc6a9d8507efa329ab4f46c",
+      "size": 7355
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "30f5b1839b0dd38a747a81e415877d0b9c35a043589522eb39ab322173a1aeab",
-      "size": 275521
+      "sha256": "1e6e87614b53dd84b1a50e82be44327229947c6df522af2d1f92d6125d813e21",
+      "size": 288385
     },
     {
       "path": "tools/plan-fields.md",
@@ -1514,8 +1514,8 @@
     },
     {
       "path": "tools/restart.md",
-      "sha256": "782421ed68f2b9f0f8eaee03246b8869beb7a6c09bb4840b4a92dfab8ecbb2e8",
-      "size": 2589
+      "sha256": "924e91ea45a2663ac9efcb1bdc3a1bb493fe2bbf0a2ead336ae67709816ef9be",
+      "size": 2718
     },
     {
       "path": "tools/rework-inputs.ts",
@@ -1559,13 +1559,13 @@
     },
     {
       "path": "workflows/compile-flow.commands.json",
-      "sha256": "9ca3833327e61c0bfbbb24816d9b19657fade501814c1ab5446cc56b25af6382",
-      "size": 9353
+      "sha256": "993c4f3c7ac9a7f2b10a22671a0613ed4671d74dc54d2ed43b88faf28e98d68e",
+      "size": 9978
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "d34c1617f540e3fc240d07222f99dec873ef37622aef3e7351ef1c85822534ec",
-      "size": 76468
+      "sha256": "08f150fd2cfe04508ea7e0619522f5237b5876456807c172c800cbc7118cc676",
+      "size": 81581
     }
   ]
 }

@@ -19,6 +19,7 @@
       "%PLUMB_API_KEY%",
       "%JEV_API_KEY%"
     ],
+    "apart": [],
     "reopen": [
       "%HUB_TOKEN%",
       "%PLUMB_API_KEY%",
@@ -172,6 +173,22 @@
       "multiple": false,
       "placeholder": "<merge refused.json>",
       "type": "path"
+    },
+    {
+      "name": "unjudged",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<merge unjudged.json>",
+      "type": "path"
+    },
+    {
+      "name": "waiting",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
     },
     {
       "name": "pause",
