@@ -97,7 +97,9 @@ export function readMindmapCases(input: { model: unknown; sha256?: string; exter
   for (const { index, depth } of marked) {
     const n = nodes[index], under = parents.get(index);
     if (under === undefined || !above.has(under)) { undetermined(n, depth); continue; }
-    notes.set(under, [...(notes.get(under) ?? []), { text: n.text, reference: `src:${sha}/kityminder@1/${typeof n.selector === 'string' ? n.selector : ''}`, node_id: isRecord(n.data) && typeof n.data.id === 'string' && n.data.id !== '' ? n.data.id : null, depth: depth - 1 }]);
+    const beside = notes.get(under) ?? [];
+    beside.push({ text: n.text, reference: `src:${sha}/kityminder@1/${typeof n.selector === 'string' ? n.selector : ''}`, node_id: isRecord(n.data) && typeof n.data.id === 'string' && n.data.id !== '' ? n.data.id : null, depth: depth - 1 });
+    notes.set(under, beside);
   }
   const candidateSet = new Set(candidates.map((c) => c.index)), impreciseAutoids: ReadMindmapReport['imprecise_autoids'] = [], allCases: ReadMindmapCase[] = [];
   for (const c of candidates) {
@@ -159,13 +161,13 @@ export function readMindmapCases(input: { model: unknown; sha256?: string; exter
       else { const stepExp: string[] = []; for (const li of chChildren) { const lf = nodes[li], line = typeof lf?.text === 'string' ? lf.text : ''; if (line !== '') { stepExp.push(line); expectedNodes.push({ text: line, selector: typeof lf.selector === 'string' ? lf.selector : null, ...(isRecord(lf.data) && Object.hasOwn(lf.data, 'assertion') ? { declaration: lf.data.assertion } : {}) }); } } steps.push({ text: typeof ch.text === 'string' ? ch.text : '', expected: stepExp }); }
     }
     if (steps.length === 0 && expected.length === 1) { steps.push({ text: typeof node.text === 'string' ? node.text : '', expected: [...expected] }); expected.length = 0; }
-    const path: string[] = [], branchNotes: BranchNote[] = [];
-    for (let at: number | undefined = c.index, guard = 0; at !== undefined && guard <= parents.size; guard++) { const p = nodes[at]; path.unshift(isRecord(p) && typeof p.text === 'string' ? p.text : ''); branchNotes.unshift(...(notes.get(at) ?? [])); at = parents.get(at); }
+    const path: string[] = [], branches: BranchNote[][] = [];
+    for (let at: number | undefined = c.index, guard = 0; at !== undefined && guard <= parents.size; guard++) { const p = nodes[at]; path.unshift(isRecord(p) && typeof p.text === 'string' ? p.text : ''); const own = notes.get(at); if (own) branches.unshift(own); at = parents.get(at); }
     const tags = tagsOf(data), authored = data.autoid, unnumbered = authored === undefined || authored === null || authored === '';
     const malformed = !unnumbered && autoidRegex !== null && !(autoid !== null && autoidRegex.test(autoid));
     const sCase: StructureCase = { id: typeof data.id === 'string' ? data.id : selector, autoid, selector, depth: c.depth, layout, eligible: missing.length === 0 && excluded.length === 0, atoms, missing: [...new Set(missing)], excluded, node: c.index };
     structure.cases.push(sCase);
-    allCases.push({ ...sCase, ...(branchNotes.length ? { branch_notes: branchNotes } : {}), case_id: caseId, duplicate_node_id: nodeId !== null && (nodeIdCounts.get(nodeId) ?? 0) > 1, title: typeof node.text === 'string' ? node.text : '', path, tags, priority: metaStr(data.priority), auto: metaStr(data.auto), negative: data.negative === true, steps, expected, expected_nodes: expectedAtomNodes.size > 0 ? [...expectedAtomNodes.values()] : expectedNodes, authored_autoid: authored, unnumbered, malformed_autoid: malformed, in_rule: rule === 'marked' || tags.length > 0 });
+    allCases.push({ ...sCase, ...(branches.length ? { branch_notes: branches.flat() } : {}), case_id: caseId, duplicate_node_id: nodeId !== null && (nodeIdCounts.get(nodeId) ?? 0) > 1, title: typeof node.text === 'string' ? node.text : '', path, tags, priority: metaStr(data.priority), auto: metaStr(data.auto), negative: data.negative === true, steps, expected, expected_nodes: expectedAtomNodes.size > 0 ? [...expectedAtomNodes.values()] : expectedNodes, authored_autoid: authored, unnumbered, malformed_autoid: malformed, in_rule: rule === 'marked' || tags.length > 0 });
   }
   const dupSet = new Set(structure.cases.filter((c) => c.autoid !== null && structure.cases.filter((o) => o.autoid === c.autoid).length > 1).map((c) => c.autoid!));
   for (const s of structure.cases) {

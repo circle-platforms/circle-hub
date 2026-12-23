@@ -569,8 +569,8 @@
     },
     {
       "path": "functions/generated/skills/mindmap-format/case-structure/index.ts",
-      "sha256": "213081712e3601f894bdc2b53a61b1128d98bcdea40b3aee982e301322f3e8f6",
-      "size": 26216
+      "sha256": "39f2bc2e44479b84ea4f8155696bdba863a5ec69d3b637bfb7a4e98073b327c4",
+      "size": 26265
     },
     {
       "path": "functions/generated/skills/mindmap-format/case-structure/policy.json",
