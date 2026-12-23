@@ -21,6 +21,7 @@ const throwing = (error: unknown): FetchLike => async () => { throw error; };
 const answering = (status: number, body: string, headers: Record<string, string> = {}): FetchLike => async () => new Response(body, { status, headers });
 const cutOff = (error: unknown): FetchLike => async () => ({ status: 200, ok: true, headers: new Headers(), arrayBuffer: async () => { throw error; } }) as unknown as Response;
 const timeout = Object.assign(new Error('late'), { name: 'TimeoutError' }), refused = new TypeError('fetch failed', { cause: Object.assign(new Error('x'), { code: 'ECONNREFUSED' }) });
+const broken = (code: string): TypeError => new TypeError('fetch failed', { cause: Object.assign(new Error('x'), { code }) });
 const once = (fetch: FetchLike, limit = MIB) => fetchBytesOnce(URL_, 'synthetic-token-1234', limit, { fetch, timeoutMs: 120_000 });
 const retrying = (fetch: FetchLike) => fetchBytesRetrying(URL_, 'synthetic-token-1234', MIB, { fetch, maxWaitMs: 0, timing: { now: () => 0, pause: async () => {} } });
 
@@ -38,6 +39,7 @@ describe('hub-client: a failed read has a text for people and one for a model', 
     ['a reply that asks to come again', () => once(answering(503, '忙')), 'Hub 答复 503：忙', ['answered 503: "忙"']],
     ['an answer over the limit', () => once(answering(200, 'x'.repeat(MIB + 1))), 'Hub 答复超过 1 MiB 上限', ['1 MiB']],
     ['a Hub that stays away', () => retrying(throwing(refused)), 'Hub 不可达（ECONNREFUSED），已等待 0 秒并尝试 1 次仍未恢复', ['ECONNREFUSED', '0 s and 1 attempt']],
+    ['a connection that keeps breaking', () => retrying(throwing(broken('ECONNRESET'))), '未取得 Hub 答复（ECONNRESET），已等待 0 秒并尝试 1 次仍未恢复', ['ECONNRESET', '0 s and 1 attempt']],
     ['a Hub that stays busy', () => retrying(answering(503, '忙')), 'Hub 答复 503：忙，已等待 0 秒并尝试 1 次仍未恢复', ['"忙"', '0 s and 1 attempt']],
     ['a longer wait than allowed', () => fetchBytesRetrying(URL_, 'synthetic-token-1234', MIB, { fetch: answering(503, '', { 'retry-after': '100' }), maxWaitMs: 60_000, timing: { now: () => 0, pause: async () => {} } }), 'Hub 答复 503，已等待 0 秒并尝试 1 次，Hub 要求等待 100 秒超过最多等待 60 秒上限', ['100 s', '60 s']],
   ];
@@ -48,6 +50,24 @@ describe('hub-client: a failed read has a text for people and one for a model', 
     assertEnglish(forModel);
     for (const part of parts) assert.ok(forModel.includes(part), `${part} in ${forModel}`);
     if (error instanceof HubCallError) assertEnglish(error.for_model!.next_action);
+  });
+});
+
+// On 2026-12-24 one ECONNRESET while a batch of records was read ended the start of a compile, and somebody had to start it again.
+describe('hub-client: a read is made again when the network fails, and only then', () => {
+  const read = async (...answers: FetchLike[]): Promise<{ calls: number; result: string }> => {
+    let calls = 0;
+    const fetch: FetchLike = (...args) => answers[Math.min(calls++, answers.length - 1)]!(...args);
+    const result = await fetchBytesRetrying(URL_, 'synthetic-token-1234', MIB, { fetch, timing: { now: () => 0, pause: async () => {} } }).then(({ bytes }) => new TextDecoder().decode(bytes), (error: Error) => (error as HubCallError).fact ?? error.message);
+    return { calls, result };
+  };
+  it('a connection that breaks before the answer or in it, or that cannot be made at the moment', async () => {
+    for (const code of ['ECONNRESET', 'EPIPE', 'ENETUNREACH', 'EHOSTUNREACH', 'EAI_AGAIN', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'ECONNREFUSED']) assert.deepEqual(await read(throwing(broken(code)), cutOff(broken(code)), answering(200, 'whole')), { calls: 3, result: 'whole' }, code);
+  });
+  it('not a name that does not exist, a certificate that is not trusted, a time limit, or a reply that refuses', async () => {
+    for (const code of ['ENOTFOUND', 'DEPTH_ZERO_SELF_SIGNED_CERT']) assert.deepEqual(await read(throwing(broken(code)), answering(200, 'whole')), { calls: 1, result: `未取得 Hub 答复（${code}）` });
+    assert.deepEqual(await read(throwing(timeout), answering(200, 'whole')), { calls: 1, result: 'Hub 120 秒内没有答复' });
+    assert.equal((await read(answering(404, 'x'), answering(200, 'whole'))).calls, 1);
   });
 });
 
