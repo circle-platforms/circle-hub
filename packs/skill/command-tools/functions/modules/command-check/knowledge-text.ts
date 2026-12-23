@@ -1,19 +1,14 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
+import { placeUnderCommands, sourceLines, type EntryText } from './manual-headings.ts';
 
+export { placeUnderCommands, sourceLines, type EntryText };
 export const ENTRY_HEADING = '· Ref ';
-export interface EntryText { reference: string; statement: string; applicability?: unknown; fragments?: unknown; under?: unknown }
 export interface BlockPosition { file: string; line: number }
 export interface RunKnowledge { root: string; composition: string | null; nodes: number; entries: number; sha256: string; files: string[] }
 
 const isRecord = (v: unknown): v is { [k: string]: unknown } => typeof v === 'object' && v !== null && !Array.isArray(v);
 const sha256 = (b: Uint8Array | string): string => createHash('sha256').update(b).digest('hex');
-
-export function sourceLines(entry: EntryText): { source: string; from: number; to: number } | null {
-  const first = Array.isArray(entry.fragments) ? entry.fragments[0] : undefined;
-  const found = typeof first === 'string' ? /^src:([0-9a-f]{64})\/text@1\/l\/([1-9][0-9]*)(?:-([1-9][0-9]*))?(?::[0-9]+-[0-9]+)?$/.exec(first) : null;
-  return found ? { source: found[1]!, from: Number(found[2]), to: Number(found[3] ?? found[2]) } : null;
-}
 
 export function inSourceOrder<T extends EntryText>(entries: readonly T[]): T[] {
   const placed = entries.map((entry) => ({ entry, at: sourceLines(entry) }));
@@ -25,39 +20,16 @@ export function inSourceOrder<T extends EntryText>(entries: readonly T[]): T[] {
     .map((row) => row.entry);
 }
 
-type ManualEntry = EntryText & { kind?: unknown; data?: unknown };
 /**
- * Writes on every entry of a manual the command it stands under. A manual says "this command" and leaves the name to the heading above, and the
- * heading is locked apart from the text, as the signature of the command: a limit of one command was read as that of another, and excluded a
- * case. The command is the one a table row names, or else the last heading above the text in the same section of the same source. A text with
- * no such heading above it, such as the opening of a chapter, gets none.
+ * An entry with the line above it that names its reference and its place, the command it is about or why that is not certain, and what it applies to.
  */
-export function placeUnderCommands(nodes: ReadonlyArray<{ path?: unknown; entries?: unknown }>): void {
-  const entriesOf = (node: { entries?: unknown }): ManualEntry[] => (Array.isArray(node.entries) ? node.entries.filter(isRecord) as unknown as ManualEntry[] : []);
-  const dataOf = (entry: ManualEntry): { [k: string]: unknown } => (isRecord(entry.data) ? entry.data : {}), sectionOf = (entry: ManualEntry): string => JSON.stringify(dataOf(entry).section_path ?? null);
-  const headings = new Map<string, Array<{ line: number; command: string }>>();
-  for (const node of nodes) for (const entry of entriesOf(node)) {
-    const data = dataOf(entry), at = data.form === 'signature' && typeof data.signature === 'string' ? sourceLines(entry) : null;
-    if (at === null) continue;
-    const key = at.source + sectionOf(entry), rows = headings.get(key) ?? [];
-    rows.push({ line: at.from, command: String(data.signature) });
-    headings.set(key, rows);
-  }
-  for (const rows of headings.values()) rows.sort((a, b) => a.line - b.line);
-  for (const node of nodes) if (typeof node.path === 'string' && node.path.startsWith('/manual/')) for (const entry of entriesOf(node)) {
-    const data = dataOf(entry), named = isRecord(data.parameter) && Array.isArray(data.parameter.commands) ? data.parameter.commands.filter((command): command is string => typeof command === 'string') : [];
-    const at = named.length ? null : sourceLines(entry);
-    const under = named.length ? named.join(', ') : at === null ? undefined : headings.get(at.source + sectionOf(entry))?.findLast((row) => row.line <= at.from)?.command;
-    if (under !== undefined) entry.under = under;
-  }
-}
-
 export function entryLines(entry: EntryText): string[] {
   const at = sourceLines(entry);
   const source = at === null ? '' : `  src ${at.source.slice(0, 12)} line ${at.from === at.to ? at.from : `${at.from}-${at.to}`}`;
   const cond = typeof entry.applicability === 'string' && entry.applicability ? `  when ${entry.applicability.replace(/\s*[\r\n]+\s*/g, ' ')}` : '';
   const under = typeof entry.under === 'string' && entry.under ? `  under ${entry.under}` : '';
-  return [`${ENTRY_HEADING}${entry.reference}${source}${under}${cond}`, entry.statement];
+  const unsettled = typeof entry.unsettled === 'string' && entry.unsettled ? `  command not certain: ${entry.unsettled}` : '';
+  return [`${ENTRY_HEADING}${entry.reference}${source}${under}${unsettled}${cond}`, entry.statement];
 }
 
 /**
@@ -95,7 +67,7 @@ export function knowledgeFiles(bytes: Uint8Array, run: string): { outputs: Array
     const kept: EntryText[] = [];
     for (const entry of node.entries) {
       if (!isRecord(entry) || typeof entry.statement !== 'string' || typeof entry.reference !== 'string') throw new Error('Hub 给的知识根里有不合式的条目，什么都没有写入');
-      entries++; kept.push({ reference: entry.reference, statement: entry.statement, applicability: entry.applicability, fragments: entry.fragments, under: entry.under });
+      entries++; kept.push({ reference: entry.reference, statement: entry.statement, applicability: entry.applicability, fragments: entry.fragments, under: entry.under, unsettled: entry.unsettled });
     }
     block.push(...nodeLines(node.path, node.children.filter(isRecord).map((c) => String(c.name)), kept), '');
   }
