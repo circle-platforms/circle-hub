@@ -1235,9 +1235,15 @@
                   "type": "string",
                   "enum": [
                     "not_found",
-                    "equals"
+                    "equals",
+                    "found_times"
                   ],
-                  "description": "Use not_found to check absence, or equals for exact whole-text equality when the bound runtime contract declares an equals (exact_text) operator; omit it for the default substring check"
+                  "description": "Use not_found to check absence, equals for exact whole-text equality when the bound runtime contract declares an equals (exact_text) operator, or found_times with count for how often the text stands in the output when the contract declares that operator; omit it for the default substring check"
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "Only with op found_times: the text stands exactly this many times in the output, counted without overlap"
                 },
                 "basis": {
                   "type": "string",
@@ -1565,6 +1571,7 @@
                 "status": {
                   "type": "string",
                   "minLength": 1,
+                  "description": "asserted: the assertions named here show this expected result. unmet: none does; the Hub then leaves the case undecided, so check-plan.ts refuses the plan, and the case is handed in with handling skipped and its reason.",
                   "enum": [
                     "asserted",
                     "unmet"
@@ -1579,11 +1586,13 @@
                 },
                 "missing": {
                   "type": "string",
-                  "minLength": 1
+                  "minLength": 1,
+                  "description": "Only with status unmet."
                 },
                 "next_action": {
                   "type": "string",
-                  "minLength": 1
+                  "minLength": 1,
+                  "description": "Only with status unmet."
                 }
               },
               "required": [

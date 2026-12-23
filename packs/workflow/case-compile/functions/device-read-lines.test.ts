@@ -4,7 +4,9 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { deviceReadNote, HOST_ENV_PROBE_LINE, HOST_PACKAGES_LINE, hostReadNote, readableLines, readFileName } from './device-read-lines.ts';
+import { checkReadLine } from '../../../../hub/dispatch/read-line.ts';
+import { assertEnglish } from '../testing/english.ts';
+import { deviceReadNote, HOST_ENV_PROBE_LINE, HOST_PACKAGES_LINE, hostReadNote, readableLines, readFileName, wordsProblem } from './device-read-lines.ts';
 import { commandTokens } from './generated/skills/command-tools/command-check/grammar.ts';
 import { readonlyLinuxProblem } from './readonly-linux.ts';
 
@@ -110,6 +112,24 @@ test('the fixed reads of a host are lines every gate on their way takes', () => 
     assert.ok(commandTokens(line), 'the Hub reads it as whole words: no backslash inside quotes, a blank behind a closing quote');
     assert.ok(line.length <= 400, `${line.length} characters; an executor may declare that it takes no more than 400`);
   }
+});
+
+test('a line that the Hub cannot read as words is refused before it is sent, exactly where the Hub refuses it, with the character that does it', () => {
+  const taken = ['uname -sr', 'ss -tlnp | grep -E "80|443"', "grep 'a b' /etc/hosts", 'grep "a\\"b" x', "grep 'a\\\\b' x", 'cut -d " " -f1', `awk -F"," '{print $1}' x`, 'grep a\\|b x', '""'];
+  const refused: Array<[string, string, string]> = [
+    ['ss -tlnp | grep "80\\|443"', '\\|', 'is a backslash inside quotes, where the Hub takes one only before " or another backslash. grep -E "a|b" needs none'],
+    ["sed -n 's/^\\(a\\).*/x/p' x", '\\(', "is a backslash inside quotes, where the Hub takes one only before ' or another backslash. grep -E \"a|b\" needs none"],
+    [`find / -name "a"'b'`, "'b'", 'stands right behind a closing quote, where the Hub wants a blank'],
+    ['cut -d" " -f1', '" -f1', 'opens a quote that is not closed. To the Hub a quote opens at the start of a word only: -d " " is read as it is meant, and -d" " is not'],
+    ['grep "a b', '"a', 'opens a quote that is not closed. To the Hub a quote opens at the start of a word only: -d " " is read as it is meant, and -d" " is not'],
+  ];
+  for (const line of taken) assert.deepEqual([wordsProblem(line), checkReadLine(line, '.*').ok], [null, true], line);
+  for (const [line, from, says] of refused) {
+    const at = line.indexOf(from), said = wordsProblem(line)!;
+    assertEnglish(said); assert.equal(checkReadLine(line, '.*').ok, false, line);
+    assert.ok(said.startsWith(`character ${at + 1}, in "`) && said.endsWith(`, ${says}`), `${line}: ${said}`);
+  }
+  for (const line of [`grep ${'a'.repeat(2000)}`, Array.from({ length: 321 }, () => 'a').join(' ')]) assert.deepEqual([wordsProblem(line), checkReadLine(line, '.*').ok], [`the Hub takes at most 2000 characters and 320 words, and this line has ${line.length} characters`, false]);
 });
 
 test('the read of the packages shows the version of python3 and the packages of every folder of Python, without running Python, in a short answer', (t) => {

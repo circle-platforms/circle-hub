@@ -37,7 +37,7 @@ test('each refusal of a verdict file has an English text beside the Chinese one,
     [judged({}, [row({ rationale: '' })]), '/steps/0/rationale', 'rationale 写判断依据，只依据简报里的原文和计划步骤，1 到 4096 字', '1 to 4096'],
     [judged({}, [row()]), '/steps', '测试步骤 a2 没有判断；每条测试步骤恰好一行', 'test steps a2'],
     [judged({}, [row({ verdict: 'changed', rationale: '改了取值' }), second]), '/steps/0', '审计判测试步骤 a1 的场景被改了：复核它引用的证据，保留原文写的约束，改计划，或报告已证实的障碍。审计理由：改了取值', '"改了取值"'],
-    [judged({}, [row(), { ...second, verdict: 'changed' }]), '/steps/1', '审计判测试步骤 a2 的场景被改了：复核它引用的证据，保留原文写的约束，改计划，或报告已证实的障碍。这一步有适配记录：适配不证明原文自相矛盾，也不说明计划不用修；对照原文、适配和依据，保留原文写明的约束，适配带进来的取值不是原文的约束。审计理由：r', 'This step was adapted'],
+    [judged({}, [row(), { ...second, verdict: 'changed' }]), '/steps/1', '审计判测试步骤 a2 的场景被改了：复核它引用的证据，保留原文写的约束，改计划，或报告已证实的障碍。这一步有适配记录：适配不证明原文自相矛盾，也不说明计划不用修；对照原文、适配和依据，保留原文写明的约束，适配带进来的取值不是原文的约束。审计理由：r', 'a2, which was adapted. '],
     [judged({}, [row({ verdict: 'unrealized', step_indices: [] }), second]), '/steps/0', '没有计划步骤实现测试步骤 a1：补上实现它的步骤，或报告它实现不了的原因。审计理由：r', 'carries out the test step a1'],
     [judged({}, [row({ step_indices: [] }), second]), '/steps/0/step_indices', '审计判测试步骤 a1 保留了，却没有指出计划里哪几步实现它；判保留的每条步骤都要写 step_indices', 'needs step_indices'],
   ];
@@ -49,4 +49,16 @@ test('each refusal of a verdict file has an English text beside the Chinese one,
   }
   assert.deepEqual(fidelityJudgmentProblems(brief, judged()).problems, []);
   assert.deepEqual(problemsForModel([{ code: 'fidelity_stale', pointer: '/x', message: '只有中文' }]), [{ code: 'fidelity_stale', pointer: '/x', message: '只有中文' }], 'a problem without an English text keeps its words');
+});
+
+test('of a step that is sent back the English text has the whole reason, and what holds for every such step stands beside it, in the same words each time', () => {
+  // An auditor says first what holds, and what does not at the end.
+  const rationale = `${'r'.repeat(4000)} and this does not hold`, sent = (verdict: string, step_indices: number[]) => judged({}, [row({ verdict, step_indices, rationale }), { ...second, verdict, step_indices, rationale }]);
+  for (const [verdict, step_indices, first, next] of [['changed', [1], 1, 2], ['unrealized', [], 1, 1]] as const) {
+    const { problems } = fidelityJudgmentProblems(brief, sent(verdict, [...step_indices])), [plain, adapted] = problems;
+    for (const problem of problems) assert.ok(problem.english!.endsWith(`The reason of the audit: ${JSON.stringify(rationale)}`), verdict);
+    assert.deepEqual([plain!.advice!.length, adapted!.advice!.length, adapted!.advice![0]], [first, next, plain!.advice![0]], verdict);
+    // A tool that prints each problem by itself says all of it there.
+    for (const [n, told] of problemsForModel(problems).entries()) { assert.equal('advice' in told, false); for (const said of problems[n]!.advice!) assert.ok(told.message.includes(said), said); }
+  }
 });

@@ -313,7 +313,9 @@ export function ownText(literal: string, reads: number | null, sent: readonly Se
 }
 
 /** Which output an assertion reads. The program lists it; whether that output can show the expectation is the auditor's to judge. */
-export interface AssertionRead { text: string; reads: number | null; command: string; expectation?: string; printed_for_every_request?: string[] }
+export interface AssertionRead { text: string; op?: string; count?: number; reads: number | null; command: string; expectation?: string; printed_for_every_request?: string[] }
+/** How an entry of expects looks for its text, where that is not merely to find it. A block of a plan has the op in its own assertions; a step has none, and a text that must be absent read like one that must be there. */
+const lookedFor = (e: Record<string, unknown>): { op?: string; count?: number } => ({ ...(typeof e.op === 'string' ? { op: e.op } : {}), ...(typeof e.count === 'number' ? { count: e.count } : {}) });
 function assertionReads(blocks: ReadonlyArray<Record<string, unknown>>, expects: ReadonlyArray<Record<string, unknown>>, checks: AuditScope['checks']): AssertionRead[] {
   const commandOf = (index: number | null): string => { const block = index === null ? undefined : blocks[index - 1], call = block && isRecord(block.call) ? block.call : null, args = call ? call.args : block?.cmds; return Array.isArray(args) ? args.map(String).join(' ').split('\n', 1)[0]!.slice(0, 200) : ''; };
   const sent = blocks.map((block, k): SentCommand => { const call = isRecord(block.call) ? block.call : null, args = call ? call.args : block.cmds; return { block: k + 1, object: text(call ? call.object : block.host), configures: configures(block.kind, call?.method), text: Array.isArray(args) ? args.map(String).join('\n') : '' }; });
@@ -323,7 +325,7 @@ function assertionReads(blocks: ReadonlyArray<Record<string, unknown>>, expects:
   };
   const outputs = new Map<string, number>();
   blocks.forEach((block, k) => { for (const name of [block.output, block.register, block.id]) if (typeof name === 'string' && name && !outputs.has(name)) outputs.set(name, k + 1); });
-  const flat = expects.map((e) => row(e, e.text, typeof e.after === 'number' ? e.after : null));
+  const flat = expects.map((e) => ({ ...row(e, e.text, typeof e.after === 'number' ? e.after : null), ...lookedFor(e) }));
   const registered = [...(checks ?? [])].flatMap(([index, list]) => list.map((check): AssertionRead => ({ text: check.text, reads: index, command: commandOf(index), ...(check.expectation ? { expectation: check.expectation } : {}) })));
   return [...flat, ...blocks.flatMap((block, k) => (Array.isArray(block.assertions) ? block.assertions.filter(isRecord).map((a) => row(a, a.literal, (typeof a.output === 'string' ? outputs.get(a.output) : k + 1) ?? null)) : [])), ...registered];
 }
@@ -369,7 +371,7 @@ function buildBriefParts(item: string, original: unknown, plan: unknown, scope: 
   const blocks: Array<Record<string, unknown>> = withScripts(data.scripts, withHostFiles(planBlocks.length
     ? planBlocks.map((b, k) => ({ index: k + 1, ...evidence(b) }))
     : planSteps.map((s, k) => {
-        const asserts = expects.filter((e) => e.after === k + 1).map((e) => text(e.text));
+        const asserts = expects.filter((e) => e.after === k + 1).map((e) => { const how = legacy ? [] : Object.values(lookedFor(e)); return `${how.length ? `${how.join(' ')}: ` : ''}${text(e.text)}`; });
         const kw = isRecord(s.keywords) && Object.keys(s.keywords).length ? { keywords: s.keywords } : {};
         const refs = Array.isArray(s.author_step_refs) ? { author_step_refs: s.author_step_refs } : {};
         return { index: k + 1, kind: text(s.method), host: text(s.object), cmds: Array.isArray(s.args) ? s.args : [], ...kw, ...(s.cleanup === true ? { cleanup: true } : {}), ...refs, ...(asserts.length ? { asserts } : {}) };
@@ -554,10 +556,16 @@ export function uncoveredAuthorStep(
 export const uncoveredAuthorStepText = (...given: Parameters<typeof uncoveredAuthorStep>): string => uncoveredAuthorStep(...given).message;
 
 export type FidelityCode = 'fidelity_missing' | 'fidelity_stale' | 'fidelity_shape' | 'scenario_changed' | 'author_step_unrealized' | 'author_step_unbound';
-/** message is for the people who read a check, english the same for the model that wrote the verdict. A verdict that is missing or stale is told to people alone. */
-export interface FidelityProblem { code: FidelityCode; pointer: string; message: string; english?: string }
+/**
+ * message is for the people who read a check, english the same for a model. A verdict that is missing or stale is told to people alone. Of a test step that the audit
+ * sends back, english has the whole reason and advice what holds for every step of its kind: a text about several steps says each of these sentences once.
+ */
+export interface FidelityProblem { code: FidelityCode; pointer: string; message: string; english?: string; advice?: readonly string[] }
 /** The problems as a tool prints them to a model: with the English text, where there is one, in place of the other. */
-export const problemsForModel = (problems: readonly FidelityProblem[]): Array<Omit<FidelityProblem, 'english'>> => problems.map(({ english, ...problem }) => ({ ...problem, message: english ?? problem.message }));
+export const problemsForModel = (problems: readonly FidelityProblem[]): Array<Omit<FidelityProblem, 'english' | 'advice'>> => problems.map(({ english, advice = [], ...problem }) => ({ ...problem, message: [english ?? problem.message, ...advice].join('. ') }));
+const KEEP_CONDITIONS = 'Keep the conditions of the author\'s text when you change the plan, or report an obstacle that is proved';
+const OF_ADAPTATIONS = 'An adaptation is no proof that the author contradicts himself or that the plan is right: compare it and its ground with the author\'s text. A value that it brought in is no condition of the author';
+const ADD_A_STEP = 'Add a step for a test step that none carries out, or report why it cannot be carried out';
 type Refused = { ok: false; pointer: string; message: string; english: string };
 const refused = (pointer: string, message: string, english: string): Refused => ({ ok: false, pointer, message, english });
 export type DisclosureStatus = 'unconfirmed' | '未确认';
@@ -678,12 +686,12 @@ function validateFidelityRows(brief: FidelityBrief | null, fidelity: Record<stri
   for (const row of rows) {
     const p = `${at}/steps/${fidelity.steps.findIndex((s) => isRecord(s) && s.n === row.n)}`;
     const step = brief?.author_steps.find((s) => s.n === row.n);
-    const adapted = step?.author_text !== undefined ? '这一步有适配记录：适配不证明原文自相矛盾，也不说明计划不用修；对照原文、适配和依据，保留原文写明的约束，适配带进来的取值不是原文的约束。' : '';
-    const adaptedToo = step?.author_text !== undefined ? 'This step was adapted. That does not show that the author contradicts himself, nor that the plan is right: compare the author\'s text, the adaptation and its ground, and keep the conditions the author wrote; a value that the adaptation brought in is none of them. ' : '';
+    const wasAdapted = step?.author_text !== undefined;
+    const adapted = wasAdapted ? '这一步有适配记录：适配不证明原文自相矛盾，也不说明计划不用修；对照原文、适配和依据，保留原文写明的约束，适配带进来的取值不是原文的约束。' : '';
     if (brief && row.verdict === 'changed') problems.push({ code: 'scenario_changed', pointer: p, message: cut(`审计判测试步骤 ${row.n} 的场景被改了：复核它引用的证据，保留原文写的约束，改计划，或报告已证实的障碍。${adapted}审计理由：${row.rationale}`, LIMITS.changed),
-      english: cut(`the audit judges that the plan changes the scenario of the test step ${row.n}. Look at the evidence it cites, keep the conditions of the author's text and change the plan, or report an obstacle that is proved. ${adaptedToo}Its reason: ${JSON.stringify(row.rationale)}`, LIMITS.changed) });
+      english: `the plan changes the scenario of the test step ${row.n}${wasAdapted ? ', which was adapted' : ''}. The reason of the audit: ${JSON.stringify(row.rationale)}`, advice: wasAdapted ? [KEEP_CONDITIONS, OF_ADAPTATIONS] : [KEEP_CONDITIONS] });
     else if (brief && row.verdict === 'unrealized') problems.push({ code: 'author_step_unrealized', pointer: p, message: cut(`没有计划步骤实现测试步骤 ${row.n}：补上实现它的步骤，或报告它实现不了的原因。审计理由：${row.rationale}`, LIMITS.unrealized),
-      english: cut(`no step of the plan carries out the test step ${row.n}. Add one that does, or report why it cannot be carried out. The reason of the audit: ${JSON.stringify(row.rationale)}`, LIMITS.unrealized) });
+      english: `no step of the plan carries out the test step ${row.n}. The reason of the audit: ${JSON.stringify(row.rationale)}`, advice: [ADD_A_STEP] });
     else if (row.verdict === 'preserved' && !row.step_indices.length) problems.push({ code: 'author_step_unbound', pointer: `${p}/step_indices`, message: `审计判测试步骤 ${row.n} 保留了，却没有指出计划里哪几步实现它；判保留的每条步骤都要写 step_indices`,
       english: `the test step ${row.n} is judged preserved, and its row does not say which steps of the plan carry it out; a preserved row needs step_indices` });
   }

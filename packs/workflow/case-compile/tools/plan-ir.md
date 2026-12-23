@@ -53,7 +53,8 @@ execution_requirements: array (minItems 1) — Binds the original expectations t
   criterion*: string (non-empty)
 expects: array — Linear expectation list paired with steps; ignored when blocks is present, items:
   id: string (non-empty)
-  op: "not_found" | "equals" — Defaults to substring contains when omitted; not_found checks absence; equals checks exact whole-output equality
+  op: "not_found" | "equals" | "found_times" — Defaults to substring contains when omitted; not_found checks absence; equals checks exact whole-output equality; found_times checks how often the text occurs
+  count: integer (1..) — Goes with op found_times, which a count alone means too: the same as blocks[].assertions[].count
   after*: integer (1..) — 1-based position in steps, counting waits. The target must be the command that produced the output
   text: string (non-empty) — Text to match in device output, same rule as blocks[].assertions[].literal; defaults to the verbatim slice resolved from locator when omitted
   locator*: Quote locator (see section below)
@@ -111,8 +112,10 @@ criteria: array — Blocks mode only. Model-authored checkpoints for descriptive
   count: integer (1..)
   relation: string (non-empty)
   rationale*: string (non-empty)
-obligations: array — Blocks mode only. Same structure as obligations in plan-fields.md, items:
-  object; additional keys allowed
+obligations: array — Blocks mode only. One entry for each expected result of the author, with the ids of the assertions that show it, items:
+  expectation*: string (non-empty)
+  status*: "asserted"
+  assertions*: array (minItems 1) of string (non-empty)
 scripts: array (minItems 1, maxItems 16) — Python programs of this case for test hosts, run by steps that name them. Only where the brief has a line on Python scripts on test hosts: it gives the method, the hosts and the limits, items:
   name*: string (minLength 4) — File name: letters, digits, _ and -, ending in .py. Not the name of a module of Python itself, such as socket.py
   purpose*: string (non-empty, maxLength 200) — One Chinese sentence for the people who read the workbook: what this program does in this test

@@ -1,10 +1,16 @@
 {
   "schema": "case-compile.field-homes@1",
-  "description": "What the other plan mode writes in place of a field that only one mode has. The places of every field name are read from the schema the run froze (functions/field-homes.ts, fieldHomes); only what the schema cannot say is declared here: that a block plan carries the same fact somewhere else. Every place named here is checked against slots.schema.json by functions/field-homes.test.ts. inner: a field that only a draft (plan-ir@1) has, and the field of the same block it stands in; the program lowers it away there, and beside that field it is unknown. says: a sentence for the model that writes the plan. Only its self-check reads this table (functions/slot-record.ts).",
+  "description": "What the other plan mode writes in place of a field that only one mode has. The places of every field name are read from the schema the run froze (functions/field-homes.ts, fieldHomes); only what the schema cannot say is declared here: that a block plan carries the same fact somewhere else. Every place named here is checked against slots.schema.json, or against the schema of a draft for a field that only a draft has, by functions/field-homes.test.ts. inner: a field that only a draft (plan-ir@1) has, and the field of the same block it stands in; the program lowers it away there, and beside that field it is unknown. says: a sentence for the model that writes the plan. Only its self-check reads this table (functions/slot-record.ts).",
   "counterparts": [
     {
       "field": "precondition_source",
       "declared_at": "/steps/<n>/precondition_source",
+      "instead": "/block_context/preconditions",
+      "says": "A plan with blocks writes the source of a prerequisite as a row of block_context.preconditions (id, state, for, established_by, and in a draft a locator that points to the text), not on a block"
+    },
+    {
+      "field": "precondition_locator",
+      "declared_at": "/steps/<n>/precondition_locator",
       "instead": "/block_context/preconditions",
       "says": "A plan with blocks writes the source of a prerequisite as a row of block_context.preconditions (id, state, for, established_by, and in a draft a locator that points to the text), not on a block"
     }

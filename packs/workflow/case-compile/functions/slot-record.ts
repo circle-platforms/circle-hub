@@ -1,8 +1,8 @@
 import {isRecord} from './text.ts';
 import {fieldHomes,unknownFieldNote} from './field-homes.ts';
-import {listedEnglish,shownEnglish,refusalEnglish} from './refusal-form.ts';
+import {PLAN_DATA,listedEnglish,shownEnglish,refusalEnglish} from './refusal-form.ts';
 
-/** The structure rule of the Hub core, run on the machine of the writer: only the self-check of a plan calls it, so its messages are for a model. */
+/** The structure rule of the Hub core, run on the machine of the writer, for a plan as it is sent and for a draft (draft-shape.ts): only the self-check of a plan calls it, so its messages are for a model. */
 export interface SlotRecordProblem { pointer: string; message: string }
 interface Collected extends SlotRecordProblem { unknown?: { keys: string[]; allowed: string[] } }
 type Node=Record<string,unknown>;
@@ -15,7 +15,7 @@ export function renderShape(node:unknown):string{
  if(!isRecord(node))return 'any value';
  if(Array.isArray(node.enum))return node.enum.map(shown).join(' | ');
  if(Object.hasOwn(node,'const'))return shown(node.const);
- if(Array.isArray(node.anyOf))return node.anyOf.map(renderShape).join(' | ');
+ if(Array.isArray(node.anyOf))return node.anyOf.map(branch=>isRecord(branch)&&branch.type==='object'&&Array.isArray(branch.required)?`an object with ${branch.required.join(', ')}`:renderShape(branch)).join(' | ');
  if(node.type==='string'||node.type==='boolean')return `a ${node.type}`;
  if(node.type==='number'||node.type==='integer')return `${node.type==='integer'?'a whole number':'a number'}${typeof node.minimum==='number'?` from ${node.minimum}`:''}${typeof node.maximum==='number'&&node.maximum!==Number.MAX_SAFE_INTEGER?` up to ${node.maximum}`:''}`;
  if(node.type==='array')return isRecord(node.items)&&leaf(node.items)?`an array of ${node.items.enum===undefined&&PLURAL[String(node.items.type)]||renderShape(node.items)}`:'an array';
@@ -114,10 +114,28 @@ export function slotRecordProblems(schema:unknown,slots:unknown):SlotRecordProbl
    else walk(declaredData,statement.data??{},`${at}/data`,out);
   }
  }
- const homes=out.some(row=>row.unknown!==undefined)?fieldHomes(schema):new Map<string,readonly string[]>();
- return out.map(({unknown,...row})=>{
+ return told(out,()=>fieldHomes(schema),PLAN_DATA);
+}
+/** An unknown field is told with the fields its place takes, and where else the schema has one of its name. */
+function told(rows:readonly Collected[],homesOf:()=>ReadonlyMap<string,readonly string[]>,data:string):SlotRecordProblem[]{
+ const homes=rows.some(row=>row.unknown!==undefined)?homesOf():new Map<string,readonly string[]>();
+ return rows.map(({unknown,...row})=>{
   if(unknown===undefined)return row;
-  const note=unknownFieldNote({homes,keys:unknown.keys,allowed:unknown.allowed});
-  return {...row,message:refusalEnglish({what:row.message,allowed:note.allowed,also:note.also,next:note.next})};
+  const note=unknownFieldNote({homes,keys:unknown.keys,allowed:unknown.allowed,data});
+  // All of them: a plan has 17 fields at its top, and the ones a cut list left out were the ones of a plan in blocks.
+  return {...row,message:refusalEnglish({what:row.message,allowed:[note.allowed.join(', ')],also:note.also,next:note.next})};
  });
+}
+
+/** A schema with every part that it names by $ref set in where it is used. */
+function whole(node:unknown,parts:Node):unknown{
+ if(Array.isArray(node))return node.map(child=>whole(child,parts));
+ if(!isRecord(node))return node;
+ if(typeof node.$ref==='string')return whole(parts[node.$ref.split('/').at(-1)!],parts);
+ return Object.fromEntries(Object.entries(node).filter(([key])=>key!=='$defs'&&key!=='$id').map(([key,child])=>[key,whole(child,parts)]));
+}
+/** What a value has against a JSON schema of its own, at pointers from its root. */
+export function shapeProblems(schema:unknown):(value:unknown)=>SlotRecordProblem[]{
+ const root=whole(schema,isRecord(schema)&&isRecord(schema.$defs)?schema.$defs:{});
+ return value=>{const out:Collected[]=[];walk(root,value,'',out);return told(out,()=>fieldHomes(root,''),'');};
 }

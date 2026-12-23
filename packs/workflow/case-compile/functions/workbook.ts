@@ -150,7 +150,8 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
     if (!cells.slice(4).some(Boolean)) continue;
     const at = `/sheets/0/rows/${number - 1}`; const [object, method, g, h, variable] = cells.slice(4); const block = !!blockMeta(planAt(number));
     const entry = runtimeMethod(recipe.contract, object, method); const allowed = allowedCall(profile, object, method);
-    if (!object || !method || !entry || !allowed || !block&&(!g||h||variable)) { issue('execution', at, 'E/F/G 必须是启用且角色配置完整的调用，H/I 必须为空'); continue; }
+    const counts = Array.isArray(caps?.operators) && caps.operators.some((row: any) => row.op === 'found_times' && row.object === object && row.method === method);
+    if (!object || !method || !entry || !allowed || !block&&(!g||h||variable&&!counts)) { issue('execution', at, 'E/F/G 必须是启用且角色配置完整的调用，H/I 必须为空'); continue; }
     const seat = profile.seats.find((v) => v.object === object); if (seat && seat.ordinal >= profile.device_count) issue('seat', at, '座位序号不小于预检设备数');
     const assertion = Object.values(allowed.parameters).some((role) => role === 'literal_assertion');
     const wait = Object.values(allowed.parameters).length > 0 && Object.values(allowed.parameters).every((role) => role === 'wait');
@@ -161,11 +162,10 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
       const restore=Array.isArray(caps?.restore_methods)&&caps.restore_methods.some((row:any)=>row.object===object&&row.method===method);
       const cellBound=!!variable&&(selection||cellRegisters.has(variable));
       if (!assertion) for (const problem of bindArguments(entry, { object, method, ...decoded,...(variable?{input_register:variable,...(restore?{restore_for:0}:cellBound?{cell_input:true}:{}),...(selection?{block_kind:'SELECT_CELL'}:{})}:{}) }, at).problems) issue('signature', problem.pointer, problem.message);
-      if(block){
+      if(block||counts){
         if(assertion){
           if(h&&!registers.has(h))issue('register',at,'检查点预期结果寄存器未先捕获');
-          const countMethod=Array.isArray(caps?.operators)&&caps.operators.some((row:any)=>row.op==='found_times'&&row.object===object&&row.method===method);
-          if(countMethod){if(h||!recipe.contract||!variable||!Array.from(variable).every(char=>char>='0'&&char<='9')||!Number.isSafeInteger(Number(variable))||Number(variable)<1)issue('register',at,'次数检查点需要 H 空及 I 正整数');}
+          if(counts){if(h||!recipe.contract||!variable||!Array.from(variable).every(char=>char>='0'&&char<='9')||!Number.isSafeInteger(Number(variable))||Number(variable)<1)issue('register',at,'次数检查点需要 H 空及 I 正整数');}
           else if(variable&&!registers.has(variable))issue('register',at,'检查点实际原文寄存器未先捕获');
           if(!g&&!h)issue('assertion',at,'检查点缺字面或预期结果寄存器');
         }else{
@@ -178,7 +178,7 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
           if(h){if(!identifier(h)||registers.has(h)||!Array.isArray(caps?.output_methods)||!caps.output_methods.some((row:any)=>row.object===object&&row.method===method&&row.output===(selection?'cell_text':'raw_text')))issue('register',at,'H 保存名必须在本条唯一，且方法声明完整原文或单格返回');else{registers.add(h);if(selection){cellRegisters.add(h);if(init)initCells.add(h);}if(init)initRegisters.add(h);}}
         }
       }
-      const execution = { row: number, object, method, ...decoded, assertion,...(block?{h,i:variable}:{}) }; executions.push(execution); executionByRow.set(number, execution);
+      const execution = { row: number, object, method, ...decoded, assertion,...(block||counts?{h,i:variable}:{}) }; executions.push(execution); executionByRow.set(number, execution);
     } catch (error) { issue('G', at, error instanceof Error ? error.message : 'G 无法按执行器规则读取'); }
   }
   const cases = [...values].filter(([number, cells]) => number > headerRow && number < expectedLast && cells[0] !== '');
@@ -253,7 +253,7 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
       const target=assertionTarget(recipe.contract,profile,expect),expected=target?assertionCells(expect,target):null;
       if (certification && actual) used.push({ ...actual, autoid: recipe.fields.autoid, checkpoint: true, expectations: [], save_as: actual.h, input_register: actual.i });
       const rawOutput = Array.isArray(caps?.output_methods) && caps.output_methods.some((row: unknown) => isRecord(row) && row.object === step.object && row.method === step.method && row.output === 'raw_text');
-      if (!actual?.assertion || !target||!expected||actual.object!==target.call.object||actual.method!==target.call.method||actual.args.length!==1||cells[6]!==expected.g||Object.keys(actual.keywords).length||cells[3]!==''||cells[1]!==''||cells[2]!==String(statement++)||!blockMeta(plan)&&!rawOutput&&!Object.values(allowed?.parameters??{}).some(role=>role==='device_cli'||role==='host_shell'||role==='device_readonly_shell')||blockMeta(plan)&&(cells[7]!==expected.h||cells[8]!==expected.i))issue('assertion',`/sheets/0/rows/${row-1}`,'自动化用例 Excel 中的预期结果或检查设备输出的写法与自动化用例不一致');
+      if (!actual?.assertion || !target||!expected||actual.object!==target.call.object||actual.method!==target.call.method||actual.args.length!==1||cells[6]!==expected.g||Object.keys(actual.keywords).length||cells[3]!==''||cells[1]!==''||cells[2]!==String(statement++)||!blockMeta(plan)&&!rawOutput&&!Object.values(allowed?.parameters??{}).some(role=>role==='device_cli'||role==='host_shell'||role==='device_readonly_shell')||cells[7]!==expected.h||cells[8]!==expected.i)issue('assertion',`/sheets/0/rows/${row-1}`,'自动化用例 Excel 中的预期结果或检查设备输出的写法与自动化用例不一致');
       row++;
     }
   }

@@ -4,6 +4,7 @@ import {frozenSlots} from '../testing/frozen-run.ts';
 import {fieldHomes,counterparts,unknownFieldNote} from './field-homes.ts';
 import {PLAN_DATA} from './refusal-form.ts';
 import {assertEnglish} from '../testing/english.ts';
+import {BASE_IR_SCHEMA} from './plan-ir.ts';
 
 const schema=()=>frozenSlots().schema;
 
@@ -20,13 +21,13 @@ test('a place is listed once however many branches of a union declare the name',
   assert.equal(new Set(places).size,places.length,JSON.stringify(places));
 });
 
-test('the counterparts name places the schema has', () => {
-  const homes=fieldHomes(schema());
+test('the counterparts name places that the plan as it is sent has, or a draft for a field that only a draft has', () => {
+  const sent=fieldHomes(schema()),draft=fieldHomes(BASE_IR_SCHEMA,'');
   assert.ok(counterparts().length>=1);
   for(const row of counterparts()){
-    assert.ok((homes.get(row.field)??[]).includes(PLAN_DATA+row.declared_at),`${row.field} is declared at ${row.declared_at}`);
-    const last=row.instead.split('/').pop()!;
-    assert.ok((homes.get(last)??[]).includes(PLAN_DATA+row.instead),`${row.instead} is a place of the schema`);
+    const [homes,data]=sent.has(row.field)?[sent,PLAN_DATA]:[draft,''],last=row.instead.split('/').pop()!;
+    assert.ok((homes.get(row.field)??[]).includes(data+row.declared_at),`${row.field} is declared at ${row.declared_at}`);
+    assert.ok((homes.get(last)??[]).includes(data+row.instead),`${row.instead} is a place of the schema`);
     assertEnglish(row.says,row.field);
   }
 });

@@ -351,6 +351,26 @@ test('a field outside the closed set the pack declares is refused before the Hub
   });
 });
 
+test('a record whose commands pass a limit of the command tree is told which one, and is not told that the tree lacks them', async () => {
+  await withFrozenRun(async ({ runDir, recDir, frozen }) => {
+    const [first] = frozen.items as Row[], action = first.fields.atoms.find((atom: Row) => atom.kind === 'action');
+    for (const [name, commands, limit] of [
+      ['one command too long', [Array.from({ length: 140 }, () => 'widget').join(' ')], /^one command has more than 128 tokens; /],
+      ['too many commands', Array.from({ length: 130 }, (_, n) => `widget name p${n}`), /^these commands are more than one selection from the command tree takes: at most 128 complete commands of at most 8192 bytes each; /],
+    ] as const) {
+      const file = join(recDir, `${commands.length}.json`);
+      await writeFile(file, JSON.stringify(lite(first, {}, { adapted: [{ atom: action.id, action: 'equivalent_form', equivalence_reason: '合成', commands, source_of_value: action.reference }] })), 'utf8');
+      const result = await runCli(['--file', file, '--run', runDir]), problems = JSON.parse(result.out).problems as Row[];
+      assert.equal(result.code, 1, name);
+      for (const problem of problems) assertEnglish(problem.message, name);
+      assert.ok(problems.some((problem) => limit.test(problem.message)), `${name}: ${problems[0]!.message}`);
+      const unsettled = problems.filter((problem) => /is not settled/.test(problem.message));
+      assert.equal(unsettled.length, commands.length);
+      assert.ok(unsettled.every((problem) => /: the locked command tree was not read completely for the commands of this record\. /.test(problem.message)), unsettled[0]!.message);
+    }
+  });
+});
+
 test('without --run the report says the Hub checks did not run, so a green shape check is not read as the Hub\'s acceptance', async () => {
   await withFrozenRun(async ({ recDir, frozen }) => {
     const first = frozen.items[0];
