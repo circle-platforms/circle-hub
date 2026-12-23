@@ -1,7 +1,8 @@
 // A Circle workflow agent() call is already the client's final outcome, after any
 // retries the client owns. The owner's revised policy removes the pack's redispatch,
-// hook, timeout, and repeated analysis policies. These stories feed final outcomes
-// into the real compile tools and verify that unrelated cases still finish.
+// hook, and timeout policies. Only a failure analysis that brought no answer is asked
+// for again, twice at most. These stories feed final outcomes into the real compile
+// tools and verify that unrelated cases still finish.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -85,24 +86,23 @@ test('S12 首个编译范围的子代理全部未交回结果，保留未编写�
   assert.deepEqual(await bed.held(), []);
 });
 
-// The earlier two-batch story kept one accepted analysis while a second agent had
-// no result. Preserve that coverage with the revised policy: each is asked once,
-// and actual device results, where available, are the basis of the next rework.
-test('S12 两个批次的失败分析没有交回结论，既有分析保留，设备结果用于返工但不再询问相同分析', { skip, timeout: 1_500_000 }, async () => {
+// Until 2026-12-23 each analyst was asked once. The model service limits its rate for all of them together, and 34 and
+// 10 cases of one compile went on without an analysis of their round.
+test('S12 the failure analyses of two batches: an analyst that brought no answer is asked again when the others have ended, one that never answers leaves its case to the device results, and nobody whose analysis was kept is asked twice', { skip, timeout: 1_500_000 }, async () => {
   const size = DISPATCH.max_items, count = size + 2, cases = standardCases(autoids(count));
-  const run = await runCompileFlow(bed, { cases, width: count, fail: [{ batch: 1, at: 3, rounds: 1 }, { batch: 2, at: 0, rounds: 1 }], slip: { batch: 1, at: 3, times: 1 } });
+  const run = await runCompileFlow(bed, { cases, width: count, fail: [{ batch: 1, at: 3, rounds: 1 }, { batch: 1, at: 5, rounds: 1 }, { batch: 2, at: 0, rounds: 1 }],
+    slip: { batch: 1, at: 3, times: 1 }, ends: [{ batch: 1, at: 5, stage: 'analysis', kind: 'none', times: 9 }] });
   noPackRestart(run);
-  assert.deepEqual([run.result.totals, run.submissions], [all(count), [size, 2, 1, 1, size, 2]]);
-  assert.deepEqual(run.agents.filter(shown => shown.startsWith('失败分析 ')).map(label).sort(), ['失败分析 03', '失败分析 ' + size]);
-  assert.equal(run.commands.filter(one => one.label.startsWith('记下失败分析 ') && one.code === 0).length, 1);
-  const rows = state(run).cases;
-  const missing = rows.find((row: { autoid: string }) => row.autoid === cases[3]!.autoid);
-  const kept = rows.find((row: { autoid: string }) => row.autoid === cases[size]!.autoid);
-  assert.equal(missing.prior[0].notes, undefined);
-  // A call that brought no answer says nothing of the case, so it is not recorded as an analysis that could not be had. It is asked once all the same.
-  assert.deepEqual(analysisFailures(run, missing.plan.index), []);
-  assert.ok(kept.prior[0].notes);
-  assert.ok(existsSync(join(run.folder, kept.prior[0].notes, kept.plan.index + '.json')));
+  assert.deepEqual([run.result.totals, run.submissions], [all(count), [size, 2, 2, 1, size, 2]]);
+  const [late, never, first] = ['失败分析 03', '失败分析 05', '失败分析 ' + size];
+  const asked = run.agents.filter(shown => shown.startsWith('失败分析 ')).map(label);
+  assert.deepEqual([asked.slice(0, 3), asked.slice(3, 5).sort(), asked.slice(5)], [[late, never, first], [late, never], [never]], 'the first time all, then those without an answer');
+  assert.equal(run.commands.filter(one => one.label.startsWith('记下失败分析 ') && one.code === 0).length, 2);
+  const rows = state(run).cases, row = (at: number) => rows.find((one: { autoid: string }) => one.autoid === cases[at]!.autoid);
+  for (const kept of [row(3), row(size)]) assert.ok(existsSync(join(run.folder, kept.prior[0].notes, kept.plan.index + '.json')));
+  // A call that brought no answer says nothing of the case, so it is not recorded as an analysis that could not be had.
+  const missing = row(5);
+  assert.deepEqual([missing.prior[0].notes, analysisFailures(run, missing.plan.index)], [undefined, []]);
   assert.ok(existsSync(join(run.folder, missing.prior[0].returns, 'index.json')));
 });
 
