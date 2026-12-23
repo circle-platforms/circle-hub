@@ -74,8 +74,10 @@ test('a name that the package of its test host does not have is refused in a scr
   await keep('names-wire-4.1.0', structure); await keep('names-wire-4.1.0-values', values);
   const helper = ['script_name_missing', '/scripts/1', 'helper.py, line 4: wire.events has no Shut in wire 4.1.0 on server0'];
   assert.deepEqual(await told(), [1, [helper]], 'answer.py imports it on server0, and what runs on client0 is not judged');
-  await packages('client0');
-  assert.deepEqual(await told(), [1, [helper, ['script_name_missing', '/scripts/2', 'count.py, line 2: wire.link.Link takes no argument size in wire 4.1.0 on client0'], ['script_name_missing', '/steps/1/file/content', '1_peer.py, line 2: wire.link.Link has no flush in wire 4.1.0 on client0']]]);
+  await put({ ...BESIDE, steps: BESIDE.steps.map((step, i) => (i === 2 ? bench('client0', 'count.py', 'server0', { timeout: 5 }) : step)) }, texts);
+  assert.deepEqual(await told(), [1, [helper]], 'a host that is an argument of a script is not the one it runs on');
+  await put(BESIDE, texts); await packages('client0');
+  assert.deepEqual(await told(), [1, [helper, ['script_name_missing', '/scripts/2', 'count.py, line 2: wire.link.Link takes no argument size in wire 4.1.0 on client0'], ['script_name_missing', '/steps/1/file/content', '/tmp/1_peer.py, line 2: wire.link.Link has no flush in wire 4.1.0 on client0']]]);
   // Another Python may have other packages: the executor runs the scripts with python3, and a command of the plan runs a file.
   for (const [command, judged] of [['/usr/bin/python3 /tmp/1_peer.py', true], ['python3.9 /tmp/1_peer.py', false], ['/opt/own/bin/python3 /tmp/1_peer.py', false], ['PYTHONPATH=/tmp/own python3 /tmp/1_peer.py', false]] as const) {
     await put({ ...BESIDE, steps: [...BESIDE.steps, { object: 'client', method: 'shell', args: [command], keywords: {}, description: '运行' }] }, texts);

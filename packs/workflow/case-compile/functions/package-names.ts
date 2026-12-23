@@ -6,8 +6,8 @@ const LINE_CHARS = 400;
 /**
  * The two reads of a package, each one line of awk over its source. Of an answer 16,000 characters are given back, which holds h2 whole and of grpcio the modules a script imports.
  * `structure` has the files of the package, then of each its classes, functions, decorators and imports whole, and of any other line at the margin the first word, which ends a class. An empty
- * line stands for a branch one step from the margin. `values` has what is assigned at the margin, in a class and to an attribute. A path begins a file, and "#" says that nothing was cut
- * off. Modules whose names begin with _ are named and not opened.
+ * line stands for a branch or a loop one step from the margin, in which names may be defined that stand too deep to be printed. `values` has what is assigned at the margin, in a class and
+ * to an attribute. A path begins a file, and "#" says that nothing was cut off. Modules whose names begin with _ are named and not opened.
  */
 export function packageLines(folder: string, name: string): { structure: string; values: string } | null {
   if (!/^\/[\w./-]+$/.test(folder) || !/^[\w.+-]+$/.test(name)) return null;
@@ -67,13 +67,13 @@ export const parentOf = (name: string): string => name.slice(0, Math.max(0, name
 const lastOf = (name: string): string => name.slice(name.lastIndexOf('.') + 1);
 
 /** The files of an answer, each with its lines. The last one counts only where another mark follows it, as the rest was cut off. A file in which a gateway masked a word may lack a name, and so may one whose lines end in \r. */
-function filesOf(answer: readonly string[], folder: string): { files: Map<string, string[]>; whole: boolean } {
+function filesOf(answer: readonly string[], folder: string, listed: ReadonlySet<string>): { files: Map<string, string[]>; whole: boolean } {
   const files = new Map<string, string[]>();
   let at: string | null = null, lines: string[] = [], ended = false, whole = true;
-  // A comment of nothing but "#" is printed too, where the line before it goes on. It is no end.
+  // A comment of nothing but "#" is printed too where the line before it goes on, and is no end. A path in a text begins no file.
   const last = answer.lastIndexOf('#'), end = GOES_ON.test(answer[last - 1] ?? '') && answer.slice(last + 1).some(Boolean) ? -1 : last;
   for (const [i, line] of answer.entries()) {
-    const next = i === end ? '' : line.startsWith(`${folder}/`) ? line.slice(folder.length + 1) : null;
+    const next = i === end ? '' : line.startsWith(`${folder}/`) && listed.has(line.slice(folder.length + 1)) ? line.slice(folder.length + 1) : null;
     // What stands behind the end is what awk could not read.
     if (ended) { whole &&= !line; continue; }
     if (next === null) { lines.push(line); continue; }
@@ -124,7 +124,7 @@ function readStructure(module: ModuleNames, lines: readonly string[], put: Set<s
     if (COMMENT.test(text)) continue;
     for (let on = WHOLE.test(text) && GOES_ON.test(text); on && i + 1 < lines.length; on = GOES_ON.test(lines[i]!)) text = `${text.replace(/\\ *$/, '')}\n${lines[++i]!}`;
     const body = text.trimStart(), depth = text.length - body.length, made = /^class\s+(\w+)\s*(?=[(:])/.exec(body), makes = /^(?:async\s+)?def\s+(\w+)\s*/.exec(body), marks = decorators;
-    // Nothing but the word it begins with was printed of a line at the margin, and nothing at all of an "if" or a "try" one step from it.
+    // Nothing but the word it begins with was printed of a line at the margin, and nothing at all of an "if", a "for" or a "try" one step from it, unless it has one of the words of WHOLE.
     if (!text || /^ {2}(?:if |for |try:)/.test(text)) { if (typeof scope === 'object') branches.set(scope, 2); else if (scope === 'module') module.open = true; }
     if (!text) continue;
     // The bracket that closes the parameters of a function may stand at the margin.
@@ -220,7 +220,7 @@ export function readPackage(structure: string, values: string): PackageNames | n
   const path = own.filter((one) => one && lines[at]!.endsWith(`/${one}`)).sort((a, b) => b.length - a.length)[0];
   if (path === undefined) return null;
   const folder = lines[at]!.slice(0, -path.length - 1);
-  const first = filesOf(lines.slice(at), folder), second = filesOf(others, folder);
+  const paths = new Set(listed), first = filesOf(lines.slice(at), folder, paths), second = filesOf(others, folder, paths);
   const modules = new Map<string, ModuleNames>(), given = new Set<string>(), put = new Set<string>();
   const whole = first.whole && second.whole;
   for (const path of listed) {

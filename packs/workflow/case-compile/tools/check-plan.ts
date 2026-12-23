@@ -305,23 +305,23 @@ function hostFileProblems(ir: Record<string, unknown>): CheckProblem[] {
 const OTHER_PYTHON = /(?<![\w./~-])(?!(?:\/usr\/bin\/)?python3(?![\w.]))[\w./~-]*python[\d.]*(?![\w./-])|\bPYTHON(?:PATH|HOME)=|\bactivate\b/;
 /** The names that the Python of a plan takes from packages which do not have them on the test host it runs on (functions/script-names.ts). */
 function missingNameProblems(ir: Record<string, unknown>, { hosts }: PythonHosts, profile: ParsedProfile | null): CheckProblem[] {
-  const calls = callsOf(ir), scripts = (Array.isArray(ir.scripts) ? ir.scripts : []).flatMap((script, i) => (isRecord(script) && typeof script.program === 'string' && typeof script.name === 'string' ? [{ name: script.name, program: script.program, pointer: `/scripts/${i}` }] : []));
+  const calls = callsOf(ir), scripts = (Array.isArray(ir.scripts) ? ir.scripts : []).flatMap((script, i) => (isRecord(script) && typeof script.program === 'string' && typeof script.name === 'string' ? [{ name: script.name, said: script.name, program: script.program, pointer: `/scripts/${i}` }] : []));
   // The executor runs a script with python3. A file is run by a command of the plan.
-  const files = calls.some(([call]) => isRecord(call) && [...stringsIn(call.args), ...stringsIn(call.keywords)].some((text) => OTHER_PYTHON.test(text))) ? [] : calls.flatMap(([call, at]) => (isRecord(call) && isRecord(call.file) && typeof call.file.path === 'string' && call.file.path.endsWith('.py') && typeof call.file.content === 'string' ? [{ name: basename(call.file.path), program: call.file.content, pointer: `${at}/file/content`, call }] : []));
+  const files = calls.some(([call]) => isRecord(call) && [...stringsIn(call.args), ...stringsIn(call.keywords)].some((text) => OTHER_PYTHON.test(text))) ? [] : calls.flatMap(([call, at]) => (isRecord(call) && isRecord(call.file) && typeof call.file.path === 'string' && call.file.path.endsWith('.py') && typeof call.file.content === 'string' ? [{ name: basename(call.file.path), said: call.file.path, program: call.file.content, pointer: `${at}/file/content`, call }] : []));
   // The host a call runs on is the one its object stands for, or one that it names. A script is given its host first (functions/script-method.ts): one behind that is an argument of the script.
   const hostsIn = (call: Record<string, unknown>, given: readonly string[]): string[] => [profile?.hosts.find((row) => row.object === call.object && row.method === call.method)?.device, call.object, call.method, ...given].filter((word): word is string => typeof word === 'string' && hosts.has(word));
   // A script that no step names runs where the script that names it runs.
   const runsOn = (name: string, seen: readonly string[] = []): string[] => [...calls.flatMap(([call]) => { if (!isRecord(call)) return []; const args = stringsIn(call.args), named = stringsIn(call.keywords); return [...args, ...named].includes(name) ? hostsIn(call, args.length ? args.slice(0, 1) : named) : []; }),
     ...scripts.flatMap((other) => (other.name !== name && !seen.includes(other.name) && namesScript(other.program, name) ? runsOn(other.name, [...seen, name]) : []))];
   const beside = new Set([...scripts, ...files].map(({ name }) => name.replace(/\.py$/, '')));
-  return [...scripts.map((script) => ({ ...script, on: runsOn(script.name) })), ...files.map((file) => ({ ...file, on: hostsIn(file.call, [...stringsIn(file.call.args), ...stringsIn(file.call.keywords)]) }))].flatMap(({ name, program, pointer, on }) => {
+  return [...scripts.map((script) => ({ ...script, on: runsOn(script.name) })), ...files.map((file) => ({ ...file, on: hostsIn(file.call, [...stringsIn(file.call.args), ...stringsIn(file.call.keywords)]) }))].flatMap(({ said, program, pointer, on }) => {
     const found = new Map<string, { text: (hosts: string[]) => string; hosts: string[] }>(), words = new Set(program.match(/\w+/g)), known = [...new Set(on)].filter((host) => hosts.get(host)!.packages.some(({ names }) => [...names.files].some((file) => words.has(file.split('.')[0]!))));
     const read = known.length ? scriptTree(program) : null;
     // A script or a listing that this cannot follow is not judged. It is no fault of the plan, and the rest of the check goes on.
     try {
       if (read) for (const host of known) for (const one of missingNames(read, hosts.get(host)!, beside)) {
         const key = JSON.stringify(one), same = found.get(key);
-        if (same) same.hosts.push(host); else found.set(key, { text: (all) => missingText(one, name, all), hosts: [host] });
+        if (same) same.hosts.push(host); else found.set(key, { text: (all) => missingText(one, said, all), hosts: [host] });
       }
     } catch { return []; }
     return [...found.values()].map(({ text, hosts: all }) => ({ code: 'script_name_missing', verdict: 'fail' as const, pointer, message: text(all) }));
