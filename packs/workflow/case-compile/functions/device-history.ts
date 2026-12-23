@@ -1,6 +1,7 @@
 import { DEVICE_OUTPUT_NOT_LOCAL, PRIOR_DEVICE_HISTORY_DISCLAIMER, type CompileBriefV1 } from './authoring-brief.ts';
 import { LEADING_PROMPT, LOG_STAMP } from './delivery.ts';
 import { isRecord } from './text.ts';
+import { scriptLine } from './generated/skills/command-tools/plan-lowering/host-script.ts';
 import FORMAT from '../tables/workbook-format.json' with { type: 'json' };
 
 export const DEVICE_HISTORY_SCHEMA = 'device-history@1';
@@ -83,8 +84,10 @@ export function stepCommands(log: string): StepCommand[] {
     if (open === null) continue;
     const device = /^(\S+) - sends command in (\S+): (.*)$/.exec(line);
     const host = device ? null : /^(\S+) executes command: (.*)$/.exec(line);
+    const script = host && scriptLine(host[2]!);
+    if (script === '') continue;
     if (device) found.push({ step: open, by: device[1]!, mode: device[2]!, command: device[3]!.trim() });
-    else if (host) found.push({ step: open, by: host[1]!, mode: null, command: host[2]!.trim() });
+    else if (host) found.push({ step: open, by: host[1]!, mode: null, command: script ?? host[2]!.trim() });
     if (device || host) open = null;
   }
   return found;

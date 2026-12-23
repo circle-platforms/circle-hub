@@ -8,6 +8,7 @@ function lowerPlanIr(ir: unknown, context: PlanLoweringContext): ReturnType<type
   const lowered = lowerWhole(ir, context), data = lowered.ok ? lowered.payload.slots?.plan[0]?.data as Record<string, any> | undefined : undefined;
   if (!data) return lowered;
   const widens = (call: any): boolean => call?.args?.[0] === HOST_WIDTH_LINE, at = (data.steps as any[]).flatMap((step, n) => (widens(step) ? [n + 1] : []));
+  for (const row of data.recomposition?.rebindings ?? []) row.slot = row.slot.replace(/^\/(steps|blocks)\/(\d+)\//, (_: string, kind: string, n: string) => `/${kind}/${Number(n) - (data[kind] as any[]).slice(0, Number(n)).filter((item) => widens(item.call ?? item)).length}/`);
   data.steps = data.steps.filter((step: any) => !widens(step));
   data.blocks = data.blocks.filter((block: any) => !widens(block.call));
   for (const row of [...data.expects, ...(data.execution_requirements ?? [])]) row.after -= at.filter((n) => n <= row.after).length;
@@ -1249,4 +1250,48 @@ test('a file may name a tool of the pack: it is sent compressed, reads as that, 
   assert.match(refusal({ tool: 'other' }), /"other" is no tool of the pack; it has peer/);
   assert.match(refusal({ tool: 'peer', content: 'x' }), /content or tool, not both/);
   assert.match(refusal({}), /or file\.tool names a tool of the pack/);
+});
+
+test('the scripts of a plan are lowered as they are written, with the addresses of the plan in them', () => {
+  const c = ctx(), script = { name: 'ask.py', purpose: '向 192.0.2.10 发请求', program: "import sys\nprint('${addr:vip}', f'{1:>3}', '$HOME')\n" };
+  const ir = { schema: 'plan-ir@1', item: 'i', handling: 'handled', text: 't', steps: [{ object: 'seat0', method: 'command', args: ['show widget'], keywords: {} }], expects: [], address_bindings: { vip: { role: 'custom', family: 'ipv4', literal: '203.0.113.7' } }, scripts: [script] };
+  const lowered = lowerPlanIr(ir, c); assert.ok(lowered.ok, JSON.stringify(lowered));
+  assert.deepEqual((lowered.payload.slots!.plan[0]!.data as any).scripts, [{ ...script, program: "import sys\nprint('203.0.113.7', f'{1:>3}', '$HOME')\n" }]);
+  assert.equal(Object.hasOwn((lowerPlanIr({ ...ir, scripts: undefined }, c) as any).payload.slots.plan[0].data, 'scripts'), false);
+  const refused = (program: string) => { const result = lowerPlanIr({ ...ir, scripts: [{ ...script, program }] }, c); return result.ok ? [] : result.problems.map((problem) => [problem.code, problem.pointer]); };
+  assert.deepEqual(refused("print('${addr:other}')"), [['address_binding_unresolved', '/scripts/0/program']]);
+  assert.deepEqual(refused("print('192.0.2.10')"), [['forbidden_bed_literal', '/scripts/0/program']]);
+});
+
+test('only a runner that runs scripts gives a writer a place for them', () => {
+  const profile = ctx().profile!, enabled = [{ object: 'seat0', method: 'command', parameters: [{ name: 'cli', kind: 'positional_only', required: true }] }];
+  const has = (script_methods?: Array<{ object: string; method: string }>) => Object.hasOwn(specializePlanIrSchema(BASE_IR_SCHEMA as Record<string, unknown>, profile, { enabled, block_model: { ...(script_methods ? { script_methods } : {}) } }).properties as object, 'scripts');
+  assert.deepEqual([has(), has([{ object: 'bench', method: 'launch' }]), has([{ object: 'seat0', method: 'command' }])], [false, false, true]);
+});
+
+/** ctx() of a runner that also runs scripts. */
+const scripted = (): PlanLoweringContext => { const c = ctx(); c.profile!.allowed.push({ object: 'bench', method: 'launch', parameters: { host: 'script_host', script: 'script_name', args: 'script_argument', timeout: 'runner_option' } }); return c; };
+const lowered = (ir: Record<string, unknown>, c = scripted()) => { const result = lowerWhole({ schema: 'plan-ir@1', item: 'i', handling: 'handled', text: 't', expects: [], scripts: [{ name: 'ask.py', purpose: '用途', program: 'print(1)' }], ...ir }, c); assert.ok(result.ok, JSON.stringify(result)); return result.payload.slots!.plan[0]!.data as any; };
+
+test('the arguments of a script are written so that a cell of the workbook can hold them, with the words they had', () => {
+  const run = (args: unknown[], keywords: Record<string, string | number> = {}) => { const [step] = lowered({ steps: [{ object: 'bench', method: 'launch', args, keywords }] }).steps; return [step.args, step.keywords]; };
+  assert.deepEqual(run(['client0', 'ask.py', '3 "a b"'], { timeout: 5 }), [['client0', 'ask.py', '3 "a b"'], { timeout: 5 }]);
+  assert.deepEqual(run(['client0', 'ask.py', `'{"a": 1, "b": 2}' it`]), [['client0', 'ask.py', '"{\\"a\\": 1, \\"b\\": 2}" it'], {}]);
+  assert.deepEqual(run(['client0', 'ask.py', 'http://192.0.2.1/?a=1 20'].map((arg) => arg.replace('192.0.2.1', 'example.test')), { timeout: 5 }), [['client0', 'ask.py'], { timeout: 5, args: 'http://example.test/?a=1 20' }], 'a text that begins like a=b is given by the name of its parameter');
+  assert.deepEqual(run(['client0', 'ask.py'], { args: '18612' }), [['client0', 'ask.py', '18612'], {}], 'a number given by name would reach the script as another type');
+  assert.deepEqual(run(['client0', 'ask.py']), [['client0', 'ask.py'], {}]);
+  assert.deepEqual(run(['client0', 'ask.py', 'x'], { args: 'y' }), [['client0', 'ask.py', 'x'], { args: 'y' }], 'two texts for one parameter are left for the check of the call');
+});
+
+test('a recorded address names its parameter in the plan as it is sent, behind the steps the program puts in', () => {
+  const address_bindings = { vip: { role: 'custom', family: 'ipv4', literal: '203.0.113.7', author_case_literal: '198.51.100.5' } };
+  const shell = { object: 'host0', method: 'shell', args: ['probe ${addr:vip}'], keywords: {} }, file = { object: 'host0', method: 'shell', args: [], keywords: {}, file: { path: '/tmp/a.py', content: 'x = 1\n'.repeat(700) } };
+  const bench = (args: string[], keywords = {}) => ({ object: 'bench', method: 'launch', args, keywords });
+  const rows = (data: any): Array<[string, unknown]> => data.recomposition.rebindings.map((row: any) => { const at = row.slot.replace(/#\d+$/, '').split('/').slice(1).reduce((node: any, key: string) => node?.[key], data); return [row.slot, at]; });
+  const steps = [file, shell, bench(['client0', 'ask.py', '${addr:vip} 80']), bench(['client0', 'ask.py', '--to=x ${addr:vip}'])];
+  const flat = rows(lowered({ address_bindings, steps }));
+  assert.equal(flat.length, 3); assert.deepEqual(flat.map(([slot]) => slot.replace(/^\/steps\/\d+/, '')), ['/args/0#0', '/args/2#0', '/keywords/args#0']);
+  for (const [slot, text] of flat) assert.ok(typeof text === 'string' && text.includes('203.0.113.7'), `${slot} ${String(text)}`);
+  const blocks = rows(lowered({ address_bindings, steps: undefined, expects: undefined, blocks: [{ kind: 'SLEEP', id: 'w' }, ...steps.map((call, i) => ({ kind: 'STEP', id: `b${i}`, call }))] }));
+  assert.equal(blocks.length, 3); for (const [slot, text] of blocks) assert.ok(slot.startsWith('/blocks/') && typeof text === 'string' && text.includes('203.0.113.7'), `${slot} ${String(text)}`);
 });

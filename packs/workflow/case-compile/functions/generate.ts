@@ -19,6 +19,7 @@ import { bindArguments, hasSingleLineValue } from './binding.ts';
 import { encodeG, type GOptions } from './generated/skills/runner-workbook/workbook-writer/g-syntax.ts';
 import { PATH_SEPARATOR, WorkbookCellError, describedRun as formatDescribedRun, pathCell, renderWorkbookXlsx, stepDescription, type WorkbookCaseRowsInput, type WorkbookStepRow } from './generated/skills/runner-workbook/workbook-writer/workbook-rows.ts';
 import { volumeOrder } from './channels.ts';
+import { scriptMethods, scriptRows } from './script-method.ts';
 export const GENERATOR = FORMAT.generator;
 export { PATH_SEPARATOR, pathCell, stepDescription };
 export const describedRun = (planRun: string, build: string): string => formatDescribedRun(GENERATOR, planRun, build);
@@ -109,10 +110,12 @@ export function generateWorkbookSet(given: GenerationInput[], options: { merged?
   const requirements = profile.certification && executionSheet(profile.certification,contract,used);
   if (requirements === null) reject('/runtime/certification', '工作簿使用了未认证的方法、参数或运行能力');
   const column = (number: number) => String.fromCharCode(64 + number);
+  const scripts = scriptRows(plans.map((plan, k) => ({ autoid: inputs[k].fields.autoid, scripts: plan.scripts }))), sheet = scriptMethods(contract);
   try {
     return renderWorkbookXlsx({
       book: profile.workbook,
       requirements: requirements?.rows,
+      ...(scripts.length && sheet ? { scripts: { name: sheet.sheet, header: sheet.header, rows: scripts } } : {}),
       identity: { ...(requirements ? { H: requirements.minimum } : {}), B: profile.certification?.protocol ?? contract.runtimeVersion, C: contract.pinned.identity, [column(FORMAT.identity_generator_column)]: GENERATOR, [column(FORMAT.identity_recipe_column)]: digest },
       description: describedRun(planRuns.join('、'), first.build),
       cases,

@@ -1760,6 +1760,39 @@
           }
         }
       }
+    },
+    "scripts": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "description": "Python scripts of this case, run on a test host by a step that names one (`run_python`). Each stands in the workbook's sheet of scripts as written here; a script may import another one of the case.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "purpose",
+          "program"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 4,
+            "description": "File name: letters, digits, `_` and `-`, ending in `.py`."
+          },
+          "purpose": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "One line for the readers of the workbook: what the script does."
+          },
+          "program": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The whole program, for Python 3 with its standard library. It takes addresses, ports and counts as arguments, prints what the checks look for, and exits with 0 when it ran as meant."
+          }
+        }
+      }
     }
   }
 }

@@ -2,7 +2,7 @@
   "schema": "case-compile.runtime-contract-format@1",
   "contract_schema": "ist.excel.function-contract",
   "interface": {
-    "omitted": ["contract_sha256", "source_hashes", "certification", "atlas_snapshot"],
+    "omitted": ["contract_sha256", "source_hashes", "certification", "atlas_snapshot", "interface"],
     "runtime_omitted": ["runner_source", "runner_sha256"],
     "source_omitted": ["line"],
     "source_in": ["objects", "entries", "execute_actions"]

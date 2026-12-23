@@ -8,6 +8,7 @@
 // the compile this was built on the longest has 382 lines, and a case's sessions together stay under 11,000 characters), and every command
 // the plan sends gets its entry (24 at most there, 15,000 characters together): an analysis that was given part of a file read the rest anyway.
 import { misreadChecks } from './host-reply.ts';
+import { scriptLine } from './generated/skills/command-tools/plan-lowering/host-script.ts';
 import { createHash } from 'node:crypto';
 
 export const FAILURE_PACKET_SCHEMA = 'failure-packet@1';
@@ -87,11 +88,11 @@ export function failedChecksOfLog(logText: string): { checks: LoggedCheck[]; dec
   const lines = linesOf(logText), sentTo = new Map<string, string[]>();
   let host: string | null = null;
   lines.forEach((text, at) => {
-    const h = HOST_LINE.exec(text); if (h) { host = h[1]!; sentTo.set(host, [...(sentTo.get(host) ?? []), h[2]!]); } else if (/sends command in /.test(text)) host = null;
+    const h = HOST_LINE.exec(text); if (h) { host = scriptLine(h[2]!) === null ? h[1]! : null; sentTo.set(h[1]!, [...(sentTo.get(h[1]!) ?? []), h[2]!]); } else if (/sends command in /.test(text)) host = null;
     const s = STEP_LINE.exec(text); if (s) { step = Number(s[1]); described = /^.*?step\s*\d+\s*:\s*(.*?)\s*$/i.exec(text)?.[1] ?? null; }
     // The closing list repeats every check after the last step: it says nothing of the step a check belongs to.
     if (/#{3,}\s*The (?:failed|passed) check point num/i.test(text)) { step = null; described = null; command = null; host = null; }
-    const c = COMMAND_LINE.exec(text); if (c) command = c[1]!;
+    const c = COMMAND_LINE.exec(text); if (c) command = scriptLine(c[1]!) ?? c[1]!;
     const d = DECLARED_LINE.exec(text); if (d) declared = Number(d[1]);
     const f = FAIL_LINE.exec(text); if (!f) return;
     const have = byNumber.get(Number(f[1]));

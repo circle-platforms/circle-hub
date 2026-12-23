@@ -259,6 +259,23 @@ function withHostFiles(blocks: Array<Record<string, unknown>>): Array<Record<str
   });
 }
 
+/**
+ * A block that runs a script of the plan by its name carries the text of it, and of the scripts it imports, the first time: what the script is for,
+ * in the writer's words, is left out as a description is.
+ */
+function withScripts(value: unknown, blocks: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  const scripts = (Array.isArray(value) ? value : []).filter(isRecord).map((script) => ({ name: text(script.name), program: text(script.program) })), shown = new Set<string>();
+  const imports = (program: string, name: string): boolean => new RegExp(`(?:^|\\n)[ \\t]*(?:import|from)[ \\t][^\\n#]*\\b${name.replace(/\.py$/, '').replaceAll(/[^A-Za-z0-9_]/g, '\\$&')}\\b`).test(program);
+  return blocks.map((block) => {
+    const call = isRecord(block.call) ? block.call : null, args = call ? call.args : block.cmds, open = scripts.filter((script) => Array.isArray(args) && args.includes(script.name)), carried: typeof scripts = [];
+    for (let script = open.shift(); script; script = open.shift()) {
+      if (shown.has(script.name)) continue;
+      shown.add(script.name); carried.push(script); open.push(...scripts.filter((other) => imports(script!.program, other.name)));
+    }
+    return carried.length ? { ...block, scripts: carried } : block;
+  });
+}
+
 /** Which output an assertion reads. The program lists it; whether that output can show the expectation is the auditor's to judge. */
 export interface AssertionRead { text: string; reads: number | null; command: string; expectation?: string }
 function assertionReads(blocks: ReadonlyArray<Record<string, unknown>>, expects: ReadonlyArray<Record<string, unknown>>): AssertionRead[] {
@@ -303,14 +320,14 @@ function buildBriefParts(item: string, original: unknown, plan: unknown, scope: 
   const planBlocks = Array.isArray(data.blocks) ? data.blocks.filter(isRecord) : [];
   const planSteps = Array.isArray(data.steps) ? data.steps.filter(isRecord) : [];
   const expects = Array.isArray(data.expects) ? data.expects.filter(isRecord) : [];
-  const blocks: Array<Record<string, unknown>> = withHostFiles(planBlocks.length
+  const blocks: Array<Record<string, unknown>> = withScripts(data.scripts, withHostFiles(planBlocks.length
     ? planBlocks.map((b, k) => ({ index: k + 1, ...evidence(b) }))
     : planSteps.map((s, k) => {
         const asserts = expects.filter((e) => e.after === k + 1).map((e) => text(e.text));
         const kw = isRecord(s.keywords) && Object.keys(s.keywords).length ? { keywords: s.keywords } : {};
         const refs = Array.isArray(s.author_step_refs) ? { author_step_refs: s.author_step_refs } : {};
         return { index: k + 1, kind: text(s.method), host: text(s.object), cmds: Array.isArray(s.args) ? s.args : [], ...kw, ...(s.cleanup === true ? { cleanup: true } : {}), ...refs, ...(asserts.length ? { asserts } : {}) };
-      }));
+      })));
   const intent = [normalized.intent];
   if (scope.path?.length) intent.push(`Original path (root to this case): ${JSON.stringify(scope.path)}`);
   if (scope.declared !== undefined) intent.push(`Execution scope declared by the author: ${JSON.stringify(scope.declared)}`);

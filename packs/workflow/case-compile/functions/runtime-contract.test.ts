@@ -163,7 +163,7 @@ test('the interface form leaves out the members that say which bytes, and only t
   const original = runtimeDocument() as Record<string, any>;
   original.entries[0].status_authority = 'device_receipt_set:' + 'a'.repeat(64);
   const form = interfaceForm(original) as Record<string, any>;
-  assert.deepEqual(FORMAT.interface, { omitted: ['contract_sha256', 'source_hashes', 'certification', 'atlas_snapshot'], runtime_omitted: ['runner_source', 'runner_sha256'], source_omitted: ['line'], source_in: ['objects', 'entries', 'execute_actions'] });
+  assert.deepEqual(FORMAT.interface, { omitted: ['contract_sha256', 'source_hashes', 'certification', 'atlas_snapshot', 'interface'], runtime_omitted: ['runner_source', 'runner_sha256'], source_omitted: ['line'], source_in: ['objects', 'entries', 'execute_actions'] });
   assert.deepEqual(Object.keys(form).sort(), ['complete', 'entries', 'execute_actions', 'objects', 'runtime', 'schema']);
   assert.deepEqual(form.runtime, { minimum_version: 'synthetic-runtime-v2', found_times_supported: false });
   assert.deepEqual(form.entries[0].source, { path: 'fixture/runtime.py' });
@@ -181,6 +181,7 @@ for (const [name, mutate] of Object.entries({
   'the runner file and its digest': (v: any) => { v.runtime.runner_source = 'fixture/other.py'; v.runtime.runner_sha256 = 'b'.repeat(64); },
   'the line a declaration stands on': (v: any) => { for (const entry of v.entries) entry.source.line += 40; },
   'the snapshot record': (v: any) => { v.atlas_snapshot = { fixture: true, revision: 2 }; },
+  'the versions of the interface the runner takes': (v: any) => { v.interface = { version: '1.1', accepts: [{ version: '1.0', interface_sha256: 'e'.repeat(64) }], refuses: [] }; },
   'the certification record': (v: any) => { v.certification = { ...v.certification, receipt_count: 3, receipt_set_sha256: 'd'.repeat(64) }; },
   'the receipts behind a certified status': (v: any) => { v.entries[0].status_authority = 'device_receipt_set:' + 'b'.repeat(64); },
 })) test(`a repair changes the whole digest and leaves the interface identity: ${name}`, () => {

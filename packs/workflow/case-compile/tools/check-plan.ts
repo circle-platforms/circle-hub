@@ -206,17 +206,29 @@ export function attachCleanupOrigins(ir: unknown, data: unknown, problems: Check
   }
 }
 
-/** The Python files a plan puts on a test host, compiled here first: an error the host would report costs a device round. Without python3 here nothing is said. */
+const PYTHON_CHECK = 'import importlib.util, sys\ncompile(sys.stdin.read(), "file", "exec")\nif sys.argv[1:] and importlib.util.find_spec(sys.argv[1]): sys.exit("NameTaken")';
+/** What Python has against a program: that it does not compile, or that a script beside it would import it in place of Python's own module. Null for nothing, and where there is no python3 here. */
+function pythonProblem(program: string, module?: string): string | null {
+  const ran = spawnSync('python3', ['-I', '-c', PYTHON_CHECK, ...(module === undefined ? [] : [module])], { input: program, encoding: 'utf8', timeout: 10_000 });
+  const said = String(ran.stderr ?? '').trim().split('\n'), last = said.at(-1) ?? '';
+  if (ran.error || ran.status === 0) return null;
+  if (last === 'NameTaken') return `Python has a module ${module} of its own, and a script that imports it would get this file; give the script another name`;
+  return /^(?:SyntaxError|IndentationError|TabError)\b/.test(last) ? `does not compile: ${said.slice(-4).map((line) => line.trim()).join(' | ')}` : null;
+}
+/** The Python a plan sends to a test host, compiled here first: an error the host would report costs a device round. */
 function hostFileProblems(ir: Record<string, unknown>): CheckProblem[] {
   const calls = [...(Array.isArray(ir.steps) ? ir.steps.map((step, i) => [step, `/steps/${i}`] as const) : []), ...(Array.isArray(ir.blocks) ? ir.blocks.map((block, i) => [isRecord(block) ? block.call : null, `/blocks/${i}/call`] as const) : [])];
-  return calls.flatMap(([call, pointer]) => {
+  const scripts = (Array.isArray(ir.scripts) ? ir.scripts : []).flatMap((script, i) => {
+    if (!isRecord(script) || typeof script.program !== 'string' || typeof script.name !== 'string') return [];
+    const problem = pythonProblem(script.program, script.name.replace(/\.py$/, ''));
+    return problem === null ? [] : [{ code: 'script_invalid', verdict: 'fail' as const, pointer: `/scripts/${i}`, message: `${script.name}: ${problem}` }];
+  });
+  return [...scripts, ...calls.flatMap(([call, pointer]) => {
     const given = isRecord(call) && isRecord(call.file) ? call.file : null;
     if (!given || typeof given.path !== 'string' || !given.path.endsWith('.py') || typeof given.content !== 'string') return [];
-    const ran = spawnSync('python3', ['-I', '-c', 'import sys\ncompile(sys.stdin.read(), "file", "exec")'], { input: given.content, encoding: 'utf8', timeout: 10_000 });
-    const said = String(ran.stderr ?? '').trim().split('\n');
-    if (ran.error || ran.status === 0 || !/^(?:SyntaxError|IndentationError|TabError)\b/.test(said.at(-1) ?? '')) return [];
-    return [{ code: 'host_file_syntax', verdict: 'fail' as const, pointer: `${pointer}/file/content`, message: `${given.path} does not compile: ${said.slice(-4).map((line) => line.trim()).join(' | ')}` }];
-  });
+    const problem = pythonProblem(given.content);
+    return problem === null ? [] : [{ code: 'host_file_syntax', verdict: 'fail' as const, pointer: `${pointer}/file/content`, message: `${given.path} ${problem}` }];
+  })];
 }
 
 export function checkPlanObject(file: string, parsed: unknown, run?:unknown,catalog?:LockedTree,late?:RunLate|null,ready:ReadonlyArray<{path:string;text:string}>=[],objects?:Readonly<Record<string,unknown>>,priorRejections:readonly PriorDeviceRejection[]=[]): PlanCheckResult {
@@ -486,7 +498,7 @@ export function frozenConfig(run: unknown, objects?: Readonly<Record<string, unk
 function adviceForRun(slots: PlanSlots, contract: ParsedContract, profile: ParsedProfile, catalog: LockedTree, run: Record<string, unknown>, ready: ReadonlyArray<{ path: string; text: string }>): string[] {
   const device = deviceCommandLines(contract, profile, slots), deviceSteps = new Set(device.map((r) => /^\/steps\/(\d+)/.exec(r.pointer)?.[1]));
   const texts = hostFileTexts(slots.steps.map((step) => ({ object: step.object, line: typeof step.args[0] === 'string' ? step.args[0] : '' })));
-  const other = slots.steps.flatMap((step, i) => (deviceSteps.has(String(i)) ? [] : [texts[i]!, ...step.args.slice(1).filter((v): v is string => typeof v === 'string')].filter(Boolean)));
+  const other = slots.steps.flatMap((step, i) => (deviceSteps.has(String(i)) ? [] : [texts[i]!, ...step.args.slice(1).filter((v): v is string => typeof v === 'string')].filter(Boolean))).concat((slots.scripts ?? []).map((script) => script.program));
   const siblings = ready.flatMap((s) => { try { const p = readSlots(planDataOf(JSON.parse(s.text))); return p.ok ? [{ path: s.path, device: deviceCommandLines(contract, profile, p.slots).map((r) => r.line) }] : []; } catch { return []; } });
   return planAdvice({ device: device.map((r) => r.line), other, has: (p) => catalog.nodes.has(p), pairs: readCommandPolicy(run.command_policy)?.inverse_alternatives ?? [], siblings });
 }

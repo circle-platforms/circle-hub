@@ -6,6 +6,7 @@ import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { expandText, expandValue } from './length-literals.ts';
 import { PLAN_IR_SCHEMA_VERSION } from './plan-ir.ts';
 import { hostFileTexts } from './generated/skills/command-tools/plan-lowering/host-file.ts';
+import { planScripts, scriptCall, scriptLine, scriptTexts, type PlanScript } from './generated/skills/command-tools/plan-lowering/host-script.ts';
 import { CallFailure, isRecord, wrapProseLine } from './text.ts';
 import { commandTokens } from './generated/skills/command-tools/command-check/grammar.ts';
 import { selectedCatalog, type LockedTree } from './generated/skills/command-tools/command-check/catalog-selection.ts';
@@ -260,7 +261,7 @@ function resolvePlanDataObject(
   throw new CallFailure("invalid_parameters", `${sourceLabel} is not a valid single-case plan JSON (expected slots.plan[0].data.steps or blocks)`, "Provide a single-case plan file with slots.plan[0].data.steps or blocks, or its directory");
 }
 
-function blockCommandText(block: Record<string, unknown>): string {
+function blockCommandText(block: Record<string, unknown>, scripts: readonly PlanScript[]): string {
   for (const field of ['cmd', 'command']) {
     if (typeof block[field] === 'string' && block[field].trim()) return block[field].trim();
   }
@@ -270,7 +271,8 @@ function blockCommandText(block: Record<string, unknown>): string {
   if (Array.isArray(block.args) && typeof block.args[0] === 'string' && block.args[0].trim()) {
     return block.args[0].trim();
   }
-  const call = isRecord(block.call) ? block.call : null;
+  const call = isRecord(block.call) ? block.call : null, script = call && scriptCall(call, scripts);
+  if (script) return script;
   if (call && Array.isArray(call.args) && typeof call.args[0] === 'string' && call.args[0].trim()) {
     return call.args[0].trim();
   }
@@ -305,8 +307,9 @@ export function parsePriorPlanSnapshot(
   const sentBlocks = Array.isArray(sent.blocks) ? sent.blocks.filter(isRecord) : [];
 
   // A file of a test host is shown as the text it holds: that is what the next writer corrects.
+  const scripts = planScripts(data), scriptOf = scriptTexts(rawSteps, scripts), scriptOfBlock = scriptTexts(rawBlocks.map((block) => (isRecord(block.call) ? block.call : {})), scripts);
   const stepTexts = hostFileTexts(rawSteps.map((step) => ({ object: asText(step.object), line: Array.isArray(step.args) ? asText(step.args[0]) : '' })));
-  const blockTexts = hostFileTexts(rawBlocks.map((block) => ({ object: isRecord(block.call) ? asText(block.call.object) : '', line: blockCommandText(block) ?? '' })));
+  const blockTexts = hostFileTexts(rawBlocks.map((block) => ({ object: isRecord(block.call) ? asText(block.call.object) : '', line: blockCommandText(block, scripts) ?? '' })));
 
   const steps: PlanStepSummary[] = rawSteps.map((step, i) => {
     const object = typeof step.object === 'string' ? step.object : '';
@@ -319,11 +322,11 @@ export function parsePriorPlanSnapshot(
     const cleanup = step.cleanup === true;
     const firstArg = args[0] ?? '';
     const isWait = WAIT_ONLY_METHOD.test(method) || WAIT_ONLY_METHOD.test(object);
-    const commandText = !isWait && firstArg && !/^\d+$/.test(firstArg.trim()) ? firstArg.trim() : '';
+    const commandText = scriptCall(sentStep, planScripts(sent)) ?? (!isWait && firstArg && !/^\d+$/.test(firstArg.trim()) ? firstArg.trim() : '');
     const kwNote = keywords && Object.keys(keywords).length > 0 ? ` ${JSON.stringify(keywords)}` : '';
     const cleanTag = cleanup ? ' [cleanup]' : '';
     const descTag = description ? ` // ${description}` : '';
-    const summary = `[${i + 1}] ${object}.${method}(${file === null ? written.map((a) => JSON.stringify(a)).join(', ') : file.split('\n', 1)[0]})${kwNote}${cleanTag}${descTag}${file?.includes('\n') ? file.slice(file.indexOf('\n')).trimEnd().replaceAll('\n', '\n      | ') : ''}`;
+    const summary = `[${i + 1}] ${object}.${method}(${file === null ? written.map((a) => JSON.stringify(a)).join(', ') : file.split('\n', 1)[0]})${kwNote}${cleanTag}${descTag}${[file?.includes('\n') ? file.slice(file.indexOf('\n') + 1).trimEnd() : '', scriptOf[i]!].filter(Boolean).map((text) => `\n${text}`.replaceAll('\n', '\n      | ')).join('')}`;
     return {
       index: i + 1,
       object,
@@ -343,8 +346,8 @@ export function parsePriorPlanSnapshot(
     const object = typeof block.object === 'string' ? block.object : typeof block.device === 'string' ? block.device : undefined;
     const method = typeof block.method === 'string' ? block.method : undefined;
     const target = typeof block.target === 'string' ? block.target : typeof block.for === 'string' ? block.for : undefined;
-    const writtenLine = blockCommandText(block), writtenCommand = blockTexts[i] !== (writtenLine ?? '') ? blockTexts[i]! : writtenLine;
-    const commandText = blockCommandText(sentBlocks[i] ?? block);
+    const writtenLine = blockCommandText(block, scripts), writtenCommand = blockTexts[i] !== (writtenLine ?? '') ? blockTexts[i]! : writtenLine;
+    const commandText = blockCommandText(sentBlocks[i] ?? block, planScripts(sent));
     const isCleanup = kind === 'RESTORE_FROM' || block.cleanup === true || block.phase === 'cleanup';
     const bodyParts = [
       `${id}:${kind}`,
@@ -364,7 +367,7 @@ export function parsePriorPlanSnapshot(
       ...(target ? { target } : {}),
       ...(commandText ? { commandText } : {}),
       ...(isCleanup ? { isCleanup } : {}),
-      summary: `[block ${i + 1}] ${bodyParts.join(' | ')}`,
+      summary: `[block ${i + 1}] ${bodyParts.join(' | ')}${scriptOfBlock[i] ? `\n${scriptOfBlock[i]}`.replaceAll('\n', '\n      | ') : ''}`,
     };
   });
 
@@ -454,7 +457,7 @@ function inspectSessionLine(rawLine: string) {
     return { rawNoAnsi, cleaned, body: prompted ? cleaned.slice(prompted[1].length).trim() : cleaned, prompt: prompted ? prompted[1] : '', promptMatched: prompted !== null, isRedraw: true, redrawHead: '', redrawTail: '', collapsedAll: normWs(cleaned) };
   }
   const crParts = rawNoAnsi.split('\r'), lastCr = lastCrSegment(rawNoAnsi), cleaned = lastCr.replace(CTRL_CHARS, '').trim(), prompted = LEADING_PROMPT.exec(cleaned);
-  const body = prompted ? cleaned.slice(prompted[1].length).trim() : cleaned, afterPromptRaw = prompted ? lastCr.slice(prompted[1].length) : lastCr;
+  const typed = prompted ? cleaned.slice(prompted[1].length).trim() : cleaned, body = prompted ? scriptLine(typed) ?? typed : typed, afterPromptRaw = prompted ? lastCr.slice(prompted[1].length) : lastCr;
   const spacedDollar = afterPromptRaw.search(/\s{2,}\$/), tightDollar = afterPromptRaw.indexOf('$');
   const dollarPos = spacedDollar >= 0 ? spacedDollar : tightDollar >= 8 ? tightDollar : -1, hasInlineCtrl = CTRL_CHARS.test(lastCr.replace(/\r/g, ''));
   const isRedraw = dollarPos >= 0 || (crParts.length > 2 && lastCr.trim().length > 0) || hasInlineCtrl;
@@ -559,12 +562,13 @@ function extractExecutedLogCommands(logText: string): string[] {
     const s = raw.replace(LOG_STAMP, '').trim();
     if (!s) continue;
     const m = /executes command:\s*(.+)$/i.exec(s) ?? /^(?:step\s+\d+\s+dispatched|dispatched)\s+(.+)$/i.exec(s);
-    if (m?.[1]?.trim()) cmds.push(m[1].trim());
+    const command = m?.[1]?.trim(), sent = command && (scriptLine(command) ?? command);
+    if (sent) cmds.push(sent);
   }
   return cmds;
 }
 
-const sentCommand = (line: string): string | undefined => (/sends command in [^:]*:\s*(.+)$/.exec(line) ?? /executes command:\s*(.+)$/i.exec(line))?.[1]?.trim();
+const sentCommand = (line: string): string | undefined => { const sent = (/sends command in [^:]*:\s*(.+)$/.exec(line) ?? /executes command:\s*(.+)$/i.exec(line))?.[1]?.trim(); return sent && ((scriptLine(sent) ?? sent) || undefined); };
 
 export function runnerOwnLogCommands(logText: string): Set<string> {
   const lines = logText.replace(/\r/g, '').split('\n');

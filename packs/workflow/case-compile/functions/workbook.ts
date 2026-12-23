@@ -1,5 +1,6 @@
 import { coversOriginals, executionSheet, expectationsOf, type UsedCall } from './runner-version.ts';
-import { REQUIREMENTS_ID, REQUIREMENTS_PART } from './generated/skills/runner-workbook/workbook-writer/workbook-template.ts';
+import { REQUIREMENTS_ID, REQUIREMENTS_PART, SCRIPTS_ID, SCRIPTS_PART } from './generated/skills/runner-workbook/workbook-writer/workbook-template.ts';
+import { scriptMethods, scriptRows } from './script-method.ts';
 import { isLegacyGlobalRoute, isLegacyRoute } from './partition-route.ts';
 import { executionContextGaps, executionContextProof, requiredContext, type ContextProof } from './managed-sessions.ts';
 import { captureLifecycleGaps } from './block-checks.ts';
@@ -15,7 +16,7 @@ import {selectedExpectedNodes} from './expected-nodes.ts';
 // Independent semantic interpretation of xlsx@1. Only the final identity check calls the client generator.
 import { createHash } from 'node:crypto';
 import FORMAT from '../tables/workbook-format.json' with { type: 'json' };
-import { readWorkbookModel, type WorkbookRow } from './generated/skills/runner-workbook/workbook-writer/xlsx-model.ts';
+import { readWorkbookModel, type WorkbookRow, type WorkbookSheet } from './generated/skills/runner-workbook/workbook-writer/xlsx-model.ts';
 import { decodeG } from './generated/skills/runner-workbook/workbook-writer/g-syntax.ts';
 import { canonicalJson } from './canonical-json.ts';
 import { readSlots, type PlanSlots } from './slots.ts';
@@ -38,6 +39,20 @@ export interface ExecutionRuntime {
 }
 export type WorkbookRead = { ok: true; execution_runtime?: ExecutionRuntime; executions: ReadExecution[]; autoids: string[]; execution_contexts?: Record<string, ContextProof[]> } | { ok: false; problems: WorkbookProblem[] };
 const hash = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
+/** A further sheet holds these rows of plain texts and nothing else. */
+function plainSheet(sheet: WorkbookSheet | undefined, name: string, part: string, expected: ReadonlyArray<readonly string[]>): boolean {
+  if (!sheet || sheet.part !== part || sheet.name !== name || sheet.state !== 'visible' || !sheet.relationshipType.endsWith('/worksheet') || sheet.rows.length !== expected.length) return false;
+  return sheet.rows.every((row, i) => {
+    if (row.hidden || row.number !== i + 1) return false;
+    const wanted = expected[i], seen = new Set<number>();
+    for (const cell of row.cells) {
+      const column = cell.reference.charCodeAt(0) - 65;
+      if (cell.formula || cell.type !== 'inlineStr' || cell.reference !== String.fromCharCode(65 + column) + row.number || seen.has(column) || wanted[column] !== cell.text) return false;
+      seen.add(column);
+    }
+    return wanted.every((text, column) => text === '' || seen.has(column));
+  });
+}
 export function readWorkbook(input: unknown, recipes: GenerationInput | GenerationInput[]): WorkbookRead {
   const problems: WorkbookProblem[] = []; const issue = (rule: string, pointer: string, message: string) => problems.push({ rule, pointer, message });
   const model = readWorkbookModel(input); if (!model) return { ok: false, problems: [{ rule: 'model', pointer: '', message: '不是完整的 xlsx@1 模型' }] };
@@ -68,13 +83,20 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
     parts.push(REQUIREMENTS_PART);
     relations.push({ source: 'xl/workbook.xml', id: REQUIREMENTS_ID, type: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet', target: 'worksheets/sheet2.xml' });
   }
+  const scripts = scriptRows(set.map((value, k) => ({ autoid: value.fields.autoid, scripts: plans[k].scripts }))), scriptSheet = scripts.length ? scriptMethods(recipe.contract) : null;
+  if (scriptSheet) {
+    parts.push(SCRIPTS_PART);
+    relations.push({ source: 'xl/workbook.xml', id: SCRIPTS_ID, type: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet', target: 'worksheets/sheet3.xml' });
+    const at = certification ? 2 : 1;
+    if (!plainSheet(model.sheets[at], scriptSheet.sheet, SCRIPTS_PART, [scriptSheet.header, ...scripts])) issue('scripts', `/sheets/${at}`, '脚本工作表与计划里的脚本不一致');
+  }
   if (JSON.stringify(model.members.map((v) => v.name).sort()) !== JSON.stringify(parts.sort())) issue('members', '/members', '成员必须恰好是执行器模板的部件');
   if(model.nulRemoved>0)issue('subset','/nulRemoved','解析移除了 NUL，不属于生成器原字节子集');
   const relation='http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
   const relationKey = (value: { source: string; id: string; type: string; target: string }) => JSON.stringify([value.source, value.id, value.type, value.target]);
   if (JSON.stringify(model.relationships.map(relationKey).sort()) !== JSON.stringify(relations.map(relationKey).sort())) issue('subset', '/relationships', '部件的关系与执行器模板不一致');
   if (model.sharedStrings.length || model.relationships.some((v) => v.external || v.type.endsWith('/sharedStrings'))) issue('subset', '/relationships', '不接受共享字符串或外部关系');
-  if (model.sheets.length !== (certification ? 2 : 1)) issue('sheets', '/sheets', '工作表数量与运行协议不符');
+  if (model.sheets.length !== 1 + (certification ? 1 : 0) + (scriptSheet ? 1 : 0)) issue('sheets', '/sheets', '工作表数量与运行协议不符');
   const sheet = model.sheets[0]; if (!sheet) return { ok: false, problems };
   if (sheet.relationshipType!==relation+'worksheet' || sheet.name !== book.sheet || sheet.part !== FORMAT.worksheet_part || sheet.state !== 'visible') issue('sheets', '/sheets/0', '表名、部件或可见性不符合生成子集');
   const rows = new Map<number, WorkbookRow>(); const values = new Map<number, string[]>(); let previous = 0;
@@ -262,22 +284,9 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
       execution_runtime = { ...preparationPin, ...(bindings.length ? {bindings} : {}), protocol:certification.protocol, minimum:requirements.minimum, interface_sha256:certification.interface_sha256,
         runners:certification.runners, services };
     }
-    const details = model.sheets[1];
     if (!requirements || identity[7] !== requirements.minimum || identity[8] || !rows.get(1)?.hidden)
       issue('identity','/sheets/0/rows/0','执行器最低版本或保留格与实际执行要求不符');
-    if (!requirements || !details || details.part !== REQUIREMENTS_PART || details.name !== '执行要求' || details.state !== 'visible' ||
-        details.relationshipType !== relation + 'worksheet' || details.rows.length !== requirements.rows.length ||
-        details.rows.some((r,i) => {
-          const expected = requirements.rows[i], seen = new Set<number>();
-          if (r.hidden || r.number !== i + 1) return true;
-          for (const c of r.cells) {
-            const column = c.reference.charCodeAt(0) - 65;
-            if (c.formula || c.type !== 'inlineStr' || c.reference !== String.fromCharCode(65 + column) + r.number ||
-                seen.has(column) || expected[column] !== c.text) return true;
-            seen.add(column);
-          }
-          return expected.some((text, j) => text !== '' && !seen.has(j));
-        })) issue('execution', '/sheets/1', '执行要求与原始期望、步骤或认证信息不符');
+    if (!requirements || !plainSheet(model.sheets[1], '执行要求', REQUIREMENTS_PART, requirements.rows)) issue('execution', '/sheets/1', '执行要求与原始期望、步骤或认证信息不符');
   }
   return problems.length ? { ok: false, problems } : { ok: true, executions, ...(execution_runtime ? {execution_runtime} : {}), autoids: set.map((value) => value.fields.autoid), ...(Object.keys(contexts).length ? { execution_contexts: contexts } : {}) };
 }

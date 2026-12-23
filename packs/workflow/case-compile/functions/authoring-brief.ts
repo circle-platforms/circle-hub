@@ -24,6 +24,7 @@ import {
   type StreakAnalysis,
 } from './rework-history.ts';
 import { MAX_ROUNDS } from './delivery.ts';
+import { scriptGuideLines, type ScriptGuide } from './script-method.ts';
 import { isRecord, wrapProseLine, CallFailure } from './text.ts';
 import { SCOPE_RULINGS_ORIGIN } from './scope.ts';
 
@@ -674,7 +675,7 @@ function serviceLines(services: BedFacts['services']) {
   ];
 }
 
-export function authoringBrief(item: unknown, index: string, knowledge: BriefKnowledge, policy: BriefPolicy | null, bed: string | null = null, runnerCleanup: RunnerCleanup | null = null, sessions: readonly ManagedSession[] = [], certification?: Certification, services?: BedFacts['services'], options?: { allowedCalls?: ReadonlyArray<{ object: string; method: string }>; responderServices?: ReadonlyArray<ResponderService>; seats?: RuntimeProfile['seats'] }): AuthoringBrief | null {
+export function authoringBrief(item: unknown, index: string, knowledge: BriefKnowledge, policy: BriefPolicy | null, bed: string | null = null, runnerCleanup: RunnerCleanup | null = null, sessions: readonly ManagedSession[] = [], certification?: Certification, services?: BedFacts['services'], options?: { allowedCalls?: ReadonlyArray<{ object: string; method: string }>; responderServices?: ReadonlyArray<ResponderService>; seats?: RuntimeProfile['seats']; scripts?: ScriptGuide | null }): AuthoringBrief | null {
   const fields = isRecord(item) && isRecord(item.fields) ? item.fields : null;
   const recomposition = fields ? recompositionOf(item) ?? null : null;
   const record = recomposition && isRecord(recomposition.record) ? recomposition.record : null;
@@ -699,7 +700,7 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
     '',
     'Device methods must keep the call style and execution identity of the original test case; when expects/criterion uses model_judgment, match verbatim device output and state rationale. Fixed-length placeholders ({{domain:N|prefix|suffix}}, {{name:N|prefix|suffix}}) expand deterministically during self-check and submit; capture runtime-generated values via CAPTURE / SELECT_CELL and reference with {} instead of guessing.',
   ];
-  out.push(...executionLines(execution), ...serviceLines(services), ...responderServiceLines(responders), ...captureLines(captureObjects));
+  out.push(...executionLines(execution), ...serviceLines(services), ...responderServiceLines(responders), ...captureLines(captureObjects), ...scriptGuideLines(options?.scripts));
   if (policy) out.push(`Product command policy (run.json command_policy): read-only prefixes ${policy.read_only.join(', ') || 'none'}; mutually inverse pairs ${policy.inverse_alternatives.map((pair) => pair.join('/')).join(', ') || 'none'}.`
     + (policy.inverse_alternatives.length ? ' Undo precedence: if an enum parameter takes one member of a mutually inverse pair, undo uses the other value on the same command; if the final command word is one member and a sibling command holds the other, undo uses the sibling command; otherwise apply prefix rules.' : ''));
   else out.push('run.json has no product command_policy; undo rules and read-only forms are omitted below.');
@@ -834,6 +835,7 @@ export interface CompileBriefV1 {
       services?: BedFacts['services'];
       responder_services?: ResponderBriefFact[];
       capture_objects?: string[];
+      scripts?: ScriptGuide;
       execution_failure_markers: string[];
       plan_envelope: Record<string, unknown> | null;
     };
@@ -931,6 +933,7 @@ export interface BuildCompileBriefInput {
   triggerTypes?: readonly string[];
   forbiddenCombinations?: readonly string[];
   executionFailureMarkers?: readonly string[];
+  scripts?: ScriptGuide | null;
   runnerCleanup?: RunnerCleanup | null;
   sessions?: readonly ManagedSession[];
   certification?: Certification;
@@ -1187,6 +1190,7 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
         ...(input.bedFacts?.services ? { services: input.bedFacts.services } : {}),
         ...(responderBriefServices.length ? { responder_services: responderBriefServices } : {}),
         ...(captureObjects.length ? { capture_objects: captureObjects } : {}),
+        ...(input.scripts ? { scripts: input.scripts } : {}),
         unknowns: input.bedFacts?.unknowns ?? [],
         trigger_types: [...(input.triggerTypes ?? [])],
         forbidden_combinations: [...(input.forbiddenCombinations ?? [])],
@@ -1513,7 +1517,7 @@ export function renderBedFactsLines(bf: CompileBriefV1['materials']['bed_facts']
     if (bf.unknowns.length > 0) out.push(...wrapProseLine('  · Devices with unknown interfaces (unknowns): ', bf.unknowns.map((u) => `${u.device} (${u.reason})`).join('; ')));
   }
   if (bf.facts_status === 'extracted_from_frozen_manifest') out.push(...serviceLines(bf.services));
-  out.push(...responderServiceLines(bf.responder_services), ...captureLines(bf.capture_objects));
+  out.push(...responderServiceLines(bf.responder_services), ...captureLines(bf.capture_objects), ...scriptGuideLines(bf.scripts));
   if (bf.trigger_types.length > 0) out.push(...wrapProseLine('  · Trigger device types (trigger_types): ', bf.trigger_types.join(', ')));
   if (bf.forbidden_combinations.length > 0) out.push(...wrapProseLine('  · Disallowed combinations (forbidden_combinations): ', bf.forbidden_combinations.join('; ')));
   if (bf.execution_failure_markers.length > 0) out.push(...wrapProseLine('  · Declared execution failure markers: ', bf.execution_failure_markers.join(' | ')));

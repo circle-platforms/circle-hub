@@ -1,6 +1,7 @@
 // Deterministic lowering and literal-leak guard for model-authored execution plan IR (plan-ir@1).
 import BASE_IR_SCHEMA from './plan-ir.schema.json' with { type: 'json' };
 import { HOST_WIDTH_LINE, HOST_WIDTH_TEXT, hostFileLines, hostFilePathProblem, hostToolLines, type HostTools } from './host-file.ts';
+import { cellArguments, type PlanScript } from './host-script.ts';
 
 export const PLAN_IR_SCHEMA_VERSION = 'plan-ir@1';
 export { BASE_IR_SCHEMA };
@@ -21,7 +22,7 @@ export interface ModelPlanIr {
   execution_requirements?: Array<{ after: number; expectation: string; criterion: string }>;
   expects?: Array<{ id?: string; op?: 'not_found' | 'equals'; after: number; text?: string; locator: QuoteLocator; basis?: 'model_judgment'; rationale?: string }>;
   blocks?: Array<Record<string, unknown>>; block_context?: { preconditions?: Array<Record<string, unknown>>; causal_links?: Array<Record<string, unknown>>; responders?: Array<Record<string, unknown>> };
-  criteria?: Array<Record<string, unknown>>; obligations?: Array<Record<string, unknown>>;
+  criteria?: Array<Record<string, unknown>>; obligations?: Array<Record<string, unknown>>; scripts?: PlanScript[];
 }
 export interface LoweringPolicy { read_only: string[]; no_undo?: Array<{ command_prefix: string }>; inverse_rules: Array<{ source_prefix: string; inverse_prefix: string; leading_parameters?: number }>; inverse_alternatives?: string[][] }
 export interface LoweringRunnerCleanup { objects: string[]; rules: Array<{ prefixes: string[]; clears?: string[] }> }
@@ -31,7 +32,7 @@ export interface LoweringBed { name: string; devices: LoweringDevice[]; services
 export interface LoweringLease { key: string; until: string | null; mine?: boolean }
 interface Session { id: string; object: string; method: string; segment: string | null; identity: string }
 export interface LoweringProfile { execution_contexts?: readonly Session[]; block_model?: boolean; bed: string; seats: Array<{ object: string; device: string; ordinal: number }>; allowed: Array<{ object: string; method: string; parameters: Record<string, string>; unsupplied?: string[] }> }
-export interface LoweringContract { enabled: Array<{ object: string; method: string; parameters: Array<{ name: string; kind: string; required: boolean; redacted?: boolean }> }>; block_model?: { operators?: Array<{ op: string }>; relations?: string[]; cell_table_formats?: string[]; cell_methods?: Array<{ object: string; method: string }>; cell_inputs?: boolean; capture_registers?: boolean; output_methods?: Array<{ object: string; method: string; output: string }> } }
+export interface LoweringContract { enabled: Array<{ object: string; method: string; parameters: Array<{ name: string; kind: string; required: boolean; redacted?: boolean }> }>; block_model?: { operators?: Array<{ op: string }>; relations?: string[]; cell_table_formats?: string[]; cell_methods?: Array<{ object: string; method: string }>; cell_inputs?: boolean; capture_registers?: boolean; output_methods?: Array<{ object: string; method: string; output: string }>; script_methods?: Array<{ object: string; method: string }> } }
 export interface CleanupSource { object: string; method: string; line: string; ptr: string; input_register?: string; session?: Session }
 export interface PlanLoweringContext {
   /** The tools for test hosts that the pack carries. */
@@ -177,12 +178,14 @@ export function specializePlanIrSchema(baseSchema: Record<string, unknown>, prof
     if (isRecord(blocks.relation)) blocks.relation.enum = [...rels];
     if (isRecord(blocks.table) && isRecord(blocks.table.properties) && isRecord(blocks.table.properties.format)) blocks.table.properties.format.enum = [...fmts];
   }
+  // Where the runner runs scripts, a script is how a program reaches a host; elsewhere a plan has no place for one.
+  if (!(cap?.script_methods ?? []).some((row) => profile.allowed.some((allowed) => row.object === allowed.object && row.method === allowed.method))) delete props.scripts;
   const crit = isRecord(props.criteria) && isRecord(props.criteria.items) && isRecord(props.criteria.items.properties) ? props.criteria.items.properties : null;
   if (crit && ops?.length && isRecord(crit.operator)) crit.operator.enum = ops;
   return out;
 }
 
-const PROSE_FIELDS: ReadonlySet<string> = new Set(['description', 'reason', 'rationale']);
+const PROSE_FIELDS: ReadonlySet<string> = new Set(['description', 'reason', 'rationale', 'purpose']);
 
 /** Fail closed if model IR leaks RFC 3849 literals, bed IP literals, runtime metadata, quote.text, or rule-derivable manual cleanup. */
 export function assertNoLoweredLiterals(ir: unknown, options: { bed?: LoweringBed; leases?: readonly LoweringLease[]; now?: string; policy?: LoweringPolicy | null; runnerCleanup?: LoweringRunnerCleanup | null; catalogPaths?: ReadonlySet<string> } = {}): PlanLoweringProblem[] {
@@ -209,7 +212,7 @@ export function assertNoLoweredLiterals(ir: unknown, options: { bed?: LoweringBe
       else scan(v, `${ptr}/${k}`, checkBed && !(ptr.startsWith('/address_bindings') && k === 'literal' && node.role === 'custom'));
     }
   };
-  for (const [k, checkBed] of [['address_bindings', true], ['steps', true], ['expects', true], ['blocks', true], ['criteria', false], ['manual_cleanup_blocks', true], ['block_context', false]] as const) {
+  for (const [k, checkBed] of [['address_bindings', true], ['steps', true], ['expects', true], ['blocks', true], ['criteria', false], ['manual_cleanup_blocks', true], ['block_context', false], ['scripts', true]] as const) {
     if (ir[k] !== undefined) scan(ir[k], `/${k}`, checkBed);
   }
   if (ir.cleanup_mode === 'manual' && Array.isArray(ir.manual_cleanup_blocks)) {
@@ -820,6 +823,23 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
     if (problem) { problems.push({ code: 'host_file_invalid', pointer: `${pointer}/file`, message: problem }); return null; }
     return file.tool !== undefined ? hostToolLines(String(file.path), ctx.hostTools![String(file.tool)]!) : hostFileLines(String(file.path), String(file.content));
   };
+  // Where a written step or block, and an argument of it, stands in the plan as it is sent: a recorded address is looked up there.
+  const renamed = new Map<string, string>(), sentIndex: number[] = [];
+  const sentPointer = (pointer: string): string => (renamed.get(pointer) ?? pointer).replace(/^\/(steps|blocks)\/(\d+)\//, (_, kind: string, n: string) => `/${kind}/${sentIndex[Number(n)] ?? n}/`);
+  // The arguments of a script are one text of shell words. The program sets it so that the workbook can hold it: with other quotes, or by the
+  // name of its parameter where the text begins like one ("a=b").
+  const scriptArguments = (call: Record<string, unknown>, pointer: string): void => {
+    const name = Object.entries(ctx.profile?.allowed.find((a) => a.object === call.object && a.method === call.method)?.parameters ?? {}).find(([, role]) => role === 'script_argument')?.[0];
+    const args = Array.isArray(call.args) ? call.args : [], keywords = isRecord(call.keywords) ? call.keywords : {};
+    if (name === undefined) return;
+    const [host, script, positional, ...more] = args, { [name]: named, ...others } = keywords, given = args.length > 2 ? positional : named;
+    if (typeof given !== 'string' || more.length || args.length < 2 || (args.length > 2 && named !== undefined)) return;
+    const text = cellArguments(given.trim());
+    call.args = text === '' || /^[^ ]*=/.test(text) ? [host, script] : [host, script, text];
+    call.keywords = (call.args as unknown[]).length === 2 && text !== '' ? { ...others, [name]: text } : others;
+    const places = [`${pointer}/args/2`, `${pointer}/keywords/${name}`], now = (call.args as unknown[]).length > 2 ? 0 : 1;
+    renamed.set(places[1 - now]!, places[now]!);
+  };
   // The first call of the case to each shell of a test host is preceded by the one that widens its terminal.
   const widened = new Set<string>();
   const widthCall = (call: Record<string, unknown>): Record<string, unknown> | null => {
@@ -844,10 +864,12 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
         const lines = hostFile(next.call as Record<string, unknown>, `/blocks/${bi}/call`);
         if (lines) { call.args = [lines.at(-1)!]; parts = lines.slice(0, -1); }
         bindUnique(call);
+        scriptArguments(call, `/blocks/${bi}/call`);
         next.call = call;
         width = widthCall(call);
         placed.push((placed.at(-1) ?? 0) + parts.length + (width ? 2 : 1));
       }
+      sentIndex.push((sentIndex.at(-1) ?? -1) + 1 + parts.length + (width ? 1 : 0));
       if (Array.isArray(next.assertions)) next.assertions = next.assertions.map((a, ai) => {
         if (!isRecord(a)) return a;
         const { locator, ...rest } = a, q = resolveQuoteLocator(locator as QuoteLocator, ctx, `/blocks/${bi}/assertions/${ai}/locator`, problems); addQuote(q);
@@ -873,7 +895,10 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       if (lines) s = { ...s, args: [lines.at(-1)!] };
       const width = widthCall(s as unknown as Record<string, unknown>);
       placed.push((placed.at(-1) ?? 0) + (lines?.length ?? 1) + (width ? 1 : 0));
+      sentIndex.push(placed.at(-1)! - 1);
+      s = { ...s };
       bindUnique(s);
+      scriptArguments(s, `/steps/${si}`);
       const { id, precondition_locator, file: _file, ...rest } = s, pre = precondition_locator ? resolveQuoteLocator(precondition_locator, ctx, `/steps/${si}/precondition_locator`, problems) : undefined;
       if (pre) addQuote(pre);
       if (Array.isArray(s.args) && typeof s.args[0] === 'string' && !Object.values(ctx.profile?.allowed.find((a) => a.object === s.object && a.method === s.method)?.parameters ?? {}).includes('wait')) {
@@ -886,14 +911,15 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
     expects = sub(ir.expects ?? [], '/expects').map((e, ei) => { const q = resolveQuoteLocator(e.locator, ctx, `/expects/${ei}/locator`, problems); addQuote(q); return { ...(e.op ? { op: e.op } : {}), ...(e.basis ? { basis: e.basis, rationale: e.rationale } : {}), text: e.text ?? (q?.text ?? ''), quote: q ?? { reference: '', text: '' }, after: placedAt(e.after) }; });
   }
   requirements = ir.execution_requirements?.map((row) => ({ ...row, after: placedAt(row.after) }));
+  const scripts = sub(ir.scripts, '/scripts');
   if (problems.length) return { ok: false, problems };
   const slotsMap = ir.slot_bindings ?? (ctx.recomposition?.expected_slots ?? []).map((s) => ({ slot: s, assertions: [] }));
   const obligations = ir.obligations ? sub(ir.obligations, '/obligations') : undefined;
-  const applied = appliedBindings(ir.address_bindings, addrResult.resolved, uses);
+  const applied = appliedBindings(ir.address_bindings, addrResult.resolved, uses.map((use) => ({ ...use, pointer: sentPointer(use.pointer) })));
   const data: Record<string, unknown> = {
     bucket: ctx.profileBed, blocks, steps, expects, ...(requirements ? { execution_requirements: requirements } : {}), replacements: applied.replacements,
     ...(blockContext ? { block_context: blockContext } : {}), ...(criteria ? { criteria } : {}),
-    ...(obligations ? { obligations } : {}),
+    ...(obligations ? { obligations } : {}), ...(scripts?.length ? { scripts } : {}),
     ...(ctx.recomposition ? { recomposition: { receipt: ctx.recomposition.receipt, ...(ctx.recomposition.record_sha256 ? { record_sha256: ctx.recomposition.record_sha256 } : {}), case_id: ctx.recomposition.case_id, slots: slotsMap, rebindings: applied.rebindings } } : {}),
   };
   return { ok: true, payload: { item: ir.item, handling: 'handled', slots: { plan: [{ text: ir.text ?? '程序由 plan-ir@1 确定性下沉', quotes, data }] } }, review_flags };

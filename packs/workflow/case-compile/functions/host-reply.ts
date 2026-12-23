@@ -5,6 +5,8 @@
 //    end of the command (RPZ compile of 2026-12-16 to 12-19, bash on an 80-column terminal: 14 of 17 such commands lost their reply at once).
 // The text of a reading begins with the echo of the command it answers, which is how the owner is told, where the program does not say it itself.
 
+import { scriptLine } from './generated/skills/command-tools/plan-lowering/host-script.ts';
+
 export type ReplyOwner = { kind: 'own' } | { kind: 'other'; command: string } | { kind: 'none' } | { kind: 'unknown' };
 
 const visible = (text: string): string => text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/[\s\x00-\x1f]+/g, '');
@@ -51,7 +53,8 @@ export function misreadChecks(log: string, which: 'failed' | 'passed' = 'failed'
   for (const [at, line] of lines.entries()) {
     if (CLOSING.test(line)) break;
     const h = HOST_LINE.exec(line);
-    if (h) { host = h[1]!; sent.set(host, [...(sent.get(host) ?? []), h[2]!]); continue; }
+    // What a script printed is read from a file, not from the terminal: it is never the reply of another command.
+    if (h) { host = scriptLine(h[2]!) === null ? h[1]! : null; sent.set(h[1]!, [...(sent.get(h[1]!) ?? []), h[2]!]); continue; }
     if (DEVICE_LINE.test(line)) { host = null; continue; }
     const check = CHECK_LINE[which].exec(line);
     if (!check || seen.has(check[1]!)) continue;

@@ -19,6 +19,7 @@ import { DEVICE_OUTPUT_NOT_LOCAL, PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON, RECOR
   type PlumbBriefCandidateStep,
 } from '../functions/authoring-brief.ts';
 import { bedFacts, triggerTypesOf, type BedFacts } from '../functions/bed.ts';
+import { scriptGuide, type ScriptGuide } from '../functions/script-method.ts';
 import { HISTORY_FILE, olderHistoryFile, parseDeviceHistory, priorDeviceHistory, sessionCommandCount, stepCommands, unavailableHistory, type DeviceHistoryFile, type LocalCaseReturn, type PriorDeviceHistory } from '../functions/device-history.ts';
 import { parseManifest } from '../functions/manifest.ts';
 import type { Certification } from '../functions/runner-version.ts';
@@ -138,9 +139,9 @@ export async function writeBriefs(directory: string, options: { indices?: readon
   const policy = policyOf(isRecord(run) ? run.command_policy : null);
   const groups = isRecord(run) && Array.isArray(run.groups) ? run.groups.filter(isRecord) : [];
   const bed = groups.map((group) => (typeof group.bed === 'string' ? group.bed : isRecord(group.profile) && typeof group.profile.bed === 'string' ? group.profile.bed : null)).find((value) => value !== null) ?? null;
-  const { runnerCleanup, sessions, certification, bedFactsData, allowedCalls, responderServices, seats } = await loadOptionalBoundSources(directory, bed);
+  const { runnerCleanup, sessions, certification, bedFactsData, allowedCalls, responderServices, seats, scripts } = await loadOptionalBoundSources(directory, bed);
   for (const { index, item } of pending) {
-    const brief = authoringBrief(item, index, runKnowledge, policy, bed, runnerCleanup, sessions, certification, bedFactsData?.services, { allowedCalls, responderServices, seats });
+    const brief = authoringBrief(item, index, runKnowledge, policy, bed, runnerCleanup, sessions, certification, bedFactsData?.services, { allowedCalls, responderServices, seats, scripts });
     if (!brief) { report.without_record++; continue; }
     await writeBriefCommands(directory, index, brief.words);
     await writeFile(join(directory, 'briefs', `${index}.md`), Buffer.from(brief.text), { flag: 'wx', mode: 0o600 });
@@ -241,6 +242,7 @@ export interface RunStructuredContext {
   allowedCalls?: readonly AllowedCall[];
   responderServices?: readonly ResponderService[];
   seats?: RuntimeProfile['seats'];
+  scripts?: ScriptGuide | null;
   late?: RunLate | null;
 }
 
@@ -267,6 +269,7 @@ async function loadOptionalBoundSources(
   allowedCalls?: readonly AllowedCall[];
   responderServices?: readonly ResponderService[];
   seats?: RuntimeProfile['seats'];
+  scripts?: ScriptGuide | null;
 }> {
   let rawSources: unknown;
   try {
@@ -323,6 +326,7 @@ async function loadOptionalBoundSources(
     allowedCalls: profile?.allowed,
     responderServices: profile?.responder_services,
     seats: profile?.seats,
+    scripts: contract && profile ? scriptGuide(contract, profile) : null,
   };
 }
 
@@ -337,7 +341,7 @@ export async function loadRunStructuredContext(directory: string): Promise<RunSt
   const bedHint =
     groups.map((g) => (typeof g.bed === 'string' ? g.bed : isRecord(g.profile) && typeof g.profile.bed === 'string' ? g.profile.bed : null)).find((v) => v !== null) ?? null;
 
-  const { bedFactsData, triggerTypes, failureMarkers, runnerCleanup, sessions, certification, allowedCalls, responderServices, seats } = await loadOptionalBoundSources(directory, bedHint);
+  const { bedFactsData, triggerTypes, failureMarkers, runnerCleanup, sessions, certification, allowedCalls, responderServices, seats, scripts } = await loadOptionalBoundSources(directory, bedHint);
   const params = isRecord(runRec.parameters) ? runRec.parameters : {};
   const exclusions = Array.isArray(params.exclude) ? params.exclude.filter((v): v is string => typeof v === 'string') : [];
   const runMeta = {
@@ -362,7 +366,7 @@ export async function loadRunStructuredContext(directory: string): Promise<RunSt
     bedFactsData,
     triggerTypes,
     failureMarkers,
-    runnerCleanup, sessions, certification, allowedCalls, responderServices, seats,
+    runnerCleanup, sessions, certification, allowedCalls, responderServices, seats, scripts,
   };
 }
 
@@ -459,6 +463,7 @@ export function buildSingleCaseStructuredBrief(params: {
     bedFacts: params.ctx.bedFactsData,
     triggerTypes: params.ctx.triggerTypes,
     executionFailureMarkers: params.ctx.failureMarkers,
+    scripts: params.ctx.scripts,
     ...(params.scopeText === undefined ? {} : {scopeRulings: extractScopeUserRulings(params.scopeText, ids, target)}),
     runnerCleanup: params.ctx.runnerCleanup,
     sessions: params.ctx.sessions, certification: params.ctx.certification,

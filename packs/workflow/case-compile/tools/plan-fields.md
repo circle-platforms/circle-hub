@@ -237,3 +237,7 @@ execution_requirements: array (minItems 1), items:
   after*: integer (1..)
   expectation*: string (non-empty)
   criterion*: string (non-empty)
+scripts: array (minItems 1, maxItems 16) — Python scripts of this case, run on a test host by a step that names one (`run_python`). Each stands in the workbook's sheet of scripts as written here; a script may import another one of the case., items:
+  name*: string (minLength 4) — File name: letters, digits, `_` and `-`, ending in `.py`.
+  purpose*: string (non-empty, maxLength 200) — One line for the readers of the workbook: what the script does.
+  program*: string (non-empty) — The whole program, for Python 3 with its standard library. It takes addresses, ports and counts as arguments, prints what the checks look for, and exits with 0 when it ran as meant.

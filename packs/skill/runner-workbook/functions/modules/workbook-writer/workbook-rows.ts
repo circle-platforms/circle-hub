@@ -1,4 +1,4 @@
-import { fillTemplate, readTemplate, TemplateError, type TemplateBook } from './workbook-template.ts';
+import { fillTemplate, readTemplate, TemplateError, type ScriptSheet, type TemplateBook } from './workbook-template.ts';
 
 export const PATH_SEPARATOR = '>';
 
@@ -63,6 +63,7 @@ export function renderWorkbookXlsx(options: {
   description: string;
   cases: readonly WorkbookCaseRowsInput[];
   requirements?: string[][];
+  scripts?: ScriptSheet;
   maxRows: number;
   maxCellChars: number;
 }): Uint8Array {
@@ -84,7 +85,7 @@ export function renderWorkbookXlsx(options: {
       if (Buffer.byteLength(m.name, 'utf8') > 65535 || m.bytes.length > 0xffffffff) throw new WorkbookCellError('/profile/workbook/template', '运行器模板的 ZIP 成员名或字节超过 ZIP32 STORE 上限');
       seen.add(m.name);
     }
-    return fillTemplate(template, options.identity, rows, (text, at) => escapeWorkbookCell(text, at, options.maxCellChars), options.requirements);
+    return fillTemplate(template, options.identity, rows, (text, at) => escapeWorkbookCell(text, at, options.maxCellChars), options.requirements, options.scripts);
   } catch (error) {
     if (error instanceof TemplateError) throw new WorkbookCellError('/profile/workbook/template', error.message);
     throw error;

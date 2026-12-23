@@ -586,6 +586,35 @@
       "items": {
         "type": "object"
       }
+    },
+    "scripts": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "purpose",
+          "program"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 4
+          },
+          "purpose": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "program": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
     }
   },
   "$defs": {

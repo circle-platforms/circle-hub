@@ -1,3 +1,4 @@
+import { scriptGuide, scriptGuideLines } from './script-method.ts';
 import FORMAT from '../tables/runtime-contract-format.json' with { type: 'json' };
 import { parseManifest, type ManifestBed, type ManifestDevice } from './manifest.ts';
 import { parseProfile, type AllowedCall, type RuntimeProfile } from './profile.ts';
@@ -377,6 +378,7 @@ function methodLines(source: MethodSource, index: Index, object: ObjectRow, meth
     for (const effect of effects) { out.push(...effectLines(source, effect, cuts)); for (const role of effect.roles) used.add(role); }
     for (const parameter of Object.values(authority.parameters)) { used.add(parameter.role); usedTypes.add(parameter.type.declaration.name); }
   }
+  if (authority?.effects.some((effect) => effect.roles.includes('script_name'))) out.push(...scriptGuideLines(scriptGuide(source.contract, source.profile)).map((line) => `# ${line}`));
   out.push(...blockModelLines(doc, method, ((Array.isArray(signature.parameters) ? signature.parameters : []) as Row[]).find((row) => row.kind === 'positional_only' || row.kind === 'positional_or_keyword')?.name));
   const refused = refusedAccess(source.contract, method.object, method.name);
   if (refused.length > 0) out.push(`# Refused command access levels (refused_access, source ${source.contract.refusedAccess!.source}): ${list(refused)}; commands at these levels cannot be sent via this method.`);

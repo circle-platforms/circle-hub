@@ -45,7 +45,7 @@ steps: array — Linear step list paired with expects; ignored when blocks is pr
   description: string (non-empty)
   author_step_refs: array (minItems 1, maxItems 32) of string (non-empty)
   precondition_locator: Quote locator (see section below) — Source locator when this step adds a prerequisite (lowers to precondition_source; see plan-fields.md)
-  file: Host file (see section below) — A file this step puts on a test host: write its whole text in content, or name a tool of the pack in tool, and leave args as []. The program writes the commands that carry it
+  file: Host file (see section below) — A file this step puts on a test host: write its whole text in content, or name a tool of the pack in tool, and leave args as []. The program writes the commands that carry it. A Python script goes into scripts where the brief says that the executor runs scripts
 execution_requirements: array (minItems 1) — Structured criteria of the managed steps. after is the step number, expectation cites the original expectation, criterion is the criterion version certified for that method. When every expectation is covered one by one, expects is empty, items:
   after*: integer (1..)
   expectation*: string (non-empty)
@@ -112,6 +112,10 @@ criteria: array — Model-authored checkpoints for descriptive expected results 
   rationale*: string (non-empty)
 obligations: array — Same structure as obligations in plan-fields.md, items:
   object; additional keys allowed
+scripts: array (minItems 1, maxItems 16) — Python programs of this case for test hosts, run by steps that name them. Only where the brief has a line on Python scripts on test hosts: it gives the method, the hosts and the limits, items:
+  name*: string (minLength 4) — File name: letters, digits, _ and -, ending in .py. Not the name of a module of Python itself, such as socket.py
+  purpose*: string (non-empty, maxLength 200) — One Chinese sentence for the people who read the workbook: what this program does in this test
+  program*: string (non-empty) — The whole program as it stands in the file, for Python 3. Addresses, ports and counts are best taken from sys.argv; ${addr:<key>} works here too. check-plan.ts compiles it first
 
 ## Quote locator
 one of — Quote locator: the tool slices verbatim source text from it so you don't copy quote prose into IR. Two forms: a frozen reference with optional line_range and span, or an atom_id from the recomposed record with optional span

@@ -11,6 +11,7 @@ import { isRecord } from '../functions/text.ts';
 import { readSlots } from '../functions/slots.ts';
 import { planDataOf } from '../functions/subject.ts';
 import { hostFileTexts } from '../functions/generated/skills/command-tools/plan-lowering/host-file.ts';
+import { scriptCall } from '../functions/generated/skills/command-tools/plan-lowering/host-script.ts';
 
 export interface FailurePacketBuilt { packet: FailurePacket; rendered: string; file: string }
 /** The steps a plan sent and what it expected of them; a file it put on a host reads as its first line. */
@@ -19,7 +20,7 @@ function planSent(text: string): PlanSent | null {
     const read = readSlots(planDataOf(JSON.parse(text) as Record<string, unknown>));
     if (!read.ok) return null;
     const lines = hostFileTexts(read.slots.steps.map((step) => ({ object: step.object, line: typeof step.args[0] === 'string' ? step.args[0] : '' })));
-    return { steps: read.slots.steps.map((step, i) => ({ ...(step.description ? { description: step.description } : {}), command: `${step.object}.${step.method}: ${lines[i]!.split('\n', 1)[0]}` })), expects: read.slots.expects.map((e) => ({ text: e.text, after: e.after })) };
+    return { steps: read.slots.steps.map((step, i) => ({ ...(step.description ? { description: step.description } : {}), command: `${step.object}.${step.method}: ${scriptCall(step, read.slots.scripts ?? []) ?? lines[i]!.split('\n', 1)[0]}` })), expects: read.slots.expects.map((e) => ({ text: e.text, after: e.after })) };
   } catch { return null; }
 }
 
