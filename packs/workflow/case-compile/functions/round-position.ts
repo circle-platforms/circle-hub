@@ -167,6 +167,9 @@ async function mergesOf(round: string, planRun: string): Promise<BatchMerge[]> {
   return [...out.values()].sort((a, b) => a.batch - b.batch);
 }
 
+/** The batches of a round, by number, whose merge the Hub has judged correct. */
+export const mergedBatches = async (round: string, planRun: string): Promise<Set<number>> => new Set((await mergesOf(round, planRun)).flatMap((merge) => (merge.run === null ? [] : [merge.batch])));
+
 /**
  * The run in which the plans of a merge were judged before they went to the devices, by the merge record (open-merge@1) the round keeps for that
  * merge run: the batch's own plan run when the compile ran in batches, else the compile's plan run. A job of that merge names the same run as its

@@ -170,7 +170,7 @@ test('the pass volume is the dispatched final workbook, the unsuccessful volume 
   assert.match(report, /自动化用例 Excel case\.xlsx：2 条测试用例，这份 Excel 已测试执行，全部通过。/);
   assert.match(report, /第 1 次测试执行：未通过。/);
   assert.match(report, /测试用例 990000000000000102 合成用例 102：测试执行 1 次，测试用例的预期结果与设备输出不一致（模型的判断，未经确认）。原因：预期结果“合成期望”，设备实际输出“第 3 步断言没有命中”。下一步：由用户检查/);
-  assert.match(report, /未做测试执行，这条测试用例未完成脚本编写。/);
+  assert.match(report, /未做测试执行。/);
   assert.match(report, /## 测试用例 990000000000000104 合成意图 4/, 'a case never compiled takes its title from the recomposition');
   const long = await readFile(join(out, 'unsuccessful_cases.md'), 'utf8');
   assert.match(long, /\*\*测试用例原句\*\*\n- 合成步骤 → 预期结果 合成期望/);
@@ -207,7 +207,7 @@ test('a recent pass outside a verified volume leaves case-local pending eligibil
   assert.deepEqual(partial.pass?.items, [CASES[0]]); assert.ok(partial.cases[2].pending?.length); assert.equal(partial.cases[2].history.at(-1)?.verdict, 'pass');
   const together = assemble(CASES.slice(0, 3), [d(WHOLE, CASES.slice(0, 3), ['pass', 'fail', 'pass']), d(FINAL, [CASES[0], CASES[2]], ['pass', 'pass'])]);
   assert.deepEqual(together.totals, { cases: 3, accepted: 2, failed: 1, unsettled: 0, unrun: 0 });
-  assert.match(timeline(together.cases[1], false), /^第 1 次测试执行：未通过。$/);
+  assert.match(timeline(together.cases[1]), /^第 1 次测试执行：未通过。$/);
   const unverified = assemble(CASES.slice(0, 3), [d(WHOLE, CASES.slice(0, 3), ['pass', 'fail', 'pass'])]); assert.equal(unverified.pass, null); assert.equal(unverified.cases.filter(c => c.pending?.length).length, 2);
   const none = assemble(CASES.slice(0, 2), [d(WHOLE, CASES.slice(0, 2), ['fail', 'inconc'])]);
   assert.equal(none.pass, null); assert.deepEqual(none.totals, { cases: 2, accepted: 0, failed: 1, unsettled: 1, unrun: 0 });
@@ -547,7 +547,7 @@ test("an author's step against the manual closes a failed case at its first roun
   assert.match(report, /测试用例 990000000000000102 合成用例 102：测试执行 1 次，测试用例与手册冲突（模型的判断，未经确认）。原因（测试用例的问题）：作者写“合成步骤”，手册写“特殊字符仅支持“\._-””。/);
   assert.match(report, /下一步：由用户检查测试用例、手册和设备输出后裁定。/);
   assert.match(report, /测试用例 990000000000000104 合成意图 4：测试用例与手册冲突（模型的判断，未经确认）。原因（测试用例的问题）：作者写“合成动作”，手册写“特殊字符仅支持“\._-””。/);
-  assert.match(report, /未做测试执行，这条测试用例未完成脚本编写。/);
+  assert.match(report, /未做测试执行。/);
   const quoted = (author: string) => `**证据，测试用例原句**，已按照规则检查原文。\n${fenced(author)}\n\n**证据，手册原话**，构建 ${plan1.record.build}，已按照规则检查原文。\n${fenced(CONFLICT.manual)}`;
   assert.ok(report.includes(quoted('合成步骤')) && report.includes(quoted('合成动作')), 'both sentences and the statement are shown as the tool checked them');
   assert.ok((await readFile(join(out, 'unsuccessful_cases.md'), 'utf8')).includes(quoted('合成步骤')));

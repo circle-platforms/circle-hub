@@ -1665,6 +1665,12 @@ test('a compile of which the Hub judges nothing stops with what the Hub said and
   hubJudges = true;
   const writers = w.started.length, done = await w.run(startArgs());
   assert.deepEqual([done.status, stages(), w.started.length - writers, w.deviceRuns.n], ['done', ['ready'], 0, 1], String(done.reason ?? ''));
+
+  // A check that is broken for every case is asked about until a second case alone is not judged, and once more when the cases are taken up: down to each of the eight it would be sixty hand-ins.
+  const asked: number[] = [], broken = await makeWorld({ cases: 8, unjudged: ({ cases, stage }) => (stage === 'merge' ? (asked.push(cases.length), cases) : undefined) });
+  assert.deepEqual([(await broken.run(startArgs())).status, stages(), broken.deviceRuns.n], ['stopped', Array(8).fill('excluded'), 0]);
+  const pass = [8, 8, 4, 4, 4, 4, 1, 1, 3, 3, 1, 1];
+  assert.deepEqual(asked, [...pass, ...pass]);
 });
 
 test('a run for the cases that wait which cannot be opened holds nothing back: the others are delivered, and the log says why', async () => {
