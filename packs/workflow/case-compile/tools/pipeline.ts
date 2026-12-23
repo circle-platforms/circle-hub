@@ -571,7 +571,7 @@ const noteFor = (c: CaseState, note?: string) => {
   const failed = note ?? (c.carry ? `Prior stop note: ${c.carry}` : '');
   delete c.carry;
   const decision = c.decision ? (/^(?:(?:模型|用户|使用者)决定[：:]|(?:Model|User) decision:\s*)/.test(c.decision) ? c.decision : `Rework basis: ${c.decision}`) : '';
-  return [decision, failed].filter(Boolean).join('; ').slice(0, 2 * NOTE_CHARS) || undefined;
+  return [decision, failed].filter(Boolean).join('; ') || undefined;
 };
 const runIndex = (c: CaseState) => c.run_index ?? c.plan.index;
 /** reason: what was said, whole and in the words of whoever said it. kind: what the people who read the delivery are told of it (stop-words.ts). */
@@ -1289,9 +1289,10 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
     const round = c.prior?.length ?? 0;
     if (c.audit_rewrite !== round) {
       c.audit_rewrite = round;
-      (c.review ??= []).push(`场景保真：第 ${c.attempts.write} 版计划被独立审核退回，带着退回原因重写一次（${refused.slice(0, 300)}）`);
+      (c.review ??= []).push(`场景保真：${c.attempts.write ? `第 ${c.attempts.write} 版计划` : '沿用的计划'}被独立审核退回，带着退回原因重写一次（${refused}）`);
       c.stage = 'accepted'; delete c.pending;
-      c.carry = `An independent audit compared your plan with the author's steps and sent it back: ${auditRefusalForModel(applied)}. Your plan is in place as you handed it in: change what the audit names and keep the rest. Every prerequisite command realizing a precondition state clause requires precondition_source (verbatim manual quote) linked to that test step. This is the one rewrite after an audit; a second refusal ends the case`.slice(0, NOTE_CHARS);
+      // The words of the audit come last and whole: an auditor says first what holds, and what does not at the end. Cut at 1,500 characters, two of four such notes lost that.
+      c.carry = `An independent audit compared your plan with the author's steps and sent it back. Your plan is in place as you handed it in: change what the audit names and keep the rest. Every prerequisite command realizing a precondition state clause requires precondition_source (verbatim manual quote) linked to that test step. This is the one rewrite after an audit; a second refusal ends the case. The audit: ${auditRefusalForModel(applied)}`;
       return null;
     }
     return rejected(
@@ -1672,7 +1673,7 @@ async function takeCarried(state: PipelineState, cases: CaseState[], carriedBy: 
     if ((c.stage as Stage) === 'stopped' && c.carry !== undefined) {
       delete c.stopped; delete c.stop_kind;
       c.stage = 'accepted'; c.attempts.write = 0;
-      c.carry = `Your plan was ${handedIn.includes(c) ? 'handed in' : 'ready'}, and the checks as they are now send it back: ${c.carry}. It is in place as it was: change what is named and keep the rest`.slice(0, NOTE_CHARS);
+      c.carry = `Your plan was ${handedIn.includes(c) ? 'handed in' : 'ready'}, and the checks as they are now send it back. It is in place as it was: change what is named and keep the rest. The checks: ${c.carry}`;
     }
   }
   return { carried, regated: regate.length };
