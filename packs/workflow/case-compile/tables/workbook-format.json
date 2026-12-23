@@ -1,6 +1,6 @@
 {
   "schema": "case-compile.workbook-format@1",
-  "generator": "case-compile@3.39.0",
+  "generator": "case-compile@3.40.0",
   "worksheet_part": "xl/worksheets/sheet1.xml",
   "cell_types": [
     "inlineStr",
@@ -12,7 +12,7 @@
   "preparation_description": "上机前清理：运行环境配置声明的调用，不属于这条原始用例",
   "max_rows": 5000,
   "max_cell_chars": 32767,
-  "max_model_bytes": 8388608,
+  "max_contents_bytes": 6291456,
   "max_workbook_bytes": 8388608,
   "identity_recipe_column": 7,
   "case_priority": "P1"

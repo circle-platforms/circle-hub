@@ -4,7 +4,8 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BriefKnowledge } from './authoring-brief.ts';
 import { HISTORY_DIRECTORY, HISTORY_FILE, parseDeviceHistory, type DeviceHistoryFile } from './device-history.ts';
-import { compileRuns, type CaseRun, type RunStep } from './device-runs.ts';
+import { keptRuns, type CaseRun, type RunStep } from './device-runs.ts';
+import { formsOf } from './sibling-reference.ts';
 
 const LINE_CHARS = 200, SENT_CHARS = 140, REPLY_CHARS = 600, COMMAND_CHARS = 1_800, READS_CHARS = 5_000, PASS_CHARS = 2_500, ALIKE = 2;
 const clip = (text: string, chars: number): string => { const line = text.split('\n', 1)[0]!.trim(); return line.length > chars ? `${line.slice(0, chars)}...` : line.length < text.trim().length ? `${line} ...` : line; };
@@ -55,8 +56,10 @@ export function passedRuns(runs: readonly CaseRun[], own: string): string[] {
 
 /**
  * The lines the devices printed for the read-only commands the newest run of the case sent, over all other runs of the compile: the forms that came most often first, each with the
- * number of reads that showed it, and at most two lines of a form, each with a run that printed it and the last step before it that was no read. The task has the output of the newest
- * run of the case itself: its lines are not repeated, and a form it has comes last, with one line that says something else.
+ * number of reads that showed it, and at most two lines of a form, each with a run that printed it, the command as it was sent and the last step before it that was no read. Lines of
+ * reads with the keywords this case gives the command are taken first. How many reads brought nothing but the heading is said too: three writers built on a table that was empty in two
+ * of three reads, and nothing told them so. The task has the output of the newest run of the case itself: its lines are not repeated, and a form it has comes last, with one line that
+ * says something else.
  */
 export function repliesToReads(runs: readonly CaseRun[], own: string): string[] {
   const newest = runs.find((run) => run.case === own);
@@ -65,10 +68,15 @@ export function repliesToReads(runs: readonly CaseRun[], own: string): string[] 
   let room = READS_CHARS;
   for (const place of wanted) {
     const forms = new Map<string, { reads: number; lines: Map<string, string[]>; given: boolean }>(), ownLines = new Set<string>();
-    let of = 0;
-    for (const run of runs) for (const [at, step] of run.steps.entries()) {
-      if (step.reads !== place) continue;
-      if (run !== newest) of++;
+    const name = decodeURIComponent(place.split('/').slice(2).join(' ')), asked = new Set((newest?.steps ?? []).filter((step) => step.reads === place).flatMap((step) => formsOf(step.command)));
+    const reads = runs.flatMap((run) => run.steps.flatMap((step, at) => (step.reads === place ? [{ run, step, at, near: formsOf(step.command).filter((form) => asked.has(form)).length, said: new Set(linesOf(step.reply).map(sameLine)) }] : [])));
+    const others = reads.filter(({ run }) => run !== newest), of = others.length, answered = reads.filter(({ said }) => said.size), times = new Map<string, number>();
+    for (const { said } of answered) for (const line of said) times.set(line, (times.get(line) ?? 0) + 1);
+    // A heading is the same line in nearly every reply; what a reply says is another line in each. Of a command whose every reply is the same nothing is said.
+    const heading = (line: string): boolean => times.get(line)! >= answered.length * 0.9;
+    // A log says nothing of an answer that no check read: only one that is there, or that a session shows to be empty, is known.
+    const known = others.filter(({ step, said }) => said.size > 0 || step.file !== undefined), empty = known.filter(({ said }) => [...said].every(heading)).length;
+    for (const { run, step, at } of [...reads].sort((a, b) => b.near - a.near)) {
       const before = run.steps.slice(0, at).findLast((one) => one.reads === undefined), met = new Set<string>();
       // `runs` is in the order of time, the newest first, and the newest run of the case may stand behind others.
       for (const line of linesOf(step.reply)) {
@@ -77,7 +85,7 @@ export function repliesToReads(runs: readonly CaseRun[], own: string): string[] 
         if (run === newest) { form.given = true; form.lines.delete(sameLine(line)); ownLines.add(sameLine(line)); continue; }
         if (!met.has(shape)) { met.add(shape); form.reads++; }
         const text = sameLine(line);
-        if (form.lines.size < ALIKE && !form.lines.has(text) && !ownLines.has(text)) form.lines.set(text, [`  · ${line.trim().slice(0, LINE_CHARS)}`, `      case ${run.case}, ${run.returns}, ${before ? `after ${sent(before)}` : run.beginning_missing ? 'whose log does not show what was sent before' : 'before any other step'}`]);
+        if (form.lines.size < ALIKE && !form.lines.has(text) && !ownLines.has(text)) form.lines.set(text, [`  · ${line.trim().slice(0, LINE_CHARS)}`, `      case ${run.case}, ${run.returns}, ${step.command.trim() === name ? '' : `sent as ${clip(step.command, SENT_CHARS)}, `}${before ? `after ${sent(before)}` : run.beginning_missing ? 'whose log does not show what was sent before' : 'before any other step'}`]);
       }
     }
     const rows: string[] = [], shown = [...forms.values()].filter((form) => form.lines.size).sort((a, b) => Number(a.given) - Number(b.given) || b.reads - a.reads);
@@ -90,14 +98,14 @@ export function repliesToReads(runs: readonly CaseRun[], own: string): string[] 
     }
     if (!rows.length && !cut) continue;
     room -= size;
-    out.push(`- ${decodeURIComponent(place.split('/').slice(2).join(' '))} (${of} more read(s))`, ...rows, ...(cut ? [`  ... (${cut} more form(s) of lines)`] : []));
+    out.push(`- ${name} (${of} more read(s)${empty > 0 && empty < known.length ? `; of the ${known.length} whose answer is kept, ${empty} printed nothing${answered.some(({ said }) => [...said].some(heading)) ? ' but the heading' : ''}` : ''})`, ...rows, ...(cut ? [`  ... (${cut} more form(s) of lines)`] : []));
   }
   return out.length ? ['## What the devices printed for the read-only commands of the last plan in the other runs of this compile', ...out] : [];
 }
 
-/** Both parts for one case, for the task of its next writer and of the analysis of its failure. `run` is the directory of the plan run that task is of. */
-export async function deviceSaid(params: { root: string; run: string; caseIds: ReadonlySet<string>; knowledge: BriefKnowledge | null }): Promise<string[]> {
-  const { runs } = await compileRuns({ ...params, own: params.caseIds }), own = runs.find((run) => params.caseIds.has(run.case))?.case;
+/** Both parts for one case, for the task of its next writer and of the analysis of its failure. `run` is the directory of the plan run that task is of; `code` as keptRuns has it. */
+export async function deviceSaid(params: { root: string; run: string; caseIds: ReadonlySet<string>; knowledge: BriefKnowledge | null; code?: string | null }): Promise<string[]> {
+  const runs = await keptRuns({ code: null, ...params }), own = runs.find((run) => params.caseIds.has(run.case))?.case;
   return own === undefined ? [] : [...passedRuns(runs, own), ...repliesToReads(runs, own)];
 }
 

@@ -137,7 +137,7 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
   const row = (n: number, stage: string, attempts: { recompose: number; write: number }, extra: Record<string, unknown> = {}) => ({ k: k(n), autoid: autoid(n), title: `合成用例 ${k(n)}`, recompose: { index: k(n), item: `n/r${k(n)}` }, plan: { index: k(n), item: `doc:${k(n)}` }, stage, attempts, ...extra });
   const state = (cases: unknown[]) => JSON.stringify({ schema: 'compile-pipeline@1', width: 6, model: 'synthetic-model', recompose_run: RUN_ID, plan_run: RUN_ID_2, recompose_dir: 'recompose-run', plan_dir: 'plan-run', records_dir: 'records', cases });
   const STOPPED = '合成停下原因';
-  const dirs = { init: join(base, 'init'), resume: join(base, 'resume'), next: join(base, 'next'), collect: join(base, 'collect'), stopping: join(base, 'stopping'), judge: join(base, 'judge'), rework: join(base, 'rework'), reopen: join(base, 'reopen'), renew: join(base, 'renew'), note: join(base, 'note'), checkpoint: join(base, 'checkpoint'), stop: join(base, 'stop'), aside: join(base, 'aside'), answer: join(base, 'answer'), scope: join(base, 'scope') };
+  const dirs = { init: join(base, 'init'), resume: join(base, 'resume'), next: join(base, 'next'), collect: join(base, 'collect'), stopping: join(base, 'stopping'), judge: join(base, 'judge'), rework: join(base, 'rework'), apart: join(base, 'apart'), reopen: join(base, 'reopen'), renew: join(base, 'renew'), note: join(base, 'note'), checkpoint: join(base, 'checkpoint'), stop: join(base, 'stop'), aside: join(base, 'aside'), answer: join(base, 'answer'), scope: join(base, 'scope') };
   const initial = [
     { directory: 'recompose-run', run: RUN_ID, item: { id: 'n/r00', fields: { case_id: autoid(0), node: 'n/00' } } },
     { directory: 'plan-run', run: RUN_ID_2, item: { id: 'doc:00', fields: { autoid: autoid(0), title: '合成用例 00' }, location: { selector: 'n/00' } } },
@@ -170,8 +170,14 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
   await writeFile(join(dirs.rework, 'pipeline.json'), state([row(0, 'ready', { recompose: 1, write: 1 })]));
   await writeFile(join(dirs.rework, 'open-compile.json'), JSON.stringify({ schema: 'open-compile@1', ready: true, ...frozenDocuments, subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', booking: RUN_ID, recompose_run: RUN_ID, recompose_record: 'rec:' + 'a'.repeat(64), plan_run: RUN_ID_2 }));
   await writeFile(join(dirs.rework, 'returns-1', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'not_dispatched', missing_facts: [{ fact: '合成原因' }], rows: [] }] }));
+  // The Hub gave no judgement of a merge of two cases: each is a part of its own from here on.
+  await mkdir(dirs.apart, { recursive: true });
+  await writeFile(join(dirs.apart, 'pipeline.json'), state([row(0, 'ready', { recompose: 1, write: 1 }), row(1, 'ready', { recompose: 1, write: 1 })]));
+  await cp(join(dirs.rework, 'open-compile.json'), join(dirs.apart, 'open-compile.json'));
+  await writeFile(join(dirs.apart, 'unjudged.json'), JSON.stringify({ schema: 'merge-unjudged@1', plan_run: RUN_ID_2, run: RUN_ID, cases: [], said: '合成原因' }));
   await mkdir(dirs.reopen, { recursive: true });
-  await writeFile(join(dirs.reopen, 'pipeline.json'), state([row(0, 'stopped', { recompose: 1, write: 1 }, { stopped: STOPPED, stop_kind: 'plan_missing' })]));
+  // a case that leaves the compile: one with a round to come would have a plan run opened at the Hub
+  await writeFile(join(dirs.reopen, 'pipeline.json'), state([row(0, 'stopped', { recompose: 1, write: 1 }, { stopped: STOPPED, stop_kind: 'plan_refused' })]));
   await cp(join(dirs.rework, 'open-compile.json'), join(dirs.reopen, 'open-compile.json'));
   await mkdir(dirs.renew, { recursive: true });
   await writeFile(join(dirs.renew, 'pipeline.json'), state([row(0, 'ready', { recompose: 1, write: 1 })]));
@@ -215,8 +221,12 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
       empty: { status: 78, stdout: '' },
     },
     {
+      argv: ['apart', '--state', 'pipeline.json', '--open', 'open-compile.json', '--unjudged', 'unjudged.json'], cwd: dirs.apart, subcommand: 'apart', stdinValues: [],
+      complete: { status: 0, stdout: line({ actions: [], running: [], ready: ['00', '01'], stopped: [], queued: 0, all_done: true, message: '第 1 批交给 Hub 检查，两次都没有得到结论，拆开分别检查：第 2 批 1 条（00）、第 3 批 1 条（01）。别的批次不受影响', pending: { recompose: 0, write: 0, audit: 0 } }), stderr: '' },
+    },
+    {
       argv: ['reopen', '--state', 'pipeline.json', '--open', 'open-compile.json', '--hub', 'https://hub.example.invalid/mcp', '--plumb', 'https://plumb.example.invalid'], cwd: dirs.reopen, subcommand: 'reopen', stdinValues: ['synthetic-hub-token', 'synthetic-plumb-key', 'synthetic-jev-key'],
-      complete: { status: 0, stdout: line({ actions: [], running: [], ready: [], stopped: [], queued: 0, all_done: true, message: `停下的 1 条（00）不进这次编译，没有就绪的计划可以合并`, pending: { recompose: 0, write: 0, audit: 0 }, excluded: [{ label: `00 ${autoid(0)}`, reason: stopWords('plan_missing') }] }), stderr: '' },
+      complete: { status: 0, stdout: line({ actions: [], running: [], ready: [], stopped: [], queued: 0, all_done: true, message: `停下的 1 条（00）不进这次编译，没有就绪的计划可以合并`, pending: { recompose: 0, write: 0, audit: 0 }, excluded: [{ label: `00 ${autoid(0)}`, reason: stopWords('plan_refused') }] }), stderr: '' },
       empty: { status: 78, stdout: '' },
     },
     {

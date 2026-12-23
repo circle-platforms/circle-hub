@@ -19,10 +19,23 @@ export const STOPS = {
   audit_refused: '独立审核认为自动化用例没有保留测试用例的原意',
   audit_unfinished: '独立审核没有给出结论',
   hub_refused: 'Hub 没有收下写好的自动化用例',
+  recompose_unanswered: '用例重组没有得到模型的回答',
+  record_unjudged: '重组后的用例交给 Hub 检查，没有得到结论',
+  audit_unanswered: '写好的自动化用例没有得到独立审核的回答',
+  hub_unjudged: '写好的自动化用例交给 Hub 检查，没有得到结论',
 } as const;
 export type StopKind = keyof typeof STOPS;
-/** `said`: the words of whoever stopped the case. The reason a writer gives for leaving a case out is written for people, so they read it. A state written before the kinds were recorded has no kind. */
-export const stopWords = (kind: StopKind | undefined, said?: string): string => (kind === undefined ? '编写或检查没有做完' : kind === 'writer_skipped' && said ? said : STOPS[kind]);
+/**
+ * Stops that say nothing of the case: whoever was to judge it gave no judgement. The Hub took what was handed in, twice, and came to none, or every call of a subagent brought no answer. Only a judgement
+ * that was made ends a case, so this one waits: what was finished of it stays as it is, and it goes on from there once the others have ended and at every later launch (tools/pipeline.ts reopen --waiting).
+ */
+export const WAITS: ReadonlySet<StopKind | undefined> = new Set<StopKind>(['recompose_unanswered', 'record_unjudged', 'audit_unanswered', 'hub_unjudged']);
+/**
+ * `said`: the words of whoever stopped the case. The reason a writer gives for leaving a case out is written for people, so they read it, and so do the statements of the Hub, which are all that is
+ * known of a case it did not judge. A state written before the kinds were recorded has no kind.
+ */
+export const stopWords = (kind: StopKind | undefined, said?: string): string =>
+  (kind === undefined ? '编写或检查没有做完' : kind === 'writer_skipped' && said ? said : (kind === 'record_unjudged' || kind === 'hub_unjudged') && said ? `${STOPS[kind]}（Hub 的答复：${said}）` : STOPS[kind]);
 
 /** A case that is left out, as a position, the result of a launch and the index of the scopes hold it: the reason people are told, and what the tool, the Hub or the model said where one stopped the case. */
 export interface LeftOut { autoid: string; title: string; reason: string; kind?: StopKind; said?: string }

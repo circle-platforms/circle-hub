@@ -6,6 +6,8 @@ import { generateWorkbook, generateWorkbookSet, type GenerationInput } from './g
 import { generationFixture } from '../testing/workbook.ts';
 import { coreModel, workbookCheckInput, digest } from '../testing/workbook-model.ts';
 import { AUTOID } from './test-support.ts';
+import { unpacked } from './packed.ts';
+import { compactModel } from './generated/skills/runner-workbook/workbook-writer/xlsx-model.ts';
 import { SCOPED_REOPEN } from '../testing/scoped-reopen.ts';
 import DISPATCH from '../policies/dispatch.json' with { type: 'json' };
 
@@ -161,8 +163,10 @@ test('a workbook of several cases needs the plan run accepted result, and its pl
   ] }));
   const delivered = rows((k) => planClaim({ plan: k }));
   const result = (body: Record<string, unknown>) => ({ slot: 'plan_result', external: null, meta: { kind: 'validation_result', record: 'd'.repeat(64) }, model: { kind: 'validation_result', body: { schema: 'validation@1', acceptance: 'accepted', run: 'run_plan', locks: { pack: FORMAT.generator }, partitions: { accepted: delivered }, ...body } } });
-  const out = projectItems(recomposedStartInput(twoCaseModel(), { plan_run: 'run_plan' }, [workbook, result({})])) as { groups: Array<{ plan_set: Array<{ item: string; plan: unknown; fields: { autoid: string } }> }> };
-  assert.deepEqual(out.groups[0].plan_set.map((entry) => [entry.item, entry.plan, entry.fields.autoid]), [[ids[0], { plan: 0 }, AUTOID], [ids[1], { plan: 1 }, SECOND]]);
+  const out = projectItems(recomposedStartInput(twoCaseModel(), { plan_run: 'run_plan' }, [workbook, result({})])) as { groups: Array<{ workbook: { contents: unknown; sha256: string } }> };
+  const frozen = unpacked(out.groups[0].workbook.contents) as { model: unknown; plan_set: Array<{ item: string; plan: unknown; fields: { autoid: string } }> };
+  assert.deepEqual(frozen.plan_set.map((entry) => [entry.item, entry.plan, entry.fields.autoid]), [[ids[0], { plan: 0 }, AUTOID], [ids[1], { plan: 1 }, SECOND]]);
+  assert.deepEqual([frozen.model, out.groups[0].workbook.sha256], [compactModel(workbook.model), workbook.sha256]);
   const wrongRun = projectItems(recomposedStartInput(twoCaseModel(), { plan_run: 'run_other' }, [workbook, result({})])) as { error?: { code: string; pointer?: string } };
   assert.equal(wrongRun.error?.code, 'case-compile.workbook_context'); assert.equal(wrongRun.error?.pointer, '/inputs/plan_result');
   assert.equal(errorCode(recomposedStartInput(twoCaseModel(), { plan_run: 'run_plan' }, [workbook, result({ partitions: { accepted: delivered.slice(0, 1) } })])), 'case-compile.workbook_context');

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -31,6 +31,7 @@ test('what a check on a host was given of another command is no answer of its ow
   const log = (...reply: string[]): string => at('07:49:14', 'client1 executes command: ls /tmp/first', 'client1 executes command: dig @192.0.2.9 a.example', '#### Success Num 1: successed to find 1 in : ', ...reply, 'client1# ');
   const replies = (text: string): string[] => stepsOfLog(text)!.map((step) => step.reply);
   assert.deepEqual([replies(log('ls /tmp/first', 'first 1')), replies(log('dig @192.0.2.9 a.example', 'status: NOERROR 1'))], [['', ''], ['', 'status: NOERROR 1']]);
+  assert.equal(stepsOfLog(log('ls /tmp/first', 'first 1'))![1]!.misread, 'ls /tmp/first\nfirst 1');
   const empty = at('07:49:14', '192.0.2.70 - sends command in enable: show widget log', '#### Success Num 1: successed not to find drop in : ', 'show widget log', 'DEMO#');
   assert.deepEqual([passShowsNothing(empty, ['show widget log'], false), passShowsNothing(empty.replace('DEMO#', 'start of log\n2026-12-19 07:49:14 DEMO#'), ['show widget log'], false), passShowsNothing(empty, [], false)], [true, false, false]);
   assert.deepEqual(['SERVFAIL', 'NOERROR'].map((status) => passShowsNothing(log('dig @192.0.2.9 a.example', `status: ${status} 1`), [], true)), [true, false]);
@@ -40,8 +41,8 @@ test('the forms of the lines of a read stand with the number of reads that showe
   const log = (time: string, request: string, hits: number, more = ''): string => logOf(time, 'widget pool w1', request, hits).replaceAll('\n2026-12-19 ' + time + ' DEMO#', more ? `\n2026-12-19 ${time} ${more}\n2026-12-19 ${time} DEMO#` : '$&');
   const runs = [run('c1', 'rework-2/returns-1', 'fail', log('09:00:00', 'fetch /a', 3)), run('c2', 'returns-1', 'pass', log('08:00:01', 'fetch /b', 3, 'rule "r1" was hit')), run('c3', 'returns-1', 'fail', log('08:00:02', 'fetch /c', 0, 'rule "r2" was hit')), run('c4', 'returns-1', 'fail', log('08:00:03', 'fetch /d', 0, 'no rule'))];
   assert.deepEqual(repliesToReads(runs, 'c1').slice(1), ['- show widget stats (3 more read(s))',
-    '  · rule "r1" was hit (lines of this form: 2 read(s))', '      case c2, returns-1, after host client1: fetch /b', '  · rule "r2" was hit', '      case c3, returns-1, after host client1: fetch /c',
-    '  · no rule (lines of this form: 1 read(s))', '      case c4, returns-1, after host client1: fetch /d', '  · hits of w1: 0 (lines of this form: 3 read(s))', '      case c3, returns-1, after host client1: fetch /c']);
+    '  · rule "r1" was hit (lines of this form: 2 read(s))', '      case c2, returns-1, sent as show widget stats "w1", after host client1: fetch /b', '  · rule "r2" was hit', '      case c3, returns-1, sent as show widget stats "w1", after host client1: fetch /c',
+    '  · no rule (lines of this form: 1 read(s))', '      case c4, returns-1, sent as show widget stats "w1", after host client1: fetch /d', '  · hits of w1: 0 (lines of this form: 3 read(s))', '      case c3, returns-1, sent as show widget stats "w1", after host client1: fetch /c']);
   assert.deepEqual(repliesToReads(runs, 'c5'), [], 'a case without a run has no plan whose reads could be looked for');
   const long = [runs[0]!, ...Array.from({ length: 40 }, (_, n) => run('d' + n, 'returns-1', 'fail', log('08:00:02', 'fetch /c', 0, 'x'.repeat(n + 60))))];
   assert.ok(repliesToReads(long, 'c1').join('\n').length < 2_600 && /more form\(s\) of lines/.test(repliesToReads(long, 'c1').at(-1)!));
@@ -79,6 +80,21 @@ test('a run that passed is told with its plan and what was printed, and the olde
   assert.deepEqual(passedRuns(runs.slice(0, 1), 'c1'), []);
 });
 
+test('it is said how many reads of a table brought nothing but its heading, and reads sent with the keywords of the case stand first, with the command as it was sent', () => {
+  const heading = 'Client -> Server   Open   Age', row = (name: string, open: number) => `192.0.2.9 -> 192.0.2.70(${name})   ${open}   3(s)`;
+  const one = (name: string, command: string, reply: string, file?: string): CaseRun => ({ case: name, round: 1, returns: 'returns-1', plan: 'plans-1/00.json', log: `returns-1/${name}.txt`, verdict: 'fail',
+    steps: [{ call: 'host client1', command: `fetch /${name}`, reply: '' }, { call: '192.0.2.70 in enable', command, reply, reads: '/commands/show/widget/links', ...(file ? { file } : {}) }] });
+  const runs = [one('c1', 'show widget links 100 "pool=a1"', heading), one('c2', 'show widget links', `${heading}\n${row('b1', 1)}`), one('c3', 'show widget links', heading), one('c4', 'show widget links', '', 'returns-1/c4-session.txt'), one('c7', 'show widget links', ''),
+    one('c5', 'show widget links 20 "pool=d1"', `${heading}\n${row('d1', 2)}`), one('c6', 'show widget links', `${heading}\n${row('e1', 4)}`)];
+  const said = repliesToReads(runs, 'c1').join('\n');
+  assert.match(said, /- show widget links \(6 more read\(s\); of the 5 whose answer is kept, 2 printed nothing but the heading\)/);
+  assert.match(said, /\(d1\) .* \(lines of this form: 3 read\(s\)\)\n {6}case c5, returns-1, sent as show widget links 20 "pool=d1", after .*\n .*\(b1\) .*\n {6}case c2, returns-1, after /);
+  const alike = repliesToReads([one('c1', 'show widget links', 'up'), one('c2', 'show widget links', 'up'), one('c3', 'show widget links', 'up')], 'c1').join('\n');
+  assert.doesNotMatch(alike, /printed nothing/, 'a command that always answers the same has no empty reads');
+  assert.match(repliesToReads([one('c1', 'show widget links', 'up 1'), one('c2', 'show widget links', '', 'returns-1/c2-session.txt'), one('c3', 'show widget links', 'up 2')], 'c1').join('\n'), /\(2 more read\(s\); of the 2 whose answer is kept, 1 printed nothing\)/);
+  assert.doesNotMatch(repliesToReads([one('c1', 'show widget links', 'up 1'), one('c2', 'show widget links', ''), one('c3', 'show widget links', 'up 2')], 'c1').join('\n'), /printed nothing/, 'an answer that nobody read is not known to be empty');
+});
+
 test('the runs are read from the work folder of the compile: every round of the same build, the plan of each, and the logs of the other cases', async () => {
   const root = await mkdtemp(join(tmpdir(), 'cc-device-said-'));
   try {
@@ -103,12 +119,20 @@ test('the runs are read from the work folder of the compile: every round of the 
     const knowledge = { root: 't', nodes: new Map([node('/commands', ['show']), node('/commands/show', ['widget']), node('/commands/show/widget', ['stats']), node('/commands/show/widget/stats', [])]), lines: new Map() } as unknown as BriefKnowledge;
     const said = (await deviceSaid({ root, run: 'rework-2/plan-run', caseIds: new Set(['c1']), knowledge })).join('\n');
     assert.match(said, /- log returns-1\/c1\.txt, plan plans-1\/00\.json\./);
-    assert.match(said, /- show widget stats \(3 more read\(s\)\)\n  · no widget is up \(lines of this form: 1 read\(s\)\)\n      case c2, rework-1\/returns-1, whose log does not show what was sent before\n  · hits of w1: 5 \(lines of this form: 2 read\(s\)\)\n      case c2, returns-1, after host client1: fetch \/b/);
+    assert.match(said, /- show widget stats \(3 more read\(s\)\)\n  · no widget is up \(lines of this form: 1 read\(s\)\)\n      case c2, rework-1\/returns-1, sent as show widget stats "w1", whose log does not show what was sent before\n  · hits of w1: 5 \(lines of this form: 2 read\(s\)\)\n      case c2, returns-1, sent as show widget stats "w1", after host client1: fetch \/b/);
     assert.ok(!said.includes('/old'), 'the device had another build in that round');
     const { runs, placeOf } = await compileRuns({ root, run: 'rework-2/plan-run', knowledge });
     assert.deepEqual(pastOutputs(runs, placeOf('show widget stats "w9"')!).map((one) => [one.case, one.round, one.verdict, one.command, one.lines[0], one.log]), [
       ['c1', 4, 'fail', 'show widget stats "w1"', 'hits of w1: 0', 'rework-2/returns-1/c1.txt'], ['c2', 3, 'inconc', 'show widget stats "w1"', 'no widget is up', 'rework-1/returns-1/c2.txt'], ['c2', 2, 'fail', 'show widget stats "w1"', 'hits of w1: 5', 'returns-1/c2.txt'], ['c1', 2, 'pass', 'show widget stats "w1"', 'hits of w1: 3', 'returns-1/c1.txt']]);
     assert.equal(placeOf('widget pool w1'), null, 'a command that configures has no place among the reads');
+    // Kept for the next task under the code and the returns it was read with, and read anew for another code or another return.
+    const kept = join(root, 'rework-2/plan-run/device-runs.json'), again = async (code: string): Promise<string> => (await deviceSaid({ root, run: 'rework-2/plan-run', caseIds: new Set(['c1']), knowledge, code })).join('\n');
+    assert.equal(await again('code-1'), said);
+    await writeFile(kept, (await readFile(kept, 'utf8')).replaceAll('hits of w1: 5', 'hits of w1: 6'));
+    assert.deepEqual([(await again('code-1')).includes('hits of w1: 6'), await again('code-2') === said], [true, true]);
+    await put('rework-2/returns-2/index.json', { schema: 'device-returns@1', format: 3, run: 'run_m', jobs: [{ outcome: 'effective', plan_run: 'run_p', rows: [{ item: 'c2', verdict: 'fail', log: 'c2.txt', sessions: {} }] }] });
+    await put('rework-2/returns-2/c2.txt', logOf('09:00:00', 'widget pool w1', 'fetch /b', 7));
+    assert.ok((await again('code-2')).includes('hits of w1: 7'));
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

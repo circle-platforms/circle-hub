@@ -1,4 +1,4 @@
-// Story step 12, the whole flow (support/flow-bed.ts says what these stories run and why): a delivered compile of two batches (one case set down) launched again after the workflow pack was published anew: both batches are merged and run again.
+// Story step 12, the whole flow (support/flow-bed.ts says what these stories run and why): a delivered compile of two batches (one case set down) launched again after the workflow pack was published anew: the case that is written anew runs alone, and what had passed runs again in the workbooks that are delivered.
 //
 // Run: TZ=UTC node --test tests/story/step-12-flow-republish-delivered.test.ts
 import assert from 'node:assert/strict';
@@ -12,7 +12,7 @@ import { runCompileFlow } from './support/flow.ts';
 
 const skip = COMPILE_SKIP;
 
-test('S12 整条流程：两批的编译交付以后（一条每一轮都没有通过、被放下），工作流包发布了新版本之后再启动，不收起：就绪的计划原样带进新开的运行，放下的那条带着上次的结果重写一次，两批各自重新合并、重新上机验证，全部交付', { skip, timeout: 2_400_000 }, async () => {
+test('S12 整条流程：两批的编译交付以后（一条每一轮都没有通过、被放下），工作流包发布了新版本之后再启动，不收起：就绪的计划原样带进新开的运行，放下的那条带着上次的结果重写一次、单独执行，以前通过的等到交付，两批各自整份再执行，全部交付', { skip, timeout: 2_400_000 }, async () => {
   const size = DISPATCH.max_items, count = size + 2, never = 9;
   const cases = standardCases(autoids(count));
   const first = await runCompileFlow(bed, { cases, width: count, fail: [{ batch: 1, at: 0, rounds: never }, { batch: 2, at: 0, rounds: 1 }] });
@@ -24,14 +24,14 @@ test('S12 整条流程：两批的编译交付以后（一条每一轮都没有�
   const second = await runCompileFlow(bed, { cases, width: count, folder: first.folder, fail: [{ batch: 1, at: 1, rounds: 1 }] });
   const failedCommands = second.commands.filter((one) => one.code !== 0);
   assert.deepEqual([second.result.status, failedCommands], ['done', []], '接着做完：' + JSON.stringify([second.result.reason ?? second.result.totals, failedCommands]).slice(0, 2000));
-  assert.deepEqual([second.result.totals, second.submissions], [{ cases: count, accepted: count, failed: 0, unsettled: 0, unrun: 0 }, [size, 2, 1, size]], '每条用例都交付：第一轮第二批整份通过，不再执行；第一批没有通过的那一条返工后单独执行，再整份执行一次');
+  assert.deepEqual([second.result.totals, second.submissions], [{ cases: count, accepted: count, failed: 0, unsettled: 0, unrun: 0 }, [1, size, 2, size]], '每条用例都交付：第一轮只执行重新编写的那一条；交付时两批各整份执行，第一批有一条偶然没有通过，整份再执行一次');
   assert.equal(existsSync(join(first.folder, 'previous-compile-1')), false, '没有收起');
-  assert.equal(existsSync(join(first.folder, 'rework-4', 'open-compile.json')), true, '续跑后返工避开已有的 rework-2、rework-3，新开 rework-4');
+  assert.equal(existsSync(join(first.folder, 'reopen-1', 'open-compile.json')), true, '以前通过的用例审核以后移出这一轮');
   const after = json(join(first.folder, 'pipeline.json')) as { plan_run: string; plan_dir: string; renewed: number };
-  assert.deepEqual([after.plan_dir, after.renewed], [join('deliver-2', 'plan-run'), before.plan_history.length + 1], '续跑后新开了脚本编写运行，完成了一轮返工和交付用的测试执行，此前的各轮不再算进交付');
+  assert.deepEqual([after.plan_dir, after.renewed], [join('deliver-3', 'plan-run'), before.plan_history.length + 1], '续跑后新开了脚本编写运行，完成了一轮和两次交付用的测试执行，此前的各轮不再算进交付');
   assert.deepEqual(second.agents.filter((label) => label.startsWith('重组 ')), [], '没有一条用例重新重组：' + JSON.stringify(second.agents));
   // The case that had used its rounds is written again with what its last run returned: the plan the device had failed is not sent there once more.
-  assert.deepEqual(second.agents.filter((label) => label.startsWith('编写 ')).map((label) => label.split(' ')[1]).sort(), ['00', '01'], '重新编写的只有上次放下的那一条，和续跑后第一轮上机失败的那一条：' + JSON.stringify(second.agents));
+  assert.deepEqual(second.agents.filter((label) => label.startsWith('编写 ')).map((label) => label.split(' ')[1]).sort(), ['00'], '重新编写的只有上次放下的那一条：' + JSON.stringify(second.agents));
   assert.notEqual((await bed.runRecord(after.plan_run)).pack_digest, (await bed.runRecord(before.plan_run)).pack_digest, '新开的运行锁定的是新发布的包');
   assert.deepEqual(await bed.held(), [], '测试环境已释放');
 });

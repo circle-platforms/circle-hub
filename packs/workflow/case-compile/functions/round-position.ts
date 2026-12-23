@@ -7,7 +7,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, ranJob, unjudged } from './delivery.ts';
 import { HOST_READS_DIRECTORY, readFileName, READS_DIRECTORY } from './device-read-lines.ts';
-import { leftOut, type LeftOut, type StopKind } from './stop-words.ts';
+import { leftOut, WAITS, type LeftOut, type StopKind } from './stop-words.ts';
 import { HISTORY_DIRECTORY } from './device-history.ts';
 import { CHECKPOINT_FILE } from './booking.ts';
 import { inBatches } from './batch-runs.ts';
@@ -30,6 +30,8 @@ export const DELIVERY_PREFIX = 'delivery-';
  */
 export const COMPILE_DIRECTORIES = ['cases', 'tasks', NOTES_DIRECTORY, ANALYSIS_DIRECTORY, READS_DIRECTORY, HOST_READS_DIRECTORY, HISTORY_DIRECTORY, ANSWERS_DIRECTORY];
 export const ROUND_PREFIXES = [PLANS_PREFIX, MERGE_PREFIX, RETURNS_PREFIX, 'rework-', 'reopen-', 'renew-', 'deliver-'];
+/** What the Hub said of a merge it judged none of the cases of against, nor all of them, when their plans had gone in twice (tools/open-merge.ts writes it into the directory of the merge). */
+export const UNJUDGED_FILE = 'unjudged.json';
 /** Where a compile that is no longer gone on with is kept, numbered from 1. */
 export const SET_ASIDE_PREFIX = 'previous-compile-';
 
@@ -48,8 +50,10 @@ export interface CaseView {
   stopped?: string; stop_kind?: StopKind; judge_gate?: { stage: string; plan_run: string; plan_sha256: string; code?: string }; excluded?: string; run_index?: string; device_rounds?: number; review?: string[];
   /** The case is not in the run the compile is at: it passed in the run with these returns. `whole`: its workbook passed as a whole there, and is what is delivered. */
   passed_in?: string; whole?: true;
-  /** Rounds that ended for the case because the audit had sent its plan back twice. `next_round`: this one did, and the next one has the case written again. */
-  audit_rounds?: number; next_round?: true;
+  /** It passed before the last renewal, and nobody has changed its plan. Until it is left out of the run (reopen), it stands as `passed_already` in the counts. */
+  passed_before?: string;
+  /** Rounds that ended for the case without a run: the audit had sent its plan back twice, or no writer had left a new one. `next_round`: this one did, and the next one has the case written again. */
+  audit_rounds?: number; unwritten_rounds?: number; next_round?: true;
   after_record?: { taken?: true }; hand_in?: unknown;
   prior?: Array<{ plans: string; returns: string; notes?: string }>;
 }
@@ -84,7 +88,7 @@ export interface Position {
     /** How many subagents the pipeline has at work at a time (its recomposers, writers and auditors); the workflow has no more failure analyses at work than that. */
     width: number;
     volume: { n: number; result?: 'passed' | 'failed' } | null;
-    counts: { cases: number; in_play: number; ready: number; /** Of the cases in play, those the plan run of this round has: the others passed in an earlier one. */ in_run: number; stopped: number; excluded: number; /** Left out of this round alone, because the audit sent their plans back: the next round has them written again. */ next_round?: number; unfinished: number };
+    counts: { cases: number; in_play: number; ready: number; /** Of the cases in play, those the plan run of this round has: the others passed in an earlier one. */ in_run: number; stopped: number; excluded: number; /** Left out of this round alone, because the audit sent their plans back or no writer left one: the next round has them written again. */ next_round?: number; unfinished: number };
     device_rounds: number;
     stopped: Array<{ k: string; autoid: string; reason: string; kind?: 'judge_refused'; resume_judge?: boolean }>;
     /** The registered causes of a failure with their labels: the hand-back of a failure analysis takes one of these codes. */
@@ -99,6 +103,10 @@ export interface Position {
     merge: { dir: string; run: string | null; refused: string | null; in_progress?: boolean; /** The merge run of a merge that is under way: the Hub may have sent its workbook to the devices. */ started?: string; batch?: number };
     /** The merge run of every round that has one, oldest first. */
     merge_runs: string[];
+    /** What the Hub said of the merge of the batch the round is at, where it gave no judgement of it: the batch is to be taken apart (tools/pipeline.ts apart). */
+    unjudged?: string;
+    /** The cases that wait for a judgement with what is finished of them (WAITS). They are among the excluded: the round goes on without them. */
+    waiting?: Array<{ k: string; autoid: string; reason: string }>;
     delivery: { dir: string };
     /**
      * The device returns of the batch the round is at: where they go next, and what was not sent. `done` is set once every batch of the round has come
@@ -149,7 +157,7 @@ async function mergesOf(round: string, planRun: string): Promise<BatchMerge[]> {
   }
   for (const kept of out.values()) {
     const dir = kept.latest!.dir;
-    if (existsSync(join(dir, 'open-merge.json')) || existsSync(join(dir, 'refused.json'))) continue;
+    if (existsSync(join(dir, 'open-merge.json')) || existsSync(join(dir, 'refused.json')) || existsSync(join(dir, UNJUDGED_FILE))) continue;
     const state = await readJson(join(dir, 'merge-state.json'));
     // Under way from the moment the Hub judged the plans of this directory correct: the steps after that go on with those plans. A checkpoint from before
     // that (the batch's plan run was opened, its plans were refused or never answered) is not gone on with: the next merge collects the plans as they are now.
@@ -173,10 +181,11 @@ export async function judgedPlanRun(round: string, planRun: string, mergeRun: st
   return null;
 }
 
-/** The rounds a case has used up: those that ran it on the device without a pass, and those in which the audit sent its plan back twice, so that it did not run. */
-export const usedRounds = (c: { device_rounds?: number; audit_rounds?: number }): number => (c.device_rounds ?? 0) + (c.audit_rounds ?? 0);
+type Rounds = { device_rounds?: number; audit_rounds?: number; unwritten_rounds?: number };
+/** The rounds a case has used up: those that ran it on the device without a pass, and those in which it did not run, because the audit sent its plan back twice or no writer left a new one. */
+export const usedRounds = (c: Rounds): number => (c.device_rounds ?? 0) + (c.audit_rounds ?? 0) + (c.unwritten_rounds ?? 0);
 /** The last round of a case, in the numbering of its history: the rounds behind it and those it has left. A run that is no device round, and a round under an earlier pack, uses none. */
-export const roundLimit = (c: { prior?: readonly unknown[]; device_rounds?: number; audit_rounds?: number }): number => (c.prior?.length ?? 0) + Math.max(0, MAX_ROUNDS - usedRounds(c));
+export const roundLimit = (c: Rounds & { prior?: readonly unknown[] }): number => (c.prior?.length ?? 0) + Math.max(0, MAX_ROUNDS - usedRounds(c));
 
 /** The directory the artifacts of a plan run are kept in: the one that holds its downloaded run. */
 export const roundDirectory = (planDir: string): string => dirname(planDir);
@@ -480,7 +489,9 @@ export async function position(input: { state: string; open: string; recomposeDi
   const residueChecks = await deterministicResidueChecks({ round, planDir: state.plan_dir, openRecord: isRecord(record) ? record : null, done: done ? { dir: done.dir, index: { ...done.index, jobs: everyJob } } : null, unsent, unsentFacts, allPassed: ranPassed });
   const notesDir = join(round, NOTES_DIRECTORY);
   const have = (await readdir(notesDir).catch(() => [] as string[])).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).sort();
+  const unjudgedFile = run === null && latest !== undefined ? join(latest.dir, UNJUDGED_FILE) : undefined, waits = state.cases.filter((c) => c.stage === 'excluded' && WAITS.has(c.stop_kind));
   const count = (stage: string) => state.cases.filter((c) => c.stage === stage).length;
+  const already = state.cases.filter((c) => c.stage === 'ready' && c.passed_in === undefined && c.passed_before !== undefined).length;
   const planDirs = await numbered(round, PLANS_PREFIX);
   const latestPlanDir = planDirs.at(-1)?.dir;
   return {
@@ -491,7 +502,7 @@ export async function position(input: { state: string; open: string; recomposeDi
       limits: { device_rounds: MAX_ROUNDS, volumes: MAX_VOLUMES },
       width: typeof state.width === 'number' && state.width >= 1 ? Math.floor(state.width) : 1,
       volume: state.volume ? { ...state.volume } : null,
-      counts: { cases: state.cases.length, in_play: inPlay.length, ready: count('ready'), in_run: inPlay.filter((c) => c.passed_in === undefined).length, stopped: count('stopped'), excluded: count('excluded') - toCome, ...(toCome ? { next_round: toCome } : {}), unfinished: state.cases.filter((c) => RUNNING.has(c.stage) || handInCut(c)).length },
+      counts: { cases: state.cases.length, in_play: inPlay.length, ready: count('ready'), in_run: inPlay.filter((c) => c.passed_in === undefined).length, ...(already ? { passed_already: already } : {}), stopped: count('stopped'), excluded: count('excluded') - toCome, ...(toCome ? { next_round: toCome } : {}), unfinished: state.cases.filter((c) => RUNNING.has(c.stage) || handInCut(c)).length },
       device_rounds: state.rounds ?? Math.max(0, ...state.cases.map((c) => c.device_rounds ?? 0)),
       stopped: state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ k: c.k, autoid: c.autoid, reason: c.stopped ?? '', ...(judgeRefusedStop(c) ? { kind: 'judge_refused' as const, resume_judge: c.judge_gate !== undefined } : {}) })),
       attribution_codes: ATTRIBUTION.map((code) => ({ code, label: labelOf('attribution', code) })),
@@ -500,6 +511,7 @@ export async function position(input: { state: string; open: string; recomposeDi
       plans: { dir: join(round, `${PLANS_PREFIX}${(planDirs.at(-1)?.n ?? 0) + 1}`), ...(latestPlanDir ? { latest: latestPlanDir } : {}) },
       merge: { dir: inProgress ? latest!.dir : dirOfBatch(round, MERGE_PREFIX, (latest?.n ?? 0) + 1, at), run, refused, ...(inProgress ? { in_progress: true, ...(started ? { started } : {}) } : {}), ...(batched ? { batch: at } : {}) },
       merge_runs: everyRun,
+      ...(unjudgedFile !== undefined && existsSync(unjudgedFile) ? { unjudged: unjudgedFile } : {}), ...(waits.length ? { waiting: waits.map((c) => ({ k: c.k, autoid: c.autoid, reason: c.excluded ?? '' })) } : {}),
       delivery: { dir: join(input.dir ?? '', `${DELIVERY_PREFIX}${((await numbered(input.dir || '.', DELIVERY_PREFIX)).at(-1)?.n ?? 0) + 1}`) },
       returns: { dir: dirOfBatch(round, RETURNS_PREFIX, (ownAttempts.at(-1)?.n ?? 0) + 1, at), done: done?.dir ?? null, ...(soFar.length ? { so_far: soFar } : {}), ...(batched ? { batches: { all: batchNumbers.length, back: batchNumbers.filter(isBack).length } } : {}), ...(unsent ? { unsent: true, last: ownAttempts.at(-1)!.dir } : {}), ...(unsentFacts.length ? { unsent_facts: unsentFacts } : {}), ...(unsentJob === undefined ? {} : { unsent_job: unsentJob }), passed, ...(before.length ? { passed_before: before.length } : {}), all_passed: allPassed, rows },
       ...(residueChecks ? { residue_checks: residueChecks } : {}),

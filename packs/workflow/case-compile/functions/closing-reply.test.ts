@@ -42,15 +42,16 @@ test('a case that did not succeed has one line: what happened and why, the model
   assert.match(reply([passed('a'), thrice], { b: { judged: '尚未提供模型说明', remedy: '尚未提供模型建议', absent: true } })[4], /都未通过。原因：还没查清。$/);
 });
 
-test('a case the compile has left out: the rounds an audit ended count with the versions that ran, and nothing says that the case can still be written', () => {
-  const told = (runs: number, left?: number): string => {
+test('a case the compile has left out: its rounds that ended without a run count with the versions that ran, and nothing says that the case can still be written', () => {
+  const told = (runs: number, left?: { audit_rounds?: number; unwritten_rounds?: number }): string => {
     const notes = { b: { judged: '合成说明', remedy: '合成下一步' } }, outcome: CaseOutcome = { autoid: 'b', status: 'failed', history: thrice.history.slice(0, runs) };
     const { cases } = closeFailed([outcome], { cases: notes }, { b: runs }, {}, {}, undefined, undefined, undefined, left === undefined ? undefined : new Map([['b', left]]));
     return reply([passed('a'), ...cases], notes)[4]!;
   };
-  assert.equal(told(2, 1), '- 测试用例 b 合成乙：测试执行 2 次，都未通过；另有 1 轮写好的自动化用例没有通过独立审核，没有测试执行。原因（模型的分析）：合成说明。');
-  assert.equal(told(3, 0), '- 测试用例 b 合成乙：测试执行 3 次、写过 3 版自动化用例，都未通过。原因（模型的分析）：合成说明。');
-  assert.match(told(1, 1), /尚不能交付。.*缺少：已记录 1 份不同内容的验证尚未通过，缺少可验证的原因归属。模型自报的/);
+  assert.equal(told(2, { audit_rounds: 1 }), '- 测试用例 b 合成乙：测试执行 2 次，都未通过；另有 1 轮写好的自动化用例没有通过独立审核，没有测试执行。原因（模型的分析）：合成说明。');
+  assert.equal(told(1, { audit_rounds: 1, unwritten_rounds: 1 }), '- 测试用例 b 合成乙：测试执行 1 次，都未通过；另有 1 轮写好的自动化用例没有通过独立审核，没有测试执行；另有 1 轮没有写出新的自动化用例，没有测试执行。原因（模型的分析）：合成说明。');
+  assert.equal(told(3, {}), '- 测试用例 b 合成乙：测试执行 3 次、写过 3 版自动化用例，都未通过。原因（模型的分析）：合成说明。');
+  assert.match(told(1, { audit_rounds: 1 }), /尚不能交付。.*缺少：已记录 1 份不同内容的验证尚未通过，缺少可验证的原因归属。模型自报的/);
   assert.match(told(1), /该条仍可在最多 3 份内容的既有预算内继续编写/, 'without a state nobody has said that it is left out');
 });
 

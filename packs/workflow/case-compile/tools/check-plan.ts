@@ -1,4 +1,5 @@
 import { hostTimeProblems, leftRunning } from '../functions/host-time.ts';
+import { historyReferences } from '../functions/host-history.ts';
 import {frozenRunProblem,planBoundary,refusedShape,type HubCheckCoverage} from '../functions/plan-boundary.ts';
 import { callStrings, lengthAdvice, planAdvice } from '../functions/plan-advice.ts';
 import { emptyAbsences, escapedTexts, lookupsThatMayFail, ownTextAdvice } from '../functions/idle-checks.ts';
@@ -212,7 +213,7 @@ const NAMED_PLACE = new RegExp(String.raw`(?<![\w.~-])${PLAN_POINTER}|第 (\d+) 
 const TO_DATA = /^(?:\/slots\/plan\/0(?:\/data)?|\/data|\/slots(?:\/plan)?)(?=\/|$)/;
 /** Problems whose message names no place of the plan: a number or a path in one is quoted from a command, from what a check looks for or from what the device said. */
 const ABSENCE_ALONE = 'this observation is only checked for a text that is not found, which holds for an empty output too. Next: add an assertion of the same output that finds a line the device prints when the expectation holds, with its criterion';
-const NAMES_NO_PLACE: ReadonlySet<string> = new Set(['text_already_escaped', 'absence_alone', 'absence_never_fails', 'failed_lookup_passes', 'host_command_open', 'host_command_left_running']);
+const NAMES_NO_PLACE: ReadonlySet<string> = new Set(['text_already_escaped', 'absence_alone', 'absence_never_fails', 'failed_lookup_passes', 'host_command_open', 'host_command_left_running', 'host_history_reference']);
 const stringsIn = (value: unknown): string[] => (typeof value === 'string' ? [value] : Array.isArray(value) ? value.flatMap(stringsIn) : isRecord(value) ? Object.values(value).flatMap(stringsIn) : []);
 export interface WriterTerms { nameOf(step: number): string; pointer(pointer: string): string; text(message: string): string; problems(found: readonly CheckProblem[]): CheckProblem[] }
 /**
@@ -417,6 +418,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     const at = (step: number): string => checked.slots.steps[step]!.origin ?? `/steps/${step}`, isShell = hostShellOf(cfg.profile!);
     for (const { step, message } of hostTimeProblems(checked.slots.steps, isShell)) problems.push({ code: 'host_command_open', verdict: 'fail', pointer: at(step), message });
     for (const { step, message } of leftRunning(checked.slots.steps, isShell)) problems.push({ code: 'host_command_left_running', verdict: 'fail', pointer: at(step), message });
+    for (const { step, message } of historyReferences(checked.slots.steps, isShell)) problems.push({ code: 'host_history_reference', verdict: 'fail', pointer: at(step), message });
     const escapes = (expect: PlanSlots['expects'][number]): boolean => ['escaped_literal', 'literal'].includes(String(assertionTarget(cfg.contract!, cfg.profile!, expect)?.matching));
     for (const { expect, message } of escapedTexts(checked.slots.expects, checked.slots.steps, escapes)) problems.push({ code: 'text_already_escaped', verdict: 'fail', pointer: `/slots/plan/0/data${checked.slots.expects[expect]!.origin ?? `/expects/${expect}`}`, message });
   }
@@ -815,16 +817,17 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
       }
     }
     const res = checkPlanObject(name, parsed, run, catalog, late, ready, objects, priorRejections, whole.problems);
+    let compared = true;
     if (res.ok && past !== null && CODE_DIGEST !== null) {
-      // Facts for the writer, no part of the check: where they cannot be had, the plan is accepted all the same.
+      // Facts for the writer, no part of the check: where they cannot be had, the plan is accepted all the same, and the next check asks for them again.
       try { const facts = await triedOnPast(res, sha256(JSON.stringify([CODE_DIGEST, past])), root, frozen!.directory.canonical, run, catalog!, objects); if (facts.length) res.past_outputs = facts; }
-      catch (error) { res.disclosure = `${res.disclosure ?? ''} The earlier device outputs were not compared: ${englishFact(error)}.`.trim(); }
+      catch (error) { compared = false; res.disclosure = `${res.disclosure ?? ''} The earlier device outputs were not compared: ${englishFact(error)}.`.trim(); }
     }
     stdout = JSON.stringify({ mode: 'plan', ...res }) + '\n';
     const reply: CachedCheckReply = res.ok
       ? { code: 0, stdout, stderr: '' }
       : { code: 1, stdout, stderr: formatProblemError('invalid_parameters', `${name} failed local checks`, res.problems, planNextStep(res.problems)) + '\n' };
-    if (cachePath !== null && cacheKey !== null) await writePlanCache(cachePath, cacheKey, reply);
+    if (cachePath !== null && cacheKey !== null && compared) await writePlanCache(cachePath, cacheKey, reply);
     return told(reply);
   } catch (error) {
     return { code: 1, stdout, stderr: englishCallError(error) + '\n' };

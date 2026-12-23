@@ -51,6 +51,14 @@
       "multiple": false,
       "placeholder": "<batch number>",
       "type": "int"
+    },
+    {
+      "name": "after-sec",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<seconds>",
+      "type": "int"
     }
   ],
   "forms": [
@@ -85,6 +93,11 @@
         {
           "name": "batch",
           "placeholder": "<batch number>",
+          "optional": true
+        },
+        {
+          "name": "after-sec",
+          "placeholder": "<seconds>",
           "optional": true
         }
       ]

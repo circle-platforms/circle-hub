@@ -1,4 +1,5 @@
 import { beforeThisCompile, deviceSaid } from '../functions/device-said.ts';
+import { codeDigest } from './check-plan.ts';
 import { makeFailurePacket, type FailurePacketBuilt } from './failure-packet-inputs.ts';
 import { HOW_A_ROUND_RUNS, renderCommandEntries } from '../functions/failure-packet.ts';
 import { specificationSection } from '../functions/specification.ts';
@@ -739,7 +740,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
   if (runCtx) {
     const commands = [...(compileBrief?.materials.commands_and_manual.named_commands ?? []), ...(packet?.packet.commands ?? [])].map((command) => command.path);
     add(await specificationSection({ root: cwd.canonical, planRun: runCtx.directory, commands, knowledge: runCtx.knowledge }));
-    const said = await deviceSaid({ root: cwd.canonical, run: runCtx.directory, caseIds, knowledge: runCtx.knowledge });
+    const said = await deviceSaid({ root: cwd.canonical, run: runCtx.directory, caseIds, knowledge: runCtx.knowledge, code: codeDigest(new URL('../', import.meta.url)) });
     if (said.length && packet === null) add(['## How a test execution runs', ...HOW_A_ROUND_RUNS]);
     add(said);
   }
