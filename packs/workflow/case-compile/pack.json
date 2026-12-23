@@ -279,8 +279,8 @@
     },
     {
       "path": "functions/checks.ts",
-      "sha256": "7e3088b2ed4e548cc63405424d69b2e4a5aedf1900c96f437bce257b06313b90",
-      "size": 63160
+      "sha256": "3400c3e8d3d2ee4954fa65a0e0db04e53af866fbf12a312baffe2c792b47ad1c",
+      "size": 63110
     },
     {
       "path": "functions/client-cli.ts",
@@ -329,8 +329,8 @@
     },
     {
       "path": "functions/contract-lookup.ts",
-      "sha256": "50e3bfabc22aa42f2edaf122fd787aeb6d659ab390ec8847a26b831ee320d6e8",
-      "size": 50396
+      "sha256": "3e7b23485d6a3999e28c54406684eb9a6eae5f548b563de6e91d9746869be4f7",
+      "size": 50369
     },
     {
       "path": "functions/delivery.ts",
@@ -649,8 +649,8 @@
     },
     {
       "path": "functions/manifest.ts",
-      "sha256": "ab7bd4632dc6f15be2fb97af156ce1d67f6dcd216d0db571d2d7783e5cd59616",
-      "size": 18991
+      "sha256": "1363a117c4b342f31a11321c68154aa202af04280f2978f140099c39cbf72575",
+      "size": 21572
     },
     {
       "path": "functions/note-parts.ts",
@@ -699,8 +699,8 @@
     },
     {
       "path": "functions/profile.ts",
-      "sha256": "d5857645b2071dbc03cfb9f830d192243cff89b31d936f741d7efe62ec4417d3",
-      "size": 35060
+      "sha256": "da8e050f1871894e41bea5e1cf8d7cd1dba2e4d2d00d285a17da18133569c628",
+      "size": 34859
     },
     {
       "path": "functions/project.ts",
@@ -794,8 +794,8 @@
     },
     {
       "path": "functions/runtime-contract.ts",
-      "sha256": "699d5d6346884f462d19c903f5944add9d4b9b0d96bda4ce982604ee07e1af4f",
-      "size": 32813
+      "sha256": "c1deda4fabe25367b3cfb17a248e8e74eefd1573655fb619df113b5935216587",
+      "size": 37639
     },
     {
       "path": "functions/schema-outline.ts",

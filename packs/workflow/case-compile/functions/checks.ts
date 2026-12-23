@@ -36,13 +36,13 @@ import { authorPath, authorStepCoverage, fidelityBrief, fidelityScope, fidelityP
 interface CheckSubject {
   path?: string[];
   source_atoms?: unknown;
-  projection_unknowns?:string[];recomposition_requested?:boolean;recomposition?:any;recomposition_problem?:string;recomposition_waiting?:Record<string,unknown>;recomposition_late?:Record<string,unknown>;bed_services?:unknown;manifest_sha256?:string;criteria_review?:unknown;expected_nodes?:unknown; command_catalog?:unknown;command_identities?:unknown; execution_context?:unknown; item: string; location: string | null; data: unknown; contract: RuntimeContract | null; profile: RuntimeProfile | null; beds: ManifestBed[]; leases: LeaseRow[]; now: string; case_texts: string[]; criteria: FrozenItemCriterion[]; problems: Array<{ capacityExceeded?:boolean; document: string; pointer: string; message: string; english?: string }> }
+  projection_unknowns?:string[];recomposition_requested?:boolean;recomposition?:any;recomposition_problem?:string;recomposition_waiting?:Record<string,unknown>;recomposition_late?:Record<string,unknown>;bed_services?:unknown;manifest_sha256?:string;criteria_review?:unknown;expected_nodes?:unknown; command_catalog?:unknown;command_identities?:unknown; execution_context?:unknown; item: string; location: string | null; data: unknown; contract: RuntimeContract | null; profile: RuntimeProfile | null; beds: ManifestBed[]; leases: LeaseRow[]; now: string; case_texts: string[]; criteria: FrozenItemCriterion[]; problems: Array<{ capacityExceeded?:boolean; document: string; pointer: string; message: string; english: string }> }
 function subjectOf(input: unknown): CheckSubject {
   const raw = isRecord(input) && isRecord(input.subject) ? input.subject : {};
   const objects = isRecord(input) ? input.objects : undefined;
   const contract = parseRuntimeContract(readObjectByRef(objects, raw.contract)); const manifest = parseManifest(readObjectByRef(objects, raw.manifest));
   const profile = contract.ok && manifest.ok ? parseProfile(readObjectByRef(objects, raw.profile), contract.contract, manifest.beds) : null;
-  const from = (document: string, v: { pointer: string; message: string; english?: string }) => ({ document, pointer: v.pointer, message: v.message, ...(v.english === undefined ? {} : { english: v.english }) });
+  const from = (document: string, { pointer, message, english }: { pointer: string; message: string; english: string }) => ({ document, pointer, message, english });
   const problems = [...(!contract.ok ? contract.problems.map((v) => from('contract', v)) : []), ...(!manifest.ok ? manifest.problems.map((v) => from('inventory', v)) : []), ...(profile && !profile.ok ? profile.problems.map((v) => ({ ...from('profile', v),...(v.capacityExceeded?{capacityExceeded:true}:{}) })) : [])];
   return {
     path: authorPath(raw),
@@ -56,7 +56,7 @@ function refute(s: CheckSubject, code: string, statement: string, english: strin
 /** What another module has against a value: a text for people alone, or one for each reader. */
 const toldOf = (problem: string | { message: string; english?: string }): Told => typeof problem === 'string' ? { message: problem, english: problem } : { message: problem.message, english: englishOf(problem) };
 function prerequisites(s: CheckSubject): Outcome[] | null {
-  if (s.problems.some(problem=>problem.capacityExceeded))return s.problems.filter(problem=>problem.capacityExceeded).map(problem=>refute(s,'bed_unknown',problem.message,englishOf(problem),'/profile'+problem.pointer));
+  if (s.problems.some(problem=>problem.capacityExceeded))return s.problems.filter(problem=>problem.capacityExceeded).map(problem=>refute(s,'bed_unknown',problem.message,problem.english,'/profile'+problem.pointer));
   if (s.contract && s.profile) return null;
   const details = s.problems.map((v) => `${v.document}${v.pointer}：${v.message}`);
   const statement = `这一条在等某一步：冻结输入无法重算，缺少可检查的 ${[...new Set(s.problems.map((v) => v.document))].join('、')}；等管理员按这些文档和指针修复并重新绑定后，开始新运行重算。${details.slice(0, 5).join('；')}；在等的那一步完成之前不证明在真实设备上跑得通。`;
