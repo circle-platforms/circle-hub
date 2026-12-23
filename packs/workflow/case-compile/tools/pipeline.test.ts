@@ -610,7 +610,7 @@ test('a plan whose audit holds a step changed is rewritten once with the reason 
   assert.equal(readFileSync(join('plans-late', '00.json'), 'utf8'), '{"plan":"second"}');
 });
 
-test('the note of a rewrite after an audit has the whole reason of every step that was sent back, the way the case ends, and each sentence that holds for all of them once', async () => {
+test('the note of a rewrite after an audit, in this round or the next, has the whole reason of every step that was sent back, and each sentence that holds for all of them once', async () => {
   await world(1);
   const ids = ['a2', 'a3', 'a4', 'a5'], adapted = { action: 'parameter_change', commands: ['widget name x'], adapted_text: '合成改写', equivalence_reason: '合成', equivalence_refs: [], load_bearing: false, conditions: [] };
   const record = { schema: 'recompose-record@2', test_case_identifier: { id: 'c' }, test_objective: { text: '合成意图', verbatim: true }, traceability: { source_atoms: [{ id: 'a1', kind: 'intent', text: '合成意图' }, ...ids.map((id) => ({ id, kind: 'action', text: `合成动作 ${id}` }))] }, preconditions: [], test_inputs: { actions: ids.map((id) => ({ atom_id: id, text: `合成动作 ${id}`, parameter_bindings: [], ...(id === 'a4' ? {} : { adaptation: adapted }) })) }, open_issues: [] };
@@ -631,6 +631,7 @@ test('the note of a rewrite after an audit has the whole reason of every step th
   assert.equal(c.stop_kind, 'audit_refused');
   for (const [which, note] of [['the rewrite', first], ['a later writer', c.carry!]] as const) {
     assertEnglish(note, which);
+    assert.ok(note.includes('change what the audit names and keep the rest'), which);
     for (const row of rows.slice(0, 3)) assert.ok(note.includes(JSON.stringify(row.rationale)), `${which}: the whole reason of ${row.n}`);
     assert.doesNotMatch(note, /\ba5\b/, 'what the verdict itself lacks is nothing the writer can mend');
     // What is left without the quoted reasons and the sentences about one step holds for all of them.
@@ -638,9 +639,28 @@ test('the note of a rewrite after an audit has the whole reason of every step th
     assert.deepEqual(general, [...new Set(general)], which);
     assert.ok(general.length > 3 && general.some((one) => one.startsWith('An adaptation is no proof')) && general.some((one) => one.startsWith('Add a step')), JSON.stringify(general));
   }
-  assert.ok(first.includes('change what the audit names and keep the rest'));
   for (const row of rows.slice(0, 3)) assert.ok(c.review!.at(-1)!.includes(`不成立的在最后 ${row.n}`), `people read what fails in ${row.n}`);
   assert.ok(c.review!.at(-1)!.length < 1700, 'the reasons share the room of one note');
+});
+
+// A renewal has every plan audited again. At 12 of 437 real verdicts that were not "preserved", some of 112 plans that had passed would have been written anew on the word of one auditor.
+test('a plan that passed on the device is sent back only when a second auditor finds its scenario changed too, and a verdict that cannot be used is asked for once more', async () => {
+  const refusal = { ready: false, merged: [], skipped: [], attention: [{ file: '00.json', state: '未确认', message: '合成：审计判步骤 a2 改了场景' }], rows: [{ file: '00.json', n: 'a2', verdict: 'changed', step_indices: [1], rationale: '合成理由' }] };
+  const broken = { ready: false, merged: [], skipped: [], attention: [{ file: '00.json', state: '未知', message: '合成：少一行判断' }] }, kept = { ready: true, merged: [], attention: [], skipped: [] };
+  for (const [passed, answers, ends] of [[true, [refusal, kept], 'ready'], [true, [refusal, refusal], 'writing'], [false, [refusal], 'writing'], [false, [broken, kept], 'ready'], [false, [broken, broken], 'stopped']] as const) {
+    await world(1);
+    let n = 0;
+    const t = tools((tool) => (tool === 'fidelity-apply.ts' ? ok(JSON.stringify(answers[n++])) : undefined)), state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model'), c = state.cases[0]!, audit = join('cases', '00', 'audit');
+    Object.assign(c, { stage: 'auditing', audits: 1, attempts: { recompose: 1, write: 1 }, record_accepted: true, ...(passed ? { device_passed: true } : {}) });
+    await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
+    await mkdir(audit, { recursive: true }); await writeFile(join(audit, '00.aaaa1111.brief.json'), '{}');
+    for (const [k] of answers.entries()) {
+      await writeFile(join(audit, '00.aaaa1111.verdict.json'), '{}');
+      const step = await next(state, '审计 00', gates(t.run));
+      if (k + 1 < answers.length) assert.deepEqual([step.actions.map((action) => action.label), readdirSync(audit).sort()], [['审计 00'], ['00.aaaa1111.brief.json', '00.aaaa1111.first-audit.json']], 'a second auditor, who does not see the first verdict');
+    }
+    assert.deepEqual([c.stage, n], [ends, answers.length], JSON.stringify([passed, c.stopped, c.review]));
+  }
 });
 
 test('a judgment Plumb holds for review goes to the blind auditor once; a plan that had its rewrite stops where Plumb rejects it or the blind auditor holds changed', async () => {
@@ -1137,7 +1157,7 @@ test('a plan that an audit sent back is audited again when its writer changed a 
 test('a case the audit sent back is left out of the round, and the people who read along are told that it has another; so are they when that round begins', async () => {
   const { state, t } = await afterDevice(([a, , c]) => [{ item: a, verdict: 'pass' }, { item: c, verdict: 'pass' }]), [, back] = state.cases as [CaseState, CaseState, CaseState];
   await rm('returns-1', { recursive: true });
-  const sentBack = () => Object.assign(back, { stage: 'stopped', stopped: '合成', stop_kind: 'audit_refused', audit_refusal: '合成理由', carry: 'synthetic words of the audit' });
+  const sentBack = () => Object.assign(back, { stage: 'stopped', stopped: '合成', stop_kind: 'audit_refused', audit_refusal: `${'前面的部分都成立。'.repeat(300)}不成立的在最后`, carry: 'synthetic words of the audit' });
   sentBack();
   const opened = await reopen(state, OPENED, undefined, gates(t.run)), then = { ...OPENED, plan_run: NEXT_PLAN };
   assert.match(opened.message, /：2 条就绪的计划已原样结转；没有通过独立审核的 1 条（01）不放进这一轮，下一轮重新编写。就绪 2 条，1 条留到下一轮重新编写$/);
@@ -1146,6 +1166,8 @@ test('a case the audit sent back is left out of the round, and the people who re
   const next = await rework(state, then, join('reopen-1', 'returns-1'), undefined, gates(t.run));
   assert.match(next.message, /^第 2 轮返工：新开脚本编写运行 \S+（rework-2[\\/]open-compile\.json），没有通过独立审核的 1 条（01）重新派编写，2 条已经通过的这一轮不再执行，留到最后整份验证。待派 1 个子代理/);
   assert.deepEqual([next.reworked, back.stage, back.audit_rounds], [['01'], 'writing', 1]);
+  const kept = back.review!.at(-1)!;
+  assert.ok(kept.startsWith('场景保真：上一轮的计划没有通过独立审核，这一轮带着退回原因重新编写（…') && kept.endsWith('不成立的在最后）') && kept.length < 1600, 'a long reason keeps its end in the note');
   assert.match(flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args, '--note')!, /synthetic words of the audit/);
   sentBack();
   const alone = await reopen(state, { ...then, plan_run: state.plan_run }, undefined, gates(t.run));

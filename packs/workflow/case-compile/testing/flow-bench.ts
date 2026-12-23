@@ -1,4 +1,5 @@
 // A synthetic world for workflows/compile-flow.js using the real pipeline.ts and delivery tools in a scratch directory.
+import '../../../../hub/testing/own-folder.ts';
 import { RETURNS_FORMAT } from '../functions/returns-format.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';

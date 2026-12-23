@@ -1,3 +1,4 @@
+import '../../../../hub/testing/own-folder.ts';
 import {createHash} from 'node:crypto';
 import {catalogFor} from '../testing/command-catalog.ts';
 import IDENTITIES from '../examples/command-identities-v2.json' with {type:'json'};

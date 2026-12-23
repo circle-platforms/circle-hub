@@ -1,3 +1,4 @@
+import '../../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { testBedProjection } from '../testing/test-bed-projection.ts';
 import { mkdtemp, readFile } from 'node:fs/promises';
