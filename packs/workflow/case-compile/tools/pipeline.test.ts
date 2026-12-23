@@ -584,7 +584,7 @@ test('a plan whose audit holds a step changed is rewritten once with the reason 
   assert.deepEqual([back.actions.map((a) => a.label), back.ready, c.attempts.write, c.stopped], [['编写 00'], [], 2, undefined]);
   const task = t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args;
   const note = task[task.indexOf('--note') + 1]!;
-  assert.deepEqual([/An independent audit compared the plan of this case with the author's steps and sent it back/.test(note), note.includes(rationale)], [true, true]);
+  assert.deepEqual([/An independent audit sent the plan of this case back/.test(note), note.includes(rationale)], [true, true]);
   assert.match(c.review!.at(-1)!, /^场景保真：第 1 版计划被独立审核退回，带着退回原因重写一次.*预期说的转发结果没有断言体现）$/);
   assert.ok(c.review!.at(-1)!.length < 1600 && c.audit_refusal!.endsWith(rationale), 'the note stands among others in the reply, so a long reason keeps its end there; the state has it whole');
   assert.equal(readFileSync(join('cases', '00', 'plan', '00.json'), 'utf8'), '{"plan":"first"}', 'the writer finds its plan as it was');
@@ -631,13 +631,13 @@ test('the note of a rewrite after an audit, in this round or the next, has the w
   assert.equal(c.stop_kind, 'audit_refused');
   for (const [which, note] of [['the rewrite', first], ['a later writer', c.carry!]] as const) {
     assertEnglish(note, which);
-    assert.ok(note.includes('change what the audit names and keep the rest'), which);
+    assert.ok(note.includes('change what it names and keep the rest'), which);
     for (const row of rows.slice(0, 3)) assert.ok(note.includes(JSON.stringify(row.rationale)), `${which}: the whole reason of ${row.n}`);
     assert.doesNotMatch(note, /\ba5\b/, 'what the verdict itself lacks is nothing the writer can mend');
     // What is left without the quoted reasons and the sentences about one step holds for all of them.
     const general = note.replace(/"(?:[^"\\]|\\.)*"/g, '""').split(/(?<=[.;]) /).filter((one) => !/\ba\d\b|reason of the audit/i.test(one));
     assert.deepEqual(general, [...new Set(general)], which);
-    assert.ok(general.length > 3 && general.some((one) => one.startsWith('An adaptation is no proof')) && general.some((one) => one.startsWith('Add a step')), JSON.stringify(general));
+    assert.ok(general.length > 1 && general.some((one) => one.startsWith('Add a step')), JSON.stringify(general));
   }
   for (const row of rows.slice(0, 3)) assert.ok(c.review!.at(-1)!.includes(`不成立的在最后 ${row.n}`), `people read what fails in ${row.n}`);
   assert.ok(c.review!.at(-1)!.length < 1700, 'the reasons share the room of one note');
@@ -1142,14 +1142,14 @@ test('a plan that an audit sent back is audited again when its writer changed a 
     const audits = [false, true], { state, c, t, g, task, open } = await givenBack(audits), audit = async () => { await writeFile(join('cases', '01', 'audit', '01.x.verdict.json'), '{}'); await next(state, '审计 01', g); };
     await writeFile(join(CASE1, 'wire.py'), 'x = 2\n'); await next(state, '编写 01', g); await audit();
     assert.deepEqual([c.stage, c.audit_rewrite, inPlan('wire.py'), readdirSync(CASE1).length], ['writing', 1, 'x = 2\n', 4], 'given back as it was handed in');
-    assert.match(task(), /An independent audit compared the plan of this case.*with hold\.py, wire\.py, 900001_peer\.py beside it/s);
+    assert.match(task(), /An independent audit sent the plan of this case back.*with hold\.py, wire\.py, 900001_peer\.py beside it/s);
     await writeFile(join(CASE1, 'hold.py'), hold); await next(state, '编写 01', g);
     if ((c.stage as string) === 'auditing') await audit();
     assert.deepEqual([c.stage, audits.length], [stage, left], c.stopped);
     if (stage === 'ready') { assert.deepEqual((JSON.parse(readFileSync(join('cases', '01', 'ready', '01.json'), 'utf8')).scripts as Array<{ program: string }>).map((script) => script.program), [hold, 'x = 2\n']); continue; }
     await reopen(state, open, undefined, g);
     assert.deepEqual([c.stage, c.audit_rounds, c.audit_rewrite, inPlan('wire.py'), readdirSync(CASE1).length], ['writing', 1, undefined, 'x = 2\n', 4]);
-    assert.match(task(), /An independent audit compared the plan of this case.*with hold\.py, wire\.py, 900001_peer\.py beside it/s);
+    assert.match(task(), /An independent audit sent the plan of this case back.*with hold\.py, wire\.py, 900001_peer\.py beside it/s);
     assert.equal(flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args, '--round-limit'), '2', 'one run on the device and one round the audit ended are behind it');
   }
 });

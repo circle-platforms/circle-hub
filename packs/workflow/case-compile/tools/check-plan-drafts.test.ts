@@ -124,8 +124,7 @@ test('a count of a plan in steps stands in the workbook as the executor reads it
     }
     const record = { schema: 'recompose-record@2', test_case_identifier: { id: 'SYN-BLOCK-1' }, traceability: { source_atoms: [{ id: 'a1', kind: 'action', text: '合成动作', quote_ref: 'src:x' }, { id: 'e', kind: 'expectation', text: EXPECTED, quote_ref: EXPECTED_REF }] }, test_inputs: { actions: [] }, expected_results: { slots: [] }, preconditions: [], open_issues: [] };
     const brief = fidelityBrief('synthetic-case', record, slots)!;
-    assert.deepEqual(brief.mechanical.assertion_reads.map(({ text, op, count }) => [text, op, count]), [['SYN-1', 'found_times', 3], ['SYN-1', undefined, undefined]]);
-    assert.deepEqual(brief.blocks.map((block) => block.asserts), [['found_times 3: SYN-1'], ['SYN-1']]);
+    assert.deepEqual(brief.blocks.map((block) => block.asserts), [[{ op: 'found_times', text: 'SYN-1', count: 3 }], [{ op: 'found', text: 'SYN-1' }]]);
   }
   assert.deepEqual(refusals(w.check(draft({ expects: [{ ...judged, op: 'not_found', count: 3 }] }))), ['/expects/0/count']);
   assert.deepEqual(refusals(w.check(draft({ expects: [{ ...judged, text: 'demo', count: 1 }] }))), ['/expects/0/count'], 'the echo of the command has the text once already');

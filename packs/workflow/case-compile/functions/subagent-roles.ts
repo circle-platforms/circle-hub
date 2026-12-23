@@ -429,6 +429,22 @@ export function renderTaskBrief(input: TaskBriefInput): string {
   const hostReadCommand = hostReadScriptPath && input.hostRead
     ? `node ${quote(hostReadScriptPath)} --hub %HUB_URL% --booking ${quote(input.hostRead.booking)} --inventory ${quote(input.hostRead.inventory)}${input.hostRead.bed ? ' --bed ' + quote(input.hostRead.bed) : ''} --host '<test host name>' --line '<read-only Linux command>' --out 'host-reads/<file name>.txt' <<'EOF'\n%HUB_TOKEN%\nEOF`
     : null;
+  // An auditor is blind: what the user asked of the whole compile, and where the pack lies, are nothing that a plan is judged by.
+  if (role.key === 'fidelity') {
+    return [
+      `Audit one plan, as \`${subagentTypeFor(role)}\`.`,
+      '',
+      ...(input.workDir ? [`- Working directory: ${input.workDir}. The paths below start there.`] : []),
+      `- Brief to read: ${briefPath}`,
+      `- Verdict file to write: ${outPath}`,
+      ...(note?.trim() ? wrapProseLine('- Note of the user on this case: ', note.trim()) : []),
+      ...(role.maxTurns === undefined ? [] : [`- Model turn cap: ${role.maxTurns} turns; when reached, end with the file written so far.`]),
+      '',
+      'The check of the form, once the verdict is written:',
+      `\`${check}\``,
+      '',
+    ].join('\n');
+  }
   const scopeBlock = scopeText.replace(/\r\n/g, '\n').replace(/\n+$/, '');
   const trimmedNote = note?.trim() ? note.trim() : 'None';
   const subagentType = subagentTypeFor(role);
@@ -505,7 +521,7 @@ export function renderTaskBrief(input: TaskBriefInput): string {
   const fixedTextLength = headSections.join('\n').length + tailSections.join('\n').length;
   const sections: string[] = [...headSections];
 
-  if ((priorRounds.length > 0 || unrecordedAttribution) && streak && role.key !== 'fidelity') {
+  if ((priorRounds.length > 0 || unrecordedAttribution) && streak) {
     const historyBudget = maxTotal > 0 ? Math.max(2000, maxTotal - fixedTextLength - 32) : undefined;
     sections.push(
       '',
