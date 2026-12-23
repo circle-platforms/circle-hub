@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { closeFailed, readNotes, resultLine, type CaseNote, type CaseOutcome, type ReportInput, type ScopeSummary } from './delivery.ts';
+import { closeFailed, deliveryReport, lastExecuted, readNotes, resultLine, type CaseNote, type CaseOutcome, type Dispatch, type ReportInput, type ScopeSummary } from './delivery.ts';
 import { replyText } from '../tools/assemble-delivery.ts';
 
 const FILES = ['case.xlsx', 'delivery_report.md', 'unsuccessful_cases.md', 'delivery.json'];
@@ -75,4 +75,15 @@ test('the cause is kept as it was written, on one line', () => {
   assert.equal(readNotes(note('第一行\n第二行'), ['b']).cases.b.cause, '第一行 第二行');
   assert.equal(readNotes(note('字'.repeat(201)), ['b']).cases.b.cause, '字'.repeat(201));
   assert.equal(readNotes({ cases: { b: { judged: '合成说明', remedy: '合成下一步' } } }, ['b']).cases.b.cause, undefined);
+});
+
+test('a case of a managed run that did not pass is delivered with the workbook it was executed in last, and the report says which file has it and how many cases never ran', () => {
+  const ran = (run: string, ...rows: Array<[item: string, verdict: string]>): Dispatch => ({ run, job: 'job-' + run, plan_run: 'plan-' + run, sha256: 'd'.repeat(64), items: rows.map(([item]) => item), rows: rows.map(([item, verdict]) => ({ item, verdict, ...(verdict === 'none' ? { not_executed: { aborted_at: 'a', aborted_title: null } } : {}) })) as Dispatch['rows'] });
+  // b was in the second workbook too, which was cut off before its turn.
+  const books = lastExecuted(['b', 'c', 'd', 'e'], [ran('r1', ['a', 'pass'], ['b', 'fail'], ['e', 'inconc']), ran('r2', ['c', 'fail'], ['b', 'none'])]);
+  assert.deepEqual(books.map((book) => [book.file, book.plan_run, book.items]), [['unsuccessful-1.xlsx', 'plan-r1', ['b', 'e']], ['unsuccessful-2.xlsx', 'plan-r2', ['c']]]);
+  const given = input([passed('a'), thrice], { b: { judged: '合成说明', remedy: '合成下一步' } }), failed: ReportInput = { ...given, files: { ...given.files, executed: books }, assembly: { ...given.assembly, unsuccessful: { items: ['b', 'c', 'd', 'e'], sources: {} } } };
+  assert.match(deliveryReport(failed), /各附最后一次测试执行用的自动化用例 Excel，内容和执行时一样：unsuccessful-1\.xlsx（测试用例 b、e）、unsuccessful-2\.xlsx（测试用例 c）。另有 1 条没有执行过，没有 Excel。/);
+  assert.match(deliveryReport(given), /没有其他自动化用例 Excel。/);
+  assert.deepEqual(replyText('/out', [...FILES, 'unsuccessful-1.xlsx', 'unsuccessful-2.xlsx'], [passed('a'), thrice], failed).split('\n').filter((line) => line.startsWith('失败用例的 Excel')), [1, 2].map((n) => `失败用例的 Excel（最后一次测试执行用的）：${join('/out', `unsuccessful-${n}.xlsx`)}`));
 });

@@ -167,6 +167,19 @@ export interface Assembly {
   totals: Record<Status, number> & { cases: number };
 }
 
+/** A workbook as it was executed, with those of its cases that did not pass there and have not run again since. */
+export interface ExecutedWorkbook { file: string; sha256: string; run: string; job: string; plan_run: string; items: string[] }
+/** For each of these cases the workbook it was executed in last. A case that never ran has none. `dispatches` is in the order of time. */
+export function lastExecuted(items: readonly string[], dispatches: readonly Dispatch[]): ExecutedWorkbook[] {
+  const found = new Map<string, ExecutedWorkbook>();
+  for (const autoid of items) {
+    const ran = dispatches.findLast((d) => d.rows.some((row) => row.item === autoid && row.not_executed === undefined)), held = ran && found.get(ran.run);
+    if (held) held.items.push(autoid);
+    else if (ran) found.set(ran.run, { file: `unsuccessful-${found.size + 1}.xlsx`, sha256: ran.sha256, run: ran.run, job: ran.job, plan_run: ran.plan_run, items: [autoid] });
+  }
+  return [...found.values()];
+}
+
 export function assemble(population: string[], dispatches: Dispatch[], options?: { combineDisjointPasses?: boolean }): Assembly {
   if (!population.length || new Set(population).size !== population.length) failCall('invalid_parameters', '测试用例清单为空或用例 ID 重复', '请提供同一文档范围内、互不重复的测试执行记录');
   if (new Set(dispatches.map((d) => d.run)).size !== dispatches.length) failCall('invalid_parameters', '--runs 中重复选择了同一次测试执行', '请提供同一文档范围内、互不重复的测试执行记录');
@@ -570,7 +583,8 @@ export interface ReportInput {
   fidelityJudges?: FidelityJudges;
   assembly: Assembly; notes: Notes; originals: Record<string, Original>; excluded: string[];
   artifacts?: string[];
-  files: { pass: { sha256: string } | null; unsuccessful: { sha256: string } | null };
+  /** executed: in place of one workbook of all cases that did not pass, those they were executed in last. A managed workbook is never put together from parts. */
+  files: { pass: { sha256: string } | null; unsuccessful: { sha256: string } | null; executed?: ExecutedWorkbook[] };
   logs: Record<string, { reference: string; job: string; text: string | null; withheld?: string }>;
   passAudit?: { markers: number | null; read: number; downgraded: number; wordless: number };
   placedLast?: { pass: MovedCase[]; unsuccessful: MovedCase[] };
@@ -709,6 +723,11 @@ export function resultLine(input: ReportInput): string {
     ? `测试脑图共 ${input.scope.totalCases} 条测试用例，本次范围 ${cases} 条：${counts}；其余 ${input.scope.outOfScope.length} 条不在本次范围内。`
     : `测试脑图共 ${cases} 条测试用例：${counts}。`;
 }
+/** The line on the workbooks in which the cases that did not pass were executed last, where the delivery has them. */
+function executedLine(input: ReportInput): string | null {
+  const books = input.files.executed ?? [], never = (input.assembly.unsuccessful?.items.length ?? 0) - books.reduce((sum, book) => sum + book.items.length, 0);
+  return books.length ? `未通过或没有得出结论的测试用例，各附最后一次测试执行用的自动化用例 Excel，内容和执行时一样：${books.map((book) => `${book.file}（测试用例 ${book.items.join('、')}）`).join('、')}。${never > 0 ? `另有 ${never} 条没有执行过，没有 Excel。` : ''}` : null;
+}
 function head(input: ReportInput): string[] {
   const { pass, passRuns, unsuccessful } = input.assembly;
   const passCount = passRuns ? new Set(passRuns.flatMap((d) => d.items)).size : (pass?.items.length ?? 0);
@@ -718,7 +737,7 @@ function head(input: ReportInput): string[] {
     ...(input.judge ? [judgeLine(input.judge, input.fidelityJudges)] : []),
     ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
     ...(pass && input.files.pass ? input.composedHead ?? [passRuns && passRuns.length > 1 ? `共 ${passCount} 条测试用例。交付的 ${passRuns.length} 份工作簿逐份与测试执行的文件摘要一致。` : `自动化用例 Excel case.xlsx：${passCount} 条测试用例，这份 Excel 已测试执行，全部通过。`] : ['没有测试执行通过的自动化用例 Excel。']),
-    unsuccessful && input.files.unsuccessful ? `自动化用例 Excel unsuccessful_cases.xlsx：${unsuccessful.items.length} 条未通过或没有得出结论的测试用例，各用最后一次写好的自动化用例；这些写法是否执行过见逐条记录，这份 Excel 未经测试执行。` : '没有其他自动化用例 Excel。',
+    unsuccessful && input.files.unsuccessful ? `自动化用例 Excel unsuccessful_cases.xlsx：${unsuccessful.items.length} 条未通过或没有得出结论的测试用例，各用最后一次写好的自动化用例；这些写法是否执行过见逐条记录，这份 Excel 未经测试执行。` : executedLine(input) ?? '没有其他自动化用例 Excel。',
   ];
   if (input.build) lines.push(`构建 ${input.build}。`);
   if (input.assembly.totals.accepted === 0 && input.assembly.totals.failed > 0) {
