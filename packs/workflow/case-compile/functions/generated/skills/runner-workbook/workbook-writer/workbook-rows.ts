@@ -13,12 +13,22 @@ export interface WorkbookStepRow { description?: string; object: string; method:
 /** preparation: calls a deployment declares to run once before the first case of a workbook, given on that case. */
 export interface WorkbookCaseRowsInput { autoid: string; path: string | null; priority: string | number; statementStart: number; steps: readonly WorkbookStepRow[]; preparation?: { statementStart: number; steps: readonly WorkbookStepRow[] } }
 
+/** What a cell of the workbook cannot hold of a text, said with its place in the text; null where it holds all of it. */
+export function cellTextProblem(text: string, maxCellChars: number): { rule: string; message: string } | null {
+  const refuse = (message: string, rule = 'generation') => ({ rule, message });
+  if (text.length > maxCellChars) return refuse(`有 ${text.length} 个字符，一个单元格最多 ${maxCellChars} 个`);
+  if (text.startsWith('=')) return refuse('以 = 开头，会被当作公式');
+  const control = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\uFFFE\uFFFF]/.exec(text), code = control?.[0].charCodeAt(0) ?? 0;
+  if (control) return refuse(`第 ${control.index + 1} 个字符是控制字符 U+${code.toString(16).toUpperCase().padStart(4, '0')}，单元格放不下${code === 8 || code === 12 ? `；JSON 里的 \\${code === 8 ? 'b' : 'f'} 就是这个字符，要写反斜杠加字母时，JSON 里写两个反斜杠` : ''}`);
+  if (!text.isWellFormed()) return refuse('含有不完整的字符（单独的代理项）');
+  const escape = /_x[0-9a-fA-F]{4}_/.exec(text);
+  return escape ? refuse(`xstring_escape：第 ${escape.index + 1} 个字符起的 ${escape[0]} 会被表格软件当作转义，读出来不是原文`, 'xstring_escape') : null;
+}
+
 /** Escape one inline-string cell value, refusing control chars, formulas, oversized text, and OOXML _xNNNN_ forms. */
 export function escapeWorkbookCell(text: string, at: string, maxCellChars: number): string {
-  if (typeof text !== 'string' || !text.isWellFormed() || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\uFFFE\uFFFF]/.test(text) || text.length > maxCellChars || text.startsWith('=')) {
-    throw new WorkbookCellError(at, '单元格文字不属于生成子集（公式前缀、无效 XML 字符或过长），不作静默修复');
-  }
-  if (/_x[0-9a-fA-F]{4}_/.test(text)) throw new WorkbookCellError(at, 'xstring_escape：内联文字的转义读法不一致；改用没有该序列的原文', 'xstring_escape');
+  const problem = typeof text === 'string' ? cellTextProblem(text, maxCellChars) : { rule: 'generation', message: '不是文字' };
+  if (problem) throw new WorkbookCellError(at, `单元格文字${problem.message}；不作静默修复`, problem.rule);
   return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;').replaceAll('\r', '&#13;');
 }
 

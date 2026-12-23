@@ -78,6 +78,11 @@ test('the workbook carries each case\'s scripts as written, and the check of the
   })) { const changed = structuredClone(model) as any; change(changed.sheets); assert.equal(readWorkbook(changed, inputs).ok, false, name); }
 });
 
+test('a script that a cell cannot hold is named with its case when the workbook is made', () => {
+  const f = scriptFixture(), odd = { ...COUNT, name: 'odd.py', program: "import re\nprint(re.findall('\bx', 'x'))\n" };
+  assert.throws(() => generateWorkbookSet([input(f, scripted([run('count.py', "3 'a'")], [COUNT])), input(f, scripted([run('odd.py')], [odd]), 'SYN-BLOCK-2')]), (error: Error) => /用例 SYN-BLOCK-2 的脚本 odd\.py：单元格文字第 \d+ 个字符是控制字符 U\+0008/.test(error.message));
+});
+
 test('a workbook without scripts is made as before, with one sheet', () => {
   const f = scriptFixture(), slots = scripted([{ object: 'ORBIT_0', method: 'command', args: ['demo show'], keywords: {} }], undefined), model = coreModel(generateWorkbook(input(f, slots)));
   assert.equal(model.sheets.length, 1); assert.ok(readWorkbook(model, input(f, slots)).ok);

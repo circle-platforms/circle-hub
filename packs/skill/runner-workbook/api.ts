@@ -6,4 +6,4 @@ export { encodeG, decodeG, GSyntaxError, type GArguments, type GOptions } from '
 export { readWorkbookModel, type WorkbookModel, type WorkbookRow, type WorkbookCell } from './functions/modules/workbook-writer/xlsx-model.ts';
 export { fillTemplate, readTemplate, TemplateError, type TemplateBook, type WorkbookTemplate } from './functions/modules/workbook-writer/workbook-template.ts';
 export { crc32, zipStore } from './functions/modules/workbook-writer/zip-store.ts';
-export { PATH_SEPARATOR, WorkbookCellError, assembleCaseRows, closingRow, describedRun, escapeWorkbookCell, pathCell, renderWorkbookXlsx, stepDescription, type WorkbookAssertionCell, type WorkbookCaseRowsInput, type WorkbookStepRow } from './functions/modules/workbook-writer/workbook-rows.ts';
+export { PATH_SEPARATOR, WorkbookCellError, assembleCaseRows, cellTextProblem, closingRow, describedRun, escapeWorkbookCell, pathCell, renderWorkbookXlsx, stepDescription, type WorkbookAssertionCell, type WorkbookCaseRowsInput, type WorkbookStepRow } from './functions/modules/workbook-writer/workbook-rows.ts';
