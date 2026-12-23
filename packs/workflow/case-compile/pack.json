@@ -299,8 +299,8 @@
     },
     {
       "path": "functions/cmd-verify-plumb.ts",
-      "sha256": "d0585c5f037ec49a317cd6c88f59632cd47814c8aa580def47accbc39eaf122b",
-      "size": 42135
+      "sha256": "164930c3ab0374f5dc9fb26e757990dc72bca141e3e545b11f659cf8812ad3d5",
+      "size": 42092
     },
     {
       "path": "functions/command-domain-precheck.ts",

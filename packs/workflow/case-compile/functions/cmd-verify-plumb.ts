@@ -803,7 +803,7 @@ export async function runCmdVerifyPlumb(
       );
       const english = englishCallError(new CallFailure('invalid_parameters', `${blockedItems.length} command(s) did not pass the command check: ${blockedItems.map((one) => one.english).join('; ')}`, [
         causes.tree > 0 ? 'Write a command that the command tree reads; check-plan.ts names the same under commands_catalog' : '',
-        causes.plumb > 0 ? 'Change a command that Plumb alone judged, or say in the description of its step what it does there' : '',
+        causes.plumb > 0 ? 'A command and the description of its step have to agree' : '',
         causes.strict > 0 ? 'What waits for a person stops this check only with --strict-review' : '',
       ].filter(Boolean).join('. ')));
       return plumbGatePayloadError('invalid_parameters', SYSEXITS.EX_DATAERR, msg, serialized, english);
