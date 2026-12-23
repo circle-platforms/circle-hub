@@ -58,7 +58,7 @@ test('what cannot be read beside the plan is said at its place with the path tha
   const names = ['good.py', 'gone.py', 'link.py', 'dangling.py', 'folder.py', 'twin.py', 'open.py', 'latin.py', 'big.py', '../secret.py', outside, 'plan.json', '.hidden.py'];
   const got = await gather(plan({ scripts: names.map((name) => ({ name, purpose: 'x' })), steps: [step({ path: '/tmp/a.py', from: 'gone.py' }), step({ path: '/tmp/b.py' })], blocks: [{ id: 'b', kind: 'STEP', call: step({ path: '/tmp/a.py', from: 'link.py' }) }] }), folder);
   assert.deepEqual([(got.plan as Rows).scripts[0], got.files], [{ name: 'good.py', purpose: 'x', program: 'print(1)\n' }, ['good.py']]);
-  const own = 'is not a plain file with one link that only you can write', named = 'it has letters, digits, "_", "-" and "." and does not end in .json';
+  const own = 'is not a plain file with one link that only you can write', named = 'up to 100 letters, digits, "_", "-" and ".", not beginning with "-" or ".", not ending in .json';
   const why = [`there is no file ${at('gone.py')}`, `${at('link.py')} is a symbolic link`, `${at('dangling.py')} is a symbolic link`, `${at('folder.py')} ${own}`, `${at('twin.py')} ${own}`, `${at('open.py')} ${own}`, `${at('latin.py')} is not UTF-8 text`,
     `${at('big.py')} has ${MAX_BYTES + 1} bytes, and at most ${MAX_BYTES} are read`, ...['../secret.py', outside, 'plan.json', '.hidden.py'].map((name) => `${JSON.stringify(name)} is no name for a file in ${folder}: ${named}`)];
   assert.deepEqual(got.problems, [...why.map((words, i) => ({ code: 'script_invalid', pointer: `/scripts/${i + 1}`, message: `the program of ${JSON.stringify(names[i + 1])} is not in the plan, and ${words}` })),

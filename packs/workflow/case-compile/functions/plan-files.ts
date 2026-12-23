@@ -26,7 +26,7 @@ export async function ownFile(path: string): Promise<Buffer | string | null> {
   } finally { await file.close(); }
 }
 async function textIn(folder: string, name: unknown): Promise<{ text: string } | { why: string }> {
-  if (!isPlain(name)) return { why: `${JSON.stringify(name)} is no name for a file in ${folder}: it has letters, digits, "_", "-" and "." and does not end in .json` };
+  if (!isPlain(name)) return { why: `${JSON.stringify(name)} is no name for a file in ${folder}: up to 100 letters, digits, "_", "-" and ".", not beginning with "-" or ".", not ending in .json` };
   const path = join(folder, name), found = await ownFile(path);
   if (found === null) return { why: `there is no file ${path}` };
   if (typeof found === 'string') return { why: `${path} ${found}` };
