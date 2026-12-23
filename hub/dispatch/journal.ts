@@ -1,12 +1,12 @@
 import {EffectRecord} from '../../contracts/src/resources.ts';
 import type { Claim } from '../../contracts/src/claim.ts';
 import {isEffectOutcome} from '../../contracts/generated/vocabulary.ts';
-import type { ActionBody, Principal, RecordsKit, StoredRecord, Transaction } from '../records/api.ts';
+import type { ActionBody, IndexEntry, Page, Principal, RecordsKit, StoredRecord, Transaction } from '../records/api.ts';
 import type { ActionKind, ActionResult } from '../../contracts/generated/vocabulary.ts';
 import { IntegrityError, newId, sha256Hex, canonicalBytes } from '../records/api.ts';
 import type { HolderSnapshot } from '../leases/api.ts';
 import type { VerifiedInput } from './proof.ts';
-import { holdingReservationCandidates } from './read-runs.ts';
+import { canFollowReservations, entriesOf, holdingReservationCandidates } from './read-runs.ts';
 export interface JobBinding { run?:string; job: string; initiated_by: string; acting_by?: string; executor: string; executor_digest: string; executor_source_digest?:string; variables?:import('../../contracts/src/variables.ts').OrdinaryVariableUse[]; target_key: string; scope?: {target:string;origin:string}; input: VerifiedInput | null; user: string; resources: string[]; fences?: HolderSnapshot[]; context?: Record<string, unknown>; }
 export type Event = StoredRecord<ActionBody>;
 export class Journal {
@@ -17,9 +17,9 @@ export class Journal {
   async nextDispatchSequence(binding: JobBinding): Promise<number> {
     return this.records.store.withTransaction(async tx => {
       await this.records.store.lock(`dispatch.ordinal:${binding.executor}`, tx);
-      const rows = await this.records.store.findMany<ActionBody>({kind:'action',key:'dispatch.sequence.executor',values:[binding.executor]},tx);
-      const previous = rows.reduce((max,row) => Math.max(max,Number(row.body.detail.dispatch_sequence)),0);
-      const sequence = previous + 1;
+      // Each allocation adds one under this lock, so the newest record has the greatest ordinal, whatever its clock said.
+      const newest = await this.records.store.find<ActionBody>({kind:'action',key:'dispatch.sequence.executor',value:binding.executor,newestFirst:true,limit:1},tx);
+      const sequence = (newest.items.length ? Number(newest.items[0].body.detail.dispatch_sequence) : 0) + 1;
       if (!Number.isSafeInteger(sequence)) throw new Error('派发序号已耗尽；未提交，请管理员建立新执行器身份并重新核验');
       await this.append(binding,'dispatch_ordinal','validate','completed',{dispatch_sequence:sequence},[],`dispatch.ordinal:${binding.executor}:${sequence}`,tx);
       return sequence;
@@ -72,6 +72,51 @@ export class Journal {
       for(const event of events){const job=String(event.body.detail.job),history=histories.get(job)??[];history.push(event);histories.set(job,history);}
     }
     return histories;
+  }
+  /**
+   * The newest event of a phase under any of these index entries, null when there is none. The index names the events in the
+   * order they were stored, so the bodies read are those from the newest of the phase back to the first one under an entry,
+   * and a few before it: never the history. What is newest is decided by the time of the record, not by its place. The event
+   * counts only when all of the phase from its time on were read and no other one of them is under an entry. Otherwise, and
+   * where the store has no such index, the answer is undefined and the caller has to read the history.
+   */
+  async newest(phase: string, under: readonly IndexEntry[]): Promise<Event | null | undefined> {
+    const { store } = this.records;
+    if (!canFollowReservations(store) || !store.findDigests || !store.countIndexed) return undefined;
+    const pages = async function* (key: string, value: string) {
+      let cursor: string | null = null;
+      do {
+        const page: Page<string> = await store.findDigests!({ kind: 'action', key, value, newestFirst: true, limit: 500, cursor });
+        yield page.items;
+        cursor = page.next;
+      } while (cursor !== null);
+    };
+    const place = new Map<string, number>();
+    for await (const digests of pages('dispatch.phase', phase)) for (const digest of digests) place.set(digest, place.size);
+    let first = place.size;
+    for (const { key, value } of under) {
+      if (first === 0) break;
+      for await (const digests of pages(key, value)) {
+        const found = digests.find((digest) => place.has(digest));
+        if (found === undefined) continue;
+        first = Math.min(first, place.get(found)!);
+        break;
+      }
+    }
+    if (first === place.size) return null;
+    // Eight before it: of two dispatches at once, the one that took its time later can be stored first.
+    const front = [...place.keys()].slice(0, first + 9);
+    const rows = await store.getMany<ActionBody>(front);
+    const newest = rows.get(front[first]);
+    if (!newest) return undefined;
+    const since = front.filter((digest) => (rows.get(digest)?.created_at ?? '') >= newest.created_at);
+    const { count, capped } = await store.countIndexed({ index: [{ key: 'dispatch.phase', value: phase }], kind: 'action', since: newest.created_at });
+    if (capped || count !== since.length) return undefined;
+    for (const digest of since) if (place.get(digest)! > first) {
+      const entries = await entriesOf(store, digest, under.map(({ key }) => key));
+      if (entries.some((entry) => under.some(({ key, value }) => entry.key === key && entry.value === value))) return undefined;
+    }
+    return newest;
   }
   async append(binding: JobBinding, phase: string, action: ActionKind, result: ActionResult, detail: Record<string, unknown> = {}, inputs: string[] = [], unique_key?: string, tx?: Transaction, errorCode:ActionBody['error_code']=null) {
     const time = this.now().toISOString();

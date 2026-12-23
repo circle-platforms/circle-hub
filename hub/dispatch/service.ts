@@ -1429,27 +1429,30 @@ export class DispatchService {
     });
   }
   private async latestDispatchedOwner(binding: JobBinding): Promise<string | null> {
-    const queries = [
-      this.options.records.store.findMany<ActionBody>({ kind: 'action', key: 'dispatch.executor', values: [binding.executor] }),
-      ...(binding.resources.length
-        ? [this.options.records.store.findMany<ActionBody>({ kind: 'action', key: 'dispatch.resource', values: binding.resources.map((r) => sha256Hex(r)) })]
-        : []),
-    ];
-    const seen = new Set<string>();
-    const intents: Event[] = [];
-    for (const rows of await Promise.all(queries)) {
-      for (const record of rows) {
-        if (seen.has(record.digest)) continue;
-        seen.add(record.digest);
-        if (record.body.detail.phase === 'intent' && record.body.detail.job !== binding.job) intents.push(record);
+    const resources = binding.resources.map((r) => sha256Hex(r));
+    // The resources first: they are under dispatches only, while each device read adds events under the executor.
+    let latest = await this.journal.newest('intent', [...resources.map((value) => ({ key: 'dispatch.resource', value })), { key: 'dispatch.executor', value: binding.executor }]);
+    if (latest === undefined || latest?.body.detail.job === binding.job) {
+      const queries = [
+        this.options.records.store.findMany<ActionBody>({ kind: 'action', key: 'dispatch.executor', values: [binding.executor] }),
+        ...(resources.length ? [this.options.records.store.findMany<ActionBody>({ kind: 'action', key: 'dispatch.resource', values: resources })] : []),
+      ];
+      const seen = new Set<string>();
+      const intents: Event[] = [];
+      for (const rows of await Promise.all(queries)) {
+        for (const record of rows) {
+          if (seen.has(record.digest)) continue;
+          seen.add(record.digest);
+          if (record.body.detail.phase === 'intent' && record.body.detail.job !== binding.job) intents.push(record);
+        }
       }
+      intents.sort((a, b) =>
+        Date.parse(a.created_at) - Date.parse(b.created_at)
+        || (a.body.detail.sequence_scope === b.body.detail.sequence_scope ? Number(a.body.detail.dispatch_sequence ?? 0) - Number(b.body.detail.dispatch_sequence ?? 0) : 0),
+      );
+      latest = intents.at(-1) ?? null;
     }
-    if (!intents.length) return null;
-    intents.sort((a, b) =>
-      Date.parse(a.created_at) - Date.parse(b.created_at)
-      || (a.body.detail.sequence_scope === b.body.detail.sequence_scope ? Number(a.body.detail.dispatch_sequence ?? 0) - Number(b.body.detail.dispatch_sequence ?? 0) : 0),
-    );
-    const latest = intents.at(-1)!;
+    if (latest === null) return null;
     if (typeof latest.body.detail.on_behalf_of === 'string') return latest.body.detail.on_behalf_of;
     try { return (await this.journal.binding(String(latest.body.detail.job))).user; } catch { return null; }
   }

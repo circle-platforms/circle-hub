@@ -415,7 +415,7 @@ effect@1 随意图、回执、终局与处置追加快照，保存上个快照�
 
 签发方负责截止：Hub 在写意图后、实际发出前及任何已授权同键重发前，按自己的时钟检查剩余窗口。过期不调用提交，追加 not_dispatched、submit_invoked=false 与修正/重新核验出口。not_after 在 Hub 意图中是本地窗口记录；不要求目标比较它。
 
-每个执行器有持久严格递增的 dispatch_sequence。分配在 PostgreSQL 事务和执行器专用锁中追加独立序号记录，以历史最大整数递增，服务重启或墙钟回拨不会回退；失败可留空号。执行器 calls.submit.arguments 必须各绑定一次 `$value: request_id`、`$value: dispatch_sequence`、`$value: sequence_scope`，后者为执行器稳定身份。序号在准备请求前分配，纳入 action_digest 的完整参数和固定意图/效果记录；多轮派发也使用同一个持久分配器。原血缘 sequence 另行保留，不能充当执行器序号。
+每个执行器有持久严格递增的 dispatch_sequence。分配在 PostgreSQL 事务和执行器专用锁中追加独立序号记录，值是最新一条序号记录加一（每次分配都在锁内加一，最新一条就是历史最大值），服务重启或墙钟回拨不会回退；失败可留空号。执行器 calls.submit.arguments 必须各绑定一次 `$value: request_id`、`$value: dispatch_sequence`、`$value: sequence_scope`，后者为执行器稳定身份。序号在准备请求前分配，纳入 action_digest 的完整参数和固定意图/效果记录；多轮派发也使用同一个持久分配器。原血缘 sequence 另行保留，不能充当执行器序号。
 
 升级旧执行器登记时，将绝对截止参数绑定替换为上述两个序号绑定（网关参数同名），重新核验当前协议和执行器身份；旧定义缺序号绑定会明确拒绝，不能静默发出。远端查询支持传 sequence_scope 查看 sequence_floor。网关以认证主体和执行器序号流隔离回收线，显式按序号回收；旧截止收到时只记录并注明 not_after_ignored，低于或等于回收线及重复请求都不会再执行。跨系统旧墙钟查空规则已退役。
 
@@ -471,6 +471,10 @@ The round, result and terminal events of the journal are records of kind `action
 按追加游标增量跟随派发预订（2026-12-19）：`read-runs.ts` 的 `runReservations` 在非事务读且存储提供 `appendHorizon`/`appended`/`getMany`/`position` 时，按每个 `RecordStore` 实例串行初始化一次全量预订扫描并通过 `openAppendCursor`/`readAppended` 只补读此后新追加的 `dispatch.phase = 'reservation'` 记录（仍经 `getMany` 核验正文）；内存只保留 `slimReservationBinding` 裁剪后的运行绑定字段（去掉大体积判断载荷），避免多次 `/run-export/<运行>/jobs` 或历史读取反复全扫全部历史预订记录；带事务或不可跟随的存储仍直接全量扫描。
 
 只读能改变答案的正文（2026-12-23）：每次读取设备或观察构建版本都留下一个没有预留的作业。在一台有约 850 个这种作业的 Hub 上，`activeLeaseJobs()` 每次都把测试环境的全部事件读出来核验一遍，一次占用主线程约 11 秒。现在跟随器也跟随 `dispatch.resource` 的索引条目，没有预留的作业有没有涉及所问的资源键只看索引。确有事件登记在这些键下、没有预留、又不只是在效果边界被拒绝的作业，仍以“作业缺少资源登记”拒绝。跟随开始以前就有事件的作业，逐条查它的索引条目。
+
+最近一次派发意图的用户和执行器最近一条 `bed_hold` 由 `Journal.newest()` 从新到旧查找。它只读这个阶段最新几条的正文，再按时刻计数，确认没有漏掉更晚的记录。索引不能确认时照旧读全部事件：两条记录时刻相同、时钟往回调过，或存储没有这些索引方法。
+
+以下读取没有改，因为索引里没有作业是否结束的记号，要看作业的完整记录。进程启动后第一次询问时，跟随器把每条预留和每个有预留的作业的全部事件读一遍。存储不能跟随时的 `Journal.blockers()`、改绑执行器时的 `assertUnused()` 和停用用户时的 `activeDispatchJobsForUser()` 也是如此，它们只在跟随不可用或少见的管理操作里执行。`openBedHold()` 只读 `bed_hold` 事件，现在没有调用方。
 
 ### Session evidence
 
