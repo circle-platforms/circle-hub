@@ -824,8 +824,8 @@
     },
     {
       "path": "functions/round-position.ts",
-      "sha256": "68900b523d7dc956ef3b452ad251b38bd359f921d92a559f9780118a4f0227a9",
-      "size": 42385
+      "sha256": "e01fe091ea0c5ae8abc7c6b6d9fe361dd137047778ccfc4452b2c6cf3ef20eec",
+      "size": 42448
     },
     {
       "path": "functions/runner-version.ts",
@@ -1504,8 +1504,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "b94c3208850a5b7cd9579a0d6a4c017bb0a0990b0d8698fe26d43fc6893ff402",
-      "size": 295293
+      "sha256": "e3012174f32c6b9aa08570044e0f2e72e950a1b474b4d7ec1e64c7f9ea483d70",
+      "size": 295824
     },
     {
       "path": "tools/plan-fields.md",

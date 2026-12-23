@@ -177,7 +177,7 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
   await writeFile(join(dirs.apart, 'unjudged.json'), JSON.stringify({ schema: 'merge-unjudged@1', plan_run: RUN_ID_2, run: RUN_ID, cases: [], said: '合成原因' }));
   await mkdir(dirs.reopen, { recursive: true });
   // a case that leaves the compile: one with a round to come would have a plan run opened at the Hub
-  await writeFile(join(dirs.reopen, 'pipeline.json'), state([row(0, 'stopped', { recompose: 1, write: 1 }, { stopped: STOPPED, stop_kind: 'plan_refused' })]));
+  await writeFile(join(dirs.reopen, 'pipeline.json'), state([row(0, 'stopped', { recompose: 1, write: 1 }, { stopped: STOPPED, stop_kind: 'hub_refused' })]));
   await cp(join(dirs.rework, 'open-compile.json'), join(dirs.reopen, 'open-compile.json'));
   await mkdir(dirs.renew, { recursive: true });
   await writeFile(join(dirs.renew, 'pipeline.json'), state([row(0, 'ready', { recompose: 1, write: 1 })]));
@@ -226,7 +226,7 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
     },
     {
       argv: ['reopen', '--state', 'pipeline.json', '--open', 'open-compile.json', '--hub', 'https://hub.example.invalid/mcp', '--plumb', 'https://plumb.example.invalid'], cwd: dirs.reopen, subcommand: 'reopen', stdinValues: ['synthetic-hub-token', 'synthetic-plumb-key', 'synthetic-jev-key'],
-      complete: { status: 0, stdout: line({ actions: [], running: [], ready: [], stopped: [], queued: 0, all_done: true, message: `停下的 1 条（00）不进这次编译，没有就绪的计划可以合并`, pending: { recompose: 0, write: 0, audit: 0 }, excluded: [{ label: `00 ${autoid(0)}`, reason: stopWords('plan_refused') }] }), stderr: '' },
+      complete: { status: 0, stdout: line({ actions: [], running: [], ready: [], stopped: [], queued: 0, all_done: true, message: `停下的 1 条（00）不进这次编译，没有就绪的计划可以合并`, pending: { recompose: 0, write: 0, audit: 0 }, excluded: [{ label: `00 ${autoid(0)}`, reason: stopWords('hub_refused') }] }), stderr: '' },
       empty: { status: 78, stdout: '' },
     },
     {

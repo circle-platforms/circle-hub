@@ -1409,7 +1409,25 @@ test('a case for which no writer of a round leaves anything new does not run in 
   // Written after all, and failed again: people are told what became of each of its rounds.
   const failed = await world({ verdict: (run, autoid) => (autoid === autoidOf(1) || run === 1 && autoid === autoidOf(2) ? 'fail' : 'pass'), writes: (label, start) => !(of1(label) && (start === 2 || start === 3)), assemble: () => assembled(3, 2) });
   assert.equal((await failed.run(startArgs())).status, 'done');
-  assert.equal(caseOf(1).excluded, '测试执行 2 轮仍未通过，另有 1 轮没有写出新的自动化用例，没有测试执行（最后一轮判定：未通过）');
+  assert.equal(caseOf(1).excluded, '测试执行 2 轮仍未通过，另有 1 轮没有写出通过检查的自动化用例，没有测试执行（最后一轮判定：未通过）');
+});
+
+// A blocked writer and one whose plan the checks refuse left a case without a plan as two blocked ones do, and the case was out with two rounds to spare: worse off for having been written.
+test('a case whose round ends with a plan that the checks refuse is written again in the next one with what they said, whether one writer of the round wrote it or both; when its rounds are used up it is left out with that fact', async () => {
+  const of1 = (label: string) => label.startsWith('编写 01'), fault = { code: 65, stdout: JSON.stringify({ mode: 'plan', ok: false, problems: [{ pointer: '/steps/0', message: 'a synthetic fault of the plan' }] }), stderr: '' };
+  const world = (refused: RegExp, blocked: boolean, options: Options = {}) => makeWorld({ cases: 2, verdict: (run, autoid) => (run === 1 && autoid === autoidOf(1) ? 'fail' : 'pass'), writes: (label, start) => !(blocked && of1(label) && start === 2),
+    gate: (tool, args) => { const file = word(args.join(' '), '--file'); return tool === 'check-plan.ts' && file.includes('/01/') && refused.test(readFileSync(file, 'utf8')) ? fault : undefined; }, ...options });
+  for (const blocked of [true, false]) {
+    const w = await world(/written again [23]/, blocked);
+    assert.equal((await w.run(startArgs())).status, 'done');
+    assert.deepEqual([workbooks(w), writersOf(w, 1).length], [['01', '1', '01'], 4]);
+    const { stage, stop_kind, excluded, unwritten_rounds, review } = caseOf(1);
+    assert.deepEqual([stage, stop_kind, excluded, unwritten_rounds, review.at(-1)], ['ready', undefined, undefined, 1, '编写：上一轮写好的计划没有通过检查，这一轮重新编写']);
+    assert.match(writersOf(w, 1)[3]!, / --round 2 --round-limit 2 .*The checks sent back the plan that is in the plan file: change what they name and keep the rest\. .*a synthetic fault of the plan/);
+  }
+  const never = await world(/written again/, true, { assemble: () => assembled(2, 1) }), done = await never.run(startArgs());
+  assert.deepEqual([done.status, workbooks(never), writersOf(never, 1).length], ['done', ['01', '0'], 1 + 2 * (MAX_ROUNDS - 1)]);
+  assert.deepEqual((done.excluded as Array<{ kind?: string; reason: string }>).map((row) => [row.kind, row.reason]), [['plan_refused', '写好的自动化用例没有通过检查']]);
 });
 
 // Matrix row 162: a compile that is renewed while the failures of its last round wait for their analysis would send its writers off without it, although their task names one.

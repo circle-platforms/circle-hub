@@ -52,7 +52,7 @@ export interface CaseView {
   passed_in?: string; whole?: true;
   /** It passed before the last renewal, and nobody has changed its plan. Until it is left out of the run (reopen), it stands as `passed_already` in the counts. */
   passed_before?: string;
-  /** Rounds that ended for the case without a run: the audit had sent its plan back twice, or no writer had left a new one. `next_round`: this one did, and the next one has the case written again. */
+  /** Rounds that ended for the case without a run: the audit had sent its plan back twice, or no writer had left a new one that the checks take. `next_round`: this one did, and the next one has the case written again. */
   audit_rounds?: number; unwritten_rounds?: number; next_round?: true;
   after_record?: { taken?: true }; hand_in?: unknown;
   prior?: Array<{ plans: string; returns: string; notes?: string }>;
@@ -88,7 +88,7 @@ export interface Position {
     /** How many subagents the pipeline has at work at a time (its recomposers, writers and auditors); the workflow has no more failure analyses at work than that. */
     width: number;
     volume: { n: number; result?: 'passed' | 'failed' } | null;
-    counts: { cases: number; in_play: number; ready: number; /** Of the cases in play, those the plan run of this round has: the others passed in an earlier one. */ in_run: number; stopped: number; excluded: number; /** Left out of this round alone, because the audit sent their plans back or no writer left one: the next round has them written again. */ next_round?: number; unfinished: number };
+    counts: { cases: number; in_play: number; ready: number; /** Of the cases in play, those the plan run of this round has: the others passed in an earlier one. */ in_run: number; stopped: number; excluded: number; /** Left out of this round alone, because the audit sent their plans back or no writer left one that the checks take: the next round has them written again. */ next_round?: number; unfinished: number };
     device_rounds: number;
     stopped: Array<{ k: string; autoid: string; reason: string; kind?: 'judge_refused'; resume_judge?: boolean }>;
     /** The registered causes of a failure with their labels: the hand-back of a failure analysis takes one of these codes. */
@@ -182,7 +182,7 @@ export async function judgedPlanRun(round: string, planRun: string, mergeRun: st
 }
 
 type Rounds = { device_rounds?: number; audit_rounds?: number; unwritten_rounds?: number };
-/** The rounds a case has used up: those that ran it on the device without a pass, and those in which it did not run, because the audit sent its plan back twice or no writer left a new one. */
+/** The rounds a case has used up: those that ran it on the device without a pass, and those in which it did not run, because the audit sent its plan back twice or no writer left a new one that the checks take. */
 export const usedRounds = (c: Rounds): number => (c.device_rounds ?? 0) + (c.audit_rounds ?? 0) + (c.unwritten_rounds ?? 0);
 /** The last round of a case, in the numbering of its history: the rounds behind it and those it has left. A run that is no device round, and a round under an earlier pack, uses none. */
 export const roundLimit = (c: Rounds & { prior?: readonly unknown[] }): number => (c.prior?.length ?? 0) + Math.max(0, MAX_ROUNDS - usedRounds(c));
