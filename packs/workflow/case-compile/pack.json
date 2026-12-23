@@ -349,8 +349,8 @@
     },
     {
       "path": "functions/device-runs.ts",
-      "sha256": "f7d5045d060e21fcab9f7f5644ed455b040cb65987b02f6dd41d26851de1f97c",
-      "size": 16810
+      "sha256": "c99609f18742c8e6984049665184ccca9ef55dee5581f912713d7a70712be676",
+      "size": 17115
     },
     {
       "path": "functions/device-said.ts",
@@ -384,8 +384,8 @@
     },
     {
       "path": "functions/failure-packet.ts",
-      "sha256": "f7eeab40c79fe56dc0a71e62f7d3365171dfe1f42b171dbfa38b742bdb41fe4a",
-      "size": 35222
+      "sha256": "a62c72e1dae33461c27a09fcdb6d473587a9adc913fef8aa10df9b06cc0abaa6",
+      "size": 38528
     },
     {
       "path": "functions/fetch-run.ts",
@@ -514,8 +514,8 @@
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/agent.ts",
-      "sha256": "b51f4b3885c9a941fdc424719b0801243f0f6f409b1e93b3edfcd804de0e1ec2",
-      "size": 8058
+      "sha256": "bfa25d065318c0cd5c26b6cf1c5eaafcf7dbb5b3039e98cacc9244ee40b30fa4",
+      "size": 7744
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/core.ts",
@@ -696,6 +696,11 @@
       "path": "functions/packed.ts",
       "sha256": "6f0221dee1902e4bf5551686afb8162f65f9f45bd2665f02c5c56df2eaf523be",
       "size": 1355
+    },
+    {
+      "path": "functions/packet-facts.ts",
+      "sha256": "0a97750e3253b9b19af7cf7dac9410d0b11d96b9c50e96d844087376c81e1e75",
+      "size": 11409
     },
     {
       "path": "functions/partition-route.ts",
@@ -899,8 +904,8 @@
     },
     {
       "path": "functions/specification.ts",
-      "sha256": "eea8e5ae269405fa95613ff2a57c47ee8fecb640dc72181716b9ebf0cfee75aa",
-      "size": 8685
+      "sha256": "aba6953da6ca520fe8744f0a8a6a1c180bdb87d107db81907a82f78577fad4ec",
+      "size": 9790
     },
     {
       "path": "functions/stop-words.ts",
@@ -1429,8 +1434,8 @@
     },
     {
       "path": "tools/failure-packet-inputs.ts",
-      "sha256": "efea8f71c316827622747ec00f4f314c7a458ccd1d4d9480e60cba8f5113dc8d",
-      "size": 17341
+      "sha256": "006dc9f1585f5efe914914a81097428f01c95e397507fc26ae618b7df4e0818c",
+      "size": 19535
     },
     {
       "path": "tools/fetch-run.cli.json",

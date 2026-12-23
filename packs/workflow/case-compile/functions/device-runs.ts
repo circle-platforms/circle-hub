@@ -1,7 +1,7 @@
 // The runs of one compile as its work folder holds them: every case, every round, each step in its order with the command that was sent and what was answered.
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
-import { commandPath, policyOf, type BriefKnowledge } from './authoring-brief.ts';
+import { commandPath, policyOf, type BriefKnowledge, type BriefPolicy } from './authoring-brief.ts';
 import { SCOPES } from './compile-schedule.ts';
 import { beginningMissing } from './failure-packet.ts';
 import { scriptLine } from './generated/skills/command-tools/plan-lowering/host-script.ts';
@@ -98,6 +98,15 @@ export function stepsOfLog(text: string): RunStep[] | null {
   return steps.length ? steps : null;
 }
 
+/** Gives the place of a command in the locked tree where the policy of the run says that it only reads, and null for any other command. */
+export function readPlaces(knowledge: BriefKnowledge | null, policy: BriefPolicy | null): (command: string) => string | null {
+  const places = new Map<string, string | null>(), under = (path: string, prefix: string): boolean => path === prefix || path.startsWith(prefix + '/');
+  return (command) => {
+    if (!places.has(command)) { const path = knowledge === null || policy === null ? null : commandPath(knowledge, command); places.set(command, path !== null && policy!.read_only.some((prefix) => under(path, prefix)) ? path : null); }
+    return places.get(command)!;
+  };
+}
+
 const json = async (path: string): Promise<unknown> => { try { return JSON.parse(await readFile(path, 'utf8')); } catch { return null; } };
 const names = (path: string): Promise<string[]> => readdir(path).catch(() => []);
 const buildOf = async (round: string): Promise<unknown> => { const opened = await json(join(round, 'open-compile.json')); return isRecord(opened) ? opened.build : undefined; };
@@ -140,11 +149,7 @@ export async function returnsDigest(root: string): Promise<string | null> {
 export async function compileRuns(params: { root: string; run: string; knowledge: BriefKnowledge | null; own?: Pick<ReadonlySet<string>, 'has'>; others?: false }): Promise<{ runs: CaseRun[]; placeOf: (command: string) => string | null }> {
   const { root, knowledge } = params, run = resolve(root, params.run), build = await buildOf(dirname(run)), frozen = await json(join(run, 'run.json')), policy = policyOf(isRecord(frozen) ? frozen.command_policy : undefined);
   const profile = await json(join(run, 'sources', 'profile.json')), onHost = isRecord(profile) && Array.isArray(profile.allowed) ? hostShellOf({ allowed: profile.allowed.filter(isRecord) as never }) : () => false;
-  const places = new Map<string, string | null>(), under = (path: string, prefix: string): boolean => path === prefix || path.startsWith(prefix + '/');
-  const placeOf = (command: string): string | null => {
-    if (!places.has(command)) { const path = knowledge === null || policy === null ? null : commandPath(knowledge, command); places.set(command, path !== null && policy!.read_only.some((prefix) => under(path, prefix)) ? path : null); }
-    return places.get(command)!;
-  };
+  const placeOf = readPlaces(knowledge, policy);
   const runs: CaseRun[] = [];
   for (const { state, rounds } of await statesIn(root)) {
     const planOf = new Map(state.cases.filter(isRecord).map((c) => [String(c.autoid), isRecord(c.plan) ? { item: String(c.plan.item), index: String(c.plan.index) } : null]));

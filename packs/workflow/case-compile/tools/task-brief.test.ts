@@ -1053,7 +1053,10 @@ test('authoring, recomposition, fidelity and attribution rules allow sourced pre
     assert.ok(text.includes('缺资料'), `${label} missing 缺资料 narrow rule`);
   }
   assert.ok(attributor.includes('While rounds remain, it is what the next round tests; when none remains, say how the user can test it.'));
-  assert.ok(attributor.includes('“缺资料” is the cause only when locked manuals, examples, command tree and environment declarations support no untested hypothesis.'));
+  assert.ok(attributor.includes('`data_gap`: a fact is missing from the grounds, the environment or the author, and they support no untested hypothesis.'));
+  // Two analysts had the right cause from the specification and from the output of another case, and dropped it: the role took a manual entry alone for a ground.
+  assert.match(attributor, /rests on one of three grounds: the locked manual with its examples and the command tree, the bound specification, or what the devices printed in this compile\./);
+  assert.ok(!/locked manuals?(?:,| or its) examples/.test(attributor), 'no sentence of the role leaves the other two out');
   // An analyst asked for a comparison with a second configuration, the auditor refused what no source states, and the round went to waste.
   assert.ok(attributor.includes('add a prerequisite that the manual or its examples state, and add read-only steps and steps on a test host') && attributor.includes('It may add no other configuration of the device: a comparison that needs some goes to the user in `remedy`, not to the next plan.'));
   assert.ok(!skill.includes('仅缺工作簿') && !skill.includes('工作簿一致'));
