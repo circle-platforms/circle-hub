@@ -14,7 +14,7 @@ import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 import { planRunFixture } from '../testing/plan-run.ts';
 import { satisfiedRecipes } from '../functions/generate-workbook.ts';
 import { lineageKeyOf, main, planDigest, finalNotes, replyText } from './assemble-delivery.ts';
-import { assemble, assemblyVerdictSummary, caseAnomalyClassification, junitXmlReport, readNotes, repeatsLine, timeline } from '../functions/delivery.ts';
+import { CLOSING, assemble, assemblyVerdictSummary, caseAnomalyClassification, junitXmlReport, readNotes, repeatsLine, timeline } from '../functions/delivery.ts';
 import { ATTRIBUTION, labelOf } from '../functions/generated/vocabulary.ts';
 
 const TOKEN = 'synthetic-token-1234';
@@ -1904,9 +1904,13 @@ test('finalNotes ignores notes and returns from pre-renew round directories when
     await writeFile('pipeline.json', JSON.stringify({
       schema: 'compile-pipeline@1', plan_run: PLAN2, plan_dir: join('renew-1', 'plan-run'), open: join('renew-1', 'open-compile.json'),
       plan_history: [{ run: PLAN1, dir: 'plan-run' }], renewed: 1,
-      cases: [c(0), c(1, { stage: 'excluded', excluded: '续跑后这一条不放进编译' })],
+      cases: [c(0), c(1, { stage: 'excluded', excluded: '续跑后这一条不放进编译' }), c(2, { stage: 'excluded', excluded: CLOSING.author_conflict })],
     }));
     mkdirSync('notes', { recursive: true });
+    // One that waits for a ruling stayed out through the renewal: what the round before it showed is all there is of it.
+    await writeFile(join('notes', '02.json'), JSON.stringify({ round: 1, cases: { [CASES[2]]: { judged: '作者的取值不在手册允许的范围内', cause: '手册写明了范围', remedy: '请作者确认取值', evidence: '手册原句', round: 1 } } }));
+    mkdirSync('returns-1', { recursive: true });
+    await writeFile(join('returns-1', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'effective', rows: [{ item: CASES[2], verdict: 'fail' }] }] }));
     await writeFile(join('notes', '01.json'), JSON.stringify({ round: 1, cases: { [CASES[1]]: { judged: '无结论：续跑前的旧说明', cause: '旧轮次失败', remedy: '重做', evidence: '续跑前的旧引文', round: 1 } } }));
     mkdirSync(join('renew-1', 'returns-1'), { recursive: true });
     await writeFile(join('renew-1', 'returns-1', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'effective', rows: [{ item: CASES[0], verdict: 'pass' }] }] }));
@@ -1915,6 +1919,7 @@ test('finalNotes ignores notes and returns from pre-renew round directories when
     assert.equal(made.notes.cases[CASES[1]]!.round, undefined, 'pre-renew note with round and stale evidence is ignored');
     assert.equal(made.notes.cases[CASES[1]]!.evidence, undefined);
     assert.match(made.notes.cases[CASES[1]]!.judged, /没有测试执行/);
+    assert.match(made.notes.cases[CASES[2]]!.judged, /作者的取值不在手册允许的范围内/);
   } finally { process.chdir(cwd); }
 });
 

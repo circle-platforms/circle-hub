@@ -169,9 +169,11 @@ async function localCaseReturns(root: string, dir: string, autoid: string): Prom
         if (text !== null) commands = (commands ?? 0) + sessionCommandCount(text);
       }
       const logPath = here(row.log);
-      const logText = row.verdict === 'pass' && logPath ? await readFile(resolve(root, logPath), 'utf8').catch(() => null) : null;
+      // A pass that could not be read again (its plan was checked by another version of the pack) stays what the run ended with; one whose log shows a failure, or the reply of another command, does not.
+      const verdict = row.runner_verdict === 'pass' && row.missing_fact !== undefined && row.pass_review === undefined && row.misread === undefined ? 'pass' : row.verdict;
+      const logText = verdict === 'pass' && logPath ? await readFile(resolve(root, logPath), 'utf8').catch(() => null) : null;
       rows.push({
-        job: job.job, plan_run: typeof job.plan_run === 'string' && job.plan_run ? job.plan_run : null, verdict: String(row.verdict ?? ''),
+        job: job.job, plan_run: typeof job.plan_run === 'string' && job.plan_run ? job.plan_run : null, verdict: String(verdict ?? ''),
         ...(logText ? { step_commands: stepCommands(logText) } : {}),
         log: here(row.log), sessions, device_commands: commands,
         execution_refused: (Array.isArray(row.execution_refused) ? row.execution_refused.filter(isRecord) : []).map((refusal) => ({ command: String(refusal.command ?? ''), reply: Array.isArray(refusal.reply) ? refusal.reply.map(String) : [] })),

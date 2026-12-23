@@ -275,6 +275,10 @@ test('a case is told of the plans that passed on the device and use the commands
   const [one, two, three] = ['01', '02', '03'].map((k) => note.indexOf(join('cases', k, 'plan', `${k}.json`)));
   assert.ok(two! >= 0 && one === -1, 'of two plans that share two commands, only the one that passed on the device is named');
   assert.equal(three, -1, 'a plan that shares no command is not named');
+  // Under a new pack every carried plan waits for its audit while the first writers are sent out.
+  for (const c of state.cases) if (c.stage === 'ready') c.stage = 'auditing';
+  const early = (await siblingReference(state, state.cases[0]!))!;
+  assert.ok(early.includes(join('cases', '02', 'plan', '02.json')) && !early.includes(join('cases', '01', 'plan', '01.json')));
 });
 
 
@@ -2435,6 +2439,7 @@ test('a compile that goes on under a new pack sends no plan to the device that i
     { name: 'never sent', row: { verdict: 'inconc', sessions: { 'diag-34.txt': 'd.txt' }, report_check: { resolved: false } }, set: { gave_up: 'x', excluded: 'x', unsent_rounds: 3 }, told: /The runner sent the device nothing of the last plan\. Its reason: row=34 not_sent/, unchanged: same },
     { name: 'read other commands', row: { verdict: 'fail', log: 'm.txt' }, set: { gave_up: 'x', excluded: 'x', misread_rounds: 3 }, told: /were given the replies of other host commands \(ls \/tmp\/first\).*may be handed in as it is/, unchanged: '' },
     { name: 'came to no verdict', row: { verdict: 'none' }, set: { gave_up: 'x', excluded: 'x', unsettled_rounds: 3 }, unchanged: null },
+    { name: 'came to no verdict in the round that is back', row: { verdict: 'none' }, set: { stage: 'ready' }, unchanged: null },
   ];
   for (const way of ways) {
     const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, ...way.row }, { item: c, verdict: 'pass' }]), c = state.cases[1]!;
@@ -2607,6 +2612,11 @@ test('a draft that names a tool of the pack before gets its text back, and the r
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).steps, [{ args: [], file: { path, content: text } }]);
   const task = t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write'))!.args;
   assert.equal(flagOf(task, '--prior-notes'), '-,notes');
+  // A rework of the pack before may have put the draft in place already: it is changed there, and it is still what ran.
+  await writeFile(file, draft(path)); Object.assign(state.cases[1]!, { stage: 'writing', ran_sha256: createHash('sha256').update(draft(path)).digest('hex') });
+  await renew(state, { ...OPENED, plan_run: state.plan_run }, {}, gates(t.run));
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).steps, [{ args: [], file: { path, content: text } }]);
+  assert.equal(state.cases[1]!.ran_sha256, createHash('sha256').update(readFileSync(file)).digest('hex'));
   // A draft whose tool the plan does not hold is not given back: the writer keeps the plan as it was sent, which the checks can read.
   await writeFile(join('cases', '01', 'source', '01.json'), draft('/tmp/900001_other.py'));
   await writeFile(file, lowered); state.cases[1]!.stage = 'writing';

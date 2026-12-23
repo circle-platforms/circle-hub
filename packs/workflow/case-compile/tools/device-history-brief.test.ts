@@ -110,6 +110,31 @@ test('a case verified before gets its entries in the brief and in the writer\'s 
     assert.deepEqual([other.status, other.entries.map((entry) => [entry.verification_run, entry.verdict, entry.log, entry.files_missing])], ['available', [[V1, 'pass', null, DEVICE_OUTPUT_NOT_LOCAL]]], 'the returns hold no row of this case, so only the Hub\'s facts are stated');
   } finally { await rm(work, { recursive: true, force: true }); }
 });
+// The history of a real compile told its writers that four runs of a case had come to nothing; each had passed. The pack had been published again since, so
+// the passes could not be read again, and the commands that had passed were not shown either.
+test('a pass that another version of the pack left unread is told as the pass it was, with its commands; one whose log shows a failure is not', async () => {
+  const work = await workdir();
+  try {
+    const log = ['2026-11-18 10:00:00 #######   step1: 配置', '2026-11-18 10:00:00 seat - sends command in config: widget on', '2026-11-18 10:00:05 #######   end case: ' + CASE].join('\n');
+    const cases: Array<[string, Record<string, unknown>, string, number]> = [
+      ['not read again', { runner_verdict: 'pass', missing_fact: '原始期望尚未核实' }, 'pass', 1],
+      ['a failure line in its log', { runner_verdict: 'pass', missing_fact: '原始期望尚未核实', pass_review: { where: '运行日志', line: 'Failed' } }, 'inconc', 0],
+      ['the reply of another command', { runner_verdict: 'pass', misread: ['ls'] }, 'inconc', 0],
+    ];
+    for (const [name, marks, verdict, commands] of cases) {
+      await rm(join(work, 'history'), { recursive: true, force: true });
+      await returns(work, V1, P1, { verdict: 'inconc', sessions: {} });
+      const file = join(work, 'history', V1, 'index.json'), index = JSON.parse(await readFile(file, 'utf8'));
+      Object.assign(index.jobs[0].rows[0], marks);
+      await writeFile(file, JSON.stringify(index));
+      await writeFile(join(work, 'history', V1, index.jobs[0].rows[0].log), log);
+      await writeFile(join(work, 'plan-run', 'history.json'), JSON.stringify(history([listed(V1, P1, 18, { [CASE]: 'pass' })], [{ run: V1, dir: join('history', V1) }])));
+      const [entry] = (await loadPriorDeviceHistory(join(work, 'plan-run'), CASE, work)).entries;
+      assert.deepEqual([entry!.verdict, entry!.passed_commands?.total ?? 0], [verdict, commands], name);
+    }
+  } finally { await rm(work, { recursive: true, force: true }); }
+});
+
 test('a case nothing verified, a Hub that gave no history and a run downloaded without one are said as they are', async () => {
   const work = await workdir();
   try {

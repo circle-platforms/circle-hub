@@ -27,6 +27,8 @@ import {
   main,
   VERBATIM_LINE_DISCLOSURE_THRESHOLD,
   writeTaskBrief,
+  TASK_OPTIONS,
+  taskOptions,
 } from './task-brief.ts';
 
 const shellQuote = (value: string) => {
@@ -675,6 +677,12 @@ test('dry-run fixes: D1 multi-line answer, D3 submission rejection, D6 unrecorde
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('every option of a single task reaches the builder, whoever calls it', () => {
+  const { batch: _b, 'task-dir': _t, 'out-dir': _o, ...single } = TASK_OPTIONS, argv = Object.keys(single).flatMap((name) => [`--${name}`, `value of ${name}`]);
+  assert.deepEqual(new Set(Object.values(taskOptions(argv))), new Set(Object.keys(single).map((name) => `value of ${name}`)));
+  assert.throws(() => taskOptions(['--role', 'write', '--case', 'x']), /Missing --brief, --out, --task-file/);
 });
 
 test('task-brief --help and -h return 0 with complete usage, and missing --brief lists actual sibling files before dispatch', async () => {

@@ -14,7 +14,7 @@ import { generateWorkbookSet, GENERATOR } from '../functions/generate.ts';
 import { hostDevices, sessionSyntaxRejected } from '../functions/session-rejections.ts';
 import { volumeOrder, type MovedCase } from '../functions/channels.ts';
 import { deliveryEvidence, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, concludes, deviceOutputs, fidelityJudgeOf, judgeLine, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, planDisclosuresOf, rewriteCounts, neverReachedBed, parseSuccessors, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, WRITTEN_REPORT_FILES, keptInputBytes, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type ConflictGround, type Dispatch, type FidelityJudges, type JobRow, type MissingFact, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
-import { DELIVERY_PREFIX, NOTES_DIRECTORY, deliveredRoundDirectories, roundReturns, roundRows, rowsOfRound, type CaseView, type StateView } from '../functions/round-position.ts';
+import { DELIVERY_PREFIX, NOTES_DIRECTORY, deliveredRoundDirectories, roundDirectories, roundReturns, roundRows, rowsOfRound, type CaseView, type StateView } from '../functions/round-position.ts';
 import { canonicalJson } from '../functions/canonical-json.ts';
 import { HubReplyError, RUN_ID, sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { getRetrying, downloadRetryControl, readSubmittedFileBytes, readTokenFromStdin, requireBearerToken, type RetryControl } from '../functions/hub-retry.ts';
@@ -124,7 +124,9 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     const c = state.cases.find((row) => row.autoid === autoid);
     // The analysis of the last round that came to a verdict stands. Rounds after it that ran the case and came to none (open) do not take its place; a newer verdict does.
     let latest: CaseNote | null = null, earlier: CaseNote | null = null, open = false;
-    if (c) for (const round of rounds) {
+    // A case that stayed out through a renewal was run and analysed before it: its rounds are those of the whole compile.
+    const own = c?.stage === 'excluded' && (c.excluded === CLOSING.author_conflict || c.excluded === CLOSING.unsupported) ? roundDirectories(state).reverse() : rounds;
+    if (c) for (const round of own) {
       const note = await noteOf(round, c), row = (await rowsInRound(round)).get(autoid)?.row;
       if (row !== undefined && noVerdict(row)) { open = true; latest ??= note; continue; }
       if (note) { if (open) earlier = note; else latest = note; }

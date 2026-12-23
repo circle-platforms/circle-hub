@@ -1269,8 +1269,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "4de51d656f1f904e679dbb970daa89da94b13abc0ab4a4596a1f18c8623b8a86",
-      "size": 79561
+      "sha256": "2e786226a818f75b85f69a8984f42c31a371b9e0ff86606485e2642a0f591a88",
+      "size": 79867
     },
     {
       "path": "tools/assemble-scopes.cli.json",
@@ -1284,8 +1284,8 @@
     },
     {
       "path": "tools/authoring-brief.ts",
-      "sha256": "4f089b86f70fa76a102dfdedc760b283ef61c54add4e2ee773041d1dfeeeff4e",
-      "size": 31236
+      "sha256": "73c7f73bb04511712aa728a971417721bba313d0fd7498640fa97c194e4b18e3",
+      "size": 31604
     },
     {
       "path": "tools/case-writers/extension.json",
@@ -1429,8 +1429,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "13c5c85aa37756821c0e3fd0f30c6e71a27e1e64fcacd3ffb0e290a7032b1107",
-      "size": 206234
+      "sha256": "df3210760f974e8d0268eecbbe10188868bf398bcd592bfd2e94fd2acc9705db",
+      "size": 206736
     },
     {
       "path": "tools/plan-fields.md",
@@ -1479,8 +1479,8 @@
     },
     {
       "path": "tools/task-brief.ts",
-      "sha256": "49a898d0b81b91220c2b6ac9a39c3075ba12c37530efeaa90e7f057029f34f20",
-      "size": 55684
+      "sha256": "88cbf93355a7f5bba9a3904802cce671cb5c610e5d35e23f07959663769f1d63",
+      "size": 56161
     },
     {
       "path": "tools/workspace-path.ts",

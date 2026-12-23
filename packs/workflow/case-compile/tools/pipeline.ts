@@ -28,7 +28,7 @@ import { commandLevels, extractPriorDeviceRejections, findRepeatedDeviceRejectio
 import { authoredWords, planOriginal, reworkConflicts } from '../functions/rework-conflicts.ts';
 import { policyOf } from '../functions/authoring-brief.ts';
 import { readBriefCommands } from './authoring-brief.ts';
-import { writeTaskBrief } from './task-brief.ts';
+import { taskOptions, writeTaskBrief } from './task-brief.ts';
 import { downloadedTree, frozenConfig, loadRunObjects, recoverPriorRejectionCalls, runCheckPlan } from './check-plan.ts';
 import { formatUnmatchedClaim, unmatchedClaimDetail, type UnmatchedClaimDetail } from '../functions/managed-sessions.ts';
 import { readLateFile, recompositionRecordOf, overlayOf } from '../functions/late.ts';
@@ -181,7 +181,7 @@ function defaultRunner(skillsRoot: string): RunTool {
       if (tool === 'cmd-verify-plumb.ts') return runCmdVerifyPlumb(args, { stdinText: stdin ?? '' });
       if (tool === 'fidelity-plumb.ts') return runFidelityPlumb(args, { stdinText: stdin ?? '' });
       if (tool === 'task-brief.ts') {
-        const res = await writeTaskBrief({ role: val('--role')!, caseRef: val('--case')!, briefPath: val('--brief')!, outPath: val('--out')!, taskFilePath: val('--task-file')!, ...pickOpts(args, { scope: 'scopePath', note: 'note', round: 'round', run: 'runDir', 'prior-plans': 'priorPlans', 'prior-returns': 'priorReturns', 'prior-notes': 'priorNotes' }) });
+        const res = await writeTaskBrief(taskOptions(args));
         return { code: 0, stdout: `${res.dispatchPrompt}\n`, stderr: '' };
       }
       if (tool === 'refresh-late.ts') {
@@ -346,10 +346,16 @@ async function writerBytes(path: string): Promise<Buffer | null> {
 /** The plan as its writer handed it in, kept outside plan/ (whose other files are removed): the audit writes the converted plan over the draft, and a writer that is given that can only write the whole of it again. */
 const draftFile = (c: CaseState): string => join('cases', c.k, 'source', `${c.plan.index}.json`);
 async function giveBackDraft(c: CaseState): Promise<void> {
-  const file = writerFile(c), now = await readJson(file).catch(() => null), draft = await readJson(draftFile(c)).catch(() => null);
-  if (!isPlanIr(draft) || now === null || isPlanIr(now)) return;
-  const given = withToolTexts(draft as unknown as Record<string, unknown>, now);
-  if (given === draft) await copyFile(draftFile(c), file); else if (given !== null) await writeFile(file, JSON.stringify(given, null, 1) + '\n');
+  const file = writerFile(c), now = await readJson(file).catch(() => null), kept = await readJson(draftFile(c)).catch(() => null);
+  const draft = isPlanIr(now) ? now : now !== null && isPlanIr(kept) ? kept : null;
+  if (draft === null) return;
+  // A rework of the pack before may have put the draft in place already; the plan it was sent as is then the ready one.
+  const given = withToolTexts(draft as unknown as Record<string, unknown>, isPlanIr(now) ? await readJson(join('cases', c.k, 'ready', `${c.plan.index}.json`)).catch(() => null) : now);
+  if (given === null || given === now) return;
+  const before = digestOf(await readFile(file));
+  if (given === kept) await copyFile(draftFile(c), file); else await writeFile(file, JSON.stringify(given, null, 1) + '\n');
+  // The same plan in other words is still what ran.
+  if (isPlanIr(now) && c.ran_sha256 === before) c.ran_sha256 = digestOf(await readFile(file));
 }
 const SENT_PART = /^printf %s ([A-Za-z0-9+/=]+) (>>?)(\/tmp\/[A-Za-z0-9_.-]+)\.b64( && base64 -d )?/;
 /**
@@ -501,7 +507,8 @@ export async function siblingReference(state: PipelineState, c: CaseState): Prom
   if (needed.size === 0) return origin;
   const siblings: SiblingPlan[] = [];
   for (const other of state.cases) {
-    if (other === c || other.stage !== 'ready') continue;
+    // A carried plan that passed and waits for its audit is as good a model as before: the writers go first, so none of them would see one otherwise.
+    if (other === c || (other.stage !== 'ready' && !(other.stage === 'auditing' && other.device_passed === true))) continue;
     const path = join('cases', other.k, 'plan', `${other.plan.index}.json`);
     try { siblings.push({ path, lines: planCommandLines(JSON.parse((await text(path)) ?? 'null')), devicePassed: other.device_passed === true }); } catch { }
   }
@@ -1856,6 +1863,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   const passed = new Set(state.cases.filter((c) => c.device_passed === true));
   // What the devices said of the round that is back and has not been reworked yet. The compile may have stopped before it was read.
   const returned = await latestReturns(roundDirectory(state.plan_dir)), said = returned === null ? null : await rowsOfRound(returned.dir);
+  const blamed = culprits([...(said ?? new Map()).values()].map((found) => found.row));
   const handedIn: CaseState[] = [], unread = new Set<CaseState>();
   const back: CaseState[] = [], again = new Map<CaseState, NonNullable<Awaited<ReturnType<typeof lastFailedRun>>>>();
   const card = await readFile('scope.md', 'utf8').catch(() => ''), waiting = state.cases.filter((c) => c.stage === 'excluded' && AWAITS_RULING.has(c.excluded ?? ''));
@@ -1864,11 +1872,11 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   const staysOut = new Set(waiting.filter((c) => !ruled.has(c)));
   for (const c of state.cases) {
     if (c.record_accepted === undefined && recordAccepted(c)) c.record_accepted = true;
-    const verdict = c.stage === 'ready' ? said?.get(c.autoid)?.row.verdict : undefined;
-    if (verdict === 'pass') passed.add(c); else if (verdict !== undefined) passed.delete(c);
-    const failed = (c.stage === 'excluded' && (c.gave_up !== undefined || ruled.has(c)) || verdict !== undefined && verdict !== 'pass') && c.record_accepted && existsSync(ready(c)) ? await lastFailedRun(state, c) : null;
+    const row = c.stage === 'ready' ? said?.get(c.autoid)?.row : undefined, lost = row !== undefined && failedRow(row, blamed);
+    if (row?.verdict === 'pass') passed.add(c); else if (row !== undefined) passed.delete(c);
+    const failed = (c.stage === 'excluded' && (c.gave_up !== undefined || ruled.has(c)) || lost) && c.record_accepted && existsSync(ready(c)) ? await lastFailedRun(state, c) : null;
     if (failed) again.set(c, failed);
-    if (failed && verdict !== undefined) unread.add(c);
+    if (failed && lost) unread.add(c);
     const stale = c.stopped !== undefined && c.ready_sha256 === undefined && (c.prior?.length ?? 0) > 0;
     // Its writer left nothing new: the file is still what ran.
     if (stale && existsSync(ready(c)) && await sha256File(ready(c)) === await sha256File(writerFile(c)).catch(() => null)) await giveBackRun(c);

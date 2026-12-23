@@ -46,7 +46,7 @@ import {
   type ResolvedCwd,
 } from './workspace-path.ts';
 
-const OPTIONS: Record<string, boolean> = {
+export const TASK_OPTIONS: Record<string, boolean> = {
   role: true,
   case: false,
   brief: false,
@@ -1056,13 +1056,41 @@ const HELP_TEXT = [
   '  5. Single-quote values with spaces; Chinese stage aliases (用例重组/重组, 脚本编写/编写, 保真检查/保真核对/保真, 失败分析/分析) are also accepted.',
 ].join('\n');
 
+/** The options of one task, from its command line. The pipeline makes its tasks in its own process and reads them here too: an option that only one of the two knew was lost without a word. */
+export function taskOptions(argv: readonly string[] | Record<string, string | undefined>): WriteTaskBriefOptions {
+  const args = Array.isArray(argv) ? (parseCliOptions(argv as string[], TASK_OPTIONS, USAGE) as Record<string, string | undefined>) : (argv as Record<string, string | undefined>);
+  const missingSingle = (['case', 'brief', 'out', 'task-file'] as const).filter((k) => !args[k]);
+  if (missingSingle.length) throw new CallFailure('invalid_parameters', `Missing ${missingSingle.map((k) => '--' + k).join(', ')}. Usage: ${USAGE}`, RETRY_NEXT);
+  return {
+    role: args.role!,
+    caseRef: args.case!,
+    briefPath: args.brief!,
+    outPath: args.out!,
+    taskFilePath: args['task-file']!,
+    ...(args.scope !== undefined ? { scopePath: args.scope } : {}),
+    ...(args.note !== undefined ? { note: args.note } : {}),
+    ...(args.round !== undefined ? { round: args.round } : {}),
+    ...(args.run !== undefined ? { runDir: args.run } : {}),
+    ...(args['brief-json'] !== undefined ? { briefJsonPath: args['brief-json'] } : {}),
+    ...(args.item !== undefined ? { itemPath: args.item } : {}),
+    ...(args['prior-plans'] !== undefined ? { priorPlans: args['prior-plans'] } : {}),
+    ...(args['prior-returns'] !== undefined ? { priorReturns: args['prior-returns'] } : {}),
+    ...(args['prior-answers'] !== undefined ? { priorAnswers: args['prior-answers'] } : {}),
+    ...(args['prior-notes'] !== undefined ? { priorNotes: args['prior-notes'] } : {}),
+    ...(args['round-limit'] !== undefined ? { roundLimit: args['round-limit'] } : {}),
+    ...(args.booking !== undefined ? { booking: args.booking } : {}),
+    ...(args.inventory !== undefined ? { inventory: args.inventory } : {}),
+    ...(args.bed !== undefined ? { bed: args.bed } : {}),
+  };
+}
+
 export async function main(argv: string[]): Promise<number> {
   try {
     if (argv.includes('--help') || argv.includes('-h')) {
       process.stdout.write(HELP_TEXT + '\n');
       return 0;
     }
-    const args = parseCliOptions(argv, OPTIONS, USAGE);
+    const args = parseCliOptions(argv, TASK_OPTIONS, USAGE);
     if (args.batch !== undefined) {
       if (args.case !== undefined || args.brief !== undefined || args.out !== undefined || args['task-file'] !== undefined) {
         throw new CallFailure('invalid_parameters', '--batch cannot be combined with single-task options --case/--brief/--out/--task-file', RETRY_NEXT);
@@ -1111,32 +1139,7 @@ export async function main(argv: string[]): Promise<number> {
     if (args['task-dir'] !== undefined || args['out-dir'] !== undefined) {
       throw new CallFailure('invalid_parameters', '--task-dir and --out-dir require --batch', RETRY_NEXT);
     }
-    const missingSingle = (['case', 'brief', 'out', 'task-file'] as const).filter((k) => !args[k]);
-    if (missingSingle.length) {
-      throw new CallFailure('invalid_parameters', `Missing ${missingSingle.map((k) => '--' + k).join(', ')}. Usage: ${USAGE}`, RETRY_NEXT);
-    }
-
-    const written = await writeTaskBrief({
-      role: args.role!,
-      caseRef: args.case!,
-      briefPath: args.brief!,
-      outPath: args.out!,
-      taskFilePath: args['task-file']!,
-      ...(args.scope !== undefined ? { scopePath: args.scope } : {}),
-      ...(args.note !== undefined ? { note: args.note } : {}),
-      ...(args.round !== undefined ? { round: args.round } : {}),
-      ...(args.run !== undefined ? { runDir: args.run } : {}),
-      ...(args['brief-json'] !== undefined ? { briefJsonPath: args['brief-json'] } : {}),
-      ...(args.item !== undefined ? { itemPath: args.item } : {}),
-      ...(args['prior-plans'] !== undefined ? { priorPlans: args['prior-plans'] } : {}),
-      ...(args['prior-returns'] !== undefined ? { priorReturns: args['prior-returns'] } : {}),
-      ...(args['prior-answers'] !== undefined ? { priorAnswers: args['prior-answers'] } : {}),
-      ...(args['prior-notes'] !== undefined ? { priorNotes: args['prior-notes'] } : {}),
-      ...(args['round-limit'] !== undefined ? { roundLimit: args['round-limit'] } : {}),
-      ...(args.booking !== undefined ? { booking: args.booking } : {}),
-      ...(args.inventory !== undefined ? { inventory: args.inventory } : {}),
-      ...(args.bed !== undefined ? { bed: args.bed } : {}),
-    });
+    const written = await writeTaskBrief(taskOptions(args));
     process.stdout.write(`${written.dispatchPrompt}\n`);
     return 0;
   } catch (error) {
