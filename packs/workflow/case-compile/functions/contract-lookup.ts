@@ -572,7 +572,7 @@ function executorLines(source: BlockSource, scope: string, properties: Row): str
   const checks = blockChecks(model, runtime.found_times, runtime.allowed);
   const said = (what: string, runs: string[], all: string[], named = runs): string => {
     const not = all.filter((one) => !runs.includes(one));
-    return runs.length ? `# Executor of this run: ${what} runs for ${list(named)}${not.length ? `; not available: ${list(not)}. A plan that uses one of those is refused` : ''}.` : `# Executor of this run: ${what} is not available. A plan that uses it is refused.`;
+    return runs.length ? `# Executor of this run: ${what} runs for ${list(named)}${not.length ? `; not available: ${list(not)}. A plan that uses one of those is refused` : ''}.` : `# Executor of this run: ${scope} is not available. A plan that uses it is refused.`;
   };
   if ('assertions' in properties || scope === 'EXPECT_FROM') {
     const runs = scope === 'EXPECT_FROM' ? checks.kept : checks.literal;
