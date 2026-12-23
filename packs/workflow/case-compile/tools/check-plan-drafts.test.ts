@@ -150,6 +150,8 @@ test('the task names the ops of a check in steps, and the task and the look-up a
     const taken = ['same', 'differs'].filter((relation) => one.check(compared(relation)).ok), task = await summarizeRunPlanSchema(join(dir, name));
     assert.deepEqual(/relation=\[([^\]]*)\]/.exec(task!)?.[1]!.split('/') ?? [], taken, `${name}: ${task}`);
     assert.deepEqual(/relation runs for ([a-z, ]+)/.exec(look)?.[1]!.split(', ') ?? [], taken, `${name}: ${look}`);
+    const [, calls = ''] = /Allowed calls of steps and blocks \(\d+\): (.*)$/m.exec(task!) ?? [], [, checks = ''] = /Assertions run as (.*?): /.exec(task!) ?? [];
+    assert.deepEqual([calls.split(', ').filter((call) => call.startsWith('check.')), checks.split(', ').every((call) => call.startsWith('check.'))], [[], true], task!);
     const refusedOp = (op: string): boolean => one.check(draft({ expects: [{ ...judged, op, ...(op === 'found_times' ? { count: 3 } : {}) }] })).problems.some((problem) => problem.pointer === '/expects/0/op');
     assert.deepEqual(/Op of a check in expects: none \(the text is found\)(?:, (.*))?$/m.exec(task!)?.[1]?.split(', ') ?? [], ['not_found', 'equals', 'found_times'].filter((op) => !refusedOp(op)), `${name}: ${task}`);
     named.push(taken.join());

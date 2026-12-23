@@ -330,7 +330,9 @@ export async function summarizeRunPlanSchema(runDirectory: string): Promise<stri
     if (!schema || !inputs) return null;
     const defs = isRecord(schema.$defs) ? schema.$defs : {}, variants = isRecord(defs.call) && Array.isArray(defs.call.oneOf) ? defs.call.oneOf.filter(isRecord) : [];
     const calls = variants.map((v) => { const p = isRecord(v.properties) ? v.properties : {}, kw = isRecord(p.keywords) && Array.isArray(p.keywords.required) ? p.keywords.required as string[] : []; return `${isRecord(p.object) ? p.object.const : '?'}.${isRecord(p.method) ? p.method.const : '?'}${kw.length ? `(req:${kw.join(',')})` : ''}`; });
-    const checks = calls.filter((call) => call.startsWith('check_point.')), sent = calls.filter((call) => !checks.includes(call));
+    // A method that takes the text of an assertion is refused as a call of a step. The profile says which these are; they were known by the name of the object that one executor gives them.
+    const asserting = new Set(inputs.profile.allowed.filter((call) => Object.values(call.parameters).includes('literal_assertion')).map((call) => `${call.object}.${call.method}`));
+    const checks = calls.filter((call) => asserting.has(call.split('(')[0]!)), sent = calls.filter((call) => !checks.includes(call));
     const bProps = isRecord(schema.properties) && isRecord(schema.properties.blocks) && isRecord(schema.properties.blocks.items) && isRecord(schema.properties.blocks.items.properties) ? schema.properties.blocks.items.properties : {};
     const enumOf = (k: unknown) => (isRecord(k) && Array.isArray(k.enum) ? [...new Set(k.enum as string[])].join('/') : '');
     // What a check can say, as the self-check takes it. One list for steps and blocks offered `found` to an entry of expects, which has no such op, and both relations to a run whose executor tells none.
