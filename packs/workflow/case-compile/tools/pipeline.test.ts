@@ -643,6 +643,26 @@ test('the note of a rewrite after an audit, in this round or the next, has the w
   assert.ok(c.review!.at(-1)!.length < 1700, 'the reasons share the room of one note');
 });
 
+// A renewal has every plan audited again. At 12 of 437 real verdicts that were not "preserved", some of 112 plans that had passed would have been written anew on the word of one auditor.
+test('a plan that passed on the device is sent back only when a second auditor finds its scenario changed too, and a verdict that cannot be used is asked for once more', async () => {
+  const refusal = { ready: false, merged: [], skipped: [], attention: [{ file: '00.json', state: '未确认', message: '合成：审计判步骤 a2 改了场景' }], rows: [{ file: '00.json', n: 'a2', verdict: 'changed', step_indices: [1], rationale: '合成理由' }] };
+  const broken = { ready: false, merged: [], skipped: [], attention: [{ file: '00.json', state: '未知', message: '合成：少一行判断' }] }, kept = { ready: true, merged: [], attention: [], skipped: [] };
+  for (const [passed, answers, ends] of [[true, [refusal, kept], 'ready'], [true, [refusal, refusal], 'writing'], [false, [refusal], 'writing'], [false, [broken, kept], 'ready'], [false, [broken, broken], 'stopped']] as const) {
+    await world(1);
+    let n = 0;
+    const t = tools((tool) => (tool === 'fidelity-apply.ts' ? ok(JSON.stringify(answers[n++])) : undefined)), state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model'), c = state.cases[0]!, audit = join('cases', '00', 'audit');
+    Object.assign(c, { stage: 'auditing', audits: 1, attempts: { recompose: 1, write: 1 }, record_accepted: true, ...(passed ? { device_passed: true } : {}) });
+    await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
+    await mkdir(audit, { recursive: true }); await writeFile(join(audit, '00.aaaa1111.brief.json'), '{}');
+    for (const [k] of answers.entries()) {
+      await writeFile(join(audit, '00.aaaa1111.verdict.json'), '{}');
+      const step = await next(state, '审计 00', gates(t.run));
+      if (k + 1 < answers.length) assert.deepEqual([step.actions.map((action) => action.label), readdirSync(audit).sort()], [['审计 00'], ['00.aaaa1111.brief.json', '00.aaaa1111.first-audit.json']], 'a second auditor, who does not see the first verdict');
+    }
+    assert.deepEqual([c.stage, n], [ends, answers.length], JSON.stringify([passed, c.stopped, c.review]));
+  }
+});
+
 test('a judgment Plumb holds for review goes to the blind auditor once; a plan that had its rewrite stops where Plumb rejects it or the blind auditor holds changed', async () => {
   await world(1);
   const plumbVerdict = (action: string) => JSON.stringify({ steps: [{ n: 'a2', verdict: 'changed', step_indices: [1], rationale: '合成：Plumb 判改变', model_judgment: { choice: '改变', confidence: 0.91, gate: { action } } }, { n: 'a3', verdict: 'preserved', step_indices: [2], rationale: '合成' }] });

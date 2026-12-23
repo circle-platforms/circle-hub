@@ -1380,6 +1380,13 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
   const applied = await g.run('case-compile', 'fidelity-apply.ts', ['--run', state.plan_dir, '--plans', plans, '--briefs', audits]);
   if (applied.code !== 0) return rejected(`场景保真审计没有做完：${words(applied)}`, `The scenario fidelity audit could not be completed: ${toldModel(applied)}`, 'audit_unfinished');
   const refused = auditRefusal(applied), { findings, advice } = auditForWriter(applied);
+  // One more auditor, who is not told of the first, is asked where a verdict cannot be used, which is no fault of the plan, and where an auditor finds the scenario changed in a plan that
+  // passed on the device: an audit found it kept before that run, and the plan is the same.
+  if (refused && afterAudit && c.audits === 1 && (c.device_passed === true || !planRefused(applied))) {
+    for (const name of (await readdir(audits)).filter((one) => one.endsWith('.verdict.json'))) await rename(join(audits, name), join(audits, name.replace(/\.verdict\.json$/, '.first-audit.json')));
+    (c.review ??= []).push(planRefused(applied) ? `场景保真：${planName(c)}上机通过过，第一位审核认为场景变了，再请一位审核，两位都这样认为才退回（${auditFindings(applied, NOTE_CHARS)}）` : `场景保真：第一位审核交回的结果不能用，再请一位审核（${refused.slice(0, NOTE_CHARS)}）`);
+    return auditDue(c);
+  }
   if (refused && !planRefused(applied)) return rejected(`场景保真审计没有做完，审核交回的结果不能用：${refused}`, `The scenario fidelity audit gave no usable verdict: ${findings}`, 'audit_unfinished');
   if (refused) {
     const unsure = await reviewZoneVerdicts(audits);

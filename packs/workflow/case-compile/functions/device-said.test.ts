@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { BriefKnowledge } from './authoring-brief.ts';
-import { compileRuns, pastOutputs, stepsOfLog, type CaseRun } from './device-runs.ts';
+import { compileRuns, passShowsNothing, pastOutputs, stepsOfLog, type CaseRun } from './device-runs.ts';
 import { beforeThisCompile, deviceSaid, passedRuns, repliesToReads } from './device-said.ts';
 import { DEVICE_HISTORY_SCHEMA } from './device-history.ts';
 
@@ -25,6 +25,15 @@ test('a runner log gives the steps in their order with what each answered, and o
     ['192.0.2.70 in config', 'system time 7 49 7', ''], ['192.0.2.70 in config', 'widget pool w1', ''], ['host client1', 'fetch /a', 'HTTP 200'],
     ['192.0.2.70 in enable', 'show widget stats "w1"', 'hits of w1: 3\nINFO 2026 Dec 19 07:49:14 pool of w1 is up, port 10003'], ['192.0.2.70 in config', 'no widget', '']]);
   assert.equal(stepsOfLog('#######   begin case: c1\nframework bytes=258 sha256=674bdc02\n#######   end case: c1'), null);
+});
+
+test('what a check on a host was given of another command is no answer of its own command, and a pass is worth nothing whose lookups failed or whose output was only checked for what is not there and was empty', () => {
+  const log = (...reply: string[]): string => at('07:49:14', 'client1 executes command: ls /tmp/first', 'client1 executes command: dig @192.0.2.9 a.example', '#### Success Num 1: successed to find 1 in : ', ...reply, 'client1# ');
+  const replies = (text: string): string[] => stepsOfLog(text)!.map((step) => step.reply);
+  assert.deepEqual([replies(log('ls /tmp/first', 'first 1')), replies(log('dig @192.0.2.9 a.example', 'status: NOERROR 1'))], [['', ''], ['', 'status: NOERROR 1']]);
+  const empty = at('07:49:14', '192.0.2.70 - sends command in enable: show widget log', '#### Success Num 1: successed not to find drop in : ', 'show widget log', 'DEMO#');
+  assert.deepEqual([passShowsNothing(empty, ['show widget log'], false), passShowsNothing(empty.replace('DEMO#', 'start of log\n2026-12-19 07:49:14 DEMO#'), ['show widget log'], false), passShowsNothing(empty, [], false)], [true, false, false]);
+  assert.deepEqual(['SERVFAIL', 'NOERROR'].map((status) => passShowsNothing(log('dig @192.0.2.9 a.example', `status: ${status} 1`), [], true)), [true, false]);
 });
 
 test('the forms of the lines of a read stand with the number of reads that showed them, the most frequent first, and the newest run of the case is not repeated', () => {
@@ -83,18 +92,22 @@ test('the runs are read from the work folder of the compile: every round of the 
     };
     await round('.', 'build-1', [['c1', 'pass', logOf('07:00:00', 'widget pool w1', 'fetch /a', 3)], ['c2', 'fail', logOf('07:00:01', 'widget pool w1', 'fetch /b', 5)]]);
     await round('rework-2', 'build-1', [['c1', 'fail', logOf('08:00:00', 'widget pool w1', 'fetch /a', 0)]]);
+    // The reading of its second request is one command behind, and the log came back without its first steps.
+    const behind = at('07:30:00', '#######   step9: read', '192.0.2.70 - sends command in enable: show widget stats "w1"', '#### Success Num 1: successed to find hits in : ', 'show widget stats "w1"', 'no widget is up', 'DEMO#',
+      'client1 executes command: fetch /a', 'client1 executes command: fetch /b', '#### Success Num 2: successed to find 200 in : ', 'fetch /a', 'HTTP 200', 'client1# ');
+    await round('rework-1', 'build-1', [['c2', 'pass', behind]]);
     await round('renew-0', 'build-0', [['c2', 'fail', logOf('06:00:00', 'widget pool w1', 'fetch /old', 9)]]);
-    await put('pipeline.json', { schema: 'compile-pipeline@1', plan_dir: 'rework-2/plan-run', plan_history: [{ run: 'r0', dir: 'renew-0/plan-run' }, { run: 'r1', dir: 'plan-run' }], cases: ['c1', 'c2'].map((id, n) => ({ k: '0' + n, autoid: id, plan: { item: 'n/' + id, index: '0' + n } })) });
+    await put('pipeline.json', { schema: 'compile-pipeline@1', plan_dir: 'rework-2/plan-run', plan_history: [{ run: 'r0', dir: 'renew-0/plan-run' }, { run: 'r1', dir: 'plan-run' }, { run: 'r2', dir: 'rework-1/plan-run' }], cases: ['c1', 'c2'].map((id, n) => ({ k: '0' + n, autoid: id, plan: { item: 'n/' + id, index: '0' + n } })) });
     await put('rework-2/plan-run/run.json', { command_policy: { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [] } });
     const node = (path: string, children: string[]) => [path, { path, children: children.map((name) => ({ name, path: `${path}/${name}` })), entries: children.length ? [] : [{}] }] as const;
     const knowledge = { root: 't', nodes: new Map([node('/commands', ['show']), node('/commands/show', ['widget']), node('/commands/show/widget', ['stats']), node('/commands/show/widget/stats', [])]), lines: new Map() } as unknown as BriefKnowledge;
     const said = (await deviceSaid({ root, run: 'rework-2/plan-run', caseIds: new Set(['c1']), knowledge })).join('\n');
     assert.match(said, /- log returns-1\/c1\.txt, plan plans-1\/00\.json\./);
-    assert.match(said, /- show widget stats \(2 more read\(s\)\)\n  · hits of w1: 5 \(lines of this form: 2 read\(s\)\)\n      case c2, returns-1, after host client1: fetch \/b/);
+    assert.match(said, /- show widget stats \(3 more read\(s\)\)\n  · no widget is up \(lines of this form: 1 read\(s\)\)\n      case c2, rework-1\/returns-1, whose log does not show what was sent before\n  · hits of w1: 5 \(lines of this form: 2 read\(s\)\)\n      case c2, returns-1, after host client1: fetch \/b/);
     assert.ok(!said.includes('/old'), 'the device had another build in that round');
     const { runs, placeOf } = await compileRuns({ root, run: 'rework-2/plan-run', knowledge });
     assert.deepEqual(pastOutputs(runs, placeOf('show widget stats "w9"')!).map((one) => [one.case, one.round, one.verdict, one.command, one.lines[0], one.log]), [
-      ['c1', 3, 'fail', 'show widget stats "w1"', 'hits of w1: 0', 'rework-2/returns-1/c1.txt'], ['c2', 2, 'fail', 'show widget stats "w1"', 'hits of w1: 5', 'returns-1/c2.txt'], ['c1', 2, 'pass', 'show widget stats "w1"', 'hits of w1: 3', 'returns-1/c1.txt']]);
+      ['c1', 4, 'fail', 'show widget stats "w1"', 'hits of w1: 0', 'rework-2/returns-1/c1.txt'], ['c2', 3, 'inconc', 'show widget stats "w1"', 'no widget is up', 'rework-1/returns-1/c2.txt'], ['c2', 2, 'fail', 'show widget stats "w1"', 'hits of w1: 5', 'returns-1/c2.txt'], ['c1', 2, 'pass', 'show widget stats "w1"', 'hits of w1: 3', 'returns-1/c1.txt']]);
     assert.equal(placeOf('widget pool w1'), null, 'a command that configures has no place among the reads');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
