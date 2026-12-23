@@ -420,6 +420,11 @@ test('recorded distinct failed versions have bounded conclusions and invalid def
   const [, used] = JSON.parse(await readFile(join(dir, 'left', 'delivery.json'), 'utf8')).cases;
   assert.deepEqual([used.closing, used.rounds, used.audit_rounds, used.pending], ['authoring_failure', 1, 2, undefined]);
   assert.match(JSON.parse(sentBack.stdout).reply, /合成用例 102：测试执行 1 次，都未通过；另有 2 轮写好的自动化用例没有通过独立审核，没有测试执行。/);
+  // So do three rounds on the device, of which one had the plan of the one before.
+  await writeFile(join(dir, 'pipeline.json'), JSON.stringify({ schema: 'compile-pipeline@1', plan_run: PLAN2, plan_dir: 'plan-run', open: PLAIN_OPEN, cases: [{ autoid: CASES[1], stage: 'excluded', device_rounds: 3 }] }));
+  assert.equal((await run(rerun, await notes(judgedOnly), join(dir, 'ran-again'), `${WHOLE},${AGAIN},${FINAL}`, undefined, ['--state', join(dir, 'pipeline.json')])).code, 0);
+  const [, again] = JSON.parse(await readFile(join(dir, 'ran-again', 'delivery.json'), 'utf8')).cases;
+  assert.deepEqual([again.closing, again.rounds, again.pending], ['authoring_failure', 1, undefined]);
 
   const plan7 = planRun(PLAN7, CASES.slice(0, 3), [CASES[3]], '2'), plan8 = planRun(PLAN8, CASES.slice(0, 3), [CASES[3]], '3');
   const three = await hub(undefined, undefined, { [R2]: [job('h', R2, PLAN7, CASES.slice(0, 3), plan7.workbook, ['pass', 'fail', 'pass'])], [R3]: [job('k', R3, PLAN8, CASES.slice(0, 3), plan8.workbook, ['pass', 'fail', 'pass'])] }, { [PLAN7]: plan7, [PLAN8]: plan8 }, [WHOLE, R2, R3, FINAL]); t.after(three.close);
