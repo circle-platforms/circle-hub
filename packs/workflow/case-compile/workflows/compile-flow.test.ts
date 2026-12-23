@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { labelOf } from '../functions/generated/vocabulary.ts';
+import { ATTRIBUTION, labelOf } from '../functions/generated/vocabulary.ts';
+import { NOTE_MAX } from '../functions/generated/skills/failure-attribution/attribution/core.ts';
 import { MAX_ROUNDS } from '../functions/delivery.ts';
 import { SYSEXITS } from '../functions/sysexits.ts';
 import { plumbGatePayloadError } from '../functions/plumb-cli.ts';
@@ -518,11 +519,12 @@ test('a writer has a structured hand-back and a normal text ending without a pla
   const writers = schemas.filter(row => row.label.startsWith('编写 '));
   assert.equal(writers.length, 3);
   for (const { schema, prompt } of writers) {
-    assert.deepEqual(schema, {
-      type: 'object', additionalProperties: false, required: ['outcome', 'reason'],
-      properties: { outcome: { type: 'string', enum: ['written', 'blocked'] }, reason: { type: 'string', description: 'The observed obstacle when blocked; an empty string when written.' } },
-    });
-    assert.match(prompt, /Write the task's plan file and run its offline self-check before calling structured_output/);
+    const { required, additionalProperties, properties } = schema as { required: string[]; additionalProperties: boolean; properties: Record<string, { type: string; enum?: string[]; description: string }> };
+    assert.deepEqual([required, additionalProperties, properties.outcome!.enum], [['outcome', 'reason'], false, ['written', 'blocked']]);
+    // What each outcome says is told once, where the outcome is given.
+    for (const { description } of Object.values(properties)) { assertEnglish(description); assert.ok(!prompt.includes(description)); }
+    for (const outcome of ['written', 'blocked']) assert.ok(properties.outcome!.description.includes(outcome + ': ') && !prompt.includes(outcome), outcome);
+    assert.match(prompt, /structured_output.*ends your work/);
   }
   assert.ok(schemas.filter(row => !row.label.startsWith('编写 ')).every(row => row.schema === undefined));
 });
@@ -574,10 +576,25 @@ test('a failed analysis brief is recorded and does not discard independently ava
   assert.ok(world.logs.includes('失败分析 00 的任务书未生成'), 'the log says what did not happen; the words of the tool are in the checkpoint');
   // The analyst hands back a code of the cause: which ones there are is a list, and what they are called in Chinese is for the report.
   const { attribution } = (asked[0] as { properties: Record<string, { enum?: string[]; description: string }> }).properties;
-  assert.ok(attribution!.enum!.includes('data_gap')); assertEnglish(attribution!.description);
+  assert.deepEqual(attribution!.enum, ATTRIBUTION); assertEnglish(attribution!.description);
   const state = readJson('pipeline.json');
   assert.equal(state.cases[0].prior[0].notes, undefined);
   assert.ok(state.cases[1].prior[0].notes);
+});
+
+// Matrix rows 156 and 377. A cause that was not found had two forms, the code `unattributed` and no code at all, and a third text asked for an unknown verdict. A defect of the device was to be named
+// "only when the task file allows it", which no task file ever says: 22 to 27 of 41 analysts of one round looked for it, and one left out the defect it suspected.
+test('an analysis is asked for its cause in one way, also where it finds none, and under no condition that it cannot look up', async () => {
+  const asked: Array<{ prompt: string; schema: { required: string[]; properties: Record<string, { description: string }> } }> = [];
+  const w = await makeWorld({ verdict: (run) => (run === 1 ? 'fail' : 'pass'), attributor: ({ prompt, schema }) => { asked.push({ prompt, schema: schema as (typeof asked)[number]['schema'] }); return { judged: '未通过', cause: '合成', remedy: '合成', evidence: LOG_LINE, attribution: 'unattributed' }; } });
+  assert.equal((await w.run(startArgs())).status, 'done');
+  const [{ prompt, schema }] = asked as [(typeof asked)[number]], role = SUBAGENT_ROLES.find((one) => one.key === 'attribute')!.body, told = [prompt, JSON.stringify(schema), role].join('\n');
+  assert.ok(schema.required.includes('attribution'));
+  assert.equal(told.split('`unattributed`').length, 2, 'what it stands for is said once');
+  assert.doesNotMatch(told, /unsure|verdict unknown|task file allows/);
+  // The one number the program holds the passage to.
+  assert.ok(schema.properties.evidence!.description.includes(NOTE_MAX.toLocaleString('en-US') + ' characters'));
+  assert.deepEqual((readJson(join('notes', '00.json')).cases[autoidOf(0)] as { attribution: string }).attribution, 'unattributed');
 });
 
 test('an analysis that got no answer is not recorded as made: a round in which none was answered stops the launch once, and the next launch asks again', async () => {

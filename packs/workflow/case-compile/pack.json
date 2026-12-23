@@ -509,8 +509,8 @@
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/agent.ts",
-      "sha256": "c8f57b3833288f45875c35fa51638238263ad9e61040d6bc908fb5def6c3a4e7",
-      "size": 10739
+      "sha256": "f14e462a62c40dc92ac0d8409352d08af17c4411b67d0983f13f559bd8e7cd18",
+      "size": 10563
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/core.ts",
@@ -789,8 +789,8 @@
     },
     {
       "path": "functions/rework-conflicts.ts",
-      "sha256": "e83eaebf6547c81983577979dc5db98458c988e2e0a664a71ef91d3ab2801797",
-      "size": 10820
+      "sha256": "9a660718539d314b838f5e04979b27741a05d305655c1c9cce2c60871c956529",
+      "size": 10754
     },
     {
       "path": "functions/rework-history.ts",
@@ -1539,8 +1539,8 @@
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "39a0f8586d41e984ef04ccf4d1f3baecc5ca0f6972e054d34cfca4506d4c7bba",
-      "size": 71519
+      "sha256": "36706d505d09e8b6b2f2bb9cd35e59912a7ffffba088ee3b2ed12b3c8c1ed934",
+      "size": 69473
     }
   ]
 }

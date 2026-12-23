@@ -59,13 +59,13 @@ const CATEGORY_PREFIX = /^(参数无效|无权限|不存在|已被占用|暂时�
 // For Circle's display: the subagents sent so far by stage, the total last said for each stage, and a subagent's name with its case's mind-map id.
 const SENT = { 重组: 0, 编写: 0, 审计: 0, 失败分析: 0 }, SAID = {}
 const shown = (label, autoid) => (autoid ? label + ' · ' + autoid : label)
-const HAND_BACK = 'Hand the conclusion back as structured output: judged, cause, remedy and evidence are required. judged, cause and remedy are sentences in Chinese for the user\'s report, written with the canonical terms (通过/未通过/没有得出结论, 测试环境, 测试用例, 测试执行, 执行器) and curved quotes “”; judged says that it is the model\'s judgment and not confirmed, as in （模型的判断，未经确认）. Leave out of them internal IDs (run_*, usr_*, exe_*), references (tree:..., src:..., rec:...), file paths and names (delivery.md, log.txt, index.json), digests, excerpt ids, JSON field names (defect_candidate, author_conflict) and English enum words (hypothesis, fail, inconc). evidence names lines of an excerpt of the task file (or of one device output file it lists); do not copy the text. Give defect_candidate or author_conflict only when the task file allows it, and attribution only as one of the listed codes, left out when unsure.'
-const WRITER_HAND_BACK = 'This workflow call also provides structured_output. Write the task\'s plan file and run its offline self-check before calling structured_output with outcome "written" and an empty reason. If an observed obstacle prevents you from completing the task, retain any draft and call structured_output with outcome "blocked" and a concise reason in Chinese. Describe the actual obstacle without including credentials or copying command output. The result is returned by this tool; a text summary of what you intend to do does not complete the task.'
+// Said to a subagent that hands its result back through a schema. What the fields hold is said in the schema alone, and what an analyst writes in them in its role.
+const HAND_BACK = 'Hand the task back with structured_output, not with a reply. The call ends your work on this case.'
 const WRITER_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['outcome', 'reason'],
   properties: {
-    outcome: { type: 'string', enum: ['written', 'blocked'] },
-    reason: { type: 'string', description: 'The observed obstacle when blocked; an empty string when written.' },
+    outcome: { type: 'string', enum: ['written', 'blocked'], description: 'written: the plan file holds the plan you hand in, and its self-check has run. blocked: an obstacle keeps you from handing in a plan.' },
+    reason: { type: 'string', description: 'When blocked, the obstacle you observed, in one or two Chinese sentences without credentials or command output. Empty when written.' },
   },
 }
 const again = '再启动 compile-flow（参数不变），它从状态接着做'
@@ -268,7 +268,7 @@ async function writeLoop(judge) {
     const stage = action.label.split(' ')[0]
     if (stage in SENT) SENT[stage] += 1
     const writer = action.subagent_type === 'case-compile:compile-writer'
-    const prompt = writer ? action.description + '\n\n' + WRITER_HAND_BACK : action.description
+    const prompt = writer ? action.description + '\n\n' + HAND_BACK : action.description
     running.set(action.label, invokeAgent(prompt, { agentType: action.subagent_type, label: shown(action.label, action.autoid), phase: stage, ...(writer ? { schema: WRITER_SCHEMA } : {}) }).then(result => {
       // The hand-back only ends the invocation. The pipeline reads and judges the actual output file, including after a writer reports a blocker.
       const byItself = result.value !== null && result.value !== undefined
@@ -404,22 +404,22 @@ async function resubmitPlans(s, label) {
 const ANALYSIS = {
   type: 'object', additionalProperties: false,
   properties: {
-    judged: { type: 'string', description: 'The conclusion for this case and its cause, in one or two Chinese sentences for the user\'s report, as the model judgment it is (not confirmed): say so in the sentence, as in （模型的判断，未经确认）. Use the conclusion words the task file names (通过, 未通过, 没有得出结论) and the canonical terms 测试环境, 测试用例, 测试执行, 执行器, with curved quotes “”. Leave out internal IDs (run_*, usr_*, exe_*), references (tree:..., src:..., rec:...), file names (delivery.md, log.txt, index.json), JSON field names (defect_candidate, author_conflict) and English enum words (hypothesis, fail, inconc).' },
-    cause: { type: 'string', description: 'How the device answered and where that differs from the expectation, in one Chinese sentence for the user\'s report. Use the canonical terms and curved quotes “”; leave out internal IDs, references, file names, JSON field names and English enum words.' },
-    remedy: { type: 'string', description: 'What happens next and who does it, in Chinese for the user\'s report. When the manual or an example supports a hypothesis that has not been tried yet, name it here. Use the canonical terms and curved quotes “”; leave out internal IDs, references, file names, JSON field names and English enum words.' },
-    evidence: { type: 'object', additionalProperties: false, description: 'The passage that shows the failure, named and not copied: an excerpt of the task file by its id, or one device output file of this case by its path, with the first and last line (at most 30 lines). The program takes the text.', properties: { excerpt: { type: 'string', description: 'The id of an excerpt of the task file, such as E1 or S2.' }, file: { type: 'string', description: 'Instead of excerpt: the path of a device output file the task file lists.' }, from_line: { type: 'integer' }, to_line: { type: 'integer' } }, required: ['from_line', 'to_line'] },
+    judged: { type: 'string', description: 'What the device run of the case came to and why, in one or two Chinese sentences for the user\'s report. The verdict is that of the run, also where its cause is not settled.' },
+    cause: { type: 'string', description: 'How the device answered and where that differs from the expectation, in one Chinese sentence for the user\'s report.' },
+    remedy: { type: 'string', description: 'What happens next and who does it, in Chinese for the user\'s report.' },
+    evidence: { type: 'object', additionalProperties: false, description: 'The passage that shows the failure, named and not copied: an excerpt of the task file by its id, or one device output file of this case by its path, with the first and the last line by the numbers printed at the left of the excerpt. The program takes whole lines from the first one on, up to 4,000 characters.', properties: { excerpt: { type: 'string', description: 'The id of an excerpt of the task file, such as E1 or S2.' }, file: { type: 'string', description: 'Instead of excerpt: the path of a device output file the task file lists.' }, from_line: { type: 'integer' }, to_line: { type: 'integer' } }, required: ['from_line', 'to_line'] },
     commands_to_check: { type: 'array', items: { type: 'string' }, description: 'Optional. Commands the next writing round should have the manual entry of, each as it is typed, without its values.' },
     read_beyond_packet: { type: 'array', items: { type: 'string' }, description: 'Optional. The files read besides the task file, when its material was not enough.' },
-    attribution: { type: 'string', description: 'Optional. The registered code of the cause. Leave it out when unsure.' },
-    defect_candidate: { type: 'object', additionalProperties: false, description: 'Optional, only when the device itself is suspected and the task file allows it.', properties: { repro: { type: 'string', description: 'User-facing Chinese reproduction steps using canonical terms.' }, expected: { type: 'string', description: 'One expected result, copied verbatim from the test case.' }, actual: { type: 'object', additionalProperties: false, description: 'What the device answered, named and not copied, as evidence is.', properties: { excerpt: { type: 'string' }, file: { type: 'string' }, from_line: { type: 'integer' }, to_line: { type: 'integer' } }, required: ['from_line', 'to_line'] } }, required: ['repro', 'expected', 'actual'] },
-    author_conflict: { type: 'object', additionalProperties: false, description: 'Optional, only when the test case and the manual of the same build contradict each other. With attribution author_input the case is not run again until its author or the user has ruled on it.', properties: { author: { type: 'string', description: 'One line, copied verbatim from the test case.' }, manual: { type: 'string', description: 'Copied verbatim from the manual.' }, reference: { type: 'string', description: 'The reference of the manual entry alone, tree:…@…, without the file name, line number or source printed beside it.' } }, required: ['author', 'manual', 'reference'] },
+    attribution: { type: 'string', description: 'The registered code of the cause, as your instructions explain them.' },
+    defect_candidate: { type: 'object', additionalProperties: false, description: 'Optional, when the device itself is suspected.', properties: { repro: { type: 'string', description: 'User-facing Chinese reproduction steps using canonical terms.' }, expected: { type: 'string', description: 'One expected result, copied verbatim from the test case.' }, actual: { type: 'object', additionalProperties: false, description: 'What the device answered, named and not copied, as evidence is.', properties: { excerpt: { type: 'string' }, file: { type: 'string' }, from_line: { type: 'integer' }, to_line: { type: 'integer' } }, required: ['from_line', 'to_line'] } }, required: ['repro', 'expected', 'actual'] },
+    author_conflict: { type: 'object', additionalProperties: false, description: 'Optional, when the test case and the manual of the same build contradict each other.', properties: { author: { type: 'string', description: 'One line, copied verbatim from the test case.' }, manual: { type: 'string', description: 'Copied verbatim from the manual.' }, reference: { type: 'string', description: 'The reference of the manual entry alone, tree:…@…, without the file name, line number or source printed beside it.' } }, required: ['author', 'manual', 'reference'] },
   },
-  required: ['judged', 'cause', 'remedy', 'evidence'],
+  required: ['judged', 'cause', 'remedy', 'evidence', 'attribution'],
 }
 // The codes come from the position (pipeline.ts reads them from the generated vocabulary): the hand-back takes one of them and nothing else, so
 // a cause written in other words is refused where the model writes it and not after the analysis is done.
 const analysisSchema = (codes) => (Array.isArray(codes) && codes.length
-  ? { ...ANALYSIS, properties: { ...ANALYSIS.properties, attribution: { type: 'string', enum: codes.map((c) => c.code), description: 'Optional. The registered code of the cause, as your instructions explain them. Leave it out when unsure.' } } }
+  ? { ...ANALYSIS, properties: { ...ANALYSIS.properties, attribution: { ...ANALYSIS.properties.attribution, enum: codes.map((c) => c.code) } } }
   : ANALYSIS)
 
 async function analyze(g, s, rows) {

@@ -1069,7 +1069,6 @@ test('attribution instructions disclose marker observations and consume generate
   const body = resolveSubagentRole('attribute')!.body;
   for (const code of ATTRIBUTION) assert.ok(body.includes(labelOf('attribution', code)), code);
   assert.ok(body.includes('not whether the root cause'));
-  assert.ok(body.includes('keep the cause unknown'));
   assert.ok(!body.includes('属于本条自动化用例自己的命令顺序'));
 });
 
