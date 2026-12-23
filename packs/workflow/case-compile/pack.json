@@ -279,8 +279,8 @@
     },
     {
       "path": "functions/checks.ts",
-      "sha256": "a9681ce55c28b2f6d80707c6e40ed70563f3b1b2588a06fa349fd74bde080145",
-      "size": 63229
+      "sha256": "9d11f2e205c9c7c2061ddee6c19b22d49d8c99d5892c65b1f6492b6b2a409647",
+      "size": 63250
     },
     {
       "path": "functions/client-cli.ts",
@@ -789,8 +789,8 @@
     },
     {
       "path": "functions/runner-version.ts",
-      "sha256": "47ceffaa1332800170b011c5d11a416bc4e0ebfd683b4ec4e229949a65cd2844",
-      "size": 13529
+      "sha256": "24a42246e3524b51b05b0166f21a0ac0f622c8554640c0ba7e062863b34b76a2",
+      "size": 18817
     },
     {
       "path": "functions/runtime-contract.ts",

@@ -4,7 +4,7 @@ import { coreModel } from '../testing/workbook-model.ts';
 import { fixture, session } from '../testing/managed.ts';
 import { executionVolumes, generateWorkbook } from './generate.ts';
 import { readWorkbook } from './workbook.ts';
-import { coversOriginals, PROTOCOL, validCertification, type Certification } from './runner-version.ts';
+import { coversOriginals, PROTOCOL, unboundOriginals, validCertification, type Certification } from './runner-version.ts';
 import { readSlots } from './slots.ts';
 
 function v2() {
@@ -92,6 +92,22 @@ test('a captured configuration check cannot replace the subsequent structured ex
   input.expects[0].register='selected';
   input.steps[2].cleanup=true;
   assert.equal(check(),false);
+});
+
+// The refusal that eight hand-ins of four writers met in one compile on 2026-12-23 said only that something was not bound; one writer met it five times.
+test('a criterion that does not stand for its expectation is told by the place, what is there and what is taken', () => {
+  const { recipe } = v2(), nodes = recipe.fields.expected_nodes as Array<Record<string, unknown>>, reference = String(nodes[0]!.reference);
+  const told = (change: (plan: typeof recipe.slots) => void) => { const plan = structuredClone(recipe.slots); change(plan); const found = unboundOriginals(plan, recipe.profile, nodes, recipe.fields.bed_services); return found && [found.path, found.message, found.english]; };
+  assert.equal(told(() => undefined), null);
+  const says = (change: Parameters<typeof told>[0], path: string, ...facts: string[]) => { const [at, ...texts] = told(change)!; assert.equal(at, path); for (const text of texts) for (const fact of facts) assert.ok(text!.includes(fact), `${fact}: ${text}`); };
+  const row = (plan: typeof recipe.slots) => plan.execution_requirements![0]!;
+  says((plan) => { row(plan).criterion = 'other@1'; }, '/execution_requirements/0/criterion', 'other@1', 'length@1', `${session.object}.${session.method}`);
+  says((plan) => { row(plan).after = 7; }, '/execution_requirements/0/after', '7', String(recipe.slots.steps.length));
+  says((plan) => { row(plan).expectation = 'src:other'; }, '/execution_requirements/0/expectation', 'src:other', reference);
+  says((plan) => { plan.execution_requirements!.push({ ...row(plan) }); }, '/execution_requirements/1/expectation', reference);
+  says((plan) => { plan.criteria = [{ id: 'one' }]; }, '/criteria', 'criteria');
+  says((plan) => { plan.expects = [{ text: 'refused', quote: { reference, text: 'x' }, after: 1, op: 'not_found' }]; }, '/expects/0');
+  says((plan) => { plan.steps[0]!.keywords = { context: 'elsewhere' }; }, '/steps/0/keywords/context', 'elsewhere', session.id);
 });
 
 test('an unspecified parameter floor or an uncovered expectation cannot be lowered', () => {

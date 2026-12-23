@@ -1,4 +1,4 @@
-import { coversOriginals, executionCriteria, observationFor } from './runner-version.ts';
+import { executionCriteria, observationFor, unboundOriginals } from './runner-version.ts';
 import { requiredContext } from './managed-sessions.ts';
 import {recompositionGaps} from './recomposition.ts';
 import {PLAN_DATA,refusalEnglish,refusalText} from './refusal-form.ts';
@@ -377,7 +377,8 @@ export function checkExpectedSources(input: unknown): Outcome[] {
   const unverified = typedPrerequisites(s, read.slots); if (unverified) return unverified;
   const slots = read.slots; const out: Outcome[] = [];
   if (slots.execution_requirements) {
-    if (!coversOriginals(slots, s.profile!, s.expected_nodes,s.bed_services)) return [refute(s, 'expect_without_source', '执行要求未逐项绑定原始期望、已认证判据和受管步骤', 'execution_requirements does not bind every original expectation, one by one, to a certified criterion and a managed step', '/data/execution_requirements')];
+    const unbound = unboundOriginals(slots, s.profile!, s.expected_nodes, s.bed_services);
+    if (unbound) return [refute(s, 'expect_without_source', `执行要求没有把每条原始预期绑到登记的判据：${unbound.message}`, `execution_requirements does not bind every original expectation to a registered criterion: ${unbound.english}`, `/data${unbound.path}`)];
     return [support(s, '原始期望与已登记的观察判据逐项对应，执行结果尚未核对', { execution_requirements: slots.execution_requirements })];
   }
   if (blockMeta(slots)) {

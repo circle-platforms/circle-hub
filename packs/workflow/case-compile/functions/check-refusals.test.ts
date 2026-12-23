@@ -83,7 +83,7 @@ test('an assertion that its own command answers is told in both languages, at th
 test('an expected result without its source is told in both languages, with the source it needs', () => {
   const nodes = [{ ...QUOTE }], expect = (change: (row: any, data: any) => void, more: Record<string, unknown> = { expected_nodes: nodes }) => checkExpectedSources(flat((data) => change(data.expects[0], data), more));
   says(checkExpectedSources(flat((data) => { data.expects = []; })), '至少一条预期结果必须带逐字来源');
-  says(expect((_row, data) => { data.execution_requirements = [{ after: 1, expectation: 'other', criterion: 'answer@1' }]; }), '执行要求未逐项绑定原始期望');
+  says(expect((_row, data) => { data.execution_requirements = [{ after: 1, expectation: 'other', criterion: 'answer@1' }]; }), '执行要求没有把每条原始预期绑到登记的判据');
   says(expect((row) => { row.text = ' x'; }), '断言必须是单行、无首尾空白');
   says(expect((row) => { row.text = '另一句'; }), '预期结果必须逐字来自原引文');
   says(expect((row) => { row.after = 3; }), 'after 必须指向设备命令行、主机 shell', 'after');
