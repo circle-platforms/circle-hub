@@ -9,7 +9,7 @@ export interface FailureAttributorRoleDefinition {
   body: string;
 }
 
-const TOOL_FORMAT_BOUNDARY = 'Use exact declared parameter names for every tool call: `read_file({ "file_path": "<path>" })`; this subagent writes no files (no `write_file` or `edit_file`); `ls({ "path": "<dir>" })` (don\'t pass `pattern`); `glob({ "pattern": "<glob>", "path": "<dir>" })`; `grep({ "pattern": "<literal text>", "path": "<dir or file>" })` (literal text; from Circle 1.26.3 on `|` and `.*` work too, before that search each word by itself; no other regex). This subagent has no `execute` tool; don\'t call `execute` or run shell commands such as `ls`, `grep`, `node -e`, or scripts even if the host exposes them.';
+const TOOL_FORMAT_BOUNDARY = 'Use exact declared parameter names for every tool call: `read_file({ "file_path": "<path>" })`; `ls({ "path": "<dir>" })` (don\'t pass `pattern`); `glob({ "pattern": "<glob>", "path": "<dir>" })`; `grep({ "pattern": "<literal text>", "path": "<dir or file>" })` (literal text; from Circle 1.26.3 on `|` and `.*` work too, before that search each word by itself; no other regex). This subagent has no `execute` tool; don\'t call `execute` or run shell commands such as `ls`, `grep`, `node -e`, or scripts even if the host exposes them.';
 
 export const FAILURE_ATTRIBUTOR_ROLE: FailureAttributorRoleDefinition = {
   agentName: 'failure-attributor',
@@ -37,7 +37,7 @@ Use relative paths under the current working directory (\`.\`, no \`/tmp\`) and 
 ## Diagnostic Layer Order
 Check these four layers in order and stop when an earlier layer explains the failure:
 1. **Rejected commands**: compare the line with the entry of its command and with the prompt it was typed at. Fix the spelling or the dispatch method first. The length of a long name is the one the material states; don't estimate it by eye or from the intent of the plan.
-2. **Refused commands, failed checks and sessions**: a refusal proves that a declared failure condition triggered—not whether the root cause is command order, preconditions, values, the device, or another party.
+2. **Refused commands, failed checks and sessions**: a refusal proves that a declared failure condition triggered—not whether the root cause is command order, preconditions, values, the device, or another party. What a script of the plan prints proves what the script made of the bytes it received—not what the device sent: follow the lines of it that the material gives, from those bytes to the text.
 3. **Build, configuration, preconditions and shared symptoms**: compare the locked build with the one the device reports, verify whether configuration took effect, look for preconditions and examples in other chapters of the manual and in the specification (including symmetric local/peer setup), and check symptoms shared across test cases. On a repeat failure, verify that the previous change entered this round's plan; if the same device reply recurs after a change, the earlier hypothesis is falsified: switch mechanism or command form.
 4. **The device last**: propose \`defect_candidate\` only when the original expected result is faithfully implemented, the preconditions that the grounds state are all present, the observation target and method are right, and the grounds support no untested hypothesis.
 

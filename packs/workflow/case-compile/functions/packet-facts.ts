@@ -8,8 +8,6 @@ export interface HostProgram { name: string; text: string }
 export interface ScriptLines { kind: 'computed'; checks: string[]; script: string; lines: Array<{ line: number; text: string; printed?: string }> }
 
 const STRING = /(?<!\w)[rbfuRBFU]{0,2}("""|'''|"|')((?:\\.|(?!\1)[^\\])*)\1/g, VALUE = /\{[^{}]*\}|%(?:\(\w+\))?[-+ #0]*\d*(?:\.\d+)?[a-zA-Z]|\$\([^()]*\)|\$\{?\w+\}?/g, FILLED = /\{[^{}]*\}|\$\([^()]*\)|\$\{?\w+\}?/g;
-/** What writes the words of a line: the function they are handed to, or the command of a shell. */
-const writerOf = (line: string): string | undefined => { const hit = /\b(print|[\w.]*\bwrite)\(|([\w.]+)\(\s*[rbfuRBFU]{0,2}["']|\b(echo|printf)\b/.exec(line); return hit?.[1] ?? hit?.[2] ?? hit?.[3]; };
 const blanks = (text: string): string => text.replace(/\s+/g, ' ').trim(), letters = (text: string): number => text.match(/\p{L}/gu)?.length ?? 0;
 /** Whether a line of a program writes a text: it stands in one of the strings whole, or the words of the strings stand in it in their order, with values between them, and make up most of it. */
 function writesText(line: string, text: string): boolean {
@@ -21,6 +19,15 @@ function writesText(line: string, text: string): boolean {
 }
 
 const SETS = 3, STEPS = 2, LINES = 20, CONDITION = /^\s*(?:if|elif|else)\b/, DEFINES = /^\s*def\s+(\w+)/;
+/** The lines of a program that print: with print or the write of a file, with a command of a shell, or with a function of the program that does so. A line that sends its words to a peer is none. */
+function printing(program: readonly string[]): number[] {
+  const PRINTS = /\bprint\(|\.write\(|\b(?:echo|printf)\s/, own = new Set<string>();
+  program.forEach((line, at) => {
+    const name = DEFINES.exec(line)?.[1], indent = line.search(/\S/);
+    for (let next = at + 1; name && next < program.length && (!program[next]!.trim() || program[next]!.search(/\S/) > indent); next++) if (PRINTS.test(program[next]!)) own.add(name);
+  });
+  return program.flatMap((line, at) => (PRINTS.test(line) || !DEFINES.test(line) && [...line.matchAll(/(\w+)\(/g)].some((hit) => own.has(hit[1]!)) ? [at] : []));
+}
 /**
  * The lines of a program that some of its lines depend on: the condition a line stands under, and for each name in them the lines that give it a value or, where it is a function, what that
  * returns; and the same once more for the lines found so. A name that is given a value in many places is not followed. The lines that printed one of these names in the run are there too.
@@ -80,7 +87,7 @@ function programsOf(call: string, calls: readonly string[], programs: readonly H
 export function scriptLines(checks: ReadonlyArray<{ id: string; text: string; call: string | null; output: readonly string[] }>, calls: readonly string[], programs: readonly HostProgram[]): ScriptLines[] {
   const found = new Map<HostProgram, { ids: string[]; starts: Set<number>; output: readonly string[] }>();
   for (const { id, text, call, output } of checks) for (const one of call === null ? [] : programsOf(call, calls, programs)) {
-    const starts = one.text.split('\n').flatMap((line, at) => (writerOf(line) !== undefined && writesText(line, text) ? [at] : [])).slice(0, 4);
+    const program = one.text.split('\n'), starts = text.length < 3 ? [] : printing(program).filter((at) => writesText(program[at]!, text)).slice(0, 4);
     if (!starts.length) continue;
     const have = found.get(one) ?? { ids: [], starts: new Set<number>(), output };
     have.ids.push(id); for (const at of starts) have.starts.add(at);
@@ -88,16 +95,15 @@ export function scriptLines(checks: ReadonlyArray<{ id: string; text: string; ca
     break;
   }
   return [...found].map(([{ name, text }, { ids, starts, output }]) => {
-    const program = text.split('\n'), printers = new Set(['print', ...[...starts].map((at) => writerOf(program[at]!))]), said = output.map(blanks), printed = new Map<number, string>();
-    program.forEach((line, at) => { const writer = writerOf(line), first = writer !== undefined && printers.has(writer) ? said.find((one) => one && writesText(line, one)) : undefined; if (first) printed.set(at, first); });
+    const program = text.split('\n'), said = output.map(blanks), printed = new Map(printing(program).flatMap((at): Array<[number, string]> => { const first = said.find((one) => one && writesText(program[at]!, one)); return first === undefined ? [] : [[at, first]]; }));
     return { kind: 'computed', checks: ids, script: name, lines: dependsOn(program, [...starts], printed).map((at) => ({ line: at + 1, text: program[at]!.trimEnd(), ...(printed.has(at) ? { printed: printed.get(at)! } : {}) })) };
   });
 }
 
-/** A call of the plan to a device: its number in the plan, its command as it was sent, the place of the command in the tree where it only reads, and its reply, or null where that is not known. */
-export interface DeviceCall { number: string; command: string; reads: string | null; reply: readonly string[] | null }
+/** A call of the plan to a device: its number in the plan, the second it began at, its command as it was sent, the place of the command in the tree where it only reads, and its reply, or null where that is not known. */
+export interface DeviceCall { number: string; at?: number; command: string; reads: string | null; reply: readonly string[] | null }
 /** A read-only command that was sent more than once with nothing between that changes a device: its calls, how many of the replies are known, and in which of them stands what a check looks for. */
-export interface RepeatedRead { kind: 'computed'; command: string; calls: Array<{ number: string; command: string }>; known: number; checks: Array<{ ids: string[]; in: string[] }> }
+export interface RepeatedRead { kind: 'computed'; command: string; calls: Array<Pick<DeviceCall, 'number' | 'at' | 'command'>>; known: number; checks: Array<{ ids: string[]; in: string[] }> }
 
 /** The commands that failed checks read and that the run sent more than once with nothing between that changes a device. Of a reply that is not known nothing is counted. */
 export function repeatedReads(calls: readonly DeviceCall[], checks: ReadonlyArray<{ id: string; text: string; number: string }>): RepeatedRead[] {
@@ -110,6 +116,6 @@ export function repeatedReads(calls: readonly DeviceCall[], checks: ReadonlyArra
       const at = known.filter((call) => call.reply!.some((line) => blanks(line).includes(text))).map((call) => call.number), alike = rows.find((row) => row.in.join() === at.join());
       if (alike) alike.ids.push(id); else rows.push({ ids: [id], in: at });
     }
-    return rows.length ? [{ kind: 'computed', command: decodeURIComponent(group[0]!.reads!.split('/').slice(2).join(' ')), calls: group.map(({ number, command }) => ({ number, command })), known: known.length, checks: rows }] : [];
+    return rows.length ? [{ kind: 'computed', command: decodeURIComponent(group[0]!.reads!.split('/').slice(2).join(' ')), calls: group.map(({ number, at, command }) => ({ number, ...(at === undefined ? {} : { at }), command })), known: known.length, checks: rows }] : [];
   });
 }

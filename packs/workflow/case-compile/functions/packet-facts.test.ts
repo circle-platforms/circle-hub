@@ -36,10 +36,10 @@ test('of a text that a script of the plan prints the lines are given that it dep
 });
 
 test('a text with a value in it is found by the words around the value, whatever form puts it in, and a line that only has a few of its letters is not it', () => {
-  const lines = (print: string, text: string): number[] => numbers(scriptLines([check(text, 'h: count.py')], ['h: count.py'], [{ name: 'count.py', text: `got = [1]\n${print}` }]))[0]?.[1] ?? [];
-  for (const print of ['print("SUM REPLIES=%d;" % len(got))', 'print(f"SUM REPLIES={len(got)};")', 'print("SUM REPLIES=" + str(len(got)) + ";")', 'out("SUM REPLIES={};".format(len(got)))']) assert.deepEqual(lines(print, 'SUM REPLIES=3;'), [1, 2], print);
+  const lines = (print: string, text: string): number[] => numbers(scriptLines([check(text, 'h: count.py')], ['h: count.py'], [{ name: 'count.py', text: `def out(words):\n    print(words, flush=True)\ngot = [1]\n${print}` }]))[0]?.[1] ?? [];
+  for (const print of ['print("SUM REPLIES=%d;" % len(got))', 'print(f"SUM REPLIES={len(got)};")', 'print("SUM REPLIES=" + str(len(got)) + ";")', 'out("SUM REPLIES={};".format(len(got)))']) assert.deepEqual(lines(print, 'SUM REPLIES=3;'), [3, 4], print);
   assert.deepEqual(lines('print("SUM %s=%d;" % (name, len(got)))', 'SUM REPLIES=3;'), [], 'the word that tells the texts apart is not in the line');
-  assert.deepEqual(lines('if state == "SUM REPLIES=3;": pass', 'SUM REPLIES=3;'), [], 'a comparison prints nothing');
+  for (const line of ['if state == "SUM REPLIES=3;": pass', 'peer.sendall(b"SUM REPLIES=3;")']) assert.deepEqual(lines(line, 'SUM REPLIES=3;'), [], 'it prints nothing');
 });
 
 test('the script is the one the call names, or the one whose output went into the file the call reads; what another command says is not laid at its door', () => {

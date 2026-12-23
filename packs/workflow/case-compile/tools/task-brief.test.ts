@@ -1057,6 +1057,8 @@ test('authoring, recomposition, fidelity and attribution rules allow sourced pre
   // Two analysts had the right cause from the specification and from the output of another case, and dropped it: the role took a manual entry alone for a ground.
   assert.match(attributor, /rests on one of three grounds: the locked manual with its examples and the command tree, the bound specification, or what the devices printed in this compile\./);
   assert.ok(!/locked manuals?(?:,| or its) examples/.test(attributor), 'no sentence of the role leaves the other two out');
+  // Eight analyses went through the layers of the role one by one. None opened the lines of the script that the material gave, for no layer spoke of the plan's own scripts.
+  assert.match(attributor, /^2\. .*What a script of the plan prints proves what the script made of the bytes it received—not what the device sent: follow the lines of it that the material gives/m);
   // An analyst asked for a comparison with a second configuration, the auditor refused what no source states, and the round went to waste.
   assert.ok(attributor.includes('add a prerequisite that the manual or its examples state, and add read-only steps and steps on a test host') && attributor.includes('It may add no other configuration of the device: a comparison that needs some goes to the user in `remedy`, not to the next plan.'));
   assert.ok(!skill.includes('仅缺工作簿') && !skill.includes('工作簿一致'));

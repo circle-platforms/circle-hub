@@ -384,8 +384,8 @@
     },
     {
       "path": "functions/failure-packet.ts",
-      "sha256": "a62c72e1dae33461c27a09fcdb6d473587a9adc913fef8aa10df9b06cc0abaa6",
-      "size": 38528
+      "sha256": "64d45eaae6455e5bc20e009eef0a5adbe2d71206370758e7b5d2cc2adb7bb9bc",
+      "size": 38532
     },
     {
       "path": "functions/fetch-run.ts",
@@ -514,8 +514,8 @@
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/agent.ts",
-      "sha256": "bfa25d065318c0cd5c26b6cf1c5eaafcf7dbb5b3039e98cacc9244ee40b30fa4",
-      "size": 7744
+      "sha256": "0242cb8a50a519064b09d48393f231bcdd64a276c682f97ea3a62f20ca07fcac",
+      "size": 7872
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/core.ts",
@@ -699,8 +699,8 @@
     },
     {
       "path": "functions/packet-facts.ts",
-      "sha256": "0a97750e3253b9b19af7cf7dac9410d0b11d96b9c50e96d844087376c81e1e75",
-      "size": 11409
+      "sha256": "f960642d37101cccfd6b84725f427920be5d2213b9bec38c68d963e58e505b0a",
+      "size": 11861
     },
     {
       "path": "functions/partition-route.ts",
@@ -1434,8 +1434,8 @@
     },
     {
       "path": "tools/failure-packet-inputs.ts",
-      "sha256": "006dc9f1585f5efe914914a81097428f01c95e397507fc26ae618b7df4e0818c",
-      "size": 19535
+      "sha256": "cb08512c1e339d7a181a4f771d0c8c56acdf8e5adfa67b1025f20d76a6c9a46f",
+      "size": 19626
     },
     {
       "path": "tools/fetch-run.cli.json",

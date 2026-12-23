@@ -125,7 +125,7 @@ test('the replies to a command that only reads are taken from the session of the
   const lines = ['widget on "w1"', 'show widget', 'show widget 100', 'show widget 9 9', 'show widget "w1"', 'widget on "w2"', 'show widget'], row = 'w1  up  11(s)';
   const replies = [[], ['name  state'], ['name  state', row], ['              ^'], ['name  state'], [], ['name  state', row]];
   const session = (from = 0): string => [...lines.flatMap((line, at) => (at < from ? [] : [`DUT#${line}`, ...replies[at]!])), 'DUT#'].join('\n');
-  const log = ['#######   step6: 读四', '192.0.2.1 - sends command in enable: show widget "w1"', '#### Fail Num 1: fail to find w1  up in : ', 'name  state'].map((line) => `2026-12-23 12:00:00 ${line}`).join('\n');
+  const log = ['00 #######   step3: 读一', '04 #######   step6: 读四', '04 192.0.2.1 - sends command in enable: show widget "w1"', '04 #### Fail Num 1: fail to find w1  up in : ', '04 name  state'].map((line) => `2026-12-23 12:00:${line}`).join('\n');
   try {
     await put('cases/00/ready/00.json', planOf({ steps: lines.map((line, at) => call('dut0', 'exec', [line], {}, `读${'零一二三四五六'[at]}`)), expects: [{ text: 'w1  up', after: 5, quote: QUOTE }] }));
     await put('round/returns-1/j/00/log.txt', log);
@@ -133,8 +133,8 @@ test('the replies to a command that only reads are taken from the session of the
     await put('round/plan-run/run.json', { items: [], command_policy: { schema: 'command-policy@1', inverse_rules: [], read_only: ['/commands/show'] } });
     const made = async (text: string) => { await put('round/returns-1/j/00/dut0.txt', text); const one = await makeFailurePacket({ cwd, returnsHint: 'round/returns-1', outPath: 'round/analysis/00.json', caseIds: new Set([ITEM]), round: 1, pack: 'case-compile@test', knowledge: KNOWLEDGE }); assert.ok(!('skipped' in one), JSON.stringify(one).slice(0, 300)); return one; };
     const whole = await made(session());
-    assert.deepEqual(whole.packet.repeated_reads, [{ kind: 'computed', command: 'show widget', calls: [{ number: '[2]', command: 'show widget' }, { number: '[3]', command: 'show widget 100' }, { number: '[5]', command: 'show widget "w1"' }], known: 3, checks: [{ ids: ['F1'], in: ['[3]'] }] }]);
-    assert.match(whole.rendered, /- show widget: \[2\] show widget; \[3\] show widget 100; \[5\] show widget "w1"\n {4}what F1 looks for stands in 1 of the 3 replies: \[3\]/);
+    assert.deepEqual(whole.packet.repeated_reads, [{ kind: 'computed', command: 'show widget', calls: [{ number: '[2]', at: 0, command: 'show widget' }, { number: '[3]', command: 'show widget 100' }, { number: '[5]', at: 4, command: 'show widget "w1"' }], known: 3, checks: [{ ids: ['F1'], in: ['[3]'] }] }]);
+    assert.match(whole.rendered, /- show widget: \[2\] at 0 s: show widget; \[3\]: show widget 100; \[5\] at 4 s: show widget "w1"\n {4}what F1 looks for stands in 1 of the 3 replies: \[3\]/);
     // The plan run of a compile before the policy, and a session that came back without its beginning.
     assert.match((await made(session(2))).rendered, /what F1 looks for stands in 1 of the 2 replies that are known: \[3\]/);
     await put('round/plan-run/run.json', { items: [] });

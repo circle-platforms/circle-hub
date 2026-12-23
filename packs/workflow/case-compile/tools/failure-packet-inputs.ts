@@ -29,13 +29,14 @@ function planSent(text: string, onHost: OnHost): PlanSent | null {
     return { steps: read.slots.steps.map((step, i) => ({ number: number(step.origin, i), ...(step.description ? { description: step.description } : {}), ...(typeof step.args[0] === 'string' && !onHost(step.object, step.method) ? { line: step.args[0] } : {}), command: `${callName({ ...step, host: scriptHost(step, scripts) })}: ${scriptCall(step, scripts) ?? lines[i]!.split('\n', 1)[0]}` })), expects: read.slots.expects.map((e) => ({ text: e.text, after: e.after, ...(e.count === undefined ? {} : { count: e.count }) })), ...(read.slots.expects.some((e) => e.register !== undefined) ? { saved: true as const } : {}) };
   } catch { return null; }
 }
-/** The calls of a plan to its devices in their order, each with its reply where a session holds it whole. A command that the device rejected or refused is none: it read nothing and changed nothing. */
+/** The calls of a plan to its devices in their order, each with its reply where a session holds it whole. A read that the device rejected or refused is left out: it brought no reply. */
 function deviceCalls(plan: PriorPlanSnapshot, evidence: DeviceReturnEvidence, onHost: OnHost, reads: (command: string) => string | null): DeviceCall[] {
   const found = new Map(evidence.stepExcerpts.map((one) => [one.label?.split(' ')[1], one]));
   return (plan.isBlocks ? plan.blocks : plan.steps).flatMap((row, at): DeviceCall[] => {
-    const one = found.get(String(at + 1)), reply = one?.found ? (one.excerpt ?? '').split('\n').slice(1) : null;
-    return !row.commandText || row.host || onHost(row.object ?? '', row.method ?? '') || one && one.source !== 'plan_step' ? []
-      : [{ number: plan.isBlocks ? `[block ${at + 1}]` : `[${at + 1}]`, command: row.commandText, reads: reads(row.commandText), reply: reply?.some((line) => /^\.\.\. \(|\(\d+ characters left out\)/.test(line)) ? null : reply }];
+    if (!row.commandText || row.host || onHost(row.object ?? '', row.method ?? '')) return [];
+    const one = found.get(String(at + 1)), reply = one?.found ? (one.excerpt ?? '').split('\n').slice(1) : null, place = reads(row.commandText);
+    return place !== null && one && one.source !== 'plan_step' ? []
+      : [{ number: plan.isBlocks ? `[block ${at + 1}]` : `[${at + 1}]`, ...(one?.began === undefined ? {} : { at: one.began }), command: row.commandText, reads: place, reply: reply?.some((line) => /^\.\.\. \(|\(\d+ characters left out\)/.test(line)) ? null : reply }];
   });
 }
 /** The kind of call a check reads: its method, and its command up to the first value in it. */
