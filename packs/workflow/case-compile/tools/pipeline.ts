@@ -1892,7 +1892,7 @@ const inRun = (c: CaseState): boolean => c.passed_in === undefined;
  * checks refuse. With a round left the case is written again in the next one, like a case that failed on the device. Until 2026-12-23 it left the compile with its rounds to spare: of 59 plans
  * that were sent back in one compile 21 were sent back again, and a writer that handed in a placeholder ended its case with two rounds left.
  */
-const NO_RUN = new Map<StopKind | undefined, string>([['audit_refused', '没有通过独立审核'], ['plan_missing', '没有写出新计划'], ['plan_refused', '计划没有通过检查']]);
+const NO_RUN = new Map<StopKind | undefined, string>([['audit_refused', '没有通过独立审核'], ['plan_missing', '没有写出新计划'], ['plan_refused', '没有通过检查']]);
 const hasNextRound = (c: CaseState): boolean => c.stage === 'stopped' && NO_RUN.has(c.stop_kind) && usedRounds(c) + 1 < MAX_ROUNDS;
 /** Such cases as a message names them, by what ended their round. */
 const withoutRun = (cases: readonly CaseState[]): string => [...NO_RUN]
