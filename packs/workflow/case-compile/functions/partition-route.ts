@@ -4,6 +4,7 @@ import { actorFromPlan, unnamedSegment, type ExecutionScope } from './execution-
 import { isRecord } from './text.ts';
 import { bindArguments } from './binding.ts';
 import { listed } from './refusal-form.ts';
+import { listedEnglish } from './refusal-english.ts';
 import type { AllowedCall, RuntimeProfile } from './profile.ts';
 import { runtimeMethod, sourceDocument, type RuntimeContract, type RuntimeEntry } from './runtime-contract.ts';
 import type { PlanStep } from './slots.ts';
@@ -128,10 +129,11 @@ export function legacyGlobalGaps(contract: RuntimeContract | undefined, profile:
     const engineeringRead = engineeringReads.has(index) && step.method === 'cmd_eng' && !step.cleanup && (step.author_step_refs ?? []).every(id => actions.has(id));
     const route = legacyCall(contract, profile, step, engineeringRead);
     if (route?.device === device && !route.partition) continue;
+    const names = allowed.map(call => `${call.object}.${call.method}`), said = (methods: string): string => `Received ${step.object}.${step.method}. The registered global methods on selected device ${device} are ${methods}.`;
     gaps.push({
       document: 'profile', pointer: '/steps/' + index + '/method', verdict: 'fail',
       requested: { object: step.object, method: step.method }, allowed_calls: allowed, allowed_seats: [device],
-      message: `Received ${step.object}.${step.method}. The registered global methods on selected device ${device} are ${listed(allowed.map(call => `${call.object}.${call.method}`))}.`,
+      message: said(listed(names)), english: said(listedEnglish(names)),
     });
   }
   return gaps;
@@ -159,9 +161,11 @@ export function legacyPartitionGaps(contract: RuntimeContract | undefined, profi
     if (route?.device === device && route.partition) continue;
     if (route?.device === device && readException) {
       if (keeps || index < first) continue;
+      const said = (place: string): string => `${step.object}.${step.method} reads in the global session after the first command of the partition (${place}). This executor loses the global session when it switches the partition on, logs in again and records the case as failed. Put this read in front of ${place}, or make it in the partition.`;
       gaps.push({
         document: 'profile', pointer: '/steps/' + index + '/method', verdict: 'fail', requested: { object: step.object, method: step.method },
-        message: `${step.object}.${step.method} reads in the global session after the first command of the partition (step ${first + 1}). This executor loses the global session when it switches the partition on, logs in again and records the case as failed. Put this read in front of step ${first + 1}, or make it in the partition.`,
+        // The writer of a plan does not count the steps the program put in, so it is given the pointer of that command.
+        message: said(`step ${first + 1}`), english: said(steps[first]!.origin ?? '/steps/' + first),
       });
       continue;
     }
@@ -169,10 +173,11 @@ export function legacyPartitionGaps(contract: RuntimeContract | undefined, profi
       const declared = declaredRoute(contract, profile, call.object, call.method);
       return declared?.device === device && (readException ? !declared.partition : declared.partition) ? [{object: call.object, method: call.method}] : [];
     });
+    const names = allowed.map(call => `${call.object}.${call.method}`), said = (methods: string): string => `Received ${step.object}.${step.method}. The registered methods for ${readException ? 'this read in the global session' : 'the unnamed partition'} on selected device ${device} are ${methods}.`;
     gaps.push({
       document: 'profile', pointer: '/steps/' + index + '/method', verdict: 'fail',
       requested: { object: step.object, method: step.method }, allowed_calls: allowed, allowed_seats: [device],
-      message: `Received ${step.object}.${step.method}. The registered methods for ${readException ? 'this read in the global session' : 'the unnamed partition'} on selected device ${device} are ${listed(allowed.map(call => `${call.object}.${call.method}`))}.`,
+      message: said(listed(names)), english: said(listedEnglish(names)),
     });
   }
   return gaps;

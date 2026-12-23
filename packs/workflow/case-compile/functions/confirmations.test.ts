@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { checkCommandsKnown } from './checks.ts';
 import { valueProblem } from './typed-contract.ts';
 import { fixture, cleanup } from '../testing/confirmations.ts';
+import { saidToBoth } from '../testing/both-readers.ts';
 
 const supported = (value: unknown) => { const result = checkCommandsKnown(value); assert.ok(result.every(row => row.verdict === 'pass'), JSON.stringify(result)); };
 const refused = (value: unknown, text: string) => { const result = checkCommandsKnown(value); assert.ok(result.some(row => row.verdict === 'fail' && row.statement.includes(text)), JSON.stringify(result)); };
@@ -24,6 +25,12 @@ test('a runner prompt on an undeclared command and an answer without its command
   refused(fixture([{ line: 'demo pool add p1 5', prompt: 'abort:' }, cleanup('no demo pool add p1')]), '运行器提示符参数只用于产品声明需要设备确认的命令');
   const result = checkCommandsKnown(fixture(['YES']));
   assert.ok(result.some(row => row.verdict !== 'pass'), JSON.stringify(result));
+});
+
+test('a confirmation that is missing or not needed is refused in the words of both readers', () => {
+  const gapsOf = (value: unknown) => checkCommandsKnown(value).flatMap((row) => (row.data as { problems: Array<{ message: string; english?: string }> }).problems).filter((gap) => /确认/.test(gap.message));
+  saidToBoth(gapsOf(fixture(['demo host virtual h1 vs1', cleanup('clear demo host h1'), cleanup('YES')])), ['该命令需要设备确认：运行器提示符参数写 abort:，紧接着下一步在同一对象用同一方法只写应答 YES']);
+  saidToBoth(gapsOf(fixture([{ line: 'demo pool add p1 5', prompt: 'abort:' }, cleanup('no demo pool add p1')])), ['运行器提示符参数只用于产品声明需要设备确认的命令；去掉该参数']);
 });
 
 test('without declared confirmations a runner prompt on a device command is refused', () => {
@@ -51,6 +58,6 @@ test('a host load and start tear down in reverse order: stop, then the confirmed
 test('a declared text shape refuses values outside the anchored expression', () => {
   const type = { declaration: { name: 'host_name', catalog_type: 'string', declaration: 'src:' + 'd'.repeat(64), grammar: 'runtime-contract@2' }, pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$' } as any;
   assert.equal(valueProblem(type, 'sslhost_1'), null);
-  assert.equal(valueProblem(type, 'a b'), '不符合声明的文字形状');
-  assert.equal(valueProblem(type, '"quoted"'), '不符合声明的文字形状');
+  assert.equal(valueProblem(type, 'a b')?.message, '不符合声明的文字形状');
+  assert.equal(valueProblem(type, '"quoted"')?.message, '不符合声明的文字形状');
 });

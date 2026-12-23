@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import FORMAT from '../tables/runtime-contract-format.json' with { type: 'json' };
 import {readAuthority,type Authority} from './typed-contract.ts';
+import type {Refusal} from './refusal-english.ts';
 import { isRecord } from './text.ts';
 export interface Problem { capacityExceeded?:boolean; pointer: string; message: string; fix: string }
 export interface RuntimeParameter { name: string; kind: string; required: boolean; redacted: boolean }
@@ -41,11 +42,11 @@ const under = (path: string, prefix: string): boolean => { const a = segmentsOf(
  * Which part of the runner contract's destructive-command declaration a command path hits (decision 114), or null: an exact
  * path, a declared path and everything under it, or a declared path segment anywhere. Compared on whole path segments.
  */
-export function destructiveHit(contract: RuntimeContract, path: string): string | null {
+export function destructiveHit(contract: RuntimeContract, path: string): Refusal | null {
   const d = contract.destructive; if (!d) return null;
-  if (d.exact.includes(path)) return `命令 ${path}`;
-  const prefix = d.prefixes.find((p) => under(path, p)); if (prefix) return `${prefix} 及其下的命令`;
-  const segments = segmentsOf(path) ?? []; const segment = d.segments.find((s) => segments.includes(s)); return segment ? `路径段 ${segment}` : null;
+  if (d.exact.includes(path)) return { message: `命令 ${path}`, english: `the command ${path}` };
+  const prefix = d.prefixes.find((p) => under(path, p)); if (prefix) return { message: `${prefix} 及其下的命令`, english: `${prefix} and the commands under it` };
+  const segments = segmentsOf(path) ?? []; const segment = d.segments.find((s) => segments.includes(s)); return segment ? { message: `路径段 ${segment}`, english: `the path segment ${segment}` } : null;
 }
 /**
  * Whether one effect authorises a device command path (decision 114): a declared command scope narrows as before; a device CLI

@@ -6,12 +6,14 @@ export interface LockedTree { root: string; complete: boolean; nodes: ReadonlyMa
 export type SelectedCatalog = { entries: Row[] } | { missing: string };
 export interface SelectCatalogOptions { allowMissingSignatures?: boolean }
 
-export const SELECTION_LIMIT = '目录选择必须声明路径和最多 128 条完整命令，每条最多 8192 字节；拆分计划后重核';
-export const UNREADABLE_PATH = '缺锁定目录的所选路径；管理员修复目录读取后原样重新提交，不用整棵目录代替';
-const TOO_MANY_WORDS = '单条命令超过 128 个语法令牌；拆分计划后重核';
-const TOO_MANY_NODES = '目录路径超过 4096 个节点；拆分计划后重核';
-const TOO_MANY_ENTRIES = '所选路径超过 512 个目录条目；拆分计划后重核';
-const TOO_MANY_BYTES = '所选目录超过 1 MiB；拆分计划后重核';
+// These are read by the model that wrote the commands: this selection runs only where it checks its own file. The Hub selects with a function of its
+// own, which refuses at the same bounds in the Chinese words that people read there.
+export const SELECTION_LIMIT = 'a selection from the command tree names a path and at most 128 complete commands of at most 8192 bytes each; split the plan, then check again';
+export const UNREADABLE_PATH = 'a path of the locked command tree that these commands need cannot be read; an administrator repairs the reading of the tree, then submit again without a change; the whole tree is no substitute';
+const TOO_MANY_WORDS = 'one command has more than 128 tokens; split the plan, then check again';
+const TOO_MANY_NODES = 'the paths of these commands pass more than 4096 nodes of the command tree; split the plan, then check again';
+const TOO_MANY_ENTRIES = 'the paths of these commands hold more than 512 entries of the command tree; split the plan, then check again';
+const TOO_MANY_BYTES = 'the entries selected from the command tree take more than 1 MiB; split the plan, then check again';
 const isRecord = (v: unknown): v is Row => typeof v === 'object' && v !== null && !Array.isArray(v);
 const validSigs = (v: unknown): v is Row[] => Array.isArray(v) && !v.some((s) => !isRecord(s) || !Array.isArray(s.params) || Object.keys(s).some((k) => !['id', 'params', 'reference', 'access'].includes(k)));
 const compareSectionPath = (a: readonly string[], b: readonly string[]): number => {

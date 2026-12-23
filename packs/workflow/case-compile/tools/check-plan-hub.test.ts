@@ -79,7 +79,7 @@ test('the refusal of a one-space separator reaches the writer here with its fiel
  const f=cellFixture(),data=cellPlan(),built=blockRun(f);data.blocks[1].table={format:'delimited',separator:' ',columns:2,header:false};data.blocks[1].column=2;data.blocks[1].select={row:1};
  const result=check(blockItem(data),built.run,f.catalog,built.objects);
  const own=result.problems.filter(row=>row.pointer==='/blocks/1/table/separator');assert.equal(own.length,1,JSON.stringify(result.problems));
- assert.ok(own[0].message.includes('" "')&&own[0].message.includes('首尾带空白'),own[0].message);assert.ok(!own[0].message.includes('不以 = 开头'));
+ assert.ok(own[0].message.includes('" "')&&own[0].message.includes('it has a blank at an end'),own[0].message);assert.ok(!own[0].message.includes('begin with ='));
 });
 
 test('a responder output that is a saved name is refused here with the observation ids and the block id (item 2)',()=>{

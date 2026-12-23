@@ -10,6 +10,7 @@
         "wait"
       ],
       "missing": null,
+      "missing_english": null,
       "next": null,
       "requires_method_review": false,
       "basis": "集成者只读检查执行器派发机制：getattr(E 对象, F)(*G 解析结果)；开放的直接方法按参数角色与类型化权限核验"
@@ -22,6 +23,7 @@
         "device_readonly_shell"
       ],
       "missing": null,
+      "missing_english": null,
       "next": null,
       "requires_method_review": false,
       "basis": "集成者只读检查执行器派发机制：cmd_config/cmds_config 在设备及主机上原样转发 G 文本"
@@ -30,6 +32,7 @@
       "dispatch": "execute_registry",
       "roles": [],
       "missing": "这类参数不是可按现有规则核验的命令文字；G 规则和拒绝表不能覆盖其语义",
+      "missing_english": "a parameter of this kind is no command text that the present rules can check; the rules of column G and the deny lists do not cover what it means",
       "next": "case-compile 为它增加角色和完整检查，另写一页；当前草稿单列为未开",
       "requires_method_review": false,
       "basis": "现有 G 规则和拒绝表无法核验这类动作参数，当前没有可用角色"
@@ -41,6 +44,7 @@
         "executor_return"
       ],
       "missing": null,
+      "missing_english": null,
       "next": null,
       "requires_method_review": false,
       "basis": "集成者只读检查执行器派发机制：两参数检查点消费前一步返回和字面预期结果"
@@ -53,6 +57,7 @@
         "checkpoint_count"
       ],
       "missing": null,
+      "missing_english": null,
       "next": null,
       "requires_method_review": false,
       "basis": "集成者只读检查执行器派发机制：三参数检查点消费前一步返回、G 列的字面预期结果和 I 列的次数，H 列必须留空"
@@ -63,6 +68,7 @@
         "wait"
       ],
       "missing": null,
+      "missing_english": null,
       "next": null,
       "requires_method_review": false,
       "basis": "集成者只读检查执行器派发机制：特殊分支消费等待秒数"

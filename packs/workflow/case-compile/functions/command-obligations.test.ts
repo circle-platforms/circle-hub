@@ -1,0 +1,66 @@
+// What a plan owes for the commands it sends, in the words of both readers. Synthetic commands only; the catalog is that of testing/inverse-alternatives.ts.
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {commandObligations,type Operation} from './command-obligations.ts';
+import type {PlanSlots,PlanStep} from './slots.ts';
+import {ROOT,catalog,cleanup,policy} from '../testing/inverse-alternatives.ts';
+import {saidToBoth} from '../testing/both-readers.ts';
+
+type Line=string|{line:string;cleanup:true};
+const native=(type:string,values?:string[])=>({name:'p',type,...(values?{values}:{}),native_type:{name:type.toUpperCase(),declaration:`src:${ROOT}/xml@1/x/arg`,grammar:'synthetic-tree@1'}});
+/** The catalog with other signatures or more commands: each command with the parameter types of its signatures. */
+function catalogWith(commands:Record<string,unknown[][]>,rules:Record<string,unknown>={}){
+ const added=Object.entries(commands).map(([words,signatures])=>({words:words.split(' '),reference:`tree:${ROOT}/commands/${words.replaceAll(' ','/')}`,signatures:signatures.map((params,i)=>({id:String(i),reference:`src:${ROOT}/xml@1/x/${words.replaceAll(' ','_')}/${i}`,params}))}));
+ return {...catalog,policy:{...policy,...rules},entries:[...catalog.entries.filter(entry=>!Object.hasOwn(commands,entry.words.join(' '))),...added]};
+}
+function gapsOf(lines:readonly Line[],raw:unknown=catalog,more:{texts?:string[];runner?:unknown;steps?:Partial<PlanStep>[]}={}){
+ const steps=lines.map((value,i)=>({object:'D',method:'m',args:[typeof value==='string'?value:value.line],keywords:{},...(typeof value==='string'?{}:{cleanup:true}),...more.steps?.[i]}));
+ const operations:Operation[]=steps.flatMap((step,i)=>step.object==='D'&&step.args[0]?[{line:step.args[0],pointer:`/steps/${i}/args/0`,object:'D',cleanup:step.cleanup===true}]:[]);
+ return commandObligations(operations,{bucket:'b',blocks:[],expects:[],replacements:[],steps} as PlanSlots,raw,more.texts??[],more.runner as never);
+}
+const POOL='demo pool add a 1',UNDO='no demo pool add a';
+
+test('a command of the author that the plan leaves out is said to both readers',()=>{
+ saidToBoth(gapsOf([],null,{texts:[POOL]}),['缺锁定目录，无法检查作者命令义务']);
+ saidToBoth(gapsOf([],catalog,{texts:[POOL]}),['可以改参数，不可以删命令：/commands/demo/pool/add 作者 1 次、计划 0 次，尚缺 1 次']);
+ saidToBoth(gapsOf([],catalog,{texts:['demo pool add 一个池']}),['可以改参数，不可以删命令：作者写了命令 demo pool add（没有写出参数）1 次，计划里这条命令 0 次，尚缺 1 次；换成别的命令不算']);
+ const passed=gapsOf([POOL],{...catalog,missing:'目录读取失败'});assert.deepEqual([passed[0]!.message,'english' in passed[0]!],['目录读取失败',false],'the reason why the catalog is missing is passed on in the words it came in');
+});
+
+test('a cleanup that is missing, wrong or cannot be written is said to both readers',()=>{
+ const {policy:_,...bare}=catalog;
+ saidToBoth(gapsOf([POOL],bare),['缺锁定根的产品命令范围与撤销命令声明；下一步：产品包作者声明产品命令范围与撤销命令后，由管理员重新生成该构建的手册和命令树并再检查']);
+ saidToBoth(gapsOf([POOL,cleanup(UNDO),'ls'],catalog,{steps:[{},{},{object:'host'}]}),['清理段必须是末尾连续步骤，执行步骤不能放在清理段之后']);
+ saidToBoth(gapsOf([POOL,cleanup('')],catalog,{steps:[{},{restore_for:1}]}),['缺同设备、逆序且绑定该配置的捕获恢复守卫']);
+ saidToBoth(gapsOf(['demo both on enable'],catalogWith({'demo both':[[native('enum',['on','off']),native('enum',['enable','disable'])]]})),['声明的枚举互逆不能在同一签名中得到唯一完整身份；下一步由产品包作者修正互逆声明或命令树后重核']);
+ saidToBoth(gapsOf(['demo feature on']),['配置命令 /commands/demo/feature 缺同设备、逆序的清理操作（声明的枚举互逆：demo feature off）']);
+ saidToBoth(gapsOf(['demo lamp dim']),['配置命令 /commands/demo/lamp/dim 缺唯一的产品撤销命令规则；下一步由产品包作者补声明后重检']);
+ saidToBoth(gapsOf(['demo lamp dim'],catalogWith({},{inverse_rules:[{source_prefix:'/commands/demo/lamp',inverse_prefix:'/commands/no/demo/lamp'}]})),['配置命令 /commands/demo/lamp/dim 按产品规则的撤销命令 /commands/no/demo/lamp/dim 不在锁定树里，计划写不出这条清理。不猜撤销命令，也不改用范围更大的清除；先换一种在锁定树里有逐对象撤销命令的等价写法，没有这样的写法才照实报告这个缺口；下一步由产品包作者声明这条命令的真实撤销命令，并由管理员重新生成该构建的手册和命令树后重检']);
+ saidToBoth(gapsOf([POOL]),['配置命令 /commands/demo/pool/add 缺同设备、逆序的清理操作 /commands/no/demo/pool/add（清理命令必须由锁定树完整解析）']);
+ saidToBoth(gapsOf([POOL,cleanup('no demo pool add b')]),['配置命令 /commands/demo/pool/add 在逆序位置的清理参数不等于声明的前导身份参数：no demo pool add a']);
+ const open={inverse_rules:[{source_prefix:'/commands/demo/pool',inverse_prefix:'/commands/no/demo/pool'}]};
+ const several=gapsOf([POOL,cleanup('no demo pool add b')],catalogWith({'no demo pool add':[[native('string')],[native('string'),native('int')]]},open));
+ saidToBoth(several,['配置命令 /commands/demo/pool/add 在逆序位置的清理应是下面之一：no demo pool add a；no demo pool add a 1']);
+ assert.match(several[0]!.english!,/ has to be one of: "no demo pool add a"; "no demo pool add a 1"$/);
+ saidToBoth(gapsOf([POOL,cleanup('no demo pool add 5')],catalogWith({'no demo pool add':[[native('int')]]})),['配置命令 /commands/demo/pool/add 的撤销命令 /commands/no/demo/pool/add 不能按锁定树完整解析；由产品包作者检查规则与命令树']);
+});
+
+test('a cleanup at the wrong place is said to both readers, and the English one names the other step by its pointer',()=>{
+ const origins=[{origin:'/blocks/4/call'},{origin:'/blocks/5/call'},{origin:'/blocks/6/call'}];
+ for(const [steps,at] of [[undefined,'/steps/0'],[origins,'/blocks/4/call']] as const){
+  const late=gapsOf([POOL,cleanup('demo lamp dim'),cleanup(UNDO)],catalog,{steps:steps as never});
+  assert.equal(late.length,2);saidToBoth(late.slice(1),['清理步骤是第 1 步配置“demo pool add a 1”的撤销命令，但不在同一设备的逆序位置：同一设备上后执行的配置先清理']);
+  assert.equal(late[1]!.english,`this cleanup undoes "demo pool add a 1" at ${at}, but not at its place in reverse order: on one device, what was configured later is cleaned up first`);
+  const runner={source:'fixture/clear',sha256:'a'.repeat(64),pinned:true,objects:['D'],rules:[{prefixes:['demo switch'],clears:['clear demo all'],line:7}]};
+  const cleared=gapsOf(['demo switch on','clear demo all','demo switch off'],catalogWith({'clear demo all':[[]]},{read_only:['/commands/clear']}),{runner,steps:steps as never});
+  saidToBoth(cleared,['清除“clear demo all”之前必须先执行同设备的产品声明撤销命令“demo switch off”；第 1 步“demo switch on”仍未撤销']);
+  assert.ok(cleared[0]!.english!.endsWith(`"demo switch on" at ${at} is not undone yet`),cleared[0]!.english);
+ }
+});
+
+test('a cleanup that is not the plan\'s to write is said to both readers',()=>{
+ const runner={source:'fixture/clear',sha256:'a'.repeat(64),pinned:true,objects:['D'],order:{rule_match:'first_hit',tail:['clear demo lamp'],before:[]},rules:[{prefixes:['demo pool'],line:null},{prefixes:['demo lamp'],clears:['clear demo lamp'],line:7}]};
+ saidToBoth(gapsOf([cleanup('demo lamp dim')],catalog,{runner}),['清理段中的“demo lamp dim”不能放在 cleanup:true：这一步由执行器在收尾时做（规则 2，fixture/clear 第 7 行，前缀“demo lamp”，清理命令 “clear demo lamp”，收尾阶段末尾执行），若用例过程本身需要执行则写在主步骤 main 中，cleanup:true 中删掉这步']);
+ saidToBoth(gapsOf([cleanup(UNDO)]),['清理段含没有对应执行命令的额外配置操作：“no demo pool add a”不是本设备任何配置的声明撤销命令']);
+ saidToBoth(gapsOf([POOL,cleanup('no demo pool add b')],catalog,{runner}),['清理段含没有对应执行命令的额外配置操作：“no demo pool add b”不是本设备任何配置的声明撤销命令；本设备 1 条配置由执行器清理收尾，不用写清理，删掉这步']);
+});

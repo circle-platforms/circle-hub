@@ -39,9 +39,11 @@ test('a refusal names the step as the file has it: its position, the positions a
  for(const [plan,call,at] of [[flat(wrong),'/steps/1','/steps/2'],[blocks(wrong),'/blocks/1/call','/blocks/2/call']] as const){
   const result=w.check(plan);
   assert.deepEqual(result.problems.map(row=>[row.code,row.pointer]),[['host_command_open',at],['case-compile.method_forbidden',call]]);
-  assert.match(result.problems[1]!.message,new RegExp(`^${call} 写的是 ORBIT_0\\.none`));
+  assert.match(result.problems[1]!.message,/^ORBIT_0\.none is not a method that both the contract and the published profile allow/);
   assert.ok(result.hub_checks!.find(row=>row.check==='expected_quotes')!.why!.includes(`(${call} (`)&&result.disclosure!.includes(`(${call} (`),result.disclosure);
  }
+ const probed=blocks([FILE,device(),host('ss -tln')]),answered=w.check({...probed,block_context:{...probed.block_context,responders:[{output:'b2',kind:'device',ref:'nobody',locator:LOCATOR}]}}).problems.find(row=>row.pointer==='/block_context/responders/0')!;
+ assert.match(answered.message,/^the device responder "nobody" of output b2 \(the call client\.shell at \/blocks\/2\/call\) is none of the frozen device seats/);
  assert.deepEqual(w.check(blocks([FILE,device('demo set 5'),device()])).hub_checks!.flatMap(row=>row.unread??[]).map(row=>row.pointer),['frozen item /fields/expected_nodes/0'],'a place outside the plan is told as it is');
  const echo=[FILE,device('demo set 5'),host('echo step 3 done'),device()],judged={after:3,text:'step 3 done',locator:LOCATOR,basis:'model_judgment',rationale:'x'};
  assert.deepEqual(said(w.check(flat(echo,{expects:[judged]}))),[['/expects/0/text','the text "step 3 done" stands in the command at /steps/2, whose output this assertion reads']],'what the text quotes from the plan is left as it is');
@@ -85,7 +87,7 @@ test('a check that did not run gives each refused place of the file once, and a 
 });
 
 test('a problem of a step the program put in names the step it belongs to, and says that the program added it',()=>{
- const w=world({policy:{confirmations:[{command_prefix:'/commands/no/demo/set',prompt:'Type YES',answer:'YES'}]}}),steps=[FILE,device('demo set 5'),device()],needs='该命令需要设备确认：运行器提示符参数写 Type YES，紧接着下一步在同一对象用同一方法只写应答 YES';
+ const w=world({policy:{confirmations:[{command_prefix:'/commands/no/demo/set',prompt:'Type YES',answer:'YES'}]}}),steps=[FILE,device('demo set 5'),device()],needs='this command needs a confirmation on the device: the prompt parameter of the executor is "Type YES", and the very next step, on the same object with the same method, holds only the answer "YES"';
  assert.deepEqual(said(w.check(flat(steps))),[['/steps/1',AT_UNDO+needs]]);
  assert.deepEqual(said(w.check(blocks(steps))),[['/blocks/1/call',AT_UNDO+needs]]);
  const manual={cleanup_mode:'manual',manual_cleanup_blocks:[{step_or_block_id:'none',call:device('no demo set'),reason:'r',rationale:'r'}]},given=w.check(flat([FILE,device()],manual));
@@ -148,7 +150,7 @@ test('a hint names the strings of the file, on the first answer and on a kept on
    await writeFile(join(beside,'02.json'),JSON.stringify(w.lower(flat([device()])))); // a plan that is ready beside it is read for the hints of a kept answer
   }
   await writeFile(file,JSON.stringify(flat([FILE,{...device(),method:'none'},device()])));
-  const refused=await runCheckPlan(['--file',file,'--run',runDir]);assert.equal(refused.code,1);assert.match(refused.stderr,/\(\/steps\/1: \/steps\/1 写的是 ORBIT_0\.none/);
+  const refused=await runCheckPlan(['--file',file,'--run',runDir]);assert.equal(refused.code,1);assert.match(refused.stderr,/\(\/steps\/1: ORBIT_0\.none is not a method/);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
 

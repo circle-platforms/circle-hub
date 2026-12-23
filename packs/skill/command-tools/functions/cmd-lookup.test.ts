@@ -385,7 +385,7 @@ test('verifyCommands enforces command_policy.lexer quoting, backslash, pattern, 
     'demo tag user@dom ok',
   ]);
   assert.equal(quotedIp!.matched, false);
-  assert.match(quotedIp!.diagnostic ?? '', /第 2 个参数 ip.*IPADDR.*不允许加引号/);
+  assert.match(quotedIp!.diagnostic ?? '', /argument 2, ip \(native type IPADDR\).*takes no quotes/);
   assert.equal(validReal!.matched, true);
   assert.equal(literalBackslash!.matched, true);
   assert.equal(literalBackslash!.parameters[1]?.value, '\\.jpg$');
@@ -398,13 +398,13 @@ test('verifyCommands enforces command_policy.lexer quoting, backslash, pattern, 
   assert.equal(quotedNum!.matched, true);
   assert.equal(trackedNum!.matched, true, 'signature with IPADDR enables argtracking');
   assert.equal(quotedX!.matched, false);
-  assert.match(quotedX!.diagnostic ?? '', /XSTRING.*不允许加引号/);
+  assert.match(quotedX!.diagnostic ?? '', /XSTRING.*takes no quotes/);
   assert.equal(segAtGlobal!.matched, true, '@ allowed unquoted in global scope');
 
   // Segment scope forbids unquoted @ on STRING, while quoted "..." is accepted.
   const [segUnquoted, segQuoted] = verifyCommands(lexSource, ['demo tag user@dom ok', 'demo tag "user@dom" ok'], { segmentScope: true });
   assert.equal(segUnquoted!.matched, false);
-  assert.match(segUnquoted!.diagnostic ?? '', /分区范围/);
+  assert.match(segUnquoted!.diagnostic ?? '', /in a partition/);
   assert.equal(segQuoted!.matched, true);
 });
 

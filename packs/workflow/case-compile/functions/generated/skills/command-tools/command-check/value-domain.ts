@@ -44,14 +44,20 @@ function characterList(value: unknown): string[] | null {
   return value as string[];
 }
 
+/** The code of a character that cannot be seen; null for one that can. */
+function codeOf(character: string): string | null {
+  const code = character.codePointAt(0)!;
+  return code < 0x20 || code === 0x7f || isWhite(character) ? `U+${code.toString(16).toUpperCase().padStart(4, '0')}` : null;
+}
 function shown(character: string): string {
   if (character === ' ') return '空格';
   if (character === '\t') return '制表符';
-  const code = character.codePointAt(0)!;
-  if (code < 0x20 || code === 0x7f || isWhite(character)) return `U+${code.toString(16).toUpperCase().padStart(4, '0')}`;
-  return `“${character}”`;
+  return codeOf(character) ?? `“${character}”`;
 }
 const shownList = (characters: readonly string[]): string => characters.slice(0, 8).map(shown).join('、') + (characters.length > 8 ? ` 等 ${characters.length} 个` : '');
+/** The same for the model that wrote the value. */
+const named = (character: string): string => (character === ' ' ? 'a blank' : character === '\t' ? 'a tab' : character === '"' ? 'a double quote' : codeOf(character) ?? `"${character}"`);
+const namedList = (characters: readonly string[]): string => characters.slice(0, 8).map(named).join(', ') + (characters.length > 8 ? `, ... (${characters.length} in all)` : '');
 
 function readRule(value: unknown, at: string, problems: string[]): ValueRule | null {
   if (!isRecord(value) || typeof value.kind !== 'string') { problems.push(`${at}不是带 kind 的对象`); return null; }
@@ -213,43 +219,44 @@ export function bindingProblems(tree: readonly TreeCommand[], commands: readonly
   return problems;
 }
 
-export interface ValueViolation { rule: number; kind: ValueRuleKind; message: string }
+/** message is for the people who read the Hub, english for the model that wrote the value. */
+export interface ValueViolation { rule: number; kind: ValueRuleKind; message: string; english: string }
 
 export function checkValue(rules: readonly ValueRule[], value: string): ValueViolation[] {
   const out: ValueViolation[] = [];
   const characters = [...value];
   const wildcard = rules.find((rule) => rule.kind === 'wildcard');
   rules.forEach((rule, index) => {
-    const broken = (message: string): number => out.push({ rule: index, kind: rule.kind, message });
+    const broken = (message: string, english: string): number => out.push({ rule: index, kind: rule.kind, message, english });
     switch (rule.kind) {
-      case 'max_bytes': { const n = new TextEncoder().encode(value).length; if (n > rule.limit) broken(`长度 ${n} 个字节，手册写的上限是 ${rule.limit} 个字节`); break; }
-      case 'max_characters': if (characters.length > rule.limit) broken(`长度 ${characters.length} 个字符，手册写的上限是 ${rule.limit} 个字符`); break;
+      case 'max_bytes': { const n = new TextEncoder().encode(value).length; if (n > rule.limit) broken(`长度 ${n} 个字节，手册写的上限是 ${rule.limit} 个字节`, `it has ${n} bytes, and the manual allows at most ${rule.limit}`); break; }
+      case 'max_characters': if (characters.length > rule.limit) broken(`长度 ${characters.length} 个字符，手册写的上限是 ${rule.limit} 个字符`, `it has ${characters.length} characters, and the manual allows at most ${rule.limit}`); break;
       case 'part_max_characters': {
         const parts = value.split(rule.separator);
         const at = parts.findIndex((part) => [...part].length > rule.limit);
-        if (at >= 0) broken(`按“${rule.separator}”分开后第 ${at + 1} 段有 ${[...parts[at]!].length} 个字符，手册写的每段上限是 ${rule.limit} 个字符`);
+        if (at >= 0) broken(`按“${rule.separator}”分开后第 ${at + 1} 段有 ${[...parts[at]!].length} 个字符，手册写的每段上限是 ${rule.limit} 个字符`, `split at ${named(rule.separator)}, its part ${at + 1} has ${[...parts[at]!].length} characters, and the manual allows at most ${rule.limit} in a part`);
         break;
       }
       case 'allowed_specials': {
         const wild = wildcard?.kind === 'wildcard' ? wildcard.character : null;
         const extra = [...new Set(characters.filter((character) => !isAsciiAlnum(character) && !rule.characters.includes(character) && character !== wild))];
-        if (extra.length > 0) broken(`含手册没有允许的字符${shownList(extra)}（手册只允许字母、数字和${shownList(rule.characters)}）`);
+        if (extra.length > 0) broken(`含手册没有允许的字符${shownList(extra)}（手册只允许字母、数字和${shownList(rule.characters)}）`, `it holds ${namedList(extra)}, and the manual allows only letters, digits and ${namedList(rule.characters)}`);
         break;
       }
       case 'forbidden_characters': {
         const found = [...new Set(characters.filter((character) => rule.characters.includes(character)))];
-        if (found.length > 0) broken(`含手册写明禁用的字符${shownList(found)}`);
+        if (found.length > 0) broken(`含手册写明禁用的字符${shownList(found)}`, `it holds ${namedList(found)}, which the manual forbids`);
         break;
       }
-      case 'not_at_start': if (characters.length > 0 && rule.characters.includes(characters[0]!)) broken(`不能以${shown(characters[0]!)}开头（手册写明）`); break;
-      case 'not_at_end': if (characters.length > 0 && rule.characters.includes(characters.at(-1)!)) broken(`不能以${shown(characters.at(-1)!)}结尾（手册写明）`); break;
-      case 'wildcard': if (characters.indexOf(rule.character, 1) >= 0) broken(`通配符${shown(rule.character)}只能放在取值的最前面`); break;
+      case 'not_at_start': if (characters.length > 0 && rule.characters.includes(characters[0]!)) broken(`不能以${shown(characters[0]!)}开头（手册写明）`, `it begins with ${named(characters[0]!)}, which the manual does not allow`); break;
+      case 'not_at_end': if (characters.length > 0 && rule.characters.includes(characters.at(-1)!)) broken(`不能以${shown(characters.at(-1)!)}结尾（手册写明）`, `it ends with ${named(characters.at(-1)!)}, which the manual does not allow`); break;
+      case 'wildcard': if (characters.indexOf(rule.character, 1) >= 0) broken(`通配符${shown(rule.character)}只能放在取值的最前面`, `the wildcard ${named(rule.character)} may stand only at the beginning of the value`); break;
       case 'reserved_words': {
         const word = rule.words.find((one) => rule.case_insensitive ? one.toLowerCase() === value.toLowerCase() : one === value);
-        if (word !== undefined) broken(`取值“${word}”是手册写明的保留字${rule.case_insensitive ? '（不分大小写）' : ''}`);
+        if (word !== undefined) broken(`取值“${word}”是手册写明的保留字${rule.case_insensitive ? '（不分大小写）' : ''}`, `"${word}" is a reserved word by the manual${rule.case_insensitive ? ', whatever the case of its letters' : ''}`);
         break;
       }
-      case 'no_whitespace': if (characters.some(isWhite)) broken('含空白字符，手册写明取值不能包含空格'); break;
+      case 'no_whitespace': if (characters.some(isWhite)) broken('含空白字符，手册写明取值不能包含空格', 'it holds white space, and the manual allows no blanks in the value'); break;
     }
   });
   return out;

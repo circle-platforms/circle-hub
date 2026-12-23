@@ -76,21 +76,24 @@ test('the catalog the local runner selects is the catalog the Hub\'s selection a
   assert.deepEqual(selectedCatalog(nodes, { base: '/nowhere', lines: ['widget'] }), await hubSays(text, { base: '/nowhere', lines: ['widget'] }));
 });
 
-test('the limits of the Hub\'s selection are the local runner\'s, with the Hub\'s words', async () => {
+test('the limits of the Hub\'s selection are the local runner\'s, which says them in English to the model that wrote the record', async () => {
   const many = Array.from({ length: 513 }, (_, index) => entry(['many'], String(index)));
   const text = knowledgeNodes(ROOT, RUN, [...many, entry(['widget'])]);
   const nodes = parsed(text);
-  const tokens = Array.from({ length: 129 }, () => 'widget').join(' ');
+  const tokens = Array.from({ length: 129 }, () => 'widget').join(' '), bounds = (words: string) => words.match(/\d+/g);
   for (const lines of [['many'], [tokens]]) {
     const local = selectedCatalog(nodes, { base: '/commands', lines });
-    assert.ok('missing' in local, JSON.stringify(lines).slice(0, 40));
-    assert.deepEqual(local, await hubSays(text, { base: '/commands', lines }), JSON.stringify(lines).slice(0, 40));
+    const hub = await hubSays(text, { base: '/commands', lines });
+    assert.ok('missing' in local && 'missing' in hub, JSON.stringify(lines).slice(0, 40));
+    assert.deepEqual(bounds(local.missing), bounds(hub.missing), JSON.stringify(lines).slice(0, 40));
+    assert.doesNotMatch(local.missing, /[\u3000-\u9fff\uff00-\uffef]/);
   }
   const evaluate = readFileSync(new URL('../../../../../hub/runs/engine/evaluate.ts', import.meta.url), 'utf8');
   const tooMany = selectedCatalog(nodes, { base: '/commands', lines: Array.from({ length: 129 }, (_, index) => 'widget ' + index) });
   const tooLong = selectedCatalog(nodes, { base: '/commands', lines: ['x'.repeat(8193)] });
   assert.deepEqual(tooMany, tooLong);
-  assert.ok('missing' in tooMany && evaluate.includes(tooMany.missing), 'the selection error the Hub words in evaluate.ts');
+  assert.ok('missing' in tooMany && evaluate.includes('目录选择必须声明路径和最多 128 条完整命令，每条最多 8192 字节；拆分计划后重核'), 'the selection error the Hub words in evaluate.ts');
+  assert.deepEqual(bounds(tooMany.missing), ['128', '8192']);
   assert.ok(evaluate.includes('缺锁定目录的所选路径；管理员修复目录读取后原样重新提交，不用整棵目录代替'), 'the unreadable-path words of evaluate.ts');
 });
 

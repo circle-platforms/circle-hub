@@ -28,8 +28,8 @@
     },
     {
       "path": "functions/modules/command-check/catalog-selection.ts",
-      "sha256": "33eb854703d1f22c5ad71005d62abfcc747e1c70f4441032d22ba78c0fb77b1b",
-      "size": 7386
+      "sha256": "718da113a7e8ff3557c1f78bb6243bda2c7f8d824894f4e5e8cbfae59378be76",
+      "size": 7890
     },
     {
       "path": "functions/modules/command-check/command-policy.ts",
@@ -38,8 +38,8 @@
     },
     {
       "path": "functions/modules/command-check/grammar.ts",
-      "sha256": "84bbc5e74eddcfe4ad03392ee5035e7957bd21c733161f3d3a96fd856cd09d46",
-      "size": 22407
+      "sha256": "db24d396ac6d9c9e1d07f7e63f528466cffcb7bedf09d958f4e185bacf596842",
+      "size": 24865
     },
     {
       "path": "functions/modules/command-check/knowledge-text.ts",
@@ -48,13 +48,13 @@
     },
     {
       "path": "functions/modules/command-check/unread-line.ts",
-      "sha256": "45089be916af0b914128a7d965d63d8047eb0890cfc170af3f00d0adfc3c994d",
-      "size": 3587
+      "sha256": "6ef76ea92015460e8c3a8bc9f7f1355a9d98f88e7fc9ea68fd0df76bbab71e30",
+      "size": 3581
     },
     {
       "path": "functions/modules/command-check/value-domain.ts",
-      "sha256": "33a1f62cc86addc36d27df6f43b89f60d53750e5c86a1304a17a4cefd61b6f38",
-      "size": 20474
+      "sha256": "2cba63f869ecb4954e2615c5d4bca4c5a93c2a2059acd1fb1ce878d71c43d194",
+      "size": 22082
     },
     {
       "path": "functions/modules/plan-lowering/host-file.ts",

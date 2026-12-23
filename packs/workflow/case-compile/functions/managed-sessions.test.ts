@@ -12,6 +12,7 @@ import { planSubject } from './subject.ts';
 import check, { readWorkbook } from './workbook.ts';
 
 import { required, session, other, documents, fixture } from '../testing/managed.ts';
+import { saidToBoth } from '../testing/both-readers.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 
 test('one physical seat may serve a second explicitly bound managed object without increasing capacity', () => {
@@ -1218,9 +1219,33 @@ test('pure responder seat covers segment-labeled responder setup execution_parts
   const splitScope = requiredContext(undefined, recomposition, withMaterial.execution_contexts, [dutWrongCfg, responderMat, dutSegReq], opts);
   const splitGaps = executionContextGaps(withMaterial, [dutWrongCfg, responderMat, dutSegReq], splitScope, opts);
   assert.ok(splitGaps.some(g => g.verdict === 'fail' && g.pointer === '/steps/1'), JSON.stringify(splitGaps));
+  const split = 'received the responder-seat call widget-peer.importKey(tls_h1), but the matching configuration step is not on the same responder seat dut1; allowed on that seat: ', onSeat = [`${peerObj}.${session.method} context=peer-global`, `${peerObj}.${session.method} context=peer-seg-b`];
+  saidToBoth(splitGaps, [`Position /steps/1: ${split}${onSeat.join('、')}`]);
+  assert.equal(splitGaps[0]!.english, split + onSeat.join(', '));
 
   // 3. Downgrading the DUT segment action (a3) to DUT global MUST still fail (scope null).
   const globalProfile = { ...withMaterial, execution_contexts: [...(withMaterial.execution_contexts ?? []), { ...session, id: 'dut-global', segment: null, identity: 'observer' }] };
   const dutWrongGlobal = { object: session.object, method: session.method, args: ['echo 192.0.2.130'], keywords: { context: 'dut-global' }, author_step_refs: ['a3'] };
   assert.equal(requiredContext(undefined, recomposition, globalProfile.execution_contexts, [responderCfg, responderMat, dutWrongGlobal], { ...opts, profile: globalProfile }), null);
+});
+
+test('a call under another execution context is said to both readers, with the context that is missing named as missing', () => {
+  const { recipe } = fixture();
+  const step = (keywords: Record<string, string>) => ({ object: session.object, method: session.method, args: ['widget health interval 60'], keywords });
+  const head = `the execution context does not match: received ${session.object}.${session.method}`, allowed = `${session.object}.${session.method} context=${session.id}`;
+  saidToBoth(executionContextGaps(recipe.profile, [step({ context: other.id })], required), [`${head} context="${other.id}", allowed ${allowed}`]);
+  const missing = executionContextGaps(recipe.profile, [step({})], required);
+  saidToBoth(missing, [`${head} context=没有, allowed ${allowed}`]);
+  assert.equal(missing[0]!.english, `${head} without context, allowed ${allowed}`);
+  const text = formatUnmatchedClaim({ pointer: '/execution_context', segment: undefined, identity: 'x', allowed: [{ segment: null, identity: 'a' }, { segment: 'b', identity: 'c' }] });
+  assert.ok(text.includes('received segment=nothing, identity="x"') && text.includes('(segment=null, identity="a", segment="b", identity="c")'), text);
+});
+
+test('what is wrong with a declared execution context is said to both readers', () => {
+  const { contractDoc, profileDoc } = documents();
+  const problemsOf = (execution_contexts: unknown) => { const read = parseProfile({ ...profileDoc, execution_contexts }, contractOf(contractDoc), bedsOf()); return read.ok ? [] : read.problems; };
+  saidToBoth(problemsOf('x'), ['执行上下文须为列表']);
+  saidToBoth(problemsOf([session, { ...other, extra: 1 }]), ['执行上下文含 id、object、method、segment、identity 和可选的 channel，全局身份的 segment 为 null']);
+  saidToBoth(problemsOf([session, { ...other, method: 'configure' }]), ['执行上下文需要启用的设备方法、唯一必填设备命令和枚举包含该 id 的必填关键字 context（角色 execution_context）']);
+  saidToBoth(problemsOf([session, { ...session, id: other.id }]), ['同一对象方法的上下文标识与分区身份组合须一一对应']);
 });

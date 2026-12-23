@@ -9,6 +9,8 @@ import {runtimeMethod} from './runtime-contract.ts';
 import {generateWorkbook} from './generate.ts';
 import {readWorkbook} from './workbook.ts';
 import {coreModel} from '../testing/workbook-model.ts';
+import {cellSelectionShapeProblems,cellSelectionValueProblem,type CellSelection,type CellSelectionPosition} from './cell-selection.ts';
+import {saidToBoth} from '../testing/both-readers.ts';
 
 const GENERIC_TEXT=['不以 = 开头','没有 {} 或 {0}','首尾无空白'];
 type Block=Record<string,any>;
@@ -159,4 +161,46 @@ test('a legal table of every format, header, width and row selector passes every
   assert.deepEqual(gapsOf(input),[],JSON.stringify([format,header,columns,column,select]));
   assert.ok(checkContractShape(input.subject(input.slots)).every(row=>row.verdict==='pass'),JSON.stringify([format,header,columns,column,select]));
  }
+});
+
+const UNMET='这条预期结果在 obligations 里写 unmet 并在 missing 写明缺这项取格能力，不自造写法',CELL='要原样写入 G 单元格，不能含换行、控制字符和 Excel 转义写法 _xHHHH_；下一步：';
+const UNREAD='含执行器读不回原样的引号或反斜杠：两种引号都有时没有一种能把整个值括起来，末尾的反斜杠会吞掉后面的逗号；下一步：';
+test('each value of a cell selection that cannot be sent is refused in the words of both readers',()=>{
+ const where:CellSelectionPosition={where:0},separator:CellSelectionPosition={keyword:'separator'};
+ const cases:Array<[CellSelectionPosition,string|number,string]>=[
+  [where,'k=v','看到选行条件 "k=v"；条件要写成 where <列号>=<常量>'],
+  [where,'where 1=a\nb',`看到条件常量 "a\\nb"：含换行；常量${CELL}去掉这些字符`],
+  [where,'where 1=\u0001',`看到条件常量 "\\u0001"：含控制字符；常量${CELL}去掉这些字符`],
+  [where,'where 1=_x0041_',`看到条件常量 "_x0041_"：含 Excel 转义写法 _xHHHH_；常量${CELL}去掉这些字符`],
+  [where,'where 1=\ud800',`看到条件常量 "\\ud800"：含不成对的代理字符；常量${CELL}去掉这些字符`],
+  [where,'where 1=name ',`看到条件常量 "name "：末尾带空白；运行器读 G 里的位置参数时会去掉首尾空白，实际比较的是 "name"，不是你写的整格文字；下一步：改用不依赖末尾空白的列做条件；没有这样的列时，${UNMET}`],
+  [where,'where 1=a"b\'c',`看到条件常量 "a\\"b'c"：${UNREAD}改用不含这些字符的列做条件；没有这样的列时，${UNMET}`],
+  [separator,5,'看到分隔符 5；取格分隔符必须是文字'],
+  [separator,'a\nb',`看到分隔符 "a\\nb"：含换行；分隔符${CELL}改用设备输出里实际出现、不含这些字符的分隔符`],
+  [separator,'  ',`看到分隔符 "  "（全是空白，2 个字符）：首尾带空白；运行器读 G 里的关键字值时会去掉首尾空白，传给取格方法的会是 ""，不是你写的分隔符；下一步：改用设备输出里实际出现、首尾不带空白的分隔符；输出只靠空白分列时当前取格方法表达不了，${UNMET}`],
+  [separator,'12','看到分隔符 "12"：全是数字；运行器会把全数字的关键字值读成整数，取格分隔符必须是文字；下一步：改用含非数字字符的分隔符，或按设备输出的真实写法换一种取格方式'],
+  [separator,'"+\'',`看到分隔符 "\\"+'"：${UNREAD}改用设备输出里实际出现、不含这些字符的分隔符；输出只靠这些字符分列时当前取格方法表达不了，${UNMET}`],
+  [{keyword:'format'},'csv','看到表格形状 "csv"；只能是 delimited 或 key_value'],
+  [{keyword:'columns'},0,'看到 columns=0；列数必须是不小于 1 的整数'],
+  [{keyword:'column'},0,'看到 column=0；取值列号必须是不小于 1 的整数'],
+  [{keyword:'header'},2,'看到 header=2；header 只能是 0（没有表头）或 1（第一行是表头）'],
+  [{keyword:'row'},-1,'看到 row=-1；row 必须是非负整数（0 表示改用 where 条件选行，1 起是数据行序号）'],
+ ];
+ saidToBoth(cases.map(([position,value])=>cellSelectionValueProblem(position,value)!),cases.map(row=>row[2]));
+ assert.equal(cellSelectionValueProblem({keyword:'columns'},0)!.english,'columns is 0; the number of columns has to be an integer, 1 or more');
+ assert.match(cellSelectionValueProblem(separator,'  ')!.english,/^the separator is " {2}" \(blanks only, 2 of them\): .* gets "", not the separator you wrote\. Next: /);
+});
+
+test('each table that cannot be is refused in the words of both readers, and the English one has the next step in it',()=>{
+ const table=(format:string,separator:string,columns:number)=>({format,separator,columns,header:false}),row={row:1};
+ const cases:Array<[CellSelection,string,string]>=[
+  [{table:table('delimited','{',2),column:1,select:row},'看到分隔符 "{"；取格的花括号必须成对写成 {{ 或 }}（运行器按 Python 格式规则读 G，单个花括号读不成原样）','把单个花括号写成 {{ 或 }}，或改用不含花括号的分隔符'],
+  [{table:table('delimited',':',2),column:1,select:{where:[{column:1,value:'a}b'}]}},'看到条件常量 "a}b"；取格的花括号必须成对写成 {{ 或 }}（运行器按 Python 格式规则读 G，单个花括号读不成原样）','把单个花括号写成 {{ 或 }}'],
+  [{table:table('key_value','',2),column:1,select:row},'看到分隔符 ""；键值行（key_value）需要非空分隔符，每行在第一个分隔符处切成键和值','写出设备输出里分开键和值的分隔符'],
+  [{table:table('key_value',':',3),column:1,select:row},'看到列数 3；键值行（key_value）固定是两列（键、值）','列数写 2；表格有更多列时改用 delimited'],
+  [{table:table('delimited','',2),column:1,select:row},'看到分隔符 "" 和列数 2；没有分隔符时一整行就是一列，列数只能是 1','要分列就写出分隔符；整行当一列就把列数写 1'],
+  [{table:table('delimited',':',2),column:7,select:row},'看到取值列 7，表格声明只有 2 列','取值列写 1 到列数之间的列号，或改大表格声明的列数'],
+  [{table:table('delimited',':',2),column:1,select:{where:[{column:7,value:'x'}]}},'看到选行列 7，表格声明只有 2 列','选行列写 1 到列数之间的列号'],
+ ];
+ for(const [selection,message,fix] of cases){const problems=cellSelectionShapeProblems(selection);saidToBoth(problems,[message]);assert.equal(problems[0]!.fix,fix);assert.match(problems[0]!.english,/\. Next: /);}
 });

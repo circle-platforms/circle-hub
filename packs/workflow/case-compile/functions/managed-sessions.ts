@@ -4,6 +4,7 @@ import { actorFromPlan, citesContext, contextName, sameContext, sameScope, unnam
 import { addressKey } from './manifest.ts';
 import type { AllowedCall, RuntimeProfile } from './profile.ts';
 import { listed, shownValue } from './refusal-form.ts';
+import { listedEnglish, shownEnglish } from './refusal-english.ts';
 import { runtimeMethod, type RuntimeContract } from './runtime-contract.ts';
 import type { PlanStep } from './slots.ts';
 import { isRecord } from './text.ts';
@@ -55,8 +56,8 @@ export function unmatchedClaim(record: unknown, sessions?: readonly ManagedSessi
 }
 
 export function formatUnmatchedClaim(detail: UnmatchedClaimDetail): string {
-  const allowed = listed(detail.allowed.map(s => `segment=${shownValue(s.segment)}, identity=${shownValue(s.identity)}`));
-  return `${detail.pointer}: received segment=${shownValue(detail.segment)}, identity=${shownValue(detail.identity)}, which matches none of the managed sessions registered in the test environment configuration (${allowed}). Write in identity only the identity word the quote names (without descriptive words such as “权限”). Keep an unregistered identity only when the original text explicitly names a separate one, and record the gap in open_issues.`;
+  const allowed = listedEnglish(detail.allowed.map(s => `segment=${shownEnglish(s.segment)}, identity=${shownEnglish(s.identity)}`));
+  return `${detail.pointer}: received segment=${shownEnglish(detail.segment)}, identity=${shownEnglish(detail.identity)}, which matches none of the managed sessions registered in the test environment configuration (${allowed}). Write in identity only the identity word the quote names (without descriptive words such as “权限”). Keep an unregistered identity only when the original text explicitly names a separate one, and record the gap in open_issues.`;
 }
 
 export interface RequiredContextOptions {
@@ -313,11 +314,13 @@ function responderMaterialSplitGaps(
       const allowedResponder = (profile.execution_contexts ?? [])
         .filter(s => seatDeviceOf(s.object) === stepDevice)
         .map(s => `${s.object}.${s.method} context=${s.id}`);
+      const onSeat = allowedResponder.length ? allowedResponder : [step.object];
+      const said = (calls: string): string => `received the responder-seat call ${step.object}.${step.method}${hostArg ? `(${hostArg})` : ''}, but the matching configuration step is not on the same responder seat ${stepDevice}; allowed on that seat: ${calls}`;
       gaps.push({
         document: 'profile',
         pointer: `/steps/${index}`,
         verdict: 'fail',
-        message: `Position /steps/${index}: received the responder-seat call ${step.object}.${step.method}${hostArg ? `(${hostArg})` : ''}, but the matching configuration step is not on the same responder seat ${stepDevice}; allowed on that seat: ${listed(allowedResponder.length ? allowedResponder : [step.object])}`,
+        message: `Position /steps/${index}: ${said(listed(onSeat))}`, english: said(listedEnglish(onSeat)),
       });
     }
   }
@@ -416,6 +419,11 @@ export function executionContextGaps(profile: RuntimeProfile, steps: readonly Pl
     const context = managed ? step.keywords.context : undefined;
     const session = managed && managedSession(profile, step.object, step.method, context);
     const stepDevice = seatDeviceOf(step.object);
+    const refuse = (allowed: readonly string[]): void => {
+      const said = (given: string, calls: string): string => `the execution context does not match: received ${step.object}.${step.method}${managed ? given : ''}, allowed ${calls}`;
+      gaps.push({ document: 'profile', pointer: `/steps/${i}/${managed ? 'keywords/context' : 'method'}`, verdict: 'fail',
+        message: said(' context=' + shownValue(context), listed(allowed)), english: said(context === undefined ? ' without context' : ' context=' + shownValue(context), listedEnglish(allowed)) });
+    };
     if (session && sameContext(session, required)) {
       if (!step.cleanup && (!stepDevice || dutDevices.has(stepDevice))) dutExecution = true;
       continue;
@@ -438,13 +446,10 @@ export function executionContextGaps(profile: RuntimeProfile, steps: readonly Pl
       const allowed = allowedResponder.length
         ? allowedResponder
         : (choices ?? []).map(s => `${s.object}.${s.method} context=${s.id}`);
-      gaps.push({ document: 'profile', pointer: `/steps/${i}/${managed ? 'keywords/context' : 'method'}`, verdict: 'fail',
-        message: `the execution context does not match: received ${step.object}.${step.method}${managed ? ' context=' + shownValue(context) : ''}, allowed ${listed(allowed)}` });
+      refuse(allowed);
       continue;
     }
-    const allowed = (choices ?? []).map(s => `${s.object}.${s.method} context=${s.id}`);
-    gaps.push({ document: 'profile', pointer: `/steps/${i}/${managed ? 'keywords/context' : 'method'}`, verdict: 'fail',
-      message: `the execution context does not match: received ${step.object}.${step.method}${managed ? ' context=' + shownValue(context) : ''}, allowed ${listed(allowed)}` });
+    refuse((choices ?? []).map(s => `${s.object}.${s.method} context=${s.id}`));
   }
   if (required && !dutExecution) return gaps.length ? gaps : missing('the plan has no device command that runs under that execution context');
   return gaps;
@@ -476,15 +481,15 @@ export function executionContextProof(profile: RuntimeProfile, contract: Runtime
 }
 
 // A method is eligible only when the original signature requires the keyword and the typed contract closes its domain.
-export function readManagedSessions(input: unknown, contract: RuntimeContract, allowed: readonly AllowedCall[], issue: (pointer: string, message: string) => void): ManagedSession[] {
+export function readManagedSessions(input: unknown, contract: RuntimeContract, allowed: readonly AllowedCall[], issue: (pointer: string, message: string, english: string) => void): ManagedSession[] {
   const sessions: ManagedSession[] = [];
   if (input === undefined) return sessions;
-  if (!Array.isArray(input)) { issue('/execution_contexts', '执行上下文须为列表'); return sessions; }
+  if (!Array.isArray(input)) { issue('/execution_contexts', '执行上下文须为列表', 'the execution contexts have to be a list'); return sessions; }
   for (const [index, raw] of input.entries()) {
     const at = `/execution_contexts/${index}`;
     const { id, object, method, channel, ...scope } = isRecord(raw) ? raw : {};
     if (!validContext(scope) || !contextName(id) || !contextName(object) || !contextName(method) || (channel !== undefined && !contextName(channel))) {
-      issue(at, '执行上下文含 id、object、method、segment、identity 和可选的 channel，全局身份的 segment 为 null'); continue;
+      issue(at, '执行上下文含 id、object、method、segment、identity 和可选的 channel，全局身份的 segment 为 null', 'an execution context has id, object, method, segment, identity and optionally channel; segment is null for a global identity'); continue;
     }
     const { segment, identity } = scope;
     const call = allowed.find(row => row.object === object && row.method === method);
@@ -494,11 +499,11 @@ export function readManagedSessions(input: unknown, contract: RuntimeContract, a
     if (!call || !entry || !entry.parameters.some(p => p.name === 'context' && p.kind === 'keyword_only' && p.required && !p.redacted) ||
         context?.role !== 'execution_context' || call.parameters.context !== context.role || context.type.declaration.catalog_type !== 'enum' ||
         !context.type.values?.includes(id) || commands.length !== 1 || !commands[0].required || commands[0].redacted || call.parameters[commands[0].name] !== 'device_cli') {
-      issue(at, '执行上下文需要启用的设备方法、唯一必填设备命令和枚举包含该 id 的必填关键字 context（角色 execution_context）'); continue;
+      issue(at, '执行上下文需要启用的设备方法、唯一必填设备命令和枚举包含该 id 的必填关键字 context（角色 execution_context）', 'an execution context needs an enabled device method, one required device command and no second, and the required keyword context (role execution_context) whose enumeration has this id'); continue;
     }
     const row = { id, object, method, segment, identity, ...(channel ? { channel } : {}) };
     if (sessions.some(s => s.object === object && s.method === method && (s.id === id || sameContext(s, row)))) {
-      issue(at, '同一对象方法的上下文标识与分区身份组合须一一对应'); continue;
+      issue(at, '同一对象方法的上下文标识与分区身份组合须一一对应', 'for one object and method, each context id belongs to one pair of segment and identity, and each pair to one id'); continue;
     }
     sessions.push(row);
   }

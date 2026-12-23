@@ -25,7 +25,7 @@ export function argumentReadings(grammar: CommandGrammar, text: string, options?
 /** Null where the tree says no more than that the line matches none of its commands, and where the line has one. */
 export function unreadReason(grammar: CommandGrammar, text: string, options?: CommandGrammarOptions): string | null {
   const state = parseCommandState(grammar, text, options);
-  if (state.status === 'not_command') return state.lexer_refusal ?? null;
+  if (state.status === 'not_command') return state.english ?? null;
   if (state.status === 'parameters_unchecked') {
     const at = (status: string): string[] => [...new Set(begun(grammar, text, options).filter((definition) => parseCommandState(only(grammar, definition), text, options).status === status).map((definition) => definition.path))];
     const fits = at('parsed'), untyped = at('parameters_unchecked');

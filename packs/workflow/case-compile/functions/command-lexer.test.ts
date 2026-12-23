@@ -236,12 +236,13 @@ test('commandTemplate skips dynamic cell placeholders while enforcing static-arg
   const badQuotedPort = commandTemplate(defs, 'widget real r1 {} "8080"', 'ip_cell', 'ipv4', opts);
   assert.equal(badQuotedPort, null);
   const refusal = templateLexerRefusal(defs, 'widget real r1 {} "8080"', 'ip_cell', 'ipv4', opts);
-  assert.match(refusal ?? '', /第 3 个参数 port.*U16.*不允许加引号/);
+  assert.match(refusal?.message ?? '', /第 3 个参数 port.*U16.*不允许加引号/);
+  assert.equal(refusal?.english, 'argument 3, port (native type U16), is given with quotes: "8080". This native type takes no quotes (types that do: STRING); write 8080 without them');
 
   // Command without argtracking still rejects unquoted numeric STRING even when another slot holds {}.
   const badUntracked = commandTemplate(defs, 'widget tag {} 12345', 'key_cell', undefined, opts);
   assert.equal(badUntracked, null);
-  assert.match(templateLexerRefusal(defs, 'widget tag {} 12345', 'key_cell', undefined, opts) ?? '', /第 2 个参数 value.*"12345"/);
+  assert.match(templateLexerRefusal(defs, 'widget tag {} 12345', 'key_cell', undefined, opts)?.message ?? '', /第 2 个参数 value.*"12345"/);
 
   // Segment-scoped template enforces segment pattern on static args while skipping {}.
   assert.equal(commandTemplate(defs, 'widget tag user@dom {}', 'val_cell', undefined, { lexer: APV_LIKE_LEXER, segmentScope: true }), null);

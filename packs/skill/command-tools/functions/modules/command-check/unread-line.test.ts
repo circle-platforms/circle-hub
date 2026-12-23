@@ -20,7 +20,7 @@ test('a line the tree leaves open is told why: where it fits, how it can be read
   assert.equal(unreadReason(grammar, 'widget set p1 80'), '/commands/widget/set reads its arguments in 2 ways: name = p1, port = 80 | tag = p1, text = 80');
   assert.equal(unreadReason(grammar, 'widget set all 80'), 'it is a complete command at 2 places of the locked command tree (/commands/widget/set, /commands/widget/set/all)');
   assert.equal(unreadReason(grammar, 'widget raw p1'), 'the locked command tree declares no type to check an argument of it by at /commands/widget/raw');
-  assert.match(unreadReason(grammar, 'show widget "vs=v1"')!, /count.*filter/, 'what the grammar refuses the line for is passed on');
+  assert.equal(unreadReason(grammar, 'show widget "vs=v1"'), 'argument 1, count, may be left out, but this line has filter, which comes after it. Arguments are read by their position: write count first, or leave out the later ones too', 'what the grammar refuses the line for is passed on, in English');
 });
 
 test('the readings are those of the one command a line belongs to', () => {

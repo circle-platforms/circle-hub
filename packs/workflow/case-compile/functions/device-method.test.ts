@@ -32,7 +32,10 @@ test('a device command line is sent only with a method the contract declares for
   assert.equal(deviceMethodRefusal(contract, profile, 'ORBIT_0', 'command'), null);
   const refused = deviceMethodRefusal(contract, profile, 'ORBIT_0', 'privileged');
   assert.ok(refused !== null);
-  assert.equal(refused, '设备命令行要用运行器合约为 ORBIT_0 声明的设备方法下发（runtime.block_model.output_methods），方法 privileged 不在其中；设备上的配置和观察都经这些方法下发。这台设备上可以用：command');
+  assert.equal(refused.message, '设备命令行要用运行器合约为 ORBIT_0 声明的设备方法下发（runtime.block_model.output_methods），方法 privileged 不在其中；设备上的配置和观察都经这些方法下发。这台设备上可以用：command');
+  assert.match(refused.english, /^a device command line goes through one of the methods the contract declares for ORBIT_0 \(runtime\.block_model\.output_methods\), and privileged is none of them; .* This device has: command$/);
+  const closed = deviceMethodRefusal(contract, { ...profile, allowed: profile.allowed.filter((call) => call.method !== 'command') }, 'ORBIT_0', 'privileged')!;
+  assert.ok(closed.message.endsWith('环境配置没有放行这些方法里能下发设备命令行的，缺的是环境配置的放行，由维护者补')); assert.match(closed.english, /The environment configuration opens none of them .*; its maintainer has to open one$/);
   assert.equal(deviceMethodRefusal(contract, profile, 'check', 'literal'), null);
   const legacy = contractOf();
   const legacyProfile = parseProfile(PROFILE_DOC, legacy, (parseManifest(fixture().inventory) as any).beds);

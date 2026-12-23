@@ -10,7 +10,8 @@ import type { CommandIdentity } from '../../../../contracts/generated/shared-int
 import { parseProfile, type RuntimeProfile } from './profile.ts';
 import { validContext } from './execution-context.ts';
 import { executionContextGaps, executionContextProof, requiredContext, verifiedContext } from './managed-sessions.ts';
-import { isLegacyGlobalRoute, isPartitionRoute, legacyCall, type LegacyGlobalRoute, type PartitionRoute } from './partition-route.ts';
+import { isLegacyGlobalRoute, isPartitionRoute, legacyCall, legacyGlobalGaps, legacyPartitionGaps, type LegacyGlobalRoute, type PartitionRoute } from './partition-route.ts';
+import { saidToBoth } from '../testing/both-readers.ts';
 import { planCommands } from './plan-commands.ts';
 import { typedAuthorityGaps, typedAddressUses } from './typed-authority.ts';
 import { configuredExpectedSources } from './flat-expected.ts';
@@ -413,4 +414,26 @@ test('typed address use and workbook ordering use the partition command that the
   const scoped = { slots: { ...slots, steps: [selected] }, fields: { autoid: 'partition', execution_context: route, command_catalog: { ...catalog, policy: channelPolicy } }, contract, profile };
   const ordinary = { slots: { ...slots, steps: [{ ...selected, method: 'cmd_config', args: ['widget health interval 61'] }] }, fields: { autoid: 'ordinary', command_catalog: catalog }, contract, profile };
   assert.deepEqual(volumeOrder([scoped, ordinary]).ordered.map(row => row.fields.autoid), ['ordinary', 'partition']);
+});
+
+test('what a legacy route refuses is said to both readers, and the English one names the other step by its pointer', () => {
+  const { contract, profile } = fixture();
+  const foreign: PlanStep = { ...global, object: 'widget-peer' };
+  const names = (...methods: string[]) => methods.map(method => `widget-seat.${method}`);
+  const cases = [
+    { gaps: legacyGlobalGaps(contract, profile, [globalAction, selected], sourceAtoms), head: 'Received widget-seat.cmd_seg_config. The registered global methods on selected device dut0 are ', methods: names('cmd_config', 'cmd_enable') },
+    { gaps: legacyPartitionGaps(contract, profile, [selected, global]), head: 'Received widget-seat.cmd_enable. The registered methods for the unnamed partition on selected device dut0 are ', methods: names('cmd_seg_config', 'cmd_seg_enable') },
+    { gaps: legacyPartitionGaps(contract, profile, [selected, foreign], new Set([1])), head: 'Received widget-peer.cmd_enable. The registered methods for this read in the global session on selected device dut0 are ', methods: names('cmd_config', 'cmd_enable') },
+  ];
+  for (const { gaps, head, methods } of cases) {
+    saidToBoth(gaps, [`${head}${methods.join('、')}.`]);
+    assert.equal(gaps[0]!.english, `${head}${methods.join(', ')}.`);
+  }
+  const host: PlanStep = { object: 'widget-host', method: 'shell', args: ['echo x'], keywords: {} };
+  for (const [origin, at] of [[undefined, '/steps/1'], ['/blocks/4/call', '/blocks/4/call']] as const) {
+    const [late, ...rest] = legacyPartitionGaps(contract, profile, [host, { ...selected, ...(origin ? { origin } : {}) }, global], new Set([2]));
+    assert.deepEqual(rest, []);
+    saidToBoth([late!], ['widget-seat.cmd_enable reads in the global session after the first command of the partition (step 2). This executor loses the global session when it switches the partition on, logs in again and records the case as failed. Put this read in front of step 2, or make it in the partition.']);
+    assert.ok(late!.english!.includes(`the first command of the partition (${at}).`) && late!.english!.includes(`Put this read in front of ${at}, or`), late!.english);
+  }
 });
