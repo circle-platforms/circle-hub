@@ -528,7 +528,7 @@ test('submitPlansDir lowers plan-ir@1 files in memory using Hub run sources and 
   const [people, writer, ...rest] = wrong.err.trimEnd().split('\n');
   assert.deepEqual([wrong.code, rest, submitted.length], [65, [], 1]);
   assert.equal(people, '参数无效：计划文件 doc:a 展开不成要提交的自动化用例，有 1 处问题（/address_bindings/vip/literal）。请修正计划文件后重试。');
-  assertEnglish(writer); assert.match(writer, /^Invalid parameters: doc:a cannot be lowered: \/address_bindings\/vip: ./);
+  assertEnglish(writer); assert.match(writer, /^Invalid parameters: doc:a cannot be lowered: \/address_bindings\/vip\/literal: ./);
 });
 
 test('formatFidelityForRunPack adapts fidelity markers and brief_sha256 for case-compile@3.30.33 and passes through for 3.31.0', async () => {
