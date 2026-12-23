@@ -669,8 +669,8 @@
     },
     {
       "path": "functions/last-round.ts",
-      "sha256": "eca2cde4436da69469dc75339b326bbfd0e2c79219f57a564c8a4969c465329e",
-      "size": 18077
+      "sha256": "357836290ec74ace90254b2bf37ab969f9e3593441450ee034ff96aed3b39d26",
+      "size": 19226
     },
     {
       "path": "functions/late.ts",
