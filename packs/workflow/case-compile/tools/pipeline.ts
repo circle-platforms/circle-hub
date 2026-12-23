@@ -2058,8 +2058,8 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   const actions: Action[] = [];
   const { carried, regated } = await takeCarried(state, members, carriedBy, g, actions, passed, handedIn);
   await fill(state, g, actions, (c, error) => stop(c, `重新创建运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`));
-  const step = summary(state, actions), toWrite = state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'stopped' && c.stage !== 'excluded').length;
-  const message = `工作流包有了新版本：新开脚本编写运行 ${opened.target}（${opened.openFile}），${carried.length} 条写好的计划原样结转、由 Hub 重新检查${regated ? `，${regated} 条重新过关口` : ''}${back.length ? `；此前停下或没有放进编译的 ${back.length} 条重新放进来` : ''}${toWrite ? `；${toWrite} 条要编写${again.size ? `，其中 ${again.size} 条带着最后一轮的回传和分析重写` : ''}` : ''}。${step.message}`;
+  const step = summary(state, actions), at = (...stages: Stage[]): number => state.cases.filter((c) => stages.includes(c.stage)).length, toWrite = at('queued', 'recomposing', 'accepted', 'writing'), toAudit = at('auditing');
+  const message = `工作流包有了新版本：新开脚本编写运行 ${opened.target}（${opened.openFile}），${carried.length} 条写好的计划原样结转、由 Hub 重新检查${regated ? `，${regated} 条重新过关口` : ''}${toAudit ? `（${toAudit} 条在等审核）` : ''}${back.length ? `；此前停下或没有放进编译的 ${back.length} 条重新放进来` : ''}${toWrite ? `；${toWrite} 条要编写${again.size ? `，其中 ${again.size} 条带着最后一轮的回传和分析重写` : ''}` : ''}。${step.message}`;
   return { ...step, message };
 }
 
