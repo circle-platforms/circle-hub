@@ -56,6 +56,12 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
   reviewer: 'Claude', date: '2026-12-23',
   reason: '用本机的 python3 看计划里的 Python 程序能不能编译。运行的程序是写死在本文件里的两行：compile 只编译、不执行，find_spec 只查有没有同名的顶层模块，不导入它；名字里有点时 Python 会先导入点前面的包，所以只传由字母、数字和下划线组成的名字，别的名字不问。计划里的程序只从标准输入传入，脚本名只作参数；-I 不读当前目录和环境变量里的模块；不经 shell，10 秒超时；没有 python3 时当作没有问题。',
 }, {
+  file: 'packs/workflow/case-compile/tools/check-plan.ts',
+  operation: 'node:child_process.spawnSync', call: "spawnSync('python3', ['-I', '-c', PYTHON_TREE], { input: program, encoding: 'utf8', timeout: 10_000, maxBuffer: 64 * 1024 * 1024 })",
+  snippetSha256: 'e8027a99477f895a46f53012e37d33e8509fba839248c16def58ba85a5f44a18',
+  reviewer: 'Claude', date: '2026-12-24',
+  reason: '用本机的 python3 把计划里的 Python 程序读成语法树，好查它用到的名字在测试主机的包里有没有。运行的程序是写死在 functions/script-names.ts 里的 PYTHON_TREE：只导入 Python 自带的模块，对标准输入的文字调用 ast.parse，再输出语法树和自带类的名字；ast.parse 只解析，不编译、不执行，也不导入程序里写的模块。计划里的程序只从标准输入传入；-I 不读当前目录和环境变量里的模块；不经 shell，10 秒超时，输出最多 64 MiB；没有 python3 或输出读不懂时不检查。',
+}, {
   file: 'packs/workflow/case-compile/tools/download-run.ts',
   operation: 'node:child_process.spawn', call: "spawn(process.execPath, [fileURLToPath(import.meta.url), ...argv], { detached: true, stdio: ['pipe', 'ignore', 'ignore'] })",
   snippetSha256: 'd2890cc44046984363d4ffc72b500de01521879fc23ab465d97d6e832f1d6e56',
