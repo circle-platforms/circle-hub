@@ -3785,6 +3785,30 @@ test('once the hosts have said which packages their Python has, the names of eac
   assert.doesNotMatch(given, /names-|more stand there/);
 });
 
+test('while a run holds the test environment, the first read of the names alone is sent again, however long it takes, and the others follow when it has come', async () => {
+  await world(1);
+  await mkdir(join('plan-run', 'sources'), { recursive: true });
+  const device = (name: string, type: string, n: number) => ({ name, type, ipv4: [`192.0.2.${n}/24`], ipv6: [] });
+  await writeFile(join('plan-run', 'sources', 'inventory.json'), JSON.stringify({ schema: 'test-bed-manifest@1', beds: [{ name: 'bed-a', devices: [device('dev0', 'load-balancer', 10), device('client0', 'client', 20), device('server0', 'server', 30)], services: [], reserved: [] }] }));
+  const t = tools((tool) => (tool === 'submit-records.ts' ? accepted('n/r00') : undefined));
+  let held = true, sent: string[] = [];
+  const start = (_skill: string, _tool: string, args: string[]): void => {
+    const out = args[args.indexOf('--out') + 1]!;
+    sent.push(out.replace(/^.*[\\/]/, ''));
+    if (args.includes(HOST_PACKAGES_LINE)) writeFileSync(out, '# Read-only output\n# It shows\n 1 0 lrwxrwxrwx 1 root root 9 Jan 1 2020 /usr/bin/python3 -> python3.8\n/usr/local/lib/python3.8/dist-packages: frames-6.0.1 wire-4.1.0\n');
+    else writeFileSync(held && /names-/.test(out) ? `${out}.why` : out, '# Read-only output\n# It shows\n#\n');
+  };
+  const state = await initState('recompose-run', 'plan-run', { ...OPEN, booking: 'run_01bookingbookingbooking0', inventory: 'doc:doc:selected-inventory' }, 'synthetic-model'), g = { ...gates(t.run), start };
+  const later = async (): Promise<string[]> => { for (const name of Object.keys(state.host_reads!.asked)) state.host_reads!.asked[name]! -= 11 * 60_000; sent = []; await resume(state, g); return sent; };
+  const all = ['names-frames-6.0.1.txt', 'names-frames-6.0.1-values.txt', 'names-wire-4.1.0.txt', 'names-wire-4.1.0-values.txt'];
+  await resume(state, g); sent = [];
+  await resume(state, g);
+  assert.deepEqual(sent, all);
+  for (let round = 0; round < 6; round++) assert.deepEqual(await later(), all.slice(0, 1), `round ${round}`);
+  held = false;
+  assert.deepEqual([await later(), await later(), await later()], [all.slice(0, 1), all.slice(1), []]);
+});
+
 test('writeEnded removes stray sibling json scratch files from cases/<k>/plan before running cmd-verify-plumb', async () => {
   await world(1);
   const t0 = tools((tool) => (tool === 'submit-records.ts' ? accepted('n/r00') : undefined));

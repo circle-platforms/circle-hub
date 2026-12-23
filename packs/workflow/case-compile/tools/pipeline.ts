@@ -569,14 +569,14 @@ const READS_PER_COMPILE = 40, PACKAGES_PER_COMPILE = 12, READ_WAIT_MS = 600_000,
 const READ_WAIT = ['--wait', String(READ_WAIT_MS / 1000 - 60)];
 /**
  * A read that is sent and not waited for: its text once that is there, else the file it will be in, or that it brought nothing. One that brought nothing in its time is sent
- * again, three times in all. On 2026-12-23 the Hub answered eight reads sent at once after two and a half minutes; their senders had given up after two, nothing asked again,
+ * again, `most` times in all. On 2026-12-23 the Hub answered eight reads sent at once after two and a half minutes; their senders had given up after two, nothing asked again,
  * and no writer of that compile was told which Python packages the test hosts have.
  */
-async function sentRead(reads: { asked: Record<string, number>; tries?: Record<string, number> }, files: Record<string, string>, name: string, target: string, send: ((file: string) => void) | undefined, first: boolean, now: number): Promise<{ file: string; text: string | null } | 'missed' | null> {
+async function sentRead(reads: { asked: Record<string, number>; tries?: Record<string, number> }, files: Record<string, string>, name: string, target: string, send: ((file: string) => void) | undefined, first: boolean, now: number, most = READ_TRIES): Promise<{ file: string; text: string | null } | 'missed' | null> {
   const kept = files[name], text = kept === undefined ? null : await readFile(kept, 'utf8').catch(() => null);
   if (kept !== undefined && text !== null) return { file: kept, text };
   const late = now - (reads.asked[name] ?? 0) > READ_WAIT_MS, tries = reads.tries?.[name] ?? 1, file = kept ?? target;
-  if (send && (kept === undefined ? first : late && tries < READ_TRIES)) {
+  if (send && (kept === undefined ? first : late && tries < most)) {
     try {
       await mkdir(dirname(file), { recursive: true });
       for (const old of [file, whyFile(file)]) await rm(old, { force: true });
@@ -602,9 +602,9 @@ async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'>
     const { start, hub, token } = gates;
     reads.packages ??= (await hostReadsOf(state.plan_dir, reads))?.packages ?? [];
     const probes = [...reads.hosts.map((host) => ({ host, name: host, file: `env-${host}`, line: HOST_ENV_PROBE_LINE })), ...reads.packages.map((host) => ({ host, name: `python-${host}`, file: `python-${host}`, line: HOST_PACKAGES_LINE }))];
-    const ask = async (host: string, name: string, file: string, line: string) => {
+    const ask = async (host: string, name: string, file: string, line: string, most?: number) => {
       const send = start && hub && token ? (out: string) => start('case-compile', 'host-read.ts', ['--hub', hub, '--booking', reads.booking, '--inventory', reads.inventory, '--host', host, '--line', line, '--out', out, ...(reads.bed ? ['--bed', reads.bed] : []), ...READ_WAIT], `${token}\n`) : undefined;
-      const got = await sentRead(reads, reads.files, name, join(hostReads, readFileName(file)), send, !none, now);
+      const got = await sentRead(reads, reads.files, name, join(hostReads, readFileName(file)), send, !none, now, most);
       if (reads.files[name] !== undefined) seenFiles.add(reads.files[name]!);
       return got;
     };
@@ -619,10 +619,11 @@ async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'>
       } else if (got) coming.push({ host: name, file: got.file });
     }
     // What the self-check compares the scripts of a plan with (functions/package-names.ts). A package of one version is the same on every host and is read once. No writer is told of it.
-    for (const [one, { host, folder }] of [...packages].slice(0, PACKAGES_PER_COMPILE)) {
-      const lines = packageLines(folder, one), files = answerFiles(one);
-      if (lines) { await ask(host, files.structure, files.structure, lines.structure); await ask(host, files.values, files.values, lines.values); }
-    }
+    const names = [...packages].slice(0, PACKAGES_PER_COMPILE).flatMap(([one, { host, folder }]) => { const lines = packageLines(folder, one), files = answerFiles(one); return lines ? [{ host, name: files.structure, line: lines.structure }, { host, name: files.values, line: lines.values }] : []; });
+    // While a run holds the test environment the Hub refuses every read. A compile that goes on under a new pack in the middle of a run would use up the three times of all of them within it: until one has come,
+    // the first alone is sent again, each time its time is over, and the others follow it.
+    const came = names.some(({ name }) => reads.files[name] !== undefined && existsSync(reads.files[name]!));
+    for (const [i, { host, name, line }] of names.entries()) await ask(host, name, name, line, came ? READ_TRIES : i ? 1 : Infinity);
   }
   const extra = (await readdir(hostReads).catch(() => [] as string[])).filter((name) => name.endsWith('.txt')).sort();
   for (const name of extra) {
