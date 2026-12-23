@@ -39,7 +39,7 @@ import { formatUnmatchedClaim, unmatchedClaimDetail, type UnmatchedClaimDetail }
 import { readLateFile, recompositionRecordOf, overlayOf } from '../functions/late.ts';
 import { recordSha256 } from '../functions/recomposition.ts';
 import { resolveCwdRoots, resolveInsideCwd } from './workspace-path.ts';
-import { envelopeOf, givenBookingOf, hubTools, NotReady, openCompileToFile, openedBooking, releaseBooking, plumbProblems, type GivenBooking, type Settled } from './open-compile.ts';
+import { envelopeOf, givenBookingOf, hubTools, NotReady, openCompileToFile, openedBooking, OpenWait, releaseBooking, plumbProblems, type GivenBooking, type Settled } from './open-compile.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { CHECKPOINT_FILE, bookingLines, bookingsToSettle, carryOut, decide, holdAll, inventoryOrDefault, isReleased, recordReleased, releasedBookings, unionReleased, type BookingRole, type SettledBooking } from '../functions/booking.ts';
 import { downloadRunToDir } from './download-run.ts';
@@ -245,8 +245,9 @@ function defaultRunner(skillsRoot: string): RunTool {
     } catch (error) {
       // A NotReady carries the words of the tool that threw it (what was not opened and what the Hub answered) and its exit code, as the
       // tool prints them when it is run as a command. It is no CallFailure: formatted as one, its words were lost and every one of them
-      // read as an outage, so a start the Hub had refused was asked again without end.
-      return { code: error instanceof NotReady ? error.exitCode : clientErrorExitCode(error), stdout: '', stderr: (error instanceof NotReady ? error.message : formatClientCallError(error)) + '\n', ...(error instanceof NotReady ? {} : { english: englishCallError(error) }) };
+      // read as an outage, so a start the Hub had refused was asked again without end. That the Hub is still reading the manuals is said in a line of its own (stillReading), which the
+      // workflow waits on: without it a renewal under new manuals ended the compile.
+      return { code: error instanceof NotReady ? error.exitCode : clientErrorExitCode(error), stdout: error instanceof OpenWait ? JSON.stringify(error.payload) + '\n' : '', stderr: (error instanceof NotReady ? error.message : formatClientCallError(error)) + '\n', ...(error instanceof NotReady ? {} : { english: englishCallError(error) }) };
     }
   };
 }
