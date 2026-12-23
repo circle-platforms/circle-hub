@@ -17,13 +17,23 @@ const steps = [step(1, 'host1', 'cmd', HOST_WIDTH_LINE), step(2, 'host1', 'cmd',
   step(4, 'SEAT_0', 'cmd_enable', 'show widget'), step(5, 'time', 'sleep', '', { args: ['9'] }), step(6, 'SEAT_0', 'cmd_enable', 'show widget'), step(7, 'SEAT_0', 'cmd_config', 'no widget', { cleanup: true })];
 
 test('the last run stands step by step under the numbers of the writer\'s own file, each with its second and what came back, and a repeated answer by what differs', () => {
-  const log = [at(1, 2), at(1, 3), at(2, 4), at(2, 5), at(3, 7), at(12, 8), '2026-01-02 10:00:12 #### Fail Num 1: fail to find hits[ \\t]+9 in: ', at(13, 10)].join('\n');
+  const log = [at(1, 2), at(1, 3), at(2, 4), at(2, 5), '2026-01-02 10:00:02 #### Success Num 1: successed to find pool[ \\t]+up in : ', at(3, 7), at(12, 8), '2026-01-02 10:00:12 #### Fail Num 1: fail to find hits[ \\t]+9 in: ', at(13, 10)].join('\n');
   const lines = lastRoundLines({ log, record: record({ steps, expects: [{ index: 1, text: 'pool up', after: 4, summary: '' }, { index: 2, text: 'hits 9', after: 6, summary: '' }] }, { stepExcerpts: [reply(4, 'show widget', TABLE), reply(6, 'show widget', TABLE.replace('w1     3', 'w1     4'))] }) });
   assert.equal(lines.join('\n'), [
     '## The last run (round 2): fail', 'Checks that failed:', '- step 4, "hits 9"', '',
     'What was sent and what came back. A step has the number it has in your file; the steps that the program added are left out. The seconds count from the first step.',
     '1  1 s  host1.cmd: file /tmp/a.py', '2  1 s  SEAT_0.cmd_enable: show widget', '    | name   hits', '    | -----------', '    | w1     3', '    | pool   up', '    check "pool up": held', '3  2 s  wait',
     '4  11 s  SEAT_0.cmd_enable: show widget', '    | as at step 2, but for', '    | w1     4', '    check "hits 9": FAILED', 'At the end the program undid the configuration: no widget', 'Whole files: returns-1/j/cases/c1/log.txt.'].join('\n'));
+});
+
+test('a check that the log has no result for is not said to have held, and of a log without a step its end is given', () => {
+  const rows = [step(1, 'SEAT_0', 'cmd_enable', 'show widget'), step(2, 'SEAT_0', 'cmd_enable', 'show version'), step(3, 'SEAT_0', 'cmd_enable', 'show pool')], expects = ['w1', '9.9', 'up'].map((text, i) => ({ index: i + 1, text, after: i + 1, summary: '' }));
+  const results = (log: string): string[] => lastRoundLines({ log, record: record({ steps: rows, expects }, {}) }).filter((line) => line.includes('check "'));
+  const broken = '2026-01-02 10:00:01 #### Success Num 1: successed to find w1 in : \n2026-01-02 10:00:02 #### Fail Num 1: fail to find 9.9 in: \n';
+  assert.deepEqual(results(broken + 'the session was closed'), ['    check "w1": not known', '    check "9.9": FAILED', '    check "up": not known'], 'it broke off before the last check');
+  assert.deepEqual(results(broken + '2026-01-02 10:00:03 #### Success Num 2: successed to find up in : '), ['    check "w1": held', '    check "9.9": FAILED', '    check "up": held']);
+  const lines = lastRoundLines({ log: 'connecting to the seat\nTimeoutError: no prompt within 60 s\n', record: record({ steps: rows, expects }, {}) });
+  assert.deepEqual(lines.slice(-4), ['No step can be told apart in returns-1/j/cases/c1/log.txt. It ends with:', '    | connecting to the seat', '    | TimeoutError: no prompt within 60 s', 'Whole files: returns-1/j/cases/c1/log.txt.']);
 });
 
 test('one text that is checked at two steps is said to have failed at the step whose number the runner gives', () => {

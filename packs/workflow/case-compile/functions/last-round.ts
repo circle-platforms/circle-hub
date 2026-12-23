@@ -62,6 +62,15 @@ function failuresOf(log: string | null, steps: readonly RunStep[], numbers = num
   });
 }
 
+const PASSED_LINE = /#{2,}\s*Success Num\s*(\d+)\s*:/g;
+/**
+ * Whether the log has a result for every check of the plan, and each failure is laid to its check. A run that broke off says nothing of the checks behind the break: told as held, they
+ * would send the next writer away from them.
+ */
+const allTold = (log: string, steps: readonly RunStep[], failures: readonly Failure[]): boolean =>
+  new Set([...log.matchAll(PASSED_LINE)].map((hit) => hit[1])).size + failures.length >= steps.reduce((sum, step) => sum + step.checks.length + (step.cell === null ? 0 : 1), 0)
+  && failures.every((one) => one.check !== null || (one.step !== null && one.step.cell !== null));
+
 const excerptOf = (step: RunStep, excerpts: readonly StepDeviceExcerpt[], blocks: boolean): StepDeviceExcerpt | undefined =>
   excerpts.find((one) => (blocks ? one.label === `Block ${step.at} ${step.name}` : one.stepIndex === step.at));
 /** What came back, without the echo of the command and without empty lines. */
@@ -120,6 +129,7 @@ export function lastRoundLines({ record, log, sessions = {} }: LastRun): string[
       const times = new Map([...numbers.values()].map(({ step, began }) => [step.at, began])), before: Array<{ step: RunStep; key: string; reply: string[] }> = [];
       out.push('', `What was sent and what came back. ${plan!.isBlocks ? 'A step has the id of its block' : 'A step has the number it has in your file; the steps that the program added are left out'}.${times.size ? ' The seconds count from the first step.' : ''}`);
       let room = SECTION_CHARS;
+      const told = log !== null && allTold(log, steps, failures);
       const undo = steps.filter((step) => step.cleanup), silent = new Map<string, string[]>(), cut = new Map<string, string>();
       for (const step of steps) {
         // What the program adds is told where it shows: a file by the step that completes it, the undo in one line at the end.
@@ -137,7 +147,7 @@ export function lastRoundLines({ record, log, sessions = {} }: LastRun): string[
           silent.set(excerpt.missingNotice, [...(silent.get(excerpt.missingNotice) ?? []), step.own]);
           if (excerpt.missingNotice === MISSING_STEP_TRUNCATION_MSG && excerpt.sessionName) cut.set(excerpt.sessionName, step.own);
         }
-        for (const check of step.checks) rows.push(`    check ${saysOf(check)}${check.op === 'found_times' ? ', counted' : ''}: ${failed.has(check) ? 'FAILED' : log ? 'held' : 'not known'}`);
+        for (const check of step.checks) rows.push(`    check ${saysOf(check)}${check.op === 'found_times' ? ', counted' : ''}: ${failed.has(check) ? 'FAILED' : told ? 'held' : 'not known'}`);
         const size = rows.join('\n').length;
         if (size > room) { out.push(rows[0]!, `    (${size - rows[0]!.length} characters of output stand in the session files)`); room -= rows[0]!.length; continue; }
         out.push(...rows); room -= size;
@@ -147,6 +157,8 @@ export function lastRoundLines({ record, log, sessions = {} }: LastRun): string[
       // The last of the steps that are not there is the one whose output the returned part begins in: often the very output that a check failed on.
       for (const [name, own] of cut) { const part = (sessions[name] ?? '').split('\n').map((line) => line.trimEnd()).filter((line) => line.trim() !== ''); if (part.length) out.push(`The returned part of ${name} begins within the output of ${own}:`, ...part.slice(0, CUT_LINES).map((line) => `    | ${line.slice(0, LINE_CHARS)}`)); }
     }
+    // Where the runner broke off before a step, its own words are all there is of the run.
+    if (log && !failures.length && !evidence.stepExcerpts.some((one) => one.found)) out.push(`No step can be told apart in ${evidence.logFile ?? 'the log'}. It ends with:`, ...shown(log.split('\n').map((line) => line.trimEnd()).filter((line) => line.trim() !== '').slice(-REPLY_LINES)).map((line) => `    | ${line}`));
     const dir = evidence.logFile?.replace(/\/[^/]*$/, '');
     if (dir) out.push(`Whole files: ${evidence.logFile}${Object.values(evidence.sessionFiles).some(Boolean) ? ` and the sessions beside it: ${Object.keys(evidence.sessionFiles).join(', ')}` : ''}.`);
   } else out.push(`## The last round (${record.round}): the plan did not reach the device`);
