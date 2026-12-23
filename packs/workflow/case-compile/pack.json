@@ -329,8 +329,8 @@
     },
     {
       "path": "functions/contract-lookup.ts",
-      "sha256": "50e3bfabc22aa42f2edaf122fd787aeb6d659ab390ec8847a26b831ee320d6e8",
-      "size": 50396
+      "sha256": "7f50b496139b8f680b4d77c3531c2fdeafd3c2d2b6778abc3d1fa348c442fb93",
+      "size": 50362
     },
     {
       "path": "functions/delivery.ts",
