@@ -6,6 +6,7 @@ import { planIrOutline } from './schema-outline.ts';
 import { parseManifest, type ManifestBed, type ManifestDevice } from './manifest.ts';
 import { parseProfile, type AllowedCall, type RuntimeProfile } from './profile.ts';
 import { blockChecks } from './block-runtime.ts';
+import { isNumberOp } from './number-check.ts';
 import { parseRuntimeContract, refusedAccess, runtimeMethod, sourceDocument, type RuntimeContract } from './runtime-contract.ts';
 import { commandLine, type Authority, type Effect, type ValueType } from './typed-contract.ts';
 import { CallFailure, clip, isRecord } from './text.ts';
@@ -578,8 +579,9 @@ function executorLines(source: BlockSource, scope: string, properties: Row): str
     return runs.length ? `# Executor of this run: ${what} runs for ${list(named)}${not.length ? `; not available: ${list(not)}. A plan that uses one of those is refused` : ''}.` : `# Executor of this run: ${scope} is not available. A plan that uses it is refused.`;
   };
   if ('assertions' in properties || scope === 'EXPECT_FROM') {
-    const runs = scope === 'EXPECT_FROM' ? checks.kept : checks.literal;
-    out.push(said(`op with a ${scope === 'EXPECT_FROM' ? 'captured value' : 'literal'}`, runs.map((row) => row.op), rows(source.table.assertion_ops).map((row) => String(row.op)), runs.map((row) => `${row.op} (${MATCHING[row.matching]})`)));
+    // The frozen schema of a run that an earlier version of the pack opened has no place for the range of a number.
+    const ranged = fieldPaths({ properties }).has('assertions.min'), runs = scope === 'EXPECT_FROM' ? checks.kept : checks.literal.filter((row) => ranged || !isNumberOp(row.op));
+    out.push(said(`op with a ${scope === 'EXPECT_FROM' ? 'captured value' : 'literal'}`, runs.map((row) => row.op), rows(source.table.assertion_ops).map((row) => String(row.op)), runs.map((row) => (isNumberOp(row.op) ? row.op : `${row.op} (${MATCHING[row.matching]})`))));
   }
   if (scope === 'CAPTURE_COMPARE') out.push(said('relation', checks.relations, source.table.relations));
   if (scope === 'SELECT_CELL') out.push(`# Executor of this run: cell selection ${rows(model.cell_methods).length ? `runs with ${list(rows(model.cell_methods).map((row) => `${String(row.object)}.${String(row.method)}`))}` : 'is not available'}; a single cell as the input of a later command ${model.cell_inputs === true ? 'runs' : 'is not available'}.`);

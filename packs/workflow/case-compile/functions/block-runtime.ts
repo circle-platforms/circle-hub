@@ -9,6 +9,7 @@ import {blockMeta,escapedLiteral} from './blocks.ts';
 import {cellInput} from './cell-selection.ts';
 import {cellMethod} from './cell-method.ts';
 import {bindArguments} from './binding.ts';
+import {isNumberOp,numberCheck,numberPattern} from './number-check.ts';
 export function runtimeBlocks(contract:RuntimeContract):Record<string,any>|null{
  const document=sourceDocument(contract),runtime=isRecord(document?.runtime)?document.runtime:{};
  return isRecord(runtime.block_model)&&runtime.block_model.schema===TABLE.runtime_schema?runtime.block_model:null;
@@ -18,11 +19,14 @@ export function commandEchoIsolated(contract:RuntimeContract,object:string,metho
  return outputs.some((row:unknown)=>isRecord(row)&&row.object===object&&row.method===method&&row.command_echo===false);
 }
 const ECHOED_ROLES=['device_cli','host_shell','device_readonly_shell'];
-/** How often a text stands in the command of a step: the output of the step begins with the echo of the command, and a check of a count finds the text there too. 0 for a call whose output has no echo. */
-export function timesInCommand(contract:RuntimeContract,profile:RuntimeProfile,step:PlanStep,text:string):number{
+type Searched=Pick<PlanExpect,'text'|'op'|'operator'|'min'|'max'>;
+/** What the executor searches for where it searches with a pattern: the text of a check with its signs escaped, and beside it the number that the check asks for. */
+export function searchPattern(expect:Searched):string{const text=escapedLiteral(expect.text),number=numberCheck(expect);return number?numberPattern(number,text):text;}
+/** How often the command of a step holds what a check looks for: the output of the step begins with the echo of the command, and the check finds it there too. 0 for a call whose output has no echo. */
+export function timesInCommand(contract:RuntimeContract,profile:RuntimeProfile,step:PlanStep,expect:Searched):number{
  const entry=runtimeMethod(contract,step.object,step.method),call=profile.allowed.find(row=>row.object===step.object&&row.method===step.method);
  if(!entry||!call||commandEchoIsolated(contract,step.object,step.method))return 0;
- const pattern=new RegExp(escapedLiteral(text),'g');
+ const pattern=new RegExp(searchPattern(expect),'g');
  return bindArguments(entry,step,'').values.reduce((sum,value)=>sum+(ECHOED_ROLES.includes(call.parameters[value.name])?String(value.value).match(pattern)?.length??0:0),0);
 }
 export interface AssertionTarget {call:AllowedCall;entry:RuntimeEntry;matching:string}
@@ -34,9 +38,13 @@ export function declaredLiteralMatching(contract:RuntimeContract,call:Pick<Allow
 type Row={[name:string]:any};
 /** What an executor can do with a kept value: take the expected text of a check from it (column H), and compare two of them (column I has the other). */
 const keptValues=(block:Row):{expected:boolean;compared:boolean}=>({expected:block.checkpoint_expected_register===true,compared:block.checkpoint_expected_register===true&&block.checkpoint_result_register===true});
+/** The op of a contract that carries out an op of a plan. A contract has none for the number beside a text: the program makes the pattern, and the op that finds a text searches with it. */
+const carrier=(op:string):string=>{const row=TABLE.assertion_ops.find(row=>row.op===op);return row&&'carried_by'in row&&row.carried_by||op;};
 /** The one way in which a contract maps an op with a text, or with a kept value, to a method. Null where it has none, more than one, or one that does not match as the op says. */
 function operatorRow(block:Row,op:string,source:'literal'|'register'):Row|null{
- const rows=Array.isArray(block.operators)?block.operators.filter((row:unknown)=>isRecord(row)&&row.op===op&&row.expected===source):[],row=rows.length===1?rows[0]:null;
+ const by=carrier(op),rows=Array.isArray(block.operators)?block.operators.filter((row:unknown)=>isRecord(row)&&row.op===by&&row.expected===source):[],row=rows.length===1?rows[0]:null;
+ // Only a method that searches with a pattern can be given one, and a kept value is none.
+ if(by!==op&&(source==='register'||row?.matching!=='escaped_literal'))return null;
  return row&&TABLE.matching_modes.includes(row.matching)&&!(source==='register'&&row.matching==='escaped_literal')&&(op==='equals')===(row.matching==='exact_text')?row:null;
 }
 const differsRow=(block:Row):Row|null=>isRecord(block.differs)&&block.differs.matching==='exact_text'?block.differs:null;
@@ -69,7 +77,7 @@ export const foundTimes=(contract:RuntimeContract):boolean=>{const document=sour
 /** The ops that an entry of expects can have with this executor. Without an op the text is found. */
 export const stepOps=(contract:RuntimeContract,profile:RuntimeProfile):string[]=>STEP_OPS.filter(op=>{const target=assertionTarget(contract,profile,{op,text:'',quote:{reference:'',text:''},after:1});return target!==null&&(op!=='found_times'||foundTimes(contract)&&countsIn(target));});
 export function assertionCells(expect:PlanExpect,target:AssertionTarget):{g:string;h:string;i:string}{
- return {g:expect.register?'':target.matching==='escaped_literal'?escapedLiteral(expect.text):expect.text,h:expect.register??'',i:expect.count!==undefined?String(expect.count):expect.actual_register??''};
+ return {g:expect.register?'':target.matching==='escaped_literal'?searchPattern(expect):expect.text,h:expect.register??'',i:expect.count!==undefined?String(expect.count):expect.actual_register??''};
 }
 export function blockRuntimeGaps(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,catalog?:unknown):AuthorityGap[]{
  const meta=blockMeta(slots);if(!meta)return [];
@@ -123,7 +131,7 @@ export function blockRuntimeGaps(contract:RuntimeContract,profile:RuntimeProfile
   if(!target){
    // The writer chooses among what this executor does; that a method could be added is for its maintainer.
    const [field,got,taken]=expect.comparison?['relation',expect.comparison,able.relations]:['op',expect.operator??expect.op,(expect.register?able.kept:able.literal).map(row=>row.op)],of=expect.comparison?'':expect.register?' for a kept value':' for a literal';
-   note(`${at}/${field}`,`${field} 收到 ${got}；本次运行的执行器能做：${taken.join('、')||'无'}；下一步：${taken.length?'换用其中一种':'改为检查写明的文字'}，或由维护者补明确方法及匹配语义后发布${got==='differs'?'（比较两份捕获是否不同，要全值字面不等，不能以正则型 not_found 代替）':''}`,`${field} received ${JSON.stringify(got)}; the executor of this run carries out${of}: ${taken.join(', ')||'none'}`);
+   note(`${at}/${field}`,`${field} 收到 ${got}；本次运行的执行器能做：${taken.join('、')||'无'}；下一步：${taken.length?'换用其中一种':'改为检查写明的文字'}，或由维护者补明确方法及匹配语义后发布${got==='differs'?'（比较两份捕获是否不同，要全值字面不等，不能以正则型 not_found 代替）':isNumberOp(got)?'（程序为它写匹配式，用算子 found 的方法查找，规则须写明那个方法按匹配式查找，即 matching 为 escaped_literal）':''}`,`${field} received ${JSON.stringify(got)}; the executor of this run carries out${of}: ${taken.join(', ')||'none'}`);
   }
   else if(!target.entry.authority)note(at,'断言方法缺类型化授权与效果依据；下一步：维护者补原始运行器类型和角色声明','the method of this assertion has no typed authority and no basis for its effect. Next: the maintainer adds the declaration of its types and roles from the original executor');
   else {if(expect.count!==undefined){const countName=Object.keys(target.call.parameters).find(name=>target.call.parameters[name]==='checkpoint_count');if(!countName||target.entry.authority.parameters[countName]?.role!=='checkpoint_count')note(at,'次数算子缺由 I 列提供 count 的独立角色，不能冒充前次输出','the count of this op needs a role of its own in column I and has none; it cannot pass for the output of the step before',true);}

@@ -358,13 +358,17 @@ export function ownText(literal: string, reads: number | null, sent: readonly Se
   return found.length === words.length ? found : [];
 }
 
+/** The range of an assertion on the number directly before or after its text (op number_before, number_after). That number is the device's own, whoever wrote the text. */
+export const rangeOf = (e: Record<string, unknown>): { min?: number; max?: number } => (typeof e.min === 'number' && typeof e.max === 'number' ? { min: e.min, max: e.max } : {});
+/** How an assertion looks for its text, as it stands in front of the text: "found_times 2", "number_before from 45 to 60". */
+export const howShown = (e: Record<string, unknown>): string => [...[e.op, e.count].filter((value) => typeof value === 'string' || typeof value === 'number'), ...(rangeOf(e).min === undefined ? [] : [`from ${String(e.min)} to ${String(e.max)}`])].join(' ');
 /** One assertion of a plan: `at` is the block or step that carries it, `reads` the one whose output it reads, null where the plan has no such output. */
-interface PlanCheck { at: number; reads: number | null; op: string; text: string; count?: number; expectation: string; cited: string; own: ReadonlyArray<{ word: string; block: number }> }
+interface PlanCheck { at: number; reads: number | null; op: string; text: string; count?: number; min?: number; max?: number; expectation: string; cited: string; own: ReadonlyArray<{ word: string; block: number }> }
 function planChecks(blocks: ReadonlyArray<Record<string, unknown>>, expects: ReadonlyArray<Record<string, unknown>>, checks: AuditScope['checks']): PlanCheck[] {
   const sent = blocks.map((block, k): SentCommand => { const call = isRecord(block.call) ? block.call : null, args = call ? call.args : block.cmds; return { block: k + 1, object: text(call ? call.object : block.host), configures: configures(block.kind, call?.method), text: Array.isArray(args) ? args.map(String).join('\n') : '' }; });
   const row = (value: Record<string, unknown>, shown: unknown, at: number, reads: number | null): PlanCheck => ({
-    at, reads, op: text(value.op) || 'found', text: text(shown), ...(typeof value.count === 'number' ? { count: value.count } : {}), expectation: text(value.expectation),
-    cited: text(value.expectation) || (isRecord(value.quote) ? text(value.quote.reference) : ''), own: value.op === 'not_found' ? [] : ownText(text(shown), reads, sent),
+    at, reads, op: text(value.op) || 'found', text: text(shown), ...(typeof value.count === 'number' ? { count: value.count } : {}), ...rangeOf(value), expectation: text(value.expectation),
+    cited: text(value.expectation) || (isRecord(value.quote) ? text(value.quote.reference) : ''), own: value.op === 'not_found' || rangeOf(value).min !== undefined ? [] : ownText(text(shown), reads, sent),
   });
   const outputs = new Map<string, number>();
   blocks.forEach((block, k) => { for (const name of [block.output, block.register, block.id]) if (typeof name === 'string' && name && !outputs.has(name)) outputs.set(name, k + 1); });
@@ -414,8 +418,7 @@ function readPlan(item: string, original: unknown, plan: unknown, scope: AuditSc
     ? planBlocks.map((b, k) => ({ index: k + 1, ...evidence(b) }))
     : planSteps.map((s, k) => {
         // A block of a plan has the op in its own assertions. A step has none, and a text that must be absent read like one that must be there.
-        const how = (e: Record<string, unknown>): string => [e.op, e.count].filter((value) => recorded === null && (typeof value === 'string' || typeof value === 'number')).join(' ');
-        const asserts = expects.filter((e) => e.after === k + 1).map((e) => `${how(e) ? `${how(e)}: ` : ''}${text(e.text)}`);
+        const asserts = expects.filter((e) => e.after === k + 1).map((e) => { const how = recorded === null ? howShown(e) : ''; return `${how ? `${how}: ` : ''}${text(e.text)}`; });
         const kw = isRecord(s.keywords) && Object.keys(s.keywords).length ? { keywords: s.keywords } : {};
         const refs = Array.isArray(s.author_step_refs) ? { author_step_refs: s.author_step_refs } : {};
         return { index: k + 1, kind: text(s.method), host: text(s.object), cmds: Array.isArray(s.args) ? s.args : [], ...kw, ...(s.cleanup === true ? { cleanup: true } : {}), ...refs, ...(asserts.length ? { asserts } : {}) };
@@ -508,7 +511,7 @@ function briefBlocks(data: Record<string, unknown>, scope: AuditScope, { checks,
       return block.kind === 'EXPECT_FROM' ? [{ op: text(block.op), text_kept_as: text(block.expected_from) }] : [];
     })();
     const asserts = [...own, ...checks.filter((check) => (check.reads ?? check.at) === index).map((check): BriefAssertion => ({
-      op: check.op, text: check.text, ...(check.count === undefined ? {} : { count: check.count }), ...(check.reads === null ? { reads: 'no output of this plan' } : {}),
+      op: check.op, text: check.text, ...(check.count === undefined ? {} : { count: check.count }), ...(check.min === undefined ? {} : { min: check.min, max: check.max }), ...(check.reads === null ? { reads: 'no output of this plan' } : {}),
       ...(many && cited.has(check.cited) ? { for: cited.get(check.cited) } : {}), ...(check.own.length ? { every_word_is_from_the_plan: check.own.map(({ word, block: from }) => `${word} (block ${from})`) } : {}),
     }))];
     return [{

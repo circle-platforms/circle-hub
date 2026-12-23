@@ -80,6 +80,7 @@ test('the calls of a step stand by what they send; those of a partition only for
 test('what a check can ask stands with the calls, and by itself what only blocks can', () => {
   const said = (checks: { steps: string[]; blocks: string[]; relations: string[] }): string => /^- a check: .*$/m.exec(writerTask({ brief: briefOf(), knowledge, checks }))![0];
   assert.equal(said({ steps: ['not_found', 'found_times'], blocks: ['found', 'not_found', 'abs_found', 'found_times'], relations: [] }), '- a check: that a text stands in the output of its step; with op not_found, that it does not; with op found_times, that it stands there exactly `count` times');
+  assert.equal(said({ steps: ['number_before', 'number_after'], blocks: ['found', 'number_before', 'number_after'], relations: [] }), '- a check: that a text stands in the output of its step; with op number_before or number_after, that a number from `min` to `max` stands directly before or after it');
   assert.equal(said({ steps: ['not_found'], blocks: ['found', 'not_found', 'found_times'], relations: ['same', 'differs'] }), '- a check: that a text stands in the output of its step; with op not_found, that it does not. In blocks also: with op found_times, that it stands there exactly `count` times; whether two kept outputs are the same or different');
 });
 

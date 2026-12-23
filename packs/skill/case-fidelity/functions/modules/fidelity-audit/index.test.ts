@@ -230,6 +230,11 @@ test('a judgment service is told how a check of a plan in steps looks for its te
   const plan = { steps: [step], expects: [{ ...bare[0], op: 'not_found' }, { ...bare[1], op: 'found_times', count: 2 }, bare[2]] };
   assert.deepEqual(fidelityState('r-1', RECORD, plan)!.blocks[0]!.asserts, ['not_found: DOWN', 'found_times 2: UP', 'eth0']);
   for (const version of [2, 3] as const) assert.equal(earlierBriefDigest(version, 'r-1', RECORD, plan), earlierBriefDigest(version, 'r-1', RECORD, { steps: [step], expects: bare }), `@${version}`);
+  // The number beside a text is the device's own, also where the plan gave the device the text in the format of its log.
+  const range = { op: 'number_after', min: 1, max: 9 }, log = { object: 'dut0', method: 'cmd_config', args: ['log format "took=%T"'], keywords: {} }, aged = { steps: [log, { ...step, args: ['show log'] }], expects: [{ text: 'took=', after: 2 }, { ...range, text: 'took=', after: 2 }] };
+  assert.deepEqual(fidelityBrief('r-1', RECORD, aged)!.blocks[1]!.asserts, [{ op: 'found', text: 'took=', every_word_is_from_the_plan: ['took (block 1)'] }, { ...range, text: 'took=' }]);
+  assert.deepEqual(fidelityState('r-1', RECORD, aged)!.blocks[1]!.asserts, ['took=', 'number_after from 1 to 9: took=']);
+  assert.ok(formatBlockForFidelity({ index: 1, kind: 'OBSERVE_ASSERT', assertions: [{ ...range, literal: 'took=' }] }).includes('assert: number_after from 1 to 9: took='));
 });
 
 test('a value that a plan keeps, a row that has to be there and a comparison are told in the words of the plan', () => {

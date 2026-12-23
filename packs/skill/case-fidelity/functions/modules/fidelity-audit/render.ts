@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { ADAPTATION_RULE, EXEMPTION_RULE, isRecord, literalLengths, type AuthorStep, type FidelityState } from './core.ts';
+import { ADAPTATION_RULE, EXEMPTION_RULE, howShown, isRecord, literalLengths, rangeOf, type AuthorStep, type FidelityState } from './core.ts';
 
 export const FIDELITY_MAX_EST_TOKENS = 2_400;
 const CJK_PATTERN = /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/gu;
@@ -44,7 +44,7 @@ export function blockAsserts(block: Record<string, unknown>): string[] {
   if (typeof block.literal === 'string' && block.literal.trim()) out.push(block.literal.trim());
   for (const a of Array.isArray(block.assertions) ? block.assertions : []) {
     if (!isRecord(a)) continue;
-    if (typeof a.literal === 'string' && a.literal.trim()) out.push(a.literal.trim());
+    if (typeof a.literal === 'string' && a.literal.trim()) out.push(`${rangeOf(a).min === undefined ? '' : `${howShown(a)}: `}${a.literal.trim()}`);
     else if (isRecord(a.quote) && typeof a.quote.text === 'string' && a.quote.text.trim()) out.push(a.quote.text.trim());
   }
   if (isRecord(block.quote) && typeof block.quote.text === 'string' && block.quote.text.trim()) out.push(block.quote.text.trim());

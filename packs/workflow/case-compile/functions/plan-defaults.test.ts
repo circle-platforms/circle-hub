@@ -23,12 +23,14 @@ test('a check in a block needs its text alone where the case has one expected re
 });
 
 test('what the program writes is left out of a draft for its next writer, and comes back the same; a table that says something else stays', () => {
-  const counted = { literal: 'hit', count: 3, rationale: '三次命中', locator: { atom_id: 'a3' } }, draft = { schema: 'plan-ir@1', item: 'doc:01', handling: 'handled', blocks: [{ id: 'look', kind: 'OBSERVE_ASSERT', description: '查看部件', call, assertions: [{ literal: 'state: up', locator: { atom_id: 'a2' } }, counted] }] };
+  const counted = { literal: 'hit', count: 3, rationale: '三次命中', locator: { atom_id: 'a3' } }, aged = { literal: 's', op: 'number_before', min: 4, max: 9, locator: { atom_id: 'a3' } }, draft = { schema: 'plan-ir@1', item: 'doc:01', handling: 'handled', blocks: [{ id: 'look', kind: 'OBSERVE_ASSERT', description: '查看部件', call, assertions: [{ literal: 'state: up', locator: { atom_id: 'a2' } }, counted, aged] }] };
   const whole = withDefaults(draft, TWO.item, TWO.record).plan as Rows, short = withoutDefaults(whole, TWO.item, TWO.record) as Rows;
-  assert.deepEqual([whole.criteria.map((one: Rows) => [one.kind, one.count]), Object.keys(short).sort()], [[['literal', undefined], ['count', 3]], ['blocks', 'handling', 'item', 'schema']]);
+  assert.deepEqual([whole.criteria.map((one: Rows) => [one.kind, one.count, one.min, one.max]), Object.keys(short).sort()], [[['literal', undefined, undefined, undefined], ['count', 3, undefined, undefined], ['literal', undefined, 4, 9]], ['blocks', 'handling', 'item', 'schema']]);
   assert.deepEqual(withDefaults(short, TWO.item, TWO.record).plan, whole);
   const other = { ...whole, criteria: whole.criteria.map((one: Rows, n: number) => (n ? one : { ...one, literal: 'state: down' })) };
   assert.deepEqual((withoutDefaults(other, TWO.item, TWO.record) as Rows).criteria.map((one: Rows) => one.literal), ['state: down'], 'the check of the plan refuses it, and its writer sees it');
+  const wider = { ...whole, criteria: whole.criteria.map((one: Rows) => (one.max === undefined ? one : { ...one, max: 90 })) };
+  assert.deepEqual((withoutDefaults(wider, TWO.item, TWO.record) as Rows).criteria.map((one: Rows) => one.max), [90]);
   assert.equal(withoutDefaults(short, TWO.item, TWO.record), short, 'a draft that holds no copy is the same draft');
 });
 
@@ -36,6 +38,10 @@ test('a check of a step takes the sentence of its step as the reason, and asks f
   const draft = (step: Rows, expect: Rows) => withDefaults({ schema: 'plan-ir@1', item: 'doc:01', handling: 'handled', steps: [{ ...call, ...step }], expects: [{ after: 1, ...expect }] }, ONE.item, ONE.record) as { plan: Rows; problems: Array<{ pointer: string; message: string }> };
   assert.deepEqual(draft({ description: '查看部件' }, { text: 'state: up' }).plan.expects, [{ after: 1, text: 'state: up', locator: { reference: UP }, basis: 'model_judgment', rationale: '查看部件' }]);
   assert.deepEqual(draft({}, { text: 'widget is up' }).plan.expects, [{ after: 1, text: 'widget is up', locator: { reference: UP } }], 'words of the author need no reason');
+  // So does a check with an op of its own, and one whose text the author wrote but not the range beside it.
+  const reasoned = (expect: Rows): unknown[] => draft({ description: '查看部件' }, expect).plan.expects.map((one: Rows) => one.basis);
+  assert.deepEqual([{ text: 'state: up', op: 'found_times', count: 2 }, { text: 'widget', op: 'number_after', min: 1, max: 9 }, { text: 'widget', op: 'found_times', count: 2 }].map(reasoned), [['model_judgment'], ['model_judgment'], [undefined]]);
+  assert.match(draft({}, { text: 'widget', op: 'number_after', min: 1, max: 9 }).problems[0]!.message, /"widget" with a number from 1 to 9 does not stand in the expected result/);
   const [problem] = draft({}, { text: 'state: up' }).problems;
   assert.equal(problem!.pointer, '/expects/0/rationale');
   assert.match(problem!.message, /"state: up" does not stand in the expected result/);

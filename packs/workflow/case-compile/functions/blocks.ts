@@ -4,6 +4,7 @@ import SHAPE from '../tables/block-plan.schema.json' with {type:'json'};
 import {schema} from './schema.ts';
 import {cellArguments,cellSelectionShapeProblems,cellTemplate} from './cell-selection.ts';
 import {isRecord} from './text.ts';
+import {isNumberOp,rangeProblems} from './number-check.ts';
 import type {PlanSlots,PlanStep,PlanExpect,SlotProblem} from './slots.ts';
 export interface RegisterDefinition {name:string;block:string;step:number;object:string;cell?:boolean}
 export interface BlockMeta {raw:Record<string,unknown>;registers:Map<string,RegisterDefinition>;steps:Map<string,number>;deferred:Array<{pointer:string;missing:string;next_action:string;english:string}>}
@@ -53,8 +54,11 @@ export function readBlockSlots(value:Record<string,unknown>):{ok:true;slots:Plan
   if(!TABLE.assertion_ops.some(row=>row.op===raw.op))issue(origin+'/op','断言族不在包声明的闭集中','the op is not in the closed set that the pack declares');
   if(raw.op==='found_times'&&(!Number.isSafeInteger(raw.count)||raw.count<1))issue(origin+'/count','次数断言必须有正整数 count','a found_times assertion needs a count, a whole number from 1');
   if(raw.op!=='found_times'&&raw.count!==undefined)issue(origin+'/count','只有次数断言可以写 count','only a found_times assertion takes a count');
+  // A captured text is no pattern (block-runtime.ts), so nothing can be looked for beside it.
+  if(isNumberOp(raw.op)&&extra.register)issue(origin+'/op','数的检查只能写在计划给出的文字旁边，不能写在捕获的原文旁边',`${raw.op} looks beside a text that the plan writes, not beside a captured one`);
+  else for(const problem of rangeProblems(raw))issue(origin+'/'+problem.field,problem.message,problem.english);
   const written=raw.criterion?criteria.find(row=>row.id===raw.criterion):undefined;
-  expects.push({id,origin,operator:raw.op,output:raw.output,text:raw.literal??raw.quote?.text??'',quote:raw.quote,after,expectation:raw.expectation,...(raw.count!==undefined?{count:raw.count}:{}),...(raw.criterion?{criterion:raw.criterion,basis:'model_judgment',rationale:typeof written?.rationale==='string'&&written.rationale.trim()?written.rationale:'类型化判据由模型自写，状态未确认'}:{}),...extra});
+  expects.push({id,origin,operator:raw.op,output:raw.output,text:raw.literal??raw.quote?.text??'',quote:raw.quote,after,expectation:raw.expectation,...(raw.count!==undefined?{count:raw.count}:{}),...(raw.min!==undefined?{min:raw.min,max:raw.max}:{}),...(raw.criterion?{criterion:raw.criterion,basis:'model_judgment',rationale:typeof written?.rationale==='string'&&written.rationale.trim()?written.rationale:'类型化判据由模型自写，状态未确认'}:{}),...extra});
  };
  for(const [index,block]of blocks.entries()){
   const at='/blocks/'+index,id=block.id;

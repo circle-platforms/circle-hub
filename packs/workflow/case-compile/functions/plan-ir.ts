@@ -25,6 +25,7 @@ import { allowedCall, parseProfile, type RuntimeProfile } from './profile.ts';
 import { frozenSourceTexts } from './quote-sources.ts';
 import { licensedAddressTexts } from './replacement-source.ts';
 import { blockChecks, foundTimes, runtimeBlocks, stepOps } from './block-runtime.ts';
+import { isNumberOp } from './number-check.ts';
 import { parseRuntimeContract, runtimeMethod, scopeAllows, type RuntimeContract } from './runtime-contract.ts';
 import { loadRunObjects } from './source-materials.ts';
 import { withDefaults } from './plan-defaults.ts';
@@ -334,8 +335,8 @@ export async function checksOfRun(runDirectory: string): Promise<RunChecks | nul
     const inputs = resolveGroupInputs(run, await loadRunLoweringInputs(runDirectory, run));
     if (!inputs) return null;
     const able = blockChecks((inputs.profile.block_model === true && runtimeBlocks(inputs.contract)) || {}, foundTimes(inputs.contract), inputs.profile.allowed);
-    // A run that an earlier version of the pack opened froze a schema of the plan that has no place for a count in expects.
-    const frozen = ['slots', 'schema', 'properties', 'plan', 'items', 'properties', 'data', 'properties', 'expects', 'items', 'properties'].reduce<unknown>((at, key) => (isRecord(at) ? at[key] : undefined), run), counts = isRecord(frozen) && 'count' in frozen;
-    return { steps: stepOps(inputs.contract, inputs.profile).filter((op) => op !== 'found_times' || counts), blocks: able.literal.map((row) => row.op), relations: able.relations };
+    // A run that an earlier version of the pack opened froze a schema of the plan that has no place for a count, or for a range, in expects.
+    const frozen = ['slots', 'schema', 'properties', 'plan', 'items', 'properties', 'data', 'properties', 'expects', 'items', 'properties'].reduce<unknown>((at, key) => (isRecord(at) ? at[key] : undefined), run), has = (field: string): boolean => isRecord(frozen) && field in frozen, taken = (op: string): boolean => !isNumberOp(op) || has('min');
+    return { steps: stepOps(inputs.contract, inputs.profile).filter((op) => taken(op) && (op !== 'found_times' || has('count'))), blocks: able.literal.map((row) => row.op).filter(taken), relations: able.relations };
   } catch { return null; }
 }

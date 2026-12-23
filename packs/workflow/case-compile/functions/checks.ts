@@ -5,6 +5,7 @@ import {PLAN_DATA,refusalEnglish,refusalText} from './refusal-form.ts';
 import {checkBlockExpected} from './block-expected.ts';
 import type {Told} from './block-checks.ts';
 import {commandEchoIsolated,timesInCommand} from './block-runtime.ts';
+import { numberCheck, numberSaid, numberSaidEnglish, rangeStandsIn } from './number-check.ts';
 import BLOCK_TABLE from '../tables/blocks-format.json' with {type:'json'};
 import {configuredExpectedSources} from './flat-expected.ts';
 import {blockMeta,blockPointer,englishOf,withoutModelIdentities} from './blocks.ts';
@@ -367,12 +368,19 @@ function assertionsInCommand(s: CheckSubject, slots: PlanSlots): Outcome[] {
     if (!allowed || !Object.values(allowed.parameters).some((role) => role === 'device_cli' || role === 'host_shell' || role === 'device_readonly_shell')) continue;
     if (commandEchoIsolated(s.contract!, step.object, step.method)) continue;
     const command = [...step.args.map(String), ...Object.values(step.keywords ?? {}).map(String)];
-    if (!command.some((text) => text.includes(expect.text))) continue;
+    // The text of a number check may stand in the command: the check passes on the echo only where such a number stands beside it there.
+    const number = numberCheck(expect);
+    if (number ? timesInCommand(s.contract!, s.profile!, step, expect) === 0 : !command.some((text) => text.includes(expect.text))) continue;
     const pointer = blockMeta(slots) && expect.origin ? '/data' + expect.origin : `/data/expects/${i}`;
     const shown = expect.text.length > 80 ? expect.text.slice(0, 80) + '…' : expect.text, at = blockPointer(slots, `/steps/${expect.after - 1}`);
+    if (number) {
+      out.push(refute(s, 'assertion_in_command', `断言要求${numberSaid(number, `“${shown}”`)}，它读取的第 ${expect.after} 步命令里就有这样的数；执行器读取的输出以命令回显开头，设备回什么这条断言都通过，分不出成败。下一步：改用命令里没有的文字旁边的数，或换一条不含它的观察命令`,
+        `the command at ${at}, whose output this assertion reads, has ${numberSaidEnglish(number, `"${shown}"`)}. That output begins with the echo of the command, so the assertion passes whatever the device answers. Next: look for the number beside a text that only the answer of the device has, or observe with a command that does not have it`, `${pointer}/text`));
+      continue;
+    }
     if (expect.count !== undefined) {
       // A count tells the echo from the reply as long as the reply has to add to it.
-      const echoed = timesInCommand(s.contract!, s.profile!, step, expect.text);
+      const echoed = timesInCommand(s.contract!, s.profile!, step, expect);
       if (echoed >= expect.count) out.push(refute(s, 'assertion_in_command', `断言文字“${shown}”在它读取的第 ${expect.after} 步命令里就有 ${echoed} 次；执行器读取的输出以命令回显开头，回显里的也算在次数里，count 写 ${expect.count} 时，设备的回应里只要有这段文字，这条断言就不通过。下一步：把命令里的次数加进 count，或改用只出现在设备回应里的文字`,
         `the text "${shown}" stands ${echoed} time(s) in the command at ${at}, whose output this assertion reads. That output begins with the echo of the command, and the echo is counted too: with count ${expect.count} the assertion fails as soon as the answer of the device has the text. Next: add the times in the command to count, or use a text that stands only in the answer of the device`, `${pointer}/count`));
       continue;
@@ -452,6 +460,9 @@ function expectedSources(s: CheckSubject): Outcome[] {
       // The plan cites a record — a criterion declaration — that the Hub did not freeze into this run, so there are no
       // frozen bytes to compare with. The scheme of a declared reference decides this, never a word in any text.
       out.push(refute(s, 'expect_not_in_criterion', `预期结果引用记录 ${expect.quote.reference}，但本次运行没有冻结这条已受理判据声明；缺的事实：本运行冻结的声明；下一步：由作者以外的账号复核接受该声明后以本运行为前驱开新修订，或改回逐字出自预期来源的引文`, `the expected result cites the record ${expect.quote.reference}, but this run froze no accepted declaration of a criterion of this name. Next: an account other than the author reviews and accepts the declaration, and a new revision is started with this run as its predecessor; or go back to a quote that stands word for word in the expected source`, `${pointer}/quote/reference`));
+    } else if (!rangeStandsIn(expect.quote.text, expect)) {
+      // Without a word on it the receipt would call the check one that stands word for word in the expected result.
+      out.push(refute(s, 'expect_not_in_quote', `min ${expect.min} 和 max ${expect.max} 不在引用的预期结果里，是模型自己定的范围；请写 basis: model_judgment 和 rationale`, `min ${expect.min} and max ${expect.max} do not both stand in the quoted expected result, so the range is your judgment. Next: write basis model_judgment and a rationale`, `${pointer}/basis`));
     } else if (!quoteMatches(replacedQuote(expect.quote.text, slots.replacements), expect.text)) {
       out.push(refute(s, 'expect_not_in_quote', '预期结果必须逐字来自原引文；普通断言文字不做地址扫描或隐式替换，请保留原文或先补结构化断言的执行器规则', 'the expected text has to stand word for word in the original quote. No address is looked for or replaced in the text of an ordinary assertion: keep the original words, or have the runner contract declare a structured assertion first', `${pointer}/text`));
     }

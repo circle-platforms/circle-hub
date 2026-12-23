@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { makeFailurePacket } from './failure-packet-inputs.ts';
 import type { BriefKnowledge, BriefNode } from '../functions/authoring-brief.ts';
+import { searchPattern } from '../functions/block-runtime.ts';
 import { analyzeRoundHistory, parsePriorPlanSnapshot, renderPriorRoundsMarkdown, type PriorRoundRecord } from '../functions/rework-history.ts';
 import { hostFileLines } from '../functions/generated/skills/command-tools/plan-lowering/host-file.ts';
 
@@ -41,6 +42,12 @@ test('the plan that ran is given with its calls, the text of what its scripts do
     assert.deepEqual([times(plan, 'print("client line 7")'), times(plan, 'return "wire line"')], [1, 1]);
     if (!('blocks' in data)) assert.match(rendered, /reads the output of: bench\.launch on host1: client\.py 192\.0\.2\.1 80/);
   }
+});
+
+test('a failed check of the number beside a text is told in words, for the log prints the pattern of it', async () => {
+  const check = { op: 'number_before' as const, text: '(s)', min: 45, max: 60 }, pattern = searchPattern(check);
+  const { rendered } = await packetOf(planOf({ steps: STEPS, scripts: SCRIPTS, expects: [{ ...check, after: 2, quote: QUOTE }] }), { log: LOG.replace('STATUS 200', pattern).replace('STATUS 500', 'age 62(s)') });
+  assert.match(rendered, /^F1 .*expected_text_missing: a number from 45 to 60 directly before "\(s\)" .*\n.*reads the output of.*bench\.launch on host1/m);
 });
 
 test('every call of the plan that ran has the second at which it began by the log, in a plan of steps and in one of blocks', async () => {

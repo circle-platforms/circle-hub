@@ -33,7 +33,7 @@ export interface PlanText { name: string; purpose?: string; text: string; at: nu
 export interface PlanStepSummary { index: number; object: string; method: string; host?: string; args: string[]; keywords?: Record<string, unknown>; description?: string; cleanup?: boolean; commandText: string; sends?: FileSent; summary: string }
 /** logged: the description of the block, by which the runner's log names its step. The summary has only the name of the block. */
 export interface PlanBlockSummary { id: string; kind: string; object?: string; method?: string; host?: string; target?: string; logged?: string; commandText?: string; sends?: FileSent; summary: string; isCleanup?: boolean }
-export interface PlanExpectSummary { index: number; text: string; after?: number; output?: string; op?: string; basis?: string; quoteText?: string; summary: string }
+export interface PlanExpectSummary { index: number; text: string; after?: number; output?: string; op?: string; min?: number; max?: number; basis?: string; quoteText?: string; summary: string }
 export interface PriorPlanSnapshot { item: string; planRun?: string; handling: string; text: string; isBlocks: boolean; replacementsCount: number; steps: PlanStepSummary[]; blocks: PlanBlockSummary[]; expects: PlanExpectSummary[]; texts?: PlanText[] }
 export interface PlanDiffSummary { fromRound: number; toRound: number; handlingChanged?: { from: string; to: string }; replacementsChanged?: { from: number; to: number }; added: string[]; removed: string[]; modified: string[]; unchanged: boolean; lines: string[] }
 export interface SyntaxRejectionItem { session?: string; command: string; token?: string; prompt?: string; runner_own?: true; unlogged?: true }
@@ -426,11 +426,13 @@ export function parsePriorPlanSnapshot(
     const op = typeof exp.op === 'string' ? exp.op : undefined;
     const basis = typeof exp.basis === 'string' ? exp.basis : undefined;
     const quoteText = isRecord(exp.quote) && typeof exp.quote.text === 'string' ? exp.quote.text : undefined;
+    const range = typeof exp.min === 'number' && typeof exp.max === 'number' ? { min: exp.min, max: exp.max } : undefined;
     const flags = [
       after !== undefined ? `after=${after}` : '',
       output ? `output=${output}` : '',
       op ? `op=${op}` : '',
       typeof exp.count === 'number' ? `count=${exp.count}` : '',
+      range ? `min=${range.min}, max=${range.max}` : '',
       basis ? `basis=${basis}` : '',
     ].filter(Boolean).join(', ');
     const summary = `[expect ${i + 1}] ${flags ? `(${flags}) ` : ''}${JSON.stringify(expText)}`;
@@ -440,6 +442,7 @@ export function parsePriorPlanSnapshot(
       ...(after !== undefined ? { after } : {}),
       ...(output ? { output } : {}),
       ...(op ? { op } : {}),
+      ...range,
       ...(basis ? { basis } : {}),
       ...(quoteText ? { quoteText } : {}),
       summary,
@@ -552,7 +555,7 @@ export function diffPlanSnapshots(prev: PriorPlanSnapshot, curr: PriorPlanSnapsh
   // An expectation is compared by its text and the call it reads, which may have moved or changed.
   const expects = (plan: PriorPlanSnapshot, list: readonly PlanEntry[], read: (entry: PlanEntry) => number | string): PlanEntry[] => plan.expects.map((expect, at) => {
     const place = expect.after !== undefined ? expect.after - 1 : plan.blocks.findIndex((block) => block.id === expect.output), entry = list.find((one) => one.at === place), of = entry ? read(entry) : `none ${expect.after ?? expect.output}`;
-    return { at, of: `expect ${of}`, key: JSON.stringify([of, expect.op ?? 'found', expect.text, expect.basis ?? null, /\bcount=\d+/.exec(expect.summary)?.[0] ?? null]), number: `[expect ${expect.index}]`, line: expect.summary.slice(`[expect ${expect.index}] `.length) };
+    return { at, of: `expect ${of}`, key: JSON.stringify([of, expect.op ?? 'found', expect.text, expect.basis ?? null, /\b(?:count=\d+|min=\d+, max=\d+)/.exec(expect.summary)?.[0] ?? null]), number: `[expect ${expect.index}]`, line: expect.summary.slice(`[expect ${expect.index}] `.length) };
   });
   const expected = diffEntries(expects(prev, was, (entry) => called.now.get(entry)?.at ?? `gone ${entry.at}`), expects(curr, is, (entry) => entry.at), false);
   const handlingChanged = prev.handling !== curr.handling ? { from: prev.handling, to: curr.handling } : undefined;
