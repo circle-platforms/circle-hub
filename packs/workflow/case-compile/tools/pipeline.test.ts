@@ -663,6 +663,22 @@ test('a plan that passed on the device is sent back only when a second auditor f
   }
 });
 
+test('what an audit says of a plan is kept before the audit is moved aside: a command that is cut off after that leaves the case to its writer', async () => {
+  await world(1);
+  const refusal = { ready: false, merged: [], skipped: [], attention: [{ file: '00.json', state: '未确认', message: '合成：审计判步骤 a2 改了场景' }], rows: [{ file: '00.json', n: 'a2', verdict: 'changed', step_indices: [1], rationale: '合成理由' }] };
+  let cut = true, saved: PipelineState | undefined;
+  const t = tools((tool) => (tool === 'fidelity-apply.ts' ? ok(JSON.stringify(refusal)) : tool === 'task-brief.ts' && cut ? Promise.reject(new Error('合成：命令被停掉')) : undefined)), state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model'), audit = join('cases', '00', 'audit');
+  Object.assign(state.cases[0]!, { stage: 'auditing', audits: 1, attempts: { recompose: 1, write: 1 }, record_accepted: true });
+  await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
+  await mkdir(audit, { recursive: true }); await writeFile(join(audit, '00.aaaa1111.brief.json'), '{}'); await writeFile(join(audit, '00.aaaa1111.verdict.json'), '{}');
+  await next(state, '审计 00', { ...gates(t.run), save: async () => { saved ??= structuredClone(state); } }).catch(() => undefined);
+  assert.equal(existsSync(audit), false, 'the audit was moved aside before the command was cut off');
+  cut = false;
+  const again = await resume(saved!, gates(t.run));
+  assert.deepEqual(again.actions.map((action) => action.label), ['编写 00']);
+  assert.match(flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args, '--note')!, /An independent audit compared the plan of this case/);
+});
+
 test('a judgment Plumb holds for review goes to the blind auditor once; a plan that had its rewrite stops where Plumb rejects it or the blind auditor holds changed', async () => {
   await world(1);
   const plumbVerdict = (action: string) => JSON.stringify({ steps: [{ n: 'a2', verdict: 'changed', step_indices: [1], rationale: '合成：Plumb 判改变', model_judgment: { choice: '改变', confidence: 0.91, gate: { action } } }, { n: 'a3', verdict: 'preserved', step_indices: [2], rationale: '合成' }] });

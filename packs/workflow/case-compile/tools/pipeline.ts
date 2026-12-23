@@ -1436,7 +1436,7 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
   // One more auditor, who is not told of the first, is asked where a verdict cannot be used, which is no fault of the plan, and where an auditor finds the scenario changed in a plan that
   // passed on the device: an audit found it kept before that run, and the plan is the same.
   if (refused && afterAudit && c.audits === 1 && (c.device_passed === true || !planRefused(applied))) {
-    for (const name of (await readdir(audits)).filter((one) => one.endsWith('.verdict.json'))) await rename(join(audits, name), join(audits, name.replace(/\.verdict\.json$/, '.first-audit.json')));
+    for (const name of (await readdir(audits).catch(() => [] as string[])).filter((one) => one.endsWith('.verdict.json'))) await rename(join(audits, name), join(audits, name.replace(/\.verdict\.json$/, '.first-audit.json')));
     (c.review ??= []).push(planRefused(applied) ? `场景保真：${planName(c)}上机通过过，第一位审核认为场景变了，再请一位审核，两位都这样认为才退回（${auditFindings(applied, NOTE_CHARS)}）` : `场景保真：第一位审核交回的结果不能用，再请一位审核（${refused.slice(0, NOTE_CHARS)}）`);
     return auditDue(c);
   }
@@ -1610,6 +1610,8 @@ export async function next(state: PipelineState, finished: string, g: Gates, def
   const action = left === 'nothing' ? null : grouped && expected === 'recomposing' ? await recomposeEnded(state, c, g, true, true) : await advanceGate(state, c, g, true);
   if (left === 'plan' && notReturned !== undefined && (c.stage as Stage) === 'stopped') c.stopped = `${notReturned}\n${c.stopped}`.slice(0, NOTE_CHARS);
   if (action) actions.push(action);
+  // What an audit said is kept before its folder is moved aside for the next writer. Cut off between the two, the compile gave the same audit out again, whose brief was gone.
+  if (expected === 'auditing') await g.save?.();
   if (defer) return summary(state, actions);
   if (grouped) { await flushRecomposed(state, g, actions); recomposeRefused(state); }
   await finishWaiting(state, g, actions);
