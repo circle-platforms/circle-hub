@@ -99,9 +99,9 @@ test('a case verified before gets its entries in the brief and in the writer\'s 
     assert.deepEqual(historyLines(markdown), lines);
     assert.deepEqual(lines, [
       `- Prior test-execution history (available, 3 entries matched by autoid): ${PRIOR_DEVICE_HISTORY_DISCLAIMER}`,
-      `  · [run ${V2} | plan ${P2} | build synthetic-build-7 | ended 2026-11-18T01:30:00.000Z | verdict pass (通过)] run log ${join(folder2, 'log.txt')}; 1 session file(s) in ${folder2}${sep}: dev-a.txt; 4 device command(s) issued in session (full text in log and sessions)`,
-      `  · [run ${V1} | plan ${P1} | build synthetic-build-7 | ended 2026-11-19T01:30:00.000Z | verdict fail (未通过)] run log ${join(folder1, 'log.txt')}; 2 session file(s) in ${folder1}${sep}: dev-a.txt, dev-b.txt; 5 device command(s) issued in session (full text in log and sessions); 1 execution refusal(s): "widget record add ${'n'.repeat(62)}…" -> "The synthetic record cannot coexist with another record type / Failed to run the synthetic command"; 1 syntax rejection(s): "widget sync to seat" (at sync)`,
-      `  · [run ${V3} | plan ${P2} | build synthetic-build-7 | ended 2026-11-17T01:30:00.000Z | verdict fail (未通过)] ${DEVICE_OUTPUT_NOT_LOCAL}: ${V3_REASON}`,
+      `  · [run ${V2} | plan ${P2} | build synthetic-build-7 | ended 2026-11-18T01:30:00.000Z | verdict pass] run log ${join(folder2, 'log.txt')}; 1 session file(s) in ${folder2}${sep}: dev-a.txt; 4 device command(s) issued in session (full text in log and sessions)`,
+      `  · [run ${V1} | plan ${P1} | build synthetic-build-7 | ended 2026-11-19T01:30:00.000Z | verdict fail] run log ${join(folder1, 'log.txt')}; 2 session file(s) in ${folder1}${sep}: dev-a.txt, dev-b.txt; 5 device command(s) issued in session (full text in log and sessions); 1 execution refusal(s): "widget record add ${'n'.repeat(62)}…" -> "The synthetic record cannot coexist with another record type / Failed to run the synthetic command"; 1 syntax rejection(s): "widget sync to seat" (at sync)`,
+      `  · [run ${V3} | plan ${P2} | build synthetic-build-7 | ended 2026-11-17T01:30:00.000Z | verdict fail] ${DEVICE_OUTPUT_NOT_LOCAL}: ${V3_REASON}`,
     ]);
     for (const text of [lines.join('\n'), JSON.stringify(prior)]) { assert.ok(!text.includes(NAME), 'the 253-character name is in the log and the session, not in the brief'); for (const word of WORDS) assert.ok(!text.includes(word), word); }
     assert.ok(Buffer.byteLength(JSON.stringify(prior)) < 4000 && Buffer.byteLength(lines.join('\n')) < 3000, 'three entries stay small');

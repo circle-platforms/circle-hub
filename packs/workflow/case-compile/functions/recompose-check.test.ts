@@ -2,9 +2,15 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import projectRecompose from '../recompose/functions/project.ts';
 import { fixture } from '../testing/recompose.ts';
+import { assertEnglish } from '../testing/english.ts';
 import { checkRecomposition } from './recompose-check.ts';
 import { reviewSubject } from './recompose-evidence.ts';
-const outcomes = (f: ReturnType<typeof fixture>) => checkRecomposition({ subject: f.subject });
+/** Every outcome that is no pass has two readers: the statement is Chinese, for the people on the Hub, and data.english says the same to the recomposer, whose self-check runs this function too. */
+const outcomes = (f: ReturnType<typeof fixture>) => {
+  const out = checkRecomposition({ subject: f.subject });
+  for (const row of out) if (row.verdict !== 'pass') { assert.match(row.statement, /[\u4e00-\u9fff]/); assertEnglish(row.data?.english, row.statement); }
+  return out;
+};
 const act0 = (f: any) => f.record.test_inputs.actions[0];
 const pre0 = (f: any) => f.record.preconditions[0];
 const atom0 = (f: any) => f.record.traceability.source_atoms[0];
@@ -309,9 +315,9 @@ test('adapted catalog and syntax errors emit repairable recompose.command_syntax
     assert.ok(hit.statement.includes('第 1 条命令'), hit.statement);
     if (expectedKind === 'signature_mismatch') {
       if (expectedPiece === 'extra') {
-        assert.ok(hit.statement.includes('不接受多余参数'), JSON.stringify(hit));
+        assert.ok(hit.statement.includes('不接受多余参数') && hit.data?.english.includes('nothing more is taken there'), JSON.stringify(hit));
       } else {
-        assert.ok(hit.statement.includes('要求 int') && Array.isArray(hit.data?.expected_types) && hit.data.expected_types.some((t: string) => t.startsWith('int')), JSON.stringify(hit));
+        assert.ok(hit.statement.includes('要求 int') && /takes int\b/.test(hit.data?.english) && Array.isArray(hit.data?.expected_types) && hit.data.expected_types.some((t: string) => t.startsWith('int')), JSON.stringify(hit));
       }
     }
     if (expectedKind === 'template_placeholder') {

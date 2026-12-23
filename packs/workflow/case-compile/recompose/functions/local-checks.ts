@@ -9,7 +9,7 @@ import { checkRecomposition } from './recompose-check.ts';
 import { shapeIssues } from './record-shape.ts';
 import seal from './seal.ts';
 import { selectCatalog, subject as recordSubject } from './subject.ts';
-import { CallFailure, isRecord } from './text.ts';
+import { CallFailure, isRecord, type BothTexts } from './text.ts';
 import { isVerdict, labelOf, type Verdict } from './generated/vocabulary.ts';
 const ALLOWS_REASON = { none: false, pass: false, inconc: true, fail: false, error: true } as const satisfies Record<Verdict, boolean>;
 
@@ -152,27 +152,28 @@ const outcomeShape = (value: unknown): boolean =>
   && (value.verdict !== 'inconc' || (value.missing !== undefined && value.reason !== undefined))
   && (value.verdict !== 'error' || value.reason !== undefined);
 
-function outputProblem(outcomes: Row[], pack: string): string | undefined {
+/** message: the words of the Hub for the same fault, which a test compares; english: what the recomposer is told. */
+function outputProblem(outcomes: Row[], pack: string): BothTexts | undefined {
   for (const [index, outcome] of outcomes.entries()) {
-    const at = `第 ${index + 1} 项`;
-    if (outcome.verdict === 'fail' && outcome.code === undefined) return `${at}是${labelOf('verdict', 'fail')}却没有码`;
-    if (outcome.verdict !== 'fail' && outcome.code !== undefined) return `${at}不是${labelOf('verdict', 'fail')}却带了码 ${outcome.code}`;
-    if (outcome.verdict === 'inconc' && (typeof outcome.missing !== 'string' || !outcome.missing.trim())) return `${at}是未知却没有顶层 missing`;
-    if (isVerdict(outcome.verdict) && !ALLOWS_REASON[outcome.verdict] && outcome.reason !== undefined) return `${at}不是未知或出错却带了原因 ${outcome.reason}`;
+    const at = `第 ${index + 1} 项`, where = `the outcome ${index + 1}`;
+    if (outcome.verdict === 'fail' && outcome.code === undefined) return { message: `${at}是${labelOf('verdict', 'fail')}却没有码`, english: `${where} is a fail without a code` };
+    if (outcome.verdict !== 'fail' && outcome.code !== undefined) return { message: `${at}不是${labelOf('verdict', 'fail')}却带了码 ${outcome.code}`, english: `${where} is no fail and has the code ${outcome.code}` };
+    if (outcome.verdict === 'inconc' && (typeof outcome.missing !== 'string' || !outcome.missing.trim())) return { message: `${at}是未知却没有顶层 missing`, english: `${where} is an inconc without missing` };
+    if (isVerdict(outcome.verdict) && !ALLOWS_REASON[outcome.verdict] && outcome.reason !== undefined) return { message: `${at}不是未知或出错却带了原因 ${outcome.reason}`, english: `${where} is neither an inconc nor an error and has the reason ${outcome.reason}` };
     if (outcome.code !== undefined) {
-      if (outcome.code.startsWith('core.')) return `${at}的码 ${outcome.code} 属于核心解释器或协议，包内函数不能给出`;
-      if (!outcome.code.startsWith(`${pack}.`) || outcome.code.length <= pack.length + 1) return `${at}的码 ${outcome.code} 不在包命名空间 ${pack}. 下`;
+      if (outcome.code.startsWith('core.')) return { message: `${at}的码 ${outcome.code} 属于核心解释器或协议，包内函数不能给出`, english: `${where} has the code ${outcome.code} of the core, which a function of a pack does not give` };
+      if (!outcome.code.startsWith(`${pack}.`) || outcome.code.length <= pack.length + 1) return { message: `${at}的码 ${outcome.code} 不在包命名空间 ${pack}. 下`, english: `${where} has the code ${outcome.code}, which is not in the namespace ${pack}. of the pack` };
     }
   }
   return undefined;
 }
 
 export function hubOutcomes(name: string, output: unknown, pack: string): Row[] {
-  const refused = (detail: string): Row[] => [{ verdict: 'error', reason: 'check_error', missing: detail, statement: detail, grounds: [], tier: 'blocking' }];
-  if (!Array.isArray(output) || output.length > 10_000 || !output.every(outcomeShape)) return refused(`包内函数 ${name} 的输出不是 check-outcome@1 数组`);
+  const refused = (detail: string, english: string): Row[] => [{ verdict: 'error', reason: 'check_error', missing: detail, statement: detail, grounds: [], tier: 'blocking', data: { english: `the function ${name} of the pack ${english}` } }];
+  if (!Array.isArray(output) || output.length > 10_000 || !output.every(outcomeShape)) return refused(`包内函数 ${name} 的输出不是 check-outcome@1 数组`, 'gave no list of check-outcome@1');
   const problem = outputProblem(output, pack);
-  if (problem !== undefined) return refused(`包内函数 ${name} 的输出无效：${problem}`);
-  if (output.length === 0) return refused(`包内函数 ${name} 没有给出结果`);
+  if (problem !== undefined) return refused(`包内函数 ${name} 的输出无效：${problem.message}`, `gave an invalid output: ${problem.english}`);
+  if (output.length === 0) return refused(`包内函数 ${name} 没有给出结果`, 'gave no outcome');
   return output;
 }
 

@@ -46,7 +46,7 @@ describe('normalization', () => {
     const comparison = compareResults(result(), replayed);
     assert.equal(comparison.same, true);
     assert.deepEqual(comparison.diffs, []);
-    assert.deepEqual(comparison.normalizations.map((n) => [n.id, n.recorded, n.replayed]), [['trace', 1, 1], ['exit.due', 1, 1]]);
+    assert.deepEqual(comparison.normalizations.map((n) => [n.id, n.recorded, n.replayed]), [['trace', 1, 1], ['exit.due', 1, 1], ['english', 0, 0]]);
     assert.ok(comparison.normalizations.every((n) => n.description.length > 0));
   });
 
@@ -67,8 +67,47 @@ describe('normalization', () => {
     assert.deepEqual(compareResults(result(), replayed).diffs.map((d) => d.path), ['/locks/pack', '/locks/pack_digest']);
     const rebound = compareResults(result(), replayed, { rebound: true });
     assert.equal(rebound.same, true);
-    assert.deepEqual(rebound.normalizations.map((n) => n.id), ['trace', 'exit.due', 'locks.pack', 'locks.pack_digest']);
+    assert.deepEqual(rebound.normalizations.map((n) => n.id), ['trace', 'exit.due', 'locks.pack', 'locks.pack_digest', 'english']);
     assert.deepEqual(normalizationRules().map((n) => n.id), ['trace', 'exit.due']);
+  });
+});
+
+describe('the English of a message', () => {
+  type Row = { [key: string]: Json };
+  const rows = (r: Row): Row[] => r.errors as Row[];
+  /** A result whose errors say what is wrong with a plan in rows of their own, as a check of a pack does. */
+  const withProblems = (change: (problems: Row[]) => void = () => undefined): Row => mutate((r) => {
+    const problems: Row[] = ['第一处', '第二处', '第三处'].map((message, n) => ({ pointer: `/steps/${n}`, message }));
+    change(problems);
+    rows(r)[0].data = { problems };
+  });
+  const said = (problems: Row[]): void => { for (const [n, row] of problems.entries()) row.english = `the fault ${n + 1}`; };
+  const paths = (recorded: Row, replayed: Row): string[] => compareResults(recorded, replayed).diffs.map((d) => `${d.kind} ${d.path}`);
+
+  test('a version that says a message in English too has changed nothing, in either direction, and the texts one side alone has are counted', () => {
+    for (const [recorded, replayed, counts] of [[withProblems(), withProblems(said), ['english', 0, 3]], [withProblems(said), withProblems(), ['english', 3, 0]]] as const) {
+      const comparison = compareResults(recorded, replayed);
+      assert.deepEqual(comparison.diffs, []);
+      assert.equal(comparison.same, true);
+      const listed = comparison.normalizations.at(-1)!;
+      assert.deepEqual([listed.id, listed.recorded, listed.replayed], counts);
+      assert.ok(listed.description.length > 0);
+    }
+  });
+
+  test('where both sides have it, it is compared like the message: one word is a difference at its own place', () => {
+    assert.deepEqual(paths(withProblems(said), withProblems((problems) => { said(problems); problems[1].english = 'the second fault'; })), ['changed /errors/0/data/problems/1/english']);
+    assert.deepEqual(compareResults(withProblems(said), withProblems(said)).normalizations.at(-1)!.replayed, 0);
+  });
+
+  test('it does not hide another difference: a changed message, a missing row and a new row are named as they are between two recordings without it', () => {
+    assert.deepEqual(paths(withProblems(), withProblems((problems) => { said(problems); problems[2].message = '换了说法'; })), ['changed /errors/0/data/problems/2/message']);
+    assert.deepEqual(paths(withProblems(), withProblems((problems) => { problems.shift(); said(problems); })), ['removed /errors/0/data/problems/0']);
+    assert.deepEqual(paths(withProblems(), withProblems((problems) => { said(problems); problems.unshift({ pointer: '/steps/9', message: '新的一处', english: 'a new fault' }); })), ['added /errors/0/data/problems/0']);
+  });
+
+  test('a field of that name that holds no text is a field like any other', () => {
+    assert.deepEqual(paths(withProblems(), withProblems((problems) => { problems[0].english = { text: 'x' }; })), ['added /errors/0/data/problems/0/english']);
   });
 });
 

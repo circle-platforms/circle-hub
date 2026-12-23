@@ -445,7 +445,7 @@ function pickServiceAddress(
       problem: {
         code: 'address_binding_unresolved',
         pointer,
-        message: `service 仅适用于 role 为 backend_server 的地址绑定（当前为 ${spec.role}）`,
+        message: `a binding with service has the role backend_server; role received ${JSON.stringify(spec.role)}`,
       },
     };
   }

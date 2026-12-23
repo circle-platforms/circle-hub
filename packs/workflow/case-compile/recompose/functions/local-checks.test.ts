@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { selectCatalog as hubSelectCatalog } from '../../../../../hub/knowledge/catalog-selection.ts';
 import { runContextOf } from '../../../../../hub/runs/engine/evaluate.ts';
 import { runCheck } from '../../../../../hub/rules/api.ts';
+import { assertEnglish } from '../../testing/english.ts';
 import { frozenRunFixture, knowledgeNodes } from '../../testing/recompose-frozen.ts';
 import { frozenContext, hubOutcomes, selectedCatalog, type KnowledgeNodes } from './local-checks.ts';
 import { shapeIssues } from './record-shape.ts';
@@ -118,7 +119,10 @@ test('what the local runner makes of a function\'s output is what the Hub\'s run
       { subject: {}, context: { run: RUN, requirement: 'record', pack: 'recompose', sets: {} }, packDir: '/synthetic', functionRunner: async () => ({ output: JSON.parse(JSON.stringify(output)) }) as any },
     );
     const said = (rows: Row[]) => rows.map((row) => ({ verdict: row.verdict, code: row.code, reason: row.reason, words: row.missing ?? row.statement }));
-    assert.deepEqual(said(hubOutcomes('record', JSON.parse(JSON.stringify(output)), 'recompose')), said(hub as Row[]), name);
+    const local = hubOutcomes('record', JSON.parse(JSON.stringify(output)), 'recompose');
+    assert.deepEqual(said(local), said(hub as Row[]), name);
+    // The words are the ones of the Hub, for people; the recomposer that runs the check is told in English.
+    for (const row of local) if (row.verdict === 'error') assertEnglish(row.data?.english, name);
   }
 });
 
@@ -175,8 +179,9 @@ test('a value outside the pack\'s record schema is found where it is, with what 
   const issues = shapeIssues(SHAPE, bad);
   assert.deepEqual(issues.map((issue) => issue.pointer).sort(), ['/expected_results/slots/0/knowledge_location', '/open_issues/0/owner', '/preconditions/0/summary', '/status']);
   const slot = issues.find((issue) => issue.pointer === '/expected_results/slots/0/knowledge_location')!;
-  assert.equal(slot.found, '写的是 "unspecified"');
+  assert.equal(slot.found, 'got "unspecified"');
   assert.equal(slot.expected, '"has_verification_knowledge" | "recomposable_from_elsewhere" | "genuinely_missing"');
-  assert.equal(issues.find((issue) => issue.pointer === '/open_issues/0/owner')!.found, '多了这个字段');
-  assert.equal(issues.find((issue) => issue.pointer === '/preconditions/0/summary')!.found, '缺这一项');
+  assert.equal(issues.find((issue) => issue.pointer === '/open_issues/0/owner')!.found, 'unknown field');
+  assert.equal(issues.find((issue) => issue.pointer === '/preconditions/0/summary')!.found, 'missing');
+  for (const issue of issues) for (const text of [issue.found, issue.expected]) assertEnglish(text, issue.pointer);
 });

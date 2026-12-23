@@ -11,7 +11,7 @@ import { commandTreeAnswer, commandTreeCheck, jevUnansweredStep, judgeStep, tree
 import { readLateFile, type RunLate } from './late.ts';
 import { expandValue } from './length-literals.ts';
 import { parseManifest } from './manifest.ts';
-import { isPlanIr, lowerPlanIrRecord } from './plan-ir.ts';
+import { isPlanIr, lowerPlanIrRecord, planNotLowered } from './plan-ir.ts';
 import { confirmationSteps, deviceCommandLines } from './plan-commands.ts';
 import {
   createCaseJudge,
@@ -39,10 +39,10 @@ import { parseProfile, type RuntimeProfile } from './profile.ts';
 import { parseRuntimeContract, type RuntimeContract } from './runtime-contract.ts';
 import { readSlots, type PlanStep } from './slots.ts';
 import { SYSEXITS } from './sysexits.ts';
-import { isRecord } from './text.ts';
+import { CallFailure, englishCallError, englishFact, inEnglish, isRecord, type BothTexts } from './text.ts';
 import { readCommandPolicy, type CommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
 import { loadRunStructuredContext, readKnowledge } from '../tools/authoring-brief.ts';
-import { downloadedTree, loadRunObjects } from '../tools/check-plan.ts';
+import { downloadedTree, loadRunObjects, writerTerms } from '../tools/check-plan.ts';
 import { resolveRunDirectory } from '../tools/workspace-path.ts';
 import type { LockedTree } from './generated/skills/command-tools/command-check/catalog-selection.ts';
 
@@ -90,7 +90,10 @@ interface ExtractedCommandUnit {
   tree: TreeAnswer;
   cleanup: boolean;
   shorter?: () => string | null;
+  /** A place of the plan as it is sent, and what is said of it, in the terms of the file its writer has. */
+  inFile: InFile;
 }
+type InFile = (pointer: string, message: string) => { pointer: string; message: string };
 
 interface VerifiedCasePlan {
   file: string;
@@ -221,7 +224,7 @@ function extractUnitsForPlan(params: {
   runObjects?: Record<string, unknown>;
   late?: RunLate | null;
   commandTree: LockedTree | undefined;
-  treeProblem?: string;
+  treeProblem?: { why: string; english: string };
   judge?: JudgeName;
 }): VerifiedCasePlan {
   let expanded = expandValue(params.planObj).value;
@@ -235,11 +238,11 @@ function extractUnitsForPlan(params: {
       ...(params.late !== undefined ? { late: params.late } : {}),
       ...(params.runObjects !== undefined ? { objects: params.runObjects } : {}),
     });
-    if (!lowered.ok) throw plumbFailure('参数无效', `${params.file}：${lowered.problems.map((p) => p.message).join('；')}`, '请修正计划 IR 后重试');
+    if (!lowered.ok) throw planNotLowered(params.file, lowered.problems);
     expanded = lowered.value;
   }
   if (!isRecord(expanded) || !isRecord(expanded.slots) || !Array.isArray(expanded.slots.plan) || expanded.slots.plan.length === 0) {
-    throw plumbFailure('参数无效', `计划文件 ${params.file} 缺少 slots.plan[0]`, '请先用 check-plan.ts 修复计划格式');
+    throw plumbFailure('参数无效', `计划文件 ${params.file} 缺少 slots.plan[0]`, '请先用 check-plan.ts 修复计划格式', inEnglish(`${basename(params.file)} has no slots.plan[0]`, 'Write the plan in the shape check-plan.ts takes'));
   }
   const firstPlan = expanded.slots.plan[0];
   const planData = isRecord(firstPlan) ? firstPlan.data : null;
@@ -249,8 +252,12 @@ function extractUnitsForPlan(params: {
       '参数无效',
       `计划文件 ${params.file} 结构校验未通过：${checked.problems.map((p) => p.message).join('；')}`,
       '请先用 check-plan.ts 修复计划格式',
+      inEnglish(`the structure of ${basename(params.file)} is refused: ${checked.problems.map((p) => `${p.pointer || '/'}: ${p.english ?? p.message}`).join('; ')}`, 'Write the plan in the shape check-plan.ts takes'),
     );
   }
+
+  const terms = writerTerms(expanded, checked.slots);
+  const inFile: InFile = (pointer, message) => terms?.problems([{ pointer, message }])[0] ?? { pointer, message };
 
   let dialogueAnswers: ReadonlySet<number> = new Set();
   let devicePointers: Set<string> | null = null;
@@ -273,7 +280,7 @@ function extractUnitsForPlan(params: {
   const treeCheck = commandTreeCheck({ run: params.frozenRun, item: itemId, slots: expanded.slots, ...(params.runObjects !== undefined ? { objects: params.runObjects } : {}), ...(params.late !== undefined ? { late: params.late } : {}), ...(params.commandTree !== undefined ? { catalog: params.commandTree } : {}), ...(params.treeProblem !== undefined ? { catalogProblem: params.treeProblem } : {}) });
   const executedSoFar: string[] = [];
   const units: ExtractedCommandUnit[] = [];
-  const overBudgetList: string[] = [];
+  const overBudgetList: BothTexts[] = [];
   // What one command's state may weigh for the judge that is asked, the first time and again when the service refuses it for its size: Plumb's
   // @1800, or the budget of ours for a Jev state. Everything else of the rendering (the order in which earlier steps are given up) is the same.
   const budget = params.judge === 'jev' ? JEV_STATE_BUDGET_EST_TOKENS : CMD_VERIFY_MAX_EST_TOKENS;
@@ -305,6 +312,7 @@ function extractUnitsForPlan(params: {
           intent,
           tree,
           cleanup: step.cleanup === true,
+          inFile,
         });
       } else {
         const currentStepSection = [
@@ -321,7 +329,7 @@ function extractUnitsForPlan(params: {
           maxEstTokens: budget,
         });
         if (rendered.overBudget) {
-          overBudgetList.push(`${params.file}:${pointer}(${rendered.estTokensAfter} tokens)`);
+          overBudgetList.push({ message: `${params.file}:${pointer}(${rendered.estTokensAfter} tokens)`, english: `${inFile(pointer, '').pointer} (${rendered.estTokensAfter} tokens)` });
         }
         const earlier = [...executedSoFar];
         const alone = currentStepSection.trim();
@@ -344,6 +352,7 @@ function extractUnitsForPlan(params: {
           tree,
           cleanup: step.cleanup === true,
           shorter,
+          inFile,
         });
       }
       executedSoFar.push(lines.join(' ; '));
@@ -356,8 +365,9 @@ function extractUnitsForPlan(params: {
       : '超过 Plumb @1800 token 上限';
     throw plumbFailure(
       '参数无效',
-      `以下命令上下文${exceeded}，拒绝截断并停用：${overBudgetList.join('；')}`,
+      `以下命令上下文${exceeded}，拒绝截断并停用：${overBudgetList.map((one) => one.message).join('；')}`,
       '请拆短单步命令列表或精简当前步骤描述',
+      inEnglish(`the question of the command check is longer than the ${budget} tokens ${params.judge === 'jev' ? 'Jev' : 'Plumb'} is given, and is not cut: ${basename(params.file)} ${overBudgetList.map((one) => one.english).join(', ')}`, 'Make the list of commands in the step or its description shorter'),
     );
   }
 
@@ -415,7 +425,7 @@ export async function runCmdVerifyPlumb(
     let runObjects: Record<string, unknown> | undefined;
     let runLate: RunLate | null | undefined;
     let commandTree: LockedTree | undefined;
-    let treeProblem: string | undefined;
+    let treeProblem: { why: string; english: string } | undefined;
     if (runDir) {
       try {
         const runObj = await readJsonSafe(join(runDir, 'run.json'));
@@ -435,7 +445,7 @@ export async function runCmdVerifyPlumb(
         try {
           commandTree = await downloadedTree(runDir, frozenRun);
         } catch (error) {
-          treeProblem = `这次运行下载的命令树读不出来：${error instanceof Error ? error.message : String(error)}`;
+          treeProblem = { why: `这次运行下载的命令树读不出来：${error instanceof Error ? error.message : String(error)}`, english: `the downloaded command tree cannot be read: ${englishFact(error)}` };
         }
       }
     }
@@ -462,7 +472,7 @@ export async function runCmdVerifyPlumb(
     for (const fPath of targetFiles) {
       const raw = await readJsonSafe(fPath);
       if (!isRecord(raw)) {
-        throw plumbFailure('参数无效', `计划文件 ${fPath} 顶层必须是 JSON 对象`, '请修正计划文件后重试');
+        throw plumbFailure('参数无效', `计划文件 ${fPath} 顶层必须是 JSON 对象`, '请修正计划文件后重试', inEnglish(`${basename(fPath)} is no JSON object`, 'Write the plan as one JSON object'));
       }
       if (raw.handling === 'skipped') {
         skipped.push({
@@ -514,7 +524,7 @@ export async function runCmdVerifyPlumb(
     const answers = new Map<string, ReturnType<typeof normalizeJudgeAnswer>>();
     // Units whose question Jev's service turned down: no Jev opinion for them, and the step says so and why.
     const noAnswer = new Map<string, JevUnanswered>();
-    const tooLongAlone: string[] = [];
+    const tooLongAlone: BothTexts[] = [];
     const shortened = new Set<string>();
     let modelVersion: string | null = null;
     const totalQ = Object.keys(singleQuestions).length + Object.keys(listQuestions).length;
@@ -561,7 +571,11 @@ export async function runCmdVerifyPlumb(
             } catch (error) {
               if (!refusedForLength(error)) throw error;
               const state = current.state === undefined ? null : unit.shorter?.() ?? null;
-              if (state === null) { tooLongAlone.push(`${basename(activeCases[caseIdx].file)}:${unit.pointer}（${unit.lines[0].length > 60 ? unit.lines[0].slice(0, 60) + '…' : unit.lines[0]}）`); break; }
+              if (state === null) {
+                const file = basename(activeCases[caseIdx].file), line = unit.lines[0].length > 60 ? unit.lines[0].slice(0, 60) + '…' : unit.lines[0];
+                tooLongAlone.push({ message: `${file}:${unit.pointer}（${line}）`, english: `${file} ${unit.inFile(unit.pointer, '').pointer} (${JSON.stringify(line)})` });
+                break;
+              }
               current = { ...current, state }; shortened.add(qid);
             }
           }
@@ -602,11 +616,22 @@ export async function runCmdVerifyPlumb(
     if (tooLongAlone.length > 0) {
       throw plumbFailure(
         '参数无效',
-        `以下步骤不带前面的步骤、只它自己，判断服务仍因输入过长拒收：${tooLongAlone.join('；')}`,
+        `以下步骤不带前面的步骤、只它自己，判断服务仍因输入过长拒收：${tooLongAlone.map((one) => one.message).join('；')}`,
         '请把这一步拆成几条更短的命令，或把这一步的描述写短，再重跑 cmd-verify-plumb.ts',
+        inEnglish(`the judge refuses the question about these steps as too long, also without the steps before them: ${tooLongAlone.map((one) => one.english).join(', ')}`, 'Split the step into shorter commands or shorten its description'),
       );
     }
-    const blockedItems: string[] = [];
+    // Each command this check stops at, for its two readers: people get its place in the plan as it is sent, the writer the one in the file it wrote.
+    const blockedItems: BothTexts[] = [];
+    const block = (c: VerifiedCasePlan, unit: ExtractedCommandUnit, said: BothTexts, pointer = unit.pointer): void => {
+      const told = unit.inFile(pointer, said.english);
+      blockedItems.push({ message: `${basename(c.file)}:${unit.pointer} ${said.message}`, english: `${basename(c.file)} ${told.pointer}, ${JSON.stringify(unit.lines[0])}: ${told.message}` });
+    };
+    const blockForTree = (c: VerifiedCasePlan, unit: ExtractedCommandUnit): void => {
+      const found = unit.tree.problems?.[0];
+      block(c, unit, { message: `命令树检查未通过（${unit.lines[0]}；${found?.message ?? '没有说明'}）`, english: found?.english ?? found?.message ?? 'the command tree check refuses it' }, found?.pointer);
+    };
+    const unsettled = (unit: ExtractedCommandUnit): BothTexts => ({ message: `(${unit.lines[0]} -> 命令树检查没有得出结论，--strict-review)`, english: `${unit.tree.english ?? 'the command tree check came to no result here'}; --strict-review stops on that` });
     const causes = { tree: 0, plumb: 0, strict: 0 };
     let reviewRequiredCount = 0;
     const results = activeCases.map((c, caseIdx) => {
@@ -618,12 +643,7 @@ export async function runCmdVerifyPlumb(
           if (judged.blocked) {
             const cause = unit.tree.status === 'refused' ? 'tree' : 'strict';
             causes[cause] += 1;
-            const where = `${basename(c.file)}:${unit.pointer}`;
-            blockedItems.push(
-              cause === 'tree'
-                ? `${where} 命令树检查未通过（${unit.lines[0]}；${unit.tree.problems?.[0]?.message ?? '没有说明'}）`
-                : `${where} (${unit.lines[0]} -> 命令树检查没有得出结论，--strict-review)`,
-            );
+            if (cause === 'tree') blockForTree(c, unit); else block(c, unit, unsettled(unit));
           }
           const disclosure = [unit.intent.disclosure, judged.disclosure].filter((part): part is string => part !== undefined).join('；');
           return {
@@ -655,8 +675,7 @@ export async function runCmdVerifyPlumb(
           if (judged.blocked) {
             const cause = unit.tree.status === 'refused' ? 'tree' : 'strict';
             causes[cause] += 1;
-            const where = `${basename(c.file)}:${unit.pointer}`;
-            blockedItems.push(cause === 'tree' ? `${where} 命令树检查未通过（${unit.lines[0]}；${unit.tree.problems?.[0]?.message ?? '没有说明'}）` : `${where} (${unit.lines[0]} -> 命令树检查没有得出结论，--strict-review)`);
+            if (cause === 'tree') blockForTree(c, unit); else block(c, unit, unsettled(unit));
           }
           const disclosure = [unit.intent.disclosure, judged.disclosure].filter((part): part is string => part !== undefined).join('；');
           return {
@@ -702,14 +721,9 @@ export async function runCmdVerifyPlumb(
         if (judged.blocked) {
           const cause = unit.tree.status === 'refused' ? 'tree' : judged.verdict === 'review' ? 'strict' : 'plumb';
           causes[cause] += 1;
-          const where = `${basename(c.file)}:${unit.pointer}`;
-          blockedItems.push(
-            cause === 'tree'
-              ? `${where} 命令树检查未通过（${unit.lines[0]}；${unit.tree.problems?.[0]?.message ?? '没有说明'}）`
-              : cause === 'strict'
-                ? `${where} (${unit.lines[0]} -> 需人工复核，--strict-review)`
-                : `${where} (${unit.lines[0]} -> reject，命令树检查没有得出结论)`,
-          );
+          if (cause === 'tree') blockForTree(c, unit);
+          else if (cause === 'strict') block(c, unit, { message: `(${unit.lines[0]} -> 需人工复核，--strict-review)`, english: `${judge === 'jev' ? 'Jev' : 'Plumb'} leaves this command to a person; --strict-review stops on that` });
+          else block(c, unit, { message: `(${unit.lines[0]} -> reject，命令树检查没有得出结论)`, english: `Plumb judged that this is not the command the step is described for. That is the judgment of a model and not confirmed, and it stands alone: ${unit.tree.english ?? 'the command tree check came to no result here'}` });
         }
         // Jev never settles a step: where the tree has no conclusion either, nothing releases or refuses it, and the step says so.
         const jevAlone = judge === 'jev' && unit.tree.status !== 'accepted' && unit.tree.status !== 'refused' ? `命令树检查没有得出结论（${unit.tree.reason ?? '没有说明'}）；这一步只有 Jev 的判断（未确认，只作参考），既没有放行也没有拒绝，状态未知` : undefined;
@@ -784,10 +798,15 @@ export async function runCmdVerifyPlumb(
       ].filter(Boolean);
       const msg = formatPlumbCallError(
         '参数无效',
-        `${treeOnly ? '' : judge === 'jev' ? 'Jev ' : 'Plumb '}命令验证未通过（阻断 ${blockedItems.length} 处）：${blockedItems.join('；')}`,
+        `${treeOnly ? '' : judge === 'jev' ? 'Jev ' : 'Plumb '}命令验证未通过（阻断 ${blockedItems.length} 处）：${blockedItems.map((one) => one.message).join('；')}`,
         `请${next.join('；')}，再重新运行 cmd-verify-plumb.ts`,
       );
-      return plumbGatePayloadError('invalid_parameters', SYSEXITS.EX_DATAERR, msg, serialized);
+      const english = englishCallError(new CallFailure('invalid_parameters', `${blockedItems.length} command(s) did not pass the command check: ${blockedItems.map((one) => one.english).join('; ')}`, [
+        causes.tree > 0 ? 'Write a command that the command tree reads; check-plan.ts names the same under commands_catalog' : '',
+        causes.plumb > 0 ? 'A command and the description of its step have to agree' : '',
+        causes.strict > 0 ? 'What waits for a person stops this check only with --strict-review' : '',
+      ].filter(Boolean).join('. ')));
+      return plumbGatePayloadError('invalid_parameters', SYSEXITS.EX_DATAERR, msg, serialized, english);
     }
     return { code: 0, stdout: serialized, stderr: '' };
   } catch (error) {

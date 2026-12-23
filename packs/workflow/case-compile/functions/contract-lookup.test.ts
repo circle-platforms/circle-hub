@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import BLOCKS from '../tables/blocks-format.json' with { type: 'json' };
 import { BULK_METHODS, contractFixture, hostLiterals, LITERALS, methodSource, signContract } from '../testing/contract-lookup-fixture.ts';
+import { assertEnglish } from '../testing/english.ts';
 import { frozenSlots } from '../testing/frozen-run.ts';
 import { callBoundaryGaps } from './call-boundaries.ts';
 import { CONTRACT_BOUNDS, lookupBlock, lookupMethod, lookupMethods, type BlockSource } from './contract-lookup.ts';
@@ -311,11 +312,16 @@ test('a field with a table, a column or a selection is told by what it holds, cl
 });
 
 test('a block kind the table does not enable says what the table records of it, and that the Hub treats it as unknown, not refused', () => {
-  const answer = lookupBlock(blockSource(), 'OBSERVE_DIST');
-  assert.equal(lines(answer)[0], `# Block kind OBSERVE_DIST: ${head}; tables/blocks-format.json marks it disabled.`);
-  const row = BLOCKS.kinds.find((kind) => kind.kind === 'OBSERVE_DIST') as { missing: string; next_action: string };
-  hasLine(answer, `# Disabled reason: ${row.missing}; next: ${row.next_action}.`);
-  hasLine(answer, '# Using this kind yields unknown (not refusal) with named missing facts; use an enabled block kind to realize this expectation.');
+  const disabled = BLOCKS.kinds.filter((kind) => kind.enabled === false) as Array<{ kind: string; english: string }>;
+  assert.ok(disabled.length > 0);
+  for (const { kind, english } of disabled) {
+    const answer = lookupBlock(blockSource(), kind);
+    assert.equal(lines(answer)[0], `# Block kind ${kind}: ${head}; tables/blocks-format.json marks it disabled.`);
+    hasLine(answer, `# Disabled reason: ${english}.`);
+    hasLine(answer, '# Using this kind yields unknown (not refusal) with named missing facts; use an enabled block kind to realize this expectation.');
+    // A writer reads the whole answer, and the Chinese words of the table are for the people who read the Hub.
+    assertEnglish(answer, kind);
+  }
 });
 
 test('a kind that the frozen schema has and the table does not, or the reverse, is said and not guessed', () => {

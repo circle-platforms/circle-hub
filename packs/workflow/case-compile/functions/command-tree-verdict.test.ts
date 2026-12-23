@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {assertion,call,fixture,plan as blockPlan,quote as blockQuote} from '../testing/blocks.ts';
+import {assertEnglish} from '../testing/english.ts';
 import {caseGroup,frozenRun} from '../testing/frozen-run.ts';
 import {digestOf as recordSha256} from '../testing/late-binding.ts';
 import {lockedTreeOf,type FlatCatalog} from '../testing/locked-tree.ts';
@@ -34,8 +35,8 @@ test('a command the tree does not know is refused at its own step with the probl
  const own=commandTreeAnswer(check,'/steps/0');
  assert.equal(own.status,'refused');assert.ok(own.problems!.length>0&&own.problems!.every(row=>row.pointer.startsWith('/steps/0')),JSON.stringify(own));assert.ok(own.problems![0]!.message.length>0);
  assert.deepEqual(commandTreeAnswer(check,'/steps/1'),{status:'accepted'});
- // The gate puts the refusal into a sentence for people, so it keeps the words of the Hub, also where the self-check tells the writer the same in English.
- for(const row of check.problems)assert.match(row.message,/^[^a-z]*[\u4e00-\u9fff]/u,row.message);
+ // The gate says the refusal to people in the words of the Hub and to the writer in English, so it keeps both.
+ for(const row of check.problems){assert.match(row.message,/^[^a-z]*[\u4e00-\u9fff]/u,row.message);assertEnglish(row.english,row.message);}
 });
 
 test('the check is the one check-plan runs: only commands_catalog, on the frozen run and its locked tree',()=>{
@@ -85,6 +86,8 @@ test('a step is judged by its own pointer: a refusal of step 10 is not a refusal
 test('what the tree could not settle is undetermined, never accepted: an unknown at the step, or a problem that belongs to no step',()=>{
  const unknown=commandTreeAnswer(made([problem('/steps/0/args/0','inconc','缺少事实')]),'/steps/0');
  assert.equal(unknown.status,'undetermined');assert.match(unknown.reason!,/缺少事实/);
+ const told=commandTreeAnswer(made([{...problem('/steps/0/args/0','inconc','缺少事实'),english:'a fact is missing'}]),'/steps/0');
+ assertEnglish(told.english);assert.ok(told.english.endsWith(': a fact is missing'),told.english);assert.equal(told.reason,unknown.reason);
  const elsewhere=made([problem('/profile/allowed/3','inconc','缺合约类型'),problem('/steps/4/args/0')]);
  for(const scope of ['/steps/0','/steps/4']){const answer=commandTreeAnswer(elsewhere,scope);assert.notEqual(answer.status,'accepted',scope);}
  assert.equal(commandTreeAnswer(elsewhere,'/steps/0').status,'undetermined');assert.match(commandTreeAnswer(elsewhere,'/steps/0').reason!,/缺合约类型/);
@@ -95,13 +98,15 @@ test('a check that could not run says why and speaks for no step',()=>{
  const none=commandTreeCheck({run:baseFlat.run,item:'doc:case-1',slots:flatSlots(),catalog:undefined,objects:baseFlat.objects});
  assert.equal(none.ran,false);assert.match(none.why!,/命令树/);
  const answer=commandTreeAnswer(none,'/steps/0');assert.equal(answer.status,'not_run');assert.equal(answer.reason,none.why);
+ assertEnglish(none.english);assert.equal(answer.english,none.english);
  for(const run of [undefined,null,{run:'run_synthetic'},{...baseFlat.run,items:[]}]){
   const check=commandTreeCheck({run,item:'doc:case-1',slots:flatSlots(),catalog:flatTree,objects:baseFlat.objects});
-  assert.equal(check.ran,false,JSON.stringify(run)?.slice(0,60));assert.ok(check.why&&check.why.length>6);assert.equal(commandTreeAnswer(check,'/steps/0').status,'not_run');
+  assert.equal(check.ran,false,JSON.stringify(run)?.slice(0,60));assert.ok(check.why&&check.why.length>6);assert.equal(commandTreeAnswer(check,'/steps/0').status,'not_run');assertEnglish(check.english);
  }
  const broken=flatSlots();delete (broken.plan[0] as Record<string,unknown>).text;
  const refused=commandTreeCheck({run:baseFlat.run,item:'doc:case-1',slots:broken,catalog:flatTree,objects:baseFlat.objects});
- assert.equal(refused.ran,false);assert.match(refused.why!,/slot-record/);
+ // What is wrong with the structure of a plan is said in English alone, so people are told that it is the structure and the writer is told what.
+ assert.equal(refused.ran,false);assert.match(refused.english!,/slot-record/);assertEnglish(refused.english);assert.match(refused.why!,/结构/);assert.doesNotMatch(refused.why!,/[A-Za-z]{4}/);
 });
 
 test('a contract without typed authority leaves the commands undetermined instead of accepting them',()=>{

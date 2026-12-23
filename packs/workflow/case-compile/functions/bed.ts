@@ -75,7 +75,7 @@ export function bedFacts(bed: ManifestBed, triggerTypes: ReadonlySet<string> = T
   const unknowns: BedFacts['unknowns'] = [];
   for (const device of bed.devices) {
     const addresses = [...device.ipv4, ...device.ipv6];
-    if (addresses.length === 0) unknowns.push({ device: device.name, reason: '设备没有任何接口地址，可达性未知' });
+    if (addresses.length === 0) unknowns.push({ device: device.name, reason: 'the inventory gives it no interface address, so what it can reach is not known' });
     for (const iface of addresses) {
       const held = segments.get(iface.subnet) ?? { subnet: iface.subnet, family: iface.family, members: [] };
       held.members.push({ device: device.name, type: device.type, address: iface.address });

@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { main as openCompile } from './open-compile.ts';
+import { assertEnglish } from '../testing/english.ts';
 import { makeSkills } from '../testing/tool-skills.ts';
 import { BED_DOCS, OTHER_BED_DOCS, bookingRow, compileProjection } from '../testing/tool-projection.ts';
 import { expandText } from '../functions/length-literals.ts';
@@ -555,7 +556,7 @@ test('a plan whose audit holds a step changed is rewritten once with the reason 
   // An auditor says first what holds and names what does not at the end: the note of a real one was cut there on 2026-12-23.
   const rationale = '合成理由：这一处照原文实现。'.repeat(140) + '预期说的转发结果没有断言体现', message = '审计判作者步骤 a2 的场景被改了：' + rationale;
   let changed = true;
-  const t = tools((tool) => tool === 'fidelity-apply.ts' ? ok(JSON.stringify(changed ? { ready: false, merged: [{ file: '00.json', preserved: 3, changed: 1, unrealized: 0 }], attention: [{ file: '00.json', state: '未确认', message }], skipped: [], rows: [{ file: '00.json', n: 'a2', verdict: 'changed', step_indices: [1], rationale }] } : { ready: true, merged: [{ file: '00.json', preserved: 4, changed: 0, unrealized: 0 }], attention: [], skipped: [] })) : undefined);
+  const t = tools((tool) => tool === 'fidelity-apply.ts' ? ok(JSON.stringify(changed ? { ready: false, merged: [{ file: '00.json', preserved: 3, changed: 1, unrealized: 0 }], attention: [{ file: '00.json', state: '未确认', message, english: 'The audit holds that the scenario of the author step a2 was changed: ' + rationale }], skipped: [], rows: [{ file: '00.json', n: 'a2', verdict: 'changed', step_indices: [1], rationale }] } : { ready: true, merged: [{ file: '00.json', preserved: 4, changed: 0, unrealized: 0 }], attention: [], skipped: [] })) : undefined);
   const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
   const c = state.cases[0]!; c.stage = 'writing'; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true;
   await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{"plan":"first"}');
@@ -633,8 +634,57 @@ test('a label that is not the one this tool gave, or a case not at that stage, i
   assert.equal(t.calls.length, 0);
 });
 
+test('what a check, a gate, an audit or the Hub refuses goes to the next model in English, and people are told it in the words of the stop table', async () => {
+  const refusedPlan = JSON.stringify({ mode: 'plan', ok: false, problems: [{ pointer: '/steps/0', message: 'a synthetic fault of the plan' }] });
+  const gate = plumbGatePayloadError('invalid_parameters', SYSEXITS.EX_DATAERR, '参数无效：命令验证未通过（合成）。', '', 'Invalid parameters: 0.json /steps/0: a synthetic fault of a command.');
+  const audited = ok(JSON.stringify({ ready: false, merged: [], skipped: [], attention: [{ file: '00.json', state: '未确认', message: '合成：审计判步骤 a2 改了场景', english: 'a synthetic finding of the audit' }], rows: [{ file: '00.json', n: 'a2', verdict: 'changed', step_indices: [1], rationale: '合成理由一' }, { file: '00.json', n: 'a3', verdict: 'unrealized', step_indices: [], rationale: '合成理由二' }, { file: '00.json', n: 'a4', verdict: 'preserved', step_indices: [2], rationale: '合成：保留了' }] }));
+  const cases: Array<[string, (tool: string) => ToolRun | undefined, string, string, string]> = [
+    ['check-plan.ts', () => ({ code: 1, stdout: refusedPlan, stderr: '' }), 'a synthetic fault of the plan', '第 1 版计划没有写成，带着原因再派一次编写（写好的自动化用例没有通过检查）', refusedPlan],
+    ['cmd-verify-plumb.ts', () => gate, 'a synthetic fault of a command', '第 1 版计划没有写成，带着原因再派一次编写（写好的自动化用例没有通过检查）', '命令验证没有通过：参数无效：命令验证未通过（合成）。'],
+    ['fidelity-apply.ts', () => audited, 'a synthetic finding of the audit', '场景保真：第 1 版计划被独立审核退回，带着退回原因重写一次（测试步骤 a2 的场景被改了：合成理由一；测试步骤 a3 没有对应的计划步骤：合成理由二）', '场景保真审计没有通过：合成：审计判步骤 a2 改了场景'],
+  ];
+  for (const [which, answer, told, note, kept] of cases) {
+    await world(1);
+    const t = tools((tool) => (tool === which ? answer(tool) : undefined));
+    const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model'), c = state.cases[0]!;
+    c.stage = 'writing'; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true;
+    await mkdir(join('cases', '00', 'plan'), { recursive: true });
+    for (const version of ['first', 'second']) {
+      await writeFile(join('cases', '00', 'plan', '00.json'), JSON.stringify({ plan: version }));
+      await next(state, '编写 00', gates(t.run));
+      if (version === 'second') break;
+      const task = t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args, text = task[task.indexOf('--note') + 1];
+      assertEnglish(text, which); assert.ok(text.includes(told), `${told} in ${text}`);
+      assert.ok(c.review!.includes(note), `${note} in ${c.review!.join(' | ')}`);
+    }
+    assert.equal(c.stage, 'stopped'); assert.ok(c.stopped!.startsWith(kept), c.stopped); assertEnglish(c.carry, which);
+    assert.doesNotMatch(c.review!.join(), /synthetic|auditor|Invalid|Hub check/, 'nothing a tool says in English is in what the reply shows');
+  }
+
+  await world(1);
+  let hub: ToolRun | undefined;
+  const t = tools((tool) => (tool === 'check-record.ts' && !hub ? { code: 1, stdout: JSON.stringify({ ok: false, problems: [{ pointer: '/test_inputs', message: 'a synthetic fault of the record', verdict: 'fail' }] }), stderr: '' } : tool === 'submit-records.ts' ? hub : undefined));
+  const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model'), c = state.cases[0]!;
+  c.stage = 'recomposing'; c.attempts.recompose = 1; await writeFile(join('records', '00.json'), '{}');
+  await next(state, '重组 00', gates(t.run));
+  assert.deepEqual([c.stage, c.stop_kind], ['stopped', 'record_refused']); assert.doesNotMatch(c.stopped!, /[\u4e00-\u9fff]/, 'the words of the self-check as they are');
+  assertEnglish(c.carry); assert.ok(c.carry.includes('a synthetic fault of the record'));
+  hub = ok(`合成答复\n供模型引用\n${JSON.stringify({ call_result: 'ok', acceptance: 'accepted', result: { partitions: { accepted: [] } } })}`);
+  Object.assign(c, { stage: 'recomposing' }); delete c.stopped;
+  await next(state, '重组 00', gates(t.run));
+  assert.match(c.stopped!, /^Hub 检查这一条没有通过：/); assertEnglish(c.carry); assert.match(c.carry, /^Hub check failed: this case is not in the answer of the Hub/);
+  hub = { code: 1, stdout: '', stderr: '暂时不可用：合成的停机。' };
+  Object.assign(c, { stage: 'recomposing' }); delete c.stopped;
+  await next(state, '重组 00', gates(t.run));
+  assert.match(c.stopped!, /^Hub 尚未确认收到这一条的重组记录：/); assertEnglish(c.carry);
+  hub = ok(`Submitted 1 recomposed record to Hub\n供模型引用\n${JSON.stringify({ call_result: 'ok', acceptance: 'accepted', result: { run: 'run_01anotheranotheranother0', partitions: { accepted: [] } } })}`);
+  Object.assign(c, { stage: 'recomposing' }); delete c.stopped;
+  await next(state, '重组 00', gates(t.run));
+  assert.equal(c.stopped, 'Hub 尚未确认收到这一条的重组记录：它的答复里没有这次提交的结果', 'and not the report of the tool');
+});
+
 test('the record status is read from the answer partitions, and a refused submission says so in the Hub words', () => {
-  assert.deepEqual(recordStatus(null, 'x'), { satisfied: false, seen: 'Hub 的答复里没有机器可读部分' });
+  assert.deepEqual(recordStatus(null, 'x'), { satisfied: false, seen: 'Hub 的答复里没有机器可读部分', english: 'the answer of the Hub has no machine-readable part' });
   assert.match(recordStatus({ acceptance: 'not_accepted', errors: [{ message: '形状不对', path: '/items/0', fix: '改形状' }] }, 'x').seen, /^整份提交没有被受理：形状不对（\/items\/0）；下一步：改形状$/);
 });
 
@@ -971,7 +1021,7 @@ test('a rework whose writer left the plan of the last round as it was sends noth
       await next(state, '编写 01', gates(t.run));
     }
     assert.equal(state.cases[1]!.stage, stage, String(attribution));
-    if (stage === 'stopped') assert.equal(state.cases[1]!.stopped, '编写模型没有写出新的计划，计划文件和上一轮测试执行用的相同，没有再次上机');
+    if (stage === 'stopped') assert.equal(state.cases[1]!.stopped, '编写模型没有写出新的计划，计划文件和上一轮测试执行用的相同，没有再次测试执行');
   }
 });
 
@@ -1002,7 +1052,7 @@ test('a writer whose call ended without a hand-back is judged by the file it lef
   assert.match(flagOf(half.t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args, '--note')!, /The plan file is as it was left: .*Local plan check failed: 参数无效：计划缺少步骤/);
   await writeFile(join('cases', '01', 'plan', '01.json'), '{"plan":"half, again"}');
   await next(half.state, '编写 01', gates(half.t.run), false, fact);
-  assert.deepEqual([half.state.cases[1]!.stage, half.state.cases[1]!.stopped], ['stopped', `${fact}；计划自检没有通过：参数无效：计划缺少步骤。`]);
+  assert.deepEqual([half.state.cases[1]!.stage, half.state.cases[1]!.stopped], ['stopped', `${fact}\n参数无效：计划缺少步骤。`]);
   await assert.rejects(next(half.state, '审计 00', gates(half.t.run), false, fact), /标签 审计 00 对不上/);
 });
 
@@ -2018,7 +2068,7 @@ test('T8.1 and decision 218: a plan that repeats a command the device refused st
       return ok(JSON.stringify({
         ready: fidelityVerdict === 'preserved',
         merged: [],
-        attention: fidelityVerdict === 'preserved' ? [] : [{ file: '00.json', state: '未确认', message: '判断错误，步骤 1 改动' }],
+        attention: fidelityVerdict === 'preserved' ? [] : [{ file: '00.json', state: '未确认', message: '判断错误，步骤 1 改动', english: 'the audit judges that the plan changes the scenario of the test step 1' }],
         skipped: [],
         rows: [{ file: '00.json', n: '1', verdict: fidelityVerdict, step_indices: [0], rationale: '为避开设备拒收改写了命令条件' }],
       }));
@@ -2114,7 +2164,7 @@ test('T8.1 and decision 218: a plan that repeats a command the device refused st
   const sentBack = await next(state, '编写 00', gates(t.run));
   assert.equal(state.cases[0]!.stage, 'stopped');
   assert.equal('conflicts' in sentBack, false);
-  assert.match(state.cases[0]!.carry!, /Step 1 marked changed by fidelity auditor/);
+  assert.match(state.cases[0]!.carry!, /changes the scenario of the test step 1/);
 
   // Decision 218: when the kept analysis attributes the failure to the device, the refused command may be sent again, which is the confirmation on the device.
   state.cases[0]!.stage = 'writing';

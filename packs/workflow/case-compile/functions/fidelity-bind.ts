@@ -1,4 +1,4 @@
-import { CallFailure } from './text.ts';
+import { CallFailure, inEnglish, isRecord } from './text.ts';
 import {
   blockCommandLines,
   type AuthorStep, type FidelityBrief, type FidelityRow, type FidelityVerdict,
@@ -50,7 +50,8 @@ export function mapPlumbSequenceToFidelityRow(params: {
   } else { verdict = normalizedChoice === '未实现' ? 'unrealized' : 'changed'; notes.push(`${name} gate=reject，拒绝自动放行`); }
 
   if (verdict === 'preserved' && stepIndices.length === 0) {
-    throw new CallFailure('invalid_parameters', `${brief.item} 的测试步骤 ${authorStep.n} 缺确定的计划步骤对应（没有块的 author_step_refs 含 "${authorStep.n}"，也没有与它的 adapted_commands 整行相同的命令），不能把缺对应依据判成未实现；本条测试步骤编号：${brief.author_steps.map((step) => step.n).join('、')}`, `在实现这条测试步骤的块上写 author_step_refs:["${authorStep.n}"] 后重新运行`);
+    throw new CallFailure('invalid_parameters', `${brief.item} 的测试步骤 ${authorStep.n} 缺确定的计划步骤对应（没有块的 author_step_refs 含 "${authorStep.n}"，也没有与它的 adapted_commands 整行相同的命令），不能把缺对应依据判成未实现；本条测试步骤编号：${brief.author_steps.map((step) => step.n).join('、')}`, `在实现这条测试步骤的块上写 author_step_refs:["${authorStep.n}"] 后重新运行`,
+      inEnglish(`${name} judged the test step ${authorStep.n} of ${brief.item} as kept, and no step of the plan can be named for it: none has "${authorStep.n}" in author_step_refs, and none runs a line of its adapted_commands unchanged. Test steps of this case: ${brief.author_steps.map((step) => step.n).join(', ')}`, `Write author_step_refs ["${authorStep.n}"] on the block or step that carries it out`));
   }
   if (partitioned.exemptSummaryLines.length > 0 && verdict === 'preserved') notes.push(partitioned.exemptSummaryLines.join('；'));
 
@@ -63,6 +64,21 @@ export function mapPlumbSequenceToFidelityRow(params: {
     ...(gateMeta ? { gate: gateMeta } : {}), ...(requestSha256 ? { request_sha256: requestSha256 } : {}),
   };
   return { row: { n: authorStep.n, verdict, step_indices: stepIndices, rationale, model_judgment: modelJudgment }, reviewRequired };
+}
+
+const CHOICE_IN_ENGLISH: Readonly<Record<'保持' | '改变' | '未实现', string>> = { 保持: 'the plan keeps this step', 改变: 'the plan changes this step', 未实现: 'no step of the plan carries this step out' };
+/**
+ * A verdict as the writer of the plan is told it. The reason of a step that Plumb or Jev judged is put together above, for the people who read the report; the writer gets
+ * the same from the judgment, in English. The reason an auditor wrote stays in the auditor's words.
+ */
+export function verdictForWriter(verdict: unknown): unknown {
+  if (!isRecord(verdict) || !Array.isArray(verdict.steps)) return verdict;
+  return { ...verdict, steps: verdict.steps.map((row: unknown) => {
+    const judged = isRecord(row) && isRecord(row.model_judgment) ? row.model_judgment : null, choice = judged === null ? undefined : CHOICE_MAP[String(judged.choice).trim()];
+    if (!isRecord(row) || judged === null || choice === undefined) return row;
+    const gate = isRecord(judged.gate) && judged.gate.action !== 'pass' ? `, and its gate says ${String(judged.gate.action)}` : '';
+    return { ...row, rationale: `the model ${String(judged.model_version)} answered that ${CHOICE_IN_ENGLISH[choice]}${typeof judged.confidence === 'number' ? `, with confidence ${judged.confidence.toFixed(2)}` : ''}${gate}; this is the judgment of a model and not confirmed` };
+  }) };
 }
 
 export function buildFidelityVerdictDocument(params: {

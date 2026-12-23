@@ -12,7 +12,6 @@ import { selectedCatalog, type LockedTree } from './generated/skills/command-too
 import { isGlobalOnlyCommand, pathSegments, within, type CommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
 import { entryLines, nodeLines } from './generated/skills/command-tools/command-check/knowledge-text.ts';
 import { readValueDomainClaims, type ValueDomainClaim } from './generated/skills/command-tools/command-check/value-domain.ts';
-import { VERDICT, labelOf, type Verdict } from './generated/vocabulary.ts';
 import {
   analyzeRoundHistory,
   consecutiveRepeatedGateCodes,
@@ -776,7 +775,6 @@ export const PRIOR_DEVICE_HISTORY_DISCLAIMER =
 export const PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON =
   'history.json is absent from the run directory: prior test-execution records were not fetched from Hub when downloading this run.';
 export const DEVICE_OUTPUT_NOT_LOCAL = 'Device outputs from this test execution were not downloaded locally';
-const priorVerdictLabel = (verdict: string): string => (VERDICT as readonly string[]).includes(verdict) ? ` (${labelOf('verdict', verdict as Verdict)})` : '';
 export const PREREQ_SCAN_REASON =
   'No prerequisites were extracted from recomposition or the product catalog; this does not prove none exist. Check same-build excerpts and cmd-lookup.ts prerequisites/examples before authoring (don\'t read or search raw knowledge/*.txt).';
 export const PREREQ_PARTIAL_RECOMPOSE_REASON = 'Known prerequisites below came from record.preconditions (a prerequisite already met by a bound execution context or by a service registered in the inventory is provided by the run environment; don\'t add probe commands without assertions for it); none were extracted from the product catalog, so verify other prerequisites via pre-selected excerpts and cmd-lookup.ts.';
@@ -1484,7 +1482,7 @@ export function renderPriorDeviceHistoryLines(priorHistory: CompileBriefV1['prio
   const out: string[] = [...wrapProseLine(`- Prior test-execution history (${statusLabel}, ${priorHistory.entries.length} entries matched by ${priorHistory.match_key}): `, priorHistory.disclaimer)];
   const folderOf = (p: string) => p.slice(0, Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1), nameOf = (p: string) => p.slice(Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1);
   for (const entry of priorHistory.entries) {
-    const facts = [`run ${entry.verification_run}`, entry.plan_run ? `plan ${entry.plan_run}` : 'plan unrecorded', entry.build ? `build ${entry.build}` : 'build unrecorded', entry.ended_at ? `ended ${entry.ended_at}` : 'end time unrecorded', `verdict ${entry.verdict}${priorVerdictLabel(entry.verdict)}`].join(' | ');
+    const facts = [`run ${entry.verification_run}`, entry.plan_run ? `plan ${entry.plan_run}` : 'plan unrecorded', entry.build ? `build ${entry.build}` : 'build unrecorded', entry.ended_at ? `ended ${entry.ended_at}` : 'end time unrecorded', `verdict ${entry.verdict}`].join(' | ');
     const parts: string[] = [];
     if (entry.log) parts.push(`run log ${entry.log}`);
     if (entry.sessions.length) {

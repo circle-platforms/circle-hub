@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { embedFidelity, fidelityBrief, fidelityJudgmentProblems, fidelityProblems, partitionFidelityBlocks } from './fidelity.ts';
-import { buildFidelityVerdictDocument, fidelityPromptOf, mapPlumbSequenceToFidelityRow, mapStepIndices, PLUMB_FIDELITY_PROMPT } from './fidelity-bind.ts';
+import { buildFidelityVerdictDocument, fidelityPromptOf, mapPlumbSequenceToFidelityRow, mapStepIndices, PLUMB_FIDELITY_PROMPT, verdictForWriter } from './fidelity-bind.ts';
+import { assertEnglish } from '../testing/english.ts';
+import { englishCallError } from './text.ts';
 import { renderFidelityStepState } from './fidelity.ts';
 
 const RECORD = {
@@ -41,7 +43,11 @@ test('mapStepIndices binds explicit references and exact command literals withou
   delete (unannotated.steps[1] as Record<string, unknown>).author_step_refs;
   const briefNoRefs = fidelityBrief('doc:2', RECORD, unannotated)!;
   const partNoRefs = partitionFidelityBlocks(briefNoRefs);
-  assert.throws(()=>mapPlumbSequenceToFidelityRow({brief:briefNoRefs,authorStep:briefNoRefs.author_steps[0],partitioned:partNoRefs,plumb:{kind:'choice',choice:'保持',value:'保持',confidence:0.95,gate:{action:'pass',calibrated:true}},modelVersion:'synthetic'}),/缺确定的计划步骤对应/);
+  assert.throws(()=>mapPlumbSequenceToFidelityRow({brief:briefNoRefs,authorStep:briefNoRefs.author_steps[0],partitioned:partNoRefs,plumb:{kind:'choice',choice:'保持',value:'保持',confidence:0.95,gate:{action:'pass',calibrated:true}},modelVersion:'synthetic'}),(error:Error)=>{
+    assert.match(error.message,/缺确定的计划步骤对应/);
+    const told=englishCallError(error);assertEnglish(told);for(const fact of ['test step 1 of doc:2','author_step_refs ["1"]','Test steps of this case: 1, 2'])assert.ok(told.includes(fact),`${fact} in ${told}`);
+    return true;
+  });
   const exact=structuredClone(briefNoRefs);exact.author_steps[0].adapted_commands=['ip address 192.0.2.10/24'];
   assert.deepEqual(mapStepIndices(exact,exact.author_steps[0],partitionFidelityBlocks(exact)),{indices:[1],tier:'command_or_rebinding'});
   exact.author_steps[0].adapted_commands=['ip address 198.51.100.99/24'];
@@ -137,4 +143,20 @@ test('plumb and jev read the rendered state, and the prompt id changes when that
   assert.equal(noneState.includes('from=192.0.2.200'), false);
   assert.equal(declaredState.includes(command), true);
   assert.equal(noneState.includes(command), true);
+});
+
+test('the reason the program puts together for a step a judge answered is Chinese for people, and the writer of the plan gets the judgment in English', () => {
+  const brief = fidelityBrief('doc:1', RECORD, PLAN)!, partitioned = partitionFidelityBlocks(brief);
+  const answer = (choice: string, action: 'pass' | 'review' | 'reject', confidence: number) => ({ kind: 'choice' as const, choice, value: choice, confidence, gate: { action, calibrated: true } });
+  const row = (n: number, choice: string, action: 'pass' | 'review' | 'reject', confidence: number) => mapPlumbSequenceToFidelityRow({ brief, authorStep: brief.author_steps[n]!, partitioned, plumb: answer(choice, action, confidence), modelVersion: 'plumb-synthetic' });
+  const verdict = buildFidelityVerdictDocument({ brief, decisions: [row(0, '改变', 'pass', 0.93), row(1, '未实现', 'reject', 0.41)], partitioned, modelVersion: 'plumb-synthetic' });
+  assert.match(fidelityJudgmentProblems(brief, verdict).problems[0]!.message, /审计理由：Plumb\(plumb-synthetic\) sequence=改变/);
+  const told = fidelityJudgmentProblems(brief, verdictForWriter(verdict)).problems.map((problem) => problem.english);
+  assert.equal(told.length, 2);
+  for (const [text, facts] of [[told[0], ['test step 1', 'the plan changes this step', '0.93', 'not confirmed']], [told[1], ['test step 2', 'no step of the plan carries this step out', 'its gate says reject']]] as const) {
+    assertEnglish(text); for (const fact of facts) assert.ok(text.includes(fact), `${fact} in ${text}`);
+  }
+  // What an auditor wrote is not the program's to say in other words.
+  const own = { steps: [{ n: '1', verdict: 'changed', step_indices: [1], rationale: '合成理由' }], disclosure: '合成说明' };
+  assert.deepEqual(verdictForWriter(own), own);
 });

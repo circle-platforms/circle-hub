@@ -10,6 +10,7 @@ import { SYSEXITS } from '../functions/sysexits.ts';
 import { plumbGatePayloadError } from '../functions/plumb-cli.ts';
 import { lookupFixture, writeLookupDownload } from '../testing/lookup-fixture.ts';
 import { commandApproved, commandSegments } from '../testing/circle-approval.ts';
+import { assertEnglish } from '../testing/english.ts';
 import { renderTaskBrief, SUBAGENT_ROLES } from '../functions/subagent-roles.ts';
 import { autoidOf, BOOKING, LOG_LINE, makeWorld, RECOMPOSE_RUN, SECRETS, SKILL, startArgs, type Options } from '../testing/flow-bench.ts';
 
@@ -557,8 +558,9 @@ test('a writer whose call has no hand-back: the plan it finished is judged, and 
 });
 
 test('a failed analysis brief is recorded and does not discard independently available device evidence or other analyses', async () => {
-  const fact = '合成：这条失败分析的任务书缺少设备输出';
+  const fact = '合成：这条失败分析的任务书缺少设备输出', asked: object[] = [];
   const world = await makeWorld({ cases: 2, verdict: run => run === 1 ? 'fail' : 'pass',
+    attributor: ({ schema }) => { asked.push(schema); return { judged: '未通过（模型的判断，未经确认）', cause: '合成原因', remedy: '合成下一步', evidence: LOG_LINE }; },
     intercept: (tool, argv) => tool === 'task-brief.ts' && argv[argv.indexOf('--role') + 1] === 'attribution' &&
       argv[argv.indexOf('--case') + 1] === autoidOf(0) ? { code: SYSEXITS.EX_DATAERR, output: fact } : undefined,
   });
@@ -569,6 +571,10 @@ test('a failed analysis brief is recorded and does not discard independently ava
   const failures = Object.entries(readJson('compile-checkpoint.json').idempotency).filter(([key]) => key.includes(':analysis_unavailable:'));
   assert.equal(failures.length, 1);
   assert.ok(String(failures[0]![1]).includes(fact));
+  assert.ok(world.logs.includes('失败分析 00 的任务书未生成'), 'the log says what did not happen; the words of the tool are in the checkpoint');
+  // The analyst hands back a code of the cause: which ones there are is a list, and what they are called in Chinese is for the report.
+  const { attribution } = (asked[0] as { properties: Record<string, { enum?: string[]; description: string }> }).properties;
+  assert.ok(attribution!.enum!.includes('data_gap')); assertEnglish(attribution!.description);
   const state = readJson('pipeline.json');
   assert.equal(state.cases[0].prior[0].notes, undefined);
   assert.ok(state.cases[1].prior[0].notes);
@@ -599,7 +605,8 @@ test('failure analysis notes leave out a passage that is not the device\'s, keep
   const failures = Object.entries(readJson('compile-checkpoint.json').idempotency).filter(([key]) => key.includes(':analysis_unavailable:'));
   assert.equal(failures.length, 0, 'the conclusion is kept: only the passage that did not hold is left out');
   assert.deepEqual(readJson(join('notes', '00.json')).cases[autoidOf(0)], { judged: good.judged, cause: good.cause, remedy: good.remedy, round: 1 });
-  assert.ok(wRefused.logs.some((line) => /1 栏与原文对不上，已去掉：evidence: the passage is not in the device output of this round/.test(line)), JSON.stringify(wRefused.logs));
+  assert.ok(wRefused.logs.some((line) => /1 栏与原文对不上，已去掉$/.test(line)), JSON.stringify(wRefused.logs));
+  assert.ok(!wRefused.logs.some((line) => line.includes('the passage is not')), 'the reason in English is for the analyst and the next writer, not for the people who read the log');
 
   const odd = { judged: '无结论：含\'单引号\'"双引号"\\斜杠😀\n换行\t制表', cause: 'it\'s 😀', remedy: '$HOME `echo` %HUB_TOKEN%', evidence: LOG_LINE };
   const wOdd = await makeWorld({ verdict: (r) => (r < 2 ? 'fail' : 'pass'), attributor: () => odd });

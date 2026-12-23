@@ -12,7 +12,7 @@ import {
   formatCallError as formatHttpCallError, redactSecret, sha256Hex, stableStringify,
 } from './generated/skills/run-tools/http-resilience/index.ts';
 import { callFailureExitCode, categoryToSysExit, SYSEXITS, type SysExitCode } from './sysexits.ts';
-import { CallFailure, formatCallError, isRecord } from './text.ts';
+import { CallFailure, englishCallError, formatCallError, isRecord, type CallFailureFields } from './text.ts';
 
 export { DEFAULT_JEV_ENDPOINT, JEV_EXACT_VERSION, sha256Hex, stableStringify, writeJudgmentPrivateFile as writePrivateFile };
 export type PlumbErrorCategory = '参数无效' | '无权限' | '不存在' | '已被占用' | '暂时不可用';
@@ -78,7 +78,8 @@ export class JevJudgeFailure extends CallFailure {
   readonly status: number; readonly code: string;
   constructor(category: CallErrorCode, fact: string, nextAction: string, status = 0, code = '') { super(category, fact, nextAction); this.name = 'JevJudgeFailure'; this.status = status; this.code = code; }
 }
-export const plumbFailure = (category: PlumbErrorCategory, fact: string, nextAction: string): CallFailure => new CallFailure(PLUMB_CATEGORY_TO_CODE[category], fact, nextAction);
+/** A failure that the writer of the plan can do something about has its English beside it (inEnglish of text.ts). */
+export const plumbFailure = (category: PlumbErrorCategory, fact: string, nextAction: string, fields?: CallFailureFields): CallFailure => new CallFailure(PLUMB_CATEGORY_TO_CODE[category], fact, nextAction, fields);
 
 export function normalizeJudgeAnswer(raw: PlumbBatchAnswer): PlumbNormalizedAnswer {
   const inner = (isRecord((raw as { answer?: unknown }).answer) ? (raw as { answer: PlumbBatchAnswer }).answer : raw) as PlumbBatchAnswer;
@@ -143,7 +144,10 @@ export type PlumbGateErrorCode = 'jev_key_refused' | 'jev_key_unusable' | 'jev_l
 export interface PlumbGateErrorPayload {
   schema: 'plumb-gate-error@1';
   code: PlumbGateErrorCode;
+  /** For the people who read why a case stopped. */
   message: string;
+  /** The same for the model that writes the plan; absent where the failure says nothing of the plan. */
+  english?: string;
 }
 
 export function plumbGatePayloadError(
@@ -151,8 +155,9 @@ export function plumbGatePayloadError(
   exitCode: SysExitCode,
   message: string,
   stdout = '',
+  english?: string,
 ): { code: number; stdout: string; stderr: string } {
-  const payload: PlumbGateErrorPayload = { schema: 'plumb-gate-error@1', code, message };
+  const payload: PlumbGateErrorPayload = { schema: 'plumb-gate-error@1', code, message, ...(english === undefined ? {} : { english }) };
   return { code: exitCode, stdout, stderr: `${message}\n${JSON.stringify(payload)}\n` };
 }
 
@@ -169,7 +174,7 @@ export function plumbGateErrorResult(error: unknown, judge?: JudgeName): { code:
         : category === 'permission_denied' ? (judge === 'jev' || error instanceof JevJudgeFailure ? 'jev_key_refused' : 'permission_denied')
           : category === 'temporarily_unavailable' || category === 'invalid_parameters' || category === 'not_found' || category === 'occupied' ? category
             : 'internal_error';
-  return plumbGatePayloadError(code, failed.code as SysExitCode, failed.stderr.trimEnd());
+  return plumbGatePayloadError(code, failed.code as SysExitCode, failed.stderr.trimEnd(), '', error instanceof CallFailure && error.for_model ? englishCallError(error) : undefined);
 }
 
 export function parsePlumbGateError(stderr: string): PlumbGateErrorPayload | null {

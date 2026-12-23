@@ -103,7 +103,10 @@ function writeProblemStderr(
   process.stderr.write(englishCallError(new CallFailure(category, `${summary} (${detail}${suffix})`, nextStep)) + '\n');
 }
 
+/** What a check says to people beside its statement. The recomposer gets the statement in English, which says the same. */
+const FOR_PEOPLE = new Set(['english', 'missing_fact', 'next_action', 'owner', 'due', 'expected_types']);
 function problemOf(file: string | undefined, { check, item, outcome }: CheckedOutcome): RecordProblem {
+  const data = isRecord(outcome.data) ? outcome.data : {}, facts = Object.entries(data).filter(([key]) => !FOR_PEOPLE.has(key));
   return {
     code: outcome.code ?? outcome.reason,
     ...(file !== undefined ? { file } : {}),
@@ -111,8 +114,8 @@ function problemOf(file: string | undefined, { check, item, outcome }: CheckedOu
     check,
     verdict: outcome.verdict,
     ...(typeof outcome.pointer === 'string' ? { pointer: outcome.pointer } : {}),
-    message: outcome.missing ?? outcome.statement,
-    ...(isRecord(outcome.data) ? { data: outcome.data } : {}),
+    message: typeof data.english === 'string' ? data.english : outcome.missing ?? outcome.statement,
+    ...(facts.length ? { data: Object.fromEntries(facts) } : {}),
   };
 }
 

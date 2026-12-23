@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { getRetrying, readSubmittedItemFiles, readTokenFromStdin, requireBearerToken, submitResultRetrying, type RetryControl } from '../functions/hub-retry.ts';
-import { CallFailure, isRecord, parseCliOptions } from '../functions/text.ts';
+import { CallFailure, inEnglish, isRecord, parseCliOptions } from '../functions/text.ts';
 import RECOMPOSE_FORMAT from '../tables/recompose-format.json' with { type: 'json' };
 
 const SHOWN_CHARS = 12_000;
@@ -362,7 +362,7 @@ export async function withRecordsLock<T>(directory: string, work: () => Promise<
       if (code !== 'EEXIST') throw error;
       const age = await stat(lock).then((s) => Date.now() - s.mtimeMs, () => 0);
       if (age > options.staleMs) { await rm(lock, { force: true }); continue; }
-      if (Date.now() - started > options.waitMs) throw new CallFailure('occupied', `Another submission holds ${lock} (waited ${Math.round((Date.now() - started) / 1000)}s)`, 'Wait for that submission to finish and rerun; if none is active, delete the lock file and rerun');
+      if (Date.now() - started > options.waitMs) { const waited = Math.round((Date.now() - started) / 1000); throw new CallFailure('occupied', `另一次提交占着 ${lock}（已经等了 ${waited} 秒）`, '等那次提交结束后重试；确认没有提交在进行，就删除这个锁文件后重试', inEnglish(`Another submission holds ${lock} (waited ${waited}s)`, 'Wait for that submission to finish and rerun; if none is active, delete the lock file and rerun')); }
       await new Promise((done) => setTimeout(done, options.stepMs));
     }
   }
@@ -372,8 +372,8 @@ export async function withRecordsLock<T>(directory: string, work: () => Promise<
 export async function main(argv: string[], readToken: () => Promise<string> = readTokenFromStdin, retry?: RetryControl, lockOptions?: Parameters<typeof withRecordsLock>[2]): Promise<number> {
   try {
     const args = parseCliOptions(argv, { hub: true, run: true, model: true, records: true, partial: false }, 'submit-records.ts --hub <MCP URL> --run <run ID> --model <model ID> --records <records dir> [--partial yes]') as Record<string, string>;
-    if (!RUN_ID.test(args.run)) throw new CallFailure("invalid_parameters", '--run is not a valid run ID', "Pass the recomposition run ID as --run and retry");
-    if (args.partial !== undefined && args.partial !== 'yes') throw new CallFailure("invalid_parameters", `--partial accepts only "yes" (got ${args.partial.slice(0, 40)})`, 'Pass --partial yes for single-case pipeline submit; omit --partial for batch submit');
+    if (!RUN_ID.test(args.run)) throw new CallFailure("invalid_parameters", '--run 不是运行的编号', '用用例重组运行的编号写 --run 后重试', inEnglish('--run is not a valid run ID', 'Pass the recomposition run ID as --run and retry'));
+    if (args.partial !== undefined && args.partial !== 'yes') throw new CallFailure("invalid_parameters", `--partial 只能写 yes（收到 ${args.partial.slice(0, 40)}）`, '只交一部分用例的记录时写 --partial yes，全部一起交时不写', inEnglish(`--partial accepts only "yes" (got ${args.partial.slice(0, 40)})`, 'Pass --partial yes for single-case pipeline submit; omit --partial for batch submit'));
     const origin = parseHubOrigin(args.hub);
     return await withRecordsLock(args.records, async () => {
     const files = await readSubmittedItemFiles(args.records, {
@@ -385,8 +385,8 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const bearer = await requireBearerToken(readToken);
     const bytes = await getRetrying(`${origin}/run-export/${args.run}/run`, bearer, retry);
     let exported: any;
-    try { exported = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); } catch { throw new CallFailure('temporarily_unavailable', 'Run export is not valid UTF-8 JSON', 'Ask maintainer to restore run export, then retry'); }
-    if (exported?.schema !== 'run-export@1' || exported.run?.run !== args.run) throw new CallFailure("temporarily_unavailable", 'Hub returned an incomplete or mismatched run export', "Ask maintainer to check run-export@1 schema and run ID, then retry");
+    try { exported = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); } catch { throw new CallFailure('temporarily_unavailable', 'Hub 返回的运行导出不是合法的 UTF-8 JSON', '请维护者恢复这个运行的导出后重试', inEnglish('Run export is not valid UTF-8 JSON', 'Ask maintainer to restore run export, then retry')); }
+    if (exported?.schema !== 'run-export@1' || exported.run?.run !== args.run) throw new CallFailure("temporarily_unavailable", 'Hub 返回的运行导出不完整，或者不是这个运行的', '请维护者检查这个运行的导出后重试', inEnglish('Hub returned an incomplete or mismatched run export', 'Ask maintainer to check run-export@1 schema and run ID, then retry'));
     const { text, failed } = await submitResultRetrying(origin, bearer, submissionFor(exported.run, files, args.model, args.partial === 'yes'), retry);
     const path = join(args.records, `answer-${Date.now()}-${process.pid}.txt`);
     await writeFile(path, Buffer.from(text), { flag: 'wx', mode: 0o600 });

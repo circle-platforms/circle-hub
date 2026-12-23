@@ -338,9 +338,15 @@ test('a field outside the closed set the pack declares is refused before the Hub
     assert.equal(refused[0].code, 'SUBMISSION_SCHEMA_VIOLATION');
     assert.equal(refused[0].item, first.id);
     assert.equal(refused[0].pointer, '/slots/record/0/data/expected_results/slots/0/knowledge_location');
-    assert.ok(refused[0].message.includes('slots (/expected_results/slots/0/knowledge_location): 写的是 "has_knowledge"'), refused[0].message);
+    assert.ok(refused[0].message.includes('slots (/expected_results/slots/0/knowledge_location): got "has_knowledge"'), refused[0].message);
     assert.ok(refused[0].message.includes('"has_verification_knowledge" | "recomposable_from_elsewhere" | "genuinely_missing"'), refused[0].message);
     assert.ok(report.problems.some((problem: Row) => problem.check === 'record' && problem.item === second.id));
+    // The recomposer reads the report, so what the check says to the people of the Hub beside each statement is not in it.
+    for (const problem of report.problems) { assertEnglish(problem.message, problem.check); assert.deepEqual(['english', 'missing_fact', 'next_action', 'owner', 'due', 'expected_types'].filter((key) => key in (problem.data ?? {})), []); }
+    assertEnglish(result.err);
+    const unread = report.problems.find((problem: Row) => problem.check === 'record');
+    assert.match(unread.message, /^"不是引用的原句文字" in method\.sources\[0\] is no reference that can be read here\. Allowed: /);
+    assert.deepEqual(unread.data.places, ['/record/expected_results/method/sources/0']);
     assert.deepEqual(report.hub_checks.not_run.map((row: Row) => row.check), ['quotes', 'full_set']);
   });
 });

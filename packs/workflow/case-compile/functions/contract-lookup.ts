@@ -627,7 +627,7 @@ export function lookupBlock(source: BlockSource, query: string): string {
   if (kind !== undefined) {
     const row = declared(typed);
     out.push(`# Block kind ${typed}: present in ${where}; tables/blocks-format.json marks it ${row === undefined ? 'undeclared (status unknown)' : row.enabled === false ? 'disabled' : 'enabled'}.`);
-    if (row?.enabled === false) out.push(`# Disabled reason: ${String(row.missing)}; next: ${String(row.next_action)}.`, '# Using this kind yields unknown (not refusal) with named missing facts; use an enabled block kind to realize this expectation.');
+    if (row?.enabled === false) out.push(`# Disabled reason: ${String(row.english)}.`, '# Using this kind yields unknown (not refusal) with named missing facts; use an enabled block kind to realize this expectation.');
     node = kind;
     scope = typed;
   } else {

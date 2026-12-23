@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import * as fidelityApi from '../functions/fidelity.ts';
 import { fidelityScope, type FidelityScope, fidelityBrief, fidelityProblems, type FidelityCode, type FidelityProblem } from '../functions/fidelity.ts';
 import { describeExpansions, expandValue } from '../functions/length-literals.ts';
-import { isPlanIr, lowerIrPlansForSubmit } from '../functions/plan-ir.ts';
+import { isPlanIr, lowerIrPlansForSubmit, placeholderRefused } from '../functions/plan-ir.ts';
 import { planDataOf } from '../functions/subject.ts';
 import { replaceFile } from '../functions/whole-file.ts';
 import { readSubmittedItemFiles, readTokenFromStdin, requireBearerToken, getRetrying, submitResultRetrying, type RetryControl } from '../functions/hub-retry.ts';
@@ -59,7 +59,7 @@ export async function expandPlanFiles(directory: string): Promise<string[]> {
     const text = JSON.stringify(value);
     if (!text.includes('{{')) continue;
     let expanded: ReturnType<typeof expandValue>;
-    try { expanded = expandValue(value); } catch (error) { throw new CallFailure('invalid_parameters', `${name}：${error instanceof Error ? error.message : '长度占位无法展开'}`, "请依据本次错误的位置和说明修正计划或参数，再重试 submit-plans.ts"); }
+    try { expanded = expandValue(value); } catch (error) { throw placeholderRefused(name, error); }
     if (!expanded.expansions.length) continue;
     await replaceFile(path, JSON.stringify(expanded.value, null, 2) + '\n');
     lines.push(...describeExpansions(name, expanded.expansions));
