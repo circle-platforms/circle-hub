@@ -9,6 +9,8 @@ import { commandPath, nodeBlock, type BriefKnowledge } from '../functions/author
 import { BEGAN, callName, descriptionsOf, parsePriorPlanSnapshot, planShown, scriptHost, textsGiven, type PlanShown, type PriorPlanSnapshot, type PriorRoundRecord } from '../functions/rework-history.ts';
 import { isRecord } from '../functions/text.ts';
 import { hostShellOf } from '../functions/profile.ts';
+import { searchPattern } from '../functions/block-runtime.ts';
+import { numberCheck, numberSaidEnglish } from '../functions/number-check.ts';
 import { readSlots } from '../functions/slots.ts';
 import { planDataOf } from '../functions/subject.ts';
 import { hostFileTexts } from '../functions/generated/skills/command-tools/plan-lowering/host-file.ts';
@@ -23,7 +25,7 @@ function planSent(text: string, onHost: OnHost): PlanSent | null {
     const read = readSlots(planDataOf(JSON.parse(text) as Record<string, unknown>));
     if (!read.ok) return null;
     const lines = hostFileTexts(read.slots.steps.map((step) => ({ object: callName(step), line: typeof step.args[0] === 'string' ? step.args[0] : '' }))), scripts = read.slots.scripts ?? [];
-    return { steps: read.slots.steps.map((step, i) => ({ ...(step.description ? { description: step.description } : {}), ...(typeof step.args[0] === 'string' && !onHost(step.object, step.method) ? { line: step.args[0] } : {}), command: `${callName({ ...step, host: scriptHost(step, scripts) })}: ${scriptCall(step, scripts) ?? lines[i]!.split('\n', 1)[0]}` })), expects: read.slots.expects.map((e) => ({ text: e.text, after: e.after, ...(e.count === undefined ? {} : { count: e.count }) })), ...(read.slots.expects.some((e) => e.register !== undefined) ? { saved: true as const } : {}) };
+    return { steps: read.slots.steps.map((step, i) => ({ ...(step.description ? { description: step.description } : {}), ...(typeof step.args[0] === 'string' && !onHost(step.object, step.method) ? { line: step.args[0] } : {}), command: `${callName({ ...step, host: scriptHost(step, scripts) })}: ${scriptCall(step, scripts) ?? lines[i]!.split('\n', 1)[0]}` })), expects: read.slots.expects.map((e) => { const number = numberCheck(e); return { text: e.text, after: e.after, ...(e.count === undefined ? {} : { count: e.count }), ...(number ? { number: { says: numberSaidEnglish(number, JSON.stringify(e.text)), pattern: searchPattern(e) } } : {}) }; }), ...(read.slots.expects.some((e) => e.register !== undefined) ? { saved: true as const } : {}) };
   } catch { return null; }
 }
 /** The kind of call a check reads: its method, and its command up to the first value in it. */

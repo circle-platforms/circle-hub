@@ -511,7 +511,7 @@ test('shared author_case_literal accepts an identical target IP, and two distinc
 
 test('expects[].op supports equals and preserves it through lowerPlanIr and BASE_IR_SCHEMA', () => {
   const schema = BASE_IR_SCHEMA as any;
-  assert.deepEqual(schema.properties.expects.items.properties.op.enum, ['not_found', 'equals', 'found_times']);
+  assert.deepEqual(schema.properties.expects.items.properties.op.enum, ['not_found', 'equals', 'found_times', 'number_before', 'number_after']);
   assert.deepEqual(schema.properties.address_bindings.additionalProperties.properties.service.properties.proto.enum, ['tcp', 'udp']);
   const out = lowerPlanIr(
     {
@@ -537,10 +537,11 @@ test('the count of an expect stays with it, and a count without an op is one of 
   const sent = (expect: Record<string, unknown>) => {
     const lowered = lowerPlanIr(readPlan({ steps: [{ object: 'host0', method: 'shell', args: ['ss -tln'], keywords: {} }], expects: [{ after: 1, locator: { atom_id: 'a4' }, ...expect }] }), ctx());
     assert.ok(lowered.ok, JSON.stringify(lowered));
-    const [{ op, count }] = (lowered.payload.slots!.plan[0]!.data as { expects: Array<{ op?: string; count?: number }> }).expects;
-    return [op, count];
+    const [{ op, count, min, max }] = (lowered.payload.slots!.plan[0]!.data as { expects: Array<{ op?: string; count?: number; min?: number; max?: number }> }).expects;
+    return [op, count, ...(min === undefined ? [] : [min, max])];
   };
   assert.deepEqual([{}, { count: 3 }, { op: 'found_times', count: 3 }, { op: 'not_found', count: 3 }].map(sent), [[undefined, undefined], ['found_times', 3], ['found_times', 3], ['not_found', 3]], 'an op beside which a count means nothing is left for the check to refuse');
+  assert.deepEqual(sent({ op: 'number_before', min: 45, max: 60, text: '(s)' }), ['number_before', undefined, 45, 60]);
 });
 
 test('cleanup_mode manual prefixes cleanup_ without double prefixing and avoids block ID collisions', () => {

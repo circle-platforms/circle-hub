@@ -57,7 +57,7 @@ export function planCheckedLines(plan: unknown): string[] {
   return calls.flatMap((call) => (isRecord(call) && Array.isArray(call.args) ? call.args.filter((value): value is string => typeof value === 'string') : []));
 }
 
-const CALL = ['object', 'method', 'args', 'keywords', 'file', 'cleanup'], CHECK = ['id', 'output', 'after', 'op', 'text', 'literal', 'count', 'register', 'comparison'], SCRIPT = ['name', 'program'];
+const CALL = ['object', 'method', 'args', 'keywords', 'file', 'cleanup'], CHECK = ['id', 'output', 'after', 'op', 'text', 'literal', 'count', 'min', 'max', 'register', 'comparison'], SCRIPT = ['name', 'program'];
 const BLOCK = ['id', 'kind', 'output', 'register', 'input_register', 'from', 'for', 'expected_from', 'left', 'right', 'relation', 'op', 'table', 'column', 'select', 'cleanup'];
 const picked = (value: unknown, keys: readonly string[]): Record<string, unknown> => (isRecord(value) ? Object.fromEntries(keys.flatMap((key) => (value[key] === undefined ? [] : [[key, value[key]]]))) : {});
 const callOf = (value: unknown): Record<string, unknown> => { const call = picked(value, CALL); return Array.isArray(call.args) ? { ...call, args: call.args.map((arg) => (typeof arg === 'string' ? withoutPacked(arg) : arg)) } : call; };

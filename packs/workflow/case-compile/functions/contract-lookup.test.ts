@@ -298,7 +298,7 @@ test('the values the block table closes a field to are told beside the kind that
   const observe = lookupBlock(blockSource(), 'OBSERVE_ASSERT');
   hasLine(observe, `# Closed values from tables/blocks-format.json: assertions.op: ${BLOCKS.assertion_ops.map((row) => row.op).join(', ')}.`);
   hasLine(lookupBlock(blockSource(), 'EXPECT_FROM'), `# Closed values from tables/blocks-format.json: op: ${BLOCKS.assertion_ops.map((row) => row.op).join(', ')}.`);
-  hasLine(observe, '#   assertions: array (1..64 items) of object: required id (string), output (string), op (string), literal (string), quote (object: required reference (string), text (string)), expectation (string); optional count (integer >=1), criterion (string)');
+  hasLine(observe, '#   assertions: array (1..64 items) of object: required id (string), output (string), op (string), literal (string), quote (object: required reference (string), text (string)), expectation (string); optional count (integer >=1), min (integer >=0), max (integer >=0), criterion (string)');
   hasLine(observe, `#     assertions[].criterion: ${arm('OBSERVE_ASSERT').properties.assertions.items.properties.criterion.description}`);
   noLine(lookupBlock(blockSource(), 'CONFIG'), 'Closed values from tables/blocks-format.json');
 });
@@ -444,14 +444,18 @@ test('a lookup of a block says what the executor of the run can carry out, and s
   const compare = lookupBlock(model(), 'CAPTURE_COMPARE');
   assert.match(compare, /# Executor of this run: relation runs for same; not available: differs\. A plan that uses one of those is refused/);
   assert.match(lookupBlock(model({ differs: differs('exact_text') }), 'CAPTURE_COMPARE'), /relation runs for same, differs\./);
-  assert.match(lookupBlock(model(), 'OBSERVE_ASSERT'), /op with a literal runs for found \([^)]*\), abs_found \([^)]*\); not available: not_found, found_times, equals\./);
+  assert.match(lookupBlock(model(), 'OBSERVE_ASSERT'), /op with a literal runs for found \([^)]*\), abs_found \([^)]*\), number_before \([^)]*\), number_after \([^)]*\); not available: not_found, found_times, equals\./);
+  // A run that an earlier version of the pack opened froze a schema without a place for the range of a number.
+  const earlier = structuredClone(model().schema) as any, places = earlier.properties.plan.items.properties.data.properties.blocks.items.anyOf.find((one: any) => one.properties.kind.const === 'OBSERVE_ASSERT').properties.assertions.items.properties;
+  delete places.min; delete places.max;
+  assert.match(lookupBlock({ ...model(), schema: earlier }, 'OBSERVE_ASSERT'), /op with a literal runs for found \([^)]*\), abs_found \([^)]*\); not available: not_found, found_times, number_before, number_after, equals\./);
   // The check of a count: that it runs, what the count is and what it is compared with stand in one answer.
   const counting = model({ operators: [...operators, runs('found_times', 'literal', 'escaped_literal')] });
   const counted = lookupBlock({ ...counting, runtime: { ...counting.runtime, found_times: true } }, 'OBSERVE_ASSERT');
-  assert.match(counted, /op with a literal runs for found \([^)]*\), abs_found \([^)]*\), found_times \([^)]*\); not available: not_found, equals\./);
-  assert.match(lineWith(counted, '#     assertions[].count: '), /op found_times .*an integer from 1\. The check passes when the text occurs exactly this many times in the whole output, .*the echo of the command, and the text is counted there too/);
+  assert.match(counted, /op with a literal runs for found \([^)]*\), abs_found \([^)]*\), found_times \([^)]*\), number_before \([^)]*\), number_after \([^)]*\); not available: not_found, equals\./);
+  assert.match(lineWith(counted, '#     assertions[].count: '), /op found_times: the check passes when the text occurs exactly this many times in the whole output, .*the echo of the command, and the text is counted there too/);
   // An EXPECT_FROM with found is read as abs_found, so both run or neither.
-  assert.match(lookupBlock(model(), 'EXPECT_FROM'), /op with a captured value runs for found \([^)]*\), abs_found \([^)]*\); not available: not_found, found_times, equals\./);
+  assert.match(lookupBlock(model(), 'EXPECT_FROM'), /op with a captured value runs for found \([^)]*\), abs_found \([^)]*\); not available: not_found, found_times, number_before, number_after, equals\./);
   // The contract of 2026-12-23 maps abs_found for a kept value and does not say that a check takes one: the look-up told writers that it runs, and the self-check refuses it.
   assert.match(lookupBlock(model({ checkpoint_expected_register: undefined }), 'EXPECT_FROM'), /op with a captured value is not available\. A plan that uses it is refused\./);
   for (const flag of ['checkpoint_expected_register', 'checkpoint_result_register']) assert.match(lookupBlock(model({ [flag]: false }), 'CAPTURE_COMPARE'), /relation is not available\. A plan that uses it is refused\./);
@@ -459,8 +463,8 @@ test('a lookup of a block says what the executor of the run can carry out, and s
   const narrow = model({ differs: differs('exact_text') });
   assert.match(lookupBlock({ ...narrow, runtime: { ...narrow.runtime, allowed: allowed.filter((call) => call.method !== 'abs_found') } }, 'CAPTURE_COMPARE'), /relation runs for differs; not available: same\./);
   const declared = [...operators, runs('not_found', 'literal', 'escaped_literal')];
-  const words = 'the words are looked for as they stand, and a run of blanks matches any run of blanks', exact = 'the text is looked for character for character';
-  assert.ok(lookupBlock(model({ operators: declared }), 'OBSERVE_ASSERT').includes(`op with a literal runs for found (${words}), not_found (${words}), abs_found (${exact}); not available: found_times, equals.`), lookupBlock(model({ operators: declared }), 'OBSERVE_ASSERT'));
+  const words = 'the words are looked for as they stand, and a run of blanks matches any run of blanks', exact = 'the text is looked for character for character', beside = (side: string) => `a number from min to max stands directly ${side} the text`;
+  assert.ok(lookupBlock(model({ operators: declared }), 'OBSERVE_ASSERT').includes(`op with a literal runs for found (${words}), not_found (${words}), abs_found (${exact}), number_before (${beside('before')}), number_after (${beside('after')}); not available: found_times, equals.`), lookupBlock(model({ operators: declared }), 'OBSERVE_ASSERT'));
   assert.ok(lookupBlock(model({ operators: declared }), 'EXPECT_FROM').includes(`op with a captured value runs for found (${exact}), abs_found (${exact});`));
   assert.match(lookupBlock({ ...blockSource(), runtime: { block_model: null, enabled: false, found_times: false, allowed } }, 'CAPTURE'), /declares no blocks/);
   assert.ok(!lookupBlock(blockSource(), 'CAPTURE_COMPARE').includes('Executor of this run'));

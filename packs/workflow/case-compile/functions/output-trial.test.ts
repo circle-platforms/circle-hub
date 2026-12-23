@@ -60,6 +60,19 @@ test('a count is told of where the outputs of the case itself had the text anoth
   assert.match(counts('(shelfX) 0 7', 2).join(), /None of the 12 outputs/);
 });
 
+test('a number beside a text is told of where the outputs have the text and hardly differ in what stands there, or have no number there, and not where it is an age', () => {
+  const range = (op: 'number_before' | 'number_after', text: string, min: number, max: number, runs: readonly PastRun[] = TWELVE): string[] => trial({ ...asks([]), texts: [{ place: LINKS, text, escaped: true, number: { op, min, max }, at: ['/expects/0'] }] }, runs);
+  assert.deepEqual([range('number_before', '(s)', 5, 20), range('number_before', '(s)', 45, 60), range('number_after', '80(doorX)', 0, 9), range('number_after', '8123(shelfX)', 1, 9, TWELVE.slice(0, 9))], [[], [], [], []], 'an age of the range was printed, an age is new in every case, the number is there, and nine cases are too few');
+  const [shelf, ...others] = range('number_after', '8123(shelfX)', 1, 9);
+  assert.deepEqual(others, []);
+  assert.ok(shelf!.startsWith('/expects/0 looks for a number from 1 to 9 directly after "8123(shelfX)". None of the 12 outputs of "show widget links"'), shelf);
+  assert.ok(shelf!.includes('12 have the text with the names and addresses of their own runs, and directly after it stands 0 (12). Case c0, round 1: '), shelf);
+  const dashes = Array.from({ length: 16 }, (_, n) => ran(n, [...HEAD, n < 12 ? row(n) : row(n).replace(/  0   0   65535 \d+\(s\)$/, '  -   -   -')]));
+  assert.match(range('number_after', '8123(shelfX)', 1, 9, dashes).join(), /16 have the text .* directly after it stands 0 \(12\) or no number \(4\)\. /);
+  assert.match(range('number_after', '(s)', 1, 9).join(), /12 have the text .* directly after it stands no number \(12\)\. Case c0, round 1: /);
+  assert.match(range('number_after', 'AGE=', 1, 9).join(), /a number from 1 to 9 directly after "AGE="\. None of the 12 outputs of .* has it\. Case c/);
+});
+
 test('a text in a form the command never prints is told with the nearest lines, no two of one form and three at most', () => {
   const [near, far, ...others] = trial(asks(['80(doorX): up', 'STREAMS=2']));
   assert.deepEqual(others, []);
@@ -108,11 +121,12 @@ test('what is tried is what an assertion or a cell reads from a device command t
   const f = fixture(), places = { of: (command: string) => (/^demo show/.test(command) ? '/commands/demo/show' : /^demo set/.test(command) ? '/commands/demo/set' : null), reads: (place: string) => place === '/commands/demo/show' };
   const looks = (id: string, output: string, op: string, literal: string) => ({ id, output, op, literal, quote: quote(), expectation: EXPECTED_REF });
   const read = readSlots(plan([{ kind: 'CONFIG', id: 'set', call: { object: 'ORBIT_0', method: 'command', args: ['demo set 5'], keywords: {} } },
-    { kind: 'OBSERVE_ASSERT', id: 'see', call: { object: 'ORBIT_0', method: 'command', args: ['demo show'], keywords: {} }, assertions: [looks('one', 'see', 'found', 'state 5'), looks('two', 'see', 'found', 'state 5'), looks('gone', 'see', 'not_found', 'state 6'), looks('echo', 'see', 'found', 'demo show'), { ...looks('twice', 'see', 'found_times', 'state 5'), count: 2 }] },
+    { kind: 'OBSERVE_ASSERT', id: 'see', call: { object: 'ORBIT_0', method: 'command', args: ['demo show'], keywords: {} }, assertions: [looks('one', 'see', 'found', 'state 5'), looks('two', 'see', 'found', 'state 5'), looks('gone', 'see', 'not_found', 'state 6'), looks('echo', 'see', 'found', 'demo show'), { ...looks('twice', 'see', 'found_times', 'state 5'), count: 2 }, { ...looks('age', 'see', 'number_after', 'show'), min: 1, max: 9 }] },
     { kind: 'OBSERVE_ASSERT', id: 'host', call: { object: 'client', method: 'shell', args: ['echo SYNTHETIC_READY'], keywords: {} }, assertions: [looks('ready', 'host', 'found', 'READY 1')] }]));
   assert.ok(read.ok, JSON.stringify(read));
   const asked = askedOf(read.slots, f.contract, f.profile, places);
-  assert.deepEqual(asked.texts, [{ place: '/commands/demo/show', text: 'state 5', escaped: true, at: ['/blocks/1/assertions/0', '/blocks/1/assertions/1'] }, { place: '/commands/demo/show', text: 'state 5', escaped: true, count: 2, at: ['/blocks/1/assertions/4'] }]);
+  assert.deepEqual(asked.texts, [{ place: '/commands/demo/show', text: 'state 5', escaped: true, at: ['/blocks/1/assertions/0', '/blocks/1/assertions/1'] }, { place: '/commands/demo/show', text: 'state 5', escaped: true, count: 2, at: ['/blocks/1/assertions/4'] },
+    { place: '/commands/demo/show', text: 'show', escaped: true, number: { op: 'number_after', min: 1, max: 9 }, at: ['/blocks/1/assertions/5'] }]);
   assert.deepEqual([asked.given, asked.cells], [[['/commands/demo/set', ['5']], ['/commands/demo/show', []]], []]);
   const g = cellFixture(), cells = readSlots(cellPlan()); assert.ok(cells.ok, JSON.stringify(cells));
   assert.deepEqual(askedOf(cells.slots, g.contract, g.profile, places).cells, [], 'an executor that does not say which values it takes is not spoken for');

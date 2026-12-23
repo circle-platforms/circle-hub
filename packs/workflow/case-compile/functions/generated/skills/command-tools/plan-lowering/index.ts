@@ -21,7 +21,7 @@ export interface ModelPlanIr {
   address_bindings?: Record<string, AddressBindingSpec>; cleanup_mode?: CleanupMode; manual_cleanup_blocks?: ManualCleanupSpec[]; slot_bindings?: Array<{ slot: string; assertions: string[] }>;
   steps?: Array<{ id?: string; object: string; method: string; args: string[]; keywords: Record<string, string | number>; description?: string; author_step_refs?: string[]; precondition_locator?: QuoteLocator; file?: IrHostFile }>;
   execution_requirements?: Array<{ after: number; expectation: string; criterion: string }>;
-  expects?: Array<{ id?: string; op?: 'not_found' | 'equals' | 'found_times'; count?: number; after: number; text?: string; locator: QuoteLocator; basis?: 'model_judgment'; rationale?: string }>;
+  expects?: Array<{ id?: string; op?: 'not_found' | 'equals' | 'found_times' | 'number_before' | 'number_after'; count?: number; min?: number; max?: number; after: number; text?: string; locator: QuoteLocator; basis?: 'model_judgment'; rationale?: string }>;
   blocks?: Array<Record<string, unknown>>; block_context?: { preconditions?: Array<Record<string, unknown>>; causal_links?: Array<Record<string, unknown>>; responders?: Array<Record<string, unknown>> };
   criteria?: Array<Record<string, unknown>>; obligations?: Array<Record<string, unknown>>; scripts?: Array<Omit<PlanScript, 'program'> & { program?: string }>;
 }
@@ -1040,7 +1040,7 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
     });
     for (const c of deriveCleanups(cleanTargets)) { origins.push(c.origin); steps.push({ object: c.object, method: c.method, args: [c.line], keywords: cleanupKeywords(c), cleanup: true, ...(c.refs ? { author_step_refs: c.refs } : {}), description: `清理 ${c.id}` }); }
     // How often a text stands in the output is asked by a count alone too.
-    expects = sub(ir.expects ?? [], '/expects').map((e, ei) => { const { quote, words } = sentenceOf(e.locator, `/expects/${ei}/locator`), op = e.op ?? (e.count === undefined ? undefined : 'found_times'); return { ...(op ? { op } : {}), ...(e.count === undefined ? {} : { count: e.count }), ...(e.basis ? { basis: e.basis, rationale: e.rationale } : {}), text: e.text ?? words, quote, after: placedAt(e.after, `/expects/${ei}/after`) }; });
+    expects = sub(ir.expects ?? [], '/expects').map((e, ei) => { const { quote, words } = sentenceOf(e.locator, `/expects/${ei}/locator`), op = e.op ?? (e.count === undefined ? undefined : 'found_times'); return { ...(op ? { op } : {}), ...(e.count === undefined ? {} : { count: e.count }), ...(e.min === undefined ? {} : { min: e.min }), ...(e.max === undefined ? {} : { max: e.max }), ...(e.basis ? { basis: e.basis, rationale: e.rationale } : {}), text: e.text ?? words, quote, after: placedAt(e.after, `/expects/${ei}/after`) }; });
   }
   requirements = ir.execution_requirements?.map((row, i) => ({ ...row, after: placedAt(row.after, `/execution_requirements/${i}/after`) }));
   for (const [i, script] of (Array.isArray(ir.scripts) ? ir.scripts : []).entries()) if (isRecord(script) && script.program === undefined)

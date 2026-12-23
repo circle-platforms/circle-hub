@@ -25,6 +25,7 @@ import { allowedCall, parseProfile, type RuntimeProfile } from './profile.ts';
 import { frozenSourceTexts } from './quote-sources.ts';
 import { licensedAddressTexts } from './replacement-source.ts';
 import { blockChecks, foundTimes, runtimeBlocks, stepOps } from './block-runtime.ts';
+import { isNumberOp } from './number-check.ts';
 import { parseRuntimeContract, runtimeMethod, scopeAllows, type RuntimeContract } from './runtime-contract.ts';
 import { loadRunObjects } from './source-materials.ts';
 import { CallFailure, englishFact, inEnglish, isRecord, objectRefSha256, readObjectByRef } from './text.ts';
@@ -337,12 +338,14 @@ export async function summarizeRunPlanSchema(runDirectory: string): Promise<stri
     const enumOf = (k: unknown) => (isRecord(k) && Array.isArray(k.enum) ? [...new Set(k.enum as string[])].join('/') : '');
     // What a check can say, as the self-check takes it. One list for steps and blocks offered `found` to an entry of expects, which has no such op, and both relations to a run whose executor tells none.
     const able = blockChecks((inputs.profile.block_model === true && runtimeBlocks(inputs.contract)) || {}, foundTimes(inputs.contract), inputs.profile.allowed);
-    const ops = able.literal.map((row) => row.op).join('/'), rels = able.relations.join('/'), fmts = enumOf(isRecord(bProps.table) && isRecord(bProps.table.properties) ? bProps.table.properties.format : null);
+    // A run that an earlier version of the pack opened froze a schema of the plan that has no place for the range of a number.
+    const expects = ['slots', 'schema', 'properties', 'plan', 'items', 'properties', 'data', 'properties', 'expects', 'items', 'properties'].reduce<unknown>((at, key) => (isRecord(at) ? at[key] : undefined), run), taken = (op: string): boolean => !isNumberOp(op) || (isRecord(expects) && 'min' in expects);
+    const ops = able.literal.map((row) => row.op).filter(taken).join('/'), rels = able.relations.join('/'), fmts = enumOf(isRecord(bProps.table) && isRecord(bProps.table.properties) ? bProps.table.properties.format : null);
     return [
       `- Run-specialized \`plan-ir@1\` (strict enums; omit lowered fields \`bucket\`/\`recomposition\`/\`scope_root\`/\`quote.text\`, RFC 3849, and raw inventory IPs):`,
       ...(sent.length ? [`  · Allowed calls of steps and blocks (${sent.length}): ${sent.join(', ')}`] : []),
       ...(checks.length ? [`  · Assertions run as ${checks.join(', ')}: they stand in expects or assertions[], and are refused as a call`] : []),
-      `  · Op of a check in expects: ${['none (the text is found)', ...stepOps(inputs.contract, inputs.profile)].join(', ')}`,
+      `  · Op of a check in expects: ${['none (the text is found)', ...stepOps(inputs.contract, inputs.profile).filter(taken)].join(', ')}`,
       ...(ops || rels || fmts ? [`  · Allowed enums of blocks: ${[ops ? `op=[${ops}]` : '', rels ? `relation=[${rels}]` : '', fmts ? `table.format=[${fmts}]` : ''].filter(Boolean).join(' ')}`] : []),
     ].join('\n');
   } catch { return null; }

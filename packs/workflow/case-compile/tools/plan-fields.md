@@ -25,12 +25,14 @@ blocks*: array (maxItems 256), items:
         output*: string (non-empty)
         op*: string (non-empty)
         literal*: string (non-empty)
-        count: integer (1..) — Goes with op found_times and with no other op: an integer from 1. The check passes when the text occurs exactly this many times in the whole output, counted without overlap. The output of a device command or a shell command begins with the echo of the command, and the text is counted there too; what a script printed has no echo.
+        count: integer (1..) — With op found_times: the check passes when the text occurs exactly this many times in the whole output, counted without overlap. The output of a device command or a shell command begins with the echo of the command, and the text is counted there too; what a script printed has no echo.
+        min: integer (0..) — With op number_before or number_after, and max with it: the check passes when a number from min to max, both included, stands directly before or after the literal somewhere in the output, with blanks between them or none.
+        max: integer (0..)
         quote*: object:
           reference*: string (non-empty)
           text*: string (non-empty)
         expectation*: string (non-empty)
-        criterion: string (non-empty) — Id of the typed criterion in criteria[] that holds your own checkpoint for this author expectation. Write it only when the expectation node carries no literal declaration. The checkpoint carries unconfirmed model-judgment status (unconfirmed). The executor only looks for the literal in the output: a value that stands in rationale or description is checked by nobody, and nobody reads the output of a case that passed. No independent review is started unless criteria_review is explicitly bound. The criterion's quote and operator must equal this assertion's, and so must its literal, its count and its relation where the assertion has them.
+        criterion: string (non-empty) — Id of the typed criterion in criteria[] that holds your own checkpoint for this author expectation. Write it only when the expectation node carries no literal declaration. The checkpoint carries unconfirmed model-judgment status (unconfirmed). The executor checks only the assertion: a value that stands in rationale or description is checked by nobody, and nobody reads the output of a case that passed. No independent review is started unless criteria_review is explicitly bound. The criterion's quote and operator must equal this assertion's, and so must its literal, count, min, max and relation where the assertion has them.
       author_step_refs: same as plan.data.blocks[] (kind="CONFIG").author_step_refs
       description: same as plan.data.blocks[] (kind="CONFIG").description
     · kind="OBSERVE_ONLY": object:
@@ -147,8 +149,10 @@ expects*: array, items:
     reference*: string (non-empty)
     text*: string (non-empty)
   after*: integer (1..)
-  op: "not_found" | "equals" | "found_times" — Use not_found to check absence, equals for exact whole-text equality when the bound runtime contract declares an equals (exact_text) operator, or found_times with count for how often the text stands in the output when the contract declares that operator; omit it for the default substring check
+  op: "not_found" | "equals" | "found_times" | "number_before" | "number_after" — Omitted: the text is found. not_found: it is absent. equals: it is the whole output. found_times, with count: it stands in the output exactly that many times. number_before or number_after, with min and max: a number from min to max stands directly before or after it. An op that the executor of the run does not carry out is refused
   count: integer (1..) — Only with op found_times: the text stands exactly this many times in the output, counted without overlap
+  min: integer (0..) — Only with op number_before or number_after, and max with it. Both belong to the range, and blanks may stand between the number and the text
+  max: integer (0..)
   basis: "model_judgment" — When set to model_judgment, text is an observable device-output string chosen by the model; omit to enforce the verbatim quote-substring rule.
   rationale: string (non-empty) — Non-empty rationale for model_judgment; declares this is a model judgment and Hub does not assert semantic correctness.
 replacements*: array, items:
@@ -178,14 +182,16 @@ block_context: object:
       text*: string (non-empty)
     missing: string (non-empty) — Only for kind=undetermined: the fact that is missing.
     next_action: string (non-empty) — Only for kind=undetermined: the next step that would settle it.
-criteria: array (maxItems 128) — Checkpoints you chose yourself for author expectations that carry no literal declaration (the author wrote a sentence, not the text to look for). Each entry is an unconfirmed model judgment (status unconfirmed): the executor only looks for the literal in the output, a value that stands in rationale or description is checked by nobody, and nobody reads the output of a case that passed. Leave criteria_review unbound unless an independent review is explicitly requested. The Hub checks that quote is the author's expectation word for word, that literal is a single line, and that the entry equals its assertion. literal: text the device output can contain. kind: count for op found_times, with literal and count; capture_relation for a check against a captured value; otherwise literal. rationale: why you chose it. scope_root: the locked root of the command tree., items:
+criteria: array (maxItems 128) — Checkpoints you chose yourself for author expectations that carry no literal declaration (the author wrote a sentence, not the text to look for). Each entry is an unconfirmed model judgment (status unconfirmed): the executor checks only the assertion, a value that stands in rationale or description is checked by nobody, and nobody reads the output of a case that passed. Leave criteria_review unbound unless an independent review is explicitly requested. The Hub checks that quote is the author's expectation word for word, that literal is a single line, and that the entry equals its assertion. literal: text the device output can contain. kind: count for op found_times, with literal and count; capture_relation for a check against a captured value; otherwise literal. rationale: why you chose it. scope_root: the locked root of the command tree., items:
   id*: string (non-empty)
   expectation*: string (non-empty)
   quote*: same as plan.data.blocks[] (kind="OBSERVE_ASSERT").assertions[].quote
   kind*: "literal" | "count" | "capture_relation"
-  operator*: "found" | "not_found" | "abs_found" | "found_times" | "equals"
+  operator*: "found" | "not_found" | "abs_found" | "found_times" | "number_before" | "number_after" | "equals"
   literal: string (non-empty)
   count: integer (1..)
+  min: integer (0..)
+  max: integer (0..)
   relation: string (non-empty)
   rationale*: string (non-empty)
   scope_root*: string (non-empty)

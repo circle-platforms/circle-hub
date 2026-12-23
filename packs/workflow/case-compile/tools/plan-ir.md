@@ -53,8 +53,10 @@ execution_requirements: array (minItems 1) — Binds the original expectations t
   criterion*: string (non-empty)
 expects: array — Linear expectation list paired with steps; ignored when blocks is present, items:
   id: string (non-empty)
-  op: "not_found" | "equals" | "found_times" — Defaults to substring contains when omitted; not_found checks absence; equals checks exact whole-output equality; found_times checks how often the text occurs
+  op: "not_found" | "equals" | "found_times" | "number_before" | "number_after" — Defaults to substring contains when omitted; not_found checks absence; equals checks exact whole-output equality; found_times checks how often the text occurs; number_before and number_after check the number beside the text
   count: integer (1..) — Goes with op found_times, which a count alone means too: the same as blocks[].assertions[].count
+  min: integer (0..) — With op number_before or number_after, and max with it: the same as blocks[].assertions[].min
+  max: integer (0..)
   after*: integer (1..) — 1-based position in steps, counting waits. The target must be the command that produced the output
   text: string (non-empty) — Text to match in device output, same rule as blocks[].assertions[].literal; defaults to the verbatim slice resolved from locator when omitted
   locator*: Quote locator (see section below)
@@ -89,9 +91,11 @@ blocks: array — Block-mode plan; when present, lowering uses blocks. Look up r
   assertions: array, items:
     id*: string (non-empty)
     output*: string (non-empty)
-    op*: string (non-empty) — found, not_found, abs_found, found_times or equals. contract-lookup.ts --block OBSERVE_ASSERT says which of them the executor of this run carries out
-    literal: string (non-empty) — Text to check in output, written as the output prints it. For found, not_found and found_times every sign stands for itself and a run of blanks matches any run of blanks; for abs_found the text is looked for character for character, blanks too. The log of a finished case shows the pattern made from it: status:[ \t]+NOERROR for the text status: NOERROR. Defaults to the verbatim slice resolved from locator when omitted
-    count: integer (1..) — Goes with op found_times and with no other op: an integer from 1. The check passes when the text occurs exactly this many times in the whole output, counted without overlap. The output of a device command or a shell command begins with the echo of the command, and the text is counted there too; what a script printed has no echo
+    op*: string (non-empty) — found, not_found, abs_found, found_times, number_before, number_after or equals. contract-lookup.ts --block OBSERVE_ASSERT says which of them the executor of this run carries out
+    literal: string (non-empty) — Text to check in output, written as the output prints it. Every sign stands for itself and a run of blanks matches any run of blanks; for abs_found and equals the text is compared character for character, blanks too. The log of a finished case shows the pattern made from it: status:[ \t]+NOERROR for the text status: NOERROR. Defaults to the verbatim slice resolved from locator when omitted
+    count: integer (1..) — With op found_times: the check passes when the text occurs exactly this many times in the whole output, counted without overlap. The output of a device command or a shell command begins with the echo of the command, and the text is counted there too; what a script printed has no echo
+    min: integer (0..) — With op number_before or number_after, and max with it: the check passes when a number from min to max, both included, stands directly before or after the literal somewhere in the output, with blanks between them or none
+    max: integer (0..)
     expectation*: string (non-empty)
     locator*: Quote locator (see section below) — Quote locator for this assertion: the expected result it serves (lowers to quote, its whole sentence). The literal need not stand in it
     criterion: string (non-empty) — Id of an entry in criteria[] of this plan. A criterion of the executor is bound in execution_requirements instead
@@ -110,6 +114,8 @@ criteria: array — Blocks mode only. Model-authored checkpoints for descriptive
   operator*: string (non-empty)
   literal: string (non-empty)
   count: integer (1..)
+  min: integer (0..)
+  max: integer (0..)
   relation: string (non-empty)
   rationale*: string (non-empty)
 obligations: array — Blocks mode only. One entry for each expected result of the author, with the ids of the assertions that show it, items:

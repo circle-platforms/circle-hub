@@ -53,8 +53,8 @@
     },
     {
       "path": "tables/criterion.schema.json",
-      "sha256": "f3e76616f7e5d098ab1162a74874769d04408dd0989c4d33ef7ddda50a2c5713",
-      "size": 1382
+      "sha256": "2cc805844e70718ed1b06ee23770bcc6b75a5a65c1224f808f706cc9ea93f849",
+      "size": 1559
     },
     {
       "path": "workflow.json",

@@ -430,6 +430,7 @@ export function parsePriorPlanSnapshot(
       output ? `output=${output}` : '',
       op ? `op=${op}` : '',
       typeof exp.count === 'number' ? `count=${exp.count}` : '',
+      typeof exp.min === 'number' && typeof exp.max === 'number' ? `min=${exp.min}, max=${exp.max}` : '',
       basis ? `basis=${basis}` : '',
     ].filter(Boolean).join(', ');
     const summary = `[expect ${i + 1}] ${flags ? `(${flags}) ` : ''}${JSON.stringify(expText)}`;
@@ -551,7 +552,7 @@ export function diffPlanSnapshots(prev: PriorPlanSnapshot, curr: PriorPlanSnapsh
   // An expectation is compared by its text and the call it reads, which may have moved or changed.
   const expects = (plan: PriorPlanSnapshot, list: readonly PlanEntry[], read: (entry: PlanEntry) => number | string): PlanEntry[] => plan.expects.map((expect, at) => {
     const place = expect.after !== undefined ? expect.after - 1 : plan.blocks.findIndex((block) => block.id === expect.output), entry = list.find((one) => one.at === place), of = entry ? read(entry) : `none ${expect.after ?? expect.output}`;
-    return { at, of: `expect ${of}`, key: JSON.stringify([of, expect.op ?? 'found', expect.text, expect.basis ?? null, /\bcount=\d+/.exec(expect.summary)?.[0] ?? null]), number: `[expect ${expect.index}]`, line: expect.summary.slice(`[expect ${expect.index}] `.length) };
+    return { at, of: `expect ${of}`, key: JSON.stringify([of, expect.op ?? 'found', expect.text, expect.basis ?? null, /\b(?:count=\d+|min=\d+, max=\d+)/.exec(expect.summary)?.[0] ?? null]), number: `[expect ${expect.index}]`, line: expect.summary.slice(`[expect ${expect.index}] `.length) };
   });
   const expected = diffEntries(expects(prev, was, (entry) => called.now.get(entry)?.at ?? `gone ${entry.at}`), expects(curr, is, (entry) => entry.at), false);
   const handlingChanged = prev.handling !== curr.handling ? { from: prev.handling, to: curr.handling } : undefined;

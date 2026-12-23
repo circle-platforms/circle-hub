@@ -313,14 +313,18 @@ export function ownText(literal: string, reads: number | null, sent: readonly Se
 }
 
 /** Which output an assertion reads. The program lists it; whether that output can show the expectation is the auditor's to judge. */
-export interface AssertionRead { text: string; op?: string; count?: number; reads: number | null; command: string; expectation?: string; printed_for_every_request?: string[] }
+export interface AssertionRead { text: string; op?: string; count?: number; min?: number; max?: number; reads: number | null; command: string; expectation?: string; printed_for_every_request?: string[] }
 /** How an entry of expects looks for its text, where that is not merely to find it. A block of a plan has the op in its own assertions; a step has none, and a text that must be absent read like one that must be there. */
-const lookedFor = (e: Record<string, unknown>): { op?: string; count?: number } => ({ ...(typeof e.op === 'string' ? { op: e.op } : {}), ...(typeof e.count === 'number' ? { count: e.count } : {}) });
+export const lookedFor = (e: Record<string, unknown>): Pick<AssertionRead, 'op' | 'count' | 'min' | 'max'> => ({ ...(typeof e.op === 'string' ? { op: e.op } : {}), ...(typeof e.count === 'number' ? { count: e.count } : {}), ...rangeOf(e) });
+/** The range of an assertion on the number directly before or after its text (op number_before, number_after). That number is the device's own, whoever wrote the text. */
+export const rangeOf = (e: Record<string, unknown>): { min?: number; max?: number } => (typeof e.min === 'number' && typeof e.max === 'number' ? { min: e.min, max: e.max } : {});
+/** The same in front of the text it is about. */
+export const howShown = ({ op, count, min, max }: ReturnType<typeof lookedFor>): string => [op, count, ...(min === undefined ? [] : [`from ${min} to ${max}`])].filter((part) => part !== undefined).join(' ');
 function assertionReads(blocks: ReadonlyArray<Record<string, unknown>>, expects: ReadonlyArray<Record<string, unknown>>, checks: AuditScope['checks']): AssertionRead[] {
   const commandOf = (index: number | null): string => { const block = index === null ? undefined : blocks[index - 1], call = block && isRecord(block.call) ? block.call : null, args = call ? call.args : block?.cmds; return Array.isArray(args) ? args.map(String).join(' ').split('\n', 1)[0]!.slice(0, 200) : ''; };
   const sent = blocks.map((block, k): SentCommand => { const call = isRecord(block.call) ? block.call : null, args = call ? call.args : block.cmds; return { block: k + 1, object: text(call ? call.object : block.host), configures: configures(block.kind, call?.method), text: Array.isArray(args) ? args.map(String).join('\n') : '' }; });
   const row = (value: Record<string, unknown>, shown: unknown, reads: number | null): AssertionRead => {
-    const own = value.op === 'not_found' ? [] : ownText(text(shown), reads, sent);
+    const own = value.op === 'not_found' || rangeOf(value).min !== undefined ? [] : ownText(text(shown), reads, sent);
     return { text: text(shown), reads, command: commandOf(reads), ...(text(value.expectation) ? { expectation: text(value.expectation) } : {}), ...(own.length ? { printed_for_every_request: own.map(({ word, block }) => `${word} (block ${block})`) } : {}) };
   };
   const outputs = new Map<string, number>();
@@ -374,7 +378,7 @@ function buildBriefParts(item: string, original: unknown, plan: unknown, scope: 
   const blocks: Array<Record<string, unknown>> = withScripts(data.scripts, withHostFiles(planBlocks.length
     ? planBlocks.map((b, k) => ({ index: k + 1, ...evidence(b) }))
     : planSteps.map((s, k) => {
-        const asserts = expects.filter((e) => e.after === k + 1).map((e) => { const how = legacy ? [] : Object.values(lookedFor(e)); return `${how.length ? `${how.join(' ')}: ` : ''}${text(e.text)}`; });
+        const asserts = expects.filter((e) => e.after === k + 1).map((e) => { const how = legacy ? '' : howShown(lookedFor(e)); return `${how ? `${how}: ` : ''}${text(e.text)}`; });
         const kw = isRecord(s.keywords) && Object.keys(s.keywords).length ? { keywords: s.keywords } : {};
         const refs = Array.isArray(s.author_step_refs) ? { author_step_refs: s.author_step_refs } : {};
         return { index: k + 1, kind: text(s.method), host: text(s.object), cmds: Array.isArray(s.args) ? s.args : [], ...kw, ...(s.cleanup === true ? { cleanup: true } : {}), ...refs, ...(asserts.length ? { asserts } : {}) };

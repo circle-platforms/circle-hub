@@ -303,12 +303,22 @@
             "enum": [
               "not_found",
               "equals",
-              "found_times"
+              "found_times",
+              "number_before",
+              "number_after"
             ]
           },
           "count": {
             "type": "integer",
             "minimum": 1
+          },
+          "min": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "max": {
+            "type": "integer",
+            "minimum": 0
           },
           "after": {
             "type": "integer",
@@ -494,6 +504,14 @@
                   "type": "integer",
                   "minimum": 1
                 },
+                "min": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "max": {
+                  "type": "integer",
+                  "minimum": 0
+                },
                 "expectation": {
                   "type": "string",
                   "minLength": 1
@@ -578,6 +596,14 @@
           "count": {
             "type": "integer",
             "minimum": 1
+          },
+          "min": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "max": {
+            "type": "integer",
+            "minimum": 0
           },
           "relation": {
             "type": "string",

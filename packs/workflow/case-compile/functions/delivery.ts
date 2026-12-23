@@ -2,6 +2,7 @@ import { confirmedAddresses, executableParameterTexts, parameterConfirms, positi
 import { isRecord, failCall, inEnglish, localMinute, reportStatement } from './text.ts';
 import { confirmedUnsupported, statedUnsupported } from './unsupported.ts';
 import { movedText, type MovedCase } from './channels.ts';
+import { numberCheck, numberSaid, type NumberCheck } from './number-check.ts';
 import type { DeliveryDisposition } from '../../../../contracts/generated/vocabulary.ts';
 import { labelOf, isAttribution, isExitAction, isVerdict, type Attribution, type Verdict } from './generated/vocabulary.ts';
 import { FIDELITY_MAX_EST_TOKENS } from './generated/skills/case-fidelity/fidelity-audit/render.ts';
@@ -402,7 +403,7 @@ export function timeline(outcome: CaseOutcome, excluded: boolean): string {
 export interface OutOfScopeCase { autoid: string; title: string }
 export interface ScopeSummary { words: string; cases: string[]; outOfScope: OutOfScopeCase[]; totalCases: number }
 
-export interface ModelCheckpoint { expectation: string; literal?: string; count?: number; rationale: string }
+export interface ModelCheckpoint { expectation: string; literal?: string; count?: number; number?: NumberCheck; rationale: string }
 export function modelCheckpointsOf(result: unknown, id: string): ModelCheckpoint[] {
   if (!isRecord(result) || !isRecord(result.partitions)) return [];
   const found = new Map<string, ModelCheckpoint>();
@@ -416,7 +417,8 @@ export function modelCheckpointsOf(result: unknown, id: string): ModelCheckpoint
         for (const row of [...(Array.isArray(data.model_criteria) ? data.model_criteria : []), ...(Array.isArray(data.model_expectations) ? data.model_expectations : [])]) {
           if (!isRecord(row) || row.op === 'not_found' || !isRecord(row.quote) || typeof row.quote.text !== 'string' || typeof row.rationale !== 'string') continue;
           const literal = typeof row.literal === 'string' ? row.literal : typeof row.text === 'string' ? row.text : undefined;
-          const checkpoint: ModelCheckpoint = { expectation: row.quote.text, ...(literal !== undefined ? { literal } : {}), ...(typeof row.count === 'number' && Number.isSafeInteger(row.count) ? { count: row.count } : {}), rationale: row.rationale };
+          const number = numberCheck({ op: String(row.operator ?? row.op), min: Number(row.min), max: Number(row.max) });
+          const checkpoint: ModelCheckpoint = { expectation: row.quote.text, ...(literal !== undefined ? { literal } : {}), ...(typeof row.count === 'number' && Number.isSafeInteger(row.count) ? { count: row.count } : {}), ...(number ? { number } : {}), rationale: row.rationale };
           found.set(JSON.stringify(checkpoint), checkpoint);
         }
       }
@@ -578,7 +580,11 @@ export function caseConclusion(input: ReportInput, outcome: CaseOutcome, detail:
   const said = `测试用例 ${outcome.autoid} ${title(input, outcome.autoid)}：${what}。${why ? `${why}。` : ''}`;
   return detail === 'cause' ? said : `${said}${next ? `下一步：${next}。` : ''}${checkpointNote(input, outcome)}`;
 }
-const shown = (checkpoint: ModelCheckpoint): string => checkpoint.literal === undefined ? '两次捕获的设备输出相互比较' : `“${publicWords(checkpoint.literal)}”${checkpoint.count === undefined ? '' : `出现 ${checkpoint.count} 次`}`;
+const shown = ({ literal, count, number }: ModelCheckpoint): string => {
+  if (literal === undefined) return '两次捕获的设备输出相互比较';
+  const text = `“${publicWords(literal)}”`;
+  return number ? numberSaid(number, text) : `${text}${count === undefined ? '' : `出现 ${count} 次`}`;
+};
 const CHECKPOINT_HEAD = '模型拟定的检查点：测试用例的这些预期结果没有给出具体取值，检查点由模型拟定，是模型的判断，未经独立复核；测试执行的结果只说明这些检查点是否命中，不说明预期结果已被确认。';
 const checkpointItems = (input: ReportInput, outcome: CaseOutcome): string[] => (input.checkpoints?.[outcome.autoid] ?? []).map((checkpoint) => `- 预期结果“${publicWords(checkpoint.expectation)}”：检查点${shown(checkpoint)}。模型的理由：${publicWords(checkpoint.rationale)}`);
 const REWRITE_HEAD = '模型改写的步骤：测试用例的这些步骤，自动化用例没有照原句写，用例重组或脚本编写时由模型改了取值或写法，是模型的决定，未经作者确认；测试执行的结果只说明改写后的步骤，不说明原句的要求已被验证。';

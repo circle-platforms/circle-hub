@@ -1077,6 +1077,8 @@ test('a difference in the cell that is read, in a count, or in a file of the sam
   assert.ok(picked.includes('column=2 select={"row":4}') && !picked.includes('(no diff in steps'), picked);
   const counted = (count: number) => ({ steps: [call('dut0', 'exec', ['show gadget'])], expects: [{ text: 'up', after: 1, op: 'found_times', count }] });
   assert.ok(!historyOf([ranRound(1, counted(3), {}), ranRound(2, counted(5), {})]).includes('(no diff in steps'));
+  const aged = (max: number) => ({ steps: [call('dut0', 'exec', ['show gadget'])], expects: [{ text: '(s)', after: 1, op: 'number_before', min: 45, max }] }), wider = historyOf([ranRound(1, aged(60), {}), ranRound(2, aged(90), {})]);
+  assert.ok(!wider.includes('(no diff in steps') && wider.includes('op=number_before, min=45, max=90'), wider);
   const twoHosts = { steps: ['host1', 'host2'].flatMap((host) => hostFileLines('/tmp/peer.py', program(host, 3)).map((line) => call(host, 'shell', [line]))) };
   const same = historyOf([ranRound(1, twoHosts, {}), ranRound(2, twoHosts, {})]);
   assert.ok(same.includes('(no diff in steps') && !same.includes('changed text'), same);

@@ -1,6 +1,8 @@
 // Checks of a plan that pass whether or not what the author expects holds. Eleven of 115 delivered cases of one compile passed on such a check.
 import { configures, ownText, type SentCommand } from './generated/skills/case-fidelity/fidelity-audit/index.ts';
+import { searchPattern } from './block-runtime.ts';
 import { escapedLiteral } from './blocks.ts';
+import { isNumberOp } from './number-check.ts';
 import type { PlanExpect, PlanStep } from './slots.ts';
 
 /**
@@ -10,7 +12,9 @@ import type { PlanExpect, PlanStep } from './slots.ts';
 export function ownTextAdvice(expects: readonly PlanExpect[], steps: ReadonlyArray<Pick<PlanStep, 'object' | 'method' | 'args' | 'id'>>): string[] {
   const sent = steps.map((step, index): SentCommand => ({ block: index + 1, object: step.object, configures: configures(step.method), text: step.args.join('\n') }));
   const named = (block: number): string => steps[block - 1]?.id ?? `/steps/${block - 1}`;
-  const rows = expects.map((expect) => ({ expect, own: ['not_found', 'equals'].includes(expect.operator ?? expect.op ?? '') ? [] : ownText(expect.text, expect.after, sent) }));
+  // The number beside a text is the device's own, also where the plan wrote the text.
+  const looked = (op: string): boolean => !['not_found', 'equals'].includes(op) && !isNumberOp(op);
+  const rows = expects.map((expect) => ({ expect, own: looked(expect.operator ?? expect.op ?? '') ? ownText(expect.text, expect.after, sent) : [] }));
   return rows.filter(({ expect, own }) => own.length > 0 && rows.every((other) => other.expect.after !== expect.after || other.own.length > 0)).map(({ expect, own }) =>
     `The assertion ${JSON.stringify(expect.text)} on the output of ${named(expect.after)} finds only what this plan wrote itself: ${own.map(({ word, block }) => `"${word}" in ${named(block)}`).join(', ')}. The device prints that for every request it handles, matched by a rule or not.`);
 }
@@ -68,8 +72,8 @@ const failedLookup = (command: string): string => `; <<>> DiG 9.18 <<>> ${comman
 ;; Query time: 4 msec
 ;; SERVER:
 ;; MSG SIZE  rcvd: 44`;
-const passes = ({ text, count }: Pick<PlanExpect, 'text' | 'count'>, output: string): boolean => {
-  const found = output.match(new RegExp(escapedLiteral(unescaped(text) ?? text), 'g'))?.length ?? 0;
+const passes = (expect: PlanExpect, output: string): boolean => {
+  const { text, count } = expect, found = output.match(new RegExp(searchPattern({ ...expect, text: unescaped(text) ?? text }), 'g'))?.length ?? 0;
   return count === undefined ? found > 0 : found === count;
 };
 
