@@ -237,6 +237,36 @@ test('a script-selected identity requires an explicit matching managed call and 
   assert.equal(requiredContext(undefined,{record:{execution_context:{...claim,identity:{from_plan:false}}}},sessions,[call]),null);
 });
 
+test('a case whose author names no level may configure and then run at two levels of one scope, each bound to its action', () => {
+  const setup = { ...session, segment:null, id:'outside-setup', identity:'setup' };
+  const run = { ...session, segment:null, id:'outside-run', identity:'run' };
+  const sessions = [setup, run, session];
+  const claim = {segment:null,identity:{from_plan:true},depth:1,quote:'outside any area'};
+  const source = {record:{execution_context:claim}};
+  const first = {object:session.object,method:session.method,keywords:{context:setup.id},args:[],author_step_refs:['a1']};
+  const second = {...first,keywords:{context:run.id},author_step_refs:['a2']};
+  const parts = [{atom_id:'a1',segment:null,identity:'setup'},{atom_id:'a2',segment:null,identity:'run'}];
+  assert.deepEqual(requiredContext(undefined,source,sessions,[first,first,second,{...first,cleanup:true}]),parts);
+  // One action that needs both levels keeps both.
+  assert.deepEqual(requiredContext(undefined,source,sessions,[first,{...second,author_step_refs:['a1']}]),
+    [{atom_id:'a1',segment:null,identity:'setup'},{atom_id:'a1',segment:null,identity:'run'}]);
+  // A call that names no action cannot be bound, and a level the author names stays the only one.
+  assert.equal(requiredContext(undefined,source,sessions,[first,{...second,author_step_refs:undefined}]),null);
+  assert.deepEqual(requiredContext(undefined,{record:{execution_context:{...claim,identity:'run'}}},sessions,[first,second]),{segment:null,identity:'run'});
+  // The plan still cannot leave the scope the author gave.
+  assert.equal(requiredContext(undefined,source,sessions,[{...first,keywords:{context:session.id}}]),null);
+
+  const {contractDoc,profileDoc} = documents();
+  const parsed = parseProfile({...profileDoc,execution_contexts:[{...session,segment:null,identity:'setup',channel:'console'},{...other,segment:null,identity:'run'}]},contractOf(contractDoc),bedsOf());
+  assert.ok(parsed.ok);
+  const one = {...fixture().recipe.slots.steps[0],author_step_refs:['a1']};
+  const two = {...one,keywords:{context:other.id},author_step_refs:['a2']};
+  const scope = requiredContext(undefined,source,parsed.profile.execution_contexts,[one,two]);
+  assert.ok(Array.isArray(scope));
+  assert.deepEqual(executionContextGaps(parsed.profile,[one,two],scope),[]);
+  assert.deepEqual(verifiedContext(undefined,scope),{execution_context:scope});
+});
+
 test('per-action selection keeps the console and partition distinct across cleanup and reads', () => {
   const global = { ...session, segment:null, id:'outside',identity:'writer' };
   const sources = {record:{execution_parts:[

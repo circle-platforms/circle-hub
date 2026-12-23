@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { bindArguments } from './binding.ts';
-import { actorFromPlan, citesContext, contextName, sameContext, sameScope, unnamedSegment, validContext, validParts, type ExecutionContext } from './execution-context.ts';
+import { actorFromPlan, citesContext, contextName, sameContext, sameScope, unnamedSegment, validContext, validParts, type ExecutionContext, type ExecutionPart } from './execution-context.ts';
 import { addressKey } from './manifest.ts';
 import type { AllowedCall, RuntimeProfile } from './profile.ts';
 import { listed, shownValue } from './refusal-form.ts';
@@ -91,6 +91,20 @@ function collectPlannedContexts(
   return selected;
 }
 
+// One action of the author may take several levels: a service is set up at the configuration level and the request is sent at the
+// enable level. When the author names no level, each action keeps the levels of the registered calls the plan makes for it.
+function partsPerAction(claim: Record<string, unknown>, sessions: readonly ManagedSession[], steps: readonly PlanStep[], selected: readonly ExecutionContext[]): VerifiedScope | null {
+  const parts: ExecutionPart[] = [];
+  for (const step of steps) {
+    const session = step.cleanup ? undefined : managedSession({ execution_contexts: sessions }, step.object, step.method, step.keywords.context);
+    if (!session || !matchesClaim(claim, session) || !selected.some(context => sameContext(context, session))) continue;
+    for (const atom_id of step.author_step_refs ?? []) {
+      if (!parts.some(part => part.atom_id === atom_id && sameContext(part, session))) parts.push({ atom_id, segment: session.segment, identity: session.identity });
+    }
+  }
+  return validParts(parts) && selected.every(context => parts.some(part => sameContext(part, context))) ? parts : null;
+}
+
 // A cited but unnamed role can only be resolved by an explicit registered call in the original action.
 function plannedContexts(claim: Record<string, unknown>, sessions: readonly ManagedSession[], steps: readonly PlanStep[], options?: RequiredContextOptions): ExecutionContext[] {
   if (!Number.isSafeInteger(claim.depth) || Number(claim.depth) < 0 || !contextName(claim.quote) ||
@@ -154,6 +168,7 @@ export function requiredContext(authored: unknown, recomposition: unknown, sessi
   if (unnamedSegment(claim.segment) || actorFromPlan(claim.identity)) {
     const selected = plannedContexts(claim, sessions, steps, options);
     if (selected.length === 1) return selected[0]!;
+    if (selected.length > 1) return partsPerAction(claim, sessions, steps, selected);
     // Historical partition methods are an explicit plan route, but give neither a named partition nor a named actor.
     // Keep the verified anonymous intent separate from concrete execution contexts and re-check the route at merge.
     if (sessions.length === 0 && options?.contract && options.profile &&
