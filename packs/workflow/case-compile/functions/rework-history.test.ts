@@ -1044,10 +1044,10 @@ const asBlocks = (steps: Array<ReturnType<typeof call>>) => ({ blocks: steps.map
 const program = (name: string, lines: number, first = 'import socket') => [first, ...Array.from({ length: lines }, (_, n) => `print("${name} line ${n}", ${n} * 7)`)].join('\n') + '\n';
 const times = (text: string, part: string): number => text.split(part).length - 1;
 /** One round of a case: the plan that ran, and the sessions and the log it left. */
-function ranRound(round: number, data: Record<string, unknown>, sessions: Record<string, string>, logText = '') {
+function ranRound(round: number, data: Record<string, unknown>, sessions: Record<string, string>, logText = '', refused: Array<Record<string, unknown>> = []) {
   const ids = buildCaseIdSet(CASE_ID), names = Object.keys(sessions);
   const plan = parsePriorPlanSnapshot({ item: CASE_ID, handling: 'handled', plan_run: RUN, slots: { plan: [{ text: '合成计划', quotes: [], data: { bucket: 'bed-a', blocks: [], replacements: [], steps: [], expects: [], ...data } }] } }, ids);
-  const deviceEvidence = extractCaseDeviceEvidence({ round, returnsIndex: { jobs: [{ job: 'j', plan_run: RUN, rows: [{ item: CASE_ID, verdict: 'fail', log: 'log.txt', sessions: Object.fromEntries(names.map((name) => [name, name])) }] }] }, caseIds: ids,
+  const deviceEvidence = extractCaseDeviceEvidence({ round, returnsIndex: { jobs: [{ job: 'j', plan_run: RUN, rows: [{ item: CASE_ID, verdict: 'fail', log: 'log.txt', sessions: Object.fromEntries(names.map((name) => [name, name])), execution_refused: refused }] }] }, caseIds: ids,
     sessionTexts: new Map(names.map((name) => [name, { path: name, text: sessions[name]! }])), logText, logPath: 'log.txt', priorPlan: plan })!;
   return { round, planSource: `prior/${round}.json`, plan, deviceEvidence, gateRefusals: [], acceptedNotices: [], errorSignatures: ['runner_fail:x'],
     attribution: { round, sourceFile: `notes/${round}.json`, confidence: 'hypothesis' as const, judged: `合成结论 ${round}`, remedy: '改顺序', evidenceQuotes: [] } };
@@ -1070,6 +1070,14 @@ test('commands that differ only in a path the gateway hides get their replies by
   assert.ok(at(both, 'cat /tmp/one').includes('FIRST') && at(both, 'cat /tmp/two').includes('SECOND'), both);
   const cut = historyOf([ranRound(1, { steps: [steps[0]!, steps[2]!] }, { 'host1.txt': session('host1', ['cat <internal-path>', 'SECOND']) })]);
   assert.equal(times(cut, AMBIGUOUS_STEP_MSG), 2, cut);
+});
+
+// The step and its refusal were looked for as two commands in the one line of the session, and neither was told.
+test('a refused command that the gateway returned with a part hidden is the one of its step', () => {
+  const steps = ['fetch "file:///var/crash/b.txt"', 'fetch "scp://u@192.0.2.9:22/home/test-data/a.tgz -v"'].map((line) => call('dut0', 'exec', [line])), shown = ['fetch "file://<internal-path>"', 'fetch "scp://u@192.0.2.9:22****-data/a.tgz -v"'];
+  const md = historyOf([ranRound(1, { steps }, { 'dut0.txt': session('dut0', [shown[0]!, 'REFUSED ONE'], [shown[1]!, 'REFUSED TWO']) }, '', shown.map((command, n) => ({ session: 'dut0.txt', command, reply: [['REFUSED ONE', 'REFUSED TWO'][n]] })))]);
+  assert.ok(!md.includes(AMBIGUOUS_STEP_MSG) && !/not found in retained/.test(md), md);
+  for (const [n, line] of steps.entries()) assert.ok(md.slice(md.indexOf(`\`${line.args[0]}\``)).split('```')[1]?.includes(['REFUSED ONE', 'REFUSED TWO'][n]!), md);
 });
 
 test('a difference in the cell that is read, in a count, or in a file of the same name on another host is told as what it is', () => {

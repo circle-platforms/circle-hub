@@ -647,6 +647,11 @@ function longestCommonPrefix(strings: readonly string[]): string {
 /** The gateway writes a path of a test host as this word in the sessions and the log it returns; the plan has the path itself. An "&" does not end a path for it: all 3,492 such commands of one compile read so. */
 const HIDDEN_PATH = '<internal-path>', HOST_PATH = /\/(?:tmp|var|home|root|opt|etc|usr)\/[^\s'";|<>()]*/g;
 const hidePaths = (text: string): string => normWs(text.replace(HOST_PATH, HIDDEN_PATH));
+/** What a command has to look like for a line the gateway returned to be it: the gateway writes a path of a test host as a word of its own, and asterisks over other text it keeps back. Null for a line without either. */
+function hiddenForm(shown: string): RegExp | null {
+  if (!/<internal-path>|\*{4}/.test(shown)) return null;
+  return new RegExp(`^${shown.split(/(<internal-path>|\*{4,})/).map((part) => (part === HIDDEN_PATH ? String.raw`\/[^\s'";|<>()]*` : /^\*{4,}$/.test(part) ? String.raw`[^\s"']*` : escapeRegExp(part))).join('')}$`);
+}
 /** Whether the shell shows its prompt on a line, whatever it wrote over it after. */
 const showsPrompt = (rawLine: string): boolean => LEADING_PROMPT.test(rawLine.replace(ANSI_ESCAPE, '').split('\r').find(Boolean) ?? '');
 /** The lines of a session. Output that does not end its line leaves the next prompt in the middle of one: the prompt that most lines begin with begins a line there too. */
@@ -693,6 +698,8 @@ function findCommandCandidatesInSession(rawLines: readonly string[], command: st
       candidates.push({ lineIndex: i, kind: peers.filter((peer) => hidePaths(peer) === hidden).length > 1 ? 'hidden' : 'exact' });
       continue;
     }
+    const form = info.promptMatched || i === opening ? hiddenForm(normWs(info.body)) : null;
+    if (form?.test(cmdNorm)) { candidates.push({ lineIndex: i, kind: peers.filter((peer) => form.test(peer)).length > 1 ? 'hidden' : 'exact' }); continue; }
     if (normWs(info.body) === cmdNorm || normWs(info.cleaned) === cmdNorm || unquoteSimpleTokens(info.body) === cmdUnq || unquoteSimpleTokens(info.cleaned) === cmdUnq) {
       candidates.push({ lineIndex: i, kind: 'exact' }); continue;
     }
@@ -992,7 +999,7 @@ export function extractCaseDeviceEvidence(params: {
     const tryList = <T extends { command: string; session?: string; echo_cut?: true }>(list: readonly T[], prefix: string, source: 'syntax_rejected' | 'execution_refused', allowPrefix: (item: T) => boolean) => {
       for (let i = 0; i < list.length; i++) {
         const key = `${prefix}:${i}`, item = list[i]!, c = normWs(item.command);
-        if (!usedRefusalIndices.has(key) && (c === n || unquoteSimpleTokens(c) === u || (allowPrefix(item) && c.length >= 16 && n.startsWith(c)))) {
+        if (!usedRefusalIndices.has(key) && (c === n || unquoteSimpleTokens(c) === u || hiddenForm(c)?.test(n) || (allowPrefix(item) && c.length >= 16 && n.startsWith(c)))) {
           usedRefusalIndices.add(key);
           return { source, session: item.session };
         }
