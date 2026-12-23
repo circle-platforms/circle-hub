@@ -2,7 +2,7 @@
 // owner changed the policy on 2026-12-21: keep the actual refusal and the supplied
 // bytes, skip that case, and continue the ready cases, without another assignment.
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { test } from 'node:test';
 import { COMPILE_SKIP, autoids, standardCases } from './support/compile.ts';
@@ -20,7 +20,7 @@ function calls(run: FlowRun, stage: string, autoid: string): number {
   return run.agents.filter(one => one.startsWith(stage + ' ') && one.endsWith(autoid)).length;
 }
 
-test('S12 一个范围里的重组、自检、主动跳过和盲审错误均保留原件，只合并就绪用例', { skip: COMPILE_SKIP, timeout: 900_000 }, async () => {
+test('S12 a refused record, a skipped plan, an audit without a verdict and a plan the audit refuses twice end their own cases with what they left; a plan its own check refuses is repaired by one more writer', { skip: COMPILE_SKIP, timeout: 900_000 }, async () => {
   const [recompose, plan, skipped, missingAudit, changed, ready] = autoids(6) as [string, string, string, string, string, string];
   const ids = [recompose, plan, skipped, missingAudit, changed, ready];
   const run = await runCompileFlow(bed, {
@@ -35,21 +35,22 @@ test('S12 一个范围里的重组、自检、主动跳过和盲审错误均保�
   });
   assert.equal(run.result.status, 'done', JSON.stringify(run.result));
   // A plan an audit sends back is written once more with the reason and audited once more: what the audit names is new to the writer, so this is
-  // no repeat of a failed task (decision 396). The second refusal ends the case. Nothing else is asked twice.
+  // no repeat of a failed task (decision 396). A plan its own check refuses goes to one more writer in the same way, who mends it here. A second refusal ends the case. Nothing else is asked twice.
   assert.deepEqual(ids.map(id => [calls(run, '重组', id), calls(run, '编写', id), calls(run, '审计', id)]), [
-    [1, 0, 0], [1, 1, 0], [1, 1, 0], [1, 1, 1], [1, 2, 2], [1, 1, 1],
+    [1, 0, 0], [1, 2, 1], [1, 1, 0], [1, 1, 1], [1, 2, 2], [1, 1, 1],
   ]);
-  assert.deepEqual(run.result.totals, { cases: 6, accepted: 1, failed: 0, unsettled: 0, unrun: 5 });
-  assert.deepEqual(run.sent.map(one => one.ids), [[ready]]);
+  assert.deepEqual(run.result.totals, { cases: 6, accepted: 2, failed: 0, unsettled: 0, unrun: 4 });
+  assert.deepEqual(run.sent.map(one => one.ids), [[plan, ready]]);
   const state = stateOf(run);
   const rows = ids.map(id => state.cases.find((row: { autoid: string }) => row.autoid === id));
-  assert.deepEqual(rows.map(row => row.stage), ['excluded', 'excluded', 'excluded', 'excluded', 'excluded', 'ready']);
-  assert.ok(rows.slice(0, 5).every(row => row.excluded && row.attempts.recompose === 1 && row.attempts.write <= (row === rows[4] ? 2 : 1)));
+  assert.deepEqual(rows.map(row => row.stage), ['excluded', 'ready', 'excluded', 'excluded', 'excluded', 'ready']);
+  const ended = ids.filter(id => id !== plan && id !== ready);
+  assert.ok(rows.filter(row => ended.includes(row.autoid)).every(row => row.excluded && row.attempts.recompose === 1 && row.attempts.write <= (row === rows[4] ? 2 : 1)));
   assert.equal(rows[4].review.filter((line: string) => line.includes('带着退回原因重写一次')).length, 1);
   const record = json(join(run.folder, state.records_dir, rows[0].recompose.index + '.json'));
   assert.deepEqual(record.method.sources, []);
   const originalPlan = (row: any) => json(join(run.folder, 'cases', row.k, 'plan', row.plan.index + '.json'));
-  assert.equal(originalPlan(rows[1]).slots.plan[0].data.steps[0].method, 'synthetic-unregistered-method');
+  assert.match(readFileSync(join(run.folder, 'tasks', 'write', rows[1].k + '-2.md'), 'utf8'), /synthetic-unregistered-method/, 'the second writer is told what the check refused');
   assert.equal(originalPlan(rows[2]).handling, 'skipped');
   const missing = join(run.folder, 'cases', rows[3].k, 'audit');
   assert.ok(readdirSync(missing).every(name => !name.endsWith('.verdict.json')));
@@ -58,7 +59,7 @@ test('S12 一个范围里的重组、自检、主动跳过和盲审错误均保�
   assert.ok(verdictFile);
   assert.ok(json(join(changedDir, verdictFile)).steps.every((step: { verdict: string }) => step.verdict === 'changed'));
   const receipt = json(join(deliveryOf(run), 'delivery.json'));
-  for (const id of ids.slice(0, 5)) {
+  for (const id of ended) {
     const row = receipt.cases.find((one: { autoid: string }) => one.autoid === id);
     assert.deepEqual([row.status, row.dispatches], ['unrun', []]);
     const stopped = rows.find((candidate: { autoid: string }) => candidate.autoid === id);
@@ -66,7 +67,7 @@ test('S12 一个范围里的重组、自检、主动跳过和盲审错误均保�
     assert.ok(originalReason);
     assert.ok(row.model_claims?.cause?.includes(originalReason), 'the delivery retains the recorded failure reason');
   }
-  assert.equal(receipt.cases.find((one: { autoid: string }) => one.autoid === ready).status, 'accepted');
+  assert.deepEqual([plan, ready].map(id => receipt.cases.find((one: { autoid: string }) => one.autoid === id).status), ['accepted', 'accepted']);
   assert.ok(existsSync(join(deliveryOf(run), 'case.xlsx')));
 });
 
