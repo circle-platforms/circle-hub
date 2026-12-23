@@ -7,7 +7,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, ranJob, unjudged } from './delivery.ts';
 import { HOST_READS_DIRECTORY, readFileName, READS_DIRECTORY } from './device-read-lines.ts';
-import type { StopKind } from './stop-words.ts';
+import { leftOut, type LeftOut, type StopKind } from './stop-words.ts';
 import { HISTORY_DIRECTORY } from './device-history.ts';
 import { CHECKPOINT_FILE } from './booking.ts';
 import { inBatches } from './batch-runs.ts';
@@ -87,7 +87,7 @@ export interface Position {
     /** The registered causes of a failure with their labels: the hand-back of a failure analysis takes one of these codes. */
     attribution_codes: Array<{ code: string; label: string }>;
     /** The cases that are out of the compile, with the reason each was left out. */
-    excluded: Array<{ autoid: string; title: string; reason: string }>;
+    excluded: LeftOut[];
     /** The review notes of the cases still in play (collect puts them in the final report). */
     reviewed: Array<{ autoid: string; notes: string[] }>;
     /** Where the plans are collected to next: a collection never goes into a directory that holds one. */
@@ -472,7 +472,7 @@ export async function position(input: { state: string; open: string; recomposeDi
       device_rounds: state.rounds ?? Math.max(0, ...state.cases.map((c) => c.device_rounds ?? 0)),
       stopped: state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ k: c.k, autoid: c.autoid, reason: c.stopped ?? '', ...(judgeRefusedStop(c) ? { kind: 'judge_refused' as const, resume_judge: c.judge_gate !== undefined } : {}) })),
       attribution_codes: ATTRIBUTION.map((code) => ({ code, label: labelOf('attribution', code) })),
-      excluded: state.cases.filter((c) => c.stage === 'excluded').map((c) => ({ autoid: c.autoid, title: c.title, reason: c.excluded ?? '' })),
+      excluded: state.cases.filter((c) => c.stage === 'excluded').map(leftOut),
       reviewed: inPlay.filter((c) => c.review?.length).map((c) => ({ autoid: c.autoid, notes: c.review! })),
       plans: { dir: join(round, `${PLANS_PREFIX}${(planDirs.at(-1)?.n ?? 0) + 1}`), ...(latestPlanDir ? { latest: latestPlanDir } : {}) },
       merge: { dir: inProgress ? latest!.dir : dirOfBatch(round, MERGE_PREFIX, (latest?.n ?? 0) + 1, at), run, refused, ...(inProgress ? { in_progress: true } : {}), ...(batched ? { batch: at } : {}) },

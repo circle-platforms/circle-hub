@@ -70,7 +70,7 @@ const lastOwnLine = (texts: readonly string[]): string | undefined => {
   return undefined;
 };
 /** Why a case ended without a result, for the people who read the report. A state of an earlier pack left a case out with what a tool had said; that stands in delivery.json. */
-const stopReason = (c: CaseView): string => (c.excluded !== undefined && c.excluded !== c.stopped ? clipText(plainWords(c.excluded), REASON_CHARS) : stopWords(c.stop_kind));
+const stopReason = (c: CaseView): string => clipText(plainWords(c.excluded !== undefined && c.excluded !== c.stopped ? c.excluded : stopWords(c.stop_kind, c.stopped)), REASON_CHARS);
 /** A case without device output: `sent` is how many of its runs a round's returns list, whatever the runner did with them. */
 function noOutputNote(c: CaseView, sent: number): CaseNote {
   const reason = stopReason(c);
@@ -82,7 +82,7 @@ function noOutputNote(c: CaseView, sent: number): CaseNote {
   return {
     judged: `没有得出结论：这条测试用例的自动化用例没有写成，没有测试执行。停下的原因（取自编译流水线的记录）：${reason}`,
     cause: `没有写成，没有测试执行：${reason}`,
-    remedy: '由用户决定：重新编译这一条，或这次不再编译它。停下时工具的原话在 delivery.json 里。',
+    remedy: `由用户决定：重新编译这一条，或这次不再编译它。${c.stopped === undefined ? '' : '停下时的原话在 delivery.json 里。'}`,
   };
 }
 /** A case that has not run since the compile went on under a newer pack: its runs before that, and what the last analysis of them said. */

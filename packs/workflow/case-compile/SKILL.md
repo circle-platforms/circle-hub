@@ -50,7 +50,7 @@ Default judge is Plumb. Pass `"judge":"jev"` or `"judge":"model"` only on explic
 
 - `needs_decision`: Present `question` and `options[].label` verbatim without choosing; restart with chosen `booking`/`product` per `pass_back` keeping other args unchanged.
 - `stopped`: Report `reason` verbatim and keep the recorded results.
-- `done`: Send `reply` verbatim (counts, Excel path, one line per failure, report path, booking result) without extra tables or per-case repeats; if judge isn't Plumb, include `reviewed` notes. Empty `delivery` means no case reached execution and `reply` states why.
+- `done`: Send `reply` verbatim (counts, Excel path, one line per failure, report path, booking result) without extra tables or per-case repeats; if judge isn't Plumb, include `reviewed` notes. Empty `delivery` means no case reached execution and `reply` states why; the own words of the tool, the Hub or the model that stopped a case are in `excluded[].said` (with a delivery, also in `stopped` of the case in `delivery.json`).
 
 Outside `needs_decision`, don't call `question`; subagents don't ask either—they look up what they can, decide the rest, and record decisions.
 

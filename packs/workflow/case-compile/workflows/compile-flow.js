@@ -574,7 +574,8 @@ async function stopCompile() {
   }
 }
 
-// Nothing was delivered and the compile is over: its bookings are settled as a delivery settles them, and the reply says what became of each.
+// Nothing was delivered and the compile is over: its bookings are settled as a delivery settles them, and the reply says what became of each. There is no delivery.json then:
+// what the tool, the Hub or the model said of a case that stopped is in `excluded` alone.
 async function nothingDelivered(pos) {
   const s = pos.state, n = s.excluded.length, lines = s.excluded.map((r) => '- 测试用例 ' + r.autoid + ' ' + r.title + '：' + r.reason)
   const closed = await settleBookings('nothing_delivered')

@@ -11,6 +11,8 @@ import {
   refusePart, selectionWords, sumProgress, unsuccessfulVolumeRecord, unwrittenNote, type ExecutedPart,
   type PartRecipes, type PassVolumeChoice, type ScopeRef, type VerifiedPart,
 } from './scope-delivery.ts';
+import { initialSchedule, recordDelivery } from './compile-schedule.ts';
+import { STOPS } from './stop-words.ts';
 import { CallFailure } from './text.ts';
 
 const [A, B, C, D, E] = AUTOIDS;
@@ -395,6 +397,15 @@ test('what delivery.json takes from the scopes: the dispatches in scope order, t
   if (!written) return;
   assert.equal((unsuccessfulVolumeRecord(merged, new Map(), written) as Record<string, unknown>).sha256, written.sha256);
   assert.equal(unsuccessfulVolumeRecord({ ...merged, assembly: { ...merged.assembly, unsuccessful: null } }, new Map(), null), null);});
+
+test('a case of a scope without a delivery keeps in delivery.json what the one who stopped it said, and only then is the reader sent there', () => {
+  const state = { plan_run: RUN(1), recompose_run: RUN(2), cases: [{ autoid: A, title: '合成一', stage: 'excluded', excluded: STOPS.no_session, stopped: 'no managed session for segment-b', stop_kind: 'no_session' as const }, { autoid: B, stage: 'excluded', excluded: '测试执行没有发到设备' }] };
+  const row = recordDelivery(initialSchedule({ subject: 's', product: 'p', build: 'b', booking: RUN(3), plan_run: RUN(1) }, { source: 'src:x', cases: [A, B], excluded: [], groups: [[A, B]], skipped: { duplicates: [], unnumbered: 0 } }), state).scopes[0]!;
+  const input = mergeReportInputs({ name: 'delivery-final', generatedAt: '', build: 'b', selection: { words: 'w', cases: [A, B] }, scopes: [{ scope: 1, cases: row.cases, reasons: row.reasons!, excluded: row.excluded }], parts: [], files: { pass: null, unsuccessful: null }, placed: { unsuccessful: [] } });
+  const [one, two] = finalCases(input, [], row.excluded) as Array<{ stopped?: unknown; model_claims: { remedy: string } }>;
+  assert.deepEqual([one!.stopped, two!.stopped], [{ kind: 'no_session', said: 'no managed session for segment-b' }, undefined]);
+  assert.deepEqual([one, two].map((made) => made!.model_claims.remedy.includes('delivery.json')), [true, false]);
+});
 
 test('the note of a case that was never written carries the reason the pipeline recorded, without a record number', () => {
   const note = unwrittenNote(`停下了，见 ${RUN(7)} 和 src:${HEX('1')}\n第二行`);

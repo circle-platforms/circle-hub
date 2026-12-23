@@ -456,6 +456,27 @@ test('deterministic read-only device-read.ts runs automatically for cleanup prob
   assert.deepEqual([w2.deviceReads.length, w2.resubmits.length], [1, 0]);
 });
 
+// A compile that delivers nothing has no delivery.json: what a tool or a model said of its cases was nowhere in the launch's answer.
+test('a compile that delivers nothing tells why each case stopped, with the words of whoever stopped it beside the sentence for people', async () => {
+  const problems = Array.from({ length: 12 }, (_, n) => ({ pointer: `/steps/${n}`, verdict: 'fail', message: 'widget init is not in the command tree, so it cannot be sent to the device of this test environment' }));
+  const ways: Array<[string, Options, (told: string, said: string) => boolean]> = [
+    ['writer_skipped', { writerResult: (label) => { const k = label.split(' ')[1]!; writeFileSync(join('cases', k, 'plan', k + '.json'), JSON.stringify({ item: 'doc:00', handling: 'skipped', reason: '测试环境里没有第二台设备' })); return { outcome: 'written', reason: '' }; } }, (told, said) => told.includes('测试环境里没有第二台设备') && said.includes('测试环境里没有第二台设备')],
+    ['plan_refused', { gate: (tool) => (tool === 'check-plan.ts' ? { code: 65, stdout: JSON.stringify({ mode: 'plan', ok: false, problems }), stderr: '' } : undefined) }, (told, said) => !told.includes('command tree') && said.includes('/steps/0') && /… \[\d+ more characters\]$/.test(said)],
+    ['audit_unfinished', { gate: (tool) => (tool === 'fidelity-apply.ts' ? { code: 69, stdout: '', stderr: '暂时不可用：run.json 读不出' } : undefined) }, (told, said) => said.includes('run.json 读不出')],
+    ['audit_unfinished', { gate: (tool) => (tool === 'fidelity-apply.ts' ? { code: 0, stdout: JSON.stringify({ ready: false, attention: [{ file: '00.json', state: '未知', message: '00.12345678.verdict.json 不是合法的 JSON' }], rows: [] }), stderr: '' } : undefined) }, (told, said) => said.includes('不是合法的 JSON')],
+    ['audit_unfinished', { gate: (tool) => (tool === 'fidelity-apply.ts' ? { code: 0, stdout: JSON.stringify({ ready: false, attention: [{ file: '00.json', state: '未确认', message: '保留了，却没有指出哪几步' }], rows: [{ n: 'a1', verdict: 'preserved', step_indices: [] }] }), stderr: '' } : undefined) }, (told, said) => said.includes('没有指出哪几步')],
+    ['audit_refused', { gate: (tool) => (tool === 'fidelity-apply.ts' ? { code: 0, stdout: JSON.stringify({ ready: false, attention: [{ file: '00.json', state: '未确认', message: '把“三次”写成一次' }], rows: [{ n: 'a1', verdict: 'changed', step_indices: [1], rationale: '把“三次”写成一次' }] }), stderr: '' } : undefined) }, (told, said) => said.includes('把“三次”写成一次')],
+  ];
+  for (const [kind, options, right] of ways) {
+    const w = await makeWorld({ cases: 1, ...options }), done = await w.run(startArgs());
+    assert.deepEqual([done.status, done.delivery], ['done', null], kind);
+    const [row] = done.excluded as Array<{ kind?: string; reason: string; said?: string }>, told = String(done.reply).split('\n').find((line) => line.includes(autoidOf(0)))!;
+    assert.deepEqual([row!.kind, told.endsWith(row!.reason), right(told, row!.said ?? '')], [kind, true, true], JSON.stringify([told, row]));
+    // The notes of a case go into the answer too, and are for people: no output of a tool.
+    assert.ok(!JSON.stringify(readJson('pipeline.json').cases[0].review ?? []).includes('"pointer"'), kind);
+  }
+});
+
 test('normal wait slices and failed commands leave the recorded run recoverable', async () => {
   const wWait = await makeWorld({ slices: 13 }), sWait = await wWait.run(startArgs());
   assert.equal(sWait.status, 'stopped'); assert.match(String(sWait.reason), CATEGORY_RE);

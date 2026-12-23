@@ -2150,8 +2150,12 @@ test('finalNotes tells of the runs before a renewal for a case that has not run 
     const made = await finalNotes({ state: 'pipeline.json', returns: join('renew-1', 'returns-1') }), ruled = made.notes.cases[CASES[1]!]!, out = made.notes.cases[CASES[2]!]!, unwritten = made.notes.cases[CASES[3]!]!;
     assert.deepEqual(made.ran_before, { [CASES[1]!]: 2, [CASES[2]!]: 1, [CASES[3]!]: 1 });
     // Its writer left no plan after the renewal. A round this delivery does not hold would keep it from ever being complete.
-    assert.match(unwritten.judged, /返工时停在编写和检查，没有再次测试执行。停下的原因（取自编译流水线的记录）：编写没有交出新的计划。上一轮测试执行的失败分析：断言取不到/);
+    assert.match(unwritten.judged, /返工时停在编写和检查，没有再次测试执行。停下的原因（取自编译流水线的记录）：编写没有交出新的自动化用例。上一轮测试执行的失败分析：断言取不到/);
     assert.deepEqual([unwritten.round, unwritten.evidence, unwritten.author_conflict, unwritten.attribution], [undefined, undefined, undefined, 'producer_error']);
+    // The reader is sent to delivery.json for the words of a stop only where somebody stopped the case.
+    await writeFile('pipeline.json', JSON.stringify({ schema: 'compile-pipeline@1', plan_run: PLAN2, plan_dir: 'plan-run', open: 'open-compile.json', cases: [c(0, { stage: 'excluded', excluded: '合成：不放进编译' }), c(1, { stage: 'excluded', excluded: STOPS.plan_missing, stopped: '合成', stop_kind: 'plan_missing' })].map((row) => ({ ...row, autoid: 'x' + row.autoid })) }));
+    const never = await finalNotes({ state: 'pipeline.json' });
+    assert.deepEqual([0, 1].map((n) => never.notes.cases['x' + CASES[n]]!.remedy.includes('delivery.json')), [false, true]);
     assert.deepEqual([ruled.judged, ruled.round, ruled.evidence], ['作者的取值与手册冲突', undefined, undefined], 'the analysis a ruling rests on stays as it is');
     assert.match(out.judged, /换编译包以前测试执行过 1 次，换包以后没有再测试执行。停下的原因（取自编译流水线的记录）：合成：不放进编译。当时的失败分析：命令写错/);
     assert.deepEqual([out.round, out.evidence], [undefined, undefined]);

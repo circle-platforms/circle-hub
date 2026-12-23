@@ -111,6 +111,8 @@ export interface CaseState {
   audit_waits?: boolean;
   /** The round (the number of earlier device runs) in which an audit sent the plan back and it was rewritten once. */
   audit_rewrite?: number;
+  /** What that audit said: the reason the case ends with when its writer changes nothing after it. */
+  audit_refusal?: string;
   /** The round, as the number of rounds before it, in which the case went to one more writer because the one before had left no plan the checks take. */
   write_again?: number;
   /** The exact kept plan and the judge gate at which the call could not be made. A new user launch may resume that gate. */
@@ -159,7 +161,8 @@ const NOTE_CHARS = 1500;
 const label = (stage: 'recompose' | 'write' | 'audit', k: string) => `${stage === 'recompose' ? '重组' : stage === 'write' ? '编写' : '审计'} ${k}`;
 const taskFor = (c: CaseState, stage: 'recompose' | 'write' | 'audit', subagent_type: string, description: string): Action => ({ label: label(stage, c.k), subagent_type, description, ...(c.autoid ? { autoid: c.autoid } : {}) });
 const RUNNING: Stage[] = ['recomposing', 'writing', 'auditing'];
-export const words = (run: ToolRun) => `${run.stderr.trim()}\n${run.stdout.trim()}`.trim().slice(0, NOTE_CHARS);
+/** What a tool said. The answer of a plan check with a dozen problems is longer than a task or a state should carry: what is cut says that it was. */
+export const words = (run: ToolRun) => { const all = `${run.stderr.trim()}\n${run.stdout.trim()}`.trim(); return all.length > NOTE_CHARS ? `${all.slice(0, NOTE_CHARS)}… [${all.length - NOTE_CHARS} more characters]` : all; };
 
 export function spawnTool(skillsRoot: string): RunTool {
   return (skill, tool, args, stdin) => new Promise((done) => {
@@ -574,9 +577,9 @@ const noteFor = (c: CaseState, note?: string) => {
   return [decision, failed].filter(Boolean).join('; ') || undefined;
 };
 const runIndex = (c: CaseState) => c.run_index ?? c.plan.index;
-/** reason: what was said, whole and in the words of whoever said it. kind: what the people who read the delivery are told of it (stop-words.ts). */
+/** reason: what was said, in the words of whoever said it. kind: what the people who read the delivery are told of it (stop-words.ts). */
 function stop(c: CaseState, reason: string, kind?: StopKind) {
-  c.stage = 'stopped'; c.stopped = reason.slice(0, NOTE_CHARS); delete c.pending;
+  c.stage = 'stopped'; c.stopped = reason; delete c.pending;
   if (kind === undefined) delete c.stop_kind; else c.stop_kind = kind;
 }
 const gateError = (run: ToolRun) => (run.code !== 0 ? parsePlumbGateError(run.stderr) : null);
@@ -672,12 +675,14 @@ function overJevBudget(run: ToolRun): { largest: number } | null {
     return sizes.length ? { largest: Math.max(...sizes) } : null;
   } catch { return null; }
 }
+/** The plan of a case in a note for people: which of its writers' it is, or the one an earlier pack had and this one took along. */
+const planName = (c: CaseState): string => (c.attempts.write ? `第 ${c.attempts.write} 版计划` : '沿用的计划');
 // What a verdict that was held back for the blind audit is saved as, and what the note about it says.
 const reviewSuffix = (state: PipelineState): string => (state.judge === 'jev' ? '.jev-review.json' : '.plumb-review.json');
 function reviewNote(state: PipelineState, c: CaseState, kept: string): string {
   return state.judge === 'jev'
-    ? `场景保真：第 ${c.attempts.write} 版计划的 Jev 判断（未确认）一律只作参考，逐条交独立盲审；本次无人值守，由独立盲审给出结论（Jev 的原判断保存在 ${kept}）`
-    : `场景保真：第 ${c.attempts.write} 版计划里有 Plumb 拿不准、标为“待人工复核”的步骤；本次无人值守，改由独立盲审给出结论（Plumb 的原判断保存在 ${kept}）`;
+    ? `场景保真：${planName(c)}的 Jev 判断（未确认）一律只作参考，逐条交独立盲审；本次无人值守，由独立盲审给出结论（Jev 的原判断保存在 ${kept}）`
+    : `场景保真：${planName(c)}里有 Plumb 拿不准、标为“待人工复核”的步骤；本次无人值守，改由独立盲审给出结论（Plumb 的原判断保存在 ${kept}）`;
 }
 type JudgeStage = 'commands' | 'fidelity';
 
@@ -884,11 +889,11 @@ async function promoteAccepted(state: PipelineState, g: Gates, sending?: Readonl
         try { problem = await verifyRecoveredBinding(state, c, answer, g); }
         catch (error) { problem = error instanceof Error ? error.message : String(error); }
         if (problem !== null) {
-          stopRecomposition(c, `Hub 曾受理这条用例的重组记录，当前晚绑定未核实：${problem}`, undefined, 'record_unanswered');
+          stopRecomposition(c, `Hub 曾受理这条用例的重组记录，当前晚绑定未核实：${problem}`, undefined, 'record_unverified');
           break;
         }
       }
-      if (!(await acceptRecomposition(state, c))) stopRecomposition(c, 'Hub 已返回受理，但本次送交记录的原稿无法核实', undefined, 'record_unanswered');
+      if (!(await acceptRecomposition(state, c))) stopRecomposition(c, 'Hub 已返回受理，但本次送交记录的原稿无法核实', undefined, 'record_unverified');
       break;
     }
   }
@@ -1073,11 +1078,11 @@ function onlyProved(run: ToolRun): boolean {
  * repeats no failed task (decision 388). In a round of 29 writers two ended this way, and their cases left the compile with rounds to spare; three of the cases
  * lost like that earlier passed on the device later. False when the round has had its second writer: then the case stops.
  */
-function writeAgain(c: CaseState, reason: string, forWriter: string): boolean {
+function writeAgain(c: CaseState, forWriter: string, kind: StopKind = 'plan_refused'): boolean {
   const round = c.prior?.length ?? 0;
   if (c.write_again === round) return false;
   c.write_again = round;
-  (c.review ??= []).push(`第 ${c.attempts.write} 版计划没有写成，带着原因再派一次编写（${reason.slice(0, 300)}）`);
+  (c.review ??= []).push(`${planName(c)}没有写成，带着原因再派一次编写（${stopWords(kind)}）`);
   c.stage = 'accepted'; delete c.pending; delete c.judge_gate;
   c.carry = `The writer before you left no plan that the checks take. The plan file is as it was left: change what is named here and keep the rest. This is the one further assignment of this round. ${forWriter}`.slice(0, NOTE_CHARS);
   return true;
@@ -1088,7 +1093,7 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   const plans = join('cases', c.k, 'plan'), plan = join(plans, `${c.plan.index}.json`), audits = join('cases', c.k, 'audit');
   // A rejected artifact is kept with the actual reason.
   const rejected = (reason: string, forWriter = reason, kind: StopKind = 'plan_refused'): null => {
-    if (!carried && writeAgain(c, reason, forWriter)) return null;
+    if (!carried && writeAgain(c, forWriter, kind)) return null;
     delete c.judge_gate;
     stop(c, reason, kind);
     c.carry = forWriter.slice(0, NOTE_CHARS);
@@ -1133,16 +1138,16 @@ async function checkJudgment(state: PipelineState, c: CaseState, g: Gates, from:
   /** The commands of the plan do not hold against the command tree: that is for a writer to change. A gate that could not do its work is not. */
   const refused = (run: ToolRun): null => {
     const reason = `命令验证没有通过：${gateText(run)}`, forWriter = `Command verification failed: ${gateText(run)}`;
-    return !carried && writeAgain(c, reason, forWriter) ? null : rejected(reason, forWriter, 'plan_refused');
+    return !carried && writeAgain(c, forWriter) ? null : rejected(reason, forWriter, 'plan_refused');
   };
   if (state.judge === 'model') {
     const treeOnly = await g.run('case-compile', 'cmd-verify-plumb.ts', ['--plans', plans, '--run', state.plan_dir, '--tree-only']);
     if (treeOnly.code !== 0) return refused(treeOnly);
     noteOnce(c, MODEL_JUDGE_NOTE);
     const unsettled = unsettledCommands(treeOnly);
-    if (unsettled) noteOnce(c, `命令验证：第 ${c.attempts.write} 版计划有 ${unsettled} 步命令树检查没有得出结论，这次不经 Plumb，这些步骤没有判断，状态未知；下一步由用户对照同构建的手册和命令树复核`);
+    if (unsettled) noteOnce(c, `命令验证：${planName(c)}有 ${unsettled} 步命令树检查没有得出结论，这次不经 Plumb，这些步骤没有判断，状态未知；下一步由用户对照同构建的手册和命令树复核`);
     const bare = noCommandChecked(treeOnly);
-    if (bare) noteOnce(c, `命令验证：第 ${c.attempts.write} 版计划没有检查任何命令（${bare.skipped ? '计划标为跳过' : '计划里没有一步下发设备命令'}），命令树检查一步也没有做，这次不经 Plumb，状态未知；下一步由用户确认这条用例本来就不下发设备命令`);
+    if (bare) noteOnce(c, `命令验证：${planName(c)}没有检查任何命令（${bare.skipped ? '计划标为跳过' : '计划里没有一步下发设备命令'}），命令树检查一步也没有做，这次不经 Plumb，状态未知；下一步由用户确认这条用例本来就不下发设备命令`);
     await mkdir(audits, { recursive: true });
     const briefed = await g.run('case-compile', 'fidelity-brief.ts', ['--run', state.plan_dir, '--plans', plans, '--out', audits]);
     if (briefed.code !== 0) return rejected(`场景保真简报没有生成：${words(briefed)}`, `Failed to generate scenario fidelity brief: ${words(briefed)}`);
@@ -1160,17 +1165,17 @@ async function checkJudgment(state: PipelineState, c: CaseState, g: Gates, from:
       const checked = await jevGate(g, 'cmd-verify-plumb.ts', ['--plans', plans, '--run', state.plan_dir, '--audit-out', join(audits, 'jev-commands.jsonl')]);
       if (logFailed(checked) || unavailable(checked) || keyRefused(checked) || callRefused(checked)) return failed('commands', checked);
       const withoutJev = commandsWithoutJev(checked);
-      if (withoutJev) noteOnce(c, `命令验证：第 ${c.attempts.write} 版计划有 ${withoutJev.count} 步 Jev 没有给出答复（${withoutJev.reason}），这些步骤只有命令树检查的结论，没有 Jev 的判断`);
+      if (withoutJev) noteOnce(c, `命令验证：${planName(c)}有 ${withoutJev.count} 步 Jev 没有给出答复（${withoutJev.reason}），这些步骤只有命令树检查的结论，没有 Jev 的判断`);
       if (checked.code !== 0) return refused(checked);
       const advised = unsettledCommands(checked) - (withoutJev?.undecided ?? 0);
-      if (advised > 0) noteOnce(c, `命令验证：第 ${c.attempts.write} 版计划有 ${advised} 步命令由 Jev 判断，一律只作参考，报告里每一步标需人工复核并带 Jev 给的概率；命令树检查未通过的已经挡住`);
+      if (advised > 0) noteOnce(c, `命令验证：${planName(c)}有 ${advised} 步命令由 Jev 判断，一律只作参考，报告里每一步标需人工复核并带 Jev 给的概率；命令树检查未通过的已经挡住`);
     }
     const audited = await jevGate(g, 'fidelity-plumb.ts', ['--run', state.plan_dir, '--plans', plans, '--briefs', audits]);
     if (logFailed(audited) || unavailable(audited) || keyRefused(audited) || callRefused(audited)) return failed('fidelity', audited);
     const auditWithoutJev = stepsWithoutJev(audited);
-    if (auditWithoutJev) noteOnce(c, `场景保真：第 ${c.attempts.write} 版计划的步骤 ${auditWithoutJev.steps} 没有 Jev 的答复（${auditWithoutJev.reason}）；Jev 对它们没有给出判断，这条用例整个交独立盲审给出结论`);
+    if (auditWithoutJev) noteOnce(c, `场景保真：${planName(c)}的步骤 ${auditWithoutJev.steps} 没有 Jev 的答复（${auditWithoutJev.reason}）；Jev 对它们没有给出判断，这条用例整个交独立盲审给出结论`);
     const overBudget = overJevBudget(audited);
-    if (overBudget) noteOnce(c, `场景保真：第 ${c.attempts.write} 版计划的题面约 ${overBudget.largest} 个估算 token，超过给 Jev 的题面预算（${JEV_STATE_BUDGET_EST_TOKENS}），没有问 Jev；这条用例整个交独立盲审给出结论`);
+    if (overBudget) noteOnce(c, `场景保真：${planName(c)}的题面约 ${overBudget.largest} 个估算 token，超过给 Jev 的题面预算（${JEV_STATE_BUDGET_EST_TOKENS}），没有问 Jev；这条用例整个交独立盲审给出结论`);
     delete c.judge_gate;
     if (audited.code !== 0) {
       if ((await pendingBriefs(audits)).length && (c.audits ?? 0) === 0) return auditDue(c);
@@ -1242,6 +1247,13 @@ export function auditRefusal(applied: ToolRun): string {
   } catch { return ''; }
 }
 
+/** Whether the auditor found the plan wanting. A verdict that cannot be used, or one that names no step of the plan, says nothing of the plan. */
+function planRefused(applied: ToolRun): boolean {
+  const value: unknown = JSON.parse(applied.stdout.slice(applied.stdout.indexOf('{'), applied.stdout.lastIndexOf('}') + 1)), of = (list: unknown) => (Array.isArray(list) ? list.filter(isRecord) : []);
+  const rows = isRecord(value) ? of(value.rows) : [], attention = isRecord(value) ? of(value.attention) : [];
+  return rows.length ? rows.some((row) => row.verdict === 'changed' || row.verdict === 'unrealized') : attention.some((row) => row.state !== '未知');
+}
+
 export function auditRefusalForModel(applied: ToolRun): string {
   try {
     const value = JSON.parse(applied.stdout.slice(applied.stdout.indexOf('{'), applied.stdout.lastIndexOf('}') + 1));
@@ -1265,8 +1277,8 @@ export function auditRefusalForModel(applied: ToolRun): string {
 
 async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'> & Partial<Gates>, afterAudit: boolean): Promise<Action | null> {
   const plans = join('cases', c.k, 'plan'), plan = join(plans, `${c.plan.index}.json`), audits = join('cases', c.k, 'audit');
-  const rejected = (reason: string, forWriter = reason): null => {
-    stop(c, reason, 'audit_refused');
+  const rejected = (reason: string, forWriter: string, kind: StopKind): null => {
+    stop(c, reason, kind);
     c.carry = forWriter.slice(0, NOTE_CHARS);
     return null;
   };
@@ -1276,8 +1288,9 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
     return null;
   }
   const applied = await g.run('case-compile', 'fidelity-apply.ts', ['--run', state.plan_dir, '--plans', plans, '--briefs', audits]);
-  if (applied.code !== 0) return rejected(`场景保真审计没有通过：${words(applied)}`, `Scenario fidelity audit failed: ${words(applied)}`);
+  if (applied.code !== 0) return rejected(`场景保真审计没有做完：${words(applied)}`, `The scenario fidelity audit could not be completed: ${words(applied)}`, 'audit_unfinished');
   const refused = auditRefusal(applied);
+  if (refused && !planRefused(applied)) return rejected(`场景保真审计没有做完，审核交回的结果不能用：${refused}`, `The scenario fidelity audit gave no usable verdict: ${auditRefusalForModel(applied)}`, 'audit_unfinished');
   if (refused) {
     const unsure = await reviewZoneVerdicts(audits);
     if (unsure.length && !afterAudit && (c.audits ?? 0) === 0) {
@@ -1291,8 +1304,8 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
     // the judgment and the plan stay for a later explicit decision.
     const round = c.prior?.length ?? 0;
     if (c.audit_rewrite !== round) {
-      c.audit_rewrite = round;
-      (c.review ??= []).push(`场景保真：${c.attempts.write ? `第 ${c.attempts.write} 版计划` : '沿用的计划'}被独立审核退回，带着退回原因重写一次（${refused}）`);
+      c.audit_rewrite = round; c.audit_refusal = refused;
+      (c.review ??= []).push(`场景保真：${planName(c)}被独立审核退回，带着退回原因重写一次（${refused}）`);
       c.stage = 'accepted'; delete c.pending;
       // The words of the audit come last and whole: an auditor says first what holds, and what does not at the end. Cut at 1,500 characters, two of four such notes lost that.
       c.carry = `An independent audit compared your plan with the author's steps and sent it back. Your plan is in place as you handed it in: change what the audit names and keep the rest. Every prerequisite command realizing a precondition state clause requires precondition_source (verbatim manual quote) linked to that test step. This is the one rewrite after an audit; a second refusal ends the case. The audit: ${auditRefusalForModel(applied)}`;
@@ -1301,6 +1314,7 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
     return rejected(
       `场景保真审计没有通过：${refused}。落实预置条件状态句的每条预置条件命令都要带 precondition_source（手册逐字引文）并挂在那条测试步骤上，保真检查才按有来源的预置条件豁免`,
       `Scenario fidelity audit failed: ${auditRefusalForModel(applied)}. Every prerequisite command realizing a precondition state clause requires precondition_source (verbatim manual quote) linked to that test step to qualify for sourced-precondition exemption`,
+      'audit_refused',
     );
   }
   const kept = join('cases', c.k, 'ready', `${c.plan.index}.json`);
@@ -1404,14 +1418,14 @@ function advanceGate(state: PipelineState, c: CaseState, g: Gates, finished: boo
 async function writerLeft(c: CaseState, notReturned?: string): Promise<'plan' | 'nothing'> {
   const bytes = await writerBytes(writerFile(c)).catch(() => null);
   const asFound = c.draft_sha256 === undefined ? undefined : (bytes ? digestOf(bytes) : '') === c.draft_sha256;
-  const nothing = (reason: string, forWriter: string): 'nothing' => { if (!writeAgain(c, reason, forWriter)) stop(c, reason, 'plan_missing'); return 'nothing'; };
+  const nothing = (reason: string, forWriter: string): 'nothing' => { if (!writeAgain(c, forWriter, 'plan_missing')) stop(c, reason, 'plan_missing'); return 'nothing'; };
   if (notReturned !== undefined) {
     if (asFound !== false) return nothing(notReturned, 'Its call ended without a hand-back, and it had written no new plan.');
-    noteOnce(c, `第 ${c.attempts.write} 版计划的编写没有交回（${notReturned}），计划是它停下前写好的，按同样的检查和审核判断`);
+    noteOnce(c, `${planName(c)}的编写没有交回（${notReturned}），计划是它停下前写好的，按同样的检查和审核判断`);
     return 'plan';
   }
   // The draft an audit sent back is not audited again as it is: another auditor's opinion of the same plan is no repair of it.
-  if (bytes && asFound && c.audit_rewrite === (c.prior?.length ?? 0)) { stop(c, '独立审核退回后，编写模型没有改动计划，不再重复审核；退回原因见复核记录', 'audit_refused'); return 'nothing'; }
+  if (bytes && asFound && c.audit_rewrite === (c.prior?.length ?? 0)) { stop(c, `独立审核退回后，编写模型没有改动计划，不再重复审核。退回原因：${c.audit_refusal ?? '见复核记录'}`, 'audit_refused'); return 'nothing'; }
   const last = c.prior?.at(-1);
   if (!bytes || digestOf(bytes) !== c.ran_sha256 || !last || last.attribution === 'target_side' || last.attribution === 'transient' || last.misread) return 'plan';
   return nothing(`编写模型没有写出新的计划，计划文件和上一轮测试执行用的相同，没有再次上机`, 'It left the plan of the last round, which did not pass on the device, unchanged.');
@@ -2020,7 +2034,7 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   const back = await latestReturns(roundDirectory(state.plan_dir)), ran: Ran = back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map();
   const passedNow = state.volume ? (await settled(here, ran)).whole : new Map(here.flatMap((c) => { const found = ran.get(c.autoid); return found?.row.verdict === 'pass' ? [[c, found.dir] as const] : []; }));
   const members = here.filter((c) => !passedNow.has(c));
-  const why = (c: CaseState) => stopWords(c.stop_kind);
+  const why = (c: CaseState) => stopWords(c.stop_kind, c.stopped);
   // Nothing is left to run in this round, and what passed in the rounds before still has to pass in its workbook as a whole. The new run names the one it replaces, as below.
   if (!members.length && ready.length) return openVolume(state, open, [...ready, ...out], out, why, g, (message) => ({ ...summary(state, []), message, round: state.volume?.n ?? 0, carried: [], reworked: [], gave_up: [] }), ran, [], state.plan_run);
   if (!members.length) {

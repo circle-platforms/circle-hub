@@ -474,6 +474,7 @@ test('an unconfirmed hand-in is carried only with its receipt and the current la
         assert.deepEqual(back.actions.map(a => a.label), ['编写 01']);
         assert.equal(c.stage, 'stopped');
         assert.match(c.stopped!, /当前晚绑定未核实：当前晚绑定没有这条已受理的重组记录/);
+        assert.equal(c.stop_kind, 'record_unverified', 'the Hub did take it');
         assert.equal(existsSync(join('records-accepted', '00.json')), false);
         const archived = readdirSync(join(state.plan_dir, 'briefs')).find(name => name.startsWith('00.md.before-late-check-'))!;
         assert.equal(readFileSync(join(state.plan_dir, 'briefs', archived), 'utf8'), 'stale brief');
@@ -2550,7 +2551,7 @@ test('the draft an audit sent back is not audited again unless its writer change
     if ((c.stage as string) === 'auditing') await audit();
     assert.deepEqual([c.stage, applied], [stage, audits]);
     if (stage !== 'stopped') continue;
-    assert.equal(c.stopped, '独立审核退回后，编写模型没有改动计划，不再重复审核；退回原因见复核记录');
+    assert.match(c.stopped!, /^独立审核退回后，编写模型没有改动计划，不再重复审核。退回原因：步骤 1 改动了作者的条件/);
     for (const row of state.cases) if (row !== c) row.ready_sha256 = 'a'.repeat(64);
     await renew(state, { ...OPENED, judge: 'model', plan_run: NEXT_PLAN }, {}, gates(t.run));
     assert.deepEqual([c.stage, c.audit_rewrite], ['writing', undefined]);

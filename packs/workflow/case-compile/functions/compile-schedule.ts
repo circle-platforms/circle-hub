@@ -14,6 +14,7 @@ import { basename, join, normalize } from 'node:path';
 import { refuse, scopeWords, type Cut, type Scope, type ScopeFile, type Skipped } from './compile-scopes.ts';
 import { REPORT_FILES, STATUS, type Status } from './delivery.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
+import { leftOut, type LeftOut, type StopKind } from './stop-words.ts';
 import { failCall, isRecord } from './text.ts';
 
 export const SCOPES = 'compile-scopes';
@@ -31,7 +32,7 @@ const DELIVERY = /^delivery-[1-9][0-9]*$/, DIGEST = /^[0-9a-f]{64}$/;
 export type Selection = { source: string; words?: string; cases: string[]; excluded: string[]; groups: string[][]; skipped: Skipped; asked?: string };
 type ScopeNotes = {
   reviewed: Array<{ autoid: string; notes: string[] }>;
-  excluded: Array<{ autoid: string; title: string; reason: string }>;
+  excluded: LeftOut[];
 };
 export type Entry = Partial<ScopeNotes> & {
   slot: number; cases: string[];
@@ -55,7 +56,7 @@ export type Schedule = {
 };
 export type Paths = { open: string; state: string; planDir: string; recomposeDir: string };
 /** The part of a pipeline state that a delivery is recorded from. */
-export type StateView = { plan_run: string; recompose_run: string; cases: Array<{ autoid: string; stage: string; title?: string; excluded?: string; review?: string[] }> };
+export type StateView = { plan_run: string; recompose_run: string; cases: Array<{ autoid: string; stage: string; title?: string; excluded?: string; stopped?: string; stop_kind?: StopKind; review?: string[] }> };
 /** A case as its scope's delivery.json lists it. */
 export type ReceiptCase = { autoid: string; title: string | null; status: Status; label: string };
 export type ActiveScope = { slot: number; dir: string; number: number; total: number; complete: boolean; offset: number; scope: Scope };
@@ -205,7 +206,7 @@ export function recordDelivery(index: Schedule, state: StateView, delivery?: { p
   row.recompose_run = state.recompose_run;
   // The last scope's state alone cannot supply the review notes and exclusions for the whole selection on a restart.
   const reviewed = state.cases.flatMap(c => c.stage !== 'excluded' && c.review?.length ? [{ autoid: c.autoid, notes: [...c.review] }] : []);
-  const excluded = state.cases.filter(c => c.stage === 'excluded').map(c => ({ autoid: c.autoid, title: c.title ?? '', reason: c.excluded ?? '' }));
+  const excluded = state.cases.filter(c => c.stage === 'excluded').map(leftOut);
   if (reviewed.length) row.reviewed = reviewed;
   if (excluded.length) row.excluded = excluded;
   if (delivery === undefined) {

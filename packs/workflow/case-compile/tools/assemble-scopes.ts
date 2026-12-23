@@ -210,8 +210,8 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     for (const row of index.scopes) {
       const scope = row.slot + 1;
       if (row.delivery === null) {
-        scopes.push({ scope, cases: row.cases, reasons: row.reasons ?? [] });
-        listings.push({ scope, cases: row.cases, delivery: null, sha256: null, input_sha256: null, reasons: row.reasons ?? [] });
+        scopes.push({ scope, cases: row.cases, reasons: row.reasons ?? [], excluded: row.excluded ?? [] });
+        listings.push({ scope, cases: row.cases, delivery: null, sha256: null, input_sha256: null, reasons: row.reasons ?? [], excluded: row.excluded ?? [] });
         continue;
       }
       const ref = { scope, directory: scopeDirectory(row.slot), delivery: basename(row.delivery!) };

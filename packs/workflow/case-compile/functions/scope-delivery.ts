@@ -29,6 +29,7 @@ import {
 } from './delivery.ts';
 import { GENERATOR, generateWorkbookSet, type GenerationInput } from './generate.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
+import type { LeftOut } from './stop-words.ts';
 import { failCall, isRecord } from './text.ts';
 
 /** The workbook names the delivery of a scope holds: case.xlsx, or for several workbooks case-1.xlsx and so on with the last one case.xlsx (assemble-delivery.ts names them). */
@@ -253,7 +254,7 @@ export function planUnsuccessfulVolume(sources: ReadonlyArray<{ autoid: string; 
 /** A scope that was delivered: its report input, and how many test executions its own numbering counted (the length of the dispatches of its delivery.json). */
 export interface DeliveredScope { scope: number; input: ReportInput; dispatches: number }
 /** A scope whose cases all ended without a written plan (it has no delivery): the index records a reason for each case, in the order of cases. */
-export interface UnwrittenScope { scope: number; cases: readonly string[]; reasons: readonly string[] }
+export interface UnwrittenScope { scope: number; cases: readonly string[]; reasons: readonly string[]; excluded?: readonly LeftOut[] }
 export interface MergeArguments {
   name: string; generatedAt: string; build: string | null; judge?: JudgeMode;
   /** The compile's whole selection, in mind-map order, with the words of the member's scope file. */
@@ -286,12 +287,12 @@ const REFERENCES = /(?:run|usr|exe)_[a-z0-9]{26}\b|(?:src|rec):[a-f0-9]{64}|tree
 /** A text of the machine as one line that a person can read: no record numbers (the reports of a delivery carry none), the same scrub as plainWords in assemble-delivery.ts. */
 const plain = (text: string): string => text.replace(REFERENCES, '（对应记录见机器资料）').replace(/\s+/g, ' ').trim();
 /** The note of a case whose scope ended without a written plan: what the pipeline recorded, and that nothing ran (the sentences of neverRanNote in assemble-delivery.ts). */
-export function unwrittenNote(reason: string): CaseNote {
+export function unwrittenNote(reason: string, kept = false): CaseNote {
   const said = plain(reason) || '没有记下原因';
   return {
     judged: `没有得出结论：这条测试用例的自动化用例没有写成，没有测试执行。停下的原因（取自编译流水线的记录）：${said}`,
     cause: `没有写成，没有测试执行：${said}`,
-    remedy: '由用户决定：补充停下原因里缺的资料后重新编译这一条，或这次不再编译它。',
+    remedy: `由用户决定：重新编译这一条，或这次不再编译它。${kept ? '停下时的原话在 delivery.json 里。' : ''}`,
   };
 }
 function unionPer<T>(inputs: readonly ReportInput[], pick: (input: ReportInput) => Record<string, T> | undefined): Record<string, T> | undefined {
@@ -377,7 +378,7 @@ export function mergeReportInputs(args: MergeArguments): ReportInput {
     if (!isDelivered(entry)) {
       for (const [at, autoid] of entry.cases.entries()) {
         place(autoid, entry.scope, { autoid, status: 'unrun', history: [], unwritten: true });
-        notes[autoid] = unwrittenNote(entry.reasons[at] ?? '');
+        notes[autoid] = unwrittenNote(entry.reasons[at] ?? '', entry.excluded?.some((row) => row.autoid === autoid && row.said !== undefined));
         excluded.add(autoid);
       }
       continue;
@@ -491,14 +492,15 @@ export function mergedPassAudit(receipts: readonly ScopeReceipt[]): PassAuditRec
  * of a delivered case that carries one), which is the number the report gives it across the scopes; those of scopes that were never written, built as a delivery builds
  * a case that did not run.
  */
-export function finalCases(input: ReportInput, receipts: readonly ScopeReceipt[]): Array<Record<string, unknown>> {
+export function finalCases(input: ReportInput, receipts: readonly ScopeReceipt[], unwritten: readonly LeftOut[] = []): Array<Record<string, unknown>> {
+  const stopped = new Map(unwritten.flatMap(({ autoid, kind, said }) => (said === undefined ? [] : [[autoid, { ...(kind ? { kind } : {}), said }] as const])));
   const delivered = new Map(receipts.flatMap((receipt) => receipt.cases.map((one) => [one.autoid, one as Record<string, unknown>] as const)));
   return input.assembly.cases.map((outcome) => {
     const own = delivered.get(outcome.autoid);
     if (!own) return {
       autoid: outcome.autoid, title: input.originals[outcome.autoid]?.title ?? null, status: outcome.status, label: STATUS[outcome.status], verdict: caseVerdict(outcome), disposition: caseDisposition(outcome),
       anomaly_classification: caseAnomalyClassification(outcome, input.notes),
-      ...(input.notes.cases[outcome.autoid] ? { model_claims: { ...input.notes.cases[outcome.autoid] } } : {}), dispatches: [],
+      ...(input.notes.cases[outcome.autoid] ? { model_claims: { ...input.notes.cases[outcome.autoid] } } : {}), ...(stopped.has(outcome.autoid) ? { stopped: stopped.get(outcome.autoid) } : {}), dispatches: [],
     };
     // Catches: one test execution with two numbers. A delivered case carries the number its scope gave it, and the report numbers the same execution across the scopes
     // (mergeReportInputs): the report would say the 2nd where delivery.json says 1.
@@ -515,7 +517,7 @@ export const selectionWords = (index: { words?: string; cases: readonly string[]
   index.words ?? `所选的 ${index.cases.length} 条测试用例，按脑图顺序分成 ${index.scopes.length} 个编译范围`;
 
 /** One scope as the final delivery.json lists it: where its delivery is and the digests of the two files read from it. No delivery: every case of the scope ended without a written plan. */
-export interface ScopeListing { scope: number; cases: readonly string[]; delivery: string | null; sha256: string | null; input_sha256: string | null; reasons?: readonly string[] }
+export interface ScopeListing { scope: number; cases: readonly string[]; delivery: string | null; sha256: string | null; input_sha256: string | null; reasons?: readonly string[]; excluded?: readonly LeftOut[] }
 
 /**
  * The delivery.json of the final delivery (case-delivery@1, with the fields `scopes`, `pass_volume.composed_of` and `executed_as_whole` that a delivery of one scope does
@@ -553,6 +555,6 @@ export function finalSummary(args: { input: ReportInput; judge: JudgeMode; gener
     incomplete: false,
     closings: Object.fromEntries((Object.keys(CLOSING) as Array<keyof typeof CLOSING>).map((closing) => [closing, input.assembly.cases.filter((c) => c.closing === closing).length])),
     artifacts: input.artifacts,
-    cases: finalCases(input, receipts),
+    cases: finalCases(input, receipts, scopes.flatMap((row) => row.excluded ?? [])),
   };
 }
