@@ -359,13 +359,13 @@
     },
     {
       "path": "functions/device-runs.ts",
-      "sha256": "baba0f883a54dd7bb8d85776c68b3a5070ff289e665dd9112b482e4e09489b37",
-      "size": 18413
+      "sha256": "d0b71525dc3ae322faa09a8d586db8e5823d4f003282db190c83ffca2bcf3e5c",
+      "size": 19283
     },
     {
       "path": "functions/device-said.ts",
-      "sha256": "7e490ded7c3df61816002a9ba7b1361f504fcaf1c7950b9f553d73875366dcb8",
-      "size": 11396
+      "sha256": "0fdb5a3e21d5cfc8e1511a9d1b6583a60e71ba4482b0a36fd74d25d2c6913935",
+      "size": 12140
     },
     {
       "path": "functions/dispatch-policy.ts",
@@ -676,6 +676,11 @@
       "path": "functions/install-readiness.ts",
       "sha256": "e230e063d54d2c645118e81afbc5c114a72d08a5ab32064b5d12b2599f9a3804",
       "size": 7909
+    },
+    {
+      "path": "functions/kind-commands.ts",
+      "sha256": "0aa2b8f395d5dd5d82bd96bba22d4c56bc8ff15e91d80add09411a22f0fe7d94",
+      "size": 7773
     },
     {
       "path": "functions/last-round.ts",
@@ -1604,8 +1609,8 @@
     },
     {
       "path": "tools/task-brief.ts",
-      "sha256": "726baff6aad47573429bc752b8c49a8593399a06c70c2075d98d85ab8d1a1de4",
-      "size": 60204
+      "sha256": "bc28fb514f9992719a6d6b9197b8675e43af0f84e09041f8bcd1b587c70c3fd0",
+      "size": 60274
     },
     {
       "path": "tools/workspace-path.ts",

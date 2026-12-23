@@ -136,6 +136,26 @@ test('the runs are read from the work folder of the compile: every round of the 
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('a task names the command that the plans of its kind sent when they passed, from the plans of the work folder: a log has commands of the runner too, and no other source of a run has those', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'cc-device-kind-'));
+  try {
+    const put = async (path: string, value: unknown): Promise<void> => { await mkdir(dirname(join(root, path)), { recursive: true }); await writeFile(join(root, path), typeof value === 'string' ? value : JSON.stringify(value)); };
+    const step = (line: string, more: object = {}) => ({ object: 'DEMO_0', method: 'configure', args: [line], keywords: {}, ...more }), log = logOf('07:00:00', 'widget rule r1 5', 'fetch /a', 3);
+    const cases = [...Array(8).keys()].map((n) => ['f' + n, 'fail', ['widget rule "r1" 5']] as const), passed = [...Array(5).keys()].map((n) => ['p' + n, 'pass', ['widget relay on', 'widget rule "r1" 5']] as const), all = [...cases, ...passed];
+    for (const [n, [id, , lines]] of all.entries()) await put(`plans-1/${n}.json`, { item: 'n/' + id, handling: 'handled', slots: { plan: [{ text: '', quotes: [], data: { bucket: 'bed', blocks: [], replacements: [], expects: [], steps: [...lines.map((line) => step(line)), step('no widget', { cleanup: true })] } }] } });
+    for (const [id, verdict] of all) await put(`returns-1/${id}.txt`, verdict === 'pass' ? log : log.split('\n').filter((line) => !/system time|no widget/.test(line)).join('\n'));
+    await put('returns-1/index.json', { schema: 'device-returns@1', format: 3, run: 'run_m', jobs: [{ outcome: 'effective', plan_run: 'run_p', rows: all.map(([item, verdict]) => ({ item, verdict, log: `${item}.txt`, sessions: {} })) }] });
+    await put('open-compile.json', { schema: 'open-compile@1', build: 'build-1' });
+    await put('pipeline.json', { schema: 'compile-pipeline@1', plan_dir: 'plan-run', plan_history: [], cases: all.map(([id], n) => ({ k: String(n), autoid: id, plan: { item: 'n/' + id, index: String(n) } })) });
+    await put('plan-run/run.json', { command_policy: { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [] } });
+    const node = (path: string, children: string[]) => [path, { path, children: children.map((name) => ({ name, path: `${path}/${name}` })), entries: children.length ? [] : [{}] }] as const;
+    const knowledge = { root: 't', nodes: new Map([node('/commands', ['no', 'system', 'widget']), node('/commands/no', ['widget']), node('/commands/no/widget', []), node('/commands/system', ['time']), node('/commands/system/time', []), node('/commands/widget', ['relay', 'rule']), node('/commands/widget/relay', ['on']), node('/commands/widget/relay/on', []), node('/commands/widget/rule', [])]), lines: new Map() } as unknown as BriefKnowledge;
+    const task = async (id: string): Promise<string[]> => (await deviceSaid({ root, run: 'plan-run', caseIds: new Set([id]), knowledge, authored: ['widget rule r1 5，查询一次'] })).filter((line) => line.startsWith('- `'));
+    assert.deepEqual(await task('f0'), ['- `widget relay on`: of the cases with `widget rule`, 5 of 5 passed with it and 0 of 8 without it.']);
+    assert.deepEqual(await task('p0'), []);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('an answer that is taken from a session in part is marked, one that is taken whole is not', async () => {
   const root = await mkdtemp(join(tmpdir(), 'cc-device-cut-'));
   try {
