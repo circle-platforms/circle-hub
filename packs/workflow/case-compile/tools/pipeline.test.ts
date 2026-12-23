@@ -2744,6 +2744,7 @@ test('startup host snapshots probe representative client and servers via host-re
     if (tool === 'host-read.ts') {
       const host = args[args.indexOf('--host') + 1]!;
       const out = args[args.indexOf('--out') + 1]!;
+      if (host === 'server999') writeFileSync(out + '.why', '没有读设备：bed-a/server999：合成原因\n');
       if (host === 'clientc') writeFileSync(out, `# 主机 clientc\n# 仅供\n${out.includes('python-') ? 'h2-4.1.0.dist-info\n' : 'Linux 6.6\n/usr/bin/curl\n'}`);
     }
   };
@@ -2772,6 +2773,7 @@ test('startup host snapshots probe representative client and servers via host-re
   assert.match(note, /ports-routerb in ports-routerb\.txt \(1 line\)/);
   assert.match(note, /server231 will be in env-server231\.txt/);
   assert.match(note, /python-clientc in python-clientc\.txt \(1 line\)/);
+  assert.match(note, /not read: server999 \(没有读设备：bed-a\/…：合成原因\)/);
 
   // A compile that was begun by a pack that did not read the packages reads them when it goes on, and nothing twice.
   const { packages: _packages, ...before } = state.host_reads!;

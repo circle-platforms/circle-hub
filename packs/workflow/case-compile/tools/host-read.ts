@@ -8,6 +8,7 @@ import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.t
 import { readonlyLinuxProblem } from '../functions/readonly-linux.ts';
 import { SYSEXITS, clientErrorExitCode } from '../functions/sysexits.ts';
 import { failCall, parseCliOptions } from '../functions/text.ts';
+import { whyFile } from '../functions/device-read-lines.ts';
 import { readDevice } from './device-read.ts';
 import { hubTools, NotReady, type CallTool } from './open-compile.ts';
 import { resolveCwdRoots, resolveInsideCwd } from './workspace-path.ts';
@@ -60,6 +61,9 @@ export async function main(
       got = error.message.split('\n')[0]!.replace(/[：:]\s*$/, '').slice(0, 300);
     }
     if (typeof got === 'string') {
+      // The pipeline starts this read and does not wait for its answer: the reason stands where the output would have been.
+      await mkdir(dirname(target.canonical), { recursive: true });
+      await writeFile(whyFile(target.canonical), got + '\n', { mode: 0o600 });
       process.stdout.write(JSON.stringify({ read: false, why: got } satisfies NoHostRead) + '\n');
       return SYSEXITS.EX_OK;
     }

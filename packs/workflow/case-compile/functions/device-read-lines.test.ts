@@ -95,6 +95,15 @@ test('the snapshots of every host are listed, the reads of other writers are cou
   assert.ok(!hostReadNote(reads, [], '1')!.includes('17-host1-port'), 'case 1 is not case 17');
 });
 
+// 2026-12-23: the executor of two environments declared no read of their test hosts. Nothing was read in two compiles, and no writer was told.
+test('what could not be read is said with its reason, once for all it holds for', () => {
+  const why = (host: string) => `没有读设备：bed-a/${host}：没有声明`, missed = ['host1', 'host2', 'host1'].map((what) => ({ what, why: why(what) }));
+  assert.equal(hostReadNote([], [], '17', missed), 'For reference: the test hosts could not be read, so their tools, ports and Python packages are not known: host1, host2 (没有读设备：bed-a/…：没有声明)');
+  assert.match(hostReadNote([{ host: 'host3', file: 'host-reads/env-host3.txt' }], [], '17', missed)!, /host3 in env-host3\.txt; not read: host1, host2 \(/);
+  assert.match(deviceReadNote('dev0', [], [], [{ what: 'show widget', why: '合成原因' }])!, /device dev0 .* gave no output: show widget \(合成原因\)$/);
+  assert.equal(hostReadNote([], [], '17', []), undefined);
+});
+
 test('the fixed reads of a host are lines every gate on their way takes', () => {
   for (const line of [HOST_ENV_PROBE_LINE, HOST_PACKAGES_LINE]) {
     assert.equal(readonlyLinuxProblem(line), null);

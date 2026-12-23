@@ -107,6 +107,19 @@ test('host-read calls test-bed read action, creates host-reads directory with 06
   assert.equal(got.out.includes('synthetic-token-1234') || kept.includes('synthetic-token-1234'), false);
 });
 
+test('a host that was not read leaves the reason where its output would have been', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'host-read-why-')), said = '没有读设备：bed-a/client0：合成原因';
+  const got = await capture(() => main(
+    ['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'uname -sr', '--out', 'host-reads/env-client0.txt'],
+    async () => 'synthetic-token-1234',
+    answering({ failed: false, text: said, envelope: { run: { device_reads: [{ statement: { text: said } }] } } }),
+    dir,
+  ));
+  assert.deepEqual([got.code, JSON.parse(got.out)], [0, { read: false, why: said }], got.errors);
+  assert.equal(await readFile(join(dir, 'host-reads', 'env-client0.txt.why'), 'utf8'), said + '\n');
+  await assert.rejects(stat(join(dir, 'host-reads', 'env-client0.txt')));
+});
+
 test('host-read refuses mutating commands and workspace escapes locally before any Hub call', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'host-read-bad-'));
   await mkdir(join(dir, 'existing-dir'), { recursive: true });

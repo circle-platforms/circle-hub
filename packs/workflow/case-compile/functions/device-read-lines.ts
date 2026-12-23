@@ -44,6 +44,15 @@ export function readFileName(line: string): string {
   return line.replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 120) + '.txt';
 }
 
+/** Where a read that brought no output leaves the reason. */
+export const whyFile = (file: string): string => `${file}.why`;
+/** What was not read, one entry for each reason: the Hub names what it was asked for in it, which is taken out where several share it. */
+function notRead(missed: ReadonlyArray<{ what: string; why: string }>): string {
+  const reasons = new Map<string, string[]>();
+  for (const { what, why } of missed) { const reason = why.split(what).join('…').trim().slice(0, 240), names = reasons.get(reason) ?? []; if (!names.includes(what)) names.push(what); reasons.set(reason, names); }
+  return [...reasons].map(([reason, names]) => `${names.join(', ')} (${reason})`).join('; ');
+}
+
 /**
  * Where the files of a note lie: the directory once, as an absolute path, and each file by its name in it. The files are given relative to the
  * working directory; written like that they were looked for in the directory of the run.
@@ -53,12 +62,12 @@ function placeOf(files: readonly string[]): { directory: string; name: (file: st
   return { directory, name: (file) => relative(directory, resolve(file)) };
 }
 
-export function deviceReadNote(device: string, reads: ReadonlyArray<{ line: string; file: string; lines?: number }>, coming: ReadonlyArray<{ line: string; file: string }> = []): string | undefined {
-  if (!reads.length && !coming.length) return undefined;
+export function deviceReadNote(device: string, reads: ReadonlyArray<{ line: string; file: string; lines?: number }>, coming: ReadonlyArray<{ line: string; file: string }> = [], missed: ReadonlyArray<{ what: string; why: string }> = []): string | undefined {
+  if (!reads.length && !coming.length) return missed.length ? `For reference: device ${device} was asked for read-only commands of this brief and gave no output: ${notRead(missed)}` : undefined;
   const place = placeOf([...reads, ...coming].map((row) => row.file));
   const read = reads.map((row) => `"${row.line}" is in ${place.name(row.file)}${row.lines === undefined ? '' : ` (${row.lines} ${row.lines === 1 ? 'line' : 'lines'})`}`);
   const asked = coming.map((row) => `"${row.line}" will be in ${place.name(row.file)} after the read`);
-  return `For reference: device ${device} output for these read-only commands in this brief, in the directory ${place.directory}: ${[...read, ...asked].join(', ')}${asked.length ? '; a read just sent has no file yet when it did not succeed' : ''}. The device had none of this case's configuration when it was read. The output shows only form and layout. It is not the basis of an expected result value`;
+  return `For reference: device ${device} output for these read-only commands in this brief, in the directory ${place.directory}: ${[...read, ...asked].join(', ')}${asked.length ? '; a read just sent has no file yet when it did not succeed' : ''}. The device had none of this case's configuration when it was read. The output shows only form and layout. It is not the basis of an expected result value${missed.length ? `. Not read: ${notRead(missed)}` : ''}`;
 }
 
 /**
@@ -70,13 +79,14 @@ export function hostReadNote(
   reads: ReadonlyArray<{ host: string; file: string; lines?: number }>,
   coming: ReadonlyArray<{ host: string; file: string }> = [],
   own?: string,
+  missed: ReadonlyArray<{ what: string; why: string }> = [],
 ): string | undefined {
-  if (!reads.length && !coming.length) return undefined;
+  if (!reads.length && !coming.length) return missed.length ? `For reference: the test hosts could not be read, so their tools, ports and Python packages are not known: ${notRead(missed)}` : undefined;
   const nameOf = (file: string): string => file.split(/[\\/]/).at(-1)!;
   const mine = (file: string): boolean => own !== undefined && new RegExp(`^c?${own}(?!\\d)`).test(nameOf(file));
   const shown = reads.filter((row) => !/^[a-z]?\d/.test(nameOf(row.file)) || mine(row.file)), others = reads.length - shown.length;
   const place = placeOf([...reads, ...coming].map((row) => row.file));
   const read = shown.map((row) => `${row.host} in ${place.name(row.file)}${row.lines === undefined ? '' : ` (${row.lines} ${row.lines === 1 ? 'line' : 'lines'})`}`);
   const asked = coming.map((row) => `${row.host} will be in ${place.name(row.file)} after the read`);
-  return `For reference: read-only snapshots of the test hosts (env-<host>: tools and listening ports; python-<host>: the version of python3 and its packages), in the directory ${place.directory}: ${[...read, ...asked].join(', ') || 'none of the environment yet'}${others ? `; ${others} more in the same directory were read by the writers of other cases, named by case number and host` : ''}${asked.length ? '; a read just sent has no file yet when it did not succeed' : ''}`;
+  return `For reference: read-only snapshots of the test hosts (env-<host>: tools and listening ports; python-<host>: the version of python3 and its packages), in the directory ${place.directory}: ${[...read, ...asked].join(', ') || 'none of the environment yet'}${others ? `; ${others} more in the same directory were read by the writers of other cases, named by case number and host` : ''}${asked.length ? '; a read just sent has no file yet when it did not succeed' : ''}${missed.length ? `; not read: ${notRead(missed)}` : ''}`;
 }

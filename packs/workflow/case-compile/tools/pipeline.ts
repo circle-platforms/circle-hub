@@ -41,7 +41,7 @@ import { downloadRunToDir } from './download-run.ts';
 import { JEV_STATE_BUDGET_EST_TOKENS, parsePlumbGateError, type PlumbGateErrorCode } from '../functions/plumb-cli.ts';
 import { collapseJsonText } from '../functions/length-literals.ts';
 import { chooseSiblings, neededShapes, planCommandLines, siblingNote, type SiblingPlan } from '../functions/sibling-reference.ts';
-import { deviceReadNote, HOST_ENV_PROBE_LINE, HOST_PACKAGES_LINE, HOST_READS_DIRECTORY, hostReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY } from '../functions/device-read-lines.ts';
+import { deviceReadNote, HOST_ENV_PROBE_LINE, HOST_PACKAGES_LINE, HOST_READS_DIRECTORY, hostReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY, whyFile } from '../functions/device-read-lines.ts';
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { confirmedUnsupported, markedUnsupported } from '../functions/unsupported.ts';
 import { recordedSessionSyntaxRejected } from '../functions/session-rejections.ts';
@@ -449,7 +449,7 @@ async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'>
   const reads = state.host_reads, hostReads = join(workRoot(state), HOST_READS_DIRECTORY);
   const now = Date.now();
   const have: Array<{ host: string; file: string; lines: number }> = [];
-  const coming: Array<{ host: string; file: string }> = [];
+  const coming: Array<{ host: string; file: string }> = [], missed: Array<{ what: string; why: string }> = [];
   const seenFiles = new Set<string>();
   if (reads) {
     const asked = reads.asked ?? (reads.asked = {});
@@ -464,15 +464,16 @@ async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'>
         const target = join(hostReads, readFileName(file));
         try {
           await mkdir(hostReads, { recursive: true });
-          await rm(target, { force: true });
+          for (const old of [target, whyFile(target)]) await rm(old, { force: true });
           gates.start('case-compile', 'host-read.ts', ['--hub', gates.hub, '--booking', reads.booking, '--inventory', reads.inventory, '--host', host, '--line', line, '--out', target, ...(reads.bed ? ['--bed', reads.bed] : [])], `${gates.token}\n`);
           reads.files[name] = target; asked[name] = now; coming.push({ host: name, file: target }); seenFiles.add(target);
         } catch { continue; }
         continue;
       }
       seenFiles.add(kept);
-      const text = await readFile(kept, 'utf8').catch(() => null);
+      const text = await readFile(kept, 'utf8').catch(() => null), why = text === null ? await readFile(whyFile(kept), 'utf8').catch(() => null) : null;
       if (text !== null) have.push({ host: name, file: kept, lines: Math.max(0, text.replace(/\r?\n$/, '').split(/\r?\n/).length - 2) });
+      else if (why !== null) missed.push({ what: host, why });
       else if (now - (asked[name] ?? 0) <= READ_WAIT_MS) coming.push({ host: name, file: kept });
     }
   }
@@ -485,7 +486,7 @@ async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'>
     seenFiles.add(file);
     have.push({ host: name.replace(/^env-/, '').replace(/\.txt$/, ''), file, lines: Math.max(0, text.replace(/\r?\n$/, '').split(/\r?\n/).length - 2) });
   }
-  return hostReadNote(have, coming, own);
+  return hostReadNote(have, coming, own, missed);
 }
 async function deviceReadReference(state: PipelineState, c: CaseState, gates: Pick<Gates, 'run'> & Partial<Gates>): Promise<string | undefined> {
   const hostNote = await hostReadReference(state, gates, c.k).catch(() => undefined);
@@ -497,7 +498,7 @@ async function deviceReadReference(state: PipelineState, c: CaseState, gates: Pi
       const now = Date.now(), asked = reads.asked ?? (reads.asked = {});
       const overdue = Object.values(asked).filter((at) => now - at > READ_WAIT_MS).length;
       const none = overdue >= READ_MISSES_END && !Object.values(reads.lines).some((kept) => existsSync(kept));
-      const have: Array<{ line: string; file: string; lines: number }> = [], coming: Array<{ line: string; file: string }> = [];
+      const have: Array<{ line: string; file: string; lines: number }> = [], coming: Array<{ line: string; file: string }> = [], missed: Array<{ what: string; why: string }> = [];
       const prefixes = declaredReadOnly(await readJson(join(state.plan_dir, 'run.json')).catch(() => null));
       for (const line of readableLines(brief, prefixes, 12)) {
         if (have.length + coming.length >= READ_LINES_PER_CASE) break;
@@ -505,16 +506,17 @@ async function deviceReadReference(state: PipelineState, c: CaseState, gates: Pi
         if (kept === undefined) {
           if (none || !gates.start || !gates.hub || !gates.token || Object.keys(reads.lines).length >= READS_PER_COMPILE) continue;
           const target = join(workRoot(state), READS_DIRECTORY, readFileName(line));
-          await mkdir(dirname(target), { recursive: true }); await rm(target, { force: true });
+          await mkdir(dirname(target), { recursive: true }); for (const old of [target, whyFile(target)]) await rm(old, { force: true });
           gates.start('case-compile', 'device-read.ts', ['--hub', gates.hub, '--booking', reads.booking, '--inventory', reads.inventory, '--device', reads.device, '--line', line, '--out', target, ...(reads.bed ? ['--bed', reads.bed] : [])], `${gates.token}\n`);
           reads.lines[line] = target; asked[line] = now; coming.push({ line, file: target });
           continue;
         }
-        const text = await readFile(kept, 'utf8').catch(() => null);
+        const text = await readFile(kept, 'utf8').catch(() => null), why = text === null ? await readFile(whyFile(kept), 'utf8').catch(() => null) : null;
         if (text !== null) have.push({ line, file: kept, lines: Math.max(0, text.replace(/\r?\n$/, '').split(/\r?\n/).length - 2) });
+        else if (why !== null) missed.push({ what: line, why });
         else if (now - (asked[line] ?? 0) <= READ_WAIT_MS) coming.push({ line, file: kept });
       }
-      deviceNote = deviceReadNote(reads.device, have, coming);
+      deviceNote = deviceReadNote(reads.device, have, coming, missed);
     }
   }
   return [deviceNote, hostNote].filter(Boolean).join('；') || undefined;

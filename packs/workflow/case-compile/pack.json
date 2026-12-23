@@ -339,8 +339,8 @@
     },
     {
       "path": "functions/device-read-lines.ts",
-      "sha256": "36edf14f90636657333bc9239da085c7f501ab85d53c301ae2bc583472aa6234",
-      "size": 6449
+      "sha256": "1e73a3787b539ad8a46112ff3a1a8e0153825a79c264430e5d1cd9995dc158b5",
+      "size": 7669
     },
     {
       "path": "functions/dispatch-policy.ts",
@@ -1334,8 +1334,8 @@
     },
     {
       "path": "tools/device-read.ts",
-      "sha256": "5da119a426bfd2864cfa7681bc67adf3cbb0dc9bfcbdb62396360840ed21fbf1",
-      "size": 5104
+      "sha256": "4f9b672819e91e141632b1b803206071f9c3eb4f68323dd58a786d6e076ec619",
+      "size": 5319
     },
     {
       "path": "tools/download-returns.cli.json",
@@ -1389,8 +1389,8 @@
     },
     {
       "path": "tools/host-read.ts",
-      "sha256": "cd081411263cdab19699f40cdfcaf46edaab060f4e110b8c7da3dd1d1f37f5aa",
-      "size": 5197
+      "sha256": "97d4a7bd053af480464126e3e0f544e38b88a523bd2a19e58ed3db49008894d2",
+      "size": 5529
     },
     {
       "path": "tools/install-build.md",
@@ -1434,8 +1434,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "6d7c4bc82433e255c2819b1c17b04b30ca748ce7aa7af088b4aaf50113f27f0a",
-      "size": 218466
+      "sha256": "ac7081246cdbc6ca38d9d37d47d2e23e648bb393119e4f36c8232f655d2057c3",
+      "size": 218977
     },
     {
       "path": "tools/plan-fields.md",
