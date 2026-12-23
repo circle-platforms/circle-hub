@@ -179,8 +179,8 @@
     },
     {
       "path": "functions/batch-runs.ts",
-      "sha256": "c1649f46cafb0ecaeae467459f34b71f0629776e6d1851183d765b8ed4a114fe",
-      "size": 8301
+      "sha256": "c97a444ca2808753d89990440ff16c55614a730f96f3089b6209aaeff7494a20",
+      "size": 8068
     },
     {
       "path": "functions/bed.ts",
@@ -334,8 +334,8 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "af4333962b3865667b38ac9e7cd2ad047e0988b4503e3feb50c0d12416d15896",
-      "size": 102820
+      "sha256": "14e6eebbee8197d62668c36b51e1a58d999f108b46aa206bad111811dbe16707",
+      "size": 102651
     },
     {
       "path": "functions/device-defect.ts",
@@ -854,8 +854,8 @@
     },
     {
       "path": "functions/round-position.ts",
-      "sha256": "b4d00db1723efa951e0c3007705550f925161f0aad53cc9d81a7d36015c56521",
-      "size": 44174
+      "sha256": "fc03502ba81a9e0e6c660eeedff0c335774f17d652cc073d3102d9a6b2ef9b3c",
+      "size": 44455
     },
     {
       "path": "functions/runner-version.ts",
@@ -939,8 +939,8 @@
     },
     {
       "path": "functions/stop-words.ts",
-      "sha256": "990b01c27263d8e08fbefdcdeafadb2092ac943f80a1d7d8e5a340ff8551549e",
-      "size": 3590
+      "sha256": "22b5e08948b9040897699081584aee2214e0619151c33b856c6d3c9fe6646bfb",
+      "size": 3975
     },
     {
       "path": "functions/subagent-roles.ts",
@@ -1544,8 +1544,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "9e2fa9ae5534d96ecf45e3a5064c79ea6d4ca58bc25f34f1da0dd4cde2af1b4f",
-      "size": 313654
+      "sha256": "6ea53f7e45fa32dfa4359b17d7c18f7185a11fdc5bb74ca0312a0811302caf52",
+      "size": 315832
     },
     {
       "path": "tools/plan-fields.md",

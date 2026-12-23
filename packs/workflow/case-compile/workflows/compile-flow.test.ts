@@ -471,9 +471,6 @@ test('a compile that delivers nothing tells why each case stopped, with the word
   const ways: Array<[string, Options, (told: string, said: string) => boolean]> = [
     ['writer_skipped', { writerResult: (label) => { const k = label.split(' ')[1]!; writeFileSync(join('cases', k, 'plan', k + '.json'), JSON.stringify({ item: 'doc:00', handling: 'skipped', reason: '测试环境里没有第二台设备' })); return { outcome: 'written', reason: '' }; } }, (told, said) => told.includes('测试环境里没有第二台设备') && said.includes('测试环境里没有第二台设备')],
     ['plan_refused', { gate: (tool) => (tool === 'check-plan.ts' ? { code: 65, stdout: JSON.stringify({ mode: 'plan', ok: false, problems }), stderr: '' } : undefined) }, (told, said) => !told.includes('command tree') && said.includes('/steps/0') && /… \[\d+ more characters\]$/.test(said)],
-    ['audit_unfinished', { gate: (tool) => (tool === 'fidelity-apply.ts' ? { code: 69, stdout: '', stderr: '暂时不可用：run.json 读不出' } : undefined) }, (told, said) => said.includes('run.json 读不出')],
-    ['audit_unfinished', { gate: (tool) => (tool === 'fidelity-apply.ts' ? { code: 0, stdout: JSON.stringify({ ready: false, attention: [{ file: '00.json', state: '未知', message: '00.12345678.verdict.json 不是合法的 JSON' }], rows: [] }), stderr: '' } : undefined) }, (told, said) => said.includes('不是合法的 JSON')],
-    ['audit_unfinished', { gate: (tool) => (tool === 'fidelity-apply.ts' ? { code: 0, stdout: JSON.stringify({ ready: false, attention: [{ file: '00.json', state: '未确认', message: '保留了，却没有指出哪几步' }], rows: [{ n: 'a1', verdict: 'preserved', step_indices: [] }] }), stderr: '' } : undefined) }, (told, said) => said.includes('没有指出哪几步')],
     ['audit_refused', { gate: (tool) => (tool === 'fidelity-apply.ts' ? { code: 0, stdout: JSON.stringify({ ready: false, attention: [{ file: '00.json', state: '未确认', message: '把“三次”写成一次' }], rows: [{ n: 'a1', verdict: 'changed', step_indices: [1], rationale: '把“三次”写成一次' }] }), stderr: '' } : undefined) }, (told, said) => said.includes('把“三次”写成一次')],
   ];
   for (const [kind, options, right] of ways) {
@@ -1713,6 +1710,12 @@ test('a compile of which the Hub judges nothing stops with what the Hub said and
   hubJudges = true;
   const writers = w.started.length, done = await w.run(startArgs());
   assert.deepEqual([done.status, stages(), w.started.length - writers, w.deviceRuns.n], ['done', ['ready'], 0, 1], String(done.reason ?? ''));
+
+  // A check that is broken for every case is asked about until a second case alone is not judged, and once more when the cases are taken up: down to each of the eight it would be sixty hand-ins.
+  const asked: number[] = [], broken = await makeWorld({ cases: 8, unjudged: ({ cases, stage }) => (stage === 'merge' ? (asked.push(cases.length), cases) : undefined) });
+  assert.deepEqual([(await broken.run(startArgs())).status, stages(), broken.deviceRuns.n], ['stopped', Array(8).fill('excluded'), 0]);
+  const pass = [8, 8, 4, 4, 4, 4, 1, 1, 3, 3, 1, 1];
+  assert.deepEqual(asked, [...pass, ...pass]);
 });
 
 test('a run for the cases that wait which cannot be opened holds nothing back: the others are delivered, and the log says why', async () => {
@@ -1761,6 +1764,23 @@ test('a model service that answers nobody stops the launch and takes no case out
   broken = false;
   assert.equal((await later.run(startArgs())).status, 'done');
   assert.deepEqual([stages(), labelsOf(later, '编写')], [['ready'], 1], 'the finished plan is audited, not written again');
+});
+
+test('an audit that was not made, or left no verdict that can be used, ends no case: the finished plan waits, and the next launch audits it without its writer', async () => {
+  const unusable = (state: string, message: string, rows: unknown[]) => ({ code: 0, stdout: JSON.stringify({ ready: false, attention: [{ file: '00.json', state, message }], rows }), stderr: '' });
+  for (const [applied, said] of [
+    [{ code: 69, stdout: '', stderr: '暂时不可用：run.json 读不出' }, 'run.json 读不出'],
+    [unusable('未知', '00.12345678.verdict.json 不是合法的 JSON', []), '不是合法的 JSON'],
+    [unusable('未确认', '保留了，却没有指出哪几步', [{ n: 'a1', verdict: 'preserved', step_indices: [] }]), '没有指出哪几步'],
+  ] as const) {
+    let broken = true;
+    const w = await makeWorld({ cases: 1, gate: (tool) => (broken && tool === 'fidelity-apply.ts' ? { ...applied } : undefined) }), stopped = await w.run(startArgs()), [c] = readJson('pipeline.json').cases;
+    assert.match(String(stopped.reason), /^暂时不可用：没有可以交付的用例，其中 1 条还没有得到判断（独立审核没有给出结论）。/, said);
+    assert.deepEqual([stopped.status, c.stage, c.stop_kind, c.stopped.includes(said), inPipeline(w.commands, 'stop').length], ['stopped', 'excluded', 'audit_unfinished', true, 0]);
+    broken = false;
+    const done = await w.run(startArgs());
+    assert.deepEqual([done.status, stages(), labelsOf(w, '编写'), w.deviceRuns.n], ['done', ['ready'], 1, 1], String(done.reason ?? ''));
+  }
 });
 
 test('a case whose subagent alone is never answered stops one launch; the next one asks again and goes on without it', async () => {

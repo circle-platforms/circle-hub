@@ -26,10 +26,13 @@ export const STOPS = {
 } as const;
 export type StopKind = keyof typeof STOPS;
 /**
- * Stops that say nothing of the case: whoever was to judge it gave no judgement. The Hub took what was handed in, twice, and came to none, or every call of a subagent brought no answer. Only a judgement
- * that was made ends a case, so this one waits: what was finished of it stays as it is, and it goes on from there once the others have ended and at every later launch (tools/pipeline.ts reopen --waiting).
+ * Stops that say nothing of the case: whoever was to judge it gave no judgement. The Hub took what was handed in, twice, and came to none, or never answered for a record; every call of a subagent
+ * brought no answer; or the audit of a plan was not made, or left no verdict that can be used, from a second auditor either. Only a judgement that was made ends a case, so this one waits: what was
+ * finished of it stays as it is, and it goes on from there once the others have ended and at every later launch (tools/pipeline.ts reopen --waiting).
  */
-export const WAITS: ReadonlySet<StopKind | undefined> = new Set<StopKind>(['recompose_unanswered', 'record_unjudged', 'audit_unanswered', 'hub_unjudged']);
+export const WAITS: ReadonlySet<StopKind | undefined> = new Set<StopKind>(['recompose_unanswered', 'record_unanswered', 'record_unjudged', 'audit_unanswered', 'audit_unfinished', 'hub_unjudged']);
+/** Of these, the ones whose plan is finished and has had no audit to its end. */
+export const auditOpen = (kind: StopKind | undefined): boolean => kind === 'audit_unanswered' || kind === 'audit_unfinished';
 /**
  * `said`: the words of whoever stopped the case. The reason a writer gives for leaving a case out is written for people, so they read it, and so do the statements of the Hub, which are all that is
  * known of a case it did not judge. A state written before the kinds were recorded has no kind.

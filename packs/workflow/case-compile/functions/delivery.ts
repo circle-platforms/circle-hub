@@ -433,12 +433,12 @@ function observation(h: CaseOutcome['history'][number]): string {
     : '执行器报' + terminalLabel(verdict) + '，独立验证' + terminalLabel(h.verdict);
   return verdict === 'pass' ? '执行器报通过，这次结果没有被采用' : verdict === 'fail' ? '执行器报未通过，这次结果没有被采用' : h.verdict === 'error' ? '检查过程出错，没有得出结论' : h.verdict === 'none' ? '未执行，没有得出结论' : '没有得出结论';
 }
-export function timeline(outcome: CaseOutcome, excluded: boolean): string {
+export function timeline(outcome: CaseOutcome): string {
   const events = [
     ...outcome.history.map(h => ({ ordinal: h.ordinal, text: `第 ${h.ordinal} 次测试执行：${observation(h)}${h.audit ? `（设备输出有执行失败原话“${h.audit.line}”，自动化用例没有检查这一行）` : ''}` })),
     ...(outcome.not_executed ?? []).map(n => ({ ordinal: n.ordinal, text: `第 ${n.ordinal} 次未执行：${publicWords(n.reason)}` })),
   ].sort((a, b) => a.ordinal - b.ordinal);
-  if (!events.length) return outcome.ran_before ? `换编译包以前测试执行过 ${outcome.ran_before} 次，换包以后没有再测试执行。` : excluded ? '未做测试执行，这条测试用例未完成脚本编写。' : '未做测试执行。';
+  if (!events.length) return outcome.ran_before ? `换编译包以前测试执行过 ${outcome.ran_before} 次，换包以后没有再测试执行。` : '未做测试执行。';
   return events.map(event => event.text).join('；') + '。';
 }
 
@@ -684,7 +684,7 @@ function caseParts(input: ReportInput, outcome: CaseOutcome): { what: string; wh
   if (!outcome.closing && !outcome.history.length && unsentFacts.length) return { what: '没有发到设备，没有得出结论', why: `原因（${PROGRAM_CHECK}）：${[...new Set(unsentFacts.map(f => publicWords(f.fact)))].join('；')}`, next: [...new Set(unsentFacts.map(f => publicWords(f.next_action)))].join('；') };
   const unexecuted = outcome.not_executed?.at(-1);
   if (!outcome.closing && !outcome.history.length && unexecuted) return { what: '没有在设备上执行，没有得出结论', why: `原因（${PROGRAM_CHECK}）：${publicWords(unexecuted.reason)}`, next: publicWords(unexecuted.next_action) };
-  if (outcome.unwritten && !outcome.closing && !outcome.history.length) return { what: outcome.ran_before ? `换编译包以前测试执行过 ${outcome.ran_before} 次，换包以后没有再测试执行` : '没有写成自动化用例，未执行测试', why: whyOf(input, outcome, []) };
+  if (outcome.unwritten && !outcome.closing && !outcome.history.length) return { what: outcome.ran_before ? `换编译包以前测试执行过 ${outcome.ran_before} 次，换包以后没有再测试执行` : '未执行测试', why: whyOf(input, outcome, []) };
 
   const sourceMissing = [...new Set([...(outcome.basis?.gaps ?? []).flatMap(gap => gap.missing ? [gap.missing] : []), ...(observed?.missing_facts?.length ? ['设备输出的完整性前提尚未验证'] : observed?.missing_fact ? [observed.missing_fact] : [])])];
   if (outcome.pending?.length) return { what: `${observed ? `测试执行 ${outcome.history.length} 次，最后一次${observation(observed)}` : '未执行测试'}，尚不能交付`, why: whyOf(input, outcome, [...new Set([...sourceMissing, ...outcome.pending])]), next: `${exits.length ? exits.join('；') : observed?.missing_facts?.length ? '由测试环境管理员补齐设备输出完整性所需事实后重评' : (observed?.next_action ? publicWords(observed.next_action) : undefined) ?? '由模型将本条计划交给 Hub 取得具名缺失事实；若测试用例与手册或规格书冲突，补齐两段逐字引文交用户裁定'}；可重入，不表示必须停止编写` };
@@ -765,7 +765,7 @@ function section(input: ReportInput, outcome: CaseOutcome, level = '##'): string
     caseConclusion(input, outcome),
     ...checkpointLines(input, outcome),
     ...rewriteLines(input, outcome),
-    '', `**发生了什么**：${timeline(outcome, input.excluded.includes(outcome.autoid))}`,
+    '', `**发生了什么**：${timeline(outcome)}`,
     ...rulings.flatMap(row=>['','**用户已记录的决定（卡片原文）**',...(reportableProse(row.ruling)?fence(row.ruling):['决定原文含内部引用，完整内容见机器资料'])]),
     ...(input.files.unsuccessful && input.assembly.unsuccessful?.sources[outcome.autoid] ? ['', executed ? `这份 Excel 里这条的写法已在第 ${executed.ordinal} 次测试执行中执行。` : unexecuted ? `这份 Excel 采用的这份写法在第 ${unexecuted.ordinal} 次测试执行中没有在设备上执行${outcome.history.length ? '；上面的记录来自较早一次实际到设备的测试执行' : '，还没有设备输出'}。` : '这份 Excel 采用最后一次写好的自动化用例；这份写法尚未发到设备，上面的记录来自较早一次实际到设备的测试执行。'] : []),
     ...(input.unsent ?? []).filter((u) => outcome.history.length > 0 && u.items.includes(outcome.autoid)).flatMap((u) => ['', `另有一次测试执行没有发到设备，不算一次测试执行：${reportFacts(u).length ? [...new Set(reportFacts(u).map((m) => publicWords(m.fact)))].join('；') : '原因缺少可读取的记录'}。下一步：${reportFacts(u).length ? [...new Set(reportFacts(u).map((m) => publicWords(m.next_action)))].join('；') : publicWords(u.next_action ?? '联系测试环境管理员检查未发出的原因')}。`]),
