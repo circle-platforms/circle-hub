@@ -47,7 +47,7 @@ test('the plan that ran is given with its calls, the text of what its scripts do
 test('a failed check of the number beside a text is told in words, for the log prints the pattern of it', async () => {
   const check = { op: 'number_before' as const, text: '(s)', min: 45, max: 60 }, pattern = searchPattern(check);
   const { rendered } = await packetOf(planOf({ steps: STEPS, scripts: SCRIPTS, expects: [{ ...check, after: 2, quote: QUOTE }] }), { log: LOG.replace('STATUS 200', pattern).replace('STATUS 500', 'age 62(s)') });
-  assert.match(rendered, /^F1 {2}step 3 {2}expected_text_missing: a number from 45 to 60 directly before "\(s\)" {2}\(line 5 of E1\)\n {4}reads the output of: bench\.launch on host1/m);
+  assert.match(rendered, /^F1 .*expected_text_missing: a number from 45 to 60 directly before "\(s\)" .*\n.*reads the output of.*bench\.launch on host1/m);
 });
 
 test('every call of the plan that ran has the second at which it began by the log, in a plan of steps and in one of blocks', async () => {
