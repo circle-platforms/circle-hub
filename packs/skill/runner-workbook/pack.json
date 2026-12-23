@@ -38,8 +38,8 @@
     },
     {
       "path": "functions/modules/workbook-writer/zip-store.ts",
-      "sha256": "613fcb81036e6991ab907de8193a5a91d7a601fdfe839d981e2d2a437dda4e96",
-      "size": 2351
+      "sha256": "58ed5a54e7b76159fcd14ae137a0b249c90d45d504ca4efcfd7de9786d4217f1",
+      "size": 2151
     },
     {
       "path": "skill.json",

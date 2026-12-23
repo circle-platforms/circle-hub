@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { recognize, parserKey } from '../../../../hub/refs/api.ts';
 import { unzipSync } from 'fflate';
-import { generateWorkbook, GenerationError, GENERATOR } from './generate.ts';
+import { canonicalJson } from './canonical-json.ts';
+import { caseRecipe, generateWorkbook, GenerationError, GENERATOR, recipeDigest } from './generate.ts';
 import { crc32 } from './generated/skills/runner-workbook/workbook-writer/zip-store.ts';
 import { generationFixture } from '../testing/workbook.ts';
 import { runtimeDocument } from '../testing/runtime.ts';
@@ -53,6 +54,13 @@ test('same recipe gives identical XLSX bytes; a slot change changes the artifact
   assert.equal(golden.generator, GENERATOR, 'the golden digest was made for this version');
   assert.equal(hash(first), golden.sha256, 'runner-workbook extraction must remain bit-identical to golden XLSX');
   const next = generationFixture(); next.slots.steps[0].args[0] = 'widget health interval 61';next.fields.command_catalog=planCommands(next.contract,next.profile,next.slots,COMMAND_CATALOG).catalog; assert.notEqual(hash(first), hash(generateWorkbook(next)));
+});
+test('the recipe digest is that of the canonical JSON of the recipes, of one case alone or of several in their order', () => {
+  const of = (value: unknown) => createHash('sha256').update(canonicalJson(value)).digest('hex'), recipe = (title: string, wait = 300) => { const input = generationFixture(); input.fields.title = title; return caseRecipe({ ...input, profile: { ...input.profile, max_wait_seconds: wait } }, input.slots); };
+  const [one, two, longer] = [recipe('合成用例'), recipe('合成用例 "二"\n'), recipe('合成用例三', 301)];
+  assert.equal(recipeDigest([one]), of(one));
+  assert.equal(recipeDigest([one, two]), of({ cases: [one, two] })); assert.notEqual(recipeDigest([one, two]), recipeDigest([two, one]));
+  assert.equal(recipeDigest([one, { ...two, profile: one.profile }, longer]), of({ cases: [one, two, longer] }), 'cases that hold one profile object and a case with a profile of its own');
 });
 test('STORE ZIP headers, CRC, offsets, timestamps, members and central directory are exact', () => {
   assert.equal(crc32(Buffer.from('123456789')), 0xcbf43926);
