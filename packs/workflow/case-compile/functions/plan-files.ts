@@ -33,8 +33,8 @@ async function textIn(folder: string, name: unknown): Promise<{ text: string } |
   try { return { text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(found) }; } catch { return { why: `${path} is not UTF-8 text` }; }
 }
 
-/** A plan as the program writes one. */
-export const planText = (plan: unknown): string => JSON.stringify(plan, null, 1) + '\n';
+/** A plan as the program writes one, two blanks to a level: read_file shows a line behind its number and one blank, and of a draft with one blank to a level 49 of 219 edits missed by that blank. */
+export const planText = (plan: unknown): string => JSON.stringify(plan, null, 2) + '\n';
 /** The bytes of a writer's plan as one plan, which the digests of the pipeline and of the self-check are taken of: its own where everything stood in it, as in 3.39.0. */
 export const wholeBytes = (found: Buffer, written: unknown, whole: unknown): Buffer => (whole === written ? found : Buffer.from(planText(whole)));
 

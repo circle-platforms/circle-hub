@@ -76,3 +76,7 @@ test('a text in the plan is taken before its file, and the writer is told where 
   assert.deepEqual((got.plan as Rows).steps.map((row) => row.file), [{ path: '/tmp/a.sh', content: 'echo 1' }, { path: '/tmp/x.sh', content: 'echo 1' }, { path: '/tmp/read.sh', content: 'echo 3' }, { path: '/srv/read.sh', content: 'echo 1' }]);
   assert.deepEqual((await readdir(folder)).sort(), ['a.sh', 'b.sh', 'hold.py', 'read.sh', 'same.py'], 'reading changes nothing');
 }));
+
+test('a plan is written with two blanks to a level, so that the blank read_file shows before a line is not taken for one of them', () => {
+  assert.equal(planText({ steps: [{ object: 'dut0' }] }), '{\n  "steps": [\n    {\n      "object": "dut0"\n    }\n  ]\n}\n');
+});
