@@ -123,6 +123,24 @@ async function statesIn(root: string): Promise<Array<{ state: { cases: unknown[]
   }
   return out;
 }
+/**
+ * The newest run of each case in these rounds, oldest first, that reached a device with the build of the plan run `run`: its verdict and the directory of its returns. A pass whose checks were given the replies of other
+ * commands is no pass here either.
+ */
+export async function newestVerdicts(root: string, rounds: readonly string[], run: string): Promise<Map<string, { verdict: string; returns: string }>> {
+  const build = await buildOf(dirname(resolve(root, run))), out = new Map<string, { verdict: string; returns: string }>();
+  for (const round of rounds) {
+    if (await buildOf(join(root, round)) !== build) continue;
+    for (const batch of await roundReturns(join(root, round)).catch(() => [])) for (const job of (batch.index.jobs as unknown[]).filter(isRecord)) for (const row of (Array.isArray(job.rows) ? job.rows : []).filter(isRecord)) {
+      // One that another case kept from running says nothing newer.
+      if (row.not_executed) continue;
+      const log = row.verdict === 'pass' && typeof row.log === 'string' ? await readFile(join(batch.dir, row.log), 'utf8').catch(() => '') : '';
+      out.set(String(row.item), { verdict: misreadChecks(log, 'passed').length ? 'inconc' : String(row.verdict ?? ''), returns: relative(root, batch.dir) });
+    }
+  }
+  return out;
+}
+
 /** A digest of the device returns in a work folder: as long as it is the same, so is what compileRuns reads there. Null where nothing has come back. */
 export async function returnsDigest(root: string): Promise<string | null> {
   const found: string[] = [];
