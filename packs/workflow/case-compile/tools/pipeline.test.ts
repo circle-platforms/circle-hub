@@ -252,7 +252,7 @@ test('before a case is written the booked device is asked, without waiting, for 
   const step = await next(w.state, '重组 00', { ...gates(w.run), start: w.start });
   assert.deepEqual(step.actions.map((a) => a.label), ['编写 00']);
   assert.equal(w.calls.some((c) => c.tool === 'case-compile/device-read.ts'), false, 'no read is waited for: the dispatch is not held');
-  assert.deepEqual(w.started.map((s) => [s.tool, s.args, s.stdin]), ['show widget name', 'show widget size'].map((line) => ['case-compile/device-read.ts', ['--hub', 'http://127.0.0.1:9/mcp', '--booking', 'run_01bookingbookingbooking0', '--inventory', 'doc:doc:selected-inventory', '--device', 'dev0', '--line', line, '--out', join('device-reads', line.replaceAll(' ', '-') + '.txt'), '--bed', 'bed-a'], 'synthetic-token-1234\n']), 'the command with only optional parameters is asked for as its words alone; the token goes on standard input');
+  assert.deepEqual(w.started.map((s) => [s.tool, s.args, s.stdin]), ['show widget name', 'show widget size'].map((line) => ['case-compile/device-read.ts', ['--hub', 'http://127.0.0.1:9/mcp', '--booking', 'run_01bookingbookingbooking0', '--inventory', 'doc:doc:selected-inventory', '--device', 'dev0', '--line', line, '--out', join('device-reads', line.replaceAll(' ', '-') + '.txt'), '--bed', 'bed-a', '--wait', '540'], 'synthetic-token-1234\n']), 'the command with only optional parameters is asked for as its words alone; the token goes on standard input');
   const first = w.noteOf()!;
   for (const fact of ['dev0', 'show widget name', 'show widget size', `in the directory ${resolve('device-reads')}`, 'show-widget-name.txt', 'show-widget-size.txt']) assert.ok(first.includes(fact), fact);
 });
@@ -3025,6 +3025,20 @@ test('startup host snapshots probe representative client and servers via host-re
   const at = started.length;
   await resume(state, { ...gates(t.run), start });
   assert.deepEqual(started.slice(at).map((s) => s.args[s.args.indexOf('--out') + 1]), ['clientc', 'clientd', 'server231', 'server213', 'server999'].map((host) => join('host-reads', `python-${host}.txt`)));
+
+  // What brought nothing is sent again when its time is over, three times in all: a host that gave a reason, and those whose read ended without one. A text that is there is not.
+  const sentSince = (from: number) => started.slice(from).map((s) => s.args[s.args.indexOf('--out') + 1]!.replace(/^.*\//, ''));
+  const silent = ['env-server231.txt', 'env-server213.txt', 'python-clientd.txt', 'python-server231.txt', 'python-server213.txt', 'python-server999.txt'];
+  for (const [round, wanted] of [[1, silent], [2, silent], [3, []]] as const) {
+    let from = started.length;
+    await resume(state, { ...gates(t.run), start });
+    assert.deepEqual(sentSince(from), [], `round ${round}: nothing is sent again within its time`);
+    for (const name of Object.keys(state.host_reads!.asked)) state.host_reads!.asked[name]! -= 11 * 60_000;
+    from = started.length;
+    await resume(state, { ...gates(t.run), start });
+    assert.deepEqual(sentSince(from), wanted, `round ${round}`);
+  }
+  assert.ok(started.every((s) => s.args[s.args.indexOf('--wait') + 1] === '540'), 'a read nobody waits for may wait nine minutes for the Hub');
 });
 
 test('writeEnded removes stray sibling json scratch files from cases/<k>/plan before running cmd-verify-plumb', async () => {

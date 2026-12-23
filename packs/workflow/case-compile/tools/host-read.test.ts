@@ -170,3 +170,14 @@ test('host-read reports Hub failures or timeouts as {read:false, why} with exit 
     assert.equal(existsSync(join(dir, rel)), false, name);
   }
 });
+
+test('a read waits two minutes for the Hub, or as long as --wait says', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'host-read-wait-')), waits: number[] = [];
+  const args = ['--hub', 'http://127.0.0.1:1/mcp', '--booking', 'run_01bookingbookingbooking0', '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'uname -a', '--out', 'host-reads/a.txt'];
+  const ask = (more: string[]) => main([...args, ...more], async () => 'synthetic-token', (_origin, _bearer, timeoutMs) => { waits.push(timeoutMs); return async () => { throw new NotReady('no answer'); }; }, dir);
+  assert.equal(await ask([]), 0);
+  assert.equal(await ask(['--wait', '540']), 0);
+  assert.deepEqual(waits, [120_000, 540_000]);
+  for (const wrong of ['0', '1801', '5m', '-3', '1.5']) assert.notEqual(await ask(['--wait', wrong]), 0, wrong);
+  assert.equal(waits.length, 2, 'a wrong wait asks nothing');
+});
