@@ -54,11 +54,13 @@ export interface Gathered {
   problems: Array<{ code: string; pointer: string; message: string }>;
   /** Where a text stands in the plan and its file says something else. */
   advice: string[];
+  /** Those files. */
+  over: string[];
 }
 /** A writer's plan with the texts of the files beside it, which are read from `folder` and from nowhere else. A text that stands in the plan is taken before its file. */
 export async function gather(written: unknown, folder: string): Promise<Gathered> {
-  const files = new Set<unknown>(), problems: Gathered['problems'] = [], advice: string[] = [];
-  if (!isPlanIr(written)) return { plan: written, files: [], problems, advice };
+  const files = new Set<unknown>(), problems: Gathered['problems'] = [], advice: string[] = [], over: string[] = [];
+  if (!isPlanIr(written)) return { plan: written, files: [], problems, advice, over };
   const plan = structuredClone(written), texts = textsOf(plan);
   let changed = false;
   for (const { at, row, field, file } of texts) {
@@ -74,9 +76,9 @@ export async function gather(written: unknown, folder: string): Promise<Gathered
     const name = file ?? (typeof row.path === 'string' && !files.has(basename(row.path)) ? basename(row.path) : null), text = row[field];
     if (typeof text !== 'string' || !isPlain(name)) continue;
     const beside = await ownFile(join(folder, name));
-    if (Buffer.isBuffer(beside) && !beside.equals(Buffer.from(text))) advice.push(`${at}: ${field} stands in the plan, and ${join(folder, name)} holds another text. The one in the plan is taken`);
+    if (Buffer.isBuffer(beside) && !beside.equals(Buffer.from(text))) { over.push(name); advice.push(`${at}: ${field} stands in the plan, and ${join(folder, name)} holds another text. The one in the plan is taken`); }
   }
-  return { plan: changed ? plan : written, files: [...files].map(String), problems, advice };
+  return { plan: changed ? plan : written, files: [...files].map(String), problems, advice, over };
 }
 
 /**
@@ -87,11 +89,12 @@ export function spread(whole: unknown): { plan: unknown; files: Map<string, stri
   const files = new Map<string, string>();
   if (!isPlanIr(whole)) return { plan: whole, files };
   const plan = structuredClone(whole), texts = textsOf(plan);
-  const scripts = texts.flatMap(({ field, file }) => (field === 'program' ? [String(file)] : []));
+  const taken = texts.flatMap(({ file }) => (typeof file === 'string' ? [file] : []));
   const freeName = (path: unknown): string | undefined => {
-    const { name, ext } = parse(String(path));
-    let free = name + ext;
-    for (let n = 2; isAmong(free, [...scripts, ...files.keys()]); n++) free = `${name}_${n}${ext}`;
+    // The file tools of the client refuse the names of keys and settings, such as server.pem and .env, and a writer has to read and change what is put here.
+    const { base, name, ext } = parse(String(path)), kept = /^\.(?:py|sh)$/i.test(ext) ? { name, ext } : { name: base, ext: '.txt' };
+    let free = kept.name + kept.ext;
+    for (let n = 2; isAmong(free, [...taken, ...files.keys()]); n++) free = `${kept.name}_${n}${kept.ext}`;
     return typeof path === 'string' && isPlain(free) ? free : undefined;
   };
   for (const { row, field, file } of texts) {

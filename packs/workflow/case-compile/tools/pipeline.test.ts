@@ -3128,6 +3128,30 @@ test('manuals published again while the note of an audit waits for a writer: it 
   assert.match(note('write', e), /not the same any more: manual\/limits\. Your plan rests on them/);
 });
 
+test('an audit that goes on after a renewal that could not open its run is given the whole plan, although the renewal had put its texts into files', async () => {
+  const { state, c, t } = await givenBack(), folder = readdirSync(CASE1).sort();
+  assert.ok(folder.includes('hold.py') && JSON.parse(inPlan('01.json')).scripts[0].program === undefined, folder.join());
+  Object.assign(c, { stage: 'auditing' });
+  await mkdir(join('cases', '01', 'audit'), { recursive: true });
+  for (const name of ['01.x.brief.json', '01.x.verdict.json']) await writeFile(join('cases', '01', 'audit', name), '{}');
+  let seen: unknown;
+  const holds: RunTool = async (skill, tool, args, stdin) => {
+    if (tool !== 'fidelity-apply.ts') return t.run(skill, tool, args, stdin);
+    seen = JSON.parse(readFileSync(join(flagOf(args, '--plans')!, '01.json'), 'utf8')).scripts;
+    return ok(JSON.stringify({ ready: true, merged: [], skipped: [], attention: [], rows: [] }));
+  };
+  await next(state, '审计 01', gates(holds));
+  assert.deepEqual([c.stage, seen], ['ready', withTexts().scripts]);
+});
+
+test('a file beside a plan that the plan passed over goes when the plan is taken: no later note names a text that is not there', async () => {
+  const { state, g } = await givenBack(), own = JSON.parse(inPlan('01.json'));
+  own.scripts[0].program = 'print(2)\n';
+  await writeFile(join(CASE1, '01.json'), JSON.stringify(own, null, 1));
+  await next(state, '编写 01', g);
+  assert.deepEqual([readdirSync(CASE1), JSON.parse(inPlan('01.json')).scripts[0].program], [['01.json'], 'print(2)\n']);
+});
+
 test('manuals published again while a writer had its texts in files: the plan names the tree that is read now, and is still what ran', async () => {
   const { state, cases: [, , c], open, g, note } = await republished(), folder = join('cases', '02', 'plan'), { scripts, steps, ...rest } = withTexts();
   const expects = (letter: string, n: number) => [{ after: 2, locator: { reference: entryAt(letter, 'commands/pool', n) } }], whole = { ...rest, item: 'doc:02', expects: expects('a', 1), scripts, steps };

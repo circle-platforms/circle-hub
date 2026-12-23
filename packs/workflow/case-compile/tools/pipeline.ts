@@ -386,20 +386,28 @@ function writerFile(c: CaseState): string {
 }
 
 /** What a writer left, as one plan with the texts of the files beside it, and the bytes of that plan, which every digest is taken of. `apart`: the file itself does not hold these bytes. */
-async function writerPlan(path: string): Promise<{ plan: unknown; bytes: Buffer; files: string[]; apart: boolean } | null> {
+async function writerPlan(path: string): Promise<{ plan: unknown; bytes: Buffer; files: string[]; over: string[]; apart: boolean } | null> {
   const found = await ownFile(path);
   if (found === null) return null;
   if (typeof found === 'string') throw new CallFailure('invalid_parameters', `--state 里的编写目标 ${path} 不符合文件要求`, '目标须为当前用户独有写权限的普通文件，只有一个硬链接，大小不超过 Hub 客户端读取文件的上限', inEnglish(`the plan file ${path} ${found}`, 'The plan is a regular file with one hard link that only its owner can write'));
   let written: unknown = null;
   try { written = JSON.parse(found.toString('utf8')); } catch { /* left unfinished: its bytes are what there is */ }
-  const { plan, files } = await gather(written, dirname(path));
-  return { plan, bytes: wholeBytes(found, written, plan), files, apart: plan !== written };
+  const { plan, files, over } = await gather(written, dirname(path));
+  return { plan, bytes: wholeBytes(found, written, plan), files, over, apart: plan !== written };
 }
 const writerBytes = async (path: string): Promise<Buffer | null> => (await writerPlan(path))?.bytes ?? null;
 /** Puts a plan in the place of the one a writer left. The files that it holds the texts of now go after it: until then a text is in both, and the one in the plan is taken. */
 async function putPlan(path: string, bytes: string | Uint8Array, files: readonly string[]): Promise<void> {
   await replaceFile(path, bytes);
   for (const name of files) await rm(join(dirname(path), name), { force: true });
+}
+/**
+ * The gates and the audit read the folder. A renewal that could not open its run, or whose state was not kept, has given the plan back in files already; a start that is not told of the
+ * new pack goes on from the state before.
+ */
+async function makeWhole(c: CaseState): Promise<void> {
+  const path = writerFile(c), left = await writerPlan(path).catch(() => null);
+  if (left && (left.apart || left.over.length)) await putPlan(path, left.bytes, [...left.files, ...left.over]);
 }
 /** The same plan in other words is still what ran, and what its writer found. */
 function sameInWords(c: CaseState, before: string | Uint8Array, after: string | Uint8Array): void {
@@ -1180,7 +1188,7 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   catch (error) { delete c.judge_gate; stop(c, error instanceof Error ? error.message : String(error), 'plan_missing'); c.carry = englishFact(error).slice(0, NOTE_CHARS); return null; }
   if (!left) return finished ? rejected(`没有写出 ${plan}`, `Did not write ${plan}`, 'plan_missing') : null;
   // Whatever reads the plan from here on finds one file with everything in it. A text that could not be put in is missing there too, and the check names its file.
-  if (left.apart) await putPlan(plan, left.bytes, left.files);
+  if (left.apart || left.over.length) await putPlan(plan, left.bytes, [...left.files, ...left.over]);
   // Remove stray sibling *.json scratch files before directory-scanning gates (cmd-verify-plumb.ts --plans).
   await pruneStrayPlanFiles(plans, `${c.plan.index}.json`);
   const checked = await g.run('case-compile', 'check-plan.ts', ['--file', plan, '--run', state.plan_dir]);
@@ -1199,6 +1207,7 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
 
 async function checkJudgment(state: PipelineState, c: CaseState, g: Gates, from: JudgeStage, planSha: string, carried = false): Promise<Action | null> {
   const plans = join('cases', c.k, 'plan'), audits = join('cases', c.k, 'audit');
+  await makeWhole(c);
   const rejected = (reason: string, forWriter: string, kind: StopKind = 'audit_unfinished'): null => {
     delete c.judge_gate;
     stop(c, reason, kind);
@@ -1361,6 +1370,7 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
     stop(c, '场景保真审计没有做完：保真盲审没有交回有效判断', 'audit_unfinished');
     return null;
   }
+  await makeWhole(c);
   const applied = await g.run('case-compile', 'fidelity-apply.ts', ['--run', state.plan_dir, '--plans', plans, '--briefs', audits]);
   if (applied.code !== 0) return rejected(`场景保真审计没有做完：${words(applied)}`, `The scenario fidelity audit could not be completed: ${toldModel(applied)}`, 'audit_unfinished');
   const refused = auditRefusal(applied), { findings, advice } = auditForWriter(applied);
