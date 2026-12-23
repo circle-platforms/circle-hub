@@ -4,7 +4,7 @@ import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseSubmittedJson, readSubmittedFileBytes } from '../functions/hub-retry.ts';
 import { readFrozenEvidence, readKnowledgeNodes, runLocalChecks, type CheckedOutcome, type KnowledgeNodes } from '../functions/local-checks.ts';
-import { CallFailure, englishCallError, isRecord, parseCliOptions } from '../functions/text.ts';
+import { CallFailure, englishCallError, englishFact, isRecord, parseCliOptions } from '../functions/text.ts';
 import type { CallErrorCategory } from '../functions/generated/vocabulary.ts';
 import { assertValidRecomposeShape, boundEvidenceSources, itemSubmission, submissionFor } from './submit-records.ts';
 import type { Verdict } from '../../../../../contracts/generated/vocabulary.ts';
@@ -76,8 +76,13 @@ async function loadFrozenRun(runDir: string): Promise<FrozenRun> {
     throw new CallFailure("invalid_parameters", `--run path ${runDir} is not a regular directory`, "Pass a regular directory containing run.json (no symlink) to --run", { legal_form: RUN_DIRECTORY_FORM });
   }
   const runJsonPath = join(runDir, 'run.json');
-  const bytes = await readSubmittedFileBytes(runJsonPath, 'run');
-  const parsed = parseSubmittedJson('run', 'run.json', bytes, '重新下载运行目录');
+  let parsed: unknown;
+  try { parsed = parseSubmittedJson('run', 'run.json', await readSubmittedFileBytes(runJsonPath, 'run'), '重新下载运行目录'); }
+  catch (error) {
+    if (!(error instanceof CallFailure)) throw error;
+    // The run is frozen: a run.json that cannot be read is downloaded again, not corrected.
+    throw new CallFailure(error.category, englishFact(error), 'Re-download the run directory with download-run.ts, then pass it to --run', { path: runJsonPath, legal_form: RUN_DIRECTORY_FORM });
+  }
   if (!isRecord(parsed) || !Array.isArray(parsed.items)) {
     throw new CallFailure("invalid_parameters", 'run.json in --run directory is missing items array', "Re-download full run.json with download-run.ts and re-check");
   }
@@ -146,7 +151,7 @@ async function checkFile(name: string, path: string, label: string, frozen: Froz
       }
     }
   } catch (error) {
-    problems.push({ file: name, message: error instanceof Error ? error.message : String(error) });
+    problems.push({ file: name, message: englishFact(error) });
   }
   return { entry: { file: name, ok: problems.length === 0, item: itemId, method_kind: methodKind, problems }, ...(problems.length === 0 && submitted !== undefined ? { row, submitted } : {}) };
 }
@@ -189,7 +194,7 @@ export async function checkRecordTarget(options: { file: string; run?: string })
       try {
         submissionFor(frozen.run, files.map((file) => file.row!), 'check-record');
       } catch (error) {
-        dirProblems.push({ message: error instanceof Error ? error.message : String(error) });
+        dirProblems.push({ message: englishFact(error) });
         complete = 'Missing recomposed records for some test cases; skipped batch closure check';
       }
     }

@@ -149,6 +149,21 @@ test('host-read refuses mutating commands and workspace escapes locally before a
   assert.deepEqual(seen, []);
 });
 
+test('a writer whose read has no token is told so in English, and nothing is sent', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'host-read-token-')), seen: Array<{ name: string; args: Record<string, unknown> }> = [];
+  for (const [token, says] of [['%HUB_TOKEN%', 'Permission denied: Circle holds no secret HUB_TOKEN'], ['', 'Invalid parameters: There is no token on standard input'], ['two words', 'Invalid parameters: There is no token on standard input']] as const) {
+    const got = await capture(() => main(
+      ['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'uname -sr', '--out', 'host-reads/a.txt'],
+      async () => token,
+      answering({ failed: false, text: '合成', envelope: observation('ok') }, seen),
+      dir,
+    ));
+    assert.deepEqual([got.code, got.out], [78, ''], token);
+    assertEnglish(got.errors, token); assert.ok(got.errors.startsWith(says), got.errors);
+  }
+  assert.deepEqual(seen, []);
+});
+
 test('host-read reports Hub failures or timeouts as {read:false, why} with exit 0 and writes no file', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'host-read-err-'));
   for (const [name, answer, pattern] of [

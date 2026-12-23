@@ -84,13 +84,13 @@ test('--method without manifest and tampered/invalid inputs enforce closed error
   assertEnglish(await refuse({}, ['--method', 'nothing'], /^Invalid parameters: --method expects <object>\.<method>/));
   assertEnglish(await refuse({}, ['--methods', 'widget-seat.configure'], /^Invalid parameters: --methods expects a contract object name/));
   assertEnglish(await refuse({}, ['--block', 'CAP TURE'], /^Invalid parameters: --block expects a block kind or plan member name/));
-  await refuse({}, ['--method', 'widget-seat.configure'], /^Invalid parameters: .*not a valid frozen contract/, async (d) => {
+  for (const [slot, says] of [['contract', /^Invalid parameters: .*not a valid frozen contract: \/schema /], ['inventory', /^Invalid parameters: .*not a valid test-environment inventory: \/schema /]] as const) assertEnglish(await refuse({}, ['--method', 'widget-seat.configure'], says, async (d) => {
     const bytes = Buffer.from(JSON.stringify({ not: 'a contract' })), digest = createHash('sha256').update(bytes).digest('hex');
-    await writeFile(join(d, 'plan-run', 'sources', 'contract.json'), bytes);
+    await writeFile(join(d, 'plan-run', 'sources', `${slot}.json`), bytes);
     const m = JSON.parse(await readFile(join(d, 'plan-run', 'sources.json'), 'utf8')) as Array<{ slot: string; sha256: string; reference: string }>;
-    for (const row of m) if (row.slot === 'contract') { row.sha256 = digest; row.reference = `src:${digest}`; }
+    for (const row of m) if (row.slot === slot) { row.sha256 = digest; row.reference = `src:${digest}`; }
     await writeFile(join(d, 'plan-run', 'sources.json'), JSON.stringify(m));
-  });
+  }));
 });
 
 test('several queries keep each single result in order, including duplicates, with the same source reads as one', async t => {

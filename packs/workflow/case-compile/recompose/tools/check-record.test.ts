@@ -265,7 +265,8 @@ test('check-record rejects bad UTF-8, broken JSON, full schema misuse, missing i
     assert.equal(rMissing.code, 1);
     assert.match(rMissing.err, /^Not found: /);
     // The model that writes a record runs this check itself and reads its failure line.
-    for (const refused of [rFull, rNoMethod, rDup, rMissing, await runCli(['--records', oneDir])]) assertEnglish(refused.err);
+    for (const refused of [rUtf8, rJson, rFull, rNoMethod, rDup, rMissing, await runCli(['--records', oneDir])]) assertEnglish(refused.err);
+    for (const refused of [rUtf8, rJson]) for (const problem of JSON.parse(refused.out).problems) assertEnglish(problem.message);
 
     const linkPath = join(root, 'link.json');
     try {
@@ -400,7 +401,7 @@ test('the download must carry the locked command tree of the same run, or the ch
   }
 });
 
-test('--run is the run directory: its run.json file, a missing directory and a link are refused, each naming the one-line correct form the other tools give', async () => {
+test('--run is the run directory: its run.json file, a missing directory, a link and a directory without a run.json that can be read are refused, each naming the one-line correct form the other tools give', async () => {
   const root = await mkdtemp(join(tmpdir(), 'rc-check-run-form-'));
   try {
     const frozen = frozenRunFixture();
@@ -410,14 +411,17 @@ test('--run is the run directory: its run.json file, a missing directory and a l
     const runDir = join(root, 'recompose-run');
     await writeFrozenRun(runDir, frozen);
     await symlink(runDir, join(root, 'link-run'), process.platform === 'win32' ? 'junction' : undefined);
+    for (const [name, bytes] of [['no-run', null], ['no-json', '{"items": ['], ['no-text', Buffer.from([0x7b, 0xff])]] as const) { await mkdir(join(root, name)); if (bytes !== null) await writeFile(join(root, name, 'run.json'), bytes); }
     const form = "Expected: --run '<run dir>' (directory containing run.json, not run.json itself).";
-    for (const [value, fact] of [[join(runDir, 'run.json'), /^Invalid parameters: --run path .*run\.json is not a regular directory/], [join(root, 'nothing'), /^Not found: --run directory not found: /], [join(root, 'link-run'), /^Invalid parameters: --run path .*link-run is not a regular directory/]] as const) {
+    for (const [value, fact] of [[join(runDir, 'run.json'), /^Invalid parameters: --run path .*run\.json is not a regular directory/], [join(root, 'nothing'), /^Not found: --run directory not found: /], [join(root, 'link-run'), /^Invalid parameters: --run path .*link-run is not a regular directory/],
+      [join(root, 'no-run'), /^Not found: .*run\.json.*Re-download/], [join(root, 'no-json'), /^Invalid parameters: run\.json .*JSON.*Re-download/], [join(root, 'no-text'), /^Invalid parameters: run\.json .*UTF-8.*Re-download/]] as const) {
       const refused = await runCli(['--file', recDir, '--run', value]);
       assert.equal(refused.code, 1, value);
       assert.equal(refused.out, '', value);
       assert.match(refused.err, fact, value);
       assert.ok(refused.err.trimEnd().endsWith(form), refused.err);
       assert.equal(refused.err.trim().split('\n').length, 1, refused.err);
+      assertEnglish(refused.err, value);
     }
     const accepted = await runCli(['--file', recDir, '--run', runDir]);
     assert.ok(accepted.out.includes('"hub_checks"'), accepted.err);

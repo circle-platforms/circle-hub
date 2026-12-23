@@ -3,7 +3,7 @@ import { PROTOCOL, initializationDigest, validCertification, type Certification 
 import DISPATCH from '../tables/dispatch-roles.json' with {type:'json'};
 import FORMAT from '../tables/runtime-profile-format.json' with { type: 'json' };
 import { isRecord } from './text.ts';
-import { runtimeMethod, sourceDocument, type RuntimeContract, type RuntimeEntry, type Problem } from './runtime-contract.ts';
+import { runtimeMethod, sourceDocument, type RuntimeContract, type DocumentProblem, type RuntimeEntry, type Problem } from './runtime-contract.ts';
 import { readAuthority } from './typed-contract.ts';
 import { addressKey, type ManifestBed } from './manifest.ts';
 import type { Refusal } from './generated/skills/command-tools/command-check/grammar.ts';
@@ -35,9 +35,7 @@ export interface RuntimeProfile {
    *  pack's whole closed set, server included. */
   trigger_types?: string[];
 }
-/** english says message to the model that writes a plan: its self-check shows what is wrong with the frozen profile. fix is for the administrator alone. */
-export interface ProfileProblem extends Problem { english: string }
-export type ParsedProfile = { ok: true; profile: RuntimeProfile } | { ok: false; problems: ProfileProblem[] };
+export type ParsedProfile = { ok: true; profile: RuntimeProfile } | { ok: false; problems: DocumentProblem[] };
 export const oneLine = (value: unknown): value is string => typeof value === 'string' && value !== '' && value.trim() === value && !/[\r\n\v\f\u0085\u2028\u2029]/.test(value) && !value.startsWith('=');
 /** Whether a call types its command into the shell of a test host. */
 export const hostShellOf = (profile: { allowed: ReadonlyArray<Pick<AllowedCall, 'object' | 'method' | 'parameters'>> }) => (object: string, method: string): boolean => Object.values(profile.allowed.find((call) => call.object === object && call.method === method)?.parameters ?? {}).includes('host_shell');
@@ -80,7 +78,7 @@ export function templateProblem(value: unknown): Problem | null {
   }
 }
 export function parseProfile(value: unknown, contract: RuntimeContract, beds: readonly ManifestBed[]): ParsedProfile {
-  const problems: ProfileProblem[] = [];
+  const problems: DocumentProblem[] = [];
   const issue = (pointer: string, message: string, english: string) => problems.push({ pointer, message, english, fix: '管理员按 runtime-profile@1 形状检查配置、启用的执行器规则及测试环境清单，重新发布后开始新运行' });
   if (!isRecord(value)) return { ok: false, problems: [{ pointer: '', message: '测试环境配置不是对象', english: 'the profile of the test environment is not an object', fix: '绑定发布的 runtime-profile@1 文档' }] };
   if (value.schema !== FORMAT.profile_schema) issue('/schema', '不是 runtime-profile@1', 'this is not runtime-profile@1');

@@ -21,7 +21,7 @@ import {
   type RetryTiming,
 } from '../functions/hub-retry.ts';
 import { ExitFailure, SYSEXITS, clientErrorExitCode, failExit, type SysExitCode } from '../functions/sysexits.ts';
-import { CallFailure, failCall, isRecord, parseCliOptions } from '../functions/text.ts';
+import { CallFailure, failCall, inEnglish, isRecord, parseCliOptions } from '../functions/text.ts';
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
 import { fetchRunInputs } from '../functions/fetch-run.ts';
 import { contractFailureMarkers, passReviewInputs } from '../functions/generate-workbook.ts';
@@ -112,7 +112,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
     const jobsUrl = `${origin}/run-export/${args.run}/jobs`;
     const started = timing.now(), deadline = started + wait * 1000;
     const initialBudget = wait ? Math.min(retry?.maxWaitMs ?? READ_RETRY_BUDGET_MS, wait * 1000) : retry?.maxWaitMs;
-    const parsed = (bytes: Uint8Array) => { let answer: unknown; try { answer = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); } catch { failCall('temporarily_unavailable', '测试执行作业列表不是完整的 UTF-8 JSON', '请维护者恢复符合声明协议的完整作业列表，再按同一请求读取'); } return { answer, own: parseRunJobs(answer, args.run).filter((job) => job.verification_run === args.run) }; };
+    const parsed = (bytes: Uint8Array) => { let answer: unknown; try { answer = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); } catch { failCall('temporarily_unavailable', '测试执行作业列表不是完整的 UTF-8 JSON', '请维护者恢复符合声明协议的完整作业列表，再按同一请求读取', inEnglish('The list of the test executions is not complete UTF-8 JSON', 'The maintainer restores the list on the Hub; then read it again')); } return { answer, own: parseRunJobs(answer, args.run).filter((job) => job.verification_run === args.run) }; };
     const initial = await getRetryingWithMeta(jobsUrl, bearer, { ...readRetry, ...(initialBudget !== undefined ? { maxWaitMs: initialBudget } : {}) });
     let { answer: listed, own: jobs } = parsed(initial.bytes);
     const none = () => !jobs.some((job) => !input.known?.has(job.job));
@@ -210,17 +210,18 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         }
       }
     }
-    if (!jobs.length) failExit('temporarily_unavailable', '尚未开始测试执行', '--run 使用已开始测试执行的编号后重试', { exitCode: SYSEXITS.EX_TEMPFAIL });
+    if (!jobs.length) failExit('temporarily_unavailable', '尚未开始测试执行', '--run 使用已开始测试执行的编号后重试', { exitCode: SYSEXITS.EX_TEMPFAIL, ...inEnglish('No test execution of this run has begun', 'Give --run the id of a run whose test execution has begun') });
     if (wait && !ranJob(jobs) && !neverReachedBed(args.run, jobs)) settledDispatch(args.run, jobs);
     const outputs: Array<{ name: string; bytes: Uint8Array }> = [{ name: 'jobs.json', bytes: json(listed) }];
+    // The task files of the next round hand these on to a model (withheldNotes of rework-history.ts).
     const withheld: string[] = [];
     const piece = async (reference: string | null | undefined, name: string): Promise<string | null> => {
       const sha = SOURCE.exec(String(reference ?? ''))?.[1];
       if (!sha) return null;
       let bytes: Uint8Array;
       try { bytes = await getRetrying(`${origin}/run-export/${args.run}/sources/${sha}`, bearer, readRetry); }
-      catch (error) { if (error instanceof HubReplyError && error.status === 403) { withheld.push(`${name}，没有读取这份设备输出的权限`); return null; } throw error; }
-      if (sha256(bytes) !== sha) failCall('invalid_parameters', `${name} 与 Hub 保存的设备输出摘要不一致，设备输出尚未保存`, '重新读取并检查该设备输出原件后重试');
+      catch (error) { if (error instanceof HubReplyError && error.status === 403) { withheld.push(`${name}: the Hub does not let this account read this device output`); return null; } throw error; }
+      if (sha256(bytes) !== sha) failCall('invalid_parameters', `${name} 与 Hub 保存的设备输出摘要不一致，设备输出尚未保存`, '重新读取并检查该设备输出原件后重试', inEnglish(`${name} does not have the digest of the device output that the Hub keeps; no device output was saved`, 'Read this device output again'));
       outputs.push({ name, bytes });
       return name;
     };
@@ -276,7 +277,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         }
       }
       for (const row of job.rows ?? []) {
-        if (!/^[0-9A-Za-z_-]{1,64}$/.test(row.item)) failCall('invalid_parameters', '测试用例的编号不能作为设备输出的目录名', '检查测试用例编号格式并重新导出后重试');
+        if (!/^[0-9A-Za-z_-]{1,64}$/.test(row.item)) failCall('invalid_parameters', '测试用例的编号不能作为设备输出的目录名', '检查测试用例编号格式并重新导出后重试', inEnglish('The id of a test case cannot be the name of the directory of its device output', 'Check the ids of the test cases and export them again'));
         const log = await piece(row.evidence?.log, join(folder, 'cases', row.item, 'log.txt'));
         let dropped: RowAudit | null = null;
         const passed = row.verdict === 'pass' && log ? outputs.find((output) => output.name === log)?.bytes : undefined;

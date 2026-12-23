@@ -2,7 +2,7 @@ import { scriptGuide, scriptGuideLines } from './script-method.ts';
 import FORMAT from '../tables/runtime-contract-format.json' with { type: 'json' };
 import { parseManifest, type ManifestBed, type ManifestDevice } from './manifest.ts';
 import { parseProfile, type AllowedCall, type RuntimeProfile } from './profile.ts';
-import { parseRuntimeContract, refusedAccess, runtimeMethod, sourceDocument, type RuntimeContract, type Problem } from './runtime-contract.ts';
+import { parseRuntimeContract, refusedAccess, runtimeMethod, sourceDocument, type RuntimeContract } from './runtime-contract.ts';
 import { commandLine, type Authority, type Effect, type ValueType } from './typed-contract.ts';
 import { CallFailure, clip, isRecord } from './text.ts';
 
@@ -39,8 +39,8 @@ export interface MethodSource {
   files: { contract: SourceFile; profile: SourceFile; inventory: SourceFile };
 }
 
-/** The problems of a frozen document are said to people on the Hub; one that has an English text as well is told to the model in that. */
-const firstProblem = ([first]: ReadonlyArray<Problem & { english?: string }>): string => (first === undefined ? '' : `${first.pointer || '/'} ${first.english ?? first.message}`);
+/** What is wrong with a frozen document, as the model that asks is told it: the Chinese text beside it is for the people of the Hub. */
+const firstProblem = ([first]: ReadonlyArray<{ pointer: string; english: string }>): string => (first === undefined ? '' : `${first.pointer || '/'} ${first.english}`);
 
 export function methodSourceOf(documents: { contract: unknown; profile: unknown; inventory: unknown }, files: MethodSource['files']): MethodSource {
   const contract = parseRuntimeContract(documents.contract);

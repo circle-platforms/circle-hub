@@ -435,7 +435,7 @@ export function renderTaskBrief(input: TaskBriefInput): string {
     ? resolveSkillReferencePath(skillDir, 'tools/host-read.ts')
     : null;
   const hostReadCommand = hostReadScriptPath && input.hostRead
-    ? `node ${quote(hostReadScriptPath)} --hub %HUB_URL% --booking ${quote(input.hostRead.booking)} --inventory ${quote(input.hostRead.inventory)}${input.hostRead.bed ? ' --bed ' + quote(input.hostRead.bed) : ''} --host '<测试主机名>' --line '<只读 Linux 命令>' --out 'host-reads/<文件名>.txt' <<'EOF'\n%HUB_TOKEN%\nEOF`
+    ? `node ${quote(hostReadScriptPath)} --hub %HUB_URL% --booking ${quote(input.hostRead.booking)} --inventory ${quote(input.hostRead.inventory)}${input.hostRead.bed ? ' --bed ' + quote(input.hostRead.bed) : ''} --host '<test host name>' --line '<read-only Linux command>' --out 'host-reads/<file name>.txt' <<'EOF'\n%HUB_TOKEN%\nEOF`
     : null;
   const scopeBlock = scopeText.replace(/\r\n/g, '\n').replace(/\n+$/, '');
   const trimmedNote = note?.trim() ? note.trim() : 'None';

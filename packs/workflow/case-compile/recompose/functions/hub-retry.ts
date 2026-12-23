@@ -27,7 +27,7 @@ export {
 export class RetryExhaustedError extends CallFailure {
   readonly status?: number; readonly code?: string; readonly waitedMs: number; readonly attempts: number;
   constructor(e: HubRetryExhaustedError | CallFailure, detail?: { status?: number; code?: string; waitedMs: number; attempts: number }) {
-    super(e.category, e.fact, e.next_action);
+    super(e.category, e.fact, e.next_action, { for_model: e.for_model });
     this.message = e.message; this.name = 'RetryExhaustedError';
     const d = detail ?? (e instanceof HubRetryExhaustedError ? e : { waitedMs: 0, attempts: 0 });
     this.status = d.status; this.code = d.code; this.waitedMs = d.waitedMs; this.attempts = d.attempts;
@@ -37,13 +37,13 @@ export class RetryExhaustedError extends CallFailure {
 }
 const rethrowCall = <T>(fn: () => T): T => {
   try { return fn(); }
-  catch (e) { if (e instanceof HubRetryExhaustedError) throw new RetryExhaustedError(e); if (e instanceof HubCallError) throw new CallFailure(e.category, e.fact, e.next_action, { path: e.path, legal_form: e.legal_form }); throw e; }
+  catch (e) { if (e instanceof HubRetryExhaustedError) throw new RetryExhaustedError(e); if (e instanceof HubCallError) throw new CallFailure(e.category, e.fact, e.next_action, { path: e.path, legal_form: e.legal_form, for_model: e.for_model }); throw e; }
 };
 const rethrowAsync = async <T>(fn: () => Promise<T>): Promise<T> => {
   try { return await fn(); }
   catch (e) {
     if (e instanceof HubRetryExhaustedError) throw new RetryExhaustedError(e);
-    if (e instanceof HubCallError) { const c = new CallFailure(e.category, e.fact, e.next_action, { path: e.path, legal_form: e.legal_form }); if (e.cause !== undefined) c.cause = e.cause; throw c; }
+    if (e instanceof HubCallError) { const c = new CallFailure(e.category, e.fact, e.next_action, { path: e.path, legal_form: e.legal_form, for_model: e.for_model }); if (e.cause !== undefined) c.cause = e.cause; throw c; }
     throw e;
   }
 };

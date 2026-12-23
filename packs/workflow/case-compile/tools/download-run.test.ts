@@ -9,6 +9,7 @@ import { main as importedMain } from './download-run.ts';
 import { RETURNS_FORMAT } from './download-returns.ts';
 import { loadPriorDeviceHistory } from './authoring-brief.ts';
 import { HISTORY_PENDING_REASON } from '../functions/device-history.ts';
+import { assertEnglish } from '../testing/english.ts';
 import { main as recomposeMain } from '../recompose/tools/download-run.ts';
 
 const main: typeof importedMain = (argv, token, brief, retry, history) => importedMain(argv, token, brief, { ...retry, sourceCacheDirectory: false }, { inline: true, ...history });
@@ -81,7 +82,8 @@ test('a run with nothing submitted yet lands on disk: the record, one file per i
   const bindings = JSON.parse(await readFile(join(out, 'sources.json'), 'utf8'));
   assert.equal(bindings.length, 5);
   assert.deepEqual(bindings[1], { slot: null, role: 'expected', reference: `src:${sha(mindmap)}/kityminder@1/n/abc123`, label: null, media_type: null, file: 'sources/subject', sha256: sha(mindmap) });
-  assert.deepEqual(bindings[3], { slot: 'profile', role: 'expected', reference: `src:${sha(secret)}`, label: null, media_type: null, file: null, sha256: sha(secret), withheld: '您的读取层级不给这份原件的字节' });
+  assert.deepEqual(bindings[3], { slot: 'profile', role: 'expected', reference: `src:${sha(secret)}`, label: null, media_type: null, file: null, sha256: sha(secret), withheld: bindings[3].withheld });
+  assertEnglish(bindings[3].withheld, 'a task file gives this entry to a model');
   assert.equal(bindings[4].file, null, 'a record reference has no original to download');
   const again = await outputOf(() => main(['--hub', h.url, '--run', RUN, '--out', out], async () => TOKEN));
   assert.equal(again.code, 75); assert.match(again.stderr, /输出位置不是空的普通目录/);
@@ -413,12 +415,8 @@ test('a reworked round whose compile fetched no history asks for none and says s
   assert.equal(reworked.code, 0, reworked.stderr);
   const report = JSON.parse(reworked.stdout).history;
   assert.deepEqual([report.status, report.runs, report.downloaded], ['unavailable_from_hub', 0, 0]);
-  assert.ok(
-    report.reason.includes(
-      `这次编译开始时没有取到测试执行历史（${join('history', 'history.json')} 不存在），返工新建的运行不再向 Hub 取`,
-    ),
-    report.reason,
-  );
+  assertEnglish(report.reason); assert.ok(report.reason.includes(`${join('history', 'history.json')} does not exist`), report.reason);
+  assert.equal((await fromWorkdir(workdir, () => loadPriorDeviceHistory(join('rework', 'round-2', 'plan-run'), CASE, workdir))).unavailable_reason, report.reason, 'the brief of the writer gives the same reason');
   assert.equal(JSON.parse(await readFile(join(workdir, 'rework', 'round-2', 'plan-run', 'history.json'), 'utf8')).status, 'unavailable');
   assert.deepEqual(h.paths.filter((path) => path.includes('/history') || path.endsWith('/jobs')), [], 'the Hub is not asked');
   await assert.rejects(readdir(join(workdir, 'history')));
@@ -439,7 +437,10 @@ test('a history that does not answer in time, an answer of another shape and ret
   assert.equal(timedOut.code, 0, timedOut.stderr);
   const late = JSON.parse(timedOut.stdout);
   assert.deepEqual([late.items, late.history.status, late.history.runs], [12, 'unavailable_from_hub', 0]);
-  assert.match(late.history.reason, /Hub [0-9.]+ 秒内没有答复/, 'the reason carries the cause');
+  // The brief of the writer gives this reason: a failed call to the Hub is told to it in English, with its cause.
+  const told = await fromWorkdir(slow, () => loadPriorDeviceHistory('plan-run', CASE, slow));
+  assert.deepEqual([told.status, told.unavailable_reason], ['unavailable_from_hub', late.history.reason]);
+  assertEnglish(late.history.reason); assert.match(late.history.reason, /no answer within [0-9.]+ s$/, 'the reason carries the cause');
   assert.equal((await readdir(join(slow, 'plan-run', 'items'))).length, 12);
   assert.equal(JSON.parse(await readFile(join(slow, 'plan-run', 'history.json'), 'utf8')).status, 'unavailable');
 
@@ -454,8 +455,9 @@ test('a history that does not answer in time, an answer of another shape and ret
   assert.deepEqual(JSON.parse(held.stdout).history, { status: 'fetched', runs: 3, downloaded: 1, file: join('plan-run', 'history.json') });
   const returns = JSON.parse(await readFile(join(some, 'plan-run', 'history.json'), 'utf8')).returns as Array<{ run: string; dir: string | null; reason?: string }>;
   assert.deepEqual(returns.map((row) => [row.run, row.dir]), [[V1, join('history', V1)], [V2, null], [V3, null]]);
-  assert.match(returns[1].reason!, /Hub 答复 500/);
-  assert.match(returns[2].reason!, /尚未开始测试执行/);
+  for (const { reason } of returns.slice(1)) assertEnglish(reason);
+  assert.match(returns[1].reason!, /answered 500: "合成故障"/);
+  assert.match(returns[2].reason!, /No test execution of this run has begun/);
   assert.deepEqual((await readdir(join(some, 'history'))).sort(), [V1, 'history.json'].sort(), 'a run that could not be read leaves no folder');
 
   const stalled = await hub({ extra: historyRoutes([V1, V2], { [V1]: () => { } }) }); t.after(stalled.close);

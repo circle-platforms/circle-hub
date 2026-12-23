@@ -2,11 +2,12 @@
 // Decision 262 (2026-12-18) also retired 「」, 要求项, 原始用例, 自动化测试环境, 上机验证, 重交, 开运行, 严禁, 不得, 至多, 保住 and 写进 from published pack text.
 // This looks at every text file the pack publishes; the embedded copies of other skills (functions/generated) and the typed samples are not this pack's own words.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import ts from 'typescript';
 import { PACK_DIR, packFiles } from './pack-files.ts';
+import { assertEnglish } from './testing/english.ts';
 
 test('no text of the pack says 卷 for an Excel or for a step of the compile', async () => {
   const own = (await packFiles()).filter((path) => /\.(ts|js|md|json)$/.test(path) && !path.startsWith('functions/generated/') && !path.startsWith('samples/'));
@@ -48,6 +49,15 @@ test('published pack string literals and metadata avoid retired Chinese terms an
     }
   }
   assert.deepEqual(hits, [], 'retired terms must not re-enter published case-compile text');
+});
+
+test('the declared forms of the tools are in English: a guard prints them for the model that calls a tool', () => {
+  const declared = ['tools', 'recompose/tools'].flatMap((folder) => readdirSync(join(PACK_DIR, folder)).filter((name) => name.endsWith('.cli.json')).map((name) => `${folder}/${name}`));
+  assert.ok(declared.length > 10, 'the declarations are found');
+  for (const path of declared) {
+    const { options, forms = [] } = JSON.parse(readFileSync(join(PACK_DIR, path), 'utf8')) as { options: Array<{ placeholder: string | null }>; forms?: Array<{ pairs: Array<{ placeholder: string | null }> }> };
+    for (const { placeholder } of [...options, ...forms.flatMap((form) => form.pairs)]) if (placeholder !== null) assertEnglish(placeholder, path);
+  }
 });
 
 test('Hub check descriptions, code tables, and core validation modules use unified Chinese terminology', () => {

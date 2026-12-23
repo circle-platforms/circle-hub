@@ -9,6 +9,7 @@ import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index
 import { renderPriorDeviceHistoryLines } from '../functions/authoring-brief.ts';
 import { DEVICE_HISTORY_SCHEMA } from '../functions/device-history.ts';
 import { CONTRACT_DOC, MANIFEST_DOC, PROFILE_DOC } from '../functions/test-support.ts';
+import { assertEnglish } from '../testing/english.ts';
 import { planRunFixture } from '../testing/plan-run.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 import { loadPriorDeviceHistory } from './authoring-brief.ts';
@@ -68,7 +69,7 @@ test('the device return, every saved log and session land as checked files; a wi
   assert.deepEqual(index.jobs[0].rows.map((r: { item: string; verdict: string }) => [r.item, r.verdict]), [['990000000000000301', 'fail'], ['990000000000000302', 'pass']]);
   assert.deepEqual(index.jobs[0].rows[0].sessions, { 'dev-a.txt': join('c'.repeat(12), 'cases', '990000000000000301', 'dev-a.txt'), '../escape.txt': null });
   assert.equal(index.withheld.length, 1);
-  assert.match(index.withheld[0], /session-2\.txt，没有读取这份设备输出的权限/);
+  assert.match(index.withheld[0], /session-2\.txt: /); assertEnglish(index.withheld[0], 'the brief of the next round gives it to a model');
   assert.equal(JSON.parse(done.stdout).response.withheld.length, 1);
   assert.deepEqual(index.jobs[0].rows[0].syntax_rejected, [], 'sessions read, no lone caret in them');
   assert.equal('syntax_rejected' in index.jobs[0].rows[1], false, 'a row without sessions has nothing to read');

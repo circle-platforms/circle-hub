@@ -5,7 +5,8 @@ import {lowerPlanIrRecord} from '../functions/plan-ir.ts';
 import {caseGroup,frozenRun} from '../testing/frozen-run.ts';
 import {lockedTreeOf,type FlatCatalog} from '../testing/locked-tree.ts';
 import {cellFixture,cellPlan,fixture,plan as blockPlan,call as blockCall,assertion,quote as blockQuote} from '../testing/blocks.ts';
-import {COMMAND_CATALOG,QUOTE,goodData} from '../functions/test-support.ts';
+import {COMMAND_CATALOG,CONTRACT_DOC,MANIFEST_DOC,QUOTE,goodData} from '../functions/test-support.ts';
+import {assertEnglish} from '../testing/english.ts';
 import {SUBAGENT_ROLES} from '../functions/subagent-roles.ts';
 import {readSlots} from '../functions/slots.ts';
 import {generateWorkbook} from '../functions/generate.ts';
@@ -62,6 +63,16 @@ test('the checks of the Hub that need no upload run here: addresses, commands an
 test('without the frozen run only the shape is checked and the answer says so',()=>{
  const result=checkPlanObject('plan.json',flatPlan(),undefined);
  assert.equal(result.ok,false);assert.equal(result.authority_checked,false);assert.deepEqual(result.problems.map(row=>row.code),['missing_input']);assert.match(result.disclosure!,/frozen run/);
+});
+
+test('what is wrong with the contract or the inventory of a frozen run is told to the writer in English, at its place in the document',()=>{
+ for(const [docs,document,pointer] of [[{contract:{...CONTRACT_DOC,complete:false}},'contract','/complete'],[{contract:'x'},'contract',''],[{manifest:{...MANIFEST_DOC,beds:[]}},'inventory','/beds']] as const){
+  const broken=caseGroup(docs,{leases:LEASES}),result=check(flatPlan(),{...flatRun(),groups:[broken.group],sources:broken.sources},undefined,broken.objects);
+  assert.equal(result.ok,false);
+  const own=(result.problems as Array<{document?:string;pointer:string;message:string}>).filter(row=>row.document===document);
+  assert.ok(own.some(row=>row.pointer===pointer),JSON.stringify(result.problems));
+  for(const row of own)assertEnglish(row.message,row.pointer);
+ }
 });
 
 test('a frozen run without the slot schema is refused instead of passing the plan unchecked',()=>{

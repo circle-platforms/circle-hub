@@ -12,7 +12,7 @@ import { downloadReturns, RETURNS_FORMAT } from './download-returns.ts';
 import { fetchLate, lateSummary, writeNewLateFile } from '../functions/refresh-late.ts';
 import { assertEmptySourceOutput } from '../functions/source-materials.ts';
 import { SYSEXITS, clientErrorExitCode } from '../functions/sysexits.ts';
-import { CallFailure, isRecord, failCall, parseCliOptions } from '../functions/text.ts';
+import { CallFailure, englishFact, isRecord, failCall, parseCliOptions } from '../functions/text.ts';
 
 async function saveRunReference(origin: string, bearer: string, run: string, out: string, retry?: RetryControl): Promise<string | undefined> {
   const bytes = await getRetrying(`${origin}/run-export/${run}/run`, bearer, retry);
@@ -46,7 +46,10 @@ async function keptReturnsCurrent(file: DeviceHistoryFile): Promise<boolean> {
   for (const row of file.returns) if (row.dir !== null && !(await currentReturns(resolve(row.dir)))) return false;
   return true;
 }
-const said = (error: unknown): string => (error instanceof CallFailure ? error.fact : error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').trim().slice(0, 300);
+const short = (text: string): string => text.replace(/\s+/g, ' ').trim().slice(0, 300);
+const said = (error: unknown): string => short(error instanceof CallFailure ? error.fact : error instanceof Error ? error.message : String(error));
+/** The same for the writer of a plan: its brief gives the reasons that history.json keeps (loadPriorDeviceHistory). */
+const saidToWriter = (error: unknown): string => short(error instanceof HubReplyError ? error.english : englishFact(error));
 
 export async function deviceHistory(input: { origin: string; bearer: string; run: string; out: string; shared: string; reuseOnly: boolean; replace?: boolean }, retry?: RetryControl, control: HistoryControl = {}): Promise<HistoryReport> {
   const timing = retry?.timing ?? DEFAULT_TIMING, started = timing.now(), budget = control.budgetMs ?? HISTORY_BUDGET_MS, deadline = started + budget;
@@ -65,7 +68,7 @@ export async function deviceHistory(input: { origin: string; bearer: string; run
   // A round of rework asks the Hub for nothing and takes what the compile kept; a download that may ask takes it only when it is current.
   if (earlier && (input.reuseOnly || (earlier.status === 'fetched' && await keptReturnsCurrent(earlier)))) { await writeFile(target, bytes(earlier), put); return reportOf(earlier, true); }
   if (input.reuseOnly) {
-    const none = unavailable(`这次编译开始时没有取到测试执行历史（${kept} 不存在），返工新建的运行不再向 Hub 取`);
+    const none = unavailable(`This compile fetched no earlier test executions when it began (${kept} does not exist), and a run that is opened for rework does not ask the Hub for them`);
     await writeFile(target, bytes(none), put);
     return reportOf(none, false);
   }
@@ -98,7 +101,7 @@ export async function deviceHistory(input: { origin: string; bearer: string; run
   } catch (error) {
     reason = error instanceof HubReplyError && error.status === 404
       ? 'The Hub has no query for earlier test executions (reply 404): this Hub is older than that query'
-      : `Fetching earlier test executions from the Hub did not succeed: ${said(error)}`;
+      : `Fetching earlier test executions from the Hub did not succeed: ${saidToWriter(error)}`;
   }
   if (answer === null) return save(unavailable(reason));
 
@@ -116,7 +119,7 @@ export async function deviceHistory(input: { origin: string; bearer: string; run
         await rm(dir, { recursive: true, force: true });
         await downloadReturns({ origin: input.origin, bearer: input.bearer, run, out: dir }, timing, control);
         returns[at] = { run, dir: shown };
-      } catch (error) { returns[at] = { run, dir: null, reason: spent() ? `The time limit for fetching test-execution history (${Math.round(budget / 1000)}s) was reached, and this run's device output was not downloaded completely` : said(error) }; }
+      } catch (error) { returns[at] = { run, dir: null, reason: spent() ? `The time limit for fetching test-execution history (${Math.round(budget / 1000)}s) was reached, and this run's device output was not downloaded completely` : saidToWriter(error) }; }
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(control.parallel ?? HISTORY_PARALLEL, runs.length)) }, worker));
