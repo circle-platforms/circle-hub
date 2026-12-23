@@ -42,7 +42,7 @@ const lastWord = (path: string): string => { const word = decodeURIComponent(pat
 function foreignCommands(packet: unknown, about: readonly string[] | null, authored: readonly string[]): readonly string[] | null {
   const sent = isRecord(packet) && Array.isArray(packet.commands) ? packet.commands.filter(isRecord).map((one) => String(one.path)) : [];
   if (!about?.length || !sent.length) return null;
-  const related = (path: string): boolean => sent.some((one) => one === path || one.startsWith(path + '/') || path.startsWith(one + '/')) || authored.some((line) => line.includes(commandWords(path)) || line.includes(lastWord(path)));
+  const related = (path: string): boolean => sent.some((one) => one === path || one.startsWith(path + '/') || path.startsWith(one + '/')) || authored.some((line) => line.includes(commandWords(path)) || new RegExp(`(?<![A-Za-z\\d])${lastWord(path).replaceAll(/[^\w ]/g, '\\$&')}(?![A-Za-z\\d])`).test(line));
   return about.some(related) ? null : about.map(commandWords);
 }
 

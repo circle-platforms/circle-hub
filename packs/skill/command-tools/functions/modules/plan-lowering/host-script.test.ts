@@ -13,7 +13,7 @@ test('a reader is shown a script and what it imports once, with the first call t
 });
 
 test('a script is used where its file name or its module name stands in the program of another one, however that one starts it', () => {
-  for (const program of ['  import wire as w', 'from wire import x', 'import os, wire', 'x = 1; import wire', "importlib.import_module('wire')", "subprocess.run([sys.executable, 'wire.py'])", "os.system('python3 ./wire.py 80 &')", "runpy.run_path(HERE + '/wire.py')"]) assert.equal(namesScript(program, 'wire.py'), true, program);
+  for (const program of ['subprocess.run([sys.executable, "-c", "import wire; wire.go()"])', "code = 'import os\\\\nimport wire'", 'import os, \\\n  wire', '  import wire as w', 'from wire import x', 'import os, wire', 'x = 1; import wire', "importlib.import_module('wire')", "subprocess.run([sys.executable, 'wire.py'])", "os.system('python3 ./wire.py 80 &')", "runpy.run_path(HERE + '/wire.py')"]) assert.equal(namesScript(program, 'wire.py'), true, program);
   for (const program of ['import wireless', 'import my_wire', "open('wire-2.py')", "open('h2-wire.py')", 'WIRE = 1', '', 'wire, _ = s.accept()', '# the wire of the peer', 'wire = (a, b)', 'print("on the wire")']) assert.equal(namesScript(program, 'wire.py'), false, program);
   assert.equal(namesScript("import_module('h2-wire')", 'h2-wire.py'), true);
   const main = script('main.py', "import subprocess, sys\nsubprocess.run([sys.executable, 'worker.py'])\n"), worker = script('worker.py', "import importlib\nimportlib.import_module('frames')\n");

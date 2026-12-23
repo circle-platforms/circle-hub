@@ -269,7 +269,7 @@ function withScripts(value: unknown, blocks: Array<Record<string, unknown>>): Ar
   // As a writer is told it: the file name anywhere, the module name where a program imports, loads or runs a module.
   const names = (program: string, name: string): boolean => {
     const module = name.replace(/\.py$/, '').replaceAll(/[^A-Za-z0-9_]/g, '\\$&'), word = `(?<![\\w-])${module}(?![\\w-])`;
-    return new RegExp(`(?<![\\w-])${module}\\.py(?![\\w-])|(?:^|[\\n;:])[ \\t]*(?:import|from)[ \\t][^\\n#;]*${word}|(['"])${module}\\1|-m[ \\t'",]+${word}`).test(program);
+    return new RegExp(`(?<![\\w-])${module}\\.py(?![\\w-])|(?:^|[\\n;:'"]|\\\\n)[ \\t]*(?:import|from)[ \\t](?:[^\\n#;\\\\]|\\\\[^])*${word}|(['"])${module}\\1|-m[ \\t'",]+${word}`).test(program);
   };
   return blocks.map((block) => {
     const call = isRecord(block.call) ? block.call : null, args = call ? call.args : block.cmds, open = scripts.filter((script) => Array.isArray(args) && args.includes(script.name)), carried: typeof scripts = [];

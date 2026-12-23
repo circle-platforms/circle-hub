@@ -18,7 +18,7 @@ const literal = (text: string): string => text.replaceAll(/[^A-Za-z0-9_]/g, '\\$
  */
 export function namesScript(program: string, name: string): boolean {
   const module = literal(name.replace(/\.py$/, '')), word = `(?<![\\w-])${module}(?![\\w-])`;
-  return new RegExp(`(?<![\\w-])${module}\\.py(?![\\w-])|(?:^|[\\n;:])[ \\t]*(?:import|from)[ \\t][^\\n#;]*${word}|(['"])${module}\\1|-m[ \\t'",]+${word}`).test(program);
+  return new RegExp(`(?<![\\w-])${module}\\.py(?![\\w-])|(?:^|[\\n;:'"]|\\\\n)[ \\t]*(?:import|from)[ \\t](?:[^\\n#;\\\\]|\\\\[^])*${word}|(['"])${module}\\1|-m[ \\t'",]+${word}`).test(program);
 }
 
 /**

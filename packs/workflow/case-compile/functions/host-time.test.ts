@@ -166,6 +166,13 @@ test('the time of a line is that of what runs one after the other, and a loop th
   // A loop that something in it may end is open here: nothing says when, and the reply has to come in time.
   assert.deepEqual(foregroundTime('while true; do ss -tln | grep -q :18612 && break; sleep 1; done; echo UP').open, ['while true']);
   assert.match(hostTimeProblem('while true; do ss -tln | grep -q :18612 && break; sleep 1; done; echo UP', undefined)!, /^while true runs in the foreground until a command in it ends it, and the line does not say when that is, .*timeout 8 bash -c '<the loop>'/);
+  // One that counts takes its passes, each as long as its words allow.
+  const counted = 'n=0; while true; do curl -m 2 -s http://192.0.2.1/ && break; n=$((n+1)); [ $n -ge 30 ] && break; sleep 1; done';
+  assert.deepEqual(foregroundTime(counted), { seconds: 90, open: [] });
+  assert.match(hostTimeProblem(counted, 30)!, /the line may take 90 s by its own words.*Set keywords\.timeout to 95 or more/);
+  assert.equal(hostTimeProblem(counted, 95), null);
+  assert.deepEqual(foregroundTime('while :; do curl -m 2 -s http://192.0.2.1/; [ $? -eq 0 ] && break; done').open, ['while :'], 'the status of a command is no count');
+  assert.deepEqual(foregroundTime('while :; do sleep 1; (( n++ >= 5 )) && break; done'), { seconds: 5, open: [] });
   assert.equal(hostTimeProblem("timeout 8 bash -c 'while true; do ss -tln | grep -q :18612 && break; sleep 1; done'; echo UP", undefined), null);
   assert.deepEqual(foregroundTime('curl http://192.0.2.1/ & wait').open, ['wait']);
   assert.deepEqual(foregroundTime('tcpdump -i any -w /tmp/a.pcap & P=$!; sleep 5; kill $P; wait $P'), { seconds: 5, open: [] }, 'what the line has stopped is over');
@@ -192,7 +199,7 @@ test('the options of the programs that start others, that listen, that capture a
     ['tcpdump -i any -w /tmp/a.pcap &', "python3 -c 'import os; os.kill(4711, 15)'"], ['tcpdump -i any -w /tmp/a.pcap &', "xargs -I% sh -c 'kill %' </tmp/x.pid"], ["nohup sh -c 'while :; do date; done #c45loop' &", "ps ax | grep -i C45LOOP | grep -v grep | awk '{print $1}' | xargs kill"], ["nohup sh -c 'while :; do date; done #c45loop' &", "ps ax | grep -e other -e c45loop | awk '{print $1}' | xargs kill"],
   ] as const) assert.deepEqual(left(line, ...rest), [], line);
   for (const [line, ...rest] of [
-    ['watch ls /tmp &'], ['openssl s_server -accept 8443 &'], ['setsid -f tcpdump -i any -w /tmp/a.pcap >/dev/null 2>&1'], ["nohup sh -c 'while :; do date; done #c45loop' &", "ps ax | grep -v c45loop | awk '{print $1}' | wc -l"], ["nohup sh -c 'while :; do date; done #c45loop' &", "ps ax | grep -e other | awk '{print $1}' | xargs kill"], ['tcpdump -i any -w /tmp/a.pcap &', "xargs -I% sh -c 'kill -0 %' </tmp/x.pid"],
+    ['watch ls /tmp &'], [`while :; do echo 'setsid -f x'; ${CURL}; done &`], ['openssl s_server -accept 8443 &'], ['setsid -f tcpdump -i any -w /tmp/a.pcap >/dev/null 2>&1'], ["nohup sh -c 'while :; do date; done #c45loop' &", "ps ax | grep -v c45loop | awk '{print $1}' | wc -l"], ["nohup sh -c 'while :; do date; done #c45loop' &", "ps ax | grep -e other | awk '{print $1}' | xargs kill"], ['tcpdump -i any -w /tmp/a.pcap &', "xargs -I% sh -c 'kill -0 %' </tmp/x.pid"],
   ] as const) assert.deepEqual(left(line, ...rest), [0], line);
   assert.match(said(`nohup sh -c 'while :; do ${CURL}; ${'echo a; '.repeat(40)}done' &`), /^"nohup sh -c .{100,115}…" goes on after the case/, 'a long command is cut');
 });

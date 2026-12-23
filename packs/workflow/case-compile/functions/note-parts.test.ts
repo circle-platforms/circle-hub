@@ -44,7 +44,7 @@ test('a manual entry about a command this case has nothing to do with is no conf
   // An author names a setting by its last word, also one he leaves as it is, which the plan then does not send.
   const named = (line: string) => settleNoteParts({ ...said, author_conflict: { ...claim, author: line } }, { ...base, authored: { all: [...LINES.all, line], expected: LINES.expected }, packet: sending('/commands/widget/open'), commandsOf: async () => ['/commands/widget/settings/tablesize'] });
   assert.deepEqual((await named('tablesize 不设置，取默认值')).left, []);
-  assert.equal((await named('一行没有提到这一项的原句')).left.length, 1);
+  for (const other of ['一行没有提到这一项的原句', 'maxtablesizes 设为 5']) assert.equal((await named(other)).left.length, 1, other);
 });
 
 test('a claim against the device takes the answer by its lines; what does not hold is left out and the conclusion stays', async () => {

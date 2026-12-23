@@ -118,6 +118,7 @@ test('a slot names an expectation by its place or by its id; numbers that are al
   };
   assert.deepEqual(of(['1', '3', '4'], ['2', '3']), ['2', '3'], 'the second of four expectations was taken out, and the slot counts what is left');
   assert.deepEqual(of(['1', '3', '4'], ['3', '4']), ['2', '3'], 'a number that is no place is an id');
+  assert.deepEqual(of(['1', '3', '4'], ['1', '3']), ['1', '2'], 'and so are numbers that are all ids');
   assert.deepEqual(of(['ready', undefined, 'gone'], ['ready', '2', 'gone']), ['1', '2', '3']);
 });
 

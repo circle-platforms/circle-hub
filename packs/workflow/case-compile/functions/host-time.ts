@@ -11,9 +11,10 @@ export const HOST_READ_SECONDS = 10;
 interface Word { text: string; open: boolean }
 /**
  * A command with its words, or what the shell runs itself: a loop, a list in braces or parentheses, an if or a case with its branches. `steady` is the name
- * of a loop whose condition never changes, `endless` says that nothing in it ends it either, and `reads` marks a loop that takes in all it is given.
+ * of a loop whose condition never changes and that no count ends, `endless` says that nothing in it ends it either, `passes` is the count that ends one, and
+ * `reads` marks a loop that takes in all it is given.
  */
-interface Part { kind: 'command' | 'loop' | 'list' | 'subshell'; words: Word[]; body: Unit[]; branches: Unit[][]; steady: string | null; endless: boolean; reads?: boolean }
+interface Part { kind: 'command' | 'loop' | 'list' | 'subshell'; words: Word[]; body: Unit[]; branches: Unit[][]; steady: string | null; endless: boolean; passes?: number; reads?: boolean }
 /** What one "&" stands behind: the pipes that && and || join, each with its loops and groups whole. */
 interface Unit { pipes: Part[][]; background: boolean; text: string }
 
@@ -37,6 +38,9 @@ const leaves = (units: readonly Unit[], loops = 1): boolean => units.some((unit)
   if (first === 'break') return !/^\d+$/.test(second ?? '1') || Number(second ?? 1) >= loops;
   return first === 'exec' ? second !== undefined : /^(?:exit|return)$/.test(first) || first === 'kill' && part.words.some(({ text }) => /^(?:0|-?\$\$|\$\{?BASHPID\}?)$/.test(text));
 })));
+
+/** A number or a time that a loop compares with one of its own, not the status of a command: such a loop ends by the words of the line. */
+const COUNTS = /(?<!\$\?["']?)\s-(?:ge|gt|le|lt|eq)\s+["']?(\d+)?|\(\([^()]*[<>=]=?\s*(\d+)?/;
 
 /** What the shell reads a line as; nothing where it refuses the line and runs none of it. `dash` is the sh of the hosts, which has no [[ and no ((: as a condition they fail, and "for ((" is refused. */
 function unitsOf(line: string, dash = false): Unit[] {
@@ -84,7 +88,10 @@ function unitsOf(line: string, dash = false): Unit[] {
   const redirect = (): boolean => { blank(); REDIRECTS.lastIndex = i; const found = REDIRECTS.exec(line); if (found) { i += found[0].length; broken ||= !argument(); } return found !== null; };
   const command = (): Part => {
     const name = reserved(), from = i;
-    const part = (kind: Part['kind'], body: Unit[], branches: Unit[][] = [], steady: string | null = null): Part => { closed = !redirect(); while (redirect()); return { kind, words: [], body, branches, steady, endless: steady !== null && !leaves(body) }; };
+    const part = (kind: Part['kind'], body: Unit[], branches: Unit[][] = [], steady: string | null = null): Part => { closed = !redirect(); while (redirect());
+      const ended = steady !== null && leaves(body), count = ended ? COUNTS.exec(line.slice(from, i)) : null;
+      return { kind, words: [], body, branches, steady: count ? null : steady, endless: steady !== null && !ended, ...(count ? { passes: Number(count[1] ?? count[2] ?? 1) } : {}) };
+    };
     const simple = (words: Word[]): Part => { closed = false; return { kind: 'command', words, body: [], branches: [], steady: null, endless: false }; };
     const whole = (): Part => { const text = line.slice(from, i); while (redirect()); return simple([{ text, open: false }]); };
     // The list behind the name of a function runs when the function is called, not here.
@@ -173,7 +180,7 @@ function unitsOf(line: string, dash = false): Unit[] {
 }
 
 /** Whether a list is one command that setsid -f starts in the background by itself. */
-const forks = (pipes: Part[][]): boolean => pipes.length === 1 && pipes[0]!.length === 1 && /^(?:\S+ )*?(?:\/\S*\/)?setsid (?:-[cw]+ )*(?:-[cw]*f[cw]*|--fork) /.test(pipes[0]![0]!.words.map((word) => word.text).join(' '));
+const forks = (pipes: Part[][]): boolean => pipes.length === 1 && pipes[0]!.length === 1 && /^(?:\S+ )*?(?:\/\S*\/)?setsid (?:-[cw]+ )*(?:-[cw]*f[cw]*|--fork) /.test(pipes[0]![0]!.words.map((word) => word.text.replaceAll(/\s/g, '_')).join(' '));
 const secondsOf = (text: string | undefined): number | null => { const m = /^(\d+(?:\.\d+)?)([smhd]?)$/.exec(text ?? ''); return m ? Number(m[1]) * ({ m: 60, h: 3600, d: 86400 }[m[2]!] ?? 1) : null; };
 interface Options { has: (...names: string[]) => boolean; of: (...names: string[]) => string | undefined; rest: Word[] }
 /** The options of a program, a word of letters read letter by letter as getopt reads it. `valued` are the letters that take a value, `long` the long names that take the next word for one. */
@@ -296,7 +303,7 @@ function foreground(units: readonly Unit[], shell: Shell, launched: Time[] = [])
         if (part.kind === 'command') return commandTime(part, launched);
         const body = foreground(part.body, shell, launched), branches = part.branches.map((branch) => foreground(branch, shell, launched));
         const loop: Open[] = part.steady === null ? [] : [{ name: part.steady, endless: part.endless, process: shell.process, readers: [], limit: shell.limit }];
-        return { seconds: body.seconds + Math.max(0, ...branches.map((branch) => branch.seconds)), open: [...loop, ...body.open, ...branches.flatMap((branch) => branch.open)] };
+        return { seconds: body.seconds * Math.max(1, part.passes ?? 1) + Math.max(0, ...branches.map((branch) => branch.seconds)), open: [...loop, ...body.open, ...branches.flatMap((branch) => branch.open)] };
       });
       time.seconds += Math.max(...parts.map((part) => part.seconds));
       time.open.push(...parts.flatMap((part, n) => {
