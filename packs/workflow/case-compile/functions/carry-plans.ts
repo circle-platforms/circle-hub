@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { canonicalJson } from './canonical-json.ts';
-import { fidelityScope, fidelityBrief, fidelityProblems, fidelityJudgmentProblems } from './fidelity.ts';
+import { fidelityScope, fidelityBrief, fidelityProblems, fidelityJudgmentProblems, staysReleased } from './fidelity.ts';
 import { RUN_ID } from './generated/skills/run-tools/hub-client/index.ts';
 import { planDataOf } from './subject.ts';
 import { overlayOf, readLateFile, recompositionRecordOf } from './late.ts';
@@ -465,7 +465,7 @@ export async function carryPlansRun(input: CarryPlansOptions, io: CarryIo = {}):
       const embeddedFidelity = isRecord(data) ? data.fidelity : undefined;
       let fidelityOk =
         isRecord(embeddedFidelity) &&
-        embeddedFidelity.brief_sha256 === brief.brief_sha256 &&
+        (embeddedFidelity.brief_sha256 === brief.brief_sha256 || staysReleased(brief, embeddedFidelity)) &&
         fidelityProblems(brief, embeddedFidelity).problems.length === 0;
 
       let briefPair: Awaited<ReturnType<typeof verifySourceBriefPair>> = null;

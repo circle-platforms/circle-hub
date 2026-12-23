@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fidelityBrief } from './fidelity.ts';
+import { earlierBriefDigest, fidelityBrief } from './fidelity.ts';
 import { goodData } from './test-support.ts';
 import { CallFailure } from './text.ts';
 import { briefFile, verdictFile } from './fidelity-brief.ts';
@@ -110,6 +110,21 @@ async function setupWorkspace() {
 
   return { root, sourceDir, targetDir, sourcePlans, targetPlans, sourceBriefs, targetBriefs, p1, p1Bytes };
 }
+
+test('a plan that the audit of 3.41.0 let go is carried with that judgment, and one that an earlier audit let go is audited anew', async () => {
+  const w = await setupWorkspace(), prevCwd = process.cwd();
+  process.chdir(w.root);
+  try {
+    for (const [name, item, form] of [['00.json', 'doc:c1', '1.5.0'], ['03.json', 'doc:c4', '1.4.0']] as const) {
+      const { plan } = makePlanWithFidelity(item, RECORD_A), data = plan.slots.plan[0]!.data, { fidelity, ...rest } = data;
+      fidelity.brief_sha256 = earlierBriefDigest(form, item, RECORD_A, rest)!;
+      await writeFile(join(w.sourcePlans, name), JSON.stringify(plan, null, 2) + '\n');
+    }
+    const out = await carryPlansRun({ source: 'run1', target: 'run2', sourcePlans: 'plans1', plans: 'plans2', rework: ['100000000000000002'] });
+    assert.deepEqual(out.carried.map((one) => [one.item, one.fidelity]), [['doc:c1', 'reused'], ['doc:c4', 'stripped']]);
+    assert.deepEqual(await readFile(join(w.targetPlans, '00.json')), await readFile(join(w.sourcePlans, '00.json')), 'with the judgment as it was given');
+  } finally { process.chdir(prevCwd); }
+});
 
 test('carry-plans selectively carries verified unchanged plans and fidelity artifacts with post-write SHA-256 verification', async () => {
   const w = await setupWorkspace();

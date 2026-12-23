@@ -107,7 +107,7 @@ function earlierBriefOf(version: string | null): EarlierBrief | null {
   const [major, minor] = (/^(\d+)\.(\d+)\.\d+/.exec(version ?? '') ?? []).slice(1).map(Number);
   if (major === undefined || minor === undefined) return null;
   if (major < 3 || (major === 3 && minor < 31)) return '@2';
-  return major === 3 && minor === 39 ? '1.3.0' : major === 3 && minor === 40 ? '1.4.0' : null;
+  return major === 3 ? ({ 39: '1.3.0', 40: '1.4.0', 41: '1.5.0' } as const)[minor] ?? null : null;
 }
 
 function applyPre331FidelityMarkers(fidelity: Record<string, unknown>): void {

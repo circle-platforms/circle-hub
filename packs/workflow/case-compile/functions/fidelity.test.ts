@@ -166,7 +166,7 @@ test('the brief names the services of the inventory that the plan goes to, with 
   const data = plan() as { steps: Array<{ args: string[] }> }; data.steps[0]!.args = ['fetch "sftp://192.0.2.21:12022/x"'];
   const run = { groups: [{ kind: 'case-compile', services }] }, told = fidelityBrief('doc-1:c-1', RECORD, data, fidelityScope({}, run))!, untold = fidelityBrief('doc-1:c-1', RECORD, data, fidelityScope({}, {}))!;
   assert.deepEqual([told.services?.length, untold.services, told.question.length - untold.question.length, told.question.at(-1) === untold.question.at(-1)], [1, undefined, 1, true]);
-  const released = verdict(untold, [['a2', 'preserved', [1]], ['a3', 'preserved', [2]]]);
+  const released = { ...verdict(untold, [['a2', 'preserved', [1]], ['a3', 'preserved', [2]]]), brief_sha256: earlierBriefDigest('1.5.0', 'doc-1:c-1', RECORD, data, fidelityScope({}, run))! };
   assert.deepEqual([fidelityProblems(told, released), fidelityProblems(untold, released)].map((one) => 'problems' in one ? one.problems : one), [[], []]);
   assert.equal(fidelityBrief('doc-1:c-1', RECORD, plan(), fidelityScope({}, run))!.brief_sha256, fidelityBrief('doc-1:c-1', RECORD, plan(), fidelityScope({}, {}))!.brief_sha256, 'a plan that goes to no service has the brief it had');
 });

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import {
   authorStepCoverage, briefText, earlierBriefDigest, embedFidelity, estimateTokens, FIDELITY_MAX_EST_TOKENS, fidelityBrief, fidelityJudgmentProblems,
   fidelityProblems, fidelityState, formatBlockForFidelity, isFidelityBrief, literalLengths, partitionFidelityBlocks, renderFidelityStepState,
-  shortenRepeatedLiterals, unknownAuthorStepRefs, uncoveredAuthorStep, uncoveredAuthorStepText, validateModelDisclosure, validateModelJudgment,
+  shortenRepeatedLiterals, staysReleased, unknownAuthorStepRefs, uncoveredAuthorStep, uncoveredAuthorStepText, validateModelDisclosure, validateModelJudgment,
 } from './index.ts';
 
 const RECORD = {
@@ -260,6 +260,29 @@ test('the brief of 1.4.0 is recomputed for plans of every kind, with the scope o
     'b33f2a446e48d78752b1218e23eb87952999244c3b2c4eef321730b4cb9964fb', '74eb2312926a89f52b0c7034350bcee17db77b560e887bc29c5b8fd130b4327e', '7b8b2d7939bc4692a75696d6c14c0a21541dd585d43961ba2eb8e48e076880c5',
     '8b09fb5809f2610bed2db979d6696833cf08515fa86218ce650d1d18ad809ddd', '77c37a257c7231a0faee88c5a06d19a1081ac8f24b86439ecf3a8d1531b0e08d',
   ]);
+});
+
+// The digests are those that the published pack made.
+test('the brief of 1.5.0 is recomputed whatever is told besides today, and a plan that release let go is not audited anew', () => {
+  const call = (line: string) => ({ object: 'dut0', method: 'cmd', args: [line], keywords: {} });
+  const read = { ...RECORD, test_inputs: { actions: RECORD.test_inputs.actions.map((one) => ({ ...one, adaptation: { adapted_text: `在设备上${one.text}`, commands: ['set eth0'], equivalence_reason: '合成依据' } })) } };
+  const steps = { steps: [call('show interface eth0')], expects: [{ text: 'DOWN', after: 1, op: 'not_found' }, { text: 'UP', after: 1, op: 'found_times', count: 2 }, { text: 'eth0', after: 1 }, { text: 'took=', after: 1, op: 'number_after', min: 1, max: 9 }] };
+  const scope = { path: ['a', 'b'], notes: [{ below: 'b', text: '合成说明' }], declared: { segment: null, identity: 'admin' }, sessions: new Map([[1, { segment: 's', identity: 'i' }]]) };
+  const moved = { ...steps, recomposition: { rebindings: [{ slot: 's', from: '192.0.2.30', to: '192.0.2.99' }] } };
+  const made = [[RECORD, steps, {}, '2ab3344b0a81d980e66700b8c107fb87f85072b091b16863cb938c94aa29f2e8'], [read, steps, {}, '43d8254b91e804a546ef817a49bdf9facbbdcf1f46eaa147d6b6baa75a4f1911'],
+    [RECORD, steps, scope, '4b0da97c6e85f191b43da0b2fcba1609b13d6f6bcf2878ad6c11f58112b24ce1'], [RECORD, moved, {}, '0abd2eac93ef25b417d8a920a1ef6425ee3ae9b7e7b605eaf87c276968de3632']] as const;
+  const row = (n: string, verdict = 'preserved') => ({ n, verdict, step_indices: [1], rationale: 'ok' });
+  for (const [record, plan, where, digest] of made) {
+    // What today's brief says of services and of placed addresses was not said then.
+    for (const today of [where, { ...where, services: ['http service s at 192.0.2.5:80'], placed: [{ from: '192.0.2.30', to: '192.0.2.77' }] }]) {
+      assert.equal(earlierBriefDigest('1.5.0', 'doc:1', record, plan, today), digest);
+      const brief = fidelityBrief('doc:1', record, plan, today)!, released = { brief_sha256: digest, steps: [row('a1'), row('a2')], disclosure: '合成说明' };
+      assert.notEqual(brief.brief_sha256, digest);
+      assert.deepEqual([staysReleased(brief, released), fidelityProblems(brief, released).problems], [true, []]);
+      assert.equal(staysReleased(brief, { ...released, steps: [row('a1'), row('a2', 'changed')] }), false, 'only a release stays');
+      for (const brief_sha256 of [brief.brief_sha256, earlierBriefDigest('1.4.0', 'doc:1', record, plan, today), undefined]) assert.equal(staysReleased(brief, { ...released, brief_sha256 }), false);
+    }
+  }
 });
 
 test('a value that a plan keeps, a row that has to be there and a comparison are told in the words of the plan', () => {
