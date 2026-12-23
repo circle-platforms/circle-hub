@@ -837,6 +837,7 @@ export interface CompileBriefV1 {
       capture_objects?: string[];
       scripts?: ScriptGuide;
       execution_failure_markers: string[];
+      max_wait_seconds?: number;
       plan_envelope: Record<string, unknown> | null;
     };
   };
@@ -933,6 +934,7 @@ export interface BuildCompileBriefInput {
   triggerTypes?: readonly string[];
   forbiddenCombinations?: readonly string[];
   executionFailureMarkers?: readonly string[];
+  maxWaitSeconds?: number | null;
   scripts?: ScriptGuide | null;
   runnerCleanup?: RunnerCleanup | null;
   sessions?: readonly ManagedSession[];
@@ -1195,6 +1197,7 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
         trigger_types: [...(input.triggerTypes ?? [])],
         forbidden_combinations: [...(input.forbiddenCombinations ?? [])],
         execution_failure_markers: [...(input.executionFailureMarkers ?? [])],
+        ...(input.maxWaitSeconds ? { max_wait_seconds: input.maxWaitSeconds } : {}),
         plan_envelope: planEnvelope(input.item, bedName),
       },
     },
@@ -1518,6 +1521,7 @@ export function renderBedFactsLines(bf: CompileBriefV1['materials']['bed_facts']
   }
   if (bf.facts_status === 'extracted_from_frozen_manifest') out.push(...serviceLines(bf.services));
   out.push(...responderServiceLines(bf.responder_services), ...captureLines(bf.capture_objects), ...scriptGuideLines(bf.scripts));
+  if (bf.max_wait_seconds) out.push(`  · Longest wait step and longest keywords.timeout of the executor (max_wait_seconds): ${bf.max_wait_seconds} s`);
   if (bf.trigger_types.length > 0) out.push(...wrapProseLine('  · Trigger device types (trigger_types): ', bf.trigger_types.join(', ')));
   if (bf.forbidden_combinations.length > 0) out.push(...wrapProseLine('  · Disallowed combinations (forbidden_combinations): ', bf.forbidden_combinations.join('; ')));
   if (bf.execution_failure_markers.length > 0) out.push(...wrapProseLine('  · Declared execution failure markers: ', bf.execution_failure_markers.join(' | ')));

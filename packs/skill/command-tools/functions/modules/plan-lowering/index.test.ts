@@ -939,6 +939,18 @@ test('same_subnet_as chooses a verified subnet and stays feasible when the relat
   assert.equal(lineOf(loweredLine({ server: { role: 'custom', family: 'ipv4', literal: '203.0.113.9' } }, ctx(), 'echo ${addr:server}')), 'echo 203.0.113.9');
 });
 
+test('subnet takes the address of the device on the named subnet, and one without an address of the binding is refused with those that have one', () => {
+  const dut = { role: 'dut_interface', family: 'ipv4', device: 'dut0' }, server = { role: 'backend_server', family: 'ipv4' };
+  const alone = (subnet: string) => loweredLine({ anchor: { ...dut, subnet } }, ctx(), 'echo ${addr:anchor}');
+  assert.equal(lineOf(alone('192.0.2.0/26')), 'echo 192.0.2.10');
+  assert.equal(lineOf(alone('192.0.2.64/26')), 'echo 192.0.2.74');
+  assert.equal(lineOf(loweredLine({ anchor: { ...dut, subnet: '192.0.2.64/26' }, server: { ...server, same_subnet_as: 'anchor' } }, ctx())), 'echo 192.0.2.74 192.0.2.90');
+  assert.equal(lineOf(loweredLine({ anchor: { ...server, subnet: '192.0.2.64/26', service: { proto: 'tcp', port: 80 } } }, ctx(), 'echo ${addr:anchor}')), 'echo 192.0.2.90');
+  const none = alone('198.51.100.0/24');
+  assert.deepEqual(none.ok ? [] : none.problems.map(({ pointer, message }) => [pointer, message]), [['/address_bindings/anchor/subnet', 'subnet received "198.51.100.0/24"; this binding has an address on: 192.0.2.0/26, 192.0.2.64/26']]);
+  refused(loweredLine({ anchor: { ...dut, subnet: '192.0.2.0/26' }, server: { ...server, same_subnet_as: 'anchor' } }, ctx()));
+});
+
 test('same_subnet_as meets a service-qualified backend from either side of the relationship', () => {
   const context = ctx();
   context.bed!.devices.push({ name: 'server1', type: 'server', ipv4: [{ family: 'ipv4', address: '192.0.2.20', value: 0xc0000214n, prefix: 26, subnet: '192.0.2.0/26' }], ipv6: [] });

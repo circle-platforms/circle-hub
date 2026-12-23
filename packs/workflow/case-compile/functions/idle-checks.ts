@@ -1,0 +1,64 @@
+// Checks of a plan that pass whether or not what the author expects holds. Eleven of 115 delivered cases of one compile passed on such a check.
+import { configures, ownText, type SentCommand } from './generated/skills/case-fidelity/fidelity-audit/index.ts';
+import type { PlanExpect, PlanStep } from './slots.ts';
+
+/**
+ * An assertion on a device's output that finds only what the plan wrote itself, a marker in a log format or a name in a request, passes for every
+ * request the device handles. Five delivered cases, whose authors expect the log to show whether a rule matched, had no other check of the log.
+ */
+export function ownTextAdvice(expects: readonly PlanExpect[], steps: ReadonlyArray<Pick<PlanStep, 'object' | 'method' | 'args' | 'id'>>): string[] {
+  const sent = steps.map((step, index): SentCommand => ({ block: index + 1, object: step.object, configures: configures(step.method), text: step.args.join('\n') }));
+  const named = (block: number): string => steps[block - 1]?.id ?? `step ${block}`;
+  const rows = expects.map((expect) => ({ expect, own: ['not_found', 'equals'].includes(expect.operator ?? expect.op ?? '') ? [] : ownText(expect.text, expect.after, sent) }));
+  return rows.filter(({ expect, own }) => own.length > 0 && rows.every((other) => other.expect.after !== expect.after || other.own.length > 0)).map(({ expect, own }) =>
+    `The assertion ${JSON.stringify(expect.text)} on the output of ${named(expect.after)} finds only what this plan wrote itself: ${own.map(({ word, block }) => `"${word}" in ${named(block)}`).join(', ')}. The device prints that for every request it handles, matched by a rule or not.`);
+}
+
+const HAN = /\p{Script=Han}/u;
+/**
+ * The absence of the author's own Chinese sentence in what a device prints: the device writes another language, so the check passes whether or not the
+ * thing happened. One plan looked for “匹配rpz防火墙” in a log whose line for a match is in English. A text that the plan itself put on the device
+ * before the query can be printed there, and its absence is a real check.
+ */
+export function emptyAbsences(expects: readonly PlanExpect[], steps: ReadonlyArray<Pick<PlanStep, 'object' | 'method' | 'args'>>): Array<{ expect: number; message: string }> {
+  const devices = new Set(steps.filter((step) => configures(step.method)).map((step) => step.object));
+  return expects.flatMap((expect, index) => {
+    const read = steps[expect.after - 1];
+    if ((expect.operator ?? expect.op) !== 'not_found' || !HAN.test(expect.text) || !read || !devices.has(read.object)) return [];
+    if (steps.slice(0, expect.after - 1).some((step) => devices.has(step.object) && step.args.some((arg) => arg.includes(expect.text)))) return [];
+    return [{ expect: index, message: `The output of "${read.args.join(' ').slice(0, 80)}" never carries ${JSON.stringify(expect.text)}: it is a sentence of the author, and no command of this plan puts it on the device. This check passes whether or not the thing happened` }];
+  });
+}
+
+/** What dig prints for a lookup that failed: the server answered, and its answer is an error. */
+const failedLookup = (command: string): string => `; <<>> DiG 9.18 <<>> ${command}
+;; global options: +cmd
+;; Got answer:
+;; ->>HEADER<<- opcode: QUERY, status: SERVFAIL, id: 1
+;; flags: qr rd ra; QUERY: 1, ANSWER: 0, AUTHORITY: 0, ADDITIONAL: 1
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 4096
+;; QUESTION SECTION:
+;${command}	IN	A
+
+;; Query time: 4 msec
+;; SERVER:
+;; MSG SIZE  rcvd: 44`;
+const finds = (literal: string, output: string): boolean => { if (output.includes(literal)) return true; try { return new RegExp(literal).test(output); } catch { return false; } };
+
+/**
+ * A plan whose lookups are all checked by text that a failed answer carries as well. Three delivered cases, whose authors expect a recursive lookup to
+ * succeed, passed on four and eight answers with status SERVFAIL each, because "Got answer:" was their only check. One lookup with a check that a failed
+ * answer does not pass is enough: a lookup before the rule is set may show only that the device answers. A check that names SERVFAIL expects the failure.
+ */
+export function lookupsThatMayFail(expects: readonly PlanExpect[], steps: ReadonlyArray<Pick<PlanStep, 'args' | 'origin'>>): { step: number; message: string } | null {
+  const lookups = steps.flatMap((step, index) => {
+    const command = /(?:^|[\s;&|(])dig\s+([^;&|]+)/.exec(step.args[0] ?? '')?.[1]?.trim();
+    const texts = expects.filter((expect) => expect.after === index + 1 && !['not_found', 'equals'].includes(expect.operator ?? expect.op ?? '')).map((expect) => expect.text);
+    return command === undefined || !texts.length ? [] : [{ step: index, command, texts }];
+  });
+  const [first] = lookups;
+  if (first === undefined || lookups.some(({ command, texts }) => texts.some((text) => text.includes('SERVFAIL') || !finds(text, failedLookup(command))))) return null;
+  return { step: first.step, message: `Every lookup of this plan is checked only by text that dig prints for a failed answer (status SERVFAIL) too: ${[...new Set(lookups.flatMap(({ texts }) => texts))].slice(0, 6).map((text) => JSON.stringify(text)).join(', ')}` };
+}

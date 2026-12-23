@@ -224,3 +224,10 @@ test('the auditor is told of every assertion the block whose output it reads; th
   assert.deepEqual(blocks.mechanical.assertion_reads, [{ text: 'UP', reads: 1, command: 'show interface eth0', expectation: 'e1' }, { text: 'z', reads: null, command: '', expectation: 'e1' }]);
   assert.ok(isFidelityBrief(blocks));
 });
+
+test('an assertion on a device whose every word the plan wrote itself, in a log format or a request, is listed with the blocks that wrote it', () => {
+  const block = (id: string, kind: string, object: string, line: string, literal?: string) => ({ id, kind, call: { object, method: 'cmd', args: [line], keywords: {} }, ...(literal ? { output: id, assertions: [{ id: `${id}-a`, output: id, op: 'found', literal }] } : {}) });
+  const reads = (literal: string) => fidelityBrief('r-1', RECORD, { blocks: [block('f', 'CONFIG', 'dut0', 'log query custom "probe %c %n"'), block('r', 'CONFIG', 'dut0', 'filter rule "rule1" drop'), block('q', 'STEP', 'host0', 'lookup www.example.com'), block('l', 'OBSERVE_ASSERT', 'dut0', 'show log', literal)] })!.mechanical.assertion_reads;
+  assert.deepEqual(reads('probe .* www\\.example\\.com'), [{ text: 'probe .* www\\.example\\.com', reads: 4, command: 'show log', printed_for_every_request: ['probe (block 1)', 'www.example.com (block 3)'] }]);
+  assert.deepEqual(reads('rule1'), [{ text: 'rule1', reads: 4, command: 'show log' }]);
+});

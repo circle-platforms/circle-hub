@@ -306,6 +306,7 @@ test('brief discloses factual managed auth_ref behavior without leaking secret r
   })!;
   const md = renderCompileBriefMd(brief);
   const bedText = renderBedFactsLines(brief.materials.bed_facts).join('\n');
+  assert.match(renderBedFactsLines({ ...brief.materials.bed_facts, max_wait_seconds: 90 }).join('\n'), /max_wait_seconds\): 90 s/);
   assert.ok(!bedText.includes(endpoint.auth_ref), 'raw auth_ref must never be disclosed');
   assert.ok(bedText.includes(':password') && bedText.includes('user:password'), 'factual auth behavior is disclosed for authenticated services');
   assert.equal(brief.materials.prerequisites.scan_reason, PREREQ_PARTIAL_RECOMPOSE_REASON, 'the prerequisite note that tells prerequisites already met by the run environment from the others is carried');

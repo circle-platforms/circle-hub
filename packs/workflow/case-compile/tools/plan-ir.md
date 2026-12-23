@@ -7,10 +7,11 @@ reason: string (non-empty) — Required when handling is skipped: why this test 
 text: string (non-empty) — One-sentence summary of this plan; if omitted, the tool fills a default line
 address_bindings: object — Name each test-environment address used in the plan here (keys use letters, digits, and underscores only), then reference ${addr:<key>} in commands, assertions, and expectations so lowering substitutes the selected address; don't hardcode inventory addresses directly in the plan:
   <name>: object:
-    role*: "dut_interface" | "backend_server" | "client_host" | "leased_ip" | "custom" — Where to select the address. dut_interface: interface IP of a load-balancer device in the inventory; backend_server: interface IP of a server device or a service IP registered on one; client_host: interface IP of a device whose type is neither load-balancer nor console; leased_ip: lowest leased IP of the booked test environment; custom: don't select—use literal directly. When multiple candidates match the first three roles, selection picks the first by runtime-profile seat order, then device name, then ascending address
+    role*: "dut_interface" | "backend_server" | "client_host" | "leased_ip" | "custom" — Where to select the address. dut_interface: interface IP of a load-balancer device in the inventory; backend_server: interface IP of a server device or a service IP registered on one; client_host: interface IP of a device whose type is neither load-balancer nor console; leased_ip: lowest leased IP of the booked test environment; custom: don't select—use literal directly. When several candidates match one of the first three roles, an address on a segment of a device under test comes before the others; then runtime-profile seat order, device name and ascending address decide
     family*: "ipv4" | "ipv6" — Address family
     device: string (non-empty) — Restrict selection to this device name from the inventory
-    same_subnet_as: string (non-empty) — Key of another address binding: choose an address on the same subnet
+    subnet: string (non-empty) — Take an address on this subnet, written as the brief lists the segments of the test environment, such as 192.0.2.0/24
+    same_subnet_as: string (non-empty) — Key of another address binding: take an address on the same subnet. Bindings linked this way are chosen together, on a subnet on which each of them has an address
     exclude_seats: array of string (non-empty) — Exclude these inventory device names from selection
     literal: string (non-empty) — Required when role is custom: literal address (the only place non-inventory addresses can appear)
     author_case_literal: string (non-empty) — Author's original address from the test case that this binding stands for. A replacement entry from the author literal to the chosen address is recorded only when the chosen address differs and a command parameter or keyword uses this binding; a binding that no command parameter uses is not recorded in replacements
@@ -43,10 +44,10 @@ steps: array — Linear step list paired with expects; ignored when blocks is pr
   args*: array of string
   keywords*: same as plan-ir.manual_cleanup_blocks[].call.keywords
   description: string (non-empty)
-  author_step_refs: array (minItems 1, maxItems 32) of string (non-empty)
-  precondition_locator: Quote locator (see section below) — Source locator when this step adds a prerequisite (lowers to precondition_source; see plan-fields.md)
+  author_step_refs: array (minItems 1, maxItems 32) of string (non-empty) — Ids of the author's action atoms this step carries out (atoms of kind action in items/<n>.json). A step may leave it out; every action atom has to be named by at least one step or block
+  precondition_locator: Quote locator (see section below) — Source locator when this step adds a prerequisite (lowers to precondition_source; see plan-fields.md). For linear steps only: in blocks mode the source stands in block_context.preconditions
   file: Host file (see section below) — A file this step puts on a test host: write its whole text in content and leave args as []. The program writes the commands that carry it. A Python script goes into scripts where the brief says that the executor runs scripts
-execution_requirements: array (minItems 1) — Structured criteria of the managed steps. after is the step number, expectation cites the original expectation, criterion is the criterion version certified for that method. When every expectation is covered one by one, expects is empty, items:
+execution_requirements: array (minItems 1) — Structured criteria of the managed steps. after is the step number, expectation cites the original expectation, criterion is the id of an observation the brief lists with the managed call. A run whose brief lists no managed call has none: leave it out. When every expectation is covered one by one, expects is empty, items:
   after*: integer (1..)
   expectation*: string (non-empty)
   criterion*: string (non-empty)
@@ -62,7 +63,7 @@ blocks: array — Block-mode plan; when present, lowering uses blocks. Look up r
   id*: string (non-empty)
   kind*: "CONFIG" | "OBSERVE_ASSERT" | "OBSERVE_ONLY" | "CAPTURE" | "SELECT_CELL" | "CAPTURE_COMPARE" | "EXPECT_FROM" | "SLEEP" | "STEP" | "RESTORE_FROM"
   description: string (non-empty)
-  author_step_refs: same as plan-ir.steps[].author_step_refs
+  author_step_refs: array (minItems 1, maxItems 32) of string (non-empty)
   call: object, same as plan-ir.manual_cleanup_blocks[].call
   output: string (non-empty)
   register: string (non-empty)
@@ -121,7 +122,7 @@ scripts: array (minItems 1, maxItems 16) — Python programs of this case for te
 one of — Quote locator: the tool slices verbatim source text from it so you don't copy quote prose into IR. Two forms: a frozen reference with optional line_range and span, or an atom_id from the recomposed record with optional span
   · variant 1: object:
     reference*: string (non-empty) — Reference from this run's frozen sources: expected-node or atom references from items/<n>.json, or tree: references from briefs and cmd-lookup.ts
-    line_range: array (minItems 2, maxItems 2) of integer (1..) — [start, end]: 1-based inclusive line range within the referenced source
+    line_range: array (minItems 2, maxItems 2) of integer (1..) — [start, end]: 1-based inclusive line range within the referenced source. Without line_range and span the quote is the whole text of the reference
     span: array (minItems 2, maxItems 2) of integer (0..) — [start, end]: 0-based start-inclusive, end-exclusive character slice within the selected text
   · variant 2: object:
     atom_id*: string (non-empty) — Atom ID of a test-case sentence (items/<n>.json atoms[].id, such as a2)

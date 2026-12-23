@@ -45,10 +45,11 @@ const sha = (value: unknown): string => createHash('sha256').update(canonicalJso
 
 const AUDIT_RULES = [
   'You are an independent scenario-fidelity auditor. Judge solely from this brief: the intent (when it carries the original path of the case, check it level by level), author steps (author_steps[].text; when adapted, author_text holds the original author wording, text holds the adapted wording, adapted_commands lists the adapted commands, and basis states the equivalence ground), expectations, plan blocks (blocks[].index is the block number, host is the target device or host, kind is the method, cmds are the commands, cleanup marks undo steps, and asserts lists output assertion text), and grounded precondition exemptions (mechanical.exemptions). Exclude device output, external manuals, plan prose descriptions, and earlier cases from your judgment; infer product semantics from the text and quotes inside this brief. Only the rules listed here govern your judgment; treat any extra task instructions beyond which briefs to audit and where to write results as non-normative.',
-  'Judge each entry of author_steps exactly once. preserved: one or more plan blocks realize the author step as written; list at least one matching block index in step_indices. changed: the plan realizes a different scenario, drops or alters conditions written by the author (such as dropping a stated distinction, substituting a precondition that makes the expectation easier to satisfy, or supplying a precondition in a negative case that explicitly tests its absence), or introduces extra objects or actions that are neither covered by mechanical.exemptions nor paired cleanup:true undo steps. unrealized: no plan block realizes the author step; set step_indices to [].',
+  'Judge each entry of author_steps exactly once. preserved: one or more plan blocks realize the author step as written; list at least one matching block index in step_indices. changed: the plan realizes a different scenario, drops or alters conditions written by the author (such as dropping a stated distinction, substituting a precondition that makes the expectation easier to satisfy, or supplying a precondition in a negative case that explicitly tests its absence), or introduces extra objects or actions that are neither covered by mechanical.exemptions nor paired cleanup:true undo steps. unrealized: no plan block realizes the author step; set step_indices to []. For changed, step_indices names the blocks the verdict is about, or is [].',
   'Grounded precondition steps and paired undo cleanups are exempted from changed (added_precondition exemption): author_steps and test_inputs.actions[].adaptation are not a step whitelist. If an added setup step (global switches, listener prerequisites, symmetric local/peer configuration, or dependent objects required for the author command to succeed on the device) or its paired cleanup:true undo step has a matching ground in mechanical.exemptions — origin "record.preconditions" (missing/unmet preconditions and source_refs registered during recomposition) or origin "plan.precondition_source" / "block_context.preconditions" (Hub-checked verbatim quotes from locked knowledge/ manuals or examples requiring that setup) — or is the paired cleanup:true undo step for an authorized setup or author step, mark it preserved when the author\'s target under test, action, constraints, and negative ("precondition absent") scenario are kept. An added step with no ground, or whose quote has no bearing on that step, is changed. mechanical.unmet only discloses preconditions that are not confirmed; never use it to exempt or to reject a step.',
   'For adapted steps, count the adaptation as preserved when the realized scenario is equivalent to the author\'s original wording. Setup values, names, and observation tools the author did not specify are free choices. Changing a partition the author limited into a global one, changing the execution identity, or using a fixed example in place of a value the author required to come from the run\'s results is changed. Check the managed-session scope against each step\'s execution_context. Don\'t judge assertion values, expected values, criterion types, or device pass/fail outcomes (see policy.not_judged). mechanical.status "unavailable" means no structural mechanical diff ran, so judge every step independently together with mechanical.exemptions.',
   'mechanical.assertion_reads lists, for every assertion of the plan, the block whose output it reads and the command of that block. The program lists this and judges nothing. An author action is changed when an expectation about its outcome is read only from blocks whose output cannot show it; name the block and the expectation in rationale.',
+  'An expectation can name several facts, such as an answer, that nothing was forwarded, and a log line. An assertion shows a fact only when it would fail if the fact were false. When no assertion of the plan shows a fact, mark that author step changed, and name the fact and the block in rationale. printed_for_every_request on a row of mechanical.assertion_reads is a finding of the program: the plan itself wrote every word of that assertion, in a log format or in a request, so the device prints it for a request that no rule matched as well.',
   'Don\'t count long string lengths by eye: literal_lengths lists every literal of 32 or more characters appearing in blocks with its tool-measured character count (and per-label counts when it contains dots). Treat literal_lengths as the length authority.',
   'Return one JSON object with exactly two keys: steps (one row per author step {"n","verdict","step_indices","rationale"} where n copies author_steps[].n, verdict is preserved, changed, or unrealized, step_indices uses only blocks[].index values, and rationale cites only the author text, plan blocks, and mechanical.exemptions in this brief) and disclosure (read by Chinese end users: write one natural Chinese paragraph stating which steps were preserved, noting any authorized precondition exemptions and paired cleanups, and explaining which steps changed or were unrealized and why; use the canonical terms 测试环境, 测试用例, 测试执行 and curved quotes “”; don\'t include run_* IDs, tree:/src: references, internal JSON field names, file names, or English verdict words such as preserved/changed/unrealized). Don\'t attach any other keys.',
 ] as const;
@@ -276,11 +277,45 @@ function withScripts(value: unknown, blocks: Array<Record<string, unknown>>): Ar
   });
 }
 
+/** One command of a plan, as far as it tells where a word comes from: the block that sends it, where it runs, and whether it configures that place. */
+export interface SentCommand { block: number; object: string; configures: boolean; text: string }
+export const configures = (...names: unknown[]): boolean => names.some((name) => /config/i.test(text(name)));
+
+const ADDRESS = /(?<![0-9A-Za-z])(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7})(?:\/\d+)?(?![0-9A-Za-z])/g;
+const LOG_FORMAT = /"([^"\n]*%[A-Za-z{][^"\n]*)"|(?<!\S)([^\s"]*%[A-Za-z{][^\s"]*)/g;
+const formatsIn = (line: string): string[] => [...line.matchAll(LOG_FORMAT)].map((found) => found[1] ?? found[2] ?? '');
+/** The words an assertion looks for: a part of its pattern that matches anything is none, and an address is none, which is often the expected result itself. */
+function wordsOf(literal: string): string[] {
+  const plain = literal.replace(/\[(?:\\.|[^\]\\])*\][*+?]?|\\[sSdDwWbBtn][*+?]?|\.[*+]\??/g, ' ').replace(/\\(.)/g, '$1').replace(ADDRESS, ' ');
+  return [...new Set(plain.split(/[\s"'`,;:()|=<>]+/).map((word) => word.replace(/^\.+|\.+$/g, '')).filter((word) => word.length > 1))];
+}
+
+/**
+ * The words of an assertion on a device's output, each with the block that wrote it, when the plan itself wrote all of them: in a log format it gave the
+ * device, or in what its hosts sent. A device prints those for every request, whatever it did with the request. The name of an object the plan
+ * configured is not one of them, since a log line that names a rule comes from the rule. Empty when one word comes from elsewhere.
+ */
+export function ownText(literal: string, reads: number | null, sent: readonly SentCommand[]): Array<{ word: string; block: number }> {
+  const devices = new Set(sent.filter((one) => one.configures).map((one) => one.object)), read = sent.find((one) => one.block === reads);
+  if (!read || !devices.has(read.object)) return [];
+  // "show log custom" reads the setting 'log custom "..."' back: the format stands there as a setting, not as a printed line.
+  const subject = read.text.replace(/^\S+\s+/, ''), readsBack = (line: string, format: string): boolean => line.slice(0, line.indexOf(format)).replace(/"$/, '').trim() === subject;
+  const words = wordsOf(literal), found = words.flatMap((word) => {
+    const from = sent.find((one) => one.block < read.block && (devices.has(one.object) ? one.configures && formatsIn(one.text).some((format) => format.includes(word) && !readsBack(one.text, format)) : one.text.includes(word)));
+    return from ? [{ word, block: from.block }] : [];
+  });
+  return found.length === words.length ? found : [];
+}
+
 /** Which output an assertion reads. The program lists it; whether that output can show the expectation is the auditor's to judge. */
-export interface AssertionRead { text: string; reads: number | null; command: string; expectation?: string }
+export interface AssertionRead { text: string; reads: number | null; command: string; expectation?: string; printed_for_every_request?: string[] }
 function assertionReads(blocks: ReadonlyArray<Record<string, unknown>>, expects: ReadonlyArray<Record<string, unknown>>): AssertionRead[] {
   const commandOf = (index: number | null): string => { const block = index === null ? undefined : blocks[index - 1], call = block && isRecord(block.call) ? block.call : null, args = call ? call.args : block?.cmds; return Array.isArray(args) ? args.map(String).join(' ').split('\n', 1)[0]!.slice(0, 200) : ''; };
-  const row = (value: Record<string, unknown>, shown: unknown, reads: number | null): AssertionRead => ({ text: text(shown), reads, command: commandOf(reads), ...(text(value.expectation) ? { expectation: text(value.expectation) } : {}) });
+  const sent = blocks.map((block, k): SentCommand => { const call = isRecord(block.call) ? block.call : null, args = call ? call.args : block.cmds; return { block: k + 1, object: text(call ? call.object : block.host), configures: configures(block.kind, call?.method), text: Array.isArray(args) ? args.map(String).join('\n') : '' }; });
+  const row = (value: Record<string, unknown>, shown: unknown, reads: number | null): AssertionRead => {
+    const own = value.op === 'not_found' ? [] : ownText(text(shown), reads, sent);
+    return { text: text(shown), reads, command: commandOf(reads), ...(text(value.expectation) ? { expectation: text(value.expectation) } : {}), ...(own.length ? { printed_for_every_request: own.map(({ word, block }) => `${word} (block ${block})`) } : {}) };
+  };
   const outputs = new Map<string, number>();
   blocks.forEach((block, k) => { for (const name of [block.output, block.register, block.id]) if (typeof name === 'string' && name && !outputs.has(name)) outputs.set(name, k + 1); });
   const flat = expects.map((e) => row(e, e.text, typeof e.after === 'number' ? e.after : null));

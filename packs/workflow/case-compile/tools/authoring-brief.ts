@@ -243,6 +243,7 @@ export interface RunStructuredContext {
   responderServices?: readonly ResponderService[];
   seats?: RuntimeProfile['seats'];
   scripts?: ScriptGuide | null;
+  maxWaitSeconds?: number | null;
   late?: RunLate | null;
 }
 
@@ -270,6 +271,7 @@ async function loadOptionalBoundSources(
   responderServices?: readonly ResponderService[];
   seats?: RuntimeProfile['seats'];
   scripts?: ScriptGuide | null;
+  maxWaitSeconds?: number | null;
 }> {
   let rawSources: unknown;
   try {
@@ -327,6 +329,7 @@ async function loadOptionalBoundSources(
     responderServices: profile?.responder_services,
     seats: profile?.seats,
     scripts: contract && profile ? scriptGuide(contract, profile) : null,
+    maxWaitSeconds: profile?.max_wait_seconds ?? null,
   };
 }
 
@@ -341,7 +344,7 @@ export async function loadRunStructuredContext(directory: string): Promise<RunSt
   const bedHint =
     groups.map((g) => (typeof g.bed === 'string' ? g.bed : isRecord(g.profile) && typeof g.profile.bed === 'string' ? g.profile.bed : null)).find((v) => v !== null) ?? null;
 
-  const { bedFactsData, triggerTypes, failureMarkers, runnerCleanup, sessions, certification, allowedCalls, responderServices, seats, scripts } = await loadOptionalBoundSources(directory, bedHint);
+  const { bedFactsData, triggerTypes, failureMarkers, runnerCleanup, sessions, certification, allowedCalls, responderServices, seats, scripts, maxWaitSeconds } = await loadOptionalBoundSources(directory, bedHint);
   const params = isRecord(runRec.parameters) ? runRec.parameters : {};
   const exclusions = Array.isArray(params.exclude) ? params.exclude.filter((v): v is string => typeof v === 'string') : [];
   const runMeta = {
@@ -366,7 +369,7 @@ export async function loadRunStructuredContext(directory: string): Promise<RunSt
     bedFactsData,
     triggerTypes,
     failureMarkers,
-    runnerCleanup, sessions, certification, allowedCalls, responderServices, seats, scripts,
+    runnerCleanup, sessions, certification, allowedCalls, responderServices, seats, scripts, maxWaitSeconds,
   };
 }
 
@@ -464,6 +467,7 @@ export function buildSingleCaseStructuredBrief(params: {
     triggerTypes: params.ctx.triggerTypes,
     executionFailureMarkers: params.ctx.failureMarkers,
     scripts: params.ctx.scripts,
+    maxWaitSeconds: params.ctx.maxWaitSeconds,
     ...(params.scopeText === undefined ? {} : {scopeRulings: extractScopeUserRulings(params.scopeText, ids, target)}),
     runnerCleanup: params.ctx.runnerCleanup,
     sessions: params.ctx.sessions, certification: params.ctx.certification,

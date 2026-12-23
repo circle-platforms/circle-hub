@@ -10,7 +10,7 @@ export type AddressBindingRole = 'dut_interface' | 'backend_server' | 'client_ho
 export type AddressFamily = 'ipv4' | 'ipv6';
 export type CleanupMode = 'auto' | 'none' | 'manual';
 export interface AddressServiceSelector { proto: 'tcp' | 'udp'; port: number; name?: string; application?: string }
-export interface AddressBindingSpec { role: AddressBindingRole; family: AddressFamily; device?: string; same_subnet_as?: string; exclude_seats?: string[]; literal?: string; author_case_literal?: string; service?: AddressServiceSelector }
+export interface AddressBindingSpec { role: AddressBindingRole; family: AddressFamily; device?: string; subnet?: string; same_subnet_as?: string; exclude_seats?: string[]; literal?: string; author_case_literal?: string; service?: AddressServiceSelector }
 export type QuoteLocator = { reference: string; line_range?: [number, number]; span?: [number, number] } | { atom_id: string; span?: [number, number] };
 export interface IrHostFile { path: string; content: string }
 export interface IrCall { object: string; method: string; args: string[]; keywords: Record<string, string | number>; file?: IrHostFile }
@@ -480,7 +480,8 @@ function resolveAddressBindings(bindings: Record<string, AddressBindingSpec> | u
   const resolved = new Map<string, { ip: string; subnet: string | null }>(), problems: PlanLoweringProblem[] = [];
   if (!bindings) return { resolved, problems };
   const seatOrdinal = new Map((ctx.profile?.seats ?? []).map((s) => [s.device, s.ordinal]));
-  const candidates = new Map(Object.keys(bindings).map((key) => [key, addressCandidates(bindings[key]!, ctx, seatOrdinal)]));
+  const offered = new Map(Object.keys(bindings).map((key) => [key, addressCandidates(bindings[key]!, ctx, seatOrdinal)]));
+  const candidates = new Map([...offered].map(([key, rows]) => [key, bindings[key]!.subnet === undefined ? rows : rows.filter((row) => row.subnet === bindings[key]!.subnet)]));
   const choice = sameSubnetChoices(bindings, candidates);
   const remaining = new Set(Object.keys(bindings).sort());
   while (remaining.size > 0) {
@@ -488,7 +489,9 @@ function resolveAddressBindings(bindings: Record<string, AddressBindingSpec> | u
     for (const key of [...remaining]) {
       const spec = bindings[key]!;
       if (spec.same_subnet_as && remaining.has(spec.same_subnet_as)) continue;
+      const subnets = [...new Set((offered.get(key) ?? []).flatMap((row) => (row.subnet === null ? [] : [row.subnet])))];
       if (spec.same_subnet_as && !resolved.has(spec.same_subnet_as)) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}/same_subnet_as`, message: `same_subnet_as target ${spec.same_subnet_as} is undeclared or cyclic` });
+      else if (spec.subnet !== undefined && !subnets.includes(spec.subnet)) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}/subnet`, message: `subnet received ${JSON.stringify(spec.subnet)}; this binding has an address on: ${subnets.join(', ') || 'none'}` });
       else {
         const reqSubnet = spec.same_subnet_as ? resolved.get(spec.same_subnet_as)!.subnet : null;
         // The inventory proves no subnet for the address of the binding this one has to share a subnet with, so there is none to share.
@@ -496,7 +499,7 @@ function resolveAddressBindings(bindings: Record<string, AddressBindingSpec> | u
         let pick: AddressCandidate | null = null;
         if (spec.service !== undefined) {
           // The subnet the component agreed on is the one a service with no required subnet takes, when the service can be read on several.
-          const svcRes = pickServiceAddress(key, spec, reqSubnet ?? choice.get(key)?.subnet ?? null, ctx, unproved);
+          const svcRes = pickServiceAddress(key, spec, reqSubnet ?? spec.subnet ?? choice.get(key)?.subnet ?? null, ctx, unproved);
           if (!svcRes.ok) problems.push(svcRes.problem);
           else pick = svcRes.pick;
         } else {
