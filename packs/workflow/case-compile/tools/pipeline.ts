@@ -100,6 +100,8 @@ export interface CaseState {
   audit_waits?: boolean;
   /** The round (the number of earlier device runs) in which an audit sent the plan back and it was rewritten once. */
   audit_rewrite?: number;
+  /** The round, as the number of rounds before it, in which the case went to one more writer because the one before had left no plan the checks take. */
+  write_again?: number;
   /** The exact kept plan and the judge gate at which the call could not be made. A new user launch may resume that gate. */
   judge_gate?: { stage: JudgeStage; plan_run: string; plan_sha256: string; code?: PlumbGateErrorCode; exit_code?: number };
 }
@@ -427,6 +429,9 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   if (previous !== undefined) c.carry = previous;
   note = [note, await siblingReference(state, c)].filter(Boolean).join('；') || undefined;
   note = [note, await deviceReadReference(state, c, gates).catch(() => undefined)].filter(Boolean).join('；') || undefined;
+  // Of 29 writers of a rework 15 read the plan as it was sent first and four never opened the file they had to change.
+  const own = await readJson(file).catch(() => null), kept = await readJson(draftFile(c)).catch(() => null);
+  if (isPlanIr(own) || own !== null && isPlanIr(kept)) note = [note, `The output file ${file} already holds the plan of this case as its writer handed it in (plan-ir@1)`].filter(Boolean).join('；');
   const prior = c.prior ?? [];
   const history = prior.length ? ['--round', String(prior.length + 1), ...(roundLimit(c) !== MAX_ROUNDS ? ['--round-limit', String(roundLimit(c))] : []), '--prior-plans', prior.map((p) => p.plans).join(','), '--prior-returns', prior.map((p) => p.returns).join(','), ...(prior.some((p) => p.notes) ? ['--prior-notes', prior.map((p) => p.notes ?? '-').join(',')] : [])] : [];
   const task = join('tasks', 'write', prior.length ? `${c.k}-r${prior.length + 1}-${attempt}.md` : `${c.k}-${attempt}.md`);
@@ -514,6 +519,12 @@ async function deviceReadReference(state: PipelineState, c: CaseState, gates: Pi
   }
   return [deviceNote, hostNote].filter(Boolean).join('；') || undefined;
 }
+/** The plan of a case in the form its writer handed it in, a quarter as long as the plan that is sent and in the form a writer has to write. None where it was not kept, or names a tool this pack does not have. */
+async function draftToShow(c: CaseState): Promise<string | null> {
+  const kept = await readJson(draftFile(c)).catch(() => null);
+  return isPlanIr(kept) && !toolCalls(kept as unknown as Record<string, unknown>).length ? draftFile(c) : null;
+}
+
 export async function siblingReference(state: PipelineState, c: CaseState): Promise<string | undefined> {
   const text = (path: string) => readFile(path, 'utf8').catch(() => null);
   let record: unknown = null;
@@ -532,7 +543,7 @@ export async function siblingReference(state: PipelineState, c: CaseState): Prom
     // A carried plan that passed and waits for its audit is as good a model as before: the writers go first, so none of them would see one otherwise.
     if (other === c || (other.stage !== 'ready' && !(other.stage === 'auditing' && other.device_passed === true))) continue;
     const path = join('cases', other.k, 'plan', `${other.plan.index}.json`);
-    try { siblings.push({ path, lines: planCommandLines(JSON.parse((await text(path)) ?? 'null')), devicePassed: other.device_passed === true }); } catch { }
+    try { siblings.push({ path: await draftToShow(other) ?? path, lines: planCommandLines(JSON.parse((await text(path)) ?? 'null')), devicePassed: other.device_passed === true }); } catch { }
   }
   return [origin, siblingNote(chooseSiblings(needed, siblings))].filter(Boolean).join('；') || undefined;
 }
@@ -1023,10 +1034,27 @@ function onlyProved(run: ToolRun): boolean {
   catch { return false; }
 }
 
-async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished: boolean, passed = false): Promise<Action | null> {
+/**
+ * One more writer in a round for a case whose writer left no plan the checks take. It gets the reason, which is new to it, and the file as it was left, so this
+ * repeats no failed task (decision 388). In a round of 29 writers two ended this way, and their cases left the compile with rounds to spare; three of the cases
+ * lost like that earlier passed on the device later. False when the round has had its second writer: then the case stops.
+ */
+function writeAgain(c: CaseState, reason: string, forWriter: string): boolean {
+  const round = c.prior?.length ?? 0;
+  if (c.write_again === round) return false;
+  c.write_again = round;
+  (c.review ??= []).push(`第 ${c.attempts.write} 版计划没有写成，带着原因再派一次编写（${reason.slice(0, 300)}）`);
+  c.stage = 'accepted'; delete c.pending; delete c.judge_gate;
+  c.carry = `The writer before you left no plan that the checks take. The plan file is as it was left: change what is named here and keep the rest. This is the one further assignment of this round. ${forWriter}`.slice(0, NOTE_CHARS);
+  return true;
+}
+
+/** carried: the plan was not written in this run but taken into it; what becomes of one that is sent back is for its caller. */
+async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished: boolean, passed = false, carried = false): Promise<Action | null> {
   const plans = join('cases', c.k, 'plan'), plan = join(plans, `${c.plan.index}.json`), audits = join('cases', c.k, 'audit');
-  // A rejected artifact is kept with the actual reason. Only the caller can decide whether new evidence warrants another task.
+  // A rejected artifact is kept with the actual reason.
   const rejected = (reason: string, forWriter = reason): null => {
+    if (!carried && writeAgain(c, reason, forWriter)) return null;
     delete c.judge_gate;
     stop(c, reason);
     c.carry = forWriter.slice(0, NOTE_CHARS);
@@ -1034,7 +1062,7 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   };
   let bytes: Buffer | null;
   try { bytes = await writerBytes(writerFile(c)); }
-  catch (error) { return rejected(error instanceof Error ? error.message : String(error)); }
+  catch (error) { delete c.judge_gate; stop(c, error instanceof Error ? error.message : String(error)); c.carry = c.stopped!; return null; }
   if (!bytes) return finished ? rejected(`没有写出 ${plan}`, `Did not write ${plan}`) : null;
   // Remove stray sibling *.json scratch files before directory-scanning gates (cmd-verify-plumb.ts --plans).
   await pruneStrayPlanFiles(plans, `${c.plan.index}.json`);
@@ -1057,10 +1085,10 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
     const hit = findRepeatedDeviceRejection(lowered && lowered.ok ? lowered.value : rawPlan, await rejectionsWithCalls(c));
     if (hit) { const levels = await treeLevels(state.plan_dir, hit.normalized_command); return rejected(repeatedRejectionReason(hit, levels), repeatedRejectionNote(hit, levels)); }
   }
-  return checkJudgment(state, c, g, 'commands', digestOf(bytes));
+  return checkJudgment(state, c, g, 'commands', digestOf(bytes), carried);
 }
 
-async function checkJudgment(state: PipelineState, c: CaseState, g: Gates, from: JudgeStage, planSha: string): Promise<Action | null> {
+async function checkJudgment(state: PipelineState, c: CaseState, g: Gates, from: JudgeStage, planSha: string, carried = false): Promise<Action | null> {
   const plans = join('cases', c.k, 'plan'), audits = join('cases', c.k, 'audit');
   const rejected = (reason: string, forWriter = reason): null => {
     delete c.judge_gate;
@@ -1068,9 +1096,14 @@ async function checkJudgment(state: PipelineState, c: CaseState, g: Gates, from:
     c.carry = forWriter.slice(0, NOTE_CHARS);
     return null;
   };
+  /** The commands of the plan do not hold against the command tree: that is for a writer to change. A gate that could not do its work is not. */
+  const refused = (run: ToolRun): null => {
+    const reason = `命令验证没有通过：${gateText(run)}`, forWriter = `Command verification failed: ${gateText(run)}`;
+    return !carried && writeAgain(c, reason, forWriter) ? null : rejected(reason, forWriter);
+  };
   if (state.judge === 'model') {
     const treeOnly = await g.run('case-compile', 'cmd-verify-plumb.ts', ['--plans', plans, '--run', state.plan_dir, '--tree-only']);
-    if (treeOnly.code !== 0) return rejected(`命令验证没有通过：${gateText(treeOnly)}`, `Command verification failed: ${gateText(treeOnly)}`);
+    if (treeOnly.code !== 0) return refused(treeOnly);
     noteOnce(c, MODEL_JUDGE_NOTE);
     const unsettled = unsettledCommands(treeOnly);
     if (unsettled) noteOnce(c, `命令验证：第 ${c.attempts.write} 版计划有 ${unsettled} 步命令树检查没有得出结论，这次不经 Plumb，这些步骤没有判断，状态未知；下一步由用户对照同构建的手册和命令树复核`);
@@ -1094,7 +1127,7 @@ async function checkJudgment(state: PipelineState, c: CaseState, g: Gates, from:
       if (logFailed(checked) || unavailable(checked) || keyRefused(checked) || callRefused(checked)) return failed('commands', checked);
       const withoutJev = commandsWithoutJev(checked);
       if (withoutJev) noteOnce(c, `命令验证：第 ${c.attempts.write} 版计划有 ${withoutJev.count} 步 Jev 没有给出答复（${withoutJev.reason}），这些步骤只有命令树检查的结论，没有 Jev 的判断`);
-      if (checked.code !== 0) return rejected(`命令验证没有通过：${gateText(checked)}`, `Command verification failed: ${gateText(checked)}`);
+      if (checked.code !== 0) return refused(checked);
       const advised = unsettledCommands(checked) - (withoutJev?.undecided ?? 0);
       if (advised > 0) noteOnce(c, `命令验证：第 ${c.attempts.write} 版计划有 ${advised} 步命令由 Jev 判断，一律只作参考，报告里每一步标需人工复核并带 Jev 给的概率；命令树检查未通过的已经挡住`);
     }
@@ -1122,7 +1155,7 @@ async function checkJudgment(state: PipelineState, c: CaseState, g: Gates, from:
   if (from === 'commands') {
     const verified = await plumb('cmd-verify-plumb.ts', ['--plans', plans, '--run', state.plan_dir, '--base-url', g.plumb, '--key-stdin']);
     if (unavailable(verified) || callRefused(verified)) return failed('commands', verified);
-    if (verified.code !== 0) return rejected(`命令验证没有通过：${gateText(verified)}`, `Command verification failed: ${gateText(verified)}`);
+    if (verified.code !== 0) return refused(verified);
   }
   await mkdir(audits, { recursive: true });
   const audited = await plumb('fidelity-plumb.ts', ['--run', state.plan_dir, '--plans', plans, '--briefs', audits, '--base-url', g.plumb, '--key-stdin']);
@@ -1327,15 +1360,16 @@ function advanceGate(state: PipelineState, c: CaseState, g: Gates, finished: boo
  * together, all but the last with defer, and the last label without it hands the records of every batch in once (and what the others kept with it).
  */
 /**
- * What a writer left is told from its file, not from the words it ended with. The file as the writer found it is no new plan: a call that ended without a hand-back stops
- * its case with that, and a rework does not send the plan of the last round to the device again, unless the analysis laid the failure on the device or on
+ * What a writer left is told from its file, not from the words it ended with. The file as the writer found it is no new plan: the case gets the one further writer of
+ * its round, and a rework does not send the plan of the last round to the device again, unless the analysis laid the failure on the device or on
  * something that passes, which the same plan confirms (decision 218), or the checks of that round read the replies of other commands. A new file is checked and audited as any other, the one of a writer that used all its requests too.
  */
 async function writerLeft(c: CaseState, notReturned?: string): Promise<'plan' | 'nothing'> {
   const bytes = await writerBytes(writerFile(c)).catch(() => null);
   const asFound = c.draft_sha256 === undefined ? undefined : (bytes ? digestOf(bytes) : '') === c.draft_sha256;
+  const nothing = (reason: string, forWriter: string): 'nothing' => { if (!writeAgain(c, reason, forWriter)) stop(c, reason); return 'nothing'; };
   if (notReturned !== undefined) {
-    if (asFound !== false) { stop(c, notReturned); return 'nothing'; }
+    if (asFound !== false) return nothing(notReturned, 'Its call ended without a hand-back, and it had written no new plan.');
     noteOnce(c, `第 ${c.attempts.write} 版计划的编写没有交回（${notReturned}），计划是它停下前写好的，按同样的检查和审核判断`);
     return 'plan';
   }
@@ -1343,8 +1377,7 @@ async function writerLeft(c: CaseState, notReturned?: string): Promise<'plan' | 
   if (bytes && asFound && c.audit_rewrite === (c.prior?.length ?? 0)) { stop(c, '独立审核退回后，编写模型没有改动计划，不再重复审核；退回原因见复核记录'); return 'nothing'; }
   const last = c.prior?.at(-1);
   if (!bytes || digestOf(bytes) !== c.ran_sha256 || !last || last.attribution === 'target_side' || last.attribution === 'transient' || last.misread) return 'plan';
-  stop(c, `编写模型没有写出新的计划，计划文件和上一轮测试执行用的相同，没有再次上机`);
-  return 'nothing';
+  return nothing(`编写模型没有写出新的计划，计划文件和上一轮测试执行用的相同，没有再次上机`, 'It left the plan of the last round, which did not pass on the device, unchanged.');
 }
 
 export async function next(state: PipelineState, finished: string, g: Gates, defer = false, notReturned?: string): Promise<Step> {
@@ -1563,7 +1596,7 @@ async function takeCarried(state: PipelineState, cases: CaseState[], carriedBy: 
     // Its audit was of the plan as the runs before read it. Counted on, a plan too long for the judge would find its blind audit used and go to a writer instead.
     await setAuditAside(c);
     c.stage = 'writing'; c.audits = 0; delete c.audit_waits; delete c.ready_sha256;
-    const action = await writeEnded(state, c, g, true, passed.has(c) || c.device_passed === true);
+    const action = await writeEnded(state, c, g, true, passed.has(c) || c.device_passed === true, true);
     if (action) actions.push(action);
     // A plan that was ready is sent back by a check that is newer than it: that is for a writer to change, not the end of the case.
     if ((c.stage as Stage) === 'stopped' && c.carry !== undefined) {
@@ -1981,7 +2014,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     delete c.hand_in;
     // What the devices said was said of the workbooks of the runs before: under the new run every case is verified again, with its rounds. That a plan has
     // passed stays known until then: it is shown to the writers of cases like it, and a plan sent through a second renewal is still one that passed.
-    delete c.device_rounds; delete c.unsent_rounds; delete c.misread_rounds; delete c.unsettled_rounds; delete c.gave_up; delete c.audit_rewrite; delete c.passed_in; delete c.whole; delete c.volume_fails;
+    delete c.device_rounds; delete c.unsent_rounds; delete c.misread_rounds; delete c.unsettled_rounds; delete c.gave_up; delete c.audit_rewrite; delete c.write_again; delete c.passed_in; delete c.whole; delete c.volume_fails;
     if (passed.has(c) && c.stage === 'ready') c.device_passed = true; else delete c.device_passed;
   }
   delete state.volume; delete state.rounds;

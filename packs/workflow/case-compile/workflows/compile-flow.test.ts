@@ -472,9 +472,9 @@ test('a writer has a structured hand-back and a normal text ending without a pla
   const state = readJson('pipeline.json');
   assert.deepEqual(state.cases.map((one: { stage: string }) => one.stage), ['excluded', 'ready']);
   assert.match(state.cases[0].excluded, /没有写出 cases\/00\/plan\/00\.json/);
-  assert.equal(world.started.filter(label => label.startsWith('编写 00')).length, 1);
+  assert.equal(world.started.filter(label => label.startsWith('编写 00')).length, 2);
   const writers = schemas.filter(row => row.label.startsWith('编写 '));
-  assert.equal(writers.length, 2);
+  assert.equal(writers.length, 3);
   for (const { schema, prompt } of writers) {
     assert.deepEqual(schema, {
       type: 'object', additionalProperties: false, required: ['outcome', 'reason'],
@@ -496,12 +496,12 @@ test('a writer hand-back is judged against the actual plan, including a blocked 
   const state = readJson('pipeline.json');
   assert.deepEqual(state.cases.map((one: { stage: string }) => one.stage), ['excluded', 'excluded', 'ready']);
   for (const n of [0, 1]) assert.match(state.cases[n].excluded, new RegExp('没有写出 cases/0' + n + '/plan/0' + n + '\\.json'));
-  assert.deepEqual(world.started.filter(label => label.startsWith('编写 ')).map(label => label.slice(0, 5)).sort(), ['编写 00', '编写 01', '编写 02']);
+  assert.deepEqual(world.started.filter(label => label.startsWith('编写 ')).map(label => label.slice(0, 5)).sort(), ['编写 00', '编写 00', '编写 01', '编写 01', '编写 02'], 'a writer that left nothing is followed by one more');
   assert.ok(world.commands.every(command => !command.includes(SECRETS[0])));
   assert.ok(world.logs.every(line => !line.includes(SECRETS[0])));
 });
 
-test('a writer whose call has no hand-back is given no second assignment: the plan it finished is judged, and a case it wrote nothing for stops with the fact', async () => {
+test('a writer whose call has no hand-back: the plan it finished is judged, and a case it wrote nothing for gets one more writer and then stops with the fact', async () => {
   const world = await makeWorld({ cases: 3,
     writes: (label) => !label.startsWith('编写 01'),
     writerResult: (label) => label.startsWith('编写 02') ? { outcome: 'written', reason: '' } : null,
@@ -511,7 +511,7 @@ test('a writer whose call has no hand-back is given no second assignment: the pl
   assert.deepEqual(state.cases.map((one: { stage: string }) => one.stage), ['ready', 'excluded', 'ready']);
   assert.match(state.cases[1].excluded, /子代理没有交回结果/);
   assert.ok(state.cases[0].review.some((line: string) => /没有交回/.test(line)));
-  assert.equal(world.started.filter(label => /^编写 0[01]/.test(label)).length, 2);
+  assert.deepEqual([0, 1].map((n) => world.started.filter(label => label.startsWith(`编写 0${n}`)).length), [1, 2]);
   assertMatchesWorkflowCommands(world.commands.filter((command) => toolOf(command) === 'pipeline.ts' && command.includes(' next ')));
 });
 

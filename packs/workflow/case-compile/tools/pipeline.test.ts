@@ -279,6 +279,13 @@ test('a case is told of the plans that passed on the device and use the commands
   for (const c of state.cases) if (c.stage === 'ready') c.stage = 'auditing';
   const early = (await siblingReference(state, state.cases[0]!))!;
   assert.ok(early.includes(join('cases', '02', 'plan', '02.json')) && !early.includes(join('cases', '01', 'plan', '01.json')));
+  // The plan as its writer handed it in is what a writer has to write; one that names a tool of an earlier pack is not shown.
+  const handedIn = (call: Record<string, unknown>) => writeFile(join('cases', '02', 'source', '02.json'), JSON.stringify({ schema: 'plan-ir@1', handling: 'handled', steps: [call] }));
+  await mkdir(join('cases', '02', 'source'), { recursive: true });
+  await handedIn({ object: 'dut0', method: 'cmd_config', args: ['widget on'] });
+  assert.ok((await siblingReference(state, state.cases[0]!))!.includes(join('cases', '02', 'source', '02.json') + ' (2 shared'));
+  await handedIn({ args: [], file: { path: '/tmp/a.py', tool: 'peer' } });
+  assert.ok((await siblingReference(state, state.cases[0]!))!.includes(join('cases', '02', 'plan', '02.json')));
 });
 
 
@@ -947,12 +954,18 @@ test('a rework whose writer left the plan of the last round as it was sends noth
     await writeFile(join('notes', '01.json'), JSON.stringify({ round: 1, cases: { [state.cases[1]!.autoid]: { judged: '未通过', remedy: '改写', ...(attribution ? { attribution } : {}) } } }));
     await rework(state, { ...OPENED, judge: 'model' }, 'returns-1', 'notes', gates(t.run));
     await next(state, '编写 01', gates(t.run));
+    if (stage === 'stopped') {
+      const brief = t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args;
+      assert.deepEqual([state.cases[1]!.stage, state.cases[1]!.attempts.write], ['writing', 2], 'the case gets one more writer in the round');
+      assert.match(flagOf(brief, '--note')!, /The writer before you left no plan that the checks take\. .*It left the plan of the last round, which did not pass on the device, unchanged/);
+      await next(state, '编写 01', gates(t.run));
+    }
     assert.equal(state.cases[1]!.stage, stage, String(attribution));
     if (stage === 'stopped') assert.equal(state.cases[1]!.stopped, '编写模型没有写出新的计划，计划文件和上一轮测试执行用的相同，没有再次上机');
   }
 });
 
-test('a writer whose call ended without a hand-back is judged by the file it left: a new plan goes through the checks and says so in the review, the file as it was found stops the case with the fact', async () => {
+test('a writer whose call ended without a hand-back is judged by the file it left: a new plan goes through the checks and says so in the review, the file as it was found gives the case one more writer, and then stops it with the fact', async () => {
   const fact = '编写 01 的子代理调用结束：用满 100 次请求';
   const start = async () => {
     const made = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }], { judge: 'model', more: (tool, args) => {
@@ -964,6 +977,9 @@ test('a writer whose call ended without a hand-back is judged by the file it lef
   };
   const left = await start();
   await next(left.state, '编写 01', gates(left.t.run), false, fact);
+  assert.deepEqual([left.state.cases[1]!.stage, left.state.cases[1]!.attempts.write], ['writing', 2]);
+  assert.ok(left.state.cases[1]!.review!.some((line) => line.startsWith('第 1 版计划没有写成，带着原因再派一次编写')));
+  await next(left.state, '编写 01', gates(left.t.run), false, fact);
   assert.deepEqual([left.state.cases[1]!.stage, left.state.cases[1]!.stopped], ['stopped', fact]);
   const wrote = await start();
   await writeFile(join('cases', '01', 'plan', '01.json'), '{"plan":"01 round 2"}');
@@ -973,6 +989,9 @@ test('a writer whose call ended without a hand-back is judged by the file it lef
   const half = await start();
   await writeFile(join('cases', '01', 'plan', '01.json'), '{"plan":"half"}');
   await next(half.state, '编写 01', gates(half.t.run), false, fact);
+  assert.match(flagOf(half.t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args, '--note')!, /The plan file is as it was left: .*Local plan check failed: 参数无效：计划缺少步骤/);
+  await writeFile(join('cases', '01', 'plan', '01.json'), '{"plan":"half, again"}');
+  await next(half.state, '编写 01', gates(half.t.run), false, fact);
   assert.deepEqual([half.state.cases[1]!.stage, half.state.cases[1]!.stopped], ['stopped', `${fact}；计划自检没有通过：参数无效：计划缺少步骤。`]);
   await assert.rejects(next(half.state, '审计 00', gates(half.t.run), false, fact), /标签 审计 00 对不上/);
 });
@@ -980,7 +999,7 @@ test('a writer whose call ended without a hand-back is judged by the file it lef
 test('a run whose failed checks were all given the replies of other host commands takes no device round, and the same plan may run again; one check that read its own reply makes it a round', async () => {
   const at = '2026-12-16 12:00:00 ', first = 'ls /tmp/first', own = 'cat /tmp/second';
   const log = (last: string) => [`${at}host1 executes command: ${first}`, `${at}host1 executes command: ${own}`, `${at}#### Fail Num 1: fail to find A in : `, `${at}${first}`, `${at}host1 executes command: ${own} -n`, `${at}#### Fail Num 2: fail to find B in : `, `${at}${last}`].join('\n');
-  for (const [last, rounds, misread, stage] of [[own, 0, 1, 'auditing'], [`${own} -n`, 1, 0, 'stopped']] as const) {
+  for (const [last, rounds, misread, stage] of [[own, 0, 1, 'auditing'], [`${own} -n`, 1, 0, 'writing']] as const) {
     const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail', log: 'b.txt' }, { item: c, verdict: 'pass' }], { judge: 'model', more: (tool, args) => {
       if (tool === 'fidelity-brief.ts') writeFileSync(join(args[args.indexOf('--out') + 1]!, '01.brief.json'), '{}');
       return undefined;
@@ -991,7 +1010,7 @@ test('a run whose failed checks were all given the replies of other host command
     const brief = t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts').at(-1)!.args, note = brief[brief.indexOf('--note') + 1]!;
     assert.equal(note.includes(`did not get the reply of its own host command (what it was given belongs to ${first}; ${own})`), misread === 1, note);
     await next(state, '编写 01', gates(t.run));
-    assert.equal(state.cases[1]!.stage, stage);
+    assert.deepEqual([state.cases[1]!.stage, state.cases[1]!.attempts.write], [stage, stage === 'writing' ? 2 : 1]);
   }
 });
 
@@ -1544,10 +1563,10 @@ test('judge plumb: a call Plumb refuses stops the case at the first answer by th
   assert.deepEqual([zero!.stage, zero!.attempts.write, stopped.actions.length], ['stopped', 1, 0], 'no attempt was spent and no writer was started');
   assert.deepEqual([zero!.judge_gate?.code, zero!.judge_gate?.exit_code], ['permission_denied', 77]);
   assert.equal(zero!.stopped, 'Plumb 没有接受这次调用，计划没有改：命令验证：无权限：Authentication failed (key_expired)', 'what the service said, without the next steps of its line');
-  // the same words under the exit class of an ordinary failure are a fault of the plan, which stops the case
+  // the same words under the exit class of an ordinary failure are a fault of the plan, which goes to one more writer
   const ordinary = tools((tool) => (tool === 'cmd-verify-plumb.ts' ? bad(refusal) : undefined));
   const mended = await next(state, '编写 01', gates(ordinary.run));
-  assert.deepEqual([one!.stage, one!.attempts.write, mended.actions.map((action) => action.label)], ['stopped', 1, []]);
+  assert.deepEqual([one!.stage, one!.attempts.write, mended.actions.map((action) => action.label)], ['writing', 2, ['编写 01']]);
   service = 'up';
   const retried = await resumeJudge(state, '00');
   assert.deepEqual([zero!.stage, retried.actions.length, zero!.attempts.write], ['writing', 0, 1], 'back to its gates, not to a writer');
@@ -1622,19 +1641,19 @@ test('the words 暂时不可用 inside a tool\'s report, a refusal or a case tit
     const woken = () => t.calls.filter((x) => x.tool === 'plumb/plumb.ts').length;
 
     const refused = await next(state, '编写 00', g(t.run));
-    assert.deepEqual([refused.actions.length, c.attempts.write, c.stage, c.judge_gate, woken()], [0, 1, 'stopped', undefined, 0], judge);
+    assert.deepEqual([refused.actions.length, c.attempts.write, c.stage, c.judge_gate, woken()], [1, 2, 'writing', undefined, 0], judge);
 
     // A failure line that is only on standard output, with nothing on standard error, is not the tool's failure line either.
     said = { code: 1, stdout: '暂时不可用：这是报告里的一行', stderr: '' };
     c.stage = 'writing';
     const quoted = await next(state, '编写 00', g(t.run));
-    assert.deepEqual([quoted.actions.length, c.attempts.write, c.stage, c.judge_gate, woken()], [0, 1, 'stopped', undefined, 0], judge);
+    assert.deepEqual([quoted.actions.length, c.attempts.write, c.stage, c.judge_gate, woken()], [0, 2, 'stopped', undefined, 0], judge);
 
     // The tool's own failure line is an outage: the case waits, and Plumb is woken where Plumb is the judge.
     said = bad('暂时不可用：服务这会儿答不了');
     c.stage = 'writing';
     const outage = await next(state, '编写 00', g(t.run));
-    assert.deepEqual([outage.actions.length, c.stage, c.attempts.write, c.judge_gate?.stage, woken()], [0, 'stopped', 1, 'commands', 0], judge);
+    assert.deepEqual([outage.actions.length, c.stage, c.attempts.write, c.judge_gate?.stage, woken()], [0, 'stopped', 2, 'commands', 0], judge);
     assert.match(c.stopped!, /命令验证：暂时不可用：服务这会儿答不了/);
     assert.equal(c.judge_gate?.code, 'temporarily_unavailable');
   }
@@ -1703,7 +1722,7 @@ test('judge jev: the note that the text of the case goes to TypeSafe is written 
   const JEV_NOTE = /^判断方式：这次按用户选定的方式由 Jev（TypeSafe 的线上判断服务）判断命令验证和场景保真，这条用例的测试用例步骤、写出的命令和手册片段发给 TypeSafe（从第一次问 Jev 起）/;
   const outcomes: Array<[string, ToolRun, (c: CaseState) => void]> = [
     ['no answer yet', gateErr('temporarily_unavailable', SILENT), (c) => assert.equal(c.stage, 'stopped')],
-    ['the plan is sent back by the command gate', gateErr('invalid_parameters', '参数无效：Jev 命令验证未通过（阻断 1 处）：00.json:/steps/0 命令树核对未通过'), (c) => assert.equal(c.attempts.write, 1)],
+    ['the plan is sent back by the command gate', gateErr('invalid_parameters', '参数无效：Jev 命令验证未通过（阻断 1 处）：00.json:/steps/0 命令树核对未通过'), (c) => assert.deepEqual([c.stage, c.attempts.write], ['writing', 2])],
     ['the key is refused', gateErr('jev_key_refused', '无权限：Jev 拒绝了密钥（HTTP 401，unauthorized）：合成。请使用者向管理员重新领取 Jev 密钥'), (c) => assert.match(c.stopped!, /^Jev 没有接受密钥，计划没有改：命令验证：/)],
     ['the request log cannot be written', gateErr('jev_log_failed', '参数无效：Jev 的请求记录没有写成（audit_failed）：合成。先修好请求记录的位置和权限'), (c) => assert.match(c.stopped!, /^Jev 的请求记录没有写成，计划没有改：命令验证：/)],
   ];
@@ -1715,8 +1734,7 @@ test('judge jev: the note that the text of the case goes to TypeSafe is written 
     const c = state.cases[0]!;
     await next(state, '编写 00', jevGates(t.run, clockAt()));
     check(c);
-    assert.equal(c.review?.length, 1, `${what}: one note`);
-    assert.match(c.review![0]!, JEV_NOTE, what);
+    assert.equal(c.review?.filter((line) => JEV_NOTE.test(line)).length, 1, `${what}: one note`);
   }
 });
 
@@ -1997,6 +2015,10 @@ test('T8.1 and decision 218: a plan that repeats a command the device refused st
   // Repeating the rejected command in round 2 short-circuits BEFORE judge gates without touching device_rounds
   const gatesBefore = gateCalls, repeats = { ...badPlan, slots: { plan: [{ ...badPlan.slots.plan[0]!, text: 'p, written again' }] } };
   await writeFile(join('cases', '00', 'plan', '00.json'), JSON.stringify(repeats));
+  const attempts = state.cases[0]!.attempts.write;
+  await next(state, '编写 00', gates(t.run));
+  assert.deepEqual([state.cases[0]!.stage, state.cases[0]!.attempts.write], ['writing', attempts + 1], 'one more writer in the round, told what it repeats');
+  assert.match(flagOf(t.calls.findLast(c => c.tool === 'case-compile/task-brief.ts')!.args, '--note')!, /widget bad cmd/);
   const rep = await next(state, '编写 00', gates(t.run));
   assert.equal(gateCalls, gatesBefore, 'short-circuit must invoke zero judge gates');
   assert.equal(state.cases[0]!.device_rounds, 1);
@@ -2497,6 +2519,7 @@ test('a compile that goes on under a new pack sends no plan to the device that i
     const brief = t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts').at(-1)!.args;
     if (way.told) assert.match(brief[brief.indexOf('--note') + 1]!, way.told, way.name);
     await next(state, '编写 01', gates(t.run));
+    if (way.unchanged) await next(state, '编写 01', gates(t.run));
     if (way.unchanged) assert.ok(c.stopped?.includes(way.unchanged), `${way.name}: ${c.stage} ${c.stopped}`); else assert.notEqual(c.stage, 'stopped', `${way.name}: ${c.stopped}`);
   }
 });
@@ -2659,6 +2682,7 @@ test('a draft that names a tool of the pack before gets its text back, and the r
   await rework(state, OPENED, 'returns-1', 'notes', gates(t.run));
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).steps, [{ args: [], file: { path, content: text } }]);
   const task = t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write'))!.args;
+  assert.ok(flagOf(task, '--note')!.includes(`The output file ${file} already holds the plan of this case as its writer handed it in (plan-ir@1)`));
   assert.equal(flagOf(task, '--prior-notes'), '-,notes');
   // A rework of the pack before may have put the draft in place already: it is changed there, and it is still what ran.
   await writeFile(file, draft(path)); Object.assign(state.cases[1]!, { stage: 'writing', ran_sha256: createHash('sha256').update(draft(path)).digest('hex') });

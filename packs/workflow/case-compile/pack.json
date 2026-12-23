@@ -424,8 +424,8 @@
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/core.ts",
-      "sha256": "747d159ee4f51da694b442a0dc97485f760bf33a055c46eed4d85e6ce6036e3e",
-      "size": 59228
+      "sha256": "1db1d28100d295a7dfce6534fbd0b223c6af3c98918cfe3bd8b73413f017b7c3",
+      "size": 59445
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/index.ts",
@@ -994,7 +994,7 @@
     },
     {
       "path": "samples/negative/typed-scenario_fidelity.json",
-      "sha256": "6efc37324abdc8c21ae7e29073328a90ff0a60cb98cbdab4538bf03915030a55",
+      "sha256": "cb5bb42d35a4586dba1cb68b9b6a8c26807815958405c14df0ff7204e6b8d65f",
       "size": 26329
     },
     {
@@ -1129,7 +1129,7 @@
     },
     {
       "path": "samples/positive/typed-scenario_fidelity.json",
-      "sha256": "a194ee07e61efef221465181566a9e0439253e6619a37208ae80e1a6aa944427",
+      "sha256": "cff7c3b65e991df23d5324ed6596f68a0fcb4b1b045ed52f3e58856fa2ac0003",
       "size": 26284
     },
     {
@@ -1429,8 +1429,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "15e3af0769cdb5a1419b5f74d61ccc90fa33360c577690bd913b1e3a75e473b5",
-      "size": 215521
+      "sha256": "ccc1b5264e21f5ae957f25739473e759d240c7e3182c224d9608f25501be9078",
+      "size": 218345
     },
     {
       "path": "tools/plan-fields.md",
