@@ -59,6 +59,14 @@
       "multiple": false,
       "placeholder": "<测试环境名>",
       "type": "text"
+    },
+    {
+      "name": "wait",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<seconds>",
+      "type": "int"
     }
   ],
   "forms": [
@@ -98,6 +106,11 @@
         {
           "name": "bed",
           "placeholder": "<测试环境名>",
+          "optional": true
+        },
+        {
+          "name": "wait",
+          "placeholder": "<seconds>",
           "optional": true
         }
       ]

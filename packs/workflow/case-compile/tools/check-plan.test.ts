@@ -302,8 +302,13 @@ test('verdict mode checks .verdict.json standalone and against --brief for fidel
       }),
     );
     const changedRes = await runCli(['--file', changedPath, '--brief', briefPath]);
-    assert.equal(changedRes.code, 1);
-    assert.equal(JSON.parse(changedRes.stdout).problems[0].code, 'scenario_changed');
+    const said = JSON.parse(changedRes.stdout);
+    assert.deepEqual([changedRes.code, said.ok, said.problems, changedRes.stderr], [0, true, [], ''], 'an auditor that says "changed" in a complete file is not told that its file failed');
+    assertEnglish(said.result);
+    assert.match(said.result, /verdict on 1 sends the plan back/);
+    await writeFile(changedPath, JSON.stringify({ ...validVerdict, steps: [{ n: '1', verdict: 'changed', step_indices: [1] }, validVerdict.steps[1]] }));
+    const incomplete = await runCli(['--file', changedPath, '--brief', briefPath]);
+    assert.deepEqual([incomplete.code, JSON.parse(incomplete.stdout).ok], [1, false], 'a verdict without its rationale is not complete');
 
     const withPlumbMetaPath = join(dir, 'with-meta.verdict.json');
     await writeFile(withPlumbMetaPath, JSON.stringify({

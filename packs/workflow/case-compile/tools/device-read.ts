@@ -10,8 +10,16 @@ import { failCall, isRecord, parseCliOptions } from '../functions/text.ts';
 import { whyFile } from '../functions/device-read-lines.ts';
 import { hubTools, NotReady, refusalWords, type CallTool } from './open-compile.ts';
 
-const USAGE = "device-read.ts --hub <MCP地址> --booking <test-bed 预订号> --device <设备名> --line <只读命令> --inventory <doc:doc:名字> --out <新文件> [--bed <测试环境名>]";
-const READ_TIMEOUT_MS = 120_000;
+const USAGE = "device-read.ts --hub <MCP地址> --booking <test-bed 预订号> --device <设备名> --line <只读命令> --inventory <doc:doc:名字> --out <新文件> [--bed <测试环境名>] [--wait <seconds>]";
+const READ_TIMEOUT_S = 120, READ_TIMEOUT_MOST_S = 1800;
+
+/** How long a read waits for the answer of the Hub: two minutes, or what --wait says. */
+export function waitMs(value: string | undefined): number {
+  if (value === undefined) return READ_TIMEOUT_S * 1000;
+  const seconds = /^[1-9]\d{0,3}$/.test(value) ? Number(value) : 0;
+  if (seconds < 1 || seconds > READ_TIMEOUT_MOST_S) failCall('invalid_parameters', `--wait is not a whole number of seconds from 1 to ${READ_TIMEOUT_MOST_S}: ${value.slice(0, 40)}`, 'Correct it or leave it out');
+  return seconds * 1000;
+}
 
 export interface DeviceRead { read: true; file: string; line: string; device: string; lines: number; chars: number; truncated: boolean }
 /** compile-flow.js runs this tool and puts `why`, the words of the Hub, into what people read; `english` says the same event to a model that runs it. */
@@ -37,15 +45,15 @@ export async function readDevice(call: CallTool, options: { booking: string; dev
   return readClaim(answer.envelope);
 }
 
-export async function main(argv: string[], readToken: () => Promise<string> = readTokenFromStdin, tools: (origin: string, bearer: string) => CallTool = (origin, bearer) => hubTools(origin, bearer, READ_TIMEOUT_MS)): Promise<number> {
+export async function main(argv: string[], readToken: () => Promise<string> = readTokenFromStdin, tools: (origin: string, bearer: string, timeoutMs: number) => CallTool = hubTools): Promise<number> {
   try {
-    const args = parseCliOptions(argv, { hub: true, booking: true, device: true, line: true, out: true, bed: false, inventory: true }, USAGE) as Record<string, string>;
+    const args = parseCliOptions(argv, { hub: true, booking: true, device: true, line: true, out: true, bed: false, inventory: true, wait: false }, USAGE) as Record<string, string>;
     if (!RUN_ID.test(args.booking)) failCall('invalid_parameters', '--booking 不是声明格式的运行编号', '写 test-bed 预订那次运行的编号后重试');
     if (/[\u0000-\u001f\u007f]/.test(args.line) || !args.line.trim()) failCall('invalid_parameters', '--line 要是一行普通文字', '写一条只读命令，不带换行和控制字符');
-    const origin = parseHubOrigin(args.hub);
+    const origin = parseHubOrigin(args.hub), timeoutMs = waitMs(args.wait);
     const bearer = await requireBearerToken(readToken);
     let got: Awaited<ReturnType<typeof readDevice>>;
-    try { got = await readDevice(tools(origin, bearer), { booking: args.booking, device: args.device, line: args.line.trim(), inventory: args.inventory, ...(args.bed ? { bed: args.bed } : {}) }); }
+    try { got = await readDevice(tools(origin, bearer, timeoutMs), { booking: args.booking, device: args.device, line: args.line.trim(), inventory: args.inventory, ...(args.bed ? { bed: args.bed } : {}) }); }
     catch (error) { if (!(error instanceof NotReady)) throw error; got = error.message.split('\n')[0]!.replace(/[：:]\s*$/, '').slice(0, 300); }
     // As for a host (host-read.ts): the reason stands where the output would have been.
     if (typeof got === 'string') { await writeFile(whyFile(args.out), got + '\n', { mode: 0o600 }); process.stdout.write(JSON.stringify({ read: false, why: got, english: notReadText(`device ${args.device}`, args.line.trim()) } satisfies NoDeviceRead) + '\n'); return SYSEXITS.EX_OK; }
