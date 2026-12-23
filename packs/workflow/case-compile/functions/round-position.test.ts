@@ -7,7 +7,7 @@ import { MAX_ROUNDS, MAX_VOLUMES } from './delivery.ts';
 import { ATTRIBUTION, labelOf } from './generated/vocabulary.ts';
 import { main } from '../tools/pipeline.ts';
 import { capturing } from '../testing/flow-bench.ts';
-import { deliveredRoundDirectories, latestReturns, namedCases, position, roundDirectories, roundDirectory } from './round-position.ts';
+import { deliveredRoundDirectories, judgedPlanRun, latestReturns, namedCases, position, roundDirectories, roundDirectory } from './round-position.ts';
 
 const PLAN = 'run_01planplanplanplanplan00', NEXT = 'run_01planplanplanplanplan01', MERGE = 'run_01mergemergemergemerge01';
 const autoid = (n: number) => '99000000000000' + String(1000 + n);
@@ -136,6 +136,28 @@ test('a returns directory counts only when a job of it reached a device, a merge
   mkdirSync('merge-3'); writeFileSync(join('merge-3', 'merge-state.json'), JSON.stringify({ schema: 'open-merge-state@1', plan_run: PLAN, step: 'start_merge_run' }));
   const resuming = (await ask()).state!;
   assert.deepEqual(resuming.merge, { dir: 'merge-3', run: null, refused: join('merge-2', 'refused.json'), in_progress: true }, 'an incomplete merge checkpoint resumes in the same merge directory');
+});
+
+test('a merge under way names the merge run it has opened, and the run its plans were judged in is read from its checkpoint until it has a record', async () => {
+  world({ cases: [c(0), c(1)] }, { recompose_run: 'run_01recomposerecompose00', plan_run: PLAN, batches: [{ batch: 2, cases: [autoid(0), autoid(1)] }] });
+  const at = async (step: string, more: Record<string, unknown> = {}) => { writeFileSync(join('merge-1-b2', 'merge-state.json'), JSON.stringify({ schema: 'open-merge-state@1', plan_run: PLAN, batch: 2, batch_plan_run: NEXT, step, ...more })); return (await ask()).state!.merge; };
+  mkdirSync('merge-1-b2');
+  assert.deepEqual(await at('start_merge_run'), { dir: 'merge-1-b2', run: null, refused: null, in_progress: true, batch: 2 });
+  assert.equal(await judgedPlanRun('.', PLAN, MERGE), null);
+  assert.deepEqual(await at('submit_merge', { merge_run: MERGE }), { dir: 'merge-1-b2', run: null, refused: null, in_progress: true, started: MERGE, batch: 2 });
+  assert.deepEqual([await judgedPlanRun('.', PLAN, MERGE), await judgedPlanRun('.', NEXT, MERGE)], [NEXT, null], 'the plan run of the batch, and nothing for another plan run');
+  writeFileSync(join('merge-1-b2', 'open-merge.json'), JSON.stringify({ schema: 'open-merge@1', plan_run: PLAN, batch: 2, batch_plan_run: NEXT, merge_run: MERGE }));
+  assert.deepEqual(await at('done', { merge_run: MERGE }), { dir: 'merge-2-b2', run: MERGE, refused: null, batch: 2 });
+});
+
+test('a pass that another version of the pack could not read again counts as the pass its run ended with; one with a failure in its log or the reply of another command does not, nor does one kept by the version that checked its plan', async () => {
+  world({ cases: [c(0), c(1), c(2), c(3)] });
+  const kept = { verdict: 'inconc', runner_verdict: 'pass', missing_fact: '原始期望尚未核实', log: 'j/log.txt' };
+  const rows = [{ item: autoid(0), ...kept }, { item: autoid(1), ...kept, pass_review: { where: '运行日志', line: 'Failed' } }, { item: autoid(2), ...kept, misread: ['ls'] }, { item: autoid(3), verdict: 'fail', log: 'j/log.txt' }];
+  mkdirSync('returns-1');
+  const read = async (unread: string[]) => { writeFileSync(join('returns-1', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'effective', rows }], pass_review: { markers: 4, read: 0, downgraded: 3, wordless: 0, unread } })); const found = (await ask()).state!.returns; return [found.passed, found.rows.map((row) => [row.k, row.verdict, row.failed])]; };
+  assert.deepEqual(await read(['合成：没有重读通过结论']), [1, [['01', 'inconc', true], ['02', 'inconc', true], ['03', 'fail', true]]]);
+  assert.deepEqual(await read([]), [0, [['00', 'inconc', true], ['01', 'inconc', true], ['02', 'inconc', true], ['03', 'fail', true]]]);
 });
 
 test('a case without a row in the returns is a case that failed, and what a volume or a rework opened is read from the state it left', async () => {

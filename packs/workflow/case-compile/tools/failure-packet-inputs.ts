@@ -4,9 +4,9 @@
 import { readFileSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { buildFailurePacket, checkedCall, checkedStep, failedChecksOfLog, packetProblems, renderFailurePacket, type FailurePacket, type FailurePacketInput, type PacketFile, type PacketSameCommand, type PlanSent, type PacketRejection, type PacketRound } from '../functions/failure-packet.ts';
+import { buildFailurePacket, checkedCall, checkedStep, failedChecksOfLog, packetProblems, renderFailurePacket, stepSeconds, type FailurePacket, type FailurePacketInput, type PacketFile, type PacketSameCommand, type PlanSent, type PacketRejection, type PacketRound } from '../functions/failure-packet.ts';
 import { commandPath, nodeBlock, type BriefKnowledge } from '../functions/authoring-brief.ts';
-import { callName, parsePriorPlanSnapshot, planShown, scriptHost, textsGiven, type PlanShown, type PriorPlanSnapshot, type PriorRoundRecord } from '../functions/rework-history.ts';
+import { BEGAN, callName, descriptionsOf, parsePriorPlanSnapshot, planShown, scriptHost, textsGiven, type PlanShown, type PriorPlanSnapshot, type PriorRoundRecord } from '../functions/rework-history.ts';
 import { isRecord } from '../functions/text.ts';
 import { hostShellOf } from '../functions/profile.ts';
 import { readSlots } from '../functions/slots.ts';
@@ -23,7 +23,7 @@ function planSent(text: string, onHost: OnHost): PlanSent | null {
     const read = readSlots(planDataOf(JSON.parse(text) as Record<string, unknown>));
     if (!read.ok) return null;
     const lines = hostFileTexts(read.slots.steps.map((step) => ({ object: callName(step), line: typeof step.args[0] === 'string' ? step.args[0] : '' }))), scripts = read.slots.scripts ?? [];
-    return { steps: read.slots.steps.map((step, i) => ({ ...(step.description ? { description: step.description } : {}), ...(typeof step.args[0] === 'string' && !onHost(step.object, step.method) ? { line: step.args[0] } : {}), command: `${callName({ ...step, host: scriptHost(step, scripts) })}: ${scriptCall(step, scripts) ?? lines[i]!.split('\n', 1)[0]}` })), expects: read.slots.expects.map((e) => ({ text: e.text, after: e.after, ...(e.count === undefined ? {} : { count: e.count }) })) };
+    return { steps: read.slots.steps.map((step, i) => ({ ...(step.description ? { description: step.description } : {}), ...(typeof step.args[0] === 'string' && !onHost(step.object, step.method) ? { line: step.args[0] } : {}), command: `${callName({ ...step, host: scriptHost(step, scripts) })}: ${scriptCall(step, scripts) ?? lines[i]!.split('\n', 1)[0]}` })), expects: read.slots.expects.map((e) => ({ text: e.text, after: e.after, ...(e.count === undefined ? {} : { count: e.count }) })), ...(read.slots.expects.some((e) => e.register !== undefined) ? { saved: true as const } : {}) };
   } catch { return null; }
 }
 /** The kind of call a check reads: its method, and its command up to the first value in it. */
@@ -32,10 +32,10 @@ const callKind = (call: string): string => { const line = call.indexOf(': ') + 2
 /** Room for a program of the longest kind a runner takes and the calls beside it. */
 const PLAN_CHARS = 40_000;
 /** The plan that ran, as the analyst is given it. The history before it in the same task may have given a text already. Where there is no room for all, the texts give way first, then the ends of long commands. */
-function planPart(snapshot: PriorPlanSnapshot, given: ReadonlyMap<string, string>): { calls: string[]; expects: string[]; left_out: string[] } {
+function planPart(snapshot: PriorPlanSnapshot, given: ReadonlyMap<string, string>, began: ReadonlyMap<number, number>): { calls: string[]; expects: string[]; left_out: string[] } {
   const size = (lines: readonly string[]): number => lines.reduce((sum, line) => sum + line.length + 3, 0), fits = (one: PlanShown): boolean => size(one.calls) + size(one.expects) <= PLAN_CHARS;
-  let shown = planShown(snapshot, undefined, given);
-  for (const chars of [16_000, 8_000, 4_000, 1_600, 600, 0]) if (!fits(shown)) shown = planShown(snapshot, chars, given);
+  let shown = planShown(snapshot, undefined, given, began);
+  for (const chars of [16_000, 8_000, 4_000, 1_600, 600, 0]) if (!fits(shown)) shown = planShown(snapshot, chars, given, began);
   if (fits(shown)) return { calls: shown.calls, expects: shown.expects, left_out: shown.leftOut };
   const left_out = [...shown.leftOut], cut = (lines: string[], room: number, what: string): string[] => {
     const short = lines.map((line) => (line.length <= 300 ? line : `${line.slice(0, 300)} ... (${line.length - 300} characters left out)`));
@@ -76,7 +76,12 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
   for (const k of await readdir(join(root, 'cases')).catch(() => [] as string[])) {
     const file = join('cases', k, 'ready', planName), body = await text(file);
     if (body === null) continue;
-    try { snapshot = parsePriorPlanSnapshot(JSON.parse(body), params.caseIds, 'the plan that ran'); plan = { file, text: body, summary: snapshot.text, ...planPart(snapshot, textsGiven(params.priorRounds ?? [])) }; break; } catch { }
+    try {
+      snapshot = parsePriorPlanSnapshot(JSON.parse(body), params.caseIds, 'the plan that ran');
+      const began = stepSeconds(log?.text ?? '', descriptionsOf(snapshot));
+      plan = { file, text: body, summary: snapshot.text, ...planPart(snapshot, textsGiven(params.priorRounds ?? []), began), ...(began.size ? { timed: BEGAN } : {}) };
+      break;
+    } catch { }
   }
   const profile = await text(join(dirname(returns), 'plan-run', 'sources', 'profile.json')).then((body): unknown => JSON.parse(body ?? 'null')).catch(() => null), onHost: OnHost = isRecord(profile) && Array.isArray(profile.allowed) ? hostShellOf({ allowed: profile.allowed.filter(isRecord) as never }) : () => false;
   const sent = plan ? planSent(plan.text, onHost) : null;
@@ -118,8 +123,17 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
     }
   }
   const rejections = (key: 'syntax_rejected' | 'execution_refused'): PacketRejection[] => (Array.isArray(row![key]) ? (row![key] as unknown[]).filter(isRecord) : []).filter((r) => typeof r.command === 'string' && r.command.trim() !== '')
-    .map((r) => ({ kind: 'verdict' as const, source: key, ...(typeof r.session === 'string' ? { session: r.session } : {}), command: String(r.command).trim(), ...(Array.isArray(r.reply) ? { reply: r.reply.filter((l): l is string => typeof l === 'string') } : {}) }));
+    .map((r) => ({ kind: 'verdict' as const, source: key, ...(typeof r.session === 'string' ? { session: r.session } : {}), command: String(r.command).trim(), ...(Array.isArray(r.reply) ? { reply: r.reply.filter((l): l is string => typeof l === 'string') } : {}), ...(Array.isArray(r.names) ? { names: r.names.filter(isRecord) as unknown as PacketRejection['names'] } : {}) }));
   const rejected = [...rejections('syntax_rejected'), ...rejections('execution_refused')];
+  // Both lists are read from the device sessions, the refusals by the markers that the rules of the executor name: the index has neither where there was nothing to read.
+  const notLookedFor = !Array.isArray(row.syntax_rejected) ? 'Not known: no device session of this case was returned, and they are read from the sessions.' : !Array.isArray(row.execution_refused) ? 'No rejected line. Whether a command was refused is not known: the markers of a refusal, which the rules of the executor name, were not at hand.' : undefined;
+  const reported = 'the executor reported pass, and ', basis = [
+    ...(isRecord(row.execution_contexts) && row.execution_contexts.observed === 'fail' ? ['the criteria the plan binds do not hold as the executor measured them, by its records in the sessions below', `the partition and the identity of every managed step were ${row.execution_contexts.checked === true ? '' : 'not '}proved`] : []),
+    ...(row.verdict === 'fail' && rejected.length ? [`the device rejected or refused ${rejected.length} command(s), listed below`] : []),
+    ...(isRecord(row.pass_review) ? [`${reported}its log has a marker of a failure: ${String(row.pass_review.line)}`] : []),
+    ...(Array.isArray(row.misread) && row.misread.length ? [`${reported}a check that passed was given the reply to another command: ${row.misread.map(String).join(', ')}`] : []),
+    ...(row.missing_fact === undefined ? [] : [`${reported}it could not be verified that its checks cover the expected results of the author`]),
+  ];
   // Commands: what the device rejected first, then what the plan sends, each once by its place in the locked tree.
   const commands: Array<{ command: string; path: string | null; text: string }> = [], seen = new Set<string>();
   const wanted = [...rejected.map((r) => ({ command: r.command, must: true })), ...(params.extraCommands ?? []).map((command) => ({ command, must: true })), ...[...(snapshot?.blocks ?? []), ...(snapshot?.steps ?? [])].filter((sent) => !onHost(String(sent.object), String(sent.method))).map((sent) => ({ command: sent.commandText ?? '', must: false }))];
@@ -135,7 +149,7 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
   const rounds: PacketRound[] = (params.priorRounds ?? []).map((r) => ({ round: r.round, verdict: r.deviceEvidence?.verdict ?? 'no device verdict on record', ...(r.attribution ? { analysis: { kind: 'unconfirmed' as const, judged: r.attribution.judged, ...(r.attribution.cause ? { cause: r.attribution.cause } : {}), remedy: r.attribution.remedy } } : {}) }));
   const packet = buildFailurePacket({
     pack: params.pack, autoid: String(row.item), round: params.round, verificationRun: String(job.verification_run ?? index.run ?? ''), job: String(job.job ?? ''), verdict: String(row.verdict ?? ''),
-    log, sessions, rejected, plan, sent, commands, batch: rows.length > 1 ? { of: rows.length - 1, failed: rows.filter((r) => r !== row && r.verdict !== 'pass').length, ...(sameCheck.length ? { same_check: sameCheck.slice(0, 12) } : {}) } : null, same_command: [...read.values()].filter((one) => one.failed.length + one.passed.length > 0), rounds,
+    log, sessions, rejected, basis, ...(notLookedFor === undefined ? {} : { not_looked_for: notLookedFor }), plan, sent, commands, batch: rows.length > 1 ? { of: rows.length - 1, failed: rows.filter((r) => r !== row && r.verdict !== 'pass').length, ...(sameCheck.length ? { same_check: sameCheck.slice(0, 12) } : {}) } : null, same_command: [...read.values()].filter((one) => one.failed.length + one.passed.length > 0), rounds,
   });
   const problems = packetProblems(packet, (file) => { const at = inside(file); if (at === null) return null; try { return readFileSync(at, 'utf8'); } catch { return null; } });
   if (problems.length) return { skipped: problems.join('; ') };

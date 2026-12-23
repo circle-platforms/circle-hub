@@ -27,10 +27,13 @@ const compact = <T extends Record<string, unknown>>(obj: T) => Object.fromEntrie
 export class NotReady extends Error {
   readonly exitCode: SysExitCode;
   readonly code?: string;
-  constructor(message: string, exitCode: SysExitCode = SYSEXITS.EX_UNAVAILABLE, code?: string) {
+  /** What did not happen, for a model that called the tool itself: the message is for people. */
+  readonly english?: string;
+  constructor(message: string, exitCode: SysExitCode = SYSEXITS.EX_UNAVAILABLE, code?: string, english?: string) {
     super(message);
     this.exitCode = exitCode;
     if (code !== undefined) this.code = code;
+    if (english !== undefined) this.english = english;
   }
 }
 class BookingRefusal extends CallFailure {}
@@ -162,12 +165,16 @@ export function hubTools(origin: string, bearer: string, timeoutMs = CALL_TIMEOU
   return async (name, args) => {
     let reply: Response, body: string;
     try { reply = await fetch(`${origin}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }), signal: AbortSignal.timeout(timeoutMs) }); body = await reply.text(); }
-    catch (error) { throw new NotReady(error instanceof Error && error.name === 'TimeoutError' ? `Hub ${timeoutMs / 1000} 秒内没有答复 ${name}；读运行列表确认有没有创建运行，再重跑本工具` : `Hub 不可达（${error instanceof Error ? error.message.slice(0, 120) : '未知原因'}）；检查 --hub 和网络后重跑本工具`); }
-    if (!reply.ok) throw new NotReady(`Hub 答复 ${reply.status}：${body.trim().slice(0, 300)}`, httpStatusExitCode(reply.status));
-    let answer: unknown; try { answer = JSON.parse(body); } catch { throw new NotReady('Hub 的答复不是 JSON', SYSEXITS.EX_SOFTWARE); }
-    if (isRecord(answer) && isRecord(answer.error)) throw new NotReady(`Hub 拒绝了 ${name} 调用：${String(answer.error.message).slice(0, 500)}`, SYSEXITS.EX_DATAERR);
+    catch (error) {
+      const seconds = timeoutMs / 1000, cause = error instanceof Error ? error.message.slice(0, 120) : undefined;
+      throw error instanceof Error && error.name === 'TimeoutError' ? new NotReady(`Hub ${seconds} 秒内没有答复 ${name}；读运行列表确认有没有创建运行，再重跑本工具`, undefined, undefined, `the Hub did not answer within ${seconds} seconds`)
+        : new NotReady(`Hub 不可达（${cause ?? '未知原因'}）；检查 --hub 和网络后重跑本工具`, undefined, undefined, `the Hub could not be reached (${cause ?? 'no reason given'})`);
+    }
+    if (!reply.ok) throw new NotReady(`Hub 答复 ${reply.status}：${body.trim().slice(0, 300)}`, httpStatusExitCode(reply.status), undefined, `the Hub answered with the HTTP status ${reply.status}`);
+    let answer: unknown; try { answer = JSON.parse(body); } catch { throw new NotReady('Hub 的答复不是 JSON', SYSEXITS.EX_SOFTWARE, undefined, 'the answer of the Hub is no JSON'); }
+    if (isRecord(answer) && isRecord(answer.error)) throw new NotReady(`Hub 拒绝了 ${name} 调用：${String(answer.error.message).slice(0, 500)}`, SYSEXITS.EX_DATAERR, undefined, `the Hub refused the call: ${JSON.stringify(String(answer.error.message).slice(0, 200))}`);
     const result = isRecord(answer) && isRecord(answer.result) ? answer.result : null, text = (Array.isArray(result?.content) ? result.content : []).flatMap((p) => (isRecord(p) && typeof p.text === 'string' ? [p.text] : [])).join('\n');
-    if (result === null || !text) throw new NotReady(`Hub 对 ${name} 的答复没有文字内容`, SYSEXITS.EX_SOFTWARE);
+    if (result === null || !text) throw new NotReady(`Hub 对 ${name} 的答复没有文字内容`, SYSEXITS.EX_SOFTWARE, undefined, 'the answer of the Hub has no text');
     // The machine-readable answer is the result's structuredContent, which the Hub's tools declare (outputSchema): the text is written for a
     // reader and is not parsed here, so its wording can change without the compile losing the answer.
     return { failed: result.isError === true, text, envelope: isRecord(result.structuredContent) ? result.structuredContent : null };

@@ -28,7 +28,7 @@ import { blockPointer } from '../functions/blocks.ts';
 import { listedEnglish, listed, PLAN_DATA } from '../functions/refusal-form.ts';
 import { readSlots, type PlanSlots } from '../functions/slots.ts';
 import { planDataOf } from '../functions/subject.ts';
-import { assertNoLoweredLiterals, isPlanIr, lowerPlanIrRecord, type PlanReviewFlag } from '../functions/plan-ir.ts';
+import { formProblems, isPlanIr, lowerPlanIrRecord, type PlanReviewFlag } from '../functions/plan-ir.ts';
 import { gather, wholeBytes, type Gathered } from '../functions/plan-files.ts';
 import { isRecord, parseCliOptions, readObjectByRef } from '../functions/text.ts';
 import { parsedPlanFile } from './submit-plans.ts';
@@ -38,6 +38,9 @@ import { authorStepCoverage, fidelityScope, fidelityState, fidelityJudgmentProbl
 import { extractPriorDeviceRejections, repeatedDeviceRejections, repeatedRejectionNote, type CallTarget, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { checkReturnsFormat } from '../functions/returns-format.ts';
 import { SCOPES } from '../functions/compile-schedule.ts';
+import { canonicalPath, commandPath, policyOf, type BriefKnowledge, type BriefNode } from '../functions/authoring-brief.ts';
+import { returnsDigest } from '../functions/device-runs.ts';
+import { askedOf, outputTrial, pastRunsIn } from '../functions/output-trial.ts';
 import type {Verdict} from '../../../../contracts/generated/vocabulary.ts';
 
 const OPTIONS: Record<string, boolean> = { file: true, brief: false, run: false };
@@ -97,8 +100,12 @@ export interface PlanCheckResult {
     replacements: number;
   } | null;
   advice?: string[];
+  /** What the devices printed in the earlier runs of the compile where this plan looks for something else (functions/output-trial.ts). */
+  past_outputs?: string[];
   problems: CheckProblem[];
 }
+/** The accepted plans as they are sent, each with what says a place of it in the terms of its file. */
+const accepted = new WeakMap<PlanCheckResult, { slots: PlanSlots; named(pointer: string): string }>();
 
 function parseOptions(argv: string[]): { file: string; brief?: string;run?:string } {
   const values = parseCliOptions(argv, OPTIONS, USAGE);
@@ -204,7 +211,8 @@ const PLAN_POINTER = String.raw`(?:(?:\/slots\/plan\/0(?:\/data)?(?=\/)|\/data(?
 const NAMED_PLACE = new RegExp(String.raw`(?<![\w.~-])${PLAN_POINTER}|第 (\d+) (步|块)|\bstep (\d+)\b`, 'g'), ONE_POINTER = new RegExp(`^${PLAN_POINTER}$`);
 const TO_DATA = /^(?:\/slots\/plan\/0(?:\/data)?|\/data|\/slots(?:\/plan)?)(?=\/|$)/;
 /** Problems whose message names no place of the plan: a number or a path in one is quoted from a command, from what a check looks for or from what the device said. */
-const NAMES_NO_PLACE: ReadonlySet<string> = new Set(['text_already_escaped', 'absence_never_fails', 'failed_lookup_passes', 'host_command_open', 'host_command_left_running']);
+const ABSENCE_ALONE = 'this observation is only checked for a text that is not found, which holds for an empty output too. Next: add an assertion of the same output that finds a line the device prints when the expectation holds, with its criterion';
+const NAMES_NO_PLACE: ReadonlySet<string> = new Set(['text_already_escaped', 'absence_alone', 'absence_never_fails', 'failed_lookup_passes', 'host_command_open', 'host_command_left_running']);
 const stringsIn = (value: unknown): string[] => (typeof value === 'string' ? [value] : Array.isArray(value) ? value.flatMap(stringsIn) : isRecord(value) ? Object.values(value).flatMap(stringsIn) : []);
 export interface WriterTerms { nameOf(step: number): string; pointer(pointer: string): string; text(message: string): string; problems(found: readonly CheckProblem[]): CheckProblem[] }
 /**
@@ -345,7 +353,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
   let reviewFlags: PlanReviewFlag[] = [];
   if (isPlanIr(expanded.value)) {
     written = expanded.value;
-    const preProblems = [...notRead, ...assertNoLoweredLiterals(expanded.value), ...hostFileProblems(expanded.value)];
+    const preProblems = [...notRead, ...formProblems(expanded.value), ...hostFileProblems(expanded.value)];
     if (preProblems.length) {
       return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: expansionsInEnglish(file, expanded.expansions), counts: null, problems: preProblems.map((p) => ({ code: p.code, verdict: 'fail', pointer: p.pointer, message: p.message })) };
     }
@@ -422,7 +430,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     const frozenItem = items.find(row => isRecord(row) && row.id === item);
     if (late == null && isRecord(frozenItem) && isRecord(frozenItem.fields) && isRecord(frozenItem.fields.recomposition_late)) problems.push(lateMissingProblem(String(frozenItem.fields.recomposition_late.run)));
     const boundary = planBoundary({ run, item: item!, slots: expandedRecord.slots, catalog, late, objects });
-    problems.push(...boundary.problems);
+    problems.push(...boundary.problems, ...boundary.absent_only.map((pointer) => ({ code: 'absence_alone', verdict: 'inconc' as const, pointer, message: ABSENCE_ALONE })));
     if (isRecord(frozenItem)) author = [frozenItem.fields, recompositionRecordOf(frozenItem, late ?? null)];
     if (isRecord(frozenItem) && isRecord(planData)) {
       const { fidelity: _judged, ...authored } = planData;
@@ -449,7 +457,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     const cleanupSteps = slots === null ? 0 : slots.steps.filter((step) => step.cleanup === true).length + slots.blocks.filter((b) => isRecord(b) && b.kind === 'CLEANUP').length;
     const ranNames = (state.coverage ?? []).filter((row) => row.ran).map((row) => `${row.check}${row.why !== undefined ? ` (${row.why})` : ''}`);
     const notRun = (state.coverage ?? []).filter((row) => !row.ran);
-    return {
+    const made: PlanCheckResult = {
       ok: problems.length === 0,
       file,
       item,
@@ -468,7 +476,22 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
       ...(advice.length > 0 ? { advice } : {}),
       problems,
     };
+    if (made.ok && slots !== null) accepted.set(made, { slots, named: (pointer) => terms?.pointer(pointer) ?? pointer });
+    return made;
   }
+}
+/**
+ * What an accepted plan looks for in the output of a read-only device command, tried on what the devices printed for that command in the earlier runs of the compile. The runs are
+ * read only for a plan that has such an assertion or cell.
+ */
+async function triedOnPast(res: PlanCheckResult, key: string, root: string, directory: string, run: unknown, catalog: LockedTree, objects?: Readonly<Record<string, unknown>>): Promise<string[]> {
+  const plan = accepted.get(res), cfg = plan && frozenConfig(run, objects), policy = policyOf(isRecord(run) ? run.command_policy : undefined);
+  if (!plan || !cfg?.valid || !policy || !isRecord(run)) return [];
+  const knowledge: BriefKnowledge = { root: catalog.root, nodes: new Map([...catalog.nodes.values()].map((node) => [canonicalPath(node.path), node as BriefNode])), lines: new Map() };
+  const places = { of: (command: string) => commandPath(knowledge, command), reads: (place: string) => policy.read_only.some((prefix) => place === prefix || place.startsWith(`${prefix}/`)) };
+  const asked = askedOf(plan.slots, cfg.contract, cfg.profile, places), item = (Array.isArray(run.items) ? run.items : []).find((row) => isRecord(row) && row.id === res.item);
+  if (!asked.texts.length && !asked.cells.length) return [];
+  return outputTrial(asked, await pastRunsIn({ root, run: directory, key, knowledge, places }), isRecord(item) && isRecord(item.fields) ? String(item.fields.autoid) : undefined, plan.named);
 }
 
 export async function downloadedTree(runDirectory:string,run:unknown):Promise<LockedTree|undefined>{
@@ -756,6 +779,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
     const ready = readyPlansBeside(args.file);
     const parsedItem = isRecord(parsed) && typeof parsed.item === 'string' && parsed.item.trim() ? parsed.item.trim() : null;
     const priorRejections = await priorRejectionsBeside(args.file, parsedItem, frozen?.directory.lexical);
+    const root = resolveCwdRoots().canonical, past = frozen !== undefined && catalog !== undefined ? await returnsDigest(root) : null;
     let cachePath: string | null = null, cacheKey: string | null = null;
     if (frozen !== undefined && runBytes !== undefined && CODE_DIGEST !== null && !whole.problems.length) {
       const kDir = join(frozen.directory.lexical, 'knowledge');
@@ -764,7 +788,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
       const lateBytes = await readFile(join(frozen.directory.lexical, LATE_FILE)).catch(() => null);
       cachePath = join(frozen.directory.lexical, CHECK_CACHE_FILE);
       // Key Hub checks solely on frozen inputs + plan bytes so parallel sibling ready-plans do not invalidate the Hub check cache.
-      cacheKey = sha256(JSON.stringify({ code: CODE_DIGEST, file: name, plan: sha256(planBytes), run: sha256(runBytes), knowledge: kHashes, late: lateBytes ? sha256(lateBytes) : null, objects: objects ? Object.keys(objects).sort() : [], ...(priorRejections.length > 0 ? { prior_rejections: priorRejections } : {}) }));
+      cacheKey = sha256(JSON.stringify({ code: CODE_DIGEST, file: name, plan: sha256(planBytes), run: sha256(runBytes), knowledge: kHashes, late: lateBytes ? sha256(lateBytes) : null, objects: objects ? Object.keys(objects).sort() : [], ...(past === null ? {} : { past }), ...(priorRejections.length > 0 ? { prior_rejections: priorRejections } : {}) }));
       const cached = (await readPlanCache(cachePath))[cacheKey];
       if (cached && typeof cached.code === 'number' && typeof cached.stdout === 'string' && typeof cached.stderr === 'string') {
         if (ready.length === 0) return told(cached);
@@ -791,6 +815,11 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
       }
     }
     const res = checkPlanObject(name, parsed, run, catalog, late, ready, objects, priorRejections, whole.problems);
+    if (res.ok && past !== null && CODE_DIGEST !== null) {
+      // Facts for the writer, no part of the check: where they cannot be had, the plan is accepted all the same.
+      try { const facts = await triedOnPast(res, sha256(JSON.stringify([CODE_DIGEST, past])), root, frozen!.directory.canonical, run, catalog!, objects); if (facts.length) res.past_outputs = facts; }
+      catch (error) { res.disclosure = `${res.disclosure ?? ''} The earlier device outputs were not compared: ${englishFact(error)}.`.trim(); }
+    }
     stdout = JSON.stringify({ mode: 'plan', ...res }) + '\n';
     const reply: CachedCheckReply = res.ok
       ? { code: 0, stdout, stderr: '' }

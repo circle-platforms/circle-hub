@@ -28,8 +28,8 @@
     },
     {
       "path": "functions/modules/command-check/catalog-selection.ts",
-      "sha256": "718da113a7e8ff3557c1f78bb6243bda2c7f8d824894f4e5e8cbfae59378be76",
-      "size": 7890
+      "sha256": "29bf2e3094bfed82178b6344e40988070a5a43ea68fdd27cb5190828a1efd800",
+      "size": 7934
     },
     {
       "path": "functions/modules/command-check/command-policy.ts",
@@ -68,13 +68,13 @@
     },
     {
       "path": "functions/modules/plan-lowering/index.ts",
-      "sha256": "1dfc471dd7c0d5fd8a1a50f1b328346c9cb91ed144e48c81055ccde94b4aea9e",
-      "size": 84356
+      "sha256": "b2bb20cadc0b1be6c9f4f9e446829feecfe87b15893251366c2c6f447c15f285",
+      "size": 88743
     },
     {
       "path": "functions/modules/plan-lowering/plan-ir.schema.json",
-      "sha256": "49aecbd0acc2a9d53b24d589f24949ff0659286b997dbb7a13696f169b020400",
-      "size": 16638
+      "sha256": "fb43214761e7cacfa317338532a3a4ccb189a8fd09f63b9e84fe6c9012c45a79",
+      "size": 17317
     },
     {
       "path": "skill.json",

@@ -21,7 +21,7 @@ export interface ModelPlanIr {
   address_bindings?: Record<string, AddressBindingSpec>; cleanup_mode?: CleanupMode; manual_cleanup_blocks?: ManualCleanupSpec[]; slot_bindings?: Array<{ slot: string; assertions: string[] }>;
   steps?: Array<{ id?: string; object: string; method: string; args: string[]; keywords: Record<string, string | number>; description?: string; author_step_refs?: string[]; precondition_locator?: QuoteLocator; file?: IrHostFile }>;
   execution_requirements?: Array<{ after: number; expectation: string; criterion: string }>;
-  expects?: Array<{ id?: string; op?: 'not_found' | 'equals'; after: number; text?: string; locator: QuoteLocator; basis?: 'model_judgment'; rationale?: string }>;
+  expects?: Array<{ id?: string; op?: 'not_found' | 'equals' | 'found_times'; count?: number; after: number; text?: string; locator: QuoteLocator; basis?: 'model_judgment'; rationale?: string }>;
   blocks?: Array<Record<string, unknown>>; block_context?: { preconditions?: Array<Record<string, unknown>>; causal_links?: Array<Record<string, unknown>>; responders?: Array<Record<string, unknown>> };
   criteria?: Array<Record<string, unknown>>; obligations?: Array<Record<string, unknown>>; scripts?: Array<Omit<PlanScript, 'program'> & { program?: string }>;
 }
@@ -337,6 +337,34 @@ function serviceInterfaces(spec: AddressBindingSpec, ctx: PlanLoweringContext, r
   return [...byKey.values()].sort((a, b) => (a.value < b.value ? -1 : a.value > b.value ? 1 : 0));
 }
 
+/** The devices of the inventory a role can take an address of. A service counts for the device that hosts it, whatever its type. */
+function devicesFor(spec: AddressBindingSpec, bed: LoweringBed): string[] {
+  const hosts = bed.services.filter((svc) => svc.proto !== 'local').map((svc) => svc.host);
+  const typed = bed.devices.filter((dev) => (spec.role === 'dut_interface' ? dev.type === 'load-balancer' : spec.role === 'backend_server' ? dev.type === 'server' : dev.type !== 'load-balancer' && dev.type !== 'console')).map((dev) => dev.name);
+  return [...new Set(spec.role !== 'backend_server' ? typed : spec.service === undefined ? [...typed, ...hosts] : hosts)];
+}
+const PLACEHOLDER_KEY = /^[a-zA-Z0-9_]+$/;
+/**
+ * A binding that names what the inventory does not have, or gives an address where its role reads none. Each once took the address of another host in silence, or
+ * was refused without the names there are.
+ */
+function bindingProblem(key: string, spec: AddressBindingSpec, bed: LoweringBed | undefined): PlanLoweringProblem | null {
+  const refuse = (field: string, message: string): PlanLoweringProblem => ({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}${field}`, message });
+  if (!PLACEHOLDER_KEY.test(key)) return refuse('', `the key ${JSON.stringify(key)} cannot stand in \${addr:<key>}: a key has letters, digits and _ only`);
+  const literal = spec.literal === undefined ? null : addressKeyOf(spec.literal);
+  if (spec.role === 'custom') {
+    if (spec.literal === undefined) return refuse('/literal', 'missing; the role custom takes the address that stands in literal');
+    if (literal === null) return refuse('/literal', `literal received ${JSON.stringify(spec.literal)}, which is no address`);
+    return literal.family === spec.family ? null : refuse('/literal', `literal received ${JSON.stringify(spec.literal)}, an address of ${literal.family}, and family received ${JSON.stringify(spec.family)}`);
+  }
+  if (spec.literal !== undefined) return refuse('/literal', `literal received ${JSON.stringify(spec.literal)}; it is read with the role custom only, and role received ${JSON.stringify(spec.role)}`);
+  if (!bed || spec.role === 'leased_ip') return null;
+  const taken = devicesFor(spec, bed), known = bed.devices.find((dev) => dev.name === spec.device);
+  if (spec.device !== undefined && !taken.includes(spec.device)) return refuse('/device', `device received ${JSON.stringify(spec.device)}${known ? `, a ${known.type}` : ''}; the inventory has for ${spec.role}${spec.service === undefined ? '' : ' with a registered service'}: ${taken.join(', ') || 'none'}`);
+  const names = new Set([...bed.devices.map((dev) => dev.name), ...bed.services.map((svc) => svc.host)]), at = (spec.exclude_seats ?? []).findIndex((name) => !names.has(name));
+  return at < 0 ? null : refuse(`/exclude_seats/${at}`, `received ${JSON.stringify(spec.exclude_seats![at])}; the inventory has: ${[...names].join(', ')}`);
+}
+
 /** The subnets the devices under test have an interface on. */
 const deviceSubnets = (ctx: PlanLoweringContext): ReadonlySet<string> => new Set((ctx.bed?.devices ?? []).filter((dev) => dev.type === 'load-balancer').flatMap((dev) => [...dev.ipv4, ...dev.ipv6]).flatMap((iface) => (iface.subnet ? [iface.subnet] : [])));
 
@@ -463,12 +491,13 @@ function pickServiceAddress(
     ...(svcSpec.application ? [`application=${svcSpec.application}`] : []),
   ].join(' ');
   if (distinct.length === 0) {
+    const registered = [...new Set((ctx.bed?.services ?? []).filter((svc) => svc.proto !== 'local').map((svc) => `${svc.proto}/${svc.port}${svc.name ? ` ${svc.name}` : ''}${svc.application ? ` (${svc.application})` : ''} on ${svc.host}, ${svc.ip}`))];
     return {
       ok: false,
       problem: {
         code: 'address_binding_unresolved',
         pointer,
-        message: `SOURCE_ABSENT: no registered service address matches ${qualifiers} (${spec.family}${reqSubnet ? `, subnet ${reqSubnet}` : ''})`,
+        message: `SOURCE_ABSENT: no registered service address matches ${qualifiers} (${spec.family}${reqSubnet ? `, subnet ${reqSubnet}` : ''}); the inventory registers: ${registered.slice(0, 12).join('; ') || 'none'}${registered.length > 12 ? `; and ${registered.length - 12} more` : ''}`,
       },
     };
   }
@@ -490,7 +519,8 @@ function resolveAddressBindings(bindings: Record<string, AddressBindingSpec> | u
   const resolved = new Map<string, { ip: string; subnet: string | null }>(), problems: PlanLoweringProblem[] = [];
   if (!bindings) return { resolved, problems };
   const seatOrdinal = new Map((ctx.profile?.seats ?? []).map((s) => [s.device, s.ordinal]));
-  const offered = new Map(Object.keys(bindings).map((key) => [key, addressCandidates(bindings[key]!, ctx, seatOrdinal)]));
+  const wrong = new Map(Object.keys(bindings).flatMap((key) => { const problem = bindingProblem(key, bindings[key]!, ctx.bed); return problem ? [[key, problem] as const] : []; }));
+  const offered = new Map(Object.keys(bindings).map((key) => [key, wrong.has(key) ? [] : addressCandidates(bindings[key]!, ctx, seatOrdinal)]));
   const candidates = new Map([...offered].map(([key, rows]) => [key, bindings[key]!.subnet === undefined ? rows : rows.filter((row) => row.subnet === bindings[key]!.subnet)]));
   const choice = sameSubnetChoices(bindings, candidates);
   const remaining = new Set(Object.keys(bindings).sort());
@@ -500,7 +530,8 @@ function resolveAddressBindings(bindings: Record<string, AddressBindingSpec> | u
       const spec = bindings[key]!;
       if (spec.same_subnet_as && remaining.has(spec.same_subnet_as)) continue;
       const subnets = [...new Set((offered.get(key) ?? []).flatMap((row) => (row.subnet === null ? [] : [row.subnet])))];
-      if (spec.same_subnet_as && !resolved.has(spec.same_subnet_as)) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}/same_subnet_as`, message: Object.hasOwn(bindings, spec.same_subnet_as) ? `same_subnet_as target ${spec.same_subnet_as} has no address either: see the problem at /address_bindings/${spec.same_subnet_as}` : `same_subnet_as target ${spec.same_subnet_as} is not declared in address_bindings` });
+      if (wrong.has(key)) problems.push(wrong.get(key)!);
+      else if (spec.same_subnet_as && !resolved.has(spec.same_subnet_as)) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}/same_subnet_as`, message: Object.hasOwn(bindings, spec.same_subnet_as) ? `same_subnet_as target ${spec.same_subnet_as} has no address either: see the problem at /address_bindings/${spec.same_subnet_as}` : `same_subnet_as target ${spec.same_subnet_as} is not declared in address_bindings` });
       else if (spec.subnet !== undefined && !subnets.includes(spec.subnet)) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}/subnet`, message: `subnet received ${JSON.stringify(spec.subnet)}; this binding has an address on: ${subnets.join(', ') || 'none'}` });
       else {
         const reqSubnet = spec.same_subnet_as ? resolved.get(spec.same_subnet_as)!.subnet : null;
@@ -515,7 +546,7 @@ function resolveAddressBindings(bindings: Record<string, AddressBindingSpec> | u
         } else {
           const chosen = choice.has(key) ? (choice.get(key) ?? null) : unproved ? null : (candidates.get(key)?.find((candidate) => reqSubnet === null || candidate.subnet === reqSubnet) ?? null);
           if (chosen && (reqSubnet === null || chosen.subnet === reqSubnet)) pick = chosen;
-          else problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}`, message: `SOURCE_ABSENT: no available test-environment address for ${spec.role}/${spec.family}${reqSubnet ? ` (subnet ${reqSubnet})` : ''}` });
+          else problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}`, message: `SOURCE_ABSENT: no available test-environment address for ${spec.role}/${spec.family}${spec.device ? ` on ${spec.device}` : ''}${reqSubnet ? ` (subnet ${reqSubnet})` : ''}` });
         }
         if (pick) resolved.set(key, pick);
       }
@@ -1008,7 +1039,8 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       return [...(width ? [{ ...width, description: HOST_WIDTH_TEXT }] : []), ...(lines ?? []).slice(0, -1).map((line, n) => ({ ...own, args: [line], ...(typeof own.description === 'string' ? { description: `${own.description}（第 ${n + 1} 段）` } : {}) })), own];
     });
     for (const c of deriveCleanups(cleanTargets)) { origins.push(c.origin); steps.push({ object: c.object, method: c.method, args: [c.line], keywords: cleanupKeywords(c), cleanup: true, ...(c.refs ? { author_step_refs: c.refs } : {}), description: `清理 ${c.id}` }); }
-    expects = sub(ir.expects ?? [], '/expects').map((e, ei) => { const { quote, words } = sentenceOf(e.locator, `/expects/${ei}/locator`); return { ...(e.op ? { op: e.op } : {}), ...(e.basis ? { basis: e.basis, rationale: e.rationale } : {}), text: e.text ?? words, quote, after: placedAt(e.after, `/expects/${ei}/after`) }; });
+    // How often a text stands in the output is asked by a count alone too.
+    expects = sub(ir.expects ?? [], '/expects').map((e, ei) => { const { quote, words } = sentenceOf(e.locator, `/expects/${ei}/locator`), op = e.op ?? (e.count === undefined ? undefined : 'found_times'); return { ...(op ? { op } : {}), ...(e.count === undefined ? {} : { count: e.count }), ...(e.basis ? { basis: e.basis, rationale: e.rationale } : {}), text: e.text ?? words, quote, after: placedAt(e.after, `/expects/${ei}/after`) }; });
   }
   requirements = ir.execution_requirements?.map((row, i) => ({ ...row, after: placedAt(row.after, `/execution_requirements/${i}/after`) }));
   for (const [i, script] of (Array.isArray(ir.scripts) ? ir.scripts : []).entries()) if (isRecord(script) && script.program === undefined)
@@ -1021,7 +1053,9 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   const nth = new Map(ir.blocks?.length ? [] : (ir.expects ?? []).flatMap((e, i): Array<[string, string]> => (e.id === undefined ? [] : [[e.id, String(i + 1)]])));
   const byId = (ir.slot_bindings ?? []).every((row) => row.assertions.every((id) => nth.has(id)));
   const slotsMap = (ir.slot_bindings ?? (ctx.recomposition?.expected_slots ?? []).map((s) => ({ slot: s, assertions: [] as string[] }))).map((row) => ({ ...row, assertions: !byId && row.assertions.every((id) => /^[1-9]\d*$/.test(id) && Number(id) <= nth.size + unnamed) ? row.assertions : row.assertions.map((id) => nth.get(id) ?? id) }));
-  const obligations = ir.obligations ? sub(ir.obligations, '/obligations') : undefined;
+  // Two kept values are the same when each is found in the other. The program makes the second of the two checks and names it <id>_reverse, so an entry that names the block has both.
+  const twice = new Set((ir.blocks ?? []).flatMap((block) => (block.kind === 'CAPTURE_COMPARE' && block.relation === 'same' ? [block.id] : [])));
+  const obligations = ir.obligations ? sub(ir.obligations, '/obligations').map((row) => (Array.isArray(row.assertions) ? { ...row, assertions: [...new Set(row.assertions.flatMap((id) => (twice.has(id) ? [id, `${id}_reverse`] : [id])))] } : row)) : undefined;
   const applied = appliedBindings(ir.address_bindings, addrResult.resolved, uses.map((use) => ({ ...use, pointer: sentPointer(use.pointer) })));
   const data: Record<string, unknown> = {
     bucket: ctx.profileBed, blocks, steps, expects, ...(requirements ? { execution_requirements: requirements } : {}), replacements: applied.replacements,

@@ -106,9 +106,9 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'rename', call: 'rename(join(audits, name), kept(name))',
-  snippetSha256: '3700ec7cae2f2db938adcfb9cd2fc7e445b979313a5939f0137043f98e622a09',
+  snippetSha256: '514e15b12237092bd5e8bc5141e8c0fd9117354dc7f2acb4c3ea717b4b8f38b4',
   reviewer: 'Claude', date: '2026-12-23',
-  reason: '在同一审计目录里把列出的 *.verdict.json 改名为 *.plumb-review.json（判断方式为 Jev 时 *.jev-review.json）；kept 只把文件名后缀换成这两个之一，源和目标都在 audits 目录里，不出目录，不创建链接。2026-12-19 复核（合并决定 264 与术语统一）：盲审由当场派出改为等空位再派，仅同类函数内文案统一，调用本身没有变。2026-12-20 复核（并入术语整改）：同一函数里给用户看的停下原因与给写手看的重试说明分成两份，门禁的失败按结构化的错误码判断，调用本身没有变。2026-12-21 复核：审计拒绝后不再派发原任务。独立审计前仍只对该审计目录列出的待复核文件更换固定后缀。2026-12-23 复核：同一函数里停下时多记停下的种类，审计退回后同一轮可带着原因重写一次，就绪计划改用 replaceFile 整份替换；审核工具出错、审核结果不能用时单独说明，不再说成审核退回；rename 调用本身没有变。',
+  reason: '在同一审计目录里把列出的 *.verdict.json 改名为 *.plumb-review.json（判断方式为 Jev 时 *.jev-review.json）；kept 只把文件名后缀换成这两个之一，源和目标都在 audits 目录里，不出目录，不创建链接。2026-12-19 复核（合并决定 264 与术语统一）：盲审由当场派出改为等空位再派，仅同类函数内文案统一，调用本身没有变。2026-12-20 复核（并入术语整改）：同一函数里给用户看的停下原因与给写手看的重试说明分成两份，门禁的失败按结构化的错误码判断，调用本身没有变。2026-12-21 复核：审计拒绝后不再派发原任务。独立审计前仍只对该审计目录列出的待复核文件更换固定后缀。2026-12-23 复核：同一函数里停下时多记停下的种类，审计退回后同一轮可带着原因重写一次，就绪计划改用 replaceFile 整份替换；审核工具出错、审核结果不能用时单独说明，不再说成审核退回；rename 调用本身没有变。2026-12-23 再次复核（并入两条文字分支之后）：同一函数里给编写模型的说明改为英文，审核的理由整条带上，通用的话只说一遍；给人看的复核记录限长，每条理由保留结尾。改名的仍只是从这个审计目录读出、能解析成 JSON 的 *.verdict.json，目标仍在同一目录；rename 调用本身没有变。2026-12-24 复核：同一函数里合并审核结果之前，先把计划文件夹里拆成文件的正文放回计划（makeWhole，只写这条用例自己的计划文件、只删已经放回去的正文文件），换包没有做完时审核拿到的才是整份计划；rename 调用本身没有变。',
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'rename', call: 'rename(name, join(into, name))',
@@ -118,9 +118,9 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
 }, {
   file: 'packs/workflow/recompose/tools/download-run.ts',
   operation: 'rename', call: 'rename(staged, args.out)',
-  snippetSha256: '63e07018aadfd12e918a17060660fc7cc040bb3133e57c24f4af80836dbaca79',
+  snippetSha256: 'a2aa0f82c291c909d4becc2743a7cbca15bc4e774e43c3f2e16889bf4eda5b8c',
   reviewer: 'Claude', date: '2026-12-23',
-  reason: '与 case-compile 的 download-run.ts 同样的做法：下载的运行目录先在“<目录名>.part”里写齐，再整个改名成 --out。开始前查过 --out 不存在或是空的普通目录（不是链接），否则拒绝；.part 是本工具自己的名字，上次断在半路留下的先删掉再建。只改名这一个目录，不覆盖已有内容，不能创建链接。',
+  reason: '与 case-compile 的 download-run.ts 同样的做法：下载的运行目录先在“<目录名>.part”里写齐，再整个改名成 --out。开始前查过 --out 不存在或是空的普通目录（不是链接），否则拒绝；.part 是本工具自己的名字，上次断在半路留下的先删掉再建。只改名这一个目录，不覆盖已有内容，不能创建链接。2026-12-23 复核（并入文字分支之后）：同一函数里 --run 不合法时的说明改为给人看的中文、另带给模型的英文；rename 调用本身没有变。',
 }, {
   file: 'packs/workflow/knowledge-contribution/tools/jev/lib/local.ts',
   operation: 'rename', call: 'rename(temp,file)',

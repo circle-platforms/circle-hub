@@ -224,6 +224,14 @@ test('a plan in steps and a plan in blocks read alike: what runs where, and each
   assert.ok(isFidelityBrief(blocks));
 });
 
+// A plan in blocks shows the op in its assertions. One in steps showed "DOWN" for a text that must be absent and for one that must be there.
+test('a judgment service is told how a check of a plan in steps looks for its text, and a digest of an earlier brief is not touched by it', () => {
+  const step = { object: 'dut0', method: 'cmd', args: ['show interface eth0'], keywords: {} }, bare = [{ text: 'DOWN', after: 1 }, { text: 'UP', after: 1 }, { text: 'eth0', after: 1 }];
+  const plan = { steps: [step], expects: [{ ...bare[0], op: 'not_found' }, { ...bare[1], op: 'found_times', count: 2 }, bare[2]] };
+  assert.deepEqual(fidelityState('r-1', RECORD, plan)!.blocks[0]!.asserts, ['not_found: DOWN', 'found_times 2: UP', 'eth0']);
+  for (const version of [2, 3] as const) assert.equal(earlierBriefDigest(version, 'r-1', RECORD, plan), earlierBriefDigest(version, 'r-1', RECORD, { steps: [step], expects: bare }), `@${version}`);
+});
+
 test('a value that a plan keeps, a row that has to be there and a comparison are told in the words of the plan', () => {
   const call = { object: 'dut0', method: 'cmd', args: ['show table'], keywords: {} };
   const brief = fidelityBrief('r-1', RECORD, { blocks: [

@@ -4,9 +4,13 @@ import BLOCKS from '../tables/blocks-format.json' with { type: 'json' };
 import { BULK_METHODS, contractFixture, hostLiterals, LITERALS, methodSource, signContract } from '../testing/contract-lookup-fixture.ts';
 import { assertEnglish } from '../testing/english.ts';
 import { frozenSlots } from '../testing/frozen-run.ts';
+import { assertion as blockAssertion, call as blockCall, EXPECTED_REF, fixture as blockFixture, plan as blockPlan, quote as blockQuote } from '../testing/blocks.ts';
+import { signTypedRuntime } from '../testing/typed-fixtures.ts';
+import { blockChecks, blockRuntimeGaps } from './block-runtime.ts';
 import { callBoundaryGaps } from './call-boundaries.ts';
+import { parseRuntimeContract } from './runtime-contract.ts';
 import { CONTRACT_BOUNDS, lookupBlock, lookupMethod, lookupMethods, type BlockSource } from './contract-lookup.ts';
-import type { PlanSlots } from './slots.ts';
+import { readSlots, type PlanSlots } from './slots.ts';
 import { CallFailure } from './text.ts';
 
 const fixture = contractFixture();
@@ -398,6 +402,27 @@ test('a plan member lists the fields of what it holds as a kind does, and the cl
   }
 });
 
+test('what the look-up says an executor carries out is what the self-check takes of it', () => {
+  const env = blockFixture(), base = env.contractDoc as Record<string, any>, capture = { kind: 'CAPTURE', id: 'kept', call: blockCall(), register: 'kept' };
+  const taken = (contractDoc: Record<string, any>, blocks: Array<Record<string, any>>): boolean => {
+    const contract = parseRuntimeContract(signTypedRuntime(contractDoc)), read = readSlots(blockPlan([capture, ...blocks]));
+    assert.ok(contract.ok, JSON.stringify(contract));
+    return read.ok && blockRuntimeGaps(contract.contract, env.profile, read.slots, env.catalog).length === 0;
+  };
+  const observed = (op: string) => [{ kind: 'OBSERVE_ASSERT', id: 'observe', call: blockCall(), assertions: [blockAssertion('a', 'observe', op)] }];
+  const expected = (op: string) => [{ kind: 'EXPECT_FROM', id: 'observe', call: blockCall(), expected_from: 'kept', output: 'observe', op, quote: blockQuote(), expectation: EXPECTED_REF, ...(op === 'found_times' ? { count: 2 } : {}) }];
+  const compared = (relation: string) => [{ kind: 'CAPTURE', id: 'second', call: blockCall(), register: 'second' }, { kind: 'CAPTURE_COMPARE', id: 'comparison', left: 'kept', right: 'second', output: 'second', relation, quote: blockQuote(), expectation: EXPECTED_REF }];
+  const model = base.runtime.block_model, without = (field: string) => ({ ...model, [field]: undefined });
+  const models: Array<Record<string, any>> = [model, without('checkpoint_expected_register'), without('checkpoint_result_register'), without('differs'), { ...model, differs: { ...model.differs, matching: 'escaped_literal' } },
+    { ...model, operators: model.operators.filter((row: { expected: string }) => row.expected === 'literal') }, { ...model, operators: [...model.operators, model.operators[0]] }, { ...model, operators: [...model.operators, { op: 'not_found', expected: 'register', object: 'check', method: 'not_found', matching: 'literal' }] }];
+  for (const [n, one] of models.entries()) for (const counts of [true, false]) {
+    const contractDoc = { ...base, runtime: { ...base.runtime, found_times_supported: counts, block_model: JSON.parse(JSON.stringify(one)) } }, said = blockChecks(contractDoc.runtime.block_model, counts, env.profile.allowed), ops = BLOCKS.assertion_ops.map((row) => row.op), at = `model ${n}, counts ${counts}`;
+    assert.deepEqual(said.literal.map((row) => row.op), ops.filter((op) => taken(contractDoc, observed(op))), at);
+    assert.deepEqual(said.kept.map((row) => row.op), ops.filter((op) => taken(contractDoc, expected(op))), at);
+    assert.deepEqual(said.relations, BLOCKS.relations.filter((relation) => taken(contractDoc, compared(relation))), at);
+  }
+});
+
 test('a frozen run without the block schema is refused with what is missing and what to do', () => {
   refused(() => lookupBlock(blockSource({ schema: { type: 'object' } }), 'CONFIG'), (error) => /plan/.test(error.fact) && /Re-download/.test(error.next_action));
   for (const bad of ['', 'CAP TURE', 'a.b', "x'y"]) refused(() => lookupBlock(blockSource(), bad), () => true, JSON.stringify(bad));
@@ -413,22 +438,30 @@ test('every untruncated block answer omits the truncation footer and is the same
 });
 
 test('a lookup of a block says what the executor of the run can carry out, and says nothing of it where the run declares nothing', () => {
-  const operators = [{ op: 'found', expected: 'literal' }, { op: 'abs_found', expected: 'literal' }, { op: 'abs_found', expected: 'register' }];
-  const model = (over: Record<string, unknown> = {}) => ({ ...blockSource(), runtime: { block_model: { operators, differs: { matching: 'escaped_literal' }, capture_registers: true, ...over }, enabled: true, found_times: false } });
+  const runs = (op: string, expected: string, matching: string) => ({ op, expected, matching, object: 'check', method: op }), operators = [runs('found', 'literal', 'escaped_literal'), runs('abs_found', 'literal', 'literal'), runs('abs_found', 'register', 'literal')];
+  const allowed = ['found', 'not_found', 'abs_found', 'found_times', 'differs'].map((method) => ({ object: 'check', method })), differs = (matching: string) => ({ object: 'check', method: 'differs', matching });
+  const model = (over: Record<string, unknown> = {}) => ({ ...blockSource(), runtime: { block_model: { operators, differs: differs('escaped_literal'), capture_registers: true, checkpoint_expected_register: true, checkpoint_result_register: true, ...over }, enabled: true, found_times: false, allowed } });
   const compare = lookupBlock(model(), 'CAPTURE_COMPARE');
   assert.match(compare, /# Executor of this run: relation runs for same; not available: differs\. A plan that uses one of those is refused/);
-  assert.match(lookupBlock(model({ differs: { matching: 'exact_text' } }), 'CAPTURE_COMPARE'), /relation runs for same, differs\./);
-  assert.match(lookupBlock(model(), 'OBSERVE_ASSERT'), /op with a literal runs for found, abs_found; not available: not_found, found_times, equals\./);
+  assert.match(lookupBlock(model({ differs: differs('exact_text') }), 'CAPTURE_COMPARE'), /relation runs for same, differs\./);
+  assert.match(lookupBlock(model(), 'OBSERVE_ASSERT'), /op with a literal runs for found \([^)]*\), abs_found \([^)]*\); not available: not_found, found_times, equals\./);
   // The check of a count: that it runs, what the count is and what it is compared with stand in one answer.
-  const counting = model({ operators: [...operators, { op: 'found_times', expected: 'literal' }] });
+  const counting = model({ operators: [...operators, runs('found_times', 'literal', 'escaped_literal')] });
   const counted = lookupBlock({ ...counting, runtime: { ...counting.runtime, found_times: true } }, 'OBSERVE_ASSERT');
-  assert.match(counted, /op with a literal runs for found, abs_found, found_times; not available: not_found, equals\./);
+  assert.match(counted, /op with a literal runs for found \([^)]*\), abs_found \([^)]*\), found_times \([^)]*\); not available: not_found, equals\./);
   assert.match(lineWith(counted, '#     assertions[].count: '), /op found_times .*an integer from 1\. The check passes when the text occurs exactly this many times in the whole output, .*the echo of the command, and the text is counted there too/);
-  assert.match(lookupBlock(model(), 'EXPECT_FROM'), /op with a captured value runs for abs_found;/);
-  const declared = [{ op: 'found', expected: 'literal', matching: 'escaped_literal' }, { op: 'not_found', expected: 'literal', matching: 'escaped_literal' }, { op: 'abs_found', expected: 'literal', matching: 'literal' }, { op: 'abs_found', expected: 'register', matching: 'literal' }];
+  // An EXPECT_FROM with found is read as abs_found, so both run or neither.
+  assert.match(lookupBlock(model(), 'EXPECT_FROM'), /op with a captured value runs for found \([^)]*\), abs_found \([^)]*\); not available: not_found, found_times, equals\./);
+  // The contract of 2026-12-23 maps abs_found for a kept value and does not say that a check takes one: the look-up told writers that it runs, and the self-check refuses it.
+  assert.match(lookupBlock(model({ checkpoint_expected_register: undefined }), 'EXPECT_FROM'), /op with a captured value is not available\. A plan that uses it is refused\./);
+  for (const flag of ['checkpoint_expected_register', 'checkpoint_result_register']) assert.match(lookupBlock(model({ [flag]: false }), 'CAPTURE_COMPARE'), /relation is not available\. A plan that uses it is refused\./);
+  // A method that the profile of the run does not open is not carried out, whatever the contract says of it.
+  const narrow = model({ differs: differs('exact_text') });
+  assert.match(lookupBlock({ ...narrow, runtime: { ...narrow.runtime, allowed: allowed.filter((call) => call.method !== 'abs_found') } }, 'CAPTURE_COMPARE'), /relation runs for differs; not available: same\./);
+  const declared = [...operators, runs('not_found', 'literal', 'escaped_literal')];
   const words = 'the words are looked for as they stand, and a run of blanks matches any run of blanks', exact = 'the text is looked for character for character';
   assert.ok(lookupBlock(model({ operators: declared }), 'OBSERVE_ASSERT').includes(`op with a literal runs for found (${words}), not_found (${words}), abs_found (${exact}); not available: found_times, equals.`), lookupBlock(model({ operators: declared }), 'OBSERVE_ASSERT'));
-  assert.ok(lookupBlock(model({ operators: declared }), 'EXPECT_FROM').includes(`op with a captured value runs for abs_found (${exact});`));
-  assert.match(lookupBlock({ ...blockSource(), runtime: { block_model: null, enabled: false, found_times: false } }, 'CAPTURE'), /declares no blocks/);
+  assert.ok(lookupBlock(model({ operators: declared }), 'EXPECT_FROM').includes(`op with a captured value runs for found (${exact}), abs_found (${exact});`));
+  assert.match(lookupBlock({ ...blockSource(), runtime: { block_model: null, enabled: false, found_times: false, allowed } }, 'CAPTURE'), /declares no blocks/);
   assert.ok(!lookupBlock(blockSource(), 'CAPTURE_COMPARE').includes('Executor of this run'));
 });

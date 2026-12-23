@@ -133,8 +133,7 @@ test('single-source roles drive both bundled agents/*.md and rendered task brief
     });
     assert.ok(attrBrief.includes('failure-attributor'));
     assert.ok(attrBrief.includes('index.json'));
-    assert.ok(SUBAGENT_ROLES.find(role => role.key === 'attribute')!.body.includes('`index.json` `sessions`'), 'the device sessions are found by the index, not by a product file name');
-    assert.ok(SUBAGENT_ROLES.find(role => role.key === 'attribute')!.body.includes('log.txt'));
+    assert.match(attrBrief, /Not attached: the device returns in returns have no row for this case\. In the index\.json of device returns the row of a case names its `log` and its `sessions`, and has what the device did not take in `syntax_rejected` and `execution_refused`/, 'without the material the log and the sessions are found by the index, not by a product file name');
     assert.ok(SUBAGENT_ROLES.find(role => role.key === 'attribute')!.forbiddenTools.includes('execute'));
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -626,7 +625,7 @@ test('dry-run fixes: D1 multi-line answer, D3 submission rejection, D6 unrecorde
     // A compile that goes on under a new pack has rounds of the earlier pack behind it: the brief and the history count the same rounds.
     const thirdOf = (roundLimit: string) => buildTaskBrief({ role: 'write', caseRef: CASE_A, briefPath: 'run/briefs/00.md', outPath: 'plans-r3/00.json', round: 3, roundLimit, runDir: 'run', itemPath: 'run/items/00.json', priorPlans: 'p1.json,p2.json', priorReturns: 'r1,r2', cwd: workDir, packRoot: packDir });
     const later = await thirdOf('5');
-    assert.match(later, /\(test-execution round limit 5, remaining rounds 2\)/);
+    assert.match(later, /- Current round: 3\. Up to 2 more can follow it \(test-execution round limit 5\)\./);
     assert.doesNotMatch(later, /[Ff]inal test-execution round/);
     assert.match(r3Unified, /Authoring directive: Final test-execution round \(3\/3\)\./);
 
@@ -1052,10 +1051,10 @@ test('authoring, recomposition and attribution rules allow sourced preconditions
     assert.ok(/falsif/i.test(text), `${label} missing falsification rule`);
     assert.ok(text.includes('缺资料'), `${label} missing 缺资料 narrow rule`);
   }
-  assert.ok(attributor.includes('if rounds remain, test that hypothesis next rather than stopping with “缺资料” or “one attempt left”'));
-  assert.ok(attributor.includes("if rounds are exhausted, don't propose another round"));
-  assert.ok(attributor.includes('for the user to decide'));
-  assert.ok(attributor.includes('Use “缺资料” only when locked manuals, examples, command tree, and environment declarations support no untested hypothesis'));
+  assert.ok(attributor.includes('While rounds remain, it is what the next round tests; when none remains, say how the user can test it.'));
+  assert.ok(attributor.includes('“缺资料” is the cause only when locked manuals, examples, command tree and environment declarations support no untested hypothesis.'));
+  // An analyst asked for a comparison with a second configuration, the auditor refused what no source states, and the round went to waste.
+  assert.ok(attributor.includes('add a prerequisite that the manual or its examples state, and add read-only steps and steps on a test host') && attributor.includes('It may add no other configuration of the device: a comparison that needs some goes to the user in `remedy`, not to the next plan.'));
   assert.ok(!skill.includes('仅缺工作簿') && !skill.includes('工作簿一致'));
   assert.ok(deliveryDoc.includes('keep fixing and re-testing even on the last remaining round'));
   assert.ok(!/4th round|all 3 rounds/.test(deliveryDoc), 'the limit stands in the task file');
@@ -1072,15 +1071,15 @@ test('attribution instructions disclose marker observations and consume generate
   assert.ok(!body.includes('属于本条自动化用例自己的命令顺序'));
 });
 
-test('the failure analysis takes the length of a long name from names[].chars of the returns index, in the role text and in the delivery guide', async () => {
+test('the failure analysis takes the length of a long name from the material, and whoever reads the returns index from names[].chars', async () => {
   const attributor = renderAgentDefinition(resolveSubagentRole('attribute')!);
   const guide = await readFile(new URL('./delivery.md', import.meta.url), 'utf8');
-  for (const [label, text] of [['failure-attributor', attributor], ['delivery.md', guide]] as const) {
-    assert.ok(text.includes('names[].chars') && text.includes('syntax_rejected') && /eyeball|by eye/.test(text) && /plan inten/.test(text), label);
-    assert.ok(text.includes('index.json') && !text.includes('取回传'), `${label} says in plain words where the lengths are read`);
-    assert.ok(/`chars` counts/.test(text) && text.includes('`final_dot: true`'), `${label} says what the number counts and where a dot left off the end is said`);
-    assert.equal(text.split('names[].chars').length - 1, 1, `${label} says it once`);
-  }
+  assert.ok(attributor.includes("The length of a long name is the one the material states; don't estimate it by eye or from the intent of the plan."));
+  assert.ok(!attributor.includes('names[].chars') && !attributor.includes('index.json'), 'the program reads the index for the analyst');
+  assert.ok(guide.includes('names[].chars') && guide.includes('syntax_rejected') && /eyeball|by eye/.test(guide) && /plan inten/.test(guide));
+  assert.ok(guide.includes('index.json') && !guide.includes('取回传'), 'the guide says in plain words where the lengths are read');
+  assert.ok(/`chars` counts/.test(guide) && guide.includes('`final_dot: true`'), 'the guide says what the number counts and where a dot left off the end is said');
+  assert.equal(guide.split('names[].chars').length - 1, 1, 'the guide says it once');
   assert.equal(await readFile(new URL('../../../skill/failure-attribution/agents/failure-attributor.md', import.meta.url), 'utf8'), attributor, 'the agent file is the rendered role');
 });
 

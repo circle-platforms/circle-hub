@@ -1,0 +1,168 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { assertEnglish } from '../testing/english.ts';
+import { EXPECTED, EXPECTED_REF, fixture } from '../testing/blocks.ts';
+import { caseGroup, frozenRun, writeDownload } from '../testing/frozen-run.ts';
+import { lockedTreeOf, type FlatCatalog } from '../testing/locked-tree.ts';
+import { signTypedRuntime } from '../testing/typed-fixtures.ts';
+import { templateDocument } from '../testing/template.ts';
+import { coreModel } from '../testing/workbook-model.ts';
+import { fidelityBrief } from '../functions/fidelity.ts';
+import { generateWorkbook, type GenerationInput } from '../functions/generate.ts';
+import { lowerPlanIrRecord, summarizeRunPlanSchema } from '../functions/plan-ir.ts';
+import { parseManifest } from '../functions/manifest.ts';
+import { parseProfile } from '../functions/profile.ts';
+import { parseRuntimeContract } from '../functions/runtime-contract.ts';
+import { readSlots, type PlanSlots } from '../functions/slots.ts';
+import { planDataOf } from '../functions/subject.ts';
+import { readWorkbook } from '../functions/workbook.ts';
+import { checkPlanObject } from './check-plan.ts';
+import { main as contractLookup } from './contract-lookup.ts';
+
+// The self-check takes a draft as the lowering, the Hub and the executor read it: what one of them drops or refuses is told here, at its place.
+const LOCATOR = { reference: EXPECTED_REF };
+function world(change: (contract: Record<string, any>) => void = () => {}, opened: (method: string) => boolean = () => true) {
+  const f = fixture(), doc = structuredClone(f.contractDoc) as Record<string, any>, profileDoc = structuredClone(f.profileDoc) as Record<string, any>;
+  change(doc);
+  const contractDoc = signTypedRuntime(doc as never), contract = parseRuntimeContract(contractDoc), beds = parseManifest(f.inventory);
+  assert.ok(contract.ok && beds.ok, JSON.stringify(contract));
+  profileDoc.allowed = profileDoc.allowed.filter((row: { method: string }) => opened(row.method));
+  profileDoc.workbook.template = templateDocument(profileDoc.workbook, contract.contract.runtimeVersion, contract.contract.pinned.identity);
+  const profile = parseProfile(profileDoc, contract.contract, beds.beds);
+  assert.ok(profile.ok, JSON.stringify(profile));
+  const group = caseGroup({ contract: contractDoc, profile: profileDoc, manifest: f.inventory }, { leases: { now: '2026-10-23T02:00:00.000Z', entries: [] } });
+  const fields = { ...f.fields, expected_nodes: [{ reference: EXPECTED_REF, text: EXPECTED }] }, item = { id: 'synthetic-case', label: '合成', location: EXPECTED_REF, fields };
+  const run = frozenRun({ groups: [group.group], sources: group.sources, items: [item], root: f.catalog.root, command_policy: f.catalog.policy }), catalog = lockedTreeOf(f.catalog);
+  const lower = (draft: Record<string, unknown>): PlanSlots => {
+    const lowered = lowerPlanIrRecord(draft, { run, item, catalog, objects: group.objects });
+    assert.ok(lowered.ok, JSON.stringify(lowered));
+    const read = readSlots(planDataOf(lowered.value as unknown as Record<string, unknown>));
+    assert.ok(read.ok, JSON.stringify(read));
+    return read.slots;
+  };
+  const recipe = (slots: PlanSlots): GenerationInput => ({ slots, fields, contract: contract.contract, profile: profile.profile, plan_run: 'run_00000000000000000000000000', build: 'SYN_ORBIT_10_8_1' });
+  return { lower, recipe, download: (directory: string) => writeDownload(directory, run, f.catalog as unknown as FlatCatalog, group.objects), check: (draft: unknown) => checkPlanObject('plan.json', draft, run, catalog, undefined, undefined, group.objects) };
+}
+const device = { object: 'ORBIT_0', method: 'command', args: ['demo show'], keywords: {} };
+const draft = (more: Record<string, unknown> = {}) => ({ schema: 'plan-ir@1', item: 'synthetic-case', handling: 'handled', text: '合成计划', steps: [device], expects: [{ after: 1, locator: LOCATOR }], ...more });
+const blocks = (more: Record<string, unknown> = {}) => ({ schema: 'plan-ir@1', item: 'synthetic-case', handling: 'handled', text: '合成计划',
+  blocks: [{ id: 'seen', kind: 'OBSERVE_ASSERT', call: device, assertions: [{ id: 'shown', output: 'seen', op: 'abs_found', literal: 'SYN-1', expectation: EXPECTED_REF, locator: LOCATOR, criterion: 'c1' }] }],
+  criteria: [{ id: 'c1', expectation: EXPECTED_REF, locator: LOCATOR, kind: 'literal', operator: 'abs_found', literal: 'SYN-1', rationale: '合成理由' }],
+  block_context: { preconditions: [], causal_links: [], responders: [] }, obligations: [{ expectation: EXPECTED_REF, status: 'asserted', assertions: ['shown'] }], ...more });
+const judged = { after: 1, locator: LOCATOR, text: 'SYN-1', basis: 'model_judgment', rationale: '合成理由' };
+const refusals = (result: { ok: boolean; problems: Array<{ pointer: string; message: string }> }): string[] => { assert.equal(result.ok, result.problems.length === 0); for (const { message } of result.problems) assertEnglish(message); return result.problems.map((problem) => problem.pointer); };
+
+test('a field that a draft does not have is refused by its name wherever the lowering would drop it, and one without anything in it is let be', () => {
+  const w = world();
+  assert.deepEqual([w.check(draft()), w.check(blocks())].map(refusals), [[], []]);
+  for (const [plan, at] of [
+    [draft({ unmet: [{ missing: '合成缺口', next_action: '合成下一步' }] }), '/unmet'],
+    [draft({ expects: [{ after: 1, locator: LOCATOR, literal: 'SYN-1' }] }), '/expects/0/literal'],
+    [draft({ expects: [{ after: 1, locator: { ...LOCATOR, lines: [1, 2] } }] }), '/expects/0/locator/lines'],
+    [draft({ expects: [{ after: 1, locator: { atom_id: 'a1', line_range: [1, 2] } }] }), '/expects/0/locator/line_range'],
+    [draft({ steps: [{ ...device, object: 'client', method: 'shell', args: [], file: { path: '/tmp/a.txt', content: 'x', mode: '755' } }] }), '/steps/0/file/mode'],
+    [blocks({ block_context: { preconditions: [], causal_links: [], responders: [], obligations: [] } }), '/block_context/obligations'],
+  ] as const) {
+    const result = w.check(plan);
+    assert.deepEqual(refusals(result), [at]);
+    assert.ok(result.problems[0]!.message.includes(at.split('/').at(-1)!) && result.problems[0]!.message.includes('allowed: '), result.problems[0]!.message);
+  }
+  assert.ok(w.check(draft({ notes: 1 })).problems[0]!.message.includes('scripts'), 'every field that the place takes is listed');
+  assert.deepEqual(refusals(w.check(draft({ unmet: [], note: '' }))), [], 'a plan that passed on its devices had an empty list of this name');
+});
+
+test('a source on a block is sent to block_context.preconditions, and one on a step of a draft to the fields of a step', () => {
+  const w = world(), source = { reference: EXPECTED_REF, text: EXPECTED }, [block] = blocks().blocks;
+  for (const [field, value] of [['precondition_locator', LOCATOR], ['precondition_source', source]] as const) {
+    const [problem] = w.check(blocks({ blocks: [{ ...block, [field]: value }] })).problems;
+    assert.equal(problem!.pointer, `/blocks/0/${field}`); assert.ok(problem!.message.includes('/block_context/preconditions'), problem!.message);
+  }
+  const [problem] = w.check(draft({ steps: [{ ...device, precondition_source: source }] })).problems;
+  assert.ok(problem!.message.includes('precondition_locator') && !problem!.message.includes('block_context'), problem!.message);
+});
+
+test('a malformed address binding is refused with its place, what stands there and what is taken, and never gives the address of another host', () => {
+  const w = world(), bound = (binding: unknown) => w.check(draft({ address_bindings: { a: binding }, steps: [{ ...device, object: 'client', method: 'shell', args: ['echo ${addr:a}'] }, device], expects: [{ after: 2, locator: LOCATOR }] }));
+  assert.deepEqual(refusals(bound({ role: 'client_host', family: 'ipv4', device: 'client0' })), []);
+  for (const [binding, places, ...words] of [
+    [{ family: 'ipv4' }, ['role'], 'client_host'], [{ role: 'client', family: 'ipv4' }, ['role'], '"client"', 'client_host'], [{ role: 'client_host', family: 'v4' }, ['family'], '"v4"', 'ipv4'],
+    [{ role: 'client_host', family: 'ipv4', host: 'client0' }, ['host'], 'device'], [{ value: '198.51.100.9' }, ['role', 'family', 'value'], 'literal'], [null, [''], 'null'],
+    [{ role: 'client_host', family: 'ipv4', device: 'clientO' }, ['device'], '"clientO"', 'client0'], [{ role: 'client_host', family: 'ipv4', literal: '198.51.100.9' }, ['literal'], '"198.51.100.9"', 'custom'],
+  ] as Array<[unknown, string[], ...string[]]>) {
+    const result = bound(binding), said = result.problems.map((problem) => problem.message).join('\n');
+    assert.deepEqual(refusals(result), places.map((place) => `/address_bindings/a${place && '/' + place}`), JSON.stringify(binding));
+    for (const word of words) assert.ok(said.includes(word), `${word} in ${said}`);
+  }
+});
+
+test('an expected result stated as unmet is refused with the one file the flow takes to its end, and the check takes that file', () => {
+  const w = world(), gap = { expectation: EXPECTED_REF, status: 'unmet', assertions: [], missing: '合成：没有方法读出这个值', next_action: '合成：由维护者补上' };
+  const result = w.check(blocks({ obligations: [gap] })), [problem] = result.problems;
+  assert.deepEqual([refusals(result), problem!.code], [['/obligations/0/status'], 'expected_result_unmet']);
+  const file = JSON.parse(/\{"schema".*\}(?=:)/.exec(problem!.message)![0]) as Record<string, unknown>;
+  assert.deepEqual([file.item, file.handling, file.reason], ['synthetic-case', 'skipped', `${gap.missing}；${gap.next_action}`]);
+  assert.deepEqual([w.check(file).ok, w.check(file).kind], [true, 'skipped']);
+  assert.deepEqual(refusals(w.check(blocks({ obligations: [{ expectation: EXPECTED_REF, status: 'asserted', assertions: ['shown'], missing: '合成' }] }))), ['/obligations/0/missing'], 'a gap beside assertions would be read by nobody');
+});
+
+test('a count of a plan in steps stands in the workbook as the executor reads it, and the auditor sees it', () => {
+  const w = world();
+  for (const expect of [{ ...judged, count: 3 }, { ...judged, op: 'found_times', count: 3 }]) {
+    const plan = draft({ steps: [device, device], expects: [expect, { ...judged, after: 2 }] });
+    assert.deepEqual(refusals(w.check(plan)), []);
+    const slots = w.lower(plan), recipe = w.recipe(slots), model = coreModel(generateWorkbook(recipe)), read = readWorkbook(model, recipe);
+    assert.ok(read.ok, JSON.stringify(read));
+    assert.deepEqual(read.executions.filter((row) => row.assertion).map(({ object, method, args, i }) => [object, method, args, i]), [['check', 'found_times', ['SYN-1'], '3'], ['check', 'literal', ['SYN-1'], undefined]]);
+    // Another count, or none, is no longer the plan's.
+    for (const count of ['2', '']) {
+      const broken = structuredClone(model), cell = broken.sheets[0]!.rows.flatMap((row) => row.cells).find((one) => one.reference.startsWith('I') && one.text === '3')!;
+      cell.text = count;
+      assert.equal(readWorkbook(broken, recipe).ok, false, `count ${JSON.stringify(count)}`);
+    }
+    const record = { schema: 'recompose-record@2', test_case_identifier: { id: 'SYN-BLOCK-1' }, traceability: { source_atoms: [{ id: 'a1', kind: 'action', text: '合成动作', quote_ref: 'src:x' }, { id: 'e', kind: 'expectation', text: EXPECTED, quote_ref: EXPECTED_REF }] }, test_inputs: { actions: [] }, expected_results: { slots: [] }, preconditions: [], open_issues: [] };
+    const brief = fidelityBrief('synthetic-case', record, slots)!;
+    assert.deepEqual(brief.blocks.map((block) => block.asserts), [[{ op: 'found_times', text: 'SYN-1', count: 3 }], [{ op: 'found', text: 'SYN-1' }]]);
+  }
+  assert.deepEqual(refusals(w.check(draft({ expects: [{ ...judged, op: 'not_found', count: 3 }] }))), ['/expects/0/count']);
+  assert.deepEqual(refusals(w.check(draft({ expects: [{ ...judged, text: 'demo', count: 1 }] }))), ['/expects/0/count'], 'the echo of the command has the text once already');
+  assert.deepEqual(refusals(w.check(draft({ expects: [{ ...judged, op: 'found_times' }] }))), ['/expects/0/count']);
+});
+
+test('the task names the ops of a check in steps, and the task and the look-up a comparison of two kept values, exactly where the self-check takes them', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'check-plan-drafts-')), capture = (id: string) => ({ id, kind: 'CAPTURE', call: device, register: id });
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const compared = (relation: string, ...more: string[]) => { const draft = blocks(); return { ...draft, blocks: [...draft.blocks, capture('one'), capture('two'), { id: 'both', kind: 'CAPTURE_COMPARE', left: 'one', right: 'two', output: 'two', relation, expectation: EXPECTED_REF, locator: LOCATOR, criterion: 'c2' }],
+    criteria: [...draft.criteria, { id: 'c2', expectation: EXPECTED_REF, locator: LOCATOR, kind: 'capture_relation', operator: 'abs_found', relation, rationale: '合成理由' }], obligations: [{ expectation: EXPECTED_REF, status: 'asserted', assertions: ['shown', 'both', ...more] }] }; };
+  const named: string[] = [];
+  for (const [name, one] of Object.entries({
+    whole: world(),
+    // As the contract of the executor stood on 2026-12-23: the task listed both relations, and the self-check refused every plan with one.
+    flags: world((contract) => { delete contract.runtime.block_model.checkpoint_expected_register; delete contract.runtime.block_model.checkpoint_result_register; }),
+    method: world(undefined, (method) => method !== 'differs_literal' && method !== 'not_found'),
+  })) {
+    await one.download(join(dir, name));
+    let look = '';
+    assert.equal(await contractLookup(['--run', name, '--block', 'CAPTURE_COMPARE'], { cwd: dir, out: (text) => { look += text; }, err: (text) => { look += text; } }), 0, look);
+    const taken = ['same', 'differs'].filter((relation) => one.check(compared(relation)).ok), task = await summarizeRunPlanSchema(join(dir, name));
+    assert.deepEqual(/relation=\[([^\]]*)\]/.exec(task!)?.[1]!.split('/') ?? [], taken, `${name}: ${task}`);
+    assert.deepEqual(/relation runs for ([a-z, ]+)/.exec(look)?.[1]!.split(', ') ?? [], taken, `${name}: ${look}`);
+    const [, calls = ''] = /Allowed calls of steps and blocks \(\d+\): (.*)$/m.exec(task!) ?? [], [, checks = ''] = /Assertions run as (.*?): /.exec(task!) ?? [];
+    assert.deepEqual([calls.split(', ').filter((call) => call.startsWith('check.')), checks.split(', ').every((call) => call.startsWith('check.'))], [[], true], task!);
+    const refusedOp = (op: string): boolean => one.check(draft({ expects: [{ ...judged, op, ...(op === 'found_times' ? { count: 3 } : {}) }] })).problems.some((problem) => problem.pointer === '/expects/0/op');
+    assert.deepEqual(/Op of a check in expects: none \(the text is found\)(?:, (.*))?$/m.exec(task!)?.[1]?.split(', ') ?? [], ['not_found', 'equals', 'found_times'].filter((op) => !refusedOp(op)), `${name}: ${task}`);
+    named.push(taken.join());
+  }
+  assert.deepEqual(named, ['same,differs', '', 'same']);
+  assert.ok(world().check(compared('same', 'both_reverse')).ok, 'the second check of a comparison, which the program makes, may be named too');
+});
+
+test('an op that the executor of the run does not carry out is refused at its place with those it does', () => {
+  const without = (op: string) => (contract: Record<string, any>) => { contract.runtime.block_model.operators = contract.runtime.block_model.operators.filter((row: { op: string }) => row.op !== op); };
+  const said = (w: ReturnType<typeof world>, expect: Record<string, unknown>) => { const result = w.check(draft({ expects: [{ ...judged, ...expect }] })); assert.deepEqual(refusals(result), ['/expects/0/op']); return result.problems[0]!.message; };
+  assert.match(said(world(), { op: 'equals' }), /"equals"; the executor of this run carries out in expects: not_found, found_times, no op/);
+  // The count was read as nothing: the check then only looked whether the text is there.
+  for (const change of [without('found_times'), (contract: Record<string, any>) => { contract.runtime.found_times_supported = false; }]) assert.match(said(world(change), { count: 3 }), /"found_times"; the executor of this run carries out in expects: not_found, no op/);
+});

@@ -25,7 +25,9 @@ import { openBatchRunsToFile } from '../functions/open-batch.ts';
 import { carryPlansRun } from '../functions/carry-plans.ts';
 import { readTreeTexts, underTree, type TreeTexts } from '../functions/carry-knowledge.ts';
 import { hostShells, withHostWidth, type IsShell } from '../functions/host-width.ts';
+import { compileRuns, lookupsFailed, printedNothing } from '../functions/device-runs.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
+import { hostFactLines } from '../functions/host-facts.ts';
 import { gather, isAmong, ownFile, planText, spread, wholeBytes } from '../functions/plan-files.ts';
 import { extractPriorDeviceRejections, rejectedAdaptations, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { authoredWords, endsForConflict, planOriginal, reworkConflicts } from '../functions/rework-conflicts.ts';
@@ -44,7 +46,7 @@ import { downloadRunToDir } from './download-run.ts';
 import { createFile, replaceFile } from '../functions/whole-file.ts';
 import { JEV_STATE_BUDGET_EST_TOKENS, parsePlumbGateError, type PlumbGateErrorCode } from '../functions/plumb-cli.ts';
 import { collapseJsonText } from '../functions/length-literals.ts';
-import { chooseSiblings, neededShapes, planCommandLines, siblingNote, type SiblingPlan } from '../functions/sibling-reference.ts';
+import { chooseSiblings, neededShapes, planCommandLines, provedPlan, siblingNote, type SiblingPlan } from '../functions/sibling-reference.ts';
 import { deviceReadNote, HOST_ENV_PROBE_LINE, HOST_PACKAGES_LINE, HOST_READS_DIRECTORY, hostReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY, whyFile } from '../functions/device-read-lines.ts';
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { confirmedUnsupported, markedUnsupported } from '../functions/unsupported.ts';
@@ -384,20 +386,28 @@ function writerFile(c: CaseState): string {
 }
 
 /** What a writer left, as one plan with the texts of the files beside it, and the bytes of that plan, which every digest is taken of. `apart`: the file itself does not hold these bytes. */
-async function writerPlan(path: string): Promise<{ plan: unknown; bytes: Buffer; files: string[]; apart: boolean } | null> {
+async function writerPlan(path: string): Promise<{ plan: unknown; bytes: Buffer; files: string[]; over: string[]; apart: boolean } | null> {
   const found = await ownFile(path);
   if (found === null) return null;
   if (typeof found === 'string') throw new CallFailure('invalid_parameters', `--state 里的编写目标 ${path} 不符合文件要求`, '目标须为当前用户独有写权限的普通文件，只有一个硬链接，大小不超过 Hub 客户端读取文件的上限', inEnglish(`the plan file ${path} ${found}`, 'The plan is a regular file with one hard link that only its owner can write'));
   let written: unknown = null;
   try { written = JSON.parse(found.toString('utf8')); } catch { /* left unfinished: its bytes are what there is */ }
-  const { plan, files } = await gather(written, dirname(path));
-  return { plan, bytes: wholeBytes(found, written, plan), files, apart: plan !== written };
+  const { plan, files, over } = await gather(written, dirname(path));
+  return { plan, bytes: wholeBytes(found, written, plan), files, over, apart: plan !== written };
 }
 const writerBytes = async (path: string): Promise<Buffer | null> => (await writerPlan(path))?.bytes ?? null;
 /** Puts a plan in the place of the one a writer left. The files that it holds the texts of now go after it: until then a text is in both, and the one in the plan is taken. */
 async function putPlan(path: string, bytes: string | Uint8Array, files: readonly string[]): Promise<void> {
   await replaceFile(path, bytes);
   for (const name of files) await rm(join(dirname(path), name), { force: true });
+}
+/**
+ * The gates and the audit read the folder. A renewal that could not open its run, or whose state was not kept, has given the plan back in files already; a start that is not told of the
+ * new pack goes on from the state before.
+ */
+async function makeWhole(c: CaseState): Promise<void> {
+  const path = writerFile(c), left = await writerPlan(path).catch(() => null);
+  if (left && (left.apart || left.over.length)) await putPlan(path, left.bytes, [...left.files, ...left.over]);
 }
 /** The same plan in other words is still what ran, and what its writer found. */
 function sameInWords(c: CaseState, before: string | Uint8Array, after: string | Uint8Array): void {
@@ -488,7 +498,7 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   // Of 29 writers of a rework 15 read the plan as it was sent first and four never opened the file they had to change.
   const beside = await giveBackDraft(c);
   if (beside !== null) note = [note, `The output file ${file} already holds the plan of this case as its writer handed it in (plan-ir@1)${beside.length ? `, with ${beside.join(', ')} beside it` : ''}`].filter(Boolean).join('; ');
-  else if (await readJson(file).catch(() => null) !== null) note = [note, `The output file ${file} holds the last plan of this case as the program sent it (slots.plan); no draft of it was kept, so the whole plan is written anew as plan-ir@1`].filter(Boolean).join('; ');
+  else if (await readJson(file).catch(() => null) !== null) note = [note, `The output file ${file} holds the last plan of this case as the program sent it (slots.plan, with the fields of tools/plan-fields.md); no draft of it was kept. check-plan.ts takes a plan in this form too, so it can be changed in place`].filter(Boolean).join('; ');
   const prior = c.prior ?? [];
   const history = prior.length ? ['--round', String(prior.length + 1), ...(roundLimit(c) !== MAX_ROUNDS ? ['--round-limit', String(roundLimit(c))] : []), '--prior-plans', prior.map((p) => p.plans).join(','), '--prior-returns', prior.map((p) => p.returns).join(','), ...(prior.some((p) => p.notes) ? ['--prior-notes', prior.map((p) => p.notes ?? '-').join(',')] : [])] : [];
   const task = join('tasks', 'write', prior.length ? `${c.k}-r${prior.length + 1}-${attempt}.md` : `${c.k}-${attempt}.md`);
@@ -556,7 +566,9 @@ async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'>
     seenFiles.add(file);
     have.push({ host: name.replace(/^env-/, '').replace(/\.txt$/, ''), file, lines: linesOf(text) });
   }
-  return hostReadNote(have, coming, own, missed);
+  // The names of the packages stand in the note itself: of 75 writers of one round none opened the files that list them.
+  const python = await Promise.all(have.flatMap((row) => { const host = /^python-(.+)\.txt$/.exec(basename(row.file))?.[1]; return host === undefined ? [] : [readFile(row.file, 'utf8').then((text) => ({ host, text }), () => ({ host, text: '' }))]; }));
+  return [hostReadNote(have, coming, own, missed), ...hostFactLines({ python, environment: [] }).map((line) => line.replace(/^- /, ''))].filter(Boolean).join(' ') || undefined;
 }
 async function deviceReadReference(state: PipelineState, c: CaseState, gates: Pick<Gates, 'run'> & Partial<Gates>): Promise<string | undefined> {
   const hostNote = await hostReadReference(state, gates, c.k).catch(() => undefined);
@@ -583,10 +595,12 @@ async function deviceReadReference(state: PipelineState, c: CaseState, gates: Pi
   }
   return [deviceNote, hostNote].filter(Boolean).join('; ') || undefined;
 }
-/** The plan of a case in the form its writer handed it in, a quarter as long as the plan that is sent and in the form a writer has to write. None where it was not kept, or names a tool this pack does not have. */
-async function draftToShow(c: CaseState): Promise<string | null> {
-  const kept = await readJson(draftFile(c)).catch(() => null);
-  return isPlanIr(kept) && !toolCalls(kept as unknown as Record<string, unknown>).length ? draftFile(c) : null;
+/** What a plan that passed shows another writer, beside the plan itself: of the draft its writer handed in, whose form a writer has to write, or of the plan that was sent where none was kept or it names a tool this pack does not have. */
+const provedFile = (c: CaseState): string => join('cases', c.k, 'proved', `${c.plan.index}.json`);
+async function showProved(c: CaseState): Promise<void> {
+  const kept = await readJson(draftFile(c)).catch(() => null), draft = isPlanIr(kept) && !toolCalls(kept as unknown as Record<string, unknown>).length ? kept : null;
+  await mkdir(dirname(provedFile(c)), { recursive: true });
+  await replaceFile(provedFile(c), provedPlan(draft ?? await readJson(join('cases', c.k, 'plan', `${c.plan.index}.json`))));
 }
 
 export async function siblingReference(state: PipelineState, c: CaseState): Promise<string | undefined> {
@@ -607,9 +621,11 @@ export async function siblingReference(state: PipelineState, c: CaseState): Prom
     // A carried plan that passed and waits for its audit is as good a model as before: the writers go first, so none of them would see one otherwise.
     if (other === c || (other.stage !== 'ready' && !(other.stage === 'auditing' && other.device_passed === true))) continue;
     const path = join('cases', other.k, 'plan', `${other.plan.index}.json`);
-    try { siblings.push({ path: await draftToShow(other) ?? path, lines: planCommandLines(JSON.parse((await text(path)) ?? 'null')), devicePassed: other.device_passed === true }); } catch { }
+    try { siblings.push({ path: provedFile(other), lines: planCommandLines(JSON.parse((await text(path)) ?? 'null')), devicePassed: other.device_passed === true }); } catch { }
   }
-  return [origin, siblingNote(chooseSiblings(needed, siblings))].filter(Boolean).join('; ') || undefined;
+  const chosen = chooseSiblings(needed, siblings);
+  for (const other of state.cases) if (chosen.some(({ path }) => path === provedFile(other))) await showProved(other);
+  return [origin, siblingNote(chosen)].filter(Boolean).join('; ') || undefined;
 }
 const noteFor = (c: CaseState, note?: string) => {
   const failed = note ?? (c.carry ? `Prior stop note: ${c.carry}` : '');
@@ -971,6 +987,13 @@ export function onlyMissingSession(result: ToolRun): boolean {
 /** What a recomposer is told where the Hub gave no answer for its record. */
 const UNANSWERED = 'The Hub has not confirmed that it received the record of this case, so the record is not judged';
 const NOT_AS_SENT = 'The Hub accepted a record of this case, and the file that was handed in can no longer be compared with it';
+/** The lines submit-records puts around the words of the Hub: how much it handed in, and which file holds the answer. */
+const HAND_IN_REPORT = /^Submitted \d+ recomposed records? to Hub$|(?:^|; )全文在 .+\.txt(?: \(read in chunks\))?$/;
+/** Why nothing is known of a hand-in, for people: what the tool failed with, or the words of the Hub where its answer has no machine-readable part. */
+function whyUnanswered(sent: ToolRun, answer: Record<string, unknown> | null): string {
+  if (answer !== null) return '它的答复里没有这次提交的结果';
+  return words({ ...sent, stdout: sent.stdout.split(/\r?\n/).filter((line) => !HAND_IN_REPORT.test(line)).join('\n') }) || '没有输出';
+}
 function stopRecomposition(c: CaseState, reason: string, forModel: string, kind: StopKind = 'record_refused'): null {
   c.record_accepted = false;
   stop(c, reason, kind);
@@ -1013,7 +1036,7 @@ async function submitRecomposed(state: PipelineState, cases: ReadonlyMap<CaseSta
     return [];
   }
   if (unavailable(sent)) {
-    for (const c of cases.keys()) noAnswer(c, `Hub 尚未确认收到这一条的重组记录：${words(sent)}`);
+    for (const c of cases.keys()) noAnswer(c, `Hub 尚未确认收到这一条的重组记录：${whyUnanswered(sent, null)}`);
     return [];
   }
   const handIn = cases.keys().next().value!.hand_in!;
@@ -1032,7 +1055,7 @@ async function submitRecomposed(state: PipelineState, cases: ReadonlyMap<CaseSta
       if (bound) {
         delete c.hand_in;
         stopRecomposition(c, `Hub 检查这一条没有通过：${status.seen}${uncertain ? '；本地自检另有读不到的引用' : ''}`, `Hub check failed: ${status.english}${uncertain ? `; local check also found unreadable refs: ${uncertain}` : ''}`);
-      } else noAnswer(c, 'Hub 尚未确认收到这一条的重组记录：它的答复里没有这次提交的结果');
+      } else noAnswer(c, `Hub 尚未确认收到这一条的重组记录：${whyUnanswered(sent, answer)}`);
       continue;
     }
     if (!(await acceptRecomposition(state, c))) stopRecomposition(c, 'Hub 已返回受理，但本次送交记录的原稿无法核实', NOT_AS_SENT, 'record_unverified');
@@ -1113,11 +1136,25 @@ async function toWriter(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'
   return dispatchWrite(state, c, g);
 }
 
-/** What the self-check may say of a plan that has passed on the device as it is: a command without an end of its own has been seen to end. */
-const PROVED_ON_DEVICE: ReadonlySet<string> = new Set(['host_command_open']);
-function onlyProved(run: ToolRun): boolean {
-  try { const said: unknown = JSON.parse(run.stdout.slice(run.stdout.indexOf('{'))), problems = isRecord(said) && Array.isArray(said.problems) ? said.problems.filter(isRecord) : []; return problems.length > 0 && problems.every((row) => PROVED_ON_DEVICE.has(String(row.code))); }
+/**
+ * What the self-check may say of a plan that has passed on the device as it is: a command without an end of its own has been seen to end, an output that is only checked for an absent text
+ * has been seen to be there, and a lookup that is only checked for a text of any answer has been seen to be answered. Where the run printed nothing for that command, or a failure for
+ * every lookup, its pass says nothing, and the plan goes back. Of 36 such plans on 2026-12-23 three had passed on failures alone.
+ */
+const PROVED_ON_DEVICE: ReadonlySet<string> = new Set(['host_command_open', 'absence_alone', 'failed_lookup_passes']);
+async function onlyProved(state: PipelineState, c: CaseState, run: ToolRun): Promise<boolean> {
+  let problems: Record<string, unknown>[];
+  try { const said: unknown = JSON.parse(run.stdout.slice(run.stdout.indexOf('{'))); problems = isRecord(said) && Array.isArray(said.problems) ? said.problems.filter(isRecord) : []; }
   catch { return false; }
+  if (!problems.length || !problems.every((row) => PROVED_ON_DEVICE.has(String(row.code)))) return false;
+  const absent = problems.filter((row) => row.code === 'absence_alone'), lookups = problems.some((row) => row.code === 'failed_lookup_passes');
+  if (!absent.length && !lookups) return true;
+  const own = new Set([c.autoid]), { runs } = await compileRuns({ root: process.cwd(), run: state.plan_dir, knowledge: null, own, others: false }), last = runs.find((one) => one.verdict === 'pass');
+  const plan = await readJson(writerFile(c)).catch(() => null), data = isRecord(plan) && isRecord(plan.slots) && Array.isArray(plan.slots.plan) && isRecord(plan.slots.plan[0]) ? plan.slots.plan[0].data : plan, blocks = isRecord(data) && Array.isArray(data.blocks) ? data.blocks : [];
+  return !(lookups && lookupsFailed(last?.steps)) && absent.every(({ pointer }) => {
+    const block: unknown = blocks[Number(/\/blocks\/(\d+)\//.exec(String(pointer))?.[1])], call = isRecord(block) && isRecord(block.call) && Array.isArray(block.call.args) ? String(block.call.args[0]) : null;
+    return call === null || !printedNothing(last?.steps, call);
+  });
 }
 
 /**
@@ -1151,7 +1188,7 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   catch (error) { delete c.judge_gate; stop(c, error instanceof Error ? error.message : String(error), 'plan_missing'); c.carry = englishFact(error).slice(0, NOTE_CHARS); return null; }
   if (!left) return finished ? rejected(`没有写出 ${plan}`, `Did not write ${plan}`, 'plan_missing') : null;
   // Whatever reads the plan from here on finds one file with everything in it. A text that could not be put in is missing there too, and the check names its file.
-  if (left.apart) await putPlan(plan, left.bytes, left.files);
+  if (left.apart || left.over.length) await putPlan(plan, left.bytes, [...left.files, ...left.over]);
   // Remove stray sibling *.json scratch files before directory-scanning gates (cmd-verify-plumb.ts --plans).
   await pruneStrayPlanFiles(plans, `${c.plan.index}.json`);
   const checked = await g.run('case-compile', 'check-plan.ts', ['--file', plan, '--run', state.plan_dir]);
@@ -1159,7 +1196,7 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
     stop(c, words(checked), 'no_session');
     return null;
   }
-  if (checked.code !== 0 && !(passed && onlyProved(checked))) return rejected(words(checked), `Local plan check failed: ${toldModel(checked)}`);
+  if (checked.code !== 0 && !(passed && await onlyProved(state, c, checked))) return rejected(words(checked), `Local plan check failed: ${toldModel(checked)}`);
   // Decision 227: a plan its writer declared skipped is not handed to the merge, where it refused the merge of every case. The case stops with
   // the writer's reason and is left out of the next plan run; the other cases go on.
   const declared = await readJson(plan).catch(() => null);
@@ -1170,6 +1207,7 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
 
 async function checkJudgment(state: PipelineState, c: CaseState, g: Gates, from: JudgeStage, planSha: string, carried = false): Promise<Action | null> {
   const plans = join('cases', c.k, 'plan'), audits = join('cases', c.k, 'audit');
+  await makeWhole(c);
   const rejected = (reason: string, forWriter: string, kind: StopKind = 'audit_unfinished'): null => {
     delete c.judge_gate;
     stop(c, reason, kind);
@@ -1254,7 +1292,7 @@ async function pendingBriefs(audits: string): Promise<string[]> {
   return names.filter((n) => n.endsWith('.brief.json') && !names.includes(n.replace(/\.brief\.json$/, '.verdict.json'))).sort();
 }
 
-/** The case is due a blind audit. It waits for a place (decision 264): fill hands the audit out when no case waits for a recomposition or for a writer. */
+/** The case is due a blind audit. It waits for a place, and fill gives it the first one. */
 function auditDue(c: CaseState): null { c.stage = 'auditing'; c.audit_waits = true; delete c.pending; return null; }
 const auditWaits = (c: CaseState) => c.stage === 'auditing' && c.audit_waits === true;
 
@@ -1297,22 +1335,34 @@ export function auditRefusal(applied: ToolRun): string {
   const report = auditReport(applied);
   return report?.refused ? report.attention.map((row) => String(row.message ?? '')).filter(Boolean).join('；') || '检查结果没有并入' : '';
 }
-/** The same for the writer of the plan. */
-export function auditRefusalForModel(applied: ToolRun): string {
-  const report = auditReport(applied);
-  return report?.refused ? report.attention.map((row) => String(row.english ?? '')).filter(Boolean).join('; ') || 'the verdict of the audit was not taken over' : '';
+/**
+ * The same for the writer of the plan. findings: each step that was sent back, with the whole reason. advice: what holds for every step of a kind, each sentence once.
+ * What the verdict itself lacks is in it only where nothing was found against the plan: a writer cannot mend it.
+ */
+function auditForWriter(applied: ToolRun): { findings: string; advice: string[] } {
+  const attention = auditReport(applied)?.attention ?? [], against = attention.filter((row) => row.state !== '未知'), rows = against.length ? against : attention;
+  return {
+    findings: rows.map((row) => String(row.english ?? '')).filter(Boolean).join('; ') || 'the verdict of the audit was not taken over',
+    advice: [...new Set(rows.flatMap((row) => (Array.isArray(row.advice) ? row.advice.map(String) : [])))],
+  };
 }
-/** What it found, for the people who read the review notes: each test step with the reason in the auditor's own words, and without what the writer is told to do about it. */
-function auditFindings(applied: ToolRun): string {
+/**
+ * What it found, for people: each test step with the reason in the auditor's own words, and without what the writer is told to do about it. With room, for a note among
+ * others, a reason that is too long keeps its end: an auditor says first what holds, and what does not at the end.
+ */
+function auditFindings(applied: ToolRun, room = Infinity): string {
   const found: Readonly<Record<string, string>> = { changed: '的场景被改了', unrealized: '没有对应的计划步骤' };
-  return (auditReport(applied)?.rows ?? []).filter((row) => Object.hasOwn(found, String(row.verdict))).map((row) => `测试步骤 ${String(row.n)} ${found[String(row.verdict)]}：${String(row.rationale ?? '没有写理由')}`).join('；') || auditRefusal(applied);
+  const rows = (auditReport(applied)?.rows ?? []).filter((row) => Object.hasOwn(found, String(row.verdict))), each = Math.floor(room / Math.max(1, rows.length));
+  const fit = (reason: string): string => (reason.length > each ? `…${reason.slice(reason.length - each)}` : reason);
+  return rows.map((row) => `测试步骤 ${String(row.n)} ${found[String(row.verdict)]}：${fit(String(row.rationale ?? '没有写理由'))}`).join('；') || fit(auditRefusal(applied));
 }
 
 async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'> & Partial<Gates>, afterAudit: boolean): Promise<Action | null> {
   const plans = join('cases', c.k, 'plan'), plan = join(plans, `${c.plan.index}.json`), audits = join('cases', c.k, 'audit');
+  // The words of an audit go to the writer whole, whichever way the plan comes back to one.
   const rejected = (reason: string, forWriter: string, kind: StopKind): null => {
     stop(c, reason, kind);
-    c.carry = forWriter.slice(0, NOTE_CHARS);
+    c.carry = forWriter;
     return null;
   };
   if ((await pendingBriefs(audits)).length) {
@@ -1320,10 +1370,11 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
     stop(c, '场景保真审计没有做完：保真盲审没有交回有效判断', 'audit_unfinished');
     return null;
   }
+  await makeWhole(c);
   const applied = await g.run('case-compile', 'fidelity-apply.ts', ['--run', state.plan_dir, '--plans', plans, '--briefs', audits]);
   if (applied.code !== 0) return rejected(`场景保真审计没有做完：${words(applied)}`, `The scenario fidelity audit could not be completed: ${toldModel(applied)}`, 'audit_unfinished');
-  const refused = auditRefusal(applied);
-  if (refused && !planRefused(applied)) return rejected(`场景保真审计没有做完，审核交回的结果不能用：${refused}`, `The scenario fidelity audit gave no usable verdict: ${auditRefusalForModel(applied)}`, 'audit_unfinished');
+  const refused = auditRefusal(applied), { findings, advice } = auditForWriter(applied);
+  if (refused && !planRefused(applied)) return rejected(`场景保真审计没有做完，审核交回的结果不能用：${refused}`, `The scenario fidelity audit gave no usable verdict: ${findings}`, 'audit_unfinished');
   if (refused) {
     const unsure = await reviewZoneVerdicts(audits);
     if (unsure.length && !afterAudit && (c.audits ?? 0) === 0) {
@@ -1338,15 +1389,15 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
     const round = c.prior?.length ?? 0;
     if (c.audit_rewrite !== round) {
       c.audit_rewrite = round; c.audit_refusal = auditFindings(applied);
-      (c.review ??= []).push(`场景保真：${planName(c)}被独立审核退回，带着退回原因重写一次（${auditFindings(applied)}）`);
+      (c.review ??= []).push(`场景保真：${planName(c)}被独立审核退回，带着退回原因重写一次（${auditFindings(applied, NOTE_CHARS)}）`);
       c.stage = 'accepted'; delete c.pending;
-      // The words of the audit come last and whole: an auditor says first what holds, and what does not at the end. Cut at 1,500 characters, two of four such notes lost that.
-      c.carry = `An independent audit sent your plan back: change what it names and keep the rest. A second refusal ends the case. The audit: ${auditRefusalForModel(applied)}`;
+      // The findings come last and whole: an auditor says first what holds, and what does not at the end. Cut at 1,500 characters, two of four such notes lost that.
+      c.carry = ['An independent audit sent your plan back: change what it names and keep the rest', 'A second refusal ends the case', ...advice, `The findings of the audit: ${findings}`].join('. ');
       return null;
     }
     return rejected(
       `场景保真审计没有通过：${refused}。落实预置条件状态句的每条预置条件命令都要带 precondition_source（手册逐字引文）并挂在那条测试步骤上，保真检查才按有来源的预置条件豁免`,
-      `Scenario fidelity audit failed: ${auditRefusalForModel(applied)}`,
+      ['Scenario fidelity audit failed', ...advice, `The findings of the audit: ${findings}`].join('. '),
       'audit_refused',
     );
   }
@@ -1372,12 +1423,18 @@ async function finishWaiting(state: PipelineState, g: Gates, actions: Action[]):
   }
 }
 
-// The places are given stage by stage (decision 264): while a case waits for its recomposition a free place goes to it, then to a case that waits for a
-// writer, then to one whose blind audit is due. Until then a place a recomposition left went to that case's own writer, so the cases went through in groups of the width.
+// The places are given stage by stage (decisions 264 and 396): a free place goes to a due blind audit, then to a case that waits for its recomposition, then to one that waits for a writer.
 async function fill(state: PipelineState, g: Pick<Gates, 'run'> & Partial<Gates>, actions: Action[], failed?: (c: CaseState, error: unknown) => void): Promise<void> {
   if (state.host_reads && g.start && g.hub && g.token) await hostReadReference(state, g).catch(() => undefined);
   await goOnFromRecord(state, g, actions);
   const running = () => state.cases.filter(atWork).length;
+  // An audit takes about a minute and a writer about twenty. As the last in the queue a finished plan waited 74 minutes on average in a real compile, and one that was sent back was written again that much later.
+  for (const c of state.cases) {
+    if (running() >= state.width) break;
+    if (!auditWaits(c)) continue;
+    try { actions.push(await dispatchAudit(c, g)); }
+    catch (error) { stop(c, `场景保真审计没有做完：${error instanceof Error ? error.message : String(error)}`, 'audit_unfinished'); }
+  }
   for (const c of state.cases) {
     if (running() >= state.width) break;
     if (c.stage !== 'queued') continue;
@@ -1392,12 +1449,6 @@ async function fill(state: PipelineState, g: Pick<Gates, 'run'> & Partial<Gates>
     // and without saving the state, so every launch after it stopped at the same place (a real compile, 2026-12-14).
     try { action = await toWriter(state, c, g); } catch (error) { (failed ?? taskNotMade)(c, error); }
     if (action) actions.push(action);
-  }
-  for (const c of state.cases) {
-    if (running() >= state.width) break;
-    if (!auditWaits(c)) continue;
-    try { actions.push(await dispatchAudit(c, g)); }
-    catch (error) { stop(c, `场景保真审计没有做完：${error instanceof Error ? error.message : String(error)}`, 'audit_unfinished'); }
   }
 }
 
@@ -1810,7 +1861,7 @@ async function keepRan(state: PipelineState, cases: readonly CaseState[], ran: R
     // ran in batches, by the round's own merge record. The brief of the next round pairs the plan with the device returns by this run and refuses a pair that differs.
     const batch = ran.get(c.autoid)!, mergeRun = typeof batch.index.run === 'string' ? batch.index.run : null;
     const judged = (mergeRun === null ? null : await judgedPlanRun(dirname(batch.dir), state.plan_run, mergeRun)) ?? state.plan_run;
-    await writeFile(join(plans, `${c.plan.index}.json`), collapseJsonText(JSON.stringify({ ...((await readJson(join('cases', c.k, 'ready', `${c.plan.index}.json`))) as Record<string, unknown>), plan_run: judged }, null, 1) + '\n'));
+    await writeFile(join(plans, `${c.plan.index}.json`), collapseJsonText(planText({ ...((await readJson(join('cases', c.k, 'ready', `${c.plan.index}.json`))) as Record<string, unknown>), plan_run: judged })));
     const checked = await g.run('case-compile', 'check-plan.ts', ['--file', join('cases', c.k, 'plan', `${c.plan.index}.json`), '--run', state.plan_dir]).catch(() => null);
     try { const said: unknown = JSON.parse(checked?.stdout.trim().split(/\r?\n/).pop() ?? 'null'); if (isRecord(said) && Array.isArray(said.advice)) noticed.set(c, said.advice.filter((line): line is string => typeof line === 'string').slice(0, 4)); } catch { }
   }
@@ -2198,15 +2249,19 @@ async function switchRecomposition(state: PipelineState, next: { run: string; di
   }
   return { accepted, drafts };
 }
-/** A record that cannot be taken along as it is goes to a recomposer, who finds it in place, and the plan that was written from it goes to a writer after that. */
+/**
+ * A record that cannot be taken along as it is goes to a recomposer, who finds it in place. The finished plan that was written from it waits: its own texts stand, so it is judged by the
+ * checks and an audit once the new record is there, and only what they say sends it to a writer. In a rehearsal on 2026-12-24 five of 19 plans that had passed would have been written again
+ * for a row their record had twice.
+ */
 function recomposeAgain(c: CaseState, why: string): void {
-  const { plan, carry, waits } = c.after_record ?? {};
+  const { plan, passed, carry, waits } = c.after_record ?? {};
   delete c.stopped; delete c.stop_kind; delete c.deferred_record; delete c.hand_in; delete c.pending;
   // A case that waits for a ruling is given to nobody. Its record is made again when it comes back.
   if (waits !== undefined) { delete c.after_record; delete c.carry; c.record_accepted = false; exclude(c, waits); return; }
   c.stage = 'queued'; c.attempts.recompose = 0; c.record_accepted = false;
-  c.carry = `The record of this case was accepted before the manuals or the recomposition pack were published again. ${why}. The record is in place as it was: change what is named and keep the rest`.slice(0, NOTE_CHARS);
-  c.after_record = { carry: [...(plan ? ['The recomposition of this case was made again, because the manuals or the recomposition pack were published again. Change in your plan what the new record changes and keep the rest'] : []), ...(carry ? [carry] : [])].join('. ').slice(0, NOTE_CHARS) };
+  c.carry = `The record of this case was accepted before the manuals or the recomposition pack were published again. It is in place as it was: change what is named and keep the rest. ${why}`.slice(0, NOTE_CHARS);
+  c.after_record = { ...(plan ? { plan } : {}), ...(passed ? { passed } : {}), ...(carry ? { carry } : {}) };
 }
 /** Records taken along whose hand-in was under way when its command ended: with no answer to be found they are handed in again, like one the Hub gave no answer for. */
 async function handInAgain(state: PipelineState, g: Gates): Promise<void> {
@@ -2235,12 +2290,14 @@ async function takeRecordsAlong(state: PipelineState, { accepted: records, draft
     const { value, changed } = underTree(await readJson(file), before, now), gone = stale.get(c), plan = gone ? undefined : plans.get(c);
     const carry = [...(c.carry === undefined ? [] : [c.carry]), ...(gone ? [`${textsChanged(gone)}. Your plan rests on them: change what is named and keep the rest`] : [])].join('. ');
     await writeFile(join(state.records_dir, `${c.recompose.index}.json`), JSON.stringify(value, null, 2) + '\n');
-    c.after_record = c.stage === 'excluded' ? { taken: true, waits: c.excluded! } : { taken: true, ...(plan ? { plan } : {}), ...(passed.has(c) ? { passed: true } : {}), ...(carry ? { carry: carry.slice(0, NOTE_CHARS) } : {}) };
+    c.after_record = c.stage === 'excluded' ? { taken: true, waits: c.excluded! } : { taken: true, ...(plan ? { plan } : {}), ...(passed.has(c) ? { passed: true } : {}), ...(carry ? { carry } : {}) };
     delete c.carry; delete c.ready_sha256; delete c.action; delete c.excluded;
     if (changed.length) { recomposeAgain(c, textsChanged(changed)); continue; }
     c.stage = 'recomposing';
     await recomposeEnded(state, c, g, true, true);
   }
+  // A finished plan that waits for a record still to be made goes along like the others, unless a text of its own changed this time.
+  for (const [c, gone] of stale) if (c.after_record?.plan && !c.after_record.taken) c.after_record = { carry: `${textsChanged(gone)}. Your plan rests on them: change what is named and keep the rest` };
   recomposeRefused(state);
   // The checks of the records may have taken the time of this command. The next one begins with the hand-in.
   if (!timeUp(g)) await flushRecomposed(state, g, actions);
@@ -2267,7 +2324,7 @@ async function goOnFromRecord(state: PipelineState, g: Pick<Gates, 'run'> & Part
     const { plan, passed, carry } = c.after_record!;
     if (plan === 'ready') {
       const kept = await readJson(join('cases', c.k, 'ready', `${c.plan.index}.json`)), proof = overlayOf(late, c.plan.item)?.recomposition;
-      await replaceFile(writerFile(c), collapseJsonText(JSON.stringify(ofRecord(withHostWidth(kept, isShell), proof), null, 1) + '\n'));
+      await replaceFile(writerFile(c), collapseJsonText(planText(ofRecord(withHostWidth(kept, isShell), proof))));
     }
     delete c.after_record;
     if (carry) c.carry = carry;
@@ -2420,7 +2477,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   const carriedBy: Carried = new Map();
   const keepPriorPlans = async (): Promise<void> => {
     if (again.size) await mkdir(join(base, 'prior-plans'), { recursive: true });
-    for (const [c, failed] of again) await writeFile(join(base, 'prior-plans', `${c.plan.index}.json`), collapseJsonText(JSON.stringify({ ...((await readJson(ready(c))) as Record<string, unknown>), plan_run: failed.planRun }, null, 1) + '\n'));
+    for (const [c, failed] of again) await writeFile(join(base, 'prior-plans', `${c.plan.index}.json`), collapseJsonText(planText({ ...((await readJson(ready(c))) as Record<string, unknown>), plan_run: failed.planRun })));
   };
   try {
     isShell = await shellsOf(opened.planDir);

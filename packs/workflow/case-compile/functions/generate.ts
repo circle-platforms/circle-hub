@@ -178,7 +178,8 @@ function buildCaseInput(input: GenerationInput, slots: PlanSlots, at: (pointer: 
       if(assertionSeat&&assertionSeat.ordinal>=profile.device_count)reject(at(`/expects/${k}`),'断言对象的座位超出预检设备数');
       const cells=assertionCells(expect,target!);
       const text=expect.register?'':encodeG({args:[cells.g],keywords:{}},{literalAssertion:true});
-      assertions.push({ object: target!.call.object, method: target!.call.method, g: text, h: cells.h, i: cells.i, includeBlockCols });
+      // The count of a check stands in column I, also in a plan of steps, whose other rows end at G.
+      assertions.push({ object: target!.call.object, method: target!.call.method, g: text, h: cells.h, i: cells.i, includeBlockCols: includeBlockCols || expect.count !== undefined });
     }
     steps.push({ description: step.description, object: step.object, method: step.method, g, h: step.save_as ?? '', i: step.input_register ?? '', includeBlockCols, assertions });
   }

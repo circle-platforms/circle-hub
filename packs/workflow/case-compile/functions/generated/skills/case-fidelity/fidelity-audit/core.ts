@@ -401,7 +401,9 @@ export interface AuditScope {
 
 /** The state of a plan with what the brief of an auditor takes besides: the author's title, the assertions with all they say, and which expectation a reference names. */
 interface Read { state: FidelityState; title: string; checks: PlanCheck[]; cited: ReadonlyMap<string, string> }
-function readPlan(item: string, original: unknown, plan: unknown, scope: AuditScope, legacy: boolean): Read | null {
+/** recorded: the earlier form of the brief whose digest is made, where one is. */
+function readPlan(item: string, original: unknown, plan: unknown, scope: AuditScope, recorded: 2 | 3 | null): Read | null {
+  const legacy = recorded === 2;
   const normalized = normalizeRecord(original, legacy);
   if (!normalized) return null;
   const data = isRecord(plan) ? plan : {};
@@ -411,7 +413,9 @@ function readPlan(item: string, original: unknown, plan: unknown, scope: AuditSc
   const blocks: Array<Record<string, unknown>> = withScripts(data.scripts, withHostFiles(planBlocks.length
     ? planBlocks.map((b, k) => ({ index: k + 1, ...evidence(b) }))
     : planSteps.map((s, k) => {
-        const asserts = expects.filter((e) => e.after === k + 1).map((e) => text(e.text));
+        // A block of a plan has the op in its own assertions. A step has none, and a text that must be absent read like one that must be there.
+        const how = (e: Record<string, unknown>): string => [e.op, e.count].filter((value) => recorded === null && (typeof value === 'string' || typeof value === 'number')).join(' ');
+        const asserts = expects.filter((e) => e.after === k + 1).map((e) => `${how(e) ? `${how(e)}: ` : ''}${text(e.text)}`);
         const kw = isRecord(s.keywords) && Object.keys(s.keywords).length ? { keywords: s.keywords } : {};
         const refs = Array.isArray(s.author_step_refs) ? { author_step_refs: s.author_step_refs } : {};
         return { index: k + 1, kind: text(s.method), host: text(s.object), cmds: Array.isArray(s.args) ? s.args : [], ...kw, ...(s.cleanup === true ? { cleanup: true } : {}), ...refs, ...(asserts.length ? { asserts } : {}) };
@@ -451,7 +455,7 @@ function readPlan(item: string, original: unknown, plan: unknown, scope: AuditSc
   } };
 }
 
-export const fidelityState = (item: string, original: unknown, plan: unknown, scope: AuditScope = {}): FidelityState | null => readPlan(item, original, plan, scope, false)?.state ?? null;
+export const fidelityState = (item: string, original: unknown, plan: unknown, scope: AuditScope = {}): FidelityState | null => readPlan(item, original, plan, scope, null)?.state ?? null;
 
 function digestV2(state: FidelityState): string {
   const baseV2 = '没有步骤结构层，机械比对没有做；作者的每一步都列在 author_steps 里，findings 为空。';
@@ -481,8 +485,8 @@ const recorded = (schema: string, { item, intent, author_steps, expectations, bl
 
 /** The digest of the brief that an earlier release made of the same plan: scenario-fidelity-brief@3 as release 1.3.0 wrote it, or @2. */
 export function earlierBriefDigest(version: 2 | 3, item: string, original: unknown, plan: unknown, scope: AuditScope = {}): string | null {
-  // Release 1.3.0 said nothing of the checks registered with the runner.
-  const read = version === 2 ? readPlan(item, original, plan, {}, true) : readPlan(item, original, plan, { ...scope, checks: undefined }, false);
+  // Release 1.3.0 said nothing of the checks registered with the runner, nor how a check of a step looks for its text.
+  const read = readPlan(item, original, plan, version === 2 ? {} : { ...scope, checks: undefined }, version);
   return read && (version === 2 ? digestV2(read.state) : digestV3(read.state));
 }
 
@@ -530,7 +534,7 @@ const NAME_RUN = /[A-Za-z0-9_][A-Za-z0-9._-]{31,}/g;
 
 /** What an auditor reads: the author's case, the plan in one form, and the question. */
 export function fidelityBrief(item: string, original: unknown, plan: unknown, scope: AuditScope = {}): FidelityBrief | null {
-  const read = readPlan(item, original, plan, scope, false);
+  const read = readPlan(item, original, plan, scope, null);
   if (!read) return null;
   const { state, title } = read, blocks = briefBlocks(isRecord(plan) ? plan : {}, scope, read);
   const author_steps = state.author_steps.map((step) => ({ n: step.n, text: step.author_text ?? step.text }));
@@ -647,10 +651,14 @@ export function uncoveredAuthorStep(
 export const uncoveredAuthorStepText = (...given: Parameters<typeof uncoveredAuthorStep>): string => uncoveredAuthorStep(...given).message;
 
 export type FidelityCode = 'fidelity_missing' | 'fidelity_stale' | 'fidelity_shape' | 'scenario_changed' | 'author_step_unrealized' | 'author_step_unbound';
-/** message is for the people who read a check, english the same for the model that wrote the verdict. A verdict that is missing or stale is told to people alone. */
-export interface FidelityProblem { code: FidelityCode; pointer: string; message: string; english?: string }
+/**
+ * message is for the people who read a check, english the same for a model. A verdict that is missing or stale is told to people alone. Of a test step that the audit
+ * sends back, english has the whole reason. advice, where there is some, holds for every step of its kind: a text about several steps says each of these sentences once.
+ */
+export interface FidelityProblem { code: FidelityCode; pointer: string; message: string; english?: string; advice?: readonly string[] }
 /** The problems as a tool prints them to a model: with the English text, where there is one, in place of the other. */
-export const problemsForModel = (problems: readonly FidelityProblem[]): Array<Omit<FidelityProblem, 'english'>> => problems.map(({ english, ...problem }) => ({ ...problem, message: english ?? problem.message }));
+export const problemsForModel = (problems: readonly FidelityProblem[]): Array<Omit<FidelityProblem, 'english' | 'advice'>> => problems.map(({ english, advice = [], ...problem }) => ({ ...problem, message: [english ?? problem.message, ...advice].join('. ') }));
+const ADD_A_STEP = 'Add a step for a test step that none carries out, or report why it cannot be carried out';
 type Refused = { ok: false; pointer: string; message: string; english: string };
 const refused = (pointer: string, message: string, english: string): Refused => ({ ok: false, pointer, message, english });
 export type DisclosureStatus = 'unconfirmed' | '未确认';
@@ -767,9 +775,9 @@ function validateFidelityRows(brief: FidelityBrief | null, fidelity: Record<stri
     const p = `${at}/steps/${fidelity.steps.findIndex((s) => isRecord(s) && s.n === row.n)}`;
     if (brief && row.verdict === 'changed') problems.push({ code: 'scenario_changed', pointer: p, message: cut(`审核没有放行测试步骤 ${row.n}：${row.rationale}`, LIMITS.changed),
       // A judgment service answers another question and gives no counterexample.
-      english: cut(`${row.model_judgment ? `the audit did not release the test step ${row.n}` : `for the test step ${row.n} the audit found a wrong device that the plan would still pass`}: ${JSON.stringify(row.rationale)}`, LIMITS.changed) });
+      english: `${row.model_judgment ? `the audit did not release the test step ${row.n}` : `for the test step ${row.n} the audit found a wrong device that the plan would still pass`}: ${JSON.stringify(row.rationale)}` });
     else if (brief && row.verdict === 'unrealized') problems.push({ code: 'author_step_unrealized', pointer: p, message: cut(`没有计划步骤实现测试步骤 ${row.n}：补上实现它的步骤，或报告它实现不了的原因。审计理由：${row.rationale}`, LIMITS.unrealized),
-      english: cut(`no step of the plan carries out the test step ${row.n}. Add one that does, or report why it cannot be carried out. The reason of the audit: ${JSON.stringify(row.rationale)}`, LIMITS.unrealized) });
+      english: `no step of the plan carries out the test step ${row.n}. The reason of the audit: ${JSON.stringify(row.rationale)}`, advice: [ADD_A_STEP] });
     else if (row.verdict === 'preserved' && !row.step_indices.length) problems.push({ code: 'author_step_unbound', pointer: `${p}/step_indices`, message: `审计判测试步骤 ${row.n} 保留了，却没有指出计划里哪几步实现它；判保留的每条步骤都要写 step_indices`,
       english: `the test step ${row.n} is judged preserved, and its row does not say which steps of the plan carry it out; a preserved row needs step_indices` });
   }

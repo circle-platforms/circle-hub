@@ -43,11 +43,16 @@ test('a plan that has everything in it, a plan as it is sent and any other recor
 test('equal texts share one file, a name that is taken gets another one, and a text that can be no file of its name stays in the plan', () => {
   const big = (sign: string) => sign.repeat(2_001), at = (path: string, content: string) => step({ path, content });
   const { plan: given, files } = spread(plan({ scripts: [HOLD, { ...HOLD, program: 'other' }, { ...HOLD, name: 'Hold.py' }, { ...HOLD, name: '../up.py' }, { name: 'none.py', purpose: 'x', program: '' }],
-    steps: [at('/tmp/a.py', big('a')), at('/tmp/b.py', big('a')), at('/srv/a.py', big('b')), at('/tmp/hold.py', big('c')), at('/tmp/NONE.py', big('d')), at('/tmp/plan.json', big('e')), at('/tmp/.x', big('f')), at('/tmp/half.txt', `${big('g')}\ud800`), step({ content: big('h') })] }));
-  assert.deepEqual([...files].map(([name, text]) => [name, text.slice(0, 5)]), [['hold.py', 'impor'], ['a.py', 'aaaaa'], ['a_2.py', 'bbbbb'], ['hold_2.py', 'ccccc'], ['NONE_2.py', 'ddddd']]);
+    steps: [at('/tmp/a.py', big('a')), at('/tmp/b.py', big('a')), at('/srv/a.py', big('b')), at('/tmp/hold.py', big('c')), at('/tmp/NONE.py', big('d')), at('/tmp/plan.json', big('e')), at('/tmp/.x', big('f')), at('/tmp/half.txt', `${big('g')}\ud800`), step({ content: big('h') }), at('/tmp/server.pem', big('i'))] }));
+  assert.deepEqual([...files].map(([name, text]) => [name, text.slice(0, 5)]), [['hold.py', 'impor'], ['a.py', 'aaaaa'], ['a_2.py', 'bbbbb'], ['hold_2.py', 'ccccc'], ['NONE_2.py', 'ddddd'], ['plan.json.txt', 'eeeee'], ['server.pem.txt', 'iiiii']], 'a name the file tools of the client refuse, or that is taken for another plan, ends in .txt');
   assert.deepEqual((given as Rows).scripts.map((row) => row.program !== undefined), [false, true, true, true, true], 'the disk of a Mac holds hold.py and Hold.py as one');
-  assert.deepEqual((given as Rows).steps.map((row) => row.file.from), ['a.py', 'a.py', 'a_2.py', 'hold_2.py', 'NONE_2.py', undefined, undefined, undefined, undefined]);
-  assert.ok((given as Rows).steps.slice(5).every((row) => typeof row.file.content === 'string'));
+  assert.deepEqual((given as Rows).steps.map((row) => row.file.from), ['a.py', 'a.py', 'a_2.py', 'hold_2.py', 'NONE_2.py', 'plan.json.txt', undefined, undefined, undefined, 'server.pem.txt']);
+  assert.ok((given as Rows).steps.slice(6, 9).every((row) => typeof row.file.content === 'string'));
+});
+
+test('a file that a step names and nobody wrote keeps its name: the long text of another step gets another one', () => {
+  const { plan: given, files } = spread(plan({ steps: [step({ path: '/tmp/900001_a.py', from: 'a.py' }), step({ path: '/tmp/a.py', content: 'b'.repeat(2_001) })] }));
+  assert.deepEqual([(given as Rows).steps.map((row) => row.file.from), [...files.keys()]], [['a.py', 'a_2.py'], ['a_2.py']]);
 });
 
 test('what cannot be read beside the plan is said at its place with the path that was looked for, the rest is put in, and nothing outside the folder is read', () => inFolder(async (folder) => {
@@ -58,7 +63,7 @@ test('what cannot be read beside the plan is said at its place with the path tha
   const names = ['good.py', 'gone.py', 'link.py', 'dangling.py', 'folder.py', 'twin.py', 'open.py', 'latin.py', 'big.py', '../secret.py', outside, 'plan.json', '.hidden.py'];
   const got = await gather(plan({ scripts: names.map((name) => ({ name, purpose: 'x' })), steps: [step({ path: '/tmp/a.py', from: 'gone.py' }), step({ path: '/tmp/b.py' })], blocks: [{ id: 'b', kind: 'STEP', call: step({ path: '/tmp/a.py', from: 'link.py' }) }] }), folder);
   assert.deepEqual([(got.plan as Rows).scripts[0], got.files], [{ name: 'good.py', purpose: 'x', program: 'print(1)\n' }, ['good.py']]);
-  const own = 'is not a plain file with one link that only you can write', named = 'it has letters, digits, "_", "-" and "." and does not end in .json';
+  const own = 'is not a plain file with one link that only you can write', named = 'up to 100 letters, digits, "_", "-" and ".", not beginning with "-" or ".", not ending in .json';
   const why = [`there is no file ${at('gone.py')}`, `${at('link.py')} is a symbolic link`, `${at('dangling.py')} is a symbolic link`, `${at('folder.py')} ${own}`, `${at('twin.py')} ${own}`, `${at('open.py')} ${own}`, `${at('latin.py')} is not UTF-8 text`,
     `${at('big.py')} has ${MAX_BYTES + 1} bytes, and at most ${MAX_BYTES} are read`, ...['../secret.py', outside, 'plan.json', '.hidden.py'].map((name) => `${JSON.stringify(name)} is no name for a file in ${folder}: ${named}`)];
   assert.deepEqual(got.problems, [...why.map((words, i) => ({ code: 'script_invalid', pointer: `/scripts/${i + 1}`, message: `the program of ${JSON.stringify(names[i + 1])} is not in the plan, and ${words}` })),
@@ -74,5 +79,10 @@ test('a text in the plan is taken before its file, and the writer is told where 
   const says = (at: string, field: string, name: string) => `${at}: ${field} stands in the plan, and ${join(folder, name)} holds another text. The one in the plan is taken`;
   assert.deepEqual([got.advice, got.problems, got.files], [[says('/scripts/0', 'program', 'hold.py'), says('/steps/0/file', 'content', 'a.sh'), says('/steps/1/file', 'content', 'b.sh')], [], ['read.sh']]);
   assert.deepEqual((got.plan as Rows).steps.map((row) => row.file), [{ path: '/tmp/a.sh', content: 'echo 1' }, { path: '/tmp/x.sh', content: 'echo 1' }, { path: '/tmp/read.sh', content: 'echo 3' }, { path: '/srv/read.sh', content: 'echo 1' }]);
+  assert.deepEqual(got.over, ['hold.py', 'a.sh', 'b.sh'], 'the files that were passed over are named: they go with the plan that is taken');
   assert.deepEqual((await readdir(folder)).sort(), ['a.sh', 'b.sh', 'hold.py', 'read.sh', 'same.py'], 'reading changes nothing');
 }));
+
+test('a plan is written with two blanks to a level, so that the blank read_file shows before a line is not taken for one of them', () => {
+  assert.equal(planText({ steps: [{ object: 'dut0' }] }), '{\n  "steps": [\n    {\n      "object": "dut0"\n    }\n  ]\n}\n');
+});

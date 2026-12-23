@@ -43,6 +43,14 @@
       "multiple": false,
       "placeholder": "<seconds>",
       "type": "int"
+    },
+    {
+      "name": "after-sec",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<seconds>",
+      "type": "int"
     }
   ],
   "forms": [
@@ -71,6 +79,11 @@
         },
         {
           "name": "timeout-sec",
+          "placeholder": "<seconds>",
+          "optional": true
+        },
+        {
+          "name": "after-sec",
           "placeholder": "<seconds>",
           "optional": true
         }

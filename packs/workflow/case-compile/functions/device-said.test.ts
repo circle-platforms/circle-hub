@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import type { BriefKnowledge } from './authoring-brief.ts';
+import { compileRuns, pastOutputs, stepsOfLog, type CaseRun } from './device-runs.ts';
+import { beforeThisCompile, deviceSaid, passedRuns, repliesToReads } from './device-said.ts';
+import { DEVICE_HISTORY_SCHEMA } from './device-history.ts';
+
+const at = (time: string, ...lines: string[]): string => lines.map((line) => `2026-12-19 ${time} ${line}`).join('\n');
+/** A runner log in the shape recorded on 2026-12-19: the answer stands under each check that searched it, once for every check. */
+const logOf = (time: string, setup: string, request: string, hits: number): string => [
+  at(time, '192.0.2.70 - sends command in config: system time 7 49 7', '***********************    case discription    ***********************', 'Author         : case-compile@3.30.33', '#######   step2: set up', `192.0.2.70 - sends command in config: ${setup}`),
+  at(time, '#######   step3: ask', 'success to login client1', `client1 executes command: ${request}`, '#### Success Num 1: successed to find 200 in : ', request, 'HTTP 200', 'client1# '),
+  at(time, '#######   step4: read', '192.0.2.70 - sends command in enable: show widget stats "w1"', ...['hits', 'pool'].flatMap((text, n) => [`#### Success Num ${n + 2}: successed to find ${text} in : `, 'show widget stats "w1"', 'hits of w1: ' + hits, `INFO 2026 Dec 19 ${time} pool of w1 is up, port ${10_000 + hits}`, 'DEMO#'])),
+  at(time, '#######   step5: undo', '192.0.2.70 - sends command in config: no widget', '################# The failed check point num:   0   ####', '#### Success Num 1: successed to find: 200', '#######   end case: c1'),
+].join('\n');
+const place = (command: string): string | null => (command.startsWith('show widget') ? '/commands/show/widget/stats' : null);
+const run = (id: string, returns: string, verdict: string, log: string): CaseRun => ({ case: id, round: 1, returns, plan: 'plans-1/00.json', log: `${returns}/${id}.txt`, verdict, steps: stepsOfLog(log)!.map((step) => { const reads = place(step.command); return reads === null ? step : { ...step, reads }; }) });
+
+test('a runner log gives the steps in their order with what each answered, and one that names no command gives none', () => {
+  const steps = stepsOfLog(logOf('07:49:14', 'widget pool w1', 'fetch /a', 3))!;
+  assert.deepEqual(steps.map((step) => [step.call, step.command, step.reply]), [
+    ['192.0.2.70 in config', 'system time 7 49 7', ''], ['192.0.2.70 in config', 'widget pool w1', ''], ['host client1', 'fetch /a', 'HTTP 200'],
+    ['192.0.2.70 in enable', 'show widget stats "w1"', 'hits of w1: 3\nINFO 2026 Dec 19 07:49:14 pool of w1 is up, port 10003'], ['192.0.2.70 in config', 'no widget', '']]);
+  assert.equal(stepsOfLog('#######   begin case: c1\nframework bytes=258 sha256=674bdc02\n#######   end case: c1'), null);
+});
+
+test('the forms of the lines of a read stand with the number of reads that showed them, the most frequent first, and the newest run of the case is not repeated', () => {
+  const log = (time: string, request: string, hits: number, more = ''): string => logOf(time, 'widget pool w1', request, hits).replaceAll('\n2026-12-19 ' + time + ' DEMO#', more ? `\n2026-12-19 ${time} ${more}\n2026-12-19 ${time} DEMO#` : '$&');
+  const runs = [run('c1', 'rework-2/returns-1', 'fail', log('09:00:00', 'fetch /a', 3)), run('c2', 'returns-1', 'pass', log('08:00:01', 'fetch /b', 3, 'rule "r1" was hit')), run('c3', 'returns-1', 'fail', log('08:00:02', 'fetch /c', 0, 'rule "r2" was hit')), run('c4', 'returns-1', 'fail', log('08:00:03', 'fetch /d', 0, 'no rule'))];
+  assert.deepEqual(repliesToReads(runs, 'c1').slice(1), ['- show widget stats (3 more read(s))',
+    '  · rule "r1" was hit (lines of this form: 2 read(s))', '      case c2, returns-1, after host client1: fetch /b', '  · rule "r2" was hit', '      case c3, returns-1, after host client1: fetch /c',
+    '  · no rule (lines of this form: 1 read(s))', '      case c4, returns-1, after host client1: fetch /d', '  · hits of w1: 0 (lines of this form: 3 read(s))', '      case c3, returns-1, after host client1: fetch /c']);
+  assert.deepEqual(repliesToReads(runs, 'c5'), [], 'a case without a run has no plan whose reads could be looked for');
+  const long = [runs[0]!, ...Array.from({ length: 40 }, (_, n) => run('d' + n, 'returns-1', 'fail', log('08:00:02', 'fetch /c', 0, 'x'.repeat(n + 60))))];
+  assert.ok(repliesToReads(long, 'c1').join('\n').length < 2_600 && /more form\(s\) of lines/.test(repliesToReads(long, 'c1').at(-1)!));
+});
+
+test('a command that the device rejected is told as rejected: its echo with the caret under it is no answer', () => {
+  const log = at('09:00:00', '#######   step2: read', '192.0.2.70 - sends command in enable: show widget stats "w1" all', '#### Fail Num 1: fail to find pool in : ', 'show widget stats "w1" all', '                       ^', 'DEMO#');
+  const runs = [run('c1', 'rework-2/returns-1', 'fail', logOf('09:30:00', 'widget pool w1', 'fetch /a', 3)), run('c2', 'returns-1', 'fail', log.replace('show widget stats "w1" all\n2026-12-19 09:00:00                        ^', 'show widget stats "w1" al\n2026-12-19 09:00:00                        ^'))];
+  const said = repliesToReads(runs, 'c1');
+  assert.ok(said.some((line) => line.startsWith('  · show widget stats "w1" al   (rejected as a syntax error)')) && !said.some((line) => line.trim() === '^'), said.join('\n'));
+});
+
+test('what lies in history/ is said to be from before this compile, with its cases, days and build; nothing is said where no returns are held', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'cc-before-')), [own, held, bare] = ['a', 'b', 'c'].map((end) => 'run_01' + 'a'.repeat(23) + end);
+  const listed = (run: string, day: string, items: string[]) => ({ run, started_at: `${day}T01:00:00.000Z`, build: 'synthetic-build-7', jobs: [{ job: 'c'.repeat(64), outcome: 'effective', rows: items.map((item) => ({ item, verdict: 'pass' })) }] });
+  const history = { schema: DEVICE_HISTORY_SCHEMA, run: own, fetched_at: 't', status: 'fetched', answer: { schema: 'run-history@1', run: own, runs: [listed(held!, '2026-01-02', ['c1', 'c2']), listed(bare!, '2026-01-09', ['c3'])] }, returns: [{ run: held, dir: `history/${held}` }, { run: bare, dir: null, reason: '合成' }], elapsed_ms: 1 };
+  try {
+    assert.deepEqual(await beforeThisCompile(root), []);
+    await mkdir(join(root, 'history'));
+    await writeFile(join(root, 'history', 'history.json'), JSON.stringify(history));
+    const [title, said, ...rest] = await beforeThisCompile(root);
+    assert.deepEqual([title, rest], ['## Device output from before this compile', []]);
+    assert.ok(said!.startsWith('history/ holds the returns of 1 earlier test execution(s) of this mind map (2 case(s), 2026-01-02, build synthetic-build-7): history/<run>/<job>/cases/<autoid>/log.txt'), said);
+    assert.match(said!, /no expected value comes from them/);
+    await writeFile(join(root, 'history', 'history.json'), JSON.stringify({ ...history, returns: history.returns.slice(1) }));
+    assert.deepEqual(await beforeThisCompile(root), []);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('a run that passed is told with its plan and what was printed, and the older ones with their plan', () => {
+  const runs = [run('c1', 'rework-2/returns-1', 'fail', logOf('09:00:00', 'widget pool w1', 'fetch /a', 0)), run('c1', 'returns-2', 'pass', logOf('08:00:00', 'widget pool w1', 'fetch /a', 3)), run('c1', 'returns-1', 'pass', logOf('07:00:00', 'widget pool w1', 'fetch /a', 3))];
+  const said = passedRuns(runs, 'c1');
+  assert.deepEqual([said[1], said.at(-1)], ['- log returns-2/c1.txt, plan plans-1/00.json. What was printed, a line that says the same once:', '- log returns-1/c1.txt, plan plans-1/00.json']);
+  assert.ok(said.includes('      hits of w1: 3'), said.join('\n'));
+  assert.deepEqual(passedRuns(runs.slice(0, 1), 'c1'), []);
+});
+
+test('the runs are read from the work folder of the compile: every round of the same build, the plan of each, and the logs of the other cases', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'cc-device-said-'));
+  try {
+    const put = async (path: string, value: unknown): Promise<void> => { await mkdir(dirname(join(root, path)), { recursive: true }); await writeFile(join(root, path), typeof value === 'string' ? value : JSON.stringify(value)); };
+    const plan = (item: string) => ({ item, handling: 'handled', slots: { plan: [{ text: '', quotes: [], data: { steps: [], blocks: [], expects: [] } }] } });
+    const round = async (dir: string, build: string, rows: Array<[string, string, string]>): Promise<void> => {
+      await put(join(dir, 'open-compile.json'), { schema: 'open-compile@1', build });
+      for (const [n, id] of ['c1', 'c2'].entries()) await put(join(dir, 'plans-1', `0${n}.json`), plan('n/' + id));
+      await put(join(dir, 'returns-1', 'index.json'), { schema: 'device-returns@1', format: 3, run: 'run_m', jobs: [{ outcome: 'effective', plan_run: 'run_p', rows: rows.map(([item, verdict]) => ({ item, verdict, log: `${item}.txt`, sessions: {} })) }] });
+      for (const [item, , log] of rows) await put(join(dir, 'returns-1', `${item}.txt`), log);
+    };
+    await round('.', 'build-1', [['c1', 'pass', logOf('07:00:00', 'widget pool w1', 'fetch /a', 3)], ['c2', 'fail', logOf('07:00:01', 'widget pool w1', 'fetch /b', 5)]]);
+    await round('rework-2', 'build-1', [['c1', 'fail', logOf('08:00:00', 'widget pool w1', 'fetch /a', 0)]]);
+    await round('renew-0', 'build-0', [['c2', 'fail', logOf('06:00:00', 'widget pool w1', 'fetch /old', 9)]]);
+    await put('pipeline.json', { schema: 'compile-pipeline@1', plan_dir: 'rework-2/plan-run', plan_history: [{ run: 'r0', dir: 'renew-0/plan-run' }, { run: 'r1', dir: 'plan-run' }], cases: ['c1', 'c2'].map((id, n) => ({ k: '0' + n, autoid: id, plan: { item: 'n/' + id, index: '0' + n } })) });
+    await put('rework-2/plan-run/run.json', { command_policy: { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [] } });
+    const node = (path: string, children: string[]) => [path, { path, children: children.map((name) => ({ name, path: `${path}/${name}` })), entries: children.length ? [] : [{}] }] as const;
+    const knowledge = { root: 't', nodes: new Map([node('/commands', ['show']), node('/commands/show', ['widget']), node('/commands/show/widget', ['stats']), node('/commands/show/widget/stats', [])]), lines: new Map() } as unknown as BriefKnowledge;
+    const said = (await deviceSaid({ root, run: 'rework-2/plan-run', caseIds: new Set(['c1']), knowledge })).join('\n');
+    assert.match(said, /- log returns-1\/c1\.txt, plan plans-1\/00\.json\./);
+    assert.match(said, /- show widget stats \(2 more read\(s\)\)\n  · hits of w1: 5 \(lines of this form: 2 read\(s\)\)\n      case c2, returns-1, after host client1: fetch \/b/);
+    assert.ok(!said.includes('/old'), 'the device had another build in that round');
+    const { runs, placeOf } = await compileRuns({ root, run: 'rework-2/plan-run', knowledge });
+    assert.deepEqual(pastOutputs(runs, placeOf('show widget stats "w9"')!).map((one) => [one.case, one.round, one.verdict, one.command, one.lines[0], one.log]), [
+      ['c1', 3, 'fail', 'show widget stats "w1"', 'hits of w1: 0', 'rework-2/returns-1/c1.txt'], ['c2', 2, 'fail', 'show widget stats "w1"', 'hits of w1: 5', 'returns-1/c2.txt'], ['c1', 2, 'pass', 'show widget stats "w1"', 'hits of w1: 3', 'returns-1/c1.txt']]);
+    assert.equal(placeOf('widget pool w1'), null, 'a command that configures has no place among the reads');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('an answer that is taken from a session in part is marked, one that is taken whole is not', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'cc-device-cut-'));
+  try {
+    const put = async (path: string, value: unknown): Promise<void> => { await mkdir(dirname(join(root, path)), { recursive: true }); await writeFile(join(root, path), typeof value === 'string' ? value : JSON.stringify(value)); };
+    const reads = ['show widget stats "w1"', 'show widget stats all'].map((line) => ({ object: 'DUT', method: 'enable', args: [line], keywords: {} }));
+    await put('open-compile.json', { schema: 'open-compile@1', build: 'build-1' });
+    await put('pipeline.json', { schema: 'compile-pipeline@1', plan_dir: 'plan-run', cases: [{ k: '00', autoid: 'c1', plan: { item: 'n/c1', index: '00' } }] });
+    await put('plans-1/00.json', { item: 'n/c1', handling: 'handled', slots: { plan: [{ text: '', quotes: [], data: { steps: reads, blocks: [], expects: [] } }] } });
+    await put('returns-1/index.json', { schema: 'device-returns@1', format: 3, run: 'run_m', jobs: [{ outcome: 'effective', plan_run: 'run_p', rows: [{ item: 'c1', verdict: 'fail', log: 'log.txt', sessions: { 'dut.txt': 'dut.txt' } }] }] });
+    await put('returns-1/log.txt', logOf('07:00:00', 'widget pool w1', 'fetch /a', 3));
+    await put('returns-1/dut.txt', ['DEMO#show widget stats "w1"', 'hits of w1: 3', 'DEMO#show widget stats all', ...Array.from({ length: 400 }, (_, n) => `hits of w${n}: ${n}`), 'DEMO#'].join('\r\n'));
+    const { runs } = await compileRuns({ root, run: 'plan-run', knowledge: null });
+    assert.deepEqual(runs[0]!.steps.map((step) => [step.command, step.reply.split('\n').length < 400, step.cut]), [['show widget stats "w1"', true, undefined], ['show widget stats all', true, true]]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

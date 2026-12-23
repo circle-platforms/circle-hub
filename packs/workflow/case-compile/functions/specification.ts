@@ -1,0 +1,108 @@
+// The specifications of a compile, for the task of a writer and of a failure analysis. They are bound to the recomposition run, not to the plan run, so both were given the digest of one and
+// no file, and guessed at the columns and the parameters it explains: what a column shows, whether filters stand in one pair of quotes.
+import { lstat, readdir, readFile } from 'node:fs/promises';
+import { dirname, join, relative } from 'node:path';
+import { commandPath, type BriefKnowledge } from './authoring-brief.ts';
+import { SCOPES } from './compile-schedule.ts';
+import { readSourceManifest } from './source-materials.ts';
+import { sizeWords } from './subagent-roles.ts';
+import { isRecord } from './text.ts';
+
+/** A specification bound to a recomposition run: what the run calls it, its file from the work folder on, and what stands in it, where that is text. */
+export interface Specification { reference: string; document: string | null; path: string; bytes: number; text: string | null }
+
+const json = async (path: string): Promise<unknown> => { try { return JSON.parse(await readFile(path, 'utf8')); } catch { return null; } };
+const rows = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.filter(isRecord) : []);
+
+/** The directory of the recomposition run with this reference, of those that the states of the compile name and the one beside the plan run. */
+async function recompositionDirectory(root: string, planRun: string, reference: string): Promise<string | null> {
+  const directories = [join(dirname(planRun), 'recompose-run')];
+  for (const file of ['pipeline.json', ...(await readdir(join(root, SCOPES)).catch(() => [] as string[])).map((name) => join(SCOPES, name, 'pipeline.json'))]) {
+    const state = await json(join(root, file));
+    if (isRecord(state)) for (const dir of [state.recompose_dir, ...rows(state.recompose_history).map((row) => row.dir)]) if (typeof dir === 'string' && !dir.split('/').includes('..')) directories.push(join(root, dir));
+  }
+  for (const directory of new Set(directories)) { const held = await json(join(directory, 'references.json')); if (isRecord(held) && held.run_reference === reference) return directory; }
+  return null;
+}
+
+/** The specifications of the recomposition that the plan run in the directory `planRun` takes its cases from. `root` is the work folder. */
+export async function specificationsOf(root: string, planRun: string): Promise<Specification[]> {
+  const recomposition = rows(await json(join(planRun, 'sources.json'))).find((row) => row.slot === 'recomposition_run')?.reference;
+  const directory = typeof recomposition === 'string' ? await recompositionDirectory(root, planRun, recomposition) : null;
+  if (directory === null) return [];
+  const run = await json(join(directory, 'run.json')), bound = isRecord(run) ? rows(run.sources) : [], found: Specification[] = [];
+  for (const { slot, reference, file, media_type } of await readSourceManifest(directory).catch(() => [])) {
+    if (slot !== 'evidence' || file === null) continue;
+    const at = join(directory, file), external = bound.find((source) => source.reference === reference)?.external;
+    found.push({ reference, document: typeof external === 'string' ? external.split('/').at(-1)! : null, path: relative(root, at), bytes: (await lstat(at)).size, text: media_type === null || media_type.startsWith('text/') ? await readFile(at, 'utf8') : null });
+  }
+  return found;
+}
+
+/** Lines of a specification, counted from 1 as the client's file reader counts them. */
+export interface Passage { from: number; to: number }
+interface Named { path: string; line: number; leads: boolean; paragraph: Passage }
+
+const LINE_END = /\r\n|\n|\r/, HEADING = /^#{1,6}\s/, ROW = /^\s*\|/, WORD = /[A-Za-z0-9][A-Za-z0-9_.:/-]*/g;
+/** A line without what its markup adds to the words. */
+const plain = (line: string): string => line.replace(/\\(?=[^\w\s])/g, '').replace(/[*`]/g, '');
+/** Whether nothing but a list mark stands before a word in its line, or in its cell of a table. */
+const leading = (before: string): boolean => /^\s*(?:\d+[.)]\s+)?[^\p{L}\p{N}]*$/u.test(before.split('|').at(-1)!);
+
+/** Every place that names a command of the locked tree. A command of one word is taken only where it begins its line: "write" is a word of any text. */
+function commandsNamed(lines: readonly string[], knowledge: BriefKnowledge): Named[] {
+  const first = new Set((knowledge.nodes.get('/commands')?.children ?? []).map((child) => child.name)), paragraphs: Passage[] = [];
+  // A row of a table is a paragraph of its own: its words do not go on in the next one.
+  lines.forEach((line, at) => {
+    const last = paragraphs.at(-1);
+    if (last?.to === at && line.trim() && !line.includes('|') && !lines[at - 1]!.includes('|')) last.to++;
+    else if (line.trim()) paragraphs.push({ from: at + 1, to: at + 1 });
+  });
+  return paragraphs.flatMap((paragraph) => {
+    const words = lines.slice(paragraph.from - 1, paragraph.to).map(plain).flatMap((line, at) => [...line.matchAll(WORD)].map((hit) => ({ word: hit[0].replace(/[.:/-]+$/, ''), line: paragraph.from + at, leads: leading(line.slice(0, hit.index)) })));
+    let behind = 0;
+    return words.flatMap(({ word, line, leads }, at): Named[] => {
+      const path = at >= behind && first.has(word) ? commandPath(knowledge, words.slice(at, at + 12).map((one) => one.word).join(' ')) : null, length = path === null ? 0 : path.split('/').length - 2;
+      behind = Math.max(behind, at + length);
+      return path !== null && (length > 1 || leads) ? [{ path, line, leads, paragraph }] : [];
+    });
+  });
+}
+
+/**
+ * Where a specification describes the commands of the locked tree, by their place in it. A command that begins a line is described from there to the next one that does, or to the next
+ * heading; commands that follow one another without a text between them share the text after them, but a row of a table has its own. One that begins no line has the paragraphs that name it.
+ */
+export function commandPassages(text: string, knowledge: BriefKnowledge): Map<string, Passage[]> {
+  const lines = text.split(LINE_END), named = commandsNamed(lines, knowledge), begun = named.filter((one) => one.leads), described = new Set(begun.map((one) => one.path));
+  const commands = new Set(begun.map((one) => one.line)), starts = new Set([...commands, ...lines.flatMap((line, at) => (HEADING.test(line) ? [at + 1] : []))]), passages = new Map<string, Passage[]>();
+  const end = (from: number): number => {
+    let to = from;
+    while (to < lines.length && !starts.has(to + 1)) to++;
+    const next = to + 1;
+    while (to > from && !lines[to - 1]!.trim()) to--;
+    return to === from && commands.has(next) && !ROW.test(lines[from - 1]!) ? end(next) : to;
+  };
+  for (const { path, line, leads, paragraph } of named) {
+    if (described.has(path) && !leads) continue;
+    const kept = passages.get(path) ?? [], passage = leads ? { from: line, to: end(line) } : paragraph;
+    if (!kept.some((one) => one.from === passage.from)) passages.set(path, [...kept, passage]);
+  }
+  return passages;
+}
+
+const PLACES = 4;
+/** The specifications with their files, and the lines where they describe these commands, which are given by their place in the locked tree. */
+export function specificationLines(specifications: readonly Specification[], commands: readonly string[], knowledge: BriefKnowledge): string[] {
+  if (!specifications.length) return [];
+  const places = new Map<string, string[]>(), wanted = new Set(commands);
+  for (const { path: file, text } of specifications) for (const [command, passages] of text === null ? [] : commandPassages(text, knowledge)) {
+    if (!wanted.has(command)) continue;
+    const said = passages.slice(0, PLACES).map(({ from, to }) => (from === to ? `line ${from}` : `lines ${from}-${to}`)).join(', ');
+    places.set(command, [...(places.get(command) ?? []), `${file} ${said}${passages.length > PLACES ? ` and ${passages.length - PLACES} more` : ''}`]);
+  }
+  return ['## Specifications bound to this compile', ...specifications.map(({ path, bytes, document, reference }) => `- ${path} (${[...(document === null ? [] : [document]), sizeWords(bytes)].join(', ')}), cited as ${reference}`),
+    ...(places.size ? ['Where they describe the commands of this case:', ...[...places].map(([command, at]) => `- ${decodeURIComponent(command.split('/').slice(2).join(' '))}: ${at.join('; ')}`)] : [])];
+}
+
+export const specificationSection = async (task: { root: string; planRun: string; commands: readonly string[]; knowledge: BriefKnowledge }): Promise<string[]> => specificationLines(await specificationsOf(task.root, task.planRun), task.commands, task.knowledge);

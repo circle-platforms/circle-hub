@@ -27,8 +27,8 @@ export interface DeviceFailure extends CasePlace {
   rounds: number;
   /** The runs it passes before it fails: a plan that passes and, run again, does not. */
   passes?: number;
-  /** A recorded CLI syntax rejection. The next writer changes the method, optionally repeating the rejected call once first. */
-  rejected?: 'change_call' | 'repeat_then_change';
+  /** A recorded CLI syntax rejection. The next writer changes the method, or sends the same call again. */
+  rejected?: 'change_call' | 'repeat_call';
 }
 type AgentStage = 'recompose' | 'write' | 'audit' | 'analysis';
 const AGENT_STAGES: Record<string, AgentStage> = { '重组': 'recompose', '编写': 'write', '审计': 'audit', '失败分析': 'analysis' };
@@ -47,6 +47,8 @@ export interface FlowOptions {
   keepBooking?: boolean;
   /** The target is accessible at booking and plan opening, then refuses login at the merge. */
   refuseLoginAtMerge?: number;
+  /** With refuseLoginAtMerge: that device takes logins again before the plans go in for this time after the refusal. */
+  loginBackAtResubmission?: number;
   judge?: 'plumb' | 'model';
   plumb?: { url?: string; key?: string };
   /** Omit to exercise the client's default. Legacy batch stories name their own width. */
@@ -72,6 +74,8 @@ export interface FlowOptions {
   hold?: { agents: string[]; untilStoppedCase: string };
   /** An explicit stop by the user. */
   stop?: boolean;
+  /** Told the label of each command before it runs. */
+  onCommand?: (label: string) => void;
 }
 export interface FlowRun {
   /** The member's work folder. */
@@ -256,14 +260,17 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
   const env: NodeJS.ProcessEnv = { ...process.env, TZ: 'UTC', NODE_COMPILE_CACHE: COMPILE_CACHE };
   delete env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS;
   if (options.width !== undefined) env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS = String(options.width);
-  let analysing = 0, mostAnalysing = 0;
+  let analysing = 0, mostAnalysing = 0, resubmissions = 0;
   let roots: FlowRun['roots'], revising: Promise<NonNullable<FlowRun['roots']>> | undefined;
-  const expand = (command: string): string => command.replaceAll('%HUB_URL%', hubUrl).replaceAll('%HUB_TOKEN%', token).replaceAll('%PLUMB_URL%', options.plumb?.url ?? '%PLUMB_URL%').replaceAll('%PLUMB_API_KEY%', options.plumb?.key ?? '%PLUMB_API_KEY%');
+  // The pause before the flow hands plans in again is minutes long; a story waits a second of it.
+  const expand = (command: string): string => command.replace(/ --after-sec \d+/, ' --after-sec 1').replaceAll('%HUB_URL%', hubUrl).replaceAll('%HUB_TOKEN%', token).replaceAll('%PLUMB_URL%', options.plumb?.url ?? '%PLUMB_URL%').replaceAll('%PLUMB_API_KEY%', options.plumb?.key ?? '%PLUMB_API_KEY%');
   const execute = async (command: string, opts: { timeout?: number; label?: string } = {}): Promise<{ code: number; output: string }> => {
     chooseFailing();
+    options.onCommand?.(opts.label ?? '');
     if (options.refuseLoginAtMerge !== undefined && command.includes('/tools/open-merge.ts')) {
       bed.gateway.behaviour.loginRefused.add(options.refuseLoginAtMerge);
     }
+    if (options.loginBackAtResubmission !== undefined && command.includes('/tools/submit-plans.ts') && ++resubmissions === options.loginBackAtResubmission) bed.gateway.behaviour.loginRefused.clear();
     const interruption = options.interrupt;
     if (interruption && currentScope() === interruption.scope && command.includes('/tools/' + interruption.tool) && (!interruption.command || command.includes(interruption.command))) {
       if (interruption.afterDeviceSubmission) {
@@ -376,7 +383,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
       const data: any = goodData(), step = spec.step ?? GOOD_STEP;
       data.steps[0].args = [step];
       const rejection = options.fail?.find(one => one.rejected !== undefined && idOf(one) === c.autoid)?.rejected;
-      if (rejection && c.prior?.length && (rejection === 'change_call' || c.attempts.write > 1)) data.steps[0].method = 'inspect';
+      if (rejection === 'change_call' && c.prior?.length) data.steps[0].method = 'inspect';
       // The plan is well formed, but its first method is not in the frozen typed contract.
       if (failsBusiness(String(c.autoid), 'invalid_plan')) data.steps[0].method = 'synthetic-unregistered-method';
       data.steps.push({ object: 'widget-seat', method: 'configure', args: ['no ' + step.split(' ').slice(0, -1).join(' ')], keywords: {}, cleanup: true });

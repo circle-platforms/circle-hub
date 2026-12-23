@@ -50,3 +50,16 @@ test('each refusal of a verdict file has an English text beside the Chinese one,
   assert.deepEqual(fidelityJudgmentProblems(brief, judged()).problems, []);
   assert.deepEqual(problemsForModel([{ code: 'fidelity_stale', pointer: '/x', message: '只有中文' }]), [{ code: 'fidelity_stale', pointer: '/x', message: '只有中文' }], 'a problem without an English text keeps its words');
 });
+
+test('of a step that is sent back the English text has the whole reason, and what holds for every such step stands beside it, in the same words each time', () => {
+  // An auditor says first what holds, and what does not at the end.
+  const rationale = `${'r'.repeat(4000)} and this does not hold`, sent = (verdict: string, step_indices: number[]) => judged({}, [row({ verdict, step_indices, rationale }), { ...second, verdict, step_indices, rationale }]);
+  // A counterexample is told to the writer as it is, and nothing beside it.
+  for (const [verdict, step_indices, advised] of [['changed', [1], 0], ['unrealized', [], 1]] as const) {
+    const { problems } = fidelityJudgmentProblems(brief, sent(verdict, [...step_indices]));
+    for (const problem of problems) assert.ok(problem.english!.endsWith(JSON.stringify(rationale)), verdict);
+    assert.deepEqual(problems.map((problem) => problem.advice), [problems[0]!.advice, problems[0]!.advice], verdict); assert.equal(problems[0]!.advice?.length ?? 0, advised, verdict);
+    // A tool that prints each problem by itself says all of it there.
+    for (const [n, told] of problemsForModel(problems).entries()) { assert.equal('advice' in told, false); for (const said of problems[n]!.advice ?? []) assert.ok(told.message.includes(said), said); }
+  }
+});

@@ -2,7 +2,7 @@ import { formatClientCallError } from '../functions/client-cli.ts';
 import { recompositionRecordOf } from '../functions/late.ts';
 import { fetchLate } from '../functions/refresh-late.ts';
 import { SYSEXITS, ExitFailure, clientErrorExitCode } from '../functions/sysexits.ts';
-import { CallFailure, inEnglish, isRecord, parseCliOptions, jsonSyntaxFact } from '../functions/text.ts';
+import { CallFailure, englishCallError, inEnglish, isRecord, parseCliOptions, jsonSyntaxFact } from '../functions/text.ts';
 import { planStateOf } from '../functions/plan-state.ts';
 import { realpathSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
@@ -10,10 +10,10 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { earlierBriefDigest, fidelityScope, type FidelityScope, fidelityBrief, fidelityProblems, type FidelityCode, type FidelityProblem } from '../functions/fidelity.ts';
 import { describeExpansions, expandValue } from '../functions/length-literals.ts';
-import { isPlanIr, lowerIrPlansForSubmit, placeholderRefused } from '../functions/plan-ir.ts';
+import { isPlanIr, lowerIrPlansForSubmit, placeholderRefused, PlanNotLowered } from '../functions/plan-ir.ts';
 import { planDataOf } from '../functions/subject.ts';
 import { replaceFile } from '../functions/whole-file.ts';
-import { readSubmittedItemFiles, readTokenFromStdin, requireBearerToken, getRetrying, submitResultRetrying, type RetryControl } from '../functions/hub-retry.ts';
+import { DEFAULT_TIMING, readSubmittedItemFiles, readTokenFromStdin, requireBearerToken, getRetrying, submitResultRetrying, type RetryControl } from '../functions/hub-retry.ts';
 import { hubOrigin, RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 
 export async function planItems(directory: string): Promise<Array<{ [key: string]: unknown }>> {
@@ -210,16 +210,23 @@ export async function submitPlansDir(
   return { expanded, itemsCount: items.length, leftCount: left.length, skippedLabels, text, failed, answerPath };
 }
 
+/** What a tool that hands plans in prints of a failure: the line for people and, of a plan that cannot be lowered, what is wrong with it, which is there in English alone. */
+export const failedHandIn = (error: unknown): string => `${formatClientCallError(error)}\n${error instanceof PlanNotLowered ? `${englishCallError(error)}\n` : ''}`;
+
 export async function main(argv: string[], readToken: () => Promise<string> = readTokenFromStdin, retry?: RetryControl): Promise<number> {
   try {
-    const parsedArgs = parseCliOptions(argv, { hub: true, run: true, model: true, plans: true, 'timeout-sec': false }, 'node <skill目录>/tools/submit-plans.ts --hub <hub> --run <run> --model <model> --plans <plans> [--timeout-sec <秒>]');
+    const parsedArgs = parseCliOptions(argv, { hub: true, run: true, model: true, plans: true, 'timeout-sec': false, 'after-sec': false }, 'node <skill目录>/tools/submit-plans.ts --hub <hub> --run <run> --model <model> --plans <plans> [--timeout-sec <秒>] [--after-sec <秒>]');
     const args = { hub: parsedArgs.hub!, run: parsedArgs.run!, model: parsedArgs.model!, plans: parsedArgs.plans! };
     let timeoutSec: number | undefined;
     if (parsedArgs['timeout-sec'] !== undefined) {
       timeoutSec = Number(parsedArgs['timeout-sec']);
       if (!Number.isInteger(timeoutSec) || timeoutSec < 60 || timeoutSec > 3600) throw new ExitFailure('invalid_parameters', `--timeout-sec 写 60 到 3600 的整数秒（看到 ${String(parsedArgs['timeout-sec']).slice(0, 20)}）`, '改成等 Hub 答复的秒数后重试 submit-plans.ts', { exitCode: SYSEXITS.EX_USAGE });
     }
+    const afterSec = Number(parsedArgs['after-sec'] ?? 0);
+    if (!Number.isInteger(afterSec) || afterSec < 0 || afterSec > 300) throw new ExitFailure('invalid_parameters', `--after-sec 写 0 到 300 的整数秒（看到 ${String(parsedArgs['after-sec']).slice(0, 20)}）`, '改成提交前要等的秒数后重试 submit-plans.ts', { exitCode: SYSEXITS.EX_USAGE });
     const bearer = await requireBearerToken(readToken);
+    // A workflow has no clock of its own: the pause before it hands the same plans in again is taken here.
+    if (afterSec > 0) { process.stderr.write(`等待：${afterSec} 秒后原样重新提交\n`); await (retry?.timing ?? DEFAULT_TIMING).pause(afterSec * 1000); }
     const out = await submitPlansDir({ hub: args.hub, bearer, run: args.run, model: args.model, plans: args.plans, ...(timeoutSec !== undefined ? { timeoutSec } : {}) }, retry);
     if (out.expanded.length) process.stdout.write(`自动化用例的具体取值已写回文件：\n${out.expanded.join('\n')}\n`);
     if (out.leftCount) process.stdout.write(`另有 ${out.leftCount} 份自动化用例不属于本次脚本编写，未做脚本合并\n`);
@@ -227,6 +234,6 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     process.stdout.write(`${out.itemsCount} 份自动化用例已交给 Hub 做脚本合并\n${out.text.slice(0, SHOWN_CHARS)}\n${clipped ? `Hub 答复共 ${out.text.length} 字符，全文在 ${out.answerPath}，请分段读完\n` : `全文在 ${out.answerPath}\n`}`);
     if (out.skippedLabels.length) process.stdout.write(SKIPPED_NOTE(out.skippedLabels));
     return out.failed ? SYSEXITS.EX_DATAERR : SYSEXITS.EX_OK;
-  } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); return clientErrorExitCode(error); }
+  } catch (error) { process.stderr.write(failedHandIn(error)); return clientErrorExitCode(error); }
 }
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = await main(process.argv.slice(2));
