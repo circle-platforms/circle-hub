@@ -72,8 +72,8 @@ test('an entry states recorded facts; the newest passing one comes first, then n
   assert.ok(text.includes(`- Prior test-execution history (available, 4 entries matched by autoid): ${PRIOR_DEVICE_HISTORY_DISCLAIMER.slice(0, 20)}`), text);
   assert.ok(text.replace(/\n\s*/g, ' ').includes(PRIOR_DEVICE_HISTORY_DISCLAIMER), text);
   const joined = text.replace(/\n {2,}/g, ' ');
-  assert.ok(joined.includes(`· [run ${runId(5)} | plan ${runId(45)} | build synthetic-build-7 | ended 2026-11-15T01:00:00.000Z | verdict fail (未通过)] run log history/${runId(5)}/${job(5).slice(0, 12)}/cases/${CASE}/log.txt; 2 session file(s) in history/${runId(5)}/${job(5).slice(0, 12)}/cases/${CASE}/: dev-a.txt, dev-b.txt; 17 device command(s) issued in session (full text in log and sessions); 1 execution refusal(s): "widget health interval pool-a 600" -> "Value out of range / Failed to run the synthetic command"; 1 syntax rejection(s): "widget sync to peer-b" (at sync)`), joined);
-  assert.ok(joined.includes(`· [run ${runId(1)} | plan ${runId(41)} | build unrecorded | ended 2026-11-11T01:00:00.000Z | verdict none (未执行)] ${DEVICE_OUTPUT_NOT_LOCAL}`), joined);
+  assert.ok(joined.includes(`· [run ${runId(5)} | plan ${runId(45)} | build synthetic-build-7 | ended 2026-11-15T01:00:00.000Z | verdict fail] run log history/${runId(5)}/${job(5).slice(0, 12)}/cases/${CASE}/log.txt; 2 session file(s) in history/${runId(5)}/${job(5).slice(0, 12)}/cases/${CASE}/: dev-a.txt, dev-b.txt; 17 device command(s) issued in session (full text in log and sessions); 1 execution refusal(s): "widget health interval pool-a 600" -> "Value out of range / Failed to run the synthetic command"; 1 syntax rejection(s): "widget sync to peer-b" (at sync)`), joined);
+  assert.ok(joined.includes(`· [run ${runId(1)} | plan ${runId(41)} | build unrecorded | ended 2026-11-11T01:00:00.000Z | verdict none] ${DEVICE_OUTPUT_NOT_LOCAL}`), joined);
   for (const word of WORDS) assert.ok(!text.includes(word), `the lines disclose and give no instruction: ${word}`);
 
   const many = fetched(Array.from({ length: 8 }, (_, k) => listed(8 - k, { [CASE]: k === 7 ? 'pass' : 'fail' })));
@@ -151,10 +151,10 @@ test('the newest run that passed shows what each of its steps sent, in the brief
   const local = (name: string) => ({ rows: [{ job: job(name.slice(-1)), plan_run: null, verdict: name.endsWith('a') ? 'fail' : 'pass', log: `history/${name.slice(-1)}/log.txt`, sessions: [], device_commands: null, execution_refused: [], syntax_rejected: [], ...(name.endsWith('a') ? {} : { step_commands: sent(name.endsWith('b') ? 'widget on' : 'widget legacy on') }) }] });
   const prior = priorDeviceHistory(file, CASE7, (name) => local(name), '合成');
   assert.deepEqual(prior.entries.map((entry) => [entry.verdict, entry.passed_commands?.total ?? null]), [['pass', 3], ['fail', null], ['pass', null]], 'the newest run that passed comes first and is the only one whose commands are listed');
-  assert.deepEqual(prior.entries[0]!.passed_commands!.shown, ['192.0.2.70（config）：widget on', `192.0.2.70（enable）：show widget name "${'n'.repeat(HISTORY_COMMAND_CHARS - 18)}…`, 'hostb：probe @192.0.2.70 name'], 'who sent it and in which mode, each command by its beginning');
+  assert.deepEqual(prior.entries[0]!.passed_commands!.shown, ['192.0.2.70 (config): widget on', `192.0.2.70 (enable): show widget name "${'n'.repeat(HISTORY_COMMAND_CHARS - 18)}…`, 'hostb: probe @192.0.2.70 name'], 'who sent it and in which mode, each command by its beginning');
   const lines = renderPriorDeviceHistoryLines(prior);
   const at = lines.findIndex((line) => line.includes('Commands sent step-by-step by this passing plan'));
-  assert.deepEqual(lines.slice(at, at + 4), ['    Commands sent step-by-step by this passing plan (3 in log; prefixes only—full text in run log above):', '      1. 192.0.2.70（config）：widget on', `      2. 192.0.2.70（enable）：show widget name "${'n'.repeat(HISTORY_COMMAND_CHARS - 18)}…`, '      3. hostb：probe @192.0.2.70 name']);
+  assert.deepEqual(lines.slice(at, at + 4), ['    Commands sent step-by-step by this passing plan (3 in log; prefixes only—full text in run log above):', '      1. 192.0.2.70 (config): widget on', `      2. 192.0.2.70 (enable): show widget name "${'n'.repeat(HISTORY_COMMAND_CHARS - 18)}…`, '      3. hostb: probe @192.0.2.70 name']);
   assert.equal(lines.filter((line) => line.includes('Commands sent step-by-step by this passing plan')).length, 1);
   for (const line of lines) assert.doesNotMatch(line, /必须|一定|不要|不得|禁止|严禁|务必|应当|绝不|照抄|照着/);
 });

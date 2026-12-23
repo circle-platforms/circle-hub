@@ -419,7 +419,7 @@ const ANALYSIS = {
 // The codes come from the position (pipeline.ts reads them from the generated vocabulary): the hand-back takes one of them and nothing else, so
 // a cause written in other words is refused where the model writes it and not after the analysis is done.
 const analysisSchema = (codes) => (Array.isArray(codes) && codes.length
-  ? { ...ANALYSIS, properties: { ...ANALYSIS.properties, attribution: { type: 'string', enum: codes.map((c) => c.code), description: 'Optional. The registered code of the cause: ' + codes.map((c) => c.code + ' (' + c.label + ')').join(', ') + '. Leave it out when unsure.' } } }
+  ? { ...ANALYSIS, properties: { ...ANALYSIS.properties, attribution: { type: 'string', enum: codes.map((c) => c.code), description: 'Optional. The registered code of the cause, as your instructions explain them. Leave it out when unsure.' } } }
   : ANALYSIS)
 
 async function analyze(g, s, rows) {
@@ -427,8 +427,9 @@ async function analyze(g, s, rows) {
   const kept = new Set(), ASK = 'failure-attribution:failure-attributor'
   const noteKey = r => idemKey(s.round_dir, 'note', r.index + ':' + (r.prior.length + 1))
   const unavailableKey = r => idemKey(s.round_dir, 'analysis_unavailable', r.index + ':' + (r.prior.length + 1))
-  const rememberUnavailable = async (r, fact) => {
-    g.cp.idempotency[unavailableKey(r)] = fact
+  // The log is for people. What a tool said is kept in the checkpoint alone: the tools a model runs too say it in English.
+  const rememberUnavailable = async (r, fact, said) => {
+    g.cp.idempotency[unavailableKey(r)] = said === undefined ? fact : fact + '：' + said
     log(fact)
     await saveCheckpoint(g.cp)
     g.dirty = false
@@ -442,7 +443,7 @@ async function analyze(g, s, rows) {
     const note = 'Plan executed this round: cases/' + r.k + '/ready/' + r.index + '.json; device returns directory: ' + r.returns + ' (index: index.json)'
     const made = await sh(nodeCmd('task-brief.ts') + ' --role attribution --case ' + q(r.autoid) + ' --brief ' + q(r.log ? r.returns + '/' + r.log : r.returns) + ' --out ' + q(within(s.round_dir, 'analysis/' + r.index + '.json')) + ' --task-file ' + q(taskFile) + ' --run ' + q(s.plan_dir) + ' --item ' + q(r.item_file) + hist + ' --note ' + q(safe(note)), '准备失败分析 ' + r.k)
     if (made.code !== EX.OK || firstLine(made.output) === '') {
-      await rememberUnavailable(r, '失败分析 ' + r.k + ' 的任务书未生成：' + (firstLine(made.output) || '工具没有交回任务书（退出码 ' + made.code + '）'))
+      await rememberUnavailable(r, '失败分析 ' + r.k + ' 的任务书未生成', firstLine(made.output) || '工具没有交回任务书（退出码 ' + made.code + '）')
       continue
     }
     tasks.push({ row: r, prompt: made.output.trim() })
@@ -458,7 +459,7 @@ async function analyze(g, s, rows) {
     const label = '失败分析 ' + r.k
     const result = await invokeAgent(prompt + '\n\n' + HAND_BACK, { agentType: ASK, label: shown(label, r.autoid), phase: '失败分析', schema: analysisSchema(s.attribution_codes) })
     noting = noting.then(async () => {
-      let refusal
+      let refusal, said
       const answer = result.value
       // A call that brought no answer is no analysis of the case and is not recorded as one.
       if (answer === null || answer === undefined) { unanswered.push(missingResult(label, result.refused)); log(unanswered.at(-1)); return }
@@ -468,11 +469,11 @@ async function analyze(g, s, rows) {
         if (ran.code === EX.OK) {
           kept.add(r.index); g.cp.idempotency[noteKey(r)] = r.autoid; g.dirty = true
           const left = lastJson(ran.output)?.left_out
-          if (Array.isArray(left) && left.length) log(label + ' 的结论已收下，其中 ' + left.length + ' 栏与原文对不上，已去掉：' + clip(left.join('；'), 400))
+          if (Array.isArray(left) && left.length) log(label + ' 的结论已收下，其中 ' + left.length + ' 栏与原文对不上，已去掉')
         }
-        else refusal = label + ' 的结论未收下：' + (firstLine(ran.output) || '退出码 ' + ran.code)
+        else { refusal = label + ' 的结论未收下'; said = firstLine(ran.output) || '退出码 ' + ran.code }
       }
-      if (refusal !== undefined) await rememberUnavailable(r, refusal)
+      if (refusal !== undefined) await rememberUnavailable(r, refusal, said)
     })
     await noting
   }

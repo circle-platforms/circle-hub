@@ -313,7 +313,7 @@ export function readNotes(value: unknown, undelivered: string[], opts: ReadNotes
       fail(
         'invalid_parameters',
         model
-          ? `cases.${autoid}.attribution received "${String(note.attribution).slice(0, 40)}"; allowed codes: ${ATTRIBUTION.map((code) => `${code} (${labelOf('attribution', code)})`).join(', ')}`
+          ? `cases.${autoid}.attribution received "${String(note.attribution).slice(0, 40)}"; allowed codes: ${ATTRIBUTION.join(', ')}`
           : `用例 ${autoid} 的 attribution 收到“${String(note.attribution).slice(0, 40)}”，不是已登记的原因代码；可用的代码：${ATTRIBUTION.map((code) => `${code}（${labelOf('attribution', code)}）`).join('、')}`,
         model ? 'Set attribution to one of the allowed codes above, or omit it if uncertain' : '把 attribution 改成上面的一个代码后重新提交；拿不准时不写这一项',
       );

@@ -280,8 +280,8 @@ export function projectItems(input: unknown): unknown {
       ...(recompositionRequested ? {
         pipeline: 'recomposed',
         pipeline_note: lateResult
-          ? '本条重组记录由 Hub 每次检查时取；下载后读运行目录 records/ 下与本条同序号的文件，late.json 是全部条目的合集'
-          : '读本条 recomposition：record.expected_results 与 test_objective 是目标预期结果与验证方法，record.test_inputs.actions 含改写与 parameter_bindings，record.preconditions 与 record.open_issues 是要编写阶段补的缺口',
+          ? 'The Hub reads the recomposition record of this case at every check. In the downloaded run directory it is the file of the same number in records/; late.json holds the records of all cases'
+          : 'In recomposition of this case record.expected_results and test_objective are the expected results and the method, record.test_inputs.actions holds the adaptations and parameter_bindings, and record.preconditions and record.open_issues are the gaps left to the writing of the plan',
       } : {}),
       recomposition:proofOf(found.selector)??undefined,
       recomposition_problem:recompositionRequested&&!lateResult&&!proofOf(found.selector)?recompositionProblem(recompositionRun,recompositionResult,context,'src:'+sha256,found.selector??''):undefined,

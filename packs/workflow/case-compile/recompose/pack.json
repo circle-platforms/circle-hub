@@ -145,8 +145,8 @@
     },
     {
       "path": "functions/seal.ts",
-      "sha256": "a23cfd09058635b87acdd107c2c4d2635650155a6175d9c65944ceae63335616",
-      "size": 1777
+      "sha256": "09dc953839066d23f3b1d5b73fadd64b133c01f5d4e8e4707102e5607cd348a1",
+      "size": 2014
     },
     {
       "path": "functions/source-cache.ts",

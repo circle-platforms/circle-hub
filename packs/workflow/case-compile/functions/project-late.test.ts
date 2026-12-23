@@ -36,7 +36,7 @@ test('every item of a late-bound recomposition is marked to take its record at e
     assert.equal(item.fields.recomposition, undefined);
     assert.equal(item.fields.recomposition_problem, undefined);
     assert.equal(item.fields.pipeline, 'recomposed');
-    assert.equal(item.fields.pipeline_note, '本条重组记录由 Hub 每次检查时取；下载后读运行目录 records/ 下与本条同序号的文件，late.json 是全部条目的合集');
+    assert.equal(item.fields.pipeline_note, 'The Hub reads the recomposition record of this case at every check. In the downloaded run directory it is the file of the same number in records/; late.json holds the records of all cases');
     assert.ok(item.summary.endsWith('；重组待受理'), item.summary);
   }
   assert.equal(out.groups[0].recomposition_requested, true);

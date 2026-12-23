@@ -131,7 +131,7 @@ export function priorDeviceHistory(file: DeviceHistoryFile | null, autoid: strin
         execution_refused: { total: refused.length, shown: refused.slice(0, HISTORY_REFUSALS_SHOWN).map((row) => ({ command: cut(row.command, HISTORY_COMMAND_CHARS), reply: cut(row.reply.join(' / '), HISTORY_REPLY_CHARS) })) },
         syntax_rejected: { total: rejected.length, shown: rejected.slice(0, HISTORY_REFUSALS_SHOWN).map((row) => ({ command: cut(row.command, HISTORY_COMMAND_CHARS), ...(row.token ? { token: cut(row.token, HISTORY_TOKEN_CHARS) } : {}) })) },
         ...(here ? {} : { files_missing: held.missing ?? DEVICE_OUTPUT_NOT_LOCAL }),
-        ...(here?.step_commands?.length ? { passed_commands: { total: here.step_commands.length, shown: here.step_commands.slice(0, HISTORY_PASSED_COMMANDS_SHOWN).map((row) => `${row.by}${row.mode ? `（${row.mode}）` : ''}：${cut(row.command, HISTORY_COMMAND_CHARS)}`) } } : {}),
+        ...(here?.step_commands?.length ? { passed_commands: { total: here.step_commands.length, shown: here.step_commands.slice(0, HISTORY_PASSED_COMMANDS_SHOWN).map((row) => `${row.by}${row.mode ? ` (${row.mode})` : ''}: ${cut(row.command, HISTORY_COMMAND_CHARS)}`) } } : {}),
         order: job.ended_at ?? run.started_at ?? '',
       });
     }
