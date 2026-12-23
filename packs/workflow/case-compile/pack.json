@@ -1504,8 +1504,8 @@
     },
     {
       "path": "tools/submit-plans.cli.json",
-      "sha256": "71414960e2ab2be995e67d8916cb476031132b39bd998fe87fb9818c8a8fe937",
-      "size": 1563
+      "sha256": "23a4b365332bf2aeb07eefb23a471ceb5c46d5eab8fbb9893da04e499944a056",
+      "size": 1848
     },
     {
       "path": "tools/submit-plans.ts",
