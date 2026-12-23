@@ -264,8 +264,10 @@ export function workbookAbort(stopped: ReadonlyMap<string, NotExecuted>, titleOf
  * the other three passed twice; a third volume without the two verifies those three. A 75-case compile on 2026-12-23 lost 3 of 29 cases in its
  * first volume and one more in its second, each with a plan that had passed before: of 153 such plans of that compile 6 did not pass when they ran
  * again. So a volume runs only the workbooks that have not passed as a whole yet, and a case leaves its workbook at the second volume it does not pass.
+ * Eight, by a simulation of that rate on the batches of that compile (24, 23, 22 and 3 cases): of the 72 cases five volumes deliver 66 on average and eight
+ * deliver 70, for 6 % more runs of a case on the devices.
  */
-export const MAX_VOLUMES = 5;
+export const MAX_VOLUMES = 8;
 export const CLOSING = { authoring_failure: '所记录的验证尚未通过', device_defect: '声明与设备行为冲突（待仲裁）', missing_fact: '缺少 Hub 点名的事实（待补齐）', author_conflict: '测试步骤与手册冲突（待作者或用户裁定）', unsupported: '规格书写明不支持，设备输出与此一致（待用户裁定）' } as const;
 export type Closing = keyof typeof CLOSING;
 
