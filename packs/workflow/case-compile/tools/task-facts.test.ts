@@ -1,0 +1,76 @@
+// What a task says of the compile around its case: where the specifications stand, which files hold the manual, what history/ is, and how a test execution runs.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { DEVICE_HISTORY_SCHEMA } from '../functions/device-history.ts';
+import { stage } from '../pack-files.ts';
+import { buildTaskBrief } from './task-brief.ts';
+
+const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
+const CASE = '990000000000002000', OTHER = '990000000000002001', ITEM = 'doc-9:c-1', REC = `rec:${sha('recomposition')}`, ROOT = 'a'.repeat(64);
+const SPEC = ['# 合成规格', '', '**show widget stats**', '', '查看统计。', '输出 hits 与 pool 两列。', '', '**widget on**', '', '开启功能。'].join('\n');
+const run = (end: string): string => 'run_01' + 'a'.repeat(23) + end;
+const stamped = (...lines: string[]): string => lines.map((line) => `2026-01-02 08:00:00 ${line}`).join('\n');
+const LOG = stamped('***   case discription    ***', '#######   step2: 开启', '192.0.2.1 - sends command in config: widget on "w1"', '#######   step3: 查看', '192.0.2.1 - sends command in enable: show widget stats', '#### Fail Num 1: fail to find hits 3 in : ', 'show widget stats', 'hits 0', 'DUT#', '################# The failed check point num:   1   ####');
+const PLAN = { item: ITEM, handling: 'handled', slots: { plan: [{ text: '合成计划', quotes: [], data: { bucket: 'bed-a', blocks: [], replacements: [], steps: [{ object: 'dut0', method: 'cmd_config', args: ['widget on "w1"'], description: '开启' }, { object: 'dut0', method: 'cmd_enable', args: ['show widget stats'], description: '查看' }], expects: [{ text: 'hits 3', after: 2, quote: { reference: `src:${'1'.repeat(64)}/kityminder@1/n/e1`, text: '合成期望' } }] } }] } };
+
+let root = '', work = '', packRoot = '';
+const put = async (file: string, value: unknown): Promise<void> => { await mkdir(dirname(join(work, file)), { recursive: true }); await writeFile(join(work, file), typeof value === 'string' ? value : JSON.stringify(value)); };
+before(async () => {
+  root = realpathSync(await mkdtemp(join(tmpdir(), 'cc-task-facts-')));
+  packRoot = realpathSync(await stage(join(root, 'case-compile'))); work = join(root, 'work');
+  const spec = `src:${sha(SPEC)}`, node = (path: string, children: string[], statement?: string) => JSON.stringify({ path, children: children.map((name) => ({ name, path: `${path}/${name}` })), entries: statement ? [{ statement, reference: `tree:${ROOT}${path}@${'b'.repeat(64)}` }] : [] });
+  const item = { id: ITEM, fields: { autoid: CASE, title: '合成用例', recomposition: { record: { schema: 'recompose-record@2', test_case_identifier: { id: ITEM, node: 'c-1' }, traceability: { source_atoms: [] }, test_inputs: { actions: [] }, preconditions: [], open_issues: [] } } } };
+  // The specification is bound to the recomposition run; the plan run has the reference of that run alone.
+  await put('scope.md', '按原文编写合成用例。\n');
+  await put('recompose-run/references.json', { run_reference: REC });
+  await put('recompose-run/run.json', { run: run('a'), sources: [{ reference: spec, external: 'doc:team/spec-1.md' }] });
+  await put('recompose-run/sources.json', [{ slot: 'evidence', reference: spec, file: 'sources/evidence.md', media_type: 'text/markdown' }]);
+  await put('recompose-run/sources/evidence.md', SPEC);
+  await put('plan-run/run.json', { run: run('b'), product: 'famx', version: '1.0', build: '1.0-b1', items: [item], groups: [{ kind: 'case-compile', profile: { bed: 'bed-a' } }] });
+  await put('plan-run/sources.json', [{ slot: 'recomposition_run', reference: REC, file: null }]);
+  await put('plan-run/items/00.json', item);
+  await put('plan-run/briefs/00.md', '# 合成简报\n');
+  await put('plan-run/knowledge/nodes.jsonl', [JSON.stringify({ schema: 'run-knowledge@1', root: ROOT, composition: null, nodes: 6, entries: 2 }), node('/commands', ['show', 'widget']), node('/commands/show', ['widget']), node('/commands/show/widget', ['stats']), node('/commands/show/widget/stats', [], 'show widget stats'), node('/commands/widget', ['on']), node('/commands/widget/on', [], 'widget on <name>')].join('\n') + '\n');
+  await put('plan-run/knowledge/commands.txt', 'show widget stats\nwidget on <name>\n');
+  await put('plan-run/knowledge/manual.txt', '合成手册\n');
+  await put('cases/00/ready/00.json', PLAN);
+  await put('returns-1/index.json', { schema: 'device-returns@1', format: 3, run: run('c'), jobs: [{ job: 'j', outcome: 'effective', plan_run: run('b'), rows: [{ item: CASE, verdict: 'fail', log: 'j/00/log.txt', sessions: {}, syntax_rejected: [], execution_refused: [] }] }] });
+  await put('returns-1/j/00/log.txt', LOG);
+  await put('history/history.json', { schema: DEVICE_HISTORY_SCHEMA, run: run('b'), fetched_at: 't', status: 'fetched', elapsed_ms: 1, returns: [{ run: run('d'), dir: `history/${run('d')}` }], answer: { schema: 'run-history@1', run: run('b'), runs: [{ run: run('d'), started_at: '2026-01-01T01:00:00.000Z', build: '1.0-b0', jobs: [{ job: 'c'.repeat(64), outcome: 'effective', rows: [{ item: OTHER, verdict: 'pass' }] }] }] } });
+});
+after(async () => { await rm(root, { recursive: true, force: true }); });
+const task = async (role: string, over: Record<string, unknown> = {}): Promise<string> => buildTaskBrief({ role, caseRef: CASE, briefPath: 'plan-run/briefs/00.md', outPath: 'cases/00/plan/00.json', runDir: 'plan-run', itemPath: 'plan-run/items/00.json', cwd: work, packRoot, ...over } as Parameters<typeof buildTaskBrief>[0]);
+const analysis = (): Promise<string> => task('attribution', { briefPath: 'returns-1/j/00/log.txt', outPath: 'analysis/00.json' });
+const times = (text: string, part: string): number => text.split(part).length - 1;
+
+test('a writer and an analyst are given the file of every specification, and the lines where it describes the commands of the case', async () => {
+  for (const text of [await task('write'), await analysis()]) assert.ok(text.includes('## Specifications bound to this compile\n- recompose-run/sources/evidence.md (spec-1.md, '), text.slice(-1500));
+  assert.match(await analysis(), /Where they describe the commands of this case:\n- show widget stats: recompose-run\/sources\/evidence\.md lines 3-6\n- widget on: recompose-run\/sources\/evidence\.md lines 8-10/);
+});
+
+test('an analyst is given the files of the manual and of the command tree, and its sources without a digest that stands in their reference', async () => {
+  const text = await analysis();
+  assert.match(text, /Its manual plan-run\/knowledge\/manual\.txt \([^)]+\) and its command tree plan-run\/knowledge\/commands\.txt \([^)]+\): search them with grep\./);
+  assert.match(text, /\{"slot":"recomposition_run","reference":"rec:/);
+  assert.doesNotMatch(text, /"sha256":/);
+  // The advice on prerequisites is the writer's: it names a tool that the analyst has not, and forbids the search of these files.
+  assert.match(text, /- Prerequisite check status \(none_declared_or_found_in_recompose\): The recomposition and the product catalog declare none that could be read, which does not prove that there is none\./);
+  assert.doesNotMatch(text, /cmd-lookup|before authoring|don't read or search/);
+  assert.match(await task('write'), /- Prerequisite check status \(none_declared_or_found_in_recompose\): [^\n]*cmd-lookup\.ts/);
+});
+
+test('how the cases of a test execution follow one another stands once in a task that holds device output, and in no other', async () => {
+  const fact = 'The cases run one after another on the same devices and test hosts.';
+  assert.equal(times(await analysis(), fact), 1);
+  assert.equal(times(await task('write'), fact), 0, 'no case has run yet on the device for a writer of the first round');
+});
+
+test('the folder history/ is explained to whoever may look into it, and not to the auditor of a plan', async () => {
+  for (const text of [await task('write'), await analysis(), await task('recompose', { outPath: 'cases/00/recomposition/00.json' })]) assert.equal(times(text, 'history/ holds the returns of 1 earlier test execution(s) of this mind map'), 1, text.slice(-800));
+  assert.equal(times(await task('fidelity', { briefPath: 'cases/00/ready/00.json', outPath: 'cases/00/audit/00.json', runDir: undefined }), 'history/ holds the returns'), 0);
+});

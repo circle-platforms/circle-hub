@@ -1,12 +1,16 @@
 // What the devices printed in the runs of one compile, for the plan that is written next: the runs its case has passed, and the replies to its read-only commands in every run of
 // every case. A writer was given the last failed run of its own case alone. It guessed at the words of an output that another case had already shown, and at a plan that had passed.
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { BriefKnowledge } from './authoring-brief.ts';
+import { HISTORY_DIRECTORY, HISTORY_FILE, parseDeviceHistory, type DeviceHistoryFile } from './device-history.ts';
 import { compileRuns, type CaseRun, type RunStep } from './device-runs.ts';
 
 const LINE_CHARS = 200, SENT_CHARS = 140, REPLY_CHARS = 600, COMMAND_CHARS = 1_800, READS_CHARS = 5_000, PASS_CHARS = 2_500, ALIKE = 3, PASS_ALIKE = 2;
 const clip = (text: string, chars: number): string => { const line = text.split('\n', 1)[0]!.trim(); return line.length > chars ? `${line.slice(0, chars)}...` : line.length < text.trim().length ? `${line} ...` : line; };
 const sent = (step: RunStep): string => `${step.call ? `${step.call}: ` : ''}${clip(step.command, SENT_CHARS)}`;
-const linesOf = (reply: string): string[] => reply.split('\n').map((line) => line.trimEnd()).filter((line) => line.trim() !== '');
+/** The lines of a reply. A device that rejects a command echoes it once more with a caret under the word it stopped at: without the caret the echo reads like an answer. */
+const linesOf = (reply: string): string[] => reply.split('\n').map((line) => line.trimEnd()).filter((line) => line.trim() !== '').flatMap((line, at, all) => (line.trim() === '^' ? [] : [all[at + 1]?.trim() === '^' ? `${line.trim()}   (rejected as a syntax error)` : line]));
 /** Two lines that differ only in the time, and in numbers of four digits and more such as a port or an id, say the same. */
 const sameLine = (line: string): string => line.trim().replace(/\b\d{4}[ -](?:[A-Z][a-z]{2}|\d{2})[ -]+\d{1,2}\b/g, '#').replace(/\b\d{1,2}:\d{2}:\d{2}(?:\.\d+)?\b/g, '#').replace(/\d{4,}/g, '#');
 /** A line without its numbers and the values its command was given: what is left is the same in every run. */
@@ -32,7 +36,7 @@ export function passedRuns(runs: readonly CaseRun[], own: string): string[] {
   if (!passed.length) return [];
   const out = ['## Runs of this case that passed on the device'];
   for (const [n, run] of passed.entries()) {
-    out.push(`- ${run.returns}, with the plan ${run.plan}${n === 0 ? '. What was printed, a line that says the same once:' : ''}`);
+    out.push(`- log ${run.log || run.returns}, plan ${run.plan}${n === 0 ? '. What was printed, a line that says the same once:' : ''}`);
     if (n > 0) continue;
     const fresh = freshLines(PASS_ALIKE);
     let left = PASS_CHARS;
@@ -85,4 +89,15 @@ export function repliesToReads(runs: readonly CaseRun[], own: string): string[] 
 export async function deviceSaid(params: { root: string; run: string; caseIds: ReadonlySet<string>; knowledge: BriefKnowledge | null }): Promise<string[]> {
   const { runs } = await compileRuns({ ...params, own: params.caseIds }), own = runs.find((run) => params.caseIds.has(run.case))?.case;
   return own === undefined ? [] : [...passedRuns(runs, own), ...repliesToReads(runs, own)];
+}
+
+/** What history/ holds, for a reader who finds the folder: writers copied from its logs, and nothing said what they were. */
+export async function beforeThisCompile(root: string): Promise<string[]> {
+  let file: DeviceHistoryFile | null = null;
+  try { file = parseDeviceHistory(JSON.parse(await readFile(join(root, HISTORY_DIRECTORY, HISTORY_FILE), 'utf8'))); } catch { return []; }
+  const held = new Set((file?.returns ?? []).filter((row) => row.dir !== null).map((row) => row.run)), runs = (file?.answer?.runs ?? []).filter((run) => held.has(run.run));
+  if (!runs.length) return [];
+  const cases = new Set(runs.flatMap((run) => run.jobs.flatMap((job) => (job.rows ?? []).map((row) => row.item)))), days = [...new Set(runs.flatMap((run) => (run.started_at === null ? [] : [run.started_at.slice(0, 10)])))].sort(), builds = [...new Set(runs.flatMap((run) => (run.build === null ? [] : [run.build])))];
+  const facts = [`${cases.size} case(s)`, days.length > 1 ? `${days[0]!} to ${days.at(-1)!}` : days[0], builds.length ? `build ${builds.join(', ')}` : undefined].filter(Boolean).join(', ');
+  return ['## Device output from before this compile', `${HISTORY_DIRECTORY}/ holds the returns of ${runs.length} earlier test execution(s) of this mind map (${facts}): ${HISTORY_DIRECTORY}/<run>/<job>/cases/<autoid>/log.txt, with the sessions beside it. They show how the devices print and answer. They ran other plans, and no expected value comes from them.`];
 }

@@ -6,6 +6,7 @@ import { SCOPES } from './compile-schedule.ts';
 import { hostShellOf } from './profile.ts';
 import { extractCaseDeviceEvidence, parsePriorPlanSnapshot } from './rework-history.ts';
 import { PLANS_PREFIX, roundDirectories, roundReturns } from './round-position.ts';
+import { promptAlone } from './terminal-line.ts';
 import { isRecord } from './text.ts';
 
 export interface RunStep {
@@ -32,7 +33,7 @@ export interface PastOutput { case: string; round: number; verdict: string; comm
 export const pastOutputs = (runs: readonly CaseRun[], place: string): PastOutput[] => runs.flatMap((run) => run.steps.flatMap((step) =>
   (step.reads !== place || step.reply === '' ? [] : [{ case: run.case, round: run.round, verdict: run.verdict, command: step.command, lines: step.reply.split('\n'), log: step.file ?? run.log }])));
 
-const STAMP = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ?/, SENT = /^(\S+)(?: - sends command in (\w+)|\s+executes command)\s*:\s*(.*)$/, SEARCHED = /^#{2,}\s*(?:Success|Fail) Num .*\bin\s*:\s*$/, PROMPT_ALONE = /^\S{1,40}[#>$]\s*$/;
+const STAMP = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ?/, SENT = /^(\S+)(?: - sends command in (\w+)|\s+executes command)\s*:\s*(.*)$/, SEARCHED = /^#{2,}\s*(?:Success|Fail) Num .*\bin\s*:\s*$/;
 /**
  * The steps of a runner log that names its commands, in the order they were sent. The log prints an answer under each check that searched it, whole every time, and says nothing of an
  * answer no check read. A managed runner logs no command: null, and the sessions are read instead.
@@ -50,7 +51,7 @@ export function stepsOfLog(text: string): RunStep[] | null {
       if (SEARCHED.test(line) && steps.length) answers.push(into = []); else into = null;
       continue;
     }
-    if (into !== null && line.trim() !== '' && line.trim() !== steps.at(-1)!.command.trim() && !PROMPT_ALONE.test(line.trim())) into.push(line);
+    if (into !== null && line.trim() !== '' && line.trim() !== steps.at(-1)!.command.trim() && !promptAlone(line)) into.push(line);
   }
   close();
   return steps.length ? steps : null;

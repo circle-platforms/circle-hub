@@ -269,26 +269,31 @@ test('a case is told of the plans that passed on the device and use the commands
   await world(4);
   await writeReadBrief();
   const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
-  const plan = (...lines: string[]) => JSON.stringify({ slots: { plan: [{ data: { blocks: [], steps: lines.map((line) => ({ object: 'dut0', method: 'cmd_config', args: [line] })) } }] } });
+  const plan = (...lines: string[]) => JSON.stringify({ slots: { plan: [{ text: '合成的一句话', data: { blocks: [], steps: lines.map((line) => ({ object: 'dut0', method: 'cmd_config', args: [line], description: '合成的一句话' })) } }] } });
   for (const [k, device, lines] of [['01', false, ['widget name "q"', 'widget size 4']], ['02', true, ['widget name "r"', 'widget size 5', 'widget on']], ['03', true, ['widget on', 'widget off']]] as const) {
     await mkdir(join('cases', k, 'plan'), { recursive: true }); await writeFile(join('cases', k, 'plan', `${k}.json`), plan(...lines));
     const sibling = state.cases.find((c) => c.k === k)!; sibling.stage = 'ready'; sibling.device_passed = device;
   }
   const note = (await siblingReference(state, state.cases[0]!))!;
-  const [one, two, three] = ['01', '02', '03'].map((k) => note.indexOf(join('cases', k, 'plan', `${k}.json`)));
+  const proved = (k: string): string => join('cases', k, 'proved', `${k}.json`), shown = (): string => readFileSync(proved('02'), 'utf8');
+  const [one, two, three] = ['01', '02', '03'].map((k) => note.indexOf(proved(k)));
   assert.ok(two! >= 0 && one === -1, 'of two plans that share two commands, only the one that passed on the device is named');
   assert.equal(three, -1, 'a plan that shares no command is not named');
+  assert.ok(shown().includes('widget name \\"r\\"') && !shown().includes('合成的一句话'), 'what is shown is what ran on the device, without a sentence of its writer');
+  assert.equal(existsSync(proved('01')), false, 'nothing is written for a plan that is not named');
   // Under a new pack every carried plan waits for its audit while the first writers are sent out.
   for (const c of state.cases) if (c.stage === 'ready') c.stage = 'auditing';
   const early = (await siblingReference(state, state.cases[0]!))!;
-  assert.ok(early.includes(join('cases', '02', 'plan', '02.json')) && !early.includes(join('cases', '01', 'plan', '01.json')));
+  assert.ok(early.includes(proved('02')) && !early.includes(proved('01')));
   // The plan as its writer handed it in is what a writer has to write; one that names a tool of an earlier pack is not shown.
   const handedIn = (call: Record<string, unknown>) => writeFile(join('cases', '02', 'source', '02.json'), JSON.stringify({ schema: 'plan-ir@1', handling: 'handled', steps: [call] }));
   await mkdir(join('cases', '02', 'source'), { recursive: true });
   await handedIn({ object: 'dut0', method: 'cmd_config', args: ['widget on'] });
-  assert.ok((await siblingReference(state, state.cases[0]!))!.includes(join('cases', '02', 'source', '02.json') + ' (2 shared'));
+  assert.ok((await siblingReference(state, state.cases[0]!))!.includes(proved('02') + ' (2 shared'));
+  assert.ok(shown().includes('widget on') && !shown().includes('widget name'));
   await handedIn({ args: [], file: { path: '/tmp/a.py', tool: 'peer' } });
-  assert.ok((await siblingReference(state, state.cases[0]!))!.includes(join('cases', '02', 'plan', '02.json')));
+  await siblingReference(state, state.cases[0]!);
+  assert.ok(shown().includes('widget name') && !shown().includes('/tmp/a.py'), 'then the plan that was sent is shown');
 });
 
 

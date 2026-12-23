@@ -44,7 +44,7 @@ import { downloadRunToDir } from './download-run.ts';
 import { createFile, replaceFile } from '../functions/whole-file.ts';
 import { JEV_STATE_BUDGET_EST_TOKENS, parsePlumbGateError, type PlumbGateErrorCode } from '../functions/plumb-cli.ts';
 import { collapseJsonText } from '../functions/length-literals.ts';
-import { chooseSiblings, neededShapes, planCommandLines, siblingNote, type SiblingPlan } from '../functions/sibling-reference.ts';
+import { chooseSiblings, neededShapes, planCommandLines, provedPlan, siblingNote, type SiblingPlan } from '../functions/sibling-reference.ts';
 import { deviceReadNote, HOST_ENV_PROBE_LINE, HOST_PACKAGES_LINE, HOST_READS_DIRECTORY, hostReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY, whyFile } from '../functions/device-read-lines.ts';
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { confirmedUnsupported, markedUnsupported } from '../functions/unsupported.ts';
@@ -583,10 +583,12 @@ async function deviceReadReference(state: PipelineState, c: CaseState, gates: Pi
   }
   return [deviceNote, hostNote].filter(Boolean).join('; ') || undefined;
 }
-/** The plan of a case in the form its writer handed it in, a quarter as long as the plan that is sent and in the form a writer has to write. None where it was not kept, or names a tool this pack does not have. */
-async function draftToShow(c: CaseState): Promise<string | null> {
-  const kept = await readJson(draftFile(c)).catch(() => null);
-  return isPlanIr(kept) && !toolCalls(kept as unknown as Record<string, unknown>).length ? draftFile(c) : null;
+/** What a plan that passed shows another writer, beside the plan itself: of the draft its writer handed in, whose form a writer has to write, or of the plan that was sent where none was kept or it names a tool this pack does not have. */
+const provedFile = (c: CaseState): string => join('cases', c.k, 'proved', `${c.plan.index}.json`);
+async function showProved(c: CaseState): Promise<void> {
+  const kept = await readJson(draftFile(c)).catch(() => null), draft = isPlanIr(kept) && !toolCalls(kept as unknown as Record<string, unknown>).length ? kept : null;
+  await mkdir(dirname(provedFile(c)), { recursive: true });
+  await replaceFile(provedFile(c), provedPlan(draft ?? await readJson(join('cases', c.k, 'plan', `${c.plan.index}.json`))));
 }
 
 export async function siblingReference(state: PipelineState, c: CaseState): Promise<string | undefined> {
@@ -607,9 +609,11 @@ export async function siblingReference(state: PipelineState, c: CaseState): Prom
     // A carried plan that passed and waits for its audit is as good a model as before: the writers go first, so none of them would see one otherwise.
     if (other === c || (other.stage !== 'ready' && !(other.stage === 'auditing' && other.device_passed === true))) continue;
     const path = join('cases', other.k, 'plan', `${other.plan.index}.json`);
-    try { siblings.push({ path: await draftToShow(other) ?? path, lines: planCommandLines(JSON.parse((await text(path)) ?? 'null')), devicePassed: other.device_passed === true }); } catch { }
+    try { siblings.push({ path: provedFile(other), lines: planCommandLines(JSON.parse((await text(path)) ?? 'null')), devicePassed: other.device_passed === true }); } catch { }
   }
-  return [origin, siblingNote(chooseSiblings(needed, siblings))].filter(Boolean).join('; ') || undefined;
+  const chosen = chooseSiblings(needed, siblings);
+  for (const other of state.cases) if (chosen.some(({ path }) => path === provedFile(other))) await showProved(other);
+  return [origin, siblingNote(chosen)].filter(Boolean).join('; ') || undefined;
 }
 const noteFor = (c: CaseState, note?: string) => {
   const failed = note ?? (c.carry ? `Prior stop note: ${c.carry}` : '');

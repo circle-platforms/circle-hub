@@ -5,7 +5,8 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { BriefKnowledge } from './authoring-brief.ts';
 import { compileRuns, pastOutputs, stepsOfLog, type CaseRun } from './device-runs.ts';
-import { deviceSaid, passedRuns, repliesToReads } from './device-said.ts';
+import { beforeThisCompile, deviceSaid, passedRuns, repliesToReads } from './device-said.ts';
+import { DEVICE_HISTORY_SCHEMA } from './device-history.ts';
 
 const at = (time: string, ...lines: string[]): string => lines.map((line) => `2026-12-19 ${time} ${line}`).join('\n');
 /** A runner log in the shape recorded on 2026-12-19: the answer stands under each check that searched it, once for every check. */
@@ -34,10 +35,34 @@ test('the lines of a read stand once, under the run that showed them, with the s
   assert.equal(repliesToReads(many, 'c1').filter((line) => line.includes('hits of')).length, 2, 'lines that differ in numbers alone stand three times, the one of the case itself included');
 });
 
+test('a command that the device rejected is told as rejected: its echo with the caret under it is no answer', () => {
+  const log = at('09:00:00', '#######   step2: read', '172.16.0.70 - sends command in enable: show widget stats "w1" all', '#### Fail Num 1: fail to find pool in : ', 'show widget stats "w1" all', '                       ^', 'DEMO#');
+  const runs = [run('c1', 'rework-2/returns-1', 'fail', logOf('09:30:00', 'widget pool w1', 'fetch /a', 3)), run('c2', 'returns-1', 'fail', log.replace('show widget stats "w1" all\n2026-12-19 09:00:00                        ^', 'show widget stats "w1" al\n2026-12-19 09:00:00                        ^'))];
+  const said = repliesToReads(runs, 'c1');
+  assert.ok(said.includes('      show widget stats "w1" al   (rejected as a syntax error)') && !said.some((line) => line.trim() === '^'), said.join('\n'));
+});
+
+test('what lies in history/ is said to be from before this compile, with its cases, days and build; nothing is said where no returns are held', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'cc-before-')), [own, held, bare] = ['a', 'b', 'c'].map((end) => 'run_01' + 'a'.repeat(23) + end);
+  const listed = (run: string, day: string, items: string[]) => ({ run, started_at: `${day}T01:00:00.000Z`, build: 'synthetic-build-7', jobs: [{ job: 'c'.repeat(64), outcome: 'effective', rows: items.map((item) => ({ item, verdict: 'pass' })) }] });
+  const history = { schema: DEVICE_HISTORY_SCHEMA, run: own, fetched_at: 't', status: 'fetched', answer: { schema: 'run-history@1', run: own, runs: [listed(held!, '2026-01-02', ['c1', 'c2']), listed(bare!, '2026-01-09', ['c3'])] }, returns: [{ run: held, dir: `history/${held}` }, { run: bare, dir: null, reason: '合成' }], elapsed_ms: 1 };
+  try {
+    assert.deepEqual(await beforeThisCompile(root), []);
+    await mkdir(join(root, 'history'));
+    await writeFile(join(root, 'history', 'history.json'), JSON.stringify(history));
+    const [title, said, ...rest] = await beforeThisCompile(root);
+    assert.deepEqual([title, rest], ['## Device output from before this compile', []]);
+    assert.ok(said!.startsWith('history/ holds the returns of 1 earlier test execution(s) of this mind map (2 case(s), 2026-01-02, build synthetic-build-7): history/<run>/<job>/cases/<autoid>/log.txt'), said);
+    assert.match(said!, /no expected value comes from them/);
+    await writeFile(join(root, 'history', 'history.json'), JSON.stringify({ ...history, returns: history.returns.slice(1) }));
+    assert.deepEqual(await beforeThisCompile(root), []);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('a run that passed is told with its plan and what was printed, and the older ones with their plan', () => {
   const runs = [run('c1', 'rework-2/returns-1', 'fail', logOf('09:00:00', 'widget pool w1', 'fetch /a', 0)), run('c1', 'returns-2', 'pass', logOf('08:00:00', 'widget pool w1', 'fetch /a', 3)), run('c1', 'returns-1', 'pass', logOf('07:00:00', 'widget pool w1', 'fetch /a', 3))];
   const said = passedRuns(runs, 'c1');
-  assert.deepEqual([said[1], said.at(-1)], ['- returns-2, with the plan plans-1/00.json. What was printed, a line that says the same once:', '- returns-1, with the plan plans-1/00.json']);
+  assert.deepEqual([said[1], said.at(-1)], ['- log returns-2/c1.txt, plan plans-1/00.json. What was printed, a line that says the same once:', '- log returns-1/c1.txt, plan plans-1/00.json']);
   assert.ok(said.includes('      hits of w1: 3'), said.join('\n'));
   assert.deepEqual(passedRuns(runs.slice(0, 1), 'c1'), []);
 });
@@ -61,7 +86,7 @@ test('the runs are read from the work folder of the compile: every round of the 
     const node = (path: string, children: string[]) => [path, { path, children: children.map((name) => ({ name, path: `${path}/${name}` })), entries: children.length ? [] : [{}] }] as const;
     const knowledge = { root: 't', nodes: new Map([node('/commands', ['show']), node('/commands/show', ['widget']), node('/commands/show/widget', ['stats']), node('/commands/show/widget/stats', [])]), lines: new Map() } as unknown as BriefKnowledge;
     const said = (await deviceSaid({ root, run: 'rework-2/plan-run', caseIds: new Set(['c1']), knowledge })).join('\n');
-    assert.match(said, /- returns-1, with the plan plans-1\/00\.json\./);
+    assert.match(said, /- log returns-1\/c1\.txt, plan plans-1\/00\.json\./);
     assert.match(said, /- show widget stats \(read 2 more time\(s\)\)\n  · case c2, returns-1, after host client1: fetch \/b\n      hits of w1: 5\n/);
     assert.ok(!said.includes('/old'), 'the device had another build in that round');
     const { runs, placeOf } = await compileRuns({ root, run: 'rework-2/plan-run', knowledge });
