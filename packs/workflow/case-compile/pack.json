@@ -684,8 +684,8 @@
     },
     {
       "path": "functions/output-trial.ts",
-      "sha256": "ff7f7aa538faeec30ea099d014855f06478511083b0e9d91cd9de3880e9c5cf6",
-      "size": 29309
+      "sha256": "6edab9724408cf48f69881b17e9b335c6ca81482295082a96ab67f7ae5eccdb0",
+      "size": 33149
     },
     {
       "path": "functions/partition-route.ts",
@@ -1369,8 +1369,8 @@
     },
     {
       "path": "tools/check-plan.ts",
-      "sha256": "528c9f5afdbf07c9a9afcfa556a1f61491b28827bdde3be5154df08cb07a4e60",
-      "size": 60026
+      "sha256": "053b16d2178615fbc77b7c6f5cf0872022479427c58ce919ab93300f02dba366",
+      "size": 60121
     },
     {
       "path": "tools/contract-lookup.cli.json",

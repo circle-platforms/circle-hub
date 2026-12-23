@@ -815,16 +815,17 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
       }
     }
     const res = checkPlanObject(name, parsed, run, catalog, late, ready, objects, priorRejections, whole.problems);
+    let compared = true;
     if (res.ok && past !== null && CODE_DIGEST !== null) {
-      // Facts for the writer, no part of the check: where they cannot be had, the plan is accepted all the same.
+      // Facts for the writer, no part of the check: where they cannot be had, the plan is accepted all the same, and the next check asks for them again.
       try { const facts = await triedOnPast(res, sha256(JSON.stringify([CODE_DIGEST, past])), root, frozen!.directory.canonical, run, catalog!, objects); if (facts.length) res.past_outputs = facts; }
-      catch (error) { res.disclosure = `${res.disclosure ?? ''} The earlier device outputs were not compared: ${englishFact(error)}.`.trim(); }
+      catch (error) { compared = false; res.disclosure = `${res.disclosure ?? ''} The earlier device outputs were not compared: ${englishFact(error)}.`.trim(); }
     }
     stdout = JSON.stringify({ mode: 'plan', ...res }) + '\n';
     const reply: CachedCheckReply = res.ok
       ? { code: 0, stdout, stderr: '' }
       : { code: 1, stdout, stderr: formatProblemError('invalid_parameters', `${name} failed local checks`, res.problems, planNextStep(res.problems)) + '\n' };
-    if (cachePath !== null && cacheKey !== null) await writePlanCache(cachePath, cacheKey, reply);
+    if (cachePath !== null && cacheKey !== null && compared) await writePlanCache(cachePath, cacheKey, reply);
     return told(reply);
   } catch (error) {
     return { code: 1, stdout, stderr: englishCallError(error) + '\n' };
