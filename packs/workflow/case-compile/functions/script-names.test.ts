@@ -20,7 +20,7 @@ test('a name that a package does not have is told with its line, what it was tak
     ['import wire.events\nprint(wire.events.Shut)\nprint(1, wire.events.Shut)\n', [[[2, 3], 'wire.events has no Shut', []]]],
     ['import wire.events as happened\ndef run():\n    return happened.WindowGrownEvent\n', [[[3], 'wire.events has no WindowGrownEvent', ['WindowGrown', 'Event']]]],
     ['import wire.event\n', [[[1], 'wire has no module event', ['events']]]],
-    ['from wire import connect_link\n', [[[1], 'wire has no connect_link', ['Link', 'open_link']]]],
+    ['from wire import connect_link\nfrom wire import event\n', [[[1], 'wire has no connect_link', ['Link', 'link', 'open_link']], [[2], 'wire has no event', ['events']]]],
     ['from wire.codes import Code\nprint(Code.FINE, Code.BROKEN)\n', [[[2], 'wire.codes.Code has no BROKEN', ['FINE', 'REFUSED']]]],
     // An object the script makes by a call of the class.
     ['from wire.link import Link\nlink = Link("a")\nlink.send_data(1, b"")\nlink.send(1, b"")\n', [[[3], 'link is an object of wire.link.Link, which has no send_data', ['send']]]],

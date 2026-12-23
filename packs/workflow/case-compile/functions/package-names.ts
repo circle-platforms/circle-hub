@@ -278,8 +278,8 @@ export class Packages {
   modulesIn(path: string): string[] { return [...this.#paths].filter((one) => parentOf(one) === path).map(lastOf); }
   /** The names in a module, those included that another module may have put into it. */
   namesOf(path: string): Set<string> | null { const names = this.#namesAt(path, 'names'); return names && new Set([...names, ...this.#modules.get(path)!.from.names.given]); }
-  /** Those that it certainly has, to be shown. */
-  shownIn(path: string): string[] { return this.#namesAt(path, 'shown') ?? []; }
+  /** Those that it certainly has, to be shown, and the modules in it. */
+  shownIn(path: string): string[] { return [...this.#namesAt(path, 'shown') ?? [], ...this.modulesIn(path)]; }
   #namesAt(path: string, of: 'names' | 'shown', seen: readonly string[] = []): string[] | null {
     const module = this.#modules.get(path)?.module;
     if (!module || module.open || seen.includes(path)) return null;
