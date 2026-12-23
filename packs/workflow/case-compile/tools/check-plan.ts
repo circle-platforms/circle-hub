@@ -5,7 +5,7 @@ import { emptyAbsences, escapedTexts, lookupsThatMayFail, ownTextAdvice } from '
 import { deviceCommandLines } from '../functions/plan-commands.ts';
 import {lockedTree,type LockedTree} from '../functions/generated/skills/command-tools/command-check/catalog-selection.ts';
 import {parseRuntimeContract} from '../functions/runtime-contract.ts';
-import {parseProfile} from '../functions/profile.ts';
+import {hostShellOf,parseProfile} from '../functions/profile.ts';
 import {parseManifest,type ManifestBed} from '../functions/manifest.ts';
 import { formatClientCallError } from '../functions/client-cli.ts';
 import { CallFailure } from '../functions/text.ts';
@@ -561,7 +561,6 @@ export function frozenConfig(run: unknown, objects?: Readonly<Record<string, unk
     ? { hasGroup: true, valid: true as const, contract: contract.contract, profile: profile.profile, beds: manifest.beds }
     : { hasGroup: true, valid: false as const, contract: null, profile: null, beds: null };
 }
-const hostShellOf = (profile: ParsedProfile) => (object: string, method: string): boolean => Object.values(profile.allowed.find((call) => call.object === object && call.method === method)?.parameters ?? {}).includes('host_shell');
 /** What is said of the texts of a plan whatever its run is: names of a fixed length that differ only in it, and checks that find what the plan wrote itself. */
 function adviceOnTexts(slots: PlanSlots, record: Record<string, unknown>): string[] {
   const terms = writerTerms(record, slots), strings = callStrings(slots, record);

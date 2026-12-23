@@ -138,7 +138,7 @@ test('a failure of an undo step that the program added names the block of the fi
     const told = writerTerms(lowered.value, null)!.problems(result.problems);
     assert.deepEqual(told.map(({ pointer, code, verdict }) => ({ pointer, code, verdict })), [14, 5].map(source =>
       ({ pointer: `/blocks/${source}/call/args/0`, code: complete ? 'case-compile.method_forbidden' : 'missing_input', verdict: complete ? 'fail' : 'inconc' })));
-    assert.deepEqual(told.map(p => p.message), result.problems.map(p => `In a step the program added to undo this command (no demo set 20): ${p.message}`));
+    assert.deepEqual(told.map(p => p.message), result.problems.map(p => `In the step no demo set 20, which the program added to undo this command: ${p.message}`));
   }
 });
 

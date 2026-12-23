@@ -101,12 +101,14 @@ test('a command that is right is not refused: the line stops it, or it ends by i
   for (const line of [
     'tcpdump -i any -w /tmp/a.pcap & sleep 5; pkill -f "tcpdump -i any -w /tmp/a.pcap"', 'ping 192.0.2.1 & sleep 3; pkill -f "ping 192.0.2.1"', 'ping 192.0.2.1 >/tmp/p & sleep 3; kill $!; ping -c 2 192.0.2.1 >/tmp/p &',
     '(n=0; while :; do curl -m 2 -s http://192.0.2.1/; n=$((n+1)); [ $n -ge 20 ] && break; sleep 1; done) >/tmp/x 2>&1 &', "nohup sh -c 'n=0; while true; do curl -m 2 -s http://192.0.2.1/; n=$((n+1)); [ $n -ge 20 ] && exit; sleep 1; done' >/tmp/x 2>&1 &",
-    'while :; do for i in 1 2 3; do curl -m 2 http://192.0.2.1/ && break 2; done; done &', 'while :; do if grep -q END /tmp/x; then exit 0; fi; sleep 1; done &', "sh -ec 'while :; do curl -m 2 -sf http://192.0.2.1/; done' &",
-    'n=0; while [ $n -lt 20 ]; do curl -m 2 http://192.0.2.1/; n=$((n+1)); done &', 'for ((i=0;i<20;i++)); do curl -m 2 http://192.0.2.1/; done &', 'until curl -m 2 -s http://192.0.2.1/; do sleep 1; done &', "sh -c 'set -e; while :; do curl -m 2 -sf http://192.0.2.1/; done' &", 'while false; do tail -f /tmp/x; done &', '(curl -m 2 http://192.0.2.1/ && exit; tail -f /tmp/x) &', 'until true; do date; done &', 'while [ ! -f /tmp/stop ]; do sleep 1; done &',
+    'while :; do for i in 1 2 3; do curl -m 2 http://192.0.2.1/ && break 2; done; done &', 'while :; do if grep -q END /tmp/x; then exit 0; fi; sleep 1; done &',
+    'n=0; while [ $n -lt 20 ]; do curl -m 2 http://192.0.2.1/; n=$((n+1)); done &', 'for ((i=0;i<20;i++)); do curl -m 2 http://192.0.2.1/; done &', 'until curl -m 2 -s http://192.0.2.1/; do sleep 1; done &', 'while false; do tail -f /tmp/x; done &', 'until true; do date; done &', 'while [ ! -f /tmp/stop ]; do sleep 1; done &',
     'nohup tcpdump -c 1 -i any -w /tmp/a.pcap tcp port 80 >/dev/null 2>&1 &', 'tcpdump -nnc20 -i any &', 'tcpdump -G 30 -W 1 -i any -w /tmp/a.pcap &', 'tcpdump -l -i any | head -5 >/tmp/x &', 'tcpdump -l -i any | grep -m1 SYN >/tmp/x &', 'tcpdump -l -i any | while read l; do echo "$l" | grep -q SYN && break; done &', 'ping -nc3 192.0.2.1 &', 'tail -f --pid=4711 /tmp/x &', 'top -b -n 3 >/tmp/top &',
     // The sh of the hosts is dash, which takes ((1)) for a command that is not there, and a loop with it ends at once.
     "sh -c 'while ((1)); do date; done' &", "sh -c 'for ((;;)); do date; done' &",
   ]) assert.deepEqual(left(line), [], line);
+  // Nothing in these is there to end them: a guard in front, a failure under set -e, a text read by eval or source. A condition only bash knows never holds in dash, so an until goes on.
+  for (const line of [`nohup sh -c 'cd /tmp || exit 1; while :; do ${CURL}; done' >/dev/null 2>&1 &`, '(cd /tmp || exit 1; tcpdump -i any -w a.pcap) &', `[ -d /tmp ] || exit; while :; do ${CURL}; done &`, '(curl -m 2 http://192.0.2.1/ && exit; tail -f /tmp/x) &', `sh -ec 'while :; do ${CURL}; done' &`, `bash -c 'set -e; while :; do ${CURL}; done' &`, `while :; do . /tmp/env.sh; ${CURL}; done &`, 'while :; do eval "$CMD"; sleep 1; done &', "sh -c 'until [[ -f /tmp/x ]]; do sleep 1; done' &", "nohup sh -c 'while :; do python3 -c \"import socket; socket.create_connection((\\\"192.0.2.1\\\",80),3).close()\"; sleep 1; done' &", "sh -c 'while :; do grep -c \"[[:digit:]]\" /tmp/x; sleep 1; done' &"]) assert.deepEqual(left(line), [0], line);
   for (const line of ["bash -c 'while ((1)); do date; done' &", "sh -c 'while :; do n=$((n+1)); date; done' &", 'while :; do for i in 1 2 3; do curl -m 2 http://192.0.2.1/ && break; done; done &', 'while :; do (curl -m 2 http://192.0.2.1/ || exit); sleep 1; done &', 'nohup tcpdump -iens192 -wc7f >/dev/null 2>&1 &', 'tcpdump -l -i any tcp port 80 | grep --line-buffered SYN >/tmp/x &', 'tail -f /tmp/x | while read l; do echo "$l" >>/tmp/y; done &', 'top -b >/tmp/top &']) assert.deepEqual(left(line), [0], line);
 });
 
@@ -130,7 +132,7 @@ test('the message names the ways that work for the command it names', () => {
   const capture = said('nohup tcpdump -i any -w /tmp/a.pcap >/tmp/a.log 2>&1 &'), quoted = said(`nohup sh -c 'while :; do ${CURL}; done' &`), direct = said(`(while :; do ${CURL}; done) >/tmp/x 2>&1 &`, 'pkill -f curl'), nested = said(`sh -c 'while :; do ${CURL}; done & echo on'`), piped = said(`while :; do ${CURL}; done | tee /tmp/x &`);
   assert.match(capture, /^"nohup tcpdump -i any -w \/tmp\/a\.pcap >\/tmp\/a\.log 2>&1" goes on after the case: .*Write timeout <seconds> in front of tcpdump, or stop it at the end of the plan with pkill -f <a word of its command line>/);
   assert.match(quoted, /Write timeout <seconds> in front of sh, or stop it at the end of the plan with pkill -f/);
-  assert.match(direct, /pkill -f finds no word of it.*timeout in front of a loop or a parenthesis is a syntax error.*timeout <seconds> bash -c '<the loop>' &.*echo \$! >\/tmp\/<name>\.pid.*kill \$\(cat \/tmp\/<name>\.pid\)/);
+  assert.match(direct, /pkill -f finds no word of it.*timeout in front of a loop or a parenthesis is a syntax error.*timeout <seconds> bash -c '<the loop>' &.*echo \$! >\/tmp\/<name>\.pid.*kill -- -\$\(cat \/tmp\/<name>\.pid\), which ends the loop and what it runs/);
   assert.doesNotMatch(direct, /Write timeout <seconds> in front of|with pkill/);
   assert.match(nested, /with pkill -f <a word of the text behind -c>/);
   assert.doesNotMatch(nested, /Write timeout/);
@@ -142,7 +144,7 @@ test('the message names the ways that work for the command it names', () => {
 test('a plan that does what a message says is not sent back again', () => {
   for (const lines of [
     ['nohup timeout 60 tcpdump -i any -w /tmp/a.pcap >/tmp/a.log 2>&1 &'], ['nohup tcpdump -i any -w /tmp/a.pcap >/tmp/a.log 2>&1 &', 'pkill -f a.pcap'], [`nohup timeout 60 sh -c 'while :; do ${CURL}; done' &`], [`sh -c 'while :; do ${CURL}; done & echo on'`, 'pkill -f 192.0.2.1'],
-    [`timeout 60 bash -c 'for ((;;)); do ${CURL}; done' >/tmp/x 2>&1 &`], [`(while :; do ${CURL}; done) >/tmp/x 2>&1 & echo $! >/tmp/x.pid`, 'kill $(cat /tmp/x.pid)'], [`timeout 60 bash -c 'while :; do ${CURL}; done' | tee /tmp/x &`],
+    [`timeout 60 bash -c 'for ((;;)); do ${CURL}; done' >/tmp/x 2>&1 &`], [`(while :; do ${CURL}; done) >/tmp/x 2>&1 & echo $! >/tmp/x.pid`, 'kill -- -$(cat /tmp/x.pid)'], [`timeout 60 bash -c 'while :; do ${CURL}; done' | tee /tmp/x &`],
   ]) { assert.deepEqual(left(...lines), [], lines[0]); for (const line of lines) assert.equal(hostTimeProblem(line, undefined), null, line); }
   for (const line of ['timeout 8 curl http://192.0.2.1/', "timeout 8 sh -c 'while :; do date; sleep 1; done'", "timeout 8 bash -c 'while true; do date; sleep 1; done'"]) assert.equal(hostTimeProblem(line, undefined), null, line);
 });
@@ -158,10 +160,16 @@ test('what stands in front of "&" is in the background as a whole: a loop, a pip
 
 test('the time of a line is that of what runs one after the other, and a loop that can end is not said to have no end', () => {
   for (const [line, seconds] of [
-    ['timeout 8 curl http://192.0.2.1/ | timeout 8 grep x', 8], ['if grep -q x /tmp/x; then sleep 8; else sleep 7; fi', 8], ['while :; do curl -m 2 http://192.0.2.1/; [ -f /tmp/x ] && break; sleep 1; done', 3], ['T=5; timeout $T curl http://192.0.2.1/', 0],
+    ['timeout 8 curl http://192.0.2.1/ | timeout 8 grep x', 8], ['if grep -q x /tmp/x; then sleep 8; else sleep 7; fi', 8], ['T=5; timeout $T curl http://192.0.2.1/', 0],
     ['timeout 8 curl http://192.0.2.1/ & timeout 6 curl http://192.0.2.2/ & wait', 8], ['curl -sm 5 http://192.0.2.1/', 5], ['ping -qc3 192.0.2.1', 3], ['top -bn1 | head -5', 0], ['nc -zvw3 192.0.2.1 80', 3], ['h2load -c1 -D5 http://192.0.2.1/', 5],
   ] as const) assert.deepEqual(foregroundTime(line), { seconds, open: [] }, line);
+  // A loop that something in it may end is open here: nothing says when, and the reply has to come in time.
+  assert.deepEqual(foregroundTime('while true; do ss -tln | grep -q :18612 && break; sleep 1; done; echo UP').open, ['while true']);
+  assert.match(hostTimeProblem('while true; do ss -tln | grep -q :18612 && break; sleep 1; done; echo UP', undefined)!, /^while true runs in the foreground until a command in it ends it, and the line does not say when that is, .*timeout 8 bash -c '<the loop>'/);
+  assert.equal(hostTimeProblem("timeout 8 bash -c 'while true; do ss -tln | grep -q :18612 && break; sleep 1; done'; echo UP", undefined), null);
   assert.deepEqual(foregroundTime('curl http://192.0.2.1/ & wait').open, ['wait']);
+  assert.deepEqual(foregroundTime('tcpdump -i any -w /tmp/a.pcap & P=$!; sleep 5; kill $P; wait $P'), { seconds: 5, open: [] }, 'what the line has stopped is over');
+  assert.deepEqual(foregroundTime('[[ $x =~ ^[[:digit:]]+$ ]] && curl http://192.0.2.1/').open, ['curl'], 'two brackets inside a pattern close nothing');
   assert.deepEqual(foregroundTime('timeout 60 (curl http://192.0.2.1/)'), { seconds: 0, open: [] }, 'the shell refuses this line and runs nothing of it');
 });
 
@@ -171,4 +179,20 @@ test('the way out of a refused foreground command works for a loop too', () => {
   const direct = hostTimeProblem('while true; do date; sleep 1; done', undefined)!;
   assert.match(direct, /^while true runs .*timeout 8 bash -c '<the loop>'/);
   assert.doesNotMatch(direct, /in front of it/);
+});
+
+// Each of these is one way of a program that the reader knows; a line that reads it wrong names a right command or passes an open one.
+test('the options of the programs that start others, that listen, that capture and that look for processes', () => {
+  for (const [line, open] of [
+    ['sudo -u nobody timeout 5 curl http://192.0.2.1/', []], ['nice -n 5 curl http://192.0.2.1/', ['curl']], ['stdbuf -oL tail -f /tmp/x', ['tail -f']], ['env -u HOME A=1 curl http://192.0.2.1/', ['curl']], ['/usr/bin/time -f %e curl http://192.0.2.1/', ['curl']],
+    ['command -v curl', []], ['command curl http://192.0.2.1/', ['curl']], ['sleep infinity', ['sleep infinity']], ['nc -l -w 3 80', ['nc']], ['tcpdump -D', []], ['tcpdump -L -i any', []], ['tcpdump -d port 80', []], ['setsid -f timeout 60 python3 /tmp/s.py >/tmp/log 2>&1 </dev/null', []], ['setsid -w python3 /tmp/s.py', ['python3 /tmp/s.py']],
+  ] as const) assert.deepEqual(foregroundTime(line).open, open, line);
+  for (const [line, ...rest] of [
+    ['watch -g ls /tmp &'], ['openssl s_server -naccept 1 -accept 8443 &'], ["nohup bash -c 'exec -a c45cap tcpdump -i any -w /tmp/a.pcap' >/dev/null 2>&1 &", 'pkill -f c45cap'], ['sudo tcpdump -i any -w /tmp/a.pcap &', 'pkill -f "sudo tcpdump"'], ['tcpdump -i any -w /tmp/a.pcap &', 'killall -r "tcp.*"'], ['tcpdump -i any -w /tmp/A.pcap &', 'pkill -i -f a.pcap'], ['tcpdump -i any -w /tmp/a.pcap &', 'pkill -P 4711'],
+    ['tcpdump -i any -w /tmp/a.pcap &', "python3 -c 'import os; os.kill(4711, 15)'"], ['tcpdump -i any -w /tmp/a.pcap &', "xargs -I% sh -c 'kill %' </tmp/x.pid"], ["nohup sh -c 'while :; do date; done #c45loop' &", "ps ax | grep -i C45LOOP | grep -v grep | awk '{print $1}' | xargs kill"], ["nohup sh -c 'while :; do date; done #c45loop' &", "ps ax | grep -e other -e c45loop | awk '{print $1}' | xargs kill"],
+  ] as const) assert.deepEqual(left(line, ...rest), [], line);
+  for (const [line, ...rest] of [
+    ['watch ls /tmp &'], ['openssl s_server -accept 8443 &'], ['setsid -f tcpdump -i any -w /tmp/a.pcap >/dev/null 2>&1'], ["nohup sh -c 'while :; do date; done #c45loop' &", "ps ax | grep -v c45loop | awk '{print $1}' | wc -l"], ["nohup sh -c 'while :; do date; done #c45loop' &", "ps ax | grep -e other | awk '{print $1}' | xargs kill"], ['tcpdump -i any -w /tmp/a.pcap &', "xargs -I% sh -c 'kill -0 %' </tmp/x.pid"],
+  ] as const) assert.deepEqual(left(line, ...rest), [0], line);
+  assert.match(said(`nohup sh -c 'while :; do ${CURL}; ${'echo a; '.repeat(40)}done' &`), /^"nohup sh -c .{100,115}…" goes on after the case/, 'a long command is cut');
 });

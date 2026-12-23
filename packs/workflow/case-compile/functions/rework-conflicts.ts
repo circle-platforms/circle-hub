@@ -67,9 +67,10 @@ export interface Claim {
 
 /**
  * A conflict with the manual ends the rounds of a case until someone rules on it, so the analysis has to name the test case as the cause. One that has not
- * settled the cause and asks for another run may name a conflict beside it: such a case was left out while its analysis asked for one more comparison.
+ * settled the cause and asks for another run may name a conflict beside it, and is told to leave the cause out where it is not sure of it: such a case was
+ * left out while its analysis asked for one more comparison.
  */
-export const endsForConflict = (attribution: string | undefined): boolean => attribution === undefined || attribution === 'author_input';
+export const endsForConflict = (attribution: string | undefined): boolean => attribution === 'author_input';
 
 /** A recorded claim belongs to one failed case of one attempt. It is not itself a reason to stop. */
 export function conflictClaim(defaultPlanRun: string, failed: FailedCase, raw: unknown): Claim | null {

@@ -36,6 +36,8 @@ export interface RuntimeProfile {
 }
 export type ParsedProfile = { ok: true; profile: RuntimeProfile } | { ok: false; problems: Problem[] };
 export const oneLine = (value: unknown): value is string => typeof value === 'string' && value !== '' && value.trim() === value && !/[\r\n\v\f\u0085\u2028\u2029]/.test(value) && !value.startsWith('=');
+/** Whether a call types its command into the shell of a test host. */
+export const hostShellOf = (profile: { allowed: ReadonlyArray<Pick<AllowedCall, 'object' | 'method' | 'parameters'>> }) => (object: string, method: string): boolean => Object.values(profile.allowed.find((call) => call.object === object && call.method === method)?.parameters ?? {}).includes('host_shell');
 export function allowedCall(profile: RuntimeProfile, object: string, method: string): AllowedCall | null { return profile.allowed.find((v) => v.object === object && v.method === method) ?? null; }
 function neverSupplied(raw: Record<string, unknown>, method: RuntimeEntry | null, listed: Record<string, unknown>): { names: string[]; problem: string | null } {
   if (raw.unsupplied === undefined) return { names: [], problem: null };

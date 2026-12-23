@@ -1986,13 +1986,14 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   // A ruling of the case's own section: what the user said of the whole mind map is no word on this conflict.
   const ruled = new Set(waiting.filter((c) => extractScopeUserRulings(card, new Set([c.autoid, c.plan.item, c.recompose.item].filter(Boolean)), '').some((row) => row.target !== '')));
   // So does a case that an earlier pack left out for a conflict its analysis did not give as the cause.
-  for (const c of waiting) if (c.excluded === CLOSING.author_conflict && !ruled.has(c) && !endsForConflict((await lastFailedRun(state, c))?.attribution)) ruled.add(c);
-  const staysOut = new Set(waiting.filter((c) => !ruled.has(c)));
+  const unsettled = new Set<CaseState>();
+  for (const c of waiting) if (c.excluded === CLOSING.author_conflict && !ruled.has(c)) { const last = await lastFailedRun(state, c); if (last?.notes !== undefined && !endsForConflict(last.attribution)) unsettled.add(c); }
+  const staysOut = new Set(waiting.filter((c) => !ruled.has(c) && !unsettled.has(c)));
   for (const c of state.cases) {
     if (c.record_accepted === undefined && recordAccepted(c)) c.record_accepted = true;
     const row = c.stage === 'ready' ? said?.get(c.autoid)?.row : undefined, lost = row !== undefined && failedRow(row, blamed);
     if (row?.verdict === 'pass') passed.add(c); else if (row !== undefined) passed.delete(c);
-    const failed = (c.stage === 'excluded' && (c.gave_up !== undefined || ruled.has(c)) || lost) && c.record_accepted && existsSync(ready(c)) ? await lastFailedRun(state, c) : null;
+    const failed = (c.stage === 'excluded' && (c.gave_up !== undefined || ruled.has(c) || unsettled.has(c)) || lost) && c.record_accepted && existsSync(ready(c)) ? await lastFailedRun(state, c) : null;
     if (failed) again.set(c, failed);
     if (failed && lost) unread.add(c);
     const stale = c.stopped !== undefined && c.ready_sha256 === undefined && (c.prior?.length ?? 0) > 0;
@@ -2052,7 +2053,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     (c.prior ??= []).push({ plans: join(base, 'prior-plans'), returns: failed.dir, ...(failed.notes ? { notes: failed.notes } : {}), ...(failed.attribution && isAttribution(failed.attribution) ? { attribution: failed.attribution } : {}), ...(others.length ? { misread: true as const } : {}) });
     await giveBackRun(c);
     const unsent = neverSent(failed.row) ? await diagnosesOf(failed) : '';
-    c.carry = others.length ? `The checks of the last run were given the replies of other host commands (${others.slice(0, 3).join('; ').slice(0, 300)}), so that run says nothing of this plan. The plan may be handed in as it is` : unsent ? `The runner sent the device nothing of the last plan. Its reason: ${unsent}` : unread.has(c) ? 'This case did not pass its last run, and is written again under a newer version of the pack. See the task file for its last plan, device returns and failure analysis; the checks and the writing rules have changed since, so read them before keeping anything of that plan' : ruled.has(c) ? 'The user has ruled on what this case was left out for, and it is written again with new rounds. The ruling is in the task file, beside its last plan, device returns and failure analysis' : 'This case used its device rounds under an earlier version of the pack without passing, and is written again with new rounds. See the task file for its last plan, device returns and failure analysis; the checks and the writing rules have changed since, so read them before keeping anything of that plan';
+    c.carry = others.length ? `The checks of the last run were given the replies of other host commands (${others.slice(0, 3).join('; ').slice(0, 300)}), so that run says nothing of this plan. The plan may be handed in as it is` : unsent ? `The runner sent the device nothing of the last plan. Its reason: ${unsent}` : unread.has(c) ? 'This case did not pass its last run, and is written again under a newer version of the pack. See the task file for its last plan, device returns and failure analysis; the checks and the writing rules have changed since, so read them before keeping anything of that plan' : ruled.has(c) ? 'The user has ruled on what this case was left out for, and it is written again with new rounds. The ruling is in the task file, beside its last plan, device returns and failure analysis' : unsettled.has(c) ? 'An earlier version of the pack left this case out for a conflict with the manual that its analysis had not given as the cause. Nobody has ruled on it. It is written again with new rounds: see the task file for its last plan, device returns and failure analysis' : 'This case used its device rounds under an earlier version of the pack without passing, and is written again with new rounds. See the task file for its last plan, device returns and failure analysis; the checks and the writing rules have changed since, so read them before keeping anything of that plan';
   }
   state.renewed = state.plan_history!.length;
   // the lines read from the devices for the writers are read under the booking the compile is on now
@@ -2190,8 +2191,9 @@ async function noteSources(input: { autoid: string; item?: string; run?: string 
     }, commandsOf: async (reference: string) => {
       const at = /^tree:[0-9a-f]{64}(\/[^@]*)@/.exec(reference)?.[1], path = at === undefined ? null : canonicalPath(at);
       if (path === null || path.startsWith('/commands/')) return path === null ? null : [path];
-      const knowledge = await readKnowledge(planDir).catch(() => null), under = knowledge?.nodes.get(path)?.entries.find((entry) => entry.reference === reference)?.under;
-      return under === undefined ? null : under.split(', ').flatMap((command) => commandPath(knowledge!, command) ?? []);
+      const knowledge = await readKnowledge(planDir).catch(() => null), own = knowledge?.nodes.get(path)?.entries.find((entry) => entry.reference === reference)?.parameter?.commands;
+      // The heading an entry stands under is a guess: 78 paragraphs on one command were filed under another.
+      return own === undefined ? null : own.flatMap((command) => commandPath(knowledge!, command) ?? []);
     } }),
   };
 }

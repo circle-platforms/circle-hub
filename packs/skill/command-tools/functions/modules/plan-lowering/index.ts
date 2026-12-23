@@ -995,9 +995,11 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   requirements = ir.execution_requirements?.map((row, i) => ({ ...row, after: placedAt(row.after, `/execution_requirements/${i}/after`) }));
   const scripts = sub(ir.scripts, '/scripts');
   if (problems.length) return { ok: false, problems };
-  // The Hub names the assertion of a linear plan by its place; the writer may name it by the id it gave the expectation.
+  // The Hub names the assertion of a linear plan by its place; the writer may name it by the id it gave the expectation. Numbers that are all places are places,
+  // also where the ids are numbers that no longer agree with them.
+  const unnamed = ir.blocks?.length ? 0 : (ir.expects ?? []).filter((e) => e.id === undefined).length;
   const nth = new Map(ir.blocks?.length ? [] : (ir.expects ?? []).flatMap((e, i): Array<[string, string]> => (e.id === undefined ? [] : [[e.id, String(i + 1)]])));
-  const slotsMap = (ir.slot_bindings ?? (ctx.recomposition?.expected_slots ?? []).map((s) => ({ slot: s, assertions: [] as string[] }))).map((row) => ({ ...row, assertions: row.assertions.map((id) => nth.get(id) ?? id) }));
+  const slotsMap = (ir.slot_bindings ?? (ctx.recomposition?.expected_slots ?? []).map((s) => ({ slot: s, assertions: [] as string[] }))).map((row) => ({ ...row, assertions: row.assertions.every((id) => /^[1-9]\d*$/.test(id) && Number(id) <= nth.size + unnamed) ? row.assertions : row.assertions.map((id) => nth.get(id) ?? id) }));
   const obligations = ir.obligations ? sub(ir.obligations, '/obligations') : undefined;
   const applied = appliedBindings(ir.address_bindings, addrResult.resolved, uses.map((use) => ({ ...use, pointer: sentPointer(use.pointer) })));
   const data: Record<string, unknown> = {

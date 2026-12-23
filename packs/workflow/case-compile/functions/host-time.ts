@@ -9,8 +9,11 @@ export const HOST_READ_SECONDS = 10;
 
 /** A word as the command gets it; `open` when the shell fills in a part of it as it runs: a variable, the output of a command. */
 interface Word { text: string; open: boolean }
-/** A command with its words, or what the shell runs itself: a loop, a list in braces or parentheses, an if or a case with its branches. `endless` is the name of a loop that never ends by itself, `reads` marks one that takes in all it is given. */
-interface Part { kind: 'command' | 'loop' | 'list' | 'subshell'; words: Word[]; body: Unit[]; branches: Unit[][]; endless: string | null; reads?: boolean }
+/**
+ * A command with its words, or what the shell runs itself: a loop, a list in braces or parentheses, an if or a case with its branches. `steady` is the name
+ * of a loop whose condition never changes, `endless` says that nothing in it ends it either, and `reads` marks a loop that takes in all it is given.
+ */
+interface Part { kind: 'command' | 'loop' | 'list' | 'subshell'; words: Word[]; body: Unit[]; branches: Unit[][]; steady: string | null; endless: boolean; reads?: boolean }
 /** What one "&" stands behind: the pipes that && and || join, each with its loops and groups whole. */
 interface Unit { pipes: Part[][]; background: boolean; text: string }
 
@@ -22,18 +25,21 @@ const STEADY = {
   while: /^(?::|(?:\/\S*\/)?true|sleep [\d.]+[smhd]?|\[ 1 \]|\[\[ 1 \]\]|test 1|\(\( *[1-9]\d* *\)\)|! (?:\/\S*\/)?false)$/,
   until: /^(?:(?:\/\S*\/)?false|\(\( *0 *\)\)|! (?::|(?:\/\S*\/)?true))$/,
 };
-/** Whether something in a loop can end it: a break out of as many loops, the end of the shell that runs it, or what cannot be looked into. A break in parentheses or in a pipe ends only that. */
+/**
+ * Whether something in a loop is there to end it: a break out of as many loops, or the end of the shell that runs it. A break in parentheses or in a pipe
+ * ends only that. A command that fails under "set -e", and a text that eval or source reads, may end it too: neither is there for it, and the loop that
+ * was found in the following cases had nobody to end it.
+ */
 const leaves = (units: readonly Unit[], loops = 1): boolean => units.some((unit) => !unit.background && unit.pipes.some((pipe) => pipe.length === 1 && pipe.some((part) => {
   if (part.kind === 'subshell') return false;
   if (part.kind !== 'command') return [part.body, ...part.branches].some((list) => leaves(list, part.kind === 'loop' ? loops + 1 : loops));
   const [first = '', second] = part.words.map((word) => word.text).filter((text) => text !== '!');
   if (first === 'break') return !/^\d+$/.test(second ?? '1') || Number(second ?? 1) >= loops;
-  return first === 'exec' ? second !== undefined : /^(?:exit|return|eval|source|\.)$/.test(first) || first === 'kill' && part.words.some(({ text }) => /^(?:0|-?\$\$|\$\{?BASHPID\}?)$/.test(text));
+  return first === 'exec' ? second !== undefined : /^(?:exit|return)$/.test(first) || first === 'kill' && part.words.some(({ text }) => /^(?:0|-?\$\$|\$\{?BASHPID\}?)$/.test(text));
 })));
 
-/** What the shell reads a line as; nothing where it refuses the line and runs none of it. `failing` says that a command that fails ends every loop in it, as "set -e" does. */
-function unitsOf(line: string, failing = false): Unit[] {
-  failing ||= /\bset +-\w*e|\berrexit\b/.test(line);
+/** What the shell reads a line as; nothing where it refuses the line and runs none of it. `dash` is the sh of the hosts, which has no [[ and no ((: as a condition they fail, and "for ((" is refused. */
+function unitsOf(line: string, dash = false): Unit[] {
   let i = 0, depth = 0, broken = false, closed = false;
   const blank = (): void => { while (line[i] === ' ' || line[i] === '\t') i++; if (line[i] === '#') while (i < line.length && line[i] !== '\n') i++; };
   const lines = (): void => { while (blank(), line[i] === '\n') i++; };
@@ -78,24 +84,25 @@ function unitsOf(line: string, failing = false): Unit[] {
   const redirect = (): boolean => { blank(); REDIRECTS.lastIndex = i; const found = REDIRECTS.exec(line); if (found) { i += found[0].length; broken ||= !argument(); } return found !== null; };
   const command = (): Part => {
     const name = reserved(), from = i;
-    const part = (kind: Part['kind'], body: Unit[], branches: Unit[][] = [], endless: string | null = null): Part => { closed = !redirect(); while (redirect()); return { kind, words: [], body, branches, endless }; };
-    const simple = (words: Word[]): Part => { closed = false; return { kind: 'command', words, body: [], branches: [], endless: null }; };
+    const part = (kind: Part['kind'], body: Unit[], branches: Unit[][] = [], steady: string | null = null): Part => { closed = !redirect(); while (redirect()); return { kind, words: [], body, branches, steady, endless: steady !== null && !leaves(body) }; };
+    const simple = (words: Word[]): Part => { closed = false; return { kind: 'command', words, body: [], branches: [], steady: null, endless: false }; };
     const whole = (): Part => { const text = line.slice(from, i); while (redirect()); return simple([{ text, open: false }]); };
     // The list behind the name of a function runs when the function is called, not here.
     const defined = (): Part => { lines(); if (command().kind === 'command') broken = true; return simple([]); };
-    const loop = (head: string, body: Unit[], steady: boolean): Part => part('loop', body, [], steady && !failing && !leaves(body) ? `${name} ${head}` : null);
+    const loop = (head: string, body: Unit[], steady: boolean): Part => part('loop', body, [], steady ? `${name} ${head}` : null);
     if (name === 'while' || name === 'until') {
       i += name.length; blank();
       const start = i, condition = some(), head = line.slice(start, i).replace(/[\s;]+$/, ''), last = condition.at(-1);
       expect('do'); const body = some(); expect('done');
       // The status of a list is that of its last command.
       const test = last?.background === false && last.pipes.length === 1 && last.pipes[0]!.length === 1 ? last.pipes[0]![0]!.words.map((item) => item.text).join(' ') : '';
-      return { ...loop(head, [...condition, ...(STEADY[name === 'while' ? 'until' : 'while'].test(test) ? [] : body)], STEADY[name].test(test)), reads: name === 'while' && /^(?:IFS=\S* )?read\b/.test(test) && !leaves(body) };
+      const fails = dash && /^(?:\[\[|\(\()/.test(test), idle = fails ? name === 'while' : STEADY[name === 'while' ? 'until' : 'while'].test(test);
+      return { ...loop(head, [...condition, ...(idle ? [] : body)], fails ? name === 'until' : STEADY[name].test(test)), reads: name === 'while' && /^(?:IFS=\S* )?read\b/.test(test) && !leaves(body) };
     }
     if (name === 'for' || name === 'select') {
       i += name.length; blank();
       const start = i;
-      if (line.startsWith('((', i)) close(); else { word(); lines(); if (line.startsWith('in', i)) while (argument()); }
+      if (line.startsWith('((', i)) { broken ||= dash; close(); } else { word(); lines(); if (line.startsWith('in', i)) while (argument()); }
       const head = line.slice(start, i).trim(), condition = /^\(\([^;]*;\s*([^;]*?)\s*;/.exec(head)?.[1];
       if (blank(), line[i] === ';') i++;
       expect('do'); const body = some(); expect('done');
@@ -123,7 +130,7 @@ function unitsOf(line: string, failing = false): Unit[] {
       expect('esac'); return part('list', [], branches);
     }
     if (name === '{') { i++; const body = some(); expect('}'); return part('list', body); }
-    if (name === '[[') { const end = line.indexOf(']]', i); i = end < 0 ? line.length : end + 2; return whole(); }
+    if (name === '[[') { const end = /\s\]\](?=[\s;&|)]|$)/.exec(line.slice(i)); i = end ? i + end.index + end[0].length : line.length; return whole(); }
     if (name === 'function') { i += name.length; word(); if (blank(), line[i] === '(') close(); return defined(); }
     if (CLOSES.has(name)) { broken = true; return simple([]); }
     if (name === '!' || name === 'time') { i += name.length; blank(); const rest = name === 'time' && /^[;&\n)]?$/.test(line[i] ?? '') ? simple([]) : command(); return name === '!' ? { ...rest, words: [{ text: name, open: false }, ...rest.words] } : rest; }
@@ -152,7 +159,7 @@ function unitsOf(line: string, failing = false): Unit[] {
         do { lines(); broken ||= pipe.length > 0 && reserved() === '!'; pipe.push(command()); blank(); } while (line[i] === '|' && line[i + 1] !== '|' && (i += line[i + 1] === '&' ? 2 : 1));
         pipes.push(pipe);
       } while ((line.startsWith('&&', i) || line.startsWith('||', i)) && (i += 2));
-      units.push({ pipes, background: line[i] === '&', text: line.slice(from, i).trim() });
+      units.push({ pipes, background: line[i] === '&' || forks(pipes), text: line.slice(from, i).trim() });
       // Without a separator only what closes the list may follow, and one of its words only right behind another one or a bracket.
       if (line[i] === '&' || line[i] === ';' && !/[;&]/.test(line[i + 1] ?? '')) i++;
       else if (line[i] !== '\n' && (!ended() || !closed && CLOSES.has(reserved()))) broken = true;
@@ -165,6 +172,8 @@ function unitsOf(line: string, failing = false): Unit[] {
   return broken || i < line.length ? [] : units;
 }
 
+/** Whether a list is one command that setsid -f starts in the background by itself. */
+const forks = (pipes: Part[][]): boolean => pipes.length === 1 && pipes[0]!.length === 1 && /^(?:\S+ )*?(?:\/\S*\/)?setsid (?:-[cw]+ )*(?:-[cw]*f[cw]*|--fork) /.test(pipes[0]![0]!.words.map((word) => word.text).join(' '));
 const secondsOf = (text: string | undefined): number | null => { const m = /^(\d+(?:\.\d+)?)([smhd]?)$/.exec(text ?? ''); return m ? Number(m[1]) * ({ m: 60, h: 3600, d: 86400 }[m[2]!] ?? 1) : null; };
 interface Options { has: (...names: string[]) => boolean; of: (...names: string[]) => string | undefined; rest: Word[] }
 /** The options of a program, a word of letters read letter by letter as getopt reads it. `valued` are the letters that take a value, `long` the long names that take the next word for one. */
@@ -188,7 +197,7 @@ interface Run { program: string; process: Process; args: Word[]; limit?: number 
 const STARTERS: Readonly<Record<string, string>> = { nohup: '', exec: 'a', command: '', builtin: '', env: 'uCS', setsid: '', time: 'fo', nice: 'n', ionice: 'cnpPu', stdbuf: 'ioe', sudo: 'CDghprRtTuU' };
 function runOf(words: readonly Word[]): Run {
   const text = (n: number): string => words[n]?.text ?? '', name = (n: number): string => text(n).split('/').at(-1)!;
-  let at = 0, sudo = -1, limit: number | null | undefined;
+  let at = 0, sudo = -1, limit: number | null | undefined, called: string | undefined;
   for (;;) {
     if (text(at) === '!' || /^[A-Za-z_]\w*\+?=/.test(text(at))) { at++; continue; }
     if (name(at) === 'timeout') {
@@ -200,20 +209,20 @@ function runOf(words: readonly Word[]): Run {
     const valued = Object.hasOwn(STARTERS, name(at)) ? STARTERS[name(at)]! : null;
     if (valued === null || name(at) === 'command' && /^-[vV]/.test(text(at + 1))) break;
     if (name(at) === 'sudo') sudo = at;
+    // exec -a gives the process another first word, and its command line is all it changes.
+    if (name(at) === 'exec' && text(at + 1) === '-a') called = text(at + 2);
     for (at++; /^-./.test(text(at)); at++) if (text(at).length === 2 && text(at) !== '--' && valued.includes(text(at)[1]!)) at++;
   }
   const from = (n: number): string => words.slice(n).map((item) => item.text).join(' ');
-  return { program: text(at), args: words.slice(at + 1), process: { name: name(at), lines: [from(at), ...(sudo < 0 ? [] : [from(sudo)])], sure: !words.slice(at).some((item) => item.open) }, ...(limit === undefined ? {} : { limit }) };
+  return { program: text(at), args: words.slice(at + 1), process: { name: name(at), lines: [called === undefined ? from(at) : [called, ...words.slice(at + 1).map((item) => item.text)].join(' '), ...(sudo < 0 ? [] : [from(sudo)])], sure: !words.slice(at).some((item) => item.open) }, ...(limit === undefined ? {} : { limit }) };
 }
 const SHELLS = /^(?:ba|da|a|k|z)?sh$/;
-/** What stands behind -c of a shell, and whether a loop in it may end by a command that fails; null for anything else. */
+/** What stands behind -c of a shell, and whether that shell is the dash the hosts have as sh; null for anything else. */
 function scriptOf({ process, args }: Run): [string, boolean] | null {
   if (!SHELLS.test(process.name)) return null;
-  let n = 0, inline = false, failing = false;
-  for (; /^[-+]./.test(args[n]?.text ?? ''); n++) { const { text } = args[n]!; inline ||= /^-\w*c/.test(text); failing ||= /^-\w*e/.test(text); if (/^[-+]\w*[oO]$/.test(text)) n++; }
-  const text = args[n]?.text ?? '';
-  // sh is dash on the hosts, which knows neither [[ nor (( and has them fail.
-  return inline ? [text, failing || /^(?:da|a)?sh$/.test(process.name) && /\[\[|(?:^|[^$(])\(\(/.test(text)] : null;
+  let n = 0, inline = false;
+  for (; /^[-+]./.test(args[n]?.text ?? ''); n++) { const { text } = args[n]!; inline ||= /^-\w*c/.test(text); if (/^[-+]\w*[oO]$/.test(text)) n++; }
+  return inline ? [args[n]?.text ?? '', /^(?:da|a)?sh$/.test(process.name)] : null;
 }
 
 /** Something nothing in its line limits: whether it never ends by itself either, its process, those that read what it writes into a pipe and end it with them, and the word timeout can stand in front of, if there is one. */
@@ -232,7 +241,7 @@ function readsAll(part: Part): boolean {
 }
 
 /** The time of a command by its own words, or the command itself when nothing in them limits it. What is not known to wait counts as nothing. */
-function commandTime(part: Part, launched: readonly Time[]): Time {
+function commandTime(part: Part, launched: Time[]): Time {
   const run = runOf(part.words), { args } = run, { name } = run.process, texts = args.map((word) => word.text), file = texts.find((text) => !text.startsWith('-')), script = scriptOf(run);
   const open = (said = name, endless = false): Time => ({ seconds: 0, open: [{ name: said, endless, process: run.process, readers: [], limit: run.program }] });
   const takes = (seconds: number | null): Time => (seconds === null ? open() : { seconds, open: [] });
@@ -270,6 +279,8 @@ function commandTime(part: Part, launched: readonly Time[]): Time {
     case 'watch': return open(name, !optionsOf(args, 'nq').has('g', 'chgexit', 'q', 'equexit'));
     case 'top': { const { of } = optionsOf(args, 'nduUpowE'), times = Number(of('n') ?? 0); return times ? takes((times - 1) * Number(of('d') ?? 3)) : open(name, true); }
     case 'openssl': return /^s_(?:client|time|server)$/.test(texts[0] ?? '') ? open(`openssl ${texts[0]}`, texts[0] === 's_server' && !texts.includes('-naccept')) : takes(0);
+    // What the line has stopped is over for a wait behind it.
+    case 'kill': case 'pkill': case 'killall': if (launched.length && !texts.includes('-0')) launched.splice(0, launched.length, { seconds: 0, open: [] }); return takes(0);
     // It waits for what the line put into the background, and otherwise for what an earlier line did.
     case 'wait': return !launched.length || launched.some((time) => time.open.length) ? open() : takes(Math.max(...launched.map((time) => time.seconds)));
     default: return PEERS.has(name) ? open() : takes(0);
@@ -278,26 +289,23 @@ function commandTime(part: Part, launched: readonly Time[]): Time {
 /** What a list keeps its shell waiting for: its pipes one after the other, the commands of a pipe at once, and of an if the longest branch. `launched` collects what goes into the background. */
 function foreground(units: readonly Unit[], shell: Shell, launched: Time[] = []): Time {
   const total: Time = { seconds: 0, open: [] };
-  let sure = true;
   for (const unit of units) {
     const time: Time = { seconds: 0, open: [] };
     for (const pipe of unit.pipes) {
       const parts = pipe.map((part): Time => {
         if (part.kind === 'command') return commandTime(part, launched);
         const body = foreground(part.body, shell, launched), branches = part.branches.map((branch) => foreground(branch, shell, launched));
-        const loop: Open[] = part.endless === null ? [] : [{ name: part.endless, endless: true, process: shell.process, readers: [], limit: shell.limit }];
+        const loop: Open[] = part.steady === null ? [] : [{ name: part.steady, endless: part.endless, process: shell.process, readers: [], limit: shell.limit }];
         return { seconds: body.seconds + Math.max(0, ...branches.map((branch) => branch.seconds)), open: [...loop, ...body.open, ...branches.flatMap((branch) => branch.open)] };
       });
       time.seconds += Math.max(...parts.map((part) => part.seconds));
       time.open.push(...parts.flatMap((part, n) => {
         const behind = pipe.slice(n + 1), readers = behind.map((reader) => (reader.kind === 'command' ? runOf(reader.words).process : shell.process));
-        return part.open.map((open) => ({ ...open, readers: [...open.readers, ...readers], endless: open.endless && sure && behind.every(readsAll) }));
+        return part.open.map((open) => ({ ...open, readers: [...open.readers, ...readers], endless: open.endless && behind.every(readsAll) }));
       }));
     }
     if (unit.background) { launched.push(time); continue; }
     total.seconds += time.seconds; total.open.push(...time.open);
-    // Behind a way out nothing is sure to run.
-    if (leaves([unit])) sure = false;
   }
   return total;
 }
@@ -314,7 +322,8 @@ export function hostTimeProblem(line: string, timeout: unknown): string | null {
   const limit = typeof timeout === 'number' ? timeout : HOST_READ_SECONDS, { seconds, open } = foreground(unitsOf(line), TERMINAL);
   if (!open.length && seconds < limit) return null;
   const inFront = Math.max(1, Math.floor(limit) - 2), loop = open.find((item) => /^(?:while|until|for) /.test(item.name));
-  const said = open.length ? `${[...new Set(open.map((item) => item.name))].join(', ')} runs in the foreground and nothing in the line limits its time` : `the line may take ${seconds} s by its own words`;
+  const until = open.length > 0 && open.every((item) => !item.endless && /^(?:while|until|for) /.test(item.name)) ? 'until a command in it ends it, and the line does not say when that is' : 'and nothing in the line limits its time';
+  const said = open.length ? `${[...new Set(open.map((item) => item.name))].join(', ')} runs in the foreground ${until}` : `the line may take ${seconds} s by its own words`;
   const limited = loop?.limit === null ? `timeout in front of a loop or a parenthesis is a syntax error: write timeout ${inFront} bash -c '<the loop>'` : `Write timeout ${inFront} in front of ${loop ? loop.limit : 'it'}`;
   return `${said}, while the executor reads its reply for ${limit} s${typeof timeout === 'number' ? '' : ' (keywords.timeout is absent)'}. A reply that comes later is taken for the reply of the next command, and every reading on this host is one command late from there on, in the following cases too. `
     + (open.length ? `${limited}, or timeout <seconds> with a larger keywords.timeout, or run it in the background into a file and read the file in a later step` : `Set keywords.timeout to ${Math.ceil(seconds) + 5} or more, or move the waiting into a SLEEP step`);
@@ -337,10 +346,10 @@ function finds({ process: { name }, args }: Run, target: Process): boolean {
 function lookedUp(pipe: readonly Part[], target: Process): boolean | undefined {
   const runs = pipe.map((part) => runOf(part.words)), search = runs.find((run) => /^(?:pgrep|pidof)$/.test(run.process.name));
   if (search) return finds(search, target);
-  const filter = runs.some((run) => run.process.name === 'ps') ? runs.filter((run) => /^[ef]?grep$/.test(run.process.name)).map((run) => optionsOf(run.args, 'efmABC')).find((options) => !options.has('v')) : undefined;
+  const filter = runs.some((run) => run.process.name === 'ps') ? runs.filter((run) => /^[ef]?grep$/.test(run.process.name)).map(({ args }) => ({ args, ...optionsOf(args, 'efmABC') })).find((options) => !options.has('v')) : undefined;
   if (!filter) return undefined;
-  const pattern = filter.of('e') ?? filter.rest[0]?.text ?? '';
-  return !target.sure || filter.rest[0]?.open === true || target.lines.some((line) => matches(pattern, line));
+  const several = filter.args.flatMap((word, n, all) => (/^-\w*e$/.test(word.text) ? [all[n + 1]?.text ?? ''] : [])), patterns = several.length ? several : [filter.of('e') ?? filter.rest[0]?.text ?? ''];
+  return !target.sure || filter.rest[0]?.open === true || patterns.some((pattern) => target.lines.some((line) => matches(pattern, line, filter.has('i'))));
 }
 /** Whether a command ends a process: by a number, which says nothing here but where `numbered` knows it, or by what it looks for. */
 function ends(run: Run, pipe: readonly Part[], target: Process, numbered: (text: string) => boolean): boolean {
@@ -350,7 +359,7 @@ function ends(run: Run, pipe: readonly Part[], target: Process, numbered: (text:
   if (/^(?:python[\d.]*|perl)$/.test(name)) return texts.some((text) => /\bp?kill|terminate/.test(text));
   if (name !== 'kill' && name !== 'xargs') return /^(?:reboot|shutdown|poweroff|halt)$/.test(name);
   const at = name === 'kill' ? 0 : texts.findIndex((text) => /^(?:\/\S*\/)?kill$/.test(text)) + 1, [first = '', second = ''] = texts.slice(at);
-  if (name === 'xargs' && at === 0) return false;
+  if (name === 'xargs' && at === 0) return texts.some((text, n) => SHELLS.test(text) && texts.slice(n + 1).some((script) => /(?:^|[\s;&|])kill\s+(?!-0\b)/.test(script))) && (lookedUp(pipe, target) ?? true);
   // The signal is a word of its own, -s TERM, or part of one, -TERM, -9 or -sTERM.
   const apart = /^(?:-[sn]|--signal)$/.test(first), joined = !apart && /^-(?!-$)./.test(first), signal = apart ? second : joined ? first.replace(/^-(?:-signal=|s(?=[A-Z\d])|n(?=\d))?/, '') : 'TERM';
   if (HARMLESS.test(signal)) return false;
@@ -402,9 +411,9 @@ export function stopsCommand(line: string, running: string): boolean {
   return open.length > 0 && open.every((item) => stopped(marks, at, item));
 }
 
-/** The ways to end this one. A loop typed at the terminal has no command line of its own and takes nothing in front of it. The sh of the hosts is dash, which refuses the loops only bash knows. */
+/** The ways to end this one. A loop typed at the terminal has no command line of its own and takes nothing in front of it. The sh of the hosts is dash, which refuses the loops only bash knows. The number of the loop alone, without the minus sign, leaves the program it runs. */
 function waysToEnd({ process, limit, readers }: Open): string {
-  if (process === TERMINAL.process) return `The terminal's own shell runs it, whose command line is only its name: pkill -f finds no word of it, and timeout in front of a loop or a parenthesis is a syntax error. Start it as timeout <seconds> bash -c '<the loop>' &${readers.length ? '' : ', or write echo $! >/tmp/<name>.pid right behind its & and end the plan with kill $(cat /tmp/<name>.pid)'}.`;
+  if (process === TERMINAL.process) return `The terminal's own shell runs it, whose command line is only its name: pkill -f finds no word of it, and timeout in front of a loop or a parenthesis is a syntax error. Start it as timeout <seconds> bash -c '<the loop>' &${readers.length ? '' : ', or write echo $! >/tmp/<name>.pid right behind its & and end the plan with kill -- -$(cat /tmp/<name>.pid), which ends the loop and what it runs'}.`;
   return limit === null ? 'Stop it at the end of the plan with pkill -f <a word of the text behind -c>.' : `Write timeout <seconds> in front of ${limit}, or stop it at the end of the plan with pkill -f <a word of its command line>; a redirection is no part of that line.`;
 }
 /** The command of a step on a test host, and the host it is typed on. isHostShell says what a call is by the profile of the run. */

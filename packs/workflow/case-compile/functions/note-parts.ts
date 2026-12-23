@@ -33,6 +33,8 @@ export interface NoteSources {
 }
 
 const commandWords = (path: string): string => decodeURIComponent(path.split('/').slice(2).join(' '));
+/** An author names a setting by the last word of its command, also one he leaves as it is: 44 of 75 cases of one compile did. A short word stands in others too. */
+const lastWord = (path: string): string => { const word = decodeURIComponent(path.split('/').at(-1)!); return word.length > 5 ? word : commandWords(path); };
 /**
  * What of an entry is no command of this case: the plan that ran sends none of the commands the entry speaks of, and no line of the author has their words. Six of
  * ten conflicts recorded in one compile quoted such an entry; two of the cases left out for it passed on the device later.
@@ -40,7 +42,7 @@ const commandWords = (path: string): string => decodeURIComponent(path.split('/'
 function foreignCommands(packet: unknown, about: readonly string[] | null, authored: readonly string[]): readonly string[] | null {
   const sent = isRecord(packet) && Array.isArray(packet.commands) ? packet.commands.filter(isRecord).map((one) => String(one.path)) : [];
   if (!about?.length || !sent.length) return null;
-  const related = (path: string): boolean => sent.some((one) => one === path || one.startsWith(path + '/') || path.startsWith(one + '/')) || authored.some((line) => line.includes(commandWords(path)));
+  const related = (path: string): boolean => sent.some((one) => one === path || one.startsWith(path + '/') || path.startsWith(one + '/')) || authored.some((line) => line.includes(commandWords(path)) || line.includes(lastWord(path)));
   return about.some(related) ? null : about.map(commandWords);
 }
 

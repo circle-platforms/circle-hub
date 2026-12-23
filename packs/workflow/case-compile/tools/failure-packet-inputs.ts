@@ -8,19 +8,22 @@ import { buildFailurePacket, checkedCall, checkedStep, failedChecksOfLog, packet
 import { commandPath, nodeBlock, type BriefKnowledge } from '../functions/authoring-brief.ts';
 import { callName, parsePriorPlanSnapshot, planShown, scriptHost, textsGiven, type PlanShown, type PriorPlanSnapshot, type PriorRoundRecord } from '../functions/rework-history.ts';
 import { isRecord } from '../functions/text.ts';
+import { hostShellOf } from '../functions/profile.ts';
 import { readSlots } from '../functions/slots.ts';
 import { planDataOf } from '../functions/subject.ts';
 import { hostFileTexts } from '../functions/generated/skills/command-tools/plan-lowering/host-file.ts';
 import { scriptCall } from '../functions/generated/skills/command-tools/plan-lowering/host-script.ts';
 
 export interface FailurePacketBuilt { packet: FailurePacket; rendered: string; file: string }
-/** The steps a plan sent and what it expected of them, each step with the host a script runs on; a file it put on a host reads as its first line. */
-function planSent(text: string): PlanSent | null {
+/** Whether a call goes to the shell of a test host. */
+type OnHost = (object: string, method: string) => boolean;
+/** The steps a plan sent and what it expected of them, each step with the host a script runs on; a file it put on a host reads as its first line. The line is that of a device command: a host has a ping and a curl of its own. */
+function planSent(text: string, onHost: OnHost): PlanSent | null {
   try {
     const read = readSlots(planDataOf(JSON.parse(text) as Record<string, unknown>));
     if (!read.ok) return null;
     const lines = hostFileTexts(read.slots.steps.map((step) => ({ object: callName(step), line: typeof step.args[0] === 'string' ? step.args[0] : '' }))), scripts = read.slots.scripts ?? [];
-    return { steps: read.slots.steps.map((step, i) => ({ ...(step.description ? { description: step.description } : {}), ...(typeof step.args[0] === 'string' ? { line: step.args[0] } : {}), command: `${callName({ ...step, host: scriptHost(step, scripts) })}: ${scriptCall(step, scripts) ?? lines[i]!.split('\n', 1)[0]}` })), expects: read.slots.expects.map((e) => ({ text: e.text, after: e.after, ...(e.count === undefined ? {} : { count: e.count }) })) };
+    return { steps: read.slots.steps.map((step, i) => ({ ...(step.description ? { description: step.description } : {}), ...(typeof step.args[0] === 'string' && !onHost(step.object, step.method) ? { line: step.args[0] } : {}), command: `${callName({ ...step, host: scriptHost(step, scripts) })}: ${scriptCall(step, scripts) ?? lines[i]!.split('\n', 1)[0]}` })), expects: read.slots.expects.map((e) => ({ text: e.text, after: e.after, ...(e.count === undefined ? {} : { count: e.count }) })) };
   } catch { return null; }
 }
 /** The kind of call a check reads: its method, and its command up to the first value in it. */
@@ -75,7 +78,8 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
     if (body === null) continue;
     try { snapshot = parsePriorPlanSnapshot(JSON.parse(body), params.caseIds, 'the plan that ran'); plan = { file, text: body, summary: snapshot.text, ...planPart(snapshot, textsGiven(params.priorRounds ?? [])) }; break; } catch { }
   }
-  const sent = plan ? planSent(plan.text) : null;
+  const profile = await text(join(dirname(returns), 'plan-run', 'sources', 'profile.json')).then((body): unknown => JSON.parse(body ?? 'null')).catch(() => null), onHost: OnHost = isRecord(profile) && Array.isArray(profile.allowed) ? hostShellOf({ allowed: profile.allowed.filter(isRecord) as never }) : () => false;
+  const sent = plan ? planSent(plan.text, onHost) : null;
   // The cases of this round whose failed check looks for the same text in the output of the same kind of command.
   const symptom = (checks: ReturnType<typeof failedChecksOfLog>['checks'], of: PlanSent | null): Set<string> => new Set(checks.flatMap((c) => { const call = checkedCall(c, of); return call ? [JSON.stringify([c.expected, callKind(call)])] : []; }));
   const ownChecks = log ? failedChecksOfLog(log.text).checks : [], own = symptom(ownChecks, sent), sameCheck: string[] = [];
@@ -85,8 +89,8 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
   for (const check of ownChecks) { const path = placeOf(checkedStep(check, sent)); if (path !== null && !read.has(path)) read.set(path, { kind: 'computed', command: decodeURIComponent(path.split('/').slice(2).join(' ')), failed: [], passed: [] }); }
   if (own.size || read.size) {
     // The device names a case by its autoid and a plan by the item of its run: the run record of the round has both.
-    const record = JSON.parse(await text(join(dirname(returns), 'plan-run', 'run.json')) ?? '{}') as Record<string, unknown>;
-    const autoidOf = new Map((Array.isArray(record.items) ? record.items.filter(isRecord) : []).map((item) => [String(item.id), isRecord(item.fields) ? String(item.fields.autoid ?? item.id) : String(item.id)]));
+    const record = await text(join(dirname(returns), 'plan-run', 'run.json')).then((body): unknown => JSON.parse(body ?? 'null')).catch(() => null);
+    const autoidOf = new Map((isRecord(record) && Array.isArray(record.items) ? record.items.filter(isRecord) : []).map((item) => [String(item.id), isRecord(item.fields) ? String(item.fields.autoid ?? item.id) : String(item.id)]));
     const readyPlans = new Map<string, string>();
     for (const k of await readdir(join(root, 'cases')).catch(() => [] as string[])) for (const name of await readdir(join(root, 'cases', k, 'ready')).catch(() => [] as string[])) {
       const body = name.endsWith('.json') ? await text(join('cases', k, 'ready', name)) : null;
@@ -102,7 +106,7 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
     }
     others.delete(String(row.item));
     for (const [autoid, other] of others) {
-      const plan = readyPlans.get(autoid), theirs = plan === undefined ? null : planSent(plan), file = typeof other.row.log === 'string' ? join(other.dir, other.row.log) : null;
+      const plan = readyPlans.get(autoid), theirs = plan === undefined ? null : planSent(plan, onHost), file = typeof other.row.log === 'string' ? join(other.dir, other.row.log) : null;
       if (theirs === null || file === null) continue;
       if (other.row.verdict === 'pass') {
         for (const path of new Set(theirs.expects.map((e) => placeOf(theirs.steps[e.after - 1])))) if (path !== null) read.get(path)?.passed.push({ case: autoid, log: file });
@@ -118,7 +122,7 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
   const rejected = [...rejections('syntax_rejected'), ...rejections('execution_refused')];
   // Commands: what the device rejected first, then what the plan sends, each once by its place in the locked tree.
   const commands: Array<{ command: string; path: string | null; text: string }> = [], seen = new Set<string>();
-  const wanted = [...rejected.map((r) => ({ command: r.command, must: true })), ...(params.extraCommands ?? []).map((command) => ({ command, must: true })), ...[...(snapshot?.blocks ?? []), ...(snapshot?.steps ?? [])].map((sent) => ({ command: sent.commandText ?? '', must: false }))];
+  const wanted = [...rejected.map((r) => ({ command: r.command, must: true })), ...(params.extraCommands ?? []).map((command) => ({ command, must: true })), ...[...(snapshot?.blocks ?? []), ...(snapshot?.steps ?? [])].filter((sent) => !onHost(String(sent.object), String(sent.method))).map((sent) => ({ command: sent.commandText ?? '', must: false }))];
   for (const want of wanted) {
     if (!want.command.trim() || params.knowledge === null) continue;
     const path = commandPath(params.knowledge, want.command), node = path === null ? undefined : params.knowledge.nodes.get(path);

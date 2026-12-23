@@ -80,11 +80,19 @@ test('the cases of all batches of the round whose checks read the same device co
     for (const [k, name, , dir] of cases) { await put(`cases/${k}/ready/${k}.json`, plan(`doc-1:c-${k}`, name, `up ${name}`)); await put(`round/${dir}/j/${k}/log.txt`, log(name, `up ${name}`)); }
     for (const dir of ['returns-1', 'returns-1-b2']) await put(`round/${dir}/index.json`, { schema: 'device-returns@1', jobs: [{ job: 'j', plan_run: null, rows: cases.filter((one) => one[3] === dir).map(([k, , verdict]) => ({ item: `9000${k}`, verdict, log: `j/${k}/log.txt`, sessions: {}, syntax_rejected: [], execution_refused: [] })) }] });
     await put('round/plan-run/run.json', { items: cases.map(([k]) => ({ id: `doc-1:c-${k}`, fields: { autoid: `9000${k}` } })) });
-    const made = await makeFailurePacket({ cwd, returnsHint: 'round/returns-1', outPath: 'round/analysis/00.json', caseIds: new Set(['900000', 'doc-1:c-00']), round: 1, pack: 'case-compile@test', knowledge: KNOWLEDGE });
+    const make = () => makeFailurePacket({ cwd, returnsHint: 'round/returns-1', outPath: 'round/analysis/00.json', caseIds: new Set(['900000', 'doc-1:c-00']), round: 1, pack: 'case-compile@test', knowledge: KNOWLEDGE });
+    const made = await make();
     assert.ok(!('skipped' in made), JSON.stringify(made).slice(0, 400));
     assert.deepEqual(made.packet.same_command, [{ kind: 'computed', command: 'show widget', failed: [{ case: '900001', log: 'round/returns-1-b2/j/01/log.txt' }], passed: [{ case: '900003', log: 'round/returns-1/j/03/log.txt' }, { case: '900002', log: 'round/returns-1-b2/j/02/log.txt' }] }]);
     assert.match(made.rendered, /- show widget\n {4}a failed check reads it in 1: 900001 \(round\/returns-1-b2\/j\/01\/log\.txt\)\n {4}checked by 2 that passed: 900003/);
     assert.deepEqual(made.packet.commands.map((one) => one.path), ['/commands/widget/on', '/commands/show/widget'], 'a plan of steps gets the entries of its commands as a plan of blocks does');
+    // A test host has commands of the same names, which are none of the device.
+    await put('round/plan-run/sources/profile.json', { allowed: [{ object: 'dut0', method: 'exec', parameters: { line: 'host_shell' } }] });
+    const typed = await make();
+    assert.ok(!('skipped' in typed));
+    assert.deepEqual([typed.packet.commands.map((one) => one.path), typed.packet.same_command], [[], undefined]);
+    // A run record that is cut off or empty costs the comparison its names, and not the task.
+    for (const broken of ['{"items": [', '', 'null']) { await put('round/plan-run/run.json', broken); assert.ok(!('skipped' in await make()), JSON.stringify(broken)); }
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 

@@ -10,7 +10,7 @@ const autoid = '990000000000000301', author = '配置合成间隔 61', manual = 
 const reference = `tree:${root}/manual/interval@${'1'.repeat(64)}`, statements = new Map([[reference, manual]]);
 const fields = { autoid, title: '合成间隔', steps: [{ text: author, expected: ['显示已配置的间隔'] }] };
 const plan = { run: planRun, root, items: [{ fields }] };
-const note = { round: 2, judged: '模型判断作者要求与手册冲突', remedy: '待作者裁定', evidence, author_conflict: { author, manual, reference } };
+const note = { round: 2, judged: '模型判断作者要求与手册冲突', remedy: '待作者裁定', evidence, attribution: 'author_input', author_conflict: { author, manual, reference } };
 const raw = { round: 2, cases: { [autoid]: note } };
 const returned = { item: autoid, verdict: 'fail' };
 const attempt = { job, plan_run: planRun, workbook_sha256: workbook, ended: 'done', outcome: 'effective', rows: [returned] };
@@ -20,7 +20,7 @@ const claim = conflictClaim(planRun, failure, raw)!;
 
 test('only a claim recorded for this failure and this round can leave rework for adjudication', () => {
   assert.ok(claim);
-  const attributed = (attribution: string) => conflictClaim(planRun, failure, { ...raw, cases: { [autoid]: { ...note, attribution } } });
+  const attributed = (attribution: string | undefined) => conflictClaim(planRun, failure, { ...raw, cases: { [autoid]: { ...note, attribution } } });
   assert.ok(attributed('author_input'));
   // The owner's final-stage decisions keep the model's claim available for evidence checks despite
   // syntax rejection and internal references in its prose. Quotes and the job identity still decide.
@@ -30,7 +30,7 @@ test('only a claim recorded for this failure and this round can leave rework for
   assert.ok(from);
   assert.equal(conflictForReview(from, plan, statements, [evidence]), true);
   assert.equal(attributed('target_side'), null);
-  assert.equal(attributed('unattributed'), null, 'an analysis that has not settled the cause leaves the case its rounds');
+  for (const open of ['unattributed', undefined]) assert.equal(attributed(open), null, 'an analysis that has not settled the cause, or leaves it out as it is told to, leaves the case its rounds');
   assert.equal(attributed('producer_error'), null);
   assert.equal(conflictClaim(planRun, failure, { ...raw, cases: { [autoid]: { ...note, attribution: 'author_input', author_conflict: undefined } } }), null);
   const without = conflictClaim(planRun, failure, { ...raw, cases: { [autoid]: { ...note, evidence: undefined } } });
