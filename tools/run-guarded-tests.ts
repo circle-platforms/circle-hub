@@ -105,6 +105,7 @@ export const GUARDED_MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'tests/story/step-12-compile.test.ts': 1114,
   'tests/story/step-12-flow-analysis-width.test.ts': 540,
   'tests/story/step-12-flow-large.test.ts': 234,
+  'tests/story/step-12-flow-new-commands.test.ts': 97,
   'tests/story/step-12-flow-no-retry.test.ts': 88,
   'tests/story/step-12-flow-passed-stay.test.ts': 803,
   'tests/story/step-12-flow-redispatch.test.ts': 1619,

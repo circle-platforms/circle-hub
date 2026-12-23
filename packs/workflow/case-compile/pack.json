@@ -1419,8 +1419,8 @@
     },
     {
       "path": "tools/host-read.cli.json",
-      "sha256": "1d2e72dd9042bb8ad1bec17d82fa8fdbd8fe19f0d949180ce876c5e91c2e754d",
-      "size": 2603
+      "sha256": "8d67945ca8a0d8c4eb7a3a127febc7d38090b38c1625aadf9982d192579798ea",
+      "size": 2491
     },
     {
       "path": "tools/host-read.ts",
