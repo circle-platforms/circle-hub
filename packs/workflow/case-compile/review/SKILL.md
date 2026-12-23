@@ -5,7 +5,7 @@ description: Independently review typed criterion declarations submitted by case
 
 # Typed Criterion Independent Review
 
-Review only whether each declared criterion's type, literal, count, and capture relationships faithfully cover the test case's expected result. Don't author device commands, edit original expected results, or sign off device execution outcomes.
+Review only whether each declared criterion's type, literal, count, range, and capture relationships faithfully cover the test case's expected result. Don't author device commands, edit original expected results, or sign off device execution outcomes.
 
 Use the original `case-compile` declaration run as `predecessor`, bind `declaration` to the original submission `rec:`, and bind `evidence` to the original test-case expected-result source. Verify that the actual predecessor matches the original declaration run, then from a non-author account accept or reject each item with a reason and verbatim `quotes`. If evidence is missing, leave it unknown instead of forcing a criterion type.
 
