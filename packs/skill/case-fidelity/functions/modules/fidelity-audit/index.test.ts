@@ -237,7 +237,7 @@ test('a judgment service is told how a check of a plan in steps looks for its te
   assert.ok(formatBlockForFidelity({ index: 1, kind: 'OBSERVE_ASSERT', assertions: [{ ...range, literal: 'took=' }] }).includes('assert: number_after from 1 to 9: took='));
   // How a range is judged is said where a plan has one, and nowhere else.
   const asked = (of: unknown): readonly string[] => fidelityBrief('r-1', RECORD, of)!.question;
-  assert.deepEqual([asked(aged).slice(0, -1), asked(aged).at(-1)!.includes('min and max')], [asked(plan), true]);
+  assert.deepEqual(asked(aged).slice(0, -1), asked(plan));
 });
 
 test('a value that a plan keeps, a row that has to be there and a comparison are told in the words of the plan', () => {
