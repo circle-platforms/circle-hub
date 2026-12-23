@@ -5,7 +5,7 @@ import {PLAN_DATA,refusalEnglish,refusalText} from './refusal-form.ts';
 import {checkBlockExpected} from './block-expected.ts';
 import type {Told} from './block-checks.ts';
 import {commandEchoIsolated,timesInCommand} from './block-runtime.ts';
-import { numberCheck, numberSaid, numberSaidEnglish } from './number-check.ts';
+import { numberCheck, numberSaid, numberSaidEnglish, rangeStandsIn } from './number-check.ts';
 import BLOCK_TABLE from '../tables/blocks-format.json' with {type:'json'};
 import {configuredExpectedSources} from './flat-expected.ts';
 import {blockMeta,blockPointer,englishOf,withoutModelIdentities} from './blocks.ts';
@@ -391,9 +391,6 @@ function assertionsInCommand(s: CheckSubject, slots: PlanSlots): Outcome[] {
   return out;
 }
 
-/** Whether a check of a number has a range that the author did not write. Without a word on it the receipt would call the check one that stands word for word in the expected result. */
-const rangeUnquoted = (expect: PlanSlots['expects'][number]): boolean => numberCheck(expect) !== null && ![expect.min, expect.max].every((n) => new RegExp(`(?<![0-9])${n}(?![0-9])`).test(expect.quote.text));
-
 export function checkExpectedSources(input: unknown): Outcome[] { return expectedSources(subjectOf(input)); }
 /** What a workbook asks of the plan of a case: its calls, its addresses and the sources of its expected results, over documents that are parsed already. */
 export function checkWorkbookPlan(input: unknown, documents: CheckDocuments): Outcome[] {
@@ -463,7 +460,8 @@ function expectedSources(s: CheckSubject): Outcome[] {
       // The plan cites a record — a criterion declaration — that the Hub did not freeze into this run, so there are no
       // frozen bytes to compare with. The scheme of a declared reference decides this, never a word in any text.
       out.push(refute(s, 'expect_not_in_criterion', `预期结果引用记录 ${expect.quote.reference}，但本次运行没有冻结这条已受理判据声明；缺的事实：本运行冻结的声明；下一步：由作者以外的账号复核接受该声明后以本运行为前驱开新修订，或改回逐字出自预期来源的引文`, `the expected result cites the record ${expect.quote.reference}, but this run froze no accepted declaration of a criterion of this name. Next: an account other than the author reviews and accepts the declaration, and a new revision is started with this run as its predecessor; or go back to a quote that stands word for word in the expected source`, `${pointer}/quote/reference`));
-    } else if (rangeUnquoted(expect)) {
+    } else if (!rangeStandsIn(expect.quote.text, expect)) {
+      // Without a word on it the receipt would call the check one that stands word for word in the expected result.
       out.push(refute(s, 'expect_not_in_quote', `min ${expect.min} 和 max ${expect.max} 不在引用的预期结果里，是模型自己定的范围；请写 basis: model_judgment 和 rationale`, `min ${expect.min} and max ${expect.max} do not both stand in the quoted expected result, so the range is your judgment. Next: write basis model_judgment and a rationale`, `${pointer}/basis`));
     } else if (!quoteMatches(replacedQuote(expect.quote.text, slots.replacements), expect.text)) {
       out.push(refute(s, 'expect_not_in_quote', '预期结果必须逐字来自原引文；普通断言文字不做地址扫描或隐式替换，请保留原文或先补结构化断言的执行器规则', 'the expected text has to stand word for word in the original quote. No address is looked for or replaced in the text of an ordinary assertion: keep the original words, or have the runner contract declare a structured assertion first', `${pointer}/text`));

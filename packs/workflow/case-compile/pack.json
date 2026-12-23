@@ -279,8 +279,8 @@
     },
     {
       "path": "functions/checks.ts",
-      "sha256": "aecfe6f8d50dd7fe96c2302d6d8e7213c4ca091e1bc7a1a9fe29a88b43de9b69",
-      "size": 67036
+      "sha256": "f49750adec0f165a679911fdad8f6d1510dac868836dc88560d25f96e0b28eb0",
+      "size": 66793
     },
     {
       "path": "functions/client-cli.ts",
@@ -694,8 +694,8 @@
     },
     {
       "path": "functions/number-check.ts",
-      "sha256": "3c4df1aaa7ef4ab06621f5cd6aef6156a211bf3708283aa6570663c2702b7b73",
-      "size": 5904
+      "sha256": "cca1dadb1f9fb08fdb38a9374dd3193a0d9530f2be92ab9ed206dac73e3d051b",
+      "size": 6228
     },
     {
       "path": "functions/open-batch.ts",
