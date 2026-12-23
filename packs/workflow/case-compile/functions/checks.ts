@@ -175,7 +175,11 @@ export function checkContractShape(input: unknown): Outcome[] {
       const role = allowed.parameters[v.name];
       if (!Object.hasOwn(allowed.parameters, v.name)) { out.push(refute(s, 'param_unassigned', `参数 ${v.name} 在已开放组合中没有角色；去掉该参数或换用配置已开放的组合。集成者补角色后重新发布、新建运行`, `the parameter ${v.name} has no role in this open combination: remove the parameter, or use a combination that the profile opens. For the role an integrator adds it and publishes again, and then a new run is started`, v.pointer)); continue; }
       if ((role === 'device_cli' || role === 'host_shell' || role === 'device_readonly_shell') && typeof v.value !== 'string') { out.push(refute(s, 'param_value', '命令角色必须是单行文字', 'the value of a command role has to be one line of text', v.pointer)); continue; }
-      if (role === 'wait' && (v.pointer.includes('/keywords/') && Object.values(allowed.parameters).every((role) => role === 'wait') || !/^[0-9]+$/.test(String(v.value)) || !Number.isSafeInteger(Number(v.value)) || Number(v.value) < 1 || s.profile!.max_wait_seconds === null || Number(v.value) > s.profile!.max_wait_seconds)) out.push(refute(s, 'wait_value', '等待值必须是配置上限内的正整数 ASCII 秒数；改为明确时长', 'a wait has to be a positive whole number of seconds in ASCII digits, within the limit of the profile: write an explicit duration', v.pointer));
+      if (role === 'wait') {
+        const limit = s.profile!.max_wait_seconds ?? 0, inKeywords = v.pointer.includes('/keywords/') && Object.values(allowed.parameters).every((one) => one === 'wait');
+        if (inKeywords) out.push(refute(s, 'wait_value', '等待的秒数写在 args 里，不写在 keywords 里', `the seconds of ${step.object}.${step.method} stand in args, not in keywords`, v.pointer));
+        else if (!/^[0-9]+$/.test(String(v.value)) || Number(v.value) < 1 || Number(v.value) > limit) out.push(refute(s, 'wait_value', `等待的秒数是 1 到 ${limit} 的整数，这里是 ${JSON.stringify(v.value)}`, `a wait is a whole number of seconds from 1 to ${limit}, in digits, and this is ${JSON.stringify(v.value)}`, v.pointer));
+      }
       if ((role === 'device_cli' || role === 'host_shell' || role === 'device_readonly_shell') && !hasBalancedCommandText(String(v.value), role === 'device_cli' ? catalogLexer : undefined) && !bound.problems.some((problem) => problem.code === 'param_value' && problem.pointer === v.pointer)) out.push(refute(s, 'param_value', '声明为命令的值须符合原文 POSIX 子集：引号成对且不能以反斜杠结尾；不正规化字形', 'a value that is declared as a command has to follow the POSIX subset as it is written: every quote is closed, and it does not end with a backslash. No character is replaced by a similar one', v.pointer));
       if (role === 'device_readonly_shell') {
         const roProblem = readonlyLinuxRefusal(String(v.value));
@@ -306,7 +310,9 @@ export function checkAddresses(input: unknown): Outcome[] {
     if (!step || step.input_register) continue;
     const rule = observationFor(s.profile!, step, req.criterion);
     if (!rule?.resource || rule.equals?.nat_readback_matches === true) continue;
-    const svc = bedServiceRows.find((row) => row.name === rule.resource);
+    // The profile says at which addresses the host of a service answers, and that a case sets the service up itself. The inventory has one address and no such mark.
+    const row = bedServiceRows.find((one) => one.name === rule.resource), responder = s.profile!.responder_services?.find((one) => one.name === rule.resource);
+    const svc: Record<string, unknown> | undefined = row && { ...row, ...(responder?.target_addresses ? { target_addresses: responder.target_addresses } : {}), ...(responder?.temporary_tls_endpoint ? { temporary_tls_endpoint: true } : {}) };
     if (!svc || svc.proto === 'local') continue;
     const allowedMap = new Map<string, string>();
     const rawTargets = [

@@ -239,16 +239,16 @@ export function recompositionGaps(slots: PlanSlots, proof: any, where: { item?: 
                         next: `write one of the allowed assertion ids (${ids})`,
                     }, 'fail');
                 else {
-                    const differs = ([['quote.reference', e.quote.reference, atom?.quote_ref], ['quote.text', e.quote.text, atom?.text], ['criterion', e.criterion, slot.criterion_id === undefined ? e.criterion : slot.criterion_id]] as Array<[string, unknown, unknown]>).filter(([, is, should]) => is !== should);
+                    const differs = ([['quote.reference', e.quote.reference, atom?.quote_ref], ['quote.text', e.quote.text, atom?.text], ['criterion', e.criterion, slot.criterion_id === undefined ? e.criterion : slot.criterion_id]] as Array<[string, unknown, unknown]>).filter(([, is, should]) => is !== should), onlyCriterion = differs.every(([name]) => name === 'criterion');
                     note({
                         what: `预期结果判断依据 ${slot.slot_id} 的断言 ${shownValue(id)} 与它的用例原句对不上`,
                         place: `${PLAN_DATA}${e.origin ?? `/expects/${e.index}`}/quote`,
                         seen: differs.map(([name, is, should]) => `${name} 是 ${shownValue(is)}，应是 ${shownValue(should)}`).join('，'),
-                        next: `把这条断言的引文改成 ${slot.slot_id} 的用例原句（${sentence(slot)}），或在 recomposition 里为 ${slot.slot_id} 改列引文已经是它的断言${offered.length ? `：${listed(offered)}` : ''}`,
+                        next: onlyCriterion ? `把这条断言的 criterion 改成 ${shownValue(slot.criterion_id)}` : `把这条断言的引文改成 ${slot.slot_id} 的用例原句（${sentence(slot)}），断言文字不用变${offered.length ? `；或在 recomposition 里为 ${slot.slot_id} 改列引文已经是它的断言：${listed(offered)}` : ''}`,
                     }, {
                         what: `assertion ${shownEnglish(id)} of the expected-result slot ${slot.slot_id} does not agree with the sentence of the case for it`,
                         seen: differs.map(([name, is, should]) => `${name} ${shownEnglish(is)} in place of ${shownEnglish(should)}`).join(', '),
-                        next: `make the sentence of the case for ${slot.slot_id} the quote of this assertion (${quoted(slot)}), or list for ${slot.slot_id} in recomposition an assertion that already quotes it${offered.length ? `: ${listedEnglish(offered)}` : ''}`,
+                        next: onlyCriterion ? `write criterion ${shownEnglish(slot.criterion_id)} in this assertion` : `make the whole sentence of the case for ${slot.slot_id} the quote of this assertion (${quoted(slot)}); its literal does not change${offered.length ? `. Or list for ${slot.slot_id} in recomposition an assertion that already quotes it: ${listedEnglish(offered)}` : ''}`,
                     }, 'fail');
                 }
             }

@@ -9,8 +9,6 @@ import { PLAN_IR_SCHEMA_VERSION } from './plan-ir.ts';
 import { hostFileTexts, HOST_WIDTH_LINE } from './generated/skills/command-tools/plan-lowering/host-file.ts';
 import { planScripts, scriptCall, scriptLine, scriptTexts, type PlanScript } from './generated/skills/command-tools/plan-lowering/host-script.ts';
 import { CallFailure, isRecord, wrapProseLine } from './text.ts';
-import { commandTokens } from './generated/skills/command-tools/command-check/grammar.ts';
-import { selectedCatalog, type LockedTree } from './generated/skills/command-tools/command-check/catalog-selection.ts';
 
 export const SESSION_RETAINED_CHARS = 12_000;
 export const SESSION_RETENTION_NEAR_CHARS = 11_000;
@@ -85,6 +83,8 @@ export interface DeviceReturnEvidence {
   anomalyLines: string[]; inlineTail: string; logExcerpt: string; logFile: string | null;
   sessionFiles: Record<string, string | null>; sessionLengths: Record<string, number>; withheldNotes: string[]; errorSignatures: string[];
   notExecuted?: { reason: string; next_action: string };
+  /** What the runner measured for the criteria bound to its calls, from its own records beside the sessions. */
+  criteria?: string[];
 }
 export interface HubAnswerNotices { acceptanceParsed: boolean; acceptance: Acceptance | null; refusals: GateRefusalItem[]; acceptedNotices: GateRefusalItem[] }
 export interface PriorRoundRecord {
@@ -647,6 +647,11 @@ function longestCommonPrefix(strings: readonly string[]): string {
 /** The gateway writes a path of a test host as this word in the sessions and the log it returns; the plan has the path itself. An "&" does not end a path for it: all 3,492 such commands of one compile read so. */
 const HIDDEN_PATH = '<internal-path>', HOST_PATH = /\/(?:tmp|var|home|root|opt|etc|usr)\/[^\s'";|<>()]*/g;
 const hidePaths = (text: string): string => normWs(text.replace(HOST_PATH, HIDDEN_PATH));
+/** What a command has to look like for a line the gateway returned to be it: the gateway writes a path of a test host as a word of its own, and asterisks over other text it keeps back. Null for a line without either. */
+function hiddenForm(shown: string): RegExp | null {
+  if (!/<internal-path>|\*{4}/.test(shown)) return null;
+  return new RegExp(`^${shown.split(/(<internal-path>|\*{4,})/).map((part) => (part === HIDDEN_PATH ? String.raw`\/[^\s'";|<>()]*` : /^\*{4,}$/.test(part) ? String.raw`[^\s"']*` : escapeRegExp(part))).join('')}$`);
+}
 /** Whether the shell shows its prompt on a line, whatever it wrote over it after. */
 const showsPrompt = (rawLine: string): boolean => LEADING_PROMPT.test(rawLine.replace(ANSI_ESCAPE, '').split('\r').find(Boolean) ?? '');
 /** The lines of a session. Output that does not end its line leaves the next prompt in the middle of one: the prompt that most lines begin with begins a line there too. */
@@ -693,6 +698,8 @@ function findCommandCandidatesInSession(rawLines: readonly string[], command: st
       candidates.push({ lineIndex: i, kind: peers.filter((peer) => hidePaths(peer) === hidden).length > 1 ? 'hidden' : 'exact' });
       continue;
     }
+    const form = info.promptMatched || i === opening ? hiddenForm(normWs(info.body)) : null;
+    if (form?.test(cmdNorm)) { candidates.push({ lineIndex: i, kind: peers.filter((peer) => form.test(peer)).length > 1 ? 'hidden' : 'exact' }); continue; }
     if (normWs(info.body) === cmdNorm || normWs(info.cleaned) === cmdNorm || unquoteSimpleTokens(info.body) === cmdUnq || unquoteSimpleTokens(info.cleaned) === cmdUnq) {
       candidates.push({ lineIndex: i, kind: 'exact' }); continue;
     }
@@ -720,7 +727,7 @@ function extractExcerptAt(rawLines: readonly string[], matchIndex: number, withE
   while (next < rawLines.length && !isPrompt(next)) next++;
   const prompts = next < rawLines.length || isPrompt(matchIndex), end = prompts ? next : Math.min(rawLines.length, matchIndex + 18);
   const reply = rawLines.slice(matchIndex + 1, end).map(sanitizeTerminalExcerptLine).join('\n').trimEnd().replace(/^\n+/, ''), open = prompts && end === rawLines.length;
-  return { excerpt: [withEcho ? clipMiddle(sanitizeTerminalExcerptLine(rawLines[matchIndex]!), ECHO_CHARS) : '', clipText(reply, EXCERPT_CHARS), open ? '... (the session ends here, without a prompt)' : ''].filter(Boolean).join('\n'), silent: prompts && !open && !reply.trim() };
+  return { excerpt: [withEcho ? clipMiddle(sanitizeTerminalExcerptLine(rawLines[matchIndex]!), ECHO_CHARS) : '', clipText(reply, EXCERPT_CHARS), open ? '... (the stored text ends here; no prompt follows in it)' : ''].filter(Boolean).join('\n'), silent: prompts && !open && !reply.trim() };
 }
 
 export function findCommandInSession(sessionText: string, command: string, options?: { occurrence?: number; minLine?: number; competingCommands?: readonly string[] }): { found: boolean; ambiguous?: boolean; lineIndex?: number; excerpt?: string } {
@@ -992,7 +999,7 @@ export function extractCaseDeviceEvidence(params: {
     const tryList = <T extends { command: string; session?: string; echo_cut?: true }>(list: readonly T[], prefix: string, source: 'syntax_rejected' | 'execution_refused', allowPrefix: (item: T) => boolean) => {
       for (let i = 0; i < list.length; i++) {
         const key = `${prefix}:${i}`, item = list[i]!, c = normWs(item.command);
-        if (!usedRefusalIndices.has(key) && (c === n || unquoteSimpleTokens(c) === u || (allowPrefix(item) && c.length >= 16 && n.startsWith(c)))) {
+        if (!usedRefusalIndices.has(key) && (c === n || unquoteSimpleTokens(c) === u || hiddenForm(c)?.test(n) || (allowPrefix(item) && c.length >= 16 && n.startsWith(c)))) {
           usedRefusalIndices.add(key);
           return { source, session: item.session };
         }
@@ -1227,14 +1234,25 @@ export function extractCaseDeviceEvidence(params: {
   if (contractMarkerHitLine) pushSig(`contract_marker:${normalizeErrorToken(contractMarkerHitLine)}`);
   for (const rf of runnerFailLines.slice(0, MAX_ANOMALY_LINES)) pushSig(`runner_fail:${normalizeErrorToken(rf)}`);
   if (!errorSignatures.length && verdict !== 'pass' && !notExecuted) pushSig(`device_verdict:${verdict}`);
+  const measured = [...params.sessionTexts.values()].flatMap((session) => measuredCriteria(session.text));
 
   return {
     round: params.round, verificationRun: typeof matchedJob.verification_run === 'string' ? matchedJob.verification_run : String(params.returnsIndex.run ?? ''),
     job: typeof matchedJob.job === 'string' ? matchedJob.job : '', verdict, ...(runnerVerdict ? { runnerVerdict } : {}), passReview,
     syntaxRejected, executionRefused, stepExcerpts, anomalyLines, inlineTail, logExcerpt,
     logFile: params.logPath ?? (typeof matchedRow.log === 'string' ? matchedRow.log : null),
-    sessionFiles, sessionLengths, withheldNotes, errorSignatures, ...(notExecuted ? { notExecuted } : {}),
+    sessionFiles, sessionLengths, withheldNotes, errorSignatures, ...(notExecuted ? { notExecuted } : {}), ...(measured.length ? { criteria: measured } : {}),
   };
+}
+
+/** The runner's record of what it measured on the result of one call for the criteria bound to it, or nothing where a text is no such record. */
+function measuredCriteria(text: string): string[] {
+  if (!text.trimStart().startsWith('{')) return [];
+  let record: unknown;
+  try { record = JSON.parse(text); } catch { return []; }
+  if (!isRecord(record) || !Array.isArray(record.observations)) return [];
+  const { object, method } = record;
+  return record.observations.filter(isRecord).map((row) => `${String(row.id)} on ${String(object)}.${String(method)}: ${isRecord(row.facts) && Object.keys(row.facts).length ? Object.entries(row.facts).map(([name, value]) => `${name}=${String(value)}`).join(', ') : 'no facts'}${row.complete === false ? ' (the record is not complete)' : ''}`);
 }
 
 const matchesItemIdentifier = (candidate: unknown, caseIds: ReadonlySet<string>): boolean | null =>
@@ -1784,6 +1802,7 @@ export function renderPriorRoundsMarkdown(params: {
       if (Object.keys(dev.sessionLengths).length > 0) deviceLines.push(`- Saved session lengths: ${Object.entries(dev.sessionLengths).map(([n, c]) => `${n}: ${c} chars`).join(', ')}`);
       if (dev.syntaxRejected.length > 0) deviceLines.push('- Syntax rejections (syntax_rejected):', ...dev.syntaxRejected.map((sr) => `  · [${sr.session ?? 'unknown session'}] ${sr.prompt ?? '(unknown prompt)'} ${sr.command}${sr.token ? ` (caret at: ${sr.token})` : ''}${runnerNote(sr)}`));
       if (dev.executionRefused.length > 0) deviceLines.push('- Execution refusals (execution_refused):', ...dev.executionRefused.map((er) => `  · [${er.session ?? 'unknown session'}] ${er.prompt} ${er.command}${er.echo_cut ? ' [long command echo cut by terminal redraw]' : ''}${runnerNote(er)} => ${er.reply.join(' | ')}`));
+      if (dev.criteria?.length) deviceLines.push('- Criteria the runner measured, with the facts of its record:', ...dev.criteria.map((row) => `  · ${row}`));
       if (dev.anomalyLines.length > 0) deviceLines.push('- Key anomaly lines (up to 5):', ...dev.anomalyLines.map((l) => `  · ${l}`));
       if (dev.stepExcerpts.length > 0) {
         const stepLines: string[] = [];
@@ -2030,10 +2049,11 @@ export function rejectedAdaptations(proof: unknown, run: string, autoid: string,
   return origins;
 }
 
-export function findRepeatedDeviceRejection(planRaw: unknown, priorRejections: readonly PriorDeviceRejection[]): RepeatedDeviceRejection | null {
-  if (!priorRejections.length) return null;
-  const cmds = extractPlanCommandItems(planRaw).filter((item) => !item.cleanup);
-  for (const item of cmds) {
+/** The commands of a plan the device rejected before, sent as they were then. */
+export function repeatedDeviceRejections(planRaw: unknown, priorRejections: readonly PriorDeviceRejection[]): RepeatedDeviceRejection[] {
+  if (!priorRejections.length) return [];
+  const found = new Map<PriorDeviceRejection, RepeatedDeviceRejection>();
+  for (const item of extractPlanCommandItems(planRaw).filter((one) => !one.cleanup)) {
     const n = normWs(item.command), u = unquoteSimpleTokens(n);
     // What the device refused at execution is what the command says, and quotes around a plain word do not change that. A syntax rejection is about how the
     // command is written: with the word it marked in quotes the device's parser reads another command. On 2026-12-15 a device marked `*.com` in a command sent
@@ -2048,43 +2068,11 @@ export function findRepeatedDeviceRejection(planRaw: unknown, priorRejections: r
     const hit = priorRejections.find((r) => (r.normalized_command === n || (r.source !== 'syntax_rejected' && unquoteSimpleTokens(r.normalized_command) === u))
       && (!r.sent_through?.length || !item.object || !item.method || r.sent_through.some((call) => call.object === item.object && call.method === item.method))
       && (r.source === 'syntax_rejected' || !r.prior_setup?.length || r.prior_setup.some((seq) => sameSeq(seq, item.preceding_setup))));
-    if (hit) return { ...hit, ...(item.object && item.method ? { via: { object: item.object, method: item.method } } : {}) };
+    if (hit && !found.has(hit)) found.set(hit, { ...hit, ...(item.object && item.method ? { via: { object: item.object, method: item.method } } : {}) });
   }
-  return null;
+  return [...found.values()];
 }
 
-/**
- * The access levels (`CLI_LEVEL_*`) the locked command tree gives a command: those of the signatures of the deepest entry whose words the command begins
- * with. None where the tree does not know the command.
- */
-export function commandLevels(tree: LockedTree, command: string): string[] {
-  const tokens = commandTokens(command);
-  const selected = tokens ? selectedCatalog(tree, { base: '/commands', lines: [command] }, { allowMissingSignatures: true }) : null;
-  if (!tokens || !selected || !('entries' in selected)) return [];
-  const fits = selected.entries.filter((entry) => (entry.words as string[]).every((word, at) => tokens[at]?.value === word && !tokens[at]!.quoted));
-  const deepest = Math.max(0, ...fits.map((entry) => (entry.words as string[]).length));
-  const levels = new Set<string>();
-  for (const entry of fits) if ((entry.words as string[]).length === deepest) for (const signature of entry.signatures as unknown[]) if (isRecord(signature) && isRecord(signature.access) && typeof signature.access.name === 'string') levels.add(signature.access.name);
-  return [...levels];
-}
-
-/** The call the gate names: the one of the plan, when the rejection is known to have been of that call. */
-const namedCall = (hit: RepeatedDeviceRejection): string | null => (hit.sent_through?.length && hit.via ? `${hit.via.object}.${hit.via.method}` : null);
-
-/** What the writer is told when its plan sends again a command the device rejected through the same call (model-facing). */
-export function repeatedRejectionNote(hit: RepeatedDeviceRejection, levels: readonly string[]): string {
-  const call = namedCall(hit);
-  return [
-    `Round ${hit.round}: the device rejected "${hit.command}"${call ? ` sent through ${call}` : ''} (device reply: ${hit.device_reply})`,
-    ...(levels.length ? [`The command tree lists the command at level ${levels.join(' / ')}`] : []),
-    `This plan sends it ${call ? `through ${call} ` : ''}again`,
-  ].join('. ');
-}
-
-/** The same fact for the person who reads why the case stopped. */
-export function repeatedRejectionReason(hit: RepeatedDeviceRejection, levels: readonly string[]): string {
-  const call = namedCall(hit), level = levels.length ? `；命令树里它的级别是 ${levels.join('、')}` : '';
-  return call
-    ? `重复第 ${hit.round} 轮已遭设备拒收的命令“${hit.command}”，仍经 ${call} 下发（设备回复：${hit.device_reply}）${level}；命令和下发方法都没有改，禁止直接重发`
-    : `重复第 ${hit.round} 轮已遭设备拒收的命令“${hit.command}”（设备回复：${hit.device_reply}）${level}；禁止未改写命令直接重发`;
-}
+/** What the writer is told of them (model-facing): what the device said, for the writer to weigh. The call is named where the rejection is known to have been of it. */
+export const repeatedRejectionNote = (hits: readonly RepeatedDeviceRejection[]): string =>
+  `The device has rejected ${hits.length} command(s) of this plan before, sent in the same way: ${hits.map((hit) => `round ${hit.round}, "${hit.command}"${hit.sent_through?.length && hit.via ? ` through ${hit.via.object}.${hit.via.method}` : ''}, device reply: ${hit.device_reply}`).join('; ')}`;

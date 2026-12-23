@@ -11,9 +11,9 @@ import {
   decodeHorizontalScrollRedraw,
   diffPlanSnapshots,
   extractCaseDeviceEvidence,
-  commandLevels,
   extractPriorDeviceRejections,
-  findRepeatedDeviceRejection,
+  repeatedDeviceRejections,
+  repeatedRejectionNote,
   rejectedAdaptations,
   MISSING_EVIDENCE_CAVEAT,
   MISSING_STEP_NOT_FOUND_MSG,
@@ -851,20 +851,20 @@ test('a refused command whose echo the device cut is known by its beginning when
   assert.equal(prior[0]!.echo_cut, true);
   assert.deepEqual(prior[0]!.author_step_refs, ['1'], 'the cut echo is tied to the step that sent the command');
   assert.equal(prior[0]!.normalized_command, sent, 'the cut echo is resolved to the one command of the plan that begins with it');
-  assert.equal(findRepeatedDeviceRejection(planOf(written), prior)?.round, 1, 'the same command written again is recognised');
-  assert.equal(findRepeatedDeviceRejection(planOf('widget host name "' + sent.slice('widget host name '.length) + '"'), prior)?.round, 1, 'and so is the same name written out in quotes');
-  assert.equal(findRepeatedDeviceRejection(planOf('widget host alias {{domain:253|www|com}}'), prior), null, 'another command is not');
+  assert.equal(repeatedDeviceRejections(planOf(written), prior)[0]?.round, 1, 'the same command written again is recognised');
+  assert.equal(repeatedDeviceRejections(planOf('widget host name "' + sent.slice('widget host name '.length) + '"'), prior)[0]?.round, 1, 'and so is the same name written out in quotes');
+  assert.deepEqual(repeatedDeviceRejections(planOf('widget host alias {{domain:253|www|com}}'), prior), [], 'another command is not');
   // The device said the name is too long: a shorter name is the change it points to, and begins with the same 67 characters.
-  assert.equal(findRepeatedDeviceRejection(planOf('widget host name {{domain:128|www|com}}'), prior), null, 'a name of another length is another command');
+  assert.deepEqual(repeatedDeviceRejections(planOf('widget host name {{domain:128|www|com}}'), prior), [], 'a name of another length is another command');
   // Two commands of the plan begin with the echo: which one was refused is not known, so nothing is taken for a repetition.
   const twoSteps = { item: 'doc:00', slots: { plan: [{ data: { blocks: [planOf(written).slots.plan[0]!.data.blocks[0]!, { ...planOf('widget host name {{domain:200|www|com}}').slots.plan[0]!.data.blocks[0]!, id: 'b_other' }], steps: [], expects: [] } }] } };
   const unsure = extractPriorDeviceRejections({ returnsIndex: row({ session: 'dut0.txt', prompt: 'seat(config)#', command: sent.slice(0, 67), reply: ['Failed to execute the command'], echo_cut: true }), caseIds: new Set([CASE_ID]), priorPlanRaw: twoSteps, round: 1 });
   assert.equal(unsure[0]!.normalized_command, sent.slice(0, 67));
-  assert.equal(findRepeatedDeviceRejection(planOf(written), unsure), null);
+  assert.deepEqual(repeatedDeviceRejections(planOf(written), unsure), []);
   // An echo that was not cut is compared whole, as before: a longer command that only begins like it is another command.
   const whole = extractPriorDeviceRejections({ returnsIndex: row({ session: 'dut0.txt', prompt: 'seat(config)#', command: 'widget host name www.short.example', reply: ['Failed to execute the command'] }), caseIds: new Set([CASE_ID]), priorPlanRaw: planOf('widget host name www.short.example'), round: 1 });
   assert.equal(whole[0]!.echo_cut, undefined);
-  assert.equal(findRepeatedDeviceRejection(planOf('widget host name www.short.example.org'), whole), null);
+  assert.deepEqual(repeatedDeviceRejections(planOf('widget host name www.short.example.org'), whole), []);
 });
 
 test('a command the device rejected for its syntax is another command once the word it marked is written in quotes', () => {
@@ -875,9 +875,9 @@ test('a command the device rejected for its syntax is another command once the w
   const row = { schema: 'device-returns@1', jobs: [{ job: 'c'.repeat(64), outcome: 'effective', rows: [{ item: CASE_ID, verdict: 'fail', syntax_rejected: [{ session: 'dut0.txt', prompt: 'seat(config)#', command: sent, token: '*.example' }], execution_refused: [] }] }] };
   const prior = extractPriorDeviceRejections({ returnsIndex: row, caseIds: new Set([CASE_ID]), priorPlanRaw: planOf(sent), round: 1 });
   assert.deepEqual(prior.map((one) => [one.source, one.normalized_command]), [['syntax_rejected', sent]]);
-  assert.equal(findRepeatedDeviceRejection(planOf(sent), prior)?.round, 1, 'the command sent again as it was is a repetition');
-  assert.equal(findRepeatedDeviceRejection(planOf('widget  filter record r1 2 *.example 2'), prior)?.round, 1, 'and so is the same command with other spacing');
-  assert.equal(findRepeatedDeviceRejection(planOf('widget filter record r1 2 "*.example" 2'), prior), null, 'with the marked word in quotes it is the change the rejection asks for');
+  assert.equal(repeatedDeviceRejections(planOf(sent), prior)[0]?.round, 1, 'the command sent again as it was is a repetition');
+  assert.equal(repeatedDeviceRejections(planOf('widget  filter record r1 2 *.example 2'), prior)[0]?.round, 1, 'and so is the same command with other spacing');
+  assert.deepEqual(repeatedDeviceRejections(planOf('widget filter record r1 2 "*.example" 2'), prior), [], 'with the marked word in quotes it is the change the rejection asks for');
 });
 
 test('a command the device rejected through one call is another command when the plan sends it through another call', () => {
@@ -889,39 +889,23 @@ test('a command the device rejected through one call is another command when the
   const returned = (rejection: Record<string, unknown>) => ({ schema: 'device-returns@1', jobs: [{ job: 'c'.repeat(64), outcome: 'effective', rows: [{ item: CASE_ID, verdict: 'fail', syntax_rejected: rejection.token ? [rejection] : [], execution_refused: rejection.token ? [] : [rejection] }] }] });
   const prior = extractPriorDeviceRejections({ returnsIndex: returned({ session: 'dut0.txt', prompt: 'seat(config)#', command: sent, token: 'stats' }), caseIds: new Set([CASE_ID]), priorPlanRaw: planOf(['dut0', 'cmd_seg_enable', sent]), round: 1 });
   assert.equal(prior.length, 1);
-  assert.equal(findRepeatedDeviceRejection(planOf(['dut0', 'cmd_enable', sent]), prior), null, 'the line through another method of the same object is another call');
-  assert.equal(findRepeatedDeviceRejection(planOf(['dut1', 'cmd_seg_enable', sent]), prior), null, 'and so is the line through the same method of another object');
-  assert.equal(findRepeatedDeviceRejection(planOf(['dut0', 'cmd_seg_enable', sent]), prior)?.round, 1, 'the line through the call that sent it is a repetition');
-  assert.deepEqual(findRepeatedDeviceRejection(planOf(['dut0', 'cmd_enable', sent], ['dut0', 'cmd_seg_enable', sent]), prior)?.via, { object: 'dut0', method: 'cmd_seg_enable' }, 'one repeated call in the plan is enough, and the gate names it');
+  assert.deepEqual(repeatedDeviceRejections(planOf(['dut0', 'cmd_enable', sent]), prior), [], 'the line through another method of the same object is another call');
+  assert.deepEqual(repeatedDeviceRejections(planOf(['dut1', 'cmd_seg_enable', sent]), prior), [], 'and so is the line through the same method of another object');
+  assert.equal(repeatedDeviceRejections(planOf(['dut0', 'cmd_seg_enable', sent]), prior)[0]?.round, 1, 'the line through the call that sent it is a repetition');
+  assert.deepEqual(repeatedDeviceRejections(planOf(['dut0', 'cmd_enable', sent], ['dut0', 'cmd_seg_enable', sent]), prior)[0]?.via, { object: 'dut0', method: 'cmd_seg_enable' }, 'one repeated call in the plan is enough, and the gate names it');
   assert.deepEqual(prior[0]!.sent_through, [{ object: 'dut0', method: 'cmd_seg_enable' }], 'the record keeps the call that sent the command');
   // A record written before the call was kept, or from a plan that does not say it, is compared by its command alone.
   const { sent_through: _kept, ...older } = prior[0]!;
-  assert.equal(findRepeatedDeviceRejection(planOf(['dut0', 'cmd_enable', sent]), [older])?.round, 1, 'a record without its call compares the command alone');
+  assert.equal(repeatedDeviceRejections(planOf(['dut0', 'cmd_enable', sent]), [older])[0]?.round, 1, 'a record without its call compares the command alone');
+  const twice = repeatedRejectionNote([...repeatedDeviceRejections(planOf(['dut0', 'cmd_seg_enable', sent]), prior), ...repeatedDeviceRejections(planOf(['dut0', 'cmd_enable', sent]), [older])]);
+  assert.match(twice, /^The device has rejected 2 command\(s\) of this plan before, sent in the same way: round 1, ".+" through dut0\.cmd_seg_enable, device reply: .+; round 1, "[^"]+", device reply: /);
   const unsaid = extractPriorDeviceRejections({ returnsIndex: returned({ session: 'dut0.txt', prompt: 'seat(config)#', command: sent, token: 'stats' }), caseIds: new Set([CASE_ID]), priorPlanRaw: { item: 'doc:00', slots: { plan: [{ data: { blocks: [], steps: [{ args: [sent] }], expects: [] } }] } }, round: 1 });
   assert.equal(unsaid[0]!.sent_through, undefined, 'a step that names no object and method leaves the call unknown');
   // The same holds for a command the device refused at execution.
   const refused = extractPriorDeviceRejections({ returnsIndex: returned({ session: 'dut0.txt', prompt: 'seat(config)#', command: sent, reply: ['Failed to execute the command'] }), caseIds: new Set([CASE_ID]), priorPlanRaw: planOf(['dut0', 'cmd_config', sent]), round: 1 });
   assert.deepEqual(refused.map((one) => [one.source, one.sent_through]), [['execution_refused', [{ object: 'dut0', method: 'cmd_config' }]]]);
-  assert.equal(findRepeatedDeviceRejection(planOf(['dut0', 'cmd_enable', sent]), refused), null);
-  assert.equal(findRepeatedDeviceRejection(planOf(['dut0', 'cmd_config', sent]), refused)?.round, 1);
-});
-
-test('the level the locked command tree gives a command is read from the deepest entry its words begin', () => {
-  const node = (path: string, children: string[], entries: unknown[] = []) => ({ path, name: path.split('/').at(-1), level: children.length ? 'branch' : 'leaf', digest: path, children: children.map((name) => ({ name, path: `${path}/${name}`, digest: name })), entries });
-  const entry = (words: string[], access: string | null, params: unknown[] = []) => ({ entry: `${words.join('-')}@${access}`, kind: 'definition', statement: words.join(' '), reference: `tree:t/commands/${words.join('/')}`, data: { words, signatures: [{ id: '1', params, reference: 'src:s/x', ...(access ? { access: { name: access, grammar: 'g@1', declaration: 'src:s/d' } } : {}) }] } });
-  const nodes = new Map<string, Record<string, unknown>>([
-    ['/commands', node('/commands', ['show', 'widget'])],
-    ['/commands/show', node('/commands/show', ['widget'])],
-    ['/commands/show/widget', node('/commands/show/widget', ['stats'])],
-    ['/commands/show/widget/stats', node('/commands/show/widget/stats', [], [entry(['show', 'widget', 'stats'], 'CLI_LEVEL_ENABLE')])],
-    ['/commands/widget', node('/commands/widget', ['add'])],
-    ['/commands/widget/add', node('/commands/widget/add', [], [entry(['widget', 'add'], 'CLI_LEVEL_CONFIG', [{ name: 'arg1' }]), entry(['widget', 'add'], 'CLI_LEVEL_ENGINEER', [{ name: 'arg1' }])])],
-  ]);
-  const tree = { root: 't', complete: false, nodes };
-  assert.deepEqual(commandLevels(tree, 'show widget stats'), ['CLI_LEVEL_ENABLE']);
-  assert.deepEqual(commandLevels(tree, 'widget add "w1"'), ['CLI_LEVEL_CONFIG', 'CLI_LEVEL_ENGINEER'], 'the arguments after the words of the command are not looked up, and every level of its signatures is told');
-  assert.deepEqual(commandLevels(tree, 'show widget unknown'), [], 'a command the tree does not hold has no level');
-  assert.deepEqual(commandLevels(tree, 'show "widget" stats'), [], 'a word in quotes is an argument, not a word of the command');
+  assert.deepEqual(repeatedDeviceRejections(planOf(['dut0', 'cmd_enable', sent]), refused), []);
+  assert.equal(repeatedDeviceRejections(planOf(['dut0', 'cmd_config', sent]), refused)[0]?.round, 1);
 });
 
 test('an execution_refused command is allowed once its preceding setup sequence changes, while unchanged setup or read-only padding and syntax_rejected stay blocked', () => {
@@ -963,7 +947,7 @@ test('an execution_refused command is allowed once its preceding setup sequence 
 
   // R2a: identical preceding setup (only changing a step AFTER ssl start) -> still blocked
   const r2OnlyAfterChanged = makeStepsPlan([sImportKey, sImportCert, sSslStart, sSlbVs, sSlbRs, sSlbPol, sSslHost, { ...sCurl, keywords: { context: 'global.enable', timeout: 60 } }, sCleanup]);
-  assert.equal(findRepeatedDeviceRejection(r2OnlyAfterChanged, prior)?.round, 1, 'changing only steps after execution_refused is still a repeat');
+  assert.equal(repeatedDeviceRejections(r2OnlyAfterChanged, prior)[0]?.round, 1, 'changing only steps after execution_refused is still a repeat');
 
   // R2a2: inserting read-only show or sleep before ssl start -> still blocked
   const r2Padding = makeStepsPlan([
@@ -974,19 +958,19 @@ test('an execution_refused command is allowed once its preceding setup sequence 
     sSslStart,
     sSlbVs, sSlbRs, sSlbPol, sSslHost, sCurl, sCleanup,
   ]);
-  assert.equal(findRepeatedDeviceRejection(r2Padding, prior)?.round, 1, 'read-only show or wait padding does not count as changed setup');
+  assert.equal(repeatedDeviceRejections(r2Padding, prior)[0]?.round, 1, 'read-only show or wait padding does not count as changed setup');
 
   // R2b: moving slb + ssl host virtual BEFORE ssl start -> allowed!
   const r2Reordered = makeStepsPlan([sImportKey, sImportCert, sSlbVs, sSlbRs, sSlbPol, sSslHost, sSslStart, sCurl, sCleanup]);
-  assert.equal(findRepeatedDeviceRejection(r2Reordered, prior), null, 'reordering preceding setup steps before execution_refused is allowed');
+  assert.deepEqual(repeatedDeviceRejections(r2Reordered, prior), [], 'behind a setup in another order the command is not sent as it was');
 
   // R2c: changing execution context or seat on the refused step itself -> allowed
   const r2OtherContext = makeStepsPlan([sImportKey, sImportCert, { ...sSslStart, keywords: { context: 'segment.seg0.config' } }, sCleanup]);
-  assert.equal(findRepeatedDeviceRejection(r2OtherContext, prior), null, 'running execution_refused in a different context is allowed');
+  assert.deepEqual(repeatedDeviceRejections(r2OtherContext, prior), [], 'nor in another context');
 
   // Legacy prior_rejection without prior_setup stays backward-compatible (blocks by command literal)
   const legacyPrior = [{ ...prior[0]!, prior_setup: undefined }];
-  assert.equal(findRepeatedDeviceRejection(r2Reordered, legacyPrior)?.round, 1, 'legacy checkpoints without prior_setup fall back to command matching');
+  assert.equal(repeatedDeviceRejections(r2Reordered, legacyPrior)[0]?.round, 1, 'a checkpoint without prior_setup compares the command alone');
 
   // syntax_rejected remains blocked even when preceding setup steps change
   const syntaxReturns = {
@@ -1004,7 +988,7 @@ test('an execution_refused command is allowed once its preceding setup sequence 
   };
   const syntaxPrior = extractPriorDeviceRejections({ returnsIndex: syntaxReturns, caseIds: new Set([CASE_ID]), priorPlanRaw: r1Plan, round: 1 });
   assert.equal(syntaxPrior[0]!.prior_setup, undefined);
-  assert.equal(findRepeatedDeviceRejection(r2Reordered, syntaxPrior)?.round, 1, 'syntax_rejected is still blocked regardless of preceding setup changes');
+  assert.equal(repeatedDeviceRejections(r2Reordered, syntaxPrior)[0]?.round, 1, 'a syntax rejection is of the line, whatever the setup before it');
 });
 
 test('rejected adaptation positions are confined to the same frozen record and full commands', () => {
@@ -1044,10 +1028,10 @@ const asBlocks = (steps: Array<ReturnType<typeof call>>) => ({ blocks: steps.map
 const program = (name: string, lines: number, first = 'import socket') => [first, ...Array.from({ length: lines }, (_, n) => `print("${name} line ${n}", ${n} * 7)`)].join('\n') + '\n';
 const times = (text: string, part: string): number => text.split(part).length - 1;
 /** One round of a case: the plan that ran, and the sessions and the log it left. */
-function ranRound(round: number, data: Record<string, unknown>, sessions: Record<string, string>, logText = '') {
+function ranRound(round: number, data: Record<string, unknown>, sessions: Record<string, string>, logText = '', refused: Array<Record<string, unknown>> = []) {
   const ids = buildCaseIdSet(CASE_ID), names = Object.keys(sessions);
   const plan = parsePriorPlanSnapshot({ item: CASE_ID, handling: 'handled', plan_run: RUN, slots: { plan: [{ text: '合成计划', quotes: [], data: { bucket: 'bed-a', blocks: [], replacements: [], steps: [], expects: [], ...data } }] } }, ids);
-  const deviceEvidence = extractCaseDeviceEvidence({ round, returnsIndex: { jobs: [{ job: 'j', plan_run: RUN, rows: [{ item: CASE_ID, verdict: 'fail', log: 'log.txt', sessions: Object.fromEntries(names.map((name) => [name, name])) }] }] }, caseIds: ids,
+  const deviceEvidence = extractCaseDeviceEvidence({ round, returnsIndex: { jobs: [{ job: 'j', plan_run: RUN, rows: [{ item: CASE_ID, verdict: 'fail', log: 'log.txt', sessions: Object.fromEntries(names.map((name) => [name, name])), execution_refused: refused }] }] }, caseIds: ids,
     sessionTexts: new Map(names.map((name) => [name, { path: name, text: sessions[name]! }])), logText, logPath: 'log.txt', priorPlan: plan })!;
   return { round, planSource: `prior/${round}.json`, plan, deviceEvidence, gateRefusals: [], acceptedNotices: [], errorSignatures: ['runner_fail:x'],
     attribution: { round, sourceFile: `notes/${round}.json`, confidence: 'hypothesis' as const, judged: `合成结论 ${round}`, remedy: '改顺序', evidenceQuotes: [] } };
@@ -1070,6 +1054,21 @@ test('commands that differ only in a path the gateway hides get their replies by
   assert.ok(at(both, 'cat /tmp/one').includes('FIRST') && at(both, 'cat /tmp/two').includes('SECOND'), both);
   const cut = historyOf([ranRound(1, { steps: [steps[0]!, steps[2]!] }, { 'host1.txt': session('host1', ['cat <internal-path>', 'SECOND']) })]);
   assert.equal(times(cut, AMBIGUOUS_STEP_MSG), 2, cut);
+});
+
+// The step and its refusal were looked for as two commands in the one line of the session, and neither was told.
+test('a refused command that the gateway returned with a part hidden is the one of its step', () => {
+  const steps = ['fetch "file:///var/crash/b.txt"', 'fetch "scp://u@192.0.2.9:22/home/test-data/a.tgz -v"'].map((line) => call('dut0', 'exec', [line])), shown = ['fetch "file://<internal-path>"', 'fetch "scp://u@192.0.2.9:22****-data/a.tgz -v"'];
+  const md = historyOf([ranRound(1, { steps }, { 'dut0.txt': session('dut0', [shown[0]!, 'REFUSED ONE'], [shown[1]!, 'REFUSED TWO']) }, '', shown.map((command, n) => ({ session: 'dut0.txt', command, reply: [['REFUSED ONE', 'REFUSED TWO'][n]] })))]);
+  assert.ok(!md.includes(AMBIGUOUS_STEP_MSG) && !/not found in retained/.test(md), md);
+  for (const [n, line] of steps.entries()) assert.ok(md.slice(md.indexOf(`\`${line.args[0]}\``)).split('```')[1]?.includes(['REFUSED ONE', 'REFUSED TWO'][n]!), md);
+});
+
+test('what the runner measured for a criterion is told with its facts, and not only as a file of so many characters', () => {
+  const record = JSON.stringify({ item: 'x', judged: false, method: 'exec', object: 'dut0', observations: [{ complete: true, facts: { exit_code: 7, request_complete: false }, id: 'small@1', resource: 'small' }], row: 31 });
+  const md = historyOf([ranRound(1, { steps: [call('dut0', 'exec', ['fetch a'])] }, { 'cli-31.txt': 'dut0# fetch a\nREFUSED\n', '31.txt': record })]);
+  assert.match(md, /· small@1 on dut0\.exec: exit_code=7, request_complete=false\n/);
+  assert.match(md, /REFUSED\n\.\.\. \(the stored text ends here; no prompt follows in it\)/);
 });
 
 test('a difference in the cell that is read, in a count, or in a file of the same name on another host is told as what it is', () => {

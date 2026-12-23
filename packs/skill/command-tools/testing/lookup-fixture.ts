@@ -91,6 +91,10 @@ export function lookupFixture(): LookupFixture {
   text([...beacons, '参数'], SOURCE_CLI, '示例：', 128);
   text([...beacons, '参数'], SOURCE_CLI, 'Demo(config)#orbit beacon add "b1" fast 3', 129);
   text(beacons, SOURCE_CLI, '该命令用于删除一个信标。', 141);
+  // The command tree has a command for each word of a choice; the manual writes them in one signature.
+  for (const word of ['on', 'off']) command(['orbit', 'relay', word], `orbit relay ${word}`, [`  Turn the relay ${word}`, '  级别：CLI_LEVEL_CONFIG'], []);
+  entry(at(['manual', ...beacons]), 'behaviour', '**orbit relay** *{on|off}*', { form: 'signature_drift', manual_name: 'cli-orbit', section_path: ['信标管理'], command_mentions: ['orbit relay'], drift: { missing: ['orbit relay'], next_action: '合成' }, signature_literals: [{ primary: 'orbit relay', alternatives: ['orbit relay'] }] }, [`src:${SOURCE_CLI}/text@1/l/170`]);
+  text(beacons, SOURCE_CLI, '该命令用于开启或关闭中继，默认为关闭状态。', 171);
   entry(at(['manual', ...beacons]), 'behaviour', '**orbit beacon purge** *<name>*', { form: 'signature_drift', manual_name: 'cli-orbit', section_path: ['信标管理'], command_mentions: ['orbit beacon purge'], drift: { missing: ['orbit beacon purge'], next_action: '手册与命令树维护者检查这条完整定义后重产' }, signature_literals: [{ primary: 'orbit beacon purge', alternatives: ['orbit beacon purge'] }] }, [`src:${SOURCE_CLI}/text@1/l/160`]);
   text(beacons, SOURCE_CLI, '该命令用于启用链路。', 201); text(beacons, SOURCE_CLI, '示例：', 203); text(beacons, SOURCE_CLI, 'Demo(config)#orbit link on', 204); text(beacons, SOURCE_CLI, '该命令用于关闭链路。', 211);
   row(beacons, '| retries | 重试次数，1 到 64。 |', 50, undefined, { commands: ['orbit beacon add'], name: 'retries' });

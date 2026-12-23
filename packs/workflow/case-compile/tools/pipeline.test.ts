@@ -565,7 +565,7 @@ test('a plan whose audit holds a step changed is rewritten once with the reason 
   assert.deepEqual([back.actions.map((a) => a.label), back.ready, c.attempts.write, c.stopped], [['编写 00'], [], 2, undefined]);
   const task = t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args;
   const note = task[task.indexOf('--note') + 1]!;
-  assert.deepEqual([/An independent audit compared your plan with the author's steps and sent it back/.test(note), note.includes('This is the one rewrite after an audit'), note.includes(rationale)], [true, true, true]);
+  assert.deepEqual([/An independent audit compared your plan with the author's steps and sent it back/.test(note), note.includes('A second refusal ends the case'), note.includes(rationale)], [true, true, true]);
   assert.match(c.review!.at(-1)!, /^场景保真：第 1 版计划被独立审核退回，带着退回原因重写一次.*预期说的转发结果没有断言体现）$/);
   assert.equal(readFileSync(join('cases', '00', 'plan', '00.json'), 'utf8'), '{"plan":"first"}', 'the writer finds its plan as it was');
   await writeFile(join('cases', '00', 'plan', '00.json'), '{"plan":"rewritten"}');
@@ -2057,7 +2057,7 @@ test('rework forwards --autoid for single-case compiles and rejects conflicting 
   assert.equal(opened.includes('--exclude'), false);
 });
 
-test('T8.1 and decision 218: a plan that repeats a command the device refused stops before the judges, a plan the audit calls changed stops too, and a failure the kept analysis attributes to the device may send the command again', async () => {
+test('T8.1: a plan that sends a command again the device refused is judged as any other, and a plan the audit calls changed stops', async () => {
   await world(1);
   let gateCalls = 0, fidelityVerdict: 'changed' | 'preserved' = 'changed', returnsRound = 0;
   const autoid = `990000000000001000`, sources = Object.entries(OTHER_BED_DOCS).map(([slot, external]) => ({ slot, external, reference: 'src:' + external.split('@')[1] }));
@@ -2124,58 +2124,25 @@ test('T8.1 and decision 218: a plan that repeats a command the device refused st
   assert.deepEqual(state.cases[0]!.prior_rejections![0]!.author_step_refs, ['1']);
 
   const writing = t.calls.findLast(c => c.tool === 'case-compile/task-brief.ts')!.args;
-  assert.ok(writing[writing.indexOf('--note') + 1]!.includes('/record/test_inputs/actions/0/adaptation/commands/0'));
+  assert.match(flagOf(writing, '--note')!, /\/record\/test_inputs\/actions\/0\/adaptation\/commands\/0.*holds the last plan of this case as the program sent it \(slots\.plan\)/s);
 
-  // Repeating the rejected command in round 2 short-circuits BEFORE judge gates without touching device_rounds
+  // The command sent again goes on to the judges and the audit: the writer had what the device said of it in its task, and the self-check says it once more.
   const gatesBefore = gateCalls, repeats = { ...badPlan, slots: { plan: [{ ...badPlan.slots.plan[0]!, text: 'p, written again' }] } };
   await writeFile(join('cases', '00', 'plan', '00.json'), JSON.stringify(repeats));
-  const attempts = state.cases[0]!.attempts.write;
   await next(state, '编写 00', gates(t.run));
-  assert.deepEqual([state.cases[0]!.stage, state.cases[0]!.attempts.write], ['writing', attempts + 1], 'one more writer in the round, told what it repeats');
-  assert.match(flagOf(t.calls.findLast(c => c.tool === 'case-compile/task-brief.ts')!.args, '--note')!, /widget bad cmd/);
-  const rep = await next(state, '编写 00', gates(t.run));
-  assert.equal(gateCalls, gatesBefore, 'short-circuit must invoke zero judge gates');
-  assert.equal(state.cases[0]!.device_rounds, 1);
-  assert.equal(state.cases[0]!.stage, 'stopped');
-  assert.match(state.cases[0]!.stopped!, /widget bad cmd/);
-  assert.match(state.cases[0]!.stopped!, /dut0\.cmd_config/, 'the refusal names the call the device refused');
-
-  // The call is part of what the device refused (the record of 2026-12-20): the same command through another method of the object goes on to the judges,
-  // and so it does for a state written by 0.5.34, which held the rejection without its call and gets it again from the files of the round.
+  assert.ok(gateCalls > gatesBefore, 'the plan is judged as any other');
+  assert.deepEqual([state.cases[0]!.stage, state.cases[0]!.device_rounds], ['ready', 1]);
   assert.deepEqual(state.cases[0]!.prior_rejections![0]!.sent_through, [{ object: 'dut0', method: 'cmd_config' }]);
-  delete state.cases[0]!.prior_rejections![0]!.sent_through;
-  const otherMethod = { ...badPlan, slots: { plan: [{ ...badPlan.slots.plan[0]!, data: { ...badPlan.slots.plan[0]!.data, steps: [{ ...badPlan.slots.plan[0]!.data.steps[0]!, method: 'cmd_enable' }] } }] } };
-  fidelityVerdict = 'changed';
-  const gatesBeforeOther = gateCalls;
-  state.cases[0]!.stage = 'writing';
-  await writeFile(join('cases', '00', 'plan', '00.json'), JSON.stringify(otherMethod));
-  await next(state, '编写 00', gates(t.run));
-  assert.ok(gateCalls > gatesBeforeOther, 'the command through another method reaches the judges, not the writer again for repeating it');
-  await writeFile(join('cases', '00', 'plan', '00.json'), JSON.stringify(repeats));
-  state.cases[0]!.stage = 'writing';
-  const gatesBeforeSame = gateCalls;
-  await next(state, '编写 00', gates(t.run));
-  assert.equal(gateCalls, gatesBeforeSame, 'and through the call that was refused it is still sent back before the judges, the call read from the files of the round');
 
-  // Another independent round-2 plan fixture exercises the fidelity rejection.
+  // A plan the audit calls changed is written once more in the round, with the words of the audit. The second one ends the case.
   state.cases[0]!.stage = 'writing';
   fidelityVerdict = 'changed';
-  await writeFile(join('cases', '00', 'plan', '00.json'), JSON.stringify({ item: 'doc:00', handling: 'handled', slots: { plan: [{ text: 'p', quotes: [], data: { steps: [{ object: 'dut0', method: 'cmd_config', args: ['widget safe alt'], keywords: {}, author_step_refs: ['1'] }], blocks: [], expects: [] } }] } }));
-  const sentBack = await next(state, '编写 00', gates(t.run));
-  assert.equal(state.cases[0]!.stage, 'stopped');
-  assert.equal('conflicts' in sentBack, false);
-  assert.match(state.cases[0]!.carry!, /changes the scenario of the test step 1/);
-
-  // Decision 218: when the kept analysis attributes the failure to the device, the refused command may be sent again, which is the confirmation on the device.
-  state.cases[0]!.stage = 'writing';
-  state.cases[0]!.prior!.at(-1)!.attribution = 'target_side';
-  fidelityVerdict = 'preserved';
-  const gatesBeforeConfirm = gateCalls;
-  await writeFile(join('cases', '00', 'plan', '00.json'), JSON.stringify(badPlan));
-  const fin = await next(state, '编写 00', gates(t.run));
-  assert.ok(gateCalls > gatesBeforeConfirm, 'the plan reaches the judges instead of being sent back for repeating the command');
-  assert.equal(state.cases[0]!.stage, 'ready');
-  assert.equal(fin.ready.length, 1);
+  for (const [command, stage] of [['widget safe alt', 'writing'], ['widget safe other', 'stopped']] as const) {
+    await writeFile(join('cases', '00', 'plan', '00.json'), JSON.stringify({ item: 'doc:00', handling: 'handled', slots: { plan: [{ text: 'p', quotes: [], data: { steps: [{ object: 'dut0', method: 'cmd_config', args: [command], keywords: {}, author_step_refs: ['1'] }], blocks: [], expects: [] } }] } }));
+    const sentBack = await next(state, '编写 00', gates(t.run));
+    assert.deepEqual([state.cases[0]!.stage, 'conflicts' in sentBack], [stage, false]);
+    assert.match(stage === 'stopped' ? state.cases[0]!.carry! : flagOf(t.calls.findLast((c) => c.tool === 'case-compile/task-brief.ts')!.args, '--note')!, /changes the scenario of the test step 1/);
+  }
 });
 
 test('Batch 3 12-5: pipeline.ts stop reports step/remote jobs, keeps booking while job runs, and auto-releases booking when idle', async (t) => {
@@ -2677,7 +2644,7 @@ test('a carried plan a newer check sends back goes to its writer with the reason
   assert.deepEqual(state.cases.map((c) => [c.stage === 'writing', c.stopped]), [[false, undefined], [true, undefined], [true, undefined]]);
   const notes = t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write')).map((call) => call.args[call.args.indexOf('--note') + 1]!);
   assert.equal(notes.length, 2);
-  for (const note of notes) assert.match(note, /Your plan was ready, and the checks as they are now send it back\..* The checks: .*synthetic/);
+  for (const note of notes) assert.match(note, /Your plan was ready, and the checks as they are now send it back: .* The checks: .*synthetic/);
 });
 
 test('a carried plan that is checked again and is too long for Plumb goes to a blind audit, not back to its writer, though its audit of the run before was used', async () => {
@@ -2936,7 +2903,7 @@ test('manuals published again: a record whose texts stand is handed in again wit
   assert.match(note('recompose', d), /Hub check failed: .*合成：缺前置/);
   assert.match(note('write', c), /did not pass its last run/);
   assert.match(note('write', e), /not the same any more: manual\/limits\. Your plan rests on them/);
-  assert.match(d.after_record!.carry!, /Your plan is in place as it was: change what the new record changes/);
+  assert.match(d.after_record!.carry!, /Change in your plan what the new record changes/);
 
   // Set aside later, the records from before the renewal go along with the rest.
   await writeFile('pipeline.json', JSON.stringify(state));

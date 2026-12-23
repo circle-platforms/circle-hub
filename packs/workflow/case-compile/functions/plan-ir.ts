@@ -11,7 +11,7 @@ import { commandTemplate, isCommandTemplate, resolvedLine, type ResolvedCommand 
 import { identityKey, valueProblem } from './typed-contract.ts';
 import { bindArguments } from './binding.ts';
 import { accessRefusal, type CommandCatalog } from './plan-commands.ts';
-import { commandDefinitions, proposedInverses, writtenAddresses, type Operation, type UnreadLine } from './command-obligations.ts';
+import { commandDefinitions, proposedInverses, writtenAddresses, type NoUndo, type Operation, type UnreadLine } from './command-obligations.ts';
 import { HubReplyError, sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { lockedTree, selectedCatalog, type LockedTree } from './generated/skills/command-tools/command-check/catalog-selection.ts';
 import { fetchBytesRetrying, getRetrying, KNOWLEDGE_MAX_BYTES, MAX_BYTES, type RetryControl } from './hub-retry.ts';
@@ -86,16 +86,16 @@ export function requiredInverses(policy: CommandPolicy | null, catalog: LockedTr
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key)!.push({ object: e.object, line: e.line, input_register: e.input_register, pointer: e.ptr, cleanup: false });
     }
-    const proposed = new Map<string, ResolvedCommand | null | UnreadLine>();
+    const proposed = new Map<string, ResolvedCommand | null | UnreadLine | NoUndo>();
     const raw = { ...selected, root: catalog.root, complete: catalog.complete, policy } as CommandCatalog;
     for (const ops of groups.values()) {
       for (const [ptr, inverse] of proposedInverses(ops, raw, contract.cleanup, contract.cellOutputType)) proposed.set(ptr, inverse);
     }
-    const required = new Map<string, string | null | UnreadLine>();
+    const required = new Map<string, string | null | UnreadLine | NoUndo>();
     for (const { object, method, ptr } of entries) {
       const candidate = proposed.get(ptr);
       if (candidate === undefined) continue;
-      if (candidate && 'unread' in candidate) { required.set(ptr, candidate); continue; }
+      if (candidate && ('unread' in candidate || 'no_undo' in candidate)) { required.set(ptr, candidate); continue; }
       const target = runtimeMethod(contract, object, method);
       const first = target?.parameters.find(p => p.kind === 'positional_only' || p.kind === 'positional_or_keyword');
       const permitted = candidate && first && !first.redacted && allowedCall(profile, object, method)?.parameters[first.name] === 'device_cli'
@@ -311,13 +311,15 @@ export async function summarizeRunPlanSchema(runDirectory: string): Promise<stri
     if (!schema) return null;
     const defs = isRecord(schema.$defs) ? schema.$defs : {}, variants = isRecord(defs.call) && Array.isArray(defs.call.oneOf) ? defs.call.oneOf.filter(isRecord) : [];
     const calls = variants.map((v) => { const p = isRecord(v.properties) ? v.properties : {}, kw = isRecord(p.keywords) && Array.isArray(p.keywords.required) ? p.keywords.required as string[] : []; return `${isRecord(p.object) ? p.object.const : '?'}.${isRecord(p.method) ? p.method.const : '?'}${kw.length ? `(req:${kw.join(',')})` : ''}`; });
+    const checks = calls.filter((call) => call.startsWith('check_point.')), sent = calls.filter((call) => !checks.includes(call));
     const bProps = isRecord(schema.properties) && isRecord(schema.properties.blocks) && isRecord(schema.properties.blocks.items) && isRecord(schema.properties.blocks.items.properties) ? schema.properties.blocks.items.properties : {};
     // An executor declares an op once for a literal and once for a captured value; the name is said once.
     const enumOf = (k: unknown) => (isRecord(k) && Array.isArray(k.enum) ? [...new Set(k.enum as string[])].join('/') : '');
     const ops = enumOf(bProps.op), rels = enumOf(bProps.relation), fmts = enumOf(isRecord(bProps.table) && isRecord(bProps.table.properties) ? bProps.table.properties.format : null);
     return [
       `- Run-specialized \`plan-ir@1\` (strict enums; omit lowered fields \`bucket\`/\`recomposition\`/\`scope_root\`/\`quote.text\`, RFC 3849, and raw inventory IPs):`,
-      ...(calls.length ? [`  · Allowed calls (${calls.length}): ${calls.join(', ')}`] : []),
+      ...(sent.length ? [`  · Allowed calls of steps and blocks (${sent.length}): ${sent.join(', ')}`] : []),
+      ...(checks.length ? [`  · Assertions run as ${checks.join(', ')}: they stand in expects or assertions[], and are refused as a call`] : []),
       ...(ops || rels || fmts ? [`  · Allowed enums: ${[ops ? `op=[${ops}]` : '', rels ? `relation=[${rels}]` : '', fmts ? `table.format=[${fmts}]` : ''].filter(Boolean).join(' ')}`] : []),
     ].join('\n');
   } catch { return null; }

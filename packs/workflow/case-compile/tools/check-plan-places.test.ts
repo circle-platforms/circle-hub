@@ -58,8 +58,8 @@ test('what a refusal quotes from a command, from the author, from a check or fro
  assert.match(found(flat([steps[0]!,steps[1]!,host('tail -f /data/steps/4/step 5'),device()],bound),'host_command_open'),/^tail -f runs in the foreground/);
  assert.match(found(flat([steps[0]!,steps[1]!,host('python3 /data/steps/4/server.py 80'),device()],bound),'host_command_open'),/^python3 \/data\/steps\/4\/server\.py runs in the foreground/);
  const reply='The import stopped at step 5 of 6: /data/steps/4.pem not found',refused=[{round:1,command:'demo set 5',normalized_command:'demo set 5',source:'execution_refused' as const,device_reply:reply,author_step_refs:[]}];
- const again=checkPlanObject('plan.json',flat(steps,bound),w.run,lockedTreeOf(w.catalog),undefined,undefined,w.objects,refused).problems.find(row=>row.code==='repeated_device_rejection');
- assert.ok(again!.message.includes(reply),again!.message);
+ const again=checkPlanObject('plan.json',flat(steps,bound),w.run,lockedTreeOf(w.catalog),undefined,undefined,w.objects,refused).advice;
+ assert.ok(again![0]!.endsWith(`device reply: ${reply}`),again![0]);
  // The author's own sentence stands in the frozen item and not in the plan.
  const read=readSlots(planDataOf(w.lower(flat(steps,bound)) as unknown as Record<string,unknown>));assert.ok(read.ok);
  const terms=(source:unknown)=>writerTerms(w.lower(flat(steps,bound)),read.slots,[],source)!.text('用例原句是 "step 5 returns ready"');

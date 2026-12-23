@@ -64,7 +64,7 @@ test('heads lists command heads in tree order, self-commands first, respects bou
   assert.equal(lookupCommandQa(source, { mode: 'heads', query: 'orbit beacon' }).bounds.truncated, false);
   const miss = lookupHeads(source, 'orbit becon');
   assert.match(miss, /^# Not in command tree: orbit becon\.$/m);
-  assert.match(miss, /^# Next words under orbit \(6\): beacon, bulk, link, probe, report, sync\.$/m);
+  assert.match(miss, /^# Next words under orbit \(7\): beacon, bulk, link, probe, relay, report, sync\.$/m);
   assert.match(miss, /^# Starting with 'becon': none\.$/m);
   assert.match(lookupHeads(source, 'orbit bea'), /^# Starting with 'bea': beacon\.$/m);
 });
@@ -129,7 +129,13 @@ test('param renders manual windows, line pointers, extra parameter rows, bounded
   const node = long.rows.find((r) => r.path === '/manual/cli-orbit/信标管理')!;
   node.entries.find((e: { statement: string }) => e.statement.startsWith('该命令用于创建一个信标。')).statement = `该命令用于创建一个信标。${'。'.repeat(LOOKUP_BOUNDS.windowChars + 10)}`;
   assert.match(lookupParam(sourceOf(long, { text: false }), 'orbit beacon add'), /\(char limit\)/);
-  assert.match(lookupParam(source, 'orbit sync peer'), /^# Manual: no manual signature entry in locked tree\.$/m);
+  assert.match(lookupParam(source, 'orbit sync peer'), /^# Manual: no entry of the manual is linked to this command\. The text of the manual was not searched\.$/m);
+  // A signature that writes the last word as a choice is that of every command it names.
+  for (const word of ['on', 'off']) {
+    const relay = lookupParam(source, `orbit relay ${word}`);
+    assert.match(relay, /该命令用于开启或关闭中继，默认为关闭状态。/); assert.match(relay, /\*\*orbit relay\*\* \*\{on\|off\}\*/);
+  }
+  assert.doesNotMatch(lookupParam(source, 'orbit relay'), /Manual drift/);
 
   const probeWin = shown(lookupParam(source, 'orbit probe run "p1"').split('# Examples')[0]!.trimEnd()).filter((e) => e.node.startsWith('/manual/'));
   assert.deepEqual(probeWin.map((e) => e.lines), ['600', '601', '603']);
@@ -270,15 +276,15 @@ test('08-7 dual-track answers strip inline provenance tags for members and discl
   assert.equal(miss.matched, false);
   assert.equal(miss.evidence_status, 'not_in_manual');
   assert.equal(miss.searched_scope.complete_manual_searched, true);
-  assert.ok(miss.disclosure_rule?.includes('APV v10.2.3 的现有手册和命令树里没有写这个问题'), miss.disclosure_rule);
+  assert.ok(miss.disclosure_rule?.includes('APV v10.2.3 的命令树里没有这条命令，手册里也没有和它对应的条目'), miss.disclosure_rule);
   assert.ok(miss.disclosure_rule?.includes('不能凭经验猜测或编造'), miss.disclosure_rule);
-  assert.ok(miss.member_text.includes('APV v10.2.3 的现有手册和命令树里没有写这个问题'));
+  assert.ok(miss.member_text.includes('手册正文没有全文检索'));
   // The text of the lookup is for the model that runs it; member_text and disclosure_rule are for the person who asked.
   const told = (text: string): string => /^# Disclosure: (.*)$/m.exec(text)![1]!;
   assert.doesNotMatch(told(miss.text), /[\u3000-\u9fff]/); for (const words of ['APV v10.2.3', '(searched: the command tree (/commands), the manual (/manual)', 'Do not guess']) assert.ok(told(miss.text).includes(words), told(miss.text));
   assert.deepEqual(miss.searched_scope.sources.slice(0, 2), ['命令树(/commands)', '命令手册(/manual)']);
   assert.match(told(lookupCommandQa({ ...source, run: { ...source.run, version: undefined } } as LookupSource, { mode: 'param', query: 'orbit becon add' }).text), new RegExp(`the locked version \\(${fixture.root.slice(0, 12)}\\)`));
-  assert.match(told(lookupCommandQa(versionedSource, { mode: 'verify', commands: ['nothing of the tree'] }).text), /do not have this/);
+  assert.match(told(lookupCommandQa(versionedSource, { mode: 'verify', commands: ['nothing of the tree'] }).text), /The text of the manual was not searched/);
 
   const partial = lookupCommandQa(versionedSource, { mode: 'heads', query: 'unknown-prefix', searched_scope: { complete_manual_searched: false, sources: ['命令树(/commands)'] } });
   assert.equal(partial.matched, false);

@@ -137,14 +137,18 @@ export const coversOriginals = (plan: PlanSlots, profile: RuntimeProfile, nodes:
 
 /** A check registered with the runner on the results of its calls: the calls it is certified for, and in words what it takes. */
 export interface ExecutionCriterion { id: string; calls: string[]; takes: string }
-export function executionCriteria(profile: Pick<RuntimeProfile, 'certification'> | null | undefined): ExecutionCriterion[] {
-  const rows = new Map<string, ExecutionCriterion>(), sorted = <T>(set: Record<string, T> | undefined): Array<[string, T]> => Object.entries(set ?? {}).sort(([a], [b]) => (a < b ? -1 : 1));
-  // A digest is told from another by its first characters.
+/** What a check of the runner takes, in words. A digest is told from another by its first characters. */
+export function criterionTakes(rule: Pick<ObservationRule, 'equals' | 'ranges' | 'reject_when'>): string {
+  const sorted = <T>(set: Record<string, T> | undefined): Array<[string, T]> => Object.entries(set ?? {}).sort(([a], [b]) => (a < b ? -1 : 1));
   const shown = (value: number | boolean | string): string => (typeof value === 'string' && value.length > 12 ? `${value.slice(0, 12)}...` : String(value));
+  const wanted = [...sorted(rule.equals).map(([name, value]) => `${name} is ${shown(value)}`), ...sorted(rule.ranges).map(([name, { minimum, maximum }]) => `${name} is ${minimum === maximum ? minimum : `${minimum} to ${maximum}`}`)];
+  const refused = sorted(rule.reject_when).map(([name, value]) => `${name} is ${value}`);
+  return `it passes only when ${wanted.join(', ')}${refused.length ? `, and not when ${refused.join(' or ')}` : ''}`;
+}
+export function executionCriteria(profile: Pick<RuntimeProfile, 'certification'> | null | undefined): ExecutionCriterion[] {
+  const rows = new Map<string, ExecutionCriterion>();
   for (const { object, method, observations } of profile?.certification?.methods ?? []) for (const rule of observations) {
-    const wanted = [...sorted(rule.equals).map(([name, value]) => `${name} is ${shown(value)}`), ...sorted(rule.ranges).map(([name, { minimum, maximum }]) => `${name} is ${minimum === maximum ? minimum : `${minimum} to ${maximum}`}`)];
-    const refused = sorted(rule.reject_when).map(([name, value]) => `${name} is ${value}`);
-    const takes = `it passes only when ${wanted.join(', ')}${refused.length ? `, and not when ${refused.join(' or ')}` : ''}`, key = `${rule.id} ${takes}`;
+    const takes = criterionTakes(rule), key = `${rule.id} ${takes}`;
     const row = rows.get(key) ?? { id: rule.id, calls: [], takes };
     row.calls.push(`${object}.${method}`); rows.set(key, row);
   }

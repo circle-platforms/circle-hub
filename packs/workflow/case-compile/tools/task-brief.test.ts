@@ -94,7 +94,7 @@ test('single-source roles drive both bundled agents/*.md and rendered task brief
     assert.ok(writerBrief.includes(join(packDir, 'slots.schema.json')));
     assert.ok(writerBrief.includes(join(packDir, 'examples', 'submit-result.json')));
     assert.ok(writerBrief.includes(join(packDir, 'tables', 'blocks-format.json')));
-    assert.ok(writerBrief.includes(join(packDir, 'tools', 'delivery.md')));
+    assert.ok(!writerBrief.includes(join(packDir, 'tools', 'delivery.md')), 'the rounds in the guide of the main session are not those of the task file');
     assert.ok(writerBrief.includes(`node ${shellQuote(join(packDir, 'tools', 'check-plan.ts'))} --file`));
     assert.ok(!writerBrief.includes('<skill dir>'));
     assert.ok(writerRole.body.includes('### Test-environment adaptation, prerequisites, and cleanup'));
@@ -1054,7 +1054,7 @@ test('authoring, recomposition, fidelity and attribution rules allow sourced pre
   assert.ok(attributor.includes('Use “缺资料” only when locked manuals, examples, command tree, and environment declarations support no untested hypothesis'));
   assert.ok(!skill.includes('仅缺工作簿') && !skill.includes('工作簿一致'));
   assert.ok(deliveryDoc.includes('keep fixing and re-testing even on the last remaining round'));
-  assert.ok(deliveryDoc.includes("don't open a 4th round"));
+  assert.ok(!/4th round|all 3 rounds/.test(deliveryDoc), 'the limit stands in the task file');
   assert.ok(!writer.includes('130 条') && !recomposeSkill.includes('130 条'));
   assert.ok(recomposeSkill.includes('tail save commands declared by `contract.cleanup`'));
 });

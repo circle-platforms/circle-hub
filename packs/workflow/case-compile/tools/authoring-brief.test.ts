@@ -109,13 +109,27 @@ test('the writer sees only calls for the original declaration or the admitted cl
   const claimed = { ...ITEM.fields, path: [claim.quote], recomposition: { ...ITEM.fields.recomposition, record: { ...ITEM.fields.recomposition.record, execution_context: claim } } };
   for (const fields of [{ ...ITEM.fields, execution_context: declared }, claimed]) {
     const brief = render(fields);
-    assert.ok(brief.includes(JSON.stringify({ object: allowed.object, method: allowed.method, keywords: { context: allowed.id } })));
+    assert.ok(brief.includes(`· ${allowed.object}.${allowed.method}(context=${allowed.id})`));
     assert.ok(!brief.includes(other.identity) && !brief.includes(other.id));
   }
   for (const fields of [ITEM.fields, { ...claimed, execution_context: null }]) {
     const brief = render(fields);
     assert.ok(!brief.includes(allowed.id) && !brief.includes(other.id));
   }
+});
+
+// On 2026-12-23 the brief of a global case left out the service the case had to set up on the other device, and said that the precheck looks for it. The managed calls were one line of 14,000 characters.
+test('a case in the global scope is told of the service it sets up on the other device, and what each criterion takes once', () => {
+  const session = (object: string) => ({ id: `${object}.global`, object, method: 'managed', segment: null, identity: 'keeper' }), sessions = [session('seat0'), session('seat1')];
+  const rule = { id: 'small@1', minimum: '20260101-1', resource: 'web-small', equals: { bytes: 18, sha256: 'a'.repeat(64) }, ranges: {}, reject_when: { timed_out: true } };
+  const certification = { methods: sessions.map((one) => ({ object: one.object, method: one.method, minimum: '20260101-1', parameters: { cmd: '1', context: '1' }, contexts: { [one.id]: '1' }, observations: [rule] })) } as unknown as Parameters<typeof authoringBrief>[7];
+  const claim = { segment: null, identity: { from_plan: true }, quote: '合成：全局', depth: 0 };
+  const fields = { ...ITEM.fields, path: [claim.quote], recomposition: { ...ITEM.fields.recomposition, record: { ...ITEM.fields.recomposition.record, execution_context: claim } } };
+  const text = authoringBrief({ ...ITEM, fields }, '00', { root: ROOT, nodes: new Map(), lines: new Map() }, null, null, null, sessions, certification, [{ name: 'web-small', application: 'https', host: 'dut1', ip: '192.0.2.71', proto: 'tcp', port: 443, authentication: false }], {
+    responderServices: [{ name: 'web-small', host: 'dut1', target_addresses: ['192.0.2.71', '192.0.2.72'], temporary_tls_endpoint: true }], seats: [{ object: 'seat0', device: 'dut0', ordinal: 0 }, { object: 'seat1', device: 'dut1', ordinal: 1 }] })!.text;
+  assert.match(text, /service web-small: hosted on device dut1 \(seat seat1; address 192\.0\.2\.71, 192\.0\.2\.72.*\); set up by this plan/);
+  assert.match(text, /· seat0\.managed\(context=seat0\.global\).*criteria small@1\n/);
+  assert.equal(text.split('· small@1 (service web-small): it passes only when bytes is 18, sha256 is aaaaaaaaaaaa..., and not when timed_out is true').length, 2);
 });
 
 test('the tree paths a record references are read off its strings: whole references, and ones written with their entry inside a sentence', () => {
@@ -158,7 +172,7 @@ test('a brief holds the commands the record names with their entries word for wo
   const withCred = authoringBrief(ITEM, '00', knowledge, policyOf({ ...POLICY, credentials: [{ command_prefix: '/commands/widget/name', parameter: 1, source: 'synthetic manual' }] }))!;
   assert.equal(withCred.text, text);
   assert.match(text, /^# Authoring Brief 00: 合成用例\n/);
-  assert.match(text, /facts only, no judgments, not a plan/);
+  assert.match(text, /sentences the recomposition model wrote/);
   assert.ok(text.includes(`Item doc-1:c-1; locked root ${ROOT}.`));
   assert.ok(text.includes('read-only prefixes /commands/show; mutually inverse pairs on/off. Undo precedence:'));
   const commands = await readFile(join(directory, 'knowledge', 'commands.txt'), 'utf8');
