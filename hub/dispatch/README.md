@@ -468,7 +468,9 @@ The round, result and terminal events of the journal are records of kind `action
 
 未执行的意图不占效果预算（2026-12-19）：`effect-gate.ts` 的 `budget` 在统计 `dispatch.effect_row` 意图时，排除已经以 `not_dispatched` 且 `submit_invoked === false`、`target_rejected` 或 `proven_not_executed` 终结且未冻结、未经管理员处置的作业（`intentConsumesBudget`），与 `service.ts` 和 `accepted.ts` 对同运行可重试作业的判断一致；进行中、已生效、未知冻结或已处置的意图照常计入。`accepted.ts` 在重试分支清掉已结束且已落库的旧 `Attempt`，避免返回旧作业编号；`dispatchAccepted` 与 `explainRelease` 在单次候选执行器只读筛选内共享一份 `getRun` 缓存，`dispatch` 本体仍直读存储重核。
 
-按追加游标增量跟随派发预订（2026-12-19）：`read-runs.ts` 的 `runReservations` 在非事务读且存储提供 `appendHorizon`/`appended`/`getMany` 时，按每个 `RecordStore` 实例串行初始化一次全量预订扫描并通过 `openAppendCursor`/`readAppended` 只补读此后新追加的 `dispatch.phase = 'reservation'` 记录（仍经 `getMany` 核验正文）；内存只保留 `slimReservationBinding` 裁剪后的运行绑定字段（去掉大体积判断载荷），避免多次 `/run-export/<运行>/jobs` 或历史读取反复全扫全部历史预订记录；带事务或不可跟随的存储仍直接全量扫描。
+按追加游标增量跟随派发预订（2026-12-19）：`read-runs.ts` 的 `runReservations` 在非事务读且存储提供 `appendHorizon`/`appended`/`getMany`/`position` 时，按每个 `RecordStore` 实例串行初始化一次全量预订扫描并通过 `openAppendCursor`/`readAppended` 只补读此后新追加的 `dispatch.phase = 'reservation'` 记录（仍经 `getMany` 核验正文）；内存只保留 `slimReservationBinding` 裁剪后的运行绑定字段（去掉大体积判断载荷），避免多次 `/run-export/<运行>/jobs` 或历史读取反复全扫全部历史预订记录；带事务或不可跟随的存储仍直接全量扫描。
+
+只读能改变答案的正文（2026-12-23）：每次读取设备或观察构建版本都留下一个没有预留的作业。在一台有约 850 个这种作业的 Hub 上，`activeLeaseJobs()` 每次都把测试环境的全部事件读出来核验一遍，一次占用主线程约 11 秒。现在跟随器也跟随 `dispatch.resource` 的索引条目，没有预留的作业有没有涉及所问的资源键只看索引。确有事件登记在这些键下、没有预留、又不只是在效果边界被拒绝的作业，仍以“作业缺少资源登记”拒绝。跟随开始以前就有事件的作业，逐条查它的索引条目。
 
 ### Session evidence
 

@@ -305,20 +305,15 @@ export class DispatchService {
     if (this.journal.targets === Journal.prototype.targets) {
       const followed = await activeReservationCandidates(this.options.records.store, { openTries: 2, openWaitMs: 20 });
       if (followed !== null) {
-        if (followed.unreserved.length > 0) {
-          const unreservedSet = new Set(followed.unreserved);
-          const targetEvents = await this.journal.targets(keys);
-          const unreservedMatching = [
-            ...new Set(targetEvents.map((e) => String(e.body.detail.job)).filter((job) => unreservedSet.has(job))),
-          ].sort();
-          if (unreservedMatching.length > 0) {
-            const unreservedHistories = await this.journal.histories(unreservedMatching);
-            for (const job of unreservedMatching) {
-              const history = unreservedHistories.get(job) ?? [];
-              const reservation = history.find((e) => e.body.detail.phase === 'reservation');
-              const binding = reservation?.body.detail.binding as JobBinding | undefined;
-              if (!binding) throw new Error('作业缺少资源登记，请管理员恢复作业登记后核验');
-            }
+        // The index says whether a job without a reservation touches one of the keys. Reading the events under the keys for it
+        // took 11 seconds of the main thread per call on a Hub where every read of a device is such a job (2026-12-23).
+        const indexed = new Set(keys.map((key) => sha256Hex(key)));
+        const unreserved = followed.unreserved.filter(({ resources }) => resources.some((resource) => indexed.has(resource))).map(({ job }) => job).sort();
+        if (unreserved.length > 0) {
+          const histories = await this.journal.histories(unreserved);
+          for (const job of unreserved) {
+            const reservation = (histories.get(job) ?? []).find((e) => e.body.detail.phase === 'reservation');
+            if (!reservation?.body.detail.binding) throw new Error('作业缺少资源登记，请管理员恢复作业登记后核验');
           }
         }
         const candidateJobs = followed.active

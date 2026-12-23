@@ -182,11 +182,11 @@ async function scanReservationState(
   return state;
 }
 
-type FollowableReservationStore = Pick<RecordStore, 'find'> & Required<Pick<RecordStore, 'appendHorizon' | 'appended' | 'getMany'>>;
+type FollowableReservationStore = Pick<RecordStore, 'find'> & Required<Pick<RecordStore, 'appendHorizon' | 'appended' | 'getMany' | 'position'>>;
 export function canFollowReservations(
-  store: Pick<RecordStore, 'find'> & Partial<Pick<RecordStore, 'appendHorizon' | 'appended' | 'getMany'>>,
+  store: Pick<RecordStore, 'find'> & Partial<Pick<RecordStore, 'appendHorizon' | 'appended' | 'getMany' | 'position'>>,
 ): store is FollowableReservationStore {
-  return typeof store.appendHorizon === 'function' && typeof store.appended === 'function' && typeof store.getMany === 'function';
+  return typeof store.appendHorizon === 'function' && typeof store.appended === 'function' && typeof store.getMany === 'function' && typeof store.position === 'function';
 }
 
 interface ReservationFollower extends ReservationScanState {
@@ -197,12 +197,16 @@ interface ReservationFollower extends ReservationScanState {
   holdingJobs: Set<string>;
   activeJobs: Set<string>;
   unreservedJobs: Set<string>;
+  /** The job of each event the cursor returned since the jobs were last read. */
+  jobOf: Map<string, string>;
+  /** The resources (their digests) the events of a job are indexed under, from the index entries alone. */
+  touched: Map<string, Set<string>>;
   snapshot: RunReservations;
   tail: Promise<void>;
 }
 
 const reservationFollowers = new WeakMap<object, ReservationFollower>();
-const RESERVATION_WATCH = { keys: ['dispatch.phase', 'dispatch.job'] as const };
+const RESERVATION_WATCH = { keys: ['dispatch.phase', 'dispatch.job', 'dispatch.resource'] as const };
 const RESERVATION_LOOKUP_BATCH = 128;
 
 function getFollower(store: FollowableReservationStore): ReservationFollower {
@@ -221,6 +225,8 @@ function getFollower(store: FollowableReservationStore): ReservationFollower {
       holdingJobs: new Set(),
       activeJobs: new Set(),
       unreservedJobs: new Set(),
+      jobOf: new Map(),
+      touched: new Map(),
       snapshot: new Map(),
       tail: Promise.resolve(),
     };
@@ -249,7 +255,16 @@ function resetFollower(follower: ReservationFollower): void {
   follower.holdingJobs.clear();
   follower.activeJobs.clear();
   follower.unreservedJobs.clear();
+  follower.jobOf.clear();
+  follower.touched.clear();
   follower.snapshot = new Map();
+}
+
+function touch(follower: ReservationFollower, job: string | undefined, row: AppendedEntry): void {
+  if (job === undefined || row.key !== 'dispatch.resource' || row.value === null) return;
+  const resources = follower.touched.get(job);
+  if (resources) resources.add(row.value);
+  else follower.touched.set(job, new Set([row.value]));
 }
 
 async function stepFollower(
@@ -294,6 +309,7 @@ async function stepFollower(
   for (const row of follower.arrived) {
     if (row.kind === 'action' && row.key === 'dispatch.job' && typeof row.value === 'string') {
       follower.dirtyJobs.add(row.value);
+      follower.jobOf.set(row.digest, row.value);
     } else if (
       row.kind === 'action' &&
       row.key === 'dispatch.phase' &&
@@ -305,6 +321,7 @@ async function stepFollower(
       orderedDigests.push(row.digest);
     }
   }
+  for (const row of follower.arrived) touch(follower, follower.jobOf.get(row.digest), row);
   if (orderedDigests.length === 0) {
     follower.arrived = [];
     return { state: follower, snapshot: follower.snapshot, cached: true };
@@ -327,8 +344,14 @@ async function stepFollower(
   return { state: follower, snapshot: follower.snapshot, cached: true };
 }
 
+/** What one record is indexed under, for these keys; its body is not read. */
+export async function entriesOf(store: Required<Pick<RecordStore, 'appended' | 'position'>>, digest: string, keys: readonly string[]): Promise<AppendedEntry[]> {
+  const at = await store.position(digest);
+  return at === null ? [] : store.appended({ after: at - 1, through: at, keys });
+}
+
 async function refreshDirtyJobs(
-  store: Pick<RecordStore, 'findMany'>,
+  store: Pick<RecordStore, 'findMany'> & FollowableReservationStore,
   follower: ReservationFollower,
 ): Promise<void> {
   if (follower.dirtyJobs.size === 0) return;
@@ -350,6 +373,10 @@ async function refreshDirtyJobs(
     const events = eventsByJob.get(job) ?? [];
     const hasReservationBinding = Boolean(events.find((e) => e.body.detail.phase === 'reservation')?.body.detail.binding);
     if (events.length > 0 && !hasReservationBinding && !events.every((e) => e.body.detail.phase === 'boundary_refused')) {
+      // The cursor returned no event from before it opened: a job that began earlier is looked up event by event.
+      if (!follower.unreservedJobs.has(job) && !follower.jobOf.has(events[0].digest)) {
+        for (const event of events) for (const row of await entriesOf(store, event.digest, ['dispatch.resource'])) touch(follower, job, row);
+      }
       follower.unreservedJobs.add(job);
     } else {
       follower.unreservedJobs.delete(job);
@@ -360,6 +387,7 @@ async function refreshDirtyJobs(
     else follower.activeJobs.delete(job);
     follower.dirtyJobs.delete(job);
   }
+  follower.jobOf.clear();
 }
 
 /**
@@ -408,11 +436,13 @@ export async function holdingReservationCandidates(
 /**
  * Slimmed reservation metadata for unfinished or frozen non-read-only jobs, tracked incrementally by the reservation
  * follower so `DispatchService.activeLeaseJobs()` avoids reading settled historical job journals on every `start_run`.
+ * `unreserved` names the jobs without a reservation that have an event indexed under a resource, each with the digests of
+ * its resources. A device read has no reservation either, but none of its events is indexed under a resource.
  */
 export async function activeReservationCandidates(
   store: Pick<RecordStore, 'find' | 'findMany'> & Partial<Pick<RecordStore, 'appendHorizon' | 'appended' | 'getMany'>>,
   options: { openTries?: number; openWaitMs?: number } = {},
-): Promise<{ active: readonly TrackedReservationJob[]; unreserved: readonly string[] } | null> {
+): Promise<{ active: readonly TrackedReservationJob[]; unreserved: ReadonlyArray<{ job: string; resources: readonly string[] }> } | null> {
   if (!canFollowReservations(store)) return null;
   return enqueueFollower(store, async (follower) => {
     const { cached } = await stepFollower(store, follower, options);
@@ -423,7 +453,11 @@ export async function activeReservationCandidates(
       const tracked = follower.jobsById.get(job);
       if (tracked && !tracked.read_only) out.push(tracked);
     }
-    return { active: out, unreserved: [...follower.unreservedJobs] };
+    const unreserved = [...follower.unreservedJobs].flatMap((job) => {
+      const resources = follower.touched.get(job);
+      return resources ? [{ job, resources: [...resources] }] : [];
+    });
+    return { active: out, unreserved };
   });
 }
 
