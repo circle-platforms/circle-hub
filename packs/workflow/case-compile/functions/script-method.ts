@@ -13,7 +13,8 @@ import { isRecord } from './text.ts';
 export type { PlanScript };
 export interface ScriptMethod { object: string; method: string; runs: boolean }
 export interface ScriptMethods { methods: ScriptMethod[]; hosts: string[]; sheet: string; header: string[]; max_program: number; max_seconds: number; max_output?: number; max_args?: number }
-export interface ScriptGap { document: string; pointer: string; message: string; verdict: 'fail' }
+/** message is for the people who read the check on the Hub, english for the model that writes the plan. */
+export interface ScriptGap { document: string; pointer: string; message: string; english: string; verdict: 'fail' }
 
 export const SCRIPT_NAME = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,59}\.py$/;
 const COLUMNS = 4;
@@ -60,23 +61,23 @@ export function scriptCall(contract: RuntimeContract, step: PlanStep, at: string
 const seconds = (given: KeywordValue, from: number, to: number): boolean => /^\d{1,9}$/.test(String(given)) && Number(given) >= from && Number(given) <= to;
 /** What is wrong with the scripts of a plan and the calls of them, found before any host is touched. The runner checks the same once more on its side. */
 export function scriptGaps(contract: RuntimeContract, profile: RuntimeProfile, slots: PlanSlots): ScriptGap[] {
-  const gaps: ScriptGap[] = [], note = (pointer: string, message: string) => gaps.push({ document: 'contract', pointer, message, verdict: 'fail' });
+  const gaps: ScriptGap[] = [], note = (pointer: string, message: string, english: string) => gaps.push({ document: 'contract', pointer, message, english, verdict: 'fail' });
   const scripts = slots.scripts ?? [], declared = scriptMethods(contract);
   if (declared === null) {
-    if (scripts.length) note('/scripts', '这个测试环境的执行器不能运行 Python 脚本：规则里没有这类方法。请改用主机命令，或把脚本写成 file 送到主机');
+    if (scripts.length) note('/scripts', '这个测试环境的执行器不能运行 Python 脚本：规则里没有这类方法。请改用主机命令，或把脚本写成 file 送到主机', 'the executor of this test environment runs no Python scripts: its rule has no such method. Use host commands, or send the script to the host as a file');
     return gaps;
   }
   const names = new Set<string>();
   for (const [i, script] of scripts.entries()) {
-    if (!SCRIPT_NAME.test(script.name)) note(`/scripts/${i}/name`, `脚本名“${script.name}”不对：只用字母、数字、_ 和 -，不以 - 开头，以 .py 结尾，最长 63 个字符`);
-    if (names.has(script.name)) note(`/scripts/${i}/name`, `脚本名 ${script.name} 重复`);
+    if (!SCRIPT_NAME.test(script.name)) note(`/scripts/${i}/name`, `脚本名“${script.name}”不对：只用字母、数字、_ 和 -，不以 - 开头，以 .py 结尾，最长 63 个字符`, `"${script.name}" is no script name: letters, digits, _ and -, not beginning with -, ending in .py, at most 63 characters`);
+    if (names.has(script.name)) note(`/scripts/${i}/name`, `脚本名 ${script.name} 重复`, `two scripts are named ${script.name}`);
     names.add(script.name);
-    if (script.program.length > declared.max_program) note(`/scripts/${i}/program`, `${script.name} 有 ${script.program.length} 个字符，最多 ${declared.max_program} 个；拆成几个脚本，互相 import`);
+    if (script.program.length > declared.max_program) note(`/scripts/${i}/program`, `${script.name} 有 ${script.program.length} 个字符，最多 ${declared.max_program} 个；拆成几个脚本，互相 import`, `${script.name} has ${script.program.length} characters, at most ${declared.max_program} are taken: split it into scripts that import each other`);
     // Both stand in a cell of the workbook. One cell that cannot hold its text keeps every case of the batch from its workbook.
     for (const [field, what] of [['purpose', '用途'], ['program', '程序']] as const) {
       const problem = cellTextProblem(script[field], FORMAT.max_cell_chars);
-      if (!script[field].trim()) note(`/scripts/${i}/${field}`, `${script.name} 没有${field === 'purpose' ? '写用途' : '程序'}`);
-      else if (problem && !(field === 'program' && script.program.length > declared.max_program)) note(`/scripts/${i}/${field}`, `${script.name} 的${what}${problem.message}`);
+      if (!script[field].trim()) note(`/scripts/${i}/${field}`, `${script.name} 没有${field === 'purpose' ? '写用途' : '程序'}`, `${script.name} has no ${field}`);
+      else if (problem && !(field === 'program' && script.program.length > declared.max_program)) note(`/scripts/${i}/${field}`, `${script.name} 的${what}${problem.message}`, `the ${field} of ${script.name} ${problem.english}`);
     }
   }
   const reach = new Set(profile.hosts.map((host) => host.device).filter((host) => declared.hosts.includes(host))), started = new Map<string, number>(), used = new Set<string>();
@@ -84,30 +85,30 @@ export function scriptGaps(contract: RuntimeContract, profile: RuntimeProfile, s
   for (const [index, step] of slots.steps.entries()) {
     const at = `/steps/${index}`, call = scriptCall(contract, step, at, declared);
     if (!call) continue;
-    if (!reach.has(call.host)) note(call.pointer('host'), `没有测试主机“${call.host}”；可以运行脚本的有：${[...reach].join('、')}`);
-    if (!names.has(call.script)) note(call.pointer('script'), `scripts 里没有“${call.script}”；现有：${have}`);
+    if (!reach.has(call.host)) note(call.pointer('host'), `没有测试主机“${call.host}”；可以运行脚本的有：${[...reach].join('、')}`, `there is no test host "${call.host}"; scripts run on ${[...reach].join(', ')}`);
+    if (!names.has(call.script)) note(call.pointer('script'), `scripts 里没有“${call.script}”；现有：${have}`, `scripts has no "${call.script}"; it has ${[...names].join(', ') || 'none'}`);
     used.add(call.script);
     const key = JSON.stringify([call.host, call.script]), wait = call.option('wait'), timeout = call.option('timeout'), background = call.option('background'), times = started.get(key) ?? 0;
     if (!call.runs) {
       // The runner reads 0, its default, as no start named.
       const given = call.option('start'), start = Number(given ?? 0) === 0 ? undefined : given;
-      if (!times) note(at, `前面没有在 ${call.host} 上后台运行 ${call.script}；先用 background 为 1 的一步启动它`);
-      else if (start !== undefined && !(Number.isSafeInteger(Number(start)) && Number(start) >= 1 && Number(start) <= times)) note(call.pointer('start'), `start 写的是 ${String(start)}；前面在 ${call.host} 上后台运行过 ${call.script} ${times} 次，写 1 到 ${times}`);
-      else if (times > 1 && start === undefined) note(at, `前面在 ${call.host} 上后台运行过 ${call.script} ${times} 次；用 start 写明读第几次的内容，从 1 起`);
-      if (wait !== undefined && !seconds(wait, 0, declared.max_seconds)) note(call.pointer('wait'), `wait 是 0 到 ${declared.max_seconds} 的整数秒`);
+      if (!times) note(at, `前面没有在 ${call.host} 上后台运行 ${call.script}；先用 background 为 1 的一步启动它`, `no step before this one runs ${call.script} in the background on ${call.host}: start it with background 1`);
+      else if (start !== undefined && !(Number.isSafeInteger(Number(start)) && Number(start) >= 1 && Number(start) <= times)) note(call.pointer('start'), `start 写的是 ${String(start)}；前面在 ${call.host} 上后台运行过 ${call.script} ${times} 次，写 1 到 ${times}`, `start is ${String(start)}, and ${call.script} was started in the background on ${call.host} ${times} time(s) before this step: give 1 to ${times}`);
+      else if (times > 1 && start === undefined) note(at, `前面在 ${call.host} 上后台运行过 ${call.script} ${times} 次；用 start 写明读第几次的内容，从 1 起`, `${call.script} was started in the background on ${call.host} ${times} times before this step: say with start which one is read, from 1`);
+      if (wait !== undefined && !seconds(wait, 0, declared.max_seconds)) note(call.pointer('wait'), `wait 是 0 到 ${declared.max_seconds} 的整数秒`, `wait is a whole number of seconds from 0 to ${declared.max_seconds}`);
       continue;
     }
-    if (!hasBalancedCommandText(call.args)) note(call.pointer('args'), '参数里的引号没有成对');
-    if (declared.max_args !== undefined && call.args.length > declared.max_args) note(call.pointer('args'), `参数有 ${call.args.length} 个字符，最多 ${declared.max_args} 个；长的内容放到脚本里`);
-    if (timeout !== undefined && !seconds(timeout, 1, declared.max_seconds)) note(call.pointer('timeout'), `timeout 是 1 到 ${declared.max_seconds} 的整数秒`);
-    if (background !== undefined && !['0', '1'].includes(String(background))) note(call.pointer('background'), 'background 只写 0 或 1');
+    if (!hasBalancedCommandText(call.args)) note(call.pointer('args'), '参数里的引号没有成对', 'a quote in the arguments is not closed');
+    if (declared.max_args !== undefined && call.args.length > declared.max_args) note(call.pointer('args'), `参数有 ${call.args.length} 个字符，最多 ${declared.max_args} 个；长的内容放到脚本里`, `the arguments have ${call.args.length} characters, at most ${declared.max_args} are taken: longer content belongs in the script`);
+    if (timeout !== undefined && !seconds(timeout, 1, declared.max_seconds)) note(call.pointer('timeout'), `timeout 是 1 到 ${declared.max_seconds} 的整数秒`, `timeout is a whole number of seconds from 1 to ${declared.max_seconds}`);
+    if (background !== undefined && !['0', '1'].includes(String(background))) note(call.pointer('background'), 'background 只写 0 或 1', 'background is 0 or 1');
     // The runner ends a script in the background at its limit and says nothing of it to the case. Of 81 starts in real plans 39 named no limit and were still needed after the one they got.
-    if (call.background && timeout === undefined) note(at, `后台运行的 ${call.script} 没有写 timeout：到 ${given(contract, step, 'timeout') || '默认的'} 秒就停止。写上它要运行多少秒，最多 ${declared.max_seconds}`);
-    if (call.background && times && !reads.some((method) => given(contract, method, 'start') !== undefined)) note(at, `前面已经在 ${call.host} 上后台运行过 ${call.script}，读取内容时分不清是哪一次；给第二个脚本另起一个名字`);
+    if (call.background && timeout === undefined) note(at, `后台运行的 ${call.script} 没有写 timeout：到 ${given(contract, step, 'timeout') || '默认的'} 秒就停止。写上它要运行多少秒，最多 ${declared.max_seconds}`, `${call.script} runs in the background without a timeout: the runner stops it after ${given(contract, step, 'timeout') || 'its default number of'} seconds. Give the seconds it has to run, at most ${declared.max_seconds}`);
+    if (call.background && times && !reads.some((method) => given(contract, method, 'start') !== undefined)) note(at, `前面已经在 ${call.host} 上后台运行过 ${call.script}，读取内容时分不清是哪一次；给第二个脚本另起一个名字`, `${call.script} already runs in the background on ${call.host} in this case, and this executor cannot tell the two outputs apart: give the second script another name`);
     if (call.background) started.set(key, times + 1);
   }
   for (const [i, script] of scripts.entries()) {
-    if (!used.has(script.name) && !scripts.some((other) => other !== script && namesScript(other.program, script.name))) note(`/scripts/${i}`, `没有步骤运行 ${script.name}，别的脚本里也没有它的名字；删掉它，或补上运行它的步骤`);
+    if (!used.has(script.name) && !scripts.some((other) => other !== script && namesScript(other.program, script.name))) note(`/scripts/${i}`, `没有步骤运行 ${script.name}，别的脚本里也没有它的名字；删掉它，或补上运行它的步骤`, `no step runs ${script.name}, and no other script has its name: remove it, or add the step that runs it`);
   }
   return gaps;
 }

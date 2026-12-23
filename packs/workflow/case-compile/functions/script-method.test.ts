@@ -4,6 +4,7 @@ import { generateWorkbook, generateWorkbookSet, type GenerationInput } from './g
 import { readWorkbook } from './workbook.ts';
 import { readSlots, type PlanSlots } from './slots.ts';
 import { checkContractShape } from './checks.ts';
+import { problemsOf } from './plan-boundary.ts';
 import { scriptGaps, scriptGuide, scriptGuideLines, scriptMethods } from './script-method.ts';
 import { lookupMethod } from './contract-lookup.ts';
 import { authoringBrief, buildCompileBrief, renderCompileBriefMd, validateCompileBrief, type BriefKnowledge } from './authoring-brief.ts';
@@ -45,6 +46,20 @@ test('a plan whose scripts and calls agree has no gap; each thing that is wrong 
     assert.ok(wrong.some((line) => line.startsWith(words)), `${words}\n${wrong.join('\n')}`);
   const plain = fixture(), none = scriptGaps(plain.contract, plain.profile, { ...scripted([run('count.py')], [COUNT]), steps: [] });
   assert.deepEqual(none.map((gap) => [gap.pointer, gap.verdict]), [['/scripts', 'fail']], 'a runner without such methods takes no script');
+});
+
+test('each thing wrong with a script is said to the model that writes the plan in English, and the Hub keeps its Chinese words', () => {
+  const f = scriptFixture((doc) => { for (const row of doc.entries) if (row.script_effect) row.script_effect.max_args = 12; });
+  const plans: Array<[Array<ReturnType<typeof run>>, unknown]> = [
+    [[run('none.py', "'x", { timeout: 91, background: 2 }, 'dut0'), run('count.py'), read('count.py', { wait: 'soon' })], [COUNT, { ...COUNT }, { ...HELPER, name: 'a b.py' }, { ...HELPER, name: 'long.py', program: 'x'.repeat(401) }]],
+    [[run('answer.py', 'y'.repeat(13), { background: 1 }, 'server0'), run('answer.py', '1', { background: 1, timeout: 60 }, 'server0'), read('answer.py', {}, 'server0'), read('answer.py', { start: 3 }, 'server0')], [SERVER, HELPER, { ...COUNT, purpose: ' ' }, { ...COUNT, name: 'odd.py', program: "print('\b')\n" }, { ...COUNT, name: 'cell.py', purpose: '=1' }]],
+  ];
+  const gaps = plans.flatMap(([calls, scripts]) => scriptGaps(f.contract, f.profile, scripted(calls, scripts)));
+  assert.ok(gaps.length >= 18, String(gaps.length));
+  for (const gap of gaps) { assert.match(gap.message, /[\u4e00-\u9fff]/); assert.doesNotMatch(gap.english, /[\u3000-\u9fff\uff00-\uffef]/, gap.english); }
+  const outcomes = checkContractShape(f.subject({ ...scripted(...plans[0]!), steps: [], expects: [] })).filter((row) => row.verdict !== 'pass'), said = outcomes.flatMap(problemsOf);
+  assert.ok(said.some((row) => row.message === 'there is no test host "dut0"; scripts run on client0, server0'), JSON.stringify(said.map((row) => row.message)));
+  assert.ok(said.every((row) => !('english' in row)) && outcomes.some((row) => JSON.stringify(row.data).includes('没有测试主机')));
 });
 
 test('a limit is checked by the value a parameter is given, by its name or by its place', () => {

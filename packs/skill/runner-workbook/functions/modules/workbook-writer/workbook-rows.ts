@@ -13,16 +13,20 @@ export interface WorkbookStepRow { description?: string; object: string; method:
 /** preparation: calls a deployment declares to run once before the first case of a workbook, given on that case. */
 export interface WorkbookCaseRowsInput { autoid: string; path: string | null; priority: string | number; statementStart: number; steps: readonly WorkbookStepRow[]; preparation?: { statementStart: number; steps: readonly WorkbookStepRow[] } }
 
-/** What a cell of the workbook cannot hold of a text, said with its place in the text; null where it holds all of it. */
-export function cellTextProblem(text: string, maxCellChars: number): { rule: string; message: string } | null {
-  const refuse = (message: string, rule = 'generation') => ({ rule, message });
-  if (text.length > maxCellChars) return refuse(`有 ${text.length} 个字符，一个单元格最多 ${maxCellChars} 个`);
-  if (text.startsWith('=')) return refuse('以 = 开头，会被当作公式');
+/** What a cell of the workbook cannot hold of a text, said with its place in the text; null where it holds all of it. message is for people, english for the model that wrote the text. */
+export function cellTextProblem(text: string, maxCellChars: number): { rule: string; message: string; english: string } | null {
+  const refuse = (message: string, english: string, rule = 'generation') => ({ rule, message, english });
+  if (text.length > maxCellChars) return refuse(`有 ${text.length} 个字符，一个单元格最多 ${maxCellChars} 个`, `has ${text.length} characters, and a cell holds ${maxCellChars}`);
+  if (text.startsWith('=')) return refuse('以 = 开头，会被当作公式', 'begins with =, which a cell takes for a formula');
   const control = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\uFFFE\uFFFF]/.exec(text), code = control?.[0].charCodeAt(0) ?? 0;
-  if (control) return refuse(`第 ${control.index + 1} 个字符是控制字符 U+${code.toString(16).toUpperCase().padStart(4, '0')}，单元格放不下${code === 8 || code === 12 ? `；JSON 里的 \\${code === 8 ? 'b' : 'f'} 就是这个字符，要写反斜杠加字母时，JSON 里写两个反斜杠` : ''}`);
-  if (!text.isWellFormed()) return refuse('含有不完整的字符（单独的代理项）');
+  if (control) {
+    const name = `U+${code.toString(16).toUpperCase().padStart(4, '0')}`, letter = code === 8 ? 'b' : code === 12 ? 'f' : null;
+    return refuse(`第 ${control.index + 1} 个字符是控制字符 ${name}，单元格放不下${letter ? `；JSON 里的 \\${letter} 就是这个字符，要写反斜杠加字母时，JSON 里写两个反斜杠` : ''}`,
+      `has the control character ${name} at character ${control.index + 1}, which no cell holds${letter ? `: \\${letter} in JSON is that character, and a backslash with the letter is written with two backslashes there` : ''}`);
+  }
+  if (!text.isWellFormed()) return refuse('含有不完整的字符（单独的代理项）', 'holds half of a character (a lone surrogate)');
   const escape = /_x[0-9a-fA-F]{4}_/.exec(text);
-  return escape ? refuse(`xstring_escape：第 ${escape.index + 1} 个字符起的 ${escape[0]} 会被表格软件当作转义，读出来不是原文`, 'xstring_escape') : null;
+  return escape ? refuse(`xstring_escape：第 ${escape.index + 1} 个字符起的 ${escape[0]} 会被表格软件当作转义，读出来不是原文`, `has ${escape[0]} at character ${escape.index + 1}, which spreadsheet software reads as an escape`, 'xstring_escape') : null;
 }
 
 /** Escape one inline-string cell value, refusing control chars, formulas, oversized text, and OOXML _xNNNN_ forms. */

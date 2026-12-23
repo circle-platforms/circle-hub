@@ -71,11 +71,15 @@ export function checkInput(run:Record<string,unknown>,item:Record<string,unknown
  const overlay=typeof item.id==='string'?overlayOf(late,item.id):undefined;
  return {applies:'item',item:{id:item.id,label:item.label,location:item.location,fields:item.fields,...(overlay!==undefined?{late:overlay}:{})},slots,evidence:[],context:frozenContext(run,late),...(objects!==undefined?{objects}:{}),...(catalog!==undefined?{catalog:catalog.entries,catalog_complete:catalog.complete,...(catalog.missing!==undefined?{catalog_missing:catalog.missing}:{})}:{})};
 }
+/**
+ * A refusal of a shared check has two readers. The Hub keeps and shows its Chinese words; the model that writes the plan gets the English ones, which stand beside
+ * them where the refusal is made: `english` of a gap, `data.english` of an outcome.
+ */
 export function problemsOf(outcome:Outcome):BoundaryProblem[]{
- const code=outcome.code??outcome.reason;
+ const code=outcome.code??outcome.reason,forModel=(english:unknown,chinese:unknown):string=>typeof english==='string'?english:String(chinese??'');
  const gaps=isRecord(outcome.data)&&Array.isArray(outcome.data.problems)?outcome.data.problems.filter(isRecord):[];
- if(gaps.length)return gaps.map(gap=>({...gap,...(code!==undefined?{code}:{}),pointer:String(gap.pointer??''),message:String(gap.message??'')}) as BoundaryProblem);
- return [{...(code!==undefined?{code}:{}),pointer:stripData(outcome.pointer??''),message:outcome.statement,verdict:outcome.verdict as Extract<Verdict,'fail'|'inconc'>}];
+ if(gaps.length)return gaps.map(({english,...gap})=>({...gap,...(code!==undefined?{code}:{}),pointer:String(gap.pointer??''),message:forModel(english,gap.message)}) as BoundaryProblem);
+ return [{...(code!==undefined?{code}:{}),pointer:stripData(outcome.pointer??''),message:forModel(isRecord(outcome.data)?outcome.data.english:undefined,outcome.statement),verdict:outcome.verdict as Extract<Verdict,'fail'|'inconc'>}];
 }
 
 function quoteCheck(found:QuotePlaces,run:Record<string,unknown>,tree:LockedTree|undefined):{rows:BoundaryProblem[];coverage:Pick<HubCheckCoverage,'ran'|'why'|'problems'|'unread'>}{
