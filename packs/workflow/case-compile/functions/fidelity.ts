@@ -1,5 +1,5 @@
 import { isRecord } from './text.ts';
-import { notesBelow } from './branch-notes.ts';
+import { branchNotesOf } from './branch-notes.ts';
 import { validContext, validParts, type AuthoredContext } from './execution-context.ts';
 import { managedSession, type ManagedSession } from './managed-sessions.ts';
 import { PLAN_DATA } from './refusal-form.ts';
@@ -20,7 +20,7 @@ export function authorPath(fields: unknown): string[] | undefined {
 
 export interface FidelityScope extends AuthoredContext {
   path?: string[];
-  notes?: ReturnType<typeof notesBelow>;
+  notes?: AuditScope['notes'];
   execution_contexts?: readonly ManagedSession[];
   execution_criteria?: readonly ExecutionCriterion[];
 }
@@ -28,7 +28,7 @@ export interface FidelityScope extends AuthoredContext {
 export function fidelityScope(fields: unknown, run?: unknown): FidelityScope {
   const context = isRecord(fields) ? fields.execution_context : undefined;
   const groups = isRecord(run) && Array.isArray(run.groups) ? run.groups : [];
-  const group = groups.find(row => isRecord(row) && row.kind === 'case-compile'), notes = notesBelow(fields);
+  const group = groups.find(row => isRecord(row) && row.kind === 'case-compile'), notes = branchNotesOf(fields).map(({ below, text }) => ({ below, text }));
   return {
     path: authorPath(fields),
     ...(notes.length ? { notes } : {}),

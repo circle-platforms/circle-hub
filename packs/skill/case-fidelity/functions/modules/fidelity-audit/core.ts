@@ -56,8 +56,8 @@ const AUDIT_QUESTION = [
   'Block numbers that are missing are steps of the program and the parts of a file before its last.',
 ] as const;
 /**
- * Asked besides where the author wrote something for a whole branch. Such a note stands above many cases, and none has to do all of it. Told only the note, six auditors of plans that leave half
- * of one out said nothing of it; told this too, eight of eight did, and none sent a plan back for it (2026-12-24).
+ * Asked besides where the author wrote something for a whole branch. Such a note stands above many cases, and none has to do all of it. On 2026-12-24 none of six auditors who saw only the note
+ * said that the plan leaves half of it out; asked this too, seven of eight did. None of them sent a plan back for it.
  */
 const NOTES_QUESTION = 'branch_notes is what the author wrote once for every case below a level of the path. A part of it that the plan leaves out sends no plan back: disclosure names it.';
 /** How it answers. The form is the one a judgment has had since scenario-fidelity-brief@2, so what takes a verdict over reads old and new ones alike. */

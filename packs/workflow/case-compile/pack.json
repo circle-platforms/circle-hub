@@ -229,8 +229,8 @@
     },
     {
       "path": "functions/branch-notes.ts",
-      "sha256": "f01c37696ba4e6cf50ce6c1112807013d615de4e8ad881f16f13125ba2bb40e3",
-      "size": 1781
+      "sha256": "6cce81c75654bb59e6e0584a66dab1dc97efe7c20683ac3d7268553521075247",
+      "size": 1418
     },
     {
       "path": "functions/call-boundaries.ts",
@@ -419,8 +419,8 @@
     },
     {
       "path": "functions/fidelity.ts",
-      "sha256": "1cc2adb0e139c3a123346ba5653d915ccb44a12f4be31adfb2e15ef7f5be6641",
-      "size": 8011
+      "sha256": "b328596809ff1f44c73bdc54bb3f548fa9f3f3bf526d39f95bc86b76a82b56c5",
+      "size": 8051
     },
     {
       "path": "functions/field-homes.ts",
@@ -449,8 +449,8 @@
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/core.ts",
-      "sha256": "9aec53706f9c7eb824c855b846b68c3747b273608b7d1bb98cf7cd876f28958e",
-      "size": 79997
+      "sha256": "e9a6f02b77ad524e955c41bc78a8f25cc9394836a53f19b5fbbc01b64e89efc3",
+      "size": 79999
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/index.ts",
