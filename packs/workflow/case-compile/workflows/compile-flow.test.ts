@@ -1412,6 +1412,16 @@ test('a case for which no writer of a round leaves anything new does not run in 
   assert.equal(caseOf(1).excluded, '测试执行 2 轮仍未通过，另有 1 轮没有写出新的自动化用例，没有测试执行（最后一轮判定：未通过）');
 });
 
+test('the analysis of a plan that the program has sent once more is told which round had it before', async () => {
+  const w = await makeWorld({ ...failFirstTwo, intercept: (tool) => {
+    if (tool === 'download-returns.ts' && existsSync('rework-2') && !existsSync('rework-3')) { const state = readJson('pipeline.json'); state.cases[0].repeated = true; writeFileSync('pipeline.json', JSON.stringify(state)); }
+    return undefined;
+  } });
+  assert.equal((await w.run(startArgs())).status, 'done');
+  assert.deepEqual(w.commands.filter((command) => toolOf(command) === 'task-brief.ts').map((command) => word(command, '--note').includes('. It is the plan of round 1 as it was: the program ran it once more, because the analysis of that round laid the failure on the device')), [false, true]);
+  assertMatchesWorkflowCommands(w.commands);
+});
+
 // Matrix row 162: a compile that is renewed while the failures of its last round wait for their analysis would send its writers off without it, although their task names one.
 test('a pack published anew while a round is half back: what failed in the batch that is back is analysed before the compile goes on', async () => {
   let refusing = true;

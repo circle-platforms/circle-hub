@@ -3,6 +3,7 @@ import { recordSha256 } from './recomposition.ts';
 import { recompositionRecordOf } from './late.ts';
 import { failureLine, LEADING_PROMPT, LOG_STAMP, MAX_ROUNDS, type RowAudit } from './delivery.ts';
 import { isAcceptance, type Acceptance } from './generated/vocabulary.ts';
+import { quotesSpecification } from './generated/skills/failure-attribution/attribution/index.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { expandText, expandValue } from './length-literals.ts';
 import { ANSI_ESCAPE, collapseAnsiCrLine, decodeHorizontalScrollRedraw, lastCrSegment, promptAlone } from './terminal-line.ts';
@@ -1675,7 +1676,7 @@ function renderAttributionLines(attr: PriorAttributionItem, heading: string, abo
   if (attr.remedy) lines.push(...wrapProseLine('- Suggested next step: ', attr.remedy));
   for (const q of attr.evidenceQuotes) lines.push(`- Evidence quote: ${addedTo(above, q).text}`);
   if (attr.defectCandidate) lines.push(`- Prior defect_candidate (unverified): expected=${attr.defectCandidate.expected}; actual=${attr.defectCandidate.actual}`);
-  if (attr.authorConflict) lines.push(`- Prior author_conflict (unverified): author=${attr.authorConflict.author}; manual=${attr.authorConflict.manual}`);
+  if (attr.authorConflict) lines.push(`- Prior author_conflict (unverified): author=${attr.authorConflict.author}; ${quotesSpecification(attr.authorConflict.reference) ? 'specification' : 'manual'}=${attr.authorConflict.manual}`);
   return lines;
 }
 

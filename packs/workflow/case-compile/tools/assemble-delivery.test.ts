@@ -539,7 +539,7 @@ test("an author's step against the manual closes a failed case at its first roun
   assert.equal(written.code, 0, written.stderr);
   const summary = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8'));
   assert.deepEqual(summary.cases.map((c: { status: string; closing?: string }) => [c.status, c.closing ?? null]), [['accepted', null], ['failed', 'author_conflict'], ['accepted', null], ['unrun', 'author_conflict']]);
-  assert.deepEqual([summary.cases[1].closing_label, summary.cases[1].rounds, summary.cases[1].conflict], ['测试步骤与手册冲突（待作者或用户裁定）', 1, CONFLICT]);
+  assert.deepEqual([summary.cases[1].closing_label, summary.cases[1].rounds, summary.cases[1].conflict], ['测试用例与手册或规格书冲突（待作者或用户裁定）', 1, CONFLICT]);
   assert.deepEqual([summary.cases[3].rounds ?? null, summary.cases[3].conflict], [null, { ...CONFLICT, author: '合成动作' }]);
   assert.deepEqual(summary.closings, { authoring_failure: 0, device_defect: 0, missing_fact: 0, author_conflict: 2, unsupported: 0 });
   assert.match(JSON.parse(written.stdout).reply, /测试用例 990000000000000102 合成用例 102：测试执行 1 次，测试用例与手册冲突（模型的判断，未经确认）。原因（测试用例的问题）：作者写“合成步骤”，手册写“特殊字符仅支持“\._-””。/);
@@ -552,6 +552,21 @@ test("an author's step against the manual closes a failed case at its first roun
   assert.ok(report.includes(quoted('合成步骤')) && report.includes(quoted('合成动作')), 'both sentences and the statement are shown as the tool checked them');
   assert.ok((await readFile(join(out, 'unsuccessful_cases.md'), 'utf8')).includes(quoted('合成步骤')));
   assert.doesNotMatch(report, /模型未找到解决方案/, 'the model is not blamed for a conflict the author or the user has to rule on');
+});
+
+test('a line of a specification that the recomposition run is bound to closes a case as an entry of the manual does, with its place; one of a file it is not bound to does not', async (t) => {
+  const text = Buffer.from('# 合成规格\n\n## 功能描述\n\n名字里有空格时只计数，\n不报错。\n'), reference = 'src:' + sha256(text), other = Buffer.from('名字里有空格时只计数'), conflict = { author: '合成步骤', manual: '名字里有空格时只计数，\n不报错。', reference };
+  const h = await hub(undefined, undefined, {}, {}, undefined, false, [text, other], 'recorded', 'served', { ...recomposed, sources: [{ slot: 'subject', reference: 'src:' + sha256(other) }, { slot: 'evidence', reference, external: 'manual:file:spec/合成规格.md' }] }); t.after(h.close);
+  const settled = async (claim: typeof conflict) => {
+    const out = join(await mkdtemp(join(tmpdir(), 'cc-delivery-')), 'out'), written = await run(h, await notes({ ...NOTES, [CASES[1]]: { judged: '合成判断', remedy: '合成取舍', evidence: '第 3 步断言没有命中', author_conflict: claim } }), out);
+    assert.equal(written.code, 0, written.stderr);
+    return { found: JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8')).cases[1], report: await readFile(join(out, 'delivery_report.md'), 'utf8') };
+  };
+  const { found, report } = await settled(conflict);
+  assert.deepEqual([found.closing, found.conflict], ['author_conflict', { ...conflict, specification: { document: '合成规格.md', line: 5, heading: '功能描述' } }]);
+  assert.ok(report.includes(`**证据，规格书原话**，文件“合成规格.md”第 5 行，在“功能描述”一节，已按照规则检查原文。\n${fenced(conflict.manual)}`), report);
+  const unbound = await settled({ ...conflict, manual: '名字里有空格时只计数', reference: 'src:' + sha256(other) });
+  assert.deepEqual([unbound.found.closing, unbound.found.pending?.length > 0], [undefined, true]);
 });
 
 test('invalid conflict quotes or unavailable citations remain case-local while wrong root and digest reject the batch', async (t) => {
@@ -1674,6 +1689,10 @@ test('finalNotes omits delivered volume cases, picks latest analysis, falls back
     const dropped = await finalNotes({ state: 'pipeline.json', returns: join('rework-2', 'returns-1'), drop: [CASES[1], CASES[2], CASES[3]] });
     assert.deepEqual([dropped.notes.cases, dropped.undelivered], [{}, []]);
     await assert.rejects(finalNotes({ state: 'open-compile.json' }), /不是流水线的状态文件/);
+    // What two runs have established against the device goes with the notes, for the cases that wait for a ruling on it.
+    const kept = JSON.parse(await readFile('pipeline.json', 'utf8')), defect = { command: 'show widget', runs: 2 };
+    Object.assign(kept.cases[1], { excluded: CLOSING.device_defect, defect }); kept.cases[2].defect = defect; await writeFile('pipeline.json', JSON.stringify(kept));
+    assert.deepEqual((await finalNotes({ state: 'pipeline.json', returns: join('rework-2', 'returns-1') })).defects, { [CASES[1]!]: defect });
     const fine = readNotes(made.notes, made.undelivered.map((row) => row.autoid));
     assert.equal(Object.keys(fine.cases).length, 3);
   } finally { process.chdir(cwd); }
