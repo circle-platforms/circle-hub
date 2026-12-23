@@ -1344,8 +1344,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "b28878a13b64011234f18e599f18c8745c97b2c2f35614e6067d96c4c05a9573",
-      "size": 85615
+      "sha256": "cb7ad1b4b749f166fbcfd0ff76bc41b564bc65df629eabb22395393782bb155e",
+      "size": 85683
     },
     {
       "path": "tools/assemble-scopes.cli.json",

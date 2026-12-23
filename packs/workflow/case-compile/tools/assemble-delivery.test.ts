@@ -367,7 +367,7 @@ test('recorded distinct failed versions have bounded conclusions and invalid def
   const sentBack = await run(once, await notes(judgedOnly), join(dir, 'left'), undefined, undefined, ['--state', join(dir, 'pipeline.json')]);
   assert.equal(sentBack.code, 0, sentBack.stderr);
   const [, used] = JSON.parse(await readFile(join(dir, 'left', 'delivery.json'), 'utf8')).cases;
-  assert.deepEqual([used.closing, used.rounds, used.pending], ['authoring_failure', 1, undefined]);
+  assert.deepEqual([used.closing, used.rounds, used.audit_rounds, used.pending], ['authoring_failure', 1, 2, undefined]);
   assert.match(JSON.parse(sentBack.stdout).reply, /合成用例 102：测试执行 1 次，都未通过；另有 2 轮写好的自动化用例没有通过独立审核，没有测试执行。/);
 
   const plan7 = planRun(PLAN7, CASES.slice(0, 3), [CASES[3]], '2'), plan8 = planRun(PLAN8, CASES.slice(0, 3), [CASES[3]], '3');
