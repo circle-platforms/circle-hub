@@ -2751,9 +2751,9 @@ export async function positionOf(root: { state: string; open: string; recomposeD
   const index = await readSchedule(root.open);
   if (index === null) return position({ ...root, asks });
   const now = activeScope(index), paths = scopePaths(index, root);
-  const first = await readJson(root.open) as { selection?: { asked?: unknown }; install_run?: string };
+  const first = await readJson(root.open) as { selection?: { asked?: unknown; cases?: string[] }; install_run?: string };
   const empty = now.complete && index.scopes.every(row => row.delivery === null);
-  const current: LaunchPosition = await position({ ...paths, dir: now.dir, ...(index.final || empty ? { asks } : {}), ...(typeof first.selection?.asked === 'string' ? { asked: first.selection.asked } : {}) });
+  const current: LaunchPosition = await position({ ...paths, dir: now.dir, ...(index.final || empty ? { asks } : {}), ...(typeof first.selection?.asked === 'string' ? { asked: first.selection.asked, cases: first.selection.cases } : {}) });
   if (empty && index.final === undefined && !(isRecord(current.checkpoint?.idempotency) && current.checkpoint.idempotency['compile:deliver:nothing'] === 'done')) delete current.opened.other_cases;
   // There may be no open file at the next position yet. A new launch still has to compare its arguments with the original request.
   current.launch = { subject: index.subject, build: index.build, booking: index.booking, ...(first.install_run ? { install_run: first.install_run } : {}) };

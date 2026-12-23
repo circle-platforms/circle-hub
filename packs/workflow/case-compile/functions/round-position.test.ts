@@ -190,6 +190,12 @@ test('a launch is compared with the compile by the cases it names: the order, a 
   assert.deepEqual([await asks({ scope: 'same.json' }), await asks({ scope: 'other.json' }), await asks({}), await asks({ autoid: a }), await asks({ scope: 'same.json', exclude: b })], [undefined, true, true, true, true]);
   // A file the open tool would not take tells nothing, and a caller that does not say what the launch names is not compared.
   assert.deepEqual([await asks({ scope: 'broken.json' }), await asks({ scope: 'missing.json' }), await asks({ scope: 'numbers.json' }), (await ask()).opened.other_cases], [undefined, undefined, undefined, undefined]);
+  // On 2026-12-23 a delivered compile of a whole mind map was set aside because the launch after it named the same 27 cases in a scope file.
+  world(null, { recompose_run: 'run_01recomposerecompose00', plan_run: PLAN, batches: [{ batch: 1, cases: [a] }, { batch: 2, cases: [b] }] });
+  writeFileSync('same.json', JSON.stringify({ words: '全部两条', cases: [b, a] })); writeFileSync('part.json', JSON.stringify({ words: '一条', cases: [a] }));
+  assert.deepEqual([await asks({ scope: 'same.json' }), await asks({}), await asks({ scope: 'part.json' }), await asks({ scope: 'same.json', exclude: b })], [undefined, undefined, true, true]);
+  world(null, { recompose_run: 'run_01recomposerecompose00', plan_run: PLAN, scope: { words: '前两条', cases: [a, b] } });
+  writeFileSync('same.json', JSON.stringify({ words: '同样两条', cases: [b, a] })); writeFileSync('other.json', JSON.stringify({ words: '另一条', cases: [autoid(2)] }));
   // Through the command line, as the workflow asks: a launch without the three names the whole mind map.
   const said = async (...words: string[]) => JSON.parse((await capturing(() => main(['position', '--state', 'pipeline.json', '--open', 'open-compile.json', ...words], async () => { throw new Error('no standard input'); }))).output).opened.other_cases;
   assert.deepEqual([await said('--scope', 'same.json'), await said('--scope', 'other.json'), await said(), await said('--scope', 'same.json', '--exclude', b), await said('--autoid', a)], [undefined, true, true, true, true]);
@@ -204,6 +210,9 @@ test('a compile cut into scopes is compared with what its first launch named and
   writeFileSync('slice.json', JSON.stringify({ words: '这一份', cases: [a, b] }));
   assert.deepEqual([await against({}), await against({ scope: 'slice.json' })], [true, undefined], 'without the first launch to go by, the slice is what the compile was opened for');
   assert.deepEqual([await against({}, asked), await against({ scope: 'slice.json' }, asked), await against({ exclude: third }, asked)], [undefined, true, true], 'with it, a launch that names the whole mind map is the same compile');
+  const all = { state: 'pipeline.json', open: 'open-compile.json', recomposeDir: 'recompose-run', planDir: 'plan-run', asked, cases: [a, b, third] };
+  writeFileSync('three.json', JSON.stringify({ words: '全部三条', cases: [third, a, b] }));
+  assert.deepEqual([(await position({ ...all, asks: { scope: 'three.json' } })).opened.other_cases, (await position({ ...all, asks: { scope: 'slice.json' } })).opened.other_cases], [undefined, true], 'so is one that names every case of it');
   // deliveries are numbered among the deliveries of the folder of the scope the paths belong to
   mkdirSync('delivery-1'); mkdirSync(join('compile-scopes', '2', 'delivery-1'), { recursive: true }); mkdirSync(join('compile-scopes', '2', 'delivery-2'));
   mkdirSync('delivery-final');

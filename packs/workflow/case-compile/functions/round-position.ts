@@ -321,15 +321,19 @@ export function namedCases(named: { autoid?: unknown; scope?: unknown; exclude?:
  * whole mind map, which is what pipeline.ts position does for a launch without them; a caller that leaves `asks` out is not compared.
  * `asked`: what the compile was opened for, as namedCases gave it, for a compile cut into scopes: the open record of a scope holds its slice of the cases and
  * says nothing of what the first launch named, which the first open kept for this (selection.asked of the first record). Without it the record's own is the one.
+ * `cases`: the cases of such a compile, all scopes together; of any other compile they stand in the batches of its record.
  * `dir`: the folder of the scope the paths belong to, relative to the work folder ('' for the work folder itself, the folder of scope 1): the next delivery
  * is numbered among the deliveries of that folder.
  */
-export async function position(input: { state: string; open: string; recomposeDir: string; planDir: string; asks?: { scope?: string; autoid?: string; exclude?: string }; asked?: string; dir?: string }): Promise<Position> {
+export async function position(input: { state: string; open: string; recomposeDir: string; planDir: string; asks?: { scope?: string; autoid?: string; exclude?: string }; asked?: string; cases?: readonly string[]; dir?: string }): Promise<Position> {
   const record = await readJson(input.open);
   // A scope file that the open tool would not take tells nothing, and what cannot be told is not taken for changed (decision 232).
   const scope = input.asks?.scope === undefined ? undefined : await readJson(input.asks.scope);
   const told = input.asks !== undefined && (input.asks.scope === undefined || isScopeFile(scope));
-  const other = told && isRecord(record) && namedCases({ autoid: input.asks!.autoid, scope, exclude: input.asks!.exclude }) !== (input.asked ?? namedCases(record));
+  // A compile of the whole mind map names no cases in its record. A launch that names every one of them by its number asks for the same compile.
+  const has = input.cases ?? (isRecord(record) && Array.isArray(record.batches) ? record.batches.flatMap((batch) => (isRecord(batch) && Array.isArray(batch.cases) ? batch.cases.map(String) : [])) : []);
+  const named = told ? namedCases({ autoid: input.asks!.autoid, scope, exclude: input.asks!.exclude }) : '';
+  const other = told && isRecord(record) && named !== (input.asked ?? namedCases(record)) && (has.length === 0 || named !== namedCases({ scope: { cases: has } }));
   const raw = await readJson(input.state);
   const cpRaw = await readJson(join(dirname(input.state), CHECKPOINT_FILE));  const checkpoint = isRecord(cpRaw) && cpRaw.schema === 'compile-checkpoint@1' ? cpRaw : undefined;
   const base = {
