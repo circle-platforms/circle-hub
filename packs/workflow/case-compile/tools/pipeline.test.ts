@@ -806,7 +806,7 @@ test('the plan a reworked case ran is handed to its next writer with the long na
   assert.ok(!handed.includes(right) && !handed.includes(wrong), 'no long name is left in what the writer reads');
   assert.deepEqual([holds('{{domain:200|pfx|sfx}}'), holds('{{domain:204|pfx|sfx}}'), holds('widget host x1.{{domain:200|pfx|sfx}}')], [3, 1, 1], 'the same name is the same placeholder and the one typed longer is another');
   assert.equal(JSON.parse(handed).plan_run, OPEN.plan_run);
-  assert.equal(expandText(handed).text, JSON.stringify({ ...JSON.parse(ran), plan_run: OPEN.plan_run }, null, 1) + '\n', 'it expands back to the plan that ran, byte for byte');
+  assert.equal(expandText(handed).text, JSON.stringify({ ...JSON.parse(ran), plan_run: OPEN.plan_run }, null, 2) + '\n', 'it expands back to the plan that ran, byte for byte');
   assert.equal(readFileSync(join('rework-2', 'source-plans', '01.json'), 'utf8'), ran, 'the source copy is the plan as it ran');
   assert.equal(readFileSync(join('cases', '01', 'ready', '01.json'), 'utf8'), ran, 'and so is the ready copy');
   for (const k of ['00', '02']) {
@@ -826,7 +826,7 @@ test('the shape of a real run: the name typed wrong, only inside a longer token,
   await rework(state, OPENED, 'returns-1', 'notes', gates(t.run));
   const handed = readFileSync(join('rework-2', 'prior-plans', '01.json'), 'utf8'), holds = (part: string) => handed.split(part).length - 1;
   assert.deepEqual([holds('{{domain:200|pfx|sfx}}'), holds('"widget host x1.{{domain:200|pfx|sfx}}"'), holds('"widget host x1.{{domain:204|pfx|sfx}}"'), holds('{{domain:207')], [3, 1, 1, 0], 'the name that is longer by four characters is told apart, behind the same extra characters');
-  assert.equal(expandText(handed).text, JSON.stringify({ ...JSON.parse(ran), plan_run: OPEN.plan_run }, null, 1) + '\n');
+  assert.equal(expandText(handed).text, JSON.stringify({ ...JSON.parse(ran), plan_run: OPEN.plan_run }, null, 2) + '\n');
   assert.equal(readFileSync(join('rework-2', 'source-plans', '01.json'), 'utf8'), ran, 'the source copy keeps its bytes');
 });
 
@@ -836,7 +836,7 @@ test('a plan that cannot be proved to expand back to its own bytes is handed to 
   const ran = plansWith([right, right], '一步，占位 {{name:10}} 写在说明里');
   await writeFile(join('cases', '01', 'ready', '01.json'), ran);
   await rework(state, OPENED, 'returns-1', 'notes', gates(t.run));
-  assert.equal(readFileSync(join('rework-2', 'prior-plans', '01.json'), 'utf8'), JSON.stringify({ ...JSON.parse(ran), plan_run: OPEN.plan_run }, null, 1) + '\n', 'the placeholder the plan holds would expand to another text, so nothing is collapsed');
+  assert.equal(readFileSync(join('rework-2', 'prior-plans', '01.json'), 'utf8'), JSON.stringify({ ...JSON.parse(ran), plan_run: OPEN.plan_run }, null, 2) + '\n', 'the placeholder the plan holds would expand to another text, so nothing is collapsed');
 });
 
 test('a reworked case whose task cannot be generated stops with the tool\'s words; the others are dispatched and the round is kept', async () => {
@@ -3022,7 +3022,7 @@ test('manuals published again while a writer had its texts in files: the plan na
   const expects = (letter: string, n: number) => [{ after: 2, locator: { reference: entryAt(letter, 'commands/pool', n) } }], whole = { ...rest, item: 'doc:02', expects: expects('a', 1), scripts, steps };
   const beside = { ...whole, scripts: scripts.map(({ name, purpose }) => ({ name, purpose })), steps: steps.map((step) => ({ ...step, file: { path: step.file.path, from: 'peer.py' } })) };
   for (const [name, text] of [['02.json', JSON.stringify(beside)], ['hold.py', HOLD], ['wire.py', WIRE], ['peer.py', PEER]] as const) await writeFile(join(folder, name), text);
-  Object.assign(c, { stage: 'writing', prior: [{ plans: 'plans-0', returns: 'returns-0' }], ran_sha256: shaOf(JSON.stringify(whole, null, 1) + '\n') });
+  Object.assign(c, { stage: 'writing', prior: [{ plans: 'plans-0', returns: 'returns-0' }], ran_sha256: shaOf(JSON.stringify(whole, null, 2) + '\n') });
   await renew(state, open, { recompose: true }, g);
   assert.deepEqual(JSON.parse(readFileSync(join('renew-1', 'before', '02', 'plan', '02.json'), 'utf8')), whole, 'what it was is kept with its texts');
   await resume(state, g);

@@ -1810,7 +1810,7 @@ async function keepRan(state: PipelineState, cases: readonly CaseState[], ran: R
     // ran in batches, by the round's own merge record. The brief of the next round pairs the plan with the device returns by this run and refuses a pair that differs.
     const batch = ran.get(c.autoid)!, mergeRun = typeof batch.index.run === 'string' ? batch.index.run : null;
     const judged = (mergeRun === null ? null : await judgedPlanRun(dirname(batch.dir), state.plan_run, mergeRun)) ?? state.plan_run;
-    await writeFile(join(plans, `${c.plan.index}.json`), collapseJsonText(JSON.stringify({ ...((await readJson(join('cases', c.k, 'ready', `${c.plan.index}.json`))) as Record<string, unknown>), plan_run: judged }, null, 1) + '\n'));
+    await writeFile(join(plans, `${c.plan.index}.json`), collapseJsonText(planText({ ...((await readJson(join('cases', c.k, 'ready', `${c.plan.index}.json`))) as Record<string, unknown>), plan_run: judged })));
     const checked = await g.run('case-compile', 'check-plan.ts', ['--file', join('cases', c.k, 'plan', `${c.plan.index}.json`), '--run', state.plan_dir]).catch(() => null);
     try { const said: unknown = JSON.parse(checked?.stdout.trim().split(/\r?\n/).pop() ?? 'null'); if (isRecord(said) && Array.isArray(said.advice)) noticed.set(c, said.advice.filter((line): line is string => typeof line === 'string').slice(0, 4)); } catch { }
   }
@@ -2267,7 +2267,7 @@ async function goOnFromRecord(state: PipelineState, g: Pick<Gates, 'run'> & Part
     const { plan, passed, carry } = c.after_record!;
     if (plan === 'ready') {
       const kept = await readJson(join('cases', c.k, 'ready', `${c.plan.index}.json`)), proof = overlayOf(late, c.plan.item)?.recomposition;
-      await replaceFile(writerFile(c), collapseJsonText(JSON.stringify(ofRecord(withHostWidth(kept, isShell), proof), null, 1) + '\n'));
+      await replaceFile(writerFile(c), collapseJsonText(planText(ofRecord(withHostWidth(kept, isShell), proof))));
     }
     delete c.after_record;
     if (carry) c.carry = carry;
@@ -2420,7 +2420,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   const carriedBy: Carried = new Map();
   const keepPriorPlans = async (): Promise<void> => {
     if (again.size) await mkdir(join(base, 'prior-plans'), { recursive: true });
-    for (const [c, failed] of again) await writeFile(join(base, 'prior-plans', `${c.plan.index}.json`), collapseJsonText(JSON.stringify({ ...((await readJson(ready(c))) as Record<string, unknown>), plan_run: failed.planRun }, null, 1) + '\n'));
+    for (const [c, failed] of again) await writeFile(join(base, 'prior-plans', `${c.plan.index}.json`), collapseJsonText(planText({ ...((await readJson(ready(c))) as Record<string, unknown>), plan_run: failed.planRun })));
   };
   try {
     isShell = await shellsOf(opened.planDir);

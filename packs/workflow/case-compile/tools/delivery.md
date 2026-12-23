@@ -15,7 +15,7 @@ EOF
 
 For manual long waits, start `download-returns.ts` with `background` and no `timeout` (foreground calls cap at 600s; on timeout the tool prints an AIP-151 long-running summary, exits with a `sysexits` retry code without writing files, and resumes cleanly when re-run). Follow the outcome: if all cases pass, assemble delivery (Section 5); if any case fails or the report is incomplete, analyze failures and run `pipeline.ts rework` (Sections 2 and 4).
 
-- `outcome=not_dispatched` does not count as a test-execution round. Read `missing_facts` and `next_action` (the workflow stops with those facts instead of auto-resubmitting; once resolved, restarting the workflow with the same arguments has it resubmit once via `submit-plans.ts` and poll returns without manual resubmission or re-merging).
+- `outcome=not_dispatched` does not count as a test-execution round. Read `missing_facts` and `next_action` (the workflow submits the same plans again by itself, at most 3 times and 3 minutes apart, and then stops with those facts; once resolved, restarting the workflow with the same arguments has it resubmit once via `submit-plans.ts` and poll returns without manual resubmission or re-merging).
 - When a step aborts the whole workbook, the tool marks unstarted downstream items `verdict: "none"` and `not_executed` (recording `aborted_by` and step number) and marks the job `aborted` (`by`, step number, `next_action`). Keep items unknown when no rule covers them instead of guessing from log text.
 - If device output matches an executor failure phrase while no expected-result check inspected that line, keep delivery review unknown and deduplicate by summary; don't quote raw machine fields verbatim to the user.
 

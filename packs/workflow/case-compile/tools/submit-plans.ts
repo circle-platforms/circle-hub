@@ -14,7 +14,7 @@ import { describeExpansions, expandValue } from '../functions/length-literals.ts
 import { isPlanIr, lowerIrPlansForSubmit, placeholderRefused } from '../functions/plan-ir.ts';
 import { planDataOf } from '../functions/subject.ts';
 import { replaceFile } from '../functions/whole-file.ts';
-import { readSubmittedItemFiles, readTokenFromStdin, requireBearerToken, getRetrying, submitResultRetrying, type RetryControl } from '../functions/hub-retry.ts';
+import { DEFAULT_TIMING, readSubmittedItemFiles, readTokenFromStdin, requireBearerToken, getRetrying, submitResultRetrying, type RetryControl } from '../functions/hub-retry.ts';
 import { hubOrigin, RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 
 export async function planItems(directory: string): Promise<Array<{ [key: string]: unknown }>> {
@@ -218,14 +218,18 @@ export async function submitPlansDir(
 
 export async function main(argv: string[], readToken: () => Promise<string> = readTokenFromStdin, retry?: RetryControl): Promise<number> {
   try {
-    const parsedArgs = parseCliOptions(argv, { hub: true, run: true, model: true, plans: true, 'timeout-sec': false }, 'node <skill目录>/tools/submit-plans.ts --hub <hub> --run <run> --model <model> --plans <plans> [--timeout-sec <秒>]');
+    const parsedArgs = parseCliOptions(argv, { hub: true, run: true, model: true, plans: true, 'timeout-sec': false, 'after-sec': false }, 'node <skill目录>/tools/submit-plans.ts --hub <hub> --run <run> --model <model> --plans <plans> [--timeout-sec <秒>] [--after-sec <秒>]');
     const args = { hub: parsedArgs.hub!, run: parsedArgs.run!, model: parsedArgs.model!, plans: parsedArgs.plans! };
     let timeoutSec: number | undefined;
     if (parsedArgs['timeout-sec'] !== undefined) {
       timeoutSec = Number(parsedArgs['timeout-sec']);
       if (!Number.isInteger(timeoutSec) || timeoutSec < 60 || timeoutSec > 3600) throw new ExitFailure('invalid_parameters', `--timeout-sec 写 60 到 3600 的整数秒（看到 ${String(parsedArgs['timeout-sec']).slice(0, 20)}）`, '改成等 Hub 答复的秒数后重试 submit-plans.ts', { exitCode: SYSEXITS.EX_USAGE });
     }
+    const afterSec = Number(parsedArgs['after-sec'] ?? 0);
+    if (!Number.isInteger(afterSec) || afterSec < 0 || afterSec > 300) throw new ExitFailure('invalid_parameters', `--after-sec 写 0 到 300 的整数秒（看到 ${String(parsedArgs['after-sec']).slice(0, 20)}）`, '改成提交前要等的秒数后重试 submit-plans.ts', { exitCode: SYSEXITS.EX_USAGE });
     const bearer = await requireBearerToken(readToken);
+    // A workflow has no clock of its own: the pause before it hands the same plans in again is taken here.
+    if (afterSec > 0) { process.stderr.write(`等待：${afterSec} 秒后原样重新提交\n`); await (retry?.timing ?? DEFAULT_TIMING).pause(afterSec * 1000); }
     const out = await submitPlansDir({ hub: args.hub, bearer, run: args.run, model: args.model, plans: args.plans, ...(timeoutSec !== undefined ? { timeoutSec } : {}) }, retry);
     if (out.expanded.length) process.stdout.write(`自动化用例的具体取值已写回文件：\n${out.expanded.join('\n')}\n`);
     if (out.leftCount) process.stdout.write(`另有 ${out.leftCount} 份自动化用例不属于本次脚本编写，未做脚本合并\n`);

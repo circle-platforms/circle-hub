@@ -102,7 +102,7 @@ export interface Position {
      * The device returns of the batch the round is at: where they go next, and what was not sent. `done` is set once every batch of the round has come
      * back, to the directory of its first batch; the rows are then those of all the batches. `batches` counts them when the compile has more than one.
      */
-    returns: { dir: string; done: string | null; /** What did not pass in the batches that are back, while others of the round are not. */ so_far?: ReturnRow[]; batches?: { all: number; back: number }; unsent?: boolean; /** The directory of the last attempt, where its jobs did not reach a device. */ last?: string; unsent_facts?: Array<{ fact: string; next_action: string }>; passed: number; all_passed: boolean; rows: ReturnRow[] };
+    returns: { dir: string; done: string | null; /** What did not pass in the batches that are back, while others of the round are not. */ so_far?: ReturnRow[]; batches?: { all: number; back: number }; unsent?: boolean; /** The directory of the last attempt, where its jobs did not reach a device. */ last?: string; unsent_facts?: Array<{ fact: string; next_action: string }>; /** The job of the last submission that was not sent: what an administrator looks its state up by. */ unsent_job?: string; passed: number; all_passed: boolean; rows: ReturnRow[] };
     residue_checks?: { booking: string; inventory: string; bed?: string; checks: ResidueCheck[] };
     notes: { dir: string; have: string[] };
   };
@@ -403,6 +403,7 @@ export async function position(input: { state: string; open: string; recomposeDi
   const ownAttempts = attempts.filter((a) => a.batch === at);
   let unsent = false;
   const unsentFacts: Array<{ fact: string; next_action: string }> = [];
+  let unsentJob: string | undefined;
   if (!isBack(at)) {
     for (const attempt of ownAttempts.slice().reverse()) {
       const idx = await readIndex(attempt.dir);
@@ -412,6 +413,7 @@ export async function position(input: { state: string; open: string; recomposeDi
       if (unsent) {
         for (const job of jobs) {
           if (job.outcome !== 'not_dispatched') continue;
+          if (typeof job.job === 'string') unsentJob = job.job;
           const rows = Array.isArray(job.member_missing_facts) ? job.member_missing_facts : Array.isArray(job.missing_facts) ? job.missing_facts : [];
           for (const row of rows) {
             if (isRecord(row) && typeof row.fact === 'string') unsentFacts.push({ fact: row.fact, next_action: typeof row.next_action === 'string' ? row.next_action : '' });
@@ -481,7 +483,7 @@ export async function position(input: { state: string; open: string; recomposeDi
       merge: { dir: inProgress ? latest!.dir : dirOfBatch(round, MERGE_PREFIX, (latest?.n ?? 0) + 1, at), run, refused, ...(inProgress ? { in_progress: true } : {}), ...(batched ? { batch: at } : {}) },
       merge_runs: everyRun,
       delivery: { dir: join(input.dir ?? '', `${DELIVERY_PREFIX}${((await numbered(input.dir || '.', DELIVERY_PREFIX)).at(-1)?.n ?? 0) + 1}`) },
-      returns: { dir: dirOfBatch(round, RETURNS_PREFIX, (ownAttempts.at(-1)?.n ?? 0) + 1, at), done: done?.dir ?? null, ...(soFar.length ? { so_far: soFar } : {}), ...(batched ? { batches: { all: batchNumbers.length, back: batchNumbers.filter(isBack).length } } : {}), ...(unsent ? { unsent: true, last: ownAttempts.at(-1)!.dir } : {}), ...(unsentFacts.length ? { unsent_facts: unsentFacts } : {}), passed, ...(before.length ? { passed_before: before.length } : {}), all_passed: allPassed, rows },
+      returns: { dir: dirOfBatch(round, RETURNS_PREFIX, (ownAttempts.at(-1)?.n ?? 0) + 1, at), done: done?.dir ?? null, ...(soFar.length ? { so_far: soFar } : {}), ...(batched ? { batches: { all: batchNumbers.length, back: batchNumbers.filter(isBack).length } } : {}), ...(unsent ? { unsent: true, last: ownAttempts.at(-1)!.dir } : {}), ...(unsentFacts.length ? { unsent_facts: unsentFacts } : {}), ...(unsentJob === undefined ? {} : { unsent_job: unsentJob }), passed, ...(before.length ? { passed_before: before.length } : {}), all_passed: allPassed, rows },
       ...(residueChecks ? { residue_checks: residueChecks } : {}),
       notes: { dir: notesDir, have },
     },
