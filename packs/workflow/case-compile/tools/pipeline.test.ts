@@ -2994,13 +2994,14 @@ test('under a new pack a pass that the tools of that pack could not read again i
   assert.deepEqual(state.cases.map((c) => [c.stage, c.device_passed]), [['ready', true], ['ready', true], ['writing', undefined]]);
 });
 
+// In a rehearsal on the folder of 156 cases a second renewal gave all 110 plans that had passed and waited for their audit to writers: they named the record of the first, and had its first step.
 test('a second renewal carries the plans whose audit was not over, and judges one that was handed in instead of having it written again', async () => {
   const plan = (note: string, more = {}) => JSON.stringify({ plan_run: 'run_x', slots: { plan: [{ data: { bucket: note, ...more } }] } });
   const { state, t } = await afterDevice((ids) => ids.map((item) => ({ item, verdict: 'pass' })));
   await rm('returns-1', { recursive: true });
-  for (const c of state.cases) { c.stage = 'auditing'; c.device_passed = c.k !== '02'; delete c.ready_sha256; }
+  for (const c of state.cases) { c.stage = 'auditing'; c.device_passed = c.k === '00'; delete c.ready_sha256; }
   for (const k of ['00', '01', '02']) await writeFile(join('cases', k, 'ready', `${k}.json`), plan(`${k} as it ran`));
-  await writeFile(join('cases', '00', 'plan', '00.json'), plan('00 as it ran', { fidelity: { steps: [] } }));  // carried, its audit is not over
+  await writeFile(join('cases', '00', 'plan', '00.json'), plan('00 as it ran', { recomposition: { receipt: 'rec:new' } }));  // carried and bound to the record of now, its audit is not over
   await writeFile(join('cases', '01', 'plan', '01.json'), plan('01 written anew'));                             // handed in, with the draft kept beside it
   await mkdir(join('cases', '01', 'source'), { recursive: true }); await writeFile(join('cases', '01', 'source', '01.json'), JSON.stringify({ schema: 'plan-ir@1', handling: 'handled', steps: [] }));
   await writeFile(join('cases', '02', 'plan', '02.json'), plan('02 written anew'));                             // handed in, and no draft to judge
@@ -3010,6 +3011,14 @@ test('a second renewal carries the plans whose audit was not over, and judges on
   assert.deepEqual(written, [state.cases[2]!.autoid]);
   assert.ok(t.calls.some((call) => call.tool === 'case-compile/check-plan.ts' && flagOf(call.args, '--file') === join('cases', '01', 'plan', '01.json')));
   assert.equal(state.cases[1]!.device_passed, undefined, 'a plan written anew has not passed');
+  const carry = t.calls.find((call) => call.tool === 'case-compile/carry-plans.ts')!.args;
+  assert.match(readFileSync(join(flagOf(carry, '--source-plans')!, '00.json'), 'utf8'), /rec:new/, 'the plan its audit read');
+
+  // Taken along before any device run, a plan has not passed, and no writer has had it either.
+  Object.assign(state.cases[2]!, { stage: 'auditing', taken_along: true });
+  const before = t.calls.length;
+  await renew(state, JSON.parse(readFileSync(state.open!, 'utf8')) as Record<string, unknown>, {}, gates(t.run));
+  assert.deepEqual(t.calls.slice(before).filter((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write')).map((call) => flagOf(call.args, '--case')).filter((id) => id === state.cases[2]!.autoid), []);
 });
 
 test('a draft that names a tool of the pack before gets its text back, and the rounds without an analysis keep their place in the list', async () => {
