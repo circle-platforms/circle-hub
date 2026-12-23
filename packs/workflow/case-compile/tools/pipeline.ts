@@ -111,6 +111,8 @@ export interface CaseState {
   passed_in?: string; whole?: true;
   /** The returns of the run in which the plan passed before the compile went on under a newer pack or newer manuals, for as long as no writer has had it. It does not run in this round: the run for delivery verifies it. */
   passed_before?: string;
+  /** The returns of the run in which the case failed in this round, before the rest of the round was opened anew (reopen). It does not run again in the round, and goes back to its writer with the others at its end. */
+  failed_in?: string;
   /** Delivery runs in which a plan that had passed before did not. After the first the case runs once more, with the workbook it is in; the second leaves it out. */
   volume_fails?: number;
   excluded?: string;
@@ -1885,9 +1887,9 @@ async function takeCarried(state: PipelineState, cases: CaseState[], carriedBy: 
   return { carried, regated: regate.length };
 }
 
-const exclude = (c: CaseState, why: string) => { c.stage = 'excluded'; c.excluded = why; delete c.pending; delete c.passed_in; delete c.whole; delete c.passed_before; };
-/** A case of the run the compile is at. Any other in play has passed in an earlier run with the plan it has. */
-const inRun = (c: CaseState): boolean => c.passed_in === undefined;
+const exclude = (c: CaseState, why: string) => { c.stage = 'excluded'; c.excluded = why; delete c.pending; delete c.passed_in; delete c.whole; delete c.passed_before; delete c.failed_in; };
+/** A case of the run the compile is at. Any other in play has passed in an earlier run with the plan it has, or failed in this round before the rest of it was opened anew. */
+const inRun = (c: CaseState): boolean => c.passed_in === undefined && c.failed_in === undefined;
 /**
  * The round of the case ended without a run. The audit ended it: it sent the plan back twice, or once and the writer changed nothing. Or both writers of the round left
  * nothing new. With a round left the case is written again in the next one, like a case that failed on the device. Until 2026-12-23 it left the compile with its rounds
@@ -1906,12 +1908,22 @@ function beginNextRound(c: CaseState): void {
   delete c.next_round; delete c.excluded; delete c.stopped; delete c.stop_kind; delete c.audit_rewrite; delete c.write_again;
 }
 type Ran = Awaited<ReturnType<typeof deviceRows>>;
+/** The rows of a round, with those of the cases that had failed in it before the rest was opened anew. */
+async function withFailedBefore(state: PipelineState, ran: Ran): Promise<Ran> {
+  const rows: Ran = new Map(ran);
+  for (const c of state.cases) { const found = c.failed_in === undefined ? undefined : (await rowsOfRound(c.failed_in))?.get(c.autoid); if (found) rows.set(c.autoid, found); }
+  return rows;
+}
+/** The plan run in which the plans were judged that these returns are of. */
+async function judgedIn(state: PipelineState, returns: { dir: string; index: Record<string, unknown> }): Promise<string> {
+  const round = dirname(returns.dir), run = [...(state.plan_history ?? []), { run: state.plan_run, dir: state.plan_dir }].findLast((one) => roundDirectory(one.dir) === round)?.run ?? state.plan_run;
+  return (typeof returns.index.run === 'string' ? await judgedPlanRun(round, run, returns.index.run) : null) ?? run;
+}
 /** Of the cases that failed in a run that is back, those whose analysis finds the test case in conflict with the manual, both quotes checked: they wait until someone rules on it. */
 async function inConflict(state: PipelineState, cases: readonly CaseState[], ran: Ran, notesDir: string | undefined, g: Pick<Gates, 'hub' | 'token'>): Promise<Set<string>> {
   const failed = await Promise.all(cases.map(async (c) => {
-    const batch = ran.get(c.autoid)!, mergeRun = typeof batch.index.run === 'string' ? batch.index.run : null;
-    const judged = (mergeRun === null ? null : await judgedPlanRun(dirname(batch.dir), state.plan_run, mergeRun)) ?? state.plan_run;
-    return { autoid: c.autoid, index: c.plan.index, round: (c.prior?.length ?? 0) + 1, planRun: judged, returns: batch.index };
+    const batch = ran.get(c.autoid)!;
+    return { autoid: c.autoid, index: c.plan.index, round: (c.prior?.length ?? 0) + 1, planRun: await judgedIn(state, batch), returns: batch.index };
   }));
   return reworkConflicts({ hub: g.hub, token: g.token, planRun: state.plan_run, notesDir, failed });
 }
@@ -1978,8 +1990,7 @@ async function keepRan(state: PipelineState, cases: readonly CaseState[], ran: R
   for (const c of cases) {
     // The plan is stamped with the run it was judged in before it went to the devices, which is the run its job names: the plan run of the case's batch when the round
     // ran in batches, by the round's own merge record. The brief of the next round pairs the plan with the device returns by this run and refuses a pair that differs.
-    const batch = ran.get(c.autoid)!, mergeRun = typeof batch.index.run === 'string' ? batch.index.run : null;
-    const judged = (mergeRun === null ? null : await judgedPlanRun(dirname(batch.dir), state.plan_run, mergeRun)) ?? state.plan_run;
+    const judged = await judgedIn(state, ran.get(c.autoid)!);
     await writeFile(join(plans, `${c.plan.index}.json`), collapseJsonText(planText({ ...((await readJson(join('cases', c.k, 'ready', `${c.plan.index}.json`))) as Record<string, unknown>), plan_run: judged })));
     const checked = await g.run('case-compile', 'check-plan.ts', ['--file', join('cases', c.k, 'plan', `${c.plan.index}.json`), '--run', state.plan_dir]).catch(() => null);
     try { const said: unknown = JSON.parse(checked?.stdout.trim().split(/\r?\n/).pop() ?? 'null'); if (isRecord(said) && Array.isArray(said.advice)) noticed.set(c, said.advice.filter((line): line is string => typeof line === 'string').slice(0, 4)); } catch { }
@@ -2082,7 +2093,7 @@ async function diagnosesOf(found: { dir: string; row: Record<string, unknown> })
 }
 
 export async function rework(state: PipelineState, open: Record<string, unknown>, returnsDir: string, notesDir: string | undefined, g: Gates): Promise<Reworked> {
-  const inPlay = state.cases.filter((c) => c.stage !== 'excluded'), here = inPlay.filter(inRun);
+  const inPlay = state.cases.filter((c) => c.stage !== 'excluded'), here = inPlay.filter((c) => inRun(c) || c.failed_in !== undefined);
   const unfinished = inPlay.filter((c) => c.stage !== 'ready');
   if (unfinished.length) throw new CallFailure('invalid_parameters', `还有 ${unfinished.length} 条不是就绪（${unfinished.map((c) => c.k).join('、')}）；返工在一轮测试执行回来之后做`, '等待所有条目完成后重试');
   if (state.volume?.result) throw new CallFailure('invalid_parameters', state.volume.result === 'passed' ? `交付用的自动化用例 Excel 已经整份测试执行正确，不再返工：共有 ${state.cases.length} 条（其中 ${state.cases.length - inPlay.length} 条不放进这份 Excel）` : `交付用的自动化用例 Excel ${state.volume.n} 次测试执行都没有整份正确，测试执行到此为止（共 ${state.cases.length} 条）`, '直接组装交付目录');
@@ -2090,7 +2101,8 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   const unsentBatches = await roundUnsentBatches(dirname(returnsDir));
   // Every dispatch of this round was refused, and refused again after a start: its cases leave, and what passed in the rounds before is gone on with.
   const nothingRan = unsentBatches.size > 0 && here.length < inPlay.length && (await latestReturns(dirname(returnsDir))) === null;
-  const ran: Ran = nothingRan ? new Map() : await deviceRows(returnsDir);
+  const ran = await withFailedBefore(state, nothingRan ? new Map() : await deviceRows(returnsDir)), elsewhere = new Set(here.filter((c) => c.failed_in !== undefined));
+  for (const c of elsewhere) delete c.failed_in;
   const rows = new Map([...ran].map(([autoid, found]) => [autoid, found.row]));
   const unsentByCase = new Map<string, string>();
   if (unsentBatches.size && Array.isArray(open.batches)) {
@@ -2198,7 +2210,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   let noticed: ReadonlyMap<CaseState, string[]> = new Map();
   const nextExcluded = [...state.cases.filter((c) => c.stage === 'excluded' && !c.next_round), ...leaving, ...waiting].map((c) => c.autoid);
   const carryArgs = [...(nextExcluded.length ? ['--exclude', nextExcluded.join(',')] : []), ...(rewrite.length ? ['--rework', rewrite.map((c) => c.autoid).join(',')] : [])];
-  const { opened, carriedBy } = await stageCarriedRun(state, open, base, nextExcluded, '新的脚本编写运行', remaining, carryArgs, g, async () => { noticed = await keepRan(state, rewrite, ran, priorPlans, g); });
+  const { opened, carriedBy } = await stageCarriedRun(state, open, base, nextExcluded, '新的脚本编写运行', remaining, carryArgs, g, async () => { noticed = await keepRan(state, rewrite, ran, priorPlans, g); }, undefined, elsewhere);
   await switchRun(state, opened.target, opened.planDir, opened.openFile);
   for (const c of leaving) exclude(c, closedWhy(c));
   for (const c of passedNow) c.passed_in = ran.get(c.autoid)!.dir;
@@ -2246,8 +2258,16 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   const back = await latestReturns(roundDirectory(state.plan_dir)), ran: Ran = back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map();
   const passedNow = state.volume ? (await settled(here, ran)).whole : new Map(here.flatMap((c) => { const found = ran.get(c.autoid), dir = found ? (found.row.verdict === 'pass' ? found.dir : undefined) : c.passed_before; return dir === undefined ? [] : [[c, dir] as const]; }));
   const before = [...passedNow.keys()].filter((c) => c.passed_before !== undefined).length;
-  const members = here.filter((c) => !passedNow.has(c));
+  // Nor is what failed there sent once more with the plan that failed: on 2026-12-24 two cases of 20756 ran again so, and failed again. It waits for the end of the round.
+  const blamed = culprits([...ran.values()].map((found) => found.row)), failedNow = state.volume ? [] : here.filter((c) => { const found = ran.get(c.autoid); return found !== undefined && failedRow(found.row, blamed); });
+  const members = here.filter((c) => !passedNow.has(c) && !failedNow.includes(c));
   const why = (c: CaseState) => stopWords(c.stop_kind, c.stopped);
+  // Nothing else is left to run in this round, and it ends with what is back.
+  if (!members.length && (failedNow.length || ready.some((c) => c.failed_in !== undefined))) {
+    for (const c of [...out, ...sentBack]) exclude(c, why(c));
+    for (const c of sentBack) c.next_round = true;
+    return { ...summary(state, []), message: `停下的 ${out.length + sentBack.length} 条（${[...out, ...sentBack].map((c) => c.k).join('、')}）${sentBack.length ? '不放进这一轮' : '不进这次编译'}；这一轮其余的都已经执行过，没有通过的接着分析、返工` };
+  }
   // A case whose round ended without a run is written again in the next one, and the others go to the device without it. Where nothing else is left to run in this round the
   // next one begins at once, and so it does in a delivery run: its workbooks have to pass as a whole, with every case they are to hold.
   const now = !members.length || state.volume ? [...state.cases.filter((c) => c.next_round), ...sentBack] : [], later = now.length ? [] : sentBack;
@@ -2266,6 +2286,7 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   const { opened, carriedBy } = await stageCarriedRun(state, open, base, excluded, '新的脚本编写运行', members, carryArgs, g, undefined, state.plan_run);
   await switchRun(state, opened.target, opened.planDir, opened.openFile);
   for (const [c, dir] of passedNow) { c.passed_in = dir; c.device_passed = true; if (state.volume) c.whole = true; }
+  for (const c of failedNow) c.failed_in = ran.get(c.autoid)!.dir;
   for (const c of [...out, ...later]) exclude(c, why(c));
   for (const c of later) c.next_round = true;
   const again = withoutRun(now);
@@ -2275,7 +2296,7 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   await fill(state, g, actions, (c, error) => stop(c, `重新创建运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`, 'task_not_made'));
   const step = summary(state, actions);
   const list = (rows: readonly CaseState[]) => rows.map((c) => c.k).join('、');
-  const message = `新开脚本编写运行 ${opened.target}（${opened.openFile}）：${carried.length} 条就绪的计划已原样结转${regated ? `，${regated} 条重新过关口` : ''}${passedNow.size > before ? `；这一轮已经测试执行正确的 ${passedNow.size - before} 条不再执行` : ''}${before ? `；续编以前测试执行正确、计划没有改的 ${before} 条这一轮不执行，交付时整份验证` : ''}${again ? `；${again}重新派编写` : later.length ? `；${withoutRun(later)}不放进这一轮，下一轮重新编写` : ''}${out.length ? `；停下的 ${out.length} 条不进这次编译（${list(out)}）` : ''}。${step.message}`;
+  const message = `新开脚本编写运行 ${opened.target}（${opened.openFile}）：${carried.length} 条就绪的计划已原样结转${regated ? `，${regated} 条重新过关口` : ''}${passedNow.size > before ? `；这一轮已经测试执行正确的 ${passedNow.size - before} 条不再执行` : ''}${before ? `；续编以前测试执行正确、计划没有改的 ${before} 条这一轮不执行，交付时整份验证` : ''}${failedNow.length ? `；这一轮已经执行过、没有通过的 ${failedNow.length} 条不再执行，这一轮结束后返工` : ''}${again ? `；${again}重新派编写` : later.length ? `；${withoutRun(later)}不放进这一轮，下一轮重新编写` : ''}${out.length ? `；停下的 ${out.length} 条不进这次编译（${list(out)}）` : ''}。${step.message}`;
   return { ...step, message };
 }
 
@@ -2561,7 +2582,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   const ready = (c: CaseState): string => join('cases', c.k, 'ready', `${c.plan.index}.json`);
   const passed = new Set(state.cases.filter((c) => c.device_passed === true));
   // What the devices said of the round that is back and has not been reworked yet. The compile may have stopped before it was read.
-  const returned = await latestReturns(roundDirectory(state.plan_dir)), said = returned === null ? null : await rowsOfRound(returned.dir);
+  const returned = await latestReturns(roundDirectory(state.plan_dir)), latest = returned === null ? null : await rowsOfRound(returned.dir), said = latest === null && !state.cases.some((c) => c.failed_in !== undefined) ? null : await withFailedBefore(state, latest ?? new Map());
   const blamed = culprits([...(said ?? new Map()).values()].map((found) => found.row));
   const handedIn: CaseState[] = [], unread = new Set<CaseState>();
   const back: CaseState[] = [], recordBefore: CaseState[] = [], again = new Map<CaseState, NonNullable<Awaited<ReturnType<typeof lastFailedRun>>>>();
@@ -2580,7 +2601,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   for (const c of waiting) if (c.excluded === CLOSING.author_conflict && !ruled.has(c)) { const last = await lastFailedRun(state, c); if (last?.notes !== undefined && !endsForConflict(last.attribution)) unsettled.add(c); }
   const staysOut = new Set(waiting.filter((c) => !ruled.has(c) && !unsettled.has(c)));
   // What failed in the round that is back and someone has to rule on waits for that from here on, as a rework would have left it.
-  const failedNow = said === null ? [] : state.cases.filter((c) => { const row = c.stage === 'ready' && inRun(c) && !hasRuling(c) ? said.get(c.autoid)?.row : undefined; return row !== undefined && failedRow(row, blamed); });
+  const failedNow = said === null ? [] : state.cases.filter((c) => { const row = c.stage === 'ready' && (inRun(c) || c.failed_in !== undefined) && !hasRuling(c) ? said.get(c.autoid)?.row : undefined; return row !== undefined && failedRow(row, blamed); });
   const roundNotes = join(roundDirectory(state.plan_dir), NOTES_DIRECTORY), unsupported = failedNow.length ? await confirmedUnsupportedCases(state, failedNow, said!, roundNotes) : [];
   const conflicts = failedNow.length ? await inConflict(state, failedNow, said!, roundNotes, g) : new Set<string>(), toRule = failedNow.filter((c) => unsupported.includes(c) || conflicts.has(c.autoid));
   for (const c of toRule) staysOut.add(c);
@@ -2673,7 +2694,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     delete c.deferred_record;
     // What the devices said was said of the workbooks of the runs before: under the new run every case is verified again, what passed in the run for delivery (passed_before) and the rest with its rounds. That a plan has
     // passed stays known until then: it is shown to the writers of cases like it, and a plan sent through a second renewal is still one that passed.
-    delete c.device_rounds; delete c.unsent_rounds; delete c.misread_rounds; delete c.unsettled_rounds; delete c.gave_up; delete c.audit_rewrite; delete c.audit_note; delete c.audit_rounds; delete c.unwritten_rounds; delete c.next_round; delete c.write_again; delete c.left_nothing; delete c.passed_in; delete c.whole; delete c.passed_before; delete c.volume_fails;
+    delete c.device_rounds; delete c.unsent_rounds; delete c.misread_rounds; delete c.unsettled_rounds; delete c.gave_up; delete c.audit_rewrite; delete c.audit_note; delete c.audit_rounds; delete c.unwritten_rounds; delete c.next_round; delete c.write_again; delete c.left_nothing; delete c.passed_in; delete c.whole; delete c.passed_before; delete c.failed_in; delete c.volume_fails;
     if (passed.has(c) && c.stage === 'ready') c.device_passed = true; else delete c.device_passed;
   }
   delete state.volume; delete state.rounds;

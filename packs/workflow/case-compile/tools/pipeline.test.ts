@@ -1,4 +1,5 @@
 import { recordSha256 } from '../functions/recomposition.ts';
+import { position } from '../functions/round-position.ts';
 import { writeBatchRuns } from '../functions/batch-runs.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rename, rm, writeFile } from 'node:fs/promises';
@@ -1442,15 +1443,33 @@ test('a round opened anew while some of its batches are back keeps what passed t
     state.cases.forEach((row, n) => { row.batch = n < 2 ? 1 : 2; }); if (volume) state.volume = volume;
     await writeFile('refused.json', JSON.stringify({ schema: 'merge-refused@1', plan_run: OPEN.plan_run, merge_run: 'run_01mergemergemergemerge0', cases: [{ item: 'doc:03', requirement: 'workbook_verified', words: '合成：工作簿第 3 行和计划不一致' }] }));
     const step = await reopen(state, OPENED, 'refused.json', gates(t.run));
-    return { message: step.message, left: flagOf(openCalls(t.calls).at(-1)!, '--exclude')!.split(',').map((autoid) => state.cases.findIndex((c) => c.autoid === autoid)), kept: state.cases.map((c) => [c.stage, c.passed_in, c.whole]) };
+    return { state, t, message: step.message, left: flagOf(openCalls(t.calls).at(-1)!, '--exclude')!.split(',').map((autoid) => state.cases.findIndex((c) => c.autoid === autoid)), kept: state.cases.map((c) => [c.stage, c.passed_in, c.whole, c.failed_in]) };
   };
   const round = await half(['pass', 'fail']);
-  assert.deepEqual([round.left, round.kept], [[3, 0], [['ready', 'returns-1', undefined], ['ready', undefined, undefined], ['ready', undefined, undefined], ['excluded', undefined, undefined]]]);
-  assert.match(round.message, /这一轮已经测试执行正确的 1 条不再执行/);
+  assert.deepEqual([round.left, round.kept], [[3, 0, 1], [['ready', 'returns-1', undefined, undefined], ['ready', undefined, undefined, 'returns-1'], ['ready', undefined, undefined, undefined], ['excluded', undefined, undefined, undefined]]]);
+  assert.match(round.message, /这一轮已经测试执行正确的 1 条不再执行；这一轮已经执行过、没有通过的 1 条不再执行，这一轮结束后返工/);
+  // The rest of the round comes back: the one that had failed before is among its failures, with the run it failed in, and goes to its writer with that plan and those returns.
+  const [a, b, c] = round.state.cases as [CaseState, CaseState, CaseState], back = join(dirname(round.state.plan_dir), 'returns-1');
+  await returned(back, [{ item: c.autoid, verdict: 'pass' }]); await writeFile('pipeline.json', JSON.stringify(round.state));
+  const at = (await position({ state: 'pipeline.json', open: 'open-compile.json', recomposeDir: 'recompose-run', planDir: 'plan-run' })).state!;
+  assert.deepEqual([at.returns.done, at.returns.all_passed, at.returns.rows.map((row) => [row.autoid, row.failed, row.returns, row.plan_dir, row.item_file])], [back, false, [[b.autoid, true, 'returns-1', 'plan-run', join('plan-run', 'items', '01.json')]]]);
+  const next = await rework(round.state, JSON.parse(readFileSync(round.state.open!, 'utf8')) as Record<string, unknown>, back, undefined, gates(round.t.run));
+  assert.deepEqual([next.reworked, a.passed_in, b.failed_in, b.device_rounds, b.prior!.map((one) => one.returns), c.passed_in], [['01'], 'returns-1', undefined, 1, ['returns-1'], back]);
+  assert.equal(JSON.parse(readFileSync(join(b.prior![0]!.plans, '01.json'), 'utf8')).plan_run, OPEN.plan_run, 'the plan is stamped with the run it was judged in');
   const whole = await half(['pass', 'pass'], { n: 1 });
-  assert.deepEqual([whole.left, whole.kept.slice(0, 3)], [[3, 0, 1], [['ready', 'returns-1', true], ['ready', 'returns-1', true], ['ready', undefined, undefined]]]);
+  assert.deepEqual([whole.left, whole.kept.slice(0, 3)], [[3, 0, 1], [['ready', 'returns-1', true, undefined], ['ready', 'returns-1', true, undefined], ['ready', undefined, undefined, undefined]]]);
   const part = await half(['pass', 'fail'], { n: 1 });
-  assert.deepEqual([part.left, part.kept.slice(0, 3)], [[3], [['ready', undefined, undefined], ['ready', undefined, undefined], ['ready', undefined, undefined]]], 'a workbook one case of which did not pass runs again with all its cases');
+  assert.deepEqual([part.left, part.kept.slice(0, 3)], [[3], Array.from({ length: 3 }, () => ['ready', undefined, undefined, undefined])], 'a workbook one case of which did not pass runs again with all its cases');
+});
+
+test('a round in which nothing is left to run after a refusal ends with what is back, and no run is opened for what had failed', async () => {
+  const { state, t } = await afterDevice(([a, b]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }]), [, b, c] = state.cases as [CaseState, CaseState, CaseState];
+  Object.assign(c, { stage: 'stopped', stopped: '合成：合并被拒', stop_kind: 'hub_refused' });
+  const step = await reopen(state, OPENED, undefined, gates(t.run));
+  assert.match(step.message, /^停下的 1 条（02）不进这次编译；这一轮其余的都已经执行过，没有通过的接着分析、返工$/);
+  assert.deepEqual([openCalls(t.calls).length, c.stage, b.failed_in], [0, 'excluded', undefined]);
+  const next = await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
+  assert.deepEqual(next.reworked, ['01']);
 });
 
 test('a pack installed while a compile is at work opens no run of its own: the workbooks of two versions cannot be delivered together, and only a start takes the compile along', async () => {
@@ -1458,7 +1477,11 @@ test('a pack installed while a compile is at work opens no run of its own: the w
   const sealed = JSON.parse(readFileSync(file, 'utf8')), under = (pack: string) => writeFile(file, JSON.stringify({ ...sealed, pack }));
   await under('case-compile@0.0.1');
   await assert.rejects(rework(state, OPENED, 'returns-1', undefined, gates(t.run)), (error: Error & { category?: string }) => error.category === 'temporarily_unavailable' && /这份编译是用 case-compile 0\.0\.1 开的，现在装的是 case-compile \d/.test(error.message));
+  // One case of the round has not run yet.
+  const index = readFileSync(join('returns-1', 'index.json'), 'utf8'), whole = JSON.parse(index);
+  await writeFile(join('returns-1', 'index.json'), JSON.stringify({ ...whole, jobs: whole.jobs.map((job: { rows: unknown[] }) => ({ ...job, rows: job.rows.slice(0, 2) })) }));
   await assert.rejects(reopen(state, OPENED, undefined, gates(t.run)), /没有创建新的运行/);
+  await writeFile(join('returns-1', 'index.json'), index);
   assert.deepEqual([openCalls(t.calls).length, existsSync('rework-2'), existsSync('reopen-1')], [0, false, false]);
   await renew(state, OPENED, {}, gates(t.run));
   assert.equal(openCalls(t.calls).length, 1, 'a renewal is what goes on with it');
