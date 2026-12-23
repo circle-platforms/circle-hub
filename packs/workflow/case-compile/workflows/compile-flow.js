@@ -587,9 +587,10 @@ const EDGES = {
 const setAsideWords = () => 'set-aside --state ' + q(root.state) + ' --open ' + q(root.open) + ' --recompose-run ' + q(RECOMPOSE_DIR) + ' --plan-run ' + q(PLAN_DIR)
 
 // Decision 232. A compile is made from what its runs sealed when they were opened: the mind map and the specification as they read then, the manuals and the command tree of the
-// build, the product pack and the workflow pack. A launch that finds a compile in the work folder asks the Hub, once, whether a run opened now would seal the same; where it would
-// not, the folder's compile is set aside whole and this launch compiles from the start, as a member who asks again after any of these was updated expects. What the Hub cannot tell
-// now is not taken for changed: the compile goes on. The bed's documents are not asked about: a compile keeps the revisions it was opened with.
+// build, the product pack and the workflow pack. A launch that finds a compile in the work folder asks the Hub, once, whether a run opened now would seal the same. Where a workflow
+// pack, the manuals or the command tree are other ones, the compile goes on and is judged again case by case (renew); where the mind map, the specification, the build or the scope is
+// another, it is set aside whole and this launch compiles from the start. What the Hub cannot tell now is not taken for changed: the compile goes on. The bed's documents are not
+// asked about: a compile keeps the revisions it was opened with.
 const INPUT_WORDS = { pack: '工作流包', knowledge: '手册和命令树', subject: '脑图', build: '构建', scope: '用例范围', devices: '设备上的构建', evidence: '规格书' }
 // One build is written with dots or with underscores, in either case: the Hub takes them for the same name.
 const sameBuild = (a, b) => String(a).toLowerCase().replace(/_/g, '.') === String(b).toLowerCase().replace(/_/g, '.')
@@ -619,9 +620,9 @@ async function compile() {
         const opened = g.pos.launch ?? g.pos.opened.record ?? {}
         const named = [...(ctx.installRun !== undefined && ctx.installRun !== opened.install_run ? ['devices'] : []), ...(typeof opened.subject === 'string' && opened.subject !== ctx.subject ? ['subject'] : []), ...(ctx.build !== undefined && typeof opened.build === 'string' && !sameBuild(opened.build, ctx.build) ? ['build'] : []), ...(g.pos.opened.other_cases === true && (ctx.part?.final || Object.keys(g.cp.idempotency).some((k) => k.startsWith(idemKey('compile', 'deliver', '')))) ? ['scope'] : [])]
         const asked = named.length ? { changed: named.map((what) => ({ what })), unknown: [] } : await inputsNow()
-        // The compile workflow published again is no changed input of the compile: what the folder holds is kept and judged again under it (renew). The recomposition
-        // workflow published again still is one: the recomposed cases would have to be judged again in runs of their own, which is not built.
-        if (asked.changed.length) { g.changed = asked.changed; return { event: g.pos.state && asked.changed.every((c) => c.what === 'pack' && c.run === g.pos.state.plan_run) ? 'pack_changed' : 'inputs_changed' } }
+        // A workflow pack or the manuals published again end no compile: what the folder holds is kept and judged again under them, case by case (renew). Any other
+        // changed input is another compile. One cut into scopes keeps its recomposition: its later scopes follow the first.
+        if (asked.changed.length) { g.changed = asked.changed; return { event: g.pos.state && asked.changed.every((c) => c.what === 'pack' && c.run === g.pos.state.plan_run || !ctx.part && (c.what === 'pack' || c.what === 'knowledge')) ? 'pack_changed' : 'inputs_changed' } }
         if (opened.install_run && asked.unknown.some(u => u.what === 'devices' || u.what === 'hub')) throw failure(WORD.unavailable, '未能复核安装后的设备构建，保留当前编译与预订', '恢复 Hub 的设备版本读取通道')
         if (asked.unknown.length) log('Hub 现在答不出这份编译用的资料有没有更新（' + clip(asked.unknown.map((u) => inputWord(u.what) + (u.reason ? '：' + u.reason : '')).join('；'), 300) + '）：照原样接着做')
       }
@@ -649,13 +650,14 @@ async function compile() {
       return { event: 'next' }
     },
     // Decision 261: the compile goes on under the pack that is installed now. A plan run is opened anew, every plan that was ready is carried into it
-    // and the Hub judges it again; what the pack before had stopped or left out is taken in again.
+    // and the Hub judges it again; what the pack before had stopped or left out is taken in again. Where the manuals, the command tree or the recomposition
+    // pack are new, a recomposition run is opened too and the records are handed in again; only a case whose manual texts changed is recomposed anew.
     async renew(g) {
-      const s = g.pos.state, recorded = (g.pos.opened.record ?? {}).booking
+      const s = g.pos.state, recorded = (g.pos.opened.record ?? {}).booking, recompose = g.changed.some((c) => c.what !== 'pack' || c.run !== s.plan_run)
       // The failures of the round that is back, whole or in part, are analysed first, as a rework would have done: their writers are given what the analysis kept.
       const todo = [...s.returns.rows, ...(s.returns.so_far ?? [])].filter((r) => r.failed && r.output && !s.notes.have.includes(r.index))
       if (todo.length) await analyze(g, s, todo)
-      const renewed = await pipeline(['renew --state ' + q(ctx.state), '--open ' + q(s.open), ...launchBooking(recorded)].join(' '), '工作流包有了新版本，带着已写好的接着做', s.judge)
+      const renewed = await pipeline(['renew --state ' + q(ctx.state), '--open ' + q(s.open), ...(recompose ? ['--recompose yes'] : []), ...launchBooking(recorded)].join(' '), recompose ? '手册或用例重组包有了新版本，带着没受影响的接着做' : '工作流包有了新版本，带着已写好的接着做', s.judge)
       if (typeof renewed.message === 'string') log(renewed.message)
       g.cp = emptyCheckpoint()
       g.dirty = true; g.lastMark = ''

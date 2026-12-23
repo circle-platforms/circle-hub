@@ -1,0 +1,60 @@
+// What a compile keeps of its recomposed cases and its plans when the manuals or the recomposition pack are published again under it: a reference to a text that
+// still stands at its place, word for word, is written under the tree the compile reads now.
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { canonicalJson } from './canonical-json.ts';
+import { isRecord } from './text.ts';
+
+/** The texts of one knowledge tree. A key is a reference without its root: the path of the node, @, and the digest of the entry. */
+export interface TreeTexts { root: string; texts: ReadonlyMap<string, string>; places: ReadonlyMap<string, string> }
+
+const REFERENCE = /tree:([0-9a-f]{64})\/([^\s"\\]+?@[0-9a-f]{64})/g;
+const placeOf = (key: string): string => key.slice(0, key.lastIndexOf('@'));
+/** The path of a node as a person reads it; a reference a model wrote wrong may hold a sign that is no part of an encoded path. */
+const readable = (path: string): string => { try { return decodeURI(path); } catch { return path; } };
+
+/** The entries of `knowledge/nodes.jsonl` of a downloaded run. Two notes of an entry are the Hub's to whoever maintains the manuals and are no part of its text. */
+export function treeTexts(nodes: string): TreeTexts | null {
+  let root = '';
+  const texts = new Map<string, string>(), places = new Map<string, string>();
+  for (const line of nodes.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    if (!line) continue;
+    const node: unknown = JSON.parse(line);
+    if (!isRecord(node)) continue;
+    if (typeof node.root === 'string') root = node.root;
+    for (const entry of Array.isArray(node.entries) ? node.entries : []) {
+      if (!isRecord(entry) || typeof entry.reference !== 'string') continue;
+      const key = entry.reference.replace(/^tree:[0-9a-f]{64}\//, ''), { missing: _missing, next_action: _next, ...data } = isRecord(entry.data) ? entry.data : {};
+      const text = canonicalJson({ kind: entry.kind ?? null, statement: entry.statement ?? null, data });
+      texts.set(key, text);
+      const place = `${placeOf(key)}\n${text}`;
+      if (!places.has(place)) places.set(place, key);
+    }
+  }
+  return root ? { root, texts, places } : null;
+}
+export const readTreeTexts = async (runDirectory: string): Promise<TreeTexts | null> => {
+  try { return treeTexts(await readFile(join(runDirectory, 'knowledge', 'nodes.jsonl'), 'utf8')); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
+};
+
+/**
+ * A record or a plan with its references written under the tree `now`. `changed` names the references whose text is no longer there as it was, by the path of
+ * their node: they stay as they are, and what rests on them has to be looked at again.
+ */
+export function underTree(value: unknown, before: readonly TreeTexts[], now: TreeTexts): { value: unknown; changed: string[] } {
+  const changed = new Set<string>();
+  const written = (reference: string, key: string): string => {
+    if (now.texts.has(key)) return `tree:${now.root}/${key}`;
+    const text = before.map((tree) => tree.texts.get(key)).find((one) => one !== undefined);
+    const same = text === undefined ? undefined : now.places.get(`${placeOf(key)}\n${text}`);
+    if (same !== undefined) return `tree:${now.root}/${same}`;
+    changed.add(readable(placeOf(key)));
+    return reference;
+  };
+  const walk = (part: unknown): unknown =>
+    typeof part === 'string' ? part.replace(REFERENCE, (reference, _root: string, key: string) => written(reference, key))
+    : Array.isArray(part) ? part.map(walk)
+    : isRecord(part) ? Object.fromEntries(Object.entries(part).map(([name, one]) => [name, walk(one)]))
+    : part;
+  return { value: walk(value), changed: [...changed] };
+}

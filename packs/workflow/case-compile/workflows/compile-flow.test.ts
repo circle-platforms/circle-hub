@@ -942,9 +942,9 @@ test('the Hub is still reading the manuals and the command tree of the build: th
 
 // Decision 232: a folder holds an unfinished compile. A new launch asks the Hub once whether
 // its sealed inputs changed, and moves the old work aside only when they did.
-test('a launch asks the Hub whether the inputs of the folder\'s compile are the same now: it goes on with the compile while they are, and sets it aside and compiles from the start once they are not', async () => {
-  let refusing = true, updated = false;
-  const world = await makeWorld({ cases: 3, intercept: (tool) => tool === 'open-merge.ts' && refusing ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成：合并工具没有取得答复。' } : undefined, inputs: () => (updated ? { changed: ['knowledge', 'pack'] } : undefined) });
+test('a launch asks the Hub whether the inputs of the folder\'s compile are the same now: it goes on with the compile while they are, renews it under new packs and manuals, and sets it aside and compiles from the start once the specification is another', async () => {
+  let refusing = true, updated: string[] = [];
+  const world = await makeWorld({ cases: 3, intercept: (tool, argv) => tool === 'open-merge.ts' && refusing || tool === 'pipeline.ts' && argv[0] === 'renew' ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成：合并工具没有取得答复。' } : undefined, inputs: () => (updated.length ? { changed: updated } : undefined) });
   const count = (from: number, name: string) => shape(world.commands.slice(from)).filter((c) => c === name).length;
 
   const stopped = await world.run(startArgs());
@@ -957,13 +957,21 @@ test('a launch asks the Hub whether the inputs of the folder\'s compile are the 
   assert.deepEqual([same.status, count(mark, 'pipeline.ts inputs'), count(mark, 'open-compile.ts'), count(mark, 'open-merge.ts')], ['stopped', 1, 0, 1]);
   const oldPlanRun = readJson('open-compile.json').plan_run as string, previousCheckpoint = readJson('compile-checkpoint.json');
 
-  // The knowledge and the workflow pack were updated, and the Hub accepts what is written under them.
-  updated = true; refusing = false; mark = world.commands.length;
+  // A new workflow pack renews the compile. New manuals renew it on another recomposition run, which the renewal is told.
+  for (const [changed, recompose] of [[['pack'], false], [['knowledge', 'pack'], true]] as const) {
+    updated = [...changed]; mark = world.commands.length;
+    await world.run(startArgs());
+    const renewed = world.commands.slice(mark).find((command) => shape([command])[0] === 'pipeline.ts renew')!;
+    assert.deepEqual([renewed.includes(' --recompose yes '), count(mark, 'pipeline.ts set-aside')], [recompose, 0], changed.join());
+  }
+
+  // The specification and the workflow pack were updated, and the Hub accepts what is written under them.
+  updated = ['source:evidence', 'pack']; refusing = false; mark = world.commands.length;
   const done = await world.run(startArgs());
   assert.equal(done.status, 'done');
   assert.deepEqual(shape(world.commands.slice(mark)).slice(0, 5), ['pipeline.ts position', 'pipeline.ts inputs', 'pipeline.ts set-aside', 'pipeline.ts position', 'open-compile.ts'], 'nothing of the old compile goes to the Hub again');
   assert.deepEqual([count(mark, 'pipeline.ts inputs'), count(mark, 'open-compile.ts')], [1, 1], 'asked once in a launch, and not about the compile the launch opened');
-  assert.ok(world.logs.includes('这个目录里上一次编译用的资料已经更新（手册和命令树、工作流包）：它的文件已收进 previous-compile-1，这次从头重新编译'), world.logs.join('\n'));
+  assert.ok(world.logs.includes('这个目录里上一次编译用的资料已经更新（规格书、工作流包）：它的文件已收进 previous-compile-1，这次从头重新编译'), world.logs.join('\n'));
   // The old compile is kept whole, including the checkpoint which identifies the unfinished work.
   for (const name of ['open-compile.json', 'pipeline.json', 'compile-checkpoint.json', join('plan-run', 'run.json'), join('recompose-run', 'run.json'), 'cases', 'records', 'plans-1']) assert.ok(existsSync(join('previous-compile-1', name)), name);
   assert.equal(readJson(join('previous-compile-1', 'open-compile.json')).plan_run, oldPlanRun);
