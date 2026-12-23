@@ -279,8 +279,8 @@
     },
     {
       "path": "functions/checks.ts",
-      "sha256": "3516b9cfef7e7bb0c5668474c08942dab265d792ba0bc715d166de924b944336",
-      "size": 63866
+      "sha256": "6f8c30462fa20c408240221694701dc6eddd001618f126695674417a44e3d5d2",
+      "size": 64914
     },
     {
       "path": "functions/client-cli.ts",
@@ -309,8 +309,8 @@
     },
     {
       "path": "functions/command-obligations.ts",
-      "sha256": "b5cbeed4ba89438cfb4c52a9d88efb3156301605497e66f76845efaba2edfa5f",
-      "size": 38546
+      "sha256": "15744054101c1825f36268958d33a5d4da6647fc98c16b4f710c2b4b9074b6da",
+      "size": 39389
     },
     {
       "path": "functions/command-tree-verdict.ts",
@@ -434,8 +434,8 @@
     },
     {
       "path": "functions/generate.ts",
-      "sha256": "59c59228a0735fe678c02b96721c557730e08e2ab4bc944ce491ec55019943f5",
-      "size": 19560
+      "sha256": "834a2592487d495d34b5dec83f43925b0296c343bcbee0a932c39d2b39dcce26",
+      "size": 21844
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/agent.ts",
@@ -609,8 +609,8 @@
     },
     {
       "path": "functions/generated/skills/runner-workbook/workbook-writer/zip-store.ts",
-      "sha256": "613fcb81036e6991ab907de8193a5a91d7a601fdfe839d981e2d2a437dda4e96",
-      "size": 2351
+      "sha256": "58ed5a54e7b76159fcd14ae137a0b249c90d45d504ca4efcfd7de9786d4217f1",
+      "size": 2151
     },
     {
       "path": "functions/generated/vocabulary.ts",
@@ -688,6 +688,11 @@
       "size": 33149
     },
     {
+      "path": "functions/packed.ts",
+      "sha256": "6f0221dee1902e4bf5551686afb8162f65f9f45bd2665f02c5c56df2eaf523be",
+      "size": 1355
+    },
+    {
       "path": "functions/partition-route.ts",
       "sha256": "8dad49878b0c7303274fb2b308468d54a258733d10d985f7582ad4e16578e00f",
       "size": 12638
@@ -734,8 +739,8 @@
     },
     {
       "path": "functions/project.ts",
-      "sha256": "08b190b9b055fb86684f2ddfabdf3ee0be847a08acfcf8c5202953200a5a1d87",
-      "size": 36161
+      "sha256": "77f790337da60fb72f8c97140fb4466c49562d262601c1deb19a08ad94c7786e",
+      "size": 36618
     },
     {
       "path": "functions/quote-sources.ts",
@@ -904,8 +909,8 @@
     },
     {
       "path": "functions/subject.ts",
-      "sha256": "b10f02e0529d368f89098c8517e1c707e72e8216fb636082d2d4ab53e0cb59f3",
-      "size": 15741
+      "sha256": "d030656fcd90d6da97fe8b09892c29c23dd7a8f0422b85ac70836993e6a66cf3",
+      "size": 15480
     },
     {
       "path": "functions/sysexits.ts",
@@ -944,8 +949,8 @@
     },
     {
       "path": "functions/workbook.ts",
-      "sha256": "13acc830ce7e53077c542bbda136231fdbcb06752ec376f3295d777b904ec08a",
-      "size": 39248
+      "sha256": "d461ffead889b4725412cd41b998291e88eb8e98e566d862e654b5d74fae8054",
+      "size": 41228
     },
     {
       "path": "policies/dispatch.json",
@@ -1044,8 +1049,8 @@
     },
     {
       "path": "samples/negative/typed-dispatch_policy.json",
-      "sha256": "c5035bbfde7eb8d3f9dc6c61b1e8f41a9dc3bebe7427f2ecb6b5d11456159147",
-      "size": 196519
+      "sha256": "9826bb14511b2a701e6a62b1fad799f42d33fb4bc7fcf217b295af22c703ba75",
+      "size": 31067
     },
     {
       "path": "samples/negative/typed-expected_sources.json",
@@ -1174,8 +1179,8 @@
     },
     {
       "path": "samples/positive/typed-dispatch_policy.json",
-      "sha256": "963565762a9a9fd7a6cbdf38c8c3b85117554ce8473799c2145dee16f27a28e5",
-      "size": 196472
+      "sha256": "3629de64ba530139e3bc8edfc5a6addec9604fd439af31901044aab34cd2b65e",
+      "size": 31020
     },
     {
       "path": "samples/positive/typed-effect-budget.json",
@@ -1239,8 +1244,8 @@
     },
     {
       "path": "tables/codes.json",
-      "sha256": "02b8f3afc8c143cdbe53f25279ddba651e78b5d6a57af4765f6206f7c0123a7d",
-      "size": 14052
+      "sha256": "be9f876e48257452afa4eff40ac2eb1630422634f1d32e13b312b68d3a3d24e2",
+      "size": 14082
     },
     {
       "path": "tables/command-identity.schema.json",
@@ -1324,8 +1329,8 @@
     },
     {
       "path": "tables/workbook-format.json",
-      "sha256": "9ef96635ce16c0271ec0cfd4c8f5cd9209430599c36362e7f84b652c8070fddb",
-      "size": 553
+      "sha256": "fe8b49924cb42d4ba0afeb523945f18cddf2e944e601c0f614c1284e8601b42f",
+      "size": 556
     },
     {
       "path": "tools/assemble-delivery.cli.json",
