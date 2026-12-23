@@ -79,8 +79,8 @@
     },
     {
       "path": "agents/compile-writer.md",
-      "sha256": "128ed4ac15b24ef38a28ca3c2ee8fea85f5ee312ec1fab9c48dc4a5897958930",
-      "size": 21996
+      "sha256": "ed5a497339847053787173b2e1872ef7d4c114e69c3eb1b8d4d906ebd3e96f7c",
+      "size": 22023
     },
     {
       "path": "checks.json",
@@ -199,8 +199,8 @@
     },
     {
       "path": "functions/block-expected.ts",
-      "sha256": "412cbd3b3dbc5804ff9093e8a705d6bdb9dfce107f8b3d265841459358d01340",
-      "size": 16090
+      "sha256": "06866dc34131b44b1e098dd7f0c9cd6c18677dd160bdc2159b8bc718957f8624",
+      "size": 16719
     },
     {
       "path": "functions/block-restore.ts",
@@ -879,8 +879,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "d446c97a1345dceed8e85375bd65ffc2e4e8344da731856c9a73e2f5c63da41d",
-      "size": 55922
+      "sha256": "bd624037b41202cf43dbe641aed6db2adca0fa6b79dee4702dce683f79a3e04b",
+      "size": 55949
     },
     {
       "path": "functions/subject.ts",
@@ -1359,8 +1359,8 @@
     },
     {
       "path": "tools/delivery.md",
-      "sha256": "cbab1f064a1adb1ab491fa076d0078c0c84db5cd69f8510dcee6a1db0442e517",
-      "size": 16247
+      "sha256": "ca3c3591f424ba52d1d767125db0b32f91f59322179d4d9ffc78a19fb40a9390",
+      "size": 16328
     },
     {
       "path": "tools/device-read.cli.json",
@@ -1419,8 +1419,8 @@
     },
     {
       "path": "tools/host-read.cli.json",
-      "sha256": "1d2e72dd9042bb8ad1bec17d82fa8fdbd8fe19f0d949180ce876c5e91c2e754d",
-      "size": 2603
+      "sha256": "8d67945ca8a0d8c4eb7a3a127febc7d38090b38c1625aadf9982d192579798ea",
+      "size": 2491
     },
     {
       "path": "tools/host-read.ts",
@@ -1469,8 +1469,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "61f156b4e3e5e0932875ba97d77ca395f1f59e8a4486139f5b15a47db87b3794",
-      "size": 264140
+      "sha256": "032223ee9e9ed63ce8b8c1a3ff023db218ecf96d48dd4464f17e096589a8941e",
+      "size": 264209
     },
     {
       "path": "tools/plan-fields.md",

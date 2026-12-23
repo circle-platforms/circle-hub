@@ -148,8 +148,6 @@ test('absence alone cannot prove an undeclared outcome, even with a matching mod
  assertion.op='not_found';
  data.criteria![0].operator='not_found';
  assert.ok(verdicts(data).includes('inconc'));
- data.criteria![0].literal='OTHER';
- assert.ok(verdicts(data).includes('fail'));
  delete assertion.criterion;
  delete data.criteria;
  assert.ok(verdicts(data).includes('inconc'));
@@ -162,6 +160,11 @@ test('a positive observation and a typed exclusion must refer to the same origin
  data.obligations![0].assertions.push(absent.id);
  data.criteria!.push(criterion({id:'c_absent',operator:'not_found',literal:'OTHER'}));
  assert.deepEqual(verdicts(data),['pass']);
+ data.criteria!.at(-1)!.literal='ANOTHER';
+ assert.ok(verdicts(data).includes('fail'),'a criterion that is named has to be the one of this assertion');
+ data.criteria!.pop();
+ delete (absent as Record<string,unknown>).criterion;
+ assert.deepEqual(verdicts(data),['pass'],'the evidence is the assertion beside it');
 });
 
 test('device review does not exempt the failure text of a negative assertion', () => {

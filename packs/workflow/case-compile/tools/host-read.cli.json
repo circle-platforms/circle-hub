@@ -112,11 +112,6 @@
           "name": "wait",
           "placeholder": "<seconds>",
           "optional": true
-        },
-        {
-          "name": "wait",
-          "placeholder": "<seconds>",
-          "optional": true
         }
       ]
     }

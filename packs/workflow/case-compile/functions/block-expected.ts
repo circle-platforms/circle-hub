@@ -81,14 +81,16 @@ export function checkBlockExpected(slots:PlanSlots,nodes:unknown,evidence:unknow
    if(removal)continue;
   }
 
+  // A text that is absent proves nothing by itself: a log that was off, or the reply of another command, passes too. Beside an assertion of the same output that finds something it takes no
+  // criterion of its own. On 2026-12-23 that was asked for: 33 of 115 plans that had passed on the device would have been written again, first for the criterion and then for the evidence.
+  const beside=slots.expects.some(other=>other.expectation===expect.expectation&&other.after===expect.after&&other.operator!=='not_found');
+  if(negative&&!beside){out.push(unknown('本次观察只有未找到指定文字的检查，缺少原始期望成立的证据；下一步：同一次输出再加一条断言，找出期望成立时设备会打印的一行','this observation is only checked for a text that is not found, which holds for an empty output too. Next: add an assertion of the same output that finds a line the device prints when the expectation holds, with its criterion',at));continue;}
+  if(negative&&!expect.criterion)continue;
   const declared=slots.criteria?.filter(value=>value.id===expect.criterion)??[];
   if(declared.length!==1){out.push(unknown('预期结果未声明原文字面算子，缺唯一的类型化判据；下一步：模型在 criteria 里按 literal / count / capture_relation 写出检查点（设备输出里可逐字找到的单行原文）和理由，断言的 criterion 指向它；这是模型判断，状态未确认，执行器只在输出里找 literal，写在 rationale 或 description 里的值没有人检查；不能把描述文字直接复制成断言',
    'the author declared no op and literal for this expected result, and the assertion names no single criterion. Next: write the checkpoint (one line that the device output has word for word) and your rationale into criteria, with the kind literal / count / capture_relation, and name it in the `criterion` of the assertion. It is a model judgment with the status unconfirmed: the executor only looks for the literal in the output, and a value that stands in rationale or description is checked by nobody. Do not copy the words of the description as an assertion',at+'/criterion'));continue;}
   const criterion=declared[0],kind=expect.register?'capture_relation':expect.count!==undefined?'count':'literal';
   if(!TABLE.criterion_kinds.includes(criterion.kind)||criterion.kind!==kind||criterion.expectation!==expect.expectation||canonicalJson(criterion.quote)!==canonicalJson(expect.quote)||criterion.operator!==expect.operator||!expect.register&&criterion.literal!==expect.text||expect.count!==undefined&&criterion.count!==expect.count||expect.comparison&&criterion.relation!==expect.comparison){out.push(bad('类型化判据的来源、类型或取值不等于本断言声明，不能凭引文相同代替类型检查','the source, the kind or a value of the criterion is not what this assertion declares; an equal quote alone does not replace this check',at+'/criterion'));continue;}
-  if(negative&&!slots.expects.some(other=>other.expectation===expect.expectation&&other.after===expect.after&&other.operator!=='not_found')){
-   out.push(unknown('本次观察只有未找到指定文字的检查，缺少原始期望成立的证据','this observation is only checked for a text that is not found; no evidence shows that the original expectation holds',at+'/criterion'));continue;
-  }
   if(!reviewBound(evidence)){judged.push(modelCriterion(criterion,expect));continue;}
   const reviewed=criterionReviewed(criterion,evidence);if(!reviewed.ok)out.push(unknown(reviewed.missing,reviewed.english,at+'/criterion'));else reviews.push(reviewed.data);
  }

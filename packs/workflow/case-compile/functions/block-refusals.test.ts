@@ -193,6 +193,10 @@ test('what the expected results of a block plan lack has a text for each reader'
  bothTexts(check(slots=>{slots.criteria=[];}),'缺唯一的类型化判据','literal / count / capture_relation','rationale','description');
  bothTexts(check(slots=>{slots.criteria[0].kind='count';}),'类型化判据的来源、类型或取值不等于本断言声明');
  bothTexts(check(slots=>{slots.expects[0].operator=slots.criteria[0].operator='not_found';}),'本次观察只有未找到指定文字的检查');
+ // The absent text beside an assertion of the same output needs no criterion of its own; alone it is no evidence, with a criterion or without one.
+ const absent=(more:Record<string,unknown>={}):Change=>slots=>{slots.expects.push({...slots.expects[0],id:'a_none',operator:'not_found',text:'SYNTH-ERROR',criterion:undefined,...more});slots.obligations[0].assertions.push('a_none');};
+ assert.deepEqual(check(absent()),[]);
+ for(const criterion of [undefined,'c_sig'])bothTexts(check(absent({after:2,criterion})),'本次观察只有未找到指定文字的检查');
  bothTexts(check(slots=>{slots.expects=[];}),'缺可执行断言');
  const run={run:'run_2',predecessor:'run_1',pack:`${TABLE.review_pack.id}@${TABLE.review_pack.version}`,items:[{id:'criterion',fields:{criterion,author_run:'run_1'}}]},result={schema:'validation@1',run:'run_2',acceptance:'accepted',locks:{pack:run.pack},partitions:{}};
  const record=(kind:string,body:unknown)=>({external:null,meta:{kind,record:'c'.repeat(64)},model:{kind,body}}),reviewed=(snapshot:unknown)=>check(undefined,[node],{run:record('run',snapshot),result:record('validation_result',result)});

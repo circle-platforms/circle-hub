@@ -488,7 +488,7 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   // Of 29 writers of a rework 15 read the plan as it was sent first and four never opened the file they had to change.
   const beside = await giveBackDraft(c);
   if (beside !== null) note = [note, `The output file ${file} already holds the plan of this case as its writer handed it in (plan-ir@1)${beside.length ? `, with ${beside.join(', ')} beside it` : ''}`].filter(Boolean).join('; ');
-  else if (await readJson(file).catch(() => null) !== null) note = [note, `The output file ${file} holds the last plan of this case as the program sent it (slots.plan); no draft of it was kept, so the whole plan is written anew as plan-ir@1`].filter(Boolean).join('; ');
+  else if (await readJson(file).catch(() => null) !== null) note = [note, `The output file ${file} holds the last plan of this case as the program sent it (slots.plan, with the fields of tools/plan-fields.md); no draft of it was kept. check-plan.ts takes a plan in this form too, so it can be changed in place`].filter(Boolean).join('; ');
   const prior = c.prior ?? [];
   const history = prior.length ? ['--round', String(prior.length + 1), ...(roundLimit(c) !== MAX_ROUNDS ? ['--round-limit', String(roundLimit(c))] : []), '--prior-plans', prior.map((p) => p.plans).join(','), '--prior-returns', prior.map((p) => p.returns).join(','), ...(prior.some((p) => p.notes) ? ['--prior-notes', prior.map((p) => p.notes ?? '-').join(',')] : [])] : [];
   const task = join('tasks', 'write', prior.length ? `${c.k}-r${prior.length + 1}-${attempt}.md` : `${c.k}-${attempt}.md`);
