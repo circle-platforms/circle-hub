@@ -19,7 +19,7 @@ import { authoringBrief, policyOf, type BriefKnowledge, type BriefNode } from '.
 import { writeBriefCommands } from './authoring-brief.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { collect, initState, main, next, onlyMissingSession, pruneStrayPlanFiles, recordNote, recordStatus, renew, reopen, resume, resumeJudge, rework, setAside, siblingReference, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
-import { MAX_VOLUMES } from '../functions/delivery.ts';
+import { CLOSING, MAX_VOLUMES } from '../functions/delivery.ts';
 
 // Owner, 2026-12-21: Circle runs agent retries. The former pack-controlled reassignment, attempt-budget,
 // automatic stopped-case retry and repeated judge-tool tests were removed. The compile stories exercise the failure paths.
@@ -2534,6 +2534,23 @@ test('under a new pack a case that used its rounds is written again with its las
   const task = t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write'))!.args;
   assert.match(task[task.indexOf('--note') + 1]!, /written again with new rounds/);
   assert.deepEqual([task[task.indexOf('--round') + 1], task[task.indexOf('--round-limit') + 1]], ['2', '4'], 'one run behind it, and three rounds of its own');
+});
+
+test('under a new pack a case that left for a conflict with the manual stays out, and is written again once the user has ruled on it', async () => {
+  const left = async (card: string) => {
+    const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]);
+    Object.assign(state.cases[1]!, { stage: 'excluded', excluded: CLOSING.author_conflict, device_rounds: 1 });
+    writeFileSync('scope.md', `# User verbatim scope (recorded by main session)\n${card.replace('<case>', state.cases[1]!.autoid)}\n`);
+    const step = await renew(state, { ...OPENED, plan_run: state.plan_run }, {}, gates(t.run));
+    return { left: state.cases[1]!, step, excluded: flagOf(t.calls.find((call) => call.tool === 'case-compile/open-compile.ts')!.args, '--exclude') };
+  };
+  const waits = await left('## Global\nUser decision: compile all cases');
+  assert.deepEqual([waits.left.stage, waits.left.excluded, waits.left.device_rounds], ['excluded', CLOSING.author_conflict, undefined]);
+  assert.equal(waits.excluded, waits.left.autoid);
+  assert.match(waits.step.message, /2 条写好的计划原样结转/);
+  const ruled = await left('## Case <case>\nUser decision: test it as the author wrote it');
+  assert.deepEqual([ruled.left.stage, ruled.left.excluded, ruled.excluded], ['writing', undefined, undefined]);
+  assert.match(ruled.step.message, /1 条要编写，其中 1 条带着最后一轮的回传和分析重写/);
 });
 
 test('renew onto a new booking omits the released booking\'s pinned bed documents so open-compile binds the new booking\'s revisions', async () => {

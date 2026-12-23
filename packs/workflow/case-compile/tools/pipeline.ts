@@ -44,6 +44,7 @@ import { deviceReadNote, HOST_ENV_PROBE_LINE, HOST_READS_DIRECTORY, hostReadNote
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { confirmedUnsupported, markedUnsupported } from '../functions/unsupported.ts';
 import { recordedSessionSyntaxRejected } from '../functions/session-rejections.ts';
+import { extractScopeUserRulings } from '../functions/scope.ts';
 import { AttributionCallError, CLOSING, culprits, deviceOutputs, failed as failedRow, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, type CaseNote } from '../functions/delivery.ts';
 import { COMPILE_DIRECTORIES, JEV_KEY_LOCAL_STOP, JEV_KEY_STOP, judgedPlanRun, latestReturns, PLUMB_REFUSED_STOP, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, SET_ASIDE_PREFIX } from '../functions/round-position.ts';
 import { SCOPES, FINAL_DELIVERY, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
@@ -1790,6 +1791,9 @@ async function lastFailedRun(state: PipelineState, c: CaseState): Promise<{ dir:
   return null;
 }
 
+/** The closings after which a case is not run again before someone rules on it, as the delivery report says. A new pack is no ruling. */
+const AWAITS_RULING: ReadonlySet<string> = new Set([CLOSING.author_conflict, CLOSING.unsupported]);
+
 /**
  * Goes on with the compile of this folder under the pack that is installed now (decision 261): what the folder holds is kept, and the Hub
  * judges it again. A plan run is opened anew on the recomposition the compile has, by the tools and the checks of the pack as it is now;
@@ -1797,21 +1801,26 @@ async function lastFailedRun(state: PipelineState, c: CaseState): Promise<{ dir:
  * A case the flow had stopped or left out under the pack before is taken in again: with its ready plan where it has one, else to be
  * written (a fix of the pack reaches it). The ready file of a case that stopped in a rework is the plan the device failed, so that case is
  * written, from the draft it stopped with. A case that used its rounds is written again too, with its last plan, device returns and analysis:
- * the same plan would fail the same way and cost a round. A case a writer was at work on is written again. Nothing is set aside and nothing is deleted.
+ * the same plan would fail the same way and cost a round. A case a writer was at work on is written again. A case that waits for a ruling (AWAITS_RULING)
+ * stays out, and is written again once scope.md holds one for it. Nothing is set aside and nothing is deleted.
  */
 export async function renew(state: PipelineState, open: Record<string, unknown>, launch: { booking?: string; bookingAcquired?: boolean }, g: Gates): Promise<Step> {
   checkOpen(state, open);
   const ready = (c: CaseState): string => join('cases', c.k, 'ready', `${c.plan.index}.json`);
   const passed = new Set(state.cases.filter((c) => c.device_passed === true));
   const back: CaseState[] = [], again = new Map<CaseState, NonNullable<Awaited<ReturnType<typeof lastFailedRun>>>>();
+  const card = await readFile('scope.md', 'utf8').catch(() => ''), waiting = state.cases.filter((c) => c.stage === 'excluded' && AWAITS_RULING.has(c.excluded ?? ''));
+  // A ruling of the case's own section: what the user said of the whole mind map is no word on this conflict.
+  const ruled = new Set(waiting.filter((c) => extractScopeUserRulings(card, new Set([c.autoid, c.plan.item, c.recompose.item].filter(Boolean)), '').some((row) => row.target !== '')));
+  const staysOut = new Set(waiting.filter((c) => !ruled.has(c)));
   for (const c of state.cases) {
     if (c.record_accepted === undefined && recordAccepted(c)) c.record_accepted = true;
-    const failed = c.stage === 'excluded' && c.gave_up !== undefined && c.record_accepted && existsSync(ready(c)) ? await lastFailedRun(state, c) : null;
+    const failed = c.stage === 'excluded' && (c.gave_up !== undefined || ruled.has(c)) && c.record_accepted && existsSync(ready(c)) ? await lastFailedRun(state, c) : null;
     if (failed) again.set(c, failed);
     const stale = c.stopped !== undefined && c.ready_sha256 === undefined && (c.prior?.length ?? 0) > 0;
     // Its writer left nothing new: the file is still what ran.
     if (stale && existsSync(ready(c)) && await sha256File(ready(c)) === await sha256File(writerFile(c)).catch(() => null)) await giveBackRun(c);
-    if (c.stage === 'stopped' || c.stage === 'excluded') {
+    if (c.stage === 'stopped' || (c.stage === 'excluded' && !staysOut.has(c))) {
       // The earlier pack's verdict is reopened under a new pack (decision 261), so the words of its checks are not said to the next writer: the rule they name may not be there any more.
       if (c.stopped !== undefined) delete c.carry;
       delete c.stopped; delete c.stop_kind; delete c.excluded; delete c.decision;
@@ -1847,7 +1856,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   let opened: { target: string; planDir: string; openFile: string; booking?: string };
   const carriedBy: Carried = new Map();
   try {
-    opened = await newPlanRun(state, open, base, [], '新的脚本编写运行', g, { exclude: leftOut, ...launch });
+    opened = await newPlanRun(state, open, base, [], '新的脚本编写运行', g, { exclude: [...leftOut, ...[...staysOut].map((c) => c.autoid)], ...launch });
     if (again.size) await mkdir(join(base, 'prior-plans'), { recursive: true });
     for (const [c, failed] of again) await writeFile(join(base, 'prior-plans', `${c.plan.index}.json`), collapseJsonText(JSON.stringify({ ...((await readJson(ready(c))) as Record<string, unknown>), plan_run: failed.planRun }, null, 1) + '\n'));
     for (const [index, [source, cases]] of [...bySource].entries()) {
@@ -1866,7 +1875,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     (c.prior ??= []).push({ plans: join(base, 'prior-plans'), returns: failed.dir, ...(failed.notes ? { notes: failed.notes } : {}), ...(failed.attribution && isAttribution(failed.attribution) ? { attribution: failed.attribution } : {}), ...(others.length ? { misread: true as const } : {}) });
     await giveBackRun(c);
     const unsent = neverSent(failed.row) ? await diagnosesOf(failed) : '';
-    c.carry = others.length ? `The checks of the last run were given the replies of other host commands (${others.slice(0, 3).join('; ').slice(0, 300)}), so that run says nothing of this plan. The plan may be handed in as it is` : unsent ? `The runner sent the device nothing of the last plan. Its reason: ${unsent}` : 'This case used its device rounds under an earlier version of the pack without passing, and is written again with new rounds. See the task file for its last plan, device returns and failure analysis; the checks and the writing rules have changed since, so read them before keeping anything of that plan';
+    c.carry = others.length ? `The checks of the last run were given the replies of other host commands (${others.slice(0, 3).join('; ').slice(0, 300)}), so that run says nothing of this plan. The plan may be handed in as it is` : unsent ? `The runner sent the device nothing of the last plan. Its reason: ${unsent}` : ruled.has(c) ? 'The user has ruled on what this case was left out for, and it is written again with new rounds. The ruling is in the task file, beside its last plan, device returns and failure analysis' : 'This case used its device rounds under an earlier version of the pack without passing, and is written again with new rounds. See the task file for its last plan, device returns and failure analysis; the checks and the writing rules have changed since, so read them before keeping anything of that plan';
   }
   state.renewed = state.plan_history!.length;
   // the lines read from the devices for the writers are read under the booking the compile is on now
