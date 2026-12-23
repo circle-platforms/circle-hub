@@ -4,23 +4,42 @@
 // Most tests of the packs leave the folders they make. On 2026-12-23 one machine held 748,881 of them: a listing of its temporary folder took more than a minute,
 // and what watches the disk for changes kept several cores busy.
 import { spawn } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import type { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { isMainThread } from 'node:worker_threads';
 
-const PREFIX = 'hub-tests-';
+const PREFIX = 'hub-tests-', ENDED = '.run-ended', AT_WORK = '.at-work-';
 /** The length of the temporary folder macOS gives each user. The longest Unix socket the tests make in it just fits the 103 bytes that a path of one may have. */
 const ROOM = 48;
 
 const given = tmpdir();
-// The run, or the test file, that started this process has given it one already.
-if (!basename(given).startsWith(PREFIX)) {
+if (basename(given).startsWith(PREFIX)) {
+  // The run, or the test file, that started this process has given it one already. A runner that is killed tells nothing to what it had started, so the folder says that
+  // its run has ended, and this process ends too. The folder stays until it has: in a working directory that is gone a recursive mkdir of node never comes back, and a
+  // test file kept a core busy for good (2026-12-24).
+  const endWithTheRun = (): void => { if (!existsSync(given) || existsSync(join(given, ENDED))) process.exit(1); };
+  endWithTheRun();
+  if (isMainThread) {
+    const mine = join(given, `${AT_WORK}${process.pid}`);
+    writeFileSync(mine, '');
+    process.on('exit', () => rmSync(mine, { force: true }));
+  }
+  setInterval(endWithTheRun, 500).unref();
+} else {
   const folder = mkdtempSync(join(Buffer.byteLength(join(given, `${PREFIX}XXXXXX`)) > ROOM ? '/tmp' : given, PREFIX));
   process.env.TMPDIR = folder;
   // The input of this process ends with the test process, also with one that is killed, which can remove nothing itself. Its own session keeps a Ctrl-C from it.
+  // What does not import this module works on after a kill and may make files here again. So it looks every second until the folder has stayed away for five looks,
+  // and for ten minutes at most: removed once and no more, 24 folders were left by a quick run that was killed (2026-12-24).
   // The Hub makes the directories of a pack read-only, and nothing can be removed from such a one. Only directories are opened: a file may be linked to one outside.
-  const remove = 'cat; rm -rf -- "$1" || { find "$1" -type d ! -perm -700 -exec chmod 700 {} \\;; rm -rf -- "$1"; }';
+  const remove = `cat; : > "$1/${ENDED}"; away=0; looks=600
+    for one in "$1/${AT_WORK}"*; do while [ $looks -gt 0 ] && kill -0 "\${one##*-}" 2>/dev/null; do looks=$((looks - 1)); sleep 1; done; done
+    while [ $away -lt 5 ] && [ $looks -gt 0 ]; do
+      if [ -e "$1" ]; then away=0; rm -rf -- "$1" || { find "$1" -type d ! -perm -700 -exec chmod 700 {} \\;; rm -rf -- "$1"; }; else away=$((away + 1)); fi
+      looks=$((looks - 1)); sleep 1
+    done`;
   const cleaner = spawn('/bin/sh', ['-c', remove, 'sh', folder], { cwd: '/', detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
   cleaner.on('error', () => undefined);
   cleaner.unref();
