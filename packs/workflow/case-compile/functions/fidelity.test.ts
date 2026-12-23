@@ -34,7 +34,10 @@ const verdict = (brief: FidelityBrief, rows: Array<[string, string, number[]]>) 
 test('the brief lists every authored action beside the plan steps, without the model’s own descriptions, and is stable', () => {
   const brief = fidelityBrief('doc-1:c-1', RECORD, plan())!;
   assert.deepEqual(brief.author_steps.map((s) => s.n), ['a2', 'a3']);
-  assert.deepEqual(brief.author_steps, [{ n: 'a2', text: '配置组件健康检查间隔 60' }, { n: 'a3', text: '客户端用 TCP 查询组件' }], 'the words of the author, and not what the recomposition made of them');
+  // Terse words of an author are read in two ways without the reading of the recomposition. It stands beside them under its own name, and the brief says what it is only where it is there.
+  assert.deepEqual(brief.author_steps, [{ n: 'a2', text: '配置组件健康检查间隔 60', read_as: '配置组件健康检查间隔 60（本环境组件）', why: '合成依据：换成本环境的组件' }, { n: 'a3', text: '客户端用 TCP 查询组件' }]);
+  const plain = fidelityBrief('doc-1:c-1', { ...RECORD, test_inputs: { actions: RECORD.test_inputs.actions.map(({ atom_id, text }) => ({ atom_id, text })) } }, plan())!;
+  assert.deepEqual([brief, plain].map((one) => one.question.some((said) => said.startsWith('read_as and why are'))), [true, false]);
   assert.deepEqual(fidelityState('doc-1:c-1', RECORD, plan())!.author_steps[0], { n: 'a2', text: '配置组件健康检查间隔 60（本环境组件）', author_text: '配置组件健康检查间隔 60', adapted_commands: ['widget health interval 60'], basis: '合成依据：换成本环境的组件' });
   assert.deepEqual(brief.expectations, [{ expectation_id: 'a4', text: '健康检查间隔设置成功' }]);
   assert.deepEqual(brief.blocks[0], { index: 1, host: 'widget-seat', method: 'configure', commands: ['widget health interval 60'], asserts: [{ op: 'found', text: '健康检查间隔设置成功' }] });
@@ -109,13 +112,13 @@ test('the check recomputes the brief from the frozen record and the submitted pl
 test('a judgment recorded under an earlier text of the audit still answers the same plan on the Hub, and no other', () => {
   const data = plan(), input = subjectOf(data) as unknown as { subject: Record<string, unknown> };
   input.subject.recomposition = { record: RECORD };
-  for (const version of [2, 3] as const) {
+  for (const form of ['@2', '1.3.0', '1.4.0'] as const) {
     (data.steps as Array<Record<string, unknown>>)[1].args = ['echo 192.0.2.90'];
     delete data.fidelity;
-    data.fidelity = { ...verdict(fidelityBrief('doc-1:c-1', RECORD, data)!, [['a2', 'preserved', [1]], ['a3', 'preserved', [2]]]), brief_sha256: earlierBriefDigest(version, 'doc-1:c-1', RECORD, data) };
-    assert.equal(checkScenarioFidelity(input)[0].verdict, 'pass', `@${version}`);
+    data.fidelity = { ...verdict(fidelityBrief('doc-1:c-1', RECORD, data)!, [['a2', 'preserved', [1]], ['a3', 'preserved', [2]]]), brief_sha256: earlierBriefDigest(form, 'doc-1:c-1', RECORD, data) };
+    assert.equal(checkScenarioFidelity(input)[0].verdict, 'pass', form);
     (data.steps as Array<Record<string, unknown>>)[1].args = ['echo 192.0.2.91'];
-    assert.deepEqual(checkScenarioFidelity(input).map((o) => o.code), ['case-compile.fidelity_stale'], `@${version} of another plan`);
+    assert.deepEqual(checkScenarioFidelity(input).map((o) => o.code), ['case-compile.fidelity_stale'], `${form} of another plan`);
   }
 });
 
@@ -147,7 +150,7 @@ test('what the author wrote for the branch of a case stands in its brief with on
   const codes = (sha: string) => { data.fidelity = { ...verdict(brief, [['a2', 'preserved', [1]], ['a3', 'preserved', [2]]]), brief_sha256: sha }; return checkScenarioFidelity(input).map((row) => row.code ?? row.verdict); };
   assert.deepEqual([codes(brief.brief_sha256), codes(without.brief_sha256)], [['pass'], ['case-compile.fidelity_stale']]);
   // An audit that an earlier release made of this plan was asked without the note. It stays an audit of the same plan.
-  assert.deepEqual(codes(earlierBriefDigest(3, 'doc-1:c-1', RECORD, data, scope)!), ['pass']);
+  assert.deepEqual(codes(earlierBriefDigest('1.4.0', 'doc-1:c-1', RECORD, data, scope)!), ['pass']);
 });
 
 test('only the context selected by the actual object, method and keyword reaches the auditor', () => {
@@ -267,5 +270,5 @@ test('a judgment service receives the reasons and the evidence of every prerequi
   assert.deepEqual(result.exemptions.map((row) => row.reason), ['first prerequisite','second prerequisite']);
   // An auditor is asked nothing of them, so they are no part of its brief; the digest of 3.39.0 still tells two records apart.
   assert.equal(fidelityBrief('doc-1:c-1',input,plan())!.brief_sha256, fidelityBrief('doc-1:c-1',RECORD,plan())!.brief_sha256);
-  assert.notEqual(earlierBriefDigest(3,'doc-1:c-1',input,plan()), earlierBriefDigest(3,'doc-1:c-1',RECORD,plan()));
+  assert.notEqual(earlierBriefDigest('1.3.0','doc-1:c-1',input,plan()), earlierBriefDigest('1.3.0','doc-1:c-1',RECORD,plan()));
 });

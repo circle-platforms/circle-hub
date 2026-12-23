@@ -35,7 +35,7 @@ test('fidelityBrief handles both human-written standalone cases and structured r
   const brief = fidelityBrief('h-1', ...given)!, human = fidelityState('h-1', ...given)!;
   assert.equal(brief.schema, 'scenario-fidelity-brief@4');
   assert.deepEqual([brief.intent, brief.author_steps], ['人工用例测试', [{ n: '1', text: '开启服务' }, { n: 's2', text: '校验回显' }]]);
-  assert.equal(earlierBriefDigest(2, 'h-1', ...given), 'a9fa6956b20d59e56611905674db0bf16fb3e0f1f65d09e5e872a29fd8b74360');
+  assert.equal(earlierBriefDigest('@2', 'h-1', ...given), 'a9fa6956b20d59e56611905674db0bf16fb3e0f1f65d09e5e872a29fd8b74360');
   assert.deepEqual(human.author_steps.map((s) => s.n), ['1', 's2']);
   assert.deepEqual(unknownAuthorStepRefs(brief, { blocks: [], steps: [{ author_step_refs: ['missing'] }] }), [{ pointer: '/steps/0/author_step_refs/0', value: 'missing' }]);
   const cov = authorStepCoverage(human, { steps: [{ author_step_refs: ['1'] }] });
@@ -132,9 +132,9 @@ test('fidelityBrief populates exemptions, guards unknown refs/shapes/stale diges
   assert.deepEqual(fidelityJudgmentProblems(brief, j).problems.map((p) => p.code), ['scenario_changed', 'author_step_unbound']);
   const env = embedFidelity(brief, j);
   assert.equal(env.brief_sha256, brief.brief_sha256);
-  // What was recorded with an earlier text of the audit still answers the same plan: @2 of the releases before 3.31, and @3 as 3.39.0 wrote it.
-  const recorded = [earlierBriefDigest(2, 'doc:1', RECORD, plan), earlierBriefDigest(3, 'doc:1', RECORD, plan)];
-  assert.deepEqual(recorded, ['2b5c3c2b0768062834a54fc37817310fac36075ac81de7ff37d39289bddfa98d', 'b56f77f5e1b5c76875a028bcc48ecd431ffb4f38dd9c9bc6fbeed9f55e36e679']);
+  // What was recorded with an earlier text of the audit still answers the same plan: @2 of the releases before 3.31, and @3 as 3.39.0 and as 3.40.0 wrote it.
+  const recorded = (['@2', '1.3.0', '1.4.0'] as const).map((form) => earlierBriefDigest(form, 'doc:1', RECORD, plan));
+  assert.deepEqual(recorded, ['2b5c3c2b0768062834a54fc37817310fac36075ac81de7ff37d39289bddfa98d', 'b56f77f5e1b5c76875a028bcc48ecd431ffb4f38dd9c9bc6fbeed9f55e36e679', '3cdc62758d15b42820ecdec334035306233652cb1f43be8ca7dccfd5b3bad732']);
   for (const brief_sha256 of recorded) assert.deepEqual(
     fidelityProblems(brief, { brief_sha256, steps: [{ n: 'a1', verdict: 'preserved', step_indices: [2], rationale: 'ok' }, { n: 'a2', verdict: 'preserved', step_indices: [2], rationale: 'ok' }], disclosure: '汇总' }).problems,
     [],
@@ -222,6 +222,9 @@ test('a plan in steps and a plan in blocks read alike: what runs where, and each
   assert.deepEqual(flat.blocks, read());
   assert.deepEqual(blocks.blocks, [...read('b1'), { index: 3, id: 'b3', host: 'dut0', method: 'cmd', commands: ['show version'], asserts: [{ op: 'found_times', text: 'v', count: 3, reads: 'no output of this plan' }] }]);
   assert.ok(isFidelityBrief(blocks));
+  // Which text counts as found, and what a count means, decide whether a check fails; a brief says it of the checks that its plan has.
+  assert.deepEqual([Object.keys(flat.an_entry_holds_when!), Object.keys(blocks.an_entry_holds_when!)], [['not_found', 'found'], ['not_found', 'found', 'found_times']]);
+  assert.deepEqual([flat.blocks_left_out, fidelityBrief('r-1', RECORD, { steps: [call('show version')] })!.an_entry_holds_when], [undefined, undefined]);
 });
 
 // A plan in blocks shows the op in its assertions. One in steps showed "DOWN" for a text that must be absent and for one that must be there.
@@ -229,15 +232,34 @@ test('a judgment service is told how a check of a plan in steps looks for its te
   const step = { object: 'dut0', method: 'cmd', args: ['show interface eth0'], keywords: {} }, bare = [{ text: 'DOWN', after: 1 }, { text: 'UP', after: 1 }, { text: 'eth0', after: 1 }];
   const plan = { steps: [step], expects: [{ ...bare[0], op: 'not_found' }, { ...bare[1], op: 'found_times', count: 2 }, bare[2]] };
   assert.deepEqual(fidelityState('r-1', RECORD, plan)!.blocks[0]!.asserts, ['not_found: DOWN', 'found_times 2: UP', 'eth0']);
-  for (const version of [2, 3] as const) assert.equal(earlierBriefDigest(version, 'r-1', RECORD, plan), earlierBriefDigest(version, 'r-1', RECORD, { steps: [step], expects: bare }), `@${version}`);
+  for (const form of ['@2', '1.3.0'] as const) assert.equal(earlierBriefDigest(form, 'r-1', RECORD, plan), earlierBriefDigest(form, 'r-1', RECORD, { steps: [step], expects: bare }), form);
   // The number beside a text is the device's own, also where the plan gave the device the text in the format of its log.
   const range = { op: 'number_after', min: 1, max: 9 }, log = { object: 'dut0', method: 'cmd_config', args: ['log format "took=%T"'], keywords: {} }, aged = { steps: [log, { ...step, args: ['show log'] }], expects: [{ text: 'took=', after: 2 }, { ...range, text: 'took=', after: 2 }] };
-  assert.deepEqual(fidelityBrief('r-1', RECORD, aged)!.blocks[1]!.asserts, [{ op: 'found', text: 'took=', every_word_is_from_the_plan: ['took (block 1)'] }, { ...range, text: 'took=' }]);
+  assert.deepEqual(fidelityBrief('r-1', RECORD, aged)!.blocks[1]!.asserts, [{ op: 'found', text: 'took=', printed_for_every_request: ['took (block 1)'] }, { ...range, text: 'took=' }]);
   assert.deepEqual(fidelityState('r-1', RECORD, aged)!.blocks[1]!.asserts, ['took=', 'number_after from 1 to 9: took=']);
   assert.ok(formatBlockForFidelity({ index: 1, kind: 'OBSERVE_ASSERT', assertions: [{ ...range, literal: 'took=' }] }).includes('assert: number_after from 1 to 9: took='));
   // How a range is judged is said where a plan has one, and nowhere else.
   const asked = (of: unknown): readonly string[] => fidelityBrief('r-1', RECORD, of)!.question;
   assert.deepEqual(asked(aged).slice(0, -1), asked(plan));
+});
+
+// The digests are those that the released pack made. Its list of assertions had the op of a check of a step, the two kinds of blocks that are a check themselves, and the checks of the executor.
+test('the brief of 1.4.0 is recomputed for plans of every kind, with the scope of the case and without it', () => {
+  const call = (line: string) => ({ object: 'dut0', method: 'cmd', args: [line], keywords: {} });
+  const blocks = { blocks: [
+    { id: 'c', kind: 'CAPTURE', call: call('show table'), register: 'out' },
+    { id: 'd', kind: 'CAPTURE_COMPARE', left: 'out', right: 'later', relation: 'differs', output: 'c', expectation: 'src:e1' },
+    { id: 'o', kind: 'OBSERVE_ASSERT', call: call('show interface eth0'), assertions: [{ id: 'x', output: 'o', op: 'found_times', literal: 'UP', count: 2, expectation: 'src:e1' }] },
+    { id: 'e', kind: 'EXPECT_FROM', call: call('show table'), expected_from: 'out', op: 'not_found', output: 'e', expectation: 'src:e1' },
+    { id: 'n', kind: 'EXPECT_FROM', call: call('show table'), expected_from: 'out', op: 'equals', count: 1 },
+  ] };
+  const steps = { steps: [call('show interface eth0')], expects: [{ text: 'DOWN', after: 1, op: 'not_found' }, { text: 'UP', after: 1, op: 'found_times', count: 2 }, { text: 'eth0', after: 1 }, { text: 'v', op: 'found' }] };
+  const scope = { path: ['a', 'b'], declared: { segment: null, identity: 'admin' }, sessions: new Map([[1, { segment: 's', identity: 'i' }]]), checks: new Map([[1, [{ text: 'the check of the executor', expectation: 'src:e1' }, { text: 'one more' }]]]) };
+  const made = [[blocks, {}], [blocks, scope], [steps, {}], [steps, scope], [{ steps: steps.steps }, {}]] as const;
+  assert.deepEqual(made.map(([plan, where]) => earlierBriefDigest('1.4.0', 'doc:1', RECORD, plan, where)), [
+    'b33f2a446e48d78752b1218e23eb87952999244c3b2c4eef321730b4cb9964fb', '74eb2312926a89f52b0c7034350bcee17db77b560e887bc29c5b8fd130b4327e', '7b8b2d7939bc4692a75696d6c14c0a21541dd585d43961ba2eb8e48e076880c5',
+    '8b09fb5809f2610bed2db979d6696833cf08515fa86218ce650d1d18ad809ddd', '77c37a257c7231a0faee88c5a06d19a1081ac8f24b86439ecf3a8d1531b0e08d',
+  ]);
 });
 
 test('a value that a plan keeps, a row that has to be there and a comparison are told in the words of the plan', () => {
@@ -264,13 +286,19 @@ test('a file that a plan puts on a host stands once, line by line, with the bloc
     { index: 3, host: 'h1', method: 'cmd', writes: '/tmp/a.py', text: ['import sys', 'print("READY")'] },
     { index: 5, host: 'h2', method: 'cmd', writes: '/tmp/a.py', text: 'the same as in block 3' },
   ]);
+  assert.match(brief.blocks_left_out!, /^1-2, 4: /, 'and it says which ones it leaves out');
+  // A tool of an earlier pack travels compressed: a brief says what its options do and what its lines count, once.
+  const tool = (host: string) => ({ object: host, method: 'cmd', args: ['printf %s H4sIAAAA >/tmp/t.py.b64 && base64 -d </tmp/t.py.b64 | gzip -d >/tmp/t.py && rm -f /tmp/t.py.b64'], keywords: {} });
+  const [first, second] = fidelityBrief('r-1', RECORD, { steps: [tool('h1'), tool('h2')] })!.blocks;
+  assert.match(String(first!.text), /^a tool of the pack that sends requests .* TX lines are what it sent itself, RX lines what reached it/);
+  assert.equal(second!.text, 'the same as in block 1');
   const lines = briefText(brief).split('\n');
   assert.deepEqual(JSON.parse(lines.join('\n')), brief);
   assert.ok(lines.includes('   "print(\\"READY\\")"'), 'a line of a text has a line of its own');
-  // A judgment that was recorded with 3.39.0 names the parts of a file too, and the brief of today does not list them.
+  // A judgment that was recorded with an earlier release names the parts of a file too, and the brief of today does not list them.
   const plan = { steps: [...put('h1', 'a.py')] }, row = (n: string) => ({ n, verdict: 'preserved', step_indices: [1, 2], rationale: 'ok' }), judged = { steps: [row('a1'), row('a2')], disclosure: '合成说明' };
   const today = fidelityBrief('r-1', RECORD, plan)!;
-  assert.deepEqual(fidelityProblems(today, { ...judged, brief_sha256: earlierBriefDigest(3, 'r-1', RECORD, plan) }).problems, []);
+  for (const form of ['1.3.0', '1.4.0'] as const) assert.deepEqual(fidelityProblems(today, { ...judged, brief_sha256: earlierBriefDigest(form, 'r-1', RECORD, plan) }).problems, [], form);
   assert.deepEqual(fidelityProblems(today, { ...judged, brief_sha256: today.brief_sha256 }).problems.map((p) => p.code), ['fidelity_shape']);
 });
 
@@ -286,7 +314,7 @@ test('a brief has the length of a long name, the address that stands for one of 
 test('an assertion on a device whose every word the plan wrote itself, in a log format or a request, says which blocks wrote it', () => {
   const block = (id: string, kind: string, object: string, line: string, literal?: string) => ({ id, kind, call: { object, method: 'cmd', args: [line], keywords: {} }, ...(literal ? { output: id, assertions: [{ id: `${id}-a`, output: id, op: 'found', literal }] } : {}) });
   const reads = (literal: string) => fidelityBrief('r-1', RECORD, { blocks: [block('f', 'CONFIG', 'dut0', 'log query custom "probe %c %n"'), block('r', 'CONFIG', 'dut0', 'filter rule "rule1" drop'), block('q', 'STEP', 'host0', 'lookup www.example.com'), block('l', 'OBSERVE_ASSERT', 'dut0', 'show log', literal)] })!.blocks[3]!.asserts;
-  assert.deepEqual(reads('probe .* www\\.example\\.com'), [{ op: 'found', text: 'probe .* www\\.example\\.com', every_word_is_from_the_plan: ['probe (block 1)', 'www.example.com (block 3)'] }]);
+  assert.deepEqual(reads('probe .* www\\.example\\.com'), [{ op: 'found', text: 'probe .* www\\.example\\.com', printed_for_every_request: ['probe (block 1)', 'www.example.com (block 3)'] }]);
   assert.deepEqual(reads('rule1'), [{ op: 'found', text: 'rule1' }]);
   // Without a log format of the plan nothing is known of what the device prints for every request: a table of it shows what it did.
   const table = fidelityBrief('r-1', RECORD, { blocks: [block('c', 'CONFIG', 'dut0', 'widget window size 4096'), block('q', 'STEP', 'host0', 'send 4096 bytes'), block('t', 'OBSERVE_ASSERT', 'dut0', 'show widget', '4096')] })!.blocks[2]!.asserts;

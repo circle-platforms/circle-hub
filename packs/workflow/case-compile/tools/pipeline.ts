@@ -1428,9 +1428,9 @@ const itsEnd = (said: string, room: number): string => (said.length > room ? `�
  * asked whether the plan keeps each step, and gives no counterexample.
  */
 function auditFindings(applied: ToolRun, byAuditor: boolean, room = Infinity): string {
-  const found: Readonly<Record<string, string>> = { changed: byAuditor ? '有反例，设备做错了计划也会通过' : '的场景被改了', unrealized: '没有对应的计划步骤' };
+  const found: Readonly<Record<string, string>> = { changed: byAuditor ? ' 有反例，设备做错了计划也会通过' : '', unrealized: ' 没有对应的计划步骤' };
   const rows = (auditReport(applied)?.rows ?? []).filter((row) => Object.hasOwn(found, String(row.verdict))), each = Math.floor(room / Math.max(1, rows.length));
-  return rows.map((row) => `测试步骤 ${String(row.n)} ${found[String(row.verdict)]}：${itsEnd(String(row.rationale ?? '没有写理由'), each)}`).join('；') || itsEnd(auditRefusal(applied), each);
+  return rows.map((row) => `测试步骤 ${String(row.n)}${found[String(row.verdict)]}：${itsEnd(String(row.rationale ?? '没有写理由'), each)}`).join('；') || itsEnd(auditRefusal(applied), each);
 }
 
 async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'> & Partial<Gates>, afterAudit: boolean): Promise<Action | null> {

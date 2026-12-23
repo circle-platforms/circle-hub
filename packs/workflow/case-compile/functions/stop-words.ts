@@ -16,7 +16,7 @@ export const STOPS = {
   // Only in states written up to 3.39: such a plan is no longer sent back.
   command_repeated: '新写的自动化用例又用了设备已经拒绝过的命令',
   writer_skipped: '编写模型声明不写这一条',
-  audit_refused: '独立审核认为自动化用例没有保留测试用例的原意',
+  audit_refused: '独立审核没有放行写好的自动化用例',
   audit_unfinished: '独立审核没有给出结论',
   hub_refused: 'Hub 没有收下写好的自动化用例',
   recompose_unanswered: '用例重组没有得到模型的回答',

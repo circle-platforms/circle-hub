@@ -8,7 +8,7 @@ import { realpathSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { earlierBriefDigest, fidelityScope, type FidelityScope, fidelityBrief, fidelityProblems, type FidelityCode, type FidelityProblem } from '../functions/fidelity.ts';
+import { earlierBriefDigest, fidelityScope, type EarlierBrief, type FidelityScope, fidelityBrief, fidelityProblems, type FidelityCode, type FidelityProblem } from '../functions/fidelity.ts';
 import { describeExpansions, expandValue } from '../functions/length-literals.ts';
 import { isPlanIr, lowerIrPlansForSubmit, placeholderRefused, PlanNotLowered } from '../functions/plan-ir.ts';
 import { planDataOf } from '../functions/subject.ts';
@@ -103,10 +103,11 @@ export function parseRunPackVersion(pack: unknown): string | null {
  * The brief that the pack of a run makes of a plan, where it is an earlier one: a compile whose pack was updated under way hands in to a run of the pack before, and that
  * run compares the digest with its own. The releases from 3.31 to 3.38 had other rule texts, which are not kept.
  */
-function earlierBriefOf(version: string | null): 2 | 3 | null {
+function earlierBriefOf(version: string | null): EarlierBrief | null {
   const [major, minor] = (/^(\d+)\.(\d+)\.\d+/.exec(version ?? '') ?? []).slice(1).map(Number);
   if (major === undefined || minor === undefined) return null;
-  return major < 3 || (major === 3 && minor < 31) ? 2 : major === 3 && minor === 39 ? 3 : null;
+  if (major < 3 || (major === 3 && minor < 31)) return '@2';
+  return major === 3 && minor === 39 ? '1.3.0' : major === 3 && minor === 40 ? '1.4.0' : null;
 }
 
 function applyPre331FidelityMarkers(fidelity: Record<string, unknown>): void {
@@ -129,8 +130,8 @@ export function formatFidelityForRunPack(
   packVersion: string | null,
   digestOf: typeof earlierBriefDigest = earlierBriefDigest,
 ): Array<Record<string, unknown>> {
-  const version = earlierBriefOf(packVersion);
-  if (version === null) return items as Array<Record<string, unknown>>;
+  const form = earlierBriefOf(packVersion);
+  if (form === null) return items as Array<Record<string, unknown>>;
   const cloned = structuredClone(items) as Array<Record<string, unknown>>;
   for (const record of cloned) {
     if (!planStateOf(record).process) continue;
@@ -140,10 +141,10 @@ export function formatFidelityForRunPack(
     const info = held.get(id);
     if (info) {
       const { fidelity: _ignored, ...plan } = data;
-      const digest = digestOf(version, id, info.recomposition, plan, info.scope);
+      const digest = digestOf(form, id, info.recomposition, plan, info.scope);
       if (digest) data.fidelity.brief_sha256 = digest;
     }
-    if (version === 2) applyPre331FidelityMarkers(data.fidelity);
+    if (form === '@2') applyPre331FidelityMarkers(data.fidelity);
   }
   return cloned;
 }

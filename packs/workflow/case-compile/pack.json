@@ -339,8 +339,8 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "14e6eebbee8197d62668c36b51e1a58d999f108b46aa206bad111811dbe16707",
-      "size": 102651
+      "sha256": "b501e7b77c19e2005b44e101af2cf40fa5e35a26d8ff8f49b264fd15a853b8bf",
+      "size": 102660
     },
     {
       "path": "functions/device-defect.ts",
@@ -424,8 +424,8 @@
     },
     {
       "path": "functions/fidelity.ts",
-      "sha256": "b328596809ff1f44c73bdc54bb3f548fa9f3f3bf526d39f95bc86b76a82b56c5",
-      "size": 8051
+      "sha256": "872ff7b87b1334d15d9217f3ab40ee0bc585baa3709bae1109ff6548ece07c0c",
+      "size": 8071
     },
     {
       "path": "functions/field-homes.ts",
@@ -454,8 +454,8 @@
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/core.ts",
-      "sha256": "f0694d09e286ab43ec78b2af1fa23bcf3e0c060b983e3de18106264a62096035",
-      "size": 81322
+      "sha256": "02cdfd22189a513a86c195a11c905ca8d1bdd29df2faf6903c2186c7d582de1e",
+      "size": 88818
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/index.ts",
@@ -949,13 +949,13 @@
     },
     {
       "path": "functions/stop-words.ts",
-      "sha256": "22b5e08948b9040897699081584aee2214e0619151c33b856c6d3c9fe6646bfb",
-      "size": 3975
+      "sha256": "d2cad277bec0cfef798c7749ec4b4f306665667fc5fa7240dd675bbee8b8e47a",
+      "size": 3957
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "c91eca691e941754e6a6fd5852a2bf8e6fd1240c37aeaf6ea71d61007f065651",
-      "size": 37190
+      "sha256": "c5945251d52412007d4d3b17d4f148d533c17df0d099d70c9b0003c7d292f723",
+      "size": 37178
     },
     {
       "path": "functions/subject.ts",
@@ -1119,7 +1119,7 @@
     },
     {
       "path": "samples/negative/typed-scenario_fidelity.json",
-      "sha256": "2cfe2ae31de21cbd4b53b4b7f93a9c5ccfce82e699d036c7907f09437fb3e91f",
+      "sha256": "28b69b7b31b625849e127822c03fa08dc26764b6720442e05929c410184c5425",
       "size": 26329
     },
     {
@@ -1254,7 +1254,7 @@
     },
     {
       "path": "samples/positive/typed-scenario_fidelity.json",
-      "sha256": "3f7cb7737188a22ff09c715054c063e377cebfb9ee0c196035ee64f8e70aab78",
+      "sha256": "f33846d0a48711b148b33461593e732a52699b38be208fd271514db2557c503e",
       "size": 26284
     },
     {
@@ -1554,8 +1554,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "6ea53f7e45fa32dfa4359b17d7c18f7185a11fdc5bb74ca0312a0811302caf52",
-      "size": 315832
+      "sha256": "fc26912206ca6f86b718aa69888d7c9cd79a4ca3cc28e8947003fb18eed9c57d",
+      "size": 315815
     },
     {
       "path": "tools/plan-fields.md",
@@ -1594,8 +1594,8 @@
     },
     {
       "path": "tools/submit-plans.ts",
-      "sha256": "51db7dc7be0eea23b45ca6989f85cb7fd410f0d6ed60110a4963fb3178de064e",
-      "size": 16335
+      "sha256": "1afad95510ad7b3146f8c802dcd75bb0e26600d77f404f4ebc76b5e1d237ce1c",
+      "size": 16412
     },
     {
       "path": "tools/task-brief.cli.json",

@@ -7,7 +7,7 @@ import type { ExecutionCriterion } from './runner-version.ts';
 import {
   earlierBriefDigest as genericEarlierBriefDigest, fidelityBrief as genericFidelityBrief, fidelityProblems as genericFidelityProblems, fidelityState as genericFidelityState,
   uncoveredAuthorStep as genericUncoveredAuthorStep,
-  type AuditScope, type AuthorStep, type AuthorStepCoverage, type FidelityBrief, type FidelityState,
+  type AuditScope, type AuthorStep, type AuthorStepCoverage, type EarlierBrief, type FidelityBrief, type FidelityState,
 } from './generated/skills/case-fidelity/fidelity-audit/index.ts';
 
 export * from './generated/skills/case-fidelity/fidelity-audit/index.ts';
@@ -82,9 +82,9 @@ export function fidelityState(item: string, original: unknown, plan: unknown, sc
   const [source, audited] = asked(original, plan, scope);
   return genericFidelityState(item, source, plan, audited);
 }
-export function earlierBriefDigest(version: 2 | 3, item: string, original: unknown, plan: unknown, scope: FidelityScope = {}): string | null {
+export function earlierBriefDigest(form: EarlierBrief, item: string, original: unknown, plan: unknown, scope: FidelityScope = {}): string | null {
   const [source, audited] = asked(original, plan, scope);
-  return genericEarlierBriefDigest(version, item, source, plan, audited);
+  return genericEarlierBriefDigest(form, item, source, plan, audited);
 }
 
 /** message is for the people who read the check on the Hub, english for the model that writes the plan. */

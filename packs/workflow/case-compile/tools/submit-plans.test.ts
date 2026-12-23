@@ -620,8 +620,10 @@ test('a judgment handed in to a run of an earlier pack carries the digest that i
 
   const forUnknown = formatFidelityForRunPack(outboundInput, held, null, () => v2Digest);
   assert.equal(forUnknown, outboundInput);
-  const for339 = (formatFidelityForRunPack(outboundInput, held, parseRunPackVersion('case-compile@3.39.0'))[0]!.slots as any).plan[0].data.fidelity;
-  assert.deepEqual([for339.brief_sha256, for339.model_disclosure.status], [earlierBriefDigest(3, 'doc:a', record, plan), 'unconfirmed']);
+  for (const [release, form] of [['3.39.0', '1.3.0'], ['3.40.0', '1.4.0'], ['3.40.2', '1.4.0']] as const) {
+    const sent = (formatFidelityForRunPack(outboundInput, held, parseRunPackVersion(`case-compile@${release}`))[0]!.slots as any).plan[0].data.fidelity;
+    assert.deepEqual([sent.brief_sha256, sent.model_disclosure.status], [earlierBriefDigest(form, 'doc:a', record, plan), 'unconfirmed'], release);
+  }
 
   // End-to-end submission against run-export pack version 3.30.33 and 3.31.0.
   const brief = fidelityBrief('doc:a', record, plan)!;

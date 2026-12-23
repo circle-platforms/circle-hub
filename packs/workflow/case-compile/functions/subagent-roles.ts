@@ -384,7 +384,7 @@ export function renderTaskBrief(input: TaskBriefInput): string {
       ...(input.workDir ? [`- Working directory: ${input.workDir}. The paths below start there.`] : []),
       `- Brief to read: ${briefPath}`,
       `- Verdict file to write: ${outPath}`,
-      ...(note?.trim() ? wrapProseLine('- Note of the user on this case: ', note.trim()) : []),
+      ...(note?.trim() ? wrapProseLine('- Note on this case: ', note.trim()) : []),
       ...(role.maxTurns === undefined ? [] : [`- Model turn cap: ${role.maxTurns} turns; when reached, end with the file written so far.`]),
       '',
       'The check of the form, once the verdict is written:',
