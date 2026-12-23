@@ -190,10 +190,13 @@ test('an op that expects does not have is refused with what a check there can sa
 
 test('an op that the executor of the run does not carry out is refused at its place with those it does', () => {
   const without = (op: string) => (contract: Record<string, any>) => { contract.runtime.block_model.operators = contract.runtime.block_model.operators.filter((row: { op: string }) => row.op !== op); };
-  const said = (w: ReturnType<typeof world>, expect: Record<string, unknown>) => { const result = w.check(draft({ expects: [{ ...judged, ...expect }] })); assert.deepEqual(refusals(result), ['/expects/0/op']); return result.problems[0]!.message; };
+  const said = (w: ReturnType<typeof world>, expect: Record<string, unknown>, field = 'op') => { const result = w.check(draft({ expects: [{ ...judged, ...expect }] })); assert.deepEqual(refusals(result), [`/expects/0/${field}`]); return result.problems[0]!.message; };
   assert.match(said(world(), { op: 'equals' }), /"equals"; the executor of this run carries out in expects: not_found, found_times, no op/);
   const asked = (w: ReturnType<typeof world>, op: string) => { const plan = blocks(), [block] = plan.blocks, [criterion] = plan.criteria, result = w.check({ ...plan, blocks: [{ ...block!, assertions: [{ ...block!.assertions[0]!, op }] }], criteria: [{ ...criterion!, operator: op }] }); return result.problems.map((problem) => [problem.pointer, problem.message]); };
   assert.deepEqual(asked(world(), 'equals'), [['/blocks/0/assertions/0/op', 'op received "equals"; the executor of this run carries out for a literal: found, not_found, abs_found, found_times']]);
   // The count was read as nothing: the check then only looked whether the text is there.
-  for (const change of [without('found_times'), (contract: Record<string, any>) => { contract.runtime.found_times_supported = false; }]) assert.match(said(world(change), { count: 3 }), /"found_times"; the executor of this run carries out in expects: not_found, no op/);
+  for (const change of [without('found_times'), (contract: Record<string, any>) => { contract.runtime.found_times_supported = false; }]) {
+    assert.match(said(world(change), { op: 'found_times', count: 3 }), /^op received "found_times"; the executor of this run carries out in expects: not_found, no op/);
+    assert.match(said(world(change), { count: 3 }, 'count'), /^The program makes op from this field\. op received "found_times"; /);
+  }
 });

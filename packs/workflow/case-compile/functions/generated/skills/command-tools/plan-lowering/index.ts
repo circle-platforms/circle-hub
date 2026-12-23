@@ -796,7 +796,7 @@ interface WayBack { list: 'steps' | 'blocks'; origins: readonly Origin[]; writte
 const WIDENS = 'in front of this one to widen the terminal of its host', CARRIES = 'to carry a part of this file', UNDOES = 'to undo this command';
 const CALL_FIELDS: ReadonlySet<string> = new Set(['object', 'method', 'args', 'keywords']), QUOTING: ReadonlySet<string> = new Set(['steps', 'blocks', 'expects', 'criteria', 'block_context']);
 /** The fields a lowered plan has in the place of others, each with those of the file it may be made from. The literal of a criterion is only ever the writer's. */
-const MADE_FROM: Readonly<Record<string, readonly string[]>> = { quote: ['locator'], precondition_source: ['precondition_locator'], text: ['literal', 'locator'], literal: ['locator'] };
+const MADE_FROM: Readonly<Record<string, readonly string[]>> = { quote: ['locator'], precondition_source: ['precondition_locator'], text: ['literal', 'locator'], literal: ['locator'], op: ['count'] };
 
 function placesIn(ir: ModelPlanIr, { list: sentList, origins, written, bindings, quotedAt }: WayBack): (pointer: string) => WrittenPlace {
   const inFile = (path: string): boolean => path.split('/').slice(1).reduce<unknown>((node, key) => (typeof node === 'object' && node !== null ? (node as Record<string, unknown>)[key] : undefined), ir) !== undefined;
