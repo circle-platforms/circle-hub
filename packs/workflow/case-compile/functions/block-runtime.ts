@@ -123,7 +123,7 @@ export function blockRuntimeGaps(contract:RuntimeContract,profile:RuntimeProfile
   if(!target){
    // The writer chooses among what this executor does; that a method could be added is for its maintainer.
    const [field,got,taken]=expect.comparison?['relation',expect.comparison,able.relations]:['op',expect.operator??expect.op,(expect.register?able.kept:able.literal).map(row=>row.op)],of=expect.comparison?'':expect.register?' for a kept value':' for a literal';
-   note(`${at}/${field}`,`${field} 收到 ${got}；本次运行的执行器能做：${taken.join('、')||'无'}；下一步：${taken.length?'换用其中一种':'改为检查写明的文字'}，或由维护者补明确方法及匹配语义后发布`,`${field} received ${JSON.stringify(got)}; the executor of this run carries out${of}: ${taken.join(', ')||'none'}`);
+   note(`${at}/${field}`,`${field} 收到 ${got}；本次运行的执行器能做：${taken.join('、')||'无'}；下一步：${taken.length?'换用其中一种':'改为检查写明的文字'}，或由维护者补明确方法及匹配语义后发布${got==='differs'?'（比较两份捕获是否不同，要全值字面不等，不能以正则型 not_found 代替）':''}`,`${field} received ${JSON.stringify(got)}; the executor of this run carries out${of}: ${taken.join(', ')||'none'}`);
   }
   else if(!target.entry.authority)note(at,'断言方法缺类型化授权与效果依据；下一步：维护者补原始运行器类型和角色声明','the method of this assertion has no typed authority and no basis for its effect. Next: the maintainer adds the declaration of its types and roles from the original executor');
   else {if(expect.count!==undefined){const countName=Object.keys(target.call.parameters).find(name=>target.call.parameters[name]==='checkpoint_count');if(!countName||target.entry.authority.parameters[countName]?.role!=='checkpoint_count')note(at,'次数算子缺由 I 列提供 count 的独立角色，不能冒充前次输出','the count of this op needs a role of its own in column I and has none; it cannot pass for the output of the step before',true);}
