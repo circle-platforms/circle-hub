@@ -27,6 +27,16 @@ test('the switch command itself, with either value, answers the advice', () => {
   for (const value of ['on', 'off']) assert.deepEqual(planAdvice({ ...base, device: ['alpha ' + value, 'alpha listen 192.0.2.70'], other: ['probe @192.0.2.70 name'] }), []);
 });
 
+test('a switch that names the object of the command answers the advice, one that names another does not', () => {
+  const device = ['alpha listen vs1 192.0.2.70'], other = ['probe 192.0.2.70'];
+  assert.deepEqual(planAdvice({ ...base, device: ['alpha on vs1', ...device], other }), []);
+  assert.equal(planAdvice({ ...base, device: ['alpha on vs2', ...device], other }).length, 1);
+});
+
+test('what a host calls itself is no address of the device', () => {
+  assert.deepEqual(planAdvice({ ...base, device: ['alpha sub key "k" 1024'], other: [`s.bind(('${[0, 0, 0, 0].join('.')}', 80))`, 'probe 127.0.0.1', 'probe 127.0.1.1:80', 'listen ::1'] }), []);
+});
+
 test('a nested switch is asked for only by a command under it', () => {
   const advice = planAdvice({ ...base, device: ['alpha on', 'alpha sub key 192.0.2.70'], other: ['probe 192.0.2.70'] });
   assert.equal(advice.length, 1);

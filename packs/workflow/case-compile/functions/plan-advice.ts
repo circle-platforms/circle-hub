@@ -19,6 +19,9 @@ export function addressesOf(text: string): string[] {
   return [...new Set(found)];
 }
 
+/** What a host calls itself: every address it has, and the loopback. */
+const OWN_HOST = /^(?:0\.0\.0\.0|127\.\d+\.\d+\.\d+|::1?|(?:0+:){7}0*[01])$/;
+
 const pathOf = (words: readonly string[]): string => '/commands/' + words.map(encodeURIComponent).join('/');
 
 function switchesOf(words: readonly string[], input: PlanAdviceInput): Array<{ prefix: string[]; pair: readonly [string, string] }> {
@@ -33,9 +36,11 @@ function switchesOf(words: readonly string[], input: PlanAdviceInput): Array<{ p
 export function planAdvice(input: PlanAdviceInput): string[] {
   const advice: string[] = [], said = new Set<string>();
   const device = input.device.map((line) => ({ line, words: commandWords(line), addresses: new Set(addressesOf(line)) }));
-  const isSet = (prefix: readonly string[], pair: readonly [string, string]) => device.some((row) => row.words.length === prefix.length + 1 && prefix.every((word, index) => row.words[index] === word) && pair.includes(row.words[prefix.length]));
+  // The switch of everything of a kind, or the one of this object, which names it behind the member: "slb virtual enable vs1".
+  const isSet = (prefix: readonly string[], pair: readonly [string, string], configured: readonly string[]) => device.some((row) => row.words.length > prefix.length && prefix.every((word, index) => row.words[index] === word) && pair.includes(row.words[prefix.length]) && row.words.slice(prefix.length + 1).every((word) => configured.includes(word)));
   const say = (key: string, text: string) => { if (!said.has(key)) { said.add(key); advice.push(text); } };
   for (const text of input.other) for (const address of addressesOf(text)) {
+    if (OWN_HOST.test(address)) continue;
     const configured = device.filter((row) => row.addresses.has(address));
     if (configured.length === 0) {
       const elsewhere = (input.siblings ?? []).filter((sibling) => sibling.device.some((line) => addressesOf(line).includes(address))).slice(0, 2);
@@ -43,7 +48,7 @@ export function planAdvice(input: PlanAdviceInput): string[] {
       continue;
     }
     for (const row of configured) for (const { prefix, pair } of switchesOf(row.words, input)) {
-      if (isSet(prefix, pair)) continue;
+      if (isSet(prefix, pair, row.words)) continue;
       const name = prefix.join(' ');
       say('switch ' + name, `Host command accesses ${address} (configured by "${row.words.join(' ')}"); this plan runs neither "${name} ${pair[0]}" nor "${name} ${pair[1]}" (toggle pair for "${name}" in the command tree). Devices are reset before each case.`);
     }
