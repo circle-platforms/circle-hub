@@ -628,11 +628,11 @@ test('a label that is not the one this tool gave, or a case not at that stage, i
 test('what a check, a gate, an audit or the Hub refuses goes to the next model in English, and people are told it in the words of the stop table', async () => {
   const refusedPlan = JSON.stringify({ mode: 'plan', ok: false, problems: [{ pointer: '/steps/0', message: 'a synthetic fault of the plan' }] });
   const gate = plumbGatePayloadError('invalid_parameters', SYSEXITS.EX_DATAERR, '参数无效：命令验证未通过（合成）。', '', 'Invalid parameters: 0.json /steps/0: a synthetic fault of a command.');
-  const audited = ok(JSON.stringify({ ready: false, merged: [], skipped: [], attention: [{ file: '00.json', state: '未确认', message: '合成：审计判步骤 a2 改了场景', english: 'a synthetic finding of the audit' }], rows: [{ file: '00.json', n: 'a2', verdict: 'changed', step_indices: [1], rationale: 'a reason in the words of the auditor' }, { file: '00.json', n: 'a3', verdict: 'unrealized', step_indices: [], rationale: 'another' }] }));
+  const audited = ok(JSON.stringify({ ready: false, merged: [], skipped: [], attention: [{ file: '00.json', state: '未确认', message: '合成：审计判步骤 a2 改了场景', english: 'a synthetic finding of the audit' }], rows: [{ file: '00.json', n: 'a2', verdict: 'changed', step_indices: [1], rationale: '合成理由一' }, { file: '00.json', n: 'a3', verdict: 'unrealized', step_indices: [], rationale: '合成理由二' }, { file: '00.json', n: 'a4', verdict: 'preserved', step_indices: [2], rationale: '合成：保留了' }] }));
   const cases: Array<[string, (tool: string) => ToolRun | undefined, string, string, string]> = [
     ['check-plan.ts', () => ({ code: 1, stdout: refusedPlan, stderr: '' }), 'a synthetic fault of the plan', '第 1 版计划没有写成，带着原因再派一次编写（写好的计划没有通过检查）', refusedPlan],
     ['cmd-verify-plumb.ts', () => gate, 'a synthetic fault of a command', '第 1 版计划没有写成，带着原因再派一次编写（写好的计划没有通过检查）', '命令验证没有通过：参数无效：命令验证未通过（合成）。'],
-    ['fidelity-apply.ts', () => audited, 'a synthetic finding of the audit', '场景保真：第 1 版计划被独立审核退回，带着退回原因重写一次（测试步骤 a2 的场景被改了；测试步骤 a3 没有对应的计划步骤）', '场景保真审计没有通过：合成：审计判步骤 a2 改了场景'],
+    ['fidelity-apply.ts', () => audited, 'a synthetic finding of the audit', '场景保真：第 1 版计划被独立审核退回，带着退回原因重写一次（测试步骤 a2 的场景被改了：合成理由一；测试步骤 a3 没有对应的计划步骤：合成理由二）', '场景保真审计没有通过：合成：审计判步骤 a2 改了场景'],
   ];
   for (const [which, answer, told, note, kept] of cases) {
     await world(1);

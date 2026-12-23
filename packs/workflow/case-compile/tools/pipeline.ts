@@ -1258,10 +1258,10 @@ export function auditRefusalForModel(applied: ToolRun): string {
   const report = auditReport(applied);
   return report?.refused ? report.attention.map((row) => String(row.english ?? '')).filter(Boolean).join('; ') || 'the verdict of the audit was not taken over' : '';
 }
-/** The same for the people who read the review notes: the test steps it names. The reasons are for the writer and stay in the verdict file. */
+/** What it found, for the people who read the review notes: each test step with the reason in the auditor's own words, and without what the writer is told to do about it. */
 function auditFindings(applied: ToolRun): string {
-  const steps = (verdict: string): string => (auditReport(applied)?.rows ?? []).filter((row) => row.verdict === verdict).map((row) => String(row.n)).join('、'), changed = steps('changed'), missing = steps('unrealized');
-  return [changed && `测试步骤 ${changed} 的场景被改了`, missing && `测试步骤 ${missing} 没有对应的计划步骤`].filter(Boolean).join('；') || stopWords('audit_refused');
+  const found: Readonly<Record<string, string>> = { changed: '的场景被改了', unrealized: '没有对应的计划步骤' };
+  return (auditReport(applied)?.rows ?? []).filter((row) => Object.hasOwn(found, String(row.verdict))).map((row) => `测试步骤 ${String(row.n)} ${found[String(row.verdict)]}：${String(row.rationale ?? '没有写理由')}`).join('；') || stopWords('audit_refused');
 }
 
 async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'> & Partial<Gates>, afterAudit: boolean): Promise<Action | null> {
