@@ -354,8 +354,8 @@
     },
     {
       "path": "functions/device-said.ts",
-      "sha256": "bd85b6b7419ca64adb20624770403cb987b5c96ab13be563c32a0b357a220293",
-      "size": 6418
+      "sha256": "8ad4ce65f1a9ffe59b09b1c4f2d383158a3de6034ef0fbb7a8eed7195c1b2626",
+      "size": 7592
     },
     {
       "path": "functions/dispatch-policy.ts",

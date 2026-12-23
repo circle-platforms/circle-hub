@@ -26,12 +26,15 @@ test('a runner log gives the steps in their order with what each answered, and o
   assert.equal(stepsOfLog('#######   begin case: c1\nframework bytes=258 sha256=674bdc02\n#######   end case: c1'), null);
 });
 
-test('the lines of a read stand once, under the run that showed them, with the step before that was no read; the newest run of the case is not repeated', () => {
-  const runs = [run('c1', 'rework-2/returns-1', 'fail', logOf('09:00:00', 'widget pool w1', 'fetch /a', 3)), run('c2', 'returns-1', 'pass', logOf('08:00:01', 'widget pool w1', 'fetch /b', 3)), run('c3', 'returns-1', 'fail', logOf('08:00:02', 'widget pool w1', 'fetch /c', 0))];
-  assert.deepEqual(repliesToReads(runs, 'c1').slice(1), ['- show widget stats (read 2 more time(s))', '  · case c3, returns-1, after host client1: fetch /c', '      hits of w1: 0'], 'c2 printed what the newest run of the case had printed, at another time');
-  assert.deepEqual(repliesToReads(runs, 'c4'), [], 'a case without a run has no plan whose reads could be looked for');
-  const many = [runs[0]!, ...Array.from({ length: 9 }, (_, n) => run('d' + n, 'returns-1', 'fail', logOf('08:00:02', 'widget pool w1', 'fetch /c', n + 4)))];
-  assert.equal(repliesToReads(many, 'c1').filter((line) => line.includes('hits of')).length, 2, 'lines that differ in numbers alone stand three times, the one of the case itself included');
+test('the forms of the lines of a read stand with the number of reads that showed them, the most frequent first, and the newest run of the case is not repeated', () => {
+  const log = (time: string, request: string, hits: number, more = ''): string => logOf(time, 'widget pool w1', request, hits).replaceAll('\n2026-12-19 ' + time + ' DEMO#', more ? `\n2026-12-19 ${time} ${more}\n2026-12-19 ${time} DEMO#` : '$&');
+  const runs = [run('c1', 'rework-2/returns-1', 'fail', log('09:00:00', 'fetch /a', 3)), run('c2', 'returns-1', 'pass', log('08:00:01', 'fetch /b', 3, 'rule "r1" was hit')), run('c3', 'returns-1', 'fail', log('08:00:02', 'fetch /c', 0, 'rule "r2" was hit')), run('c4', 'returns-1', 'fail', log('08:00:03', 'fetch /d', 0, 'no rule'))];
+  assert.deepEqual(repliesToReads(runs, 'c1').slice(1), ['- show widget stats (3 more read(s))',
+    '  · rule "r1" was hit (lines of this form: 2 read(s))', '      case c2, returns-1, after host client1: fetch /b', '  · rule "r2" was hit', '      case c3, returns-1, after host client1: fetch /c',
+    '  · no rule (lines of this form: 1 read(s))', '      case c4, returns-1, after host client1: fetch /d', '  · hits of w1: 0 (lines of this form: 3 read(s))', '      case c3, returns-1, after host client1: fetch /c']);
+  assert.deepEqual(repliesToReads(runs, 'c5'), [], 'a case without a run has no plan whose reads could be looked for');
+  const long = [runs[0]!, ...Array.from({ length: 40 }, (_, n) => run('d' + n, 'returns-1', 'fail', log('08:00:02', 'fetch /c', 0, 'x'.repeat(n + 60))))];
+  assert.ok(repliesToReads(long, 'c1').join('\n').length < 2_600 && /more form\(s\) of lines/.test(repliesToReads(long, 'c1').at(-1)!));
 });
 
 test('a run that passed is told with its plan and what was printed, and the older ones with their plan', () => {
@@ -62,7 +65,7 @@ test('the runs are read from the work folder of the compile: every round of the 
     const knowledge = { root: 't', nodes: new Map([node('/commands', ['show']), node('/commands/show', ['widget']), node('/commands/show/widget', ['stats']), node('/commands/show/widget/stats', [])]), lines: new Map() } as unknown as BriefKnowledge;
     const said = (await deviceSaid({ root, run: 'rework-2/plan-run', caseIds: new Set(['c1']), knowledge })).join('\n');
     assert.match(said, /- returns-1, with the plan plans-1\/00\.json\./);
-    assert.match(said, /- show widget stats \(read 2 more time\(s\)\)\n  · case c2, returns-1, after host client1: fetch \/b\n      hits of w1: 5\n/);
+    assert.match(said, /- show widget stats \(2 more read\(s\)\)\n  · hits of w1: 5 \(lines of this form: 2 read\(s\)\)\n      case c2, returns-1, after host client1: fetch \/b/);
     assert.ok(!said.includes('/old'), 'the device had another build in that round');
     const { runs, placeOf } = await compileRuns({ root, run: 'rework-2/plan-run', knowledge });
     assert.deepEqual(pastOutputs(runs, placeOf('show widget stats "w9"')!).map((one) => [one.case, one.round, one.verdict, one.command, one.lines[0], one.log]), [
