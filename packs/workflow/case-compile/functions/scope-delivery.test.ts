@@ -247,7 +247,7 @@ test('the inputs of the scopes become one: the cases in the order of the selecti
   assert.deepEqual(cases.map((c) => [c.autoid, c.status]), [[A, 'accepted'], [B, 'failed'], [C, 'accepted'], [D, 'failed'], [E, 'unrun']]);
   assert.deepEqual(cases.map((c) => c.history.map((row) => row.ordinal)), [[1], [2], [3], [4], []], 'the second scope numbers its test executions after the two of the first');
   assert.deepEqual(cases[3].not_executed?.map((row) => row.ordinal), [3]);
-  assert.deepEqual(cases[4], { autoid: E, status: 'unrun', history: [], unwritten: true });
+  assert.deepEqual(cases[4], { autoid: E, status: 'unrun', history: [], unwritten: true, claims_by_program: ['judged', 'cause', 'remedy'] });
   assert.deepEqual(merged.assembly.totals, { cases: 5, accepted: 2, failed: 2, unsettled: 0, unrun: 1 });
   assert.deepEqual(merged.assembly.unsuccessful, { items: [B, D], sources: { [B]: { plan_run: RUN(21), run: RUN(1) }, [D]: { plan_run: RUN(22), run: RUN(2) } } });
   assert.equal(merged.assembly.pass, PASS_C);
@@ -281,6 +281,7 @@ test('the reports are made from the one input like from any other: every case is
   assert.equal((junitXmlReport(merged).match(/<testcase /g) ?? []).length, 5);
   const failures = unsuccessfulReport(merged), report = deliveryReport(merged);
   for (const id of [B, D, E]) { assert.ok(failures.includes(id), id); assert.ok(report.includes(id), id); }
+  assert.ok(report.includes('。原因（程序检查）：没有写成，没有测试执行：流水线停下：') && report.includes('。原因（模型的分析）：c。'), report);
 });
 
 test('what the scopes say per case is joined, what is counted is added, and what belongs to one delivery directory is dropped', () => {
@@ -402,9 +403,10 @@ test('a case of a scope without a delivery keeps in delivery.json what the one w
   const state = { plan_run: RUN(1), recompose_run: RUN(2), cases: [{ autoid: A, title: '合成一', stage: 'excluded', excluded: STOPS.no_session, stopped: 'no managed session for segment-b', stop_kind: 'no_session' as const }, { autoid: B, stage: 'excluded', excluded: '测试执行没有发到设备' }] };
   const row = recordDelivery(initialSchedule({ subject: 's', product: 'p', build: 'b', booking: RUN(3), plan_run: RUN(1) }, { source: 'src:x', cases: [A, B], excluded: [], groups: [[A, B]], skipped: { duplicates: [], unnumbered: 0 } }), state).scopes[0]!;
   const input = mergeReportInputs({ name: 'delivery-final', generatedAt: '', build: 'b', selection: { words: 'w', cases: [A, B] }, scopes: [{ scope: 1, cases: row.cases, reasons: row.reasons!, excluded: row.excluded }], parts: [], files: { pass: null, unsuccessful: null }, placed: { unsuccessful: [] } });
-  const [one, two] = finalCases(input, [], row.excluded) as Array<{ stopped?: unknown; model_claims: { remedy: string } }>;
+  const [one, two] = finalCases(input, [], row.excluded) as Array<{ stopped?: unknown; model_claims: { remedy: string }; claims_by_program?: string[] }>;
   assert.deepEqual([one!.stopped, two!.stopped], [{ kind: 'no_session', said: 'no managed session for segment-b' }, undefined]);
   assert.deepEqual([one, two].map((made) => made!.model_claims.remedy.includes('delivery.json')), [true, false]);
+  assert.deepEqual([one, two].map((made) => made!.claims_by_program), Array(2).fill(['judged', 'cause', 'remedy']));
 });
 
 test('the note of a case that was never written carries the reason the pipeline recorded, without a record number', () => {
