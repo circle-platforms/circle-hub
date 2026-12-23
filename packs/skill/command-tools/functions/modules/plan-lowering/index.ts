@@ -12,7 +12,8 @@ export type CleanupMode = 'auto' | 'none' | 'manual';
 export interface AddressServiceSelector { proto: 'tcp' | 'udp'; port: number; name?: string; application?: string }
 export interface AddressBindingSpec { role: AddressBindingRole; family: AddressFamily; device?: string; subnet?: string; same_subnet_as?: string; exclude_seats?: string[]; literal?: string; author_case_literal?: string; service?: AddressServiceSelector }
 export type QuoteLocator = { reference: string; line_range?: [number, number]; span?: [number, number] } | { atom_id: string; span?: [number, number] };
-export interface IrHostFile { path: string; content: string }
+/** A writer may keep a long text in a file beside its plan: from names it. The program that reads the plan puts it in; the lowering reads no file and takes the text only. */
+export interface IrHostFile { path: string; content?: string; from?: string }
 export interface IrCall { object: string; method: string; args: string[]; keywords: Record<string, string | number>; file?: IrHostFile }
 export interface ManualCleanupSpec { step_or_block_id: string; call: IrCall; description?: string; author_step_refs?: string[]; precondition_locator?: QuoteLocator; reason: string; rationale: string }
 export interface ModelPlanIr {
@@ -22,7 +23,7 @@ export interface ModelPlanIr {
   execution_requirements?: Array<{ after: number; expectation: string; criterion: string }>;
   expects?: Array<{ id?: string; op?: 'not_found' | 'equals'; after: number; text?: string; locator: QuoteLocator; basis?: 'model_judgment'; rationale?: string }>;
   blocks?: Array<Record<string, unknown>>; block_context?: { preconditions?: Array<Record<string, unknown>>; causal_links?: Array<Record<string, unknown>>; responders?: Array<Record<string, unknown>> };
-  criteria?: Array<Record<string, unknown>>; obligations?: Array<Record<string, unknown>>; scripts?: PlanScript[];
+  criteria?: Array<Record<string, unknown>>; obligations?: Array<Record<string, unknown>>; scripts?: Array<Omit<PlanScript, 'program'> & { program?: string }>;
 }
 export interface LoweringPolicy { read_only: string[]; no_undo?: Array<{ command_prefix: string }>; inverse_rules: Array<{ source_prefix: string; inverse_prefix: string; leading_parameters?: number }>; inverse_alternatives?: string[][] }
 export interface LoweringRunnerCleanup { objects: string[]; rules: Array<{ prefixes: string[]; clears?: string[] }> }
@@ -885,7 +886,8 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
     const file = isRecord(call.file) ? call.file : {}, allowed = ctx.profile?.allowed.find((a) => a.object === call.object && a.method === call.method);
     const problem = ctx.profile && !Object.values(allowed?.parameters ?? {}).includes('host_shell') ? `${String(call.object)}.${String(call.method)} is no shell of a test host; file goes to one`
       : Array.isArray(call.args) && call.args.length ? 'a call with file has args [] (the program writes the command)'
-      : typeof file.content !== 'string' || !file.content ? 'file.content is the full text of the file' : hostFilePathProblem(file.path);
+      : file.content === undefined && file.from !== undefined ? `the text of ${JSON.stringify(file.from)}, the file beside the plan that file.from names, was not put into this plan`
+      : typeof file.content !== 'string' || !file.content ? 'file.content is the full text of the file, or file.from names the file beside the plan that holds it' : hostFilePathProblem(file.path);
     if (problem) { problems.push({ code: 'host_file_invalid', pointer: `${pointer}/file`, message: problem }); return null; }
     moved(`${pointer}/file`, `${pointer}/args/0`);
     return hostFileLines(String(file.path), String(file.content));
@@ -993,6 +995,8 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
     expects = sub(ir.expects ?? [], '/expects').map((e, ei) => { const q = quoteOf(e.locator, `/expects/${ei}/locator`); return { ...(e.op ? { op: e.op } : {}), ...(e.basis ? { basis: e.basis, rationale: e.rationale } : {}), text: e.text ?? (q?.text ?? ''), quote: q ?? { reference: '', text: '' }, after: placedAt(e.after, `/expects/${ei}/after`) }; });
   }
   requirements = ir.execution_requirements?.map((row, i) => ({ ...row, after: placedAt(row.after, `/execution_requirements/${i}/after`) }));
+  for (const [i, script] of (Array.isArray(ir.scripts) ? ir.scripts : []).entries()) if (isRecord(script) && script.program === undefined)
+    problems.push({ code: 'script_invalid', pointer: `/scripts/${i}`, message: `the program of ${JSON.stringify(script.name) ?? 'a script without a name'} was not put into this plan: a script without program is the file of its name beside the plan` });
   const scripts = sub(ir.scripts, '/scripts');
   if (problems.length) return { ok: false, problems };
   // The Hub names the assertion of a linear plan by its place; the writer may name it by the id it gave the expectation. Where every name the slots give is an id

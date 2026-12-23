@@ -46,7 +46,7 @@ steps: array — Linear step list paired with expects; ignored when blocks is pr
   description: string (non-empty)
   author_step_refs: array (minItems 1, maxItems 32) of string (non-empty) — Ids of the author's action atoms this step carries out (atoms of kind action in items/<n>.json). A step may leave it out; every action atom has to be named by at least one step or block
   precondition_locator: Quote locator (see section below) — Source locator when this step adds a prerequisite (lowers to precondition_source; see plan-fields.md). For linear steps only: in blocks mode the source stands in block_context.preconditions
-  file: Host file (see section below) — A file this step puts on a test host: write its whole text in content and leave args as []. The program writes the commands that carry it. A Python script goes into scripts where the brief says that the executor runs scripts
+  file: Host file (see section below) — A file this step puts on a test host, with its text in content or in the file beside the plan that from names; leave args as []. The program writes the commands that carry it. A Python script goes into scripts where the brief says that the executor runs scripts
 execution_requirements: array (minItems 1) — Structured criteria of the managed steps. after is the step number, expectation cites the original expectation, criterion is the id of an observation the brief lists with the managed call. A run whose brief lists no managed call has none: leave it out. When every expectation is covered one by one, expects is empty, items:
   after*: integer (1..)
   expectation*: string (non-empty)
@@ -116,7 +116,7 @@ obligations: array — Same structure as obligations in plan-fields.md, items:
 scripts: array (minItems 1, maxItems 16) — Python programs of this case for test hosts, run by steps that name them. Only where the brief has a line on Python scripts on test hosts: it gives the method, the hosts and the limits, items:
   name*: string (minLength 4) — File name: letters, digits, _ and -, ending in .py. Not the name of a module of Python itself, such as socket.py
   purpose*: string (non-empty, maxLength 200) — One Chinese sentence for the people who read the workbook: what this program does in this test
-  program*: string (non-empty) — The whole program as it stands in the file, for Python 3. ${addr:<key>} works inside it. check-plan.ts compiles it first
+  program: string (non-empty) — Leave it out: the program is the file scripts[].name beside the plan file, as Python 3 reads it. A program written here is taken before that file. ${addr:<key>} works inside either. check-plan.ts compiles it first
 
 ## Quote locator
 one of — Quote locator: the tool slices verbatim source text from it so you don't copy quote prose into IR. Two forms: a frozen reference with optional line_range and span, or an atom_id from the recomposed record with optional span
@@ -131,4 +131,5 @@ one of — Quote locator: the tool slices verbatim source text from it so you do
 ## Host file
 object — A file for a test host. A .py file is compiled by check-plan.ts here and again on the host, which then prints FILE_OK:
   path*: string (non-empty) — A name directly under /tmp, for example /tmp/<autoid>_client.py
-  content*: string (non-empty) — The full text, as it stands in the file: no shell quoting, no printf or echo. ${addr:<key>} works inside it
+  content: string (non-empty) — The full text, as it stands in the file: no shell quoting, no printf or echo. ${addr:<key>} works inside it
+  from: string (non-empty) — In place of content: the name of a file beside the plan file that holds the text. Several steps may name the same one

@@ -481,7 +481,7 @@ test('a writer has a structured hand-back and a normal text ending without a pla
       type: 'object', additionalProperties: false, required: ['outcome', 'reason'],
       properties: { outcome: { type: 'string', enum: ['written', 'blocked'] }, reason: { type: 'string', description: 'The observed obstacle when blocked; an empty string when written.' } },
     });
-    assert.match(prompt, /Write the task's sole plan file and run its offline self-check before calling structured_output/);
+    assert.match(prompt, /Write the task's plan file and run its offline self-check before calling structured_output/);
   }
   assert.ok(schemas.filter(row => !row.label.startsWith('编写 ')).every(row => row.schema === undefined));
 });

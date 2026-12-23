@@ -35,7 +35,7 @@
     "steps": "Linear step list paired with expects; ignored when blocks is present",
     "steps[].author_step_refs": "Ids of the author's action atoms this step carries out (atoms of kind action in items/<n>.json). A step may leave it out; every action atom has to be named by at least one step or block",
     "steps[].precondition_locator": "Source locator when this step adds a prerequisite (lowers to precondition_source; see plan-fields.md). For linear steps only: in blocks mode the source stands in block_context.preconditions",
-    "steps[].file": "A file this step puts on a test host: write its whole text in content and leave args as []. The program writes the commands that carry it. A Python script goes into scripts where the brief says that the executor runs scripts",
+    "steps[].file": "A file this step puts on a test host, with its text in content or in the file beside the plan that from names; leave args as []. The program writes the commands that carry it. A Python script goes into scripts where the brief says that the executor runs scripts",
     "expects": "Linear expectation list paired with steps; ignored when blocks is present",
     "expects[].op": "Defaults to substring contains when omitted; not_found checks absence; equals checks exact whole-output equality",
     "expects[].after": "1-based position in steps, counting waits. The target must be the command that produced the output",
@@ -54,7 +54,7 @@
     "scripts": "Python programs of this case for test hosts, run by steps that name them. Only where the brief has a line on Python scripts on test hosts: it gives the method, the hosts and the limits",
     "scripts[].name": "File name: letters, digits, _ and -, ending in .py. Not the name of a module of Python itself, such as socket.py",
     "scripts[].purpose": "One Chinese sentence for the people who read the workbook: what this program does in this test",
-    "scripts[].program": "The whole program as it stands in the file, for Python 3. ${addr:<key>} works inside it. check-plan.ts compiles it first",
+    "scripts[].program": "Leave it out: the program is the file scripts[].name beside the plan file, as Python 3 reads it. A program written here is taken before that file. ${addr:<key>} works inside either. check-plan.ts compiles it first",
     "$defs.quoteLocator": "Quote locator: the tool slices verbatim source text from it so you don't copy quote prose into IR. Two forms: a frozen reference with optional line_range and span, or an atom_id from the recomposed record with optional span",
     "$defs.quoteLocator.reference": "Reference from this run's frozen sources: expected-node or atom references from items/<n>.json, or tree: references from briefs and cmd-lookup.ts",
     "$defs.quoteLocator.line_range": "[start, end]: 1-based inclusive line range within the referenced source. Without line_range and span the quote is the whole text of the reference",
@@ -63,6 +63,7 @@
     "manual_cleanup_blocks[].precondition_locator": "Source locator when this cleanup undoes an added prerequisite step",
     "$defs.hostFile": "A file for a test host. A .py file is compiled by check-plan.ts here and again on the host, which then prints FILE_OK",
     "$defs.hostFile.path": "A name directly under /tmp, for example /tmp/<autoid>_client.py",
-    "$defs.hostFile.content": "The full text, as it stands in the file: no shell quoting, no printf or echo. ${addr:<key>} works inside it"
+    "$defs.hostFile.content": "The full text, as it stands in the file: no shell quoting, no printf or echo. ${addr:<key>} works inside it",
+    "$defs.hostFile.from": "In place of content: the name of a file beside the plan file that holds the text. Several steps may name the same one"
   }
 }

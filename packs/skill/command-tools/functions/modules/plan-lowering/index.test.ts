@@ -1291,6 +1291,19 @@ test('the scripts of a plan are lowered as they are written, with the addresses 
   assert.deepEqual(refused("print('192.0.2.10')"), [['forbidden_bed_literal', '/scripts/0/program']]);
 });
 
+test('a plan whose texts were not put in is refused with the file that has them, and the field list of a writer asks for neither text', () => {
+  const file = { object: 'host0', method: 'shell', args: [], keywords: {}, file: { path: '/tmp/a.py', from: 'peer.py' } }, ask = { name: 'ask.py', purpose: '用途' };
+  const refused = (ir: Record<string, unknown>) => { const result = lowerPlanIr(readPlan(ir), ctx()); return result.ok ? [] : result.problems.map((p) => [p.code, p.pointer, p.message]); };
+  assert.deepEqual(refused({ scripts: [{ ...ask, program: 'print(1)' }, ask, { purpose: '用途' }], steps: [file] }), [
+    ['host_file_invalid', '/steps/0/file', 'the text of "peer.py", the file beside the plan that file.from names, was not put into this plan'],
+    ['script_invalid', '/scripts/1', 'the program of "ask.py" was not put into this plan: a script without program is the file of its name beside the plan'],
+    ['script_invalid', '/scripts/2', 'the program of a script without a name was not put into this plan: a script without program is the file of its name beside the plan']]);
+  assert.deepEqual(refused({ steps: undefined, expects: undefined, blocks: [{ id: 'put', kind: 'STEP', call: file }] }).map((row) => row.slice(0, 2)), [['host_file_invalid', '/blocks/0/call/file']]);
+  assert.deepEqual(refused({ steps: [{ ...file, file: { ...file.file, content: 'x = 1' } }] }), [], 'a text that is in the plan is enough');
+  const schema = BASE_IR_SCHEMA as any;
+  assert.deepEqual([schema.properties.scripts.items.required, schema.$defs.hostFile.required, Object.keys(schema.$defs.hostFile.properties)], [['name', 'purpose'], ['path'], ['path', 'content', 'from']]);
+});
+
 test('only a runner that runs scripts gives a writer a place for them', () => {
   const profile = ctx().profile!, enabled = [{ object: 'seat0', method: 'command', parameters: [{ name: 'cli', kind: 'positional_only', required: true }] }];
   const has = (script_methods?: Array<{ object: string; method: string }>) => Object.hasOwn(specializePlanIrSchema(BASE_IR_SCHEMA as Record<string, unknown>, profile, { enabled, block_model: { ...(script_methods ? { script_methods } : {}) } }).properties as object, 'scripts');

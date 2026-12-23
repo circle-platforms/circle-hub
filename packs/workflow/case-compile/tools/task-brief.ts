@@ -835,6 +835,8 @@ export function renderTaskDispatchPrompt(params: {
   longLineCount: number;
   skillDir?: string;
   handBack?: boolean;
+  /** The output is a plan, whose programs and long texts are files beside it. */
+  plan?: boolean;
 }): string {
   const longHint = params.longLineCount > 0
     ? `; includes ${params.longLineCount} verbatim line(s) > ${VERBATIM_LINE_DISCLOSURE_THRESHOLD} chars—see line numbers at file top`
@@ -842,7 +844,7 @@ export function renderTaskDispatchPrompt(params: {
   return [
     `Run round ${params.round} ${params.roleStageLabel} for \`${params.caseRef}\` using \`subagent_type="${params.subagentType}"\`.`,
     `- Task file: ${params.taskFile} (${params.lineCount} lines${longHint})`,
-    ...(params.handBack ? [`Read \`${params.taskFile}\` completely with \`read_file\`, then hand back the structured conclusion. Write no file.`] : [`- Output file: ${params.outPath}`, `Read \`${params.taskFile}\` completely with \`read_file\`, write only \`${params.outPath}\`, and reply concisely with the path.`]),
+    ...(params.handBack ? [`Read \`${params.taskFile}\` completely with \`read_file\`, then hand back the structured conclusion. Write no file.`] : [`- Output file: ${params.outPath}`, `Read \`${params.taskFile}\` completely with \`read_file\`, write only \`${params.outPath}\`${params.plan ? ' and the files beside it that it names' : ''}, and reply concisely with the path.`]),
   ].join('\n');
 }
 
@@ -873,6 +875,7 @@ async function stageTaskBrief(options: WriteTaskBriefOptions): Promise<{
     longLineCount: formatted.longLines.length,
     skillDir: meta.skillDir,
     handBack: meta.packet !== null,
+    plan: meta.role.key === 'plan',
   });
   return {
     canonical: taskResolved.canonical,
