@@ -471,7 +471,7 @@ const ANALYSIS = {
     read_beyond_packet: { type: 'array', items: { type: 'string' }, description: 'Optional. The files read besides the task file, when its material was not enough.' },
     attribution: { type: 'string', description: 'The registered code of the cause, as your instructions explain them.' },
     defect_candidate: { type: 'object', additionalProperties: false, description: 'Optional, and only with attribution target_side: the device itself is at fault.', properties: { repro: { type: 'string', description: 'User-facing Chinese reproduction steps using canonical terms.' }, expected: { type: 'string', description: 'One expected result, copied verbatim from the test case.' }, actual: { type: 'object', additionalProperties: false, description: 'What the device answered, named and not copied, as evidence is.', properties: { excerpt: { type: 'string' }, file: { type: 'string' }, from_line: { type: 'integer' }, to_line: { type: 'integer' } }, required: ['from_line', 'to_line'] } }, required: ['repro', 'expected', 'actual'] },
-    author_conflict: { type: 'object', additionalProperties: false, description: 'Optional, when the test case and the manual of the same build contradict each other.', properties: { author: { type: 'string', description: 'One line, copied verbatim from the test case.' }, manual: { type: 'string', description: 'Copied verbatim from the manual.' }, reference: { type: 'string', description: 'The reference of the manual entry alone, tree:…@…, without the file name, line number or source printed beside it.' } }, required: ['author', 'manual', 'reference'] },
+    author_conflict: { type: 'object', additionalProperties: false, description: 'Optional, when the device follows a line of the manual of the same build, or of a specification bound to this compile, that the test case contradicts.', properties: { author: { type: 'string', description: 'One line, copied verbatim from the test case.' }, manual: { type: 'string', description: 'That line, copied verbatim from the manual entry or the specification.' }, reference: { type: 'string', description: 'The reference alone, without the file name, line number or source printed beside it: tree:…@… of the manual entry, or src:… of the specification.' } }, required: ['author', 'manual', 'reference'] },
   },
   required: ['judged', 'cause', 'remedy', 'evidence', 'attribution'],
 }
@@ -481,7 +481,7 @@ const analysisSchema = (codes) => (Array.isArray(codes) && codes.length
   ? { ...ANALYSIS, properties: { ...ANALYSIS.properties, attribution: { ...ANALYSIS.properties.attribution, enum: codes.map((c) => c.code) } } }
   : ANALYSIS)
 // What people call the parts of a conclusion that a check can leave out. The tool names the part in front of each reason.
-const PARTS = { cause: '原因', evidence: '证据', attribution: '原因归类', defect_candidate: '设备缺陷候选', author_conflict: '测试用例与手册的冲突' }
+const PARTS = { cause: '原因', evidence: '证据', attribution: '原因归类', defect_candidate: '设备缺陷候选', author_conflict: '测试用例与手册或规格书的冲突' }
 const partsLeftOut = (left) => [...new Set(left.map((line) => String(line).split(':')[0]))].map((part) => '“' + (PARTS[part] ?? part) + '”').join('、')
 
 async function analyze(g, s, rows) {
@@ -502,7 +502,7 @@ async function analyze(g, s, rows) {
     const n = r.prior.length + 1
     const taskFile = 'tasks/analysis/' + r.k + '-' + n + '-1.md'
     const hist = n === 1 ? '' : ' --round ' + n + (r.round_limit === undefined || r.round_limit === 3 ? '' : ' --round-limit ' + r.round_limit) + ' --prior-plans ' + q(r.prior.map((p) => p.plans).join(',')) + ' --prior-returns ' + q(r.prior.map((p) => p.returns).join(',')) + (r.prior.some((p) => p.notes) ? ' --prior-notes ' + q(r.prior.map((p) => p.notes ?? '-').join(',')) : '')
-    const note = 'Plan executed this round: cases/' + r.k + '/ready/' + r.index + '.json; device returns directory: ' + r.returns + ' (index: index.json)'
+    const note = 'Plan executed this round: cases/' + r.k + '/ready/' + r.index + '.json; device returns directory: ' + r.returns + ' (index: index.json)' + (r.repeated ? '. It is the plan of round ' + (n - 1) + ' as it was: the program ran it once more, because the analysis of that round laid the failure on the device' : '')
     const made = await sh(nodeCmd('task-brief.ts') + ' --role attribution --case ' + q(r.autoid) + ' --brief ' + q(r.log ? r.returns + '/' + r.log : r.returns) + ' --out ' + q(within(s.round_dir, 'analysis/' + r.index + '.json')) + ' --task-file ' + q(taskFile) + ' --run ' + q(r.plan_dir ?? s.plan_dir) + ' --item ' + q(r.item_file) + hist + ' --note ' + q(safe(note)), '准备失败分析 ' + r.k)
     if (made.code !== EX.OK || firstLine(made.output) === '') {
       await rememberUnavailable(r, '失败分析 ' + r.k + ' 的任务书未生成', firstLine(made.output) || '工具没有交回任务书（退出码 ' + made.code + '）')

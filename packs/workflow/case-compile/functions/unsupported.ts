@@ -19,6 +19,12 @@ export const SPECIFICATION_UNSUPPORTED = 'specification_unsupported';
 const rowsOf = (record: unknown): Record<string, unknown>[] =>
   isRecord(record) && Array.isArray(record.open_issues) ? record.open_issues.filter(isRecord) : [];
 
+/**
+ * Whether a line of a specification says that something is not supported. Such a line ends a case with the refusal of the device alone, by the rule above, and is not taken for the second quote of a conflict: it
+ * often tells what was before the change it specifies. The three cases of one compile whose analyses quoted one against the test case all passed later. Told by the words, and only ever to keep a case running.
+ */
+export const saysUnsupported = (text: string): boolean => /不\s*支持|\bunsupported\b|\bnot\s+(?:be\s+)?support(?:ed)?\b|n['’]t\s+support/i.test(text);
+
 /** The rows of the record that carry the registered mark. */
 export const unsupportedRows = (record: unknown): Record<string, unknown>[] => rowsOf(record).filter((row) => row[SPECIFICATION_UNSUPPORTED] === true);
 

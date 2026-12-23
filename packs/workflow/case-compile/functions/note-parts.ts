@@ -2,8 +2,10 @@
 // hold is left out with the reason, and the conclusion is kept: the analysis is not asked again (decision 388), so refusing the whole of it for
 // one part lost what did hold, and a part first checked at the delivery was found wrong when nothing could be done about it.
 import { evidenceOf } from './failure-packet.ts';
-import { AttributionCallError, authorConflictProblems, readNotesForModel } from './delivery.ts';
-import { commandLeftUnnamed, deviceQuoteMatches } from './generated/skills/failure-attribution/attribution/index.ts';
+import { AttributionCallError, authorConflictProblems, readNotesForModel, type AuthorConflict } from './delivery.ts';
+import { commandLeftUnnamed, deviceQuoteMatches, quotesSpecification } from './generated/skills/failure-attribution/attribution/index.ts';
+import { quotedIn } from './specification-quote.ts';
+import { saysUnsupported } from './unsupported.ts';
 import { isRecord } from './text.ts';
 
 const OPTIONAL = ['cause', 'evidence', 'attribution', 'defect_candidate', 'author_conflict'] as const;
@@ -26,11 +28,14 @@ export interface NoteSources {
   deviceTexts?: readonly string[];
   /** The title, the steps and the expected results of the case as its author wrote them. */
   authored?: { all: readonly string[]; expected: readonly string[] };
-  /** The entries of the manual and command tree the plan run locked, by reference; absent when they cannot be read here. */
+  /** The entries of the manual and command tree the plan run locked and the specifications bound to the compile, by reference; absent when they cannot be read here. */
   statements?: (reference: string) => Promise<ReadonlyMap<string, string> | null>;
-  /** The commands an entry of the manual or the command tree speaks of, as places in the tree; null where that is not known. */
-  commandsOf?: (reference: string) => Promise<readonly string[] | null>;
+  /** The commands an entry of the manual or the command tree speaks of, or a passage of a specification, as places in the tree; null where that is not known. */
+  commandsOf?: (reference: string, passage: string) => Promise<readonly string[] | null>;
 }
+
+/** The quote of a specification as its file has it: a sentence of a wrapped paragraph is handed back as one line. */
+const asInFile = (conflict: AuthorConflict, text: string | undefined): AuthorConflict => (text === undefined || !quotesSpecification(conflict.reference) ? conflict : { ...conflict, manual: quotedIn(text, conflict.manual) ?? conflict.manual });
 
 const commandWords = (path: string): string => decodeURIComponent(path.split('/').slice(2).join(' '));
 /** An author names a setting by the last word of its command, also one he leaves as it is: 44 of 75 cases of one compile did. A short word stands in others too. */
@@ -81,12 +86,13 @@ export async function settleNoteParts(given: Record<string, unknown>, from: Note
     const author = sourceLine(String(kept.author_conflict.author), from.authored.all);
     if (author === null) drop('author_conflict', 'author quotes no line of the test case');
     else {
-      const conflict = { ...kept.author_conflict, author } as { author: string; manual: string; reference: string }, statements = await from.statements?.(conflict.reference) ?? null;
-      const manual = statements === null ? undefined : statements.get(conflict.reference), foreign = manual === undefined ? null : foreignCommands(from.packet, await from.commandsOf?.(conflict.reference) ?? null, from.authored.all);
-      if (statements !== null && manual === undefined) drop('author_conflict', `reference ${conflict.reference.slice(0, 200)} is no entry of the manual and command tree this run locked`);
-      else if (foreign !== null) drop('author_conflict', `the entry the reference names is about ${foreign.join(', ')}; the plan that ran does not send it and no line of the test case has these words`);
+      const claim = { ...kept.author_conflict, author } as AuthorConflict, statements = await from.statements?.(claim.reference) ?? null;
+      const manual = statements?.get(claim.reference), conflict = asInFile(claim, manual), foreign = manual === undefined ? null : foreignCommands(from.packet, await from.commandsOf?.(conflict.reference, conflict.manual) ?? null, from.authored.all);
+      if (statements !== null && manual === undefined) drop('author_conflict', `reference ${conflict.reference.slice(0, 200)} is no entry of the manual and command tree this run locked and no specification bound to this compile`);
+      else if (quotesSpecification(conflict.reference) && saysUnsupported(conflict.manual)) drop('author_conflict', 'the line says that something is not supported; a specification can tell there what was before its change, and only the refusal of the device confirms it');
+      else if (foreign !== null) drop('author_conflict', `the quoted text is about ${foreign.join(', ')}; the plan that ran does not send it and no line of the test case has these words`);
       else if (manual !== undefined && commandLeftUnnamed(conflict.reference, manual, conflict.manual)) drop('author_conflict', 'the manual paragraph says "该命令" without naming the command, so it is not known to speak of a command of this case; an entry under /commands/<command> is known to');
-      else if (manual !== undefined && authorConflictProblems(from.autoid, conflict, { authored: { [from.autoid]: from.authored.all }, statements: statements! }).length) drop('author_conflict', 'manual is not in the words of the entry the reference names, or a quote is too short to say what conflicts');
+      else if (manual !== undefined && authorConflictProblems(from.autoid, conflict, { authored: { [from.autoid]: from.authored.all }, statements: statements! }).length) drop('author_conflict', 'manual is not in the words of what the reference names, or a quote is too short to say what conflicts');
       else kept.author_conflict = conflict;
     }
   }

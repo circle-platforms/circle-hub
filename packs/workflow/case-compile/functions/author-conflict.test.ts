@@ -91,8 +91,8 @@ test('the notes carry the claim as exactly three plain texts, never beside a def
   const read = (note: unknown) => readNotes({ cases: { c1: note } }, ['c1']);
   const parsed = read({ judged: '合成判断', remedy: '合成取舍', author_conflict: { author: ` ${AUTHOR} `, manual: CONFLICT.manual, reference: ENTRY } });
   assert.deepEqual(parsed.cases.c1.author_conflict, CONFLICT, 'the texts are kept trimmed');
-  assert.throws(() => read({ judged: 'j', remedy: 'r', author_conflict: { author: AUTHOR, manual: CONFLICT.manual } }), /用例 c1 判断测试用例的问题时，请只写测试用例原句、手册原话和对应的手册三项/);
-  assert.throws(() => read({ judged: 'j', remedy: 'r', author_conflict: { ...CONFLICT, extra: '多余' } }), /判断测试用例的问题时，请只写测试用例原句、手册原话和对应的手册三项/);
+  assert.throws(() => read({ judged: 'j', remedy: 'r', author_conflict: { author: AUTHOR, manual: CONFLICT.manual } }), /用例 c1 判断测试用例的问题时，请只写测试用例原句、手册或规格书的原话和它的引用三项/);
+  assert.throws(() => read({ judged: 'j', remedy: 'r', author_conflict: { ...CONFLICT, extra: '多余' } }), /判断测试用例的问题时，请只写测试用例原句、手册或规格书的原话和它的引用三项/);
   assert.throws(() => read({ judged: 'j', remedy: 'r', author_conflict: { ...CONFLICT, manual: '' } }), /用例 c1 的手册原话没有写/);
   assert.throws(() => read({ judged: 'j', remedy: 'r', author_conflict: CONFLICT, defect_candidate: { repro: 'r', expected: 'e', actual: 'a' } }), /用例 c1 不能同时判断为设备的问题和测试用例的问题/);
   assert.throws(() => read({ judged: 'j', remedy: 'r', other: 1 }), /判断设备问题或测试用例问题所需的原文/);
@@ -106,9 +106,9 @@ test('the notes carry the claim as exactly three plain texts, never beside a def
 
 test('the report names the closing and what was and was not checked, in plain words', () => {
   const at = (n: number): CaseOutcome => ({ ...failed('c1'), rounds: n, closing: 'author_conflict', conflict: CONFLICT });
-  assert.equal(CLOSING.author_conflict, '测试步骤与手册冲突（待作者或用户裁定）');
+  assert.equal(CLOSING.author_conflict, '测试用例与手册或规格书冲突（待作者或用户裁定）');
   const ran = closingLine(at(1))!;
-  assert.ok(ran.startsWith('测试步骤与手册冲突（待作者或用户裁定）：模型判断作者的步骤要的取值或写法，在产品自己的手册说明里被排除了。'), ran);
+  assert.ok(ran.startsWith('测试用例与手册或规格书冲突（待作者或用户裁定）：模型判断作者的步骤要的取值或写法，在产品自己的手册说明里被排除了。'), ran);
   assert.match(ran, /作者原句和手册原句已逐字检查（见下），工具只检查了这两段原文确实存在，没有检查它们是否真的对不上，也没有判谁对：是按手册改作者的步骤，还是作者就要照原样测，由作者或用户裁定。它已测试执行 1 次（已验证 1 份不同内容），裁定前不再为它测试执行，也不为凑满 3 轮再测试执行一次。下面“怎么判断的”是模型自述，不是裁定。$/);
   assert.match(closingLine({ ...failed('c3', 'unrun'), closing: 'author_conflict', conflict: CONFLICT })!, /。它未执行测试，裁定前不再为它测试执行/);
   assert.match(closingLine({ ...failed('c1', 'unsettled'), closing: 'author_conflict', conflict: CONFLICT })!, /。它已测试执行 1 次，裁定前不再为它测试执行/, 'no authored rounds are counted for a case with no verdict, so none is claimed');

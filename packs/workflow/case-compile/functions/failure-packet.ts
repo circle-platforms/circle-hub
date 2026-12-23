@@ -190,7 +190,7 @@ export function failedChecksOfLog(logText: string): { checks: LoggedCheck[]; dec
 /** line: the call as its host or device reads it. count: the check asks for the text exactly so many times. saved: a check asks for a text that the plan saved as it ran, and does not hold. */
 export interface PlanSent { steps: Array<{ description?: string; command: string; line?: string }>; expects: Array<{ text: string; after: number; count?: number }>; saved?: true }
 /** The runner writes a run of blanks in an expected text as the pattern it searches for, and escapes the signs of a pattern. */
-const searched = (text: string): string => text.replaceAll('[ \\t]+', ' ').replace(/\\([^\w\s])/g, '$1').replace(/\s+/g, ' ').trim();
+export const searched = (text: string): string => text.replaceAll('[ \\t]+', ' ').replace(/\\([^\w\s])/g, '$1').replace(/\s+/g, ' ').trim();
 /** What the log says a check of the plan did not find: the text, and behind it the count where the check asks for one ("fail to find <pattern> <n> times in:"). */
 const asked = (e: PlanSent['expects'][number]): string => (e.count === undefined ? searched(e.text) : `${searched(e.text)} ${e.count} times`);
 /**
