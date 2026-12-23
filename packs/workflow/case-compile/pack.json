@@ -384,8 +384,8 @@
     },
     {
       "path": "functions/failure-packet.ts",
-      "sha256": "f7eeab40c79fe56dc0a71e62f7d3365171dfe1f42b171dbfa38b742bdb41fe4a",
-      "size": 35222
+      "sha256": "1edfee566295446ce20b3f097e4d309ed3796eecc466eedf075bbbe3c3b5e8d1",
+      "size": 37136
     },
     {
       "path": "functions/fetch-run.ts",
@@ -839,8 +839,8 @@
     },
     {
       "path": "functions/rework-history.ts",
-      "sha256": "1cffcac669fe43b5aa68893f67cbef7c6852a333fa5ed8aeb99519bac563cbfd",
-      "size": 143113
+      "sha256": "fa72a6d0ae71fca3fe055cf9d3ce3eee27eb2f1aefcd13b7c9871d879a726b19",
+      "size": 142997
     },
     {
       "path": "functions/round-position.ts",
@@ -929,8 +929,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "2e70560c9e5fe314916e2094a2d75044e9623a488d0da2f304b07258817bcb5f",
-      "size": 36682
+      "sha256": "bc63012200093a651722d5a6861a8683f8c75c15cb3bae6cfe997f40098d500e",
+      "size": 36873
     },
     {
       "path": "functions/subject.ts",
@@ -1579,8 +1579,8 @@
     },
     {
       "path": "tools/task-brief.ts",
-      "sha256": "18cd287affe06b4e2155f573f87b65b1200f83ab745fe900504545a04aa75a2b",
-      "size": 59939
+      "sha256": "0d365b6be26472a71951e57f39c88ca82b34cfa90a0c81376bdf28356a9070d9",
+      "size": 59948
     },
     {
       "path": "tools/workspace-path.ts",
