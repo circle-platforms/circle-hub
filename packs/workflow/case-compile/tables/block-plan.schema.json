@@ -1423,6 +1423,7 @@
           "status": {
             "type": "string",
             "minLength": 1,
+            "description": "asserted: the assertions named here show this expected result. unmet: none does; the Hub then leaves the case undecided, so check-plan.ts refuses the plan, and the case is handed in with handling skipped and its reason.",
             "enum": [
               "asserted",
               "unmet"
@@ -1437,11 +1438,13 @@
           },
           "missing": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "description": "Only with status unmet."
           },
           "next_action": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "description": "Only with status unmet."
           }
         },
         "required": [

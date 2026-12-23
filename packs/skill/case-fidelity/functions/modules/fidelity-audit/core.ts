@@ -313,7 +313,9 @@ export function ownText(literal: string, reads: number | null, sent: readonly Se
 }
 
 /** Which output an assertion reads. The program lists it; whether that output can show the expectation is the auditor's to judge. */
-export interface AssertionRead { text: string; reads: number | null; command: string; expectation?: string; printed_for_every_request?: string[] }
+export interface AssertionRead { text: string; op?: string; count?: number; reads: number | null; command: string; expectation?: string; printed_for_every_request?: string[] }
+/** How an entry of expects looks for its text, where that is not merely to find it. A block of a plan has the op in its own assertions; a step has none, and a text that must be absent read like one that must be there. */
+const lookedFor = (e: Record<string, unknown>): { op?: string; count?: number } => ({ ...(typeof e.op === 'string' ? { op: e.op } : {}), ...(typeof e.count === 'number' ? { count: e.count } : {}) });
 function assertionReads(blocks: ReadonlyArray<Record<string, unknown>>, expects: ReadonlyArray<Record<string, unknown>>, checks: AuditScope['checks']): AssertionRead[] {
   const commandOf = (index: number | null): string => { const block = index === null ? undefined : blocks[index - 1], call = block && isRecord(block.call) ? block.call : null, args = call ? call.args : block?.cmds; return Array.isArray(args) ? args.map(String).join(' ').split('\n', 1)[0]!.slice(0, 200) : ''; };
   const sent = blocks.map((block, k): SentCommand => { const call = isRecord(block.call) ? block.call : null, args = call ? call.args : block.cmds; return { block: k + 1, object: text(call ? call.object : block.host), configures: configures(block.kind, call?.method), text: Array.isArray(args) ? args.map(String).join('\n') : '' }; });
@@ -323,7 +325,7 @@ function assertionReads(blocks: ReadonlyArray<Record<string, unknown>>, expects:
   };
   const outputs = new Map<string, number>();
   blocks.forEach((block, k) => { for (const name of [block.output, block.register, block.id]) if (typeof name === 'string' && name && !outputs.has(name)) outputs.set(name, k + 1); });
-  const flat = expects.map((e) => row(e, e.text, typeof e.after === 'number' ? e.after : null));
+  const flat = expects.map((e) => ({ ...row(e, e.text, typeof e.after === 'number' ? e.after : null), ...lookedFor(e) }));
   const registered = [...(checks ?? [])].flatMap(([index, list]) => list.map((check): AssertionRead => ({ text: check.text, reads: index, command: commandOf(index), ...(check.expectation ? { expectation: check.expectation } : {}) })));
   return [...flat, ...blocks.flatMap((block, k) => (Array.isArray(block.assertions) ? block.assertions.filter(isRecord).map((a) => row(a, a.literal, (typeof a.output === 'string' ? outputs.get(a.output) : k + 1) ?? null)) : [])), ...registered];
 }
@@ -369,7 +371,7 @@ function buildBriefParts(item: string, original: unknown, plan: unknown, scope: 
   const blocks: Array<Record<string, unknown>> = withScripts(data.scripts, withHostFiles(planBlocks.length
     ? planBlocks.map((b, k) => ({ index: k + 1, ...evidence(b) }))
     : planSteps.map((s, k) => {
-        const asserts = expects.filter((e) => e.after === k + 1).map((e) => text(e.text));
+        const asserts = expects.filter((e) => e.after === k + 1).map((e) => { const how = legacy ? [] : Object.values(lookedFor(e)); return `${how.length ? `${how.join(' ')}: ` : ''}${text(e.text)}`; });
         const kw = isRecord(s.keywords) && Object.keys(s.keywords).length ? { keywords: s.keywords } : {};
         const refs = Array.isArray(s.author_step_refs) ? { author_step_refs: s.author_step_refs } : {};
         return { index: k + 1, kind: text(s.method), host: text(s.object), cmds: Array.isArray(s.args) ? s.args : [], ...kw, ...(s.cleanup === true ? { cleanup: true } : {}), ...refs, ...(asserts.length ? { asserts } : {}) };

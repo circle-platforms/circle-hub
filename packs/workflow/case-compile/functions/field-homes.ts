@@ -8,7 +8,8 @@ export const counterparts=():readonly Counterpart[]=>TABLE.counterparts;
 const DEPTH=32;
 const ANY_INDEX='<n>',ANY_KEY='<key>';
 
-export function fieldHomes(schema:unknown):ReadonlyMap<string,readonly string[]>{
+/** The places of every field name, as pointers from `root`: into the file of a plan as it is sent, or from the root of the schema itself. */
+export function fieldHomes(schema:unknown,root='/slots'):ReadonlyMap<string,readonly string[]>{
  const homes=new Map<string,string[]>();
  const add=(name:string,pointer:string):void=>{const list=homes.get(name)??[];if(!list.includes(pointer))list.push(pointer);homes.set(name,list);};
  const visit=(node:unknown,at:string,depth:number):void=>{
@@ -18,7 +19,7 @@ export function fieldHomes(schema:unknown):ReadonlyMap<string,readonly string[]>
   if(isRecord(node.items))visit(node.items,`${at}/${node.maxItems===1?'0':ANY_INDEX}`,depth+1);
   if(isRecord(node.additionalProperties))visit(node.additionalProperties,`${at}/${ANY_KEY}`,depth+1);
  };
- visit(schema,'/slots',0);
+ visit(schema,root,0);
  return homes;
 }
 
@@ -29,13 +30,15 @@ export interface UnknownFieldNote {
  next:string;
 }
 
-export function unknownFieldNote(input:{homes:ReadonlyMap<string,readonly string[]>;keys:readonly string[];allowed:readonly string[]}):UnknownFieldNote{
+/** data: where the data of the plan stands in the file its writer has, in front of the places the table names. */
+export function unknownFieldNote(input:{homes:ReadonlyMap<string,readonly string[]>;keys:readonly string[];allowed:readonly string[];data?:string}):UnknownFieldNote{
  const also:string[]=[],moves:string[]=[];
  for(const key of input.keys){
   const places=input.homes.get(key);
   if(places!==undefined&&places.length)also.push(`The schema has ${key} at ${listedEnglish(places,4)}`);
   const row=TABLE.counterparts.find(entry=>entry.field===key);
-  if(row!==undefined){also.push(row.says);moves.push(`write what ${input.keys.length===1?'it':key} says in ${PLAN_DATA}${row.instead}`);}
+  // Where the schema at hand has no such field, only a block has something else in its place: a step of a draft has precondition_locator.
+  if(row!==undefined&&(places!==undefined||input.allowed.includes('kind'))){also.push(row.says);moves.push(`write what ${input.keys.length===1?'it':key} says in ${input.data??PLAN_DATA}${row.instead}`);}
   const inner=TABLE.inner.find(entry=>entry.field===key&&input.allowed.includes(entry.in));
   if(inner!==undefined){also.push(inner.says);moves.push(`put ${input.keys.length===1?'it':key} into ${inner.in} of the same block`);}
  }

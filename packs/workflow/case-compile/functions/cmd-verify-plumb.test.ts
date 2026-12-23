@@ -53,7 +53,7 @@ test('a command the tree refuses is told to people by its place in the plan as i
 
 test('a plan the gate cannot read is told to the writer in English, with the places of its file', async () => {
   const check = await world('shape');
-  for (const [value, place] of [[plan([device('demo nothing 9'), device('demo show')]), '/steps/0: '], [plan([device('demo show')], { address_bindings: { target: { role: 'custom', family: 'ipv4' } } }), '/address_bindings/target: '], [{ item: 'synthetic-case', handling: 'handled', slots: {} }, 'slots.plan[0]'], [[], 'JSON object']] as const) {
+  for (const [value, place] of [[plan([device('demo nothing 9'), device('demo show')]), '/steps/0: '], [plan([device('demo show')], { address_bindings: { target: { role: 'custom', family: 'ipv4' } } }), '/address_bindings/target/literal: '], [{ item: 'synthetic-case', handling: 'handled', slots: {} }, 'slots.plan[0]'], [[], 'JSON object']] as const) {
     const { ran, said } = await check(value, ['--tree-only']);
     assert.notEqual(ran.code, 0); assertEnglish(said!.english); assert.ok(said!.english!.includes(place), said!.english);
     assert.match(said!.message, /^参数无效：计划文件 /); assert.doesNotMatch(said!.message, /SOURCE_ABSENT|complete command/, 'people are not given the English words of the lowering');

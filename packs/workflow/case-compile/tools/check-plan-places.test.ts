@@ -83,7 +83,7 @@ test('a check that did not run gives each refused place of the file once, and a 
  const plan=blocks([FILE,device('demo set 5'),device()]),worded={...plan,blocks:(plan.blocks as Array<Record<string,unknown>>).map((block,i)=>(i===0?{...block,description:'two\nlines'}:block))};
  assert.equal(why(worded),'contract_shape rejected this plan (/blocks/0/description (case-compile.slots_invalid)); Hub skips quote checks until prerequisites pass');
  assert.equal(JSON.stringify(w.check(worded)).includes('"refused"'),false,'the places are in the reason alone');
- const beyond=w.check(flat([FILE,device('demo set 5'),device()],{expects:[{after:4,locator:LOCATOR}],execution_requirements:[{after:9,requirement:'x'}]}));
+ const beyond=w.check(flat([FILE,device('demo set 5'),device()],{expects:[{after:4,locator:LOCATOR}],execution_requirements:[{after:9,expectation:EXPECTED_REF,criterion:'x'}]}));
  assert.deepEqual(beyond.problems.filter(row=>row.code==='after_out_of_range').map(row=>[row.pointer,row.message]),[['/expects/0/after','after is 4, and this file has 3 steps'],['/execution_requirements/0/after','after is 9, and this file has 3 steps']]);
 });
 

@@ -2,6 +2,7 @@ import { scriptGuide, scriptGuideLines } from './script-method.ts';
 import FORMAT from '../tables/runtime-contract-format.json' with { type: 'json' };
 import { parseManifest, type ManifestBed, type ManifestDevice } from './manifest.ts';
 import { parseProfile, type AllowedCall, type RuntimeProfile } from './profile.ts';
+import { blockChecks } from './block-runtime.ts';
 import { parseRuntimeContract, refusedAccess, runtimeMethod, sourceDocument, type RuntimeContract } from './runtime-contract.ts';
 import { commandLine, type Authority, type Effect, type ValueType } from './typed-contract.ts';
 import { CallFailure, clip, isRecord } from './text.ts';
@@ -455,7 +456,7 @@ export interface BlockSource {
   table: Row;
   example: (kind: string) => BlockExample | null;
   /** What the executor of this run declares of blocks, and whether the profile of this run turned them on. */
-  runtime?: { block_model: Row | null; enabled: boolean; found_times: boolean } | null;
+  runtime?: { block_model: Row | null; enabled: boolean; found_times: boolean; allowed: readonly unknown[] } | null;
 }
 
 const CLOSED_FIELDS: Readonly<Record<string, string>> = {
@@ -568,19 +569,16 @@ function executorLines(source: BlockSource, scope: string, properties: Row): str
   const model = runtime.block_model, out: string[] = [];
   if (!runtime.enabled || model === null) return ['# Executor of this run: declares no blocks, so a plan with blocks is not run; write steps and expects.'];
   const rows = (value: unknown): Row[] => (Array.isArray(value) ? value.filter(isRecord) as Row[] : []);
+  const checks = blockChecks(model, runtime.found_times, runtime.allowed);
+  const said = (what: string, runs: string[], all: string[], named = runs): string => {
+    const not = all.filter((one) => !runs.includes(one));
+    return runs.length ? `# Executor of this run: ${what} runs for ${list(named)}${not.length ? `; not available: ${list(not)}. A plan that uses one of those is refused` : ''}.` : `# Executor of this run: ${what} is not available. A plan that uses it is refused.`;
+  };
   if ('assertions' in properties || scope === 'EXPECT_FROM') {
-    const source_of = scope === 'EXPECT_FROM' ? 'register' : 'literal', declared = rows(source.table.assertion_ops).map((row) => String(row.op));
-    const declaring = (op: string): Row[] => rows(model.operators).filter((row) => row.op === op && row.expected === source_of);
-    const runs = declared.filter((op) => declaring(op).length === 1 && (op !== 'found_times' || runtime.found_times));
-    const not = declared.filter((op) => !runs.includes(op));
-    const compared = (op: string): string => { const how = MATCHING[String(declaring(op)[0]?.matching)]; return how === undefined ? op : `${op} (${how})`; };
-    out.push(`# Executor of this run: op with a ${source_of === 'register' ? 'captured value' : 'literal'} runs for ${runs.length ? list(runs.map(compared)) : 'none'}${not.length ? `; not available: ${list(not)}. A plan that uses one of those is refused` : ''}.`);
+    const runs = scope === 'EXPECT_FROM' ? checks.kept : checks.literal;
+    out.push(said(`op with a ${scope === 'EXPECT_FROM' ? 'captured value' : 'literal'}`, runs.map((row) => row.op), rows(source.table.assertion_ops).map((row) => String(row.op)), runs.map((row) => `${row.op} (${MATCHING[row.matching]})`)));
   }
-  if (scope === 'CAPTURE_COMPARE') {
-    const differs = isRecord(model.differs) && model.differs.matching === 'exact_text', same = rows(model.operators).some((row) => row.op === 'abs_found' && row.expected === 'register' || row.op === 'equals' && row.expected === 'register');
-    const runs = [...(same ? ['same'] : []), ...(differs ? ['differs'] : [])], not = ['same', 'differs'].filter((relation) => !runs.includes(relation));
-    out.push(`# Executor of this run: relation runs for ${runs.length ? list(runs) : 'none'}${not.length ? `; not available: ${list(not)}. A plan that uses one of those is refused` : ''}.`);
-  }
+  if (scope === 'CAPTURE_COMPARE') out.push(said('relation', checks.relations, source.table.relations));
   if (scope === 'SELECT_CELL') out.push(`# Executor of this run: cell selection ${rows(model.cell_methods).length ? `runs with ${list(rows(model.cell_methods).map((row) => `${String(row.object)}.${String(row.method)}`))}` : 'is not available'}; a single cell as the input of a later command ${model.cell_inputs === true ? 'runs' : 'is not available'}.`);
   if (scope === 'CAPTURE' && model.capture_registers !== true) out.push('# Executor of this run: captured values are not available.');
   if (scope === 'RESTORE_FROM' && !(model.restore_registers === true && rows(model.restore_methods).length)) out.push('# Executor of this run: restoring a captured value is not available.');
