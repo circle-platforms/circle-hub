@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import FORMAT from '../tables/runtime-contract-format.json' with { type: 'json' };
 import {readAuthority,type Authority} from './typed-contract.ts';
-import type {Refusal} from './refusal-english.ts';
+import type {Refusal} from './generated/skills/command-tools/command-check/grammar.ts';
 import { isRecord } from './text.ts';
 export interface Problem { capacityExceeded?:boolean; pointer: string; message: string; fix: string }
 export interface RuntimeParameter { name: string; kind: string; required: boolean; redacted: boolean }

@@ -1,9 +1,9 @@
 import { coversOriginals, observationFor } from './runner-version.ts';
 import { requiredContext } from './managed-sessions.ts';
 import {recompositionGaps} from './recomposition.ts';
-import {PLAN_DATA, refusalText} from './refusal-form.ts';
+import {PLAN_DATA,refusalEnglish,refusalText} from './refusal-form.ts';
 import {checkBlockExpected} from './block-expected.ts';
-import {refusalEnglish,type Told} from './block-checks.ts';
+import type {Told} from './block-checks.ts';
 import {commandEchoIsolated,timesInCommand} from './block-runtime.ts';
 import BLOCK_TABLE from '../tables/blocks-format.json' with {type:'json'};
 import {configuredExpectedSources} from './flat-expected.ts';
@@ -28,7 +28,7 @@ import { parseManifest, addressKey, type ManifestBed } from './manifest.ts';
 import { hostReaches, inBlindSegment, interfacesOf, namesBedNetwork, readAddress, triggerTypesOf, type LeaseRow } from './bed.ts';
 import { readSlots, type PlanSlots } from './slots.ts';
 import { bindArguments, hasBalancedCommandText, hasSingleLineValue, hostProgramLine } from './binding.ts';
-import { readonlyLinuxProblem } from './readonly-linux.ts';
+import { readonlyLinuxRefusal } from './readonly-linux.ts';
 import {identityOf} from './typed-contract.ts';
 import { replacedQuote } from './addresses.ts';
 import { citedCriterion, type FrozenItemCriterion } from './subject.ts';
@@ -178,7 +178,7 @@ export function checkContractShape(input: unknown): Outcome[] {
       if (role === 'wait' && (v.pointer.includes('/keywords/') && Object.values(allowed.parameters).every((role) => role === 'wait') || !/^[0-9]+$/.test(String(v.value)) || !Number.isSafeInteger(Number(v.value)) || Number(v.value) < 1 || s.profile!.max_wait_seconds === null || Number(v.value) > s.profile!.max_wait_seconds)) out.push(refute(s, 'wait_value', '等待值必须是配置上限内的正整数 ASCII 秒数；改为明确时长', 'a wait has to be a positive whole number of seconds in ASCII digits, within the limit of the profile: write an explicit duration', v.pointer));
       if ((role === 'device_cli' || role === 'host_shell' || role === 'device_readonly_shell') && !hasBalancedCommandText(String(v.value), role === 'device_cli' ? catalogLexer : undefined) && !bound.problems.some((problem) => problem.code === 'param_value' && problem.pointer === v.pointer)) out.push(refute(s, 'param_value', '声明为命令的值须符合原文 POSIX 子集：引号成对且不能以反斜杠结尾；不正规化字形', 'a value that is declared as a command has to follow the POSIX subset as it is written: every quote is closed, and it does not end with a backslash. No character is replaced by a similar one', v.pointer));
       if (role === 'device_readonly_shell') {
-        const roProblem = readonlyLinuxProblem(String(v.value));
+        const roProblem = readonlyLinuxRefusal(String(v.value));
         if (roProblem) { const told = toldOf(roProblem); out.push(refute(s, 'param_value', told.message, told.english, v.pointer)); }
       }
     }

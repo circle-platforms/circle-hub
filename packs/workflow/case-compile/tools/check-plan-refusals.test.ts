@@ -68,7 +68,7 @@ test('a plan that does not declare the recomposition it consumes gets the positi
   assert.equal(result.ok,false);
   const own=result.problems.filter(row=>row.code==='missing_input');assert.equal(own.length,1,JSON.stringify(result.problems));
   assert.equal(own[0]!.verdict,'inconc');
-  has(own[0]!.message,'/slots/plan/0/data/recomposition',JSON.stringify(RECEIPT),JSON.stringify(CASE_ID),'/fields/recomposition','doc:case-1','"assertions":["1"]','下一步');
+  has(own[0]!.message,'/slots/plan/0/data/recomposition',JSON.stringify(RECEIPT),JSON.stringify(CASE_ID),'/fields/recomposition','doc:case-1','"assertions":["1"]','Next: ');
 });
 
 test('the declaration that names an assertion the plan does not have is refuted with the plan\'s assertion ids', () => {
@@ -76,7 +76,7 @@ test('the declaration that names an assertion the plan does not have is refuted 
   const result=check(plan('doc:case-1',data as unknown as ReturnType<typeof goodData>),withProof());
   const own=result.problems.filter(row=>row.code==='case-compile.slots_invalid');assert.equal(own.length,1,JSON.stringify(result.problems));
   assert.equal(own[0]!.verdict,'fail');
-  has(own[0]!.message,JSON.stringify('expect_1'),'允许：1','下一步');
+  has(own[0]!.message,JSON.stringify('expect_1'),'allowed: 1','Next: ');
 });
 
 test('a block carrying precondition_source is told where the field is declared and what a block plan writes instead', () => {

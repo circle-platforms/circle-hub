@@ -1,7 +1,7 @@
 import TABLE from '../tables/blocks-format.json' with {type:'json'};
 import {encodeG,GSyntaxError,pythonTrim} from './generated/skills/runner-workbook/workbook-writer/g-syntax.ts';
 import type {PlanStep} from './slots.ts';
-import type {Refusal} from './refusal-english.ts';
+import type {Refusal} from './generated/skills/command-tools/command-check/grammar.ts';
 
 export interface CellSelection {
  table:{format:string;separator:string;columns:number;header:boolean};

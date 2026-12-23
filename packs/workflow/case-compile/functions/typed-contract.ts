@@ -9,7 +9,7 @@ import IDENTITY from '../tables/command-identity.schema.json' with {type:'json'}
 import type {CommandIdentity,DeclaredParameterType} from '../../../../contracts/generated/shared-interfaces.ts';
 import {isRecord} from './text.ts';
 import {addressKey} from './manifest.ts';
-import type {Refusal} from './refusal-english.ts';
+import type {Refusal} from './generated/skills/command-tools/command-check/grammar.ts';
 const Type=schema(TYPE),Role=schema(ROLE),Address=schema(ADDRESS),Identity=schema(IDENTITY);
 export interface ValueType {declaration:DeclaredParameterType;address_kind?:string;values?:string[];literal?:string;minimum?:number;maximum?:number;minLength?:number;maxLength?:number;pattern?:string}
 export interface RoleDeclaration {source:string;bed_member?:boolean}

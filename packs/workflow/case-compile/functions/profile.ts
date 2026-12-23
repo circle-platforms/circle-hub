@@ -6,7 +6,7 @@ import { isRecord } from './text.ts';
 import { runtimeMethod, sourceDocument, type RuntimeContract, type RuntimeEntry, type Problem } from './runtime-contract.ts';
 import { readAuthority } from './typed-contract.ts';
 import { addressKey, type ManifestBed } from './manifest.ts';
-import type { Refusal } from './refusal-english.ts';
+import type { Refusal } from './generated/skills/command-tools/command-check/grammar.ts';
 import { readManagedSessions, type ManagedSession } from './managed-sessions.ts';
 import { readTemplate, TemplateError } from './generated/skills/runner-workbook/workbook-writer/workbook-template.ts';
 export interface AllowedCall { reviewed?:boolean; object: string; method: string; parameters: Record<string, string>; unsupplied?: string[] }

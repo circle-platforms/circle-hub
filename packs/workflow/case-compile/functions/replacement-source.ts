@@ -4,8 +4,8 @@ import { readCommandPolicy } from './generated/skills/command-tools/command-chec
 import { commandDefinitions } from './command-obligations.ts';
 import { identityOf } from './typed-contract.ts';
 import { isRecord } from './text.ts';
-import { PLAN_DATA, refusalText, shownValue } from './refusal-form.ts';
-import { refusalEnglish, type Refusal } from './refusal-english.ts';
+import { refusalEnglish, PLAN_DATA, refusalText, shownValue } from './refusal-form.ts';
+import type { Refusal } from './generated/skills/command-tools/command-check/grammar.ts';
 
 export function isDocumentationAddress(text: string): boolean {
   const v4 = addressValue('ipv4', text);

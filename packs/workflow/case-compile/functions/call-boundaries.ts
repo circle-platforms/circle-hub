@@ -2,7 +2,7 @@ import {blockMeta,blockPointer} from './blocks.ts';
 import {runtimeMethod,type RuntimeContract} from './runtime-contract.ts';
 import type {RuntimeProfile} from './profile.ts';
 import type {PlanSlots} from './slots.ts';
-import type {Refusal} from './refusal-english.ts';
+import type {Refusal} from './generated/skills/command-tools/command-check/grammar.ts';
 /** message is for the people who read the Hub, english for the model that writes the plan. */
 export interface CallBoundaryGap {
  document:string;pointer:string;message:string;english:string;verdict:'fail';

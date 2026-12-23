@@ -16,7 +16,7 @@ import {identityOf,identityKey} from './typed-contract.ts';
 import {isGlobalOnlyCommand,isSessionTransitionCommand,readCommandPolicy,pathSegments,signatureAccess,within,writesConfiguration,type CommandPolicy} from './generated/skills/command-tools/command-check/command-policy.ts';
 import {readValueDomainClaims,valueDomainRefusals,TEXT_PARAMETER_TYPES,type ValueDomainClaim} from './generated/skills/command-tools/command-check/value-domain.ts';
 import {clip} from './text.ts';
-import type {Refusal} from './refusal-english.ts';
+import type {Refusal} from './generated/skills/command-tools/command-check/grammar.ts';
 import type {CommandIdentity} from '../../../../contracts/generated/shared-interfaces.ts';
 import type {CatalogEntry} from '../../../../contracts/src/tables.ts';
 import type {CommandParseStatus,Verdict} from '../../../../contracts/generated/vocabulary.ts';

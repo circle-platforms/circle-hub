@@ -3,8 +3,7 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from './canonical-json.ts';
 // Consume an admitted case artifact, not a review receipt or a self-described upload.
 import { acceptedPair, acceptsPack, envelope, object } from './recompose-evidence.ts';
-import { PLAN_DATA, listed, refusalText, shownValue, type RefusalForm } from './refusal-form.ts';
-import { listedEnglish, refusalEnglish, shownEnglish } from './refusal-english.ts';
+import { listedEnglish, refusalEnglish, shownEnglish, PLAN_DATA, listed, refusalText, shownValue, type RefusalForm } from './refusal-form.ts';
 import T from '../tables/recompose-format.json' with { type: 'json' };
 import type { PlanSlots } from './slots.ts';
 export function admittedRecomposition(runInput: any, resultInput: any, context: any, source: string, node: string) {

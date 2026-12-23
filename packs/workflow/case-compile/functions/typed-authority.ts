@@ -20,7 +20,7 @@ import {identityOf,identityKey,valueProblem,type Authority,type ValueType} from 
 import type {CommandIdentity} from '../../../../contracts/generated/shared-interfaces.ts';
 import type {Verdict} from '../../../../contracts/generated/vocabulary.ts';
 import {addressKey,addressValue} from './manifest.ts';
-import {readonlyLinuxProblem} from './readonly-linux.ts';
+import {readonlyLinuxRefusal} from './readonly-linux.ts';
 import {scriptGaps} from './script-method.ts';
 /** message: what the Hub keeps and shows, in Chinese. english: the same for the model that writes the plan. */
 export interface AuthorityGap { document: string; pointer: string; message: string; english?: string; verdict?:Verdict;obligation?:Record<string,unknown>;requested?:CallBoundaryGap['requested'];allowed_calls?:CallBoundaryGap['allowed_calls'];allowed_seats?:string[];step_pointer?:string;requested_output?:string;allowed_output_ids?:string[];expected_output?:string }
@@ -49,7 +49,7 @@ export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimePr
   for(const v of bound.values){if(omitted.has(v.name)){note(v.pointer,`参数 ${v.name} 已声明永不传入`,`parameter ${v.name} is declared as one that is never passed`,'fail');continue;}const p=a.parameters[v.name];if(!p){note(v.pointer,`参数 ${v.name} 的原合约类型与角色未声明`,`the contract declares no type and no role of parameter ${v.name}`);continue;}if(allowed.parameters[v.name]!==p.role){note(v.pointer,`参数 ${v.name} 的配置角色不等于合约闭集声明`,`the role that the profile gives parameter ${v.name} is not the one that the contract declares`,'fail');continue;}
    const kind=p.type.address_kind??p.type.declaration.catalog_type;if((kind==='ipv4'||kind==='ipv6')&&typeof a.roles[p.role]?.bed_member!=='boolean')note(v.pointer,'地址角色缺 bed_member 用途声明','the role of this address has no declaration of bed_member');
    const problem=cellInput(step)&&v.pointer===at+'/args/0'?null:valueProblem(p.type,v.value);if(problem)note(v.pointer,problem.message,problem.english,'fail');
-   if(p.role==='device_readonly_shell'){const readonlyProblem=readonlyLinuxProblem(String(v.value));if(readonlyProblem)note(v.pointer,readonlyProblem,undefined,'fail');}
+   if(p.role==='device_readonly_shell'){const refusal=readonlyLinuxRefusal(String(v.value));if(refusal)note(v.pointer,refusal.message,refusal.english,'fail');}
    if(p.role==='device_cli'){
     if(knownIds===null||knownIds.some(i=>i===null)){note(v.pointer,'用例声明身份结构未检查；修正 case_index 的明确声明后重检','the command identities that the case declares could not be read; correct the declarations in case_index, then check again');continue;}
     const parsed=resolution.byPointer.get(v.pointer)?.identity;const matches=parsed?[parsed]:[];

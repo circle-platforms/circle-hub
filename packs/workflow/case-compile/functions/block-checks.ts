@@ -1,7 +1,7 @@
 // Checks declarations and reference graphs, never evaluates a device response or guesses semantic roles from words.
 import TABLE from '../tables/blocks-format.json' with {type:'json'};
 import {blockMeta,blockPointer,type BlockMeta} from './blocks.ts';
-import {LISTED_LIMIT,listed,refusalText,shownValue,type RefusalForm} from './refusal-form.ts';
+import {listed,listedEnglish,refusalEnglish,refusalText,shownValue,type RefusalForm} from './refusal-form.ts';
 import {isRecord} from './text.ts';
 import type {PlanSlots,PlanStep} from './slots.ts';
 import type {RuntimeProfile} from './profile.ts';
@@ -11,9 +11,6 @@ import {bindArguments} from './binding.ts';
 import {readCommandPolicy} from './generated/skills/command-tools/command-check/command-policy.ts';
 import {commandDefinitions,writesConfigurationOf} from './command-obligations.ts';
 import type {ParsedCommandAt} from './plan-commands.ts';
-/** The English twins of listed and refusalText. refusal-form.ts gets both beside the Chinese ones; these two lines then go. */
-export const listedEnglish=(values:readonly string[],limit:number=LISTED_LIMIT):string=>!values.length?'none':values.slice(0,limit).join(', ')+(values.length>limit?`... (${values.length} total)`:'');
-export const refusalEnglish=(form:RefusalForm):string=>[form.what,...(form.place!==undefined?[`place: ${form.place}`]:[]),...(form.seen!==undefined?[`got: ${form.seen}`]:[]),...(form.allowed!==undefined?[`allowed: ${listedEnglish(form.allowed)}`]:[]),...(form.also??[]),`next: ${form.next}`].join('; ');
 /** One refusal for its two readers: message for the people on the Hub, english for the model that writes the plan. The English names a step by its place or its id, never by a number: the program puts steps of its own into the plan. */
 export interface Told {message:string;english:string}
 const say=(message:string,english:string):Told=>({message,english}),UNSAID=say('','');

@@ -63,7 +63,7 @@ test('what a refusal quotes from a command, from the author, from a check or fro
  // The author's own sentence stands in the frozen item and not in the plan.
  const read=readSlots(planDataOf(w.lower(flat(steps,bound)) as unknown as Record<string,unknown>));assert.ok(read.ok);
  const terms=(source:unknown)=>writerTerms(w.lower(flat(steps,bound)),read.slots,[],source)!.text('用例原句是 "step 5 returns ready"');
- assert.deepEqual([terms(null),terms([{expected:'step 5 returns ready'}])],['用例原句是 "step 2 returns ready"','用例原句是 "step 5 returns ready"']);
+ assert.deepEqual([terms(null),terms([{expected:'step 5 returns ready'}])],['用例原句是 "/steps/1 returns ready"','用例原句是 "step 5 returns ready"']);
 });
 
 test('every member of an answer that names a place names it in the file: the members of a problem, a quote that was not read, the step a hint names, and a field that is missing',()=>{
@@ -73,7 +73,7 @@ test('every member of an answer that names a place names it in the file: the mem
  assert.deepEqual([row!.pointer,row!.step_pointer,row!.requested_output],['/steps/1','/steps/1/args/0','/data/peer/log']);
  const unread=w.check(flat([steps[0]!,{...steps[1]!,precondition_locator:{atom_id:'a1'}} as never,device()],bound)).hub_checks!.flatMap(check=>check.unread??[]).map(one=>one.pointer);
  assert.ok(unread.includes('/steps/1/precondition_locator'),JSON.stringify(unread));
- assert.deepEqual([1,4,5].map(n=>writerTerms(lowered,read.slots)!.nameOf(n)),['the step the program added for step 1','step 2','step 3']);
+ assert.deepEqual([1,4,5].map(n=>writerTerms(lowered,read.slots)!.nameOf(n)),['the step the program added for /steps/0','/steps/1','/steps/2']);
  const made=blocks(steps,{...bound,slot_bindings:[{slot:'e1',assertions:['seen']}],criteria:[{id:'k1',literal:'ready'}]});
  assert.ok(w.check(made).problems.some(problem=>problem.pointer==='/criteria/0/locator'),JSON.stringify(w.check(made).problems));
 });
@@ -116,7 +116,7 @@ test('a field the program makes from another one is named by the one that is in 
  const quoted=w.check(plan({expects:[{after:3,locator:LOCATOR},judged]})).problems;
  assert.deepEqual(quoted.map(row=>row.pointer),['/expects/1/locator']);assert.match(quoted[0]!.message,/^The program makes quote from this field\. the quote of a model_judgment has to be taken word for word from an expected result of this case, /);
  const slots=w.check(plan({slot_bindings:[{slot:'e1',assertions:['7']}]})).problems;
- assert.deepEqual(slots.map(row=>row.pointer),['/slot_bindings']);assert.match(slots[0]!.message,/位置：\/slot_bindings\/0\/assertions\/0；看到："7"/);
+ assert.deepEqual(slots.map(row=>row.pointer),['/slot_bindings']);assert.match(slots[0]!.message,/\(at \/slot_bindings\/0\/assertions\/0; got "7"; /);
  const made=blocks(steps,{slot_bindings:[{slot:'e1',assertions:['seen']}]}),unknown=w.check({...made,blocks:(made.blocks as Array<Record<string,unknown>>).map((block,i)=>(i===1?{...block,locator:LOCATOR}:block))}).problems;
  assert.deepEqual(unknown.map(row=>row.pointer),['/blocks/1/locator']);assert.match(unknown[0]!.message,/^The program makes quote from this field\. unknown field quote .* at \/blocks\/<n>\/assertions\/<n>\/locator, /);
 });
@@ -127,7 +127,7 @@ test('a text about the links of a plan names a block by its id, also one that th
  assert.match(linked('b1','b0'),/`to` is b0, which stands before `from` \(b1\)/);
  for(const text of [linked('none','b2'),linked('b1','cleanup_b1'),linked('b1','b0')])assert.doesNotMatch(text,/[\u3000-\u9fff\uff00-\uffef]|\b(?:step|block) \d/);
 });
-test('a text that lists blocks lists those of the file',{todo:'ownList of check-plan.ts has to look for the English list of the ids (listedEnglish) as it does for the Chinese one'},()=>{
+test('a text that lists blocks lists those of the file',()=>{
  assert.match(linked('none','b2'),/allowed: `from` is the id of a step block of this plan: b0, b1, b2[;).]/);
  assert.match(linked('b1','cleanup_b1'),/The ids of the blocks of this plan, in its order: b0, b1, b2[;).]/);
 });

@@ -3,8 +3,7 @@
 import { actorFromPlan, unnamedSegment, type ExecutionScope } from './execution-context.ts';
 import { isRecord } from './text.ts';
 import { bindArguments } from './binding.ts';
-import { listed } from './refusal-form.ts';
-import { listedEnglish } from './refusal-english.ts';
+import { listedEnglish, listed } from './refusal-form.ts';
 import type { AllowedCall, RuntimeProfile } from './profile.ts';
 import { runtimeMethod, sourceDocument, type RuntimeContract, type RuntimeEntry } from './runtime-contract.ts';
 import type { PlanStep } from './slots.ts';
