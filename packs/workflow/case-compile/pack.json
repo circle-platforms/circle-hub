@@ -994,7 +994,7 @@
     },
     {
       "path": "samples/negative/typed-scenario_fidelity.json",
-      "sha256": "ed5a592ea6b02324c5397696abf1d95921080cdcaefa748ed9f70b444f863a6a",
+      "sha256": "6efc37324abdc8c21ae7e29073328a90ff0a60cb98cbdab4538bf03915030a55",
       "size": 26329
     },
     {
@@ -1129,7 +1129,7 @@
     },
     {
       "path": "samples/positive/typed-scenario_fidelity.json",
-      "sha256": "b7fb734ac0a33e795e500eb5d24b2a30d9e50bed7be2c8ef38a228186a114550",
+      "sha256": "a194ee07e61efef221465181566a9e0439253e6619a37208ae80e1a6aa944427",
       "size": 26284
     },
     {
