@@ -13,7 +13,7 @@ test('the packages that were put on every host stand once, and what one host has
 });
 
 test('the tools stand once for the hosts that have the same, and the ports in use by host', () => {
-  const read = (host: string, tools: string[], ports: number[]) => ({ host, text: ['# read 2026-01-03T10:00:00.000Z', 'Linux 5.4.0', ...tools.map((tool) => `/usr/bin/${tool}`), 'State Recv-Q Send-Q Local Address:Port Peer Address:Port', ...ports.map((port) => `LISTEN 0 128 0.0.0.0:${port} 0.0.0.0:*`), 'LISTEN 0 128 [::]:22 [::]:*'].join('\n') });
+  const read = (host: string, tools: string[], ports: number[]) => ({ host, text: ['# read 2026-01-03T10:00:00.000Z', 'Linux 5.4.0', ...tools.map((tool) => `/usr/bin/${tool}`), 'State Recv-Q Send-Q Local Address:Port Peer Address:Port', ...ports.map((port) => `LISTEN 0 128 127.0.0.1:${port} *:*`), 'LISTEN 0 128 [::]:22 [::]:*'].join('\n') });
   assert.deepEqual(hostFactLines({ python: [], environment: [read('host1', ['curl', 'openssl', 'python3'], [80, 22, 8001, 8002, 8003]), read('host2', ['curl', 'openssl'], [22])] }), [
     '- curl and openssl are on host1 and host2.', '- Ports in use: host1 22, 80, 8001-8003; host2 22 (read 2026-01-03).']);
 });
