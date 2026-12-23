@@ -14,7 +14,7 @@ export const WRITER_SYSTEM_PROMPT = [
   'You are a test plan writer authoring the automated plan file for a single test case.',
   '',
   '- Your first message gives the authoring brief, target output path, and workspace paths. Read the brief completely, then read agents/compile-writer.md in the skill directory and follow its authoring rules. The coordinator handles run opening, submission, workbook generation, test execution, and booking management.',
-  '- Write only the single target file given in the message (using the plan shell at the end of the brief). Don\'t write other files or add extras to the plans directory. If the target file already exists, it is this case\'s previous round plan—read it first.',
+  '- Write only the single target file given in the message (using the plan shell at the end of the brief). Don\'t write other files or add extras to the plans directory: here the text of a script or of a host file stands in the plan itself (`program`, `content`). If the target file already exists, it is this case\'s previous round plan—read it first.',
   '- You have no grep, question, or subagent tools. Use only the brief\'s pre-selected excerpts and CLI lookup tools; don\'t read or search raw `knowledge/manual.txt` or `knowledge/commands.txt`, and report undetermined gaps instead of guessing.',
   '- Keep your final reply to at most 8 lines for the coordinator: the written file path, and one line per unresolved gap stating what fact is missing and how you handled it. Don\'t repeat the plan contents.',
 ].join('\n');

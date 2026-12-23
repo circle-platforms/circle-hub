@@ -1016,7 +1016,12 @@ test('task-brief dispatches named roles using workspace paths and supports batch
     assert.equal(batchFidelity.status, 0, batchFidelity.stderr);
     const fidSummary = JSON.parse(batchFidelity.stdout);
     assert.equal(fidSummary.written, 2);
-    assert.ok((await readFile(join(workDir, 'audit-tasks', '00.aaaaaaaa.task.md'), 'utf8')).includes('fidelity-auditor'));
+    const auditTask = await readFile(join(workDir, 'audit-tasks', '00.aaaaaaaa.task.md'), 'utf8');
+    assert.ok(auditTask.includes('fidelity-auditor'));
+    // A writer keeps its programs in files beside the plan: what it is told to write is not one file alone, as it is for the other roles.
+    const beside = 'and the files beside it that it names';
+    for (const text of [singleRun.stdout, await readFile(join(workDir, 'briefs', 'single.task.md'), 'utf8')]) assert.ok(text.includes(beside), text.slice(0, 500));
+    assert.ok(!auditTask.includes(beside));
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -29,6 +29,7 @@ import { listedEnglish, listed, PLAN_DATA } from '../functions/refusal-form.ts';
 import { readSlots, type PlanSlots } from '../functions/slots.ts';
 import { planDataOf } from '../functions/subject.ts';
 import { assertNoLoweredLiterals, isPlanIr, lowerPlanIrRecord, type PlanReviewFlag } from '../functions/plan-ir.ts';
+import { gather, wholeBytes, type Gathered } from '../functions/plan-files.ts';
 import { isRecord, parseCliOptions, readObjectByRef } from '../functions/text.ts';
 import { parsedPlanFile } from './submit-plans.ts';
 import { resolveCwdRoots, resolveExistingFileInsideCwd, resolveRun } from './workspace-path.ts';
@@ -287,7 +288,8 @@ function hostFileProblems(ir: Record<string, unknown>): CheckProblem[] {
   })];
 }
 
-export function checkPlanObject(file: string, parsed: unknown, run?:unknown,catalog?:LockedTree,late?:RunLate|null,ready:ReadonlyArray<{path:string;text:string}>=[],objects?:Readonly<Record<string,unknown>>,priorRejections:readonly PriorDeviceRejection[]=[]): PlanCheckResult {
+/** notRead: the texts of the plan that its files beside it do not give (functions/plan-files.ts). */
+export function checkPlanObject(file: string, parsed: unknown, run?:unknown,catalog?:LockedTree,late?:RunLate|null,ready:ReadonlyArray<{path:string;text:string}>=[],objects?:Readonly<Record<string,unknown>>,priorRejections:readonly PriorDeviceRejection[]=[],notRead:Gathered['problems']=[]): PlanCheckResult {
   const problems: CheckProblem[] = [];
   let advice: string[] = [];
   if (!isRecord(parsed)) {
@@ -343,7 +345,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
   let reviewFlags: PlanReviewFlag[] = [];
   if (isPlanIr(expanded.value)) {
     written = expanded.value;
-    const preProblems = [...assertNoLoweredLiterals(expanded.value), ...hostFileProblems(expanded.value)];
+    const preProblems = [...notRead, ...assertNoLoweredLiterals(expanded.value), ...hostFileProblems(expanded.value)];
     if (preProblems.length) {
       return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: expansionsInEnglish(file, expanded.expansions), counts: null, problems: preProblems.map((p) => ({ code: p.code, verdict: 'fail', pointer: p.pointer, message: p.message })) };
     }
@@ -628,7 +630,9 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
           continue;
         }
         const itemPrior = await priorRejectionsBeside(fullPath, isRecord(parsed) && typeof parsed.item === 'string' && parsed.item.trim() ? parsed.item.trim() : null, frozen?.directory.lexical);
-        const res = checkPlanObject(name, parsed, run, catalog, late, [], objects, itemPrior);
+        const whole = await gather(parsed, args.file);
+        const res = checkPlanObject(name, whole.plan, run, catalog, late, [], objects, itemPrior, whole.problems);
+        if (whole.advice.length) res.advice = [...whole.advice, ...res.advice ?? []];
         if (res.item) {
           const earlier = seenItems.get(res.item);
           if (earlier !== undefined) {
@@ -740,21 +744,30 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
       return { code: 0, stdout, stderr };
     }
 
+    // The programs and texts beside the plan are checked in their places of it. The pipeline puts the same bytes in the place of the plan, and finds this answer under them.
+    const whole = await gather(parsed, dirname(args.file)), planBytes = wholeBytes(bytes, parsed, whole.plan);
+    parsed = whole.plan;
+    // Not kept with the answer, whose key does not say what lies beside the plan.
+    const told = (reply: CachedCheckReply): CachedCheckReply => {
+      if (!whole.advice.length) return reply;
+      const payload = JSON.parse(reply.stdout) as Record<string, unknown>;
+      return { ...reply, stdout: JSON.stringify({ ...payload, advice: [...whole.advice, ...(Array.isArray(payload.advice) ? payload.advice : [])] }) + '\n' };
+    };
     const ready = readyPlansBeside(args.file);
     const parsedItem = isRecord(parsed) && typeof parsed.item === 'string' && parsed.item.trim() ? parsed.item.trim() : null;
     const priorRejections = await priorRejectionsBeside(args.file, parsedItem, frozen?.directory.lexical);
     let cachePath: string | null = null, cacheKey: string | null = null;
-    if (frozen !== undefined && runBytes !== undefined && CODE_DIGEST !== null) {
+    if (frozen !== undefined && runBytes !== undefined && CODE_DIGEST !== null && !whole.problems.length) {
       const kDir = join(frozen.directory.lexical, 'knowledge');
       const kNames = (await readdir(kDir).catch(() => [] as string[])).filter((n) => n === 'nodes.jsonl' || n.endsWith('.txt')).sort();
       const kHashes = await Promise.all(kNames.map(async (n) => [n, sha256(await readFile(join(kDir, n)))] as const));
       const lateBytes = await readFile(join(frozen.directory.lexical, LATE_FILE)).catch(() => null);
       cachePath = join(frozen.directory.lexical, CHECK_CACHE_FILE);
       // Key Hub checks solely on frozen inputs + plan bytes so parallel sibling ready-plans do not invalidate the Hub check cache.
-      cacheKey = sha256(JSON.stringify({ code: CODE_DIGEST, file: name, plan: sha256(bytes), run: sha256(runBytes), knowledge: kHashes, late: lateBytes ? sha256(lateBytes) : null, objects: objects ? Object.keys(objects).sort() : [], ...(priorRejections.length > 0 ? { prior_rejections: priorRejections } : {}) }));
+      cacheKey = sha256(JSON.stringify({ code: CODE_DIGEST, file: name, plan: sha256(planBytes), run: sha256(runBytes), knowledge: kHashes, late: lateBytes ? sha256(lateBytes) : null, objects: objects ? Object.keys(objects).sort() : [], ...(priorRejections.length > 0 ? { prior_rejections: priorRejections } : {}) }));
       const cached = (await readPlanCache(cachePath))[cacheKey];
       if (cached && typeof cached.code === 'number' && typeof cached.stdout === 'string' && typeof cached.stderr === 'string') {
-        if (ready.length === 0) return cached;
+        if (ready.length === 0) return told(cached);
         const cfg = frozenConfig(run, objects);
         if (cfg?.valid && catalog !== undefined && isRecord(run)) {
           try {
@@ -771,19 +784,19 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
               const payload = JSON.parse(cached.stdout) as Record<string, unknown>;
               const recomputed = [...adviceOnRepeats(rec, priorRejections), ...adviceForRun(slots.slots, cfg.contract!, cfg.profile!, cfg.beds!, ready), ...adviceOnTexts(slots.slots, rec)];
               if (recomputed.length > 0) payload.advice = recomputed; else delete payload.advice;
-              return { code: cached.code, stdout: JSON.stringify(payload) + '\n', stderr: cached.stderr };
+              return told({ code: cached.code, stdout: JSON.stringify(payload) + '\n', stderr: cached.stderr });
             }
           } catch { }
         }
       }
     }
-    const res = checkPlanObject(name, parsed, run, catalog, late, ready, objects, priorRejections);
+    const res = checkPlanObject(name, parsed, run, catalog, late, ready, objects, priorRejections, whole.problems);
     stdout = JSON.stringify({ mode: 'plan', ...res }) + '\n';
     const reply: CachedCheckReply = res.ok
       ? { code: 0, stdout, stderr: '' }
       : { code: 1, stdout, stderr: formatProblemError('invalid_parameters', `${name} failed local checks`, res.problems, planNextStep(res.problems)) + '\n' };
     if (cachePath !== null && cacheKey !== null) await writePlanCache(cachePath, cacheKey, reply);
-    return reply;
+    return told(reply);
   } catch (error) {
     return { code: 1, stdout, stderr: englishCallError(error) + '\n' };
   }

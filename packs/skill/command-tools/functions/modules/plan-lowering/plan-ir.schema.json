@@ -600,8 +600,7 @@
         "additionalProperties": false,
         "required": [
           "name",
-          "purpose",
-          "program"
+          "purpose"
         ],
         "properties": {
           "name": {
@@ -726,8 +725,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "path",
-        "content"
+        "path"
       ],
       "properties": {
         "path": {
@@ -735,6 +733,10 @@
           "minLength": 1
         },
         "content": {
+          "type": "string",
+          "minLength": 1
+        },
+        "from": {
           "type": "string",
           "minLength": 1
         }

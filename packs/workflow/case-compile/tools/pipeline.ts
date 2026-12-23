@@ -3,8 +3,8 @@ import { misreadChecks } from '../functions/host-reply.ts';
 import { settleNoteParts, type NoteSources } from '../functions/note-parts.ts';
 import { NOTE_MAX } from '../functions/generated/skills/failure-attribution/attribution/core.ts';
 import { spawn } from 'node:child_process';
-import { copyFile, mkdir, open, readFile, readdir, writeFile, rename, rm, lstat } from 'node:fs/promises';
-import { constants, existsSync, realpathSync } from 'node:fs';
+import { copyFile, mkdir, readFile, readdir, writeFile, rename, rm, lstat } from 'node:fs/promises';
+import { existsSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { basename, dirname, isAbsolute, join, normalize, resolve } from 'node:path';
@@ -26,6 +26,7 @@ import { carryPlansRun } from '../functions/carry-plans.ts';
 import { readTreeTexts, underTree, type TreeTexts } from '../functions/carry-knowledge.ts';
 import { hostShells, withHostWidth, type IsShell } from '../functions/host-width.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
+import { gather, isAmong, ownFile, planText, spread, wholeBytes } from '../functions/plan-files.ts';
 import { extractPriorDeviceRejections, rejectedAdaptations, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { authoredWords, endsForConflict, planOriginal, reworkConflicts } from '../functions/rework-conflicts.ts';
 import { canonicalPath, commandPath, policyOf } from '../functions/authoring-brief.ts';
@@ -55,7 +56,7 @@ import { COMPILE_DIRECTORIES, JEV_KEY_LOCAL_STOP, JEV_KEY_STOP, judgedPlanRun, l
 import { SCOPES, FINAL_DELIVERY, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
 import { GENERATOR } from '../functions/generate.ts';
 import { getRetrying, readSubmittedFileBytes, type RetryControl } from '../functions/hub-retry.ts';
-import { MAX_BYTES, RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
+import { RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 
 export type Stage = 'queued' | 'recomposing' | 'accepted' | 'writing' | 'auditing' | 'ready' | 'stopped' | 'excluded';
 export interface CaseState {
@@ -103,9 +104,9 @@ export interface CaseState {
   action?: Action;
   pending?: string;
   ready_sha256?: string;
-  /** The digest of the plan file as the writer now at work found it; empty when there was none. */
+  /** The digest of the plan as the writer now at work found it (writerPlan: with the texts of the files beside it); empty when there was none. */
   draft_sha256?: string;
-  /** The digest of the plan file that holds what ran on the device last, as it was given back for the rework; absent where the file is a later draft. */
+  /** The digest of the plan that ran on the device last, as it was given back for the rework; absent where the file is a later draft. */
   ran_sha256?: string;
   audits?: number;
   /** The blind audit of the case is due and no subagent has been given it yet (stage 'auditing'): fill gives it a place after the cases that wait for a recomposition or for a writer. */
@@ -363,10 +364,13 @@ async function dispatchRecompose(state: PipelineState, c: CaseState, gates: Pick
   c.stage = 'recomposing'; c.attempts.recompose = attempt; delete c.carry; delete c.pending;
   return (c.action = taskFor(c, 'recompose', RECOMPOSER, brief.stdout.trim()));
 }
-/** A case's plan directory holds its one plan file. A scratch file a writer leaves beside it (a probe.json, say) is read as a plan by the gates that scan the directory, which then refuse the case every time. */
-export async function pruneStrayPlanFiles(plansDir: string, expectedFile: string): Promise<void> {
+/**
+ * A case's plan directory holds its one plan file. A scratch file a writer leaves beside it (a probe.json, say) is read as a plan by the gates that scan the directory, which then refuse the case every time.
+ * With `beside`, the files the plan names, every other file goes: no writer can delete one, and what a round gave up would be taken for a later script of that name.
+ */
+export async function pruneStrayPlanFiles(plansDir: string, expectedFile: string, beside?: readonly string[]): Promise<void> {
   for (const name of await readdir(plansDir).catch(() => [] as string[])) {
-    if (name.endsWith('.json') && name !== expectedFile) await rm(join(plansDir, name), { force: true }).catch(() => undefined);
+    if (name !== expectedFile && (beside ? !isAmong(name, beside) : name.endsWith('.json'))) await rm(join(plansDir, name), { force: true }).catch(() => undefined);
   }
 }
 const digestOf = (data: string | Uint8Array): string => createHash('sha256').update(data).digest('hex');
@@ -379,32 +383,45 @@ function writerFile(c: CaseState): string {
   return path;
 }
 
-async function writerBytes(path: string): Promise<Buffer | null> {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((e: NodeJS.ErrnoException) => {
-    if (e.code !== 'ENOENT') throw e;
-  });
-  if (!file) return null;
-  try {
-    const info = await file.stat();
-    if (!info.isFile() || info.nlink !== 1 || info.uid !== process.getuid!() || (info.mode & 0o022) || info.size > MAX_BYTES)
-      throw new CallFailure('invalid_parameters', `--state 里的编写目标 ${path} 不符合文件要求`, '目标须为当前用户独有写权限的普通文件，只有一个硬链接，大小不超过 Hub 客户端读取文件的上限', inEnglish(`the plan file ${path} is not taken`, `The plan is a regular file with one hard link that only its owner can write, of at most ${MAX_BYTES} bytes`));
-    return await file.readFile();
-  } finally { await file.close(); }
+/** What a writer left, as one plan with the texts of the files beside it, and the bytes of that plan, which every digest is taken of. `apart`: the file itself does not hold these bytes. */
+async function writerPlan(path: string): Promise<{ plan: unknown; bytes: Buffer; files: string[]; apart: boolean } | null> {
+  const found = await ownFile(path);
+  if (found === null) return null;
+  if (typeof found === 'string') throw new CallFailure('invalid_parameters', `--state 里的编写目标 ${path} 不符合文件要求`, '目标须为当前用户独有写权限的普通文件，只有一个硬链接，大小不超过 Hub 客户端读取文件的上限', inEnglish(`the plan file ${path} ${found}`, 'The plan is a regular file with one hard link that only its owner can write'));
+  let written: unknown = null;
+  try { written = JSON.parse(found.toString('utf8')); } catch { /* left unfinished: its bytes are what there is */ }
+  const { plan, files } = await gather(written, dirname(path));
+  return { plan, bytes: wholeBytes(found, written, plan), files, apart: plan !== written };
+}
+const writerBytes = async (path: string): Promise<Buffer | null> => (await writerPlan(path))?.bytes ?? null;
+/** Puts a plan in the place of the one a writer left. The files that it holds the texts of now go after it: until then a text is in both, and the one in the plan is taken. */
+async function putPlan(path: string, bytes: string | Uint8Array, files: readonly string[]): Promise<void> {
+  await replaceFile(path, bytes);
+  for (const name of files) await rm(join(dirname(path), name), { force: true });
+}
+/** The same plan in other words is still what ran, and what its writer found. */
+function sameInWords(c: CaseState, before: string | Uint8Array, after: string | Uint8Array): void {
+  for (const name of ['ran_sha256', 'draft_sha256'] as const) if (c[name] === digestOf(before)) c[name] = digestOf(after);
 }
 
 /** The plan as its writer handed it in, kept outside plan/ (whose other files are removed): the audit writes the converted plan over the draft, and a writer that is given that can only write the whole of it again. */
 const draftFile = (c: CaseState): string => join('cases', c.k, 'source', `${c.plan.index}.json`);
-async function giveBackDraft(c: CaseState): Promise<void> {
-  const file = writerFile(c), now = await readJson(file).catch(() => null), kept = await readJson(draftFile(c)).catch(() => null);
+/** The files that stand beside the draft its writer is given, or null where the plan file holds no draft. */
+async function giveBackDraft(c: CaseState): Promise<string[] | null> {
+  const file = writerFile(c), found = await writerPlan(file).catch(() => null), now = found?.plan ?? null, kept = await readJson(draftFile(c)).catch(() => null);
   const draft = isPlanIr(now) ? now : now !== null && isPlanIr(kept) ? kept : null;
-  if (draft === null) return;
+  if (found === null || draft === null) return null;
   // A rework of the pack before may have put the draft in place already; the plan it was sent as is then the ready one.
-  const given = await withToolTexts(draft as unknown as Record<string, unknown>, isPlanIr(now) ? await readJson(join('cases', c.k, 'ready', `${c.plan.index}.json`)).catch(() => null) : now);
-  if (given === null || given === now) return;
-  const before = digestOf(await readFile(file));
-  await replaceFile(file, given === kept ? await readFile(draftFile(c)) : JSON.stringify(given, null, 1) + '\n');
-  // The same plan in other words is still what ran.
-  if (isPlanIr(now) && c.ran_sha256 === before) c.ran_sha256 = digestOf(await readFile(file));
+  const whole = await withToolTexts(draft as unknown as Record<string, unknown>, isPlanIr(now) ? await readJson(join('cases', c.k, 'ready', `${c.plan.index}.json`)).catch(() => null) : now);
+  if (whole === null) return null;
+  const { plan, files } = spread(whole);
+  if (plan !== now || found.apart) {
+    // The files stand before the plan that needs them: a command stopped in between leaves a plan that has the texts itself.
+    for (const [name, text] of files) await replaceFile(join(dirname(file), name), text);
+    await putPlan(file, plan === kept ? await readFile(draftFile(c)) : planText(plan), found.files.filter((name) => !isAmong(name, files.keys())));
+    if (isPlanIr(now)) sameInWords(c, found.bytes, (await writerBytes(file))!);
+  }
+  return [...files.keys()];
 }
 const SENT_PART = /^printf %s ([A-Za-z0-9+/=]+) (>>?)(\/tmp\/[A-Za-z0-9_.-]+)\.b64( && base64 -d )?/;
 /**
@@ -447,8 +464,9 @@ function sentFiles(sent: unknown): Map<string, string> | null {
 }
 /** The case goes back to its writer after a device run: the plan file is what ran, and the writer has to leave another. */
 async function giveBackRun(c: CaseState): Promise<void> {
-  await giveBackDraft(c);
-  const bytes = await writerBytes(writerFile(c));
+  const file = writerFile(c);
+  await pruneStrayPlanFiles(dirname(file), basename(file), await giveBackDraft(c) ?? []);
+  const bytes = await writerBytes(file);
   if (bytes) c.ran_sha256 = digestOf(bytes); else delete c.ran_sha256;
 }
 
@@ -468,15 +486,14 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   note = [note, await siblingReference(state, c)].filter(Boolean).join('; ') || undefined;
   note = [note, await deviceReadReference(state, c, gates).catch(() => undefined)].filter(Boolean).join('; ') || undefined;
   // Of 29 writers of a rework 15 read the plan as it was sent first and four never opened the file they had to change.
-  const own = await readJson(file).catch(() => null), kept = await readJson(draftFile(c)).catch(() => null);
-  if (isPlanIr(own) || own !== null && isPlanIr(kept)) note = [note, `The output file ${file} already holds the plan of this case as its writer handed it in (plan-ir@1)`].filter(Boolean).join('; ');
-  else if (own !== null) note = [note, `The output file ${file} holds the last plan of this case as the program sent it (slots.plan); no draft of it was kept, so the whole plan is written anew as plan-ir@1`].filter(Boolean).join('; ');
+  const beside = await giveBackDraft(c);
+  if (beside !== null) note = [note, `The output file ${file} already holds the plan of this case as its writer handed it in (plan-ir@1)${beside.length ? `, with ${beside.join(', ')} beside it` : ''}`].filter(Boolean).join('; ');
+  else if (await readJson(file).catch(() => null) !== null) note = [note, `The output file ${file} holds the last plan of this case as the program sent it (slots.plan); no draft of it was kept, so the whole plan is written anew as plan-ir@1`].filter(Boolean).join('; ');
   const prior = c.prior ?? [];
   const history = prior.length ? ['--round', String(prior.length + 1), ...(roundLimit(c) !== MAX_ROUNDS ? ['--round-limit', String(roundLimit(c))] : []), '--prior-plans', prior.map((p) => p.plans).join(','), '--prior-returns', prior.map((p) => p.returns).join(','), ...(prior.some((p) => p.notes) ? ['--prior-notes', prior.map((p) => p.notes ?? '-').join(',')] : [])] : [];
   const task = join('tasks', 'write', prior.length ? `${c.k}-r${prior.length + 1}-${attempt}.md` : `${c.k}-${attempt}.md`);
   const brief = await gates.run('case-compile', 'task-brief.ts', ['--role', 'write', '--case', c.autoid, '--brief', join(state.plan_dir, 'briefs', `${runIndex(c)}.md`), '--out', join('cases', c.k, 'plan', `${c.plan.index}.json`), '--task-file', task, '--run', state.plan_dir, ...history, ...(note ? ['--note', note] : [])]);
   if (brief.code !== 0) throw new Error(`生成编写任务失败（${c.autoid}）：${words(brief)}`);
-  await giveBackDraft(c);
   const found = await writerBytes(file);
   c.draft_sha256 = found ? digestOf(found) : '';
   c.stage = 'writing'; c.attempts.write = attempt; delete c.carry; delete c.pending; delete c.judge_gate; delete c.device_passed; c.audits = 0;
@@ -1129,10 +1146,12 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
     c.carry = forWriter.slice(0, NOTE_CHARS);
     return null;
   };
-  let bytes: Buffer | null;
-  try { bytes = await writerBytes(writerFile(c)); }
+  let left: Awaited<ReturnType<typeof writerPlan>>;
+  try { left = await writerPlan(writerFile(c)); }
   catch (error) { delete c.judge_gate; stop(c, error instanceof Error ? error.message : String(error), 'plan_missing'); c.carry = englishFact(error).slice(0, NOTE_CHARS); return null; }
-  if (!bytes) return finished ? rejected(`没有写出 ${plan}`, `Did not write ${plan}`, 'plan_missing') : null;
+  if (!left) return finished ? rejected(`没有写出 ${plan}`, `Did not write ${plan}`, 'plan_missing') : null;
+  // Whatever reads the plan from here on finds one file with everything in it. A text that could not be put in is missing there too, and the check names its file.
+  if (left.apart) await putPlan(plan, left.bytes, left.files);
   // Remove stray sibling *.json scratch files before directory-scanning gates (cmd-verify-plumb.ts --plans).
   await pruneStrayPlanFiles(plans, `${c.plan.index}.json`);
   const checked = await g.run('case-compile', 'check-plan.ts', ['--file', plan, '--run', state.plan_dir]);
@@ -1146,7 +1165,7 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   const declared = await readJson(plan).catch(() => null);
   if (isPlanIr(declared)) { await mkdir(dirname(draftFile(c)), { recursive: true }); await replaceFile(draftFile(c), await readFile(plan)); }
   if (isRecord(declared) && declared.handling === 'skipped') { stop(c, `编写模型声明跳过：${String(declared.reason ?? '')}`, 'writer_skipped'); return null; }
-  return checkJudgment(state, c, g, 'commands', digestOf(bytes), carried);
+  return checkJudgment(state, c, g, 'commands', digestOf(left.bytes), carried);
 }
 
 async function checkJudgment(state: PipelineState, c: CaseState, g: Gates, from: JudgeStage, planSha: string, carried = false): Promise<Action | null> {
@@ -1481,6 +1500,8 @@ export async function resume(state: PipelineState, g: Gates): Promise<Step> {
   const running = state.cases.filter(c => atWork(c) && !c.pending);
   const lost = running.filter(c => c.action?.label !== labelOf(c));
   if (lost.length) throw new CallFailure('invalid_parameters', `这份状态没有记下 ${lost.map(labelOf).join('、')} 派出的任务`, '请检查原流水线的状态文件');
+  // A launch that ended while the plan of a writer was judged left it as one file. That writer is called again, and finds the texts beside the plan as its task says.
+  for (const c of running) if (c.stage === 'writing' && isPlanIr(await readJson(join('cases', c.k, 'plan', `${c.plan.index}.json`)).catch(() => null))) await giveBackDraft(c).catch(() => null);
   return summary(state, running.map(c => c.action!));
 }
 
@@ -2139,18 +2160,19 @@ async function shellsOf(planDir: string): Promise<IsShell> {
 async function plansAsNow(state: PipelineState, kept: string, before: readonly TreeTexts[], now: TreeTexts | null, isShell: IsShell): Promise<Map<CaseState, string[]>> {
   const stale = new Map<CaseState, string[]>();
   for (const c of state.cases) for (const part of ['plan', 'ready', 'source']) {
-    const file = join('cases', c.k, part, `${c.plan.index}.json`), text = await readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error; return null; });
-    let plan: unknown;
-    try { plan = text === null ? null : JSON.parse(text); } catch { continue; } // a file its writer left unfinished
+    const file = join('cases', c.k, part, `${c.plan.index}.json`), found = await readFile(file).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error; return null; });
+    let own: unknown;
+    try { own = found === null ? null : JSON.parse(found.toString('utf8')); } catch { continue; } // a file its writer left unfinished
+    // A writer that was stopped at its work left the plan with its texts beside it.
+    const { plan, files } = await gather(own, dirname(file));
     const { value: read, changed } = now ? underTree(plan, before, now) : { value: plan, changed: [] }, value = part === 'plan' ? withHostWidth(read, isShell) : read;
     if (changed.length) stale.set(c, [...new Set([...(stale.get(c) ?? []), ...changed])]);
-    if (text === null || JSON.stringify(value) === JSON.stringify(plan)) continue;
-    const written = collapseJsonText(JSON.stringify(value, null, 1) + '\n'), was = join(kept, c.k, part);
+    if (found === null || JSON.stringify(value) === JSON.stringify(plan)) continue;
+    const bytes = wholeBytes(found, own, plan), written = collapseJsonText(planText(value)), was = join(kept, c.k, part);
     await mkdir(was, { recursive: true });
-    await copyFile(file, join(was, basename(file)));
-    await replaceFile(file, written);
-    // The file is still what ran, or what its writer found.
-    if (part === 'plan') for (const name of ['ran_sha256', 'draft_sha256'] as const) if (c[name] === digestOf(text)) c[name] = digestOf(written);
+    await writeFile(join(was, basename(file)), bytes, { mode: 0o600 });
+    await putPlan(file, written, files);
+    if (part === 'plan') sameInWords(c, bytes, written);
   }
   return stale;
 }
