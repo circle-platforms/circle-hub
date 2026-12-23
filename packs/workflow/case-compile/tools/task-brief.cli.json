@@ -59,6 +59,14 @@
       "type": "text"
     },
     {
+      "name": "given",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<lines of reference>",
+      "type": "text"
+    },
+    {
       "name": "round",
       "required": false,
       "kind": "string",
@@ -234,6 +242,11 @@
         {
           "name": "note",
           "placeholder": "<note>",
+          "optional": true
+        },
+        {
+          "name": "given",
+          "placeholder": "<lines of reference>",
           "optional": true
         },
         {
@@ -519,6 +532,11 @@
         {
           "name": "note",
           "placeholder": "<note>",
+          "optional": true
+        },
+        {
+          "name": "given",
+          "placeholder": "<lines of reference>",
           "optional": true
         },
         {

@@ -66,7 +66,7 @@ test('T1b #11 unrelated unavailable tools do not receive an invented Hub detour'
 });
 test('T1b #12 writer teaching quotes paths; safe double quotes and workspace delete follow T5 while percent escapes stay literal', async()=>{
   const writer=renderAgentDefinition(resolveSubagentRole('plan')!);
-  assert.ok(!writer.includes('<技能目录>') && writer.includes('check-plan.ts --file'), 'B7: agent definition leaves path injection to task-brief');
+  assert.ok(writer.includes('`check-plan.ts`') && !/<技能目录>|\bnode ['"/]/.test(writer), 'B7: the role names the check, and its command with the paths stands in the task');
   const f=fixture();try{
     writeFileSync(f.file,'export function reader(){}\n');
     const command=`node '${f.file}' --out 'out/有 空格.json' <<'EOF'\n%HUB_TOKEN%\nEOF`;

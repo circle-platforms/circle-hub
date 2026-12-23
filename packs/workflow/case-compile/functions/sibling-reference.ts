@@ -123,6 +123,6 @@ export function chooseSiblings(needed: ReadonlySet<string>, siblings: readonly S
 const quoted = (text: string): string => (text.length > 160 ? `"${text.slice(0, 160)}..."` : `"${text}"`);
 export function siblingNote(chosen: ReadonlyArray<Pick<ChosenSibling, 'path' | 'shared' | 'author'> & { own?: readonly string[] }>): string | undefined {
   if (chosen.length === 0) return undefined;
-  const listed = chosen.map((row) => `${row.path} (${row.own?.length ? `sends ${row.own.map((head) => `"${head}"`).join(' and ')}, as the steps of this case do; ` : ''}${row.shared} shared command shapes${row.author ? `. What its author wrote: ${quoted(row.author.steps)}, expected: ${quoted(row.author.expected)}` : ''})`).join(', ');
-  return `For reference: what was sent and checked by plans of this compile that passed on the device and use the same commands as this case: ${listed}. Each plan carries its own full configuration. The device is cleared before each case starts`;
+  const listed = chosen.map((row) => `${row.path} (${row.own?.length ? `sends ${row.own.map((head) => `"${head}"`).join(' and ')}, as the steps of this case do; ` : ''}${row.shared} in common${row.author ? `. What its author wrote: ${quoted(row.author.steps)}, expected: ${quoted(row.author.expected)}` : ''})`).join(', ');
+  return `Plans of this compile that passed on the device and send commands of this case, each file with what was sent and checked: ${listed}`;
 }

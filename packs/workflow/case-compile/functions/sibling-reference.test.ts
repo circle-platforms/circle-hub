@@ -41,6 +41,7 @@ test('plans that passed on the device and share at least two command shapes are 
   const note = siblingNote(chosen)!;
   const at = (path: string) => note.indexOf(path);
   assert.ok(at('cases/00/plan/00.json') >= 0 && at('cases/00/plan/00.json') < at('cases/01/plan/01.json'), 'the plan that shares more commands is named first');
+  assert.equal(note, 'Plans of this compile that passed on the device and send commands of this case, each file with what was sent and checked: cases/00/plan/00.json (4 in common), cases/01/plan/01.json (2 in common)');
   for (const path of ['cases/02/plan/02.json', 'cases/04/plan/04.json']) assert.equal(note.includes(path), false, `${path} is not named: it shares too little, or it has not passed on the device`);
   assert.equal(siblingNote(chooseSiblings(needed, siblings.slice(2, 3))), undefined, 'one shared shape is not enough to name a plan');
 });
@@ -74,7 +75,7 @@ test('the plans that check the output of the case\'s own commands come first, th
   assert.deepEqual(names(['show pool table 100 "vs=v1"'], 4), ['63', '62', '05', '00'], 'the same keyword, then a number, then the same command, then a plan that only sends it; one that never passed is no model');
   assert.deepEqual(names(['show pool table']), ['05', '62'], 'as the case writes it');
   assert.deepEqual(names([]), ['00', '05'], 'without a command of its own the shared set-up decides, as before');
-  assert.match(siblingNote(chooseSiblings(needed, siblings, { commands: ['show pool table "vs=v1"'] }))!, /63 \(sends "show pool table", as the steps of this case do; 3 shared command shapes\)/);
+  assert.match(siblingNote(chooseSiblings(needed, siblings, { commands: ['show pool table "vs=v1"'] }))!, /63 \(sends "show pool table", as the steps of this case do; 3 in common\)/);
 });
 
 test('the commands of a case are those its recomposition gives for the author\'s steps, and a plan checks what an assertion, a kept text or a comparison reads', () => {
@@ -97,6 +98,6 @@ test('of plans that check the same command the one whose author asks for the sam
   assert.deepEqual(chosen.map((row) => row.path), ['21', '40', '11', '03']);
   assert.deepEqual(chooseSiblings(new Set(), siblings, { commands: ['show pool table'] }, 4).map((row) => row.path), ['03', '11', '21', '40'], 'without the sentences the order is that of the numbers');
   assert.deepEqual(chooseSiblings(new Set(), siblings, { author }), [], 'a like sentence alone is no reason to show a plan');
-  assert.match(siblingNote(chosen.slice(0, 1))!, /0 shared command shapes\. What its author wrote: "上限设为 1，客户端开出第二个流", expected: "给出错误码"\)/);
+  assert.match(siblingNote(chosen.slice(0, 1))!, /0 in common\. What its author wrote: "上限设为 1，客户端开出第二个流", expected: "给出错误码"\)/);
   assert.deepEqual([authorWords(null), authorWords({ fields: { atoms: [] } })], [null, null]);
 });

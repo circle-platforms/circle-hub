@@ -1,119 +1,120 @@
 # plan-ir@1 fields (authoring IR; generated from plan-ir.schema.json and tables/plan-ir-notes.json; * = required; "—" introduces the field description)
 
-schema*: const "plan-ir@1" — Set this value so check-plan.ts and submit tools read the file as plan-ir@1 and lower it to the Hub submission shape
-item*: string (non-empty) — Item ID of this test case (id in items/<n>.json)
-handling*: "handled" | "skipped" — handled: write the plan; skipped: skip this test case, supply reason, and omit plan content
-reason: string (non-empty) — Required when handling is skipped: why this test case is skipped
-text: string (non-empty) — One-sentence summary of this plan; if omitted, the tool fills a default line
-address_bindings: object — Name each test-environment address used in the plan here (keys use letters, digits, and underscores only), then reference ${addr:<key>} in commands, assertions, and expectations so lowering substitutes the selected address; don't hardcode inventory addresses directly in the plan:
+schema*: const "plan-ir@1" — Always this value
+item*: string (non-empty) — The id of the case, as the task gives it
+handling*: "handled" | "skipped" — handled: there is a plan. skipped: there is none, and reason says why
+reason: string (non-empty) — With skipped: why the case has no plan, in Chinese, for the people who read the report
+text: string (non-empty) — One Chinese sentence: what this plan does
+address_bindings: object — The addresses of the test environment that the plan uses, each under a key of letters, digits and _. ${addr:<key>} stands for the address in a command, a program or a text that is looked for; an address of the environment that is written out there is refused:
   <name>: object:
-    role*: "dut_interface" | "backend_server" | "client_host" | "leased_ip" | "custom" — Where to select the address. dut_interface: interface IP of a load-balancer device in the inventory; backend_server: interface IP of a server device, or the IP of a service registered in the inventory, whatever device hosts it; client_host: interface IP of a device whose type is neither load-balancer nor console; leased_ip: lowest leased IP of the booked test environment; custom: don't select—use literal directly. When several candidates match one of the first three roles, an address on a segment of a device under test comes before the others; then runtime-profile seat order, device name and ascending address decide
+    role*: "dut_interface" | "backend_server" | "client_host" | "leased_ip" | "custom" — custom: the address stands in literal. The other roles let the program choose: dut_interface an interface address of a device under test; client_host one of a host that is neither a device under test nor the console; backend_server one of a server or, with service, the address of that registered service whatever host it is on; leased_ip the lowest leased address. device, subnet, same_subnet_as, exclude_seats and service narrow the choice; of what is left an address on a segment of a device under test comes first, then the order of the executor's seats, the name of the host and the lowest address
     family*: "ipv4" | "ipv6" — Address family
-    device: string (non-empty) — Restrict selection to this device name from the inventory
-    subnet: string (non-empty) — Take an address on this subnet, written as the brief lists the segments of the test environment, such as 192.0.2.0/24
-    same_subnet_as: string (non-empty) — Key of another address binding: take an address on the same subnet. Bindings linked this way are chosen together, on a subnet on which each of them has an address
-    exclude_seats: array of string (non-empty) — Exclude these inventory device names from selection
-    literal: string (non-empty) — Required when role is custom: the address itself. An address that is neither in the inventory nor in 2001:db8::/32 may also stand directly in a command or an assertion
-    author_case_literal: string (non-empty) — Author's original address from the test case that this binding stands for. The program records the change
-    service: object — Optional when role is backend_server: restrict selection to the registered service (proto and port) in the test-environment inventory; rejected if no address or multiple distinct addresses match:
-      proto*: "tcp" | "udp" — Service transport protocol
-      port*: integer (1..65535) — Service port
-      name: string (non-empty) — Name the service has in the inventory; narrows the match when several services share a protocol and port
-      application: string (non-empty) — Application protocol the service has in the inventory (for example ftp); narrows the match when several services share a protocol and port
-cleanup_mode: "auto" | "none" | "manual" — Defaults to auto when omitted. auto: the program appends the undo of every state-changing device command in reverse order, from the undo rules the product declares; what the executor clears by itself needs none. none: the plan changes nothing that needs an undo (rejected if it does). manual: the same as auto, and manual_cleanup_blocks supplies the undo of the commands whose undo command has more than one form in the locked tree
-manual_cleanup_blocks: array — Used with cleanup_mode manual: one entry for each command whose undo command has more than one form in the locked tree. Leave out what auto derives, read-only commands and what the executor clears; those are rejected here, items:
-  step_or_block_id*: string (non-empty) — ID of the step or block being cleaned up
-  call*: object — Executor call executed for cleanup:
+    device: string (non-empty) — Only this host of the inventory
+    subnet: string (non-empty) — Only this subnet, such as 192.0.2.0/24
+    same_subnet_as: string (non-empty) — The key of another binding: an address on the same subnet. Bindings linked this way are chosen together
+    exclude_seats: array of string (non-empty) — Not these hosts of the inventory
+    literal: string (non-empty) — With role custom: the address as it stands, of the test environment or any other
+    author_case_literal: string (non-empty) — The address the author wrote, where this one takes its place. The program records the change
+    service: object — With role backend_server: a registered service. Refused where no address or more than one fits:
+      proto*: "tcp" | "udp" — Transport protocol
+      port*: integer (1..65535) — Port
+      name: string (non-empty) — Its name in the inventory, where several share a protocol and port
+      application: string (non-empty) — Its application protocol in the inventory, such as ftp, where several share a protocol and port
+cleanup_mode: "auto" | "none" | "manual" — Who writes the undo of the device commands. auto, also when it is left out: the program, at the end of the plan and in reverse order; what the executor clears by itself needs none. manual: the same, and manual_cleanup_blocks gives the undo of a command for which check-plan.ts asks. none: the plan changes nothing that needs an undo
+manual_cleanup_blocks: array — With cleanup_mode manual: the undo of each command whose undo has more than one form in the command tree, which check-plan.ts names. Any other is refused here, items:
+  step_or_block_id*: string (non-empty) — The id of the step or block that is undone; a step without an id is step_<its number>
+  call*: object — The call that undoes it:
     object*: string (non-empty)
     method*: string (non-empty)
     args*: array of string
     keywords*: object; other keys: string | integer (0..)
-    file: Host file (see section below) — A file this block puts on a test host, as in steps[].file (block kind STEP)
+    file: Host file (see section below) — A text this block puts on a test host, as in steps[].file (kind STEP)
   description: string (non-empty)
   author_step_refs: array (minItems 1) of string (non-empty)
-  precondition_locator: Quote locator (see section below) — Source locator when this cleanup undoes an added prerequisite step
+  precondition_locator: Quote locator (see section below) — As in steps[]
   reason*: string (non-empty)
   rationale*: string (non-empty)
-slot_bindings: array — Maps each expected-result slot in the recomposed record to the assertion IDs implementing it: every slot, each with at least one ID. Omit it together with execution_requirements, items:
-  slot*: string (non-empty) — Expected-result slot ID (expected_results.slots[].slot_id in the recomposed record)
-  assertions*: array (minItems 1) of string (non-empty) — Assertion IDs implementing this expected result: in blocks mode assertions[].id, in steps mode the id of an entry of expects or its place there from 1, written as a string
-steps: array — Linear step list paired with expects; ignored when blocks is present, items:
+slot_bindings: array — Leave it out: the program binds the slots of the recomposed record to the checks of the expected result they stand for, items:
+  slot*: string (non-empty) — Id of a slot in the recomposed record
+  assertions*: array (minItems 1) of string (non-empty) — Ids of the assertions; in a plan with steps the number of an entry of expects, written as a string
+steps: array — The calls of the plan in their order. A plan has steps with expects, or blocks, items:
   id: string (non-empty)
   object*: string (non-empty)
   method*: string (non-empty)
   args*: array of string
   keywords*: same as plan-ir.manual_cleanup_blocks[].call.keywords
-  description: string (non-empty)
-  author_step_refs: array (minItems 1, maxItems 32) of string (non-empty) — Ids of the author's action atoms this step carries out (atoms of kind action in items/<n>.json). A step may leave it out; every action atom has to be named by at least one step or block
-  precondition_locator: Quote locator (see section below) — Source locator when this step adds a prerequisite (lowers to precondition_source; see plan-fields.md). For linear steps only: in blocks mode the source stands in block_context.preconditions
-  file: Host file (see section below) — A file this step puts on a test host, with its text in content or in the file beside the plan that from names; leave args as []. The program writes the commands that carry it. A Python script goes into scripts where the brief says that the executor runs scripts
-execution_requirements: array (minItems 1) — Binds the original expectations to criteria that the executor measures on the result of a managed call, where the brief lists such criteria with the call: after is the number of the step (in blocks mode of the block, which then has output), expectation the reference of the original expectation, criterion the id. Every original expectation has one entry, and the plan has no assertions, criteria or obligations of its own, items:
+  description: string (non-empty) — One short Chinese sentence for the people who read the workbook: what this step does
+  author_step_refs: array (minItems 1, maxItems 32) of string (non-empty) — The author's actions that this step carries out, by their ids, such as ["a1"]. Each action is named by at least one step
+  precondition_locator: Quote locator (see section below) — Where the manual or the author asks for what this step sets up, for a step that the author does not name
+  file: Host file (see section below) — Puts a text on a test host, with args []: only where the executor runs no scripts, or for a file that is no program
+execution_requirements: array (minItems 1) — Only where the task lists criteria that the executor measures on a managed call: {after: the number of the step, or of the block, which then has output; expectation: the reference of the expected result; criterion: its id}, one entry for every expected result. Such a plan has expects [] and no assertions, items:
   after*: integer (1..)
   expectation*: string (non-empty)
   criterion*: string (non-empty)
-expects: array — Linear expectation list paired with steps; ignored when blocks is present, items:
+expects: array — The checks of a plan with steps. A check that finds nothing fails the case, and a step without a check decides nothing, items:
   id: string (non-empty)
-  op: "not_found" | "equals" | "found_times" | "number_before" | "number_after" — Defaults to substring contains when omitted; not_found checks absence; equals checks exact whole-output equality; found_times checks how often the text occurs; number_before and number_after check the number beside the text
-  count: integer (1..) — Goes with op found_times, which a count alone means too: the same as blocks[].assertions[].count
-  min: integer (0..) — With op number_before or number_after, and max with it: the same as blocks[].assertions[].min
+  op: "not_found" | "equals" | "found_times" | "number_before" | "number_after" — Left out: the text is found. not_found: the text is absent; it is then a piece of the expected result that the device prints, or a complete parameter that this plan configured and removed before the query. equals: the whole output is the text. found_times, or count alone: the text stands in the output exactly count times. number_before, number_after: a number from min to max stands directly before or after the text. A plan with blocks can also look for the absence of a text of its own
+  count: integer (1..) — With found_times: how often the text stands in the whole output, as in blocks[].assertions[].count
+  min: integer (0..) — With number_before or number_after, and max with it: as in blocks[].assertions[].min
   max: integer (0..)
-  after*: integer (1..) — 1-based position in steps, counting waits. The target must be the command that produced the output
-  text: string (non-empty) — Text to match in device output, same rule as blocks[].assertions[].literal; defaults to the verbatim slice resolved from locator when omitted
-  locator*: Quote locator (see section below)
-  basis: "model_judgment"
-  rationale: string (non-empty)
-blocks: array — Block-mode plan; when present, lowering uses blocks. Look up required/optional fields per kind with contract-lookup.ts --block <kind> (that shows the lowered shape; in plan-ir@1 three things differ: locator stands in place of quote, ${addr:<key>} in place of an address, and there is no cleanup field, because the program writes the undo of device commands), items:
+  after*: integer (1..) — The number of the step whose output is read, from 1, waits counted. The check reads the whole output of that step
+  text: string (non-empty) — The text, as the output prints it: every sign stands for itself, and a run of blanks matches any run of blanks, so that one text can run over several columns of a row. A check that the command of the step itself passes is refused, since the output begins with the echo of the command. Left out: the words of the expected result
+  locator: Quote locator (see section below) — The expected result that the check serves, {"atom_id": "a2"}. Left out where the case has only one
+  basis: "model_judgment" — Leave it out: the program writes it where the text does not stand in the expected result
+  rationale: string (non-empty) — One Chinese sentence: why this text shows the expected result. Left out: the description of the step
+blocks: array — The other form of a plan, for one that looks for the absence of a text of its own, puts a cell of a printed table into a later command, or needs a check that this run has for blocks alone. contract-lookup.ts --block '<kind>' gives what a kind does, its fields and an example, items:
   id*: string (non-empty)
   kind*: "CONFIG" | "OBSERVE_ASSERT" | "OBSERVE_ONLY" | "CAPTURE" | "SELECT_CELL" | "CAPTURE_COMPARE" | "EXPECT_FROM" | "SLEEP" | "STEP" | "RESTORE_FROM"
-  description: string (non-empty)
-  author_step_refs: array (minItems 1, maxItems 32) of string (non-empty)
+  description: string (non-empty) — One short Chinese sentence for the people who read the workbook: what this block does
+  author_step_refs: array (minItems 1, maxItems 32) of string (non-empty) — The author's actions that this block carries out, by their ids, such as ["a1"]. Each action is named by at least one block
   call: object, same as plan-ir.manual_cleanup_blocks[].call
-  output: string (non-empty)
-  register: string (non-empty)
-  input_register: string (non-empty)
-  from: string (non-empty)
-  for: string (non-empty)
-  expected_from: string (non-empty)
-  left: string (non-empty)
-  right: string (non-empty)
-  relation: string (non-empty)
+  output: string (non-empty) — In a STEP or an EXPECT_FROM: the id of the block itself. A STEP that has it is an observation, whose output the log keeps. In a CAPTURE_COMPARE: the id of the CAPTURE that made the second text
+  register: string (non-empty) — The name under which the output, or the cell, is kept
+  input_register: string (non-empty) — The register of a cell. {} in the first argument of the call stands for the cell
+  from: string (non-empty) — The register of the CAPTURE whose output is cut
+  for: string (non-empty) — The id of the block whose configuration is restored
+  expected_from: string (non-empty) — The register that holds the expected text
+  left: string (non-empty) — A register
+  right: string (non-empty) — Another register
+  relation: string (non-empty) — same or differs
   op: string (non-empty)
-  locator: Quote locator (see section below) — Quote locator for this block (lowers to quote)
+  locator: Quote locator (see section below) — The expected result this block serves, for EXPECT_FROM and CAPTURE_COMPARE
   expectation: string (non-empty)
   criterion: string (non-empty)
-  table: object:
-    format*: string (non-empty)
-    separator*: string
-    columns*: integer (1..)
-    header*: boolean
-  column: integer (1..)
-  select: object; additional keys allowed
-  assertions: array, items:
-    id*: string (non-empty)
-    output*: string (non-empty)
-    op*: string (non-empty) — found, not_found, abs_found, found_times, number_before, number_after or equals. contract-lookup.ts --block OBSERVE_ASSERT says which of them the executor of this run carries out
-    literal: string (non-empty) — Text to check in output, written as the output prints it. Every sign stands for itself and a run of blanks matches any run of blanks; for abs_found and equals the text is compared character for character, blanks too. The log of a finished case shows the pattern made from it: status:[ \t]+NOERROR for the text status: NOERROR. Defaults to the verbatim slice resolved from locator when omitted
-    count: integer (1..) — With op found_times: the check passes when the text occurs exactly this many times in the whole output, counted without overlap. The output of a device command or a shell command begins with the echo of the command, and the text is counted there too; what a script printed has no echo
-    min: integer (0..) — With op number_before or number_after, and max with it: the check passes when a number from min to max, both included, stands directly before or after the literal somewhere in the output, with blanks between them or none
+  table: object — Each line of the kept output is cut at every place where separator stands, as plain text. A line that gives another number of parts than columns is no row:
+    format*: string (non-empty) — delimited: columns parts. key_value: two parts, cut at the first separator
+    separator*: string — A text that does not begin or end with a blank and is not all digits. A table whose columns only blanks divide cannot be cut: its values are checked by a text that runs over the columns
+    columns*: integer (1..) — The number of parts
+    header*: boolean — true leaves out the first row
+  column: integer (1..) — The part that is taken, from 1. It has 1 to 255 characters out of A-Z a-z 0-9 . _ + : - and no blank
+  select: object; additional keys allowed — The row: {"row": n}, counted from 1 over the rows that are left, or {"where": [{"column": n, "value": "<the whole part>"}]}. Exactly one row remains, or the case fails
+  assertions: array — The checks of the output of this block, items:
+    id: string (non-empty) — Left out: made by the program
+    output: string (non-empty) — Leave it out: this block
+    op: string (non-empty) — found (also when it is left out), not_found, abs_found, found_times, number_before, number_after or equals. contract-lookup.ts --block OBSERVE_ASSERT says which of them the executor of this run carries out. A not_found stands beside a check of the same output that finds something, or after the undo of what the plan configured
+    literal: string (non-empty) — The text, as the output prints it. Every sign stands for itself and a run of blanks matches any run of blanks, so that one text can run over several columns of a row; for abs_found and equals blanks too are compared one by one. The log of a finished case shows the pattern made from it: status:[ \t]+NOERROR for the text status: NOERROR. Left out: the words of the expected result
+    count: integer (1..) — With found_times: how often the text stands in the whole output, counted without overlap. The echo of a device or shell command at the beginning of the output counts too; what a script printed has no echo
+    min: integer (0..) — With number_before or number_after, and max with it: a number from min to max, both included, stands directly before or after the literal somewhere in the output, with blanks between them or none
     max: integer (0..)
-    expectation*: string (non-empty)
-    locator*: Quote locator (see section below) — Quote locator for this assertion: the expected result it serves (lowers to quote, its whole sentence). The literal need not stand in it
-    criterion: string (non-empty) — Id of an entry in criteria[] of this plan. A criterion of the executor is bound in execution_requirements instead
-block_context: object — Blocks mode only. Preconditions, causal links, and responders for blocks mode (same structure as block_context in plan-fields.md, using locator instead of quote):
-  preconditions: array, items:
+    expectation: string (non-empty) — Leave it out: the program takes it from locator
+    locator: same as plan-ir.expects[].locator
+    criterion: string (non-empty) — Leave it out: the program writes the entry of criteria
+    rationale: string (non-empty) — One Chinese sentence: why this text shows the expected result. Left out: the description of the block
+block_context: object — With blocks: how the blocks belong together:
+  preconditions: array — [] where there is none. Otherwise {id, state: present, absent or unmet, for: the id of the block it holds for, established_by: ids of earlier blocks that show it, locator}; with unmet also missing and next_action, items:
     object; additional keys allowed:
       locator: Quote locator (see section below)
-  causal_links: array, items:
+  causal_links: array — One row for each block that configures the device: {from: its id, to: the id of an observation block at or after it (OBSERVE_ONLY counts), locator: the words of the manual that say the setting shows there}, items:
     object; additional keys allowed:
       locator: same as plan-ir.block_context.preconditions[].locator
-  responders: array, items:
+  responders: array — One row for each block that runs a shell command on a test host and returns its output (OBSERVE_ASSERT, OBSERVE_ONLY, CAPTURE, STEP with output): {output: the id of that block, kind, ref, locator}. kind fixture: an earlier step of this plan answers, or wrote the file that is read, and ref is its id; device: ref is the name of the device; bed_service: ref is the host of the registered service; undetermined: with missing and next_action. An observation on a device and a script run by the executor need none, items:
     object; additional keys allowed:
       locator: same as plan-ir.block_context.preconditions[].locator
-criteria: array — Blocks mode only. Model-authored checkpoints for descriptive expected results with no literal declaration (same fields as criteria in plan-fields.md, using locator instead of quote; scope_root is filled automatically), items:
+criteria: array — Leave it out: the program writes one entry for each check, items:
   id*: string (non-empty)
   expectation*: string (non-empty)
-  locator*: same as plan-ir.expects[].locator
-  kind*: "literal" | "count" | "capture_relation" — count for op found_times, and then literal and count both stand as in the assertion; capture_relation for a check against a captured value; literal for every other check
+  locator*: Quote locator (see section below)
+  kind*: "literal" | "count" | "capture_relation" — count for found_times; capture_relation for a check against a kept value; literal for every other
   operator*: "found" | "not_found" | "abs_found" | "found_times" | "number_before" | "number_after" | "equals"
   literal: string (non-empty)
   count: integer (1..)
@@ -121,27 +122,27 @@ criteria: array — Blocks mode only. Model-authored checkpoints for descriptive
   max: integer (0..)
   relation: string (non-empty)
   rationale*: string (non-empty)
-obligations: array — Blocks mode only. One entry for each expected result of the author, with the ids of the assertions that show it, items:
+obligations: array — Leave it out: the program writes one entry for each expected result, items:
   expectation*: string (non-empty)
   status*: "asserted"
   assertions*: array (minItems 1) of string (non-empty)
-scripts: array (minItems 1, maxItems 16) — Python programs of this case for test hosts, run by steps that name them. Only where the brief has a line on Python scripts on test hosts: it gives the method, the hosts and the limits, items:
+scripts: array (minItems 1, maxItems 16) — The Python programs of this case for test hosts, each a file beside the plan file. A step runs one by its name, items:
   name*: string (minLength 4) — File name: letters, digits, _ and -, ending in .py. Not the name of a module of Python itself, such as socket.py
   purpose*: string (non-empty, maxLength 200) — One Chinese sentence for the people who read the workbook: what this program does in this test
-  program: string (non-empty) — Leave it out: the program is the file scripts[].name beside the plan file, as Python 3 reads it. A program written here is taken before that file. ${addr:<key>} works inside either. check-plan.ts compiles it first
+  program: string (non-empty) — Leave it out: the program is the file of that name beside the plan file. ${addr:<key>} works inside it. check-plan.ts compiles it
 
 ## Quote locator
-one of — Quote locator: the tool slices verbatim source text from it so you don't copy quote prose into IR. Two forms: a frozen reference with optional line_range and span, or an atom_id from the recomposed record with optional span
+one of — Names a source; the program takes the words from it
   · variant 1: object:
-    reference*: string (non-empty) — Reference from this run's frozen sources: expected-node or atom references from items/<n>.json, or tree: references from briefs and cmd-lookup.ts
-    line_range: array (minItems 2, maxItems 2) of integer (1..) — [start, end]: 1-based inclusive lines of the text of the reference itself; the line numbers beside src in the heading of an entry are those of the manual file and do not count here. Without line_range and span the quote is the whole text of the reference
-    span: array (minItems 2, maxItems 2) of integer (0..) — [start, end]: 0-based start-inclusive, end-exclusive character slice within the selected text
+    reference*: string (non-empty) — A reference of the task file or of a look-up (tree:... or src:...). Each hash in it may be cut to its first 12 characters
+    line_range: array (minItems 2, maxItems 2) of integer (1..) — [first, last]: lines of the text of the reference itself, from 1. Without line_range and span the whole text is quoted
+    span: array (minItems 2, maxItems 2) of integer (0..) — [start, end]: characters of the text, from 0, end not included
   · variant 2: object:
-    atom_id*: string (non-empty) — Atom ID of a test-case sentence (items/<n>.json atoms[].id, such as a2)
+    atom_id*: string (non-empty) — The id of a sentence of the author, such as a2
     span: same as quoteLocator (variant 1).span
 
 ## Host file
-object — A file for a test host. A .py file is compiled by check-plan.ts here and again on the host, which then prints FILE_OK:
-  path*: string (non-empty) — A name directly under /tmp, for example /tmp/<autoid>_client.py
-  content: string (non-empty) — The full text, as it stands in the file: no shell quoting, no printf or echo. ${addr:<key>} works inside it
-  from: string (non-empty) — In place of content: the name of a file beside the plan file that holds the text. Several steps may name the same one
+object — A text for a test host. A .py file is compiled by check-plan.ts and again on the host, which then prints FILE_OK:
+  path*: string (non-empty) — A name directly under /tmp
+  content: string (non-empty) — The text as it stands in the file. ${addr:<key>} works inside it
+  from: string (non-empty) — In place of content: the name of a file beside the plan file that holds the text

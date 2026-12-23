@@ -5,7 +5,7 @@ import {assertion,call,fixture,plan,quote} from '../testing/blocks.ts';
 import {readSlots} from './slots.ts';
 import {typedAuthorityGaps,authorityRecovery,humanGapLocation} from './typed-authority.ts';
 import {checkContractShape} from './checks.ts';
-import {SUBAGENT_ROLES} from './subagent-roles.ts';
+import {lookupField} from './contract-lookup.ts';
 
 const host=()=>({object:'client',method:'shell',args:['echo SYNTHETIC_READY'],keywords:{} as Record<string,string>});
 function scenario(responders:Array<Record<string,any>>){
@@ -92,10 +92,7 @@ test('every published schema says what output and ref hold',()=>{
  }
 });
 
-test('the writer role text and its bundled definition say what output and ref hold',()=>{
- const writer=SUBAGENT_ROLES.find(role=>role.key==='plan')!;
- for(const text of [writer.body,readFileSync(new URL('../agents/compile-writer.md',import.meta.url),'utf8')]){
-  assert.match(text,/responders\[\]\.output/);assert.match(text,/observation block's blocks\[\]\.id|观察块 id/);assert.match(text,/never a register name|不是 register 保存名/);
-  assert.match(text,/profile\.seats\[\]\.device/);assert.match(text,/bed_service/);
- }
+test('a writer finds in the field list what output and ref hold, the part of it a look-up of the field prints',()=>{
+ const text=lookupField('block_context');
+ for(const word of ['output','fixture','bed_service','device','undetermined'])assert.ok(text.includes(word),word);
 });

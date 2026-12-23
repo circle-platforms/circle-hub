@@ -156,7 +156,7 @@ function isGlobalOnlyInBrief(policy: BriefPolicy | null, knowledge: BriefKnowled
   return isGlobalOnlyCommand(full, canonical, nodeSectionPaths(knowledge.nodes.get(canonical))) !== null;
 }
 
-function isSegmentScoped(execution: ReturnType<typeof executionFacts>, authoredExecutionContext?: unknown): boolean {
+export function isSegmentScoped(execution: ReturnType<typeof executionFacts>, authoredExecutionContext?: unknown): boolean {
   if (!execution || authoredExecutionContext === null) return false;
   const scope = execution.scope;
   if (Array.isArray(scope)) return scope.length > 0 && scope.every((part) => part.segment !== null);
@@ -345,6 +345,12 @@ function adaptationPartsOf(rows: ReturnType<typeof adaptationRows>): BriefAdapta
     ...(Array.isArray(row.changes) ? { changes: row.changes.filter(isRecord).flatMap(change =>
       typeof change.role === 'string' && typeof change.from_ref === 'string' && typeof change.to_ref === 'string' ? [{ role: change.role, from_ref: change.from_ref, to_ref: change.to_ref }] : []) } : {}),
   }]);
+}
+
+export type CarriedOver = Pick<BriefAdaptationPart, 'atom' | 'action' | 'adapted_text' | 'commands' | 'command_refs' | 'equivalence_refs' | 'conditions'>;
+/** How a record carries the author's words over: the parts of each adaptation, or the adaptation itself where it has none. adaptation_parts of a brief holds the parts alone, and 36 records of a compile of 75 had none. */
+export function carriedOver(record: unknown): CarriedOver[] {
+  return isRecord(record) ? adaptationPartsOf(adaptationRows(record).map((one) => ({ ...one, path: one.path ?? '' }))) : [];
 }
 
 function preconditionRows(record: Record<string, unknown>): Array<{ row: Record<string, unknown>; path?: string }> {
@@ -583,7 +589,7 @@ function executionLines(facts:ReturnType<typeof executionFacts>) {
   return lines;
 }
 /** Each managed call in a line, and each criterion the runner measures on their results once: as one line of JSON they came to 24,000 characters, with the same criteria under every call. */
-function managedCallLines(calls: NonNullable<NonNullable<ReturnType<typeof executionFacts>>['calls']>): string[] {
+export function managedCallLines(calls: NonNullable<NonNullable<ReturnType<typeof executionFacts>>['calls']>): string[] {
   const rules = new Map(calls.flatMap((call) => ('observations' in call ? call.observations ?? [] : []).map((rule) => [rule.id, rule] as const)));
   const of = (call: (typeof calls)[number]): string[] => [
     ...('segment' in call ? [`partition ${call.segment ?? 'none (global)'}, identity ${call.identity}`] : []), ...('channel' in call && call.channel ? [`channel ${call.channel}`] : []),
@@ -619,7 +625,7 @@ export function captureObjectsOf(allowed?: ReadonlyArray<{ object: string; metho
     .sort();
 }
 
-function captureLines(captureObjects?: readonly string[]): string[] {
+export function captureLines(captureObjects?: readonly string[]): string[] {
   if (!captureObjects?.length) return [];
   return [
     `Capture methods (objects ${captureObjects.join(', ')} allow the paired capture_start / capture_stop): call capture_start(handle, interface, bpf='', *, count=..., timeout=..., flags='') before sending the traffic and capture_stop(handle, *, wait=0) after it, which ends the capture and returns the capture text (it can be written to a column H register and asserted or cut into a cell through check_point); never send an interactive capture CLI command through cmd_enable.`,
@@ -684,7 +690,7 @@ function responderServiceFacts(params: {
   return out;
 }
 
-function responderServiceLines(responders?: readonly ResponderBriefFact[]): string[] {
+export function responderServiceLines(responders?: readonly ResponderBriefFact[]): string[] {
   if (!responders?.length) return [];
   return [
     'Responder services of this task (hosted on a seat other than the main seat under test; configure these services and their proxy, TLS and certificate settings in the managed session of the matching responder seat, not on the main seat under test). Where a line says so, nothing answers at the addresses until steps of this plan have configured the service at one of them, and the precheck does not look for it:',
@@ -698,7 +704,7 @@ function responderServiceLines(responders?: readonly ResponderBriefFact[]): stri
   ];
 }
 
-function serviceLines(services: BedFacts['services']) {
+export function serviceLines(services: BedFacts['services']) {
   if (!services?.length) return [];
   const hasAuth = services.some((row) => row.authentication);
   return [

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import BLOCKS from '../tables/blocks-format.json' with { type: 'json' };
+import NOTES from '../tables/plan-ir-notes.json' with { type: 'json' };
 import { BULK_METHODS, contractFixture, hostLiterals, LITERALS, methodSource, signContract } from '../testing/contract-lookup-fixture.ts';
 import { assertEnglish } from '../testing/english.ts';
 import { frozenSlots } from '../testing/frozen-run.ts';
@@ -9,7 +10,7 @@ import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 import { blockChecks, blockRuntimeGaps } from './block-runtime.ts';
 import { callBoundaryGaps } from './call-boundaries.ts';
 import { parseRuntimeContract } from './runtime-contract.ts';
-import { CONTRACT_BOUNDS, lookupBlock, lookupMethod, lookupMethods, type BlockSource } from './contract-lookup.ts';
+import { CONTRACT_BOUNDS, lookupBlock, lookupField, lookupMethod, lookupMethods, type BlockSource } from './contract-lookup.ts';
 import { readSlots, type PlanSlots } from './slots.ts';
 import { CallFailure } from './text.ts';
 
@@ -270,27 +271,35 @@ function blockSource(options: { schema?: unknown; table?: Record<string, unknown
   return { schema: options.schema ?? frozen.schema, schemaSha256: frozen.sha256, table: options.table ?? (BLOCKS as unknown as Record<string, unknown>), example: options.example ?? (() => null) };
 }
 
-test('a block kind lists its required fields, then its optional ones, with the descriptions the frozen schema gives them', () => {
+test('a block kind says what it does and lists the fields it has in a draft, the required ones first, each with its note', () => {
   const answer = lookupBlock(blockSource(), 'CAPTURE_COMPARE');
   assert.equal(lines(answer)[0], `# Block kind CAPTURE_COMPARE: ${head}; tables/blocks-format.json marks it enabled.`);
-  const required = arm('CAPTURE_COMPARE').required as string[];
-  const optional = Object.keys(arm('CAPTURE_COMPARE').properties).filter((name) => !required.includes(name));
+  assert.equal(lines(answer)[1], `# ${NOTES.kinds.CAPTURE_COMPARE}`);
+  // What the program writes when it lowers the draft is not the writer's: the undo, the reference beside the locator, and the locator stands where the schema has the quote.
+  const written = new Set(['cleanup', 'expectation']), named = (name: string): string => (name === 'quote' ? 'locator' : name);
+  const required = (arm('CAPTURE_COMPARE').required as string[]).filter((name) => !written.has(name) && name !== 'quote');
+  const optional = Object.keys(arm('CAPTURE_COMPARE').properties).filter((name) => !written.has(name)).map(named).filter((name) => !required.includes(name));
   hasLine(answer, `# Required fields (${required.length}):`);
   hasLine(answer, `# Optional fields (${optional.length}):`);
   const names = lines(answer).filter((line) => /^#   [a-z_]+: /.test(line)).map((line) => /^#   ([a-z_]+): /.exec(line)![1]!);
   assert.deepEqual(names, [...required, ...optional]);
   hasLine(answer, '#   kind: const "CAPTURE_COMPARE"');
-  hasLine(answer, '#   left: string');
-  assert.ok(optional.length > 0);
-  for (const name of optional) {
-    const description = arm('CAPTURE_COMPARE').properties[name].description as string | undefined;
-    if (description !== undefined) assert.ok(lineWith(answer, `#   ${name}: `).endsWith(`. ${description}`), name);
-  }
-  hasLine(answer, '#   quote: object: required reference (string), text (string)');
+  const notes = NOTES.notes as Record<string, string>;
+  for (const name of [...required, ...optional]) if (notes[`blocks[].${name}`] !== undefined) assert.ok(lineWith(answer, `#   ${name}: `).endsWith(`. ${notes[`blocks[].${name}`]}.`), name);
+  assert.ok(notes['blocks[].left'] !== undefined && notes['blocks[].locator'] !== undefined);
   hasLine(answer, '# Extra fields disallowed (additionalProperties: false).');
-  // The fields shown are the lowered ones; a writer hands in a draft, which is refused with quote.text or cleanup.
-  for (const kind of ['CAPTURE_COMPARE', 'CONFIG']) assert.ok(lineWith(lookupBlock(blockSource(), kind), '# These are the fields after check-plan.ts has lowered a draft.').includes('no cleanup field: the program writes the undo'), kind);
-  noLine(lookupBlock(blockSource(), 'SLEEP'), '# These are the fields after check-plan.ts');
+  // The members of the plan stand in their lowered form, and say so.
+  noLine(answer, '# These are the fields after check-plan.ts');
+  hasLine(lookupBlock(blockSource(), 'block_context'), '# These are the fields after check-plan.ts has lowered a draft. A plan-ir@1 draft has locator in place of quote, ${addr:<key>} in place of an address, and no cleanup field: the program writes the undo of device commands.');
+});
+
+test('a field of a draft is told with the notes of the field list and with the section it points to, and a name that is no field with those there are', () => {
+  const bindings = lookupField('address_bindings');
+  assert.equal(lines(bindings)[0], '# Field address_bindings of a draft (plan-ir@1); * = required.');
+  assert.match(bindings, /^    role\*: "dut_interface"/m);
+  assert.doesNotMatch(bindings, /^steps/m);
+  assert.match(lookupField('steps'), /^## Quote locator$/m, 'a step names its source by a locator');
+  assert.match(lookupField('nosuch'), /has no field "nosuch" at its top\. It has: schema, item, handling/);
 });
 
 test('the values the block table closes a field to are told beside the kind that has the field', () => {
@@ -298,19 +307,17 @@ test('the values the block table closes a field to are told beside the kind that
   const observe = lookupBlock(blockSource(), 'OBSERVE_ASSERT');
   hasLine(observe, `# Closed values from tables/blocks-format.json: assertions.op: ${BLOCKS.assertion_ops.map((row) => row.op).join(', ')}.`);
   hasLine(lookupBlock(blockSource(), 'EXPECT_FROM'), `# Closed values from tables/blocks-format.json: op: ${BLOCKS.assertion_ops.map((row) => row.op).join(', ')}.`);
-  hasLine(observe, '#   assertions: array (1..64 items) of object: required id (string), output (string), op (string), literal (string), quote (object: required reference (string), text (string)), expectation (string); optional count (integer >=1), min (integer >=0), max (integer >=0), criterion (string)');
-  hasLine(observe, `#     assertions[].criterion: ${arm('OBSERVE_ASSERT').properties.assertions.items.properties.criterion.description}`);
+  hasLine(observe, '#   assertions: array (1..64 items) of object: required literal (string); optional op (string), count (integer >=1), min (integer >=0), max (integer >=0), rationale (string), locator (object)');
+  hasLine(observe, `#     assertions[].rationale: ${NOTES.notes['blocks[].assertions[].rationale']}.`);
   noLine(lookupBlock(blockSource(), 'CONFIG'), 'Closed values from tables/blocks-format.json');
 });
 
 test('a field with a table, a column or a selection is told by what it holds, closed values included', () => {
   const answer = lookupBlock(blockSource(), 'SELECT_CELL');
-  hasLine(answer, '#   table: object: required format (string, values delimited, key_value), separator (string), columns (integer >=1), header (boolean)');
-  const cell = arm('SELECT_CELL').properties;
-  assert.equal(cell.column.description, undefined);
-  assert.equal(cell.select.description, undefined);
-  hasLine(answer, '#   column: integer >=1');
-  hasLine(answer, '#   select: one of: (1) object: required row (integer >=1); (2) object: required where (array (min 1 items) of object: required column (integer >=1), value (string))');
+  const told = (name: 'table' | 'column' | 'select', shape: string): void => hasLine(answer, `#   ${name}: ${shape}. ${NOTES.notes[`blocks[].${name}`]}.`);
+  told('table', 'object: required format (string, values delimited, key_value), separator (string), columns (integer >=1), header (boolean)');
+  told('column', 'integer >=1');
+  told('select', 'one of: (1) object: required row (integer >=1); (2) object: required where (array (min 1 items) of object: required column (integer >=1), value (string))');
   hasLine(answer, '#   call: object: required object (string), method (string), args (string array), keywords (object with values of string | integer 0..9007199254740991)');
   assert.ok(lineWith(lookupBlock(blockSource(), 'CONFIG'), '#   author_step_refs: ').startsWith('#   author_step_refs: string array (1..32 items, each max 64 chars). '));
 });
@@ -341,8 +348,10 @@ test('a kind that the frozen schema has and the table does not, or the reverse, 
 test('an example is shown when the pack has one, as the one line of the block, and the lookup says where it stands and that it is made up', () => {
   const block = { kind: 'CONFIG', id: 'configure', call: { object: 'x', method: 'y', args: ['a'], keywords: {} } };
   const answer = lookupBlock(blockSource({ example: (kind) => (kind === 'CONFIG' ? { file: 'samples/positive/typed-block-CONFIG.json', index: 3, count: 4, block } : null) }), 'CONFIG');
-  hasLine(answer, "# Example (synthetic sample samples/positive/typed-block-CONFIG.json block 3/4; objects, commands, and refs are synthetic—follow field structure only, don't copy values):");
+  hasLine(answer, '# Example, for the fields alone; its objects, commands and references are made up:');
   hasLine(answer, JSON.stringify(block));
+  const checked = { kind: 'OBSERVE_ASSERT', id: 'ask', call: block.call, assertions: [{ id: 'ask_1', output: 'ask', op: 'found', literal: 'up', quote: { reference: 'r', text: 't' }, expectation: 'r', criterion: 'c1' }] };
+  hasLine(lookupBlock(blockSource({ example: () => ({ file: 'samples/positive/typed-block-OBSERVE_ASSERT.json', index: 1, count: 1, block: checked }) }), 'OBSERVE_ASSERT'), JSON.stringify({ ...checked, assertions: [{ op: 'found', literal: 'up', rationale: '<one Chinese sentence>', locator: { atom_id: 'a2' } }] }));
   hasLine(lookupBlock(blockSource(), 'CONFIG'), '# No synthetic example for this block kind in the pack.');
   const big = { kind: 'CONFIG', id: 'x', call: { args: ['z'.repeat(CONTRACT_BOUNDS.exampleChars)] } };
   const long = lookupBlock(blockSource({ example: () => ({ file: 'samples/positive/typed-block-CONFIG.json', index: 1, count: 1, block: big }) }), 'CONFIG');
@@ -397,7 +406,7 @@ test('a plan member lists the fields of what it holds as a kind does, and the cl
     noLine(answer, '# Limits:');
     noLine(answer, '# Truncated:');
     assert.equal(answer, lookupBlock(blockSource(), member), member);
-    noLine(answer, '# Example (synthetic sample');
+    noLine(answer, '# Example, for the fields alone');
     noLine(answer, '# No synthetic example for this block kind');
   }
 });
@@ -444,7 +453,7 @@ test('a lookup of a block says what the executor of the run can carry out, and s
   const compare = lookupBlock(model(), 'CAPTURE_COMPARE');
   assert.match(compare, /# Executor of this run: relation runs for same; not available: differs\. A plan that uses one of those is refused/);
   assert.match(lookupBlock(model({ differs: differs('exact_text') }), 'CAPTURE_COMPARE'), /relation runs for same, differs\./);
-  assert.match(lookupBlock(model(), 'OBSERVE_ASSERT'), /op with a literal runs for found \([^)]*\), abs_found \([^)]*\), number_before \([^)]*\), number_after \([^)]*\); not available: not_found, found_times, equals\./);
+  assert.match(lookupBlock(model(), 'OBSERVE_ASSERT'), /op with a literal runs for found \([^)]*\), abs_found \([^)]*\), number_before, number_after; not available: not_found, found_times, equals\./);
   // A run that an earlier version of the pack opened froze a schema without a place for the range of a number.
   const earlier = structuredClone(model().schema) as any, places = earlier.properties.plan.items.properties.data.properties.blocks.items.anyOf.find((one: any) => one.properties.kind.const === 'OBSERVE_ASSERT').properties.assertions.items.properties;
   delete places.min; delete places.max;
@@ -452,8 +461,8 @@ test('a lookup of a block says what the executor of the run can carry out, and s
   // The check of a count: that it runs, what the count is and what it is compared with stand in one answer.
   const counting = model({ operators: [...operators, runs('found_times', 'literal', 'escaped_literal')] });
   const counted = lookupBlock({ ...counting, runtime: { ...counting.runtime, found_times: true } }, 'OBSERVE_ASSERT');
-  assert.match(counted, /op with a literal runs for found \([^)]*\), abs_found \([^)]*\), found_times \([^)]*\), number_before \([^)]*\), number_after \([^)]*\); not available: not_found, equals\./);
-  assert.match(lineWith(counted, '#     assertions[].count: '), /op found_times: the check passes when the text occurs exactly this many times in the whole output, .*the echo of the command, and the text is counted there too/);
+  assert.match(counted, /op with a literal runs for found \([^)]*\), abs_found \([^)]*\), found_times \([^)]*\), number_before, number_after; not available: not_found, equals\./);
+  assert.match(lineWith(counted, '#     assertions[].count: '), /found_times: how often the text stands in the whole output, .*The echo of a device or shell command at the beginning of the output counts too/);
   // An EXPECT_FROM with found is read as abs_found, so both run or neither.
   assert.match(lookupBlock(model(), 'EXPECT_FROM'), /op with a captured value runs for found \([^)]*\), abs_found \([^)]*\); not available: not_found, found_times, number_before, number_after, equals\./);
   // The contract of 2026-12-23 maps abs_found for a kept value and does not say that a check takes one: the look-up told writers that it runs, and the self-check refuses it.
@@ -463,8 +472,8 @@ test('a lookup of a block says what the executor of the run can carry out, and s
   const narrow = model({ differs: differs('exact_text') });
   assert.match(lookupBlock({ ...narrow, runtime: { ...narrow.runtime, allowed: allowed.filter((call) => call.method !== 'abs_found') } }, 'CAPTURE_COMPARE'), /relation runs for differs; not available: same\./);
   const declared = [...operators, runs('not_found', 'literal', 'escaped_literal')];
-  const words = 'the words are looked for as they stand, and a run of blanks matches any run of blanks', exact = 'the text is looked for character for character', beside = (side: string) => `a number from min to max stands directly ${side} the text`;
-  assert.ok(lookupBlock(model({ operators: declared }), 'OBSERVE_ASSERT').includes(`op with a literal runs for found (${words}), not_found (${words}), abs_found (${exact}), number_before (${beside('before')}), number_after (${beside('after')}); not available: found_times, equals.`), lookupBlock(model({ operators: declared }), 'OBSERVE_ASSERT'));
+  const words = 'the words are looked for as they stand, and a run of blanks matches any run of blanks', exact = 'the text is looked for character for character';
+  assert.ok(lookupBlock(model({ operators: declared }), 'OBSERVE_ASSERT').includes(`op with a literal runs for found (${words}), not_found (${words}), abs_found (${exact}), number_before, number_after; not available: found_times, equals.`), lookupBlock(model({ operators: declared }), 'OBSERVE_ASSERT'));
   assert.ok(lookupBlock(model({ operators: declared }), 'EXPECT_FROM').includes(`op with a captured value runs for found (${exact}), abs_found (${exact});`));
   assert.match(lookupBlock({ ...blockSource(), runtime: { block_model: null, enabled: false, found_times: false, allowed } }, 'CAPTURE'), /declares no blocks/);
   assert.ok(!lookupBlock(blockSource(), 'CAPTURE_COMPARE').includes('Executor of this run'));

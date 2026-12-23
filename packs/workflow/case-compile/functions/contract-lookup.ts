@@ -1,5 +1,8 @@
 import { scriptGuide, scriptGuideLines } from './script-method.ts';
 import FORMAT from '../tables/runtime-contract-format.json' with { type: 'json' };
+import NOTES from '../tables/plan-ir-notes.json' with { type: 'json' };
+import { BASE_IR_SCHEMA } from './generated/skills/command-tools/plan-lowering/index.ts';
+import { planIrOutline } from './schema-outline.ts';
 import { parseManifest, type ManifestBed, type ManifestDevice } from './manifest.ts';
 import { parseProfile, type AllowedCall, type RuntimeProfile } from './profile.ts';
 import { blockChecks } from './block-runtime.ts';
@@ -556,13 +559,11 @@ function planOf(schema: unknown): { arms: Map<string, Row>; members: Map<string,
   return { arms: kinds, members, required: Array.isArray(required) ? required.filter((name): name is string => typeof name === 'string') : [] };
 }
 
-/** What the matching mode that a contract declares for an op says of the comparison: the pattern the program writes for it (block-runtime.ts searchPattern), or the text as it is. The number beside a text has a mode of its own. */
+/** What the matching mode that a contract declares for an op says of the comparison: the pattern the program writes for it (blocks.ts escapedLiteral), or the text as it is. */
 const MATCHING: Readonly<Record<string, string>> = {
   escaped_literal: 'the words are looked for as they stand, and a run of blanks matches any run of blanks',
   literal: 'the text is looked for character for character',
   exact_text: 'the whole output equals the text',
-  number_before: 'a number from min to max stands directly before the text',
-  number_after: 'a number from min to max stands directly after the text',
 };
 
 /** What the executor of this run can carry out of the closed values: the table of the pack lists what a plan may name, not what runs. */
@@ -580,13 +581,50 @@ function executorLines(source: BlockSource, scope: string, properties: Row): str
   if ('assertions' in properties || scope === 'EXPECT_FROM') {
     // The frozen schema of a run that an earlier version of the pack opened has no place for the range of a number.
     const ranged = fieldPaths({ properties }).has('assertions.min'), runs = scope === 'EXPECT_FROM' ? checks.kept : checks.literal.filter((row) => ranged || !isNumberOp(row.op));
-    out.push(said(`op with a ${scope === 'EXPECT_FROM' ? 'captured value' : 'literal'}`, runs.map((row) => row.op), rows(source.table.assertion_ops).map((row) => String(row.op)), runs.map((row) => `${row.op} (${MATCHING[row.op] ?? MATCHING[row.matching]})`)));
+    out.push(said(`op with a ${scope === 'EXPECT_FROM' ? 'captured value' : 'literal'}`, runs.map((row) => row.op), rows(source.table.assertion_ops).map((row) => String(row.op)), runs.map((row) => (isNumberOp(row.op) ? row.op : `${row.op} (${MATCHING[row.matching]})`))));
   }
   if (scope === 'CAPTURE_COMPARE') out.push(said('relation', checks.relations, source.table.relations));
   if (scope === 'SELECT_CELL') out.push(`# Executor of this run: cell selection ${rows(model.cell_methods).length ? `runs with ${list(rows(model.cell_methods).map((row) => `${String(row.object)}.${String(row.method)}`))}` : 'is not available'}; a single cell as the input of a later command ${model.cell_inputs === true ? 'runs' : 'is not available'}.`);
   if (scope === 'CAPTURE' && model.capture_registers !== true) out.push('# Executor of this run: captured values are not available.');
   if (scope === 'RESTORE_FROM' && !(model.restore_registers === true && rows(model.restore_methods).length)) out.push('# Executor of this run: restoring a captured value is not available.');
   return out;
+}
+
+const NOTED = NOTES.notes as Record<string, string>;
+/** What the program writes into a block, or takes from another field of the draft. */
+const FILLED_IN: ReadonlySet<string> = new Set(['id', 'output', 'expectation', 'criterion', 'quote']);
+/** A kind of block as a writer gives it. The frozen schema has the lowered one: with quote in place of locator, with the undo that the program writes, and with the copies it makes. */
+function draftArm(arm: Row): Row {
+  const out = structuredClone(arm) as Row, props = out.properties as Row, noted = (name: string, node: Row): Row => { const { description: _was, ...rest } = node, said = NOTED[name]; return said === undefined ? node : { ...rest, description: `${said}.` }; };
+  const gone = new Set(['cleanup', 'quote', 'expectation']);
+  const named = Object.entries(props).flatMap(([name, node]): Array<[string, Row]> => {
+    if (name === 'quote') return [['locator', noted('blocks[].locator', { type: 'object' })]];
+    if (gone.has(name)) return [];
+    if (name !== 'assertions') return [[name, noted(`blocks[].${name}`, node)]];
+    const items = node.items as Row, checks = Object.fromEntries([...Object.entries(items.properties as Row).filter(([field]) => !FILLED_IN.has(field)), ['rationale', { type: 'string' }], ['locator', { type: 'object' }]].map(([field, one]) => [field, noted(`blocks[].assertions[].${String(field)}`, one as Row)]));
+    return [[name, { ...node, items: { ...items, required: ['literal'], properties: checks } }]];
+  });
+  out.properties = Object.fromEntries(named);
+  out.required = (Array.isArray(out.required) ? out.required as string[] : []).filter((name) => !gone.has(name));
+  return out;
+}
+/** An example of the pack, which is a lowered block, as a draft has it. */
+function draftBlock(block: unknown): unknown {
+  if (!isRecord(block)) return block;
+  const { cleanup: _undo, quote, expectation: _served, criterion: _copy, ...own } = block, locator = { atom_id: 'a2' };
+  return { ...own, ...(quote === undefined ? {} : { locator }), ...(Array.isArray(block.assertions) ? { assertions: block.assertions.map((one) => (isRecord(one) ? { ...Object.fromEntries(Object.entries(one).filter(([field]) => !FILLED_IN.has(field))), rationale: '<one Chinese sentence>', locator } : one)) } : {}) };
+}
+
+/** Of the field list of a draft (tools/plan-ir.md), the part on one field at its top. */
+export function lookupField(query: string): string {
+  const typed = query.trim(), [head, ...sections] = planIrOutline(BASE_IR_SCHEMA, NOTES).split('\n## ');
+  const fields = new Map<string, string[]>();
+  for (const line of head!.split('\n')) { const name = /^(\w+)\*?: /.exec(line)?.[1]; if (name !== undefined) fields.set(name, [line]); else if (line.startsWith(' ')) [...fields.values()].at(-1)?.push(line); }
+  for (const section of sections) fields.set(Object.entries(NOTES.titles).find(([, title]) => section.startsWith(`${title}\n`))?.[0] === 'hostFile' ? 'file' : 'locator', [`## ${section.trimEnd()}`]);
+  const found = fields.get(typed);
+  if (found === undefined) return `# A draft (plan-ir@1) has no field ${JSON.stringify(typed)} at its top. It has: ${list([...fields.keys()])}.\n`;
+  const text = found.join('\n'), more = sections.filter((section) => Object.values(NOTES.titles).some((title) => section.startsWith(`${title}\n`) && text.includes(`${title} (see section below)`)));
+  return `# Field ${typed} of a draft (plan-ir@1); * = required.\n${[text, ...more.map((section) => `## ${section.trimEnd()}`)].join('\n')}\n`;
 }
 
 export function lookupBlock(source: BlockSource, query: string): string {
@@ -627,10 +665,12 @@ export function lookupBlock(source: BlockSource, query: string): string {
   const out: string[] = [];
   let node: Row, scope: string;
   if (kind !== undefined) {
-    const row = declared(typed);
+    const row = declared(typed), does = (NOTES.kinds as Record<string, string>)[typed];
     out.push(`# Block kind ${typed}: present in ${where}; tables/blocks-format.json marks it ${row === undefined ? 'undeclared (status unknown)' : row.enabled === false ? 'disabled' : 'enabled'}.`);
+    if (does !== undefined) out.push(`# ${does}`);
     if (row?.enabled === false) out.push(`# Disabled reason: ${String(row.english)}.`, '# Using this kind yields unknown (not refusal) with named missing facts; use an enabled block kind to realize this expectation.');
-    node = kind;
+    out.push('# Its fields in a draft (plan-ir@1):');
+    node = draftArm(kind);
     scope = typed;
   } else {
     node = member!;
@@ -668,15 +708,15 @@ export function lookupBlock(source: BlockSource, query: string): string {
     const values = table === undefined ? undefined : source.table[table];
     if (Array.isArray(values) && values.length > 0) closed.push(`${path}: ${list(values.map((value) => (isRecord(value) ? String(value.op) : String(value))))}`);
   }
-  if ([...fieldPaths(node)].some((path) => /(?:^|\.)(?:quote|cleanup)$/.test(path))) out.push('# These are the fields after check-plan.ts has lowered a draft. A plan-ir@1 draft has locator in place of quote, ${addr:<key>} in place of an address, and no cleanup field: the program writes the undo of device commands.');
+  if (kind === undefined && [...fieldPaths(node)].some((path) => /(?:^|\.)(?:quote|cleanup)$/.test(path))) out.push('# These are the fields after check-plan.ts has lowered a draft. A plan-ir@1 draft has locator in place of quote, ${addr:<key>} in place of an address, and no cleanup field: the program writes the undo of device commands.');
   if (closed.length > 0) out.push(`# Closed values from tables/blocks-format.json: ${closed.join('; ')}.`);
   out.push(...executorLines(source, `${scope}`, properties));
   if (kind !== undefined) {
     const example = source.example(typed);
     if (example === null) out.push('# No synthetic example for this block kind in the pack.');
     else {
-      const line = JSON.stringify(example.block);
-      out.push(`# Example (synthetic sample ${example.file} block ${example.index}/${example.count}; objects, commands, and refs are synthetic—follow field structure only, don't copy values):`, clip(line, CONTRACT_BOUNDS.exampleChars));
+      const line = JSON.stringify(draftBlock(example.block));
+      out.push('# Example, for the fields alone; its objects, commands and references are made up:', clip(line, CONTRACT_BOUNDS.exampleChars));
       if (line.length > CONTRACT_BOUNDS.exampleChars) cuts.note(`example: ${line.length} chars, showing ${CONTRACT_BOUNDS.exampleChars}`);
     }
   }

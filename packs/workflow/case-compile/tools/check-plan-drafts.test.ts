@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -12,7 +12,7 @@ import { templateDocument } from '../testing/template.ts';
 import { coreModel } from '../testing/workbook-model.ts';
 import { fidelityBrief } from '../functions/fidelity.ts';
 import { generateWorkbook, type GenerationInput } from '../functions/generate.ts';
-import { lowerPlanIrRecord, summarizeRunPlanSchema } from '../functions/plan-ir.ts';
+import { checksOfRun, lowerPlanIrRecord } from '../functions/plan-ir.ts';
 import { parseManifest } from '../functions/manifest.ts';
 import { parseProfile } from '../functions/profile.ts';
 import { parseRuntimeContract } from '../functions/runtime-contract.ts';
@@ -180,16 +180,20 @@ test('the task names the ops of a check in steps, and the task and the look-up a
     await one.download(join(dir, name));
     let look = '';
     assert.equal(await contractLookup(['--run', name, '--block', 'CAPTURE_COMPARE'], { cwd: dir, out: (text) => { look += text; }, err: (text) => { look += text; } }), 0, look);
-    const taken = ['same', 'differs'].filter((relation) => one.check(compared(relation)).ok), task = await summarizeRunPlanSchema(join(dir, name));
-    assert.deepEqual(/relation=\[([^\]]*)\]/.exec(task!)?.[1]!.split('/') ?? [], taken, `${name}: ${task}`);
+    const taken = ['same', 'differs'].filter((relation) => one.check(compared(relation)).ok), checks = await checksOfRun(join(dir, name));
+    assert.deepEqual(checks!.relations, taken, name);
     assert.deepEqual(/relation runs for ([a-z, ]+)/.exec(look)?.[1]!.split(', ') ?? [], taken, `${name}: ${look}`);
-    const [, calls = ''] = /Allowed calls of steps and blocks \(\d+\): (.*)$/m.exec(task!) ?? [], [, checks = ''] = /Assertions run as (.*?): /.exec(task!) ?? [];
-    assert.deepEqual([calls.split(', ').filter((call) => call.startsWith('check.')), checks.split(', ').every((call) => call.startsWith('check.'))], [[], true], task!);
     const refusedOp = (op: string): boolean => one.check(draft({ expects: [{ ...judged, op, ...(op === 'found_times' ? { count: 3 } : op.startsWith('number_') ? { min: 45, max: 60 } : {}) }] })).problems.some((problem) => problem.pointer === '/expects/0/op');
-    assert.deepEqual(/Checks in expects: without op the text has to be found; op takes (.*)$/m.exec(task!)?.[1]!.split(', '), ['not_found', 'equals', 'found_times', 'number_before', 'number_after'].filter((op) => !refusedOp(op)), `${name}: ${task}`);
+    assert.deepEqual(checks!.steps, ['not_found', 'equals', 'found_times', 'number_before', 'number_after'].filter((op) => !refusedOp(op)), name);
     named.push(taken.join());
   }
   assert.deepEqual(named, ['same,differs', '', 'same']);
+  // A run that an earlier version of the pack opened froze a schema that has no place for the range of a number, and its self-check refuses one.
+  const file = join(dir, 'whole', 'run.json'), run = JSON.parse(await readFile(file, 'utf8')) as Record<string, any>, offered = async (): Promise<string[]> => { const checks = await checksOfRun(join(dir, 'whole')); return [...checks!.steps, ...checks!.blocks].filter((op) => op.startsWith('number_')); };
+  assert.deepEqual(await offered(), ['number_before', 'number_after', 'number_before', 'number_after']);
+  delete run.slots.schema.properties.plan.items.properties.data.properties.expects.items.properties.min;
+  await rm(file); await writeFile(file, JSON.stringify(run));
+  assert.deepEqual(await offered(), []);
   assert.ok(world().check(compared('same', 'both_reverse')).ok, 'the second check of a comparison, which the program makes, may be named too');
 });
 

@@ -71,27 +71,23 @@ export function readFileName(line: string): string {
 export const whyFile = (file: string): string => `${file}.why`;
 const notRead = (missed: readonly string[]): string => [...new Set(missed)].join(', ');
 
-/**
- * Where the files of a note lie: the directory once, as an absolute path, and each file by its name in it. The files are given relative to the
- * working directory; written like that they were looked for in the directory of the run.
- */
+/** Where the files of a note lie, from the working directory on: the directory once, and each file by its name in it. */
 function placeOf(files: readonly string[]): { directory: string; name: (file: string) => string } {
   const directories = [...new Set(files.map((file) => dirname(resolve(file))))], directory = directories.length === 1 ? directories[0]! : resolve('.');
-  return { directory, name: (file) => relative(directory, resolve(file)) };
+  return { directory: relative(resolve('.'), directory) || '.', name: (file) => relative(directory, resolve(file)) };
 }
 
 export function deviceReadNote(device: string, reads: ReadonlyArray<{ line: string; file: string; lines?: number }>, coming: ReadonlyArray<{ line: string; file: string }> = [], missed: readonly string[] = []): string | undefined {
-  if (!reads.length && !coming.length) return missed.length ? `For reference: device ${device} was asked for read-only commands of this brief and gave no output: ${notRead(missed)}` : undefined;
+  if (!reads.length && !coming.length) return missed.length ? `The device ${device} was asked for these read-only commands and gave no output: ${notRead(missed)}` : undefined;
   const place = placeOf([...reads, ...coming].map((row) => row.file));
   const read = reads.map((row) => `"${row.line}" is in ${place.name(row.file)}${row.lines === undefined ? '' : ` (${row.lines} ${row.lines === 1 ? 'line' : 'lines'})`}`);
   const asked = coming.map((row) => `"${row.line}" will be in ${place.name(row.file)} after the read`);
-  return `For reference: device ${device} output for these read-only commands in this brief, in the directory ${place.directory}: ${[...read, ...asked].join(', ')}${asked.length ? '; a read just sent has no file yet when it did not succeed' : ''}. The device had none of this case's configuration when it was read. The output shows only form and layout. It is not the basis of an expected result value${missed.length ? `. Not read: ${notRead(missed)}` : ''}`;
+  return `What the device ${device} printed without the configuration of any case is in ${place.directory}: ${[...read, ...asked].join(', ')}${asked.length ? '; a read just sent has no file yet when it did not succeed' : ''}${missed.length ? `. Not read: ${notRead(missed)}` : ''}`;
 }
 
 /**
- * The read-only snapshots of the test hosts. What every writer can use is the environment and the packages of each host and a read whose name
- * carries no case number; a compile keeps a hundred reads that other writers made for their own cases, and those are counted, not listed:
- * naming them all took 8,000 characters of every task file.
+ * The reads of the test hosts. What the reads of the environment and of the packages say stands in the task itself (host-facts.ts). A compile keeps a hundred reads that writers made
+ * for their own cases: those of this case are named, the others counted.
  */
 export function hostReadNote(
   reads: ReadonlyArray<{ host: string; file: string; lines?: number }>,
@@ -99,12 +95,16 @@ export function hostReadNote(
   own?: string,
   missed: readonly string[] = [],
 ): string | undefined {
-  if (!reads.length && !coming.length) return missed.length ? `For reference: the test hosts could not be read, so their tools, ports and Python packages are not known: ${notRead(missed)}` : undefined;
+  if (!reads.length && !coming.length) return missed.length ? `The test hosts could not be read, so their tools, ports and Python packages are not known: ${notRead(missed)}` : undefined;
   const nameOf = (file: string): string => file.split(/[\\/]/).at(-1)!;
   const mine = (file: string): boolean => own !== undefined && new RegExp(`^c?${own}(?!\\d)`).test(nameOf(file));
-  const shown = reads.filter((row) => !/^[a-z]?\d/.test(nameOf(row.file)) || mine(row.file)), others = reads.length - shown.length;
+  const shown = reads.filter((row) => mine(row.file)), others = reads.filter((row) => !shown.includes(row) && !/^(?:env|python)-/.test(nameOf(row.file))).length;
   const place = placeOf([...reads, ...coming].map((row) => row.file));
-  const read = shown.map((row) => `${row.host} in ${place.name(row.file)}${row.lines === undefined ? '' : ` (${row.lines} ${row.lines === 1 ? 'line' : 'lines'})`}`);
-  const asked = coming.map((row) => `${row.host} will be in ${place.name(row.file)} after the read`);
-  return `For reference: read-only snapshots of the test hosts (env-<host>: tools and listening ports; python-<host>: the version of python3 and its packages), in the directory ${place.directory}: ${[...read, ...asked].join(', ') || 'none of the environment yet'}${others ? `; ${others} more in the same directory were read by the writers of other cases, named by case number and host` : ''}${asked.length ? '; a read just sent has no file yet when it did not succeed' : ''}${missed.length ? `; not read: ${notRead(missed)}` : ''}`;
+  const parts = [
+    ...(shown.length ? [`writers of this case read ${shown.map((row) => `${place.name(row.file)}${row.lines === undefined ? '' : ` (${row.lines} ${row.lines === 1 ? 'line' : 'lines'})`}`).join(', ')}`] : []),
+    ...(others ? [`${others} more stand there, named by host and by the number of the case they were made for`] : []),
+    ...(coming.length ? [`${coming.map((row) => place.name(row.file)).join(', ')} ${coming.length === 1 ? 'is' : 'are'} being read and may not be there yet`] : []),
+    ...(missed.length ? [`not read: ${notRead(missed)}`] : []),
+  ];
+  return parts.length ? `Reads of the test hosts are in ${place.directory}: ${parts.join('; ')}` : undefined;
 }
