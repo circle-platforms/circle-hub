@@ -976,7 +976,7 @@ async function submitRecomposed(state: PipelineState, cases: ReadonlyMap<CaseSta
       if (bound) {
         delete c.hand_in;
         stopRecomposition(c, `Hub 检查这一条没有通过：${status.seen}${uncertain ? '；本地自检另有读不到的引用' : ''}`, `Hub check failed: ${status.english}${uncertain ? `; local check also found unreadable refs: ${uncertain}` : ''}`);
-      } else noAnswer(c, `Hub 尚未确认收到这一条的重组记录：${words(sent) || '没有输出'}`);
+      } else noAnswer(c, 'Hub 尚未确认收到这一条的重组记录：它的答复里没有这次提交的结果');
       continue;
     }
     if (!(await acceptRecomposition(state, c))) stopRecomposition(c, 'Hub 已返回受理，但本次送交记录的原稿无法核实', NOT_AS_SENT, 'record_unanswered');

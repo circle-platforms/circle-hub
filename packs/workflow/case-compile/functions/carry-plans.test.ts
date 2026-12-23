@@ -207,7 +207,7 @@ test('carry-plans fails closed on mismatched build or sources, changed item spec
     assert.ok(scopedExcludedOut.skipped.out_of_scope.includes('100000000000000002'));
     assert.deepEqual((await readdir(join(w.root, 'plans_scoped_excluded'))).sort(), ['00.json']);
 
-    await assert.rejects(carryPlansRun({ source: 'run1', target: 'run2', sourcePlans: 'plans1', plans: 'plans_scoped' }), (e: any) => e instanceof CallFailure && e.category === 'occupied' && /already exists/.test(e.fact));
+    await assert.rejects(carryPlansRun({ source: 'run1', target: 'run2', sourcePlans: 'plans1', plans: 'plans_scoped' }), (e: any) => e instanceof CallFailure && e.category === 'occupied' && /已经存在/.test(e.fact));
 
     await symlink(join(w.sourcePlans, '00.json'), join(w.sourcePlans, 'link.json'));
     await assert.rejects(carryPlansRun({ source: 'run1', target: 'run2', sourcePlans: 'plans1', plans: 'plans_sym' }), /符号链接/);

@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { runLocalChecks } from '../functions/local-checks.ts';
-import { main, recordFor, submissionFor } from './submit-records.ts';
+import { englishCallError, formatCallError, type CallFailure } from '../functions/text.ts';
+import { assertEnglish } from '../../testing/english.ts';
+import { main, recordFor, submissionFor, withRecordsLock } from './submit-records.ts';
 
 const atom = (id: string, kind: string, text: string, after: string[] = []) => ({ id, kind, text, content: text, reference: `src:${'a'.repeat(64)}/kityminder@1/n/${id}`, selector: `n/${id}`, node_id: id, start: 0, end: text.length, labels: [], explicit_labels: [], number_label: null, after });
 const item = (id = 'n/case') => ({ id, fields: { case_id: 'ORBIT-1', source_ref: 'src:' + 'a'.repeat(64), node: 'n/case', atoms: [atom('a1', 'action', '合成动作一'), atom('a2', 'action', '合成动作二'), atom('a3', 'expectation', '合成期望', ['a2'])] } });
@@ -381,4 +383,18 @@ test('parallel per-case submissions take turns, each reading the directory insid
     await checkSent(run, seen[1]!, 'pass');
     await assert.rejects(readFile(join(directory, '.submit.lock')), 'the lock is gone afterwards');
   } finally { process.stdout.write = quiet; server.closeAllConnections(); await new Promise((done) => server.close(done)); }
+});
+
+test('a hand-in that cannot begin is told to the people who read why a compile stopped, with the English beside it for a model that runs the tool', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'records-'));
+  await writeFile(join(directory, '.submit.lock'), 'synthetic');
+  await assert.rejects(withRecordsLock(directory, async () => undefined, { waitMs: -1, staleMs: 60_000, stepMs: 1 }), (error: CallFailure) => {
+    assert.match(formatCallError(error), /^已被占用：另一次提交占着 .*\.submit\.lock（已经等了 \d+ 秒）。等那次提交结束后重试/);
+    assertEnglish(englishCallError(error)); assert.match(englishCallError(error), /^Occupied: Another submission holds /);
+    return true;
+  });
+  let said = '';
+  const loud = process.stderr.write; process.stderr.write = ((text: string | Uint8Array) => { said += String(text); return true; }) as typeof process.stderr.write;
+  try { assert.equal(await main(['--hub', 'http://127.0.0.1:9/mcp', '--run', 'no-run', '--model', 'scripted', '--records', directory], async () => 'synthetic-token-1234'), 1); } finally { process.stderr.write = loud; }
+  assert.match(said, /^参数无效：--run 不是运行的编号。用用例重组运行的编号写 --run 后重试。/);
 });

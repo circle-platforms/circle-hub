@@ -668,6 +668,10 @@ test('what a check, a gate, an audit or the Hub refuses goes to the next model i
   Object.assign(c, { stage: 'recomposing' }); delete c.stopped;
   await next(state, '重组 00', gates(t.run));
   assert.match(c.stopped!, /^Hub 尚未确认收到这一条的重组记录：/); assertEnglish(c.carry);
+  hub = ok(`Submitted 1 recomposed record to Hub\n供模型引用\n${JSON.stringify({ call_result: 'ok', acceptance: 'accepted', result: { run: 'run_01anotheranotheranother0', partitions: { accepted: [] } } })}`);
+  Object.assign(c, { stage: 'recomposing' }); delete c.stopped;
+  await next(state, '重组 00', gates(t.run));
+  assert.equal(c.stopped, 'Hub 尚未确认收到这一条的重组记录：它的答复里没有这次提交的结果', 'and not the report of the tool');
 });
 
 test('the record status is read from the answer partitions, and a refused submission says so in the Hub words', () => {

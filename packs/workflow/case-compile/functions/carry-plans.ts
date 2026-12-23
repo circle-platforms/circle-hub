@@ -77,13 +77,14 @@ interface PlannedWrite {
 }
 
 const sha256Hex = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
-const CARRY_NEXT = 'Check source/target run identity, scope, and plan mapping, then retry carry-plans.ts';
+// The pipeline carries plans, and no model does: who reads these refusals are the people who are told why a compile stopped.
+const CARRY_NEXT = '检查原来和新开的脚本编写运行、它们的范围和计划文件，再试一次';
 
 function parseIdList(raw: readonly string[] | undefined, flag: string): Set<string> {
   if (raw === undefined) return new Set();
   const tokens = raw.map((s) => s.trim());
   if (tokens.some((s) => !s)) {
-    throw new CallFailure('invalid_parameters', `${flag} expects a non-empty list of IDs`, CARRY_NEXT);
+    throw new CallFailure('invalid_parameters', `${flag} 要写不为空的编号列表`, CARRY_NEXT);
   }
   return new Set(tokens);
 }
@@ -92,7 +93,7 @@ function optionalStringField(obj: Record<string, unknown>, key: string): string 
   const val = obj[key];
   if (val === undefined || val === null) return null;
   if (typeof val !== 'string' || !val.trim()) {
-    throw new CallFailure('invalid_parameters', `Invalid run.json field ${key}`, CARRY_NEXT);
+    throw new CallFailure('invalid_parameters', `run.json 的 ${key} 不对`, CARRY_NEXT);
   }
   return val;
 }
@@ -101,7 +102,7 @@ async function readRunRecord(cwd: ResolvedCwd, dirRel: string, label: string): P
   const file = resolveExistingFileInsideCwd(cwd, join(dirRel, 'run.json'), `${label}/run.json`);
   const raw = parsedPlanFile(`${label}/run.json`, await readFile(file.canonical));
   if (!isRecord(raw) || typeof raw.run !== 'string' || !RUN_ID.test(raw.run) || !Array.isArray(raw.items)) {
-    throw new CallFailure('invalid_parameters', `${label}/run.json is not a valid run record`, CARRY_NEXT);
+    throw new CallFailure('invalid_parameters', `${label} 目录里的 run.json 不是一份完整的运行记录`, CARRY_NEXT);
   }
   const params = isRecord(raw.parameters) ? raw.parameters : {};
   const excluded = new Set<string>(
@@ -115,7 +116,7 @@ async function readRunRecord(cwd: ResolvedCwd, dirRel: string, label: string): P
       !params.scope.cases.length ||
       params.scope.cases.some((c) => typeof c !== 'string' || !c)
     ) {
-      throw new CallFailure('invalid_parameters', `${label}/run.json has invalid parameters.scope`, CARRY_NEXT);
+      throw new CallFailure('invalid_parameters', `${label} 目录里的 run.json 的 parameters.scope 不对`, CARRY_NEXT);
     }
     scopeCases = new Set(params.scope.cases as string[]);
   }
@@ -125,10 +126,10 @@ async function readRunRecord(cwd: ResolvedCwd, dirRel: string, label: string): P
   const late = readLateFile(dirname(file.canonical), raw.run);
   for (const item of raw.items) {
     if (!isRecord(item) || typeof item.id !== 'string' || !item.id) {
-      throw new CallFailure('invalid_parameters', `${label}/run.json contains an item without id`, CARRY_NEXT);
+      throw new CallFailure('invalid_parameters', `${label} 目录里的 run.json 有一条测试用例没有编号`, CARRY_NEXT);
     }
     if (byId.has(item.id)) {
-      throw new CallFailure('invalid_parameters', `${label}/run.json has duplicate item ${item.id}`, CARRY_NEXT);
+      throw new CallFailure('invalid_parameters', `${label} 目录里的 run.json 有两条测试用例的编号都是 ${item.id}`, CARRY_NEXT);
     }
     const fields = isRecord(item.fields) ? item.fields : {};
     const autoid =
@@ -139,7 +140,7 @@ async function readRunRecord(cwd: ResolvedCwd, dirRel: string, label: string): P
           : null;
     if (autoid) {
       if (seenAutoids.has(autoid)) {
-        throw new CallFailure('invalid_parameters', `${label}/run.json has duplicate autoid ${autoid}`, CARRY_NEXT);
+        throw new CallFailure('invalid_parameters', `${label} 目录里的 run.json 有两条测试用例的 autoid 都是 ${autoid}`, CARRY_NEXT);
       }
       seenAutoids.add(autoid);
     }
@@ -162,13 +163,13 @@ async function readRunRecord(cwd: ResolvedCwd, dirRel: string, label: string): P
 
 function assertCompatibleRuns(source: ParsedRun, target: ParsedRun): void {
   if (source.run === target.run) {
-    throw new CallFailure('invalid_parameters', `--source and --target point to the same run ${source.run}; resubmit directly instead of carrying`, CARRY_NEXT);
+    throw new CallFailure('invalid_parameters', `原来的和新开的是同一个脚本编写运行 ${source.run}，不用结转`, CARRY_NEXT);
   }
   if (source.product !== target.product) {
-    throw new CallFailure('invalid_parameters', `Product mismatch: --source has product=${source.product ?? 'none'}, --target has product=${target.product ?? 'none'}`, CARRY_NEXT);
+    throw new CallFailure('invalid_parameters', `两个脚本编写运行的产品不同：原来的是 ${source.product ?? '没有写'}，新开的是 ${target.product ?? '没有写'}`, CARRY_NEXT);
   }
   if (source.build !== target.build) {
-    throw new CallFailure('invalid_parameters', `Build mismatch: --source has build=${source.build ?? 'none'}, --target has build=${target.build ?? 'none'}`, CARRY_NEXT);
+    throw new CallFailure('invalid_parameters', `两个脚本编写运行的构建不同：原来的是 ${source.build ?? '没有写'}，新开的是 ${target.build ?? '没有写'}`, CARRY_NEXT);
   }
 }
 
@@ -299,7 +300,7 @@ async function stageWrite(
   const relArg = join(dirRelative, fileName);
   const target = resolveInsideCwd(cwd, relArg, 'output target');
   if (stagedPaths.has(target.canonical)) {
-    throw new CallFailure('occupied', `Two items map to the same output file ${target.relative}`, CARRY_NEXT);
+    throw new CallFailure('occupied', `两条测试用例要写到同一个文件 ${target.relative}`, CARRY_NEXT);
   }
   stagedPaths.add(target.canonical);
   const existing = await lstat(target.lexical).catch((error: NodeJS.ErrnoException) => {
@@ -307,7 +308,7 @@ async function stageWrite(
     throw error;
   });
   if (existing !== null) {
-    throw new CallFailure('occupied', `Output file ${target.relative} already exists; will not overwrite`, CARRY_NEXT);
+    throw new CallFailure('occupied', `文件 ${target.relative} 已经存在，不覆盖`, CARRY_NEXT);
   }
   return {
     canonical: target.canonical,
@@ -326,7 +327,7 @@ async function resolveDestDir(cwd: ResolvedCwd, arg: string, label: string): Pro
   });
   if (st !== null) {
     if (st.isSymbolicLink() || !st.isDirectory()) {
-      throw new CallFailure('invalid_parameters', `${label} ${arg} expects a regular directory, not a symlink`, CARRY_NEXT);
+      throw new CallFailure('invalid_parameters', `${label} ${arg} 不是普通目录，或者是符号链接`, CARRY_NEXT);
     }
   }
   return { canonical: checked.canonical, relative: checked.relative };
@@ -334,21 +335,21 @@ async function resolveDestDir(cwd: ResolvedCwd, arg: string, label: string): Pro
 
 export async function carryPlansRun(input: CarryPlansOptions, io: CarryIo = {}): Promise<CarryManifest> {
   if ((input.briefs !== undefined) !== (input.sourceBriefs !== undefined)) {
-    throw new CallFailure('invalid_parameters', 'briefs and sourceBriefs are required as a pair', CARRY_NEXT);
+    throw new CallFailure('invalid_parameters', 'briefs 和 sourceBriefs 要一起写', CARRY_NEXT);
   }
 
   const cwd = resolveCwdRoots();
   const sourceDir = resolveExistingDirInsideCwd(cwd, input.source, 'source');
   const targetDir = resolveExistingDirInsideCwd(cwd, input.target, 'target');
   if (sourceDir.canonical === targetDir.canonical) {
-    throw new CallFailure('invalid_parameters', 'source and target cannot be the same directory', CARRY_NEXT);
+    throw new CallFailure('invalid_parameters', '原来的和新开的脚本编写运行在同一个目录里', CARRY_NEXT);
   }
 
   const sourcePlansArg = input.sourcePlans ?? join(sourceDir.relative, 'plans');
   const sourcePlans = resolveExistingDirInsideCwd(cwd, sourcePlansArg, 'sourcePlans');
   const destPlans = await resolveDestDir(cwd, input.plans, 'plans');
   if (sourcePlans.canonical === destPlans.canonical) {
-    throw new CallFailure('invalid_parameters', 'sourcePlans and plans cannot be the same directory', CARRY_NEXT);
+    throw new CallFailure('invalid_parameters', '结转前和结转后的计划写在同一个目录里', CARRY_NEXT);
   }
 
   const sourceBriefs = input.sourceBriefs
@@ -356,7 +357,7 @@ export async function carryPlansRun(input: CarryPlansOptions, io: CarryIo = {}):
     : null;
   const destBriefs = input.briefs ? await resolveDestDir(cwd, input.briefs, 'briefs') : null;
   if (sourceBriefs && destBriefs && sourceBriefs.canonical === destBriefs.canonical) {
-    throw new CallFailure('invalid_parameters', 'sourceBriefs and briefs cannot be the same directory', CARRY_NEXT);
+    throw new CallFailure('invalid_parameters', '结转前和结转后的编写简报写在同一个目录里', CARRY_NEXT);
   }
 
   const sourceRun = await readRunRecord(cwd, sourceDir.relative, '--source');
@@ -369,7 +370,7 @@ export async function carryPlansRun(input: CarryPlansOptions, io: CarryIo = {}):
 
     const names = (await readdir(sourcePlans.canonical)).filter((n) => n.endsWith('.json')).sort();
     if (!names.length) {
-      throw new CallFailure('not_found', `No plan .json files found in ${sourcePlans.relative}`, CARRY_NEXT);
+      throw new CallFailure('not_found', `${sourcePlans.relative} 里没有计划文件`, CARRY_NEXT);
     }
 
     const seenSourceItems = new Set<string>();
@@ -401,10 +402,10 @@ export async function carryPlansRun(input: CarryPlansOptions, io: CarryIo = {}):
       const rawBytes = Buffer.from(await readFile(srcFile.canonical));
       const parsed = parsedPlanFile(fileName, rawBytes);
       if (!isRecord(parsed) || typeof parsed.item !== 'string' || !parsed.item || typeof parsed.handling !== 'string') {
-        throw new CallFailure('invalid_parameters', `${srcFile.relative} is not a valid single-case plan JSON`, CARRY_NEXT);
+        throw new CallFailure('invalid_parameters', `${srcFile.relative} 不是一条测试用例的计划`, CARRY_NEXT);
       }
       if (seenSourceItems.has(parsed.item)) {
-        throw new CallFailure('invalid_parameters', `Duplicate plan files for item ${parsed.item} in --source-plans; keep only one`, CARRY_NEXT);
+        throw new CallFailure('invalid_parameters', `测试用例 ${parsed.item} 有两份计划文件，只能留一份`, CARRY_NEXT);
       }
       seenSourceItems.add(parsed.item);
 
@@ -415,7 +416,7 @@ export async function carryPlansRun(input: CarryPlansOptions, io: CarryIo = {}):
         continue;
       }
       if (sourceItem && sourceItem.autoid !== targetItem.autoid) {
-        throw new CallFailure('invalid_parameters', `Item ${parsed.item} autoid differs between source and target runs`, CARRY_NEXT);
+        throw new CallFailure('invalid_parameters', `测试用例 ${parsed.item} 在两个脚本编写运行里的 autoid 不同`, CARRY_NEXT);
       }
       const key = targetItem.autoid ?? targetItem.id;
 
@@ -523,7 +524,7 @@ export async function carryPlansRun(input: CarryPlansOptions, io: CarryIo = {}):
       await writeExclusive(write.canonical, write.bytes);
       const st = await lstat(write.canonical);
       if (st.isSymbolicLink() || !st.isFile()) {
-        throw new CallFailure('temporarily_unavailable', `Post-write readback found ${write.relative} is not a regular file; check disk and directory state`, CARRY_NEXT);
+        throw new CallFailure('temporarily_unavailable', `写完再读时 ${write.relative} 不是普通文件，请检查磁盘和目录`, CARRY_NEXT);
       }
       const diskBytes = await readBack(write.canonical);
       if (
@@ -531,7 +532,7 @@ export async function carryPlansRun(input: CarryPlansOptions, io: CarryIo = {}):
         Buffer.compare(Buffer.from(diskBytes), write.bytes) !== 0 ||
         sha256Hex(diskBytes) !== write.sha256
       ) {
-        throw new CallFailure('temporarily_unavailable', `Post-write readback of ${write.relative} failed byte or SHA-256 verification; check disk and directory state`, CARRY_NEXT);
+        throw new CallFailure('temporarily_unavailable', `写完再读时 ${write.relative} 的内容和写入的不同（SHA-256 对不上），请检查磁盘和目录`, CARRY_NEXT);
       }
     }
 

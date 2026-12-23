@@ -250,8 +250,8 @@
     },
     {
       "path": "tools/download-run.ts",
-      "sha256": "6521c8cbeaba5c935c9e9019a1ee3a1d9f9d37604d7cb0fbe60eb5b3e52d49e3",
-      "size": 2668
+      "sha256": "20901f79a920a6ce8861b1714d02b0744eb96bdf400812cef2d8f11e357fdae5",
+      "size": 2892
     },
     {
       "path": "tools/submit-records.cli.json",
@@ -260,8 +260,8 @@
     },
     {
       "path": "tools/submit-records.ts",
-      "sha256": "b576245b96dc66f21cb469ee9730be20dd2753639ae428f71f9da0c81e6e9984",
-      "size": 25895
+      "sha256": "f337c1ccffafe6f2c63bba2e4c77d2441894db6c7614841e96e142a7cdd0b847",
+      "size": 26613
     },
     {
       "path": "workflow.json",
