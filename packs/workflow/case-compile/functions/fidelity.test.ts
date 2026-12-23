@@ -109,13 +109,13 @@ test('the check recomputes the brief from the frozen record and the submitted pl
 test('a judgment recorded under an earlier text of the audit still answers the same plan on the Hub, and no other', () => {
   const data = plan(), input = subjectOf(data) as unknown as { subject: Record<string, unknown> };
   input.subject.recomposition = { record: RECORD };
-  for (const version of [2, 3] as const) {
+  for (const form of ['@2', '1.3.0', '1.4.0'] as const) {
     (data.steps as Array<Record<string, unknown>>)[1].args = ['echo 192.0.2.90'];
     delete data.fidelity;
-    data.fidelity = { ...verdict(fidelityBrief('doc-1:c-1', RECORD, data)!, [['a2', 'preserved', [1]], ['a3', 'preserved', [2]]]), brief_sha256: earlierBriefDigest(version, 'doc-1:c-1', RECORD, data) };
-    assert.equal(checkScenarioFidelity(input)[0].verdict, 'pass', `@${version}`);
+    data.fidelity = { ...verdict(fidelityBrief('doc-1:c-1', RECORD, data)!, [['a2', 'preserved', [1]], ['a3', 'preserved', [2]]]), brief_sha256: earlierBriefDigest(form, 'doc-1:c-1', RECORD, data) };
+    assert.equal(checkScenarioFidelity(input)[0].verdict, 'pass', form);
     (data.steps as Array<Record<string, unknown>>)[1].args = ['echo 192.0.2.91'];
-    assert.deepEqual(checkScenarioFidelity(input).map((o) => o.code), ['case-compile.fidelity_stale'], `@${version} of another plan`);
+    assert.deepEqual(checkScenarioFidelity(input).map((o) => o.code), ['case-compile.fidelity_stale'], `${form} of another plan`);
   }
 });
 
@@ -252,5 +252,5 @@ test('a judgment service receives the reasons and the evidence of every prerequi
   assert.deepEqual(result.exemptions.map((row) => row.reason), ['first prerequisite','second prerequisite']);
   // An auditor is asked nothing of them, so they are no part of its brief; the digest of 3.39.0 still tells two records apart.
   assert.equal(fidelityBrief('doc-1:c-1',input,plan())!.brief_sha256, fidelityBrief('doc-1:c-1',RECORD,plan())!.brief_sha256);
-  assert.notEqual(earlierBriefDigest(3,'doc-1:c-1',input,plan()), earlierBriefDigest(3,'doc-1:c-1',RECORD,plan()));
+  assert.notEqual(earlierBriefDigest('1.3.0','doc-1:c-1',input,plan()), earlierBriefDigest('1.3.0','doc-1:c-1',RECORD,plan()));
 });
