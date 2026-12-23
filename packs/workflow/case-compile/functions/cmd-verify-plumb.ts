@@ -11,7 +11,7 @@ import { commandTreeAnswer, commandTreeCheck, jevUnansweredStep, judgeStep, tree
 import { readLateFile, type RunLate } from './late.ts';
 import { expandValue } from './length-literals.ts';
 import { parseManifest } from './manifest.ts';
-import { isPlanIr, lowerPlanIrRecord, planNotLowered } from './plan-ir.ts';
+import { isPlanIr, lowerPlanIrRecord, PlanNotLowered } from './plan-ir.ts';
 import { confirmationSteps, deviceCommandLines } from './plan-commands.ts';
 import {
   createCaseJudge,
@@ -238,7 +238,7 @@ function extractUnitsForPlan(params: {
       ...(params.late !== undefined ? { late: params.late } : {}),
       ...(params.runObjects !== undefined ? { objects: params.runObjects } : {}),
     });
-    if (!lowered.ok) throw planNotLowered(params.file, lowered.problems);
+    if (!lowered.ok) throw new PlanNotLowered(params.file, lowered.problems);
     expanded = lowered.value;
   }
   if (!isRecord(expanded) || !isRecord(expanded.slots) || !Array.isArray(expanded.slots.plan) || expanded.slots.plan.length === 0) {
@@ -802,7 +802,7 @@ export async function runCmdVerifyPlumb(
         `请${next.join('；')}，再重新运行 cmd-verify-plumb.ts`,
       );
       const english = englishCallError(new CallFailure('invalid_parameters', `${blockedItems.length} command(s) did not pass the command check: ${blockedItems.map((one) => one.english).join('; ')}`, [
-        causes.tree > 0 ? 'Write a command that the command tree reads; check-plan.ts names the same under commands_catalog' : '',
+        causes.tree > 0 ? 'Correct these commands as the check says; check-plan.ts names the same under commands_catalog' : '',
         causes.plumb > 0 ? 'A command and the description of its step have to agree' : '',
         causes.strict > 0 ? 'What waits for a person stops this check only with --strict-review' : '',
       ].filter(Boolean).join('. ')));

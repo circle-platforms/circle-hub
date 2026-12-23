@@ -12,6 +12,7 @@ import { lockedTreeOf } from '../testing/locked-tree.ts';
 import { offlineValidation, type OfflineSubmissionItem } from '../testing/offline-hub.ts';
 import { fidelityBrief } from '../functions/fidelity.ts';
 import { formatFidelityForRunPack, main, parseRunPackVersion, planItems, type HeldRunItem } from './submit-plans.ts';
+import { assertEnglish } from '../testing/english.ts';
 
 const RUN = 'run_01aaaaaaaaaaaaaaaaaaaaaaaa';
 const TOKEN = 'synthetic-token-1234';
@@ -521,6 +522,13 @@ test('submitPlansDir lowers plan-ir@1 files in memory using Hub run sources and 
   assert.equal((sentItem.slots as any).plan[0].data.bucket, PROFILE_DOC.bed);
   assert.match((sentItem.slots as any).plan[0].data.steps[0].args[0], /^widget health interval 192\.0\.2\./);
   assert.equal(JSON.parse(await readFile(join(dir, '01.json'), 'utf8')).schema, 'plan-ir@1');
+
+  // A plan that cannot be lowered: no writer is told by this tool, so it prints the line for people, with the place, and the words that are there in English alone.
+  const wrong = await run(url, await plans({ '01.json': { ...ir, address_bindings: { vip: { role: 'custom', family: 'ipv4' } } } }));
+  const [people, writer, ...rest] = wrong.err.trimEnd().split('\n');
+  assert.deepEqual([wrong.code, rest, submitted.length], [65, [], 1]);
+  assert.equal(people, '参数无效：计划文件 doc:a 展开不成要提交的自动化用例，有 1 处问题（/address_bindings/vip）。请修正计划文件后重试。');
+  assertEnglish(writer); assert.match(writer, /^Invalid parameters: doc:a cannot be lowered: \/address_bindings\/vip: ./);
 });
 
 test('formatFidelityForRunPack adapts fidelity markers and brief_sha256 for case-compile@3.30.33 and passes through for 3.31.0', async () => {

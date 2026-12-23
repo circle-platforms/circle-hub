@@ -89,7 +89,7 @@ test('selectedCatalog matches Hub selectCatalog entry for entry including NFC no
 const bounds = (text: string): string[] => text.match(/\d+/g) ?? [];
 async function refusedAlike(tree: LockedTree, treeRows: Row[], commands: string[], limit: string): Promise<void> {
   const selection = { base: '/commands', lines: commands }, local = selectedCatalog(tree, selection), here = 'missing' in local ? local.missing : '', there = (await hubView(treeRows, selection)).missing ?? '';
-  assert.match(there, /拆分计划后重核$/); assert.match(here, /split the plan, then check again$/); assert.doesNotMatch(here, /[\u3000-\u9fff\uff00-\uffef]/);
+  assert.match(there, /拆分计划后重核$/); assert.match(here, /, then check again$/); assert.doesNotMatch(here, /\bplan\b/, 'a recomposer reads it too, and has a record'); assert.doesNotMatch(here, /[\u3000-\u9fff\uff00-\uffef]/);
   assert.deepEqual([bounds(here), bounds(there)], [[limit], [limit]]);
 }
 

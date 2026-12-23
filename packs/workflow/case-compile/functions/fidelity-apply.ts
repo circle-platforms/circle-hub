@@ -14,14 +14,17 @@ function planData(value: Record<string, unknown>): Record<string, unknown> | nul
 }
 
 export interface FidelityApplyRow { file: string; n: string; verdict: FidelityRow['verdict']; step_indices: number[]; rationale: string }
-/** attention: why a plan has no accepted audit. message is for people, english the same for the writer of the plan. */
-export interface FidelityApplyResult { ready: boolean; merged: Array<Record<string, unknown>>; attention: Array<{ file: string; state: string } & BothTexts>; skipped: Array<{ file: string; reason: string }>; rows: FidelityApplyRow[] }
+/**
+ * attention: why a plan has no accepted audit. message is for people, english the same for the writer of the plan. Where the audit found the plan wanting, advice has
+ * what holds for every step of that kind, beside what english says of the one step.
+ */
+export interface FidelityApplyResult { ready: boolean; merged: Array<Record<string, unknown>>; attention: Array<{ file: string; state: string; advice?: readonly string[] } & BothTexts>; skipped: Array<{ file: string; reason: string }>; rows: FidelityApplyRow[] }
 
 export async function applyFidelityBriefs(input: { run: string; plans: string; briefs: string }): Promise<FidelityApplyResult> {
   const { cases, skipped } = await planCases(input.run, input.plans);
   const merged: Array<Record<string, unknown>> = [], attention: FidelityApplyResult['attention'] = [], rows: FidelityApplyRow[] = [];
   for (const { file, base, value, brief, wasIr } of cases) {
-    const note = (state: string, message: string, english: string) => attention.push({ file, state, message, english });
+    const note = (state: string, message: string, english: string, advice?: readonly string[]) => attention.push({ file, state, message, english, ...(advice ? { advice } : {}) });
     const source = briefFile(input.briefs, base, brief.brief_sha256);
     let current = false;
     try {
@@ -45,7 +48,12 @@ export async function applyFidelityBriefs(input: { run: string; plans: string; b
     merged.push({ file, preserved: count('preserved'), changed: count('changed'), unrealized: count('unrealized') });
     for (const row of judged.rows) rows.push({ file, n: row.n, verdict: row.verdict, step_indices: row.step_indices, rationale: row.rationale });
     const told = fidelityJudgmentProblems(brief, verdictForWriter(verdict)).problems;
-    for (const [n, problem] of judged.problems.entries()) note('未确认', `${problem.message}；判断错误，原因编写模型的问题，下一步由编写模型修改这条自动化用例，再交给独立模型检查。决定者模型`, told[n]?.english ?? `The audit did not accept the plan at ${problem.pointer}`);
+    for (const [n, problem] of judged.problems.entries()) {
+      const english = told[n]?.english ?? `The audit did not accept the plan at ${problem.pointer}`;
+      // A step judged preserved without the plan steps that carry it out is a gap of the verdict. Nobody judged the plan wrong there, and its writer has nothing to change.
+      if (problem.code === 'author_step_unbound') note('未知', `${problem.message}；下一步由独立模型重新写出检查结果`, english);
+      else note('未确认', `${problem.message}；判断错误，原因编写模型的问题，下一步由编写模型修改这条自动化用例，再交给独立模型检查。决定者模型`, english, told[n]?.advice);
+    }
   }
   return { ready: attention.length === 0, merged, attention, skipped, rows };
 }

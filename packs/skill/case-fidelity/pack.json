@@ -23,8 +23,8 @@
     },
     {
       "path": "functions/modules/fidelity-audit/core.ts",
-      "sha256": "d09d099d0eb1a007e965d809fc9266b917b40dbc719991c9b8bfb9fb6a5352eb",
-      "size": 65940
+      "sha256": "168049a5c87618c4a39bab8cea65c12745a72939f3fd31c58c79c6bc1dd36db5",
+      "size": 66235
     },
     {
       "path": "functions/modules/fidelity-audit/index.ts",

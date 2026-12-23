@@ -554,10 +554,16 @@ export function uncoveredAuthorStep(
 export const uncoveredAuthorStepText = (...given: Parameters<typeof uncoveredAuthorStep>): string => uncoveredAuthorStep(...given).message;
 
 export type FidelityCode = 'fidelity_missing' | 'fidelity_stale' | 'fidelity_shape' | 'scenario_changed' | 'author_step_unrealized' | 'author_step_unbound';
-/** message is for the people who read a check, english the same for the model that wrote the verdict. A verdict that is missing or stale is told to people alone. */
-export interface FidelityProblem { code: FidelityCode; pointer: string; message: string; english?: string }
+/**
+ * message is for the people who read a check, english the same for a model. A verdict that is missing or stale is told to people alone. Of a test step that the audit
+ * sends back, english has the whole reason and advice what holds for every step of its kind: a text about several steps says each of these sentences once.
+ */
+export interface FidelityProblem { code: FidelityCode; pointer: string; message: string; english?: string; advice?: readonly string[] }
 /** The problems as a tool prints them to a model: with the English text, where there is one, in place of the other. */
-export const problemsForModel = (problems: readonly FidelityProblem[]): Array<Omit<FidelityProblem, 'english'>> => problems.map(({ english, ...problem }) => ({ ...problem, message: english ?? problem.message }));
+export const problemsForModel = (problems: readonly FidelityProblem[]): Array<Omit<FidelityProblem, 'english' | 'advice'>> => problems.map(({ english, advice = [], ...problem }) => ({ ...problem, message: [english ?? problem.message, ...advice].join('. ') }));
+const KEEP_CONDITIONS = 'Keep the conditions of the author\'s text when you change the plan, or report an obstacle that is proved';
+const OF_ADAPTATIONS = 'An adaptation is no proof that the author contradicts himself or that the plan is right: compare it and its ground with the author\'s text. A value that it brought in is no condition of the author';
+const ADD_A_STEP = 'Add a step for a test step that none carries out, or report why it cannot be carried out';
 type Refused = { ok: false; pointer: string; message: string; english: string };
 const refused = (pointer: string, message: string, english: string): Refused => ({ ok: false, pointer, message, english });
 export type DisclosureStatus = 'unconfirmed' | '未确认';
@@ -678,12 +684,12 @@ function validateFidelityRows(brief: FidelityBrief | null, fidelity: Record<stri
   for (const row of rows) {
     const p = `${at}/steps/${fidelity.steps.findIndex((s) => isRecord(s) && s.n === row.n)}`;
     const step = brief?.author_steps.find((s) => s.n === row.n);
-    const adapted = step?.author_text !== undefined ? '这一步有适配记录：适配不证明原文自相矛盾，也不说明计划不用修；对照原文、适配和依据，保留原文写明的约束，适配带进来的取值不是原文的约束。' : '';
-    const adaptedToo = step?.author_text !== undefined ? 'This step was adapted. That does not show that the author contradicts himself, nor that the plan is right: compare the author\'s text, the adaptation and its ground, and keep the conditions the author wrote; a value that the adaptation brought in is none of them. ' : '';
+    const wasAdapted = step?.author_text !== undefined;
+    const adapted = wasAdapted ? '这一步有适配记录：适配不证明原文自相矛盾，也不说明计划不用修；对照原文、适配和依据，保留原文写明的约束，适配带进来的取值不是原文的约束。' : '';
     if (brief && row.verdict === 'changed') problems.push({ code: 'scenario_changed', pointer: p, message: cut(`审计判测试步骤 ${row.n} 的场景被改了：复核它引用的证据，保留原文写的约束，改计划，或报告已证实的障碍。${adapted}审计理由：${row.rationale}`, LIMITS.changed),
-      english: cut(`the audit judges that the plan changes the scenario of the test step ${row.n}. Look at the evidence it cites, keep the conditions of the author's text and change the plan, or report an obstacle that is proved. ${adaptedToo}Its reason: ${JSON.stringify(row.rationale)}`, LIMITS.changed) });
+      english: `the plan changes the scenario of the test step ${row.n}${wasAdapted ? ', which was adapted' : ''}. The reason of the audit: ${JSON.stringify(row.rationale)}`, advice: wasAdapted ? [KEEP_CONDITIONS, OF_ADAPTATIONS] : [KEEP_CONDITIONS] });
     else if (brief && row.verdict === 'unrealized') problems.push({ code: 'author_step_unrealized', pointer: p, message: cut(`没有计划步骤实现测试步骤 ${row.n}：补上实现它的步骤，或报告它实现不了的原因。审计理由：${row.rationale}`, LIMITS.unrealized),
-      english: cut(`no step of the plan carries out the test step ${row.n}. Add one that does, or report why it cannot be carried out. The reason of the audit: ${JSON.stringify(row.rationale)}`, LIMITS.unrealized) });
+      english: `no step of the plan carries out the test step ${row.n}. The reason of the audit: ${JSON.stringify(row.rationale)}`, advice: [ADD_A_STEP] });
     else if (row.verdict === 'preserved' && !row.step_indices.length) problems.push({ code: 'author_step_unbound', pointer: `${p}/step_indices`, message: `审计判测试步骤 ${row.n} 保留了，却没有指出计划里哪几步实现它；判保留的每条步骤都要写 step_indices`,
       english: `the test step ${row.n} is judged preserved, and its row does not say which steps of the plan carry it out; a preserved row needs step_indices` });
   }
