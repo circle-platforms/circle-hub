@@ -14,6 +14,9 @@ import { CallFailure, englishCallError, englishFact, inEnglish, isRecord, parseC
 import { answerLine, answerPart } from '../functions/answer.ts';
 import { answerStatuses, uncheckedWhole } from '../functions/answer-statuses.ts';
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
+import { filesOnHosts, HOSTS_LEFT_FILE, leftForPeople, leftOnHost, PROCESS_LINE, type HostFile, type LeftProcess } from '../functions/host-left.ts';
+import { hostShellOf } from '../functions/profile.ts';
+import { readDevice } from './device-read.ts';
 import { buildFidelityBriefs } from '../functions/fidelity-brief.ts';
 import { applyFidelityBriefs } from '../functions/fidelity-apply.ts';
 import { ATTRIBUTION, isAttribution, isVerdict, labelOf as vocabLabel, type Attribution } from '../functions/generated/vocabulary.ts';
@@ -54,7 +57,7 @@ import { recordedSessionSyntaxRejected } from '../functions/session-rejections.t
 import { extractScopeUserRulings } from '../functions/scope.ts';
 import { AttributionCallError, CLOSING, culprits, deviceOutputs, failed as failedRow, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, type CaseNote } from '../functions/delivery.ts';
 import { stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
-import { COMPILE_DIRECTORIES, JEV_KEY_LOCAL_STOP, JEV_KEY_STOP, judgedPlanRun, latestReturns, NOTES_DIRECTORY, PLUMB_REFUSED_STOP, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, SET_ASIDE_PREFIX, usedRounds } from '../functions/round-position.ts';
+import { COMPILE_DIRECTORIES, JEV_KEY_LOCAL_STOP, JEV_KEY_STOP, judgedPlanRun, latestReturns, NOTES_DIRECTORY, PLUMB_REFUSED_STOP, PLANS_PREFIX, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, SET_ASIDE_PREFIX, usedRounds } from '../functions/round-position.ts';
 import { SCOPES, FINAL_DELIVERY, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
 import { GENERATOR } from '../functions/generate.ts';
 import { getRetrying, readSubmittedFileBytes, type RetryControl } from '../functions/hub-retry.ts';
@@ -2780,6 +2783,33 @@ export async function collect(state: PipelineState, out: string): Promise<{ copi
   return { copied, stopped: state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ autoid: c.autoid, reason: c.stopped ?? '' })), not_done: [], ...(reviewed.length ? { reviewed } : {}), ...(excluded.length ? { excluded } : {}) };
 }
 
+const HOSTS_LEFT_WAIT_MS = 60_000;
+/** What was found is kept for the analysts of the round: the processes of the plan run the round is at, each once. */
+async function keepLeft(state: PipelineState, left: readonly LeftProcess[]): Promise<void> {
+  const file = join(workRoot(state), HOST_READS_DIRECTORY, HOSTS_LEFT_FILE), kept = await readJson(file).catch(() => null), before = isRecord(kept) && kept.plan_run === state.plan_run && Array.isArray(kept.left) ? kept.left.filter(isRecord) : [];
+  await mkdir(dirname(file), { recursive: true });
+  await replaceFile(file, JSON.stringify({ schema: 'hosts-left@1', plan_run: state.plan_run, left: [...before.filter((one) => !left.some((now) => now.host === one.host && now.pid === one.pid)), ...left] }, null, 2) + '\n');
+}
+/**
+ * What plans of this compile that have run left on the test hosts (functions/host-left.ts), looked at before a batch is sent. Only the hosts those plans ran something on are read, one line on each. It
+ * changes nothing of the round: a host that cannot be read is named, and a failure of the reading is no failure of the compile.
+ */
+export async function hostsLeft(state: PipelineState, read: (host: string) => Promise<{ text: string } | { why: string }>): Promise<{ left: LeftProcess[]; unread: string[] }> {
+  const profile = await readJson(join(state.plan_dir, 'sources', 'profile.json')).catch(() => null), seats = isRecord(profile) && Array.isArray(profile.seats) ? profile.seats.filter(isRecord) : [];
+  const onHost = isRecord(profile) && Array.isArray(profile.allowed) ? hostShellOf({ allowed: profile.allowed.filter(isRecord) as never }) : () => false, idOf = new Map(state.cases.map((c) => [c.plan.item, c.autoid]));
+  const files = new Map<string, HostFile[]>();
+  for (const round of roundDirectories(state)) {
+    if (await latestReturns(round) === null) continue;
+    for (const name of (await readdir(round).catch(() => [] as string[])).filter((one) => one.startsWith(PLANS_PREFIX))) for (const file of (await readdir(join(round, name)).catch(() => [] as string[])).filter((one) => one.endsWith('.json'))) {
+      const plan = await readJson(join(round, name, file)).catch(() => null), autoid = isRecord(plan) ? idOf.get(String(plan.item)) : undefined;
+      if (autoid !== undefined) for (const one of filesOnHosts(plan, autoid, onHost)) { const host = seats.find((seat) => seat.object === one.object)?.device; if (typeof host === 'string' && host) files.set(host, [...(files.get(host) ?? []), one]); }
+    }
+  }
+  const left: LeftProcess[] = [], unread: string[] = [];
+  await Promise.all([...files].map(async ([host, named]) => { const got = await read(host).catch((error: unknown) => ({ why: error instanceof Error ? error.message : String(error) })); if ('text' in got) left.push(...leftOnHost(host, got.text, named)); else unread.push(`${host}：${got.why}`); }));
+  return { left: left.sort((a, b) => a.host.localeCompare(b.host) || Number(a.pid) - Number(b.pid)), unread: unread.sort() };
+}
+
 /**
  * Sets the compile of this work folder aside: its open record, its state with the checkpoint, its two downloaded runs and the directories of its pipeline and of its rounds move
  * into the next previous-compile-<n>. Nothing is deleted and nothing the compile did not write is moved, so the folder holds what it held before the compile was opened, and the
@@ -3234,8 +3264,14 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       return reply(a.state, state, await next(state, a.finished, gates, a.defer === 'yes', a['not-returned'], a.blocked === 'yes'));
     }
     if (command === 'collect') {
-      const a = parseCliOptions(rest, { state: true, out: true }, 'pipeline.ts collect --state <文件> --out <计划目录>') as Record<string, string>;
-      process.stdout.write(await answerLine(await collect((await readJson(a.state)) as PipelineState, a.out), 'collect') + '\n');
+      const a = parseCliOptions(rest, { state: true, out: true, hub: false }, 'pipeline.ts collect --state <文件> --out <计划目录> [--hub <MCP地址>]') as Record<string, string>;
+      const state = (await readJson(a.state)) as PipelineState, collected = await collect(state, a.out), reads = state.host_reads, [token] = a.hub === undefined || !reads ? [] : await readStdin();
+      const found = !token || !reads ? { left: [], unread: [] } : await hostsLeft(state, async (host) => {
+        const got = await readDevice(hubTools(parseHubOrigin(a.hub!), token, HOSTS_LEFT_WAIT_MS), { booking: reads.booking, device: host, line: PROCESS_LINE, inventory: reads.inventory, ...(reads.bed ? { bed: reads.bed } : {}) });
+        return 'why' in got ? { why: got.why } : { text: got.output };
+      }).catch(() => ({ left: [], unread: [] }));
+      if (found.left.length) await keepLeft(state, found.left);
+      process.stdout.write(await answerLine({ ...collected, ...(found.left.length ? { hosts_left: leftForPeople(found.left) } : {}), ...(found.unread.length ? { hosts_unread: found.unread } : {}) }, 'collect') + '\n');
       return SYSEXITS.EX_OK;
     }
     if (command === 'stop-case') {

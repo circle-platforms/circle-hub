@@ -811,7 +811,13 @@ async function compile() {
     },
     async merge_step(g) {
       const s = g.pos.state, resume = s.merge.in_progress && typeof s.plans.latest === 'string' && s.plans.latest !== '', plansDir = resume ? s.plans.latest : s.plans.dir
-      if (!resume) { await pipeline('collect --state ' + q(ctx.state) + ' --out ' + q(plansDir), '收拢就绪的计划'); g.cp.idempotency[idemKey(s.plan_run, 'collect', plansDir)] = plansDir; g.dirty = true }
+      if (!resume) {
+        // It looks at the test hosts too: what a case that was cut off left running there stands in the output of the next ones. It is told and nothing is ended.
+        const got = await pipeline('collect --state ' + q(ctx.state) + ' --out ' + q(plansDir) + ' ' + HUB + ' ' + ONE(), '收拢就绪的计划')
+        if (typeof got.hosts_left === 'string') log(got.hosts_left)
+        if (Array.isArray(got.hosts_unread) && got.hosts_unread.length && !g.hostsUnread) { g.hostsUnread = true; log('测试主机上有没有留下的进程，这次没有读到：' + clip(got.hosts_unread.join('；'), 400)) }
+        g.cp.idempotency[idemKey(s.plan_run, 'collect', plansDir)] = plansDir; g.dirty = true
+      }
       const handleRefused = async (refused) => {
         const refusedFile = (await readPosition()).state.merge.refused
         if (refusedFile) return { event: 'next' }

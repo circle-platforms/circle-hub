@@ -25,7 +25,7 @@ import { authoringBrief, policyOf, type BriefKnowledge, type BriefNode } from '.
 import { writeBriefCommands } from './authoring-brief.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { runCheckPlan } from './check-plan.ts';
-import { collect, initState, main, next, onlyMissingSession, pruneStrayPlanFiles, recordNote, recordStatus, renew, reopen, resume, resumeJudge, rework, setAside, siblingReference, summary, takeApart, takeUp, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
+import { collect, hostsLeft, initState, main, next, onlyMissingSession, pruneStrayPlanFiles, recordNote, recordStatus, renew, reopen, resume, resumeJudge, rework, setAside, siblingReference, summary, takeApart, takeUp, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
 import { CLOSING, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN } from '../functions/delivery.ts';
 
 // Owner, 2026-12-21: Circle runs agent retries. The former pack-controlled reassignment, attempt-budget,
@@ -1460,6 +1460,22 @@ test('a round opened anew while some of its batches are back keeps what passed t
   assert.deepEqual([whole.left, whole.kept.slice(0, 3)], [[3, 0, 1], [['ready', 'returns-1', true, undefined], ['ready', 'returns-1', true, undefined], ['ready', undefined, undefined, undefined]]]);
   const part = await half(['pass', 'fail'], { n: 1 });
   assert.deepEqual([part.left, part.kept.slice(0, 3)], [[3], Array.from({ length: 3 }, () => ['ready', undefined, undefined, undefined])], 'a workbook one case of which did not pass runs again with all its cases');
+});
+
+test('before a batch goes out only the hosts are read on which plans that have run named files, and what still runs there from them is told with its case', async () => {
+  const { state } = await afterDevice(([a, b]) => [{ item: a, verdict: 'fail' }, { item: b, verdict: 'pass' }]), [a, b] = state.cases as [CaseState, CaseState];
+  await mkdir(join(state.plan_dir, 'sources'), { recursive: true });
+  await writeFile(join(state.plan_dir, 'sources', 'profile.json'), JSON.stringify({ allowed: [{ object: 'HostA', method: 'run', parameters: { line: 'host_shell' } }], seats: [{ object: 'HostA', device: 'client-a' }, { object: 'HostB', device: 'client-b' }, { object: 'Dut', device: 'dut-0' }] }));
+  const sent = (c: CaseState, object: string, line: string) => ({ item: c.plan.item, slots: { plan: [{ data: { blocks: [], steps: [{ object, method: 'run', args: [line] }] } }] } }), asked: string[] = [];
+  await mkdir('plans-1', { recursive: true });
+  await writeFile(join('plans-1', '00.json'), JSON.stringify(sent(a, 'HostA', 'bash /tmp/loop_a.sh &'))); await writeFile(join('plans-1', '01.json'), JSON.stringify(sent(b, 'Dut', 'show file /tmp/other_b.txt')));
+  const read = async (host: string) => { asked.push(host); return { text: '  71 1-00:00:03 bash /tmp/loop_a.sh\n  72 00:01 vi /tmp/somebody.txt' }; };
+  const found = await hostsLeft(state, read);
+  assert.deepEqual([asked, found.left.map((one) => [one.host, one.pid, one.cases]), found.unread], [['client-a'], [['client-a', '71', [a.autoid]]], []]);
+  assert.deepEqual((await hostsLeft(state, async () => { throw new Error('合成：网关太旧'); })).unread, ['client-a：合成：网关太旧']);
+  // Nothing of this compile has run yet.
+  await rm('returns-1', { recursive: true });
+  assert.deepEqual([await hostsLeft(state, read), asked.length], [{ left: [], unread: [] }, 1]);
 });
 
 test('a round in which nothing is left to run after a refusal ends with what is back, and no run is opened for what had failed', async () => {
