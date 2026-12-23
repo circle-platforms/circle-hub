@@ -38,7 +38,11 @@ test('the brief lists every authored action beside the plan steps, without the m
   assert.deepEqual(brief.author_steps[1], { n: 'a3', text: '客户端用 TCP 查询组件' });
   assert.deepEqual(brief.expectations, [{ expectation_id: 'a4', text: '健康检查间隔设置成功' }]);
   assert.deepEqual(brief.blocks[0], { index: 1, kind: 'configure', host: 'widget-seat', cmds: ['widget health interval 60'], asserts: ['健康检查间隔设置成功'] });
-  assert.equal(brief.mechanical.status, 'unavailable', 'no structure layer: every action goes to the audit');
+  assert.deepEqual(brief.mechanical.assertion_reads.map((row) => row.text), ['健康检查间隔设置成功']);
+  // On 2026-12-23 26 of 30 auditors could not tell a plan without an assertion from a brief that did not list them, and three turned their verdict on it.
+  const silent = fidelityBrief('doc-1:c-1', RECORD, { ...plan(), expects: [] })!;
+  assert.deepEqual(silent.mechanical.assertion_reads, []);
+  assert.ok(!JSON.stringify(silent).includes('unavailable'));
   assert.ok(!JSON.stringify(brief).includes('模型自己的说明'), 'a description is a claim, not evidence');
   assert.equal(fidelityBrief('doc-1:c-1', RECORD, plan())!.brief_sha256, brief.brief_sha256);
   const changed = plan(); (changed.steps as Array<Record<string, unknown>>)[1].args = ['echo 192.0.2.91'];
