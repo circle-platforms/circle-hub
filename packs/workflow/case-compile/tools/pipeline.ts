@@ -23,7 +23,7 @@ import { ATTRIBUTION, isAttribution, isVerdict, labelOf as vocabLabel, type Attr
 import { runCmdVerifyPlumb } from '../functions/cmd-verify-plumb.ts';
 import { runFidelityPlumb } from '../functions/fidelity-plumb.ts';
 import { refreshLateDir } from '../functions/refresh-late.ts';
-import { batchOfCase, batchRunsPath, readBatchRuns, readOpeningBatchRuns, withParts, writeBatchRuns, type BatchRow, type BatchRuns } from '../functions/batch-runs.ts';
+import { batchOfCase, batchRunsPath, casesOfBatch, readBatchRuns, readOpeningBatchRuns, withParts, writeBatchRuns, type BatchRow, type BatchRuns } from '../functions/batch-runs.ts';
 import { openBatchRunsToFile } from '../functions/open-batch.ts';
 import { carryPlansRun } from '../functions/carry-plans.ts';
 import { readTreeTexts, underTree, type TreeTexts } from '../functions/carry-knowledge.ts';
@@ -1771,8 +1771,15 @@ async function newPlanRun(state: PipelineState, open: Record<string, unknown>, b
   // A batch whose recomposition run is open and whose plan run is not goes along as it is: its plan run is opened on the new run.
   const opening = readOpeningBatchRuns(openFileOf(state)), batches = readBatchRuns(openFileOf(state));
   if (opening.size > 0) {
+    // The plan run of a batch judges the first merge of the batch, so it was opened without a case that waited for a ruling. Where this run takes such a case in, its batch gets a plan run that has it.
+    const waited = new Set(anew ? recordedExclude(open) : []), wider = [...batches.keys()].filter((batch) => casesOfBatch(newOpen, batch).some((autoid) => waited.has(autoid)));
+    for (const batch of wider) { const { late_run: _without, ...runs } = opening.get(batch)!; opening.set(batch, runs); }
     await writeBatchRuns(openFile, opening);
-    for (const [batch, runs] of batches) {
+    for (const batch of wider) {
+      const own = await g.run('case-compile', 'open-batch.ts', ['--hub', g.hub, '--open', openFile, '--batch', String(batch)], `${g.token}\n`);
+      if (own.code !== 0) throw stepFailure(`${what} ${target} 的第 ${batch} 批没有开成`, own);
+    }
+    for (const [batch, runs] of wider.length ? readBatchRuns(openFile) : batches) {
       const taken = await g.run('case-compile', 'refresh-late.ts', ['--hub', g.hub, '--run', target, '--dir', planDir, '--from', runs.late_run], `${g.token}\n`);
       if (taken.code !== 0) throw stepFailure(`${what} ${target} 取不到第 ${batch} 批重组后的用例`, taken);
     }
