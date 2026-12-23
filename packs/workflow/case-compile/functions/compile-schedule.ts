@@ -303,7 +303,9 @@ export function summarize(index: Schedule, receipts: ReadonlyMap<number, readonl
     `各编译范围的交付记录：${INDEX}`,
   ].join('\n');
   return { totals, reply, delivery: SCOPES, files: ['index.json'], cases: results.map(({ autoid, title, status, label }) => ({ autoid, title, status, label })),
-    reviewed: index.scopes.flatMap(row => row.reviewed ?? []), excluded: index.scopes.flatMap(row => row.excluded ?? []) };
+    reviewed: index.scopes.flatMap(row => row.reviewed ?? []),
+    // A case that the later runs of its scope left out can be delivered all the same, with a workbook that had passed before.
+    excluded: index.scopes.flatMap(row => row.excluded ?? []).filter(one => !results.some(made => made.autoid === one.autoid && made.status === 'accepted')) };
 }
 
 export async function scopeSummary(index: Schedule): Promise<ScheduleSummary> {

@@ -1082,6 +1082,17 @@ test('a round whose only batch is refused again after a start leaves its case ou
   assert.deepEqual(readJson('pipeline.json').cases.map((c: { stage: string; excluded?: string }) => [c.stage, c.excluded]), [['ready', undefined], ['excluded', '测试执行没有发到设备（本次测试环境尚未登记所需基线）']]);
 });
 
+test('a case that was left out after its workbook could not run again, and is delivered with the one that had passed, is not named among the cases left out', async () => {
+  // The second case of the first batch fails in round 1 and passes alone in round 2; the run of that batch as a whole never reaches the devices.
+  const w = await makeWorld({ cases: 3, batchSize: 2, verdict: (run, autoid) => (run === 1 && autoid === autoidOf(1) ? 'fail' : 'pass'), unsent: (n) => (n === 4 || n === 5 ? BASELINE_MISSING : undefined),
+    assemble: ({ words }) => ({ code: 0, out: JSON.stringify({ out: words[words.indexOf('--out') + 1], totals: { cases: 3, accepted: 2, failed: 0, unsettled: 1, unrun: 0 }, files: {}, hints: [], reply: '合成回复', message: '合成交付', cases: ['unsettled', 'accepted', 'accepted'].map((status, n) => ({ autoid: autoidOf(n), status })) }) }) });
+  assert.equal((await w.run(startArgs())).status, 'stopped');
+  const done = await w.run(startArgs());
+  assert.equal(done.status, 'done', String(done.reason ?? ''));
+  assert.deepEqual(readJson('pipeline.json').cases.map((c: { stage: string }) => c.stage), ['excluded', 'excluded', 'ready']);
+  assert.deepEqual((done.excluded as Array<{ autoid: string }>).map((one) => one.autoid), [autoidOf(0)]);
+});
+
 test('a plan that passes where its case runs alone and fails with the others of its workbook is written again, and the case is delivered', async () => {
   // The second plan of the case holds in the round, in which it runs alone, and in neither of the first two delivery runs.
   const w = await makeWorld({ cases: 3, verdict: (run, autoid) => (autoid === autoidOf(1) && [1, 3, 4].includes(run) ? 'fail' : 'pass') });
