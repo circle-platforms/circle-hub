@@ -799,8 +799,8 @@
     },
     {
       "path": "functions/round-position.ts",
-      "sha256": "75ee3c4b30fcd40f12efa34b9b918dcd18f3a3793933c268172885ebfb69ce38",
-      "size": 39349
+      "sha256": "931204ded06f27c026250e0a48bd8d4add4deee7b4cdb7d1892af5137a530d34",
+      "size": 39505
     },
     {
       "path": "functions/runner-version.ts",
@@ -1464,13 +1464,13 @@
     },
     {
       "path": "tools/pipeline.cli.json",
-      "sha256": "65cfcfd365dfd65255fd2210a2270c853bb9e09615388a80ea762f9b79ed95bf",
-      "size": 6997
+      "sha256": "b947c9f7ffd5b1e0d396a3dc0020814b83d973f1ef8a940def7b7a288d61a86b",
+      "size": 7158
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "3780d36b2ca2b2f164e97c0dea192ff48872d185c269030c4a972418aceed559",
-      "size": 267466
+      "sha256": "57aad96d774f706ded47c1b29a3ad9303477b05edc89e91cbacfacc4eeed3d9a",
+      "size": 270540
     },
     {
       "path": "tools/plan-fields.md",
@@ -1534,13 +1534,13 @@
     },
     {
       "path": "workflows/compile-flow.commands.json",
-      "sha256": "9ca3833327e61c0bfbbb24816d9b19657fade501814c1ab5446cc56b25af6382",
-      "size": 9353
+      "sha256": "b1fe2ac79a479e82eb19d11bbe1990f864df138fd1af567ecf6b1f4e4f3ee398",
+      "size": 9379
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "393f33597e2bd2c32735529bb09d1a21163e70d8df282120530194097531b5cd",
-      "size": 71050
+      "sha256": "db76c4f53f853f6dfdc9547e325fff62327a2b5933f8517dd0aa7a3f1b39acfd",
+      "size": 71554
     }
   ]
 }

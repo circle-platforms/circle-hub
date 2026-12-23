@@ -74,7 +74,10 @@ export interface CaseState {
   hand_in?: { run: string; directory: string; sha256: string; answers_before: string[]; later_hand_in?: boolean; late_checked?: boolean };
   decision?: string;
   run_index?: string;
+  /** What the next subagent of the case is told beside its task. What a writer is told stays until one has left something new, for a writer that left nothing has made no use of it. */
   carry?: string;
+  /** How the last writer ended where it left nothing new: the next one is told so, before `carry`. */
+  left_nothing?: string;
   /**
    * Set while the accepted recomposition of the case is handed in again to a new run of its pack (renew). Once the Hub has accepted it there the case goes on where
    * it was: `plan` is the finished plan ('ready') or the one its writer had handed in, which is checked and audited as it is; `carry` is the note for its writer.
@@ -121,6 +124,8 @@ export interface CaseState {
   audit_rounds?: number;
   /** The case is left out (stage 'excluded') of the round the compile is at and not of the compile: the next round has it written again. */
   next_round?: true;
+  /** Rounds in which no writer left a new plan, so that the case did not run. They use up its rounds too. */
+  unwritten_rounds?: number;
   /** The round, as the number of rounds before it, in which the case went to one more writer because the one before had left no plan the checks take. */
   write_again?: number;
   /** The exact kept plan and the judge gate at which the call could not be made. A new user launch may resume that gate. */
@@ -487,6 +492,7 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   await pruneStrayPlanFiles(join('cases', c.k, 'plan'), `${c.plan.index}.json`);
   await setAuditAside(c);
   const attempt = c.attempts.write + 1, previous = c.carry;
+  if (c.left_nothing !== undefined) c.carry = [c.left_nothing, previous].filter(Boolean).join(' ');
   note = noteFor(c, note);
   if (previous !== undefined) c.carry = previous;
   note = [note, await siblingReference(state, c)].filter(Boolean).join('; ') || undefined;
@@ -502,7 +508,7 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   if (brief.code !== 0) throw new Error(`生成编写任务失败（${c.autoid}）：${words(brief)}`);
   const found = await writerBytes(file);
   c.draft_sha256 = found ? digestOf(found) : '';
-  c.stage = 'writing'; c.attempts.write = attempt; delete c.carry; delete c.pending; delete c.judge_gate; delete c.device_passed; c.audits = 0;
+  c.stage = 'writing'; c.attempts.write = attempt; delete c.left_nothing; delete c.pending; delete c.judge_gate; delete c.device_passed; c.audits = 0;
   c.action = taskFor(c, 'write', WRITER, brief.stdout.trim());
   return c.action;
 }
@@ -1129,17 +1135,16 @@ function onlyProved(run: ToolRun): boolean {
 /**
  * One more writer in a round for a case whose writer left no plan the checks take. It gets the reason, which is new to it, and the file as it was left, so this
  * repeats no failed task (decision 388). In a round of 29 writers two ended this way, and their cases left the compile with rounds to spare; three of the cases
- * lost like that earlier passed on the device later. False when the round has had its second writer: then the case stops. What an audit said of the plan goes to
- * this writer too where the one before did not change it.
+ * lost like that earlier passed on the device later. False when the round has had its second writer: then the case stops. `refused`: what the checks said of a new
+ * plan. Without it nothing new was left, and the next writer is told that (left_nothing) and what the one before it was told.
  */
-function writeAgain(c: CaseState, forPeople: string, forWriter: string): boolean {
+function writeAgain(c: CaseState, forPeople: string, refused?: string): boolean {
   const round = c.prior?.length ?? 0;
   if (c.write_again === round) return false;
   c.write_again = round;
   (c.review ??= []).push(`${planName(c)}没有写成，带着原因再派一次编写（${forPeople.slice(0, 300)}）`);
   c.stage = 'accepted'; delete c.pending; delete c.judge_gate;
-  c.carry = `The writer before you left no plan that the checks take. The plan file is as it was left: change what is named here and keep the rest. This is the one further assignment of this round. ${forWriter}`.slice(0, NOTE_CHARS);
-  if (c.audit_note !== undefined) c.carry += ` ${c.audit_note}`;
+  if (refused !== undefined) c.carry = `The checks sent back the plan that is in the plan file: change what they name and keep the rest. ${refused}`.slice(0, NOTE_CHARS);
   return true;
 }
 
@@ -1447,42 +1452,57 @@ function advanceGate(state: PipelineState, c: CaseState, g: Gates, finished: boo
 }
 
 /**
- * A finished subagent's label. With defer a recomposer that ended is only checked and its bytes kept: the workflow gives the labels of the recomposers that ended
- * together, all but the last with defer, and the last label without it hands the records of every batch in once (and what the others kept with it).
+ * Where the last run speaks against something else than the plan, the same plan is a plan of the next round too and confirms that (decision 218): the analysis laid the
+ * failure on the device or on something that passes, or the checks of that run read the replies of other commands. Its writer is told so in these words. Null where the
+ * plan has to be another one.
  */
+function sameAgain(c: CaseState): string | null {
+  const last = c.prior?.at(-1);
+  const why = last?.misread ? 'That run says nothing of this plan' : last?.attribution === 'target_side' ? 'The failure analysis puts the cause at the device' : last?.attribution === 'transient' ? 'The failure analysis puts the cause at something that passes' : null;
+  return why === null ? null : `${why}. The plan may be handed in as it is and then runs once more, or it may be changed`;
+}
 /**
  * What a writer left is told from its file, not from the words it ended with. The file as the writer found it is no new plan: the case gets the one further writer of
- * its round, and a rework does not send the plan of the last round to the device again, unless the analysis laid the failure on the device or on
- * something that passes, which the same plan confirms (decision 218), or the checks of that round read the replies of other commands. A new file is checked and audited as any other, the one of a writer that used all its requests too.
+ * its round, and a rework does not send the plan of the last round to the device again, unless it may be the same (sameAgain) and the writer handed it in: one whose
+ * call ended without a hand-back, or that says it is blocked, did not. A new file is checked and audited as any other, the one of a writer that used all its requests too.
  */
-async function writerLeft(c: CaseState, notReturned?: string): Promise<'plan' | 'nothing'> {
-  const bytes = await writerBytes(writerFile(c)).catch(() => null);
+async function writerLeft(c: CaseState, notReturned?: string, blocked = false): Promise<'plan' | 'nothing'> {
+  // Undefined: a file that cannot be taken. writeEnded says why.
+  const file = writerFile(c), found = await writerPlan(file).catch(() => undefined), bytes = found?.bytes ?? null;
   const asFound = c.draft_sha256 === undefined ? undefined : (bytes ? digestOf(bytes) : '') === c.draft_sha256;
   if (asFound === false) delete c.audit_note;
-  const nothing = (reason: string, forWriter: string): 'nothing' => { if (!writeAgain(c, stopWords('plan_missing'), forWriter)) stop(c, reason, 'plan_missing'); return 'nothing'; };
+  const nothing = (reason: string, forWriter: string): 'nothing' => { c.left_nothing = forWriter; if (!writeAgain(c, stopWords('plan_missing'))) stop(c, reason, 'plan_missing'); return 'nothing'; };
+  const plan = (): 'plan' => { delete c.carry; return 'plan'; }, left = bytes ? 'left the plan file as it was' : 'wrote no plan file';
   if (notReturned !== undefined) {
-    if (asFound !== false) return nothing(notReturned, 'Its call ended without a hand-back, and it had written no new plan.');
+    if (asFound !== false) return nothing(notReturned, `The call of the writer before you ended without a hand-back, and it ${left}.`);
     noteOnce(c, `${planName(c)}的编写没有交回（${notReturned}），计划是它停下前写好的，按同样的检查和审核判断`);
-    return 'plan';
+    return plan();
   }
+  if (blocked && asFound !== false) return nothing(`编写模型交回“没有写成”，${bytes ? '计划文件没有改动' : '没有写出计划文件'}`, `The writer before you handed back that it was blocked, and ${left}.`);
+  if (found === null) return nothing(`没有写出 ${file}`, `The writer before you ${left}.`);
   // The draft an audit sent back is not audited again as it is: another auditor's opinion of the same plan is no repair of it.
-  if (bytes && asFound && c.audit_note !== undefined) { stop(c, `独立审核退回后，编写模型没有改动计划，不再重复审核。退回原因：${c.audit_refusal ?? '见复核记录'}`, 'audit_refused'); c.carry = c.audit_note; return 'nothing'; }
-  const last = c.prior?.at(-1);
-  if (!bytes || digestOf(bytes) !== c.ran_sha256 || !last || last.attribution === 'target_side' || last.attribution === 'transient' || last.misread) return 'plan';
-  return nothing(`编写模型没有写出新的计划，计划文件和上一轮测试执行用的相同，没有再次测试执行`, 'It left the plan of the last round, which did not pass on the device, unchanged.');
+  if (bytes && asFound && c.audit_note !== undefined) { stop(c, `独立审核退回后，编写模型没有改动计划，不再重复审核。退回原因：${c.audit_refusal ?? '见复核记录'}`, 'audit_refused'); return 'nothing'; }
+  if (!bytes || digestOf(bytes) !== c.ran_sha256 || !c.prior?.length || sameAgain(c) !== null) return plan();
+  return nothing(`编写模型没有写出新的计划，计划文件和上一轮测试执行用的相同，没有再次测试执行`, 'The writer before you handed in the plan of the last round as it was. It did not pass on the device and does not run again unchanged.');
 }
 
-export async function next(state: PipelineState, finished: string, g: Gates, defer = false, notReturned?: string): Promise<Step> {
+/**
+ * A finished subagent's label. With defer a recomposer that ended is only checked and its bytes kept: the workflow gives the labels of the recomposers that ended
+ * together, all but the last with defer, and the last label without it hands the records of every batch in once (and what the others kept with it).
+ * Of a writer: `notReturned`, how its call ended without a hand-back; `blocked`, that it handed back that it left no plan.
+ */
+export async function next(state: PipelineState, finished: string, g: Gates, defer = false, notReturned?: string, blocked = false): Promise<Step> {
   const match = /^(重组|编写|审计) (\d+)$/.exec(finished.trim());
   if (!match) throw new ExitFailure('invalid_parameters', `--finished 写派发时的标签，形如“重组 03”“编写 03”或“审计 03”（看到 ${finished.slice(0, 40)}）`, '传入正确标签后重试', { exitCode: SYSEXITS.EX_USAGE });
   const c = state.cases.find((row) => row.k === match[2]);
   const expected: Stage = match[1] === '重组' ? 'recomposing' : match[1] === '编写' ? 'writing' : 'auditing';
   if (!c || c.stage !== expected || c.deferred_record) throw new CallFailure('invalid_parameters', `标签 ${finished} 对不上：${c ? `这一条现在是 ${c.stage}${c.deferred_record ? '，它的重组记录已经收下' : ''}` : '没有这一条'}`, '检查状态文件里的阶段和序号后重试');
-  if (notReturned !== undefined && expected !== 'writing') throw new CallFailure('invalid_parameters', `--not-returned 收到 --finished ${finished}，只适用于编写标签`, '写编写标签（如“编写 03”），或不写 --not-returned');
+  const ofWriters = notReturned !== undefined ? '--not-returned' : blocked ? '--blocked' : null;
+  if (ofWriters !== null && expected !== 'writing') throw new CallFailure('invalid_parameters', `${ofWriters} 收到 --finished ${finished}，只适用于编写标签`, `写编写标签（如“编写 03”），或不写 ${ofWriters}`);
   if (defer && expected !== 'recomposing') throw new CallFailure('invalid_parameters', `--defer yes 收到 --finished ${finished}，只适用于重组标签`, '写重组标签（如“重组 03”），或不写 --defer');
   const actions: Action[] = [];
   const grouped = defer || state.cases.some((row) => row.deferred_record);
-  const left = expected === 'writing' ? await writerLeft(c, notReturned) : 'plan';
+  const left = expected === 'writing' ? await writerLeft(c, notReturned, blocked) : 'plan';
   const action = left === 'nothing' ? null : grouped && expected === 'recomposing' ? await recomposeEnded(state, c, g, true, true) : await advanceGate(state, c, g, true);
   if (left === 'plan' && notReturned !== undefined && (c.stage as Stage) === 'stopped') c.stopped = `${notReturned}\n${c.stopped}`.slice(0, NOTE_CHARS);
   if (action) actions.push(action);
@@ -1745,15 +1765,19 @@ const exclude = (c: CaseState, why: string) => { c.stage = 'excluded'; c.exclude
 /** A case of the run the compile is at. Any other in play has passed in an earlier run with the plan it has. */
 const inRun = (c: CaseState): boolean => c.passed_in === undefined;
 /**
- * The audit ended the round of the case: it sent the plan back twice, or once and the writer changed nothing. With a round left the case is written again in the
- * next one, like a case that failed on the device. Until 2026-12-23 it left the compile with its rounds to spare: of 59 plans that were sent back in one compile
- * 21 were sent back again.
+ * The round of the case ended without a run. The audit ended it: it sent the plan back twice, or once and the writer changed nothing. Or both writers of the round left
+ * nothing new. With a round left the case is written again in the next one, like a case that failed on the device. Until 2026-12-23 it left the compile with its rounds
+ * to spare: of 59 plans that were sent back in one compile 21 were sent back again, and a writer that handed in a placeholder ended its case with two rounds left.
  */
-const hasNextRound = (c: CaseState): boolean => c.stage === 'stopped' && c.stop_kind === 'audit_refused' && usedRounds(c) + 1 < MAX_ROUNDS;
-/** Such a case in its next round. `carry` is what the audit said, for its new writer; the one rewrite after an audit and the one further writer of a round are open again. */
+const hasNextRound = (c: CaseState): boolean => c.stage === 'stopped' && (c.stop_kind === 'audit_refused' || c.stop_kind === 'plan_missing') && usedRounds(c) + 1 < MAX_ROUNDS;
+/** Such cases as a message names them, by what ended their round. */
+const withoutRun = (cases: readonly CaseState[]): string => ([['audit_refused', '没有通过独立审核'], ['plan_missing', '没有写出新计划']] as const)
+  .map(([kind, why]) => [why, cases.filter((c) => c.stop_kind === kind)] as const).filter(([, rows]) => rows.length).map(([why, rows]) => `${why}的 ${rows.length} 条（${rows.map((c) => c.k).join('、')}）`).join('、');
+/** Such a case in its next round. `carry` is what its new writer is told; the one rewrite after an audit and the one further writer of a round are open again. */
 function beginNextRound(c: CaseState): void {
-  c.audit_rounds = (c.audit_rounds ?? 0) + 1;
-  (c.review ??= []).push(`场景保真：上一轮的计划没有通过独立审核，这一轮带着退回原因重新编写（${c.audit_refusal ?? '见此前的复核记录'}）`);
+  const sentBack = c.stop_kind === 'audit_refused', ended = sentBack ? 'audit_rounds' : 'unwritten_rounds';
+  c[ended] = (c[ended] ?? 0) + 1;
+  (c.review ??= []).push(sentBack ? `场景保真：上一轮的计划没有通过独立审核，这一轮带着退回原因重新编写（${c.audit_refusal ?? '见此前的复核记录'}）` : '编写：上一轮没有写出新的计划，这一轮重新编写');
   c.stage = 'accepted';
   delete c.next_round; delete c.excluded; delete c.stopped; delete c.stop_kind; delete c.audit_rewrite; delete c.write_again;
 }
@@ -1848,7 +1872,7 @@ async function backToWriters(cases: readonly CaseState[], from: { ran: Ran; plan
     await giveBackRun(c);
     const facts = from.noticed.get(c) ?? [], hints = notes ? await readJson(join(dirname(notes), 'analysis', `${c.plan.index}.hints.json`)).catch(() => null) : null;
     const left = isRecord(hints) && Array.isArray(hints.left_out) ? hints.left_out.filter((line): line is string => typeof line === 'string') : [];
-    c.carry = `${await from.said(c)}; see the task file for this round's plan, device returns, and failure analysis${left.length ? `. Left out of the failure analysis because it did not hold: ${left.join('; ')}` : ''}${facts.length ? `. Plan check observations: ${facts.join('; ')}` : ''}`.slice(0, NOTE_CHARS);
+    c.carry = `${[await from.said(c), sameAgain(c)].filter(Boolean).join('. ')}; see the task file for this round's plan, device returns, and failure analysis${left.length ? `. Left out of the failure analysis because it did not hold: ${left.join('; ')}` : ''}${facts.length ? `. Plan check observations: ${facts.join('; ')}` : ''}`.slice(0, NOTE_CHARS);
   }
 }
 
@@ -1991,14 +2015,14 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   const spent = (rounds: number | undefined) => (rounds ?? 0) >= MAX_ROUNDS;
   // So does a third run of one plan without a verdict: of 60 real reruns after such a run 52 came to none again, and the two that passed did so at the third.
   const gaveUp = [...reworkable.filter((c) => spent(usedRounds(c)) || spent(c.unsent_rounds) || spent(c.misread_rounds)), ...reachedInPlay.filter((c) => !failed.includes(c) && spent(c.unsettled_rounds))];
-  for (const c of gaveUp) c.gave_up = spent(usedRounds(c)) ? `测试执行 ${c.device_rounds} 轮仍未通过${c.audit_rounds ? `，另有 ${c.audit_rounds} 轮写好的自动化用例没有通过独立审核，没有测试执行` : ''}（最后一轮判定：${verdictLabel(verdictOf(c))}）` : spent(c.unsent_rounds) ? `执行器 ${c.unsent_rounds} 次都没有把这条用例发到设备` : spent(c.misread_rounds) ? `测试执行 ${c.misread_rounds} 次，检查读到的是别的主机命令的输出，没有得到这条用例自己的结果` : `同一份计划 ${c.unsettled_rounds} 次测试执行都没有得出结论，执行器没有交齐判定要的结果；执行器更新后再编译这一条`;
+  for (const c of gaveUp) c.gave_up = spent(usedRounds(c)) ? `测试执行 ${c.device_rounds} 轮仍未通过${c.audit_rounds ? `，另有 ${c.audit_rounds} 轮写好的自动化用例没有通过独立审核，没有测试执行` : ''}${c.unwritten_rounds ? `，另有 ${c.unwritten_rounds} 轮没有写出新的自动化用例，没有测试执行` : ''}（最后一轮判定：${verdictLabel(verdictOf(c))}）` : spent(c.unsent_rounds) ? `执行器 ${c.unsent_rounds} 次都没有把这条用例发到设备` : spent(c.misread_rounds) ? `测试执行 ${c.misread_rounds} 次，检查读到的是别的主机命令的输出，没有得到这条用例自己的结果` : `同一份计划 ${c.unsettled_rounds} 次测试执行都没有得出结论，执行器没有交齐判定要的结果；执行器更新后再编译这一条`;
   /** The cases whose analysis gives a conflict with the manual as the cause: they wait for a ruling and are not written again. */
   const conflictsOf = (cases: readonly CaseState[]) => inConflict(state, cases, ran, notesDir, g);
   const done = (message: string): Reworked => ({ ...summary(state, []), message, round, carried: [], reworked: [], gave_up: gaveUp.map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) });
   /** What a writer is told of the run its case comes back from: that it says nothing of the plan where that is so, `otherwise` how the plan did. */
   const said = async (c: CaseState, otherwise: string): Promise<string> => {
     const verdict = String(rows.get(c.autoid)!.verdict), unsent = neverSent(rows.get(c.autoid)!) ? await diagnosesOf(ran.get(c.autoid)!) : '', others = misread.get(c);
-    return others ? `${verdict === 'fail' ? 'Every check that failed' : 'A check that passed'} in the last run did not get the reply of its own host command (what it was given belongs to ${others.slice(0, 3).join('; ').slice(0, 300)}), so that run says nothing of this plan and is not counted as a device round. The plan may be handed in as it is` : unsent ? `The runner sent the device nothing of the last plan, which is not counted as a device round. Its reason: ${unsent}` : otherwise;
+    return others ? `${verdict === 'fail' ? 'Every check that failed' : 'A check that passed'} in the last run did not get the reply of its own host command (what it was given belongs to ${others.slice(0, 3).join('; ').slice(0, 300)}). That run is not counted as a device round` : unsent ? `The runner sent the device nothing of the last plan, which is not counted as a device round. Its reason: ${unsent}` : otherwise;
   };
   if (state.volume) {
     const notPassed = reachedInPlay.filter((c) => verdictOf(c) !== 'pass');
@@ -2024,7 +2048,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     const why = (c: CaseState): string => `${c.volume_fails! > 1 ? `交付用的测试执行里两次没有通过，最后一次是第 ${verified} 次` : `第 ${verified} 次交付用的测试执行没有通过；从第 ${VOLUMES_CLOSING} 次起不再重试，好让同一份 Excel 的其余用例整份通过`}${failed.length ? '' : '，报告不完整、没有得出结论'}（判定：${verdictLabel(verdictOf(c))}）`;
     return openVolume(state, open, inPlay, out, (c) => unsentByCase.has(c.autoid) ? unsentWhy(c) : ruling.has(c.autoid) ? CLOSING.author_conflict : why(c), g, done, ran, missed.filter((c) => !over.includes(c)), undefined, { cases: again, notesDir, misread, said });
   }
-  // An audit sent the plans of these back in this round, and they did not run in it. They have a round to come, also where every case that ran has passed.
+  // These did not run in this round (hasNextRound). They have a round to come, also where every case that ran has passed.
   const sentBack = state.cases.filter((c) => c.next_round);
   if (!failed.length && !sentBack.length) {
     const unsettled = reachedInPlay.filter((c) => verdictOf(c) !== 'pass');
@@ -2054,12 +2078,13 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   for (const c of leaving) exclude(c, closedWhy(c));
   for (const c of passedNow) c.passed_in = ran.get(c.autoid)!.dir;
   await backToWriters(rewrite, { ran, plans: priorPlans, notesDir, noticed, misread, said: (c) => said(c, `Device test execution round ${c.device_rounds} did not pass (verdict: ${String(rows.get(c.autoid)!.verdict)})`) });
+  const again = withoutRun(sentBack);
   for (const c of sentBack) beginNextRound(c);
   const actions: Action[] = [];
   const { carried } = await takeCarried(state, remaining.filter((c) => !rewrite.includes(c)), carriedBy, g, actions);
   await fill(state, g, actions, (c, error) => stop(c, `第 ${round} 轮的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`, 'task_not_made'));
   const step = summary(state, actions);
-  const message = `第 ${round} 轮返工：新开脚本编写运行 ${opened.target}（${opened.openFile}）${rewrite.length ? `，${rewrite.length} 条没通过的带着上一轮计划和设备回传重新派编写` : ''}${sentBack.length ? `，${sentBack.length} 条没有通过独立审核的带着退回原因重新派编写（${sentBack.map((c) => c.k).join('、')}）` : ''}${waiting.length ? `，${waiting.length} 条已经通过的这一轮不再执行，留到最后整份验证` : ''}${carried.length ? `，${carried.length} 条没有得出结论的原样再执行` : ''}${conflicts.length ? `，${conflicts.length} 条因测试用例与手册冲突移出返工（待作者或用户裁定）` : ''}${unsupported.length ? `，${unsupported.length} 条规格书写明不支持、设备输出与此一致，不再返工（待用户裁定）` : ''}${gaveUp.length ? `，${gaveUp.length} 条用完 ${MAX_ROUNDS} 轮（${gaveUp.map((c) => c.k).join('、')}），不再返工` : ''}。${step.message}`;
+  const message = `第 ${round} 轮返工：新开脚本编写运行 ${opened.target}（${opened.openFile}）${rewrite.length ? `，${rewrite.length} 条没通过的带着上一轮计划和设备回传重新派编写` : ''}${again ? `，${again}重新派编写` : ''}${waiting.length ? `，${waiting.length} 条已经通过的这一轮不再执行，留到最后整份验证` : ''}${carried.length ? `，${carried.length} 条没有得出结论的原样再执行` : ''}${conflicts.length ? `，${conflicts.length} 条因测试用例与手册冲突移出返工（待作者或用户裁定）` : ''}${unsupported.length ? `，${unsupported.length} 条规格书写明不支持、设备输出与此一致，不再返工（待用户裁定）` : ''}${gaveUp.length ? `，${gaveUp.length} 条用完 ${MAX_ROUNDS} 轮（${gaveUp.map((c) => c.k).join('、')}），不再返工` : ''}。${step.message}`;
   return { ...step, message, round, carried, reworked: [...rewrite, ...sentBack].map((c) => c.k), gave_up: gaveUp.map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) };
 }
 
@@ -2097,8 +2122,8 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   const passedNow = state.volume ? (await settled(here, ran)).whole : new Map(here.flatMap((c) => { const found = ran.get(c.autoid); return found?.row.verdict === 'pass' ? [[c, found.dir] as const] : []; }));
   const members = here.filter((c) => !passedNow.has(c));
   const why = (c: CaseState) => stopWords(c.stop_kind, c.stopped);
-  // A case the audit sent back is written again in the next round, and the others go to the device without it. Where nothing else is left to run in this round the next
-  // one begins at once, and so it does in a delivery run: its workbooks have to pass as a whole, with every case they are to hold.
+  // A case whose round ended without a run is written again in the next one, and the others go to the device without it. Where nothing else is left to run in this round the
+  // next one begins at once, and so it does in a delivery run: its workbooks have to pass as a whole, with every case they are to hold.
   const now = !members.length || state.volume ? [...state.cases.filter((c) => c.next_round), ...sentBack] : [], later = now.length ? [] : sentBack;
   // Nothing is left to run in this round, and what passed in the rounds before still has to pass in its workbook as a whole. The new run names the one it replaces, as below.
   if (!members.length && !now.length && ready.length) return openVolume(state, open, [...ready, ...out], out, why, g, (message) => ({ ...summary(state, []), message, round: state.volume?.n ?? 0, carried: [], reworked: [], gave_up: [] }), ran, [], state.plan_run);
@@ -2117,13 +2142,14 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   for (const [c, dir] of passedNow) { c.passed_in = dir; c.device_passed = true; if (state.volume) c.whole = true; }
   for (const c of [...out, ...later]) exclude(c, why(c));
   for (const c of later) c.next_round = true;
+  const again = withoutRun(now);
   for (const c of now) beginNextRound(c);
   const actions: Action[] = [];
   const { carried, regated } = await takeCarried(state, members, carriedBy, g, actions);
   await fill(state, g, actions, (c, error) => stop(c, `重新创建运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`, 'task_not_made'));
   const step = summary(state, actions);
   const list = (rows: readonly CaseState[]) => rows.map((c) => c.k).join('、');
-  const message = `新开脚本编写运行 ${opened.target}（${opened.openFile}）：${carried.length} 条就绪的计划已原样结转${regated ? `，${regated} 条重新过关口` : ''}${passedNow.size ? `；这一轮已经测试执行正确的 ${passedNow.size} 条不再执行` : ''}${now.length ? `；没有通过独立审核的 ${now.length} 条带着退回原因重新派编写（${list(now)}）` : later.length ? `；没有通过独立审核的 ${later.length} 条不放进这一轮，下一轮重新编写（${list(later)}）` : ''}${out.length ? `；停下的 ${out.length} 条不进这次编译（${list(out)}）` : ''}。${step.message}`;
+  const message = `新开脚本编写运行 ${opened.target}（${opened.openFile}）：${carried.length} 条就绪的计划已原样结转${regated ? `，${regated} 条重新过关口` : ''}${passedNow.size ? `；这一轮已经测试执行正确的 ${passedNow.size} 条不再执行` : ''}${again ? `；${again}重新派编写` : later.length ? `；${withoutRun(later)}不放进这一轮，下一轮重新编写` : ''}${out.length ? `；停下的 ${out.length} 条不进这次编译（${list(out)}）` : ''}。${step.message}`;
   return { ...step, message };
 }
 
@@ -2414,10 +2440,12 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     if (failed && lost) unread.add(c);
     const stale = c.stopped !== undefined && c.ready_sha256 === undefined && (c.prior?.length ?? 0) > 0;
     // Its writer left nothing new: the file is still what ran.
-    if (stale && existsSync(ready(c)) && await sha256File(ready(c)) === await sha256File(writerFile(c)).catch(() => null)) await giveBackRun(c);
+    const ran = stale && existsSync(ready(c)) && await sha256File(ready(c)) === await sha256File(writerFile(c)).catch(() => null);
+    if (ran) await giveBackRun(c);
     if (c.stage === 'stopped' || (c.stage === 'excluded' && !staysOut.has(c))) {
       // The earlier pack's verdict is reopened under a new pack (decision 261), so the words of its checks are not said to the next writer: the rule they name may not be there any more.
       if (c.stopped !== undefined) delete c.carry;
+      if (ran) { const same = sameAgain(c); if (same !== null) c.carry = same; }
       delete c.stopped; delete c.stop_kind; delete c.excluded; delete c.decision;
       // One whose record was to be made again has no plan to go on with: the ready file is the plan of the record before.
       // The record of a case that waited could not go along: it is in place, for a recomposer to go on from.
@@ -2429,7 +2457,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     } else if (c.stage === 'ready' && again.has(c)) { c.stage = 'accepted'; c.attempts.write = 0; }
     else if (c.stage === 'auditing' && await sameWork(ready(c), writerFile(c))) c.stage = 'ready'; // a carried plan whose audit under the last pack was not over
     else if (c.stage === 'auditing') { c.stage = 'accepted'; await giveBackDraft(c); if (isPlanIr(await readJson(writerFile(c)).catch(() => null))) handedIn.push(c); else c.attempts.write = 0; }
-    else if (c.stage === 'writing') { c.stage = 'accepted'; c.attempts.write = 0; }
+    else if (c.stage === 'writing') { c.stage = 'accepted'; c.attempts.write = 0; delete c.carry; }
     else if (c.stage === 'recomposing') { c.stage = 'queued'; c.attempts.recompose = 0; }
     if (c.stage !== 'ready') { delete c.ready_sha256; delete c.action; }
     delete c.pending;
@@ -2438,7 +2466,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     delete c.deferred_record;
     // What the devices said was said of the workbooks of the runs before: under the new run every case is verified again, with its rounds. That a plan has
     // passed stays known until then: it is shown to the writers of cases like it, and a plan sent through a second renewal is still one that passed.
-    delete c.device_rounds; delete c.unsent_rounds; delete c.misread_rounds; delete c.unsettled_rounds; delete c.gave_up; delete c.audit_rewrite; delete c.audit_note; delete c.audit_rounds; delete c.next_round; delete c.write_again; delete c.passed_in; delete c.whole; delete c.volume_fails;
+    delete c.device_rounds; delete c.unsent_rounds; delete c.misread_rounds; delete c.unsettled_rounds; delete c.gave_up; delete c.audit_rewrite; delete c.audit_note; delete c.audit_rounds; delete c.unwritten_rounds; delete c.next_round; delete c.write_again; delete c.left_nothing; delete c.passed_in; delete c.whole; delete c.volume_fails;
     if (passed.has(c) && c.stage === 'ready') c.device_passed = true; else delete c.device_passed;
   }
   delete state.volume; delete state.rounds;
@@ -2480,7 +2508,8 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     (c.prior ??= []).push({ plans: join(base, 'prior-plans'), returns: failed.dir, ...(failed.notes ? { notes: failed.notes } : {}), ...(failed.attribution && isAttribution(failed.attribution) ? { attribution: failed.attribution } : {}), ...(others.length ? { misread: true as const } : {}) });
     await giveBackRun(c);
     const unsent = neverSent(failed.row) ? await diagnosesOf(failed) : '';
-    c.carry = others.length ? `The checks of the last run were given the replies of other host commands (${others.slice(0, 3).join('; ').slice(0, 300)}), so that run says nothing of this plan. The plan may be handed in as it is` : unsent ? `The runner sent the device nothing of the last plan. Its reason: ${unsent}` : unread.has(c) ? 'This case did not pass its last run, and is written again under a newer version of the pack. See the task file for its last plan, device returns and failure analysis' : ruled.has(c) ? 'The user has ruled on what this case was left out for, and it is written again with new rounds. The ruling is in the task file, beside its last plan, device returns and failure analysis' : unsettled.has(c) ? 'An earlier version of the pack left this case out for a conflict with the manual that its analysis had not given as the cause. Nobody has ruled on it. It is written again with new rounds: see the task file for its last plan, device returns and failure analysis' : 'This case used its device rounds under an earlier version of the pack without passing, and is written again with new rounds. See the task file for its last plan, device returns and failure analysis';
+    const why = others.length ? `The checks of the last run were given the replies of other host commands (${others.slice(0, 3).join('; ').slice(0, 300)})` : unsent ? `The runner sent the device nothing of the last plan. Its reason: ${unsent}` : unread.has(c) ? 'This case did not pass its last run, and is written again under a newer version of the pack. See the task file for its last plan, device returns and failure analysis' : ruled.has(c) ? 'The user has ruled on what this case was left out for, and it is written again with new rounds. The ruling is in the task file, beside its last plan, device returns and failure analysis' : unsettled.has(c) ? 'An earlier version of the pack left this case out for a conflict with the manual that its analysis had not given as the cause. Nobody has ruled on it. It is written again with new rounds: see the task file for its last plan, device returns and failure analysis' : 'This case used its device rounds under an earlier version of the pack without passing, and is written again with new rounds. See the task file for its last plan, device returns and failure analysis';
+    c.carry = [why, sameAgain(c)].filter(Boolean).join('. ');
   }
   for (const c of recordBefore) {
     c.after_record = c.carry === undefined ? {} : { carry: c.carry };
@@ -2964,10 +2993,10 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       return reply(a.state, state, await resume(state, gates));
     }
     if (command === 'next') {
-      const a = parseCliOptions(rest, { state: true, finished: true, hub: true, plumb: false, defer: false, 'not-returned': false }, "pipeline.ts next --state <文件> --finished '<标签>' [--defer yes] [--not-returned '<编写没有交回的事实>'] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
-      if (a.defer !== undefined && a.defer !== 'yes') throw new CallFailure('invalid_parameters', `--defer 收到 ${a.defer.slice(0, 40)}，只能写 yes`, '写 --defer yes，或不写这个选项');
+      const a = parseCliOptions(rest, { state: true, finished: true, hub: true, plumb: false, defer: false, 'not-returned': false, blocked: false }, "pipeline.ts next --state <文件> --finished '<标签>' [--defer yes] [--not-returned '<编写没有交回的事实>'] [--blocked yes] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
+      for (const name of ['defer', 'blocked']) if (a[name] !== undefined && a[name] !== 'yes') throw new CallFailure('invalid_parameters', `--${name} 收到 ${a[name]!.slice(0, 40)}，只能写 yes`, `写 --${name} yes，或不写这个选项`);
       const { state, gates } = await serviceState(a);
-      return reply(a.state, state, await next(state, a.finished, gates, a.defer === 'yes', a['not-returned']));
+      return reply(a.state, state, await next(state, a.finished, gates, a.defer === 'yes', a['not-returned'], a.blocked === 'yes'));
     }
     if (command === 'collect') {
       const a = parseCliOptions(rest, { state: true, out: true }, 'pipeline.ts collect --state <文件> --out <计划目录>') as Record<string, string>;

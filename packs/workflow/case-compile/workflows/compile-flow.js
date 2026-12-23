@@ -270,7 +270,7 @@ async function writeLoop(judge) {
     const writer = action.subagent_type === 'case-compile:compile-writer'
     const prompt = writer ? action.description + '\n\n' + HAND_BACK : action.description
     running.set(action.label, invokeAgent(prompt, { agentType: action.subagent_type, label: shown(action.label, action.autoid), phase: stage, ...(writer ? { schema: WRITER_SCHEMA } : {}) }).then(result => {
-      // The hand-back only ends the invocation. The pipeline reads and judges the actual output file, including after a writer reports a blocker.
+      // What a subagent hands back only ends its call. The pipeline reads and judges the file it left, also that of a writer who says it is blocked.
       const byItself = result.value !== null && result.value !== undefined
       if (byItself && action.subagent_type === 'case-compile:compile-recomposer') composed.add(action)
       return { action, ...result, byItself }
@@ -286,8 +286,11 @@ async function writeLoop(judge) {
       const fact = byItself ? null : missingResult(action.label, refused)
       if (fact !== null) log(fact)
       if (action.subagent_type === 'case-compile:compile-writer') {
-        // The file tells what the writer left: a plan it finished before its call ended is checked and audited like any other.
-        step = start(await run('next ' + stateArg + ' --finished ' + q(action.label) + (fact === null ? '' : ' --not-returned ' + q(safe(fact))), '处理 ' + action.label + ' 的结果'))
+        // The file tells what the writer left: a plan it finished before its call ended is checked and audited like any other. A file as the writer found it can be the plan of the last
+        // round handed in once more, or nothing at all, and only the writer says which. Its reason goes into no command and no log, for it can hold what the writer has read: Circle shows it with the subagent.
+        const blocked = byItself && result.value.outcome === 'blocked'
+        if (blocked) log(action.label + ' 的子代理交回“没有写成”，它说的原因见这个子代理的结果')
+        step = start(await run('next ' + stateArg + ' --finished ' + q(action.label) + (fact === null ? '' : ' --not-returned ' + q(safe(fact))) + (blocked ? ' --blocked yes' : ''), '处理 ' + action.label + ' 的结果'))
         continue
       }
       if (fact !== null) {

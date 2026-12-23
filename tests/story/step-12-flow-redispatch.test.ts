@@ -54,9 +54,9 @@ test('S12 a recomposer the client refuses and an auditor without a hand-back end
   assert.deepEqual([calls(first, '编写', ids[2]!).length, calls(first, '审计', ids[2]!).length], [2, 1]);
   assert.deepEqual([calls(first, '编写', ids[3]!).length, calls(first, '审计', ids[3]!).length], [1, 1]);
   excluded(first, failed);
-  // The second writer of the round is told what the first one left.
+  // The second writer of the round is told what became of what the first one left.
   const rewritten = state(first).cases.find((one: { autoid: string }) => one.autoid === ids[2]);
-  assert.match(readFileSync(join(first.folder, 'tasks', 'write', rewritten.k + '-2.md'), 'utf8'), /The writer before you left no plan that the checks take/);
+  assert.match(readFileSync(join(first.folder, 'tasks', 'write', rewritten.k + '-2.md'), 'utf8'), /The checks sent back the plan that is in the plan file/);
   // Reopening a completed delivery cannot turn the old failed assignments into fresh work.
   const again = await runCompileFlow(bed, { cases, folder: first.folder, booking: first.booking });
   assert.deepEqual([again.result.status, again.result.totals, again.agents, again.submissions], ['done', first.result.totals, [], []]);

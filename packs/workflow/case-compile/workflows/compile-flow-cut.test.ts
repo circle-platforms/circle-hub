@@ -8,26 +8,34 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { cutAt, power } from '../testing/power.ts';
-import { autoidOf, makeWorld, startArgs } from '../testing/flow-bench.ts';
+import { autoidOf, LOG_LINE, makeWorld, startArgs } from '../testing/flow-bench.ts';
 
-interface Kept { plan_run?: string; renewed?: number; cases?: Array<{ k: string; stage: string; excluded?: string; next_round?: true; audit_rounds?: number; attempts: { write: number } }> }
+interface Kept { plan_run?: string; renewed?: number; cases?: Array<{ k: string; stage: string; excluded?: string; next_round?: true; audit_rounds?: number; unwritten_rounds?: number; prior?: unknown[]; attempts: { write: number } }> }
 const kept = (): Kept => { try { return JSON.parse(readFileSync('pipeline.json', 'utf8')); } catch { return {}; } };
-const cases = (): string => (kept().cases ?? []).map((c) => `${c.k} ${c.stage}${c.next_round ? ', next round' : c.excluded ? `: ${c.excluded}` : ''}${c.audit_rounds ? `, ${c.audit_rounds} audit round` : ''}`).join(', ');
+const cases = (): string => (kept().cases ?? []).map((c) => `${c.k} ${c.stage}${c.next_round ? ', next round' : c.excluded ? `: ${c.excluded}` : ''}${c.audit_rounds ? `, ${c.audit_rounds} audit round` : ''}${c.unwritten_rounds ? `, ${c.unwritten_rounds} round without a plan` : ''}`).join(', ');
 
 /** The Hub accepts every record that is handed in, and the tool keeps its whole answer beside them, as submit-records.ts does. */
 const keepAnswer = (dir: string, count: number): void => writeFileSync(join(dir, 'answer-1000-1.txt'), '合成答复\n供模型引用\n' + JSON.stringify({ call_result: 'ok', acceptance: 'accepted', record: 'rec:' + 'e'.repeat(64), result: { partitions: { accepted: Array.from({ length: count }, (_, n) => ({ item: 'n/r0' + n, requirements: [{ requirement: 'record', status: 'satisfied', claims: [] }] })) } } }));
 
-/** `failed`: the first case fails on the device in the first round. `sent back`: the audit sends the plans of the second case back in it, and the writes are counted from there on. `waits`: so it does, and that round is not merged before the pack is published anew. */
-type Way = 'failed' | 'sent back' | 'waits';
+/** `failed`: the first case fails on the device in the first round. `sent back`: the audit sends the plans of the second case back in it, and the writes are counted from there on. `waits`: so it does, and that round is not merged before the pack is published anew. `nothing`: the first case fails, and both writers of its second round hand back that they are blocked; the writes are counted from the first of them on. */
+type Way = 'failed' | 'sent back' | 'waits' | 'nothing';
 /** One compile of two cases with a round more than the first, delivered, and gone on with under a new pack; `at` is the write that is cut. How the last launch ended, and the cases after each of the two parts. */
 async function compile(at: number, way: Way): Promise<{ ended: string; writes: number; cut: string; cases: string[] }> {
   let updated = false, counting = way === 'failed';
   cutAt(counting ? at : 0);
-  const w = await makeWorld({ cases: 2, batchSize: 1, verdict: (run, autoid) => (way === 'failed' && run === 1 && autoid === autoidOf(0) ? 'fail' : 'pass'),
+  const w = await makeWorld({ cases: 2, batchSize: 1, verdict: (run, autoid) => ((way === 'failed' || way === 'nothing') && run === 1 && autoid === autoidOf(0) ? 'fail' : 'pass'),
+    attributor: () => ({ judged: '未通过', cause: '合成', remedy: '合成', evidence: LOG_LINE, attribution: 'target_side' }),
+    writes: (label) => {
+      // By the writers the round has had, for one that was at work when the machine went off is called again.
+      const first = way === 'nothing' && label.startsWith('编写 00') && !kept().renewed ? kept().cases![0]! : undefined;
+      if (first?.prior?.length !== 1 || first.attempts.write > 2) return true;
+      if (!counting) { counting = true; cutAt(at); }
+      return false;
+    },
     gate: (tool, args) => {
       if (tool === 'submit-records.ts' && !power.off) keepAnswer(args[args.indexOf('--records') + 1]!, 2);
       // By the writers the case has had, so that a plan that is judged again after a stop is judged alike.
-      const writers = tool === 'fidelity-apply.ts' && way !== 'failed' && !kept().renewed && args.join('/').includes('/01/') ? kept().cases![1]!.attempts.write : 3;
+      const writers = tool === 'fidelity-apply.ts' && (way === 'sent back' || way === 'waits') && !kept().renewed && args.join('/').includes('/01/') ? kept().cases![1]!.attempts.write : 3;
       if (writers > 2) return undefined;
       if (writers === 2 && !counting) { counting = true; cutAt(at); }
       return { code: 0, stdout: JSON.stringify({ ready: false, attention: [{ file: '01.json', state: '未确认', message: '合成：审核退回', english: 'synthetic finding' }], rows: [{ n: 'a1', verdict: 'changed', step_indices: [1], rationale: '合成理由' }] }), stderr: '' };
@@ -57,6 +65,7 @@ for (const [way, name, least, expected] of [
   ['failed', 'a compile that was stopped in the middle of any write of its tools goes on at the next start and loses no case', 40, [ONCE, ONCE]],
   ['sent back', 'so does one in which the audit sent the plan of a case back twice, and the case has its next round', 30, [`${ONCE}, 1 audit round`, ONCE]],
   ['waits', 'and one that goes on under a new pack while such a case waits for its next round', 20, ['00 ready, 01 excluded, next round', ONCE]],
+  ['nothing', 'and one in which both writers of a round left a case without a new plan', 20, ['00 ready, 1 round without a plan, 01 ready', ONCE]],
 ] as Array<[Way, string, number, string[]]>) test(name, { timeout: 300_000 }, async () => {
   const whole = await compile(0, way);
   assert.deepEqual([whole.ended, whole.writes > least, whole.cases], ['done', true, expected], JSON.stringify(whole));

@@ -326,6 +326,14 @@
       "type": "text"
     },
     {
+      "name": "blocked",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
+    },
+    {
       "name": "item",
       "required": false,
       "kind": "string",
