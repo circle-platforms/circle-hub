@@ -32,7 +32,7 @@ if (basename(given).startsWith(PREFIX)) {
   process.env.TMPDIR = folder;
   // The input of this process ends with the test process, also with one that is killed, which can remove nothing itself. Its own session keeps a Ctrl-C from it.
   // What does not import this module works on after a kill and may make files here again. So it looks every second until the folder has stayed away for five looks,
-  // and for ten minutes at most: removed once and no more, 24 folders were left by a quick run that was killed (2026-12-24).
+  // and for ten minutes at most: removed once and no more, 2,114 files and folders of a quick run that was killed were left (2026-12-24).
   // The Hub makes the directories of a pack read-only, and nothing can be removed from such a one. Only directories are opened: a file may be linked to one outside.
   const remove = `cat; : > "$1/${ENDED}"; away=0; looks=600
     for one in "$1/${AT_WORK}"*; do while [ $looks -gt 0 ] && kill -0 "\${one##*-}" 2>/dev/null; do looks=$((looks - 1)); sleep 1; done; done
