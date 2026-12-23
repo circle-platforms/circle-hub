@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { canonicalJson } from '../../../packs/workflow/case-compile/functions/canonical-json.ts';
 import { CONTRACT_DOC, MANIFEST_DOC, PROFILE_DOC, goodData } from '../../../packs/workflow/case-compile/functions/test-support.ts';
 import REQUIREMENTS from '../../../packs/workflow/case-compile/requirements.json' with { type: 'json' };
+import { stopWords } from '../../../packs/workflow/case-compile/functions/stop-words.ts';
 import { contractFixture, writeContractDownload } from '../../../packs/workflow/case-compile/testing/contract-lookup-fixture.ts';
 import { generationFixture } from '../../../packs/workflow/case-compile/testing/workbook.ts';
 import type { CliProbe } from '../verify-tool-cli.ts';
@@ -158,7 +159,8 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
     stopped: STOPPED, stop_kind: 'judge_refused', judge_gate: { stage: 'commands', plan_run: RUN_ID_2, plan_sha256: sha256(judgePlan) },
   })]));
   await mkdir(dirs.next, { recursive: true });
-  await writeFile(join(dirs.next, 'pipeline.json'), state([row(0, 'writing', { recompose: 1, write: 1 })]));
+  // the second writer of the round, which is the last one a case without a plan gets
+  await writeFile(join(dirs.next, 'pipeline.json'), state([row(0, 'writing', { recompose: 1, write: 2 }, { write_again: 0 })]));
   await mkdir(dirs.resume, { recursive: true });
   await writeFile(join(dirs.resume, 'pipeline.json'), state([row(0, 'ready', { recompose: 1, write: 1 })]));
   await mkdir(join(dirs.collect, 'cases', '00', 'plan'), { recursive: true });
@@ -169,7 +171,7 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
   await writeFile(join(dirs.rework, 'open-compile.json'), JSON.stringify({ schema: 'open-compile@1', ready: true, ...frozenDocuments, subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', booking: RUN_ID, recompose_run: RUN_ID, recompose_record: 'rec:' + 'a'.repeat(64), plan_run: RUN_ID_2 }));
   await writeFile(join(dirs.rework, 'returns-1', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'not_dispatched', missing_facts: [{ fact: '合成原因' }], rows: [] }] }));
   await mkdir(dirs.reopen, { recursive: true });
-  await writeFile(join(dirs.reopen, 'pipeline.json'), state([row(0, 'stopped', { recompose: 1, write: 1 }, { stopped: STOPPED })]));
+  await writeFile(join(dirs.reopen, 'pipeline.json'), state([row(0, 'stopped', { recompose: 1, write: 1 }, { stopped: STOPPED, stop_kind: 'plan_missing' })]));
   await cp(join(dirs.rework, 'open-compile.json'), join(dirs.reopen, 'open-compile.json'));
   await mkdir(dirs.renew, { recursive: true });
   await writeFile(join(dirs.renew, 'pipeline.json'), state([row(0, 'ready', { recompose: 1, write: 1 })]));
@@ -214,7 +216,7 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
     },
     {
       argv: ['reopen', '--state', 'pipeline.json', '--open', 'open-compile.json', '--hub', 'https://hub.example.invalid/mcp', '--plumb', 'https://plumb.example.invalid'], cwd: dirs.reopen, subcommand: 'reopen', stdinValues: ['synthetic-hub-token', 'synthetic-plumb-key', 'synthetic-jev-key'],
-      complete: { status: 0, stdout: line({ actions: [], running: [], ready: [], stopped: [], queued: 0, all_done: true, message: `停下的 1 条（00）不进这次编译，没有就绪的计划可以合并`, pending: { recompose: 0, write: 0, audit: 0 }, excluded: [{ label: `00 ${autoid(0)}`, reason: STOPPED }] }), stderr: '' },
+      complete: { status: 0, stdout: line({ actions: [], running: [], ready: [], stopped: [], queued: 0, all_done: true, message: `停下的 1 条（00）不进这次编译，没有就绪的计划可以合并`, pending: { recompose: 0, write: 0, audit: 0 }, excluded: [{ label: `00 ${autoid(0)}`, reason: stopWords('plan_missing') }] }), stderr: '' },
       empty: { status: 78, stdout: '' },
     },
     {

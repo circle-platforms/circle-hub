@@ -366,7 +366,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
 
 export async function main(argv: string[], readToken: () => Promise<string> = readTokenFromStdin, timing: Timing = REAL_TIME, retry?: Omit<RetryControl, 'timing'>): Promise<number> {
   try {
-    const args = parseCliOptions(argv, OPTIONS, 'download-returns.ts --hub <MCP地址> --run <运行编号> --out <新的空目录> [--wait <秒数>]') as Record<string, string>;
+    const args = parseCliOptions(argv, OPTIONS, 'download-returns.ts --hub <MCP地址> --run <运行编号> --out <新的空目录> [--wait <秒数>] [--beside <这个运行上一次下载的回传目录>]') as Record<string, string>;
     if (!RUN_ID.test(args.run)) failExit('invalid_parameters', '--run 不是声明格式的运行编号', '使用本次测试执行的编号后重试', { exitCode: SYSEXITS.EX_USAGE });
     const wait = args.wait === undefined ? 0 : Number(args.wait);
     if (args.wait !== undefined && !(/^[1-9][0-9]{0,4}$/.test(args.wait) && wait <= WAIT_MAX_SECONDS)) failExit('invalid_parameters', '--wait 不在允许范围内', `填写 1 到 ${WAIT_MAX_SECONDS} 的整数秒数后重试`, { exitCode: SYSEXITS.EX_USAGE });
