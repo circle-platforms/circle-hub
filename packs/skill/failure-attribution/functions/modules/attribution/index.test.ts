@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ATTRIBUTION_TO_IEEE1044 as CONTRACT_IEEE1044 } from '../../../../../../contracts/generated/protocol.ts';
+import { LEADING_PROMPT } from './core.ts';
 import {
   ATTRIBUTION_TO_IEEE1044, AttributionCallError, anomalyCodeForAttribution, authorConflictProblems, evidenceProblems, commandLeftUnnamed, executionRefusals, failureLine, lockedStatements, longNames, readNotes, runnerAbort, syntaxRejections,
 } from './index.ts';
@@ -99,4 +100,11 @@ test('a manual sentence about “this command” is known to speak of a command 
   assert.equal(commandLeftUnnamed(`${root}/manual/cli/通用命令${at}`, `该命令用于显示连接。${quote}`, quote), true);
   assert.equal(commandLeftUnnamed(`${root}/manual/cli/通用命令${at}`, `“show widget”用于显示连接。${quote}`, quote), false);
   assert.equal(commandLeftUnnamed(`${root}/manual/cli/限制${at}`, '本版本不支持该协议。', '本版本不支持该协议。'), false, 'a sentence that speaks of no command is not held back');
+});
+
+test('what a Linux host shows before a command is a prompt too, with its user, its name and its directory', () => {
+  for (const prompt of ['root@host-1:/srv/a#', 'root@host-1:~#', 'root@host1:<user-home>#', 'host1#', '[root@host1 ~]#']) {
+    assert.deepEqual(executionRefusals(`${prompt} probe -x\nbash: probe: refused here\n${prompt} \n`, ['refused here']), [{ command: 'probe -x', prompt, reply: ['bash: probe: refused here'] }], prompt);
+  }
+  for (const line of ['mail to root@host1:/x now', 'http://user@host1:80/a#b refused here', '# root@host1:/srv#']) assert.equal(LEADING_PROMPT.test(line), false, line);
 });

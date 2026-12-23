@@ -8,6 +8,7 @@
 // the compile this was built on the longest has 382 lines, and a case's sessions together stay under 11,000 characters), and every command
 // the plan sends gets its entry (24 at most there, 15,000 characters together): an analysis that was given part of a file read the rest anyway.
 import { misreadChecks } from './host-reply.ts';
+import { LEADING_PROMPT } from './generated/skills/failure-attribution/attribution/core.ts';
 import { scriptLine } from './generated/skills/command-tools/plan-lowering/host-script.ts';
 import { createHash } from 'node:crypto';
 
@@ -118,7 +119,7 @@ export function checkedCall(check: Pick<LoggedCheck, 'described' | 'expected'>, 
   return found.length === 1 ? sent.steps[found[0]! - 1]?.command ?? null : null;
 }
 
-const PROMPTED = /^(?:\[[^\]\r\n]{1,48}\]|[A-Za-z][\w.-]{0,20})(?:\([\w\- ]+\))?[#>]\s*(\S.*?)\s*$/, NUMBER_ROW = /^\s*([A-Za-z][\w .\/"-]*?)\s*[:=]?((?:\s+\d{1,15})+)\s*$/;
+const NUMBER_ROW = /^\s*([A-Za-z][\w .\/"-]*?)\s*[:=]?((?:\s+\d{1,15})+)\s*$/;
 /** What changed between the first and the last answer to one command, read from rows of a name and its numbers (one for each core, say, added up) that stand once in each answer. */
 export function counterChanges(sessions: readonly PacketFile[]): NonNullable<FailurePacket['changes']> {
   const out: NonNullable<FailurePacket['changes']> = [];
@@ -126,8 +127,8 @@ export function counterChanges(sessions: readonly PacketFile[]): NonNullable<Fai
     const answers = new Map<string, Array<Map<string, number | null>>>();
     let open: Map<string, number | null> | null = null;
     for (const line of linesOf(session.text)) {
-      const typed = PROMPTED.exec(line.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ''));
-      if (typed) { open = new Map(); answers.set(typed[1]!, [...(answers.get(typed[1]!) ?? []), open]); continue; }
+      const shown = line.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ''), prompted = LEADING_PROMPT.exec(shown), typed = prompted ? shown.slice(prompted[1]!.length).trim() : '';
+      if (typed) { const command = scriptLine(typed) ?? typed; open = new Map(); answers.set(command, [...(answers.get(command) ?? []), open]); continue; }
       const row = open && NUMBER_ROW.exec(line);
       if (row) open!.set(row[1]!, open!.has(row[1]!) ? null : row[2]!.trim().split(/\s+/).reduce((sum, n) => sum + Number(n), 0));
     }

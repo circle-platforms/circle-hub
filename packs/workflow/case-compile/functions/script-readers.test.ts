@@ -39,7 +39,7 @@ test('the plan of a round shows each script once with its text, and the reply of
   assert.deepEqual(plan.steps.map((step) => step.commandText), ['demo show', 'answer.py 18612', 'client.py a b 80', 'answer.py']);
   assert.match(plan.steps[1]!.summary, /answer\.py, 应答端：收到什么就回 pong\. Its text:\n {6}\| import socket, sys\n[\s\S]*helper\.py, 应答内容\. Its text:/);
   assert.ok(plan.steps[2]!.summary.includes('| print("ANSWER", sys.argv[1])') && !plan.steps[3]!.summary.includes('Its text'));
-  const session = ['host1# shopt -s checkwinsize; stty cols 4000', `host1# ${PY} run 1-77ab12cd 5 client.py 'a b' 80`, 'ANSWER a b', '[client.py exit 0, call 1-77ab12cd]', 'host1# '].join('\n');
+  const session = ['root@host1:<user-home># shopt -s checkwinsize; stty cols 4000', `root@host1:<user-home># ${PY} run 1-77ab12cd 5 client.py 'a b' 80`, 'ANSWER a b', '[client.py exit 0, call 1-77ab12cd]', 'root@host1:<user-home># '].join('\n');
   const returnsIndex = { jobs: [{ job: 'job_1', plan_run: PLAN.plan_run, rows: [{ item: ITEM, verdict: 'fail', runner_verdict: 'fail', log: 'log.txt', sessions: { 'host1.txt': 'host1.txt' } }] }] };
   for (const run of [PLAN.plan_run, null]) { // without the run on both sides, the commands of the log and the plan are held against each other
     const found = extractCaseDeviceEvidence({ round: 1, returnsIndex: { jobs: [{ ...returnsIndex.jobs[0], plan_run: run }] }, caseIds: new Set([ITEM]), sessionTexts: new Map([['host1.txt', { path: 'host1.txt', text: session }]]), logText: LOG, logPath: 'log.txt', priorPlan: plan });
