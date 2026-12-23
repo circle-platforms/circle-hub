@@ -630,10 +630,17 @@ test('start_run waits while the Hub reads: the same arguments again every 30 s w
   assert.equal(await startRunWaiting(call, c.wait)(args), RECOMPOSED);
   assert.deepEqual(seen, [args, args, args]);
   assert.deepEqual([c.slept, c.lines], [[30_000, 30_000], [WAIT_LINE(0), WAIT_LINE(30)]]);
-  for (const answer of [RECOMPOSED, READING('/inputs/subject'), READING('/build', 'SOURCE_ABSENT')]) {
+  for (const answer of [RECOMPOSED, READING('/inputs/subject', 'SOURCE_NOT_PERMITTED'), READING('/build', 'SOURCE_ABSENT')]) {
     const quiet = clock(), asked: unknown[] = [];
     assert.equal(await startRunWaiting(async (_name, given) => { asked.push(given); return answer; }, quiet.wait)(args), answer);
     assert.deepEqual([asked.length, quiet.slept, quiet.lines], [1, [], []]);
+  }
+
+  // A source that the Hub did not come to read this time is asked for again, twice, and what it says then is the answer. That spends nothing of the budget.
+  for (const code of ['SOURCE_RETRYABLE', 'SOURCE_READ_FAILED']) for (const [failures, answered, slept] of [[1, RECOMPOSED, [5_000]], [2, RECOMPOSED, [5_000, 15_000]], [3, undefined, [5_000, 15_000]]] as const) {
+    const quick = clock(), unread = READING('/inputs/subject', code), replies: unknown[] = [];
+    assert.equal(await startRunWaiting(async (_name, given) => { replies.push(given); return replies.length > failures ? RECOMPOSED : unread; }, { ...quick.wait, budgetMs: 0 })(args), answered ?? unread);
+    assert.deepEqual([replies.every((given) => given === args), quick.slept, quick.lines.length], [true, slept, slept.length], `${code} ${failures}`);
   }
 
   // The budget is the tool's: what the first run waited is spent for the second. 100 s, asked every 30 s from the first answer of the Hub.
@@ -698,21 +705,21 @@ test('open-compile gives up when the Hub has not read the manuals and the comman
   assert.equal(existsSync(at('late.json')), false);
 });
 
-test('a refusal of another place or another code is not waited for, and a Hub that is reading while the product line is not settled is waited for and not turned into a question for the user', async () => {
+test('a refusal of another code is not waited for, a source that the Hub did not come to read is asked for twice more, and a Hub that is reading while the product line is not settled is waited for and not turned into a question for the user', async () => {
   const { root, at } = await setup();
-  // SOURCE_RETRYABLE at the subject of the run, other codes at the places the Hub reads for a build: refused at the first answer, as before.
-  for (const [n, answer, path] of [[1, READING('/inputs/subject'), '/inputs/subject'], [2, READING('/build', 'SOURCE_ABSENT'), '/build'], [3, READING('/version', 'REFERENCE_UNRESOLVED'), '/version']] as const) {
+  // SOURCE_RETRYABLE at the subject of the run is refused in the end with the words of the Hub, other codes at the places the Hub reads for a build at the first answer.
+  for (const [n, answer, path, pauses] of [[1, READING('/inputs/subject'), '/inputs/subject', [5_000, 15_000]], [2, READING('/build', 'SOURCE_ABSENT'), '/build', []], [3, READING('/version', 'REFERENCE_UNRESOLVED'), '/version', []]] as const) {
     const c = clock(), h = hub({ list_task_packs: packs(), 'start_run:recompose': answer });
     const refused = await run(argv(at(`refused-${n}.json`)), h.connect, root, undefined, undefined, c.wait);
     assert.equal(refused.code, 65, path);
     assert.equal(refused.out, `无法编译：用例重组运行开不起来：${READING_WORDS(path)}\n`);
-    assert.deepEqual([startsOf(h.calls, 'recompose').length, c.slept, c.lines], [1, [], []], path);
+    assert.deepEqual([startsOf(h.calls, 'recompose').length, c.slept, c.lines.length], [1 + pauses.length, pauses, pauses.length], path);
   }
   const cp = clock(), plan = hub({ list_task_packs: packs(), 'start_run:recompose': RECOMPOSED, 'start_run:case-compile': READING('/inputs/contract') });
   const planRefused = await run(argv(at('plan.json')), plan.connect, root, undefined, undefined, cp.wait);
   assert.equal(planRefused.code, 65);
   assert.equal(planRefused.out, `无法编译：${READING_WORDS('/inputs/contract')}。已开的用例重组运行 ${RECOMPOSE} 没有用到，不影响下一次\n`);
-  assert.deepEqual([startsOf(plan.calls, 'case-compile').length, cp.slept], [1, []]);
+  assert.deepEqual([startsOf(plan.calls, 'case-compile').length, cp.slept], [3, [5_000, 15_000]]);
 
   // The line of the compile is not settled (two lines carry the names) and the Hub is still reading: that is no question for the user. The tool waits, and the Hub's next answer settles the line.
   const held = [{ key: 'bed/bed-a/dut0', since: '2026-11-26T00:00:00.000Z', until: '2099-01-01T00:00:00.000Z', run: BOOKING, jobs: [], mine: true }];

@@ -658,6 +658,12 @@ export function versionBeingRead(answer: ToolAnswer): boolean {
   const errors = Array.isArray(answer.envelope?.errors) ? answer.envelope.errors : [];
   return answer.failed && errors.some((error) => isRecord(error) && error.code === 'SOURCE_RETRYABLE' && typeof error.path === 'string' && READING_PATHS.has(error.path));
 }
+/**
+ * What the Hub answers where it did not come to read a source this time. A function of a system pack that ran out of its time is answered with SOURCE_READ_FAILED too, as a fault that stays: on 2026-12-24 one
+ * did, a compile of 156 cases stopped, and a minute later the same subject was read. A refused ask has opened nothing, so it is put again, after so many milliseconds each time.
+ */
+const UNREAD: ReadonlySet<unknown> = new Set(['SOURCE_RETRYABLE', 'SOURCE_READ_FAILED']), READ_AGAIN_MS = [5_000, 15_000];
+const sourceUnread = (answer: ToolAnswer): boolean => answer.failed && Array.isArray(answer.envelope?.errors) && answer.envelope.errors.some((error) => isRecord(error) && UNREAD.has(error.code));
 /** How the tool waits for the Hub to read a build; each member can be given, so that a test runs without a real clock or sleep. */
 export interface WaitOptions {
   /** Milliseconds between two asks; 30 s. */
@@ -674,14 +680,21 @@ export type StartRun = (args: Record<string, unknown>) => Promise<ToolAnswer>;
  * start_run for the two runs a compile opens, which waits while the Hub reads the manuals and the command tree of a build it has not read yet (minutes, the first time a compile is opened on a build).
  * The Hub answers within a bounded time with the refusal versionBeingRead tells, the reading goes on there, and the same arguments asked again join it: they are asked again every `everyMs` until the
  * answer is another one or the budget is used up. The budget is the tool's, counted from the first ask that was answered so, whichever of its two runs waits; an ask that waits opens and writes nothing.
+ * Where the Hub did not come to read a source, the ask is put again as often as READ_AGAIN_MS says.
  */
 export function startRunWaiting(call: CallTool, wait: WaitOptions = {}): StartRun {
   const { everyMs = 30_000, budgetMs = 420_000, now = Date.now, sleep = (ms: number) => new Promise<void>((done) => { setTimeout(done, ms); }), say = (line: string) => { process.stderr.write(`${line}\n`); } } = wait;
   let since: number | undefined;
   return async (args) => {
-    for (;;) {
+    for (let again = 0;;) {
       const asked = now(), answer = await call('start_run', args);
-      if (!versionBeingRead(answer)) return answer;
+      if (!versionBeingRead(answer)) {
+        const pause = sourceUnread(answer) ? READ_AGAIN_MS[again++] : undefined;
+        if (pause === undefined) return answer;
+        say(`${WAIT_NOTE}Hub 这次没有读到来源，${pause / 1000} 秒后再问`);
+        await sleep(pause);
+        continue;
+      }
       since ??= asked;
       const waited = now() - since, seconds = Math.round(waited / 1000);
       if (waited + everyMs > budgetMs) throw new OpenWait(seconds, refusalWords(answer));
