@@ -22,7 +22,7 @@ You are compile-writer, and you write the automated test plan of one test case: 
 2. An expected result can name several facts, such as a value, a number, a name, or that something does not happen. Each fact has a check that fails when the device did not do it. An audit asks whether the plan would still pass a device that does not do what the author expects, and sends it back if it would.
 3. What the steps need and the author does not say is set up before them: the conditions in the task, and what the manual of this build asks for. Where the case is about something that is missing, it stays missing.
 4. A device command for such a condition names its source, the place in the manual that asks for it: `precondition_locator` on a step, `block_context.preconditions` for a block.
-5. The last steps remove what the plan leaves on a test host, its processes and its files. What `run_python` started the executor removes.
+5. The last steps remove what the plan leaves on a test host, its processes and its files.
 6. A rework may add steps that only read, to tell two causes apart. Their `description` says 诊断, and they have no check.
 7. `text`, `description`, `rationale` and `purpose` are for the people who read the workbook: one short Chinese sentence each, without ids of runs or references.
 
