@@ -42,3 +42,11 @@ test('the note of an unknown field lists the allowed fields and the places, and 
   const placed=unknownFieldNote({homes,keys:['bucket'],allowed:['id']});
   assert.ok(placed.also.some(line=>line.includes(PLAN_DATA+'/bucket')),JSON.stringify(placed));assert.ok(!placed.also.some(line=>line.includes('block_context')),'no counterpart row, no counterpart sentence');
 });
+
+test('a file beside the call of a block is told to go into the call, where a draft has it; where there is no call it is only unknown', () => {
+  const homes=fieldHomes(schema());assert.equal(homes.get('file'),undefined,'the lowered plan has no such field');
+  const note=unknownFieldNote({homes,keys:['file'],allowed:['id','kind','call']});
+  assert.ok(note.also.some(line=>line.includes('file 写在 call 里面')),JSON.stringify(note));
+  assert.equal(note.next,'从这里删去 file，把它写到同一个块的 call');
+  assert.deepEqual(unknownFieldNote({homes,keys:['file'],allowed:['id']}).also,[]);
+});

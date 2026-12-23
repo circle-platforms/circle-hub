@@ -1,3 +1,5 @@
+import { dirname, relative, resolve } from 'node:path';
+
 export const READS_DIRECTORY = 'device-reads';
 export const HOST_READS_DIRECTORY = 'host-reads';
 /** What the program reads of the hosts of a plan for every writer: the system, the tools a case may use, the listening ports, these last and without the padding of ss (1,965 characters instead of 7,993). */
@@ -42,11 +44,21 @@ export function readFileName(line: string): string {
   return line.replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 120) + '.txt';
 }
 
+/**
+ * Where the files of a note lie: the directory once, as an absolute path, and each file by its name in it. The files are given relative to the
+ * working directory; written like that they were looked for in the directory of the run.
+ */
+function placeOf(files: readonly string[]): { directory: string; name: (file: string) => string } {
+  const directories = [...new Set(files.map((file) => dirname(resolve(file))))], directory = directories.length === 1 ? directories[0]! : resolve('.');
+  return { directory, name: (file) => relative(directory, resolve(file)) };
+}
+
 export function deviceReadNote(device: string, reads: ReadonlyArray<{ line: string; file: string; lines?: number }>, coming: ReadonlyArray<{ line: string; file: string }> = []): string | undefined {
   if (!reads.length && !coming.length) return undefined;
-  const read = reads.map((row) => `"${row.line}" is in ${row.file}${row.lines === undefined ? '' : ` (${row.lines} ${row.lines === 1 ? 'line' : 'lines'})`}`);
-  const asked = coming.map((row) => `"${row.line}" will be in ${row.file} after the read`);
-  return `For reference: device ${device} output for these read-only commands in this brief, ${[...read, ...asked].join(', ')}${asked.length ? '; a read just sent has no file yet when it did not succeed' : ''}. The device had none of this case's configuration when it was read. The output shows only form and layout. It is not the basis of an expected result value`;
+  const place = placeOf([...reads, ...coming].map((row) => row.file));
+  const read = reads.map((row) => `"${row.line}" is in ${place.name(row.file)}${row.lines === undefined ? '' : ` (${row.lines} ${row.lines === 1 ? 'line' : 'lines'})`}`);
+  const asked = coming.map((row) => `"${row.line}" will be in ${place.name(row.file)} after the read`);
+  return `For reference: device ${device} output for these read-only commands in this brief, in the directory ${place.directory}: ${[...read, ...asked].join(', ')}${asked.length ? '; a read just sent has no file yet when it did not succeed' : ''}. The device had none of this case's configuration when it was read. The output shows only form and layout. It is not the basis of an expected result value`;
 }
 
 /**
@@ -63,7 +75,8 @@ export function hostReadNote(
   const nameOf = (file: string): string => file.split(/[\\/]/).at(-1)!;
   const mine = (file: string): boolean => own !== undefined && new RegExp(`^c?${own}(?!\\d)`).test(nameOf(file));
   const shown = reads.filter((row) => !/^[a-z]?\d/.test(nameOf(row.file)) || mine(row.file)), others = reads.length - shown.length;
-  const read = shown.map((row) => `${row.host} in ${row.file}${row.lines === undefined ? '' : ` (${row.lines} ${row.lines === 1 ? 'line' : 'lines'})`}`);
-  const asked = coming.map((row) => `${row.host} will be in ${row.file} after the read`);
-  return `For reference: read-only snapshots of the test hosts (env-<host>: tools and listening ports; python-<host>: the version of python3 and its packages), ${[...read, ...asked].join(', ') || 'none of the environment yet'}${others ? `; ${others} more in the same directory were read by the writers of other cases, named by case number and host` : ''}${asked.length ? '; a read just sent has no file yet when it did not succeed' : ''}`;
+  const place = placeOf([...reads, ...coming].map((row) => row.file));
+  const read = shown.map((row) => `${row.host} in ${place.name(row.file)}${row.lines === undefined ? '' : ` (${row.lines} ${row.lines === 1 ? 'line' : 'lines'})`}`);
+  const asked = coming.map((row) => `${row.host} will be in ${place.name(row.file)} after the read`);
+  return `For reference: read-only snapshots of the test hosts (env-<host>: tools and listening ports; python-<host>: the version of python3 and its packages), in the directory ${place.directory}: ${[...read, ...asked].join(', ') || 'none of the environment yet'}${others ? `; ${others} more in the same directory were read by the writers of other cases, named by case number and host` : ''}${asked.length ? '; a read just sent has no file yet when it did not succeed' : ''}`;
 }

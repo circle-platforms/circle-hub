@@ -1,12 +1,19 @@
 {
   "schema": "case-compile.field-homes@1",
-  "description": "What the other plan mode writes in place of a field that only one mode has. The places of every field name are read from the schema the run froze (functions/field-homes.ts, fieldHomes); only what the schema cannot say is declared here: that a block plan carries the same fact somewhere else. Every place named here is checked against slots.schema.json by functions/field-homes.test.ts.",
+  "description": "What the other plan mode writes in place of a field that only one mode has. The places of every field name are read from the schema the run froze (functions/field-homes.ts, fieldHomes); only what the schema cannot say is declared here: that a block plan carries the same fact somewhere else. Every place named here is checked against slots.schema.json by functions/field-homes.test.ts. inner: a field that only a draft (plan-ir@1) has, and the field of the same block it stands in; the program lowers it away there, and beside that field it is unknown.",
   "counterparts": [
     {
       "field": "precondition_source",
       "declared_at": "/steps/<序号>/precondition_source",
       "instead": "/block_context/preconditions",
-      "says": "分块计划（blocks 非空）的预置条件来源写成 block_context.preconditions 里的一行（id、state、for、established_by、quote），不写在块上"
+      "says": "分块计划（blocks 非空）的预置条件来源写成 block_context.preconditions 里的一行（id、state、for、established_by，草稿里用 locator 指向原文），不写在块上"
+    }
+  ],
+  "inner": [
+    {
+      "field": "file",
+      "in": "call",
+      "says": "草稿里 file 写在 call 里面，和 object、method 并列，这时 args 写 []，命令由程序写"
     }
   ]
 }

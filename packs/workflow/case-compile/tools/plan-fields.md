@@ -12,7 +12,7 @@ blocks*: array (maxItems 256), items:
         method*: string (non-empty)
         args*: array of string
         keywords*: object; other keys: string | integer (0..)
-      cleanup: boolean — Set true to mark a step as trailing cleanup. Use only for non-read-only config changes not offset in the main body and not covered by contract.cleanup auto-cleanup, in reverse product-declared undo order; don't guess undo commands from prose, and don't mark executor tail commands such as save as cleanup:true.
+      cleanup: boolean — Only in the lowered plan; a plan-ir@1 draft has no cleanup field, because the program writes the undo of device commands. True marks a step as trailing cleanup. Use only for non-read-only config changes not offset in the main body and not covered by contract.cleanup auto-cleanup, in reverse product-declared undo order; don't guess undo commands from prose, and don't mark executor tail commands such as save as cleanup:true.
       input_register: string (non-empty)
       author_step_refs: array (minItems 1, maxItems 32) of string (non-empty, maxLength 64) — List of test-step atom IDs implemented by this block (omit if this block implements no test step): use action atom IDs from items/<n>.json (such as ["a2"] or ["a2", "a3"]), not step indices. Every action atom needs at least one block referencing its ID or check-plan rejects it; unknown IDs are rejected when building the fidelity brief. Does not change command semantics.
       description: string (non-empty) — Single-line Chinese summary of what this block does (not copied verbatim from test steps), written to workbook column D: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit.
@@ -30,7 +30,7 @@ blocks*: array (maxItems 256), items:
           reference*: string (non-empty)
           text*: string (non-empty)
         expectation*: string (non-empty)
-        criterion: string (non-empty) — Id of the typed criterion in criteria[] that holds your own checkpoint for this author expectation. Write it only when the expectation node carries no literal declaration. The checkpoint carries unconfirmed model-judgment status (unconfirmed) and is decided by test execution; no independent review is started unless criteria_review is explicitly bound. The criterion's quote and operator must equal this assertion's, and so must its literal, its count and its relation where the assertion has them.
+        criterion: string (non-empty) — Id of the typed criterion in criteria[] that holds your own checkpoint for this author expectation. Write it only when the expectation node carries no literal declaration. The checkpoint carries unconfirmed model-judgment status (unconfirmed). The executor only looks for the literal in the output: a value that stands in rationale or description is checked by nobody, and nobody reads the output of a case that passed. No independent review is started unless criteria_review is explicitly bound. The criterion's quote and operator must equal this assertion's, and so must its literal, its count and its relation where the assertion has them.
       author_step_refs: same as plan.data.blocks[] (kind="CONFIG").author_step_refs
       description: same as plan.data.blocks[] (kind="CONFIG").description
     · kind="OBSERVE_ONLY": object:
@@ -135,7 +135,7 @@ steps*: array, items:
   method*: string (non-empty)
   args*: array of string
   keywords*: same as plan.data.blocks[] (kind="CONFIG").call.keywords
-  cleanup: same as plan.data.blocks[] (kind="CONFIG").cleanup
+  cleanup: boolean — Set true to mark a step as trailing cleanup. Use only for non-read-only config changes not offset in the main body and not covered by contract.cleanup auto-cleanup, in reverse product-declared undo order; don't guess undo commands from prose, and don't mark executor tail commands such as save as cleanup:true.
   precondition_source: object — Optional source grounding for an added prerequisite step (including its paired cleanup:true undo) needed for test-case commands or triggers to work when not already listed in recomposition preconditions. Supply the locked knowledge/ manual or example reference and verbatim quote so Hub can verify it and exempt it in scenario fidelity audit.:
     reference*: string (non-empty)
     text*: string (non-empty)
@@ -177,7 +177,7 @@ block_context: object:
       text*: string (non-empty)
     missing: string (non-empty) — Only for kind=undetermined: the fact that is missing.
     next_action: string (non-empty) — Only for kind=undetermined: the next step that would settle it.
-criteria: array (maxItems 128) — Checkpoints you chose yourself for author expectations that carry no literal declaration (the author wrote a sentence, not the text to look for). Each entry carries unconfirmed model-judgment status (unconfirmed) and is decided by test execution; no independent review is started unless criteria_review is explicitly bound. The Hub checks that quote is the author's expectation word for word, that literal is a single line, and that the entry equals its assertion. quote: the author's expectation, copied verbatim from the test case. literal: text the device output can contain. kind: count for op found_times, with literal and count; capture_relation for a check against a captured value; otherwise literal. rationale: why you chose it. scope_root: the locked root of the command tree. Leave criteria_review unbound unless independent review is explicitly requested., items:
+criteria: array (maxItems 128) — Checkpoints you chose yourself for author expectations that carry no literal declaration (the author wrote a sentence, not the text to look for). Each entry is an unconfirmed model judgment (status unconfirmed): the executor only looks for the literal in the output, a value that stands in rationale or description is checked by nobody, and nobody reads the output of a case that passed. No independent review is started unless criteria_review is explicitly bound; leave it unbound unless one is explicitly requested. The Hub checks that quote is the author's expectation word for word, that literal is a single line, and that the entry equals its assertion. quote: the author's expectation, copied verbatim from the test case. literal: text the device output can contain. kind: count for op found_times, with literal and count; capture_relation for a check against a captured value; otherwise literal. rationale: why you chose it. scope_root: the locked root of the command tree., items:
   id*: string (non-empty)
   expectation*: string (non-empty)
   quote*: same as plan.data.blocks[] (kind="OBSERVE_ASSERT").assertions[].quote

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parameterConfirms } from './address-position.ts';
+import { planShell } from './authoring-brief.ts';
 import { planDisclosuresOf } from './delivery.ts';
 import { lowerPlanIrRecord } from './plan-ir.ts';
 import { authoredCaseTexts } from './subject.ts';
@@ -216,6 +217,31 @@ test('every actual use of an unlicensed source is refused, and a licence covers 
   }
 });
 
+test('the shell that a brief prints becomes a plan the check takes when the steps and the step of each expected result are added', () => {
+  const host = world(command(A, true), true, true), shell = planShell(frozenItem(host.run))!;
+  const expects = (shell.expects as Array<Record<string, unknown>>).map((row) => ({ ...row, after: 1 }));
+  const steps = [{ object: 'widget-seat', method: 'configure', args: [command('${addr:server}', true)], keywords: {}, author_step_refs: ['a1'] }];
+  const filled = { ...shell, text: 'syn', address_bindings: { server: { role: 'backend_server', family: 'ipv4', author_case_literal: A } }, steps, expects };
+  const checked = checkPlanObject('shell.json', filled, host.run, host.catalog, null, [], host.objects);
+  assert.deepEqual([checked.ok, checked.problems, expects.length], [true, [], 1]);
+});
+
+test('an address that the author wrote nowhere stands for none of the case: the binding keeps its own address, and nothing is recorded as replaced', () => {
+  const host = world(command(A, true), true, true), foreign = '198.51.100.10';
+  const lowered = (literal: string) => {
+    const ir = plan([command('${addr:server}', true)], { server: { role: 'backend_server', family: 'ipv4', author_case_literal: literal } });
+    const checked = checkPlanObject('foreign.json', ir, host.run, host.catalog, null, [], host.objects);
+    assert.equal(checked.ok, true, JSON.stringify(checked.problems));
+    const out = lowerPlanIrRecord(ir, { run: host.run, item: frozenItem(host.run), catalog: host.catalog, objects: host.objects });
+    assert.ok(out.ok);
+    return out.value.slots!.plan[0].data as { steps: Array<{ args: string[] }>; replacements: unknown[]; recomposition: { rebindings: unknown[] } };
+  };
+  const kept = lowered(A), dropped = lowered(foreign);
+  assert.deepEqual([kept.replacements.length, kept.recomposition.rebindings.length], [1, 1], 'the address the author wrote is recorded as before');
+  assert.deepEqual([dropped.replacements, dropped.recomposition.rebindings], [[], []]);
+  assert.equal(dropped.steps[0]!.args[0], kept.steps[0]!.args[0]);
+});
+
 test('a URL host change is reported only where that position shows it', () => {
   const action = command(A, true);
   const server = { role: 'backend_server', family: 'ipv4', author_case_literal: A };
@@ -355,7 +381,7 @@ test('a positional rebinding is confirmed only at the parameter occurrence it na
 test('two author addresses that end at one bed address stay positional rebindings and are not offered as one-to-one replacements', () => {
   const B = '192.0.2.201';
   const first = { role: 'backend_server', family: 'ipv4', author_case_literal: A }, second = { role: 'backend_server', family: 'ipv4', author_case_literal: B };
-  const host = world(command(A, true), true, true);
+  const host = world(`${command(A, true)}\n${command(B, true)}`, true, true);
   const lowered = lowerPlanIrRecord(plan([command('${addr:one}', true), command('${addr:two}', true)], { one: first, two: second }), { run: host.run, item: frozenItem(host.run), catalog: host.catalog, objects: host.objects });
   assert.equal(lowered.ok, true, JSON.stringify(lowered));
   if (!lowered.ok) return;

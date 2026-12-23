@@ -54,3 +54,12 @@ test('a JSON fault is told with its line and column, and with the text around it
   assert.match(jsonSyntaxFact('{"a": 1')!, /line 1, column 8/);
   assert.equal(jsonSyntaxFact('{"a": 1}'), null);
 });
+
+test('an error for which the parser names no position is found all the same: a comma before a closing bracket, a word without quotes', () => {
+  const rows = Array.from({ length: 30 }, (_, n) => `    {"a": ${n}, "b": ["x\\"]", {}, [], -1.5e3, null]}`).join(',\n');
+  assert.match(jsonSyntaxFact(`{\n  "steps": [\n${rows},\n  ],\n  "c": 1\n}`)!, /^Unexpected token ']', line 33, column 3: [^\n]*-1\.5e3, null\]\}, <-- here --> \], "c": 1 \}$/);
+  assert.match(jsonSyntaxFact('{\n  "ok": yes\n}')!, /, line 2, column 9: \{ "ok": <-- here --> yes \}$/);
+  assert.match(jsonSyntaxFact('{"a": None, "b": 1}')!, /line 1, column 7: \{"a": <-- here --> None, "b": 1\}$/);
+  assert.match(jsonSyntaxFact("{'a': 1}")!, /line 1, column 2/);
+  assert.equal(jsonSyntaxFact(`{"secret": [${'1, '.repeat(40)}]}`, false), `Unexpected token ']', line 1, column 133`, 'without the text of the file where its reader did not write it');
+});

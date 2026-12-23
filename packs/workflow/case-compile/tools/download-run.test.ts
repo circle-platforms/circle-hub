@@ -281,7 +281,7 @@ test('a run with a recomposition bound after its start keeps the late answer as 
   assert.deepEqual([report.late.accepted, report.late.waiting, report.briefs, report.written], [1, 1, 1, 16 + 5 + 1 + 1]);
   assert.match(report.late.note, /refresh-late\.ts/);
   assert.deepEqual((await readdir(join(out, 'briefs'))).filter((name) => name.endsWith('.md')), ['00.md'], 'only the case whose record is accepted has a brief; the waiting one gets it from refresh-late');
-  assert.ok((await readFile(join(out, 'briefs', '00.md'), 'utf8')).includes(`"record_sha256": "${'f'.repeat(64)}"`), 'the envelope names the record by its digest');
+  assert.equal(JSON.parse(await readFile(join(out, 'records', '00.json'), 'utf8')).record_sha256, 'f'.repeat(64), 'the record beside the brief is the late one');
   const forged = await hub({ late: { ...late, run: 'run_01zzzzzzzzzzzzzzzzzzzzzzzz' } }); t.after(forged.close);
   const refused = join(await mkdtemp(join(tmpdir(), 'cc-download-')), 'run');
   const answer = await outputOf(() => main(['--hub', forged.url, '--run', RUN, '--out', refused], async () => TOKEN));

@@ -35,6 +35,8 @@ export function unknownFieldNote(input:{homes:ReadonlyMap<string,readonly string
   if(places!==undefined&&places.length)also.push(`${key} 在模式里的位置：${listed(places,4)}`);
   const row=TABLE.counterparts.find(entry=>entry.field===key);
   if(row!==undefined){also.push(`${row.says}（${PLAN_DATA}${row.instead}）`);moves.push(`${input.keys.length===1?'它':key+' '}的内容改写到 ${PLAN_DATA}${row.instead} 里`);}
+  const inner=TABLE.inner.find(entry=>entry.field===key&&input.allowed.includes(entry.in));
+  if(inner!==undefined){also.push(inner.says);moves.push(`把${input.keys.length===1?'它':' '+key+' '}写到同一个块的 ${inner.in}`);}
  }
  const names=input.keys.join('、');
  const next=moves.length?`从这里删去 ${names}，${moves.join('，')}`

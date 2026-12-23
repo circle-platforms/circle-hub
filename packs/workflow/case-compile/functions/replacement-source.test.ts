@@ -62,8 +62,8 @@ test('a source that is an address of an adapted command of the recomposition rec
     `允许：${AUTHORED}`,
     '这里解析出 1 个',
     '作者动作 a2 的改写命令“show demo peer 203.0.113.9”（/test_inputs/actions/1/adaptation/commands/0）',
-    `下一步：删掉这一行；把测试环境清单里的地址 ${ON} 直接写入计划里原来写 ${PLACEHOLDER} 的步骤命令（该改写命令在计划里写成“show demo peer ${ON}”）；replacements 只留作者原文命令里的地址，没有就写 []`);
-  lacks(row.statement,'a3','198.51.100.77','ipv4:');
+    `下一步：从写着 ${PLACEHOLDER} 的那条地址绑定里去掉 author_case_literal；命令照旧写 \${addr:<key>}，程序把它换成 ${ON}（该改写命令在计划里就是“show demo peer ${ON}”）；author_case_literal 只写作者原文命令里的地址`);
+  lacks(row.statement,'a3','198.51.100.77','ipv4:','直接写入','删掉这一行');
 });
 
 test('an address that the record names only in a sentence of its open_issues is said to be named there, and the next step has no command to show',()=>{
@@ -72,7 +72,7 @@ test('an address that the record names only in a sentence of its open_issues is 
     open_issues:[{missing:'无关',next_action:'无关'},{missing:`主设备与对端的 IP 与名称`,next_action:`暂用 RFC5737 文档保留地址（${PLACEHOLDER}/203.0.113.10）示意；由脚本编写按测试环境替换为实际地址`}],
   }));
   const [row]=refusals(value);
-  has(row.statement,'重组记录里暂用的文档保留地址','open_issues 第 2 条（/open_issues/1/next_action）写着“','暂用 RFC5737 文档保留地址（203.0.113.9/203.0.113.10）示意','不在任何改写命令里',`把测试环境清单里的地址 ${ON} 直接写入计划里用到这个地址的步骤命令的地址参数`,'没有就写 []');
+  has(row.statement,'重组记录里暂用的文档保留地址','open_issues 第 2 条（/open_issues/1/next_action）写着“','暂用 RFC5737 文档保留地址（203.0.113.9/203.0.113.10）示意','不在任何改写命令里',`命令照旧写 \${addr:<key>}，程序把它换成 ${ON}`,'没有就不写');
   lacks(row.statement,'作者动作','该改写命令');
 });
 
@@ -99,13 +99,13 @@ test('an address that only starts like one the record names is not claimed to co
   }));
   const [row]=refusals(value);
   lacks(row.statement,'重组记录','改写命令','open_issues');
-  has(row.statement,'替换的来源 203.0.113.9 不是作者命令里的地址','位置：/slots/plan/0/data/replacements/0','看到：','允许：198.51.100.7','下一步：删掉这一行');
+  has(row.statement,'替换的来源 203.0.113.9 不是作者命令里的地址','位置：/slots/plan/0/data/replacements/0','看到：','允许：198.51.100.7','下一步：从写着 203.0.113.9 的那条地址绑定里去掉 author_case_literal');
 });
 
 test('an address the record does not hold, or a case with no record, keeps the plain refusal with place, value, allowed set and next step',()=>{
   for(const record of [recordOf({adapted:[adapted('a2','show demo peer 198.51.100.55')]}),undefined]){
     const [row]=refusals(subjectOf(ON,[{case:PLACEHOLDER,bed:ON}],record));
-    has(row.statement,`替换的来源 ${PLACEHOLDER} 不是作者命令里的地址`,'位置：/slots/plan/0/data/replacements/0',`看到：{"case":"${PLACEHOLDER}","bed":"${ON}"}`,`允许：${AUTHORED}`,'替换表只收锁定命令树从作者原文命令里解析出的地址参数（这里解析出 1 个），不按外形从散文里找地址','下一步：删掉这一行','replacements 只留作者原文命令里的地址');
+    has(row.statement,`替换的来源 ${PLACEHOLDER} 不是作者命令里的地址`,'位置：/slots/plan/0/data/replacements/0',`看到：{"case":"${PLACEHOLDER}","bed":"${ON}"}`,`允许：${AUTHORED}`,'替换表由程序按地址绑定的 author_case_literal 写，只收锁定命令树从作者原文命令里解析出的地址参数（这里解析出 1 个），不按外形从散文里找地址',`下一步：从写着 ${PLACEHOLDER} 的那条地址绑定里去掉 author_case_literal`,'author_case_literal 只写作者原文命令里的地址');
     lacks(row.statement,'重组记录','ipv4:');
   }
   const [none]=refusals(subjectOf(ON,[{case:PLACEHOLDER,bed:ON}],undefined,[]));
@@ -115,7 +115,7 @@ test('an address the record does not hold, or a case with no record, keeps the p
 test('an IPv6 address is matched by its value whatever its notation, and the command of the record is shown with the bed address in its place',()=>{
   const value=subjectOf(ON6,[{case:'2001:0DB8:0:0:0:0:0:1',bed:ON6}],recordOf({adapted:[adapted('a2',`show demo peer6 ${PLACEHOLDER6}`)]}),[]);
   const [row]=refusals(value);
-  has(row.statement,'2001:0DB8:0:0:0:0:0:1','重组记录里暂用的文档保留地址','作者动作 a2 的改写命令“show demo peer6 2001:db8::1”',`在计划里写成“show demo peer6 ${ON6}”`);
+  has(row.statement,'2001:0DB8:0:0:0:0:0:1','重组记录里暂用的文档保留地址','作者动作 a2 的改写命令“show demo peer6 2001:db8::1”',`在计划里就是“show demo peer6 ${ON6}”`);
 });
 
 test('a source that is not a documentation address is still said to come from the record when the record holds it, without the documentation wording',()=>{

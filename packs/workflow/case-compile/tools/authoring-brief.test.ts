@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { authoringBrief, canonicalPath, commandPath, inverseOf, nodeBlock, pairedSibling, parameterRows, planEnvelope, policyOf, referencedPaths } from '../functions/authoring-brief.ts';
+import { authoringBrief, canonicalPath, commandPath, inverseOf, nodeBlock, pairedSibling, parameterRows, planShell, policyOf, referencedPaths } from '../functions/authoring-brief.ts';
 import { ENTRY_HEADING, knowledgeFiles } from '../functions/generated/skills/command-tools/command-check/knowledge-text.ts';
 import * as authoringBriefTool from './authoring-brief.ts';
 import { readBriefCommands, readKnowledge, writeBriefs } from './authoring-brief.ts';
@@ -68,7 +68,7 @@ const ITEM = {
         schema: 'recompose-record@2',
         test_case_identifier: { id: 'case-0001', node: 'n/1', source_ref: `src:${digest(8)}/kityminder@1/n/c-1` },
         test_objective: { text: '合成意图', quote_ref: `src:${digest(8)}/kityminder@1/n/c-1`, verbatim: true },
-        traceability: { source_atoms: [{ id: 'a1', kind: 'action', text: 'widget sync to peer-b', quote_ref: `src:${digest(8)}/kityminder@1/n/s-1` }, { id: 'a2', kind: 'action', text: '合成步骤，不是命令', quote_ref: `src:${digest(8)}/kityminder@1/n/s-2` }, { id: 'a3', kind: 'action', text: 'widget sync', quote_ref: `src:${digest(8)}/kityminder@1/n/s-3` }] },
+        traceability: { source_atoms: [{ id: 'a1', kind: 'action', text: 'widget sync to peer-b', quote_ref: `src:${digest(8)}/kityminder@1/n/s-1` }, { id: 'a2', kind: 'action', text: '合成步骤，不是命令', quote_ref: `src:${digest(8)}/kityminder@1/n/s-2` }, { id: 'a3', kind: 'action', text: 'widget sync', quote_ref: `src:${digest(8)}/kityminder@1/n/s-3` }, { id: 'a4', kind: 'expectation', text: '合成期望一', quote_ref: `src:${digest(8)}/kityminder@1/n/e-1` }, { id: 'a5', kind: 'expectation', text: '合成期望二', quote_ref: `src:${digest(8)}/kityminder@1/n/e-2` }] },
         preconditions: [],
         test_inputs: {
           actions: [{
@@ -200,31 +200,23 @@ test('a brief lists under a command the manual rows that state its parameters, w
   assert.ok(!on.slice(0, on.indexOf('\n### ', 1)).includes('Manual parameter descriptions'), 'a command whose parameters no row states gets no such list');
 });
 
-test('the brief ends with the envelope of the plan file: the Hub’s shape, the item’s identities filled in, the writer’s parts empty', async () => {
+test('the brief ends with the shell of the draft: the format a writer hands in, the item, the expected results and their slots filled in, and no field that only the lowered plan has', async () => {
   const knowledge = (await readKnowledge(await downloaded([])))!;
-  const envelope = planEnvelope(ITEM, 'bed-a')!;
-  assert.deepEqual(envelope, {
-    item: 'doc-1:c-1', handling: 'handled',
-    slots: { plan: [{
-      text: '',
-      quotes: [{ reference: `src:${digest(8)}/kityminder@1/n/e-1`, text: '合成期望一' }, { reference: `src:${digest(8)}/kityminder@1/n/e-2`, text: '合成期望二' }],
-      data: { bucket: 'bed-a', blocks: [], replacements: [], steps: [], expects: [], recomposition: { receipt: `rec:${digest(7)}`, case_id: 'case-0001', slots: [{ slot: 'e1', assertions: [] }, { slot: 'e2', assertions: [] }], rebindings: [] } },
-    }] },
+  const shell = planShell(ITEM)!;
+  assert.deepEqual(shell, {
+    schema: 'plan-ir@1', item: 'doc-1:c-1', handling: 'handled', text: '', address_bindings: {}, cleanup_mode: 'auto', steps: [],
+    expects: [{ locator: { reference: `src:${digest(8)}/kityminder@1/n/e-1` } }, { locator: { reference: `src:${digest(8)}/kityminder@1/n/e-2` } }],
+    slot_bindings: [{ slot: 'e1', assertions: ['1'] }, { slot: 'e2', assertions: ['2'] }],
   });
-  const example = JSON.parse(readFileSync(new URL('../examples/submit-result.json', import.meta.url), 'utf8')).items[0];
-  const schema = JSON.parse(readFileSync(new URL('../slots.schema.json', import.meta.url), 'utf8')).item.plan;
-  const statement = (envelope.slots as { plan: Array<Record<string, unknown>> }).plan[0];
-  assert.deepEqual([Object.keys(envelope), Object.keys(statement)], [Object.keys(example), Object.keys(example.slots.plan[0])]);
-  assert.deepEqual([schema.min, schema.max, (envelope.slots as { plan: unknown[] }).plan.length], [1, 1, 1]);
-  for (const key of schema.data.required) assert.ok(Object.hasOwn(statement.data as object, key), key);
-  for (const key of Object.keys(statement.data as object)) assert.ok(Object.hasOwn(schema.data.properties, key), key);
+  const schema = JSON.parse(readFileSync(new URL('../../../skill/command-tools/functions/modules/plan-lowering/plan-ir.schema.json', import.meta.url), 'utf8'));
+  for (const key of Object.keys(shell)) assert.ok(Object.hasOwn(schema.properties, key), key);
   const text = authoringBrief(ITEM, '00', knowledge, policyOf(POLICY), 'bed-a')!.text;
-  assert.ok(text.endsWith('\n```json\n' + JSON.stringify(envelope, null, 2) + '\n```\n'));
-  assert.match(text, /## Plan file shell for this test case\n\nOne JSON file per item\. Hub submission shape: slots\.plan is a single-entry array of \{text, quotes, data\}/);
-  assert.ok(text.includes('bucket (selected test environment), recomposition receipt') && text.includes('fill remaining fields'));
-  const open = authoringBrief(ITEM, '00', knowledge, policyOf(POLICY))!.text;
-  assert.ok(open.includes('"bucket": ""') && !open.includes('bucket (selected test environment)'));
-  assert.equal(planEnvelope({ fields: {} }, 'bed-a'), null, 'an item without an id has no file to name');
+  assert.ok(text.endsWith('\n```json\n' + JSON.stringify(shell, null, 2) + '\n```\n'));
+  assert.match(text, /## Plan file shell for this test case\n\nOne JSON file per item: a draft in the format plan-ir@1 /);
+  assert.ok(text.includes('(1 "合成期望一", 2 "合成期望二")') && text.includes('the test environment bed-a'), text.slice(text.indexOf('## Plan file shell')));
+  for (const lowered of ['"slots"', '"bucket"', '"recomposition"', '"replacements"', '"quotes"']) assert.ok(!text.slice(text.indexOf('## Plan file shell')).includes(lowered), lowered);
+  assert.deepEqual([planShell(ITEM, true)!.expects, planShell(ITEM, true)!.slot_bindings], [[], undefined], 'where the managed calls carry the criteria, the program binds the expected results');
+  assert.equal(planShell({ fields: {} }), null, 'an item without an id has no file to name');
 });
 
 test('without a declared policy no inverse is stated; without a record there is no brief; siblings cap at 8 with cmd-lookup guidance', async () => {
@@ -282,7 +274,7 @@ test('T6 narrow retrieval & 0-hit regression: catalog-selection + value_domains 
   await callWriterTool('read_file', { file_path: 'tasks/00.md' });
   await callWriterTool('read_file', { file_path: 'briefs/00.md' });
   await callWriterTool('execute', { command: 'cmd-lookup.ts --param widget sync to' });
-  await callWriterTool('write_file', { file_path: 'plans/00.json', content: JSON.stringify(planEnvelope(ITEM, null)) });
+  await callWriterTool('write_file', { file_path: 'plans/00.json', content: JSON.stringify(planShell(ITEM)) });
   assert.equal(recordedCalls.filter((c) => c.tool === 'grep').length, 0);
   assert.equal(recordedCalls.filter((c) => c.tool === 'read_file' && /knowledge\/(?:manual|commands)\.txt/.test(c.target ?? '')).length, 0);
 });
@@ -317,7 +309,7 @@ test('a run that brought no knowledge root gets no briefs and no briefs director
   assert.deepEqual((await readdir(directory)).sort(), ['items', 'run.json']);
 });
 
-test('authoringBrief and writeBriefs disclose contract.cleanup rules and ban writing them into cleanup:true', async () => {
+test('authoringBrief and writeBriefs disclose what the executor clears and say that the program writes every other undo', async () => {
   const { CONTRACT_DOC } = await import('../functions/test-support.ts');
   const { parseRuntimeContract, runtimeDigest } = await import('../functions/runtime-contract.ts');
   const directory = await downloaded([ITEM]);
@@ -355,15 +347,16 @@ test('authoringBrief and writeBriefs disclose contract.cleanup rules and ban wri
   const withPolicy = authoringBrief(saveItem, '00', knowledge, policyOf(POLICY), 'bed-a', parsed.contract.cleanup)!;
   assert.match(withPolicy.text, /Executor auto-cleanup \(lib\/demo\/clear\.py@eeeeeeeeeeee\): for cleanup objects widget-seat, before case 2\+ and on workbook close/);
   assert.match(withPolicy.text, /tail actions run last: demo save/);
-  assert.match(withPolicy.text, /also covered by executor auto-cleanup \(cleanup objects widget-seat match rule 1 \(lib\/demo\/clear\.py line 120\), prefix "demo save", triggers "demo save", runs in tail stage\): omit cleanup:true on declared cleanup objects unless mutually inverse, and don't mark executor tail\/save commands as cleanup:true/);
+  assert.match(withPolicy.text, /also cleared by the executor \(cleanup objects widget-seat match rule 1 \(lib\/demo\/clear\.py line 120\), prefix "demo save", triggers "demo save", runs in tail stage\): on those objects the program writes its undo only where a parameter takes one value of a mutually inverse pair/);
   const noRulePolicy = { schema: 'command-policy@1' as const, read_only: [], inverse_rules: [], inverse_alternatives: [] };
   const withoutInverse = authoringBrief(saveItem, '00', knowledge, policyOf(noRulePolicy), 'bed-a', parsed.contract.cleanup)!;
-  assert.match(withoutInverse.text, /Executor tail cleanup \(no manual cleanup:true\): cleanup objects widget-seat match rule 1 \(lib\/demo\/clear\.py line 120\), prefix "demo save", triggers "demo save", runs in tail stage; no manual cleanup:true needed, and don't put executor tail cleanup or save commands in cleanup:true \(keep in main if needed\)\./);
+  assert.match(withoutInverse.text, /Cleared by the executor: cleanup objects widget-seat match rule 1 \(lib\/demo\/clear\.py line 120\), prefix "demo save", triggers "demo save", runs in tail stage; it needs no undo\. /);
   assert.doesNotMatch(withoutInverse.text, /### demo save[\s\S]*No unique product-declared undo rule/);
   assert.deepEqual(await writeBriefs(directory), { briefs: 1, kept: 0, without_record: 0 });
   const written = await readFile(join(directory, 'briefs', '00.md'), 'utf8');
   assert.match(written, /Executor auto-cleanup \(lib\/demo\/clear\.py@eeeeeeeeeeee\)/);
-  assert.match(written, /don't mark executor tail cleanup or save commands as cleanup:true/);
+  assert.match(written, /The program writes the undo of every other state-changing device command, .*; a draft has no cleanup field\./);
+  for (const brief of [withPolicy.text, withoutInverse.text, written]) assert.ok(!brief.includes('cleanup:true'), 'a draft has no such field');
 });
 
 test('both writer brief formats retain declared paired inverses despite automatic runner clearing',async()=>{
@@ -371,10 +364,10 @@ test('both writer brief formats retain declared paired inverses despite automati
  const {buildCompileBrief}=await import('../functions/authoring-brief.ts');
  const runner={source:'fixture/clear',sha256:'e'.repeat(64),objects:['widget-seat'],pinned:false,rules:[{prefixes:['widget'],clears:['clear widget all'],line:7}]};
  const text=authoringBrief(ITEM,'00',knowledge,policy,'bed-a',runner)!.text;
- assert.ok(text.includes('still write per-device cleanup:true before executor reset'));
+ assert.ok(text.includes('the program writes this undo too, before the executor clears')&&!text.includes('cleanup:true'));
  const brief=buildCompileBrief({item:ITEM,index:'00',knowledge,policy,runnerCleanup:runner})!;
  const detail=brief.materials.commands_and_manual.named_commands.find(command=>command.path==='/commands/widget/on')!.inverse;
- assert.equal(detail.kind,'paired_sibling');assert.match(detail.detail,/still write per-device cleanup:true before executor reset/);assert.doesNotMatch(detail.detail,/omit cleanup:true/);
+ assert.equal(detail.kind,'paired_sibling');assert.match(detail.detail,/the program writes this undo too, before the executor clears/);assert.doesNotMatch(detail.detail,/cleanup:true/);
  assert.ok(detail.node_block.join('\n').includes('widget off'));
 });
 

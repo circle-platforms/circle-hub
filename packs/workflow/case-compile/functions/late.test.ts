@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { LATE_FILE, readLate, readLateFile, recompositionOf, recompositionRecordOf, withLate } from './late.ts';
 import { buildCaseIdSet } from './rework-history.ts';
-import { planEnvelope } from './authoring-brief.ts';
+import { planShell } from './authoring-brief.ts';
 import { planCases } from './fidelity-brief.ts';
 
 const RUN = 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', RECOMPOSE = 'run_01bbbbbbbbbbbbbbbbbbbbbbbb';
@@ -47,14 +47,13 @@ test('the recomposition of an item is the late overlay\'s when there is one, els
   assert.equal(recompositionOf(lateItem, null), undefined);
 });
 
-test('the tools that read a case\'s record read the late one: case ids, the plan envelope and the fidelity brief', async () => {
+test('the tools that read a case\'s record read the late one: case ids, the shell of the draft and the fidelity brief', async () => {
   const doc = readLate(late([{ id: 'doc:a', late: { recomposition: proof } }]), RUN);
   assert.ok(typeof doc !== 'string');
   const item = withLate(lateItem, doc);
   assert.ok(buildCaseIdSet('', item).has('synthetic-case-7'));
-  const envelope = planEnvelope(item, 'bed-a') as any;
-  assert.deepEqual(envelope.slots.plan[0].data.recomposition, { receipt: proof.receipt, record_sha256: proof.record_sha256, case_id: 'synthetic-case-7', slots: [{ slot: 'e1', assertions: [] }], rebindings: [] });
-  assert.equal((planEnvelope({ ...lateItem }, 'bed-a') as any).slots.plan[0].data.recomposition, undefined);
+  assert.deepEqual(planShell(item)!.slot_bindings, [{ slot: 'e1', assertions: [] }]);
+  assert.equal(planShell(lateItem)!.slot_bindings, undefined);
   const run = join(await mkdtemp(join(tmpdir(), 'cc-late-brief-')), 'run'), plans = join(run, '..', 'plans');
   await mkdir(run, { recursive: true }); await mkdir(plans, { recursive: true });
   await writeFile(join(run, 'run.json'), JSON.stringify({ run: RUN, items: [lateItem] }));

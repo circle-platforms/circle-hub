@@ -491,8 +491,8 @@ export function checkRecomposition(input: any): any[] {
     for (const ref of new Set(usedAt.map(u => u.ref)))
         if (!readable(ref)) {
             const places = usedAt.filter(u => u.ref === ref);
-            const full = `${places.map(u => u.place).join('、')} 的值“${ref}”不是本轮可读的引用；这里只能写本用例原句的引用（测试用例条目 fields.atoms[].reference，形如 src:<摘要>/…）或锁定知识树 tree:${typeof ctx.root === 'string' ? ctx.root : '<锁定根>'}/… 下的引用，原句文字不是引用；把它改成其中一种后重新提交`;
-            out.push(recomposeOut('inconc', full, { reason: 'missing_input', missing: full, pointer: places[0].at, data: { missing_fact: full, next_action: '把这里的值改成原句的引用或锁定知识树的引用后重新提交', owner: '重组模型', due: '重新提交之前', value: ref, places: places.map(u => u.at) } }));
+            const full = `${places.map(u => u.place).join('、')} 的值“${ref}”不是本轮可读的引用；这里只能写本用例原句的引用（测试用例条目 fields.atoms[].reference，形如 src:<摘要>/…）、锁定知识树 tree:${typeof ctx.root === 'string' ? ctx.root : '<锁定根>'}/… 下的引用，或绑定到本次运行的整份规格书的引用（src:<摘要>）；整份脑图的引用、别的用例的引用和原句文字都不收；把它改成其中一种后重新提交`;
+            out.push(recomposeOut('inconc', full, { reason: 'missing_input', missing: full, pointer: places[0].at, data: { missing_fact: full, next_action: '把这里的值改成原句、锁定知识树或已绑定规格书的引用后重新提交', owner: '重组模型', due: '重新提交之前', value: ref, places: places.map(u => u.at) } }));
         }
     const preconditions: any[] = Array.isArray(record.preconditions) ? record.preconditions : [];
     const atomRows = preconditions.filter((p: any) => typeof p.atom_id === 'string');

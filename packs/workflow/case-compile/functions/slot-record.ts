@@ -1,6 +1,6 @@
 import {isRecord} from './text.ts';
 import {fieldHomes,unknownFieldNote} from './field-homes.ts';
-import {refusalText} from './refusal-form.ts';
+import {refusalText,shownValue} from './refusal-form.ts';
 
 export interface SlotRecordProblem { pointer: string; message: string }
 interface Collected extends SlotRecordProblem { unknown?: { keys: string[]; allowed: string[] } }
@@ -41,14 +41,16 @@ function walk(node:unknown,value:unknown,at:string,out:Collected[],lead:(text:st
  if(!isRecord(node))return;
  for(const key of Object.keys(node))if(!KNOWN.has(key)){out.push({pointer:at,message:`${at} 的模式用了本地读不懂的关键字 ${key}；重新下载本次运行的完整 run.json，检查不了的部分以 Hub 回执为准`});return;}
  const wrong=(expected:string):void=>{out.push({pointer:at,message:lead(`${at} 要的是${expected}，收到的是${received(value)}`)});};
+ // Of a value that is none of the allowed ones its type says nothing: the value itself is named beside them.
+ const other=(allowed:string):void=>{if(value===null||typeof value==='object')wrong(allowed);else out.push({pointer:at,message:lead(`${at} 要的是${allowed}，收到的是 ${shownValue(value)}`)});};
  if(Array.isArray(node.anyOf)){
-  alternatives(node.anyOf.filter(isRecord),value,at,out,lead,wrong);
+  alternatives(node.anyOf.filter(isRecord),value,at,out,lead,other);
   const {anyOf:_alternatives,...rest}=node;
   if(Object.keys(rest).some(key=>!ANNOTATION.has(key)))walk(rest,value,at,out,lead);
   return;
  }
- if(Object.hasOwn(node,'const')){if(value!==node.const)wrong(shown(node.const));return;}
- if(Array.isArray(node.enum)){if(!node.enum.includes(value))wrong(renderShape(node));return;}
+ if(Object.hasOwn(node,'const')){if(value!==node.const)other(shown(node.const));return;}
+ if(Array.isArray(node.enum)){if(!node.enum.includes(value))other(renderShape(node));return;}
  const type=node.type??(isRecord(node.properties)||Array.isArray(node.required)?'object':node.items!==undefined||node.minItems!==undefined||node.maxItems!==undefined?'array':node.minLength!==undefined||node.maxLength!==undefined||node.pattern!==undefined?'string':node.minimum!==undefined||node.maximum!==undefined?'number':undefined);
  if(type==='object'){
   if(!isRecord(value)){wrong('对象');return;}

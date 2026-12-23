@@ -163,13 +163,35 @@ export interface CallFailureData extends CallFailureFields {
   fact: string;
   next_action: string;
 }
+const JSON_STRING = /"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/y, JSON_WORD = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/y;
+/** The index of the first thing in a text that JSON has no place for. The parser names no position for a token it did not expect: a comma before a closing bracket, a word without quotes. */
+function jsonErrorAt(text: string): number {
+  const open: string[] = [];
+  let at = 0, want: 'value' | 'key' | 'first' | 'next' = 'value';
+  const take = (pattern: RegExp): boolean => { pattern.lastIndex = at; const found = pattern.test(text); if (found) at = pattern.lastIndex; return found; };
+  const blanks = (): string | undefined => { while (at < text.length && ' \t\r\n'.includes(text[at]!)) at++; return text[at]; };
+  for (;;) {
+    const sign = blanks(), close = open.at(-1);
+    if ((want === 'first' || want === 'next') && close !== undefined && sign === close) { at++; open.pop(); want = 'next'; continue; }
+    if (want === 'next') {
+      if (close === undefined || sign !== ',') return at;
+      at++; want = close === '}' ? 'key' : 'value';
+      continue;
+    }
+    if (want === 'key' || want === 'first' && close === '}') {
+      if (!take(JSON_STRING) || blanks() !== ':') return at;
+      at++; want = 'value';
+    } else if (sign === '{' || sign === '[') { open.push(sign === '{' ? '}' : ']'); at++; want = 'first'; }
+    else if (take(JSON_STRING) || take(JSON_WORD)) want = 'next';
+    else return at;
+  }
+}
 /** Where a text stops being JSON, in the words of the parser, with the line, the column and, where the reader wrote it, the text around it. Null for valid JSON. */
 export function jsonSyntaxFact(text: string, near = true): string | null {
   let message: string;
   try { JSON.parse(text); return null; } catch (error) { message = (error as Error).message; }
-  const named = /at position (\d+)/.exec(message), at = named ? Number(named[1]) : /Unexpected end/.test(message) ? text.length : null;
-  const reason = message.replace(/ in JSON at position.*$/s, '').replace(/, "[\s\S]*$/, '').replace(/ \(line \d+ column \d+\)$/, '');
-  if (at === null) return reason;
+  const named = /at position (\d+)/.exec(message), at = named ? Number(named[1]) : /Unexpected end/.test(message) ? text.length : jsonErrorAt(text);
+  const reason = message.replace(/ in JSON at position.*$/s, '').replace(/, (?:\.\.\.)?"[\s\S]*$/, '').replace(/ \(line \d+ column \d+\)$/, '');
   const before = text.slice(0, at), line = before.split('\n').length, column = at - before.lastIndexOf('\n');
   return `${reason}, line ${line}, column ${column}` + (near ? ': ' + (text.slice(Math.max(0, at - 50), at) + ' <-- here --> ' + text.slice(at, at + 40)).replace(/\s+/g, ' ') : '');
 }

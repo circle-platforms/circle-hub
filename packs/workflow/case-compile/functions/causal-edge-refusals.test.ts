@@ -38,7 +38,7 @@ test('an edge that ends at a configuration block says that the end is no observa
   '看到：{"from":"b_set","to":"b_more"}',
   '允许：to 取 b_set（第 2 步）之后（含它自己）的观察块 id：b_probe',
   `本条的块 id（按计划顺序）：${ALL_IDS}`,
-  '下一步：to 改成上面允许的观察块 id（真正检验这条配置的那一个）','quote 仍逐字取手册里说明它们关系的原文','边的终点必须是观察，不能指向另一条配置，也不能指向排在起点前面的块');
+  '下一步：to 改成上面允许的观察块 id（真正检验这条配置的那一个）','locator 仍指向手册里说明它们关系的原文','边的终点必须是观察，不能指向另一条配置，也不能指向排在起点前面的块');
  lacks(gap.message,'起点 from 写的是');
 });
 
@@ -72,9 +72,9 @@ test('a configuration without an edge to a later observation is named by its blo
  const {f,data}=scenario([{from:'b_more',to:'b_probe'}]);
  const gap=missing(gapsOf(data,f),'/blocks/1/call') as any;assert.ok(gap,JSON.stringify(gapsOf(data,f)));
  has(gap.message,'配置块 b_set（ORBIT_0.command，第 2 步）没有因果边指向它之后的观察块','看到：block_context.causal_links 里没有以它为起点的边','允许：to 取 b_set 之后（含它自己）的观察块 id：b_probe',
-  '下一步：在 block_context.causal_links 加一条 {"from":"b_set","to":"<上面允许的一个>","quote":{"reference":"<引用>","text":"<逐字原文>"}}','to 选真正检验这条配置的观察','不能从合法 after 推定因果');
+  '下一步：在 block_context.causal_links 加一条 {"from":"b_set","to":"<上面允许的一个>","locator":{"reference":"<引用>","line_range":[<首行>,<末行>]}}','to 选真正检验这条配置的观察','locator 指向手册里说明这条配置影响该观察的原文','不能从合法 after 推定因果');
  assert.equal(missing(gapsOf(data,f),'/blocks/2/call'),undefined,'b_more has its edge');
- lacks(gap.message,'b_show');
+ lacks(gap.message,'b_show','quote');
 });
 
 test('the edges a configuration already has that do not count are named next to its missing declaration',()=>{
@@ -88,7 +88,21 @@ test('a configuration with no observation after it is told so instead of an empt
  const f=fixture(),data=plan([{kind:'OBSERVE_ASSERT',id:'b_probe',call:call(),assertions:[assertion('a_ready','b_probe')]},{kind:'CONFIG',id:'b_late',call:call('demo set 5')}]);
  data.block_context!.causal_links=[];
  const gaps=gapsOf(data,f),gap=missing(gaps,'/blocks/1/call') as any;assert.ok(gap,JSON.stringify(gaps));
- has(gap.message,'配置块 b_late（ORBIT_0.command，第 2 步）没有因果边指向它之后的观察块','允许：无，它之后没有观察块','下一步：先在它之后安排检验它的观察块，再写 {"from":"b_late","to":"<那个观察块的 id>","quote":{"reference":"<引用>","text":"<逐字原文>"}}');
+ has(gap.message,'配置块 b_late（ORBIT_0.command，第 2 步）没有因果边指向它之后的观察块','允许：无，它之后没有观察块','下一步：是撤销命令就从草稿里删掉这个块；是要检验的配置，就在它之后安排检验它的观察块，再写 {"from":"b_late","to":"<那个观察块的 id>","locator":{"reference":"<引用>","line_range":[<首行>,<末行>]}}');
+});
+
+test('undo commands that a draft writes itself after the last observation are named, and the refusal says who writes them; those the program wrote are no finding',()=>{
+ const f=fixture(),kinds=(cleanup:boolean)=>plan([
+  {kind:'CONFIG',id:'b_set',call:call('demo set 5')},
+  {kind:'OBSERVE_ASSERT',id:'b_probe',call:call(),assertions:[assertion('a_ready','b_probe')]},
+  {kind:'CONFIG',id:'cl_a',call:call('no demo set'),...(cleanup?{cleanup:true}:{})},
+  {kind:'CONFIG',id:'cl_b',call:call('no demo set'),...(cleanup?{cleanup:true}:{})},
+ ]);
+ const unseen=(cleanup:boolean)=>{const data=kinds(cleanup);data.block_context!.causal_links=[{from:'b_set',to:'b_probe',quote:quote()}] as any;return gapsOf(data,f).filter(gap=>gap.pointer==='/blocks');};
+ const [gap,...rest]=unseen(false);assert.equal(rest.length,0);assert.equal(gap.verdict,'fail');
+ has(gap.message,'配置块 cl_a、cl_b 排在最后一次观察之后','看到：最后一次观察是 b_probe','撤销设备配置的命令由程序写在计划末尾，草稿里不写，也没有 cleanup 字段','manual_cleanup_blocks','下一步：是撤销命令的块从草稿里删掉');
+ lacks(gap.message,'显式标记','b_set');
+ assert.deepEqual(unseen(true),[]);
 });
 
 test('correct edges leave no causal finding at all, and the refusals keep the verdicts and the places they always had',()=>{

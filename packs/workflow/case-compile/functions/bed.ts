@@ -38,7 +38,7 @@ export interface BlindFact {
 export interface BackendFact {
   device: string;
   address: string;
-  /** "host:port/proto" of a declared service, null for a bare server interface. */
+  /** "port/proto" of a declared service, after the names the inventory gives it ("web:80/tcp"), null for a bare server interface. The host stands in device: written before the port it was taken for the name of the service, and a binding with that name finds none. */
   service: string | null;
 }
 
@@ -92,13 +92,14 @@ export function bedFacts(bed: ManifestBed, triggerTypes: ReadonlySet<string> = T
       if (device.type === 'server') backends.push({ device: device.name, address: iface.address, service: null });
     }
   }
-  for (const service of bed.services) {
-    if (service.proto === 'local') continue;
-    if (backends.some(fact => fact.device === service.host && addressKey(fact.address) === addressKey(service.ip) &&
-        fact.service === `${service.host}:${service.port}/${service.proto}`)) continue;
+  const listening = bed.services.filter((service) => service.proto !== 'local');
+  for (const [at, service] of listening.entries()) {
+    const same = listening.filter((other) => other.host === service.host && addressKey(other.ip) === addressKey(service.ip) && other.port === service.port && other.proto === service.proto);
+    if (listening.indexOf(same[0]!) < at) continue;
+    const names = same.flatMap((other) => (other.name ? [other.name] : [])).join('|');
     const bare = backends.findIndex((fact) => addressKey(fact.address) === addressKey(service.ip) && fact.service === null);
     if (bare >= 0) backends.splice(bare, 1);
-    backends.push({ device: service.host, address: service.ip, service: `${service.host}:${service.port}/${service.proto}` });
+    backends.push({ device: service.host, address: service.ip, service: `${names ? `${names}:` : ''}${service.port}/${service.proto}` });
   }
   const byAddress = <T extends { address: string; device: string }>(a: T, b: T): number => compareText(a.address, b.address) || compareText(a.device, b.device);
   const services = namedServices(bed);

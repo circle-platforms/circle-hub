@@ -651,7 +651,9 @@ function segmentOptionsProblem(bin: string, args: string[]): string | null {
 }
 
 /** The refusal of a program names what may be run, and how to learn a tool's presence without running it: two rounds lost 226 calls to guessing. */
-const ALLOWED_PROGRAMS = `Allowed programs: ${[...Object.keys(READ_OPTIONS), ...SPECIAL_READONLY].sort().join(', ')}. curl, nghttp and h2load only with --version. Programs may be joined with | ; && or ||. To see whether a tool or a Python module is there, use which <tool>, or ls on its folder, such as ls /usr/lib/python3/dist-packages, or, whatever the version of Python and its folder, find /usr/lib /usr/local/lib -maxdepth 3 -name "h2*"; a program is never run for that.`;
+const ALLOWED_PROGRAMS = `Allowed programs: ${[...Object.keys(READ_OPTIONS), ...SPECIAL_READONLY].sort().join(', ')}. curl, nghttp and h2load only with --version. Programs may be joined with | ; && or ||. To see whether a tool is there, use which <tool>. host-reads/python-<host>.txt lists the packages of python3 on a host. A program is never run for that.`;
+
+const notListed = (bin: string): string => `${bin} is not on the read-only list of host commands. ${ALLOWED_PROGRAMS}`;
 
 function segmentProblem(segment: string[]): string | null {
   const [bin, ...args] = segment;
@@ -659,6 +661,7 @@ function segmentProblem(segment: string[]): string | null {
   if (bin.includes('=')) return `只读 Linux 命令禁止环境变量赋值前缀 ${bin}`;
   if (bin.includes('/')) return `只读 Linux 命令必须使用白名单内的裸命令名（不允许路径 ${bin}）`;
   if (Object.hasOwn(READ_OPTIONS, bin)) return segmentOptionsProblem(bin, args);
+  if (!SPECIAL_READONLY.has(bin)) return notListed(bin);
   // These programs have their own grammar. None accepts arbitrary double-dash options.
   const longFlags = bin === 'hostname' ? [...HOSTNAME_FLAGS].filter(flag => flag.startsWith('--'))
     : ['curl', 'nghttp', 'h2load'].includes(bin) ? ['--version']
@@ -667,9 +670,6 @@ function segmentProblem(segment: string[]): string | null {
     if (arg.startsWith('--') && arg !== '--' && !longFlags.includes(arg)) {
       return `${bin} argument ${i + 1}: received ${JSON.stringify(arg)}. Allowed long options (full spellings): ${longFlags.join(', ') || 'none'}`;
     }
-  }
-  if (!SPECIAL_READONLY.has(bin)) {
-    return `${bin} is not on the read-only list of host commands. ${ALLOWED_PROGRAMS}`;
   }
   switch (bin) {
     case 'ip':
@@ -691,7 +691,7 @@ function segmentProblem(segment: string[]): string | null {
     case 'hostname':
       return hostnameProblem(args);
     default:
-      return `${bin} is not on the read-only list of host commands. ${ALLOWED_PROGRAMS}`;
+      return notListed(bin);
   }
 }
 

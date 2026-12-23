@@ -231,25 +231,46 @@ function readOnlyForm(knowledge: BriefKnowledge, prefix: string, path: string): 
   return null;
 }
 
-export function planEnvelope(item: unknown, bed: string | null): Record<string, unknown> | null {
+/**
+ * The draft of one case before its writer: plan-ir@1 with the item, the expected results and their slots. What the plan of the Hub has beside
+ * these is written when the draft is lowered. `observed`: the managed calls of the run carry criteria of their own, and the program binds the
+ * expected results to those.
+ */
+export function planShell(item: unknown, observed = false): Record<string, unknown> | null {
   const fields = isRecord(item) && isRecord(item.fields) ? item.fields : null;
   if (!isRecord(item) || typeof item.id !== 'string' || !fields) return null;
-  const recomposition = recompositionOf(item) ?? null;
-  const record = recomposition && isRecord(recomposition.record) ? recomposition.record : null;
-  const quotes = (Array.isArray(fields.expected_nodes) ? fields.expected_nodes : []).filter(isRecord)
-    .filter((node) => typeof node.reference === 'string' && typeof node.text === 'string').map((node) => ({ reference: node.reference, text: node.text }));
-  const slots = (record && isRecord(record.expected_results) && Array.isArray(record.expected_results.slots) ? record.expected_results.slots : []).filter(isRecord).filter((slot) => typeof slot.slot_id === 'string').map((slot) => ({ slot: slot.slot_id, assertions: [] }));
-  const caseId = record && isRecord(record.test_case_identifier) && typeof record.test_case_identifier.id === 'string' ? record.test_case_identifier.id : '';
-  return {
-    item: item.id, handling: 'handled',
-    slots: { plan: [{
-      text: '', quotes,
-      data: {
-        bucket: bed ?? '', blocks: [], replacements: [], steps: [], expects: [],
-        ...(record ? { recomposition: { receipt: typeof recomposition!.receipt === 'string' ? recomposition!.receipt : '', ...(recomposition!.late === true && typeof recomposition!.record_sha256 === 'string' ? { record_sha256: recomposition!.record_sha256 } : {}), case_id: caseId, slots, rebindings: [] } } : {}),
-      },
-    }] },
+  const record = recompositionRecordOf(item), rows = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.filter(isRecord) : []);
+  const references = observed ? [] : expectedNodes(fields).map((node) => node.reference);
+  const atoms = rows(isRecord(record) && isRecord(record.traceability) ? record.traceability.source_atoms : null);
+  const slots = observed ? [] : rows(isRecord(record) && isRecord(record.expected_results) ? record.expected_results.slots : null).filter((slot) => typeof slot.slot_id === 'string');
+  // In a plan with steps the id of an assertion is its position in expects.
+  const assertions = (slot: Record<string, unknown>): string[] => {
+    const said = atoms.find((atom) => atom.id === slot.atom_id)?.quote_ref;
+    return references.flatMap((reference, at) => reference === said ? [String(at + 1)] : []);
   };
+  return {
+    schema: 'plan-ir@1', item: item.id, handling: 'handled', text: '', address_bindings: {}, cleanup_mode: 'auto', steps: [],
+    expects: references.map((reference) => ({ locator: { reference } })),
+    ...(slots.length ? { slot_bindings: slots.map((slot) => ({ slot: slot.slot_id, assertions: assertions(slot) })) } : {}),
+  };
+}
+
+const expectedNodes = (fields: Record<string, unknown>): Array<{ reference: string; text: string }> =>
+  (Array.isArray(fields.expected_nodes) ? fields.expected_nodes : []).filter(isRecord)
+    .flatMap((node) => typeof node.reference === 'string' && typeof node.text === 'string' ? [{ reference: node.reference, text: node.text }] : []);
+const observedCalls = (execution: ReturnType<typeof executionFacts>): boolean => Boolean(execution?.calls?.some((call) => call.observations?.length));
+
+const PLAN_SHELL_HEADING = '## Plan file shell for this test case';
+function planShellLines(shell: Record<string, unknown>, nodes: ReadonlyArray<{ reference: string; text: string }>, bed: string | null): string[] {
+  const expects = (Array.isArray(shell.expects) ? shell.expects : []) as Array<{ locator: { reference: string } }>;
+  const said = expects.map((row, at) => [String(at + 1), ...nodes.filter((node) => node.reference === row.locator.reference).slice(0, 1).map((node) => JSON.stringify(node.text))].join(' '));
+  return [
+    `One JSON file per item: a draft in the format plan-ir@1 (fields in tools/plan-ir.md). check-plan.ts makes of it the plan that the Hub takes and writes bucket (the test environment${bed === null ? '' : ` ${bed}`}), recomposition, replacements, quote.text and cleanup into that; a draft with one of these fields is refused.${
+      said.length ? ` Filled in are the item, one entry of expects for each expected result (${said.join(', ')}) and the slots these answer. Still empty are text (one sentence on the plan), address_bindings and steps, and an entry of expects needs after, the number of the step whose output it checks. An assertion id in slot_bindings is the position in expects; in a plan with blocks it is the id of the assertion.` : ' Filled in is the item; text is one sentence on the plan.'
+    } Use op:"not_found" for absence/no-residue checks, and model checkpoints only when an expected node has no literal declaration.`,
+    '',
+    '```json', JSON.stringify(shell, null, 2), '```',
+  ];
 }
 
 function toLockedTree(knowledge: BriefKnowledge): LockedTree {
@@ -416,10 +437,11 @@ function runnerCleanupMatch(cleanup: RunnerCleanup | null | undefined, cmdWords:
   }
   return null;
 }
-function runnerCleanupSummaryText(cleanup: RunnerCleanup): string {
+/** Both brief formats say it with these words, and they are those of the writer's role: a draft has no place for an undo command that a rule gives. */
+function runnerCleanupSummaryText(cleanup: Pick<RunnerCleanup, 'source' | 'sha256' | 'objects' | 'order'>, rules: number): string {
   const tailText = cleanup.order?.tail.length ? `; tail actions run last: ${cleanup.order.tail.join(', ')}` : '';
   const beforeText = cleanup.order?.before.length ? `; ordering: ${cleanup.order.before.map(([a, b]) => `${a} before ${b}`).join(', ')}` : '';
-  return `Executor auto-cleanup (${cleanup.source}@${cleanup.sha256.slice(0, 12)}): for cleanup objects ${cleanup.objects.join(', ')}, before case 2+ and on workbook close, issued config lines match prefixes first-match-wins (${cleanup.rules.length} rules${tailText}${beforeText}). Declared mutually inverse enum or sibling commands still require explicit per-device cleanup:true before executor bulk cleanup. Config changes unmatched or on other devices still require explicit reverse-order cleanup:true; don't mark executor tail cleanup or save commands as cleanup:true (keep in main if needed).`;
+  return `Executor auto-cleanup (${cleanup.source}@${cleanup.sha256.slice(0, 12)}): for cleanup objects ${cleanup.objects.join(', ')}, before case 2+ and on workbook close, issued config lines match prefixes first-match-wins (${rules} rules${tailText}${beforeText}). What it clears needs no undo. The program writes the undo of every other state-changing device command, and of a mutually inverse one always, at the end of the plan in reverse order; a draft has no cleanup field. The undo of a command that check-plan.ts reports as cleanup_inverse_unknown stands in manual_cleanup_blocks, with cleanup_mode "manual".`;
 }
 function runnerCleanupRuleNote(cleanup: RunnerCleanup, hit: RunnerCleanupBriefHit): string {
   const clearsText = hit.clears?.length ? `, triggers ${hit.clears.map((c) => `"${c}"`).join(', ')}` : '';
@@ -445,7 +467,7 @@ export function buildNamedCommandEntry(
   const readOnlyForms: Array<{ prefix: string; node_block: string[] }> = [];
   const runnerHit = runnerCleanupMatch(runnerCleanup, cmdWords);
   const runnerNote = runnerHit
-    ? `; also covered by executor auto-cleanup (${runnerCleanupRuleNote(runnerCleanup!, runnerHit)}): omit cleanup:true on declared cleanup objects unless mutually inverse, and don't mark executor tail/save commands as cleanup:true`
+    ? `; also cleared by the executor (${runnerCleanupRuleNote(runnerCleanup!, runnerHit)}): on those objects the program writes its undo only where a parameter takes one value of a mutually inverse pair`
     : '';
   if (policy) {
     const outside = levelsOutsideConfiguration(policy, node);
@@ -458,7 +480,7 @@ export function buildNamedCommandEntry(
       if (paired) {
         inverse = {
           kind: 'paired_sibling',
-          detail: `Product-declared mutually inverse pair ${paired.pair.join('/')}: sibling command${runnerHit ? `; ${runnerCleanupRuleNote(runnerCleanup!, runnerHit)}; still write per-device cleanup:true before executor reset` : ''}`,
+          detail: `Product-declared mutually inverse pair ${paired.pair.join('/')}: sibling command${runnerHit ? `; ${runnerCleanupRuleNote(runnerCleanup!, runnerHit)}; the program writes this undo too, before the executor clears` : ''}`,
           node_block: nodeBlock(paired.node),
         };
       } else if (invRule) {
@@ -472,7 +494,7 @@ export function buildNamedCommandEntry(
       } else if (runnerHit) {
         inverse = {
           kind: 'runner_cleanup',
-          detail: `${runnerCleanupRuleNote(runnerCleanup!, runnerHit)}; no manual cleanup:true needed, and don't put executor tail cleanup or save commands in cleanup:true (keep in main if needed).`,
+          detail: `${runnerCleanupRuleNote(runnerCleanup!, runnerHit)}; it needs no undo. A save or clear command that the case itself needs is an ordinary step.`,
           node_block: [],
         };
       }
@@ -486,7 +508,7 @@ export function buildNamedCommandEntry(
   } else if (runnerHit) {
     inverse = {
       kind: 'runner_cleanup',
-      detail: `${runnerCleanupRuleNote(runnerCleanup!, runnerHit)}; no manual cleanup:true needed, and don't put executor tail cleanup or save commands in cleanup:true (keep in main if needed).`,
+      detail: `${runnerCleanupRuleNote(runnerCleanup!, runnerHit)}; it needs no undo. A save or clear command that the case itself needs is an ordinary step.`,
       node_block: [],
     };
   }
@@ -694,7 +716,7 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
   const out: string[] = [
     `# Authoring Brief ${index}: ${typeof fields.title === 'string' ? fields.title : ''}`,
     '',
-    `Pre-selected programmatically during download from items/${index}.json, run.json, and the locked command tree (facts only, no judgments, not a plan): locked command-tree entries referenced by recomposition, parameter bounds and value_domains, verbatim manual parameter descriptions, product-declared undo rules, matching read-only forms, sibling syntaxes, other cited excerpts, and the plan file shell. Full recomposition record is in ${RECORDS_DIRECTORY}/${index}.json (fetched with the shell's receipt; don't read late.json—it holds all items and its receipt changes per acceptance). Look up anything missing via cmd-lookup.ts --param/--heads instead of reading or searching raw knowledge/*.txt. Each entry begins with a "· Ref tree:..." heading line—that line is an annotation, not manual text; copy tree:... from it. Verbatim source text runs from the line below until the next "· Ref" or "# " line (preserving full-width punctuation and **); copy quotes contiguously from those text lines without annotations or ellipses. When a heading ends with "src <hex> line <a>-<b>", entries under that node follow source line order (adjacent lines are adjacent in the manual); entries without "src" follow Hub sort order rather than manual order.`,
+    `Pre-selected programmatically during download from items/${index}.json, run.json, and the locked command tree (facts only, no judgments, not a plan): locked command-tree entries referenced by recomposition, parameter bounds and value_domains, verbatim manual parameter descriptions, product-declared undo rules, matching read-only forms, sibling syntaxes, other cited excerpts, and the plan file shell. Full recomposition record is in ${RECORDS_DIRECTORY}/${index}.json (don't read late.json—it holds all items and its receipt changes per acceptance). Look up anything missing via cmd-lookup.ts --param/--heads instead of reading or searching raw knowledge/*.txt. Each entry begins with a "· Ref tree:..." heading line—that line is an annotation, not manual text; copy tree:... from it. Verbatim source text runs from the line below until the next "· Ref" or "# " line (preserving full-width punctuation and **); copy quotes contiguously from those text lines without annotations or ellipses. When a heading ends with "src <hex> line <a>-<b>", entries under that node follow source line order (adjacent lines are adjacent in the manual); entries without "src" follow Hub sort order rather than manual order.`,
     '',
     `Item ${String(item.id ?? '')}; locked root ${knowledge.root}.`,
     '',
@@ -704,7 +726,7 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
   if (policy) out.push(`Product command policy (run.json command_policy): read-only prefixes ${policy.read_only.join(', ') || 'none'}; mutually inverse pairs ${policy.inverse_alternatives.map((pair) => pair.join('/')).join(', ') || 'none'}.`
     + (policy.inverse_alternatives.length ? ' Undo precedence: if an enum parameter takes one member of a mutually inverse pair, undo uses the other value on the same command; if the final command word is one member and a sibling command holds the other, undo uses the sibling command; otherwise apply prefix rules.' : ''));
   else out.push('run.json has no product command_policy; undo rules and read-only forms are omitted below.');
-  if (runnerCleanup) out.push(runnerCleanupSummaryText(runnerCleanup));
+  if (runnerCleanup) out.push(runnerCleanupSummaryText(runnerCleanup, runnerCleanup.rules.length));
   const groupedConditions = preconditionRows(record).flatMap(({ row, path }) => path === undefined ? [] : [preconditionOf(row, path)!]);
   if (groupedConditions.length) out.push('', '## Individual recomposition conditions', ...renderPreconditionRows(groupedConditions));
   out.push(...renderAdaptationParts(adaptationPartsOf(adaptationRows(record))));
@@ -716,7 +738,7 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
     commandWords.push(cmd.words);
     out.push('', `### ${cmd.words}`, ...dedup(path, cmd.node_block), ...commandExtrasLines(cmd));
     const invLabel = cmd.inverse.kind === 'read_only' || cmd.inverse.kind === 'not_configuration' ? cmd.inverse.detail
-      : cmd.inverse.kind === 'runner_cleanup' ? `Executor tail cleanup (no manual cleanup:true): ${cmd.inverse.detail}`
+      : cmd.inverse.kind === 'runner_cleanup' ? `Cleared by the executor: ${cmd.inverse.detail}`
       : cmd.inverse.kind === 'none_declared' ? cmd.inverse.detail
       : `Undo (${cmd.inverse.detail}):`;
     if (cmd.inverse.kind === 'paired_sibling') out.push(invLabel, ...dedup(pairedSibling(policy!, knowledge, path)!.node.path, cmd.inverse.node_block));
@@ -742,12 +764,8 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
     else out.push('', `# ${node.path}`, '(exceeds inline brief byte cap; query with cmd-lookup.ts instead of reading or searching raw knowledge/*.txt)');
   }
   if (missing.length) out.push('', '## Cited paths absent from locked root', ...missing.map((path) => `- ${decodeURI(path)}`));
-  const envelope = planEnvelope(item, bed);
-  if (envelope) out.push('', '## Plan file shell for this test case',
-    '',
-    `One JSON file per item. Hub submission shape: slots.plan is a single-entry array of {text, quotes, data} with plan content under data (see tools/plan-fields.md, slots.schema.json, and examples/submit-result.json). Item ID, expected quotes/refs, ${bed === null ? '' : 'bucket (selected test environment), '}recomposition receipt, case ID, and slots are pre-filled; fill remaining fields (or author plan-ir@1 per tools/plan-ir.md for automatic lowering). Use op:"not_found" for absence/no-residue checks, and model checkpoints only when an expected node has no literal declaration.`,
-    '',
-    '```json', JSON.stringify(envelope, null, 2), '```');
+  const shell = planShell(item, observedCalls(execution));
+  if (shell) out.push('', PLAN_SHELL_HEADING, '', ...planShellLines(shell, expectedNodes(fields), bed));
   return { text: out.join('\n') + '\n', commands, words: commandWords, others, missing };
 }
 
@@ -1198,7 +1216,7 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
         forbidden_combinations: [...(input.forbiddenCombinations ?? [])],
         execution_failure_markers: [...(input.executionFailureMarkers ?? [])],
         ...(input.maxWaitSeconds ? { max_wait_seconds: input.maxWaitSeconds } : {}),
-        plan_envelope: planEnvelope(input.item, bedName),
+        plan_envelope: planShell(input.item, observedCalls(execution)),
       },
     },
     prior_device_history: input.priorDeviceHistory ?? {
@@ -1613,13 +1631,7 @@ export function renderCompileBriefMd(brief: CompileBriefV1): string {
 
   out.push('', `## Commands cited by recomposition (${materials.commands_and_manual.named_commands.length})`);
   const rc = materials.commands_and_manual.runner_cleanup;
-  if (rc) {
-    const tailText = rc.order?.tail.length ? `; tail actions run last: ${rc.order.tail.join(', ')}` : '';
-    const beforeText = rc.order?.before.length ? `; ordering: ${rc.order.before.map(([a, b]) => `${a} before ${b}`).join(', ')}` : '';
-    out.push(
-      `- Executor auto-cleanup (${rc.source}@${rc.sha256.slice(0, 12)}): for cleanup objects ${rc.objects.join(', ')}, before case 2+ and on workbook close, issued config lines match prefixes first-match-wins (${rc.rule_count} rules${tailText}${beforeText}); config changes unmatched or on other devices still require explicit reverse-order cleanup:true, and don't mark executor tail cleanup or save commands as cleanup:true (keep in main if needed).`,
-    );
-  }
+  if (rc) out.push(`- ${runnerCleanupSummaryText(rc, rc.rule_count)}`);
   for (const cmd of materials.commands_and_manual.named_commands) {
     out.push('', `### ${cmd.words}`, ...cmd.node_block, ...commandExtrasLines(cmd));
     out.push(`Undo (${cmd.inverse.kind}: ${cmd.inverse.detail}):`, ...cmd.inverse.node_block);
@@ -1639,12 +1651,6 @@ export function renderCompileBriefMd(brief: CompileBriefV1): string {
     }
   }
 
-  if (materials.bed_facts.plan_envelope) {
-    out.push('', '## Plan file shell for this test case', '', '```json', JSON.stringify(materials.bed_facts.plan_envelope, null, 2), '```');
-    const structured = materials.original_case.execution?.calls?.some(call => call.observations?.length);
-    const irSlots = structured ? [] : materials.original_case.recomposition.expectation_slots.map((s) => ({ slot: s.slot, assertions: [] }));
-    const irEnv = { schema: 'plan-ir@1', item: brief.identity.item_id, handling: 'handled', text: '', address_bindings: {}, cleanup_mode: 'auto', ...(irSlots.length ? { slot_bindings: irSlots } : {}), steps: [], expects: [] };
-    out.push('', '### Plan IR input template (lowered to the shell above by check-plan / pipeline)', '', '```json', JSON.stringify(irEnv, null, 2), '```');
-  }
+  if (materials.bed_facts.plan_envelope) out.push('', PLAN_SHELL_HEADING, '', ...planShellLines(materials.bed_facts.plan_envelope, materials.original_case.atoms.map((atom) => ({ reference: atom.quote_ref, text: atom.text })), materials.bed_facts.bed_name));
   return out.join('\n') + '\n';
 }

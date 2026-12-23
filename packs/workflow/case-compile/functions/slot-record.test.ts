@@ -44,6 +44,14 @@ test('a block whose kind is no declared kind is named at its kind, where the Hub
  const kind=problems.find(row=>row.pointer==='/slots/plan/0/data/blocks/0/kind')!;assert.ok(kind,JSON.stringify(problems));assert.ok(kind.message.includes('"CONFIG"')&&kind.message.includes('"NOPE"'),kind.message);
 });
 
+test('a value that is none of the allowed ones is named beside them, not by its type',()=>{
+ const schema=frozenSlots().schema,data=(change:(value:Record<string,any>)=>void):string[]=>slotRecordProblems(schema,{plan:[claim(entry=>change(entry.data))]}).map(row=>row.message);
+ const op=data(value=>{value.expects[0].op='contains';});
+ assert.equal(op.length,1,JSON.stringify(op));assert.ok(op[0]!.includes('/expects/0/op 要的是"not_found" | "equals"，收到的是 "contains"'),op[0]);
+ const long=data(value=>{value.expects[0].op='x'.repeat(5000);});assert.ok(long[0]!.length<400,'a long value is cut');
+ const list=data(value=>{value.expects[0].op=['equals'];});assert.ok(list[0]!.endsWith('收到的是数组'),list[0]);
+});
+
 test('a keyword the reader does not know is reported instead of being skipped',()=>{
  const schema={type:'object',properties:{plan:{type:'array',items:{type:'object',properties:{text:{type:'string',format:'ipv4'}},required:['text']}}}};
  const problems=slotRecordProblems(schema,{plan:[{text:'x'}]});

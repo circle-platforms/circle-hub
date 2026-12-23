@@ -553,6 +553,13 @@ function planOf(schema: unknown): { arms: Map<string, Row>; members: Map<string,
   return { arms: kinds, members, required: Array.isArray(required) ? required.filter((name): name is string => typeof name === 'string') : [] };
 }
 
+/** What the matching mode that a contract declares for an op says of the comparison: the pattern the program writes for it (blocks.ts escapedLiteral), or the text as it is. */
+const MATCHING: Readonly<Record<string, string>> = {
+  escaped_literal: 'the words are looked for as they stand, and a run of blanks matches any run of blanks',
+  literal: 'the text is looked for character for character',
+  exact_text: 'the whole output equals the text',
+};
+
 /** What the executor of this run can carry out of the closed values: the table of the pack lists what a plan may name, not what runs. */
 function executorLines(source: BlockSource, scope: string, properties: Row): string[] {
   const runtime = source.runtime;
@@ -562,9 +569,11 @@ function executorLines(source: BlockSource, scope: string, properties: Row): str
   const rows = (value: unknown): Row[] => (Array.isArray(value) ? value.filter(isRecord) as Row[] : []);
   if ('assertions' in properties || scope === 'EXPECT_FROM') {
     const source_of = scope === 'EXPECT_FROM' ? 'register' : 'literal', declared = rows(source.table.assertion_ops).map((row) => String(row.op));
-    const runs = declared.filter((op) => rows(model.operators).filter((row) => row.op === op && row.expected === source_of).length === 1 && (op !== 'found_times' || runtime.found_times));
+    const declaring = (op: string): Row[] => rows(model.operators).filter((row) => row.op === op && row.expected === source_of);
+    const runs = declared.filter((op) => declaring(op).length === 1 && (op !== 'found_times' || runtime.found_times));
     const not = declared.filter((op) => !runs.includes(op));
-    out.push(`# Executor of this run: op with a ${source_of === 'register' ? 'captured value' : 'literal'} runs for ${runs.length ? list(runs) : 'none'}${not.length ? `; not available: ${list(not)}. A plan that uses one of those is refused` : ''}.`);
+    const compared = (op: string): string => { const how = MATCHING[String(declaring(op)[0]?.matching)]; return how === undefined ? op : `${op} (${how})`; };
+    out.push(`# Executor of this run: op with a ${source_of === 'register' ? 'captured value' : 'literal'} runs for ${runs.length ? list(runs.map(compared)) : 'none'}${not.length ? `; not available: ${list(not)}. A plan that uses one of those is refused` : ''}.`);
   }
   if (scope === 'CAPTURE_COMPARE') {
     const differs = isRecord(model.differs) && model.differs.matching === 'exact_text', same = rows(model.operators).some((row) => row.op === 'abs_found' && row.expected === 'register' || row.op === 'equals' && row.expected === 'register');
@@ -656,6 +665,7 @@ export function lookupBlock(source: BlockSource, query: string): string {
     const values = table === undefined ? undefined : source.table[table];
     if (Array.isArray(values) && values.length > 0) closed.push(`${path}: ${list(values.map((value) => (isRecord(value) ? String(value.op) : String(value))))}`);
   }
+  if ([...fieldPaths(node)].some((path) => /(?:^|\.)(?:quote|cleanup)$/.test(path))) out.push('# These are the fields after check-plan.ts has lowered a draft. A plan-ir@1 draft has locator in place of quote, ${addr:<key>} in place of an address, and no cleanup field: the program writes the undo of device commands.');
   if (closed.length > 0) out.push(`# Closed values from tables/blocks-format.json: ${closed.join('; ')}.`);
   out.push(...executorLines(source, `${scope}`, properties));
   if (kind !== undefined) {

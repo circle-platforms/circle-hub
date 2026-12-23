@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { main as openCompile } from './open-compile.ts';
 import { makeSkills } from '../testing/tool-skills.ts';
@@ -253,7 +253,7 @@ test('before a case is written the booked device is asked, without waiting, for 
   assert.equal(w.calls.some((c) => c.tool === 'case-compile/device-read.ts'), false, 'no read is waited for: the dispatch is not held');
   assert.deepEqual(w.started.map((s) => [s.tool, s.args, s.stdin]), ['show widget name', 'show widget size'].map((line) => ['case-compile/device-read.ts', ['--hub', 'http://127.0.0.1:9/mcp', '--booking', 'run_01bookingbookingbooking0', '--inventory', 'doc:doc:selected-inventory', '--device', 'dev0', '--line', line, '--out', join('device-reads', line.replaceAll(' ', '-') + '.txt'), '--bed', 'bed-a'], 'synthetic-token-1234\n']), 'the command with only optional parameters is asked for as its words alone; the token goes on standard input');
   const first = w.noteOf()!;
-  for (const fact of ['dev0', 'show widget name', 'show widget size', 'device-reads/show-widget-name.txt', 'device-reads/show-widget-size.txt']) assert.ok(first.includes(fact), fact);
+  for (const fact of ['dev0', 'show widget name', 'show widget size', `in the directory ${resolve('device-reads')}`, 'show-widget-name.txt', 'show-widget-size.txt']) assert.ok(first.includes(fact), fact);
 });
 test('a device read that cannot start never stops the dispatch', async () => {
   const w = await readWorld(() => { throw new Error('synthetic: the read could not be started'); });
@@ -2743,10 +2743,11 @@ test('startup host snapshots probe representative client and servers via host-re
   const writerCall = t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts' && c.args.includes('write')).at(-1)!;
   const note = writerCall.args[writerCall.args.indexOf('--note') + 1]!;
   assert.match(note, /read-only snapshots of the test hosts/);
-  assert.match(note, /clientc in host-reads[\\/]env-clientc\.txt \(2 lines\)/);
-  assert.match(note, /ports-routerb in host-reads[\\/]ports-routerb\.txt \(1 line\)/);
-  assert.match(note, /server231 will be in host-reads[\\/]env-server231\.txt/);
-  assert.match(note, /python-clientc in host-reads[\\/]python-clientc\.txt \(1 line\)/);
+  assert.ok(note.includes(`in the directory ${resolve('host-reads')}: `), note);
+  assert.match(note, /clientc in env-clientc\.txt \(2 lines\)/);
+  assert.match(note, /ports-routerb in ports-routerb\.txt \(1 line\)/);
+  assert.match(note, /server231 will be in env-server231\.txt/);
+  assert.match(note, /python-clientc in python-clientc\.txt \(1 line\)/);
 
   // A compile that was begun by a pack that did not read the packages reads them when it goes on, and nothing twice.
   const { packages: _packages, ...before } = state.host_reads!;

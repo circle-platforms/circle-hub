@@ -95,7 +95,7 @@ function causalEdgeText(slots:PlanSlots,meta:BlockMeta,link:{from:string;to:stri
  const fromWrong=from===undefined,toWrong=to===undefined||from!==undefined&&from>to||!slots.steps[to-1]!.output;
  const all=[...meta.steps.keys()],ends=from===undefined?`to 取本条的观察块 id：${listed(observationsFrom(slots,1),MAX_LISTED)}`:`to 取 ${link.from}（第 ${from} 步）之后（含它自己）的观察块 id：${listed(observationsFrom(slots,from),MAX_LISTED)}`;
  const starts=`from 取本条的步骤块 id：${listed(all,MAX_LISTED)}`;
- const quoteRule='quote 仍逐字取手册里说明它们关系的原文';
+ const quoteRule='locator 仍指向手册里说明它们关系的原文';
  return refusalText({
   what:`因果边必须由已有步骤指向不早于它的原文观察，这一条不是：${faults.join('；')}`,
   seen:shownValue({from:link.from,to:link.to}),
@@ -104,6 +104,10 @@ function causalEdgeText(slots:PlanSlots,meta:BlockMeta,link:{from:string;to:stri
   next:fromWrong&&toWrong?`from 改成本条的块 id，to 改成上面允许的观察块 id（真正检验这条配置的那一个），${quoteRule}`:fromWrong?`from 改成本条的块 id（上面列出的），to 不变，${quoteRule}`:`to 改成上面允许的观察块 id（真正检验这条配置的那一个），${quoteRule}；边的终点必须是观察，不能指向另一条配置，也不能指向排在起点前面的块`,
  });
 }
+// The edge as a draft writes it: the program slices the words from the locator, and a draft that has quote.text is refused.
+const edgeOf=(from:string,to:string):string=>`{"from":"${from}","to":"<${to}>","locator":{"reference":"<引用>","line_range":[<首行>,<末行>]}}`;
+// The undo of a device command is written by the program after the last block, so a draft that has it gives a configuration nobody looks at.
+const UNDO_BY_PROGRAM='撤销设备配置的命令由程序写在计划末尾，草稿里不写，也没有 cleanup 字段；产品没有声明撤销命令的，写在 manual_cleanup_blocks，cleanup_mode 写 manual';
 function missingEdgeText(slots:PlanSlots,meta:BlockMeta,links:Array<{from:string;to:string}>,step:PlanStep,index:number):string{
  const id=String(step.id),later=observationsFrom(slots,index);
  const why=(to:string):string=>{const at=meta.steps.get(to);return at===undefined?'终点不是本条任何步骤块的 id':!slots.steps[at-1]!.output?`终点是 ${kindOf(slots,to)} 块，不是观察块`:'终点排在它前面';};
@@ -112,7 +116,7 @@ function missingEdgeText(slots:PlanSlots,meta:BlockMeta,links:Array<{from:string
   what:`配置块 ${id}（${step.object}.${step.method}，第 ${index} 步）没有因果边指向它之后的观察块`,
   seen:own.length?`block_context.causal_links 里以它为起点的边：${own.join('；')}`:'block_context.causal_links 里没有以它为起点的边',
   allowed:[later.length?`to 取 ${id} 之后（含它自己）的观察块 id：${listed(later,MAX_LISTED)}`:'无，它之后没有观察块'],
-  next:later.length?`在 block_context.causal_links 加一条 {"from":"${id}","to":"<上面允许的一个>","quote":{"reference":"<引用>","text":"<逐字原文>"}}，to 选真正检验这条配置的观察，quote 逐字取手册里说明这条配置影响该观察的原文；不能从合法 after 推定因果`:`先在它之后安排检验它的观察块，再写 {"from":"${id}","to":"<那个观察块的 id>","quote":{"reference":"<引用>","text":"<逐字原文>"}}；不能从合法 after 推定因果`,
+  next:later.length?`在 block_context.causal_links 加一条 ${edgeOf(id,'上面允许的一个')}，to 选真正检验这条配置的观察，locator 指向手册里说明这条配置影响该观察的原文；不能从合法 after 推定因果`:`是撤销命令就从草稿里删掉这个块；是要检验的配置，就在它之后安排检验它的观察块，再写 ${edgeOf(id,'那个观察块的 id')}；不能从合法 after 推定因果`,
  });
 }
 export function blockGraphGaps(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,catalog:unknown,identities:ReadonlyMap<string,ParsedCommandAt>,services?:unknown):AuthorityGap[]{
@@ -127,7 +131,13 @@ export function blockGraphGaps(contract:RuntimeContract,profile:RuntimeProfile,s
   const entry=runtimeMethod(contract,step.object,step.method),allowed=profile.allowed.find(call=>call.object===step.object&&call.method===step.method);
   return !!entry&&bindArguments(entry,step,`/steps/${index-1}`).values.some(value=>{const identity=identities.get(value.pointer)?.identity;return allowed?.parameters[value.name]==='device_cli'&&identity&&policy&&writesConfigurationOf(policy,native,identity);});
  });
- if(configured.length&&(!observations.length||configured.at(-1)!.index>observations.at(-1)!.index))note('/blocks','最后一条业务配置晚于最后一次观察；清理段须显式标记且不能冒充业务观察',true);
+ const last=observations.at(-1),unseen=configured.filter(row=>row.index>(last?.index??0)).map(row=>String(row.step.id));
+ if(unseen.length)note('/blocks',refusalText({
+  what:`配置块 ${listed(unseen,MAX_LISTED)} 排在最后一次观察之后，没有观察能看到它们的效果`,
+  seen:last?`最后一次观察是 ${last.step.id}`:'本条没有观察块',
+  also:[UNDO_BY_PROGRAM],
+  next:'是撤销命令的块从草稿里删掉；是要检验的配置，就在它之后安排观察块',
+ }),true);
  for(const {step,index}of configured)if(!context.causal_links.some((link:any)=>link.from===step.id&&observations.some(row=>row.step.id===link.to&&row.index>=index)))note(step.origin??'/blocks',missingEdgeText(slots,meta,context.causal_links,step,index));
  for(const [index,link]of context.causal_links.entries()){
   const from=meta.steps.get(link.from),to=meta.steps.get(link.to);if(!from||!to||from>to||!slots.steps[to-1].output)note('/block_context/causal_links/'+index,causalEdgeText(slots,meta,link),true);

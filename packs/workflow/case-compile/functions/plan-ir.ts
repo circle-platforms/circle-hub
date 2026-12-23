@@ -5,13 +5,13 @@ import {
   type LoweredPlanPayload, type LoweringBed, type LoweringContract, type LoweringProfile,
   type PlanLoweringContext, type PlanLoweringProblem, type PlanReviewFlag,
 } from './generated/skills/command-tools/plan-lowering/index.ts';
-import { inverseLines, readCommandPolicy, signatureAccess, writesConfiguration, type CommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
+import { authorTexts, inverseLines, readCommandPolicy, signatureAccess, writesConfiguration, type CommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
 import { commandIdentity, compileGrammar } from './generated/skills/command-tools/command-check/grammar.ts';
 import { commandTemplate, isCommandTemplate, resolvedLine, type ResolvedCommand } from './cell-commands.ts';
 import { identityKey, valueProblem } from './typed-contract.ts';
 import { bindArguments } from './binding.ts';
 import { accessRefusal, type CommandCatalog } from './plan-commands.ts';
-import { commandDefinitions, proposedInverses, type Operation } from './command-obligations.ts';
+import { commandDefinitions, proposedInverses, writtenAddresses, type Operation } from './command-obligations.ts';
 import { HubReplyError, sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { lockedTree, selectedCatalog, type LockedTree } from './generated/skills/command-tools/command-check/catalog-selection.ts';
 import { fetchBytesRetrying, getRetrying, KNOWLEDGE_MAX_BYTES, MAX_BYTES, type RetryControl } from './hub-retry.ts';
@@ -19,23 +19,16 @@ import { knowledgeFiles } from './generated/skills/command-tools/command-check/k
 import { fetchLate } from './refresh-late.ts';
 import { expandValue } from './length-literals.ts';
 import { readLateFile, recompositionOf, recompositionRecordOf, type RunLate } from './late.ts';
-import { parseManifest } from './manifest.ts';
+import { addressKey, parseManifest } from './manifest.ts';
 import { allowedCall, parseProfile, type RuntimeProfile } from './profile.ts';
 import { frozenSourceTexts } from './quote-sources.ts';
+import { licensedAddressTexts } from './replacement-source.ts';
 import { parseRuntimeContract, runtimeMethod, scopeAllows, type RuntimeContract } from './runtime-contract.ts';
 import { loadRunObjects } from './source-materials.ts';
 import { CallFailure, isRecord, objectRefSha256, readObjectByRef } from './text.ts';
 
 export { BASE_IR_SCHEMA, PLAN_IR_SCHEMA_VERSION, assertNoLoweredLiterals, specializePlanIrSchema, type LoweredPlanPayload, type PlanLoweringProblem, type PlanReviewFlag };
 export const isPlanIr = (value: unknown): value is Record<string, unknown> => isRecord(value) && value.schema === PLAN_IR_SCHEMA_VERSION;
-
-export function planIrEnvelope(item: unknown): Record<string, unknown> | null {
-  if (!isRecord(item) || typeof item.id !== 'string') return null;
-  const rec = recompositionRecordOf(item);
-  const slot_bindings = (isRecord(rec) && isRecord(rec.expected_results) && Array.isArray(rec.expected_results.slots) ? rec.expected_results.slots : [])
-    .filter(isRecord).filter((s) => typeof s.slot_id === 'string').map((s) => ({ slot: String(s.slot_id), assertions: [] }));
-  return { schema: PLAN_IR_SCHEMA_VERSION, item: item.id, handling: 'handled', text: '', address_bindings: {}, cleanup_mode: 'auto', ...(slot_bindings.length ? { slot_bindings } : {}), steps: [], expects: [] };
-}
 
 export function catalogPathsOf(catalog: LockedTree | undefined): ReadonlySet<string> | undefined {
   if (!catalog) return undefined;
@@ -214,11 +207,28 @@ export function normalizeRunnerOptionKeywords(parsed: Record<string, unknown>, c
   return { ...parsed, ...(steps === undefined ? {} : { steps }), ...(blocks === undefined ? {} : { blocks }) };
 }
 
+/**
+ * A binding may name the address of the author that it stands for (author_case_literal). One that the author wrote nowhere, such as the address
+ * of a manual example, stands for nothing of the case: it is dropped, the binding keeps its own address, and no replacement is recorded that the
+ * check of the plan would refuse. Without the author's texts nothing is known of it, and it stays.
+ */
+function withoutForeignLiterals(parsed: Record<string, unknown>, item: Record<string, unknown> | undefined, record: unknown): Record<string, unknown> {
+  const texts = authorTexts(item?.fields);
+  if (!isRecord(parsed.address_bindings) || !texts.length) return parsed;
+  const written = writtenAddresses(texts), licensed = licensedAddressTexts(record, texts);
+  return { ...parsed, address_bindings: Object.fromEntries(Object.entries(parsed.address_bindings).map(([key, spec]) => {
+    if (!isRecord(spec) || typeof spec.author_case_literal !== 'string') return [key, spec];
+    const { author_case_literal, ...rest } = spec, address = addressKey(author_case_literal.trim());
+    return [key, address === null || written.has(address) || licensed.has(address) ? spec : rest];
+  })) };
+}
+
 export function lowerPlanIrRecord(parsed: Record<string, unknown>, params: { run: Record<string, unknown>; item?: Record<string, unknown>; catalog?: LockedTree; late?: RunLate | null; objects?: Readonly<Record<string, unknown>> }): { ok: true; value: LoweredPlanPayload; review_flags: PlanReviewFlag[] } | { ok: false; problems: PlanLoweringProblem[] } {
   const built = buildLoweringContext(params);
   if (!built.ctx || !built.contract || !built.profile) return { ok: false, problems: built.problems };
-  const normalized = normalizeRunnerOptionKeywords(parsed, built.contract, built.profile);
-  const lowered = lowerPlanIr(bindObservationSlots(normalized, recompositionRecordOf(params.item, params.late)), built.ctx);
+  const record = recompositionRecordOf(params.item, params.late);
+  const normalized = normalizeRunnerOptionKeywords(withoutForeignLiterals(parsed, params.item, record), built.contract, built.profile);
+  const lowered = lowerPlanIr(bindObservationSlots(normalized, record), built.ctx);
   return lowered.ok ? { ok: true, value: lowered.payload, review_flags: lowered.review_flags } : lowered;
 }
 
@@ -294,7 +304,8 @@ export async function summarizeRunPlanSchema(runDirectory: string): Promise<stri
     const defs = isRecord(schema.$defs) ? schema.$defs : {}, variants = isRecord(defs.call) && Array.isArray(defs.call.oneOf) ? defs.call.oneOf.filter(isRecord) : [];
     const calls = variants.map((v) => { const p = isRecord(v.properties) ? v.properties : {}, kw = isRecord(p.keywords) && Array.isArray(p.keywords.required) ? p.keywords.required as string[] : []; return `${isRecord(p.object) ? p.object.const : '?'}.${isRecord(p.method) ? p.method.const : '?'}${kw.length ? `(req:${kw.join(',')})` : ''}`; });
     const bProps = isRecord(schema.properties) && isRecord(schema.properties.blocks) && isRecord(schema.properties.blocks.items) && isRecord(schema.properties.blocks.items.properties) ? schema.properties.blocks.items.properties : {};
-    const enumOf = (k: unknown) => (isRecord(k) && Array.isArray(k.enum) ? (k.enum as string[]).join('/') : '');
+    // An executor declares an op once for a literal and once for a captured value; the name is said once.
+    const enumOf = (k: unknown) => (isRecord(k) && Array.isArray(k.enum) ? [...new Set(k.enum as string[])].join('/') : '');
     const ops = enumOf(bProps.op), rels = enumOf(bProps.relation), fmts = enumOf(isRecord(bProps.table) && isRecord(bProps.table.properties) ? bProps.table.properties.format : null);
     return [
       `- Run-specialized \`plan-ir@1\` (strict enums; omit lowered fields \`bucket\`/\`recomposition\`/\`scope_root\`/\`quote.text\`, RFC 3849, and raw inventory IPs):`,

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { deviceReadNote, HOST_ENV_PROBE_LINE, HOST_PACKAGES_LINE, hostReadNote, readableLines, readFileName } from './device-read-lines.ts';
 import { commandTokens } from './generated/skills/command-tools/command-check/grammar.ts';
@@ -77,9 +77,10 @@ test('the note names the device, the commands and the files, the file already re
   assert.equal(deviceReadNote('dev0', []), undefined);
   assert.equal(deviceReadNote('dev0', [], []), undefined);
   const note = deviceReadNote('dev0', [{ line: 'show widget name', file: 'device-reads/show-widget-name.txt' }])!;
-  for (const fact of ['dev0', 'show widget name', 'device-reads/show-widget-name.txt']) assert.ok(note.includes(fact), fact);
+  for (const fact of ['dev0', `in the directory ${resolve('device-reads')}: "show widget name" is in show-widget-name.txt`]) assert.ok(note.includes(fact), note);
   const both = deviceReadNote('dev0', [{ line: 'show widget name', file: 'device-reads/show-widget-name.txt', lines: 3 }], [{ line: 'show widget size', file: 'device-reads/show-widget-size.txt' }])!;
-  for (const fact of ['show widget name', 'device-reads/show-widget-name.txt', '3', 'show widget size', 'device-reads/show-widget-size.txt']) assert.ok(both.includes(fact), fact);
+  for (const fact of ['show widget name', 'show-widget-name.txt (3 lines)', '"show widget size" will be in show-widget-size.txt']) assert.ok(both.includes(fact), fact);
+  assert.equal(both.split('device-reads').length, 2, 'the directory is said once');
   assert.ok(both.indexOf('show-widget-name.txt') < both.indexOf('show-widget-size.txt'));
   const sized = deviceReadNote('dev0', [{ line: 'show widget name', file: 'device-reads/show-widget-name.txt', lines: 1 }])!;
   assert.ok(sized.includes('show-widget-name.txt (1 line)'), 'the size of an output is said, so a listing that printed nothing is seen without opening it');
@@ -88,8 +89,9 @@ test('the note names the device, the commands and the files, the file already re
 test('the snapshots of every host are listed, the reads of other writers are counted, and those of this case are named', () => {
   const reads = [{ host: 'host1', file: 'host-reads/env-host1.txt', lines: 4 }, ...Array.from({ length: 90 }, (_, n) => ({ host: `${n + 10}-host1-port`, file: `host-reads/${n + 10}-host1-port.txt`, lines: 1 }))];
   const note = hostReadNote(reads, [], '17')!;
-  for (const fact of ['host-reads/env-host1.txt (4 lines)', 'host-reads/17-host1-port.txt', '89 more', 'the version of python3 and its packages']) assert.ok(note.includes(fact), fact);
-  assert.ok(!note.includes('18-host1-port') && note.length < 600);
+  for (const fact of [`in the directory ${resolve('host-reads')}: host1 in env-host1.txt (4 lines)`, '17-host1-port in 17-host1-port.txt', '89 more', 'the version of python3 and its packages']) assert.ok(note.includes(fact), note);
+  assert.ok(!note.includes('18-host1-port') && note.length < 600 + resolve('.').length);
+  assert.equal(note.split('host-reads').length, 2, 'the directory is said once');
   assert.ok(!hostReadNote(reads, [], '1')!.includes('17-host1-port'), 'case 1 is not case 17');
 });
 

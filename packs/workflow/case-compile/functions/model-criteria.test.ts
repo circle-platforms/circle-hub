@@ -91,7 +91,7 @@ test('an expectation without a typed criterion is not given one: it stays unknow
  const data=plan([{kind:'OBSERVE_ASSERT',id:'observe',call:call(),assertions:[{...assertion('a_sig','observe','abs_found'),literal:LITERAL,quote:quote(),expectation:EXPECTED_REF}]}]);
  const out=check(data);assert.deepEqual(out.map(row=>row.verdict),['inconc'],JSON.stringify(out));
  const missing=out[0].missing!;assert.ok(missing.includes('类型化判据'),missing);assert.ok(!missing.includes('复核'),missing);
- for(const word of ['criteria','未确认','测试执行'])assert.ok(missing.includes(word),word+' / '+missing);
+ for(const word of ['criteria','未确认','执行器只在输出里找 literal'])assert.ok(missing.includes(word),word+' / '+missing);
 });
 
 test('a review that is bound is still verified as before: a refusal is not bypassed by falling back to the model\'s judgment',()=>{

@@ -77,7 +77,7 @@ export function checkBlockExpected(slots:PlanSlots,nodes:unknown,evidence:unknow
   }
 
   const declared=slots.criteria?.filter(value=>value.id===expect.criterion)??[];
-  if(declared.length!==1){out.push(unknown('预期结果未声明原文字面算子，缺唯一的类型化判据；下一步：模型在 criteria 里按 literal / count / capture_relation 写出检查点（设备输出里可逐字找到的单行原文）和理由，断言的 criterion 指向它；这是模型判断，状态未确认，由测试执行裁定；不能把描述文字直接复制成断言',at+'/criterion'));continue;}
+  if(declared.length!==1){out.push(unknown('预期结果未声明原文字面算子，缺唯一的类型化判据；下一步：模型在 criteria 里按 literal / count / capture_relation 写出检查点（设备输出里可逐字找到的单行原文）和理由，断言的 criterion 指向它；这是模型判断，状态未确认，执行器只在输出里找 literal，写在 rationale 或 description 里的值没有人检查；不能把描述文字直接复制成断言',at+'/criterion'));continue;}
   const criterion=declared[0],kind=expect.register?'capture_relation':expect.count!==undefined?'count':'literal';
   if(!TABLE.criterion_kinds.includes(criterion.kind)||criterion.kind!==kind||criterion.expectation!==expect.expectation||canonicalJson(criterion.quote)!==canonicalJson(expect.quote)||criterion.operator!==expect.operator||!expect.register&&criterion.literal!==expect.text||expect.count!==undefined&&criterion.count!==expect.count||expect.comparison&&criterion.relation!==expect.comparison){out.push(bad('类型化判据的来源、类型或取值不等于本断言声明，不能凭引文相同代替类型检查',at+'/criterion'));continue;}
   if(negative&&!slots.expects.some(other=>other.expectation===expect.expectation&&other.after===expect.after&&other.operator!=='not_found')){

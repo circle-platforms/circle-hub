@@ -390,8 +390,10 @@ test('buildCompileBrief and renderCompileBriefMd disclose contract.cleanup for r
     assert.equal(compiled.materials.commands_and_manual.runner_cleanup?.objects[0], 'widget-seat');
     const cmd = compiled.materials.commands_and_manual.named_commands.find((c) => c.words === 'demo save');
     assert.equal(cmd?.inverse.kind, 'runner_cleanup');
-    assert.match(cmd!.inverse.detail, /don't put executor tail cleanup or save commands in cleanup:true/);
+    assert.match(cmd!.inverse.detail, /; it needs no undo\./);
     const md = renderCompileBriefMd(compiled);
+    assert.match(md, /The program writes the undo of every other state-changing device command, .*; a draft has no cleanup field\./);
+    assert.ok(!md.includes('cleanup:true') && !md.includes('"bucket"') && md.includes('"schema": "plan-ir@1"'), 'the shell and the cleanup sentences are those of a draft');
     assert.match(md, /Executor auto-cleanup \(lib\/demo\/clear\.py@dddddddddddd\)/);
     assert.match(md, /Undo \(runner_cleanup:/);
 

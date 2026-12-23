@@ -4,6 +4,8 @@ import { test } from 'node:test';
 import SLOTS from '../recompose/slots.schema.json' with { type: 'json' };
 import { shapeIssues } from '../recompose/functions/record-shape.ts';
 import { assertValidRecomposeShape, recordFor } from '../recompose/tools/submit-records.ts';
+import { fixture } from '../testing/recompose.ts';
+import { checkRecomposition } from './recompose-check.ts';
 
 const page = readFileSync(new URL('../tools/record-file.md', import.meta.url), 'utf8');
 const example = JSON.parse(/```json\n([\s\S]*?)\n```/.exec(page)![1]!);
@@ -21,4 +23,16 @@ test('the page names every field the compact file may have, and every value a fi
   const format = JSON.parse(readFileSync(new URL('../tables/recompose-format.json', import.meta.url), 'utf8'));
   for (const field of ['item', 'method', 'slots', 'preconditions', 'adapted', 'parameter_bindings', 'open_issues', 'postconditions', 'execution_context', 'execution_parts']) assert.ok(page.includes(`- \`${field}\``) || page.includes(`, \`${field}\``), field);
   for (const value of [...format.method_kinds, ...format.knowledge_locations, ...format.states, ...format.actions]) assert.ok(page.includes(`\`${value}\``), value);
+});
+
+test('of the whole documents a record may cite a specification that is bound to the run, and not the mind map, as the page says', () => {
+  const refused = (reference: string): number => {
+    const f = fixture();
+    f.record.expected_results.method.sources.push(reference);
+    f.subject.evidence.push({ reference, resolved: true, text: '合成规格书' } as any);
+    return checkRecomposition({ subject: f.subject }).filter((row) => row.reason === 'missing_input' && row.data?.value === reference).length;
+  };
+  assert.equal(refused('src:' + 'e'.repeat(64)), 0);
+  assert.equal(refused(String(fixture().subject.fields.source_ref)), 1);
+  assert.ok(page.includes('- the reference of a whole specification that is bound to the run, `src:<64 hex>`') && page.includes('or of the whole mind map (its `src:<64 hex>` alone), is refused'));
 });

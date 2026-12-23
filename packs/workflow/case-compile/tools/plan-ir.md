@@ -59,7 +59,7 @@ expects: array — Linear expectation list paired with steps; ignored when block
   locator*: Quote locator (see section below)
   basis: "model_judgment"
   rationale: string (non-empty)
-blocks: array — Block-mode plan; when present, lowering uses blocks. Look up required/optional fields per kind with contract-lookup.ts --block <kind> (that shows the lowered shape; in plan-ir@1 three things differ: use locator instead of quote, use ${addr:<key>} for addresses, and omit cleanup unless cleanup_mode is manual), items:
+blocks: array — Block-mode plan; when present, lowering uses blocks. Look up required/optional fields per kind with contract-lookup.ts --block <kind> (that shows the lowered shape; in plan-ir@1 three things differ: locator stands in place of quote, ${addr:<key>} in place of an address, and there is no cleanup field, because the program writes the undo of device commands), items:
   id*: string (non-empty)
   kind*: "CONFIG" | "OBSERVE_ASSERT" | "OBSERVE_ONLY" | "CAPTURE" | "SELECT_CELL" | "CAPTURE_COMPARE" | "EXPECT_FROM" | "SLEEP" | "STEP" | "RESTORE_FROM"
   description: string (non-empty)
@@ -89,7 +89,7 @@ blocks: array — Block-mode plan; when present, lowering uses blocks. Look up r
     id*: string (non-empty)
     output*: string (non-empty)
     op*: string (non-empty) — found, not_found, abs_found, found_times or equals. contract-lookup.ts --block OBSERVE_ASSERT says which of them the executor of this run carries out
-    literal: string (non-empty) — Text to check in output, written as the output prints it. For found, not_found and found_times every sign stands for itself and a run of blanks matches any run of blanks. The log of a finished case shows the pattern made from it: status:[ \t]+NOERROR for the text status: NOERROR. Defaults to the verbatim slice resolved from locator when omitted
+    literal: string (non-empty) — Text to check in output, written as the output prints it. For found, not_found and found_times every sign stands for itself and a run of blanks matches any run of blanks; for abs_found the text is looked for character for character, blanks too. The log of a finished case shows the pattern made from it: status:[ \t]+NOERROR for the text status: NOERROR. Defaults to the verbatim slice resolved from locator when omitted
     count: integer (1..) — Goes with op found_times and with no other op: an integer from 1. The check passes when the text occurs exactly this many times in the whole output, counted without overlap. The output of a device command or a shell command begins with the echo of the command, and the text is counted there too; what a script printed has no echo
     expectation*: string (non-empty)
     locator*: Quote locator (see section below) — Quote locator for this assertion (lowers to quote)
