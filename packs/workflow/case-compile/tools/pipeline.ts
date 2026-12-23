@@ -88,6 +88,8 @@ export interface CaseState {
   /** The checked bytes and response files of the particular hand-in that may have reached the Hub. */
   hand_in?: { run: string; directory: string; sha256: string; answers_before: string[]; later_hand_in?: boolean; late_checked?: boolean };
   decision?: string;
+  /** Where a text that the plan expects to be absent has stood in the answers other cases got (output-trial.ts): the auditor of the plan is told so beside its brief, whose digest does not know it. */
+  absent_seen?: string[];
   run_index?: string;
   /** What the next subagent of the case is told beside its task. What a writer is told stays until one has left something new, for a writer that left nothing has made no use of it. */
   carry?: string;
@@ -1252,8 +1254,8 @@ function writeAgain(c: CaseState, forPeople: string, refused?: string): boolean 
 const sentBackBy = (refused: string): string => `The checks sent back the plan that is in the plan file: change what they name and keep the rest. ${refused}`.slice(0, NOTE_CHARS);
 
 /** What the self-check found in the outputs of earlier runs that speaks against a plan it takes. */
-function pastOutputs(run: ToolRun): string[] {
-  try { const said: unknown = JSON.parse(run.stdout.slice(run.stdout.indexOf('{'))); return isRecord(said) && Array.isArray(said.past_outputs) ? said.past_outputs.filter((line): line is string => typeof line === 'string') : []; }
+function pastOutputs(run: ToolRun, field: 'past_outputs' | 'absent_seen' = 'past_outputs'): string[] {
+  try { const said: unknown = JSON.parse(run.stdout.slice(run.stdout.indexOf('{'))), lines = isRecord(said) ? said[field] : undefined; return Array.isArray(lines) ? lines.filter((line): line is string => typeof line === 'string') : []; }
   catch { return []; }
 }
 /** carried: the plan was not written in this run but taken into it; what becomes of one that is sent back is for its caller. */
@@ -1284,6 +1286,8 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   // A writer reads in its own check what the outputs so far say against its plan. The one of a plan that is taken along had not all of them, or no check that told it: of 24 plans that
   // were to run as they were, this names six, all of which look for what no device had printed. No device has run such a plan, so a writer sees the facts first and decides.
   // One that the program sends once more looks for such a text, and runs for that reason.
+  const seen = pastOutputs(checked, 'absent_seen');
+  if (seen.length) c.absent_seen = seen; else delete c.absent_seen;
   const against = carried && !passed && !c.repeated ? pastOutputs(checked) : [];
   if (against.length) {
     noteOnce(c, `${planName(c)}是沿用的，还没有测试执行过；自检在以前的设备输出里查到和它不一致的事实，先交给编写模型决定改不改（${against.join('；').slice(0, NOTE_CHARS)}）`);
@@ -1394,7 +1398,8 @@ async function dispatchAudit(c: CaseState, g: Pick<Gates, 'run'>): Promise<Actio
   const audits = join('cases', c.k, 'audit'), brief = (await pendingBriefs(audits))[0]!;
   const attempt = (c.audits ?? 0) + 1;
   const task = join('tasks', 'audit', `${c.k}-${c.attempts.write}-${attempt}.md`);
-  const made = await g.run('case-compile', 'task-brief.ts', ['--role', 'fidelity', '--case', `${c.plan.index}.json`, '--brief', join(audits, brief), '--out', join(audits, brief.replace(/\.brief\.json$/, '.verdict.json')), '--task-file', task, ...(c.decision ? ['--note', c.decision] : [])]);
+  const note = [c.decision, ...(c.absent_seen?.length ? [`Of texts that the plan expects to be absent: ${c.absent_seen.join(' ')}`] : [])].filter(Boolean).join(' ');
+  const made = await g.run('case-compile', 'task-brief.ts', ['--role', 'fidelity', '--case', `${c.plan.index}.json`, '--brief', join(audits, brief), '--out', join(audits, brief.replace(/\.brief\.json$/, '.verdict.json')), '--task-file', task, ...(note ? ['--note', note] : [])]);
   if (made.code !== 0) throw new Error(`生成保真盲审任务失败（${c.autoid}）：${words(made)}`);
   c.stage = 'auditing'; c.audits = attempt; delete c.pending; delete c.audit_waits;
   return (c.action = taskFor(c, 'audit', AUDITOR, made.stdout.trim()));

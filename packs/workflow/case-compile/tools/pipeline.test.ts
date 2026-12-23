@@ -528,6 +528,24 @@ test('a case Plumb cannot judge goes to a blind fidelity review and is ready onc
   assert.deepEqual(t.calls.slice(-1).map((x) => x.tool), ['case-compile/fidelity-apply.ts']);
 });
 
+test('the auditor of a plan reads in its task where a text the plan expects to be absent has stood; the next plan of the case is told what its own check finds', async () => {
+  await world(1);
+  const seen = '"r1" stands in 2 of the 3 answers to "show widget log" that other cases of this compile got, most often in the line "rule r1 has been triggered".';
+  let found: string[] | undefined = [seen];
+  const t = tools((tool) => tool === 'check-plan.ts' ? ok(JSON.stringify({ mode: 'plan', ok: true, problems: [], ...(found ? { absent_seen: found } : {}) })) : tool === 'fidelity-plumb.ts' ? bad('参数无效：1 条自动化用例的保真核对题面超过 Plumb 的 2400 token 上限') : undefined);
+  const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model'), c = state.cases[0]!;
+  const audited = async (): Promise<string[]> => {
+    c.stage = 'writing'; c.audits = 0; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true;
+    await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
+    await mkdir(join('cases', '00', 'audit'), { recursive: true }); await writeFile(join('cases', '00', 'audit', '00.abcd1234.brief.json'), '{}');
+    assert.deepEqual((await next(state, '编写 00', gates(t.run))).actions.map((a) => a.label), ['审计 00']);
+    return t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args;
+  };
+  assert.equal(flagOf(await audited(), '--note'), `Of texts that the plan expects to be absent: ${seen}`);
+  found = undefined;
+  assert.ok(!(await audited()).includes('--note'));
+});
+
 test('a plan no fidelity brief can be made of stops with the tool\'s words; another failure also stops its case', async () => {
   await world(2);
   const said = '参数无效：author_step_refs 要写本条作者步骤的编号（重组记录里作者步骤的 id），这些不是：00.json（doc:00）：/steps/1/author_step_refs/1 写的是 "a5"；本条作者步骤编号：a2、a3';

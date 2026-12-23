@@ -449,8 +449,8 @@
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/agent.ts",
-      "sha256": "78804b9d92fa87e8579b1017c75af6b5d18d34853cbedaf688d3f2c18bbdce7c",
-      "size": 1682
+      "sha256": "e3caf6416bf3adfb2af906eae29d39cce35b8789f8bfcea53359092c150086a1",
+      "size": 1737
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/core.ts",
@@ -724,8 +724,8 @@
     },
     {
       "path": "functions/output-trial.ts",
-      "sha256": "d6e25bbffb552d422f938faec105454c36a5fe877cc0605f56e1f86acfedbb69",
-      "size": 44866
+      "sha256": "43fbb515438e9ee45216760f049ec406ed176e238233ed590344e0dc6dd64ef9",
+      "size": 47192
     },
     {
       "path": "functions/package-names.ts",
@@ -1444,8 +1444,8 @@
     },
     {
       "path": "tools/check-plan.ts",
-      "sha256": "8f16feac838c8fdf90618a0cce1389897998f4d8870ba85d3f0cd957cbf6d601",
-      "size": 65601
+      "sha256": "927e27a4914a1991e07ef8351b41712b21910bc045c0cc5513a216038b0684ce",
+      "size": 66544
     },
     {
       "path": "tools/contract-lookup.cli.json",
@@ -1574,8 +1574,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "a375335735e99ecc9f6eeb686daa2e823fef002c0b15224d4962bae940676d4c",
-      "size": 319276
+      "sha256": "4af81d962f998f0ad3ea353c652f2262d64a5dcc15bf7e35a49b3f48b8a7945a",
+      "size": 319841
     },
     {
       "path": "tools/plan-fields.md",

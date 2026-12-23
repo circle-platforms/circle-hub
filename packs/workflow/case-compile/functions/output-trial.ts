@@ -62,15 +62,16 @@ export async function pastRunsIn(params: { root: string; run: string; key: strin
 }
 
 /** The texts and the cells of a plan that come from the output of a read-only device command. `at` are the places of the plan that ask for them, `line` is the command where the number of rows matters. */
-export interface Asked { given: Given[]; hosts: string; texts: Array<{ place: string; text: string; escaped: boolean; count?: number; line?: string; number?: NumberCheck; at: string[] }>; cells: Array<{ place: string; line: string; selection: CellSelection; policy: NonNullable<ReturnType<typeof cellSelectionPolicy>>; at: string }> }
+export interface Asked { given: Given[]; hosts: string; texts: Array<{ place: string; text: string; escaped: boolean; count?: number; line?: string; number?: NumberCheck; at: string[] }>; cells: Array<{ place: string; line: string; selection: CellSelection; policy: NonNullable<ReturnType<typeof cellSelectionPolicy>>; at: string }>; /** Texts that must not stand there. */ absent: Array<{ place: string; text: string; escaped: boolean }> }
 export function askedOf(slots: PlanSlots, contract: RuntimeContract, profile: RuntimeProfile, places: Places): Asked {
   const device = deviceCommandLines(contract, profile, slots).flatMap(({ line, stepIndex }) => { const place = places.of(line); return place === null ? [] : [{ line, stepIndex, place }]; });
   const readAt = new Map(device.filter(({ place }) => places.reads(place)).map((read) => [read.stepIndex, read])), sent = new Set(device.map(({ stepIndex }) => stepIndex));
   const hosts = hostFileTexts(slots.steps.map((step, i) => ({ object: step.object, line: sent.has(i) ? '' : step.args.join(' ') })));
-  const texts = new Map<string, Asked['texts'][number]>(), cells: Asked['cells'] = [];
+  const texts = new Map<string, Asked['texts'][number]>(), cells: Asked['cells'] = [], absent: Asked['absent'] = [];
   for (const [i, expect] of slots.expects.entries()) {
     const op = expect.operator ?? expect.op, step = slots.steps[expect.after - 1], read = readAt.get(expect.after - 1), matching = assertionTarget(contract, profile, expect)?.matching;
-    // The absence of a text is not tried: "record1" stood in all 448 earlier outputs of one command, and the plan that expects it to be gone was right.
+    // The absence of a text is not tried: "record1" stood in all 448 earlier outputs of one command, and the plan that expects it to be gone was right. Its auditor is told of it (absencesSeen).
+    if (op === 'not_found' && read !== undefined && !expect.register && (matching === 'escaped_literal' || matching === 'literal') && !absent.some((one) => one.place === read.place && one.text === expect.text)) absent.push({ place: read.place, text: expect.text, escaped: matching === 'escaped_literal' });
     if (op === 'not_found' || !step || read === undefined || expect.register || matching !== 'escaped_literal' && matching !== 'literal' || timesInCommand(contract, profile, step, expect) > 0) continue;
     const { place, line } = read, number = numberCheck(expect), more = expect.count !== undefined ? { count: expect.count, line } : number ? { number } : {}, key = JSON.stringify([place, matching, expect.text, more]), row = texts.get(key) ?? { place, text: expect.text, escaped: matching === 'escaped_literal', ...more, at: [] };
     row.at.push(expect.origin ?? `/expects/${i}`); texts.set(key, row);
@@ -80,7 +81,7 @@ export function askedOf(slots: PlanSlots, contract: RuntimeContract, profile: Ru
     const policy = read === undefined ? null : cellSelectionPolicy(contract, step.object, step.method);
     if (read !== undefined && policy) cells.push({ place: read.place, line: read.line, selection: block as CellSelection, policy, at: step.origin!.replace(/\/call$/, '') });
   }
-  return { given: device.map(({ line, place }) => givenBy(line, place)), hosts: [...hosts, ...(slots.scripts ?? []).map((script) => script.program)].join('\n'), texts: [...texts.values()], cells };
+  return { given: device.map(({ line, place }) => givenBy(line, place)), hosts: [...hosts, ...(slots.scripts ?? []).map((script) => script.program)].join('\n'), texts: [...texts.values()], cells, absent };
 }
 
 const quoted = (text: string): string => text.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&'), inWord = (sign: string | undefined): boolean => sign !== undefined && /\w/.test(sign);
@@ -396,6 +397,23 @@ function shown(lines: readonly Line[], most: number): string[] {
 function inShort(characters: string): string {
   const whole = [/[A-Z]/g, /[a-z]/g, /[0-9]/g].filter((range, i) => characters.match(range)?.length === [26, 26, 10][i]);
   return [...whole.map(({ source }) => source.slice(1, -1)), ...whole.reduce((rest, range) => rest.replace(range, ''), characters)].join(' ');
+}
+
+/**
+ * For the auditor of a plan: how often a text that the plan expects to be absent stood in the answers to the same command that other cases got, and the line it stood in most. Three of five auditors sent back a
+ * plan that checks the absence of "record1", for a device might print a match without the name of its rule; every match in that compile had it. `own` is the case of the plan: its runs are not told to an auditor.
+ * At most ALL_CHARS in all, the first of the plan first.
+ */
+export function absencesSeen({ absent }: Pick<Asked, 'absent'>, runs: readonly PastRun[], own: string | undefined): string[] {
+  let room = ALL_CHARS;
+  return absent.flatMap(({ place, text, escaped }) => {
+    const stands = new RegExp(escaped ? escapedLiteral(text) : quoted(text)), answers = runs.flatMap((run) => (run.case === own ? [] : run.answers.filter((answer) => answer.place === place))), forms = new Map<string, { line: string; answers: number }>();
+    const holding = answers.filter(({ lines }) => lines.some((line) => stands.test(line))), cut = answers.some((answer) => answer.cut === true && !holding.includes(answer));
+    for (const { lines } of holding) for (const [form, line] of new Map(lines.filter((one) => stands.test(one)).map((one) => [one.trim().replace(/\d+/g, '#'), one.trim()]))) forms.set(form, { line: forms.get(form)?.line ?? line, answers: (forms.get(form)?.answers ?? 0) + 1 });
+    const most = [...forms.values()].sort((a, b) => b.answers - a.answers)[0];
+    const fact = most && `${JSON.stringify(short(text))} stands in ${cut ? 'at least ' : ''}${holding.length} of the ${answers.length} answers to "${wordsOf(place)}" that other cases of this compile got, most often in the line ${JSON.stringify(short(most.line))}.`;
+    return fact !== undefined && (room -= fact.length) >= 0 ? [fact] : [];
+  });
 }
 
 /**
