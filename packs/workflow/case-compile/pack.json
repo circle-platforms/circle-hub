@@ -689,8 +689,8 @@
     },
     {
       "path": "functions/open-batch.ts",
-      "sha256": "778c88027969e8be085e1663c5561ef1ca0d25a818ab90ce98838c521112ea85",
-      "size": 9086
+      "sha256": "1f4d79615575173bb357c26ed92ad0a44a5d35ab85419fb6b71a3748f426fcb1",
+      "size": 8727
     },
     {
       "path": "functions/output-trial.ts",
@@ -1509,8 +1509,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "4cca8843423c4dcfb395d448d1741cb87b00b98a95a661c8ab9c91db26f78ce0",
-      "size": 302172
+      "sha256": "8f38536a8eff154f7e43de39797a188f071f5f7bec3a3f0ec11117c4695816d2",
+      "size": 303014
     },
     {
       "path": "tools/plan-fields.md",
