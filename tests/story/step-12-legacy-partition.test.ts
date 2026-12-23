@@ -177,8 +177,8 @@ test('S12 An authorized engineering read on the selected anonymous global device
     assert.deepEqual(checkedCases(answer, initial), acceptedIds, JSON.stringify(answer));
     // An engineering call cannot select the route, cross to another DUT,
     // perform cleanup, escape its exact effect grant, run a non-read-only
-    // command, cross from a partition, or stand in for an unlinked action.
-    for (const [index, id] of ids.slice(2).entries()) {
+    // command, or cross from a partition.
+    for (const [index, id] of ids.slice(2, 8).entries()) {
       const row = itemResult(answer, initial.items.get(id)!);
       const commands = row.requirements.find(requirement => requirement.requirement === 'commands_known');
       assert.ok(commands && commands.status !== 'satisfied' && commands.layers.some(layer => layer.verdict !== 'pass'), JSON.stringify(row));
@@ -188,6 +188,10 @@ test('S12 An authorized engineering read on the selected anonymous global device
       const pointer = index === 0 ? '/execution_contexts' : index === 2 ? '/steps/4/' : '/steps/1/';
       assert.ok(problems.some(problem => problem.pointer.startsWith(pointer) && (index === 0 || problem.verdict === 'fail')), JSON.stringify(row));
     }
+    // A read that names no action of the author is one the writer added, which is allowed. The action of the author that it leaves without a step is missed all the same.
+    const unlinked = itemResult(answer, initial.items.get(ids[8]!)!), open = unlinked.requirements.filter(requirement => requirement.status !== 'satisfied');
+    assert.deepEqual(open.map(requirement => requirement.requirement), ['scenario_kept', 'workbook_verified'], 'the workbook is not made yet');
+    assert.ok(open[0]!.claims.some(claim => (claim.statement as { code?: string }).code === 'case-compile.author_step_unreferenced'), JSON.stringify(open[0]));
     assert.equal(bed.gateway.submissions.length, 0);
 
     const compile = await bed.startCompile({ cases, booking: booked.run, exclude: ids.slice(2), reuse: initial, predecessor: initial.planRun });
