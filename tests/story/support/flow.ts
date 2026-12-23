@@ -27,8 +27,8 @@ export interface DeviceFailure extends CasePlace {
   rounds: number;
   /** The runs it passes before it fails: a plan that passes and, run again, does not. */
   passes?: number;
-  /** A recorded CLI syntax rejection. The next writer changes the method, optionally repeating the rejected call once first. */
-  rejected?: 'change_call' | 'repeat_then_change';
+  /** A recorded CLI syntax rejection. The next writer changes the method, or sends the same call again. */
+  rejected?: 'change_call' | 'repeat_call';
 }
 type AgentStage = 'recompose' | 'write' | 'audit' | 'analysis';
 const AGENT_STAGES: Record<string, AgentStage> = { '重组': 'recompose', '编写': 'write', '审计': 'audit', '失败分析': 'analysis' };
@@ -376,7 +376,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
       const data: any = goodData(), step = spec.step ?? GOOD_STEP;
       data.steps[0].args = [step];
       const rejection = options.fail?.find(one => one.rejected !== undefined && idOf(one) === c.autoid)?.rejected;
-      if (rejection && c.prior?.length && (rejection === 'change_call' || c.attempts.write > 1)) data.steps[0].method = 'inspect';
+      if (rejection === 'change_call' && c.prior?.length) data.steps[0].method = 'inspect';
       // The plan is well formed, but its first method is not in the frozen typed contract.
       if (failsBusiness(String(c.autoid), 'invalid_plan')) data.steps[0].method = 'synthetic-unregistered-method';
       data.steps.push({ object: 'widget-seat', method: 'configure', args: ['no ' + step.split(' ').slice(0, -1).join(' ')], keywords: {}, cleanup: true });
