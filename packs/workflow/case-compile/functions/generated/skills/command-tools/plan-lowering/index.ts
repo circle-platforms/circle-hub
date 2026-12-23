@@ -41,8 +41,8 @@ export interface PlanLoweringContext {
   /** Whether a device line writes configuration, read from the locked catalog's declared access levels; false makes the line owe no cleanup. Absent: every line outside read_only does. */
   configures?: (line: string, inputRegister?: string) => boolean;
   /** Only live operations are returned, by original pointer. A null inverse is unresolved. */
-  /** Of each operation that needs one, its undo command: null where the product declares none, undefined where the line itself cannot be read. */
-  requiredInverses?: (operations: readonly CleanupSource[]) => ReadonlyMap<string, string | null | undefined>;
+  /** Of each operation that needs one, its undo command: null where the product declares none. `unread` where the tree gives the line no one command: why, or null where the line matches none. */
+  requiredInverses?: (operations: readonly CleanupSource[]) => ReadonlyMap<string, string | null | { unread: string | null }>;
 }
 export interface PlanLoweringProblem { code: string; pointer: string; message: string }
 export interface PlanReviewFlag { block_id: string; pointer: string; code: string; status: 'unconfirmed'; reason: string }
@@ -495,7 +495,7 @@ function resolveAddressBindings(bindings: Record<string, AddressBindingSpec> | u
       const spec = bindings[key]!;
       if (spec.same_subnet_as && remaining.has(spec.same_subnet_as)) continue;
       const subnets = [...new Set((offered.get(key) ?? []).flatMap((row) => (row.subnet === null ? [] : [row.subnet])))];
-      if (spec.same_subnet_as && !resolved.has(spec.same_subnet_as)) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}/same_subnet_as`, message: `same_subnet_as target ${spec.same_subnet_as} is undeclared or cyclic` });
+      if (spec.same_subnet_as && !resolved.has(spec.same_subnet_as)) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}/same_subnet_as`, message: Object.hasOwn(bindings, spec.same_subnet_as) ? `same_subnet_as target ${spec.same_subnet_as} has no address either: see the problem at /address_bindings/${spec.same_subnet_as}` : `same_subnet_as target ${spec.same_subnet_as} is not declared in address_bindings` });
       else if (spec.subnet !== undefined && !subnets.includes(spec.subnet)) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}/subnet`, message: `subnet received ${JSON.stringify(spec.subnet)}; this binding has an address on: ${subnets.join(', ') || 'none'}` });
       else {
         const reqSubnet = spec.same_subnet_as ? resolved.get(spec.same_subnet_as)!.subnet : null;
@@ -857,8 +857,13 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       let command: string | null;
       if (required) {
         if (!required.has(e.ptr)) continue;
-        const undo = required.get(e.ptr);
-        if (undo === undefined) { problems.push({ code: 'command_not_in_tree', pointer: e.ptr, message: `${e.id} (${e.line}) is not a complete command of the locked command tree, so nothing can be said of its undo command. See its syntax with cmd-lookup.ts --check '<command>'` }); continue; }
+        const undo = required.get(e.ptr)!;
+        if (isRecord(undo)) {
+          problems.push(undo.unread === null
+            ? { code: 'command_not_in_tree', pointer: e.ptr, message: `${e.id} (${e.line}) is not a complete command of the locked command tree, so nothing can be said of its undo command. See its syntax with cmd-lookup.ts --check '<command>'` }
+            : { code: 'command_not_settled', pointer: e.ptr, message: `${e.id} (${e.line}): ${undo.unread}. So nothing can be said of its undo command` });
+          continue;
+        }
         command = undo;
       } else {
         if (isReadOnlyCommand(e.line, ctx.policy) || ctx.configures?.(e.line, e.input_register) === false) continue;

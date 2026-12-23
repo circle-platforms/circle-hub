@@ -2,6 +2,7 @@ import type { CommandParseStatus } from '../../../../contracts/generated/vocabul
 import { CallFailure, clip, formatCallError, isRecord } from './call-error.ts';
 import { alternativeLines, inverseLine, isGlobalOnlyCommand, noUndoOf, readCommandPolicy, signatureAccess, within, writesConfiguration, type CommandPolicy } from './modules/command-check/command-policy.ts';
 import { commandIdentity, commandTokens, compileGrammar, parseCommandState, type CommandDefinition, type CommandGrammar } from './modules/command-check/grammar.ts';
+import { argumentReadings, unreadReason } from './modules/command-check/unread-line.ts';
 import { extractSectionPaths, type LockedTree } from './modules/command-check/catalog-selection.ts';
 import { blockPositions, ENTRY_HEADING, entryLines, nodeLines, sourceLines, type BlockPosition, type EntryText } from './modules/command-check/knowledge-text.ts';
 import { readValueDomainClaims, TEXT_PARAMETER_TYPES, valueDomainRefusals, type ValueRule } from './modules/command-check/value-domain.ts';
@@ -101,7 +102,6 @@ function indexOf(tree: LockedTree): Index {
   index.placed.sort((a, b) => a.nodeOrder - b.nodeOrder || byLine(a, b));
   for (const [source, lines] of index.signatures) index.signatures.set(source, [...new Set(lines)].sort((a, b) => a - b));
   index.grammar = compileGrammar(definitions);
-  index.grammar.tree_root = tree.root;
   indexes.set(tree, index);
   return index;
 }
@@ -599,7 +599,10 @@ export function verifyCommands(source: LookupSource, lines: readonly string[], o
     }
     const state = parseCommandState(index.grammar, line, grammarOptions);
     if (state.status !== 'parsed' || state.path === null) {
-      return { line, matched: false, status: state.status === 'parameters_unchecked' ? 'parameters_unchecked' : 'not_command', path: null, signature: null, parameters: [], value_domain_violations: [], read_only: null, undo: { kind: 'unknown', candidates: [] }, confirmations: [], references: [], diagnostic: state.lexer_refusal ?? state.missing ?? 'did not match any command and signature in locked command tree' };
+      return { line, matched: false, status: state.status === 'parameters_unchecked' ? 'parameters_unchecked' : 'not_command', path: null, signature: null, parameters: [], value_domain_violations: [], read_only: null, undo: { kind: 'unknown', candidates: [] }, confirmations: [], references: [], diagnostic: unreadReason(index.grammar, line, grammarOptions) ?? 'did not match any command and signature in locked command tree' };
+    }
+    if (!commandIdentity(index.grammar, line, grammarOptions) && argumentReadings(index.grammar, line, grammarOptions).length > 1) {
+      return { line, matched: false, status: 'parameters_unchecked', path: state.path, signature: null, parameters: [], value_domain_violations: [], read_only: null, undo: { kind: 'unknown', candidates: [] }, confirmations: [], references: [], diagnostic: unreadReason(index.grammar, line, grammarOptions)! };
     }
     const node = source.tree.nodes.get(state.path)!;
     const def = definitionsOf(node)[0]!;

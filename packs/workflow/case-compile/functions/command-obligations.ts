@@ -2,6 +2,7 @@
 import type {Verdict} from '../../../../contracts/generated/vocabulary.ts';
 import type {CommandIdentity} from '../../../../contracts/generated/shared-interfaces.ts';
 import {compileGrammar,commandIdentity,commandLines,commandTokens,type CommandDefinition} from './generated/skills/command-tools/command-check/grammar.ts';
+import {unreadReason} from './generated/skills/command-tools/command-check/unread-line.ts';
 import {isRecord} from './text.ts';
 import {addressKey} from './manifest.ts';
 import {readCommandPolicy,within,pathSegments,inverseLine,inverseLines,signatureAccess,writesConfiguration,type CommandPolicy} from './generated/skills/command-tools/command-check/command-policy.ts';
@@ -29,6 +30,8 @@ function runnerCleanupAction(cleanup:RunnerCleanup|undefined,object:string,line:
 }
 export const definitionKey=(identity:Pick<CommandIdentity,'tree_root'|'path'|'signature'>)=>JSON.stringify([identity.tree_root,identity.path,identity.signature]);
 export interface Operation {line:string;pointer:string;object:string;cleanup:boolean;input_register?:string}
+/** A line the tree gives no one command: why, or null where it says no more than that the line matches none. */
+export interface UnreadLine {unread:string|null}
 export interface UndoneConfiguration {object:string;configured:number;inverse:number;until?:number;literals:string[];direction_known:boolean}
 export type CatalogCommandDefinition=CommandDefinition&{reference:string};
 function definitions(raw:unknown):CatalogCommandDefinition[]{
@@ -100,14 +103,14 @@ export function commandObligations(operations:readonly Operation[],slots:PlanSlo
 }
 
 /** Client lowering proposes inverses from the same replay as verification, before any cleanup has been written. */
-export function proposedInverses(operations:readonly Operation[],raw:unknown,runner?:RunnerCleanup,cellOutputType?:'ipv4'|'ipv6'):Map<string,ResolvedCommand|null|undefined>{
- const proposed=new Map<string,ResolvedCommand|null|undefined>();
+export function proposedInverses(operations:readonly Operation[],raw:unknown,runner?:RunnerCleanup,cellOutputType?:'ipv4'|'ipv6'):Map<string,ResolvedCommand|null|UnreadLine>{
+ const proposed=new Map<string,ResolvedCommand|null|UnreadLine>();
  const gaps=inspect(operations,{steps:[]},raw,[],runner,undefined,undefined,proposed,cellOutputType);
  for(const gap of gaps)if(!proposed.has(gap.pointer))proposed.set(gap.pointer,null);
  return proposed;
 }
 
-function inspect(operations:readonly Operation[],slots:Pick<PlanSlots,'steps'>,raw:unknown,sourceTexts:readonly string[],runner?:RunnerCleanup,covered?:RunnerCovered[],undoneConfigurations?:UndoneConfiguration[],proposed?:Map<string,ResolvedCommand|null|undefined>,cellOutputType?:'ipv4'|'ipv6',commands?:ReadonlyMap<string,ParsedCommandAt>):AuthorityGap[]{
+function inspect(operations:readonly Operation[],slots:Pick<PlanSlots,'steps'>,raw:unknown,sourceTexts:readonly string[],runner?:RunnerCleanup,covered?:RunnerCovered[],undoneConfigurations?:UndoneConfiguration[],proposed?:Map<string,ResolvedCommand|null|UnreadLine>,cellOutputType?:'ipv4'|'ipv6',commands?:ReadonlyMap<string,ParsedCommandAt>):AuthorityGap[]{
  if(!operations.length&&!sourceTexts.length&&!slots.steps.some(step=>step.restore_for!==undefined))return [];
  const policy=readCommandPolicy(isRecord(raw)?raw.policy:undefined);
  const gaps:AuthorityGap[]=[];
@@ -125,7 +128,7 @@ function inspect(operations:readonly Operation[],slots:Pick<PlanSlots,'steps'>,r
   return {...operation,identity:commands===undefined?parseOperation(operation.line,operation.input_register):resolved?.identity??null,segmentScope:resolved?.segmentScope??false,scopeKey:resolved?.scopeKey};
  });
  if(parsed.some(operation=>!operation.identity)){
-  for(const operation of parsed)if(!operation.identity)proposed?.set(operation.pointer,undefined); // the line itself is not read
+  for(const operation of parsed)if(!operation.identity)proposed?.set(operation.pointer,{unread:operation.input_register?null:unreadReason(grammar,operation.line,grammarOptions)});
   return gaps; // Native parse outcomes already block; do not guess missing identities.
  }
  const main=parsed.filter(operation=>!operation.cleanup&&operation.identity),cleanup=parsed.filter(operation=>operation.cleanup&&operation.identity);

@@ -1219,12 +1219,22 @@ test('without another condition a binding takes a host on a segment of the devic
 });
 
 test('an address that did not resolve is refused once; a line outside the command tree is said to be that, not a missing undo rule', () => {
-  const inverses = (value: string | null | undefined) => ({ requiredInverses: (operations: readonly { ptr: string }[]) => new Map(operations.map((operation) => [operation.ptr, value])) });
+  const inverses = (value: string | null | { unread: string | null }) => ({ requiredInverses: (operations: readonly { ptr: string }[]) => new Map(operations.map((operation) => [operation.ptr, value])) });
   const steps = [{ id: 'set', object: 'seat0', method: 'command', args: ['widget add ${addr:gone}'], keywords: {} }];
   const unresolved = lowerPlanIr(readPlan({ cleanup_mode: 'auto', address_bindings: { gone: { role: 'backend_server', family: 'ipv6' } }, steps }), ctx(inverses(null)));
   assert.ok(!unresolved.ok && !unresolved.problems.some((p) => p.code === 'cleanup_inverse_unknown') && unresolved.problems.some((p) => p.code === 'address_binding_unresolved'), JSON.stringify(unresolved));
-  const unread = lowerPlanIr(readPlan({ cleanup_mode: 'auto', steps: [{ ...steps[0], args: ['widget ad pool1'] }] }), ctx(inverses(undefined)));
+  const unread = lowerPlanIr(readPlan({ cleanup_mode: 'auto', steps: [{ ...steps[0], args: ['widget ad pool1'] }] }), ctx(inverses({ unread: null })));
   assert.deepEqual(unread.ok ? [] : unread.problems.map((p) => p.code), ['command_not_in_tree']);
+  // Where the tree knows the command and leaves the line open, the reason is said and not that the tree has no such command.
+  const open = lowerPlanIr(readPlan({ cleanup_mode: 'auto', steps: [{ ...steps[0], args: ['widget add pool1'] }] }), ctx(inverses({ unread: '/commands/widget/add reads its arguments in 2 ways: a | b' })));
+  assert.deepEqual(open.ok ? [] : open.problems.map((p) => [p.code, p.message]), [['command_not_settled', 'set (widget add pool1): /commands/widget/add reads its arguments in 2 ways: a | b. So nothing can be said of its undo command']]);
+});
+
+test('a binding that shares a subnet with one that has no address says so, and one that names no binding says that', () => {
+  const steps = [{ object: 'seat0', method: 'command', args: ['show widget ${addr:vip}'], keywords: {} }], problems = (address_bindings: Record<string, unknown>) => { const lowered = lowerPlanIr(readPlan({ address_bindings, steps }), ctx()); return lowered.ok ? [] : lowered.problems.filter((p) => p.pointer.endsWith('/same_subnet_as')).map((p) => p.message); };
+  const vip = { role: 'dut_interface', family: 'ipv4', same_subnet_as: 'gone' };
+  assert.deepEqual(problems({ gone: { role: 'backend_server', family: 'ipv4', device: 'no-such-device' }, vip }), ['same_subnet_as target gone has no address either: see the problem at /address_bindings/gone']);
+  assert.deepEqual(problems({ vip }), ['same_subnet_as target gone is not declared in address_bindings']);
 });
 
 test('the first call of a case to each shell of a test host is preceded by one that widens its terminal, and positions still mean the steps as written', () => {

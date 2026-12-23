@@ -190,6 +190,17 @@ test('verifyCommands and lookupCommandQa validate grammar, value_domains, read_o
   assert.equal(reserved!.global_only, true); assert.match(formatVerifyReport([reserved!]), /OK: feature enable\n.*\n  scope: runs in the global session only/);
   assert.equal(altRes!.undo.kind, 'alternative'); assert.equal(altRes!.undo.candidates[0]!.line, 'feature disable'); assert.equal(altRes!.undo.candidates[0]!.in_tree, true);
 
+  // One command whose signatures read the line in two ways: it is not said to be checked, and the reason is the one the check of a plan gives.
+  const parameter = (name: string, type: string) => ({ name, type, native_type: { name: type.toUpperCase(), declaration: 'd' } });
+  const twoWays = lockedTree([
+    { schema: 'run-knowledge@1', run: fixture.run, root: fixture.root, nodes: 3, entries: 1 },
+    { path: '/', reference: `tree:${fixture.root}/`, name: '', children: [{ name: 'commands', path: '/commands' }], entries: [] },
+    { path: '/commands', reference: `tree:${fixture.root}/commands`, name: 'commands', children: [{ name: 'tag', path: '/commands/tag' }], entries: [] },
+    { path: '/commands/tag', reference: `tree:${fixture.root}/commands/tag`, name: 'tag', children: [], entries: [{ entry: '3'.repeat(64), kind: 'definition', statement: 'tag <port>', reference: `tree:${fixture.root}/commands/tag@${'3'.repeat(64)}`, data: { words: ['tag'], signatures: [{ id: '1', params: [parameter('port', 'int')], reference: `src:${SOURCE_CLI}/xml@1/x/tag/1` }, { id: '2', params: [parameter('label', 'string')], reference: `src:${SOURCE_CLI}/xml@1/x/tag/2` }] } }] },
+  ], { run: fixture.run, root: fixture.root });
+  const [open] = verifyCommands({ tree: twoWays as LookupSource['tree'], run: { run: fixture.run, root: fixture.root } }, ['tag 80']);
+  assert.deepEqual([open!.matched, open!.status, open!.diagnostic], [false, 'parameters_unchecked', '/commands/tag reads its arguments in 2 ways: port = 80 | label = 80']);
+
   const results = verifyCommands(withDomain, ['orbit beacon add "b1" fast 3', 'orbit link on', 'show orbit beacon', 'orbit probe run "p1"', 'orbit beacon add "bad!" fast', 'orbit becon add', 'orbit probe wait 5']);
   assert.equal(results[0]!.matched, true); assert.equal(results[0]!.status, 'parsed'); assert.equal(results[0]!.read_only, false);
   assert.equal(results[0]!.undo.kind, 'inverse_rule'); assert.deepEqual(results[0]!.undo.candidates.map((c) => c.in_tree), [true]);

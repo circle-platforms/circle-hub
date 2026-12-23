@@ -304,8 +304,8 @@
     },
     {
       "path": "functions/command-obligations.ts",
-      "sha256": "913ef2058b70c0edf3554ec02e5bd0f98421440b03040825ce27b987c4ab513a",
-      "size": 33191
+      "sha256": "ba01378995517721ba9921696783bb8cf4d3b4e1d6c941e6d9f3b8bc78ddee91",
+      "size": 33498
     },
     {
       "path": "functions/command-tree-verdict.ts",
@@ -463,6 +463,11 @@
       "size": 8101
     },
     {
+      "path": "functions/generated/skills/command-tools/command-check/unread-line.ts",
+      "sha256": "45089be916af0b914128a7d965d63d8047eb0890cfc170af3f00d0adfc3c994d",
+      "size": 3587
+    },
+    {
       "path": "functions/generated/skills/command-tools/command-check/value-domain.ts",
       "sha256": "33a1f62cc86addc36d27df6f43b89f60d53750e5c86a1304a17a4cefd61b6f38",
       "size": 20474
@@ -479,8 +484,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/index.ts",
-      "sha256": "9527506256378a5bca4aa7a57522b3d8f59213ad87c55200247e2a76da8dd749",
-      "size": 80257
+      "sha256": "9797c49547d0b95d979dc605e55956bbad5277dbc35dcbc77526099d55ea5253",
+      "size": 80727
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/plan-ir.schema.json",
@@ -669,8 +674,8 @@
     },
     {
       "path": "functions/plan-ir.ts",
-      "sha256": "e0fbf3654a4800d7c637ba985530938fa3788c37828d58123e1c4dd5941304d4",
-      "size": 25587
+      "sha256": "35af6a7250d67e7a8a1b9cb762933ee7342712436b8d3f249aeded11085e9d8f",
+      "size": 25639
     },
     {
       "path": "functions/plan-state.ts",
