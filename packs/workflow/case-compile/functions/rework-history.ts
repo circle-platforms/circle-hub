@@ -324,7 +324,7 @@ function readCalls(calls: ReadonlyArray<{ call: Record<string, unknown>; line: s
 }
 
 const UNDER = '      ', TEXT_LINE = `${UNDER}| `;
-const clipMiddle = (line: string, maxChars: number): string => { const end = Math.floor(maxChars / 3); return line.length <= maxChars ? line : `${line.slice(0, maxChars - end)} ... (${line.length - maxChars} characters left out) ... ${line.slice(line.length - end)}`; };
+const clipMiddle = (line: string, maxChars: number): string => { const end = Math.floor(maxChars / 3); return line.length <= maxChars + 60 ? line : `${line.slice(0, maxChars - end)} ... (${line.length - maxChars} characters left out) ... ${line.slice(line.length - end)}`; };
 /** The beginning and the end of a text in whole lines, very long ones without their middle, and what is left out. Null where all of it fits, or nearly: a gap of a few words is not worth its notice. */
 function clipLines(text: string, maxChars: number): { head: string[]; tail: string[]; left: string } | null {
   if (text.length <= maxChars * 1.1) return null;
@@ -446,6 +446,8 @@ export function parsePriorPlanSnapshot(
       target ? `target=${target}` : '',
       typeof block.op === 'string' ? `op=${block.op}` : '',
       ...said('register', 'input_register', 'from', 'expected_from', 'left', 'right', 'relation'),
+      // What is read out of a printed table is told by these.
+      ...['table', 'column', 'select'].flatMap((key) => (block[key] === undefined ? [] : [`${key}=${JSON.stringify(block[key])}`])),
     ].filter(Boolean);
     return {
       id,
@@ -538,9 +540,11 @@ function differing(was: string, is: string): [string, string] {
 }
 /** What became of the texts of a plan. The last plan is given with its texts whole: of an older version of one only the lines are given that the next no longer has, so that no line stands twice. */
 function textChanges(prev: PriorPlanSnapshot, curr: PriorPlanSnapshot, fromRound: number): string[] {
-  const before = new Map((prev.texts ?? []).map((text) => [text.name, text.text])), now = new Set((curr.texts ?? []).map((text) => text.name)), count = (text: string): number => text.split('\n').length;
-  const changes = (curr.texts ?? []).flatMap(({ name, text }) => {
-    const then = before.get(name);
+  // Two hosts may hold different files under one path.
+  const of = (plan: PriorPlanSnapshot) => (text: PlanText): string => { const row = text.at === null || text.purpose !== undefined ? undefined : (plan.isBlocks ? plan.blocks : plan.steps)[text.at]; return (row ? callName(row) + ' ' : '') + text.name; };
+  const before = new Map((prev.texts ?? []).map((text) => [of(prev)(text), text.text])), now = new Set((curr.texts ?? []).map(of(curr))), count = (text: string): number => text.split('\n').length;
+  const changes = (curr.texts ?? []).flatMap((one) => {
+    const { name, text } = one, then = before.get(of(curr)(one));
     if (then === undefined) return [`+ added text: ${name} (${count(text)} lines)`];
     if (then === text) return [];
     let line = 0;
@@ -572,7 +576,7 @@ function diffEntries(was: readonly PlanEntry[], is: readonly PlanEntry[], ordere
     const adds = all.filter((entry) => !landed.has(entry));
     for (const gone of dels) {
       const place = now.get(gone), at = adds.findIndex((entry) => entry.of === gone.of);
-      if (place) { if (ordered) { modified.push(`${entryText(gone)} ==> ${place.number}`); lines.push(`~ moved: ${brief(gone)}  ==>  ${place.number}`); } continue; }
+      if (place) { if (ordered && place.number !== gone.number) { modified.push(`${entryText(gone)} ==> ${place.number}`); lines.push(`~ moved: ${brief(gone)}  ==>  ${place.number}`); } continue; }
       if (at < 0) { removed.push(entryText(gone)); lines.push(`- removed: ${brief(gone)}`); continue; }
       adds.splice(0, at).forEach(add);
       const next = adds.shift()!, [before, after] = differing(gone.line, next.line);
@@ -588,13 +592,13 @@ export function diffPlanSnapshots(prev: PriorPlanSnapshot, curr: PriorPlanSnapsh
   // a terminal is the program's and no change of the writer.
   const calls = (plan: PriorPlanSnapshot): PlanEntry[] => {
     const rows: ReadonlyArray<PlanStepSummary | PlanBlockSummary> = plan.isBlocks ? plan.blocks : plan.steps, words = (at: number): string => (rows[at]!.commandText ?? '').split(/\s+/).slice(0, 2).filter((word) => /^[a-z][\w.-]*$/i.test(word)).join(' ');
-    return planCalls(plan).filter(({ at }) => rows[at]!.commandText !== HOST_WIDTH_LINE).map(({ at, number, call, sent }) => ({ at, of: `${callName(rows[at]!)} ${words(at)}`, key: sent, number, line: call }));
+    return planCalls(plan).filter(({ at }) => rows[at]!.commandText !== HOST_WIDTH_LINE).map(({ at, number, call, sent }) => ({ at, of: `${callName(rows[at]!)} ${words(at)}`, key: sent, number, line: call.replace(' Its text:)', ')') }));
   };
   const was = calls(prev), is = calls(curr), called = diffEntries(was, is, true);
   // An expectation is compared by its text and the call it reads, which may have moved or changed.
   const expects = (plan: PriorPlanSnapshot, list: readonly PlanEntry[], read: (entry: PlanEntry) => number | string): PlanEntry[] => plan.expects.map((expect, at) => {
     const place = expect.after !== undefined ? expect.after - 1 : plan.blocks.findIndex((block) => block.id === expect.output), entry = list.find((one) => one.at === place), of = entry ? read(entry) : `none ${expect.after ?? expect.output}`;
-    return { at, of: `expect ${of}`, key: JSON.stringify([of, expect.op ?? 'found', expect.text]), number: `[expect ${expect.index}]`, line: expect.summary.slice(`[expect ${expect.index}] `.length) };
+    return { at, of: `expect ${of}`, key: JSON.stringify([of, expect.op ?? 'found', expect.text, expect.basis ?? null, /\bcount=\d+/.exec(expect.summary)?.[0] ?? null]), number: `[expect ${expect.index}]`, line: expect.summary.slice(`[expect ${expect.index}] `.length) };
   });
   const expected = diffEntries(expects(prev, was, (entry) => called.now.get(entry)?.at ?? `gone ${entry.at}`), expects(curr, is, (entry) => entry.at), false);
   const handlingChanged = prev.handling !== curr.handling ? { from: prev.handling, to: curr.handling } : undefined;
@@ -650,7 +654,7 @@ function sessionLines(text: string): string[] {
   const lines = text.replace(/\r\n/g, '\n').split('\n'), shown = new Map<string, number>();
   for (const line of lines) { const prompt = LEADING_PROMPT.exec(line)?.[1]; if (prompt && line[prompt.length] === ' ') shown.set(`${prompt} `, (shown.get(`${prompt} `) ?? 0) + 1); }
   const prompt = [...shown].sort((a, b) => b[1] - a[1])[0]?.[0];
-  return prompt === undefined ? lines : lines.flatMap((line) => { const at = showsPrompt(line) ? -1 : line.indexOf(prompt); return at > 0 ? [line.slice(0, at), line.slice(at)] : [line]; });
+  return prompt === undefined ? lines : lines.flatMap((line) => { const at = line.indexOf(prompt); return at > 0 && line.slice(0, at).trim() ? [line.slice(0, at), line.slice(at)] : [line]; });
 }
 /** A line longer than the terminal scrolls sideways: the shell writes its prompt again, a carriage return, "<" and the end of the command. opens: the line opens the session, whose first prompt was read at the login. */
 const scrolledTail = (rawLine: string, opens = false): string | null => {
@@ -1141,7 +1145,7 @@ export function extractCaseDeviceEvidence(params: {
   // A file that came over whole answers FILE_OK, which says nothing of the case. What else its host said of it is given, without the packed text.
   for (const t of locateTargets) {
     const sent = t.file ? resolvedExcerpts[t.slotIdx] : null;
-    if (sent) resolvedExcerpts[t.slotIdx] = sent.found && !/^\s*FILE_OK\b/.test(sent.excerpt ?? '') ? { ...sent, commandText: `write ${t.file}` } : null;
+    if (sent) resolvedExcerpts[t.slotIdx] = sent.found && /^\s*FILE_OK\b/.test(sent.excerpt ?? '') ? null : { ...sent, commandText: `write ${t.file}` };
   }
 
   const stepExcerpts = resolvedExcerpts.filter((x): x is StepDeviceExcerpt => x !== null);
@@ -1851,7 +1855,20 @@ export function renderPriorRoundsMarkdown(params: {
     () => { state.gateLimit = 5; }, () => { state.gateLimit = 2; },
     () => { state.excerptMaxChars = 600; }, () => { state.excerptMaxChars = 240; }, () => { state.excerptMaxChars = 'omit'; },
   ];
-  for (const applyStep of steps) { applyStep(); rendered = assemble(state); if (rendered.text.length <= budget) return done(rendered.text); }
+  for (const applyStep of steps) {
+    applyStep(); rendered = assemble(state);
+    if (rendered.text.length > budget) continue;
+    // What went before something longer comes back where there is room for it after all: the log first.
+    for (const part of ['logMode', 'inlineTailMode'] as const) for (const mode of ['full', 'trim'] as const) {
+      const kept = state[part];
+      if (kept === 'full' || kept === mode) break;
+      state[part] = mode;
+      const again = assemble(state);
+      if (again.text.length <= budget) { rendered = again; break; }
+      state[part] = kept;
+    }
+    return done(rendered.text);
+  }
   const marker = `\n... (reached ${budget}-char budget; truncated ${Math.max(0, rendered.text.length - budget + 48)} chars)`;
   return done(`${rendered.text.slice(0, Math.max(0, budget - marker.length))}${marker}`);
 }

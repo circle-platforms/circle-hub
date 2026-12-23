@@ -364,8 +364,8 @@
     },
     {
       "path": "functions/failure-packet.ts",
-      "sha256": "e310509c529554a1bc96606aa18c3e7965e948da2b2f1cc092dcbc67bbfdb98c",
-      "size": 28159
+      "sha256": "c827426ba6689fd5afe14c050ef3648d937c92a027b95e46f42f34b08bc4cf53",
+      "size": 28296
     },
     {
       "path": "functions/fetch-run.ts",
@@ -654,8 +654,8 @@
     },
     {
       "path": "functions/plan-advice.ts",
-      "sha256": "cfae1dd2caf6f74f50ba627fb8fa3ee2ce24e87d96fd3b147cc4ee673ec1b8f8",
-      "size": 8058
+      "sha256": "5864705350958a2382fcbfb3d366bf73cfad92c33cecc33464ff095010704c68",
+      "size": 8351
     },
     {
       "path": "functions/plan-boundary.ts",
@@ -764,8 +764,8 @@
     },
     {
       "path": "functions/rework-history.ts",
-      "sha256": "292453050e16b7422bec99a073fe68e36417762245e3f36ec92a7211bf0b9e71",
-      "size": 142274
+      "sha256": "a904c2de3b1be92a5c2339eaa98f5d50b257a6ffbedeed4f5e1489026c3b6e0e",
+      "size": 143417
     },
     {
       "path": "functions/round-position.ts",
@@ -1304,8 +1304,8 @@
     },
     {
       "path": "tools/check-plan.ts",
-      "sha256": "732a94dc4cbcc993237e45c71211e65ecbbb77619673919c5138816423857c56",
-      "size": 53830
+      "sha256": "f463c3d78ae21c3925ba643b867ae9b571fb2b13cad3d9ceb41512112406df83",
+      "size": 54645
     },
     {
       "path": "tools/contract-lookup.cli.json",
@@ -1499,8 +1499,8 @@
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "7b4559d4323723321d54e4e4ca49836493ac3411e138c1597eba9fc62af69d05",
-      "size": 69036
+      "sha256": "171fc6b1d940526c27a6dcd8c3d5dffa3d558e71eed1ef488850ac6ba6d6307e",
+      "size": 69335
     }
   ]
 }

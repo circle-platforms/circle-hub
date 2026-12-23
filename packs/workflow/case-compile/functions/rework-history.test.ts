@@ -1056,6 +1056,41 @@ const historyOf = (rounds: Array<ReturnType<typeof ranRound>>, maxChars = 0) => 
 const session = (host: string, ...answers: Array<[string, ...string[]]>): string => answers.map(([line, ...reply]) => `${host}# ${[line, ...reply].join('\n')}\n`).join('') + `${host}# `;
 const hidden = (line: string): string => line.replace(/\/tmp\/[^\s;]*/g, '<internal-path>');
 
+test('a reply that does not end its line is the reply of its command and no silence', () => {
+  const steps = ['cat /data/a', 'cat /data/b', 'date'].map((line) => call('host1', 'shell', [line]));
+  const md = historyOf([ranRound(1, { steps }, { 'host1.txt': 'host1# cat /data/a\nBE_200host1# cat /data/b\nokhost1# date\nWed\nhost1# ' })]);
+  assert.ok(!/no output/.test(md), md);
+  for (const [line, reply] of [['cat /data/a', 'BE_200'], ['cat /data/b', 'ok'], ['date', 'Wed']]) assert.ok(md.includes(`host1# ${line}\n${reply}\n\`\`\``), `${line}\n${md}`);
+});
+
+test('commands that differ only in a path the gateway hides get their replies by their order, and none where one of them is missing', () => {
+  const steps = ['cat /tmp/one', 'date', 'cat /tmp/two'].map((line) => call('host1', 'shell', [line]));
+  const both = historyOf([ranRound(1, { steps }, { 'host1.txt': session('host1', ['cat <internal-path>', 'FIRST'], ['date', 'Wed'], ['cat <internal-path>', 'SECOND']) })]);
+  const at = (text: string, command: string): string => text.slice(text.indexOf(`\`${command}\``)).split('```')[1] ?? '';
+  assert.ok(at(both, 'cat /tmp/one').includes('FIRST') && at(both, 'cat /tmp/two').includes('SECOND'), both);
+  const cut = historyOf([ranRound(1, { steps: [steps[0]!, steps[2]!] }, { 'host1.txt': session('host1', ['cat <internal-path>', 'SECOND']) })]);
+  assert.equal(times(cut, AMBIGUOUS_STEP_MSG), 2, cut);
+});
+
+test('a difference in the cell that is read, in a count, or in a file of the same name on another host is told as what it is', () => {
+  const cell = (column: number) => ({ blocks: [{ id: 'list', kind: 'STEP', call: call('dut0', 'exec', ['show gadget']) }, { id: 'pick', kind: 'SELECT_CELL', from: 'list', register: 'r', table: { separator: ',', columns: 3, header: false }, column, select: { row: 4 } }] });
+  const picked = historyOf([ranRound(1, cell(1), {}), ranRound(2, cell(2), {})]);
+  assert.ok(picked.includes('column=2 select={"row":4}') && !picked.includes('(no diff in steps'), picked);
+  const counted = (count: number) => ({ steps: [call('dut0', 'exec', ['show gadget'])], expects: [{ text: 'up', after: 1, op: 'found_times', count }] });
+  assert.ok(!historyOf([ranRound(1, counted(3), {}), ranRound(2, counted(5), {})]).includes('(no diff in steps'));
+  const twoHosts = { steps: ['host1', 'host2'].flatMap((host) => hostFileLines('/tmp/peer.py', program(host, 3)).map((line) => call(host, 'shell', [line]))) };
+  const same = historyOf([ranRound(1, twoHosts, {}), ranRound(2, twoHosts, {})]);
+  assert.ok(same.includes('(no diff in steps') && !same.includes('changed text'), same);
+});
+
+test('a log that went before a longer part of the history comes back where there is room for it after all', () => {
+  const long = (n: number) => ({ steps: Array.from({ length: 60 }, (_, i) => call('dut0', 'exec', [`widget name "${'x'.repeat(200)}-${n}-${i}"`])) });
+  const log = ['####### step2: a', '#### Fail Num 1: fail to find LOGWORD in : ', 'nothing'].map((line) => `2026-12-23 12:00:00 ${line}`).join('\n');
+  const rounds = [ranRound(1, long(1), {}), ranRound(2, long(2), {}, log)], whole = historyOf(rounds).length;
+  const md = historyOf(rounds, whole - 200);
+  assert.ok(md.length <= whole - 200 && md.includes('- log.txt excerpt:') && /Omitted\/trimmed: plan changes of round/.test(md), md.slice(-600));
+});
+
 test('the writer is given the cause each analysis named, of the last round and of the rounds before it', () => {
   const rounds = [1, 2, 3].map((round) => { const ran = ranRound(round, { steps: [call('host1', 'shell', ['date'])] }, { 'host1.txt': session('host1', ['date', 'x']) }); return { ...ran, attribution: { ...ran.attribution, cause: `合成原因 ${round}`, label: 'producer_error' } }; });
   const md = historyOf(rounds);
