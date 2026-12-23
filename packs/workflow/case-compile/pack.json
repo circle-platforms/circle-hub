@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-compile",
-  "version": "3.40.0",
+  "version": "3.40.1",
   "kind": "workflow",
   "dependencies": [
     {
@@ -699,13 +699,13 @@
     },
     {
       "path": "functions/open-batch.ts",
-      "sha256": "778c88027969e8be085e1663c5561ef1ca0d25a818ab90ce98838c521112ea85",
-      "size": 9086
+      "sha256": "1f4d79615575173bb357c26ed92ad0a44a5d35ab85419fb6b71a3748f426fcb1",
+      "size": 8727
     },
     {
       "path": "functions/output-trial.ts",
-      "sha256": "6edab9724408cf48f69881b17e9b335c6ca81482295082a96ab67f7ae5eccdb0",
-      "size": 33149
+      "sha256": "bd263eb9efdd0e4d415c216ade1a66a9e73b6491890839b6bddf1112730efe3f",
+      "size": 41705
     },
     {
       "path": "functions/packed.ts",
@@ -1069,8 +1069,8 @@
     },
     {
       "path": "samples/negative/typed-dispatch_policy.json",
-      "sha256": "b49ba782c282bada86c070b44348eec4e6d7ef24eedb6900eaf0f4e6c4d76210",
-      "size": 31071
+      "sha256": "90377fec88f67e7aa2f0c2b23d19cd2b5abea4cea873ff8e85172f504e5e48a6",
+      "size": 31063
     },
     {
       "path": "samples/negative/typed-expected_sources.json",
@@ -1109,7 +1109,7 @@
     },
     {
       "path": "samples/negative/typed-workbook_verified.json",
-      "sha256": "b2b4d03a8696c2622dd84a9d541e84779d6fd6a382692acb19f40dd51fe09a43",
+      "sha256": "8a28d89d84934fd12ad09f8a37476f276a05e96cfeea70f8ef1c2b6cf4565f94",
       "size": 196523
     },
     {
@@ -1199,8 +1199,8 @@
     },
     {
       "path": "samples/positive/typed-dispatch_policy.json",
-      "sha256": "673602dc9b56e924eba71dbe9ac687df7ca50e098d2996d8e543727465493173",
-      "size": 31024
+      "sha256": "9993768c73d6badcfaa3b287bb3c8613d19d1a2b3d0ace8fad3b7e4210dd20ad",
+      "size": 31016
     },
     {
       "path": "samples/positive/typed-effect-budget.json",
@@ -1244,7 +1244,7 @@
     },
     {
       "path": "samples/positive/typed-workbook_verified.json",
-      "sha256": "2f8714ecc002cd67627e75e7bcbad97186948cb62d9658ef15eccc7405dc6b0e",
+      "sha256": "286e3ef2f84de0fd7cbe7794a153321b35a653c14b0db4b0baba639b2cd1e6b5",
       "size": 196476
     },
     {
@@ -1349,7 +1349,7 @@
     },
     {
       "path": "tables/workbook-format.json",
-      "sha256": "1c0b290c454e6b916abdb0a0060861af86fb021dcc568267ea7a306c162a1167",
+      "sha256": "fe82b28f766a7528c59a53592f642fc951388526d73129016f4206b0d5425dd3",
       "size": 556
     },
     {
@@ -1519,8 +1519,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "a99eefcaa8559049299296e49791c5a230db2a77597b087f18e41ad0c2dd3d9d",
-      "size": 304051
+      "sha256": "e3880412ea8e16e704769126e0d845d54e4b77a3ca1ced9b43c12aa088908f92",
+      "size": 304893
     },
     {
       "path": "tools/plan-fields.md",

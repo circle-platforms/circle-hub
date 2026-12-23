@@ -3460,6 +3460,28 @@ test('a refusal that names one record of a hand-in is of that record alone, and 
   assert.deepEqual(before.cases.map((row) => row.after_record?.carry?.includes('not the same any more') ?? false), [false, false, false, false, true]);
 });
 
+// Opened with the case in it before anyone had ruled, the plan run of the batch would refuse the first merge of the batch for a plan that nobody wrote.
+test('a case that is ruled on is in a plan run of its batch from then on, where the one the batch had was opened without it', async () => {
+  for (const ruled of [true, false]) {
+    const { state, t } = await afterDevice(([a, b]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'pass' }]), [a, b, c] = state.cases as [CaseState, CaseState, CaseState], first = 'run_01' + 'k'.repeat(24);
+    a.batch = 1; b.batch = c.batch = 2; Object.assign(c, { stage: 'excluded', excluded: CLOSING.author_conflict });
+    const batches = (...second: CaseState[]) => [{ batch: 1, total: 2, cases: [a.autoid] }, { batch: 2, total: 2, cases: second.map((row) => row.autoid) }], runs = (plan_run: string, late_run: string) => new Map([[2, { plan_run, recompose_run: BATCH2, recompose_record: wordOf(3), late_run }]]);
+    if (ruled) await writeFile('scope.md', `## Case ${c.autoid}\nUser decision: 合成：照作者写的测\n`);
+    const open = { ...OPENED, exclude: [c.autoid], batches: batches(b) };
+    await writeFile('open-compile.json', JSON.stringify(open)); await writeBatchRuns('open-compile.json', runs(state.plan_run, first));
+    const run: RunTool = async (skill, tool, args, stdin) => {
+      if (tool === 'open-batch.ts') { t.calls.push({ tool, args }); await writeBatchRuns(flagOf(args, '--open')!, runs(NEXT_PLAN, LATE2)); return ok(); }
+      const got = await t.run(skill, tool, args, stdin);
+      if (tool === 'open-compile.ts') { const file = flagOf(args, '--out')!; await writeFile(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), batches: ruled ? batches(b, c) : batches(b) })); }
+      return got;
+    };
+    await renew(state, open, {}, gates(run));
+    assert.deepEqual(t.calls.filter((call) => call.tool === 'open-batch.ts').map((call) => [flagOf(call.args, '--open'), flagOf(call.args, '--batch')]), ruled ? [[join('renew-1', 'open-compile.json'), '2']] : [], String(ruled));
+    assert.deepEqual(t.calls.filter((call) => call.tool === 'case-compile/refresh-late.ts').map((call) => flagOf(call.args, '--from')).slice(0, 1), [ruled ? LATE2 : first]);
+    assert.equal(c.stage === 'excluded', !ruled);
+  }
+});
+
 test('a case that waits for a ruling: its record goes along, a corrected manual ends the wait, and where all cases wait nothing is opened', async () => {
   const waiting = async (row: CaseState, reference: string) => {
     row.stage = 'excluded'; row.excluded = CLOSING.author_conflict; row.device_rounds = 1;
