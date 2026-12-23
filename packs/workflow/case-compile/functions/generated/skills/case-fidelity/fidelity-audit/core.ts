@@ -261,17 +261,17 @@ function withHostFiles(blocks: Array<Record<string, unknown>>): Array<Record<str
 }
 
 /**
- * A block that runs a script of the plan by its name carries the text of it, and of the scripts it imports, the first time: what the script is for,
- * in the writer's words, is left out as a description is.
+ * A block that runs a script of the plan by its name carries the text of it, and of the scripts that one names in turn (it may import, load or start
+ * them), the first time. What the script is for, in the writer's words, is left out as a description is.
  */
 function withScripts(value: unknown, blocks: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
   const scripts = (Array.isArray(value) ? value : []).filter(isRecord).map((script) => ({ name: text(script.name), program: text(script.program) })), shown = new Set<string>();
-  const imports = (program: string, name: string): boolean => new RegExp(`(?:^|\\n)[ \\t]*(?:import|from)[ \\t][^\\n#]*\\b${name.replace(/\.py$/, '').replaceAll(/[^A-Za-z0-9_]/g, '\\$&')}\\b`).test(program);
+  const names = (program: string, name: string): boolean => new RegExp(`(?<![\\w-])${name.replace(/\.py$/, '').replaceAll(/[^A-Za-z0-9_]/g, '\\$&')}(?![\\w-])`).test(program);
   return blocks.map((block) => {
     const call = isRecord(block.call) ? block.call : null, args = call ? call.args : block.cmds, open = scripts.filter((script) => Array.isArray(args) && args.includes(script.name)), carried: typeof scripts = [];
     for (let script = open.shift(); script; script = open.shift()) {
       if (shown.has(script.name)) continue;
-      shown.add(script.name); carried.push(script); open.push(...scripts.filter((other) => imports(script!.program, other.name)));
+      shown.add(script.name); carried.push(script); open.push(...scripts.filter((other) => names(script!.program, other.name)));
     }
     return carried.length ? { ...block, scripts: carried } : block;
   });

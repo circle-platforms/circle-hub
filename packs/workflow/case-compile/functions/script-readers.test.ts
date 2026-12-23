@@ -53,4 +53,8 @@ test('an audit is shown the program a block runs, and what it imports, without t
   const text = JSON.stringify(fidelityBrief(ITEM, original, data));
   assert.ok(text.includes('import helper') && text.includes('def reply():') && text.includes('sys.argv[1]') && !text.includes('收到什么就回') && !text.includes('应答内容'), text.slice(0, 1500));
   assert.equal(text.split('import helper').length, 2, 'once');
+  // One script may start another one by its file name, or load it: the auditor reads that one too, and none that no other names.
+  const started = { name: 'worker.py', purpose: '', program: 'print("WORKER RAN")\n' }, starts = { ...CLIENT, program: 'import subprocess, sys\nsubprocess.run([sys.executable, "worker.py"])\n' }, idle = { name: 'idle.py', purpose: '', program: 'print("NOBODY ASKS")\n' };
+  const nested = JSON.stringify(fidelityBrief(ITEM, original, { ...data, scripts: [SERVER, HELPER, starts, started, idle] }));
+  assert.ok(nested.includes('WORKER RAN') && !nested.includes('NOBODY ASKS'));
 });
