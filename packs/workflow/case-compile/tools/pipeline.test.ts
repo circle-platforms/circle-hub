@@ -578,9 +578,12 @@ test('an audit of a plan that does not run in this round waits for the writers; 
     await mkdir(join('cases', c.k, 'audit'), { recursive: true }); await writeFile(join('cases', c.k, 'audit', `${c.k}.aaaa1111.brief.json`), '{}');
   }
   Object.assign(waits, { stage: 'accepted', record_accepted: true, attempts: { recompose: 1, write: 0 } });
-  state.width = 3;
+  state.width = 2;
   const step = await resume(state, gates(tools(() => undefined).run));
-  assert.deepEqual([step.actions.map((a) => a.label), alsoRests.audit_waits], [['审计 01', '编写 02', '审计 00'], true]);
+  assert.deepEqual([step.actions.map((a) => a.label), rests.audit_waits, alsoRests.audit_waits], [['审计 01', '编写 02'], true, true]);
+  state.width = 3;
+  await resume(state, gates(tools(() => undefined).run));
+  assert.deepEqual([rests.audit_waits, alsoRests.audit_waits], [undefined, true], 'a place that is still free goes to them');
 });
 
 test('a plan whose audit holds a step changed is rewritten once with the reason and stops at the second refusal, and a ready plan is delivered as it was when it became ready', async () => {
