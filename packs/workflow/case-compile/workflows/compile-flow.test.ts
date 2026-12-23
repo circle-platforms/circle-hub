@@ -1687,6 +1687,14 @@ test('of a batch of which the Hub judged some cases, those go on together; a cas
   assert.deepEqual([left.status, stages(), (left.excluded as Array<{ kind: string }>).map((row) => row.kind)], ['done', ['excluded', 'ready', 'ready'], ['hub_refused']], String(left.reason ?? ''));
 });
 
+// The rest of the round has a run of its own then, without the case that failed. Every launch asked for a merge of that run, which had no plan left, and none got to the failure.
+test('a round whose last cases the Hub refuses after it was opened anew ends with the case that had failed in it before, which is written again', async () => {
+  const refused = (n: number) => ({ kind: 'merge' as const, cases: [{ item: 'doc:0' + n, requirement: 'workbook_verified', words: '合成：第 3 行和计划不一致' }] });
+  const w = await makeWorld({ cases: 3, batchSize: 1, ...delivers, verdict: (run, autoid) => (run === 1 && autoid === autoidOf(0) ? 'fail' : 'pass'), refuse: (n) => (n === 2 ? refused(1) : n === 3 ? refused(2) : undefined) }), done = await w.run(startArgs());
+  assert.deepEqual([done.status, stages(), merged(w), w.deviceRuns.n], ['done', ['ready', 'excluded', 'excluded'], [[0], [0]], 2], String(done.reason ?? ''));
+  assert.deepEqual([(done.excluded as Array<{ kind: string }>).map((row) => row.kind), inPipeline(w.commands, 'rework').length], [['hub_refused', 'hub_refused'], 1]);
+});
+
 test('a compile of which the Hub judges nothing stops with what the Hub said and keeps its booking; the next launch hands the same plans in again', async () => {
   let hubJudges = false;
   const w = await makeWorld({ cases: 1, unjudged: ({ cases }) => (hubJudges ? undefined : cases) }), stopped = await w.run(startArgs());

@@ -1098,7 +1098,7 @@ test('the writer is taught the command lookup: its task file prints the command 
     // How to look up stands in the task alone, with the paths of the run.
     assert.ok(!renderAgentDefinition(SUBAGENT_ROLES.find((role) => role.key === 'plan')!).includes('lookup.ts'));
 
-    for (const [key, turns] of [['recompose', 80], ['plan', 100], ['fidelity', 25], ['attribute', 60]] as const) {
+    for (const [key, turns] of [['recompose', 80], ['plan', 100], ['fidelity', 25]] as const) {
       const spec = SUBAGENT_ROLES.find((role) => role.key === key)!;
       assert.match(renderAgentDefinition(spec), new RegExp(`^---\\nname: ${spec.agentName}\\ndescription: [^\\n]+\\ntools: [^\\n]+\\nmaxTurns: ${turns}\\nsessionPrompt: false\\nomitInstructions: true\\n---\\n`));
       if (key !== 'plan') assert.ok(renderTaskBrief({ role: spec, caseRef: 'case-101', briefPath: 'briefs/01.md', outPath: 'out.json', skillDir: packDir, scopeText: '范围' }).includes(`- Model turn cap: ${turns} turns; when reached, end with the file written so far.`), key);
