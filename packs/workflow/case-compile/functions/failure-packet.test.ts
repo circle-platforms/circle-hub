@@ -106,3 +106,21 @@ test('a check that was given the reply to an earlier command of its host says so
   assert.deepEqual(failedChecksOfLog(log).checks.map((c) => c.late), ['python3 -m py_compile /tmp/c1.py', undefined]);
   assert.match(renderFailurePacket(buildFailurePacket({ ...input(), log: { file: 'returns-1/job/cases/900001/log.txt', text: log } })), /reply to an earlier command of this host: python3 -m py_compile[\s\S]*says nothing of the device/);
 });
+
+test('what a check reads names the host: two hosts that run one script are told apart, by the plan and, without a plan, by the log', () => {
+  const PY = 'python3 /tmp/circle-py-1a2b3c4d/py';
+  const log = ['#######   step2: 读第一台', `host1 executes command: ${PY} show 1-9c12ab34 0 answer.py`, '#### Fail Num 1: fail to find GOT 5 in : ', 'GOT 4', '#######   step3: 读第二台', `host2 executes command: ${PY} show 1-77ab12cd 0 answer.py`, '#### Fail Num 2: fail to find GOT 5 in : ', 'GOT 0',
+    '#######   step4: 读表', '192.0.2.1 - sends command in enable: show widget table', '#### Fail Num 3: fail to find w1 in : ', '################# The failed check point num:   3   ####'].join('\n');
+  const read = (sent: FailurePacketInput['sent']) => buildFailurePacket({ ...input(), log: { file: 'returns-1/job/cases/900001/log.txt', text: log }, sent }).failed_checks.map((check) => check.command);
+  assert.deepEqual(read(null), ['host1: answer.py', 'host2: answer.py', '192.0.2.1: show widget table']);
+  const steps = [{ description: '读第一台', command: 'bench.printed on host1: answer.py' }, { description: '读第二台', command: 'bench.printed on host2: answer.py' }];
+  assert.deepEqual(read({ steps, expects: [{ text: 'GOT 5', after: 1 }, { text: 'GOT 5', after: 2 }] }).slice(0, 2), ['bench.printed on host1: answer.py', 'bench.printed on host2: answer.py']);
+});
+
+test('the packed text of a file a plan sends is not printed in the packet, which says so; its lines keep their numbers, and evidence is still the device\'s own words', () => {
+  const sent = `host1# printf %s ${'QUJD'.repeat(500)} >/tmp/a.py.b64`, session = { file: 'returns-1/job/cases/900001/host1.txt', text: [sent, 'host1# cat /tmp/a.log', 'GOT 5', 'host1# '].join('\n') };
+  const packet = buildFailurePacket({ ...input(), sessions: [session] }), text = renderFailurePacket(packet);
+  assert.ok(!text.includes('QUJDQUJD') && /    1  host1# printf %s .*2000 characters.*>\/tmp\/a\.py\.b64\n    2  host1# cat \/tmp\/a\.log\n    3  GOT 5/.test(text), text.slice(-1500));
+  assert.ok(/packed text of files/.test(text) && !/packed text of files/.test(renderFailurePacket(buildFailurePacket(input()))));
+  assert.deepEqual(evidenceOf(packet, { excerpt: 'S1', from_line: 1, to_line: 1 }), { text: sent });
+});

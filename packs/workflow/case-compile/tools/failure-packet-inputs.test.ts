@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { makeFailurePacket } from './failure-packet-inputs.ts';
+import { analyzeRoundHistory, parsePriorPlanSnapshot, renderPriorRoundsMarkdown, type PriorRoundRecord } from '../functions/rework-history.ts';
+import { hostFileLines } from '../functions/generated/skills/command-tools/plan-lowering/host-file.ts';
+
+const ITEM = 'doc-1:c-1', QUOTE = { reference: `src:${'1'.repeat(64)}/kityminder@1/n/e1`, text: '合成期望' }, PY = 'python3 <internal-path>';
+const call = (object: string, method: string, args: string[], keywords: Record<string, unknown> = {}, description = '合成步骤') => ({ object, method, args, keywords, description });
+const program = (name: string, lines: number) => ['import sys, wire', ...Array.from({ length: lines }, (_, n) => `print("${name} line ${n}")`)].join('\n') + '\n';
+const planOf = (data: Record<string, unknown>, item = ITEM) => ({ item, handling: 'handled', slots: { plan: [{ text: '一句话概括这份计划', quotes: [], data: { bucket: 'bed-a', blocks: [], replacements: [], steps: [], expects: [], ...data } }] } });
+const SCRIPTS = [{ name: 'client.py', purpose: '请求端：发一次请求', program: program('client', 20) }, { name: 'wire.py', purpose: '帧', program: 'def ask(a):\n    return "wire line"\n' }];
+const STEPS = [call('dut0', 'exec', ['widget on "w1"'], {}, '开启'), call('bench', 'launch', ['host1', 'client.py', '192.0.2.1 80'], { timeout: 20 }, '请求一次')];
+const EXPECTS = [{ text: 'STATUS 200', after: 2, quote: QUOTE }];
+const LOG = ['####### step2: 开启', '192.0.2.1 - sends command in config: widget on "w1"', '####### step3: 请求一次', `host1 executes command: ${PY} run 1-9c12ab34 20 client.py 192.0.2.1 80`, '#### Fail Num 1: fail to find STATUS 200 in : ', 'STATUS 500'].map((line) => `2026-12-23 12:00:00 ${line}`).join('\n');
+
+/** A work folder with the plan that ran and the returns of its round, and beside it the plans of other cases of the round. */
+async function packetOf(plan: unknown, options: { others?: Record<string, { plan: unknown; log: string }>; priorRounds?: PriorRoundRecord[] } = {}): Promise<{ rendered: string; plan: string; sameCheck: string[] }> {
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), 'cc-packet-')));
+  const put = async (file: string, text: string) => { await mkdir(dirname(join(cwd, file)), { recursive: true }); await writeFile(join(cwd, file), text); };
+  try {
+    const cases = [{ item: ITEM, k: '00', plan, log: LOG }, ...Object.entries(options.others ?? {}).map(([item, given], at) => ({ item, k: `0${at + 1}`, ...given }))];
+    for (const one of cases) { await put(`cases/${one.k}/ready/${one.k}.json`, JSON.stringify(one.plan, null, 1)); await put(`round/returns-1/j/${one.k}/log.txt`, one.log); }
+    await put('round/returns-1/index.json', JSON.stringify({ schema: 'device-returns@1', jobs: [{ job: 'j', plan_run: null, rows: cases.map((one) => ({ item: one.item, verdict: 'fail', log: `j/${one.k}/log.txt`, sessions: {}, syntax_rejected: [], execution_refused: [] })) }] }));
+    const made = await makeFailurePacket({ cwd, returnsHint: 'round/returns-1', outPath: 'round/analysis/00.json', caseIds: new Set([ITEM]), round: 1, pack: 'case-compile@test', knowledge: null, ...(options.priorRounds ? { priorRounds: options.priorRounds } : {}) });
+    assert.ok(!('skipped' in made), JSON.stringify(made).slice(0, 400));
+    const at = made.rendered.indexOf('### The plan that ran'), end = made.rendered.indexOf('\n### ', at + 1);
+    return { rendered: made.rendered, plan: made.rendered.slice(at, end < 0 ? undefined : end), sameCheck: made.packet.same_batch?.same_check ?? [] };
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+}
+const times = (text: string, part: string): number => text.split(part).length - 1;
+
+test('the plan that ran is given with its calls, the text of what its scripts do, what it expects and the words of its writer', async () => {
+  const blocks = STEPS.map(({ description, ...rest }, at) => ({ id: `b${at + 1}`, kind: at ? 'OBSERVE_ASSERT' : 'CONFIG', description, call: rest, author_step_refs: ['a1'], ...(at ? { assertions: [{ id: 'a_status', output: 'b2', op: 'found', literal: 'STATUS 200', expectation: QUOTE.reference, criterion: 'c1', quote: QUOTE }] } : {}) }));
+  for (const data of [{ steps: STEPS, expects: EXPECTS, scripts: SCRIPTS }, { blocks, scripts: SCRIPTS }]) {
+    const { plan, rendered } = await packetOf(planOf(data));
+    for (const words of ['一句话概括这份计划', 'widget on', 'bench.launch', 'host1', '192.0.2.1 80', '请求端：发一次请求', 'print("client line 19")', 'return "wire line"', 'STATUS 200']) assert.ok(plan.includes(words), `${words}\n${plan}`);
+    assert.deepEqual([times(plan, 'print("client line 7")'), times(plan, 'return "wire line"')], [1, 1]);
+    if (!('blocks' in data)) assert.match(rendered, /reads the output of: bench\.launch on host1: client\.py 192\.0\.2\.1 80/);
+  }
+});
+
+test('a plan that is too long for the packet keeps every call and says what of its texts is left out; a file sent in parts is one call', async () => {
+  const sent = hostFileLines('/tmp/peer.py', program('peer', 3000)), steps = [...sent.map((line) => call('host1', 'shell', [line])), ...STEPS];
+  const { plan } = await packetOf(planOf({ steps, expects: [{ ...EXPECTS[0]!, after: steps.length }], scripts: [{ ...SCRIPTS[0]!, program: program('client', 900) }, SCRIPTS[1]!] }));
+  assert.ok(sent.length > 20 && plan.length < 45_000, `${sent.length} parts, ${plan.length} characters`);
+  assert.ok(!/[A-Za-z0-9+/=]{300}/.test(plan));
+  for (const words of ['/tmp/peer.py', 'print("peer line 0")', 'print("client line 0")', 'print("client line 899")', 'widget on', 'bench.launch', 'STATUS 200', 'left out']) assert.ok(plan.includes(words), words);
+  assert.equal(plan.split('\n').filter((line) => line.includes('/tmp/peer.py') && line.includes('host1.shell')).length, 1);
+});
+
+test('a text the history of the same task gives in full is named in the packet and not given again', async () => {
+  const data = { steps: STEPS, expects: EXPECTS, scripts: SCRIPTS }, changed = { ...data, scripts: [SCRIPTS[0]!, { ...SCRIPTS[1]!, program: 'def ask(a):\n    return "another line"\n' }] };
+  const prior = (plan: unknown): PriorRoundRecord => ({ round: 1, planSource: 'rework-2/prior-plans/00.json', plan: parsePriorPlanSnapshot(plan, new Set([ITEM])), deviceEvidence: null, gateRefusals: [], errorSignatures: [], attribution: null });
+  const task = async (maxChars: number) => {
+    const rounds = [prior(planOf(data))], history = renderPriorRoundsMarkdown({ caseRef: ITEM, currentRound: 2, rounds, streak: analyzeRoundHistory({ currentRound: 2, rounds }), maxChars });
+    return { history, packet: (await packetOf(planOf(changed), { priorRounds: rounds })).plan };
+  };
+  const long = await task(0), text = long.history + long.packet;
+  assert.deepEqual([times(text, 'print("client line 7")'), times(text, 'return "wire line"'), times(text, 'return "another line"')], [1, 1, 1], text);
+  assert.ok(long.packet.includes('client.py') && long.packet.includes('round 1'), long.packet);
+  const short = await task(900);
+  assert.deepEqual([times(short.history, 'print("client line 7")'), times(short.packet, 'print("client line 7")')], [0, 1], 'what the history had no room for is in the packet');
+});
+
+test('another case of the batch has the same check when the same call of it misses the same text', async () => {
+  const other = (first: string, script: string) => ({ plan: planOf({ steps: [call('dut0', 'exec', [first], {}, '开启'), call('bench', 'launch', ['host1', script, '192.0.2.9 80'], {}, '请求一次')], expects: EXPECTS, scripts: [{ ...SCRIPTS[0]!, name: script }, SCRIPTS[1]!] }, ''), log: LOG.replaceAll('client.py', script) });
+  const others = { 'doc-1:c-2': other('widget on "w2"', 'client.py'), 'doc-1:c-3': other('widget on "w3"', 'other.py') };
+  for (const [item, one] of Object.entries(others)) (one.plan as { item: string }).item = item;
+  assert.deepEqual((await packetOf(planOf({ steps: STEPS, expects: EXPECTS, scripts: SCRIPTS }), { others })).sameCheck, ['doc-1:c-2']);
+});

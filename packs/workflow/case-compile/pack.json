@@ -334,8 +334,8 @@
     },
     {
       "path": "functions/device-history.ts",
-      "sha256": "d6f0e0567c882afb46f547b857a9ca767feb48cbad9f783d14e0db23f1a792d8",
-      "size": 11003
+      "sha256": "ae402765862880cfd824c656d4c545f5750c03581a60934a0f59c7b93e7f7acc",
+      "size": 11267
     },
     {
       "path": "functions/device-read-lines.ts",
@@ -364,8 +364,8 @@
     },
     {
       "path": "functions/failure-packet.ts",
-      "sha256": "ff0c768ed9e82d121ba466e94441dd59d66e7777c510fac9acb1fd6a0df8a6e3",
-      "size": 23345
+      "sha256": "2cc03a2aa1e916bce33ea5777dcfd949e4841d68a8a0453b62107a0a86a0b687",
+      "size": 26102
     },
     {
       "path": "functions/fetch-run.ts",
@@ -764,8 +764,8 @@
     },
     {
       "path": "functions/rework-history.ts",
-      "sha256": "e40b50ddf4379d55adca93f677c10aa780400f9be63fccf69a5fe1ca122b36d0",
-      "size": 117594
+      "sha256": "c8683207d58ba1b68d7769c8006880d1028bebc73d2690b2c7cddd3d6c6fdb19",
+      "size": 141420
     },
     {
       "path": "functions/round-position.ts",
@@ -1354,8 +1354,8 @@
     },
     {
       "path": "tools/failure-packet-inputs.ts",
-      "sha256": "62523585d8ce29bfd4215895502df6b6aae6eedc3bf188472bd5f4bfbe6de09a",
-      "size": 9698
+      "sha256": "89da8132a609dfa6de4e3f36a1f6ca437f3395d4e4c77f530ce62fbaf8ae073a",
+      "size": 11803
     },
     {
       "path": "tools/fetch-run.cli.json",

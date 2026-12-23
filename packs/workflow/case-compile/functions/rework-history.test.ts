@@ -30,6 +30,7 @@ import {
 } from './rework-history.ts';
 import { buildCompileBrief, renderCompileBriefMd, validateCompileBrief } from './authoring-brief.ts';
 import { expandText } from './length-literals.ts';
+import { hostFileLines } from './generated/skills/command-tools/plan-lowering/host-file.ts';
 
 const CASE_ID = '990000000000000301';
 const OTHER_CASE_ID = '990000000000000399';
@@ -1029,7 +1030,156 @@ test('a host step is found by its prompt line, with the paths the gateway hides 
   const at = (command: string, competingCommands: string[] = []) => findCommandInSession(session, command, { competingCommands });
   assert.match(at('ss -tln | grep 18080').excerpt!, /192\.0\.2\.1:18080/);
   assert.match(at(script).excerpt!, /GATE_OK/);
+  assert.doesNotMatch(at('ss -tln | grep 18080').excerpt!, /GATE/, 'the reply ends where the next command begins, scrolled as it is');
   assert.match(at('cat /tmp/c1.log').excerpt!, /BACKEND_CONN=1/);
   assert.equal(at('cat /tmp/c1.log', ['cat /tmp/c1.log', 'cat /tmp/c2.log']).ambiguous, true, 'two commands that differ in a hidden path only');
   assert.equal(at('pkill -f c1.py').found, false);
+});
+
+const RUN = 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', PY = 'python3 <internal-path>', PACKED = /[A-Za-z0-9+/=]{300}/;
+const call = (object: string, method: string, args: string[], keywords: Record<string, unknown> = {}, description = '合成步骤') => ({ object, method, args, keywords, description });
+const asBlocks = (steps: Array<ReturnType<typeof call>>) => ({ blocks: steps.map(({ description, ...rest }, at) => ({ id: `b${at + 1}`, kind: 'STEP', description, call: rest })) });
+/** A script of so many lines, each of which stands in no other script. */
+const program = (name: string, lines: number, first = 'import socket') => [first, ...Array.from({ length: lines }, (_, n) => `print("${name} line ${n}", ${n} * 7)`)].join('\n') + '\n';
+const times = (text: string, part: string): number => text.split(part).length - 1;
+/** One round of a case: the plan that ran, and the sessions and the log it left. */
+function ranRound(round: number, data: Record<string, unknown>, sessions: Record<string, string>, logText = '') {
+  const ids = buildCaseIdSet(CASE_ID), names = Object.keys(sessions);
+  const plan = parsePriorPlanSnapshot({ item: CASE_ID, handling: 'handled', plan_run: RUN, slots: { plan: [{ text: '合成计划', quotes: [], data: { bucket: 'bed-a', blocks: [], replacements: [], steps: [], expects: [], ...data } }] } }, ids);
+  const deviceEvidence = extractCaseDeviceEvidence({ round, returnsIndex: { jobs: [{ job: 'j', plan_run: RUN, rows: [{ item: CASE_ID, verdict: 'fail', log: 'log.txt', sessions: Object.fromEntries(names.map((name) => [name, name])) }] }] }, caseIds: ids,
+    sessionTexts: new Map(names.map((name) => [name, { path: name, text: sessions[name]! }])), logText, logPath: 'log.txt', priorPlan: plan })!;
+  return { round, planSource: `prior/${round}.json`, plan, deviceEvidence, gateRefusals: [], acceptedNotices: [], errorSignatures: ['runner_fail:x'],
+    attribution: { round, sourceFile: `notes/${round}.json`, confidence: 'hypothesis' as const, judged: `合成结论 ${round}`, remedy: '改顺序', evidenceQuotes: [] } };
+}
+const historyOf = (rounds: Array<ReturnType<typeof ranRound>>, maxChars = 0) => renderPriorRoundsMarkdown({ caseRef: CASE_ID, currentRound: rounds.length + 1, rounds, streak: analyzeRoundHistory({ currentRound: rounds.length + 1, attemptLimit: 7, rounds }), maxChars });
+const session = (host: string, ...answers: Array<[string, ...string[]]>): string => answers.map(([line, ...reply]) => `${host}# ${[line, ...reply].join('\n')}\n`).join('') + `${host}# `;
+const hidden = (line: string): string => line.replace(/\/tmp\/[^\s;]*/g, '<internal-path>');
+
+test('a step that only sends a file is one short line of the plan and no step whose output is looked for; what the file did not compile to is shown', () => {
+  const text = program('peer', 160), sent = hostFileLines('/tmp/peer.py', text);
+  assert.ok(sent.length > 3, `${sent.length} parts`);
+  const steps = [...sent.map((line) => call('host1', 'shell', [line], { timeout: 20 })), call('host1', 'shell', ['python3 /tmp/peer.py 18612 | tail -1'])];
+  for (const data of [{ steps }, asBlocks(steps)]) {
+    const answered = (last: string[]) => session('host1', ...sent.map((line, n): [string, ...string[]] => [hidden(line), ...(n < sent.length - 1 ? [] : last)]), [hidden('python3 /tmp/peer.py 18612 | tail -1'), 'GOT 5 REQUESTS']);
+    const good = ranRound(1, data, { 'host1.txt': answered(['FILE_OK']) }), md = historyOf([good]);
+    assert.ok(!PACKED.test(md), 'no line of the history carries the packed file');
+    assert.deepEqual(good.deviceEvidence.stepExcerpts.filter((step) => /base64|printf/.test(step.commandText)).map((step) => step.found), [], 'a file that came over whole is no output to read');
+    assert.ok(md.includes('GOT 5 REQUESTS') && md.includes('/tmp/peer.py'));
+    assert.equal(times(md, 'print("peer line 7",'), 1, 'its text stands once, a line of the program on a line of its own');
+    assert.ok(md.split('\n').some((line) => line.endsWith('| print("peer line 7", 7 * 7)')), md.slice(0, 3000));
+    const bad = historyOf([ranRound(1, data, { 'host1.txt': answered(['  File "<internal-path>", line 3', 'SyntaxError: invalid syntax']) })]);
+    assert.ok(bad.includes('SyntaxError: invalid syntax') && !PACKED.test(bad), 'a file that does not compile is told by what the host said');
+    assert.ok(historyOf([ranRound(1, data, { 'host1.txt': answered([]) })]).split('\n').some((line) => line.includes('/tmp/peer.py') && line.endsWith('no output')), 'and one that does not say it came over is no file that did');
+  }
+});
+
+test('the text of a script stands once in the history of a case, whatever the rounds and the hosts that ran it; of an older text what is gone since', () => {
+  const client = (timeout: number) => program('client', 30, `TIMEOUT = ${timeout}`), scripts = (timeout: number) => [{ name: 'client.py', purpose: '请求端', program: client(timeout) }, { name: 'answer.py', purpose: '应答端', program: program('answer', 30) }];
+  const steps = [call('bench', 'launch', ['host1', 'answer.py', '18612'], { background: 1 }), call('bench', 'launch', ['host2', 'client.py', '192.0.2.1 80'])];
+  const sessions = { 'host1.txt': session('host1', [`${PY} start 1-9c12ab34 30 answer.py 18612`, 'READY']), 'host2.txt': session('host2', [`${PY} run 1-77ab12cd 30 client.py 192.0.2.1 80`, 'NO ANSWER']) };
+  const rounds = [ranRound(1, { steps, scripts: scripts(5) }, sessions), ranRound(2, { steps, scripts: scripts(9) }, sessions), ranRound(3, { steps: [call('dut0', 'exec', ['widget on']), ...steps], scripts: scripts(9) }, sessions)];
+  const md = historyOf(rounds);
+  assert.deepEqual([times(md, '"client line 3"'), times(md, '"answer line 3"'), times(md, 'TIMEOUT = 9'), times(md, 'TIMEOUT = 5')], [1, 1, 1, 1], md);
+  assert.equal(times(md.slice(md.indexOf('- Round 3 '), md.indexOf('### Previous round (round 3) full plan')), 'answer.py'), 0, 'a step that only moved down by one is no difference between the rounds');
+  const twice = hostFileLines('/tmp/a.py', program('peer', 30)), again = hostFileLines('/tmp/b.py', program('peer', 30));
+  const both = historyOf([ranRound(1, { steps: [...twice.map((line) => call('host1', 'shell', [line])), ...again.map((line) => call('host2', 'shell', [line]))] }, {})]);
+  assert.deepEqual([times(both, '"peer line 3"'), both.includes('/tmp/a.py'), both.includes('/tmp/b.py')], [1, true, true], 'one text sent to two hosts');
+});
+
+test('when the history is too long the differences of the older rounds go first and the outputs of the last round last, and what is left out is said', () => {
+  const steps = (round: number) => [call('bench', 'launch', ['host1', 'client.py', `192.0.2.${round} 80`]), ...Array.from({ length: 12 }, (_, n) => call('dut0', 'exec', [`widget set r${round} n${n}`]))];
+  const rounds = [1, 2, 3, 4].map((round) => ranRound(round, { steps: steps(round), scripts: [{ name: 'client.py', purpose: '请求端', program: program('client', 400, `ROUND = ${round}`) }] },
+    { 'host1.txt': session('host1', [`${PY} run 1-77ab12cd 30 client.py 192.0.2.${round} 80`, `KEY EVIDENCE ${round}`]), 'dut0.txt': session('dut0', ...Array.from({ length: 12 }, (_, n): [string, string] => [`widget set r${round} n${n}`, `reply r${round} n${n}`])) }));
+  // What each part of the history is known by, in the order they are to go, and the budget at which each is gone.
+  const parts = { 'the plan of round 1': 'initial step', 'what round 2 changed': 'r1 n11', 'what round 3 changed': 'r2 n11', 'what round 4 changed': 'r3 n11', 'the text of the script': '"client line 200"', 'the plan that ran last': 'full plan summary', 'its outputs': 'reply r4 n5' };
+  const whole = historyOf(rounds), gone = new Map<string, number>();
+  for (const [part, words] of Object.entries(parts)) assert.ok(whole.includes(words), part);
+  for (let budget = whole.length; budget >= 4_000; budget -= 100) {
+    const md = historyOf(rounds, budget);
+    assert.ok(md.length <= budget && !/truncated \d+ chars/.test(md), `${md.length} of ${budget}: nothing is cut off at the end`);
+    for (const [part, words] of Object.entries(parts)) if (!md.includes(words) && !gone.has(part)) gone.set(part, budget);
+    for (const words of ['KEY EVIDENCE 4', 'reply r4 n0', 'reply r4 n11', '合成结论 4']) assert.ok(md.includes(words), `${budget}: ${words}`);
+    assert.equal(md.includes('omissions disclosure'), budget < whole.length, 'what is left out is said');
+  }
+  assert.deepEqual([...gone.keys()], Object.keys(parts).slice(0, -1), JSON.stringify([...gone]));
+});
+
+test('a step of a host is looked for in the session of that host only, and a script step is of the host it is given', () => {
+  const start = (host: string) => call('bench', 'launch', [host, 'answer.py', '18612'], { background: 1 }), read = (host: string) => call('bench', 'printed', [host, 'answer.py']), client = call('bench', 'launch', ['host1', 'client.py', '1']);
+  const scripts = [{ name: 'answer.py', purpose: '应答端', program: 'print(1)\n' }, { name: 'client.py', purpose: '请求端', program: 'print(2)\n' }];
+  const running = (host: string, id: string, got: string) => [[`${PY} start 1-${id} 30 answer.py 18612`, `READY ON ${host}`, `[answer.py running, call 1-${id}]`], [`${PY} show 1-${id} 0 answer.py`, got, `[answer.py running, call 1-${id}]`]] as Array<[string, ...string[]]>;
+  const steps = [client, start('host1'), start('host2'), read('host1'), read('host2'), call('host1', 'shell', ['cat /tmp/one.log']), call('host2', 'shell', ['cat /tmp/two.log'])];
+  const sessions = { 'host1.txt': session('host1', [`${PY} run 1-5512ab34 30 client.py 1`, 'OK'], ...running('host1', '9c12ab34', 'GOT 5'), ['cat <internal-path>', 'LOG ONE']), 'host2.txt': session('host2', ...running('host2', '77ab12cd', 'GOT 0'), ['cat <internal-path>', 'LOG TWO']) };
+  for (const data of [{ steps, scripts }, { ...asBlocks(steps), scripts }]) {
+    const { deviceEvidence } = ranRound(1, data, sessions);
+    assert.deepEqual(deviceEvidence.stepExcerpts.map((step) => [step.sessionName, /READY ON \w+|GOT \d|LOG \w+|OK/.exec(step.excerpt ?? '')?.[0]]),
+      [['host1.txt', 'OK'], ['host1.txt', 'READY ON host1'], ['host2.txt', 'READY ON host2'], ['host1.txt', 'GOT 5'], ['host2.txt', 'GOT 0'], ['host1.txt', 'LOG ONE'], ['host2.txt', 'LOG TWO']]);
+    // The call on the second host never reached its terminal, and then its session did not come back at all.
+    for (const [without, host2] of [['typed nothing', { 'host2.txt': 'host2# ' }], ['no session', {}]] as const) {
+      const round = ranRound(1, data, { 'host1.txt': sessions['host1.txt'], ...host2 }), last = round.deviceEvidence.stepExcerpts[4]!;
+      assert.deepEqual([last.found, last.excerpt], [false, undefined], `${without}: what the first host printed is not the output of the second`);
+      const said = historyOf([round]).split('\n').filter((line) => line.startsWith('  · ') && line.includes('answer.py'));
+      assert.equal(said.filter((line) => line.includes('host2')).length, 2, `${without}: a step whose output is missing names its host\n${said.join('\n')}`);
+    }
+  }
+});
+
+test('the first command after a login stands without a prompt, and a line that scrolled sideways may begin inside a path: both are found, and a host whose session did not come back is named', () => {
+  const stop = 'pkill -f peer.py; rm -f /tmp/peer.py /tmp/peer.log', start = 'nohup python3 /tmp/peer.py 192.0.2.1 18612 >/tmp/peer.log 2>&1 </dev/null &', read = 'cat /tmp/peer.log';
+  const seen = (line: string, from: string): string => `\r<${hidden(line.slice(line.indexOf(from)))}\r`, steps = [stop, start, read, stop].map((line) => call('host1', 'shell', [line]));
+  const replies = (data: typeof steps, lines: string[]) => ranRound(1, { steps: data }, { 'host1.txt': lines.join('\n') }).deviceEvidence.stepExcerpts.map((step) => step.excerpt?.split('\n').slice(1).join('|'));
+  for (const first of [seen(stop, 'm -f /tmp/peer.py'), hidden(stop)])
+    assert.deepEqual(replies(steps, [first, 'GONE ONE', `host1# ${seen(start, 'eer.py 192')}`, '[1] 4711', `host1# ${hidden(read)}`, ...Array.from({ length: 30 }, (_, n) => `GOT ${n}`), `host1# ${seen(stop, 'm -f /tmp/peer.py')}`, 'GONE TWO', 'host1# ']),
+      ['GONE ONE', '[1] 4711', Array.from({ length: 30 }, (_, n) => `GOT ${n}`).join('|'), 'GONE TWO'], first);
+  const [list, wait] = ['ss -tln', 'sleep 1'].map((line) => call('host1', 'shell', [line])) as [typeof steps[0], typeof steps[0]];
+  assert.deepEqual(replies([list, wait], ['ss -tln', 'sleep 1', 'host1# another', '[1]+  Done', 'host1# ss -tln', 'LISTEN 18612', 'host1# sleep 1', 'host1# ']), ['LISTEN 18612', ''], 'an echo ahead of its prompt is no run of its own');
+  assert.deepEqual(replies([list, wait, list], ['ss -tln', 'LISTEN 1', 'host1# sleep 1', 'host1# ss -tln', 'LISTEN 2', 'host1# ']), ['LISTEN 1', '', 'LISTEN 2'], 'and a first command that is sent again later is two');
+  assert.deepEqual(replies([start, start.replace('192.0.2.1', '192.0.2.2')].map((line) => call('host1', 'shell', [line])), ['host1# true', `host1# ${seen(start, '18612 >')}`, 'ONE OF TWO', 'host1# ']), [undefined, undefined], 'a visible part that two commands end with tells neither');
+  // Output that does not end its line leaves the next prompt in the middle of one; and of what stands without a space behind a path the gateway hides an "&&" with it.
+  const [code, gate] = ["curl -s -w '%{http_code}' http://192.0.2.1/", "python3 -m py_compile /tmp/peer.py&&printf 'GATE_%s\\n' OK"].map((line) => call('host1', 'shell', [line])) as [typeof steps[0], typeof steps[0]];
+  assert.deepEqual(replies([code, steps[2]!, gate], [`host1# ${code.args[0]}`, `200host1# ${hidden(read)}`, 'READY', `host1# python3 -m py_compile <internal-path> 'GATE_%s\\n' OK`, 'GATE_OK', 'host1# ']), ['200', 'READY', 'GATE_OK']);
+  // The log says that a host ran a command. Of a name it does not say that of, nobody can tell whose session is missing.
+  const notice = (log: string) => ranRound(1, { steps: [call('bench', 'host2', [read]), call('host1', 'shell', ['ss -tln'])] }, { 'host1.txt': session('host1', ['ss -tln', 'LISTEN']), 'front_192.0.2.9.txt': 'dut0# ' }, log).deviceEvidence.stepExcerpts[0]!.missingNotice!;
+  assert.deepEqual([/host2/.test(notice(`2026-01-01 00:00:01 host2 executes command: ${hidden(read)}`)), /host2/.test(notice(''))], [true, false]);
+});
+
+test('a long reply keeps its beginning and its end and says what is between them, a step that printed nothing says so, and a long command does not take the place of its reply', () => {
+  const reply = Array.from({ length: 200 }, (_, n) => `counter ${n} is ${n * 3}`), long = `printf '${'x'.repeat(2000)}' | wc -c`;
+  const md = historyOf([ranRound(1, { steps: [call('dut0', 'exec', ['show widget counters']), call('dut0', 'exec', ['widget off']), call('dut0', 'exec', [long]), call('dut0', 'exec', ['show widget end'])] },
+    { 'dut0.txt': session('dut0', ['show widget counters', ...reply], ['widget off'], [long, 'COUNTED 2000'], ['show widget end', 'END']) })]).split('- Device session tail excerpt')[0]!;
+  assert.ok(md.includes('counter 0 is 0') && md.includes('counter 199 is 597') && !md.includes('counter 100 is'), md);
+  assert.match(md, /\d+ lines, \d+ characters left out/);
+  assert.ok(md.includes('COUNTED 2000'));
+  assert.equal(md.split('\n').filter((line) => line.startsWith('  · ') && line.includes('widget off') && line.endsWith('no output')).length, 1);
+});
+
+test('two plans are compared by what they send and what they expect of it, whatever their steps are called, where they stand and in which form they are written', () => {
+  const ids = buildCaseIdSet(CASE_ID), snapshot = (data: Record<string, unknown>) => parsePriorPlanSnapshot({ item: CASE_ID, slots: { plan: [{ data: { steps: [], blocks: [], expects: [], ...data } }] } }, ids);
+  const steps = [call('dut0', 'exec', ['widget on']), call('dut0', 'exec', ['widget pool "p1"']), call('host1', 'shell', ['probe 192.0.2.1'], { timeout: 20 }), call('time', 'sleep', ['5']), call('dut0', 'exec', ['show widget pool'])];
+  const inSteps = (list: typeof steps, reads: Record<string, string>) => snapshot({ steps: list, expects: Object.entries(reads).map(([text, command]) => ({ text, after: list.findIndex((step) => step.args[0] === command) + 1 })) });
+  const first = inSteps(steps, { 'p1 up': 'show widget pool', PONG: 'probe 192.0.2.1' });
+  const blocks = asBlocks(steps).blocks.map((block) => ({ ...block, id: `${block.id}_again`, assertions: { 'show widget pool': [{ id: 'a1', output: `${block.id}_again`, op: 'found', literal: 'p1 up' }], 'probe 192.0.2.1': [{ id: 'a2', output: `${block.id}_again`, op: 'found', literal: 'PONG' }] }[block.call.args[0]!] ?? [] }));
+  assert.equal(diffPlanSnapshots(first, snapshot({ blocks: [blocks[2], ...blocks.filter((_, at) => at !== 2)] }), 1, 2).lines.length, 1, 'a step that moved is one difference, and what is expected of it none');
+  const changed = diffPlanSnapshots(first, inSteps([steps[0]!, call('dut0', 'exec', ['widget pool "p2"']), steps[2]!, call('time', 'sleep', ['9']), steps[4]!, call('dut0', 'exec', ['widget off'])], { 'p2 up': 'show widget pool', PONG: 'probe 192.0.2.1' }), 1, 2);
+  assert.deepEqual([changed.modified.length, changed.added.length, changed.removed.length], [3, 1, 0], changed.lines.join('\n'));
+  const long = (tail: string) => inSteps([call('host1', 'shell', [`printf '${'x'.repeat(900)}${tail}${'y'.repeat(900)}' >/tmp/a`])], {});
+  const [line] = diffPlanSnapshots(long('OLD_VALUE'), long('NEW_VALUE'), 1, 2).lines;
+  assert.ok(line!.includes('OLD_VALUE') && line!.includes('NEW_VALUE') && line!.length < 900, line);
+});
+
+test('the command the framework logs in to a host with is the runner\'s own, and the script after it the command of the step, also in the last step of a case', () => {
+  const at = '2026-01-01 00:00:01 ', run = 'python3 /tmp/circle-py-1a2b3c4d/py run 1-77ab12cd 5 client.py 80';
+  const log = ['#######   step2: 查询', '192.0.2.1 - sends command in enable: show widget', '#######   step3: 请求一次', 'host1 executes command: true', 'host1 executes command: shopt -s checkwinsize; stty cols 4000', `host1 executes command: ${run}`, '#######   end case: 1'].map((line) => at + line).join('\n');
+  assert.deepEqual([...runnerOwnLogCommands(log)], ['true']);
+  const plan = parsePriorPlanSnapshot({ item: CASE_ID, slots: { plan: [{ data: { blocks: [], scripts: [{ name: 'client.py', purpose: '请求端', program: 'print(1)\n' }], steps: [call('dut0', 'exec', ['show widget']), call('bench', 'launch', ['host1', 'client.py', '80'])], expects: [] } }] } }, buildCaseIdSet(CASE_ID));
+  // Neither side says the run: the commands of the log are held against the plan, and the framework's own is not another run's.
+  const evidence = extractCaseDeviceEvidence({ round: 1, returnsIndex: { jobs: [{ job: 'j', rows: [{ item: CASE_ID, verdict: 'fail', log: 'log.txt', sessions: { 'host1.txt': 'host1.txt' } }] }] }, caseIds: buildCaseIdSet(CASE_ID), sessionTexts: sess(session('host1', ['true'], [`${PY} run 1-77ab12cd 5 client.py 80`, 'ANSWER']), 'host1.txt'), logText: log, logPath: 'log.txt', priorPlan: plan });
+  assert.match(evidence!.stepExcerpts.find((step) => step.stepIndex === 2)!.excerpt!, /ANSWER/);
+});
+
+test('of a long log the writer is given the lines that say what a failed check read, and not the beginning of the case', () => {
+  const step = (n: number) => [`#######   step${n}: 第 ${n} 步`, `192.0.2.1 - sends command in config: widget set ${n}`], lines = [...Array.from({ length: 40 }, (_, n) => step(n + 2)).flat(),
+    '#######   step42: 读应答端', 'host1 executes command: python3 /tmp/circle-py-1a2b3c4d/py show 1-9c12ab34 0 answer.py', '#### Fail Num 1: fail to find SCRIPT_ENDED in : ', 'host1 上的 answer.py：脚本以退出码 1 结束', ...step(43), '################# The failed check point num:   1   ####', '#### Fail Num 1: fail to find: SCRIPT_ENDED'];
+  const evidence = extractCaseDeviceEvidence({ round: 1, returnsIndex: returnsDoc(RUN, { item: CASE_ID, verdict: 'fail', log: 'log.txt', sessions: {} }), caseIds: buildCaseIdSet(CASE_ID), sessionTexts: new Map(), logText: lines.map((line) => `2026-01-01 00:00:01 ${line}`).join('\n'), logPath: 'log.txt' })!;
+  assert.deepEqual(evidence.logExcerpt.split('\n').map((line) => line.slice(20)), [lines[80], lines[81], lines[82]!.trim(), lines[83]]);
 });

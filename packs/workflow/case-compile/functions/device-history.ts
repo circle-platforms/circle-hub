@@ -1,6 +1,7 @@
 import { DEVICE_OUTPUT_NOT_LOCAL, PRIOR_DEVICE_HISTORY_DISCLAIMER, type CompileBriefV1 } from './authoring-brief.ts';
 import { LEADING_PROMPT, LOG_STAMP } from './delivery.ts';
 import { isRecord } from './text.ts';
+import { scriptLogins } from './failure-packet.ts';
 import { scriptLine } from './generated/skills/command-tools/plan-lowering/host-script.ts';
 import FORMAT from '../tables/workbook-format.json' with { type: 'json' };
 
@@ -74,8 +75,9 @@ export function sessionCommandCount(session: string): number {
 export interface StepCommand { step: number; by: string; mode: string | null; command: string }
 export function stepCommands(log: string): StepCommand[] {
   const found: StepCommand[] = [];
+  const lines = log.replace(/\r/g, '').split('\n'), logins = scriptLogins(lines);
   let open: number | null = null;
-  for (const raw of log.replace(/\r/g, '').split('\n')) {
+  for (const [at, raw] of lines.entries()) {
     const line = raw.replace(LOG_STAMP, '');
     const mark = /^#{4,}\s+step\s*(\d+)\s*:/.exec(line);
     // A statement of the preparation range is a call the deployment declared before the case, not a command of the case.
@@ -85,7 +87,8 @@ export function stepCommands(log: string): StepCommand[] {
     const device = /^(\S+) - sends command in (\S+): (.*)$/.exec(line);
     const host = device ? null : /^(\S+) executes command: (.*)$/.exec(line);
     const script = host && scriptLine(host[2]!);
-    if (script === '') continue;
+    // What the framework logs in to the host with and what the runner sends for itself come before the command of the step.
+    if (script === '' || logins.has(at)) continue;
     if (device) found.push({ step: open, by: device[1]!, mode: device[2]!, command: device[3]!.trim() });
     else if (host) found.push({ step: open, by: host[1]!, mode: null, command: script ?? host[2]!.trim() });
     if (device || host) open = null;

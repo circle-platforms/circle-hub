@@ -4,9 +4,9 @@
 import { readFileSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { buildFailurePacket, checkedCall, failedChecksOfLog, packetProblems, renderFailurePacket, type FailurePacket, type PacketFile, type PlanSent, type PacketRejection, type PacketRound } from '../functions/failure-packet.ts';
+import { buildFailurePacket, checkedCall, failedChecksOfLog, packetProblems, renderFailurePacket, type FailurePacket, type FailurePacketInput, type PacketFile, type PlanSent, type PacketRejection, type PacketRound } from '../functions/failure-packet.ts';
 import { commandPath, nodeBlock, type BriefKnowledge } from '../functions/authoring-brief.ts';
-import { parsePriorPlanSnapshot, type PriorPlanSnapshot, type PriorRoundRecord } from '../functions/rework-history.ts';
+import { callName, parsePriorPlanSnapshot, planShown, scriptHost, textsGiven, type PlanShown, type PriorPlanSnapshot, type PriorRoundRecord } from '../functions/rework-history.ts';
 import { isRecord } from '../functions/text.ts';
 import { readSlots } from '../functions/slots.ts';
 import { planDataOf } from '../functions/subject.ts';
@@ -14,14 +14,35 @@ import { hostFileTexts } from '../functions/generated/skills/command-tools/plan-
 import { scriptCall } from '../functions/generated/skills/command-tools/plan-lowering/host-script.ts';
 
 export interface FailurePacketBuilt { packet: FailurePacket; rendered: string; file: string }
-/** The steps a plan sent and what it expected of them; a file it put on a host reads as its first line. */
+/** The steps a plan sent and what it expected of them, each step with the host a script runs on; a file it put on a host reads as its first line. */
 function planSent(text: string): PlanSent | null {
   try {
     const read = readSlots(planDataOf(JSON.parse(text) as Record<string, unknown>));
     if (!read.ok) return null;
-    const lines = hostFileTexts(read.slots.steps.map((step) => ({ object: step.object, line: typeof step.args[0] === 'string' ? step.args[0] : '' })));
-    return { steps: read.slots.steps.map((step, i) => ({ ...(step.description ? { description: step.description } : {}), command: `${step.object}.${step.method}: ${scriptCall(step, read.slots.scripts ?? []) ?? lines[i]!.split('\n', 1)[0]}` })), expects: read.slots.expects.map((e) => ({ text: e.text, after: e.after })) };
+    const lines = hostFileTexts(read.slots.steps.map((step) => ({ object: callName(step), line: typeof step.args[0] === 'string' ? step.args[0] : '' }))), scripts = read.slots.scripts ?? [];
+    return { steps: read.slots.steps.map((step, i) => ({ ...(step.description ? { description: step.description } : {}), command: `${callName({ ...step, host: scriptHost(step, scripts) })}: ${scriptCall(step, scripts) ?? lines[i]!.split('\n', 1)[0]}` })), expects: read.slots.expects.map((e) => ({ text: e.text, after: e.after })) };
   } catch { return null; }
+}
+/** The kind of call a check reads: its method, and its command up to the first value in it. */
+const callKind = (call: string): string => { const line = call.indexOf(': ') + 2; return call.slice(0, line) + call.slice(line).replace(/["'].*|\d.*/s, '').trim(); };
+
+/** Room for a program of the longest kind a runner takes and the calls beside it. */
+const PLAN_CHARS = 40_000;
+/** The plan that ran, as the analyst is given it. The history before it in the same task may have given a text already. Where there is no room for all, the texts give way first, then the ends of long commands. */
+function planPart(snapshot: PriorPlanSnapshot, given: ReadonlyMap<string, string>): { calls: string[]; expects: string[]; left_out: string[] } {
+  const size = (lines: readonly string[]): number => lines.reduce((sum, line) => sum + line.length + 3, 0), fits = (one: PlanShown): boolean => size(one.calls) + size(one.expects) <= PLAN_CHARS;
+  let shown = planShown(snapshot, undefined, given);
+  for (const chars of [16_000, 8_000, 4_000, 1_600, 600, 0]) if (!fits(shown)) shown = planShown(snapshot, chars, given);
+  if (fits(shown)) return { calls: shown.calls, expects: shown.expects, left_out: shown.leftOut };
+  const left_out = [...shown.leftOut], cut = (lines: string[], room: number, what: string): string[] => {
+    const short = lines.map((line) => (line.length <= 300 ? line : `${line.slice(0, 300)} ... (${line.length - 300} characters left out)`));
+    let count = 0;
+    for (let left = room; count < short.length && short[count]!.length + 3 <= left; count++) left -= short[count]!.length + 3;
+    if (count < lines.length) left_out.push(`${what}: the last ${lines.length - count} of ${lines.length} lines`);
+    return short.slice(0, count);
+  };
+  const expects = cut(shown.expects, PLAN_CHARS / 4, 'expectations');
+  return { calls: cut(shown.calls, PLAN_CHARS - size(expects), 'calls'), expects, left_out };
 }
 
 export const packetFileOf = (outPath: string): string => join(dirname(outPath), basename(outPath, '.json') + '.packet.json');
@@ -47,16 +68,16 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
   const log = await piece(row.log), sessions: PacketFile[] = [];
   for (const name of isRecord(row.sessions) ? Object.values(row.sessions) : []) { const s = await piece(name); if (s) sessions.push(s); }
   // The plan that ran: cases/<k>/ready/<index>.json, where <index> is the name of the analysis this task asks for.
-  let plan: { file: string; text: string; summary: string } | null = null, snapshot: PriorPlanSnapshot | null = null;
+  let plan: FailurePacketInput['plan'] = null, snapshot: PriorPlanSnapshot | null = null;
   const planName = basename(params.outPath, '.json') + '.json';
   for (const k of await readdir(join(root, 'cases')).catch(() => [] as string[])) {
     const file = join('cases', k, 'ready', planName), body = await text(file);
     if (body === null) continue;
-    try { snapshot = parsePriorPlanSnapshot(JSON.parse(body), params.caseIds, 'the plan that ran'); plan = { file, text: body, summary: snapshot.text }; break; } catch { }
+    try { snapshot = parsePriorPlanSnapshot(JSON.parse(body), params.caseIds, 'the plan that ran'); plan = { file, text: body, summary: snapshot.text, ...planPart(snapshot, textsGiven(params.priorRounds ?? [])) }; break; } catch { }
   }
   const sent = plan ? planSent(plan.text) : null;
   // The cases of this round whose failed check looks for the same text in the output of the same kind of command.
-  const symptom = (checks: ReturnType<typeof failedChecksOfLog>['checks'], of: PlanSent | null): Set<string> => new Set(checks.flatMap((c) => { const call = checkedCall(c, of); return call ? [JSON.stringify([c.expected, call.replace(/["'].*|\d.*/, '').trim()])] : []; }));
+  const symptom = (checks: ReturnType<typeof failedChecksOfLog>['checks'], of: PlanSent | null): Set<string> => new Set(checks.flatMap((c) => { const call = checkedCall(c, of); return call ? [JSON.stringify([c.expected, callKind(call)])] : []; }));
   const own = log ? symptom(failedChecksOfLog(log.text).checks, sent) : new Set<string>(), sameCheck: string[] = [];
   if (own.size) {
     const readyPlans = new Map<string, string>();

@@ -130,6 +130,14 @@ test('the commands a run log shows are taken one per step, and what the runner s
   assert.deepEqual(stepCommands('no step marks at all\n192.0.2.70 - sends command in config: widget on'), []);
 });
 
+test('the command of a script step is the script, and not the one the framework logs in to its host with', () => {
+  const PY = 'python3 /tmp/circle-py-1a2b3c4d/py', at = '2026-11-20 20:40:00 ';
+  const log = ['#######   step2: 启动应答端', 'hostb executes command: true', 'hostb executes command: shopt -s checkwinsize; stty cols 4000', `hostb executes command: ${PY} start 1-9c12ab34 30 answer.py 18612`,
+    '#######   step3: 自己的一步', 'hostc executes command: true', '#######   step4: 请求一次', 'hostc executes command: shopt -s checkwinsize; stty cols 4000', `hostc executes command: ${PY} run 1-77ab12cd 5 client.py 80`,
+    '#######   step5: 读应答端', `hostb executes command: ${PY} show 1-9c12ab34 0 answer.py`, '#######   end case: 990000000000000301'].map((line) => at + line).join('\n');
+  assert.deepEqual(stepCommands(log).map((row) => [row.step, row.by, row.command]), [[2, 'hostb', 'answer.py 18612'], [3, 'hostc', 'true'], [4, 'hostc', 'client.py 80'], [5, 'hostb', 'answer.py']], 'a step that itself sends true is one of the plan');
+});
+
 test('the newest run that passed shows what each of its steps sent, in the brief itself; later entries do not repeat it', () => {
   const run = (n: string) => 'run_01' + n.repeat(24), job = (n: string) => n.repeat(64), CASE7 = '990000000000000777';
   const file = parseDeviceHistory({ schema: DEVICE_HISTORY_SCHEMA, run: run('z'), fetched_at: '2026-11-20T00:00:00.000Z', status: 'fetched', elapsed_ms: 1,
