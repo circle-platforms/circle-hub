@@ -1407,7 +1407,8 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
     return null;
   };
   if ((await pendingBriefs(audits)).length) {
-    if (!afterAudit) return auditDue(c);
+    // An auditor that ended without its file has judged nothing, and one more is asked.
+    if (!afterAudit || c.audits === 1) return auditDue(c);
     stop(c, '场景保真审计没有做完：保真盲审没有交回有效判断', 'audit_unfinished');
     return null;
   }
