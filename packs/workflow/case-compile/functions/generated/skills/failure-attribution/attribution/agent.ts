@@ -9,7 +9,7 @@ export interface FailureAttributorRoleDefinition {
   body: string;
 }
 
-const TOOL_FORMAT_BOUNDARY = 'Use exact declared parameter names for every tool call: `read_file({ "file_path": "<path>" })`; this subagent writes no files (no `write_file` or `edit_file`); `ls({ "path": "<dir>" })` (don\'t pass `pattern`); `glob({ "pattern": "<glob>", "path": "<dir>" })`; `grep({ "pattern": "<literal text>", "path": "<dir or file>" })` (literal text; `|` and `.*` also work, no other regex). This subagent has no `execute` tool; don\'t call `execute` or run shell commands such as `ls`, `grep`, `node -e`, or scripts even if the host exposes them.';
+const TOOL_FORMAT_BOUNDARY = 'Use exact declared parameter names for every tool call: `read_file({ "file_path": "<path>" })`; this subagent writes no files (no `write_file` or `edit_file`); `ls({ "path": "<dir>" })` (don\'t pass `pattern`); `glob({ "pattern": "<glob>", "path": "<dir>" })`; `grep({ "pattern": "<literal text>", "path": "<dir or file>" })` (literal text; from Circle 1.26.3 on `|` and `.*` work too, before that search each word by itself; no other regex). This subagent has no `execute` tool; don\'t call `execute` or run shell commands such as `ls`, `grep`, `node -e`, or scripts even if the host exposes them.';
 
 export const FAILURE_ATTRIBUTOR_ROLE: FailureAttributorRoleDefinition = {
   agentName: 'failure-attributor',

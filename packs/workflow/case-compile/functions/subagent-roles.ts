@@ -106,7 +106,7 @@ function toolUsageBoundary(opts: {
   schemaParts.push('`ls({ "path": "<dir>" })` (don\'t pass `pattern`)');
   schemaParts.push('`glob({ "pattern": "<glob>", "path": "<dir>" })`');
   if (opts.hasGrep) {
-    schemaParts.push('`grep({ "pattern": "<literal text>", "path": "<dir or file>" })` (literal text; `|` and `.*` also work, no other regex)');
+    schemaParts.push('`grep({ "pattern": "<literal text>", "path": "<dir or file>" })` (literal text; from Circle 1.26.3 on `|` and `.*` work too, before that search each word by itself; no other regex)');
   }
   const execText = opts.hasExecute
     ? opts.executeRule!

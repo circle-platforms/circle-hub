@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { checkPlanObject } from './check-plan.ts';
 
@@ -11,4 +14,13 @@ test('a script that Python cannot compile, or that would stand in for a module o
   assert.deepEqual(found.map((problem) => [problem.code, problem.pointer]), [['script_invalid', '/scripts/1'], ['script_invalid', '/scripts/2'], ['script_invalid', '/scripts/3']]);
   assert.match(found[0]!.message, /^bad\.py: does not compile: .*SyntaxError/); assert.match(found[1]!.message, /^socket\.py: Python has a module socket of its own/); assert.match(found[2]!.message, /TabError|IndentationError/);
   assert.equal(problems([{ name: 'good.py', program: 'print(1)\n' }]).some((problem) => problem.code === 'script_invalid'), false);
+});
+
+test('Python is asked of a plain name only: of a name with a dot it would run the module that stands before the dot', { skip: process.platform === 'win32' ? 'no shell script stands in for python3 here' : false }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cc-python-')), log = join(dir, 'asked'), before = process.env.PATH;
+  writeFileSync(join(dir, 'python3'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\n`, { mode: 0o755 });
+  process.env.PATH = `${dir}:${before}`;
+  try { problems([{ name: 'this.helper.py', program: 'print(1)\n' }, { name: 'plain_name.py', program: 'print(1)\n' }]); } finally { process.env.PATH = before; }
+  const asked = readFileSync(log, 'utf8');
+  assert.deepEqual([asked.includes('this.helper'), asked.includes('plain_name')], [false, true]);
 });

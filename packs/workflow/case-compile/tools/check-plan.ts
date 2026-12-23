@@ -264,7 +264,8 @@ export function writerTerms(payload: unknown, slots: PlanSlots | null, lists: Re
 const PYTHON_CHECK = 'import importlib.util, sys\ncompile(sys.stdin.read(), "file", "exec")\nif sys.argv[1:] and importlib.util.find_spec(sys.argv[1]): sys.exit("NameTaken")';
 /** What Python has against a program: that it does not compile, or that a script beside it would import it in place of Python's own module. Null for nothing, and where there is no python3 here. */
 function pythonProblem(program: string, module?: string): string | null {
-  const ran = spawnSync('python3', ['-I', '-c', PYTHON_CHECK, ...(module === undefined ? [] : [module])], { input: program, encoding: 'utf8', timeout: 10_000 });
+  // Only a plain name is looked up: of a name with a dot Python would import, and so run, what stands before the dot. A script with such a name is refused by its shape.
+  const ran = spawnSync('python3', ['-I', '-c', PYTHON_CHECK, ...(module !== undefined && /^[A-Za-z_]\w*$/.test(module) ? [module] : [])], { input: program, encoding: 'utf8', timeout: 10_000 });
   const said = String(ran.stderr ?? '').trim().split('\n'), last = said.at(-1) ?? '';
   if (ran.error || ran.status === 0) return null;
   if (last === 'NameTaken') return `Python has a module ${module} of its own, and a script that imports it would get this file; give the script another name`;
