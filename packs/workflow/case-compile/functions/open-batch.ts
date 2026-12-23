@@ -71,10 +71,12 @@ export async function openBatchRuns(
   }
 
   const frozen = await runRecord(input.origin, input.token, planRun, retry);
+  // The record of a case that waits for a ruling is handed in with the batch. This run is where the plan runs after it find that record, so it does not leave the case out.
+  const { exclude, ...parameters } = isRecord(frozen.parameters) ? frozen.parameters : {}, left = Array.isArray(exclude) ? exclude.filter((id) => !input.also?.includes(String(id))) : [];
   const sources = Array.isArray(frozen.sources) ? frozen.sources.filter(isRecord) : [];
   const begun = await call('start_run', keyed(compile, batch, {
     pack: 'case-compile', product: open.product, build: open.build, predecessor: planRun, knowledge_of: planRun,
-    parameters: { ...(isRecord(frozen.parameters) ? frozen.parameters : {}), batch },
+    parameters: { ...parameters, ...(left.length ? { exclude: left } : {}), batch },
     inputs: {
       subject: inputOf(sources, 'subject'), contract: inputOf(sources, 'contract'), inventory: inputOf(sources, 'inventory'), profile: inputOf(sources, 'profile'),
       recomposition_run: { reference: recomposeRecord }, recomposition_result: { run: recomposeRun },

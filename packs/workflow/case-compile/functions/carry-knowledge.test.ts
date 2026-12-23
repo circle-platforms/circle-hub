@@ -8,8 +8,8 @@ const tree = (at: string, ...nodes: string[]) => treeTexts([JSON.stringify({ sch
 const reference = (at: string, path: string, n: number) => `tree:${root(at)}/${path}@${digest(n)}`;
 
 test('a reference goes under the new tree while its text stands at the same place; one whose text changed, or that no tree read before holds, is named and stays', () => {
-  const before = tree('a', node('a', 'commands/pool', [[1, 'pool <name>', { missing: '合成：待核对', parameters: ['name'] }], [2, 'show pool']]), node('a', 'manual/%E5%90%88%E6%88%90%20%E9%A1%B5', [[3, 'A pool has 8 members at most.']]));
-  const now = tree('b', node('b', 'commands/pool', [[11, 'pool <name>', { missing: '合成：待检查', parameters: ['name'] }], [2, 'show pool']]), node('b', 'manual/%E5%90%88%E6%88%90%20%E9%A1%B5', [[13, 'A pool has 16 members at most.']]));
+  const before = tree('a', node('a', 'commands/pool', [[1, 'pool <name>', { missing: '合成：待核对', drift: { missing: ['pool'], next_action: '合成：核对这条定义' }, parameters: ['name'] }], [2, 'show pool']]), node('a', 'manual/%E5%90%88%E6%88%90%20%E9%A1%B5', [[3, 'A pool has 8 members at most.']]));
+  const now = tree('b', node('b', 'commands/pool', [[11, 'pool <name>', { missing: '合成：待检查', drift: { missing: ['pool'], next_action: '合成：检查这条定义' }, parameters: ['name'] }], [2, 'show pool']]), node('b', 'manual/%E5%90%88%E6%88%90%20%E9%A1%B5', [[13, 'A pool has 16 members at most.']]));
   // The digest of the first moved with a note of the Hub that is no part of the text. The second did not move at all.
   const record = { item: 'n/1', note: `见 ${reference('a', 'commands/pool', 1)}，和下一条`, sources: [reference('a', 'commands/pool', 2)], lines: 3 };
   assert.deepEqual(underTree(record, [before], now), { value: { item: 'n/1', note: `见 ${reference('b', 'commands/pool', 11)}，和下一条`, sources: [reference('b', 'commands/pool', 2)], lines: 3 }, changed: [] });

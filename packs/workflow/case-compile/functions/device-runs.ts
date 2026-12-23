@@ -22,6 +22,8 @@ export interface RunStep {
   reads?: string;
   /** It was sent to a test host. */
   host?: true;
+  /** What its check was given in place of a reply: the answer to another command of that host (host-reply.ts). */
+  misread?: string;
   /** The file of the session the answer was read in, where it is not the log of the run. */
   file?: string;
   /** A part of the answer is not in `reply`. */
@@ -29,9 +31,9 @@ export interface RunStep {
 }
 /**
  * One run of one case. `round` counts the rounds of the compile that reached a device, from 1; `returns` is the directory of its device returns and `plan` the file of the plan that ran.
- * A pass whose checks were given the reply of another command says nothing of the plan, and its verdict is inconc here. `beginning_missing`: the log came back without its first steps.
+ * A pass whose checks were given the reply of another command says nothing of the plan, and its verdict is inconc here, with `misread`. `beginning_missing`: the log came back without its first steps.
  */
-export interface CaseRun { case: string; round: number; verdict: string; returns: string; plan: string; log: string; steps: readonly RunStep[]; beginning_missing?: true }
+export interface CaseRun { case: string; round: number; verdict: string; returns: string; plan: string; log: string; steps: readonly RunStep[]; misread?: true; beginning_missing?: true }
 /** One answer of a device to a command that only reads: the command as it was sent, the answer line by line, and the file it stands in. */
 export interface PastOutput { case: string; round: number; verdict: string; command: string; lines: string[]; log: string }
 
@@ -45,13 +47,13 @@ export const pastOutputs = (runs: readonly CaseRun[], place: string): PastOutput
 /** Whether a run sent this command and every answer to it was empty. Where the command is not among the steps nothing is known of it. */
 export const printedNothing = (steps: readonly RunStep[] | null | undefined, command: string): boolean => {
   const answers = steps?.filter((step) => step.command.trim() === command.trim()) ?? [];
-  return answers.length > 0 && answers.every((step) => step.reply.trim() === '');
+  return answers.length > 0 && answers.every((step) => step.reply.trim() === '' && step.misread === undefined);
 };
 
 /** Whether a run looked names up and no answer it printed came from a server that had one: a check that finds "Got answer:" passes on a failure too. */
 export const lookupsFailed = (steps: readonly RunStep[] | null | undefined): boolean => {
-  const answers = steps?.filter((step) => /\bdig\s/.test(step.command) && step.reply.trim() !== '') ?? [];
-  return answers.length > 0 && !answers.some((step) => /status: (?!SERVFAIL|REFUSED)[A-Z]+/.test(step.reply));
+  const answers = (steps ?? []).filter((step) => /\bdig\s/.test(step.command)).map((step) => step.misread ?? step.reply).filter((answer) => answer.trim() !== '');
+  return answers.length > 0 && !answers.some((answer) => /status: (?!SERVFAIL|REFUSED)[A-Z]+/.test(answer));
 };
 
 /**
@@ -75,7 +77,7 @@ export function stepsOfLog(text: string): RunStep[] | null {
     const step = steps.at(-1), k = answers.findIndex((one) => one.length);
     if (step && k >= 0) {
       const owner = step.host && scriptLine(step.command) === null ? replyOwner(printed[k]!.join('\n'), toHost.get(step.call)!).kind : 'own';
-      if (owner !== 'other' && owner !== 'none') step.reply = answers[k]!.join('\n');
+      if (owner === 'other' || owner === 'none') step.misread = answers[k]!.join('\n'); else step.reply = answers[k]!.join('\n');
     }
     answers = []; printed = []; into = null;
   };
@@ -160,8 +162,8 @@ export async function compileRuns(params: { root: string; run: string; knowledge
           const log = await read(row.log), logged = stepsOfLog(log ?? ''), ran = known && (params.own?.has(autoid) || sessions.length) ? await planIn(join(root, round), known.item, known.index) : null;
           // The sessions hold every answer, the log only those a check read.
           const steps = sessions.length && ran ? await stepsOfSessions({ index: batch.index, row, log, sessions, dir: relative(root, batch.dir), plan: ran.plan, planRun: typeof job.plan_run === 'string' ? job.plan_run : '', read, onHost }).catch(() => null) ?? logged : logged;
-          const verdict = row.verdict === 'pass' && log !== null && misreadChecks(log, 'passed').length ? 'inconc' : String(row.verdict ?? '');
-          if (steps?.length) runs.push({ case: autoid, round: n, verdict, ...(steps === logged && beginningMissing(log ?? '') ? { beginning_missing: true as const } : {}), returns: relative(root, batch.dir), plan: ran ? relative(root, ran.file) : '', log: typeof row.log === 'string' ? join(relative(root, batch.dir), row.log) : '', steps: steps.map((step) => { const place = step.host ? null : placeOf(step.command); return place === null ? step : { ...step, reads: place }; }) });
+          const misread = row.verdict === 'pass' && log !== null && misreadChecks(log, 'passed').length > 0;
+          if (steps?.length) runs.push({ case: autoid, round: n, verdict: misread ? 'inconc' : String(row.verdict ?? ''), ...(misread ? { misread } : {}), ...(steps === logged && beginningMissing(log ?? '') ? { beginning_missing: true as const } : {}), returns: relative(root, batch.dir), plan: ran ? relative(root, ran.file) : '', log: typeof row.log === 'string' ? join(relative(root, batch.dir), row.log) : '', steps: steps.map((step) => { const place = step.host ? null : placeOf(step.command); return place === null ? step : { ...step, reads: place }; }) });
         }
       }
     }

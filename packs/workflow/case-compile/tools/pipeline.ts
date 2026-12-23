@@ -67,6 +67,8 @@ export interface CaseState {
   stage: Stage; attempts: { recompose: number; write: number };
   stopped?: string; stop_kind?: StopKind; review?: string[];
   device_passed?: boolean;
+  /** The plan was taken along by a renewal, and no writer has had it since. */
+  taken_along?: true;
   /** The batch the case is in, for a compile of more than one batch: from the second batch on its recomposition goes to the batch's own runs (functions/batch-runs.ts). */
   batch?: number;
   record_accepted?: boolean;
@@ -492,6 +494,15 @@ async function setAuditAside(c: CaseState): Promise<void> {
   if (existsSync(audits)) await rename(audits, join('cases', c.k, `audit-${c.attempts.write}-${Date.now()}`)).catch(() => undefined);
 }
 
+/** A plan of which no draft is kept names the record it was written from. After a renewal the Hub has another one for the case, and its check refuses the plan for a field that no writer fills. */
+async function boundToRecord(state: PipelineState, c: CaseState): Promise<void> {
+  const file = writerFile(c), own = await readJson(file).catch(() => null), proof = overlayOf(readLateFile(state.plan_dir, state.plan_run), c.plan.item)?.recomposition, bound = ofRecord(own, proof);
+  if (own === null || !isRecord(proof) || bound === own) return;
+  const before = (await writerBytes(file))!, written = collapseJsonText(planText(bound));
+  await replaceFile(file, written);
+  sameInWords(c, before, written);
+}
+
 async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gates, 'run'> & Partial<Gates>, note?: string): Promise<Action> {
   const file = writerFile(c);
   await pruneStrayPlanFiles(join('cases', c.k, 'plan'), `${c.plan.index}.json`);
@@ -503,6 +514,7 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   note = [note, await deviceReadReference(state, c, gates).catch(() => undefined)].filter(Boolean).join('; ') || undefined;
   // Of 29 writers of a rework 15 read the plan as it was sent first and four never opened the file they had to change.
   const beside = await giveBackDraft(c);
+  if (beside === null) await boundToRecord(state, c);
   if (beside !== null) note = [note, `The output file ${file} already holds the plan of this case as its writer handed it in (plan-ir@1)${beside.length ? `, with ${beside.join(', ')} beside it` : ''}`].filter(Boolean).join('; ');
   else if (await readJson(file).catch(() => null) !== null) note = [note, `The output file ${file} holds the last plan of this case as the program sent it (slots.plan, with the fields of tools/plan-fields.md); no draft of it was kept. check-plan.ts takes a plan in this form too, so it can be changed in place`].filter(Boolean).join('; ');
   const prior = c.prior ?? [];
@@ -512,7 +524,7 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   if (brief.code !== 0) throw new Error(`生成编写任务失败（${c.autoid}）：${words(brief)}`);
   const found = await writerBytes(file);
   c.draft_sha256 = found ? digestOf(found) : '';
-  c.stage = 'writing'; c.attempts.write = attempt; delete c.carry; delete c.pending; delete c.judge_gate; delete c.device_passed; c.audits = 0;
+  c.stage = 'writing'; c.attempts.write = attempt; delete c.carry; delete c.pending; delete c.judge_gate; delete c.device_passed; delete c.taken_along; c.audits = 0;
   c.action = taskFor(c, 'write', WRITER, brief.stdout.trim());
   return c.action;
 }
@@ -1155,7 +1167,7 @@ async function onlyProved(state: PipelineState, c: CaseState, run: ToolRun): Pro
   if (!problems.length || !problems.every((row) => PROVED_ON_DEVICE.has(String(row.code)))) return false;
   const absent = problems.filter((row) => row.code === 'absence_alone'), lookups = problems.some((row) => row.code === 'failed_lookup_passes');
   if (!absent.length && !lookups) return true;
-  const own = new Set([c.autoid]), { runs } = await compileRuns({ root: process.cwd(), run: state.plan_dir, knowledge: null, own, others: false }), last = runs.find((one) => one.verdict === 'pass');
+  const own = new Set([c.autoid]), { runs } = await compileRuns({ root: process.cwd(), run: state.plan_dir, knowledge: null, own, others: false }), last = runs.find((one) => one.verdict === 'pass' || one.misread);
   const plan = await readJson(writerFile(c)).catch(() => null), data = isRecord(plan) && isRecord(plan.slots) && Array.isArray(plan.slots.plan) && isRecord(plan.slots.plan[0]) ? plan.slots.plan[0].data : plan, blocks = isRecord(data) && Array.isArray(data.blocks) ? data.blocks : [];
   return !(lookups && lookupsFailed(last?.steps)) && absent.every(({ pointer }) => {
     const block: unknown = blocks[Number(/\/blocks\/(\d+)\//.exec(String(pointer))?.[1])], call = isRecord(block) && isRecord(block.call) && Array.isArray(block.call.args) ? String(block.call.args[0]) : null;
@@ -1784,7 +1796,7 @@ async function takeCarried(state: PipelineState, cases: CaseState[], carriedBy: 
   for (const c of regate) {
     // Its audit was of the plan as the runs before read it. Counted on, a plan too long for the judge would find its blind audit used and go to a writer instead.
     await setAuditAside(c);
-    c.stage = 'writing'; c.audits = 0; delete c.audit_waits; delete c.ready_sha256;
+    c.stage = 'writing'; c.audits = 0; delete c.audit_waits; delete c.ready_sha256; c.taken_along = true;
     const action = await writeEnded(state, c, g, true, passed.has(c) || c.device_passed === true, true);
     if (action) actions.push(action);
     // A plan that was ready is sent back by a check that is newer than it: that is for a writer to change, not the end of the case.
@@ -2489,7 +2501,9 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
       c.attempts = { recompose: c.record_accepted ? c.attempts.recompose : 0, write: 0 };
       back.push(c);
     } else if (c.stage === 'ready' && again.has(c)) { c.stage = 'accepted'; c.attempts.write = 0; }
-    else if (c.stage === 'auditing' && await sameWork(ready(c), writerFile(c))) c.stage = 'ready'; // a carried plan whose audit under the last pack was not over
+    // A plan that was taken along and whose audit under the last pack was not over, in the form that audit reads: it is bound to the record the Hub has now. A draft is handed in again below.
+    else if (c.stage === 'auditing' && (c.taken_along || passed.has(c)) && !isPlanIr(await readJson(writerFile(c)).catch(() => null))) { await makeWhole(c); await mkdir(dirname(ready(c)), { recursive: true }); await replaceFile(ready(c), await readFile(writerFile(c))); c.stage = 'ready'; }
+    else if (c.stage === 'auditing' && await sameWork(ready(c), writerFile(c))) c.stage = 'ready';
     else if (c.stage === 'auditing') { c.stage = 'accepted'; await giveBackDraft(c); if (isPlanIr(await readJson(writerFile(c)).catch(() => null))) handedIn.push(c); else c.attempts.write = 0; }
     else if (c.stage === 'writing') { c.stage = 'accepted'; c.attempts.write = 0; }
     else if (c.stage === 'recomposing') { c.stage = 'queued'; c.attempts.recompose = 0; }
@@ -2542,7 +2556,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     (c.prior ??= []).push({ plans: join(base, 'prior-plans'), returns: failed.dir, ...(failed.notes ? { notes: failed.notes } : {}), ...(failed.attribution && isAttribution(failed.attribution) ? { attribution: failed.attribution } : {}), ...(others.length ? { misread: true as const } : {}) });
     await giveBackRun(c);
     const unsent = neverSent(failed.row) ? await diagnosesOf(failed) : '';
-    c.carry = others.length ? `The checks of the last run were given the replies of other host commands (${others.slice(0, 3).join('; ').slice(0, 300)}), so that run says nothing of this plan. The plan may be handed in as it is` : unsent ? `The runner sent the device nothing of the last plan. Its reason: ${unsent}` : unread.has(c) ? 'This case did not pass its last run, and is written again under a newer version of the pack. See the task file for its last plan, device returns and failure analysis' : ruled.has(c) ? 'The user has ruled on what this case was left out for, and it is written again with new rounds. The ruling is in the task file, beside its last plan, device returns and failure analysis' : unsettled.has(c) ? 'An earlier version of the pack left this case out for a conflict with the manual that its analysis had not given as the cause. Nobody has ruled on it. It is written again with new rounds: see the task file for its last plan, device returns and failure analysis' : 'This case used its device rounds under an earlier version of the pack without passing, and is written again with new rounds. See the task file for its last plan, device returns and failure analysis';
+    c.carry = others.length ? `The checks of the last run were given the replies of other host commands (${others.slice(0, 3).join('; ').slice(0, 300)}), so that run says nothing of this plan. The plan may be handed in as it is` : unsent ? `The runner sent the device nothing of the last plan. Its reason: ${unsent}` : unread.has(c) ? 'This case did not pass its last run, and is written again under a newer version of the pack. See the task file for its last plan, device returns and failure analysis' : corrected.includes(c) ? 'The manual text that this case was in conflict with is another one now, and the case is written again with new rounds. Nobody has ruled on the conflict. See the task file for its last plan, device returns and failure analysis' : ruled.has(c) ? 'The user has ruled on what this case was left out for, and it is written again with new rounds. The ruling is in the task file, beside its last plan, device returns and failure analysis' : unsettled.has(c) ? 'An earlier version of the pack left this case out for a conflict with the manual that its analysis had not given as the cause. Nobody has ruled on it. It is written again with new rounds: see the task file for its last plan, device returns and failure analysis' : 'This case used its device rounds under an earlier version of the pack without passing, and is written again with new rounds. See the task file for its last plan, device returns and failure analysis';
   }
   for (const c of recordBefore) {
     c.after_record = c.carry === undefined ? {} : { carry: c.carry };

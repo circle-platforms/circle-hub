@@ -239,8 +239,8 @@
     },
     {
       "path": "functions/carry-knowledge.ts",
-      "sha256": "7032f5aa02f034a49620ca2f8852acdd84e85cdff943ece89dab212fca3924e7",
-      "size": 6151
+      "sha256": "f553cf4178b7a74c9217dbe96ce388ccf9e1b040dc89af88ad7472308f0b5971",
+      "size": 6385
     },
     {
       "path": "functions/carry-plans.ts",
@@ -349,8 +349,8 @@
     },
     {
       "path": "functions/device-runs.ts",
-      "sha256": "51f85b81444d0a7f7a068cb7d9d5de57bb54bff8ad0c0f6732a2903e799463c8",
-      "size": 14994
+      "sha256": "b4da46f48e6ad48391549b00916d4aa8ff9ceaab56b1898a001183b52dd14910",
+      "size": 15335
     },
     {
       "path": "functions/device-said.ts",
@@ -679,8 +679,8 @@
     },
     {
       "path": "functions/open-batch.ts",
-      "sha256": "735674d9a69ad1bae693007b5ca09c88689db603f5330b6bbe38cac4b52f389d",
-      "size": 8784
+      "sha256": "676427f1db7a7bdc034a71a58b33e3406eefb07fc44c476c6695338171754d1e",
+      "size": 9143
     },
     {
       "path": "functions/output-trial.ts",
@@ -1494,8 +1494,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "fe565ef6ae0c61fcc3e91d061b8b49ee7a4bdbcb73adf9978f57fc79329c73cd",
-      "size": 273925
+      "sha256": "30f5b1839b0dd38a747a81e415877d0b9c35a043589522eb39ab322173a1aeab",
+      "size": 275521
     },
     {
       "path": "tools/plan-fields.md",
