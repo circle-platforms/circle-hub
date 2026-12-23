@@ -293,7 +293,7 @@ export async function runLocalChecks(input: LocalChecksInput): Promise<LocalChec
         if (item === undefined) continue;
         const raw = { applies: 'item', item: subjectItem(item), slots: entry.slots, evidence: frozenEvidence(item, entry.slots, input.boundEvidence), context };
         let built: Row = raw;
-        let catalog: Row[] | undefined;
+        let catalog: Row[] | undefined, unread: string | undefined;
         if (check.catalog !== undefined) {
           let selected: ReturnType<typeof selectedCatalog>;
           try {
@@ -302,10 +302,13 @@ export async function runLocalChecks(input: LocalChecksInput): Promise<LocalChec
             selected = { missing: UNREADABLE_PATH };
           }
           catalog = 'entries' in selected ? selected.entries : [];
-          built = { ...raw, catalog, catalog_complete: 'entries' in selected, ...('missing' in selected ? { catalog_missing: selected.missing } : {}) };
+          unread = 'missing' in selected ? selected.missing : undefined;
+          built = { ...raw, catalog, catalog_complete: 'entries' in selected, ...(unread === undefined ? {} : { catalog_missing: unread }) };
         }
         const outcomes = await guarded(check, async () => {
           const subject = check.subject !== undefined ? await call(check.subject, built) : { item: item.id, label: item.label, location: item.location, fields: item.fields, slots: entry.slots, evidence: raw.evidence };
+          // Why the tree was not read: the selection of the Hub says it to people, in Chinese, and the one made here to the recomposer, in English.
+          if (unread !== undefined && isRecord(subject) && isRecord(subject.catalog)) subject.catalog.missing_english = unread;
           return await call(check.function, checkInput(check, subject, catalog));
         });
         for (const outcome of outcomes) result.outcomes.push({ check: check.id, item: entry.item, outcome });

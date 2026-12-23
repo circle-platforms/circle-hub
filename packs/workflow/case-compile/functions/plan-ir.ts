@@ -242,9 +242,18 @@ const parseLockedNodes = (text: string, run: Record<string, unknown>): LockedTre
   return typeof tree === 'string' ? undefined : tree;
 };
 
-/** The refusal of a plan that cannot be lowered. What is wrong with it is said in English alone, for its writer; people are told how much there is. */
-export const planNotLowered = (file: string, problems: ReadonlyArray<{ pointer?: string; message: string }>): CallFailure => new CallFailure('invalid_parameters', `计划文件 ${file} 展开不成要提交的自动化用例，有 ${problems.length} 处问题`, '请修正计划文件后重试',
-  inEnglish(`${basename(file)} cannot be lowered: ${problems.map((p) => `${p.pointer || '/'}: ${p.message}`).join('; ')}`, 'Correct the plan at these places'));
+const PLACES_SHOWN = 3;
+/**
+ * The refusal of a plan that cannot be lowered. What is wrong with it is said in English alone, for its writer; people are told how much there is and where. The tools
+ * that hand plans in tell no writer, so they print the English too (failedHandIn of submit-plans.ts).
+ */
+export class PlanNotLowered extends CallFailure {
+  constructor(file: string, problems: ReadonlyArray<{ pointer?: string; message: string }>) {
+    const places = [...new Set(problems.map((p) => p.pointer || '/'))];
+    super('invalid_parameters', `计划文件 ${file} 展开不成要提交的自动化用例，有 ${problems.length} 处问题（${places.slice(0, PLACES_SHOWN).join('、')}${places.length > PLACES_SHOWN ? ' 等' : ''}）`, '请修正计划文件后重试',
+      inEnglish(`${basename(file)} cannot be lowered: ${problems.map((p) => `${p.pointer || '/'}: ${p.message}`).join('; ')}`, 'Correct the plan at these places'));
+  }
+}
 /** The refusal of a length placeholder, with the plan it stands in. */
 export const placeholderRefused = (file: string, error: unknown): CallFailure => new CallFailure('invalid_parameters', `${file}：${error instanceof Error ? error.message : String(error)}`, '请修正计划文件后重试',
   inEnglish(`${basename(file)}: ${englishFact(error)}`, 'Correct the placeholder in the plan'));
@@ -285,7 +294,7 @@ export async function lowerIrPlansForSubmit(origin: string, bearer: string, runI
     try { expandedIr = expandValue(raw).value; } catch (error) { throw placeholderRefused(String(raw.item), error); }
     if (!isRecord(expandedIr)) continue;
     const item = runItems.find((r) => r.id === expandedIr.item), lowered = lowerPlanIrRecord(expandedIr, { run: runRecord, ...(item ? { item } : {}), catalog, late, objects });
-    if (!lowered.ok) throw planNotLowered(String(expandedIr.item), lowered.problems);
+    if (!lowered.ok) throw new PlanNotLowered(String(expandedIr.item), lowered.problems);
     items[i] = lowered.value as unknown as Record<string, unknown>;
   }
 }

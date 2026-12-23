@@ -577,7 +577,8 @@ test('a failed analysis brief is recorded and does not discard independently ava
   const failures = Object.entries(readJson('compile-checkpoint.json').idempotency).filter(([key]) => key.includes(':analysis_unavailable:'));
   assert.equal(failures.length, 1);
   assert.ok(String(failures[0]![1]).includes(fact));
-  assert.ok(world.logs.includes('失败分析 00 的任务书未生成'), 'the log says what did not happen; the words of the tool are in the checkpoint');
+  const named = world.logs.flatMap((line) => /^失败分析 00 的任务书未生成，原因记在 (\S+)$/.exec(line)?.[1] ?? []);
+  assert.deepEqual([named.length, readFileSync(named[0] ?? '', 'utf8').includes(fact), world.logs.some((line) => line.includes(fact))], [1, true, false], 'the log says what did not happen and names the file with the words of the tool');
   // The analyst hands back a code of the cause: which ones there are is a list, and what they are called in Chinese is for the report.
   const { attribution } = (asked[0] as { properties: Record<string, { enum?: string[]; description: string }> }).properties;
   assert.ok(attribution!.enum!.includes('data_gap')); assertEnglish(attribution!.description);
@@ -611,8 +612,17 @@ test('failure analysis notes leave out a passage that is not the device\'s, keep
   const failures = Object.entries(readJson('compile-checkpoint.json').idempotency).filter(([key]) => key.includes(':analysis_unavailable:'));
   assert.equal(failures.length, 0, 'the conclusion is kept: only the passage that did not hold is left out');
   assert.deepEqual(readJson(join('notes', '00.json')).cases[autoidOf(0)], { judged: good.judged, cause: good.cause, remedy: good.remedy, round: 1 });
-  assert.ok(wRefused.logs.some((line) => /1 栏与原文对不上，已去掉$/.test(line)), JSON.stringify(wRefused.logs));
+  const partial = wRefused.logs.flatMap((line) => /的结论已收下，其中“证据”没有通过检查，已去掉，原因记在 (\S+)$/.exec(line)?.[1] ?? []);
+  assert.equal(partial.length, 1, JSON.stringify(wRefused.logs));
+  assert.match(readFileSync(partial[0]!, 'utf8'), /evidence: the passage is not/);
   assert.ok(!wRefused.logs.some((line) => line.includes('the passage is not')), 'the reason in English is for the analyst and the next writer, not for the people who read the log');
+
+  // A conclusion the tool refuses as a whole: the log names the file with its words too.
+  const wBare = await makeWorld({ verdict: (r) => (r < 2 ? 'fail' : 'pass'), attributor: () => ({ ...good, judged: ' ' }) });
+  assert.equal((await wBare.run(startArgs())).status, 'done');
+  const whole = wBare.logs.flatMap((line) => /^失败分析 00 的结论未收下，原因记在 (\S+)$/.exec(line)?.[1] ?? []);
+  assert.equal(whole.length, 1, JSON.stringify(wBare.logs));
+  assert.match(Object.entries(readJson(whole[0]!).idempotency).find(([key]) => key.includes(':analysis_unavailable:'))![1] as string, /^失败分析 00 的结论未收下：Invalid parameters: /);
 
   const odd = { judged: '无结论：含\'单引号\'"双引号"\\斜杠😀\n换行\t制表', cause: 'it\'s 😀', remedy: '$HOME `echo` %HUB_TOKEN%', evidence: LOG_LINE };
   const wOdd = await makeWorld({ verdict: (r) => (r < 2 ? 'fail' : 'pass'), attributor: () => odd });

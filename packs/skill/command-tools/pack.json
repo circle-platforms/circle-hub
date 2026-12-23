@@ -28,8 +28,8 @@
     },
     {
       "path": "functions/modules/command-check/catalog-selection.ts",
-      "sha256": "718da113a7e8ff3557c1f78bb6243bda2c7f8d824894f4e5e8cbfae59378be76",
-      "size": 7890
+      "sha256": "29bf2e3094bfed82178b6344e40988070a5a43ea68fdd27cb5190828a1efd800",
+      "size": 7934
     },
     {
       "path": "functions/modules/command-check/command-policy.ts",

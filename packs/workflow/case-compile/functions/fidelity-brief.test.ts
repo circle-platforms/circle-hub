@@ -148,6 +148,12 @@ test('a verdict is merged only for the plan it answered, with the digest the too
   assert.match(both({ ...returned.attention[0], english: returned.attention[0].english.replace(VERDICT.steps[0].rationale, '') }), /changes the scenario of the test step a2/);
   assert.deepEqual(returned.rows, [{ file: '00.json', n: 'a2', verdict: 'changed', step_indices: [1], rationale: VERDICT.steps[0].rationale }]);
   assert.equal((await w.planOf()).slots.plan[0].data.fidelity.steps[0].verdict, 'changed', 'the verdict is merged as the auditor gave it');
+
+  // A step judged preserved without the plan steps that carry it out: what is missing is in the verdict, and nobody judged the plan.
+  await writeFile(await w.verdictPath(), JSON.stringify({ steps: [{ ...VERDICT.steps[0], step_indices: [] }], disclosure: VERDICT.disclosure }));
+  const [gap] = JSON.parse((await w.runApply()).stdout).attention;
+  assert.deepEqual([gap.state, gap.advice], ['未知', undefined]); assert.match(both(gap), /does not say which steps of the plan carry it out/);
+  assert.match(gap.message, /没有指出计划里哪几步实现它.*下一步由独立模型重新写出检查结果$/); assert.doesNotMatch(gap.message, /判断错误|编写模型/);
 });
 
 test('fidelityBrief populates added_precondition exemptions from preconditions, plan.precondition_source, and block_context.preconditions while hiding worker prose', () => {

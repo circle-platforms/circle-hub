@@ -299,8 +299,8 @@
     },
     {
       "path": "functions/cmd-verify-plumb.ts",
-      "sha256": "164930c3ab0374f5dc9fb26e757990dc72bca141e3e545b11f659cf8812ad3d5",
-      "size": 42092
+      "sha256": "43954032f7fc75436c8b196af56d84c0f7f598893461dcbcdf7121867dd50689",
+      "size": 42093
     },
     {
       "path": "functions/command-domain-precheck.ts",
@@ -364,8 +364,8 @@
     },
     {
       "path": "functions/execution-context.ts",
-      "sha256": "7c2b4679265721086bc66504a809eb09bb69f727c2a09976cd8284953e6ceb6c",
-      "size": 4593
+      "sha256": "c713344d31e901d57a2d026e5bfd01da2b0c85eea152ed7c46b20486edbfb19a",
+      "size": 5960
     },
     {
       "path": "functions/expected-nodes.ts",
@@ -389,8 +389,8 @@
     },
     {
       "path": "functions/fidelity-apply.ts",
-      "sha256": "58c53c361c151934c8df4a090991b5f073c810240eafdc87088e575c270885bb",
-      "size": 4992
+      "sha256": "d465a0b84bc1a813347870c02b07568c88abeb24736ca4a75b2d70de206449fa",
+      "size": 5607
     },
     {
       "path": "functions/fidelity-bind.ts",
@@ -399,8 +399,8 @@
     },
     {
       "path": "functions/fidelity-brief.ts",
-      "sha256": "8ee28163bdfea1bbef448b366715d545be67cc178735786bb4a8875e96aa0402",
-      "size": 6239
+      "sha256": "6b27fe1b8ee9044c2993f4f1da8c0a17988c80edc36e518cd7896c867f948328",
+      "size": 6243
     },
     {
       "path": "functions/fidelity-plumb.ts",
@@ -439,8 +439,8 @@
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/core.ts",
-      "sha256": "d09d099d0eb1a007e965d809fc9266b917b40dbc719991c9b8bfb9fb6a5352eb",
-      "size": 65940
+      "sha256": "168049a5c87618c4a39bab8cea65c12745a72939f3fd31c58c79c6bc1dd36db5",
+      "size": 66235
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/index.ts",
@@ -459,8 +459,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/catalog-selection.ts",
-      "sha256": "718da113a7e8ff3557c1f78bb6243bda2c7f8d824894f4e5e8cbfae59378be76",
-      "size": 7890
+      "sha256": "29bf2e3094bfed82178b6344e40988070a5a43ea68fdd27cb5190828a1efd800",
+      "size": 7934
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/command-policy.ts",
@@ -699,8 +699,8 @@
     },
     {
       "path": "functions/plan-ir.ts",
-      "sha256": "7e82ccff5e16bfd18fdb26eff04fbb25f10c56adf3ef5c7491b36088d751050e",
-      "size": 26899
+      "sha256": "a15e5fd47a9ed16250e884a4c09c1afd99765ed46ba116d9c72f0a94c886e03f",
+      "size": 27244
     },
     {
       "path": "functions/plan-state.ts",
@@ -749,8 +749,8 @@
     },
     {
       "path": "functions/recompose-check.ts",
-      "sha256": "f20962190b10f828ef22e69c550d8fc5f737c9048ae19ab2b9d650278e387ff4",
-      "size": 64289
+      "sha256": "e75fd1625c7b6caa1eddb83324e96c998c747fb6417080551f18052b3ba82d69",
+      "size": 65895
     },
     {
       "path": "functions/recompose-evidence.ts",
@@ -1459,8 +1459,8 @@
     },
     {
       "path": "tools/open-merge.ts",
-      "sha256": "74d22aea1842159f6d0731412097147ddb564073aaa5f81099890c8d232c7217",
-      "size": 28830
+      "sha256": "62fcf9bb435b75d5732012c14ec23297bc26666cf4d4cd3716d2b4435e720476",
+      "size": 28849
     },
     {
       "path": "tools/pipeline.cli.json",
@@ -1469,8 +1469,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "e9891dce6b8b2f494184b388c89018a8fe4f961f7d5920a3b00305e761c4db9c",
-      "size": 264159
+      "sha256": "ef3eb28be7178c09b66a5b225b4c2022fb6e712a76d830f1445c794e487d8956",
+      "size": 265791
     },
     {
       "path": "tools/plan-fields.md",
@@ -1509,8 +1509,8 @@
     },
     {
       "path": "tools/submit-plans.ts",
-      "sha256": "edc12a7e4f37ebec2fbb33a156e0eb1afb586f1a0724d25d6f228b039b9d7ce7",
-      "size": 16029
+      "sha256": "e69e9a2c84741170f19d24eaccf307049bce22ac3ef258d7fc0fdf84cf6cd736",
+      "size": 16388
     },
     {
       "path": "tools/task-brief.cli.json",
@@ -1539,8 +1539,8 @@
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "d6e13018c6dae69dbcb9d2e2587df8319d86e79a7d5d2f25354194239d59c915",
-      "size": 73096
+      "sha256": "304460dd3b6f98a42399fe965e77b40cbe9e2c57b1b4407a0cda5b7514b3c0d8",
+      "size": 73763
     }
   ]
 }

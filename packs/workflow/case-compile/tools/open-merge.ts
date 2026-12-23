@@ -16,7 +16,7 @@ import { readLateFile } from '../functions/late.ts';
 import { inBatches, readBatchRuns } from '../functions/batch-runs.ts';
 import { replaceFile } from '../functions/whole-file.ts';
 import { envelopeOf, hubTools, readStdinLines, refusalWords, type CallTool, type ToolAnswer } from './open-compile.ts';
-import { submitPlansDir } from './submit-plans.ts';
+import { failedHandIn, submitPlansDir } from './submit-plans.ts';
 
 const USAGE = "open-merge.ts --hub <MCP地址> --open <open-compile.json> --plans <收拢的计划目录> --model <模型> --out <工作目录> [--batch <批号>]";
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -327,7 +327,7 @@ export async function main(argv: string[], readStdin: () => Promise<string[]> = 
     return SYSEXITS.EX_OK;
   } catch (error) {
     const exitCode = clientErrorExitCode(error), message = formatClientCallError(error), refused = error instanceof MergeRefused ? error : null;
-    process.stderr.write(message + '\n');
+    process.stderr.write(failedHandIn(error));
     if (refused) {
       const op: OpenMergeOperation = {
         name: `operations/merge/${planRun || 'unknown'}`, done: true,

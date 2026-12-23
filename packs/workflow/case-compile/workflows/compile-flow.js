@@ -422,16 +422,19 @@ const ANALYSIS = {
 const analysisSchema = (codes) => (Array.isArray(codes) && codes.length
   ? { ...ANALYSIS, properties: { ...ANALYSIS.properties, attribution: { type: 'string', enum: codes.map((c) => c.code), description: 'Optional. The registered code of the cause, as your instructions explain them. Leave it out when unsure.' } } }
   : ANALYSIS)
+// What people call the parts of a conclusion that a check can leave out. The tool names the part in front of each reason.
+const PARTS = { cause: '原因', evidence: '证据', attribution: '原因归类', defect_candidate: '设备缺陷候选', author_conflict: '测试用例与手册的冲突' }
+const partsLeftOut = (left) => [...new Set(left.map((line) => String(line).split(':')[0]))].map((part) => '“' + (PARTS[part] ?? part) + '”').join('、')
 
 async function analyze(g, s, rows) {
   phase('失败分析')
   const kept = new Set(), ASK = 'failure-attribution:failure-attributor'
   const noteKey = r => idemKey(s.round_dir, 'note', r.index + ':' + (r.prior.length + 1))
   const unavailableKey = r => idemKey(s.round_dir, 'analysis_unavailable', r.index + ':' + (r.prior.length + 1))
-  // The log is for people. What a tool said is kept in the checkpoint alone: the tools a model runs too say it in English.
+  // The log is for people. What a tool said is kept in the checkpoint, and the log names that file: the tools a model runs too say it in English.
   const rememberUnavailable = async (r, fact, said) => {
     g.cp.idempotency[unavailableKey(r)] = said === undefined ? fact : fact + '：' + said
-    log(fact)
+    log(said === undefined ? fact : fact + '，原因记在 ' + ctx.state.replace(/[^/]*$/, '') + 'compile-checkpoint.json')
     await saveCheckpoint(g.cp)
     g.dirty = false
   }
@@ -470,7 +473,7 @@ async function analyze(g, s, rows) {
         if (ran.code === EX.OK) {
           kept.add(r.index); g.cp.idempotency[noteKey(r)] = r.autoid; g.dirty = true
           const left = lastJson(ran.output)?.left_out
-          if (Array.isArray(left) && left.length) log(label + ' 的结论已收下，其中 ' + left.length + ' 栏与原文对不上，已去掉')
+          if (Array.isArray(left) && left.length) log(label + ' 的结论已收下，其中' + partsLeftOut(left) + '没有通过检查，已去掉，原因记在 ' + within(s.round_dir, 'analysis/' + r.index + '.hints.json'))
         }
         else { refusal = label + ' 的结论未收下'; said = firstLine(ran.output) || '退出码 ' + ran.code }
       }

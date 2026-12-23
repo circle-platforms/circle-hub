@@ -47,6 +47,7 @@ test('a command the tree refuses is told to people by its place in the plan as i
   assert.doesNotMatch(said!.message, /0\.json:\/steps\/1 /, 'the steps of the file stand in front of it in the plan as it is sent');
   assertEnglish(said!.english);
   assert.ok(said!.english!.includes('0.json /steps/1, "demo set 5": this command needs a confirmation'), said!.english);
+  assert.match(said!.english!, /\. Correct these commands as the check says; check-plan\.ts names the same under commands_catalog\.$/, 'the tree reads this command: what it lacks is the confirmation');
   assert.equal((await check(plan([file, device('demo show')]), ['--tree-only'])).ran.code, 0, 'a plan whose commands the tree reads passes');
 });
 
@@ -56,6 +57,7 @@ test('a plan the gate cannot read is told to the writer in English, with the pla
     const { ran, said } = await check(value, ['--tree-only']);
     assert.notEqual(ran.code, 0); assertEnglish(said!.english); assert.ok(said!.english!.includes(place), said!.english);
     assert.match(said!.message, /^参数无效：计划文件 /); assert.doesNotMatch(said!.message, /SOURCE_ABSENT|complete command/, 'people are not given the English words of the lowering');
+    if (place.startsWith('/')) assert.ok(said!.message.includes(`有 1 处问题（${place.slice(0, -2)}）`), said!.message);
   }
   // A call of the tool that is wrong says nothing of the plan, so there is nothing in it for the writer.
   assert.equal((await check(plan([device('demo show')]), ['--tree-only', '--judge', 'jev'])).said!.english, undefined);
