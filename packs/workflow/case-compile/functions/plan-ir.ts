@@ -24,7 +24,7 @@ import { draftProblems } from './draft-shape.ts';
 import { allowedCall, parseProfile, type RuntimeProfile } from './profile.ts';
 import { frozenSourceTexts } from './quote-sources.ts';
 import { licensedAddressTexts } from './replacement-source.ts';
-import { blockChecks, foundTimes, runtimeBlocks } from './block-runtime.ts';
+import { blockChecks, foundTimes, runtimeBlocks, stepOps } from './block-runtime.ts';
 import { parseRuntimeContract, runtimeMethod, scopeAllows, type RuntimeContract } from './runtime-contract.ts';
 import { loadRunObjects } from './source-materials.ts';
 import { CallFailure, englishFact, inEnglish, isRecord, objectRefSha256, readObjectByRef } from './text.ts';
@@ -333,14 +333,15 @@ export async function summarizeRunPlanSchema(runDirectory: string): Promise<stri
     const checks = calls.filter((call) => call.startsWith('check_point.')), sent = calls.filter((call) => !checks.includes(call));
     const bProps = isRecord(schema.properties) && isRecord(schema.properties.blocks) && isRecord(schema.properties.blocks.items) && isRecord(schema.properties.blocks.items.properties) ? schema.properties.blocks.items.properties : {};
     const enumOf = (k: unknown) => (isRecord(k) && Array.isArray(k.enum) ? [...new Set(k.enum as string[])].join('/') : '');
-    // The ops of an assertion with a literal and the relations, as the self-check takes them. Every op the contract names and both relations were listed, whatever the executor does with them.
-    const able = blockChecks(runtimeBlocks(inputs.contract) ?? {}, foundTimes(inputs.contract), inputs.profile.allowed);
+    // What a check can say, as the self-check takes it. One list for steps and blocks offered `found` to an entry of expects, which has no such op, and both relations to a run whose executor tells none.
+    const able = blockChecks((inputs.profile.block_model === true && runtimeBlocks(inputs.contract)) || {}, foundTimes(inputs.contract), inputs.profile.allowed);
     const ops = able.literal.map((row) => row.op).join('/'), rels = able.relations.join('/'), fmts = enumOf(isRecord(bProps.table) && isRecord(bProps.table.properties) ? bProps.table.properties.format : null);
     return [
       `- Run-specialized \`plan-ir@1\` (strict enums; omit lowered fields \`bucket\`/\`recomposition\`/\`scope_root\`/\`quote.text\`, RFC 3849, and raw inventory IPs):`,
       ...(sent.length ? [`  · Allowed calls of steps and blocks (${sent.length}): ${sent.join(', ')}`] : []),
       ...(checks.length ? [`  · Assertions run as ${checks.join(', ')}: they stand in expects or assertions[], and are refused as a call`] : []),
-      ...(ops || rels || fmts ? [`  · Allowed enums: ${[ops ? `op=[${ops}]` : '', rels ? `relation=[${rels}]` : '', fmts ? `table.format=[${fmts}]` : ''].filter(Boolean).join(' ')}`] : []),
+      `  · Op of a check in expects: ${['none (the text is found)', ...stepOps(inputs.contract, inputs.profile)].join(', ')}`,
+      ...(ops || rels || fmts ? [`  · Allowed enums of blocks: ${[ops ? `op=[${ops}]` : '', rels ? `relation=[${rels}]` : '', fmts ? `table.format=[${fmts}]` : ''].filter(Boolean).join(' ')}`] : []),
     ].join('\n');
   } catch { return null; }
 }

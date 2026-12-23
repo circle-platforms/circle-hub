@@ -132,17 +132,17 @@ test('a count of a plan in steps stands in the workbook as the executor reads it
   assert.deepEqual(refusals(w.check(draft({ expects: [{ ...judged, op: 'found_times' }] }))), ['/expects/0/count']);
 });
 
-test('the task and the look-up name a comparison of two kept values exactly where the self-check takes one', async (t) => {
+test('the task names the ops of a check in steps, and the task and the look-up a comparison of two kept values, exactly where the self-check takes them', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'check-plan-drafts-')), capture = (id: string) => ({ id, kind: 'CAPTURE', call: device, register: id });
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const compared = (relation: string) => { const draft = blocks(); return { ...draft, blocks: [...draft.blocks, capture('one'), capture('two'), { id: 'both', kind: 'CAPTURE_COMPARE', left: 'one', right: 'two', output: 'two', relation, expectation: EXPECTED_REF, locator: LOCATOR, criterion: 'c2' }],
-    criteria: [...draft.criteria, { id: 'c2', expectation: EXPECTED_REF, locator: LOCATOR, kind: 'capture_relation', operator: 'abs_found', relation, rationale: '合成理由' }], obligations: [{ expectation: EXPECTED_REF, status: 'asserted', assertions: ['shown', 'both', ...(relation === 'same' ? ['both_reverse'] : [])] }] }; };
+  const compared = (relation: string, ...more: string[]) => { const draft = blocks(); return { ...draft, blocks: [...draft.blocks, capture('one'), capture('two'), { id: 'both', kind: 'CAPTURE_COMPARE', left: 'one', right: 'two', output: 'two', relation, expectation: EXPECTED_REF, locator: LOCATOR, criterion: 'c2' }],
+    criteria: [...draft.criteria, { id: 'c2', expectation: EXPECTED_REF, locator: LOCATOR, kind: 'capture_relation', operator: 'abs_found', relation, rationale: '合成理由' }], obligations: [{ expectation: EXPECTED_REF, status: 'asserted', assertions: ['shown', 'both', ...more] }] }; };
   const named: string[] = [];
   for (const [name, one] of Object.entries({
     whole: world(),
     // As the contract of the executor stood on 2026-12-23: the task listed both relations, and the self-check refused every plan with one.
     flags: world((contract) => { delete contract.runtime.block_model.checkpoint_expected_register; delete contract.runtime.block_model.checkpoint_result_register; }),
-    method: world(undefined, (method) => method !== 'differs_literal'),
+    method: world(undefined, (method) => method !== 'differs_literal' && method !== 'not_found'),
   })) {
     await one.download(join(dir, name));
     let look = '';
@@ -150,9 +150,12 @@ test('the task and the look-up name a comparison of two kept values exactly wher
     const taken = ['same', 'differs'].filter((relation) => one.check(compared(relation)).ok), task = await summarizeRunPlanSchema(join(dir, name));
     assert.deepEqual(/relation=\[([^\]]*)\]/.exec(task!)?.[1]!.split('/') ?? [], taken, `${name}: ${task}`);
     assert.deepEqual(/relation runs for ([a-z, ]+)/.exec(look)?.[1]!.split(', ') ?? [], taken, `${name}: ${look}`);
+    const refusedOp = (op: string): boolean => one.check(draft({ expects: [{ ...judged, op, ...(op === 'found_times' ? { count: 3 } : {}) }] })).problems.some((problem) => problem.pointer === '/expects/0/op');
+    assert.deepEqual(/Op of a check in expects: none \(the text is found\)(?:, (.*))?$/m.exec(task!)?.[1]?.split(', ') ?? [], ['not_found', 'equals', 'found_times'].filter((op) => !refusedOp(op)), `${name}: ${task}`);
     named.push(taken.join());
   }
   assert.deepEqual(named, ['same,differs', '', 'same']);
+  assert.ok(world().check(compared('same', 'both_reverse')).ok, 'the second check of a comparison, which the program makes, may be named too');
 });
 
 test('an op that the executor of the run does not carry out is refused at its place with those it does', () => {
