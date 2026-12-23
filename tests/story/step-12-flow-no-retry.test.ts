@@ -37,9 +37,10 @@ test('S12 a refused record, a skipped plan, an audit without a verdict and a pla
   assert.equal(run.result.status, 'done', JSON.stringify(run.result));
   // A plan an audit sends back is written once more with the reason and audited once more: what the audit names is new to the writer, so this is
   // no repeat of a failed task (decision 396). A second refusal ends the round for the case, and it leaves when its three rounds are used up. A plan its own check refuses goes to
-  // one more writer in the same way, who mends it here. Nothing else is asked twice.
+  // one more writer in the same way, who mends it here. An auditor that ends without its verdict has judged nothing: one more is asked, and the case ends when that one leaves none
+  // either. Nothing else is asked twice.
   assert.deepEqual(ids.map(id => [calls(run, '重组', id), calls(run, '编写', id), calls(run, '审计', id)]), [
-    [1, 0, 0], [1, 2, 1], [1, 1, 0], [1, 1, 1], [1, 6, 6], [1, 1, 1],
+    [1, 0, 0], [1, 2, 1], [1, 1, 0], [1, 1, 2], [1, 6, 6], [1, 1, 1],
   ]);
   assert.deepEqual(run.result.totals, { cases: 6, accepted: 2, failed: 0, unsettled: 0, unrun: 4 });
   assert.deepEqual(run.sent.map(one => one.ids), [[plan, ready]]);
