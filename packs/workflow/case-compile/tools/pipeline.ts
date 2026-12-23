@@ -1515,7 +1515,7 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
     const round = c.prior?.length ?? 0;
     c.audit_refusal = auditFindings(applied, afterAudit);
     // The findings come last and whole: an auditor says first what holds, and what does not at the end. Cut at 1,500 characters, two of four such notes lost that.
-const numbers = existsSync(draftFile(c)) ? await numbersIn(plan, [findings, first ?? '']) : null;
+    const numbers = existsSync(draftFile(c)) ? await numbersIn(plan, [findings, first ?? '']) : null;
     c.carry = c.audit_note = ['An independent audit sent the plan of this case back: change what it names and keep the rest.', ...advice, `- ${findings}`, ...(first === undefined || first === findings ? [] : [`- Another auditor, who judged the same plan apart: ${first}`]), ...(numbers ? [numbers] : [])].join('\n');
     if (c.audit_rewrite !== round) {
       c.audit_rewrite = round;
