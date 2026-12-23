@@ -639,8 +639,8 @@
     },
     {
       "path": "functions/note-parts.ts",
-      "sha256": "cb854937ccf94672453e99ea9afca2601d41a630207012521d60da5976cbb4c7",
-      "size": 6078
+      "sha256": "b346b3be874e1c2746f91a9c5256d65f23d9465ba93d0a0cab2c1e4f5fe6f37d",
+      "size": 7612
     },
     {
       "path": "functions/open-batch.ts",
@@ -804,8 +804,8 @@
     },
     {
       "path": "functions/script-method.ts",
-      "sha256": "aaf233c364d15450fc1e61becca0204ccd5d7a660f656ee75b32a502f850457a",
-      "size": 15628
+      "sha256": "659a47c5e38128e97fc26efa23c0fa686b8cbdfe2109f8cf8e3f3f8135169d74",
+      "size": 15743
     },
     {
       "path": "functions/seal-recompose.ts",
@@ -1269,8 +1269,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "2e786226a818f75b85f69a8984f42c31a371b9e0ff86606485e2642a0f591a88",
-      "size": 79867
+      "sha256": "d7835d1b0f4ad325965c88c5f7bc70761b6ee567c8a7cc32d37ab313471e8571",
+      "size": 79911
     },
     {
       "path": "tools/assemble-scopes.cli.json",
@@ -1429,8 +1429,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "d74fa579f7193106f68300842152fc6d652fa25e92e3067e07d52f1cba3cb613",
-      "size": 207088
+      "sha256": "e0220ec99a205cf132d93f82b1eec21a803af916b831f349b996d0ce7cc50c56",
+      "size": 208694
     },
     {
       "path": "tools/plan-fields.md",

@@ -28,6 +28,20 @@ export interface NoteSources {
   authored?: { all: readonly string[]; expected: readonly string[] };
   /** The entries of the manual and command tree the plan run locked, by reference; absent when they cannot be read here. */
   statements?: (reference: string) => Promise<ReadonlyMap<string, string> | null>;
+  /** The commands an entry of the manual or the command tree speaks of, as places in the tree; null where that is not known. */
+  commandsOf?: (reference: string) => Promise<readonly string[] | null>;
+}
+
+const commandWords = (path: string): string => decodeURIComponent(path.split('/').slice(2).join(' '));
+/**
+ * What of an entry is no command of this case: the plan that ran sends none of the commands the entry speaks of, and no line of the author has their words. Six of
+ * ten conflicts recorded in one compile quoted such an entry; two of the cases left out for it passed on the device later.
+ */
+function foreignCommands(packet: unknown, about: readonly string[] | null, authored: readonly string[]): readonly string[] | null {
+  const sent = isRecord(packet) && Array.isArray(packet.commands) ? packet.commands.filter(isRecord).map((one) => String(one.path)) : [];
+  if (!about?.length || !sent.length) return null;
+  const related = (path: string): boolean => sent.some((one) => one === path || one.startsWith(path + '/') || path.startsWith(one + '/')) || authored.some((line) => line.includes(commandWords(path)));
+  return about.some(related) ? null : about.map(commandWords);
 }
 
 export async function settleNoteParts(given: Record<string, unknown>, from: NoteSources): Promise<{ given: Record<string, unknown>; left: string[] }> {
@@ -66,8 +80,9 @@ export async function settleNoteParts(given: Record<string, unknown>, from: Note
     if (author === null) drop('author_conflict', 'author quotes no line of the test case');
     else {
       const conflict = { ...kept.author_conflict, author } as { author: string; manual: string; reference: string }, statements = await from.statements?.(conflict.reference) ?? null;
-      const manual = statements === null ? undefined : statements.get(conflict.reference);
+      const manual = statements === null ? undefined : statements.get(conflict.reference), foreign = manual === undefined ? null : foreignCommands(from.packet, await from.commandsOf?.(conflict.reference) ?? null, from.authored.all);
       if (statements !== null && manual === undefined) drop('author_conflict', `reference ${conflict.reference.slice(0, 200)} is no entry of the manual and command tree this run locked`);
+      else if (foreign !== null) drop('author_conflict', `the entry the reference names is about ${foreign.join(', ')}; the plan that ran does not send it and no line of the test case has these words`);
       else if (manual !== undefined && commandLeftUnnamed(conflict.reference, manual, conflict.manual)) drop('author_conflict', 'the manual paragraph says "该命令" without naming the command, so it is not known to speak of a command of this case; an entry under /commands/<command> is known to');
       else if (manual !== undefined && authorConflictProblems(from.autoid, conflict, { authored: { [from.autoid]: from.authored.all }, statements: statements! }).length) drop('author_conflict', 'manual is not in the words of the entry the reference names, or a quote is too short to say what conflicts');
       else kept.author_conflict = conflict;

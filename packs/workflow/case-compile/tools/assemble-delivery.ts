@@ -164,11 +164,11 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
       },
     });
   }
-  // A case that is delivered although an earlier round laid its failure on the device: the way round it is the author's to know.
+  // A case that is delivered although an earlier round laid its failure on the device: the way round it is the author's to know. A round under an earlier pack counts too.
   const suspected: NonNullable<ReportInput['suspected']> = {};
   for (const c of state.cases) {
     if (!dropped.has(c.autoid) && !accepted.includes(c.autoid)) continue;
-    for (const round of [...rounds].reverse()) {
+    for (const round of roundDirectories(state)) {
       const note = await noteOf(round, c);
       if (note && (note.defect_candidate || note.attribution === 'target_side')) (suspected[c.autoid] ??= []).push({ ...(note.round === undefined ? {} : { round: note.round }), judged: note.judged });
     }

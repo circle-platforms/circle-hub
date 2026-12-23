@@ -34,6 +34,15 @@ test('a claim against the test case is kept with the author\'s own line and the 
   assert.deepEqual([(unread.given.author_conflict as { reference: string }).reference, unread.left], [REF, []], 'a manual that cannot be read here is left to the delivery');
 });
 
+test('a manual entry about a command this case has nothing to do with is no conflict of the case', async () => {
+  const claim = { author: LINES.all[1], manual, reference: REF }, sending = (...paths: string[]) => ({ ...packet, commands: paths.map((path, n) => ({ id: `M${n + 1}`, kind: 'reference', command: '', path, text: '' })) });
+  const settle = (about: string[] | null, sent: unknown) => settleNoteParts({ ...said, author_conflict: claim }, { ...base, packet: sent, commandsOf: async () => about });
+  const other = await settle(['/commands/show/gadget/current'], sending('/commands/widget/open'));
+  assert.deepEqual([other.given, other.left], [said, ['author_conflict: the entry the reference names is about show gadget current; the plan that ran does not send it and no line of the test case has these words']]);
+  for (const [about, sent] of [[['/commands/widget/open'], sending('/commands/widget/open')], [['/commands/widget'], sending('/commands/widget/open')], [['/commands/widget/open'], sending('/commands/show/widget')], [null, sending('/commands/show/widget')], [['/commands/show/gadget/current'], sending()]] as const)
+    assert.deepEqual((await settle(about as string[] | null, sent)).left, [], 'a command the plan sends, one the author names, and an entry or a plan nothing is known of');
+});
+
 test('a claim against the device takes the answer by its lines; what does not hold is left out and the conclusion stays', async () => {
   const claim = { repro: '执行 widget open', expected: '打开成功（原句）', actual: { excerpt: 'E1', from_line: 2, to_line: 2 } };
   assert.deepEqual((await settleNoteParts({ ...said, defect_candidate: claim }, base)).given.defect_candidate, { repro: claim.repro, expected: '打开成功', actual: '% Unknown command: widget open' });

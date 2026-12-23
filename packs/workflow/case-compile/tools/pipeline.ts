@@ -26,8 +26,8 @@ import { carryPlansRun } from '../functions/carry-plans.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
 import { commandLevels, extractPriorDeviceRejections, findRepeatedDeviceRejection, rejectedAdaptations, repeatedRejectionNote, repeatedRejectionReason, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { authoredWords, endsForConflict, planOriginal, reworkConflicts } from '../functions/rework-conflicts.ts';
-import { policyOf } from '../functions/authoring-brief.ts';
-import { readBriefCommands } from './authoring-brief.ts';
+import { canonicalPath, commandPath, policyOf } from '../functions/authoring-brief.ts';
+import { readBriefCommands, readKnowledge } from './authoring-brief.ts';
 import { taskOptions, writeTaskBrief } from './task-brief.ts';
 import { downloadedTree, frozenConfig, loadRunObjects, recoverPriorRejectionCalls, runCheckPlan } from './check-plan.ts';
 import { formatUnmatchedClaim, unmatchedClaimDetail, type UnmatchedClaimDetail } from '../functions/managed-sessions.ts';
@@ -350,7 +350,7 @@ async function giveBackDraft(c: CaseState): Promise<void> {
   const draft = isPlanIr(now) ? now : now !== null && isPlanIr(kept) ? kept : null;
   if (draft === null) return;
   // A rework of the pack before may have put the draft in place already; the plan it was sent as is then the ready one.
-  const given = withToolTexts(draft as unknown as Record<string, unknown>, isPlanIr(now) ? await readJson(join('cases', c.k, 'ready', `${c.plan.index}.json`)).catch(() => null) : now);
+  const given = await withToolTexts(draft as unknown as Record<string, unknown>, isPlanIr(now) ? await readJson(join('cases', c.k, 'ready', `${c.plan.index}.json`)).catch(() => null) : now);
   if (given === null || given === now) return;
   const before = digestOf(await readFile(file));
   if (given === kept) await copyFile(draftFile(c), file); else await writeFile(file, JSON.stringify(given, null, 1) + '\n');
@@ -360,12 +360,31 @@ async function giveBackDraft(c: CaseState): Promise<void> {
 const SENT_PART = /^printf %s ([A-Za-z0-9+/=]+) (>>?)(\/tmp\/[A-Za-z0-9_.-]+)\.b64( && base64 -d )?/;
 /**
  * A draft written for case-compile 3.38 may name a tool that pack carried for test hosts, which no check knows any more. The text of the tool went to the
- * host with the plan, so the draft gets it back as the text of a file. Null where the plan does not hold it: the writer then keeps the plan as it was sent.
+ * host with the plan, so the draft gets it back as the text of a file. A draft that has given the file another name since then gets it from another case that
+ * sent the same tool. Null where no plan holds it: the writer then keeps the plan as it was sent.
  */
-function withToolTexts(draft: Record<string, unknown>, sent: unknown): Record<string, unknown> | null {
-  const callsOf = (plan: Record<string, unknown>) => [...(Array.isArray(plan.steps) ? plan.steps : []), ...(Array.isArray(plan.blocks) ? plan.blocks.map((block) => (isRecord(block) ? block.call : null)) : [])]
-    .filter((call): call is Record<string, unknown> & { file: Record<string, unknown> } => isRecord(call) && isRecord(call.file) && call.file.tool !== undefined);
-  if (!callsOf(draft).length) return draft;
+async function withToolTexts(draft: Record<string, unknown>, sent: unknown): Promise<Record<string, unknown> | null> {
+  if (!toolCalls(draft).length) return draft;
+  const texts = sentFiles(sent), given = structuredClone(draft);
+  for (const { file } of toolCalls(given)) {
+    const text = texts?.get(String(file.path)) ?? await toolElsewhere(String(file.tool));
+    if (text === null) return null;
+    delete file.tool; file.content = text;
+  }
+  return given;
+}
+const toolCalls = (plan: Record<string, unknown>) => [...(Array.isArray(plan.steps) ? plan.steps : []), ...(Array.isArray(plan.blocks) ? plan.blocks.map((block) => (isRecord(block) ? block.call : null)) : [])]
+  .filter((call): call is Record<string, unknown> & { file: Record<string, unknown> } => isRecord(call) && isRecord(call.file) && call.file.tool !== undefined);
+async function toolElsewhere(tool: string): Promise<string | null> {
+  for (const k of (await readdir('cases').catch(() => [] as string[])).sort()) for (const name of await readdir(join('cases', k, 'source')).catch(() => [] as string[])) {
+    const kept = await readJson(join('cases', k, 'source', name)).catch(() => null), call = isRecord(kept) ? toolCalls(kept).find(({ file }) => file.tool === tool) : undefined;
+    const text = call && sentFiles(await readJson(join('cases', k, 'ready', name)).catch(() => null))?.get(String(call.file.path));
+    if (text !== undefined) return text;
+  }
+  return null;
+}
+/** The files a plan as it was sent put on its hosts, by path; null where a part of one cannot be read. */
+function sentFiles(sent: unknown): Map<string, string> | null {
   const open = new Map<string, string>(), texts = new Map<string, string>();
   for (const line of planCommandLines(sent)) {
     const [, part, how, path, last] = SENT_PART.exec(line) ?? [];
@@ -375,13 +394,7 @@ function withToolTexts(draft: Record<string, unknown>, sent: unknown): Record<st
     const bytes = Buffer.from(open.get(path)!, 'base64');
     try { texts.set(path, (line.includes('| gzip -d ') ? gunzipSync(bytes) : bytes).toString('utf8')); } catch { return null; }
   }
-  const given = structuredClone(draft);
-  for (const { file } of callsOf(given)) {
-    const text = texts.get(String(file.path));
-    if (text === undefined) return null;
-    delete file.tool; file.content = text;
-  }
-  return given;
+  return texts;
 }
 /** The case goes back to its writer after a device run: the plan file is what ran, and the writer has to leave another. */
 async function giveBackRun(c: CaseState): Promise<void> {
@@ -2067,7 +2080,7 @@ class NoteValidationError extends ExitFailure {
 }
 
 /** What the program holds a conclusion against: the case as its author wrote it and the entries the plan run locked. What cannot be read here is left to the delivery. */
-async function noteSources(input: { autoid: string; item?: string; run?: string }): Promise<Pick<NoteSources, 'authored' | 'statements'>> {
+async function noteSources(input: { autoid: string; item?: string; run?: string }): Promise<Pick<NoteSources, 'authored' | 'statements' | 'commandsOf'>> {
   const item = input.item === undefined ? null : await readJson(input.item).catch(() => null), original = isRecord(item) && isRecord(item.fields) && String(item.fields.autoid) === input.autoid ? planOriginal(item) : null;
   const planDir = input.run;
   return {
@@ -2077,6 +2090,11 @@ async function noteSources(input: { autoid: string; item?: string; run?: string 
         const run = await readJson(join(planDir, 'run.json')) as { run?: unknown };
         return lockedStatements(await readFile(join(planDir, 'knowledge', 'nodes.jsonl')), String(run.run), new Set([reference])).statements;
       } catch { return null; }
+    }, commandsOf: async (reference: string) => {
+      const at = /^tree:[0-9a-f]{64}(\/[^@]*)@/.exec(reference)?.[1], path = at === undefined ? null : canonicalPath(at);
+      if (path === null || path.startsWith('/commands/')) return path === null ? null : [path];
+      const knowledge = await readKnowledge(planDir).catch(() => null), under = knowledge?.nodes.get(path)?.entries.find((entry) => entry.reference === reference)?.under;
+      return under === undefined ? null : under.split(', ').flatMap((command) => commandPath(knowledge!, command) ?? []);
     } }),
   };
 }

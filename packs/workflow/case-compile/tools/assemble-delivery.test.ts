@@ -2056,6 +2056,10 @@ test('finalNotes tells how a case ended: by its last analysis, by an earlier one
     assert.match(of(3).judged, /写好了并交付测试执行 2 次，都没有交回设备输出/);
     const whole = await finalNotes({ state: 'pipeline.json', returns: join('rework-2', 'returns-1'), drop: [CASES[0]] });
     assert.deepEqual(whole.suspected, { [CASES[0]]: [{ round: 1, judged: '设备没有按手册回答（模型的判断，未经确认）' }] }, 'a delivered case whose earlier failure was laid on the device is named for its author');
+    const state = JSON.parse(await readFile('pipeline.json', 'utf8'));
+    await writeFile('pipeline.json', JSON.stringify({ ...state, renewed: 1 }));
+    assert.deepEqual((await finalNotes({ state: 'pipeline.json', returns: join('rework-2', 'returns-1'), drop: [CASES[0]] })).suspected, whole.suspected, 'also when that round ran under an earlier pack');
+    await writeFile('pipeline.json', JSON.stringify(state));
     assert.equal(Object.keys(readNotes(made.notes, made.undelivered.map((row) => row.autoid)).cases).length, 3 + (made.undelivered.some((row) => row.autoid === CASES[0]) ? 1 : 0));
   } finally { process.chdir(cwd); }
 });

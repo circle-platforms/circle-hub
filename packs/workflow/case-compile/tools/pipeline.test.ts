@@ -2626,6 +2626,11 @@ test('a draft that names a tool of the pack before gets its text back, and the r
   await writeFile(file, lowered); state.cases[1]!.stage = 'writing';
   await renew(state, { ...OPENED, plan_run: state.plan_run }, {}, gates(t.run));
   assert.equal(readFileSync(file, 'utf8'), lowered);
+  // Another case of the compile was sent the same tool: its text is known, whatever name the draft gives the file.
+  await mkdir(join('cases', '02', 'source'), { recursive: true });
+  await writeFile(join('cases', '02', 'ready', '02.json'), lowered); await writeFile(join('cases', '02', 'source', '02.json'), draft(path)); for (const c of state.cases.slice(1)) c.stage = 'writing';
+  await renew(state, { ...OPENED, plan_run: state.plan_run }, {}, gates(t.run));
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).steps, [{ args: [], file: { path: '/tmp/900001_other.py', content: text } }]);
 });
 
 test('renew onto a new booking omits the released booking\'s pinned bed documents so open-compile binds the new booking\'s revisions', async () => {

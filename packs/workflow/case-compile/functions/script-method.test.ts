@@ -67,7 +67,8 @@ test('a script may be started more than once on a host, and the step that reads 
   assert.deepEqual(gapsOf([start(), start('client0')], [SERVER, HELPER]), []);
   assert.deepEqual(gapsOf([start(), start(), reads(1), reads(2)], [SERVER, HELPER]), []);
   assert.deepEqual(gapsOf([start(), start(), reads()], [SERVER, HELPER]), ['/steps/2 前面在 server0 上后台运行过 answer.py 2 次；用 start 写明读第几次的内容，从 1 起']);
-  assert.deepEqual(gapsOf([start(), reads(2), start(), reads(0)], [SERVER, HELPER]), ['/steps/1/keywords/start start 写的是 2；前面在 server0 上后台运行过 answer.py 1 次，写 1 到 1', '/steps/3/keywords/start start 写的是 0；前面在 server0 上后台运行过 answer.py 2 次，写 1 到 2']);
+  assert.deepEqual(gapsOf([start(), reads(2), start(), reads(3)], [SERVER, HELPER]), ['/steps/1/keywords/start start 写的是 2；前面在 server0 上后台运行过 answer.py 1 次，写 1 到 1', '/steps/3/keywords/start start 写的是 3；前面在 server0 上后台运行过 answer.py 2 次，写 1 到 2']);
+  assert.deepEqual(gapsOf([start(), reads(0)], [SERVER, HELPER]), [], 'the runner reads 0 as no start named');
   const older = scriptFixture(undefined, false);
   assert.deepEqual(gapsOf([start(), start()], [SERVER, HELPER], older).map((gap) => gap.split('；')[0]), ['/steps/1 前面已经在 server0 上后台运行过 answer.py，读取内容时分不清是哪一次'], 'a runner that cannot tell them apart takes one start');
 });

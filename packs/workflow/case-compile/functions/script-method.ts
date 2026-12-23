@@ -89,7 +89,8 @@ export function scriptGaps(contract: RuntimeContract, profile: RuntimeProfile, s
     used.add(call.script);
     const key = JSON.stringify([call.host, call.script]), wait = call.option('wait'), timeout = call.option('timeout'), background = call.option('background'), times = started.get(key) ?? 0;
     if (!call.runs) {
-      const start = call.option('start');
+      // The runner reads 0, its default, as no start named.
+      const given = call.option('start'), start = Number(given ?? 0) === 0 ? undefined : given;
       if (!times) note(at, `前面没有在 ${call.host} 上后台运行 ${call.script}；先用 background 为 1 的一步启动它`);
       else if (start !== undefined && !(Number.isSafeInteger(Number(start)) && Number(start) >= 1 && Number(start) <= times)) note(call.pointer('start'), `start 写的是 ${String(start)}；前面在 ${call.host} 上后台运行过 ${call.script} ${times} 次，写 1 到 ${times}`);
       else if (times > 1 && start === undefined) note(at, `前面在 ${call.host} 上后台运行过 ${call.script} ${times} 次；用 start 写明读第几次的内容，从 1 起`);
