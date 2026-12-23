@@ -7,7 +7,7 @@ import {lockedTreeOf,type FlatCatalog} from '../testing/locked-tree.ts';
 import {cellFixture,cellPlan,fixture,plan as blockPlan,call as blockCall,assertion,quote as blockQuote} from '../testing/blocks.ts';
 import {COMMAND_CATALOG,CONTRACT_DOC,MANIFEST_DOC,QUOTE,goodData} from '../functions/test-support.ts';
 import {assertEnglish} from '../testing/english.ts';
-import {SUBAGENT_ROLES} from '../functions/subagent-roles.ts';
+import {lookupField} from '../functions/contract-lookup.ts';
 import {readSlots} from '../functions/slots.ts';
 import {generateWorkbook} from '../functions/generate.ts';
 import {readWorkbook} from '../functions/workbook.ts';
@@ -185,6 +185,5 @@ test('a count of plan-ir@1 passes, is told what the echo of its command adds, an
 });
 
 test('the writer is told that the claim of a plan carries a text, the field run 33 left out',()=>{
- const writer=SUBAGENT_ROLES.find(role=>role.key==='plan')!;
- assert.match(writer.body,/IR file:.*schema:"plan-ir@1",item,handling,text.*lowered automatically to slots\.plan/);
+ assert.match(lookupField('text'),/text: string \(non-empty\) — One Chinese sentence: what this plan does/);
 });

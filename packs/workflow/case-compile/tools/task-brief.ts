@@ -3,8 +3,8 @@ import { HOST_READS_DIRECTORY } from '../functions/device-read-lines.ts';
 import { HOSTS_LEFT_FILE, keptLeft, leftForModels } from '../functions/host-left.ts';
 import { codeDigest } from './check-plan.ts';
 import { makeFailurePacket, type FailurePacketBuilt } from './failure-packet-inputs.ts';
-import { HOW_A_ROUND_RUNS, renderCommandEntries } from '../functions/failure-packet.ts';
-import { specificationSection } from '../functions/specification.ts';
+import { HOW_A_ROUND_RUNS } from '../functions/failure-packet.ts';
+import { specificationSection, specificationsOf } from '../functions/specification.ts';
 import { fidelityScope } from '../functions/fidelity.ts';
 import { branchNoteLines } from '../functions/branch-notes.ts';
 import { withScopeUserRulings } from '../functions/authoring-brief.ts';
@@ -18,10 +18,13 @@ import { fileURLToPath } from 'node:url';
 import {
   COMPILE_BRIEF_SCHEMA,
   validateCompileBrief,
+  carriedOver,
+  commandPath,
+  extractOriginalAtoms,
   type CompileBriefV1,
 } from '../functions/authoring-brief.ts';
 import { buildCaseIdSet, type PriorAttributionItem } from '../functions/rework-history.ts';
-import { checkFrozenItem, withLate } from '../functions/late.ts';
+import { checkFrozenItem, recompositionRecordOf, withLate } from '../functions/late.ts';
 import { detectCaseHeadingMarkers, escapeRegExp, extractScopeUserRulings } from '../functions/scope.ts';
 import {
   renderTaskBrief,
@@ -39,9 +42,12 @@ import {
   loadRunStructuredContext,
   type RunStructuredContext,
 } from './authoring-brief.ts';
-import { summarizeRunPlanSchema } from '../functions/plan-ir.ts';
+import { checksOfRun } from '../functions/plan-ir.ts';
+import { shortReference } from '../functions/plan-defaults.ts';
+import { renderWriterTask, writerTools } from '../functions/writer-task.ts';
 import { loadCasePriorRounds } from './rework-inputs.ts';
 import { parsedPlanFile } from './submit-plans.ts';
+import { askedCommands, heldPlan, hostReads, logOf, sessionsOf } from './writer-task-inputs.ts';
 import {
   isInsideRoot,
   resolveCwdRoots,
@@ -75,9 +81,10 @@ export const TASK_OPTIONS: Record<string, boolean> = {
   booking: false,
   inventory: false,
   bed: false,
+  given: false,
 };
 const USAGE =
-  "node <skill dir>/tools/task-brief.ts --role '<recompose|write|fidelity|attribution>' --case <case or scope> --brief <brief or input path> --out <output file> --task-file <task file> [--scope <scope file>] [--note '<note>'] [--round <round>] [--round-limit <last round>] [--run <run dir>] [--item <item json>] [--brief-json <brief json>] [--prior-plans <paths...>] [--prior-returns <dirs...>] [--prior-answers <paths...>] [--prior-notes <paths...>] | --batch <batch manifest or audit dir> --task-dir <audit task dir>";
+  "node <skill dir>/tools/task-brief.ts --role '<recompose|write|fidelity|attribution>' --case <case or scope> --brief <brief or input path> --out <output file> --task-file <task file> [--scope <scope file>] [--note '<note>'] [--round <round>] [--round-limit <last round>] [--run <run dir>] [--item <item json>] [--brief-json <brief json>] [--prior-plans <paths...>] [--prior-returns <dirs...>] [--prior-answers <paths...>] [--prior-notes <paths...>] [--given '<lines of reference>'] | --batch <batch manifest or audit dir> --task-dir <audit task dir>";
 const DEFAULT_SCOPE = 'scope.md';
 const MAX_SCOPE_BYTES = 16_384;
 export const VERBATIM_LINE_DISCLOSURE_THRESHOLD = 1_800;
@@ -105,6 +112,8 @@ export interface BuildTaskBriefOptions {
   booking?: string;
   inventory?: string;
   bed?: string;
+  /** What else the writer of a plan can read, a line each: plans that passed, reads of the device. */
+  given?: string;
   cwd?: string;
   packRoot?: string;
 }
@@ -669,32 +678,43 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
 
   const siblingFields = isRecord(siblingItem) && isRecord(siblingItem.fields) ? siblingItem.fields : {};
   const caseTitle = [compileBrief?.identity.title, siblingFields.title, isRecord(siblingItem) ? siblingItem.label : undefined].find((value): value is string => typeof value === 'string' && value.trim().length > 0);
-  const resolvedReferences = await readVerifiedRoleReferences(packReal, role);
-  const frozenRunDir = options.runDir !== undefined && (role.key === 'plan' || role.key === 'recompose') ? resolveRunDirectory(options.runDir, cwd).canonical : undefined;
-  const irRunDir = role.key === 'plan' ? (frozenRunDir ?? runCtx?.directory) : undefined;
-  const irSchemaSummary = irRunDir ? await summarizeRunPlanSchema(irRunDir) : null;
-  const hostRead = role.key === 'plan' ? await resolveHostReadConfig(cwd, options, irRunDir, compileBrief) : undefined;
   const scope = role.key === 'fidelity' ? undefined : fidelityScope(siblingFields);
-  let brief = renderTaskBrief({
-    ...(caseTitle === undefined ? {} : { caseTitle }),
-    casePath: scope?.path, executionContext: scope?.execution_context, ...(scope ? { branchNotes: branchNoteLines(siblingFields) } : {}),
-    role,
-    ...(frozenRunDir === undefined ? {} : { frozenRunDir }),
-    ...(irSchemaSummary ? { irSchemaSummary } : {}),
-    ...(hostRead ? { hostRead } : {}),
-    caseRef,
-    briefPath,
-    outPath,
-    workDir: cwd.canonical,
-    skillDir: packReal,
-    resolvedReferences,
-    scopeText,
-    note: options.note,
-    round,
-    ...(compileBrief ? { compileBrief } : {}),
-    ...(priorRounds && streak ? { priorRounds, streak } : {}),
-    ...(unrecordedAttribution ? { unrecordedAttribution } : {}),
-  });
+  let brief: string;
+  if (role.key === 'plan') {
+    const itemId = compileBrief?.identity.item_id ?? (isRecord(siblingItem) && typeof siblingItem.id === 'string' ? siblingItem.id : caseRef), latest = priorRounds?.at(-1);
+    const runArg = options.runDir === undefined ? runCtx?.directory : resolveRunDirectory(options.runDir, cwd).relative;
+    const hostRead = await resolveHostReadConfig(cwd, options, options.runDir === undefined ? runCtx?.directory : resolveRunDirectory(options.runDir, cwd).canonical, compileBrief), calls = runCtx?.allowedCalls ?? [], knowledge = runCtx?.knowledge ?? null;
+    const sent = latest?.plan ? [...latest.plan.steps, ...latest.plan.blocks].filter((step) => Object.values(calls.find((call) => call.object === step.object && call.method === step.method)?.parameters ?? {}).includes('device_cli')).map((step) => step.commandText ?? '') : [];
+    brief = renderWriterTask({
+      autoid: compileBrief?.identity.autoid || caseRef, item: itemId, path: scope?.path ?? (caseTitle === undefined ? [] : [caseTitle]), branchNotes: branchNoteLines(siblingFields, shortReference), atoms: compileBrief?.materials.original_case.atoms ?? extractOriginalAtoms(siblingItem), round, limit: compileBrief?.identity.attempt_limit ?? streak?.attemptLimit ?? 0, out: outPath,
+      held: await heldPlan(cwd.canonical, outPath), ...(options.note?.trim() ? { note: options.note.trim() } : {}), rulings: (compileBrief?.task.user_rulings ?? []).map((row) => row.ruling),
+      brief: compileBrief ?? null, knowledge, carried: carriedOver(recompositionRecordOf(siblingItem, runCtx?.late ?? null)), rounds: priorRounds ?? [], logs: await Promise.all((priorRounds ?? []).map((one) => logOf(cwd.canonical, one.deviceEvidence?.logFile))), sessions: await sessionsOf(cwd.canonical, latest?.deviceEvidence), unrecorded: unrecordedAttribution,
+      specifications: runCtx ? await specificationsOf(cwd.canonical, runCtx.directory) : [], reads: await hostReads(cwd.canonical), calls, checks: runCtx ? await checksOfRun(runCtx.directory) : null, references: (options.given ?? '').split('\n').map((line) => line.trim()).filter(Boolean),
+      tools: writerTools({ skillDir: packReal, run: runArg ?? '<run dir>', out: outPath, host: hostRead }),
+      workDir: cwd.canonical, scope: scopeText, lines: [...sent, ...await askedCommands(cwd.canonical, options.priorNotes, outPath)],
+    }, (line) => (knowledge === null || line.trim() === '' ? null : commandPath(knowledge, line)));
+  } else {
+    const resolvedReferences = await readVerifiedRoleReferences(packReal, role);
+    const frozenRunDir = options.runDir !== undefined && role.key === 'recompose' ? resolveRunDirectory(options.runDir, cwd).canonical : undefined;
+    brief = renderTaskBrief({
+      ...(caseTitle === undefined ? {} : { caseTitle }),
+      casePath: scope?.path, executionContext: scope?.execution_context, ...(scope ? { branchNotes: branchNoteLines(siblingFields) } : {}),
+      role,
+      ...(frozenRunDir === undefined ? {} : { frozenRunDir }),
+      caseRef,
+      briefPath,
+      outPath,
+      workDir: cwd.canonical,
+      skillDir: packReal,
+      resolvedReferences,
+      scopeText,
+      note: options.note,
+      round,
+      ...(compileBrief ? { compileBrief } : {}),
+      ...(priorRounds && streak ? { priorRounds, streak } : {}),
+      ...(unrecordedAttribution ? { unrecordedAttribution } : {}),
+    });
+  }
   if (role.key === 'attribute') {
     // The analyst judges a plan against what the author asked for; without the words it took a demand of the author for an addition of the writer.
     const atoms = Array.isArray(siblingFields.source_atoms) ? siblingFields.source_atoms.filter(isRecord).filter((atom) => typeof atom.text === 'string' && atom.text.trim() !== '') : [];
@@ -706,7 +726,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
     for (const [what, name] of [['manual', 'manual.txt'], ['command tree', 'commands.txt']] as const) { const file = join(runCtx.directory, 'knowledge', name), st = await lstat(file).catch(() => null); if (st?.isFile()) texts.push(`${what} ${relative(cwd.canonical, file)} (${sizeWords(st.size)})`); }
     brief += `\n\n## Locked build for this run\n\`${runCtx.runMeta.build}\`${product ? ` (${product})` : ''}: this is the \`build\` recorded in run.json—compare device-reported versions against it.${texts.length ? `\nIts ${texts.join(' and its ')}: search them with grep.` : ''}`;
   }
-  if (options.runDir !== undefined) {
+  if (options.runDir !== undefined && role.key !== 'plan') {
     const sourceDir = resolveRunDirectory(options.runDir, cwd);
     const manifestStat = await lstat(join(sourceDir.canonical, 'sources.json')).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error; });
     if (manifestStat) {
@@ -722,8 +742,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
     } else brief += '\n\n## Missing source manifest\nsources.json is missing; don\'t guess local filenames from slot names. The coordinator needs to supply this run\'s source manifest.';
   }
   // Decision 263. The failure analysis is handed its material: what the program can establish from the device returns of this round is in the
-  // task file, checked against the files. The writer of a rework is handed the entries of the commands the plan that ran sends, and of
-  // those the analysis asked to be looked at, so that it looks up only what is new.
+  // task file, checked against the files.
   let packet: FailurePacketBuilt | null = null;
   const packName = 'case-compile@' + String(JSON.parse(await readFile(join(packReal, 'pack.json'), 'utf8').catch(() => '{}')).version ?? '');
   if (role.key === 'attribute') {
@@ -731,18 +750,12 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
     if ('skipped' in made) brief += '\n\n## Material of this failure\nNot attached: ' + made.skipped + '. In the index.json of device returns the row of a case names its `log` and its `sessions`, and has what the device did not take in `syntax_rejected` and `execution_refused`, with the measured length of a long name in `names[].chars`.';
     else { packet = made; brief += '\n\n' + made.rendered; }
   }
-  if (role.key === 'plan' && options.priorReturns !== undefined && options.priorReturns.trim() !== '') {
-    const lastReturns = options.priorReturns.split(',').map((p) => p.trim()).filter(Boolean).at(-1)!, lastGiven = options.priorNotes?.split(',').map((p) => p.trim()).filter(Boolean).at(-1), lastNotes = lastGiven === '-' ? undefined : lastGiven;
-    const hints = lastNotes === undefined ? null : await readFile(join(cwd.canonical, dirname(lastNotes), 'analysis', basename(outPath, '.json') + '.hints.json'), 'utf8').then((t) => JSON.parse(t) as { commands_to_check?: unknown }).catch(() => null);
-    const asked = Array.isArray(hints?.commands_to_check) ? hints.commands_to_check.filter((c): c is string => typeof c === 'string') : [];
-    const made = await makeFailurePacket({ cwd: cwd.canonical, returnsHint: lastReturns, outPath, caseIds, round: round - 1, pack: packName, knowledge: runCtx?.knowledge ?? null, extraCommands: asked });
-    if (!('skipped' in made) && made.packet.commands.length) brief += '\n\n' + renderCommandEntries(made.packet.commands, made.packet.unknown.filter((u) => u.includes('command tree')));
-  }
   const add = (lines: readonly string[]): void => { if (lines.length) brief += '\n\n' + lines.join('\n'); };
   // What a case has shown the others is in their returns alone: 75 cases read the same dozen commands, and each writer guessed at their words from its own last run.
   if (runCtx) {
     const commands = [...(compileBrief?.materials.commands_and_manual.named_commands ?? []), ...(packet?.packet.commands ?? [])].map((command) => command.path);
-    add(await specificationSection({ root: cwd.canonical, planRun: runCtx.directory, commands, knowledge: runCtx.knowledge }));
+    // The task of a writer has them in their place, with the words themselves.
+    if (role.key !== 'plan') add(await specificationSection({ root: cwd.canonical, planRun: runCtx.directory, commands, knowledge: runCtx.knowledge }));
     const said = await deviceSaid({ root: cwd.canonical, run: runCtx.directory, caseIds, knowledge: runCtx.knowledge, code: codeDigest(new URL('../', import.meta.url)) });
     if (said.length && packet === null) add(['## How a test execution runs', ...HOW_A_ROUND_RUNS]);
     add(said);
@@ -1103,6 +1116,7 @@ export function taskOptions(argv: readonly string[] | Record<string, string | un
     ...(args.booking !== undefined ? { booking: args.booking } : {}),
     ...(args.inventory !== undefined ? { inventory: args.inventory } : {}),
     ...(args.bed !== undefined ? { bed: args.bed } : {}),
+    ...(args.given !== undefined ? { given: args.given } : {}),
   };
 }
 

@@ -58,7 +58,7 @@ export function confirmationSteps(contract:RuntimeContract,profile:RuntimeProfil
  }
  return {answers,problems};
 }
-function implicitAccessRefused(level:string,method:string):boolean{
+export function implicitAccessRefused(level:string,method:string):boolean{
  if(level==='CLI_LEVEL_ENGINEER')return method!=='cmd_eng';
  if(level==='CLI_LEVEL_CONFIG')return method==='cmd_enable'||method==='cmd_seg_enable';
  return false;

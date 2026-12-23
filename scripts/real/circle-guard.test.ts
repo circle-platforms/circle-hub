@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { renderTaskBrief, resolveSubagentRole } from '../../packs/workflow/case-compile/functions/subagent-roles.ts';
+import { lookUpLines, writerTools } from '../../packs/workflow/case-compile/functions/writer-task.ts';
 import { makeWorld, startArgs } from '../../packs/workflow/case-compile/testing/flow-bench.ts';
 import { writeHome, type Endpoint, type Profile } from './circle-home.ts';
 import { decisionOf } from './guard-lib.ts';
@@ -649,18 +649,14 @@ test('cmd-lookup and contract-lookup are declared tools: writer commands pass bo
     try {
       const lookup = `'${h.skillPath('command-tools', 'tools/cmd-lookup.ts')}'`;
       const contractLookup = `'${h.skillPath('case-compile', 'tools/contract-lookup.ts')}'`;
-      const brief = renderTaskBrief({ role: resolveSubagentRole('plan')!, caseRef: 'case-1', briefPath: 'briefs/0.md', outPath: 'plans/0.json', skillDir: h.skillPath('case-compile'), frozenRunDir: join(h.workdir, 'plan-run'), scopeText: '合成范围' });
-      const printed = brief.split('\n').filter((line) => line.startsWith('`node ') && line.includes('cmd-lookup.ts'));
-      assert.equal(printed.length, 1, brief);
-      assert.ok(printed[0]!.includes(` --run '${join(h.workdir, 'plan-run')}' --param `) && !printed[0]!.includes('run.json'), printed[0]);
-      h.assertAllowed(h.exec(printed[0]!.slice(1, -1).replace("'<command_words>'", "'orbit beacon add'")), `${profile}: the printed lookup command`);
-      const printedContract = brief.split('\n').filter((line) => line.startsWith('`node ') && line.includes('contract-lookup.ts'));
-      assert.equal(printedContract.length, 1, brief);
-      h.assertAllowed(h.exec(printedContract[0]!.slice(1, -1).replace("'<object>.<method>'", "'routera.cmd'")), `${profile}: the printed contract lookup command`);
-      const check = brief.split('\n').filter((line) => line.startsWith('`node ') && line.includes('check-plan.ts'));
-      assert.equal(check.length, 1, brief);
-      assert.ok(check[0]!.includes(` --file 'plans/0.json' --run '${join(h.workdir, 'plan-run')}'`) && !check[0]!.includes('run.json'), check[0]);
-      h.assertAllowed(h.exec(check[0]!.slice(1, -1)), `${profile}: the printed check command`);
+      const run = join(h.workdir, 'plan-run'), tools = writerTools({ skillDir: h.skillPath('case-compile'), run, out: 'plans/0.json', host: { booking: RUN_ID, inventory: 'doc:doc:bed-topology', bed: 'bed-a' } });
+      const printed = [...lookUpLines({ tools, workDir: h.workdir }).join('\n').matchAll(/`(node [^`]+)`/g)].map((found) => found[1]!);
+      assert.deepEqual(printed.map((command) => /\/tools\/([a-z-]+\.ts)' --/.exec(command)![1]), ['cmd-lookup.ts', 'contract-lookup.ts', 'check-plan.ts']);
+      for (const command of printed) assert.ok(command.includes(` --run '${run}'`) && !command.includes('run.json'), command);
+      h.assertAllowed(h.exec(printed[0]!.replace("'<command words>'", "'orbit beacon add'")), `${profile}: the printed lookup command`);
+      h.assertAllowed(h.exec(printed[1]!.replace("'<object>.<method>'", "'routera.cmd'")), `${profile}: the printed contract lookup command`);
+      assert.ok(printed[2]!.includes(" --file 'plans/0.json'"), printed[2]);
+      h.assertAllowed(h.exec(printed[2]!), `${profile}: the printed check command`);
       h.assertAllowed(h.exec(`node ${lookup} --run plan-run --param 'orbit beacon add "b1" fast 3'`), `${profile}: a command with quoted arguments inside one single-quoted word`);
       h.assertAllowed(h.exec(`node ${lookup} --run plan-run --heads 'orbit beacon'`), `${profile}: heads`);
       h.assertAllowed(h.exec(`node ${lookup} --run plan-run --text '信标 缺省'`), `${profile}: words of the manual`);
@@ -676,6 +672,8 @@ test('cmd-lookup and contract-lookup are declared tools: writer commands pass bo
       h.assertAllowed(h.exec(`node ${contractLookup} --run plan-run --methods 'widget-seat' --methods 'widget-host'`), `${profile}: repeat methods`);
       h.assertAllowed(h.exec(`node ${contractLookup} --run plan-run --block 'CAPTURE_COMPARE' --method 'widget-seat.configure' --block 'CONFIG'`), `${profile}: mixed and repeated forms`);
       h.assertAllowed(h.exec(`node ${contractLookup} --run plan-run --block 'CAPTURE_COMPARE'`), `${profile}: block`);
+      h.assertAllowed(h.exec(`node ${contractLookup} --run plan-run --field 'expects'`), `${profile}: field`);
+      h.assertAllowed(h.exec(`node ${lookup} --run plan-run --node 'tree:0123456789ab/manual/orbit/beacon@0123456789ab'`), `${profile}: a section of the manual by its reference`);
       h.assertRefused3(h.exec(`node ${contractLookup} --run plan-run --method=routera.cmd`), /不认“=”/);
       h.assertRefused3(h.exec(`node ${contractLookup} --run plan-run --block 'CONFIG' <<'EOF'\n%HUB_TOKEN%\nEOF`), /声明不读标准输入/);
       h.assertRefused3(h.exec(`node ${lookup} --param 'orbit beacon add'`), /缺少必填选项 --run/);
@@ -685,25 +683,13 @@ test('cmd-lookup and contract-lookup are declared tools: writer commands pass bo
       h.assertRefused3(h.exec(`node ${lookup} --run plan-run --param 'orbit' <<'EOF'\n%HUB_TOKEN%\nEOF`), /声明不读标准输入/);
       h.assertRefused3(h.exec(`node tools/cmd-lookup.ts --run plan-run --param 'orbit'`), /脚本路径/);
       assert.match(h.allowedText(), /^\| command-tools\/tools\/cmd-lookup\.ts \| `node '<技能目录>\/tools\/cmd-lookup\.ts' --run '<run_dir>' \[--param '<command_words>'\] \[--heads '<command_prefix>'\] \[--text '<words_of_the_manual>'\] \[--node '<path_or_reference>'\] \[--check '<command_to_check>'\] \[--commands-file '<commands_json>'\] \[--segment\] \[--json\]` \|$/m);
-      assert.match(h.allowedText(), /^\| case-compile\/tools\/contract-lookup\.ts \| `node '<技能目录>\/tools\/contract-lookup\.ts' --run '<run dir>' \[--method '<object>\.<method>'\] \[--methods '<object>'\] \[--block '<block kind>'\]` \|$/m);
+      assert.match(h.allowedText(), /^\| case-compile\/tools\/contract-lookup\.ts \| `node '<技能目录>\/tools\/contract-lookup\.ts' --run '<run dir>' \[--method '<object>\.<method>'\] \[--methods '<object>'\] \[--block '<block kind>'\] \[--field '<field of a draft>'\]` \|$/m);
       assert.match(h.allowedText(), /^\| case-compile\/tools\/host-read\.ts \| `node '<技能目录>\/tools\/host-read\.ts' --hub %HUB_URL% --booking '<test-bed booking id>' --inventory '<doc:doc:name>' --host '<test host name>' --line '<read-only Linux command>' --out '<path under host-reads\/>' \[--bed '<bed name>'\] \[--wait '<seconds>'\] <<'EOF' ⏎ %HUB_TOKEN% ⏎ EOF` \|$/m);
 
-      const briefWithHost = renderTaskBrief({
-        role: resolveSubagentRole('plan')!,
-        caseRef: 'case-1',
-        briefPath: 'briefs/0.md',
-        outPath: 'plans/0.json',
-        skillDir: h.skillPath('case-compile'),
-        frozenRunDir: join(h.workdir, 'plan-run'),
-        scopeText: '合成范围',
-        hostRead: { booking: RUN_ID, inventory: 'doc:doc:bed-topology', bed: 'bed-a' },
-      });
-      const hostBlock = /```sh\n([\s\S]*?)\n```/.exec(briefWithHost)?.[1];
-      assert.ok(hostBlock && hostBlock.includes('host-read.ts'), briefWithHost);
-      const concreteHostRead = hostBlock
-        .replace('<test host name>', 'clientc')
-        .replace('<read-only Linux command>', 'uname -sr; which curl nghttp h2load openssl tcpdump; ss -tlnp | grep 443')
-        .replace('<file name>', 'env-clientc');
+      const concreteHostRead = tools.host!
+        .replace('<host>', 'clientc')
+        .replace('<line>', 'uname -sr; which curl nghttp h2load openssl tcpdump; ss -tlnp | grep 443')
+        .replace('<name>', 'env-clientc');
       h.assertAllowed(h.exec(concreteHostRead), `${profile}: printed host-read command with semicolons and pipe inside single quotes`);
       h.assertRefused3(h.exec(concreteHostRead.replace(" <<'EOF'\n%HUB_TOKEN%\nEOF", '')), /没有写 here-doc/);
       h.assertRefused3(h.exec(concreteHostRead.replace('%HUB_TOKEN%', 'plaintext-secret')), /每行只能写允许的客户端占位符/);

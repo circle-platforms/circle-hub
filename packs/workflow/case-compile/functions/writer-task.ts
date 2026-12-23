@@ -1,0 +1,270 @@
+// The task of the writer of one plan. It begins with what the case has to show and gives what no look-up and no check can give: the last run, what has to be in place first,
+// the commands this case uses and the hosts it may use. A task of 3.39.0 had 95,000 to 115,000 characters with 45 demands, the sentence that matters in the middle of them, and
+// a writer used about a third of its longest section. What check-plan.ts finds is not told here, and what a look-up prints is named with the line that prints it.
+import { dirname, join } from 'node:path';
+import { hostsAway, isSegmentScoped, managedCallLines, renderPriorDeviceHistoryLines, responderServiceLines, captureLines, serviceLines, type BriefKnowledge, type BriefNode, type CarriedOver, type CompileBriefV1 } from './authoring-brief.ts';
+import { hostFactLines, type HostRead } from './host-facts.ts';
+import { earlierRoundLines, lastRoundLines } from './last-round.ts';
+import { addressKey } from './manifest.ts';
+import { implicitAccessRefused } from './plan-commands.ts';
+import { shortReference } from './plan-defaults.ts';
+import { planText } from './plan-files.ts';
+import type { RunChecks } from './plan-ir.ts';
+import type { AllowedCall } from './profile.ts';
+import type { PriorAttributionItem, PriorRoundRecord } from './rework-history.ts';
+import { scriptGuideLines } from './script-method.ts';
+import { commandPassages, specificationLines, type Specification } from './specification.ts';
+import { quotedPath } from './subagent-roles.ts';
+import { wrapProseLine } from './text.ts';
+
+const PASSAGE_CHARS = 1_400, PASSAGES = 2, STATEMENT_CHARS = 420, STATEMENTS = 12, SIGNATURE_CHARS = 420;
+const clip = (text: string, chars: number): string => (text.length > chars ? `${text.slice(0, chars)}...` : text);
+const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
+const quoted = (text: string): string => JSON.stringify(text);
+const list = (names: readonly string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+
+/** What the output file holds when the writer starts. */
+export interface HeldPlan { form: 'draft' | 'sent'; beside: string[] }
+/** The command of a tool, ready to be run. */
+export interface ToolLines { check: string; command: string; contract: string; host?: string }
+
+type Atom = Pick<CompileBriefV1['materials']['original_case']['atoms'][number], 'atom_id' | 'kind' | 'text'>;
+export interface WriterTaskInput {
+  autoid: string; item: string; path: readonly string[]; atoms: readonly Atom[]; round: number; limit: number; out: string;
+  /** What the author wrote for the branches the case is in (branchNoteLines). */
+  branchNotes?: readonly string[];
+  held: HeldPlan | null; note?: string; rulings: readonly string[];
+  brief: CompileBriefV1 | null; knowledge: BriefKnowledge | null; carried: readonly CarriedOver[];
+  /** The runs of the case, oldest first, the log of each, and the sessions of the last one as they were returned. */
+  rounds: readonly PriorRoundRecord[]; logs: ReadonlyArray<string | null>; sessions: Readonly<Record<string, string>>; unrecorded: PriorAttributionItem | null;
+  specifications: readonly Specification[]; reads: { python: readonly HostRead[]; environment: readonly HostRead[] };
+  calls: readonly AllowedCall[]; checks: RunChecks | null; references: readonly string[]; tools: ToolLines; workDir: string; scope: string;
+  /** Command lines beside those of the recomposition whose signature the writer may need: those of the last plan, and those an analysis asked to be looked at. */
+  lines: readonly string[];
+}
+
+
+function goal(input: WriterTaskInput): string[] {
+  const says = (atom: Atom): string => (atom.kind === 'expectation' ? 'expected result' : 'step');
+  return [`# The plan of test case ${input.autoid}${input.round > 1 ? `, round ${input.round}${input.limit ? ` of at most ${input.limit}` : ''}${input.limit === input.round ? ', the last one' : ''}` : ''}`, '', '## What this case has to show',
+    ...(input.path.length ? [`Path: ${input.path.join(' > ')}`] : []),
+    ...(input.branchNotes ?? []),
+    ...input.atoms.map((atom) => `- ${atom.atom_id}, ${says(atom)}: ${atom.text}`),
+    'The plan does these steps on the test environment, and each expected result has a check that would fail if the device did not do it.',
+    ...input.rulings.map((ruling) => `- Decided by the user: ${oneLine(ruling)}`), ...(input.brief?.task.exclusions.length ? [`- Not part of this compile: ${input.brief.task.exclusions.join('; ')}`] : []),
+    ...(isSegmentScoped(input.brief?.materials.original_case.execution) && input.calls.some((call) => call.method.startsWith('cmd_seg_'))
+      ? ['- The author works inside a partition. The methods cmd_seg_config and cmd_seg_enable of one device send a line there: the executor makes the partition before the first of them and removes it at the end.'] : []),
+    ...foreignAddresses(input),
+    '', `Write the plan to ${input.out} (item ${input.item}).${heldWords(input)}`,
+    ...(input.note ? [`Why it comes to you: ${input.note}`] : [])];
+}
+/** Addresses in the author's words that this environment does not have. Where one of its own took their place without a word, the audit saw a value of the author changed. */
+function foreignAddresses(input: WriterTaskInput): string[] {
+  const here = new Set((input.brief?.materials.bed_facts.segments ?? []).flatMap((segment) => segment.members.map((member) => addressKey(member.address))));
+  const written = input.atoms.flatMap((atom) => (atom.text.match(/[0-9a-f:.]{3,}/gi) ?? []).map((run) => run.replace(/^\.+|[.]+$|(?<!:):$/g, '')));
+  const foreign = [...new Set(written)].filter((run) => { const key = addressKey(run); return key !== null && !here.has(key); });
+  return foreign.length ? [`- ${list(foreign)} ${foreign.length > 1 ? 'are addresses' : 'is an address'} of the author, not of this environment. Where one of this environment takes its place, the binding of that one names it in author_case_literal.`] : [];
+}
+function heldWords({ held, rounds }: WriterTaskInput): string {
+  if (held === null) return '';
+  const beside = held.beside.length ? ` The file${held.beside.length > 1 ? 's' : ''} it names, ${list(held.beside)}, stand${held.beside.length > 1 ? '' : 's'} beside it.` : '', of = rounds.length ? ` of round ${rounds.at(-1)!.round}` : '';
+  return held.form === 'draft' ? ` It holds the plan${of} as its writer left it, for you to change.${beside}`
+    : ` It holds the plan${of} in the form it was sent in (slots.plan), because its draft was not kept. check-plan.ts takes this form too; its fields are in tools/plan-fields.md of the skill.`;
+}
+
+function lastRun(input: WriterTaskInput): string[] {
+  const last = input.rounds.at(-1), loose = input.unrecorded, label = last?.attribution?.label;
+  const other = loose === null || last?.attribution?.sourceFile === loose.sourceFile ? [] : [`An analysis that names no round says, unconfirmed as well: ${[loose.judged, loose.cause, loose.remedy].filter((text) => text).map((text) => oneLine(text!)).join(' / ')}`];
+  if (!last) return other.length ? ['## An analysis of an earlier run', ...other] : [];
+  return [...lastRoundLines({ record: last, log: input.logs[input.rounds.length - 1] ?? null, sessions: input.sessions }), ...other,
+    ...(label === 'target_side' || label === 'transient' ? [`It puts the cause ${label === 'transient' ? 'on something that passes' : 'on the device'}: the plan is run again as it is when you leave it unchanged.`] : last.attribution ? ['A plan that is left unchanged is not run again.'] : [])];
+}
+
+/** What the recomposition says has to be in place, how it carries the author's words over, and what it left open. The prose is a model's; the manual's words stand under their references. */
+function conditions(input: WriterTaskInput): string[] {
+  const brief = input.brief, original = brief?.materials.original_case, rows = brief?.materials.prerequisites.from_recompose_states ?? [];
+  if (!brief || !original) return [];
+  const missing = rows.filter((row) => row.state === 'missing_prerequisite' || row.part?.status === 'missing'), given = rows.filter((row) => !missing.includes(row));
+  const manual = cited(input);
+  const row = (one: (typeof rows)[number]): string[] => [`- ${one.atom ? `[${one.atom}] ` : ''}${oneLine(one.reason)}`, ...one.prerequisites.filter((line) => !/^(?:tree|src|rec):/.test(line)).map((line) => `  ${oneLine(line)}`), ...(one.part?.missing_fact ? [`  Not known: ${oneLine(one.part.missing_fact)}${one.part.next_action ? `. Next: ${oneLine(one.part.next_action)}` : ''}`] : []), ...(one.part?.conflicts?.length ? [`  In conflict: ${one.part.conflicts.map(oneLine).join('; ')}`] : [])];
+  const out = [
+    ...(input.carried.length ? ['How the words of the author are carried over:', ...input.carried.map((part) => `- [${part.atom}] ${oneLine(part.adapted_text ?? part.action).replace(/[。.]$/, '')}${part.commands.length ? `. Commands: ${part.commands.map((line) => `\`${line}\``).join(', ')}` : ''}${part.conditions.length ? `. It holds where: ${part.conditions.map(oneLine).join('; ')}` : ''}`)] : []),
+    ...(missing.length ? ['Has to be set up first:', ...missing.flatMap(row)] : []), ...(given.length ? ['Holds already, or needs nothing:', ...given.flatMap(row)] : []),
+    ...(original.recomposition.unresolved_unknowns.length ? ['Left open:', ...original.recomposition.unresolved_unknowns.map((text) => `- ${oneLine(text).replace(/; owner: [^;)]*(; due: [^;)]*)?\)$/, ')')}`)] : []),
+    ...(brief.materials.prerequisites.from_product_catalog.length ? ['The product catalogue asks for:', ...brief.materials.prerequisites.from_product_catalog.map((text) => `- ${oneLine(text)}`)] : []),
+  ];
+  if (manual.length) out.push('What the manual says at the places cited above. A locator names such a place by the reference before the words:', ...manual.map((entry) => `- ${shortReference(entry.reference)}\n  ${clip(entry.statement.trim(), STATEMENT_CHARS).replace(/\n/g, '\n  ')}`));
+  return out.length ? ['## What the recomposition of the case found', 'Another model wrote these sentences from the author\'s text, the manual and the specification; nobody has confirmed them.', ...out] : [];
+}
+/** The entries of the manual that the recomposition cites. */
+function cited({ brief, knowledge, carried }: WriterTaskInput): BriefNode['entries'][number][] {
+  const references = [...carried.flatMap((part) => [...part.equivalence_refs, ...(part.command_refs ?? [])]), ...(brief?.materials.prerequisites.from_recompose_states ?? []).flatMap((row) => row.prerequisites)];
+  return [...new Set(references)].flatMap((reference) => entryOf(knowledge, reference) ?? []).slice(0, STATEMENTS);
+}
+/** An entry of the manual by its reference. The entries of commands stand in the list of commands. */
+function entryOf(knowledge: BriefKnowledge | null, reference: string): BriefNode['entries'][number] | null {
+  const hit = /^tree:[0-9a-f]{64}(\/[^@]*)@([0-9a-f]{64})$/.exec(reference);
+  if (!knowledge || !hit || hit[1]!.startsWith('/commands')) return null;
+  for (const node of knowledge.nodes.values()) { const entry = node.entries.find((one) => one.reference === reference); if (entry) return entry; }
+  return null;
+}
+
+/** The specifications, and what they say of the commands the recomposition names: neither the command tree nor the manual tells what the columns of an output mean. */
+function specificationPart({ specifications, knowledge }: WriterTaskInput, commands: readonly string[]): string[] {
+  if (!knowledge) return [];
+  const quotes = specifications.flatMap(({ path, text }) => {
+    const passages = text === null ? null : commandPassages(text, knowledge), lines = text?.split(/\r\n|\n|\r/) ?? [];
+    return [...new Set(commands)].flatMap((command) => (passages?.get(command) ?? []).slice(0, 1).map((passage) => ({ command, path, ...passage, rows: lines.slice(passage.from - 1, passage.to) })));
+  });
+  const files = specificationLines(specifications, [], knowledge).map((line) => specifications.reduce((text, one) => text.replace(one.reference, shortReference(one.reference)), line));
+  return [...files, ...quotes.slice(0, PASSAGES).flatMap(({ command, path, from, to, rows }) => {
+    let size = 0;
+    const said = rows.map((line) => line.replace(/\s+/g, ' ').trimEnd()).filter((line) => /[\p{L}\p{N}]/u.test(line)), kept = said.filter((line) => (size += line.length) <= PASSAGE_CHARS);
+    return [`On \`${wordsOf(command)}\`, ${path} lines ${from}-${to}${kept.length < said.length ? ', the first of them' : ''}:`, ...kept.map((line) => `  ${line}`)];
+  })];
+}
+const wordsOf = (command: string): string => decodeURIComponent(command.split('/').slice(2).join(' '));
+
+/** The command lines of an example in the manual: what stands behind the prompt of a device. */
+const examples = (text: string): string[] => text.split('\n').flatMap((line) => /^\s*\S{1,40}(?:\([\w-]+\))?[#>]\s*(\S.*)$/.exec(line)?.[1] ?? []);
+
+const LEVEL = /CLI_LEVEL_[A-Z]+/;
+const RANGE = /(?<![\d.])(\d[\d,]*)\s*(?:to|and|-|–|~|～|至|到)\s*(\d[\d,]*)(?![\d.])/g, NUMBER = /(?<![\w.,/])\d[\d,]*(?![\w.])/g;
+/**
+ * The signature of an entry with the numbers that the entry states for a parameter. The signature has those of the type: in one tree 390 of 1,261 whole numbers take fewer, such as 16384
+ * to 131072 where the type has 0 to 4294967295, and no check holds a value to them. A description that names another number beside its one range leaves the signature as it is.
+ */
+export function statedSignature(statement: string): string {
+  const [signature = '', ...rest] = statement.split('\n'), says = new Map(rest.flatMap((line) => { const hit = /^\s*(\w+): (.*)$/.exec(line); return hit ? [[hit[1]!, hit[2]!] as const] : []; }));
+  const number = (text: string): number => Number(text.replaceAll(',', ''));
+  return signature.replace(/<(\w+):int (\d+)\.\.(\d+)/g, (whole, name: string, least: string, most: string) => {
+    const text = says.get(name) ?? '', ranges = new Map([...text.matchAll(RANGE)].map((hit) => [number(hit[1]!), number(hit[2]!)] as const).filter(([from, to]) => from < to).map(([from, to]) => [`${from}..${to}`, [from, to] as const]));
+    const [range] = [...ranges.values()], other = (text.replace(RANGE, ' ').match(NUMBER) ?? []).map(number);
+    return ranges.size !== 1 || !range || range[0] < Number(least) || range[1] > Number(most) || other.some((one) => one < range[0] || one > range[1]) ? whole : `<${name}:int ${range[0]}..${range[1]}`;
+  });
+}
+/** The commands of the case, one line each: the signature of the command tree, the one of the manual where it names the parameters, and the level. */
+function commandLines(input: WriterTaskInput, commandOf: (line: string) => string | null): string[] {
+  const knowledge = input.knowledge, named = input.brief?.materials.commands_and_manual.named_commands.map((one) => one.path) ?? [];
+  if (!knowledge) return [];
+  const paths = [...new Set([...named, ...[...cited(input).flatMap((entry) => examples(entry.statement)), ...input.lines].flatMap((line) => commandOf(line) ?? [])])], levels = new Map<string, string[]>();
+  for (const path of paths) {
+    const node = knowledge.nodes.get(path), tree = node?.entries.find((entry) => LEVEL.test(entry.statement));
+    if (!node) continue;
+    const first = (tree ?? node.entries[0])?.statement.split('\n', 1)[0] ?? '', signature = tree ? statedSignature(tree.statement) : first, manual = node.entries.find((entry) => entry !== tree && !entry.statement.includes('\n') && entry.statement.trim() !== first)?.statement.trim();
+    const level = LEVEL.exec(tree?.statement ?? '')?.[0] ?? 'no level given', line = clip(`${signature}${manual && /[<[{]/.test(manual) ? `   manual: ${manual}` : ''}`, SIGNATURE_CHARS);
+    levels.set(level, [...(levels.get(level) ?? []), line]);
+  }
+  const missing = input.brief?.materials.commands_and_manual.missing_paths ?? [];
+  if (!levels.size && !missing.length) return [];
+  return ['## Commands', 'From the command tree this run is held to: those the recomposition or a passage above names, and those of the last plan. A look-up gives the meaning of the parameters, the manual\'s text and any other command.',
+    ...[...levels].flatMap(([level, lines]) => [`${level}${sentWith(input, level)}:`, ...lines.map((line) => `- ${line}`)]), ...(missing.length ? [`Named by the recomposition, but not in this tree: ${missing.map((path) => decodeURIComponent(path)).join(', ')}`] : [])];
+}
+
+/** The method that sends a command of this level: of those the check takes for it, the one that takes the fewest others. */
+function sentWith(input: WriterTaskInput, level: string): string {
+  const inside = isSegmentScoped(input.brief?.materials.original_case.execution), methods = [...new Set(input.calls.filter((call) => has('device_cli')(call) && call.method.startsWith('cmd_seg_') === inside).map((call) => call.method))];
+  const refuses = (method: string): number => ['CLI_LEVEL_CONFIG', 'CLI_LEVEL_ENGINEER'].filter((one) => implicitAccessRefused(one, method)).length;
+  const fit = methods.filter((method) => !implicitAccessRefused(level, method)).sort((a, b) => refuses(b) - refuses(a))[0];
+  return fit === undefined ? '' : `, sent with ${fit}`;
+}
+
+function environment(input: WriterTaskInput): string[] {
+  const facts = input.brief?.materials.bed_facts;
+  if (!facts) return [];
+  if (facts.facts_status === 'manifest_unavailable') return ['## The test environment', 'Its inventory is not in this run, so its addresses are not known.'];
+  const of = (members: (typeof facts.segments)[number]['members']): string => { const byDevice = new Map<string, string[]>(); for (const one of members) byDevice.set(one.device, [...(byDevice.get(one.device) ?? []), one.address]); return [...byDevice].map(([device, addresses]) => `${device} ${addresses.join(', ')}`).join('; '); };
+  const tested = facts.segments.filter((segment) => segment.members.some((one) => one.type === 'load-balancer')), rest = facts.segments.filter((segment) => !tested.includes(segment)), away = hostsAway(facts);
+  const services = facts.backends.filter((one) => one.service !== null), byAddress = new Map<string, string[]>();
+  for (const one of services) byAddress.set(`${one.device} ${one.address}`, [...(byAddress.get(`${one.device} ${one.address}`) ?? []), one.service!]);
+  return [`## The test environment${facts.bed_name ? ` ${facts.bed_name}` : ''}`,
+    ...(tested.length ? ['Subnets of the devices under test. A host on one of them and the device reach each other directly:', ...tested.map((segment) => `- ${segment.subnet}: ${of(segment.members)}`)] : []),
+    ...(tested.length ? ['Which other addresses of these subnets are free is not known.'] : []),
+    ...(rest.length ? ['Other subnets:', ...rest.map((segment) => `- ${segment.subnet}: ${of(segment.members)}`)] : []),
+    ...(away.length ? [`On no subnet of the device: ${list([...new Set(away.map((one) => one.device))])}. The inventory states no route between them and the device, and the device cannot answer them without a route back.`] : []),
+    ...(byAddress.size ? [`Services of the environment: ${[...byAddress].map(([at, ports]) => `${at}: ${ports.join(', ')}`).join('; ')}`] : []),
+    ...(facts.blind.length ? [`No host shares a subnet with these addresses of a device: ${facts.blind.map((one) => `${one.device} ${one.address}`).join(', ')}`] : []),
+    ...facts.unknowns.map((one) => `- ${one.device}: ${one.reason}`), ...serviceLines(facts.services), ...responderServiceLines(facts.responder_services),
+    ...(facts.forbidden_combinations.length ? [`Not used together: ${facts.forbidden_combinations.join('; ')}`] : []),
+    ...(facts.execution_failure_markers.length ? [`A line of output with one of these texts fails the case, unless a check of the plan looks for it: ${facts.execution_failure_markers.map(quoted).join(', ')}`] : []),
+    ...((lines) => (lines.length ? ['The test hosts:', ...lines] : []))(hostFactLines(input.reads)), ...input.references.map((line) => `- ${line}`)];
+}
+
+const ASKS: Readonly<Record<string, string>> = { not_found: 'that it does not', found_times: 'that it stands there exactly `count` times', equals: 'that it is the whole output' };
+/** What a check can ask in this run. A writer that had to count 20,000 rows looked for a way to do it through 13 calls before it read that a check counts. */
+function checkLines(checks: RunChecks | null): string[] {
+  if (!checks) return [];
+  const asks = (ops: readonly string[]): string[] => ops.flatMap((op) => (ASKS[op] ? [`with op ${op}, ${ASKS[op]}`] : []));
+  const more = [...asks(checks.blocks.filter((op) => !checks.steps.includes(op))), ...(checks.relations.length ? [`whether two kept outputs are ${checks.relations.map((relation) => (relation === 'same' ? 'the same' : 'different')).join(' or ')}`] : [])];
+  return [`- a check: ${['that a text stands in the output of its step', ...asks(checks.steps)].join('; ')}${more.length ? `. In blocks also: ${more.join('; ')}` : ''}`];
+}
+
+const has = (role: string) => (call: AllowedCall): boolean => Object.values(call.parameters).includes(role);
+/** The calls a step of this case can make, by what they send. The methods of a partition are there for a case in one, and what only the program writes is left out. */
+function callLines(input: WriterTaskInput): string[] {
+  const inside = isSegmentScoped(input.brief?.materials.original_case.execution), partition = (call: AllowedCall): boolean => call.method.startsWith('cmd_seg_');
+  const calls = input.calls.filter((call) => !has('literal_assertion')(call) && !has('cell_source')(call) && (inside || !partition(call)));
+  if (!calls.length) return [];
+  const line = has('device_cli'), kinds: Array<[string, (call: AllowedCall) => boolean]> = [
+    ['a line on the command line of a device', line], ['a line that only reads, in the Linux shell of a device', has('device_readonly_shell')],
+    ['a line in the shell of a test host', has('host_shell')], ['a wait of so many seconds', has('wait')], ['a Python script on a test host', has('script_name')]];
+  const rest = calls.filter((call) => !kinds.some(([, is]) => is(call)));
+  // Objects that take the same methods stand together, and so do the hosts behind one object.
+  const named = (rows: readonly AllowedCall[]): string => { const by = new Map<string, string[]>(); for (const call of rows) by.set(call.object, [...(by.get(call.object) ?? []), call.method]); const sets = new Map<string, string[]>(); for (const [object, methods] of by) sets.set(methods.join(', '), [...(sets.get(methods.join(', ')) ?? []), object]); return [...sets].map(([methods, objects]) => `${list(objects)}: ${methods}`).join('; '); };
+  const lines = kinds.flatMap(([what, is]) => { const rows = calls.filter(is); return rows.length ? [`- ${what}: ${named(rows)}`] : []; });
+  const facts = input.brief?.materials.bed_facts, managed = input.brief?.materials.original_case.execution?.calls ?? [];
+  return ['## The calls of a step (object: methods)', ...lines, ...(rest.length ? [`- others: ${named(rest)}`] : []), ...checkLines(input.checks), ...(managed.length ? ['Calls with an execution context that fit this case:', ...managedCallLines(managed)] : []), ...captureLines(facts?.capture_objects), ...scriptGuideLines(facts?.scripts)];
+}
+
+type Segments = CompileBriefV1['materials']['bed_facts']['segments'];
+/** A draft as it looks when it is ready, for a writer that has none in its output file. The form is the point; the values in <> are the writer's. The program finds the addresses of the bindings. */
+export function exampleDraft(input: Pick<WriterTaskInput, 'item' | 'calls'> & { atoms: readonly Pick<Atom, 'atom_id' | 'kind'>[]; segments?: Segments; inside?: boolean }): string {
+  const device = input.calls.find((call) => has('device_cli')(call) && call.method === (input.inside ? 'cmd_seg_config' : 'cmd_config')) ?? input.calls.find(has('device_cli')), shells = input.calls.filter(has('host_shell'));
+  // A subnet with a device under test and a host that takes a command by its own name.
+  const tested = (one: Segments[number]['members'][number]): boolean => one.type === 'load-balancer', shell = (one: Segments[number]['members'][number]): AllowedCall | undefined => shells.find((call) => call.object === one.device);
+  const segment = input.segments?.find((one) => one.members.some(tested) && one.members.some(shell)), near = segment?.members.find(shell), host = near ? shell(near) : shells[0], family = segment?.family ?? 'ipv4';
+  const bindings = segment ? { device: { role: 'dut_interface', family, device: segment.members.find(tested)!.device, subnet: segment.subnet }, host: { role: 'client_host', family, device: near!.device, same_subnet_as: 'device' } } : { device: { role: 'custom', family, literal: '<address>' } };
+  const actions = input.atoms.filter((atom) => atom.kind !== 'expectation'), results = input.atoms.filter((atom) => atom.kind === 'expectation');
+  const step = (call: AllowedCall | undefined, line: string, more: Record<string, unknown>): Record<string, unknown> => ({ object: call?.object ?? '<object>', method: call?.method ?? '<method>', args: [line], keywords: {}, description: '<一句中文>', ...more });
+  return planText({ schema: 'plan-ir@1', item: input.item, handling: 'handled', text: '<一句中文>', address_bindings: bindings,
+    steps: [step(device, '<command with ${addr:device}>', { precondition_locator: { reference: '<tree: reference of the manual>' } }), step(device, '<command>', { author_step_refs: [actions[0]?.atom_id ?? 'a1'] }), step(host, '<command>', { keywords: { timeout: 20 } })],
+    expects: [{ after: 3, text: '<words of that output>', rationale: '<一句中文>', ...(results.length > 1 ? { locator: { atom_id: results[0]!.atom_id } } : {}) }] }).trimEnd();
+}
+function example(input: WriterTaskInput): string[] {
+  if (input.held !== null || !input.brief) return [];
+  return ['## What a plan looks like', '```json', exampleDraft({ item: input.item, calls: input.calls, atoms: input.atoms, segments: input.brief.materials.bed_facts.segments, inside: isSegmentScoped(input.brief.materials.original_case.execution) }), '```'];
+}
+
+/** The commands of the tools that a task gives its writer: the look-ups of the command tree and of the contract, the check, and, where the test environment is booked, a read of a test host. */
+export function writerTools({ skillDir, run, out, host }: { skillDir: string; run: string; out: string; host?: { booking: string; inventory: string; bed?: string } | null }): ToolLines {
+  const tool = (skill: string, name: string): string => `node ${quotedPath(join(skill, 'tools', name))}`;
+  return {
+    check: `${tool(skillDir, 'check-plan.ts')} --file ${quotedPath(out)} --run ${quotedPath(run)}`,
+    command: `${tool(join(dirname(skillDir), 'command-tools'), 'cmd-lookup.ts')} --run ${quotedPath(run)}`,
+    contract: `${tool(skillDir, 'contract-lookup.ts')} --run ${quotedPath(run)}`,
+    ...(host ? { host: `${tool(skillDir, 'host-read.ts')} --hub %HUB_URL% --booking ${quotedPath(host.booking)} --inventory ${quotedPath(host.inventory)}${host.bed ? ` --bed ${quotedPath(host.bed)}` : ''} --host '<host>' --line '<line>' --out 'host-reads/<name>.txt' <<'EOF'\n%HUB_TOKEN%\nEOF` } : {}),
+  };
+}
+export function lookUpLines({ tools, workDir }: Pick<WriterTaskInput, 'tools' | 'workDir'>): string[] {
+  return ['## Look-ups and the check', `They run with execute, from ${workDir}, where every relative path of this file begins.`,
+    `- A command of the device: \`${tools.command} --param '<command words>'\` gives its parameters, the manual's text and its undo, \`--heads '<prefix>'\` lists commands, \`--check '<command line>'\` judges a line, \`--text '<words>'\` finds passages of the manual, and \`--node '<path or reference>'\` prints one of its sections.`,
+    `- A call, a block or a field of the plan: \`${tools.contract} --method '<object>.<method>'\`, \`--block <kind>\` or \`--field <name>\`.`,
+    ...(tools.host ? ['- A test host as it is now, with a line that only reads:', '```sh', tools.host, '```'] : []),
+    `- The plan: \`${tools.check}\``,
+    'These commands and the file tools are approved; another command may have to wait for the user.'];
+}
+
+export function renderWriterTask(input: WriterTaskInput, commandOf: (line: string) => string | null): string {
+  const authored = (input.brief?.materials.original_case.recomposition.adaptation_parts ?? []).flatMap((part) => part.commands).flatMap((line) => commandOf(line) ?? []), named = input.brief?.materials.commands_and_manual.named_commands.map((one) => one.path) ?? [], history = input.brief?.prior_device_history;
+  const sections = [goal(input), lastRun(input), earlierRoundLines(input.rounds.slice(0, -1), input.logs),
+    history?.status === 'available' ? ['## Runs of this case before this compile', ...renderPriorDeviceHistoryLines(history)] : [],
+    conditions(input), specificationPart(input, authored.length ? authored : named), environment(input), callLines(input), commandLines(input, commandOf), candidates(input), example(input), lookUpLines(input),
+  ].map((lines) => lines.join('\n').split('\n').flatMap((line) => wrapProseLine('', line)));
+  // The words of the user stand as they are, however long a line of them is.
+  return [...sections, ['## What the user asked for, word for word', input.scope.trim()]].filter((lines) => lines.some(Boolean)).map((lines) => lines.join('\n')).join('\n\n');
+}
+/** Commands that a ranking model takes for what the author means. */
+function candidates(input: WriterTaskInput): string[] {
+  const steps = input.brief?.materials.commands_and_manual.plumb_candidates?.steps.filter((step) => step.selected !== null || step.candidates.length > 0) ?? [];
+  return steps.length ? ['## Commands a ranking model proposes for the author\'s words (not confirmed)', ...steps.map((step) => `- ${quoted(step.step_text)}: ${[...new Set([...(step.selected ? [step.selected.command] : []), ...step.candidates.map((one) => one.command)])].slice(0, 6).join('; ')}`)] : [];
+}

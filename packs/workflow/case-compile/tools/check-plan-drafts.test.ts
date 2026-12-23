@@ -12,7 +12,7 @@ import { templateDocument } from '../testing/template.ts';
 import { coreModel } from '../testing/workbook-model.ts';
 import { fidelityBrief } from '../functions/fidelity.ts';
 import { generateWorkbook, type GenerationInput } from '../functions/generate.ts';
-import { lowerPlanIrRecord, summarizeRunPlanSchema } from '../functions/plan-ir.ts';
+import { checksOfRun, lowerPlanIrRecord } from '../functions/plan-ir.ts';
 import { parseManifest } from '../functions/manifest.ts';
 import { parseProfile } from '../functions/profile.ts';
 import { parseRuntimeContract } from '../functions/runtime-contract.ts';
@@ -164,13 +164,11 @@ test('the task names the ops of a check in steps, and the task and the look-up a
     await one.download(join(dir, name));
     let look = '';
     assert.equal(await contractLookup(['--run', name, '--block', 'CAPTURE_COMPARE'], { cwd: dir, out: (text) => { look += text; }, err: (text) => { look += text; } }), 0, look);
-    const taken = ['same', 'differs'].filter((relation) => one.check(compared(relation)).ok), task = await summarizeRunPlanSchema(join(dir, name));
-    assert.deepEqual(/relation=\[([^\]]*)\]/.exec(task!)?.[1]!.split('/') ?? [], taken, `${name}: ${task}`);
+    const taken = ['same', 'differs'].filter((relation) => one.check(compared(relation)).ok), checks = await checksOfRun(join(dir, name));
+    assert.deepEqual(checks!.relations, taken, name);
     assert.deepEqual(/relation runs for ([a-z, ]+)/.exec(look)?.[1]!.split(', ') ?? [], taken, `${name}: ${look}`);
-    const [, calls = ''] = /Allowed calls of steps and blocks \(\d+\): (.*)$/m.exec(task!) ?? [], [, checks = ''] = /Assertions run as (.*?): /.exec(task!) ?? [];
-    assert.deepEqual([calls.split(', ').filter((call) => call.startsWith('check.')), checks.split(', ').every((call) => call.startsWith('check.'))], [[], true], task!);
     const refusedOp = (op: string): boolean => one.check(draft({ expects: [{ ...judged, op, ...(op === 'found_times' ? { count: 3 } : {}) }] })).problems.some((problem) => problem.pointer === '/expects/0/op');
-    assert.deepEqual(/Checks in expects: without op the text has to be found; op takes (.*)$/m.exec(task!)?.[1]!.split(', '), ['not_found', 'equals', 'found_times'].filter((op) => !refusedOp(op)), `${name}: ${task}`);
+    assert.deepEqual(checks!.steps, ['not_found', 'equals', 'found_times'].filter((op) => !refusedOp(op)), name);
     named.push(taken.join());
   }
   assert.deepEqual(named, ['same,differs', '', 'same']);

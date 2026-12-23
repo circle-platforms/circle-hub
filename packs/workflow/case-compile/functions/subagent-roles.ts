@@ -51,7 +51,7 @@ export interface SubagentRoleSpec {
   body: string;
   localCheck?: { script: string; withBrief: boolean; skill?: string };
   maxTurns?: number;
-  localLookup?: { script: string; skill?: string; contractScript?: string; forms?: 'commands' };
+  localLookup?: { script: string; skill?: string; forms?: 'commands' };
 }
 
 export function subagentTypeFor(role: Pick<SubagentRoleSpec, 'agentName' | 'packId'>): string {
@@ -81,12 +81,10 @@ export interface TaskBriefInput {
   scopeText: string;
   note?: string;
   round?: number;
-  irSchemaSummary?: string;
   compileBrief?: CompileBriefV1;
   priorRounds?: readonly PriorRoundRecord[];
   streak?: StreakAnalysis;
   unrecordedAttribution?: PriorAttributionItem | null;
-  hostRead?: { booking: string; inventory: string; bed?: string };
   maxChars?: number;
 }
 
@@ -181,94 +179,46 @@ Write only the assigned record JSON file, then reply to the coordinator with one
     cliRole: 'write',
     maxTurns: 100,
     localCheck: { script: 'check-plan.ts', withBrief: false },
-    localLookup: { script: 'cmd-lookup.ts', skill: 'command-tools', contractScript: 'contract-lookup.ts' },
+    localLookup: { script: 'cmd-lookup.ts', skill: 'command-tools' },
     stageLabel: '脚本编写',
     stageName: 'plan authoring',
     aliases: ['编写'],
     agentName: 'compile-writer',
     description:
-      'Read one downloaded test case and its authoring brief, write its automated plan JSON in the work directory, and self-check it with check-plan.ts. Dispatched per case by compile-flow (workflows/compile-flow.js).',
+      'Write the automated plan of one downloaded test case from its task file, and check it with check-plan.ts. Dispatched per case by compile-flow (workflows/compile-flow.js).',
     tools: ['read_file', 'write_file', 'edit_file', 'ls', 'glob', 'grep', 'execute'],
-    forbiddenTools: ['question', 'task', 'Hub MCP', 'test-bed', 'full-file reads or searches of knowledge/manual.txt and knowledge/commands.txt', 'unlisted commands', 'node -e'],
-    referenceFiles: [
-      { label: 'plan-ir@1 field reference (model-authored plan IR fields, types, required keys, and rules)', relPath: 'tools/plan-ir.md' },
-      { label: 'Lowered plan field reference (generated from slots.schema.json for Hub submission shape)', relPath: 'tools/plan-fields.md' },
-      { label: 'Plan slots JSON Schema (raw schema matching tools/plan-fields.md)', relPath: 'slots.schema.json' },
-      { label: 'Submission example', relPath: 'examples/submit-result.json' },
-      { label: 'Blocks structure specification', relPath: 'tables/blocks-format.json' },
-    ],
-    body: `You are compile-writer, a focused subagent that authors one automated test plan JSON file and validates it offline with \`check-plan.ts\`. Don't perform recomposition, fidelity auditing, Hub submission, workbook generation, bed booking/release, or user questioning.
+    forbiddenTools: [],
+    referenceFiles: [],
+    body: `You are compile-writer, and you write the automated test plan of one test case: a JSON file of the form \`plan-ir@1\` whose steps run on real devices and test hosts. Your task file begins with what the case has to show, and every step and check of the plan serves that.
 
-## Terms
+## How a plan runs
 
-- **plan IR (\`plan-ir@1\`)**: The author-facing JSON plan using \`address_bindings\`, \`\${addr:<key>}\`, \`locator\`, and \`cleanup_mode\`, automatically lowered by \`check-plan.ts\` and \`pipeline.ts\` to the Hub schema.
-- **authoring brief**: \`briefs/<index>.md\`, containing pre-selected command definitions, parameter domains, manual excerpts, and recovery rules for this case.
-- **quote-box heading**: The annotation line \`· Ref tree:...\` (with optional \`src <hex> line <a>-<b>\`) above each quoted knowledge entry.
+- The executor sends the steps in their order and looks for the text of each check in the whole output of its step. A text that is not found fails the case, even when everything the author expects was seen. What a step without a check printed stays in the log, and nobody reads the log of a case that passed.
+- In a check every sign stands for itself, and a run of blanks matches any run of blanks. One text can run over several columns of a row: that is how a value is checked in a table whose columns only blanks separate.
+- The devices are cleared before each case. Names, numbers and keys that a device made in an earlier run do not come back. The executor and the test hosts reach a device at its addresses: a plan that takes one of them away loses the device.
+- A device command answers within about a second; time passes in wait steps. An answer is read until the prompt is back or the \`timeout\` of the step is over (10 s when none is given); one that comes later is taken for the answer to the next command.
+- The program adds to the plan what follows from it: the undo of the device configuration at the end, the parts of a long file, ids and references. Messages name the steps as your file has them.
 
-## Fixed local execution rules
+## What the plan does
 
-1. Path boundaries: pass only paths inside the work directory (relative to it, or absolute where your task file gives them so; not \`/tmp\` or another outside path) and the read-only skill paths listed in your task file. Write only the single target \`.json\` file assigned in your task file and, beside it, the files it names (\`scripts[].name\`, \`file.from\`).
-2. Reference file locations: \`tools/plan-ir.md\` documents \`plan-ir@1\`; \`tools/plan-fields.md\` documents the lowered Hub shape; \`slots.schema.json\` and \`examples/submit-result.json\` live at the skill root (not under \`tables/\`); \`tables/blocks-format.json\` defines block structures. Exact paths appear in your task file under "Skill directory and reference files".
-3. ${toolUsageBoundary({
-      hasEdit: true,
-      hasGrep: true,
-      hasExecute: true,
-      executeRule:
-        'Only four single-line `execute` forms are allowed—copied verbatim from "Execution commands" in your task file: `check-plan.ts --file` for self-check, `command-tools` `cmd-lookup.ts` (`--param`, `--heads`, `--text`, `--node`, or `--check`) for command syntax/undo lookup and passages of the manual, `contract-lookup.ts` (`--method`, `--methods`, or `--block`) for runner contract and block field lookup, and `host-read.ts` for allowlisted read-only Linux test-host inspection (token injected via client stdin `%HUB_TOKEN%`, never touch raw token values) (each argument in single quotes, `--flag \'value\'` and not `--flag=value`; double quotes inside an argument are passed on). Don\'t run `ls`, `cat`, `wc`, `grep`, `find`, `mkdir`, `cp`, `mv`, `rm`, `python3`, `node -e`, or `task-brief.ts` via `execute`.',
-    })}
-   A single answer has an output limit, and a \`write_file\` call cut off by it writes nothing. \`edit_file\` adds to a file that exists.
-4. No raw tokens, Hub MCP calls, or \`test-bed\` booking/release (to inspect Linux test hosts read-only when needed, use only \`host-read.ts\` from "Execution commands" with client-injected stdin): don't ask the user; report an unresolved gap when you hand back, such as a session identity that the executor cannot supply (the login is the executor's). Keep the original success expectation.
+1. It carries out the author's steps with the author's objects and values, and keeps each expected result as it is written.
+2. An expected result can name several facts, such as a value, a number, a name, or that something does not happen. Each fact has a check that fails when the device did not do it. An audit asks whether the plan would still pass a device that does not do what the author expects, and sends it back if it would.
+3. What the steps need and the author does not say is set up before them: the conditions in the task, and what the manual of this build asks for. Where the case is about something that is missing, it stays missing.
+4. A device command for such a condition names its source, the place in the manual that asks for it: \`precondition_locator\` on a step, \`block_context.preconditions\` for a block.
+5. The last steps remove what the plan leaves on a test host, its processes and its files. What \`run_python\` started the executor removes.
+6. A rework may add steps that only read, to tell two causes apart. Their \`description\` says 诊断, and they have no check.
+7. \`text\`, \`description\`, \`rationale\` and \`purpose\` are for the people who read the workbook: one short Chinese sentence each, without ids of runs or references.
 
-## Core authoring rules
+## The form of a plan
 
-1. Read \`items/<index>.json\` and \`briefs/<index>.md\` completely first. To inspect any command's full syntax, parameter ranges, \`value_domains\`, manual quotes with \`tree:\`/\`src:\` refs, or undo command, run \`cmd-lookup.ts --param '<command words>'\` (or \`--heads '<prefix>'\` to list heads). To inspect whether an \`object.method\` is enabled, its signature, G/H/I layout, typed permissions, allowed programs/literal commands, effect rules, cell inputs, or seat binding, run \`contract-lookup.ts --method '<object>.<method>'\` (or \`--methods '<object>'\` / \`--block '<block kind>'\`). Don't read or search raw \`knowledge/manual.txt\`, \`knowledge/commands.txt\`, \`contract.json\`, \`profile.json\`, \`slots.schema.json\`, or \`tables/blocks-format.json\` line by line (report missing documentation instead of scanning raw files) and don't query Hub. Plans that the task file lists have passed on the device and are context only; any other plan under \`cases/\` may never have been checked. Derive values and syntax from this test case, the locked same-build manual, and the command tree.
-   Quote boxes: lines starting with \`# /\` are node headings; \`· Ref tree:...\` before each entry is an annotation, not manual text—copy \`tree:...\` from it, while verbatim manual text starts on the next line until the next heading (preserving full-width punctuation and \`**\`). Copy \`quote.text\` only as a contiguous slice from those text lines without annotations or invented ellipses (if \`read_file\` truncates a long line with \`…\`, read the full line range before copying). When a heading ends with \`src <hex> line <a>-<b>\`, entries within that node follow source line order (adjacent lines are adjacent in the manual and define example command order); entries without \`src\` are sorted by Hub key rather than manual order, so don't infer execution order from them.
-2. Preserve original test intent while separating **scenario fidelity** from **sourced prerequisite completion**: commands need to parse cleanly against the locked build's command tree (no abbreviations, prefix matching, glyph/case folding, or prose scraping). You can adapt command parameters, but don't drop test-case commands, don't invent unsourced test targets (in a rework round you may add read-only or client-side steps that separate two suspected causes: say 诊断 in their \`description\`, give them no expectation, and change no device configuration with them), and keep the execution scope, objects, and value sources the author set in the original path and steps. Note that **\`adapted\` and original test steps are equivalent action descriptions, not a step whitelist—binding and completing runtime prerequisites from the test environment, protocol requirements, and manual dependencies is your authoring responsibility**:
-   - When a recomposition condition or an action's adaptation has \`parts\`, read each part with its own status, commands, and evidence. Use the recorded action atom and the order of its parts to retain all justified commands and required repetitions. Complete or report each missing prerequisite individually, even when another condition for the same atom is already settled.
-   - Add every sourced prerequisite step before the triggering action: (a) every \`missing_prerequisite\` (or \`status="missing"\` / non-empty \`source_refs\`) in recomposition \`preconditions\`, and (b) any prerequisite explicitly required by the same-build manual text or configuration examples (global switches, listeners, symmetric local/peer setup, dependent objects) even if recomposition missed it. Document the source in each added step's \`description\`, and attach \`precondition_locator\` (a quote locator into the manual or the example) in flat \`steps\` mode (or \`block_context.preconditions\` with \`established_by\` and \`locator\` in \`blocks\` mode) so Hub verifies the quote and exempts it under \`mechanical.exemptions\` (\`added_precondition\`). Don't insert unsourced steps.
-3. Disabled runner-contract actions don't justify skipping a case: first check whether enabled device methods can fulfill the requirement per the same-build manual and command tree, and note the mapping. If the runner contract lacks type, purpose, effect, or allowed range, report the missing documentation to the coordinator; don't bypass with confirmation flags, guess from help prose, or copy defaults, internal data, auth candidates, or masked credentials.
+- \`steps\` with \`expects\` is the plain form; \`after\` is the number of the step whose output a check reads, from 1. \`blocks\` is for what it cannot do: a check that a text of your own is absent, beside a check of the same output that finds something; a value that is taken out of one output and used in a later command; and the checks that the task file gives to blocks alone.
+- An address of the test environment stands in \`address_bindings\` and is written \`\${addr:<key>}\` elsewhere.
+- A Python script and any other long text is a file beside the plan file, as Python or the host reads it.
+- \`{{name:64|abc}}\` stands for a name of exactly 64 characters that begins with abc, \`{{domain:255|abc}}\` for a domain name.
 
-4. Use only calls the contract allows and that match the original execution identity and interface. For a managed method, select \`keywords.context\` from the registered sessions matching the source. For \`segment={"named":false}\` with \`identity={"from_plan":true}\` on an older runner without managed sessions, use the registered partition methods on one device, including cleanup. These methods take no \`context\` keyword. For an unassigned global actor (\`segment=null\`, \`identity={"from_plan":true}\`) on that same kind of runner, link the authored action to its registered global method and keep all device calls, including cleanup, on that device. A method choice is not evidence of who logged in. Never turn a partition into the global scope or replace an API call with the CLI. A password that the author's own command carries is written into the plan as the author wrote it.
-5. A request is not shown to have succeeded by the absence of a visible error.
+## Handing back
 
-### Test-environment adaptation, prerequisites, and cleanup
-
-- Select interfaces and addresses from the test-environment inventory; don't pick interfaces carrying the management/trigger path, ensure same-subnet or routable connectivity, and restore any changed address afterward. Substitute addresses only at contract-typed address positions and author addresses marked with \`original_literal\` in recomposition (recording \`author_case_literal\` in \`address_bindings\`); keep all other external author addresses unchanged and note why.
-- Author plans in \`plan-ir@1\` (\`schema: "plan-ir@1"\`, lowered automatically by \`check-plan.ts\` / \`pipeline.ts\`): don't write RFC 3849 (\`2001:db8::/32\`) or raw inventory IP literals, runtime fields (\`bucket\`, \`recomposition\`, \`scope_root\`, \`slots\`, \`replacements\`, \`fidelity\`), or raw \`quote.text\` in IR. Declare \`address_bindings\` + \`\${addr:<key>}\`, \`locator\` (\`reference\` + \`line_range\`/\`span\` or \`atom_id\` + \`span\`); for an expected result its whole text, without \`span\`), \`cleanup_mode\` (\`"auto"|"none"|"manual"\`), and \`slot_bindings\`.
-- Create objects before querying them and complete all prerequisites before triggering actions—except when the test case explicitly tests a negative scenario where a prerequisite is absent/unconfigured, in which case preserve that unconfigured state. Use only methods declared by the runner contract for each device; give slow commands enough read time within the test-environment cap and wait for the prompt before continuing.
-- Device method levels and device read-only Linux shell: match the command level from the command tree—\`CLI_LEVEL_USER\` / \`CLI_LEVEL_ENABLE\` use \`cmd_enable\`, \`CLI_LEVEL_CONFIG\` uses \`cmd_config\`, and \`CLI_LEVEL_ENGINEER\` uses \`cmd_eng\`. When the original step configures or queries inside a \`segment\` partition and \`profile.allowed\` opens \`cmd_seg_config\` / \`cmd_seg_enable\`, send the partition's \`CLI_LEVEL_CONFIG\` commands with \`cmd_seg_config\` and its \`CLI_LEVEL_ENABLE\` commands with \`cmd_seg_enable\`: the runner creates the partition, switches the session into it, and when the case ends removes the partition and restores the global interface address, so the plan writes no \`segment name\` / \`segment user\`. Where the allowed calls of the run name them, \`APV_0.cmd\` / \`APV_1.cmd\` provide device read-only Linux shell (\`device_readonly_shell\`), bypassing the device CLI tree with no cleanup obligation (single-line read-only commands and safe pipes only).
-- Linux host orchestration and inspection: check \`bed_facts\`, \`host-reads/\` snapshots, and \`contract-lookup.ts\` first; run \`host-read.ts\` when needed to verify host tool versions, listening ports, or certificates. Reuse existing services and standard CLI tools (\`curl --http2\`, \`nghttp\`, \`h2load\`, \`openssl\`, \`dig\`) when they suffice; the executor reads the reply of a host command until the prompt comes back or its time is up (\`keywords.timeout\`, 10 s when absent), and takes a reply that comes later for the reply of the next command. \`check-plan.ts\` refuses a command in the foreground that nothing in its line ends within that time, and an endless one in the background that no later step on that host stops. Bind assertions directly to each single query block—never send back-to-back duplicate queries or trailing dummy marker queries to compensate for output lag—and insert a 2–3 s \`SLEEP\` between repeated recursive queries for the same domain when testing upstream failure or timeout transitions. A Python script of yours is a file of its own beside the plan file, written as Python reads it. \`scripts\` names it where the brief has the line “Python scripts on test hosts”, which gives the method and its limits. Elsewhere a step (or a \`STEP\` block) puts it on a host with \`file: {"path": "/tmp/<autoid>_client.py", "from": "client.py"}\` and \`args: []\`; the program writes the shell commands, so nothing in the script is quoted or escaped for a shell, a listener runs in the background (\`nohup python3 /tmp/<autoid>_s.py >/tmp/<autoid>_s.log 2>&1 </dev/null & sleep 0.5\`), and the plan ends by stopping it and removing \`/tmp/<autoid>_*\`. Keep column-G commands single-line starting with an executable token (no leading \`=\`, avoid mixing \`'\`, \`"\`, and \`,\` on one line).
-- Parameter values: keep every authored value within the manual's documented length, charset, range, and allowed values. Capture runtime-generated device values earlier in the same test case and substitute a single captured cell via \`{}\` (allowed inside quotes); when the manual allows naming an object, pick a generated name and create, configure, query, and clean up using that same name. A manual example value does not stand in for a runtime value. Don't hardcode names or values that a device generated in an earlier run, or depend on pre-existing device state.
-- An assertion decides whether the test case passes: one that misses fails the case, even when everything the author expects was seen. A step without an assertion decides nothing; its output stays in the log, where the failure analysis reads it.
-- Expected results: prefer verifiable literal text from actual device output (status codes, counts, key lines) while keeping original test-case expectations verbatim. When using \`model_judgment\`, set \`text\` to a single verifiable line from device output and explain the original expectation and rationale in \`rationale\`; don't match command echoes or text that also appears on failure. For negative requirements (“不存在” / “无残留” / “不再包含”), don't search device output for that prose phrase and don't drop the check: verify absence after a follow-up query (\`op: "not_found"\` in linear mode, or \`OBSERVE_ASSERT\` with \`op: "not_found"\` in blocks mode).
-- The text of a \`not_found\` check: in blocks mode it is the literal of a criterion with \`operator: "not_found"\`, next to an assertion of the same output that finds something; in linear mode it is words of this case's own expected result, or a complete parameter that this plan configured earlier and removed with its declared undo command before the query. Its \`locator\` always names the expected result. Any other absence is shown by a fact that is present instead, such as a count of 0 or a table that lists every other entry.
-- Cleanup of the device is written by the program: the plan IR has no \`cleanup\` field on a step or a block. With \`cleanup_mode: "auto"\` (the default) every state-changing device command is undone at the end, in reverse order, by the undo rules the product declares; what the executor clears by itself needs nothing. For a command whose undo the program does not know, \`check-plan.ts\` says what is left to write. What a test host is left with (a background process, a file under \`/tmp\`) is removed by ordinary steps at the end of the plan.
-- Workbook row order: prerequisites, target actions, queries/assertions, cleanup, with a single-line Chinese \`description\` on every step/block; stay within inventory device indices. In user-facing Chinese fields (\`reason\`, step/block \`description\`), use canonical Chinese terms (\`测试环境\`, \`测试用例\`, \`测试执行\`, \`执行器\`, curved quotes \`“”\`) and omit internal \`run_*\` IDs and \`tree:\`/\`src:\` references.
-
-### Field rules and data shape
-
-Keep ordinary parameters single-line without leading/trailing whitespace or leading \`=\`. \`{{name:N|prefix|suffix}}\` and \`{{domain:N|prefix|suffix}}\` stand for a name of exactly N characters (a domain name in labels of at most 63), which \`check-plan.ts\`/\`submit-plans.ts\` write out: the same placeholder gives the same text everywhere. Take the length from the author rather than copying a long recomposed string.
-
-\`\`\`text
-IR file: {schema:"plan-ir@1",item,handling,text,address_bindings?,cleanup_mode,slot_bindings?,execution_requirements?,steps|blocks,...} (lowered automatically to slots.plan with bucket/recomposition/replacements/scope_root/quote.text)
-replacements: not written in the IR; the program writes them 1-to-1 from author_case_literal, only for typed address slots and recomposition-permitted author addresses
-linear mode: blocks=[]; steps=[{object,method,args,keywords,description,author_step_refs?,precondition_locator?,file?},...]; expects>=1, or [] with execution_requirements; attach precondition_locator on manual/example prerequisites not in recomposition preconditions; author_step_refs must cover every action atom id from items/<n>.json (e.g. ["a2"], not step numbers; one step/block can cover multiple ids and one id can span multiple steps/blocks; missing action ids fail check-plan; if an action cannot be implemented, don't fake it—report why)
-device method: declared for that device in contract.output_methods; args are strings; keywords are strings or safe non-negative integers. Write an integer runner timeout as a JSON number. Verify assertions against actual output that cannot be satisfied by the command echo.
-expects: {text?,locator,after}; after is the 1-based position in steps, counting waits. Target the command that produced the output; no literal_assertion in steps; model_judgment needs device text + rationale; locator names the case expectation
-cleanup: not written in the IR (see cleanup_mode above); prompt confirmation: keywords.prompt + next step on same object/method with reply; command_scope intersects commands
-\`\`\`
-
-Use \`blocks\` (per \`tables/blocks-format.json\`) when a value is saved for a later step, a captured text is compared or restored, or a \`not_found\` check needs a text of its own. Several checks of one output fit the linear form too. Don't mix \`blocks\` with linear \`steps\`/\`expects\`.
-
-\`\`\`text
-blocks mode: blocks non-empty, steps=[], expects=[]; unique block id; single-line Chinese description on every block explaining what it does (not copied from test steps; goes to workbook column D, hidden from fidelity audit)
-cell selection: check runtime.block_model.cell_inputs and cell_methods via contract-lookup.ts; SELECT_CELL/STEP/CONFIG substitute {} for a single cell; stop with device output if missing/0 rows/multiple rows
-assertions & context: bind output, original expectation ref, and quote; fill block_context: preconditions ([] if none); causal_links with one entry for every block that configures the device, {from: that block, to: an observation block at or after it, locator: the manual's words that say the setting shows there}; responders with exactly one entry for every observation made on a test host. causal_links and responders are [] only when the plan has no such block. responders[].output is the observation block's blocks[].id (never a register name or device name); ref by kind: device=frozen profile.seats[].device (not executor object or block id), fixture=earlier step block id, bed_service=inventory services[].host, undetermined=non-empty text + missing/next_action. At the top level of the file, beside block_context: obligations cover every original expectation, each with the ids of its assertions
-descriptive expectations: when expected_nodes has no literal declaration, author a checkpoint (model judgment, status="unconfirmed"; the executor only looks for its literal in the output, a value that stands in rationale or description is checked by nobody, and nobody reads the output of a case that passed; don't start criteria_review unless bound): assertion sets literal + locator and points criterion to criteria[] {id,expectation,locator,kind,operator,literal|literal+count|relation,rationale} matching quote/op/literal; a successful operation needs positive evidence in the same observation; a not_found beside such an assertion of the same output needs no criterion; a negative check the author declared explicitly, and a cleanup check backed by a configuration and its inverse operation, may stand alone (OBSERVE_ASSERT/op=not_found)
-RESTORE_FROM: capture before modifying, restore in reverse order per device at end; mark unknown if restore capability is missing; OBSERVE_DIST/OBSERVE_MEMBER/OBSERVE_EXIT are currently unavailable; IR writes slot_bindings:[{slot,assertions}] and lowering slices quote.text from locator
-\`\`\`
-
-If \`briefs/<index>.md\` includes \`plumb_candidates\` (\`status="unconfirmed"\`, \`decided_by="model"\`), treat them only as a retrieval starting point—verify against the locked command tree and manual specs. After writing or reworking the plan, run the single-quoted \`check-plan.ts --file\` command from your task file. A successful local check requires \`ok: true\` and \`authority_checked: true\` (\`advice\` does not affect \`ok\`). When the workflow supplies \`structured_output\`, use it to hand back the result after the file and check or report the observed blocker. Otherwise return the written path, self-check result and any unresolved items.`,
+\`check-plan.ts\` says what is wrong with the plan, what it received and what it accepts. The plan is ready when it answers \`"ok": true\`; its \`advice\` is for you to weigh. Write only the plan file and the files beside it that it names. Your closing answer names the path and, a line each, what you could not settle and which fact is missing.`,
   },
   {
     key: 'fidelity',
@@ -321,6 +271,8 @@ export function renderAgentDefinition(role: SubagentRoleSpec): string {
     `tools: ${role.tools.join(', ')}`,
     ...(role.maxTurns === undefined ? [] : [`maxTurns: ${role.maxTurns}`]),
     'sessionPrompt: false',
+    // The instruction files of the folder are written for the session that runs the compile, and those of the user for other work.
+    'omitInstructions: true',
     '---',
     role.body,
     '',
@@ -361,6 +313,17 @@ export function renderCaseWriterPromptBlock(): string {
   ].join('\n');
 }
 
+/** A path as one word of a command that the guard of the client lets through. */
+export function quotedPath(value: string): string {
+  const portable = value.replaceAll('\\', '/');
+  if (process.platform === 'win32') {
+    if (/["\r\n]/.test(portable)) throw new CallFailure('invalid_parameters', 'Self-check path contains newline or double quote and cannot form an allowed guard command', 'Use a relative path without quotes or newlines, then re-run task-brief.ts');
+    return `"${portable}"`;
+  }
+  if (/[\r\n']/.test(portable)) throw new CallFailure('invalid_parameters', 'Self-check path contains newline or single quote and cannot form an allowed guard command', 'Use a relative path without quotes or newlines, then re-run task-brief.ts');
+  return `'${portable}'`;
+}
+
 export function renderTaskBrief(input: TaskBriefInput): string {
   const { role, caseRef, briefPath, outPath, skillDir, scopeText, note, compileBrief } = input;
   const round = input.round ?? compileBrief?.identity.round ?? 1;
@@ -388,19 +351,11 @@ export function renderTaskBrief(input: TaskBriefInput): string {
   if (role.key === 'fidelity' && (compileBrief || priorRounds.length > 0 || streak || unrecordedAttribution)) {
     throw new CallFailure('invalid_parameters', 'Fidelity audit (fidelity-auditor) requires blind review and rejects authoring briefs, prior plans, device outputs, mechanical rules, or attribution history; remove --prior-* and --brief-json', 'Check role inputs, blind-review isolation, and round history, then re-run task-brief.ts');
   }
-  if (round >= 2 && (role.key === 'plan' || role.key === 'attribute') && priorRounds.length === 0 && !unrecordedAttribution) {
+  if (round >= 2 && role.key === 'attribute' && priorRounds.length === 0 && !unrecordedAttribution) {
     throw new CallFailure('invalid_parameters', `Round ${round} ${role.stageName} requires prior plans, execution returns, or attribution history; pass --prior-plans, --prior-returns, or --prior-answers`, 'Check role inputs, blind-review isolation, and round history, then re-run task-brief.ts');
   }
 
-  const quote = (value: string) => {
-    const portable = value.replaceAll('\\', '/');
-    if (process.platform === 'win32') {
-      if (/["\r\n]/.test(portable)) throw new CallFailure('invalid_parameters', 'Self-check path contains newline or double quote and cannot form an allowed guard command', 'Use a relative path without quotes or newlines, then re-run task-brief.ts');
-      return `"${portable}"`;
-    }
-    if (/[\r\n']/.test(portable)) throw new CallFailure('invalid_parameters', 'Self-check path contains newline or single quote and cannot form an allowed guard command', 'Use a relative path without quotes or newlines, then re-run task-brief.ts');
-    return `'${portable}'`;
-  };
+  const quote = quotedPath;
   const resolvedReferences =
     input.resolvedReferences ??
     role.referenceFiles.map((ref) => ({
@@ -421,16 +376,6 @@ export function renderTaskBrief(input: TaskBriefInput): string {
     ? (role.localLookup.skill ? resolveSkillReferencePath(lookupSkillDir, `tools/${role.localLookup.script}`) : resolvedReferences.find((ref) => ref.relPath === `tools/${role.localLookup!.script}`)?.fullPath ?? resolveSkillReferencePath(skillDir, `tools/${role.localLookup.script}`))
     : null;
   const lookup = lookupScriptPath ? `node ${quote(lookupScriptPath)} --run ${runArg} --param '<command words, optional args>'` : null;
-  const contractScriptPath = role.localLookup?.contractScript
-    ? (resolvedReferences.find((ref) => ref.relPath === `tools/${role.localLookup!.contractScript}`)?.fullPath ?? resolveSkillReferencePath(skillDir, `tools/${role.localLookup.contractScript}`))
-    : null;
-  const contractLookup = contractScriptPath ? `node ${quote(contractScriptPath)} --run ${runArg} --method '<object>.<method>'` : null;
-  const hostReadScriptPath = role.key === 'plan' && input.hostRead
-    ? resolveSkillReferencePath(skillDir, 'tools/host-read.ts')
-    : null;
-  const hostReadCommand = hostReadScriptPath && input.hostRead
-    ? `node ${quote(hostReadScriptPath)} --hub %HUB_URL% --booking ${quote(input.hostRead.booking)} --inventory ${quote(input.hostRead.inventory)}${input.hostRead.bed ? ' --bed ' + quote(input.hostRead.bed) : ''} --host '<test host name>' --line '<read-only Linux command>' --out 'host-reads/<file name>.txt' <<'EOF'\n%HUB_TOKEN%\nEOF`
-    : null;
   // An auditor is blind: what the user asked of the whole compile, and where the pack lies, are nothing that a plan is judged by.
   if (role.key === 'fidelity') {
     return [
@@ -467,7 +412,7 @@ export function renderTaskBrief(input: TaskBriefInput): string {
     ...(input.executionContext !== undefined ? [`- Execution scope declared by the author: ${JSON.stringify(input.executionContext)}`] : []),
     `- Round: ${round}`,
     `- Input / brief path: ${briefPath}`,
-    `- ${role.key === 'plan' ? 'Output' : 'Sole output'} file path: ${outPath}`,
+    `- Sole output file path: ${outPath}`,
     ...wrapProseLine('- Round note: ', trimmedNote),
     '',
     '## Skill directory and reference files (verified paths)',
@@ -475,17 +420,16 @@ export function renderTaskBrief(input: TaskBriefInput): string {
     '',
     '## Tool and permission boundaries',
     `- Allowed tools: ${role.tools.join(', ')}`,
-    ...(role.key === 'plan' ? ['The workflow can also supply structured_output for the final hand-back. It does not write or validate the plan.'] : []),
     ...(role.maxTurns === undefined ? [] : [`- Model turn cap: ${role.maxTurns} turns; when reached, end with the file written so far.`]),
     `- Disallowed tools and actions: ${role.forbiddenTools.join(', ')}`,
-    `- Don't run actions belonging to other pipeline stages or modify any file other than the assigned output path${role.key === 'plan' ? ' and the files beside it that it names' : ''}.`,
+    `- Don't run actions belonging to other pipeline stages or modify any file other than the assigned output path.`,
   ];
 
   if (compileBrief) {
     headSections.push(
       '',
       '## Structured brief summary and prerequisite disclosures (from compile-brief@1)',
-      ...renderPrerequisiteLines(compileBrief.materials.prerequisites, role.key === 'plan'),
+      ...renderPrerequisiteLines(compileBrief.materials.prerequisites, false),
       ...renderPriorDeviceHistoryLines(compileBrief.prior_device_history),
       ...renderSupplementaryDisclosureLines(compileBrief),
     );
@@ -513,9 +457,6 @@ export function renderTaskBrief(input: TaskBriefInput): string {
     '## Execution commands',
     `Role rules and tool boundaries come from the registered \`${subagentType}\` (\`${role.agentName}\`) definition; this file supplies the parameters and verified paths for this task.`,
     ...(lookup ? ['Look up command syntax, parameter ranges, `value_domains`, quoted manual excerpts, and undo rules against the locked command tree. Repeat and mix `--param` and `--heads` on one line for summaries of several queries, e.g. `--param \'<command words>\' --heads \'<prefix>\'`; ask for the full manual evidence one query at a time:', `\`${lookup}\``, 'Swap `--param \'<command words, optional args>\'` for `--heads \'<prefix>\'` to list command heads under a prefix, `--text \'<words>\'` to find passages of the manual by their words, or `--check \'<command line>\'` to validate syntax and undo rules offline against this download. Repeat `--check` on one line to check several commands; checks and lookups are separate calls.'] : []),
-    ...(contractLookup ? ['Look up runner contract methods and block kinds offline (don\'t paginate raw `contract.json`, `profile.json`, `slots.schema.json`, or `tables/blocks-format.json`):', `\`${contractLookup}\``, 'Swap `--method \'<object>.<method>\'` for `--methods \'<object>\'` to list methods on an object, or `--block \'<block kind>\'` to inspect required/optional block fields and examples. Use one kind of option per line; `--method` or `--methods` may be repeated.'] : []),
-    ...(hostReadCommand ? ['Run allowlisted read-only inspection on a booked Linux test host (`client`/`server`/`router`) when needed (tool versions, listening ports, certificates, service status; token injected via client stdin):', '```sh', hostReadCommand, '```'] : []),
-    ...(input.irSchemaSummary ? [input.irSchemaSummary] : []),
     ...(check ? ['Run offline self-check after writing:', `\`${check}\``, 'Self-check finishes in seconds and can be re-run as often as needed; on incomplete files it reports every missing or mismatched item.'] : []),
     '',
   ];

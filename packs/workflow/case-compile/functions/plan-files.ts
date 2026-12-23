@@ -33,8 +33,20 @@ async function textIn(folder: string, name: unknown): Promise<{ text: string } |
   try { return { text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(found) }; } catch { return { why: `${path} is not UTF-8 text` }; }
 }
 
-/** A plan as the program writes one, two blanks to a level: read_file shows a line behind its number and one blank, and of a draft with one blank to a level 49 of 219 edits missed by that blank. */
-export const planText = (plan: unknown): string => JSON.stringify(plan, null, 2) + '\n';
+const PLAN_LINE_CHARS = 140;
+const isTree = (value: unknown): value is Record<string, unknown> | unknown[] => typeof value === 'object' && value !== null;
+const onOneLine = (value: unknown): string => (Array.isArray(value) ? `[${value.map(onOneLine).join(', ')}]` : isTree(value) ? `{${Object.entries(value).map(([key, one]) => `${JSON.stringify(key)}: ${onOneLine(one)}`).join(', ')}}` : JSON.stringify(value));
+function inLines(value: unknown, blanks: string): string {
+  const flat = onOneLine(value), inner = `${blanks}  `;
+  if (!isTree(value) || flat.length + blanks.length <= PLAN_LINE_CHARS) return flat;
+  const [open, rows, close] = Array.isArray(value) ? ['[', value.map((one) => inLines(one, inner)), ']'] as const : ['{', Object.entries(value).map(([key, one]) => `${JSON.stringify(key)}: ${inLines(one, inner)}`), '}'] as const;
+  return `${open}\n${rows.map((row) => inner + row).join(',\n')}\n${blanks}${close}`;
+}
+/**
+ * A plan as the program writes one: what fits on a line stands on one, such as a call or a locator, and a level is two blanks. With one blank a level, 48 of 203 edits of one
+ * night were refused for their blanks, none of 317 in the files the writers had made; and a draft in which every value had a line of its own was half blanks.
+ */
+export const planText = (plan: unknown): string => inLines(plan, '') + '\n';
 /** The bytes of a writer's plan as one plan, which the digests of the pipeline and of the self-check are taken of: its own where everything stood in it, as in 3.39.0. */
 export const wholeBytes = (found: Buffer, written: unknown, whole: unknown): Buffer => (whole === written ? found : Buffer.from(planText(whole)));
 
