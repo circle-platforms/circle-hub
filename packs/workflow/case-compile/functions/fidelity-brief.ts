@@ -1,6 +1,6 @@
 import { CallFailure, inEnglish, isRecord, type BothTexts } from './text.ts';
 import { planStateOf } from './plan-state.ts';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { briefText, fidelityScope, fidelityBrief, fidelityState, unknownAuthorStepRefs, type FidelityBrief, type FidelityState } from './fidelity.ts';
 import { expandValue } from './length-literals.ts';
@@ -9,6 +9,7 @@ import { planDataOf } from './subject.ts';
 import { readLateFile, recompositionRecordOf } from './late.ts';
 import { expandPlanFiles, parsedPlanFile } from '../tools/submit-plans.ts';
 import { resolveRun } from '../tools/workspace-path.ts';
+import { replaceFile } from './whole-file.ts';
 
 /** brief is what an auditor reads, state what Plumb or Jev is asked from. */
 export interface PlanCase { file: string; base: string; item: string; value: Record<string, unknown>; brief: FidelityBrief; state: FidelityState; wasIr?: boolean }
@@ -64,7 +65,9 @@ export async function buildFidelityBriefs(input: { run: string; plans: string; o
   const briefs: Array<Record<string, unknown>> = [], to_audit: string[] = [];
   for (const { file, base, item, brief } of cases) {
     const at = briefFile(input.out, base, brief.brief_sha256), verdict = verdictFile(input.out, base, brief.brief_sha256);
-    if ((await readText(at)) === null) await writeFile(at, Buffer.from(briefText(brief)), { flag: 'wx', mode: 0o600 });
+    // A call that was stopped while it wrote may have left half a brief under this name.
+    const text = briefText(brief);
+    if ((await readText(at)) !== text) await replaceFile(at, text);
     const audited = (await readText(verdict)) !== null;
     if (!audited) to_audit.push(resolve(at));
     briefs.push({ file, item, brief: resolve(at), verdict: resolve(verdict), brief_sha256: brief.brief_sha256, author_steps: brief.author_steps.length, state: audited ? 'unconfirmed' : 'unknown' });
