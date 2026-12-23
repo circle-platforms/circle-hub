@@ -2773,7 +2773,7 @@ test('startup host snapshots probe representative client and servers via host-re
   assert.match(note, /ports-routerb in ports-routerb\.txt \(1 line\)/);
   assert.match(note, /server231 will be in env-server231\.txt/);
   assert.match(note, /python-clientc in python-clientc\.txt \(1 line\)/);
-  assert.match(note, /not read: server999 \(没有读设备：bed-a\/…：合成原因\)/);
+  assert.match(note, /not read: server999(?![\w ]*\()/);
 
   // A compile that was begun by a pack that did not read the packages reads them when it goes on, and nothing twice.
   const { packages: _packages, ...before } = state.host_reads!;

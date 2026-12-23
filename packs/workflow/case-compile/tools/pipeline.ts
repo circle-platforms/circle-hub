@@ -449,7 +449,7 @@ async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'>
   const reads = state.host_reads, hostReads = join(workRoot(state), HOST_READS_DIRECTORY);
   const now = Date.now();
   const have: Array<{ host: string; file: string; lines: number }> = [];
-  const coming: Array<{ host: string; file: string }> = [], missed: Array<{ what: string; why: string }> = [];
+  const coming: Array<{ host: string; file: string }> = [], missed: string[] = [];
   const seenFiles = new Set<string>();
   if (reads) {
     const asked = reads.asked ?? (reads.asked = {});
@@ -471,9 +471,9 @@ async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'>
         continue;
       }
       seenFiles.add(kept);
-      const text = await readFile(kept, 'utf8').catch(() => null), why = text === null ? await readFile(whyFile(kept), 'utf8').catch(() => null) : null;
+      const text = await readFile(kept, 'utf8').catch(() => null);
       if (text !== null) have.push({ host: name, file: kept, lines: Math.max(0, text.replace(/\r?\n$/, '').split(/\r?\n/).length - 2) });
-      else if (why !== null) missed.push({ what: host, why });
+      else if (existsSync(whyFile(kept))) missed.push(host);
       else if (now - (asked[name] ?? 0) <= READ_WAIT_MS) coming.push({ host: name, file: kept });
     }
   }
@@ -498,7 +498,7 @@ async function deviceReadReference(state: PipelineState, c: CaseState, gates: Pi
       const now = Date.now(), asked = reads.asked ?? (reads.asked = {});
       const overdue = Object.values(asked).filter((at) => now - at > READ_WAIT_MS).length;
       const none = overdue >= READ_MISSES_END && !Object.values(reads.lines).some((kept) => existsSync(kept));
-      const have: Array<{ line: string; file: string; lines: number }> = [], coming: Array<{ line: string; file: string }> = [], missed: Array<{ what: string; why: string }> = [];
+      const have: Array<{ line: string; file: string; lines: number }> = [], coming: Array<{ line: string; file: string }> = [], missed: string[] = [];
       const prefixes = declaredReadOnly(await readJson(join(state.plan_dir, 'run.json')).catch(() => null));
       for (const line of readableLines(brief, prefixes, 12)) {
         if (have.length + coming.length >= READ_LINES_PER_CASE) break;
@@ -511,9 +511,9 @@ async function deviceReadReference(state: PipelineState, c: CaseState, gates: Pi
           reads.lines[line] = target; asked[line] = now; coming.push({ line, file: target });
           continue;
         }
-        const text = await readFile(kept, 'utf8').catch(() => null), why = text === null ? await readFile(whyFile(kept), 'utf8').catch(() => null) : null;
+        const text = await readFile(kept, 'utf8').catch(() => null);
         if (text !== null) have.push({ line, file: kept, lines: Math.max(0, text.replace(/\r?\n$/, '').split(/\r?\n/).length - 2) });
-        else if (why !== null) missed.push({ what: line, why });
+        else if (existsSync(whyFile(kept))) missed.push(line);
         else if (now - (asked[line] ?? 0) <= READ_WAIT_MS) coming.push({ line, file: kept });
       }
       deviceNote = deviceReadNote(reads.device, have, coming, missed);

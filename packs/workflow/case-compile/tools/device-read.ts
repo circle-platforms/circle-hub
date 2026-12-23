@@ -46,7 +46,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     catch (error) { if (!(error instanceof NotReady)) throw error; got = error.message.split('\n')[0]!.replace(/[：:]\s*$/, '').slice(0, 300); }
     // As for a host (host-read.ts): the reason stands where the output would have been.
     if (typeof got === 'string') { await writeFile(whyFile(args.out), got + '\n', { mode: 0o600 }); process.stdout.write(JSON.stringify({ read: false, why: got } satisfies NoDeviceRead) + '\n'); return SYSEXITS.EX_OK; }
-    const head = `# 设备 ${args.device} 对“${args.line.trim()}”的输出${got.observed ? `（${got.observed} 读到）` : ''}；目标自报，未排除本地操作${got.truncated ? '；输出过长，已截断' : ''}\n# 只说明输出的写法和排版，不能当预期结果值的依据。\n`;
+    const head = `# Output of device ${args.device} for "${args.line.trim()}"${got.observed ? ` (read ${got.observed})` : ''}. The device reports it itself; local actions on it are not ruled out${got.truncated ? '. The output was too long and is cut' : ''}\n# It shows only the form and layout of the output. It is not the basis of an expected result value.\n`;
     await writeFile(args.out, head + got.output + (got.output.endsWith('\n') ? '' : '\n'), { flag: 'wx', mode: 0o600 });
     process.stdout.write(JSON.stringify({ read: true, file: args.out, line: args.line.trim(), device: args.device, lines: got.output.split('\n').length, chars: got.output.length, truncated: got.truncated } satisfies DeviceRead) + '\n');
     return SYSEXITS.EX_OK;

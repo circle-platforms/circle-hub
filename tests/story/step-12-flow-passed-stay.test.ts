@@ -15,20 +15,20 @@ import { COMPILE_SKIP, autoids, standardCases } from './support/compile.ts';
 import { all, bed, json } from './support/flow-bed.ts';
 import { runCompileFlow } from './support/flow.ts';
 
-test('S12 整条流程：第一轮每批有一条没有通过，第二轮只执行这两条；整份验证时第一批有一条此前通过的用例偶然失败一次，只把第一批再执行一次，每份 Excel 都是整份通过的那一份，全部交付', { skip: COMPILE_SKIP, timeout: 1_500_000 }, async () => {
+test('S12 whole flow: one case of each batch fails in round one and only those two run in round two; a case that had passed fails once by chance in the delivery run, only its workbook runs again, and every delivered workbook is the one that passed as a whole', { skip: COMPILE_SKIP, timeout: 1_500_000 }, async () => {
   const size = DISPATCH.max_items, count = size + 2, ids = autoids(count);
   const ran = await runCompileFlow(bed, { cases: standardCases(ids), width: 12, fail: [{ batch: 1, at: 3, rounds: 1 }, { batch: 2, at: 0, rounds: 1 }, { batch: 1, at: 5, passes: 1, rounds: 1 }] });
   const failedCommands = ran.commands.filter((one) => one.code !== 0);
-  assert.deepEqual([ran.result.status, failedCommands], ['done', []], '一次启动走到交付，没有一条命令失败：' + JSON.stringify([ran.result.reason ?? ran.result, failedCommands]).slice(0, 2000));
-  assert.deepEqual([ran.result.totals, ran.submissions], [all(count), [size, 2, 1, 1, size, 2, size]], '两轮，之后两批各整份执行一次，第一批再执行一次');
+  assert.deepEqual([ran.result.status, failedCommands], ['done', []], 'one launch reaches the delivery and no command fails: ' + JSON.stringify([ran.result.reason ?? ran.result, failedCommands]).slice(0, 2000));
+  assert.deepEqual([ran.result.totals, ran.submissions], [all(count), [size, 2, 1, 1, size, 2, size]], 'two rounds, then each batch once as a whole, then the first batch once more');
 
   const state = json(join(ran.folder, 'pipeline.json')), [first, second] = json(join(ran.folder, 'open-compile.json')).batches.map((one: { cases: string[] }) => one.cases) as [string[], string[]];
   const wrote = [first[3]!, second[0]!], byChance = first[5]!, row = (id: string) => state.cases.find((one: any) => one.autoid === id);
   assert.equal(state.volume.n, 2);
-  assert.deepEqual(state.cases.filter((one: any) => one.device_rounds).map((one: any) => one.autoid).sort(), [...wrote].sort(), '只有没有通过的用例算用掉一轮');
-  assert.deepEqual([row(byChance).stage, row(byChance).volume_fails], ['ready', 1], '偶然失败一次的用例留在交付里');
+  assert.deepEqual(state.cases.filter((one: any) => one.device_rounds).map((one: any) => one.autoid).sort(), [...wrote].sort(), 'only the cases that did not pass have used a round');
+  assert.deepEqual([row(byChance).stage, row(byChance).volume_fails], ['ready', 1], 'the case that failed once by chance stays in the delivery');
   const writers = ran.agents.filter((label) => label.startsWith('编写 '));
-  assert.deepEqual([writers.length, writers.filter((label) => label.endsWith(byChance)).length], [count + 2, 1], '它的计划没有重写');
+  assert.deepEqual([writers.length, writers.filter((label) => label.endsWith(byChance)).length], [count + 2, 1], 'its plan is not written again');
 
   // Each delivered workbook is the one that passed as a whole, byte for byte: the first batch's third, the second batch's second.
   const delivery = isAbsolute(String(ran.result.delivery)) ? String(ran.result.delivery) : join(ran.folder, String(ran.result.delivery));
@@ -37,8 +37,8 @@ test('S12 整条流程：第一轮每批有一条没有通过，第二轮只执�
   assert.equal(volumes.length, 2);
   for (const [cases, at] of [[first, 6], [second, 5]] as const) {
     const book = volumes.find((one) => same(one.items, cases));
-    assert.ok(book, '交付的 Excel 里有这一批：' + JSON.stringify(volumes.map((one) => one.items.length)));
+    assert.ok(book, 'the delivery holds a workbook of this batch: ' + JSON.stringify(volumes.map((one) => one.items.length)));
     assert.deepEqual([same(ran.sent[at]!.ids, cases), readFileSync(join(delivery, book.file)).equals(Buffer.from(ran.sent[at]!.payload))], [true, true]);
   }
-  assert.deepEqual(await bed.held(), [], '测试环境已释放');
+  assert.deepEqual(await bed.held(), [], 'the test bed is released');
 });

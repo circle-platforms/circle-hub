@@ -96,11 +96,11 @@ test('the snapshots of every host are listed, the reads of other writers are cou
 });
 
 // 2026-12-23: the executor of two environments declared no read of their test hosts. Nothing was read in two compiles, and no writer was told.
-test('what could not be read is said with its reason, once for all it holds for', () => {
-  const why = (host: string) => `没有读设备：bed-a/${host}：没有声明`, missed = ['host1', 'host2', 'host1'].map((what) => ({ what, why: why(what) }));
-  assert.equal(hostReadNote([], [], '17', missed), 'For reference: the test hosts could not be read, so their tools, ports and Python packages are not known: host1, host2 (没有读设备：bed-a/…：没有声明)');
-  assert.match(hostReadNote([{ host: 'host3', file: 'host-reads/env-host3.txt' }], [], '17', missed)!, /host3 in env-host3\.txt; not read: host1, host2 \(/);
-  assert.match(deviceReadNote('dev0', [], [], [{ what: 'show widget', why: '合成原因' }])!, /device dev0 .* gave no output: show widget \(合成原因\)$/);
+test('a writer is told what could not be read, each host once', () => {
+  const missed = ['host1', 'host2', 'host1'];
+  assert.match(hostReadNote([], [], '17', missed)!, /not known: host1, host2$/);
+  assert.match(hostReadNote([{ host: 'host3', file: 'host-reads/env-host3.txt' }], [], '17', missed)!, /host3 in env-host3\.txt; not read: host1, host2$/);
+  assert.match(deviceReadNote('dev0', [], [], ['show widget'])!, /device dev0 .* gave no output: show widget$/);
   assert.equal(hostReadNote([], [], '17', []), undefined);
 });
 

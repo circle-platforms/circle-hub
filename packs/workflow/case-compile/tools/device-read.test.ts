@@ -33,7 +33,8 @@ test('a read is one start_run of the test-bed read action, and the output is kep
   assert.deepEqual(seen, [{ name: 'start_run', args: { pack: 'test-bed', inputs: { inventory: { external: 'doc:doc:bed-topology' } }, predecessor: BOOKING, parameters: { action: 'read', booking: BOOKING, device: 'dev0', line: 'show widget name', bed: 'bed-a' } } }]);
   assert.deepEqual(JSON.parse(got.out), { read: true, file: out, line: 'show widget name', device: 'dev0', lines: 2, chars: 22, truncated: true });
   const kept = await readFile(out, 'utf8');
-  assert.equal(kept, '# 设备 dev0 对“show widget name”的输出（2026-01-02T03:04:05.000Z 读到）；目标自报，未排除本地操作；输出过长，已截断\n# 只说明输出的写法和排版，不能当预期结果值的依据。\nname  size\nwidget-a  1\n');
+  const head = kept.split('\n').slice(0, 2), output = kept.split('\n').slice(2).join('\n');
+  assert.deepEqual([output, head.every((line) => line.startsWith('# ')), ['dev0', '"show widget name"', '2026-01-02T03:04:05.000Z', 'cut'].filter((fact) => !head[0]!.includes(fact))], ['name  size\nwidget-a  1\n', true, []], kept);
   const other = await capture(() => main(['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--device', 'dev0', '--line', 'show widget name', '--inventory', 'doc:doc:other-topology', '--out', join(dir, 'other.txt')], async () => 'synthetic-token-1234', answering({ failed: false, text: '合成', envelope: observation('widget-a') }, seen)));
   assert.equal(other.code, 0, other.errors);
   assert.deepEqual(seen[1]!.args.inputs, { inventory: { external: 'doc:doc:other-topology' } });

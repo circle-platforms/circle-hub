@@ -44,14 +44,9 @@ export function readFileName(line: string): string {
   return line.replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 120) + '.txt';
 }
 
-/** Where a read that brought no output leaves the reason. */
+/** Where a read that brought no output leaves the reason, in the words of the Hub: they are for the people who run the bed. A writer is told what was not read. */
 export const whyFile = (file: string): string => `${file}.why`;
-/** What was not read, one entry for each reason: the Hub names what it was asked for in it, which is taken out where several share it. */
-function notRead(missed: ReadonlyArray<{ what: string; why: string }>): string {
-  const reasons = new Map<string, string[]>();
-  for (const { what, why } of missed) { const reason = why.split(what).join('…').trim().slice(0, 240), names = reasons.get(reason) ?? []; if (!names.includes(what)) names.push(what); reasons.set(reason, names); }
-  return [...reasons].map(([reason, names]) => `${names.join(', ')} (${reason})`).join('; ');
-}
+const notRead = (missed: readonly string[]): string => [...new Set(missed)].join(', ');
 
 /**
  * Where the files of a note lie: the directory once, as an absolute path, and each file by its name in it. The files are given relative to the
@@ -62,7 +57,7 @@ function placeOf(files: readonly string[]): { directory: string; name: (file: st
   return { directory, name: (file) => relative(directory, resolve(file)) };
 }
 
-export function deviceReadNote(device: string, reads: ReadonlyArray<{ line: string; file: string; lines?: number }>, coming: ReadonlyArray<{ line: string; file: string }> = [], missed: ReadonlyArray<{ what: string; why: string }> = []): string | undefined {
+export function deviceReadNote(device: string, reads: ReadonlyArray<{ line: string; file: string; lines?: number }>, coming: ReadonlyArray<{ line: string; file: string }> = [], missed: readonly string[] = []): string | undefined {
   if (!reads.length && !coming.length) return missed.length ? `For reference: device ${device} was asked for read-only commands of this brief and gave no output: ${notRead(missed)}` : undefined;
   const place = placeOf([...reads, ...coming].map((row) => row.file));
   const read = reads.map((row) => `"${row.line}" is in ${place.name(row.file)}${row.lines === undefined ? '' : ` (${row.lines} ${row.lines === 1 ? 'line' : 'lines'})`}`);
@@ -79,7 +74,7 @@ export function hostReadNote(
   reads: ReadonlyArray<{ host: string; file: string; lines?: number }>,
   coming: ReadonlyArray<{ host: string; file: string }> = [],
   own?: string,
-  missed: ReadonlyArray<{ what: string; why: string }> = [],
+  missed: readonly string[] = [],
 ): string | undefined {
   if (!reads.length && !coming.length) return missed.length ? `For reference: the test hosts could not be read, so their tools, ports and Python packages are not known: ${notRead(missed)}` : undefined;
   const nameOf = (file: string): string => file.split(/[\\/]/).at(-1)!;

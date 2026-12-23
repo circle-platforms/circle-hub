@@ -68,7 +68,7 @@ export async function main(
       return SYSEXITS.EX_OK;
     }
     await mkdir(dirname(target.canonical), { recursive: true });
-    const head = `# 主机 ${host} 对“${line}”的只读输出${got.observed ? `（${got.observed} 读到）` : ''}；目标自报，未排除本地操作${got.truncated ? '；输出过长，已截断' : ''}\n# 仅供确认主机工具、端口与服务现状，不能替代测试执行结论。\n`;
+    const head = `# Read-only output of host ${host} for "${line}"${got.observed ? ` (read ${got.observed})` : ''}. The host reports it itself; local actions on it are not ruled out${got.truncated ? '. The output was too long and is cut' : ''}\n# It shows the tools, ports and services of the host as they are. It does not take the place of a test result.\n`;
     await writeFile(target.canonical, head + got.output + (got.output.endsWith('\n') ? '' : '\n'), { mode: 0o600 });
     process.stdout.write(
       JSON.stringify({

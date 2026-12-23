@@ -102,7 +102,7 @@ test('host-read calls test-bed read action, creates host-reads directory with 06
   const outPath = join(dir, 'host-reads', 'env-client0.txt');
   const kept = await readFile(outPath, 'utf8');
   assert.equal((await stat(outPath)).mode & 0o777, 0o600);
-  assert.match(kept, /^# 主机 client0 对“uname -sr; which curl nghttp; ss -tlnp”的只读输出（2026-01-02T03:04:05\.000Z 读到）；目标自报，未排除本地操作；输出过长，已截断\n/);
+  assert.deepEqual(['client0', '"uname -sr; which curl nghttp; ss -tlnp"', '2026-01-02T03:04:05.000Z', 'cut'].filter((fact) => !kept.split('\n')[0]!.includes(fact)), [], kept);
   assert.ok(kept.endsWith('Linux 6.6\n/usr/bin/curl\n'));
   assert.equal(got.out.includes('synthetic-token-1234') || kept.includes('synthetic-token-1234'), false);
 });
