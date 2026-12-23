@@ -77,7 +77,7 @@ export interface CaseState {
    * it was: `plan` is the finished plan ('ready') or the one its writer had handed in, which is checked and audited as it is; `carry` is the note for its writer.
    * `taken` says that the record is the one taken along and not one made since.
    */
-  after_record?: { taken?: true; plan?: 'ready' | 'handed_in'; passed?: true; carry?: string };
+  after_record?: { taken?: true; plan?: 'ready' | 'handed_in'; passed?: true; carry?: string; unanswered?: string };
   device_rounds?: number;
   /** Runs in which the runner sent the device nothing of the case. They are not device rounds. */
   unsent_rounds?: number;
@@ -145,6 +145,8 @@ export interface Step {
   pending: { recompose: number; write: number; audit: number };
   /** A checked draft kept for a writer that is dispatched again: the label of the assignment and the copy's path. */
   waiting?: Array<{ label: string; reason: string }>;
+  /** Records taken along to a new recomposition run that the Hub has given no answer for yet. The next command hands them in again. */
+  unanswered?: Array<{ label: string; reason: string }>;
   excluded?: Array<{ label: string; reason: string }>;
 }
 export interface ToolRun { code: number; stdout: string; stderr: string }
@@ -916,15 +918,24 @@ function stopRecomposition(c: CaseState, reason: string, forModel = reason): nul
 
 /** Hands in the records of cases of one batch together and settles each of them by what the Hub answered for it. */
 async function submitRecomposed(state: PipelineState, cases: ReadonlyMap<CaseState, Buffer>, g: Gates, actions: Action[], local?: string): Promise<void> {
+  // A record the compile had already, taken along to a new recomposition run, is handed in again where the Hub gave no answer: it is finished work, and the same bytes
+  // are the same record. The case waits with it for the next command. A record made just now stops its case, as its receipt is not known.
+  const uncertainties = new Map(Array.from(cases.keys(), c => [c, c.deferred_record?.local ?? local] as const));
+  const noAnswer = (c: CaseState, reason: string): void => {
+    if (!c.after_record?.taken) { stopRecomposition(c, reason); return; }
+    const uncertain = uncertainties.get(c);
+    c.stage = 'recomposing'; c.record_accepted = false; c.after_record.unanswered = reason.slice(0, NOTE_CHARS);
+    c.deferred_record = { sha256: digestOf(cases.get(c)!), ...(uncertain ? { local: uncertain } : {}) };
+    delete c.stopped; delete c.stop_kind; delete c.carry; delete c.hand_in;
+  };
   const unopened = await openBatchOf(state, cases.keys().next().value!, g);
   if (unopened !== null) {
     for (const c of cases.keys()) {
       delete c.deferred_record;
-      stopRecomposition(c, `第 ${c.batch} 批的用例重组运行和脚本编写运行没有开成：${words(unopened) || '没有输出'}`);
+      noAnswer(c, `第 ${c.batch} 批的用例重组运行和脚本编写运行没有开成：${words(unopened) || '没有输出'}`);
     }
     return;
   }
-  const uncertainties = new Map(Array.from(cases.keys(), c => [c, c.deferred_record?.local ?? local] as const));
   // The persisted state of a hand-in with no reply records an unknown receipt. The saved bytes and answer files
   // can establish a result, but a crash or service outage must not cause another hand-in of the same record.
   for (const c of cases.keys()) {
@@ -933,11 +944,11 @@ async function submitRecomposed(state: PipelineState, cases: ReadonlyMap<CaseSta
   }
   let sent: ToolRun;
   try { sent = await submitCases(state, cases, g); } catch (error) {
-    for (const c of cases.keys()) stopRecomposition(c, error instanceof Error ? error.message : String(error));
+    for (const c of cases.keys()) noAnswer(c, error instanceof Error ? error.message : String(error));
     return;
   }
   if (unavailable(sent)) {
-    for (const c of cases.keys()) stopRecomposition(c, `Hub 尚未确认收到这一条的重组记录：${words(sent)}`);
+    for (const c of cases.keys()) noAnswer(c, `Hub 尚未确认收到这一条的重组记录：${words(sent)}`);
     return;
   }
   const handIn = cases.keys().next().value!.hand_in!;
@@ -950,7 +961,7 @@ async function submitRecomposed(state: PipelineState, cases: ReadonlyMap<CaseSta
       const reason = bound ? `Hub 检查这一条没有通过：${status.seen}${uncertain ? `；本地自检另有读不到的引用：${uncertain}` : ''}` : `Hub 尚未确认收到这一条的重组记录：${words(sent) || '没有输出'}`;
       const forWriter = bound ? `Hub check failed: ${status.seen}${uncertain ? `; local check also found unreadable refs: ${uncertain}` : ''}` : reason;
       if (bound) delete c.hand_in;
-      stopRecomposition(c, reason, forWriter);
+      if (bound) stopRecomposition(c, reason, forWriter); else noAnswer(c, reason);
       continue;
     }
     if (!(await acceptRecomposition(state, c))) stopRecomposition(c, 'Hub 已返回受理，但本次送交记录的原稿无法核实');
@@ -1337,20 +1348,22 @@ async function fill(state: PipelineState, g: Pick<Gates, 'run'> & Partial<Gates>
 }
 
 /** A subagent is at work on the case, or its result is being judged. A record that is checked and waits for its hand-in, or a plan that waits for its audit, holds no place. */
-const atWork = (c: CaseState): boolean => RUNNING.includes(c.stage) && !auditWaits(c) && !c.deferred_record;
+const handInWaits = (c: CaseState): boolean => c.stage === 'recomposing' && c.deferred_record !== undefined;
+const atWork = (c: CaseState): boolean => RUNNING.includes(c.stage) && !auditWaits(c) && !handInWaits(c);
 const taskNotMade = (c: CaseState, error: unknown): void => stop(c, `编写任务没有生成：${error instanceof Error ? error.message : String(error)}`);
 
 export function summary(state: PipelineState, actions: Action[]): Step {
   const running = state.cases.filter(atWork).map((c) => label(c.stage === 'recomposing' ? 'recompose' : c.stage === 'writing' ? 'write' : 'audit', c.k));
   const ready = state.cases.filter((c) => c.stage === 'ready').map((c) => c.k);
   const stopped = state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.stopped ?? '' }));
-  const queued = state.cases.filter((c) => c.stage === 'queued' || c.stage === 'accepted' || auditWaits(c) || c.deferred_record).length;
+  const queued = state.cases.filter((c) => c.stage === 'queued' || c.stage === 'accepted' || auditWaits(c) || handInWaits(c)).length;
   const excluded = state.cases.filter((c) => c.stage === 'excluded').map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.excluded ?? '' }));
   const allDone = !running.length && !queued && !actions.length;
   // A case is handed its stages in order, so one that has not reached a stage will still be handed it
   const before = (...stages: Stage[]) => state.cases.filter((c) => stages.includes(c.stage)).length;
   const pending = { recompose: before('queued'), write: before('queued', 'recomposing', 'accepted') - state.cases.filter((c) => c.after_record?.plan).length, audit: before('queued', 'recomposing', 'accepted', 'writing') + state.cases.filter(auditWaits).length };
   const waiting = state.cases.filter((c) => c.pending && c.stage !== 'stopped' && c.stage !== 'ready').map((c) => ({ label: c.stage === 'accepted' ? c.k : label(c.stage === 'recomposing' ? 'recompose' : c.stage === 'writing' ? 'write' : 'audit', c.k), reason: c.pending! }));
+  const unanswered = state.cases.filter((c) => handInWaits(c) && c.after_record?.unanswered !== undefined).map((c) => ({ label: label('recompose', c.k), reason: c.after_record!.unanswered! }));
   const message = [
     actions.length ? `待派 ${actions.length} 个子代理` : '',
     running.length ? `在跑 ${running.length} 个` : '',
@@ -1359,8 +1372,9 @@ export function summary(state: PipelineState, actions: Action[]): Step {
     stopped.length ? `停下 ${stopped.length} 条` : '',
     excluded.length ? `${excluded.length} 条不放进自动化用例 Excel` : '',
     waiting.length ? `等待 ${waiting.length} 条` : '',
+    unanswered.length ? `${unanswered.length} 条沿用的重组记录 Hub 还没有答复` : '',
   ].filter(Boolean).join('，');
-  return { actions, running, ready, stopped, queued, all_done: allDone, message, pending, ...(waiting.length ? { waiting } : {}), ...(excluded.length ? { excluded } : {}) };
+  return { actions, running, ready, stopped, queued, all_done: allDone, message, pending, ...(waiting.length ? { waiting } : {}), ...(unanswered.length ? { unanswered } : {}), ...(excluded.length ? { excluded } : {}) };
 }
 
 async function saveState(path: string, state: PipelineState) {
@@ -1427,6 +1441,7 @@ const labelOf = (c: CaseState) => label(c.stage === 'recomposing' ? 'recompose' 
 export async function resume(state: PipelineState, g: Gates): Promise<Step> {
   const fresh: Action[] = [];
   // Checked recompositions kept before a hand-in can still go to the Hub. No failed agent is recreated here.
+  await handInAgain(state, g);
   await flushRecomposed(state, g, fresh);
   recomposeRefused(state);
   await finishWaiting(state, g, fresh);
@@ -1499,12 +1514,23 @@ function recordedAutoid(open: Record<string, unknown>): string | undefined {
   return open.autoid.trim();
 }
 
+/** The Hub is still reading the manuals of the build: nothing was opened, and the same command asked again joins the reading. */
+class StillReading extends Error {
+  readonly payload: Record<string, unknown>;
+  constructor(payload: Record<string, unknown>) { super(String(payload.said ?? '')); this.payload = payload; }
+}
+function stillReading(run: ToolRun): StillReading | null {
+  if (run.code !== SYSEXITS.EX_TEMPFAIL) return null;
+  let said: unknown;
+  try { said = JSON.parse(run.stdout.trim().split(/\r?\n/).pop() ?? 'null'); } catch { return null; }
+  return isRecord(said) && said.schema === 'open-compile-wait@1' ? new StillReading(said) : null;
+}
 function stepFailure(what: string, run: ToolRun): CallFailure {
   const code = (run.code >= 64 ? run.code : SYSEXITS.EX_DATAERR) as SysExitCode;
   return new ExitFailure(code === SYSEXITS.EX_UNAVAILABLE ? 'temporarily_unavailable' : code === SYSEXITS.EX_NOPERM || code === SYSEXITS.EX_CONFIG ? 'permission_denied' : code === SYSEXITS.EX_TEMPFAIL ? 'occupied' : 'invalid_parameters', `${what}：${words(run) || '没有输出'}`, '按错误信息处理后重试', { exitCode: code });
 }
 
-async function newPlanRun(state: PipelineState, open: Record<string, unknown>, base: string, exclude: string[], what: string, g: Gates, anew?: { exclude: string[]; booking?: string; bookingAcquired?: boolean; recompose?: boolean }, previousPlan?: string): Promise<{ target: string; planDir: string; openFile: string; booking?: string; recompose?: { run: string; dir: string } }> {
+async function newPlanRun(state: PipelineState, open: Record<string, unknown>, base: string, exclude: string[], what: string, g: Gates, anew?: { exclude: string[]; booking?: string; bookingAcquired?: boolean; recompose?: boolean; opened?: string }, previousPlan?: string): Promise<{ target: string; planDir: string; openFile: string; booking?: string; recompose?: { run: string; dir: string } }> {
   const planDir = join(base, 'plan-run'), openFile = join(base, 'open-compile.json'), scopeFile = join(base, 'compile-scope.json');
   // A pack installed while the flow is at work: workbooks of two versions cannot be delivered together, and once a run of this compile is of the new version no
   // start would see that the pack changed. A start under the new pack takes the compile along as a whole (renew).
@@ -1520,8 +1546,8 @@ async function newPlanRun(state: PipelineState, open: Record<string, unknown>, b
   // Under a new pack every plan is judged and run again, so it takes the executor's rule and profile as they are registered now: a compile that went on with
   // the ones it was opened with would write for an executor that has been replaced since. The inventory is the one of the booking.
   const names = anew ? (typeof open.version === 'string' && open.version ? ['--version', open.version] : []) : recordedNames(open);
-  const opened = await g.run('case-compile', 'open-compile.ts', ['--hub', g.hub, ...(state.judge === 'model' || state.judge === 'jev' ? ['--judge', state.judge] : ['--plumb', g.plumb]), '--subject', subjectOf(open), '--product', String(open.product), '--build', String(open.build), ...(anew?.booking !== undefined ? ['--booking', anew.booking, ...(anew.bookingAcquired ? ['--booking-acquired', 'yes'] : [])] : ['--booking', String(open.booking), ...(typeof open.install_run === 'string' ? ['--install-run', open.install_run] : []), ...recordedBooking(open), ...(anew ? ['--booking-fallback', 'yes'] : [])]), ...names, ...(autoid ? ['--autoid', autoid] : [...(scope ? ['--scope', scopeFile] : []), ...(left.length ? ['--exclude', left.join(',')] : [])]), ...(anew?.recompose ? recordedSpec(open) : ['--recompose-run', String(open.recompose_run), '--recompose-record', String(open.recompose_record)]), ...(previousPlan === undefined ? [] : ['--previous-plan', previousPlan]), '--out', openFile], standardInput(state, g));
-  if (opened.code !== 0 || !existsSync(openFile)) throw stepFailure(`${what}没有开成`, opened);
+  const opened = await g.run('case-compile', 'open-compile.ts', ['--hub', g.hub, ...(state.judge === 'model' || state.judge === 'jev' ? ['--judge', state.judge] : ['--plumb', g.plumb]), '--subject', subjectOf(open), '--product', String(open.product), '--build', String(open.build), ...(anew?.booking !== undefined ? ['--booking', anew.booking, ...(anew.bookingAcquired ? ['--booking-acquired', 'yes'] : [])] : ['--booking', String(open.booking), ...(typeof open.install_run === 'string' ? ['--install-run', open.install_run] : []), ...recordedBooking(open), ...(anew ? ['--booking-fallback', 'yes'] : [])]), ...names, ...(autoid ? ['--autoid', autoid] : [...(scope ? ['--scope', scopeFile] : []), ...(left.length ? ['--exclude', left.join(',')] : [])]), ...(anew?.recompose ? await recordedSpec(anew.opened ?? join(workRoot(state), 'open-compile.json')) : ['--recompose-run', String(open.recompose_run), '--recompose-record', String(open.recompose_record)]), ...(previousPlan === undefined ? [] : ['--previous-plan', previousPlan]), '--out', openFile], standardInput(state, g));
+  if (opened.code !== 0 || !existsSync(openFile)) throw stillReading(opened) ?? stepFailure(`${what}没有开成`, opened);
   const newOpen = (await readJson(openFile)) as Record<string, unknown>;
   const target = String(newOpen.plan_run ?? '');
   const booking = typeof newOpen.booking === 'string' && newOpen.booking ? newOpen.booking : undefined;
@@ -1599,9 +1625,14 @@ function recordedNames(open: Record<string, unknown>): string[] {
   }
   return options;
 }
-/** The specification files the first recomposition run was opened with. Their bindings were checked then, and a launch that finds one of them changed starts from the beginning. */
-function recordedSpec(open: Record<string, unknown>): string[] {
-  const spec = Array.isArray(open.spec) ? open.spec.filter((file): file is string => typeof file === 'string' && file !== '') : [];
+/**
+ * The specification files the first recomposition run was opened with. Their bindings were checked then, and a launch that finds one of them changed starts from the
+ * beginning. A rework and a renewal open a plan run alone and their records name no specification, so it is read from the record the compile was opened with.
+ */
+async function recordedSpec(opened: string): Promise<string[]> {
+  const first = await readJson(opened).catch(() => null);
+  if (!isRecord(first)) throw new CallFailure('invalid_parameters', `--opened ${opened} 读不出最早的创建运行记录，不知道这次编译用了哪些规格书`, '传入这次编译最早的 open-compile 文件');
+  const spec = Array.isArray(first.spec) ? first.spec.filter((file): file is string => typeof file === 'string' && file !== '') : [];
   return spec.length ? ['--evidence', JSON.stringify(spec)] : [];
 }
 function recordedBooking(open: Record<string, unknown>): string[] {
@@ -2064,12 +2095,12 @@ async function plansAsNow(state: PipelineState, kept: string, before: readonly T
   return stale;
 }
 const textsChanged = (references: readonly string[]): string => `The manual text behind these references is not the same any more: ${references.join(', ')}`;
-/** The compile goes on at another recomposition run: its items, the batches of its open record and a folder of its own for the records. Returns the accepted records it had. */
-async function switchRecomposition(state: PipelineState, next: { run: string; dir: string }, base: string): Promise<Map<CaseState, string>> {
-  const accepted = new Map<CaseState, string>();
+/** The compile goes on at another recomposition run: its items, the batches of its open record and a folder of its own for the records. Returns the accepted records it had, and the drafts of those a recomposer was told to change. */
+async function switchRecomposition(state: PipelineState, next: { run: string; dir: string }, base: string): Promise<{ accepted: Map<CaseState, string>; drafts: Map<CaseState, string> }> {
+  const accepted = new Map<CaseState, string>(), drafts = new Map<CaseState, string>();
   for (const c of state.cases) {
-    const file = c.stage === 'excluded' || !c.record_accepted ? undefined : [acceptedDir(state), state.records_dir].map((dir) => join(dir, `${c.recompose.index}.json`)).find((path) => existsSync(path));
-    if (file !== undefined) accepted.set(c, file);
+    const file = c.stage === 'excluded' ? undefined : (c.record_accepted ? [acceptedDir(state), state.records_dir] : c.after_record ? [state.records_dir] : []).map((dir) => join(dir, `${c.recompose.index}.json`)).find((path) => existsSync(path));
+    if (file !== undefined) (c.record_accepted ? accepted : drafts).set(c, file);
   }
   (state.recompose_history ??= []).push({ run: state.recompose_run, dir: state.recompose_dir, records: state.records_dir });
   state.recompose_run = next.run; state.recompose_dir = next.dir; state.records_dir = join(base, 'records');
@@ -2081,7 +2112,7 @@ async function switchRecomposition(state: PipelineState, next: { run: string; di
     delete c.hand_in; delete c.deferred_record; c.record_accepted = false;
     if (c.stage !== 'excluded' && !accepted.has(c)) { c.stage = 'queued'; c.attempts.recompose = 0; }
   }
-  return accepted;
+  return { accepted, drafts };
 }
 /** A record that cannot be taken along as it is goes to a recomposer, who finds it in place, and the plan that was written from it goes to a writer after that. */
 function recomposeAgain(c: CaseState, why: string): void {
@@ -2091,6 +2122,17 @@ function recomposeAgain(c: CaseState, why: string): void {
   c.carry = `The record of this case was accepted before the manuals or the recomposition pack were published again. ${why}. The record is in place as it was: change what is named and keep the rest`.slice(0, NOTE_CHARS);
   c.after_record = { carry: [...(plan ? ['The recomposition of this case was made again, because the manuals or the recomposition pack were published again. Your plan is in place as it was: change what the new record changes and keep the rest'] : []), ...(carry ? [carry] : [])].join('. ').slice(0, NOTE_CHARS) };
 }
+/** Records taken along whose hand-in was under way when its command ended: with no answer to be found they are handed in again, like one the Hub gave no answer for. */
+async function handInAgain(state: PipelineState, g: Gates): Promise<void> {
+  const left = () => state.cases.filter((c) => c.stage === 'stopped' && c.after_record?.taken && c.hand_in !== undefined);
+  if (left().length) await promoteAccepted(state, g);
+  for (const c of left()) {
+    c.after_record!.unanswered = c.stopped ?? ''; c.stage = 'recomposing';
+    delete c.stopped; delete c.stop_kind; delete c.carry; delete c.hand_in;
+    await recomposeEnded(state, c, g, true, true);
+  }
+  recomposeRefused(state);
+}
 /** Records taken along that the check of the pack or the Hub refused. One whose hand-in has no answer yet is no refused one. */
 function recomposeRefused(state: PipelineState): void {
   for (const c of state.cases) if (c.stage === 'stopped' && c.after_record?.taken && c.hand_in === undefined) recomposeAgain(c, c.carry ?? c.stopped ?? '');
@@ -2099,8 +2141,10 @@ function recomposeRefused(state: PipelineState): void {
  * Hands the accepted records in again, to the recomposition run the compile is at now: each is written under the tree that is read now, checked by the pack as it is
  * now and judged by the Hub like one a recomposer has just written. A record that quotes a text of the manuals that is no longer there as it was is made again.
  */
-async function takeRecordsAlong(state: PipelineState, records: ReadonlyMap<CaseState, string>, plans: ReadonlyMap<CaseState, 'ready' | 'handed_in'>, stale: ReadonlyMap<CaseState, string[]>, passed: ReadonlySet<CaseState>, before: readonly TreeTexts[], now: TreeTexts, g: Gates, actions: Action[]): Promise<void> {
+async function takeRecordsAlong(state: PipelineState, { accepted: records, drafts }: { accepted: ReadonlyMap<CaseState, string>; drafts: ReadonlyMap<CaseState, string> }, plans: ReadonlyMap<CaseState, 'ready' | 'handed_in'>, stale: ReadonlyMap<CaseState, string[]>, passed: ReadonlySet<CaseState>, before: readonly TreeTexts[], now: TreeTexts, g: Gates, actions: Action[]): Promise<void> {
   await mkdir(state.records_dir, { recursive: true });
+  // A draft its recomposer left half written is not one to go on from.
+  for (const [c, file] of drafts) { const draft = await readJson(file).catch(() => null); if (draft !== null) await writeFile(join(state.records_dir, `${c.recompose.index}.json`), JSON.stringify(underTree(draft, before, now).value, null, 2) + '\n'); }
   for (const [c, file] of records) {
     const { value, changed } = underTree(await readJson(file), before, now), gone = stale.get(c), plan = gone ? undefined : plans.get(c);
     const carry = [...(c.carry === undefined ? [] : [c.carry]), ...(gone ? [`${textsChanged(gone)}. Your plan rests on them. It is in place as it was: change what is named and keep the rest`] : [])].join('. ');
@@ -2162,7 +2206,7 @@ const AWAITS_RULING: ReadonlySet<string> = new Set([CLOSING.author_conflict, CLO
  * With `recompose` the manuals or the recomposition pack were published again: a recomposition run is opened too, and what the compile has is compared case by
  * case. A record whose manual texts all stand as they were is handed in again without a model, and its plan goes on from there; any other is made again.
  */
-export async function renew(state: PipelineState, open: Record<string, unknown>, launch: { booking?: string; bookingAcquired?: boolean; recompose?: boolean }, g: Gates): Promise<Step> {
+export async function renew(state: PipelineState, open: Record<string, unknown>, launch: { booking?: string; bookingAcquired?: boolean; recompose?: boolean; opened?: string }, g: Gates): Promise<Step> {
   checkOpen(state, open);
   const ready = (c: CaseState): string => join('cases', c.k, 'ready', `${c.plan.index}.json`);
   const passed = new Set(state.cases.filter((c) => c.device_passed === true));
@@ -2178,8 +2222,20 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   const unsettled = new Set<CaseState>();
   for (const c of waiting) if (c.excluded === CLOSING.author_conflict && !ruled.has(c)) { const last = await lastFailedRun(state, c); if (last?.notes !== undefined && !endsForConflict(last.attribution)) unsettled.add(c); }
   const staysOut = new Set(waiting.filter((c) => !ruled.has(c) && !unsettled.has(c)));
+  recomposeRefused(state);
   for (const c of state.cases) {
     if (c.record_accepted === undefined && recordAccepted(c)) c.record_accepted = true;
+    // The renewal before this one was not over for this case: what it took along, a record or a finished plan, still waits for its check. Under the same
+    // recomposition it goes on from there. Under a new one what was taken along is taken along again; a plan whose record was to be made anew is not among it.
+    const held = c.after_record;
+    if (held?.taken && (c.stage === 'accepted' || c.stage === 'recomposing' || c.stage === 'stopped' && c.hand_in !== undefined)) {
+      if (!launch.recompose) continue;
+      delete c.after_record; delete c.stopped; delete c.stop_kind;
+      if (held.carry === undefined) delete c.carry; else c.carry = held.carry;
+      if (held.passed) passed.add(c);
+      c.record_accepted = true; c.stage = held.plan === 'ready' ? 'ready' : 'accepted';
+      if (held.plan === 'handed_in') handedIn.push(c);
+    }
     const row = c.stage === 'ready' ? said?.get(c.autoid)?.row : undefined, lost = row !== undefined && failedRow(row, blamed);
     if (row?.verdict === 'pass') passed.add(c); else if (row !== undefined) passed.delete(c);
     const failed = (c.stage === 'excluded' && (c.gave_up !== undefined || ruled.has(c) || unsettled.has(c)) || lost) && c.record_accepted && existsSync(ready(c)) ? await lastFailedRun(state, c) : null;
@@ -2192,7 +2248,8 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
       // The earlier pack's verdict is reopened under a new pack (decision 261), so the words of its checks are not said to the next writer: the rule they name may not be there any more.
       if (c.stopped !== undefined) delete c.carry;
       delete c.stopped; delete c.stop_kind; delete c.excluded; delete c.decision;
-      c.stage = existsSync(ready(c)) && !again.has(c) && !stale ? 'ready' : c.record_accepted ? 'accepted' : 'queued';
+      // One whose record was to be made again has no plan to go on with: the ready file is the plan of the record before.
+      c.stage = existsSync(ready(c)) && !again.has(c) && !stale && c.after_record === undefined ? 'ready' : c.record_accepted ? 'accepted' : 'queued';
       c.attempts = { recompose: c.record_accepted ? c.attempts.recompose : 0, write: 0 };
       back.push(c);
     } else if (c.stage === 'ready' && again.has(c)) { c.stage = 'accepted'; c.attempts.write = 0; }
@@ -2204,6 +2261,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     delete c.pending;
     delete c.judge_gate;
     delete c.hand_in;
+    delete c.deferred_record;
     // What the devices said was said of the workbooks of the runs before: under the new run every case is verified again, with its rounds. That a plan has
     // passed stays known until then: it is shown to the writers of cases like it, and a plan sent through a second renewal is still one that passed.
     delete c.device_rounds; delete c.unsent_rounds; delete c.misread_rounds; delete c.unsettled_rounds; delete c.gave_up; delete c.audit_rewrite; delete c.write_again; delete c.passed_in; delete c.whole; delete c.volume_fails;
@@ -2264,7 +2322,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   const actions: Action[] = [];
   const { carried, regated } = tree ? { carried: [], regated: 0 } : await takeCarried(state, members, carriedBy, g, actions, passed, handedIn);
   if (tree && records) await takeRecordsAlong(state, records, new Map([...members.map((c) => [c, 'ready'] as const), ...handedIn.map((c) => [c, 'handed_in'] as const)]), stale, passed, trees, tree, g, actions);
-  const taken = state.cases.filter((c) => c.after_record?.taken), plansTaken = taken.filter((c) => c.after_record?.plan).length, anew = records ? records.size - taken.length : 0;
+  const taken = state.cases.filter((c) => c.after_record?.taken), plansTaken = taken.filter((c) => c.after_record?.plan).length, anew = records ? records.accepted.size + records.drafts.size - taken.length : 0;
   // The plans of records taken along are judged by the commands that follow, a part in each: there can be more of them than one command has time for.
   if (!tree) await fill(state, g, actions, (c, error) => stop(c, `重新创建运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`));
   const step = summary(state, actions), at = (...stages: Stage[]): number => state.cases.filter((c) => stages.includes(c.stage) && !c.after_record?.plan).length, toWrite = at('queued', 'recomposing', 'accepted', 'writing'), toAudit = at('auditing');
@@ -2335,7 +2393,8 @@ export function inputRuns(input: { open: unknown; state: unknown; index?: Schedu
   const { open, state, index } = input, asked = new Map<string, boolean>();
   const add = (run: unknown, pack: boolean): void => { if (typeof run === 'string' && RUN_ID.test(run)) asked.set(run, pack || asked.get(run) === true); };
   // Once every scope is recorded even the last one is no longer active. Renewing just that plan would orphan its new run.
-  add(isRecord(open) ? open.recompose_run : null, !index?.complete);
+  // A compile that has taken its records to another recomposition run is on that one: the first run sealed what has changed since, and would say so at every launch.
+  add(index === undefined && isRecord(state) && typeof state.recompose_run === 'string' ? state.recompose_run : isRecord(open) ? open.recompose_run : null, !index?.complete);
   add(isRecord(state) ? state.plan_run : isRecord(open) ? open.plan_run : null, !index?.complete);
   const delivered: string[] = [];
   if (index !== undefined) {
@@ -2766,10 +2825,10 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       return reply(a.state, state, await reopen(state, (await readJson(a.open)) as Record<string, unknown>, a.refused, gates));
     }
     if (command === 'renew') {
-      const a = parseCliOptions(rest, { state: true, open: true, recompose: false, booking: false, 'booking-acquired': false, hub: true, plumb: false }, "pipeline.ts renew --state <文件> --open <这一轮的 open-compile 文件> [--recompose yes] [--booking <test-bed 运行号> [--booking-acquired yes]] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string | undefined>;
+      const a = parseCliOptions(rest, { state: true, open: true, opened: false, recompose: false, booking: false, 'booking-acquired': false, hub: true, plumb: false }, "pipeline.ts renew --state <文件> --open <这一轮的 open-compile 文件> [--opened <这次编译最早的 open-compile 文件>] [--recompose yes] [--booking <test-bed 运行号> [--booking-acquired yes]] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string | undefined>;
       if (a.recompose !== undefined && a.recompose !== 'yes') throw new CallFailure('invalid_parameters', `--recompose 收到 ${a.recompose.slice(0, 40)}，只能写 yes`, '写 --recompose yes，或不写这个选项');
       const { state, gates } = await serviceState(a as Record<string, string>);
-      return reply(a.state!, state, await renew(state, (await readJson(a.open!)) as Record<string, unknown>, { ...(a.booking ? { booking: a.booking, bookingAcquired: a['booking-acquired'] === 'yes' } : {}), ...(a.recompose ? { recompose: true } : {}) }, gates));
+      return reply(a.state!, state, await renew(state, (await readJson(a.open!)) as Record<string, unknown>, { ...(a.booking ? { booking: a.booking, bookingAcquired: a['booking-acquired'] === 'yes' } : {}), ...(a.recompose ? { recompose: true } : {}), ...(a.opened ? { opened: a.opened } : {}) }, gates));
     }
     if (command === 'position') {
       const a = parseCliOptions(rest, { state: true, open: true, 'recompose-run': false, 'plan-run': false, scope: false, autoid: false, exclude: false }, 'pipeline.ts position --state <文件> --open <open-compile 文件> [--recompose-run <目录>] [--plan-run <目录>] [--scope <范围文件>] [--autoid <autoid>] [--exclude <autoid,...>]') as Record<string, string | undefined>;
@@ -2845,6 +2904,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       process.stderr.write(error.english + '\n');
       return error.exitCode!;
     }
+    if (error instanceof StillReading) { process.stdout.write(JSON.stringify(error.payload) + '\n'); return SYSEXITS.EX_TEMPFAIL; }
     const code = error instanceof NotReady ? error.exitCode : clientErrorExitCode(error);
     process.stderr.write(formatClientCallError(error) + '\n');
     return code;

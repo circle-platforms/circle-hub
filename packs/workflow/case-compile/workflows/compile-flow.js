@@ -178,8 +178,18 @@ async function whole(ran, label) {
   if (text.length !== value.chars) throw broken()
   try { return JSON.parse(text) } catch { throw broken() }
 }
-async function pipeline(words, label, judge) {
-  const ran = await sh(nodeCmd('pipeline.ts') + ' ' + words + (judge === undefined ? '' : ' ' + services(judge)), label)
+// The Hub reads the manuals and the command tree of a build it has not read yet, which takes minutes. A tool that opens a run waits for it within a budget of its own (below what one command may take) and, when that is not enough, opens
+// nothing, writes nothing and says so: the reading goes on at the Hub, so the same command asked again joins it. That is no refusal, so what this launch took for itself (the booking) stays where it is until the waits are used up.
+async function opening(command, label) {
+  let ran = await sh(command, label)
+  for (let waits = 1; waits < OPEN_WAITS && ran.code === EX.TEMPFAIL && lastJson(ran.output)?.schema === 'open-compile-wait@1'; waits++) {
+    log('Hub 还在读取这个构建的资料（手册、命令树），这次等了 ' + lastJson(ran.output).waited_seconds + ' 秒还没有读完；读取在 Hub 上继续，再创建一次运行（第 ' + (waits + 1) + '/' + OPEN_WAITS + ' 次）')
+    ran = await sh(command, label + '：等 Hub 读完资料')
+  }
+  return ran
+}
+async function pipeline(words, label, judge, run = sh) {
+  const ran = await run(nodeCmd('pipeline.ts') + ' ' + words + (judge === undefined ? '' : ' ' + services(judge)), label)
   const value = await whole(ran, label)
   if (ran.code !== EX.OK || value === null) throw toolStop(ran, 'pipeline.ts ' + words.split(' ')[0], again)
   return value
@@ -267,6 +277,7 @@ async function writeLoop(judge) {
     }))
   }
   const start = (step) => { for (const action of step.actions ?? []) launch(action); totals(step); return step }
+  const place = (at) => JSON.stringify([at.queued, at.ready.length, at.stopped.length, at.pending])
   let step = start(await run('resume ' + stateArg, 'resume'))
   for (;;) {
     if (running.size) {
@@ -293,14 +304,18 @@ async function writeLoop(judge) {
     }
     // An empty hand-back can free a slot. Fill it with an independent case only.
     if (step.all_done || step.waiting?.length || !step.queued) break
+    // Plans and records taken along are checked, audited and handed in without a subagent, a part of them in each command: as long as a command brings some further there is another.
+    const before = place(step)
     step = start(await run('resume ' + stateArg, 'resume'))
-    if (!running.size) break
+    if (!running.size && place(step) === before) break
   }
   const { actions, ...result } = step
   log('编写循环结束：就绪 ' + result.ready.length + ' 条，停下 ' + result.stopped.length + ' 条')
   if (!result.all_done) {
-    const reasons = (result.waiting ?? []).map((r) => r.label + '：' + clip(String(r.reason), 160)).join('；')
-    throw failure(WORD.unavailable, (result.waiting ?? []).length + ' 条用例的检查未完成（' + reasons + '）', '稍后' + again)
+    const held = [...(result.waiting ?? []), ...(result.unanswered ?? [])], byReason = new Map()
+    for (const { label, reason } of held) { const said = clip(String(reason), 160); byReason.set(said, [...(byReason.get(said) ?? []), label]) }
+    const reasons = [...byReason].map(([reason, labels]) => (labels.length > 5 ? labels.slice(0, 5).join('、') + ' 等 ' + labels.length + ' 条' : labels.join('、')) + '：' + reason).join('；')
+    throw failure(WORD.unavailable, Math.max(held.length, result.queued ?? 0) + ' 条用例的检查未完成' + (reasons ? '（' + reasons + '）' : ''), '稍后' + again)
   }
   return result
 }
@@ -319,13 +334,7 @@ async function openCompile() {
     ...(judge === 'plumb' ? [] : ['--judge ' + judge]),
   ]
   const command = nodeCmd('open-compile.ts') + ' ' + words.join(' ') + ' ' + THREE()
-  let ran = await sh(command, '创建运行')
-  // The Hub reads the manuals and the command tree of a build it has not read yet, which takes minutes. The tool waits for it within a budget of its own (below what one command may take) and, when that is not enough, opens nothing,
-  // writes nothing and says so: the reading goes on at the Hub, so the same command asked again joins it. That is no refusal, so what this launch took for itself (the booking) stays where it is until the waits are used up.
-  for (let waits = 1; waits < OPEN_WAITS && ran.code === EX.TEMPFAIL && lastJson(ran.output)?.schema === 'open-compile-wait@1'; waits++) {
-    log('Hub 还在读取这个构建的资料（手册、命令树），这次等了 ' + lastJson(ran.output).waited_seconds + ' 秒还没有读完；读取在 Hub 上继续，再创建一次运行（第 ' + (waits + 1) + '/' + OPEN_WAITS + ' 次）')
-    ran = await sh(command, '创建运行：等 Hub 读完资料')
-  }
+  const ran = await opening(command, '创建运行')
   const line = firstLine(ran.output), dec = lastJson(ran.output)
   if (ran.code === EX.OK && dec?.schema === 'open-compile-ready@1') { log(line); return }
   if (ran.code !== EX.OK && dec?.schema === 'open-compile-decision@1') {
@@ -657,7 +666,7 @@ async function compile() {
       // The failures of the round that is back, whole or in part, are analysed first, as a rework would have done: their writers are given what the analysis kept.
       const todo = [...s.returns.rows, ...(s.returns.so_far ?? [])].filter((r) => r.failed && r.output && !s.notes.have.includes(r.index))
       if (todo.length) await analyze(g, s, todo)
-      const renewed = await pipeline(['renew --state ' + q(ctx.state), '--open ' + q(s.open), ...(recompose ? ['--recompose yes'] : []), ...launchBooking(recorded)].join(' '), recompose ? '手册或用例重组包有了新版本，带着没受影响的接着做' : '工作流包有了新版本，带着已写好的接着做', s.judge)
+      const renewed = await pipeline(['renew --state ' + q(ctx.state), '--open ' + q(s.open), ...(recompose ? ['--recompose yes', '--opened ' + q(ctx.open)] : []), ...launchBooking(recorded)].join(' '), recompose ? '手册或用例重组包有了新版本，带着没受影响的接着做' : '工作流包有了新版本，带着已写好的接着做', s.judge, opening)
       if (typeof renewed.message === 'string') log(renewed.message)
       g.cp = emptyCheckpoint()
       g.dirty = true; g.lastMark = ''

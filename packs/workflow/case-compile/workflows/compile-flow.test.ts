@@ -943,8 +943,9 @@ test('the Hub is still reading the manuals and the command tree of the build: th
 // Decision 232: a folder holds an unfinished compile. A new launch asks the Hub once whether
 // its sealed inputs changed, and moves the old work aside only when they did.
 test('a launch asks the Hub whether the inputs of the folder\'s compile are the same now: it goes on with the compile while they are, renews it under new packs and manuals, and sets it aside and compiles from the start once the specification is another', async () => {
-  let refusing = true, updated: string[] = [];
-  const world = await makeWorld({ cases: 3, intercept: (tool, argv) => tool === 'open-merge.ts' && refusing || tool === 'pipeline.ts' && argv[0] === 'renew' ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成：合并工具没有取得答复。' } : undefined, inputs: () => (updated.length ? { changed: updated } : undefined) });
+  let refusing = true, reading = 0, updated: string[] = [];
+  const wait = { code: SYSEXITS.EX_TEMPFAIL, output: JSON.stringify({ schema: 'open-compile-wait@1', waiting_for: 'version_knowledge', waited_seconds: 420, said: '合成' }) };
+  const world = await makeWorld({ cases: 3, intercept: (tool, argv) => tool === 'pipeline.ts' && argv[0] === 'renew' && reading-- > 0 ? wait : tool === 'open-merge.ts' && refusing || tool === 'pipeline.ts' && argv[0] === 'renew' ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成：合并工具没有取得答复。' } : undefined, inputs: () => (updated.length ? { changed: updated } : undefined) });
   const count = (from: number, name: string) => shape(world.commands.slice(from)).filter((c) => c === name).length;
 
   const stopped = await world.run(startArgs());
@@ -957,12 +958,13 @@ test('a launch asks the Hub whether the inputs of the folder\'s compile are the 
   assert.deepEqual([same.status, count(mark, 'pipeline.ts inputs'), count(mark, 'open-compile.ts'), count(mark, 'open-merge.ts')], ['stopped', 1, 0, 1]);
   const oldPlanRun = readJson('open-compile.json').plan_run as string, previousCheckpoint = readJson('compile-checkpoint.json');
 
-  // A new workflow pack renews the compile. New manuals renew it on another recomposition run, which the renewal is told.
+  // A new workflow pack renews the compile. New manuals renew it on another recomposition run, which the renewal is told, with the record the compile was opened with.
+  // The Hub reads new manuals for minutes: the renewal is asked again until they are read.
   for (const [changed, recompose] of [[['pack'], false], [['knowledge', 'pack'], true]] as const) {
-    updated = [...changed]; mark = world.commands.length;
+    updated = [...changed]; mark = world.commands.length; reading = 2;
     await world.run(startArgs());
     const renewed = world.commands.slice(mark).find((command) => shape([command])[0] === 'pipeline.ts renew')!;
-    assert.deepEqual([renewed.includes(' --recompose yes '), count(mark, 'pipeline.ts set-aside')], [recompose, 0], changed.join());
+    assert.deepEqual([renewed.includes(' --recompose yes '), renewed.includes(' --opened ') && word(renewed, '--opened'), count(mark, 'pipeline.ts renew'), count(mark, 'pipeline.ts set-aside')], [recompose, recompose && 'open-compile.json', 3, 0], changed.join());
   }
 
   // The specification and the workflow pack were updated, and the Hub accepts what is written under them.
@@ -979,6 +981,19 @@ test('a launch asks the Hub whether the inputs of the folder\'s compile are the 
   assert.notEqual(readJson('open-compile.json').plan_run, oldPlanRun);
   assert.equal(world.merges.size, 1, 'the one merge run is the new compile\'s');
   assertMatchesWorkflowCommands(world.commands);
+});
+
+test('finished work that a renewal took along is handed in, checked and audited command after command without a subagent, until a command brings nothing further', async () => {
+  const step = (left: number, more: object = {}) => ({ code: 0, output: JSON.stringify({ actions: [], running: [], ready: [], stopped: [], queued: left, all_done: false, message: '合成', pending: { recompose: 0, write: 0, audit: left }, ...more }) });
+  let left = 3;
+  const world = await makeWorld({ intercept: (tool, argv) => (tool === 'pipeline.ts' && argv[0] === 'resume' && left > 0 ? step(left--) : undefined) });
+  assert.equal((await world.run(startArgs())).status, 'done');
+  assert.equal(left, 0);
+  // The Hub does not answer: asked once more, and the launch says how many are left and why.
+  const reason = '合成：Hub 没有答复', silent = await makeWorld({ intercept: (tool, argv) => (tool === 'pipeline.ts' && argv[0] === 'resume' ? step(9, { unanswered: Array.from({ length: 7 }, (_, n) => ({ label: '重组 0' + n, reason })) }) : undefined) });
+  const stopped = await silent.run(startArgs());
+  assert.match(String(stopped.reason), /^暂时不可用：9 条用例的检查未完成（重组 00、重组 01、重组 02、重组 03、重组 04 等 7 条：合成：Hub 没有答复）/);
+  assert.equal(shape(silent.commands).filter((c) => c === 'pipeline.ts resume').length, 2);
 });
 
 test('what the Hub cannot tell is not taken for changed, and a launch that names another mind map or another build than the folder\'s compile compiles what it names', async () => {

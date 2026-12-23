@@ -16,6 +16,12 @@ test('a reference goes under the new tree while its text stands at the same plac
   assert.deepEqual(underTree(underTree(record, [before], now).value, [before], now), underTree(record, [before], now), 'written once more it is the same');
   const page = reference('a', 'manual/%E5%90%88%E6%88%90%20%E9%A1%B5', 3), unknown = reference('c', 'commands/pool', 9);
   assert.deepEqual(underTree([page, unknown, page], [before], now), { value: [page, unknown, page], changed: ['manual/合成 页', 'commands/pool'] });
+  // The Hub names a command by the file of the command tree and its item there. Both change with any other command of that file: the text is the one it was.
+  const placed = (letter: string, item: number, syntax: string) => ({ signatures: [{ syntax, reference: `src:${root(letter)}/commands/${item}`, access: { level: 'config', declaration: `src:${root(letter)}/commands/${item}/level` } }], parameters: ['name'] });
+  const published = (letter: string, item: number, syntax: string) => tree(letter, node(letter, 'commands/pool', [[item, 'pool <name>', placed(letter, item, syntax)]]));
+  const first = published('e', 31, 'pool <name>'), asked = reference('e', 'commands/pool', 31);
+  assert.deepEqual(underTree(asked, [first], published('f', 32, 'pool <name>')), { value: reference('f', 'commands/pool', 32), changed: [] });
+  assert.deepEqual(underTree(asked, [first], published('f', 32, 'pool <name> [size]')).changed, ['commands/pool'], 'what the command takes is part of the text');
   // A parameter that is declared otherwise is another text, though the line reads the same.
   const declared = tree('d', node('d', 'commands/pool', [[21, 'pool <name>', { parameters: ['name', 'size'] }]]));
   assert.deepEqual(underTree(reference('a', 'commands/pool', 1), [before], declared).changed, ['commands/pool']);

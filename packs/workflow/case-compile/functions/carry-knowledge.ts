@@ -13,6 +13,17 @@ const placeOf = (key: string): string => key.slice(0, key.lastIndexOf('@'));
 /** The path of a node as a person reads it; a reference a model wrote wrong may hold a sign that is no part of an encoded path. */
 const readable = (path: string): string => { try { return decodeURI(path); } catch { return path; } };
 
+/**
+ * What an entry says without the places it was read at. A command names the file of the command tree, by its digest, and the number of its item there: both
+ * change with any other command of that file. On 2026-12-23 that alone made 75 of 75 records and 50 of 75 plans of a compile look changed.
+ */
+const PLACE = /^src:[0-9a-f]{64}(?:\/|$)/;
+const withoutPlaces = (value: unknown): unknown =>
+  typeof value === 'string' ? (PLACE.test(value) ? 'src:' : value)
+  : Array.isArray(value) ? value.map(withoutPlaces)
+  : isRecord(value) ? Object.fromEntries(Object.entries(value).map(([name, one]) => [name, withoutPlaces(one)]))
+  : value;
+
 /** The entries of `knowledge/nodes.jsonl` of a downloaded run. Two notes of an entry are the Hub's to whoever maintains the manuals and are no part of its text. */
 export function treeTexts(nodes: string): TreeTexts | null {
   let root = '';
@@ -25,7 +36,7 @@ export function treeTexts(nodes: string): TreeTexts | null {
     for (const entry of Array.isArray(node.entries) ? node.entries : []) {
       if (!isRecord(entry) || typeof entry.reference !== 'string') continue;
       const key = entry.reference.replace(/^tree:[0-9a-f]{64}\//, ''), { missing: _missing, next_action: _next, ...data } = isRecord(entry.data) ? entry.data : {};
-      const text = canonicalJson({ kind: entry.kind ?? null, statement: entry.statement ?? null, data });
+      const text = canonicalJson({ kind: entry.kind ?? null, statement: entry.statement ?? null, data: withoutPlaces(data) });
       texts.set(key, text);
       const place = `${placeOf(key)}\n${text}`;
       if (!places.has(place)) places.set(place, key);

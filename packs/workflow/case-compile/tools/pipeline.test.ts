@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { main as openCompile } from './open-compile.ts';
 import { makeSkills } from '../testing/tool-skills.ts';
@@ -2761,35 +2761,48 @@ test('a draft that names a tool of the pack before gets its text back, and the r
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).steps, [{ args: [], file: { path: '/tmp/900001_other.py', content: text } }]);
 });
 
-test('manuals published again: a record whose texts stand is handed in again without a model and its plan goes on as it is, the others are made again, and a command leaves what it has no time for to the next', async () => {
-  const at = (letter: string, path: string, n: number) => `tree:${letter.repeat(64)}/${path}@${String(n).padStart(64, '0')}`;
-  const nodes = (run: string, letter: string, limit: number) => [{ schema: 'run-knowledge@1', run, root: letter.repeat(64) }, ...([['commands/pool', letter === 'a' ? 1 : 11, 'pool <name>'], ['manual/limits', limit, `at most ${limit} members`]] as const).map(([path, n, statement]) => ({ path: `/${path}`, entries: [{ kind: 'definition', statement, reference: at(letter, path, n) }] }))].map((row) => JSON.stringify(row)).join('\n');
-  const REC2 = 'run_01recomposerecompose01', LATE2 = 'run_01latelatelatelatelate02', BATCH2 = 'run_01recomposerecompose02', word = (n: number) => `rec:${String(n).repeat(64)}`;
+const REC2 = 'run_01recomposerecompose01', REC3 = 'run_01recomposerecompose03', PLAN3 = 'run_01planplanplanplanplan03', PLAN4 = 'run_01planplanplanplanplan04', LATE2 = 'run_01latelatelatelatelate02', BATCH2 = 'run_01recomposerecompose02';
+const entryAt = (letter: string, path: string, n: number) => `tree:${letter.repeat(64)}/${path}@${String(n).padStart(64, '0')}`;
+const wordOf = (n: number) => `rec:${String(n).repeat(64)}`;
+/**
+ * Five finished cases of a compile whose manuals are published again, each time under another tree. The second case and the plan of the fifth quote a text that is another one
+ * now; the third did not pass its last run; the fourth is alone in the second batch, and the Hub refuses its record. `submits` answers a hand-in in place of the Hub.
+ */
+async function republished(submits: (items: string[]) => ToolRun | undefined = () => undefined) {
+  const pool: Record<string, number> = { a: 1, b: 11, c: 21 }, at = entryAt;
+  const nodes = (run: string, letter: string, limit: number) => [{ schema: 'run-knowledge@1', run, root: letter.repeat(64) }, ...([['commands/pool', pool[letter]!, 'pool <name>'], ['manual/limits', limit, `at most ${limit} members`]] as const).map(([path, n, statement]) => ({ path: `/${path}`, entries: [{ kind: 'definition', statement, reference: at(letter, path, n) }] }))].map((row) => JSON.stringify(row)).join('\n');
   await world(5);
-  const state = await initState('recompose-run', 'plan-run', { ...OPEN, judge: 'model' }, 'synthetic-model'), [a, b, c, d, e] = state.cases as [CaseState, CaseState, CaseState, CaseState, CaseState];
+  const state = await initState('recompose-run', 'plan-run', { ...OPEN, judge: 'model' }, 'synthetic-model'), cases = state.cases as [CaseState, CaseState, CaseState, CaseState, CaseState], [a, b, c, d, e] = cases;
   const knowledge = async (dir: string, run: string, letter: string, limit: number) => { await mkdir(join(dir, 'knowledge'), { recursive: true }); await writeFile(join(dir, 'knowledge', 'nodes.jsonl'), nodes(run, letter, limit)); await writeFile(join(dir, 'run.json'), JSON.stringify({ run, root: letter.repeat(64) })); };
   await knowledge('recompose-run', OPEN.recompose_run, 'a', 8); await knowledge('plan-run', OPEN.plan_run, 'a', 8);
   await mkdir('records-accepted');
   for (const row of state.cases) {
     row.stage = 'ready'; row.attempts = { recompose: 1, write: 1 }; row.record_accepted = true;
     await writeFile(join('records-accepted', `${row.k}.json`), JSON.stringify({ item: row.recompose.item, sources: [at('a', 'commands/pool', 1), ...(row === b ? [at('a', 'manual/limits', 8)] : [])] }));
-    for (const part of ['ready', 'plan']) { await mkdir(join('cases', row.k, part), { recursive: true }); await writeFile(join('cases', row.k, part, `${row.k}.json`), JSON.stringify({ item: row.plan.item, handling: 'handled', slots: { plan: [{ data: { bucket: row.k, quote: { reference: row === e ? at('a', 'manual/limits', 8) : at('a', 'commands/pool', 1) }, recomposition: { receipt: word(1), record_sha256: 'old', case_id: row.autoid }, fidelity: { steps: [] } } }] } })); }
+    for (const part of ['ready', 'plan']) { await mkdir(join('cases', row.k, part), { recursive: true }); await writeFile(join('cases', row.k, part, `${row.k}.json`), JSON.stringify({ item: row.plan.item, handling: 'handled', slots: { plan: [{ data: { bucket: row.k, quote: { reference: row === e ? at('a', 'manual/limits', 8) : at('a', 'commands/pool', 1) }, recomposition: { receipt: wordOf(1), record_sha256: 'old', case_id: row.autoid }, fidelity: { steps: [] } } }] } })); }
   }
   await mkdir('returns-1'); await mkdir('notes'); await writeFile(join('notes', '02.json'), '{}');
   await writeFile(join('returns-1', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'effective', rows: [[a, 'pass'], [b, 'pass'], [c, 'fail'], [d, 'pass'], [e, 'pass']].map(([row, verdict]) => ({ item: (row as CaseState).autoid, verdict })) }] }));
   const open = { ...OPENED, judge: 'model', spec: ['manual:file:合成规格.md'] }, handed: string[][] = [];
+  await writeFile('open-compile.json', JSON.stringify(open));
+  let opens = 0;
   const t = tools(async (tool, args) => {
     const of = (name: string) => flagOf(args, name)!;
-    if (tool === 'open-compile.ts') { mkdirSync('renew-1', { recursive: true }); writeFileSync(of('--out'), JSON.stringify({ ...open, recompose_run: REC2, recompose_record: word(2), plan_run: NEXT_PLAN, batches: [{ batch: 1, total: 2, cases: [a, b, c, e].map((row) => row.autoid) }, { batch: 2, total: 2, cases: [d.autoid] }] })); return ok(); }
-    if (tool === 'download-run.ts') {
-      const out = of('--out'); mkdirSync(join(out, 'items'), { recursive: true });
-      for (const [n, row] of state.cases.entries()) writeFileSync(join(out, 'items', `${out.endsWith('recompose-run') ? `1${n}` : row.k}.json`), JSON.stringify({ id: out.endsWith('recompose-run') ? row.recompose.item : row.plan.item, fields: { autoid: row.autoid } }));
-      await knowledge(out, of('--run'), 'b', 16); return ok();
+    if (tool === 'open-compile.ts') {
+      const { spec: _first, ...rest } = open, evidence = flagOf(args, '--evidence'), n = opens++;
+      mkdirSync(dirname(of('--out')), { recursive: true });
+      writeFileSync(of('--out'), JSON.stringify({ ...rest, recompose_run: flagOf(args, '--recompose-run') ?? [REC2, REC3][n], recompose_record: wordOf(2), plan_run: [NEXT_PLAN, PLAN3, PLAN4][n], ...(evidence ? { spec: JSON.parse(evidence) } : {}), batches: [{ batch: 1, total: 2, cases: [a, b, c, e].map((row) => row.autoid) }, { batch: 2, total: 2, cases: [d.autoid] }] }));
+      return ok();
     }
-    if (tool === 'open-batch.ts') { await writeBatchRuns(of('--open'), new Map([[2, { plan_run: NEXT_PLAN, recompose_run: BATCH2, recompose_record: word(3), late_run: LATE2 }]])); return ok(); }
+    if (tool === 'download-run.ts') {
+      const out = of('--out'), recomposition = out.endsWith('recompose-run'); mkdirSync(join(out, 'items'), { recursive: true });
+      for (const [n, row] of state.cases.entries()) writeFileSync(join(out, 'items', `${recomposition ? `1${n}` : row.k}.json`), JSON.stringify({ id: recomposition ? row.recompose.item : row.plan.item, fields: { autoid: row.autoid } }));
+      await knowledge(out, of('--run'), 'abc'[opens] ?? 'c', 16); return ok();
+    }
+    if (tool === 'open-batch.ts') { await writeBatchRuns(of('--open'), new Map([[2, { plan_run: NEXT_PLAN, recompose_run: BATCH2, recompose_record: wordOf(3), late_run: LATE2 }]])); return ok(); }
     if (tool === 'submit-records.ts') {
       const items = readdirSync(of('--records')).filter((name) => name.endsWith('.json')).map((name) => JSON.parse(readFileSync(join(of('--records'), name), 'utf8')).item as string); handed.push([of('--run'), ...items]);
-      return ok(`合成答复\n供模型引用\n${JSON.stringify({ call_result: 'ok', acceptance: 'accepted', result: { partitions: { accepted: items.map((item) => ({ item, requirements: [{ requirement: 'record', status: item === d.recompose.item ? 'unsatisfied' : 'satisfied', claims: item === d.recompose.item ? [{ statement: { text: '合成：缺前置', verdict: 'fail' } }] : [] }] })) } } })}`);
+      return submits(items) ?? ok(`合成答复\n供模型引用\n${JSON.stringify({ call_result: 'ok', acceptance: 'accepted', result: { partitions: { accepted: items.map((item) => ({ item, requirements: [{ requirement: 'record', status: item === d.recompose.item ? 'unsatisfied' : 'satisfied', claims: item === d.recompose.item ? [{ statement: { text: '合成：缺前置', verdict: 'fail' } }] : [] }] })) } } })}`);
     }
     return undefined;
   });
@@ -2798,16 +2811,23 @@ test('manuals published again: a record whose texts stand is handed in again wit
     t.calls.push({ tool: `${skill}/${tool}`, args });
     const dir = flagOf(args, '--dir')!, seen = [a, c, e]; mkdirSync(join(dir, 'briefs'), { recursive: true });
     for (const row of seen) writeFileSync(join(dir, 'briefs', `${row.k}.md`), '合成简报');
-    writeFileSync(join(dir, 'late.json'), JSON.stringify({ schema: 'run-late@1', run: NEXT_PLAN, resolved_at: '2026-01-01T00:00:00Z', late: { inputs: [], refresh: null }, items: seen.map((row) => ({ id: row.plan.item, late: { recomposition: { receipt: word(4), record_sha256: 'new' } } })) }));
+    writeFileSync(join(dir, 'late.json'), JSON.stringify({ schema: 'run-late@1', run: flagOf(args, '--run'), resolved_at: '2026-01-01T00:00:00Z', late: { inputs: [], refresh: null }, items: seen.map((row) => ({ id: row.plan.item, late: { recomposition: { receipt: wordOf(4), record_sha256: 'new' } } })) }));
     return ok();
   };
-  let now = 1000;
-  const g: Gates = { ...gates(run), now: () => now, until: 500 };
+  const clock = { now: 400 }, g: Gates = { ...gates(run), now: () => clock.now, until: 500 };
+  const note = (role: string, row: CaseState) => flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts' && flagOf(call.args, '--role') === role && flagOf(call.args, '--case') === row.autoid)!.args, '--note')!;
+  return { state, cases, open, handed, calls: t.calls, g, clock, note };
+}
+const planOf = (c: CaseState) => JSON.parse(readFileSync(join('cases', c.k, 'plan', `${c.plan.index}.json`), 'utf8')).slots.plan[0].data;
+
+test('manuals published again: a record whose texts stand is handed in again without a model and its plan goes on as it is, the others are made again, and a command leaves what it has no time for to the next', async () => {
+  const { state, cases: [a, b, c, d, e], open, handed, calls, g, clock, note } = await republished();
+  clock.now = 1000;
   const step = await renew(state, open, { recompose: true }, g);
-  const opening = openCalls(t.calls).at(-1)!;
+  const opening = openCalls(calls).at(-1)!;
   assert.deepEqual([flagOf(opening, '--recompose-run'), flagOf(opening, '--evidence')], [undefined, JSON.stringify(open.spec)], 'both runs are opened anew, on the specification files that were bound');
   assert.deepEqual([state.recompose_run, state.records_dir, state.recompose_history], [REC2, join('renew-1', 'records'), [{ run: OPEN.recompose_run, dir: 'recompose-run', records: 'records' }]]);
-  assert.deepEqual(JSON.parse(readFileSync(join('renew-1', 'records', '10.json'), 'utf8')).sources, [at('b', 'commands/pool', 11)], 'handed in under the tree that is read now, and the index of the new run');
+  assert.deepEqual(JSON.parse(readFileSync(join('renew-1', 'records', '10.json'), 'utf8')).sources, [entryAt('b', 'commands/pool', 11)], 'handed in under the tree that is read now, and the index of the new run');
   // The time of the command was over after the first batch. The second one is checked and waits.
   assert.deepEqual(handed, [[REC2, a.recompose.item, c.recompose.item, e.recompose.item]]);
   assert.deepEqual(state.cases.map((row) => [row.stage, row.after_record?.plan]), [['accepted', 'ready'], ['queued', undefined], ['accepted', undefined], ['recomposing', 'ready'], ['accepted', undefined]]);
@@ -2815,22 +2835,74 @@ test('manuals published again: a record whose texts stand is handed in again wit
   assert.deepEqual([step.actions, step.running, step.queued, step.all_done], [[], [], 5, false]);
   assert.match(step.message, /4 条用例引用的手册原文没有变，重组记录沿用、由 Hub 重新受理，其中 2 条的计划也沿用、重新过关口；1 条要重新重组/);
 
-  now = 400;
+  clock.now = 400;
   const went = await resume(state, g);
   assert.deepEqual(handed.at(-1), [BATCH2, d.recompose.item]);
   assert.deepEqual([a.stage, went.actions.map((action) => action.label).sort()], ['ready', ['编写 02', '编写 04', '重组 01', '重组 03']], JSON.stringify(state.cases.map((row) => [row.stage, row.stopped, row.carry])));
-  const plan = JSON.parse(readFileSync(join('cases', '00', 'plan', '00.json'), 'utf8')).slots.plan[0].data;
-  assert.deepEqual([plan.quote.reference, plan.recomposition.record_sha256, plan.fidelity], [at('b', 'commands/pool', 11), 'new', undefined], 'the plan names the record as the Hub accepted it now, and is audited again');
-  const note = (role: string, row: CaseState) => flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts' && flagOf(call.args, '--role') === role && flagOf(call.args, '--case') === row.autoid)!.args, '--note')!;
+  const plan = planOf(a);
+  assert.deepEqual([plan.quote.reference, plan.recomposition.record_sha256, plan.fidelity], [entryAt('b', 'commands/pool', 11), 'new', undefined], 'the plan names the record as the Hub accepted it now, and is audited again');
   assert.match(note('recompose', d), /Hub check failed: .*合成：缺前置/);
   assert.match(note('write', c), /did not pass its last run/);
   assert.match(note('write', e), /not the same any more: manual\/limits\. Your plan rests on them/);
   assert.match(d.after_record!.carry!, /Your plan is in place as it was: change what the new record changes/);
 
   // Set aside later, the records from before the renewal go along with the rest.
-  await writeFile('pipeline.json', JSON.stringify(state)); await writeFile('open-compile.json', JSON.stringify(open));
+  await writeFile('pipeline.json', JSON.stringify(state));
   const aside = await setAside({ state: 'pipeline.json', open: 'open-compile.json', recomposeDir: 'recompose-run', planDir: 'plan-run' });
   assert.deepEqual(['records', 'records-accepted', 'renew-1', 'recompose-run'].map((name) => aside.moved.includes(name)), [true, true, true, true]);
+});
+
+test('a record taken along that the Hub gives no answer for waits with its case and is handed in again; it stops no case', async () => {
+  let answers = false, killed: PipelineState | undefined;
+  const { state, cases: [a, , c, d, e], open, handed, g } = await republished(() => (answers ? undefined : { code: SYSEXITS.EX_UNAVAILABLE, stdout: '', stderr: '暂时不可用：合成，没有应答' }));
+  // What a command leaves that ends while its hand-in is under way.
+  const saves: Gates = { ...g, save: async () => { if (killed === undefined && state.cases.some((row) => row.hand_in)) killed = structuredClone(state); } };
+  const step = await renew(state, open, { recompose: true }, saves);
+  const waiting = [a, c, d, e];
+  assert.deepEqual(waiting.map((row) => [row.stage, row.stopped, row.hand_in]), waiting.map(() => ['recomposing', undefined, undefined]));
+  assert.deepEqual([step.stopped, step.all_done, step.unanswered?.map((row) => row.label)], [[], false, ['重组 00', '重组 02', '重组 03', '重组 04']]);
+  assert.match(step.unanswered![0]!.reason, /合成，没有应答/);
+  const again = await resume(state, g);
+  assert.deepEqual([again.stopped, again.unanswered?.length, handed.length], [[], 4, 4], 'asked once for each batch by each command');
+  answers = true;
+  for (const [from, left] of [['the answer comes later', state], ['the command had ended in its hand-in', killed!]] as const) {
+    const at = handed.length, went = await resume(left, g);
+    assert.deepEqual(handed.slice(at).map((row) => row.length - 1), [3, 1], from);
+    assert.deepEqual([left.cases[0]!.stage, went.stopped, went.unanswered], ['ready', [], undefined], from);
+  }
+});
+
+test('a renewal before the last one is over goes on with what that one took along, plans too; its new recomposition run has the specification of the first', async () => {
+  for (const recompose of [true, false]) {
+    const { state, cases: [a, b, c, d], open, handed, calls, g, clock } = await republished();
+    // A rework and a renewal for the pack alone open a plan run only: their records name no specification.
+    const { spec, ...later } = open, recorded = () => JSON.parse(readFileSync(state.open!, 'utf8')) as Record<string, unknown>;
+    clock.now = 1000;
+    await assert.rejects(renew(structuredClone(state), later, { recompose: true, opened: 'gone.json' }, g), /gone\.json/);
+    await renew(state, later, { recompose: true, opened: 'open-compile.json' }, g);
+    assert.equal(flagOf(openCalls(calls).at(-1)!, '--evidence'), JSON.stringify(spec));
+    assert.deepEqual([a.stage, d.stage, d.deferred_record === undefined], ['accepted', 'recomposing', false], 'the time was over: the first waits for its plan, the fourth for its hand-in');
+
+    const before = handed.length;
+    await renew(state, recorded(), { ...(recompose ? { recompose, opened: 'open-compile.json' } : {}) }, g);
+    // On the recomposition run it is at, the command itself goes on with the first plan.
+    if (!recompose) assert.equal(a.stage, 'ready');
+    assert.deepEqual([...(recompose ? [a] : []), c, d].map((row) => [row.after_record?.taken, row.after_record?.plan, row.after_record?.passed]), [...(recompose ? [[true, 'ready', true]] : []), [true, undefined, undefined], [true, 'ready', true]]);
+    assert.deepEqual([b.stage, b.after_record?.plan, handed.length - before], [recompose ? 'queued' : 'recomposing', undefined, recompose ? 1 : 0], 'a plan whose record is made again is not among them');
+    // The recomposer of the second case is told that its record is in place.
+    assert.ok(existsSync(join(state.records_dir, `${b.recompose.index}.json`)));
+
+    clock.now = 400;
+    const went = await resume(state, g);
+    const letter = recompose ? 'c' : 'b';
+    assert.deepEqual([a.stage, planOf(a).quote.reference, handed.at(-1)], ['ready', entryAt(letter, 'commands/pool', letter === 'c' ? 21 : 11), [BATCH2, d.recompose.item]]);
+    assert.deepEqual([went.stopped, state.cases.some((row) => row.deferred_record !== undefined)], [[], false]);
+
+    // Where that recomposer failed, the next renewal has the record made again too: the plan in place was written from the record before.
+    b.stage = 'stopped'; b.stopped = '合成：没有写出记录'; delete b.action;
+    await renew(state, recorded(), {}, g);
+    assert.deepEqual([b.stage, b.after_record !== undefined], ['recomposing', true]);
+  }
 });
 
 test('renew onto a new booking omits the released booking\'s pinned bed documents so open-compile binds the new booking\'s revisions', async () => {

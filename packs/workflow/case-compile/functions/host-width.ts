@@ -21,12 +21,14 @@ export function withHostWidth(plan: unknown, isShell: IsShell): unknown {
   };
   const rows = (value: unknown): Row[] => (Array.isArray(value) ? value as Row[] : []), ids = new Set(rows(data.blocks).map((block) => block.id));
   const named = (id: string): string => { let name = id; while (ids.has(name)) name += '_'; ids.add(name); return name; };
-  const blocks = rows(data.blocks).flatMap((block) => { const call = ahead(block.call); return call ? [{ id: named(`${String(block.id)}_width`), kind: 'STEP', call, description: HOST_WIDTH_TEXT }, block] : [block]; });
-  // A plan of steps says by number after which step it reads: the numbers count the added calls too.
-  const now: number[] = [];
-  const steps = rows(data.steps).flatMap((step) => { const call = ahead(step); now.push((now.at(-1) ?? 0) + (call ? 2 : 1)); return call ? [{ ...call, description: HOST_WIDTH_TEXT }, step] : [step]; });
+  // A plan of steps says by number after which step it reads, and every plan by position where an address of its case was replaced: both count the added calls too.
+  const now = { steps: [] as number[], blocks: [] as number[] }, count = (list: number[], added: boolean): void => { list.push((list.at(-1) ?? 0) + (added ? 2 : 1)); };
+  const blocks = rows(data.blocks).flatMap((block) => { const call = ahead(block.call); count(now.blocks, call !== null); return call ? [{ id: named(`${String(block.id)}_width`), kind: 'STEP', call, description: HOST_WIDTH_TEXT }, block] : [block]; });
+  const steps = rows(data.steps).flatMap((step) => { const call = ahead(step); count(now.steps, call !== null); return call ? [{ ...call, description: HOST_WIDTH_TEXT }, step] : [step]; });
   if (blocks.length === rows(data.blocks).length && steps.length === rows(data.steps).length) return plan;
-  const moved = (list: unknown): Row[] => rows(list).map((row) => (typeof row.after === 'number' ? { ...row, after: now[row.after - 1] ?? row.after } : row));
-  const widened = { ...data, ...(data.blocks === undefined ? {} : { blocks }), ...(data.steps === undefined ? {} : { steps }), ...(data.expects === undefined ? {} : { expects: moved(data.expects) }), ...(data.execution_requirements === undefined ? {} : { execution_requirements: moved(data.execution_requirements) }) };
+  const moved = (list: unknown): Row[] => rows(list).map((row) => (typeof row.after === 'number' ? { ...row, after: now.steps[row.after - 1] ?? row.after } : row));
+  const placed = (slot: string): string => slot.replace(/^\/(steps|blocks)\/(\d+)(?=[/#]|$)/, (_, list: 'steps' | 'blocks', n: string) => `/${list}/${(now[list][Number(n)] ?? Number(n) + 1) - 1}`);
+  const recomposition = isRecord(data.recomposition) && Array.isArray(data.recomposition.rebindings) ? { ...data.recomposition, rebindings: rows(data.recomposition.rebindings).map((row) => (typeof row.slot === 'string' ? { ...row, slot: placed(row.slot) } : row)) } : undefined;
+  const widened = { ...data, ...(data.blocks === undefined ? {} : { blocks }), ...(data.steps === undefined ? {} : { steps }), ...(data.expects === undefined ? {} : { expects: moved(data.expects) }), ...(data.execution_requirements === undefined ? {} : { execution_requirements: moved(data.execution_requirements) }), ...(recomposition === undefined ? {} : { recomposition }) };
   return { ...plan, slots: { ...plan.slots, plan: [{ ...claim, data: widened }, ...plan.slots.plan.slice(1)] } };
 }

@@ -70,6 +70,22 @@
       "type": "path"
     },
     {
+      "name": "opened",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "open-compile.json",
+      "type": "path"
+    },
+    {
+      "name": "recompose",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
+    },
+    {
       "name": "model",
       "required": false,
       "kind": "string",
