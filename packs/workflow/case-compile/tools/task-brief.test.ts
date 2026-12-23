@@ -198,8 +198,9 @@ test('staged task-brief CLI resolves installed skill dir from import.meta.url an
     assert.ok(run.stdout.length <= 500);
     const taskContent = await readFile(join(workDir, 'audit/case-201.abcdef12.task.md'), 'utf8');
     assert.ok(taskContent.includes('case-fidelity:fidelity-auditor'));
-    assert.ok(taskContent.includes(scope));
-    assert.ok(taskContent.includes(`Skill directory (read-only): ${packDir}`));
+    // What the user asked of the whole compile is nothing that a plan is judged by, and the auditor is blind.
+    assert.ok(!taskContent.includes(scope));
+    assert.ok(taskContent.includes('audit/case-201.abcdef12.brief.json') && taskContent.includes('audit/case-201.abcdef12.verdict.json'));
     assert.ok(!taskContent.includes('<skill dir>'));
     assert.ok(taskContent.includes(`node ${shellQuote(join(packDir, 'tools', 'check-plan.ts'))} --file ${shellQuote('audit/case-201.abcdef12.verdict.json')} --brief ${shellQuote('audit/case-201.abcdef12.brief.json')}`));
 
@@ -1026,14 +1027,13 @@ test('task-brief dispatches named roles using workspace paths and supports batch
   }
 });
 
-test('authoring, recomposition, fidelity and attribution rules allow sourced preconditions, drop falsified hypotheses and keep the missing-data cause narrow', async () => {
+test('authoring, recomposition and attribution rules allow sourced preconditions, drop falsified hypotheses and keep the missing-data cause narrow', async () => {
   const skill = await readFile(new URL('../SKILL.md', import.meta.url), 'utf8');
   const recomposeSkill = await readFile(new URL('../recompose/SKILL.md', import.meta.url), 'utf8');
   const deliveryDoc = await readFile(new URL('./delivery.md', import.meta.url), 'utf8');
   const roleByKey = (key: string) => renderAgentDefinition(SUBAGENT_ROLES.find((r) => r.key === key)!);
   const recomposer = roleByKey('recompose');
   const writer = roleByKey('plan');
-  const fidelity = roleByKey('fidelity');
   const attributor = roleByKey('attribute');
 
   assert.ok(skill.length <= 9630, `SKILL.md length ${skill.length} exceeds 9630`);
@@ -1041,7 +1041,6 @@ test('authoring, recomposition, fidelity and attribution rules allow sourced pre
   assert.ok(writer.includes('preconditions') && writer.includes('explicitly tests a negative scenario where a prerequisite is absent/unconfigured, in which case preserve that unconfigured state'));
   assert.ok(recomposer.includes("don't invent unsourced test objectives") && recomposer.includes('configuration examples'));
   assert.ok(recomposeSkill.includes('preconditions` (`status="missing"') && recomposeSkill.includes('configuration examples'));
-  assert.ok(fidelity.includes('mechanical.exemptions') && fidelity.includes('added_precondition') && fidelity.includes('no relevant `mechanical.exemptions` ground'));
 
   for (const [label, text] of [['compile-writer', writer], ['SKILL.md', skill]] as const) {
     assert.equal(text.includes(['作者没写的对象或动作','不自己加'].join('')), false, `${label} still has unqualified blocker`);
@@ -1121,7 +1120,7 @@ test('the writer is taught the command lookup: its task file prints the command 
     assert.ok(!bare.includes('<下载目录>/run.json'));
 
     const writer = renderAgentDefinition(SUBAGENT_ROLES.find((role) => role.key === 'plan')!);
-    assert.ok(writer.includes('`check-plan.ts --file` for self-check, `command-tools` `cmd-lookup.ts` (`--param`, `--heads`, or `--check`) for command syntax/undo lookup, `contract-lookup.ts` (`--method`, `--methods`, or `--block`) for runner contract and block field lookup, and `host-read.ts` for allowlisted read-only Linux test-host inspection'));
+    assert.ok(writer.includes('`check-plan.ts --file` for self-check, `command-tools` `cmd-lookup.ts` (`--param`, `--heads`, `--text`, `--node`, or `--check`) for command syntax/undo lookup and passages of the manual, `contract-lookup.ts` (`--method`, `--methods`, or `--block`) for runner contract and block field lookup, and `host-read.ts` for allowlisted read-only Linux test-host inspection'));
     assert.ok(writer.includes("run `cmd-lookup.ts --param '<command words>'`"));
     assert.ok(writer.includes("run `contract-lookup.ts --method '<object>.<method>'` (or `--methods '<object>'` / `--block '<block kind>'`)"));
     assert.ok(writer.includes("Don't read or search raw `knowledge/manual.txt`, `knowledge/commands.txt`, `contract.json`, `profile.json`, `slots.schema.json`, or `tables/blocks-format.json`"));
@@ -1133,11 +1132,13 @@ test('the writer is taught the command lookup: its task file prints the command 
     }
     const recomposer = SUBAGENT_ROLES.find((role) => role.key === 'recompose')!;
     const recomposerRole = renderAgentDefinition(recomposer);
-    assert.ok(recomposerRole.includes('`check-record.ts --file` for self-check, and `command-tools` `cmd-lookup.ts` (`--param`, `--heads`, or `--check`) for command syntax and verification'));
+    assert.ok(recomposerRole.includes('`check-record.ts --file` for self-check, and `command-tools` `cmd-lookup.ts` (`--param`, `--heads`, `--text`, `--node`, or `--check`) for command syntax, passages of the manual and verification'));
+    // The roles forbade double quotes, which a name in a command needs; the look-up refuses only the form with "=".
+    for (const role of [writer, recomposerRole]) assert.ok(role.includes("(each argument in single quotes, `--flag 'value'` and not `--flag=value`; double quotes inside an argument are passed on)"));
     assert.ok(recomposerRole.includes("run `cmd-lookup.ts --param '<command words>'` from your task file"));
     const recomposerTask = renderTaskBrief({ role: recomposer, caseRef: 'case-101', briefPath: 'recompose-run/items/01.json', outPath: 'records/01.json', skillDir: packDir, scopeText: '范围', frozenRunDir: join(workDir, 'recompose-run') });
     assert.ok(recomposerTask.includes(`\`node ${shellQuote(join(commandToolsDir, 'tools', 'cmd-lookup.ts'))} --run ${shellQuote(join(workDir, 'recompose-run'))} --param '<command words, optional args>'\``), recomposerTask);
-    assert.ok(recomposerTask.includes("Swap `--param '<command words, optional args>'` for `--heads '<prefix>'` to list command heads under a prefix"));
+    assert.ok(recomposerTask.includes("Swap `--param '<command words, optional args>'` for `--heads '<prefix>'` to list command heads under a prefix, `--text '<words>'` to find passages of the manual by their words, or `--check"));
     for (const word of ['--method', '--block', 'contract.json', 'contract-lookup']) assert.ok(!recomposerTask.includes(word) && !recomposerRole.includes(word), `the recomposer is told nothing of ${word}`);
     assert.ok(recomposerTask.indexOf('cmd-lookup.ts') < recomposerTask.indexOf('Run offline self-check after writing'), 'the lookup is told before the check');
     for (const role of SUBAGENT_ROLES.filter((candidate) => candidate.key !== 'plan' && candidate.key !== 'recompose')) {

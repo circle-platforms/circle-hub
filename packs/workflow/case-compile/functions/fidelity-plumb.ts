@@ -3,7 +3,7 @@ import { CallFailure, englishCallError, inEnglish, type BothTexts } from './text
 import { mkdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { buildFidelityVerdictDocument, fidelityPromptOf, mapPlumbSequenceToFidelityRow, type BoundStepDecision } from './fidelity-bind.ts';
-import { FIDELITY_MAX_EST_TOKENS, partitionFidelityBlocks, renderFidelityStepState, type LiteralSubstitution, type PartitionedFidelityBlocks } from './fidelity.ts';
+import { briefText, FIDELITY_MAX_EST_TOKENS, partitionFidelityBlocks, renderFidelityStepState, type LiteralSubstitution, type PartitionedFidelityBlocks } from './fidelity.ts';
 import {
   createCaseJudge,
   extractPlumbCliOptions,
@@ -83,10 +83,10 @@ export async function runFidelityPlumb(argv: readonly string[], io: PlumbToolIo 
     const reused: Array<{ file: string; item: string; verdict: string }> = [], pendingCases: PendingCaseContext[] = [], overBudget: OverBudgetCase[] = [];
     for (const [caseIdx, planCase] of cases.entries()) {
       const bPath = briefFile(briefsDir, planCase.base, planCase.brief.brief_sha256), vPath = verdictFile(briefsDir, planCase.base, planCase.brief.brief_sha256);
-      if ((await readTextOrNull(bPath)) === null) await writeNew(bPath, Buffer.from(JSON.stringify(planCase.brief, null, 2) + '\n'));
-      const partitioned = partitionFidelityBlocks(planCase.brief), stepQueries: PendingStepQuery[] = [], tooBig: OverBudgetCase['steps'] = [];
-      for (const [stepIdx, authorStep] of planCase.brief.author_steps.entries()) {
-        const rendered = renderFidelityStepState(planCase.brief, stepIdx, partitioned, stateBudget);
+      if ((await readTextOrNull(bPath)) === null) await writeNew(bPath, Buffer.from(briefText(planCase.brief)));
+      const partitioned = partitionFidelityBlocks(planCase.state), stepQueries: PendingStepQuery[] = [], tooBig: OverBudgetCase['steps'] = [];
+      for (const [stepIdx, authorStep] of planCase.state.author_steps.entries()) {
+        const rendered = renderFidelityStepState(planCase.state, stepIdx, partitioned, stateBudget);
         if (rendered.overBudget) { tooBig.push({ n: authorStep.n, est_tokens: rendered.estTokensPlain, reduced_est_tokens: rendered.reducedEstTokens, command_blocks: rendered.parts?.commandBlocks ?? 0, exemptions: rendered.parts?.exemptions ?? 0 }); continue; }
         stepQueries.push({ qid: `${caseIdx}:${authorStep.n}`, caseIdx, stepIdx, state: rendered.state, requestSha256: sha256Hex(stableStringify({ task: 'sequence', state: rendered.state })), substitutions: rendered.substitutions });
       }
@@ -112,7 +112,7 @@ export async function runFidelityPlumb(argv: readonly string[], io: PlumbToolIo 
       const { client, jev } = await createCaseJudge({ ...plumbOptions, ...(judge === 'jev' && auditOut ? { auditOut, jevAnswers: `${auditOut.replace(/\.jsonl$/u, '')}.answers.jsonl` } : {}) }, io);
       const questions: Record<string, PlumbBatchQuestion> = {};
       for (const ctx of pendingCases) {
-        for (const sq of ctx.steps) questions[sq.qid] = { task: 'sequence', state: sq.state, step_n: sq.stepIdx + 1, ...(judge === 'jev' ? { metadata: { author_step: ctx.planCase.brief.author_steps[sq.stepIdx]!.n } } : {}) };
+        for (const sq of ctx.steps) questions[sq.qid] = { task: 'sequence', state: sq.state, step_n: sq.stepIdx + 1, ...(judge === 'jev' ? { metadata: { author_step: ctx.planCase.state.author_steps[sq.stepIdx]!.n } } : {}) };
       }
       const batchRes = await client.judgeBatched({ task: 'sequence', questions });
       modelVersion = batchRes.model_version ?? undefined;
@@ -120,15 +120,15 @@ export async function runFidelityPlumb(argv: readonly string[], io: PlumbToolIo 
 
       for (const ctx of pendingCases) {
         const lacking = ctx.steps.filter((sq) => batchRes.unanswered?.[sq.qid] !== undefined);
-        if (lacking.length > 0) { noOpinion.push({ file: ctx.planCase.file, item: ctx.planCase.item, steps: lacking.map((sq) => ({ n: ctx.planCase.brief.author_steps[sq.stepIdx]!.n, code: batchRes.unanswered![sq.qid]!.code, reason: batchRes.unanswered![sq.qid]!.reason })) }); continue; }
+        if (lacking.length > 0) { noOpinion.push({ file: ctx.planCase.file, item: ctx.planCase.item, steps: lacking.map((sq) => ({ n: ctx.planCase.state.author_steps[sq.stepIdx]!.n, code: batchRes.unanswered![sq.qid]!.code, reason: batchRes.unanswered![sq.qid]!.reason })) }); continue; }
         const decisions: BoundStepDecision[] = ctx.steps.map((sq) => {
           const itemAns = batchRes.answers[sq.qid];
           if (!itemAns) throw plumbFailure('暂时不可用', `${judge === 'jev' ? 'Jev' : 'Plumb'} 批量结果缺少步骤 ${sq.qid}`, `请重试 ${judge === 'jev' ? 'Jev' : 'Plumb'} 保真检查`);
-          return mapPlumbSequenceToFidelityRow({ brief: ctx.planCase.brief, authorStep: ctx.planCase.brief.author_steps[sq.stepIdx]!, partitioned: ctx.partitioned, plumb: normalizeJudgeAnswer(itemAns), modelVersion: itemAns.model_version ?? batchRes.model_version ?? '', requestSha256: sq.requestSha256, strictReview, judge });
+          return mapPlumbSequenceToFidelityRow({ brief: ctx.planCase.state, authorStep: ctx.planCase.state.author_steps[sq.stepIdx]!, partitioned: ctx.partitioned, plumb: normalizeJudgeAnswer(itemAns), modelVersion: itemAns.model_version ?? batchRes.model_version ?? '', requestSha256: sq.requestSha256, strictReview, judge });
         });
         const batchDigest = sha256Hex(ctx.steps.map((s) => s.requestSha256).join(','));
-        const substitutions = ctx.steps.flatMap((sq) => sq.substitutions.map((sub) => ({ step: ctx.planCase.brief.author_steps[sq.stepIdx]!.n, ...sub })));
-        await writeNew(ctx.verdictPath, Buffer.from(JSON.stringify(buildFidelityVerdictDocument({ brief: ctx.planCase.brief, decisions, partitioned: ctx.partitioned, modelVersion: batchRes.model_version ?? '', requestSha256: batchDigest, literalSubstitutions: substitutions, judge }), null, 2) + '\n'));
+        const substitutions = ctx.steps.flatMap((sq) => sq.substitutions.map((sub) => ({ step: ctx.planCase.state.author_steps[sq.stepIdx]!.n, ...sub })));
+        await writeNew(ctx.verdictPath, Buffer.from(JSON.stringify(buildFidelityVerdictDocument({ decisions, partitioned: ctx.partitioned, modelVersion: batchRes.model_version ?? '', requestSha256: batchDigest, literalSubstitutions: substitutions, judge }), null, 2) + '\n'));
         const countVerdict = (v: string) => decisions.filter((d) => d.row.verdict === v).length;
         written.push({ file: ctx.planCase.file, item: ctx.planCase.item, verdict: ctx.verdictPath, preserved: countVerdict('preserved'), changed: countVerdict('changed'), unrealized: countVerdict('unrealized'), review_required: decisions.filter((d) => d.reviewRequired).map((d) => d.row.n), literal_substitutions: substitutions });
       }

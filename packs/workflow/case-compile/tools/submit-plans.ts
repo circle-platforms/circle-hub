@@ -8,8 +8,7 @@ import { realpathSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import * as fidelityApi from '../functions/fidelity.ts';
-import { fidelityScope, type FidelityScope, fidelityBrief, fidelityProblems, type FidelityCode, type FidelityProblem } from '../functions/fidelity.ts';
+import { earlierBriefDigest, fidelityScope, type FidelityScope, fidelityBrief, fidelityProblems, type FidelityCode, type FidelityProblem } from '../functions/fidelity.ts';
 import { describeExpansions, expandValue } from '../functions/length-literals.ts';
 import { isPlanIr, lowerIrPlansForSubmit, placeholderRefused, PlanNotLowered } from '../functions/plan-ir.ts';
 import { planDataOf } from '../functions/subject.ts';
@@ -92,8 +91,6 @@ export function localFidelityBlocks(
   return blocks;
 }
 
-export type BriefDigestV2 = (item: string, original: unknown, plan: unknown) => string | null;
-
 export function parseRunPackVersion(pack: unknown): string | null {
   if (typeof pack !== 'string') return null;
   const at = pack.lastIndexOf('@');
@@ -102,18 +99,14 @@ export function parseRunPackVersion(pack: unknown): string | null {
   return /^\d+\.\d+\.\d+/.test(version) ? version : null;
 }
 
-function isPre331Version(version: string | null): boolean {
-  if (!version) return false;
-  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version);
-  if (!match) return false;
-  const major = Number(match[1]);
-  const minor = Number(match[2]);
-  return major < 3 || (major === 3 && minor < 31);
-}
-
-function defaultBriefDigestV2(): BriefDigestV2 | undefined {
-  const candidate = (fidelityApi as Record<string, unknown>).briefDigestV2;
-  return typeof candidate === 'function' ? (candidate as BriefDigestV2) : undefined;
+/**
+ * The brief that the pack of a run makes of a plan, where it is an earlier one: a compile whose pack was updated under way hands in to a run of the pack before, and that
+ * run compares the digest with its own. The releases from 3.31 to 3.38 had other rule texts, which are not kept.
+ */
+function earlierBriefOf(version: string | null): 2 | 3 | null {
+  const [major, minor] = (/^(\d+)\.(\d+)\.\d+/.exec(version ?? '') ?? []).slice(1).map(Number);
+  if (major === undefined || minor === undefined) return null;
+  return major < 3 || (major === 3 && minor < 31) ? 2 : major === 3 && minor === 39 ? 3 : null;
 }
 
 function applyPre331FidelityMarkers(fidelity: Record<string, unknown>): void {
@@ -134,9 +127,10 @@ export function formatFidelityForRunPack(
   items: readonly Record<string, unknown>[],
   held: ReadonlyMap<string, HeldRunItem>,
   packVersion: string | null,
-  computeBriefDigestV2: BriefDigestV2 | undefined = defaultBriefDigestV2(),
+  digestOf: typeof earlierBriefDigest = earlierBriefDigest,
 ): Array<Record<string, unknown>> {
-  if (!isPre331Version(packVersion)) return items as Array<Record<string, unknown>>;
+  const version = earlierBriefOf(packVersion);
+  if (version === null) return items as Array<Record<string, unknown>>;
   const cloned = structuredClone(items) as Array<Record<string, unknown>>;
   for (const record of cloned) {
     if (!planStateOf(record).process) continue;
@@ -144,12 +138,12 @@ export function formatFidelityForRunPack(
     if (!isRecord(data) || !isRecord(data.fidelity)) continue;
     const id = String(record.item);
     const info = held.get(id);
-    if (info && computeBriefDigestV2) {
+    if (info) {
       const { fidelity: _ignored, ...plan } = data;
-      const digestV2 = computeBriefDigestV2(id, info.recomposition, plan);
-      if (typeof digestV2 === 'string' && digestV2) data.fidelity.brief_sha256 = digestV2;
+      const digest = digestOf(version, id, info.recomposition, plan, info.scope);
+      if (digest) data.fidelity.brief_sha256 = digest;
     }
-    applyPre331FidelityMarkers(data.fidelity);
+    if (version === 2) applyPre331FidelityMarkers(data.fidelity);
   }
   return cloned;
 }

@@ -546,7 +546,7 @@ function resolveAddressBindings(bindings: Record<string, AddressBindingSpec> | u
         } else {
           const chosen = choice.has(key) ? (choice.get(key) ?? null) : unproved ? null : (candidates.get(key)?.find((candidate) => reqSubnet === null || candidate.subnet === reqSubnet) ?? null);
           if (chosen && (reqSubnet === null || chosen.subnet === reqSubnet)) pick = chosen;
-          else problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}`, message: `SOURCE_ABSENT: no available test-environment address for ${spec.role}/${spec.family}${spec.device ? ` on ${spec.device}` : ''}${reqSubnet ? ` (subnet ${reqSubnet})` : ''}` });
+          else problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}`, message: `SOURCE_ABSENT: no available test-environment address for ${spec.role}/${spec.family}${spec.device && spec.role !== 'leased_ip' ? ` on ${spec.device}` : ''}${reqSubnet ? ` (subnet ${reqSubnet})` : ''}` });
         }
         if (pick) resolved.set(key, pick);
       }
@@ -657,13 +657,33 @@ function addressOccurrenceIndex(text: string, offset: number, resolved: Readonly
   return count;
 }
 
+/** A placeholder as a writer may write it. One whose name is no key was sent as it stood, and a shell makes an empty text of it: `${addr:rs-1}` beside the binding rs_1. */
+const PLACEHOLDER = /\$\{addr:([^{}]*)\}/g;
+
+/**
+ * `${vip}` where the address of the binding vip is meant, which is `${addr:vip}`. It was sent as it stands; on 2026-12-21 a writer was told of such lines that each is an
+ * incomplete command without an undo, and wrote undos. A name that a text of the plan sets itself is a variable of its shell or script.
+ */
+function mistakenPlaceholders(parts: Record<string, unknown>, keys: readonly string[]): PlanLoweringProblem[] {
+  const texts: Array<{ pointer: string; text: string }> = [];
+  const walk = (node: unknown, pointer: string): void => {
+    if (typeof node === 'string') texts.push({ pointer, text: node });
+    else if (Array.isArray(node)) node.forEach((child, i) => walk(child, `${pointer}/${i}`));
+    else if (isRecord(node)) for (const [key, child] of Object.entries(node)) if (!PROSE_FIELDS.has(key)) walk(child, `${pointer}/${key}`);
+  };
+  walk(parts, '');
+  const isSet = (key: string): boolean => { const sets = new RegExp(`\\b${key}\\s*=|\\b(?:for|read|select)\\b[^;\\n]*\\b${key}\\b`); return texts.some(({ text }) => sets.test(text)); };
+  return keys.filter((key) => PLACEHOLDER_KEY.test(key) && !isSet(key)).flatMap((key) => texts.filter(({ text }) => text.includes(`\${${key}}`)).map(({ pointer }) => ({
+    code: 'address_binding_unresolved', pointer, message: `\${${key}} is no address placeholder and would be sent as it stands. The address of the binding ${key} is written \${addr:${key}}` })));
+}
+
 /** Expand every `${addr:key}` the walker already visits. Record a use only for an address position in an executable parameter. */
 function substituteAddressTokens<T>(value: T, resolved: ReadonlyMap<string, { ip: string }>, declared: ReadonlySet<string>, pointer: string, problems: PlanLoweringProblem[], uses: AddressUse[]): T {
   if (typeof value === 'string') {
-    return value.replace(/\$\{addr:([a-zA-Z0-9_]+)\}/g, (match, k: string, offset: number) => {
+    return value.replace(PLACEHOLDER, (match, k: string, offset: number) => {
       const ip = resolved.get(k)?.ip;
       if (!ip) {
-        if (!declared.has(k)) problems.push({ code: 'address_binding_unresolved', pointer, message: `Undeclared address placeholder \${addr:${k}}` });
+        if (!declared.has(k)) problems.push({ code: 'address_binding_unresolved', pointer, message: `Undeclared address placeholder ${match}; address_bindings declares: ${[...declared].join(', ') || 'none'}` });
         return match;
       }
       const family = addressKeyOf(ip)?.family;
@@ -776,7 +796,7 @@ interface WayBack { list: 'steps' | 'blocks'; origins: readonly Origin[]; writte
 const WIDENS = 'in front of this one to widen the terminal of its host', CARRIES = 'to carry a part of this file', UNDOES = 'to undo this command';
 const CALL_FIELDS: ReadonlySet<string> = new Set(['object', 'method', 'args', 'keywords']), QUOTING: ReadonlySet<string> = new Set(['steps', 'blocks', 'expects', 'criteria', 'block_context']);
 /** The fields a lowered plan has in the place of others, each with those of the file it may be made from. The literal of a criterion is only ever the writer's. */
-const MADE_FROM: Readonly<Record<string, readonly string[]>> = { quote: ['locator'], precondition_source: ['precondition_locator'], text: ['literal', 'locator'], literal: ['locator'] };
+const MADE_FROM: Readonly<Record<string, readonly string[]>> = { quote: ['locator'], precondition_source: ['precondition_locator'], text: ['literal', 'locator'], literal: ['locator'], op: ['count'] };
 
 function placesIn(ir: ModelPlanIr, { list: sentList, origins, written, bindings, quotedAt }: WayBack): (pointer: string) => WrittenPlace {
   const inFile = (path: string): boolean => path.split('/').slice(1).reduce<unknown>((node, key) => (typeof node === 'object' && node !== null ? (node as Record<string, unknown>)[key] : undefined), ir) !== undefined;
@@ -834,6 +854,8 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
     return { quote: quoteOf(locator, pointer, atom ? { reference: atom.reference, text: atom.text } : part) ?? { reference: '', text: '' }, words: part?.text ?? '' };
   };
   const declaredAddresses = new Set(Object.keys(ir.address_bindings ?? {}));
+  const mistaken = mistakenPlaceholders({ steps: ir.steps, blocks: ir.blocks, manual_cleanup_blocks: ir.manual_cleanup_blocks, scripts: ir.scripts }, [...declaredAddresses]);
+  problems.push(...mistaken);
   const cleanupMode: CleanupMode = ir.cleanup_mode ?? 'auto', sub = <T>(v: T, p: string) => substituteAddressTokens(v, addrResult.resolved, declaredAddresses, p, problems, uses);
   const takeLoc = (obj: Record<string, unknown>, key: string, ptr: string) => (isRecord(obj[key]) ? quoteOf(obj[key], `${ptr}/${key}`) : undefined);
   const isCliCall = (o: string, m: string) => { const a = ctx.profile?.allowed.find((x) => x.object === o && x.method === m); return a ? Object.values(a.parameters).includes('device_cli') : ctx.profile === undefined && !/^(?:sleep|wait|host|shell)$/i.test(m); };
@@ -894,7 +916,7 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
     for (let i = cli.length - 1; i >= 0; i--) {
       const e = cli[i]!;
       // An address that did not resolve is refused as an address; the undo command of a line that cannot be read yet is not a second problem.
-      if (coveredIds.has(e.id) || e.line.includes('${addr:')) continue;
+      if (coveredIds.has(e.id) || e.line.includes('${addr:') || mistaken.some(({ pointer }) => pointer.startsWith(`${e.ptr}/`))) continue;
       let command: string | null;
       if (required) {
         if (!required.has(e.ptr)) continue;

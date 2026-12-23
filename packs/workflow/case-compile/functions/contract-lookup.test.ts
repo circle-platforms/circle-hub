@@ -457,8 +457,8 @@ test('a lookup of a block says what the executor of the run can carry out, and s
   // An EXPECT_FROM with found is read as abs_found, so both run or neither.
   assert.match(lookupBlock(model(), 'EXPECT_FROM'), /op with a captured value runs for found \([^)]*\), abs_found \([^)]*\); not available: not_found, found_times, number_before, number_after, equals\./);
   // The contract of 2026-12-23 maps abs_found for a kept value and does not say that a check takes one: the look-up told writers that it runs, and the self-check refuses it.
-  assert.match(lookupBlock(model({ checkpoint_expected_register: undefined }), 'EXPECT_FROM'), /op with a captured value is not available\. A plan that uses it is refused\./);
-  for (const flag of ['checkpoint_expected_register', 'checkpoint_result_register']) assert.match(lookupBlock(model({ [flag]: false }), 'CAPTURE_COMPARE'), /relation is not available\. A plan that uses it is refused\./);
+  assert.match(lookupBlock(model({ checkpoint_expected_register: undefined }), 'EXPECT_FROM'), /# Executor of this run: EXPECT_FROM is not available\. A plan that uses it is refused\./);
+  for (const flag of ['checkpoint_expected_register', 'checkpoint_result_register']) assert.match(lookupBlock(model({ [flag]: false }), 'CAPTURE_COMPARE'), /# Executor of this run: CAPTURE_COMPARE is not available\. A plan that uses it is refused\./);
   // A method that the profile of the run does not open is not carried out, whatever the contract says of it.
   const narrow = model({ differs: differs('exact_text') });
   assert.match(lookupBlock({ ...narrow, runtime: { ...narrow.runtime, allowed: allowed.filter((call) => call.method !== 'abs_found') } }, 'CAPTURE_COMPARE'), /relation runs for differs; not available: same\./);

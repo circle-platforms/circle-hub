@@ -492,7 +492,7 @@ async function analyze(g, s, rows) {
     const taskFile = 'tasks/analysis/' + r.k + '-' + n + '-1.md'
     const hist = n === 1 ? '' : ' --round ' + n + (r.round_limit === undefined || r.round_limit === 3 ? '' : ' --round-limit ' + r.round_limit) + ' --prior-plans ' + q(r.prior.map((p) => p.plans).join(',')) + ' --prior-returns ' + q(r.prior.map((p) => p.returns).join(',')) + (r.prior.some((p) => p.notes) ? ' --prior-notes ' + q(r.prior.map((p) => p.notes ?? '-').join(',')) : '')
     const note = 'Plan executed this round: cases/' + r.k + '/ready/' + r.index + '.json; device returns directory: ' + r.returns + ' (index: index.json)'
-    const made = await sh(nodeCmd('task-brief.ts') + ' --role attribution --case ' + q(r.autoid) + ' --brief ' + q(r.log ? r.returns + '/' + r.log : r.returns) + ' --out ' + q(within(s.round_dir, 'analysis/' + r.index + '.json')) + ' --task-file ' + q(taskFile) + ' --run ' + q(s.plan_dir) + ' --item ' + q(r.item_file) + hist + ' --note ' + q(safe(note)), '准备失败分析 ' + r.k)
+    const made = await sh(nodeCmd('task-brief.ts') + ' --role attribution --case ' + q(r.autoid) + ' --brief ' + q(r.log ? r.returns + '/' + r.log : r.returns) + ' --out ' + q(within(s.round_dir, 'analysis/' + r.index + '.json')) + ' --task-file ' + q(taskFile) + ' --run ' + q(r.plan_dir ?? s.plan_dir) + ' --item ' + q(r.item_file) + hist + ' --note ' + q(safe(note)), '准备失败分析 ' + r.k)
     if (made.code !== EX.OK || firstLine(made.output) === '') {
       await rememberUnavailable(r, '失败分析 ' + r.k + ' 的任务书未生成', firstLine(made.output) || '工具没有交回任务书（退出码 ' + made.code + '）')
       continue
@@ -512,7 +512,7 @@ async function analyze(g, s, rows) {
       if (answer === null || answer === undefined) { const fact = missingResult(label, result.refused); unanswered.push({ task, fact }); log(fact); return }
       if (typeof answer !== 'object') refusal = label + ' 没有交回结构化结论'
       else {
-        const ran = await sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --item ' + q(r.item_file) + ' --run ' + q(s.plan_dir) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
+        const ran = await sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --item ' + q(r.item_file) + ' --run ' + q(r.plan_dir ?? s.plan_dir) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
         if (ran.code === EX.OK) {
           kept.add(r.index); g.cp.idempotency[noteKey(r)] = r.autoid; g.dirty = true
           const left = lastJson(ran.output)?.left_out
@@ -776,7 +776,8 @@ async function compile() {
         await saveCheckpoint(g.cp); g.dirty = false
         throw failure(WORD.unavailable, refusedJudge.reason, refusedJudge.resume_judge ? '处理判定服务停下的原因后' + again : null)
       }
-      if (s.stopped.length) return { event: 'reopen_stopped' }
+      // What passed before a renewal does not run in this round. The run for delivery has it in its workbook, and verifies it there.
+      if (s.stopped.length || s.counts.passed_already) return { event: 'reopen_stopped' }
       // The others have ended: what waits for a judgement is taken up again first, once in a launch.
       const over = { event: s.waiting?.length && !g.waitingAsked ? 'reopen_waiting' : 'deliver' }
       // Nothing left to deliver, or every workbook of what is left has passed as a whole.
@@ -793,7 +794,7 @@ async function compile() {
       g.resumeJudge = []
       return { event: 'next' }
     },
-    async reopen_stopped(g) { const s = g.pos.state; await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open), '处理停下的用例，新建运行', s.judge); return { event: 'next' } },
+    async reopen_stopped(g) { const s = g.pos.state; await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open), s.stopped.length ? '处理停下的用例，新建运行' : '以前通过过的 ' + s.counts.passed_already + ' 条这一轮不执行，新建运行', s.judge); return { event: 'next' } },
     async reopen_refused(g) { const s = g.pos.state; await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --refused ' + q(s.merge.refused), '合并被拒，新建运行', s.judge); return { event: 'next' } },
     async take_apart(g) {
       const s = g.pos.state, apart = await pipeline('apart --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --unjudged ' + q(s.unjudged), '拆开没有得到检查结论的一批')
@@ -810,7 +811,13 @@ async function compile() {
     },
     async merge_step(g) {
       const s = g.pos.state, resume = s.merge.in_progress && typeof s.plans.latest === 'string' && s.plans.latest !== '', plansDir = resume ? s.plans.latest : s.plans.dir
-      if (!resume) { await pipeline('collect --state ' + q(ctx.state) + ' --out ' + q(plansDir), '收拢就绪的计划'); g.cp.idempotency[idemKey(s.plan_run, 'collect', plansDir)] = plansDir; g.dirty = true }
+      if (!resume) {
+        // It looks at the test hosts too: what a case that was cut off left running there stands in the output of the next ones. It is told and nothing is ended.
+        const got = await pipeline('collect --state ' + q(ctx.state) + ' --out ' + q(plansDir) + ' ' + HUB + ' ' + ONE(), '收拢就绪的计划')
+        if (typeof got.hosts_left === 'string') log(got.hosts_left)
+        if (Array.isArray(got.hosts_unread) && got.hosts_unread.length && !g.hostsUnread) { g.hostsUnread = true; log('测试主机上有没有留下的进程，这次没有读到：' + clip(got.hosts_unread.join('；'), 400)) }
+        g.cp.idempotency[idemKey(s.plan_run, 'collect', plansDir)] = plansDir; g.dirty = true
+      }
       const handleRefused = async (refused) => {
         const refusedFile = (await readPosition()).state.merge.refused
         if (refusedFile) return { event: 'next' }

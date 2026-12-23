@@ -35,7 +35,7 @@ import { isRecord, parseCliOptions, readObjectByRef } from '../functions/text.ts
 import { parsedPlanFile } from './submit-plans.ts';
 import { resolveCwdRoots, resolveExistingFileInsideCwd, resolveRun } from './workspace-path.ts';
 import { LATE_FILE, readLateFile, recompositionRecordOf, type RunLate } from '../functions/late.ts';
-import { authorStepCoverage, fidelityScope, fidelityBrief, fidelityJudgmentProblems, isFidelityBrief, problemsForModel, uncoveredAuthorStepText, unknownAuthorStepRefs, type FidelityBrief } from '../functions/fidelity.ts';
+import { authorStepCoverage, fidelityScope, fidelityState, fidelityJudgmentProblems, isFidelityBrief, problemsForModel, uncoveredAuthorStepText, unknownAuthorStepRefs, type FidelityBrief, type FidelityState } from '../functions/fidelity.ts';
 import { extractPriorDeviceRejections, repeatedDeviceRejections, repeatedRejectionNote, type CallTarget, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { checkReturnsFormat } from '../functions/returns-format.ts';
 import { SCOPES } from '../functions/compile-schedule.ts';
@@ -436,7 +436,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     if (isRecord(frozenItem)) author = [frozenItem.fields, recompositionRecordOf(frozenItem, late ?? null)];
     if (isRecord(frozenItem) && isRecord(planData)) {
       const { fidelity: _judged, ...authored } = planData;
-      const brief = fidelityBrief(item!, recompositionRecordOf(frozenItem, late ?? null), authored, fidelityScope(frozenItem.fields, run));
+      const brief = fidelityState(item!, recompositionRecordOf(frozenItem, late ?? null), authored, fidelityScope(frozenItem.fields, run));
       if (brief && written !== null) lists.push(...stepLists(brief, authored, written));
       if (brief) for (const ref of unknownAuthorStepRefs(brief, authored)) problems.push({ pointer: ref.pointer, message: `author_step_refs has "${ref.value}", but this case's author step ids are ${brief.author_steps.map((step) => step.n).join(', ')}; set it to the matching step id or omit author_step_refs if this step does not map to an author step` });
     }
@@ -593,7 +593,7 @@ function adviceOnTexts(slots: PlanSlots, record: Record<string, unknown>): strin
   return [...lengthAdvice(terms ? strings.map((one) => ({ ...one, pointer: terms.pointer(one.pointer) })) : strings), ...ownTextAdvice(slots.expects, terms ? slots.steps.map((step, i) => ({ ...step, id: terms.nameOf(i) })) : slots.steps)];
 }
 /** The texts that list the steps of a plan for an action of the author no step carries out, each with the text that lists those of the file. */
-function stepLists(brief: FidelityBrief, sent: unknown, written: Record<string, unknown>): Array<readonly [string, string]> {
+function stepLists(brief: FidelityState, sent: unknown, written: Record<string, unknown>): Array<readonly [string, string]> {
   const list = (Array.isArray(written.blocks) && written.blocks.length ? written.blocks : Array.isArray(written.steps) ? written.steps : []).filter(isRecord);
   const own = { ...brief, blocks: list.map((row, i) => ({ index: i + 1, ...(typeof row.id === 'string' ? { id: row.id } : {}) })) }, coverage = authorStepCoverage(brief, sent), inFile = authorStepCoverage(own, written);
   return coverage.uncovered.map((step) => [uncoveredAuthorStepText(brief, coverage, step), uncoveredAuthorStepText(own, inFile, step).replace(PLAN_DATA, '')] as const);

@@ -7,18 +7,18 @@ import { lookupBatch, lookupCommandQa, type LookupRequest, type LookupSource } f
 import { lockedTree } from '../functions/modules/command-check/catalog-selection.ts';
 import { blockPositions, type BlockPosition } from '../functions/modules/command-check/knowledge-text.ts';
 
-const OPTIONS: Record<'run' | 'param' | 'heads' | 'check' | 'commands-file' | 'segment' | 'json', OptionSpec> = {
-  run: { required: true }, param: { required: false, multiple: true }, heads: { required: false, multiple: true },
+const OPTIONS: Record<'run' | 'param' | 'heads' | 'text' | 'node' | 'check' | 'commands-file' | 'segment' | 'json', OptionSpec> = {
+  run: { required: true }, param: { required: false, multiple: true }, heads: { required: false, multiple: true }, text: { required: false, multiple: true }, node: { required: false, multiple: true },
   check: { required: false, multiple: true }, 'commands-file': { required: false }, segment: { required: false, boolean: true }, json: { required: false, boolean: true },
 };
-const FORMS = ['param', 'heads', 'check', 'commands-file'] as const;
-const USAGE = "node '<skill dir>/tools/cmd-lookup.ts' --run '<run dir>' with --param '<command words>' or --heads '<command prefix>' (repeatable, may be mixed), or alone with --check '<command>' (repeatable) or --commands-file '<commands.json>'";
+const LOOKUPS = ['param', 'heads', 'text', 'node'] as const, FORMS = [...LOOKUPS, 'check', 'commands-file'] as const;
+const USAGE = "node '<skill dir>/tools/cmd-lookup.ts' --run '<run dir>' with --param '<command words>', --heads '<command prefix>', --text '<words of the manual>' or --node '<path or tree: reference>' (repeatable, may be mixed), or alone with --check '<command>' (repeatable) or --commands-file '<commands.json>'";
 export interface LookupIo { out?: (text: string) => void; err?: (text: string) => void; cwd?: string }
 
 export function parseLookupArgs(argv: readonly string[]) {
   const { values: args, flags, repeated } = parseCliOptions(argv, OPTIONS, USAGE);
   const given = FORMS.filter((name) => args[name] !== undefined);
-  if (!given.length) throw new CallFailure('invalid_parameters', 'Missing one of --param, --heads, --check, or --commands-file', `Usage: ${USAGE}`);
+  if (!given.length) throw new CallFailure('invalid_parameters', 'Missing one of --param, --heads, --text, --node, --check, or --commands-file', `Usage: ${USAGE}`);
   if (given.length > 1 && (args.check !== undefined || args['commands-file'] !== undefined)) {
     throw new CallFailure('invalid_parameters', `Options that cannot be mixed: ${given.map(name => '--' + name).join(', ')}`, `Usage: ${USAGE}`);
   }
@@ -30,7 +30,7 @@ export function parseLookupArgs(argv: readonly string[]) {
     if (empty >= 0) throw new CallFailure('invalid_parameters', `--check item ${empty + 1} is an empty string`, 'Put one non-empty command after every --check');
     return { ...common, commands };
   }
-  const requests: LookupRequest[] = repeated.flatMap(({ key, value }) => key === 'param' || key === 'heads' ? [{ mode: key, query: value }] : []);
+  const requests: LookupRequest[] = repeated.flatMap(({ key, value }) => { const mode = LOOKUPS.find((name) => name === key); return mode === undefined ? [] : [{ mode, query: value }]; });
   return { ...common, requests };
 }
 

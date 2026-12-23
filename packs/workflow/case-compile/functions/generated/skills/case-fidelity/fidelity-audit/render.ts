@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { howShown, isRecord, literalLengths, lookedFor, rangeOf, type AuthorStep, type FidelityBrief } from './core.ts';
+import { ADAPTATION_RULE, EXEMPTION_RULE, howShown, isRecord, literalLengths, rangeOf, type AuthorStep, type FidelityState } from './core.ts';
 
 export const FIDELITY_MAX_EST_TOKENS = 2_400;
 const CJK_PATTERN = /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/gu;
@@ -44,14 +44,14 @@ export function blockAsserts(block: Record<string, unknown>): string[] {
   if (typeof block.literal === 'string' && block.literal.trim()) out.push(block.literal.trim());
   for (const a of Array.isArray(block.assertions) ? block.assertions : []) {
     if (!isRecord(a)) continue;
-    if (typeof a.literal === 'string' && a.literal.trim()) out.push(`${rangeOf(a).min === undefined ? '' : `${howShown(lookedFor(a))}: `}${a.literal.trim()}`);
+    if (typeof a.literal === 'string' && a.literal.trim()) out.push(`${rangeOf(a).min === undefined ? '' : `${howShown(a)}: `}${a.literal.trim()}`);
     else if (isRecord(a.quote) && typeof a.quote.text === 'string' && a.quote.text.trim()) out.push(a.quote.text.trim());
   }
   if (isRecord(block.quote) && typeof block.quote.text === 'string' && block.quote.text.trim()) out.push(block.quote.text.trim());
   return out;
 }
 
-export const partitionFidelityBlocks = (brief: FidelityBrief): PartitionedFidelityBlocks => ({
+export const partitionFidelityBlocks = (brief: Pick<FidelityState, 'blocks'>): PartitionedFidelityBlocks => ({
   negativeCase: null, exemptedIndices: new Set(), cleanupIndices: new Set(), candidateBlocks: brief.blocks, allBlocks: brief.blocks, exemptSummaryLines: [],
 });
 
@@ -72,7 +72,7 @@ export function formatBlockForFidelity(block: Record<string, unknown>): string {
 }
 
 /** Facts already on the brief: a record binding, a plan rebinding, and an applied replacement. Empty when there are none. */
-export function bindingLines(brief: FidelityBrief): string {
+export function bindingLines(brief: FidelityState): string {
   if (!brief.rebindings.length && !brief.replacements.length) return '';
   const lines = ['[Address bindings]'];
   const fields = ['slot', 'kind', 'seat', 'address_family', 'original_literal', 'from', 'to', 'source_of_value'];
@@ -121,16 +121,16 @@ export function shortenRepeatedLiterals(segments: readonly string[]): { segments
   };
 }
 
-export function renderFidelityStepState(brief: FidelityBrief, stepIndex: number, partitioned: PartitionedFidelityBlocks, maxEstTokens = FIDELITY_MAX_EST_TOKENS): RenderedFidelityState {
+export function renderFidelityStepState(brief: FidelityState, stepIndex: number, partitioned: PartitionedFidelityBlocks, maxEstTokens = FIDELITY_MAX_EST_TOKENS): RenderedFidelityState {
   const cur = brief.author_steps[stepIndex]!, priorSteps = brief.author_steps.slice(0, stepIndex), headerSec = brief.intent.trim() ? `[Case intent]\n${brief.intent.trim()}` : '';
   const curLines = [`[Current author step ${cur.n}]`, cur.text];
   if (cur.author_text && cur.author_text !== cur.text) curLines.push(`Original author wording: ${cur.author_text}`);
   if (cur.adapted_commands?.length) curLines.push(`Adapted commands: ${cur.adapted_commands.join(' ; ')}`);
   if (brief.expectations.length) curLines.push(`Expectations: ${brief.expectations.map((e) => `${e.expectation_id}:${e.text}`).join(' | ')}`);
   const currentSec = curLines.join('\n'), bindingSec = bindingLines(brief), blockHead = `[Candidate command blocks]\n${partitioned.candidateBlocks.map(formatBlockForFidelity).join('\n')}`;
-  const exemptionSec = [`[Precondition exemption rule]\n${brief.rules[2]}`, brief.rules[3],
-    `[mechanical.exemptions raw grounds; verify relevance and negative-case constraints]\n${JSON.stringify(brief.mechanical.exemptions)}`,
-    ...(brief.mechanical.unmet ? [`[mechanical.unmet]\n${JSON.stringify(brief.mechanical.unmet)}`] : []),
+  const exemptionSec = [`[Precondition exemption rule]\n${EXEMPTION_RULE}`, ADAPTATION_RULE,
+    `[mechanical.exemptions raw grounds; verify relevance and negative-case constraints]\n${JSON.stringify(brief.exemptions)}`,
+    ...(brief.unmet.length ? [`[mechanical.unmet]\n${JSON.stringify(brief.unmet)}`] : []),
   ].join('\n\n');
   const join = (xs: readonly string[]) => xs.filter((p) => p.length > 0).join('\n\n');
   const rungs: Array<{ header: string; prior: string }> = [

@@ -345,7 +345,7 @@ export async function summarizeRunPlanSchema(runDirectory: string): Promise<stri
       `- Run-specialized \`plan-ir@1\` (strict enums; omit lowered fields \`bucket\`/\`recomposition\`/\`scope_root\`/\`quote.text\`, RFC 3849, and raw inventory IPs):`,
       ...(sent.length ? [`  · Allowed calls of steps and blocks (${sent.length}): ${sent.join(', ')}`] : []),
       ...(checks.length ? [`  · Assertions run as ${checks.join(', ')}: they stand in expects or assertions[], and are refused as a call`] : []),
-      `  · Op of a check in expects: ${['none (the text is found)', ...stepOps(inputs.contract, inputs.profile).filter(taken)].join(', ')}`,
+      `  · Checks in expects: without op the text has to be found; op takes ${stepOps(inputs.contract, inputs.profile).filter(taken).join(', ') || 'nothing in this run'}`,
       ...(ops || rels || fmts ? [`  · Allowed enums of blocks: ${[ops ? `op=[${ops}]` : '', rels ? `relation=[${rels}]` : '', fmts ? `table.format=[${fmts}]` : ''].filter(Boolean).join(' ')}`] : []),
     ].join('\n');
   } catch { return null; }

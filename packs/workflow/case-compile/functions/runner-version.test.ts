@@ -120,7 +120,7 @@ test('the auditor and the Hub have the same brief of a plan with a bound criteri
   subject.recomposition = { record };
   const run = JSON.parse(JSON.stringify({ groups: [{ kind: 'case-compile', execution_contexts: recipe.profile.execution_contexts, execution_criteria: executionCriteria({ certification: cert }) }] }));
   const brief = fidelityBrief(String(subject.item), record, recipe.slots, fidelityScope({}, run))!;
-  assert.match(String((brief.blocks[0]!.asserts as string[])[0]), /^length@1.*bytes is 18/);
+  assert.match(String(brief.blocks[0]!.asserts![0]!.text), /^length@1.*bytes is 18/);
   const judged = (of: typeof brief) => { subject.data = { ...recipe.slots, fidelity: embedFidelity(of, { brief_sha256: of.brief_sha256, steps: [{ n: 'a1', verdict: 'preserved', step_indices: [1], rationale: '合成理由' }], disclosure: '合成说明。' }) }; return checkScenarioFidelity(input).map((one) => one.verdict); };
   assert.deepEqual(judged(brief), ['pass']);
   assert.deepEqual(judged(fidelityBrief(String(subject.item), record, recipe.slots, {})!), ['fail'], 'a brief that names no criterion is not the one of this plan');

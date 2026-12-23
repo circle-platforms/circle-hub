@@ -54,13 +54,13 @@ export function wordsProblem(line: string): string | null {
     if (quote === null) { while (i < line.length && line[i] !== ' ') i++; continue; }
     for (i++; i < line.length && line[i] !== quote; i++) {
       if (line[i] !== '\\') continue;
-      if (line[i + 1] !== quote && line[i + 1] !== '\\') return `${at(i)} is a backslash inside quotes, where the Hub takes one only before ${quote} or another backslash. grep -E "a|b" needs none`;
+      if (line[i + 1] !== quote && line[i + 1] !== '\\') return `${at(i)} is a backslash inside quotes, where the Hub takes one only before ${quote} or another backslash. grep -E "a|b" needs none, and neither does [.] for a plain dot`;
       i++;
     }
     if (i >= line.length) return `${at(from)} opens a quote that is not closed. To the Hub a quote opens at the start of a word only: -d " " is read as it is meant, and -d" " is not`;
     if (++i < line.length && line[i] !== ' ') return `${at(i)} stands right behind a closing quote, where the Hub wants a blank`;
   }
-  return `the Hub takes at most 2000 characters and 320 words, and this line has ${line.length} characters`;
+  return `the Hub takes at most 2000 characters and 320 words, and this line has ${line.length} characters and ${line.trim().split(/ +/).length} words`;
 }
 
 export function readFileName(line: string): string {
