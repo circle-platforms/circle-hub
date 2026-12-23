@@ -264,10 +264,15 @@ export function workbookAbort(stopped: ReadonlyMap<string, NotExecuted>, titleOf
  * the other three passed twice; a third volume without the two verifies those three. A 75-case compile on 2026-12-23 lost 3 of 29 cases in its
  * first volume and one more in its second, each with a plan that had passed before: of 153 such plans of that compile 6 did not pass when they ran
  * again. So a volume runs only the workbooks that have not passed as a whole yet, and a case leaves its workbook at the second volume it does not pass.
- * Eight, by a simulation of that rate on the batches of that compile (24, 23, 22 and 3 cases): of the 72 cases five volumes deliver 66 on average and eight
- * deliver 70, for 6 % more runs of a case on the devices.
+ * A workbook of 24 passes as a whole in 4 of 10 volumes at that rate, and one that has not when the volumes are used up is lost with all its cases. By a
+ * simulation of that compile (batches of 24, 24, 24 and 3, 14 cases written anew) eight volumes lose a workbook in 6 to 10 compiles of 100. With the two
+ * limits below and fourteen volumes it is 1 of 1,000, 69.5 cases are delivered on average instead of 68, and the time on the devices stays the same.
  */
-export const MAX_VOLUMES = 8;
+export const MAX_VOLUMES = 14;
+/** Up to this volume a case that fails for the second time is written again while it has a round left. Its workbook cannot pass before the new plan is there. */
+export const VOLUMES_WRITTEN_AGAIN = 4;
+/** From this volume on a case leaves at its first failure, so that the others of its workbook pass as a whole before the volumes are used up. */
+export const VOLUMES_CLOSING = 7;
 export const CLOSING = { authoring_failure: '所记录的验证尚未通过', device_defect: '声明与设备行为冲突（待仲裁）', missing_fact: '缺少 Hub 点名的事实（待补齐）', author_conflict: '测试步骤与手册冲突（待作者或用户裁定）', unsupported: '规格书写明不支持，设备输出与此一致（待用户裁定）' } as const;
 export type Closing = keyof typeof CLOSING;
 
@@ -283,7 +288,7 @@ export function closeFailed(cases: CaseOutcome[], notes: Notes, rounds: Record<s
   const closed = cases.map((outcome): CaseOutcome => {
     const problems: string[] = [];
     const evaluate = (): CaseOutcome => {
-      const conflict = notes.cases[outcome.autoid]?.author_conflict;
+      const cause = notes.cases[outcome.autoid]?.attribution, conflict = cause === undefined || cause === 'author_input' ? notes.cases[outcome.autoid]?.author_conflict : undefined; // beside another cause, or one that is not settled, it is not why the case failed
       if (conflict && (outcome.status === 'failed' || outcome.status === 'unsettled')) {
         const wrong = authorConflictProblems(outcome.autoid, conflict, ground);
         if (wrong.length) { problems.push(...wrong); return outcome; }

@@ -26,6 +26,9 @@ test('quotes that stand close the case at any round, as the author-and-manual co
   }
   const unsettled = close(failed('c1', 'unsettled'), notes, undefined);
   assert.deepEqual([unsettled.problems, unsettled.cases[0].closing, unsettled.cases[0].rounds], [[], 'author_conflict', undefined]);
+  // Beside another cause, or one that is not settled, the conflict is not why the case failed. Notes of an earlier pack name no cause.
+  for (const attribution of ['producer_error', 'target_side', 'unattributed'] as const) assert.equal(close(failed('c1'), { cases: { c1: note({ author_conflict: CONFLICT, attribution }) } }, 1).cases[0].closing, undefined, attribution);
+  assert.equal(close(failed('c1'), { cases: { c1: note({ author_conflict: CONFLICT, attribution: 'author_input' }) } }, 1).cases[0].closing, 'author_conflict');
 });
 
 test('without the claim the three older closings keep their rules: the cap at three rounds, a refusal before it, a verified defect candidate', () => {

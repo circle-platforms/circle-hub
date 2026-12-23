@@ -166,13 +166,18 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
       candidates.push({ autoid, source: note ? 'analysis' : 'pipeline', note: note && (c!.excluded === CLOSING.author_conflict || c!.excluded === CLOSING.unsupported) ? kept : ranBeforeNote(c!, earlierRuns, note) });
       continue;
     }
-    if (note) { candidates.push({ autoid, source: 'analysis', note: halted === null ? note : { ...note, judged: clipText(`${halted}。上一轮测试执行的失败分析：${note.judged}`, NOTE_CHARS), cause: `返工的自动化用例没有写成：${stopReason(c!)}` } }); continue; }
+    if (note) {
+      // A case that has not run since the renewal: the round, the quotes and what they were to prove belong to runs this delivery does not hold, and a round without a run holds the delivery back.
+      const { evidence: _quote, round: _round, author_conflict: _conflict, defect_candidate: _defect, ...words } = note, told = earlierRuns ? words : note;
+      candidates.push({ autoid, source: 'analysis', note: halted === null ? told : { ...told, judged: clipText(`${halted}。上一轮测试执行的失败分析：${note.judged}`, NOTE_CHARS), cause: `返工的自动化用例没有写成：${stopReason(c!)}` } });
+      continue;
+    }
     if (!c) { candidates.push({ autoid, source: 'excluded', note: { judged: '没有得出结论：用户要求这次先不编译这条测试用例，没有测试执行。', remedy: '由用户决定什么时候补编。' } }); continue; }
     let texts: string[] = [], sent = 0, last: Record<string, unknown> | undefined;
     for (const round of rounds) {
       const ran = (await rowsInRound(round)).get(autoid);
       if (!ran) continue;
-      sent++; last ??= ran.row;
+      sent++; if (ran.row.not_executed === undefined) last ??= ran.row;
       if (!texts.length) texts = await deviceOutputs(ran.dir, autoid);
     }
     if (!texts.length) { candidates.push({ autoid, source: 'pipeline', note: noOutputNote(c, sent) }); continue; }

@@ -20,7 +20,7 @@ import { authoringBrief, policyOf, type BriefKnowledge, type BriefNode } from '.
 import { writeBriefCommands } from './authoring-brief.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { collect, initState, main, next, onlyMissingSession, pruneStrayPlanFiles, recordNote, recordStatus, renew, reopen, resume, resumeJudge, rework, setAside, siblingReference, summary, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
-import { CLOSING, MAX_VOLUMES } from '../functions/delivery.ts';
+import { CLOSING, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN } from '../functions/delivery.ts';
 
 // Owner, 2026-12-21: Circle runs agent retries. The former pack-controlled reassignment, attempt-budget,
 // automatic stopped-case retry and repeated judge-tool tests were removed. The compile stories exercise the failure paths.
@@ -1071,12 +1071,25 @@ test('a case that fails twice with its workbook is written again while it has a 
   state.volume = { n: 2 }; Object.assign(state.cases[1]!, { volume_fails: 1, device_rounds: 1 });
   await writeFile(join('notes', '01.json'), JSON.stringify({ cases: { [state.cases[1]!.autoid]: { judged: 'x', remedy: 'y', attribution: 'producer_error' } } }));
   const step = await rework(state, OPENED, 'returns-1', 'notes', gates(t.run)), opened = openCalls(t.calls).at(-1)!;
-  assert.match(step.message, /^第 3 次交付用的测试执行：1 条第一次没有通过，连同它那一份再执行一次（02），1 条单独执行能通过、整份执行两次没有通过，重新编写（01），2 条已原样结转/);
+  assert.match(step.message, /^第 3 次交付用的测试执行：1 条第一次没有通过，连同它那一份再执行一次（02），1 条以前通过过、整份执行两次没有通过，重新编写（01），2 条已原样结转/);
   assert.deepEqual([step.carried, step.reworked, step.gave_up, opened.includes('--exclude')], [['00', '02'], ['01'], [], false], 'its workbook runs whole, with the new plan in it');
   const c = state.cases[1]!, task = t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write'))!.args;
-  assert.deepEqual([c.stage, c.device_rounds, c.volume_fails, c.prior], ['writing', 2, undefined, [{ plans: join('deliver-3', 'prior-plans'), returns: 'returns-1', notes: 'notes', attribution: 'producer_error' }]]);
+  assert.deepEqual([c.stage, c.device_rounds, c.volume_fails, c.prior], ['writing', 2, 1, [{ plans: join('deliver-3', 'prior-plans'), returns: 'returns-1', notes: 'notes', attribution: 'producer_error' }]], 'the new plan has one run with the workbook');
   assert.equal(JSON.parse(readFileSync(join('deliver-3', 'prior-plans', '01.json'), 'utf8')).plan_run, OPENED.plan_run, 'stamped with the run it was judged in');
   assert.match(flagOf(task, '--note')!, /failed twice in the whole workbook; see the task file/);
+});
+
+test('late delivery runs close down: no case is written again after the fourth, and from the seventh on one failure is enough to leave', async () => {
+  const at = async (n: number, fails: number) => {
+    const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]);
+    state.volume = { n }; Object.assign(state.cases[1]!, { volume_fails: fails, device_rounds: 0 });
+    await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
+    return [state.cases[1]!.stage, state.cases[1]!.excluded, state.cases[0]!.stage];
+  };
+  assert.deepEqual((await at(VOLUMES_WRITTEN_AGAIN, 1))[0], 'writing');
+  assert.deepEqual(await at(VOLUMES_WRITTEN_AGAIN + 1, 1), ['excluded', '交付用的测试执行里两次没有通过，最后一次是第 5 次（判定：未通过）', 'ready']);
+  assert.deepEqual((await at(VOLUMES_CLOSING - 1, 0))[0], 'ready', 'a first failure is tried once more');
+  assert.deepEqual(await at(VOLUMES_CLOSING, 0), ['excluded', '第 7 次交付用的测试执行没有通过；从第 7 次起不再重试，好让同一份 Excel 的其余用例整份通过（判定：未通过）', 'ready']);
 });
 
 test('a workbook that passed as a whole is not run again: a round runs the cases that have not passed, a delivery run the workbooks that have not passed as a whole', async () => {
