@@ -359,8 +359,8 @@
     },
     {
       "path": "functions/device-runs.ts",
-      "sha256": "d0b71525dc3ae322faa09a8d586db8e5823d4f003282db190c83ffca2bcf3e5c",
-      "size": 19283
+      "sha256": "38b6d0d8bc2bd305c16d285dae2922e0b94a2f31f5a8ef90b29047fc4454a719",
+      "size": 19378
     },
     {
       "path": "functions/device-said.ts",
@@ -869,8 +869,8 @@
     },
     {
       "path": "functions/round-position.ts",
-      "sha256": "6488531836d073aa95455a9da677a4a438994549b53c646257cf169360b52cfc",
-      "size": 45071
+      "sha256": "0769f340cd21af10b1586eb657cfbcd9fb584d589b286c298b116ffbb3dc0920",
+      "size": 45078
     },
     {
       "path": "functions/runner-version.ts",

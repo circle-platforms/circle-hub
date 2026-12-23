@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { BriefKnowledge } from './authoring-brief.ts';
-import { compileRuns, passShowsNothing, pastOutputs, stepsOfLog, type CaseRun } from './device-runs.ts';
+import { compileRuns, newestVerdicts, passShowsNothing, pastOutputs, stepsOfLog, type CaseRun } from './device-runs.ts';
 import { beforeThisCompile, deviceSaid, passedRuns, repliesToReads } from './device-said.ts';
 import { DEVICE_HISTORY_SCHEMA } from './device-history.ts';
 
@@ -153,6 +153,13 @@ test('a task names the command that the plans of its kind sent when they passed,
     const task = async (id: string): Promise<string[]> => (await deviceSaid({ root, run: 'plan-run', caseIds: new Set([id]), knowledge, authored: ['widget rule r1 5，查询一次'] })).filter((line) => line.startsWith('- `'));
     assert.deepEqual(await task('f0'), ['- `widget relay on`: of the cases with `widget rule`, 5 of 5 passed with it and 0 of 8 without it.']);
     assert.deepEqual(await task('p0'), []);
+    // A batch that went out under one version of the pack and was fetched by the next one: its passes stand without a verdict there, and they are passes.
+    const verdictOf = async (): Promise<unknown[]> => [(await newestVerdicts(root, ['.'], 'plan-run')).get('p0')?.verdict, (await compileRuns({ root, run: 'plan-run', knowledge })).runs.find((one) => one.case === 'p0')?.verdict];
+    const kept = (more: object) => ({ schema: 'device-returns@1', format: 3, run: 'run_m', ...more, jobs: [{ outcome: 'effective', plan_run: 'run_p', rows: [{ item: 'p0', verdict: 'inconc', runner_verdict: 'pass', missing_fact: 'not verified', log: 'p0.txt', sessions: {} }] }] });
+    await put('returns-1/index.json', kept({ pass_review: { unread: ['another version of the tool'] } }));
+    assert.deepEqual(await verdictOf(), ['pass', 'pass']);
+    await put('returns-1/index.json', kept({ pass_review: { unread: [] } }));
+    assert.deepEqual(await verdictOf(), ['inconc', 'inconc']);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

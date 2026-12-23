@@ -9,7 +9,7 @@ import { misreadChecks, replyOwner } from './host-reply.ts';
 import { hostShellOf } from './profile.ts';
 import { extractCaseDeviceEvidence, parsePriorPlanSnapshot } from './rework-history.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
-import { PLANS_PREFIX, RETURNS_PREFIX, roundDirectories, roundReturns } from './round-position.ts';
+import { asItEnded, PLANS_PREFIX, RETURNS_PREFIX, roundDirectories, roundReturns } from './round-position.ts';
 import { readSlots } from './slots.ts';
 import { readOwnedRegularFile, writeOwnedRegularFile } from './source-cache.ts';
 import { planDataOf } from './subject.ts';
@@ -149,7 +149,7 @@ export async function newestVerdicts(root: string, rounds: readonly string[], ru
   const build = await buildOf(dirname(resolve(root, run))), out = new Map<string, { verdict: string; returns: string }>();
   for (const round of rounds) {
     if (await buildOf(join(root, round)) !== build) continue;
-    for (const batch of await roundReturns(join(root, round)).catch(() => [])) for (const job of (batch.index.jobs as unknown[]).filter(isRecord)) for (const row of (Array.isArray(job.rows) ? job.rows : []).filter(isRecord)) {
+    for (const batch of await roundReturns(join(root, round)).catch(() => [])) for (const job of (batch.index.jobs as unknown[]).filter(isRecord)) for (const row of (Array.isArray(job.rows) ? job.rows : []).filter(isRecord).map((one) => asItEnded(one, batch.index))) {
       // One that another case kept from running says nothing newer.
       if (row.not_executed) continue;
       const log = row.verdict === 'pass' && typeof row.log === 'string' ? await readFile(join(batch.dir, row.log), 'utf8').catch(() => '') : '';
@@ -187,7 +187,7 @@ export async function compileRuns(params: { root: string; run: string; knowledge
       if (await buildOf(join(root, round)) !== build) continue;
       for (const batch of returned) {
         const job = (batch.index.jobs as unknown[]).filter(isRecord).findLast((one) => Array.isArray(one.rows))!;
-        for (const row of (job.rows as unknown[]).filter(isRecord)) {
+        for (const row of (job.rows as unknown[]).filter(isRecord).map((one) => asItEnded(one, batch.index))) {
           const autoid = String(row.item);
           if (params.others === false && !params.own?.has(autoid)) continue;
           const known = planOf.get(autoid), sessions = Object.entries(isRecord(row.sessions) ? row.sessions : {});

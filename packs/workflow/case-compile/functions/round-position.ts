@@ -263,7 +263,7 @@ export async function roundUnsentBatches(round: string): Promise<Map<number, { b
  * (`unread`), a pass of a plan with blocks stands without a verdict, and that says nothing against it: up to 18 of the 24 plans of a batch had blocks, and
  * taken for failures they would go back to their writers. One whose log shows a failure, or that was given the reply of another command, is no pass.
  */
-function asItEnded(row: Record<string, unknown>, index: Record<string, unknown>): Record<string, unknown> {
+export function asItEnded(row: Record<string, unknown>, index: Record<string, unknown>): Record<string, unknown> {
   const unread = isRecord(index.pass_review) && Array.isArray(index.pass_review.unread) && index.pass_review.unread.length > 0;
   return unread && row.runner_verdict === 'pass' && row.missing_fact !== undefined && row.pass_review === undefined && row.misread === undefined ? { ...row, verdict: 'pass' } : row;
 }
