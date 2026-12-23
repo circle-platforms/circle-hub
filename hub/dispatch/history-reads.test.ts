@@ -284,3 +284,26 @@ test('an intent of another environment that cannot be read does not stop the que
     await client.end();
   }
 });
+
+test('the first reading of a process judges the jobs of one batch before it reads the next', { timeout: 120_000 }, async () => {
+  begin();
+  const writer = asked().service.journal;
+  await kit.store.withTransaction(async (tx) => {
+    for (let n = 0; n < 20; n++) {
+      const binding = bindingOf(`batches-${n}`, 'synthetic-batches', ['synthetic/batches/device-0']);
+      for (const [phase, detail] of [['reservation', { binding }], ['complete', { done: true }]] as const) { pass(50); await writer.append(binding, phase, 'validate', 'completed', detail, [], undefined, tx); }
+    }
+  });
+  // The connection is lost at the second batch. A job that was judged by then is not read again.
+  const asks: string[][] = [];
+  const { store } = asked([], { findMany: async <B,>(query: Parameters<RecordStore['findMany']>[0], tx?: Transaction) => {
+    asks.push([...query.values]);
+    if (asks.length === 2) throw new Error('the connection is lost');
+    return kit.store.findMany<B>(query, tx);
+  } });
+  await assert.rejects(activeReservationCandidates(store, { openTries: 200, openWaitMs: 20 }), /the connection is lost/);
+  await follow(store);
+  const [judged, lost, ...later] = asks as [string[], string[], ...string[][]];
+  assert.equal(later[0]?.[0], lost[0], 'the next call begins with the batch that was not read');
+  assert.equal(later.flat().filter((job) => judged.includes(job)).length, 0, 'and reads no job of the one before it');
+});
