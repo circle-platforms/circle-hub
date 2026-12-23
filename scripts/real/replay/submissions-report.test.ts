@@ -30,7 +30,7 @@ describe('the report', () => {
     assert.deepEqual(summary.not_replayable_by_reason, { no_bundle: 1 });
     assert.deepEqual(summary.commits, ['a'.repeat(40), 'b'.repeat(40)]);
     assert.deepEqual(summary.by_binding, { same_pack: { same: 1, changed: 1, not_replayable: 1 }, rebound: {} });
-    assert.deepEqual(summary.normalizations.map((n) => [n.id, n.recorded, n.replayed]), [['trace', 2, 2], ['exit.due', 0, 0]]);
+    assert.deepEqual(summary.normalizations.map((n) => [n.id, n.recorded, n.replayed]), [['trace', 2, 2], ['exit.due', 0, 0], ['english', 0, 0]]);
     assert.deepEqual(summary.lines.map((l) => [l.seq, l.status, l.fields]), [[1, 'same', []], [2, 'changed', ['errors']], [3, 'not_replayable', []]]);
   });
 

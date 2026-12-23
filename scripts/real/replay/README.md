@@ -134,7 +134,7 @@ node scripts/real/replay/export-bundle.ts --pg-host <套接字目录或回环地
 
 **回放的方法**。数据包按位置载入一个草稿库：载到被回放那条核对结果之前的每一条记录，之后的一条不载，所以回放读不到当时的答案；每条记录的摘要重算核对，每个对象按 SHA-256 核对。每条核对在草稿库的复制（`CREATE DATABASE ... TEMPLATE`）里回放，用当时 `validate` 动作记下的会话和模型，以运行者的身份调用。回放读不到的记录和对象（`store.get`、`objects.get` 返回空）记在每条结果的 `misses` 里，用来看数据包缺什么。
 
-**归一**只有两项，输出里逐项列出并给出个数：`trace`（调用追踪号，每次随机）和 `exit.due`（未知的下一步期限，调用时刻加 24 小时）。候选模式再加 `locks.pack`、`locks.pack_digest`（运行改绑到候选任务包，这两项就是绑定本身）。其余字段，错误里的每个字（code、path、item、requirement、message、fix）、分区、覆盖、跨条目、轮次、锁定，逐字比较。
+**归一**只有三项，输出里逐项列出并给出个数：`trace`（调用追踪号，每次随机）、`exit.due`（未知的下一步期限，调用时刻加 24 小时）和 `english`（消息旁边给模型看的英文：两边都有就和消息一样逐字比较；只有一边有，是多了或少了一种语言的说法，不算差异）。候选模式再加 `locks.pack`、`locks.pack_digest`（运行改绑到候选任务包，这两项就是绑定本身）。其余字段，错误里的每个字（code、path、item、requirement、message、fix）、分区、覆盖、跨条目、轮次、锁定，逐字比较。
 
 **不能回放**的每一条都有名字：`no_bundle`、`no_submission`（运行自己产生的结果，不经 `submit_result`）、`not_in_bundle`、`no_call_facts`（数据包里没有存下这条结果的 `validate` 动作）、`bundle_damaged`、`no_principal`、`served_from_record`（回放时 Hub 把当时已存的结果答了回来，没有重新核对）、`pack_not_in_commit`、`candidate_pack_refused`、`replay_error`。
 
