@@ -135,6 +135,21 @@ test('the frozen path applies to a late recomposition and a verdict for another 
   assert.deepEqual(checkScenarioFidelity(input).map(row => row.code), ['case-compile.fidelity_stale']);
 });
 
+test('what the author wrote for the branch of a case stands in its brief with one more sentence of the question, and a case without it has the brief it had', () => {
+  const data = plan(), input = subjectOf(data) as unknown as { subject: Record<string, unknown> }, fields = { path: ['文档', '模块', '用例'], branch_notes: [{ text: '新建两侧协议相同的服务\n第二行', reference: `src:${'a'.repeat(64)}/kityminder@1/n/p`, node_id: 'p', depth: 1 }] };
+  const projected = planSubject({ item: { id: 'doc-1:c-1', fields, late: { recomposition: { record: RECORD } } } }), { branch_notes: _notes, ...before } = fields;
+  Object.assign(input.subject, { path: projected.path, branch_notes: projected.branch_notes, recomposition: projected.recomposition });
+  const scope = fidelityScope(fields), brief = fidelityBrief('doc-1:c-1', RECORD, data, scope)!, without = fidelityBrief('doc-1:c-1', RECORD, data, fidelityScope(before))!;
+  const { branch_notes, question, brief_sha256: _one, ...rest } = brief, { question: asked, brief_sha256: _other, ...same } = without;
+  assert.deepEqual([branch_notes, question.slice(0, -1), rest], [[{ below: '模块', text: '新建两侧协议相同的服务\n第二行' }], asked, same]);
+  assert.match(question.at(-1)!, /^branch_notes is what the author wrote once for every case below/);
+  assert.ok(!Object.hasOwn(without, 'branch_notes'));
+  const codes = (sha: string) => { data.fidelity = { ...verdict(brief, [['a2', 'preserved', [1]], ['a3', 'preserved', [2]]]), brief_sha256: sha }; return checkScenarioFidelity(input).map((row) => row.code ?? row.verdict); };
+  assert.deepEqual([codes(brief.brief_sha256), codes(without.brief_sha256)], [['pass'], ['case-compile.fidelity_stale']]);
+  // An audit that an earlier release made of this plan was asked without the note. It stays an audit of the same plan.
+  assert.deepEqual(codes(earlierBriefDigest(3, 'doc-1:c-1', RECORD, data, scope)!), ['pass']);
+});
+
 test('only the context selected by the actual object, method and keyword reaches the auditor', () => {
   const declared = { segment: 'east', identity: 'operator' };
   const session = { id: 's1', object: 'device0', method: 'managed', ...declared };

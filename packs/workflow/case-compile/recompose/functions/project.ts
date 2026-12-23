@@ -101,6 +101,7 @@ export default function (input: any): RecomposeProjection {
         title: c.atoms.find((a: any) => a.kind === 'intent')?.text ?? undefined,
         path: c.path,
         path_nodes: casePath(c.node, c.path.length),
+        ...(c.branch_notes ? { branch_notes: c.branch_notes } : {}),
         ...contextOf(c.node),
         source_ref: 'src:' + subject.sha256,
         node: c.selector,

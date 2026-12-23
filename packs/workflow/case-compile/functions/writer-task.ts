@@ -31,6 +31,8 @@ export interface ToolLines { check: string; command: string; contract: string; h
 type Atom = Pick<CompileBriefV1['materials']['original_case']['atoms'][number], 'atom_id' | 'kind' | 'text'>;
 export interface WriterTaskInput {
   autoid: string; item: string; path: readonly string[]; atoms: readonly Atom[]; round: number; limit: number; out: string;
+  /** What the author wrote for the branches the case is in (branchNoteLines). */
+  branchNotes?: readonly string[];
   held: HeldPlan | null; note?: string; rulings: readonly string[];
   brief: CompileBriefV1 | null; knowledge: BriefKnowledge | null; carried: readonly CarriedOver[];
   /** The runs of the case, oldest first, the log of each, and the sessions of the last one as they were returned. */
@@ -46,6 +48,7 @@ function goal(input: WriterTaskInput): string[] {
   const says = (atom: Atom): string => (atom.kind === 'expectation' ? 'expected result' : 'step');
   return [`# The plan of test case ${input.autoid}${input.round > 1 ? `, round ${input.round}${input.limit ? ` of at most ${input.limit}` : ''}${input.limit === input.round ? ', the last one' : ''}` : ''}`, '', '## What this case has to show',
     ...(input.path.length ? [`Path: ${input.path.join(' > ')}`] : []),
+    ...(input.branchNotes ?? []),
     ...input.atoms.map((atom) => `- ${atom.atom_id}, ${says(atom)}: ${atom.text}`),
     'The plan does these steps on the test environment, and each expected result has a check that would fail if the device did not do it.',
     ...input.rulings.map((ruling) => `- Decided by the user: ${oneLine(ruling)}`), ...(input.brief?.task.exclusions.length ? [`- Not part of this compile: ${input.brief.task.exclusions.join('; ')}`] : []),

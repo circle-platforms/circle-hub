@@ -60,6 +60,11 @@ const AUDIT_QUESTION = [
  * beforehand.
  */
 const AUDIT_RANGES = 'A number that differs from run to run is checked by a range, min to max, because no plan can name it beforehand. A wrong number inside the range is no counterexample. A range so wide that no plainly wrong number lies outside it settles nothing.';
+/**
+ * Asked besides where the author wrote something for a whole branch. Such a note stands above many cases, and none has to do all of it. On 2026-12-24 none of six auditors who saw only the note
+ * said that the plan leaves half of it out; asked this too, seven of eight did. None of them sent a plan back for it.
+ */
+const NOTES_QUESTION = 'branch_notes is what the author wrote once for every case below a level of the path. A part of it that the plan leaves out sends no plan back: disclosure names it.';
 /** How it answers. The form is the one a judgment has had since scenario-fidelity-brief@2, so what takes a verdict over reads old and new ones alike. */
 const AUDIT_ANSWER = [
   'Write one JSON object with the keys steps and disclosure, and no other key.',
@@ -191,7 +196,7 @@ export interface BriefAssertion { op: string; [field: string]: unknown }
 export interface BriefBlock { index: number; id?: string; host: string; method: string; asserts?: BriefAssertion[]; [field: string]: unknown }
 export interface FidelityBrief {
   schema: typeof BRIEF_SCHEMA; item: string; question: readonly string[];
-  path?: readonly string[]; intent?: string; runs_in?: ExecutionScope | null;
+  path?: readonly string[]; branch_notes?: AuditScope['notes']; intent?: string; runs_in?: ExecutionScope | null;
   /** In the author's own words. What the recomposition made of them for this build is left out: auditors who saw it took its additions for facts that the author wants checked. */
   author_steps: Array<{ n: string; text: string }>; expectations: Array<{ expectation_id: string; text: string }>;
   addresses?: string[]; blocks: BriefBlock[]; lengths_counted_by_program?: LiteralLength[];
@@ -399,6 +404,8 @@ type ExecutionScope = ExecutionContext | Array<ExecutionContext & { atom_id: str
 /** What the audit is told of where the case sits: its original path, the author's declared execution scope and the scope of each session block. */
 export interface AuditScope {
   path?: readonly string[];
+  /** What the author wrote once for every case below a level of that path. */
+  notes?: ReadonlyArray<{ below: string; text: string }>;
   declared?: ExecutionScope | null;
   sessions?: ReadonlyMap<number, ExecutionContext>;
   /**
@@ -549,8 +556,8 @@ export function fidelityBrief(item: string, original: unknown, plan: unknown, sc
   const names = literalLengths(blocks.flatMap((block) => [...strings(block.commands), ...(block.asserts ?? []).map((one) => text(one.text))]).flatMap((line) => line.match(NAME_RUN) ?? []));
   const addresses = addressLines(state, JSON.stringify([scope.path ?? [], title, author_steps, state.expectations]));
   const body = {
-    schema: BRIEF_SCHEMA, item, question: read.checks.some((check) => check.min !== undefined) ? [...AUDIT_QUESTION, AUDIT_RANGES] : AUDIT_QUESTION,
-    ...(scope.path?.length ? { path: scope.path } : {}), ...(title && !scope.path?.includes(title) && !author_steps.some((step) => step.text === title) ? { intent: title } : {}),
+    schema: BRIEF_SCHEMA, item, question: [...AUDIT_QUESTION, ...(read.checks.some((check) => check.min !== undefined) ? [AUDIT_RANGES] : []), ...(scope.notes?.length ? [NOTES_QUESTION] : [])],
+    ...(scope.path?.length ? { path: scope.path } : {}), ...(scope.notes?.length ? { branch_notes: scope.notes } : {}), ...(title && !scope.path?.includes(title) && !author_steps.some((step) => step.text === title) ? { intent: title } : {}),
     ...(scope.declared !== undefined ? { runs_in: scope.declared } : {}),
     author_steps, expectations: state.expectations, ...(addresses.length ? { addresses } : {}), blocks, ...(names.length ? { lengths_counted_by_program: names } : {}), answer: AUDIT_ANSWER,
   };

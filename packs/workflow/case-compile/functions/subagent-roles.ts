@@ -68,6 +68,8 @@ export interface TaskBriefInput {
   caseRef: string;
   caseTitle?: string;
   casePath?: string[];
+  /** What the author wrote for the branches the case is in (branchNoteLines). */
+  branchNotes?: readonly string[];
   executionContext?: ExecutionScope | null;
   briefPath: string;
   frozenRunDir?: string;
@@ -408,6 +410,7 @@ export function renderTaskBrief(input: TaskBriefInput): string {
     `- Dispatch target: ${subagentType} (${role.stageName} / ${role.cliRole})`,
     `- Test case / target: ${caseRef}${input.caseTitle && input.caseTitle !== caseRef ? ' ' + input.caseTitle : ''}`,
     ...(input.casePath ? [`- Mind-map path (root to this case): ${JSON.stringify(input.casePath)}`] : []),
+    ...(input.branchNotes ?? []),
     ...(input.executionContext !== undefined ? [`- Execution scope declared by the author: ${JSON.stringify(input.executionContext)}`] : []),
     `- Round: ${round}`,
     `- Input / brief path: ${briefPath}`,

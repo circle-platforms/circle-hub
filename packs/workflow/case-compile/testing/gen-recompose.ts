@@ -144,6 +144,7 @@ export function recomposeFiles(): { writes: Array<{ path: string; text: string }
   }
   copy('authority', ['functions/recompose-authority.ts', 'tables/recompose-product.schema.json']);
   copy('recompose', ['functions/execution-context.ts']);
+  copy('recompose', ['functions/branch-notes.ts']);
   copy('recompose', [
     'functions/client-cli.ts',
     'functions/source-cache.ts',

@@ -292,6 +292,7 @@ export function projectItems(input: unknown): unknown {
       ...contextOf(found.node),
       title: found.title,
       path: found.path,
+      ...(found.branch_notes ? { branch_notes: found.branch_notes } : {}),
       tags: found.tags,
       priority: found.priority,
       autoid: found.autoid,
