@@ -684,8 +684,8 @@
     },
     {
       "path": "functions/output-trial.ts",
-      "sha256": "ff7f7aa538faeec30ea099d014855f06478511083b0e9d91cd9de3880e9c5cf6",
-      "size": 29309
+      "sha256": "6edab9724408cf48f69881b17e9b335c6ca81482295082a96ab67f7ae5eccdb0",
+      "size": 33149
     },
     {
       "path": "functions/partition-route.ts",
