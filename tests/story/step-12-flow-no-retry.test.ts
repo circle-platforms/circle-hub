@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { test } from 'node:test';
-import { STOPS, type StopKind } from '../../packs/workflow/case-compile/functions/stop-words.ts';
+import { stopWords, type StopKind } from '../../packs/workflow/case-compile/functions/stop-words.ts';
 import { COMPILE_SKIP, autoids, standardCases } from './support/compile.ts';
 import { bed, json } from './support/flow-bed.ts';
 import { runCompileFlow, type FlowRun } from './support/flow.ts';
@@ -65,7 +65,7 @@ test('S12 a refused record, a skipped plan, an audit without a verdict and a pla
   for (const id of ended) {
     const row = receipt.cases.find((one: { autoid: string }) => one.autoid === id), said = rows.find(one => one.autoid === id).stopped, kind = kinds.get(id)!;
     assert.deepEqual([row.status, row.dispatches, row.stopped], ['unrun', [], { kind, said }]);
-    assert.ok(said && row.model_claims.cause.includes(STOPS[kind]), JSON.stringify([said, row.model_claims]));
+    assert.ok(said && row.model_claims.cause.includes(stopWords(kind, said)), JSON.stringify([said, row.model_claims]));
   }
   assert.deepEqual([plan, ready].map(id => receipt.cases.find((one: { autoid: string }) => one.autoid === id).status), ['accepted', 'accepted']);
   assert.ok(existsSync(join(deliveryOf(run), 'case.xlsx')));
