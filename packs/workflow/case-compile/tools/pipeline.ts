@@ -1909,28 +1909,34 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   if (busy.length) throw new CallFailure('invalid_parameters', `还有 ${busy.length} 条没走完流水线（${busy.map((c) => c.k).join('、')}）；等它们结束再新开`, '等待所有条目走完流水线后再试');
   const refused = refusedFile === undefined ? new Map<CaseState, string>() : await refusedCases(state, refusedFile);
   for (const [c, words] of refused) stop(c, words || 'Hub 没有受理这条自动化用例');
-  const out = state.cases.filter(c => c.stage === 'stopped'), ready = state.cases.filter(c => c.stage === 'ready'), members = ready.filter(inRun);
+  const out = state.cases.filter(c => c.stage === 'stopped'), ready = state.cases.filter(c => c.stage === 'ready'), here = ready.filter(inRun);
+  // The batches of this round that are back have been on the devices: what passed there is not put at risk again, as after a round that came to its end. In a
+  // delivery run that is a workbook that passed as a whole.
+  const back = await latestReturns(roundDirectory(state.plan_dir)), ran: Ran = back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map();
+  const passedNow = state.volume ? (await settled(here, ran)).whole : new Map(here.flatMap((c) => { const found = ran.get(c.autoid); return found?.row.verdict === 'pass' ? [[c, found.dir] as const] : []; }));
+  const members = here.filter((c) => !passedNow.has(c));
   const why = (c: CaseState) => (c.stopped ?? '').slice(0, NOTE_CHARS);
   // Nothing is left to run in this round, and what passed in the rounds before still has to pass in its workbook as a whole. The new run names the one it replaces, as below.
-  if (!members.length && ready.length) return openVolume(state, open, [...ready, ...out], out, why, g, (message) => ({ ...summary(state, []), message, round: state.volume?.n ?? 0, carried: [], reworked: [], gave_up: [] }), new Map(), [], state.plan_run);
+  if (!members.length && ready.length) return openVolume(state, open, [...ready, ...out], out, why, g, (message) => ({ ...summary(state, []), message, round: state.volume?.n ?? 0, carried: [], reworked: [], gave_up: [] }), ran, [], state.plan_run);
   if (!members.length) {
     for (const c of out) exclude(c, why(c));
     return { ...summary(state, []), message: `停下的 ${out.length} 条（${out.map(c => c.k).join('、')}）不进这次编译，没有就绪的计划可以合并` };
   }
   let n = 1;
   while (existsSync(join(workRoot(state), `reopen-${n}`))) n++;
-  const base = join(workRoot(state), `reopen-${n}`), excluded = [...state.cases.filter((c) => c.stage === 'excluded'), ...out, ...ready.filter((c) => !inRun(c))].map((c) => c.autoid);
+  const base = join(workRoot(state), `reopen-${n}`), excluded = [...state.cases.filter((c) => c.stage === 'excluded'), ...out, ...ready.filter((c) => !members.includes(c))].map((c) => c.autoid);
   const carryArgs = excluded.length ? ['--exclude', excluded.join(',')] : [];
   // Reopening after a write or gate stopped replaces a possibly unsubmitted plan. Name its successor while the
   // booking still stands, so an ended compile does not keep its workflow pack active (M16, 2026-12-20).
   const { opened, carriedBy } = await stageCarriedRun(state, open, base, excluded, '新的脚本编写运行', members, carryArgs, g, undefined, state.plan_run);
   await switchRun(state, opened.target, opened.planDir, opened.openFile);
+  for (const [c, dir] of passedNow) { c.passed_in = dir; c.device_passed = true; if (state.volume) c.whole = true; }
   for (const c of out) exclude(c, why(c));
   const actions: Action[] = [];
   const { carried, regated } = await takeCarried(state, members, carriedBy, g, actions);
   await fill(state, g, actions, (c, error) => stop(c, `重新创建运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`));
   const step = summary(state, actions);
-  const message = `新开脚本编写运行 ${opened.target}（${opened.openFile}）：${carried.length} 条就绪的计划已原样结转${regated ? `，${regated} 条重新过关口` : ''}${out.length ? `；停下的 ${out.length} 条不进这次编译（${out.map((c) => c.k).join('、')}）` : ''}。${step.message}`;
+  const message = `新开脚本编写运行 ${opened.target}（${opened.openFile}）：${carried.length} 条就绪的计划已原样结转${regated ? `，${regated} 条重新过关口` : ''}${passedNow.size ? `；这一轮已经测试执行正确的 ${passedNow.size} 条不再执行` : ''}${out.length ? `；停下的 ${out.length} 条不进这次编译（${out.map((c) => c.k).join('、')}）` : ''}。${step.message}`;
   return { ...step, message };
 }
 

@@ -1095,6 +1095,23 @@ test('a workbook that passed as a whole is not run again: a round runs the cases
   assert.deepEqual([state.volume, openCalls(t.calls).length, state.cases.map((row) => row.device_rounds ?? 0)], [{ n: 2, result: 'passed' }, 3, [0, 1, 0, 0]], 'a round is counted where a case did not pass in it');
 });
 
+test('a round opened anew while some of its batches are back keeps what passed there: in a round each case, in a delivery run each workbook that passed as a whole', async () => {
+  const half = async (rows: Array<'pass' | 'fail'>, volume?: { n: number }) => {
+    const { state, t } = await afterDevice(([a, b]) => [{ item: a, verdict: rows[0] }, { item: b, verdict: rows[1] }], { count: 4 });
+    state.cases.forEach((row, n) => { row.batch = n < 2 ? 1 : 2; }); if (volume) state.volume = volume;
+    await writeFile('refused.json', JSON.stringify({ schema: 'merge-refused@1', plan_run: OPEN.plan_run, merge_run: 'run_01mergemergemergemerge0', cases: [{ item: 'doc:03', requirement: 'workbook_verified', words: '合成：工作簿第 3 行和计划不一致' }] }));
+    const step = await reopen(state, OPENED, 'refused.json', gates(t.run));
+    return { message: step.message, left: flagOf(openCalls(t.calls).at(-1)!, '--exclude')!.split(',').map((autoid) => state.cases.findIndex((c) => c.autoid === autoid)), kept: state.cases.map((c) => [c.stage, c.passed_in, c.whole]) };
+  };
+  const round = await half(['pass', 'fail']);
+  assert.deepEqual([round.left, round.kept], [[3, 0], [['ready', 'returns-1', undefined], ['ready', undefined, undefined], ['ready', undefined, undefined], ['excluded', undefined, undefined]]]);
+  assert.match(round.message, /这一轮已经测试执行正确的 1 条不再执行/);
+  const whole = await half(['pass', 'pass'], { n: 1 });
+  assert.deepEqual([whole.left, whole.kept.slice(0, 3)], [[3, 0, 1], [['ready', 'returns-1', true], ['ready', 'returns-1', true], ['ready', undefined, undefined]]]);
+  const part = await half(['pass', 'fail'], { n: 1 });
+  assert.deepEqual([part.left, part.kept.slice(0, 3)], [[3], [['ready', undefined, undefined], ['ready', undefined, undefined], ['ready', undefined, undefined]]], 'a workbook one case of which did not pass runs again with all its cases');
+});
+
 test('a state that 3.38 wrote goes on: its rounds and its delivery volumes ran every case, and a round was counted for a pass too', async () => {
   const round = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]);
   for (const row of round.state.cases) row.device_rounds = 1;
