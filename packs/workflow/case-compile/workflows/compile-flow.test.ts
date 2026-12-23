@@ -552,6 +552,58 @@ test('an analysis that got no answer is not recorded as made: a round in which n
   assert.deepEqual([(await never.run(startArgs())).status, (await never.run(startArgs())).status], ['stopped', 'done']);
 });
 
+const analysisAsks = (labels: readonly string[]): string[] => labels.filter((label) => label.startsWith('失败分析 ')).map((label) => label.split(' ')[1]!);
+
+// Matrix row 083: the model service had limited the rate, and 34 and 10 cases of one compile went on without an analysis of their round.
+test('an analyst that gave no answer is asked again once the others have ended, twice at most, and one whose answer came is not, whether the answer was taken or refused', async () => {
+  const silent = new Map([[autoidOf(1), 1], [autoidOf(2), 2], [autoidOf(3), 9]]), ended: string[] = [];
+  const slow = { judged: '无结论：合成（模型的判断，未经确认）', cause: '合成原因', remedy: '合成下一步', evidence: LOG_LINE };
+  const world = await makeWorld({ cases: 5, verdict: (run) => (run < 2 ? 'fail' : 'pass'), attributor: ({ autoid, attempt }) => {
+    if (autoid === autoidOf(0)) return new Promise((done) => setTimeout(() => { ended.push('00 after ' + analysisAsks(world.started).length); done(slow); }, 40));
+    return attempt <= (silent.get(autoid) ?? 0) ? null : autoid === autoidOf(4) ? '合成：没有结构的回答' : undefined;
+  } });
+  const result = await world.run(startArgs());
+  assert.equal(result.status, 'done', String(result.reason));
+  assert.deepEqual(analysisAsks(world.started), ['00', '01', '02', '03', '04', '01', '02', '03', '02', '03']);
+  assert.deepEqual(ended, ['00 after 5'], 'nobody is asked again while an analyst of the round is at work');
+  assert.deepEqual(['00', '01', '02', '03', '04'].map((k) => existsSync(join('notes', k + '.json'))), [true, true, true, false, false]);
+  assert.equal(world.totals.失败分析, 10, 'the client counts its progress against the agents the stage was sent');
+  // The one that never answered is treated as before: its writer goes on without an analysis of the round, and that is not recorded as an analysis that was refused.
+  const failures = Object.keys(readJson('compile-checkpoint.json').idempotency).filter((key) => key.includes(':analysis_unavailable:'));
+  assert.deepEqual(failures, ['.:analysis_unavailable:04:1']);
+  assert.deepEqual(readJson('pipeline.json').cases.map((c: { prior: Array<{ notes?: string }> }) => c.prior[0]!.notes), ['notes', 'notes', 'notes', undefined, undefined]);
+});
+
+test('a round in which no analyst ever answers stops the launch once, after each was asked three times, and the next launch asks as often before it goes on', async () => {
+  const world = await makeWorld({ cases: 2, verdict: (run) => (run < 2 ? 'fail' : 'pass'), attributor: () => null });
+  const stopped = await world.run(startArgs());
+  assert.equal(stopped.status, 'stopped');
+  assert.match(String(stopped.reason), /^暂时不可用：2 条失败分析都没有得到回答（失败分析 00 的子代理没有交回结果）。等模型服务恢复后/);
+  assert.deepEqual([analysisAsks(world.started), world.commands.some((c) => c.includes(' rework '))], [['00', '01', '00', '01', '00', '01'], false]);
+  assert.equal((await world.run(startArgs())).status, 'done');
+  assert.equal(analysisAsks(world.started).length, 12);
+});
+
+test('a launch that ends at any command of the failure analyses is followed by one that asks for what has no answer yet, and for nothing that is recorded', async () => {
+  const ends: string[] = [];
+  for (let at = 1; ends.at(-1) !== 'pipeline.ts rework'; at++) {
+    let seen = 0, off = false;
+    // Three cases fail: the first is answered, the second at the second ask, and the answer of the third is refused.
+    const world = await makeWorld({ cases: 3, verdict: (run) => (run < 2 ? 'fail' : 'pass'),
+      attributor: ({ autoid, attempt }) => (autoid === autoidOf(1) && attempt === 1 ? null : autoid === autoidOf(2) ? '合成：没有结构的回答' : undefined),
+      intercept: (tool, argv) => { if (tool === 'task-brief.ts' || seen > 0) off ||= ++seen === at; if (off) ends[at - 1] ??= tool + (tool === 'pipeline.ts' ? ' ' + argv[0] : ''); return off ? Promise.reject(new Error('合成：客户端停下了')) : undefined; } });
+    assert.equal((await world.run(startArgs())).status, 'stopped');
+    const said = 'ended at ' + at + ', ' + ends[at - 1], failures = Object.keys(readJson('compile-checkpoint.json').idempotency);
+    const recorded = ['00', '01', '02'].filter((k) => existsSync(join('notes', k + '.json')) || failures.includes('.:analysis_unavailable:' + k + ':1'));
+    off = false; seen = -1000;
+    const begun = world.started.length, next = await world.run(startArgs());
+    assert.equal(next.status, 'done', said + ': ' + String(next.reason));
+    assert.deepEqual(analysisAsks(world.started.slice(begun)).filter((k) => recorded.includes(k)), [], said + ': what was recorded is not asked for again');
+    assert.deepEqual([['00', '01', '02'].map((k) => existsSync(join('notes', k + '.json'))), world.deviceRuns.n], [[true, true, false], 2], said);
+  }
+  assert.deepEqual(ends, ['task-brief.ts', 'task-brief.ts', 'task-brief.ts', 'pipeline.ts note', 'pipeline.ts checkpoint', 'pipeline.ts note', 'pipeline.ts checkpoint', 'pipeline.ts rework']);
+});
+
 test('failure analysis notes leave out a passage that is not the device\'s, keep UTF-8/quotes via pipeline.ts note, and assemble hints stop cleanly', async () => {
   const good = { judged: '无结论：设备不认这条命令（模型的判断，未经确认）', cause: '设备回答未知命令', remedy: '改用手册里的写法后再上机', evidence: LOG_LINE };
   const wRefused = await makeWorld({ verdict: (r) => (r < 2 ? 'fail' : 'pass'), attributor: ({ attempt }) => (attempt === 1 ? { ...good, evidence: '非原话' } : good) });
