@@ -626,6 +626,12 @@ test('a line of a specification that the recomposition run is bound to closes a 
   assert.ok(report.includes(`**证据，规格书原话**，文件“合成规格.md”第 5 行，在“功能描述”一节，已按照规则检查原文。\n${fenced(conflict.manual)}`), report);
   const unbound = await settled({ ...conflict, manual: '名字里有空格时只计数', reference: 'src:' + sha256(other) });
   assert.deepEqual([unbound.found.closing, unbound.found.pending?.length > 0], [undefined, true]);
+  // The Hub does not hand the file out any more: its quotes stay unchecked, and the delivery is made.
+  const gone = await hub(undefined, undefined, {}, {}, undefined, false, [text], 'recorded', 'served', { ...recomposed, sources: [{ slot: 'evidence', reference }] }, { sha: sha256(text), mode: 'absent' }); t.after(gone.close);
+  const out = join(await mkdtemp(join(tmpdir(), 'cc-delivery-')), 'out'), written = await run(gone, await notes({ ...NOTES, [CASES[1]]: { judged: '合成判断', remedy: '合成取舍', evidence: '第 3 步断言没有命中', author_conflict: conflict } }), out);
+  assert.equal(written.code, 0, written.stderr);
+  const unread = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8')).cases[1];
+  assert.equal(unread.closing, undefined); assert.match(unread.pending.join('；'), /尚未取得可用于逐字检查的规格书/);
 });
 
 test('invalid conflict quotes or unavailable citations remain case-local while wrong root and digest reject the batch', async (t) => {

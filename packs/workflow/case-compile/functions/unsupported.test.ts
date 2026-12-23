@@ -37,6 +37,7 @@ test('what the marked rows say is kept for a report, once each, whatever its wor
 
 test('the device confirms what the specification says when the case ran and failed and the analysis attributes it to the target with evidence of the device output', () => {
   assert.equal(confirmedUnsupported(base()), true);
+  assert.equal(confirmedUnsupported(base({ note: note({ author_conflict: { author: 'a', manual: 'm', reference: `src:${'d'.repeat(64)}` } }) })), true, 'a conflict with the specification says what the record says');
 });
 
 test('a host traceback does not overrule the device sessions that establish the refusal', () => {

@@ -5,6 +5,7 @@ import NOTES from '../tables/plan-ir-notes.json' with { type: 'json' };
 import { searchPattern } from './block-runtime.ts';
 import { failedChecksOfLog, withoutPacked } from './failure-packet.ts';
 import { HOST_WIDTH_LINE } from './generated/skills/command-tools/plan-lowering/host-file.ts';
+import { quotesSpecification } from './generated/skills/failure-attribution/attribution/index.ts';
 import { collapseText } from './length-literals.ts';
 import { numberCheck, numberSaidEnglish } from './number-check.ts';
 import { MISSING_STEP_TRUNCATION_MSG, type DeviceReturnEvidence, type PlanExpectSummary, type PriorAttributionItem, type PriorPlanSnapshot, type PriorRoundRecord, type StepDeviceExcerpt } from './rework-history.ts';
@@ -98,7 +99,7 @@ function shown(reply: readonly string[]): string[] {
 function analysisLines(item: PriorAttributionItem): string[] {
   return [`- ${oneLine(item.judged)}`, ...(item.cause ? [`- Cause: ${oneLine(item.cause)}`] : []), ...(item.remedy ? [`- Proposed for the next plan: ${oneLine(item.remedy)}`] : []),
     ...(item.defectCandidate ? [`- It takes this for a defect of the product: expected ${oneLine(item.defectCandidate.expected)}; seen ${clip(oneLine(item.defectCandidate.actual), CAUSE_CHARS)}`] : []),
-    ...(item.authorConflict ? [`- It sees a conflict between the author (${oneLine(item.authorConflict.author)}) and the manual (${oneLine(item.authorConflict.manual)})`] : [])];
+    ...(item.authorConflict ? [`- It sees a conflict between the author (${oneLine(item.authorConflict.author)}) and the ${quotesSpecification(item.authorConflict.reference) ? 'specification' : 'manual'} (${oneLine(item.authorConflict.manual)})`] : [])];
 }
 
 /** The commands the device did not take, those the executor sends of itself left out: at which prompt, and what it said. */

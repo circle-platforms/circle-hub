@@ -58,6 +58,9 @@ test('where one of the conditions is missing nothing holds: an answer that diffe
   assert.equal(await settle(AGAIN, [FIRST, ['c2', 'returns-1', logOf({ command: 'show gadget', limit: '17000', asks: '9999' })]]) !== undefined, true, 'the answer to another command says nothing of this one');
   assert.equal(await settle(logOf({ asks: '17', limit: '16' }), [['c1', 'returns-1', logOf({ asks: '17', limit: '16' })]], { authored: ['第 17 条：显示上限 17'] }), undefined, 'a small number stands in a sentence by chance');
   assert.equal(await settle(logOf({ asks: 'w1', minute: 40 }), [['c1', 'returns-1', logOf({ asks: 'w1' })]], { authored: ['显示 w1'] }), undefined, 'the answer lacks no word of the check');
+  const counted = (text: string): [string, Run[]] => [logOf({ asks: `${text} 3 times`, minute: 40 }), [['c1', 'returns-1', logOf({ asks: `${text} 3 times` })]]];
+  assert.equal(await settle(...counted('w1'), { authored: ['w1 is listed 3 times'] }), undefined, 'the answer has the text, only not so often');
+  assert.deepEqual((await settle(...counted('w9'), { authored: ['w9 is listed 3 times'] }))?.expected, ['w9'], 'the number that the log puts behind a text that is counted is no part of it');
 });
 
 test('the value may stand in what the manual or a bound specification says of the command that was read, and nowhere else in them', async () => {

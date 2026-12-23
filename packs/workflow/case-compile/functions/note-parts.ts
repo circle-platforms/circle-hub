@@ -64,13 +64,12 @@ export async function settleNoteParts(given: Record<string, unknown>, from: Note
     const got = passage(kept.defect_candidate.actual);
     if (typeof got === 'string') kept.defect_candidate = { ...kept.defect_candidate, actual: got }; else drop('defect_candidate', got.problem);
   }
-  for (const part of OPTIONAL) {
-    if (kept[part] === undefined) continue;
-    try {
-      const read = readNotesForModel({ cases: { [from.autoid]: { judged: '-', remedy: '-', [part]: kept[part] } } }, [from.autoid]).cases[from.autoid]!;
-      kept[part] = read[part];
-    } catch (error) { if (!(error instanceof AttributionCallError)) throw error; drop(part, error.fact); }
-  }
+  /** Keeps a part as a note holds it. One that a note does not take, a passage of a file that is too long for it as well, is left out like any other and does not cost the whole conclusion. */
+  const keep = (part: (typeof OPTIONAL)[number], value: unknown): void => {
+    try { kept[part] = readNotesForModel({ cases: { [from.autoid]: { judged: '-', remedy: '-', [part]: value } } }, [from.autoid]).cases[from.autoid]![part]; }
+    catch (error) { if (!(error instanceof AttributionCallError)) throw error; drop(part, error.fact); }
+  };
+  for (const part of OPTIONAL) if (kept[part] !== undefined) keep(part, kept[part]);
   const quoted = (text: unknown): boolean => from.deviceTexts!.some((output) => deviceQuoteMatches(output, String(text)));
   if (kept.evidence !== undefined && from.deviceTexts?.length && !quoted(kept.evidence)) drop('evidence', 'the passage is not in the device output of this round');
   if (kept.defect_candidate !== undefined && kept.author_conflict !== undefined) {
@@ -89,11 +88,11 @@ export async function settleNoteParts(given: Record<string, unknown>, from: Note
       const claim = { ...kept.author_conflict, author } as AuthorConflict, statements = await from.statements?.(claim.reference) ?? null;
       const manual = statements?.get(claim.reference), conflict = asInFile(claim, manual), foreign = manual === undefined ? null : foreignCommands(from.packet, await from.commandsOf?.(conflict.reference, conflict.manual) ?? null, from.authored.all);
       if (statements !== null && manual === undefined) drop('author_conflict', `reference ${conflict.reference.slice(0, 200)} is no entry of the manual and command tree this run locked and no specification bound to this compile`);
-      else if (quotesSpecification(conflict.reference) && saysUnsupported(conflict.manual)) drop('author_conflict', 'the line says that something is not supported; a specification can tell there what was before its change, and only the refusal of the device confirms it');
+      else if (quotesSpecification(conflict.reference) && saysUnsupported(conflict.manual)) drop('author_conflict', 'the quoted line says that something is not supported, and a specification also says so of the product before its change');
       else if (foreign !== null) drop('author_conflict', `the quoted text is about ${foreign.join(', ')}; the plan that ran does not send it and no line of the test case has these words`);
       else if (manual !== undefined && commandLeftUnnamed(conflict.reference, manual, conflict.manual)) drop('author_conflict', 'the manual paragraph says "该命令" without naming the command, so it is not known to speak of a command of this case; an entry under /commands/<command> is known to');
       else if (manual !== undefined && authorConflictProblems(from.autoid, conflict, { authored: { [from.autoid]: from.authored.all }, statements: statements! }).length) drop('author_conflict', 'manual is not in the words of what the reference names, or a quote is too short to say what conflicts');
-      else kept.author_conflict = conflict;
+      else keep('author_conflict', conflict);
     }
   }
   return { given: kept, left };

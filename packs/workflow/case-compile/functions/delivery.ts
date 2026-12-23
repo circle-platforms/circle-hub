@@ -310,8 +310,8 @@ export const reworked = (outcome: CaseOutcome): boolean => outcome.status === 'f
 export type Defects = Readonly<Record<string, DeviceDefect>>;
 /** What of such a defect is not in the words of its sources as this delivery has read them. `deviceTexts`: the output of the last run; absent for a run that this delivery does not hold. */
 function defectProblems(autoid: string, { answer, source }: DeviceDefect, ground: DeliveryGround | undefined, deviceTexts?: readonly string[]): string[] {
-  const said = source.from === 'author' ? ground?.authored[autoid] ?? [] : source.from === 'host' ? deviceTexts ?? [source.words] : [ground?.statements.get(source.reference ?? '') ?? ''];
-  const wrong = [...(deviceTexts === undefined || deviceTexts.some((text) => deviceQuoteMatches(text, answer)) ? [] : ['设备输出引文与最近一次测试执行记录不一致']), ...(said.some((text) => deviceQuoteMatches(text, source.words)) ? [] : ['预期的出处引文与原文不一致'])];
+  const unread = source.reference !== undefined && !ground?.statements.has(source.reference), said = source.from === 'author' ? ground?.authored[autoid] ?? [] : source.from === 'host' ? deviceTexts ?? [source.words] : [ground?.statements.get(source.reference ?? '') ?? ''];
+  const wrong = [...(deviceTexts === undefined || deviceTexts.some((text) => deviceQuoteMatches(text, answer)) ? [] : ['设备输出引文与最近一次测试执行记录不一致']), ...(said.some((text) => deviceQuoteMatches(text, source.words)) ? [] : [unread ? '没有读到预期的出处，引文尚未检查' : '预期的出处引文与原文不一致'])];
   return wrong.length ? [`用例 ${autoid} 拟判设备的问题，但${wrong.join('、')}，该缺陷候选未经确认`] : [];
 }
 
@@ -319,9 +319,9 @@ function defectProblems(autoid: string, { answer, source }: DeviceDefect, ground
  * `records` holds, by case, the recomposition record of the plan run that wrote the case last: the registered mark of a case the specification says
  * is unsupported is read from it (unsupported.ts), and the device confirms it only through the registered data named there.
  * `left` holds the cases the compile has left out, each with its rounds that ended without a run: they use up its rounds as the versions that ran do, and nobody goes on
- * writing it.
+ * writing it. So does a round in which a plan ran once more as it was, which is no further version: `device_rounds` counts them all.
  */
-export function closeFailed(cases: CaseOutcome[], notes: Notes, rounds: Record<string, number>, authored: Record<string, string[]>, deviceTexts: Record<string, string[]>, ground?: DeliveryGround, records?: ReadonlyMap<string, unknown>, syntaxRejected?: ReadonlyMap<string, boolean>, left: ReadonlyMap<string, Pick<CaseOutcome, 'audit_rounds' | 'unwritten_rounds'>> = new Map(), defects: Defects = {}): { cases: CaseOutcome[]; problems: string[] } {
+export function closeFailed(cases: CaseOutcome[], notes: Notes, rounds: Record<string, number>, authored: Record<string, string[]>, deviceTexts: Record<string, string[]>, ground?: DeliveryGround, records?: ReadonlyMap<string, unknown>, syntaxRejected?: ReadonlyMap<string, boolean>, left: ReadonlyMap<string, Pick<CaseOutcome, 'audit_rounds' | 'unwritten_rounds'> & { device_rounds?: number }> = new Map(), defects: Defects = {}): { cases: CaseOutcome[]; problems: string[] } {
   const plain = (text: string) => text.replace(/\r/g, '');
   const closed = cases.map((outcome): CaseOutcome => {
     const problems: string[] = [];
@@ -340,7 +340,7 @@ export function closeFailed(cases: CaseOutcome[], notes: Notes, rounds: Record<s
         return { ...outcome, ...(rounds[outcome.autoid] === undefined ? {} : { rounds: rounds[outcome.autoid] }), closing: 'unsupported' as const, unsupported: { statement: statedUnsupported(record) } };
       }
       if (!reworked(outcome)) return outcome;
-      const used = rounds[outcome.autoid] ?? 0, without = left.get(outcome.autoid);
+      const used = rounds[outcome.autoid] ?? 0, isOut = left.has(outcome.autoid), { device_rounds: ran = 0, ...without } = left.get(outcome.autoid) ?? {};
       const candidate = notes.cases[outcome.autoid]?.defect_candidate;
       if (candidate) {
         const wrong: string[] = [];
@@ -350,13 +350,13 @@ export function closeFailed(cases: CaseOutcome[], notes: Notes, rounds: Record<s
         problems.push(`用例 ${outcome.autoid} 拟判设备的问题，但模型提交的${wrong.join('、')}，该缺陷候选未经确认`);
         return outcome;
       }
-      if (used + (without?.audit_rounds ?? 0) + (without?.unwritten_rounds ?? 0) >= MAX_ROUNDS) return { ...outcome, rounds: used, ...without, closing: 'authoring_failure' as const };
+      if (Math.max(used, ran) + (without.audit_rounds ?? 0) + (without.unwritten_rounds ?? 0) >= MAX_ROUNDS) return { ...outcome, rounds: used, ...without, closing: 'authoring_failure' as const };
       const dropped = droppedPass(outcome);
       if (dropped) {
         problems.push(`用例 ${outcome.autoid} 最近一次测试执行状态未知，设备输出有执行失败原话“${dropped.line.length > 160 ? `${dropped.line.slice(0, 160)}…` : dropped.line}”，自动化用例没有检查这一行。下一步由编写模型检查这行设备输出，或改用不会执行失败的观察，改好自动化用例再一起做测试执行。已验证 ${used} 份不同自动化用例，最多 ${MAX_ROUNDS} 份；同一份自动化用例重新验证不增加内容份数`)
         return outcome;
       }
-      problems.push(`已记录 ${used} 份不同内容的验证尚未通过，缺少可验证的原因归属${without ? '' : `；该条仍可在最多 ${MAX_ROUNDS} 份内容的既有预算内继续编写`}。模型自报的测试环境缺口或预置条件保持未确认，不以重复提交充当新证据`);
+      problems.push(`已记录 ${used} 份不同内容的验证尚未通过，缺少可验证的原因归属${isOut ? '' : `；该条仍可在最多 ${MAX_ROUNDS} 份内容的既有预算内继续编写`}。模型自报的测试环境缺口或预置条件保持未确认，不以重复提交充当新证据`);
       return outcome;
     };
     const evaluated = evaluate();
@@ -406,7 +406,7 @@ export function closingLine(outcome: CaseOutcome): string | null {
   if (outcome.closing === 'author_conflict') {
     const ran = outcome.history.length ? `它已测试执行 ${outcome.history.length} 次${outcome.rounds === undefined ? '' : `（已验证 ${outcome.rounds} 份不同内容）`}` : outcome.ran_before ? `它在换编译包以前测试执行过 ${outcome.ran_before} 次，换包以后没有再测试执行` : '它未执行测试';
     const source = conflictSource(outcome.conflict);
-    return `${CLOSING.author_conflict}：模型判断${source === '规格书' ? '测试用例的要求和这次编译绑定的规格书不一致' : '作者的步骤要的取值或写法，在产品自己的手册说明里被排除了'}。作者原句和${source}原句已逐字检查（见下），工具只检查了这两段原文确实存在，没有检查它们是否真的对不上，也没有判谁对：是按${source}改${source === '规格书' ? '测试用例' : '作者的步骤'}，还是作者就要照原样测，由作者或用户裁定。${ran}，裁定前不再为它测试执行，也不为凑满 ${MAX_ROUNDS} 轮再测试执行一次。下面“怎么判断的”是模型自述，不是裁定。`;
+    return `${CLOSING.author_conflict}：模型判断${source === '规格书' ? '测试用例的要求和这次编译绑定的规格书不一致' : '作者的步骤要的取值或写法，在产品自己的手册说明里被排除了'}。作者原句和${source}原句已逐字检查（见下），工具只检查了这两段原文确实存在，没有检查它们是否真的对不上，也没有判谁对：是按${source}改${source === '规格书' ? '测试用例' : '作者的步骤'}，还是作者就要照原样测，由作者或用户裁定。${ran}，${source === '规格书' ? '这次' : '裁定前'}不再为它测试执行，也不为凑满 ${MAX_ROUNDS} 轮再测试执行一次。下面“怎么判断的”是模型自述，不是裁定。`;
   }
   if (outcome.closing === 'unsupported') return `${CLOSING.unsupported}：重组时记下规格书写明这项功能不支持，这条测试用例照常写好并测试执行了 ${outcome.history.length} 次，失败分析判断设备明确拒绝，设备原话已逐字检查（见下）。不再为它返工，也不为凑满 ${MAX_ROUNDS} 轮再测试执行一次。这是模型的判断，不是裁定。`;
   if (outcome.closing === 'missing_fact' && outcome.missing) {
@@ -740,16 +740,16 @@ function head(input: ReportInput): string[] {
   else if (audit?.downgraded || audit?.wordless) lines.push(`检查设备输出后，${audit.downgraded} 条测试用例的设备输出有执行失败原话、自动化用例没有检查到，没有得出结论；${audit.wordless} 条缺少设备输出，没有得出结论。下一步由编写模型补齐检查或由用户补齐设备输出。`);
   return lines;
 }
-/** Where the second quote of a conflict stands: the build of the manual, or the line of the specification with its heading. */
-const sourcePlace = (input: ReportInput, conflict: ClosedConflict | undefined): string => {
-  const at = conflict?.specification;
-  return at === undefined ? `构建 ${input.build ?? '未知'}` : `${at.document === undefined ? '' : `文件“${at.document}”`}第 ${at.line} 行${at.heading === undefined ? '' : `，在“${at.heading}”一节`}`;
+/** Where the second quote of a conflict stands: the build of the manual, or the line of the specification with its heading, which is known of a quote that was checked. */
+const sourcePlace = (input: ReportInput, conflict: ClosedConflict): string => {
+  const at = conflict.specification;
+  return at !== undefined ? `${at.document === undefined ? '' : `文件“${at.document}”`}第 ${at.line} 行，${at.heading === undefined ? '' : `在“${at.heading}”一节，`}` : quotesSpecification(conflict.reference) ? '' : `构建 ${input.build ?? '未知'}，`;
 };
 /** A finding against the device that two runs have confirmed, written so that it can be sent on: the command, what was expected and who says so, the answer, and what the program has compared. */
-const defectLines = (defect: DeviceDefect, fence: (text: string) => string[]): string[] => ['', '**设备问题说明**，由程序核对两次测试执行的记录得出，可以转交；是不是产品缺陷由用户裁定。',
+const defectLines = (defect: DeviceDefect, fence: (text: string) => string[]): string[] => ['', '**设备问题说明**，由程序检查两次测试执行的记录得出，可以转交；是不是产品缺陷由用户裁定。',
   '', `命令“${publicWords(defect.command)}”（发到 ${defect.on}）的回答里应有“${publicWords(defect.text)}”，实际没有${defect.expected.join() === defect.text ? '' : missingWords(defect)}。预期的出处，${defectSource(defect)}：`, ...fence(publicWords(defect.source.words)),
   '', '得到的回答，最近一次测试执行的记录原文：', ...fence(defect.answer),
-  '', `核对过的事实：同一份自动化用例测试执行两次，这项检查都没有通过，回答除时间、端口、编号和计数以外相同；这次编译里有 ${defect.runs} 次测试执行${defect.host ? '留有测试主机的输出' : '读过这条命令的回答'}，都没有${missingWords(defect)}。`];
+  '', `检查过的事实：同一份自动化用例测试执行两次，这项检查都没有通过，回答除时间、端口、编号和计数以外相同；这次编译里有 ${defect.runs} 次测试执行${defect.host ? '留有测试主机的输出' : '读过这条命令的回答'}，都没有${missingWords(defect)}。`];
 function section(input: ReportInput, outcome: CaseOutcome, level = '##'): string[] {
   const note = input.notes.cases[outcome.autoid];
   const prose = (text: string): string => (reportableProse(text) ? reportStatement(text) : '模型说明含内部引用，尚未形成供用户阅读的说明');
@@ -776,7 +776,7 @@ function section(input: ReportInput, outcome: CaseOutcome, level = '##'): string
     ...(outcome.defect ? defectLines(outcome.defect, fence) : []),
     ...(candidate ? ['', `模型提出的复现步骤（未确认） ${candidate.repro}`] : []),
     ...(candidate && !outcome.defect ? ['', outcome.closing === 'device_defect' ? '测试用例原句，已逐字检查' : '模型提出的测试用例原句，检查未通过', ...fence(candidate.expected), '', outcome.closing === 'device_defect' ? '设备输出，已逐字检查' : '模型提出的设备输出，检查未通过', ...fence(candidate.actual)] : []),
-    ...(conflict ? ['', outcome.closing === 'author_conflict' ? '**证据，测试用例原句**，已按照规则检查原文。' : '**模型提出的测试用例原句**，未取得完整的逐字检查依据。', ...fence(conflict.author), '', outcome.closing === 'author_conflict' ? `**证据，${conflictSource(conflict)}原话**，${sourcePlace(input, outcome.conflict)}，已按照规则检查原文。` : `**模型提出的${conflictSource(conflict)}原话**，${sourcePlace(input, undefined)}，未取得完整的逐字检查依据。`, ...fence(conflict.manual)] : []),
+    ...(conflict ? ['', outcome.closing === 'author_conflict' ? '**证据，测试用例原句**，已按照规则检查原文。' : '**模型提出的测试用例原句**，未取得完整的逐字检查依据。', ...fence(conflict.author), '', outcome.closing === 'author_conflict' ? `**证据，${conflictSource(conflict)}原话**，${sourcePlace(input, conflict)}已按照规则检查原文。` : `**模型提出的${conflictSource(conflict)}原话**，${sourcePlace(input, conflict)}未取得完整的逐字检查依据。`, ...fence(conflict.manual)] : []),
     ...(outcome.unsupported ? ['', '**重组时记下的规格书说明**（模型转述，未经检查）', ...(outcome.unsupported.statement ? fence(publicWords(outcome.unsupported.statement)) : ['没有写出原话'])] : []),
     ...(note.remedy && !note.absent ? ['', `**${byProgram(outcome, 'remedy') ? '' : '模型建议的'}下一步**：${prose(note.remedy)}`] : []),
   ];

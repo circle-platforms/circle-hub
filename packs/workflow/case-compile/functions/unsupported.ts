@@ -7,10 +7,10 @@
 //  - the case ran and failed (the verdict of its row in the round),
 //  - none of its commands was refused with a caret (a spelling the device did not take says nothing about the function),
 //  - the failure analysis of the round attributes the failure to the target side, the registered cause in which the target explicitly refuses
-//    and a target observation is cited (V04, attribution target_side), with no defect candidate and no author conflict,
+//    and a target observation is cited (V04, attribution target_side), with no defect candidate and no conflict with the manual; one with a specification says of the case what the record says,
 //  - the evidence of that analysis, the lines of the device output the program took for it, stands in the device output of the case word for word.
 // Whether those lines mean that the function is unsupported is the analysis's judgment: it stays a model's judgment in every report.
-import { deviceQuoteMatches, syntaxRejections, type CaseNote } from './generated/skills/failure-attribution/attribution/index.ts';
+import { deviceQuoteMatches, quotesSpecification, syntaxRejections, type CaseNote } from './generated/skills/failure-attribution/attribution/index.ts';
 import { isRecord } from './text.ts';
 
 export const SPECIFICATION_UNSUPPORTED = 'specification_unsupported';
@@ -55,6 +55,6 @@ export function confirmedUnsupported(input: UnsupportedCase): boolean {
   const { note } = input;
   if (!markedUnsupported(input.record) || !input.ran || input.verdict !== 'fail') return false;
   if (input.syntaxRejected ?? input.deviceTexts.some((text) => syntaxRejections(text).length > 0)) return false;
-  if (note === undefined || note.absent === true || note.attribution !== 'target_side' || note.defect_candidate !== undefined || note.author_conflict !== undefined) return false;
+  if (note === undefined || note.absent === true || note.attribution !== 'target_side' || note.defect_candidate !== undefined || (note.author_conflict !== undefined && !quotesSpecification(note.author_conflict.reference))) return false;
   return typeof note.evidence === 'string' && note.evidence !== '' && input.deviceTexts.some((text) => deviceQuoteMatches(text, note.evidence!));
 }
