@@ -879,8 +879,8 @@
     },
     {
       "path": "functions/round-position.ts",
-      "sha256": "003340944872aad22a8d86ece13619c3f00ad7a64a5abfc2bcaaedfbb872b3b6",
-      "size": 45521
+      "sha256": "a4e0912247cb55de1603f32a43118cc2d047c56ea1e16f648ba94f09f29502e3",
+      "size": 52735
     },
     {
       "path": "functions/runner-version.ts",
@@ -1569,23 +1569,23 @@
     },
     {
       "path": "tools/open-merge.cli.json",
-      "sha256": "7187a7e3e43366618b1544cc78278861cfb4ed804d35214763737b86c898591b",
-      "size": 2151
+      "sha256": "2431c694a762c9bd23895932b98165fbbcdb69a87c130fc0c3752860f88fc1f6",
+      "size": 2321
     },
     {
       "path": "tools/open-merge.ts",
-      "sha256": "6c813c15bc8dbb12e0a8e8b0ae5222a13e4b6d735a6a03814025e24c7e947ab9",
-      "size": 34629
+      "sha256": "5b5954e6b7a8af0622b880d03f2d5181ac543b40f4c6089b2b4a8bbd93a0fa11",
+      "size": 36056
     },
     {
       "path": "tools/pipeline.cli.json",
-      "sha256": "777983480fc04896ec3ea43210b306523dc5ade667625b74935d688070a72988",
-      "size": 7541
+      "sha256": "872462fb9c5f82687576db82031060b6f4aac5982d1180a234641659fbad126f",
+      "size": 8041
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "faa50206cee773e41d252fcdb46c070dfd8fa4593f6ad75af290a5a2a1f90d69",
-      "size": 321078
+      "sha256": "7c5f53f456994b7ce2c91e041fd0842a402848a43293a8558c91c1270f3c70f0",
+      "size": 323695
     },
     {
       "path": "tools/plan-fields.md",
@@ -1654,13 +1654,13 @@
     },
     {
       "path": "workflows/compile-flow.commands.json",
-      "sha256": "1f77e3c230bd4eba0b7dc6ad7438436743c64d62e0978e9d9dcbbd7a0e6416ab",
-      "size": 10046
+      "sha256": "4808f9ccfea65ba0bec992324afb40daea6383938105d784873fd81d8d1bbae5",
+      "size": 10166
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "06a5a9b6217f4a0e8f53aeff6af6a2c139c0d2215a3cb7abb4ed76fa2c055d7f",
-      "size": 83647
+      "sha256": "e108f1e76ef88bde14680682581b00fb107f9fba02b3076dc9f2d968886a5ac7",
+      "size": 89429
     }
   ]
 }

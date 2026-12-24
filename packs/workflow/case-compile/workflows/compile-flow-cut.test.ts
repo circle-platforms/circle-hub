@@ -4,7 +4,7 @@
 // On 2026-12-23 a review that did this found a renewal that had half written a carried plan over the finished one: every later start failed. The review after it cut
 // the records the Hub had accepted: the compile ended, and the case was gone.
 import assert from 'node:assert/strict';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { cutAt, power } from '../testing/power.ts';
@@ -17,13 +17,17 @@ const cases = (): string => (kept().cases ?? []).map((c) => `${c.k} ${c.stage}${
 /** The Hub accepts every record that is handed in, and the tool keeps its whole answer beside them, as submit-records.ts does. */
 const keepAnswer = (dir: string, count: number): void => writeFileSync(join(dir, 'answer-1000-1.txt'), '合成答复\n供模型引用\n' + JSON.stringify({ call_result: 'ok', acceptance: 'accepted', record: 'rec:' + 'e'.repeat(64), result: { partitions: { accepted: Array.from({ length: count }, (_, n) => ({ item: 'n/r0' + n, requirements: [{ requirement: 'record', status: 'satisfied', claims: [] }] })) } } }));
 
-/** `failed`: the first case fails on the device in the first round. `sent back`: the audit sends the plans of the second case back in it, and the writes are counted from there on. `waits`: so it does, and that round is not merged before the pack is published anew. `nothing`: the first case fails, and both writers of its second round hand back that they are blocked; the writes are counted from the first of them on. */
-type Way = 'failed' | 'sent back' | 'waits' | 'nothing';
+/** `failed`: the first case fails on the device in the first round. `sent back`: the audit sends the plans of the second case back in it, and the writes are counted from there on. `waits`: so it does, and that round is not merged before the pack is published anew. `nothing`: the first case fails, and both writers of its second round hand back that they are blocked; the writes are counted from the first of them on. `early`: the first case fails in a batch that goes to the devices while the second is still written. `late`: a batch goes without its last case, which is still written, and so is the other batch. */
+type Way = 'failed' | 'sent back' | 'waits' | 'nothing' | 'early' | 'late';
 /** One compile of two cases with a round more than the first, delivered, and gone on with under a new pack; `at` is the write that is cut. How the last launch ended, and the cases after each of the two parts. */
 async function compile(at: number, way: Way): Promise<{ ended: string; writes: number; cut: string; cases: string[] }> {
-  let updated = false, counting = way === 'failed';
+  let updated = false, counting = ['failed', 'early', 'late'].includes(way);
   cutAt(counting ? at : 0);
-  const w = await makeWorld({ cases: 2, batchSize: 1, verdict: (run, autoid) => ((way === 'failed' || way === 'nothing') && run === 1 && autoid === autoidOf(0) ? 'fail' : 'pass'),
+  // The writers that are held end when the first batch is back. One whose launch is over leaves nothing, as the subagents of a client that is gone.
+  let launches = 0;
+  const held = way === 'early' ? /^编写 01/ : way === 'late' ? /^编写 0[23]/ : undefined;
+  const w = await makeWorld({ cases: way === 'late' ? 4 : 2, batchSize: way === 'late' ? 3 : 1, ...(held ? { meanwhile: true as const, ends: async (label: string) => { const mine = launches; while (held.test(label) && mine === launches && !power.off && !existsSync(join('returns-1', 'index.json'))) await new Promise((done) => setTimeout(done, 1)); return mine === launches && !power.off; } } : {}),
+    verdict: (run, autoid) => (['failed', 'nothing', 'early', 'late'].includes(way) && run === 1 && autoid === autoidOf(0) ? 'fail' : 'pass'),
     attributor: () => ({ judged: '未通过', cause: '合成', remedy: '合成', evidence: LOG_LINE, attribution: 'target_side' }),
     writes: (label) => {
       // By the writers the round has had, for one that was at work when the machine went off is called again.
@@ -48,6 +52,7 @@ async function compile(at: number, way: Way): Promise<{ ended: string; writes: n
   for (const phase of ['first', 'renewed']) {
     updated = phase === 'renewed';
     for (let launch = 0; launch < 4; launch++) {
+      launches++;
       const said = await w.run(startArgs()).catch((error: Error) => ({ status: 'threw', reason: error.message }));
       if (power.off) { power.off = false; continue; }
       ended = said.status === 'done' ? 'done' : `${phase}: ${said.status}: ${String(said.reason)}`;
@@ -66,12 +71,16 @@ for (const [way, name, least, expected] of [
   ['sent back', 'so does one in which the audit sent the plan of a case back twice, and the case has its next round', 30, [`${ONCE}, 1 audit round`, ONCE]],
   ['waits', 'and one that goes on under a new pack while such a case waits for its next round', 20, ['00 ready, 01 excluded, next round', ONCE]],
   ['nothing', 'and one in which both writers of a round left a case without a new plan', 20, ['00 ready, 1 round without a plan, 01 ready', ONCE]],
+  ['early', 'and one of which a batch went to the devices while the other was still written', 40, [ONCE, ONCE]],
+  ['late', 'and one of which a batch went to the devices without its last case, which was still written', 40, [`${ONCE}, 02 ready, 03 ready`, `${ONCE}, 02 ready, 03 ready`]],
 ] as Array<[Way, string, number, string[]]>) test(name, { timeout: 300_000 }, async () => {
   const whole = await compile(0, way);
   assert.deepEqual([whole.ended, whole.writes > least, whole.cases], ['done', true, expected], JSON.stringify(whole));
   const other: string[] = [];
   for (let at = 1; at <= whole.writes; at++) {
     const one = await compile(at, way);
+    // Where a batch is on its way beside the writers, both save the checkpoint, and one compile writes it once more or less than the other.
+    if (one.cut === '' && (way === 'early' || way === 'late') && at > whole.writes - 5) break;
     assert.notEqual(one.cut, '', String(at));
     if (one.ended !== 'done' || one.cases.join() !== whole.cases.join()) other.push(`${one.cut}: ${one.ended}: ${one.cases.join(' | ')}`);
   }

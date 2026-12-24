@@ -54,6 +54,8 @@ export const meta = {
 
 const EX = { OK: 0, USAGE: 64, DATAERR: 65, UNAVAILABLE: 69, SOFTWARE: 70, TEMPFAIL: 75, NOPERM: 77, CONFIG: 78 }
 const LIMIT = 600, MERGE_SUBMIT_WAIT = 480, MERGE_STEPS_MAX = 8, WAIT_SLICE = 420, WAIT_SLICES = 12, OPEN_WAITS = 8, UNSENT_TRIES = 3, UNSENT_WAIT = 180, ANALYSIS_ASKS = 3
+// How long the devices stand idle before a batch goes to them without its last cases, in pauses of a minute: about what the run costs that these cases then have to themselves.
+const IDLE_SLICE = 60, IDLE_SLICES = 6
 const GRAPH_STEPS_MAX = 256, RECOMPOSE_DIR = 'recompose-run', PLAN_DIR = 'plan-run'
 // The pause before a merge the Hub gave no judgement of is handed in once more, and how often a launch asks a recomposer or an auditor whose call brings no answer.
 const UNJUDGED_WAIT = 120, ASKS = 3
@@ -199,9 +201,10 @@ async function pipeline(words, label, judge, run = sh) {
   if (ran.code !== EX.OK || value === null) throw toolStop(ran, 'pipeline.ts ' + words.split(' ')[0], again)
   return value
 }
-async function readPosition() {
+/** `batch`: the one batch that is asked about, where the round is at several. `after`: the seconds to wait before it is read. */
+async function readPosition(batch = undefined, after = 0) {
   const names = [['scope', ctx.scope], ['autoid', ctx.autoid], ['exclude', ctx.exclude]].filter(([, v]) => v !== undefined).map(([k, v]) => ' --' + k + ' ' + q(v)).join('')
-  const value = await pipeline('position --state ' + q(root.state) + ' --open ' + q(root.open) + ' --recompose-run ' + q(RECOMPOSE_DIR) + ' --plan-run ' + q(PLAN_DIR) + names, '读状态')
+  const value = await pipeline('position --state ' + q(root.state) + ' --open ' + q(root.open) + ' --recompose-run ' + q(RECOMPOSE_DIR) + ' --plan-run ' + q(PLAN_DIR) + names + (batch === undefined ? '' : ' --batch ' + batch) + (after ? ' --after-sec ' + after : ''), after ? '设备空着，再等 ' + after + ' 秒看有没有整批写好' : batch === undefined ? '读状态' : '读第 ' + batch + ' 批的状态')
   if (value.schema !== 'compile-position@1') throw failure(WORD.unavailable, 'pipeline.ts position 的答复不是 compile-position@1', again)
   const part = value.schedule
   ctx = part ? { ...root, part, state: part.state, open: part.open } : root
@@ -219,7 +222,9 @@ function normalizeCheckpoint(raw) {
   for (const k of ['idempotency', 'relaunch_resubmits', 'stopped_unsent', 'unsent_tries', 'batch_refusals']) if (raw[k] && typeof raw[k] === 'object') cp[k] = { ...raw[k] }
   return cp
 }
-const saveCheckpoint = (cp) => pipeline('checkpoint --state ' + q(ctx.state) + ' --result ' + base64(JSON.stringify(cp)), '写检查点')
+// One at a time, each with what the checkpoint holds when its turn comes: a batch can be on the devices while others are written, and both save it.
+let saving = Promise.resolve()
+const saveCheckpoint = (cp) => { const saved = saving.then(() => pipeline('checkpoint --state ' + q(ctx.state) + ' --result ' + base64(JSON.stringify(cp)), '写检查点')); saving = saved.catch(() => {}); return saved }
 
 // The bound ends a launch that goes round without getting on. A round or a batch not reached before is getting on, so the count starts again
 // there: a compile whose environment gives each case a batch of its own takes more steps in one round than the bound.
@@ -261,9 +266,10 @@ const withLost = (result) => {
   return roles.length && typeof result.reply === 'string' ? { ...result, reply: result.reply + '\n这次启动里没有交回结果的子代理：' + roles.join('、') + '。' } : result
 }
 
-async function writeLoop(g) {
+/** `told` is given every answer of the pipeline: it says which batches are settled. */
+async function writeLoop(g, told) {
   phase('编写')
-  const judge = g.pos.state.judge, stateArg = '--state ' + q(ctx.state), run = (words, label) => pipeline(words, label, judge), running = new Map()
+  const judge = g.pos.state.judge, stateArg = '--state ' + q(ctx.state), run = async (words, label) => { const step = await pipeline(words, label, judge); told(step); return step }, running = new Map()
   // What Circle shows of the loop. A subagent's name is its stage and the case's number, then the mind map's id of the case. A stage's
   // total is the subagents sent for it so far and the cases that have not reached it: said again only when it changes, and since saying
   // it enters that stage, the loop goes back to its own.
@@ -298,7 +304,7 @@ async function writeLoop(g) {
   const asked = new Map(), due = new Map(), silent = new Map()
   let answers = 0
   const ended = (label) => { running.delete(label); for (const { others } of due.values()) others.delete(label) }
-  const setAside = async (label, fact) => { silent.delete(label); return pipeline('stop-case ' + stateArg + ' --case ' + q(label.split(' ')[1]) + ' --reason ' + q(safe(fact)), '记录子代理结束 ' + label) }
+  const setAside = async (label, fact) => { silent.delete(label); const step = await pipeline('stop-case ' + stateArg + ' --case ' + q(label.split(' ')[1]) + ' --reason ' + q(safe(fact)), '记录子代理结束 ' + label); told(step); return step }
   let step = start(await run('resume ' + stateArg, 'resume'))
   for (;;) {
     for (const [label, { action, others }] of [...due]) if (!others.size) {
@@ -393,14 +399,15 @@ async function openCompile() {
   throw toolStop(ran, 'open-compile.ts', closed.environment_released === true ? REBOOK_NEXT : '处理这一行说的问题后' + again, closed.lines.join(''))
 }
 
-const mergeCommand = (s, plansDir, outDir, batchNo, after = 0) => nodeCmd('open-merge.ts') + ' ' + HUB + ' --open ' + q(s.open) + ' --plans ' + q(plansDir) + ' --model ' + q(ctx.model) + ' --out ' + q(outDir) + (batchNo !== undefined ? ' --batch ' + batchNo : '') + (after ? ' --after-sec ' + after : '') + ' ' + ONE()
+/** `without`: the cases of the batch that do not run with it, where it goes to the devices while others are still written. */
+const mergeCommand = (s, plansDir, outDir, batchNo, after = 0, without = s.merge.without) => nodeCmd('open-merge.ts') + ' ' + HUB + ' --open ' + q(s.open) + ' --plans ' + q(plansDir) + ' --model ' + q(ctx.model) + ' --out ' + q(outDir) + (batchNo !== undefined ? ' --batch ' + batchNo : '') + (without?.length ? ' --without ' + q(without.join(',')) : '') + (after ? ' --after-sec ' + after : '') + ' ' + ONE()
 // While a batch is on the devices the next one is made ready up to its merge run: its plan run, the Hub's judgement of its plans and its workbook need no device. On 2026-12-24 the devices stood
 // still for 270 seconds between two batches, and these steps were 100 of them. Nothing here stops the compile: when the batch has its turn, merge_step goes on from what is there, and what the Hub
 // refused is dealt with then.
 async function mergeAhead(s) {
   const { dir, batch } = s.merge.ahead, what = '提前准备第 ' + batch + ' 批'
   for (let step = 1; step <= MERGE_STEPS_MAX; step++) {
-    const ran = await sh(mergeCommand(s, s.plans.latest, dir, batch), what + '（第 ' + step + ' 步）'), op = lastJson(ran.output), meta = op?.done === false && op.metadata && typeof op.metadata === 'object' ? op.metadata : null
+    const ran = await sh(mergeCommand(s, s.plans.latest, dir, batch, 0, s.merge.ahead.without), what + '（第 ' + step + ' 步）'), op = lastJson(ran.output), meta = op?.done === false && op.metadata && typeof op.metadata === 'object' ? op.metadata : null
     if (ran.code !== EX.OK || meta === null || meta.unjudged) { log(what + '没有做完，轮到这一批时接着做：' + clip(firstLine(ran.output), 300)); return }
     if (meta.next_step === 'start_merge_run') { log('第 ' + batch + ' 批的自动化用例 Excel 已经生成，前一批的测试执行结果回来后再提交'); return }
   }
@@ -495,7 +502,8 @@ const analysisSchema = (codes) => (Array.isArray(codes) && codes.length
 const PARTS = { cause: '原因', evidence: '证据', attribution: '原因归类', defect_candidate: '设备缺陷候选', author_conflict: '测试用例与手册或规格书的冲突' }
 const partsLeftOut = (left) => [...new Set(left.map((line) => String(line).split(':')[0]))].map((part) => '“' + (PARTS[part] ?? part) + '”').join('、')
 
-async function analyze(g, s, rows) {
+/** `meanwhile`: others are still written. A model service that answers nobody is then left for the end of the round, which asks again and stops the launch. */
+async function analyze(g, s, rows, meanwhile = false) {
   phase('失败分析')
   const kept = new Set(), ASK = 'failure-attribution:failure-attributor'
   const noteKey = r => idemKey(s.round_dir, 'note', r.index + ':' + (r.prior.length + 1))
@@ -557,7 +565,7 @@ async function analyze(g, s, rows) {
   }
   // Not one answer: the model service, not these cases. The launch stops once for a round, so that the round is not spent without its analyses; the next one asks for them.
   const silentKey = idemKey(s.round_dir, 'analysis_unanswered', 'all')
-  if (tasks.length > 0 && unanswered.length === tasks.length && !Object.hasOwn(g.cp.idempotency, silentKey)) {
+  if (!meanwhile && tasks.length > 0 && unanswered.length === tasks.length && !Object.hasOwn(g.cp.idempotency, silentKey)) {
     g.cp.idempotency[silentKey] = String(unanswered.length)
     await saveCheckpoint(g.cp); g.dirty = false
     throw failure(WORD.unavailable, unanswered.length + ' 条失败分析都没有得到回答（' + clip(unanswered[0].fact, 300) + '）', '等模型服务恢复后' + again + '，它会补做这些分析')
@@ -706,6 +714,65 @@ async function compile() {
   if (ctx.stop) return stopCompile()
   phase('创建运行')
   const state = { pos: null, cp: null, cpSynced: false, dirty: false, lastMark: '', lastUnsent: null, inputsAsked: false, changed: [], resumeJudge: [], waitingAsked: false }
+  /** The folder of the plans of a merge: the one it was begun with, or a new one with the plans that are ready now. `meanwhile`: others are still written. */
+  async function plansFor(g, s, meanwhile = false) {
+    const resume = s.merge.in_progress && typeof s.plans.latest === 'string' && s.plans.latest !== '', plansDir = resume ? s.plans.latest : s.plans.dir
+    // A merge that is under way has its plans. Until its merge run is open nothing of it can be on the devices, and the hosts are looked at as they are now.
+    if (!resume || s.merge.started === undefined) {
+      // It looks at the test hosts too: what a case that was cut off left running there stands in the output of the next ones. It is told and nothing is ended.
+      const got = await pipeline('collect --state ' + q(ctx.state) + (resume ? '' : ' --out ' + q(plansDir) + (meanwhile ? ' --meanwhile yes' : '')) + ' ' + HUB + ' ' + ONE(), resume ? '看测试主机上有没有留下的进程' : '收拢就绪的计划')
+      if (typeof got.hosts_left === 'string') log(got.hosts_left)
+      if (Array.isArray(got.hosts_unread) && got.hosts_unread.length && !state.hostsUnread) { state.hostsUnread = true; log('测试主机上有没有留下的进程，这次没有读到：' + clip(got.hosts_unread.join('；'), 400)) }
+      if (!resume) { g.cp.idempotency[idemKey(s.plan_run, 'collect', plansDir)] = plansDir; g.dirty = true }
+    }
+    return plansDir
+  }
+  // Batches whose cases are all done go to the devices while others are still written. In six rounds of two compiles the devices had stood still for 42 to 82 minutes beside finished batches. The state of the
+  // compile has no lock and belongs to the loop of the writers: nothing here changes it. What stops a batch here stops neither the writing nor the launch: the round meets the batch as it was left when the writing
+  // is over, and deals with it then.
+  async function sendSettled(g, writing) {
+    const sent = new Set()
+    let idle = 0, pause
+    while (!writing.over) {
+      const whole = writing.settled.find((n) => !sent.has(n)), part = writing.partly.find((n) => !sent.has(n))
+      if (whole === undefined && part === undefined) { idle = 0; await writing.news; continue }
+      // A batch of which only the last cases are still written goes without them where no other is there for the devices: they run when the writing is over, in a run of their own.
+      if (whole === undefined && idle < IDLE_SLICES) {
+        const count = () => { idle += 1; pause = undefined }
+        pause ??= readPosition(part, IDLE_SLICE).then(count, count)
+        await Promise.race([pause, writing.news])
+        continue
+      }
+      const batch = whole ?? part
+      idle = 0
+      sent.add(batch)
+      if (await sendBatch(g, writing, batch) === 'not now') { sent.delete(batch); await writing.news }
+    }
+  }
+  async function sendBatch(g, writing, batch) {
+    const h = Object.create(g)
+    for (let before; !writing.halted;) {
+      h.pos = await readPosition(batch)
+      const s = h.pos.state, out = s.merge.run !== null || s.merge.started !== undefined
+      if (s.returns.back) {
+        const rows = (s.returns.so_far ?? []).filter((r) => r.output && !s.notes.have.includes(r.index))
+        if (rows.length) await analyze(h, s, rows, true)
+        if (h.dirty) g.dirty = true
+        return
+      }
+      if (s.merge.refused || s.unjudged || !out && writing.over) return
+      if (!out && !s.merge.can_go) return 'not now'
+      const at = JSON.stringify([s.merge, s.returns, pendingResidueChecks(h, s).length, g.cp.unsent_tries, g.cp.stopped_unsent, g.cp.relaunch_resubmits])
+      if (at === before) return
+      before = at
+      if (s.merge.run === null) {
+        if (!out) log(s.merge.unwritten ? '设备空着，第 ' + batch + ' 批先上机，不等还在写的 ' + s.merge.unwritten.join('、') + '：写好以后单独跑' : '第 ' + batch + ' 批的用例都写好了：先上机，其余的接着编写')
+        if (await mergeSegmented(h, s, await plansFor(h, s, true), s.merge.dir, batch) !== null) return
+      } else if (pendingResidueChecks(h, s).length) await nodes.residue_check(h)
+      else await nodes[returnsStep(h, s)](h)
+      if (h.dirty) g.dirty = true
+    }
+  }
   const nodes = {
     async load_position(g) {
       g.pos = await readPosition()
@@ -798,8 +865,10 @@ async function compile() {
         await saveCheckpoint(g.cp); g.dirty = false
         throw failure(WORD.unavailable, refusedJudge.reason, refusedJudge.resume_judge ? '处理判定服务停下的原因后' + again : null)
       }
+      // A batch that went to the devices while others were written is seen to its end first: in a run opened anew its cases would run once more.
+      const out = !s.returns.done && (s.merge.run !== null || s.merge.started !== undefined)
       // What passed before a renewal does not run in this round. The run for delivery has it in its workbook, and verifies it there.
-      if (s.stopped.length || s.counts.passed_already) return { event: 'reopen_stopped' }
+      if (!out && (s.stopped.length || s.counts.passed_already || s.counts.left_over)) return { event: 'reopen_stopped' }
       // The others have ended: what waits for a judgement is taken up again first, once in a launch.
       const over = { event: s.waiting?.length && !g.waitingAsked ? 'reopen_waiting' : 'deliver' }
       // Nothing left to deliver, or every workbook of what is left has passed as a whole.
@@ -810,13 +879,25 @@ async function compile() {
       if (!s.returns.done) return { event: returnsStep(g, s) }
       return s.returns.all_passed || s.volume?.result ? over : { event: 'analyze_and_rework' }
     },
-    async write_cases(g) { await writeLoop(g); return { event: 'next' } },
+    async write_cases(g) {
+      const writing = { settled: [], partly: [], over: false, halted: false }, tell = () => { const go = writing.go; writing.news = new Promise((resolve) => { writing.go = resolve }); if (go) go() }
+      tell()
+      const sending = sendSettled(g, writing).catch((error) => log('有一批没有上完机，编写结束后接着做：' + clip(String(error?.message ?? error), 300)))
+      let stop
+      try { await writeLoop(g, (step) => { writing.settled = step.settled ?? []; writing.partly = step.partly ?? []; tell() }) }
+      catch (error) { stop = error; writing.halted = true }
+      // The launch does not end before the command that is at work on a batch: the next one would begin the same step beside it.
+      writing.over = true; tell()
+      await sending
+      if (stop !== undefined) throw stop
+      return { event: 'next' }
+    },
     async resume_judge(g) {
       for (const k of g.resumeJudge) await pipeline('resume-judge --state ' + q(ctx.state) + ' --case ' + q(k), '继续原稿的判定 ' + k)
       g.resumeJudge = []
       return { event: 'next' }
     },
-    async reopen_stopped(g) { const s = g.pos.state; await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open), s.stopped.length ? '处理停下的用例，新建运行' : '以前通过过的 ' + s.counts.passed_already + ' 条这一轮不执行，新建运行', s.judge); return { event: 'next' } },
+    async reopen_stopped(g) { const s = g.pos.state; await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open), s.stopped.length ? '处理停下的用例，新建运行' : s.counts.passed_already ? '以前通过过的 ' + s.counts.passed_already + ' 条这一轮不执行，新建运行' : '后来写好的 ' + s.counts.left_over + ' 条还没有上机，新建运行', s.judge); return { event: 'next' } },
     async reopen_refused(g) { const s = g.pos.state; await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --refused ' + q(s.merge.refused), '合并被拒，新建运行', s.judge); return { event: 'next' } },
     async take_apart(g) {
       const s = g.pos.state, apart = await pipeline('apart --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --unjudged ' + q(s.unjudged), '拆开没有得到检查结论的一批')
@@ -832,15 +913,7 @@ async function compile() {
       return { event: 'next' }
     },
     async merge_step(g) {
-      const s = g.pos.state, resume = s.merge.in_progress && typeof s.plans.latest === 'string' && s.plans.latest !== '', plansDir = resume ? s.plans.latest : s.plans.dir
-      // A merge that is under way has its plans. Until its merge run is open nothing of it can be on the devices, and the hosts are looked at as they are now.
-      if (!resume || s.merge.started === undefined) {
-        // It looks at the test hosts too: what a case that was cut off left running there stands in the output of the next ones. It is told and nothing is ended.
-        const got = await pipeline('collect --state ' + q(ctx.state) + (resume ? '' : ' --out ' + q(plansDir)) + ' ' + HUB + ' ' + ONE(), resume ? '看测试主机上有没有留下的进程' : '收拢就绪的计划')
-        if (typeof got.hosts_left === 'string') log(got.hosts_left)
-        if (Array.isArray(got.hosts_unread) && got.hosts_unread.length && !g.hostsUnread) { g.hostsUnread = true; log('测试主机上有没有留下的进程，这次没有读到：' + clip(got.hosts_unread.join('；'), 400)) }
-        if (!resume) { g.cp.idempotency[idemKey(s.plan_run, 'collect', plansDir)] = plansDir; g.dirty = true }
-      }
+      const s = g.pos.state, plansDir = await plansFor(g, s)
       const handleRefused = async (refused) => {
         const refusedFile = (await readPosition()).state.merge.refused
         if (refusedFile) return { event: 'next' }

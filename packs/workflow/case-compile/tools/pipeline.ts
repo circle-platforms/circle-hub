@@ -62,10 +62,10 @@ import { recordedSessionSyntaxRejected } from '../functions/session-rejections.t
 import { extractScopeUserRulings } from '../functions/scope.ts';
 import { AttributionCallError, CLOSING, CONFLICT_CLOSING_BEFORE, culprits, deviceOutputs, failed as failedRow, leftForConflict, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, type CaseNote } from '../functions/delivery.ts';
 import { auditOpen, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
-import { COMPILE_DIRECTORIES, itemFileIn, JEV_KEY_LOCAL_STOP, JEV_KEY_STOP, judgedPlanRun, latestReturns, mergedBatches, NOTES_DIRECTORY, PLUMB_REFUSED_STOP, PLANS_PREFIX, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, SET_ASIDE_PREFIX, usedRounds } from '../functions/round-position.ts';
+import { ANALYSIS_DIRECTORY, batchesToSend, COMPILE_DIRECTORIES, itemFileIn, JEV_KEY_LOCAL_STOP, JEV_KEY_STOP, judgedPlanRun, latestReturns, mergedBatches, NOTES_DIRECTORY, PLUMB_REFUSED_STOP, PLANS_PREFIX, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, SET_ASIDE_PREFIX, usedRounds } from '../functions/round-position.ts';
 import { SCOPES, FINAL_DELIVERY, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
 import { GENERATOR } from '../functions/generate.ts';
-import { getRetrying, readSubmittedFileBytes, type RetryControl } from '../functions/hub-retry.ts';
+import { DEFAULT_TIMING, getRetrying, readSubmittedFileBytes, type RetryControl } from '../functions/hub-retry.ts';
 import { RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 
 export type Stage = 'queued' | 'recomposing' | 'accepted' | 'writing' | 'auditing' | 'ready' | 'stopped' | 'excluded';
@@ -199,6 +199,10 @@ export interface Step {
   /** Records taken along to a new recomposition run that the Hub has given no answer for yet. The next command hands them in again. */
   unanswered?: Array<{ label: string; reason: string }>;
   excluded?: Array<{ label: string; reason: string }>;
+  /** The batches whose cases have all come to the end of their writing while others are still written: they can go to the devices. One that is there already comes first. */
+  settled?: number[];
+  /** The batches of which only the last cases are still written, while no case waits for its turn: they go without these where the devices would stand idle (functions/round-position.ts). */
+  partly?: number[];
 }
 /** english: the failure line of a tool for the model whose file it refused. The one on the standard error is for people. */
 export interface ToolRun { code: number; stdout: string; stderr: string; english?: string }
@@ -1615,6 +1619,8 @@ export function summary(state: PipelineState, actions: Action[]): Step {
   return { actions, running, ready, stopped, queued, all_done: allDone, message, pending, ...(waiting.length ? { waiting } : {}), ...(unanswered.length ? { unanswered } : {}), ...(excluded.length ? { excluded } : {}) };
 }
 
+const withSettled = async (state: PipelineState, step: Step): Promise<Step> => { const { settled, partly } = await batchesToSend(state); return { ...step, ...(settled.length ? { settled } : {}), ...(partly.length ? { partly } : {}) }; };
+
 const saveState = (path: string, state: PipelineState): Promise<void> => replaceFile(path, JSON.stringify(state, null, 2) + '\n');
 
 function advanceGate(state: PipelineState, c: CaseState, g: Gates, finished: boolean): Promise<Action | null> {
@@ -2441,6 +2447,13 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   // Reopening after a write or gate stopped replaces a possibly unsubmitted plan. Name its successor while the
   // booking still stands, so an ended compile does not keep its workflow pack active (M16, 2026-12-20).
   const { opened, carriedBy } = await stageCarriedRun(state, open, base, excluded, '新的脚本编写运行', members, carryArgs, g, undefined, state.plan_run);
+  // A failure that was analysed while others were still written waits for the end of the round, which looks for the analyses in its own folder.
+  const from = roundDirectory(state.plan_dir);
+  for (const c of ready.filter((one) => failedNow.includes(one) || one.failed_in !== undefined)) for (const [dir, name] of [[NOTES_DIRECTORY, `${c.plan.index}.json`], [ANALYSIS_DIRECTORY, `${c.plan.index}.hints.json`]] as const) {
+    if (!existsSync(join(from, dir, name))) continue;
+    await mkdir(join(base, dir), { recursive: true });
+    await copyFile(join(from, dir, name), join(base, dir, name));
+  }
   await switchRun(state, opened.target, opened.planDir, opened.openFile);
   for (const [c, dir] of passedNow) { c.passed_in = dir; c.device_passed = true; if (state.volume) c.whole = true; }
   for (const c of failedNow) c.failed_in = ran.get(c.autoid)!.dir;
@@ -2937,8 +2950,9 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   return { ...step, message };
 }
 
-export async function collect(state: PipelineState, out: string): Promise<{ copied: number; stopped: Array<{ autoid: string; reason: string }>; not_done: string[]; reviewed?: Array<{ autoid: string; notes: string[] }>; excluded?: Array<{ autoid: string; reason: string }> }> {
-  const notDone = state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'stopped' && c.stage !== 'excluded').map((c) => c.k);
+/** `meanwhile`: one batch goes to the devices while others are still written, and the plans that are ready now are collected. */
+export async function collect(state: PipelineState, out: string, meanwhile = false): Promise<{ copied: number; stopped: Array<{ autoid: string; reason: string }>; not_done: string[]; reviewed?: Array<{ autoid: string; notes: string[] }>; excluded?: Array<{ autoid: string; reason: string }> }> {
+  const notDone = meanwhile ? [] : state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'stopped' && c.stage !== 'excluded').map((c) => c.k);
   if (notDone.length) throw new CallFailure('invalid_parameters', `还有 ${notDone.length} 条没走完流水线（${notDone.join('、')}）；等它们结束再收拢`, '等待所有条目走完流水线后重试');
   await mkdir(out, { recursive: true });
   let copied = 0;
@@ -3371,13 +3385,19 @@ export interface ScheduleView { number: number; total: number; state: string; op
  * not delivered is gone on with whatever the launch names (decision 244).
  */
 type LaunchPosition = Awaited<ReturnType<typeof position>> & { schedule?: ScheduleView; launch?: { subject: string; build: string; booking: string; install_run?: string } };
-export async function positionOf(root: { state: string; open: string; recomposeDir: string; planDir: string }, asks: { scope?: string; autoid?: string; exclude?: string }): Promise<LaunchPosition> {
+/** The number of a batch as a command line has it. */
+function batchNumber(value: string): number {
+  if (!/^[1-9][0-9]*$/.test(value)) throw new CallFailure('invalid_parameters', `--batch 收到 ${value.slice(0, 40)}，只能写从 1 开始的整数批号`, '改成这一轮的批号后重试');
+  return Number(value);
+}
+
+export async function positionOf(root: { state: string; open: string; recomposeDir: string; planDir: string; batch?: number }, asks: { scope?: string; autoid?: string; exclude?: string }): Promise<LaunchPosition> {
   const index = await readSchedule(root.open);
   if (index === null) return position({ ...root, asks });
   const now = activeScope(index), paths = scopePaths(index, root);
   const first = await readJson(root.open) as { selection?: { asked?: unknown; cases?: string[] }; install_run?: string };
   const empty = now.complete && index.scopes.every(row => row.delivery === null);
-  const current: LaunchPosition = await position({ ...paths, dir: now.dir, ...(index.final || empty ? { asks } : {}), ...(typeof first.selection?.asked === 'string' ? { asked: first.selection.asked, cases: first.selection.cases } : {}) });
+  const current: LaunchPosition = await position({ ...paths, dir: now.dir, ...(root.batch === undefined ? {} : { batch: root.batch }), ...(index.final || empty ? { asks } : {}), ...(typeof first.selection?.asked === 'string' ? { asked: first.selection.asked, cases: first.selection.cases } : {}) });
   if (empty && index.final === undefined && !(isRecord(current.checkpoint?.idempotency) && current.checkpoint.idempotency['compile:deliver:nothing'] === 'done')) delete current.opened.other_cases;
   // There may be no open file at the next position yet. A new launch still has to compare its arguments with the original request.
   current.launch = { subject: index.subject, build: index.build, booking: index.booking, ...(first.install_run ? { install_run: first.install_run } : {}) };
@@ -3429,20 +3449,20 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
     if (command === 'resume') {
       const a = parseCliOptions(rest, { state: true, hub: true, plumb: false }, 'pipeline.ts resume --state <文件> --hub <MCP地址> --plumb <Plumb地址>') as Record<string, string>;
       const { state, gates } = await serviceState(a);
-      return reply(a.state, state, await resume(state, gates));
+      return reply(a.state, state, await withSettled(state, await resume(state, gates)));
     }
     if (command === 'next') {
       const a = parseCliOptions(rest, { state: true, finished: true, hub: true, plumb: false, defer: false, 'not-returned': false, blocked: false }, "pipeline.ts next --state <文件> --finished '<标签>' [--defer yes] [--not-returned '<编写没有交回的事实>'] [--blocked yes] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
       for (const name of ['defer', 'blocked']) if (a[name] !== undefined && a[name] !== 'yes') throw new CallFailure('invalid_parameters', `--${name} 收到 ${a[name]!.slice(0, 40)}，只能写 yes`, `写 --${name} yes，或不写这个选项`);
       const { state, gates } = await serviceState(a);
-      return reply(a.state, state, await next(state, a.finished, gates, a.defer === 'yes', a['not-returned'], a.blocked === 'yes'));
+      return reply(a.state, state, await withSettled(state, await next(state, a.finished, gates, a.defer === 'yes', a['not-returned'], a.blocked === 'yes')));
     }
     if (command === 'collect') {
-      const a = parseCliOptions(rest, { state: true, out: false, hub: false }, 'pipeline.ts collect --state <文件> [--out <计划目录>] [--hub <MCP地址>]') as Record<string, string>;
+      const a = parseCliOptions(rest, { state: true, out: false, meanwhile: false, hub: false }, 'pipeline.ts collect --state <文件> [--out <计划目录> [--meanwhile yes]] [--hub <MCP地址>]') as Record<string, string>;
       const [token] = a.hub === undefined ? [] : await readStdin();
       if (a.hub !== undefined && !token) throw new ExitFailure('permission_denied', MISSING_HUB_TOKEN, '配置客户端密钥 HUB_TOKEN 后重试', { exitCode: SYSEXITS.EX_CONFIG });
       // Without --out the plans have been collected, and the test hosts alone are looked at.
-      const state = (await readJson(a.state)) as PipelineState, collected = a.out === undefined ? {} : await collect(state, a.out), reads = state.host_reads;
+      const state = (await readJson(a.state)) as PipelineState, collected = a.out === undefined ? {} : await collect(state, a.out, a.meanwhile === 'yes'), reads = state.host_reads;
       const found = !token || !reads ? { left: [], unread: [] } : await hostsLeft(state, async (host) => {
         const got = await readDevice(hubTools(parseHubOrigin(a.hub!), token, HOSTS_LEFT_WAIT_MS), { booking: reads.booking, device: host, line: PROCESS_LINE, inventory: reads.inventory, ...(reads.bed ? { bed: reads.bed } : {}) });
         return 'why' in got ? { why: got.why } : { text: got.output };
@@ -3454,7 +3474,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
     if (command === 'stop-case') {
       const a = parseCliOptions(rest, { state: true, case: true, reason: true }, "pipeline.ts stop-case --state <文件> --case <序号> --reason '<Hub 拒收事实>'") as Record<string, string>;
       const state = withWidth((await readJson(a.state)) as PipelineState);
-      return reply(a.state, state, stopCase(state, a.case, a.reason));
+      return reply(a.state, state, await withSettled(state, stopCase(state, a.case, a.reason)));
     }
     if (command === 'resume-judge') {
       const a = parseCliOptions(rest, { state: true, case: true }, 'pipeline.ts resume-judge --state <文件> --case <序号>') as Record<string, string>;
@@ -3484,8 +3504,12 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       return reply(a.state!, state, await renew(state, (await readJson(a.open!)) as Record<string, unknown>, { ...(a.booking ? { booking: a.booking, bookingAcquired: a['booking-acquired'] === 'yes' } : {}), ...(a.recompose ? { recompose: true } : {}), ...(a.opened ? { opened: a.opened } : {}) }, gates));
     }
     if (command === 'position') {
-      const a = parseCliOptions(rest, { state: true, open: true, 'recompose-run': false, 'plan-run': false, scope: false, autoid: false, exclude: false }, 'pipeline.ts position --state <文件> --open <open-compile 文件> [--recompose-run <目录>] [--plan-run <目录>] [--scope <范围文件>] [--autoid <autoid>] [--exclude <autoid,...>]') as Record<string, string | undefined>;
-      process.stdout.write(await answerLine(await positionOf({ state: a.state!, open: a.open!, recomposeDir: a['recompose-run'] ?? 'recompose-run', planDir: a['plan-run'] ?? 'plan-run' }, { scope: a.scope, autoid: a.autoid, exclude: a.exclude }), 'position') + '\n');
+      const a = parseCliOptions(rest, { state: true, open: true, 'recompose-run': false, 'plan-run': false, scope: false, autoid: false, exclude: false, batch: false, 'after-sec': false }, 'pipeline.ts position --state <文件> --open <open-compile 文件> [--recompose-run <目录>] [--plan-run <目录>] [--scope <范围文件>] [--autoid <autoid>] [--exclude <autoid,...>] [--batch <批号>] [--after-sec <秒>]') as Record<string, string | undefined>;
+      const after = Number(a['after-sec'] ?? 0);
+      if (!Number.isInteger(after) || after < 0 || after > 300) throw new CallFailure('invalid_parameters', `--after-sec 收到 ${String(a['after-sec']).slice(0, 20)}，只能写 0 到 300 的整数秒`, '改成读状态前要等的秒数后重试');
+      // A workflow has no clock of its own: how long the devices have stood idle is counted in these pauses.
+      if (after > 0) await DEFAULT_TIMING.pause(after * 1000);
+      process.stdout.write(await answerLine(await positionOf({ state: a.state!, open: a.open!, recomposeDir: a['recompose-run'] ?? 'recompose-run', planDir: a['plan-run'] ?? 'plan-run', ...(a.batch === undefined ? {} : { batch: batchNumber(a.batch) }) }, { scope: a.scope, autoid: a.autoid, exclude: a.exclude }), 'position') + '\n');
       return SYSEXITS.EX_OK;
     }
     if (command === 'finish-scope') {

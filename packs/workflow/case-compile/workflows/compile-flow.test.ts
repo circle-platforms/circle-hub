@@ -842,6 +842,78 @@ test('while a batch is on the devices the next one is made ready up to its merge
   assert.ok(again.logs.some((line) => line.startsWith('提前准备第 2 批没有做完')), again.logs.join('\n').slice(0, 2000));
 });
 
+/** A door that a writer waits at until the test opens it. */
+const held = (): { gate: Promise<void>; open: () => void } => { let open = (): void => {}; const gate = new Promise<void>((resolve) => { open = resolve; }); return { gate, open }; };
+const calledFor = (w: Awaited<ReturnType<typeof makeWorld>>, tool: string, batch: number): number => w.commands.findIndex((c) => toolOf(c) === tool && word(c, '--batch') === String(batch));
+
+test('a batch whose cases are all written goes to the devices while a case of another one is still written, what failed there is analysed meanwhile, and both batches are reworked together', async () => {
+  // On 2026-12-24 finished batches of two compiles waited 42 to 82 minutes for the last writer of their round, and the devices stood still.
+  const slow = held(), failed = autoidOf(0);
+  let analysed = 0;
+  const w = await makeWorld({ cases: 4, batchSize: 2, meanwhile: true, verdict: (run, autoid) => (run === 1 && autoid === failed ? 'fail' : 'pass'),
+    // The writer of a case in the second batch ends when the failure of the first one has been analysed: before the change this never came.
+    ends: async (label, start) => { if (label.startsWith('编写 03') && start === 1) await slow.gate; return true; },
+    attributor: () => { analysed++; return undefined; },
+    intercept: (tool, argv) => { if (tool === 'pipeline.ts' && argv[0] === 'note') setTimeout(slow.open, 5); return undefined; } });
+  const result = await w.run(startArgs());
+  assert.equal(result.status, 'done', String(result.reason ?? ''));
+  assert.ok(w.logs.some((line) => line.startsWith('第 1 批的用例都写好了')), w.logs.join('\n').slice(0, 1500));
+  const reads = w.commands.map((c) => (toolOf(c) === 'download-returns.ts' ? 'returns' : toolOf(c) === 'pipeline.ts' ? commandLine(c).split("'").at(2)!.trim().split(' ')[0]! : toolOf(c)));
+  assert.ok(reads.indexOf('returns') < reads.indexOf('note') && reads.indexOf('note') < w.commands.findIndex((c) => c.includes('--finished ' + quote('编写 03'))), reads.join(' '));
+  assert.ok(calledFor(w, 'open-merge.ts', 1) < calledFor(w, 'open-merge.ts', 2));
+  assert.equal(analysed, 1, 'what was analysed while others were written is not analysed again at the end of the round');
+  assert.equal(w.commands.filter((c) => toolOf(c) === 'pipeline.ts' && c.includes(' rework ')).length, 2, 'one rework of the round, and the run for the delivery');
+  assertMatchesWorkflowCommands(w.commands);
+});
+
+test('a batch goes without its case that stopped, and the case gets its next round with the rest; what went to the devices while others were written does not run again, and its failure is analysed once', async () => {
+  const slow = held(), given = autoidOf(1), analysed: string[] = [];
+  const w = await makeWorld({ cases: 4, batchSize: 2, meanwhile: true, verdict: (run, autoid) => (run === 1 && autoid === autoidOf(0) ? 'fail' : 'pass'), attributor: ({ autoid }) => { analysed.push(autoid); return undefined; }, writes: (label, start) => !label.startsWith('编写 01') || start > 2,
+    ends: async (label, start) => { if (label.startsWith('编写 03') && start === 1) await slow.gate; return true; },
+    intercept: (tool, argv, n) => { if (tool === 'pipeline.ts' && argv[0] === 'position' && argv.includes('--batch') && n > 1 && existsSync(join('returns-1', 'index.json'))) setTimeout(slow.open, 5); return undefined; } });
+  const result = await w.run(startArgs());
+  assert.equal(result.status, 'done', String(result.reason ?? ''));
+  const first = w.commands.filter((c) => toolOf(c) === 'open-merge.ts' && word(c, '--batch') === '1');
+  assert.ok(first.slice(0, 5).every((c) => word(c, '--without') === given), first.map(commandLine).join('\n'));
+  // What ran is in no merge again before the run for the delivery, and the case that stopped has its round.
+  const ran = readJson(join('returns-1', 'index.json')).jobs[0].rows.map((row: { item: string }) => row.item);
+  assert.deepEqual(ran, [autoidOf(0)]);
+  const opened = w.commands.find((c) => toolOf(c) === 'pipeline.ts' && c.includes(' reopen '));
+  assert.ok(opened !== undefined && w.commands.indexOf(opened) > w.commands.findIndex((c) => c.includes('--finished ' + quote('编写 03'))));
+  assert.deepEqual(readJson(join('reopen-1', 'returns-1-b2', 'index.json')).jobs[0].rows.map((row: { item: string }) => row.item), [autoidOf(2), autoidOf(3)], 'only the batch that had not run');
+  // The analysis was made in the round before the run was opened anew, and is what the writer of the next round is given.
+  assert.deepEqual([analysed, existsSync(join('reopen-1', 'notes', '00.json')), readJson('pipeline.json').cases[0].prior.length], [[autoidOf(0)], true, 1]);
+  assertMatchesWorkflowCommands(w.commands);
+});
+
+test('what goes wrong with a batch while others are written stops neither the writing nor the launch, and the round begins with the batch that went out', async () => {
+  const slow = held();
+  let broken = 1;
+  const w = await makeWorld({ cases: 4, batchSize: 2, meanwhile: true, ends: async (label, start) => { if (label.startsWith('编写 03') && start === 1) await slow.gate; return true; },
+    intercept: (tool) => { if (tool !== 'download-returns.ts' || broken-- <= 0) return undefined; setTimeout(slow.open, 5); return { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成的一次读取失败' }; } });
+  const result = await w.run(startArgs());
+  assert.equal(result.status, 'done', String(result.reason ?? ''));
+  assert.ok(w.logs.some((line) => line.startsWith('有一批没有上完机，编写结束后接着做：')), w.logs.join('\n').slice(0, 1500));
+  // Its workbook is with the Hub: it is waited for again before the other batch is merged, and handed in once.
+  assert.ok(w.commands.findLastIndex((c) => toolOf(c) === 'download-returns.ts' && basename(word(c, '--out')) === 'returns-1') < calledFor(w, 'open-merge.ts', 2));
+  assert.equal(w.commands.filter((c) => toolOf(c) === 'open-merge.ts' && word(c, '--batch') === '1').length, 5);
+});
+
+test('where only the last cases of every batch are still written and the devices stand idle, a batch goes without them, and they run in one run of their own when they are written', async () => {
+  // 20756 on 2026-12-24: 71 of 75 cases were ready, the last three were in three batches, and the devices stood idle for more than an hour.
+  const slow = held(), late = [autoidOf(2), autoidOf(5)];
+  const w = await makeWorld({ cases: 6, batchSize: 3, meanwhile: true, ends: async (label, start) => { if (/^编写 0[25]/.test(label) && start === 1) await slow.gate; return true; },
+    intercept: () => { if (existsSync(join('returns-1-b2', 'index.json'))) setTimeout(slow.open, 5); return undefined; } });
+  const result = await w.run(startArgs());
+  assert.equal(result.status, 'done', String(result.reason ?? ''));
+  const pauses = w.commands.filter((c) => toolOf(c) === 'pipeline.ts' && c.includes(' --after-sec ')).length, ranIn = (dir: string): string[] => readJson(join(dir, 'index.json')).jobs[0].rows.map((row: { item: string }) => row.item);
+  assert.ok(pauses >= 12, 'the devices stood idle for six pauses before each of the two batches: ' + pauses);
+  assert.deepEqual([ranIn('returns-1'), ranIn('returns-1-b2')], [[autoidOf(0), autoidOf(1)], [autoidOf(3), autoidOf(4)]]);
+  assert.ok(w.logs.some((line) => line === '设备空着，第 1 批先上机，不等还在写的 02：写好以后单独跑'), w.logs.join('\n').slice(0, 1500));
+  assert.deepEqual([...ranIn(join('reopen-1', 'returns-1')), ...ranIn(join('reopen-1', 'returns-1-b2'))], late, 'what was left out runs, and nothing else a second time');
+  assertMatchesWorkflowCommands(w.commands);
+});
+
 test('a compile with a batch for each case is run to its end in one launch: a round or a batch not reached before starts the count of steps again', async () => {
   // The curl compile of 2026-12-16 to 12-18: 27 cases, one batch each, and cases that fail in every round. Its launches stopped five times at 256 steps while the batches were still coming back.
   const failed = autoidOf(26);

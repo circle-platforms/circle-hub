@@ -329,6 +329,19 @@ test('a part of a batch that was taken apart is merged in runs that have its cas
   assert.deepEqual(read, [`${PLAN}/run`], 'the run the batch was given has all its cases and is not asked for');
   // The directory lacks the plan of the case that left the round. It is of another part.
   assert.equal((await step(dir, () => call, deps, undefined, ['--batch', '3'])).json.metadata.next_step, 'build_and_upload_workbook');
+
+  // A batch that goes to the devices while others are still written leaves out its cases that do not run now: the same steps, whatever run it was given, and their plans may be missing.
+  const early = await world({ batches: [{ batch: 1, total: 2, count: 24, cases: all.slice(0, 24) }, { batch: 2, total: 2, count: 6, cases: second }], items: 30 }), late = second.slice(3), given = ['--batch', '2', '--without', late.join(',')];
+  for (const [n, autoid] of all.entries()) if (second.includes(autoid) && !late.includes(autoid)) await writeFile(join(early, 'plans', `${n}.json`), '{}');
+  await writeBatchRuns(join(early, 'open-compile.json'), new Map([[2, runs]]));
+  const begun = await step(early, () => call, deps, undefined, given);
+  assert.deepEqual([begun.code, begun.json.metadata.step, started.at(-1)], [0, 'start_plan_run', { parameters: { exclude: [all[0], ...late], batch: 2 }, predecessor: PLAN, cases: second.slice(0, 3) }], begun.err);
+  assert.equal((await step(early, () => call, deps, undefined, given)).json.metadata.next_step, 'build_and_upload_workbook');
+  assert.deepEqual(JSON.parse(await readFile(join(early, 'merge', 'merge-state.json'), 'utf8')).without, late, 'a launch that goes on with the merge finds them there');
+  for (const [words, said] of [[['--batch', '2', '--without', all[1]!], /不在第 2 批里/], [['--batch', '2', '--without', second.join(',')], /全部用例/], [['--without', late[0]!], /--without/]] as Array<[string[], RegExp]>) {
+    const refused = await step(await world({ batches: [{ batch: 1, total: 2, cases: all.slice(0, 24) }, { batch: 2, total: 2, cases: second }], items: 30 }), () => call, deps, undefined, words);
+    assert.equal(refused.code, SYSEXITS.EX_USAGE); assert.match(refused.err + JSON.stringify(refused.json ?? ''), said);
+  }
 });
 
 

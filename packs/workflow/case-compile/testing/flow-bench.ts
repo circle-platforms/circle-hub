@@ -2,6 +2,7 @@
 import '../../../../hub/testing/own-folder.ts';
 import { RETURNS_FORMAT } from '../functions/returns-format.ts';
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
@@ -31,6 +32,12 @@ const ok = (stdout = '{"ok":true}'): ToolRun => ({ code: 0, stdout, stderr: '' }
 const planRunOf = (n: number): string => 'run_01planplanplanplanplan' + two(n);
 const mergeRunOf = (n: number): string => 'run_01mergemergemergemerge' + two(n);
 const batchPlanRunOf = (n: number): string => 'run_01batchplanbatchplanba' + two(n);
+/** What a command of the flow writes: 'state' the state of the compile, 'alone' the state with the run or the round it points at, a tool by its name its own files, and 'reads' nothing that another command writes. */
+function kindOf(command: string): string {
+  const [, tool, sub] = /\/tools\/([a-z-]+\.ts)["']?(?: ([a-z-]+))?/.exec(command) ?? [];
+  if (tool !== 'pipeline.ts') return tool === 'download-returns.ts' || tool === 'open-merge.ts' ? tool : 'reads';
+  return ['resume', 'next', 'stop-case'].includes(sub!) ? 'state' : ['init', 'resume-judge', 'rework', 'apart', 'reopen', 'renew', 'set-aside', 'finish-scope'].includes(sub!) ? 'alone' : sub === 'checkpoint' ? sub : 'reads';
+}
 
 /** A downloaded plan run of `count` cases that a writer's draft is checked against. */
 export async function draftRun(run: string, count = 1) {
@@ -72,6 +79,11 @@ export interface Options {
   unjudged?: (handIn: { cases: string[]; stage: 'plan' | 'merge'; n: number }) => string[] | undefined;
   /** What the Hub answers when a launch asks whether the inputs of the folder's compile are the same now; by default, that nothing changed. */
   inputs?: (asked: number) => { changed?: string[]; unknown?: string[]; fails?: string } | undefined;
+  /**
+   * Batches go to the devices while others are still written, as they do where a writer takes minutes. The writers of the bench end at once, and what came first would be chance: without this a batch waits for the
+   * end of the writing, and a test that sets it holds a writer back with `ends`.
+   */
+  meanwhile?: true;
 }
 
 export async function makeWorld(options: Options = {}) {
@@ -153,9 +165,10 @@ export async function makeWorld(options: Options = {}) {
   };
 
   const execute = async (command: string, opts: { timeout?: number; label?: string } = {}): Promise<Out> => {
-    // Two tools that write the state of the compile never run side by side. The next batch is made ready while the returns of the one before are waited for, and neither writes it.
-    const name = ['download-returns.ts', 'open-merge.ts'].find((tool) => command.split('\n')[0]!.includes('/tools/' + tool)) ?? 'other';
-    assert.ok(running.length === 0 || (running.length === 1 && name !== 'other' && running[0] !== 'other' && running[0] !== name), 'one command at a time: ' + [...running, name].join(', '));
+    // The state of a compile has no lock. The commands of the writers' loop come one after another, and a batch may be merged and waited for beside them, by commands that do not write it; one that opens a run or
+    // a round anew has nothing beside it. The checkpoint, a merge and a wait are files of their own, each written by one command at a time.
+    const name = kindOf(command.split('\n')[0]!);
+    assert.ok(!running.includes('alone') && (name !== 'alone' || running.length === 0) && (name === 'reads' || !running.includes(name)), 'commands side by side that write the same: ' + [...running, name].join(', '));
     running.push(name);
     try {
       commands.push(command); labels.push(opts.label ?? '');
@@ -176,7 +189,9 @@ export async function makeWorld(options: Options = {}) {
         return { code: 0, output: JSON.stringify({ schema: 'compile-inputs@1', changed: rows(said.changed), unknown: rows(said.unknown) }) };
       }
       if (tool === 'pipeline.ts') {
-        return await capturing(() => pipelineMain(argv.map(expand), async () => stdin, inner, undefined, () => now));
+        // The pauses in which the flow counts how long the devices stand idle take no time here.
+        const words_ = argv.filter((_, n) => argv[n] !== '--after-sec' && argv[n - 1] !== '--after-sec'), said = await capturing(() => pipelineMain(words_.map(expand), async () => stdin, inner, undefined, () => now));
+        return options.meanwhile ? said : { ...said, output: said.output.replace(/,"(?:settled|partly)":\[[\d,]*\]/g, '') };
       }
       if (tool === 'open-compile.ts') {
         const out = at(argv, '--out')!, decided = options.openDecision?.(argv);
@@ -192,10 +207,10 @@ export async function makeWorld(options: Options = {}) {
       if (tool === 'open-merge.ts') {
         const plans = at(argv, '--plans')!, out = at(argv, '--out')!, batchNo = at(argv, '--batch'), opened = JSON.parse(readFileSync(at(argv, '--open')!, 'utf8')) as { plan_run: string; batches?: Array<{ batch: number; cases: string[] }> }, statePath = join(out, 'merge-state.json'), op = 'operations/merge/' + opened.plan_run;
         await mkdir(out, { recursive: true });
-        let st = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) as { step: string; asked?: true; batch_plan_run?: string; merge_run?: string; xlsx?: string; workbook?: string } : null;
+        let st = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) as { step: string; asked?: true; batch_plan_run?: string; merge_run?: string; xlsx?: string; workbook?: string; without?: string[] } : null;
         const allCases = readdirSync(plans).filter((name) => name.endsWith('.json')).map((name) => autoidOf(Number(name.slice(0, -5))));
         const matchedBatch = batchNo ? opened.batches?.find((b) => String(b.batch) === batchNo) : undefined;
-        const cases = matchedBatch ? allCases.filter((id) => matchedBatch.cases.includes(id)) : allCases;
+        const without = at(argv, '--without')?.split(',') ?? [], cases = matchedBatch ? allCases.filter((id) => matchedBatch.cases.includes(id) && !without.includes(id)) : allCases;
         const notJudged = async (stage: 'plan' | 'merge'): Promise<Out | undefined> => {
           const left = options.unjudged?.({ cases, stage, n: tally('hand-in') }) ?? [], step = stage === 'plan' ? 'submit_plan' : 'submit_merge';
           const { asked: before, ...at } = st ?? { step };
@@ -212,7 +227,7 @@ export async function makeWorld(options: Options = {}) {
         // A batch of a compile is judged in a plan run of its own, opened by the merge tool's first step.
         if (!st && batchNo !== undefined) {
           const batchPlanRun = batchPlanRunOf(++batchPlanRuns);
-          await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, batch: Number(batchNo), batch_plan_run: batchPlanRun, step: 'submit_plan' });
+          await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, batch: Number(batchNo), batch_plan_run: batchPlanRun, step: 'submit_plan', ...(without.length ? { without } : {}) });
           return { code: 0, output: JSON.stringify({ name: op, done: false, metadata: { schema: 'open-merge-operation@1', plan_run: opened.plan_run, step: 'start_plan_run', next_step: 'submit_plan', batch_plan_run: batchPlanRun, poll_interval_seconds: 0 } }) };
         }
         if (!st || st.step === 'submit_plan') {
@@ -246,7 +261,7 @@ export async function makeWorld(options: Options = {}) {
         }
         const open = await notJudged('merge');
         if (open) return open;
-        const made = { schema: 'open-merge@1', plan_run: opened.plan_run, ...(st.batch_plan_run ? { batch: Number(batchNo), batch_plan_run: st.batch_plan_run } : {}), merge_run: merge, workbook: st.workbook!, xlsx: st.xlsx!, items: cases.length };
+        const made = { schema: 'open-merge@1', plan_run: opened.plan_run, ...(st.batch_plan_run ? { batch: Number(batchNo), batch_plan_run: st.batch_plan_run } : {}), merge_run: merge, workbook: st.workbook!, xlsx: st.xlsx!, items: cases.length, ...(st.without ? { without: st.without } : {}) };
         await writeJson(join(out, 'open-merge.json'), made);
         await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, ...st, step: 'done' });
         return { code: 0, output: lroOut(op, true, { schema: 'open-merge-operation@1', plan_run: opened.plan_run, merge_run: merge, step: 'done' }, 'response', made) };
@@ -337,7 +352,8 @@ export async function makeWorld(options: Options = {}) {
       const index = indexOf(Number(k));
       // The bench schedules answers in launch order unless ends() delays one. Do not let filesystem callback order schedule batch 3 ahead of 2.
       if (kind === '重组') { mkdirSync('records', { recursive: true }); writeFileSync(join('records', index + '.json'), '{}'); }
-      else if (kind === '编写') { await mkdir(join('cases', k, 'plan'), { recursive: true }); await writeFile(join('cases', k, 'plan', index + '.json'), JSON.stringify(planOf(index, start === 1 ? 'written' : 'written again ' + start))); }
+      // At one go: a writer of a launch that has just ended and the one of the next launch must not write one file through each other.
+      else if (kind === '编写') { mkdirSync(join('cases', k, 'plan'), { recursive: true }); writeFileSync(join('cases', k, 'plan', index + '.json'), JSON.stringify(planOf(index, start === 1 ? 'written' : 'written again ' + start))); }
     }
     working--;
     if (kind === '编写' && options.writerResult) return options.writerResult(label, start, written);
@@ -352,12 +368,15 @@ export async function makeWorld(options: Options = {}) {
   return { dir, run: async (args: Record<string, unknown>) => (await body(agent, execute, args, (line: string) => logs.push(line), (title: string, said?: { total?: number }) => { phases.push(title); if (said?.total !== undefined) totals[title] = said.total; })) as Record<string, unknown>, commands, labels, logs, phases, totals, pipelineCalls, tasks, started, merges, delivered, resubmits, deviceReads, deviceRuns, most: () => most, source };
 }
 
+/** Two commands can run side by side in the one process of a test, and each has an output of its own. */
+const printed = new AsyncLocalStorage<string[]>();
 export async function capturing(call: () => Promise<number>): Promise<Out> {
-  const out: string[] = [], stdout = process.stdout.write, stderr = process.stderr.write;
-  const own = () => /\/tools\/pipeline\.ts/.test(new Error().stack ?? '');
-  const patch = (orig: typeof process.stdout.write) => ((...given: unknown[]) => { if (own()) { out.push(String(given[0])); return true; } return (orig as (...r: unknown[]) => boolean).apply(process.stdout, given); }) as typeof process.stdout.write;
-  process.stdout.write = patch(stdout); process.stderr.write = patch(stderr);
-  try { return { code: await call(), output: out.join('').trimEnd() }; } finally { process.stdout.write = stdout; process.stderr.write = stderr; }
+  const out: string[] = [];
+  return { code: await printed.run(out, call), output: out.join('').trimEnd() };
+}
+for (const stream of [process.stdout, process.stderr]) {
+  const write = stream.write.bind(stream) as (...given: unknown[]) => boolean;
+  stream.write = ((...given: unknown[]) => { const own = printed.getStore(); if (!own) return write(...given); own.push(String(given[0])); return true; }) as typeof stream.write;
 }
 
 export const startArgs = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({ skill: SKILL, subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', booking: BOOKING, booking_acquired: true, model: 'synthetic-model', ...extra });
