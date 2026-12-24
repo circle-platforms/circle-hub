@@ -78,7 +78,7 @@ function heldWords(input: WriterTaskInput): string {
   const beside = held.beside.length ? ` The file${held.beside.length > 1 ? 's' : ''} it names, ${list(held.beside)}, stand${held.beside.length > 1 ? '' : 's'} beside it.` : '';
   const plan = held.was === 'passed' ? 'the plan that passed in the last run' : held.was === 'new' ? 'a plan that no device has run yet' : rounds.length && !passedLast(input) ? `the plan of round ${rounds.at(-1)!.round}` : 'the plan';
   return held.form === 'draft' ? ` It holds ${plan}, as its writer left it, for you to change.${beside}`
-    : ` It holds ${plan}, in the form it was sent in (slots.plan), because its draft was not kept. check-plan.ts takes this form too; its fields are in tools/plan-fields.md of the skill.`;
+    : ` It holds ${plan}, in the form it was sent in (slots.plan), because its draft was not kept. check-plan.ts takes this form too; its fields are in tools/plan-fields.md of the skill, and \`unsettled\` stands at its top, beside item.`;
 }
 
 /** Whether the case passed in its last run: the rounds in its history, which failed, all came before. */

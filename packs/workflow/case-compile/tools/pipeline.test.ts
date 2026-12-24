@@ -29,7 +29,7 @@ import { collect, hostsLeft, initState, main, next, onlyMissingSession, pruneStr
 import { shortReference } from '../functions/plan-defaults.ts';
 import { HOST_PACKAGES_LINE } from '../functions/device-read-lines.ts';
 import { packageLines } from '../functions/package-names.ts';
-import { planText } from '../functions/plan-files.ts';
+import { isPlan, planText } from '../functions/plan-files.ts';
 import { CLOSING, CONFLICT_CLOSING_BEFORE, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN } from '../functions/delivery.ts';
 
 // Owner, 2026-12-21: Circle runs agent retries. The former pack-controlled reassignment, attempt-budget,
@@ -1186,6 +1186,9 @@ async function givenBack(audit: boolean[] = [], check?: RunTool) {
   return { state, c: state.cases[1]!, t, g, open: { ...OPENED, judge: 'model', plan_run: NEXT_PLAN }, task: () => flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts' && flagOf(call.args, '--role') === 'write')!.args, '--note')! };
 }
 
+/** The writer says in the plan file what it could not settle, writes the whole of it in a form of its own, and changes nothing else. */
+const UNSETTLED = ['合成：没有查到单位'], leaveUnsettled = () => writeFile(join(CASE1, '01.json'), JSON.stringify({ unsettled: UNSETTLED, ...JSON.parse(inPlan('01.json')) }, null, 3));
+
 test('a writer gets its plan back with each program and long text in a file beside it; a change of one file is a new plan, and the plan that is taken has everything in it again', async () => {
   const { state, c, g, task } = await givenBack();
   assert.deepEqual(readdirSync(CASE1).sort(), ['01.json', '900001_peer.py', 'hold.py', 'wire.py'], 'one file for both hosts, and none of the round before');
@@ -1199,21 +1202,24 @@ test('a writer gets its plan back with each program and long text in a file besi
   assert.deepEqual(readdirSync(CASE1), ['01.json'], 'a text stands in one place');
 });
 
-test('a plan of which its writer changed neither the file nor a text beside it is the plan of the last round, also where 3.39.0 took the digests of it', async () => {
+// Under 3.42 a writer told what it could not settle in its closing answer, and the file stayed as it was. In the file it made another plan of the one that had failed, or that an audit had sent back.
+test('a plan of which its writer changed neither the file nor a text beside it is the plan of the last round, also with what its writer could not settle and where 3.39.0 took the digests of it', async () => {
   // A state of 3.39.0 names the bytes of a plan that has everything in it, in whatever form its writer gave them.
   const raw = JSON.stringify(withTexts(), null, 3), older = async (c: CaseState) => { await rm(CASE1, { recursive: true }); await mkdir(CASE1); await writeFile(join(CASE1, '01.json'), raw); Object.assign(c, { draft_sha256: shaOf(raw), ran_sha256: shaOf(raw) }); };
   for (const from of ['3.39.0', '3.39.0, and a stop after it', 'now']) {
-    const { state, c, g } = await givenBack();
+    const { state, c, t, g } = await givenBack();
     if (from !== 'now') await older(c);
     if (from.includes('stop')) {
       await resume(state, g);
       const before = structuredClone(state), step = await next(state, '编写 01', g, false, '编写 01 的子代理调用结束');
       assert.deepEqual([step.nothing_left, step.actions, step.running, state], [true, [], ['编写 01'], before], 'a call that brought nothing changes nothing of the case');
     }
+    if (from === 'now') await leaveUnsettled();
     await next(state, '编写 01', g);
-    assert.deepEqual([c.stage, c.attempts.write, readdirSync(CASE1).length], ['writing', 2, 4], `${from}: one more writer of the round, with the texts in files`);
-    await next(state, '编写 01', g);
-    assert.deepEqual([c.stage, c.stopped], ['stopped', '编写模型没有写出新的计划，计划文件和上一轮测试执行用的相同，没有再次测试执行'], from);
+    assert.deepEqual([c.stage, c.attempts.write, readdirSync(CASE1).length, flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args, '--held')], ['writing', 2, 4, 'ran'], `${from}: one more writer of the round, with the texts in files`);
+    if (from === 'now') assert.deepEqual(JSON.parse(inPlan('01.json')).unsettled, UNSETTLED, 'and with what the one before could not settle');
+    await leaveUnsettled(); await next(state, '编写 01', g);
+    assert.deepEqual([c.stage, c.stopped], ['stopped', '编写模型没有写出新的计划，计划和上一轮测试执行用的相同，没有再次测试执行'], from);
   }
   const { state, c, g } = await givenBack(), changed = JSON.stringify(withTexts('print(2)\n'), null, 3);
   await older(c); await writeFile(join(CASE1, '01.json'), changed);
@@ -1221,7 +1227,7 @@ test('a plan of which its writer changed neither the file nor a text beside it i
   assert.deepEqual([c.stage, inPlan('01.json')], ['auditing', changed], 'a plan written inside stays as it was written');
 });
 
-test('a plan that an audit sent back is audited again when its writer changed a program alone, and is not when nothing changed; the writer of its next round finds the same draft', async () => {
+test('a plan that an audit sent back is audited again when its writer changed a program alone, and is not when it changed nothing or only said what it could not settle; the writer of its next round finds the same draft', async () => {
   for (const [hold, stage, left] of [[HOLD, 'stopped', 1], ['print(2)\n', 'ready', 0]] as const) {
     const audits = [false, false, true], { state, c, t, g, task, open } = await givenBack(audits), audit = async () => { await writeFile(join('cases', '01', 'audit', '01.x.verdict.json'), '{}'); await next(state, '审计 01', g); };
     await writeFile(join(CASE1, 'wire.py'), 'x = 2\n'); await next(state, '编写 01', g); await audit();
@@ -1230,14 +1236,14 @@ test('a plan that an audit sent back is audited again when its writer changed a 
     assert.deepEqual([c.stage, c.audit_rewrite, inPlan('wire.py'), readdirSync(CASE1).length], ['writing', 1, 'x = 2\n', 4], 'given back as it was handed in');
     assert.match(task(), /An independent audit sent the plan of this case back/);
     assert.equal(flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args, '--held'), 'new', 'what its writer changed has not run');
-    await writeFile(join(CASE1, 'hold.py'), hold); await next(state, '编写 01', g);
+    await writeFile(join(CASE1, 'hold.py'), hold); await leaveUnsettled(); await next(state, '编写 01', g);
     if ((c.stage as string) === 'auditing') await audit();
     assert.deepEqual([c.stage, audits.length], [stage, left], c.stopped);
     if (stage === 'ready') { assert.deepEqual((JSON.parse(readFileSync(join('cases', '01', 'ready', '01.json'), 'utf8')).scripts as Array<{ program: string }>).map((script) => script.program), [hold, 'x = 2\n']); continue; }
     await reopen(state, open, undefined, g);
     assert.deepEqual([c.stage, c.audit_rounds, c.audit_rewrite, inPlan('wire.py'), readdirSync(CASE1).length], ['writing', 1, undefined, 'x = 2\n', 4]);
     assert.match(task(), /An independent audit sent the plan of this case back/);
-    assert.deepEqual(readdirSync(CASE1).sort(), ['01.json', '900001_peer.py', 'hold.py', 'wire.py'], 'the writer finds the draft with its files');
+    assert.deepEqual([readdirSync(CASE1).sort(), JSON.parse(inPlan('01.json')).unsettled], [['01.json', '900001_peer.py', 'hold.py', 'wire.py'], UNSETTLED], 'the writer finds the draft with its files');
     assert.equal(flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args, '--round-limit'), '2', 'one run on the device and one round the audit ended are behind it');
   }
 });
@@ -1318,7 +1324,7 @@ test('a run in which the runner sent the device nothing of a case takes none of 
   assert.ok(note[note.indexOf('--note') + 1]!.includes(`The runner sent the device nothing of the last plan, which is not counted as a device round. Its reason: ${said}`), note[note.indexOf('--note') + 1]);
   // A writer that says it is blocked has made no use of that reason, which stands nowhere else in its task: the next one is given it as well.
   await next(state, '编写 01', gates(t.run), false, undefined, true);
-  assert.ok(flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args, '--note')!.includes(`it was blocked, and left the plan file as it was. The runner sent the device nothing of the last plan, which is not counted as a device round. Its reason: ${said}`));
+  assert.ok(flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args, '--note')!.includes(`it was blocked, and left the plan as it was. The runner sent the device nothing of the last plan, which is not counted as a device round. Its reason: ${said}`));
   Object.assign(state.cases[1]!, { stage: 'ready', unsent_rounds: 2 });
   await returned('returns-2', [unsent(state.cases[1]!.autoid)]);
   const last = await rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run));
@@ -1338,9 +1344,9 @@ test('a rework whose writer left the plan of the last round as it was sends noth
     // A writer that says it is blocked hands in no plan, whatever the last run came to. The next one is told that and what that writer had been told.
     if (stage === 'auditing') {
       const told = note();
-      await next(state, '编写 01', gates(t.run), false, undefined, true);
+      await leaveUnsettled(); await next(state, '编写 01', gates(t.run), false, undefined, true);
       assert.deepEqual([state.cases[1]!.stage, state.cases[1]!.attempts.write], ['writing', 2]);
-      assert.ok(note().startsWith(`The writer before you handed back that it was blocked, and left the plan file as it was. ${told}`), note());
+      assert.ok(note().startsWith(`The writer before you handed back that it was blocked, and left the plan as it was. ${told}`), note());
     }
     await next(state, '编写 01', gates(t.run));
     if (stage === 'stopped') {
@@ -1349,7 +1355,7 @@ test('a rework whose writer left the plan of the last round as it was sends noth
       await next(state, '编写 01', gates(t.run));
     }
     assert.equal(state.cases[1]!.stage, stage, String(attribution));
-    if (stage === 'stopped') assert.equal(state.cases[1]!.stopped, '编写模型没有写出新的计划，计划文件和上一轮测试执行用的相同，没有再次测试执行');
+    if (stage === 'stopped') assert.equal(state.cases[1]!.stopped, '编写模型没有写出新的计划，计划和上一轮测试执行用的相同，没有再次测试执行');
   }
 });
 
@@ -3188,7 +3194,7 @@ test('what a check of a plan or of a record found goes to the model in words: ea
 test('a compile that goes on under a new pack sends no plan to the device that is known to fail there, whichever way the case had ended, and keeps the one that was never judged', async () => {
   const at = '2026-12-16 12:00:00 ', log = [`${at}host1 executes command: ls /tmp/first`, `${at}host1 executes command: cat /tmp/second`, `${at}#### Fail Num 1: fail to find A in : `, `${at}ls /tmp/first`].join('\n');
   const stopped = { stopped: '编写没有交回', excluded: '编写没有交回', prior: [{ plans: 'rework-2/prior-plans', returns: 'returns-1' }] };
-  const same = '计划文件和上一轮测试执行用的相同';
+  const same = '计划和上一轮测试执行用的相同';
   /** Its file is the plan that ran. What the checks of the pack before said is not told under the new one. */
   const atWork = { stage: 'writing', excluded: undefined, carry: 'words of the old checks', ran_sha256: 'as it is' };
   const ways: Array<{ name: string; row: Record<string, unknown>; set: Record<string, unknown>; stale?: true; draft?: string; told?: RegExp; unchanged: string | null }> = [
@@ -3539,7 +3545,7 @@ test('a draft that names a tool of the pack before gets its text back, and the r
   await writeFile(file, draft(path)); Object.assign(state.cases[1]!, { stage: 'writing', ran_sha256: createHash('sha256').update(draft(path)).digest('hex') });
   await renew(state, { ...OPENED, plan_run: state.plan_run }, {}, gates(t.run));
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).steps, [{ args: [], file: { path, content: text } }]);
-  assert.equal(state.cases[1]!.ran_sha256, createHash('sha256').update(readFileSync(file)).digest('hex'));
+  assert.ok(isPlan(state.cases[1]!.ran_sha256, readFileSync(file)));
   // A draft whose tool the plan does not hold is not given back: the writer keeps the plan as it was sent, which the checks can read.
   await writeFile(join('cases', '01', 'source', '01.json'), draft('/tmp/900001_other.py'));
   await writeFile(file, lowered); state.cases[1]!.stage = 'writing';

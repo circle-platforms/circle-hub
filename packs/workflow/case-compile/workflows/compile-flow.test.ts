@@ -1575,7 +1575,7 @@ test('a writer that says it is blocked and changed nothing has handed in no plan
   const w = await world('blocked');
   assert.equal((await w.run(startArgs())).status, 'done');
   assert.deepEqual([writersOf(w, 0).length, workbooks(w)], [3, ['0', '0']], 'the plan that failed did not go to the device again');
-  assert.match(writersOf(w, 0)[2]!, /The writer before you handed back that it was blocked, and left the plan file as it was\. .*The failure analysis puts the cause at the device\. The plan may be handed in as it is/);
+  assert.match(writersOf(w, 0)[2]!, /The writer before you handed back that it was blocked, and left the plan as it was\. .*The failure analysis puts the cause at the device\. The plan may be handed in as it is/);
   assertMatchesWorkflowCommands(w.commands);
   assert.deepEqual(w.commands.filter((command) => command.includes(' --blocked ')).map((command) => word(command, '--finished')), ['编写 00']);
   for (const line of [...w.commands, ...w.logs, ...w.pipelineCalls, JSON.stringify(readJson('pipeline.json'))]) for (const said of [words.slice(0, 2), SECRETS[0]!]) assert.ok(!line.includes(said), line);
@@ -1607,7 +1607,7 @@ test('a case for which no writer of a round leaves anything new does not run in 
   const never = await world({ writes: (label, start) => !(of1(label) && start > 1), assemble: () => assembled(3, 2) }), done = await never.run(startArgs());
   assert.deepEqual([done.status, workbooks(never), writersOf(never, 1).length], ['done', ['012', '2', '02'], 1 + 2 * (MAX_ROUNDS - 1)]);
   assert.deepEqual([caseOf(1).device_rounds, caseOf(1).unwritten_rounds], [1, MAX_ROUNDS - 1], 'the round that no other follows counts too');
-  assert.deepEqual(done.excluded, [{ autoid: autoidOf(1), title: '合成用例 01', reason: '编写没有交出新的自动化用例', kind: 'plan_missing', said: '编写模型交回“没有写成”，计划文件没有改动' }]);
+  assert.deepEqual(done.excluded, [{ autoid: autoidOf(1), title: '合成用例 01', reason: '编写没有交出新的自动化用例', kind: 'plan_missing', said: '编写模型交回“没有写成”，计划没有改动' }]);
   // Written after all, and failed again: people are told what became of each of its rounds.
   const failed = await world({ verdict: (run, autoid) => (autoid === autoidOf(1) || run === 1 && autoid === autoidOf(2) ? 'fail' : 'pass'), writes: (label, start) => !(of1(label) && (start === 2 || start === 3)), assemble: () => assembled(3, 2) });
   assert.equal((await failed.run(startArgs())).status, 'done');

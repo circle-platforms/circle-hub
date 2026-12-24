@@ -33,7 +33,7 @@ import { hostShells, withHostWidth, type IsShell } from '../functions/host-width
 import { settleFindings, workOf, type DeviceDefect } from '../functions/device-defect.ts';
 import { compileRuns, keptRuns, newestVerdicts, printedNothing } from '../functions/device-runs.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
-import { gather, isAmong, ownFile, planText, spread, wholeBytes } from '../functions/plan-files.ts';
+import { gather, isAmong, isPlan, ownFile, planDigest, planText, spread, wholeBytes } from '../functions/plan-files.ts';
 import { extractPriorDeviceRejections, parsePriorPlanSnapshot, rejectedAdaptations, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { asWritten, type RefusedPass } from '../functions/last-round.ts';
 import { authoredWords, endsForConflict, planOriginal, reworkConflicts } from '../functions/rework-conflicts.ts';
@@ -133,7 +133,7 @@ export interface CaseState {
   action?: Action;
   pending?: string;
   ready_sha256?: string;
-  /** The digest of the plan as the writer now at work found it (writerPlan: with the texts of the files beside it); empty when there was none. */
+  /** The digest of the plan as the writer now at work found it (planDigest, of the plan with the texts of the files beside it); empty when there was none. */
   draft_sha256?: string;
   /** The digest of the plan that ran on the device last, as it was given back for the rework; absent where the file is a later draft. */
   ran_sha256?: string;
@@ -444,7 +444,7 @@ function writerFile(c: CaseState): string {
   return path;
 }
 
-/** What a writer left, as one plan with the texts of the files beside it, and the bytes of that plan, which every digest is taken of. `apart`: the file itself does not hold these bytes. */
+/** What a writer left, as one plan with the texts of the files beside it, and the bytes of that plan. `apart`: the file itself does not hold these bytes. */
 async function writerPlan(path: string): Promise<{ plan: unknown; bytes: Buffer; files: string[]; over: string[]; apart: boolean } | null> {
   const found = await ownFile(path);
   if (found === null) return null;
@@ -470,7 +470,7 @@ async function makeWhole(c: CaseState): Promise<void> {
 }
 /** The same plan in other words is still what ran, and what its writer found. */
 function sameInWords(c: CaseState, before: string | Uint8Array, after: string | Uint8Array): void {
-  for (const name of ['ran_sha256', 'draft_sha256', 'passed_sha256'] as const) if (c[name] === digestOf(before)) c[name] = digestOf(after);
+  for (const name of ['ran_sha256', 'draft_sha256', 'passed_sha256'] as const) if (isPlan(c[name], Buffer.from(before))) c[name] = planDigest(Buffer.from(after));
 }
 
 /** The plan as its writer handed it in, kept outside plan/ (whose other files are removed): the audit writes the converted plan over the draft, and a writer that is given that can only write the whole of it again. */
@@ -539,7 +539,7 @@ async function giveBackRun(state: PipelineState, c: CaseState): Promise<void> {
   const file = writerFile(c);
   await pruneStrayPlanFiles(dirname(file), basename(file), await giveBackDraft(state, c) ?? []);
   const bytes = await writerBytes(file);
-  if (bytes) c.ran_sha256 = digestOf(bytes); else delete c.ran_sha256;
+  if (bytes) c.ran_sha256 = planDigest(bytes); else delete c.ran_sha256;
   delete c.passed_sha256;
 }
 
@@ -564,9 +564,9 @@ async function boundToRecord(state: PipelineState, c: CaseState): Promise<void> 
  */
 function heldWas(c: CaseState, bytes: Uint8Array | null): string | undefined {
   if (bytes === null) return undefined;
-  if (c.device_passed === true || digestOf(bytes) === c.passed_sha256) return 'passed';
+  if (c.device_passed === true || isPlan(c.passed_sha256, bytes)) return 'passed';
   if (!c.prior?.length) return 'new';
-  return c.ran_sha256 === undefined ? undefined : digestOf(bytes) === c.ran_sha256 ? 'ran' : 'new';
+  return c.ran_sha256 === undefined ? undefined : isPlan(c.ran_sha256, bytes) ? 'ran' : 'new';
 }
 
 async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gates, 'run'> & Partial<Gates>, note?: string): Promise<Action> {
@@ -591,8 +591,9 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   if (held === 'passed' && passedIn !== undefined && against !== undefined) c.refused_pass = { in: passedIn, why: itsEnd(against, FOUND_CHARS) };
   const brief = await gates.run('case-compile', 'task-brief.ts', ['--role', 'write', '--case', c.autoid, '--brief', join(state.plan_dir, 'briefs', `${runIndex(c)}.md`), '--out', join('cases', c.k, 'plan', `${c.plan.index}.json`), '--task-file', task, '--run', state.plan_dir, ...history, ...(note ? ['--note', note] : []), ...(given ? ['--given', given] : []), ...(held ? ['--held', held] : []), ...(c.refused_pass ? ['--refused-pass', JSON.stringify(c.refused_pass)] : [])]);
   if (brief.code !== 0) throw new Error(`生成编写任务失败（${c.autoid}）：${words(brief)}`);
-  c.draft_sha256 = found ? digestOf(found) : '';
-  if (held === 'passed') c.passed_sha256 = c.draft_sha256;
+  c.draft_sha256 = found ? planDigest(found) : '';
+  // Taken anew: the digest that a pack before 3.43 left does not know the plan again once a writer has said in it what it could not settle.
+  if (held === 'passed') c.passed_sha256 = c.draft_sha256; else if (held === 'ran') c.ran_sha256 = c.draft_sha256;
   c.stage = 'writing'; c.attempts.write = attempt; delete c.left_nothing; delete c.old_tools; delete c.pending; delete c.judge_gate; delete c.device_passed; delete c.taken_along; delete c.first_findings; delete c.passed_before; delete c.repeated; c.audits = 0;
   c.action = taskFor(c, 'write', WRITER, brief.stdout.trim());
   return c.action;
@@ -1669,7 +1670,7 @@ function sameAgain(c: CaseState): string | null {
   return why === null ? null : `${why}. The plan may be handed in as it is and then runs once more, or it may be changed`;
 }
 /**
- * What a writer left is told from its file, not from the words it ended with. The file as the writer found it is no new plan: the case gets the one further writer of
+ * What a writer left is told from its file, not from the words it ended with. The plan as the writer found it is no new one (planDigest): the case gets the one further writer of
  * its round, and a rework does not send the plan of the last round to the device again, unless it may be the same (sameAgain) and the writer handed it in: one that
  * says it is blocked did not. A new file is checked and audited as any other, the one of a writer that used all its requests too. A call that ended without a hand-back
  * and left no new file says nothing of the case: nothing of it changes, and no other writer is sent for it (decision 388).
@@ -1677,22 +1678,22 @@ function sameAgain(c: CaseState): string | null {
 async function writerLeft(c: CaseState, notReturned?: string, blocked = false): Promise<'plan' | 'nothing' | 'unanswered'> {
   // Undefined: a file that cannot be taken. writeEnded says why.
   const file = writerFile(c), found = await writerPlan(file).catch(() => undefined), bytes = found?.bytes ?? null;
-  const asFound = c.draft_sha256 === undefined ? undefined : (bytes ? digestOf(bytes) : '') === c.draft_sha256;
+  const asFound = c.draft_sha256 === undefined ? undefined : bytes ? isPlan(c.draft_sha256, bytes) : c.draft_sha256 === '';
   if (asFound === false) { delete c.audit_note; delete c.audit_before; }
   if (notReturned === undefined || asFound === false) delete c.taken_up;
   const nothing = (reason: string, forWriter: string): 'nothing' => { c.left_nothing = forWriter; if (!writeAgain(c, stopWords('plan_missing'))) stop(c, reason, 'plan_missing'); return 'nothing'; };
-  const plan = (): 'plan' => { delete c.carry; return 'plan'; }, left = bytes ? 'left the plan file as it was' : 'wrote no plan file';
+  const plan = (): 'plan' => { delete c.carry; return 'plan'; }, left = bytes ? 'left the plan as it was' : 'wrote no plan file';
   if (notReturned !== undefined) {
     if (asFound !== false) return 'unanswered';
     noteOnce(c, `${planName(c)}的编写没有交回（${notReturned}），计划是它停下前写好的，按同样的检查和审核判断`);
     return plan();
   }
-  if (blocked && asFound !== false) return nothing(`编写模型交回“没有写成”，${bytes ? '计划文件没有改动' : '没有写出计划文件'}`, `The writer before you handed back that it was blocked, and ${left}.`);
+  if (blocked && asFound !== false) return nothing(`编写模型交回“没有写成”，${bytes ? '计划没有改动' : '没有写出计划文件'}`, `The writer before you handed back that it was blocked, and ${left}.`);
   if (found === null) return nothing(`没有写出 ${file}`, `The writer before you ${left}.`);
   // The draft an audit sent back is not audited again as it is: another auditor's opinion of the same plan is no repair of it.
   if (bytes && asFound && c.audit_note !== undefined) { stop(c, `独立审核退回后，编写模型没有改动计划，不再重复审核。退回原因：${c.audit_refusal ?? '见复核记录'}`, 'audit_refused'); return 'nothing'; }
-  if (!bytes || digestOf(bytes) !== c.ran_sha256 || !c.prior?.length || sameAgain(c) !== null) return plan();
-  return nothing(`编写模型没有写出新的计划，计划文件和上一轮测试执行用的相同，没有再次测试执行`, 'The writer before you handed in the plan of the last round as it was. It did not pass on the device and does not run again unchanged.');
+  if (!bytes || !isPlan(c.ran_sha256, bytes) || !c.prior?.length || sameAgain(c) !== null) return plan();
+  return nothing(`编写模型没有写出新的计划，计划和上一轮测试执行用的相同，没有再次测试执行`, 'The writer before you handed in the plan of the last round as it was. It did not pass on the device and does not run again unchanged.');
 }
 
 /**
@@ -2899,12 +2900,12 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     }
     // What an audit found goes along. The plan it was about is audited first, where nobody has changed it and the pack is another one; the same pack has judged it, and it goes to a writer with what was found.
     const note = ['accepted', 'writing', 'stopped', 'excluded'].includes(c.stage) && c.record_accepted !== false && c.after_record === undefined && !waiting.includes(c) ? c.audit_note : undefined;
-    const audited = note === undefined ? null : await writerBytes(writerFile(c)).catch(() => null), untouched = audited !== null && (c.stage !== 'writing' || digestOf(audited) === c.draft_sha256);
+    const audited = note === undefined ? null : await writerBytes(writerFile(c)).catch(() => null), untouched = audited !== null && (c.stage !== 'writing' || isPlan(c.draft_sha256, audited));
     const auditFirst = untouched && otherPack, judged = untouched && !otherPack;
     // Its first sentence tells a writer to change the plan. What is told of it now is what was found.
     if (note !== undefined && !judged) c.audit_before = note.replace(/^(?:An independent audit .*? and keep the rest\.)?\s*/, `An audit${otherPack ? ' under an earlier version of the pack' : ''} sent the plan of this case back, as the plan was then.\n`);
     if (auditFirst) {
-      if (digestOf(audited!) === c.passed_sha256) passed.add(c);
+      if (isPlan(c.passed_sha256, audited!)) passed.add(c);
       if (c.stage === 'stopped' || c.stage === 'excluded') { back.push(c); delete c.stopped; delete c.stop_kind; delete c.excluded; delete c.decision; }
       c.stage = 'auditing'; c.attempts.write = 0; delete c.carry;
       noteOnce(c, '场景保真：以前版本的审核退回过这份计划，之后没有改动；换到新版本后先重新检查，通过后再审核，没有通过才重新编写');
@@ -2915,8 +2916,8 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     if (failed) again.set(c, failed);
     if (failed && lost) unread.add(c);
     const stale = c.stopped !== undefined && c.ready_sha256 === undefined && (c.prior?.length ?? 0) > 0;
-    // Its writer left nothing new: the file is still what ran.
-    const ran = stale && existsSync(ready(c)) && await sha256File(ready(c)) === await sha256File(writerFile(c)).catch(() => null);
+    // Its writer left nothing new: the file still holds the plan that ran.
+    const left = stale && existsSync(ready(c)) ? await writerBytes(writerFile(c)).catch(() => null) : null, ran = left !== null && isPlan(planDigest(await readFile(ready(c))), left);
     if (ran) await giveBackRun(state, c);
     if (c.stage === 'stopped' || (c.stage === 'excluded' && !staysOut.has(c))) {
       // The earlier pack's verdict is reopened under a new pack (decision 261), so the words of its checks are not said to the next writer: the rule they name may not be there any more.
@@ -2938,7 +2939,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     else if (c.stage === 'auditing') { c.stage = 'accepted'; await giveBackDraft(state, c); if (!isPlanIr(await readJson(writerFile(c)).catch(() => null))) c.attempts.write = 0; else if (!auditFirst) handedIn.push(c); }
     else if (c.stage === 'writing') {
       c.stage = 'accepted'; c.attempts.write = 0;
-      const left = await writerBytes(writerFile(c)).catch(() => null), same = left !== null && digestOf(left) === c.ran_sha256 ? sameAgain(c) : null;
+      const left = await writerBytes(writerFile(c)).catch(() => null), same = left !== null && isPlan(c.ran_sha256, left) ? sameAgain(c) : null;
       if (same === null) delete c.carry; else c.carry = same;
     }
     else if (c.stage === 'recomposing') { c.stage = 'queued'; c.attempts.recompose = 0; }

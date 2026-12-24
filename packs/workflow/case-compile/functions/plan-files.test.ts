@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import { chmod, link, mkdir, mkdtemp, readdir, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { gather, planText, spread } from './plan-files.ts';
-import { MAX_BYTES } from './generated/skills/run-tools/hub-client/index.ts';
+import { gather, isPlan, planDigest, planText, spread } from './plan-files.ts';
+import { MAX_BYTES, sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 
 const HOLD = { name: 'hold.py', purpose: '保持连接', program: "import peer\nprint('holds “it” \\\\ \\x41', '\t')\r\n" }, PEER = '# 帧格式 <&> "x"\n'.repeat(400);
 const step = (file: Record<string, unknown>, object = 'host0') => ({ object, method: 'shell', args: [], keywords: {}, file });
@@ -82,6 +82,16 @@ test('a text in the plan is taken before its file, and the writer is told where 
   assert.deepEqual(got.over, ['hold.py', 'a.sh', 'b.sh'], 'the files that were passed over are named: they go with the plan that is taken');
   assert.deepEqual((await readdir(folder)).sort(), ['a.sh', 'b.sh', 'hold.py', 'read.sh', 'same.py'], 'reading changes nothing');
 }));
+
+test('a plan is the same plan in another order, with other blanks and with what its writer could not settle, and by the digest of its bytes that an earlier pack took', () => {
+  const draft = plan({ steps: [step({ path: '/tmp/a.sh', content: 'x' })] }), bytes = (value: unknown, blanks?: number) => Buffer.from(JSON.stringify(value, null, blanks)), as = planDigest(bytes(draft));
+  const { schema, ...rest } = draft, said = { ...rest, schema, unsettled: ['合成：没有查到单位'] };
+  for (const one of [bytes(draft, 3), Buffer.from(planText(draft)), bytes(said, 1)]) assert.ok(isPlan(as, one), one.toString());
+  assert.ok(!isPlan(as, bytes({ ...said, item: 'SYN:2' })) && !isPlan(undefined, bytes(draft)));
+  assert.ok(isPlan(sha256(bytes(draft, 3)), bytes(draft, 3)));
+  // What a writer left unfinished is told apart by its bytes.
+  assert.deepEqual(['{"schema":', 'null'].map((text) => planDigest(Buffer.from(text))), [sha256('{"schema":'), sha256('null')]);
+});
 
 test('a plan is written with two blanks to a level, so that the blank read_file shows before a line is not taken for one of them, and what fits on a line stands on one', () => {
   const long = '说明'.repeat(60), plan = { steps: [{ object: 'dut0', method: 'command', args: ['show widget'], keywords: { timeout: 20 }, description: long }, { object: 'dut0', args: [] }] };

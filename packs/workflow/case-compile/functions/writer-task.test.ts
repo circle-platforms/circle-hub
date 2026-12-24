@@ -120,7 +120,7 @@ test('a rework says what its file holds and what the last run showed, and when a
   assert.ok(own.includes('A plan that is left unchanged is not run again.'));
   assert.deepEqual(sections(own).slice(0, 3), ['What this case has to show', 'The last run (round 2): fail', 'Earlier rounds of this case']);
   const device = text('target_side', { form: 'sent', beside: [] });
-  assert.ok(device.includes('It puts the cause on the device: the plan is run again as it is when you leave it unchanged.') && device.includes('in the form it was sent in (slots.plan)'));
+  assert.ok(device.includes('It puts the cause on the device: the plan is run again as it is when you leave it unchanged.') && device.includes('in the form it was sent in (slots.plan)') && device.includes('and `unsettled` stands at its top, beside item.'));
 });
 
 test('a plan that passed in the last run is said to have passed: the failures stand as earlier rounds, and a plan no device has run is not called that of a round', () => {

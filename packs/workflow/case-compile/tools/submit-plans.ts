@@ -25,7 +25,9 @@ export async function planItems(directory: string): Promise<Array<{ [key: string
       if (!isRecord(value) || typeof value.item !== 'string' || !value.item || typeof value.handling !== 'string') {
         throw new CallFailure('invalid_parameters', `${fileName} 不是一个条目；写 {"item":"<编号>","handling":"handled","slots":{"plan":[…]}}`, "请依据本次错误的位置和说明修正计划或参数，再重试 submit-plans.ts");
       }
-      return value;
+      // What its writer could not settle stays in the file, for the next writer of the case. The Hub knows no such field, and refuses the whole call for one plan that has it.
+      const { unsettled: _said, ...item } = value;
+      return item;
     },
   });
 }
