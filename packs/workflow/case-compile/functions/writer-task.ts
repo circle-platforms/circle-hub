@@ -167,7 +167,7 @@ function commandLines(input: WriterTaskInput, commandOf: (line: string) => strin
   }
   const missing = input.brief?.materials.commands_and_manual.missing_paths ?? [];
   if (!levels.size && !missing.length) return [];
-  return ['## Commands', 'Of the command tree: those the recomposition or a passage above names, and those of the last plan. The plan can send any other command of the tree as well. A look-up finds it, and gives the meaning of the parameters and the manual\'s text.',
+  return ['## Commands', 'Of the command tree, those nearest to this case. The plan can send any other command of the tree as well. A look-up finds it, and gives the meaning of the parameters and the manual\'s text.',
     ...[...levels].flatMap(([level, lines]) => [`${level}${sentWith(input, level)}:`, ...lines.map((line) => `- ${line}`)]), ...(missing.length ? [`Named by the recomposition, but not in this tree: ${missing.map((path) => decodeURIComponent(path)).join(', ')}`] : [])];
 }
 
@@ -201,13 +201,17 @@ function environment(input: WriterTaskInput): string[] {
 }
 
 /** What each op asks. An executor that finds the number before a text finds the one after it too. */
-const ASKS: Readonly<Record<string, string>> = { not_found: 'not_found, that it does not', found_times: 'found_times, that it stands there exactly `count` times', number_before: 'number_before or number_after, that a number from `min` to `max` stands directly before or after it', equals: 'equals, that it is the whole output' };
-/** What a check can ask in this run. A writer that had to count 20,000 rows looked for a way to do it through 13 calls before it read that a check counts. */
+const ASKS: Readonly<Record<string, string>> = { not_found: 'not_found, that it does not', found_times: 'found_times, that it stands there exactly `count` times', number_before: 'number_before or number_after, that the number directly before or after it, read whole, lies from `min` to `max`', equals: 'equals, that it is the whole output' };
+/**
+ * What a check can ask in this run, and what can be done with a value of an output. A writer that had to count 20,000 rows looked for a way to do it through 13 calls before it read that a check counts. Two
+ * writers whose audits asked for a counter to have grown searched for 100 requests each on 2026-12-24, and read of the cell in the 58th.
+ */
 function checkLines(checks: RunChecks | null): string[] {
   if (!checks) return [];
   const asks = (ops: readonly string[]): string[] => ops.flatMap((op) => (ASKS[op] ? [`with op ${ASKS[op]}`] : []));
   const more = [...asks(checks.blocks.filter((op) => !checks.steps.includes(op))), ...(checks.relations.length ? [`whether two kept outputs are ${checks.relations.map((relation) => (relation === 'same' ? 'the same' : 'different')).join(' or ')}`] : [])];
-  return [`- a check, of the output of one step, and every one has to hold: ${['that a text stands in it', ...asks(checks.steps)].join('; ')}${more.length ? `. In blocks also: ${more.join('; ')}` : ''}`];
+  return [`- a check, of the output of one step, and every one has to hold: ${['that a text stands in it', ...asks(checks.steps)].join('; ')}${more.length ? `. In blocks also: ${more.join('; ')}` : ''}`,
+    ...(checks.cells ? ['- a value of an output, in blocks: CAPTURE keeps the output of a command, SELECT_CELL takes one cell out of it, and the cell stands for {} in the first argument of a later CONFIG or STEP, also in a line for the shell of a test host'] : [])];
 }
 
 const has = (role: string) => (call: AllowedCall): boolean => Object.values(call.parameters).includes(role);

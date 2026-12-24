@@ -45,10 +45,10 @@ function environmentLines(reads: readonly HostRead[]): string[] {
     ...(taken.length ? [`- Ports in use: ${taken.map((row) => `${row.host} ${ranges(row.ports)}`).join('; ')}${days(reads)}.`] : [])];
 }
 
-/** The hosts of which only the packages were read: a list of the hosts that have a tool reads as if the others had it not. */
+/** The hosts of which only the packages were read: a list of the hosts that have a tool reads as if the others had it not. Writers may have read those hosts since, so nothing is said of that. */
 function unread(reads: { python: readonly HostRead[]; environment: readonly HostRead[] }): string[] {
   const hosts = reads.python.map((read) => read.host).filter((host) => !reads.environment.some((read) => read.host === host));
-  return hosts.length && reads.environment.length ? [`- The tools and the ports of ${list(hosts)} were not read.`] : [];
+  return hosts.length && reads.environment.length ? [`- Of ${list(hosts)} this list has neither the tools nor the ports.`] : [];
 }
 
 export const hostFactLines = (reads: { python: readonly HostRead[]; environment: readonly HostRead[] }): string[] => [...pythonLines(reads.python), ...environmentLines(reads.environment), ...unread(reads)];

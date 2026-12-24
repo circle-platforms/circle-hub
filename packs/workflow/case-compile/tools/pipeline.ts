@@ -679,8 +679,10 @@ async function deviceReadReference(state: PipelineState, c: CaseState, gates: Pi
 const provedFile = (c: CaseState): string => join('cases', c.k, 'proved', `${c.plan.index}.json`);
 async function showProved(c: CaseState): Promise<void> {
   const kept = await readJson(draftFile(c)).catch(() => null), draft = isPlanIr(kept) && !toolCalls(kept as unknown as Record<string, unknown>).length ? kept : null;
-  await mkdir(dirname(provedFile(c)), { recursive: true });
-  await replaceFile(provedFile(c), provedPlan(draft ?? await readJson(join('cases', c.k, 'plan', `${c.plan.index}.json`))));
+  const { text, files } = provedPlan(draft ?? await readJson(join('cases', c.k, 'plan', `${c.plan.index}.json`))), dir = dirname(provedFile(c));
+  await mkdir(dir, { recursive: true });
+  for (const file of files) await replaceFile(join(dir, file.name), file.text);
+  await replaceFile(provedFile(c), text);
 }
 
 export async function siblingReference(state: PipelineState, c: CaseState): Promise<string | undefined> {

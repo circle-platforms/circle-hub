@@ -471,7 +471,7 @@ function expectedSources(s: CheckSubject): Outcome[] {
     }
     const step = slots.steps[expect.after - 1]; const allowed = step ? allowedCall(s.profile!, step.object, step.method) : null;
     const rawOutput = step && Array.isArray(runtimeBlocks(s.contract!)?.output_methods) && runtimeBlocks(s.contract!)!.output_methods.some((row: unknown) => isRecord(row) && row.object === step.object && row.method === step.method && row.output === 'raw_text');
-    if (!allowed || (!rawOutput && !Object.values(allowed.parameters).some((role) => role === 'device_cli' || role === 'host_shell' || role === 'device_readonly_shell'))) out.push(refute(s, 'expect_after', 'after 必须指向设备命令行、主机 shell 或已声明原文输出方法步骤，不能指向等待或断言步骤', '`after` has to name a step with a device command, a host shell or a method that is declared to return raw output, not a wait and not an assertion', `${pointer}/after`));
+    if (!allowed || (!rawOutput && !Object.values(allowed.parameters).some((role) => role === 'device_cli' || role === 'host_shell' || role === 'device_readonly_shell'))) out.push(refute(s, 'expect_after', `${step ? `after 指向的步骤是 ${step.object}.${step.method}，它没有可以检查的输出；` : ''}after 必须指向设备命令行、主机 shell 或已声明原文输出方法步骤，不能指向等待或断言步骤`, `${step ? `\`after\` names the step at /steps/${expect.after - 1}, a call of ${step.object}.${step.method}, which has no output that a check can read. It` : '`after`'} has to name a step with a device command, a host shell or a method that is declared to return raw output, not a wait and not an assertion`, `${pointer}/after`));
   }
   out.push(...assertionsInCommand(s, slots));
   if (out.length) return out;

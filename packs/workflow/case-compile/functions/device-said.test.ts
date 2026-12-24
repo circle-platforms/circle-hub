@@ -75,7 +75,7 @@ test('what lies in history/ is said to be from before this compile, with its cas
 test('a run that passed is told with its plan and what was printed, and the older ones with their plan', () => {
   const runs = [run('c1', 'rework-2/returns-1', 'fail', logOf('09:00:00', 'widget pool w1', 'fetch /a', 0)), run('c1', 'returns-2', 'pass', logOf('08:00:00', 'widget pool w1', 'fetch /a', 3)), run('c1', 'returns-1', 'pass', logOf('07:00:00', 'widget pool w1', 'fetch /a', 3))];
   const said = passedRuns(runs, 'c1');
-  assert.deepEqual([said[1], said.at(-1)], ['- log returns-2/c1.txt, plan plans-1/00.json. What was printed, a line that says the same once:', '- log returns-1/c1.txt, plan plans-1/00.json']);
+  assert.deepEqual([said[1], said.at(-1)], ['- log returns-2/c1.txt, plan plans-1/00.json. Every check of the plan held; what no check read nobody judged. What was printed, lines that say the same once:', '- log returns-1/c1.txt, plan plans-1/00.json']);
   assert.ok(said.includes('      hits of w1: 3'), said.join('\n'));
   assert.deepEqual(passedRuns(runs.slice(0, 1), 'c1'), []);
 });
@@ -139,7 +139,7 @@ test('the runs are read from the work folder of the compile: every round of the 
     await rm(join(root, 'rework-2/returns-2'), { recursive: true });
     await put('pipeline.json', { ...JSON.parse(await readFile(join(root, 'pipeline.json'), 'utf8')) as object, plan_dir: 'plan-run', plan_history: [{ run: 'r2', dir: 'rework-1/plan-run' }, { run: 'r3', dir: 'rework-2/plan-run' }] });
     const later = await own([log]);
-    assert.deepEqual([later.last?.section.slice(0, 2), later.passes.map((one) => one.after)], [['## The last run: pass', '- log returns-1/c1.txt, plan plans-1/00.json. What was printed, a line that says the same once:'], [1]]);
+    assert.deepEqual([later.last?.section.slice(0, 2), later.passes.map((one) => one.after)], [['## The last run: pass', '- log returns-1/c1.txt, plan plans-1/00.json. Every check of the plan held; what no check read nobody judged. What was printed, lines that say the same once:'], [1]]);
     assert.equal((await own(['rework-3/returns-1/c1.txt'])).last, null, 'a failure that left no step may be the newer one');
   } finally { await rm(root, { recursive: true, force: true }); }
 });

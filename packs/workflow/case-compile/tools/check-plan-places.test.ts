@@ -50,6 +50,11 @@ test('a refusal names the step as the file has it: its position, the positions a
  assert.deepEqual(said(w.check(flat(echo,{expects:[judged]}))),[['/expects/0/text','the text "step 3 done" stands in the command at /steps/2, whose output this assertion reads']],'what the text quotes from the plan is left as it is');
 });
 
+test('a check of a step without output is told which step it names and what that step is',()=>{
+ const wait={object:'clock',method:'pause',args:['1'],keywords:{}},w=world(),problem=w.check(flat([FILE,device('demo set 5'),wait,device()],{expects:[{after:3,locator:LOCATOR}]})).problems.find(row=>row.pointer==='/expects/0/after')!;
+ assert.match(problem.message,/^`after` names the step at \/steps\/2, a call of clock\.pause, which has no output that a check can read\. It has to name a step with a device command, a host shell /);
+});
+
 test('what a refusal quotes from a command, from the author, from a check or from the device is told as it stands, though it is spelled like a place of the plan',()=>{
  const w=world({recomposed:true}),steps=[{...FILE,author_step_refs:['a1']},{...device('demo set 5'),author_step_refs:['a2']},host('echo step 3 done'),device()],bound={slot_bindings:[{slot:'e1',assertions:['1']}]};
  const judged=(text:string)=>flat(steps,{...bound,expects:[{after:4,locator:LOCATOR},{after:3,text,locator:{atom_id:'e'},basis:'model_judgment',rationale:'x'}]});

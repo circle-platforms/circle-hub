@@ -5,6 +5,7 @@ import { CALLS, writerTask } from '../testing/writer-task.ts';
 import { buildCompileBrief, type BriefKnowledge, type CompileBriefV1 } from './authoring-brief.ts';
 import { draftProblems } from './draft-shape.ts';
 import { withDefaults } from './plan-defaults.ts';
+import type { RunChecks } from './plan-ir.ts';
 import type { PriorRoundRecord } from './rework-history.ts';
 import { exampleDraft, statedSignature } from './writer-task.ts';
 
@@ -78,10 +79,12 @@ test('the calls of a step stand by what they send; those of a partition only for
 });
 
 test('what a check can ask stands with the calls, and by itself what only blocks can', () => {
-  const said = (checks: { steps: string[]; blocks: string[]; relations: string[] }): string => /^- a check, .*$/m.exec(writerTask({ brief: briefOf(), knowledge, checks }))![0];
+  const said = (checks: RunChecks): string => /^- a check, .*$/m.exec(writerTask({ brief: briefOf(), knowledge, checks }))![0];
   assert.equal(said({ steps: ['not_found', 'found_times'], blocks: ['found', 'not_found', 'abs_found', 'found_times'], relations: [] }), '- a check, of the output of one step, and every one has to hold: that a text stands in it; with op not_found, that it does not; with op found_times, that it stands there exactly `count` times');
-  assert.equal(said({ steps: ['number_before', 'number_after'], blocks: ['found', 'number_before', 'number_after'], relations: [] }), '- a check, of the output of one step, and every one has to hold: that a text stands in it; with op number_before or number_after, that a number from `min` to `max` stands directly before or after it');
+  assert.equal(said({ steps: ['number_before', 'number_after'], blocks: ['found', 'number_before', 'number_after'], relations: [] }), '- a check, of the output of one step, and every one has to hold: that a text stands in it; with op number_before or number_after, that the number directly before or after it, read whole, lies from `min` to `max`');
   assert.equal(said({ steps: ['not_found'], blocks: ['found', 'not_found', 'found_times'], relations: ['same', 'differs'] }), '- a check, of the output of one step, and every one has to hold: that a text stands in it; with op not_found, that it does not. In blocks also: with op found_times, that it stands there exactly `count` times; whether two kept outputs are the same or different');
+  const cell = (cells: boolean): boolean => writerTask({ brief: briefOf(), knowledge, checks: { steps: ['not_found'], blocks: ['found'], relations: [], cells } }).includes('\n- a value of an output, in blocks: CAPTURE keeps the output of a command, SELECT_CELL takes one cell out of it, and the cell stands for {} ');
+  assert.deepEqual([cell(true), cell(false)], [true, false]);
 });
 
 test('a first plan is shown the form of a draft, which is one: the schema knows its fields and the program can fill in the rest', () => {

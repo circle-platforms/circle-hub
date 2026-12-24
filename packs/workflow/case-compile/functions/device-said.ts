@@ -22,15 +22,22 @@ const shapeOf = (line: string, command: string): string => {
   return values.reduce((text, value) => text.replaceAll(value, '%'), line).replace(/"[^"]*"/g, '%').replace(/[\w-]*(?:\d|[.:](?=[A-Za-z0-9]))[\w.:/-]*/g, '%').replace(/\s+/g, ' ').trim();
 };
 
-/** Lets a line through once, and lines that differ only in numbers or in the values of their command so many times. */
-function freshLines(alike: number): (step: RunStep) => string[] {
+/**
+ * Lets a line through once, and lines that differ only in numbers or in the values of their command so many times. `more` counts what it held back: the row of a table that a case was about was one of 20
+ * alike, and a writer read that the device had not printed it; of three connections that differed in the port two were shown, in a case about their number.
+ */
+function freshLines(alike: number): (step: RunStep) => { lines: string[]; more: number } {
   const seen = new Set<string>(), shapes = new Map<string, number>();
-  return (step) => linesOf(step.reply).filter((line) => {
-    const text = sameLine(line), shape = shapeOf(line, step.command), before = shapes.get(shape) ?? 0;
-    if (seen.has(text) || before >= alike) return false;
-    seen.add(text); shapes.set(shape, before + 1);
-    return true;
-  }).map((line) => line.slice(0, LINE_CHARS));
+  return (step) => {
+    const lines: string[] = [];
+    let more = 0;
+    for (const line of linesOf(step.reply)) {
+      const text = sameLine(line), shape = shapeOf(line, step.command), before = shapes.get(shape) ?? 0;
+      if (seen.has(text) || before >= alike) { more++; continue; }
+      seen.add(text); shapes.set(shape, before + 1); lines.push(line.slice(0, LINE_CHARS));
+    }
+    return { lines, more };
+  };
 }
 
 /** The runs of the case itself that passed, newest first: the output of the newest one, and where the others stand. */
@@ -39,15 +46,15 @@ export function passedRuns(runs: readonly CaseRun[], own: string, heading = '## 
   if (!passed.length) return [];
   const out = [heading];
   for (const [n, run] of passed.entries()) {
-    out.push(`- log ${run.log || run.returns}, plan ${run.plan}${n === 0 ? '. What was printed, a line that says the same once:' : ''}`);
+    out.push(`- log ${run.log || run.returns}, plan ${run.plan}${n === 0 ? '. Every check of the plan held; what no check read nobody judged. What was printed, lines that say the same once:' : ''}`);
     if (n > 0) continue;
     const fresh = freshLines(ALIKE);
     let left = PASS_CHARS;
     for (const [at, step] of run.steps.entries()) {
-      const reply = fresh(step), kept: string[] = [];
+      const { lines: reply, more } = fresh(step), kept: string[] = [];
       if (!reply.length) continue;
       for (const line of reply) { if (kept.join('').length + line.length > REPLY_CHARS) break; kept.push(line); }
-      const rows = [`  · ${sent(step)}`, ...kept.map((line) => `      ${line}`), ...(kept.length < reply.length ? [`      ... (${reply.length - kept.length} more lines)`] : [])], size = rows.join('\n').length;
+      const rows = [`  · ${sent(step)}`, ...kept.map((line) => `      ${line}`), ...(kept.length < reply.length + more ? [`      ... (${reply.length - kept.length + more} more lines)`] : [])], size = rows.join('\n').length;
       if (size > left) { out.push(`  ... (${run.steps.slice(at).filter((one) => linesOf(one.reply).length).length} more steps with output)`); break; }
       left -= size;
       out.push(...rows);

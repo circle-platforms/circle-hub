@@ -3,7 +3,7 @@ import { HOST_READS_DIRECTORY } from '../functions/device-read-lines.ts';
 import { HOSTS_LEFT_FILE, keptLeft, leftForModels } from '../functions/host-left.ts';
 import { codeDigest } from './check-plan.ts';
 import { makeFailurePacket, type FailurePacketBuilt } from './failure-packet-inputs.ts';
-import { HOW_A_ROUND_RUNS } from '../functions/failure-packet.ts';
+import { HOW_A_ROUND_RUNS, WHAT_STAYS_ON_A_HOST } from '../functions/failure-packet.ts';
 import { specificationSection, specificationsOf } from '../functions/specification.ts';
 import { fidelityScope } from '../functions/fidelity.ts';
 import { branchNoteLines } from '../functions/branch-notes.ts';
@@ -762,7 +762,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
     // The task of a writer has them in their place, with the words themselves.
     if (role.key !== 'plan') add(await specificationSection({ root: cwd.canonical, planRun: runCtx.directory, commands, knowledge: runCtx.knowledge }));
     const said = await deviceSaid({ root: cwd.canonical, run: runCtx.directory, caseIds, knowledge: runCtx.knowledge, authored: [caseTitle ?? '', ...atoms.map((atom) => String(atom.text))], code: codeDigest(new URL('../', import.meta.url)), ...(passedLast ? { passed: false as const } : {}) });
-    if (said.length && packet === null) add(['## How a test execution runs', ...HOW_A_ROUND_RUNS]);
+    if (said.length && packet === null) add(['## How a test execution runs', ...(role.key === 'plan' ? WHAT_STAYS_ON_A_HOST : HOW_A_ROUND_RUNS)]);
     add(said);
   }
   if (role.key === 'attribute' && runCtx) add(leftForModels(keptLeft(await readFile(join(cwd.canonical, HOST_READS_DIRECTORY, HOSTS_LEFT_FILE), 'utf8').then((text) => JSON.parse(text) as unknown).catch(() => null), runCtx.runMeta.run)));

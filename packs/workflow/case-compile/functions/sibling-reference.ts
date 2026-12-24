@@ -1,5 +1,6 @@
 import { withoutPacked } from './failure-packet.ts';
 import { isRecord } from './text.ts';
+import { carriedFiles } from './whole-text.ts';
 
 const WORD = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
@@ -62,19 +63,38 @@ const BLOCK = ['id', 'kind', 'output', 'register', 'input_register', 'from', 'fo
 const picked = (value: unknown, keys: readonly string[]): Record<string, unknown> => (isRecord(value) ? Object.fromEntries(keys.flatMap((key) => (value[key] === undefined ? [] : [[key, value[key]]]))) : {});
 const callOf = (value: unknown): Record<string, unknown> => { const call = picked(value, CALL); return Array.isArray(call.args) ? { ...call, args: call.args.map((arg) => (typeof arg === 'string' ? withoutPacked(arg) : arg)) } : call; };
 
+/** A text up to this length stands in the plan itself. */
+const SHORT_TEXT = 600, FILE_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
 /**
  * What a run on the device has proved of a plan: what was sent and what was checked. The sentences of its writer are not in it: one of them gave a limit of the manual to the wrong command,
- * and the plan carried it, as one that had passed, to 12 of 21 writers. A line holds one step or one check, so that a writer reads it as it is.
+ * and the plan carried it, as one that had passed, to 12 of 21 writers. A line holds one step or one check, so that a writer reads it as it is. A script and any other long text is a file beside it, as in
+ * a draft: `files` has those, put together again where the plan that was sent carries them in parts.
  */
-export function provedPlan(plan: unknown): string {
+export function provedPlan(plan: unknown): { text: string; files: Array<{ name: string; text: string }> } {
   const claim = isRecord(plan) && isRecord(plan.slots) ? (Array.isArray(plan.slots.plan) ? plan.slots.plan[0] : plan.slots.plan) : { data: plan }, data = isRecord(claim) && isRecord(claim.data) ? claim.data : {};
   const rows = (value: unknown, row: (one: unknown) => Record<string, unknown>): Array<Record<string, unknown>> => (Array.isArray(value) ? value.map(row) : []);
+  const beside = new Map<string, string>(), carried = carriedFiles();
+  const besideAs = (name: string, text: string): string => { let free = name; for (let n = 2; beside.has(free) && beside.get(free) !== text; n++) free = `${n}_${name}`; beside.set(free, text); return free; };
+  const file = (path: string, text: string): Record<string, unknown> => ({ path, ...(text.length > SHORT_TEXT && FILE_NAME.test(path.split('/').at(-1)!) ? { from: besideAs(path.split('/').at(-1)!, text) } : { content: text }) });
+  /** The call with its file as a draft has it; null for a part of a file that a later command completes. */
+  const whole = (value: unknown): Record<string, unknown> | null => {
+    const call = callOf(value), sent = carried(`${String(call.object)}.${String(call.method)}`, isRecord(value) ? value.args : undefined);
+    if (sent !== null) return sent.text === null ? null : { ...call, args: [], file: file(sent.path, sent.text) };
+    return isRecord(call.file) && typeof call.file.path === 'string' && typeof call.file.content === 'string' ? { ...call, file: file(call.file.path, call.file.content) } : call;
+  };
+  // A check names its step by number, and the parts of a file are no steps here.
+  const steps: Array<Record<string, unknown>> = [], number = new Map<number, number>();
+  for (const [at, step] of (Array.isArray(data.steps) ? data.steps : []).entries()) { const call = whole(step); if (call) { steps.push(call); number.set(at + 1, steps.length); } }
+  const blocks = (Array.isArray(data.blocks) ? data.blocks : []).flatMap((one: unknown) => {
+    const call = isRecord(one) && one.call !== undefined ? whole(one.call) : undefined;
+    return call === null ? [] : [{ ...picked(one, BLOCK), ...(call ? { call } : {}), ...(isRecord(one) && Array.isArray(one.assertions) ? { assertions: rows(one.assertions, (check) => picked(check, CHECK)) } : {}) }];
+  });
   const parts = {
-    steps: rows(data.steps, callOf), scripts: rows(data.scripts, (one) => picked(one, SCRIPT)), expects: rows(data.expects, (one) => picked(one, CHECK)),
-    blocks: rows(data.blocks, (one) => ({ ...picked(one, BLOCK), ...(isRecord(one) && one.call !== undefined ? { call: callOf(one.call) } : {}), ...(isRecord(one) && Array.isArray(one.assertions) ? { assertions: rows(one.assertions, (check) => picked(check, CHECK)) } : {}) })),
+    steps, scripts: rows(data.scripts, (one) => { const { name, program } = picked(one, SCRIPT); return typeof name === 'string' && FILE_NAME.test(name) && typeof program === 'string' ? { name: besideAs(name, program) } : picked(one, SCRIPT); }),
+    expects: rows(data.expects, (one) => { const check = picked(one, CHECK); return typeof check.after === 'number' ? { ...check, after: number.get(check.after) ?? check.after } : check; }), blocks,
   };
   const lines = [...(isRecord(data.address_bindings) ? [`"address_bindings": ${JSON.stringify(data.address_bindings)}`] : []), ...Object.entries(parts).flatMap(([name, list]) => (list.length ? [`"${name}": [\n${list.map((one) => `  ${JSON.stringify(one)}`).join(',\n')}\n ]`] : []))];
-  return `{\n ${lines.join(',\n ')}\n}\n`;
+  return { text: `{\n ${lines.join(',\n ')}\n}\n`, files: [...beside].map(([name, text]) => ({ name, text })) };
 }
 
 /** What the author wrote for a case: its steps, what it expects, and its place in the mind map from the root. */
@@ -124,5 +144,5 @@ const quoted = (text: string): string => (text.length > 160 ? `"${text.slice(0, 
 export function siblingNote(chosen: ReadonlyArray<Pick<ChosenSibling, 'path' | 'shared' | 'author'> & { own?: readonly string[] }>): string | undefined {
   if (chosen.length === 0) return undefined;
   const listed = chosen.map((row) => `${row.path} (${row.own?.length ? `sends ${row.own.map((head) => `"${head}"`).join(' and ')}, as the steps of this case do; ` : ''}${row.shared} in common${row.author ? `. What its author wrote: ${quoted(row.author.steps)}, expected: ${quoted(row.author.expected)}` : ''})`).join(', ');
-  return `Plans of this compile that passed on the device and send commands of this case, each file with what was sent and checked: ${listed}`;
+  return `Plans of this compile that passed on the device and send commands of this case, each file with what was sent and checked, as steps and expects or as blocks at its top, and the scripts it names beside it: ${listed}`;
 }

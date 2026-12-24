@@ -110,6 +110,8 @@ const replyOf = (excerpt: StepDeviceExcerpt): string[] => (excerpt.excerpt ?? ''
 
 /** The line an excerpt has in the place of its middle, with the number of lines it stands for: counted as one line, an answer of 248 lines was said to have 89 more behind the first 30. */
 const LEFT_OUT = /^\.\.\. \((\d+) lines, \d+ characters left out\) \.\.\.$/;
+/** The first line of a session of which only the end was returned. How much the device printed in all is what tells whether a long table came whole: one writer worked at that in 36 requests. */
+const BEFORE_LEFT_OUT = /^\((\d+) characters before this line are left out\)/;
 function shown(reply: readonly string[]): string[] {
   const out: string[] = [];
   let left = REPLY_CHARS;
@@ -211,7 +213,7 @@ export function lastRoundLines({ record, log, sessions = {}, another = false }: 
       if (undo.length) out.push(`At the end the program undid the configuration: ${undo.map((step) => commandText(step.line)).filter(Boolean).join('; ')}${cleared.length ? `. Then the executor sent: ${cleared.map(commandText).join('; ')}` : ''}`);
       for (const [why, names] of silent) out.push(`No output is here for ${names.join(', ')}: ${why}. A check reads the whole output of its step; the returns keep the end of a long session.`);
       // The last of the steps that are not there is the one whose output the returned part begins in: often the very output that a check failed on.
-      for (const [name, own] of cut) { const part = (sessions[name] ?? '').split('\n').map((line) => line.trimEnd()).filter((line) => line.trim() !== ''); if (part.length) out.push(`The returned part of ${name} begins within the output of ${own}:`, ...part.slice(0, CUT_LINES).map((line) => `    | ${line.slice(0, LINE_CHARS)}`)); }
+      for (const [name, own] of cut) { const text = sessions[name] ?? '', left = Number(BEFORE_LEFT_OUT.exec(text)?.[1] ?? 0), part = text.split('\n').map((line) => line.trimEnd()).filter((line) => line.trim() !== '').slice(left ? 1 : 0); if (part.length) out.push(`${left ? `${name} holds the last ${text.length} of about ${left + text.length} characters that this session printed. It` : `The returned part of ${name}`} begins within the output of ${own}:`, ...part.slice(0, CUT_LINES).map((line) => `    | ${line.slice(0, LINE_CHARS)}`)); }
     }
     // Where the runner broke off before a step, its own words are all there is of the run.
     if (log && !failures.length && !evidence.stepExcerpts.some((one) => one.found)) out.push(`No step can be told apart in ${evidence.logFile ?? 'the log'}. It ends with:`, ...shown(log.split('\n').map((line) => line.trimEnd()).filter((line) => line.trim() !== '').slice(-REPLY_LINES)).map((line) => `    | ${line}`));
@@ -243,7 +245,7 @@ export function earlierRoundLines(rounds: readonly PriorRoundRecord[], logs: Rea
   const lines = rounds.map((record, i) => {
     const evidence = record.deviceEvidence;
     const cause = record.attribution?.cause ?? record.attribution?.judged, refused = [...(evidence ? notTaken(evidence).slice(0, 3) : []), ...record.gateRefusals.slice(0, 2).map((row) => `The Hub refused: [${row.code}] ${row.path}: ${clip(oneLine(row.message), 160)}`)];
-    return `- Round ${record.round}: ${evidence?.verdict ?? (record.gateRefusals.length ? 'refused by the Hub' : 'no run')}${missedBy(record, logs[i] ?? null)}${refused.map((text) => `. ${text}`).join('')}${cause ? `. The analysis then: ${clip(oneLine(cause), CAUSE_CHARS)}` : ''} [${[record.planSource && `plan ${record.planSource}`, evidence?.logFile && `log ${evidence.logFile}`].filter(Boolean).join(', ')}]`;
+    return `- Round ${record.round}: ${evidence?.verdict ?? (record.gateRefusals.length ? 'refused by the Hub' : 'no run')}${missedBy(record, logs[i] ?? null)}${refused.map((text) => `. ${text}`).join('')}${cause ? `. The analysis then: ${clip(oneLine(cause), CAUSE_CHARS)}` : ''} [${[record.planSource && `plan ${record.planSource}`, evidence?.logFile && `log ${evidence.logFile}`, cause && oneLine(cause).length > CAUSE_CHARS && record.attribution?.sourceFile && `analysis ${record.attribution.sourceFile}`].filter(Boolean).join(', ')}]`;
   }).flatMap((line, i) => [line, ...passed(i + 1)]);
   const all = [...passed(0).map((line) => line.replace('Then', 'First')), ...lines];
   return all.length ? [`## Earlier rounds of this case${rounds.some((record) => record.planSource) ? '\nThe steps of a plan named here stand under slots.plan[0].data of its file.' : ''}`, ...all] : [];
