@@ -4259,7 +4259,7 @@ test('a record the Hub never answered for waits, and goes in again as it was onc
 });
 
 // Decision 388: until 3.42.0 the pack sent one more writer in the round, and a case whose second one brought no answer either had used the round.
-test('a case whose writer brought no answer waits with its rounds, its draft and what its writer was told, and goes to a writer with them when the others have ended', async () => {
+test('a case whose writer brought no answer keeps its rounds, its draft and what its writer was told: it goes to a writer with them once before the run for delivery, and again when the others have ended', async () => {
   const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]), c = state.cases[1]!, fact = '编写 01 的子代理没有交回结果';
   const briefs = () => t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write')).map((call) => call.args), plan = join('cases', '01', 'plan', '01.json');
   await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
@@ -4271,14 +4271,48 @@ test('a case whose writer brought no answer waits with its rounds, its draft and
   stopCase(state, '01', fact);
   assert.deepEqual([c.stage, c.stop_kind, c.stopped], ['stopped', 'write_unanswered', fact]);
   const open = () => JSON.parse(readFileSync(state.open!, 'utf8')) as Record<string, unknown>;
-  // Nothing else is left to run in the round: the others are verified for the delivery without it, and it is not written in between.
+  // Nothing else is left to run in the round, and the others have a run for delivery to come. The case has a round of its own before that, with all it had.
+  const first = briefs().length, own = await reopen(state, open(), undefined, gates(t.run));
+  assert.deepEqual([own.actions.map((action) => action.label), briefs().length, state.volume, c.write_again, c.unwritten_rounds, flagOf(briefs().at(-1)!, '--note')], [['编写 01'], first + 1, undefined, undefined, undefined, kept.carry]);
+  assert.match(own.message, /；编写没有得到回答的 1 条（01）重新派编写。/);
+  // No answer again. The others are verified for the delivery without it, and it is not written in between.
+  await next(state, '编写 01', gates(t.run), false, fact);
+  stopCase(state, '01', fact);
   const written = briefs().length, others = await reopen(state, open(), undefined, gates(t.run));
-  assert.deepEqual([c.stage, c.excluded, c.next_round, c.unwritten_rounds, briefs().length, others.queued], ['excluded', '编写没有交回结果，也没有留下新的自动化用例', undefined, undefined, written, 0]);
+  assert.deepEqual([c.stage, c.excluded, c.next_round, c.unwritten_rounds, briefs().length, others.queued, state.volume], ['excluded', '编写没有交回结果，也没有留下新的自动化用例', undefined, undefined, written, 0, { n: 1 }]);
   await returned(join(dirname(state.plan_dir), 'returns-1'), state.cases.filter((one) => one !== c).map((one) => ({ item: one.autoid, verdict: 'pass' })));
   const up = await takeUp(state, open(), {}, gates(t.run)), args = briefs().at(-1)!;
-  assert.deepEqual([up.actions.map((action) => action.label), briefs().length, c.stage, c.stop_kind, c.stopped, c.excluded, c.write_again, c.prior?.length, c.device_rounds, c.unwritten_rounds], [['编写 01'], written + 1, 'writing', undefined, undefined, undefined, 1, 1, 1, undefined], up.message);
+  assert.deepEqual([up.actions.map((action) => action.label), briefs().length, c.stage, c.stop_kind, c.stopped, c.excluded, c.prior?.length, c.device_rounds, c.unwritten_rounds], [['编写 01'], written + 1, 'writing', undefined, undefined, undefined, 1, 1, undefined], up.message);
   assert.deepEqual([flagOf(args, '--note'), flagOf(args, '--round'), flagOf(args, '--prior-returns'), readFileSync(plan, 'utf8')], [kept.carry, '2', 'returns-1', '{"plan":"01 the draft that was sent back"}']);
   assert.ok(!t.calls.some((call) => call.tool === 'case-compile/carry-plans.ts' && existsSync(join(flagOf(call.args, '--source-plans')!, '01.json')) && flagOf(call.args, '--target') === state.plan_dir), 'its draft is no finished plan');
+});
+
+// A renewal with new manuals tells the recomposer what has changed (recomposeAgain). After one call without an answer the next one was not told.
+test('what a recomposer was told is told to the next one after a call that brought no answer, in the next round and when the others have ended, and to no writer', async () => {
+  const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'fail' }, { item: b, verdict: 'pass' }, { item: c, verdict: 'pass' }]), c = state.cases[1]!, told = 'A synthetic note: change what is named and keep the rest';
+  const notes = (role: string) => t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts' && flagOf(call.args, '--role') === role && flagOf(call.args, '--case') === c.autoid).map((call) => flagOf(call.args, '--note'));
+  const open = () => (state.open === undefined ? OPENED : JSON.parse(readFileSync(state.open, 'utf8')) as Record<string, unknown>), silent = () => { stopCase(state, '01', '重组 01 的子代理没有交回结果'); assert.equal(c.stop_kind, 'recompose_unanswered'); };
+  Object.assign(c, { stage: 'queued', carry: told, record_accepted: false }); state.cases[0]!.stage = 'ready'; state.width = 6;
+  await resume(state, gates(t.run));
+  silent();
+  await reopen(state, open(), undefined, gates(t.run));
+  assert.deepEqual([c.stage, c.next_round, notes('recompose')], ['excluded', true, [told]], 'the round goes on without it');
+  await rework(state, open(), 'returns-1', undefined, gates(t.run));
+  assert.deepEqual([c.stage, state.cases[0]!.stage, notes('recompose')], ['recomposing', 'writing', [told, told]], 'both are in one next round');
+  // Taken up when the others have ended it is told so too.
+  Object.assign(state.cases[0]!, { stage: 'ready' }); silent();
+  for (const one of [state.cases[0]!, state.cases[2]!]) Object.assign(one, { passed_in: 'returns-1', whole: true });
+  Object.assign(c, { stage: 'excluded', excluded: '用例重组没有得到模型的回答' }); await returned(join(dirname(state.plan_dir), 'returns-1'), [{ item: state.cases[0]!.autoid, verdict: 'pass' }, { item: state.cases[2]!.autoid, verdict: 'pass' }]);
+  await takeUp(state, open(), {}, gates(t.run));
+  assert.deepEqual([c.stage, notes('recompose')], ['recomposing', [told, told, told]]);
+
+  // Once the Hub has its record, what the recomposer was told is no word for a writer.
+  await world(1);
+  const hub = tools((tool) => (tool === 'submit-records.ts' ? recordAnswer([['n/r00', 'satisfied']]) : undefined)), fresh = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model'), [one] = fresh.cases as [CaseState];
+  Object.assign(one, { stage: 'recomposing', carry: told, taken_up: true, attempts: { recompose: 1, write: 0 } }); await writeFile(join('records', '00.json'), '{}');
+  await next(fresh, '重组 00', gates(hub.run));
+  const brief = hub.calls.find((call) => call.tool === 'case-compile/task-brief.ts' && flagOf(call.args, '--role') === 'write')!;
+  assert.deepEqual([one.stage, flagOf(brief.args, '--note'), one.taken_up], ['writing', undefined, undefined]);
 });
 
 test('the plan of a case whose auditor never answered is audited when the others have ended: as its writer handed it in, or along with the finished ones where a renewal took it along or no draft is kept', async () => {
