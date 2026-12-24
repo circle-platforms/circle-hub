@@ -53,18 +53,20 @@ export const meta = {
 // line of it as a command of its own; Windows uses the corresponding three echo forms for stdin), and the file tools of the subagents. Nothing is declared that the flow does not run.
 
 const EX = { OK: 0, USAGE: 64, DATAERR: 65, UNAVAILABLE: 69, SOFTWARE: 70, TEMPFAIL: 75, NOPERM: 77, CONFIG: 78 }
-const LIMIT = 600, MERGE_SUBMIT_WAIT = 480, MERGE_STEPS_MAX = 8, WAIT_SLICE = 420, WAIT_SLICES = 12, OPEN_WAITS = 8, UNSENT_TRIES = 3, UNSENT_WAIT = 180, ANALYSIS_ASKS = 3
+const LIMIT = 600, MERGE_SUBMIT_WAIT = 480, MERGE_STEPS_MAX = 8, WAIT_SLICE = 420, WAIT_SLICES = 12, OPEN_WAITS = 8, UNSENT_TRIES = 3, UNSENT_WAIT = 180
 // How long the devices stand idle before a batch goes to them without its last cases, in pauses of a minute: about what the run costs that these cases then have to themselves.
 const IDLE_SLICE = 60, IDLE_SLICES = 6
 const GRAPH_STEPS_MAX = 256, RECOMPOSE_DIR = 'recompose-run', PLAN_DIR = 'plan-run'
-// The pause before a merge the Hub gave no judgement of is handed in once more, and how often a launch asks a recomposer or an auditor whose call brings no answer.
-const UNJUDGED_WAIT = 120, ASKS = 3
+// The pause before a merge the Hub gave no judgement of is handed in once more.
+const UNJUDGED_WAIT = 120
 const WORD = { invalid: '参数无效', missing: '不存在', denied: '无权限', occupied: '已被占用', unavailable: '暂时不可用' }
 const CATEGORY_PREFIX = /^(参数无效|无权限|不存在|已被占用|暂时不可用)：/u
 // For Circle's display: the subagents sent so far by stage, the total last said for each stage, and a subagent's name with its case's mind-map id.
 const SENT = { 重组: 0, 编写: 0, 审计: 0, 失败分析: 0 }, SAID = {}
-// Those of them that handed back no result, by the same stages, for the last reply.
-const LOST = { 重组: 0, 编写: 0, 审计: 0, 失败分析: 0 }
+// The cases of those of them that handed back no result, by the same stages, for the last reply.
+const LOST = { 重组: [], 编写: [], 审计: [], 失败分析: [] }
+// How many of them brought an answer, and how many calls in a row have brought none since: several tell of the model service, one does not.
+let answered = 0, inARow = 0
 const shown = (label, autoid) => (autoid ? label + ' · ' + autoid : label)
 // Said to a subagent that hands its result back through a schema. What the fields hold is said in the schema alone, and what an analyst writes in them in its role.
 const HAND_BACK = 'Hand the task back with structured_output, not with a reply. The call ends your work on this case.'
@@ -248,22 +250,24 @@ async function runStateGraph({ initialNode, state, nodes, edges, onTransition, r
   throw failure(WORD.unavailable, '工作流状态图走了 ' + maxSteps + ' 步，没有到新的轮次或批次', again)
 }
 
-// Circle owns the lifecycle of each agent call. A result that did not reach the flow stays a fact, never a successful hand-back.
+// Circle owns the lifecycle of each agent call, and sends a request to the model again itself (decision 388): what comes back here is the end of it, and the flow starts no subagent once more because it
+// got no answer. A result that did not reach the flow stays a fact, never a successful hand-back.
 async function invokeAgent(prompt, options) {
-  try { return { value: await agent(prompt, options) } }
-  catch (error) { return { value: null, refused: saidBy(error) } }
+  const ended = (value, refused) => { if (value === null || value === undefined) inARow += 1; else { answered += 1; inARow = 0 } return refused === undefined ? { value } : { value, refused } }
+  try { return ended(await agent(prompt, options)) }
+  catch (error) { return ended(null, saidBy(error)) }
 }
 // Called once for each subagent that handed back no result, so it counts them too.
-const missingResult = (label, refusal) => {
-  LOST[label.split(' ')[0]] += 1
+const missingResult = (label, autoid, refusal) => {
+  LOST[label.split(' ')[0]].push(autoid || label.split(' ')[1])
   return refusal === undefined
     ? label + ' 的子代理没有交回结果'
     : label + ' 的子代理调用结束：' + refusal
 }
-// The last reply says by role how many there were in this launch, and nothing where there were none. People call the role of an auditor 审核.
+// The last reply says by role how many there were in this launch and for which cases, and nothing where there were none. People call the role of an auditor 审核.
 const withLost = (result) => {
-  const roles = Object.entries(LOST).filter(([, n]) => n > 0).map(([stage, n]) => (stage === '审计' ? '审核' : stage) + ' ' + n + ' 个')
-  return roles.length && typeof result.reply === 'string' ? { ...result, reply: result.reply + '\n这次启动里没有交回结果的子代理：' + roles.join('、') + '。' } : result
+  const roles = Object.entries(LOST).filter(([, cases]) => cases.length > 0).map(([stage, cases]) => (stage === '审计' ? '审核' : stage) + ' ' + cases.length + ' 个')
+  return roles.length && typeof result.reply === 'string' ? { ...result, reply: result.reply + '\n这次启动里没有交回结果的子代理：' + roles.join('、') + '。它们处理的测试用例：' + [...new Set(Object.values(LOST).flat())].join('、') + '。' } : result
 }
 
 /** `told` is given every answer of the pipeline: it says which batches are settled. */
@@ -284,7 +288,7 @@ async function writeLoop(g, told) {
   }
   const composed = new Set()
   const launch = (action) => {
-    if (running.has(action.label)) return
+    if (running.has(action.label) || silent.has(action.label)) return
     const stage = action.label.split(' ')[0]
     if (stage in SENT) SENT[stage] += 1
     const writer = action.subagent_type === 'case-compile:compile-writer'
@@ -293,43 +297,22 @@ async function writeLoop(g, told) {
       // What a subagent hands back only ends its call. The pipeline reads and judges the file it left, also that of a writer who says it is blocked.
       const byItself = result.value !== null && result.value !== undefined
       if (byItself && action.subagent_type === 'case-compile:compile-recomposer') composed.add(action)
-      return { action, ...result, byItself }
+      return { action, ...result, byItself, since: answered }
     }))
   }
   const start = (step) => { for (const action of step.actions ?? []) launch(action); totals(step); return step }
   const place = (at) => JSON.stringify([at.queued, at.ready.length, at.stopped.length, at.pending])
-  // A recomposer or an auditor whose call brought no answer: the model service failed, or the client refused the call. That says nothing of the case, so it stays at its stage, and its task is given again
-  // once the others that were at work then have ended (due), ASKS times in a launch. After the last time the case waits (reopen_waiting) and frees its place, where any other subagent was answered since
-  // its first time (`since`). Where none was, it is the model service and not the case (silent).
-  const asked = new Map(), due = new Map(), silent = new Map()
-  let answers = 0
-  const ended = (label) => { running.delete(label); for (const { others } of due.values()) others.delete(label) }
-  const setAside = async (label, fact) => { silent.delete(label); const step = await pipeline('stop-case ' + stateArg + ' --case ' + q(label.split(' ')[1]) + ' --reason ' + q(safe(fact)), '记录子代理结束 ' + label); told(step); return step }
+  // A call that brought no answer says nothing of the case. Nobody is sent for it a second time in the round: the case stays at its stage, and holds its place until another subagent was answered after it
+  // (`since`). Then it is put aside with what is finished of it, and is taken up when the others have ended (reopen_waiting) or by the next launch.
+  const silent = new Map()
+  const putAside = async (label) => { const { fact } = silent.get(label); silent.delete(label); const step = await pipeline('stop-case ' + stateArg + ' --case ' + q(label.split(' ')[1]) + ' --reason ' + q(safe(fact)), '记录子代理结束 ' + label); told(step); return step }
   let step = start(await run('resume ' + stateArg, 'resume'))
   for (;;) {
-    for (const [label, { action, others }] of [...due]) if (!others.size) {
-      due.delete(label)
-      log(label + ' 没有得到回答，再问一次（第 ' + (asked.get(label).n + 1) + '/' + ASKS + ' 次）')
-      launch(action); totals(step)
-    }
-    for (const [label, fact] of [...silent]) if (answers > asked.get(label).since) step = await setAside(label, fact)
-    if (silent.size && !running.size) {
-      // The model service answers nobody. The launch stops once for a round and takes nothing out of it; the next one asks again. It stops again as long as others wait for their turn, and never for the
-      // cases that waited and were taken up once more: the others are done and are delivered.
-      const key = idemKey(g.pos.state.round_dir, 'subagents_unanswered', 'all')
-      if (!g.waitingAsked && (step.queued || !Object.hasOwn(g.cp.idempotency, key))) {
-        g.cp.idempotency[key] = String(silent.size)
-        await saveCheckpoint(g.cp); g.dirty = false
-        throw failure(WORD.unavailable, silent.size + ' 个子代理都没有得到回答（' + clip([...silent.values()][0], 300) + '）', '等模型服务恢复后' + again + '，它会重新派出这些子代理')
-      }
-      for (const [label, fact] of [...silent]) step = await setAside(label, fact)
-      g.waitingAsked = true
-    }
+    for (const [label, { since }] of [...silent]) if (answered > since) step = await putAside(label)
     if (running.size) {
-      const result = await Promise.race([...running.values()]), { action, byItself, refused } = result
-      ended(action.label)
-      if (byItself) answers++
-      const fact = byItself ? null : missingResult(action.label, refused)
+      const result = await Promise.race([...running.values()]), { action, byItself, refused, since } = result
+      running.delete(action.label)
+      const fact = byItself ? null : missingResult(action.label, action.autoid, refused)
       if (fact !== null) log(fact)
       if (action.subagent_type === 'case-compile:compile-writer') {
         // The file tells what the writer left: a plan it finished before its call ended is checked and audited like any other. A file as the writer found it can be the plan of the last
@@ -337,28 +320,35 @@ async function writeLoop(g, told) {
         const blocked = byItself && result.value.outcome === 'blocked'
         if (blocked) log(action.label + ' 的子代理交回“没有写成”，它说的原因见这个子代理的结果')
         step = start(await run('next ' + stateArg + ' --finished ' + q(action.label) + (fact === null ? '' : ' --not-returned ' + q(safe(fact))) + (blocked ? ' --blocked yes' : ''), '处理 ' + action.label + ' 的结果'))
-        continue
+        if (!step.nothing_left) continue
       }
-      if (fact !== null) {
-        const { n, since } = asked.get(action.label) ?? { n: 0, since: answers }
-        asked.set(action.label, { n: n + 1, since })
-        if (n + 1 < ASKS) due.set(action.label, { action, others: new Set(running.keys()) })
-        else silent.set(action.label, fact)
-        continue
-      }
+      if (fact !== null) { silent.set(action.label, { fact, since }); continue }
       const finished = composed.has(action) ? [...composed] : [action]
       for (const [i, done] of finished.entries()) {
-        composed.delete(done); ended(done.label); asked.delete(done.label)
+        composed.delete(done); running.delete(done.label)
         step = start(await run('next ' + stateArg + ' --finished ' + q(done.label) + (i + 1 < finished.length ? ' --defer yes' : ''), '处理 ' + done.label + ' 的结果'))
       }
       continue
     }
     // An empty hand-back can free a slot. Fill it with an independent case only.
-    if (step.all_done || step.waiting?.length || !step.queued) break
-    // Plans and records taken along are checked, audited and handed in without a subagent, a part of them in each command: as long as a command brings some further there is another.
-    const before = place(step)
-    step = start(await run('resume ' + stateArg, 'resume'))
-    if (!running.size && place(step) === before) break
+    if (!step.all_done && !step.waiting?.length && step.queued) {
+      // Plans and records taken along are checked, audited and handed in without a subagent, a part of them in each command: as long as a command brings some further there is another.
+      const before = place(step)
+      step = start(await run('resume ' + stateArg, 'resume'))
+      if (running.size || place(step) !== before) continue
+    }
+    if (!silent.size) break
+    // Nobody is at work, and nobody was answered after these. Several calls in a row without an answer are the model service, where others wait for a place or nobody was answered in the whole launch: the
+    // launch stops, and takes nothing out of the round. So it does where nothing else is left to go on with. The next one sends for them. It stops as often as others wait for their turn, else once for a round,
+    // and never for the cases that waited and were taken up once more: the others are done and are delivered.
+    const key = idemKey(g.pos.state.round_dir, 'subagents_unanswered', 'all'), nobody = inARow > 1 && (step.queued > 0 || !answered), alone = !step.queued && !step.ready.length
+    if (!g.waitingAsked && (nobody && step.queued || (nobody || alone) && !Object.hasOwn(g.cp.idempotency, key))) {
+      g.cp.idempotency[key] = String(silent.size)
+      await saveCheckpoint(g.cp); g.dirty = false
+      throw failure(WORD.unavailable, inARow + ' 个子代理都没有得到回答（' + clip([...silent.values()][0].fact, 300) + '）', '等模型服务恢复后' + again + '，它会重新派出这些子代理')
+    }
+    if (nobody || alone) g.waitingAsked = true
+    for (const label of [...silent.keys()]) step = await putAside(label)
   }
   const { actions, ...result } = step
   log('编写循环结束：就绪 ' + result.ready.length + ' 条，停下 ' + result.stopped.length + ' 条')
@@ -504,9 +494,11 @@ const analysisSchema = (codes) => (Array.isArray(codes) && codes.length
 const PARTS = { cause: '原因', evidence: '证据', attribution: '原因归类', defect_candidate: '设备缺陷候选', author_conflict: '测试用例与手册或规格书的冲突' }
 const partsLeftOut = (left) => [...new Set(left.map((line) => String(line).split(':')[0]))].map((part) => '“' + (PARTS[part] ?? part) + '”').join('、')
 
-/** `meanwhile`: others are still written. A model service that answers nobody is then left for the end of the round, which asks again and stops the launch. */
+/** `meanwhile`: others are still written. Whether the model service answers nobody is then left for the end of the round, which stops the launch. */
 async function analyze(g, s, rows, meanwhile = false) {
   phase('失败分析')
+  // Of the round, in this launch: the analyses that got no answer, and how many subagents had been answered when analysts were last sent. One is sent once in a round, while others are written or at its end.
+  const round = (g.analyses[s.round_dir] ??= { silent: new Map(), before: answered })
   const kept = new Set(), ASK = 'failure-attribution:failure-attributor'
   const noteKey = r => idemKey(s.round_dir, 'note', r.index + ':' + (r.prior.length + 1))
   const unavailableKey = r => idemKey(s.round_dir, 'analysis_unavailable', r.index + ':' + (r.prior.length + 1))
@@ -517,7 +509,7 @@ async function analyze(g, s, rows, meanwhile = false) {
     await saveCheckpoint(g.cp)
     g.dirty = false
   }
-  const todo = rows.filter(r => !Object.hasOwn(g.cp.idempotency, noteKey(r)) && !Object.hasOwn(g.cp.idempotency, unavailableKey(r)))
+  const todo = rows.filter(r => !round.silent.has(r.index) && !Object.hasOwn(g.cp.idempotency, noteKey(r)) && !Object.hasOwn(g.cp.idempotency, unavailableKey(r)))
   const tasks = []
   for (const r of todo) {
     const n = r.prior.length + 1
@@ -533,15 +525,15 @@ async function analyze(g, s, rows, meanwhile = false) {
   }
   // Serialize note writes. An actual unavailable or refused conclusion has its failure kept in the
   // existing checkpoint, so reopening the folder does not mistake it for work that never ran.
-  let noting = Promise.resolve(), unanswered = []
-  const analyseOne = async (task) => {
-    const { row: r, prompt } = task, label = '失败分析 ' + r.k
+  let noting = Promise.resolve()
+  const analyseOne = async ({ row: r, prompt }) => {
+    const label = '失败分析 ' + r.k
     const result = await invokeAgent(prompt + '\n\n' + HAND_BACK, { agentType: ASK, label: shown(label, r.autoid), phase: '失败分析', schema: analysisSchema(s.attribution_codes) })
     noting = noting.then(async () => {
       let refusal, said
       const answer = result.value
-      // A call that brought no answer is no analysis of the case and is not recorded as one.
-      if (answer === null || answer === undefined) { const fact = missingResult(label, result.refused); unanswered.push({ task, fact }); log(fact); return }
+      // A call that brought no answer is no analysis of the case and is not recorded as one: the case goes to its rework without one.
+      if (answer === null || answer === undefined) { const fact = missingResult(label, r.autoid, result.refused); round.silent.set(r.index, fact); log(fact); return }
       if (typeof answer !== 'object') refusal = label + ' 没有交回结构化结论'
       else {
         const ran = await sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --item ' + q(r.item_file) + ' --run ' + q(r.plan_dir ?? s.plan_dir) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
@@ -556,21 +548,18 @@ async function analyze(g, s, rows, meanwhile = false) {
     })
     await noting
   }
-  // The model service limits the rate of all of them together: 34 and 10 cases of one compile went on without an analysis of their round. Who gave no answer is asked again when the others have ended.
-  for (let ask = 1, asked = tasks; asked.length && ask <= ANALYSIS_ASKS; ask++, asked = unanswered.map(({ task }) => task)) {
-    if (ask > 1) log(asked.length + ' 条失败分析没有得到回答，再问一次（第 ' + ask + '/' + ANALYSIS_ASKS + ' 次）')
-    unanswered = []
-    SENT.失败分析 += asked.length
-    phase('失败分析', { total: SENT.失败分析 })
-    const waiting = [...asked], atOnce = Math.max(1, Math.min(Number(s.width) || 1, waiting.length))
-    await Promise.all(Array.from({ length: atOnce }, async () => { for (let task = waiting.shift(); task !== undefined; task = waiting.shift()) await analyseOne(task) }))
-  }
-  // Not one answer: the model service, not these cases. The launch stops once for a round, so that the round is not spent without its analyses; the next one asks for them.
-  const silentKey = idemKey(s.round_dir, 'analysis_unanswered', 'all')
-  if (!meanwhile && tasks.length > 0 && unanswered.length === tasks.length && !Object.hasOwn(g.cp.idempotency, silentKey)) {
-    g.cp.idempotency[silentKey] = String(unanswered.length)
+  SENT.失败分析 += tasks.length
+  phase('失败分析', { total: SENT.失败分析 })
+  if (tasks.length) round.before = answered
+  const atOnce = Math.max(1, Math.min(Number(s.width) || 1, tasks.length))
+  await Promise.all(Array.from({ length: atOnce }, async () => { for (let task = tasks.shift(); task !== undefined; task = tasks.shift()) await analyseOne(task) }))
+  // Nobody was answered since they were sent: the model service, not these cases. The launch stops once for a round, so that the round is not spent without its analyses; the next one sends for them. A single
+  // one says that only where nobody was answered in the whole launch.
+  const silentKey = idemKey(s.round_dir, 'analysis_unanswered', 'all'), silent = [...round.silent.values()]
+  if (!meanwhile && silent.length > (answered ? 1 : 0) && answered === round.before && !Object.hasOwn(g.cp.idempotency, silentKey)) {
+    g.cp.idempotency[silentKey] = String(silent.length)
     await saveCheckpoint(g.cp); g.dirty = false
-    throw failure(WORD.unavailable, unanswered.length + ' 条失败分析都没有得到回答（' + clip(unanswered[0].fact, 300) + '）', '等模型服务恢复后' + again + '，它会补做这些分析')
+    throw failure(WORD.unavailable, silent.length + ' 条失败分析都没有得到回答（' + clip(silent[0], 300) + '）', '等模型服务恢复后' + again + '，它会补做这些分析')
   }
   const left = rows.filter((r) => !kept.has(r.index) && !s.notes.have.includes(r.index)).map((r) => r.k)
   log('失败分析结束：' + kept.size + ' 条已记下' + (left.length ? '，' + left.join('、') + ' 未取得可接收的结论' : ''))
@@ -715,7 +704,7 @@ async function inputsNow() {
 async function compile() {
   if (ctx.stop) return stopCompile()
   phase('创建运行')
-  const state = { pos: null, cp: null, cpSynced: false, dirty: false, lastMark: '', lastUnsent: null, inputsAsked: false, changed: [], resumeJudge: [], waitingAsked: false }
+  const state = { pos: null, cp: null, cpSynced: false, dirty: false, lastMark: '', lastUnsent: null, inputsAsked: false, changed: [], resumeJudge: [], waitingAsked: false, analyses: {} }
   /** The folder of the plans of a merge: the one it was begun with, or a new one with the plans that are ready now. `meanwhile`: others are still written. */
   async function plansFor(g, s, meanwhile = false) {
     const resume = s.merge.in_progress && typeof s.plans.latest === 'string' && s.plans.latest !== '', plansDir = resume ? s.plans.latest : s.plans.dir
@@ -871,7 +860,7 @@ async function compile() {
       const out = !s.returns.done && (s.merge.run !== null || s.merge.started !== undefined)
       // What passed before a renewal does not run in this round. The run for delivery has it in its workbook, and verifies it there.
       if (!out && (s.stopped.length || s.counts.passed_already || s.counts.left_over)) return { event: 'reopen_stopped' }
-      // The others have ended: what waits for a judgement is taken up again first, once in a launch.
+      // The others have ended: what waits for an answer or a judgement is taken up again first, once in a launch.
       const over = { event: s.waiting?.length && !g.waitingAsked ? 'reopen_waiting' : 'deliver' }
       // Nothing left to deliver, or every workbook of what is left has passed as a whole.
       if (s.counts.ready === 0 || s.counts.in_run === 0) return over
@@ -910,8 +899,8 @@ async function compile() {
     async reopen_waiting(g) {
       const s = g.pos.state, recorded = (g.pos.opened.record ?? {}).booking
       g.waitingAsked = true; g.lastMark = ''
-      try { log((await pipeline(['reopen --state ' + q(ctx.state), '--open ' + q(s.open), '--waiting yes', ...launchBooking(recorded)].join(' '), '接着做没有得到判断的用例', s.judge, opening)).message) }
-      catch (error) { if (!(error instanceof Stop)) throw error; log('没有得到判断的 ' + s.waiting.length + ' 条这次没有接着做：' + clip(error.message.split('。')[0], 300)) }
+      try { log((await pipeline(['reopen --state ' + q(ctx.state), '--open ' + q(s.open), '--waiting yes', ...launchBooking(recorded)].join(' '), '接着做没有得到回答或判断的用例', s.judge, opening)).message) }
+      catch (error) { if (!(error instanceof Stop)) throw error; log('没有得到回答或判断的 ' + s.waiting.length + ' 条这次没有接着做：' + clip(error.message.split('。')[0], 300)) }
       return { event: 'next' }
     },
     async merge_step(g) {
@@ -1007,7 +996,7 @@ async function compile() {
       const s = g.pos.state
       const empty = s.counts.ready === 0 && s.merge_runs.length === 0
       // Nothing can be delivered, and some cases wait for a judgement: the compile is not over, and it keeps its booking for the launch that takes them up. A scope gives way to the next one.
-      if (empty && s.waiting?.length && !ctx.part) throw failure(WORD.unavailable, '没有可以交付的用例，其中 ' + s.waiting.length + ' 条还没有得到判断（' + clip(s.waiting[0].reason, 400) + '）', '原因消除后' + again)
+      if (empty && s.waiting?.length && !ctx.part) throw failure(WORD.unavailable, '没有可以交付的用例，其中 ' + s.waiting.length + ' 条还没有得到回答或判断（' + clip(s.waiting[0].reason, 400) + '）', '原因消除后' + again)
       if (empty && !ctx.part) return { terminal: await nothingDelivered(g.pos) }
       const result = empty ? null : await deliver(g.pos)
       if (result) {

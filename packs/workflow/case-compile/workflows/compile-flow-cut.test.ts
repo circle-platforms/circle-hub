@@ -10,15 +10,15 @@ import { test } from 'node:test';
 import { cutAt, power } from '../testing/power.ts';
 import { autoidOf, LOG_LINE, makeWorld, startArgs } from '../testing/flow-bench.ts';
 
-interface Kept { plan_run?: string; renewed?: number; cases?: Array<{ k: string; stage: string; excluded?: string; next_round?: true; audit_rounds?: number; unwritten_rounds?: number; prior?: unknown[]; attempts: { write: number } }> }
+interface Kept { plan_run?: string; plan_dir?: string; renewed?: number; cases?: Array<{ k: string; stage: string; excluded?: string; next_round?: true; audit_rounds?: number; unwritten_rounds?: number; prior?: unknown[]; attempts: { write: number } }> }
 const kept = (): Kept => { try { return JSON.parse(readFileSync('pipeline.json', 'utf8')); } catch { return {}; } };
 const cases = (): string => (kept().cases ?? []).map((c) => `${c.k} ${c.stage}${c.next_round ? ', next round' : c.excluded ? `: ${c.excluded}` : ''}${c.audit_rounds ? `, ${c.audit_rounds} audit round` : ''}${c.unwritten_rounds ? `, ${c.unwritten_rounds} round without a plan` : ''}`).join(', ');
 
 /** The Hub accepts every record that is handed in, and the tool keeps its whole answer beside them, as submit-records.ts does. */
 const keepAnswer = (dir: string, count: number): void => writeFileSync(join(dir, 'answer-1000-1.txt'), '合成答复\n供模型引用\n' + JSON.stringify({ call_result: 'ok', acceptance: 'accepted', record: 'rec:' + 'e'.repeat(64), result: { partitions: { accepted: Array.from({ length: count }, (_, n) => ({ item: 'n/r0' + n, requirements: [{ requirement: 'record', status: 'satisfied', claims: [] }] })) } } }));
 
-/** `failed`: the first case fails on the device in the first round. `sent back`: the audit sends the plans of the second case back in it, and the writes are counted from there on. `waits`: so it does, and that round is not merged before the pack is published anew. `nothing`: the first case fails, and both writers of its second round hand back that they are blocked; the writes are counted from the first of them on. `early`: the first case fails in a batch that goes to the devices while the second is still written. `late`: a batch goes without its last case, which is still written, and so is the other batch. */
-type Way = 'failed' | 'sent back' | 'waits' | 'nothing' | 'early' | 'late';
+/** `failed`: the first case fails on the device in the first round. `sent back`: the audit sends the plans of the second case back in it, and the writes are counted from there on. `waits`: so it does, and that round is not merged before the pack is published anew. `nothing`: the first case fails, and both writers of its second round hand back that they are blocked; the writes are counted from the first of them on. `early`: the first case fails in a batch that goes to the devices while the second is still written. `late`: a batch goes without its last case, which is still written, and so is the other batch. `unanswered`: the call of the writer of the second case brings no answer in the first plan run; the writes are counted from there on. */
+type Way = 'failed' | 'sent back' | 'waits' | 'nothing' | 'early' | 'late' | 'unanswered';
 /** One compile of two cases with a round more than the first, delivered, and gone on with under a new pack; `at` is the write that is cut. How the last launch ended, and the cases after each of the two parts. */
 async function compile(at: number, way: Way): Promise<{ ended: string; writes: number; cut: string; cases: string[] }> {
   let updated = false, counting = ['failed', 'early', 'late'].includes(way);
@@ -27,6 +27,8 @@ async function compile(at: number, way: Way): Promise<{ ended: string; writes: n
   let launches = 0;
   const held = way === 'early' ? /^编写 01/ : way === 'late' ? /^编写 0[23]/ : undefined;
   const w = await makeWorld({ cases: way === 'late' ? 4 : 2, batchSize: way === 'late' ? 3 : 1, ...(held ? { meanwhile: true as const, ends: async (label: string) => { const mine = launches; while (held.test(label) && mine === launches && !power.off && !existsSync(join('returns-1', 'index.json'))) await new Promise((done) => setTimeout(done, 1)); return mine === launches && !power.off; } } : {}),
+    // By the plan run the compile is at, so that a writer that is sent for again after a stop is answered alike.
+    ...(way === 'unanswered' ? { ends: (label: string) => { if (!label.startsWith('编写 01') || kept().plan_dir !== 'plan-run') return true; if (!counting) { counting = true; cutAt(at); } return false; } } : {}),
     verdict: (run, autoid) => (['failed', 'nothing', 'early', 'late'].includes(way) && run === 1 && autoid === autoidOf(0) ? 'fail' : 'pass'),
     attributor: () => ({ judged: '未通过', cause: '合成', remedy: '合成', evidence: LOG_LINE, attribution: 'target_side' }),
     writes: (label) => {
@@ -72,6 +74,7 @@ for (const [way, name, least, expected] of [
   ['waits', 'and one that goes on under a new pack while such a case waits for its next round', 20, ['00 ready, 01 excluded, next round', ONCE]],
   ['nothing', 'and one in which both writers of a round left a case without a new plan', 20, ['00 ready, 1 round without a plan, 01 ready', ONCE]],
   ['early', 'and one of which a batch went to the devices while the other was still written', 40, [ONCE, ONCE]],
+  ['unanswered', 'and one in which the call of a writer brought no answer: its case is taken up when the others have ended', 30, [ONCE, ONCE]],
   ['late', 'and one of which a batch went to the devices without its last case, which was still written', 40, [`${ONCE}, 02 ready, 03 ready`, `${ONCE}, 02 ready, 03 ready`]],
 ] as Array<[Way, string, number, string[]]>) test(name, { timeout: 300_000 }, async () => {
   const whole = await compile(0, way);

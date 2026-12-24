@@ -200,6 +200,8 @@ export interface Step {
   kept?: true;
   /** Records taken along to a new recomposition run that the Hub has given no answer for yet. The next command hands them in again. */
   unanswered?: Array<{ label: string; reason: string }>;
+  /** The call of the writer that was named ended without a hand-back and left no new plan. Its case stands as it was, with the task it has. */
+  nothing_left?: true;
   excluded?: Array<{ label: string; reason: string }>;
   /** The batches whose cases have all come to the end of their writing while others are still written: they can go to the devices. One that is there already comes first. */
   settled?: number[];
@@ -1269,7 +1271,7 @@ async function onlyProved(state: PipelineState, c: CaseState, run: ToolRun): Pro
 }
 
 /**
- * One more writer in a round for a case whose writer left no plan the checks take. It gets the reason, which is new to it, and the file as it was left, so this
+ * One more writer in a round for a case whose writer handed back and left no plan the checks take. It gets the reason, which is new to it, and the file as it was left, so this
  * repeats no failed task (decision 388). In a round of 29 writers two ended this way, and their cases left the compile with rounds to spare; three of the cases
  * lost like that earlier passed on the device later. False when the round has had its second writer: then the case stops. `refused`: what the checks said of a new
  * plan. Without it nothing new was left, and the next writer is told that (left_nothing) and what the one before it was told.
@@ -1656,10 +1658,11 @@ function sameAgain(c: CaseState): string | null {
 }
 /**
  * What a writer left is told from its file, not from the words it ended with. The file as the writer found it is no new plan: the case gets the one further writer of
- * its round, and a rework does not send the plan of the last round to the device again, unless it may be the same (sameAgain) and the writer handed it in: one whose
- * call ended without a hand-back, or that says it is blocked, did not. A new file is checked and audited as any other, the one of a writer that used all its requests too.
+ * its round, and a rework does not send the plan of the last round to the device again, unless it may be the same (sameAgain) and the writer handed it in: one that
+ * says it is blocked did not. A new file is checked and audited as any other, the one of a writer that used all its requests too. A call that ended without a hand-back
+ * and left no new file says nothing of the case: nothing of it changes, and no other writer is sent for it (decision 388).
  */
-async function writerLeft(c: CaseState, notReturned?: string, blocked = false): Promise<'plan' | 'nothing'> {
+async function writerLeft(c: CaseState, notReturned?: string, blocked = false): Promise<'plan' | 'nothing' | 'unanswered'> {
   // Undefined: a file that cannot be taken. writeEnded says why.
   const file = writerFile(c), found = await writerPlan(file).catch(() => undefined), bytes = found?.bytes ?? null;
   const asFound = c.draft_sha256 === undefined ? undefined : (bytes ? digestOf(bytes) : '') === c.draft_sha256;
@@ -1667,7 +1670,7 @@ async function writerLeft(c: CaseState, notReturned?: string, blocked = false): 
   const nothing = (reason: string, forWriter: string): 'nothing' => { c.left_nothing = forWriter; if (!writeAgain(c, stopWords('plan_missing'))) stop(c, reason, 'plan_missing'); return 'nothing'; };
   const plan = (): 'plan' => { delete c.carry; return 'plan'; }, left = bytes ? 'left the plan file as it was' : 'wrote no plan file';
   if (notReturned !== undefined) {
-    if (asFound !== false) return nothing(notReturned, `The call of the writer before you ended without a hand-back, and it ${left}.`);
+    if (asFound !== false) return 'unanswered';
     noteOnce(c, `${planName(c)}的编写没有交回（${notReturned}），计划是它停下前写好的，按同样的检查和审核判断`);
     return plan();
   }
@@ -1696,6 +1699,7 @@ export async function next(state: PipelineState, finished: string, g: Gates, def
   const actions: Action[] = [];
   const grouped = defer || state.cases.some((row) => row.deferred_record);
   const left = expected === 'writing' ? await writerLeft(c, notReturned, blocked) : 'plan';
+  if (left === 'unanswered') return { ...summary(state, []), nothing_left: true };
   const action = left === 'nothing' ? null : grouped && expected === 'recomposing' ? await recomposeEnded(state, c, g, true, true) : await advanceGate(state, c, g, true);
   if (left === 'plan' && notReturned !== undefined && (c.stage as Stage) === 'stopped') c.stopped = `${notReturned}\n${c.stopped}`.slice(0, NOTE_CHARS);
   if (action) actions.push(action);
@@ -1759,7 +1763,7 @@ export function stopCase(state: PipelineState, which: string, reason: string): S
     c.action?.label === labelOf(c) && c.action.subagent_type === (c.stage === 'recomposing' ? RECOMPOSER : c.stage === 'writing' ? WRITER : AUDITOR);
   if (!c || (c.stage !== 'ready' && !running)) throw new CallFailure('invalid_parameters', `--case 收到 ${which}，${c ? '当前状态 ' + c.stage : '不是本次编译的条目'}`, '只允许实际已派出子代理或合并被拒的就绪条目编号');
   if (!reason.trim()) throw new CallFailure('invalid_parameters', '--reason 收到空值', '写出本次实际失败事实');
-  const kind: StopKind = c.stage === 'recomposing' ? 'recompose_unanswered' : c.stage === 'writing' ? 'plan_missing' : c.stage === 'auditing' ? 'audit_unanswered' : 'hub_refused';
+  const kind: StopKind = c.stage === 'recomposing' ? 'recompose_unanswered' : c.stage === 'writing' ? 'write_unanswered' : c.stage === 'auditing' ? 'audit_unanswered' : 'hub_refused';
   if (c.stage === 'recomposing') c.record_accepted = false;
   stop(c, reason.trim(), kind);
   return summary(state, []);
@@ -2482,7 +2486,7 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   await fill(state, g, actions, (c, error) => stop(c, `重新创建运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`, 'task_not_made'));
   const step = summary(state, actions);
   const list = (rows: readonly CaseState[]) => rows.map((c) => c.k).join('、'), waits = out.filter((c) => WAITS.has(c.stop_kind)), ended = out.filter((c) => !waits.includes(c));
-  const message = `新开脚本编写运行 ${opened.target}（${opened.openFile}）：${carried.length} 条就绪的计划已原样结转${regated ? `，${regated} 条重新过关口` : ''}${passedNow.size > before ? `；这一轮已经测试执行正确的 ${passedNow.size - before} 条不再执行` : ''}${before ? `；续编以前测试执行正确、计划没有改的 ${before} 条这一轮不执行，交付时整份验证` : ''}${failedNow.length ? `；这一轮已经执行过、没有通过的 ${failedNow.length} 条不再执行，这一轮结束后返工` : ''}${again ? `；${again}重新派编写` : later.length ? `；${withoutRun(later)}不放进这一轮，下一轮重新编写` : ''}${ended.length ? `；停下的 ${ended.length} 条不进这次编译（${list(ended)}）` : ''}${waits.length ? `；没有得到判断的 ${waits.length} 条先不放进这一轮，其余的结束后接着做（${list(waits)}）` : ''}。${step.message}`;
+  const message = `新开脚本编写运行 ${opened.target}（${opened.openFile}）：${carried.length} 条就绪的计划已原样结转${regated ? `，${regated} 条重新过关口` : ''}${passedNow.size > before ? `；这一轮已经测试执行正确的 ${passedNow.size - before} 条不再执行` : ''}${before ? `；续编以前测试执行正确、计划没有改的 ${before} 条这一轮不执行，交付时整份验证` : ''}${failedNow.length ? `；这一轮已经执行过、没有通过的 ${failedNow.length} 条不再执行，这一轮结束后返工` : ''}${again ? `；${again}重新派编写` : later.length ? `；${withoutRun(later)}不放进这一轮，下一轮重新编写` : ''}${ended.length ? `；停下的 ${ended.length} 条不进这次编译（${list(ended)}）` : ''}${waits.length ? `；没有得到回答或判断的 ${waits.length} 条先不放进这一轮，其余的结束后接着做（${list(waits)}）` : ''}。${step.message}`;
   return { ...step, message };
 }
 
@@ -2524,8 +2528,8 @@ export async function takeApart(state: PipelineState, openFile: string, file: st
 
 /**
  * The cases that wait for a judgement (WAITS) are taken up again, once the others have ended: a run is opened for them alone, and each goes on with what is finished of it. A plan or a record the Hub did
- * not judge, or a record it did not answer for, is handed in again, a plan without an audit to its end is checked and audited again, and a recomposer is asked again. The others keep the workbooks they
- * passed in. `launch`: the booking of a launch that was given another one than the compile was opened under, which may have been released since.
+ * not judge, or a record it did not answer for, is handed in again, a plan without an audit to its end is checked and audited again, and a case whose recomposer or writer gave no answer goes to one, with
+ * its draft, its rounds and what its writer was told. The others keep the workbooks they passed in. `launch`: the booking of a launch that was given another one than the compile was opened under, which may have been released since.
  */
 export async function takeUp(state: PipelineState, open: Record<string, unknown>, launch: { booking?: string; bookingAcquired?: boolean }, g: Gates): Promise<Step> {
   checkOpen(state, open); knowParts(state, open);
@@ -2533,7 +2537,7 @@ export async function takeUp(state: PipelineState, open: Record<string, unknown>
   const busy = state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'excluded');
   if (busy.length) throw new CallFailure('invalid_parameters', `还有 ${busy.length} 条没走完流水线（${busy.map((c) => c.k).join('、')}）；等它们结束再接着做`, '等待所有条目走完流水线后再试');
   const back = await latestReturns(roundDirectory(state.plan_dir)), { whole, again } = await settled(ready, back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map());
-  if (!due.length || again.length) return { ...summary(state, []), kept: true, message: due.length ? `还有 ${again.length} 条用例的自动化用例 Excel 没有整份通过，等待判断的 ${due.length} 条这次不接着做` : '没有等待判断的用例' };
+  if (!due.length || again.length) return { ...summary(state, []), kept: true, message: due.length ? `还有 ${again.length} 条用例的自动化用例 Excel 没有整份通过，没有得到回答或判断的 ${due.length} 条这次不接着做` : '没有等着接着做的用例' };
   let n = 1;
   while (existsSync(join(workRoot(state), `reopen-${n}`))) n++;
   const base = join(workRoot(state), `reopen-${n}`), others = state.cases.filter((c) => !due.includes(c)).map((c) => c.autoid), plans = due.filter((c) => c.stop_kind === 'hub_unjudged'), handedIn: CaseState[] = [];
@@ -2558,8 +2562,10 @@ export async function takeUp(state: PipelineState, open: Record<string, unknown>
   delete state.volume;
   for (const c of due) {
     const kind = c.stop_kind, record = kind === 'record_unjudged' || kind === 'record_unanswered' ? await readSubmittedFileBytes(deferredFile(state, c), 'file').catch(() => null) : null;
-    delete c.excluded; delete c.stopped; delete c.stop_kind; delete c.carry; delete c.hand_in;
+    delete c.excluded; delete c.stopped; delete c.stop_kind; delete c.hand_in;
+    if (kind !== 'write_unanswered') delete c.carry;
     if (plans.includes(c)) c.stage = 'ready';
+    else if (kind === 'write_unanswered') c.stage = 'accepted';
     else if (auditOpen(kind)) { c.stage = 'accepted'; if (!handedIn.includes(c)) c.attempts.write = 0; }
     else if (record !== null) { c.stage = 'recomposing'; c.deferred_record = { sha256: digestOf(record) }; }
     else c.stage = 'queued';
@@ -2568,7 +2574,7 @@ export async function takeUp(state: PipelineState, open: Record<string, unknown>
   const { carried, regated } = await takeCarried(state, plans, carriedBy, g, actions, undefined, handedIn);
   await fill(state, g, actions, (c, error) => stop(c, `重新创建运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`, 'task_not_made'));
   const step = summary(state, actions);
-  return { ...step, message: `其余的用例都已结束，没有得到判断的 ${due.length} 条（${due.map((c) => c.k).join('、')}）从停下的地方接着做：新开脚本编写运行 ${opened.target}（${opened.openFile}），${carried.length} 条写好的计划已原样结转${regated ? `，${regated} 条重新过关口` : ''}。${step.message}` };
+  return { ...step, message: `其余的用例都已结束，没有得到回答或判断的 ${due.length} 条（${due.map((c) => c.k).join('、')}）从停下的地方接着做：新开脚本编写运行 ${opened.target}（${opened.openFile}），${carried.length} 条写好的计划已原样结转${regated ? `，${regated} 条重新过关口` : ''}。${step.message}` };
 }
 
 /** The device run in which a case that used its rounds failed for the last time: its returns, the plan run its plan was judged in, and the notes of its analysis. Null when no round kept one. */
@@ -3186,7 +3192,7 @@ const STOP_STEP_NAMES: Record<string, string> = {
   reopen_refused: '合并被拒后重新创建运行',
   renew: '工作流包更新后续跑编译',
   take_apart: '拆开没有得到检查结论的一批',
-  reopen_waiting: '接着做没有得到判断的用例',
+  reopen_waiting: '接着做没有得到回答或判断的用例',
   merge_step: '分段合并与提交',
   wait_returns: '等待设备测试执行',
   residue_check: '核查设备残留',

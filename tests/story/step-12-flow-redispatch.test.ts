@@ -1,8 +1,8 @@
 // A Circle workflow agent() call is already the client's final outcome, after any
-// retries the client owns. The owner's revised policy removes the pack's redispatch,
-// hook, and timeout policies. Only a failure analysis that brought no answer is asked
-// for again, twice at most. These stories feed final outcomes into the real compile
-// tools and verify that unrelated cases still finish.
+// retries the client owns. The owner's revised policy (decision 388) removes the pack's
+// redispatch, hook, and timeout policies: nobody is sent for the same task twice in a
+// round. These stories feed final outcomes into the real compile tools and verify that
+// unrelated cases still finish and that no case is lost by a call without an answer.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -37,11 +37,11 @@ function noPackRestart(run: FlowRun): void {
   assert.ok(run.agentCalls.every(call => call.maxDurationMs === undefined));
 }
 
-// Until 2026-12-23 the case of a recomposer or an auditor whose call brought no answer left the compile, a finished plan with it. Only a judgement that was made ends a case: the task is
-// given again when the others that were at work have ended, and a case that never got its answer waits.
-test('S12 a recomposer the client refuses is asked again and its case goes on; the case of an auditor that never answers waits, and the next launch has its plan audited and delivers it; a writer that left half a plan is followed by one more', { skip, timeout: 1_200_000 }, async () => {
+// Until 2026-12-23 the case of a recomposer or an auditor whose call brought no answer left the compile, a finished plan with it. Only a judgement that was made ends a case: one without an answer
+// waits, and is taken up when the others have ended and by the next launch.
+test('S12 the case of a recomposer the client refuses is taken up when the others have ended, and is delivered; the case of an auditor that never answers waits, and the next launch has its plan audited and delivers it; a writer that left half a plan is followed by one more', { skip, timeout: 1_200_000 }, async () => {
   const ids = autoids(6), cases = standardCases(ids);
-  const waiting = [ids[3]!], passed = ids.filter(id => !waiting.includes(id));
+  const waiting = [ids[3]!], late = [ids[1]!], passed = ids.filter(id => !waiting.includes(id) && !late.includes(id));
   const first = await runCompileFlow(bed, {
     cases, keepBooking: true,
     ends: [
@@ -52,11 +52,11 @@ test('S12 a recomposer the client refuses is asked again and its case goes on; t
   });
   noPackRestart(first);
   assert.deepEqual(first.result.totals, { cases: 6, accepted: 5, failed: 0, unsettled: 0, unrun: 1 });
-  assert.deepEqual(first.sent.map(one => one.ids), [passed]);
+  assert.deepEqual(first.sent.map(one => one.ids), [passed, late], 'the others do not wait for it, and do not run again with it');
   assert.deepEqual([calls(first, '重组', ids[1]!).length, calls(first, '编写', ids[1]!).length], [2, 1]);
   assert.deepEqual([calls(first, '编写', ids[2]!).length, calls(first, '审计', ids[2]!).length], [2, 1]);
-  // Three times while the others are at work, and three times more when they have ended.
-  assert.deepEqual([calls(first, '编写', ids[3]!).length, calls(first, '审计', ids[3]!).length], [1, 6]);
+  // Once while the others are at work, and once more when they have ended.
+  assert.deepEqual([calls(first, '编写', ids[3]!).length, calls(first, '审计', ids[3]!).length], [1, 2]);
   excluded(first, waiting);
   // The second writer of the round is told what became of what the first one left.
   const rewritten = state(first).cases.find((one: { autoid: string }) => one.autoid === ids[2]);
@@ -79,7 +79,7 @@ test('S12 a scope none of whose subagents is answered stops the launch once and 
   assert.deepEqual(run.result.totals, { cases: 6, accepted: 3, failed: 0, unsettled: 0, unrun: 3 });
   assert.deepEqual(run.sent.map(one => one.ids), [ids.slice(3)]);
   for (const id of ids.slice(0, 3)) {
-    assert.deepEqual([calls(first, '重组', id).length, calls(run, '重组', id).length, calls(run, '编写', id).length], [3, 3, 0]);
+    assert.deepEqual([calls(first, '重组', id).length, calls(run, '重组', id).length, calls(run, '编写', id).length], [1, 1, 0]);
   }
   excluded(run, ids.slice(0, 3));
   const index = json(join(run.folder, 'compile-scopes', 'index.json'));
@@ -90,24 +90,23 @@ test('S12 a scope none of whose subagents is answered stops the launch once and 
   assert.deepEqual(await bed.held(), []);
 });
 
-// Until 2026-12-23 each analyst was asked once. The model service limits its rate for all of them together, and 34 and
-// 10 cases of one compile went on without an analysis of their round.
-test('S12 the failure analyses of two batches: an analyst that brought no answer is asked again when the others have ended, one that never answers leaves its case to the device results, and nobody whose analysis was kept is asked twice', { skip, timeout: 1_500_000 }, async () => {
+// Each analyst is sent for once. From 3.40.0 to 3.42.0 the pack sent for one without an answer twice more, which decision 388 leaves to the client.
+test('S12 the failure analyses of two batches: an analyst that brings no answer leaves its case to the device results, and nobody is sent for twice', { skip, timeout: 1_500_000 }, async () => {
   const size = DISPATCH.max_items, count = size + 2, cases = standardCases(autoids(count));
   const run = await runCompileFlow(bed, { cases, width: count, fail: [{ batch: 1, at: 3, rounds: 1 }, { batch: 1, at: 5, rounds: 1 }, { batch: 2, at: 0, rounds: 1 }],
     slip: { batch: 1, at: 3, times: 1 }, ends: [{ batch: 1, at: 5, stage: 'analysis', kind: 'none', times: 9 }] });
   noPackRestart(run);
   assert.deepEqual([run.result.totals, run.submissions], [all(count), [size, 2, 2, 1, size, 2]]);
-  const [late, never, first] = ['失败分析 03', '失败分析 05', '失败分析 ' + size];
   const asked = run.agents.filter(shown => shown.startsWith('失败分析 ')).map(label);
-  assert.deepEqual([asked.slice(0, 3), asked.slice(3, 5).sort(), asked.slice(5)], [[late, never, first], [late, never], [never]], 'the first time all, then those without an answer');
-  assert.equal(run.commands.filter(one => one.label.startsWith('记下失败分析 ') && one.code === 0).length, 2);
+  assert.deepEqual(asked, ['失败分析 03', '失败分析 05', '失败分析 ' + size]);
+  assert.equal(run.commands.filter(one => one.label.startsWith('记下失败分析 ') && one.code === 0).length, 1);
   const rows = state(run).cases, row = (at: number) => rows.find((one: { autoid: string }) => one.autoid === cases[at]!.autoid);
-  for (const kept of [row(3), row(size)]) assert.ok(existsSync(join(run.folder, kept.prior[0].notes, kept.plan.index + '.json')));
+  assert.ok(existsSync(join(run.folder, row(size).prior[0].notes, row(size).plan.index + '.json')));
   // A call that brought no answer says nothing of the case, so it is not recorded as an analysis that could not be had.
-  const missing = row(5);
-  assert.deepEqual([missing.prior[0].notes, analysisFailures(run, missing.plan.index)], [undefined, []]);
-  assert.ok(existsSync(join(run.folder, missing.prior[0].returns, 'index.json')));
+  for (const missing of [row(3), row(5)]) {
+    assert.deepEqual([missing.prior[0].notes, analysisFailures(run, missing.plan.index)], [undefined, []]);
+    assert.ok(existsSync(join(run.folder, missing.prior[0].returns, 'index.json')));
+  }
 });
 
 // A conclusion without a remedy is refused whole and the reason kept. One that only quotes a line the device never said loses that quote
