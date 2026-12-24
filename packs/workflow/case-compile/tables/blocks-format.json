@@ -239,7 +239,7 @@
         "payload",
         "description"
       ],
-      "missing": "缺已发布的成员关系派生规则及执行器能力",
+      "missing": "缺已发布的归属关系派生规则及执行器能力",
       "next_action": "工作包与执行器维护者补结构声明、来源及合成正反例，升版发布后重新创建运行；不从回显猜结论",
       "english": "no rule is published that derives membership, and the executor has no capability for it. Next: the maintainers of the workflow pack and of the executor add the declaration of its structure, its sources and synthetic examples for and against, publish a new version, and then a new run is started. Do not guess a result from the echo"
     },

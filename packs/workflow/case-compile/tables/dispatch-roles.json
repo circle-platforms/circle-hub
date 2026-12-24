@@ -13,7 +13,7 @@
       "missing_english": null,
       "next": null,
       "requires_method_review": false,
-      "basis": "集成者只读检查执行器派发机制：getattr(E 对象, F)(*G 解析结果)；开放的直接方法按参数角色与类型化权限核验"
+      "basis": "集成者只读检查执行器派发机制：getattr(E 对象, F)(*G 解析结果)；开放的直接方法按参数角色与类型化权限检查"
     },
     {
       "dispatch": "cmd_primitive",
@@ -31,11 +31,11 @@
     {
       "dispatch": "execute_registry",
       "roles": [],
-      "missing": "这类参数不是可按现有规则核验的命令文字；G 规则和拒绝表不能覆盖其语义",
+      "missing": "这类参数不是可按现有规则检查的命令文字；G 规则和拒绝表不能覆盖其语义",
       "missing_english": "a parameter of this kind is no command text that the present rules can check; the rules of column G and the deny lists do not cover what it means",
       "next": "case-compile 为它增加角色和完整检查，另写一页；当前草稿单列为未开",
       "requires_method_review": false,
-      "basis": "现有 G 规则和拒绝表无法核验这类动作参数，当前没有可用角色"
+      "basis": "现有 G 规则和拒绝表无法检查这类动作参数，当前没有可用角色"
     },
     {
       "dispatch": "checkpoint_two_argument",
