@@ -138,6 +138,13 @@ test('where the Hub does not take the workbook of all cases, the compile deliver
   }
 });
 
+test('a hand-in that the Hub is still judging when one command has waited its time is waited for in the same launch', async () => {
+  let asked = 0;
+  const w = await world({ intercept: (tool, words) => (tool === 'open-merge.ts' && words.includes('3') && ++asked === 2 ? { code: 0, output: JSON.stringify({ name: 'operations/merge/x', done: false, metadata: { schema: 'open-merge-operation@1', step: 'submit_plan', next_step: 'submit_plan', still_judging: true, poll_interval_seconds: 0 } }) } : undefined) });
+  assert.equal((await w.run(startArgs())).status, 'done');
+  assert.deepEqual([workbooks(w), w.logs.filter((line) => line === 'Hub 还没有检查完这一份的自动化用例，接着等').length], [['01', '23', '0123'], 1]);
+});
+
 test('a plan written for the whole run that the Hub judges wrong goes back to a writer, as at any merge', async () => {
   for (const kind of ['plan', 'merge'] as const) {
     let refused = 0;

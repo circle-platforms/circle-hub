@@ -54,7 +54,7 @@ export const meta = {
 // line of it as a command of its own; Windows uses the corresponding three echo forms for stdin), and the file tools of the subagents. Nothing is declared that the flow does not run.
 
 const EX = { OK: 0, USAGE: 64, DATAERR: 65, UNAVAILABLE: 69, SOFTWARE: 70, TEMPFAIL: 75, NOPERM: 77, CONFIG: 78 }
-const LIMIT = 600, MERGE_SUBMIT_WAIT = 480, MERGE_STEPS_MAX = 8, WAIT_SLICE = 420, OPEN_WAITS = 8, UNSENT_TRIES = 3, UNSENT_WAIT = 180
+const LIMIT = 600, MERGE_SUBMIT_WAIT = 480, MERGE_STEPS_MAX = 12, WAIT_SLICE = 420, OPEN_WAITS = 8, UNSENT_TRIES = 3, UNSENT_WAIT = 180
 // How long the devices stand idle before a batch goes to them without its last cases, in pauses of a minute: about what the run costs that these cases then have to themselves.
 const IDLE_SLICE = 60, IDLE_SLICES = 6
 // A test execution is waited for as long as a job may run on the executor (job_seconds of the position), and 44 minutes more for what comes before and after it.
@@ -430,6 +430,7 @@ async function mergeSegmented(g, s, plansDir, outDir = s.merge.dir, batchNo = un
         g.cp.idempotency[idemKey(s.plan_run, 'open_merge', outDir + ':' + stepName)] = String(meta.merge_run ?? stepName)
         // The Hub took the plans and judged none of these cases against: nothing is known of them yet.
         if (meta.unjudged) { after = UNJUDGED_WAIT; log('Hub 没有给出 ' + meta.unjudged + ' 条自动化用例的检查结论（' + clip(String(meta.said ?? ''), 300) + '）：' + UNJUDGED_WAIT / 60 + ' 分钟后原样再交一次') }
+        else if (meta.still_judging) log('Hub 还没有检查完这一份的自动化用例，接着等')
         else log('合并进度：' + stepName + (meta.next_step ? ' → ' + meta.next_step : ''))
         g.dirty = true; continue
       }
