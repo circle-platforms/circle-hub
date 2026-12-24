@@ -82,7 +82,7 @@
     "criteria": "Leave it out: the program writes one entry for each check, but for one against a kept text (EXPECT_FROM, CAPTURE_COMPARE), whose block names its entry in criterion",
     "criteria[].kind": "count for found_times; capture_relation for a check against a kept value; literal for every other",
     "obligations": "Leave it out: the program writes one entry for each expected result",
-    "scripts": "The Python programs of this case for test hosts, each a file beside the plan file. A step runs one by its name",
+    "scripts": "The Python programs of this case for test hosts, each a file beside the plan file. A step runs one by its name, where the task has a call for that",
     "scripts[].name": "File name: letters, digits, _ and -, ending in .py. Not the name of a module of Python itself, such as socket.py",
     "scripts[].purpose": "One Chinese sentence for the people who read the workbook: what this program does in this test",
     "scripts[].program": "Leave it out: the program is the file of that name beside the plan file. ${addr:<key>} works inside it. check-plan.ts compiles it",

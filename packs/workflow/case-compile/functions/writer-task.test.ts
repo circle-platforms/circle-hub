@@ -111,6 +111,13 @@ test('what a check can ask stands with the calls, and by itself what only blocks
   assert.deepEqual([cell(true), cell(false)], [true, false]);
 });
 
+test('where the executor has no call for scripts the task says so, for the role and the list of fields speak of a step that runs one by its name', () => {
+  const line = '- a Python script: no call of this executor runs one by its name, so `scripts` has no use here. `file` on a step puts a program on a test host, and a line in its shell runs it';
+  assert.ok(writerTask({ brief: briefOf(), knowledge }).includes(`- a wait of so many seconds: time: sleep\n${line}\n`));
+  const scripts = writerTask({ brief: briefOf(), knowledge, calls: [...CALLS, { object: 'hosts', method: 'run_python', parameters: { host: 'script_host', script: 'script_name', args: 'script_argument' } }] });
+  assert.ok(scripts.includes('- a Python script on a test host: hosts: run_python') && !scripts.includes(line), scripts);
+});
+
 test('the look-ups are offered with what they give: the references of a locator, and the names of the fields, each of which a draft has', () => {
   const text = writerTask({ brief: briefOf(), knowledge });
   assert.ok(text.includes("gives its parameters, the manual's text with the references that a locator takes, and its undo") && text.includes('or `--field <name>`, such as steps, expects, blocks, block_context, scripts, address_bindings and cleanup_mode, or a field inside one of them.'), text);

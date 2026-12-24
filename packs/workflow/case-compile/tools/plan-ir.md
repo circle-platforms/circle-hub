@@ -127,7 +127,7 @@ obligations: array — Leave it out: the program writes one entry for each expec
   expectation*: string (non-empty)
   status*: "asserted"
   assertions*: array (minItems 1) of string (non-empty)
-scripts: array (minItems 1, maxItems 16) — The Python programs of this case for test hosts, each a file beside the plan file. A step runs one by its name, items:
+scripts: array (minItems 1, maxItems 16) — The Python programs of this case for test hosts, each a file beside the plan file. A step runs one by its name, where the task has a call for that, items:
   name*: string (minLength 4) — File name: letters, digits, _ and -, ending in .py. Not the name of a module of Python itself, such as socket.py
   purpose*: string (non-empty, maxLength 200) — One Chinese sentence for the people who read the workbook: what this program does in this test
   program: string (non-empty) — Leave it out: the program is the file of that name beside the plan file. ${addr:<key>} works inside it. check-plan.ts compiles it
