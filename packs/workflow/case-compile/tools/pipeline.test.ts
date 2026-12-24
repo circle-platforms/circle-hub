@@ -3653,6 +3653,14 @@ test('a case that has ended without a run, or without a conclusion, since its la
   assert.equal(renewed.b.prior!.length, 1);
 });
 
+test('a plan that came to no conclusion and then failed is told as the one that failed where a renewal comes before the rework of that round', async () => {
+  const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]), b = state.cases[1]!;
+  b.unsettled_rounds = 1;
+  await renew(state, { ...OPENED, plan_run: state.plan_run }, {}, gates(t.run));
+  const task = t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write') && call.args.includes(b.autoid))!.args;
+  assert.deepEqual([b.stage, flagOf(task, '--prior-returns'), flagOf(task, '--held'), b.unsettled_rounds], ['writing', 'returns-1', 'ran', undefined]);
+});
+
 test('a case whose ruling came while its writer was at work, and is withdrawn before a renewal, is written again from the draft it has and with what its writer was told', async () => {
   const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]), [, b] = state.cases as [CaseState, CaseState, CaseState];
   await writeFile('open-compile.json', JSON.stringify(OPENED));

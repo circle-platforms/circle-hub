@@ -2327,14 +2327,15 @@ async function keepRan(state: PipelineState, cases: readonly CaseState[], ran: R
   }
   return noticed;
 }
+/** Puts the run a case comes back from into its history. The plan failed there, and that ends the count of its runs that came to no conclusion. */
+function addRun(c: CaseState, run: NonNullable<CaseState['prior']>[number]): void { (c.prior ??= []).push(run); delete c.unsettled_rounds; }
 interface RunKept { ran: Ran; plans: string; notesDir: string | undefined; misread?: ReadonlyMap<CaseState, string[]> }
 /** The run a case comes back from, as its history has it: the plan that ran, the device returns and the analysis. Gives the folder of the analysis, where there is one. */
 async function intoHistory(c: CaseState, from: RunKept): Promise<string | undefined> {
   const notes = from.notesDir && existsSync(join(from.notesDir, `${c.plan.index}.json`)) ? from.notesDir : undefined;
   const kept = notes ? await readJson(join(notes, `${c.plan.index}.json`)).catch(() => null) : null;
   const cause = isRecord(kept) && isRecord(kept.cases) && isRecord(kept.cases[c.autoid]) ? (kept.cases[c.autoid] as Record<string, unknown>).attribution : undefined;
-  (c.prior ??= []).push({ plans: from.plans, returns: from.ran.get(c.autoid)!.dir, ...(notes ? { notes } : {}), ...(isAttribution(cause) ? { attribution: cause } : {}), ...(from.misread?.has(c) ? { misread: true as const } : {}) });
-  delete c.unsettled_rounds;
+  addRun(c, { plans: from.plans, returns: from.ran.get(c.autoid)!.dir, ...(notes ? { notes } : {}), ...(isAttribution(cause) ? { attribution: cause } : {}), ...(from.misread?.has(c) ? { misread: true as const } : {}) });
   return notes;
 }
 /** Each of these cases goes back to its writer with the plan that ran, its device returns and its analysis. `said` is what became of the run. */
@@ -3377,7 +3378,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   for (const [c, failed] of again) {
     // The ruling on a case can come while its writers are at work: that run is behind it then, and its file holds a later draft.
     const others = await repliesOfOthers(failed), known = inHistory(c, failed);
-    if (!known) (c.prior ??= []).push({ plans: join(base, 'prior-plans'), returns: failed.dir, ...(failed.notes ? { notes: failed.notes } : {}), ...(failed.attribution && isAttribution(failed.attribution) ? { attribution: failed.attribution } : {}), ...(others.length ? { misread: true as const } : {}) });
+    if (!known) addRun(c, { plans: join(base, 'prior-plans'), returns: failed.dir, ...(failed.notes ? { notes: failed.notes } : {}), ...(failed.attribution && isAttribution(failed.attribution) ? { attribution: failed.attribution } : {}), ...(others.length ? { misread: true as const } : {}) });
     if (!known) await giveBackRun(state, c);
     const unsent = neverSent(failed.row) ? await diagnosesOf(failed) : '';
     const why = others.length ? `The checks of the last run were given the replies of other host commands (${others.slice(0, 3).join('; ').slice(0, 300)})` : unsent ? `The runner sent the device nothing of the last plan. Its reason: ${unsent}` : unread.has(c) ? 'This case did not pass its last run, and is written again under a newer version of the pack. See the task file for its last plan, device returns and failure analysis' : corrected.includes(c) ? 'The manual text that this case was in conflict with is another one now, and the case is written again with new rounds. Nobody has ruled on the conflict. See the task file for its last plan, device returns and failure analysis' : withdrawn.has(c) ? RULING_GONE : ruled.has(c) ? 'The user has ruled on what this case was left out for, and it is written again with new rounds. The ruling is in the task file, beside its last plan, device returns and failure analysis' : unsettled.has(c) ? 'This case was left out for a conflict that its failure analyses had not settled. Nobody has ruled on it. It is written again with new rounds: see the task file for its last plan, device returns and failure analysis' : 'This case used its device rounds under an earlier version of the pack without passing, and is written again with new rounds. See the task file for its last plan, device returns and failure analysis';
