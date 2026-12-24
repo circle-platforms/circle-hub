@@ -629,15 +629,16 @@ function leftOut(blocks: readonly BriefBlock[], total: number): string {
 }
 /**
  * An address of the author's words that stands for another one here. Where the plan shows or declares which, the recomposition's word that it may be an address of some device is left out: 59 of 108 briefs gave one
- * address of the author two places, and an auditor took a network that a rule was not to match for the address of the server. Without `placed` the lines are those of release 1.5.0, which had both.
+ * address of the author two places, and an auditor took a network that a rule was not to match for the address of the server. A line says what the plan does: whether that is right is for the auditor. Without
+ * `placed` the lines are those of release 1.5.0, which had both places and called the choice of the plan a fact.
  */
 function addressLines(state: FidelityState, words: string, placed?: NonNullable<AuditScope['placed']>): string[] {
-  const row = (author: string, here: string): string[] => (author && here && words.includes(author) ? [`${author} of the author is ${here} here`] : []);
+  const row = (author: string, here: string, read = false): string[] => (author && here && words.includes(author) ? [placed === undefined ? `${author} of the author is ${here} here` : read ? `${author} was read as ${here}` : `the plan has ${here} where the author has ${author}`] : []);
   const shown = new Set(placed?.map((one) => one.from)), authorOf = (one: Record<string, unknown>): string => text(one.from) || text(one.original_literal);
   const given = new Set(placed === undefined ? [] : [...shown, ...state.replacements.filter(isRecord).map((one) => text(one.case)), ...state.rebindings.filter(isRecord).filter((one) => text(one.to)).map(authorOf)]);
   return [...new Set([
     ...(placed ?? []).flatMap(({ from, to }) => row(from, to)),
-    ...state.rebindings.filter(isRecord).flatMap((one) => { const author = authorOf(one), to = text(one.to); return (to ? shown : given).has(author) ? [] : row(author, to || (text(one.seat) && `the ${text(one.address_family)} address of ${text(one.seat)}`)); }),
+    ...state.rebindings.filter(isRecord).flatMap((one) => { const author = authorOf(one), to = text(one.to); return (to ? shown : given).has(author) ? [] : to ? row(author, to) : row(author, text(one.seat) && `the ${text(one.address_family)} address of ${text(one.seat)}`, true); }),
     ...state.replacements.filter(isRecord).flatMap((one) => row(text(one.case), text(one.bed))),
   ])];
 }

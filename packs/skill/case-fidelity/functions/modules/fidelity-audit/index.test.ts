@@ -340,10 +340,10 @@ test('a brief has the length of a long name, the address that stands for one of 
   const step = { object: 'dut0', method: 'cmd', args: [`name "${LONG_NAME}"`], keywords: {}, author_step_refs: ['a2'] };
   const brief = fidelityBrief('r-1', record, { steps: [step], expects: [{ after: 1, text: LONG_NAME, quote: { reference: 'src:e2', text: '名称完整' } }], recomposition: { rebindings: [{ slot: 's', from: '192.0.2.30', to: '192.0.2.99' }, { slot: 't', from: '198.51.100.1', to: '192.0.2.98' }] } })!;
   assert.deepEqual(brief.lengths_counted_by_program, [{ literal: LONG_NAME, length: 253, labels: [63, 63, 63, 61] }]);
-  assert.deepEqual(brief.addresses, ['192.0.2.30 of the author is 192.0.2.99 here'], 'and none that the author did not write');
+  assert.deepEqual(brief.addresses, ['the plan has 192.0.2.99 where the author has 192.0.2.30'], 'and none that the author did not write');
   // The recomposition guesses whose address it is. Where the plan says what stands there, the guess would be a second answer: 59 of 108 briefs had one, such as the address of the device for the server of a request.
   const guess = { original_literal: '192.0.2.30', seat: 'dut0', address_family: 'ipv4' }, plan = (more: object) => ({ steps: [step], expects: [], recomposition: { rebindings: [guess] }, ...more }), told = (data: object) => fidelityBrief('r-1', record, data)!.addresses;
-  assert.deepEqual([told(plan({ replacements: [{ case: '192.0.2.30', bed: '192.0.2.99' }] })), told(plan({}))], [['192.0.2.30 of the author is 192.0.2.99 here'], ['192.0.2.30 of the author is the ipv4 address of dut0 here']]);
+  assert.deepEqual([told(plan({ replacements: [{ case: '192.0.2.30', bed: '192.0.2.99' }] })), told(plan({}))], [['the plan has 192.0.2.99 where the author has 192.0.2.30'], ['192.0.2.30 was read as the ipv4 address of dut0']]);
   assert.deepEqual(brief.blocks[0], { index: 1, host: 'dut0', method: 'cmd', commands: step.args, asserts: [{ op: 'found', text: LONG_NAME, for: 'e2' }], author_steps: ['a2'] });
 });
 
