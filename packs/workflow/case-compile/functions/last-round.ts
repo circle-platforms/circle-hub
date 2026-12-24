@@ -9,7 +9,7 @@ import { HOST_WIDTH_LINE } from './generated/skills/command-tools/plan-lowering/
 import { quotesSpecification } from './generated/skills/failure-attribution/attribution/index.ts';
 import { collapseText } from './length-literals.ts';
 import { numberCheck, numberSaidEnglish } from './number-check.ts';
-import { MISSING_STEP_TRUNCATION_MSG, type DeviceReturnEvidence, type PlanExpectSummary, type PriorAttributionItem, type PriorPlanSnapshot, type PriorRoundRecord, type StepDeviceExcerpt } from './rework-history.ts';
+import { MISSING_STEP_TRUNCATION_MSG, PRINTED_NOTHING_MSG, type DeviceReturnEvidence, type PlanExpectSummary, type PriorAttributionItem, type PriorPlanSnapshot, type PriorRoundRecord, type StepDeviceExcerpt } from './rework-history.ts';
 
 const COMMAND_CHARS = 220, REPLY_LINES = 30, REPLY_CHARS = 2_600, LINE_CHARS = 260, SECTION_CHARS = 9_000, CAUSE_CHARS = 220, CUT_LINES = 4;
 /** Not cut for less than the note on the cut takes: "1 more characters" stood where one character was left out. */
@@ -212,7 +212,7 @@ export function lastRoundLines({ record, log, sessions = {}, another = false }: 
       }
       const cleared = clearedBehind(log ?? '', undo);
       if (undo.length) out.push(`At the end the program undid the configuration: ${undo.map((step) => commandText(step.line)).filter(Boolean).join('; ')}${cleared.length ? `. Then the executor sent: ${cleared.map(commandText).join('; ')}` : ''}`);
-      for (const [why, names] of silent) out.push(`No output is here for ${names.join(', ')}: ${why}. A check reads the whole output of its step; the returns keep the end of a long session.`);
+      for (const [why, names] of silent) out.push(why === PRINTED_NOTHING_MSG ? `The device ran ${names.join(', ')} and printed nothing.` : `No output is here for ${names.join(', ')}: ${why}. A check reads the whole output of its step; the returns keep the end of a long session.`);
       // The last of the steps that are not there is the one whose output the returned part begins in: often the very output that a check failed on.
       for (const [name, own] of cut) { const text = sessions[name] ?? '', left = Number(BEFORE_LEFT_OUT.exec(text)?.[1] ?? 0), part = text.split('\n').map((line) => line.trimEnd()).filter((line) => line.trim() !== '').slice(left ? 1 : 0); if (part.length) out.push(`${left ? `${name} holds the last ${text.length} of about ${left + text.length} characters that this session printed. It` : `The returned part of ${name}`} begins within the output of ${own}:`, ...part.slice(0, CUT_LINES).map((line) => `    | ${line.slice(0, LINE_CHARS)}`)); }
     }

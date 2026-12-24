@@ -81,8 +81,8 @@ export function repliesToReads(runs: readonly CaseRun[], own: string): string[] 
     for (const { said } of answered) for (const line of said) times.set(line, (times.get(line) ?? 0) + 1);
     // A heading is the same line in nearly every reply; what a reply says is another line in each. Of a command whose every reply is the same nothing is said.
     const heading = (line: string): boolean => times.get(line)! >= answered.length * 0.9;
-    // A log says nothing of an answer that no check read: only one that is there, or that a session shows to be empty, is known.
-    const known = others.filter(({ step, said }) => said.size > 0 || step.file !== undefined), empty = known.filter(({ said }) => [...said].every(heading)).length;
+    // A log says nothing of an answer that no check read: only one that is there, or that a session shows to be empty, or the lack of its file, is known.
+    const known = others.filter(({ step, said }) => said.size > 0 || step.file !== undefined || step.silent), empty = known.filter(({ said }) => [...said].every(heading)).length;
     for (const { run, step, at } of [...reads].sort((a, b) => b.near - a.near)) {
       const before = run.steps.slice(0, at).findLast((one) => one.reads === undefined), met = new Set<string>();
       // `runs` is in the order of time, the newest first, and the newest run of the case may stand behind others.

@@ -47,6 +47,8 @@ export interface FailurePacket {
   divided_replies?: DividedReplies[];
   /** The device output files of this case in this round, each whole: E1 is the runner log, S1 and on are the device sessions. */
   excerpts: PacketExcerpt[];
+  /** The calls of the plan that a device ran and printed nothing for, where the executor writes no file of such a call: without a word on them they read as lost. */
+  printed_nothing?: string[];
   rejected: PacketRejection[];
   /** Why the list of rejected and refused commands says nothing where it is empty. */
   not_looked_for?: string;
@@ -80,6 +82,7 @@ export interface FailurePacketInput {
   /** The texts that plan brought to the test hosts, and its calls to the devices with their replies. */
   programs?: readonly HostProgram[];
   device_calls?: readonly DeviceCall[];
+  printed_nothing?: string[];
   commands: Array<{ command: string; path: string | null; text: string }>;
   batch: { of: number; failed: number; same_check?: string[] } | null;
   same_command?: PacketSameCommand[];
@@ -316,7 +319,7 @@ export function buildFailurePacket(input: FailurePacketInput): FailurePacket {
     schema: FAILURE_PACKET_SCHEMA, made_by: { tool: 'task-brief.ts', pack: input.pack }, case: { autoid: input.autoid, round: input.round },
     run: { verification_run: input.verificationRun, job: input.job }, verdict: { kind: 'verdict', value: input.verdict, from: 'device_report', ...(input.basis?.length && !failed_checks.length ? { basis: input.basis } : {}) },
     checks: { kind: 'computed', failed: failed_checks.length, declared_failed: declared, counted_from: input.log?.file ?? null },
-    failed_checks, ...(script_lines.length ? { script_lines } : {}), ...(divided_replies.length ? { divided_replies } : {}), excerpts, rejected: input.rejected, ...(input.not_looked_for && !input.rejected.length ? { not_looked_for: input.not_looked_for } : {}),
+    failed_checks, ...(script_lines.length ? { script_lines } : {}), ...(divided_replies.length ? { divided_replies } : {}), excerpts, ...(input.printed_nothing?.length ? { printed_nothing: input.printed_nothing } : {}), rejected: input.rejected, ...(input.not_looked_for && !input.rejected.length ? { not_looked_for: input.not_looked_for } : {}),
     plan: input.plan ? { kind: 'verbatim', source: { file: input.plan.file, sha256: sha256Text(input.plan.text), lines: linesOf(input.plan.text).length }, summary: input.plan.summary, ...(({ calls, timed, expects, left_out }) => ({ ...(calls ? { calls } : {}), ...(timed ? { timed } : {}), ...(expects ? { expects } : {}), ...(left_out?.length ? { left_out } : {}) }))(input.plan) } : null,
     commands, same_batch: input.batch ? { kind: 'computed', rule: 'verdict_not_pass', of: input.batch.of, failed: input.batch.failed, ...(input.batch.same_check?.length ? { same_check: input.batch.same_check } : {}) } : null,
     ...(input.same_command?.length ? { same_command: input.same_command } : {}),
@@ -414,7 +417,7 @@ export function renderFailurePacket(packet: FailurePacket): string {
   if (packet.changes?.length) out.push('', '### Numbers that changed between two answers to one command (computed; the numbers of one row are added up)', ...packet.changes.map((c) => '- ' + c.session + ' (' + (packet.excerpts.find((e) => e.id === c.session)?.source.file.split('/').at(-1) ?? '') + ')  ' + c.command + ': ' + c.rows.map((r) => r.name + ' ' + r.from + ' -> ' + r.to).join('; ')));
   out.push('', '### Commands the device rejected or refused', ...(packet.rejected.length ? packet.rejected.flatMap((r) => [`- ${r.source}${r.session ? ` on ${r.session}` : ''}: ${r.command}`, ...(r.reply?.length ? [`    reply: ${r.reply.join(' / ')}`] : []),
     ...(r.names ?? []).map((name) => `    a name of ${name.chars} characters in the ${name.in}: ${name.head}...${name.tail}${name.final_dot ? ', without the dot that stands behind it' : ''}`)]) : [packet.not_looked_for ?? 'None.']));
-  if (packet.excerpts.length) out.push('', '### Device output', ...HOW_A_ROUND_RUNS, ...deviceOutput(packet.excerpts));
+  if (packet.excerpts.length) out.push('', '### Device output', ...HOW_A_ROUND_RUNS, ...(packet.printed_nothing?.length ? [`- The device ran these calls of the plan and printed nothing, so no file of theirs is here: ${packet.printed_nothing.join(', ')}.`] : []), ...deviceOutput(packet.excerpts));
   if (plan) out.push('', `### The plan that ran (${plan.source.file})`, plan.summary, ...(plan.calls ? ['', `Its calls in their order; a text stands under the first call that needs it${plan.timed ? `; ${plan.timed}` : ''}:`, ...plan.calls.map((line) => '  ' + line)] : []),
     ...(plan.expects?.length ? ['', 'What it expects:', ...plan.expects.map((line) => '  ' + line)] : []), ...(plan.left_out?.length ? ['', 'There was no room here for:', ...plan.left_out.map((line) => '- ' + line)] : []));
   if (packet.commands.length) out.push('', '### Commands (every command the plan sends, from the command tree and manual this run locked)', ...packet.commands.flatMap((c) => ['', c.id + '  ' + c.command, c.text]));

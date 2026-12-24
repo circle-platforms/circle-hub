@@ -92,6 +92,8 @@ test('it is said how many reads of a table brought nothing but its heading, and 
   assert.doesNotMatch(alike, /printed nothing/, 'a command that always answers the same has no empty reads');
   assert.match(repliesToReads([one('c1', 'show widget links', 'up 1'), one('c2', 'show widget links', '', 'returns-1/c2-session.txt'), one('c3', 'show widget links', 'up 2')], 'c1').join('\n'), /\(2 more read\(s\); of the 2 whose answer is kept, 1 printed nothing, and it is not known whether there was anything to show\)/);
   assert.doesNotMatch(repliesToReads([one('c1', 'show widget links', 'up 1'), one('c2', 'show widget links', ''), one('c3', 'show widget links', 'up 2')], 'c1').join('\n'), /printed nothing/, 'an answer that nobody read is not known to be empty');
+  const silent = one('c2', 'show widget links', ''), ran = { ...silent, steps: silent.steps.map((step) => ({ ...step, silent: true as const })) };
+  assert.match(repliesToReads([one('c1', 'show widget links', 'up 1'), ran, one('c3', 'show widget links', 'up 2')], 'c1').join('\n'), /of the 2 whose answer is kept, 1 printed nothing/, 'an executor that writes no file of an empty answer says so by that');
 });
 
 test('the runs are read from the work folder of the compile: every round of the same build, the plan of each, and the logs of the other cases', async () => {

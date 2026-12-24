@@ -4,7 +4,7 @@ import NOTES from '../tables/plan-ir-notes.json' with { type: 'json' };
 import { searchPattern } from './block-runtime.ts';
 import { asWritten, earlierRoundLines, lastRoundLines } from './last-round.ts';
 import { HOST_WIDTH_LINE } from './generated/skills/command-tools/plan-lowering/host-file.ts';
-import { parsePriorPlanSnapshot, type PriorRoundRecord } from './rework-history.ts';
+import { parsePriorPlanSnapshot, PRINTED_NOTHING_MSG, type PriorRoundRecord } from './rework-history.ts';
 
 type Rows = Record<string, any>;
 const step = (index: number, object: string, method: string, commandText: string, more: Rows = {}) => ({ index, object, method, args: [commandText], commandText, summary: '', ...more });
@@ -94,6 +94,8 @@ test('of a session whose beginning was not returned the first lines are shown, w
   const rows = [step(1, 'SEAT_0', 'cmd_config', 'widget on w1'), step(2, 'SEAT_0', 'cmd_enable', 'show widget'), step(3, 'SEAT_0', 'cmd_enable', 'show version')];
   const lines = lastRoundLines({ log: null, sessions: { 'seat.txt': `\nw7  1\nw8  1\nw9  1\nw10 1\nw11 1\nDEMO# show version\n9.9` }, record: record({ steps: rows, expects: [{ index: 1, text: 'w99', after: 2, summary: '' }] }, { stepExcerpts: [gone(1, 'widget on w1'), gone(2, 'show widget'), reply(3, 'show version', '9.9')] }) });
   assert.deepEqual(lines.slice(-7, -1), [`No output is here for 1, 2: ${notice}. A check reads the whole output of its step; the returns keep the end of a long session.`, 'The returned part of seat.txt begins within the output of 2:', '    | w7  1', '    | w8  1', '    | w9  1', '    | w10 1']);
+  const nothing = (stepIndex: number, commandText: string) => ({ ...gone(stepIndex, commandText), silent: true, missingNotice: PRINTED_NOTHING_MSG });
+  assert.ok(lastRoundLines({ log: null, record: record({ steps: rows, expects: [] }, { stepExcerpts: [nothing(1, 'widget on w1'), nothing(2, 'show widget'), reply(3, 'show version', '9.9')] }) }).includes('The device ran 1, 2 and printed nothing.'));
   // Where the session says how much it lacks, what the device printed in all is told.
   const text = '(9000 characters before this line are left out)\nw8  1\nw9  1', sized = lastRoundLines({ log: null, sessions: { 'seat.txt': text }, record: record({ steps: rows, expects: [] }, { stepExcerpts: [gone(1, 'widget on w1'), gone(2, 'show widget'), reply(3, 'show version', '9.9')] }) });
   assert.deepEqual(sized.slice(-4, -1), [`seat.txt holds the last ${text.length} of about ${9000 + text.length} characters that this session printed. It begins within the output of 2:`, '    | w8  1', '    | w9  1']);

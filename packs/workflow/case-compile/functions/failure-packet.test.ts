@@ -240,3 +240,10 @@ test('the packed text of a file a plan sends is not printed in the packet, which
   assert.ok(/packed text of files/.test(text) && !/packed text of files/.test(renderFailurePacket(buildFailurePacket(input()))));
   assert.deepEqual(evidenceOf(packet, { excerpt: 'S1', from_line: 1, to_line: 1 }), { text: sent });
 });
+
+test('the calls that a device ran and printed nothing for are named with the device output, and nothing is said where there are none', () => {
+  const said = 'The device ran these calls of the plan and printed nothing, so no file of theirs is here: ';
+  assert.ok(rendered({ printed_nothing: ['[1]', '[4]'] }).includes(`- ${said}[1], [4].\n`));
+  assert.ok(!rendered({ printed_nothing: [] }).includes(said));
+  assert.deepEqual(packetProblems(buildFailurePacket({ ...input(), printed_nothing: ['[1]'] }), read), []);
+});

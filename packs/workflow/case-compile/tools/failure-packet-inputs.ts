@@ -10,7 +10,7 @@ import { readPlaces } from '../functions/device-runs.ts';
 import type { DeviceCall } from '../functions/packet-facts.ts';
 import { BEGAN, callName, descriptionsOf, extractCaseDeviceEvidence, parsePriorPlanSnapshot, planShown, scriptHost, textsGiven, type DeviceReturnEvidence, type PlanShown, type PriorPlanSnapshot, type PriorRoundRecord } from '../functions/rework-history.ts';
 import { isRecord } from '../functions/text.ts';
-import { hostShellOf } from '../functions/profile.ts';
+import { deviceLineOf, hostShellOf } from '../functions/profile.ts';
 import { searchPattern } from '../functions/block-runtime.ts';
 import { numberCheck, numberSaidEnglish } from '../functions/number-check.ts';
 import { readSlots } from '../functions/slots.ts';
@@ -40,7 +40,7 @@ function deviceCalls(plan: PriorPlanSnapshot, evidence: DeviceReturnEvidence, on
   return (plan.isBlocks ? plan.blocks : plan.steps).flatMap((row, at): DeviceCall[] => {
     const { object = '', method = '', commandText = '' } = row, one = found.get(String(at + 1)), place = commandText ? reads(commandText) : null;
     if (row.host || onHost(object, method) || !commandText && idle(object, method) || place !== null && one && one.source !== 'plan_step') return [];
-    const reply = one?.found ? (one.excerpt ?? '').split('\n').slice(1) : null, whole = !reply?.some((line) => /^\.\.\. \(|\(\d+ characters left out\)/.test(line));
+    const reply = one?.found ? (one.excerpt ?? '').split('\n').slice(1) : one?.silent ? [] : null, whole = !reply?.some((line) => /^\.\.\. \(|\(\d+ characters left out\)/.test(line));
     return [{ number: plan.isBlocks ? `[block ${at + 1}]` : `[${at + 1}]`, ...(one?.began === undefined ? {} : { at: one.began }), call: callName(row), command: commandText, reads: place, reply: whole ? reply : null }];
   });
 }
@@ -104,13 +104,14 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
   const profile = await text(join(dirname(returns), 'plan-run', 'sources', 'profile.json')).then((body): unknown => JSON.parse(body ?? 'null')).catch(() => null), allowed = isRecord(profile) && Array.isArray(profile.allowed) ? profile.allowed.filter(isRecord) : [], onHost: OnHost = hostShellOf({ allowed: allowed as never });
   const idle: OnHost = (object, method) => { const roles = Object.values(allowed.find((one) => one.object === object && one.method === method)?.parameters ?? {}).map(String); return roles.length > 0 && roles.every((role) => role === 'wait' || role.startsWith('cell_')); };
   const sent = plan ? planSent(plan.text, onHost) : null, record = await text(join(dirname(returns), 'plan-run', 'run.json')).then((body): unknown => JSON.parse(body ?? 'null')).catch(() => null);
-  let device_calls: DeviceCall[] = [], counted: NonNullable<FailurePacketInput['counted']> = [];
+  let device_calls: DeviceCall[] = [], printed_nothing: string[] = [], counted: NonNullable<FailurePacketInput['counted']> = [];
   if (snapshot && sessionTexts.size) try {
-    const evidence = extractCaseDeviceEvidence({ round: params.round, returnsIndex: index, caseIds: new Set([String(row.item)]), sessionTexts, logText: log?.text ?? null, priorPlan: { ...snapshot, planRun: typeof job.plan_run === 'string' ? job.plan_run : '' } });
+    const evidence = extractCaseDeviceEvidence({ round: params.round, returnsIndex: index, caseIds: new Set([String(row.item)]), sessionTexts, logText: log?.text ?? null, priorPlan: { ...snapshot, planRun: typeof job.plan_run === 'string' ? job.plan_run : '' }, deviceLine: deviceLineOf({ allowed: allowed as never }) });
     counted = evidence?.counted?.map(({ expect, ...found }) => {
       const { text, quoteText = '', op, count, min, max, after, output } = snapshot!.expects[expect - 1]!;
       return { number: after === undefined ? `[block ${snapshot!.blocks.findIndex((block) => block.id === output) + 1}]` : `[${after}]`, check: { text: text || quoteText, op, count, min, max }, found };
     }) ?? [];
+    printed_nothing = evidence?.stepExcerpts.flatMap((step) => (step.silent && !step.found ? [step.stepIndex === undefined ? `[block ${step.label!.split(' ')[1]}]` : `[${step.stepIndex}]`] : [])) ?? [];
     if (evidence) device_calls = deviceCalls(snapshot, evidence, onHost, idle, readPlaces(params.knowledge, policyOf(isRecord(record) ? record.command_policy : undefined)));
   } catch { /* The sessions are not those of this plan. */ }
   // The cases of this round whose failed check looks for the same text in the output of the same kind of command.
@@ -176,7 +177,7 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
   const rounds: PacketRound[] = (params.priorRounds ?? []).map((r) => ({ round: r.round, verdict: r.deviceEvidence?.verdict ?? 'no device verdict on record', ...(r.attribution ? { analysis: { kind: 'unconfirmed' as const, judged: r.attribution.judged, ...(r.attribution.cause ? { cause: r.attribution.cause } : {}), remedy: r.attribution.remedy } } : {}) }));
   const packet = buildFailurePacket({
     pack: params.pack, autoid: String(row.item), round: params.round, verificationRun: String(job.verification_run ?? index.run ?? ''), job: String(job.job ?? ''), verdict: String(row.verdict ?? ''),
-    log, sessions, rejected, basis, ...(notLookedFor === undefined ? {} : { not_looked_for: notLookedFor }), plan, sent, programs: snapshot?.texts ?? [], device_calls, counted, commands, batch: rows.length > 1 ? { of: rows.length - 1, failed: rows.filter((r) => r !== row && r.verdict !== 'pass').length, ...(sameCheck.length ? { same_check: sameCheck.slice(0, 12) } : {}) } : null, same_command: [...read.values()].filter((one) => one.failed.length + one.passed.length > 0), rounds,
+    log, sessions, rejected, basis, ...(notLookedFor === undefined ? {} : { not_looked_for: notLookedFor }), plan, sent, programs: snapshot?.texts ?? [], device_calls, printed_nothing, counted, commands, batch: rows.length > 1 ? { of: rows.length - 1, failed: rows.filter((r) => r !== row && r.verdict !== 'pass').length, ...(sameCheck.length ? { same_check: sameCheck.slice(0, 12) } : {}) } : null, same_command: [...read.values()].filter((one) => one.failed.length + one.passed.length > 0), rounds,
   });
   const problems = packetProblems(packet, (file) => { const at = inside(file); if (at === null) return null; try { return readFileSync(at, 'utf8'); } catch { return null; } });
   if (problems.length) return { skipped: problems.join('; ') };

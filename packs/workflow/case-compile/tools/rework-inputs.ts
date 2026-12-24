@@ -1,5 +1,5 @@
 import { lstat, readdir, readFile } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import {
   analyzeRoundHistory,
   extractCaseDeviceEvidence,
@@ -13,6 +13,7 @@ import {
   type PriorRoundRecord,
   type StreakAnalysis,
 } from '../functions/rework-history.ts';
+import { deviceLineOf } from '../functions/profile.ts';
 import { CallFailure, isRecord } from '../functions/text.ts';
 import { checkReturnsFormat } from '../functions/returns-format.ts';
 import { parsedPlanFile } from './submit-plans.ts';
@@ -189,6 +190,8 @@ async function loadDeviceEvidenceFromDir(
     }
   }
 
+  // The calls that the profile of the round allows stand beside its plan run.
+  const profile = await readFile(join(dirname(returnsDir.canonical), 'plan-run', 'sources', 'profile.json'), 'utf8').then((body): unknown => JSON.parse(body)).catch(() => null);
   return extractCaseDeviceEvidence({
     round,
     returnsIndex,
@@ -198,6 +201,7 @@ async function loadDeviceEvidenceFromDir(
     logPath,
     priorPlan,
     markers,
+    ...(isRecord(profile) && Array.isArray(profile.allowed) ? { deviceLine: deviceLineOf({ allowed: profile.allowed.filter(isRecord) as never }) } : {}),
   });
 }
 

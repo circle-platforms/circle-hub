@@ -6,7 +6,7 @@ import { SCOPES } from './compile-schedule.ts';
 import { beginningMissing } from './failure-packet.ts';
 import { scriptLine } from './generated/skills/command-tools/plan-lowering/host-script.ts';
 import { misreadChecks, replyOwner } from './host-reply.ts';
-import { hostShellOf } from './profile.ts';
+import { deviceLineOf, hostShellOf } from './profile.ts';
 import { extractCaseDeviceEvidence, parsePriorPlanSnapshot } from './rework-history.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { asItEnded, PLANS_PREFIX, RETURNS_PREFIX, roundDirectories, roundReturns } from './round-position.ts';
@@ -31,6 +31,8 @@ export interface RunStep {
   file?: string;
   /** A part of the answer is not in `reply`. */
   cut?: true;
+  /** The device ran it and printed nothing, and its executor writes no file of such a step. */
+  silent?: true;
 }
 /**
  * One run of one case. `round` counts the rounds of the compile that reached a device, from 1; `returns` is the directory of its device returns and `plan` the file of the plan that ran.
@@ -166,7 +168,7 @@ export async function returnsDigest(root: string): Promise<string | null> {
  */
 export async function compileRuns(params: { root: string; run: string; knowledge: BriefKnowledge | null; own?: Pick<ReadonlySet<string>, 'has'>; others?: false }): Promise<{ runs: CaseRun[]; placeOf: (command: string) => string | null }> {
   const { root, knowledge } = params, run = resolve(root, params.run), build = await buildOf(dirname(run)), frozen = await json(join(run, 'run.json')), policy = policyOf(isRecord(frozen) ? frozen.command_policy : undefined);
-  const profile = await json(join(run, 'sources', 'profile.json')), onHost = isRecord(profile) && Array.isArray(profile.allowed) ? hostShellOf({ allowed: profile.allowed.filter(isRecord) as never }) : () => false;
+  const profile = await json(join(run, 'sources', 'profile.json')), calls = { allowed: (isRecord(profile) && Array.isArray(profile.allowed) ? profile.allowed.filter(isRecord) : []) as never }, onHost = hostShellOf(calls), deviceLine = deviceLineOf(calls);
   const placeOf = readPlaces(knowledge, policy);
   const runs: CaseRun[] = [];
   for (const { state, rounds } of await statesIn(root)) {
@@ -185,7 +187,7 @@ export async function compileRuns(params: { root: string; run: string; knowledge
           const read = (name: unknown): Promise<string | null> => (typeof name === 'string' && name !== '' && !name.split('/').includes('..') ? readFile(join(batch.dir, name), 'utf8').catch(() => null) : Promise.resolve(null));
           const log = await read(row.log), logged = stepsOfLog(log ?? ''), ran = known && (params.own?.has(autoid) || sessions.length) ? await planIn(join(root, round), known.item, known.index) : null;
           // The sessions hold every answer, the log only those a check read.
-          const steps = sessions.length && ran ? await stepsOfSessions({ index: batch.index, row, log, sessions, dir: relative(root, batch.dir), plan: ran.plan, planRun: typeof job.plan_run === 'string' ? job.plan_run : '', read, onHost }).catch(() => null) ?? logged : logged;
+          const steps = sessions.length && ran ? await stepsOfSessions({ index: batch.index, row, log, sessions, dir: relative(root, batch.dir), plan: ran.plan, planRun: typeof job.plan_run === 'string' ? job.plan_run : '', read, onHost, deviceLine }).catch(() => null) ?? logged : logged;
           const misread = row.verdict === 'pass' && log !== null && misreadChecks(log, 'passed').length > 0;
           const sent = ran ? sentToDevices(ran.plan, onHost) : null;
           if (steps?.length) runs.push({ case: autoid, round: n, verdict: misread ? 'inconc' : String(row.verdict ?? ''), ...(sent ? { sent } : {}), ...(misread ? { misread } : {}), ...(steps === logged && beginningMissing(log ?? '') ? { beginning_missing: true as const } : {}), returns: relative(root, batch.dir), plan: ran ? relative(root, ran.file) : '', log: typeof row.log === 'string' ? join(relative(root, batch.dir), row.log) : '', steps: steps.map((step) => { const place = step.host ? null : placeOf(step.command); return place === null ? step : { ...step, reads: place }; }) });
@@ -212,16 +214,16 @@ export async function keptRuns(params: { root: string; run: string; knowledge: B
   return runs;
 }
 
-async function stepsOfSessions(run: { index: unknown; row: Record<string, unknown>; log: string | null; sessions: ReadonlyArray<[string, unknown]>; dir: string; plan: Record<string, unknown>; planRun: string; read(name: unknown): Promise<string | null>; onHost(object: string, method: string): boolean }): Promise<RunStep[] | null> {
+async function stepsOfSessions(run: { index: unknown; row: Record<string, unknown>; log: string | null; sessions: ReadonlyArray<[string, unknown]>; dir: string; plan: Record<string, unknown>; planRun: string; read(name: unknown): Promise<string | null>; onHost(object: string, method: string): boolean; deviceLine(object: string, method: string): boolean }): Promise<RunStep[] | null> {
   const sessionTexts = new Map<string, { path: string; text: string }>();
   for (const [name, file] of run.sessions) { const text = await run.read(file); if (text !== null) sessionTexts.set(name, { path: join(run.dir, String(file)), text }); }
   const snapshot = { ...parsePriorPlanSnapshot(run.plan, new Set(), 'the plan that ran'), planRun: run.planRun }, calls = snapshot.isBlocks ? snapshot.blocks : snapshot.steps;
-  const evidence = extractCaseDeviceEvidence({ round: 1, returnsIndex: run.index, caseIds: new Set([String(run.row.item)]), sessionTexts, logText: run.log, priorPlan: snapshot });
+  const evidence = extractCaseDeviceEvidence({ round: 1, returnsIndex: run.index, caseIds: new Set([String(run.row.item)]), sessionTexts, logText: run.log, priorPlan: snapshot, deviceLine: run.deviceLine });
   const steps = (evidence?.stepExcerpts ?? []).map((step): RunStep => {
-    const call = step.label ? calls.find((one, i) => step.label === ('index' in one ? `Step ${one.index}` : `Block ${i + 1} ${one.id}`)) : undefined, file = step.sessionName === undefined ? undefined : sessionTexts.get(step.sessionName)?.path;
+    const call = step.label ? calls.find((one, i) => step.label === ('index' in one ? `Step ${one.index}` : `Block ${i + 1} ${one.id}`)) : undefined, file = !step.found || step.sessionName === undefined ? undefined : sessionTexts.get(step.sessionName)?.path;
     // The echo of the command is the first line of an excerpt, and what the program says of it, such as what it left out, stands in brackets on a line of its own.
     const lines = (step.excerpt ?? '').split('\n').slice(1), kept = lines.filter((line) => !/^\.\.\. \(/.test(line)), cut = kept.length < lines.length || kept.some((line) => /\(\d+ characters left out\)/.test(line));
-    return { call: step.call ?? '', command: step.commandText, reply: kept.join('\n'), ...(call && run.onHost(call.object ?? '', call.method ?? '') ? { host: true as const } : {}), ...(file === undefined ? {} : { file }), ...(cut ? { cut: true as const } : {}) };
+    return { call: step.call ?? '', command: step.commandText, reply: kept.join('\n'), ...(call && run.onHost(call.object ?? '', call.method ?? '') ? { host: true as const } : {}), ...(file === undefined ? {} : { file }), ...(step.silent && !step.found ? { silent: true as const } : {}), ...(cut ? { cut: true as const } : {}) };
   });
   return steps.length ? steps : null;
 }

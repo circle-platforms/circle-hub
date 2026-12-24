@@ -18,6 +18,7 @@ import {
   rejectedAdaptations,
   MISSING_EVIDENCE_CAVEAT,
   MISSING_STEP_NOT_FOUND_MSG,
+  PRINTED_NOTHING_MSG,
   MISSING_STEP_TRUNCATION_MSG,
   parseGateRefusalsFromAnswer,
   parseHubAnswerNotices,
@@ -1029,11 +1030,11 @@ const asBlocks = (steps: Array<ReturnType<typeof call>>) => ({ blocks: steps.map
 const program = (name: string, lines: number, first = 'import socket') => [first, ...Array.from({ length: lines }, (_, n) => `print("${name} line ${n}", ${n} * 7)`)].join('\n') + '\n';
 const times = (text: string, part: string): number => text.split(part).length - 1;
 /** One round of a case: the plan that ran, and the sessions and the log it left. */
-function ranRound(round: number, data: Record<string, unknown>, sessions: Record<string, string>, logText = '', refused: Array<Record<string, unknown>> = []) {
+function ranRound(round: number, data: Record<string, unknown>, sessions: Record<string, string>, logText = '', refused: Array<Record<string, unknown>> = [], deviceLine?: (object: string, method: string) => boolean) {
   const ids = buildCaseIdSet(CASE_ID), names = Object.keys(sessions);
   const plan = parsePriorPlanSnapshot({ item: CASE_ID, handling: 'handled', plan_run: RUN, slots: { plan: [{ text: '合成计划', quotes: [], data: { bucket: 'bed-a', blocks: [], replacements: [], steps: [], expects: [], ...data } }] } }, ids);
   const deviceEvidence = extractCaseDeviceEvidence({ round, returnsIndex: { jobs: [{ job: 'j', plan_run: RUN, rows: [{ item: CASE_ID, verdict: 'fail', log: 'log.txt', sessions: Object.fromEntries(names.map((name) => [name, name])), execution_refused: refused }] }] }, caseIds: ids,
-    sessionTexts: new Map(names.map((name) => [name, { path: name, text: sessions[name]! }])), logText, logPath: 'log.txt', priorPlan: plan })!;
+    sessionTexts: new Map(names.map((name) => [name, { path: name, text: sessions[name]! }])), logText, logPath: 'log.txt', priorPlan: plan, ...(deviceLine ? { deviceLine } : {}) })!;
   return { round, planSource: `prior/${round}.json`, plan, deviceEvidence, gateRefusals: [], acceptedNotices: [], errorSignatures: ['runner_fail:x'],
     attribution: { round, sourceFile: `notes/${round}.json`, confidence: 'hypothesis' as const, judged: `合成结论 ${round}`, remedy: '改顺序', evidenceQuotes: [] } };
 }
@@ -1070,6 +1071,16 @@ test('what the runner measured for a criterion is told with its facts, and not o
   const md = historyOf([ranRound(1, { steps: [call('dut0', 'exec', ['fetch a'])] }, { 'cli-31.txt': 'dut0# fetch a\nREFUSED\n', '31.txt': record })]);
   assert.match(md, /· small@1 on dut0\.exec: exit_code=7, request_complete=false\n/);
   assert.match(md, /REFUSED\n\.\.\. \(the stored text ends here; no prompt follows in it\)/);
+});
+
+// An executor with a file for each step writes none for a command that printed nothing. Its writers and analysts read "not found" as lost output, and read the same empty table once more in the next round.
+test('a device command without a file between steps that have theirs ran and printed nothing, unless a diagnosis, a measurement or another file belongs there', () => {
+  const steps = ['show widget', 'widget on w1', 'show widget w1', 'widget off w1'].map((line) => call('dut0', 'exec', [line])), files = { 'cli-31.txt': 'dut0# show widget\nnone\n', 'cli-33.txt': 'dut0# show widget w1\nup\n' };
+  const typed = (object: string, method: string): boolean => object === 'dut0' && method === 'exec', notices = (more: Record<string, string>, deviceLine?: typeof typed) => ranRound(1, { steps }, { ...files, ...more }, '', [], deviceLine).deviceEvidence.stepExcerpts.map((step) => step.missingNotice);
+  assert.deepEqual(notices({}, typed), [undefined, PRINTED_NOTHING_MSG, undefined, MISSING_STEP_NOT_FOUND_MSG], 'whether the last step was reached is not known');
+  for (const name of ['diag-32.txt', '32.txt', 'cli-32.txt']) assert.equal(notices({ [name]: 'another text' }, typed)[1], MISSING_STEP_NOT_FOUND_MSG, name);
+  assert.equal(notices({})[1], MISSING_STEP_NOT_FOUND_MSG, 'a call that is not known to type into the command line of a device');
+  assert.match(historyOf([ranRound(1, { steps }, files, '', [], typed)]), /Step 2 dut0\.exec `widget on w1`: the device ran this command and printed nothing\n/);
 });
 
 test('a difference in the cell that is read, in a count, or in a file of the same name on another host is told as what it is', () => {

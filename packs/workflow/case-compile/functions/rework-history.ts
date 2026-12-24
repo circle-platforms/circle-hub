@@ -20,6 +20,7 @@ export const MAX_ANOMALY_LINES = 5;
 
 export const MISSING_STEP_TRUNCATION_MSG = 'device output for this step stands before the part of the session that was returned';
 export const MISSING_STEP_NOT_FOUND_MSG = 'step not found in retained device output';
+export const PRINTED_NOTHING_MSG = 'the device ran this command and printed nothing';
 export const AMBIGUOUS_STEP_MSG = 'step output could not be uniquely located';
 /** The most that is kept of the reply to one step, and of the echo of its command: a command of thousands of characters would take the place of what it was answered. */
 const EXCERPT_CHARS = 2_400, ECHO_CHARS = 400;
@@ -72,7 +73,7 @@ export interface PriorAttributionItem {
   layer?: string; disposition?: string; fixDirection?: string; evidenceQuotes: string[];
   defectCandidate?: { repro: string; expected: string; actual: string }; authorConflict?: { author: string; manual: string; reference: string };
 }
-/** label and call name the step to a reader: its place in the plan, and the method it goes through with the host of a script. began: its second in the log. silent: nothing stands between the command and the next prompt. */
+/** label and call name the step to a reader: its place in the plan, and the method it goes through with the host of a script. began: its second in the log. silent: the command ran and nothing came back: nothing stands between it and the next prompt, or its executor wrote no file of it (PRINTED_NOTHING_MSG). */
 export interface StepDeviceExcerpt {
   // rows, of a step that is found: the lines of its reply among those of the session, from the first to the one behind the last.
   stepIndex?: number; label?: string; began?: number; call?: string; stepSummary: string; commandText: string; source: 'syntax_rejected' | 'execution_refused' | 'pass_review' | 'log_step' | 'plan_step';
@@ -881,6 +882,8 @@ export function extractCaseDeviceEvidence(params: {
   logPath?: string | null;
   priorPlan?: PriorPlanSnapshot | null;
   markers?: readonly string[];
+  /** Whether a call of the plan types a command into the command line of a device (functions/profile.ts deviceLineOf). */
+  deviceLine?: (object: string, method: string) => boolean;
 }): DeviceReturnEvidence | null {
   if (!isRecord(params.returnsIndex) || !Array.isArray(params.returnsIndex.jobs)) return null;
 
@@ -1150,6 +1153,17 @@ export function extractCaseDeviceEvidence(params: {
         }
       }
     }
+  }
+  // An executor that returns each step in a file of its own (cli-<row>.txt) writes none for a device command that printed nothing. What went wrong with a step, or kept it from being sent, it writes into
+  // diag-<row>.txt, and what it measured of a step into <row>.txt: such a step can be without its output although it printed some. So a device command ran and printed nothing where a later step of the plan has
+  // its file, and no file at all, kept or not, belongs between the steps around it.
+  const rowOf = (name: string | undefined): number | undefined => { const hit = /^(?:(?:cli|diag)-)?(\d+)\.txt$/.exec(name ?? ''); return hit ? Number(hit[1]) : undefined; };
+  const planned = locateTargets.filter((t) => t.label), rows = planned.map((t) => (resolvedExcerpts[t.slotIdx]?.found ? rowOf(resolvedExcerpts[t.slotIdx]!.sessionName) : undefined)), files = Object.keys(sessionFiles).flatMap((name) => rowOf(name) ?? []);
+  for (const [at, t] of planned.entries()) {
+    const step = resolvedExcerpts[t.slotIdx], before = rows.slice(0, at).findLast((row) => row !== undefined) ?? 0, after = rows.slice(at + 1).find((row) => row !== undefined);
+    if (step?.missingNotice !== MISSING_STEP_NOT_FOUND_MSG || !params.deviceLine?.(t.objectName, t.methodName) || after === undefined || after <= before + 1 || files.some((row) => row > before && row < after)) continue;
+    const { sessionName: _name, sessionChars: _chars, ...rest } = step;
+    resolvedExcerpts[t.slotIdx] = { ...rest, silent: true, missingNotice: PRINTED_NOTHING_MSG };
   }
   // How often a text stands in an answer is counted here, where the whole of it is at hand: an excerpt is shortened in its middle.
   const counting = plan?.expects.filter(leavesOpen) ?? [], counted = !counting.length ? [] : [...sessionRawLines].flatMap(([name, rawLines]) => countedIn(rawLines, locateTargets.flatMap((t) => {

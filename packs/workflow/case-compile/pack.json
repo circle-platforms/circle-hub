@@ -359,13 +359,13 @@
     },
     {
       "path": "functions/device-runs.ts",
-      "sha256": "3e988bd4c0343d4babd63083c20b6810d32fbeb8df6d686bb0309e149046ea2d",
-      "size": 18699
+      "sha256": "13ebd30e90a418120ddcd967658d810111c1876d8a3450ce6f269264c100b3df",
+      "size": 19042
     },
     {
       "path": "functions/device-said.ts",
-      "sha256": "d1b2791dc3675373f071bce8007592fcc2b0e41fc2271295972e70600bf011b0",
-      "size": 14060
+      "sha256": "d9ecf01158e68553bd76233d1ac9547e4783355ef951a472e87583143fcc9619",
+      "size": 14100
     },
     {
       "path": "functions/dispatch-policy.ts",
@@ -394,8 +394,8 @@
     },
     {
       "path": "functions/failure-packet.ts",
-      "sha256": "095324b4e97a1dd3d4a4d71ff1703d55065ad0d71f95c06ebae2e897355ffcd5",
-      "size": 44811
+      "sha256": "93278a131e438d56a7cf187b143e63287f3ed6421a94d6030317aa96a5917a92",
+      "size": 45301
     },
     {
       "path": "functions/fetch-run.ts",
@@ -684,8 +684,8 @@
     },
     {
       "path": "functions/last-round.ts",
-      "sha256": "c860b330165a6a9205e073cba259d239144a295e13ed5b52f6cdb833f50d45c5",
-      "size": 26638
+      "sha256": "ae1289952beafde196605b210e0776503b001061bd9dd0e028712b77c7fb952f",
+      "size": 26749
     },
     {
       "path": "functions/late.ts",
@@ -789,8 +789,8 @@
     },
     {
       "path": "functions/profile.ts",
-      "sha256": "da8e050f1871894e41bea5e1cf8d7cd1dba2e4d2d00d285a17da18133569c628",
-      "size": 34859
+      "sha256": "370ee8ba254391b1c3877d24a2ca12892ddc169ada429d675478601e5cba29d3",
+      "size": 35048
     },
     {
       "path": "functions/project.ts",
@@ -869,8 +869,8 @@
     },
     {
       "path": "functions/rework-history.ts",
-      "sha256": "d5a9af24b4138a27ac273fd6fb573fe122d6096898dd95899a2d9b2c9a7ee6f6",
-      "size": 149085
+      "sha256": "427c05fd2be2bff72969c664a6c4e6004aef3e1ae457f367c40db612342d9f08",
+      "size": 150988
     },
     {
       "path": "functions/root-cause.ts",
@@ -1504,8 +1504,8 @@
     },
     {
       "path": "tools/failure-packet-inputs.ts",
-      "sha256": "5aacd3c005fd612de52635aae9b66257a30454b0618a8ca946d5cdb09e89f897",
-      "size": 20954
+      "sha256": "4a891ed9c488c292acd020510750a0356189d9f0eeabddef15a3ddf08139a774",
+      "size": 21296
     },
     {
       "path": "tools/fetch-run.cli.json",
@@ -1609,8 +1609,8 @@
     },
     {
       "path": "tools/rework-inputs.ts",
-      "sha256": "ed316da9e2f71fb832cab0c8f04f753d0bf916f3254662ccfbb9ffe895842454",
-      "size": 19565
+      "sha256": "7d27100db63e6075f3494cb139097de8b27f3fe096057ae84e845f1a7ea2a2eb",
+      "size": 20041
     },
     {
       "path": "tools/scopes.md",
