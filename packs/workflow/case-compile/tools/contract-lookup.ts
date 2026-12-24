@@ -46,9 +46,8 @@ function sampleOf(kind: string): BlockExample | null {
   if (!/^[A-Z][A-Z0-9_]*$/.test(kind)) return null;
   try {
     const sample = JSON.parse(readFileSync(new URL(`typed-block-${kind}.json`, SAMPLES), 'utf8')) as unknown;
-    const blocks = isRecord(sample) && isRecord(sample.subject) && isRecord(sample.subject.data) && Array.isArray(sample.subject.data.blocks) ? sample.subject.data.blocks : [];
-    const index = blocks.findIndex((b) => isRecord(b) && b.kind === kind);
-    return index < 0 ? null : { file: `samples/positive/typed-block-${kind}.json`, index: index + 1, count: blocks.length, block: blocks[index] };
+    const data = isRecord(sample) && isRecord(sample.subject) && isRecord(sample.subject.data) ? sample.subject.data : {};
+    return Array.isArray(data.blocks) && data.blocks.some((block) => isRecord(block) && block.kind === kind) ? { file: `samples/positive/typed-block-${kind}.json`, data } : null;
   } catch { return null; }
 }
 export async function readBlockSource(directory: string): Promise<BlockSource> {

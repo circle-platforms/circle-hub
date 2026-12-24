@@ -270,7 +270,7 @@ export function writerTools({ skillDir, run, out, host }: { skillDir: string; ru
 export function lookUpLines({ tools, workDir }: Pick<WriterTaskInput, 'tools' | 'workDir'>): string[] {
   return ['## Look-ups and the check', `They run with execute, from ${workDir}, where every relative path of this file begins.`,
     `- A command of the device: \`${tools.command} --param '<command words>'\` gives its parameters, the manual's text and its undo, \`--heads '<prefix>'\` lists commands, \`--check '<command line>'\` judges a line, \`--text '<words>'\` finds passages of the manual, and \`--node '<path or reference>'\` prints one of its sections.`,
-    `- A call, a block or a field of the plan: \`${tools.contract} --method '<object>.<method>'\`, \`--block <kind>\` or \`--field <name>\`.`,
+    `- A call, a block, with a whole draft that has it, or a field of the plan: \`${tools.contract} --method '<object>.<method>'\`, \`--block <kind>\` or \`--field <name>\`.`,
     ...(tools.host ? ['- A test host as it is now, with a line that only reads:', '```sh', tools.host, '```'] : []),
     `- The plan: \`${tools.check}\``,
     'These commands and the file tools are approved; another command may have to wait for the user.'];

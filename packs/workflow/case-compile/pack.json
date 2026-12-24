@@ -334,8 +334,8 @@
     },
     {
       "path": "functions/contract-lookup.ts",
-      "sha256": "a20be182a667ffd1a3fc166bf61ddc73c308b106a2ee7d6194385a2311ec2b48",
-      "size": 55953
+      "sha256": "a3880d0eb59c87085946677bb342fe9f2b7bf770e5827d4c0b8b9e4956207f5d",
+      "size": 56807
     },
     {
       "path": "functions/delivery.ts",
@@ -1024,8 +1024,8 @@
     },
     {
       "path": "functions/writer-task.ts",
-      "sha256": "d79414c54a85146710744e9e96c6df84006492f478880d9ef86e091f83c312f1",
-      "size": 32133
+      "sha256": "f85299d9eed965006b7ac0bd4be10de97bcfee9b0bda748efe289a1bd31face3",
+      "size": 32166
     },
     {
       "path": "policies/dispatch.json",
@@ -1459,8 +1459,8 @@
     },
     {
       "path": "tools/contract-lookup.ts",
-      "sha256": "8ecb7be0079d608f400d016dba376d22e68b254e3f5ab1a9fa8858533d9c50eb",
-      "size": 8071
+      "sha256": "e9e793091625b3d6a3405a17f09aa6e292c8e1a2686fec8a7ad7b3840a30e210",
+      "size": 7974
     },
     {
       "path": "tools/delivery.md",

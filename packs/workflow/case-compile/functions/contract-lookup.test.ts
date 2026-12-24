@@ -11,6 +11,7 @@ import { blockChecks, blockRuntimeGaps } from './block-runtime.ts';
 import { callBoundaryGaps } from './call-boundaries.ts';
 import { parseRuntimeContract } from './runtime-contract.ts';
 import { CONTRACT_BOUNDS, lookupBlock, lookupField, lookupMethod, lookupMethods, type BlockSource } from './contract-lookup.ts';
+import { draftProblems } from './draft-shape.ts';
 import { readSlots, type PlanSlots } from './slots.ts';
 import { CallFailure } from './text.ts';
 
@@ -350,20 +351,18 @@ test('a kind that the frozen schema has and the table does not, or the reverse, 
   assert.ok(!answer.includes('Required fields'));
 });
 
-test('an example is shown when the pack has one, as the one line of the block, and the lookup says where it stands and that it is made up', () => {
-  const block = { kind: 'CONFIG', id: 'configure', call: { object: 'x', method: 'y', args: ['a'], keywords: {} } };
-  const answer = lookupBlock(blockSource({ example: (kind) => (kind === 'CONFIG' ? { file: 'samples/positive/typed-block-CONFIG.json', index: 3, count: 4, block } : null) }), 'CONFIG');
-  hasLine(answer, '# Example, for the fields alone; its objects, commands and references are made up:');
-  hasLine(answer, JSON.stringify(block));
-  const checked = { kind: 'OBSERVE_ASSERT', id: 'ask', call: block.call, assertions: [{ id: 'ask_1', output: 'ask', op: 'found', literal: 'up', quote: { reference: 'r', text: 't' }, expectation: 'r', criterion: 'c1' }] };
-  hasLine(lookupBlock(blockSource({ example: () => ({ file: 'samples/positive/typed-block-OBSERVE_ASSERT.json', index: 1, count: 1, block: checked }) }), 'OBSERVE_ASSERT'), JSON.stringify({ ...checked, assertions: [{ op: 'found', literal: 'up', rationale: '<one Chinese sentence>', locator: { atom_id: 'a2' } }] }));
+test('a block is shown in a whole draft, without what the program writes, and the lookup says that all in it is made up', () => {
+  const call = { object: 'x', method: 'y', args: ['a'], keywords: {} }, block = { kind: 'CONFIG', id: 'configure', call };
+  const checked = { kind: 'OBSERVE_ASSERT', id: 'ask', call, assertions: [{ id: 'ask_1', output: 'ask', op: 'found', literal: 'up', quote: { reference: 'r', text: 't' }, expectation: 'r', criterion: 'c1' }] };
+  const data = { bucket: 'b', blocks: [block, checked, { ...block, id: 'undo', cleanup: true }], steps: [], expects: [], block_context: { preconditions: [], causal_links: [{ from: 'configure', to: 'ask', quote: { reference: 'r', text: 't' } }], responders: [] }, criteria: [], obligations: [] };
+  const answer = lookupBlock(blockSource({ example: (kind) => (kind === 'CONFIG' ? { file: 'samples/positive/typed-block-CONFIG.json', data } : null) }), 'CONFIG'), [, shown] = answer.split('# A whole draft with it, for the form alone; its objects, commands and references are made up:\n');
+  const draft = JSON.parse(shown!) as Record<string, unknown>;
+  assert.deepEqual(draft, { schema: 'plan-ir@1', item: '<id of the case>', handling: 'handled', text: '<one Chinese sentence>', blocks: [block, { ...checked, assertions: [{ op: 'found', literal: 'up', rationale: '<one Chinese sentence>', locator: { atom_id: 'a2' } }] }],
+    block_context: { preconditions: [], causal_links: [{ from: 'configure', to: 'ask', locator: { reference: '<tree: reference of the manual>' } }], responders: [] } });
+  assert.deepEqual(draftProblems(draft), [], 'a draft of this form is taken');
   hasLine(lookupBlock(blockSource(), 'CONFIG'), '# No synthetic example for this block kind in the pack.');
-  const big = { kind: 'CONFIG', id: 'x', call: { args: ['z'.repeat(CONTRACT_BOUNDS.exampleChars)] } };
-  const long = lookupBlock(blockSource({ example: () => ({ file: 'samples/positive/typed-block-CONFIG.json', index: 1, count: 1, block: big }) }), 'CONFIG');
-  const clipped = lines(long).find((line) => line.startsWith('{"kind":"CONFIG"'))!;
-  assert.equal(clipped.length, CONTRACT_BOUNDS.exampleChars);
-  assert.ok(clipped.endsWith('…'));
-  assert.match(lines(long).at(-2)!, new RegExp(`^# Truncated: example: ${JSON.stringify(big).length} chars, showing ${CONTRACT_BOUNDS.exampleChars}\\.$`));
+  const long = lookupBlock(blockSource({ example: () => ({ file: 'samples/positive/typed-block-CONFIG.json', data: { blocks: [{ ...block, call: { ...call, args: ['z'.repeat(CONTRACT_BOUNDS.exampleChars)] } }] } }) }), 'CONFIG');
+  assert.match(lines(long).at(-2)!, new RegExp(`^# Truncated: example: \\d+ chars, showing ${CONTRACT_BOUNDS.exampleChars}\\.$`));
 });
 
 test('a block kind that is not there is an answer: the kinds and members that start the same, or all of them with whether the table enables them', () => {
