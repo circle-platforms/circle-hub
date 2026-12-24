@@ -78,7 +78,7 @@ interface PlannedWrite {
 
 const sha256Hex = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 // The pipeline carries plans, and no model does: who reads these refusals are the people who are told why a compile stopped.
-const CARRY_NEXT = '检查原来和新开的脚本编写运行、它们的范围和计划文件，再试一次';
+const CARRY_NEXT = '检查原来和新开的脚本编写运行、它们的范围和自动化用例文件，再试一次';
 
 function parseIdList(raw: readonly string[] | undefined, flag: string): Set<string> {
   if (raw === undefined) return new Set();
@@ -163,7 +163,7 @@ async function readRunRecord(cwd: ResolvedCwd, dirRel: string, label: string): P
 
 function assertCompatibleRuns(source: ParsedRun, target: ParsedRun): void {
   if (source.run === target.run) {
-    throw new CallFailure('invalid_parameters', `原来的和新开的是同一个脚本编写运行 ${source.run}，不用结转`, CARRY_NEXT);
+    throw new CallFailure('invalid_parameters', `原来的和新开的是同一个脚本编写运行 ${source.run}，不需要沿用`, CARRY_NEXT);
   }
   if (source.product !== target.product) {
     throw new CallFailure('invalid_parameters', `两个脚本编写运行的产品不同：原来的是 ${source.product ?? '没有写'}，新开的是 ${target.product ?? '没有写'}`, CARRY_NEXT);
@@ -349,7 +349,7 @@ export async function carryPlansRun(input: CarryPlansOptions, io: CarryIo = {}):
   const sourcePlans = resolveExistingDirInsideCwd(cwd, sourcePlansArg, 'sourcePlans');
   const destPlans = await resolveDestDir(cwd, input.plans, 'plans');
   if (sourcePlans.canonical === destPlans.canonical) {
-    throw new CallFailure('invalid_parameters', '结转前和结转后的计划写在同一个目录里', CARRY_NEXT);
+    throw new CallFailure('invalid_parameters', '沿用前和沿用后的自动化用例写在同一个目录里', CARRY_NEXT);
   }
 
   const sourceBriefs = input.sourceBriefs
@@ -357,7 +357,7 @@ export async function carryPlansRun(input: CarryPlansOptions, io: CarryIo = {}):
     : null;
   const destBriefs = input.briefs ? await resolveDestDir(cwd, input.briefs, 'briefs') : null;
   if (sourceBriefs && destBriefs && sourceBriefs.canonical === destBriefs.canonical) {
-    throw new CallFailure('invalid_parameters', '结转前和结转后的编写简报写在同一个目录里', CARRY_NEXT);
+    throw new CallFailure('invalid_parameters', '沿用前和沿用后的编写简报写在同一个目录里', CARRY_NEXT);
   }
 
   const sourceRun = await readRunRecord(cwd, sourceDir.relative, '--source');
@@ -370,7 +370,7 @@ export async function carryPlansRun(input: CarryPlansOptions, io: CarryIo = {}):
 
     const names = (await readdir(sourcePlans.canonical)).filter((n) => n.endsWith('.json')).sort();
     if (!names.length) {
-      throw new CallFailure('not_found', `${sourcePlans.relative} 里没有计划文件`, CARRY_NEXT);
+      throw new CallFailure('not_found', `${sourcePlans.relative} 里没有自动化用例文件`, CARRY_NEXT);
     }
 
     const seenSourceItems = new Set<string>();
@@ -402,10 +402,10 @@ export async function carryPlansRun(input: CarryPlansOptions, io: CarryIo = {}):
       const rawBytes = Buffer.from(await readFile(srcFile.canonical));
       const parsed = parsedPlanFile(fileName, rawBytes);
       if (!isRecord(parsed) || typeof parsed.item !== 'string' || !parsed.item || typeof parsed.handling !== 'string') {
-        throw new CallFailure('invalid_parameters', `${srcFile.relative} 不是一条测试用例的计划`, CARRY_NEXT);
+        throw new CallFailure('invalid_parameters', `${srcFile.relative} 不是一份自动化用例`, CARRY_NEXT);
       }
       if (seenSourceItems.has(parsed.item)) {
-        throw new CallFailure('invalid_parameters', `测试用例 ${parsed.item} 有两份计划文件，只能留一份`, CARRY_NEXT);
+        throw new CallFailure('invalid_parameters', `测试用例 ${parsed.item} 有两份自动化用例文件，只能留一份`, CARRY_NEXT);
       }
       seenSourceItems.add(parsed.item);
 

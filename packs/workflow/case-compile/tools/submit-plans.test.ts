@@ -129,7 +129,7 @@ test('a case handed in as skipped is answered with the closing rule after the Hu
   assert.equal(result.code, 0);
   assert.deepEqual(stub.seen[0].body.params.arguments.items, [item('doc:a'), skipped], 'the skip reaches the Hub as written');
   assert.deepEqual(checkSent(stub.seen[0].body.params.arguments, RUN_ITEMS), [{ item: 'doc:a', ran: planChecks, problems: [] }]);
-  assert.match(result.out, /未完成 1（修复轮数用完 1）\n全文在 .+\n测试用例 990000000000000102 合成用例 2，还没有完成脚本编写，状态未知。原因缺资料，下一步由编写模型按测试用例继续编写；声明跳过不是已验证的不可编写结论；已有具名缺失事实出口时按出口处理，否则继续编写或补齐证据；计数只陈述已记录尝试，不证明失败归因。决定者程序。\n$/);
+  assert.match(result.out, /未完成 1（修复轮数用完 1）\n全文在 .+\n测试用例 990000000000000102 合成用例 2，还没有完成脚本编写，状态未知。原因缺资料，下一步由编写模型按测试用例继续编写；声明跳过不是已验证的不可编写结论；已有具名缺失事实出口时按出口处理，否则继续编写或补齐证据；计数只陈述已记录尝试，不证明失败原因。决定者程序。\n$/);
   const plain = await hub(said('受理'));
   assert.doesNotMatch((await run(plain.url, await plans({ '01.json': item('doc:a') }))).out, /还没有完成脚本编写/);
   await plain.close();
@@ -296,7 +296,7 @@ test('local fidelity precheck blocks missing, stale, or malformed data.fidelity 
     await stubStale.close();
     assert.equal(resStale.code, 65);
     assert.equal(stubStale.seen.length, 0);
-    assert.match(resStale.err, /不是这份计划的简报/);
+    assert.match(resStale.err, /不是这份自动化用例的简报/);
     assert.match(resStale.err, /fidelity-apply/);
 
     const badShapePlan = { ...plan, fidelity: { brief_sha256: brief.brief_sha256, steps: [], disclosure: '空步骤' } };
@@ -542,7 +542,7 @@ test('submitPlansDir lowers plan-ir@1 files in memory using Hub run sources and 
   const wrong = await run(url, await plans({ '01.json': { ...ir, address_bindings: { vip: { role: 'custom', family: 'ipv4' } } } }));
   const [people, writer, ...rest] = wrong.err.trimEnd().split('\n');
   assert.deepEqual([wrong.code, rest, submitted.length], [65, [], 1]);
-  assert.equal(people, '参数无效：计划文件 doc:a 展开不成要提交的自动化用例，有 1 处问题（/address_bindings/vip/literal）。请修正计划文件后重试。');
+  assert.equal(people, '参数无效：自动化用例文件 doc:a 展开不成要提交的格式，有 1 处问题（/address_bindings/vip/literal）。请修正自动化用例文件后重试。');
   assertEnglish(writer); assert.match(writer, /^Invalid parameters: doc:a cannot be lowered: \/address_bindings\/vip\/literal: ./);
 });
 

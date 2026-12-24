@@ -529,7 +529,7 @@ async function requireInstaller(call: CallTool, booking: string) {
     throw new BookingRefusal('temporarily_unavailable', '没有覆盖本次预订的已启用装构建执行器，未能确认版本切换', '等管理员登记执行器');
   }
   if (!Array.isArray(docs) || docs.length !== 1 || !isRecord(docs[0]) || typeof docs[0].manifest !== 'string') {
-    throw new BookingRefusal('temporarily_unavailable', '本次预订没有唯一可用的装构建执行器清单', '请管理员核对 bed-install 执行器的清单和预订覆盖范围');
+    throw new BookingRefusal('temporarily_unavailable', '本次预订没有唯一可用的装构建执行器清单', '请管理员检查 bed-install 执行器的清单和预订覆盖范围');
   }
 }
 
@@ -551,10 +551,10 @@ async function checkTargetBuild(call: CallTool, options: OpenOptions, booking: s
     const group = Array.isArray(record?.groups) ? record.groups[0] : null;
     const request = isRecord(group) && isRecord(group.request) ? group.request : undefined;
     const target = options.build ?? str(request?.build);
-    if (!target) throw new BookingRefusal('temporarily_unavailable', '本次装构建运行缺少目标构建', '核对原安装请求和运行号');
+    if (!target) throw new BookingRefusal('temporarily_unavailable', '本次装构建运行缺少目标构建', '检查原安装请求和运行号');
     const binding = installBinding(run, booking, target, record);
     if (!held || !binding.devices.every(device => held.devices.has(binding.bed + '/' + device))) {
-      throw new BookingRefusal('not_found', '原预订没有持有装构建清单里的全部设备', '核对原预订和装构建运行');
+      throw new BookingRefusal('not_found', '原预订没有持有装构建清单里的全部设备', '检查原预订和装构建运行');
     }
     const jobs = await options.readJobs?.(run);
     if (isRecord(jobs) && jobs.schema === 'run-jobs@1' && jobs.run === run && Array.isArray(jobs.jobs) && !jobs.jobs.length) {
@@ -565,7 +565,7 @@ async function checkTargetBuild(call: CallTool, options: OpenOptions, booking: s
     const rows = listed.envelope?.booking_documents;
     if (!Array.isArray(rows) || rows.length !== 1 || !isRecord(rows[0]) || typeof rows[0].manifest !== 'string' ||
         !rows[0].manifest.endsWith('@' + binding.inventory)) {
-      throw new BookingRefusal('temporarily_unavailable', '没有唯一的用例执行器绑定到装构建时的清单', '请管理员核对用例执行器覆盖的设备和清单修订');
+      throw new BookingRefusal('temporarily_unavailable', '没有唯一的用例执行器绑定到装构建时的清单', '请管理员检查用例执行器覆盖的设备和清单修订');
     }
     return { run, job, build: target };
   }
@@ -576,12 +576,12 @@ async function checkTargetBuild(call: CallTool, options: OpenOptions, booking: s
     if (Array.isArray(listed.envelope?.booking_documents) && !listed.envelope.booking_documents.length) {
       throw new BookingRefusal('temporarily_unavailable', '没有覆盖本次预订的已启用用例执行器，未取得设备构建读数', '等管理员登记执行器');
     }
-    throw new BookingRefusal('temporarily_unavailable', '无法确认预订设备当前的构建', '请核对预订和设备读取通道');
+    throw new BookingRefusal('temporarily_unavailable', '无法确认预订设备当前的构建', '请检查预订和设备读取通道');
   }
   const bookingRun = await readRun(booking);
   const rows = currentTargetBuilds(booking, listed.envelope, fresh, bookingRun);
   if (rows === null) {
-    throw new BookingRefusal('temporarily_unavailable', '未读到本次预订下所有被测设备的构建', '核对设备读取通道');
+    throw new BookingRefusal('temporarily_unavailable', '未读到本次预订下所有被测设备的构建', '检查设备读取通道');
   }
   if (rows.every(row => sameBuild(row.build, build))) return;
   await requireInstaller(call, booking);
@@ -649,7 +649,7 @@ export async function resolveCompileContext(call: CallTool, options: OpenOptions
     const targets = bookedTargets(booking, listedAnswer.envelope, bookingRun);
     if (targets !== undefined && options.inputsNow) {
       const observed = current && buildReadings(booking, listedAnswer.envelope, current, targets);
-      if (!observed) throw new BuildNotReady(booking, new BookingRefusal('temporarily_unavailable', '未读到本次预订下所有被测设备的构建', '核对设备读取通道'));
+      if (!observed) throw new BuildNotReady(booking, new BookingRefusal('temporarily_unavailable', '未读到本次预订下所有被测设备的构建', '检查设备读取通道'));
       build = buildOfRows(observed)!;
     } else build = buildReadNow(current) ?? resolveBookedBuild(booking, listedAnswer.envelope, bookingRun);
   }
@@ -1147,7 +1147,7 @@ export async function main(argv: string[], readStdin: () => Promise<string[]> = 
     // The cut of the selection is kept in the record and the index; what is printed is the record of this scope.
     const { selection: _cut, ...shown } = record;
     const readySignal = { schema: 'open-compile-ready@1', recompose_run: opened.recomposeRun, plan_run: opened.planRun };
-    process.stdout.write(`就绪：用例重组运行 ${opened.recomposeRun}、脚本编写运行 ${opened.planRun}，共 ${opened.items} 条用例，同时最多派 ${agentsAtOnce()} 个子代理${batchWords}${scopeWords}${judge === 'model' ? '；判断方式 model：这次不经 Plumb，命令验证只做命令树的程序检查，场景保真由独立盲审判断，结论都要在最后报告里照实写' : judge === 'jev' ? '；判断方式 jev：命令验证和场景保真由 Jev（TypeSafe 的线上判断服务）判断，测试用例的步骤、写出的命令和手册片段会发到 TypeSafe；Jev 的回答是模型的判断，未经确认，一律只作参考、逐条进复核，结论都要在最后报告里照实写' : ''}\n${JSON.stringify(shown)}\n${JSON.stringify(readySignal)}\n`);
+    process.stdout.write(`就绪：用例重组运行 ${opened.recomposeRun}、脚本编写运行 ${opened.planRun}，共 ${opened.items} 条用例，同时最多派 ${agentsAtOnce()} 个子代理${batchWords}${scopeWords}${judge === 'model' ? '；判断方式 model：这次不经 Plumb，命令验证只做命令树的程序检查，场景保真由独立审核判断，结论都要在最后报告里照实写' : judge === 'jev' ? '；判断方式 jev：命令验证和场景保真由 Jev（TypeSafe 的线上判断服务）判断，测试用例的步骤、写出的命令和手册片段会发到 TypeSafe；Jev 的回答是模型的判断，未经确认，一律只作参考、逐条进复核，结论都要在最后报告里照实写' : ''}\n${JSON.stringify(shown)}\n${JSON.stringify(readySignal)}\n`);
     return SYSEXITS.EX_OK;
   } catch (error) {
     if (error instanceof BuildNotReady) {

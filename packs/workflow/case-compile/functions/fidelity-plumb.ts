@@ -52,7 +52,7 @@ function overBudgetStop(waiting: readonly OverBudgetCase[], judgedByPlumb: numbe
   const exceeded = judge === 'jev' ? `超过给 Jev 的题面预算（${JEV_STATE_BUDGET_EST_TOKENS} 个估算 token，取自 InfoTest 给 Jev 题面定的预算，不是实测的服务上限）` : `超过 Plumb 的 ${FIDELITY_MAX_EST_TOKENS} token 上限`;
   const fact = `${waiting.length} 条自动化用例的保真检查题面${exceeded}，工具不在命令块中间截断，这些用例没有交给 ${name}：${waiting.map(describe).join('；')}${judgedByPlumb > 0 ? `。其余 ${judgedByPlumb} 条已由 ${name} 检查并写入检查目录` : ''}`;
   const next = [
-    `这些用例改走独立模型盲审：对上面每份简报运行 node '<skill dir>/tools/task-brief.ts' --role 'fidelity' --case '<case file>' --brief '<brief>' --out '<same-prefix .verdict.json>' --task-file '<task file>'，派 fidelity-auditor 写出判断（只用这种单条形式，不要对整个检查目录用 --batch，它会覆盖 ${name} 已写的判断）`,
+    `这些用例改由模型独立审核：对上面每份简报运行 node '<skill dir>/tools/task-brief.ts' --role 'fidelity' --case '<case file>' --brief '<brief>' --out '<same-prefix .verdict.json>' --task-file '<task file>'，派 fidelity-auditor 写出判断（只用这种单条形式，不要对整个检查目录用 --batch，它会覆盖 ${name} 已写的判断）`,
     '写完后由 pipeline.ts 并入自动化用例', '也可以缩短这些用例的命令块后重新运行本工具',
   ].join('；');
   const told = waiting.map((c) => `${c.file} ${c.steps.map((st) => `${st.n} (${st.reduced_est_tokens ?? st.est_tokens})`).join(', ')}`).join('; ');

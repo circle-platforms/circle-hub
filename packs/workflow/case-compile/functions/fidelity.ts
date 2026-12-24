@@ -148,6 +148,6 @@ export const uncoveredAuthorStepText = (brief: FidelityState, coverage: AuthorSt
 
 export const fidelityProblems = (brief: FidelityBrief, fidelity: unknown) =>
   genericFidelityProblems(brief, fidelity, {
-    missingMessage: '缺场景保真审计：用 `fidelity-brief` 算出这份计划的简报，交给 Plumb 或独立检查流程按简报规则逐条判断，再用 `fidelity-apply` 把结果并进计划后再做脚本合并',
-    staleHint: '计划改过就重跑 `fidelity-brief`、重新审计、再用 `fidelity-apply` 并进计划',
+    missingMessage: '缺场景保真审计：用 `fidelity-brief` 算出这份自动化用例的简报，交给 Plumb 或独立检查流程按简报规则逐条判断，再用 `fidelity-apply` 把结果并入自动化用例后再做脚本合并',
+    staleHint: '自动化用例改过就重跑 `fidelity-brief`、重新审计、再用 `fidelity-apply` 并入结果',
   });

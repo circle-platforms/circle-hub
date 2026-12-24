@@ -115,7 +115,7 @@ test('a plan that cannot be lowered ends the merge with the place for people and
   const problems = [0, 1, 2, 3].map((n) => ({ pointer: `/steps/${n}`, message: `a synthetic fault of the step ${n}` }));
   const refused = await step(await world(), hub({}).connect, { submitPlans: async () => { throw new PlanNotLowered('doc:1', problems); } });
   assert.deepEqual([refused.code, refused.out, refused.err.trimEnd().split('\n')], [SYSEXITS.EX_DATAERR, '', [
-    '参数无效：计划文件 doc:1 展开不成要提交的自动化用例，有 4 处问题（/steps/0、/steps/1、/steps/2 等）。请修正计划文件后重试。',
+    '参数无效：自动化用例文件 doc:1 展开不成要提交的格式，有 4 处问题（/steps/0、/steps/1、/steps/2 等）。请修正自动化用例文件后重试。',
     `Invalid parameters: doc:1 cannot be lowered: ${problems.map((one) => `${one.pointer}: ${one.message}`).join('; ')}. Correct the plan at these places.`,
   ]]);
 });
@@ -221,7 +221,7 @@ test('refuses missing plans, failed plan check, occupied directory, and merge re
   const shortDir = await world({ items: 3 });
   const shortRes = await step(shortDir, hub({}).connect, makeDeps({ plan: '', merge: '' }).deps);
   assert.deepEqual([shortRes.code, existsSync(join(shortDir, 'merge'))], [65, false]);
-  assert.match(shortRes.err, /^参数无效：plans 里有 1 份计划，这次编译有 3 条，没有提交。/);
+  assert.match(shortRes.err, /^参数无效：plans 里有 1 份自动化用例，这次编译有 3 条，没有提交。/);
 
   const badPlanDir = await world();
   const badPlanRes = await step(badPlanDir, hub({}).connect, makeDeps({ plan: answerOf(ROWS('pending', 'unsatisfied', '命令不在锁定命令树里：合成原话')), merge: '' }).deps);

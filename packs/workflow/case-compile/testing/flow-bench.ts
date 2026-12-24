@@ -270,7 +270,7 @@ export async function makeWorld(options: Options = {}) {
         if (!st || st.step === 'submit_plan') {
           const refusal = options.refuse?.(tally('merge attempt'), { cases, stage: 'plan', plans: plansOf() });
           if (refusal?.kind === 'plan') {
-            const msg = '参数无效：Hub 没有判正确的计划有 ' + refusal.cases.length + ' 条，不能合并';
+            const msg = '参数无效：Hub 没有判正确的自动化用例有 ' + refusal.cases.length + ' 条，不能合并';
             return { code: SYSEXITS.EX_DATAERR, output: msg + '\n' + lroOut(op, true, {}, 'error', { code: SYSEXITS.EX_DATAERR, message: msg, cases: refusal.cases }) };
           }
           const open = await notJudged('plan');

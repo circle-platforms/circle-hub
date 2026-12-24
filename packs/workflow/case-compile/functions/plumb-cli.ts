@@ -68,11 +68,11 @@ export const fidelityInstructions = (step: string): string => `Do the blocks rea
 
 const PLUMB_CATEGORY_TO_CODE: Record<PlumbErrorCategory, CallErrorCode> = { 参数无效: 'invalid_parameters', 无权限: 'permission_denied', 不存在: 'not_found', 已被占用: 'occupied', 暂时不可用: 'temporarily_unavailable' };
 const JEV_CAT_COPY: Partial<Record<CallErrorCode, { prefix: string; next: string }>> = {
-  permission_denied: { prefix: 'Jev 拒绝了密钥', next: '请用户向管理员重新领取 Jev 密钥，保存为客户端密钥 JEV_API_KEY，再启动 compile-flow；计划不用改' },
-  temporarily_unavailable: { prefix: 'Jev 暂时不可用', next: '稍后再启动 compile-flow 重试；计划不用改' },
+  permission_denied: { prefix: 'Jev 拒绝了密钥', next: '请用户向管理员重新领取 Jev 密钥，保存为客户端密钥 JEV_API_KEY，再启动 compile-flow；自动化用例不用改' },
+  temporarily_unavailable: { prefix: 'Jev 暂时不可用', next: '稍后再启动 compile-flow 重试；自动化用例不用改' },
 };
 const JEV_DEFAULT_COPY = { prefix: 'Jev 拒收了这道题', next: '按这条说明缩短题面或改正后重跑' };
-const JEV_AUDIT_NEXT = '先修好请求记录的位置和权限，再启动 compile-flow；计划不用改';
+const JEV_AUDIT_NEXT = '先修好请求记录的位置和权限，再启动 compile-flow；自动化用例不用改';
 
 export class JevJudgeFailure extends CallFailure {
   readonly status: number; readonly code: string;

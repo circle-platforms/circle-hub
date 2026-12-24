@@ -265,17 +265,17 @@ const PLACES_SHOWN = 3;
 export class PlanNotLowered extends CallFailure {
   constructor(file: string, problems: ReadonlyArray<{ pointer?: string; message: string }>) {
     const places = [...new Set(problems.map((p) => p.pointer || '/'))];
-    super('invalid_parameters', `计划文件 ${file} 展开不成要提交的自动化用例，有 ${problems.length} 处问题（${places.slice(0, PLACES_SHOWN).join('、')}${places.length > PLACES_SHOWN ? ' 等' : ''}）`, '请修正计划文件后重试',
+    super('invalid_parameters', `自动化用例文件 ${file} 展开不成要提交的格式，有 ${problems.length} 处问题（${places.slice(0, PLACES_SHOWN).join('、')}${places.length > PLACES_SHOWN ? ' 等' : ''}）`, '请修正自动化用例文件后重试',
       inEnglish(`${basename(file)} cannot be lowered: ${problems.map((p) => `${p.pointer || '/'}: ${p.message}`).join('; ')}`, 'Correct the plan at these places'));
   }
 }
 /** The refusal of a length placeholder, with the plan it stands in. */
-export const placeholderRefused = (file: string, error: unknown): CallFailure => new CallFailure('invalid_parameters', `${file}：${error instanceof Error ? error.message : String(error)}`, '请修正计划文件后重试',
+export const placeholderRefused = (file: string, error: unknown): CallFailure => new CallFailure('invalid_parameters', `${file}：${error instanceof Error ? error.message : String(error)}`, '请修正自动化用例文件后重试',
   inEnglish(`${basename(file)}: ${englishFact(error)}`, 'Correct the placeholder in the plan'));
 
 export async function lowerIrPlansForSubmit(origin: string, bearer: string, runId: string, items: Record<string, unknown>[], retry?: RetryControl): Promise<void> {
   const rawRun = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await getRetrying(`${origin}/run-export/${runId}/run`, bearer, retry)));
-  if (!isRecord(rawRun) || rawRun.schema !== 'run-export@1' || !isRecord(rawRun.run)) throw new CallFailure('invalid_parameters', 'Hub 返回的运行导出不完整，计划展开不成要提交的自动化用例', '重试 submit-plans.ts', inEnglish('Incomplete run export from Hub; cannot lower plan-ir@1', 'Retry submit-plans.ts'));
+  if (!isRecord(rawRun) || rawRun.schema !== 'run-export@1' || !isRecord(rawRun.run)) throw new CallFailure('invalid_parameters', 'Hub 返回的运行导出不完整，自动化用例展开不成要提交的格式', '重试 submit-plans.ts', inEnglish('Incomplete run export from Hub; cannot lower plan-ir@1', 'Retry submit-plans.ts'));
   const runRecord = rawRun.run, late = await fetchLate(origin, bearer, runId, retry);
   let catalog: LockedTree | undefined;
   try {
