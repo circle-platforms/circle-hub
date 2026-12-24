@@ -39,7 +39,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
   const older = seed % 3 === 0, renewals = int(older ? 1 : 0, 2, 'renewals'), cuts = [1, 2, 3].map((launch) => (drawn('cut', launch) < 0.3 ? int(1, 40 + 20 * n, 'cut at ' + launch) : 0));
   // Of the plans of a compile the Hub judges some wrong, some runs judge nothing of a case, and some workbooks come to nothing on the devices.
   const refused = of([0, 0, 0.2, 0.4], 'refused by the Hub'), silentRuns = of([0, 0, 0.15, 0.4], 'no conclusion'), lost = of([0, 0, 0.2], 'lost'), turnedDown = of([0, 0, 0.15], 'turned down'), leaves = of([0, 0, 0.3], 'left as it was');
-  const wrong: string[] = [], met = new Set<string>(), all = Array.from({ length: n }, (_, at) => labelOf(at)), last = new Map<string, string>(), counted = new Map<string, number>();
+  const wrong: string[] = [], met = new Set<string>(), all = Array.from({ length: n }, (_, at) => labelOf(at)), last = new Map<string, string>(), runsOf = new Map<string, Array<{ run: string; verdict: string }>>(), counted = new Map<string, number>();
   let version = 1, launch = 0;
   const askedOf = (k: string): Asked => { const asked = every ? 'conflict' : drawn('quotes', k) >= quotes ? null : of(['refused', 'refused', 'only the manual says so', 'conflict'] as const, 'asked', k); return asked === 'conflict' && drawn('specification', k) < 0.6 ? 'a specification' : asked; };
   const causeOf = (k: string): string => every ? 'author_input' : of(['author_input', 'author_input', 'target_side', 'producer_error'], 'cause', k);
@@ -150,7 +150,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       const again = readBefore.has(run); readBefore.add(run);
       for (const row of rows) {
         const k = caseOf(row.item), plan = planIn.get(row.item)!;
-        last.set(k, row.verdict); saidOf.set(plan.slice(plan.indexOf(' ') + 1), row.verdict);
+        last.set(k, row.verdict); runsOf.set(k, [...(runsOf.get(k) ?? []), { run, verdict: row.verdict }]); saidOf.set(plan.slice(plan.indexOf(' ') + 1), row.verdict);
         if (row.verdict !== 'none' || kept().volume) { noVerdict.delete(plan); continue; }
         if (again) continue;
         const times = (noVerdict.get(plan) ?? 0) + 1; noVerdict.set(plan, times); met.add('a run without a conclusion');
@@ -240,8 +240,8 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       const ends = ruled || c.excluded === CLOSING.ruled_defect && tookBack.get(c.k) === launch, decided = c.stage !== 'excluded' || ends || WAITS.has(c.stop_kind as StopKind) || state.volume?.result === 'failed' ? [] : decidedAtStart.get(c.k) ?? [];
       if (decided.length) met.add('a case is out although the user has decided on it');
       if (decided.length && (leftForConflict(c.excluded) || decided.some((words) => !c.told?.includes(words)))) wrong.push(`${c.k} is out for “${c.excluded}”, and nobody was sent for it with what the user had decided before the launch began: ${decided.join('; ')}`);
-      // A line that stood when the launch began: only where a step that opens a run, or the end of the compile, came after it can it have been read.
-      if (c.stage === 'excluded' && stoodAtStart.has(c.k) && last.get(c.k) === 'fail' && !ruling) wrong.push(`${c.k} is out for “${c.excluded}”, and the report does not have the ruling that stood since the launch began`);
+      // A line that stood when the launch began: only where a step that opens a run, or the end of the compile, came after it can it have been read. It is about no run that was set aside with a run of all cases.
+      if (c.stage === 'excluded' && stoodAtStart.has(c.k) && runsOf.get(c.k)?.findLast(({ run }) => !state.whole_aside?.includes(run))?.verdict === 'fail' && !ruling) wrong.push(`${c.k} is out for “${c.excluded}”, and the report does not have the ruling that stood since the launch began`);
     }
   }
 
