@@ -1949,6 +1949,20 @@ test('finalNotes ignores notes and returns from pre-renew round directories when
   } finally { process.chdir(cwd); }
 });
 
+// The report offered to leave a case out "this time". No line of scope.md says that, and what the user wrote for it brought the case back.
+test('what is said of compiling a case after all is what a launch does: it takes up a decision in scope.md, a newer workflow goes on with a plan whose workbook the Hub refused, and once the delivery runs are used up nothing is taken up', async () => {
+  const remedies = async (volume?: object) => {
+    const dir = await mkdtemp(join(tmpdir(), 'cc-remedies-')), state = join(dir, 'pipeline.json');
+    await writeFile(state, JSON.stringify({ schema: 'compile-pipeline@1', plan_run: PLAN1, plan_dir: join(dir, 'plan-run'), recompose_run: RECOMPOSE, recompose_dir: join(dir, 'recompose-run'), ...(volume ? { volume } : {}),
+      cases: (['plan_missing', 'workbook_refused'] as const).map((stop_kind, n) => ({ k: `0${n}`, autoid: CASES[n], title: '合成用例', recompose: { index: `0${n}`, item: `n/r0${n}` }, plan: { index: `0${n}`, item: `doc:0${n}` }, stage: 'excluded', excluded: STOPS[stop_kind], stop_kind, stopped: '合成：停下时的话', attempts: { recompose: 1, write: 1 } })) }));
+    const { notes: { cases } } = await finalNotes({ state });
+    return [CASES[0]!, CASES[1]!].map((autoid) => cases[autoid]!.remedy);
+  };
+  const newer = '自动化用例写好了，问题在编译工具：编译工作流更新以后，在同一个工作目录里再启动一次编译，这一条接着做。';
+  assert.deepEqual(await remedies(), ['还需要它时，请在 scope.md 里写下您的决定，再启动一次编译。停下时的原话在 delivery.json 里。', newer]);
+  assert.deepEqual(await remedies({ n: 3, result: 'failed' }), ['还需要它时，请换一个工作目录单独编译这一条。停下时的原话在 delivery.json 里。', newer]);
+});
+
 test('assemble-delivery skips pre-renew successors under the same booking instead of failing on the earlier pack version', async (t) => {
   const OLD_PLAN = 'run_01oldplan00000000000000000', OLD_MERGE = 'run_01oldmerge0000000000000000';
   const oldPlan = checkedBy(planRun(OLD_PLAN, CASES.slice(0, 3), [CASES[3]]), 'case-compile@3.0.1');
