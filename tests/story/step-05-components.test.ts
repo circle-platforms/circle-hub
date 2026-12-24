@@ -71,7 +71,7 @@ test('S05-8 更新了编译用到的组件，却忘了更新派生文件：发�
   const again = run('--check');
   assert.equal(again.code, 0, again.text);
   assert.ok(readFileSync(join(repo, `${COMPILE}/tools/plan-ir.md`), 'utf8').includes('Address family of the binding'));
-  assert.ok(readFileSync(join(repo, 'packs/skill/failure-attribution/agents/failure-attributor.md'), 'utf8').includes('analyst of this round'));
+  assert.ok(readFileSync(join(repo, 'packs/skill/failure-attribution/agents/failure-attributor.md'), 'utf8').includes('You are the failure-attributor of this round.'));
 });
 
 test('S05-8 成员的 Circle 装好更新以后的包再编译：派出的每个角色都有定义，角色说明里写到的文件和命令选项，装好的包里都有', SLOW, async () => {
@@ -84,7 +84,7 @@ test('S05-8 成员的 Circle 装好更新以后的包再编译：派出的每个
   for (const role of SUBAGENT_ROLES) {
     const by = `the role ${role.agentName}`;
     needs(join(skills, role.packId ?? PACK_ID, 'agents', `${role.agentName}.md`), by);
-    for (const { relPath } of role.referenceFiles) needs(join(skills, PACK_ID, relPath), by);
+    for (const { relPath, skill } of role.referenceFiles) needs(join(skills, skill ?? PACK_ID, relPath), by);
     if (role.localCheck) needs(join(skills, role.localCheck.skill ?? PACK_ID, 'tools', role.localCheck.script), by);
     if (role.localLookup) needs(join(skills, role.localLookup.skill ?? PACK_ID, 'tools', role.localLookup.script), by);
   }
